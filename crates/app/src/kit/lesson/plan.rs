@@ -24,7 +24,7 @@ use crate::kit::keys::own_press;
 use crate::kit::lesson::plan_map::mini_map;
 use crate::pages::lesson::LessonPage;
 use crate::records::lesson::StepJump;
-use crate::records::lesson_sheets::{ProblemListItem, problem_title};
+use crate::records::lesson_sheets::{ProblemListItem, next_problem, problem_title};
 
 /// Where the plan is: its steps, steps done, the current one, the one lit and since when.
 #[derive(Clone, Copy)]
@@ -239,7 +239,8 @@ fn problem_row(page: &Entity<LessonPage>, problems: ProblemsAt<'_>, at: PlanAt<'
 			let tip = p.title.to_string();
 			div().id(("problem-segment", at)).py(px(6.)).child(div().w(px(24.)).h(px(8.)).bg(tone(p))).tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 		});
-		let line: AnyElement = match problems.list.iter().find(|p| current(p)) {
+		// The problem being worked on, else the next one to do; with all done, the count.
+		let line: AnyElement = match problems.list.iter().find(|p| current(p)).or_else(|| next_problem(problems.list)) {
 			Some(p) => h_flex()
 				.min_w_0()
 				.gap(px(10.))

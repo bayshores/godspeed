@@ -353,6 +353,7 @@ fn a_homework_lesson_offers_its_next_problem_and_its_row_opens_any_problem() {
 		_ => None,
 	});
 	assert_eq!(words.as_deref(), Some("Start problem 2"), "the go-ahead does not start the first problem not done");
+	assert!(lesson.shows(ElementId::Name("cut:lesson:plan-current".into())), "the folded plan row does not name the next problem");
 	lesson.press("plan");
 	lesson.play(300);
 	assert!(lesson.shows(ctl("lesson", "problem-3")), "the open row does not show each problem");

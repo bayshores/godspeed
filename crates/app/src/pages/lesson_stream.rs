@@ -222,7 +222,6 @@ impl LessonPage {
 					passage.update(cx, |text, cx| text.push(delta, cx));
 					prev.push_str(delta);
 				}
-				self.follow_end();
 				cx.notify();
 				return;
 			}
@@ -234,14 +233,12 @@ impl LessonPage {
 				self.blocks.push(Block::Passage { label: None, text: fresh.clone() });
 			}
 			self.stream_passage = Some((fresh, full.to_owned()));
-			self.follow_end();
 			cx.notify();
 			return;
 		}
 		let passage = self.new_streaming_passage(full, cx);
 		self.blocks.push(Block::Passage { label: None, text: passage.clone() });
 		self.stream_passage = Some((passage, full.to_owned()));
-		self.follow_end();
 		cx.notify();
 	}
 
@@ -585,7 +582,6 @@ impl LessonPage {
 		self.steps.clear();
 		let number = (cause == TurnCause::First).then_some(1);
 		self.work = Some(Work { cause, number, opened: Moment::now(cx), writing: None, approvals: Vec::new(), reading: None });
-		self.follow_end();
 		self.sync_writing_box(cx);
 		self.tell_frame_work(cx);
 		cx.notify();
@@ -658,7 +654,6 @@ mod mac_fixtures {
 			self.following = work.is_some();
 			self.work = work;
 			self.steps = steps;
-			self.follow_end();
 			self.tell_frame_work(cx);
 			cx.notify();
 		}

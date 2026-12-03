@@ -60,7 +60,7 @@ pub(crate) enum RecordItem {
 	Lead(SharedString),
 	Answered(AnsweredRecord),
 	Concluded(ConcludedRecord),
-	/// A quiet line of what happened to the lesson itself: "Problem 3 discarded".
+	/// A quiet line of what happened to the lesson itself: "Problem 3 discarded", "Stopped".
 	Aside(SharedString),
 	/// The learner's words and the files sent with them.
 	Learner(SharedString, Vec<LearnerFile>),
@@ -88,6 +88,10 @@ pub(super) fn project_items(messages: &[Json], failed: &HashSet<String>) -> (Vec
 				for text in user_facing_text_of(&msg["content"], Some(failed)) {
 					wrote = true;
 					items.push(RecordItem::Teacher(SharedString::from(text)));
+				}
+				// A reply the learner stopped ends with a line saying so, not mid-sentence.
+				if msg["stopReason"].as_str() == Some("aborted") {
+					items.push(RecordItem::Aside(SharedString::from("Stopped")));
 				}
 			}
 			Some(Role::User) => {
@@ -206,6 +210,18 @@ mod tests {
 
 	use super::*;
 	use crate::records::lesson::project_chat;
+
+	#[test]
+	fn a_stopped_reply_ends_with_a_line_saying_so() {
+		let chat = json!({ "messages": [
+			{ "role": "user", "content": "Explain limits", "timestamp": 1 },
+			{ "role": "assistant", "content": [{ "type": "text", "text": "A limit is the value a function" }], "stopReason": "aborted", "timestamp": 2 },
+			{ "role": "assistant", "content": [{ "type": "text", "text": "Network trouble" }], "stopReason": "error", "timestamp": 3 },
+		] });
+		let items = project_chat(&chat).items;
+		assert!(matches!(&items[2], RecordItem::Aside(line) if line == "Stopped"), "{items:?}");
+		assert_eq!(items.iter().filter(|item| matches!(item, RecordItem::Aside(_))).count(), 1, "a failed reply shows its failure line instead");
+	}
 
 	#[test]
 	fn a_problem_closes_with_its_verdict_and_solution_and_a_discard_leaves_a_line() {

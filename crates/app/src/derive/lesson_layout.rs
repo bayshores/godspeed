@@ -42,11 +42,11 @@ pub(crate) enum TurnPlace {
 	Under,
 }
 
-/// Decides where the turn's task stands from the room's width, whether an open problem shows, and
-/// whether a question waits.
-pub(crate) fn turn_place(room_width: f32, pin_problem: bool, asking: bool) -> TurnPlace {
+/// Decides where the turn's task stands from the room's width, whether a problem is open, and
+/// whether a question waits. An open problem keeps its card or strip while a question waits.
+pub(crate) fn turn_place(room_width: f32, problem_open: bool, asking: bool) -> TurnPlace {
 	let wide = room_width >= WIDE_ROOM;
-	match (pin_problem, wide) {
+	match (problem_open, wide) {
 		(true, true) => TurnPlace::Left,
 		(true, false) => TurnPlace::Pinned,
 		(false, true) if asking => TurnPlace::Beside,

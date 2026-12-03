@@ -36,7 +36,6 @@ pub(crate) struct LessonSeen {
 	pub(crate) folded: bool,
 	pub(crate) printed: bool,
 	pub(crate) open_problem: Option<OpenProblem>,
-	pub(crate) pin_problem: bool,
 	/// The open problem is a printed page, which takes the widest card.
 	pub(crate) has_printed_problem: bool,
 	pub(crate) problem_folded: bool,
@@ -75,7 +74,6 @@ impl LessonSeen {
 			folded: page.folded,
 			printed: page.printed,
 			open_problem: page.homework.open_problem.clone(),
-			pin_problem: page.homework.has_pinned_problem(&page.waits),
 			has_printed_problem: page.homework.has_printed_problem(),
 			problem_folded: page.homework.is_problem_folded(),
 			problem_picked: page.homework.problem_picked.clone(),

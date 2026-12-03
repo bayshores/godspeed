@@ -5,6 +5,7 @@ use gpui_kit::{App, Context, WeakEntity};
 use gs_json::Json;
 
 use super::Frame;
+use crate::derive::spaces::new_files;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
 use crate::view_state::{DEFAULT_TEXT_SIZE, LessonDraft, ViewState, dock_key, files_collapsed_key, files_seen_key, files_view_key, step_text_size, tree_open_key};
@@ -60,6 +61,11 @@ impl Frame {
 	/// The newest file a scan found in `space_id` that the learner saw on its Files page.
 	pub(crate) fn files_seen(view: &ViewState, space_id: &str) -> Option<String> {
 		view.kept(&files_seen_key(space_id)).and_then(Json::as_str).map(str::to_owned)
+	}
+
+	/// How many files are new in `space`, as its tab and Home's card count them.
+	pub(super) fn new_file_count(&self, space: &Space) -> usize {
+		new_files(&space.found, Frame::files_seen(self.view_state.state(), &space.id).as_deref(), self.now).len()
 	}
 
 	/// While a space's Files page shows, its found files count as seen, so its tab and Home's line

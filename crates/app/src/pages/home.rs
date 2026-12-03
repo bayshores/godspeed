@@ -336,6 +336,7 @@ impl HomeModel {
 		};
 		let chip = studied_in(state.chosen.as_ref(), last, &refs).filter(|_| refs.len() > 1).cloned();
 		let teacher = data.teacher_name();
+		let continued = continue_lessons(data, &refs, now_ms);
 		HomeModel {
 			form,
 			field: state.field.clone(),
@@ -343,13 +344,13 @@ impl HomeModel {
 			ticks: feed.ticks().clone(),
 			unfolded: state.unfolded,
 			chip,
-			starters: starters(data, &refs, picked_deadline.or(state.ticked.as_ref()), now_ms),
+			starters: starters(data, &refs, picked_deadline.or(state.ticked.as_ref()), &continued, now_ms),
 			shown_outline,
 			week,
 			spaces: data.spaces.map(|_| space_rows(data, &open, view, now_ms)),
 			no_deadlines: no_deadlines_line(&teacher),
 			teacher,
-			continue_lessons: continue_lessons(data, &refs, now_ms),
+			continue_lessons: continued,
 			lesson_busy: start_state.busy_on.clone(),
 			lesson_error: start_state.error.clone(),
 			lit_deadline: state.lit_deadline.clone(),

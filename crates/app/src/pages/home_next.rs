@@ -51,7 +51,7 @@ pub(crate) struct Starter {
 
 /// The starter rows. The deadline is `held` (picked in the week, or ticked done on Home's card)
 /// while it is listed, else the one Home picks.
-pub(crate) fn starters(data: &Snapshot, open: &[SpaceRef], held: Option<&SharedString>, now_ms: i64) -> Read<Vec<Starter>> {
+pub(crate) fn starters(data: &Snapshot, open: &[SpaceRef], held: Option<&SharedString>, continued: &[ContinueLesson], now_ms: i64) -> Read<Vec<Starter>> {
 	let progress_since = open.iter().filter_map(|space| data.progress.get(&space.id)).chain([&data.no_space]).find_map(|read| match read {
 		Read::Waiting { since } => Some(*since),
 		_ => None,
@@ -87,7 +87,9 @@ pub(crate) fn starters(data: &Snapshot, open: &[SpaceRef], held: Option<&SharedS
 		.chain(data.no_space.ready().map(|progress| Source { id: None, color_index: None, progress }))
 		.collect();
 	let picked_id = picked_deadline.map(|deadline| &deadline.id);
-	if let Some(lesson) = unfinished_across(&sources).into_iter().find(|row| picked_id.is_none() || row.lesson.deadline_id.as_ref() != picked_id) {
+	// A lesson the Continue card already shows is not offered a second time.
+	let elsewhere = |chat_id: &SharedString| continued.iter().any(|lesson| &lesson.chat_id == chat_id);
+	if let Some(lesson) = unfinished_across(&sources).into_iter().find(|row| (picked_id.is_none() || row.lesson.deadline_id.as_ref() != picked_id) && !elsewhere(&row.lesson.chat_id)) {
 		starters.push(Starter {
 			kind: StarterKind::Lesson,
 			label: lesson.label(),

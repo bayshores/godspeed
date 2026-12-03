@@ -7,7 +7,7 @@ use gpui_kit::{AnyElement, App, Entity, Hsla, TestSupportExt as _, Window, div, 
 
 use super::ctl;
 use super::keys::{self, Key, KeyKind};
-use super::meters::{meter, status_color};
+use super::meters::{meter, tested_parts};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
 use crate::frame::{Frame, go_to};
@@ -53,8 +53,8 @@ pub(crate) fn space_meter(space: &SpaceRow, thing: &str, line: Hsla, window: &mu
 		let words = Words::new(space.line.clone(), Role::Ui, line).upright().named("home", &format!("{thing}-line")).cut();
 		return div().flex_1().min_w_0().flex().child(words).into_any_element();
 	}
-	let parts: Vec<(f32, Hsla)> = space.segments.iter().map(|(status, count)| (*count as f32, status_color(*status, cx))).collect();
+	let (parts, filled) = tested_parts(space.segments.iter().map(|(status, count)| (*status, *count as f32)), cx);
 	let counts = space.line.clone();
-	let drawn = meter(thing, &parts, 1., Some(px(8.)), window, cx);
+	let drawn = meter(thing, &parts, filled, Some(px(8.)), window, cx);
 	div().id(ctl("home", &format!("{thing}-meter"))).flex_1().min_w_0().child(drawn).tooltip(move |window, cx| Tooltip::new(counts.clone()).build(window, cx)).test_support().into_any_element()
 }

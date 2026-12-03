@@ -459,8 +459,9 @@ fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window:
 	let sq = if cfg.lit { square(space.color_index, cx).bg(cfg.ink) } else { square(space.color_index, cx) };
 	let name = Words::new(space.name.clone(), Role::Ui, cfg.ink).named("nav", &thing).cut();
 	let name = if cfg.lit { name.medium() } else { name };
-	let work_tag = (!space.found.is_empty() && (!cfg.compact || cfg.lit)).then(|| {
-		let count = format!("{} new", space.found.len());
+	let fresh = parts.new_files.get(&space.id).copied().unwrap_or_default();
+	let work_tag = (fresh > 0 && (!cfg.compact || cfg.lit)).then(|| {
+		let count = format!("{fresh} new");
 		let (tag_bg, tag_fg) = if cfg.lit { (cfg.ink, fill) } else { (tokens.bar.highlight, tokens.bar.ink) };
 		div()
 			.relative()

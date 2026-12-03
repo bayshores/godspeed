@@ -39,14 +39,12 @@ fn strip_chrome(cx: &App) -> f32 {
 	f32::from(cx.look().tokens.size.small_key) + STRIP_TOP + STRIP_FOOT + STRIP_GAP + STRIP_APART + SHEET_EDGES
 }
 
-/// The lesson, with an enlarged diagram or figure over it while one is open.
+/// The lesson, with an enlarged diagram or figure over it while one is open. The full-size root
+/// lets the page's own auto margins centre it in a wide window.
 pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let over = model.page.update(cx, |page, cx| page.enlarged_over(room.size.height, window, cx));
 	let lesson = lesson_room(model, room, window, cx);
-	match over {
-		Some(over) => div().relative().size_full().child(lesson).child(over).into_any_element(),
-		None => lesson,
-	}
+	div().relative().size_full().child(lesson).children(over).into_any_element()
 }
 
 fn lesson_room(model: &LessonModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -124,7 +122,8 @@ fn lesson_body(model: &LessonModel, seen: &LessonSeen, changed: Option<Moment>, 
 	let side = cx.look().tokens.space.page_side.at(room.width);
 	let page_max_w = cx.look().tokens.size.page_max_w + side * 2.;
 	let room_w = f32::from(room.size.width);
-	let place = turn_place(room_w, seen.pin_problem, matches!(seen.waits, Waits::Asking(_)));
+	// An open problem keeps its card while a question waits; the question sits at the sheet's foot.
+	let place = turn_place(room_w, seen.open_problem.is_some(), matches!(seen.waits, Waits::Asking(_)));
 	let mode = match place {
 		TurnPlace::Left => BookMode::LeftSplit,
 		TurnPlace::Beside => BookMode::OpenBook,

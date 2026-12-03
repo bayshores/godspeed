@@ -118,6 +118,7 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 		settle(&mut cx, window);
 		assert!(!shows(&mut cx, window, reg("overdue-notice")), "Home showed the overdue notice at {width}; its next card asks there");
 		assert!(shows(&mut cx, window, reg("home:continue")), "Continue card missing on Home at {width}");
+		assert!(!shows(&mut cx, window, ctl("home", "starter-lesson")), "Work on next repeats the lesson the Continue card shows at {width}");
 		let mut breaches = check_frame_rules(&mut cx, window, class, false);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "Home overdue + Continue at {width}:\n{}", breaches.join("\n"));
