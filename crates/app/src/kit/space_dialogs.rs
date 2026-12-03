@@ -31,7 +31,7 @@ use crate::reading::math_line;
 
 const PAGE: &str = "space-dialog";
 const DIALOG_WIDTH: f32 = 540.;
-/// A subject icon's tile, and the icon on it at 2 points a pixel.
+/// A space icon's tile, and the icon on it at 2 points a pixel.
 const ICON_TILE: f32 = 44.;
 const ICON: f32 = 22.;
 
@@ -165,14 +165,14 @@ fn dialog_form(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 	stack.into_any_element()
 }
 
-/// Each subject icon on its own notched tile, the picked one in the highlighter's yellow; the icon
+/// Each space icon on its own notched tile, the picked one in the highlighter's yellow; the icon
 /// takes the bar's ink under the pointer.
 fn icon_field(dialog_entity: &Entity<SpaceDialogState>, picked: Option<&str>, teacher: &SharedString, busy: bool, cx: &App) -> AnyElement {
 	let bar = cx.look().tokens.bar;
 	let buttons = SPACE_ICONS.iter().map(|(id, label)| {
 		let is_picked = picked == Some(*id);
 		let (fill, rest) = if is_picked { (bar.highlight, bar.ink) } else { (bar.card, bar.muted) };
-		let tile = |ink| div().size_full().relative().flex().items_center().justify_center().child(pixel::notched_backdrop(fill, None)).child(PixelIcon::new(PixelGlyph::Subject(id)).size(px(ICON)).color(ink));
+		let tile = |ink| div().size_full().relative().flex().items_center().justify_center().child(pixel::notched_backdrop(fill, None)).child(PixelIcon::new(PixelGlyph::SpaceIcon(id)).size(px(ICON)).color(ink));
 		let entity = dialog_entity.clone();
 		let chosen = SharedString::from(*id);
 		// The tile draws its own notched face, so the key under it stays clear.

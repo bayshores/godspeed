@@ -496,9 +496,7 @@ fn sync_control_looks(tokens: &mut Tokens) {
 	// (including Paper light: `#24231f` fill / `#d7d5cb` ink), matching v0.6.83.
 	tokens.dialog.fill = tokens.bar.fill;
 	tokens.dialog.rim = tokens.bar.rim;
-	// Where the look rings its pop-ups at all (dark looks, not Paper), a floating menu or card rings
-	// in the bar's border tone, as `.dark .lh-popup` does.
-	let pop_rim = if tokens.bar.rim == tokens.bar.fill { tokens.bar.fill } else { tokens.bar.border };
+	let pop_rim = tokens.bar.pop_rim();
 	tokens.menu.fill = tokens.bar.fill;
 	tokens.menu.rim = pop_rim;
 	tokens.menu.row_hover = tokens.bar.hover;

@@ -2,11 +2,11 @@
 //! Built on `popup`, in bar-dark tones on every theme (including Paper light). A row holds its
 //! words (`MENU_ITEM`: 12 pt sides, 40 pt tall), a space's color square before them where it names
 //! a space, and at most one thing after them. One notched highlight glides to the row under the
-//! pointer or the arrow keys; none is lit when the menu opens, as in `menu-shell.tsx`.
+//! pointer or the arrow keys; none is lit when the menu opens, as in `menu-shell.tsx`, apart from
+//! the picked row, which keeps the lit tone and a check.
 
 use std::rc::Rc;
 
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, ElementId, KeyDownEvent, MouseButton, SharedString, TestSupportExt as _, Window, div, px};
@@ -22,16 +22,14 @@ use crate::look::ActiveLook as _;
 use crate::motion::fill;
 use crate::pages::home::SpaceRef;
 
-/// A row's empty sides (`MENU_ITEM`'s `px-3`).
-pub(crate) const ROW_SIDE: gpui_kit::Pixels = px(12.);
-
 /// What a row shows after its words.
 pub(crate) enum MenuEnd {
 	/// The key that does the same, on a keycap.
 	Key(SharedString),
 	/// A quiet word.
 	Word(SharedString),
-	/// The row is the one picked now: a check, on the row's resting tone.
+	/// The row is the one picked now: a check, and the lit row's tone from the moment the menu
+	/// opens, as Tauri's `model-key.tsx` draws it.
 	Picked,
 }
 
@@ -41,7 +39,6 @@ pub(crate) struct MenuItem {
 	pub(crate) square: Option<usize>,
 	pub(crate) label: SharedString,
 	pub(crate) end: Option<MenuEnd>,
-	pub(crate) tip: Option<SharedString>,
 	pub(crate) danger: bool,
 	pub(crate) on_pick: OnAction,
 }
@@ -145,10 +142,10 @@ struct RowHost<'a> {
 
 fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (stagger, cursor, control, parent) = (host.stagger, host.cursor, host.control, host.parent);
-	let (row_h, word_color, muted, row_hover) = {
+	let (row_h, side, word_color, muted, row_hover) = {
 		let tokens = &cx.look().tokens;
 		let ink = if item.danger { tokens.bar.wrong } else { tokens.bar.ink };
-		(tokens.menu.row, ink, tokens.bar.muted, tokens.menu.row_hover)
+		(tokens.menu.row, tokens.menu.side, ink, tokens.bar.muted, tokens.menu.row_hover)
 	};
 	let square = item.square.map(|color_index| square(color_index, cx));
 	let picked = matches!(item.end, Some(MenuEnd::Picked));
@@ -176,12 +173,12 @@ fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, window: &mut Windo
 		.child(div().flex_1().min_w_0().flex().child(Words::new(item.label, Role::Ui, word_color).named("menu", &item.id).cut()))
 		.children(end);
 	let (cursor, control) = (cursor.clone(), control.clone());
-	let mut row = div()
+	div()
 		.id(ctl("menu", &item.id))
 		.relative()
 		.w_full()
 		.h(row_h)
-		.px(ROW_SIDE)
+		.px(side)
 		.flex()
 		.items_center()
 		.cursor_pointer()
@@ -199,11 +196,9 @@ fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, window: &mut Windo
 		.on_click(move |_, window, cx| {
 			control.close(window, cx);
 			on_pick(window, cx);
-		});
-	if let Some(tip) = item.tip {
-		row = row.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
-	}
-	row.test_support().into_any_element()
+		})
+		.test_support()
+		.into_any_element()
 }
 
 /// A menu of the open spaces floating off `trigger`.
@@ -224,7 +219,6 @@ pub(crate) fn space_items(id: &str, spaces: &[SpaceRef], pick: impl Fn(SharedStr
 				square: Some(space.color_index),
 				label: space.name.clone(),
 				end: None,
-				tip: None,
 				danger: false,
 				on_pick: Rc::new(move |window, cx| pick(space_id.clone(), window, cx)),
 			}

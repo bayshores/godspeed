@@ -171,9 +171,8 @@ fn control_looks(
 ) -> ControlLooks {
 	(
 		DialogLook { fill: bar.fill, rim: bar.rim, width: px(560.), padding: px(24.), margin: px(16.) },
-		// A floating menu or card rings in the border tone a dark page's `.lh-popup` takes.
-		MenuLook { fill: bar.fill, rim: bar.border, padding: px(6.), row: px(40.), row_hover: bar.hover, width: px(250.) },
-		CardLook { fill: bar.fill, rim: bar.border, radius: px(2.), padding: px(16.), width: px(320.) },
+		MenuLook { fill: bar.fill, rim: bar.pop_rim(), padding: px(6.), row: px(40.), side: px(12.), row_hover: bar.hover, width: px(250.) },
+		CardLook { fill: bar.fill, rim: bar.pop_rim(), radius: px(2.), padding: px(16.), width: px(320.) },
 		NoticeLook { height: px(40.), fill: bar.fill, rim: bar.rim, radius: px(2.), square: px(8.) },
 		FieldLook { height: px(40.), fill: hex(0x0c0c0c), focused: hex(0x0c0c0c), focus_border: hex(0x9e9b94), radius: px(2.), side: px(12.), error: wrong, error_gap: px(6.) },
 		SwitchLook {

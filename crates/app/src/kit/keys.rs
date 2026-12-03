@@ -350,8 +350,13 @@ pub(crate) fn cap_names(id: &str) -> Vec<String> {
 	keymap::action(id).map(|action| named(action.key, cfg!(target_os = "macos"))).unwrap_or_default()
 }
 
+/// A binding such as `mod+shift+f` split into its modifiers and its last key.
+fn split(key: &str) -> (Vec<&str>, &str) {
+	key.rsplit_once('+').map_or((Vec::new(), key), |(mods, last)| (mods.split('+').collect(), last))
+}
+
 fn named(key: &str, mac: bool) -> Vec<String> {
-	let (mods, last) = key.rsplit_once('+').map_or((Vec::new(), key), |(mods, last)| (mods.split('+').collect(), last));
+	let (mods, last) = split(key);
 	// Shift, Return and Tab are spelled out on a cap of their own, where the short text uses signs.
 	let word = |key: &str| match key {
 		"shift" => Some("Shift".to_owned()),
@@ -387,7 +392,7 @@ fn pressed(press: &Keystroke, mac: bool) -> String {
 }
 
 fn written(key: &str, mac: bool) -> String {
-	let (mods, last) = key.rsplit_once('+').map_or((Vec::new(), key), |(mods, last)| (mods.split('+').collect(), last));
+	let (mods, last) = split(key);
 	spelled(&mods, last, mac)
 }
 

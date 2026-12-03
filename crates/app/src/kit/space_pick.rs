@@ -49,7 +49,6 @@ pub(crate) fn space_pick(
 			square: None,
 			label: "No space".into(),
 			end: None,
-			tip: None,
 			danger: false,
 			on_pick: Rc::new(move |window, cx| pick(None, window, cx)),
 		}

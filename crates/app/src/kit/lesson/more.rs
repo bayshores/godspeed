@@ -85,7 +85,6 @@ fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
 			square: None,
 			label: "Skip question".into(),
 			end: None,
-			tip: None,
 			danger: false,
 			on_pick: Rc::new(move |window, cx| page.update(cx, |p, cx| p.open_dialog(LessonDialogKind::SkipQuestion, window, cx))),
 		});
@@ -96,7 +95,6 @@ fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
 			square: None,
 			label: "Discard problem".into(),
 			end: None,
-			tip: None,
 			danger: true,
 			on_pick: Rc::new(move |window, cx| page.update(cx, |p, cx| p.open_dialog(LessonDialogKind::DiscardProblem, window, cx))),
 		});
@@ -106,7 +104,6 @@ fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
 		square: None,
 		label: "Rename".into(),
 		end: keys::hint("rename-session").map(MenuEnd::Key),
-		tip: None,
 		danger: false,
 		on_pick: Rc::new({
 			let page = lesson.clone();
@@ -118,7 +115,6 @@ fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
 		square: None,
 		label: "Export as Markdown".into(),
 		end: None,
-		tip: None,
 		danger: false,
 		on_pick: Rc::new({
 			let page = lesson.clone();
@@ -130,7 +126,6 @@ fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
 		square: None,
 		label: "Move to another space".into(),
 		end: None,
-		tip: None,
 		danger: false,
 		on_pick: Rc::new({
 			let page = lesson.clone();
@@ -145,7 +140,6 @@ fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
 		square: None,
 		label: "Lesson stats".into(),
 		end: None,
-		tip: None,
 		danger: false,
 		on_pick: Rc::new(|window, cx| {
 			let _ = popup::open(LESSON_STATS_POPUP, window, cx);
@@ -156,7 +150,6 @@ fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
 		square: None,
 		label: "Delete".into(),
 		end: None,
-		tip: None,
 		danger: true,
 		on_pick: Rc::new({
 			let page = lesson.clone();

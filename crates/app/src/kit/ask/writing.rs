@@ -71,7 +71,6 @@ fn model_key(model: &AskModel, window: &mut Window, cx: &mut App) -> Option<AnyE
 				square: None,
 				end: picked.then_some(MenuEnd::Picked),
 				label: option.label.clone(),
-				tip: None,
 				danger: false,
 				on_pick: Rc::new(move |_, cx| ask.update(cx, |page, cx| page.pick_model(next_id.clone(), cx))),
 			}

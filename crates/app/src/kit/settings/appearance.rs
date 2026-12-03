@@ -16,7 +16,6 @@ use crate::motion::fill;
 use crate::kit::field::field;
 use crate::kit::focus;
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::menu;
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup::{self, HostSpec};
@@ -273,7 +272,7 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 				.fill_share(0.)
 				.w_full()
 				.h(tokens.menu.row)
-				.px(menu::ROW_SIDE)
+				.px(tokens.menu.side)
 				.justify_between()
 				.child(Words::new(label.to_owned(), Role::Ui, tokens.bar.ink).named(PAGE, &format!("font-opt-lbl-{i}")).cut())
 				.children(suffix)
@@ -293,7 +292,7 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 				.fill_share(0.)
 				.w_full()
 				.h(tokens.menu.row)
-				.px(menu::ROW_SIDE)
+				.px(tokens.menu.side)
 				.justify_between()
 				.child(Words::new(format!("Use \"{trimmed}\""), Role::Ui, tokens.bar.ink).named(PAGE, "font-custom-lbl").cut())
 				.child(Words::new("custom", Role::Ui, tokens.bar.muted).named(PAGE, "font-custom-tag"))

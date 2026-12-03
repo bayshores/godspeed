@@ -6,6 +6,7 @@ use gpui_kit::test::ElementSnapshot;
 use gpui_kit::{Bounds, ElementId, Pixels, Size, point, px};
 
 use crate::kit::pixel::DITHER_BAND;
+use crate::kit::popup::{Bar, POPUP_EDGE};
 use crate::kit::scroll_edges::{SCROLL_TRACK, SCROLLBAR_W};
 use crate::look::compose::Width;
 use crate::pages::activity::ActivityRoom;
@@ -315,37 +316,44 @@ pub(super) fn control_over_region(found: &[Found]) -> Vec<String> {
 	breaches
 }
 
-/// Where the Kit keeps a pop-up from the window's edge.
-const POPUP_EDGE: f32 = 8.;
-
-/// Each pop-up drawn open, with its key (`reg:pop-key:<id>`) and its own region (`reg:popup:<id>`).
-fn pop_ups(found: &[Found]) -> impl Iterator<Item = (&Found, &Found)> {
+/// Each pop-up drawn open: its key (`reg:pop-key:<id>`), its own region (`reg:hang:<id>` when it
+/// hangs from a bar, `reg:popup:<id>` when it floats) and whether it hangs.
+fn pop_ups(found: &[Found]) -> impl Iterator<Item = (&Found, &Found, bool)> {
 	found.iter().filter(|element| element.is(&["reg:pop-key:"])).filter_map(|key| {
 		let id = &key.name["reg:pop-key:".len()..];
-		Some((key, found.iter().find(|element| element.name == format!("reg:popup:{id}"))?))
+		let (hang, float) = (format!("reg:hang:{id}"), format!("reg:popup:{id}"));
+		let popup = found.iter().find(|element| element.name == hang || element.name == float)?;
+		Some((key, popup, popup.name == hang))
 	})
 }
 
 /// Rule 13: a pop-up opened from a key in a bar hangs from it as Tauri's `.lh-hang` does: its
 /// surface starts at the lower edge of the bar that holds the key, and its left or right side lines
-/// up with the key's, unless the window's edge pushed it in.
+/// up with the key's, unless the window's edge pushed it in. A hanging pop-up whose key sits in no
+/// bar, or that draws no menu or card, is a breach too, so the rule never passes what it cannot read.
 pub(super) fn hanging(found: &[Found], window: Size<Pixels>) -> Vec<String> {
 	// Each line of a two-line top bar is a bar of its own, so the bar holding a key is the
 	// smallest one around it.
-	let bars: Vec<&Found> = found.iter().filter(|element| matches!(element.region_base(), "reg:top-bar" | "reg:top-bar:upper" | "reg:top-bar:lower" | "reg:menu-row")).collect();
-	let near = |a: Pixels, b: f32| (f32::from(a) - b).abs() < SLACK;
+	let bars: Vec<&Found> = found.iter().filter(|element| Bar::ALL.iter().any(|bar| element.region_base().strip_prefix("reg:") == Some(bar.name()))).collect();
+	let near = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() < SLACK;
 	let mut breaches = Vec::new();
-	for (key, popup) in pop_ups(found) {
+	for (key, popup, _) in pop_ups(found).filter(|(_, _, hangs)| *hangs) {
 		let middle = key.bounds.center().y;
 		let holder = bars.iter().filter(|bar| bar.bounds.top() <= middle && middle <= bar.bounds.bottom()).min_by(|a, b| f32::from(a.bounds.size.height).total_cmp(&f32::from(b.bounds.size.height)));
-		let Some(edge) = holder.map(|bar| f32::from(bar.bounds.bottom())) else { continue };
-		let Some(surface) = found.iter().find(|element| element.inside(popup) && element.is(&["reg:menu:", "reg:card:"])) else { continue };
+		let Some(edge) = holder.map(|bar| bar.bounds.bottom()) else {
+			breaches.push(format!("rule 13, a hanging pop-up's key sits in no bar: {}", key.shows()));
+			continue;
+		};
+		let Some(surface) = found.iter().find(|element| element.inside(popup) && element.is(&["reg:menu:", "reg:card:"])) else {
+			breaches.push(format!("rule 13, a hanging pop-up draws no menu or card: {}", popup.shows()));
+			continue;
+		};
 		let (s, k) = (surface.bounds, key.bounds);
 		if !near(s.top(), edge) {
-			breaches.push(format!("rule 13, a pop-up from a key in a bar does not start at the bar's lower edge {edge:.1}: {} under {}", surface.shows(), key.shows()));
+			breaches.push(format!("rule 13, a pop-up from a key in a bar does not start at the bar's lower edge {:.1}: {} under {}", f32::from(edge), surface.shows(), key.shows()));
 		}
-		let lined_up = near(s.left(), f32::from(k.left())) || near(s.right(), f32::from(k.right()));
-		let pushed_in = near(s.left(), POPUP_EDGE) || near(s.right(), f32::from(window.width) - POPUP_EDGE);
+		let lined_up = near(s.left(), k.left()) || near(s.right(), k.right());
+		let pushed_in = near(s.left(), POPUP_EDGE) || near(s.right(), window.width - POPUP_EDGE);
 		if !lined_up && !pushed_in {
 			breaches.push(format!("rule 13, a pop-up from a key in a bar is not lined up with its key: {} under {}", surface.shows(), key.shows()));
 		}
@@ -356,8 +364,8 @@ pub(super) fn hanging(found: &[Found], window: Size<Pixels>) -> Vec<String> {
 /// Rule 14: a pop-up never covers the key that opened it; with no room under the key it opens above.
 pub(super) fn key_in_sight(found: &[Found]) -> Vec<String> {
 	pop_ups(found)
-		.filter(|(key, popup)| overlap(key.bounds, popup.bounds))
-		.map(|(key, popup)| format!("rule 14, a pop-up covers the key that opened it: {} over {}", popup.shows(), key.shows()))
+		.filter(|(key, popup, _)| overlap(key.bounds, popup.bounds))
+		.map(|(key, popup, _)| format!("rule 14, a pop-up covers the key that opened it: {} over {}", popup.shows(), key.shows()))
 		.collect()
 }
 
@@ -600,6 +608,60 @@ mod tests {
 		};
 		assert_eq!(control_over_region(&figure(&["reg:figure", "ctl:figure:enlarge"])).len(), 1, "a key placed over the picture fails");
 		assert!(control_over_region(&figure(&["reg:figure", "reg:figure:image", "ctl:figure:enlarge"])).is_empty(), "a key inside the region it lies on is its own");
+	}
+
+	/// A box as `found_item` takes it: x, y, width, height.
+	type At = (f32, f32, f32, f32);
+
+	/// The bars given, a key `reg:pop-key:m` and the menu `reg:menu:m` hanging from it.
+	fn hanging_menu(bars: &[(&str, At)], key: At, menu: At) -> Vec<Found> {
+		let mut found: Vec<Found> = bars.iter().map(|(name, at)| found_item(name, &[name], *at)).collect();
+		found.push(found_item("reg:pop-key:m", &["reg:pop-key:m"], key));
+		found.push(found_item("reg:hang:m", &["reg:hang:m"], menu));
+		found.push(found_item("reg:menu:m", &["reg:hang:m", "reg:menu:m"], menu));
+		found
+	}
+
+	#[test]
+	fn hanging_catches_a_menu_off_its_bar_or_its_key() {
+		let window = size(px(1200.), px(800.));
+		let bar = [("reg:top-bar", (0., 0., 1200., 48.))];
+		let key = (1000., 6., 60., 36.);
+		assert!(hanging(&hanging_menu(&bar, key, (810., 48., 250., 200.)), window).is_empty(), "a menu at the bar's edge with its right side on the key's passes");
+		assert_eq!(hanging(&hanging_menu(&bar, key, (810., 52., 250., 200.)), window).len(), 1, "a menu 4 pt under the bar's edge fails");
+		assert_eq!(hanging(&hanging_menu(&bar, key, (800., 48., 250., 200.)), window).len(), 1, "a menu lined up with neither side of its key fails");
+		let by_the_edge = (1150., 6., 50., 36.);
+		assert!(hanging(&hanging_menu(&bar, by_the_edge, (942., 48., 250., 200.)), window).is_empty(), "a menu the window's edge pushed in passes");
+	}
+
+	#[test]
+	fn hanging_reads_the_line_of_a_two_line_bar_that_holds_the_key() {
+		let window = size(px(800.), px(800.));
+		let bars = [("reg:top-bar", (0., 0., 800., 96.)), ("reg:top-bar:upper", (0., 0., 800., 48.)), ("reg:top-bar:lower", (0., 48., 800., 48.))];
+		let key = (600., 6., 60., 36.);
+		assert!(hanging(&hanging_menu(&bars, key, (410., 48., 250., 200.)), window).is_empty(), "a menu at the edge of the key's line passes");
+		assert_eq!(hanging(&hanging_menu(&bars, key, (410., 96., 250., 200.)), window).len(), 1, "a menu at the edge of the whole bar fails");
+	}
+
+	#[test]
+	fn hanging_reports_a_key_in_no_bar_and_leaves_floating_pop_ups_alone() {
+		let window = size(px(1200.), px(800.));
+		let bar = [("reg:top-bar", (0., 0., 1200., 48.))];
+		let below_the_bar = (600., 300., 60., 36.);
+		assert_eq!(hanging(&hanging_menu(&bar, below_the_bar, (410., 336., 250., 200.)), window).len(), 1, "a hanging menu whose key sits in no bar fails");
+		let mut floating = hanging_menu(&bar, below_the_bar, (600., 340., 250., 200.));
+		for element in &mut floating {
+			element.name = element.name.replace("reg:hang:", "reg:popup:");
+		}
+		assert!(hanging(&floating, window).is_empty(), "a floating pop-up is not rule 13's");
+	}
+
+	#[test]
+	fn key_in_sight_catches_a_pop_up_over_its_key() {
+		let pop_up = |at: At| vec![found_item("reg:pop-key:f", &["reg:pop-key:f"], (100., 100., 80., 32.)), found_item("reg:popup:f", &["reg:popup:f"], at)];
+		assert_eq!(key_in_sight(&pop_up((100., 120., 250., 200.))).len(), 1, "a pop-up drawn over its key fails");
+		assert!(key_in_sight(&pop_up((100., 136., 250., 200.))).is_empty(), "a pop-up 4 pt under its key passes");
+		assert!(key_in_sight(&pop_up((100., 0., 250., 96.))).is_empty(), "a pop-up 4 pt above its key passes");
 	}
 
 	#[test]

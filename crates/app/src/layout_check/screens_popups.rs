@@ -235,7 +235,6 @@ impl Render for MenuOverDialog {
 				square: None,
 				label: "Action".into(),
 				end: None,
-				tip: None,
 				danger: false,
 				on_pick: Rc::new(move |_, _| picked.set(true)),
 			}];

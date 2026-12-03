@@ -103,6 +103,14 @@ pub(crate) struct BarTones {
 	pub(crate) soon: Hsla,
 }
 
+impl BarTones {
+	/// The rim of a floating menu or card: where the look rings its pop-ups at all (dark looks, not
+	/// Paper), the bar's border tone, as `.dark .lh-popup` does.
+	pub(crate) fn pop_rim(&self) -> Hsla {
+		if self.rim == self.fill { self.fill } else { self.border }
+	}
+}
+
 /// A ring of `width` in `color`, `outside` the thing it rings, for keyboard focus only.
 #[derive(Clone, Copy)]
 pub(crate) struct Ring {

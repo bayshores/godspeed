@@ -29,13 +29,13 @@ pub(crate) enum PixelGlyph {
 	/// The window keys of the top bar on Windows and Linux.
 	Maximize,
 	Restore,
-	/// A space's subject icon, by its name in `SPACE_ICONS`.
-	Subject(&'static str),
+	/// A space's icon, by its name in `SPACE_ICONS`.
+	SpaceIcon(&'static str),
 }
 
-/// Each subject icon as an 11 by 11 grid; a name this list does not hold shows the open book, as a
+/// Each space icon as an 11 by 11 grid; a name this list does not hold shows the open book, as a
 /// space without an icon does.
-fn subject_rows(name: &str) -> &'static [&'static str] {
+fn space_icon_rows(name: &str) -> &'static [&'static str] {
 	match name {
 		"cpu" => &["..#.#.#.#..", ".#########.", "##.......##", ".#.#####.#.", "##.#####.##", ".#.#####.#.", "##.#####.##", ".#.#####.#.", "##.......##", ".#########.", "..#.#.#.#.."],
 		"code" => &["...........", "...........", "......#....", "..#...#.#..", ".#...#...#.", "#....#....#", ".#...#...#.", "..#.#...#..", "....#......", "...........", "..........."],
@@ -103,7 +103,7 @@ impl PixelGlyph {
 			PixelGlyph::PencilSmall => &["....#.", "...###", "..###.", ".###..", "##....", "#....."],
 			PixelGlyph::Maximize => &["#####", "#...#", "#...#", "#...#", "#####"],
 			PixelGlyph::Restore => &["..####", "..#..#", "####.#", "#..###", "#..#..", "####.."],
-			PixelGlyph::Subject(name) => subject_rows(name),
+			PixelGlyph::SpaceIcon(name) => space_icon_rows(name),
 		}
 	}
 
@@ -286,15 +286,15 @@ mod tests {
 	}
 
 	#[test]
-	fn every_subject_icon_has_its_own_eleven_by_eleven_grid() {
-		let book = subject_rows("book-open");
+	fn every_space_icon_has_its_own_eleven_by_eleven_grid() {
+		let book = space_icon_rows("book-open");
 		for (name, _) in gs_core::contracts::space::SPACE_ICONS {
-			let rows = PixelGlyph::Subject(name).rows();
+			let rows = PixelGlyph::SpaceIcon(name).rows();
 			assert_eq!(rows.len(), 11, "{name} is not 11 rows");
 			assert!(rows.iter().all(|row| row.len() == 11), "{name} has a row that is not 11 wide");
 			assert!(name == "book-open" || rows != book, "{name} falls back to the open book");
 		}
-		assert_eq!(metrics(PixelGlyph::Subject("cpu"), 22., Rotation::Deg0), (2., 22., 22.), "a subject icon draws 22 points at 2 points a pixel");
+		assert_eq!(metrics(PixelGlyph::SpaceIcon("cpu"), 22., Rotation::Deg0), (2., 22., 22.), "a space icon draws 22 points at 2 points a pixel");
 	}
 
 	#[test]

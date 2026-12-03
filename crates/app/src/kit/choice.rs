@@ -297,7 +297,6 @@ fn select_with(spec: SelectSpec, fill_rest: gpui_kit::Hsla, on_pick: OnPickIndex
 				square: None,
 				end: (spec.picked == Some(index)).then_some(MenuEnd::Picked),
 				label: opt.label,
-				tip: None,
 				danger: false,
 				on_pick: Rc::new(move |window, cx| on_pick(index, window, cx)),
 			}

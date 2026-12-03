@@ -6,26 +6,29 @@
 //! its key, has no rim, is square where it meets the bar, grows down out of it (220 ms) with the
 //! bar stepping out into it on both sides, and its menu rows arrive after it, top first.
 
-use std::cell::Cell;
+mod place;
+mod surface;
+
 use std::collections::HashMap;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::base::actions::{Cancel, Confirm};
-use gpui_kit::base::{ElementExt as _, Popup, Selectable};
+use gpui_kit::base::Selectable;
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Bounds, Context, ElementId, Entity, FocusHandle, Global, Hsla, KeyDownEvent, MouseButton, Pixels, Role, SharedString, TestSupportExt as _, WeakEntity, Window, WindowId, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Context, ElementId, Entity, FocusHandle, Global, KeyDownEvent, MouseButton, Pixels, Role, SharedString, TestSupportExt as _, WeakEntity, Window, div, px};
 
-use super::pixel::{self, NOOK_SIZE, NookKind, SHEET_STEP};
-use super::reg;
 use crate::look::ActiveLook as _;
-use crate::look::moves::Move;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
+use place::{Placed, placed};
+pub(crate) use place::{Bar, bar_span};
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use place::POPUP_EDGE;
+pub(crate) use surface::{Size, Surface, surface};
 
 const TRIGGER_CONTEXT: &str = "Popover";
 const CONTENT_CONTEXT: &str = "PopoverContent";
-const OFFSET: Pixels = px(4.);
 
 /// What a pop-up opens from. Open, a key drops its tooltip, so the tip never covers its own pop-up
 /// (a native `title` stays hidden after the press the same way).
@@ -33,37 +36,6 @@ pub(crate) trait Trigger: Selectable + IntoElement + 'static {
 	fn opened(self) -> Self {
 		self
 	}
-}
-
-/// Where a bar was last drawn, down the window: its top and its lower edge.
-type BarSpan = Rc<Cell<Option<(Pixels, Pixels)>>>;
-
-/// Each bar a pop-up can hang from, per window. The span itself is the bar's element state, so it
-/// goes when the bar stops being drawn or its window closes, and a gone bar is never read.
-#[derive(Default)]
-struct Bars(HashMap<(WindowId, &'static str), Weak<Cell<Option<(Pixels, Pixels)>>>>);
-
-impl Global for Bars {}
-
-/// The span of the bar `name` (the top bar, a line of it, the menu row), for the pop-ups that hang
-/// from a key in it. Call it while drawing the bar and set it from the bar's prepaint.
-pub(crate) fn bar_span(name: &'static str, window: &mut Window, cx: &mut App) -> BarSpan {
-	let span = window.use_keyed_state(ElementId::Name(format!("bar-span:{name}").into()), cx, |_, _| Rc::new(Cell::new(None))).read(cx).clone();
-	let id = window.window_handle().window_id();
-	let bars = &mut cx.default_global::<Bars>().0;
-	bars.retain(|_, span| span.strong_count() > 0);
-	bars.insert((id, name), Rc::downgrade(&span));
-	span
-}
-
-/// The lower edge of the bar that holds a key drawn at `key`, when one does.
-fn bar_edge(key: Bounds<Pixels>, window: &Window, cx: &App) -> Option<Pixels> {
-	let id = window.window_handle().window_id();
-	let middle = key.center().y;
-	cx.try_global::<Bars>()?.0.iter().filter(|((window_id, _), _)| *window_id == id).find_map(|(_, span)| {
-		let (top, bottom) = span.upgrade()?.get()?;
-		(top <= middle && middle <= bottom).then_some(bottom)
-	})
 }
 
 /// Live open/leave phase handed to a pop-up body so hanging menus and peek sheets can animate
@@ -241,59 +213,6 @@ pub(crate) struct HostSpec {
 	pub(crate) on_key: Option<OnKey>,
 }
 
-/// What a pop-up saw last frame: its key, and its own size once it was drawn.
-#[derive(Default, Clone, Copy)]
-struct Seen {
-	key: Option<Bounds<Pixels>>,
-	size: Option<gpui_kit::Size<Pixels>>,
-}
-
-/// The Kit's pop-up around `trigger`, and the anchor it was placed by. A hanging one is held down to
-/// the lower edge of the bar holding its key. Any other floats `OFFSET` off its key on `anchor`'s
-/// side, or on the other side when only that one has room for it, so it never covers its key.
-fn placed<T: Trigger>(id: &str, anchor: Anchor, hang: bool, trigger: T, window: &mut Window, cx: &mut App) -> (Popup, Anchor) {
-	// The key as last drawn: the key itself while closed, so the first open frame is close, then the
-	// box the Kit anchors to, which can round half a point apart from it.
-	let seen = window.use_keyed_state(ElementId::Name(format!("popup-seen:{id}").into()), cx, |_, _| Rc::new(Cell::new(Seen::default()))).read(cx).clone();
-	let (anchor, offset) = if hang {
-		let to_bar = seen.get().key.and_then(|key| bar_edge(key, window, cx).map(|edge| (edge - key.bottom()).max(px(0.))));
-		(anchor, to_bar.unwrap_or(px(0.)))
-	} else {
-		(fitted(anchor, seen.get(), window.viewport_size().height), OFFSET)
-	};
-	// The layout check finds a pop-up's key by this region.
-	let key = div().id(reg(&format!("pop-key:{id}"))).when(hang, |key| key.flex().flex_none()).child(trigger).on_prepaint({
-		let seen = seen.clone();
-		move |key, _, _| seen.set(Seen { key: Some(key), ..seen.get() })
-	});
-	let popup = Popup::new(SharedString::from(format!("popup:{id}")), key.test_support().into_any_element())
-		.anchor(anchor)
-		.offset(offset)
-		.on_position(move |at, key| seen.set(Seen { key: Some(key), size: Some(at.bounds.size) }));
-	(popup, anchor)
-}
-
-/// `anchor`, or its mirror above or below the key when the pop-up of the size last drawn has no
-/// room on `anchor`'s side and the other side has more.
-fn fitted(anchor: Anchor, seen: Seen, window_h: Pixels) -> Anchor {
-	let (Some(key), Some(size)) = (seen.key, seen.size) else { return anchor };
-	let below = window_h - px(POPUP_EDGE) - key.bottom() - OFFSET;
-	let above = key.top() - px(POPUP_EDGE) - OFFSET;
-	let (mirror, here, there) = match anchor {
-		Anchor::TopLeft => (Anchor::BottomLeft, below, above),
-		Anchor::TopCenter => (Anchor::BottomCenter, below, above),
-		Anchor::TopRight => (Anchor::BottomRight, below, above),
-		Anchor::BottomLeft => (Anchor::TopLeft, above, below),
-		Anchor::BottomCenter => (Anchor::TopCenter, above, below),
-		Anchor::BottomRight => (Anchor::TopRight, above, below),
-		Anchor::LeftCenter | Anchor::RightCenter => return anchor,
-	};
-	if size.height > here && there > here { mirror } else { anchor }
-}
-
-/// Where the Kit keeps a pop-up from the window's edge.
-const POPUP_EDGE: f32 = 8.;
-
 /// Anchors a pop-up surface to `trigger`, owning open/leave motion, focus capture and return, Esc
 /// and outside press. `body` receives `(control, phase, window, cx)`.
 pub(crate) fn host<T>(
@@ -324,7 +243,7 @@ where
 	let selected = trigger.is_selected() || is_open;
 	let trigger = trigger.selected(selected);
 	let trigger = if is_open { trigger.opened() } else { trigger };
-	let (popup, anchor) = placed(&spec.id, spec.anchor, spec.hang, trigger, window, cx);
+	let Placed { popup, anchor, sized } = placed(&spec.id, spec.anchor, spec.hang, trigger, window, cx);
 	let popup = popup
 		.key_context(TRIGGER_CONTEXT)
 		.on_action({
@@ -363,6 +282,14 @@ where
 			_ => (1., px(0.)),
 		}
 	};
+	// Not yet sized, a floating pop-up cannot pick its side, so it may lie over its key for this one
+	// frame: it is drawn unseen until the next, once the Kit has measured it.
+	let opacity = if spec.hang || sized {
+		opacity
+	} else {
+		window.request_animation_frame();
+		0.
+	};
 	let control = PopupControl { state: state.clone(), parent };
 	let surface = body(control.clone(), phase, window, cx);
 	let wrapped = div().relative().top(offset_y).opacity(opacity).child(surface);
@@ -370,8 +297,10 @@ where
 		return popup.content(wrapped).into_any_element();
 	}
 	let on_key = spec.on_key;
+	// The layout check tells a hanging pop-up (`reg:hang:`) from a floating one (`reg:popup:`).
+	let kind = if spec.hang { "hang" } else { "popup" };
 	let content = div()
-		.id(ElementId::Name(format!("reg:popup:{}", spec.id).into()))
+		.id(ElementId::Name(format!("reg:{kind}:{}", spec.id).into()))
 		.role(Role::Dialog)
 		.occlude()
 		.tab_group()
@@ -399,69 +328,6 @@ where
 		.child(wrapped)
 		.test_support();
 	popup.content(content).into_any_element()
-}
-
-/// How a pop-up's surface is drawn: its fill, the rim it has while floating, and its size.
-pub(crate) struct Surface {
-	pub(crate) fill: Hsla,
-	pub(crate) rim: Hsla,
-	pub(crate) size: Size,
-}
-
-/// A pop-up's width and its padding across and down.
-#[derive(Clone, Copy)]
-pub(crate) struct Size {
-	pub(crate) width: Pixels,
-	pub(crate) across: Pixels,
-	pub(crate) down: Pixels,
-}
-
-impl Size {
-	/// The same padding on every side.
-	pub(crate) fn even(width: Pixels, padding: Pixels) -> Size {
-		Size { width, across: padding, down: padding }
-	}
-}
-
-/// `body` on a pop-up's surface, the region `reg:<name>`. Floating, it has four stepped corners
-/// and its rim. Hanging (`phase` given), it has no rim, is square on top, grows down to its full
-/// height and the bar steps out into it on both sides, as `.lh-hang` and `.lh-hang-body` do.
-pub(crate) fn surface(name: &str, look: Surface, hang: Option<PopupPhase>, body: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
-	let reg_id = reg(name);
-	let max_w = (window.viewport_size().width - px(16.)).max(px(140.));
-	let width = look.size.width.min(max_w);
-	let corners = if hang.is_some() { [0., 0., SHEET_STEP, SHEET_STEP] } else { [SHEET_STEP; 4] };
-	let rim = (hang.is_none() && look.rim != look.fill).then_some(look.rim);
-	let box_ = div().relative().w(width).px(look.size.across).py(look.size.down).child(pixel::stepped_popup_backdrop(look.fill, rim, corners)).child(body);
-	let Some(phase) = hang else {
-		return box_.id(reg_id).test_support().into_any_element();
-	};
-	let full_h = window.use_keyed_state(ElementId::Name(format!("popup-h:{name}").into()), cx, |_, _| Rc::new(Cell::new(None::<Pixels>))).read(cx).clone();
-	let (reveal, nook_share) = hang_progress(phase, window, cx);
-	let measure = full_h.clone();
-	let box_ = box_.on_prepaint(move |bounds, _, _| measure.set(Some(bounds.size.height)));
-	// Unmeasured, it shows nothing for its first frame rather than its full height.
-	let clipped = if reveal < 0.999 { div().id(reg_id).w(width).h(full_h.get().unwrap_or(px(0.)) * reveal).overflow_hidden().child(box_) } else { div().id(reg_id).w(width).child(box_) };
-	let nook_h = px(NOOK_SIZE * nook_share);
-	let shown = nook_share > 0.01;
-	let left = shown.then(|| div().absolute().top_0().left(px(-NOOK_SIZE)).h(nook_h).overflow_hidden().child(pixel::nook(NookKind::TopRight, look.fill)));
-	let right = shown.then(|| div().absolute().top_0().right(px(-NOOK_SIZE)).h(nook_h).overflow_hidden().child(pixel::nook(NookKind::TopLeft, look.fill)));
-	div().relative().children(left).children(right).child(clipped.test_support()).into_any_element()
-}
-
-/// How far a hanging surface has grown down and its nooks in, each 0 to 1.
-fn hang_progress(phase: PopupPhase, window: &mut Window, cx: &App) -> (f32, f32) {
-	let (enter, leave, nook_in): (Move, Move, Move) = {
-		let moves = &cx.look().moves;
-		(moves.dialog.enter, moves.pop.leave, moves.hover.enter)
-	};
-	if !phase.open {
-		let left = phase.closing.map_or(1., |m| m.at(leave, Duration::ZERO, Travel::Place, window, cx));
-		let nook = phase.closing.map_or(1., |m| m.at(leave, Duration::ZERO, Travel::Tone, window, cx));
-		return (1. - left, 1. - nook);
-	}
-	let Some(opened) = phase.opened else { return (1., 1.) };
-	(opened.at(enter, Duration::ZERO, Travel::Place, window, cx), opened.at(nook_in, Duration::ZERO, Travel::Place, window, cx))
 }
 
 /// A pop-up card floating off `trigger`, in the look's `card` size.

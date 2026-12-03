@@ -281,7 +281,7 @@ fn row_state_slot(ctx: RowContext<'_>, file: &SpaceFile, state: &FileRowState, w
 }
 
 fn row_menu_item(id: String, label: impl Into<SharedString>, danger: bool, on_pick: impl Fn(&mut Window, &mut App) + 'static) -> MenuItem {
-	MenuItem { id: id.into(), square: None, label: label.into(), end: None, tip: None, danger, on_pick: Rc::new(on_pick) }
+	MenuItem { id: id.into(), square: None, label: label.into(), end: None, danger, on_pick: Rc::new(on_pick) }
 }
 
 fn row_more_menu(page: &Entity<FilesPage>, file: &SpaceFile, disabled: bool, window: &mut Window, cx: &mut App) -> AnyElement {
