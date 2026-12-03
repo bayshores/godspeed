@@ -2,6 +2,8 @@
 //! installed plugin's page and a teacher's demo.
 
 mod demo;
+#[cfg(target_os = "linux")]
+mod gtk_host;
 pub(crate) mod headless_probe;
 mod page_window;
 mod plugin_session;
@@ -9,6 +11,15 @@ mod plugin_talk;
 mod scheme;
 
 pub(crate) use demo::{DemoEvent, DemoSession};
+#[cfg(target_os = "linux")]
+pub(crate) use gtk_host::left as gtk_left;
 pub(crate) use page_window::{PageEvent, PageWindow};
 pub(crate) use plugin_session::{PluginSession, PluginSessionEvent};
 pub(crate) use plugin_talk::Handshake;
+
+/// The window a page's web view lives in: a gpui window of its own, or on Linux, where gpui's window
+/// has no handle wry can draw in, a GTK one.
+#[cfg(not(target_os = "linux"))]
+type Host = gpui_kit::AnyWindowHandle;
+#[cfg(target_os = "linux")]
+type Host = gtk_host::GtkHost;

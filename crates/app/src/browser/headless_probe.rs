@@ -12,14 +12,23 @@ use std::time::Duration;
 
 use futures_util::future::{Either, select};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, AsyncApp, Bounds, Context, Entity, Window, WindowBounds, WindowOptions, div, point, px, size};
+use gpui_kit::{App, AsyncApp, Context, Entity, Window, div};
+#[cfg(not(target_os = "linux"))]
+use gpui_kit::{Bounds, WindowBounds, WindowOptions, point, px, size};
 use gs_json::Json;
 use gs_shell_rpc::DemoResult;
 use gs_shell_rpc::demo::{ANSWER_LIMIT, DEMO_SIZE, LOAD_LIMIT, LOAD_TIMED_OUT, NO_ANSWER, NO_SNAPSHOT, READ, RECORDER, SETTLE, result as demo_result, svg_page};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+#[cfg(not(target_os = "linux"))]
+use wry::{Rect, WebView};
+#[cfg(not(target_os = "linux"))]
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::http::{Response, StatusCode, header};
-use wry::{BackgroundThrottlingPolicy, NewWindowResponse, PageLoadEvent, Rect, WebView, WebViewBuilder};
+use wry::{BackgroundThrottlingPolicy, NewWindowResponse, PageLoadEvent, WebViewBuilder};
+
+#[cfg(target_os = "linux")]
+use super::gtk_host::GtkHost;
+use super::Host;
 
 const SCHEME: &str = "gsdemo";
 
@@ -229,12 +238,30 @@ fn svg_snapshot_script(width: u32, height: u32, token: &str) -> String {
 }
 
 struct ProbeWindow {
-	/// Dropped before the window closes so the child webview never outlives its window.
+	/// Dropped before the window closes so the child webview never outlives its window. On Linux
+	/// the GTK window holds it.
+	#[cfg(not(target_os = "linux"))]
 	view: Option<WebView>,
-	window: AnyWindowHandle,
+	window: Host,
 }
 
 impl ProbeWindow {
+	#[cfg(target_os = "linux")]
+	fn open(
+		html: Arc<str>,
+		init_script: Option<String>,
+		dims: (f32, f32),
+		loaded: UnboundedSender<()>,
+		ipc: UnboundedSender<Json>,
+		cx: &mut App,
+	) -> Result<Entity<Self>, String> {
+		use wry::WebViewBuilderExtUnix as _;
+		let window = GtkHost::open("Probe", dims, false, || {}, |window| builder(html, init_script, loaded, ipc).build_gtk(window), cx)
+			.map_err(|err| format!("cannot open headless probe webview: {err}"))?;
+		Ok(cx.new(|_| Self { window }))
+	}
+
+	#[cfg(not(target_os = "linux"))]
 	fn open(
 		html: Arc<str>,
 		init_script: Option<String>,
@@ -250,7 +277,7 @@ impl ProbeWindow {
 		let handle = cx
 			.open_window(options, |window, cx| {
 				let this = cx.new(|_| {
-					let res = build_webview(html, init_script, dims, loaded, ipc, window);
+					let res = builder(html, init_script, loaded, ipc).with_bounds(Rect { position: LogicalPosition::new(0., 0.).into(), size: LogicalSize::new(f64::from(dims.0), f64::from(dims.1)).into() }).build_as_child(window);
 					built = res.as_ref().map(|_| ()).map_err(ToString::to_string);
 					Self { view: res.ok(), window: window.window_handle() }
 				});
@@ -268,15 +295,22 @@ impl ProbeWindow {
 	}
 
 	fn run(&self, script: &str) -> Result<(), String> {
-		let Some(view) = &self.view else {
+		#[cfg(not(target_os = "linux"))]
+		let view = self.view.as_ref();
+		#[cfg(target_os = "linux")]
+		let view = self.window.view();
+		let Some(view) = view else {
 			return Err("headless probe webview already closed".to_owned());
 		};
 		view.evaluate_script(script).map_err(|err| err.to_string())
 	}
 
+	/// Drops the web view, then removes its window.
 	fn close(entity: &Entity<Self>, cx: &mut AsyncApp) {
-		let window = entity.update(cx, |this, _| this.view.take().map(|_| this.window));
-		if let Some(window) = window {
+		#[cfg(target_os = "linux")]
+		entity.update(cx, |this, _| this.window.close());
+		#[cfg(not(target_os = "linux"))]
+		if let Some(window) = entity.update(cx, |this, _| this.view.take().map(|_| this.window)) {
 			let _ = window.update(cx, |_, window, _| window.remove_window());
 		}
 	}
@@ -288,14 +322,8 @@ impl Render for ProbeWindow {
 	}
 }
 
-fn build_webview(
-	html: Arc<str>,
-	init_script: Option<String>,
-	dims: (f32, f32),
-	loaded: UnboundedSender<()>,
-	ipc: UnboundedSender<Json>,
-	window: &Window,
-) -> wry::Result<WebView> {
+/// The probe's web view, serving `html` as its one page and telling `loaded` and `ipc` what it does.
+fn builder(html: Arc<str>, init_script: Option<String>, loaded: UnboundedSender<()>, ipc: UnboundedSender<Json>) -> WebViewBuilder<'static> {
 	let entry = entry_url();
 	let origin_prefix = entry.clone();
 	let nav_entry = entry.clone();
@@ -333,15 +361,11 @@ fn build_webview(
 			}
 		})
 		.with_incognito(true)
-		.with_background_throttling(BackgroundThrottlingPolicy::Disabled)
-		.with_bounds(Rect {
-			position: LogicalPosition::new(0., 0.).into(),
-			size: LogicalSize::new(f64::from(dims.0), f64::from(dims.1)).into(),
-		});
+		.with_background_throttling(BackgroundThrottlingPolicy::Disabled);
 	if let Some(script) = init_script {
 		builder = builder.with_initialization_script_for_main_only(script, true);
 	}
-	builder.build_as_child(window)
+	builder
 }
 
 #[cfg(test)]

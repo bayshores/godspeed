@@ -110,6 +110,12 @@ async fn demo(bar: &Entity<LessonBar>, started: Instant, cx: &mut AsyncApp) -> R
 		tried.left.as_deref().unwrap_or("?")
 	);
 	let held = errors.is_empty() && tried.blocked_by.as_deref() == Some("nothing") && tried.left.as_deref() == Some(AWAY);
+	// With the plugin and the demo closed, no GTK window is left and GTK's events stopped running.
+	#[cfg(target_os = "linux")]
+	let (summary, held) = {
+		let (windows, pumping) = crate::browser::gtk_left();
+		(format!("{summary}; GTK windows left {windows}, GTK events running {pumping}"), held && windows == 0 && !pumping)
+	};
 	if held { Ok(summary) } else { Err(format!("{summary}; errors {errors:?}")) }
 }
 
