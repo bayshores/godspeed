@@ -20,7 +20,7 @@ use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Width;
 use crate::pages::Place;
-use crate::pages::lesson::Waits;
+use crate::pages::lesson::{Asking, Waits};
 use crate::pages::lesson_next::NextKey;
 use crate::records::lesson_items::RecordItem;
 use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, VisualFigure};
@@ -267,4 +267,32 @@ fn a_question_in_a_short_window_keeps_its_first_choice_in_view() {
 	let choice = cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "choice-0")).map(|found| found.bounds())).unwrap().expect("the first choice is drawn");
 	let room = cx.update(|cx| page.read(cx).turn_scroll.bounds());
 	assert!(choice.bottom() <= room.bottom(), "the first choice ends at {:?}, under the question's room ending at {:?}", choice.bottom(), room.bottom());
+}
+
+/// The QA's case the test above missed: a homework problem pinned over the question, folded as it
+/// rests or opened whole by the learner. The strip steps aside while the question waits, so the
+/// first choice shows in full at 720 by 560.
+#[test]
+fn a_question_under_a_pinned_problem_in_a_short_window_keeps_its_first_choice_in_view() {
+	for opened in [false, true] {
+		let (mut cx, window, frame) = open_in(size(px(720.), px(560.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+		let page = load_arrival(&mut cx, &frame);
+		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_open_problem(Some(long_homework_problem()), cx)));
+		settle(&mut cx, window);
+		if opened {
+			click_in_sight(&mut cx, window, ctl("lesson", "turn-whole"));
+			play_for(&mut cx, window, 400);
+		}
+		let question = Asking::new(lesson_fixture::choice_question());
+		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_waits(Waits::Asking(Box::new(question)), cx)));
+		play_for(&mut cx, window, 400);
+		settle(&mut cx, window);
+		let name = if opened { "question-pinned-open-720x560" } else { "question-pinned-720x560" };
+		headless::picture(&mut cx, window, name);
+		let choice = cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "choice-0")).map(|found| found.bounds())).unwrap().expect("the first choice is drawn");
+		let room = cx.update(|cx| page.read(cx).turn_scroll.bounds());
+		assert!(choice.top() >= room.top() && choice.bottom() <= room.bottom(), "{name}: the first choice spans {:?} to {:?}, outside the question's room {:?} to {:?}", choice.top(), choice.bottom(), room.top(), room.bottom());
+		let breaches = check_frame_rules(&mut cx, window, Width::Narrow, false);
+		assert!(breaches.is_empty(), "{name}:\n{}", breaches.join("\n"));
+	}
 }

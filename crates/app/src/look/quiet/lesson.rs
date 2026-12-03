@@ -332,7 +332,10 @@ fn place_of(mode: BookMode) -> TurnPlace {
 fn one_column(parts: &Parts<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let measured = parts.measured.clone();
 	let column_w = px((parts.geom.pair_w - 2. * SHEET_SIDE).min(MEASURE));
-	let strip = parts.seen.open_problem.as_ref().filter(|_| parts.place == TurnPlace::Pinned).map(|problem| {
+	// In a short window a waiting question takes the whole column: the strip steps aside with the
+	// conversation, so the question's first choice shows, and glides back once the question is gone.
+	let question_alone = matches!(parts.seen.waits, Waits::Asking(_)) && is_short(window);
+	let strip = parts.seen.open_problem.as_ref().filter(|_| parts.place == TurnPlace::Pinned && !question_alone).map(|problem| {
 		let room = *measured.read(cx);
 		let chrome = strip_chrome(cx);
 		let open_cap = strip_open_cap(room.area, room.foot, chrome);
