@@ -99,25 +99,43 @@ fn changed_outside(a: &Picture, b: &Picture, bounds: Bounds<Pixels>, skip: &[Bou
 		.collect()
 }
 
-/// A failed comparison said in words: how many pixels changed in each smallest named part, and
-/// the first of them, so one rare failure shows its cause.
+/// How many changed pixels are named, so even a page-wide change says itself quickly.
+const NAMED_PIXELS: usize = 2000;
+
+/// A failed comparison said in words: how many pixels changed, and for the parts holding most of
+/// the first `NAMED_PIXELS`, the count and first spot in each smallest visible part (its last two
+/// names), so one rare failure shows its cause.
 fn where_changed(cx: &mut HeadlessAppContext, window: AnyWindowHandle, changes: &[Point<Pixels>]) -> String {
-	let parts = cx.update_window(window, |_, window, _| window.elements().into_iter().filter_map(|el| Some((el.bounds(), el.path().last().cloned()?))).collect::<Vec<_>>()).unwrap();
+	let parts = cx
+		.update_window(window, |_, window, _| {
+			window
+				.elements()
+				.into_iter()
+				.filter(|el| el.visible())
+				.map(|el| {
+					let names: Vec<String> = el.path().iter().filter(|id| matches!(id, ElementId::Name(name) if !name.contains("::"))).map(ToString::to_string).collect();
+					(el.bounds(), names[names.len().saturating_sub(2)..].join(" > "))
+				})
+				.collect::<Vec<_>>()
+		})
+		.unwrap();
 	let area = |b: &Bounds<Pixels>| f32::from(b.size.width) * f32::from(b.size.height);
-	let named = |at: &Point<Pixels>| {
-		let inside = parts.iter().filter(|(bounds, _)| bounds.contains(at));
-		inside.min_by(|(a, _), (b, _)| area(a).total_cmp(&area(b))).map_or_else(|| "no named part".to_owned(), |(_, id)| format!("{id}"))
-	};
+	let named = |at: &Point<Pixels>| parts.iter().filter(|(bounds, _)| bounds.contains(at)).min_by(|(a, _), (b, _)| area(a).total_cmp(&area(b))).map_or_else(|| "no named part".to_owned(), |(_, name)| name.clone());
 	let mut by_part: Vec<(String, usize, Point<Pixels>)> = Vec::new();
-	for at in changes {
+	for at in changes.iter().take(NAMED_PIXELS) {
 		let name = named(at);
 		match by_part.iter_mut().find(|(part, _, _)| *part == name) {
 			Some((_, count, _)) => *count += 1,
 			None => by_part.push((name, 1, *at)),
 		}
 	}
-	let said: Vec<String> = by_part.iter().map(|(part, count, at)| format!("{count} in {part} from ({:.1}, {:.1})", f32::from(at.x), f32::from(at.y))).collect();
-	format!("{} pixels changed: {}", changes.len(), said.join(", "))
+	by_part.sort_by_key(|(_, count, _)| std::cmp::Reverse(*count));
+	let mut said: Vec<String> = by_part.iter().take(5).map(|(part, count, at)| format!("{count} in {part} from ({:.1}, {:.1})", f32::from(at.x), f32::from(at.y))).collect();
+	if by_part.len() > 5 {
+		said.push(format!("and {} more parts", by_part.len() - 5));
+	}
+	let of_first = if changes.len() > NAMED_PIXELS { format!(", of the first {NAMED_PIXELS}") } else { String::new() };
+	format!("{} pixels changed{of_first}: {}", changes.len(), said.join(", "))
 }
 
 /// Of the ink inside `bounds`, the share that is a blend of ink and background: the soft edge. Text
