@@ -52,7 +52,7 @@ Homework mode gives hints but won't hand you the answer, and there are mock exam
 
 You need Claude Code 2.1.331+ or Codex 0.169.0+, and macOS 14 or newer on a Mac. Windows will warn you that the app isn't signed yet (More info, then Run anyway), and Linux also has a [.deb](https://github.com/bayshores/godspeed/releases/latest/download/godspeed-linux-x64.deb).
 
-godspeed runs your agent in its own `~/godspeed` folder without your plugins and MCP servers, so lessons stay out of your normal chats and don't drag extra tokens along. Everything stays on your computer as plain files with no account, but it isn't offline, since your agent still talks to Claude or OpenAI like it normally does.
+godspeed runs your agent in its own `~/godspeed` folder without your plugins and MCP servers, so lessons stay out of your normal chats and don't drag extra tokens along. It isn't offline though, since your agent still talks to Claude or OpenAI like it normally does.
 
 ## Where it came from
 
