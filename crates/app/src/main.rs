@@ -42,7 +42,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, QuitMode, TitlebarOptions, WindowOptions, WindowingRequest};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, QuitMode, WindowingRequest};
 
 use crate::frame::{Frame, window as frame_window};
 use crate::kit::icons::AppAssets;
@@ -51,11 +51,6 @@ use crate::updater::UpdaterHandle;
 use crate::view_state::ViewStateStore;
 
 fn open_window(app: Arc<gs_services::App>, mode: Mode, updater: Option<UpdaterHandle>, cx: &mut App) -> Result<(AnyWindowHandle, Entity<Frame>), String> {
-	// Only the Mac's windows have buttons the look places.
-	#[cfg(target_os = "macos")]
-	let buttons = Some(look::quiet::traffic_lights());
-	#[cfg(not(target_os = "macos"))]
-	let buttons = None;
 	let hidden = mode != Mode::Shown;
 	let (view_state, window_bounds) = if mode == Mode::Shown {
 		let store = ViewStateStore::load(ViewStateStore::path_in(&app.paths.data));
@@ -64,15 +59,7 @@ fn open_window(app: Arc<gs_services::App>, mode: Mode, updater: Option<UpdaterHa
 	} else {
 		(ViewStateStore::in_memory(), frame_window::default_bounds(cx))
 	};
-	let options = WindowOptions {
-		// The look draws its own top band, with the window buttons where it puts them.
-		titlebar: Some(TitlebarOptions { title: Some("godspeed".into()), appears_transparent: true, traffic_light_position: buttons }),
-		window_bounds: Some(window_bounds),
-		window_min_size: Some(frame_window::min_size()),
-		show: !hidden,
-		focus: !hidden,
-		..Default::default()
-	};
+	let options = frame_window::main_window_options(window_bounds, hidden);
 	let live_shown = mode == Mode::Shown;
 	gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Frame::launch(app, view_state, live_shown, updater, window, cx)))
 		.map_err(|err| format!("cannot open the window: {err}"))
