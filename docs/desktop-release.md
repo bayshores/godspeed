@@ -154,7 +154,7 @@ A run can restore a cache saved on its own branch or tag, or on main. A cache sa
 | When the rehearsal on main runs | Why |
 |---|---|
 | A push to main changes `Cargo.lock`, a `Cargo.toml`, `rust-toolchain.toml` or `release.yml` | The cache key changes; CI's `release-cache` job starts it. |
-| A push to main finds no Intel Mac or Windows release cache on main | GitHub deleted it, or it was never made (the first push after this setup); CI's `release-cache` job starts it, unless a rehearsal on main is already running. |
+| A push to main finds no Intel Mac or Windows release cache on main | GitHub deleted it, or it was never made (the first push after this setup); CI's `release-cache` job starts it, unless a rehearsal on main is running or started in the last 24 hours. All the caches need more than 10 GB, so a release cache is often pushed out; before a release, warm it as below. |
 | Every Monday at 13:30 UTC | GitHub deletes caches unused for 7 days. |
 | By hand, **Run workflow** on main | Whenever the cache is cold. |
 
