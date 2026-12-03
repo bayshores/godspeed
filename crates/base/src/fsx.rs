@@ -177,6 +177,28 @@ pub fn remove_dir_if_present(dir: &Path) -> Result<(), String> {
 	}
 }
 
+/// Copies the files and folders under `from` into the new folder `to`; a link is never followed.
+pub fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
+	std::fs::create_dir(to)?;
+	for entry in std::fs::read_dir(from)? {
+		let entry = entry?;
+		let target = to.join(entry.file_name());
+		let kind = entry.file_type()?;
+		if kind.is_dir() {
+			copy_dir(&entry.path(), &target)?;
+		} else if kind.is_file() {
+			copy_synced(&entry.path(), &target)?;
+		}
+	}
+	Ok(())
+}
+
+/// A copy that is on the disk before anything renames it into place.
+pub fn copy_synced(from: &Path, to: &Path) -> io::Result<()> {
+	std::fs::copy(from, to)?;
+	std::fs::File::open(to)?.sync_all()
+}
+
 /// Removes a file or folder the app made and no longer needs: the temp file of a write that
 /// failed, a cache entry, the folder of a finished run. Nothing reads it again, so a failure is
 /// logged with the caller's place and not passed up; one already gone is no failure.

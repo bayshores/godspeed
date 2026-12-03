@@ -2,7 +2,8 @@
 //! - macOS: unpacks `.app.tar.gz` into a sibling staging dir, replaces the enclosing `.app` bundle
 //!   with backup/rollback (falling back to an admin prompt if not writable), and optionally relaunches.
 //! - Windows: writes the verified `-setup.exe` to temp and launches NSIS in passive mode.
-//! - Linux: atomically replaces `$APPIMAGE` when running as an AppImage, or skips cleanly for `.deb`.
+//! - Linux: atomically replaces `$APPIMAGE` when running as an AppImage, or installs the `.deb`
+//!   through `pkexec apt-get` when installed from one.
 
 #[cfg(any(test, target_os = "macos", target_os = "linux"))]
 use std::ffi::OsString;
@@ -343,7 +344,10 @@ fn install_linux(version: &str, bytes: &[u8], restart: bool) -> Result<(), Strin
 	use std::process::Command;
 
 	let Some(appimage_os) = std::env::var_os("APPIMAGE").filter(|v| !v.is_empty()) else {
-		eprintln!("updater: skipping install for {version} (not running from an AppImage)");
+		if super::verify::installed_from_deb() {
+			return install_deb(version, bytes, restart);
+		}
+		eprintln!("updater: skipping install for {version} (not running from an AppImage or the .deb)");
 		return Ok(());
 	};
 	let appimage = PathBuf::from(appimage_os);
@@ -373,6 +377,38 @@ fn install_linux(version: &str, bytes: &[u8], restart: bool) -> Result<(), Strin
 		eprintln!("updater error: couldn't relaunch updated AppImage: {err}");
 	}
 	Ok(())
+}
+
+/// Installs the downloaded `.deb` as root: pkexec asks for the password in the desktop's own
+/// prompt, and apt installs any library a newer version added, which `dpkg -i` would leave missing.
+#[cfg(target_os = "linux")]
+fn install_deb(version: &str, bytes: &[u8], restart: bool) -> Result<(), String> {
+	use std::process::Command;
+
+	if !is_deb(bytes) {
+		return Err("the Linux update is not a .deb package".to_owned());
+	}
+	let file = std::env::temp_dir().join(format!("godspeed-update-{version}-{}.deb", gs_base::ids::uuid()));
+	gs_base::fsx::write_atomic(&file, bytes, Some(0o644)).map_err(|err| format!("couldn't write the .deb update: {err}"))?;
+	let status = Command::new("pkexec").args(["apt-get", "install", "-y"]).arg(&file).status();
+	gs_base::fsx::remove_leftover(&file);
+	match status {
+		Ok(status) if status.success() => {}
+		Ok(status) => return Err(format!("the .deb update did not install (pkexec apt-get {status})")),
+		Err(err) => return Err(format!("couldn't run pkexec to install the .deb update: {err}")),
+	}
+	if restart
+		&& let Err(err) = Command::new(super::verify::DEB_BINARY).spawn()
+	{
+		eprintln!("updater error: couldn't relaunch the updated app: {err}");
+	}
+	Ok(())
+}
+
+/// A `.deb` is an `ar` archive whose first member is `debian-binary`.
+#[cfg(any(test, target_os = "linux"))]
+fn is_deb(bytes: &[u8]) -> bool {
+	bytes.starts_with(b"!<arch>\ndebian-binary")
 }
 
 #[cfg(test)]
@@ -544,6 +580,13 @@ mod tests {
 		unpack_tar_gz(&hardlink_archive, &dir3, true).unwrap();
 		assert_eq!(std::fs::read(dir3.join("Contents/MacOS/alias")).unwrap(), b"hello");
 		let _ = std::fs::remove_dir_all(&dir3);
+	}
+
+	#[test]
+	fn only_an_ar_archive_led_by_debian_binary_counts_as_a_deb() {
+		assert!(is_deb(b"!<arch>\ndebian-binary   1700000000  0     0     100644  4         `\n2.0\n"));
+		assert!(!is_deb(b"\x7fELF"));
+		assert!(!is_deb(b"!<arch>\nother"));
 	}
 
 	#[test]

@@ -36,6 +36,9 @@ export function gpuiAssetNames(platform, version) {
 export function parseCliFlags(argv) {
 	const flags = {
 		out: path.join(REPO_ROOT, "dist-gpui"),
+		// The packager's own files (the staged app, the installer script): never in `out`, which the
+		// release uploads whole.
+		work: path.join(REPO_ROOT, "target", "gpui-package"),
 		binary: null,
 		arch: process.arch === "arm64" ? "aarch64" : "x64",
 		skipSign: false,
@@ -49,6 +52,7 @@ export function parseCliFlags(argv) {
 	for (let i = 0; i < argv.length; i += 1) {
 		const arg = argv[i];
 		if (arg === "--out" && argv[i + 1]) flags.out = path.resolve(argv[++i]);
+		else if (arg === "--work" && argv[i + 1]) flags.work = path.resolve(argv[++i]);
 		else if (arg === "--binary" && argv[i + 1]) flags.binary = path.resolve(argv[++i]);
 		else if (arg === "--arch" && argv[i + 1]) flags.arch = argv[++i];
 		else if (arg === "--skip-sign") flags.skipSign = true;
@@ -60,7 +64,13 @@ export function parseCliFlags(argv) {
 		else if (arg === "--dry-run") flags.dryRun = true;
 		else throw new Error(`unknown option: ${arg}`);
 	}
+	if (isInside(flags.work, flags.out)) throw new Error(`--work (${flags.work}) must not be inside --out (${flags.out}), which holds only the downloads`);
 	return flags;
+}
+
+function isInside(child, parent) {
+	const rel = path.relative(parent, child);
+	return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
 /** Finds the built `godspeed-app` executable (explicit path, release target, or debug fallback). */
@@ -254,20 +264,42 @@ export function renderEntitlementsPlist() {
 `;
 }
 
+/** Where the Tauri app's installer (0.6.83 and before) put godspeed, so an update replaces it in place. */
+export const WINDOWS_INSTALL = {
+	dir: `$LOCALAPPDATA\\${APP_NAME}`,
+	/** Its default value holds the folder, which the Tauri installer let a learner change. */
+	dirKey: `Software\\bayshores\\${APP_NAME}`,
+	uninstallKey: `Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${APP_NAME}`,
+	uninstaller: "uninstall.exe",
+	shortcuts: [`$SMPROGRAMS\\${APP_NAME}.lnk`, `$DESKTOP\\${APP_NAME}.lnk`],
+	/** What the Tauri app installed beside godspeed.exe and this app no longer uses. */
+	tauriLeftovers: { files: ["godspeed-server.exe"], dirs: ["ui", "pdfjs-dist"] },
+};
+
+const WEBVIEW2_GUID = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+
 /**
- * Generates the per-user NSIS installer script reusing `crates/shell/nsis/hooks.nsh` and
- * supporting passive `/P`, `/UPDATE`, and `/R` (relaunch after update) flags.
+ * The per-user NSIS installer. It reuses `crates/shell/nsis/hooks.nsh` (which removes an Electron
+ * install) and takes the flags the Tauri updater and this app's updater pass: `/P` (passive),
+ * `/UPDATE` (keep shortcuts, skip WebView2) and `/R` (start the app when done). `installed` lists
+ * the staged top-level files and folders, which are all the uninstaller removes.
  */
-export function renderNsisScript({ version, stageDir, outExe, iconPath, hooksPath }) {
+export function renderNsisScript({ version, stageDir, outExe, iconPath, hooksPath, webView2Setup, installed }) {
 	const winPath = (p) => String(p).replaceAll("/", "\\");
 	const numericVersion = String(version).split("-")[0];
+	const w = WINDOWS_INSTALL;
+	const exe = `$INSTDIR\\${APP_NAME}.exe`;
+	const uninstallLines = installed
+		.map(({ name, dir }) => (dir ? `  RMDir /r "$INSTDIR\\${name}"` : `  Delete "$INSTDIR\\${name}"`))
+		.join("\n");
 	return `!include "MUI2.nsh"
 !include "FileFunc.nsh"
 !include "${winPath(hooksPath)}"
 
 Name "${APP_NAME}"
 OutFile "${winPath(outExe)}"
-InstallDir "$LOCALAPPDATA\\Programs\\${APP_NAME}"
+InstallDir "${w.dir}"
+InstallDirRegKey HKCU "${w.dirKey}" ""
 RequestExecutionLevel user
 Unicode true
 SetCompressor /SOLID lzma
@@ -306,17 +338,14 @@ Function .onInit
     StrCpy $ShouldRelaunch "1"
 FunctionEnd
 
-Function WaitForAppExit
+; Waits up to 15 s for the file in $R4, which the closing app may still hold: an updater starts
+; this installer, then quits.
+Function WaitForFile
   StrCpy $R2 0
 wait_loop:
-  IfFileExists "$INSTDIR\\${APP_NAME}.exe" 0 wait_done
+  IfFileExists "$R4" 0 wait_done
   ClearErrors
-  FileOpen $R3 "$INSTDIR\\${APP_NAME}.exe" a
-  IfErrors wait_retry
-  FileClose $R3
-  IfFileExists "$INSTDIR\\pdfium.dll" 0 wait_done
-  ClearErrors
-  FileOpen $R3 "$INSTDIR\\pdfium.dll" a
+  FileOpen $R3 "$R4" a
   IfErrors wait_retry
   FileClose $R3
   Goto wait_done
@@ -328,33 +357,69 @@ wait_retry:
 wait_done:
 FunctionEnd
 
+Function WaitForAppExit
+${[exe, `$INSTDIR\\${w.tauriLeftovers.files[0]}`, "$INSTDIR\\pdfium.dll"].map((file) => `  StrCpy $R4 "${file}"\n  Call WaitForFile`).join("\n")}
+FunctionEnd
+
+; WebView2 shows plugin and demo pages. The Tauri app needed it too, so an update skips this.
+Function InstallWebView2
+  ReadRegStr $4 HKLM "SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\${WEBVIEW2_GUID}" "pv"
+  StrCmp $4 "" 0 webview2_done
+  ReadRegStr $4 HKLM "SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\${WEBVIEW2_GUID}" "pv"
+  StrCmp $4 "" 0 webview2_done
+  ReadRegStr $4 HKCU "SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\${WEBVIEW2_GUID}" "pv"
+  StrCmp $4 "" 0 webview2_done
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\\MicrosoftEdgeWebview2Setup.exe" "${winPath(webView2Setup)}"
+  DetailPrint "Installing WebView2"
+  ExecWait '"$PLUGINSDIR\\MicrosoftEdgeWebview2Setup.exe" /silent /install' $1
+  ; Without it godspeed still works, minus plugin and demo pages, so a failure does not stop the install.
+  StrCmp $1 "0" webview2_done
+  DetailPrint "WebView2 did not install (code $1); plugin and demo pages will not open."
+webview2_done:
+FunctionEnd
+
 Section "Install"
-  StrCmp $IsUpdate "1" update_wait
-  !insertmacro NSIS_HOOK_PREINSTALL
-  Goto copy_files
-update_wait:
   Call WaitForAppExit
+  StrCmp $IsUpdate "1" copy_files
+  !insertmacro NSIS_HOOK_PREINSTALL
 copy_files:
   SetOutPath "$INSTDIR"
   SetOverwrite on
+  ; Only a folder that holds the Tauri app's server is a Tauri install, so nothing else is removed.
+  IfFileExists "$INSTDIR\\${w.tauriLeftovers.files[0]}" 0 no_tauri_leftovers
+${w.tauriLeftovers.files.map((name) => `    Delete "$INSTDIR\\${name}"`).join("\n")}
+${w.tauriLeftovers.dirs.map((name) => `    RMDir /r "$INSTDIR\\${name}"`).join("\n")}
+no_tauri_leftovers:
   File /r "${winPath(stageDir)}\\*"
-  CreateDirectory "$SMPROGRAMS\\${APP_NAME}"
-  CreateShortCut "$SMPROGRAMS\\${APP_NAME}\\${APP_NAME}.lnk" "$INSTDIR\\${APP_NAME}.exe" "" "$INSTDIR\\icon.ico"
-  WriteUninstaller "$INSTDIR\\Uninstall ${APP_NAME}.exe"
-  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${BUNDLE_ID}" "DisplayName" "${APP_NAME}"
-  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${BUNDLE_ID}" "DisplayVersion" "${version}"
-  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${BUNDLE_ID}" "Publisher" "Bayshores"
-  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${BUNDLE_ID}" "UninstallString" '"$INSTDIR\\Uninstall ${APP_NAME}.exe"'
+  WriteUninstaller "$INSTDIR\\${w.uninstaller}"
+  WriteRegStr HKCU "${w.dirKey}" "" "$INSTDIR"
+  WriteRegStr HKCU "${w.uninstallKey}" "DisplayName" "${APP_NAME}"
+  WriteRegStr HKCU "${w.uninstallKey}" "DisplayIcon" '"${exe}"'
+  WriteRegStr HKCU "${w.uninstallKey}" "DisplayVersion" "${version}"
+  WriteRegStr HKCU "${w.uninstallKey}" "Publisher" "bayshores"
+  WriteRegStr HKCU "${w.uninstallKey}" "InstallLocation" '"$INSTDIR"'
+  WriteRegStr HKCU "${w.uninstallKey}" "UninstallString" '"$INSTDIR\\${w.uninstaller}"'
+  WriteRegDWORD HKCU "${w.uninstallKey}" "NoModify" 1
+  WriteRegDWORD HKCU "${w.uninstallKey}" "NoRepair" 1
+  ; An update keeps the learner's shortcuts, which already open ${APP_NAME}.exe in this folder.
+  StrCmp $IsUpdate "1" shortcuts_done
+${w.shortcuts.map((lnk) => `  CreateShortCut "${lnk}" "${exe}"`).join("\n")}
+  Call InstallWebView2
+shortcuts_done:
   StrCmp $ShouldRelaunch "1" 0 +2
-    Exec '"$INSTDIR\\${APP_NAME}.exe"'
+    Exec '"${exe}"'
 SectionEnd
 
+; Removes only what this installer put there, since the folder may be one the learner picked.
 Section "Uninstall"
-  Delete "$SMPROGRAMS\\${APP_NAME}\\${APP_NAME}.lnk"
-  RMDir "$SMPROGRAMS\\${APP_NAME}"
-  Delete "$INSTDIR\\Uninstall ${APP_NAME}.exe"
-  RMDir /r "$INSTDIR"
-  DeleteRegKey HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${BUNDLE_ID}"
+${w.shortcuts.map((lnk) => `  Delete "${lnk}"`).join("\n")}
+${uninstallLines}
+  Delete "$INSTDIR\\${w.uninstaller}"
+  RMDir "$INSTDIR"
+  DeleteRegKey HKCU "${w.uninstallKey}"
+  DeleteRegKey HKCU "${w.dirKey}"
+  DeleteRegKey /ifempty HKCU "Software\\bayshores"
 SectionEnd
 `;
 }
@@ -374,6 +439,26 @@ StartupWMClass=${APP_NAME}
 `;
 }
 
+/**
+ * What the `.deb` needs from the system, by Ubuntu 22.04's package names (24.04's `t64` packages
+ * provide them): the libraries the binary links (`objdump -p | grep NEEDED`), and the Vulkan loader
+ * gpui opens at run time.
+ */
+export const DEB_DEPENDS = [
+	"libc6 (>= 2.35)",
+	"libgcc-s1",
+	"libglib2.0-0",
+	"libgtk-3-0",
+	"libwebkit2gtk-4.1-0",
+	"libjavascriptcoregtk-4.1-0",
+	"libsoup-3.0-0",
+	"libasound2",
+	"libxcb1",
+	"libxkbcommon0",
+	"libxkbcommon-x11-0",
+	"libvulkan1",
+];
+
 /** Generates the Debian `DEBIAN/control` file for `godspeed-linux-x64.deb`. */
 export function renderDebControl({ version, installedSizeKb }) {
 	return `Package: ${APP_NAME}
@@ -383,6 +468,8 @@ Section: education
 Priority: optional
 Maintainer: Bayshores <hello@learnatgodspeed.com>
 Installed-Size: ${Math.max(1, Math.round(installedSizeKb))}
+Depends: ${DEB_DEPENDS.join(", ")}
+Recommends: mesa-vulkan-drivers
 Description: godspeed desktop learning workspace
  Native GPUI desktop learning workspace with embedded services.
 `;

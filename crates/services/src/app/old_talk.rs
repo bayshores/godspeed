@@ -45,13 +45,13 @@ fn back_up(data: &Path, chats: &Path, version: &str) -> io::Result<()> {
 		std::fs::remove_dir_all(&partial)?;
 	}
 	std::fs::create_dir(&partial)?;
-	copy_synced(&record, &partial.join(format!("{TALK_CHAT_ID}.json")))?;
+	fsx::copy_synced(&record, &partial.join(format!("{TALK_CHAT_ID}.json")))?;
 	let folder = chats.join(TALK_CHAT_ID);
 	if let Ok(meta) = folder.symlink_metadata() {
 		if !meta.is_dir() {
 			return Err(io::Error::other(format!("{} is not a folder", folder.display())));
 		}
-		copy_dir(&folder, &partial.join(TALK_CHAT_ID))?;
+		fsx::copy_dir(&folder, &partial.join(TALK_CHAT_ID))?;
 	}
 	std::fs::rename(&partial, data.join(format!("{BACKUP_PREFIX}{version}")))
 }
@@ -64,28 +64,6 @@ fn backed_up(data: &Path) -> io::Result<bool> {
 		}
 	}
 	Ok(false)
-}
-
-/// Copies the files and folders under `from`; a link is never followed.
-fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
-	std::fs::create_dir(to)?;
-	for entry in std::fs::read_dir(from)? {
-		let entry = entry?;
-		let target = to.join(entry.file_name());
-		let kind = entry.file_type()?;
-		if kind.is_dir() {
-			copy_dir(&entry.path(), &target)?;
-		} else if kind.is_file() {
-			copy_synced(&entry.path(), &target)?;
-		}
-	}
-	Ok(())
-}
-
-/// A copy that is on the disk before anything renames it into place.
-fn copy_synced(from: &Path, to: &Path) -> io::Result<()> {
-	std::fs::copy(from, to)?;
-	File::open(to)?.sync_all()
 }
 
 /// Writes the export into `folder` under the first of its names that is free or already holds

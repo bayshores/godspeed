@@ -24,6 +24,7 @@ mod look;
 mod magnifier;
 mod math;
 mod motion;
+mod older_apps;
 mod os;
 mod pages;
 mod reading;
@@ -176,12 +177,14 @@ fn install_shown_services(
 		#[cfg(target_os = "macos")]
 		os::mac::countdown::remove();
 		let app = quit_app.clone();
+		let data = app.paths.data.clone();
 		let locks = quit_locks.clone();
 		let updater = quit_updater.clone();
 		async move {
 			let _ = gs_base::tasks::spawn_blocking("window close", move || gs_services::app::window_page::set_window_page(&app, None)).await;
 			// Release both `<data>/app.sock` and `<data>/lock` before spawning a relaunched bundle.
 			locks.release_all();
+			older_apps::remove_pid(&data);
 			if let Some(updater) = updater {
 				let restart = updater.should_restart_on_quit();
 				updater.install_on_quit(restart);
@@ -206,6 +209,7 @@ fn main() -> ExitCode {
 	// the log file. Run from a terminal, it keeps printing there, except a Windows release, which has
 	// no console (see the top of this file).
 	let log_to_file = mode == Mode::Shown && packaged.is_some() && !std::io::stderr().is_terminal();
+	let installed = packaged.is_some();
 	let paths = start::paths(packaged);
 	let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
 		Ok(runtime) => runtime,
@@ -215,7 +219,7 @@ fn main() -> ExitCode {
 		}
 	};
 	// Held, with the data folder's lock, until the app quits.
-	let services = match runtime.block_on(start::start(mode, paths, log_to_file)) {
+	let services = match runtime.block_on(start::start(mode, paths, log_to_file, installed)) {
 		Ok(StartOutcome::Ready(services)) => services,
 		Ok(StartOutcome::HandedOff) => return ExitCode::SUCCESS,
 		Err(err) => {

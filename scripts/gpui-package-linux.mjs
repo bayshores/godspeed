@@ -8,7 +8,7 @@
  * `godspeed-linux-x64.deb` (+ optional minisign `.sig` files).
  *
  * Usage:
- *   node scripts/gpui-package-linux.mjs [--out <dir>] [--binary <path>] [--skip-sign]
+ *   node scripts/gpui-package-linux.mjs [--out <dir>] [--work <dir>] [--binary <path>] [--skip-sign]
  *     [--skip-appimage] [--skip-deb] [--skip-glibc-check] [--dry-run]
  */
 import { execFileSync } from "node:child_process";
@@ -96,7 +96,8 @@ async function main(argv) {
 	const binary = resolveBinary(flags.binary, { platform: "linux", arch: "x64" });
 
 	fs.mkdirSync(flags.out, { recursive: true });
-	const appDir = path.join(flags.out, `${APP_NAME}.AppDir`);
+	fs.mkdirSync(flags.work, { recursive: true });
+	const appDir = path.join(flags.work, `${APP_NAME}.AppDir`);
 	const usrBin = path.join(appDir, "usr", "bin");
 	const usrLib = path.join(appDir, "usr", "lib", APP_NAME);
 	fs.rmSync(appDir, { recursive: true, force: true });
@@ -136,7 +137,7 @@ async function main(argv) {
 	}
 
 	if (!flags.skipDeb && !flags.dryRun && debName) {
-		const debRoot = path.join(flags.out, "deb-stage");
+		const debRoot = path.join(flags.work, "deb-stage");
 		fs.rmSync(debRoot, { recursive: true, force: true });
 		fs.mkdirSync(path.join(debRoot, "DEBIAN"), { recursive: true });
 		fs.mkdirSync(path.join(debRoot, "usr", "share", "applications"), { recursive: true });

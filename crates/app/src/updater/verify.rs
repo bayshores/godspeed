@@ -38,6 +38,17 @@ pub(crate) enum PlatformTarget {
 	DarwinX86_64,
 	WindowsX86_64,
 	LinuxX86_64,
+	LinuxX86_64Deb,
+}
+
+/// Where the `.deb` installs the app; an AppImage runs with `APPIMAGE` set instead.
+#[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "only Linux installs from a .deb"))]
+pub(crate) const DEB_BINARY: &str = "/usr/bin/godspeed";
+
+/// Whether this app runs as installed from the `.deb`, which updates from the feed's `.deb`.
+#[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "only Linux installs from a .deb"))]
+pub(crate) fn installed_from_deb() -> bool {
+	std::env::var_os("APPIMAGE").is_none_or(|value| value.is_empty()) && std::env::current_exe().is_ok_and(|exe| exe == std::path::Path::new(DEB_BINARY))
 }
 
 impl PlatformTarget {
@@ -57,7 +68,7 @@ impl PlatformTarget {
 		}
 		#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 		{
-			Some(PlatformTarget::LinuxX86_64)
+			Some(if installed_from_deb() { PlatformTarget::LinuxX86_64Deb } else { PlatformTarget::LinuxX86_64 })
 		}
 		#[cfg(not(any(
 			all(target_os = "macos", target_arch = "aarch64"),
@@ -78,6 +89,7 @@ impl PlatformTarget {
 			PlatformTarget::DarwinX86_64 => &["darwin-x86_64-app", "darwin-x86_64"],
 			PlatformTarget::WindowsX86_64 => &["windows-x86_64-nsis", "windows-x86_64"],
 			PlatformTarget::LinuxX86_64 => &["linux-x86_64-appimage", "linux-x86_64"],
+			PlatformTarget::LinuxX86_64Deb => &["linux-x86_64-deb"],
 		}
 	}
 }
@@ -193,14 +205,15 @@ mod tests {
 	}
 
 	#[test]
-	fn parse_feed_selects_all_four_targets_with_bundle_and_plain_keys() {
+	fn parse_feed_selects_every_target_with_bundle_and_plain_keys() {
 		let bundle_feed = r#"{
 			"version": "0.7.0",
 			"platforms": {
 				"darwin-aarch64-app": { "url": "https://example.com/mac-arm.app.tar.gz", "signature": "SIG_ARM" },
 				"darwin-x86_64-app": { "url": "https://example.com/mac-x64.app.tar.gz", "signature": "SIG_X64" },
 				"windows-x86_64-nsis": { "url": "https://example.com/win.exe", "signature": "SIG_WIN" },
-				"linux-x86_64-appimage": { "url": "https://example.com/linux.AppImage", "signature": "SIG_LIN" }
+				"linux-x86_64-appimage": { "url": "https://example.com/linux.AppImage", "signature": "SIG_LIN" },
+				"linux-x86_64-deb": { "url": "https://example.com/linux.deb", "signature": "SIG_DEB" }
 			}
 		}"#;
 		for (target, expected_sig) in [
@@ -208,6 +221,7 @@ mod tests {
 			(PlatformTarget::DarwinX86_64, "SIG_X64"),
 			(PlatformTarget::WindowsX86_64, "SIG_WIN"),
 			(PlatformTarget::LinuxX86_64, "SIG_LIN"),
+			(PlatformTarget::LinuxX86_64Deb, "SIG_DEB"),
 		] {
 			let entry = parse_feed_for_target(bundle_feed, target).unwrap().expect("entry present");
 			assert_eq!(entry.version, "0.7.0");

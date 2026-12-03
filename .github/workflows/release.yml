@@ -26,7 +26,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  TAURI_APP_PATH: crates/shell
   # The share of Electron Macs that latest-mac.yml offers this version to. 100 writes no share,
   # so every Electron Mac is offered it (docs/desktop-release.md).
   MAC_STAGING_PERCENTAGE: ${{ inputs.staging_percentage || '100' }}
@@ -54,22 +53,23 @@ jobs:
           fi
       # The runner's Ubuntu mirror sometimes takes over 10 minutes to send these packages, so the
       # downloaded files are kept in the cache, one copy per runner image.
+      # The same packages and cache key as CI's quality job.
       - name: Runner image
         id: image
-        run: echo "key=apt-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+        run: echo "key=gpui-apt-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
       - name: Restore the downloaded Linux packages
         id: apt
         uses: actions/cache/restore@v6
         with:
           path: ~/apt
           key: ${{ steps.image.outputs.key }}
-          restore-keys: apt-
-      - name: Linux packages for the shell and the gpui app
+          restore-keys: gpui-apt-
+      - name: Linux packages for the gpui app
         run: |
           mkdir -p ~/apt/partial
           sudo apt-get update
           sudo apt-get install -y -o Dir::Cache::Archives="$HOME/apt" -o APT::Sandbox::User=root \
-            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxkbcommon-x11-dev libasound2-dev
+            libwebkit2gtk-4.1-dev build-essential libssl-dev libxkbcommon-x11-dev libasound2-dev
           sudo chown -R "$USER" ~/apt
       # A cache saved on a tag can never be restored by another run.
       - name: Save the downloaded Linux packages
@@ -97,9 +97,6 @@ jobs:
       - run: node scripts/fetch-onnxruntime.mjs
       - run: node scripts/fetch-pdfium.mjs
       - run: npm run check
-      # The Tauri shell's lint on Linux, which npm run check leaves out; the checks job below runs its
-      # tests on every system (docs/checks.md, "The old app").
-      - run: npm run rust:check:shell
       - name: Skill tests (Python)
         run: python3 -B -m unittest discover -s tests/skills
 
@@ -135,7 +132,7 @@ jobs:
               throw new Error(`src/shared/changelog.json has no notes for ${version}; add them before releasing.`);
             }
             // Download links first, for people new to GitHub. These names are the ones
-            // scripts/release-assets.mjs gives the bundler's files.
+            // scripts/release-assets.mjs gives the downloads.
             const link = name => `[${name}](https://github.com/${owner}/${repo}/releases/download/${tag}/${name})`;
             const body = [
               "godspeed is in alpha. Things change fast between updates.",
@@ -190,26 +187,24 @@ jobs:
           - os: macos-26
             platform: mac
             triple: aarch64-apple-darwin
-            bundles: app,dmg
-            config: --config crates/shell/tauri.bundle.macos.conf.json
+            packager: mac
+            arch: aarch64
           # An Intel Mac builds the Intel app: nothing is cross-built.
           - os: macos-26-intel
             platform: mac-intel
             triple: x86_64-apple-darwin
-            bundles: app,dmg
-            config: --config crates/shell/tauri.bundle.macos.conf.json --config crates/shell/tauri.bundle.macos-intel.conf.json
+            packager: mac
+            arch: x64
           - os: windows-2025
             platform: windows
             triple: x86_64-pc-windows-msvc
-            bundles: nsis
-            config: --config crates/shell/tauri.bundle.windows.conf.json
+            packager: win
           # Built on the oldest Ubuntu the Linux app supports (glibc 2.35).
           - os: ubuntu-24.04
             platform: linux
             container: ubuntu:22.04
             triple: x86_64-unknown-linux-gnu
-            bundles: appimage,deb
-            config: --config crates/shell/tauri.bundle.linux.conf.json
+            packager: linux
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
     # Apple's notarization queue has taken about 2 hours for this team.
@@ -221,6 +216,9 @@ jobs:
       # stripping there would also skip the .pdb. Linux keeps its symbols in the binary, as before.
       CARGO_PROFILE_RELEASE_STRIP: ${{ startsWith(matrix.platform, 'mac') && 'true' || 'false' }}
       CARGO_PROFILE_RELEASE_DEBUG: ${{ matrix.platform == 'linux' && 'false' || 'line-tables-only' }}
+      # The packager's own files go to $RUNNER_TEMP/package: dist/ holds only the downloads, which are
+      # uploaded whole.
+      PACKAGE_ARGS: --binary target/${{ matrix.triple }}/release/godspeed-app${{ matrix.platform == 'windows' && '.exe' || '' }} --out dist${{ matrix.arch && format(' --arch {0}', matrix.arch) || '' }}
     defaults:
       run:
         shell: bash
@@ -239,6 +237,8 @@ jobs:
           path: /var/cache/debs
           key: ${{ steps.debs.outputs.key }}
           restore-keys: debs-jammy-
+      # The gpui app's libraries (as CI's desktop job), xvfb and a software Vulkan driver to start it,
+      # and binutils for the packager's glibc check.
       - name: Linux packages (Ubuntu 22.04 container)
         if: runner.os == 'Linux'
         run: |
@@ -247,8 +247,8 @@ jobs:
           printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nDir::Cache::Archives "/var/cache/debs";\n' > /etc/apt/apt.conf.d/80-godspeed
           mkdir -p /var/cache/debs/partial
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git python3 unzip xvfb xauth binutils \
-            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git curl python3 unzip file binutils xvfb xauth \
+            libwebkit2gtk-4.1-dev build-essential libssl-dev libxkbcommon-x11-dev libasound2-dev mesa-vulkan-drivers libvulkan1
           # Packages the servers no longer offer leave the kept set.
           apt-get autoclean
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
@@ -300,12 +300,37 @@ jobs:
         run: node scripts/fetch-onnxruntime.mjs
       - if: runner.os == 'macOS'
         run: node scripts/compile-icon.mjs
-      # The server and the app's binary, built side by side. The smoke runs before the bundler.
-      - run: node scripts/stage-app.mjs --app --config crates/shell/tauri.bundle.conf.json ${{ matrix.config }} --target ${{ matrix.triple }}
-      # Short checks get short limits, so a hung one fails in minutes, not at the job's 3 hours.
-      - name: Smoke-test the release server
-        timeout-minutes: 5
-        run: node scripts/smoke-server.mjs
+      # The packagers sign updates with minisign. Each download is checked against its sha256.
+      - name: Packaging tools (minisign; makensis on Windows; appimagetool on Linux)
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools/bin"
+          sum() { if command -v sha256sum > /dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+          fetch() { curl -fsSL --retry 3 -o "$tools/$2" "$1"; echo "$3  $tools/$2" | sum -c -; }
+          minisign=https://github.com/jedisct1/minisign/releases/download/0.12
+          case "$RUNNER_OS" in
+            macOS)
+              fetch "$minisign/minisign-0.12-macos.zip" minisign.zip 89000b19535765f9cffc65a65d64a820f433ef6db8020667f7570e06bf6aac63
+              unzip -oq "$tools/minisign.zip" minisign -d "$tools/bin" ;;
+            Windows)
+              fetch "$minisign/minisign-0.12-win64.zip" minisign.zip 37b600344e20c19314b2e82813db2bfdcc408b77b876f7727889dbd46d539479
+              unzip -oq -j "$tools/minisign.zip" minisign-win64/x86_64/minisign.exe -d "$tools/bin"
+              # NSIS ships on the runner image; install it only when it does not.
+              nsis="/c/Program Files (x86)/NSIS"
+              if [[ ! -x "$nsis/makensis.exe" ]]; then choco install nsis -y --no-progress; fi
+              cygpath -w "$nsis" >> "$GITHUB_PATH" ;;
+            Linux)
+              fetch "$minisign/minisign-0.12-linux.tar.gz" minisign.tar.gz 9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73
+              tar -xzf "$tools/minisign.tar.gz" -C "$tools" minisign-linux/x86_64/minisign
+              mv "$tools/minisign-linux/x86_64/minisign" "$tools/bin/"
+              fetch https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage appimagetool ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+              install -m 755 "$tools/appimagetool" "$tools/bin/appimagetool" ;;
+          esac
+          chmod +x "$tools/bin/"*
+          echo "$tools/bin" >> "$GITHUB_PATH"
+      - name: Build the app
+        run: cargo build --release --locked -p gs-app --target ${{ matrix.triple }}
 
       - name: Check the signing secrets
         if: github.event_name == 'push'
@@ -318,7 +343,6 @@ jobs:
           APPLE_ID: ${{ runner.os != 'macOS' && 'not needed' || secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ runner.os != 'macOS' && 'not needed' || secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ runner.os != 'macOS' && 'not needed' || secrets.APPLE_TEAM_ID }}
-        # The bundler only warns and skips notarization when the Apple ID secrets are missing.
         run: |
           for name in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
             if [[ -z "${!name}" ]]; then
@@ -327,72 +351,68 @@ jobs:
             fi
           done
 
-      - name: Bundle, sign and notarize (macOS release)
+      # codesign finds the Developer ID certificate in a keychain this run makes and searches.
+      - name: Put the Developer ID certificate in a keychain (macOS release)
         if: github.event_name == 'push' && runner.os == 'macOS'
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPLE_CERTIFICATE: ${{ secrets.MAC_CSC_LINK }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        # Apple's timestamp and notary services sometimes do not answer. Only those failures are
-        # tried again, up to three times in all. Any other failure (a wrong identity, a rejected
-        # app) fails at once.
         run: |
-          log="$RUNNER_TEMP/tauri-bundle.log"
-          for try in 1 2 3; do
-            if npx tauri bundle --config crates/shell/tauri.bundle.conf.json ${{ matrix.config }} --target ${{ matrix.triple }} --bundles ${{ matrix.bundles }} 2>&1 | tee "$log"; then
-              exit 0
-            fi
-            if ! grep -qE 'A timestamp was expected but was not found|The timestamp service is not available|NSURLErrorDomain|HTTP status code: 5[0-9][0-9]' "$log"; then
-              echo "::error::tauri bundle failed (see the log above); not an Apple network failure, so it is not tried again."
-              exit 1
-            fi
-            if [[ $try -lt 3 ]]; then
-              echo "::warning::Apple's timestamp or notary service did not answer (try $try of 3); trying again in 60 s."
-              sleep 60
-            fi
-          done
-          echo "::error::Apple's timestamp or notary service did not answer in 3 tries: $(grep -m1 -E 'A timestamp was expected|The timestamp service|NSURLErrorDomain|HTTP status code: 5' "$log")"
-          exit 1
-      - name: Bundle (Windows and Linux release)
-        if: github.event_name == 'push' && runner.os != 'macOS'
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 16)
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+
+      # On the Mac the packager signs, notarizes and staples the app before making any download,
+      # trying Apple's services again when they do not answer (scripts/gpui-package-mac.mjs).
+      - name: Package and sign (release)
+        if: github.event_name == 'push'
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npx tauri bundle --config crates/shell/tauri.bundle.conf.json ${{ matrix.config }} --target ${{ matrix.triple }} --bundles ${{ matrix.bundles }}
-      # A throwaway key still writes the .sig files, so the feeds job rehearses too. Without an
-      # Apple identity the bundler signs nothing on the Mac.
-      - name: Bundle (rehearsal, no Apple signing, throwaway updater key)
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_ID: ${{ runner.os == 'macOS' && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
+        run: node scripts/gpui-package-${{ matrix.packager }}.mjs $PACKAGE_ARGS --work "$RUNNER_TEMP/package"
+      # A throwaway key still writes the .sig files, so the feeds job rehearses too, and each one is
+      # checked here. Without an Apple identity the Mac app gets an ad-hoc signature.
+      - name: Package (rehearsal, no Apple signing, throwaway updater key)
         if: github.event_name != 'push'
         run: |
-          npx tauri signer generate --ci -p "" -w "$RUNNER_TEMP/rehearsal.key"
-          TAURI_SIGNING_PRIVATE_KEY="$RUNNER_TEMP/rehearsal.key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" \
-            npx tauri bundle --config crates/shell/tauri.bundle.conf.json ${{ matrix.config }} --target ${{ matrix.triple }} --bundles ${{ matrix.bundles }}
-
-      - run: node scripts/release-assets.mjs ${{ matrix.platform }}
+          set -euo pipefail
+          minisign -G -W -f -p "$RUNNER_TEMP/rehearsal.pub" -s "$RUNNER_TEMP/rehearsal.key"
+          MINISIGN_SECRET_KEY="$RUNNER_TEMP/rehearsal.key" node scripts/gpui-package-${{ matrix.packager }}.mjs $PACKAGE_ARGS --work "$RUNNER_TEMP/package"
+          for sig in dist/*.sig; do
+            base64 -d < "$sig" > "$RUNNER_TEMP/check.minisig"
+            minisign -V -p "$RUNNER_TEMP/rehearsal.pub" -m "${sig%.sig}" -x "$RUNNER_TEMP/check.minisig"
+          done
 
       # The steps so far build the app and test its parts. This starts the finished app once,
-      # installed the way people get it.
+      # installed the way people get it, with its self-test.
       - name: Start the packaged app
         timeout-minutes: 10
         run: |
           case "$RUNNER_OS" in
             Windows)
               powershell -NoProfile -Command '$p = Start-Process -Wait -PassThru dist\godspeed-windows-x64-setup.exe -ArgumentList "/S"; exit $p.ExitCode'
-              node scripts/smoke-app.mjs "$LOCALAPPDATA/godspeed/godspeed.exe" ;;
+              node scripts/gpui-smoke.mjs "$LOCALAPPDATA/godspeed/godspeed.exe" ;;
             Linux)
               apt-get install -y ./dist/godspeed-linux-x64.deb
-              xvfb-run -a node scripts/smoke-app.mjs /usr/bin/godspeed
-              xvfb-run -a node scripts/smoke-app.mjs dist/godspeed-linux-x64.AppImage ;;
-            *) node scripts/smoke-app.mjs "target/${{ matrix.triple }}/release/bundle/macos/godspeed.app/Contents/MacOS/godspeed" ;;
+              xvfb-run -a node scripts/gpui-smoke.mjs /usr/bin/godspeed
+              xvfb-run -a node scripts/gpui-smoke.mjs dist/godspeed-linux-x64.AppImage ;;
+            *) node scripts/gpui-smoke.mjs "$RUNNER_TEMP/package/godspeed.app" ;;
           esac
 
       # Squirrel.Mac checks the new app against the running Electron app's designated requirement,
-      # so the Tauri app must satisfy that exact text, in the bundle and in the zip Electron gets.
+      # so the app must satisfy that exact text, in the bundle and in the zip Electron gets.
       # Only the Apple chip job has that zip.
       - name: Check the Mac signature, notarization and hand-over requirement
         if: github.event_name == 'push' && runner.os == 'macOS'
@@ -400,7 +420,7 @@ jobs:
         run: |
           set -euo pipefail
           requirement="=$(cat crates/shell/release/electron-requirement.txt)"
-          apps="target/${{ matrix.triple }}/release/bundle/macos/godspeed.app"
+          apps="$RUNNER_TEMP/package/godspeed.app"
           if [[ "${{ matrix.platform }}" == mac ]]; then
             version=$(node -p 'require("./package.json").version')
             unzipped=$(mktemp -d)
@@ -413,25 +433,7 @@ jobs:
             spctl --assess --type execute --verbose=2 "$app"
             xcrun stapler validate "$app"
           done
-
-      # Linux builds must run on Ubuntu 22.04 and Debian 12 (glibc 2.35 and 2.36, and the
-      # libstdc++ of 22.04, GLIBCXX 3.4.30). The two libraries ship as downloaded.
-      - name: Check the glibc and libstdc++ the Linux binaries need
-        if: runner.os == 'Linux'
-        timeout-minutes: 5
-        run: |
-          set -euo pipefail
-          for bin in "target/${{ matrix.triple }}/release/godspeed" "crates/shell/binaries/godspeed-server-${{ matrix.triple }}" .stage/libpdfium.so .stage/libonnxruntime.so; do
-            for need in GLIBC:2.35 GLIBCXX:3.4.30; do
-              name=${need%%:*} limit=${need#*:}
-              newest=$(objdump -T "$bin" | { grep -o "${name}_[0-9.]*" || true; } | sed "s/${name}_//" | sort -V | tail -n 1)
-              echo "$bin needs $name ${newest:-none}"
-              if [[ -n "$newest" && "$(printf '%s\n%s\n' "$newest" "$limit" | sort -V | tail -n 1)" != "$limit" ]]; then
-                echo "::error::$bin needs $name $newest, above $limit"
-                exit 1
-              fi
-            done
-          done
+          codesign --verify --verbose=2 dist/*.dmg
 
       - name: Save the downloads and signatures
         uses: actions/upload-artifact@v7
@@ -452,8 +454,6 @@ jobs:
           path: |
             target/${{ matrix.triple }}/release/*.dSYM
             target/${{ matrix.triple }}/release/*.pdb
-            target/server/${{ matrix.triple }}/release/*.dSYM
-            target/server/${{ matrix.triple }}/release/*.pdb
 
       - name: Upload the downloads to the draft
         if: github.event_name == 'push'
@@ -483,7 +483,7 @@ jobs:
             container: ubuntu:22.04
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
-    timeout-minutes: 60
+    timeout-minutes: 75
     defaults:
       run:
         shell: bash
@@ -510,8 +510,8 @@ jobs:
           printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nDir::Cache::Archives "/var/cache/debs";\n' > /etc/apt/apt.conf.d/80-godspeed
           mkdir -p /var/cache/debs/partial
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git python3 unzip xvfb xauth \
-            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git curl python3 unzip xvfb xauth \
+            libwebkit2gtk-4.1-dev build-essential libssl-dev libxkbcommon-x11-dev libasound2-dev mesa-vulkan-drivers libvulkan1
           # Packages the servers no longer offer leave the kept set.
           apt-get autoclean
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
@@ -526,38 +526,38 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
+          cache: npm
       - name: Rust toolchain (the version pinned in rust-toolchain.toml)
         run: rustup toolchain install
+      # The stand-in teacher (scripts/layout-helper.mjs) and the search and PDF libraries.
+      - run: npm ci
+      - run: node scripts/fetch-model.mjs
+      - run: node scripts/fetch-pdfium.mjs
+      - if: runner.os == 'Linux' || matrix.platform == 'mac-intel'
+        run: node scripts/fetch-onnxruntime.mjs
       # No other job runs the search model on the ONNX Runtime that Intel Macs load.
       - name: Search tests on the Intel Mac's ONNX Runtime
         if: matrix.platform == 'mac-intel'
+        run: cargo test -p gs-search
+      # CI runs these on the Apple chip Mac only.
+      - name: The gpui app's tests
+        timeout-minutes: 40
         run: |
-          node scripts/fetch-model.mjs
-          node scripts/fetch-onnxruntime.mjs
-          cargo test -p gs-search
-      - name: Demo runner self-test in the real app
+          if [[ "$RUNNER_OS" == Linux ]]; then xvfb-run -a cargo test -p gs-app; else cargo test -p gs-app; fi
+      # The whole self-test, its lessons played on the stand-in teacher, on a throwaway home and data.
+      - name: The gpui app's self-test
+        timeout-minutes: 15
         run: |
-          cargo build -p gs-shell --features self-test
+          set -euo pipefail
+          cargo build -p gs-app
+          scratch=$(mktemp -d)
+          mkdir -p "$scratch/home" "$scratch/data/plugins"
+          cp -R tests/fixtures/plugins/probe "$scratch/data/plugins/probe"
+          export HOME="$scratch/home" USERPROFILE="$scratch/home" LH_DATA_DIR="$scratch/data" LH_CLAUDE_HELPER="$PWD/scripts/layout-helper.mjs"
           case "$RUNNER_OS" in
-            Windows) target/debug/godspeed.exe --self-test ;;
-            Linux) xvfb-run -a target/debug/godspeed --self-test ;;
-            *) target/debug/godspeed --self-test ;;
+            Linux) xvfb-run -a target/debug/godspeed-app --self-test ;;
+            *) target/debug/godspeed-app --self-test ;;
           esac
-      # The Tauri shell's tests on each system it ships for, which npm run check leaves out
-      # (docs/checks.md, "The old app"). Linux lints it in the gates job above.
-      - name: Shell tests
-        timeout-minutes: 20
-        run: |
-          if [[ "$RUNNER_OS" == Linux ]]; then xvfb-run -a cargo test -p gs-shell; else cargo test -p gs-shell; fi
-      # The screenshot lab's control channel is Mac code only.
-      - name: Shell screens test and lint (Mac)
-        if: matrix.platform == 'mac'
-        run: |
-          cargo test -p gs-shell --features screens --bin godspeed screens::
-          cargo clippy -p gs-shell --features screens --all-targets -- -D warnings
-      - name: Shell lint (Windows)
-        if: matrix.platform == 'windows'
-        run: cargo clippy -p gs-shell --all-targets -- -D warnings
 
   feeds:
     name: Write the update feeds

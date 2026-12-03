@@ -38,9 +38,16 @@ export function smokeVerdict(stderr, exitCode) {
 	return null;
 }
 
-/** Resolves a `.app` bundle or direct executable path to `{ binary, resourcesDir }`. */
+/**
+ * Resolves a `.app` bundle or direct executable path to `{ binary, resourcesDir }`. An AppImage
+ * holds its resources inside, so it has no `resourcesDir` to check from outside.
+ */
 export function resolveSmokeTarget(inputPath) {
 	const resolved = path.resolve(inputPath);
+	if (resolved.endsWith(".AppImage")) {
+		if (!fs.existsSync(resolved)) throw new Error(`packaged target not found: ${resolved}`);
+		return { binary: resolved, resourcesDir: null };
+	}
 	if (resolved.endsWith(".app") && fs.existsSync(path.join(resolved, "Contents", "MacOS", APP_NAME))) {
 		return {
 			binary: path.join(resolved, "Contents", "MacOS", APP_NAME),
@@ -77,10 +84,12 @@ async function runSmoke(targetArg) {
 		throw new Error("usage: node scripts/gpui-smoke.mjs <path-to-godspeed.app-or-binary>");
 	}
 	const { binary, resourcesDir } = resolveSmokeTarget(targetArg);
-	const expectedModel = path.join(resourcesDir, "models");
-	const expectedHelper = path.join(resourcesDir, "agent", "claude-helper.mjs");
-	if (!fs.existsSync(expectedModel)) throw new Error(`bundled models missing at ${expectedModel}`);
-	if (!fs.existsSync(expectedHelper)) throw new Error(`bundled claude-helper.mjs missing at ${expectedHelper}`);
+	if (resourcesDir) {
+		const expectedModel = path.join(resourcesDir, "models");
+		const expectedHelper = path.join(resourcesDir, "agent", "claude-helper.mjs");
+		if (!fs.existsSync(expectedModel)) throw new Error(`bundled models missing at ${expectedModel}`);
+		if (!fs.existsSync(expectedHelper)) throw new Error(`bundled claude-helper.mjs missing at ${expectedHelper}`);
+	}
 
 	const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "godspeed-gpui-smoke-"));
 	const homeDir = path.join(scratch, "home");
@@ -135,7 +144,7 @@ async function runSmoke(targetArg) {
 		});
 		const why = smokeVerdict(stderr, exitCode);
 		if (why) throw new Error(why);
-		console.log(`[gpui-smoke] PASS: ${binary} passed every check a package can run, with bundled resources at ${resourcesDir}`);
+		console.log(`[gpui-smoke] PASS: ${binary} passed every check a package can run, with bundled resources at ${resourcesDir ?? "the paths inside the AppImage"}`);
 		console.log(`[gpui-smoke] Not run here: ${LESSON_CHECKS.length} lesson checks. A release build never loads the stand-in teacher; run a debug build's --self-test with LH_CLAUDE_HELPER=scripts/layout-helper.mjs for those.`);
 	} finally {
 		stopTree(child);

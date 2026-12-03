@@ -7,7 +7,9 @@ import { describe, it } from "node:test";
 import {
 	APP_NAME,
 	BUNDLE_ID,
+	DEB_DEPENDS,
 	MIN_MACOS_VERSION,
+	WINDOWS_INSTALL,
 	gpuiAssetNames,
 	parseCliFlags,
 	renderDebControl,
@@ -18,6 +20,7 @@ import {
 	resolveNativeLib,
 } from "../../scripts/gpui-package-common.mjs";
 import { MAX_GLIBC, MAX_GLIBCXX, checkGlibcVersions } from "../../scripts/gpui-package-linux.mjs";
+import { APPLE_OUTAGE } from "../../scripts/gpui-package-mac.mjs";
 import { LESSON_CHECKS, resolveSmokeTarget, smokeVerdict } from "../../scripts/gpui-smoke.mjs";
 import { assetPlan, handOverZip } from "../../scripts/release-assets.mjs";
 
@@ -49,30 +52,70 @@ describe("standalone GPUI packaging templates and naming", () => {
 		assert.ok(ent.includes("com.apple.security.cs.disable-library-validation"));
 	});
 
-	it("generates per-user NSIS script reusing hooks.nsh and supporting /P, /UPDATE, and /R", () => {
+	it("generates a per-user NSIS installer that takes over the Tauri app's folder, uninstall entry and shortcuts", () => {
 		const nsi = renderNsisScript({
 			version: "0.7.0-rc.1",
 			stageDir: "C:/build/stage-win",
 			outExe: "C:/build/godspeed-windows-x64-setup.exe",
 			iconPath: "C:/build/stage-win/icon.ico",
 			hooksPath: "C:/repo/crates/shell/nsis/hooks.nsh",
+			webView2Setup: "C:/build/MicrosoftEdgeWebview2Setup.exe",
+			installed: [
+				{ name: "godspeed.exe", dir: false },
+				{ name: "models", dir: true },
+			],
 		});
 		assert.ok(nsi.includes('!include "C:\\repo\\crates\\shell\\nsis\\hooks.nsh"'));
 		assert.ok(nsi.includes("!insertmacro NSIS_HOOK_PREINSTALL"));
 		assert.ok(nsi.includes('VIProductVersion "0.7.0.0"'));
 		assert.ok(nsi.includes('VIAddVersionKey "FileVersion" "0.7.0-rc.1"'));
-		assert.ok(nsi.includes('ClearErrors\n  ${GetOptions} $R0 "/P" $R1'));
-		assert.ok(nsi.includes('"/UPDATE"'));
-		assert.ok(nsi.includes('"/R"'));
-		assert.ok(nsi.includes('StrCmp $IsUpdate "1" update_wait'));
-		assert.ok(nsi.includes("Function WaitForAppExit"));
-		assert.ok(nsi.includes('FileOpen $R3 "$INSTDIR\\godspeed.exe" a'));
-		assert.ok(nsi.includes('FileOpen $R3 "$INSTDIR\\pdfium.dll" a'));
-		assert.ok(nsi.includes("IntCmp $R2 60 wait_done 0 wait_done"));
-		assert.ok(nsi.includes("Sleep 250"));
-		assert.ok(nsi.includes("Call WaitForAppExit"));
+		for (const flag of ["/P", "/UPDATE", "/R"]) assert.ok(nsi.includes(`\${GetOptions} $R0 "${flag}" $R1`), flag);
 		assert.ok(nsi.includes("RequestExecutionLevel user"));
-		assert.ok(nsi.includes("godspeed-windows-x64-setup.exe"));
+
+		// Tauri 0.6.83's installer: $LOCALAPPDATA\godspeed, uninstall key "godspeed", uninstall.exe,
+		// the folder in HKCU\Software\bayshores\godspeed, and two shortcuts.
+		assert.equal(WINDOWS_INSTALL.dir, "$LOCALAPPDATA\\godspeed");
+		assert.ok(nsi.includes('InstallDir "$LOCALAPPDATA\\godspeed"'));
+		assert.ok(nsi.includes('InstallDirRegKey HKCU "Software\\bayshores\\godspeed" ""'));
+		assert.ok(nsi.includes('WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\godspeed" "UninstallString" \'"$INSTDIR\\uninstall.exe"\''));
+		assert.ok(nsi.includes('WriteUninstaller "$INSTDIR\\uninstall.exe"'));
+		assert.ok(nsi.includes('CreateShortCut "$SMPROGRAMS\\godspeed.lnk" "$INSTDIR\\godspeed.exe"'));
+		assert.ok(nsi.includes('CreateShortCut "$DESKTOP\\godspeed.lnk" "$INSTDIR\\godspeed.exe"'));
+		assert.ok(!nsi.includes(BUNDLE_ID), "no uninstall entry under the bundle id beside Tauri's");
+
+		// An update keeps shortcuts and skips WebView2; the Tauri leftovers go only from a Tauri folder.
+		assert.ok(nsi.indexOf('StrCmp $IsUpdate "1" shortcuts_done') < nsi.indexOf("CreateShortCut"));
+		assert.ok(nsi.indexOf("Call InstallWebView2") < nsi.indexOf("shortcuts_done:"));
+		assert.ok(nsi.includes('File "/oname=$PLUGINSDIR\\MicrosoftEdgeWebview2Setup.exe" "C:\\build\\MicrosoftEdgeWebview2Setup.exe"'));
+		const leftovers = nsi.slice(nsi.indexOf('IfFileExists "$INSTDIR\\godspeed-server.exe" 0 no_tauri_leftovers'), nsi.indexOf("no_tauri_leftovers:"));
+		for (const dir of ["ui", "pdfjs-dist"]) assert.ok(leftovers.includes(`RMDir /r "$INSTDIR\\${dir}"`), dir);
+		assert.ok(nsi.indexOf("no_tauri_leftovers:") < nsi.indexOf("File /r"));
+
+		// The installer waits for the closing app's files, the Tauri server among them.
+		assert.ok(nsi.includes("Call WaitForAppExit"));
+		for (const file of ["godspeed.exe", "godspeed-server.exe", "pdfium.dll"]) assert.ok(nsi.includes(`StrCpy $R4 "$INSTDIR\\${file}"`), file);
+
+		// The uninstaller removes only what was staged, never the whole folder.
+		const uninstall = nsi.slice(nsi.indexOf('Section "Uninstall"'));
+		assert.ok(uninstall.includes('Delete "$INSTDIR\\godspeed.exe"'));
+		assert.ok(uninstall.includes('RMDir /r "$INSTDIR\\models"'));
+		assert.ok(uninstall.includes('RMDir "$INSTDIR"'));
+		assert.ok(!uninstall.includes('RMDir /r "$INSTDIR"'));
+	});
+
+	it("lets no packager write its own files into the downloads folder", () => {
+		assert.equal(parseCliFlags(["--out", "/tmp/dist", "--work", "/tmp/work"]).work, "/tmp/work");
+		assert.throws(() => parseCliFlags(["--out", "/tmp/dist", "--work", "/tmp/dist/work"]), /must not be inside --out/);
+		assert.throws(() => parseCliFlags(["--out", "/tmp/dist", "--work", "/tmp/dist"]), /must not be inside --out/);
+	});
+
+	it("tries Apple's tools again only when Apple's service did not answer", () => {
+		for (const outage of ["A timestamp was expected but was not found", "Error: HTTP status code: 503", "NSURLErrorDomain Code=-1001", 'CloudKit query failed due to "Record not found"']) {
+			assert.match(outage, APPLE_OUTAGE, outage);
+		}
+		for (const real of ["errSecInternalComponent", "The signature of the binary is invalid", "HTTP status code: 401"]) {
+			assert.doesNotMatch(real, APPLE_OUTAGE, real);
+		}
 	});
 
 	it("generates Linux .desktop entry and DEBIAN/control metadata", () => {
@@ -86,6 +129,10 @@ describe("standalone GPUI packaging templates and naming", () => {
 		assert.ok(control.includes("Version: 0.7.0"));
 		assert.ok(control.includes("Architecture: amd64"));
 		assert.ok(control.includes("Installed-Size: 42500"));
+		assert.ok(control.includes(`Depends: ${DEB_DEPENDS.join(", ")}`));
+		for (const lib of ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libasound2", "libxkbcommon-x11-0", "libvulkan1"]) {
+			assert.ok(DEB_DEPENDS.includes(lib), lib);
+		}
 	});
 
 	it("enforces Ubuntu 22.04 GLIBC and GLIBCXX symbol ceilings", () => {
@@ -131,6 +178,10 @@ describe("standalone GPUI packaging templates and naming", () => {
 			const linux = resolveSmokeTarget(linuxBin);
 			assert.equal(linux.binary, linuxBin);
 			assert.equal(linux.resourcesDir, path.join(tmp, "usr", "lib", "godspeed"));
+
+			const appImage = path.join(tmp, "godspeed-linux-x64.AppImage");
+			fs.writeFileSync(appImage, "");
+			assert.deepEqual(resolveSmokeTarget(appImage), { binary: appImage, resourcesDir: null });
 		} finally {
 			fs.rmSync(tmp, { recursive: true, force: true });
 		}

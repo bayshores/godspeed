@@ -1,0 +1,151 @@
+//! The older apps that used the same data folder: the Tauri app (0.6.x) and the last Electron
+//! release (0.5.51). Before this app first opens a folder one of them wrote, it copies the folder
+//! once to `data-backup-<version>` beside it, so going back to the older app finds the data as it
+//! was. While it runs, it writes its pid to `shell.pid` beside the folder, which Electron 0.5.51
+//! reads to refuse starting on the same data.
+
+use std::io;
+use std::path::Path;
+use std::time::Instant;
+
+use gs_base::config::VERSION;
+use gs_base::fsx;
+
+use crate::view_state::ViewStateStore;
+
+const PID_FILE: &str = "shell.pid";
+
+/// The search model an older app downloaded into the data folder; it is no learner data.
+const MODELS: &str = "models";
+
+/// Backs `data` up once when no run of this app has used it: `view-state.json` is this app's own
+/// file, so a folder without it was last written by an older app. A failure is logged and the app
+/// opens the folder anyway, as the older apps did.
+pub(crate) fn back_up_before_first_open(data: &Path) {
+	match back_up(data, VERSION) {
+		Ok(Some(done)) => eprintln!("[older-apps] {done}"),
+		Ok(None) => {}
+		Err(err) => eprintln!("[older-apps] could not back up {} before opening it: {err}", data.display()),
+	}
+}
+
+fn back_up(data: &Path, version: &str) -> io::Result<Option<String>> {
+	let Some(parent) = data.parent() else { return Ok(None) };
+	if ViewStateStore::path_in(data).exists() || !has_entries(data)? {
+		return Ok(None);
+	}
+	let backup = parent.join(format!("data-backup-{version}"));
+	if backup.symlink_metadata().is_ok() {
+		return Ok(None);
+	}
+	let partial = parent.join(format!("data-backup-{version}.partial"));
+	fsx::remove_leftover(&partial);
+	let started = Instant::now();
+	let copied = copy_without_models(data, &partial).and_then(|()| std::fs::rename(&partial, &backup));
+	if let Err(err) = copied {
+		fsx::remove_leftover(&partial);
+		return Err(err);
+	}
+	Ok(Some(format!("backed up {} to {} in {} ms", data.display(), backup.display(), started.elapsed().as_millis())))
+}
+
+fn has_entries(dir: &Path) -> io::Result<bool> {
+	match std::fs::read_dir(dir) {
+		Ok(mut entries) => Ok(entries.next().is_some()),
+		Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+		Err(err) => Err(err),
+	}
+}
+
+fn copy_without_models(from: &Path, to: &Path) -> io::Result<()> {
+	std::fs::create_dir(to)?;
+	for entry in std::fs::read_dir(from)? {
+		let entry = entry?;
+		if entry.file_name() == MODELS {
+			continue;
+		}
+		let target = to.join(entry.file_name());
+		let kind = entry.file_type()?;
+		if kind.is_dir() {
+			fsx::copy_dir(&entry.path(), &target)?;
+		} else if kind.is_file() {
+			fsx::copy_synced(&entry.path(), &target)?;
+		}
+	}
+	Ok(())
+}
+
+/// Writes this process's pid to `shell.pid` beside `data`.
+pub(crate) fn write_pid(data: &Path) {
+	let Some(parent) = data.parent() else { return };
+	if let Err(err) = fsx::write_text_atomic(&parent.join(PID_FILE), &format!("{}\n", std::process::id())) {
+		eprintln!("[older-apps] could not write {PID_FILE}, so Electron 0.5.51 could start beside this app: {err}");
+	}
+}
+
+/// Removes `shell.pid` beside `data` when it still holds this process's pid.
+pub(crate) fn remove_pid(data: &Path) {
+	let Some(file) = data.parent().map(|parent| parent.join(PID_FILE)) else { return };
+	if std::fs::read_to_string(&file).is_ok_and(|text| text.trim() == std::process::id().to_string()) {
+		fsx::remove_leftover(&file);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn temp(name: &str) -> std::path::PathBuf {
+		let dir = std::env::temp_dir().join(format!("gs-older-apps-{name}-{}", gs_base::ids::uuid()));
+		std::fs::create_dir_all(dir.join("data")).unwrap();
+		dir
+	}
+
+	#[test]
+	fn a_folder_an_older_app_wrote_is_backed_up_once_without_the_model() {
+		let root = temp("backup");
+		let data = root.join("data");
+		fsx::write_text_atomic(&data.join("settings.json"), "{}").unwrap();
+		fsx::write_text_atomic(&data.join("chats/lesson.json"), "{\"id\":1}").unwrap();
+		fsx::write_text_atomic(&data.join("models/model.onnx"), "big").unwrap();
+
+		assert!(back_up(&data, "9.9.9").unwrap().is_some());
+		let backup = root.join("data-backup-9.9.9");
+		assert_eq!(std::fs::read_to_string(backup.join("chats/lesson.json")).unwrap(), "{\"id\":1}");
+		assert!(backup.join("settings.json").is_file());
+		assert!(!backup.join("models").exists());
+		assert!(!root.join("data-backup-9.9.9.partial").exists());
+
+		fsx::write_text_atomic(&data.join("settings.json"), "{\"changed\":true}").unwrap();
+		assert!(back_up(&data, "9.9.9").unwrap().is_none(), "one backup per version");
+		assert_eq!(std::fs::read_to_string(backup.join("settings.json")).unwrap(), "{}");
+		std::fs::remove_dir_all(root).unwrap();
+	}
+
+	#[test]
+	fn a_folder_this_app_opened_or_an_empty_one_is_not_backed_up() {
+		let root = temp("skip");
+		let data = root.join("data");
+		assert!(back_up(&data, "9.9.9").unwrap().is_none(), "empty folder");
+		assert!(back_up(&root.join("missing"), "9.9.9").unwrap().is_none(), "no folder");
+		fsx::write_text_atomic(&data.join("settings.json"), "{}").unwrap();
+		fsx::write_text_atomic(&ViewStateStore::path_in(&data), "{}").unwrap();
+		assert!(back_up(&data, "9.9.9").unwrap().is_none(), "this app's own folder");
+		assert!(!root.join("data-backup-9.9.9").exists());
+		std::fs::remove_dir_all(root).unwrap();
+	}
+
+	#[test]
+	fn the_pid_file_holds_this_process_and_only_its_own_is_removed() {
+		let root = temp("pid");
+		let data = root.join("data");
+		write_pid(&data);
+		assert_eq!(std::fs::read_to_string(root.join(PID_FILE)).unwrap(), format!("{}\n", std::process::id()));
+		remove_pid(&data);
+		assert!(!root.join(PID_FILE).exists());
+		fsx::write_text_atomic(&root.join(PID_FILE), "1\n").unwrap();
+		remove_pid(&data);
+		assert!(root.join(PID_FILE).exists(), "another process's pid stays");
+		std::fs::remove_dir_all(root).unwrap();
+	}
+}

@@ -12,6 +12,7 @@ use gs_base::config::{Paths, env_path};
 use gs_base::{clock, data_lock, tasks};
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use crate::older_apps;
 use crate::os::{log_file, shell_bridge};
 use crate::os::single_instance::{self, InstanceHandle};
 
@@ -75,8 +76,9 @@ pub(crate) fn paths(packaged: Option<PathBuf>) -> Paths {
 }
 
 /// Starts the services on `paths`, handing off to an already-running instance when shown. With
-/// `log_to_file`, stderr goes to the log file once this process holds the folder.
-pub(crate) async fn start(mode: Mode, paths: Paths, log_to_file: bool) -> Result<StartOutcome, String> {
+/// `log_to_file`, stderr goes to the log file once this process holds the folder. An `installed`
+/// app shown to the learner first takes care of the older apps on the same folder.
+pub(crate) async fn start(mode: Mode, paths: Paths, log_to_file: bool, installed: bool) -> Result<StartOutcome, String> {
 	tasks::set_runtime();
 	clock::init_from_env()?;
 	// Fast-path read-only probe so a second launch wakes a running primary immediately without
@@ -112,6 +114,10 @@ pub(crate) async fn start(mode: Mode, paths: Paths, log_to_file: bool) -> Result
 	// line or moves the running app's log aside.
 	if log_to_file {
 		log_file::send_stderr_to_file(&paths.data);
+	}
+	if installed && mode == Mode::Shown {
+		older_apps::back_up_before_first_open(&paths.data);
+		older_apps::write_pid(&paths.data);
 	}
 	gs_services::app::old_talk::back_up_talk(&paths);
 	let (shell, shell_rx) = if mode == Mode::Shown {
