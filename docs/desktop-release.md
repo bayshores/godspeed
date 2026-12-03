@@ -61,7 +61,7 @@ The release workflow's package job runs these steps on each OS.
 6. The packaging tools, each checked against its sha256: minisign 0.12 on every OS. Windows uses the runner's NSIS (`makensis`) and installs it when missing. The Linux packager downloads its own AppImage tools (`APPIMAGE_TOOLS`, also pinned by sha256).
 7. `cargo build --release --locked -p gs-app --target <triple>`. The Macs build with thin LTO over 16 codegen units (`CARGO_PROFILE_RELEASE_LTO`, `CARGO_PROFILE_RELEASE_CODEGEN_UNITS`): GitHub's 7 GB Mac runners cannot finish the fat, one-unit link of `Cargo.toml`'s release profile, which needs about 8 GB.
 8. `node scripts/gpui-package-<mac|win|linux>.mjs --binary target/<triple>/release/godspeed-app[.exe] --out dist --work $RUNNER_TEMP/package` (`--arch x64` on the Intel Mac) makes the downloads in `dist/` under their names, with a `.sig` beside each updater file. Its own files (the staged app, the installer script) go to `--work`, never into `dist/`, which is uploaded whole. What each packager does is below.
-9. `node scripts/gpui-smoke.mjs` starts the installed app once with `--self-test` on a throwaway home and data folder: on Windows after a silent install, on Linux the installed `.deb` (which also proves apt finds every dependency) and the AppImage (under `xvfb-run`, with Mesa's software Vulkan), on the Mac the stapled `.app`. A release build never loads the stand-in teacher, so its two lesson checks may fail; any other failure fails the step, except the two `KNOWN_ON_LINUX` checks below. GitHub's Windows runners run jobs as a service that cannot show windows, so there the self-test stops at its first window (`--no-windows`); the Windows windows are checked by hand (runbook step 2).
+9. `node scripts/gpui-smoke.mjs` starts the installed app once with `--self-test` on a throwaway home and data folder: on Windows after a silent install, on Linux the installed `.deb` (which also proves apt finds every dependency) and the AppImage (under `xvfb-run`, with Mesa's software Vulkan), on the Mac the stapled `.app`. A release build never loads the stand-in teacher, so its two lesson checks may fail; any other failure fails the step, except the two `KNOWN_ON_LINUX` checks below.
 10. Mac, tag push only: the signature checks (below).
 11. `node scripts/release-feeds.mjs dist --mac-staging <share>` runs once, on every package job's `dist/` together, and writes the four feeds.
 
@@ -254,7 +254,7 @@ Add these under the repository's **Settings → Secrets and variables → Action
 ## Release runbook
 
 1. If the change touches `crates/app/src/updater`, `crates/app/src/older_apps.rs`, the packagers or the workflows, run the manual Desktop release workflow first.
-2. Install the Windows and Linux artifacts by hand and open them. On Windows, also run `godspeed.exe --self-test` in the desktop session with a throwaway `LH_DATA_DIR`, since CI cannot open its windows. Check window buttons and dragging, the top bar at narrow widths, zoom, onboarding and the teacher's setup card, a lesson and resume, and a demo.
+2. Install the Windows and Linux artifacts by hand and open them. Check window buttons and dragging, the top bar at narrow widths, zoom, onboarding and the teacher's setup card, a lesson and resume, and a demo.
 3. Read the `none:` rows of `docs/features.md`, then open the Home control of each row added or changed since the last release in the real app.
 4. Bump `package.json` and the lockfile to the release version.
 5. Add its notes to `src/shared/changelog.json`.

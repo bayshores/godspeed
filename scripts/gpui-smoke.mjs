@@ -30,25 +30,16 @@ export const LESSON_CHECKS = ["the hidden window lays out the lesson text", "the
 export const KNOWN_ON_LINUX = ["a hidden browser window shows the lesson's plugin", "a hidden browser window shows the lesson's demo"];
 
 /**
- * The one failure a run without windows may end with. GitHub's Windows runners run jobs as a
- * service, whose window station shows no windows, so gpui starts headless and the self-test stops
- * at its first window. Only a run told so (`noWindows`) excuses it; the Windows PC run of
- * docs/desktop-release.md checks the windows by hand.
- */
-export const HEADLESS_STOP = "self-test: FAIL: the hidden window opens: cannot open the window: cannot open windows while headless";
-
-/**
  * Why a self-test run fails, or null when it passes: every check passed and the run exited 0, or
  * only `allowed` checks (and the checks known to fail on `platform`) failed and it exited 1 for
  * them. Any other exit, such as a crash's, fails.
  * @param {string} stderr
  * @param {number} exitCode
- * @param {{ allowed?: string[], platform?: string, noWindows?: boolean }} [options]
+ * @param {{ allowed?: string[], platform?: string }} [options]
  */
-export function selfTestVerdict(stderr, exitCode, { allowed = [], platform = process.platform, noWindows = false } = {}) {
-	const failed = stderr.split("\n").filter((line) => line.startsWith("self-test: FAIL: "));
-	if (noWindows && exitCode === 1 && failed.length === 1 && failed[0].trim() === HEADLESS_STOP) return null;
+export function selfTestVerdict(stderr, exitCode, { allowed = [], platform = process.platform } = {}) {
 	const excused = [...allowed, ...(platform === "linux" ? KNOWN_ON_LINUX : [])];
+	const failed = stderr.split("\n").filter((line) => line.startsWith("self-test: FAIL: "));
 	const others = failed.filter((line) => !excused.some((check) => line.startsWith(`self-test: FAIL: ${check}:`)));
 	if (others.length > 0) return `--self-test failed ${others.length} check(s):\n${others.join("\n")}`;
 	if (!stderr.includes("self-test: pass:")) return `--self-test exited with code ${exitCode} without reporting any passing checks`;
@@ -97,9 +88,9 @@ function stopTree(child) {
 	}
 }
 
-async function runSmoke(targetArg, noWindows) {
+async function runSmoke(targetArg) {
 	if (!targetArg) {
-		throw new Error("usage: node scripts/gpui-smoke.mjs <path-to-godspeed.app-or-binary> [--no-windows]");
+		throw new Error("usage: node scripts/gpui-smoke.mjs <path-to-godspeed.app-or-binary>");
 	}
 	const { binary, resourcesDir } = resolveSmokeTarget(targetArg);
 	if (resourcesDir) {
@@ -160,7 +151,7 @@ async function runSmoke(targetArg, noWindows) {
 				else resolve(code ?? 1);
 			});
 		});
-		const why = selfTestVerdict(stderr, exitCode, { allowed: LESSON_CHECKS, noWindows });
+		const why = selfTestVerdict(stderr, exitCode, { allowed: LESSON_CHECKS });
 		if (why) throw new Error(why);
 		console.log(`[gpui-smoke] PASS: ${binary} passed every check a package can run, with bundled resources at ${resourcesDir ?? "the paths inside the AppImage"}`);
 		console.log(`[gpui-smoke] Not run here: ${LESSON_CHECKS.length} lesson checks. A release build never loads the stand-in teacher; run a debug build's --self-test with LH_CLAUDE_HELPER=scripts/layout-helper.mjs for those.`);
@@ -171,7 +162,7 @@ async function runSmoke(targetArg, noWindows) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-	runSmoke(process.argv[2], process.argv[3] === "--no-windows").catch((err) => {
+	runSmoke(process.argv[2]).catch((err) => {
 		console.error(`[gpui-smoke] FAIL: ${err.message}`);
 		process.exit(1);
 	});
