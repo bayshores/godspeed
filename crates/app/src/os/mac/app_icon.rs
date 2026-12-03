@@ -12,10 +12,11 @@ use objc2_foundation::{NSData, NSString};
 
 use super::current_app_bundle;
 
-const PAPER_ICON: &[u8] = include_bytes!("../../../../shell/icons/choices/paper.png");
-const CLASSIC_ICON: &[u8] = include_bytes!("../../../../shell/icons/choices/classic.png");
+// Mac icon files, each holding the drawing at every size a Mac icon has.
+const PAPER_ICON: &[u8] = include_bytes!("../../../../shell/icons/choices/paper.icns");
+const CLASSIC_ICON: &[u8] = include_bytes!("../../../../shell/icons/choices/classic.icns");
 
-/// Returns the embedded PNG bytes for a named choice matching `APP_ICONS` in `gs-core`, or
+/// Returns the embedded icon file for a named choice matching `APP_ICONS` in `gs-core`, or
 /// `None` for the default icon or any unknown value.
 pub(crate) fn icon_bytes(name: &str) -> Option<&'static [u8]> {
 	match name {
@@ -25,7 +26,7 @@ pub(crate) fn icon_bytes(name: &str) -> Option<&'static [u8]> {
 	}
 }
 
-/// Reads `appearance.appIcon` from `settings_file` and returns its PNG bytes, or `None` when the
+/// Reads `appearance.appIcon` from `settings_file` and returns its icon file, or `None` when the
 /// default icon is selected or the file is absent/unreadable.
 pub(crate) fn picked(settings_file: &Path) -> Option<&'static [u8]> {
 	let json = fsx::read_json(settings_file)?;
@@ -81,6 +82,18 @@ pub(crate) fn restore(settings_file: &Path) -> Result<(), String> {
 mod tests {
 	use super::*;
 
+	/// What the Mac is handed for each choice: 16 to 512 points, each plain and for a sharp screen.
+	#[test]
+	fn each_picked_icon_holds_every_size_a_mac_icon_has() {
+		for name in ["paper", "classic"] {
+			let image = decode_ns_image(icon_bytes(name).unwrap()).unwrap();
+			let mut sizes: Vec<(isize, f64)> = image.representations().iter().map(|rep| (rep.pixelsWide(), rep.size().width)).collect();
+			sizes.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+			let all = [(16, 16.0), (32, 16.0), (32, 32.0), (64, 32.0), (128, 128.0), (256, 128.0), (256, 256.0), (512, 256.0), (512, 512.0), (1024, 512.0)];
+			assert_eq!(sizes, all, "{name}");
+		}
+	}
+
 	fn write_settings(label: &str, body: Option<&str>) -> std::path::PathBuf {
 		let path = std::env::temp_dir().join(format!("gs-app-icon-{label}-{}.json", gs_base::ids::uuid()));
 		if let Some(text) = body {
@@ -90,13 +103,13 @@ mod tests {
 	}
 
 	#[test]
-	fn picks_embedded_png_for_paper_and_classic_and_none_for_default_or_invalid() {
+	fn picks_embedded_icon_file_for_paper_and_classic_and_none_for_default_or_invalid() {
 		for name in ["paper", "classic"] {
 			let file = write_settings(name, Some(&format!(r#"{{"appearance":{{"appIcon":"{name}"}}}}"#)));
 			let got = picked(&file);
 			let _ = std::fs::remove_file(&file);
 			let bytes = got.expect("expected icon bytes");
-			assert!(bytes.starts_with(b"\x89PNG"), "{name} icon should be PNG");
+			assert!(bytes.starts_with(b"icns"), "{name} icon should be a Mac icon file");
 		}
 		for (label, body) in [
 			("missing", None),
