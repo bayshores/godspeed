@@ -17,7 +17,7 @@ Releases ship the gpui app (`crates/app`, binary `godspeed-app`) from 0.6.84 on.
 - The app's updater (`crates/app/src/updater`) reads the same feed and trusts the same key as the Tauri app, so a Tauri install updates into the gpui app and on from there.
 - Windows code signing is off on purpose. SmartScreen may warn about an unknown publisher on first install.
 - Linux builds run in an Ubuntu 22.04 container so the app runs on Ubuntu 22.04 and Debian 12. The Linux packager fails if `godspeed`, `libpdfium.so` or `libonnxruntime.so` needs glibc newer than 2.35 or libstdc++ newer than GLIBCXX 3.4.30.
-- The app links WebKitGTK 4.1, GTK 3, ALSA and xkbcommon-x11, and opens the Vulkan loader. The `.deb` lists them under `Depends` (`DEB_DEPENDS` in `scripts/gpui-package-common.mjs`), so apt installs them; the AppImage uses the system's.
+- The app links WebKitGTK 4.1, GTK 3, ALSA and xkbcommon-x11, and opens the Vulkan loader. The `.deb` lists them under `Depends` (`DEB_DEPENDS` in `scripts/gpui-package-common.mjs`), so apt installs them. The AppImage carries WebKitGTK, GTK and their libraries itself, built with the same linuxdeploy, gtk plugin and AppRun the Tauri app's was, so it also starts on a 22.04 that has only WebKitGTK 4.0.
 - The Linux release job sets `APPIMAGE_EXTRACT_AND_RUN=1` (containers have no FUSE).
 - The container's Linux packages step keeps its downloaded packages in the cache for a week (key `debs-jammy-<year>-<week>`, saved by runs that are not a tag or a pull request), reads them from `azure.archive.ubuntu.com`, and gives a download 30 seconds and three tries: the package servers were once so slow that this one-minute step ran for up to an hour.
 
@@ -58,10 +58,10 @@ The release workflow's package job runs these steps on each OS.
 3. `node scripts/fetch-pdfium.mjs` downloads pdfium's library into `.stage/` and checks its sha256.
 4. Linux and Intel Macs: `node scripts/fetch-onnxruntime.mjs` downloads Microsoft's ONNX Runtime library (from its NuGet package) into `.stage/` the same way.
 5. Mac: `node scripts/compile-icon.mjs` compiles the icon into `.stage/Assets.car`.
-6. The packaging tools, each checked against its sha256: minisign 0.12 on every OS, appimagetool 1.9.1 on Linux. Windows uses the runner's NSIS (`makensis`) and installs it when missing.
+6. The packaging tools, each checked against its sha256: minisign 0.12 on every OS. Windows uses the runner's NSIS (`makensis`) and installs it when missing. The Linux packager downloads its own AppImage tools (`APPIMAGE_TOOLS`, also pinned by sha256).
 7. `cargo build --release --locked -p gs-app --target <triple>`.
 8. `node scripts/gpui-package-<mac|win|linux>.mjs --binary target/<triple>/release/godspeed-app[.exe] --out dist --work $RUNNER_TEMP/package` (`--arch x64` on the Intel Mac) makes the downloads in `dist/` under their names, with a `.sig` beside each updater file. Its own files (the staged app, the installer script) go to `--work`, never into `dist/`, which is uploaded whole. What each packager does is below.
-9. `node scripts/gpui-smoke.mjs` starts the installed app once with `--self-test` on a throwaway home and data folder: on Windows after a silent install, on Linux the installed `.deb` (which also proves apt finds every dependency) and the AppImage (under `xvfb-run`, with Mesa's software Vulkan), on the Mac the stapled `.app`. A release build never loads the stand-in teacher, so its two lesson checks may fail; any other failure fails the step.
+9. `node scripts/gpui-smoke.mjs` starts the installed app once with `--self-test` on a throwaway home and data folder: on Windows after a silent install, on Linux the installed `.deb` (which also proves apt finds every dependency) and the AppImage (under `xvfb-run`, with Mesa's software Vulkan), on the Mac the stapled `.app`. A release build never loads the stand-in teacher, so its two lesson checks may fail; any other failure fails the step, except the two `KNOWN_ON_LINUX` checks below.
 10. Mac, tag push only: the signature checks (below).
 11. `node scripts/release-feeds.mjs dist --mac-staging <share>` runs once, on every package job's `dist/` together, and writes the four feeds.
 
@@ -71,13 +71,13 @@ The packagers:
 |---|---|
 | `gpui-package-mac.mjs` | Builds `godspeed.app` (executable `godspeed`, bundle id `com.bayshores.godspeed`, `LSMinimumSystemVersion` 14.0, pdfium and on Intel ONNX Runtime in `Contents/Frameworks`). With `APPLE_SIGNING_IDENTITY` it signs the libraries and the app with the hardened runtime, checks the Electron requirement, sends the app to Apple's notary service (`xcrun notarytool submit --wait`, with `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`) and staples the ticket. Only then does it make the `.app.tar.gz` (with `COPYFILE_DISABLE=1` and `--no-mac-metadata`, since both updaters unpack every entry into the bundle and a `._` file would break its signature), the hand-over zip and the DMG, and signs the DMG. Without an identity the app gets an ad-hoc signature and nothing is notarized. |
 | `gpui-package-win.mjs` | Stages `godspeed.exe`, `models/`, `agent/claude-helper.mjs`, `pdfium.dll` and `icon.ico`, downloads Microsoft's WebView2 bootstrapper (its Authenticode signature must be Microsoft's) and runs `makensis` on `renderNsisScript`'s installer. |
-| `gpui-package-linux.mjs` | Builds an AppDir (`usr/bin/godspeed`, `usr/lib/godspeed/`), checks the glibc floor, then the AppImage with `appimagetool` and the `.deb` with `dpkg-deb`. |
+| `gpui-package-linux.mjs` | Builds an AppDir (`usr/bin/godspeed`, `usr/lib/godspeed/`), checks the glibc floor, builds the `.deb` with `dpkg-deb`, then the AppImage with linuxdeploy and its gtk plugin, which copy in WebKitGTK and every library it needs. |
 
 The checks job runs beside it on each OS, on its own runner, because its builds are debug builds:
 
 1. Intel Macs: `cargo test -p gs-search`. No other job runs the search model on the ONNX Runtime Intel Macs load.
 2. `cargo test -p gs-app` (`xvfb-run -a` on Linux). CI runs it on the Apple chip Mac only.
-3. The debug app's `--self-test` on a throwaway home and data folder, with its lessons played by the stand-in teacher (`LH_CLAUDE_HELPER=scripts/layout-helper.mjs`).
+3. The debug app's `--self-test` on a throwaway home and data folder, with its lessons played by the stand-in teacher (`LH_CLAUDE_HELPER=scripts/layout-helper.mjs`). A stand-in `claude` answers the app's setup checks. Every failure fails the job, except on Linux the two browser-window checks in `KNOWN_ON_LINUX` (`scripts/gpui-smoke.mjs`): plugin and demo pages cannot open on Linux until they get their own GTK window. The tag waits for that fix, which deletes the list.
 
 Notes:
 

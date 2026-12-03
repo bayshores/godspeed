@@ -41,12 +41,27 @@ fn back_up(data: &Path, version: &str) -> io::Result<Option<String>> {
 	let partial = parent.join(format!("data-backup-{version}.partial"));
 	fsx::remove_leftover(&partial);
 	let started = Instant::now();
-	let copied = copy_without_models(data, &partial).and_then(|()| std::fs::rename(&partial, &backup));
+	let copied = copy_without_models(data, &partial).and_then(|()| rename_when_free(&partial, &backup));
 	if let Err(err) = copied {
 		fsx::remove_leftover(&partial);
 		return Err(err);
 	}
 	Ok(Some(format!("backed up {} to {} in {} ms", data.display(), backup.display(), started.elapsed().as_millis())))
+}
+
+/// Renames the finished copy into place. On Windows a virus scanner reads the files just written
+/// and the folder cannot be renamed until it lets go, which can take longer than `rename_over` waits.
+fn rename_when_free(from: &Path, to: &Path) -> io::Result<()> {
+	let mut tries = 0;
+	loop {
+		match fsx::rename_over(from, to) {
+			Err(err) if err.kind() == io::ErrorKind::PermissionDenied && tries < 20 => {
+				tries += 1;
+				std::thread::sleep(std::time::Duration::from_millis(100));
+			}
+			done => return done,
+		}
+	}
 }
 
 fn has_entries(dir: &Path) -> io::Result<bool> {

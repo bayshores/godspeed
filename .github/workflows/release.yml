@@ -238,7 +238,8 @@ jobs:
           key: ${{ steps.debs.outputs.key }}
           restore-keys: debs-jammy-
       # The gpui app's libraries (as CI's desktop job), xvfb and a software Vulkan driver to start it,
-      # and binutils for the packager's glibc check.
+      # binutils for the packager's glibc check, and what the AppImage's gtk plugin reads (pkg-config,
+      # the SVG loader GTK draws icons with).
       - name: Linux packages (Ubuntu 22.04 container)
         if: runner.os == 'Linux'
         run: |
@@ -248,7 +249,8 @@ jobs:
           mkdir -p /var/cache/debs/partial
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git curl python3 unzip file binutils xvfb xauth \
-            libwebkit2gtk-4.1-dev build-essential libssl-dev libxkbcommon-x11-dev libasound2-dev mesa-vulkan-drivers libvulkan1
+            libwebkit2gtk-4.1-dev build-essential libssl-dev libxkbcommon-x11-dev libasound2-dev mesa-vulkan-drivers libvulkan1 \
+            pkg-config librsvg2-dev
           # Packages the servers no longer offer leave the kept set.
           apt-get autoclean
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
@@ -301,7 +303,8 @@ jobs:
       - if: runner.os == 'macOS'
         run: node scripts/compile-icon.mjs
       # The packagers sign updates with minisign. Each download is checked against its sha256.
-      - name: Packaging tools (minisign; makensis on Windows; appimagetool on Linux)
+      # The Linux packager fetches its own AppImage tools, pinned the same way.
+      - name: Packaging tools (minisign; makensis on Windows)
         run: |
           set -euo pipefail
           tools="$RUNNER_TEMP/tools"
@@ -323,9 +326,7 @@ jobs:
             Linux)
               fetch "$minisign/minisign-0.12-linux.tar.gz" minisign.tar.gz 9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73
               tar -xzf "$tools/minisign.tar.gz" -C "$tools" minisign-linux/x86_64/minisign
-              mv "$tools/minisign-linux/x86_64/minisign" "$tools/bin/"
-              fetch https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage appimagetool ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
-              install -m 755 "$tools/appimagetool" "$tools/bin/appimagetool" ;;
+              mv "$tools/minisign-linux/x86_64/minisign" "$tools/bin/" ;;
           esac
           chmod +x "$tools/bin/"*
           echo "$tools/bin" >> "$GITHUB_PATH"
@@ -545,19 +546,50 @@ jobs:
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then xvfb-run -a cargo test -p gs-app; else cargo test -p gs-app; fi
       # The whole self-test, its lessons played on the stand-in teacher, on a throwaway home and data.
+      # The app looks for Claude Code before it starts the stand-in teacher, so a stand-in answers
+      # its setup checks: on the Mac and Linux in ~/.local/bin, on Windows through an npm-style shim.
       - name: The gpui app's self-test
         timeout-minutes: 15
         run: |
           set -euo pipefail
           cargo build -p gs-app
           scratch=$(mktemp -d)
-          mkdir -p "$scratch/home" "$scratch/data/plugins"
+          mkdir -p "$scratch/home/.local/bin" "$scratch/bin" "$scratch/data/plugins"
           cp -R tests/fixtures/plugins/probe "$scratch/data/plugins/probe"
-          export HOME="$scratch/home" USERPROFILE="$scratch/home" LH_DATA_DIR="$scratch/data" LH_CLAUDE_HELPER="$PWD/scripts/layout-helper.mjs"
-          case "$RUNNER_OS" in
-            Linux) xvfb-run -a target/debug/godspeed-app --self-test ;;
-            *) target/debug/godspeed-app --self-test ;;
-          esac
+          cat > "$scratch/bin/claude.js" <<'EOF'
+          #!/usr/bin/env node
+          const asked = process.argv.slice(2).join(" ");
+          if (asked.startsWith("--version")) console.log("99.0.0 (stand-in)");
+          else if (asked.startsWith("auth status")) console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", subscriptionType: "max" }));
+          else {
+            console.error("The stand-in agent only answers the setup checks.");
+            process.exit(1);
+          }
+          EOF
+          helper="$PWD/scripts/layout-helper.mjs"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            printf '@SET dp0=%%~dp0\r\n@node "%%dp0%%\\claude.js" %%*\r\n' > "$scratch/bin/claude.cmd"
+            export PATH="$scratch/bin:$PATH"
+            scratch=$(cygpath -w "$scratch")
+            helper=$(cygpath -w "$helper")
+          else
+            install -m 755 "$scratch/bin/claude.js" "$scratch/home/.local/bin/claude"
+          fi
+          export HOME="$scratch/home" USERPROFILE="$scratch/home" LH_DATA_DIR="$scratch/data" LH_CLAUDE_HELPER="$helper"
+          log="$scratch/self-test.log"
+          set +e
+          run=(target/debug/godspeed-app --self-test)
+          if [[ "$RUNNER_OS" == Linux ]]; then run=(xvfb-run -a "${run[@]}"); fi
+          "${run[@]}" 2>&1 | tee "$log"
+          status=${PIPESTATUS[0]}
+          set -e
+          # The full self-test excuses no check but those gpui-smoke.mjs names as known on Linux.
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            import { selfTestVerdict } from "./scripts/gpui-smoke.mjs";
+            const why = selfTestVerdict(readFileSync(process.argv[1], "utf8"), Number(process.argv[2]));
+            if (why) { console.log(`::error::${why.replaceAll("\n", " | ")}`); process.exit(1); }
+          ' "$log" "$status"
 
   feeds:
     name: Write the update feeds

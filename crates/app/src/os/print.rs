@@ -127,7 +127,7 @@ mod tests {
 	#[test]
 	fn a_pdf_in_the_cheat_sheets_folder_prints_by_its_real_path() {
 		let root = folders("inside");
-		let real = std::fs::canonicalize(&root).unwrap();
+		let real = gs_base::fsx::without_long_prefix(std::fs::canonicalize(&root).unwrap());
 		assert_eq!(check(&root, "cheat-sheets/sheet.PDF"), Ok(real.join("cheat-sheets/sheet.PDF")));
 		assert_eq!(check(&root, "data/../cheat-sheets/sheet.PDF"), Ok(real.join("cheat-sheets/sheet.PDF")));
 		let _ = std::fs::remove_dir_all(root);
