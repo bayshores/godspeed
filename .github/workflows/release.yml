@@ -387,18 +387,32 @@ jobs:
           APPLE_ID: ${{ runner.os == 'macOS' && secrets.APPLE_ID || '' }}
           APPLE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
-        run: node scripts/gpui-package-${{ matrix.packager }}.mjs $PACKAGE_ARGS --work "$RUNNER_TEMP/package"
-      # A throwaway key still writes the .sig files, so the feeds job rehearses too, and each one is
-      # checked here. Without an Apple identity the Mac app gets an ad-hoc signature.
+        run: |
+          set -euo pipefail
+          node scripts/gpui-package-${{ matrix.packager }}.mjs $PACKAGE_ARGS --work "$RUNNER_TEMP/package"
+          # The key every installed copy trusts, 0.6.83's Tauri updater and this app's alike.
+          node -e '
+            const source = require("fs").readFileSync("crates/app/src/updater/verify.rs", "utf8");
+            process.stdout.write(Buffer.from(source.match(/DEFAULT_PUBKEY: &str =\s*"([^"]+)"/)[1], "base64"));
+          ' > "$RUNNER_TEMP/updater.pub"
+      # A throwaway key still writes the .sig files, so the feeds job rehearses too. It is made the
+      # way the release key was: encrypted, its password given on stdin, the key file in base64 in
+      # TAURI_SIGNING_PRIVATE_KEY. Without an Apple identity the Mac app gets an ad-hoc signature.
       - name: Package (rehearsal, no Apple signing, throwaway updater key)
         if: github.event_name != 'push'
         run: |
           set -euo pipefail
-          minisign -G -W -f -p "$RUNNER_TEMP/rehearsal.pub" -s "$RUNNER_TEMP/rehearsal.key"
-          MINISIGN_SECRET_KEY="$RUNNER_TEMP/rehearsal.key" node scripts/gpui-package-${{ matrix.packager }}.mjs $PACKAGE_ARGS --work "$RUNNER_TEMP/package"
+          password=rehearsal
+          printf '%s\n%s\n' "$password" "$password" | minisign -G -f -p "$RUNNER_TEMP/updater.pub" -s "$RUNNER_TEMP/rehearsal.key"
+          TAURI_SIGNING_PRIVATE_KEY="$(base64 < "$RUNNER_TEMP/rehearsal.key" | tr -d '\n')" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$password" \
+            node scripts/gpui-package-${{ matrix.packager }}.mjs $PACKAGE_ARGS --work "$RUNNER_TEMP/package"
+      # An update whose signature does not verify is refused by every installed copy.
+      - name: Check each update signature against the public key
+        run: |
+          set -euo pipefail
           for sig in dist/*.sig; do
             base64 -d < "$sig" > "$RUNNER_TEMP/check.minisig"
-            minisign -V -p "$RUNNER_TEMP/rehearsal.pub" -m "${sig%.sig}" -x "$RUNNER_TEMP/check.minisig"
+            minisign -V -p "$RUNNER_TEMP/updater.pub" -m "${sig%.sig}" -x "$RUNNER_TEMP/check.minisig"
           done
 
       # The steps so far build the app and test its parts. This starts the finished app once,

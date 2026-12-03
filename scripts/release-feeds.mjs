@@ -24,7 +24,7 @@ import { assetPlan, handOverZip } from "./release-assets.mjs";
 const ROOT = path.resolve(import.meta.dirname, "..");
 const DOWNLOAD = "https://github.com/bayshores/godspeed/releases/download";
 /** Darwin 23 is macOS 14; electron-updater compares this with `os.release()`. */
-const MAC_MINIMUM_DARWIN = "23.0.0";
+export const MAC_MINIMUM_DARWIN = "23.0.0";
 const PLATFORMS = ["mac", "mac-intel", "windows", "linux"];
 const LEGACY = { "latest.yml": "legacy-latest.yml", "latest-linux.yml": "legacy-latest-linux.yml" };
 

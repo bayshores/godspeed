@@ -15,6 +15,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// The files in the data folder that tell a second launch where the running app listens.
+pub(crate) const SOCKET_FILE: &str = "app.sock";
+pub(crate) const MARKER_FILE: &str = "app.instance";
+
 #[cfg(unix)]
 const WAKE_MESSAGE: &str = "show\n";
 const IO_TIMEOUT: Duration = Duration::from_millis(500);
@@ -116,7 +120,7 @@ fn dispatch_wake(wake: &Mutex<WakeState>) {
 
 #[cfg(unix)]
 fn socket_path_for(data_dir: &Path) -> PathBuf {
-	let direct = data_dir.join("app.sock");
+	let direct = data_dir.join(SOCKET_FILE);
 	// macOS Unix socket paths cap at 104 bytes; fall back to a short hashed path under tmp when deep.
 	if direct.as_os_str().len() < 96 {
 		return direct;
@@ -172,7 +176,7 @@ fn bind_unix(data_dir: &Path) -> Result<InstanceHandle, String> {
 
 #[cfg(not(unix))]
 fn try_handoff_tcp(data_dir: &Path) -> bool {
-	let marker = data_dir.join("app.instance");
+	let marker = data_dir.join(MARKER_FILE);
 	let Ok(contents) = std::fs::read_to_string(&marker) else {
 		return false;
 	};
@@ -196,7 +200,7 @@ fn try_handoff_tcp(data_dir: &Path) -> bool {
 
 #[cfg(not(unix))]
 fn bind_tcp(data_dir: &Path) -> Result<InstanceHandle, String> {
-	let marker = data_dir.join("app.instance");
+	let marker = data_dir.join(MARKER_FILE);
 	let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|err| format!("cannot bind single-instance port: {err}"))?;
 	let port = listener.local_addr().map_err(|err| format!("cannot read instance port: {err}"))?.port();
 	let token = gs_base::ids::uuid();

@@ -87,6 +87,10 @@ pub(crate) async fn start(mode: Mode, paths: Paths, log_to_file: bool, installed
 	if mode == Mode::Shown && single_instance::try_handoff(&paths.data) {
 		return Ok(StartOutcome::HandedOff);
 	}
+	// Before this app touches the folder: Electron 0.5.51 takes no data lock.
+	if installed && mode == Mode::Shown && older_apps::electron_running(&paths.data) {
+		return Err(older_apps::STILL_OPEN.to_owned());
+	}
 	let lock = match data_lock::lock(&paths).await {
 		Ok(Some(lock)) => Some(lock),
 		Ok(None) => {

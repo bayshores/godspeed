@@ -1,5 +1,5 @@
 /**
- * gpui-package-win.mjs — standalone Windows NSIS packager for `godspeed-app` (zero Tauri dependency).
+ * gpui-package-win.mjs — standalone Windows NSIS packager for `godspeed-app`.
  *
  * Stages `godspeed.exe`, `models/`, `agent/claude-helper.mjs`, `pdfium.dll`, and `icon.ico` in
  * `<work>`, downloads Microsoft's WebView2 bootstrapper for machines without WebView2, generates

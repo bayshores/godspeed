@@ -177,27 +177,70 @@ pub fn remove_dir_if_present(dir: &Path) -> Result<(), String> {
 	}
 }
 
-/// Copies the files and folders under `from` into the new folder `to`; a link is never followed.
+/// Copies everything under `from` into the new folder `to`.
 pub fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
 	std::fs::create_dir(to)?;
 	for entry in std::fs::read_dir(from)? {
 		let entry = entry?;
-		let target = to.join(entry.file_name());
-		let kind = entry.file_type()?;
-		if kind.is_dir() {
-			copy_dir(&entry.path(), &target)?;
-		} else if kind.is_file() {
-			copy_synced(&entry.path(), &target)?;
-		}
+		copy_entry(&entry, &to.join(entry.file_name()))?;
 	}
 	Ok(())
 }
 
-/// A copy that is on the disk before anything renames it into place. Opened for writing, since
-/// Windows refuses to flush a file opened only for reading ("Access is denied").
+/// Copies one entry of a folder to `target`: a folder whole, a file flushed, a link as a link
+/// (never followed). A socket or pipe holds no data and is left out.
+pub fn copy_entry(entry: &std::fs::DirEntry, target: &Path) -> io::Result<()> {
+	let kind = entry.file_type()?;
+	if kind.is_symlink() {
+		copy_link(&entry.path(), target)
+	} else if kind.is_dir() {
+		copy_dir(&entry.path(), target)
+	} else if kind.is_file() {
+		copy_synced(&entry.path(), target)
+	} else {
+		Ok(())
+	}
+}
+
+#[cfg(unix)]
+fn copy_link(source: &Path, target: &Path) -> io::Result<()> {
+	std::os::unix::fs::symlink(std::fs::read_link(source)?, target)
+}
+
+#[cfg(windows)]
+fn copy_link(source: &Path, target: &Path) -> io::Result<()> {
+	let link = std::fs::read_link(source)?;
+	if std::fs::metadata(source).is_ok_and(|meta| meta.is_dir()) { std::os::windows::fs::symlink_dir(link, target) } else { std::os::windows::fs::symlink_file(link, target) }
+}
+
+/// A copy that is on the disk before anything renames it into place.
 pub fn copy_synced(from: &Path, to: &Path) -> io::Result<()> {
 	std::fs::copy(from, to)?;
-	std::fs::OpenOptions::new().write(true).open(to)?.sync_all()
+	flush(to)
+}
+
+#[cfg(unix)]
+fn flush(file: &Path) -> io::Result<()> {
+	std::fs::File::open(file)?.sync_all()
+}
+
+/// Windows flushes only through a handle open for writing ("Access is denied" otherwise), which a
+/// read-only file refuses, so its read-only attribute is cleared for the flush and put back.
+#[cfg(windows)]
+#[expect(clippy::permissions_set_readonly_false, reason = "Windows has no world-writable bits; the attribute is put back")]
+fn flush(file: &Path) -> io::Result<()> {
+	let mut permissions = std::fs::metadata(file)?.permissions();
+	let read_only = permissions.readonly();
+	if read_only {
+		permissions.set_readonly(false);
+		std::fs::set_permissions(file, permissions.clone())?;
+	}
+	let flushed = std::fs::OpenOptions::new().write(true).open(file).and_then(|opened| opened.sync_all());
+	if read_only {
+		permissions.set_readonly(true);
+		std::fs::set_permissions(file, permissions)?;
+	}
+	flushed
 }
 
 /// Removes a file or folder the app made and no longer needs: the temp file of a write that
@@ -310,9 +353,21 @@ mod tests {
 		let d = dir("copy");
 		write_text_atomic(&d.join("from/sub/a.json"), "one").unwrap();
 		write_text_atomic(&d.join("from/b.txt"), "two").unwrap();
+		// Git makes its object files read-only, so a plugin cloned into the data folder has some.
+		let read_only = d.join("from/sub/object");
+		write_text_atomic(&read_only, "three").unwrap();
+		let mut permissions = std::fs::metadata(&read_only).unwrap().permissions();
+		permissions.set_readonly(true);
+		std::fs::set_permissions(&read_only, permissions).unwrap();
+		#[cfg(unix)]
+		std::os::unix::fs::symlink("b.txt", d.join("from/link")).unwrap();
 		copy_dir(&d.join("from"), &d.join("to")).unwrap();
 		assert_eq!(read_text(&d.join("to/sub/a.json")).unwrap(), "one");
 		assert_eq!(read_text(&d.join("to/b.txt")).unwrap(), "two");
+		assert_eq!(read_text(&d.join("to/sub/object")).unwrap(), "three");
+		assert!(std::fs::metadata(d.join("to/sub/object")).unwrap().permissions().readonly(), "still read-only");
+		#[cfg(unix)]
+		assert_eq!(std::fs::read_link(d.join("to/link")).unwrap(), Path::new("b.txt"), "a link stays a link");
 		std::fs::remove_dir_all(d).unwrap();
 	}
 

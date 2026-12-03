@@ -1,5 +1,5 @@
 /**
- * gpui-package-mac.mjs — standalone macOS packager for `godspeed-app` (zero Tauri dependency).
+ * gpui-package-mac.mjs — standalone macOS packager for `godspeed-app`.
  *
  * Assembles `<work>/godspeed.app` and signs it: with `APPLE_SIGNING_IDENTITY`, a Developer ID
  * signature that Apple then notarizes and the ticket stapled to the app; without, an ad-hoc one.

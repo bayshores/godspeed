@@ -1,6 +1,5 @@
 /**
- * gpui-package-linux.mjs — standalone Linux AppImage + `.deb` packager for `godspeed-app` (zero
- * Tauri dependency).
+ * gpui-package-linux.mjs — standalone Linux AppImage + `.deb` packager for `godspeed-app`.
  *
  * Stages `usr/bin/godspeed` and `usr/lib/godspeed/{models,agent/claude-helper.mjs,libpdfium.so,
  * libonnxruntime.so}`, enforces the Ubuntu 22.04 symbol floor (`GLIBC <= 2.35`,

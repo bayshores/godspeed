@@ -1,6 +1,6 @@
 /**
  * gpui-package-common.mjs — shared packaging helpers, asset naming, minisign signing, and bundle
- * templates for the standalone GPUI desktop packagers (zero Tauri dependency).
+ * templates for the standalone GPUI desktop packagers.
  */
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -172,11 +172,10 @@ export async function stageSharedResources(
 }
 
 /**
- * Signs `artifactPath` with minisign when `MINISIGN_SECRET_KEY` or `TAURI_SIGNING_PRIVATE_KEY` is
- * set, writing `<artifactPath>.sig` base64-encoded for `latest.json` and `crates/app/src/updater`.
+ * Signs `artifactPath` with minisign when `TAURI_SIGNING_PRIVATE_KEY` is set, writing `<artifactPath>.sig` base64-encoded for `latest.json` and `crates/app/src/updater`.
  */
 export function signMinisign(artifactPath, version) {
-	const rawKey = process.env.MINISIGN_SECRET_KEY || process.env.TAURI_SIGNING_PRIVATE_KEY;
+	const rawKey = process.env.TAURI_SIGNING_PRIVATE_KEY;
 	if (!rawKey) {
 		console.log(`[gpui-package] skipping minisign signature for ${path.basename(artifactPath)} (no signing key set)`);
 		return null;
@@ -191,7 +190,7 @@ export function signMinisign(artifactPath, version) {
 	}
 	const rawSigPath = `${artifactPath}.minisig`;
 	const outSigPath = `${artifactPath}.sig`;
-	const password = process.env.MINISIGN_SECRET_KEY_PASSWORD ?? process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? "";
+	const password = process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? "";
 	try {
 		execFileSync("minisign", ["-S", "-s", keyFile, "-m", artifactPath, "-x", rawSigPath, "-t", `version:${version}`], {
 			input: `${password}\n`,
@@ -386,12 +385,15 @@ Section "Install"
 copy_files:
   SetOutPath "$INSTDIR"
   SetOverwrite on
-  ; Only a folder that holds the Tauri app's server is a Tauri install, so nothing else is removed.
+  ClearErrors
+  File /r "${winPath(stageDir)}\\*"
+  ; Only once every new file is in, so a failed copy leaves the Tauri app whole. Only a folder that
+  ; holds the Tauri app's server is a Tauri install, so nothing else is removed.
+  IfErrors no_tauri_leftovers
   IfFileExists "$INSTDIR\\${w.tauriLeftovers.files[0]}" 0 no_tauri_leftovers
 ${w.tauriLeftovers.files.map((name) => `    Delete "$INSTDIR\\${name}"`).join("\n")}
 ${w.tauriLeftovers.dirs.map((name) => `    RMDir /r "$INSTDIR\\${name}"`).join("\n")}
 no_tauri_leftovers:
-  File /r "${winPath(stageDir)}\\*"
   WriteUninstaller "$INSTDIR\\${w.uninstaller}"
   WriteRegStr HKCU "${w.dirKey}" "" "$INSTDIR"
   WriteRegStr HKCU "${w.uninstallKey}" "DisplayName" "${APP_NAME}"

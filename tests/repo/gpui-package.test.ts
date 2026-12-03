@@ -23,6 +23,7 @@ import { MAX_GLIBC, MAX_GLIBCXX, checkGlibcVersions } from "../../scripts/gpui-p
 import { APPLE_OUTAGE } from "../../scripts/gpui-package-mac.mjs";
 import { LESSON_CHECKS, resolveSmokeTarget, selfTestVerdict } from "../../scripts/gpui-smoke.mjs";
 import { assetPlan, handOverZip } from "../../scripts/release-assets.mjs";
+import { MAC_MINIMUM_DARWIN } from "../../scripts/release-feeds.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 
@@ -52,6 +53,8 @@ describe("standalone GPUI packaging templates and naming", () => {
 		assert.ok(withoutCar.includes(`<string>${BUNDLE_ID}</string>`));
 		assert.ok(withoutCar.includes(`<string>${APP_NAME}</string>`));
 		assert.ok(withoutCar.includes(`<string>${MIN_MACOS_VERSION}</string>`));
+		// The Electron feed says the same minimum in Darwin's numbers: macOS N is Darwin N + 9.
+		assert.equal(Number.parseInt(MAC_MINIMUM_DARWIN), Number.parseInt(MIN_MACOS_VERSION) + 9);
 		assert.ok(withoutCar.includes("<string>icon.icns</string>"));
 		assert.ok(!withoutCar.includes("CFBundleIconName"));
 
@@ -101,7 +104,10 @@ describe("standalone GPUI packaging templates and naming", () => {
 		assert.ok(nsi.includes('File "/oname=$PLUGINSDIR\\MicrosoftEdgeWebview2Setup.exe" "C:\\build\\MicrosoftEdgeWebview2Setup.exe"'));
 		const leftovers = nsi.slice(nsi.indexOf('IfFileExists "$INSTDIR\\godspeed-server.exe" 0 no_tauri_leftovers'), nsi.indexOf("no_tauri_leftovers:"));
 		for (const dir of ["ui", "pdfjs-dist"]) assert.ok(leftovers.includes(`RMDir /r "$INSTDIR\\${dir}"`), dir);
-		assert.ok(nsi.indexOf("no_tauri_leftovers:") < nsi.indexOf("File /r"));
+		// They go only after the new files are in, so a failed copy leaves the Tauri app whole.
+		assert.ok(nsi.indexOf("ClearErrors") < nsi.indexOf("File /r"));
+		assert.ok(nsi.indexOf("File /r") < nsi.indexOf("IfErrors no_tauri_leftovers"));
+		assert.ok(nsi.indexOf("IfErrors no_tauri_leftovers") < nsi.indexOf("IfFileExists \"$INSTDIR\\godspeed-server.exe\""));
 
 		// The installer waits for the closing app's files, the Tauri server among them.
 		assert.ok(nsi.includes("Call WaitForAppExit"));

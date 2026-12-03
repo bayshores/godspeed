@@ -18,6 +18,7 @@ Releases ship the gpui app (`crates/app`, binary `godspeed-app`) from 0.6.84 on.
 - Windows code signing is off on purpose. SmartScreen may warn about an unknown publisher on first install.
 - Linux builds run in an Ubuntu 22.04 container so the app runs on Ubuntu 22.04 and Debian 12. The Linux packager fails if `godspeed`, `libpdfium.so` or `libonnxruntime.so` needs glibc newer than 2.35 or libstdc++ newer than GLIBCXX 3.4.30.
 - The app links WebKitGTK 4.1, GTK 3, ALSA and xkbcommon-x11, and opens the Vulkan loader. The `.deb` lists them under `Depends` (`DEB_DEPENDS` in `scripts/gpui-package-common.mjs`), so apt installs them. The AppImage carries WebKitGTK, GTK and their libraries itself, built with the same linuxdeploy, gtk plugin and AppRun the Tauri app's was, so it also starts on a 22.04 that has only WebKitGTK 4.0.
+- The first `.deb` update from 0.6.83 is installed by the Tauri app's updater (tauri-plugin-updater 2.14.1), which runs `dpkg -i` through `pkexec`, not apt. `dpkg` installs nothing the new `Depends` adds (`libvulkan1`, `libasound2`, `libxcb1`, `libxkbcommon0`, `libxkbcommon-x11-0`). An Ubuntu desktop already has them all. On a system missing one, the update leaves the package unconfigured, and `sudo apt-get -f install` once finishes it. Later updates go through apt.
 - The Linux release job sets `APPIMAGE_EXTRACT_AND_RUN=1` (containers have no FUSE).
 - The container's Linux packages step keeps its downloaded packages in the cache for a week (key `debs-jammy-<year>-<week>`, saved by runs that are not a tag or a pull request), reads them from `azure.archive.ubuntu.com`, and gives a download 30 seconds and three tries: the package servers were once so slow that this one-minute step ran for up to an hour.
 
@@ -83,7 +84,7 @@ Notes:
 
 - ONNX Runtime: Apple Silicon Macs and Windows link it into the app. Linux loads it from the resources folder, the Intel Mac app from `Contents/Frameworks`. Intel Macs get 1.23.2, the last version Microsoft released for them, and `ort` asks for no newer API there (`crates/search/Cargo.toml`).
 - On a Mac, `codesign --timestamp`, `notarytool` and `stapler` are tried up to three times, 60 s apart, but only when their output shows Apple's service not answering (`APPLE_OUTAGE` in `gpui-package-mac.mjs`: a missing timestamp, `NSURLErrorDomain`, `HTTP status code: 5xx`, or a ticket not found yet). Any other failure, such as a wrong identity or a rejected app, fails at once, and a rejected app prints Apple's log.
-- The packagers sign each updater file with `minisign -S -t version:<v>` when `TAURI_SIGNING_PRIVATE_KEY` (the key or its file, as the Tauri bundler took it) or `MINISIGN_SECRET_KEY` is set, and write the signature base64-encoded as `<file>.sig`, the form the feeds carry. The password goes to minisign on its input.
+- The packagers sign each updater file with `minisign -S -t version:<v>` when `TAURI_SIGNING_PRIVATE_KEY` (the key or its file, as the Tauri bundler took it) is set, and write the signature base64-encoded as `<file>.sig`, the form the feeds carry. The password goes to minisign on its input. The package job then checks each `.sig` with `minisign -V` against the public key in `crates/app/src/updater/verify.rs`, the one every installed copy trusts.
 - `gpui-smoke.mjs` copies the probe plugin into the throwaway data folder, reads the app's output through pipes and stops the app with its whole process tree. The smoke and check steps have limits of 5 to 10 minutes.
 
 ### The Windows installer
@@ -142,7 +143,7 @@ The Ubuntu job keeps the downloaded Linux packages in the cache, because the run
 
 ### Manual run (rehearsal)
 
-Start it from **Run workflow**. A weekly scheduled run and the CI `release-cache` job start one on main too. It builds all four apps without Apple signing (the Mac apps get an ad-hoc signature), signs the updater files with a throwaway key made in the run (`minisign -G`) and checks each signature with it, and saves `dist/` and the four feeds as workflow artifacts for 7 days. It never creates or uploads to a release, and the verify job is skipped. Input `staging_percentage` (default `10`) sets the share written into the rehearsal's `latest-mac.yml`.
+Start it from **Run workflow**. A weekly scheduled run and the CI `release-cache` job start one on main too. It builds all four apps without Apple signing (the Mac apps get an ad-hoc signature), signs the updater files with a throwaway key made in the run the way the release key was (encrypted with a password given on stdin, passed in base64 as `TAURI_SIGNING_PRIVATE_KEY`) and checks each signature with its public key, and saves `dist/` and the four feeds as workflow artifacts for 7 days. It never creates or uploads to a release, and the verify job is skipped. Input `staging_percentage` (default `10`) sets the share written into the rehearsal's `latest-mac.yml`.
 
 ### Tag push
 
@@ -297,7 +298,7 @@ gh release upload v<version> feed/latest-mac.yml --clobber -R bayshores/godspeed
 - To stop Electron Macs moving, run the commands above with `--mac-staging 0`. electron-updater then offers the new app to no Electron Mac. Fix forward.
 - If a release is bad, turn its GitHub release back into a draft or mark it pre-release. `releases/latest` then points at the release before it, so no more installs update into it.
 - Installs that already moved get a fixed version through the app's updater; no updater goes back to an older version.
-- If the gpui app cannot start at all, people reinstall Tauri 0.6.83 from its release page. It reads the same data folder (no data file's schema changed since), and `<userData>/data-backup-<v>` holds the copy the gpui app made before it first opened the folder (`crates/app/src/older_apps.rs`). From 0.5.51 on, the same name holds the copy the Tauri app made before the Electron switch.
+- If the gpui app cannot start at all, people reinstall Tauri 0.6.83 from its release page. It reads the same data folder (no data file's schema changed since), and `<userData>/data-backup-<v>` holds the copy the gpui app made before it first opened the folder (`crates/app/src/older_apps.rs`). The copy keeps read-only files and links as they were. It runs before the first window, and its log says when it starts and how long it took (3.2 GB took 16 s on Windows). From 0.5.51 on, the same name holds the copy the Tauri app made before the Electron switch.
 
 ### The last Electron release (0.5.51)
 
@@ -313,4 +314,4 @@ Windows and Linux installs get a download link, because the new app cannot insta
 - The templates are `crates/shell/release/legacy-latest.yml` and `legacy-latest-linux.yml`, made once from 0.5.51's own feeds.
 - On Windows, the installer's NSIS hook (`crates/shell/nsis/hooks.nsh`) removes the Electron copy first ([tauri-shell/config-files.md](tauri-shell/config-files.md#nsis-hook)).
 
-When the new app is open, 0.5.51 does not start. The Tauri app and the gpui app write their pid to `<userData>/shell.pid` while running. Before starting its server, 0.5.51 checks that pid; if it still runs, it says "A newer godspeed is already open. Quit it first." and quits without touching data.
+When the new app is open, 0.5.51 does not start. The Tauri app and the gpui app write their pid to `<userData>/shell.pid` while running. Before starting its server, 0.5.51 checks that pid; if it still runs, it says "A newer godspeed is already open. Quit it first." and quits without touching data. The other way round, the gpui app does not start while 0.5.51 runs on the same folder (Chromium's `SingletonSocket` answers on the Mac and Linux, its `lockfile` is held on Windows); it prints "The old godspeed is still open. Quit it, then open godspeed again." to its error output, shows no window, and quits before touching the folder.
