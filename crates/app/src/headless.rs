@@ -9,9 +9,14 @@ use image::RgbaImage;
 
 use crate::kit::icons::AppAssets;
 
+/// An app as it is before startup has run: no GPUI Kit, keys or look in place yet.
+pub(crate) fn bare() -> HeadlessAppContext {
+	HeadlessAppContext::with_platform(Arc::new(gpui_apple::AppleTextSystem::new()), Arc::new(AppAssets), gpui_kit::platform::current_headless_renderer)
+}
+
 /// An app with GPUI Kit, the app's keys and icons, the first look and the KaTeX fonts in place.
 pub(crate) fn context() -> HeadlessAppContext {
-	let mut cx = HeadlessAppContext::with_platform(Arc::new(gpui_apple::AppleTextSystem::new()), Arc::new(AppAssets), gpui_kit::platform::current_headless_renderer);
+	let mut cx = bare();
 	cx.update(|cx| {
 		gpui_kit::init(cx);
 		crate::kit::keymap::bind(cx);
