@@ -364,12 +364,26 @@ where
 	popup.content(content).into_any_element()
 }
 
-/// How a pop-up's surface is drawn: its fill, the rim it has while floating, its padding and width.
+/// How a pop-up's surface is drawn: its fill, the rim it has while floating, and its size.
 pub(crate) struct Surface {
 	pub(crate) fill: Hsla,
 	pub(crate) rim: Hsla,
-	pub(crate) padding: Pixels,
+	pub(crate) size: Size,
+}
+
+/// A pop-up's width and its padding across and down.
+#[derive(Clone, Copy)]
+pub(crate) struct Size {
 	pub(crate) width: Pixels,
+	pub(crate) across: Pixels,
+	pub(crate) down: Pixels,
+}
+
+impl Size {
+	/// The same padding on every side.
+	pub(crate) fn even(width: Pixels, padding: Pixels) -> Size {
+		Size { width, across: padding, down: padding }
+	}
 }
 
 /// `body` on a pop-up's surface, the region `reg:<name>`. Floating, it has four stepped corners
@@ -378,10 +392,10 @@ pub(crate) struct Surface {
 pub(crate) fn surface(name: &str, look: Surface, hang: Option<PopupPhase>, body: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
 	let reg_id = reg(name);
 	let max_w = (window.viewport_size().width - px(16.)).max(px(140.));
-	let width = look.width.min(max_w);
+	let width = look.size.width.min(max_w);
 	let corners = if hang.is_some() { [0., 0., SHEET_STEP, SHEET_STEP] } else { [SHEET_STEP; 4] };
 	let rim = (hang.is_none() && look.rim != look.fill).then_some(look.rim);
-	let box_ = div().relative().w(width).p(look.padding).child(pixel::stepped_popup_backdrop(look.fill, rim, corners)).child(body);
+	let box_ = div().relative().w(width).px(look.size.across).py(look.size.down).child(pixel::stepped_popup_backdrop(look.fill, rim, corners)).child(body);
 	let Some(phase) = hang else {
 		return box_.id(reg_id).test_support().into_any_element();
 	};
@@ -413,24 +427,28 @@ fn hang_progress(phase: PopupPhase, window: &mut Window, cx: &App) -> (f32, f32)
 	(opened.at(enter, Duration::ZERO, Travel::Place, window, cx), opened.at(nook_in, Duration::ZERO, Travel::Place, window, cx))
 }
 
-/// A pop-up card floating off `trigger`, in the look's `card` tokens.
+/// A pop-up card floating off `trigger`, in the look's `card` size.
 pub(crate) fn card<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, body: impl FnOnce(PopupControl, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
-	card_with(id.into(), trigger, anchor, false, body, window, cx)
+	let size = {
+		let card = &cx.look().tokens.card;
+		Size::even(card.width, card.padding)
+	};
+	card_with(HostSpec { id: id.into(), anchor, hang: false, on_open: None, on_key: None }, trigger, size, body, window, cx)
 }
 
-/// A pop-up card hanging from a key in a bar.
-pub(crate) fn hanging_card<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, body: impl FnOnce(PopupControl, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
-	card_with(id.into(), trigger, anchor, true, body, window, cx)
+/// A pop-up card of its own `size` hanging from a key in a bar.
+pub(crate) fn hanging_card<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, size: Size, body: impl FnOnce(PopupControl, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
+	card_with(HostSpec { id: id.into(), anchor, hang: true, on_open: None, on_key: None }, trigger, size, body, window, cx)
 }
 
-fn card_with<T: Trigger>(id: SharedString, trigger: T, anchor: Anchor, hang: bool, body: impl FnOnce(PopupControl, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
-	let name = format!("card:{id}");
+fn card_with<T: Trigger>(spec: HostSpec, trigger: T, size: Size, body: impl FnOnce(PopupControl, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
+	let (name, hang) = (format!("card:{}", spec.id), spec.hang);
 	host(
-		HostSpec { id, anchor, hang, on_open: None, on_key: None },
+		spec,
 		trigger,
 		move |control, phase, window, cx| {
 			let look = &cx.look().tokens.card;
-			let look = Surface { fill: look.fill, rim: look.rim, padding: look.padding, width: look.width };
+			let look = Surface { fill: look.fill, rim: look.rim, size };
 			let body = body(control, window, cx);
 			surface(&name, look, hang.then_some(phase), body, window, cx)
 		},

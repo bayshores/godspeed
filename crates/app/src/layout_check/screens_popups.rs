@@ -445,6 +445,9 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 		assert!(cx.update_window(window, |_, window, cx| popup::open("space-more:spc_prob", window, cx)).unwrap());
 		settle(&mut cx, window);
 		check_overlay(&mut cx, window, "reg:menu:space-more:spc_prob", &format!("a space tab's menu at {width}"));
+		if width == 1500. {
+			headless::picture(&mut cx, window, "space-tab-menu-1500");
+		}
 		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson("chat_bayes".into()));
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, ctl("head", "more"));

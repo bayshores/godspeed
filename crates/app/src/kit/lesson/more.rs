@@ -68,7 +68,7 @@ pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, window: &mut Window, cx: 
 		trigger = trigger.fill(bar.ink);
 	}
 	let more_menu = menu::hanging(LESSON_MORE_POPUP, trigger, Anchor::TopRight, items, window, cx);
-	let stats_card = popup::hanging_card(LESSON_STATS_POPUP, StatsAnchor { open: false }, Anchor::TopRight, move |_, _, cx| stats_body(&stats, cx), window, cx);
+	let stats_card = popup::hanging_card(LESSON_STATS_POPUP, StatsAnchor { open: false }, Anchor::TopRight, STATS_SIZE, move |_, _, cx| stats_body(&stats, cx), window, cx);
 	h_flex().flex_none().items_center().child(more_menu).child(stats_card).into_any_element()
 }
 
@@ -166,6 +166,9 @@ fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
 	items
 }
 
+/// Lesson stats' card: `w-[340px] px-4 py-3.5`.
+const STATS_SIZE: popup::Size = popup::Size { width: px(340.), across: px(16.), down: px(14.) };
+
 fn stats_body(stats: &LessonStatsData, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let size = lesson_size_label(stats.context_tokens, stats.summarize_at);
@@ -180,8 +183,8 @@ fn stats_body(stats: &LessonStatsData, cx: &App) -> AnyElement {
 	let threshold = stats.summarize_at.filter(|&n| n > 0.0).map(|limit| format!("Past {}, the earlier part is summarized.", pages_label(limit)));
 	v_flex()
 		.w_full()
-		.gap(px(8.))
-		.child(Words::new("Lesson stats", Role::Title, tokens.bar.ink).named("stats", "title"))
+		.gap(px(4.))
+		.child(Words::new("Lesson stats", Role::Display, tokens.bar.ink).named("stats", "title"))
 		.children(size.map(|val| stat_row("Lesson size", val, "size", cx)))
 		.child(stat_row("Replies", stats.replies.to_string(), "replies", cx))
 		.child(stat_row("Paid by", paid, "cost", cx))
@@ -195,9 +198,10 @@ fn stat_row(label: &'static str, value: String, thing: &'static str, cx: &App) -
 	h_flex()
 		.w_full()
 		.justify_between()
-		.gap(px(12.))
-		.child(Words::new(label, Role::Ui, tokens.bar.ink).named("stats", &format!("{thing}-label")))
-		.child(Words::new(value, Role::Ui, tokens.bar.muted).named("stats", thing))
+		.gap(px(8.))
+		.py(px(7.))
+		.child(div().min_w_0().child(Words::new(label, Role::Ui, tokens.bar.ink).named("stats", &format!("{thing}-label")).cut()))
+		.child(div().flex_none().child(Words::new(value, Role::Count, tokens.bar.muted).named("stats", thing)))
 		.into_any_element()
 }
 

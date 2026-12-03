@@ -306,13 +306,15 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 	}
 	let list = fill::hover_list("settings-font", rows, cx.look().tokens.menu.row_hover, window, cx);
 	let tokens = &cx.look().tokens.menu;
-	let look = popup::Surface { fill: tokens.fill, rim: tokens.rim, padding: tokens.padding, width: px(FONT_MENU_W) };
-	let body = v_flex().w_full().gap(px(6.)).child(search_el).child(v_flex().id(reg("scroll:settings:font-list")).w_full().max_h(px(210.)).overflow_y_scroll().child(list).test_support());
+	let look = popup::Surface { fill: tokens.fill, rim: tokens.rim, size: popup::Size::even(px(FONT_MENU_W), tokens.padding) };
+	let body = v_flex().w_full().gap(px(6.)).child(search_el).child(v_flex().id(reg("scroll:settings:font-list")).w_full().max_h(px(FONT_LIST_H)).overflow_y_scroll().child(list).test_support());
 	popup::surface("settings:font-menu", look, None, body.into_any_element(), window, cx)
 }
 
 /// The font list's width, as Tauri's `w-[18rem]`.
 const FONT_MENU_W: f32 = 288.;
+/// How tall the fonts under the search field grow before they scroll (`max-h-72`).
+const FONT_LIST_H: f32 = 288.;
 
 #[derive(Clone, Copy, Default)]
 struct SliderDrag {

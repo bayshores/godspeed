@@ -155,6 +155,13 @@ pub(super) fn settings_general_appearance_and_whats_new_pass_at_all_four_widths(
 		settle(&mut cx, window);
 		let dark_l = cx.update(|cx| cx.look().tokens.surface.page.l);
 		assert!(dark_l < 0.15, "Graphite preset must restore dark Quiet surface at {width}, got l={dark_l}");
+		if pictures && (width - 1500.).abs() < 1. {
+			reach::click_in_sight(&mut cx, window, ctl(PAGE, "font-trigger"));
+			settle(&mut cx, window);
+			headless::picture(&mut cx, window, "settings-font-list-1500");
+			cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+			settle(&mut cx, window);
+		}
 
 		// 4. What's new dialog from Release notes
 		cx.update_window(window, |_, window, cx| window.click(ctl(PAGE, "nav-general"), cx)).unwrap();

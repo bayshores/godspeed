@@ -126,7 +126,7 @@ fn menu_with<T: Trigger>(id: SharedString, trigger: T, anchor: Anchor, items: Ve
 			let rows: Vec<AnyElement> = items.into_iter().enumerate().map(|(index, item)| menu_row(&host, index, item, window, cx)).collect();
 			let (look, row_hover) = {
 				let m = &cx.look().tokens.menu;
-				(Surface { fill: m.fill, rim: m.rim, padding: m.padding, width: m.width }, m.row_hover)
+				(Surface { fill: m.fill, rim: m.rim, size: popup::Size::even(m.width, m.padding) }, m.row_hover)
 			};
 			let rows = fill::sliding_hover(&name, v_flex().w_full().children(rows), lit, row_hover, window, cx);
 			popup::surface(&name, look, hang.then_some(phase), rows, window, cx)

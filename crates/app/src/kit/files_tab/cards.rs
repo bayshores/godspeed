@@ -116,6 +116,9 @@ pub(crate) fn folder_status_row(path: &str, status: &FolderStatus, now_ms: i64, 
 
 /// "Linked folder" (`trigger`, a word in the top bar) and the card it hangs: the path, what is
 /// skipped, and Pick folder again, Show in Finder and Unlink.
+/// The linked folder's card: `w-[400px] px-[18px] py-3.5`.
+const FOLDER_CARD_SIZE: popup::Size = popup::Size { width: px(400.), across: px(18.), down: px(14.) };
+
 pub(crate) fn linked_folder_button(trigger: Key, page: &Entity<FilesPage>, path: SharedString, status: &FolderStatus, disabled: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let problem = status.problem;
 	let unreadable = matches!(problem, Some(FolderProblem::Missing | FolderProblem::NotResponding));
@@ -125,6 +128,7 @@ pub(crate) fn linked_folder_button(trigger: Key, page: &Entity<FilesPage>, path:
 		"files-linked-folder",
 		trigger,
 		Anchor::TopRight,
+		FOLDER_CARD_SIZE,
 		move |control, _, cx| {
 			let tokens = &cx.look().tokens;
 			let (c_pick, c_open, c_unlink) = (control.clone(), control.clone(), control);
@@ -161,8 +165,8 @@ pub(crate) fn linked_folder_button(trigger: Key, page: &Entity<FilesPage>, path:
 			v_flex()
 				.w_full()
 				.gap(px(10.))
-				.child(Words::new("Linked folder", Role::Section, tokens.bar.ink).named("folder-card", "title"))
-				.child(Words::new(path.clone(), Role::Ui, tokens.bar.muted).named("folder-card", "path").wraps())
+				.child(Words::new("Linked folder", Role::Display, tokens.bar.ink).named("folder-card", "title"))
+				.child(Words::new(path.clone(), Role::Count, tokens.bar.ink).named("folder-card", "path").wraps())
 				.children(problem_el)
 				.children(skipped_el)
 				.child(h_flex().w_full().flex_wrap().gap(px(8.)).pt(px(4.)).child(pick_again).children(show_btn).child(div().flex_1()).child(unlink))

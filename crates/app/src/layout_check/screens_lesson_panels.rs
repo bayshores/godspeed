@@ -197,6 +197,7 @@ fn check_inline_rename_and_more_dialogs() {
 	click_in_sight(&mut cx, window, ctl("menu", "lesson-stats"));
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("card:lesson-stats")).is_some()).unwrap(), "Lesson stats card missing");
+	headless::picture(&mut cx, window, "lesson-stats-card-1500");
 	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("card:lesson-stats")).is_none()).unwrap(), "Esc did not close stats card");
