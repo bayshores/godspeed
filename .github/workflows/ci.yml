@@ -236,9 +236,10 @@ jobs:
       - run: npm ci
       - run: node scripts/fetch-model.mjs
       - run: node scripts/fetch-pdfium.mjs
-      # Takes 14 minutes or more; a tighter limit fails runs on a slow runner.
+      # The tests take about 10 minutes. The build takes 4 minutes from this job's cache and up to
+      # 20 when GitHub has deleted that cache to make room in the 10 GB, as it often does.
       - name: gpui app tests and layout check
-        timeout-minutes: 25
+        timeout-minutes: 40
         run: cargo test -p gs-app
 
   # Tag runs restore the release build caches that a rehearsal on main saved
