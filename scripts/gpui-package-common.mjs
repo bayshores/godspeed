@@ -424,13 +424,15 @@ SectionEnd
 `;
 }
 
-/** Generates the FreeDesktop `.desktop` entry for Linux AppImage and `.deb`. */
-export function renderDesktopEntry({ version }) {
+/**
+ * Generates the FreeDesktop `.desktop` entry for Linux AppImage and `.deb`. It has no `Version`:
+ * that key names the desktop entry spec's version, and appimagetool refuses an app version there.
+ */
+export function renderDesktopEntry() {
 	return `[Desktop Entry]
 Type=Application
 Name=${APP_NAME}
 Comment=Desktop learning workspace
-Version=${version}
 Exec=${APP_NAME} %U
 Icon=${APP_NAME}
 Terminal=false

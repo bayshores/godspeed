@@ -195,7 +195,7 @@ async function main(argv) {
 	const icons = path.join(appDir, "usr", "share", "icons", "hicolor", "256x256", "apps");
 	fs.mkdirSync(applications, { recursive: true });
 	fs.mkdirSync(icons, { recursive: true });
-	fs.writeFileSync(path.join(applications, `${APP_NAME}.desktop`), renderDesktopEntry({ version }));
+	fs.writeFileSync(path.join(applications, `${APP_NAME}.desktop`), renderDesktopEntry());
 	fs.copyFileSync(ICON_PNG, path.join(icons, `${APP_NAME}.png`));
 
 	if (!flags.skipGlibcCheck && !flags.dryRun) {

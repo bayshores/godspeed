@@ -131,8 +131,9 @@ describe("standalone GPUI packaging templates and naming", () => {
 	});
 
 	it("generates Linux .desktop entry and DEBIAN/control metadata", () => {
-		const desktop = renderDesktopEntry({ version: "0.7.0" });
+		const desktop = renderDesktopEntry();
 		assert.ok(desktop.includes("Name=godspeed"));
+		assert.ok(!desktop.includes("Version="), "appimagetool refuses an app version in the spec's Version key");
 		assert.ok(desktop.includes("Exec=godspeed %U"));
 		assert.ok(desktop.includes("Categories=Education;"));
 

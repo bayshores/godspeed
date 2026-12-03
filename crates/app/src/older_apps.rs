@@ -15,8 +15,9 @@ use crate::view_state::ViewStateStore;
 
 const PID_FILE: &str = "shell.pid";
 
-/// The search model an older app downloaded into the data folder; it is no learner data.
-const MODELS: &str = "models";
+/// What is in the folder but is no learner data: the search model an older app downloaded, and
+/// the files this app's own single-instance check makes before the backup runs.
+const NOT_DATA: [&str; 3] = ["models", "app.sock", "app.instance"];
 
 /// Backs `data` up once when no run of this app has used it: `view-state.json` is this app's own
 /// file, so a folder without it was last written by an older app. A failure is logged and the app
@@ -31,7 +32,7 @@ pub(crate) fn back_up_before_first_open(data: &Path) {
 
 fn back_up(data: &Path, version: &str) -> io::Result<Option<String>> {
 	let Some(parent) = data.parent() else { return Ok(None) };
-	if ViewStateStore::path_in(data).exists() || !has_entries(data)? {
+	if ViewStateStore::path_in(data).exists() || !has_learner_data(data)? {
 		return Ok(None);
 	}
 	let backup = parent.join(format!("data-backup-{version}"));
@@ -41,7 +42,7 @@ fn back_up(data: &Path, version: &str) -> io::Result<Option<String>> {
 	let partial = parent.join(format!("data-backup-{version}.partial"));
 	fsx::remove_leftover(&partial);
 	let started = Instant::now();
-	let copied = copy_without_models(data, &partial).and_then(|()| rename_when_free(&partial, &backup));
+	let copied = copy_learner_data(data, &partial).and_then(|()| rename_when_free(&partial, &backup));
 	if let Err(err) = copied {
 		fsx::remove_leftover(&partial);
 		return Err(err);
@@ -64,19 +65,23 @@ fn rename_when_free(from: &Path, to: &Path) -> io::Result<()> {
 	}
 }
 
-fn has_entries(dir: &Path) -> io::Result<bool> {
+fn has_learner_data(dir: &Path) -> io::Result<bool> {
 	match std::fs::read_dir(dir) {
-		Ok(mut entries) => Ok(entries.next().is_some()),
+		Ok(entries) => Ok(entries.flatten().any(|entry| !is_not_data(&entry))),
 		Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
 		Err(err) => Err(err),
 	}
 }
 
-fn copy_without_models(from: &Path, to: &Path) -> io::Result<()> {
+fn is_not_data(entry: &std::fs::DirEntry) -> bool {
+	NOT_DATA.iter().any(|name| entry.file_name() == *name)
+}
+
+fn copy_learner_data(from: &Path, to: &Path) -> io::Result<()> {
 	std::fs::create_dir(to)?;
 	for entry in std::fs::read_dir(from)? {
 		let entry = entry?;
-		if entry.file_name() == MODELS {
+		if is_not_data(&entry) {
 			continue;
 		}
 		let target = to.join(entry.file_name());
@@ -142,6 +147,9 @@ mod tests {
 		let root = temp("skip");
 		let data = root.join("data");
 		assert!(back_up(&data, "9.9.9").unwrap().is_none(), "empty folder");
+		fsx::write_text_atomic(&data.join("app.instance"), "1").unwrap();
+		fsx::write_text_atomic(&data.join("models/model.onnx"), "big").unwrap();
+		assert!(back_up(&data, "9.9.9").unwrap().is_none(), "only this app's instance file and the model");
 		assert!(back_up(&root.join("missing"), "9.9.9").unwrap().is_none(), "no folder");
 		fsx::write_text_atomic(&data.join("settings.json"), "{}").unwrap();
 		fsx::write_text_atomic(&ViewStateStore::path_in(&data), "{}").unwrap();
