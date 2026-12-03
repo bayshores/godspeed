@@ -1,6 +1,6 @@
 # Features
 
-Every feature a learner can use, and the control that reaches it. A feature is finished only when its Home is a control a learner can see before the feature exists. `tests/repo/features.test.ts` fails when a teacher tool, a key or a route is in no row, when a Home control is no longer in the code, or when a feature only the teacher makes is not proven drawn by a screen of `npm run layout`.
+Every feature a learner can use, and the control that reaches it. A feature is finished only when its Home is a control a learner can see before the feature exists. `tests/repo/features.test.ts` fails when a teacher tool is in no row, or a row names a tool that is gone. That a row's Home control is in the gpui app is not checked yet; the Home ids and the `npm run layout` screens below are the React screens'.
 
 To add a row:
 
