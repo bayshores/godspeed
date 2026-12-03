@@ -440,6 +440,21 @@ fn continue_ideas_and_done_for_today_work_as_labeled() {
 	lesson.press("ask");
 	assert_eq!(lesson.plates().last().map(String::as_str), Some("Why does the base rate matter?"));
 	lesson.press("stop");
+	// With a problem open, an Idea names it, so "Draw it" draws that problem.
+	let problem = OpenProblem { tool_call_id: "p1".into(), number: Some("2".into()), statement: "Which is larger?".into(), part: None, piece: None, choices: None, figure: None, sent_after_open: true };
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_open_problem(Some(problem), cx)));
+	lesson.play(300);
+	lesson.press("ideas");
+	lesson.press("pop-idea-0-0");
+	assert_eq!(lesson.plates().last().map(String::as_str), Some("Draw it for problem 2"));
+	lesson.press("stop");
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.set_fixture_open_problem(None, cx);
+			page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: Some("c1".into()), words: "Continue".into(), line: Some("Base rates is next.".into()) })), cx);
+		});
+	});
+	lesson.play(300);
 	lesson.press("next");
 	assert!(lesson.busy(), "Continue did not start the next turn");
 	lesson.press("stop");

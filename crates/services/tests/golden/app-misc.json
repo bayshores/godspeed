@@ -530,7 +530,7 @@
 				{
 					"path": "teacher/20-teaching.md",
 					"shared": false,
-					"sourceSha": "7080f155dd3bc59873cb58173739d88719540aa88a90073738470944770d91ff"
+					"sourceSha": "5ecde8a336913a515b91413f52425c4c3467f66a53de2eaf2c81031796bd3dae"
 				},
 				{
 					"path": "teacher/28-predictions.md",
@@ -605,7 +605,7 @@
 				{
 					"path": "shared/35-work-plan.md",
 					"shared": true,
-					"sourceSha": "d13134c069c31815a316a9ed8dded5cefa8e982e53210f721a74b64033dd27f9"
+					"sourceSha": "4030a287146deec0f5354729338923ff4543a690526c52d31a9a1302db417376"
 				},
 				{
 					"path": "shared/40-formatting.md",

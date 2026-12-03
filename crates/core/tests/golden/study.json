@@ -70592,7 +70592,7 @@
 					}
 				]
 			},
-			"result": "[Homework] The learner is working on HW5 (homework), due 2026-11-09 23:59.\nIts assignment is the space file HW5.pdf (file id f_1), at Homework/HW5.pdf.\nTrack record on its topics. Teach first: Sets, Counting. Open right away: Logic.\nIts problems, posted before:\n- 1: Binary search (done)\n- 2: Queues\n- 3: Counting\nNext is the first one not done unless the learner picks another."
+			"result": "[Homework] The learner is working on HW5 (homework), due 2026-11-09 23:59.\nIts assignment is the space file HW5.pdf (file id f_1), at Homework/HW5.pdf. No search to find it: read_passage by file id, or pdf by its path.\nTrack record on its topics. Teach first: Sets, Counting. Open right away: Logic.\nIts problems, posted before:\n- 1: Binary search (done)\n- 2: Queues\n- 3: Counting\nNext is the first one not done unless the learner picks another."
 		}
 	},
 	{
@@ -70614,7 +70614,7 @@
 				"problems": [],
 				"topics": []
 			},
-			"result": "[Homework] The learner is working on HW5 (homework), due 2026-11-09.\nIts assignment is the space file HW5.pdf (file id f_1).\nTrack record on its topics: none yet, so every problem is Teach first.\nWhen this lesson started: no problems were posted. Read the assignment and post them all with post_problems first."
+			"result": "[Homework] The learner is working on HW5 (homework), due 2026-11-09.\nIts assignment is the space file HW5.pdf (file id f_1). No search to find it: read_passage by file id, or pdf by its path.\nTrack record on its topics: none yet, so every problem is Teach first.\nWhen this lesson started: no problems were posted. Read the assignment and post them all with post_problems first."
 		}
 	},
 	{

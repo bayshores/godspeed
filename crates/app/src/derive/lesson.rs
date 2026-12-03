@@ -47,6 +47,18 @@ pub(crate) fn discarded_line(number: Option<&str>) -> String {
 	format!("{} discarded", number.map_or_else(|| "Problem".to_owned(), capital_problem_name))
 }
 
+/// What an Idea sends: its line, naming the open problem when one is, so "Draw it" draws the
+/// problem he works on and not something from earlier ("Draw it for problem 3").
+pub(crate) fn idea_words(line: &str, open_problem: Option<Option<&str>>) -> String {
+	// "Quiz me" reads as quizzing on a problem; the others are done for it.
+	let joiner = if line == "Quiz me" { "on" } else { "for" };
+	match open_problem {
+		Some(Some(number)) => format!("{line} {joiner} {}", problem_name(number)),
+		Some(None) => format!("{line} {joiner} the open problem"),
+		None => line.to_owned(),
+	}
+}
+
 /// A problem by its number as the assignment writes it: "problem 3", or "Ex. 4" when the
 /// assignment names it so (`problemName` in plan-row-model.ts).
 fn problem_name(number: &str) -> String {
@@ -153,6 +165,15 @@ mod tests {
 		assert_eq!(answer_was(&[(0, "x"), (3, "y")]).as_deref(), Some("The answer was A and D, x and y."));
 		assert_eq!(answer_was(&[]), None);
 		assert_eq!([letter(0), letter(25)], ['A', 'Z']);
+	}
+
+	#[test]
+	fn an_idea_names_the_open_problem() {
+		assert_eq!(idea_words("Draw it", Some(Some("3"))), "Draw it for problem 3");
+		assert_eq!(idea_words("Draw it", Some(Some("Ex. 4"))), "Draw it for Ex. 4");
+		assert_eq!(idea_words("Draw it", Some(None)), "Draw it for the open problem");
+		assert_eq!(idea_words("Quiz me", Some(Some("3"))), "Quiz me on problem 3");
+		assert_eq!(idea_words("Quiz me", None), "Quiz me");
 	}
 
 	#[test]
