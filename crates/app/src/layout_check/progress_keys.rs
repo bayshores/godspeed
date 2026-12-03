@@ -29,6 +29,11 @@ const WIDE: f32 = 1500.;
 /// A feed to draw a page from, made at a given time.
 type Data = fn(i64) -> Snapshot;
 
+/// The scrolling page of Progress in a wide window.
+fn page_scroll() -> ElementId {
+	reg(&format!("scroll:progress:{}", Width::of(px(WIDE)).name()))
+}
+
 fn progress(id: &str) -> Place {
 	Place::Space { id: id.into(), page: SpacePage::Progress }
 }
@@ -259,7 +264,7 @@ fn another_spaces_progress_opens_at_its_top_and_fills_its_bars_from_empty() {
 	let (mid, final_) = (ctl("progress", "now-open-dl_mid"), ctl("progress", "now-open-dl_final"));
 	let (at_top, filled) = tops_and_fills(&mut cx, window, mid.clone()).expect("the probability space's Now is drawn");
 	assert!(filled.len() == 5 && filled.iter().any(|height| *height > 10.), "its bars are filled: {filled:?}");
-	let region = ElementId::Name(format!("reg:scroll:progress:{}", Width::of(px(WIDE)).name()).into());
+	let region = page_scroll();
 	cx.update_window(window, |_, window, cx| {
 		window.scroll(region, ScrollDelta::Pixels(point(px(0.), px(-600.))), cx);
 		window.render_frame(cx);
@@ -295,20 +300,23 @@ fn another_spaces_progress_opens_at_its_top_and_fills_its_bars_from_empty() {
 #[test]
 fn a_side_column_taller_than_the_window_scrolls_with_the_record() {
 	let (mut cx, window, _frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
-	let scale = cx
-		.update_window(window, |_, window, _| {
-			window.resize(size(px(WIDE), px(420.)));
-			window.scale_factor()
-		})
-		.unwrap();
-	cx.simulate_window_scale_factor_change(window, scale);
-	settle(&mut cx, window);
+	let resize = |cx: &mut HeadlessAppContext, height: f32| {
+		let scale = cx
+			.update_window(window, |_, window, _| {
+				window.resize(size(px(WIDE), px(height)));
+				window.scale_factor()
+			})
+			.unwrap();
+		cx.simulate_window_scale_factor_change(window, scale);
+		settle(cx, window);
+	};
+	resize(&mut cx, 420.);
 	let columns = |cx: &mut HeadlessAppContext| {
 		cx.update_window(window, |_, window, _| Some((window.try_find(reg("progress:side"))?.bounds(), window.try_find(reg("progress:lessons"))?.bounds()))).unwrap().expect("both columns are drawn")
 	};
 	let (side, record) = columns(&mut cx);
 	assert!(side.size.height > px(420.), "the side column is taller than the window: {:?}", side.size.height);
-	let region = ElementId::Name(format!("reg:scroll:progress:{}", Width::of(px(WIDE)).name()).into());
+	let region = page_scroll();
 	let mut moved = px(0.);
 	for step in 1..=40 {
 		cx.update_window(window, |_, window, cx| {
@@ -323,4 +331,25 @@ fn a_side_column_taller_than_the_window_scrolls_with_the_record() {
 		assert!(apart < 1., "step {step}: the side column moved {:?} and the record {moved:?}", side.top() - side_now.top());
 	}
 	assert!(moved > side.size.height, "the page scrolled past the side column's height: {moved:?}");
+	// A lesson's detail, opened in a taller window, closed in the short one with the page scrolled:
+	// the cards are where the page has them from the first frame.
+	resize(&mut cx, HEIGHT);
+	press(&mut cx, window, "lesson-chat_c");
+	resize(&mut cx, 420.);
+	assert!(shows(&mut cx, window, reg("progress:detail")), "a finished lesson did not open its detail");
+	cx.update_window(window, |_, window, cx| {
+		window.scroll(region.clone(), ScrollDelta::Pixels(point(px(0.), px(-300.))), cx);
+		window.render_frame(cx);
+		window.render_frame(cx);
+		window.click(ctl("progress", "detail-close"), cx);
+		window.render_frame(cx);
+	})
+	.unwrap();
+	for frame in 0..3 {
+		let (side_now, record_now) = columns(&mut cx);
+		assert!(!shows(&mut cx, window, reg("progress:detail")), "the close key did not close the detail");
+		let apart = f32::from((side_now.top() - record_now.top()) - (side.top() - record.top())).abs();
+		assert!(apart < 1., "frame {frame} after the detail closed: the side column is {apart} from its place beside the record");
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	}
 }
