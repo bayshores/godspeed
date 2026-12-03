@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::{AnyElement, Bounds, Entity, Pixels, SharedString, Size, px};
+use gpui_kit::{AnyElement, Bounds, Entity, Pixels, SharedString, Size, Window, px};
 
 use crate::frame::Frame;
 use crate::lesson_bar::LessonBar;
@@ -22,6 +22,13 @@ use crate::pages::mock::MockPage;
 use crate::pages::{Place, SpacePage};
 use crate::records::plugins_runtime::ShownPlugin;
 use crate::records::spaces::Space;
+
+/// A window under 700 points tall: a question draws at its small size, the conversation steps aside
+/// while it waits, and an empty writing row lays its field and keys on one row, so a question's
+/// choices keep room.
+pub(crate) fn is_short(window: &Window) -> bool {
+	window.viewport_size().height < px(700.)
+}
 
 /// The four widths, read from the window for the frame and from the page's own room for a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

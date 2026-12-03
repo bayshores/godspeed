@@ -8,15 +8,17 @@ use std::rc::Rc;
 use gpui_kit::base::Interpolate as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::look::compose::is_short;
 use crate::motion::glide::glide;
 use crate::motion::{self, Travel};
+use crate::writing::WritingBox;
 
 /// What a key of the row does when pressed.
 pub(crate) type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -41,7 +43,7 @@ pub(crate) struct Failure {
 pub(crate) struct WritingRow {
 	pub(crate) page: &'static str,
 	/// The writing box.
-	pub(crate) writing: AnyElement,
+	pub(crate) writing: Entity<WritingBox>,
 	pub(crate) leading: Option<AnyElement>,
 	/// The keys at the right, in order; a page may put a line that gives way first among them.
 	pub(crate) trailing: Vec<AnyElement>,
@@ -54,22 +56,26 @@ pub(crate) struct WritingRow {
 pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) -> AnyElement {
 	let WritingRow { page, writing, leading, trailing, failure, dim } = row;
 	let error = failure.map(|failure| error_well(page, failure, window, cx));
+	let empty = writing.read(cx).text(cx).is_empty() && !writing.read(cx).has_files();
+	let one_row = empty && is_short(window);
 	let tokens = &cx.look().tokens;
-	let controls = h_flex().w_full().min_h(px(40.)).flex_none().items_center().gap(px(8.)).children(leading).child(div().flex_1()).children(trailing);
+	let controls = h_flex().min_h(px(40.)).flex_none().items_center().gap(px(8.)).children(leading).when(!one_row, |row| row.w_full().child(div().flex_1())).children(trailing);
+	let field = div().id(ctl(page, "writing")).when(one_row, |field| field.flex_1().min_w_0()).when(!one_row, |field| field.w_full()).child(writing).test_support();
 	let well = div()
 		.id(reg(&format!("{page}:writing")))
 		.relative()
 		.w_full()
 		.flex_none()
 		.flex()
-		.flex_col()
+		.when(one_row, |well| well.flex_row().items_center())
+		.when(!one_row, |well| well.flex_col())
 		.child(pixel::notched_backdrop(tokens.surface.hover, None))
 		.pt(px(12.))
 		.px(px(16.))
 		.pb(px(10.))
 		.gap(px(8.))
 		.when(dim, |el| el.opacity(0.55))
-		.child(div().id(ctl(page, "writing")).w_full().child(writing).test_support())
+		.child(field)
 		.child(controls)
 		.test_support();
 	let column = v_flex().w_full().gap(px(10.)).children(error).child(well);

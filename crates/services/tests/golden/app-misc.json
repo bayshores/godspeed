@@ -555,7 +555,7 @@
 				{
 					"path": "shared/10-voice.md",
 					"shared": true,
-					"sourceSha": "feeef8bdd9037157727430d820c9fb77d441ed1d3169db7aed8b53c76edff22c"
+					"sourceSha": "589a312f285dd4e5070192e11f909c43bab5e441c65594987550bb5e0766d925"
 				},
 				{
 					"path": "shared/11-learner-first.md",
@@ -605,7 +605,7 @@
 				{
 					"path": "shared/35-work-plan.md",
 					"shared": true,
-					"sourceSha": "4030a287146deec0f5354729338923ff4543a690526c52d31a9a1302db417376"
+					"sourceSha": "d13134c069c31815a316a9ed8dded5cefa8e982e53210f721a74b64033dd27f9"
 				},
 				{
 					"path": "shared/40-formatting.md",

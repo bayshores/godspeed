@@ -243,11 +243,21 @@ pub(crate) fn shape_single_line(text: &str, font_size: Pixels, font: Font, color
 
 /// How wide `text` is on one line in `role`, for a layout that must know before it places it.
 pub(crate) fn width_of(text: &str, role: Role, window: &Window, cx: &App) -> Pixels {
+	line_width(text, role, false, window, cx)
+}
+
+/// `width_of` in the role's medium weight, as `Words::medium` draws it.
+pub(crate) fn medium_width_of(text: &str, role: Role, window: &Window, cx: &App) -> Pixels {
+	line_width(text, role, true, window, cx)
+}
+
+fn line_width(text: &str, role: Role, medium: bool, window: &Window, cx: &App) -> Pixels {
 	let clean = single_line_text(text);
 	let tokens = &cx.look().tokens;
 	let type_role = role.of(tokens);
 	let style = if matches!(role, Role::Note) { FontStyle::Italic } else { FontStyle::Normal };
-	let face = Font { weight: type_role.weight, style, features: role.features(), ..font(role.face(tokens)) };
+	let weight = if medium { gpui_kit::FontWeight::MEDIUM } else { type_role.weight };
+	let face = Font { weight, style, features: role.features(), ..font(role.face(tokens)) };
 	let run = TextRun { len: clean.len(), font: face, color: tokens.text.one, background_color: None, underline: None, strikethrough: None };
 	window.text_system().layout_line(&clean, type_role.size, &[run], None).width
 }

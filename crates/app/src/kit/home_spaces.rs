@@ -18,6 +18,10 @@ use crate::pages::{Place, SpacePage};
 /// The chip's horizontal side padding.
 pub(crate) const CHIP_SIDE: f32 = 8.;
 
+/// A lit chip's folder and the gap after it, before its words.
+pub(crate) const CHIP_ICON: f32 = 12.;
+pub(crate) const CHIP_ICON_GAP: f32 = 5.;
+
 /// What a space's chip says: its new files, or "Add files" while it has none.
 pub(crate) fn chip_words(space: &SpaceRow) -> Option<String> {
 	space.new_files.clone().or_else(|| space.no_files.then(|| "Add files".to_owned()))
@@ -33,9 +37,9 @@ pub(crate) fn files_chip(space: &SpaceRow, words: String, thing: &str, frame: &E
 			.fill(tokens.surface.highlight)
 			.h(tokens.size.chip)
 			.px(px(CHIP_SIDE))
-			.gap(px(5.))
+			.gap(px(CHIP_ICON_GAP))
 			.corner(tokens.radius.block)
-			.child(PixelIcon::new(PixelGlyph::Folder).size(px(12.)).color(tokens.text.one))
+			.child(PixelIcon::new(PixelGlyph::Folder).size(px(CHIP_ICON)).color(tokens.text.one))
 			.child(Words::new(words, Role::Small, tokens.text.one).named("home", &format!("{thing}-files")).medium())
 	} else {
 		Key::new(ctl("home", &format!("{thing}-files")), KeyKind::Plain)

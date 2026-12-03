@@ -251,3 +251,20 @@ fn a_column_with_only_its_foot_room_hidden_below_shows_no_bottom_band() {
 	let (below, cut) = bottom_band(&mut cx);
 	assert!(below > px(1.) && !cut, "with only the foot room hidden ({below:?}), no band says there is more to read");
 }
+
+#[test]
+fn a_question_in_a_short_window_keeps_its_first_choice_in_view() {
+	let (mut cx, window, frame) = open_in(size(px(720.), px(560.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = cx.update(|cx| frame.read(cx).lesson().clone());
+	let mut record = lesson_fixture::arrival_record();
+	let mut question = lesson_fixture::choice_question();
+	// The QA's question: short enough for the big size, which hid its choices at 720 by 560.
+	question.question = "To prove $2^n > n^2$, you show $P(5)$: $32 > 25$. You also show that for every integer $k \\ge 5$, $P(k) \\Rightarrow P(k+1)$. Which are proven?".into();
+	record.pending = Some(question);
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_record(record, false, cx)));
+	settle(&mut cx, window);
+	headless::picture(&mut cx, window, "question-720x560");
+	let choice = cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "choice-0")).map(|found| found.bounds())).unwrap().expect("the first choice is drawn");
+	let room = cx.update(|cx| page.read(cx).turn_scroll.bounds());
+	assert!(choice.bottom() <= room.bottom(), "the first choice ends at {:?}, under the question's room ending at {:?}", choice.bottom(), room.bottom());
+}

@@ -12,7 +12,7 @@ use gs_json::{Json, Obj, json, stringify};
 use crate::messages::role::Role;
 use super::citations::cites_in_words;
 use super::message_id::new_message_id;
-use crate::contracts::chat::{CONCLUDE_ACK_TEXT, HANDOFF_TEXT, NEXT_PROBLEM_TEXT, open_problem_text};
+use crate::contracts::chat::{CONCLUDE_ACK_TEXT, HANDOFF_TEXT, NEXT_PROBLEM_TEXT, WRONG_ANSWER_NOTE, open_problem_text};
 use crate::session::question_core::compact_answer_for_model;
 use super::tool_calls;
 
@@ -143,17 +143,18 @@ pub fn new_user_steer(text: &str, id: &str) -> Json {
 	json!({ "id": id, "role": Role::User.as_str(), "content": text, "timestamp": clock::now_ms() })
 }
 
-/// The learner's answer: the question call's tool result. The model sees the compact record,
-/// `details` keeps the full graded answer for the record and the view, and the answer's files
-/// follow as content parts.
+/// The learner's answer: the question call's tool result. The model sees the compact record (with
+/// `WRONG_ANSWER_NOTE` after a wrong one), `details` keeps the full graded answer for the record
+/// and the view, and the answer's files follow as content parts.
 pub fn new_answer_result(tool_call_id: &str, tool_name: &str, answer: &Json, attachments: &[Json]) -> Json {
 	let record = json!({ "type": "text", "text": stringify(&compact_answer_for_model(answer)) });
+	let wrong = (answer["correct"].as_bool() == Some(false) && !answer["dontKnow"].truthy()).then(|| json!({ "type": "text", "text": WRONG_ANSWER_NOTE }));
 	json!({
 		"id": new_message_id(),
 		"role": Role::ToolResult.as_str(),
 		"toolCallId": tool_call_id,
 		"toolName": tool_name,
-		"content": std::iter::once(record).chain(attachments.iter().cloned()).collect::<Json>(),
+		"content": std::iter::once(record).chain(wrong).chain(attachments.iter().cloned()).collect::<Json>(),
 		"details": answer.clone(),
 		"isError": false,
 		"timestamp": clock::now_ms(),
@@ -269,6 +270,15 @@ mod tests {
 		let answer = new_answer_result("c1", "quiz", &json!({ "kind": "quiz", "correct": true }), &[]);
 		assert_eq!(keys(&answer), ["id", "role", "toolCallId", "toolName", "content", "details", "isError", "timestamp"]);
 		assert_eq!(answer["content"][0]["text"], json!(r#"{"kind":"quiz","correct":true}"#));
+	}
+
+	#[test]
+	fn only_a_wrong_answer_tells_the_teacher_to_say_what_went_wrong() {
+		let texts = |answer: Json| new_answer_result("c1", "quiz", &answer, &[])["content"].items().iter().map(|part| part["text"].str_or_empty().to_owned()).collect::<Vec<_>>();
+		assert_eq!(texts(json!({ "kind": "quiz", "correct": false })), [r#"{"kind":"quiz","correct":false}"#, WRONG_ANSWER_NOTE]);
+		assert_eq!(texts(json!({ "kind": "quiz", "correct": true })).len(), 1);
+		assert_eq!(texts(json!({ "kind": "quiz", "dontKnow": true, "correct": false })).len(), 1, "not knowing is not a slip to name");
+		assert_eq!(texts(json!({ "kind": "quiz" })).len(), 1, "a prediction is never marked");
 	}
 
 	#[test]
