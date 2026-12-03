@@ -16,13 +16,13 @@ use super::home_sparse::new_learner_row;
 use crate::frame::{Frame, go_to};
 use crate::kit::deadline_keys::{add_deadline, no_deadlines};
 use crate::kit::home_continue::continue_card;
-use crate::kit::home_spaces::{CHIP_ICON, CHIP_ICON_GAP, CHIP_SIDE, chip_words, files_chip, space_meter};
+use crate::kit::home_spaces::{chip_words, files_chip, files_chip_width, space_meter};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::placeholder::{block, part};
 use crate::kit::sheet::sheet;
 use crate::kit::week::{WeekForm, week};
-use crate::kit::words::{Role, Words, medium_width_of, width_of};
+use crate::kit::words::{Role, Words, width_of};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
@@ -340,9 +340,7 @@ fn space_item(space: &SpaceRow, width: Pixels, frame: &Entity<Frame>, window: &m
 	let progress = Place::Space { id: space.id.clone(), page: SpacePage::Progress };
 	let words = chip_words(space);
 	let beside = words.as_ref().is_some_and(|words| {
-		// Measured as `files_chip` draws it: a lit chip's words are medium, after its folder.
-		let label = if space.new_files.is_some() { medium_width_of(words, Role::Small, window, cx) + px(CHIP_ICON + CHIP_ICON_GAP) } else { width_of(words, Role::Small, window, cx) };
-		let chip = label + px(2. * CHIP_SIDE);
+		let chip = files_chip_width(space, words, window, cx);
 		SQUARE + px(8.) + width_of(&space.name, Role::Section, window, cx) + px(8.) + chip <= width - px(2. * ITEM_SIDE)
 	});
 	let chip = words.map(|words| files_chip(space, words, &thing, frame, window, cx));

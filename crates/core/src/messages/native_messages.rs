@@ -14,6 +14,7 @@ use super::citations::cites_in_words;
 use super::message_id::new_message_id;
 use crate::contracts::chat::{CONCLUDE_ACK_TEXT, HANDOFF_TEXT, NEXT_PROBLEM_TEXT, WRONG_ANSWER_NOTE, open_problem_text};
 use crate::session::question_core::compact_answer_for_model;
+use crate::study::progress::answer_outcome;
 use super::tool_calls;
 
 mod context_cards;
@@ -148,7 +149,7 @@ pub fn new_user_steer(text: &str, id: &str) -> Json {
 /// and the view, and the answer's files follow as content parts.
 pub fn new_answer_result(tool_call_id: &str, tool_name: &str, answer: &Json, attachments: &[Json]) -> Json {
 	let record = json!({ "type": "text", "text": stringify(&compact_answer_for_model(answer)) });
-	let wrong = (answer["correct"].as_bool() == Some(false) && !answer["dontKnow"].truthy()).then(|| json!({ "type": "text", "text": WRONG_ANSWER_NOTE }));
+	let wrong = (answer_outcome(answer) == Some("wrong")).then(|| json!({ "type": "text", "text": WRONG_ANSWER_NOTE }));
 	json!({
 		"id": new_message_id(),
 		"role": Role::ToolResult.as_str(),
@@ -279,6 +280,7 @@ mod tests {
 		assert_eq!(texts(json!({ "kind": "quiz", "correct": true })).len(), 1);
 		assert_eq!(texts(json!({ "kind": "quiz", "dontKnow": true, "correct": false })).len(), 1, "not knowing is not a slip to name");
 		assert_eq!(texts(json!({ "kind": "quiz" })).len(), 1, "a prediction is never marked");
+		assert_eq!(texts(json!({ "kind": "quiz", "dismissed": true, "correct": false })).len(), 1, "a dismissed question was never answered");
 	}
 
 	#[test]

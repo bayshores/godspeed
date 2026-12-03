@@ -72,8 +72,8 @@ pub const TOPIC_DONE_STORED_TEXT: &str = "Stored. He sees the stop now; the open
 /// topic_done's result text when it carries no opener, as after the lesson's last topic.
 pub const TOPIC_DONE_NO_OPENER_TEXT: &str = "Stored. He sees the stop now.";
 
-/// Said with a wrong graded answer, where the teacher decides its reply: the rule in its prompt
-/// alone did not stop a reply of only a figure and the next question.
+/// Said with a wrong graded answer, where the teacher decides its reply, so the reply names the
+/// mistake before it re-teaches.
 pub(crate) const WRONG_ANSWER_NOTE: &str = "Wrong. Open your reply with one plain sentence naming what his answer got wrong, then re-teach.";
 
 pub(crate) const NEXT_PROBLEM_TEXT: &str = "[NEXT PROBLEM] — the learner's explicit go-ahead: pose the next problem now per the selection rules, or wrap the session in text if the arc is complete.";

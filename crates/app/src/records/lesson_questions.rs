@@ -10,7 +10,7 @@ use gs_core::session::turn_cause::DONT_KNOW;
 use gs_json::{Json, json};
 
 use super::lesson::{ChoiceOption, PendingQuestion, QuestionKind};
-use crate::derive::lesson::Verdict;
+use crate::derive::lesson::{Verdict, WARM_UP};
 
 /// Rich metadata for a choice question (single-select or multi-select quiz, probe, ask with
 /// options, next-topic opener, or question from earlier).
@@ -181,7 +181,7 @@ pub(crate) fn code_language(raw: Option<&str>) -> SharedString {
 /// The short tag word for a question tool and optional quiz role (`"predict"` or `"check"`).
 pub(crate) fn question_tag(tool: &str, quiz_type: Option<&str>) -> &'static str {
 	match tool {
-		"probe" => "Warm-up",
+		"probe" => WARM_UP,
 		"recall" => "Recall",
 		"quiz" if quiz_type == Some("predict") => "Prediction",
 		"quiz" => "Quiz",

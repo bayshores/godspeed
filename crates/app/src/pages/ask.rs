@@ -125,7 +125,7 @@ impl AskModel {
 		let current_model_label = shown_model(&page.models, current_model_id.as_deref());
 		let (efforts, effort_picked) = Model::find(&page.models, current_model_id.as_deref()).map_or((Vec::new(), 0), |row| effort_choices(row, page.active_effort().as_deref()));
 
-		let has_text = !page.writing.read(cx).text(cx).trim().is_empty();
+		let has_text = page.writing.read(cx).has_text(cx);
 		let has_files = page.writing.read(cx).has_files();
 		let can_send = if page.running && page.chat_id.is_some() {
 			page.health.askable && !page.sending && has_text && !has_files

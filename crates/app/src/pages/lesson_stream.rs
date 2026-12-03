@@ -547,8 +547,7 @@ impl LessonPage {
 	/// The go-ahead does what its key says: in a lesson with a problem list it opens the next
 	/// problem ("Start problem 3"), never a warm-up in its place; otherwise it asks for the next step.
 	fn send_go_ahead(&mut self, cx: &mut Context<Self>) {
-		let listed = self.has_problem_list().then(|| next_problem(&self.homework.problem_list)).flatten();
-		match listed.map(|problem| problem.number.to_string()) {
+		match next_problem(&self.homework.problem_list).map(|problem| problem.number.to_string()) {
 			Some(number) => self.dispatch_turn_input(ChatInput::Open { number }, Vec::new(), TurnCause::OpenProblem, cx),
 			None => self.dispatch_turn_input(ChatInput::Next, Vec::new(), TurnCause::Next, cx),
 		}

@@ -315,7 +315,7 @@ impl AskPage {
 	fn restore_composer(&mut self, text: Option<String>, drafts: Vec<DraftAttachment>, cx: &mut Context<Self>) {
 		if let Some(text) = text
 			&& !text.is_empty()
-			&& self.writing.read(cx).text(cx).trim().is_empty()
+			&& !self.writing.read(cx).has_text(cx)
 		{
 			self.writing.update(cx, |box_, cx| box_.set_text(text, cx));
 		}

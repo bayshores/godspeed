@@ -9,7 +9,7 @@ use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
 
 use super::turn::TurnParts;
 use crate::derive::ideas::{Idea, IdeaGroup};
-use crate::derive::lesson::{idea_words, open_problem_name};
+use crate::derive::lesson::{idea_words, is_warm_up, open_problem_name};
 use crate::kit::ideas_card::ideas_card;
 use crate::kit::pencil::print_reveal;
 use crate::kit::words::{Role, Words};
@@ -33,7 +33,7 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 		let group = IdeaGroup { name: "Try asking".into(), ideas: TRY_ASKING.iter().map(|line| Idea { line: (*line).into(), needs: None }).collect() };
 		let pick = Rc::new(move |line: SharedString, _: &mut Window, cx: &mut App| {
 			page.update(cx, |page, cx| {
-				let open = page.homework.open_problem.as_ref().map(|problem| open_problem_name(problem.number.as_deref(), page.has_problem_list()));
+				let open = page.homework.open_problem.as_ref().map(|problem| open_problem_name(problem.number.as_deref(), is_warm_up(problem.number.as_deref(), page.has_problem_list())));
 				page.say(idea_words(&line, open.as_deref()).into(), cx);
 			});
 		});

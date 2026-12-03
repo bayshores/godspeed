@@ -80,7 +80,7 @@ impl CheatSheetModel {
 	pub(crate) fn new(feed: &Feed, page: Entity<CheatSheetPage>, cx: &App) -> Self {
 		let state = page.read(cx);
 		let teacher = feed.data().teacher_name();
-		let has_text = !state.writing.read(cx).text(cx).trim().is_empty();
+		let has_text = state.writing.read(cx).has_text(cx);
 		let has_files = state.writing.read(cx).has_files();
 		let blocked = state.busy_send || state.view.ready().is_none_or(|v| v.running.is_some() || v.newer);
 		let can_send = !blocked && (has_text || has_files || state.pointed.is_some());

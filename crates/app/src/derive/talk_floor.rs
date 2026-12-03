@@ -5,10 +5,6 @@
 /// The least height a conversation keeps beside an open piece above it.
 pub(crate) const TALK_MIN_H: f32 = 160.0;
 
-/// What the conversation keeps in a short window while a question waits under it: nothing, so the
-/// question and its first choice show in full. It comes back once the question is answered.
-pub(crate) const TALK_MIN_SHORT_H: f32 = 0.0;
-
 /// How tall an open piece may be: `share` of the height `whole_h`, and never so tall that the
 /// conversation, which shares `shared_h` with it, keeps less than `TALK_MIN_H`.
 pub(crate) fn piece_cap(whole_h: f32, share: f32, shared_h: f32) -> f32 {

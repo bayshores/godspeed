@@ -3,24 +3,24 @@
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Hsla, Pixels, TestSupportExt as _, Window, div, px};
 
 use super::ctl;
 use super::keys::{self, Key, KeyKind};
 use super::meters::{meter, tested_parts};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
-use super::words::{Role, Words};
+use super::words::{Role, Words, medium_width_of, width_of};
 use crate::frame::{Frame, go_to};
 use crate::look::ActiveLook as _;
 use crate::pages::home::SpaceRow;
 use crate::pages::{Place, SpacePage};
 
 /// The chip's horizontal side padding.
-pub(crate) const CHIP_SIDE: f32 = 8.;
+const CHIP_SIDE: f32 = 8.;
 
 /// A lit chip's folder and the gap after it, before its words.
-pub(crate) const CHIP_ICON: f32 = 12.;
-pub(crate) const CHIP_ICON_GAP: f32 = 5.;
+const CHIP_ICON: f32 = 12.;
+const CHIP_ICON_GAP: f32 = 5.;
 
 /// What a space's chip says: its new files, or "Add files" while it has none.
 pub(crate) fn chip_words(space: &SpaceRow) -> Option<String> {
@@ -28,6 +28,12 @@ pub(crate) fn chip_words(space: &SpaceRow) -> Option<String> {
 }
 
 /// The highlighted tag chip saying `words`, which leads to the space's Files tab.
+/// How wide `files_chip` draws a chip of `words`: a lit chip's words are medium, after its folder.
+pub(crate) fn files_chip_width(space: &SpaceRow, words: &str, window: &Window, cx: &App) -> Pixels {
+	let label = if space.new_files.is_some() { medium_width_of(words, Role::Small, window, cx) + px(CHIP_ICON + CHIP_ICON_GAP) } else { width_of(words, Role::Small, window, cx) };
+	label + px(2. * CHIP_SIDE)
+}
+
 pub(crate) fn files_chip(space: &SpaceRow, words: String, thing: &str, frame: &Entity<Frame>, window: &Window, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let files = Place::Space { id: space.id.clone(), page: SpacePage::Files };

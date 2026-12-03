@@ -67,7 +67,7 @@ impl CheatSheetPage {
 					Err(why) => {
 						eprintln!("[cheat-sheet] ask failed: {why}");
 						page.action_error = Some(SharedString::from(why));
-						if page.writing.read(cx).text(cx).trim().is_empty() && !restore_text.is_empty() {
+						if !page.writing.read(cx).has_text(cx) && !restore_text.is_empty() {
 							page.writing.update(cx, |box_, cx| box_.set_text(restore_text, cx));
 						}
 						if !drafts.is_empty() {

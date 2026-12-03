@@ -420,7 +420,7 @@ impl LessonPage {
 		};
 		let writing = self.writing.read(cx);
 		let has_problem_picks = self.homework.has_pinned_problem(&self.waits) && !self.homework.problem_picked.is_empty();
-		let typed = !writing.text(cx).trim().is_empty() || has_problem_picks;
+		let typed = writing.has_text(cx) || has_problem_picks;
 		let has_files = writing.has_files();
 		lesson_box(teacher, self.busy() || self.sending, self.has_approval(), typed, has_files, turn)
 	}

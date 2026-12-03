@@ -9,7 +9,8 @@ use gpui_kit::{AnyElement, App, Div, Entity, Hsla, Pixels, TestSupportExt as _, 
 
 use crate::derive::lesson_dock::{DOCK_DEFAULT_W, DOCUMENT_DEFAULT_W, DockPanelKind, dock_max_width, dock_width};
 use crate::derive::lesson_layout::{SHEETS_GAP, TurnPlace, WIDE_ROOM, excerpt_lines, strip_open_cap, turn_place};
-use crate::derive::talk_floor::{TALK_MIN_H, TALK_MIN_SHORT_H};
+use crate::derive::lesson::is_warm_up;
+use crate::derive::talk_floor::TALK_MIN_H;
 use crate::kit::lesson::book::{BookGeometry, BookMode, BookMotion, MEASURE, asked_floor, book_geometry, book_motion, reading_column, scrolling, turn_panel};
 use crate::kit::lesson::doc_panel::{DocPanelView, doc_panel};
 use crate::kit::lesson::plan::plan;
@@ -197,13 +198,14 @@ fn reading_sheet(parts: &Parts<'_>, turn_w: Option<Pixels>, window: &mut Window,
 	let jump = seen.scrolled_up.then(|| centered(jump_to_end_row(&parts.model.page, cx)));
 	// What waits above the writing row stops where the conversation would keep under `TALK_MIN_H`,
 	// but never hides what is asked: in a short room the conversation gives way instead. In a short
-	// window a waiting question takes the whole sheet (`TALK_MIN_SHORT_H`), with nothing over it.
+	// window a waiting question takes the whole sheet, so its first choice shows; the conversation
+	// comes back once it is answered.
 	let room = *parts.measured.read(cx);
 	let asking = matches!(seen.waits, Waits::Asking(_));
 	let waits_above = asking || seen.end_notes.is_some();
 	let floor = if waits_above { room.foot - f32::from(seen.turn_scroll.bounds().size.height) + f32::from(asked_floor(&seen.turn_scroll)) } else { room.foot };
 	let alone = asking && is_short(window);
-	let talk_min = if alone { TALK_MIN_SHORT_H } else { TALK_MIN_H };
+	let talk_min = if alone { 0. } else { TALK_MIN_H };
 	let cap = (room.area - SHEET_EDGES - talk_min).max(floor);
 	let panel = turn_w.map(|width| {
 		let panel = turn_panel(&seen.turn(&parts.model.page, parts.narrow, parts.changed, (parts.space_color, parts.accent), width), window, cx);
@@ -371,7 +373,7 @@ fn problem_sheet(parts: &Parts<'_>, problem: &OpenProblem, fold: Option<StripFol
 		picked: (&seen.problem_picked, seen.problem_walked),
 		space_color: parts.space_color,
 		strip: fold,
-		warm_up: problem.number.is_none() && seen.problem_list.is_some(),
+		warm_up: is_warm_up(problem.number.as_deref(), seen.problem_list.is_some()),
 	};
 	open_problem_pane(&pane, window, cx)
 }

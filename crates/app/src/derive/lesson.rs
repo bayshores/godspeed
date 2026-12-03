@@ -59,6 +59,12 @@ pub(crate) fn idea_words(line: &str, open_problem: Option<&str>) -> String {
 /// is not one of the listed problems.
 pub(crate) const WARM_UP: &str = "Warm-up";
 
+/// Whether the open problem is a warm-up: one with no number in a lesson that works through a
+/// problem list.
+pub(crate) fn is_warm_up(number: Option<&str>, listed: bool) -> bool {
+	number.is_none() && listed
+}
+
 /// The open problem in a sentence: by its number, as "the warm-up" when it is one, else as "the
 /// open problem".
 pub(crate) fn open_problem_name(number: Option<&str>, warm_up: bool) -> String {

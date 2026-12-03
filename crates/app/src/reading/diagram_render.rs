@@ -103,17 +103,12 @@ pub(crate) fn is_fence_incomplete(raw_source: &str) -> bool {
 	!(rest.len() >= open_len && rest.chars().all(|ch| ch == marker))
 }
 
-/// Signs Literata lacks (≥, →, ∈), cut from STIX Two Math with no letters or digits. usvg swaps a
-/// whole label to a fallback face that has all its characters, so a face with only signs keeps the
-/// label's letters in Literata.
-const FIGURE_SIGNS: &[u8] = include_bytes!("../../fonts/figure-signs/FigureSigns-Regular.ttf");
-
 /// Font database for every `resvg` SVG and Mermaid render: the app's bundled faces, so figure
 /// text matches the page, then the system's for characters those lack. usvg takes the first face
 /// in load order that has a missing character, so the signs face loads first.
 static SVG_FONT_DB: LazyLock<(Arc<usvg::fontdb::Database>, String)> = LazyLock::new(|| {
 	let mut db = usvg::fontdb::Database::new();
-	db.load_font_data(FIGURE_SIGNS.to_vec());
+	db.load_font_data(crate::look::fonts::FIGURE_SIGNS.to_vec());
 	for file in crate::look::fonts::FILES {
 		db.load_font_data(file.to_vec());
 	}

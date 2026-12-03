@@ -56,7 +56,7 @@ pub(crate) struct WritingRow {
 pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) -> AnyElement {
 	let WritingRow { page, writing, leading, trailing, failure, dim } = row;
 	let error = failure.map(|failure| error_well(page, failure, window, cx));
-	let empty = writing.read(cx).text(cx).is_empty() && !writing.read(cx).has_files();
+	let empty = !writing.read(cx).has_text(cx) && !writing.read(cx).has_files();
 	let one_row = empty && is_short(window);
 	let tokens = &cx.look().tokens;
 	let controls = h_flex().min_h(px(40.)).flex_none().items_center().gap(px(8.)).children(leading).when(!one_row, |row| row.w_full().child(div().flex_1())).children(trailing);
