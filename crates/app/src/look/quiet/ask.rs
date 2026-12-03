@@ -132,7 +132,8 @@ fn room_sheet(content: AnyElement, cx: &App) -> AnyElement {
 		.into_any_element()
 }
 
-/// Centered NewChat view: `SetupFoot` + `WritingRow` + `TryAsking` ("All ideas" columns).
+/// Centered NewChat view: `SetupFoot` + `WritingRow` + `TryAsking` ("All ideas" columns). In a room
+/// too short for all of it, the ideas scroll under the title and the writing row.
 fn new_chat_column(model: &AskModel, two_col_ideas: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let setup = setup_foot(model, window, cx);
 	let glide = row_glide(GLIDE, true, window, cx);
@@ -143,34 +144,37 @@ fn new_chat_column(model: &AskModel, two_col_ideas: bool, window: &mut Window, c
 	let ideas = try_asking(model, two_col_ideas, window, cx);
 	let title = Words::new("What do you want to ask?", Role::Display, cx.look().tokens.text.one).named(PAGE, "new-chat-title");
 
+	// The ideas alone scroll, so the title and the writing row stay in sight in a short window.
+	let ideas = div()
+		.id(reg_fills("scroll:ask:new", "scrolls the starter ideas under the new Ask chat"))
+		.w_full()
+		.min_h_0()
+		.overflow_y_scroll()
+		.child(ideas)
+		.test_support();
+
 	let group = v_flex()
 		.w_full()
 		.max_w(px(THREAD_MAX_W))
+		.max_h_full()
+		.min_h_0()
 		.mx_auto()
 		.gap(px(16.))
-		.children(setup)
-		.child(title)
-		.child(box_el)
-		.child(div().pt(px(14.)).child(ideas));
+		.children(setup.map(|setup| div().flex_none().child(setup)))
+		.child(div().flex_none().child(title))
+		.child(box_el.flex_none())
+		.child(div().pt(px(14.)).min_h_0().flex().flex_col().child(ideas));
 
 	let centered = v_flex()
+		.flex_1()
+		.min_h_0()
 		.w_full()
-		.min_h_full()
 		.justify_center()
 		.pt(px(20.))
 		.pb(px(20.) + corner_room::height(cx))
 		.child(group);
 
-	let scroll = div()
-		.id(reg_fills("scroll:ask:new", "scrolls the new Ask chat and starter ideas"))
-		.flex_1()
-		.min_h_0()
-		.w_full()
-		.overflow_y_scroll()
-		.child(centered)
-		.test_support();
-
-	v_flex().flex_1().min_w_0().min_h_0().h_full().child(scroll).into_any_element()
+	v_flex().flex_1().min_w_0().min_h_0().h_full().child(centered).into_any_element()
 }
 
 /// The space a new chat is about, picked from the open spaces; none while no space is open.
