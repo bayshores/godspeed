@@ -1,0 +1,9 @@
+{
+  // The TypeScript npm run check types: the old app is left out (docs/checks.md, "The old app").
+  "extends": "./tsconfig.json",
+  "include": [
+    "scripts/**/*.ts",
+    "tests/repo/**/*.ts",
+    "tests/desktop/**/*.ts"
+  ]
+}

@@ -14,9 +14,9 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { withoutBlockComments } from "./repo-source.ts";
-import { appSources, readAppCode, rustTokens } from "./rust-source.ts";
-import { parseTs, tsFiles, tsTokens } from "./ts-source.ts";
+import { withoutBlockComments } from "../repo/repo-source.ts";
+import { appSources, readAppCode, rustTokens } from "../repo/rust-source.ts";
+import { parseTs, tsFiles, tsTokens } from "../repo/ts-source.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const LIST = "tests/repo/exceptions/css-unused.json";

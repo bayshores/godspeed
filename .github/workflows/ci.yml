@@ -12,7 +12,7 @@ permissions:
 
 # A newer push cancels a branch's older run. On main a started run finishes, so the slow jobs check
 # main even when it moves every half hour; a newer push waits, and only the newest one waiting runs.
-# A run started by hand has a group of its own, so a push never cancels its walk of the screens.
+# A run started by hand has a group of its own, so a push never cancels it.
 concurrency:
   group: ci-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -21,8 +21,12 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # On a push to main it is left out when the same commit already passed it on its branch, as
+  # main takes no other commit (docs/checks.md). It runs whenever "What changed" could not tell.
   quality:
     name: Typecheck, tests, lint, dead code, Rust
+    needs: changes
+    if: ${{ !cancelled() && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.checked == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -31,25 +35,29 @@ jobs:
         with:
           fetch-depth: 0
       # The runner's Ubuntu mirror sometimes takes over 10 minutes to send these packages, so the
-      # downloaded files are kept in the cache, one copy per runner image.
+      # downloaded files are kept in the cache, one copy per runner image. The key is CI's own, as
+      # release.yml installs more packages and must not restore this smaller set. This job seldom
+      # runs on main, so it falls back on release.yml's fuller set.
       - name: Runner image
         id: image
-        run: echo "key=apt-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+        run: echo "key=gpui-apt-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
       - name: Restore the downloaded Linux packages
         id: apt
         uses: actions/cache/restore@v6
         with:
           path: ~/apt
           key: ${{ steps.image.outputs.key }}
-          restore-keys: apt-
-      # cargo builds the Tauri shell too, which links against WebKitGTK, and the gpui app, whose
-      # X11 keyboard code links against xkbcommon-x11 and whose audio playback links against ALSA.
-      - name: Linux packages for the shell and the gpui app
+          restore-keys: |
+            gpui-apt-
+            apt-
+      # The gpui app's web view links against WebKitGTK, its X11 keyboard code against xkbcommon-x11
+      # and its audio playback against ALSA; ONNX Runtime's download at build time needs OpenSSL.
+      - name: Linux packages for the gpui app
         run: |
           mkdir -p ~/apt/partial
           sudo apt-get update
           sudo apt-get install -y -o Dir::Cache::Archives="$HOME/apt" -o APT::Sandbox::User=root \
-            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxkbcommon-x11-dev libasound2-dev
+            libwebkit2gtk-4.1-dev build-essential libssl-dev libxkbcommon-x11-dev libasound2-dev
           sudo chown -R "$USER" ~/apt
       - name: Save the downloaded Linux packages
         if: steps.apt.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
@@ -65,6 +73,8 @@ jobs:
         run: rustup toolchain install
       # Other branches and pull requests restore main's caches but save none, so they never push
       # main's out of the repository's 10 GB.
+      # On main this job seldom runs, so the Rust cache branches restore is mostly the one release.yml's
+      # gate job saves: the key holds the job id, and both jobs are `quality`. Keep the two ids equal.
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -74,7 +84,9 @@ jobs:
       - run: node scripts/fetch-model.mjs
       - run: node scripts/fetch-onnxruntime.mjs
       - run: node scripts/fetch-pdfium.mjs
-      # Typecheck, tests, lint, knip, then cargo test, clippy and cargo machete.
+      # Typecheck, tests, knip, then cargo test, clippy and cargo machete. Its tests, typecheck and
+      # clippy leave out the deprecated React screens and the Tauri shell (docs/checks.md). The job keeps "lint" in its name, which the
+      # ruleset "main takes checked commits" requires by that name.
       - run: npm run check
       - name: Skill tests (Python)
         run: python3 -B -m unittest discover -s tests/skills
@@ -84,9 +96,29 @@ jobs:
     name: What changed
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
     outputs:
       app: ${{ steps.files.outputs.app }}
+      checked: ${{ steps.checked.outputs.checked }}
     steps:
+      # Whether another run already passed quality on this commit. A failed lookup counts as no.
+      - id: checked
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUALITY: Typecheck, tests, lint, dead code, Rust
+        run: |
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?filter=all&per_page=100" --jq '[.check_runs[]
+            | select(.name == env.QUALITY and .app.slug == "github-actions" and .status == "completed" and .conclusion == "success")
+            | select(.details_url | contains("/actions/runs/\(env.GITHUB_RUN_ID)/") | not)] | length') || passed=0
+          if [[ "$passed" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Quality already passed on this commit in another run, so it is left out here."
+            echo "checked=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "checked=false" >> "$GITHUB_OUTPUT"
+          fi
       - id: files
         env:
           GH_TOKEN: ${{ github.token }}
@@ -101,6 +133,7 @@ jobs:
             echo "app=false" >> "$GITHUB_OUTPUT"
           fi
 
+  # The gpui app's build and lint on Windows and Linux; the Mac runs its tests in the window job.
   desktop:
     name: Desktop (${{ matrix.platform }})
     needs: changes
@@ -109,9 +142,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Standard macos-15 runners are Apple Silicon.
-          - os: macos-15
-            platform: mac
           - os: windows-2025
             platform: windows
           # The oldest Ubuntu the Linux app supports, as the release builds it.
@@ -130,7 +160,7 @@ jobs:
       - name: This week's key for the downloaded Linux packages
         if: runner.os == 'Linux'
         id: debs
-        run: echo "key=debs-jammy-$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+        run: echo "key=gpui-debs-jammy-$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
       - name: Restore the downloaded Linux packages
         if: runner.os == 'Linux'
         id: debs-restore
@@ -138,7 +168,7 @@ jobs:
         with:
           path: /var/cache/debs
           key: ${{ steps.debs.outputs.key }}
-          restore-keys: debs-jammy-
+          restore-keys: gpui-debs-jammy-
       - name: Linux packages (Ubuntu 22.04 container)
         if: runner.os == 'Linux'
         run: |
@@ -147,8 +177,8 @@ jobs:
           printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nDir::Cache::Archives "/var/cache/debs";\n' > /etc/apt/apt.conf.d/80-godspeed
           mkdir -p /var/cache/debs/partial
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git python3 unzip xvfb xauth \
-            libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxkbcommon-x11-dev libasound2-dev
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git curl \
+            libwebkit2gtk-4.1-dev build-essential libssl-dev libxkbcommon-x11-dev libasound2-dev
           # Packages the servers no longer offer leave the kept set.
           apt-get autoclean
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
@@ -160,10 +190,6 @@ jobs:
           path: /var/cache/debs
           key: ${{ steps.debs.outputs.key }}
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "26"
-          cache: npm
       - name: Rust toolchain (the version pinned in rust-toolchain.toml)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -171,59 +197,21 @@ jobs:
           prefix-key: v1-rust
           key: ${{ matrix.platform }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: npm ci
-      - run: node scripts/fetch-model.mjs
-      - run: node scripts/fetch-pdfium.mjs
-      - if: runner.os == 'Linux'
-        run: node scripts/fetch-onnxruntime.mjs
-      # The UI, the release server and the pdf.js files, as a release stages them.
-      - run: node scripts/stage-app.mjs
-      - name: Smoke-test the release server
-        timeout-minutes: 5
-        run: node scripts/smoke-server.mjs
-      # On the Mac the window job runs these, beside this one.
-      # A hung test fails in minutes, not at the job's hour.
-      - name: Shell tests
-        if: runner.os != 'macOS'
-        timeout-minutes: 15
-        run: |
-          if [[ "$RUNNER_OS" == Linux ]]; then xvfb-run -a cargo test -p gs-shell; else cargo test -p gs-shell; fi
-      - name: Demo runner self-test in the real app
-        if: runner.os != 'macOS'
-        run: |
-          cargo build -p gs-shell --features self-test
-          case "$RUNNER_OS" in
-            Windows) target/debug/godspeed.exe --self-test ;;
-            Linux) xvfb-run -a target/debug/godspeed --self-test ;;
-            *) target/debug/godspeed --self-test ;;
-          esac
-      # The gpui app's build and lint on Windows and Linux; the Mac runs its tests in the window job.
       # Takes up to 15 minutes on Windows; a tighter limit fails runs on a slow runner.
       - name: Build and lint the gpui app
-        if: runner.os != 'macOS'
         timeout-minutes: 25
         run: |
           cargo build -p gs-app
           cargo clippy -p gs-app --all-targets -- -D warnings
           cargo clippy -p gs-app --bins -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
 
-  # The Mac's debug builds in the real app window, beside the release server build in the desktop
-  # job instead of after it. Part 4 runs the shell's and gpui app's tests. The walk of the React
-  # screens (npm run layout) runs only in a run started by hand (gh workflow run ci.yml), since the
-  # React app is being replaced by the gpui app; it then takes all four parts, each on a runner of
-  # its own, as a runner is too small to walk them side by side.
+  # The gpui app's tests and its layout check, on the Mac.
   window:
-    name: App window (mac, part ${{ matrix.part }} of 4)
+    name: App window (mac)
     needs: changes
     if: needs.changes.outputs.app == 'true' && (github.event_name != 'push' || github.ref == 'refs/heads/main')
     runs-on: macos-15
-    # A run started by hand builds the server and the shell's screens cold after the gpui tests, as
-    # main's cache, saved by runs without the walk, does not hold them.
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 90 || 60 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        part: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[1, 2, 3, 4]' || '[4]') }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -234,37 +222,14 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
-          # The parts share one cache; the part that builds the most saves it.
-          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part == 4 }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci
       - run: node scripts/fetch-model.mjs
       - run: node scripts/fetch-pdfium.mjs
-      - name: Shell tests
-        if: matrix.part == 4
-        timeout-minutes: 15
-        run: cargo test -p gs-shell
       # Takes 14 minutes or more; a tighter limit fails runs on a slow runner.
       - name: gpui app tests and layout check
-        if: matrix.part == 4
         timeout-minutes: 25
         run: cargo test -p gs-app
-      - name: Demo runner self-test in the real app
-        if: matrix.part == 4
-        run: |
-          cargo build -p gs-shell --features self-test
-          target/debug/godspeed --self-test
-      # The screens in the real WebKit window on made-up data, checked for broken layout.
-      - name: Layout check in the real app window
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          LAYOUT_SHARE: ${{ matrix.part }}/4
-        run: npm run layout
-      - name: Keep the layout report and pictures
-        if: failure() && github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v7
-        with:
-          name: layout-part-${{ matrix.part }}
-          path: target/layout
 
   # Tag runs restore the release build caches that a rehearsal on main saved
   # (docs/desktop-release.md). This starts one when they are stale or missing.
