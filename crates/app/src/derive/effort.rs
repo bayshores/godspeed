@@ -1,8 +1,25 @@
-//! The teacher's reasoning effort as Settings › Teacher and Ask's model key show it: each level's
-//! label, the Default choice that names the model's own level, and which choice a saved level
-//! shows as.
+//! The teacher's model and reasoning effort as Settings › Teacher and Ask's model key show them:
+//! each choice's label, the Default choice that names what runs when none is saved, and which
+//! choice a saved one shows as.
 
 use gs_services::app::agent_models::Model;
+
+/// One choice in Settings' model picker; `model` None is the agent's own default.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ModelChoice {
+	pub(crate) model: Option<String>,
+	pub(crate) label: String,
+}
+
+/// The model choices, one Default first ("Default (Opus 5.5)"), and the one `saved` shows as. Claude
+/// Code's own `default` row is that Default choice, so it is not listed twice, and a saved model
+/// no choice names, that row's id too, shows as Default.
+pub(crate) fn model_choices(models: &[Model], saved: Option<&str>) -> (Vec<ModelChoice>, usize) {
+	let listed = models.iter().filter(|model| !model.stands_for_default()).map(|model| ModelChoice { model: Some(model.id.clone()), label: model.name.clone() });
+	let choices: Vec<ModelChoice> = std::iter::once(ModelChoice { model: None, label: Model::default_label(models) }).chain(listed).collect();
+	let picked = saved.and_then(|saved| choices.iter().position(|choice| choice.model.as_deref() == Some(saved))).unwrap_or(0);
+	(choices, picked)
+}
 
 /// One choice in an effort picker; `level` None is the model's own default.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +60,20 @@ mod tests {
 
 	fn model(id: &str, default: bool, efforts: &[&str], default_effort: Option<&str>) -> Model {
 		Model { id: id.into(), name: id.to_uppercase(), default, efforts: efforts.iter().map(|level| (*level).to_owned()).collect(), default_effort: default_effort.map(str::to_owned) }
+	}
+
+	#[test]
+	fn one_default_choice_names_the_model_it_runs_and_an_unlisted_saved_model_shows_as_it() {
+		let mut claude = [model("default", true, &["high"], None), model("sonnet", false, &[], None)];
+		claude[0].name = "Default (Opus 5.5)".into();
+		let (choices, picked) = model_choices(&claude, Some("sonnet"));
+		let shown: Vec<(Option<&str>, &str)> = choices.iter().map(|choice| (choice.model.as_deref(), choice.label.as_str())).collect();
+		assert_eq!((shown, picked), (vec![(None, "Default (Opus 5.5)"), (Some("sonnet"), "SONNET")], 1));
+		assert_eq!(model_choices(&claude, Some("default")).1, 0, "a saved `default` from older data is the Default choice");
+		assert_eq!(model_choices(&claude, None).1, 0);
+		let codex = [model("gpt", true, &[], None), model("mini", false, &[], None)];
+		let labels: Vec<String> = model_choices(&codex, None).0.into_iter().map(|choice| choice.label).collect();
+		assert_eq!(labels, ["Default (GPT)", "GPT", "MINI"], "Codex's default is a real model, listed after Default");
 	}
 
 	#[test]

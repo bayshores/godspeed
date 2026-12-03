@@ -19,6 +19,7 @@ use gs_services::app::agent_models::Model;
 
 use super::rules::{self, Found};
 use super::{HEIGHT, WIDTHS, frames_asked_at_rest, settle};
+use crate::derive::effort::model_choices;
 use crate::headless;
 use crate::kit::agent_card::{AgentSetupState, draw_agent_compact};
 use crate::kit::keys::{Key, KeyKind};
@@ -174,8 +175,10 @@ pub(super) fn sample_folder() -> AgentFolderView {
 pub(super) fn sample_models() -> AgentModelsList {
 	AgentModelsList {
 		agent: FolderAgent::Claude,
+		// Claude Code's own default row as the runtime names it, then two models.
 		models: vec![
-			Model { id: "claude-sonnet-4-6".to_owned(), name: "Claude Sonnet 4.6".to_owned(), default: true, efforts: ["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec(), default_effort: None },
+			Model { id: "default".to_owned(), name: "Default (Opus 5.5)".to_owned(), default: true, efforts: ["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec(), default_effort: None },
+			Model { id: "claude-sonnet-4-6".to_owned(), name: "Claude Sonnet 4.6".to_owned(), default: false, efforts: ["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec(), default_effort: None },
 			Model { id: "claude-opus-4-6".to_owned(), name: "Claude Opus 4.6".to_owned(), default: false, efforts: Vec::new(), default_effort: None },
 		],
 	}
@@ -393,6 +396,27 @@ fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 	check_harness_rules(cx, window, "agent-compact-failed-update", width);
 }
 
+/// The Model picker lists one Default row, which names the model it runs, then the models; Claude
+/// Code's own `default` row is that Default row, not a second one.
+fn check_model_picker(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	let (choices, _) = model_choices(&sample_models().models, None);
+	assert!(choices.iter().all(|choice| !choice.label.contains("Default (Default")), "{choices:?}");
+	assert_eq!(choices[0].label, "Default (Opus 5.5)");
+	super::click_and_settle(cx, window, ctl("agent", "model"));
+	let rows = cx
+		.update_window(window, |_, window, _| {
+			let names = window.elements().into_iter().filter_map(|element| element.path().last().cloned());
+			names.filter_map(|id| match id {
+				gpui_kit::ElementId::Name(name) if name.starts_with("ctl:menu:model-") => Some(name.to_string()),
+				_ => None,
+			}).collect::<Vec<_>>()
+		})
+		.unwrap();
+	assert_eq!(rows, ["ctl:menu:model-default", "ctl:menu:model-claude-sonnet-4-6", "ctl:menu:model-claude-opus-4-6"], "one Default row, then the models");
+	headless::picture(cx, window, "settings-teacher-model-open-1500");
+	super::click_and_settle(cx, window, ctl("agent", "model"));
+}
+
 /// The Effort picker sits under Model, opens like it, and is gone for a model that takes no effort.
 fn check_effort_picker(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, width: f32) {
 	let shows = |cx: &mut HeadlessAppContext, id: gpui_kit::ElementId| cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap();
@@ -400,6 +424,7 @@ fn check_effort_picker(cx: &mut HeadlessAppContext, window: AnyWindowHandle, har
 	assert!(shows(cx, ctl("agent", "effort")), "the Effort picker shows for a model with effort levels at {width}");
 	assert!(top(cx, "effort") > top(cx, "model"), "Effort sits under Model at {width}");
 	if width == 1500. {
+		check_model_picker(cx, window);
 		super::click_and_settle(cx, window, ctl("agent", "effort"));
 		assert!(shows(cx, reg("menu:agent-effort")), "the Effort picker opens its list");
 		headless::picture(cx, window, "settings-teacher-effort-open-1500");

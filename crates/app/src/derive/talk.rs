@@ -290,6 +290,9 @@ mod tests {
 		assert_eq!(shown_model(&models[1..], None), None, "no default row names no model");
 		assert_eq!(shown_model(&models, Some("opus")).as_deref(), Some("Opus 4.5"));
 		assert_eq!(shown_model(&models, Some("custom")).as_deref(), Some("custom"));
+		// Claude Code's own default row, as the runtime names it, for no pick and a saved `default`.
+		let claude = vec![row("default", "Default (Opus 5.5)", true), row("sonnet", "Sonnet 5.5", false)];
+		assert_eq!((shown_model(&claude, None).as_deref(), shown_model(&claude, Some("default")).as_deref()), (Some("Default (Opus 5.5)"), Some("Default (Opus 5.5)")));
 		assert_eq!(agent_label("claude"), "Claude Code");
 		assert_eq!(other_agent("claude"), ("codex", "Codex"));
 	}

@@ -200,8 +200,8 @@ impl Player {
 				write_line(&mut self.out, &json!({ "type": "closed", "session": session })).await
 			}
 			Some("models") => {
-				let model = |value: &str, name: &str, efforts: &[&str]| json!({ "value": value, "displayName": name, "description": "", "supportedEffortLevels": efforts });
-				let models = [model("default", "Default (recommended)", &["low", "medium", "high", "xhigh", "max"]), model("sonnet", "Sonnet 5.5", &[])];
+				let model = |value: &str, name: &str, description: &str, efforts: &[&str]| json!({ "value": value, "displayName": name, "description": description, "supportedEffortLevels": efforts });
+				let models = [model("default", "Default (recommended)", "Opus 5.5 · Best for everyday, complex tasks", &["low", "medium", "high", "xhigh", "max"]), model("sonnet", "Sonnet 5.5", "", &[])];
 				write_line(&mut self.out, &json!({ "type": "models", "id": message["id"], "models": models })).await
 			}
 			_ => Ok(()),

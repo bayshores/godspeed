@@ -4,6 +4,7 @@ use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::json;
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use super::protocol::{FromHelper, from_helper};
 use crate::event::{Ask, End, Part, SessionEvent, ToolCall, ToolReply, Usage};
 use crate::session::{Runtime, Session, SessionSpec};
 use crate::test_peer::{Peer, Seen, fixture, next, replay, runtime, seen_until_end, spec, text_reply};
@@ -229,12 +230,25 @@ async fn the_models_come_from_claude_code_through_the_helper_with_their_efforts_
 	});
 	let listed: Vec<(String, String, bool, Vec<String>)> = models.unwrap().into_iter().map(|model| (model.id, model.name, model.default, model.efforts)).collect();
 	let efforts = ["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec();
-	assert_eq!(listed, [("default".to_owned(), "Default (recommended)".to_owned(), true, efforts), ("sonnet".to_owned(), "Sonnet 5.5".to_owned(), false, Vec::new())]);
+	// The default row names the model its description starts with, not "Default (recommended)".
+	assert_eq!(listed, [("default".to_owned(), "Default (Opus 5.5)".to_owned(), true, efforts), ("sonnet".to_owned(), "Sonnet 5.5".to_owned(), false, Vec::new())]);
 	// The list is kept: no second question, and None names the default row.
 	assert_eq!(runtime.model(Some("sonnet")).await.unwrap().map(|model| model.name), Some("Sonnet 5.5".to_owned()));
 	let default = runtime.model(None).await.unwrap().unwrap();
 	assert_eq!((default.id.as_str(), default.default_effort), ("default", None), "Claude Code names no default level");
 	assert_eq!(runtime.model(Some("haiku")).await, Ok(None));
+}
+
+#[test]
+fn the_default_row_names_the_listed_model_it_resolves_to_else_plain_default() {
+	let names = |models: gs_json::Json| match from_helper(&gs_json::stringify(&json!({ "type": "models", "id": "m1", "models": models }))) {
+		Ok(FromHelper::Models { models: Ok(models), .. }) => models.into_iter().map(|model| model.name).collect::<Vec<_>>(),
+		other => panic!("{other:?}"),
+	};
+	let default = |resolved: &str, description: &str| json!({ "value": "default", "resolvedModel": resolved, "displayName": "Default (recommended)", "description": description });
+	let opus = json!({ "value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus", "description": "Opus 5.5 · Most capable" });
+	assert_eq!(names(json!([default("claude-opus-5-5", "Opus 5.5 · Best"), opus.clone()])), ["Default (Opus)", "Opus"]);
+	assert_eq!(names(json!([default("", "Use the default model"), opus])), ["Default", "Opus"]);
 }
 
 #[tokio::test]

@@ -377,9 +377,9 @@ function open(message) {
 
 /** The models the stand-in offers, as the Agent SDK's supportedModels() names them. */
 const MODELS = [
-	{ value: "default", displayName: "Default (recommended)" },
-	{ value: "opus", displayName: "Opus" },
-	{ value: "haiku", displayName: "Haiku" },
+	{ value: "default", resolvedModel: "claude-opus-5-5", displayName: "Default (recommended)", description: "Opus 5.5 · Best for everyday, complex tasks" },
+	{ value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus 5.5", description: "Opus 5.5 · Most capable" },
+	{ value: "haiku", resolvedModel: "claude-haiku-4-5", displayName: "Haiku 4.5", description: "Haiku 4.5 · Fastest" },
 ];
 
 function take(message) {
