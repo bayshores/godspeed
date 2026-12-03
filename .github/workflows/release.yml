@@ -489,7 +489,7 @@ jobs:
             container: ubuntu:22.04
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
-    timeout-minutes: 75
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -545,9 +545,10 @@ jobs:
       - name: Search tests on the Intel Mac's ONNX Runtime
         if: matrix.platform == 'mac-intel'
         run: cargo test -p gs-search
-      # CI runs these on the Apple chip Mac only.
+      # CI runs these on the Apple chip Mac only. The Intel Mac needs about 28 minutes to build them
+      # and 20 to run them, twice the Apple chip's time.
       - name: The gpui app's tests
-        timeout-minutes: 40
+        timeout-minutes: 60
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then xvfb-run -a cargo test -p gs-app; else cargo test -p gs-app; fi
       # The whole self-test, its lessons played on the stand-in teacher, on a throwaway home and data.
