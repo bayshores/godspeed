@@ -26,6 +26,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # A cache download that stalls gives up after 5 minutes and the job goes on without the cache,
+  # instead of hanging until the job's limit (it once held a package job for 45 minutes).
+  SEGMENT_DOWNLOAD_TIMEOUT_MINS: "5"
   # The share of Electron Macs that latest-mac.yml offers this version to. 100 writes no share,
   # so every Electron Mac is offered it (docs/desktop-release.md).
   MAC_STAGING_PERCENTAGE: ${{ inputs.staging_percentage || '100' }}
