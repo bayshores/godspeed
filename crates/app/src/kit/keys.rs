@@ -235,6 +235,13 @@ impl Selectable for Key {
 	}
 }
 
+impl super::popup::Trigger for Key {
+	fn opened(mut self) -> Key {
+		self.tip = None;
+		self
+	}
+}
+
 impl RenderOnce for Key {
 	fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
 		let radius = if self.kind.is_tile() || self.kind == KeyKind::Quiet { px(0.) } else { self.corner.unwrap_or(cx.look().tokens.radius.key) };
@@ -318,21 +325,44 @@ pub(crate) fn hint(id: &str) -> Option<SharedString> {
 	keymap::action(id).map(|action| written(action.key, cfg!(target_os = "macos")).into())
 }
 
-/// The key of the action `id` as a keycap (`KEYCAP`): a 2 px notched block of `ink` at 14 % with the
-/// key in `ink` at 13 px, drawn inside the button after its label; none when the action has no key.
+/// The key of the action `id` as one keycap, drawn inside the button after its label; none when the
+/// action has no key.
 pub(crate) fn keycap(id: &str, ink: Hsla, page: &str, thing: &str) -> Option<AnyElement> {
-	let key = hint(id)?;
-	Some(
-		div()
-			.relative()
-			.flex_none()
-			.flex()
-			.items_center()
-			.px(px(5.))
-			.child(pixel::notched_backdrop(ink.opacity(0.14), None))
-			.child(Words::new(key, Role::Small, ink).upright().named(page, thing))
-			.into_any_element(),
-	)
+	Some(cap(hint(id)?, ink, page, thing))
+}
+
+/// One keycap (`KEYCAP`): a 2 px notched block of `ink` at 14 % with `words` in `ink` at 13 px.
+pub(crate) fn cap(words: impl Into<SharedString>, ink: Hsla, page: &str, thing: &str) -> AnyElement {
+	div()
+		.relative()
+		.flex_none()
+		.flex()
+		.items_center()
+		.px(px(5.))
+		.child(pixel::notched_backdrop(ink.opacity(0.14), None))
+		.child(Words::new(words, Role::Small, ink).upright().named(page, thing))
+		.into_any_element()
+}
+
+/// The keys of the action `id`, one name per key for a row of caps: `mod+shift+f` is `⌘`, `Shift`,
+/// `F` on the Mac.
+pub(crate) fn cap_names(id: &str) -> Vec<String> {
+	keymap::action(id).map(|action| named(action.key, cfg!(target_os = "macos"))).unwrap_or_default()
+}
+
+fn named(key: &str, mac: bool) -> Vec<String> {
+	let (mods, last) = key.rsplit_once('+').map_or((Vec::new(), key), |(mods, last)| (mods.split('+').collect(), last));
+	// Shift, Return and Tab are spelled out on a cap of their own, where the short text uses signs.
+	let word = |key: &str| match key {
+		"shift" => Some("Shift".to_owned()),
+		"enter" => Some(if mac { "Return" } else { "Enter" }.to_owned()),
+		"tab" => Some("Tab".to_owned()),
+		_ => None,
+	};
+	mods.iter()
+		.map(|modifier| word(modifier).unwrap_or_else(|| modifier_name(modifier, mac).to_owned()))
+		.chain(std::iter::once(word(last).unwrap_or_else(|| key_name(last))))
+		.collect()
 }
 
 /// The key `binding` presses, as the short text shown beside a menu item; none for a binding of
@@ -362,7 +392,13 @@ fn written(key: &str, mac: bool) -> String {
 }
 
 fn spelled(mods: &[&str], last: &str, mac: bool) -> String {
-	let last = match last {
+	let mut parts: Vec<String> = mods.iter().map(|modifier| modifier_name(modifier, mac).to_owned()).collect();
+	parts.push(key_name(last));
+	parts.join(if mac { "" } else { "+" })
+}
+
+fn key_name(key: &str) -> String {
+	match key {
 		"arrowup" => "↑".to_owned(),
 		"arrowdown" => "↓".to_owned(),
 		"arrowleft" => "←".to_owned(),
@@ -373,8 +409,11 @@ fn spelled(mods: &[&str], last: &str, mac: bool) -> String {
 		"space" => "Space".to_owned(),
 		"scroll" => "Scroll".to_owned(),
 		other => other.to_uppercase(),
-	};
-	let name = |modifier: &str| match (modifier, mac) {
+	}
+}
+
+fn modifier_name(modifier: &str, mac: bool) -> &'static str {
+	match (modifier, mac) {
 		("mod", true) => "⌘",
 		("ctrl", true) => "⌃",
 		("mod", false) => "Ctrl",
@@ -382,10 +421,7 @@ fn spelled(mods: &[&str], last: &str, mac: bool) -> String {
 		("alt", false) => "Alt",
 		("shift", true) => "⇧",
 		(_, _) => "Shift",
-	};
-	let mut parts: Vec<String> = mods.iter().map(|modifier| name(modifier).to_owned()).collect();
-	parts.push(last);
-	parts.join(if mac { "" } else { "+" })
+	}
 }
 
 /// A plate key with `words`, named `ctl:<page>:<thing>`.
@@ -473,6 +509,25 @@ mod tests {
 		assert_eq!(both("mod+scroll"), ("⌘Scroll".to_owned(), "Ctrl+Scroll".to_owned()));
 		assert_eq!(both("f2"), ("F2".to_owned(), "F2".to_owned()));
 		assert_eq!(written("arrowdown", true), "↓");
+	}
+
+	#[test]
+	fn an_open_pop_up_takes_its_keys_tooltip_away() {
+		use super::super::popup::Trigger as _;
+		let key = Key::new(ctl("test", "plus"), KeyKind::Bar).tip("Study something new or add a space");
+		assert!(key.tip.is_some());
+		assert!(key.opened().tip.is_none(), "an open pop-up's key still shows its tooltip over it");
+	}
+
+	#[test]
+	fn a_key_on_caps_has_one_name_per_key_as_today_spells_them() {
+		let both = |key: &str| (named(key, true), named(key, false));
+		assert_eq!(both("mod+shift+f"), (vec!["⌘".to_owned(), "Shift".into(), "F".into()], vec!["Ctrl".to_owned(), "Shift".into(), "F".into()]));
+		assert_eq!(both("enter"), (vec!["Return".to_owned()], vec!["Enter".to_owned()]));
+		assert_eq!(both("tab"), (vec!["Tab".to_owned()], vec!["Tab".to_owned()]));
+		assert_eq!(both("1-9"), (vec!["1-9".to_owned()], vec!["1-9".to_owned()]), "one key, not two");
+		assert_eq!(named("mod+scroll", true), vec!["⌘".to_owned(), "Scroll".into()]);
+		assert_eq!(named("arrowdown", true), vec!["↓".to_owned()]);
 	}
 
 	#[test]

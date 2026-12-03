@@ -340,6 +340,8 @@ fn select_opens_menu_picks_by_arrows_and_enter_and_esc_restores_focus() {
 	assert!(!shows(&mut cx, window, reg("menu:model-select")));
 	assert_eq!(focused_handle(&mut cx, window), before);
 	click_and_settle(&mut cx, window, ctl(PAGE, "model"));
+	// No row is lit on open: the first Down lights the first row, the second the next.
+	press(&mut cx, window, "down");
 	press(&mut cx, window, "down");
 	press(&mut cx, window, "enter");
 	settle(&mut cx, window);

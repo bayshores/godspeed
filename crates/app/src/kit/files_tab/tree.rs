@@ -5,7 +5,6 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::{h_flex, v_flex};
@@ -20,7 +19,7 @@ use super::tree_model::{FlatTreeRow, all_dir_paths, flatten_visible_tree, full_p
 use crate::kit::field::field;
 use crate::kit::files_in::{DropSpec, drop_zone};
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::menu::{self, MenuItem, MenuLead};
+use crate::kit::menu::{self, MenuItem};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -333,43 +332,43 @@ fn tree_row_menu(env: TreeRowEnv<'_>, safe_id: &str, node: &TreeNode, window: &m
 	let mut items = Vec::new();
 	{
 		let (copy, name) = (cb.on_copy.clone(), node.name().to_owned());
-		items.push(MenuItem { id: format!("t-cname-{safe_id}").into(), lead: MenuLead::Icon(IconName::Copy), label: "Copy name".into(), hint: None, tip: None, danger: false, on_pick: Rc::new(move |window, cx| copy(name.clone(), "Copied name", window, cx)) });
+		items.push(MenuItem { id: format!("t-cname-{safe_id}").into(), square: None, label: "Copy name".into(), end: None, tip: None, danger: false, on_pick: Rc::new(move |window, cx| copy(name.clone(), "Copied name", window, cx)) });
 	}
 	{
 		let (copy, path) = (cb.on_copy.clone(), full.clone());
-		items.push(MenuItem { id: format!("t-cpath-{safe_id}").into(), lead: MenuLead::Icon(IconName::Copy), label: "Copy full path".into(), hint: None, tip: None, danger: false, on_pick: Rc::new(move |window, cx| copy(path.clone(), "Copied path", window, cx)) });
+		items.push(MenuItem { id: format!("t-cpath-{safe_id}").into(), square: None, label: "Copy full path".into(), end: None, tip: None, danger: false, on_pick: Rc::new(move |window, cx| copy(path.clone(), "Copied path", window, cx)) });
 	}
 	{
 		let (mention, rel) = (cb.on_mention.clone(), node.rel_path().to_owned());
-		items.push(MenuItem { id: format!("t-mention-{safe_id}").into(), lead: MenuLead::Pixel(PixelGlyph::Mention), label: "Mention in chat".into(), hint: None, tip: None, danger: false, on_pick: Rc::new(move |window, cx| mention(rel.clone(), window, cx)) });
+		items.push(MenuItem { id: format!("t-mention-{safe_id}").into(), square: None, label: "Mention in chat".into(), end: None, tip: None, danger: false, on_pick: Rc::new(move |window, cx| mention(rel.clone(), window, cx)) });
 	}
 	{
 		let (open, path) = (cb.on_open.clone(), full);
-		items.push(MenuItem { id: format!("t-show-{safe_id}").into(), lead: MenuLead::Icon(IconName::FolderOpen), label: format!("Show in {}", file_browser_name()).into(), hint: None, tip: None, danger: false, on_pick: Rc::new(move |window, cx| open(path.clone(), true, window, cx)) });
+		items.push(MenuItem { id: format!("t-show-{safe_id}").into(), square: None, label: format!("Show in {}", file_browser_name()).into(), end: None, tip: None, danger: false, on_pick: Rc::new(move |window, cx| open(path.clone(), true, window, cx)) });
 	}
 	if let TreeNode::Dir(dir) = node {
 		let (new_dir, rel) = (cb.on_start_new_folder.clone(), dir.rel_path.clone());
-		items.push(MenuItem { id: format!("t-newdir-{safe_id}").into(), lead: MenuLead::Icon(IconName::Plus), label: "New folder".into(), hint: None, tip: None, danger: false, on_pick: Rc::new(move |window, cx| new_dir(rel.clone(), window, cx)) });
+		items.push(MenuItem { id: format!("t-newdir-{safe_id}").into(), square: None, label: "New folder".into(), end: None, tip: None, danger: false, on_pick: Rc::new(move |window, cx| new_dir(rel.clone(), window, cx)) });
 	}
 	if !is_copied && linked_root.is_some() {
 		let (rename, rel, cur) = (cb.on_start_rename.clone(), SharedString::from(node.rel_path().to_owned()), node.name().to_owned());
-		items.push(MenuItem { id: format!("t-rename-{safe_id}").into(), lead: MenuLead::Icon(IconName::Pencil), label: "Rename".into(), hint: None, tip: None, danger: false, on_pick: Rc::new(move |window, cx| rename(rel.clone(), cur.clone(), window, cx)) });
+		items.push(MenuItem { id: format!("t-rename-{safe_id}").into(), square: None, label: "Rename".into(), end: None, tip: None, danger: false, on_pick: Rc::new(move |window, cx| rename(rel.clone(), cur.clone(), window, cx)) });
 	}
 	if let TreeNode::File(f) = node
 		&& let (Some(fid), Some(kind), Some(move_kind)) = (f.file_id.clone(), f.space_kind, cb.on_move_kind.clone())
 	{
 		let other = if kind == FileKind::Study { FileKind::Info } else { FileKind::Study };
-		items.push(MenuItem { id: format!("t-kind-{safe_id}").into(), lead: MenuLead::Icon(IconName::ArrowRight), label: format!("Move to {}", kind_title(other)).into(), hint: None, tip: None, danger: false, on_pick: Rc::new(move |window, cx| move_kind(fid.clone(), other, window, cx)) });
+		items.push(MenuItem { id: format!("t-kind-{safe_id}").into(), square: None, label: format!("Move to {}", kind_title(other)).into(), end: None, tip: None, danger: false, on_pick: Rc::new(move |window, cx| move_kind(fid.clone(), other, window, cx)) });
 	}
 	if is_copied {
 		if let TreeNode::File(f) = node
 			&& let (Some(fid), Some(remove_cb)) = (f.file_id.clone(), cb.on_remove_copied.clone())
 		{
-			items.push(MenuItem { id: format!("t-remove-{safe_id}").into(), lead: MenuLead::Icon(IconName::Trash), label: "Remove".into(), hint: None, tip: None, danger: true, on_pick: Rc::new(move |window, cx| remove_cb(fid.clone(), window, cx)) });
+			items.push(MenuItem { id: format!("t-remove-{safe_id}").into(), square: None, label: "Remove".into(), end: None, tip: None, danger: true, on_pick: Rc::new(move |window, cx| remove_cb(fid.clone(), window, cx)) });
 		}
 	} else if linked_root.is_some() {
 		let (trash, target) = (cb.on_trash.clone(), node.clone());
-		items.push(MenuItem { id: format!("t-trash-{safe_id}").into(), lead: MenuLead::Icon(IconName::Trash), label: "Move to Trash".into(), hint: None, tip: None, danger: true, on_pick: Rc::new(move |window, cx| trash(target.clone(), window, cx)) });
+		items.push(MenuItem { id: format!("t-trash-{safe_id}").into(), square: None, label: "Move to Trash".into(), end: None, tip: None, danger: true, on_pick: Rc::new(move |window, cx| trash(target.clone(), window, cx)) });
 	}
 	menu::menu(SharedString::from(format!("tree-menu:{page}:{safe_id}")), trigger, Anchor::TopRight, items, window, cx)
 }

@@ -151,8 +151,6 @@ pub(crate) struct Surfaces {
 	pub(crate) stamp: Hsla,
 	/// A selected tab or picked row (`--accent`).
 	pub(crate) selected: Hsla,
-	/// Menus, popovers and tooltips (`--lh-bar`).
-	pub(crate) overlay: Hsla,
 	/// Loading placeholder blocks (`sheet`).
 	pub(crate) placeholder: Hsla,
 	/// Behind dialogs.

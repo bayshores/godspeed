@@ -356,7 +356,6 @@ fn apply_palette(tokens: &mut Tokens, background: &str) {
 		tint: rgb_to_hsla(tint),
 		stamp: hex(0xb3665c),
 		selected: rgb_to_hsla(accent),
-		overlay: bar_hsla,
 		placeholder: rgb_to_hsla(card),
 		dim: hex(0x000000).opacity(0.4),
 		raised: rgb_to_hsla(card),
@@ -445,7 +444,6 @@ fn apply_paper_palette(tokens: &mut Tokens) {
 		tint: fg_hsla,
 		stamp: hex(0xb3665c),
 		selected: rgb_to_hsla(accent),
-		overlay: bar_hsla,
 		placeholder: rgb_to_hsla(card),
 		dim: hex(0x000000).opacity(0.4),
 		raised: rgb_to_hsla(card),
@@ -498,11 +496,14 @@ fn sync_control_looks(tokens: &mut Tokens) {
 	// (including Paper light: `#24231f` fill / `#d7d5cb` ink), matching v0.6.83.
 	tokens.dialog.fill = tokens.bar.fill;
 	tokens.dialog.rim = tokens.bar.rim;
+	// Where the look rings its pop-ups at all (dark looks, not Paper), a floating menu or card rings
+	// in the bar's border tone, as `.dark .lh-popup` does.
+	let pop_rim = if tokens.bar.rim == tokens.bar.fill { tokens.bar.fill } else { tokens.bar.border };
 	tokens.menu.fill = tokens.bar.fill;
-	tokens.menu.rim = tokens.bar.rim;
+	tokens.menu.rim = pop_rim;
 	tokens.menu.row_hover = tokens.bar.hover;
 	tokens.card.fill = tokens.bar.fill;
-	tokens.card.rim = tokens.bar.rim;
+	tokens.card.rim = pop_rim;
 	tokens.notice.fill = tokens.bar.fill;
 	tokens.notice.rim = tokens.bar.rim;
 	tokens.field.fill = tokens.surface.well;

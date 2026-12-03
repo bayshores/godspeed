@@ -1,7 +1,7 @@
 //! The shortcuts list, which `?` and the app menu's "Keyboard shortcuts" open as a dialog: every key
 //! of the app's one list that this system has, grouped as today's list groups them, "Everywhere"
-//! then "In a lesson". Each row is the action's words with its key at the right in plain small
-//! text, "1-9" as one key. The groups stand side by side where the card has room, one under the
+//! then "In a lesson". Each row is the action's words with its keys at the right, one keycap per
+//! key ("1-9" is one key). The groups stand side by side where the card has room, one under the
 //! other where it has not.
 
 use gpui_kit::component::{h_flex, v_flex};
@@ -28,8 +28,8 @@ pub(crate) fn body(width: Pixels, cx: &App) -> AnyElement {
 	let bar = tokens.bar;
 	let group = |scope: Scope| {
 		let rows = ACTIONS.iter().filter(|action| action.scope == scope && action.here()).map(|action| {
-			let key = keys::hint(action.id).map(|key| div().flex_none().child(Words::new(key, Role::Ui, bar.muted).named(NAME, &format!("{}-key", action.id))));
-			h_flex().min_h(px(32.)).py(px(6.)).gap(px(16.)).child(div().flex_1().min_w_0().child(Words::new(action.label, Role::Ui, bar.ink).named(NAME, action.id).wraps())).children(key)
+			let caps = keys::cap_names(action.id).into_iter().enumerate().map(|(at, name)| keys::cap(name, bar.ink, NAME, &format!("{}-key-{at}", action.id)));
+			h_flex().min_h(px(32.)).py(px(6.)).gap(px(16.)).child(div().flex_1().min_w_0().child(Words::new(action.label, Role::Ui, bar.ink).named(NAME, action.id).wraps())).child(h_flex().flex_none().gap(px(6.)).children(caps))
 		});
 		let head = scope.title();
 		v_flex().flex_1().min_w_0().child(div().pb(px(4.)).child(Words::new(head, Role::Section, bar.muted).named(NAME, &head.to_lowercase().replace(' ', "-")))).children(rows)

@@ -18,11 +18,12 @@ use super::choice::{ChoiceOption, segmented};
 use super::dialog::{self, Card, DELETE_SPACE_ACTION, DELETE_SPACE_BODY, FootQuestion};
 use super::field::field;
 use super::keys::{Key, KeyKind};
-use super::pixel_icon::PixelGlyph;
+use super::pixel;
+use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words, in_role};
 use super::{ctl, reg};
 use crate::derive::home::month_day;
-use crate::derive::space_dialog::{SignatureKind, space_icon_name};
+use crate::derive::space_dialog::SignatureKind;
 use crate::look::ActiveLook as _;
 use crate::motion::{self, Travel};
 use crate::pages::space_dialog::{SpaceDialogAsk, SpaceDialogMode, SpaceDialogState};
@@ -30,6 +31,9 @@ use crate::reading::math_line;
 
 const PAGE: &str = "space-dialog";
 const DIALOG_WIDTH: f32 = 540.;
+/// A subject icon's tile, and the icon on it at 2 points a pixel.
+const ICON_TILE: f32 = 44.;
+const ICON: f32 = 22.;
 
 /// Renders the active Add space or Edit space dialog over the window.
 pub(crate) fn draw(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -161,22 +165,24 @@ fn dialog_form(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 	stack.into_any_element()
 }
 
+/// Each subject icon on its own notched tile, the picked one in the highlighter's yellow; the icon
+/// takes the bar's ink under the pointer.
 fn icon_field(dialog_entity: &Entity<SpaceDialogState>, picked: Option<&str>, teacher: &SharedString, busy: bool, cx: &App) -> AnyElement {
 	let bar = cx.look().tokens.bar;
 	let buttons = SPACE_ICONS.iter().map(|(id, label)| {
 		let is_picked = picked == Some(*id);
-		let color = if is_picked { bar.ink } else { bar.muted };
+		let (fill, rest) = if is_picked { (bar.highlight, bar.ink) } else { (bar.card, bar.muted) };
+		let tile = |ink| div().size_full().relative().flex().items_center().justify_center().child(pixel::notched_backdrop(fill, None)).child(PixelIcon::new(PixelGlyph::Subject(id)).size(px(ICON)).color(ink));
 		let entity = dialog_entity.clone();
 		let chosen = SharedString::from(*id);
-		let mut key = Key::new(ctl(PAGE, &format!("icon-{id}")), KeyKind::Bar)
-			.size(px(36.))
-			.justify_center()
+		// The tile draws its own notched face, so the key under it stays clear.
+		let key = Key::new(ctl(PAGE, &format!("icon-{id}")), KeyKind::Bar)
+			.size(px(ICON_TILE))
+			.corner(px(0.))
+			.fill(gpui_kit::transparent_black())
 			.selected(is_picked)
 			.tip(*label)
-			.child(Icon::new(space_icon_name(id)).size(px(18.)).text_color(color));
-		if is_picked {
-			key = key.fill(bar.hover);
-		}
+			.lead(tile(rest), tile(bar.ink));
 		if busy {
 			key.disabled(true)
 		} else {
@@ -187,7 +193,7 @@ fn icon_field(dialog_entity: &Entity<SpaceDialogState>, picked: Option<&str>, te
 		.w_full()
 		.gap(px(6.))
 		.child(Words::new("Icon", Role::Ui, bar.muted).named(PAGE, "icon-label"))
-		.child(h_flex().w_full().flex_wrap().gap(px(6.)).children(buttons))
+		.child(h_flex().w_full().flex_wrap().gap(px(8.)).children(buttons))
 		.child(Words::new(format!("{teacher} picks one when it sets up the space. Pick another here any time."), Role::Ui, bar.muted).named(PAGE, "icon-hint").wraps())
 		.into_any_element()
 }

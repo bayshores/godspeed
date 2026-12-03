@@ -15,6 +15,7 @@ use super::{HEIGHT, WIDTHS, click_and_settle, open, open_in, settle, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::keymap::ACTIONS;
+use crate::kit::keys;
 use crate::kit::{ctl, reg};
 use crate::pages::{Place, SpacePage};
 
@@ -151,11 +152,14 @@ pub(super) fn the_shortcuts_list_shows_every_key_once_at_the_four_widths() {
 		let card = rules::within(found, "reg:dialog:shortcuts");
 		let names = rules::names(&card);
 		for action in &shown {
-			for name in [format!("txt:shortcuts:{}", action.id), format!("txt:shortcuts:{}-key", action.id)] {
+			let caps = keys::cap_names(action.id).len();
+			assert!(caps > 0, "{} has no key to show", action.id);
+			let names_of_caps = (0..caps).map(|at| format!("txt:shortcuts:{}-key-{at}", action.id));
+			for name in std::iter::once(format!("txt:shortcuts:{}", action.id)).chain(names_of_caps) {
 				assert_eq!(names.iter().filter(|seen| **seen == name).count(), 1, "{name} is not in the list once at {width}");
 			}
 		}
-		let rows = names.iter().filter(|name| name.starts_with("txt:shortcuts:") && !name.ends_with("-key")).count();
+		let rows = names.iter().filter(|name| name.starts_with("txt:shortcuts:") && !name.contains("-key-")).count();
 		// Each row, the title and the two groups' heads.
 		assert_eq!(rows, shown.len() + 3, "the list at {width} has a row no action of the list has: {names:?}");
 		// The dialog covers the page on purpose, so the rules read the card alone.

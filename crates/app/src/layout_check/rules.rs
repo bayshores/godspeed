@@ -315,6 +315,41 @@ pub(super) fn control_over_region(found: &[Found]) -> Vec<String> {
 	breaches
 }
 
+/// Where the Kit keeps a pop-up from the window's edge.
+const POPUP_EDGE: f32 = 8.;
+
+/// Rule 13: a pop-up opened from a key in a bar (`reg:hang-key:<id>`) hangs from it as Tauri's
+/// `.lh-hang` does: its surface starts at the lower edge of the bar that holds the key, and its
+/// left or right side lines up with the key's, unless the window's edge pushed it in.
+pub(super) fn hanging(found: &[Found], window: Size<Pixels>) -> Vec<String> {
+	// Each line of a two-line top bar is a bar of its own, so the bar holding a key is the
+	// smallest one around it.
+	let bars: Vec<&Found> = found.iter().filter(|element| matches!(element.region_base(), "reg:top-bar" | "reg:top-bar:upper" | "reg:top-bar:lower" | "reg:menu-row")).collect();
+	let near = |a: Pixels, b: f32| (f32::from(a) - b).abs() < SLACK;
+	let mut breaches = Vec::new();
+	for key in found.iter().filter(|element| element.is(&["reg:hang-key:"])) {
+		let id = &key.name["reg:hang-key:".len()..];
+		let Some(popup) = found.iter().find(|element| element.name == format!("reg:popup:{id}")) else { continue };
+		let Some(surface) = found.iter().find(|element| element.inside(popup) && element.is(&["reg:menu:", "reg:card:"])) else { continue };
+		let middle = key.bounds.center().y;
+		let holder = bars.iter().filter(|bar| bar.bounds.top() <= middle && middle <= bar.bounds.bottom()).min_by(|a, b| f32::from(a.bounds.size.height).total_cmp(&f32::from(b.bounds.size.height)));
+		let Some(edge) = holder.map(|bar| f32::from(bar.bounds.bottom())) else {
+			breaches.push(format!("rule 13, a key that opens a hanging pop-up is in no bar: {}", key.shows()));
+			continue;
+		};
+		let (s, k) = (surface.bounds, key.bounds);
+		if !near(s.top(), edge) {
+			breaches.push(format!("rule 13, a hanging pop-up does not start at its bar's lower edge {edge:.1}: {} under {}", surface.shows(), key.shows()));
+		}
+		let lined_up = near(s.left(), f32::from(k.left())) || near(s.right(), f32::from(k.right()));
+		let pushed_in = near(s.left(), POPUP_EDGE) || near(s.right(), f32::from(window.width) - POPUP_EDGE);
+		if !lined_up && !pushed_in {
+			breaches.push(format!("rule 13, a hanging pop-up is not lined up with its key: {} under {}", surface.shows(), key.shows()));
+		}
+	}
+	breaches
+}
+
 /// Rule 5: the page area is as wide as the frame says it is, and the page was composed for the
 /// width class of that room, which is `class`.
 pub(super) fn room(found: &[Found], predicted: Pixels, class: Width) -> Vec<String> {

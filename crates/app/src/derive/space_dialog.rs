@@ -5,7 +5,6 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::SharedString;
-use gpui_kit::assets::IconName;
 use gs_core::contracts::space::{SIGNATURE_MAX, clean_signature, is_space_color, is_space_icon};
 use gs_core::records::teaching_areas::{RULE_MAX_CHARS, RULES_MAX, clean_line};
 use gs_json::{Json, Obj, json};
@@ -193,29 +192,6 @@ pub(crate) fn add_rule(rules: &mut Vec<String>, draft: &str) -> bool {
 	}
 	rules.push(rule);
 	true
-}
-
-/// Maps each `SPACE_ICONS` Lucide name to its `gpui_kit::assets::IconName`.
-pub(crate) fn space_icon_name(id: &str) -> IconName {
-	match id {
-		"cpu" => IconName::Cpu,
-		"code" => IconName::Code,
-		"sigma" => IconName::Sigma,
-		"chart-line" => IconName::ChartLine,
-		"atom" => IconName::Atom,
-		"flask-conical" => IconName::FlaskConical,
-		"dna" => IconName::Dna,
-		"brain" => IconName::Brain,
-		"landmark" => IconName::Landmark,
-		"scale" => IconName::Scale,
-		"trending-up" => IconName::TrendingUp,
-		"globe" => IconName::Globe,
-		"languages" => IconName::Languages,
-		"book-open" => IconName::BookOpen,
-		"palette" => IconName::Palette,
-		"music" => IconName::Music,
-		_ => IconName::BookOpen,
-	}
 }
 
 /// Extracts `{ rule_text -> iso_timestamp }` for agent-saved rules belonging to `space_id`.

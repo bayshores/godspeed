@@ -6,7 +6,6 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
@@ -23,7 +22,7 @@ use crate::frame::Frame;
 use crate::headless;
 use crate::kit::dialog::{self, Card, Open};
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::menu::{self, MenuItem, MenuLead};
+use crate::kit::menu::{self, MenuItem};
 use crate::kit::notice::{NOTICE_FOR, NoticeSpec};
 use crate::kit::popup;
 use crate::kit::{ctl, reg, reg_fills};
@@ -55,9 +54,10 @@ fn click_outside(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 
 fn check_overlay(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &str, label: &str) {
 	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+	let hanging = rules::hanging(&found, viewport);
 	let part = rules::within(found, region);
 	assert!(!part.is_empty(), "{label}: region {region} not drawn");
-	let breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part)].concat();
+	let breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part), hanging].concat();
 	assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
 }
 
@@ -77,8 +77,12 @@ fn app_menu_opens_walks_with_arrows_closes_on_esc_and_outside_and_restores_focus
 	settle(&mut cx, window);
 	assert!(!shows(&mut cx, window, reg("menu:app-menu")), "Esc did not close app menu");
 	assert_eq!(focused_handle(&mut cx, window), before, "Esc did not restore focus after app menu");
-	// Open again, move down to Search lessons (index 1) and press Enter.
+	// Open again: Enter with no row lit does nothing; Down twice lights Search lessons (index 1).
 	click_and_settle(&mut cx, window, ctl("nav", "app"));
+	press(&mut cx, window, "enter");
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, reg("menu:app-menu")), "Enter with no row lit closed the app menu");
+	press(&mut cx, window, "down");
 	press(&mut cx, window, "down");
 	press(&mut cx, window, "enter");
 	settle(&mut cx, window);
@@ -99,7 +103,7 @@ fn app_menu_opens_walks_with_arrows_closes_on_esc_and_outside_and_restores_focus
 	settle(&mut cx, window);
 	assert!(!shows(&mut cx, window, reg("menu:spaces:home-space")), "Enter did not close space chooser");
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Home);
-	// Programmatic open (as on space-row right-click) runs on_open too, resetting the cursor to row 0.
+	// Programmatic open (as on space-row right-click) runs on_open too, so no row is lit again.
 	assert!(cx.update_window(window, |_, window, cx| crate::kit::popup::open("space-more:spc_prob", window, cx)).unwrap());
 	settle(&mut cx, window);
 	press(&mut cx, window, "down");
@@ -107,12 +111,46 @@ fn app_menu_opens_walks_with_arrows_closes_on_esc_and_outside_and_restores_focus
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, cx| crate::kit::popup::open("space-more:spc_prob", window, cx)).unwrap());
 	settle(&mut cx, window);
+	press(&mut cx, window, "down");
 	press(&mut cx, window, "enter");
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, reg("dialog:ask-space")), "reopening space menu programmatically did not open Ask first");
-	assert_eq!(cx.update(|cx| frame.read(cx).ask_action()), Some(dialog::CLOSE_SPACE_ACTION), "reopening space menu did not reset cursor to Close space");
+	assert_eq!(cx.update(|cx| frame.read(cx).ask_action()), Some(dialog::CLOSE_SPACE_ACTION), "reopening the space menu kept the old lit row, so Down did not light Close space");
 	press(&mut cx, window, "escape");
 	settle(&mut cx, window);
+}
+
+/// Menu rows are `MENU_ITEM`'s size (40 pt apart, words 12 pt in) and, as in the Tauri menu, none
+/// is lit when the menu opens; Down lights the first.
+#[test]
+fn menu_rows_are_tauris_size_and_none_is_lit_until_a_key_or_the_pointer_lights_one() {
+	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("nav", "app"));
+	let (rows, label, fill, hover) = cx
+		.update_window(window, |_, window, cx| {
+			let rows: Vec<_> = ["settings", "search-lessons", "keyboard-shortcuts"].iter().map(|row| window.find(ctl("menu", row)).bounds()).collect();
+			let menu = &cx.look().tokens.menu;
+			(rows, window.find(ElementId::Name("cut:menu:settings".into())).bounds(), menu.fill, menu.row_hover)
+		})
+		.unwrap();
+	for pair in rows.windows(2) {
+		assert!((f32::from(pair[1].top() - pair[0].top()) - 40.).abs() < 0.5, "menu rows are {:?} apart, not 40", pair[1].top() - pair[0].top());
+	}
+	assert!((f32::from(rows[0].size.height) - 40.).abs() < 0.5, "a menu row is {:?} tall, not 40", rows[0].size.height);
+	assert!((f32::from(label.left() - rows[0].left()) - 12.).abs() < 0.5, "a row's words start {:?} in, not 12", label.left() - rows[0].left());
+	let tone_at_first_row = |cx: &mut HeadlessAppContext| {
+		let picture = headless::picture(cx, window, "popups-app-menu-rows");
+		let (x, y) = (f32::from(rows[0].left()) + 4., f32::from(rows[0].top()) + 4.);
+		*picture.image.get_pixel((x * picture.scale) as u32, (y * picture.scale) as u32)
+	};
+	let near = |got: image::Rgba<u8>, wanted: gpui_kit::Hsla| got.0.iter().zip(headless::pixel_of(wanted).0).take(3).all(|(a, b)| a.abs_diff(b) <= 3);
+	let unlit = tone_at_first_row(&mut cx);
+	assert!(near(unlit, fill), "the first row is lit when the menu opens: {unlit:?}");
+	press(&mut cx, window, "down");
+	settle(&mut cx, window);
+	let lit = tone_at_first_row(&mut cx);
+	assert!(near(lit, hover), "Down did not light the first row: {lit:?}");
 }
 
 /// A pop-up card on its own key, as the app hangs one (the linked folder's, the Ask ideas').
@@ -194,9 +232,9 @@ impl Render for MenuOverDialog {
 			let trigger = Key::new(ctl("test", "open-menu"), KeyKind::Plain).h(px(32.)).px(px(12.)).child("Menu");
 			let items = vec![MenuItem {
 				id: "over-item".into(),
-				lead: MenuLead::Icon(IconName::Check),
+				square: None,
 				label: "Action".into(),
-				hint: None,
+				end: None,
 				tip: None,
 				danger: false,
 				on_pick: Rc::new(move |_, _| picked.set(true)),
@@ -396,6 +434,29 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, ctl("nav", "app"));
 		check_overlay(&mut cx, window, "reg:menu:app-menu", &format!("app menu at {width}"));
+
+		// Each pop-up opened from a key in the top bar hangs from the bar (rule 13 in check_overlay).
+		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
+		settle(&mut cx, window);
+		click_and_settle(&mut cx, window, ctl("nav", "add-space"));
+		check_overlay(&mut cx, window, "reg:menu:add-space-menu", &format!("+ list at {width}"));
+		press(&mut cx, window, "escape");
+		settle(&mut cx, window);
+		assert!(cx.update_window(window, |_, window, cx| popup::open("space-more:spc_prob", window, cx)).unwrap());
+		settle(&mut cx, window);
+		check_overlay(&mut cx, window, "reg:menu:space-more:spc_prob", &format!("a space tab's menu at {width}"));
+		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson("chat_bayes".into()));
+		settle(&mut cx, window);
+		click_and_settle(&mut cx, window, ctl("head", "more"));
+		check_overlay(&mut cx, window, "reg:menu:lesson-more", &format!("the lesson's More at {width}"));
+		// On a two-line bar the page's words are on the upper line, so More hangs from that line.
+		let top = cx.update_window(window, |_, window, _| window.find(reg("menu:lesson-more")).bounds().top()).unwrap();
+		assert!((f32::from(top) - 48.).abs() < 0.5, "the lesson's More starts at {top:?} at {width}, not under the line its key is on (48)");
+		press(&mut cx, window, "escape");
+		settle(&mut cx, window);
+		assert!(cx.update_window(window, |_, window, cx| popup::open(crate::kit::lesson::more::LESSON_STATS_POPUP, window, cx)).unwrap());
+		settle(&mut cx, window);
+		check_overlay(&mut cx, window, "reg:card:lesson-stats", &format!("Lesson stats at {width}"));
 
 		// 2. Change date's calendar on Home's top card at 4 widths.
 		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);

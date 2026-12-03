@@ -121,7 +121,7 @@ pub(crate) fn linked_folder_button(trigger: Key, page: &Entity<FilesPage>, path:
 	let unreadable = matches!(problem, Some(FolderProblem::Missing | FolderProblem::NotResponding));
 	let skipped = skipped_lines(status.skipped.as_ref());
 	let (p_pick, p_open, p_unlink, open_path) = (page.clone(), page.clone(), page.clone(), path.clone());
-	popup::card(
+	popup::hanging_card(
 		"files-linked-folder",
 		trigger,
 		Anchor::TopRight,

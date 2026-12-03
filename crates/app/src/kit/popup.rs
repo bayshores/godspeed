@@ -1,26 +1,65 @@
 //! Anchored pop-ups: the shared host for menus and pop-up cards. Open, it hangs from its trigger
 //! over the page (and over dialogs), takes the keys, closes on Esc or on a press outside and gives
-//! the keys back where they were. Floating pop-ups translate 4 pt on both enter (160 ms) and exit
-//! (110 ms); top-bar hanging menus sit flush (`0 pt` offset) and play a 220 ms top-down reveal
-//! with staggered child rows.
+//! the keys back where they were. A floating pop-up sits 4 pt off its trigger, has a rim and
+//! translates 4 pt on enter (160 ms) and exit (110 ms). A pop-up opened from a key in a bar hangs
+//! from it, as Tauri's `.lh-hang`: it starts at the bar's lower edge with one side lined up with
+//! its key, has no rim, is square where it meets the bar, grows down out of it (220 ms) with the
+//! bar stepping out into it on both sides, and its menu rows arrive after it, top first.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::base::actions::{Cancel, Confirm};
-use gpui_kit::base::{Popup, Selectable};
+use gpui_kit::base::{ElementExt as _, Popup, Selectable};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Context, ElementId, Entity, FocusHandle, Global, KeyDownEvent, MouseButton, Pixels, Role, SharedString, TestSupportExt as _, WeakEntity, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Bounds, Context, ElementId, Entity, FocusHandle, Global, Hsla, KeyDownEvent, MouseButton, Pixels, Role, SharedString, TestSupportExt as _, WeakEntity, Window, WindowId, div, px};
 
-use super::pixel::{self, SHEET_STEP};
+use super::pixel::{self, NOOK_SIZE, NookKind, SHEET_STEP};
+use super::reg;
 use crate::look::ActiveLook as _;
+use crate::look::moves::Move;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
 
 const TRIGGER_CONTEXT: &str = "Popover";
 const CONTENT_CONTEXT: &str = "PopoverContent";
 const OFFSET: Pixels = px(4.);
+
+/// What a pop-up opens from. Open, a key drops its tooltip, so the tip never covers its own pop-up
+/// (a native `title` stays hidden after the press the same way).
+pub(crate) trait Trigger: Selectable + IntoElement + 'static {
+	fn opened(self) -> Self {
+		self
+	}
+}
+
+/// The span down the window of each bar a pop-up can hang from, per window, as last drawn.
+#[derive(Default)]
+struct Bars(HashMap<(WindowId, &'static str), (Pixels, Pixels)>);
+
+impl Global for Bars {}
+
+/// Notes where the bar `name` (the top bar, the menu row) was drawn, for the pop-ups that hang
+/// from a key in it. Called from the bar's prepaint.
+pub(crate) fn note_bar(name: &'static str, bounds: Bounds<Pixels>, window: &Window, cx: &mut App) {
+	let id = window.window_handle().window_id();
+	cx.default_global::<Bars>().0.insert((id, name), (bounds.top(), bounds.bottom()));
+}
+
+/// The lower edge of the bar that holds a key drawn at `key`, when one does. The lowest edge wins,
+/// since a menu row that has gone keeps its last span, which the top bar then covers.
+fn bar_edge(key: Bounds<Pixels>, window: &Window, cx: &App) -> Option<Pixels> {
+	let id = window.window_handle().window_id();
+	let middle = key.center().y;
+	cx.try_global::<Bars>()?
+		.0
+		.iter()
+		.filter(|((window_id, _), (top, bottom))| *window_id == id && *top <= middle && middle <= *bottom)
+		.map(|(_, (_, bottom))| *bottom)
+		.reduce(|a, b| a.max(b))
+}
 
 /// Live open/leave phase handed to a pop-up body so hanging menus and peek sheets can animate
 /// their own clip reveal and staggered rows.
@@ -191,7 +230,7 @@ pub(crate) type OnKey = Rc<dyn Fn(&KeyDownEvent, &PopupControl, &mut Window, &mu
 pub(crate) struct HostSpec {
 	pub(crate) id: SharedString,
 	pub(crate) anchor: Anchor,
-	/// Flush top-bar hanging mode: 0 pt offset, body owns its 220 ms clip reveal and nooks.
+	/// Hangs from the lower edge of the bar its trigger is in; the body draws it with `surface`.
 	pub(crate) hang: bool,
 	pub(crate) on_open: Option<OnAction>,
 	pub(crate) on_key: Option<OnKey>,
@@ -199,6 +238,27 @@ pub(crate) struct HostSpec {
 
 /// Anchors a pop-up surface to `trigger`, owning open/leave motion, focus capture and return, Esc
 /// and outside press. `body` receives `(control, phase, window, cx)`.
+/// The Kit's pop-up around `trigger`: a hanging one is held down to the lower edge of the bar
+/// holding its key, any other floats `OFFSET` off it.
+fn placed<T: Trigger>(id: &str, anchor: Anchor, hang: bool, trigger: T, window: &mut Window, cx: &mut App) -> Popup {
+	if !hang {
+		return Popup::new(SharedString::from(format!("popup:{}", id)), trigger.into_any_element()).anchor(anchor).offset(OFFSET);
+	}
+	// The key as last drawn: the key itself while closed, so the first open frame is close, then the
+	// box the Kit anchors to, which can round half a point apart from it.
+	let seen = window.use_keyed_state(ElementId::Name(format!("popup-key:{}", id).into()), cx, |_, _| Rc::new(Cell::new(None::<Bounds<Pixels>>))).read(cx).clone();
+	let offset = seen.get().and_then(|key| bar_edge(key, window, cx).map(|edge| (edge - key.bottom()).max(px(0.)))).unwrap_or(px(0.));
+	// The layout check finds a hanging pop-up's key by this region.
+	let key = div().id(reg(&format!("hang-key:{}", id))).flex().flex_none().child(trigger).on_prepaint({
+		let seen = seen.clone();
+		move |key, _, _| seen.set(Some(key))
+	});
+	Popup::new(SharedString::from(format!("popup:{}", id)), key.test_support().into_any_element())
+		.anchor(anchor)
+		.offset(offset)
+		.on_position(move |_, key| seen.set(Some(key)))
+}
+
 pub(crate) fn host<T>(
 	spec: HostSpec,
 	trigger: T,
@@ -207,7 +267,7 @@ pub(crate) fn host<T>(
 	cx: &mut App,
 ) -> AnyElement
 where
-	T: Selectable + IntoElement + 'static,
+	T: Trigger,
 {
 	let state = state_of(&spec.id, window, cx);
 	let parent = window.current_view();
@@ -226,9 +286,9 @@ where
 	};
 	let selected = trigger.is_selected() || is_open;
 	let trigger = trigger.selected(selected);
-	let popup = Popup::new(SharedString::from(format!("popup:{}", spec.id)), trigger)
-		.anchor(spec.anchor)
-		.offset(if spec.hang { px(2.) } else { OFFSET })
+	let trigger = if is_open { trigger.opened() } else { trigger };
+	let popup = placed(&spec.id, spec.anchor, spec.hang, trigger, window, cx);
+	let popup = popup
 		.key_context(TRIGGER_CONTEXT)
 		.on_action({
 			let state = state.clone();
@@ -304,39 +364,75 @@ where
 	popup.content(content).into_any_element()
 }
 
-/// A pop-up card anchored to `trigger`, reading its bar-dark `.lh-popup` fill, stepped rim,
-/// padding and width from the look's `card` tokens.
-pub(crate) fn card<T>(
-	id: impl Into<SharedString>,
-	trigger: T,
-	anchor: Anchor,
-	body: impl FnOnce(PopupControl, &mut Window, &mut App) -> AnyElement,
-	window: &mut Window,
-	cx: &mut App,
-) -> AnyElement
-where
-	T: Selectable + IntoElement + 'static,
-{
-	let id = id.into();
-	let reg_id = ElementId::Name(format!("reg:card:{id}").into());
+/// How a pop-up's surface is drawn: its fill, the rim it has while floating, its padding and width.
+pub(crate) struct Surface {
+	pub(crate) fill: Hsla,
+	pub(crate) rim: Hsla,
+	pub(crate) padding: Pixels,
+	pub(crate) width: Pixels,
+}
+
+/// `body` on a pop-up's surface, the region `reg:<name>`. Floating, it has four stepped corners
+/// and its rim. Hanging (`phase` given), it has no rim, is square on top, grows down to its full
+/// height and the bar steps out into it on both sides, as `.lh-hang` and `.lh-hang-body` do.
+pub(crate) fn surface(name: &str, look: Surface, hang: Option<PopupPhase>, body: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
+	let reg_id = reg(name);
+	let max_w = (window.viewport_size().width - px(16.)).max(px(140.));
+	let width = look.width.min(max_w);
+	let corners = if hang.is_some() { [0., 0., SHEET_STEP, SHEET_STEP] } else { [SHEET_STEP; 4] };
+	let rim = (hang.is_none() && look.rim != look.fill).then_some(look.rim);
+	let box_ = div().relative().w(width).p(look.padding).child(pixel::stepped_popup_backdrop(look.fill, rim, corners)).child(body);
+	let Some(phase) = hang else {
+		return box_.id(reg_id).test_support().into_any_element();
+	};
+	let full_h = window.use_keyed_state(ElementId::Name(format!("popup-h:{name}").into()), cx, |_, _| Rc::new(Cell::new(None::<Pixels>))).read(cx).clone();
+	let (reveal, nook_share) = hang_progress(phase, window, cx);
+	let measure = full_h.clone();
+	let box_ = box_.on_prepaint(move |bounds, _, _| measure.set(Some(bounds.size.height)));
+	// Unmeasured, it shows nothing for its first frame rather than its full height.
+	let clipped = if reveal < 0.999 { div().id(reg_id).w(width).h(full_h.get().unwrap_or(px(0.)) * reveal).overflow_hidden().child(box_) } else { div().id(reg_id).w(width).child(box_) };
+	let nook_h = px(NOOK_SIZE * nook_share);
+	let shown = nook_share > 0.01;
+	let left = shown.then(|| div().absolute().top_0().left(px(-NOOK_SIZE)).h(nook_h).overflow_hidden().child(pixel::nook(NookKind::TopRight, look.fill)));
+	let right = shown.then(|| div().absolute().top_0().right(px(-NOOK_SIZE)).h(nook_h).overflow_hidden().child(pixel::nook(NookKind::TopLeft, look.fill)));
+	div().relative().children(left).children(right).child(clipped.test_support()).into_any_element()
+}
+
+/// How far a hanging surface has grown down and its nooks in, each 0 to 1.
+fn hang_progress(phase: PopupPhase, window: &mut Window, cx: &App) -> (f32, f32) {
+	let (enter, leave, nook_in): (Move, Move, Move) = {
+		let moves = &cx.look().moves;
+		(moves.dialog.enter, moves.pop.leave, moves.hover.enter)
+	};
+	if !phase.open {
+		let left = phase.closing.map_or(1., |m| m.at(leave, Duration::ZERO, Travel::Place, window, cx));
+		let nook = phase.closing.map_or(1., |m| m.at(leave, Duration::ZERO, Travel::Tone, window, cx));
+		return (1. - left, 1. - nook);
+	}
+	let Some(opened) = phase.opened else { return (1., 1.) };
+	(opened.at(enter, Duration::ZERO, Travel::Place, window, cx), opened.at(nook_in, Duration::ZERO, Travel::Place, window, cx))
+}
+
+/// A pop-up card floating off `trigger`, in the look's `card` tokens.
+pub(crate) fn card<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, body: impl FnOnce(PopupControl, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
+	card_with(id.into(), trigger, anchor, false, body, window, cx)
+}
+
+/// A pop-up card hanging from a key in a bar.
+pub(crate) fn hanging_card<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, body: impl FnOnce(PopupControl, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
+	card_with(id.into(), trigger, anchor, true, body, window, cx)
+}
+
+fn card_with<T: Trigger>(id: SharedString, trigger: T, anchor: Anchor, hang: bool, body: impl FnOnce(PopupControl, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
+	let name = format!("card:{id}");
 	host(
-		HostSpec { id, anchor, hang: false, on_open: None, on_key: None },
+		HostSpec { id, anchor, hang, on_open: None, on_key: None },
 		trigger,
-		move |control, _phase, window, cx| {
-			let tokens = &cx.look().tokens;
-			let look = &tokens.card;
-			let max_w = (window.viewport_size().width - px(16.)).max(px(160.));
-			let width = look.width.min(max_w);
-			let rim = (look.rim != look.fill).then_some(look.rim);
-			div()
-				.id(reg_id)
-				.relative()
-				.w(width)
-				.p(look.padding)
-				.child(pixel::stepped_popup_backdrop(look.fill, rim, [SHEET_STEP; 4]))
-				.child(body(control, window, cx))
-				.test_support()
-				.into_any_element()
+		move |control, phase, window, cx| {
+			let look = &cx.look().tokens.card;
+			let look = Surface { fill: look.fill, rim: look.rim, padding: look.padding, width: look.width };
+			let body = body(control, window, cx);
+			surface(&name, look, hang.then_some(phase), body, window, cx)
 		},
 		window,
 		cx,

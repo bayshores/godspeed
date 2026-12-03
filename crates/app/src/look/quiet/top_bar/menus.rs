@@ -3,7 +3,6 @@
 
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
@@ -18,7 +17,7 @@ use crate::kit::cheat_sheet::head::{SheetHeadProps, cheat_sheet_bar_actions};
 use crate::kit::files_tab::cards::linked_folder_button;
 use crate::kit::keymap;
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::menu::{self, MenuItem, MenuLead};
+use crate::kit::menu::{self, MenuEnd, MenuItem};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup;
 use crate::kit::words::{Role, Words};
@@ -32,13 +31,13 @@ use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::spaces::Space;
 
-const APP_MENU: [(&str, IconName, Option<&str>); 6] = [
-	("Settings", IconName::Settings, Some("open-settings")),
-	("Search lessons", IconName::Search, Some("sessions-search")),
-	("Keyboard shortcuts", IconName::Keyboard, Some("shortcuts")),
-	("Release notes", IconName::FileText, None),
-	("Report a bug", IconName::Bug, None),
-	("Open godspeed Folder", IconName::FolderOpen, None),
+const APP_MENU: [(&str, Option<&str>); 6] = [
+	("Settings", Some("open-settings")),
+	("Search lessons", Some("sessions-search")),
+	("Keyboard shortcuts", Some("shortcuts")),
+	("Release notes", None),
+	("Report a bug", None),
+	("Open godspeed Folder", None),
 ];
 
 pub(super) struct PlusTabCfg {
@@ -61,9 +60,10 @@ pub(super) fn space_more_anchor(frame: &Entity<Frame>, space: &Space, menu_id: &
 			self.0
 		}
 	}
+	impl popup::Trigger for AnchorTrigger {}
 	impl RenderOnce for AnchorTrigger {
 		fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-			div().w(px(0.)).h(px(1.))
+			div().w(px(0.)).h(px(0.))
 		}
 	}
 	let (close_frame, close_id, close_name, close_color) = (frame.clone(), space.id.clone(), space.name.clone(), space.color_index);
@@ -71,24 +71,24 @@ pub(super) fn space_more_anchor(frame: &Entity<Frame>, space: &Space, menu_id: &
 	let items = vec![
 		MenuItem {
 			id: "close-space".into(),
-			lead: MenuLead::Icon(IconName::Archive),
+			square: None,
 			label: "Close space".into(),
-			hint: None,
+			end: None,
 			tip: None,
 			danger: false,
 			on_pick: Rc::new(move |window, cx| close_frame.update(cx, |frame, cx| frame.ask_close_space(close_id.clone(), close_name.clone(), close_color, window, cx))),
 		},
 		MenuItem {
 			id: "delete-space".into(),
-			lead: MenuLead::Icon(IconName::Trash),
+			square: None,
 			label: "Delete space".into(),
-			hint: None,
+			end: None,
 			tip: None,
 			danger: true,
 			on_pick: Rc::new(move |window, cx| del_frame.update(cx, |frame, cx| frame.ask_delete_space(del_id.clone(), del_name.clone(), window, cx))),
 		},
 	];
-	menu::menu(SharedString::from(menu_id.to_owned()), AnchorTrigger(false), Anchor::TopLeft, items, window, cx)
+	menu::hanging(SharedString::from(menu_id.to_owned()), AnchorTrigger(false), Anchor::TopRight, items, window, cx)
 }
 
 /// The `+` tab (`ctl:nav:add-space`): opens the hanging `add-space-menu` offering Study something
@@ -116,18 +116,18 @@ pub(super) fn plus_tab(parts: &FrameParts, cfg: PlusTabCfg, window: &mut Window,
 	let mut items = vec![
 		MenuItem {
 			id: "study-new".into(),
-			lead: MenuLead::Pixel(PixelGlyph::PencilSmall),
+			square: None,
 			label: "Study something new".into(),
-			hint: keys::hint("new-session"),
+			end: keys::hint("new-session").map(MenuEnd::Key),
 			tip: None,
 			danger: false,
 			on_pick: Rc::new(move |_, cx| study_frame.update(cx, |frame, cx| frame.go(Place::Study, cx))),
 		},
 		MenuItem {
 			id: "new-space".into(),
-			lead: MenuLead::Pixel(PixelGlyph::Plus),
+			square: None,
 			label: "Add a space".into(),
-			hint: None,
+			end: None,
 			tip: None,
 			danger: false,
 			on_pick: Rc::new(move |window, cx| new_frame.update(cx, |frame, cx| frame.open_add_space(window, cx))),
@@ -138,9 +138,9 @@ pub(super) fn plus_tab(parts: &FrameParts, cfg: PlusTabCfg, window: &mut Window,
 		let id = closed.id.clone();
 		items.push(MenuItem {
 			id: format!("reopen-{}", closed.id).into(),
-			lead: MenuLead::Square(closed.color_index),
+			square: Some(closed.color_index),
 			label: closed.name.clone(),
-			hint: Some("Reopen".into()),
+			end: Some(MenuEnd::Word("Reopen".into())),
 			tip: None,
 			danger: false,
 			on_pick: Rc::new(move |_, cx| frame.update(cx, |frame, cx| frame.reopen_and_open_space(id.clone(), cx))),
@@ -150,9 +150,9 @@ pub(super) fn plus_tab(parts: &FrameParts, cfg: PlusTabCfg, window: &mut Window,
 		let frame = parts.frame.clone();
 		items.push(MenuItem {
 			id: "no-space-lessons".into(),
-			lead: MenuLead::Icon(IconName::BookOpen),
+			square: None,
 			label: "Lessons with no space".into(),
-			hint: None,
+			end: None,
 			tip: None,
 			danger: false,
 			on_pick: Rc::new(move |_, cx| frame.update(cx, |frame, cx| frame.go(Place::NoSpace(SpacePage::Progress), cx))),
@@ -270,15 +270,15 @@ pub(super) fn app_menu(parts: &FrameParts, window: &mut Window, cx: &mut App) ->
 	let trigger = bar_word("nav", "app", "Menu", lit, cx);
 	let items = APP_MENU
 		.into_iter()
-		.map(|(name, icon, id)| {
+		.map(|(name, id)| {
 			let thing = menu::slug(name);
 			let fired = id.and_then(keymap::action).and_then(|action| action.fired());
 			let frame = parts.frame.clone();
 			MenuItem {
 				id: thing.into(),
-				lead: MenuLead::Icon(icon),
+				square: None,
 				label: name.into(),
-				hint: id.and_then(keys::hint),
+				end: id.and_then(keys::hint).map(MenuEnd::Key),
 				tip: None,
 				danger: false,
 				on_pick: Rc::new(move |window, cx| {
