@@ -8,10 +8,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, HeadlessAppContext, px, size};
+use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
 use gs_core::session::turn_cause::TurnCause;
+use gs_services::app::agent_models::Model;
 use gs_services::talk::{create_talk_chat, set_talk_model};
 
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
@@ -23,7 +24,7 @@ use crate::kit::ctl;
 use crate::pages::Place;
 use crate::pages::ask::AskFixture;
 use crate::records::ask::{
-	AgentHealthSummary, AgentModelOption, ApprovalCardKind, AskApproval, AskChatLoad, AskDesk, PlanApprovalItem, SetupFix, TalkChatSummary, read_talk_chat, read_talk_chats,
+	AgentHealthSummary, ApprovalCardKind, AskApproval, AskChatLoad, AskDesk, PlanApprovalItem, SetupFix, TalkChatSummary, read_talk_chat, read_talk_chats,
 };
 
 const SCREENSHOT_DIR: &str = "/Users/seane/.gemini/antigravity-cli/brain/c2b43244-e91e-4077-a4c0-8b11c0536169";
@@ -63,11 +64,11 @@ fn sample_chats(now: i64) -> Vec<TalkChatSummary> {
 	]
 }
 
-fn sample_models() -> Vec<AgentModelOption> {
+fn sample_models() -> Vec<Model> {
 	vec![
-		AgentModelOption { id: "claude-sonnet-4-5".into(), label: "Sonnet 4.5".into(), default: true },
-		AgentModelOption { id: "claude-opus-4-5".into(), label: "Opus 4.5".into(), default: false },
-		AgentModelOption { id: "claude-haiku-4-5".into(), label: "Haiku 4.5".into(), default: false },
+		Model { id: "claude-sonnet-4-5".into(), name: "Sonnet 4.5".into(), default: true, efforts: ["low", "medium", "high"].map(str::to_owned).to_vec(), default_effort: Some("medium".into()) },
+		Model { id: "claude-opus-4-5".into(), name: "Opus 4.5".into(), default: false, efforts: Vec::new(), default_effort: None },
+		Model { id: "claude-haiku-4-5".into(), name: "Haiku 4.5".into(), default: false, efforts: Vec::new(), default_effort: None },
 	]
 }
 
@@ -91,6 +92,7 @@ fn unhealthy_setup() -> AgentHealthSummary {
 fn active_date_chat() -> AskChatLoad {
 	AskChatLoad {
 		model: Some("claude-sonnet-4-5".into()),
+		effort: None,
 		lines: vec![
 			TalkLine {
 				key: "u1".into(),
@@ -115,6 +117,7 @@ fn active_date_chat() -> AskChatLoad {
 fn active_plan_chat() -> AskChatLoad {
 	AskChatLoad {
 		model: Some("claude-opus-4-5".into()),
+		effort: None,
 		lines: vec![TalkLine {
 			key: "u1".into(),
 			who: Speaker::You,
@@ -205,6 +208,29 @@ fn a_failed_turn_shows_in_the_error_well_at_all_four_widths() {
 	);
 }
 
+/// Ask's model key lists the model's effort levels under an Effort heading, a pick holds for the
+/// chat, and a model that takes no effort lists neither.
+fn check_effort_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+	// Open ModelKey upward: Sonnet's effort levels follow the models, Default first; pick High for
+	// this chat.
+	click_and_settle(cx, window, ctl("ask", "model"));
+	let item = |cx: &mut gpui_kit::HeadlessAppContext, id: &str| cx.update_window(window, |_, window, _| window.try_find(ctl("menu", id)).is_some()).unwrap();
+	assert!(item(cx, "ask-effort-0") && item(cx, "ask-effort-3") && !item(cx, "ask-effort-4"), "Default (Medium), Low, Medium, High");
+	let heading = |cx: &mut gpui_kit::HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name("txt:menu:ask-model-heading".into())).map(|found| found.bounds().top())).unwrap();
+	let effort_top = cx.update_window(window, |_, window, _| window.find(ctl("menu", "ask-effort-0")).bounds().top()).unwrap();
+	let model_top = cx.update_window(window, |_, window, _| window.find(ctl("menu", "ask-model-2")).bounds().top()).unwrap();
+	assert!(heading(cx).is_some_and(|top| top > model_top && top < effort_top), "the Effort heading sits between the models and the levels");
+	save_png(cx, window, "ask-model-menu-1500.png");
+	click_and_settle(cx, window, ctl("menu", "ask-effort-3"));
+	assert_eq!(cx.update(|cx| frame.read(cx).ask_page().read(cx).effort_pick()), Some("high".into()), "the chat's own effort");
+	// Switch to Opus 4.5, which takes no effort: its menu lists no effort levels.
+	click_and_settle(cx, window, ctl("ask", "model"));
+	click_and_settle(cx, window, ctl("menu", "ask-model-1"));
+	click_and_settle(cx, window, ctl("ask", "model"));
+	assert!(!item(cx, "ask-effort-0") && heading(cx).is_none(), "a model that takes no effort lists none, nor their heading");
+	click_and_settle(cx, window, ctl("ask", "model"));
+}
+
 #[test]
 pub(super) fn ask_screens_and_interactions_pass_at_all_four_widths() {
 	// 1. Healthy NewChat across all four widths.
@@ -275,9 +301,7 @@ pub(super) fn ask_screens_and_interactions_pass_at_all_four_widths() {
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("ask", "skip-date")).is_some()).unwrap(), "Skip key should render for ask_deadline_date");
 	save_png(&mut cx, window, "ask-active-date-skip-1500.png");
 
-	// Open ModelKey upward and switch to Opus 4.5.
-	click_and_settle(&mut cx, window, ctl("ask", "model"));
-	click_and_settle(&mut cx, window, ctl("menu", "ask-model-1"));
+	check_effort_menu(&mut cx, window, &frame);
 	// Click Skip, start the lesson and verify it appends the exact SKIP_LINE learner plate.
 	click_and_settle(&mut cx, window, ctl("ask", "skip-date"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("ask", "skip-date")).is_none()).unwrap(), "Skip key hides after sending");
@@ -336,7 +360,7 @@ fn talk_chat_service_round_trips_create_model_and_read() {
 	}
 	let root = std::fs::canonicalize(&dir).unwrap();
 	let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
-	let created = create_talk_chat(&app, "Help me review Bayes' rule", Some("claude-sonnet-4-5"), None).expect("create talk chat");
+	let created = create_talk_chat(&app, "Help me review Bayes' rule", Some("claude-sonnet-4-5"), None, None).expect("create talk chat");
 	let id = created["id"].str_or_empty().to_owned();
 	assert!(!id.is_empty());
 

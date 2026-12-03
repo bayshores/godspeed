@@ -45,6 +45,11 @@ pub(crate) fn start(cx: &mut App) -> Result<(), String> {
 	Ok(())
 }
 
+/// Whether `start` has run, so a window can be built.
+pub(crate) fn started(cx: &App) -> bool {
+	cx.has_global::<Look>()
+}
+
 /// Re-derives Quiet's tokens and GPUI Kit's theme for `spec` and refreshes active views.
 pub(crate) fn apply_appearance(spec: &AppearanceSpec, cx: &mut App) {
 	let tokens = derive_quiet_tokens(spec);

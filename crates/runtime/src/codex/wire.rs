@@ -117,11 +117,15 @@ fn input(parts: &[Part]) -> Json {
 		.collect()
 }
 
-/// A model picked since the last turn goes with the next one, and stays for the turns after.
-pub(crate) fn turn_start(thread: &str, parts: &[Part], model: Option<&str>) -> Json {
+/// A model or effort picked since the last turn goes with the next one, and stays for the turns
+/// after.
+pub(crate) fn turn_start(thread: &str, parts: &[Part], model: Option<&str>, effort: Option<&str>) -> Json {
 	let mut params = json!({ "threadId": thread, "input": input(parts) });
 	if let Some(model) = model {
 		params.set("model", model);
+	}
+	if let Some(effort) = effort {
+		params.set("effort", effort);
 	}
 	params
 }
@@ -177,10 +181,22 @@ pub(crate) fn model_list(cursor: Option<&str>) -> Json {
 	json!({ "cursor": cursor })
 }
 
-/// A page of `model/list`: each model's id (the name a thread starts with), its name, and whether
-/// it is Codex's default; and the cursor of the next page.
+/// A page of `model/list`: each model's id (the name a thread starts with), its name, whether it
+/// is Codex's default, and its effort levels with the one it runs at by default; and the cursor of
+/// the next page.
 pub(crate) fn models(result: &Json) -> (Vec<Model>, Option<String>) {
-	let models = result["data"].items().iter().filter(|model| !model["hidden"].truthy()).map(|model| Model { id: text(&model["model"]), name: text(&model["displayName"]), default: model["isDefault"].truthy() }).collect();
+	let models = result["data"]
+		.items()
+		.iter()
+		.filter(|model| !model["hidden"].truthy())
+		.map(|model| Model {
+			id: text(&model["model"]),
+			name: text(&model["displayName"]),
+			default: model["isDefault"].truthy(),
+			efforts: model["supportedReasoningEfforts"].items().iter().filter_map(|effort| effort["reasoningEffort"].as_str().map(str::to_owned)).collect(),
+			default_effort: model["defaultReasoningEffort"].as_str().map(str::to_owned),
+		})
+		.collect();
 	(models, result["nextCursor"].as_str().map(str::to_owned))
 }
 
@@ -382,17 +398,26 @@ mod tests {
 	}
 
 	#[test]
-	fn the_model_list_keeps_the_shown_models_with_codexs_default() {
+	fn the_model_list_keeps_the_shown_models_with_codexs_default_and_their_efforts() {
 		let page = json!({
 			"data": [
-				{ "id": "gpt-6.1-sol", "model": "gpt-6.1-sol", "displayName": "GPT-6.1-Sol", "description": "Latest workhorse model for coding and everyday work.", "hidden": false, "isDefault": true },
+				{
+					"id": "gpt-6.1-sol", "model": "gpt-6.1-sol", "displayName": "GPT-6.1-Sol", "description": "Latest workhorse model for coding and everyday work.", "hidden": false, "isDefault": true,
+					"supportedReasoningEfforts": [
+						{ "reasoningEffort": "low", "description": "Fast responses with lighter reasoning" },
+						{ "reasoningEffort": "medium", "description": "Balances speed and reasoning depth" },
+						{ "reasoningEffort": "high", "description": "Greater reasoning depth for complex problems" },
+						{ "reasoningEffort": "xhigh", "description": "Extra high reasoning depth for complex problems" },
+					],
+					"defaultReasoningEffort": "medium",
+				},
 				{ "id": "gpt-6-luna", "model": "gpt-6-luna", "displayName": "GPT-6-Luna", "description": "Fast and affordable model for easier tasks.", "hidden": false, "isDefault": false },
 				{ "id": "internal", "model": "internal", "displayName": "Internal", "description": "", "hidden": true, "isDefault": false },
 			],
 			"nextCursor": "c2",
 		});
-		let sol = Model { id: "gpt-6.1-sol".into(), name: "GPT-6.1-Sol".into(), default: true };
-		let luna = Model { id: "gpt-6-luna".into(), name: "GPT-6-Luna".into(), default: false };
+		let sol = Model { id: "gpt-6.1-sol".into(), name: "GPT-6.1-Sol".into(), default: true, efforts: vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()], default_effort: Some("medium".into()) };
+		let luna = Model { id: "gpt-6-luna".into(), name: "GPT-6-Luna".into(), default: false, efforts: Vec::new(), default_effort: None };
 		assert_eq!(models(&page), (vec![sol, luna], Some("c2".into())));
 		assert_eq!(model_list(None), json!({ "cursor": null }));
 	}

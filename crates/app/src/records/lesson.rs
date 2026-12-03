@@ -202,10 +202,15 @@ pub(crate) fn parse_work(raw: &Json) -> LiveWork {
 	LiveWork { live, cause, steps, approvals }
 }
 
+/// The lesson's saved title, when it has one that is not blank.
+pub(crate) fn saved_title(raw: &Json) -> Option<&str> {
+	raw["title"].as_str().filter(|title| !title.trim().is_empty())
+}
+
 /// Projects a raw chat record JSON from `gs_store` into the lesson page's typed view.
 pub(crate) fn project_chat(raw: &Json) -> LessonRecord {
 	let id = SharedString::from(raw["id"].str_or_empty().to_owned());
-	let title_str = raw["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or("Lesson");
+	let title_str = saved_title(raw).unwrap_or("Lesson");
 	let title = SharedString::from(title_str.to_owned());
 	let space_id = raw["spaceId"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
 	let deadline_id = raw["deadlineId"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));

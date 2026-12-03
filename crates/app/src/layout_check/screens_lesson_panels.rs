@@ -223,7 +223,7 @@ fn check_inline_rename_and_more_dialogs() {
 	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(CHAT_ID.into()));
 
-	// 7. Open homework problem -> More shows Discard problem first.
+	// 7. Open homework problem -> More shows Discard problem just above Delete.
 	cx.update(|cx| {
 		page.update(cx, |page, cx| {
 			page.set_fixture_waits(Waits::Nothing(None), cx);
@@ -253,6 +253,8 @@ fn check_inline_rename_and_more_dialogs() {
 	click_in_sight(&mut cx, window, ctl("head", "more"));
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "lesson-discard")).is_some()).unwrap(), "Discard problem missing");
+	let rows = cx.update(|cx| crate::kit::lesson::more::lesson_more_items(&page, cx).into_iter().map(|item| item.id.to_string()).collect::<Vec<_>>());
+	assert_eq!(rows[rows.len() - 2..], ["lesson-discard", "lesson-delete"], "Discard problem sits just above Delete");
 	click_in_sight(&mut cx, window, ctl("menu", "lesson-discard"));
 	settle(&mut cx, window);
 	check_dialog_rules(&mut cx, window, "reg:dialog:lesson-discard");

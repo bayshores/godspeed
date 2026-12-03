@@ -13,6 +13,7 @@ use crate::claude::agent::{Connection as ClaudeConnection, SessionLink};
 use crate::claude::protocol::ClaudeProgram;
 use crate::codex::agent::{Connection as CodexConnection, ThreadLink};
 use crate::event::{Part, SessionEvent};
+use crate::models::Model;
 use crate::pipes::Started;
 use crate::process::{AgentEnv, AgentProcess, Launch, NO_NODE};
 
@@ -34,6 +35,8 @@ pub struct SessionSpec {
 	pub read_dirs: Vec<PathBuf>,
 	/// None is the agent's own default.
 	pub model: Option<String>,
+	/// The reasoning effort, one the model offers; None is the model's own default.
+	pub effort: Option<String>,
 	/// godspeed's instructions, added to the agent's own.
 	pub instructions: String,
 	pub tools: Vec<ToolSpec>,
@@ -90,6 +93,8 @@ pub struct Runtime {
 	/// Held while the agent starts, which waits on its handshake, so two opens never start two.
 	connection: Mutex<Option<Connection>>,
 	trouble: Trouble,
+	/// The agent's last answer to a model list: its models, or why it gave none.
+	pub(crate) listed: parking_lot::Mutex<Option<Result<Vec<Model>, String>>>,
 }
 
 impl Runtime {
@@ -97,18 +102,18 @@ impl Runtime {
 	/// learner's own (`~/.codex`) is never read. `own_command` is the learner's own command for
 	/// Codex, if they set one; `app-server` follows it.
 	pub fn codex(env: Arc<AgentEnv>, home: PathBuf, own_command: Option<String>) -> Runtime {
-		Runtime { agent: FolderAgent::Codex, start: Start::Codex { env, home, own_command }, connection: Mutex::new(None), trouble: Trouble::default() }
+		Runtime { agent: FolderAgent::Codex, start: Start::Codex { env, home, own_command }, connection: Mutex::new(None), trouble: Trouble::default(), listed: parking_lot::Mutex::new(None) }
 	}
 
 	/// `helper` is the bundled `claude-helper.mjs`; `own_command` is the learner's own command
 	/// for Claude Code, if they set one.
 	pub fn claude(env: Arc<AgentEnv>, helper: PathBuf, own_command: Option<String>) -> Runtime {
-		Runtime { agent: FolderAgent::Claude, start: Start::Claude { env, helper, own_command }, connection: Mutex::new(None), trouble: Trouble::default() }
+		Runtime { agent: FolderAgent::Claude, start: Start::Claude { env, helper, own_command }, connection: Mutex::new(None), trouble: Trouble::default(), listed: parking_lot::Mutex::new(None) }
 	}
 
 	#[cfg(any(test, feature = "fake"))]
 	pub(crate) fn from_pipes(agent: FolderAgent, start: impl Fn() -> Started + Send + Sync + 'static) -> Runtime {
-		Runtime { agent, start: Start::Pipes(Box::new(start)), connection: Mutex::new(None), trouble: Trouble::default() }
+		Runtime { agent, start: Start::Pipes(Box::new(start)), connection: Mutex::new(None), trouble: Trouble::default(), listed: parking_lot::Mutex::new(None) }
 	}
 
 	pub fn agent(&self) -> FolderAgent {
@@ -340,6 +345,16 @@ impl Session {
 		match &self.link {
 			Link::Codex(thread) => thread.set_model(model),
 			Link::Claude(session) => session.set_model(model),
+		}
+	}
+
+	/// The reasoning effort for the next turns. None goes back to the model's own default, which
+	/// only Claude Code can do: Codex keeps a turn's effort for the turns after it, so its default
+	/// is named instead.
+	pub fn set_effort(&self, effort: Option<&str>) -> Result<(), String> {
+		match &self.link {
+			Link::Codex(thread) => thread.set_effort(effort.ok_or("Codex goes back to a default effort only by its name")?),
+			Link::Claude(session) => session.set_effort(effort),
 		}
 	}
 }

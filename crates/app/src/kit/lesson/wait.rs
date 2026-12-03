@@ -54,7 +54,7 @@ pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: 
 				.child(div().flex_1().min_w_0().child(sentence(&wait_sentence(teacher, work.cause, !steps.is_empty()), cx)))
 		});
 		let steps_el = (show.steps_here && !steps.is_empty()).then(|| step_rows(steps, work.opened, window, cx));
-		let pencil_el = (work.writing.is_some() || (show.steps_here && steps.is_empty())).then(|| PencilLine::full("lesson:pencil-line"));
+		let pencil_el = work.writing.is_some().then(|| PencilLine::full("lesson:pencil-line"));
 		let reading = work.reading.as_ref().filter(|_| show.steps_here && show.show_reading).map(|figure| reading_row(figure, work.opened, window, cx));
 		let cards: Vec<AnyElement> = work.approvals.iter().enumerate().map(|(at, item)| approval_card(page, item, at, window, cx)).collect();
 		v_flex()

@@ -117,6 +117,12 @@ impl SessionLink {
 		Ok(())
 	}
 
+	pub fn set_effort(&self, effort: Option<&str>) -> Result<(), String> {
+		self.open()?;
+		self.connection.state.write(&protocol::effort(&self.key, effort));
+		Ok(())
+	}
+
 	/// Ends the query, and with it the session's Claude Code.
 	pub fn close(&self) {
 		if self.connection.state.sessions.lock().remove(&self.key).is_some() {

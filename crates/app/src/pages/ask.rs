@@ -7,22 +7,24 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
+use gs_services::app::agent_models::Model;
 
 use crate::derive::ideas::{IdeaFacts, IdeaGroup, Starter, everything, starters_for};
 use crate::derive::learner_files::LearnerFile;
 #[cfg(all(test, target_os = "macos"))]
 use crate::derive::talk::EarlierWord;
 use crate::derive::activity::{Ago, ago, ago_label};
+use crate::derive::effort::{EffortChoice, effort_choices};
 use crate::derive::talk::{FailLine, Speaker, TalkLine, shown_model, talk_error};
-use crate::frame::{Frame, keep_later};
+use crate::frame::Frame;
 use crate::pages::Place;
+use crate::pages::ask_next::NextChat;
 use crate::pages::home::{SpaceRef, open_refs};
 use crate::reading::{TeacherText, reveal_in};
 use crate::records::Read;
-use crate::records::ask::{AgentHealthSummary, AgentModelOption, ApprovalCardKind, AskChatLoad, AskDesk, TalkChatSummary};
+use crate::records::ask::{AgentHealthSummary, ApprovalCardKind, AskChatLoad, AskDesk, TalkChatSummary};
 use crate::records::feed::Feed;
-use crate::view_state::{LessonDraft, NEXT_MODEL_KEY};
-use gs_json::{Json, Obj};
+use crate::view_state::LessonDraft;
 use crate::writing::{BoxEvent, WritingBox};
 
 /// Persisted draft key for the Ask page's writing box.
@@ -61,9 +63,12 @@ pub(crate) struct AskModel {
 	pub(crate) failure: Option<FailLine>,
 	pub(crate) writing: Entity<WritingBox>,
 	pub(crate) can_send: bool,
-	pub(crate) models: Vec<AgentModelOption>,
+	pub(crate) models: Vec<Model>,
 	pub(crate) current_model_id: Option<SharedString>,
 	pub(crate) current_model_label: Option<SharedString>,
+	/// The current model's effort choices, none when it takes no effort, and the one picked.
+	pub(crate) efforts: Vec<EffortChoice>,
+	pub(crate) effort_picked: usize,
 	pub(crate) starters: Vec<Starter>,
 	pub(crate) all_ideas: Vec<IdeaGroup>,
 	pub(crate) all_ideas_open: bool,
@@ -117,8 +122,8 @@ impl AskModel {
 		});
 
 		let current_model_id = page.active_model_id();
-		let model_tuples: Vec<(SharedString, SharedString, bool)> = page.models.iter().map(|m| (m.id.clone(), m.label.clone(), m.default)).collect();
-		let current_model_label = shown_model(&model_tuples, current_model_id.as_deref());
+		let current_model_label = shown_model(&page.models, current_model_id.as_deref());
+		let (efforts, effort_picked) = Model::find(&page.models, current_model_id.as_deref()).map_or((Vec::new(), 0), |row| effort_choices(row, page.active_effort().as_deref()));
 
 		let has_text = !page.writing.read(cx).text(cx).trim().is_empty();
 		let has_files = page.writing.read(cx).has_files();
@@ -153,6 +158,8 @@ impl AskModel {
 			models: page.models.clone(),
 			current_model_id,
 			current_model_label,
+			efforts,
+			effort_picked,
 			starters,
 			all_ideas,
 			all_ideas_open: page.all_ideas_open,
@@ -211,6 +218,9 @@ pub(crate) struct AskPage {
 	pub(super) chat_id: Option<SharedString>,
 	pub(super) chats: Read<Vec<TalkChatSummary>>,
 	pub(super) chat_model: Option<SharedString>,
+	/// The effort the open chat's next reply asks for, as its record was read or its pick since;
+	/// None is the model's own default.
+	pub(super) chat_effort: Option<SharedString>,
 	pub(super) thread: Vec<AskThreadItem>,
 	pub(super) passages: HashMap<SharedString, Entity<TeacherText>>,
 	pub(super) stream_passage: Option<(Entity<TeacherText>, String)>,
@@ -221,11 +231,12 @@ pub(crate) struct AskPage {
 	pub(super) desk: Option<AskDesk>,
 	pub(super) failure: Option<FailLine>,
 	pub(super) writing: Entity<WritingBox>,
-	pub(super) pre_model: Option<SharedString>,
-	/// The model picked for a new chat in an earlier run, as `(agent, model)`, until a chat takes it.
-	pub(super) kept_model: Option<(SharedString, SharedString)>,
+	/// The picks for the next new chat, kept across runs.
+	pub(super) next_chat: Option<NextChat>,
 	pub(super) default_model: Option<SharedString>,
-	pub(super) models: Vec<AgentModelOption>,
+	/// The effort the learner saved for new chats and lessons.
+	pub(super) saved_effort: Option<SharedString>,
+	pub(super) models: Vec<Model>,
 	pub(super) health: AgentHealthSummary,
 	pub(super) setup_busy: bool,
 	pub(super) setup_error: Option<SharedString>,
@@ -252,7 +263,7 @@ pub(crate) struct AskPage {
 }
 
 impl AskPage {
-	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, next_chat: Option<NextChat>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let writing = cx.new(|cx| {
 			let mut box_ = WritingBox::new(window, cx);
 			box_.set_state("Ask anything".into(), false, true, cx);
@@ -274,6 +285,7 @@ impl AskPage {
 			chat_id: None,
 			chats: if app.is_some() { Read::Waiting { since: std::time::Instant::now() } } else { Read::Ready(Vec::new()) },
 			chat_model: None,
+			chat_effort: None,
 			thread: Vec::new(),
 			passages: HashMap::new(),
 			stream_passage: None,
@@ -284,9 +296,9 @@ impl AskPage {
 			desk: None,
 			failure: None,
 			writing,
-			pre_model: None,
-			kept_model: None,
+			next_chat,
 			default_model: None,
+			saved_effort: None,
 			models: Vec::new(),
 			health: AgentHealthSummary::default(),
 			setup_busy: false,
@@ -319,9 +331,7 @@ impl AskPage {
 	}
 
 	/// Opens `/ask` (`None`) or `/ask/<id>` (`Some(id)`), restoring any saved draft for that slot.
-	pub(crate) fn open_place(&mut self, next_id: Option<SharedString>, saved_draft: Option<LessonDraft>, kept_model: Option<&Json>, cx: &mut Context<Self>) {
-		let text = |field: &str| kept_model.and_then(|kept| kept[field].as_str()).filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
-		self.kept_model = text("agent").zip(text("model"));
+	pub(crate) fn open_place(&mut self, next_id: Option<SharedString>, saved_draft: Option<LessonDraft>, cx: &mut Context<Self>) {
 		let same = self.chat_id == next_id;
 		if !same {
 			self.close_stream(cx);
@@ -329,6 +339,7 @@ impl AskPage {
 			self._stream = Task::ready(());
 			self.chat_id = next_id.clone();
 			self.chat_model = None;
+			self.chat_effort = None;
 			self.thread.clear();
 			self.passages.clear();
 			self.asks_date = false;
@@ -370,9 +381,18 @@ impl AskPage {
 			self.chat_model = Some(model_id.clone());
 			self.save_chat_model(chat_id, model_id, cx);
 		} else {
-			let kept = Obj::from_iter([("agent", self.health.agent.as_ref()), ("model", model_id.as_ref())]);
-			keep_later(&self.frame, NEXT_MODEL_KEY.to_owned(), Some(Json::Obj(kept)), cx);
-			self.pre_model = Some(model_id);
+			self.pick_next(|next| next.model = Some(model_id), cx);
+		}
+		cx.notify();
+	}
+
+	/// None is the model's own default effort.
+	pub(crate) fn pick_effort(&mut self, level: Option<SharedString>, cx: &mut Context<Self>) {
+		if let Some(chat_id) = self.chat_id.clone() {
+			self.chat_effort.clone_from(&level);
+			self.save_chat_effort(chat_id, level, cx);
+		} else {
+			self.pick_next(|next| next.effort = Some(level), cx);
 		}
 		cx.notify();
 	}
@@ -453,28 +473,24 @@ impl AskPage {
 
 	pub(super) fn active_model_id(&self) -> Option<SharedString> {
 		if self.chat_id.is_some() {
-			self.chat_model.clone().or_else(|| self.default_model.clone())
+			self.chat_model.clone()
 		} else {
 			self.next_model().or_else(|| self.default_model.clone())
 		}
 	}
 
-	/// The model picked for the next new chat: this run's pick, or one kept for the same agent.
-	pub(super) fn next_model(&self) -> Option<SharedString> {
-		self.pre_model.clone().or_else(|| self.kept_model.as_ref().filter(|(agent, _)| *agent == self.health.agent).map(|(_, model)| model.clone()))
-	}
-
-	/// A new chat took the picked model, so the next new chat starts on the default again.
-	pub(super) fn spend_next_model(&mut self, cx: &mut Context<Self>) -> Option<SharedString> {
-		let model = self.next_model();
-		if self.pre_model.take().is_some() || self.kept_model.take().is_some() {
-			keep_later(&self.frame, NEXT_MODEL_KEY.to_owned(), None, cx);
+	/// The effort the open chat, or the next new one, asks for; None is the model's own default.
+	/// The model shows it as Default when it does not offer it.
+	pub(super) fn active_effort(&self) -> Option<SharedString> {
+		if self.chat_id.is_some() {
+			return self.chat_effort.clone();
 		}
-		model
+		self.next_chat().and_then(|next| next.effort.clone()).unwrap_or_else(|| self.saved_effort.clone())
 	}
 
 	pub(super) fn apply_load(&mut self, load: AskChatLoad, cx: &mut Context<Self>) {
 		self.chat_model = load.model;
+		self.chat_effort = load.effort;
 		self.asks_date = load.asks_date;
 		self.running = load.running;
 		self.failure = load.failure.as_deref().map(talk_error);
@@ -573,7 +589,7 @@ pub(crate) struct AskFixture {
 	pub(crate) chats: Vec<TalkChatSummary>,
 	pub(crate) active_id: Option<SharedString>,
 	pub(crate) active: Option<AskChatLoad>,
-	pub(crate) models: Vec<AgentModelOption>,
+	pub(crate) models: Vec<Model>,
 	pub(crate) health: AgentHealthSummary,
 	pub(crate) earlier: Vec<EarlierWord>,
 }
@@ -582,6 +598,10 @@ pub(crate) struct AskFixture {
 impl AskPage {
 	pub(crate) fn thread_items(&self) -> &[AskThreadItem] {
 		&self.thread
+	}
+
+	pub(crate) fn effort_pick(&self) -> Option<SharedString> {
+		self.chat_effort.clone()
 	}
 
 	pub(crate) fn plan_checked_count(&self, approval_id: &str) -> usize {

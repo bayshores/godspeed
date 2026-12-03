@@ -288,12 +288,6 @@ impl RenderOnce for Key {
 				}
 			}
 		}
-		if self.disabled {
-			if self.kind != KeyKind::Quiet {
-				key = key.opacity(0.5);
-			}
-			return key.aria_disabled(true).test_support().into_any_element();
-		}
 		let set = move |change: fn(&mut Pointer)| {
 			let pointer = pointer.clone();
 			move |cx: &mut App| {
@@ -304,9 +298,17 @@ impl RenderOnce for Key {
 			}
 		};
 		let (enter, leave, down, up, up_out) = (set(|p| p.over = true), set(|p| p.over = false), set(|p| p.held = true), set(|p| p.held = false), set(|p| p.held = false));
+		// The pointer is tracked while the key is off too, so a key turned back on is lit only
+		// when the pointer really is over it.
+		key = key.on_hover(move |over, _, cx| if *over { enter(cx) } else { leave(cx) });
+		if self.disabled {
+			if self.kind != KeyKind::Quiet {
+				key = key.opacity(0.5);
+			}
+			return key.aria_disabled(true).test_support().into_any_element();
+		}
 		key = key
 			.cursor_pointer()
-			.on_hover(move |over, _, cx| if *over { enter(cx) } else { leave(cx) })
 			.on_mouse_down(MouseButton::Left, move |_, _, cx| down(cx))
 			.on_mouse_up(MouseButton::Left, move |_, _, cx| up(cx))
 			.on_mouse_up_out(MouseButton::Left, move |_, _, cx| up_out(cx));
@@ -596,5 +598,42 @@ mod tests {
 			assert_eq!(clicks.get(), 1, "quiet key must fire on_click");
 		})
 		.unwrap();
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_key_turned_back_on_is_lit_only_under_the_pointer() {
+		use std::cell::Cell;
+
+		use gpui_kit::test::TestWindowExt as _;
+		use gpui_kit::{AppContext as _, Context, Render, size};
+
+		struct Probe {
+			off: Rc<Cell<bool>>,
+		}
+		impl Render for Probe {
+			fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+				let lit = div().id("probe-lit").child("lit").test_support();
+				div()
+					.p(px(16.))
+					.child(quiet("probe", "hint", "Give me a hint", cx).end(div().child("rest"), lit).disabled(self.off.get()).on_click(|_, _, _| {}))
+					.child(div().id("probe-away").h(px(40.)).w(px(200.)).test_support())
+			}
+		}
+		let mut cx = crate::headless::context();
+		let off = Rc::new(Cell::new(false));
+		let o = off.clone();
+		let (window, _) = crate::headless::open(&mut cx, size(px(400.), px(160.)), |_, cx| cx.new(|_| Probe { off: o }));
+		let mut step = |change: &dyn Fn(&mut Window, &mut App)| {
+			cx.update_window(window, |_, window, cx| change(window, cx)).unwrap();
+			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+			cx.update_window(window, |_, window, _| window.try_find("probe-lit").is_some()).unwrap()
+		};
+		assert!(step(&|window, cx| window.hover(ctl("probe", "hint"), cx)), "the pointer over the key lights it");
+		off.set(true);
+		assert!(!step(&|window, _| window.refresh()), "a key that is off is never lit");
+		assert!(!step(&|window, cx| window.hover("probe-away", cx)), "the pointer leaves while the key is off");
+		off.set(false);
+		assert!(!step(&|window, _| window.refresh()), "turned back on with the pointer gone, the key is at rest");
 	}
 }

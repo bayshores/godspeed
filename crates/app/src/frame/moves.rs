@@ -20,7 +20,7 @@ use crate::records::Read;
 use crate::records::lesson_start::{LessonStartRequest, run_start};
 use crate::records::settings_page::patch_general_now;
 use crate::route;
-use crate::view_state::{MOCK_LANGUAGE_KEY, NEXT_MODEL_KEY};
+use crate::view_state::MOCK_LANGUAGE_KEY;
 
 impl Frame {
 	/// Opens at `place` with no change of page drawn, for a window that gets no frames to draw one
@@ -189,8 +189,7 @@ impl Frame {
 			}
 			Place::Ask(chat_id) => {
 				let saved = self.lesson_draft(&ask_draft_key(chat_id.as_ref()));
-				let kept = self.view_state.state().kept(NEXT_MODEL_KEY);
-				self.ask_page.update(cx, |ask, cx| ask.open_place(chat_id.clone(), saved, kept, cx));
+				self.ask_page.update(cx, |ask, cx| ask.open_place(chat_id.clone(), saved, cx));
 			}
 			Place::Mock { space, mock } => {
 				self.set_active_space(Some(space.clone()), cx);

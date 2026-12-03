@@ -36,6 +36,7 @@ pub(crate) fn open(session: &str, spec: &SessionSpec, program: &ClaudeProgram) -
 		"cwd": spec.cwd.to_string_lossy(),
 		"readDirs": spec.read_dirs.iter().map(|dir| dir.to_string_lossy().into_owned()).collect::<Json>(),
 		"model": spec.model,
+		"effort": spec.effort,
 		"resume": spec.resume,
 		"persist": spec.persist,
 		"systemPrompt": spec.instructions,
@@ -52,10 +53,21 @@ pub(crate) fn models(id: &str, program: &ClaudeProgram) -> Json {
 	message
 }
 
-/// The SDK's model list (`supportedModels()`): each model's alias or id, its name, and whether it
-/// is Claude Code's own default (its `default` row).
+/// The SDK's model list (`supportedModels()`): each model's alias or id, its name, whether it is
+/// Claude Code's own default (its `default` row), and its effort levels. The SDK names no model's
+/// default level.
 fn model_list(models: &Json) -> Vec<Model> {
-	models.items().iter().map(|model| Model { id: model["value"].str_or_empty().to_owned(), name: model["displayName"].str_or_empty().to_owned(), default: model["value"].as_str() == Some("default") }).collect()
+	models
+		.items()
+		.iter()
+		.map(|model| Model {
+			id: model["value"].str_or_empty().to_owned(),
+			name: model["displayName"].str_or_empty().to_owned(),
+			default: model["value"].as_str() == Some("default"),
+			efforts: model["supportedEffortLevels"].strs().into_iter().map(str::to_owned).collect(),
+			default_effort: None,
+		})
+		.collect()
 }
 
 /// Whether an SDK message says Claude Code's sign-in was refused.
@@ -84,6 +96,11 @@ pub(crate) fn interrupt(session: &str) -> Json {
 
 pub(crate) fn model(session: &str, model: &str) -> Json {
 	json!({ "type": "model", "session": session, "model": model })
+}
+
+/// None goes back to the model's own default.
+pub(crate) fn effort(session: &str, effort: Option<&str>) -> Json {
+	json!({ "type": "effort", "session": session, "effort": effort })
 }
 
 pub(crate) fn close(session: &str) -> Json {

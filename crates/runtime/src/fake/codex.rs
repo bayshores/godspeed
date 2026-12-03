@@ -164,7 +164,11 @@ impl Player {
 				self.respond(id, json!({})).await
 			}
 			wire::MODEL_LIST => {
-				let model = |id: &str, name: &str, default: bool| json!({ "id": id, "model": id, "displayName": name, "description": "", "hidden": false, "isDefault": default });
+				// The default model takes efforts, the other none.
+				let model = |id: &str, name: &str, default: bool| {
+					let efforts: Vec<Json> = if default { ["low", "medium", "high"].map(|level| json!({ "reasoningEffort": level, "description": "" })).to_vec() } else { Vec::new() };
+					json!({ "id": id, "model": id, "displayName": name, "description": "", "hidden": false, "isDefault": default, "supportedReasoningEfforts": efforts, "defaultReasoningEffort": if default { "medium" } else { "low" } })
+				};
 				self.respond(id, json!({ "data": [model("gpt-6.1-sol", "GPT-6.1-Sol", true), model("gpt-6-luna", "GPT-6-Luna", false)], "nextCursor": null })).await
 			}
 			_ if message.get("id").is_some() => write_line(&mut self.out, &json!({ "id": id, "error": { "code": UNKNOWN_METHOD, "message": "the stand-in agent does not handle this request" } })).await,

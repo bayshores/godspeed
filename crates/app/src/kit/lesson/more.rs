@@ -72,7 +72,7 @@ pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, window: &mut Window, cx: 
 	h_flex().flex_none().items_center().child(more_menu).child(stats_card).into_any_element()
 }
 
-fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
+pub(crate) fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
 	let (waiting_question, has_open_problem) = {
 		let state = lesson.read(cx);
 		(state.waiting_question(), state.homework.open_problem.is_some())
@@ -87,16 +87,6 @@ fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
 			end: None,
 			danger: false,
 			on_pick: Rc::new(move |window, cx| page.update(cx, |p, cx| p.open_dialog(LessonDialogKind::SkipQuestion, window, cx))),
-		});
-	} else if has_open_problem {
-		let page = lesson.clone();
-		items.push(MenuItem {
-			id: "lesson-discard".into(),
-			square: None,
-			label: "Discard problem".into(),
-			end: None,
-			danger: true,
-			on_pick: Rc::new(move |window, cx| page.update(cx, |p, cx| p.open_dialog(LessonDialogKind::DiscardProblem, window, cx))),
 		});
 	}
 	items.push(MenuItem {
@@ -145,6 +135,18 @@ fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
 			let _ = popup::open(LESSON_STATS_POPUP, window, cx);
 		}),
 	});
+	// The two rows that throw work away sit together at the foot, where a stray pick is least likely.
+	if !waiting_question && has_open_problem {
+		let page = lesson.clone();
+		items.push(MenuItem {
+			id: "lesson-discard".into(),
+			square: None,
+			label: "Discard problem".into(),
+			end: None,
+			danger: true,
+			on_pick: Rc::new(move |window, cx| page.update(cx, |p, cx| p.open_dialog(LessonDialogKind::DiscardProblem, window, cx))),
+		});
+	}
 	items.push(MenuItem {
 		id: "lesson-delete".into(),
 		square: None,

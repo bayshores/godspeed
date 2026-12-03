@@ -3,6 +3,7 @@
 
 pub(crate) mod activity;
 pub(crate) mod cheat_sheet;
+pub(crate) mod effort;
 pub(crate) mod follow;
 pub(crate) mod gap_card;
 pub(crate) mod graph;

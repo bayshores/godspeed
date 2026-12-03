@@ -103,35 +103,27 @@ pub(crate) fn is_fence_incomplete(raw_source: &str) -> bool {
 	!(rest.len() >= open_len && rest.chars().all(|ch| ch == marker))
 }
 
-/// Shared system font database loaded once for all `resvg` SVG and Mermaid renders.
+/// Font database for every `resvg` SVG and Mermaid render: the app's bundled faces, so figure
+/// text matches the page, with the system's fonts behind them for characters those faces lack.
 static SVG_FONT_DB: LazyLock<(Arc<usvg::fontdb::Database>, String)> = LazyLock::new(|| {
 	let mut db = usvg::fontdb::Database::new();
 	db.load_system_fonts();
-	let sans = pick_family(&db, &["SF Pro Text", "Helvetica Neue", "Arial", "DejaVu Sans", "Liberation Sans", "Noto Sans"]);
-	let mono = pick_family(&db, &["SF Mono", "Menlo", "DejaVu Sans Mono", "Liberation Mono", "Consolas"]);
-	let default_family = sans.clone().unwrap_or_default();
-	if let Some(family) = sans {
-		db.set_sans_serif_family(family.clone());
-		db.set_serif_family(family.clone());
-		db.set_cursive_family(family.clone());
-		db.set_fantasy_family(family.clone());
-		db.set_monospace_family(mono.unwrap_or(family));
+	for file in crate::look::fonts::FILES {
+		db.load_font_data(file.to_vec());
 	}
-	(Arc::new(db), default_family)
+	let fonts = crate::look::quiet::tokens().fonts;
+	let (ui, mono) = (fonts.ui.to_owned(), fonts.mono.to_owned());
+	db.set_sans_serif_family(ui.clone());
+	db.set_serif_family(ui.clone());
+	db.set_cursive_family(ui.clone());
+	db.set_fantasy_family(ui.clone());
+	db.set_monospace_family(mono);
+	(Arc::new(db), ui)
 });
 
-/// Returns the shared system font database and preferred default sans family for `resvg`.
+/// The shared font database and its default family for `resvg`.
 pub(crate) fn shared_svg_fonts() -> &'static (Arc<usvg::fontdb::Database>, String) {
 	&SVG_FONT_DB
-}
-
-fn pick_family(db: &usvg::fontdb::Database, preferred: &[&str]) -> Option<String> {
-	for wanted in preferred {
-		if let Some(found) = db.faces().flat_map(|face| face.families.iter()).find(|(name, _)| name.eq_ignore_ascii_case(wanted)) {
-			return Some(found.0.clone());
-		}
-	}
-	db.faces().find_map(|face| face.families.first().map(|(name, _)| name.clone()))
 }
 
 fn compile_quiet_theme(palette: DiagramPalette) -> Result<DiagramTheme, String> {
@@ -354,5 +346,17 @@ mod tests {
 		let size = image.size(0);
 		assert_eq!(size.width.0, 1200);
 		assert_eq!(size.height.0, 200);
+	}
+
+	#[test]
+	fn figure_text_gets_the_page_face() {
+		use usvg::fontdb::{Family, Query};
+		let (db, default_family) = super::shared_svg_fonts();
+		let ui = crate::look::quiet::tokens().fonts.ui;
+		assert_eq!(default_family, ui);
+		// The teacher writes `font-family="system-ui, sans-serif"`; the generic family must land on the page's face.
+		let id = db.query(&Query { families: &[Family::Name("system-ui"), Family::SansSerif], ..Query::default() }).expect("a face for sans-serif");
+		let face = db.face(id).expect("the face");
+		assert!(face.families.iter().any(|(name, _)| name == ui), "sans-serif drew {:?}", face.families);
 	}
 }

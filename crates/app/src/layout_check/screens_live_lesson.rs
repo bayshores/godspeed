@@ -108,6 +108,19 @@ fn quiz_step() -> FakeStep {
 }
 
 #[test]
+fn a_new_lesson_is_named_while_its_first_reply_is_written() {
+	let mut h = LiveHarness::open(vec![vec![FakeStep::Silence]]);
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.study_topic(None, "Linear equations".to_owned(), cx)));
+	h.until("the lesson to open with its first reply running", |cx, frame| {
+		cx.update(|cx| {
+			let lesson = frame.read(cx).lesson().read(cx);
+			matches!(frame.read(cx).place(), Place::SavedLesson(_)) && lesson.busy() && lesson.title.as_ref() != "Lesson"
+		})
+	});
+	assert_eq!(h.cx.update(|cx| h.frame.read(cx).lesson().read(cx).title.clone()), "Linear equations");
+}
+
+#[test]
 pub(super) fn live_lesson_turn_stream_approvals_stop_and_exit_work_end_to_end() {
 	let turns = vec![
 		// Turn 1: plan + streamed math text + quiz.

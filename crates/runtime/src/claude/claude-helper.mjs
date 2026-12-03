@@ -127,7 +127,7 @@ export function serve({ input, output, query = sdkQuery }) {
 	}
 
 	function open(message) {
-		const { session: key, cwd, readDirs, model, resume, persist, systemPrompt, tools } = message;
+		const { session: key, cwd, readDirs, model, effort, resume, persist, systemPrompt, tools } = message;
 		const session = { key, queue: inputQueue(), endAfter: new Set(), query: null, closing: false };
 		const nativeId = resume ?? randomUUID();
 		try {
@@ -138,6 +138,7 @@ export function serve({ input, output, query = sdkQuery }) {
 					// The learner's files: read there without asking, as in cwd.
 					additionalDirectories: readDirs,
 					model: model ?? undefined,
+					effort: effort ?? undefined,
 					...(resume ? { resume } : { sessionId: nativeId }),
 					persistSession: persist,
 					systemPrompt: { type: "preset", preset: "claude_code", append: systemPrompt },
@@ -225,6 +226,9 @@ export function serve({ input, output, query = sdkQuery }) {
 				return control(session, (query) => query.interrupt());
 			case "model":
 				return control(session, (query) => query.setModel(message.model));
+			case "effort":
+				// Null goes back to the model's own default effort.
+				return control(session, (query) => query.applyFlagSettings({ effortLevel: message.effort }));
 			case "close":
 				session.closing = true;
 				session.queue.end();
