@@ -64,6 +64,7 @@ Several agent panes share one Mac, and two heavy jobs at once have crashed it. `
 | A waiting job prints the job it waits for: its command, folder and minutes. `readlink /tmp/godspeed-heavy.lock` shows the holder too. | So a pane sees what it waits for. |
 | A lock is cleared once its holder and every process of its job have ended. One taken by hand (`mkdir /tmp/godspeed-heavy.lock`) never is. | A crashed job blocks no one, and a cargo left running by a killed holder still counts. |
 | A heavy job runs in a session of its own, with no terminal: it cannot ask for a password, and Ctrl-Z stops only the waiting script. A stopped waiter loses its turn. | Its whole job must stop together and outlive a killed holder. |
+| With less than 20 GB free, a job first runs `prune-builds.mjs` (`npm run prune`). | The disk filled once and killed a check. |
 | Test pictures of `gs-app` are in `$TMPDIR/gs-app-pictures/<checkout>`. | Each worktree has its own folder, so pictures from two branches never mix. |
 
 The two passes of `npm run layout`:

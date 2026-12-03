@@ -28,6 +28,8 @@ const LOCK = "/tmp/godspeed-heavy.lock";
 const POLL_MS = 2000;
 const HELD = "GODSPEED_HEAVY_HELD";
 const SIGNALS = /** @type {const} */ (["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"]);
+/** Below this much free disk, old build copies are pruned before a job (the disk has filled before). */
+const PRUNE_BELOW_BYTES = 20e9;
 /** A symlink's text holds at most 1023 bytes on a Mac. */
 const OWNER_BYTES = 900;
 
@@ -243,7 +245,20 @@ export async function holdAndRun(lock, command) {
 		said = taken;
 		await new Promise((resolve) => setTimeout(resolve, POLL_MS));
 	}
+	pruneIfDiskLow();
 	run(command, true, (group) => recordGroup(lock, group), () => release(lock, me));
+}
+
+/** Runs prune-builds.mjs when the shared Mac is low on disk. CI machines start clean each run. */
+function pruneIfDiskLow() {
+	if (process.env.CI) return;
+	const disk = fs.statfsSync(import.meta.dirname);
+	const free = disk.bavail * disk.bsize;
+	if (free >= PRUNE_BELOW_BYTES) return;
+	console.error(`heavy: ${Math.round(free / 1e9)} GB free, so old build copies are pruned first`);
+	const prune = spawnSync(process.execPath, [path.join(import.meta.dirname, "prune-builds.mjs")], { stdio: "inherit" });
+	// The job still runs: pruning only frees space, and its own output says what went wrong.
+	if (prune.status !== 0) console.error(`heavy: prune-builds.mjs failed (exit ${prune.status}); running the job anyway`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
