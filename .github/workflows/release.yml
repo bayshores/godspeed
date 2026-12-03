@@ -19,10 +19,12 @@ on:
 permissions:
   contents: read
 
-# Serialize separate runs for the same ref; never cancel an upload in flight.
+# Serialize separate runs for the same ref; never cancel an upload in flight. On a branch other than
+# main a newer rehearsal stops the older one, which would otherwise hold the Mac runners for an hour
+# while the newer one waits. Main's rehearsals save the caches, so they run to the end.
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref_type == 'branch' && github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -89,7 +91,7 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref_type != 'tag' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # A built cargo-machete from its release, instead of compiling it on every run.
       - uses: taiki-e/install-action@v2
         with:
@@ -301,7 +303,7 @@ jobs:
           # key that already exists, so the old entries would keep being restored.
           prefix-key: v2-rust
           key: release-${{ matrix.platform }}
-          save-if: ${{ github.ref_type != 'tag' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci
       - run: node scripts/fetch-model.mjs
       - run: node scripts/fetch-pdfium.mjs
