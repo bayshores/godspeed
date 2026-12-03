@@ -113,8 +113,8 @@ const sizes = [16, 24, 32, 48, 64, 128, 256].map((size) => {
 execFileSync("magick", [...sizes, path.join(ICONS, "icon.ico")]);
 
 // What the Mac stamps on the app for a picked icon. Graphite is the app's own icon and needs none.
-// The gpui app stamps the icon file: handed the one big picture, the Mac logs a fault for each
-// size and saves none of the small sharp-screen ones.
+// The gpui app stamps the icon file with every size. The picture is the Tauri shell's alone and
+// goes when that shell does.
 for (const name of ["paper", "classic"]) {
 	png(forMac(DRAWINGS[name]), 1024, path.join(ICONS, "choices", `${name}.png`));
 	icns(DRAWINGS[name], path.join(ICONS, "choices", `${name}.icns`));

@@ -12,8 +12,7 @@ use objc2_foundation::{NSData, NSString};
 
 use super::current_app_bundle;
 
-// Mac icon files, each holding the drawing at every size. Handed one big picture to save on the
-// app, the Mac logs a fault for each size and saves none of the small sharp-screen ones.
+// Mac icon files, each holding the drawing at every size a Mac icon has.
 const PAPER_ICON: &[u8] = include_bytes!("../../../../shell/icons/choices/paper.icns");
 const CLASSIC_ICON: &[u8] = include_bytes!("../../../../shell/icons/choices/classic.icns");
 
