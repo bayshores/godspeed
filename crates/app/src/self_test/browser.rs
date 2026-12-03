@@ -121,19 +121,27 @@ async fn try_to_leave(page: Entity<PageWindow>, cx: &mut AsyncApp) -> Result<Tri
 		cx.subscribe(&page, move |_, event: &PageEvent, _| {
 			let mut tried = tried.borrow_mut();
 			match event {
-				PageEvent::Message(message) => tried.blocked_by = message["selfTest"]["blockedBy"].as_str().map(str::to_owned),
+				// The page posts other messages too (the demo its height), which must not wipe this one.
+				PageEvent::Message(message) => {
+					if let Some(blocked_by) = message["selfTest"]["blockedBy"].as_str() {
+						tried.blocked_by = Some(blocked_by.to_owned());
+					}
+				}
 				PageEvent::Left(url) => tried.left = Some(url.clone()),
 				PageEvent::Closed => {}
 			}
 		})
 	});
 	cx.update(|cx| page.read(cx).run(TRY_TO_LEAVE));
-	until(cx, "post and leave from the page", STEP, |_| {
+	let done = until(cx, "post and leave from the page", STEP, |_| {
 		let tried = tried.borrow();
 		(tried.blocked_by.is_some() && tried.left.is_some()).then_some(())
 	})
-	.await?;
-	Ok(tried.take())
+	.await;
+	let tried = tried.take();
+	// Which half never came tells a page that cannot post from a leave that was never seen.
+	done.map_err(|why| format!("{why} (post {}, leave {})", tried.blocked_by.as_deref().unwrap_or("none"), tried.left.as_deref().unwrap_or("none")))?;
+	Ok(tried)
 }
 
 fn failed_to_open(bar: &Entity<LessonBar>, cx: &AsyncApp) -> String {
