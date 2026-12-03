@@ -76,9 +76,9 @@ jobs:
           sudo apt-get install -y -o Dir::Cache::Archives="$HOME/apt" -o APT::Sandbox::User=root \
             libwebkit2gtk-4.1-dev build-essential libssl-dev libxkbcommon-x11-dev libasound2-dev
           sudo chown -R "$USER" ~/apt
-      # A cache saved on a tag can never be restored by another run.
+      # Only main saves: a release never restores a cache saved on a tag or another branch.
       - name: Save the downloaded Linux packages
-        if: steps.apt.outputs.cache-hit != 'true' && github.ref_type != 'tag'
+        if: steps.apt.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: ~/apt
@@ -263,7 +263,7 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Save the downloaded Linux packages
-        if: runner.os == 'Linux' && steps.debs-restore.outputs.cache-hit != 'true' && github.ref_type != 'tag'
+        if: runner.os == 'Linux' && steps.debs-restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: /var/cache/debs
@@ -562,7 +562,7 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Save the downloaded Linux packages
-        if: runner.os == 'Linux' && steps.debs-restore.outputs.cache-hit != 'true' && github.ref_type != 'tag'
+        if: runner.os == 'Linux' && steps.debs-restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: /var/cache/debs

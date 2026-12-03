@@ -373,10 +373,10 @@ describe("release gate: workflow wiring", () => {
 		assert.match(download.run, /releases\/assets\/\$id/);
 	});
 
-	it("saves no build cache on a tag, where no other run could restore it", () => {
+	it("saves a build cache only on main, the one place a release restores it from", () => {
 		const caches = Object.values<any>(workflow.jobs).flatMap((job) => (job.steps ?? []).filter((step: any) => step.uses?.startsWith("Swatinem/rust-cache")));
 		assert.ok(caches.length > 0);
-		for (const step of caches) assert.equal(step.with?.["save-if"], "${{ github.ref_type != 'tag' }}");
+		for (const step of caches) assert.equal(step.with?.["save-if"], "${{ github.ref == 'refs/heads/main' }}");
 	});
 
 	it("never publishes, and uploads only on tag pushes", () => {
