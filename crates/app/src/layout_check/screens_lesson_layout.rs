@@ -23,7 +23,7 @@ use crate::pages::Place;
 use crate::pages::lesson::{Block, Waits};
 use crate::pages::lesson_next::NextKey;
 use crate::pages::lesson_state::BoxAction;
-use crate::records::lesson::RecordItem;
+use crate::records::lesson_items::RecordItem;
 use crate::records::lesson_sheets::{EndNotesData, NoteKind, OpenProblem, ProblemChoices, ProblemPiece, VaultNoteCard, VisualFigure};
 
 const SAMPLE_SVG: &str = r#"<svg width="420" height="220" viewBox="0 0 420 220" xmlns="http://www.w3.org/2000/svg"><title>Right triangle</title><line x1="40" y1="180" x2="360" y2="180" stroke="var(--soft)" stroke-width="1.5"/><line x1="40" y1="30" x2="40" y2="180" stroke="var(--soft)" stroke-width="1.5"/><polygon points="80,170 300,170 300,60" fill="var(--paper)" stroke="var(--ink)" stroke-width="2.5"/><path d="M276,170 L276,146 L300,146" fill="none" stroke="var(--accent)" stroke-width="2"/><text x="180" y="196" font-size="16" fill="var(--ink)">base b = 4</text><text x="314" y="120" font-size="16" fill="var(--ink)">h = 3</text><text x="155" y="102" font-size="16" fill="var(--accent)">c = 5</text></svg>"#;
@@ -33,7 +33,7 @@ pub(super) fn long_homework_problem() -> OpenProblem {
 		tool_call_id: SharedString::from("p_hw_3"),
 		number: Some(SharedString::from("3")),
 		statement: SharedString::from(
-			"A particle moves along the $x$-axis with velocity $v(t) = 3t^2 - 12t + 9$ meters per second for $t \\ge 0$.\n\n(a) Find every time $t$ when the particle changes direction, and justify each sign change.\n\n(b) Compute the total distance traveled between $t = 0$ and $t = 4$ seconds by splitting the integral at each turning point.\n\n(c) Compare the total distance with the net displacement $\\int_0^4 v(t)\\,dt$ and explain why they differ.\n\n(d) Sketch the velocity curve and shade the signed areas above and below the axis.",
+			"A particle moves along the $x$-axis with velocity $v(t) = 3t^2 - 12t + 9$ meters per second for $t \\ge 0$, and $D(n) = D(n-1) + D(n-2) + D(n-3) + D(n-4), \\qquad D(0) = 1, \\; D(1) = 1$.\n\n(a) Find every time $t$ when the particle changes direction, and justify each sign change.\n\n(b) Compute the total distance traveled between $t = 0$ and $t = 4$ seconds by splitting the integral at each turning point: $$\\int_0^4 |v(t)|\\,dt = \\int_0^1 v(t)\\,dt - \\int_1^3 v(t)\\,dt + \\int_3^4 v(t)\\,dt = D(0) + D(2) + D(4) + \\cdots + D(2n)$$\n\n(c) Compare the total distance with the net displacement $\\int_0^4 v(t)\\,dt$ and explain why they differ.\n\n(d) Sketch the velocity curve and shade the signed areas above and below the axis.",
 		),
 		part: Some(SharedString::from("b")),
 		piece: None,

@@ -2,13 +2,12 @@
 //! Reads from `gs_services` and derives plan position, stops and pending questions through
 //! `gs_core`, so the window never duplicates server rules.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use gs_core::contracts::chat::ChatKind;
 use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, failed_output_call_ids, user_facing_text_of};
-use gs_core::messages::pending::is_question_tool;
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::plan::derive_plan_statuses_lh;
 use gs_core::session::plan_step_bar::{ordered_plan_ids, step_bar};
@@ -21,11 +20,9 @@ use gs_services::turns::turn_work::lesson_work;
 
 pub(crate) use super::lesson_approvals::ApprovalItem;
 use super::lesson_approvals::parse_approval;
-use super::lesson_questions::{ChoiceSpec, CodeSpec, WrittenSpec, build_pending_question, choice_options_descriptions_and_right};
-use super::lesson_sheets::{LessonExtras, VisualFigure, derive_sheet_labels, extract_visual_result, read_lesson_extras};
-use super::plugins_runtime::{DemoArtifact, extract_demo_steer};
-use crate::derive::learner_files::{LearnerFile, learner_said};
-use crate::derive::lesson::Verdict;
+use super::lesson_items::{RecordItem, project_items};
+use super::lesson_questions::{ChoiceSpec, CodeSpec, WrittenSpec, build_pending_question};
+use super::lesson_sheets::{LessonExtras, derive_sheet_labels, read_lesson_extras};
 
 /// One step of the lesson's plan, in learning order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,43 +77,6 @@ pub(crate) struct PendingQuestion {
 	pub(crate) kind: QuestionKind,
 }
 
-/// An answered question kept in the reading column.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AnsweredRecord {
-	pub(crate) tool_call_id: SharedString,
-	pub(crate) question: SharedString,
-	pub(crate) options: Vec<SharedString>,
-	pub(crate) is_choice: bool,
-	pub(crate) given_text: Option<SharedString>,
-	pub(crate) dont_know: bool,
-	pub(crate) verdict: Option<Verdict>,
-	pub(crate) right_text: Option<SharedString>,
-	pub(crate) thinking: Option<SharedString>,
-}
-
-/// A printed page figure shown in the reading column or beside a wait step.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct FigureData {
-	pub(crate) bytes: Arc<[u8]>,
-	pub(crate) file: SharedString,
-	pub(crate) page_label: SharedString,
-	pub(crate) caption: SharedString,
-}
-
-/// One item in the lesson's reading column.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum RecordItem {
-	Teacher(SharedString),
-	/// The learner's words and the files sent with them.
-	Learner(SharedString, Vec<LearnerFile>),
-	Answered(AnsweredRecord),
-	Thinking { id: SharedString, text: SharedString },
-	#[cfg_attr(not(all(test, target_os = "macos")), expect(dead_code, reason = "constructed by Mac layout fixtures until PDF page pieces are projected"))]
-	Figure(FigureData),
-	Visual(VisualFigure),
-	Demo(DemoArtifact),
-}
-
 /// The kind of stop the lesson reached.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StopKind {
@@ -148,7 +108,8 @@ pub(crate) struct LessonRecord {
 	pub(crate) stop: Option<LessonStop>,
 	/// True when no user or assistant message has landed yet (only hidden context markers, if any).
 	pub(crate) unstarted: bool,
-	pub(crate) has_teacher_words: bool,
+	/// The teacher wrote to the learner, or has a problem open for them.
+	pub(crate) teacher_spoke: bool,
 	/// The teacher has posed a problem in this lesson.
 	pub(crate) posed_problem: bool,
 	pub(crate) open_problem: bool,
@@ -257,12 +218,14 @@ pub(crate) fn project_chat(raw: &Json) -> LessonRecord {
 	let stop = stop_json.as_ref().and_then(parse_stop);
 	let failed = failed_output_call_ids(messages);
 	let unstarted = !messages.iter().any(|m| Role::User.is(m) || Role::Assistant.is(m));
-	let (items, has_teacher_words) = project_items(messages, &failed);
+	let (items, wrote) = project_items(messages, &failed);
 	let pending = project_pending(messages);
 	let open_problem = active_problem_of(messages).is_some();
+	// A turn that only poses a problem has spoken: the problem is on the page.
+	let teacher_spoke = wrote || open_problem;
 	let posed_problem = messages.iter().filter(|m| Role::Assistant.is(m)).any(|m| m["content"].items().iter().any(|b| b["type"].as_str() == Some("toolCall") && b["name"].as_str() == Some("problem")));
 	let sheet_labels = derive_sheet_labels(messages, &plan, &failed);
-	LessonRecord { id, title, space_id, deadline_id, kind, plan, items, pending, stop, unstarted, has_teacher_words, posed_problem, open_problem, sheet_labels }
+	LessonRecord { id, title, space_id, deadline_id, kind, plan, items, pending, stop, unstarted, teacher_spoke, posed_problem, open_problem, sheet_labels }
 }
 
 fn project_plan(tree: Option<&Json>, messages: &[Json], finished_node: Option<&str>) -> LessonPlan {
@@ -301,69 +264,6 @@ fn parse_stop(stop: &Json) -> Option<LessonStop> {
 	let next_title = stop["next"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
 	let kept_going = stop["keptGoing"].truthy();
 	Some(LessonStop { kind, stop_of, next_title, kept_going })
-}
-
-fn project_items(messages: &[Json], failed: &HashSet<String>) -> (Vec<RecordItem>, bool) {
-	let mut question_calls: HashMap<String, (&str, &Json)> = HashMap::new();
-	for msg in messages.iter().filter(|m| Role::Assistant.is(m)) {
-		for call in msg["content"].items().iter().filter(|b| b["type"].as_str() == Some("toolCall")) {
-			let name = call["name"].str_or_empty();
-			if is_question_tool(name) {
-				question_calls.insert(call["id"].str_or_empty().to_owned(), (name, &call["arguments"]));
-			}
-		}
-	}
-	let mut items = Vec::new();
-	let mut has_teacher_words = false;
-	for msg in messages {
-		match Role::of(msg) {
-			Some(Role::Assistant) => {
-				for text in user_facing_text_of(&msg["content"], Some(failed)) {
-					has_teacher_words = true;
-					items.push(RecordItem::Teacher(SharedString::from(text)));
-				}
-			}
-			Some(Role::User) => {
-				let (words, files) = learner_said(&msg["content"]);
-				let last = words.len().saturating_sub(1);
-				if words.is_empty() && !files.is_empty() {
-					items.push(RecordItem::Learner(SharedString::default(), files));
-				} else {
-					// The files show under the message's last words.
-					let mut files = Some(files);
-					for (at, text) in words.into_iter().enumerate() {
-						let with = if at == last { files.take().unwrap_or_default() } else { Vec::new() };
-						items.push(RecordItem::Learner(SharedString::from(text), with));
-					}
-				}
-			}
-			Some(Role::ToolResult) if is_ok_tool_result(msg) => {
-				let call_id = msg["toolCallId"].str_or_empty();
-				if let Some((tool_name, args)) = question_calls.get(call_id)
-					&& let Some(answered) = project_answered(call_id, tool_name, args, &msg["details"])
-				{
-					items.push(RecordItem::Answered(answered));
-				} else if let Some(visual) = extract_visual_result(msg) {
-					items.push(RecordItem::Visual(visual));
-				}
-			}
-			_ => {
-				if is_custom(msg, "practice-thinking")
-					&& let Some(text) = msg["details"]["text"]
-						.as_str()
-						.or_else(|| msg["content"].as_str())
-						.map(str::trim)
-						.filter(|s| !s.is_empty())
-				{
-					let id = msg["id"].as_str().filter(|s| !s.is_empty()).map_or_else(|| format!("pt-{}", items.len()), str::to_owned);
-					items.push(RecordItem::Thinking { id: SharedString::from(id), text: SharedString::from(text.to_owned()) });
-				} else if let Some(demo) = extract_demo_steer(msg) {
-					items.push(RecordItem::Demo(demo));
-				}
-			}
-		}
-	}
-	(items, has_teacher_words)
 }
 
 /// Each plan step's answered questions in order, as `planStepBar` in plan-step-bar.ts finds them:
@@ -408,47 +308,6 @@ fn step_jump(answers: &[(SharedString, Option<bool>)]) -> Option<StepJump> {
 	let graded = answers.iter().filter(|(_, outcome)| outcome.is_some()).count();
 	let right = answers.iter().filter(|(_, outcome)| *outcome == Some(true)).count();
 	Some(StepJump { to: to.clone(), right: (graded > 0).then_some((right, graded)) })
-}
-
-fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json) -> Option<AnsweredRecord> {
-	if details["dismissed"].truthy() {
-		return None;
-	}
-	let question = SharedString::from(args["question"].str_or_empty().to_owned());
-	let dont_know = details["dontKnow"].truthy();
-	let (choices, _, right) = choice_options_descriptions_and_right(args, None);
-	let is_choice = matches!(tool_name, "quiz" | "probe") || (tool_name == "ask_user_question" && !choices.is_empty());
-	let given_text = if dont_know {
-		None
-	} else if let Some(answers) = details["answers"].as_arr().filter(|a| !a.is_empty()) {
-		let joined = answers.iter().filter_map(|a| a["label"].as_str()).collect::<Vec<_>>().join(", ");
-		(!joined.is_empty()).then(|| SharedString::from(joined))
-	} else if let Some(code) = details["code"].as_str().filter(|c| !c.trim().is_empty()) {
-		Some(SharedString::from(code.to_owned()))
-	} else if let Some(other) = details["other"].as_str().filter(|t| !t.trim().is_empty()) {
-		Some(SharedString::from(other.to_owned()))
-	} else {
-		details["text"].as_str().filter(|t| !t.trim().is_empty()).map(|t| SharedString::from(t.to_owned()))
-	};
-	let verdict = if dont_know {
-		Some(Verdict::DidntKnow)
-	} else {
-		details["correct"].as_bool().map(|right| if right { Verdict::Right } else { Verdict::Wrong })
-	};
-	let options: Vec<SharedString> = choices.iter().map(|c| c.label.clone()).collect();
-	let right_text = if is_choice {
-		let labels: Vec<&str> = right.into_iter().filter_map(|i| choices.get(i).map(|c| c.label.as_ref())).collect();
-		(!labels.is_empty()).then(|| SharedString::from(labels.join(" and ")))
-	} else {
-		args["correctAnswer"].as_str().filter(|t| !t.trim().is_empty()).map(|t| SharedString::from(t.to_owned()))
-	};
-	let thinking = details["thinking"]
-		.as_str()
-		.or_else(|| details["note"].as_str())
-		.map(str::trim)
-		.filter(|s| !s.is_empty())
-		.map(|s| SharedString::from(s.to_owned()));
-	Some(AnsweredRecord { tool_call_id: SharedString::from(call_id.to_owned()), question, options, is_choice, given_text, dont_know, verdict, right_text, thinking })
 }
 
 fn project_pending(messages: &[Json]) -> Option<PendingQuestion> {
@@ -497,6 +356,7 @@ mod tests {
 	use gs_services::turns::turn_runs::clear_turn_failure;
 
 	use super::*;
+	use crate::derive::lesson::Verdict;
 	use crate::records::lesson_questions::build_choice_answer;
 
 	#[test]
@@ -542,7 +402,7 @@ mod tests {
 		assert_eq!(record.space_id.as_deref(), Some("spc_alg"));
 		assert_eq!(record.plan.steps.iter().map(|s| s.title.as_ref()).collect::<Vec<_>>(), ["Subtract", "Divide"]);
 		assert_eq!(record.plan.current, Some(0));
-		assert!(record.has_teacher_words);
+		assert!(record.teacher_spoke);
 		let pending = record.pending.expect("pending quiz");
 		assert_eq!(pending.tool_call_id.as_ref(), "q1");
 		assert_eq!(pending.choices().len(), 2);
@@ -552,26 +412,6 @@ mod tests {
 		assert_eq!(verdict, Some(Verdict::Right));
 		assert_eq!(right_json["correct"], json!(true));
 		assert_eq!(right_json["confidence"], json!(80.0));
-	}
-
-	#[test]
-	fn project_chat_extracts_earlier_turn_thinking_and_practice_thinking_markers() {
-		let chat = json!({
-			"id": "chat_think",
-			"title": "Thinking traces",
-			"kind": "study",
-			"messages": [
-				{ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "question": "Q1?", "options": [{ "label": "A", "value": "a" }], "correctAnswer": "a" } }, { "type": "toolCall", "id": "q2", "name": "quiz", "arguments": { "question": "Q2?", "options": [{ "label": "B", "value": "b" }], "correctAnswer": "b" } }], "timestamp": 1 },
-				{ "role": "toolResult", "toolCallId": "q1", "isError": false, "details": { "answers": [{ "label": "A" }], "correct": true, "thinking": "Checked base rate." }, "timestamp": 2 },
-				{ "role": "toolResult", "toolCallId": "q2", "isError": false, "details": { "answers": [{ "label": "B" }], "correct": true, "note": "Legacy note field." }, "timestamp": 3 },
-				{ "id": "pt_1", "role": "custom", "customType": "practice-thinking", "details": { "text": "Try splitting by cases." }, "timestamp": 4 }
-			]
-		});
-		let record = project_chat(&chat);
-		assert_eq!(record.items.len(), 3);
-		assert!(matches!(&record.items[0], RecordItem::Answered(a) if a.thinking.as_deref() == Some("Checked base rate.")));
-		assert!(matches!(&record.items[1], RecordItem::Answered(a) if a.thinking.as_deref() == Some("Legacy note field.")));
-		assert!(matches!(&record.items[2], RecordItem::Thinking { id, text } if id.as_ref() == "pt_1" && text.as_ref() == "Try splitting by cases."));
 	}
 
 	#[test]
@@ -648,7 +488,7 @@ mod tests {
 			}
 			let recovered = read_lesson(&app, &chat_id);
 			assert_eq!(recovered.failure, None, "retry clears persisted failure");
-			assert!(recovered.record.as_ref().is_some_and(|r| r.has_teacher_words));
+			assert!(recovered.record.as_ref().is_some_and(|r| r.teacher_spoke));
 		});
 		let _ = std::fs::remove_dir_all(&root);
 	}
@@ -676,7 +516,7 @@ mod tests {
 			}
 			let loaded = read_lesson(&app, &chat_id);
 			let record = loaded.record.expect("lesson record");
-			assert!(record.has_teacher_words);
+			assert!(record.teacher_spoke);
 			assert!(record.items.iter().any(|item| matches!(item, RecordItem::Teacher(t) if t.contains("Multiply both sides"))));
 		});
 		let _ = std::fs::remove_dir_all(&root);

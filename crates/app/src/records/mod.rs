@@ -13,6 +13,7 @@ pub(crate) mod files_ops;
 pub(crate) mod graph;
 pub(crate) mod lesson;
 pub(crate) mod lesson_approvals;
+pub(crate) mod lesson_items;
 pub(crate) mod lesson_panels;
 pub(crate) mod lesson_questions;
 pub(crate) mod lesson_sheets;

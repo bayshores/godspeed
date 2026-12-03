@@ -42,6 +42,47 @@ impl Verdict {
 	}
 }
 
+/// How a problem ended, as the teacher's `conclude` said. A discarded problem is not one: the
+/// learner set it aside, and the column says so on its own line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+	Solved,
+	SolvedWithHints,
+	MovedOn,
+	Surrendered,
+}
+
+impl Outcome {
+	pub(crate) fn parse(saved: &str) -> Option<Self> {
+		match saved {
+			"solved" => Some(Outcome::Solved),
+			"solvedWithHints" => Some(Outcome::SolvedWithHints),
+			"movedOn" => Some(Outcome::MovedOn),
+			"surrendered" => Some(Outcome::Surrendered),
+			_ => None,
+		}
+	}
+
+	/// The export's words for it (`outcome_label` in session_markdown.rs).
+	pub(crate) fn word(self) -> &'static str {
+		match self {
+			Outcome::Solved => "Solved",
+			Outcome::SolvedWithHints => "Solved with hints",
+			Outcome::MovedOn => "Moved on",
+			Outcome::Surrendered => "Surrendered",
+		}
+	}
+
+	pub(crate) fn solved(self) -> bool {
+		matches!(self, Outcome::Solved | Outcome::SolvedWithHints)
+	}
+}
+
+/// The quiet line where the learner discarded a problem: "Problem 3 discarded".
+pub(crate) fn discarded_line(number: Option<&str>) -> String {
+	number.map_or_else(|| "Problem discarded".to_owned(), |n| format!("Problem {n} discarded"))
+}
+
 /// A choice's letter, from its place in the order the learner saw.
 pub(crate) fn letter(at: usize) -> char {
 	u8::try_from(at).ok().and_then(|at| b'A'.checked_add(at)).map_or('?', char::from)
@@ -69,8 +110,12 @@ pub(crate) const DONE_FOR_TODAY: &str = "Done for today";
 
 /// The go-ahead key's words in Your turn (`goAheadLabel` in chat-helpers.ts), or None. Once the
 /// teacher has spoken, a lesson with a problem list starts its first problem not done and Study
-/// continues; the other kinds ask for the next problem once one was posed.
-pub(crate) fn go_ahead(kind: ChatKind, (problem_list, next_problem): (bool, Option<&str>), teacher_spoke: bool, posed_problem: bool) -> Option<String> {
+/// continues; the other kinds ask for the next problem once one was posed. An open problem has
+/// none: the server refuses to move on until it is answered or discarded.
+pub(crate) fn go_ahead(kind: ChatKind, (problem_list, next_problem): (bool, Option<&str>), teacher_spoke: bool, (posed_problem, problem_open): (bool, bool)) -> Option<String> {
+	if problem_open {
+		return None;
+	}
 	if problem_list {
 		return next_problem.filter(|_| teacher_spoke).map(start_problem);
 	}
@@ -134,6 +179,14 @@ mod tests {
 	}
 
 	#[test]
+	fn a_conclude_reads_its_outcome_and_a_discard_names_its_problem() {
+		assert_eq!(Outcome::parse("solvedWithHints").map(Outcome::word), Some("Solved with hints"));
+		assert_eq!(Outcome::parse("dismissed"), None, "a discard has its own line");
+		assert!(Outcome::SolvedWithHints.solved() && !Outcome::MovedOn.solved());
+		assert_eq!((discarded_line(Some("3")), discarded_line(None)), ("Problem 3 discarded".to_owned(), "Problem discarded".to_owned()));
+	}
+
+	#[test]
 	fn verdicts_and_stops_use_todays_words() {
 		assert_eq!([Verdict::Right.word(), Verdict::Wrong.word(), Verdict::DidntKnow.word()], ["Right", "Wrong", "Didn't know"]);
 		assert_eq!(stop_line("Base rates"), "Base rates is next.");
@@ -141,13 +194,16 @@ mod tests {
 
 	#[test]
 	fn the_go_ahead_starts_the_next_problem_continues_a_study_or_asks_for_the_next_problem() {
-		assert_eq!(go_ahead(ChatKind::Homework, (true, Some("3")), true, false).as_deref(), Some("Start problem 3"));
-		assert_eq!(go_ahead(ChatKind::Homework, (true, Some("Ex. 4")), true, false).as_deref(), Some("Start Ex. 4"));
-		assert_eq!(go_ahead(ChatKind::Homework, (true, None), true, true), None, "every problem done");
-		assert_eq!(go_ahead(ChatKind::Homework, (true, Some("1")), false, false), None, "before the teacher spoke");
-		assert_eq!(go_ahead(ChatKind::Study, (false, None), true, false).as_deref(), Some("Continue"));
-		assert_eq!(go_ahead(ChatKind::Practice, (false, None), true, true).as_deref(), Some("Next problem"));
-		assert_eq!(go_ahead(ChatKind::Practice, (false, None), true, false), None);
+		assert_eq!(go_ahead(ChatKind::Homework, (true, Some("3")), true, (false, false)).as_deref(), Some("Start problem 3"));
+		assert_eq!(go_ahead(ChatKind::Homework, (true, Some("Ex. 4")), true, (false, false)).as_deref(), Some("Start Ex. 4"));
+		assert_eq!(go_ahead(ChatKind::Homework, (true, None), true, (true, false)), None, "every problem done");
+		assert_eq!(go_ahead(ChatKind::Homework, (true, Some("1")), false, (false, false)), None, "before the teacher spoke");
+		assert_eq!(go_ahead(ChatKind::Study, (false, None), true, (false, false)).as_deref(), Some("Continue"));
+		assert_eq!(go_ahead(ChatKind::Practice, (false, None), true, (true, false)).as_deref(), Some("Next problem"));
+		assert_eq!(go_ahead(ChatKind::Practice, (false, None), true, (false, false)), None);
+		assert_eq!(go_ahead(ChatKind::Homework, (true, Some("1")), true, (true, true)), None, "problem 1 is open");
+		assert_eq!(go_ahead(ChatKind::Study, (false, None), true, (true, true)), None, "a study's problem is open");
+		assert_eq!(go_ahead(ChatKind::Practice, (false, None), true, (true, true)), None, "a practice problem is open");
 	}
 
 	#[test]

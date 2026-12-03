@@ -113,6 +113,8 @@ impl LessonPage {
 		self.homework.problem_list = extras.problem_list;
 		self.refresh_go();
 		self.homework.end_notes = extras.end_notes;
+		// The box's words depend on the open problem, which only now is current.
+		self.sync_writing_box(cx);
 		self.maybe_load_problem_piece(cx);
 	}
 

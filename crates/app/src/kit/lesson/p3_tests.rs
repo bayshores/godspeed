@@ -29,7 +29,8 @@ use crate::pages::Place;
 use crate::pages::lesson::{LessonPage, Work};
 use crate::records::Read;
 use crate::records::feed::Snapshot;
-use crate::records::lesson::{AnsweredRecord, FigureData, LessonPlan, LessonRecord, PlanStep, RecordItem};
+use crate::records::lesson::{LessonPlan, LessonRecord, PlanStep};
+use crate::records::lesson_items::{AnsweredRecord, FigureData, RecordItem};
 use crate::records::lesson_questions::build_pending_question;
 use crate::records::lesson_sheets::OpenProblem;
 use crate::records::spaces::Space;
@@ -111,7 +112,7 @@ fn sample_record_with_choice() -> LessonRecord {
 		pending: Some(sample_question()),
 		stop: None,
 		unstarted: false,
-		has_teacher_words: true,
+		teacher_spoke: true,
 		posed_problem: true,
 		open_problem: false,
 	}

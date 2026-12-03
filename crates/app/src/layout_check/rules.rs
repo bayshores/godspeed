@@ -26,8 +26,8 @@ pub(super) struct Found {
 	around: Vec<String>,
 	path: Vec<ElementId>,
 	bounds: Bounds<Pixels>,
-	/// The part of it the clipping regions around it (`reg:scroll:`, `glide:`, `reg:activity`)
-	/// show: all of it outside one.
+	/// The part of it the clipping regions around it (`reg:scroll:`, `reg:pan:`, `reg:clip:`,
+	/// `glide:`, `reg:activity`) show: all of it outside one.
 	shown: Bounds<Pixels>,
 	/// True when the element sits inside a height `glide:` or a clipping `reg:activity` panel.
 	clipped_move: bool,
@@ -35,7 +35,7 @@ pub(super) struct Found {
 
 fn clips_region(id: &ElementId) -> bool {
 	let ElementId::Name(name) = id else { return false };
-	name.starts_with("reg:scroll:") || name.starts_with("reg:pan:") || name.starts_with("glide:") || region_base(name) == "reg:activity"
+	name.starts_with("reg:scroll:") || name.starts_with("reg:pan:") || name.starts_with("reg:clip:") || name.starts_with("glide:") || region_base(name) == "reg:activity"
 }
 
 impl Found {
@@ -175,13 +175,18 @@ fn overlap(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
 }
 
 /// Rule 3: a text not marked cut lies inside its nearest control or region; inside a scrolling
-/// region only across, since the rest is reached by scrolling.
+/// region only across, since the rest is reached by scrolling, and not at all in a pan surface (a
+/// wide formula's sideways scroll) or a line that clips on purpose (`reg:clip:`, math cut to its
+/// first row). Drawn math counts as text (`txt:math`).
 pub(super) fn no_text_cut_off(found: &[Found]) -> Vec<String> {
 	found
 		.iter()
 		.filter(|element| element.is(TEXTS))
 		.filter_map(|text| {
 			let holder = found.iter().filter(|other| other.is(&["ctl:", "reg:"]) && text.inside(other)).max_by_key(|other| other.path.len())?;
+			if holder.name.starts_with("reg:pan:") || holder.name.starts_with("reg:clip:") {
+				return None;
+			}
 			let (t, h) = (text.bounds, holder.bounds);
 			let across = t.left() >= h.left() - px(SLACK) && t.right() <= h.right() + px(SLACK);
 			// Exempt vertical clipping only when a height glide sits strictly between the holder

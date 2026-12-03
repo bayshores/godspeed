@@ -27,7 +27,8 @@ use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
 use crate::motion::{Travel, easing};
 use crate::pages::lesson::{AnsweredBlock, LessonPage};
-use crate::reading::math_line;
+use crate::records::lesson_items::ConcludedRecord;
+use crate::reading::{has_math, math_line};
 use crate::writing::TypedMath;
 
 /// Drawn math beside a line of `Talk`, at its size and a little more.
@@ -114,21 +115,11 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 		print_reveal(&format!("answered-verdict-{at}"), released, 0, chip, window, cx)
 	});
 
-	let has_math = block.question.contains('$') || block.question.contains("\\(") || block.question.contains("\\[");
-	let summary_question: AnyElement = if open {
-		if has_math {
-			in_role(Role::Talk, q_ink, cx).w_full().child(math_line(("lesson-asked", at), block.question.clone())).into_any_element()
-		} else {
-			Words::new(block.question.clone(), Role::Talk, q_ink).named("lesson", &format!("answered-{at}-q")).wraps().into_any_element()
-		}
-	} else {
-		Words::new(block.question.clone(), Role::Ui, q_ink).named("lesson", &format!("answered-{at}-q")).cut().into_any_element()
-	};
+	let role = if open { Role::Talk } else { Role::Ui };
+	let summary_question = tool_text(("lesson-asked", at), &format!("answered-{at}-q"), &block.question, (role, q_ink, !open), cx);
 
 	let show_given = !(block.dont_know && block.verdict.is_some());
-	let compact_answer = (!open && show_given).then(|| summary_answer_text(block)).flatten().map(|text| {
-		div().max_w(relative(0.42)).min_w_0().child(Words::new(text, Role::Ui, a_ink).named("lesson", &format!("answered-{at}")).cut())
-	});
+	let compact_answer = (!open && show_given).then(|| summary_answer(block, at, a_ink, cx)).flatten().map(|answer| div().max_w(relative(0.42)).min_w_0().overflow_hidden().child(answer));
 
 	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 270 } else { 90 }).color(q_ink);
 	let toggle_state = open_state.clone();
@@ -176,11 +167,72 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 		.into_any_element()
 }
 
+/// How the teacher closed a problem, under the learner's answer, in the answered card's well: the
+/// outcome chip and verdict, and the model solution folded behind "Show solution".
+pub(crate) fn concluded(block: &ConcludedRecord, at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
+	let open_state = window.use_keyed_state(ElementId::Name(format!("solution-open:{}", block.tool_call_id).into()), cx, |_, _| false);
+	let open = *open_state.read(cx);
+	let (plate_fill, text_one, text_two, status_right, selected, on_main, chip_h) = {
+		let t = &cx.look().tokens;
+		(t.keys.on_raised.face.rest, t.text.one, t.text.two, t.status.right, t.surface.selected, t.text.on_main, t.size.chip)
+	};
+	let chip = block.outcome.map(|outcome| {
+		let (bg, fg) = if outcome.solved() { (status_right, on_main) } else { (selected, text_two) };
+		div()
+			.relative()
+			.flex_none()
+			.h(chip_h)
+			.px(px(8.))
+			.flex()
+			.items_center()
+			.child(pixel::notched_backdrop(bg, None))
+			.child(Words::new(outcome.word(), Role::Small, fg).named("lesson", &format!("concluded-{at}-outcome")).medium())
+	});
+	let verdict = block.verdict.as_ref().map(|verdict| in_role(Role::Talk, text_one, cx).w_full().child(math_line(("lesson-verdict", at), verdict.clone())));
+	let toggle = block.solution.as_ref().map(|_| {
+		let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 270 } else { 90 }).color(text_two);
+		let words = if open { "Hide solution" } else { "Show solution" };
+		Key::new(ctl("lesson", &format!("solution-{at}")), KeyKind::Flat)
+			.items_center()
+			.gap(px(6.))
+			.px(px(8.))
+			.child(chevron)
+			.child(Words::new(words, Role::Ui, text_two))
+			.on_click(move |_, _, cx| {
+				open_state.update(cx, |v, cx| {
+					*v = !*v;
+					cx.notify();
+				});
+			})
+	});
+	let solution = block.solution.as_ref().filter(|_| open).map(|solution| in_role(Role::Talk, text_one, cx).w_full().pt(px(4.)).child(math_line(("lesson-solution", at), solution.clone())));
+	let solution = glide(&format!("lesson:solution-{at}"), div().w_full().children(solution), window, cx);
+	v_flex()
+		.id(reg(&format!("lesson:concluded-{at}")))
+		.relative()
+		.w_full()
+		.px(px(16.))
+		.py(px(10.))
+		.gap(px(8.))
+		.child(pixel::notched_backdrop(plate_fill, None))
+		.child(h_flex().w_full().min_w_0().items_start().gap(px(10.)).children(chip).child(div().flex_1().min_w_0().children(verdict)))
+		.children(toggle.map(|toggle| h_flex().child(toggle)))
+		.child(solution)
+		.test_support()
+		.into_any_element()
+}
+
+/// A quiet line of what happened to the lesson itself, such as "Problem 3 discarded".
+pub(crate) fn note(line: &SharedString, at: usize, cx: &App) -> AnyElement {
+	let ink = cx.look().tokens.text.two;
+	div().id(reg(&format!("lesson:note-{at}"))).w_full().child(Words::new(line.clone(), Role::Ui, ink).named("lesson", &format!("note-{at}")).wraps()).test_support().into_any_element()
+}
+
 fn answered_details(block: &AnsweredBlock, at: usize, show_given: bool, a_ink: Hsla, status_right: Hsla, cx: &App) -> AnyElement {
 	let given = show_given.then(|| shown_answer(block, at, a_ink, cx)).flatten();
 	let right = block.verdict.filter(|verdict| *verdict != Verdict::Right).and_then(|_| {
 		let right_el = if let Some(text) = &block.right_text {
-			Words::new(text.clone(), Role::Talk, a_ink).named("lesson", &format!("answered-{at}-right")).wraps().into_any_element()
+			tool_text(("lesson-right", at), &format!("answered-{at}-right"), text, (Role::Talk, a_ink, false), cx)
 		} else if let Some(typed) = &block.typed_right {
 			drawn(typed, a_ink)
 		} else {
@@ -191,14 +243,29 @@ fn answered_details(block: &AnsweredBlock, at: usize, show_given: bool, a_ink: H
 	v_flex().w_full().pt(px(6.)).gap(px(8.)).children(given).children(right).into_any_element()
 }
 
-fn summary_answer_text(block: &AnsweredBlock) -> Option<SharedString> {
+/// The folded card's answer, on one line cut to its room.
+fn summary_answer(block: &AnsweredBlock, at: usize, ink: Hsla, cx: &App) -> Option<AnyElement> {
 	if block.dont_know {
-		return Some(SharedString::from(gs_core::session::turn_cause::DONT_KNOW));
+		return Some(Words::new(gs_core::session::turn_cause::DONT_KNOW, Role::Ui, ink).named("lesson", &format!("answered-{at}")).cut().into_any_element());
 	}
 	if let Some(typed) = &block.typed_answer {
-		return Some(typed.source.clone());
+		return Some(drawn(typed, ink));
 	}
-	block.answer_text.clone()
+	block.answer_text.as_ref().map(|text| tool_text(("lesson-answer-row", at), &format!("answered-{at}"), text, (Role::Ui, ink, true), cx))
+}
+
+/// Words a tool wrote, with any math in them drawn: on one line cut to its room, or wrapping.
+fn tool_text(id: (&'static str, usize), name: &str, text: &SharedString, (role, ink, one_line): (Role, Hsla, bool), cx: &App) -> AnyElement {
+	if !has_math(text) {
+		let words = Words::new(text.clone(), role, ink).named("lesson", name);
+		return if one_line { words.cut() } else { words.wraps() }.into_any_element();
+	}
+	let line = math_line(id, text.clone());
+	if !one_line {
+		return in_role(role, ink, cx).w_full().min_w_0().child(line).into_any_element();
+	}
+	// Math has no ellipsis: the line shows its first row and clips the rest, on purpose.
+	in_role(role, ink, cx).id(reg(&format!("clip:lesson:{name}"))).w_full().min_w_0().overflow_hidden().child(line.max_lines(1)).test_support().into_any_element()
 }
 
 /// Unified Quiet "Your thinking" collapsible row shared across earlier answered turns, standalone
@@ -227,8 +294,7 @@ pub(crate) fn thinking_row(
 		.on_click(move |_, _, cx| toggle_page.update(cx, |p, cx| p.toggle_thinking_row(toggle_key.clone(), default_open, cx)));
 
 	let body = open.then(|| {
-		let has_math = text.contains('$') || text.contains("\\(") || text.contains("\\[");
-		let words: AnyElement = if has_math {
+		let words: AnyElement = if has_math(text) {
 			in_role(Role::Body, tokens.text.two, cx)
 				.w_full()
 				.child(math_line(SharedString::from(format!("{thing}-math")), text.clone()))
@@ -273,7 +339,7 @@ fn shown_answer(block: &AnsweredBlock, at: usize, ink: Hsla, cx: &App) -> Option
 	if let Some(typed) = &block.typed_answer {
 		return Some(drawn(typed, ink));
 	}
-	block.answer_text.as_ref().map(|text| Words::new(text.clone(), Role::Talk, ink).named("lesson", &format!("answered-{at}")).wraps().into_any_element())
+	block.answer_text.as_ref().map(|text| tool_text(("lesson-answer", at), &format!("answered-{at}"), text, (Role::Talk, ink, false), cx))
 }
 
 /// Wraps a task card released from Your turn into the reading column: glides in over 220 ms

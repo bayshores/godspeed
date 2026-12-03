@@ -16,7 +16,7 @@ use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at
 use crate::headless;
 use crate::kit::pan_zoom::view_id;
 use crate::pages::Place;
-use crate::records::lesson::RecordItem;
+use crate::records::lesson_items::RecordItem;
 
 pub(super) const DIAGRAM_PASSAGE: &str = concat!(
 	"Let's trace how Bayes' rule updates our belief step by step.\n\n",

@@ -4,6 +4,8 @@
 //! live on `EventKind::CheatSheetChanged`, and links to the full Cheat sheet page.
 
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -21,7 +23,7 @@ use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::pages::Place;
 use crate::pages::lesson::LessonPage;
-use crate::reading::math_line;
+use crate::reading::{column_width, math_line_within, width_sensor};
 use crate::records::lesson_panels::{SheetDeadline, SheetViewData};
 
 /// Inputs needed to render the docked Cheat sheet panel.
@@ -51,7 +53,8 @@ pub(crate) fn sheet_panel(view: SheetPanelView<'_>, window: &mut Window, cx: &mu
 	let bounds = PaneBounds { initial: DOCK_DEFAULT_W, min: DOCK_MIN_W, max: max_w };
 
 	let header = sheet_header(view.frame, view.page, &deadlines, picked_id.as_ref(), window, cx);
-	let body = sheet_body(sheet_view.as_ref(), &scroll, cx);
+	let text_w = column_width("lesson:sheet-panel-text-w", window, cx);
+	let body = sheet_body(sheet_view.as_ref(), &scroll, (&text_w, view.page), cx);
 	let tokens = &cx.look().tokens;
 	let inner = v_flex()
 		.id(reg_fills("lesson:sheet-panel", "docked cheat sheet panel fills the lesson height"))
@@ -119,7 +122,8 @@ fn sheet_header(
 	h_flex().w_full().flex_none().items_center().gap(px(6.)).px(px(12.)).py(px(10.)).child(left).children(open_full).child(close).into_any_element()
 }
 
-fn sheet_section_card(i: usize, heading: SharedString, body: SharedString, cx: &App) -> AnyElement {
+/// One section of the sheet, its math fitted to the section's text column, measured into `width`.
+fn sheet_section_card(i: usize, heading: SharedString, body: SharedString, (width, page): (&Arc<AtomicU32>, &Entity<LessonPage>), cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	v_flex()
 		.id(reg(&format!("sheet-panel:section-{i}")))
@@ -129,12 +133,13 @@ fn sheet_section_card(i: usize, heading: SharedString, body: SharedString, cx: &
 		.rounded(tokens.radius.row)
 		.bg(tokens.surface.page)
 		.child(Words::new(heading, Role::Ui, tokens.text.two).named("sheet-panel", &format!("sec-head-{i}")).medium())
-		.child(in_role(Role::Body, tokens.text.one, cx).w_full().child(math_line(("sheet-section", i), body)))
+		.child(width_sensor(width.clone(), page.downgrade()))
+		.child(in_role(Role::Body, tokens.text.one, cx).w_full().child(math_line_within(("sheet-section", i), body, width.clone())))
 		.test_support()
 		.into_any_element()
 }
 
-fn sheet_body(view: Option<&SheetViewData>, scroll: &ScrollHandle, cx: &App) -> AnyElement {
+fn sheet_body(view: Option<&SheetViewData>, scroll: &ScrollHandle, column: (&Arc<AtomicU32>, &Entity<LessonPage>), cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let Some(sheet) = view else {
 		return div()
@@ -184,7 +189,7 @@ fn sheet_body(view: Option<&SheetViewData>, scroll: &ScrollHandle, cx: &App) -> 
 				.p(px(10.))
 				.rounded(tokens.radius.row)
 				.bg(tokens.surface.page)
-				.child(in_role(Role::Body, tokens.text.one, cx).w_full().child(math_line(("sheet-rule", i), rule.clone())))
+				.child(in_role(Role::Body, tokens.text.one, cx).w_full().child(math_line_within(("sheet-rule", i), rule.clone(), column.0.clone())))
 		});
 		items.push(
 			v_flex()
@@ -198,7 +203,7 @@ fn sheet_body(view: Option<&SheetViewData>, scroll: &ScrollHandle, cx: &App) -> 
 		);
 	}
 	for (i, sec) in sheet.sections.iter().enumerate() {
-		items.push(sheet_section_card(i, sec.heading.clone(), sec.body.clone(), cx));
+		items.push(sheet_section_card(i, sec.heading.clone(), sec.body.clone(), column, cx));
 	}
 	if sheet.rules.is_empty() && sheet.sections.is_empty() && !sheet.running {
 		items.push(

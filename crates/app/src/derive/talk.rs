@@ -146,6 +146,17 @@ pub(crate) fn asks_date(messages: &[Json]) -> bool {
 	has_words && asked
 }
 
+/// What the learner reads when the server turned their input away.
+pub(crate) const NOT_SENT: &str = "Your message didn't go through.";
+
+/// The sentence for a refused input, from the server's `{"error": ...}` body: a reason written for
+/// the learner ends with a full stop ("b.pdf is not a PDF.") and shows as it is; the server's
+/// notes to itself ("next input requires no active problem") become `NOT_SENT`.
+pub(crate) fn refused_sentence(body: &str) -> String {
+	let reason = gs_json::parse(body).ok().and_then(|json| json["error"].as_str().map(str::to_owned));
+	reason.filter(|why| why.ends_with('.')).unwrap_or_else(|| NOT_SENT.to_owned())
+}
+
 /// Classifies a turn failure into the plain sentence and retry action shown above the writing row.
 pub(crate) fn talk_error(message: &str) -> (SharedString, Option<TalkRetry>) {
 	let lower = message.to_ascii_lowercase();
@@ -153,7 +164,7 @@ pub(crate) fn talk_error(message: &str) -> (SharedString, Option<TalkRetry>) {
 		return (SharedString::from("The app lost its connection to the reply."), Some(TalkRetry::Read));
 	}
 	if lower.contains("not saved") || lower.contains("could not be saved") || lower.contains("didn't go through") || lower.contains("busy") || lower.contains("running") {
-		return (SharedString::from("Your message didn't go through."), None);
+		return (SharedString::from(NOT_SENT), None);
 	}
 	(SharedString::from("The reply stopped with an error."), Some(TalkRetry::Again))
 }
@@ -260,6 +271,13 @@ mod tests {
 		let mut user_replied = asking;
 		user_replied.push(json!({ "role": "user", "content": [{ "type": "text", "text": "Next Friday" }] }));
 		assert!(!asks_date(&user_replied));
+	}
+
+	#[test]
+	fn a_refused_input_shows_a_sentence_for_the_learner_never_the_servers_json() {
+		assert_eq!(refused_sentence(r#"{"error":"next input requires no active problem"}"#), NOT_SENT);
+		assert_eq!(refused_sentence(r#"{"error":"b.pdf is not a PDF."}"#), "b.pdf is not a PDF.");
+		assert_eq!(refused_sentence("Gateway down"), NOT_SENT);
 	}
 
 	#[test]

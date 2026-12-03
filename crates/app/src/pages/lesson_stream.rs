@@ -599,7 +599,12 @@ fn attachments_of(drafts: &[DraftAttachment]) -> Option<Vec<gs_core::messages::a
 
 async fn send_chat_input(app: &Arc<gs_services::App>, chat_id: &str, input: ChatInput) -> Result<(), String> {
 	let reply = handle_chat_input(app, chat_id, TurnInput::Chat(input)).await;
-	if reply.ok() { Ok(()) } else { Err(reply.text().to_owned()) }
+	if reply.ok() {
+		return Ok(());
+	}
+	let body = reply.text();
+	eprintln!("[lesson] {chat_id} refused the input: {body}");
+	Err(crate::derive::talk::refused_sentence(&body))
 }
 
 #[cfg(all(test, target_os = "macos"))]

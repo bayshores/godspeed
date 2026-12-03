@@ -17,7 +17,7 @@ use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::lesson_bar::{LessonBar, PluginWindowStatus};
 use crate::pages::Place;
-use crate::records::lesson::RecordItem;
+use crate::records::lesson_items::RecordItem;
 use crate::records::plugins_runtime::{DemoArtifact, PluginSlot, plugins_at};
 
 fn sample_plugins_json() -> gs_json::Json {

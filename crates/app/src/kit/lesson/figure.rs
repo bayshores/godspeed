@@ -27,7 +27,7 @@ use crate::magnifier::Room;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{Enlarged, LessonPage};
-use crate::records::lesson::FigureData;
+use crate::records::lesson_items::FigureData;
 use crate::records::lesson_sheets::VisualFigure;
 
 /// The piece's width over its height.

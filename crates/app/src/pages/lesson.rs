@@ -25,7 +25,8 @@ use crate::kit::pan_zoom::FitView;
 use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
 use crate::records::feed::{Feed, Snapshot};
-use crate::records::lesson::{AnsweredRecord, ApprovalItem, FigureData, LessonLoad, LessonRecord, LiveWork, PendingQuestion, RecordItem, StepJump};
+use crate::records::lesson::{ApprovalItem, LessonLoad, LessonRecord, LiveWork, PendingQuestion, StepJump};
+use crate::records::lesson_items::{AnsweredRecord, ConcludedRecord, FigureData, RecordItem};
 use crate::records::lesson_sheets::VisualFigure;
 use crate::records::plugins_runtime::DemoArtifact;
 use crate::view_state::{LessonDraft, PLAN_OPEN_KEY, ViewState, dock_key};
@@ -94,6 +95,9 @@ pub(crate) enum Block {
 	/// The learner's words and the files sent with them.
 	Plate(SharedString, Vec<LearnerFile>),
 	Answered(AnsweredBlock),
+	Concluded(ConcludedRecord),
+	/// A quiet line of what happened to the lesson itself: "Problem 3 discarded".
+	Note(SharedString),
 	Thinking { id: SharedString, text: SharedString },
 }
 
@@ -433,7 +437,7 @@ impl LessonPage {
 			self.space = record.space_id;
 		}
 		self.deadline_id = record.deadline_id;
-		(self.kind, self.teacher_spoke, self.posed_problem) = (record.kind, record.has_teacher_words, record.posed_problem);
+		(self.kind, self.teacher_spoke, self.posed_problem) = (record.kind, record.teacher_spoke, record.posed_problem);
 		self.plan_visited = record.plan.steps.iter().map(|s| s.visited).collect();
 		self.plan_links = record.plan.links;
 		(self.plan_steps, self.plan_jumps) = record.plan.steps.into_iter().map(|s| (s.title, s.jump)).unzip();
@@ -455,7 +459,14 @@ impl LessonPage {
 					passage_idx += 1;
 					self.blocks.push(Block::Passage { label, text: passage });
 				}
+				// A lead is no step of its own, so it takes no step label.
+				RecordItem::Lead(text) => {
+					let passage = self.new_passage(&text, cx);
+					self.blocks.push(Block::Passage { label: None, text: passage });
+				}
 				RecordItem::Learner(text, files) => self.blocks.push(Block::Plate(text, files)),
+				RecordItem::Concluded(concluded) => self.blocks.push(Block::Concluded(concluded)),
+				RecordItem::Note(line) => self.blocks.push(Block::Note(line)),
 				RecordItem::Answered(answered) => self.blocks.push(Block::Answered(AnsweredBlock::from_record(answered))),
 				RecordItem::Thinking { id, text } => self.blocks.push(Block::Thinking { id, text }),
 				RecordItem::Figure(figure) => self.blocks.push(Block::Figure(figure)),
@@ -466,7 +477,7 @@ impl LessonPage {
 		if running && let Some((passage, _)) = &self.stream_passage {
 			self.blocks.push(Block::Passage { label: None, text: passage.clone() });
 		}
-		let mut next_waits = derive_waits(record.pending, record.stop, record.unstarted, record.has_teacher_words, running, self.failure.is_some());
+		let mut next_waits = derive_waits(record.pending, record.stop, record.unstarted, record.teacher_spoke, running, self.failure.is_some());
 		let same_question = match (&self.waits, &next_waits) {
 			(Waits::Asking(a), Waits::Asking(b)) => a.question.tool_call_id == b.question.tool_call_id,
 			_ => false,
