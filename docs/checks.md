@@ -20,7 +20,7 @@ The hooks are the files in `.githooks`. `npm install` points git at them for eve
 2. Run the tests of what you changed, each through `node scripts/heavy.mjs "<command>"` ([development.md](development.md#heavy-jobs-on-the-mac)), and `npm run layout` for a UI change. The full `npm run check` runs in CI at step 5, not on the Mac.
 3. Have a fresh agent review the branch with [review.md](review.md) as its whole brief, and fix what it finds. The checks cannot see what it looks for.
 4. Push the branch: `git push origin <branch>`.
-5. Wait for CI on that commit: `gh run watch -R bayshores/godspeed --exit-status $(gh run list -R bayshores/godspeed --branch <branch> --limit 1 --json databaseId --jq '.[0].databaseId')`.
+5. Wait for CI on that commit (`--interval 60`: the default asks GitHub every 3 seconds and uses up the hourly request limit every pane shares): `gh run watch -R bayshores/godspeed --interval 60 --exit-status $(gh run list -R bayshores/godspeed --branch <branch> --limit 1 --json databaseId --jq '.[0].databaseId')`.
 6. Move `main` to it: `git push origin <branch>:main`. GitHub refuses when `quality` has not passed on that exact commit, or when `main` moved since step 1 (go back to step 1).
 7. CI then runs the slow jobs (`desktop`, `window`) on `main`. Watch them too.
 
