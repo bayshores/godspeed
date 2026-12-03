@@ -17,11 +17,12 @@ use crate::kit::lesson::book::column_room;
 use crate::kit::pixel::DitherEdge;
 use crate::kit::scroll_edges::cut_edges;
 use crate::kit::{ctl, reg, reg_fills};
+use crate::look::ActiveLook as _;
 use crate::look::compose::Width;
 use crate::pages::Place;
 use crate::pages::lesson::Waits;
 use crate::pages::lesson_next::NextKey;
-use crate::records::lesson::RecordItem;
+use crate::records::lesson_items::RecordItem;
 use crate::records::lesson_sheets::{OpenProblem, VisualFigure};
 
 const FIGURE_SVG: &str = r#"<svg width="360" height="200" viewBox="0 0 360 200" xmlns="http://www.w3.org/2000/svg"><title>Velocity curve</title><line x1="20" y1="100" x2="340" y2="100" stroke="var(--soft)" stroke-width="1.5"/><path d="M20,30 Q100,190 180,100 T340,40" fill="none" stroke="var(--ink)" stroke-width="2.5"/><text x="300" y="120" font-size="14" fill="var(--ink)">t</text></svg>"#;
@@ -36,6 +37,10 @@ fn the_problem_strip_rests_folded_and_open_in_a_narrow_window_at_three_heights()
 		headless::picture(&mut cx, window, &format!("strip-folded-720x{height}"));
 		let folded = check_frame_rules(&mut cx, window, Width::Narrow, false);
 		assert!(folded.is_empty(), "folded strip at 720 by {height}:\n{}", folded.join("\n"));
+		// The folded strip always shows the problem itself, not only its key.
+		let line_h = cx.update(|cx| f32::from(cx.look().tokens.type_.reading.line));
+		let shown = cx.update_window(window, |_, window, _| window.try_find(reg("clip:lesson:problem-excerpt")).map(|found| f32::from(found.bounds().size.height))).unwrap();
+		assert!(shown.is_some_and(|h| h >= 2. * line_h - 1.), "the folded strip at 720 by {height} shows {shown:?} of the problem, under two lines");
 		click_in_sight(&mut cx, window, ctl("lesson", "turn-whole"));
 		play_for(&mut cx, window, 400);
 		settle(&mut cx, window);

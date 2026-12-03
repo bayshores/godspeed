@@ -29,10 +29,11 @@ use gs_engine::turn::call_ids::collect_tool_call_ids;
 use gs_engine::turn::events::AgentEvent;
 use gs_engine::turn::session_turn::{SessionTurn, SessionTurnSpec, TextCheck};
 use gs_engine::turn::ui_stream::{SettleError, TurnSpec, run_pi_turn};
-use gs_json::{Json, json, stringify};
+use gs_json::{Json, json};
 use parking_lot::Mutex;
 
 use super::attachments::{AttachmentError, store_attachments};
+use super::chat_reply::{ChatReply, ReplyBody};
 use super::compaction::{CompactionDeps, ensure_compacted, kick_compaction, summarize_at_tokens};
 use super::dismissal_park::{apply_parked_dismissal, log_parked_dismissal};
 use super::homework::due_today_line_for;
@@ -62,54 +63,6 @@ const UPDATE_FLUSH_MS: i64 = 100;
 const NOT_SAVED: &str = "Your input could not be saved. Please try again.";
 /// Ask Teacher on a question from earlier that is no longer the open one.
 pub const REVIEW_NOT_OPEN: &str = "That question from earlier is not open";
-
-/// What a turn request answers, like the TS `Response`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ChatReply {
-	pub status: u16,
-	pub body: ReplyBody,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum ReplyBody {
-	Json(Json),
-	Text(String),
-	/// A throw: the route's empty 500.
-	Empty,
-}
-
-impl ChatReply {
-	fn json(status: u16, body: Json) -> ChatReply {
-		ChatReply { status, body: ReplyBody::Json(body) }
-	}
-
-	fn error(status: u16, message: &str) -> ChatReply {
-		ChatReply::json(status, json!({ "error": message }))
-	}
-
-	fn ok_json() -> ChatReply {
-		ChatReply::json(200, json!({ "ok": true }))
-	}
-
-	fn thrown(err: impl std::fmt::Display) -> ChatReply {
-		eprintln!("chat turn error: {err}");
-		ChatReply { status: 500, body: ReplyBody::Empty }
-	}
-
-	/// `Response.ok`.
-	pub fn ok(&self) -> bool {
-		(200..300).contains(&self.status)
-	}
-
-	/// `await response.text()`.
-	pub fn text(&self) -> String {
-		match &self.body {
-			ReplyBody::Json(body) => stringify(body),
-			ReplyBody::Text(text) => text.clone(),
-			ReplyBody::Empty => String::new(),
-		}
-	}
-}
 
 /// What a message to the old Talk chat answers.
 const TALK_REPLACED: &str = "Talk was replaced by the Ask page's chats";
@@ -166,7 +119,7 @@ async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput) -> ChatReply {
 		let reader = if ChatKind::of(&record) == ChatKind::Talk { PdfReader::OwnTools } else { PdfReader::PdfTool };
 		match store_attachments(files, reader, &mut save) {
 			Ok(parts) => attachments = parts,
-			Err(AttachmentError::Input(err)) => return ChatReply::error(400, &err.0),
+			Err(AttachmentError::Input(err)) => return ChatReply::refusal(400, &err.0),
 			Err(AttachmentError::Save(err)) => return ChatReply::thrown(err),
 		}
 	}
@@ -544,6 +497,7 @@ pub(crate) fn wire(app: &Arc<App>) {
 #[cfg(test)]
 mod tests {
 	use gs_base::clock;
+	use gs_json::stringify;
 
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
@@ -560,6 +514,18 @@ mod tests {
 
 	fn saved(app: &App, chat_id: &str, text: &str) -> bool {
 		app.stores.chats.get_chat(chat_id).is_some_and(|record| stringify(&record["messages"]).contains(text))
+	}
+
+	#[tokio::test(flavor = "multi_thread")]
+	async fn only_a_refusal_worded_for_the_learner_gives_its_sentence() {
+		let root = scratch_dir("chat-refusal");
+		let app = test_app(&root);
+		let chat_id = lesson(&app);
+		let file = ChatAttachment { name: "b.pdf".to_owned(), mime_type: "application/pdf".to_owned(), data: String::new() };
+		let bad_file = handle_chat_input(&app, &chat_id, TurnInput::Chat(ChatInput::Text { text: "Look".to_owned(), attachments: Some(vec![file]), about: None })).await;
+		assert_eq!((bad_file.status, bad_file.learner_sentence().as_deref()), (400, Some("b.pdf is not a PDF.")));
+		let unknown = handle_chat_input(&app, "no-such-chat", text("Hi")).await;
+		assert_eq!((unknown.status, unknown.learner_sentence()), (404, None));
 	}
 
 	#[tokio::test(flavor = "multi_thread")]

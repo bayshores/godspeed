@@ -331,7 +331,7 @@ fn whole_problem_shows_when_the_drawn_part_is_taller_than_the_folded_excerpt() {
 		settle(&mut cx, window);
 		let (strip, excerpt, key) = cx
 			.update_window(window, |_, window, _| {
-				(window.find(reg("lesson:problem-strip")).bounds(), window.find(reg("lesson:problem-excerpt")).bounds(), window.try_find(ctl("lesson", "turn-whole")).is_some())
+				(window.find(reg("lesson:problem-strip")).bounds(), window.find(reg("clip:lesson:problem-excerpt")).bounds(), window.try_find(ctl("lesson", "turn-whole")).is_some())
 			})
 			.unwrap();
 		headless::picture(&mut cx, window, &format!("strip-part-{}-beside-document", part.len()));

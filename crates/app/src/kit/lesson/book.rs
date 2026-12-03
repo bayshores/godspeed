@@ -9,7 +9,7 @@ use gpui_kit::{AnyElement, App, Entity, Hsla, Pixels, ScrollEvent, ScrollHandle,
 
 use super::figure::{figure, visual_figure};
 use super::foot::foot;
-use super::record::{answered, filed_card, plate, step_block, thinking_row};
+use super::record::{answered, aside, concluded, filed_card, plate, step_block, thinking_row};
 use super::seen::LessonSeen;
 use super::turn::{TurnParts, above, stuck};
 use super::wait::{WaitShow, wait_block};
@@ -241,6 +241,8 @@ pub(crate) fn reading_column(model: &LessonModel, seen: &LessonSeen, (space_colo
 				let card = filed_card(&block.tool_call_id, released, answered(&model.page, block, at, released, window, cx), window, cx);
 				(None, card, BLOCKS_APART)
 			}
+			Block::Concluded(block) => (None, concluded(&model.page, block, at, window, cx), BLOCKS_APART),
+			Block::Aside(line) => (None, aside(line, at, cx), BLOCKS_APART),
 			Block::Thinking { id, text } => (None, thinking_row(&model.page, id, &format!("thinking-{at}"), text, (true, false), window, cx), BLOCKS_APART),
 		};
 		let apart = if items.is_empty() { 0. } else { apart };

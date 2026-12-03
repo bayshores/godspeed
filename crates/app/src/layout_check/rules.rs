@@ -26,8 +26,8 @@ pub(super) struct Found {
 	around: Vec<String>,
 	path: Vec<ElementId>,
 	bounds: Bounds<Pixels>,
-	/// The part of it the clipping regions around it (`reg:scroll:`, `glide:`, `reg:activity`)
-	/// show: all of it outside one.
+	/// The part of it the clipping regions around it (`reg:scroll:`, `reg:pan:`, `reg:sideways:`,
+	/// `reg:clip:`, `glide:`, `reg:activity`) show: all of it outside one.
 	shown: Bounds<Pixels>,
 	/// True when the element sits inside a height `glide:` or a clipping `reg:activity` panel.
 	clipped_move: bool,
@@ -35,7 +35,7 @@ pub(super) struct Found {
 
 fn clips_region(id: &ElementId) -> bool {
 	let ElementId::Name(name) = id else { return false };
-	name.starts_with("reg:scroll:") || name.starts_with("reg:pan:") || name.starts_with("glide:") || region_base(name) == "reg:activity"
+	["reg:scroll:", "reg:pan:", "reg:sideways:", "reg:clip:", "glide:"].iter().any(|kind| name.starts_with(kind)) || region_base(name) == "reg:activity"
 }
 
 impl Found {
@@ -175,13 +175,18 @@ fn overlap(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
 }
 
 /// Rule 3: a text not marked cut lies inside its nearest control or region; inside a scrolling
-/// region only across, since the rest is reached by scrolling.
+/// region only across, since the rest is reached by scrolling, and not at all in a wide formula's
+/// sideways scroll (`reg:sideways:`) or a box that clips on purpose (`reg:clip:`, made only by
+/// `kit::clipping`). Drawn math counts as text (`txt:math`).
 pub(super) fn no_text_cut_off(found: &[Found]) -> Vec<String> {
 	found
 		.iter()
 		.filter(|element| element.is(TEXTS))
 		.filter_map(|text| {
 			let holder = found.iter().filter(|other| other.is(&["ctl:", "reg:"]) && text.inside(other)).max_by_key(|other| other.path.len())?;
+			if holder.name.starts_with("reg:sideways:") || holder.name.starts_with("reg:clip:") {
+				return None;
+			}
 			let (t, h) = (text.bounds, holder.bounds);
 			let across = t.left() >= h.left() - px(SLACK) && t.right() <= h.right() + px(SLACK);
 			// Exempt vertical clipping only when a height glide sits strictly between the holder
@@ -441,6 +446,35 @@ mod tests {
 		let path: Vec<ElementId> = path.iter().map(|part| ElementId::Name((*part).to_owned().into())).collect();
 		let around = path[..path.len().saturating_sub(1)].iter().filter_map(kit_name).collect();
 		Found { name: name.to_owned(), around, path, bounds, shown: bounds, clipped_move: false }
+	}
+
+	#[test]
+	fn cut_off_math_fails_unless_it_scrolls_sideways_or_its_box_clips_on_purpose() {
+		let wide_math_in = |holder: &str| {
+			vec![found_item(holder, &[holder], (0., 0., 300., 40.)), found_item("txt:math", &[holder, "txt:math"], (0., 0., 520., 30.))]
+		};
+		assert_eq!(no_text_cut_off(&wide_math_in("reg:lesson:card")).len(), 1, "math past its card fails");
+		assert!(no_text_cut_off(&wide_math_in("reg:sideways:math-1-0")).is_empty(), "a formula's own sideways scroll lets it through");
+		assert!(no_text_cut_off(&wide_math_in("reg:clip:lesson:answered-0")).is_empty(), "a deliberate clip lets it through");
+		assert_eq!(no_text_cut_off(&wide_math_in("reg:pan:cheat-sheet:plane")).len(), 1, "a pan surface is no exemption");
+	}
+
+	#[test]
+	fn a_clip_name_is_set_only_with_its_clip() {
+		let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+		let mut bare = Vec::new();
+		let mut dirs = vec![src];
+		while let Some(dir) = dirs.pop() {
+			for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+				let path = entry.path();
+				if path.is_dir() {
+					dirs.push(path);
+				} else if std::fs::read_to_string(&path).is_ok_and(|text| text.contains(".id(reg(\"clip:") || text.contains(".id(reg(&format!(\"clip:")) {
+					bare.push(path.display().to_string());
+				}
+			}
+		}
+		assert!(bare.is_empty(), "name a clipping box with kit::clipping, which also clips: {bare:?}");
 	}
 
 	#[test]

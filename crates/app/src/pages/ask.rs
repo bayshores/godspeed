@@ -15,7 +15,7 @@ use crate::derive::learner_files::LearnerFile;
 use crate::derive::talk::EarlierWord;
 use crate::derive::activity::{Ago, ago, ago_label};
 use crate::derive::effort::{EffortChoice, effort_choices};
-use crate::derive::talk::{Speaker, TalkLine, shown_model};
+use crate::derive::talk::{FailLine, Speaker, TalkLine, shown_model, talk_error};
 use crate::frame::Frame;
 use crate::pages::Place;
 use crate::pages::ask_next::NextChat;
@@ -60,7 +60,7 @@ pub(crate) struct AskModel {
 	pub(crate) asks_date: bool,
 	pub(crate) running: bool,
 	pub(crate) desk: Option<AskDesk>,
-	pub(crate) failure: Option<SharedString>,
+	pub(crate) failure: Option<FailLine>,
 	pub(crate) writing: Entity<WritingBox>,
 	pub(crate) can_send: bool,
 	pub(crate) models: Vec<Model>,
@@ -229,7 +229,7 @@ pub(crate) struct AskPage {
 	pub(super) running: bool,
 	pub(super) sending: bool,
 	pub(super) desk: Option<AskDesk>,
-	pub(super) failure: Option<SharedString>,
+	pub(super) failure: Option<FailLine>,
 	pub(super) writing: Entity<WritingBox>,
 	/// The picks for the next new chat, kept across runs.
 	pub(super) next_chat: Option<NextChat>,
@@ -493,7 +493,7 @@ impl AskPage {
 		self.chat_effort = load.effort;
 		self.asks_date = load.asks_date;
 		self.running = load.running;
-		self.failure = load.failure;
+		self.failure = load.failure.as_deref().map(talk_error);
 		self.sync_approvals(&load.desk);
 		self.desk = Some(load.desk);
 		self.rebuild_thread(&load.lines, cx);

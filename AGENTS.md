@@ -81,9 +81,10 @@ Keep godspeed small, tidy and easy to read. The checks below enforce these rules
 - Comments are short and say why, not what. No dates or history in code; git and `docs/` keep history. Trim old ones in code you change.
 
 **Done means clean**
-- `npm run check` passes: typecheck (unused variables and parameters are errors), tests, lint, `npm run deadcode` (knip) and `npm run rust:check` (cargo test, clippy, cargo machete). CI runs the same.
+- `npm run check` passes: typecheck (unused variables and parameters are errors), tests, lint, `npm run deadcode` (knip) and `npm run rust:check` (cargo test, clippy, cargo machete). CI runs it on every branch push. On the Mac, run only the tests of what you changed, and every heavy job through `node scripts/heavy.mjs` (`docs/development.md`, Heavy jobs on the Mac).
 - `main` takes a commit only after CI's `quality` job passed on it: push the branch, wait for it, then move `main` (steps in `docs/checks.md`). Never skip a git hook with `--no-verify`.
 - A check lets something through only by a list in `tests/repo/exceptions/`, and a list only shrinks. Growing one needs a `Ratchet: <list>, <reason>` line in the commit message.
+- A branch push runs only CI's Linux `quality` job. Mac-only code (the gpui layout gate, `#[cfg(target_os = "macos")]`) is checked before landing by step 2 of `docs/checks.md` on the Mac.
 - The Mac check does not build Rust code behind a Windows or Linux condition (`#[cfg(windows)]`, `demo_webview.rs`, `crates/shell/src/linux/`). After touching such a file, the change is finished only when CI's check job is green, or the same lint passed on the build box.
 - `npm run check` does not run `npm run layout`, whose stand-in helper (`scripts/layout-helper.mjs`, started through `LH_CLAUDE_HELPER` in a debug build) plays every lesson. After changing what the teacher is sent or refused (a tool refusal, a reply sent back, a work item, a lesson tool), run `npm run layout` on the Mac before merging.
 - Before calling a change finished, reread the diff and cut anything unused, duplicated or over-built. Ask of each new piece: is this data already loaded somewhere, does a helper already do this, does the server already know this, can two copies disagree?

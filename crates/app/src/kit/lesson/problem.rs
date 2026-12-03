@@ -6,6 +6,9 @@
 //!   open to its text, up to its cap, scrolling there, and then reads "Less".
 //! - A printed problem page carries "As printed" and "Enlarge" in the sheet's head row.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
@@ -21,11 +24,11 @@ use crate::kit::pixel;
 use crate::kit::scroll_edges::{SCROLL_GUTTER, with_edge_fades};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, in_role};
-use crate::kit::{ctl, reg, reg_fills};
+use crate::kit::{clipping, ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide;
 use crate::pages::lesson::{Enlarged, LessonPage};
-use crate::reading::math_line;
+use crate::reading::{column_width, math_line, math_line_within, width_sensor};
 use crate::records::lesson_sheets::{OpenProblem, ProblemChoices};
 
 /// Inputs for drawing the open problem's sheet.
@@ -52,7 +55,7 @@ pub(crate) struct StripFold {
 	pub(crate) folded: bool,
 	/// The most the problem takes open; past it the problem scrolls inside the strip.
 	pub(crate) open_cap: f32,
-	/// The whole lines of the current part the folded strip shows; none leaves its head alone.
+	/// The whole lines of the current part the folded strip shows, never fewer than two.
 	pub(crate) lines: usize,
 }
 
@@ -75,7 +78,7 @@ pub(crate) fn excerpt_hides(problem: &OpenProblem, lines: usize, line_h: f32, pa
 	if problem.choices.is_some() {
 		return false;
 	}
-	if lines == 0 || paragraphs(problem).count() > 1 || problem.figure.is_some() || problem.piece.as_ref().and_then(|p| p.bytes.as_ref()).is_some() {
+	if paragraphs(problem).count() > 1 || problem.figure.is_some() || problem.piece.as_ref().and_then(|p| p.bytes.as_ref()).is_some() {
 		return true;
 	}
 	part_h.is_none_or(|drawn| drawn > line_h * lines as f32 + 1.)
@@ -84,6 +87,24 @@ pub(crate) fn excerpt_hides(problem: &OpenProblem, lines: usize, line_h: f32, pa
 /// The current part's height as the last frame drew it, in the folded excerpt or the open problem.
 fn part_height(window: &mut Window, cx: &mut App) -> Entity<Option<f32>> {
 	window.use_keyed_state("lesson:problem-part-h", cx, |_, _| None)
+}
+
+/// The current part's mark: its rule and the gap after it.
+const PART_INDENT: f32 = 14.;
+
+/// What a problem's text is drawn with: the current part's mark, and the width of its column,
+/// measured into `width` (telling `page` when it changes) so its math fits the sheet.
+#[derive(Clone, Copy)]
+struct TextColumn<'a> {
+	accent: Hsla,
+	width: &'a Arc<AtomicU32>,
+	page: &'a Entity<LessonPage>,
+}
+
+impl TextColumn<'_> {
+	fn sensor(self) -> AnyElement {
+		width_sensor(self.width.clone(), self.page.downgrade())
+	}
 }
 
 /// `part` at its whole height, which is written to `part_h` after each layout.
@@ -106,6 +127,7 @@ fn measured(part: AnyElement, part_h: Entity<Option<f32>>) -> AnyElement {
 /// The open problem's sheet: the card in a wide room, the strip in one column.
 pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let part_h = part_height(window, cx);
+	let width = column_width("lesson:problem-text-w", window, cx);
 	let drawn = *part_h.read(cx);
 	let tokens = &cx.look().tokens;
 	let line_h = f32::from(tokens.type_.reading.line);
@@ -148,7 +170,8 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 			.children(fold_key)
 	});
 
-	let body = problem_body(problem, pane.printed, spot, &part_h, cx);
+	let column = TextColumn { accent: spot, width: &width, page: pane.page };
+	let body = problem_body(problem, pane.printed, column, &part_h, cx);
 	// The folded strip shows text only, so its figure is not drawn.
 	let folded = pane.strip.is_some_and(|fold| fold.folded);
 	let figure = problem.figure.as_ref().filter(|_| !folded).map(|fig| visual_figure(pane.page, fig, "problem-figure", spot, cx));
@@ -158,7 +181,7 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 
 	if let Some(fold) = pane.strip {
 		let shown = if fold.folded {
-			excerpt(problem, pane.printed, spot, (fold.lines, &part_h), cx)
+			excerpt(problem, pane.printed, column, (fold.lines, &part_h), cx)
 		} else {
 			let scroller = div().id(reg("scroll:lesson:problem")).w_full().max_h(px(fold.open_cap)).overflow_y_scroll().track_scroll(pane.scroll).child(inner).test_support();
 			Some(with_edge_fades(scroller, pane.scroll, sheet_bg).into_any_element())
@@ -203,29 +226,28 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 }
 
 /// The folded strip's still excerpt: `lines` whole lines of the current part (or the top of a
-/// printed page), cut at a line's foot with no fade. None with no lines to show.
-fn excerpt(problem: &OpenProblem, printed: bool, accent: Hsla, (lines, part_h): (usize, &Entity<Option<f32>>), cx: &mut App) -> Option<AnyElement> {
-	if lines == 0 {
-		return None;
-	}
+/// printed page), cut at a line's foot with no fade. None for a problem with no text.
+fn excerpt(problem: &OpenProblem, printed: bool, column: TextColumn<'_>, (lines, part_h): (usize, &Entity<Option<f32>>), cx: &mut App) -> Option<AnyElement> {
 	let line_h = f32::from(cx.look().tokens.type_.reading.line);
 	let shown: AnyElement = if problem.piece.as_ref().and_then(|p| p.bytes.as_ref()).is_some() {
-		problem_body(problem, printed, accent, part_h, cx)
+		problem_body(problem, printed, column, part_h, cx)
 	} else {
 		let (at, para) = current_paragraph(problem)?;
-		measured(paragraph(problem, at, para, accent, cx), part_h.clone())
+		v_flex().w_full().child(column.sensor()).child(measured(paragraph(problem, at, para, column, cx), part_h.clone())).into_any_element()
 	};
-	Some(v_flex().id(reg("lesson:problem-excerpt")).w_full().max_h(px(line_h * lines as f32)).overflow_hidden().child(shown).test_support().into_any_element())
+	Some(clipping(v_flex(), "lesson:problem-excerpt").w_full().max_h(px(line_h * lines as f32)).child(shown).test_support().into_any_element())
 }
 
-/// One paragraph of a problem's statement, the part the learner is on marked at its left.
-fn paragraph(problem: &OpenProblem, at: usize, para: &str, accent: Hsla, cx: &App) -> AnyElement {
+/// One paragraph of a problem's statement, the part the learner is on marked at its left, its
+/// math fitted to the text column `width`.
+fn paragraph(problem: &OpenProblem, at: usize, para: &str, TextColumn { accent, width, .. }: TextColumn<'_>, cx: &App) -> AnyElement {
 	let active_part = problem.part.as_deref().is_some_and(|part| matches_part_prefix(para, part));
-	let line = in_role(Role::Reading, cx.look().tokens.text.one, cx).w_full().child(math_line(("lesson-problem", at), SharedString::from(para.to_owned())));
-	if active_part { div().w_full().pl(px(12.)).border_l_2().border_color(accent).child(line).into_any_element() } else { line.into_any_element() }
+	let room = if active_part { Arc::new(AtomicU32::new((f32::from_bits(width.load(Ordering::Relaxed)) - PART_INDENT).to_bits())) } else { width.clone() };
+	let line = in_role(Role::Reading, cx.look().tokens.text.one, cx).w_full().child(math_line_within(("lesson-problem", at), SharedString::from(para.to_owned()), room));
+	if active_part { div().w_full().pl(px(PART_INDENT - 2.)).border_l_2().border_color(accent).child(line).into_any_element() } else { line.into_any_element() }
 }
 
-fn problem_body(problem: &OpenProblem, printed: bool, accent: Hsla, part_h: &Entity<Option<f32>>, cx: &mut App) -> AnyElement {
+fn problem_body(problem: &OpenProblem, printed: bool, column: TextColumn<'_>, part_h: &Entity<Option<f32>>, cx: &mut App) -> AnyElement {
 	// Set into the strip's or card's sheet, the page is inked on the well, as in the reading column.
 	let well = cx.look().tokens.surface.well;
 	if let Some(piece) = &problem.piece
@@ -247,11 +269,11 @@ fn problem_body(problem: &OpenProblem, printed: bool, accent: Hsla, part_h: &Ent
 	let shown: Vec<AnyElement> = paragraphs(problem)
 		.enumerate()
 		.map(|(at, para)| {
-			let drawn = paragraph(problem, at, para, accent, cx);
+			let drawn = paragraph(problem, at, para, column, cx);
 			if Some(at) == current { measured(drawn, part_h.clone()) } else { drawn }
 		})
 		.collect();
-	v_flex().id(reg("lesson:problem-statement")).w_full().gap(px(10.)).children(shown).test_support().into_any_element()
+	v_flex().id(reg("lesson:problem-statement")).w_full().gap(px(10.)).child(column.sensor()).children(shown).test_support().into_any_element()
 }
 
 fn matches_part_prefix(paragraph: &str, part: &str) -> bool {

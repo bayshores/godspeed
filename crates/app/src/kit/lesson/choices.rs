@@ -23,7 +23,7 @@ use crate::look::ActiveLook as _;
 use crate::motion::moment::Moment;
 use crate::motion::{self, Travel};
 use crate::pages::lesson::{Answer, Asking, LessonPage};
-use crate::reading::math_line;
+use crate::reading::{has_math, math_line};
 
 /// The least width a choice takes beside the others; narrower, the four make a two by two grid.
 const SIDE_BY_SIDE: f32 = 150.;
@@ -187,8 +187,7 @@ fn row(
 		Mark::Wrong => div().opacity(shown).child(PixelIcon::new(PixelGlyph::Close).color(tokens.status.wrong)).into_any_element(),
 	};
 	let lead = div().w(px(20.)).flex_none().flex().items_center().justify_center().child(lead_mark);
-	let has_math = label.contains('$') || label.contains("\\(") || label.contains("\\[");
-	let label_el: AnyElement = if has_math {
+	let label_el: AnyElement = if has_math(label) {
 		in_role(Role::Talk, text_ink, cx).child(math_line(("lesson-choice", at), label.to_owned())).into_any_element()
 	} else {
 		Words::new(label.to_owned(), Role::Talk, text_ink).named("lesson", &thing).wraps().into_any_element()

@@ -3,7 +3,7 @@
 //! an accurate baseline, scrolling horizontally if even the floor exceeds the column.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ElementId, Hsla, Pixels, Window, canvas, div, size};
+use gpui_kit::{App, ElementId, Hsla, Pixels, TestSupportExt as _, Window, canvas, div, size};
 
 use super::Laid;
 use super::paint::paint;
@@ -61,7 +61,8 @@ impl RenderOnce for Formula {
 		let height = self.box_height();
 		let Self { laid, em, color, clip_width } = self;
 		let area = size((em * laid.width()).ceil().max(gpui_kit::px(1.)), height);
-		let drawn = div().flex_none().w(area.width).h(area.height).child(
+		// A text to the layout rules, so a formula drawn wider than the box it sits in is caught.
+		let drawn = div().id("txt:math").flex_none().w(area.width).h(area.height).test_support().child(
 			canvas(
 				|_, _, _| {},
 				move |bounds, (), window, cx| paint(&laid, bounds.origin, em, color, window, cx),
@@ -70,12 +71,13 @@ impl RenderOnce for Formula {
 		);
 		match clip_width {
 			Some((owner, place, max_width)) => div()
-				.id(ElementId::Name(format!("inline-math-{owner}-{place}").into()))
+				.id(ElementId::Name(format!("reg:sideways:math-{owner}-{place}").into()))
 				.flex_none()
 				.w(max_width)
 				.h(area.height)
 				.overflow_x_scroll()
 				.child(drawn)
+				.test_support()
 				.into_any_element(),
 			None => drawn.into_any_element(),
 		}
@@ -87,7 +89,7 @@ mod tests {
 	use gpui_kit::component::ActiveTheme as _;
 	use gpui_kit::component::v_flex;
 	use gpui_kit::test::TestWindowExt as _;
-	use gpui_kit::{Context, TestSupportExt as _, px};
+	use gpui_kit::{Context, px};
 
 	use super::*;
 	use crate::headless;

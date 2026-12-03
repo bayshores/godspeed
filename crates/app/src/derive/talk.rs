@@ -147,16 +147,33 @@ pub(crate) fn asks_date(messages: &[Json]) -> bool {
 	has_words && asked
 }
 
+/// What the learner reads when the server turned their input away.
+pub(crate) const NOT_SENT: &str = "Your message didn't go through.";
+
 /// Classifies a turn failure into the plain sentence and retry action shown above the writing row.
-pub(crate) fn talk_error(message: &str) -> (SharedString, Option<TalkRetry>) {
+pub(crate) fn talk_error(message: &str) -> FailLine {
 	let lower = message.to_ascii_lowercase();
 	if lower.contains("connection") || lower.contains("stream") || lower.contains("lost") || lower.contains("disconnect") {
-		return (SharedString::from("The app lost its connection to the reply."), Some(TalkRetry::Read));
+		return FailLine { sentence: "The app lost its connection to the reply.".into(), retry: Some(TalkRetry::Read) };
 	}
 	if lower.contains("not saved") || lower.contains("could not be saved") || lower.contains("didn't go through") || lower.contains("busy") || lower.contains("running") {
-		return (SharedString::from("Your message didn't go through."), None);
+		return FailLine::said(NOT_SENT);
 	}
-	(SharedString::from("The reply stopped with an error."), Some(TalkRetry::Again))
+	FailLine { sentence: "The reply stopped with an error.".into(), retry: Some(TalkRetry::Again) }
+}
+
+/// The failure line over a writing row: its sentence, and the key that fixes it, if one does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FailLine {
+	pub(crate) sentence: SharedString,
+	pub(crate) retry: Option<TalkRetry>,
+}
+
+impl FailLine {
+	/// A sentence already worded for the learner, with no key.
+	pub(crate) fn said(sentence: impl Into<SharedString>) -> Self {
+		FailLine { sentence: sentence.into(), retry: None }
+	}
 }
 
 /// Priority status for a chat row: `NeedsYou` wins over `Working`, which wins over `Idle`.
@@ -263,9 +280,9 @@ mod tests {
 
 	#[test]
 	fn talk_error_and_model_labels_match_expected_wording() {
-		assert_eq!(talk_error("Stream connection lost").1, Some(TalkRetry::Read));
-		assert_eq!(talk_error("Your input could not be saved.").1, None);
-		assert_eq!(talk_error("model error").1, Some(TalkRetry::Again));
+		assert_eq!(talk_error("Stream connection lost").retry, Some(TalkRetry::Read));
+		assert_eq!(talk_error("Your input could not be saved.").retry, None);
+		assert_eq!(talk_error("model error").retry, Some(TalkRetry::Again));
 
 		let row = |id: &str, name: &str, default: bool| Model { id: id.into(), name: name.into(), default, efforts: Vec::new(), default_effort: None };
 		let models = vec![row("sonnet", "Sonnet 4.5", true), row("opus", "Opus 4.5", false)];

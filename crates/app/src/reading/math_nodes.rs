@@ -13,7 +13,7 @@ use gpui_kit::component::text::{
 	InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView, markdown_ast,
 };
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Pixels, SharedString, WeakEntity, Window, canvas, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Pixels, SharedString, TestSupportExt as _, WeakEntity, Window, canvas, div, px};
 
 use super::repair::{repair_math_for_display, transform_math_delimiters};
 use crate::math::{Formula, Laid, Placement, lay_out};
@@ -42,6 +42,12 @@ pub(crate) fn with_math(view: TextView, tally: &Arc<MathTally>, width: Option<Ar
 	view.plugin(InlineMath { tally: tally.clone(), width, owner }).plugin(DisplayMath { tally: tally.clone(), owner })
 }
 
+/// A column's measured width, kept under `key` across frames, for `width_sensor` to write and
+/// `math_line_within` to read.
+pub(crate) fn column_width(key: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Arc<AtomicU32> {
+	window.use_keyed_state(key, cx, |_, _| Arc::new(AtomicU32::new(0))).read(cx).clone()
+}
+
 /// Zero-height width sensor that stores a column's width for `InlineMath` and notifies `owner`
 /// once when the column resizes, asking zero frames at rest.
 pub(crate) fn width_sensor<T: 'static>(width: Arc<AtomicU32>, owner: WeakEntity<T>) -> AnyElement {
@@ -64,16 +70,36 @@ pub(crate) fn width_sensor<T: 'static>(width: Arc<AtomicU32>, owner: WeakEntity<
 	.into_any_element()
 }
 
+/// Whether text a tool wrote holds math to draw: `$..$`, `\(..\)` or `\[..\]`.
+pub(crate) fn has_math(text: &str) -> bool {
+	text.contains('$') || text.contains("\\(") || text.contains("\\[")
+}
+
 /// A short tool-authored text with its math drawn (a question, an answer in the record, a question
 /// on Progress): applies display-only recovery and legacy delimiter conversion before parsing.
 pub(crate) fn math_line(id: impl Into<ElementId>, text: impl Into<SharedString>) -> TextView {
-	let id = id.into();
+	line_with_math(id.into(), text.into(), None)
+}
+
+/// `math_line` in a column whose width `width_sensor` measures into `width`: its inline formulas
+/// scale to stay inside the column rather than the window.
+pub(crate) fn math_line_within(id: impl Into<ElementId>, text: impl Into<SharedString>, width: Arc<AtomicU32>) -> TextView {
+	line_with_math(id.into(), text.into(), Some(width))
+}
+
+/// A tool-written text whose math fits the column it is drawn in: `math_line_within` with its own
+/// `width_sensor`, the width kept under `key`.
+pub(crate) fn fitted_math<T: 'static>(key: &str, text: impl Into<SharedString>, owner: WeakEntity<T>, window: &mut Window, cx: &mut App) -> gpui_kit::Div {
+	let width = column_width(ElementId::Name(format!("{key}:w").into()), window, cx);
+	div().w_full().min_w_0().child(width_sensor(width.clone(), owner)).child(math_line_within(ElementId::Name(key.to_owned().into()), text, width))
+}
+
+fn line_with_math(id: ElementId, raw: SharedString, width: Option<Arc<AtomicU32>>) -> TextView {
 	let mut hasher = DefaultHasher::new();
 	id.hash(&mut hasher);
 	let owner = hasher.finish();
-	let raw = text.into();
 	let prepared = transform_math_delimiters(&repair_math_for_display(raw.as_ref()));
-	with_math(TextView::markdown(id, prepared), &Arc::default(), None, owner)
+	with_math(TextView::markdown(id, prepared), &Arc::default(), width, owner)
 }
 
 /// Lays a formula out and notes how it went. The node's text stays the formula's source with its
@@ -153,12 +179,16 @@ impl MarkdownPlugin for DisplayMath {
 			Some(Ok(laid)) => Formula::new(laid.clone(), text.font_size.to_pixels(window.rem_size()), text.color).into_any_element(),
 			_ => node.as_text().to_string().into_any_element(),
 		};
+		// The row lets the inner box take the formula's width, so a wide one scrolls from its start
+		// instead of spilling past both edges; a narrow one centres.
 		div()
-			.id(ElementId::Name(format!("display-math-{}-{place}", self.owner).into()))
+			.id(ElementId::Name(format!("reg:sideways:math-display-{}-{place}", self.owner).into()))
 			.w_full()
 			.min_w_0()
+			.flex()
 			.overflow_x_scroll()
 			.py_1()
-			.child(div().min_w_full().flex().justify_center().child(drawn))
+			.child(div().flex_none().min_w_full().flex().justify_center().child(drawn))
+			.test_support()
 	}
 }

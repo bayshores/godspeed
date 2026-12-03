@@ -17,7 +17,8 @@ use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::pages::Place;
 use crate::pages::lesson::{Answer, Waits};
-use crate::records::lesson::{PendingQuestion, RecordItem};
+use crate::records::lesson::PendingQuestion;
+use crate::records::lesson_items::RecordItem;
 use crate::records::lesson_questions::{build_pending_question, review_pending_question};
 use crate::view_state::ViewStateStore;
 
@@ -312,7 +313,7 @@ fn attachment_tray_refuses_heic_and_removes_waiting_files() {
 fn earlier_turn_thinking_toggles_per_row_and_globally_with_cmd_t() {
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 	let mut record = super::lesson_fixture::after_choice_record();
-	record.items.push(crate::records::lesson::RecordItem::Thinking {
+	record.items.push(crate::records::lesson_items::RecordItem::Thinking {
 		id: "pt_1".into(),
 		text: "Compare false-positive rate against prior.".into(),
 	});

@@ -15,7 +15,7 @@ use crate::kit::words::{Role, Words, in_role};
 use crate::look::ActiveLook as _;
 use crate::pages::lesson::LessonPage;
 use crate::reading::cite::{Source, number_marks};
-use crate::reading::math_line;
+use crate::reading::{has_math, math_line};
 
 /// The learner's kept sentence on a review question's topic, shown when available.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -226,7 +226,7 @@ pub(crate) fn answered_card(page: &Entity<LessonPage>, row: &FromEarlierRow, why
 }
 
 fn math_or_words(thing: &'static str, text: SharedString, role: Role, color: gpui_kit::Hsla, cx: &App) -> AnyElement {
-	if text.contains('$') || text.contains("\\(") || text.contains("\\[") {
+	if has_math(&text) {
 		in_role(role, color, cx).id(reg(&format!("lesson:{thing}"))).w_full().child(math_line(thing, text)).test_support().into_any_element()
 	} else {
 		Words::new(text, role, color).named("lesson", thing).wraps().into_any_element()

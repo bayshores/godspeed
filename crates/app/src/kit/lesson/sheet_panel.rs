@@ -4,6 +4,8 @@
 //! live on `EventKind::CheatSheetChanged`, and links to the full Cheat sheet page.
 
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -21,7 +23,7 @@ use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::pages::Place;
 use crate::pages::lesson::LessonPage;
-use crate::reading::math_line;
+use crate::reading::{column_width, math_line_within, width_sensor};
 use crate::records::lesson_panels::{SheetDeadline, SheetViewData};
 
 /// Inputs needed to render the docked Cheat sheet panel.
@@ -51,7 +53,8 @@ pub(crate) fn sheet_panel(view: SheetPanelView<'_>, window: &mut Window, cx: &mu
 	let bounds = PaneBounds { initial: DOCK_DEFAULT_W, min: DOCK_MIN_W, max: max_w };
 
 	let header = sheet_header(view.frame, view.page, &deadlines, picked_id.as_ref(), window, cx);
-	let body = sheet_body(sheet_view.as_ref(), &scroll, cx);
+	let text_w = column_width("lesson:sheet-panel-text-w", window, cx);
+	let body = sheet_body(sheet_view.as_ref(), &scroll, (&text_w, view.page), cx);
 	let tokens = &cx.look().tokens;
 	let inner = v_flex()
 		.id(reg_fills("lesson:sheet-panel", "docked cheat sheet panel fills the lesson height"))
@@ -119,22 +122,26 @@ fn sheet_header(
 	h_flex().w_full().flex_none().items_center().gap(px(6.)).px(px(12.)).py(px(10.)).child(left).children(open_full).child(close).into_any_element()
 }
 
-fn sheet_section_card(i: usize, heading: SharedString, body: SharedString, cx: &App) -> AnyElement {
+/// One section of the sheet, its math fitted to the cards' text width.
+fn sheet_section_card(i: usize, heading: SharedString, body: SharedString, width: &Arc<AtomicU32>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	v_flex()
 		.id(reg(&format!("sheet-panel:section-{i}")))
 		.w_full()
-		.p(px(12.))
+		.p(px(CARD_PAD))
 		.gap(px(6.))
 		.rounded(tokens.radius.row)
 		.bg(tokens.surface.page)
 		.child(Words::new(heading, Role::Ui, tokens.text.two).named("sheet-panel", &format!("sec-head-{i}")).medium())
-		.child(in_role(Role::Body, tokens.text.one, cx).w_full().child(math_line(("sheet-section", i), body)))
+		.child(in_role(Role::Body, tokens.text.one, cx).w_full().child(math_line_within(("sheet-section", i), body, width.clone())))
 		.test_support()
 		.into_any_element()
 }
 
-fn sheet_body(view: Option<&SheetViewData>, scroll: &ScrollHandle, cx: &App) -> AnyElement {
+/// The padding of a rule or section card, so its text is the body's width less twice this.
+const CARD_PAD: f32 = 12.;
+
+fn sheet_body(view: Option<&SheetViewData>, scroll: &ScrollHandle, (width, page): (&Arc<AtomicU32>, &Entity<LessonPage>), cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let Some(sheet) = view else {
 		return div()
@@ -176,15 +183,17 @@ fn sheet_body(view: Option<&SheetViewData>, scroll: &ScrollHandle, cx: &App) -> 
 		(None, n) if n > 0 => format!("Version {n}"),
 		(None, _) => "No PDF version yet".to_owned(),
 	};
-	items.push(Words::new(meta, Role::Ui, tokens.text.three).named("sheet-panel", "meta").into_any_element());
+	// The sensor under the meta line measures the cards' text width once for every rule and section.
+	let sensor = div().w_full().px(px(CARD_PAD)).child(width_sensor(width.clone(), page.downgrade()));
+	items.push(v_flex().w_full().child(Words::new(meta, Role::Ui, tokens.text.three).named("sheet-panel", "meta")).child(sensor).into_any_element());
 	if !sheet.rules.is_empty() {
 		let rule_rows = sheet.rules.iter().enumerate().map(|(i, rule)| {
 			div()
 				.w_full()
-				.p(px(10.))
+				.p(px(CARD_PAD))
 				.rounded(tokens.radius.row)
 				.bg(tokens.surface.page)
-				.child(in_role(Role::Body, tokens.text.one, cx).w_full().child(math_line(("sheet-rule", i), rule.clone())))
+				.child(in_role(Role::Body, tokens.text.one, cx).w_full().child(math_line_within(("sheet-rule", i), rule.clone(), width.clone())))
 		});
 		items.push(
 			v_flex()
@@ -198,7 +207,7 @@ fn sheet_body(view: Option<&SheetViewData>, scroll: &ScrollHandle, cx: &App) -> 
 		);
 	}
 	for (i, sec) in sheet.sections.iter().enumerate() {
-		items.push(sheet_section_card(i, sec.heading.clone(), sec.body.clone(), cx));
+		items.push(sheet_section_card(i, sec.heading.clone(), sec.body.clone(), width, cx));
 	}
 	if sheet.rules.is_empty() && sheet.sections.is_empty() && !sheet.running {
 		items.push(

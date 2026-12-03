@@ -10,7 +10,8 @@ use gs_core::spaces::work_weight::WeightTier;
 use gs_json::json;
 
 use crate::derive::lesson::Verdict;
-use crate::records::lesson::{AnsweredRecord, ApprovalItem, FigureData, LessonPlan, LessonRecord, PendingQuestion, PlanStep, RecordItem};
+use crate::records::lesson::{ApprovalItem, LessonPlan, LessonRecord, PendingQuestion, PlanStep};
+use crate::records::lesson_items::{AnsweredRecord, FigureData, RecordItem};
 use crate::records::lesson_approvals::{ApprovalKind, ApprovalSubject, ApprovalSubjectKind, PlanApprovalItem};
 use crate::records::lesson_questions::build_pending_question;
 
@@ -121,7 +122,7 @@ pub(super) fn arrival_record() -> LessonRecord {
 		pending: Some(choice_question()),
 		stop: None,
 		unstarted: false,
-		has_teacher_words: true,
+		teacher_spoke: true,
 		posed_problem: false,
 		open_problem: false,
 		sheet_labels: HashMap::from([(0, SharedString::from("1")), (1, SharedString::from("2"))]),
@@ -158,7 +159,7 @@ pub(super) fn empty_record() -> LessonRecord {
 		pending: None,
 		stop: None,
 		unstarted: false,
-		has_teacher_words: false,
+		teacher_spoke: false,
 		posed_problem: false,
 		open_problem: false,
 		sheet_labels: HashMap::new(),

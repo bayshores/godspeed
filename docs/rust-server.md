@@ -225,7 +225,7 @@ Demo iframes and plugin frames send `Sec-Fetch-Site: cross-site`, so their reque
 
 The contract lab replays recorded HTTP traffic from the last Node build against a server. It lives outside this repository, with its own README.
 
-1. Build a release server: `cargo build --release -p gs-server`.
+1. Build a release server: `node scripts/heavy.mjs "cargo build --release -p gs-server"`.
 2. Run a scenario on it from the lab:
 
 ```sh

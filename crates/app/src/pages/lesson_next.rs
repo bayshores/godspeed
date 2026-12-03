@@ -49,7 +49,7 @@ impl LessonPage {
 	pub(super) fn refresh_go(&mut self) {
 		let problem_list = self.has_problem_list();
 		let next_problem = self.homework.problem_list.iter().find(|p| !p.done).map(|p| p.number.as_str());
-		let go = go_ahead(self.kind, (problem_list, next_problem), self.teacher_spoke, self.posed_problem).map(SharedString::from);
+		let go = go_ahead(self.kind, (problem_list, next_problem), self.teacher_spoke, (self.posed_problem, self.homework.open_problem.is_some())).map(SharedString::from);
 		let free = self.teacher_spoke && self.work.is_none() && self.failure.is_none();
 		match &mut self.waits {
 			Waits::Nothing(Some(NextKey::Continue { stop_of: Some(_), words, line })) => {
@@ -66,7 +66,7 @@ impl LessonPage {
 	}
 }
 
-pub(super) fn derive_waits(pending: Option<PendingQuestion>, stop: Option<LessonStop>, unstarted: bool, has_teacher_words: bool, running: bool, has_failure: bool) -> Waits {
+pub(super) fn derive_waits(pending: Option<PendingQuestion>, stop: Option<LessonStop>, unstarted: bool, teacher_spoke: bool, running: bool, has_failure: bool) -> Waits {
 	if let Some(question) = pending {
 		return Waits::Asking(Box::new(Asking::new(question)));
 	}
@@ -86,7 +86,7 @@ pub(super) fn derive_waits(pending: Option<PendingQuestion>, stop: Option<Lesson
 	if unstarted {
 		return Waits::Nothing(Some(NextKey::Start));
 	}
-	if !has_teacher_words {
+	if !teacher_spoke {
 		return Waits::Nothing(Some(NextKey::StartAgain));
 	}
 	Waits::Nothing(None)

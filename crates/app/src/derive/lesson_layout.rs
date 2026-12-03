@@ -68,15 +68,19 @@ pub(crate) fn strip_open_cap(area_h: f32, foot_h: f32, chrome: f32) -> f32 {
 }
 
 /// How many whole lines `line_h` tall the folded strip shows: up to `FOLD_LINES`, fewer as the room
-/// shrinks so the conversation keeps `TALK_MIN_H`, down to none (the strip's head alone). Before the
-/// room is measured (`area_h` 0) it shows them all.
+/// shrinks so the conversation keeps `TALK_MIN_H`, but never fewer than `EXCERPT_MIN`: in a short
+/// window the conversation gives way before the problem leaves the page. Before the room is
+/// measured (`area_h` 0) it shows them all.
 pub(crate) fn excerpt_lines(area_h: f32, foot_h: f32, chrome: f32, line_h: f32) -> usize {
 	if area_h <= 0. {
 		return FOLD_LINES;
 	}
 	let room = area_h - foot_h - TALK_MIN_H - chrome;
-	((room / line_h).floor().max(0.) as usize).min(FOLD_LINES)
+	((room / line_h).floor().max(0.) as usize).clamp(EXCERPT_MIN, FOLD_LINES)
 }
+
+/// The fewest lines of the problem the folded strip shows.
+const EXCERPT_MIN: usize = 2;
 
 /// Whether a pinned problem is folded (`turn-fold-model.ts`): honors the learner's choice for this
 /// problem, otherwise folds once the learner has sent something so the teacher's reply has room.
@@ -341,7 +345,7 @@ mod tests {
 		assert_eq!(excerpt_lines(0., 120., 200., 28.), 4, "unmeasured shows all four");
 		assert_eq!(excerpt_lines(900., 120., 200., 28.), 4);
 		assert_eq!(excerpt_lines(540., 120., 200., 28.), 2);
-		assert_eq!(excerpt_lines(400., 120., 200., 28.), 0, "the head alone");
+		assert_eq!(excerpt_lines(400., 120., 200., 28.), 2, "a short room keeps two lines of the problem");
 	}
 
 	#[test]

@@ -6,13 +6,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::{AnyElement, Context, SharedString, Task, Window, px};
-use gs_core::messages::input_events::{ChatInput, TurnInput};
+use gs_core::messages::input_events::ChatInput;
 use gs_services::outcome::Stop;
 use gs_services::spaces::deadline_requests::not_yet;
 use gs_services::spaces::gaps::answer_gap as save_answer_gap;
 use gs_services::spaces::space_checks::undo_check;
 use gs_services::talk::create_talk_chat;
-use gs_services::turns::chat_handler::handle_chat_input;
 
 use super::Frame;
 use crate::bridge;
@@ -23,6 +22,7 @@ use crate::kit::home_overdue::{OverdueModel, overdue_notice};
 use crate::kit::notice::NoticeSpec;
 use crate::kit::space_check::{SpaceCheckMode, SpaceCheckView, space_check_card};
 use crate::pages::{Place, SpacePage};
+use crate::records::send::send_input;
 
 const CHECK_UNDONE_LEAVE: Duration = Duration::from_secs(3);
 
@@ -89,8 +89,7 @@ impl Frame {
 					.await
 					.map_err(|err| err.to_string())??;
 				let chat_id = chat["id"].str_or_empty().to_owned();
-				let reply = handle_chat_input(&app, &chat_id, TurnInput::Chat(ChatInput::Text { text: prompt, attachments: None, about: None })).await;
-				if reply.ok() { Ok(chat_id) } else { Err(reply.text()) }
+				send_input(&app, &chat_id, ChatInput::Text { text: prompt, attachments: None, about: None }).await.map(|()| chat_id)
 			},
 			move |frame, result, cx| {
 				frame.corner.asks.remove(&ask_id);

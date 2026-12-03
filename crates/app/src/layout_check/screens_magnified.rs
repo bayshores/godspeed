@@ -81,23 +81,61 @@ pub(super) fn scroll(at: Point<Pixels>, dy: f32) -> PlatformInput {
 	PlatformInput::Scroll(ScrollEvent { position: at, delta: ScrollDelta::Pixels(point(px(0.), px(dy))), modifiers: Modifiers::none(), touch_phase: TouchPhase::Moved, source: ScrollSource::Pointer })
 }
 
-/// How many pixels inside `bounds` differ between two pictures of one window.
-fn changed(a: &Picture, b: &Picture, bounds: Bounds<Pixels>) -> usize {
+/// The pixels inside `bounds` that differ between two pictures of one window, in points.
+fn changed(a: &Picture, b: &Picture, bounds: Bounds<Pixels>) -> Vec<Point<Pixels>> {
 	changed_outside(a, b, bounds, &[])
 }
 
-/// How many pixels inside `bounds` and outside every box in `skip` differ between two pictures.
-fn changed_outside(a: &Picture, b: &Picture, bounds: Bounds<Pixels>, skip: &[Bounds<Pixels>]) -> usize {
+/// The pixels inside `bounds` and outside every box in `skip` that differ between two pictures,
+/// in points.
+fn changed_outside(a: &Picture, b: &Picture, bounds: Bounds<Pixels>, skip: &[Bounds<Pixels>]) -> Vec<Point<Pixels>> {
 	let to_pixel = |at: Pixels| (f32::from(at) * a.scale).round() as u32;
 	let (right, bottom) = (to_pixel(bounds.right()).min(a.image.width()), to_pixel(bounds.bottom()).min(a.image.height()));
-	let skipped = |x: u32, y: u32| {
-		let at = point(px((x as f32 + 0.5) / a.scale), px((y as f32 + 0.5) / a.scale));
-		skip.iter().any(|part| part.contains(&at))
-	};
+	let at = |x: u32, y: u32| point(px((x as f32 + 0.5) / a.scale), px((y as f32 + 0.5) / a.scale));
 	(to_pixel(bounds.top())..bottom)
 		.flat_map(|y| (to_pixel(bounds.left())..right).map(move |x| (x, y)))
-		.filter(|&(x, y)| !skipped(x, y) && a.image.get_pixel(x, y).0.iter().zip(b.image.get_pixel(x, y).0).any(|(p, q)| p.abs_diff(q) > 8))
-		.count()
+		.filter(|&(x, y)| !skip.iter().any(|part| part.contains(&at(x, y))) && a.image.get_pixel(x, y).0.iter().zip(b.image.get_pixel(x, y).0).any(|(p, q)| p.abs_diff(q) > 8))
+		.map(|(x, y)| at(x, y))
+		.collect()
+}
+
+/// How many changed pixels are named, so even a page-wide change says itself quickly.
+const NAMED_PIXELS: usize = 2000;
+
+/// A failed comparison said in words: how many pixels changed, and for the parts holding most of
+/// the first `NAMED_PIXELS`, the count and first spot in each smallest visible part (its last two
+/// names), so one rare failure shows its cause.
+fn where_changed(cx: &mut HeadlessAppContext, window: AnyWindowHandle, changes: &[Point<Pixels>]) -> String {
+	let parts = cx
+		.update_window(window, |_, window, _| {
+			window
+				.elements()
+				.into_iter()
+				.filter(|el| el.visible())
+				.map(|el| {
+					let names: Vec<String> = el.path().iter().filter(|id| matches!(id, ElementId::Name(name) if !name.contains("::"))).map(ToString::to_string).collect();
+					(el.bounds(), names[names.len().saturating_sub(2)..].join(" > "))
+				})
+				.collect::<Vec<_>>()
+		})
+		.unwrap();
+	let area = |b: &Bounds<Pixels>| f32::from(b.size.width) * f32::from(b.size.height);
+	let named = |at: &Point<Pixels>| parts.iter().filter(|(bounds, _)| bounds.contains(at)).min_by(|(a, _), (b, _)| area(a).total_cmp(&area(b))).map_or_else(|| "no named part".to_owned(), |(_, name)| name.clone());
+	let mut by_part: Vec<(String, usize, Point<Pixels>)> = Vec::new();
+	for at in changes.iter().take(NAMED_PIXELS) {
+		let name = named(at);
+		match by_part.iter_mut().find(|(part, _, _)| *part == name) {
+			Some((_, count, _)) => *count += 1,
+			None => by_part.push((name, 1, *at)),
+		}
+	}
+	by_part.sort_by_key(|(_, count, _)| std::cmp::Reverse(*count));
+	let mut said: Vec<String> = by_part.iter().take(5).map(|(part, count, at)| format!("{count} in {part} from ({:.1}, {:.1})", f32::from(at.x), f32::from(at.y))).collect();
+	if by_part.len() > 5 {
+		said.push(format!("and {} more parts", by_part.len() - 5));
+	}
+	let of_first = if changes.len() > NAMED_PIXELS { format!(", of the first {NAMED_PIXELS}") } else { String::new() };
+	format!("{} pixels changed{of_first}: {}", changes.len(), said.join(", "))
 }
 
 /// Of the ink inside `bounds`, the share that is a blend of ink and background: the soft edge. Text
@@ -141,13 +179,15 @@ fn the_page_draws_magnified_while_the_bar_strip_and_activity_stay() {
 		magnify(&mut cx, window, &frame, cam);
 		let shown = headless::picture(&mut cx, window, &format!("magnified-{zoom}x"));
 		for (name, part) in [("strip", strip), ("Activity", activity)] {
-			assert_eq!(changed(&plain, &shown, part), 0, "the {name} changed at {zoom}x");
+			let changes = changed(&plain, &shown, part);
+			assert!(changes.is_empty(), "the {name} changed at {zoom}x: {}", where_changed(&mut cx, window, &changes));
 		}
 		let mut skip = plain_moving.clone();
 		let now_moving = shown_boxes(&mut cx);
 		assert_eq!(now_moving.len(), moving.len(), "the bar does not show its size word, date and clock at {zoom}x");
 		skip.extend(now_moving);
-		assert_eq!(changed_outside(&plain, &shown, bar, &skip), 0, "the top bar changed outside its size word, date and clock at {zoom}x");
+		let changes = changed_outside(&plain, &shown, bar, &skip);
+		assert!(changes.is_empty(), "the top bar changed outside its size word, date and clock at {zoom}x: {}", where_changed(&mut cx, window, &changes));
 		let drawn = magnifier::transform(cam, page.origin).apply_bounds(mark);
 		assert!(page.contains(&drawn.origin) && page.contains(&drawn.bottom_right()), "the wordmark is outside the page at {zoom}x: {drawn:?}");
 		let ink = headless::ink_in(&shown, drawn) as f32;
@@ -159,7 +199,8 @@ fn the_page_draws_magnified_while_the_bar_strip_and_activity_stay() {
 	}
 	magnify(&mut cx, window, &frame, magnifier::UNMAGNIFIED);
 	let back = headless::picture(&mut cx, window, "magnified-back-to-1x");
-	assert_eq!(changed(&plain, &back, page), 0, "the page did not come back as it was at 100%");
+	let changes = changed(&plain, &back, page);
+	assert!(changes.is_empty(), "the page did not come back as it was at 100%: {}", where_changed(&mut cx, window, &changes));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("magnifier:mini-map")).is_none()).unwrap(), "the mini-map stayed at 100%");
 }
 

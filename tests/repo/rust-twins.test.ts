@@ -334,7 +334,9 @@ describe("a lesson in the gpui app", () => {
 	it("words the go-ahead and why no problem can open yet the same way", () => {
 		const helpers = read("src/frontend/components/lesson/chat-helpers.ts");
 		for (const word of ['"Continue"', '"Next problem"']) assert.ok(helpers.includes(word) && words.includes(word), word);
-		assert.ok(read("src/frontend/components/lesson/plan-row-model.ts").includes("return `Start ${problemName(number)}`;") && words.includes('format!("Start problem {number}")'));
+		const planRow = read("src/frontend/components/lesson/plan-row-model.ts");
+		assert.ok(planRow.includes("return `Start ${problemName(number)}`;") && words.includes('format!("Start {}", problem_name(number))'));
+		assert.ok(planRow.includes("? `problem ${number}` : number") && words.includes('format!("problem {number}") } else { number.to_owned() }'));
 		const chat = read("src/frontend/components/chat.tsx");
 		const homework = read("crates/app/src/pages/lesson_homework.rs");
 		for (const why of ['"The teacher is writing."', '"Answer the question first."']) assert.ok(chat.includes(why) && homework.includes(why), why);
