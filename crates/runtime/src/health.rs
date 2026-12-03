@@ -323,7 +323,7 @@ pub(crate) fn at_least(version: &str, floor: &str) -> bool {
 
 /// The words for each plan the agents name; another plan passes with no words. Claude's Max 20x
 /// tier is called Ultra and its Max 5x tier Max.
-const PLAN_WORDS: [(&str, &str); 12] = [
+const PLAN_WORDS: [(&str, &str); 11] = [
 	("free", "Free plan"),
 	("go", "Go plan"),
 	("plus", "Plus plan"),
@@ -331,7 +331,6 @@ const PLAN_WORDS: [(&str, &str); 12] = [
 	("max", "Max plan"),
 	("max_5x", "Max plan"),
 	("max_20x", "Ultra plan"),
-	("ultra", "Ultra plan"),
 	("team", "Team plan"),
 	("business", "Business plan"),
 	("enterprise", "Enterprise plan"),

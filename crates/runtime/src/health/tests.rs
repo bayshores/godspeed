@@ -64,7 +64,6 @@ fn the_claude_login_is_read_from_auth_status() {
 	let plan = |subscription: &str, tier: &str| claude_login(&format!(r#"{{ "loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "{subscription}", "planTier": "{tier}" }}"#));
 	assert_eq!(plan("max", "max_5x"), Ok(Some("Max plan".into())));
 	assert_eq!(plan("max", "other"), Ok(Some("Max plan".into())), "a tier no table names leaves the plan's own words");
-	assert_eq!((plan("ultra", "other"), plan("max", "ultra")), (Ok(Some("Ultra plan".into())), Ok(Some("Ultra plan".into()))));
 	assert_eq!(claude_login(status::FREE), Err(Problem::FreeAccount));
 	assert_eq!(claude_login(status::CONSOLE), Err(Problem::BillsByUse));
 	assert_eq!(claude_login(status::BEDROCK), Err(Problem::BillsByUse));
