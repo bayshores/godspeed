@@ -39,7 +39,7 @@ You need Node, a Rust toolchain (`rust-toolchain.toml` pins it) and `cargo-mache
 | `npm run dev` | Vite serves the screens at http://localhost:3000; the debug Rust server serves `/api` on port 4000. |
 | `npm run dev:fresh` | Fresh instance with empty data at http://localhost:3005, for testing onboarding. Data folder `.fresh-data/`, wiped each launch unless you pass `--keep`. |
 | `npm run build` | `vite build`: the screens into `dist-ui/`. |
-| `npm run check` | The done gate: typecheck, tests, lint, deadcode and `rust:check`. CI runs the same, plus `layout` on the Mac. |
+| `npm run check` | The done gate: typecheck, tests, lint, deadcode and `rust:check`. CI's `quality` job runs it on Linux at every branch push. Its Mac-only part runs on the Mac before landing ([checks.md](checks.md)). |
 | `npm run check:fast` | The part of `check` that takes about 15 seconds: typecheck, lint, deadcode and the repo checks in `tests/repo`. The git hooks run it at every commit and push. |
 | `npm test` | Frontend, shared, desktop and repo tests (node:test through tsx). |
 | `npm run lint` | ESLint, including the import law. |
@@ -61,9 +61,8 @@ Several agent panes share one Mac, and two heavy jobs at once have crashed it. `
 | Rule | Why |
 |---|---|
 | While working, run only the tests of what you changed. | CI runs the full `npm run check` on every branch push, so a full run on the Mac only makes the other panes wait. |
-| A waiting job prints who holds the lock, in which folder and for how long. | So a pane sees what it waits for. |
-| A lock whose holder's process ended is cleared by the next job. One taken by hand (`mkdir /tmp/godspeed-heavy.lock`) is not. | A crashed job blocks no one. |
-| Only the pane that moves `main` installs the app or quits the installed godspeed. A test or QA run starts its own copy of the app. | A test run in another pane quit the app in the middle of a QA run. |
+| A waiting job prints the job it waits for: its command, folder and minutes. `readlink /tmp/godspeed-heavy.lock` shows the holder too. | So a pane sees what it waits for. |
+| A lock is cleared once its holder and every process of its job have ended. One taken by hand (`mkdir /tmp/godspeed-heavy.lock`) never is. | A crashed job blocks no one, and a cargo left running by a killed holder still counts. |
 | Test pictures of `gs-app` are in `$TMPDIR/gs-app-pictures/<checkout>`. | Each worktree has its own folder, so pictures from two branches never mix. |
 
 The two passes of `npm run layout`:

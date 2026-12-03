@@ -100,6 +100,7 @@ The zip keeps symlinks, signatures and the notarization ticket.
 - `npm run desktop:local`: unsigned Apple Silicon Mac app for trying out.
 - `npm run desktop:dist`: runs `scripts/mac-dist.sh`, which makes the signed and notarized Mac app and DMG.
 - Windows or Linux: steps 1 to 4, then steps 6 and 8, step 8 with `--no-sign` added.
+- Only the agent pane that moves `main` installs a build or quits the installed godspeed. A test or QA run starts its own copy of the app, since a test run in another pane once quit the app in the middle of a QA run.
 
 `scripts/mac-dist.sh` needs:
 
