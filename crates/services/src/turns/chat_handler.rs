@@ -25,7 +25,6 @@ use gs_core::session::prices::CallUsage;
 use gs_core::session::turn_cause::{TurnCause, turn_cause};
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_engine::turn::messages::{agent_model, agent_model_id};
-use gs_engine::turn::tool_host::{BeforeToolCall, BeforeToolCallFn};
 use gs_engine::turn::call_ids::collect_tool_call_ids;
 use gs_engine::turn::events::AgentEvent;
 use gs_engine::turn::session_turn::{SessionTurn, SessionTurnSpec, TextCheck};
@@ -41,7 +40,7 @@ use super::lesson_problems::problems_view;
 use super::job_host::run_job;
 use super::lesson_session::{SessionPlan, SessionPlanFacts, opener, settle_session};
 use super::lesson_setup::{LessonTurn, draws_figures, every_turn_rules_for, lesson_setup};
-use super::reply_nudges::{add_notes, call_refusal, reply_notes, take_notes};
+use super::reply_nudges::{add_notes, reply_notes, study_call_check, take_notes};
 use super::review::askable;
 use super::turn_liveness::{begin_turn, end_turn, turn_started};
 use super::turn_runs::{Unstarted, register_turn, remember_turn_failure, unregister_turn};
@@ -288,15 +287,6 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 	}
 	note_steers_durable(app, chat_id, &merged);
 	Ok(Accepted { record, appends, merged })
-}
-
-/// A Study call whose words read as a curve is refused once a topic.
-fn study_call_check(app: &Arc<App>, chat_id: &str) -> BeforeToolCallFn {
-	let (app, chat_id) = (Arc::downgrade(app), chat_id.to_owned());
-	Box::new(move |ctx: &BeforeToolCall| -> Option<String> {
-		let app = app.upgrade()?;
-		call_refusal(&app, &chat_id, ctx.message, ctx.call["name"].str_or_empty(), ctx.args)
-	})
 }
 
 /// Each finished text has its source marks checked. A lesson notes what the text lost for its
