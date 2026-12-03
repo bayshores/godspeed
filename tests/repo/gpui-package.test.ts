@@ -24,7 +24,19 @@ import { APPLE_OUTAGE } from "../../scripts/gpui-package-mac.mjs";
 import { LESSON_CHECKS, resolveSmokeTarget, smokeVerdict } from "../../scripts/gpui-smoke.mjs";
 import { assetPlan, handOverZip } from "../../scripts/release-assets.mjs";
 
+const repoRoot = path.resolve(import.meta.dirname, "../..");
+
 describe("standalone GPUI packaging templates and naming", () => {
+	it("keeps the gpui app's updater on the feed and key Tauri installs check", () => {
+		const tauri = JSON.parse(fs.readFileSync(path.join(repoRoot, "crates/shell/tauri.conf.json"), "utf8"));
+		const verify = fs.readFileSync(path.join(repoRoot, "crates/app/src/updater/verify.rs"), "utf8");
+		const constant = (name: string) => verify.match(new RegExp(`const ${name}: &str =\\s*"([^"]+)"`))?.[1];
+		assert.equal(constant("DEFAULT_ENDPOINT"), tauri.plugins.updater.endpoints[0]);
+		assert.equal(constant("DEFAULT_PUBKEY"), tauri.plugins.updater.pubkey);
+		assert.equal(tauri.identifier, BUNDLE_ID);
+		assert.equal(tauri.mainBinaryName, APP_NAME);
+	});
+
 	it("matches scripts/release-assets.mjs download names across all four platforms", () => {
 		const version = "0.7.0";
 		for (const platform of ["mac", "mac-intel", "windows", "linux"]) {

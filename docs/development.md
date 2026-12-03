@@ -196,11 +196,11 @@ Shared helpers sit in `tests/` itself.
 | `heavy.mjs` | Runs a heavy job only when no other runs on the Mac. See [Heavy jobs on the Mac](#heavy-jobs-on-the-mac). |
 | `warm-worktree.mjs` | Gives a new worktree an APFS clone of a warm `target/debug` (from a worktree with the same `Cargo.lock` if there is one, else the one whose `godspeed-app` was built last, never one cargo is building in), without what it would rebuild anyway (godspeed's own packages) and without any built program. Its first build then takes about 4 minutes instead of about 20. The `post-checkout` hook runs it during `git worktree add`, which takes up to a minute longer and prints what it copied. Mac only. |
 | `worktree-builds.mjs` | The worktree list and the build folders cargo is using, for the two above. |
-| `stage-app.mjs` | Builds what `tauri bundle` packs: the UI, the pdf.js files, the Claude helper, the release server and, with `--app`, the app's binary beside it. |
-| `build-claude-helper.mjs` | Bundles the Claude helper (`crates/runtime/src/claude/claude-helper.mjs`) with the Agent SDK into one file; `stage-app.mjs` and `dev-resources.mjs` run it. |
-| `smoke-server.mjs`, `smoke-app.mjs` | Start the release server, or the packaged app, once to prove it runs. |
-| `mac-dist.sh` | Builds, signs and notarizes the Mac app and DMG. |
-| `release-assets.mjs` | Gives the bundler's outputs their download names. |
+| `gpui-package-mac.mjs`, `gpui-package-win.mjs`, `gpui-package-linux.mjs`, `gpui-package-common.mjs` | Package the gpui app into the downloads a release publishes. See [Build pipeline](desktop-release.md#build-pipeline). |
+| `gpui-smoke.mjs` | Starts an installed gpui app once with its self-test, to prove it runs. |
+| `build-claude-helper.mjs` | Bundles the Claude helper (`crates/runtime/src/claude/claude-helper.mjs`) with the Agent SDK into one file; the packagers and `dev-resources.mjs` run it. |
+| `release-assets.mjs` | The download names (`assetPlan`), which the packagers read. |
+| `stage-app.mjs`, `smoke-server.mjs`, `smoke-app.mjs`, `mac-dist.sh` | The Tauri app's release build and checks, kept until 0.6.84 has proven itself. |
 | `release-feeds.mjs` | Writes the update feeds a release publishes. |
 | `verify-release.ts` | The last check in the release workflow. |
 | `layout.mjs`, `layout-page.mjs`, `layout-film.mjs`, `layout-screens.mjs`, `layout-seed.mjs`, `layout-lessons.mjs`, `layout-jobs.mjs`, `layout-helper.mjs` | `npm run layout`: the walk (with the stand-in `claude` and `codex` that answer the setup card's checks), the in-page check, the film of a move, the screen list, the stand-in agent that writes the made-up data, the made-up lessons, the fixed answers to godspeed's jobs, and the stand-in Claude helper that plays those lessons, chats and jobs through godspeed's tools (a debug build starts it when `LH_CLAUDE_HELPER` names it). |
