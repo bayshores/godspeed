@@ -151,7 +151,7 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 		let (mut cx, window, frame) = open_in(
 			size(px(width), px(HEIGHT)),
 			|_| with_quiet_space_gap(now, false),
-			Place::Space { id: "spc_span".into(), page: SpacePage::Progress },
+			Place::Space { id: "spc_lin".into(), page: SpacePage::Progress },
 		);
 		settle(&mut cx, window);
 		let undo: crate::kit::popup::OnAction = Rc::new(|_, _| {});
