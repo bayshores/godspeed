@@ -180,6 +180,10 @@ impl LessonPage {
 
 	/// Picks or toggles a choice on the open problem plate.
 	pub(crate) fn pick_problem_choice(&mut self, at: usize, cx: &mut Context<Self>) {
+		// The problem's card stays while a question waits, but the box answers the question then.
+		if !self.homework.has_pinned_problem(&self.waits) {
+			return;
+		}
 		let Some(choices) = self.homework.open_problem.as_ref().and_then(|p| p.choices.as_ref()) else { return };
 		if at >= choices.labels.len() {
 			return;
@@ -199,20 +203,11 @@ impl LessonPage {
 		cx.notify();
 	}
 
-	/// Scrolls the lesson reading column back to its end and hides the jump key.
-	pub(crate) fn jump_to_end(&mut self, cx: &mut Context<Self>) {
-		self.following = true;
-		self.homework.scrolled_up = false;
-		self.column.scroll_to_bottom();
-		cx.notify();
-	}
-
-	/// Updates whether the learner is scrolled above the resting end.
+	/// Updates whether the learner is scrolled above the resting end. Scrolling up stops following
+	/// the conversation's end; coming back to it follows again.
 	pub(crate) fn set_scrolled_up(&mut self, up: bool, cx: &mut Context<Self>) {
-		if self.homework.scrolled_up != up || (up && self.following) {
-			if up {
-				self.following = false;
-			}
+		if self.homework.scrolled_up != up || self.following == up {
+			self.following = !up;
 			self.homework.scrolled_up = up;
 			cx.notify();
 		}

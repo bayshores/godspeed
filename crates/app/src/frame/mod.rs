@@ -643,6 +643,7 @@ impl Render for Frame {
 			frame: frame.clone(),
 			place: self.place.shown().clone(),
 			now: self.now,
+			new_files: spaces.iter().map(|space| (space.id.clone(), self.new_file_count(space))).collect(),
 			spaces,
 			closed_spaces,
 			has_no_space_lessons,

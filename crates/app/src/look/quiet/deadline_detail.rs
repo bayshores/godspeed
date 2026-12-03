@@ -21,7 +21,8 @@ use crate::kit::deadlines::model::{DETAIL_PAGE, is_overdue, progress_words, requ
 use crate::kit::deadlines::path_mocks::{PathSpec, path_sheet};
 use crate::kit::keys::{self, KeyKind};
 use crate::kit::marks::step_blocks;
-use crate::kit::meters::{meter, status_color};
+use crate::kit::meters::{meter, status_color, tested_parts};
+use crate::kit::pixel;
 use crate::kit::placeholder::block;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
@@ -286,15 +287,21 @@ fn head_readiness_strip(detail: &DeadlineDetailData, window: &mut Window, cx: &m
 			.map(|t| {
 				let status = topic_status(t["rate"].as_f64());
 				counts[status_at(status)] += 1;
-				(1., status_color(status, cx))
+				(status, 1.)
 			})
 			.collect();
-		let bar = meter(&format!("dl-head-topics:{}", detail.deadline.id), &shares, 1., Some(px(16.)), window, cx);
+		let (shares, filled) = tested_parts(shares, cx);
+		let bar = meter(&format!("dl-head-topics:{}", detail.deadline.id), &shares, filled, Some(px(16.)), window, cx);
 		let legend = [(TopicStatus::Strong, "strong"), (TopicStatus::Shaky, "shaky"), (TopicStatus::Weak, "weak"), (TopicStatus::Untested, "not tested")].into_iter().filter(|(status, _)| counts[status_at(*status)] > 0).map(|(status, label)| {
 			h_flex()
 				.items_center()
 				.gap(px(6.))
-				.child(div().size(px(10.)).flex_none().bg(status_color(status, cx)))
+				// Untested topics are the bar's dotted track, so their swatch is too.
+				.child(if status == TopicStatus::Untested {
+					div().size(px(10.)).flex_none().child(pixel::quarter_tone_track(ink_two))
+				} else {
+					div().size(px(10.)).flex_none().bg(status_color(status, cx))
+				})
 				.child(Words::new(format!("{} {label}", counts[status_at(status)]), Role::Ui, ink_two).named(DETAIL_PAGE, &format!("leg-{}", label.replace(' ', "-"))))
 		});
 		let ready = progress.problems.is_none().then_some(words).flatten().map(|ready| Words::new(ready, Role::Section, ink).named(DETAIL_PAGE, "head-progress"));

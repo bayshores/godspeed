@@ -228,7 +228,7 @@ pub(crate) fn concluded(page: &Entity<LessonPage>, block: &ConcludedRecord, at: 
 		.into_any_element()
 }
 
-/// A quiet line of what happened to the lesson itself, such as "Problem 3 discarded".
+/// A quiet line of what happened to the lesson itself, such as "Problem 3 discarded" or "Stopped".
 pub(crate) fn aside(line: &SharedString, at: usize, cx: &App) -> AnyElement {
 	let ink = cx.look().tokens.text.two;
 	div().id(reg(&format!("lesson:aside-{at}"))).w_full().child(Words::new(line.clone(), Role::Ui, ink).named("lesson", &format!("aside-{at}")).wraps()).test_support().into_any_element()
@@ -409,7 +409,7 @@ pub(crate) fn jump_to_end_row(page: &Entity<LessonPage>, cx: &App) -> AnyElement
 		.tip("Jump to latest")
 		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.one))
 		.child(Words::new("Latest", Role::Key, tokens.text.one).named("lesson", "jump-end"))
-		.on_click(move |_, _, cx| page.update(cx, LessonPage::jump_to_end));
+		.on_click(move |_, _, cx| page.update(cx, |page, cx| page.set_scrolled_up(false, cx)));
 	h_flex().w_full().flex_none().justify_end().py(px(4.)).child(key).into_any_element()
 }
 

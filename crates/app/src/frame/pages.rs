@@ -9,7 +9,6 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, Window};
 use super::Frame;
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
 use crate::derive::progress::{Cell, fact_cells, upcoming};
-use crate::derive::spaces::new_files_line;
 use crate::kit::files_tab::model::SPLIT_WIDTH_KEY;
 use crate::kit::not_built;
 use crate::look::compose::{DeadlineHead, Head, TabCounts};
@@ -40,7 +39,7 @@ impl Frame {
 			upcoming(&open, self.now).len()
 		});
 		let on_files = matches!(self.place.shown(), Place::Space { page: SpacePage::Files, .. });
-		let files_new = !on_files && new_files_line(&space.found, Frame::files_seen(self.view_state.state(), &space.id).as_deref(), self.now).is_some();
+		let files_new = !on_files && self.new_file_count(space) > 0;
 		TabCounts { studied, files: space.file_count, deadlines, files_new }
 	}
 

@@ -2,6 +2,7 @@
 //! persisted blocks, live work, waiting question or next key, writing box, find state and scroll
 //! handles. `lesson_stream` owns the live `gs_services` turn stream and mutations.
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
@@ -96,7 +97,7 @@ pub(crate) enum Block {
 	Plate(SharedString, Vec<LearnerFile>),
 	Answered(AnsweredBlock),
 	Concluded(ConcludedRecord),
-	/// A quiet line of what happened to the lesson itself: "Problem 3 discarded".
+	/// A quiet line of what happened to the lesson itself: "Problem 3 discarded", "Stopped".
 	Aside(SharedString),
 	Thinking { id: SharedString, text: SharedString },
 }
@@ -197,6 +198,8 @@ pub(crate) struct LessonPage {
 	pub(crate) column: ScrollHandle,
 	pub(crate) turn_scroll: ScrollHandle,
 	pub(crate) following: bool,
+	/// The last draw asked the column to rest at its end, so an offset above it now was moved.
+	pub(crate) rested_at_end: Cell<bool>,
 	pub(crate) find: Option<Find>,
 	/// The answer to show once the lesson holds it.
 	pub(super) reveal: Option<SharedString>,
@@ -271,6 +274,7 @@ impl LessonPage {
 			column: ScrollHandle::new(),
 			turn_scroll: ScrollHandle::new(),
 			following: true,
+			rested_at_end: Cell::new(false),
 			find: None,
 			reveal: None,
 			saved_draft: None,
@@ -533,15 +537,8 @@ impl LessonPage {
 		let reading = self.work.as_ref().and_then(|w| w.reading.clone());
 		self.steps = work.steps.into_iter().map(|s| s.text).collect();
 		self.work = Some(Work { cause, number, opened, writing, approvals: work.approvals, reading });
-		self.follow_end();
 		self.sync_writing_box(cx);
 		self.tell_frame_work(cx);
-	}
-
-	pub(super) fn follow_end(&self) {
-		if self.following {
-			self.column.scroll_to_bottom();
-		}
 	}
 
 	pub(super) fn sync_writing_box(&self, cx: &mut Context<Self>) {

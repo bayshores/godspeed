@@ -19,7 +19,7 @@ use crate::kit::deadlines::cards::{BlockSize, count_block, done_block};
 use crate::kit::focus;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::{done_share, status_blocks, step_blocks};
-use crate::kit::meters::{meter, status_color};
+use crate::kit::meters::{meter, tested_parts};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, striking};
 use crate::kit::pixel::SheetEdge;
@@ -77,7 +77,7 @@ pub(super) fn now_object(model: &ProgressModel, now: &Now, (width, main): (Pixel
 		Now::Deadline(deadline) => deadline_body(model, deadline, (width >= px(BAND_BESIDE), main), window, cx),
 		Now::Path(path) => padded(path_body(model, path, main, window, cx)),
 		Now::Topic { topic_id, name, status, meter: segments } => {
-			let shares: Vec<(f32, Hsla)> = segments.iter().map(|(status, count)| (*count as f32, status_color(*status, cx))).collect();
+			let (shares, filled) = tested_parts(segments.iter().map(|(status, count)| (*status, *count as f32)), cx);
 			let tokens = &cx.look().tokens;
 			let (frame, space_id, topic_id) = (model.frame.clone(), model.space.id.clone(), topic_id.to_string());
 			let study_key = lead_key(main, "now-main", "Study", cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.start_topics_lesson(Some(space_id.clone()), vec![topic_id.clone()], cx)));
@@ -86,7 +86,7 @@ pub(super) fn now_object(model: &ProgressModel, now: &Now, (width, main): (Pixel
 				v_flex()
 					.child(title_row(Words::new(name.clone(), Role::Display, tokens.text.one).named(PAGE, "now-title").clamped(2).into_any_element(), Some(Words::new(*status, Role::Count, tokens.text.three).named(PAGE, "now-status").into_any_element())))
 					.child(line("No deadlines yet.", cx))
-					.child(meter_row(meter("progress:now", &shares, 1., None, window, cx), None, cx))
+					.child(meter_row(meter("progress:now", &shares, filled, None, window, cx), None, cx))
 					.child(keys.pt(px(20.)))
 					.into_any_element(),
 			)

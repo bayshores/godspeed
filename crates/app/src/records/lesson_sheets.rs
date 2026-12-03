@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
-use gs_core::messages::native_messages::active_problem_of;
+use gs_core::messages::native_messages::{active_problem_of, user_facing_text_of};
 use gs_core::messages::role::Role;
 use gs_json::Json;
 use gs_services::app::reading_pages::PieceQuery;
@@ -64,6 +64,11 @@ pub(crate) struct ProblemListItem {
 	pub(crate) title: SharedString,
 	pub(crate) done: bool,
 	pub(crate) page: Option<usize>,
+}
+
+/// The problem to do next: the first one not done.
+pub(crate) fn next_problem(list: &[ProblemListItem]) -> Option<&ProblemListItem> {
+	list.iter().find(|p| !p.done)
 }
 
 /// A figure drawn by the teacher's `visual` tool.
@@ -322,16 +327,14 @@ pub(crate) fn derive_sheet_labels(messages: &[Json], plan: &LessonPlan, failed: 
 	for msg in messages {
 		if let Some(Role::Assistant) = Role::of(msg) {
 			let mut parts = Vec::new();
-			let mut first_passage = None;
+			// Counted as the column counts its passages, `send_to_user` ones included, so a label
+			// lands on the passage it belongs to.
+			let passages = user_facing_text_of(&msg["content"], Some(failed)).len();
+			let first_passage = (passages > 0).then_some(next_passage);
+			next_passage += passages;
 			for block in msg["content"].items() {
 				match block["type"].as_str() {
-					Some("text") if !block["text"].str_or_empty().trim().is_empty() => {
-						if first_passage.is_none() {
-							first_passage = Some(next_passage);
-						}
-						next_passage += 1;
-						parts.push(SheetPart::text());
-					}
+					Some("text") if !block["text"].str_or_empty().trim().is_empty() => parts.push(SheetPart::text()),
 					Some("toolCall") => {
 						let id = block["id"].str_or_empty();
 						parts.push(SheetPart::from_tool_call(block, failed.contains(id)));
@@ -421,6 +424,27 @@ mod tests {
 		assert_eq!(saving.pages[1].kind, NoteKind::Mine);
 		let done = parse_end_notes(&json!({ "pages": [raw["pages"][0].clone()] }), false);
 		assert_eq!(done.saved_line.as_deref(), Some("Saved to notes folder"));
+	}
+
+	#[test]
+	fn a_step_label_lands_on_its_own_passage_when_the_teacher_speaks_through_send_to_user() {
+		use crate::records::lesson::{LessonPlan, PlanStep};
+		let step = |id: &str, title: &str| PlanStep { id: id.into(), title: title.into(), jump: None, visited: false };
+		let plan = LessonPlan { steps: vec![step("s1", "Split tilings by a cut"), step("s2", "Split at the middle")], done: 0, current: Some(0), links: vec![] };
+		let messages = [
+			json!({ "role": "assistant", "content": [
+				{ "type": "toolCall", "id": "say", "name": "send_to_user", "arguments": { "message": "Picture a strip cut in two." } },
+				{ "type": "toolCall", "id": "e1", "name": "explain", "arguments": { "nodeId": "s1" } },
+			] }),
+			json!({ "role": "assistant", "content": [
+				{ "type": "text", "text": "Now cut it in the middle." },
+				{ "type": "toolCall", "id": "q2", "name": "quiz", "arguments": { "nodeId": "s2" } },
+			] }),
+		];
+		let labels = derive_sheet_labels(&messages, &plan, &HashSet::new());
+		let first = labels.get(&0).map(SharedString::to_string).unwrap_or_default();
+		let second = labels.get(&1).map(SharedString::to_string).unwrap_or_default();
+		assert!(first.starts_with('1') && second.starts_with('2'), "labels out of order: {labels:?}");
 	}
 
 	#[test]

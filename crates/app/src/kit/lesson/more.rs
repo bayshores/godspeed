@@ -3,7 +3,6 @@
 
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -12,7 +11,7 @@ use gpui_kit::{Anchor, AnyElement, App, Entity, SharedString, Window, div, px};
 use crate::derive::lesson_dock::{lesson_size_label, pages_label, plan_cost_label};
 use crate::kit::dialog::{self, AskFirst};
 use crate::kit::keys;
-use crate::kit::menu::{self, MenuItem, MenuLead};
+use crate::kit::menu::{self, MenuEnd, MenuItem};
 use crate::kit::move_lesson::{MoveActions, MoveLesson, move_lesson_dialog};
 use crate::kit::popup;
 use crate::kit::words::{Role, Words};
@@ -45,13 +44,15 @@ impl Selectable for StatsAnchor {
 	}
 }
 
+impl popup::Trigger for StatsAnchor {}
+
 impl RenderOnce for StatsAnchor {
 	fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-		div().w(px(0.)).h(px(1.))
+		div().w(px(0.)).h(px(0.))
 	}
 }
 
-/// Renders the More button (anchored `kit::menu::menu`) and its companion Lesson stats pop-up card.
+/// The More key with the menu that hangs from it, and the Lesson stats card that hangs beside it.
 pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let stats = lesson.read(cx).panels.stats.clone();
 	let items = lesson_more_items(lesson, cx);
@@ -66,8 +67,8 @@ pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, window: &mut Window, cx: 
 	if open {
 		trigger = trigger.fill(bar.ink);
 	}
-	let more_menu = menu::menu(LESSON_MORE_POPUP, trigger, Anchor::TopRight, items, window, cx);
-	let stats_card = popup::card(LESSON_STATS_POPUP, StatsAnchor { open: false }, Anchor::TopRight, move |_, _, cx| stats_body(&stats, cx), window, cx);
+	let more_menu = menu::hanging(LESSON_MORE_POPUP, trigger, Anchor::TopRight, items, window, cx);
+	let stats_card = popup::hanging_card(LESSON_STATS_POPUP, StatsAnchor { open: false }, Anchor::TopRight, STATS_SIZE, move |_, _, cx| stats_body(&stats, cx), window, cx);
 	h_flex().flex_none().items_center().child(more_menu).child(stats_card).into_any_element()
 }
 
@@ -81,10 +82,9 @@ fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
 		let page = lesson.clone();
 		items.push(MenuItem {
 			id: "lesson-skip".into(),
-			lead: MenuLead::Icon(IconName::ArrowRight),
+			square: None,
 			label: "Skip question".into(),
-			hint: None,
-			tip: None,
+			end: None,
 			danger: false,
 			on_pick: Rc::new(move |window, cx| page.update(cx, |p, cx| p.open_dialog(LessonDialogKind::SkipQuestion, window, cx))),
 		});
@@ -92,20 +92,18 @@ fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
 		let page = lesson.clone();
 		items.push(MenuItem {
 			id: "lesson-discard".into(),
-			lead: MenuLead::Icon(IconName::Close),
+			square: None,
 			label: "Discard problem".into(),
-			hint: None,
-			tip: None,
+			end: None,
 			danger: true,
 			on_pick: Rc::new(move |window, cx| page.update(cx, |p, cx| p.open_dialog(LessonDialogKind::DiscardProblem, window, cx))),
 		});
 	}
 	items.push(MenuItem {
 		id: "lesson-rename".into(),
-		lead: MenuLead::Icon(IconName::File),
+		square: None,
 		label: "Rename".into(),
-		hint: Some("F2".into()),
-		tip: None,
+		end: keys::hint("rename-session").map(MenuEnd::Key),
 		danger: false,
 		on_pick: Rc::new({
 			let page = lesson.clone();
@@ -114,10 +112,9 @@ fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
 	});
 	items.push(MenuItem {
 		id: "lesson-export".into(),
-		lead: MenuLead::Icon(IconName::ExternalLink),
+		square: None,
 		label: "Export as Markdown".into(),
-		hint: None,
-		tip: None,
+		end: None,
 		danger: false,
 		on_pick: Rc::new({
 			let page = lesson.clone();
@@ -126,10 +123,9 @@ fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
 	});
 	items.push(MenuItem {
 		id: "lesson-move".into(),
-		lead: MenuLead::Icon(IconName::FolderOpen),
+		square: None,
 		label: "Move to another space".into(),
-		hint: None,
-		tip: None,
+		end: None,
 		danger: false,
 		on_pick: Rc::new({
 			let page = lesson.clone();
@@ -141,10 +137,9 @@ fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
 	});
 	items.push(MenuItem {
 		id: "lesson-stats".into(),
-		lead: MenuLead::Icon(IconName::Info),
+		square: None,
 		label: "Lesson stats".into(),
-		hint: None,
-		tip: None,
+		end: None,
 		danger: false,
 		on_pick: Rc::new(|window, cx| {
 			let _ = popup::open(LESSON_STATS_POPUP, window, cx);
@@ -152,10 +147,9 @@ fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
 	});
 	items.push(MenuItem {
 		id: "lesson-delete".into(),
-		lead: MenuLead::Icon(IconName::Close),
+		square: None,
 		label: "Delete".into(),
-		hint: None,
-		tip: None,
+		end: None,
 		danger: true,
 		on_pick: Rc::new({
 			let page = lesson.clone();
@@ -164,6 +158,9 @@ fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
 	});
 	items
 }
+
+/// Lesson stats' card: `w-[340px] px-4 py-3.5`.
+const STATS_SIZE: popup::Size = popup::Size { width: px(340.), across: px(16.), down: px(14.) };
 
 fn stats_body(stats: &LessonStatsData, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
@@ -179,8 +176,8 @@ fn stats_body(stats: &LessonStatsData, cx: &App) -> AnyElement {
 	let threshold = stats.summarize_at.filter(|&n| n > 0.0).map(|limit| format!("Past {}, the earlier part is summarized.", pages_label(limit)));
 	v_flex()
 		.w_full()
-		.gap(px(8.))
-		.child(Words::new("Lesson stats", Role::Title, tokens.bar.ink).named("stats", "title"))
+		.gap(px(4.))
+		.child(Words::new("Lesson stats", Role::Display, tokens.bar.ink).named("stats", "title"))
 		.children(size.map(|val| stat_row("Lesson size", val, "size", cx)))
 		.child(stat_row("Replies", stats.replies.to_string(), "replies", cx))
 		.child(stat_row("Paid by", paid, "cost", cx))
@@ -194,9 +191,11 @@ fn stat_row(label: &'static str, value: String, thing: &'static str, cx: &App) -
 	h_flex()
 		.w_full()
 		.justify_between()
-		.gap(px(12.))
-		.child(Words::new(label, Role::Ui, tokens.bar.ink).named("stats", &format!("{thing}-label")))
-		.child(Words::new(value, Role::Ui, tokens.bar.muted).named("stats", thing))
+		.gap(px(8.))
+		.py(px(7.))
+		// The label is never cut; a long value wraps under itself instead, set to the right.
+		.child(div().flex_none().child(Words::new(label, Role::Ui, tokens.bar.ink).named("stats", &format!("{thing}-label"))))
+		.child(div().flex_1().min_w_0().text_right().child(Words::new(value, Role::Count, tokens.bar.muted).named("stats", thing).wraps()))
 		.into_any_element()
 }
 

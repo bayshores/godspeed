@@ -2,6 +2,7 @@
 //! and the parts of the frame it arranges.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::{AnyElement, Bounds, Entity, Pixels, SharedString, Size, px};
@@ -147,6 +148,8 @@ pub(crate) struct FrameParts {
 	pub(crate) now: i64,
 	/// The open spaces, for the navigation.
 	pub(crate) spaces: Vec<Space>,
+	/// How many files are new in each open space, by its id, for its tab's "N new".
+	pub(crate) new_files: HashMap<SharedString, usize>,
 	/// Closed spaces, offered inside the "+" menu to reopen.
 	pub(crate) closed_spaces: Vec<Space>,
 	/// Whether any lessons exist outside a space ("Lessons with no space" entry in "+").

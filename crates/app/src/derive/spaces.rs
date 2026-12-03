@@ -28,12 +28,18 @@ pub(crate) fn status_segments(progress: &SpaceProgress) -> Vec<(TopicStatus, u32
 	STATUSES.into_iter().zip([c.strong, c.shaky, c.weak, c.untested]).filter(|(_, count)| *count > 0).collect()
 }
 
+/// The files found lately in a space that its Files page has not shown yet: what Home's card and
+/// the space's tab both call new.
+pub(crate) fn new_files<'a>(found: &'a [String], seen: Option<&str>, now_ms: i64) -> Vec<&'a String> {
+	found.iter().filter(|at| is_recent(Some(at.as_str()), now_ms) && seen.is_none_or(|seen| at.as_str() > seen)).collect()
+}
+
 /// "2 new files since Monday": the files a scan of the linked folder found lately (`found`, when
 /// each was added) and after the newest one the learner saw on the space's Files page (`seen`),
 /// counted from the day the first of them came; none when there are none. It also says whether
 /// the Files tab is marked new.
 pub(crate) fn new_files_line(found: &[String], seen: Option<&str>, now_ms: i64) -> Option<String> {
-	let fresh: Vec<&String> = found.iter().filter(|at| is_recent(Some(at.as_str()), now_ms) && seen.is_none_or(|seen| at.as_str() > seen)).collect();
+	let fresh = new_files(found, seen, now_ms);
 	let first = parse_date(fresh.iter().min()?)?;
 	let (day, today) = (local_day(first), local_day(now_ms));
 	let since = if day == today {

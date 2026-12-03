@@ -16,7 +16,7 @@ use crate::motion::fill;
 use crate::kit::field::field;
 use crate::kit::focus;
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::pixel::{self, SHEET_STEP};
+use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup::{self, HostSpec};
 use crate::kit::words::{Role, Words};
@@ -271,8 +271,8 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 			Key::new(ctl(PAGE, &format!("font-opt-{i}")), KeyKind::Bar)
 				.fill_share(0.)
 				.w_full()
-				.h(px(32.))
-				.px(px(10.))
+				.h(tokens.menu.row)
+				.px(tokens.menu.side)
 				.justify_between()
 				.child(Words::new(label.to_owned(), Role::Ui, tokens.bar.ink).named(PAGE, &format!("font-opt-lbl-{i}")).cut())
 				.children(suffix)
@@ -291,8 +291,8 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 			Key::new(ctl(PAGE, "font-opt-custom"), KeyKind::Bar)
 				.fill_share(0.)
 				.w_full()
-				.h(px(32.))
-				.px(px(10.))
+				.h(tokens.menu.row)
+				.px(tokens.menu.side)
 				.justify_between()
 				.child(Words::new(format!("Use \"{trimmed}\""), Role::Ui, tokens.bar.ink).named(PAGE, "font-custom-lbl").cut())
 				.child(Words::new("custom", Role::Ui, tokens.bar.muted).named(PAGE, "font-custom-tag"))
@@ -304,21 +304,16 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 		);
 	}
 	let list = fill::hover_list("settings-font", rows, cx.look().tokens.menu.row_hover, window, cx);
-	let tokens = &cx.look().tokens;
-	let fill_color = tokens.surface.overlay;
-	let rim = (tokens.bar.rim != fill_color).then_some(tokens.bar.rim);
-	v_flex()
-		.id(reg("settings:font-menu"))
-		.relative()
-		.w(px(288.))
-		.p(px(8.))
-		.gap(px(6.))
-		.child(pixel::stepped_popup_backdrop(fill_color, rim, [SHEET_STEP; 4]))
-		.child(search_el)
-		.child(v_flex().id(reg("scroll:settings:font-list")).w_full().max_h(px(210.)).overflow_y_scroll().child(list).test_support())
-		.test_support()
-		.into_any_element()
+	let tokens = &cx.look().tokens.menu;
+	let look = popup::Surface { fill: tokens.fill, rim: tokens.rim, size: popup::Size::even(px(FONT_MENU_W), tokens.padding) };
+	let body = v_flex().w_full().gap(px(6.)).child(search_el).child(v_flex().id(reg("scroll:settings:font-list")).w_full().max_h(px(FONT_LIST_H)).overflow_y_scroll().child(list).test_support());
+	popup::surface("settings:font-menu", look, None, body.into_any_element(), window, cx)
 }
+
+/// The font list's width, as Tauri's `w-[18rem]`.
+const FONT_MENU_W: f32 = 288.;
+/// How tall the fonts under the search field grow before they scroll (`max-h-72`).
+const FONT_LIST_H: f32 = 288.;
 
 #[derive(Clone, Copy, Default)]
 struct SliderDrag {
