@@ -52,7 +52,19 @@ You need Node, a Rust toolchain (`rust-toolchain.toml` pins it) and `cargo-mache
 | `npm run desktop:local` | Unsigned local Mac app in `target/release/bundle/macos/`. |
 | `npm run desktop:dist` | Signed, notarized Mac app and DMG. `scripts/mac-dist.sh` says what it needs. |
 
-A change is done when `npm run check` passes. It reaches `main` by the steps in [checks.md](checks.md).
+A change is done when `npm run check` passes in CI. It reaches `main` by the steps in [checks.md](checks.md).
+
+## Heavy jobs on the Mac
+
+Several agent panes share one Mac, and two heavy jobs at once have crashed it. `npm run check`, `npm run rust:check` and `npm run layout` take the lock themselves. Run every other cargo build or test through `node scripts/heavy.mjs "<command>"`. Heavy jobs then run one at a time across all panes and worktrees, in the order they asked.
+
+| Rule | Why |
+|---|---|
+| While working, run only the tests of what you changed. | CI runs the full `npm run check` on every branch push, so a full run on the Mac only makes the other panes wait. |
+| A waiting job prints who holds the lock, in which folder and for how long. | So a pane sees what it waits for. |
+| A lock whose holder's process ended is cleared by the next job. One taken by hand (`mkdir /tmp/godspeed-heavy.lock`) is not. | A crashed job blocks no one. |
+| Only the pane that moves `main` installs the app or quits the installed godspeed. A test or QA run starts its own copy of the app. | A test run in another pane quit the app in the middle of a QA run. |
+| Test pictures of `gs-app` are in `$TMPDIR/gs-app-pictures/<checkout>`. | Each worktree has its own folder, so pictures from two branches never mix. |
 
 The two passes of `npm run layout`:
 
@@ -180,6 +192,7 @@ Shared helpers sit in `tests/` itself.
 | `dev-fresh.sh` | The `dev:fresh` instance. |
 | `install-hooks.mjs` | Points git at the hooks in `.githooks`, for every worktree. `npm install` runs it. |
 | `prune-builds.mjs` | `npm run prune`, above. |
+| `heavy.mjs` | Runs a heavy job only when no other runs on the Mac. See [Heavy jobs on the Mac](#heavy-jobs-on-the-mac). |
 | `warm-worktree.mjs` | Gives a new worktree an APFS clone of a warm `target/debug` (from a worktree with the same `Cargo.lock` if there is one, else the one whose `godspeed-app` was built last, never one cargo is building in), without what it would rebuild anyway (godspeed's own packages) and without any built program. Its first build then takes about 4 minutes instead of about 20. The `post-checkout` hook runs it during `git worktree add`, which takes up to a minute longer and prints what it copied. Mac only. |
 | `worktree-builds.mjs` | The worktree list and the build folders cargo is using, for the two above. |
 | `stage-app.mjs` | Builds what `tauri bundle` packs: the UI, the pdf.js files, the Claude helper, the release server and, with `--app`, the app's binary beside it. |

@@ -21,11 +21,11 @@
 		"typecheck": "tsc --noEmit",
 		"deadcode": "knip",
 		"prune": "node scripts/prune-builds.mjs",
-		"check": "npm run typecheck && npm test && npm run lint && npm run deadcode && npm run rust:check",
+		"check": "node scripts/heavy.mjs \"npm run typecheck && npm test && npm run lint && npm run deadcode && npm run rust:check\"",
 		"check:fast": "npm run typecheck && npm run lint && npm run deadcode && NODE_ENV=test tsx --test tests/repo/*.test.ts",
 		"prepare": "node scripts/install-hooks.mjs",
-		"layout": "node scripts/layout.mjs",
-		"rust:check": "cargo test --workspace && cargo test -p gpui-pre --lib paint_transform && cargo test -p gs-shell --features screens --bin godspeed screens:: && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --lib --bins -- -D warnings -D clippy::unwrap_used -D clippy::expect_used && cargo clippy -p gs-shell --features screens --all-targets -- -D warnings && cargo clippy -p gs-shell --features self-test --all-targets -- -D warnings && cargo machete",
+		"layout": "node scripts/heavy.mjs \"node scripts/layout.mjs\"",
+		"rust:check": "node scripts/heavy.mjs \"cargo test --workspace && cargo test -p gpui-pre --lib paint_transform && cargo test -p gs-shell --features screens --bin godspeed screens:: && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --lib --bins -- -D warnings -D clippy::unwrap_used -D clippy::expect_used && cargo clippy -p gs-shell --features screens --all-targets -- -D warnings && cargo clippy -p gs-shell --features self-test --all-targets -- -D warnings && cargo machete\"",
 		"dev:fresh": "bash scripts/dev-fresh.sh"
 	},
 	"dependencies": {

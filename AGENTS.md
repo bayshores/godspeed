@@ -81,7 +81,7 @@ Keep godspeed small, tidy and easy to read. The checks below enforce these rules
 - Comments are short and say why, not what. No dates or history in code; git and `docs/` keep history. Trim old ones in code you change.
 
 **Done means clean**
-- `npm run check` passes: typecheck (unused variables and parameters are errors), tests, lint, `npm run deadcode` (knip) and `npm run rust:check` (cargo test, clippy, cargo machete). CI runs the same.
+- `npm run check` passes: typecheck (unused variables and parameters are errors), tests, lint, `npm run deadcode` (knip) and `npm run rust:check` (cargo test, clippy, cargo machete). CI runs it on every branch push. On the Mac, run only the tests of what you changed, and every heavy job through `node scripts/heavy.mjs` (`docs/development.md`, Heavy jobs on the Mac).
 - `main` takes a commit only after CI's `quality` job passed on it: push the branch, wait for it, then move `main` (steps in `docs/checks.md`). Never skip a git hook with `--no-verify`.
 - A check lets something through only by a list in `tests/repo/exceptions/`, and a list only shrinks. Growing one needs a `Ratchet: <list>, <reason>` line in the commit message.
 - The Mac check does not build Rust code behind a Windows or Linux condition (`#[cfg(windows)]`, `demo_webview.rs`, `crates/shell/src/linux/`). After touching such a file, the change is finished only when CI's check job is green, or the same lint passed on the build box.

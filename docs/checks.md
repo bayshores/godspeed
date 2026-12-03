@@ -17,7 +17,7 @@ The hooks are the files in `.githooks`. `npm install` points git at them for eve
 ## Landing a change on main
 
 1. Rebase the branch on `origin/main`, so `main` can move to it without a merge commit.
-2. Run `npm run check`, and `npm run layout` for a UI change.
+2. Run the tests of what you changed, each through `node scripts/heavy.mjs "<command>"` ([development.md](development.md#heavy-jobs-on-the-mac)), and `npm run layout` for a UI change. The full `npm run check` runs in CI at step 5, not on the Mac.
 3. Have a fresh agent review the branch with [review.md](review.md) as its whole brief, and fix what it finds. The checks cannot see what it looks for.
 4. Push the branch: `git push origin <branch>`.
 5. Wait for CI on that commit: `gh run watch -R bayshores/godspeed --exit-status $(gh run list -R bayshores/godspeed --branch <branch> --limit 1 --json databaseId --jq '.[0].databaseId')`.

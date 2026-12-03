@@ -1,7 +1,7 @@
 //! Test windows drawn for real and off screen: the Mac's text system shapes the glyphs and Metal
 //! paints the frame into an image. No window shows on screen.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::{AnyWindowHandle, App, Bounds, Entity, HeadlessAppContext, Hsla, Pixels, Render, Rgba, Size, Window, WindowBounds, WindowOptions, point, px};
@@ -38,12 +38,14 @@ pub(crate) struct Picture {
 	pub(crate) scale: f32,
 }
 
-/// Draws `window` and keeps the picture as `<name>.png` in the test's temporary folder, so a person
-/// can look at it.
+/// Draws `window` and keeps the picture as `<name>.png` in `gs-app-pictures/<checkout>` in the
+/// temporary folder, so a person can look at it. Each checkout has its own folder, so worktrees
+/// testing at once never mix their pictures.
 pub(crate) fn picture(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) -> Picture {
 	let width = cx.update_window(window, |_, window, _| window.viewport_size().width).unwrap();
 	let image = cx.capture_screenshot(window).unwrap();
-	let folder = std::env::temp_dir().join("gs-app-pictures");
+	let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).and_then(Path::file_name).unwrap();
+	let folder = std::env::temp_dir().join("gs-app-pictures").join(checkout);
 	std::fs::create_dir_all(&folder).unwrap();
 	let file: PathBuf = folder.join(format!("{name}.png"));
 	image.save(&file).unwrap();
