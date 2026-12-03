@@ -1,10 +1,11 @@
 //! Native OS integrations for `godspeed-app` (menus, the lone Alt, safe openers, bug report URL,
-//! single instance handoff, focus-aware notifications, native printing, and in-process
-//! `ShellLink`).
+//! the log file, single instance handoff, focus-aware notifications, native printing, and
+//! in-process `ShellLink`).
 
 pub(crate) mod bug_report;
 #[cfg(any(test, not(target_os = "macos")))]
 pub(crate) mod lone_alt;
+pub(crate) mod log_file;
 #[cfg(target_os = "macos")]
 pub(crate) mod mac;
 pub(crate) mod menus;

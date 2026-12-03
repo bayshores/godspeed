@@ -161,6 +161,10 @@ fn apply_version_failed(row: &mut CardRow, f: &AgentFailure, update: Option<&Age
 	}
 }
 
+/// The plans teaching runs on, for a free account; only Claude Code reports one (Codex's free plan
+/// passes).
+const PAID_PLANS: &str = "Pro, Max or Ultra";
+
 fn apply_account_failed(row: &mut CardRow, f: &AgentFailure, login: Option<&AgentLoginState>) {
 	if let Some(AgentLoginState::Failed { reason }) = login {
 		row.fact = Some("Login didn't finish".to_owned());
@@ -175,7 +179,7 @@ fn apply_account_failed(row: &mut CardRow, f: &AgentFailure, login: Option<&Agen
 			row.keys = vec![RowKey::Login { label: "Log in with your plan" }];
 		}
 		"freeAccount" => {
-			row.fact = Some("Free account; teaching needs Pro or Max".to_owned());
+			row.fact = Some(format!("Free account; teaching needs {PAID_PLANS}"));
 			row.keys = f.link.clone().map_or_else(Vec::new, |href| vec![RowKey::Open { label: "See plans", href }]);
 		}
 		_ => {
@@ -281,7 +285,7 @@ pub(crate) fn compact_card(health: Option<&AgentHealthView>, update: Option<&Age
 			},
 			"signedOut" => format!("{agent} isn't logged in."),
 			"billsByUse" => format!("{agent} is billed by use."),
-			"freeAccount" => format!("{agent} needs Pro or Max."),
+			"freeAccount" => format!("{agent} needs {PAID_PLANS}."),
 			"noHelper" => "A part of godspeed is missing.".to_owned(),
 			_ => format!("godspeed couldn't check {agent}."),
 		}
@@ -544,6 +548,12 @@ mod tests {
 		let compact = compact_card(Some(&signing_health), None).expect("compact card shown");
 		assert_eq!(compact.sentence, "Finish in your browser.");
 		assert!(compact.row.signing.as_ref().is_some_and(|s| s.takes_code));
+
+		let mut free_health = ready_health.clone();
+		free_health.checks[1].state = "failed".to_owned();
+		free_health.failing = Some(AgentFailure { check: "loggedIn".to_owned(), problem: "freeAccount".to_owned(), reason: None, needs: None, link: None });
+		assert_eq!(card_rows(Some(&free_health), None)[1].fact.as_deref(), Some("Free account; teaching needs Pro, Max or Ultra"));
+		assert_eq!(compact_card(Some(&free_health), None).map(|card| card.sentence).as_deref(), Some("Claude Code needs Pro, Max or Ultra."));
 	}
 
 	#[test]

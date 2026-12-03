@@ -66,28 +66,22 @@ struct Layout {
 }
 
 /// Where the side column sits in the page's content when the page has not moved it and how tall
-/// it is, as measured the last time it was laid out; how far the page moved it then, and the
-/// lesson whose detail it held.
+/// it is, as measured the last time it was laid out, and how tall its cards were when it last
+/// held them, which a lesson's detail in their place does not change.
 #[derive(Clone, Default, PartialEq)]
 struct Stick {
 	top: Pixels,
 	height: Pixels,
-	shift: Pixels,
-	held: Option<SharedString>,
+	cards: Pixels,
 }
 
 /// How far the page moves the side column down, `scrolled` into a page with `room` for it, and
 /// never past `most`, where its foot would leave the page's content. One that fits keeps its top
-/// under the head. A taller one moves with the page until its top or its foot meets the page's
-/// edge, so all of it can be read; one that has just changed starts with its top in sight.
-fn shift_of(kept: &Stick, scrolled: Pixels, room: Pixels, changed: bool, most: Pixels) -> Pixels {
+/// under the head, as a lesson's `detail` always does. Taller cards are not moved, so the page
+/// scrolls as one.
+fn shift_of(kept: &Stick, scrolled: Pixels, room: Pixels, detail: bool, most: Pixels) -> Pixels {
 	let pinned = (scrolled - (kept.top - px(TOP))).max(px(0.));
-	let shift = if kept.height <= room || changed {
-		pinned
-	} else {
-		let foot = (pinned - (kept.height - room)).max(px(0.));
-		kept.shift.clamp(foot, pinned)
-	};
+	let shift = if detail || kept.cards <= room { pinned } else { px(0.) };
 	shift.min(most).max(px(0.))
 }
 
@@ -226,17 +220,19 @@ fn side_column(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &m
 		None => (1., 1.),
 	};
 	let stick = window.use_keyed_state("progress:stick", cx, |_, _| None::<Stick>);
-	let held = shown.detail.as_ref().map(|detail| detail.chat_id.clone());
+	let detail = shown.detail.is_some();
 	// The page's content, its bottom padding and the cards' room left out, as tall as the scroll says it is.
 	let bottom = layout.scroll.max_offset().y + layout.scroll.bounds().size.height - px(PAGE_END) - cards;
-	let shift = stick.read(cx).as_ref().map_or(px(0.), |kept| shift_of(kept, -layout.scroll.offset().y, room, kept.held != held, bottom - kept.top - kept.height));
+	let shift = stick.read(cx).as_ref().map_or(px(0.), |kept| shift_of(kept, -layout.scroll.offset().y, room, detail, bottom - kept.top - kept.height));
 	let scroll = layout.scroll.clone();
 	// Measured where the page has not moved it: its place on screen less the shift, back up by the scroll.
 	let measure = move |children: Vec<gpui_kit::Bounds<Pixels>>, _: &mut Window, cx: &mut App| {
 		let Some(side) = children.first() else { return };
-		let found = Stick { top: side.top() - shift - scroll.bounds().top() - scroll.offset().y, height: side.size.height, shift, held: held.clone() };
+		let height = side.size.height;
+		let cards = if detail { stick.read(cx).as_ref().map_or(px(0.), |kept| kept.cards) } else { height };
+		let found = Stick { top: side.top() - shift - scroll.bounds().top() - scroll.offset().y, height, cards };
 		let near = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() <= 0.5;
-		let changed = stick.read(cx).as_ref().is_none_or(|kept| !near(kept.top, found.top) || !near(kept.height, found.height) || !near(kept.shift, found.shift) || kept.held != found.held);
+		let changed = stick.read(cx).as_ref().is_none_or(|kept| !near(kept.top, found.top) || !near(kept.height, found.height) || !near(kept.cards, found.cards));
 		if changed {
 			stick.update(cx, |kept, cx| {
 				*kept = Some(found);
@@ -305,19 +301,17 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn the_side_column_keeps_its_top_in_sight_while_it_fits_and_lets_a_tall_one_be_read_to_its_foot() {
-		let kept = |height: f32, shift: f32| Stick { top: px(TOP), height: px(height), shift: px(shift), held: None };
+	fn the_side_column_keeps_its_top_in_sight_while_it_fits_and_a_tall_one_scrolls_with_the_page() {
+		let kept = |cards: f32| Stick { top: px(TOP), height: px(cards), cards: px(cards) };
 		let far = px(5000.);
 		// One that fits: its top stays under the head however far the page scrolls.
-		assert_eq!(shift_of(&kept(400., 0.), px(300.), px(800.), false, far), px(300.));
-		assert_eq!(shift_of(&kept(400., 0.), px(0.), px(800.), false, far), px(0.));
-		// A tall one moves with the page until its foot meets the page's foot, then stays.
-		assert_eq!(shift_of(&kept(1200., 0.), px(300.), px(800.), false, far), px(0.));
-		assert_eq!(shift_of(&kept(1200., 0.), px(600.), px(800.), false, far), px(200.));
-		// Scrolled back up, its top comes back into sight and stays there.
-		assert_eq!(shift_of(&kept(1200., 200.), px(100.), px(800.), false, far), px(100.));
-		// Just changed, it starts with its top in sight, as far as the page's content reaches.
-		assert_eq!(shift_of(&kept(1200., 0.), px(600.), px(800.), true, far), px(600.));
-		assert_eq!(shift_of(&kept(1200., 0.), px(600.), px(800.), true, px(150.)), px(150.));
+		assert_eq!(shift_of(&kept(400.), px(300.), px(800.), false, far), px(300.));
+		assert_eq!(shift_of(&kept(400.), px(0.), px(800.), false, far), px(0.));
+		// A tall one is never moved: it scrolls with the page, to the page's end.
+		assert_eq!(shift_of(&kept(1200.), px(300.), px(800.), false, far), px(0.));
+		assert_eq!(shift_of(&kept(1200.), px(600.), px(800.), false, far), px(0.));
+		// A lesson's detail over tall cards keeps its top in sight, as far as the page's content reaches.
+		assert_eq!(shift_of(&kept(1200.), px(600.), px(800.), true, far), px(600.));
+		assert_eq!(shift_of(&kept(1200.), px(600.), px(800.), true, px(150.)), px(150.));
 	}
 }

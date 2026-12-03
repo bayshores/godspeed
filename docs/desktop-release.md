@@ -154,11 +154,11 @@ A run can restore a cache saved on its own branch or tag, or on main. A cache sa
 | When the rehearsal on main runs | Why |
 |---|---|
 | A push to main changes `Cargo.lock`, a `Cargo.toml`, `rust-toolchain.toml` or `release.yml` | The cache key changes; CI's `release-cache` job starts it. |
-| A push to main finds no Intel Mac or Windows release cache on main | GitHub deleted it, or it was never made (the first push after this setup); CI's `release-cache` job starts it, unless a rehearsal on main is already running. |
+| A push to main finds no Intel Mac or Windows release cache on main | GitHub deleted it, or it was never made (the first push after this setup); CI's `release-cache` job starts it, unless a rehearsal on main is running or started in the last 24 hours. All the caches need more than 10 GB, so a release cache is often pushed out; before a release, warm it as below. |
 | Every Monday at 13:30 UTC | GitHub deletes caches unused for 7 days. |
 | By hand, **Run workflow** on main | Whenever the cache is cold. |
 
-The cache is cold when a release's `Swatinem/rust-cache` step says "No cache found", or when it restores an older key (the dependencies changed since the last rehearsal). The release still works; it is just slower, because every dependency compiles again, which about doubles the Intel Mac and Windows jobs (warm, a rehearsal's Windows job takes about 12 minutes and its Intel Mac job about 19; a release adds Apple's signing on the Macs). To warm it, run the rehearsal on main (or push to main) and wait for it to finish before pushing the tag.
+The cache is cold when a release's `Swatinem/rust-cache` step says "No cache found", or when it restores an older key (the dependencies changed since the last rehearsal). The release still works; it is just slower, because every dependency compiles again, which about doubles the Intel Mac and Windows jobs (warm, a rehearsal's Windows job takes about 12 minutes and its Intel Mac job about 19; a release adds Apple's signing on the Macs). To warm it, run the rehearsal on main (**Run workflow**) and wait for it to finish before pushing the tag.
 
 The repository has 10 GB of cache space, and its cache budget is $0. When the cache is full, GitHub deletes the caches used longest ago, so the release caches can be pushed out by CI's. Do not raise the limit without a budget: at a 20 GB limit the cache turned read-only at 10 GB and GitHub deleted nothing, so no run could save.
 

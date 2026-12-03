@@ -36,7 +36,7 @@ fn sample_chats(now: i64) -> Vec<TalkChatSummary> {
 			title: "Prepare me for the Probability midterm".into(),
 			updated_at: now - 4 * 60_000,
 			agent: "claude".into(),
-			model: Some("claude-sonnet-4-5".into()),
+			model: Some("default".into()),
 			space_id: Some("spc_prob".into()),
 			running: false,
 			asking: false,
@@ -46,7 +46,7 @@ fn sample_chats(now: i64) -> Vec<TalkChatSummary> {
 			title: "Update CSE 21 deadlines from the syllabus".into(),
 			updated_at: now - 55 * 60_000,
 			agent: "claude".into(),
-			model: Some("claude-opus-4-5".into()),
+			model: Some("opus".into()),
 			space_id: None,
 			running: true,
 			asking: true,
@@ -66,9 +66,11 @@ fn sample_chats(now: i64) -> Vec<TalkChatSummary> {
 
 fn sample_models() -> Vec<Model> {
 	vec![
-		Model { id: "claude-sonnet-4-5".into(), name: "Sonnet 4.5".into(), default: true, efforts: ["low", "medium", "high"].map(str::to_owned).to_vec(), default_effort: Some("medium".into()) },
-		Model { id: "claude-opus-4-5".into(), name: "Opus 4.5".into(), default: false, efforts: Vec::new(), default_effort: None },
-		Model { id: "claude-haiku-4-5".into(), name: "Haiku 4.5".into(), default: false, efforts: Vec::new(), default_effort: None },
+		// Claude Code's list as the runtime reads it: its own default row, named for the model it
+		// runs, then its alias rows.
+		Model { id: "default".into(), name: "Default (Opus 5.5)".into(), default: true, efforts: ["low", "medium", "high"].map(str::to_owned).to_vec(), default_effort: None },
+		Model { id: "opus".into(), name: "Opus".into(), default: false, efforts: Vec::new(), default_effort: None },
+		Model { id: "haiku".into(), name: "Haiku".into(), default: false, efforts: Vec::new(), default_effort: None },
 	]
 }
 
@@ -91,7 +93,7 @@ fn unhealthy_setup() -> AgentHealthSummary {
 
 fn active_date_chat() -> AskChatLoad {
 	AskChatLoad {
-		model: Some("claude-sonnet-4-5".into()),
+		model: Some("default".into()),
 		effort: None,
 		lines: vec![
 			TalkLine {
@@ -116,7 +118,7 @@ fn active_date_chat() -> AskChatLoad {
 
 fn active_plan_chat() -> AskChatLoad {
 	AskChatLoad {
-		model: Some("claude-opus-4-5".into()),
+		model: Some("opus".into()),
 		effort: None,
 		lines: vec![TalkLine {
 			key: "u1".into(),
@@ -211,11 +213,12 @@ fn a_failed_turn_shows_in_the_error_well_at_all_four_widths() {
 /// Ask's model key lists the model's effort levels under an Effort heading, a pick holds for the
 /// chat, and a model that takes no effort lists neither.
 fn check_effort_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
-	// Open ModelKey upward: Sonnet's effort levels follow the models, Default first; pick High for
-	// this chat.
+	// Open ModelKey upward: one Default row, then the models, then the default's effort levels,
+	// Default first; pick High for this chat.
 	click_and_settle(cx, window, ctl("ask", "model"));
 	let item = |cx: &mut gpui_kit::HeadlessAppContext, id: &str| cx.update_window(window, |_, window, _| window.try_find(ctl("menu", id)).is_some()).unwrap();
-	assert!(item(cx, "ask-effort-0") && item(cx, "ask-effort-3") && !item(cx, "ask-effort-4"), "Default (Medium), Low, Medium, High");
+	assert!(item(cx, "ask-effort-0") && item(cx, "ask-effort-3") && !item(cx, "ask-effort-4"), "Default, Low, Medium, High");
+	assert!(item(cx, "ask-model-2") && !item(cx, "ask-model-3"), "Claude Code's own default row is the one Default row");
 	let heading = |cx: &mut gpui_kit::HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name("txt:menu:ask-model-heading".into())).map(|found| found.bounds().top())).unwrap();
 	let effort_top = cx.update_window(window, |_, window, _| window.find(ctl("menu", "ask-effort-0")).bounds().top()).unwrap();
 	let model_top = cx.update_window(window, |_, window, _| window.find(ctl("menu", "ask-model-2")).bounds().top()).unwrap();
@@ -223,7 +226,7 @@ fn check_effort_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame
 	save_png(cx, window, "ask-model-menu-1500.png");
 	click_and_settle(cx, window, ctl("menu", "ask-effort-3"));
 	assert_eq!(cx.update(|cx| frame.read(cx).ask_page().read(cx).effort_pick()), Some("high".into()), "the chat's own effort");
-	// Switch to Opus 4.5, which takes no effort: its menu lists no effort levels.
+	// Switch to Opus, which takes no effort: its menu lists no effort levels.
 	click_and_settle(cx, window, ctl("ask", "model"));
 	click_and_settle(cx, window, ctl("menu", "ask-model-1"));
 	click_and_settle(cx, window, ctl("ask", "model"));

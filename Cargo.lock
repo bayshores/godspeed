@@ -4307,6 +4307,7 @@ dependencies = [
  "resvg 0.47.0",
  "rodio",
  "rquickjs",
+ "rustix",
  "tar",
  "tokio",
  "ttf-parser",

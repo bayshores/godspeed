@@ -4,6 +4,11 @@
 //! stderr gives the result of each check. With `--measure` it opens hidden and walks through the
 //! app by itself, a line on stdout at each step, for a reader of its memory.
 
+// A Windows release opens no console window. A caller that pipes its output, as the smoke test does
+// for `--self-test`, still reads it. Opened from the Start menu or a terminal, the shown app has no
+// console, so its stderr goes to the log file (`os::log_file`).
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod bridge;
 mod browser;
 mod derive;
@@ -31,6 +36,7 @@ mod updater;
 mod view_state;
 mod writing;
 
+use std::io::IsTerminal as _;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -195,6 +201,12 @@ fn main() -> ExitCode {
 			return ExitCode::FAILURE;
 		}
 	};
+	let packaged = start::packaged_resources();
+	// An installed app opened from Finder, the Dock or the Start menu loses its stderr, so it goes to
+	// the log file. Run from a terminal, it keeps printing there, except a Windows release, which has
+	// no console (see the top of this file).
+	let log_to_file = mode == Mode::Shown && packaged.is_some() && !std::io::stderr().is_terminal();
+	let paths = start::paths(packaged);
 	let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
 		Ok(runtime) => runtime,
 		Err(err) => {
@@ -203,7 +215,7 @@ fn main() -> ExitCode {
 		}
 	};
 	// Held, with the data folder's lock, until the app quits.
-	let services = match runtime.block_on(start::start(mode)) {
+	let services = match runtime.block_on(start::start(mode, paths, log_to_file)) {
 		Ok(StartOutcome::Ready(services)) => services,
 		Ok(StartOutcome::HandedOff) => return ExitCode::SUCCESS,
 		Err(err) => {
