@@ -2,9 +2,12 @@
 //! Dock immediately and persists it on the enclosing `.app` bundle via `NSWorkspace` so Finder,
 //! Spotlight, and subsequent launches keep it without invalidating the code signature.
 
+use std::io::Cursor;
 use std::path::Path;
 
 use gs_base::fsx;
+use image::ImageFormat;
+use image::imageops::FilterType;
 use objc2::rc::Retained;
 use objc2::{AnyThread as _, MainThreadMarker};
 use objc2_app_kit::{NSApplication, NSImage, NSWorkspace, NSWorkspaceIconCreationOptions};
@@ -38,9 +41,50 @@ fn decode_ns_image(bytes: &[u8]) -> Result<Retained<NSImage>, String> {
 	NSImage::initWithData(NSImage::alloc(), &data).ok_or_else(|| "The icon's picture could not be read.".to_owned())
 }
 
-fn write_bundle_icon(bundle_dir: &Path, image: Option<&NSImage>) -> Result<(), String> {
+/// The ten pictures a Mac icon holds, 16 to 512 points, each once plain and once for a sharp
+/// screen: every width in pixels, with the Mac's names for the pictures of that width.
+const ICON_SIZES: [(u32, &[&[u8; 4]]); 7] = [
+	(16, &[b"icp4"]),
+	(32, &[b"icp5", b"ic11"]),
+	(64, &[b"ic12"]),
+	(128, &[b"ic07"]),
+	(256, &[b"ic08", b"ic13"]),
+	(512, &[b"ic09", b"ic14"]),
+	(1024, &[b"ic10"]),
+];
+
+/// Packs `png` into a Mac icon file with every size in it. Handed the one big picture, the Mac
+/// logs a fault for each size and saves none of the small sharp-screen ones.
+fn icon_file(png: &[u8]) -> Result<Vec<u8>, String> {
+	let unreadable = |err: image::ImageError| format!("The icon's picture could not be read: {err}");
+	let picture = image::load_from_memory(png).map_err(unreadable)?;
+	let mut pictures = Vec::new();
+	for (px, names) in ICON_SIZES {
+		let mut sized = Cursor::new(Vec::new());
+		picture.resize_exact(px, px, FilterType::Lanczos3).write_to(&mut sized, ImageFormat::Png).map_err(unreadable)?;
+		let sized = sized.into_inner();
+		for name in names {
+			pictures.extend_from_slice(*name);
+			pictures.extend_from_slice(&be_len(sized.len())?);
+			pictures.extend_from_slice(&sized);
+		}
+	}
+	let mut file = b"icns".to_vec();
+	file.extend_from_slice(&be_len(pictures.len())?);
+	file.extend_from_slice(&pictures);
+	Ok(file)
+}
+
+/// The length an icon file writes before `held` bytes: theirs plus the eight of the name and the
+/// length itself.
+fn be_len(held: usize) -> Result<[u8; 4], String> {
+	u32::try_from(held + 8).map(u32::to_be_bytes).map_err(|_| "The icon's picture is too large.".to_owned())
+}
+
+fn write_bundle_icon(bundle_dir: &Path, png: Option<&[u8]>) -> Result<(), String> {
+	let image = png.map(|png| decode_ns_image(&icon_file(png)?)).transpose()?;
 	let path = NSString::from_str(&bundle_dir.to_string_lossy());
-	if NSWorkspace::sharedWorkspace().setIcon_forFile_options(image, &path, NSWorkspaceIconCreationOptions::empty()) {
+	if NSWorkspace::sharedWorkspace().setIcon_forFile_options(image.as_deref(), &path, NSWorkspaceIconCreationOptions::empty()) {
 		return Ok(());
 	}
 	Err(format!(
@@ -52,11 +96,12 @@ fn write_bundle_icon(bundle_dir: &Path, image: Option<&NSImage>) -> Result<(), S
 /// Applies the icon currently saved in `settings_file` to the Dock and enclosing `.app` bundle.
 pub(crate) fn apply(settings_file: &Path) -> Result<(), String> {
 	let mtm = MainThreadMarker::new().ok_or("The icon can only change on the main thread.")?;
-	let img = picked(settings_file).map(decode_ns_image).transpose()?;
+	let png = picked(settings_file);
+	let img = png.map(decode_ns_image).transpose()?;
 	// SAFETY: Passing `None` (nil) resets the Dock tile to the app's bundled icon.
 	unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(img.as_deref()) };
 	match current_app_bundle() {
-		Some(bundle) => write_bundle_icon(&bundle, img.as_deref()),
+		Some(bundle) => write_bundle_icon(&bundle, png),
 		None => Ok(()),
 	}
 }
@@ -72,7 +117,7 @@ pub(crate) fn restore(settings_file: &Path) -> Result<(), String> {
 	if let Some(bundle) = current_app_bundle()
 		&& !bundle.join("Icon\r").exists()
 	{
-		return write_bundle_icon(&bundle, Some(&img));
+		return write_bundle_icon(&bundle, Some(bytes));
 	}
 	Ok(())
 }
@@ -80,6 +125,26 @@ pub(crate) fn restore(settings_file: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// The file the Mac is handed for the app's bundle holds all ten sizes, and the Mac reads it.
+	#[test]
+	fn the_bundle_icon_holds_every_size_a_mac_icon_has() {
+		let file = icon_file(PAPER_ICON).unwrap();
+		assert_eq!(&file[..4], b"icns");
+		assert_eq!(file[4..8], be_len(file.len() - 8).unwrap());
+		let (mut at, mut found) = (8, 0);
+		for (px, names) in ICON_SIZES {
+			for name in names {
+				let held = u32::from_be_bytes([file[at + 4], file[at + 5], file[at + 6], file[at + 7]]) as usize;
+				let picture = image::load_from_memory(&file[at + 8..at + held]).unwrap();
+				assert_eq!((&file[at..at + 4], picture.width(), picture.height()), (&name[..], px, px));
+				at += held;
+				found += 1;
+			}
+		}
+		assert_eq!((at, found), (file.len(), 10));
+		assert!(decode_ns_image(&file).is_ok());
+	}
 
 	fn write_settings(label: &str, body: Option<&str>) -> std::path::PathBuf {
 		let path = std::env::temp_dir().join(format!("gs-app-icon-{label}-{}.json", gs_base::ids::uuid()));
