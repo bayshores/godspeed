@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::{App, AsyncApp, Entity, Subscription};
 
 use super::{Run, report};
-use crate::browser::{Handshake, PageEvent, PageWindow};
+use crate::browser::{Handshake, PageEvent, PageWindow, READY_WITHIN};
 use crate::lesson_bar::LessonBar;
 
 pub(super) const PLUGIN: &str = "a hidden browser window shows the lesson's plugin";
@@ -56,7 +56,10 @@ async fn plugin(bar: &Entity<LessonBar>, started: Instant, cx: &mut AsyncApp) ->
 	let name = listed.first().ok_or("no lesson plugin is installed")?["manifest"]["name"].str_or_empty().to_owned();
 	let session = cx.update(|cx| bar.update(cx, |bar, cx| bar.toggle_plugin(0, false, cx))).ok_or_else(|| failed_to_open(bar, cx))?;
 	let opened = started.elapsed();
-	until(cx, "handshake and probe report", STEP, |cx| {
+	// The app fails a page that has not answered within READY_WITHIN, so a slow machine gets the
+	// learner's limit and a missing answer shows the app's own reason. One more step leaves time
+	// for the probe report that follows the handshake.
+	until(cx, "handshake and probe report", READY_WITHIN + STEP, |cx| {
 		let session = session.read(cx);
 		let done = session.logged().iter().any(|log| log["logger"].as_str() == Some("probe-fonts"));
 		match session.handshake() {

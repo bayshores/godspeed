@@ -17,7 +17,7 @@ use crate::records::files_ops::stop_text;
 use crate::records::plugins_runtime::read_space_snapshot;
 
 /// A page that has not finished the handshake by then didn't load, as in the lesson's frame.
-const READY_WITHIN: Duration = Duration::from_secs(10);
+pub(crate) const READY_WITHIN: Duration = Duration::from_secs(10);
 /// Keepalive cadence for long `ask_agent` calls (matches `plugin-frame-model.ts`).
 const PROGRESS_EVERY: Duration = Duration::from_secs(20);
 
