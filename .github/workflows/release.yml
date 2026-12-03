@@ -589,7 +589,7 @@ jobs:
           "${run[@]}" 2>&1 | tee "$log"
           status=${PIPESTATUS[0]}
           set -e
-          # The full self-test excuses no check but those gpui-smoke.mjs names as known on Linux.
+          # The full self-test excuses no check.
           node --input-type=module -e '
             import { readFileSync } from "node:fs";
             import { selfTestVerdict } from "./scripts/gpui-smoke.mjs";

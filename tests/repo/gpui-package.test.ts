@@ -21,7 +21,7 @@ import {
 } from "../../scripts/gpui-package-common.mjs";
 import { MAX_GLIBC, MAX_GLIBCXX, checkGlibcVersions } from "../../scripts/gpui-package-linux.mjs";
 import { APPLE_OUTAGE } from "../../scripts/gpui-package-mac.mjs";
-import { KNOWN_ON_LINUX, LESSON_CHECKS, resolveSmokeTarget, selfTestVerdict } from "../../scripts/gpui-smoke.mjs";
+import { LESSON_CHECKS, resolveSmokeTarget, selfTestVerdict } from "../../scripts/gpui-smoke.mjs";
 import { assetPlan, handOverZip } from "../../scripts/release-assets.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
@@ -203,7 +203,7 @@ describe("standalone GPUI packaging templates and naming", () => {
 	it("passes a self-test only when nothing but the excused checks failed, and the run exited for that", () => {
 		const pass = "self-test: pass: Home reads the data folder's spaces (0 read)";
 		const lessonFailed = [pass, `self-test: FAIL: ${LESSON_CHECKS[0]}: Not logged in`, `self-test: FAIL: ${LESSON_CHECKS[1]}: no question came`].join("\n");
-		const smoke = (stderr: string, code: number) => selfTestVerdict(stderr, code, { allowed: LESSON_CHECKS, platform: "darwin" });
+		const smoke = (stderr: string, code: number) => selfTestVerdict(stderr, code, { allowed: LESSON_CHECKS });
 		assert.equal(smoke(pass, 0), null);
 		assert.equal(smoke(lessonFailed, 1), null);
 		assert.equal(smoke(lessonFailed, 101), "--self-test exited with code 101", "a crash fails even when only lesson checks did");
@@ -211,10 +211,7 @@ describe("standalone GPUI packaging templates and naming", () => {
 		const moves = "self-test: FAIL: the window draws a frame after each move between places: no answer in 30 s";
 		assert.equal(smoke(`${lessonFailed}\n${moves}`, 1), `--self-test failed 1 check(s):\n${moves}`);
 		assert.match(smoke("", 1) ?? "", /without reporting any passing checks/);
-		assert.match(selfTestVerdict(lessonFailed, 1, { platform: "darwin" }) ?? "", /failed 2 check/, "the full self-test excuses no lesson check");
-		const browser = `${pass}\nself-test: FAIL: ${KNOWN_ON_LINUX[0]}: cannot show Probe in a browser`;
-		assert.equal(selfTestVerdict(browser, 1, { platform: "linux" }), null);
-		assert.match(selfTestVerdict(browser, 1, { platform: "win32" }) ?? "", /failed 1 check/, "known only on Linux");
+		assert.match(selfTestVerdict(lessonFailed, 1) ?? "", /failed 2 check/, "the full self-test excuses no lesson check");
 	});
 
 	it("resolves native libraries from .stage, .dev-resources, and a linked worktree's main checkout", () => {

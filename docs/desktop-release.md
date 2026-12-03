@@ -61,7 +61,7 @@ The release workflow's package job runs these steps on each OS.
 6. The packaging tools, each checked against its sha256: minisign 0.12 on every OS. Windows uses the runner's NSIS (`makensis`) and installs it when missing. The Linux packager downloads its own AppImage tools (`APPIMAGE_TOOLS`, also pinned by sha256).
 7. `cargo build --release --locked -p gs-app --target <triple>`. The Macs build with thin LTO over 16 codegen units (`CARGO_PROFILE_RELEASE_LTO`, `CARGO_PROFILE_RELEASE_CODEGEN_UNITS`): GitHub's 7 GB Mac runners cannot finish the fat, one-unit link of `Cargo.toml`'s release profile, which needs about 8 GB.
 8. `node scripts/gpui-package-<mac|win|linux>.mjs --binary target/<triple>/release/godspeed-app[.exe] --out dist --work $RUNNER_TEMP/package` (`--arch x64` on the Intel Mac) makes the downloads in `dist/` under their names, with a `.sig` beside each updater file. Its own files (the staged app, the installer script) go to `--work`, never into `dist/`, which is uploaded whole. What each packager does is below.
-9. `node scripts/gpui-smoke.mjs` starts the installed app once with `--self-test` on a throwaway home and data folder: on Windows after a silent install, on Linux the installed `.deb` (which also proves apt finds every dependency) and the AppImage (under `xvfb-run`, with Mesa's software Vulkan), on the Mac the stapled `.app`. A release build never loads the stand-in teacher, so its two lesson checks may fail; any other failure fails the step, except the two `KNOWN_ON_LINUX` checks below.
+9. `node scripts/gpui-smoke.mjs` starts the installed app once with `--self-test` on a throwaway home and data folder: on Windows after a silent install, on Linux the installed `.deb` (which also proves apt finds every dependency) and the AppImage (under `xvfb-run`, with Mesa's software Vulkan), on the Mac the stapled `.app`. A release build never loads the stand-in teacher, so its two lesson checks may fail; any other failure fails the step.
 10. Mac, tag push only: the signature checks (below).
 11. `node scripts/release-feeds.mjs dist --mac-staging <share>` runs once, on every package job's `dist/` together, and writes the four feeds.
 
@@ -77,7 +77,7 @@ The checks job runs beside it on each OS, on its own runner, because its builds 
 
 1. Intel Macs: `cargo test -p gs-search`. No other job runs the search model on the ONNX Runtime Intel Macs load.
 2. `cargo test -p gs-app` (`xvfb-run -a` on Linux). CI runs it on the Apple chip Mac only.
-3. The debug app's `--self-test` on a throwaway home and data folder, with its lessons played by the stand-in teacher (`LH_CLAUDE_HELPER=scripts/layout-helper.mjs`). A stand-in `claude` answers the app's setup checks. Every failure fails the job, except on Linux the two browser-window checks in `KNOWN_ON_LINUX` (`scripts/gpui-smoke.mjs`): plugin and demo pages cannot open on Linux until they get their own GTK window. The tag waits for that fix, which deletes the list.
+3. The debug app's `--self-test` on a throwaway home and data folder, with its lessons played by the stand-in teacher (`LH_CLAUDE_HELPER=scripts/layout-helper.mjs`). A stand-in `claude` answers the app's setup checks. Every failure fails the job.
 
 Notes:
 

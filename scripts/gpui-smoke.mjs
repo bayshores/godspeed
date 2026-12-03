@@ -24,23 +24,16 @@ const TIMEOUT_MS = 60_000;
 export const LESSON_CHECKS = ["the hidden window lays out the lesson text", "the lesson opens its More menu, stats card, and picks a choice"];
 
 /**
- * KNOWN ON LINUX: plugin and demo pages cannot open there until they get their own GTK window
- * (wry cannot draw inside gpui's Linux window). The fix deletes this list.
- */
-export const KNOWN_ON_LINUX = ["a hidden browser window shows the lesson's plugin", "a hidden browser window shows the lesson's demo"];
-
-/**
  * Why a self-test run fails, or null when it passes: every check passed and the run exited 0, or
- * only `allowed` checks (and the checks known to fail on `platform`) failed and it exited 1 for
+ * only `allowed` checks failed and it exited 1 for
  * them. Any other exit, such as a crash's, fails.
  * @param {string} stderr
  * @param {number} exitCode
- * @param {{ allowed?: string[], platform?: string }} [options]
+ * @param {{ allowed?: string[] }} [options]
  */
-export function selfTestVerdict(stderr, exitCode, { allowed = [], platform = process.platform } = {}) {
-	const excused = [...allowed, ...(platform === "linux" ? KNOWN_ON_LINUX : [])];
+export function selfTestVerdict(stderr, exitCode, { allowed = [] } = {}) {
 	const failed = stderr.split("\n").filter((line) => line.startsWith("self-test: FAIL: "));
-	const others = failed.filter((line) => !excused.some((check) => line.startsWith(`self-test: FAIL: ${check}:`)));
+	const others = failed.filter((line) => !allowed.some((check) => line.startsWith(`self-test: FAIL: ${check}:`)));
 	if (others.length > 0) return `--self-test failed ${others.length} check(s):\n${others.join("\n")}`;
 	if (!stderr.includes("self-test: pass:")) return `--self-test exited with code ${exitCode} without reporting any passing checks`;
 	if (exitCode !== (failed.length > 0 ? 1 : 0)) return `--self-test exited with code ${exitCode}`;
