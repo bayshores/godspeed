@@ -1,5 +1,5 @@
 //! `godspeed --self-test` (cargo feature `self-test`): this system's demo runner checked in the
-//! real app, as CI runs it on all three systems. The main window comes first (with its browser
+//! real app, as the release workflow runs it on all three systems. The main window comes first (with its browser
 //! arguments on Windows), as in the app; no server starts. Each check prints one line, and any
 //! failure makes the exit code non-zero.
 

@@ -1,19 +1,16 @@
 /**
- * "What's new" after an update: the version math, the shipped changelog's
- * shape, the settings field and the dialog's markup.
+ * "What's new" after an update: the version math, the settings field and the dialog's markup.
+ * The shipped changelog's shape is checked by gs-core (records/changelog.rs).
  */
 import React from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
-import * as fs from "node:fs";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 
 const { compareVersions, entriesSince, entryFor } = await import("../../src/shared/core/index.ts");
 const { WhatsNewDialog, formatChangelogDate } = await import("../../src/frontend/components/whats-new-dialog.tsx");
-const CHANGELOG = JSON.parse(fs.readFileSync(new URL("../../src/shared/changelog.json", import.meta.url), "utf8")) as Array<{ version: string; date: string; changes: string[] }>;
-const pkg = JSON.parse(fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string };
 
 const NOTES = [
 	{ version: "0.4.3", date: "2026-11-20", changes: ["Third."] },
@@ -36,21 +33,6 @@ describe("version math", () => {
 		assert.deepEqual(entriesSince("0.4.3", "0.4.3", NOTES), []);
 		assert.equal(entryFor("0.4.2", NOTES)?.changes[0], "Second.");
 		assert.equal(entryFor("9.9.9", NOTES), null);
-	});
-});
-
-describe("the shipped changelog", () => {
-	it("is newest first, well formed, and covers the app's version", () => {
-		assert.ok(CHANGELOG.length > 0);
-		for (const entry of CHANGELOG) {
-			assert.match(entry.version, /^\d+\.\d+\.\d+$/);
-			assert.match(entry.date, /^\d{4}-\d{2}-\d{2}$/);
-			assert.ok(entry.changes.length > 0 && entry.changes.every((c) => typeof c === "string" && c.trim().length > 0));
-		}
-		for (let i = 1; i < CHANGELOG.length; i++) {
-			assert.ok(compareVersions(CHANGELOG[i - 1]!.version, CHANGELOG[i]!.version) > 0, "newest first, no duplicates");
-		}
-		assert.ok(entryFor(pkg.version), `src/shared/changelog.json needs notes for ${pkg.version}`);
 	});
 });
 

@@ -1,6 +1,7 @@
 /**
  * A comment names only what exists, and holds no history. In the comments of every TypeScript,
- * JavaScript and Rust file of the repo outside `vendor/`:
+ * JavaScript and Rust file of the repo outside `vendor/` and the deprecated React screens and Tauri
+ * shell (OLD_APP):
  * - A name in backticks that looks like code (a case change inside it, or an underscore) is written
  *   in the repo's code, or in the type declarations of a package the repo installs, which covers
  *   the Node and library calls a comment cites. Commands, flags and plain words in backticks are
@@ -12,7 +13,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { EXTENSION, leadsTo, readRepo, type Repo, wordsOf } from "./repo-source.ts";
+import { EXTENSION, leadsTo, OLD_APP, readRepo, type Repo, wordsOf } from "./repo-source.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const LIST = "tests/repo/exceptions/comment-names.json";
@@ -68,7 +69,7 @@ it("every comment names only code that exists, and holds no history", () => {
 	const found = new Map<string, { count: number; lines: string[] }>();
 	for (const comment of repo.comments) {
 		// Vendored crates keep their authors' comments, so a later update of the copy stays a plain diff.
-		if (comment.file.startsWith("vendor/")) continue;
+		if (comment.file.startsWith("vendor/") || OLD_APP.test(comment.file)) continue;
 		for (const name of untrue(comment.text, comment.file, known)) {
 			const key = `${comment.file}: ${name}`;
 			const seen = found.get(key) ?? { count: 0, lines: [] };

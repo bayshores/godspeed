@@ -1,6 +1,6 @@
 # UI rules
 
-Read before building or changing any screen, control, pop-up or label. Each rule ends with the check to run before calling the change finished.
+Read before building or changing any screen, control, pop-up or label. Each rule ends with the check to run before calling the change finished. `npm run layout` and the lint rules named below check the deprecated React screens: no check or CI job runs them any more (see [checks.md](checks.md)), so run `npm run layout` by hand for a change there. The gpui app's screens are checked by its layout gate.
 
 ## Crafted, not just working
 
@@ -70,7 +70,7 @@ A feature has a control a learner can see.
 
 - A key, gesture, right-click or hover may repeat a visible control. It is never the only way to something.
 - A thing only the teacher makes has its asking control on the page where it will show, drawn before the thing exists.
-- Before calling a UI change finished, run `tests/repo/features.test.ts`, and read the changed screen for a control at rest that reaches each feature it touches.
+- Before calling a UI change finished, read the changed screen for a control at rest that reaches each feature it touches.
 
 ## Look at the real window
 
@@ -80,7 +80,7 @@ The Mac app draws with WebKit, not Chrome; a page right in a browser can overlap
 - Check each state the change touches, scrolled a little and at the scroll end too, for text on text, text under another box, content spilling out of its box and sideways scrolling.
 - Anything that sticks out of its own box (a tag, a badge, a pop-up) sits on a layer above what can move under it, or does not stick out at all. Pop-ups go through `MenuShell` or a dialog, which no box can clip.
 - What lies over what in the window has a name, `--lh-z-*` in `globals.css`, from the lowest: Follow's slip, a cover over the page, the teacher's panel, the strip, the strip's peek, a dialog or a tooltip, the welcome screen. A fixed box takes one of them (`z-(--lh-z-dialog)`); a small step (`z-10`) orders things inside one box only.
-- `npm run layout` checks the screens in `scripts/layout-screens.mjs` in the real window at all three widths, each as it opens, scrolled 80 px, scrolled to the end and, where it opened scrolled, at its top, for overlapping text, text or a control another box is drawn over, spills, sideways scrolling, hidden text, cut-off letters, a page that scrolls into empty room under the last thing it holds and a question in "Your turn" that opens scrolled past its first line. CI runs it on the Mac only in a run started by hand; `npm run check` does not. Run it yourself before calling a UI change finished. A new screen or state gets an entry there.
+- `npm run layout` checks the screens in `scripts/layout-screens.mjs` in the real window at all three widths, each as it opens, scrolled 80 px, scrolled to the end and, where it opened scrolled, at its top, for overlapping text, text or a control another box is drawn over, spills, sideways scrolling, hidden text, cut-off letters, a page that scrolls into empty room under the last thing it holds and a question in "Your turn" that opens scrolled past its first line. No check or CI job runs it; run it by hand before calling a change to the React screens finished. A new screen or state gets an entry there.
 
 ## Top bar
 
@@ -130,7 +130,7 @@ Every page, the lesson page included, uses one column and one set of spacing, so
 | Card | `.lh-card` on a sheet: inset `--lh-inset` (24) on the sides and bottom, 20 on top | Every card with a title or plain content |
 | Card head | `.lh-card-head`: one 48-point line for the title (28, light) and its key, 12 points above the content | Every card title, and a section title outside a card |
 | Card title | `.lh-card-title`: 28, light | Every card, section, dialog and pop-up title |
-| Heading inside a card | `.lh-inner-title`: 17, regular | A group's name over its rows in a card, a panel or a dialog, and one choice's or one result's name. A heading takes one of the three title classes; `tests/repo/headings.test.ts` fails one drawn with classes of its own |
+| Heading inside a card | `.lh-inner-title`: 17, regular | A group's name over its rows in a card, a panel or a dialog, and one choice's or one result's name. A heading takes one of the three title classes, never classes of its own |
 | Dialog | `DialogSheet` (`components/ui/dialog-sheet.tsx`): the card title, Close, one padding, the page dimmed under it; 560 wide, or 780 with `wide` for a list or a document | Every dialog; a picture shown full size covers the page in paper instead |
 | Tabs | `.lh-tabs` and `.lh-tab`: 17-point words on a 2-point line | A space's pages, Settings' sections, the parts of an area's full instructions |
 | End of a page | `--lh-page-end` (64) under the last card | Every page that scrolls |
@@ -174,7 +174,7 @@ Every page, the lesson page included, uses one column and one set of spacing, so
 The app moves in one register, quick and quiet, like an e-ink page redrawing. The tokens and classes live in the motion blocks of `src/frontend/globals.css`.
 
 - Motion is part of every UI change, built in the same change without being asked: for each new or changed thing, decide how it arrives, leaves, changes size, swaps what it holds, and answers the pointer and a press. Nothing pops in, vanishes or snaps. A UI change is finished only when its motion has been filmed and watched frame by frame; pictures of it at rest are not enough.
-- The timings are `--lh-dur-fast` (110 ms), `--lh-dur` (160), `--lh-dur-slow` (220) and `--lh-dur-page` (420), the curves `--lh-ease-out` and `--lh-ease-in`. Code reads the same numbers from `components/presence.ts` (`tests/frontend/motion-times.test.ts` holds the two equal) and never writes its own. A transition utility given no time (`transition-colors`) takes `--lh-dur` and `--lh-ease-out`.
+- The timings are `--lh-dur-fast` (110 ms), `--lh-dur` (160), `--lh-dur-slow` (220) and `--lh-dur-page` (420), the curves `--lh-ease-out` and `--lh-ease-in`. Code reads the same numbers from `components/presence.ts` (`tests/frontend/motion-times.test.ts`, which no check runs, held the two equal) and never writes its own. A transition utility given no time (`transition-colors`) takes `--lh-dur` and `--lh-ease-out`.
 - Things enter in `--lh-dur` (160 ms) and leave in `--lh-dur-fast` (110 ms). A leaving thing is held on screen by presence (`usePresence`, `useLastWhileClosing`) until its exit has played; nothing pops away. While it leaves it takes no click or focus (`inert`).
 - A row or a card that leaves a list fades out in its place; one that joins after the list first drew steps in. A list gets both from `useListMotion` (`components/presence.ts`) and puts them on its rows with `rowMotion`. An error line under a form or a key rises in, again with new words, and fades out with its last words (`ErrorLine`); a question that asks before something is lost rises in where it asks.
 - Anything that replaces part of a page appears stepped (`.lh-block-in`, `.lh-set`), top to bottom, one thing moving at a time. A teacher's reply is drawn as it is written, with the writing mark at its end.
@@ -227,7 +227,7 @@ Every corner is cut in pixel steps. Nothing is round, and nothing is outlined wi
 - A floating pop-up never covers the key that opened it: with no room under the key it opens 4 points above it, and only where neither side has room does it keep its own side. The layout gate's rule 14 checks it.
 - A menu row is words only, 40 points tall with 12-point sides (`MENU_ITEM`): a space's color square before the words where the row names a space, and at most one thing after them (the shortcut on a key cap, a quiet word, or the picked row's check). No row is lit when a menu opens, apart from the picked row, which keeps the lit tone and a check; the pointer or an arrow key lights one.
 - A shortcut is drawn on key caps: in a menu row as one cap (`KeyHint`), in the Keyboard shortcuts list as one cap per key.
-- No `rounded` class: lint fails every one but `rounded-full`. A new small box takes `lh-notch`.
+- No `rounded` class but `rounded-full` (`eslint.config.mjs`, no longer linted). A new small box takes `lh-notch`.
 - A line is 2 px or it is not there: no 1 px or 1.5 px edge. What a line would hold apart is held apart by a fill (`lh-well`) or by room.
 - An end that cuts content off (a scrolling box, a row of tabs) dissolves in the dither (`lib/dither.ts`: hard 2 px cells that thin toward the edge), never in a soft fade. An end that hides only the box's own room at its top or foot shows no dither, since nothing there is left to read (`EndRoom` in `kit/scroll_edges.rs`).
 - A cut box cuts what sticks out of it. The cut lifts while keyboard focus is inside, so the focus ring shows whole. A box that holds something that hangs past its edge (the code editor's hints) stays square. Never put `lh-notch` on a `display: inline` element (WebKit can leave it unpainted until selected): give inline tags an explicit non-inline display class (`inline-block`, `inline-flex`, `block`, `flex`), or draw inline code's corners with layered backgrounds (`globals.css`, `[data-streamdown="inline-code"]`).
@@ -240,8 +240,8 @@ Interface and lesson text are one face, Literata, so they stay apart by size, we
 - Lesson text is the reading size (17 px at 100%) in the body ink. Interface words are 15 px or smaller, the name of a thing and the one sentence a dialog says are 17, and large interface text is light (a page's title, a card's title, `text-ask`), labels medium. A lesson's own question is reading text and keeps its sizes (Page layout). Nothing in the interface is heavier than medium, except the legend of a main or danger key.
 - Text is set as a book sets it: old-style figures in running words, lining figures where numbers line up (a count, code, math), a 1.6 line, and no word alone on a paragraph's last line.
 - Ink is never pure white. Every ink is a soft paper color, half warm and half the background's own hue (`src/shared/core/ink.ts`), so it is warm on a gray page and close to gray on a blue one, and each still reaches its contrast: 7 to 1 for words, 4.5 for quiet words and for a space's second ink, 3 for an edge. Words on a space's color are in one dark ink (`--lh-on-space`) that reaches 4.5 on all eight.
-- No small grey label: a line the learner needs is `text-ui` even when it is quiet, and one that says what is already clear is cut. Only code may be small and quiet (`tests/repo/small-labels.test.ts`).
-- Every text size is a rung of the ladder in `globals.css` (`@theme`). A component never sets a size, a line height, a corner, a timing or a layer of its own: lint fails `text-[15px]`, `leading-[1.4]`, `rounded-[3px]`, `duration-300`, `ease-out` and `z-[41]`. Text from 30 px up that is not asked text is a display size (a count block's numeral, the wordmark) and is set where it is drawn: 32, 48 or 64.
+- No small grey label: a line the learner needs is `text-ui` even when it is quiet, and one that says what is already clear is cut. Only code may be small and quiet.
+- Every text size is a rung of the ladder in `globals.css` (`@theme`). A component never sets a size, a line height, a corner, a timing or a layer of its own: `eslint.config.mjs` names `text-[15px]`, `leading-[1.4]`, `rounded-[3px]`, `duration-300`, `ease-out` and `z-[41]` as refused, though lint no longer checks the React screens. Text from 30 px up that is not asked text is a display size (a count block's numeral, the wordmark) and is set where it is drawn: 32, 48 or 64.
 
 | Class | Size | For |
 |---|---|---|
@@ -252,9 +252,9 @@ Interface and lesson text are one face, Literata, so they stay apart by size, we
 | `text-xl` | 28 | A card's title |
 | `text-ask` | 34 | What is asked, set light |
 
-- `text-ui`, `text-item`, `text-head`, `text-xl` and `text-ask` leave the line height to their box (`text-ask` also sets its light weight); `text-sm` sets its line height too. Where `text-sm` must leave the line height to its box (a key, a line inside reading text), take its size alone: `text-(length:--text-sm)`. A size added to the ladder is also named in `lib/utils.ts`, or the class merger reads it as a color (`tests/frontend/type-ladder.test.ts`).
+- `text-ui`, `text-item`, `text-head`, `text-xl` and `text-ask` leave the line height to their box (`text-ask` also sets its light weight); `text-sm` sets its line height too. Where `text-sm` must leave the line height to its box (a key, a line inside reading text), take its size alone: `text-(length:--text-sm)`. A size added to the ladder is also named in `lib/utils.ts`, or the class merger reads it as a color (`tests/frontend/type-ladder.test.ts`, which no check runs).
 - Settings, Appearance, Reading font changes lesson text only; the interface stays Literata.
-- Dates and counts are DotGothic16 (`font-count`), which is drawn on a 16-point grid: it is 16 points by itself, or a display size of 32, 48 or 64 in a count block, and never a size of the ladder (lint fails `font-count` beside one). Code and the agent's screen are the system monospace.
+- Dates and counts are DotGothic16 (`font-count`), which is drawn on a 16-point grid: it is 16 points by itself, or a display size of 32, 48 or 64 in a count block, and never a size of the ladder (`eslint.config.mjs` refuses `font-count` beside one, though lint no longer checks the React screens). Code and the agent's screen are the system monospace.
 - Italic is the voice of a quiet line: words in the second or third ink (`text-ink-2`, `text-ink-3`) and a field's placeholder are set in Literata's italic by the stylesheet (the math box sets its own in `math-box-view.ts`). What presses never is (a key, a link, a tab, and every word of a row that is a button or a link), nor a count or code, also when it stands inside a quiet line. Elsewhere italic is only where a book would set it (a work's title, a term as it is defined).
 - A space has a second ink, its own color made bright enough to read on the background (`--lh-spot`, from `spotInk`; outside a space it is the text ink). It goes on small things only: the line under a space's tabs, quiet counts and dates, a main key's shadow, a source mark's number, a link's underline, the caret of a typing box, the bar on a row under the pointer, and as a wash the text selected on the page and the sweep under a word key. On a dark background a sheet of a space stands on a lip of the space's color, and so does Home's card of the next deadline; on Paper both keep the plain lip. On Paper the top bar's own words and a pop-up, and on any background a slip of paper, take their own ink for it. A space's color is never a tint over the page.
 - Keys come in three ranks, so a view's one main action is the only heavy thing on it:

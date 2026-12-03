@@ -1,6 +1,6 @@
 /**
- * layout-helper.mjs — the stand-in for godspeed's Claude helper that `npm run layout` starts
- * instead (LH_CLAUDE_HELPER, a debug build only). It speaks the helper's JSON lines
+ * layout-helper.mjs — the stand-in for godspeed's Claude helper that `npm run layout` and the gpui
+ * app's `--self-test` start instead (LH_CLAUDE_HELPER, a debug build only). It speaks the helper's JSON lines
  * (crates/runtime/src/claude/protocol.rs) and plays the made-up lessons of layout-lessons.mjs
  * through godspeed's real lesson tools, so no agent runs and every word is fixed.
  *

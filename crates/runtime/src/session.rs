@@ -248,9 +248,9 @@ pub(crate) fn helper_file(bundled: &Path) -> Result<PathBuf, PathBuf> {
 	if helper.is_file() { Ok(helper) } else { Err(helper) }
 }
 
-/// The helper `npm run layout` names in `LH_CLAUDE_HELPER`, so lessons play on a stand-in with no
-/// real agent. A release build never reads it: a variable in the learner's environment must not
-/// swap the helper that runs their agent.
+/// The helper `LH_CLAUDE_HELPER` names (the stand-in teacher of the gpui self-test and of
+/// `npm run layout`), so lessons play with no real agent. A release build never reads it: a variable
+/// in the learner's environment must not swap the helper that runs their agent.
 fn debug_helper() -> Option<OsString> {
 	#[cfg(debug_assertions)]
 	{
