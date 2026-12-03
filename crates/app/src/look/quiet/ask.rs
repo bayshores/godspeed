@@ -80,7 +80,8 @@ pub(crate) fn ask(model: &AskModel, room: Room, window: &mut Window, cx: &mut Ap
 	};
 	let body = v_flex().size_full().gap(px(20.)).child(page_head(model, narrow, cx)).child(div().flex_1().min_h_0().w_full().child(inner));
 
-	div()
+	// The full-size root lets the page's auto margins centre it in a wide window.
+	let page = div()
 		.id(reg_fills(&format!("ask:{}", room.width.name()), "pins the Ask writing row at the foot"))
 		.size_full()
 		.max_w(page_max_w)
@@ -89,8 +90,8 @@ pub(crate) fn ask(model: &AskModel, room: Room, window: &mut Window, cx: &mut Ap
 		.pt(px(24.))
 		.pb(px(18.))
 		.child(body)
-		.test_support()
-		.into_any_element()
+		.test_support();
+	div().size_full().child(page).into_any_element()
 }
 
 /// The page title, "Ask", with the italic line beside it (the chats so far, or the open chat's name).

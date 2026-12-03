@@ -27,6 +27,21 @@ pub(crate) fn status_color(status: TopicStatus, cx: &App) -> Hsla {
 	}
 }
 
+/// A topic meter's parts, as `meter` takes them: the tested topics in their status colors, and the
+/// share of the bar they fill. Untested topics are left as the dotted track, so a space nobody has
+/// tested reads as empty, not full.
+pub(crate) fn tested_parts(topics: impl IntoIterator<Item = (TopicStatus, f32)>, cx: &App) -> (Vec<(f32, Hsla)>, f32) {
+	let (mut parts, mut total) = (Vec::new(), 0.);
+	for (status, weight) in topics {
+		total += weight;
+		if status != TopicStatus::Untested {
+			parts.push((weight, status_color(status, cx)));
+		}
+	}
+	let tested: f32 = parts.iter().map(|(weight, _)| weight).sum();
+	(parts, if total > 0. { tested / total } else { 0. })
+}
+
 /// A problem on a meter: done in its space's color, not done clear over the dotted track.
 pub(crate) fn problem_color(done: bool, color_index: usize, cx: &App) -> Hsla {
 	let tokens = &cx.look().tokens;
@@ -69,7 +84,22 @@ pub(crate) fn meter(id: &str, parts: &[(f32, Hsla)], filled: f32, height: Option
 mod tests {
 	use std::time::Duration;
 
+	use gs_core::study::progress::TopicStatus;
+
+	use super::tested_parts;
+	use crate::headless;
 	use crate::look::quiet;
+
+	#[test]
+	fn a_topic_meter_fills_only_its_tested_share() {
+		let mut cx = headless::context();
+		cx.update(|cx| {
+			let (parts, filled) = tested_parts([(TopicStatus::Strong, 2.), (TopicStatus::Weak, 1.), (TopicStatus::Untested, 5.)], cx);
+			assert_eq!((parts.len(), filled), (2, 3. / 8.));
+			let (parts, filled) = tested_parts([(TopicStatus::Untested, 47.)], cx);
+			assert_eq!((parts.len(), filled), (0, 0.), "a space nobody has tested reads as empty");
+		});
+	}
 
 	#[test]
 	fn quiets_meter_fills_and_glides_in_420_ms_with_20_ms_stagger() {

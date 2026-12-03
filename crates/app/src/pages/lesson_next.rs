@@ -6,6 +6,7 @@ use gpui_kit::SharedString;
 use super::lesson::{Asking, LessonPage, Waits};
 use crate::derive::lesson::{DONE_FOR_TODAY, LAST_TOPIC, go_ahead, stop_line};
 use crate::records::lesson::{LessonStop, PendingQuestion, StopKind};
+use crate::records::lesson_sheets::next_problem;
 use gs_core::contracts::chat::ChatKind;
 
 /// The key that moves the lesson on when nothing waits to be answered.
@@ -48,7 +49,7 @@ impl LessonPage {
 	/// without its line, and with no stop a go-ahead once the teacher has spoken.
 	pub(super) fn refresh_go(&mut self) {
 		let problem_list = self.has_problem_list();
-		let next_problem = self.homework.problem_list.iter().find(|p| !p.done).map(|p| p.number.as_str());
+		let next_problem = next_problem(&self.homework.problem_list).map(|p| p.number.as_str());
 		let go = go_ahead(self.kind, (problem_list, next_problem), self.teacher_spoke, (self.posed_problem, self.homework.open_problem.is_some())).map(SharedString::from);
 		let free = self.teacher_spoke && self.work.is_none() && self.failure.is_none();
 		match &mut self.waits {

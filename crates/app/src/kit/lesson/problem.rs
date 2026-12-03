@@ -288,6 +288,11 @@ fn matches_part_prefix(paragraph: &str, part: &str) -> bool {
 fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, (picked, walked): (&[usize], Option<usize>), cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let hint = choices.multi_select.then(|| Words::new("Select all that apply", Role::Ui, tokens.text.two).named("lesson", "problem-multi-hint"));
+	// While a question waits the box answers it, so the problem's choices rest until it is answered.
+	let resting = {
+		let page = page.read(cx);
+		!page.homework.has_pinned_problem(&page.waits)
+	};
 	let rows = choices.labels.iter().enumerate().map(|(at, label)| {
 		let selected = picked.contains(&at);
 		let letter = char::from(b'A' + (at as u8 % 26)).to_string();
@@ -307,6 +312,7 @@ fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, (picked,
 			.gap(px(12.))
 			.corner(tokens.radius.block)
 			.selected(selected)
+			.disabled(resting)
 			.child(mark)
 			.child(div().flex_1().min_w_0().child(in_role(Role::Talk, ink, cx).child(math_line(("lesson-problem-choice", at), label.clone()))))
 			.on_click(move |_, _, cx| page.update(cx, |page, cx| page.pick_problem_choice(at, cx)));

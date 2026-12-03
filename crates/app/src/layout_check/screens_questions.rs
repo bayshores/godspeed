@@ -324,7 +324,7 @@ fn earlier_turn_thinking_toggles_per_row_and_globally_with_cmd_t() {
 	settle(&mut cx, window);
 	cx.update(|cx| {
 		let lesson = frame.read(cx).lesson().clone();
-		lesson.update(cx, |page, cx| page.jump_to_end(cx));
+		lesson.update(cx, |page, cx| page.set_scrolled_up(false, cx));
 	});
 	settle(&mut cx, window);
 

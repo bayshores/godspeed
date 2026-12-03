@@ -146,8 +146,25 @@ pub(crate) fn book_motion(mode: BookMode, room_w: f32, window: &mut Window, cx: 
 }
 
 /// The reading column's scroll, the conversation's one, on a sheet: its scrollbar lies in the
-/// sheet's right padding. Scrolling up from the end marks the page `scrolled_up`.
-pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, items: Vec<AnyElement>, cx: &App) -> AnyElement {
+/// sheet's right padding. Scrolling up from the end marks the page `scrolled_up`. While the page
+/// follows, each layout rests the column at its end, so it stays there when the lesson opens, new
+/// words or a late figure grow it, or the window changes size.
+pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, items: Vec<AnyElement>, cx: &mut App) -> AnyElement {
+	let (following, rested) = {
+		let page = page.read(cx);
+		(page.following, page.rested_at_end.replace(false))
+	};
+	if following {
+		// The last layout rested the column at its end, so an offset above it now was moved with no
+		// wheel (the scrollbar dragged, or a selection carried past the edge): stop following.
+		if rested && handle.max_offset().y + handle.offset().y > px(8.) {
+			let page = page.clone();
+			cx.defer(move |cx| page.update(cx, |page, cx| page.set_scrolled_up(true, cx)));
+		} else {
+			handle.scroll_to_bottom();
+			page.read(cx).rested_at_end.set(true);
+		}
+	}
 	// The room at its top and foot sits in the first and last items, not on the scroller, so a very
 	// short room can shrink the scroller to nothing while each item keeps its index for Find.
 	let last = items.len().saturating_sub(1);

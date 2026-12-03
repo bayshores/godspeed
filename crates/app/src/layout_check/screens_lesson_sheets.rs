@@ -4,7 +4,7 @@
 //! and Continue) at 720 and 1100, where the conversation keeps most of the room.
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{SharedString, px, size};
+use gpui_kit::{HeadlessAppContext, ScrollDelta, SharedString, point, px, size};
 use gs_base::clock;
 
 use super::lesson_fixture::{self, CHAT_ID};
@@ -23,7 +23,7 @@ use crate::pages::Place;
 use crate::pages::lesson::Waits;
 use crate::pages::lesson_next::NextKey;
 use crate::records::lesson_items::RecordItem;
-use crate::records::lesson_sheets::{OpenProblem, VisualFigure};
+use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, VisualFigure};
 
 const FIGURE_SVG: &str = r#"<svg width="360" height="200" viewBox="0 0 360 200" xmlns="http://www.w3.org/2000/svg"><title>Velocity curve</title><line x1="20" y1="100" x2="340" y2="100" stroke="var(--soft)" stroke-width="1.5"/><path d="M20,30 Q100,190 180,100 T340,40" fill="none" stroke="var(--ink)" stroke-width="2.5"/><text x="300" y="120" font-size="14" fill="var(--ink)">t</text></svg>"#;
 
@@ -89,18 +89,50 @@ fn a_homework_lesson_keeps_the_conversation_readable_at_720_and_1100() {
 			});
 		});
 		settle(&mut cx, window);
-		// A lesson follows its conversation's end, as a real one rests.
-		cx.update(|cx| page.update(cx, |page, _| page.column.scroll_to_bottom()));
-		settle(&mut cx, window);
-		let (offset, end) = cx.update(|cx| {
-			let column = &page.read(cx).column;
-			(f32::from(column.offset().y), f32::from(column.max_offset().y))
-		});
-		assert!((offset + end).abs() <= 1., "the conversation rests {} pt above its end at {width}, so a bottom fade would paint", offset + end);
+		// A lesson opens at its conversation's end and rests there.
+		let above_end = |cx: &mut HeadlessAppContext| {
+			cx.update(|cx| {
+				let column = &page.read(cx).column;
+				f32::from(column.offset().y + column.max_offset().y).abs()
+			})
+		};
+		assert!(above_end(&mut cx) <= 1., "the conversation opens {} pt above its end at {width}, so a bottom fade would paint", above_end(&mut cx));
 		let breaches = check_frame_rules(&mut cx, window, class, false);
 		assert!(breaches.is_empty(), "homework lesson at {width}:\n{}", breaches.join("\n"));
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "homework lesson asks frames at rest at {width}");
 		headless::picture(&mut cx, window, &format!("homework-owner-{width}"));
+		// It keeps the end when the window grows, stops following when scrolled up, and follows
+		// again once scrolled back down to the end.
+		let scale = cx.update_window(window, |_, window, _| {
+			window.resize(size(px(width), px(1100.)));
+			window.scale_factor()
+		});
+		cx.simulate_window_scale_factor_change(window, scale.unwrap());
+		settle(&mut cx, window);
+		assert!(above_end(&mut cx) <= 1., "the conversation left its end when the window grew at {width}");
+		let column = reg("scroll:lesson:column");
+		let scroll_by = |cx: &mut HeadlessAppContext, dy: f32| {
+			cx.update_window(window, |_, window, cx| window.scroll(column.clone(), ScrollDelta::Pixels(point(px(0.), px(dy))), cx)).unwrap();
+			settle(cx, window);
+		};
+		scroll_by(&mut cx, 120.);
+		assert!(cx.update(|cx| !page.read(cx).following && page.read(cx).homework.scrolled_up), "scrolling up did not stop following at {width}");
+		scroll_by(&mut cx, -400.);
+		assert!(cx.update(|cx| page.read(cx).following && !page.read(cx).homework.scrolled_up), "scrolling back to the end did not follow again at {width}");
+		// The scrollbar moves the column with no wheel; the column stays where it was dragged. At
+		// 1100 the whole conversation fits, so only 720 has room to drag.
+		if class == Width::Narrow {
+			cx.update(|cx| {
+				page.update(cx, |page, cx| {
+					page.column.set_offset(point(px(0.), px(0.)));
+					cx.notify();
+				})
+			});
+			settle(&mut cx, window);
+			let end = cx.update(|cx| f32::from(page.read(cx).column.max_offset().y));
+			assert!(end > 20., "the conversation at {width} is too short to drag ({end} pt)");
+			assert!(cx.update(|cx| !page.read(cx).following) && above_end(&mut cx) >= end - 1., "a scrollbar drag snapped back to the end at {width}");
+		}
 		if class == Width::Narrow {
 			let (room, talk) = cx
 				.update_window(window, |_, window, _| {
@@ -110,6 +142,38 @@ fn a_homework_lesson_keeps_the_conversation_readable_at_720_and_1100() {
 			let (room_h, talk_h) = (f32::from(room.size.height), f32::from(talk.size.height));
 			assert!(talk_h >= 0.45 * room_h, "the conversation shows {talk_h} of the room's {room_h} with the strip folded at 720");
 		}
+	}
+}
+
+#[test]
+fn an_open_problem_keeps_its_card_while_a_question_waits_at_the_sheets_foot() {
+	for (width, class) in [(720., Width::Narrow), (1100., Width::Medium)] {
+		let (mut cx, window, frame) = open_in(size(px(width), px(900.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+		let page = cx.update(|cx| frame.read(cx).lesson().clone());
+		let mut record = lesson_fixture::arrival_record();
+		record.pending = Some(lesson_fixture::choice_question());
+		cx.update(|cx| {
+			page.update(cx, |page, cx| {
+				let mut problem = owners_problem();
+				problem.choices = Some(ProblemChoices { labels: vec!["At $t = 15/9.8$".into(), "At $t = 0$".into()], multi_select: false });
+				page.set_fixture_open_problem(Some(problem), cx);
+				page.apply_record(record, false, cx);
+			});
+		});
+		settle(&mut cx, window);
+		assert!(cx.update(|cx| matches!(page.read(cx).waits, Waits::Asking(_))), "the question waits at {width}");
+		let shows = |cx: &mut HeadlessAppContext, id: gpui_kit::ElementId| cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap();
+		let problem = if class == Width::Narrow { reg("lesson:problem-strip") } else { reg_fills("lesson:problem-card", "reaches the lesson sheet's foot beside it") };
+		assert!(shows(&mut cx, problem), "the problem left the page when a question came at {width}");
+		assert!(shows(&mut cx, ctl("lesson", "choice-0")), "the question's choices are not drawn at {width}");
+		if class == Width::Medium {
+			click_in_sight(&mut cx, window, ctl("lesson", "problem-choice-0"));
+			settle(&mut cx, window);
+			assert!(cx.update(|cx| page.read(cx).homework.problem_picked.is_empty()), "a problem choice was picked while a question waits");
+		}
+		headless::picture(&mut cx, window, &format!("problem-and-question-{width}"));
+		let breaches = check_frame_rules(&mut cx, window, class, false);
+		assert!(breaches.is_empty(), "a problem with a question waiting at {width}:\n{}", breaches.join("\n"));
 	}
 }
 
