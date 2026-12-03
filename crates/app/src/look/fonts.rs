@@ -16,7 +16,8 @@ use gpui_kit::{App, Pixels};
 /// Monaspace Neon Regular, also drawn from its outlines where text is turned sideways.
 pub(crate) const MONO_REGULAR: &[u8] = include_bytes!("../../fonts/monaspace-neon/MonaspaceNeon-Regular.otf");
 
-const FILES: [&[u8]; 12] = [
+/// Every bundled face, also loaded into the figure renderer's font list so figures share the page's faces.
+pub(crate) const FILES: [&[u8]; 12] = [
 	include_bytes!("../../fonts/literata/Literata-Light.ttf"),
 	include_bytes!("../../fonts/literata/Literata-Regular.ttf"),
 	include_bytes!("../../fonts/literata/Literata-Medium.ttf"),

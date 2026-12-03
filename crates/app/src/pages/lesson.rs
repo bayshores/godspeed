@@ -356,6 +356,7 @@ impl LessonPage {
 			self.watch_chat(chat_id.clone(), cx);
 			self.reload_panels(chat_id.clone(), cx);
 			if let Some(prompt) = initial_prompt.filter(|p| !p.trim().is_empty()) {
+				self.read_title(chat_id.clone(), cx);
 				self.start_initial_turn(prompt, initial_attachments, cx);
 			} else {
 				self.reload_chat(chat_id.clone(), cx);

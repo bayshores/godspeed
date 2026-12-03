@@ -24,7 +24,7 @@ use crate::derive::learner_files::draft_files;
 use crate::derive::lesson::Verdict;
 use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
-use crate::records::lesson::{StreamEvent, parse_sse_line, read_lesson, read_work};
+use crate::records::lesson::{StreamEvent, parse_sse_line, read_lesson, read_work, saved_title};
 use crate::records::lesson_questions::{build_choice_answer, build_code_answer, build_written_answer};
 use crate::writing::TypedMath;
 use crate::writing::attachments::DraftAttachment;
@@ -80,6 +80,34 @@ impl LessonPage {
 				_ => {}
 			}
 		});
+	}
+
+	/// Reads only the saved title of a lesson whose first turn starts before its record is read,
+	/// so the tab names the lesson at once instead of "Lesson".
+	pub(super) fn read_title(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		let id = chat_id.to_string();
+		self._load = bridge::read(
+			cx,
+			"lesson-title",
+			move || app.stores.chats.get_chat(&id),
+			move |page, chat, cx| {
+				if page.chat_id.as_ref() != Some(&chat_id) {
+					return;
+				}
+				match chat {
+					Ok(Some(chat)) => {
+						if let Some(title) = saved_title(&chat) {
+							page.title = SharedString::from(title.to_owned());
+							page.refresh_frame(cx);
+							cx.notify();
+						}
+					}
+					Ok(None) => eprintln!("[lesson] no saved lesson {chat_id} to read its title from"),
+					Err(why) => eprintln!("[lesson] could not read the title of {chat_id}: {why}"),
+				}
+			},
+		);
 	}
 
 	/// Reloads persisted record, live work and failure for `chat_id` on a background thread.

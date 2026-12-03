@@ -9,6 +9,7 @@ use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
 
 use super::turn::TurnParts;
 use crate::derive::ideas::{Idea, IdeaGroup};
+use crate::derive::lesson::idea_words;
 use crate::kit::ideas_card::ideas_card;
 use crate::kit::pencil::print_reveal;
 use crate::kit::words::{Role, Words};
@@ -30,7 +31,13 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 	let ideas = (matches!(parts.waits, Waits::Nothing(_)) && !parts.view.busy && next != Some(&NextKey::Start)).then(|| {
 		let page = parts.page.clone();
 		let group = IdeaGroup { name: "Try asking".into(), ideas: TRY_ASKING.iter().map(|line| Idea { line: (*line).into(), needs: None }).collect() };
-		ideas_card(PAGE, vec![group], Rc::new(move |line, _, cx| page.update(cx, |page, cx| page.say(line, cx))), window, cx)
+		let pick = Rc::new(move |line: SharedString, _: &mut Window, cx: &mut App| {
+			page.update(cx, |page, cx| {
+				let open = page.homework.open_problem.as_ref().map(|problem| problem.number.as_deref());
+				page.say(idea_words(&line, open).into(), cx);
+			});
+		});
+		ideas_card(PAGE, vec![group], pick, window, cx)
 	});
 
 	// Continue becoming Next problem swaps its words, and the line with them.

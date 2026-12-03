@@ -89,6 +89,15 @@ fn bring_or_open_window(app: &Arc<gs_services::App>, updater: &Option<UpdaterHan
 	opened
 }
 
+/// The Mac's reopen: the Dock icon clicked while no window shows. Launched with reopen as its first
+/// event (the Dock does so from Show All Windows), the Mac asks before startup has run. Startup
+/// opens the window then, and one built here would have no look to draw with.
+fn reopen(app: &Arc<gs_services::App>, updater: &Option<UpdaterHandle>, cx: &mut App) {
+	if look::started(cx) {
+		let _ = bring_or_open_window(app, updater, cx);
+	}
+}
+
 struct RunLocks {
 	instance: Mutex<Option<os::single_instance::InstanceHandle>>,
 	data_lock: Mutex<Option<std::fs::File>>,
@@ -217,9 +226,7 @@ fn main() -> ExitCode {
 	if mode == Mode::Shown {
 		let reopen_app = app.clone();
 		let reopen_updater = updater.clone();
-		application.on_reopen(move |cx| {
-			let _ = bring_or_open_window(&reopen_app, &reopen_updater, cx);
-		});
+		application.on_reopen(move |cx| reopen(&reopen_app, &reopen_updater, cx));
 	}
 	let run_locks = locks.clone();
 	let run_updater = updater.clone();
@@ -254,4 +261,31 @@ fn main() -> ExitCode {
 		let _ = gs_base::tasks::spawn_blocking("window close", move || gs_services::app::window_page::set_window_page(&app, None)).await;
 	});
 	ExitCode::SUCCESS
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+	use gs_base::config::Paths;
+
+	use super::*;
+
+	/// Launched with "reopen" as its first event, the Mac asks for the window before startup. Once
+	/// the look is on, a reopen is let through again.
+	#[test]
+	fn a_reopen_before_startup_builds_no_window() {
+		let dir = std::env::temp_dir().join(format!("gs-reopen-{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		let app = Arc::new(gs_services::App::new(Paths::new(dir.clone(), dir.join("godspeed"), dir.join("tmp"), dir.join("res")), None));
+		// The services' runtime is up before the Mac sends anything.
+		std::sync::LazyLock::force(&records::feed::tests::RUNTIME);
+		let mut cx = headless::bare();
+		cx.update(|cx| {
+			reopen(&app, &None, cx);
+			assert!(cx.windows().is_empty());
+			gpui_kit::init(cx);
+			look::start(cx).unwrap();
+			assert!(look::started(cx));
+		});
+		let _ = std::fs::remove_dir_all(&dir);
+	}
 }
