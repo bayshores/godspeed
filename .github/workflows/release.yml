@@ -317,8 +317,19 @@ jobs:
           minisign=https://github.com/jedisct1/minisign/releases/download/0.12
           case "$RUNNER_OS" in
             macOS)
-              fetch "$minisign/minisign-0.12-macos.zip" minisign.zip 89000b19535765f9cffc65a65d64a820f433ef6db8020667f7570e06bf6aac63
-              unzip -oq "$tools/minisign.zip" minisign -d "$tools/bin" ;;
+              if [[ "$(uname -m)" == arm64 ]]; then
+                fetch "$minisign/minisign-0.12-macos.zip" minisign.zip 89000b19535765f9cffc65a65d64a820f433ef6db8020667f7570e06bf6aac63
+                unzip -oq "$tools/minisign.zip" minisign -d "$tools/bin"
+              else
+                # The release's Mac binary is arm64 only, so the Intel Mac builds its source.
+                fetch "$minisign/minisign-0.12.tar.gz" minisign-src.tar.gz 677e3dd52f559992c72be932d958587b5f731a1a295bcee37be878ed3f585926
+                mkdir -p "$tools/minisign-src" && tar -xzf "$tools/minisign-src.tar.gz" -C "$tools/minisign-src"
+                # The image's libsodium is fine: minisign uses only its stable primitives, and the
+                # version check below and the signature check after packaging catch a bad build.
+                brew list libsodium > /dev/null 2>&1 || brew install libsodium
+                sodium=$(brew --prefix libsodium)
+                cc -O2 -o "$tools/bin/minisign" "$tools/minisign-src/src/"*.c -I"$sodium/include" -L"$sodium/lib" -lsodium
+              fi ;;
             Windows)
               fetch "$minisign/minisign-0.12-win64.zip" minisign.zip 37b600344e20c19314b2e82813db2bfdcc408b77b876f7727889dbd46d539479
               unzip -oq -j "$tools/minisign.zip" minisign-win64/x86_64/minisign.exe -d "$tools/bin"
@@ -332,6 +343,8 @@ jobs:
               mv "$tools/minisign-linux/x86_64/minisign" "$tools/bin/" ;;
           esac
           chmod +x "$tools/bin/"*
+          # A tool that cannot run fails here, not after the build.
+          "$tools/bin/minisign" -v
           echo "$tools/bin" >> "$GITHUB_PATH"
       # The Macs' 7 GB runners cannot link gs-app with fat LTO in one codegen unit: the link needs
       # about 8 GB, and both Mac builds were still swapping after 68 and 81 minutes. They use thin
