@@ -84,8 +84,9 @@ jobs:
       - run: node scripts/fetch-model.mjs
       - run: node scripts/fetch-onnxruntime.mjs
       - run: node scripts/fetch-pdfium.mjs
-      # Typecheck, tests, lint, knip, then cargo test, clippy and cargo machete, none of them over the
-      # deprecated React screens or the Tauri shell.
+      # Typecheck, tests, knip, then cargo test, clippy and cargo machete, none of them over the
+      # deprecated React screens or the Tauri shell. The job keeps "lint" in its name, which the
+      # ruleset "main takes checked commits" requires by that name.
       - run: npm run check
       - name: Skill tests (Python)
         run: python3 -B -m unittest discover -s tests/skills

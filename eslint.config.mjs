@@ -5,7 +5,7 @@ import importPlugin from "eslint-plugin-import";
 /**
  * The import law of the React screens (docs/architecture/02-layers-and-the-import-law.md). It is not
  * a style linter. The React screens are deprecated (the gpui app replaces them) and left out below,
- * so these rules check nothing today; lint only parses the kept TypeScript.
+ * so these rules check nothing today, and npm run check no longer runs lint (docs/checks.md).
  *
  *   src/frontend/**   imports only "@/shared/core" (the pure core barrel)
  *   src/frontend/**   talks to the server only through lib/api.ts and keeps browser

@@ -14,7 +14,7 @@ const root = path.resolve(import.meta.dirname, "../..");
 
 /**
  * The deprecated React screens, their tests and build, and the Tauri shell, which the checks leave
- * out (docs/checks.md). The test, lint and typecheck globs and rust:check's `--exclude gs-shell`
+ * out (docs/checks.md). The test and typecheck globs and rust:check's `--exclude gs-shell`
  * name the same set.
  */
 export const OLD_APP = /^(?:src\/|tests\/(?:frontend|shared|perf)\/|tests\/[^/]+\.tsx?$|crates\/shell\/|vite\.config\.ts$)/;

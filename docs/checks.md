@@ -6,16 +6,18 @@ A rule that is only written down gets broken. A kind of mistake is stopped by a 
 
 ## The old app
 
-The deprecated React screens and the Tauri shell are the old app: `src/`, `tests/frontend`, `tests/shared`, `tests/perf`, the test files at the top of `tests/`, `vite.config.ts` and `crates/shell`. `npm run check` and CI's `ci.yml` leave it out, each tool by its own setting: the `npm test` globs and `--exclude gs-shell` in `package.json`, `tsconfig.check.json`, the ignores in `eslint.config.mjs`, and `OLD_APP` in `tests/repo/repo-source.ts` for the repo checks. A change to the set changes all five.
+The deprecated React screens and the Tauri shell are the old app: `src/`, `tests/frontend`, `tests/shared`, `tests/perf`, the test files at the top of `tests/`, `vite.config.ts` and `crates/shell`. `npm run check` and CI's `ci.yml` leave it out, each tool by its own setting: the `npm test` globs and `--exclude gs-shell` in `package.json`, `tsconfig.check.json`, and `OLD_APP` in `tests/repo/repo-source.ts` for the repo checks. A change to the set changes all four.
 
 - The Tauri shell is checked only at release, until releases ship the gpui app: the release workflow's gates (`release.yml`, `quality`) run `npm run rust:check:shell`, its tests and clippy runs.
 - The React checks moved to `tests/frontend`, where nothing runs them. Their lists stay in `tests/repo/exceptions/` (`core-tests-reach-inside`, `css-unused`, `own-headings`, `small-labels`), still guarded by the ratchet.
+- ESLint's rules (`eslint.config.mjs`) all cover the React screens, so `npm run check` and the git hooks no longer run `npm run lint`. The script and its config stay, beside the moved React tests, until the React app is deleted. `tsc` still parses the kept TypeScript.
+- cargo warns that the shell's `tauri-plugin-single-instance` dependency is unused; it is left as it is.
 
 ## When the checks run
 
 | When | What runs | Can an agent skip it |
 |---|---|---|
-| `git commit` and `git push` | `npm run check:fast`, about 15 seconds: typecheck, lint, dead code and the repo checks in `tests/repo`. | Yes (`--no-verify`). It is an early warning, not the gate. |
+| `git commit` and `git push` | `npm run check:fast`, about 15 seconds: typecheck, dead code and the repo checks in `tests/repo`. | Yes (`--no-verify`). It is an early warning, not the gate. |
 | A push of any branch to GitHub | CI's `quality` job: `npm run check` and the skill's tests, about 8 minutes. | No. |
 | A push to `main` | GitHub's rule "main takes checked commits" refuses a commit until `quality` has passed on it. CI's run on `main` then leaves `quality` out when another run already passed it on that commit (the "What changed" job looks it up, and a failed lookup runs it), since the rule took the commit for that pass. | No. |
 

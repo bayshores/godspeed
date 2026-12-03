@@ -55,14 +55,14 @@ Keep godspeed small, tidy and easy to read. The checks below enforce these rules
 
 **One job per file**
 - Pure logic lives in `src/shared/core` (or a `*-model.ts` next to its component) with unit tests. Components render, hooks fetch. `src/frontend/routes` holds the router, its loaders and screens. Server crates own everything behind `/api`.
-- No import cycles. In the React screens, keep the import law (`eslint.config.mjs`), which lint no longer checks.
+- No import cycles. In the React screens, keep the import law (`eslint.config.mjs`); `npm run check` no longer runs lint.
 - Split a file that does two jobs when you touch it. Never grow it further.
 
 **One owner, one way**
 - Search before you write (`graphify query`): a helper, hook, type or component that does the job is used, not copied. The second copy is the moment to make the shared one.
 - Server data has one owner in the browser (a provider or one hook). Every other component reads from it. Never fetch the same record a second time and keep the copies in step with an event.
-- Every request from the browser goes through `send` or `getJson` in `src/frontend/lib/api.ts`; one that cannot (a stream, a download) goes on the allow list in `eslint.config.mjs` with its reason. Lint no longer checks it.
-- Browser storage goes through `readStorage` and `writeStorage` in `src/frontend/lib/storage.ts`. Lint no longer checks it.
+- Every request from the browser goes through `send` or `getJson` in `src/frontend/lib/api.ts`; one that cannot (a stream, a download) goes on the allow list in `eslint.config.mjs` with its reason. `npm run check` no longer runs lint.
+- Browser storage goes through `readStorage` and `writeStorage` in `src/frontend/lib/storage.ts`. `npm run check` no longer runs lint.
 - A hook that loads server data is built on `useServerResource` (newest read wins, reloads on the events it names and on reconnect). A request started by a click runs through `useGuardedAction` (busy, error line, no double send).
 - To change one field, send that field; the server merges it under its lock (as `PATCH /api/settings/general` does). Never read a record, change it and send the whole thing back.
 - A fixed set of values (a role, a status, a kind) is one type with its values named once, never the same strings compared in many files. Saved text stays the same.
@@ -81,7 +81,7 @@ Keep godspeed small, tidy and easy to read. The checks below enforce these rules
 - Comments are short and say why, not what. No dates or history in code; git and `docs/` keep history. Trim old ones in code you change.
 
 **Done means clean**
-- `npm run check` passes: typecheck (unused variables and parameters are errors), tests, lint, `npm run deadcode` (knip) and `npm run rust:check` (cargo test, clippy, cargo machete). CI runs it on every branch push. On the Mac, run only the tests of what you changed, and every heavy job through `node scripts/heavy.mjs` (`docs/development.md`, Heavy jobs on the Mac). None of it checks the deprecated React screens or Tauri shell.
+- `npm run check` passes: typecheck (unused variables and parameters are errors), tests, `npm run deadcode` (knip) and `npm run rust:check` (cargo test, clippy, cargo machete). CI runs it on every branch push. On the Mac, run only the tests of what you changed, and every heavy job through `node scripts/heavy.mjs` (`docs/development.md`, Heavy jobs on the Mac). None of it checks the deprecated React screens or Tauri shell.
 - `main` takes a commit only after CI's `quality` job passed on it: push the branch, wait for it, then move `main` (steps in `docs/checks.md`). Never skip a git hook with `--no-verify`.
 - A check lets something through only by a list in `tests/repo/exceptions/`, and a list only shrinks. Growing one needs a `Ratchet: <list>, <reason>` line in the commit message.
 - A branch push runs only CI's Linux `quality` job. Mac-only code (the gpui layout gate, `#[cfg(target_os = "macos")]`) is checked before landing by step 2 of `docs/checks.md` on the Mac.

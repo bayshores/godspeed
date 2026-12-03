@@ -39,10 +39,10 @@ You need Node, a Rust toolchain (`rust-toolchain.toml` pins it) and `cargo-mache
 | `npm run dev` | Vite serves the screens at http://localhost:3000; the debug Rust server serves `/api` on port 4000. |
 | `npm run dev:fresh` | Fresh instance with empty data at http://localhost:3005, for testing onboarding. Data folder `.fresh-data/`, wiped each launch unless you pass `--keep`. |
 | `npm run build` | `vite build`: the screens into `dist-ui/`. |
-| `npm run check` | The done gate: typecheck, tests, lint, deadcode and `rust:check`. CI's `quality` job runs it on Linux at every branch push. Its Mac-only part runs on the Mac before landing ([checks.md](checks.md)). None of it checks the React screens (`src/`) or the Tauri shell (`crates/shell`), which are deprecated. |
-| `npm run check:fast` | The part of `check` that takes about 15 seconds: typecheck, lint, deadcode and the repo checks in `tests/repo`. The git hooks run it at every commit and push. |
+| `npm run check` | The done gate: typecheck, tests, deadcode and `rust:check`. CI's `quality` job runs it on Linux at every branch push. Its Mac-only part runs on the Mac before landing ([checks.md](checks.md)). None of it checks the React screens (`src/`) or the Tauri shell (`crates/shell`), which are deprecated. |
+| `npm run check:fast` | The part of `check` that takes about 15 seconds: typecheck, deadcode and the repo checks in `tests/repo`. The git hooks run it at every commit and push. |
 | `npm test` | The repo checks in `tests/repo` and the script tests in `tests/desktop` (node:test through tsx). The React tests in `tests/frontend` and `tests/shared` no longer run. |
-| `npm run lint` | ESLint over the scripts' tests and the repo checks. The React screens and their import law are no longer linted. |
+| `npm run lint` | ESLint: the import law of the deprecated React screens, which it now leaves out. No check runs it ([checks.md](checks.md#the-old-app)). |
 | `npm run typecheck` | `tsc` over `scripts/`, `tests/repo` and `tests/desktop` and what they import (`tsconfig.check.json`). Unused variables and parameters are errors. |
 | `npm run deadcode` | knip: unused files, exports, types and npm packages. |
 | `npm run rust:check` | `cargo test` over the workspace but the Tauri shell (`gs-shell`), which includes the gpui app's tests and layout gate, the paint transform tests of the vendored gpui ([The vendored gpui](gpui-vendored.md)), clippy with `-D warnings` over the same crates (once more over the libraries and binaries with `unwrap` and `expect` refused), and `cargo machete`. |

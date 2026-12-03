@@ -118,7 +118,7 @@ It then fetches the model and pdfium, compiles the icon, runs `stage-app.mjs --a
 
 `.github/workflows/ci.yml` runs on a push to any branch and on pull requests. `quality` runs every time, because `main` takes a commit only after it passed ([checks.md](checks.md)), except on a push to `main` of a commit it already passed on. `desktop` and `window` run on `main`, on pull requests and in a run started by hand (`gh workflow run ci.yml -R bayshores/godspeed --ref <branch>`), and not for a change to only `docs/**` and `README.md`.
 
-- `quality` (Ubuntu 24.04): fetches the model and ONNX Runtime, runs `npm run check` (typecheck, tests, lint, knip, then cargo test, clippy and cargo machete) and the skill's Python tests. None of it checks the React screens or the Tauri shell, which are deprecated; the release workflow below still builds them and checks the shell.
+- `quality` (Ubuntu 24.04): fetches the model and ONNX Runtime, runs `npm run check` (typecheck, tests, knip, then cargo test, clippy and cargo machete) and the skill's Python tests. None of it checks the React screens or the Tauri shell, which are deprecated; the release workflow below still builds them and checks the shell.
 - `desktop` (Windows, Ubuntu 22.04 container): builds the gpui app and runs clippy on it.
 - `window` (macOS 15): the gpui app's tests and its layout check (`cargo test -p gs-app`).
 - `release-cache`: on a push to main, starts a release rehearsal on main when the release caches are stale or missing (see [Build caches](#build-caches)).
