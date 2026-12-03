@@ -215,7 +215,7 @@ impl Runtime {
 					}
 				};
 				std::fs::create_dir_all(home).map_err(|err| format!("cannot make godspeed's Codex folder {}: {err}", home.display()))?;
-				let started = spawn("codex app-server", &launch, &codex_vars(env.vars().await, home))?;
+				let started = spawn("codex app-server", &launch, &codex_vars(&env.vars().await, home))?;
 				Ok(Connection::Codex(CodexConnection::start(started, self.trouble.clone()).await?))
 			}
 			Start::Claude { env, helper, own_command } => {
@@ -225,7 +225,7 @@ impl Runtime {
 				};
 				let helper = helper_file(helper).map_err(|missing| format!("godspeed's Claude helper is missing: {}", missing.display()))?;
 				let node = env.find("node").await.ok_or(NO_NODE)?;
-				let started = spawn("claude helper", &Launch { program: node, args: vec![helper.into_os_string()] }, env.vars().await)?;
+				let started = spawn("claude helper", &Launch { program: node, args: vec![helper.into_os_string()] }, &env.vars().await)?;
 				Ok(Connection::Claude(ClaudeConnection::start(started, program, self.trouble.clone())))
 			}
 			#[cfg(any(test, feature = "fake"))]

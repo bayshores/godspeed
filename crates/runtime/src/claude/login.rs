@@ -35,7 +35,7 @@ impl ClaudeLogin {
 		let claude = env.find_agent(FolderAgent::Claude).await?;
 		let mut launch = env.launch(claude).await?;
 		launch.args.extend(["auth", "login", "--claudeai"].map(OsString::from));
-		let (process, stdin, stdout) = AgentProcess::start(LABEL, &launch, env.vars().await)?;
+		let (process, stdin, stdout) = AgentProcess::start(LABEL, &launch, &env.vars().await)?;
 		let (link, linked) = oneshot::channel();
 		let (cancel, cancelled) = oneshot::channel();
 		let (done, mut ended) = oneshot::channel();

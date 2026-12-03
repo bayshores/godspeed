@@ -70,11 +70,11 @@ impl Runtime {
 async fn codex_way(env: &AgentEnv, codex: &Path) -> Option<&'static str> {
 	let codex = std::fs::canonicalize(codex).ok()?;
 	let vars = env.vars().await;
-	if folder("npm root -g", vars).await.is_some_and(|root| codex.starts_with(root)) {
+	if folder("npm root -g", &vars).await.is_some_and(|root| codex.starts_with(root)) {
 		return Some(CODEX_NPM);
 	}
 	if !cfg!(windows)
-		&& let Some(prefix) = folder("brew --prefix", vars).await
+		&& let Some(prefix) = folder("brew --prefix", &vars).await
 		&& ["Cellar", "Caskroom"].iter().any(|dir| codex.starts_with(prefix.join(dir)))
 	{
 		return Some(CODEX_BREW);

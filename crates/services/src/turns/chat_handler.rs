@@ -400,7 +400,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 			let app = Arc::downgrade(app);
 			move |err| {
 				eprintln!("[chat {chat_id}] turn error: {err}");
-				let text = "An error occurred.".to_owned();
+				let text = Some(err.trim()).filter(|s| !s.is_empty()).unwrap_or("An error occurred.").to_owned();
 				// Remembered so a view that attaches after the turn ended still shows it.
 				if let Some(app) = app.upgrade() {
 					remember_turn_failure(&app, &chat_id, &text);

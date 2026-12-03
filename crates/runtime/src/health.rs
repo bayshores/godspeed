@@ -190,7 +190,6 @@ impl Deadline {
 
 impl Runtime {
 	pub async fn health(&self) -> AgentHealth {
-		let deadline = Deadline(clock::now_ms() + CHECK_MS);
 		let agent = self.agent();
 		let own_command = self.own_command().is_some();
 		let Some(env) = self.env() else {
@@ -198,6 +197,10 @@ impl Runtime {
 			let rows = checks_of(agent, own_command).iter().map(|check| row(*check, Outcome::Passed, None)).collect();
 			return AgentHealth { agent, own_command, rows, helper_missing: false };
 		};
+		// Resolve the login shell's PATH before the check timer starts, so a slow shell profile on
+		// first launch does not eat the time left for version and sign-in checks.
+		let _ = env.vars().await;
+		let deadline = Deadline(clock::now_ms() + CHECK_MS);
 		let (rows, helper_missing) = match agent {
 			FolderAgent::Claude => {
 				let helper = self.claude_helper().is_some_and(|helper| helper_file(helper).is_ok());
@@ -227,10 +230,10 @@ async fn claude_rows(env: &AgentEnv, own_command: bool, deadline: &Deadline) -> 
 		}
 	};
 	let vars = env.vars().await;
-	let (installed, up_to_date) = version_rows(found_version(&launch, vars, deadline.left(), "claude").await, floor(FolderAgent::Claude));
+	let (installed, up_to_date) = version_rows(found_version(&launch, &vars, deadline.left(), "claude").await, floor(FolderAgent::Claude));
 	let logged_in = if installed.outcome == Outcome::Passed {
 		// Read whatever its exit code: `auth status` ends with 1 when signed out.
-		let (outcome, fact) = match printed(&launch, &["auth", "status"], vars, deadline.left()).await.map_err(Problem::Failed).and_then(|out| claude_login(&out)) {
+		let (outcome, fact) = match printed(&launch, &["auth", "status"], &vars, deadline.left()).await.map_err(Problem::Failed).and_then(|out| claude_login(&out)) {
 			Ok(plan) => (Outcome::Passed, plan),
 			Err(problem) => (Outcome::Failed(problem), None),
 		};
@@ -243,7 +246,7 @@ async fn claude_rows(env: &AgentEnv, own_command: bool, deadline: &Deadline) -> 
 
 async fn node_row(env: &AgentEnv, deadline: &Deadline) -> Row {
 	let Some(node) = env.find("node").await else { return row(Check::Node, Outcome::Failed(Problem::NoNode), None) };
-	match found_version(&Launch { program: node, args: Vec::new() }, env.vars().await, deadline.left(), "node").await {
+	match found_version(&Launch { program: node, args: Vec::new() }, &env.vars().await, deadline.left(), "node").await {
 		Ok(found) => {
 			let outcome = if at_least(&found, NODE_FLOOR) { Outcome::Passed } else { Outcome::Failed(Problem::NoNode) };
 			row(Check::Node, outcome, Some(found))
@@ -264,7 +267,7 @@ async fn codex_rows(runtime: &Runtime, env: &AgentEnv, deadline: &Deadline) -> V
 			return checks_of(FolderAgent::Codex, false).iter().map(rest).collect();
 		}
 	};
-	let (installed, up_to_date) = version_rows(found_version(&launch, &codex_vars(env.vars().await, home), deadline.left(), "codex").await, floor(FolderAgent::Codex));
+	let (installed, up_to_date) = version_rows(found_version(&launch, &codex_vars(&env.vars().await, home), deadline.left(), "codex").await, floor(FolderAgent::Codex));
 	if up_to_date.outcome != Outcome::Passed {
 		return vec![installed, up_to_date, unchecked(Check::LoggedIn)];
 	}

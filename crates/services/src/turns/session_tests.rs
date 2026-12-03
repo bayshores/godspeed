@@ -456,7 +456,11 @@ async fn a_failed_turn_is_remembered_for_a_view_that_reads_it_later() {
 	use_runtime(&fx.app, missing_agent());
 	fx.say("Teach me sets").await;
 	fx.settled().await;
-	assert_eq!(turn_failure(&fx.app, &fx.chat_id).as_deref(), Some("An error occurred."));
+	let failure = turn_failure(&fx.app, &fx.chat_id).expect("failed turn remembered its reason");
+	assert!(
+		failure == "godspeed couldn't find Claude Code on this computer." || failure.starts_with("godspeed's Claude helper is missing:"),
+		"expected a specific start failure, got: {failure}"
+	);
 	use_runtime(&fx.app, fx.agent.runtime());
 	fx.say("again").await;
 	fx.settled().await;
