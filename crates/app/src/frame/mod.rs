@@ -613,12 +613,7 @@ impl Render for Frame {
 		let teacher = self.feed.read(cx).data().teacher_name();
 		if let Some(onboarding) = self.onboarding_drawn(&teacher, window, cx) {
 			crate::kit::dialog::set_has_top_bar(false, cx);
-			// With no top bar, the strip where the Mac's title bar sits moves the window.
-			#[cfg(target_os = "macos")]
-			let title_strip = Some(window::drags(div().absolute().top_0().left_0().w_full().h(gpui_kit::px(window::MAC_TITLE_STRIP))));
-			#[cfg(not(target_os = "macos"))]
-			let title_strip: Option<gpui_kit::Div> = None;
-			return div().relative().size_full().track_focus(&self.focus).child(onboarding).children(title_strip);
+			return div().size_full().track_focus(&self.focus).child(onboarding);
 		}
 		crate::kit::dialog::set_has_top_bar(true, cx);
 		let frame = cx.entity();
