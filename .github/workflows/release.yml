@@ -295,9 +295,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         if: matrix.platform == 'mac-intel' || matrix.platform == 'windows'
         with:
-          # v2: the v1 entries were saved by the Tauri-era release builds. Their keys still match in
-          # full, so they restored dependencies the gpui build does not use, and rust-cache never
-          # saves over a key that already exists.
+          # Change the prefix when the release builds a different app: rust-cache never saves over a
+          # key that already exists, so the old entries would keep being restored.
           prefix-key: v2-rust
           key: release-${{ matrix.platform }}
           save-if: ${{ github.ref_type != 'tag' }}
