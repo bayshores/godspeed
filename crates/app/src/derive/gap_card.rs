@@ -31,9 +31,9 @@ pub(crate) fn update_line(space_name: &str) -> String {
 }
 
 /// The one missing-deadline gap whose corner card shows on `place`: the first of `gaps` whose
-/// space is in `open_spaces`, not already handed to the teacher (`updated`), and not drawn inline
-/// by `place` itself. A rhythm gap is an outline on Home and its own space's Deadlines tab; any
-/// other gap shows on every page except a lesson or mock.
+/// space is in `open_spaces`, not already handed to the teacher (`updated`), at home on `place`
+/// (Home, or a tab of the gap's own space; a deadline's own page shows none) and not drawn inline
+/// by `place` itself. A rhythm gap is an outline on Home and its own space's Deadlines tab.
 pub(crate) fn gap_to_show<'a>(
 	gaps: &'a [Gap],
 	place: &Place,
@@ -43,16 +43,15 @@ pub(crate) fn gap_to_show<'a>(
 	if corner_cards_held(place) {
 		return None;
 	}
-	let drawn_here = |gap: &Gap| {
-		is_rhythm_gap(gap)
-			&& match place {
-				Place::Home => true,
-				Place::Space { id, page: SpacePage::Deadlines } => id.as_ref() == gap.space_id.as_str(),
-				_ => false,
-			}
+	let at_home = |gap: &Gap| match place {
+		Place::Home => true,
+		Place::Space { id, .. } | Place::Plugin { space: id, .. } => id.as_ref() == gap.space_id.as_str(),
+		_ => false,
 	};
+	// Where a rhythm gap is an outline in the page, at home there by the test above.
+	let outline_here = matches!(place, Place::Home | Place::Space { page: SpacePage::Deadlines, .. });
 	gaps.iter()
-		.find(|gap| open_spaces.contains(gap.space_id.as_str()) && !updated.contains(gap.key.as_str()) && !drawn_here(gap))
+		.find(|gap| open_spaces.contains(gap.space_id.as_str()) && !updated.contains(gap.key.as_str()) && at_home(gap) && !(outline_here && is_rhythm_gap(gap)))
 }
 
 /// The overdue deadlines to ask about: open, past due by at most a week, and not answered "Not
@@ -123,20 +122,25 @@ mod tests {
 	}
 
 	#[test]
-	fn rhythm_gaps_hide_on_home_and_their_own_deadlines_tab_while_other_gaps_show_there() {
+	fn a_gap_shows_on_home_and_its_own_spaces_pages_but_a_rhythm_gap_not_where_it_is_an_outline() {
 		let open: HashSet<&str> = ["spc_21", "spc_29"].into_iter().collect();
 		let none = HashSet::new();
 		let gaps = [rhythm("spc_21", "spc_21:hw6:1"), quiet_space("spc_29", "spc_29:t2:recent", false)];
 		// On Home, the rhythm gap is skipped so the non-rhythm gap surfaces.
 		assert_eq!(gap_to_show(&gaps, &Place::Home, &open, &none).map(|g| g.key.as_str()), Some("spc_29:t2:recent"));
-		// On CSE 21's Deadlines tab, CSE 21's rhythm gap is skipped.
+		// On CSE 21's Deadlines tab its rhythm gap is an outline, and CSE 29's gap is not at home.
 		let own_dl = Place::Space { id: "spc_21".into(), page: SpacePage::Deadlines };
-		assert_eq!(gap_to_show(&gaps, &own_dl, &open, &none).map(|g| g.key.as_str()), Some("spc_29:t2:recent"));
-		// On CSE 29's Deadlines tab or CSE 21's Progress tab, CSE 21's rhythm gap shows first.
+		assert_eq!(gap_to_show(&gaps, &own_dl, &open, &none), None);
+		// Each space's other pages show that space's gap, never the other's.
 		let other_dl = Place::Space { id: "spc_29".into(), page: SpacePage::Deadlines };
 		let own_prog = Place::Space { id: "spc_21".into(), page: SpacePage::Progress };
-		assert_eq!(gap_to_show(&gaps, &other_dl, &open, &none).map(|g| g.key.as_str()), Some("spc_21:hw6:1"));
+		assert_eq!(gap_to_show(&gaps, &other_dl, &open, &none).map(|g| g.key.as_str()), Some("spc_29:t2:recent"));
 		assert_eq!(gap_to_show(&gaps, &own_prog, &open, &none).map(|g| g.key.as_str()), Some("spc_21:hw6:1"));
+		let plugin = Place::Plugin { space: "spc_29".into(), plugin: "p".into() };
+		assert_eq!(gap_to_show(&gaps, &plugin, &open, &none).map(|g| g.key.as_str()), Some("spc_29:t2:recent"));
+		// Pages of no space show none.
+		assert_eq!(gap_to_show(&gaps, &Place::Settings, &open, &none), None);
+		assert_eq!(gap_to_show(&gaps, &Place::Study, &open, &none), None);
 		// Focused pages (lessons, mocks, Ask, cheat sheets) hold corner cards back.
 		assert_eq!(gap_to_show(&gaps, &Place::SavedLesson("chat_1".into()), &open, &none), None);
 		assert_eq!(gap_to_show(&gaps, &Place::Mock { space: "spc_21".into(), mock: "m1".into() }, &open, &none), None);
@@ -144,7 +148,7 @@ mod tests {
 		assert_eq!(gap_to_show(&gaps, &Place::CheatSheet("dl_1".into()), &open, &none), None);
 		// Gaps already handed to the teacher stay hidden for this run.
 		let updated: HashSet<SharedString> = ["spc_21:hw6:1".into()].into_iter().collect();
-		assert_eq!(gap_to_show(&gaps, &own_prog, &open, &updated).map(|g| g.key.as_str()), Some("spc_29:t2:recent"));
+		assert_eq!(gap_to_show(&gaps, &own_prog, &open, &updated), None);
 		assert_eq!(update_line("CSE 29"), "Update CSE 29");
 	}
 

@@ -65,7 +65,7 @@ To add a row:
 | The cheat sheet canvas: every kept version's pages on a dotted plane, newest on the left, a drag or scroll pans, a pinch or Ctrl and a scroll zooms, and −, the percent, +, Fit and Point at the sheet below | Cheat sheet | `ctl:cheat-sheet:zoom-fit` | `screens_sheet_canvas.rs` | learner |  |
 | Deadlines | Deadlines | `ctl:head:tab-deadlines` | `reach.rs` | learner | `SpacePage::Deadlines` |
 | Add a deadline | Home, Deadlines | `ctl:home:add-deadline` | `screens_deadlines.rs` | learner | `add_space_deadline` |
-| A card when a space looks to be missing a deadline | Any page | `reg:gap-notice` | `screens_home_live.rs` | learner |  |
+| A card when a space looks to be missing a deadline | Home and that space's tabs | `reg:gap-notice` | `screens_home_live.rs` | learner |  |
 | The outline of a deadline that looks missing, in the week, which opens in the card above | Home | `ctl:week:<id>` | `home_keys.rs` | learner |  |
 | The outline of a deadline that looks missing, among the rows | Deadlines | `ctl:deadlines:gap-add-<key>` | `screens_deadlines.rs` | learner |  |
 | Ask the teacher to update a space: a new chat on the Ask page, with the panel opened to watch it | Deadlines | `ctl:deadlines:ask-update` | `screens_deadlines.rs` | learner |  |

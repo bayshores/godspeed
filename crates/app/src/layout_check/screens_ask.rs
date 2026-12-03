@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, px, size};
+use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, ScrollDelta, point, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
 use gs_core::session::turn_cause::TurnCause;
@@ -20,7 +20,8 @@ use crate::derive::learner_files::LearnerFile;
 use crate::derive::talk::{EarlierWord, SKIP_LINE, Speaker, TalkLine};
 use crate::frame::Frame;
 use crate::headless;
-use crate::kit::ctl;
+use crate::kit::{ctl, reg};
+use crate::look::compose::Width;
 use crate::pages::Place;
 use crate::pages::ask::AskFixture;
 use crate::records::ask::{
@@ -378,4 +379,45 @@ fn talk_chat_service_round_trips_create_model_and_read() {
 	assert_eq!(loaded.model.as_deref(), Some("claude-opus-4-5"));
 
 	let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// In a window too short for a new chat's ideas, they scroll under the title and the writing row,
+/// which stay where they are.
+#[test]
+fn a_short_new_chat_scrolls_its_ideas_under_the_writing_row() {
+	let now = clock::now_ms();
+	let fixture = AskFixture { chats: sample_chats(now), active_id: None, active: None, models: sample_models(), health: AgentHealthSummary::default(), earlier: Vec::new() };
+	let (mut cx, window, frame) = open_in(size(px(1100.), px(520.)), move |_| views::with_data(now), Place::Ask(None));
+	cx.update(|cx| frame.read(cx).ask_page().clone().update(cx, |page, cx| page.set_fixture(fixture, cx)));
+	settle(&mut cx, window);
+	settle(&mut cx, window);
+	let ideas = crate::look::quiet::ideas_scroll();
+	let tops = |cx: &mut HeadlessAppContext| {
+		cx.update_window(window, |_, window, _| {
+			let top = |id| f32::from(window.find(id).bounds().top());
+			(top(ElementId::Name("txt:ask:new-chat-title".into())), window.find(ctl("ask", "send")).bounds(), top(reg("ask:try-asking")))
+		})
+		.unwrap()
+	};
+	let (title, send, list) = tops(&mut cx);
+	cx.update_window(window, |_, window, cx| {
+		window.scroll(ideas, ScrollDelta::Pixels(point(px(0.), px(-200.))), cx);
+		window.render_frame(cx);
+		window.render_frame(cx);
+	})
+	.unwrap();
+	let (title_now, send_now, list_now) = tops(&mut cx);
+	assert!(list_now < list - 50., "the ideas scrolled: {list_now} from {list}");
+	assert!(title_now == title && send_now == send, "the title and Send stayed: {title_now} from {title}, {send_now:?} from {send:?}");
+	assert!(title >= 96. && f32::from(send.bottom()) <= 520., "and both are in the window: {title}, {send:?}");
+
+	// In the smallest window, with the setup lines over the writing row, everything is still reached.
+	let fixture = AskFixture { chats: sample_chats(now), active_id: None, active: None, models: sample_models(), health: unhealthy_setup(), earlier: Vec::new() };
+	let (mut cx, window, frame) = open_in(size(px(640.), px(480.)), move |_| views::with_data(now), Place::Ask(None));
+	cx.update(|cx| frame.read(cx).ask_page().clone().update(cx, |page, cx| page.set_fixture(fixture, cx)));
+	settle(&mut cx, window);
+	settle(&mut cx, window);
+	let mut breaches = check_frame_rules(&mut cx, window, Width::Narrow, false);
+	breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
+	assert!(breaches.is_empty(), "a new chat with setup lines in 640x480:\n{}", breaches.join("\n"));
 }
