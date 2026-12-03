@@ -153,9 +153,10 @@ fn ask_questions(app: &Arc<App>, space_id: &str, mock: &Json) -> Result<(), Stri
 	Ok(())
 }
 
-/// At startup, every mock still waiting for its questions or its grades asks for them again, since
-/// a request goes with the server that sent it: one made or ended before the stop, and one whose
-/// time ran out while the server was off (ended now). With no agent picked, each waits for one.
+/// At start (the server's, or the app's shown window), every mock still waiting for its questions or
+/// its grades asks for them again, since a request goes with the process that sent it: one made or
+/// ended before the stop, and one whose time ran out while godspeed was closed (ended now). With no
+/// agent picked, each waits for one.
 pub fn ask_waiting_mocks(app: &Arc<App>) {
 	for record in app.stores.spaces.list_space_records() {
 		let space_id = record["id"].str_or_empty();

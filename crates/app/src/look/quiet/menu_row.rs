@@ -9,8 +9,9 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Entity, Menu, TestSupportExt as _, Window, div, px};
 
-use super::top_bar::{bar_word, drags};
+use super::top_bar::bar_word;
 use crate::frame::Frame;
+use crate::frame::window::drags;
 use crate::kit::keys::binding_hint;
 use crate::kit::menu::{self, MenuEnd, MenuItem, slug};
 use crate::kit::popup::{self, Bar};

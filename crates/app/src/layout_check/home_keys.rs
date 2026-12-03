@@ -1,6 +1,6 @@
-//! Home's keys, pressed as a learner would: "Study" with and without a topic, a week block's "Mark
-//! done" and "Undo" with the tick held in memory, a block's card and its keys, and the
-//! stay-and-watch key that opens Activity while the teacher works.
+//! Home's keys, pressed as a learner would: "Study" with and without a topic, the new learner's "Add
+//! a space", a week block's "Mark done" and "Undo" with the tick held in memory, a block's card and
+//! its keys, and the stay-and-watch key that opens Activity while the teacher works.
 
 use std::time::Duration;
 
@@ -46,6 +46,14 @@ fn study_with_nothing_typed_stays_and_with_a_topic_opens_the_lesson() {
 	.unwrap();
 	settle(&mut cx, window);
 	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(_)), "Enter with a topic typed did not open a lesson");
+}
+
+#[test]
+fn a_new_learners_add_a_space_opens_the_add_a_space_dialog() {
+	let (mut cx, window, _frame) = open(1100., |_| views::new_learner(), Place::Home);
+	click_and_settle(&mut cx, window, ctl("home", "add-space"));
+	let shown = cx.update_window(window, |_, window, _| window.try_find(reg("dialog:space-dialog")).is_some()).unwrap();
+	assert!(shown, "Add a space on the new learner's Home did not open the Add a space dialog");
 }
 
 #[test]

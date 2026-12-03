@@ -1,7 +1,8 @@
 //! The setup card's checks of the picked agent: installed, new enough, signed in and on which
 //! plan (gs-runtime runs them). One check runs at a time; one asked for while it runs follows it.
-//! They run at server start, when the agent or its start command changes, after a sign-in or an
-//! update, and when a lesson's or job's session could not start or the agent refused its sign-in.
+//! They run at start (the server's, or the app's shown window), when the agent or its start
+//! command changes, after a sign-in or an update, and when a lesson's or job's session could not
+//! start or the agent refused its sign-in.
 //! Each start and end is told with `agent-health`.
 
 use std::sync::Arc;

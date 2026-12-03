@@ -73,7 +73,7 @@ pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut 
 	let body: AnyElement = match model.form {
 		HomeForm::NewLearner => {
 			let cont = continue_card(&model.continue_lessons, &model.frame, false, window, cx);
-			v_flex().w_full().gap(px(24.)).child(new_learner_row(page_w, cx)).children(cont).into_any_element()
+			v_flex().w_full().gap(px(24.)).child(new_learner_row(&model.frame, page_w, cx)).children(cont).into_any_element()
 		}
 		HomeForm::NoDeadlines => {
 			let deadlines_card = sheet(None, cx)
