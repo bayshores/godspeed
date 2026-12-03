@@ -1,5 +1,6 @@
-//! A page in a window of its own: a gpui window that holds the system's web view (WKWebView,
-//! WebView2 or WebKitGTK, through wry) over its whole area. The page may load only its own
+//! A page in a window of its own: a gpui window that holds the system's web view (WKWebView or
+//! WebView2, through wry) over its whole area, or on Linux a GTK window that holds WebKitGTK
+//! (`gtk_host`). The page may load only its own
 //! address, opens no other window and downloads nothing, and keeps no cookie or storage after the
 //! window closes. What it posts to its parent comes to the window's owner as a `PageEvent`.
 
@@ -7,12 +8,20 @@ use std::cell::Cell;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, Context, Entity, EventEmitter, Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, size};
+use gpui_kit::{App, Context, Entity, EventEmitter, Task, Window, div};
+#[cfg(not(target_os = "linux"))]
+use gpui_kit::{Subscription, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use gs_json::Json;
-use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+#[cfg(not(target_os = "linux"))]
+use wry::Rect;
+#[cfg(not(target_os = "linux"))]
 use wry::dpi::{LogicalPosition, LogicalSize};
-use wry::{BackgroundThrottlingPolicy, NewWindowResponse, Rect, WebView, WebViewBuilder};
+use wry::{BackgroundThrottlingPolicy, NewWindowResponse, WebView, WebViewBuilder};
 
+#[cfg(target_os = "linux")]
+use super::gtk_host::GtkHost;
+use super::Host;
 use super::scheme::{self, Page};
 
 /// In a frame, `parent.postMessage` reaches the app. In a window of its own the page is its own
@@ -33,19 +42,42 @@ pub(crate) struct PageWindow {
 	/// Taken before the window closes: the web view must not outlive the window it draws in.
 	view: Option<WebView>,
 	/// The window it is drawn in.
-	window: AnyWindowHandle,
+	window: Host,
 	_events: Task<()>,
+	#[cfg(not(target_os = "linux"))]
 	_bounds: Subscription,
 }
+
+
+/// The window's size when it opens.
+const SIZE: (f32, f32) = (480., 640.);
 
 impl EventEmitter<PageEvent> for PageWindow {}
 
 impl PageWindow {
+	/// Opens `page` in a new GTK window, shown or hidden.
+	#[cfg(target_os = "linux")]
+	pub(crate) fn open(page: Page, show: bool, cx: &mut App) -> Result<Entity<Self>, String> {
+		let (sender, events) = unbounded_channel();
+		let closed = sender.clone();
+		let on_close = move || {
+			// Err only once the window is closing and nobody listens.
+			let _ = closed.send(PageEvent::Closed);
+		};
+		let (window, view) = GtkHost::open(page.title(), SIZE, show, on_close, |window| {
+			use wry::WebViewBuilderExtUnix as _;
+			build(&page, sender, WebViewBuilder::new()).build_gtk(window)
+		}, cx)
+		.map_err(|err| format!("cannot show {} in a browser: {err}", page.title()))?;
+		Ok(cx.new(|cx| Self { view: Some(view), window, _events: forward(events, cx) }))
+	}
+
 	/// Opens `page` in a new window, shown or hidden.
+	#[cfg(not(target_os = "linux"))]
 	pub(crate) fn open(page: Page, show: bool, cx: &mut App) -> Result<Entity<Self>, String> {
 		let options = WindowOptions {
 			titlebar: Some(TitlebarOptions { title: Some(page.title().to_owned().into()), ..Default::default() }),
-			window_bounds: Some(WindowBounds::centered(None, size(px(480.), px(640.)), cx)),
+			window_bounds: Some(WindowBounds::centered(None, size(px(SIZE.0), px(SIZE.1)), cx)),
 			show,
 			focus: show,
 			..Default::default()
@@ -73,16 +105,11 @@ impl PageWindow {
 		}
 	}
 
+	#[cfg(not(target_os = "linux"))]
 	fn new(page: &Page, window: &mut Window, cx: &mut Context<Self>) -> (Self, Result<(), String>) {
-		let (sender, mut events) = unbounded_channel();
-		let built = build(page, sender, window);
-		let _events = cx.spawn(async move |this, cx| {
-			while let Some(event) = events.recv().await {
-				if this.update(cx, |_, cx| cx.emit(event)).is_err() {
-					return;
-				}
-			}
-		});
+		let (sender, events) = unbounded_channel();
+		let built = build(page, sender, WebViewBuilder::new().with_bounds(whole(window))).build_as_child(window);
+		let _events = forward(events, cx);
 		let _bounds = cx.observe_window_bounds(window, |this, window, _| this.fit(window));
 		let this = cx.entity().downgrade();
 		// The learner closed the window: the web view goes first, and the window's owner hears of it.
@@ -112,23 +139,62 @@ impl PageWindow {
 	}
 
 	/// True when this browser window is currently the active (focused) OS window.
+	#[cfg(not(target_os = "linux"))]
 	pub(crate) fn is_active(&self, cx: &App) -> bool {
 		cx.active_window().is_some_and(|active| active == self.window)
 	}
 
+	/// True when this browser window is currently the active (focused) OS window.
+	#[cfg(target_os = "linux")]
+	pub(crate) fn is_active(&self, _: &App) -> bool {
+		self.window.is_active()
+	}
+
 	/// Raises this browser window to the front if it is still open.
+	#[cfg(not(target_os = "linux"))]
 	pub(crate) fn focus(page: &Entity<Self>, cx: &mut App) {
 		let window = page.read(cx).window;
 		let _ = window.update(cx, |_, window, _| window.activate_window());
 	}
 
+	/// Raises this browser window to the front if it is still open.
+	#[cfg(target_os = "linux")]
+	pub(crate) fn focus(page: &Entity<Self>, cx: &mut App) {
+		page.read(cx).window.present();
+	}
+
 	/// Closes the window showing `page`, unless the learner already has: the web view goes first.
+	#[cfg(not(target_os = "linux"))]
 	pub(crate) fn close(page: &Entity<Self>, cx: &mut App) {
 		let Some(window) = page.update(cx, |this, _| this.view.take().map(|_| this.window)) else { return };
 		// Err only when the window is already gone.
 		let _ = window.update(cx, |_, window, _| window.remove_window());
 	}
 
+	/// Closes the window showing `page`, unless the learner already has: the web view goes first.
+	#[cfg(target_os = "linux")]
+	pub(crate) fn close(page: &Entity<Self>, cx: &mut App) {
+		page.update(cx, |this, _| this.shut());
+	}
+
+	/// Drops the web view, then closes its GTK window.
+	#[cfg(target_os = "linux")]
+	fn shut(&mut self) {
+		self.view.take();
+		self.window.close();
+	}
+
+	/// The learner closed a GTK window with its own button, which leaves the closing to the app.
+	#[cfg(target_os = "linux")]
+	fn learner_closed(&mut self) {
+		self.shut();
+	}
+
+	/// A gpui window tells its close before it comes this way (`on_window_should_close`).
+	#[cfg(not(target_os = "linux"))]
+	fn learner_closed(&mut self) {}
+
+	#[cfg(not(target_os = "linux"))]
 	fn fit(&self, window: &Window) {
 		let Some(view) = &self.view else { return };
 		if let Err(err) = view.set_bounds(whole(window)) {
@@ -143,19 +209,40 @@ impl Render for PageWindow {
 	}
 }
 
+/// What the page posts and does reaches the page window's owner; on Linux the learner's close
+/// comes this way too, and the web view goes before its window.
+fn forward(mut events: UnboundedReceiver<PageEvent>, cx: &mut Context<PageWindow>) -> Task<()> {
+	cx.spawn(async move |this, cx| {
+		while let Some(event) = events.recv().await {
+			let heard = this.update(cx, |this, cx| {
+				if matches!(event, PageEvent::Closed) {
+					this.learner_closed();
+				}
+				cx.emit(event);
+			});
+			if heard.is_err() {
+				return;
+			}
+		}
+	})
+}
+
 /// The window's whole area.
+#[cfg(not(target_os = "linux"))]
 fn whole(window: &Window) -> Rect {
 	let area = window.viewport_size();
 	Rect { position: LogicalPosition::new(0., 0.).into(), size: LogicalSize::new(f64::from(f32::from(area.width)), f64::from(f32::from(area.height))).into() }
 }
 
-fn build(page: &Page, events: UnboundedSender<PageEvent>, window: &Window) -> wry::Result<WebView> {
+/// `builder` set up for `page`: it loads only the page's own address and tells `events` what the
+/// page posts and where it tried to go.
+fn build<'a>(page: &Page, events: UnboundedSender<PageEvent>, builder: WebViewBuilder<'a>) -> WebViewBuilder<'a> {
 	let entry = page.entry();
 	// With its slash, so that an address which only begins with the origin's letters does not pass.
 	let origin = format!("{}/", scheme::origin());
 	let posted = events.clone();
 	let opened = Cell::new(false);
-	WebViewBuilder::new()
+	builder
 		.with_url(&entry)
 		.with_asynchronous_custom_protocol(scheme::NAME.to_owned(), scheme::server(page))
 		.with_initialization_script_for_main_only(PARENT, true)
@@ -186,6 +273,4 @@ fn build(page: &Page, events: UnboundedSender<PageEvent>, window: &Window) -> wr
 		.with_incognito(true)
 		// Timers keep running in a window nobody looks at, as in a hidden self-test.
 		.with_background_throttling(BackgroundThrottlingPolicy::Disabled)
-		.with_bounds(whole(window))
-		.build_as_child(window)
 }

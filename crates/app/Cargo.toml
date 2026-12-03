@@ -78,6 +78,8 @@ rustix = { workspace = true, features = ["std", "stdio"] }
 
 # The desktop's print portal; gpui already brings this version for its file dialogs.
 [target.'cfg(target_os = "linux")'.dependencies]
+# A plugin's or demo's page opens in a GTK window of its own (`browser::gtk_host`).
+gtk.workspace = true
 ashpd = { version = "=0.13.13", default-features = false, features = ["async-io", "print", "raw_handle", "wayland"] }
 
 [dev-dependencies]
