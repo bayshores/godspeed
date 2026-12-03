@@ -4,6 +4,11 @@
 //! stderr gives the result of each check. With `--measure` it opens hidden and walks through the
 //! app by itself, a line on stdout at each step, for a reader of its memory.
 
+// A Windows release opens no console window. A caller that pipes its output, as the smoke test does
+// for `--self-test`, still reads it. Opened from the Start menu or a terminal, the shown app has no
+// console, so its stderr goes to the log file (`os::log_file`).
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod bridge;
 mod browser;
 mod derive;
