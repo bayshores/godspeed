@@ -251,9 +251,11 @@ jobs:
           printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nDir::Cache::Archives "/var/cache/debs";\n' > /etc/apt/apt.conf.d/80-godspeed
           mkdir -p /var/cache/debs/partial
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git curl python3 unzip file binutils xvfb xauth \
-            libwebkit2gtk-4.1-dev build-essential libssl-dev libxkbcommon-x11-dev libasound2-dev mesa-vulkan-drivers libvulkan1 \
-            pkg-config librsvg2-dev
+          pkgs="ca-certificates git curl python3 unzip file binutils xvfb xauth libwebkit2gtk-4.1-dev build-essential libssl-dev libxkbcommon-x11-dev libasound2-dev mesa-vulkan-drivers libvulkan1 pkg-config librsvg2-dev"
+          # A slow connection to the mirror stays slow for the whole download, so each try gets 5 minutes
+          # on a new connection; apt resumes the partly downloaded files.
+          for try in 1 2 3; do timeout 300 apt-get install -y --download-only --no-install-recommends $pkgs && break; echo "Package download try $try failed or ran past 5 minutes"; [ "$try" = 3 ] && exit 1; done
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $pkgs
           # Packages the servers no longer offer leave the kept set.
           apt-get autoclean
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
@@ -548,8 +550,11 @@ jobs:
           printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nDir::Cache::Archives "/var/cache/debs";\n' > /etc/apt/apt.conf.d/80-godspeed
           mkdir -p /var/cache/debs/partial
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git curl python3 unzip xvfb xauth \
-            libwebkit2gtk-4.1-dev build-essential libssl-dev libxkbcommon-x11-dev libasound2-dev mesa-vulkan-drivers libvulkan1
+          pkgs="ca-certificates git curl python3 unzip xvfb xauth libwebkit2gtk-4.1-dev build-essential libssl-dev libxkbcommon-x11-dev libasound2-dev mesa-vulkan-drivers libvulkan1"
+          # A slow connection to the mirror stays slow for the whole download, so each try gets 5 minutes
+          # on a new connection; apt resumes the partly downloaded files.
+          for try in 1 2 3; do timeout 300 apt-get install -y --download-only --no-install-recommends $pkgs && break; echo "Package download try $try failed or ran past 5 minutes"; [ "$try" = 3 ] && exit 1; done
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $pkgs
           # Packages the servers no longer offer leave the kept set.
           apt-get autoclean
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal

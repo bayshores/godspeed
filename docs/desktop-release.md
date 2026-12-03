@@ -135,7 +135,7 @@ The zip keeps symlinks, signatures and the notarization ticket.
 - `window` (macOS 15): the gpui app's tests and its layout check (`cargo test -p gs-app`).
 - `release-cache`: on a push to main, starts a release rehearsal on main when the release caches are stale or missing (see [Build caches](#build-caches)).
 
-The Ubuntu job keeps the downloaded Linux packages in the cache, because the runner's package mirror is sometimes very slow. Only runs on `main` save caches; other branches and pull requests restore them.
+The Ubuntu job keeps the downloaded Linux packages in the cache, because the runner's package mirror is sometimes very slow. When that cache is missing or out of date, each Ubuntu 22.04 container download gets three tries of 5 minutes, each on a new connection, so one slow connection does not hold the job until its limit. Only runs on `main` save caches; other branches and pull requests restore them.
 
 ## Release workflow
 
