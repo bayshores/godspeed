@@ -29,6 +29,10 @@ jobs:
     if: ${{ !cancelled() && !(github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.checked == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # Line tables are enough for a test's panic to name its file and line. Full debug info makes the
+    # build bigger, so the cache takes longer to restore and the test programs to link.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       # The whole history: the ratchet check compares the branch with origin/main.
       - uses: actions/checkout@v7
@@ -72,13 +76,16 @@ jobs:
       - name: Rust toolchain (the version pinned in rust-toolchain.toml)
         run: rustup toolchain install
       # Other branches and pull requests restore main's caches but save none, so they never push
-      # main's out of the repository's 10 GB.
+      # main's out of the repository's 20 GB.
       # On main this job seldom runs, so the Rust cache branches restore is mostly the one release.yml's
-      # gate job saves: the key holds the job id, and both jobs are `quality`. Keep the two ids equal.
+      # gate job saves: the key holds the job id, and both jobs are `quality`. Keep the two ids and the two `CARGO_PROFILE_DEV_DEBUG` values equal.
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo install cargo-machete --locked --version 0.9.2
+      # A built cargo-machete from its release, instead of compiling it on every run.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-machete@0.9.2
       - run: npm ci
       # The search and PDF tests load their libraries from .stage/.
       - run: node scripts/fetch-model.mjs
@@ -254,7 +261,7 @@ jobs:
           if grep -qxE 'Cargo\.(lock|toml)|rust-toolchain\.toml|crates/[^/]+/Cargo\.toml|\.github/workflows/release\.yml' <<<"$files"; then
             why="the Rust dependencies, the toolchain or release.yml changed"
           fi
-          # Also after GitHub deleted one (unused for 7 days, or pushed out of the 10 GB).
+          # Also after GitHub deleted one (unused for 7 days, or pushed out of the 20 GB).
           for platform in mac-intel windows; do
             if [[ -z "$(gh cache list -R "$GITHUB_REPOSITORY" --ref refs/heads/main --key "v1-rust-release-$platform-package-" --json id --jq '.[].id')" ]]; then
               why="main has no $platform release cache"
