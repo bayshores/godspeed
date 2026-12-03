@@ -34,6 +34,14 @@ gpui has no way to tell assistive technology that a control takes no input, so a
 |---|---|
 | `src/elements/div.rs` | `aria_disabled`, which marks the element's accessibility node disabled. |
 
+## No tab query for a window that cannot tab
+
+Opening a window asked AppKit whether it shows a tab bar and which windows share its tabs. That query makes AppKit build a tab item, which fetches the app icon over a synchronous IconServices call, and on GitHub's Intel Mac runner that call never returns, so opening a second window hung the app. A window without a tabbing identifier never shows a tab bar, so it no longer asks.
+
+| Where | Change |
+|---|---|
+| `src/window.rs` | `Window::new` asks `tab_bar_visible` and `tabbed_windows` only when the window has a `tabbing_identifier`. |
+
 ## Test modules switched off
 
 The test modules of `src/svg_renderer.rs` and `src/style.rs` read files from Zed's repo (fonts and `util_macros`) that the published crate leaves out, so they are off and the rest of gpui's tests build: `cargo test -p gpui-pre --lib`.

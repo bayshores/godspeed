@@ -1,4 +1,4 @@
-// Modified for godspeed: paint transform (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: paint transform, and no tab query for a window that cannot tab (NOTICE-MODIFICATIONS.md).
 #[cfg(feature = "profiler")]
 use crate::DebugFrameOverlayMode;
 #[cfg(any(feature = "inspector", debug_assertions))]
@@ -1694,6 +1694,7 @@ impl Window {
             #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
             use_display_p3,
         } = options;
+        let can_tab = tabbing_identifier.is_some();
 
         let initial_window_title = titlebar
             .as_ref()
@@ -1741,9 +1742,12 @@ impl Window {
             },
         )?;
 
-        let tab_bar_visible = platform_window.tab_bar_visible();
+        // Modified for godspeed: a window without a tabbing identifier never shows a tab bar, so it
+        // does not ask. The query makes AppKit build a tab item, which fetches the app icon over a
+        // synchronous IconServices call; on GitHub's Intel Mac that call never returns.
+        let tab_bar_visible = can_tab && platform_window.tab_bar_visible();
         SystemWindowTabController::init_visible(cx, tab_bar_visible);
-        if let Some(tabs) = platform_window.tabbed_windows() {
+        if let Some(tabs) = can_tab.then(|| platform_window.tabbed_windows()).flatten() {
             SystemWindowTabController::add_tab(cx, handle.window_id(), tabs);
         }
 
