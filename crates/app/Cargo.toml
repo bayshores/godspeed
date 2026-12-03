@@ -66,10 +66,15 @@ tar = "0.4.46"
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 notify-rust = { version = "4.18.2", default-features = false, features = ["z"] }
 
-# The print dialog, the PDF's pages drawn for the printer, and restoring a maximized window.
+# The print dialog, the PDF's pages drawn for the printer, restoring a maximized window, and sending
+# stderr to the log file.
 [target.'cfg(target_os = "windows")'.dependencies]
 gs-pdf.workspace = true
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_System_Com", "Win32_UI_Controls_Dialogs", "Win32_UI_WindowsAndMessaging"] }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_System_Com", "Win32_System_Console", "Win32_UI_Controls_Dialogs", "Win32_UI_WindowsAndMessaging"] }
+
+# Sends stderr to the log file (`os::log_file`).
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["std", "stdio"] }
 
 # The desktop's print portal; gpui already brings this version for its file dialogs.
 [target.'cfg(target_os = "linux")'.dependencies]

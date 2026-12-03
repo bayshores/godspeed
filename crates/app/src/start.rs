@@ -8,7 +8,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gs_base::config::Paths;
+use gs_base::config::{Paths, env_path};
 use gs_base::{clock, data_lock, tasks};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -54,28 +54,30 @@ pub(crate) enum StartOutcome {
 	HandedOff,
 }
 
-/// Starts the services on the resolved data folder, handing off to an already-running instance when shown.
-pub(crate) async fn start(mode: Mode) -> Result<StartOutcome, String> {
+/// The bundle's resource folder when this executable runs from an installed bundle; `None` in a
+/// dev checkout.
+pub(crate) fn packaged_resources() -> Option<PathBuf> {
+	let exe = std::env::current_exe().ok()?;
+	resolve_packaged_resources(&exe, std::env::consts::OS, env_path("APPDIR").as_deref())
+}
+
+/// The folders the app runs on: `Paths::from_env`, moved to the OS application data folder in an
+/// installed bundle unless `LH_DATA_DIR` is set.
+pub(crate) fn paths(packaged: Option<PathBuf>) -> Paths {
+	let paths = Paths::from_env();
+	let Some(packaged) = packaged else {
+		return paths;
+	};
+	let has_explicit_data_dir = env_path("LH_DATA_DIR").is_some();
+	let appdata = env_path("APPDATA");
+	let xdg_config_home = env_path("XDG_CONFIG_HOME");
+	packaged_paths(paths, packaged, std::env::consts::OS, has_explicit_data_dir, appdata.as_deref(), xdg_config_home.as_deref())
+}
+
+/// Starts the services on `paths`, handing off to an already-running instance when shown.
+pub(crate) async fn start(mode: Mode, paths: Paths) -> Result<StartOutcome, String> {
 	tasks::set_runtime();
 	clock::init_from_env()?;
-	let env_path = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from);
-	let mut paths = Paths::from_env();
-	if let Ok(exe) = std::env::current_exe() {
-		let appdir = env_path("APPDIR");
-		if let Some(packaged) = resolve_packaged_resources(&exe, std::env::consts::OS, appdir.as_deref()) {
-			let has_explicit_data_dir = env_path("LH_DATA_DIR").is_some();
-			let appdata = env_path("APPDATA");
-			let xdg_config_home = env_path("XDG_CONFIG_HOME");
-			paths = packaged_paths(
-				paths,
-				packaged,
-				std::env::consts::OS,
-				has_explicit_data_dir,
-				appdata.as_deref(),
-				xdg_config_home.as_deref(),
-			);
-		}
-	}
 	// Fast-path read-only probe so a second launch wakes a running primary immediately without
 	// waiting on `data_lock` and without ever unlinking or overwriting the primary's socket.
 	if mode == Mode::Shown && single_instance::try_handoff(&paths.data) {
