@@ -77,6 +77,7 @@ pub(crate) mod space_dialogs;
 pub(crate) mod study;
 pub(crate) mod study_page;
 pub(crate) mod teacher_popover;
+pub(crate) mod title_strip;
 pub(crate) mod update_banner;
 pub(crate) mod week;
 pub(crate) mod whats_new;

@@ -18,7 +18,7 @@ use super::keys::{Key, KeyKind};
 use super::pixel::{self, NOOK_SIZE, NookKind, SHEET_STEP};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
-use super::{ctl, reg};
+use super::{ctl, reg, title_strip};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
@@ -41,6 +41,18 @@ pub(crate) fn set_has_top_bar(has_bar: bool, cx: &mut App) {
 
 fn has_top_bar(cx: &App) -> bool {
 	cx.try_global::<HasTopBar>().is_some_and(|state| state.0)
+}
+
+/// The height of the top bar a layer over the whole window hangs below: zero with no bar.
+pub(crate) fn bar_height(window: &Window, cx: &App) -> Pixels {
+	let size = &cx.look().tokens.size;
+	if !has_top_bar(cx) {
+		px(0.)
+	} else if window.viewport_size().width < px(1100.) {
+		size.bar_h_narrow
+	} else {
+		size.bar_h
+	}
 }
 
 /// An open dialog, from the moment it opened to the end of its leave.
@@ -299,10 +311,10 @@ pub(crate) fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(
 	let (shown, reveal, dimmed, nook_share) = dialog_motion(open, window, cx);
 	let hang = has_top_bar(cx);
 	let room = window.viewport_size();
-	let (bar_h, look_fill, look_rim, look_padding, look_margin, bar_ink, bar_muted, dim_base, small_key) = {
+	let bar_h = bar_height(window, cx);
+	let (look_fill, look_rim, look_padding, look_margin, bar_ink, bar_muted, dim_base, small_key) = {
 		let tokens = &cx.look().tokens;
-		let bh = if !hang { px(0.) } else if room.width < px(1100.) { tokens.size.bar_h_narrow } else { tokens.size.bar_h };
-		(bh, tokens.dialog.fill, tokens.dialog.rim, tokens.dialog.padding, tokens.dialog.margin, tokens.bar.ink, tokens.bar.muted, tokens.surface.dim, tokens.size.small_key)
+		(tokens.dialog.fill, tokens.dialog.rim, tokens.dialog.padding, tokens.dialog.margin, tokens.bar.ink, tokens.bar.muted, tokens.surface.dim, tokens.size.small_key)
 	};
 	let close = Rc::new(close);
 	let on_key = close.clone();
@@ -365,12 +377,15 @@ pub(crate) fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(
 		return deferred(anchored().position(point(px(0.), px(0.))).child(host)).with_priority(LAYER).into_any_element();
 	}
 	let on_dim = close.clone();
+	let on_strip = close.clone();
+	let strip = title_strip::covered(card.name, bar_h, move |window, cx| if closable { on_strip(window, cx) }, window, cx);
 	let dim = div().size_full().relative().child(dim_surface.occlude().on_mouse_down(MouseButton::Left, move |_, window, cx| {
 		cx.stop_propagation();
 		if closable {
 			on_dim(window, cx);
 		}
 	}));
+	let dim = dim.children(strip);
 	Dialog::new(cx)
 		.focus_handle(open.keys.clone())
 		.accessibility_label(label)

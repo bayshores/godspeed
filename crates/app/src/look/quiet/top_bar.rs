@@ -16,11 +16,12 @@ use gpui_kit::base::Interpolate as _;
 use gpui_kit::base::Selectable;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, ElementId, Hsla, MouseButton, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, WindowControlArea, div, px};
+use gpui_kit::{AnyElement, App, Bounds, ElementId, Hsla, MouseButton, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::lesson_head::lesson_bar_crumb;
 use super::mock::mock_bar_crumb;
 use crate::frame::go_to;
+use crate::frame::window::drags;
 use crate::kit::cheat_sheet::head::cheat_sheet_bar_crumb;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
@@ -267,18 +268,6 @@ fn measure<T: Copy + PartialEq + 'static>(cell: &Rc<Cell<T>>, keep: impl Fn(&mut
 /// The space left for the window buttons, a part of the bar that moves the window.
 fn traffic_gutter() -> AnyElement {
 	drags(div().flex_none().w(px(TRAFFIC_GUTTER)).h_full()).into_any_element()
-}
-
-/// Makes a plain part of the bar move the window, as a title bar does: press and drag moves it,
-/// and a double click does what the system's title bar double click does. Windows reads the
-/// control area; the Mac and Linux never ask for it, so a press starts the move itself.
-pub(super) fn drags(area: gpui_kit::Div) -> gpui_kit::Div {
-	area.window_control_area(WindowControlArea::Drag).on_mouse_down(MouseButton::Left, |event, window, _| {
-		if event.modifiers.modified() {
-			return;
-		}
-		if event.click_count == 2 { window.titlebar_double_click() } else { window.start_window_move() }
-	})
 }
 
 /// Computes the delayed ink flip color (`110 ms` delay) for the currently lit tab so text flips

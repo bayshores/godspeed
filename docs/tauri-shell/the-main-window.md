@@ -25,6 +25,16 @@ The gpui app (`crates/app`) has no system title bar on Windows: its top bar is t
 | Menu row | A lone Alt shows a 32 px row above the top bar, which moves the page down. It holds the menus of `os::menus` (godspeed, Edit, View, Window, Help) as bar words, each opening the app's own hanging menu with the item's key beside it. Alt again, Esc or a pick hides it. | `crates/app/src/look/quiet/menu_row.rs`, `crates/app/src/frame/menu_row.rs` |
 | Window keys | Minimize, maximize (restore when maximized) and close at the right end of the top bar: always on Windows, and on Linux only when the system draws no title bar. On Windows each key is also the system's own button area (`WindowControlArea`), so a mouse press there is the system's own button press, snap layouts included; the key itself answers only the keyboard. Elsewhere the key runs the Window menu's actions. Close Window, from a key or a menu, runs the same close hook as the system close (`Frame::close_window`, then `finish_window_close`). Zoom restores a maximized window; on Windows, whose gpui zoom only maximizes, through `crates/app/src/os/win_window.rs`. | `crates/app/src/look/quiet/top_bar/window_keys.rs`, `crates/app/src/frame/window.rs` |
 
+### The gpui app's title bar drag on the Mac
+
+The gpui app's window opens with `app_owns_titlebar_drag` (`main_window_options` in `crates/app/src/frame/window.rs`), so AppKit never moves the window from its title bar strip, the top 28 pt. Left to AppKit, a click on a tab in that strip that slides a point while pressed would move the window. Only the parts below move it, each through `frame::window::drags` (press and drag moves, a double click does what System Settings asks of a title bar double click) or `kit::title_strip`.
+
+| Screen | What moves the window | Code |
+|---|---|---|
+| Every page | The top bar's plain parts: the traffic light gutter, the date, the clock and the space after the tabs. The tabs and words do not. | `crates/app/src/look/quiet/top_bar.rs` |
+| First run (no top bar) | A 28 pt strip at the top. The content scrolls below it, so no control sits under it. | `crates/app/src/kit/onboarding.rs` |
+| A dialog or the full picture open | A strip over the bar (at least 28 pt). A press that slides 3 px moves the window and leaves the layer open; a plain click does what a press on the layer does. | `crates/app/src/kit/title_strip.rs` |
+
 ### Mac traffic lights
 
 tao puts the first light's left edge at x and its center at y - 2, so the lights span x 16 to 76 with centers on y 23 in the 48 px top bar. AppKit moves the lights back to their default place on every title change and when a hidden window first shows. So the title handler sets the title through `mac::window::set_title`, and `show` sets it again after showing.

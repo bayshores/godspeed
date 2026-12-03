@@ -1,4 +1,5 @@
-//! Restoring and saving the app's window bounds through `view_state`.
+//! The main window's options, the parts of it that move it, and restoring and saving its bounds
+//! through `view_state`.
 //!
 //! On launch in a shown window, saved bounds are validated to be finite, at least the minimum
 //! window size, and intersecting at least one active display; invalid or off-screen bounds fall
@@ -7,7 +8,8 @@
 
 use std::time::Duration;
 
-use gpui_kit::{App, Bounds, Context, Pixels, Size, Subscription, Window, WindowBounds, point, px, size};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Bounds, Context, Div, MouseButton, Pixels, Size, Subscription, TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowOptions, point, px, size};
 
 use super::Frame;
 use crate::view_state::{SavedWindow, WindowMode};
@@ -18,9 +20,32 @@ pub(crate) const DEFAULT_SIZE: (f32, f32) = (1280., 820.);
 pub(crate) const MIN_SIZE: (f32, f32) = (640., 480.);
 /// How long after the last window move or resize before the view-state file is written.
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(300);
+/// The height of the strip the Mac's title bar takes at the window's top.
+pub(crate) const MAC_TITLE_STRIP: f32 = 28.;
 
-pub(crate) fn min_size() -> Size<Pixels> {
+fn min_size() -> Size<Pixels> {
 	size(px(MIN_SIZE.0), px(MIN_SIZE.1))
+}
+
+/// The main window's options. The look draws its own top band, with the window buttons where it
+/// puts them, and moves the window itself from the band's plain parts (`drags`). So the
+/// app owns the title bar's drag: left to the Mac, a click on a tab in the band's top strip moves
+/// the window by however far the mouse slid while pressed.
+pub(crate) fn main_window_options(window_bounds: WindowBounds, hidden: bool) -> WindowOptions {
+	// Only the Mac's windows have buttons the look places.
+	#[cfg(target_os = "macos")]
+	let buttons = Some(crate::look::quiet::traffic_lights());
+	#[cfg(not(target_os = "macos"))]
+	let buttons = None;
+	WindowOptions {
+		titlebar: Some(TitlebarOptions { title: Some("godspeed".into()), appears_transparent: true, traffic_light_position: buttons }),
+		app_owns_titlebar_drag: true,
+		window_bounds: Some(window_bounds),
+		window_min_size: Some(min_size()),
+		show: !hidden,
+		focus: !hidden,
+		..Default::default()
+	}
 }
 
 pub(crate) fn default_bounds(cx: &App) -> WindowBounds {
@@ -84,6 +109,18 @@ pub(super) fn zoom(window: &mut Window) {
 		return;
 	}
 	window.zoom_window();
+}
+
+/// Makes a plain part of the window move it, as a title bar does: press and drag moves it, and a
+/// double click does what the system's title bar double click does. Windows reads the control
+/// area; the Mac and Linux never ask for it, so a press starts the move itself.
+pub(crate) fn drags(area: Div) -> Div {
+	area.window_control_area(WindowControlArea::Drag).on_mouse_down(MouseButton::Left, |event, window, _| {
+		if event.modifiers.modified() {
+			return;
+		}
+		if event.click_count == 2 { window.titlebar_double_click() } else { window.start_window_move() }
+	})
 }
 
 fn overlaps(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
@@ -177,6 +214,15 @@ mod tests {
 		assert_eq!(resolve_bounds(Some(SavedWindow { mode: WindowMode::Windowed, x: 10., y: 10., width: 0., height: 700. }), &screens), None);
 		assert_eq!(resolve_bounds(Some(SavedWindow { mode: WindowMode::Windowed, x: 3000., y: 100., width: 1000., height: 700. }), &screens), None);
 		assert_eq!(resolve_bounds(Some(SavedWindow { mode: WindowMode::Windowed, x: 100., y: 100., width: 1000., height: 700. }), &[]), None);
+	}
+
+	/// Unless the app owns the title bar drag, the Mac moves the window from the strip under the Home
+	/// and Ask tabs, so a click there that slides a pixel moves it.
+	#[test]
+	fn the_app_owns_the_title_bar_drag() {
+		let options = main_window_options(WindowBounds::Windowed(display(0., 0., 1280., 820.)), false);
+		assert!(options.app_owns_titlebar_drag);
+		assert!(options.titlebar.is_some_and(|bar| bar.appears_transparent));
 	}
 
 	#[test]
