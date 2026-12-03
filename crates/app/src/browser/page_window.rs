@@ -208,15 +208,12 @@ impl Render for PageWindow {
 fn forward(mut events: UnboundedReceiver<PageEvent>, cx: &mut Context<PageWindow>) -> Task<()> {
 	cx.spawn(async move |this, cx| {
 		while let Some(event) = events.recv().await {
-			let heard = this.update(cx, |this, cx| {
-				// A GTK window's own close button leaves the closing to the app.
-				#[cfg(target_os = "linux")]
-				if matches!(event, PageEvent::Closed) {
-					this.window.close();
-				}
-				cx.emit(event);
-			});
-			if heard.is_err() {
+			// A GTK window's own close button leaves the closing to the app.
+			#[cfg(target_os = "linux")]
+			if matches!(event, PageEvent::Closed) && this.update(cx, |this, _| this.window.close()).is_err() {
+				return;
+			}
+			if this.update(cx, |_, cx| cx.emit(event)).is_err() {
 				return;
 			}
 		}

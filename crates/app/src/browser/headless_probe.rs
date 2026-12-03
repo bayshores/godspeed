@@ -20,11 +20,11 @@ use gs_shell_rpc::DemoResult;
 use gs_shell_rpc::demo::{ANSWER_LIMIT, DEMO_SIZE, LOAD_LIMIT, LOAD_TIMED_OUT, NO_ANSWER, NO_SNAPSHOT, READ, RECORDER, SETTLE, result as demo_result, svg_page};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 #[cfg(not(target_os = "linux"))]
-use wry::Rect;
+use wry::{Rect, WebView};
 #[cfg(not(target_os = "linux"))]
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::http::{Response, StatusCode, header};
-use wry::{BackgroundThrottlingPolicy, NewWindowResponse, PageLoadEvent, WebView, WebViewBuilder};
+use wry::{BackgroundThrottlingPolicy, NewWindowResponse, PageLoadEvent, WebViewBuilder};
 
 #[cfg(target_os = "linux")]
 use super::gtk_host::GtkHost;
