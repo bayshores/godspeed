@@ -10,10 +10,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, MouseButton, ObjectFit, RenderImage, SharedString, TestSupportExt as _, Window, div, img, px};
 
 use super::ctl;
-use super::dialog::Open;
+use super::dialog::{self, Open};
 use super::keys::{Key, KeyKind};
 use super::lesson::figure_image;
 use super::pixel;
+use super::title_strip;
 use super::words::{Role, Words};
 use crate::derive::learner_files::LearnerFile;
 use crate::look::ActiveLook as _;
@@ -119,10 +120,15 @@ fn full_picture(full: &Entity<Option<FullPicture>>, window: &mut Window, cx: &mu
 	};
 	let on_backdrop = close.clone();
 	let on_picture = close.clone();
-	let backdrop = div().size_full().occlude().bg(page.opacity(0.95 * fade)).on_mouse_down(MouseButton::Left, move |_, window, cx| {
-		cx.stop_propagation();
-		on_backdrop(window, cx);
-	});
+	let strip = title_strip::covered("picture", dialog::bar_height(window, cx), close.clone(), window, cx);
+	let backdrop = div()
+		.size_full()
+		.relative()
+		.child(div().size_full().occlude().bg(page.opacity(0.95 * fade)).on_mouse_down(MouseButton::Left, move |_, window, cx| {
+			cx.stop_propagation();
+			on_backdrop(window, cx);
+		}))
+		.children(strip);
 	let picture = div()
 		.id("picture-overlay")
 		.cursor_pointer()

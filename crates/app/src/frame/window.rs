@@ -21,8 +21,7 @@ pub(crate) const MIN_SIZE: (f32, f32) = (640., 480.);
 /// How long after the last window move or resize before the view-state file is written.
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(300);
 /// The height of the strip the Mac's title bar takes at the window's top.
-#[cfg(target_os = "macos")]
-pub(super) const MAC_TITLE_STRIP: f32 = 28.;
+pub(crate) const MAC_TITLE_STRIP: f32 = 28.;
 
 fn min_size() -> Size<Pixels> {
 	size(px(MIN_SIZE.0), px(MIN_SIZE.1))
@@ -217,8 +216,8 @@ mod tests {
 		assert_eq!(resolve_bounds(Some(SavedWindow { mode: WindowMode::Windowed, x: 100., y: 100., width: 1000., height: 700. }), &[]), None);
 	}
 
-	/// The Mac drags the window from its title bar strip, under the Home and Ask tabs, unless the
-	/// app owns that drag, and then a click that slides a pixel moves the window.
+	/// Unless the app owns the title bar drag, the Mac moves the window from the strip under the Home
+	/// and Ask tabs, so a click there that slides a pixel moves it.
 	#[test]
 	fn the_app_owns_the_title_bar_drag() {
 		let options = main_window_options(WindowBounds::Windowed(display(0., 0., 1280., 820.)), false);
