@@ -18,4 +18,4 @@ A GPUI Kit that pins another gpui-pre version no longer matches the copy, so `ca
 2. Save the patch: `git diff <the commit "Vendor gpui-pre 0.3.14 unchanged"> HEAD -- vendor/gpui-pre > /tmp/gpui.patch`.
 3. Replace the copy with the new crate unchanged: copy `~/.cargo/registry/src/index.crates.io-*/gpui-pre-<version>` over `vendor/gpui-pre` (leave out `.cargo-ok`) and commit it on its own, as "Vendor gpui-pre <version> unchanged".
 4. Apply the patch: `git apply --3way /tmp/gpui.patch`, fix what no longer applies by the table in `NOTICE-MODIFICATIONS.md`, and commit.
-5. Run `cargo test -p gpui-pre --lib paint_transform`, then the magnifier checks in `crates/app` (`cargo test -p gs-app magnif`).
+5. Run `node scripts/heavy.mjs "cargo test -p gpui-pre --lib paint_transform"`, then the magnifier checks in `crates/app` (`node scripts/heavy.mjs "cargo test -p gs-app magnif"`).

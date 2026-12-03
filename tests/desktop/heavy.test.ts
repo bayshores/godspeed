@@ -77,7 +77,7 @@ const groupOf = (lock: string) => JSON.parse(fs.readlinkSync(lock)).group as num
 describe("heavy lock", () => {
 	it("takes a free lock as a link naming its holder, and frees it on release", () => {
 		const lock = freshLock();
-		const me = owner(fakeJob(), 1);
+		const me = owner(fakeJob(), Date.now());
 		joinLine(lock, me);
 		assert.equal(tryTake(lock, me), true);
 		assert.equal(JSON.parse(fs.readlinkSync(lock)).pid, me.pid);
@@ -120,9 +120,11 @@ describe("heavy lock", () => {
 
 	it("lets the job that started waiting first go first, skipping ended ones, and names it", () => {
 		const lock = freshLock();
-		const earlier = owner(fakeJob(), 1);
-		const me = owner(fakeJob(), 2);
-		joinLine(lock, owner(endedPid(), 0));
+		const [first, second] = [fakeJob(), fakeJob()];
+		const now = Date.now();
+		const earlier = owner(first, now);
+		const me = owner(second, now + 1);
+		joinLine(lock, owner(endedPid(), now - 1));
 		joinLine(lock, earlier);
 		joinLine(lock, me);
 		assert.match(String(tryTake(lock, me)), /earlier job in line, "cargo test" in \/somewhere/);
@@ -154,5 +156,32 @@ describe("heavy lock", () => {
 		process.kill(-group, "SIGKILL");
 		await until(() => !groupRuns(group));
 		assert.equal(tryTake(lock, me), true);
+	});
+
+	it("drops a ticket whose id a later process took, though that process is a heavy.mjs too", () => {
+		const lock = freshLock();
+		const reused = fakeJob();
+		const me = owner(fakeJob(), Date.now());
+		joinLine(lock, owner(reused, 1));
+		joinLine(lock, me);
+		assert.equal(tryTake(lock, me), true);
+	});
+
+	it("joins the line again when its ticket was removed by hand", () => {
+		const lock = freshLock();
+		const me = owner(fakeJob(), Date.now());
+		joinLine(lock, me);
+		fs.rmSync(`${lock}.queue`, { recursive: true });
+		assert.equal(tryTake(lock, me), true);
+	});
+
+	it("runs a nested job at once while its group holds the lock, though the holder was killed alone", async () => {
+		const lock = freshLock();
+		const done = path.join(path.dirname(lock), "nested-ran");
+		const nested = `import { holdAndRun } from ${JSON.stringify(SCRIPT)}; await holdAndRun(${JSON.stringify(lock)}, "touch ${done}");`;
+		const job = holder(lock, `sleep 1; ${JSON.stringify(process.execPath)} --input-type=module -e '${nested}'`);
+		await until(() => taken(lock) && groupOf(lock) !== undefined);
+		job.kill("SIGKILL");
+		await until(() => fs.existsSync(done));
 	});
 });

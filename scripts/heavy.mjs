@@ -27,7 +27,9 @@ import { pathToFileURL } from "node:url";
 const LOCK = "/tmp/godspeed-heavy.lock";
 const POLL_MS = 2000;
 const HELD = "GODSPEED_HEAVY_HELD";
-const SIGNALS = /** @type {const} */ (["SIGINT", "SIGTERM", "SIGHUP"]);
+const SIGNALS = /** @type {const} */ (["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"]);
+/** A symlink's text holds at most 1023 bytes on a Mac. */
+const OWNER_BYTES = 900;
 
 /** @typedef {{ pid: number, group?: number, folder: string, command: string, since: number }} Owner */
 
@@ -41,14 +43,27 @@ function reaches(target) {
 	}
 }
 
-/** Whether `pid` is a running heavy.mjs. @param {number} pid */
-function isHeavy(pid) {
-	if (!reaches(pid)) return false;
-	return spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).stdout.includes("heavy.mjs");
+/**
+ * Whether `pid` is the heavy.mjs that joined the line or took the lock at `since`, and whether it is
+ * stopped (Ctrl-Z). An id can be reused, so the process must run heavy.mjs and have started by then.
+ * @param {number} pid @param {number} since
+ * @returns {{ stopped: boolean } | null}
+ */
+function job(pid, since) {
+	if (!reaches(pid)) return null;
+	const line = spawnSync("ps", ["-o", "stat=,lstart=,command=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
+	const [stat, ...rest] = line.split(/\s+/);
+	const started = Date.parse(rest.slice(0, 5).join(" "));
+	if (!line || !rest.slice(5).join(" ").includes("heavy.mjs") || !(started <= since)) return null;
+	return { stopped: stat.startsWith("T") };
 }
 
-/** Whether the holder or anything its job started still runs. @param {Owner} owner */
-const holds = (owner) => isHeavy(owner.pid) || (owner.group !== undefined && reaches(-owner.group));
+/**
+ * Whether the holder or anything its job started still runs. A group id is not checked against
+ * reuse: a new group would need that id before any waiter looked, which is two seconds at most.
+ * @param {Owner} owner
+ */
+const holds = (owner) => job(owner.pid, owner.since) !== null || (owner.group !== undefined && reaches(-owner.group));
 
 /** The lock's holder: undefined when free, null when taken by hand. @param {string} lock @returns {Owner | null | undefined} */
 function readOwner(lock) {
@@ -64,7 +79,7 @@ function readOwner(lock) {
 	return JSON.parse(link);
 }
 
-/** Who a holder or a waiting job is, in words. @param {Owner | null | undefined} owner */
+/** Who a holder is, in words. @param {Owner | null | undefined} owner */
 function describe(owner) {
 	if (!owner) return "a lock taken by hand (a folder, not a link)";
 	const minutes = Math.round((Date.now() - owner.since) / 60000);
@@ -87,16 +102,24 @@ function leaveLine(lock, me) {
 	fs.rmSync(path.join(queueOf(lock), ticketOf(me)), { force: true });
 }
 
-/** The first ticket in line whose job still runs; tickets of ended jobs are removed. @param {string} lock */
-function firstInLine(lock) {
-	const live = [];
-	for (const name of fs.readdirSync(queueOf(lock))) {
+/**
+ * The first ticket in line, `me`'s included, whose job runs and is not stopped. Tickets of ended
+ * jobs on the way are removed; tickets after the first are not looked at.
+ * @param {string} lock @param {Owner} me
+ */
+function firstInLine(lock, me) {
+	const tickets = fs.readdirSync(queueOf(lock)).map((name) => {
 		const [since, pid] = name.split("-").map(Number);
-		if (isHeavy(pid)) live.push({ name, since, pid });
-		else fs.rmSync(path.join(queueOf(lock), name), { force: true });
+		return { name, since, pid };
+	});
+	tickets.sort((a, b) => a.since - b.since || a.pid - b.pid);
+	for (const ticket of tickets) {
+		if (ticket.name === ticketOf(me)) return ticket.name;
+		const found = job(ticket.pid, ticket.since);
+		if (!found) fs.rmSync(path.join(queueOf(lock), ticket.name), { force: true });
+		else if (!found.stopped) return ticket.name;
 	}
-	live.sort((a, b) => a.since - b.since || a.pid - b.pid);
-	return live[0]?.name;
+	return undefined;
 }
 
 /** The job a ticket stands for, or null while it is still being written. @param {string} lock @param {string} name */
@@ -115,11 +138,17 @@ function ticketOwner(lock, name) {
  * @returns {true | string}
  */
 export function tryTake(lock, me) {
-	const first = firstInLine(lock);
-	if (first !== ticketOf(me)) return `an earlier job in line, ${describe(first ? ticketOwner(lock, first) : null)}`;
+	// Someone removed the queue by hand: join again rather than wait behind no one.
+	if (!fs.existsSync(path.join(queueOf(lock), ticketOf(me)))) joinLine(lock, me);
+	const first = firstInLine(lock, me);
+	if (first !== ticketOf(me)) {
+		const earlier = first && ticketOwner(lock, first);
+		return `an earlier job in line, ${earlier ? describe(earlier) : "one still joining"}`;
+	}
 	const owner = readOwner(lock);
 	if (owner === null || (owner && holds(owner))) return describe(owner);
-	if (owner) fs.unlinkSync(lock);
+	// Only the first in line clears a lock; reading it again keeps a lock just taken by another safe.
+	if (owner && fs.readlinkSync(lock) === JSON.stringify(owner)) fs.unlinkSync(lock);
 	try {
 		fs.symlinkSync(JSON.stringify({ ...me, since: Date.now() }), lock);
 	} catch (error) {
@@ -135,6 +164,7 @@ function recordGroup(lock, group) {
 	const owner = readOwner(lock);
 	if (!owner) return;
 	const fresh = `${lock}.new-${process.pid}`;
+	fs.rmSync(fresh, { force: true });
 	fs.symlinkSync(JSON.stringify({ ...owner, group }), fresh);
 	fs.renameSync(fresh, lock);
 }
@@ -156,13 +186,40 @@ function run(command, own, started, done) {
 	const held = own ? String(process.pid) : process.env[HELD];
 	const child = spawn("/bin/sh", ["-c", command], { stdio: "inherit", detached: own, env: { ...process.env, [HELD]: held } });
 	const group = own && child.pid ? child.pid : 0;
-	if (group) started(group);
+	if (group) {
+		try {
+			started(group);
+		} catch (error) {
+			console.error(`heavy: could not record the job in the lock, so it is stopped: ${error}`);
+			process.kill(-group, "SIGKILL");
+			done();
+			process.exit(1);
+		}
+	}
 	for (const signal of SIGNALS) {
 		process.removeAllListeners(signal);
-		process.on(signal, () => (group ? process.kill(-group, signal) : child.kill(signal)));
+		process.on(signal, () => {
+			try {
+				if (group) process.kill(-group, signal);
+				else child.kill(signal);
+			} catch (error) {
+				// The job ended between the signal and its exit event; the exit event finishes up.
+				if (/** @type {NodeJS.ErrnoException} */ (error).code !== "ESRCH") throw error;
+			}
+		});
 	}
 	child.on("exit", async (code, signal) => {
-		while (group && reaches(-group)) await new Promise((resolve) => setTimeout(resolve, 200));
+		const ended = Date.now();
+		let told = false;
+		while (group && reaches(-group)) {
+			if (!told && Date.now() - ended > 5000) {
+				const all = spawnSync("ps", ["-A", "-o", "pgid=,pid=,command="], { encoding: "utf8" }).stdout.split("\n");
+				const left = all.filter((line) => Number(line.trim().split(/\s+/)[0]) === group).join("\n");
+				console.error(`heavy: the job ended; the lock waits for what it left running:\n${left}`);
+				told = true;
+			}
+			await new Promise((resolve) => setTimeout(resolve, 200));
+		}
 		done();
 		process.exit(exitCode(code, signal));
 	});
@@ -171,9 +228,12 @@ function run(command, own, started, done) {
 /** Waits for `lock`, runs `command` holding it, and exits with the command's code. @param {string} lock @param {string} command */
 export async function holdAndRun(lock, command) {
 	const heldBy = Number(process.env[HELD]);
-	if (heldBy && readOwner(lock)?.pid === heldBy && isHeavy(heldBy)) return run(command, false, () => {}, () => {});
+	const owner = readOwner(lock);
+	// Inside the job, the lock is held for as long as its group runs, even if its holder was killed.
+	if (heldBy && owner?.pid === heldBy && holds(owner)) return run(command, false, () => {}, () => {});
 	/** @type {Owner} */
-	const me = { pid: process.pid, folder: process.cwd(), command: command.slice(0, 300), since: Date.now() };
+	const me = { pid: process.pid, folder: process.cwd(), command, since: Date.now() };
+	while (Buffer.byteLength(JSON.stringify({ ...me, group: process.pid })) > OWNER_BYTES) me.command = `${me.command.slice(0, -20)}…`;
 	joinLine(lock, me);
 	process.on("exit", () => leaveLine(lock, me));
 	for (const signal of SIGNALS) process.on(signal, () => process.exit(exitCode(null, signal)));

@@ -63,6 +63,7 @@ Several agent panes share one Mac, and two heavy jobs at once have crashed it. `
 | While working, run only the tests of what you changed. | CI runs the full `npm run check` on every branch push, so a full run on the Mac only makes the other panes wait. |
 | A waiting job prints the job it waits for: its command, folder and minutes. `readlink /tmp/godspeed-heavy.lock` shows the holder too. | So a pane sees what it waits for. |
 | A lock is cleared once its holder and every process of its job have ended. One taken by hand (`mkdir /tmp/godspeed-heavy.lock`) never is. | A crashed job blocks no one, and a cargo left running by a killed holder still counts. |
+| A heavy job runs in a session of its own, with no terminal: it cannot ask for a password, and Ctrl-Z stops only the waiting script. A stopped waiter loses its turn. | Its whole job must stop together and outlive a killed holder. |
 | Test pictures of `gs-app` are in `$TMPDIR/gs-app-pictures/<checkout>`. | Each worktree has its own folder, so pictures from two branches never mix. |
 
 The two passes of `npm run layout`:
