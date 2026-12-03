@@ -13,6 +13,7 @@ use crate::claude::agent::{Connection as ClaudeConnection, SessionLink};
 use crate::claude::protocol::ClaudeProgram;
 use crate::codex::agent::{Connection as CodexConnection, ThreadLink};
 use crate::event::{Part, SessionEvent};
+use crate::models::Model;
 use crate::pipes::Started;
 use crate::process::{AgentEnv, AgentProcess, Launch, NO_NODE};
 
@@ -34,6 +35,8 @@ pub struct SessionSpec {
 	pub read_dirs: Vec<PathBuf>,
 	/// None is the agent's own default.
 	pub model: Option<String>,
+	/// The reasoning effort, one the model offers; None is the model's own default.
+	pub effort: Option<String>,
 	/// godspeed's instructions, added to the agent's own.
 	pub instructions: String,
 	pub tools: Vec<ToolSpec>,
@@ -90,6 +93,8 @@ pub struct Runtime {
 	/// Held while the agent starts, which waits on its handshake, so two opens never start two.
 	connection: Mutex<Option<Connection>>,
 	trouble: Trouble,
+	/// The agent's last answer to a model list: its models, or why it gave none.
+	pub(crate) listed: parking_lot::Mutex<Option<Result<Vec<Model>, String>>>,
 }
 
 impl Runtime {
@@ -97,18 +102,18 @@ impl Runtime {
 	/// learner's own (`~/.codex`) is never read. `own_command` is the learner's own command for
 	/// Codex, if they set one; `app-server` follows it.
 	pub fn codex(env: Arc<AgentEnv>, home: PathBuf, own_command: Option<String>) -> Runtime {
-		Runtime { agent: FolderAgent::Codex, start: Start::Codex { env, home, own_command }, connection: Mutex::new(None), trouble: Trouble::default() }
+		Runtime { agent: FolderAgent::Codex, start: Start::Codex { env, home, own_command }, connection: Mutex::new(None), trouble: Trouble::default(), listed: parking_lot::Mutex::new(None) }
 	}
 
 	/// `helper` is the bundled `claude-helper.mjs`; `own_command` is the learner's own command
 	/// for Claude Code, if they set one.
 	pub fn claude(env: Arc<AgentEnv>, helper: PathBuf, own_command: Option<String>) -> Runtime {
-		Runtime { agent: FolderAgent::Claude, start: Start::Claude { env, helper, own_command }, connection: Mutex::new(None), trouble: Trouble::default() }
+		Runtime { agent: FolderAgent::Claude, start: Start::Claude { env, helper, own_command }, connection: Mutex::new(None), trouble: Trouble::default(), listed: parking_lot::Mutex::new(None) }
 	}
 
 	#[cfg(any(test, feature = "fake"))]
 	pub(crate) fn from_pipes(agent: FolderAgent, start: impl Fn() -> Started + Send + Sync + 'static) -> Runtime {
-		Runtime { agent, start: Start::Pipes(Box::new(start)), connection: Mutex::new(None), trouble: Trouble::default() }
+		Runtime { agent, start: Start::Pipes(Box::new(start)), connection: Mutex::new(None), trouble: Trouble::default(), listed: parking_lot::Mutex::new(None) }
 	}
 
 	pub fn agent(&self) -> FolderAgent {
@@ -135,6 +140,18 @@ impl Runtime {
 		match &self.start {
 			Start::Codex { home, .. } => Some(home),
 			_ => None,
+		}
+	}
+
+	/// Whether lessons play on a stand-in teacher, never the account's agent: the caller's pipes, or
+	/// Claude with the helper `LH_CLAUDE_HELPER` names, which only a debug build reads. Codex has
+	/// no stand-in.
+	pub fn plays_on_stand_in(&self) -> bool {
+		match &self.start {
+			Start::Claude { .. } => stand_in(debug_helper()).is_some(),
+			Start::Codex { .. } => false,
+			#[cfg(any(test, feature = "fake"))]
+			Start::Pipes(_) => true,
 		}
 	}
 
@@ -203,7 +220,7 @@ impl Runtime {
 					}
 				};
 				std::fs::create_dir_all(home).map_err(|err| format!("cannot make godspeed's Codex folder {}: {err}", home.display()))?;
-				let started = spawn("codex app-server", &launch, &codex_vars(env.vars().await, home))?;
+				let started = spawn("codex app-server", &launch, &codex_vars(&env.vars().await, home))?;
 				Ok(Connection::Codex(CodexConnection::start(started, self.trouble.clone()).await?))
 			}
 			Start::Claude { env, helper, own_command } => {
@@ -213,7 +230,7 @@ impl Runtime {
 				};
 				let helper = helper_file(helper).map_err(|missing| format!("godspeed's Claude helper is missing: {}", missing.display()))?;
 				let node = env.find("node").await.ok_or(NO_NODE)?;
-				let started = spawn("claude helper", &Launch { program: node, args: vec![helper.into_os_string()] }, env.vars().await)?;
+				let started = spawn("claude helper", &Launch { program: node, args: vec![helper.into_os_string()] }, &env.vars().await)?;
 				Ok(Connection::Claude(ClaudeConnection::start(started, program, self.trouble.clone())))
 			}
 			#[cfg(any(test, feature = "fake"))]
@@ -231,9 +248,9 @@ pub(crate) fn helper_file(bundled: &Path) -> Result<PathBuf, PathBuf> {
 	if helper.is_file() { Ok(helper) } else { Err(helper) }
 }
 
-/// The helper `npm run layout` names in `LH_CLAUDE_HELPER`, so lessons play on a stand-in with no
-/// real agent. A release build never reads it: a variable in the learner's environment must not
-/// swap the helper that runs their agent.
+/// The helper `LH_CLAUDE_HELPER` names (the stand-in teacher of the gpui self-test and of
+/// `npm run layout`), so lessons play with no real agent. A release build never reads it: a variable
+/// in the learner's environment must not swap the helper that runs their agent.
 fn debug_helper() -> Option<OsString> {
 	#[cfg(debug_assertions)]
 	{
@@ -246,7 +263,12 @@ fn debug_helper() -> Option<OsString> {
 }
 
 fn helper_to_run(bundled: &Path, named: Option<OsString>) -> PathBuf {
-	named.filter(|file| !file.is_empty()).map_or_else(|| bundled.to_path_buf(), PathBuf::from)
+	stand_in(named).unwrap_or_else(|| bundled.to_path_buf())
+}
+
+/// The stand-in helper `named`, unless the name is empty.
+fn stand_in(named: Option<OsString>) -> Option<PathBuf> {
+	named.filter(|file| !file.is_empty()).map(PathBuf::from)
 }
 
 /// How Codex is started: its app server, with Codex's own memories off, so godspeed's remember and
@@ -325,6 +347,16 @@ impl Session {
 			Link::Claude(session) => session.set_model(model),
 		}
 	}
+
+	/// The reasoning effort for the next turns. None goes back to the model's own default, which
+	/// only Claude Code can do: Codex keeps a turn's effort for the turns after it, so its default
+	/// is named instead.
+	pub fn set_effort(&self, effort: Option<&str>) -> Result<(), String> {
+		match &self.link {
+			Link::Codex(thread) => thread.set_effort(effort.ok_or("Codex goes back to a default effort only by its name")?),
+			Link::Claude(session) => session.set_effort(effort),
+		}
+	}
 }
 
 impl Drop for Session {
@@ -346,5 +378,13 @@ mod tests {
 		assert_eq!(helper_to_run(bundled, None), bundled);
 		assert_eq!(helper_to_run(bundled, Some(OsString::new())), bundled);
 		assert_eq!(helper_to_run(bundled, Some("/lab/layout-helper.mjs".into())), Path::new("/lab/layout-helper.mjs"));
+	}
+
+	#[test]
+	fn codex_never_plays_on_a_stand_in_and_the_callers_pipes_always_do() {
+		let programs = crate::stand_ins::Programs::new("stand-in-codex");
+		assert!(!programs.codex_runtime(None).plays_on_stand_in());
+		assert!(crate::fake::FakeAgent::default().codex_runtime().plays_on_stand_in());
+		assert!(crate::fake::FakeAgent::default().runtime().plays_on_stand_in());
 	}
 }

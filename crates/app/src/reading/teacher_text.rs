@@ -1,0 +1,339 @@
+//! The teacher's text: GPUI Kit's Markdown view with the math drawn, chrome-melt flat code/table
+//! surfaces, numbered superscript source marks, blinking streaming block cursor while actively
+//! streaming, one selection across it, and find.
+
+use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
+use std::time::Duration;
+
+use gpui_kit::component::text::{RangeHighlight, TextView, TextViewMotion, TextViewState, TextViewStyle};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyWindowHandle, App, Bounds, Context, ElementId, Entity, EventEmitter, Hsla, Pixels, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, TestSupportExt as _, Window, div, px};
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+
+use super::bold_mark::bold_ranges;
+use super::cite::{Source, SourceMarks, number_marks, whole_marks};
+use super::code_copy;
+use super::code_lines;
+use super::diagram::MermaidDiagram;
+use super::find::places;
+use super::math_nodes::{MathTally, width_sensor, with_math};
+use super::repair::transform_math_delimiters;
+use crate::kit::reg;
+use crate::look::{ActiveLook as _, Look};
+
+/// How long a streamed piece takes to reach its full color.
+const STREAM_FADE: Duration = Duration::from_millis(140);
+/// Stepped blink cycle for the streaming block cursor (`globals.css:2868`).
+pub(crate) const STREAM_CURSOR_BLINK_MS: u64 = 1060;
+
+/// Whether the streaming block cursor is lit at `elapsed_ms` (always lit under reduced motion).
+pub(crate) fn stream_cursor_visible(elapsed_ms: u64, reduced: bool) -> bool {
+	if reduced { true } else { (elapsed_ms % STREAM_CURSOR_BLINK_MS) < (STREAM_CURSOR_BLINK_MS / 2) }
+}
+
+/// Scrolls the column the text sits in until a found place shows.
+pub(crate) type Reveal = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
+
+/// Scrolls `column` until a line shows, with a line's room beside it.
+pub(crate) fn reveal_in(column: ScrollHandle) -> Reveal {
+	Rc::new(move |line, window, _| {
+		let (view, mut offset) = (column.bounds(), column.offset());
+		let room = line.size.height;
+		if line.top() < view.top() {
+			offset.y += view.top() - line.top() + room;
+		} else if line.bottom() > view.bottom() {
+			offset.y -= line.bottom() - view.bottom() + room;
+		}
+		offset.y = offset.y.clamp(-column.max_offset().y, Pixels::ZERO);
+		column.set_offset(offset);
+		window.refresh();
+	})
+}
+
+/// A source mark was clicked: its source as it reads in a line.
+pub(crate) struct SourceOpened(pub(crate) String);
+
+/// The text grew while Find looked for a word, and its places were found again.
+pub(crate) struct FoundAgain;
+
+/// The learner clicked a Mermaid diagram or its Enlarge button to open the focus modal.
+pub(crate) struct DiagramOpened {
+	pub(crate) source: SharedString,
+	pub(crate) window: AnyWindowHandle,
+}
+
+pub(crate) struct TeacherText {
+	pub(super) state: Entity<TextViewState>,
+	/// The text as the teacher wrote it, so far.
+	written: String,
+	/// The text as handed to the view, with the source marks numbered.
+	shown: String,
+	/// True for loaded/persisted passages and after `finish()`; false while actively streaming.
+	finished: bool,
+	/// Whether a code block in it shows line numbers, so its blocks keep their room.
+	numbered: bool,
+	math: Arc<MathTally>,
+	/// Last measured column width in logical pixels (f32 bits) for fitting wide inline math.
+	width: Arc<AtomicU32>,
+	sources: Vec<Source>,
+	/// Where a clicked source mark sends its number.
+	marks: UnboundedSender<usize>,
+	/// What Find looks for, empty while it is closed; the places it shows in the rendered text,
+	/// found in the text this long; and the one marked strongly.
+	word: String,
+	found: Vec<Range<usize>>,
+	searched: usize,
+	at: Option<usize>,
+	/// Memoized `(shown_len, rendered_len, mark_color, find_count, find_at)` to avoid highlight loops.
+	highlight_sig: Option<(usize, usize, Hsla, usize, Option<usize>)>,
+	reveal: Option<Reveal>,
+	_opening: Task<()>,
+	_changes: Subscription,
+	_look: Subscription,
+}
+
+impl EventEmitter<SourceOpened> for TeacherText {}
+impl EventEmitter<FoundAgain> for TeacherText {}
+impl EventEmitter<DiagramOpened> for TeacherText {}
+
+impl TeacherText {
+	pub(crate) fn new(text: &str, reveal: Option<Reveal>, cx: &mut Context<Self>) -> Self {
+		Self::create(text, reveal, true, cx)
+	}
+
+	/// Creates a passage that is still actively streaming (incomplete fences hold a placeholder
+	/// and a blinking block cursor renders at its foot until `finish()` runs).
+	pub(crate) fn streaming(text: &str, reveal: Option<Reveal>, cx: &mut Context<Self>) -> Self {
+		Self::create(text, reveal, false, cx)
+	}
+
+	fn create(text: &str, reveal: Option<Reveal>, finished: bool, cx: &mut Context<Self>) -> Self {
+		let (marked, sources) = number_marks(text);
+		let shown = transform_math_delimiters(&marked);
+		let state = cx.new(|cx| TextViewState::markdown(&shown, cx));
+		let (opened, mut clicks) = unbounded_channel();
+		let _opening = cx.spawn(async move |this, cx| {
+			while let Some(number) = clicks.recv().await {
+				if this.update(cx, |this, cx| this.open(number, cx)).is_err() {
+					break;
+				}
+			}
+		});
+		// A parse that lands changes what the counts, bold marks and find see.
+		let _changes = cx.observe(&state, |text, _, cx| {
+			text.find_again(cx);
+			text.highlight(cx);
+			cx.notify();
+		});
+		let _look = cx.observe_global::<Look>(|text, cx| {
+			text.highlight_sig = None;
+			text.highlight(cx);
+		});
+		Self {
+			state,
+			written: text.to_owned(),
+			numbered: code_lines::wants_room(&shown),
+			shown,
+			finished,
+			math: Arc::default(),
+			width: Arc::new(AtomicU32::new(0)),
+			sources,
+			marks: opened,
+			word: String::new(),
+			found: Vec::new(),
+			searched: 0,
+			at: None,
+			highlight_sig: None,
+			reveal,
+			_opening,
+			_changes,
+			_look,
+		}
+	}
+
+	/// Requests that the owning page open the click-to-enlarge Mermaid diagram modal for `source`.
+	pub(super) fn open_diagram(&mut self, source: SharedString, window: AnyWindowHandle, cx: &mut Context<Self>) {
+		cx.emit(DiagramOpened { source, window });
+	}
+
+	fn open(&mut self, number: usize, cx: &mut Context<Self>) {
+		// The teacher's text can hold a tag written by hand, with any number in it.
+		if let Some(source) = number.checked_sub(1).and_then(|at| self.sources.get(at)) {
+			cx.emit(SourceOpened(source.label()));
+		}
+	}
+
+	/// A streamed piece of a reply, at the text's end. The marks are numbered over the whole text
+	/// each time, and a mark still being written waits until it is whole.
+	pub(crate) fn push(&mut self, piece: &str, cx: &mut Context<Self>) {
+		self.finished = false;
+		self.written.push_str(piece);
+		let whole = whole_marks(&self.written).to_owned();
+		self.show_marked(&whole, cx);
+	}
+
+	/// The text as the teacher wrote it so far, for plugin `get_context`.
+	pub(crate) fn written(&self) -> &str {
+		&self.written
+	}
+
+	/// Whether this passage is still actively streaming (not yet finished).
+	pub(crate) fn is_streaming(&self) -> bool {
+		!self.finished
+	}
+
+	/// The reply has ended or was stopped: what waited for a mark to close shows as written.
+	pub(crate) fn finish(&mut self, cx: &mut Context<Self>) {
+		self.finished = true;
+		let written = self.written.clone();
+		self.show_marked(&written, cx);
+		cx.notify();
+	}
+
+	/// Hands `text` to the view with its marks numbered.
+	fn show_marked(&mut self, text: &str, cx: &mut Context<Self>) {
+		let (marked, sources) = number_marks(text);
+		let shown = transform_math_delimiters(&marked);
+		self.highlight_sig = None;
+		self.state.update(cx, |state, cx| state.set_text(&shown, cx));
+		self.numbered = code_lines::wants_room(&shown);
+		(self.shown, self.sources) = (shown, sources);
+	}
+
+	/// Once the whole text is parsed with its math: how many formulas it holds, or how many of them
+	/// could not be laid out.
+	pub(crate) fn readout(&self, cx: &App) -> Option<Result<usize, String>> {
+		let parsed = self.state.read(cx).rendered_text().source().len() == self.shown.len();
+		let (formulas, failed) = self.math.counts();
+		if !parsed || formulas == 0 {
+			return None;
+		}
+		Some(if failed == 0 { Ok(formulas) } else { Err(format!("{failed} of {formulas} formulas could not be laid out")) })
+	}
+
+	/// Marks every place `word` shows, faintly.
+	pub(crate) fn mark(&mut self, word: &str, cx: &mut Context<Self>) {
+		let text = self.state.read(cx).rendered_text();
+		(self.word, self.found, self.searched) = (word.to_owned(), places(text.as_str(), word), text.len());
+		self.highlight_sig = None;
+		self.show(None, cx);
+	}
+
+	/// How many places Find's word shows in.
+	pub(crate) fn found(&self) -> usize {
+		self.found.len()
+	}
+
+	/// Marks the place `at` of those found strongly and scrolls to it; none marks them all faintly.
+	pub(crate) fn show(&mut self, at: Option<usize>, cx: &mut Context<Self>) {
+		self.at = at;
+		self.highlight(cx);
+		if let Some(range) = at.and_then(|at| self.found.get(at)).cloned()
+			&& let Err(err) = self.state.update(cx, |state, cx| state.reveal_range(range, cx))
+		{
+			eprintln!("[reading] find could not show its place: {err:?}");
+		}
+		cx.notify();
+	}
+
+	fn highlight(&mut self, cx: &mut Context<Self>) {
+		let rendered = self.state.read(cx).rendered_text();
+		let tokens = &cx.look().tokens;
+		let (mark_bg, find_tone) = (tokens.surface.highlight, tokens.status.soon);
+		let sig = (self.shown.len(), rendered.len(), mark_bg, self.found.len(), self.at);
+		if self.highlight_sig == Some(sig) {
+			return;
+		}
+		self.highlight_sig = Some(sig);
+		let mut highlights: Vec<RangeHighlight> = bold_ranges(&self.shown, rendered.as_str()).into_iter().map(|range| RangeHighlight::new(range, mark_bg)).collect();
+		let at = self.at;
+		highlights.extend(
+			self.found
+				.iter()
+				.cloned()
+				.enumerate()
+				.map(|(place, range)| RangeHighlight::new(range, find_tone.opacity(if Some(place) == at { 0.6 } else { 0.25 }))),
+		);
+		if let Err(err) = self.state.update(cx, |state, cx| state.set_range_highlights(highlights, cx)) {
+			eprintln!("[reading] find could not mark its places: {err:?}");
+		}
+	}
+
+	/// The text grew, or was parsed anew, while Find looks for a word: its places are found again,
+	/// without scrolling, and the page is told so its count follows.
+	fn find_again(&mut self, cx: &mut Context<Self>) {
+		if self.word.is_empty() {
+			return;
+		}
+		let text = self.state.read(cx).rendered_text();
+		if text.len() == self.searched {
+			return;
+		}
+		(self.found, self.searched) = (places(text.as_str(), &self.word), text.len());
+		self.at = self.at.filter(|at| *at < self.found.len());
+		self.highlight_sig = None;
+		self.highlight(cx);
+		cx.emit(FoundAgain);
+	}
+}
+
+/// Chrome-melt `TextViewStyle`: borderless `--lh-well` code blocks, with room for line numbers
+/// when `numbered`, and borderless tables with a `2px` header rule (`globals.css:1456-1485`).
+fn prose_view_style(numbered: bool, cx: &App) -> TextViewStyle {
+	let tokens = &cx.look().tokens;
+	let code_block = code_lines::block_style(StyleRefinement::default().border_0().bg(tokens.surface.well).rounded(tokens.radius.block), numbered, cx);
+	let table = StyleRefinement::default().border_0();
+	let table_head = StyleRefinement::default().border_b_2().border_color(tokens.surface.edge);
+	TextViewStyle::default().code_block(code_block).table(table).table_head(table_head)
+}
+
+impl Render for TeacherText {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let (owner, numbered) = (cx.entity_id().as_u64(), self.numbered);
+		// The size of the text this passage lies in, which inline code and the cursor are sized from.
+		let body = window.text_style().font_size.to_pixels(window.rem_size());
+		let view = with_math(
+			TextView::new(&self.state)
+				.style(prose_view_style(self.numbered, cx))
+				.selectable(true)
+				.motion(TextViewMotion::default().with_stream_fade(STREAM_FADE))
+				// Inline code lies on the tone, as `[data-streamdown="inline-code"]` does.
+				.inline_code_style(code_lines::inline_style(cx.look().tokens.surface.hover, body))
+				.code_block_actions(move |block, window, cx| div().relative().child(code_copy::actions(owner, block, window, cx)).children(numbered.then(|| code_lines::numbers(block, window, cx)).flatten())),
+			&self.math,
+			Some(self.width.clone()),
+			owner,
+		);
+		let view = view
+			.plugin(SourceMarks(self.marks.clone()))
+			.plugin(MermaidDiagram::new(owner, cx.weak_entity(), self.width.clone(), self.finished));
+		let view = match self.reveal.clone() {
+			Some(reveal) => view.on_reveal(move |bounds, window, cx| reveal(bounds, window, cx)),
+			None => view,
+		};
+		// Blinking block cursor (`0.6em × 1.15em`, `1060ms` stepped blink in `tokens.surface.tint`) while streaming.
+		let cursor = (!self.finished).then(|| {
+			let started = window.use_keyed_state(ElementId::Name(format!("stream-cursor-{owner}").into()), cx, |_, cx| cx.background_executor().now());
+			let reduced = cx.reduce_motion();
+			let elapsed_ms = cx.background_executor().now().saturating_duration_since(*started.read(cx)).as_millis() as u64;
+			if !reduced {
+				window.request_animation_frame();
+			}
+			let lit = stream_cursor_visible(elapsed_ms, reduced);
+			let tokens = &cx.look().tokens;
+			let em = f32::from(body);
+			div()
+				.id(reg("reading:stream-cursor"))
+				.mt(px(4.))
+				.w(px((em * 0.6).round()))
+				.h(px((em * 1.15).round()))
+				.bg(tokens.surface.tint)
+				.opacity(if lit { 1. } else { 0. })
+				.test_support()
+		});
+		div().w_full().min_w_0().child(width_sensor(self.width.clone(), cx.weak_entity())).child(view).children(cursor)
+	}
+}

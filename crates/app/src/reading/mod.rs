@@ -1,0 +1,23 @@
+//! Reading the teacher's text: GPUI Kit's Markdown view with the math, source marks, code-block
+//! Copy key and line numbers, C++ highlights and find the lesson page needs.
+
+mod bold_mark;
+pub(crate) mod cite;
+mod code_copy;
+mod code_lines;
+mod diagram;
+pub(crate) mod diagram_render;
+mod find;
+mod highlight;
+mod math_nodes;
+mod repair;
+mod spans;
+mod teacher_text;
+#[cfg(all(test, target_os = "macos"))]
+mod teacher_text_tests;
+mod tex_scan;
+
+pub(crate) use diagram::enlarged_diagram;
+pub(crate) use highlight::install_cpp_highlights;
+pub(crate) use math_nodes::{column_width, fitted_math, has_math, math_line, math_line_within, width_sensor};
+pub(crate) use teacher_text::{DiagramOpened, FoundAgain, SourceOpened, TeacherText, reveal_in};

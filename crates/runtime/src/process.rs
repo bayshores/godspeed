@@ -6,6 +6,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 
 use gs_base::child_env::{self, app_variable, login_shell};
 use gs_base::{clock, tasks};
@@ -13,7 +14,7 @@ use gs_core::spaces::agent_folder::FolderAgent;
 use gs_transcribe::programs::{HOMEBREW_BIN_DIRS, find_in};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
-use tokio::sync::OnceCell;
+use tokio::sync::Mutex;
 
 /// What the learner reads when a program godspeed starts is not on this computer.
 const NO_CODEX: &str = "godspeed couldn't find Codex on this computer.";
@@ -37,8 +38,13 @@ fn agent_vars(base: impl IntoIterator<Item = (OsString, OsString)>, os: &str) ->
 /// prints.
 const PATH_MARK: &str = "__GODSPEED_PATH__";
 
-/// A profile that waits for input must not hold the agent's start for long.
-const PROBE_MS: i64 = 5_000;
+/// A profile that waits for input must not hold the agent's start for long, while slow shell
+/// profiles (nvm, brew, keychain helpers) under load need more than a few seconds.
+const PROBE_MS: i64 = 10_000;
+
+/// Wait before trying a failed login-shell PATH probe again, so one turn or health check does not
+/// repeat a timed-out probe while later turns still recover without restarting the app.
+const RETRY_PROBE_MS: i64 = 30_000;
 
 fn marked_path(output: &str) -> Option<&str> {
 	let start = output.find(PATH_MARK)? + PATH_MARK.len();
@@ -57,8 +63,40 @@ async fn login_path(vars: &[(OsString, OsString)], os: &str) -> Result<String, S
 	marked_path(&String::from_utf8_lossy(&output.stdout)).map(str::to_owned).ok_or_else(|| "it printed no PATH".to_owned())
 }
 
-fn path_var(vars: &[(OsString, OsString)]) -> Option<String> {
-	vars.iter().find(|(key, _)| key.to_str().is_some_and(|key| key.eq_ignore_ascii_case("PATH"))).map(|(_, value)| value.to_string_lossy().into_owned())
+fn env_value(vars: &[(OsString, OsString)], name: &str) -> Option<String> {
+	vars.iter()
+		.find(|(key, _)| key.to_str().is_some_and(|key| key.eq_ignore_ascii_case(name)))
+		.map(|(_, value)| value.to_string_lossy().into_owned())
+}
+
+/// Folders searched after `PATH` on Unix: `~/.local/bin` (where Claude Code's native installer
+/// puts `claude`) and Homebrew's prefixes. `HOME` is read from `vars` so fixed test environments
+/// stay isolated from the developer's home folder.
+fn extra_bin_dirs(vars: &[(OsString, OsString)]) -> Vec<String> {
+	let mut dirs = Vec::new();
+	if let Some(home) = env_value(vars, "HOME").filter(|home| !home.is_empty()) {
+		dirs.push(format!("{}/.local/bin", home.trim_end_matches('/')));
+	}
+	dirs.extend(HOMEBREW_BIN_DIRS.iter().map(|dir| (*dir).to_owned()));
+	dirs
+}
+
+/// Appends Unix fallback folders missing from `PATH`, so child processes also find tools in
+/// `~/.local/bin` or Homebrew when the login-shell probe fails.
+fn with_fallback_path(vars: &mut Vec<(OsString, OsString)>) {
+	let current = env_value(vars, "PATH").unwrap_or_default();
+	let mut parts: Vec<String> = current.split(':').filter(|dir| !dir.is_empty()).map(str::to_owned).collect();
+	for dir in extra_bin_dirs(vars) {
+		if !parts.iter().any(|existing| existing == &dir) {
+			parts.push(dir);
+		}
+	}
+	if parts.is_empty() {
+		return;
+	}
+	let joined = parts.join(":");
+	vars.retain(|(key, _)| !key.to_str().is_some_and(|key| key.eq_ignore_ascii_case("PATH")));
+	vars.push(("PATH".into(), joined.into()));
 }
 
 /// How to start a program: itself, Node with a script, or the learner's own command.
@@ -82,39 +120,76 @@ impl Launch {
 	}
 }
 
-/// The environment every agent program starts with. The login shell is asked once, on first use.
+type Vars = Arc<[(OsString, OsString)]>;
+
+#[derive(Default)]
+enum EnvCache {
+	#[default]
+	Unset,
+	Ready(Vars),
+	Fallback { vars: Vars, failed_at: i64 },
+}
+
+/// The environment every agent program starts with. The login shell is asked on first use; a
+/// successful read is kept for the run, while a failed one falls back and tries again later.
 #[derive(Default)]
 pub struct AgentEnv {
-	vars: OnceCell<Vec<(OsString, OsString)>>,
+	cache: Mutex<EnvCache>,
 }
 
 impl AgentEnv {
-	pub async fn vars(&self) -> &[(OsString, OsString)] {
-		self.vars
-			.get_or_init(|| async {
-				let os = std::env::consts::OS;
-				let mut vars = agent_vars(std::env::vars_os(), os);
-				// Windows apps get the account's PATH, and there is no login shell to ask.
-				if os != "windows" {
-					match login_path(&vars, os).await {
-						Ok(path) => {
-							vars.retain(|(key, _)| key != "PATH");
-							vars.push(("PATH".into(), path.into()));
-						}
-						Err(err) => eprintln!("[agent-env] the login shell's PATH could not be read ({err}), so the app's own is used"),
-					}
-				}
-				vars
-			})
-			.await
+	pub async fn vars(&self) -> Vars {
+		let os = std::env::consts::OS;
+		self.resolve_with(os, clock::now_ms, || agent_vars(std::env::vars_os(), os), |vars, os| async move { login_path(&vars, &os).await }).await
 	}
 
-	/// A program on the agent's PATH, then in Homebrew's folders. On Windows an npm install is a
-	/// `.cmd` shim, which only cmd can run, so the program it runs is returned instead.
+	async fn resolve_with<F, Fut>(&self, os: &str, now: impl Fn() -> i64, base: impl FnOnce() -> Vec<(OsString, OsString)>, probe: F) -> Vars
+	where
+		F: FnOnce(Vec<(OsString, OsString)>, String) -> Fut,
+		Fut: Future<Output = Result<String, String>>,
+	{
+		let mut cache = self.cache.lock().await;
+		match &*cache {
+			EnvCache::Ready(vars) => return vars.clone(),
+			EnvCache::Fallback { vars, failed_at } if now().saturating_sub(*failed_at) < RETRY_PROBE_MS => return vars.clone(),
+			EnvCache::Unset | EnvCache::Fallback { .. } => {}
+		}
+		let mut vars = base();
+		// Windows apps get the account's PATH, and there is no login shell to ask.
+		if os == "windows" {
+			let ready: Vars = Arc::from(vars);
+			*cache = EnvCache::Ready(ready.clone());
+			return ready;
+		}
+		match probe(vars.clone(), os.to_owned()).await {
+			Ok(path) => {
+				vars.retain(|(key, _)| !key.to_str().is_some_and(|key| key.eq_ignore_ascii_case("PATH")));
+				vars.push(("PATH".into(), path.into()));
+				with_fallback_path(&mut vars);
+				let ready: Vars = Arc::from(vars);
+				*cache = EnvCache::Ready(ready.clone());
+				ready
+			}
+			Err(err) => {
+				eprintln!("[agent-env] the login shell's PATH could not be read ({err}), so the app's own is used");
+				with_fallback_path(&mut vars);
+				let fallback: Vars = Arc::from(vars);
+				*cache = EnvCache::Fallback { vars: fallback.clone(), failed_at: now() };
+				fallback
+			}
+		}
+	}
+
+	/// A program on the agent's PATH, then in `~/.local/bin` and Homebrew's folders on Unix. On
+	/// Windows an npm install is a `.cmd` shim, which only cmd can run, so the program it runs is
+	/// returned instead.
 	pub async fn find(&self, name: &str) -> Option<PathBuf> {
-		let path = path_var(self.vars().await);
+		let vars = self.vars().await;
+		let path = env_value(&vars, "PATH");
 		if !cfg!(windows) {
-			return find_in(name, path.as_deref(), &HOMEBREW_BIN_DIRS, &|_| true);
+			let extras = extra_bin_dirs(&vars);
+			let refs: Vec<&str> = extras.iter().map(String::as_str).collect();
+			return find_in(name, path.as_deref(), &refs, &|_| true);
 		}
 		// npm also writes an extensionless shell script beside its shims, which Windows cannot run.
 		let exe = |file: &Path| file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
@@ -295,7 +370,7 @@ fn hold(child: &Child) -> Result<win32job::Job, String> {
 impl AgentEnv {
 	/// An environment that is not read from the app's, for tests with stand-in programs.
 	pub fn fixed(vars: Vec<(OsString, OsString)>) -> AgentEnv {
-		AgentEnv { vars: OnceCell::new_with(Some(vars)) }
+		AgentEnv { cache: Mutex::new(EnvCache::Ready(Arc::from(vars))) }
 	}
 }
 
@@ -380,5 +455,79 @@ mod tests {
 			}
 		});
 		assert!(gone.await.is_some(), "the shell's own child ended with it");
+	}
+
+	#[test]
+	fn fallback_path_appends_user_local_bin_and_homebrew_without_duplicates() {
+		let mut env = vars(&[("HOME", "/Users/ada"), ("PATH", "/usr/bin:/opt/homebrew/bin:/bin")]);
+		with_fallback_path(&mut env);
+		assert_eq!(env_value(&env, "PATH").as_deref(), Some("/usr/bin:/opt/homebrew/bin:/bin:/Users/ada/.local/bin:/usr/local/bin"));
+	}
+
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn find_checks_home_local_bin_when_path_only_has_system_dirs() {
+		use std::os::unix::fs::PermissionsExt;
+		let home = std::env::temp_dir().join(format!("gs-runtime-local-bin-{}", std::process::id()));
+		let local_bin = home.join(".local").join("bin");
+		std::fs::create_dir_all(&local_bin).unwrap();
+		let tool = local_bin.join("gs-test-local-tool");
+		gs_base::fsx::write_text_atomic(&tool, "#!/bin/sh\n").unwrap();
+		std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+		let env = AgentEnv::fixed(vars(&[("PATH", "/usr/bin:/bin"), ("HOME", home.to_str().unwrap())]));
+		assert_eq!(env.find("gs-test-local-tool").await, Some(tool));
+		std::fs::remove_dir_all(home).unwrap();
+	}
+
+	#[tokio::test]
+	async fn a_failed_login_shell_probe_uses_fallback_path_and_retries_after_cooldown() {
+		use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+		let env = AgentEnv::default();
+		let now = AtomicI64::new(1_000);
+		let probes = AtomicUsize::new(0);
+		let base = || vars(&[("HOME", "/Users/ada"), ("PATH", "/usr/bin:/bin")]);
+
+		// First probe fails: fallback PATH includes ~/.local/bin and Homebrew.
+		let first = env
+			.resolve_with("macos", || now.load(Ordering::SeqCst), base, |_, _| {
+				probes.fetch_add(1, Ordering::SeqCst);
+				async { Err("it took too long".to_owned()) }
+			})
+			.await;
+		assert_eq!(probes.load(Ordering::SeqCst), 1);
+		assert!(env_value(&first, "PATH").unwrap().contains("/Users/ada/.local/bin"));
+
+		// Inside the cooldown window, the fallback is reused without probing again.
+		now.store(1_000 + RETRY_PROBE_MS - 1, Ordering::SeqCst);
+		let during_cooldown = env
+			.resolve_with("macos", || now.load(Ordering::SeqCst), base, |_, _| {
+				probes.fetch_add(1, Ordering::SeqCst);
+				async { Ok("/should/not/run".to_owned()) }
+			})
+			.await;
+		assert_eq!(probes.load(Ordering::SeqCst), 1);
+		assert_eq!(env_value(&during_cooldown, "PATH"), env_value(&first, "PATH"));
+
+		// After the cooldown, a retry succeeds (with fallback dirs appended) and is cached permanently.
+		now.store(1_000 + RETRY_PROBE_MS, Ordering::SeqCst);
+		let recovered = env
+			.resolve_with("macos", || now.load(Ordering::SeqCst), base, |_, _| {
+				probes.fetch_add(1, Ordering::SeqCst);
+				async { Ok("/custom/bin:/usr/bin".to_owned()) }
+			})
+			.await;
+		assert_eq!(probes.load(Ordering::SeqCst), 2);
+		assert_eq!(env_value(&recovered, "PATH").as_deref(), Some("/custom/bin:/usr/bin:/Users/ada/.local/bin:/opt/homebrew/bin:/usr/local/bin"));
+
+		// Once resolved, later calls never probe again.
+		now.store(1_000 + RETRY_PROBE_MS * 10, Ordering::SeqCst);
+		let cached = env
+			.resolve_with("macos", || now.load(Ordering::SeqCst), base, |_, _| {
+				probes.fetch_add(1, Ordering::SeqCst);
+				async { Err("should not run".to_owned()) }
+			})
+			.await;
+		assert_eq!(probes.load(Ordering::SeqCst), 2);
+		assert_eq!(env_value(&cached, "PATH").as_deref(), Some("/custom/bin:/usr/bin:/Users/ada/.local/bin:/opt/homebrew/bin:/usr/local/bin"));
 	}
 }

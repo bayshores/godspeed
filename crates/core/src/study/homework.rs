@@ -76,7 +76,7 @@ pub fn homework_context_text(space_id: &str, deadline: &Json, assignment: &Json,
 		));
 	} else {
 		let at = assignment["path"].as_str().filter(|p| !p.is_empty()).map(|p| format!(", at {p}")).unwrap_or_default();
-		lines.push(format!("Its assignment is the space file {} (file id {}){at}.", text(&assignment["name"]), text(&assignment["id"])));
+		lines.push(format!("Its assignment is the space file {} (file id {}){at}. No search to find it: read_passage by file id, or pdf by its path.", text(&assignment["name"]), text(&assignment["id"])));
 	}
 	lines.push(track_record_line(topics));
 	if problems.is_empty() {
@@ -96,6 +96,8 @@ fn problem_lines(problems: &[Json]) -> Vec<String> {
 	lines
 }
 
+const READ_BY_ID: &str = "No search to find them: read_passage by file id, or pdf by its path. A file built from a .tex says so here; none named, none to look for. Search inside them as usual.";
+
 /// What the teacher knows when a lesson on files starts, under its study plan. `files` are
 /// `{ id, name, path, source? }` (`source`: the `{ name, path }` of the .tex a PDF is built from),
 /// the first file first; `problems` are the first file's listed problems.
@@ -106,6 +108,7 @@ pub fn files_context_text(files: &[Json], problems: &[Json]) -> String {
 	for f in files.iter().filter(|f| f["source"].as_obj().is_some()) {
 		lines.push(format!("{} is built from {}{}.", f["name"].str_or_empty(), f["source"]["name"].str_or_empty(), at(&f["source"])));
 	}
+	lines.push(READ_BY_ID.to_owned());
 	if problems.is_empty() {
 		lines.push("No problems posted yet.".to_owned());
 	} else {
@@ -142,13 +145,13 @@ mod tests {
 	#[test]
 	fn a_lesson_on_files_names_each_file_and_the_first_ones_problems() {
 		let files = [json!({ "id": "f1", "name": "Practice midterm.pdf", "path": "/s/Practice midterm.pdf" }), json!({ "id": "f2", "name": "Key.pdf", "path": null })];
-		assert_eq!(files_context_text(&files, &[]), "[Files] Lesson works from Practice midterm.pdf (file id f1, at /s/Practice midterm.pdf); Key.pdf (file id f2).\nNo problems posted yet.");
+		assert_eq!(files_context_text(&files, &[]), "[Files] Lesson works from Practice midterm.pdf (file id f1, at /s/Practice midterm.pdf); Key.pdf (file id f2).\nNo search to find them: read_passage by file id, or pdf by its path. A file built from a .tex says so here; none named, none to look for. Search inside them as usual.\nNo problems posted yet.");
 		let built = [json!({ "id": "f3", "name": "HW 3.pdf", "path": "/s/HW 3.pdf", "source": { "name": "HW 3.tex", "path": "/s/HW 3.tex" } })];
-		assert_eq!(files_context_text(&built, &[]), "[Files] Lesson works from HW 3.pdf (file id f3, at /s/HW 3.pdf).\nHW 3.pdf is built from HW 3.tex, at /s/HW 3.tex.\nNo problems posted yet.");
+		assert_eq!(files_context_text(&built, &[]), "[Files] Lesson works from HW 3.pdf (file id f3, at /s/HW 3.pdf).\nHW 3.pdf is built from HW 3.tex, at /s/HW 3.tex.\nNo search to find them: read_passage by file id, or pdf by its path. A file built from a .tex says so here; none named, none to look for. Search inside them as usual.\nNo problems posted yet.");
 		let listed = [json!({ "number": "1", "title": "Limits", "done": true }), json!({ "number": "2", "title": "Series", "done": false })];
 		assert_eq!(
 			files_context_text(&files[..1], &listed),
-			"[Files] Lesson works from Practice midterm.pdf (file id f1, at /s/Practice midterm.pdf).\nProblems of Practice midterm.pdf, posted before:\n- 1: Limits (done)\n- 2: Series\nNext is the first one not done unless the learner picks another."
+			"[Files] Lesson works from Practice midterm.pdf (file id f1, at /s/Practice midterm.pdf).\nNo search to find them: read_passage by file id, or pdf by its path. A file built from a .tex says so here; none named, none to look for. Search inside them as usual.\nProblems of Practice midterm.pdf, posted before:\n- 1: Limits (done)\n- 2: Series\nNext is the first one not done unless the learner picks another."
 		);
 	}
 
@@ -169,7 +172,7 @@ mod tests {
 		let text = homework_context_text("spc_1", &deadline, &json!({ "id": "f1", "name": "hw4.pdf", "path": null }), &[json!({ "number": "1", "title": "Sums", "done": true })], &[]);
 		assert_eq!(
 			text,
-			"[Homework] The learner is working on HW 4 (homework), due 2026-11-20 17:00.\nIts assignment is the space file hw4.pdf (file id f1).\nTrack record on its topics: none yet, so every problem is Teach first.\nIts problems, posted before:\n- 1: Sums (done)\nNext is the first one not done unless the learner picks another."
+			"[Homework] The learner is working on HW 4 (homework), due 2026-11-20 17:00.\nIts assignment is the space file hw4.pdf (file id f1). No search to find it: read_passage by file id, or pdf by its path.\nTrack record on its topics: none yet, so every problem is Teach first.\nIts problems, posted before:\n- 1: Sums (done)\nNext is the first one not done unless the learner picks another."
 		);
 		let bare = homework_context_text("spc_1", &deadline, &Json::Null, &[], &[]);
 		assert!(bare.contains("update_space_deadline (space_id spc_1, deadline_id ddl_4, assignment_file_id)"));

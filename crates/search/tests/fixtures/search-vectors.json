@@ -1,55 +1,55 @@
 {
-	"source": "contract recording search-vectors (rewrite-lab/contract/recordings/search-vectors.json)",
+	"source": "contract recording search-vectors (rewrite-lab/contract/recordings/search-vectors.json); vector hashes and answers from ONNX Runtime 1.31 on Apple silicon",
 	"passages": {
-		"fileSha256": "734b87157a9bab0c",
+		"fileSha256": "1dbd78fb40318196",
 		"rows": [
 			[
 				"<f#1>:1",
-				"f6e00adcb219383b"
+				"d2dfbca0ab0b2f27"
 			],
 			[
 				"<f#2>:1",
-				"79607c346a977684"
+				"8297ca63d24ffbda"
 			],
 			[
 				"<f#3>:1",
-				"c09cb17f3b13b355"
+				"c064d8e19b1e142a"
 			],
 			[
 				"<f#4>:1",
-				"f56049e276d682b5"
+				"6890ca88f0ac473b"
 			],
 			[
 				"<f#5>:1",
-				"48a299adba3bbba2"
+				"060e8c74b8241461"
 			],
 			[
 				"<f#6>:1",
-				"e3fc7af378fda729"
+				"7156fc3e995b23e7"
 			],
 			[
 				"<f#7>:1",
-				"b98362cae70892d6"
+				"03d4c6ce4a7658c3"
 			],
 			[
 				"<f#8>:1",
-				"dfb466fa71394bfa"
+				"9cc1d49e1e7d0fc3"
 			],
 			[
 				"<f#9>:1",
-				"04b607ee345597e3"
+				"9573de75453ec730"
 			],
 			[
 				"<f#10>:1",
-				"5578c71c655dba87"
+				"b1072a85271e5e3d"
 			],
 			[
 				"<f#11>:1",
-				"ee33f8320e3040ea"
+				"35c463c955982688"
 			],
 			[
 				"<f#11>:2",
-				"cc5ff66315ca7781"
+				"f460cc3221587532"
 			]
 		]
 	},
@@ -57,7 +57,7 @@
 		{
 			"query": "how do plants make food from light",
 			"limit": 5,
-			"text": "Top 5 of 12 passages for \"how do plants make food from light\":\n<f#1>:1 · photosynthesis.txt · lines 1–1\n  Photosynthesis turns sunlight, water and carbon dioxide into glucose and oxygen inside the chloroplasts of plant cells.\n<f#11>:1 · long-notes.md · lines 1–5\n  Graphs store nodes and edges. The idea is easiest to see on a small example worked by hand, one step at a time, with every choice written down. The idea is easiest to see on a small example worked by…\n<f#10>:1 · one-word.txt · lines 1–1\n  ok\n<f#2>:1 · mitosis.txt · lines 1–1\n  Mitosis is the cell division that produces two identical daughter cells, each with the same number of chromosomes as the parent.\n<f#8>:1 · sonnets.txt · lines 1–1\n  Shall I compare thee to a summer's day? Thou art more lovely and more temperate.\nOpen one with read_passage."
+			"text": "Top 5 of 12 passages for \"how do plants make food from light\":\n<f#1>:1 · photosynthesis.txt · lines 1–1\n  Photosynthesis turns sunlight, water and carbon dioxide into glucose and oxygen inside the chloroplasts of plant cells.\n<f#11>:1 · long-notes.md · lines 1–5\n  Graphs store nodes and edges. The idea is easiest to see on a small example worked by hand, one step at a time, with every choice written down. The idea is easiest to see on a small example worked by…\n<f#10>:1 · one-word.txt · lines 1–1\n  ok\n<f#9>:1 · unicode.txt · lines 1–2\n  Les protéines sont synthétisées par les ribosomes. 蛋白质由核糖体合成。\n<f#2>:1 · mitosis.txt · lines 1–1\n  Mitosis is the cell division that produces two identical daughter cells, each with the same number of chromosomes as the parent.\nOpen one with read_passage."
 		},
 		{
 			"query": "cells dividing into two",
@@ -72,7 +72,7 @@
 		{
 			"query": "revolution in France",
 			"limit": 5,
-			"text": "Top 5 of 12 passages for \"revolution in France\":\n<f#5>:1 · french-revolution.txt · lines 1–1\n  The French Revolution began in 1789 when the Estates General met, and it ended the absolute monarchy in France.\n<f#6>:1 · supply-demand.txt · lines 1–1\n  In a market the price settles where the quantity supplied equals the quantity demanded.\n<f#3>:1 · binary-search.txt · lines 1–1\n  Binary search finds an item in a sorted array by repeatedly halving the range that could still hold it.\n<f#10>:1 · one-word.txt · lines 1–1\n  ok\n<f#9>:1 · unicode.txt · lines 1–2\n  Les protéines sont synthétisées par les ribosomes. 蛋白质由核糖体合成。\nOpen one with read_passage."
+			"text": "Top 5 of 12 passages for \"revolution in France\":\n<f#5>:1 · french-revolution.txt · lines 1–1\n  The French Revolution began in 1789 when the Estates General met, and it ended the absolute monarchy in France.\n<f#6>:1 · supply-demand.txt · lines 1–1\n  In a market the price settles where the quantity supplied equals the quantity demanded.\n<f#3>:1 · binary-search.txt · lines 1–1\n  Binary search finds an item in a sorted array by repeatedly halving the range that could still hold it.\n<f#10>:1 · one-word.txt · lines 1–1\n  ok\n<f#8>:1 · sonnets.txt · lines 1–1\n  Shall I compare thee to a summer's day? Thou art more lovely and more temperate.\nOpen one with read_passage."
 		},
 		{
 			"query": "price and quantity in a market",
@@ -112,31 +112,31 @@
 		{
 			"query": "example",
 			"limit": 20,
-			"text": "Top 12 of 12 passages for \"example\":\n<f#11>:1 · long-notes.md · lines 1–5\n  …and edges. The idea is easiest to see on a small example worked by hand, one step at a time, with every choice written down. The idea is easiest to see on a small example worked by hand, one step at…\n<f#11>:2 · long-notes.md · lines 7–11\n  …ubproblems. The idea is easiest to see on a small example worked by hand, one step at a time, with every choice written down. The idea is easiest to see on a small example worked by hand, one step at…\n<f#10>:1 · one-word.txt · lines 1–1\n  ok\n<f#8>:1 · sonnets.txt · lines 1–1\n  Shall I compare thee to a summer's day? Thou art more lovely and more temperate.\n<f#6>:1 · supply-demand.txt · lines 1–1\n  In a market the price settles where the quantity supplied equals the quantity demanded.\n<f#5>:1 · french-revolution.txt · lines 1–1\n  The French Revolution began in 1789 when the Estates General met, and it ended the absolute monarchy in France.\n<f#7>:1 · newton.txt · lines 1–1\n  Newton's second law says the net force on an object equals its mass times its acceleration.\n<f#1>:1 · photosynthesis.txt · lines 1–1\n  Photosynthesis turns sunlight, water and carbon dioxide into glucose and oxygen inside the chloroplasts of plant cells.\n<f#2>:1 · mitosis.txt · lines 1–1\n  Mitosis is the cell division that produces two identical daughter cells, each with the same number of chromosomes as the parent.\n<f#9>:1 · unicode.txt · lines 1–2\n  Les protéines sont synthétisées par les ribosomes. 蛋白质由核糖体合成。\n<f#4>:1 · quicksort.txt · lines 1–1\n  Quicksort picks a pivot, partitions the array into smaller and larger items, and sorts each side the same way.\n<f#3>:1 · binary-search.txt · lines 1–1\n  Binary search finds an item in a sorted array by repeatedly halving the range that could still hold it.\nOpen one with read_passage."
+			"text": "Top 12 of 12 passages for \"example\":\n<f#11>:1 · long-notes.md · lines 1–5\n  …and edges. The idea is easiest to see on a small example worked by hand, one step at a time, with every choice written down. The idea is easiest to see on a small example worked by hand, one step at…\n<f#11>:2 · long-notes.md · lines 7–11\n  …ubproblems. The idea is easiest to see on a small example worked by hand, one step at a time, with every choice written down. The idea is easiest to see on a small example worked by hand, one step at…\n<f#10>:1 · one-word.txt · lines 1–1\n  ok\n<f#8>:1 · sonnets.txt · lines 1–1\n  Shall I compare thee to a summer's day? Thou art more lovely and more temperate.\n<f#6>:1 · supply-demand.txt · lines 1–1\n  In a market the price settles where the quantity supplied equals the quantity demanded.\n<f#5>:1 · french-revolution.txt · lines 1–1\n  The French Revolution began in 1789 when the Estates General met, and it ended the absolute monarchy in France.\n<f#7>:1 · newton.txt · lines 1–1\n  Newton's second law says the net force on an object equals its mass times its acceleration.\n<f#2>:1 · mitosis.txt · lines 1–1\n  Mitosis is the cell division that produces two identical daughter cells, each with the same number of chromosomes as the parent.\n<f#9>:1 · unicode.txt · lines 1–2\n  Les protéines sont synthétisées par les ribosomes. 蛋白质由核糖体合成。\n<f#1>:1 · photosynthesis.txt · lines 1–1\n  Photosynthesis turns sunlight, water and carbon dioxide into glucose and oxygen inside the chloroplasts of plant cells.\n<f#4>:1 · quicksort.txt · lines 1–1\n  Quicksort picks a pivot, partitions the array into smaller and larger items, and sorts each side the same way.\n<f#3>:1 · binary-search.txt · lines 1–1\n  Binary search finds an item in a sorted array by repeatedly halving the range that could still hold it.\nOpen one with read_passage."
 		}
 	],
 	"facts": {
-		"fileSha256": "b47fcf0763669e51",
+		"fileSha256": "8ecdf909d48527f9",
 		"rows": [
 			[
 				"<n#1>",
-				"94fc74be9af0d693"
+				"f5fbf5ea25e5d72a"
 			],
 			[
 				"<n#2>",
-				"a3b7a106c0e4082a"
+				"87706bc62e6d13af"
 			],
 			[
 				"<n#5>",
-				"f781b150f87df6dc"
+				"f94ec5d4a49f93fc"
 			],
 			[
 				"<n#3>",
-				"b76e240fca9f1374"
+				"b62db3bacfa8d8cc"
 			],
 			[
 				"<n#4>",
-				"f3391d93f1cdd26d"
+				"b46e6ae9dc8b8e41"
 			]
 		]
 	},

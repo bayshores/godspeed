@@ -1,0 +1,154 @@
+//! Headless Mac layout, interaction, and screenshot checks for the inline `=` calculator in
+//! `WritingBox` (Lesson & Ask): 120 ms debounce, Quiet preview chip, Tab keep, Esc dismiss,
+//! symbolic `solve`, and `$...$` in-piece insertion across all four widths.
+
+use std::time::{Duration, Instant};
+
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, px, size};
+use gs_base::clock;
+
+use super::lesson_fixture::{self, CHAT_ID};
+use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, views};
+use crate::frame::Frame;
+use crate::headless;
+use crate::kit::{ctl, reg};
+use crate::pages::Place;
+use crate::writing::WritingBox;
+use crate::writing::calc_engine::{LOAD_TIMEOUT, WORK_TIMEOUT};
+
+fn wait_for_calc_preview(cx: &mut HeadlessAppContext, window: AnyWindowHandle, writing: &Entity<WritingBox>) {
+	cx.background_executor.advance_clock(Duration::from_millis(130));
+	// The first calculation also starts the engine, which may take its whole load time on a busy machine.
+	let limit = LOAD_TIMEOUT + WORK_TIMEOUT + Duration::from_secs(5);
+	let start = Instant::now();
+	while start.elapsed() < limit {
+		cx.run_until_parked();
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		if cx.update(|cx| writing.read(cx).has_calc_preview()) {
+			settle(cx, window);
+			return;
+		}
+		std::thread::sleep(Duration::from_millis(15));
+	}
+	panic!("inline calculator preview did not arrive within {limit:?}");
+}
+
+fn focus_writing(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) -> Entity<WritingBox> {
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	cx.update(|cx| {
+		lesson.update(cx, |page, cx| {
+			page.apply_record(lesson_fixture::after_choice_record(), false, cx);
+			page.following = false;
+			page.column.scroll_to_top_of_item(1);
+		});
+	});
+	settle(cx, window);
+	let writing = cx.update(|cx| lesson.read(cx).writing.clone());
+	cx.update_window(window, |_, window, cx| {
+		writing.update(cx, |w, cx| w.focus(window, cx));
+		window.render_frame(cx);
+	})
+	.unwrap();
+	writing
+}
+
+/// Verifies inline `=` preview, Tab keep, Esc dismiss, and symbolic `solve` / `$...$` across all four widths.
+#[test]
+pub(super) fn inline_calculator_passes_layout_tab_keep_and_esc_at_all_four_widths() {
+	let now_ms = clock::now_ms();
+	let pictures = std::env::var_os(super::GS_LAYOUT_PICTURES).is_some();
+
+	for (width, class) in WIDTHS {
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now_ms), Place::SavedLesson(CHAT_ID.into()));
+		let writing = focus_writing(&mut cx, window, &frame);
+
+		// 1. Type an exact fraction sum ending in "=" and wait for Quiet preview chip.
+		cx.update_window(window, |_, window, cx| window.input("1/3 + 1/6 =", cx)).unwrap();
+		wait_for_calc_preview(&mut cx, window, &writing);
+		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:calc-preview")).is_some()).unwrap(), "preview chip should draw at {width}");
+		let mut breaches = check_frame_rules(&mut cx, window, class, false);
+		let asked = frames_asked_at_rest(&mut cx, window);
+		if asked > 0 {
+			breaches.push(format!("calc preview asked for {asked} frames at rest"));
+		}
+		assert!(breaches.is_empty(), "calc preview at {width}:\n{}", breaches.join("\n"));
+		if pictures && (width - 1500.).abs() < 1. {
+			headless::picture(&mut cx, window, "calc-preview-1500");
+		}
+
+		// 2. Press Tab to keep the answer cleanly into the writing box.
+		cx.update_window(window, |_, window, cx| window.press("tab", cx)).unwrap();
+		settle(&mut cx, window);
+		assert_eq!(cx.update(|cx| writing.read(cx).text(cx).to_string()), "1/3 + 1/6 = $\\frac{1}{2}\\approx 0.5$");
+		assert!(!cx.update(|cx| writing.read(cx).has_calc_preview()), "Tab must clear preview chip");
+		let kept_breaches = check_frame_rules(&mut cx, window, class, false);
+		assert!(kept_breaches.is_empty(), "calc kept at {width}:\n{}", kept_breaches.join("\n"));
+		if pictures && (width - 1500.).abs() < 1. {
+			headless::picture(&mut cx, window, "calc-kept-1500");
+		}
+
+		// 3. Test Esc dismiss and symbolic solve + prior-line variable definition at 1500 wide.
+		if (width - 1500.).abs() < 1. {
+			cx.update_window(window, |_, window, cx| {
+				writing.update(cx, |w, cx| w.clear(cx));
+				window.render_frame(cx);
+				writing.update(cx, |w, cx| w.focus(window, cx));
+				window.input("2+3 =", cx);
+			})
+			.unwrap();
+			wait_for_calc_preview(&mut cx, window, &writing);
+			cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+			settle(&mut cx, window);
+			assert!(!cx.update(|cx| writing.read(cx).has_calc_preview()), "Esc must dismiss preview chip");
+			assert_eq!(cx.update(|cx| writing.read(cx).text(cx).to_string()), "2+3 =");
+
+			// Moving the caret away clears the preview so Tab cannot insert at a stale offset.
+			cx.update_window(window, |_, window, cx| {
+				writing.update(cx, |w, cx| w.clear(cx));
+				window.render_frame(cx);
+				writing.update(cx, |w, cx| w.focus(window, cx));
+				window.input("4+5 =", cx);
+			})
+			.unwrap();
+			wait_for_calc_preview(&mut cx, window, &writing);
+			cx.update_window(window, |_, window, cx| window.press("left", cx)).unwrap();
+			settle(&mut cx, window);
+			assert!(!cx.update(|cx| writing.read(cx).has_calc_preview()), "caret move must clear calc preview");
+			cx.update_window(window, |_, window, cx| window.press("tab", cx)).unwrap();
+			settle(&mut cx, window);
+			assert_eq!(cx.update(|cx| writing.read(cx).text(cx).to_string()), "4+5 =", "Tab after caret move must not insert stale calc answer");
+
+			// Symbolic solve preview + screenshot + click-to-keep.
+			cx.update_window(window, |_, window, cx| {
+				writing.update(cx, |w, cx| w.clear(cx));
+				window.render_frame(cx);
+				writing.update(cx, |w, cx| w.focus(window, cx));
+				window.input("solve x^2 = 4", cx);
+			})
+			.unwrap();
+			wait_for_calc_preview(&mut cx, window, &writing);
+			let solve_breaches = check_frame_rules(&mut cx, window, class, false);
+			assert!(solve_breaches.is_empty(), "calc solve preview at {width}:\n{}", solve_breaches.join("\n"));
+			if pictures {
+				headless::picture(&mut cx, window, "calc-solve-1500");
+			}
+			cx.update_window(window, |_, window, cx| window.click(ctl("lesson", "calc-keep"), cx)).unwrap();
+			settle(&mut cx, window);
+			assert_eq!(cx.update(|cx| writing.read(cx).text(cx).to_string()), "solve x^2 = 4 → $x=2\\text{ or }x=-2$");
+
+			// In-piece $...=$ inserts inside the closing $ and places caret after it.
+			cx.update_window(window, |_, window, cx| {
+				writing.update(cx, |w, cx| w.clear(cx));
+				window.render_frame(cx);
+				writing.update(cx, |w, cx| w.focus(window, cx));
+				window.input("$3+4=$", cx);
+			})
+			.unwrap();
+			wait_for_calc_preview(&mut cx, window, &writing);
+			cx.update_window(window, |_, window, cx| window.press("tab", cx)).unwrap();
+			settle(&mut cx, window);
+			assert_eq!(cx.update(|cx| writing.read(cx).text(cx).to_string()), "$3+4=7$");
+		}
+	}
+}

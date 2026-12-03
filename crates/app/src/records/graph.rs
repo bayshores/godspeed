@@ -1,0 +1,415 @@
+//! Single owner for reading and mutating the Knowledge Graph via `gs_services`:
+//! parses `progress_for` (topics, topic links, fact progress, grouping flags) and `graph_view`
+//! (propositions, chains, session titles, file sources), deletes nodes sequentially, imports
+//! No-space notes files, and resolves fact source files on disk.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use gpui_kit::SharedString;
+use gs_base::events::EventKind;
+use gs_base::time;
+use gs_core::study::Tally;
+use gs_core::study::progress::TopicStatus;
+use gs_json::{Json, json};
+use gs_services::graph::extraction::{NotesImportInput, extraction};
+use gs_services::graph::graph::{delete_graph_node, graph_view};
+use gs_services::graph::progress::progress_for;
+use gs_services::spaces::space_card::space_file_path;
+use gs_services::vault::{space_vault_notes, vault_status};
+
+use super::space_study::{Outcome, text};
+
+/// One answer recorded on a fact, with its outcome and timestamp.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GraphAnswer {
+	pub(crate) outcome: Outcome,
+	pub(crate) answered_at: Option<i64>,
+	pub(crate) level: Option<u8>,
+}
+
+/// One topic cluster from `progress_for`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct GraphTopicRecord {
+	pub(crate) id: SharedString,
+	pub(crate) name: SharedString,
+	pub(crate) members: Vec<SharedString>,
+	pub(crate) ungrouped: bool,
+	pub(crate) column: i32,
+	pub(crate) status: TopicStatus,
+	pub(crate) rate: Option<f64>,
+	pub(crate) right: usize,
+	pub(crate) hinted: usize,
+	pub(crate) answered: usize,
+	pub(crate) sure_misses: u32,
+}
+
+/// A weighted dependency edge between two topics.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GraphTopicLink {
+	pub(crate) from: SharedString,
+	pub(crate) to: SharedString,
+	pub(crate) weight: u32,
+}
+
+/// One fact row from `progress_for`, with derived moon phase and rate.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct GraphFactRecord {
+	pub(crate) id: SharedString,
+	pub(crate) name: SharedString,
+	pub(crate) statement: SharedString,
+	pub(crate) topic_id: Option<SharedString>,
+	pub(crate) born: Option<SharedString>,
+	pub(crate) in_lessons: bool,
+	pub(crate) answers: Vec<GraphAnswer>,
+	pub(crate) right: usize,
+	pub(crate) hinted: usize,
+	pub(crate) answered: usize,
+	pub(crate) rate: Option<f64>,
+	pub(crate) latest: Option<Outcome>,
+	/// Count of right answers among the last four answers (0 to 4).
+	pub(crate) moon_phase: u8,
+}
+
+/// One proposition from `graph_view` for the All-facts chain table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GraphProposition {
+	pub(crate) id: SharedString,
+	pub(crate) name: SharedString,
+	pub(crate) statement: SharedString,
+	pub(crate) aliases: Vec<SharedString>,
+	pub(crate) created_at: SharedString,
+	pub(crate) born: Option<SharedString>,
+}
+
+/// One stored reasoning chain (`premises -> conclusion`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GraphChainRecord {
+	pub(crate) id: SharedString,
+	pub(crate) premises: Vec<SharedString>,
+	pub(crate) conclusion: SharedString,
+}
+
+/// Raw snapshot from `graph_view`: propositions, chains, session titles, and file paths.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct GraphSnapshotView {
+	pub(crate) propositions: Vec<GraphProposition>,
+	pub(crate) chains: Vec<GraphChainRecord>,
+	pub(crate) sessions: HashMap<String, String>,
+	pub(crate) file_sources: HashMap<String, String>,
+}
+
+/// Complete read model for the Graph page of one scope.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct GraphData {
+	pub(crate) scope: Option<SharedString>,
+	pub(crate) grouping: bool,
+	pub(crate) min_facts_for_topics: usize,
+	pub(crate) topics: Vec<GraphTopicRecord>,
+	pub(crate) topic_links: Vec<GraphTopicLink>,
+	pub(crate) facts: Vec<GraphFactRecord>,
+	/// None when `graph_view` failed; the constellation still renders without source links.
+	pub(crate) snapshot: Option<GraphSnapshotView>,
+	/// Topic id -> absolute disk path of that topic's vault note, when a notes folder is linked.
+	pub(crate) topic_notes: HashMap<SharedString, SharedString>,
+	/// True when the linked notes folder is an Obsidian vault.
+	pub(crate) vault_obsidian: bool,
+}
+
+/// Outcome of deleting one or more graph nodes sequentially.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DeleteNodesOutcome {
+	pub(crate) deleted: Vec<String>,
+	pub(crate) error: Option<String>,
+}
+
+/// Outcome of importing one notes file into the No-space graph.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NotesImportResult {
+	pub(crate) file_name: String,
+	pub(crate) error: Option<String>,
+}
+
+fn parse_answers(raw: &Json) -> Vec<GraphAnswer> {
+	raw.items()
+		.iter()
+		.map(|a| GraphAnswer {
+			outcome: Outcome::of(a),
+			answered_at: a["answeredAt"].as_str().and_then(time::parse_date),
+			level: a["level"].as_f64().map(|v| v as u8),
+		})
+		.collect()
+}
+
+fn parse_topic(raw: &Json) -> GraphTopicRecord {
+	let answers = parse_answers(&raw["answers"]);
+	let sure_misses = answers.iter().filter(|a| a.outcome == Outcome::Wrong && a.level.is_some_and(|l| l >= 4)).count() as u32;
+	let count = |key: &str| raw[key].as_f64().map_or(0, |n| n as usize);
+	GraphTopicRecord {
+		id: text(&raw["id"]),
+		name: text(&raw["name"]),
+		members: raw["members"].items().iter().filter_map(|m| m.as_str().map(|s| SharedString::from(s.to_owned()))).collect(),
+		ungrouped: raw["ungrouped"].truthy(),
+		column: raw["column"].as_f64().map_or(0, |n| n as i32),
+		status: raw["status"].as_str().and_then(TopicStatus::parse).unwrap_or(TopicStatus::Untested),
+		rate: raw["rate"].as_f64(),
+		right: count("right"),
+		hinted: count("hinted"),
+		answered: count("answered"),
+		sure_misses,
+	}
+}
+
+fn parse_fact(raw: &Json) -> GraphFactRecord {
+	let answers = parse_answers(&raw["answers"]);
+	let tally = Tally::of(raw["answers"].items());
+	let latest = answers.last().map(|a| a.outcome);
+	let tail_start = answers.len().saturating_sub(4);
+	let moon_phase = answers[tail_start..].iter().filter(|a| a.outcome == Outcome::Right).count() as u8;
+	GraphFactRecord {
+		id: text(&raw["id"]),
+		name: text(&raw["name"]),
+		statement: text(&raw["statement"]),
+		topic_id: raw["topicId"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned())),
+		born: raw["born"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned())),
+		in_lessons: raw["inLessons"].truthy(),
+		answers,
+		right: tally.right,
+		hinted: tally.hinted,
+		answered: tally.answered,
+		rate: tally.rate,
+		latest,
+		moon_phase,
+	}
+}
+
+fn parse_string_map(raw: &Json) -> HashMap<String, String> {
+	let Some(obj) = raw.as_obj() else { return HashMap::new() };
+	obj.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))).collect()
+}
+
+/// Parses a `graph_view` JSON payload into `GraphSnapshotView`.
+pub(crate) fn parse_graph_snapshot(raw: &Json) -> GraphSnapshotView {
+	let propositions = raw["propositions"]
+		.items()
+		.iter()
+		.filter_map(|n| {
+			let id = n["id"].as_str().filter(|s| !s.is_empty())?;
+			let born = n["provenance"].items().first().and_then(|p| p["chatId"].as_str()).filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
+			Some(GraphProposition {
+				id: SharedString::from(id.to_owned()),
+				name: text(&n["name"]),
+				statement: text(&n["statement"]),
+				aliases: n["aliases"].items().iter().filter_map(|a| a.as_str().map(|s| SharedString::from(s.to_owned()))).collect(),
+				created_at: text(&n["createdAt"]),
+				born,
+			})
+		})
+		.collect();
+	let chains = raw["chains"]
+		.items()
+		.iter()
+		.filter_map(|c| {
+			let id = c["id"].as_str().filter(|s| !s.is_empty())?;
+			let conclusion = c["conclusion"].as_str().filter(|s| !s.is_empty())?;
+			let premises = c["premises"].items().iter().filter_map(|p| p.as_str().map(|s| SharedString::from(s.to_owned()))).collect();
+			Some(GraphChainRecord { id: SharedString::from(id.to_owned()), premises, conclusion: SharedString::from(conclusion.to_owned()) })
+		})
+		.collect();
+	GraphSnapshotView {
+		propositions,
+		chains,
+		sessions: parse_string_map(&raw["sessions"]),
+		file_sources: parse_string_map(&raw["fileSources"]),
+	}
+}
+
+/// Parses a `progress_for` payload paired with an optional `graph_view` snapshot.
+pub(crate) fn parse_graph_data(scope: Option<SharedString>, progress: &Json, snapshot: Option<&Json>) -> GraphData {
+	let topics = progress["topics"].items().iter().map(parse_topic).collect();
+	let topic_links = progress["topicLinks"]
+		.items()
+		.iter()
+		.filter_map(|l| {
+			let from = l["from"].as_str()?;
+			let to = l["to"].as_str()?;
+			let weight = l["weight"].as_f64().map_or(1, |w| w.max(1.) as u32);
+			Some(GraphTopicLink { from: SharedString::from(from.to_owned()), to: SharedString::from(to.to_owned()), weight })
+		})
+		.collect();
+	let facts = progress["facts"].items().iter().map(parse_fact).collect();
+	GraphData {
+		scope,
+		grouping: progress["grouping"].truthy(),
+		min_facts_for_topics: progress["minFactsForTopics"].as_f64().map_or(10, |n| n as usize),
+		topics,
+		topic_links,
+		facts,
+		snapshot: snapshot.map(parse_graph_snapshot),
+		topic_notes: HashMap::new(),
+		vault_obsidian: false,
+	}
+}
+
+/// Loads both progress, raw snapshot, and any linked topic vault notes for `scope` directly from `gs_services`.
+pub(crate) fn load_graph_data(app: &Arc<gs_services::App>, scope: Option<&str>) -> Result<GraphData, String> {
+	let progress = progress_for(app, scope, None)?.ok_or_else(|| "No such space".to_owned())?;
+	let snapshot = match graph_view(app, scope) {
+		Ok(raw) => Some(raw),
+		Err(err) => {
+			eprintln!("[graph] snapshot read failed: {err}");
+			None
+		}
+	};
+	let mut data = parse_graph_data(scope.map(|s| SharedString::from(s.to_owned())), &progress, snapshot.as_ref());
+	if let Some(space_id) = scope {
+		let (topic_notes, vault_obsidian) = load_topic_notes(app, space_id);
+		data.topic_notes = topic_notes;
+		data.vault_obsidian = vault_obsidian;
+	}
+	Ok(data)
+}
+
+fn load_topic_notes(app: &gs_services::App, space_id: &str) -> (HashMap<SharedString, SharedString>, bool) {
+	let status = match vault_status(app) {
+		Ok(s) => s,
+		Err(err) => {
+			eprintln!("[graph] vault status read failed: {err}");
+			return (HashMap::new(), false);
+		}
+	};
+	let Some(root) = status["folder"]["path"].as_str().filter(|s| !s.is_empty()) else {
+		return (HashMap::new(), false);
+	};
+	let obsidian = status["obsidian"].truthy();
+	let raw = match space_vault_notes(app, space_id) {
+		Ok(Some(v)) => v,
+		Ok(None) => return (HashMap::new(), obsidian),
+		Err(err) => {
+			eprintln!("[graph] space vault notes read failed: {err}");
+			return (HashMap::new(), obsidian);
+		}
+	};
+	let mut map = HashMap::new();
+	for note in raw["notes"].items() {
+		let Some(topic_id) = note["topicId"].as_str().filter(|s| !s.is_empty()) else { continue };
+		let Some(rel) = note["path"].as_str().filter(|s| !s.is_empty()) else { continue };
+		let full = if Path::new(rel).is_absolute() { rel.to_owned() } else { Path::new(root).join(rel).to_string_lossy().into_owned() };
+		map.insert(SharedString::from(topic_id.to_owned()), SharedString::from(full));
+	}
+	(map, obsidian)
+}
+
+/// Deletes `ids` one at a time in order, stopping at the first refusal or error.
+pub(crate) fn delete_graph_nodes(app: &Arc<gs_services::App>, scope: Option<&str>, ids: &[String]) -> DeleteNodesOutcome {
+	let mut deleted = Vec::new();
+	let mut error = None;
+	for id in ids {
+		match delete_graph_node(app, id, scope) {
+			Ok(Ok(_)) => deleted.push(id.clone()),
+			Ok(Err(refusal)) => {
+				error = Some(refusal.error.to_owned());
+				break;
+			}
+			Err(err) => {
+				error = Some(err);
+				break;
+			}
+		}
+	}
+	if !deleted.is_empty() {
+		app.events.emit(EventKind::RecordChanged, json!({}));
+	}
+	DeleteNodesOutcome { deleted, error }
+}
+
+/// Imports text notes files into the No-space graph through `gs_services::graph::extraction`.
+pub(crate) async fn import_notes_files(app: Arc<gs_services::App>, paths: Vec<PathBuf>) -> Vec<NotesImportResult> {
+	let mut results = Vec::new();
+	for path in paths {
+		let file_name = path.file_name().and_then(|n| n.to_str()).map_or_else(|| path.display().to_string(), ToOwned::to_owned);
+		let text = match std::fs::read_to_string(&path) {
+			Ok(content) => content,
+			Err(err) => {
+				results.push(NotesImportResult { file_name, error: Some(format!("Couldn't read file: {err}")) });
+				continue;
+			}
+		};
+		let input = NotesImportInput { file_path: path.display().to_string(), text, scope: None, source_id: None, may_be_space_info: false };
+		match extraction(&app).import_notes(input).await {
+			Ok(_) => results.push(NotesImportResult { file_name, error: None }),
+			Err(err) => results.push(NotesImportResult { file_name, error: Some(err.message) }),
+		}
+	}
+	results
+}
+
+/// Resolves a fact's source file on disk and whether it should open directly (PDF) or reveal in Finder.
+pub(crate) fn resolve_fact_file(app: &Arc<gs_services::App>, scope: Option<&str>, born: &str, file_path: &str) -> Result<(PathBuf, bool), String> {
+	let resolved = if let Some(space_id) = scope {
+		let space = app.stores.spaces.get_space(space_id).ok_or_else(|| "No such space".to_owned())?;
+		let file_entry = space["files"].items().iter().find(|f| f["sourceId"].as_str() == Some(born) || format!("src_{space_id}_{}", f["id"].str_or_empty()) == born);
+		let found = file_entry.and_then(|file| space_file_path(app, &space, file)).map(PathBuf::from);
+		match found {
+			Some(p) if p.exists() => p,
+			_ => {
+				let direct = PathBuf::from(file_path);
+				if direct.exists() { direct } else { return Err("This file is no longer on this computer.".to_owned()) }
+			}
+		}
+	} else {
+		let direct = PathBuf::from(file_path);
+		if direct.exists() { direct } else { return Err("This file is no longer on this computer.".to_owned()) }
+	};
+	let opens = resolved.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+	Ok((resolved, opens))
+}
+
+/// Opens a file with the system default viewer (`open = true`) or reveals it in the file browser.
+pub(crate) fn show_file_on_disk(path: &Path, open: bool) -> Result<(), String> {
+	super::files_ops::reveal_or_open_path(&path.to_string_lossy(), !open)
+}
+
+#[cfg(test)]
+mod tests {
+	use gs_base::config::Paths;
+
+	use super::*;
+
+	#[test]
+	fn loads_graph_data_and_deletes_node_through_live_services() {
+		let dir = std::env::temp_dir().join(format!("gs-graph-rec-{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		let paths = Paths::new(dir.clone(), dir.join("godspeed"), dir.join("tmp"), dir.join("res"));
+		std::fs::create_dir_all(&paths.graph).unwrap();
+		let nodes = concat!(
+			r#"{"id":"n_bayes","name":"Bayes' theorem","statement":"Relates conditional probabilities.","aliases":["Bayes rule"],"createdAt":"2026-11-20T10:00:00.000Z","provenance":[{"chatId":"c_1","messageId":"m_1"}]}"#,
+			"\n",
+			r#"{"id":"n_cond","name":"Conditional probability","statement":"P(A|B) = P(A and B) / P(B).","aliases":[],"createdAt":"2026-11-19T10:00:00.000Z","provenance":[{"chatId":"c_1","messageId":"m_1"}]}"#,
+			"\n"
+		);
+		let chains = concat!(
+			r#"{"id":"arg_1","premises":["n_cond"],"conclusion":"n_bayes","createdAt":"2026-11-20T10:00:00.000Z","provenance":[{"chatId":"c_1","messageId":"m_1"}]}"#,
+			"\n"
+		);
+		gs_base::fsx::write_text_atomic(&paths.graph.join("nodes.jsonl"), nodes).unwrap();
+		gs_base::fsx::write_text_atomic(&paths.graph.join("chains.jsonl"), chains).unwrap();
+		let app = Arc::new(gs_services::App::new(paths, None));
+
+		let data = load_graph_data(&app, None).unwrap();
+		assert_eq!(data.facts.len(), 2);
+		let snap = data.snapshot.as_ref().unwrap();
+		assert_eq!(snap.propositions.len(), 2);
+		assert_eq!(snap.chains.len(), 1);
+
+		let outcome = delete_graph_nodes(&app, None, &["n_cond".to_owned()]);
+		assert_eq!(outcome.error, None);
+		assert_eq!(outcome.deleted, vec!["n_cond".to_owned()]);
+
+		let after = load_graph_data(&app, None).unwrap();
+		assert_eq!(after.facts.len(), 1);
+		assert_eq!(after.snapshot.as_ref().unwrap().chains.len(), 0);
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+}

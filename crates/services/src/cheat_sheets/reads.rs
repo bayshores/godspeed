@@ -6,7 +6,9 @@ use gs_base::time::iso_now;
 use gs_core::spaces::today_note::local_day;
 use gs_core::study::cheat_sheet::{new_cheat_sheet, sheet_cards};
 use gs_json::{Json, js_number, json};
+use gs_pdf::PageCrop;
 
+use super::cheat_sheet_pdf::real_path;
 use super::context::{Saved, context_for, read_saved};
 use super::files::{extension, is_pdf_name, picture_type};
 use super::folder::take_folder_pdf;
@@ -73,8 +75,10 @@ pub fn cheat_sheet_file(app: &App, space_id: &str, deadline_id: &str, file: &str
 	Some((bytes, kind))
 }
 
-/// Show in Finder: where a version's PDF is in the sheet's working folder. Its own file while it
-/// is still that version, else godspeed's copy written there as "cheat sheet v<n>.pdf".
+/// Show in Finder and Print: where a version's PDF is in the sheet's working folder. Its own file
+/// while it is still that version and inside the godspeed folder in use, else godspeed's copy
+/// written there as "cheat sheet v<n>.pdf". A sheet made before the learner picked another
+/// godspeed folder so gets its copy in the folder in use.
 pub fn sheet_pdf_file(app: &App, space_id: &str, deadline_id: &str, n: f64) -> Outcome<String> {
 	let gone = || refuse::<String>(404, "No such cheat sheet");
 	let Saved::Sheet(sheet) = read_saved(app, space_id, deadline_id)? else { return gone() };
@@ -82,16 +86,75 @@ pub fn sheet_pdf_file(app: &App, space_id: &str, deadline_id: &str, n: f64) -> O
 	let bytes = version.and_then(|_| cheat_sheet_pdf(app, space_id, deadline_id, n));
 	let (Some(version), Some(bytes), Some(folder)) = (version, bytes, sheet["folder"].as_str().filter(|f| !f.is_empty())) else { return gone() };
 	let same = |file: &std::path::Path| std::fs::read(file).is_ok_and(|saved| saved == bytes);
+	let root = cheat_sheets_dir(app);
+	let in_use = |file: &std::path::Path| real_path(file).zip(real_path(&root)).is_some_and(|(file, root)| file.starts_with(root));
 	if let Some(own) = version["file"].as_str().filter(|f| !f.is_empty())
 		&& same(std::path::Path::new(own))
+		&& in_use(std::path::Path::new(own))
 	{
 		return Ok(own.to_owned());
 	}
-	let dir = cheat_sheets_dir(app).join(folder);
+	let dir = root.join(folder);
 	let copy = dir.join(format!("cheat sheet v{}.pdf", js_number(n)));
 	if !same(&copy) {
 		make_dir(&dir)?;
 		write_atomic(&copy, &bytes, None).map_err(|e| node_error_message(&e, "open", &copy))?;
 	}
 	Ok(copy.to_string_lossy().into_owned())
+}
+
+/// Renders one whole page or normalized crop (`[left, top, right, bottom]`) of a stored cheat
+/// sheet version PDF as PNG bytes via `app.pdf`.
+pub async fn render_sheet_page(app: &App, space_id: &str, deadline_id: &str, n: f64, page: u32, crop: Option<[f64; 4]>, width: u32) -> Outcome<Vec<u8>> {
+	if !has_deadline(app, space_id, deadline_id) {
+		return refuse(404, "No such cheat sheet");
+	}
+	let Some(path) = app.stores.cheat_sheets.sheet_pdf_path(space_id, deadline_id, n) else {
+		return refuse(404, "No such cheat sheet version");
+	};
+	let page_crop = match crop {
+		Some([left, top, right, bottom]) => PageCrop { left, top, right, bottom },
+		None => PageCrop::WHOLE,
+	};
+	app.pdf.render_page_piece(&path, page, page_crop, width.clamp(120, 2400), None).await.map_err(crate::outcome::Stop::Throw)
+}
+
+#[cfg(test)]
+mod tests {
+	use gs_json::json;
+
+	use super::*;
+	use crate::app::test_support::{scratch_dir, test_app};
+
+	/// A space with one deadline whose sheet's version 1 is `pdf`, with its own file at `own`.
+	fn sheet_with_own_file(app: &App, own: &std::path::Path, pdf: &[u8]) -> (String, String) {
+		let space = app.stores.spaces.create_space(&json!({ "name": "Calculus" })).unwrap()["id"].str_or_empty().to_owned();
+		let deadline = app.stores.spaces.add_deadline(&space, &json!({ "kind": "quiz", "name": "Quiz", "date": "2099-01-01" })).unwrap()["id"].str_or_empty().to_owned();
+		std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+		write_atomic(own, pdf, None).unwrap();
+		app.stores.cheat_sheets.save_sheet_pdf(&space, &deadline, 1.0, pdf).unwrap();
+		let sheet = json!({ "deadlineId": deadline.clone(), "folder": "quiz", "versions": [{ "n": 1, "prompt": "", "at": "t", "pages": [{ "widthPt": 612, "heightPt": 792 }], "file": own.to_string_lossy() }], "messages": [], "rules": [], "updatedAt": "t" });
+		app.stores.cheat_sheets.write_cheat_sheet(&space, &sheet).unwrap();
+		(space, deadline)
+	}
+
+	#[test]
+	fn a_sheets_own_pdf_in_the_godspeed_folder_in_use_is_handed_out_as_it_is() {
+		let root = scratch_dir("sheet-pdf-own");
+		let app = test_app(&root);
+		let own = cheat_sheets_dir(&app).join("quiz").join("sheet.pdf");
+		let (space, deadline) = sheet_with_own_file(&app, &own, b"%PDF-1.7 own");
+		assert_eq!(sheet_pdf_file(&app, &space, &deadline, 1.0).ok(), Some(own.to_string_lossy().into_owned()));
+	}
+
+	#[test]
+	fn a_sheets_own_pdf_left_in_an_earlier_godspeed_folder_is_copied_into_the_one_in_use() {
+		let root = scratch_dir("sheet-pdf-moved");
+		let app = test_app(&root);
+		let own = root.join("earlier-godspeed").join("cheat-sheets").join("quiz").join("sheet.pdf");
+		let (space, deadline) = sheet_with_own_file(&app, &own, b"%PDF-1.7 earlier");
+		let given = std::path::PathBuf::from(sheet_pdf_file(&app, &space, &deadline, 1.0).unwrap());
+		assert_eq!(given, cheat_sheets_dir(&app).join("quiz").join("cheat sheet v1.pdf"));
+		assert_eq!(std::fs::read(&given).unwrap(), b"%PDF-1.7 earlier");
+	}
 }

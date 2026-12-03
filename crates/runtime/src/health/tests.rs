@@ -59,8 +59,11 @@ mod status {
 
 #[test]
 fn the_claude_login_is_read_from_auth_status() {
-	assert_eq!(claude_login(status::MAX), Ok(Some("Max plan".into())));
+	assert_eq!(claude_login(status::MAX), Ok(Some("Ultra plan".into())), "Max 20x is called Ultra");
 	assert_eq!(claude_login(status::PRO), Ok(Some("Pro plan".into())));
+	let plan = |subscription: &str, tier: &str| claude_login(&format!(r#"{{ "loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "{subscription}", "planTier": "{tier}" }}"#));
+	assert_eq!(plan("max", "max_5x"), Ok(Some("Max plan".into())));
+	assert_eq!(plan("max", "other"), Ok(Some("Max plan".into())), "a tier no table names leaves the plan's own words");
 	assert_eq!(claude_login(status::FREE), Err(Problem::FreeAccount));
 	assert_eq!(claude_login(status::CONSOLE), Err(Problem::BillsByUse));
 	assert_eq!(claude_login(status::BEDROCK), Err(Problem::BillsByUse));
@@ -84,6 +87,7 @@ fn a_problem_says_what_it_needs_and_where_to_fix_it() {
 fn a_plan_gets_its_words_and_an_unknown_one_none() {
 	assert_eq!(plan_words("plus").as_deref(), Some("Plus plan"));
 	assert_eq!(plan_words("max").as_deref(), Some("Max plan"));
+	assert_eq!(plan_words("max_20x").as_deref(), Some("Ultra plan"));
 	assert_eq!(plan_words("self_serve_business_usage_based"), None);
 }
 
@@ -114,7 +118,7 @@ mod stand_ins {
 	async fn claude_code_on_a_plan_passes_every_check_with_its_version_and_plan() {
 		let programs = Programs::new("claude-max").node("v26.9.0").claude("2.1.332", status::MAX);
 		let health = programs.claude_runtime(None).health().await;
-		assert_eq!(rows(&health), [("installed", PASSED, Some("2.1.332")), ("node", PASSED, Some("26.9.0")), ("upToDate", PASSED, None), ("loggedIn", PASSED, Some("Max plan"))]);
+		assert_eq!(rows(&health), [("installed", PASSED, Some("2.1.332")), ("node", PASSED, Some("26.9.0")), ("upToDate", PASSED, None), ("loggedIn", PASSED, Some("Ultra plan"))]);
 		assert_eq!((health.failing(), health.own_command), (None, false));
 		let pro = Programs::new("claude-pro").node("v22.1.0").claude("2.1.332", status::PRO);
 		assert_eq!(rows(&pro.claude_runtime(None).health().await)[3], ("loggedIn", PASSED, Some("Pro plan")));
@@ -134,7 +138,7 @@ mod stand_ins {
 	async fn an_old_claude_code_is_too_old_and_its_login_still_read() {
 		let programs = Programs::new("claude-old").node("v26.9.0").claude("2.1.327", status::MAX);
 		let health = programs.claude_runtime(None).health().await;
-		assert_eq!(rows(&health), [("installed", PASSED, Some("2.1.327")), ("node", PASSED, Some("26.9.0")), ("upToDate", failed(Problem::TooOld), Some("2.1.327")), ("loggedIn", PASSED, Some("Max plan"))]);
+		assert_eq!(rows(&health), [("installed", PASSED, Some("2.1.327")), ("node", PASSED, Some("26.9.0")), ("upToDate", failed(Problem::TooOld), Some("2.1.327")), ("loggedIn", PASSED, Some("Ultra plan"))]);
 		assert_eq!(health.failing(), Some((Check::UpToDate, Problem::TooOld)));
 	}
 

@@ -1,0 +1,71 @@
+//! Cheat Sheet Studio Top Bar crumb (`<deadline> › Cheat sheet`) and right-side bar words
+//! (`Show in Finder` + `Print` once a PDF version exists).
+
+use gpui_kit::component::h_flex;
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Entity, Hsla, SharedString, Window, div, px};
+
+use super::PAGE;
+use crate::frame::{Frame, go_to};
+use crate::kit::ctl;
+use crate::kit::keys::{Key, KeyKind};
+use crate::kit::words::{Role, Words};
+use crate::look::ActiveLook as _;
+use crate::pages::Place;
+use crate::pages::cheat_sheet::CheatSheetPage;
+use crate::records::cheat_sheet::file_browser_label;
+
+/// Inputs for drawing Cheat Sheet Studio's top-bar export words.
+pub(crate) struct SheetHeadProps<'a> {
+	pub(crate) can_export: bool,
+	pub(crate) printing: bool,
+	pub(crate) page: &'a Entity<CheatSheetPage>,
+}
+
+/// Draws `<deadline> › Cheat sheet` inside the Top Bar's active space/plus crumb block.
+pub(crate) fn cheat_sheet_bar_crumb(
+	frame: &Entity<Frame>,
+	deadline_id: &SharedString,
+	deadline_name: &SharedString,
+	(ink, block_bg): (Hsla, Hsla),
+	narrow: bool,
+	window: &Window,
+) -> AnyElement {
+	let crumb_back = Key::new(ctl(PAGE, "deadline-crumb"), KeyKind::Bar)
+		.fill(block_bg)
+		.h(px(44.))
+		.px(px(4.))
+		.corner(px(0.))
+		.min_w_0()
+		.flex_shrink(1.)
+		.max_w(px(if narrow { 90. } else { 180. }))
+		.child(div().min_w_0().flex_shrink(1.).flex().child(Words::new(deadline_name.clone(), Role::Ui, ink).named(PAGE, "deadline-name").cut()))
+		.on_click(go_to(frame, Place::Deadline(deadline_id.clone()), window));
+	let sep = Words::new("›", Role::Ui, ink).named(PAGE, "crumb-sep");
+	let here = div().flex_none().child(Words::new("Cheat sheet", Role::Ui, ink).named("head", "where").medium());
+	h_flex().min_w_0().items_center().gap(px(4.)).child(crumb_back).child(sep).child(here).into_any_element()
+}
+
+/// Draws `Show in Finder` and `Print` flat words in the Top Bar once a PDF exists.
+pub(crate) fn cheat_sheet_bar_actions(props: SheetHeadProps<'_>, cx: &App) -> Option<AnyElement> {
+	if !props.can_export {
+		return None;
+	}
+	let bar = cx.look().tokens.bar;
+	let reveal_page = props.page.clone();
+	let show_btn = Key::new(ctl(PAGE, "show-file"), KeyKind::Bar)
+		.h(px(44.))
+		.px(px(10.))
+		.corner(px(0.))
+		.child(Words::new(file_browser_label(), Role::Ui, bar.ink).named(PAGE, "show-file"))
+		.on_click(move |_, _, cx| reveal_page.update(cx, |p, cx| p.reveal_current(cx)));
+	let print_page = props.page.clone();
+	let print_btn = Key::new(ctl(PAGE, "print"), KeyKind::Bar)
+		.h(px(44.))
+		.px(px(10.))
+		.corner(px(0.))
+		.when(props.printing, |k| k.opacity(0.5))
+		.child(Words::new("Print", Role::Ui, bar.ink).named(PAGE, "print"))
+		.on_click(move |_, window, cx| print_page.update(cx, |p, cx| p.print_current(window, cx)));
+	Some(h_flex().flex_none().items_center().child(show_btn).child(print_btn).into_any_element())
+}

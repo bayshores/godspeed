@@ -1,0 +1,238 @@
+//! End-to-end live lesson integration tests driving real `gs_services` turns through `Frame` and
+//! `LessonPage` using `gs_runtime::fake::FakeAgent` (zero real agent spawned): lesson creation,
+//! live streaming into `TeacherText`, quiz answer submission, tool approval (Allow/Deny),
+//! mid-turn steering, Stop, retry after turn failure, `files_lesson`, `deadline_lesson`, and
+//! `lesson_left` on exit.
+
+use std::path::PathBuf;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, px, size};
+use gs_base::config::Paths;
+use gs_base::ids;
+use gs_json::json;
+use gs_runtime::fake::{FakeAgent, FakeStep};
+use gs_services::app::agent_folder::set_folder_agent;
+use gs_services::app::agents::use_runtime;
+use gs_services::app::window_page::window_page;
+use gs_services::turns::turn_liveness::is_turn_running;
+
+use super::lesson_views::type_in;
+use super::reach::click_in_sight;
+use super::{HEIGHT, check_frame_rules, settle};
+use crate::frame::Frame;
+use crate::headless;
+use crate::kit::ctl;
+use crate::look::compose::Width;
+use crate::pages::Place;
+use crate::pages::lesson::Waits;
+use crate::records::feed::tests::RUNTIME;
+
+struct LiveHarness {
+	root: PathBuf,
+	app: Arc<gs_services::App>,
+	cx: HeadlessAppContext,
+	window: AnyWindowHandle,
+	frame: Entity<Frame>,
+}
+
+impl Drop for LiveHarness {
+	fn drop(&mut self) {
+		let _ = std::fs::remove_dir_all(&self.root);
+	}
+}
+
+impl LiveHarness {
+	fn open(turns: Vec<Vec<FakeStep>>) -> Self {
+		let made = std::env::temp_dir().join(format!("gs-live-lesson-{}", ids::uuid()));
+		for folder in ["data", "home", "tmp"] {
+			std::fs::create_dir_all(made.join(folder)).unwrap();
+		}
+		let root = std::fs::canonicalize(&made).unwrap();
+		LazyLock::force(&RUNTIME);
+		let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+		let agent = FakeAgent::new(turns);
+		let runtime = agent.runtime();
+		set_folder_agent(&app, runtime.agent()).unwrap();
+		use_runtime(&app, runtime);
+		let mut cx = headless::context();
+		cx.allow_parking();
+		let app_for_frame = app.clone();
+		let (window, frame) = headless::open(&mut cx, size(px(1500.), px(HEIGHT)), |window, cx| cx.new(|cx| Frame::new(app_for_frame, window, cx)));
+		settle(&mut cx, window);
+		Self { root, app, cx, window, frame }
+	}
+
+	fn until(&mut self, what: &str, check: impl Fn(&mut HeadlessAppContext, &Entity<Frame>) -> bool) {
+		for _ in 0..400 {
+			self.cx.background_executor.advance_clock(Duration::from_millis(20));
+			self.cx.run_until_parked();
+			let _ = self.cx.update_window(self.window, |_, window, cx| window.render_frame(cx));
+			if check(&mut self.cx, &self.frame) {
+				settle(&mut self.cx, self.window);
+				return;
+			}
+			std::thread::sleep(Duration::from_millis(15));
+		}
+		panic!("waited 6 s for {what}");
+	}
+
+	fn press(&mut self, page: &str, thing: &str) {
+		click_in_sight(&mut self.cx, self.window, ctl(page, thing));
+		self.cx.run_until_parked();
+		settle(&mut self.cx, self.window);
+	}
+}
+
+fn plan_step() -> FakeStep {
+	FakeStep::Tool {
+		name: "plan_init".to_owned(),
+		args: json!({ "mermaid": "graph TD\n  first[First step] --> second[Second step]" }),
+	}
+}
+
+fn quiz_step() -> FakeStep {
+	FakeStep::Tool {
+		name: "quiz".to_owned(),
+		args: json!({
+			"type": "predict",
+			"nodeId": "first",
+			"question": "What is $x$ when $2x = 8$?",
+			"options": [{ "label": "4", "value": "4" }, { "label": "6", "value": "6" }],
+			"correctAnswer": "4",
+			"explanation": "Divide both sides by 2."
+		}),
+	}
+}
+
+#[test]
+fn a_new_lesson_is_named_while_its_first_reply_is_written() {
+	let mut h = LiveHarness::open(vec![vec![FakeStep::Silence]]);
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.study_topic(None, "Linear equations".to_owned(), cx)));
+	h.until("the lesson to open with its first reply running", |cx, frame| {
+		cx.update(|cx| {
+			let lesson = frame.read(cx).lesson().read(cx);
+			matches!(frame.read(cx).place(), Place::SavedLesson(_)) && lesson.busy() && lesson.title.as_ref() != "Lesson"
+		})
+	});
+	assert_eq!(h.cx.update(|cx| h.frame.read(cx).lesson().read(cx).title.clone()), "Linear equations");
+}
+
+#[test]
+pub(super) fn live_lesson_turn_stream_approvals_stop_and_exit_work_end_to_end() {
+	let turns = vec![
+		// Turn 1: plan + streamed math text + quiz.
+		vec![plan_step(), FakeStep::Text("To solve $2x = 8$, divide both sides by 2.".to_owned()), quiz_step()],
+		// Turn 2: after learner answers, runs a tool step + asks Bash approval + finishes.
+		vec![
+			FakeStep::OwnTool { name: "Read".to_owned(), input: json!({ "file_path": "notes.md" }) },
+			FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "ls notes" }) },
+			FakeStep::Text("Right! Dividing both sides by 2 gives $x = 4$.".to_owned()),
+		],
+		// Turn 3: holds silently so mid-turn steer and Stop can be exercised live.
+		vec![FakeStep::Silence],
+		// Turn 4: fails on both the resumed session and the automatic fresh-session retry, then
+		// Turn 6 recovers when the learner clicks Try again.
+		vec![FakeStep::Fail("Temporary teacher disconnect.".to_owned())],
+		vec![FakeStep::Fail("Still offline.".to_owned())],
+		vec![FakeStep::Text("Back online and ready to continue.".to_owned())],
+		// Turns for deadline_lesson and files_lesson checks at the end.
+		vec![FakeStep::Text("Let's prepare for Midterm 1.".to_owned())],
+		vec![FakeStep::Text("Opening Practice.pdf now.".to_owned())],
+	];
+
+	let mut h = LiveHarness::open(turns);
+
+	// 1. Create a real lesson from Home's study box -> streams text -> settles with quiz waiting.
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.study_topic(None, "Linear equations".to_owned(), cx)));
+	h.until("lesson to open and settle with quiz", |cx, frame| {
+		cx.update(|cx| {
+			let lesson = frame.read(cx).lesson().read(cx);
+			matches!(frame.read(cx).place(), Place::SavedLesson(_))
+				&& !lesson.busy()
+				&& !lesson.blocks.is_empty()
+				&& !lesson.plan_steps.is_empty()
+				&& matches!(lesson.waits, Waits::Asking(_))
+		})
+	});
+	let chat_id = h.cx.update(|cx| match frame_place(cx, &h.frame) {
+		Place::SavedLesson(id) => id,
+		other => panic!("expected SavedLesson, got {other:?}"),
+	});
+	assert_eq!(window_page(&h.app).map(|p| p.path), Some(format!("/chat/{chat_id}")));
+	let breaches = check_frame_rules(&mut h.cx, h.window, Width::Wide, false);
+	assert!(breaches.is_empty(), "live lesson layout breaches:\n{}", breaches.join("\n"));
+
+	// 2. Answer the quiz -> wait for real Bash approval card -> click Allow -> turn settles.
+	h.press("lesson", "choice-0");
+	h.press("lesson", "submit");
+	h.until("real approval card to appear", |cx, frame| cx.update(|cx| frame.read(cx).lesson().read(cx).has_approval()));
+	let subject = h.cx.update(|cx| h.frame.read(cx).lesson().read(cx).work.as_ref().and_then(|w| w.approvals.first()).map(|a| a.subject_text().to_owned()));
+	assert_eq!(subject.as_deref(), Some("ls notes"), "live Bash approval should keep its subject");
+	h.press("lesson", "allow");
+	assert!(!h.cx.update(|cx| h.frame.read(cx).lesson().read(cx).has_approval()), "Allow did not clear the approval card");
+	h.until("post-approval turn to settle", |cx, frame| {
+		cx.update(|cx| {
+			let lesson = frame.read(cx).lesson().read(cx);
+			!lesson.busy() && lesson.blocks.len() >= 3
+		})
+	});
+	assert!(!is_turn_running(&h.app, &chat_id));
+
+	// 3. Send a question into the silent turn -> steer mid-turn -> click Stop -> turn aborts.
+	let app = h.app.clone();
+	let lesson_entity = h.cx.update(|cx| h.frame.read(cx).lesson().clone());
+	type_in(&mut h.cx, h.window, &lesson_entity, "Can you check another example?");
+	h.press("lesson", "ask");
+	h.until("silent turn to be running", |_, _| is_turn_running(&app, &chat_id));
+	type_in(&mut h.cx, h.window, &lesson_entity, "Focus on fractions");
+	h.press("lesson", "send");
+	h.until("steer step recorded", |cx, frame| cx.update(|cx| frame.read(cx).lesson().read(cx).steps.iter().any(|s| s.as_ref() == "Read your note")));
+	h.press("lesson", "stop");
+	h.until("stopped turn to clear", |_, _| !is_turn_running(&app, &chat_id));
+
+	// 4. Send a message into the failing turn -> error banner shows -> click Try again -> recovers.
+	type_in(&mut h.cx, h.window, &lesson_entity, "Try the next step");
+	h.press("lesson", "ask");
+	h.until("turn failure banner to appear", |cx, frame| cx.update(|cx| frame.read(cx).lesson().read(cx).failure.is_some() && !frame.read(cx).lesson().read(cx).busy()));
+	h.press("lesson", "retry");
+	h.until("retry turn to settle cleanly", |cx, frame| {
+		cx.update(|cx| {
+			let lesson = frame.read(cx).lesson().read(cx);
+			!lesson.busy() && lesson.failure.is_none()
+		})
+	});
+
+	// 5. Navigate away from the lesson -> window page updates (calling lesson_left in services).
+	h.press("nav", "home");
+	h.until("window page to leave /chat/", |_, _| window_page(&app).is_some_and(|p| p.path == "/"));
+
+	// 6. Verify deadline_lesson and files_lesson entry points create real lessons via Frame.
+	let space = h.app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap();
+	let space_id = space["id"].str_or_empty().to_owned();
+	let deadline = h.app.stores.spaces.add_deadline(&space_id, &json!({ "name": "Midterm 1", "kind": "exam", "date": "2099-02-01" })).unwrap();
+	let deadline_id = deadline["id"].str_or_empty().to_owned();
+	h.app
+		.stores
+		.spaces
+		.save_files(&space_id, vec![json!({ "id": "f_quiz", "origin": "copied", "name": "Practice.pdf", "path": "Practice.pdf", "kind": "info", "contentFp": "x", "status": "ready", "addedAt": "t" })], &[])
+		.unwrap();
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.start_deadline_lesson(space_id.clone().into(), deadline_id.into(), false, cx)));
+	h.until("deadline lesson to open", |cx, frame| cx.update(|cx| matches!(frame.read(cx).place(), Place::SavedLesson(_))));
+	let dl_chat = h.cx.update(|cx| match frame_place(cx, &h.frame) {
+		Place::SavedLesson(id) => id,
+		other => panic!("expected SavedLesson, got {other:?}"),
+	});
+	assert_ne!(dl_chat, chat_id);
+
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.start_files_lesson(Some(space_id.into()), vec!["f_quiz".to_owned()], None, cx)));
+	h.until("files lesson to open", |cx, frame| {
+		cx.update(|cx| matches!(frame.read(cx).place(), Place::SavedLesson(ref id) if *id != dl_chat))
+	});
+}
+
+fn frame_place(cx: &gpui_kit::App, frame: &Entity<Frame>) -> Place {
+	frame.read(cx).place()
+}

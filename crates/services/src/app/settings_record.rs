@@ -23,7 +23,7 @@ pub(crate) fn with_field(mut record: Json, section: &str, key: &str, value: impl
 
 /// The teacher's name, as the learner set it: what the teacher and its background work are called.
 /// Settings that cannot be read leave the usual name.
-pub(crate) fn teacher_name(app: &App) -> String {
+pub fn teacher_name(app: &App) -> String {
 	let settings = app.stores.settings.effective_settings();
 	settings.ok().and_then(|s| s["general"]["teacherName"].as_str().map(str::to_owned)).unwrap_or_else(|| DEFAULT_TEACHER_NAME.to_owned())
 }

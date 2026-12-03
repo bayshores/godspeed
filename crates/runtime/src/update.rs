@@ -54,7 +54,7 @@ impl Runtime {
 		// A Codex app-server kept for the next session runs the old program, and on Windows
 		// keeps its file from being replaced.
 		self.forget_connection().await;
-		let vars = env.vars().await.to_vec();
+		let vars = env.vars().await;
 		let (process, stdout, stderr) = AgentProcess::start_reading(&Launch::shell(command), &vars)?;
 		let (done, ended) = oneshot::channel();
 		let (told, lines) = mpsc::unbounded_channel();
@@ -70,11 +70,11 @@ impl Runtime {
 async fn codex_way(env: &AgentEnv, codex: &Path) -> Option<&'static str> {
 	let codex = std::fs::canonicalize(codex).ok()?;
 	let vars = env.vars().await;
-	if folder("npm root -g", vars).await.is_some_and(|root| codex.starts_with(root)) {
+	if folder("npm root -g", &vars).await.is_some_and(|root| codex.starts_with(root)) {
 		return Some(CODEX_NPM);
 	}
 	if !cfg!(windows)
-		&& let Some(prefix) = folder("brew --prefix", vars).await
+		&& let Some(prefix) = folder("brew --prefix", &vars).await
 		&& ["Cellar", "Caskroom"].iter().any(|dir| codex.starts_with(prefix.join(dir)))
 	{
 		return Some(CODEX_BREW);

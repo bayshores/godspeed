@@ -60,8 +60,8 @@ export function talkLines(messages: readonly LhViewMessage[], earlier: readonly 
 }
 
 /** The teacher's tool for a date, and the one that starts a lesson. */
-export const DATE_TOOL = "ask_deadline_date";
-export const LESSON_TOOL = "start_lesson";
+const DATE_TOOL = "ask_deadline_date";
+const LESSON_TOOL = "start_lesson";
 /** What the key under the teacher's question for a date sends, as the teacher's instructions name it. */
 export const SKIP_LINE = "Skip, start the lesson";
 

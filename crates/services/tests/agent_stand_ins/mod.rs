@@ -14,7 +14,7 @@ use gs_services::App;
 use gs_services::app::agent_health::health_view;
 use gs_services::app::agents::use_runtime;
 
-/// What `claude auth status` prints for a Max plan.
+/// What `claude auth status` prints for an Ultra plan (Max 20x).
 pub const MAX: &str = r#"{ "loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max", "storedClaudeAiLogin": true, "planTier": "max_20x" }"#;
 
 /// A fresh folder for one test's stand-ins.

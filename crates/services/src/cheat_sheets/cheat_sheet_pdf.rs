@@ -23,7 +23,7 @@ fn inside(folder: &Path, pdf_path: &str) -> Result<PathBuf, String> {
 }
 
 /// `fs.realpathSync`: links resolved, without Windows' long-path prefix.
-fn real_path(path: &Path) -> Option<PathBuf> {
+pub(super) fn real_path(path: &Path) -> Option<PathBuf> {
 	std::fs::canonicalize(path).ok().map(fsx::without_long_prefix)
 }
 

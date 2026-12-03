@@ -1,0 +1,98 @@
+[package]
+name = "gs-app"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "godspeed-app"
+path = "src/main.rs"
+
+[dependencies]
+gs-json.workspace = true
+gs-base.workspace = true
+gs-core.workspace = true
+gs-services.workspace = true
+gs-shell-rpc.workspace = true
+# The grammars give fenced code its colors in the teacher's text.
+gpui-kit = { workspace = true, features = ["tree-sitter-c", "tree-sitter-cpp", "tree-sitter-javascript", "tree-sitter-python"] }
+# Unpacks signed update archives and decompresses the bundled compute-engine script.
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+# Places the lesson plan's map by dagre, the same layout the Mermaid renderer below runs on.
+dugong = "0.11.0"
+futures-util.workspace = true
+# Decodes the lesson's printed page, to draw it in the look's ink.
+image.workspace = true
+# Matches the version gpui-kit's date and time controls expose in their public API.
+jiff = "1"
+# Runs the bundled @cortex-js/compute-engine calculator on a background worker thread.
+rquickjs = "0.15.0"
+# Exact CommonMark+math parser GPUI Kit uses, for protecting literal code spans in display recovery.
+markdown.workspace = true
+# Headless pure-Rust Mermaid -> SVG renderer (MIT/Apache-2.0; omits ELK/EPL-2.0).
+merman = { version = "0.11.0", default-features = false, features = ["all-diagrams", "svg", "layout-cytoscape"] }
+# Verifies minisign signatures on downloaded update archives.
+minisign-verify = "0.3.0"
+os_info.workspace = true
+# The window's native handle, which the print dialogs open over.
+raw-window-handle = "0.6.2"
+ratex-font.workspace = true
+ratex-katex-fonts.workspace = true
+ratex-layout.workspace = true
+ratex-parser.workspace = true
+ratex-types.workspace = true
+reqwest.workspace = true
+# Draws the teacher's SVG figures in the look's colors.
+resvg.workspace = true
+rodio.workspace = true
+tokio.workspace = true
+ttf-parser.workspace = true
+wry.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2.workspace = true
+objc2.workspace = true
+objc2-app-kit = { workspace = true, features = ["NSApplication", "NSButton", "NSCell", "NSControl", "NSImage", "NSMenu", "NSMenuItem", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSWorkspace", "objc2-core-foundation"] }
+objc2-foundation = { workspace = true, features = ["NSData", "NSError", "NSGeometry", "NSObjCRuntime", "NSString", "NSURL", "block2"] }
+objc2-pdf-kit = { workspace = true, features = ["PDFDocument", "PDFPage", "objc2-app-kit"] }
+objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNUserNotificationCenter", "block2"] }
+
+# Unpacks a Mac or Linux update; Windows runs the update's installer instead.
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+tar = "0.4.46"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+notify-rust = { version = "4.18.2", default-features = false, features = ["z"] }
+
+# The print dialog, the PDF's pages drawn for the printer, restoring a maximized window, and sending
+# stderr to the log file.
+[target.'cfg(target_os = "windows")'.dependencies]
+gs-pdf.workspace = true
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_System_Com", "Win32_System_Console", "Win32_UI_Controls_Dialogs", "Win32_UI_WindowsAndMessaging"] }
+
+# Sends stderr to the log file (`os::log_file`).
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["std", "stdio"] }
+
+# The desktop's print portal; gpui already brings this version for its file dialogs.
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "=0.13.13", default-features = false, features = ["async-io", "print", "raw_handle", "wayland"] }
+# A plugin's or demo's page opens in a GTK window of its own (`browser::gtk_host`).
+gtk.workspace = true
+
+[dev-dependencies]
+# The updater's tests build archives on every platform.
+tar = "0.4.46"
+gpui-kit = { workspace = true, features = ["test-support"] }
+gs-runtime = { workspace = true, features = ["fake"] }
+gs-services = { workspace = true, features = ["stand-in"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_apple = { workspace = true, features = ["font-kit"] }
+objc2-app-kit = { workspace = true, features = ["NSImageRep", "NSPDFInfo"] }
+objc2-foundation = { workspace = true, features = ["NSArray"] }
+
+[lints]
+workspace = true

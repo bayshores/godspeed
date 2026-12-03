@@ -1,0 +1,367 @@
+//! Headless Mac layout and interaction checks for all question kinds (multi-select choices,
+//! keyboard walking, `write_code` GPUI editor without Vim switch, From earlier review card,
+//! `⌘T` thinking toggle, draft persistence, and writing-box attachments).
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, EntityInputHandler as _, HeadlessAppContext, SharedString, px, size};
+use gs_base::{clock, ids};
+use gs_json::json;
+
+use super::lesson_fixture::{CHAT_ID, arrival_record};
+use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_order, views};
+use crate::frame::Frame;
+use crate::headless;
+use crate::kit::{ctl, reg};
+use crate::pages::Place;
+use crate::pages::lesson::{Answer, Waits};
+use crate::records::lesson::PendingQuestion;
+use crate::records::lesson_items::RecordItem;
+use crate::records::lesson_questions::{build_pending_question, review_pending_question};
+use crate::view_state::ViewStateStore;
+
+const SHOT_DIR_ENV: &str = "GS_QUESTIONS_SHOTS";
+
+fn multi_choice_question() -> PendingQuestion {
+	build_pending_question(
+		"call_multi_1",
+		None,
+		"quiz",
+		&json!({
+			"type": "check",
+			"question": "Which statements hold for a rare condition ($P(D) = 0.01$)?",
+			"details": "Consider false positives out of 10,000 people.",
+			"multiSelect": true,
+			"options": [
+				{ "label": "Most positive tests can still be false positives", "value": "fp" },
+				{ "label": "$P(D \\mid +)$ depends on the base rate $P(D)$", "value": "base" },
+				{ "label": "$P(D \\mid +)$ always equals $P(+ \\mid D)$", "value": "flip" }
+			],
+			"correctAnswer": ["fp", "base"],
+			"explanation": "Bayes' rule weights sensitivity by the prior base rate."
+		}),
+	)
+}
+
+fn code_question() -> PendingQuestion {
+	build_pending_question(
+		"call_code_1",
+		None,
+		"write_code",
+		&json!({
+			"question": "Write a C++ function `bayes_posterior` that returns $P(D \\mid +)$ given sensitivity, false-positive rate, and base rate.",
+			"details": "Return a double between 0.0 and 1.0.",
+			"language": "C++",
+			"starter": "double bayes_posterior(double sens, double fpr, double prior) {\n    // your code here\n}\n"
+		}),
+	)
+}
+
+fn review_question() -> PendingQuestion {
+	let raw = json!({
+		"of": { "chatId": "chat_earlier", "toolCallId": "q_prev" },
+		"nodeId": "base_rates",
+		"topic": "Base rates",
+		"quiz": {
+			"question": "Why does a $99\\%$ accurate test still yield many false positives at $1\\%$ prevalence?",
+			"options": [
+				{ "label": "Healthy people vastly outnumber sick people", "value": "outnumber" },
+				{ "label": "Sensitivity drops below $50\\%$", "value": "drops" },
+				{ "label": "False negatives cancel out false positives", "value": "cancel" }
+			],
+			"correctAnswer": "outnumber",
+			"explanation": "Even a $1\\%$ false-positive rate on $9{,}900$ healthy people creates $99$ false positives."
+		},
+		"kept": {
+			"text": "Rare events stay rare unless the test is much sharper than the base rate.",
+			"phrase": "base rate",
+			"source": "[[f_0123456789ab/p. 12/Week 6 slides.pdf]]"
+		}
+	});
+	review_pending_question(&raw).expect("valid review question")
+}
+
+fn open_lesson_with_question(width: f32, question: PendingQuestion, store: Option<ViewStateStore>) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+	let place = Place::SavedLesson(CHAT_ID.into());
+	let (mut cx, window, frame) = if let Some(store) = store {
+		let mut cx = headless::context();
+		let data = views::with_data(clock::now_ms());
+		let (window, frame) = headless::open(&mut cx, size(px(width), px(HEIGHT)), |window, cx| {
+			cx.new(|cx| {
+				let mut frame = Frame::fixed_with_state(data, store, window, cx);
+				frame.open_at(place.clone(), cx);
+				frame
+			})
+		});
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		(cx, window, frame)
+	} else {
+		open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), place)
+	};
+	let mut rec = arrival_record();
+	rec.items = vec![
+		RecordItem::Teacher(SharedString::from("A test for a **rare condition** is right $99\\%$ of the time, and $1\\%$ of people have the condition. Out of $10{,}000$ people, $99$ sick people test positive, while $99$ **healthy people** also test positive.")),
+		RecordItem::Teacher(SharedString::from("**Bayes' rule** combines the test's accuracy with the **base rate**:\n\n$$\nP(D \\mid +) = \\frac{P(+ \\mid D)\\,P(D)}{P(+ \\mid D)\\,P(D) + P(+ \\mid \\neg D)\\,P(\\neg D)}\n$$")),
+	];
+	rec.pending = Some(question);
+	cx.update(|cx| {
+		let lesson = frame.read(cx).lesson().clone();
+		lesson.update(cx, |page, cx| page.apply_record(rec, false, cx));
+	});
+	settle(&mut cx, window);
+	(cx, window, frame)
+}
+
+fn maybe_save_shot(cx: &mut HeadlessAppContext, window: AnyWindowHandle, filename: &str) {
+	let Ok(dir) = std::env::var(SHOT_DIR_ENV) else { return };
+	let picture = headless::picture(cx, window, filename);
+	let dest = PathBuf::from(dir).join(format!("{filename}.png"));
+	picture.image.save(&dest).unwrap();
+}
+
+fn assert_clean_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, class: crate::look::compose::Width, label: &str, check_tab: bool) {
+	let mut breaches = check_frame_rules(cx, window, class, false);
+	if check_tab {
+		breaches.extend(tab_order::check_reach(cx, window, frame));
+	}
+	cx.background_executor.advance_clock(Duration::from_secs(4));
+	cx.run_until_parked();
+	settle(cx, window);
+	let asked = frames_asked_at_rest(cx, window);
+	if asked > 0 {
+		breaches.push(format!("motion at rest: asked for {asked} frames after settling"));
+	}
+	assert!(breaches.is_empty(), "{label} ({class:?}):\n{}", breaches.join("\n"));
+}
+
+#[test]
+pub(super) fn question_screens_pass_layout_at_the_four_widths() {
+	// 1. Multi-choice question layout across all 4 widths + screenshot at 1500.
+	for (width, class) in WIDTHS {
+		let (mut cx, window, frame) = open_lesson_with_question(width, multi_choice_question(), None);
+		cx.update(|cx| {
+			let lesson = frame.read(cx).lesson().clone();
+			lesson.update(cx, |page, cx| {
+				page.pick(0, cx);
+				page.pick(1, cx);
+				page.rate(4, cx);
+			});
+		});
+		settle(&mut cx, window);
+		if (width - 1500.).abs() < 1. {
+			maybe_save_shot(&mut cx, window, "questions-multichoice-review-1500");
+		}
+		assert_clean_frame(&mut cx, window, &frame, class, "questions-multichoice", true);
+	}
+
+	// 2. Code question layout across all 4 widths (GPUI Editor, no Vim switch) + screenshot at 1500.
+	for (width, class) in WIDTHS {
+		let (mut cx, window, frame) = open_lesson_with_question(width, code_question(), None);
+		let lang_id = ElementId::Name("txt:lesson:code-language".into());
+		let has_lang = cx.update_window(window, |_, window, _| window.elements().iter().any(|el| el.path().last() == Some(&lang_id))).unwrap();
+		let has_vim = cx.update_window(window, |_, window, _| window.elements().iter().any(|el| el.path().iter().any(|id| format!("{id:?}").to_ascii_lowercase().contains("vim")))).unwrap();
+		assert!(has_lang, "C++ language badge should render");
+		assert!(!has_vim, "code editor must not render a Vim mode switch");
+		if (width - 1500.).abs() < 1. {
+			maybe_save_shot(&mut cx, window, "questions-code-1500");
+		}
+		// Editor holds its own internal Tab indentation, so check geometric rules & rest frames.
+		assert_clean_frame(&mut cx, window, &frame, class, "questions-code", false);
+	}
+
+	// 3. Attachment tray + From earlier answered card across all 4 widths + screenshot at 1500.
+	let temp_dir = std::env::temp_dir().join(format!("gs-q-attach-{}", ids::uuid()));
+	std::fs::create_dir_all(&temp_dir).unwrap();
+	let png_path = temp_dir.join("bayes-tree.png");
+	let pdf_path = temp_dir.join("week6-notes.pdf");
+	gs_base::fsx::write_atomic(&png_path, include_bytes!("fixtures/page-12.png"), None).unwrap();
+	gs_base::fsx::write_atomic(&pdf_path, b"%PDF-1.4\n%%EOF\n", None).unwrap();
+	for (width, class) in WIDTHS {
+		let (mut cx, window, frame) = open_lesson_with_question(width, review_question(), None);
+		// Pick the right answer on the review question, submit it so FromEarlierRow renders, and attach files.
+		cx.update(|cx| {
+			let lesson = frame.read(cx).lesson().clone();
+			lesson.update(cx, |page, cx| {
+				let right = match &page.waits {
+					Waits::Asking(a) => a.question.right_indices().first().copied().unwrap_or(0),
+					_ => 0,
+				};
+				page.pick(right, cx);
+				page.rate(5, cx);
+				page.press(crate::pages::lesson_state::BoxAction::Submit, cx);
+				page.toggle_review_why(cx);
+				page.writing.update(cx, |box_, cx| box_.attach_paths(&[png_path.clone(), pdf_path.clone()], cx));
+			});
+		});
+		settle(&mut cx, window);
+		if (width - 1500.).abs() < 1. {
+			maybe_save_shot(&mut cx, window, "questions-attachments-1500");
+		}
+		assert_clean_frame(&mut cx, window, &frame, class, "questions-attachments-review", true);
+	}
+	let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn multi_choice_keyboard_walk_and_thinking_toggle_work_in_lesson() {
+	let (mut cx, window, frame) = open_lesson_with_question(1500., multi_choice_question(), None);
+	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.take_keys(window, cx))).unwrap();
+
+	// Press '1' to pick row 0, Down + Space to also pick row 1, Right to rate 4, Tab to focus writing box.
+	cx.update_window(window, |_, window, cx| window.press("1", cx)).unwrap();
+	cx.update_window(window, |_, window, cx| window.press("down", cx)).unwrap();
+	cx.update_window(window, |_, window, cx| window.press("space", cx)).unwrap();
+	cx.update_window(window, |_, window, cx| window.press("right", cx)).unwrap();
+	settle(&mut cx, window);
+
+	let (picked_all, sure) = cx.update(|cx| match &frame.read(cx).lesson().read(cx).waits {
+		Waits::Asking(a) => (a.picked_all.clone(), a.sure),
+		_ => (Vec::new(), None),
+	});
+	assert_eq!(picked_all, vec![0, 1], "multi-select keyboard walk picks both options");
+	assert_eq!(sure, Some(4), "Right arrow steps confidence from middle (3) to 4");
+
+	// Press Enter while walked to submit both picks.
+	cx.update_window(window, |_, window, cx| window.press("enter", cx)).unwrap();
+	settle(&mut cx, window);
+	let sent = cx.update(|cx| match &frame.read(cx).lesson().read(cx).waits {
+		Waits::Asking(a) => a.sent.as_ref().map(|(ans, _)| ans.clone()),
+		_ => None,
+	});
+	assert_eq!(sent, Some(Answer::PickedMany(vec![0, 1])));
+
+	// Toggle thinking visibility with cmd-t.
+	assert!(!cx.update(|cx| frame.read(cx).lesson().read(cx).show_thinking));
+	cx.update_window(window, |_, window, cx| window.press("cmd-t", cx)).unwrap();
+	assert!(cx.update(|cx| frame.read(cx).lesson().read(cx).show_thinking));
+}
+
+#[test]
+fn code_question_persists_edited_draft_and_omits_untouched_starter() {
+	let temp_dir = std::env::temp_dir().join(format!("gs-code-draft-{}", ids::uuid()));
+	std::fs::create_dir_all(&temp_dir).unwrap();
+	let state_path = ViewStateStore::path_in(&temp_dir);
+
+	let (mut cx, window, frame) = open_lesson_with_question(1500., code_question(), Some(ViewStateStore::load(state_path.clone())));
+	// Untouched starter must NOT be persisted as a draft.
+	let initial_draft = cx.update(|cx| frame.read(cx).lesson_draft(CHAT_ID));
+	assert_eq!(initial_draft, None, "untouched starter code is not saved");
+
+	// Edit the code buffer via user text input and verify it saves to view-state.json.
+	let edited = "double bayes_posterior(double sens, double fpr, double prior) {\n    return (sens * prior) / (sens * prior + fpr * (1.0 - prior));\n}\n";
+	cx.update_window(window, |_, window, cx| {
+		let ed = frame.read(cx).lesson().read(cx).code_editor().read(cx).state().clone();
+		ed.update(cx, |state, cx| {
+			let len = state.value().len();
+			state.replace_text_in_range(Some(0..len), edited, window, cx);
+		});
+	})
+	.unwrap();
+	cx.run_until_parked();
+	settle(&mut cx, window);
+
+	let reloaded_store = ViewStateStore::load(state_path.clone());
+	let saved = reloaded_store.state().drafts.get(CHAT_ID).and_then(|d| d.questions.get("call_code_1")).and_then(|q| q.code.clone());
+	assert_eq!(saved.as_deref(), Some(edited), "edited code persisted to view-state.json");
+
+	// Reopen the lesson from the reloaded store and verify the edited code is restored.
+	let (mut cx2, window2, frame2) = open_lesson_with_question(1500., code_question(), Some(reloaded_store));
+	let restored = cx2.update(|cx| frame2.read(cx).lesson().read(cx).code_editor().read(cx).code(cx));
+	assert_eq!(restored, edited, "reopened lesson restored edited code from draft");
+	drop((cx, window, frame, cx2, window2, frame2));
+	let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn attachment_tray_refuses_heic_and_removes_waiting_files() {
+	let temp_dir = std::env::temp_dir().join(format!("gs-tray-ui-{}", ids::uuid()));
+	std::fs::create_dir_all(&temp_dir).unwrap();
+	let pdf_path = temp_dir.join("homework.pdf");
+	let heic_path = temp_dir.join("camera.heic");
+	gs_base::fsx::write_atomic(&pdf_path, b"%PDF-1.4\n", None).unwrap();
+	gs_base::fsx::write_atomic(&heic_path, b"heic", None).unwrap();
+
+	let (mut cx, window, frame) = open_lesson_with_question(1500., review_question(), None);
+	cx.update(|cx| {
+		let writing = frame.read(cx).lesson().read(cx).writing.clone();
+		writing.update(cx, |box_, cx| box_.attach_paths(&[pdf_path.clone(), heic_path.clone()], cx));
+	});
+	settle(&mut cx, window);
+
+	let (count, err) = cx.update(|cx| {
+		let writing = frame.read(cx).lesson().read(cx).writing.clone();
+		let tray = writing.read(cx).tray();
+		(tray.files().len(), tray.error().cloned())
+	});
+	assert_eq!(count, 1, "PDF accepted, HEIC rejected");
+	assert_eq!(err.as_deref(), Some("Can't use HEIC photos yet. Export as JPG."));
+
+	let has_tray = cx.update_window(window, |_, window, _| window.elements().iter().any(|el| el.path().last() == Some(&reg("lesson:attachment-tray")))).unwrap();
+	assert!(has_tray, "attachment tray is mounted");
+
+	cx.update_window(window, |_, window, cx| window.click(ctl("lesson", "remove-file-0"), cx)).unwrap();
+	settle(&mut cx, window);
+	let remaining = cx.update(|cx| frame.read(cx).lesson().read(cx).writing.read(cx).tray().files().len());
+	assert_eq!(remaining, 0, "Remove button clears the waiting file");
+
+	let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn earlier_turn_thinking_toggles_per_row_and_globally_with_cmd_t() {
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let mut record = super::lesson_fixture::after_choice_record();
+	record.items.push(crate::records::lesson_items::RecordItem::Thinking {
+		id: "pt_1".into(),
+		text: "Compare false-positive rate against prior.".into(),
+	});
+	cx.update(|cx| {
+		let lesson = frame.read(cx).lesson().clone();
+		lesson.update(cx, |page, cx| page.apply_record(record, false, cx));
+	});
+	settle(&mut cx, window);
+	cx.update(|cx| {
+		let lesson = frame.read(cx).lesson().clone();
+		lesson.update(cx, |page, cx| page.set_scrolled_up(false, cx));
+	});
+	settle(&mut cx, window);
+
+	// Earlier answered turn's thinking starts collapsed; standalone transcript thinking starts open.
+	let has_el = |cx: &mut HeadlessAppContext, id: &str| {
+		let target = reg(id);
+		cx.update_window(window, |_, window, _| window.elements().iter().any(|el| el.path().last() == Some(&target))).unwrap()
+	};
+	assert!(!has_el(&mut cx, "lesson:answered-thinking-3-body"), "answered turn thinking starts collapsed");
+	assert!(has_el(&mut cx, "lesson:thinking-4-body"), "standalone thinking row starts open");
+
+	// Per-row click expands the answered turn without disturbing the standalone row.
+	cx.update_window(window, |_, window, cx| window.click(ctl("lesson", "answered-thinking-3"), cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(has_el(&mut cx, "lesson:answered-thinking-3-body"), "clicking row trigger opens earlier thinking");
+	assert!(has_el(&mut cx, "lesson:thinking-4-body"), "other row stays open");
+
+	// ⌘T overrides every row together (first press -> true, second press -> false).
+	cx.update_window(window, |_, window, cx| window.press("cmd-t", cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(has_el(&mut cx, "lesson:answered-thinking-3-body"));
+	assert!(has_el(&mut cx, "lesson:thinking-4-body"));
+
+	cx.update_window(window, |_, window, cx| window.press("cmd-t", cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(!has_el(&mut cx, "lesson:answered-thinking-3-body"), "second cmd-t collapses answered thinking");
+	assert!(!has_el(&mut cx, "lesson:thinking-4-body"), "second cmd-t collapses standalone thinking");
+
+	// Press cmd-t once (show_thinking == true), switch lessons, and verify show_thinking resets so
+	// the first cmd-t in the next lesson opens collapsed rows immediately.
+	cx.update_window(window, |_, window, cx| window.press("cmd-t", cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(cx.update(|cx| frame.read(cx).lesson().read(cx).show_thinking));
+	cx.update(|cx| {
+		let lesson = frame.read(cx).lesson().clone();
+		lesson.update(cx, |page, cx| page.open_chat("chat_other".into(), None, None, None, &crate::view_state::ViewState::default(), cx));
+	});
+	settle(&mut cx, window);
+	assert!(!cx.update(|cx| frame.read(cx).lesson().read(cx).show_thinking), "switching lessons resets show_thinking");
+}

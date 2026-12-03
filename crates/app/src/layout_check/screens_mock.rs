@@ -1,0 +1,431 @@
+//! Layout gate screens, interactive dialog/timer checks, live `gs_services` end-to-end tests,
+//! and 1500x900 dark Quiet screenshots for the Mock Exam page (`/space/mock/:spaceId/:mockId`).
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, px, size};
+use gs_base::clock;
+use gs_core::mocks::mock::{MockLanguage, MockState};
+use gs_json::json;
+use gs_runtime::fake::{FakeAgent, FakeStep};
+use gs_services::app::agent_folder::set_folder_agent;
+use gs_services::app::agents::use_runtime;
+
+use super::rules::{self, Found};
+use super::screens::Screen;
+use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, teacher_key, views};
+use crate::derive::mock::{CodeFn, MockExample, ResultVerdict, SavedAnswer};
+use crate::frame::Frame;
+use crate::headless;
+use crate::kit::{ctl, reg};
+use crate::pages::Place;
+use crate::records::feed::Snapshot;
+use crate::records::feed::tests::{self as feed_tests, Scratch};
+use crate::records::mock::{ExampleRunRecord, MockGrade, MockQuestion, MockRecord, MockViewRecord, QuestionBody, RunOutcomeRecord};
+
+const SPACE_ID: &str = "spc_prob";
+const MOCK_ID: &str = "mock_11223344";
+
+fn mock_place() -> Place {
+	Place::Mock { space: SPACE_ID.into(), mock: MOCK_ID.into() }
+}
+
+fn with_data(_: Instant) -> Snapshot {
+	views::with_data(clock::now_ms())
+}
+
+fn sample_questions() -> Vec<MockQuestion> {
+	vec![
+		MockQuestion {
+			id: "q1".to_owned(),
+			title: "Conditional probability with two urns".to_owned(),
+			statement: "An urn is picked at random: Urn A has 3 red and 2 blue balls, and Urn B has 1 red and 4 blue balls.\n\nGiven that a red ball is drawn, find $P(\\text{Urn A} \\mid \\text{red})$ and explain each step.".to_owned(),
+			body: QuestionBody::Text,
+		},
+		MockQuestion {
+			id: "q2".to_owned(),
+			title: "Two sum indices".to_owned(),
+			statement: "Given an array `nums` and an integer `target`, return the two indices whose entries add up to `target`.\n\nAssume each input has exactly one solution and you may not reuse the same element.".to_owned(),
+			body: QuestionBody::Code {
+				fn_spec: CodeFn { name: "twoSum".to_owned(), params: vec!["nums".to_owned(), "target".to_owned()] },
+				examples: vec![
+					MockExample { args: "[[2,7,11,15], 9]".to_owned(), expected: "[0,1]".to_owned() },
+					MockExample { args: "[[3,2,4], 6]".to_owned(), expected: "[1,2]".to_owned() },
+				],
+			},
+		},
+		MockQuestion {
+			id: "q3".to_owned(),
+			title: "Variance of a sum".to_owned(),
+			statement: "Explain when $\\operatorname{Var}(X + Y) = \\operatorname{Var}(X) + \\operatorname{Var}(Y)$ holds, and give a short counterexample when it fails.".to_owned(),
+			body: QuestionBody::Text,
+		},
+	]
+}
+
+fn base_view(state: MockState) -> MockViewRecord {
+	let now = clock::now_ms();
+	let questions = if state == MockState::Writing { Vec::new() } else { sample_questions() };
+	let mut answers = HashMap::new();
+	if matches!(state, MockState::Running | MockState::Paused | MockState::Grading | MockState::Graded) {
+		answers.insert(
+			"q1".to_owned(),
+			SavedAnswer {
+				text: "By Bayes' rule, P(A | red) = (0.5 * 3/5) / (0.5 * 3/5 + 0.5 * 1/5) = 3/4.".to_owned(),
+				language: None,
+				js_code: None,
+				py_code: None,
+				seconds: 190.0,
+				submitted: true,
+			},
+		);
+		answers.insert(
+			"q2".to_owned(),
+			SavedAnswer {
+				text: "function twoSum(nums, target) {\n\tconst seen = new Map();\n\tfor (let i = 0; i < nums.length; i++) {\n\t\tconst need = target - nums[i];\n\t\tif (seen.has(need)) return [seen.get(need), i];\n\t\tseen.set(nums[i], i);\n\t}\n\treturn [];\n}\n".to_owned(),
+				language: Some(MockLanguage::Javascript),
+				js_code: Some("function twoSum(nums, target) {\n\tconst seen = new Map();\n\tfor (let i = 0; i < nums.length; i++) {\n\t\tconst need = target - nums[i];\n\t\tif (seen.has(need)) return [seen.get(need), i];\n\t\tseen.set(nums[i], i);\n\t}\n\treturn [];\n}\n".to_owned()),
+				py_code: Some("def twoSum(nums, target):\n    seen = {}\n    for i, x in enumerate(nums):\n        if target - x in seen:\n            return [seen[target - x], i]\n        seen[x] = i\n    return []\n".to_owned()),
+				seconds: 260.0,
+				submitted: state != MockState::Running,
+			},
+		);
+	}
+	let grades = (state == MockState::Graded).then(|| {
+		HashMap::from([
+			(
+				"q1".to_owned(),
+				MockGrade {
+					verdict: ResultVerdict::Right,
+					feedback: "Clean application of Bayes' rule. Both the prior $P(A) = 1/2$ and total probability $P(\\text{red}) = 2/5$ are exact.".to_owned(),
+				},
+			),
+			(
+				"q2".to_owned(),
+				MockGrade {
+					verdict: ResultVerdict::Partly,
+					feedback: "Your hash-map pass runs in $O(n)$ time and handles both examples, though it returns `[]` without checking duplicate-value edge cases in your notes.".to_owned(),
+				},
+			),
+		])
+	});
+	MockViewRecord {
+		space_id: SPACE_ID.into(),
+		deadline_id: Some("dl_mid".into()),
+		deadline_name: Some("Midterm 1".into()),
+		mock: MockRecord {
+			id: MOCK_ID.into(),
+			deadline_id: "dl_mid".into(),
+			n: 2,
+			format_questions: 3,
+			format_minutes: Some(45),
+			from_about: false,
+			state,
+			questions,
+			answers,
+			started_at_ms: matches!(state, MockState::Running | MockState::Paused | MockState::Grading | MockState::Graded).then_some(now - 20 * 60_000),
+			ends_at_ms: (state == MockState::Running).then_some(now + 25 * 60_000 + 18_000),
+			paused_left: (state == MockState::Paused).then_some(1518),
+			pause_count: if state == MockState::Graded { 1 } else { 0 },
+			paused_ms: if state == MockState::Graded { 120_000.0 } else { 0.0 },
+			ended_at_ms: matches!(state, MockState::Grading | MockState::Graded).then_some(now - 60_000),
+			ended_day_label: (state == MockState::Graded).then(|| "April 15, 2026".into()),
+			minutes_used: (state == MockState::Graded).then_some(34),
+			solved_count: if state == MockState::Graded { 1 } else { 0 },
+			grades,
+		},
+		working: matches!(state, MockState::Writing | MockState::Grading),
+		error: None,
+	}
+}
+
+fn sample_run_outcome() -> RunOutcomeRecord {
+	RunOutcomeRecord {
+		examples: vec![
+			ExampleRunRecord { returned: Some("[0,1]".to_owned()), error: None, passed: true },
+			ExampleRunRecord { returned: Some("[0,2]".to_owned()), error: None, passed: false },
+		],
+		error: None,
+		printed: Some("checking target=6".to_owned()),
+	}
+}
+
+fn set_mock_fixture(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, view: MockViewRecord, at: usize, outcomes: Vec<((String, MockLanguage), RunOutcomeRecord)>, freeze: bool) {
+	cx.update(|cx| {
+		let mock = frame.read(cx).mock().clone();
+		mock.update(cx, |m, cx| m.set_fixture(view, at, outcomes, freeze, cx));
+	});
+}
+
+fn prepare_ready(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+	set_mock_fixture(cx, frame, base_view(MockState::Ready), 0, Vec::new(), true);
+	settle(cx, window);
+}
+
+fn prepare_running_text(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+	set_mock_fixture(cx, frame, base_view(MockState::Running), 0, Vec::new(), true);
+	settle(cx, window);
+}
+
+fn prepare_running_code(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+	let outcomes = vec![(("q2".to_owned(), MockLanguage::Javascript), sample_run_outcome())];
+	set_mock_fixture(cx, frame, base_view(MockState::Running), 1, outcomes, true);
+	settle(cx, window);
+}
+
+fn prepare_paused(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+	set_mock_fixture(cx, frame, base_view(MockState::Paused), 0, Vec::new(), true);
+	settle(cx, window);
+}
+
+fn prepare_results(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+	set_mock_fixture(cx, frame, base_view(MockState::Graded), 0, Vec::new(), true);
+	settle(cx, window);
+}
+
+fn prepare_failed(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+	cx.update(|cx| {
+		let mock = frame.read(cx).mock().clone();
+		mock.update(cx, |m, cx| m.set_failed_fixture("No such mock", cx));
+	});
+	settle(cx, window);
+}
+
+/// Every settled Mock Exam screen checked by the exhaustive layout gate across all four widths.
+/// (`mock-running-code` uses GPUI `Editor`, which indents on Tab, so its 4-width check runs in
+/// `mock_screens_and_live_flows_pass_at_all_four_widths` just like `screens_questions`.)
+pub(super) fn mock_screens() -> Vec<Screen> {
+	vec![
+		Screen { name: "mock-ready", place: mock_place(), data: with_data, prepare: prepare_ready, animating: false, lesson: false },
+		Screen { name: "mock-running-text", place: mock_place(), data: with_data, prepare: prepare_running_text, animating: false, lesson: false },
+		Screen { name: "mock-paused", place: mock_place(), data: with_data, prepare: prepare_paused, animating: false, lesson: false },
+		Screen { name: "mock-results", place: mock_place(), data: with_data, prepare: prepare_results, animating: false, lesson: false },
+		Screen { name: "mock-failed", place: mock_place(), data: with_data, prepare: prepare_failed, animating: false, lesson: false },
+	]
+}
+
+/// The scratch services with a fake agent that answers the review chat.
+fn scratch_app() -> (Scratch, Arc<gs_services::App>) {
+	let (root, app) = feed_tests::scratch_app();
+	let agent = FakeAgent::new(vec![
+		vec![FakeStep::Text("Let's review your answer to Bayes' rule.".to_owned())],
+		vec![FakeStep::Text("Here is the breakdown.".to_owned())],
+	]);
+	let runtime = agent.runtime();
+	set_folder_agent(&app, runtime.agent()).unwrap();
+	use_runtime(&app, runtime);
+	(root, app)
+}
+
+fn wait_until(cx: &mut HeadlessAppContext, window: AnyWindowHandle, what: &str, ready: impl Fn(&mut HeadlessAppContext) -> bool) {
+	for _ in 0..200 {
+		cx.background_executor.advance_clock(Duration::from_millis(20));
+		cx.run_until_parked();
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		if ready(cx) {
+			settle(cx, window);
+			return;
+		}
+		std::thread::sleep(Duration::from_millis(15));
+	}
+	panic!("timed out waiting for {what}");
+}
+
+/// Verifies Writing/Grading spinners, End mock `ask_first` dialog, live 1s countdown timer,
+/// live `gs_services` exam flow + Go over lesson creation, and captures 1500x900 Quiet PNGs.
+#[test]
+pub(super) fn mock_screens_and_live_flows_pass_at_all_four_widths() {
+	check_waiting_and_end_dialog_across_widths();
+	check_live_countdown_timer_ticks_only_while_running();
+	check_live_services_exam_and_go_over();
+	capture_review_screenshots();
+}
+
+fn check_dialog_overlay(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &str, label: &str) {
+	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+	let part = rules::within(found, region);
+	assert!(!part.is_empty(), "{label}: region {region} not drawn");
+	let breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part)].concat();
+	assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
+}
+
+fn check_waiting_and_end_dialog_across_widths() {
+	for (width, class) in WIDTHS {
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), with_data, mock_place());
+		// Code question + Run examples across all four widths (shut & open Activity, no Vim switch).
+		for activity in [false, true] {
+			if activity {
+				click_and_settle(&mut cx, window, teacher_key(width));
+			}
+			prepare_running_code(&mut cx, window, &frame);
+			let has_vim = cx
+				.update_window(window, |_, window, _| window.elements().iter().any(|el| el.path().iter().any(|id| format!("{id:?}").to_ascii_lowercase().contains("vim"))))
+				.unwrap();
+			assert!(!has_vim, "mock code question must never render a Vim switch");
+			let breaches = check_frame_rules(&mut cx, window, class, activity);
+			assert!(breaches.is_empty(), "mock-running-code (activity={activity}) at {width}:\n{}", breaches.join("\n"));
+			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "mock-running-code asked for frames at rest at {width}");
+			if activity {
+				let close = if width < 1180. { ctl("activity", "hide") } else { ctl("activity", "close") };
+				click_and_settle(&mut cx, window, close);
+			}
+		}
+
+		// Writing & Grading working views pass geometry rules.
+		for state in [MockState::Writing, MockState::Grading] {
+			set_mock_fixture(&mut cx, &frame, base_view(state), 0, Vec::new(), true);
+			settle(&mut cx, window);
+			let breaches = check_frame_rules(&mut cx, window, class, false);
+			assert!(breaches.is_empty(), "mock {state:?} at {width}:\n{}", breaches.join("\n"));
+		}
+		// Failed write shows Try again + inline Remove confirmation and settles cleanly.
+		let mut failed_write = base_view(MockState::Writing);
+		failed_write.working = false;
+		failed_write.error = Some("The teacher stopped before saving questions.".into());
+		set_mock_fixture(&mut cx, &frame, failed_write, 0, Vec::new(), true);
+		settle(&mut cx, window);
+		click_and_settle(&mut cx, window, ctl("mock", "remove"));
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("mock", "remove-yes")).is_some()).unwrap());
+		let breaches = [check_frame_rules(&mut cx, window, class, false), tab_order::check_reach(&mut cx, window, &frame)].concat();
+		assert!(breaches.is_empty(), "mock failed write at {width}:\n{}", breaches.join("\n"));
+
+		// End mock ask_first dialog opens from the End mock key and passes overlay rules at all four widths.
+		prepare_running_text(&mut cx, window, &frame);
+		click_and_settle(&mut cx, window, ctl("mock", "end"));
+		check_dialog_overlay(&mut cx, window, "reg:dialog:mock-end", &format!("mock end dialog at {width}"));
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "end dialog asked for frames at rest at {width}");
+		click_and_settle(&mut cx, window, ctl("mock-end", "cancel"));
+		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:mock-end")).is_none()).unwrap());
+	}
+}
+
+fn check_live_countdown_timer_ticks_only_while_running() {
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), with_data, mock_place());
+	let mut running = base_view(MockState::Running);
+	running.mock.ends_at_ms = Some(clock::now_ms() + 120_000);
+	set_mock_fixture(&mut cx, &frame, running, 0, Vec::new(), false);
+	settle(&mut cx, window);
+	let before = cx.update(|cx| frame.read(cx).mock().read(cx).clock_left).unwrap();
+	assert!(before > 0);
+
+	// Pause stops the countdown so advancing the clock leaves time unchanged.
+	let paused = base_view(MockState::Paused);
+	set_mock_fixture(&mut cx, &frame, paused, 0, Vec::new(), false);
+	settle(&mut cx, window);
+	let paused_left = cx.update(|cx| frame.read(cx).mock().read(cx).clock_left);
+	cx.background_executor.advance_clock(Duration::from_secs(5));
+	cx.run_until_parked();
+	assert_eq!(cx.update(|cx| frame.read(cx).mock().read(cx).clock_left), paused_left, "paused clock must stand still");
+}
+
+fn check_live_services_exam_and_go_over() {
+	let (_scratch, app) = scratch_app();
+	let space_id = app.stores.spaces.create_space(&json!({ "name": "Probability" })).unwrap()["id"].str_or_empty().to_owned();
+	let deadline_id = app
+		.stores
+		.spaces
+		.add_deadline(&space_id, &json!({ "name": "Midterm 1", "kind": "exam", "date": "2099-05-01" }))
+		.unwrap()["id"]
+		.str_or_empty()
+		.to_owned();
+	let mock_id = "mock_aabbccdd".to_owned();
+	let mock_json = json!({
+		"version": 2,
+		"id": mock_id,
+		"deadlineId": deadline_id,
+		"n": 1,
+		"format": { "questions": 2, "minutes": 30 },
+		"createdAt": "2026-04-10T10:00:00.000Z",
+		"questions": [
+			{ "id": "q1", "title": "Bayes' rule", "statement": "Compute $P(A \\mid B)$.", "kind": "text" },
+			{
+				"id": "q2",
+				"title": "Add two numbers",
+				"statement": "Return `a + b`.",
+				"kind": "code",
+				"fn": { "name": "add", "params": ["a", "b"] },
+				"examples": [
+					{ "args": "[1,2]", "expected": "3" },
+					{ "args": "[5,7]", "expected": "12" }
+				]
+			}
+		],
+		"answers": {},
+		"pauses": []
+	});
+	app.stores.mocks.write_mock(&space_id, &mock_json).unwrap();
+
+	let mut cx = headless::context();
+	cx.allow_parking();
+	let (window, frame) = headless::open(&mut cx, size(px(1500.), px(HEIGHT)), |window, cx| {
+		cx.new(|cx| {
+			let mut frame = Frame::new(app.clone(), window, cx);
+			frame.open_at(Place::Mock { space: space_id.clone().into(), mock: mock_id.clone().into() }, cx);
+			frame
+		})
+	});
+	wait_until(&mut cx, window, "Ready state", |cx| cx.update(|cx| frame.read(cx).mock().read(cx).view.ready().is_some_and(|v| v.mock.state == MockState::Ready)));
+
+	// Start the mock through the live UI key.
+	click_and_settle(&mut cx, window, ctl("mock", "start"));
+	wait_until(&mut cx, window, "Running state", |cx| cx.update(|cx| frame.read(cx).mock().read(cx).view.ready().is_some_and(|v| v.mock.state == MockState::Running)));
+
+	// Write and submit an answer to q1 so ending transitions to Grading (not instant empty Graded).
+	cx.update_window(window, |_, window, cx| {
+		let input = frame.read(cx).mock().read(cx).text_input.clone();
+		input.update(cx, |s, cx| s.set_value("By Bayes' rule, P(A|B) = P(B|A)P(A)/P(B).", window, cx));
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("mock", "submit"));
+	// Submitting q1 automatically advances to the next open question (q2, code question)!
+	assert_eq!(cx.update(|cx| frame.read(cx).mock().read(cx).at), 1, "submitting q1 advances to q2");
+	click_and_settle(&mut cx, window, ctl("mock", "lang-python"));
+	assert_eq!(cx.update(|cx| frame.read(cx).mock().read(cx).current_work().map(|w| w.language)), Some(MockLanguage::Python));
+
+	// Pause and Resume via live buttons.
+	click_and_settle(&mut cx, window, ctl("mock", "pause"));
+	wait_until(&mut cx, window, "Paused state", |cx| cx.update(|cx| frame.read(cx).mock().read(cx).view.ready().is_some_and(|v| v.mock.state == MockState::Paused)));
+	click_and_settle(&mut cx, window, ctl("mock", "resume"));
+	wait_until(&mut cx, window, "Resumed Running state", |cx| cx.update(|cx| frame.read(cx).mock().read(cx).view.ready().is_some_and(|v| v.mock.state == MockState::Running)));
+
+	// End mock via End mock -> Confirm dialog.
+	click_and_settle(&mut cx, window, ctl("mock", "end"));
+	click_and_settle(&mut cx, window, ctl("mock-end", "confirm"));
+	wait_until(&mut cx, window, "Grading state", |cx| cx.update(|cx| frame.read(cx).mock().read(cx).view.ready().is_some_and(|v| v.mock.state == MockState::Grading)));
+	assert!(cx.update(|cx| frame.read(cx).mock().read(cx).action_error.is_none()), "ending mock should not leave action_error");
+
+	// Leave Mock to Home and return to the same mock: MocksChanged must re-subscribe cleanly.
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Home, cx)));
+	settle(&mut cx, window);
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Mock { space: space_id.clone().into(), mock: mock_id.clone().into() }, cx)));
+	settle(&mut cx, window);
+
+	// Save grades directly in store, reload via MocksChanged, and click "Go over it" -> opens a real lesson!
+	let mut graded = app.stores.mocks.read_mock(&space_id, &mock_id).unwrap().unwrap();
+	let mut obj = graded.as_obj().cloned().unwrap();
+	obj.insert("grades", json!({ "q1": { "verdict": "right", "feedback": "Well done." } }));
+	graded = gs_json::Json::Obj(obj);
+	app.stores.mocks.write_mock(&space_id, &graded).unwrap();
+	app.events.emit(gs_base::events::EventKind::MocksChanged, json!({ "spaceId": space_id }));
+	wait_until(&mut cx, window, "Graded state", |cx| cx.update(|cx| frame.read(cx).mock().read(cx).view.ready().is_some_and(|v| v.mock.state == MockState::Graded)));
+
+	click_and_settle(&mut cx, window, ctl("mock", "go-over-q1"));
+	wait_until(&mut cx, window, "SavedLesson navigation", |cx| cx.update(|cx| matches!(frame.read(cx).place(), Place::SavedLesson(_))));
+}
+
+fn capture_review_screenshots() {
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), with_data, mock_place());
+	prepare_running_text(&mut cx, window, &frame);
+	headless::picture(&mut cx, window, "mock-running-1500");
+
+	prepare_running_code(&mut cx, window, &frame);
+	headless::picture(&mut cx, window, "mock-code-examples-1500");
+
+	prepare_results(&mut cx, window, &frame);
+	click_and_settle(&mut cx, window, ctl("mock", "wrote-q1"));
+	headless::picture(&mut cx, window, "mock-results-1500");
+}

@@ -4,6 +4,7 @@
 //! On/off and setting values live in the `plugins` section of settings.json. A plugin comes from a
 //! local folder or from godspeed's checked list (`list`).
 
+mod address;
 mod ask;
 mod csp;
 mod install;
@@ -21,6 +22,7 @@ use std::path::PathBuf;
 use gs_json::Json;
 use parking_lot::Mutex;
 
+pub use address::{decoded_path, file_address, file_type};
 pub use ask::ask_agent;
 pub(crate) use ask::plugin_ask_rows;
 pub use csp::{FILES_PREFIX, FONTS_PREFIX, plugin_csp, plugin_files_port};

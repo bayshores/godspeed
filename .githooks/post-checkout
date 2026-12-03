@@ -1,0 +1,9 @@
+#!/bin/sh
+# A new worktree (git worktree add checks out from nothing) gets a clone of the warmest debug build
+# before the command returns, so its first build cannot start cold and race the copy.
+[ "$1" = 0000000000000000000000000000000000000000 ] || exit 0
+top=$(git rev-parse --show-toplevel) || exit 0
+# A commit from before the script existed has nothing to run.
+[ -f "$top/scripts/warm-worktree.mjs" ] || exit 0
+node "$top/scripts/warm-worktree.mjs" "$top" || true
+exit 0

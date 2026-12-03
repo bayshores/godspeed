@@ -47,6 +47,9 @@ struct Thread {
 	turn: Mutex<Turn>,
 	/// A model picked since the last turn started, sent with the next.
 	model: Mutex<Option<String>>,
+	/// An effort picked since the last turn started, or the one the thread opened with, sent with
+	/// the next: a thread takes no effort when it starts.
+	effort: Mutex<Option<String>>,
 }
 
 #[derive(Default)]
@@ -87,7 +90,7 @@ impl Connection {
 		};
 		let id = wire::thread_id(&result).ok_or("Codex started a thread without an id")?;
 		let (events, rx) = mpsc::unbounded_channel();
-		self.state.threads.lock().insert(id.clone(), Arc::new(Thread { events, turn: Mutex::new(Turn::default()), model: Mutex::new(None) }));
+		self.state.threads.lock().insert(id.clone(), Arc::new(Thread { events, turn: Mutex::new(Turn::default()), model: Mutex::new(None), effort: Mutex::new(spec.effort) }));
 		Ok(Session::new(id.clone(), rx, crate::session::Link::Codex(ThreadLink { connection: self.clone(), id })))
 	}
 
@@ -135,8 +138,8 @@ impl ThreadLink {
 
 	pub async fn send(&self, parts: &[Part]) -> Result<(), String> {
 		let thread = self.thread()?;
-		let model = thread.model.lock().take();
-		let result = self.connection.state.rpc.request(wire::TURN_START, wire::turn_start(&self.id, parts, model.as_deref())).await?;
+		let (model, effort) = (thread.model.lock().take(), thread.effort.lock().take());
+		let result = self.connection.state.rpc.request(wire::TURN_START, wire::turn_start(&self.id, parts, model.as_deref(), effort.as_deref())).await?;
 		if let Some(turn) = wire::turn_id(&result) {
 			thread.turn.lock().id.get_or_insert(turn);
 		}
@@ -155,6 +158,11 @@ impl ThreadLink {
 
 	pub fn set_model(&self, model: &str) -> Result<(), String> {
 		*self.thread()?.model.lock() = Some(model.to_owned());
+		Ok(())
+	}
+
+	pub fn set_effort(&self, effort: &str) -> Result<(), String> {
+		*self.thread()?.effort.lock() = Some(effort.to_owned());
 		Ok(())
 	}
 

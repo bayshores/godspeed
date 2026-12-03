@@ -1,0 +1,104 @@
+//! A swap: when what a place shows becomes another thing, the old one fades out, then the new one
+//! fades in as it travels into place. The page area swaps when the place changes, and Home's
+//! starter rows when the next thing changes.
+
+use std::time::Duration;
+
+use gpui_kit::{App, Pixels, Window, px};
+
+use super::moment::Moment;
+use super::{Travel, under_reduced_motion};
+use crate::look::moves::SwapMoves;
+
+/// What is shown and, while a swap runs, what it replaced and when the swap began.
+pub(crate) struct Swap<T> {
+	shown: T,
+	left: Option<(T, Moment)>,
+}
+
+/// What a swap draws on one frame: the content, how opaque, and how far from its place it still is,
+/// across and down.
+pub(crate) struct Drawn<T> {
+	pub(crate) content: T,
+	pub(crate) opacity: f32,
+	pub(crate) off: (Pixels, Pixels),
+}
+
+impl<T: Clone> Swap<T> {
+	pub(crate) fn new(shown: T) -> Swap<T> {
+		Swap { shown, left: None }
+	}
+
+	pub(crate) fn shown(&self) -> &T {
+		&self.shown
+	}
+
+	/// Swaps to `next`, another thing than the one shown.
+	pub(crate) fn swap_to(&mut self, next: T, cx: &App) {
+		self.left = Some((std::mem::replace(&mut self.shown, next), Moment::now(cx)));
+	}
+
+	/// Shows `next` in place of the shown one, as a newer state of the same thing.
+	pub(crate) fn renew(&mut self, next: T) {
+		self.shown = next;
+	}
+
+	/// The content to draw now with `moves`: the one left while it fades out, then the shown one
+	/// fading in on its way into place.
+	pub(crate) fn drawn(&mut self, moves: SwapMoves, window: &mut Window, cx: &App) -> Drawn<T> {
+		let Some((left, began)) = &self.left else { return Drawn { content: self.shown.clone(), opacity: 1., off: (px(0.), px(0.)) } };
+		let out = began.at(moves.leave, Duration::ZERO, Travel::Tone, window, cx);
+		if out < 1. {
+			return Drawn { content: left.clone(), opacity: 1. - out, off: (px(0.), px(0.)) };
+		}
+		// The new one starts once the old one has gone, reduced motion or not.
+		let entered = began.after(under_reduced_motion(moves.leave, Travel::Tone, cx).length);
+		let fade = entered.at(moves.enter, Duration::ZERO, Travel::Tone, window, cx);
+		let travel = entered.at(moves.enter, Duration::ZERO, Travel::Place, window, cx);
+		if fade >= 1. && travel >= 1. {
+			self.left = None;
+		}
+		let (across, down) = moves.from;
+		Drawn { content: self.shown.clone(), opacity: fade, off: (across * (1. - travel), down * (1. - travel)) }
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use gpui_kit::{Context, IntoElement, Render, TestAppContext, div};
+
+	use super::*;
+	use crate::look::quiet;
+
+	struct Swapping {
+		swap: Swap<u8>,
+		drawn: (u8, f32),
+	}
+
+	impl Render for Swapping {
+		fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+			let drawn = self.swap.drawn(quiet::moves().page, window, cx);
+			self.drawn = (drawn.content, drawn.opacity);
+			div()
+		}
+	}
+
+	#[gpui_kit::test]
+	fn under_reduced_motion_the_new_content_starts_clear_once_the_old_has_gone(cx: &mut TestAppContext) {
+		cx.update(|cx| cx.set_reduce_motion(true));
+		let (view, cx) = cx.add_window_view(|_, _| Swapping { swap: Swap::new(1), drawn: (0, 0.) });
+		let draw = |cx: &mut gpui_kit::VisualTestContext| {
+			cx.update(|window, cx| {
+				window.refresh();
+				window.draw(cx).clear(cx);
+			});
+		};
+		draw(cx);
+		view.update(cx, |swapping, cx| swapping.swap.swap_to(2, cx));
+		let leave = cx.update(|_, cx| under_reduced_motion(quiet::moves().page.leave, Travel::Tone, cx).length);
+		cx.executor().advance_clock(leave + Duration::from_millis(1));
+		draw(cx);
+		let (content, opacity) = cx.update(|_, cx| view.read(cx).drawn);
+		assert!(content == 2 && opacity < 0.05, "the new content is at {opacity} as it comes in");
+	}
+}

@@ -1,0 +1,639 @@
+//! Keys in three tactile ranks: `Main`/`Danger` tiles (2 px edge + 1 px checkerboard shadow),
+//! `Plain`/`OnRaised` plates (3 px stepped corners + bottom lip), and `Quiet` word keys
+//! (left-to-right spot-ink highlighter sweep), plus `Flat` rows/tabs and dark `Bar` words.
+//! Every hover lift and press slide runs in 110 ms ease-out with zero bounce or overshoot.
+
+use std::rc::Rc;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::base::Selectable;
+use gpui_kit::component::Icon;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, Hsla, KeyBinding, Keystroke, MouseButton, Pixels, SharedString, StyleRefinement, TestSupportExt as _, Window, div, point, px};
+
+use super::key_ranks::{RankInput, animate_key, px_pad, rank_backdrops, vertical_pads};
+use super::pixel;
+use super::pixel_icon::{PixelGlyph, PixelIcon};
+use super::words::{Role, Words};
+use super::{ctl, focus, keymap};
+use crate::look::ActiveLook as _;
+use crate::look::tokens::{Keys, Plate};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeyKind {
+	/// A row, tab or icon key on a page; picked, it has the look's `selected` fill.
+	Flat,
+	/// A flat word or tab on the dark bar/strip/popup, hovering in `tokens.bar.hover`.
+	Bar,
+	/// A plain word key: transparent at rest, spot highlighter sweep on hover, +1 px press.
+	Quiet,
+	/// A plate key: translucent face, 3 px stepped corners, bottom lip, no outer outline.
+	Plain,
+	/// A plate key on a raised sheet.
+	OnRaised,
+	/// A plate key in a dialog or pop-up: the plate drawn in the bar's ink, as `.lh-btn` is inside
+	/// `.lh-popup`.
+	OnPopup,
+	/// The view's one main tile key: 2 px active-spot border and 1 px checkerboard shadow.
+	Main,
+	/// A red confirmation tile key: 2 px wrong border and 1 px checkerboard shadow.
+	Danger,
+	/// The main tile key in a dialog or pop-up: face and edge in the bar's ink, as `.lh-btn-main`
+	/// is inside `.lh-popup`.
+	MainOnPopup,
+	/// A red confirmation tile key in a dialog or pop-up.
+	DangerOnPopup,
+}
+
+impl KeyKind {
+	/// The type role of this key's words: a tile's are heavier, as light words on a dark face read thinner.
+	pub(crate) fn words_role(self) -> Role {
+		if self.is_tile() { Role::MainKey } else { Role::Key }
+	}
+
+	/// Whether this kind is a tile: a solid face, a 2 px edge and a checkerboard shadow.
+	pub(crate) fn is_tile(self) -> bool {
+		matches!(self, KeyKind::Main | KeyKind::Danger | KeyKind::MainOnPopup | KeyKind::DangerOnPopup)
+	}
+
+	/// The plate this kind is drawn as, from `keys`; none for a kind that is not a plate.
+	pub(super) fn plate(self, keys: &Keys) -> Option<Plate> {
+		match self {
+			KeyKind::Plain => Some(keys.plain),
+			KeyKind::OnRaised => Some(keys.on_raised),
+			KeyKind::OnPopup => Some(keys.on_popup),
+			KeyKind::Flat | KeyKind::Bar | KeyKind::Quiet | KeyKind::Main | KeyKind::Danger | KeyKind::MainOnPopup | KeyKind::DangerOnPopup => None,
+		}
+	}
+}
+
+/// Where the pointer is, kept for each key between frames.
+#[derive(Clone, Copy, Default)]
+struct Pointer {
+	over: bool,
+	held: bool,
+}
+
+type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+#[derive(IntoElement)]
+pub(crate) struct Key {
+	id: ElementId,
+	kind: KeyKind,
+	picked: bool,
+	slid: bool,
+	disabled: bool,
+	pending: bool,
+	small: bool,
+	base: Div,
+	lead: Option<(AnyElement, AnyElement)>,
+	end: Option<(AnyElement, AnyElement)>,
+	keep_end: bool,
+	children: Vec<AnyElement>,
+	fill_share: f32,
+	corner: Option<Pixels>,
+	custom_fill: Option<Hsla>,
+	row_accent: Option<Hsla>,
+	on_click: Option<OnClick>,
+	tip: Option<SharedString>,
+	focus: Option<FocusHandle>,
+}
+
+impl Key {
+	/// A key laid out as a row: its content in a line, centred down its height.
+	pub(crate) fn new(id: ElementId, kind: KeyKind) -> Key {
+		Key {
+			id,
+			kind,
+			picked: false,
+			slid: false,
+			disabled: false,
+			pending: false,
+			small: false,
+			base: div().flex().items_center().flex_none(),
+			lead: None,
+			end: None,
+			keep_end: false,
+			children: Vec::new(),
+			fill_share: 1.,
+			corner: None,
+			custom_fill: None,
+			row_accent: None,
+			on_click: None,
+			tip: None,
+			focus: None,
+		}
+	}
+
+	/// Uses `handle` instead of creating a separate keyed focus handle inside `Key::render`.
+	pub(crate) fn with_focus(mut self, handle: FocusHandle) -> Key {
+		self.focus = Some(handle);
+		self
+	}
+
+	/// Rounds it by `corner` in place of the look's key corner.
+	pub(crate) fn corner(mut self, corner: Pixels) -> Key {
+		self.corner = Some(corner);
+		self
+	}
+
+	/// Uses `color` as this key's solid surface fill instead of the default kind tones.
+	pub(crate) fn fill(mut self, color: Hsla) -> Key {
+		self.custom_fill = Some(color);
+		self
+	}
+
+	/// Shows `share` of its own fill and lift.
+	pub(crate) fn fill_share(mut self, share: f32) -> Key {
+		self.fill_share = share;
+		self
+	}
+
+	/// Disables interaction, dims to 0.5 opacity, and removes the pointer cursor.
+	pub(crate) fn disabled(mut self, disabled: bool) -> Key {
+		self.disabled = disabled;
+		self
+	}
+
+	/// Holds the key in its depressed active state while its action or page load is pending.
+	pub(crate) fn pending(mut self, pending: bool) -> Key {
+		self.pending = pending;
+		self
+	}
+
+	/// Uses the compact key metrics (30 px tall, 10 px side padding, 2 px lip or 3 px drop).
+	pub(crate) fn small(mut self) -> Key {
+		self.small = true;
+		self.base = self.base.h(px(30.)).px(px(10.)).gap(px(6.));
+		self
+	}
+
+	/// Draws a 4 px inset left bar in `color` on hover for pressable rows.
+	pub(crate) fn row_accent(mut self, color: Hsla) -> Key {
+		self.row_accent = Some(color);
+		self
+	}
+
+	/// Its first child is `rest`, and `over` while the pointer or keyboard focus is on the key.
+	pub(crate) fn lead(mut self, rest: impl IntoElement, over: impl IntoElement) -> Key {
+		self.lead = Some((rest.into_any_element(), over.into_any_element()));
+		self
+	}
+
+	/// Its last child is `rest`, and `over` while the pointer or keyboard focus is on the key.
+	pub(crate) fn end(mut self, rest: impl IntoElement, over: impl IntoElement) -> Key {
+		self.end = Some((rest.into_any_element(), over.into_any_element()));
+		self
+	}
+
+	/// Keeps the `end` hover child shown while `keep` is true, such as while its menu is open.
+	pub(crate) fn keep_end(mut self, keep: bool) -> Key {
+		self.keep_end = keep;
+		self
+	}
+
+	/// Picked as `picked`, with its picked fill drawn by the sliding fill behind its list.
+	pub(crate) fn slid(mut self, picked: bool) -> Key {
+		self.picked = picked;
+		self.slid = true;
+		self
+	}
+
+	pub(crate) fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Key {
+		self.on_click = Some(Rc::new(handler));
+		self
+	}
+
+	/// Names the key in a tooltip, after the Kit's wait.
+	pub(crate) fn tip(mut self, tip: impl Into<SharedString>) -> Key {
+		self.tip = Some(tip.into());
+		self
+	}
+}
+
+impl Styled for Key {
+	fn style(&mut self) -> &mut StyleRefinement {
+		self.base.style()
+	}
+}
+
+impl ParentElement for Key {
+	fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+		self.children.extend(elements);
+	}
+}
+
+impl Selectable for Key {
+	fn selected(mut self, selected: bool) -> Key {
+		self.picked = selected;
+		self
+	}
+
+	fn is_selected(&self) -> bool {
+		self.picked
+	}
+}
+
+impl super::popup::Trigger for Key {
+	fn opened(mut self) -> Key {
+		self.tip = None;
+		self
+	}
+}
+
+impl RenderOnce for Key {
+	fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+		let radius = if self.kind.is_tile() || self.kind == KeyKind::Quiet { px(0.) } else { self.corner.unwrap_or(cx.look().tokens.radius.key) };
+		let pointer = window.use_keyed_state(self.id.clone(), cx, |_, _| Pointer::default());
+		let Pointer { over, held } = if self.disabled { Pointer::default() } else { *pointer.read(cx) };
+		let pressed_down = !self.disabled && (held || self.pending);
+		let keys = self.focus.clone().unwrap_or_else(|| focus::handle(&self.id, window, cx));
+		let shows_own = !self.disabled && (over || focus::within(&keys, window, cx));
+		let input = RankInput { id: &self.id, kind: self.kind, picked: self.picked, slid: self.slid, small: self.small, fill_share: self.fill_share, custom_fill: self.custom_fill };
+		let frame = animate_key(&input, over, pressed_down, window, cx);
+		let backdrops = rank_backdrops(&input, &frame, cx);
+		let (gt, gb, gl, gr) = {
+			let pad = &self.base.style().padding;
+			(px_pad(pad.top), px_pad(pad.bottom), px_pad(pad.left), px_pad(pad.right))
+		};
+		let lead = self.lead.map(|(rest, under)| if shows_own { under } else { rest });
+		let end = self.end.map(|(rest, under)| if shows_own || self.keep_end { under } else { rest });
+		let id = self.id.clone();
+		let mut key = self.base.relative().children(backdrops).children(lead).children(self.children).children(end).id(self.id);
+		let plate = self.kind.plate(&cx.look().tokens.keys).is_some();
+		match self.kind {
+			kind if kind.is_tile() => {
+				let drop = if self.small { 3. } else { 4. };
+				let d = drop * frame.sink - 2. * frame.lift;
+				let (pt, pb) = vertical_pads(gt, gb, d, drop);
+				key = key.pt(pt).pb(pb).pl(px((gl - drop * 0.5 + d).max(0.))).pr(px((gr + drop * 0.5 - d).max(0.)));
+			}
+			_ if plate => {
+				let base_lip = if self.small { 2. } else { 3. };
+				let top_y = (base_lip - 1.) * frame.sink - frame.lift;
+				let (pt, pb) = vertical_pads(gt, gb, top_y, base_lip);
+				key = key.pt(pt).pb(pb);
+			}
+			KeyKind::Quiet => {
+				key = key.pt(px(gt + 2. * frame.sink)).opacity(if self.disabled { 0.5 } else { 0.86 + 0.14 * frame.hover_t });
+			}
+			_ => {
+				key = key.bg(frame.fill).rounded(radius).pt(px(gt + 2. * frame.sink));
+				if let Some(accent) = self.row_accent
+					&& frame.hover_t > 0.01
+				{
+					let bar = BoxShadow { color: accent.opacity(frame.hover_t), offset: point(px(4.), px(0.)), blur_radius: px(0.), spread_radius: px(0.), inset: true };
+					key = key.shadow(vec![bar]);
+				}
+			}
+		}
+		let set = move |change: fn(&mut Pointer)| {
+			let pointer = pointer.clone();
+			move |cx: &mut App| {
+				pointer.update(cx, |pointer, cx| {
+					change(pointer);
+					cx.notify();
+				});
+			}
+		};
+		let (enter, leave, down, up, up_out) = (set(|p| p.over = true), set(|p| p.over = false), set(|p| p.held = true), set(|p| p.held = false), set(|p| p.held = false));
+		// The pointer is tracked while the key is off too, so a key turned back on is lit only
+		// when the pointer really is over it.
+		key = key.on_hover(move |over, _, cx| if *over { enter(cx) } else { leave(cx) });
+		if self.disabled {
+			if self.kind != KeyKind::Quiet {
+				key = key.opacity(0.5);
+			}
+			return key.aria_disabled(true).test_support().into_any_element();
+		}
+		key = key
+			.cursor_pointer()
+			.on_mouse_down(MouseButton::Left, move |_, _, cx| down(cx))
+			.on_mouse_up(MouseButton::Left, move |_, _, cx| up(cx))
+			.on_mouse_up_out(MouseButton::Left, move |_, _, cx| up_out(cx));
+		if let Some(handler) = self.on_click {
+			key = key.on_click(move |event, window, cx| handler(event, window, cx));
+		}
+		if let Some(tip) = self.tip {
+			key = key.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
+		}
+		focus::take_with(key.test_support(), &id, &keys, radius, window, cx).into_any_element()
+	}
+}
+
+/// The key of the action `id` of the app's one list, as the short text shown beside it.
+pub(crate) fn hint(id: &str) -> Option<SharedString> {
+	keymap::action(id).map(|action| written(action.key, cfg!(target_os = "macos")).into())
+}
+
+/// The key of the action `id` as one keycap, drawn inside the button after its label; none when the
+/// action has no key.
+pub(crate) fn keycap(id: &str, ink: Hsla, page: &str, thing: &str) -> Option<AnyElement> {
+	Some(cap(hint(id)?, ink, page, thing))
+}
+
+/// One keycap (`KEYCAP`): a 2 px notched block of `ink` at 14 % with `words` in `ink` at 13 px.
+pub(crate) fn cap(words: impl Into<SharedString>, ink: Hsla, page: &str, thing: &str) -> AnyElement {
+	div()
+		.relative()
+		.flex_none()
+		.flex()
+		.items_center()
+		.px(px(5.))
+		.child(pixel::notched_backdrop(ink.opacity(0.14), None))
+		.child(Words::new(words, Role::Small, ink).upright().named(page, thing))
+		.into_any_element()
+}
+
+/// The keys of the action `id`, one name per key for a row of caps: `mod+shift+f` is `⌘`, `Shift`,
+/// `F` on the Mac.
+pub(crate) fn cap_names(id: &str) -> Vec<String> {
+	keymap::action(id).map(|action| named(action.key, cfg!(target_os = "macos"))).unwrap_or_default()
+}
+
+/// A binding such as `mod+shift+f` split into its modifiers and its last key.
+fn split(key: &str) -> (Vec<&str>, &str) {
+	key.rsplit_once('+').map_or((Vec::new(), key), |(mods, last)| (mods.split('+').collect(), last))
+}
+
+fn named(key: &str, mac: bool) -> Vec<String> {
+	let (mods, last) = split(key);
+	// Shift, Return and Tab are spelled out on a cap of their own, where the short text uses signs.
+	let word = |key: &str| match key {
+		"shift" => Some("Shift".to_owned()),
+		"enter" => Some(if mac { "Return" } else { "Enter" }.to_owned()),
+		"tab" => Some("Tab".to_owned()),
+		_ => None,
+	};
+	mods.iter()
+		.map(|modifier| word(modifier).unwrap_or_else(|| modifier_name(modifier, mac).to_owned()))
+		.chain(std::iter::once(word(last).unwrap_or_else(|| key_name(last))))
+		.collect()
+}
+
+/// The key `binding` presses, as the short text shown beside a menu item; none for a binding of
+/// several presses in turn.
+pub(crate) fn binding_hint(binding: &KeyBinding) -> Option<SharedString> {
+	let [press] = binding.keystrokes() else { return None };
+	Some(pressed(press.inner(), cfg!(target_os = "macos")).into())
+}
+
+fn pressed(press: &Keystroke, mac: bool) -> String {
+	let held = &press.modifiers;
+	let mods: Vec<&str> = [
+		(mac && held.control, "ctrl"),
+		((mac && held.platform) || (!mac && held.control), "mod"),
+		(held.alt, "alt"),
+		(held.shift, "shift"),
+	]
+	.into_iter()
+	.filter_map(|(on, name)| on.then_some(name))
+	.collect();
+	spelled(&mods, &press.key, mac)
+}
+
+fn written(key: &str, mac: bool) -> String {
+	let (mods, last) = split(key);
+	spelled(&mods, last, mac)
+}
+
+fn spelled(mods: &[&str], last: &str, mac: bool) -> String {
+	let mut parts: Vec<String> = mods.iter().map(|modifier| modifier_name(modifier, mac).to_owned()).collect();
+	parts.push(key_name(last));
+	parts.join(if mac { "" } else { "+" })
+}
+
+fn key_name(key: &str) -> String {
+	match key {
+		"arrowup" => "↑".to_owned(),
+		"arrowdown" => "↓".to_owned(),
+		"arrowleft" => "←".to_owned(),
+		"arrowright" => "→".to_owned(),
+		"enter" => "↵".to_owned(),
+		"tab" => "⇥".to_owned(),
+		"escape" => "Esc".to_owned(),
+		"space" => "Space".to_owned(),
+		"scroll" => "Scroll".to_owned(),
+		other => other.to_uppercase(),
+	}
+}
+
+fn modifier_name(modifier: &str, mac: bool) -> &'static str {
+	match (modifier, mac) {
+		("mod", true) => "⌘",
+		("ctrl", true) => "⌃",
+		("mod", false) => "Ctrl",
+		("alt", true) => "⌥",
+		("alt", false) => "Alt",
+		("shift", true) => "⇧",
+		(_, _) => "Shift",
+	}
+}
+
+/// A plate key with `words`, named `ctl:<page>:<thing>`.
+pub(crate) fn plain(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl(page, thing), KeyKind::Plain).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::Key, tokens.text.one).named(page, thing))
+}
+
+/// A quiet word key with `words`: transparent at rest, highlighter sweep on hover.
+pub(crate) fn quiet(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl(page, thing), KeyKind::Quiet).h(tokens.size.key).px(px(10.)).child(Words::new(words, Role::Key, tokens.text.one).named(page, thing))
+}
+
+/// A word key that adds something: a pixel plus before its words.
+pub(crate) fn quiet_plus(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
+	let ink = cx.look().tokens.text.one;
+	Key::new(ctl(page, thing), KeyKind::Quiet)
+		.h(cx.look().tokens.size.key)
+		.px(px(10.))
+		.gap(px(8.))
+		.child(PixelIcon::new(PixelGlyph::Plus).color(ink))
+		.child(Words::new(words, Role::Key, ink).named(page, thing))
+}
+
+/// A key inside another key: a press on it is its own, so the outer key does not take it too.
+pub(crate) fn own_press(key: Key) -> Div {
+	div().flex_none().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(key)
+}
+
+/// The view's one main tile key, with `words` in the main key's dark ink.
+pub(crate) fn main(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl(page, thing), KeyKind::Main).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.text.on_main).named(page, thing))
+}
+
+/// A big key of `kind` (`BIG_KEY`, `MAIN_KEY`): 48 high with its legend at item size, for a page's
+/// main action and the plate beside it.
+pub(crate) fn big(kind: KeyKind, page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	// A page's tile; the pop-up tiles take their words from the bar (`dialog::main_key`).
+	let tile = matches!(kind, KeyKind::Main | KeyKind::Danger);
+	let words = Words::new(words, Role::Section, if tile { tokens.text.on_main } else { tokens.text.one }).named(page, thing);
+	Key::new(ctl(page, thing), kind).h(px(48.)).px(px(28.)).child(if tile { words.medium() } else { words })
+}
+
+/// A red tile key for a destructive confirmation, such as Delete space.
+pub(crate) fn danger(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl(page, thing), KeyKind::Danger).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.text.on_main).named(page, thing))
+}
+
+/// A square key with a crisp pixel-art glyph, which its tooltip names.
+pub(crate) fn icon(page: &str, thing: &str, glyph: impl Into<PixelIcon>, tip: &'static str, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl(page, thing), KeyKind::Flat).size(tokens.size.bar_key).justify_center().tip(tip).child(glyph.into().color(tokens.text.two))
+}
+
+/// A way to start, on Home and in "Start this space", with a 4 px spot bar on hover.
+pub(crate) fn starter_row(page: &str, thing: &str, (icon, tint): (IconName, Hsla), (name, line): (SharedString, AnyElement), width: Pixels, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl(page, thing), KeyKind::Flat)
+		.w(width)
+		.min_w_0()
+		.h(tokens.size.starter_row)
+		.px(px(12.))
+		.gap(px(12.))
+		.row_accent(tokens.active_spot)
+		.child(Icon::new(icon).size(px(16.)).flex_none().text_color(tint))
+		.child(div().flex_1().min_w_0().flex().child(Words::new(name, Role::Body, tokens.text.one).named(page, thing).cut()))
+		.child(line)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_key_is_written_as_today_writes_it_on_the_mac_and_elsewhere() {
+		let both = |key: &str| (written(key, true), written(key, false));
+		assert_eq!(both("mod+shift+f"), ("⌘⇧F".to_owned(), "Ctrl+Shift+F".to_owned()));
+		assert_eq!(both("mod+,"), ("⌘,".to_owned(), "Ctrl+,".to_owned()));
+		assert_eq!(both("?"), ("?".to_owned(), "?".to_owned()));
+		assert_eq!(both("1-9"), ("1-9".to_owned(), "1-9".to_owned()), "one key, not two");
+		assert_eq!(both("mod+scroll"), ("⌘Scroll".to_owned(), "Ctrl+Scroll".to_owned()));
+		assert_eq!(both("f2"), ("F2".to_owned(), "F2".to_owned()));
+		assert_eq!(written("arrowdown", true), "↓");
+	}
+
+	#[test]
+	fn an_open_pop_up_takes_its_keys_tooltip_away() {
+		use super::super::popup::Trigger as _;
+		let key = Key::new(ctl("test", "plus"), KeyKind::Bar).tip("Study something new or add a space");
+		assert!(key.tip.is_some());
+		assert!(key.opened().tip.is_none(), "an open pop-up's key still shows its tooltip over it");
+	}
+
+	#[test]
+	fn a_key_on_caps_has_one_name_per_key_as_today_spells_them() {
+		let both = |key: &str| (named(key, true), named(key, false));
+		assert_eq!(both("mod+shift+f"), (vec!["⌘".to_owned(), "Shift".into(), "F".into()], vec!["Ctrl".to_owned(), "Shift".into(), "F".into()]));
+		assert_eq!(both("enter"), (vec!["Return".to_owned()], vec!["Enter".to_owned()]));
+		assert_eq!(both("tab"), (vec!["Tab".to_owned()], vec!["Tab".to_owned()]));
+		assert_eq!(both("1-9"), (vec!["1-9".to_owned()], vec!["1-9".to_owned()]), "one key, not two");
+		assert_eq!(named("mod+scroll", true), vec!["⌘".to_owned(), "Scroll".into()]);
+		assert_eq!(named("arrowdown", true), vec!["↓".to_owned()]);
+	}
+
+	#[test]
+	fn a_bound_press_is_written_the_same_way() {
+		fn both(press: &'static str) -> (String, String) {
+			let press = Keystroke::parse(press).unwrap();
+			(pressed(&press, true), pressed(&press, false))
+		}
+		assert_eq!(both("ctrl-shift-f").1, "Ctrl+Shift+F");
+		assert_eq!(both("cmd-q").0, "⌘Q");
+		assert_eq!(both("ctrl-cmd-f").0, "⌃⌘F");
+		assert_eq!(both("ctrl-+").1, "Ctrl++", "a plus key is not taken for a joiner");
+		assert_eq!(both("f11"), ("F11".to_owned(), "F11".to_owned()));
+	}
+
+	#[test]
+	fn disabled_pending_and_small_flags_and_vertical_pads_behave_consistently() {
+		let key = Key::new(ctl("test", "k"), KeyKind::Main).disabled(true).pending(true).small();
+		assert!(key.disabled && key.pending && key.small);
+		assert_eq!(vertical_pads(0., 0., 0., 4.), (px(0.), px(4.)));
+		assert_eq!(vertical_pads(0., 0., -2., 4.), (px(0.), px(8.)));
+		assert_eq!(vertical_pads(0., 0., 4., 4.), (px(4.), px(0.)));
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn disabled_key_ignores_clicks_while_enabled_and_pending_keys_render_cleanly() {
+		use std::cell::Cell;
+
+		use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+		use gpui_kit::{AppContext as _, Context, Render, size};
+
+		struct Probe {
+			clicks: Rc<Cell<usize>>,
+		}
+		impl Render for Probe {
+			fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+				let c1 = self.clicks.clone();
+				let c2 = self.clicks.clone();
+				div()
+					.flex()
+					.gap(px(8.))
+					.p(px(16.))
+					.child(main("probe", "off", "Save", cx).disabled(true).on_click(move |_, _, _| c1.set(c1.get() + 1)))
+					.child(plain("probe", "wait", "Working", cx).pending(true).small())
+					.child(quiet("probe", "ok", "Skip", cx).on_click(move |_, _, _| c2.set(c2.get() + 1)))
+			}
+		}
+		let mut cx = crate::headless::context();
+		let clicks = Rc::new(Cell::new(0));
+		let c = clicks.clone();
+		let (window, _) = crate::headless::open(&mut cx, size(px(400.), px(120.)), |_, cx| cx.new(|_| Probe { clicks: c }));
+		cx.update_window(window, |_, window, cx| {
+			window.render_frame(cx);
+			let disabled = |id: ElementId| window.elements().into_iter().find(|element| element.path().last() == Some(&id)).and_then(|element| element.disabled());
+			assert_eq!(disabled(ctl("probe", "off")), Some(true), "a disabled key must say so to assistive technology");
+			assert_eq!(disabled(ctl("probe", "ok")), None, "an enabled key must not read as disabled");
+			window.click(ctl("probe", "off"), cx);
+			assert_eq!(clicks.get(), 0, "disabled key must not fire on_click");
+			window.click(ctl("probe", "ok"), cx);
+			assert_eq!(clicks.get(), 1, "quiet key must fire on_click");
+		})
+		.unwrap();
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_key_turned_back_on_is_lit_only_under_the_pointer() {
+		use std::cell::Cell;
+
+		use gpui_kit::test::TestWindowExt as _;
+		use gpui_kit::{AppContext as _, Context, Render, size};
+
+		struct Probe {
+			off: Rc<Cell<bool>>,
+		}
+		impl Render for Probe {
+			fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+				let lit = div().id("probe-lit").child("lit").test_support();
+				div()
+					.p(px(16.))
+					.child(quiet("probe", "hint", "Give me a hint", cx).end(div().child("rest"), lit).disabled(self.off.get()).on_click(|_, _, _| {}))
+					.child(div().id("probe-away").h(px(40.)).w(px(200.)).test_support())
+			}
+		}
+		let mut cx = crate::headless::context();
+		let off = Rc::new(Cell::new(false));
+		let o = off.clone();
+		let (window, _) = crate::headless::open(&mut cx, size(px(400.), px(160.)), |_, cx| cx.new(|_| Probe { off: o }));
+		let mut step = |change: &dyn Fn(&mut Window, &mut App)| {
+			cx.update_window(window, |_, window, cx| change(window, cx)).unwrap();
+			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+			cx.update_window(window, |_, window, _| window.try_find("probe-lit").is_some()).unwrap()
+		};
+		assert!(step(&|window, cx| window.hover(ctl("probe", "hint"), cx)), "the pointer over the key lights it");
+		off.set(true);
+		assert!(!step(&|window, _| window.refresh()), "a key that is off is never lit");
+		assert!(!step(&|window, cx| window.hover("probe-away", cx)), "the pointer leaves while the key is off");
+		off.set(false);
+		assert!(!step(&|window, _| window.refresh()), "turned back on with the pointer gone, the key is at rest");
+	}
+}

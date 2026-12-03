@@ -1,0 +1,107 @@
+//! What the frame keeps in `view-state.json`: text size, Follow, pane widths, unsent drafts
+//! and the views the learner picked.
+
+use gpui_kit::{App, Context, WeakEntity};
+use gs_json::Json;
+
+use super::Frame;
+use crate::derive::spaces::new_files;
+use crate::pages::{Place, SpacePage};
+use crate::records::spaces::Space;
+use crate::view_state::{DEFAULT_TEXT_SIZE, LessonDraft, ViewState, dock_key, files_collapsed_key, files_seen_key, files_view_key, step_text_size, tree_open_key};
+
+impl Frame {
+	/// The saved view state; a page reads its kept views here when the frame is free.
+	pub(crate) fn view_state(&self) -> &ViewState {
+		self.view_state.state()
+	}
+
+	/// Steps the saved text-size zoom factor up (`dir > 0`) or down (`dir < 0`).
+	pub(crate) fn step_text_size(&mut self, dir: i32, cx: &mut Context<Self>) {
+		let next = step_text_size(self.view_state.state().text_size, dir);
+		self.set_text_size(next, cx);
+	}
+
+	/// Resets both the saved text-size zoom factor and any page magnifier back to 100%.
+	pub(crate) fn reset_text_size(&mut self, cx: &mut Context<Self>) {
+		self.set_text_size(DEFAULT_TEXT_SIZE, cx);
+		self.reset_magnifier(cx);
+	}
+
+	/// Switches Activity's Follow on or off and saves it to the view-state file.
+	pub(crate) fn set_follow(&mut self, on: bool, cx: &mut Context<Self>) {
+		self.view_state.set_follow(on);
+		self.on_follow_toggle(on);
+		cx.notify();
+	}
+
+	/// Persists a resizable pane's dragged width in `view_state`.
+	pub(crate) fn set_pane_width(&mut self, key: impl Into<String>, width: f32, cx: &mut Context<Self>) {
+		self.view_state.set_pane_width(key, width);
+		self.changes.lesson += 1;
+		self.changes.files += 1;
+		cx.notify();
+	}
+
+	/// Reads the saved unsent draft for lesson `chat_id`, if any.
+	pub(crate) fn lesson_draft(&self, chat_id: &str) -> Option<LessonDraft> {
+		self.view_state.state().drafts.get(chat_id).cloned()
+	}
+
+	/// Saves or prunes the unsent draft for lesson `chat_id` in `view-state.json`.
+	pub(crate) fn save_lesson_draft(&mut self, chat_id: String, draft: LessonDraft) {
+		self.view_state.set_draft(chat_id, draft);
+	}
+
+	/// Keeps, or with None forgets, a view the learner picked, in `view-state.json`.
+	pub(crate) fn keep(&mut self, key: String, value: Option<Json>) {
+		self.view_state.set_kept(key, value);
+	}
+
+	/// The newest file a scan found in `space_id` that the learner saw on its Files page.
+	pub(crate) fn files_seen(view: &ViewState, space_id: &str) -> Option<String> {
+		view.kept(&files_seen_key(space_id)).and_then(Json::as_str).map(str::to_owned)
+	}
+
+	/// How many files are new in `space`, as its tab and Home's card count them.
+	pub(super) fn new_file_count(&self, space: &Space) -> usize {
+		new_files(&space.found, Frame::files_seen(self.view_state.state(), &space.id).as_deref(), self.now).len()
+	}
+
+	/// While a space's Files page shows, its found files count as seen, so its tab and Home's line
+	/// stop calling them new.
+	pub(super) fn see_files(&mut self, spaces: &[Space]) {
+		let Place::Space { id, page: SpacePage::Files } = self.place.shown() else { return };
+		let Some(newest) = spaces.iter().find(|space| &space.id == id).and_then(|space| space.found.iter().max()) else { return };
+		if Frame::files_seen(self.view_state.state(), id).is_none_or(|seen| newest.as_str() > seen.as_str()) {
+			self.view_state.set_kept(files_seen_key(id), Some(Json::from(newest)));
+			self.changes.home += 1;
+		}
+	}
+
+	/// Drops the saved unsent drafts and docked panels of deleted lessons (or lessons of a deleted
+	/// space).
+	pub(crate) fn drop_lesson_drafts(&mut self, chat_ids: &[String], _cx: &mut Context<Self>) {
+		for id in chat_ids {
+			self.view_state.set_draft(id.clone(), LessonDraft::default());
+			self.view_state.set_kept(dock_key(id), None);
+		}
+	}
+
+	/// Drops the views kept for a deleted space: its Files view, folded groups, open folders and
+	/// the newest file seen.
+	pub(crate) fn drop_space_views(&mut self, space_id: &str) {
+		for key in [files_view_key(space_id), files_collapsed_key(space_id), tree_open_key(space_id), files_seen_key(space_id)] {
+			self.view_state.set_kept(key, None);
+		}
+	}
+}
+
+/// Keeps a view a page picked, once the frame is free: a page's change can run inside the frame's own.
+pub(crate) fn keep_later(frame: &WeakEntity<Frame>, key: String, value: Option<Json>, cx: &mut App) {
+	let frame = frame.clone();
+	cx.defer(move |cx| {
+		// No frame means the window has closed, and nothing is left to keep.
+		frame.update(cx, |frame, _| frame.keep(key, value)).unwrap_or_default();
+	});
+}

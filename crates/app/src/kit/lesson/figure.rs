@@ -1,0 +1,152 @@
+//! A printed page figure shown in the reading column or beside a wait step, and the figures the
+//! teacher draws. In the reading column a printed page is drawn in the look's ink, its dark marks
+//! in the text tone on the sheet it lies on, with "As printed" above it, which shows it as printed,
+//! white paper and all, and back. The wait shows it small beside the file's name while the teacher
+//! reads it.
+
+use std::time::Duration;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::base::Selectable as _;
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, Pixels, SharedString, TestSupportExt as _, Window, div, img, px, relative};
+
+use super::figure_image::{cached_visual, figure_inks, picture_on, shown_svg};
+use crate::derive::lesson_layout::figure_size;
+use crate::kit::figure_sheet::{figure_key, figure_sheet};
+use crate::kit::pan_zoom::{FitPicture, FitView, fit_view};
+use crate::kit::pencil::WorkStripes;
+use crate::kit::pixel;
+use crate::kit::reg;
+use crate::kit::words::{Role, Words};
+use crate::look::ActiveLook as _;
+use crate::look::moves::{Curve, Move};
+use crate::look::tokens::hex;
+use crate::magnifier::Room;
+use crate::motion::Travel;
+use crate::motion::moment::Moment;
+use crate::pages::lesson::{Enlarged, LessonPage};
+use crate::records::lesson_items::FigureData;
+use crate::records::lesson_sheets::VisualFigure;
+
+/// The piece's width over its height.
+const SHAPE: f32 = 1200. / 640.;
+
+/// The page piece in the reading column on its sheet, `printed` or in the look's ink, with "As
+/// printed" above it and its caption below.
+pub(crate) fn figure(page: &Entity<LessonPage>, data: &FigureData, printed: bool, cx: &mut App) -> AnyElement {
+	let well = cx.look().tokens.surface.well;
+	let picture = picture_on(&data.bytes, printed, well, cx);
+	let tokens = &cx.look().tokens;
+	let page = page.clone();
+	let key = figure_key("lesson", "as-printed", IconName::File, "As printed", tokens.text.two).selected(printed).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_printed));
+	let shown = div().id(reg("lesson:figure-image")).w_full().aspect_ratio(SHAPE).rounded(tokens.radius.row).overflow_hidden().children(picture.map(|picture| img(ImageSource::Render(picture)).size_full())).test_support();
+	let caption = Words::new(data.caption.clone(), Role::Body, tokens.text.two).named("lesson", "figure-caption").wraps();
+	v_flex().w_full().gap(px(8.)).child(figure_sheet("lesson:figure", vec![key.into_any_element()], shown, cx)).child(caption).into_any_element()
+}
+
+/// The desk paper slip (`.lh-paper`, `#e9e9e7` dimmed 0.82 on dark themes): `WorkStripes` top band,
+/// `900ms` `.lh-read-mark` 6 px margin highlighter bar drawing top-to-bottom, and the file page.
+pub(crate) fn reading_row(data: &FigureData, opened: Moment, window: &mut Window, cx: &mut App) -> AnyElement {
+	let picture = picture_on(&data.bytes, true, cx.look().tokens.surface.page, cx);
+	let tokens = &cx.look().tokens;
+	// `.lh-paper`: `#e9e9e7` / lip `#bdbdb8` / ink `#2b2b2b`, dimmed to 0.82 brightness on dark themes.
+	let (paper_bg, paper_lip, paper_ink, paper_muted) = if tokens.is_light {
+		(hex(0xe9e9e7), hex(0xbdbdb8), hex(0x2b2b2b), hex(0x555552))
+	} else {
+		(hex(0xbfbfbd), hex(0x9b9b97), hex(0x232323), hex(0x4a4a47))
+	};
+	let highlight = tokens.surface.highlight;
+	let mark_share = opened.at(Move::ms(900, Curve::Bezier(0.2, 0., 0., 1.)), Duration::ZERO, Travel::Place, window, cx).clamp(0., 1.);
+	let small = div().w(px(56.)).aspect_ratio(SHAPE).flex_none().overflow_hidden().children(picture.map(|picture| img(ImageSource::Render(picture)).size_full()));
+	let words = v_flex()
+		.flex_1()
+		.min_w_0()
+		.gap(px(2.))
+		.child(Words::new(data.file.clone(), Role::Body, paper_ink).named("lesson", "reading-file").cut())
+		.child(Words::new(data.page_label.clone(), Role::Ui, paper_muted).named("lesson", "reading-page"));
+	let read_mark = div()
+		.w(px(6.))
+		.flex_none()
+		.self_stretch()
+		.relative()
+		.child(div().absolute().top_0().left_0().w(px(6.)).h(relative(mark_share)).bg(highlight));
+	v_flex()
+		.id(reg("lesson:desk-paper"))
+		.relative()
+		.w_full()
+		.pb(px(4.))
+		.overflow_hidden()
+		.child(pixel::stepped_sheet_backdrop(paper_bg, paper_lip))
+		.child(WorkStripes::new("lesson:paper-stripes").height(px(4.)))
+		.child(h_flex().w_full().items_center().gap(px(12.)).px(px(12.)).py(px(10.)).child(read_mark).child(small).child(words))
+		.test_support()
+		.into_any_element()
+}
+
+/// The name a figure is saved under.
+pub(crate) const FIGURE_FILE: &str = "figure.svg";
+
+/// A teacher-drawn `visual` SVG figure on its sheet in Quiet's colors, with Download and Enlarge
+/// above it, or a quiet notice if it failed. `name` keys its parts (`visual-3`, `problem-figure`).
+pub(crate) fn visual_figure(page: &Entity<LessonPage>, fig: &VisualFigure, name: &str, accent: Hsla, cx: &mut App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	if let Some(reason) = &fig.failed {
+		return v_flex()
+			.id(reg(&format!("lesson:{name}-failed")))
+			.w_full()
+			.p(px(14.))
+			.gap(px(4.))
+			.rounded(tokens.radius.row)
+			.bg(tokens.surface.raised)
+			.child(Words::new("Figure could not be drawn", Role::Ui, tokens.status.wrong).named("lesson", &format!("{name}-failed-head")))
+			.child(Words::new(reason.clone(), Role::Body, tokens.text.two).named("lesson", &format!("{name}-failed-body")).wraps())
+			.test_support()
+			.into_any_element();
+	}
+	let (radius_row, tone) = (tokens.radius.row, tokens.text.two);
+	let inks = figure_inks(accent, cx);
+	let Some((rendered, nat_w, nat_h)) = cached_visual(&fig.svg, inks, cx) else {
+		return div().into_any_element();
+	};
+	let (disp_w, aspect) = match figure_size(&fig.svg) {
+		Some((w, Some(h))) if h > 0.0 => (w.min(640.0), w / h),
+		Some((w, None)) => (w.min(640.0), nat_w / nat_h),
+		_ => (nat_w.min(640.0), nat_w / nat_h),
+	};
+	let svg = shown_svg(&fig.svg, inks);
+	let (save_page, open_page, open_svg) = (page.clone(), page.clone(), fig.svg.clone());
+	let download = figure_key("lesson", &format!("{name}-download"), IconName::Download, "Download", tone).on_click(move |_, _, cx| {
+		let bytes = svg.as_bytes().to_vec();
+		save_page.update(cx, |page, cx| page.save_file(FIGURE_FILE, bytes, cx));
+	});
+	let enlarge = figure_key("lesson", &format!("{name}-open"), IconName::Maximize, "Enlarge", tone).on_click(move |_, window, cx| {
+		let svg = SharedString::from(open_svg.to_string());
+		open_page.update(cx, |page, cx| page.enlarge(Enlarged::Figure(svg, accent), window, cx));
+	});
+	let picture = div().id(reg(&format!("lesson:{name}-image"))).w(px(disp_w)).max_w_full().aspect_ratio(aspect).rounded(radius_row).overflow_hidden().child(img(ImageSource::Render(rendered)).size_full()).test_support();
+	figure_sheet(&format!("lesson:{name}"), vec![download.into_any_element(), enlarge.into_any_element()], picture, cx)
+}
+
+/// The printed problem page fitted in a pan and zoom view `height` tall, for the enlarged view over
+/// the lesson.
+pub(crate) fn enlarged_page((bytes, printed, view): (&[u8], bool, &Entity<FitView>), height: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let fill = cx.look().tokens.surface.well;
+	picture_on(bytes, printed, fill, cx).map(|image| {
+		let natural = image.size(0);
+		let size = Room { w: natural.width.0 as f32, h: natural.height.0 as f32 };
+		let spec = FitPicture { name: "page-focus", size, fit_tip: "Fit page to view", height, fill };
+		fit_view(spec, view, img(ImageSource::Render(image)).size_full().into_any_element(), window, cx)
+	})
+}
+
+/// The figure fitted in a pan and zoom view `height` tall, for the enlarged view over the lesson.
+pub(crate) fn enlarged_figure((svg, accent, view): (&SharedString, Hsla, &Entity<FitView>), height: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let inks = figure_inks(accent, cx);
+	let fill = cx.look().tokens.surface.well;
+	cached_visual(svg, inks, cx).map(|(image, w, h)| {
+		let spec = FitPicture { name: "figure-focus", size: Room { w, h }, fit_tip: "Fit figure to view", height, fill };
+		fit_view(spec, view, img(ImageSource::Render(image)).size_full().into_any_element(), window, cx)
+	})
+}

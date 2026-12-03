@@ -17,7 +17,7 @@ A desktop learning app. Its screens are a React app built with Vite (`src/fronte
 | [desktop-release.md](desktop-release.md) | Builds, CI and releases on all three operating systems. |
 | [teaching-methodology.md](teaching-methodology.md) | The theory of teaching the agent prompts are built from. |
 | [keyboard.md](keyboard.md) | Keyboard shortcuts. |
-| [features.md](features.md) | Every feature, the control that reaches it and who makes it; checked by `tests/repo/features.test.ts`. |
+| [features.md](features.md) | Every feature, the control that reaches it and who makes it; its rows and teacher tools are checked by `tests/repo/features.test.ts`. |
 | [checks.md](checks.md) | Which check stops which kind of mess, when the checks run, how a change reaches `main`, the lists of exceptions. |
 | [review.md](review.md) | The brief for the agent that reviews a branch before it lands: the kinds of mess no check can see. |
 | [compaction-accounting.md](compaction-accounting.md) | How long lessons get shortened, the size meter, usage counts. |
@@ -39,19 +39,33 @@ You need Node, a Rust toolchain (`rust-toolchain.toml` pins it) and `cargo-mache
 | `npm run dev` | Vite serves the screens at http://localhost:3000; the debug Rust server serves `/api` on port 4000. |
 | `npm run dev:fresh` | Fresh instance with empty data at http://localhost:3005, for testing onboarding. Data folder `.fresh-data/`, wiped each launch unless you pass `--keep`. |
 | `npm run build` | `vite build`: the screens into `dist-ui/`. |
-| `npm run check` | The done gate: typecheck, tests, lint, deadcode and `rust:check`. CI runs the same, plus `layout` on the Mac. |
-| `npm run check:fast` | The part of `check` that takes about 15 seconds: typecheck, lint, deadcode and the repo checks in `tests/repo`. The git hooks run it at every commit and push. |
-| `npm test` | Frontend, shared, desktop and repo tests (node:test through tsx). |
-| `npm run lint` | ESLint, including the import law. |
-| `npm run typecheck` | `tsc --noEmit`. Unused variables and parameters are errors. |
+| `npm run check` | The done gate: typecheck, tests, deadcode and `rust:check`. CI's `quality` job runs it on Linux at every branch push. Its Mac-only part runs on the Mac before landing ([checks.md](checks.md)). Its tests, typecheck and clippy leave out the deprecated React screens and Tauri shell ([checks.md](checks.md#the-old-app)). |
+| `npm run check:fast` | The part of `check` that takes about 15 seconds: typecheck, deadcode and the repo checks in `tests/repo`. The git hooks run it at every commit and push. |
+| `npm test` | The repo checks in `tests/repo` and the script tests in `tests/desktop` (node:test through tsx). The React tests in `tests/frontend` and `tests/shared` no longer run. |
+| `npm run lint` | ESLint: the import law of the deprecated React screens, which it now leaves out. No check runs it ([checks.md](checks.md#the-old-app)). |
+| `npm run typecheck` | `tsc` over `scripts/`, `tests/repo` and `tests/desktop` and what they import (`tsconfig.check.json`). Unused variables and parameters are errors. |
 | `npm run deadcode` | knip: unused files, exports, types and npm packages. |
-| `npm run rust:check` | `cargo test --workspace`, the shell's `screens` tests, clippy with `-D warnings` (also with the shell's `screens` and `self-test` features, and once more over the libraries and binaries with `unwrap` and `expect` refused), and `cargo machete`. |
-| `npm run layout` | Mac only: runs the debug app on made-up data in a window nobody sees (fully transparent, no Dock icon, never the front app) and walks the screens in `scripts/layout-screens.mjs` in two passes, described in the table below. The widths are dealt into up to four parts that run side by side (one on a machine with fewer than 8 cores), each with its own app, home and made-up data in `target/layout/part-N/`, walking every screen in the same order at its own widths. The report is `target/layout/report.txt`, a finding's picture is in its part's folder, and a part's own output is `target/layout/part-N.log`; with `LAYOUT_SHARE` set to "2/4", only the second of four parts is walked, which is how CI runs it, each part on a runner of its own; with `LAYOUT_STATES` set to a folder, every screen is also photographed there as it opens, at each width; with `LAYOUT_ONLY` set to words (`LAYOUT_ONLY="cheat sheet,mock graded"`), only the screens whose name holds them are walked, for a second look at a fix and never in place of the whole run; with `LAYOUT_FILM` set to a script, nothing is checked and a move is filmed instead (below). Not part of `check` (it builds the app and starts it): run it yourself before calling a UI change finished, one run at a time. CI runs it on macOS 15, whose web view is older than a developer's: a screen that needs a newer one (a library built for the latest browsers only) fails there and passes here. |
+| `npm run rust:check` | `cargo test` over the workspace but the Tauri shell (`gs-shell`), which includes the gpui app's tests and layout gate, the paint transform tests of the vendored gpui ([The vendored gpui](gpui-vendored.md)), clippy with `-D warnings` over the same crates (once more over the libraries and binaries with `unwrap` and `expect` refused), and `cargo machete`. |
+| `npm run layout` | The deprecated React screens' layout walk; no check and no CI job runs it. Mac only: runs the debug app on made-up data in a window nobody sees (fully transparent, no Dock icon, never the front app) and walks the screens in `scripts/layout-screens.mjs` in two passes, described in the table below. The widths are dealt into up to four parts that run side by side (one on a machine with fewer than 8 cores), each with its own app, home and made-up data in `target/layout/part-N/`, walking every screen in the same order at its own widths. The report is `target/layout/report.txt`, a finding's picture is in its part's folder, and a part's own output is `target/layout/part-N.log`; with `LAYOUT_SHARE` set to "2/4", only the second of four parts is walked; with `LAYOUT_STATES` set to a folder, every screen is also photographed there as it opens, at each width; with `LAYOUT_ONLY` set to words (`LAYOUT_ONLY="cheat sheet,mock graded"`), only the screens whose name holds them are walked, for a second look at a fix and never in place of the whole run; with `LAYOUT_FILM` set to a script, nothing is checked and a move is filmed instead (below). It builds the app and starts it, so run one at a time. |
+| `npm run prune` | Deletes old build copies of godspeed's own crates in every worktree's `target`. Since Rust 1.100, cargo keeps each build of a crate in its own folder and never removes old ones (about 1.4 GB per rebuild of the app). Keeps the newest copy of each kind of build (the one cargo uses), removes an older copy only when nothing in it was written for a day, and skips a worktree where cargo is running. |
 | `npm run desktop:dev` | Vite, the debug Rust server and the Tauri shell pointed at Vite. |
 | `npm run desktop:local` | Unsigned local Mac app in `target/release/bundle/macos/`. |
 | `npm run desktop:dist` | Signed, notarized Mac app and DMG. `scripts/mac-dist.sh` says what it needs. |
 
-A change is done when `npm run check` passes. It reaches `main` by the steps in [checks.md](checks.md).
+A change is done when `npm run check` passes in CI. It reaches `main` by the steps in [checks.md](checks.md).
+
+## Heavy jobs on the Mac
+
+Several agent panes share one Mac, and two heavy jobs at once have crashed it. `npm run check`, `npm run rust:check`, `npm run rust:check:shell` and `npm run layout` take the lock themselves. Run every other cargo build or test through `node scripts/heavy.mjs "<command>"`. Heavy jobs then run one at a time across all panes and worktrees, in the order they asked.
+
+| Rule | Why |
+|---|---|
+| While working, run only the tests of what you changed. | CI runs the full `npm run check` on every branch push, so a full run on the Mac only makes the other panes wait. |
+| A waiting job prints the job it waits for: its command, folder and minutes. `readlink /tmp/godspeed-heavy.lock` shows the holder too. | So a pane sees what it waits for. |
+| A lock is cleared once its holder and every process of its job have ended. One taken by hand (`mkdir /tmp/godspeed-heavy.lock`) never is. | A crashed job blocks no one, and a cargo left running by a killed holder still counts. |
+| A heavy job runs in a session of its own, with no terminal: it cannot ask for a password, and Ctrl-Z stops only the waiting script. A stopped waiter loses its turn. | Its whole job must stop together and outlive a killed holder. |
+| With less than 20 GB free, a job first runs `prune-builds.mjs` (`npm run prune`). | The disk filled once and killed a check. |
+| Test pictures of `gs-app` are in `$TMPDIR/gs-app-pictures/<checkout>`. | Each worktree has its own folder, so pictures from two branches never mix. |
 
 The two passes of `npm run layout`:
 
@@ -155,9 +169,9 @@ Single files in `components/` include `boot.tsx` (boot info for the whole app), 
 
 | Path | Holds |
 |---|---|
-| `tests/frontend/` | Screen tests, many through React server-side rendering. |
-| `tests/shared/` | Tests for `src/shared/core`. |
-| `tests/desktop/` | The shell shim, release scripts, layout check and the Claude helper. |
+| `tests/frontend/` | Tests of the deprecated React screens, many through React server-side rendering, and of the Tauri shell's shim and `npm run layout`. No check runs them. |
+| `tests/shared/` | Tests for `src/shared/core`. No check runs them. |
+| `tests/desktop/` | The release, packaging and build-folder scripts, and the Claude helper. |
 | `tests/repo/` | Checks of the repo itself ([checks.md](checks.md)), with their lists of exceptions in `exceptions/`. |
 | `tests/fixtures/` | Fixtures. `golden-data/` is a real data folder, never edited by hand. |
 | `tests/skills/` | The skill's Python tests. |
@@ -178,11 +192,15 @@ Shared helpers sit in `tests/` itself.
 | `dev-resources.mjs` | Makes `.dev-resources/`, the folder a debug server runs in. |
 | `dev-fresh.sh` | The `dev:fresh` instance. |
 | `install-hooks.mjs` | Points git at the hooks in `.githooks`, for every worktree. `npm install` runs it. |
-| `stage-app.mjs` | Builds what `tauri bundle` packs: the UI, the pdf.js files, the Claude helper, the release server and, with `--app`, the app's binary beside it. |
-| `build-claude-helper.mjs` | Bundles the Claude helper (`crates/runtime/src/claude/claude-helper.mjs`) with the Agent SDK into one file; `stage-app.mjs` and `dev-resources.mjs` run it. |
-| `smoke-server.mjs`, `smoke-app.mjs` | Start the release server, or the packaged app, once to prove it runs. |
-| `mac-dist.sh` | Builds, signs and notarizes the Mac app and DMG. |
-| `release-assets.mjs` | Gives the bundler's outputs their download names. |
+| `prune-builds.mjs` | `npm run prune`, above. |
+| `heavy.mjs` | Runs a heavy job only when no other runs on the Mac. See [Heavy jobs on the Mac](#heavy-jobs-on-the-mac). |
+| `warm-worktree.mjs` | Gives a new worktree an APFS clone of a warm `target/debug` (from a worktree with the same `Cargo.lock` if there is one, else the one whose `godspeed-app` was built last, never one cargo is building in), without what it would rebuild anyway (godspeed's own packages) and without any built program. Its first build then takes about 4 minutes instead of about 20. The `post-checkout` hook runs it during `git worktree add`, which takes up to a minute longer and prints what it copied. Mac only. |
+| `worktree-builds.mjs` | The worktree list and the build folders cargo is using, for the two above. |
+| `gpui-package-mac.mjs`, `gpui-package-win.mjs`, `gpui-package-linux.mjs`, `gpui-package-common.mjs` | Package the gpui app into the downloads a release publishes. See [Build pipeline](desktop-release.md#build-pipeline). |
+| `gpui-smoke.mjs` | Starts an installed gpui app once with its self-test, to prove it runs. |
+| `build-claude-helper.mjs` | Bundles the Claude helper (`crates/runtime/src/claude/claude-helper.mjs`) with the Agent SDK into one file; the packagers and `dev-resources.mjs` run it. |
+| `release-assets.mjs` | The download names (`assetPlan`), which the packagers read. |
+| `stage-app.mjs`, `smoke-server.mjs`, `smoke-app.mjs`, `mac-dist.sh` | The Tauri app's release build and checks, kept until 0.6.84 has proven itself. |
 | `release-feeds.mjs` | Writes the update feeds a release publishes. |
 | `verify-release.ts` | The last check in the release workflow. |
 | `layout.mjs`, `layout-page.mjs`, `layout-film.mjs`, `layout-screens.mjs`, `layout-seed.mjs`, `layout-lessons.mjs`, `layout-jobs.mjs`, `layout-helper.mjs` | `npm run layout`: the walk (with the stand-in `claude` and `codex` that answer the setup card's checks), the in-page check, the film of a move, the screen list, the stand-in agent that writes the made-up data, the made-up lessons, the fixed answers to godspeed's jobs, and the stand-in Claude helper that plays those lessons, chats and jobs through godspeed's tools (a debug build starts it when `LH_CLAUDE_HELPER` names it). |
@@ -206,8 +224,8 @@ Each is described in [architecture/README.md](architecture/README.md), in the se
 
 | Command | Runs |
 |---|---|
-| `npm test` | `tests/frontend`, `tests/shared`, `tests/desktop` and `tests/repo`. |
-| `cargo test --workspace` (part of `npm run rust:check`) | Rust unit tests in each module and each crate's `tests/` folder. |
+| `npm test` | `tests/repo` and `tests/desktop`. |
+| `cargo test --workspace --exclude gs-shell` (part of `npm run rust:check`) | Rust unit tests in each module and each crate's `tests/` folder, but the Tauri shell's. |
 | `python3 -B -m unittest discover -s tests/skills -v` | The skill's Python tests. |
 
 All tests are deterministic: no LLM, no network. Lessons and jobs run on a stand-in agent that plays a script per test (`gs_runtime::fake::FakeAgent`); web calls are stubbed.

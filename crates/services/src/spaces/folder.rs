@@ -58,6 +58,9 @@ pub fn link_folder(app: &Arc<App>, space_id: &str, folder: &str) -> SpaceOutcome
 	if !is_absolute(folder) {
 		return fail(400, "bad_path", "Give the folder's full (absolute) path");
 	}
+	if let Some(problem) = crate::app::agent_folder::shortcut_path_problem(app, folder) {
+		return fail(400, "shortcuts_folder", problem);
+	}
 	match std::fs::metadata(folder) {
 		Ok(meta) if !meta.is_dir() => return fail(400, "not_a_folder", format!("{folder} is not a folder")),
 		Ok(_) => {}
@@ -530,5 +533,17 @@ mod tests {
 		let mut paths: Vec<&str> = record["files"].items().iter().map(|f| f["path"].str_or_empty()).collect();
 		paths.sort_unstable();
 		assert_eq!(paths, ["Loose.md", "Mine.md"]);
+	}
+
+	#[test]
+	fn link_folder_refuses_godspeed_shortcuts_folder() {
+		let root = scratch_dir("link-shortcuts-refuse");
+		let app = test_app(&root);
+		let space = app.stores.spaces.create_space(&json!({ "name": "Algebra" })).unwrap();
+		let id = space["id"].as_str().unwrap().to_owned();
+		let shortcuts = Path::new(&crate::app::agent_folder::agent_folder(&app)).join("spaces");
+		std::fs::create_dir_all(&shortcuts).unwrap();
+		let err = link_folder(&app, &id, &shortcuts.to_string_lossy()).expect_err("shortcuts folder must be refused");
+		assert_eq!(err.code, "shortcuts_folder");
 	}
 }

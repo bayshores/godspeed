@@ -1,0 +1,678 @@
+//! The layout rules, read from the ids every control, text and region carries (`kit`'s id
+//! scheme) on one drawn frame. Each rule returns one line per breach, naming the element and the
+//! box it found.
+
+use gpui_kit::test::ElementSnapshot;
+use gpui_kit::{Bounds, ElementId, Pixels, Size, point, px};
+
+use crate::kit::pixel::DITHER_BAND;
+use crate::kit::popup::{Bar, POPUP_EDGE};
+use crate::kit::scroll_edges::{SCROLL_TRACK, SCROLLBAR_W};
+use crate::look::compose::Width;
+use crate::pages::activity::ActivityRoom;
+
+/// Less than this is taken as touching, not as a breach.
+const SLACK: f32 = 0.5;
+/// A region smaller than this is a control or a strip, not a box the hollow-box rule checks.
+const BOX_MIN_WIDTH: f32 = 160.;
+const BOX_MIN_HEIGHT: f32 = 120.;
+/// An empty band between two drawn things is hollow past this height and past this share of its
+/// box, matching today's app (`scripts/layout-page.mjs`).
+const HOLLOW_LEAST: f32 = 160.;
+const HOLLOW_SHARE: f32 = 0.35;
+
+/// One element the rules read: its own id and the ids of the elements around it, outermost first.
+pub(super) struct Found {
+	name: String,
+	around: Vec<String>,
+	path: Vec<ElementId>,
+	bounds: Bounds<Pixels>,
+	/// The part of it the clipping regions around it (`reg:scroll:`, `reg:pan:`, `reg:sideways:`,
+	/// `reg:clip:`, `glide:`, `reg:activity`) show: all of it outside one.
+	shown: Bounds<Pixels>,
+	/// True when the element sits inside a height `glide:` or a clipping `reg:activity` panel.
+	clipped_move: bool,
+}
+
+fn clips_region(id: &ElementId) -> bool {
+	let ElementId::Name(name) = id else { return false };
+	["reg:scroll:", "reg:pan:", "reg:sideways:", "reg:clip:", "glide:"].iter().any(|kind| name.starts_with(kind)) || region_base(name) == "reg:activity"
+}
+
+impl Found {
+	/// The elements of a frame that carry an id of the kit's scheme.
+	pub(super) fn all(elements: &[ElementSnapshot]) -> Vec<Found> {
+		let clipping: Vec<&ElementSnapshot> = elements.iter().filter(|element| element.path().last().is_some_and(clips_region)).collect();
+		elements
+			.iter()
+			.filter_map(|element| {
+				let (own, around) = element.path().split_last()?;
+				let name = kit_name(own)?;
+				let path = element.path().to_vec();
+				let shown = clipping.iter().filter(|region| path.len() > region.path().len() && path.starts_with(region.path())).fold(element.bounds(), |shown, region| shown.intersect(&region.bounds()));
+				// A pan surface moves what it holds in both directions, so only its shown part counts.
+				let clipped_move = around.iter().any(|id| matches!(id, ElementId::Name(name) if name.starts_with("glide:") || name.starts_with("reg:pan:")) || is_region(id, "reg:activity"));
+				Some(Found { name, around: around.iter().filter_map(kit_name).collect(), path, bounds: element.bounds(), shown, clipped_move })
+			})
+			.collect()
+	}
+
+	fn is(&self, kinds: &[&str]) -> bool {
+		kinds.iter().any(|kind| self.name.starts_with(kind))
+	}
+
+	fn inside(&self, other: &Found) -> bool {
+		self.path.len() > other.path.len() && self.path.starts_with(&other.path)
+	}
+
+	fn scrolls(&self) -> bool {
+		self.around.iter().any(|name| name.starts_with("reg:scroll:"))
+	}
+
+	fn region_base(&self) -> &str {
+		region_base(&self.name)
+	}
+
+	fn fills_reason(&self) -> Option<&str> {
+		self.name.split_once("|fills=").map(|(_, why)| why)
+	}
+
+	fn shows(&self) -> String {
+		let b = self.bounds;
+		format!("{} at x {:.1} to {:.1}, y {:.1} to {:.1}", self.name, f32::from(b.left()), f32::from(b.right()), f32::from(b.top()), f32::from(b.bottom()))
+	}
+}
+
+/// The region's name without any `|fills=<why>` suffix.
+pub(super) fn region_base(name: &str) -> &str {
+	name.split_once("|fills=").map_or(name, |(base, _)| base)
+}
+
+/// Whether `id` names the region `wanted` (for example `"reg:page"`), with or without `|fills=...`.
+pub(super) fn is_region(id: &ElementId, wanted: &str) -> bool {
+	matches!(id, ElementId::Name(name) if region_base(name) == wanted)
+}
+
+/// The region `name` and the elements inside it: what the rules read of a dialog, which covers the
+/// page on purpose.
+pub(super) fn within(found: Vec<Found>, name: &str) -> Vec<Found> {
+	let Some(region) = found.iter().find(|element| element.region_base() == name).map(|region| region.path.clone()) else { return Vec::new() };
+	found.into_iter().filter(|element| element.path.starts_with(&region)).collect()
+}
+
+/// The ids of `found`, in its order.
+pub(super) fn names(found: &[Found]) -> Vec<String> {
+	found.iter().map(|element| element.name.clone()).collect()
+}
+
+fn kit_name(id: &ElementId) -> Option<String> {
+	let ElementId::Name(name) = id else { return None };
+	["ctl:", "txt:", "cut:", "reg:"].iter().any(|kind| name.starts_with(kind)).then(|| name.to_string())
+}
+
+const CONTROLS_AND_TEXTS: &[&str] = &["ctl:", "txt:", "cut:"];
+const TEXTS: &[&str] = &["txt:"];
+const REGIONS: &[&str] = &["reg:"];
+
+/// Rule 1: every control and text lies inside the window across, and down unless it scrolls.
+pub(super) fn inside_the_window(found: &[Found], window: Size<Pixels>) -> Vec<String> {
+	let (width, height) = (f32::from(window.width) + SLACK, f32::from(window.height) + SLACK);
+	found
+		.iter()
+		.filter(|element| element.is(CONTROLS_AND_TEXTS))
+		.filter(|element| {
+			let b = if element.clipped_move {
+				if element.shown.size.width <= px(SLACK) || element.shown.size.height <= px(SLACK) {
+					return false;
+				}
+				element.shown
+			} else {
+				element.bounds
+			};
+			let across = f32::from(b.left()) >= -SLACK && f32::from(b.right()) <= width;
+			let down = element.scrolls() || (f32::from(b.top()) >= -SLACK && f32::from(b.bottom()) <= height);
+			!(across && down)
+		})
+		.map(|element| format!("rule 1, outside the window: {}", element.shows()))
+		.collect()
+}
+
+/// Regions drawn floating over the page on purpose: the bottom corner slot, on a deferred overlay
+/// layer, the magnifier's mini-map, and the cheat sheet canvas's toolbar, pointing line and the box
+/// being pointed with, over its pages.
+const FLOATING: &[&str] = &["reg:corner-slot", "reg:magnifier:mini-map", "reg:cheat-sheet:tools-float", "reg:cheat-sheet:pointing", "reg:cheat-sheet:pointing-box"];
+
+/// The floating region `element` is or sits in, if any.
+fn floats_in(element: &Found) -> Option<&'static str> {
+	FLOATING.iter().copied().find(|floating| element.region_base() == *floating || element.around.iter().any(|name| region_base(name) == *floating))
+}
+
+/// Rule 2: no two regions overlap, nor two controls or texts, unless one holds the other. Inside a
+/// scrolling region only the part it shows is compared. Elements in a floating region are compared
+/// only against others in the same one, so corner cards never collide with notices or each other,
+/// without treating intentional floating over the page as a breach.
+pub(super) fn not_covered(found: &[Found]) -> Vec<String> {
+	let mut breaches = Vec::new();
+	for kinds in [REGIONS, CONTROLS_AND_TEXTS] {
+		let group: Vec<&Found> = found.iter().filter(|element| element.is(kinds)).collect();
+		for (at, one) in group.iter().enumerate() {
+			for other in &group[at + 1..] {
+				if floats_in(one) != floats_in(other) {
+					continue;
+				}
+				if !one.inside(other) && !other.inside(one) && overlap(one.shown, other.shown) {
+					breaches.push(format!("rule 2, covered: {} and {}", one.shows(), other.shows()));
+				}
+			}
+		}
+	}
+	breaches
+}
+
+fn overlap(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
+	let across = f32::from(a.right().min(b.right())) - f32::from(a.left().max(b.left()));
+	let down = f32::from(a.bottom().min(b.bottom())) - f32::from(a.top().max(b.top()));
+	across > SLACK && down > SLACK
+}
+
+/// Rule 3: a text not marked cut lies inside its nearest control or region; inside a scrolling
+/// region only across, since the rest is reached by scrolling, and not at all in a wide formula's
+/// sideways scroll (`reg:sideways:`) or a box that clips on purpose (`reg:clip:`, made only by
+/// `kit::clipping`). Drawn math counts as text (`txt:math`).
+pub(super) fn no_text_cut_off(found: &[Found]) -> Vec<String> {
+	found
+		.iter()
+		.filter(|element| element.is(TEXTS))
+		.filter_map(|text| {
+			let holder = found.iter().filter(|other| other.is(&["ctl:", "reg:"]) && text.inside(other)).max_by_key(|other| other.path.len())?;
+			if holder.name.starts_with("reg:sideways:") || holder.name.starts_with("reg:clip:") {
+				return None;
+			}
+			let (t, h) = (text.bounds, holder.bounds);
+			let across = t.left() >= h.left() - px(SLACK) && t.right() <= h.right() + px(SLACK);
+			// Exempt vertical clipping only when a height glide sits strictly between the holder
+			// and this text, never for controls or nested regions inside a glide.
+			let glides_between = text.path[holder.path.len()..].iter().any(|id| matches!(id, ElementId::Name(name) if name.starts_with("glide:")));
+			let down = holder.name.starts_with("reg:scroll:") || glides_between || (t.top() >= h.top() - px(SLACK) && t.bottom() <= h.bottom() + px(SLACK));
+			(!(across && down)).then(|| format!("rule 3, cut off: {} in {}", text.shows(), holder.shows()))
+		})
+		.collect()
+}
+
+/// Rule 9: a lit space tab, with its crumb, lies across inside the space strip, so lighting one
+/// tab never makes the strip scroll or pushes the tab under Home and Ask.
+pub(super) fn lit_tab_in_strip(found: &[Found]) -> Vec<String> {
+	let Some(strip) = found.iter().find(|element| element.name == "reg:space-strip") else { return Vec::new() };
+	let (left, right) = (strip.bounds.left() - px(SLACK), strip.bounds.right() + px(SLACK));
+	found
+		.iter()
+		.filter(|element| element.name == "reg:lit-tab" && element.inside(strip) && (element.bounds.left() < left || element.bounds.right() > right))
+		.map(|lit| format!("rule 9, the lit tab reaches outside the space strip: {} in {}", lit.shows(), strip.shows()))
+		.collect()
+}
+
+/// Rule 8: the choice tiles of one line are all as tall as its tallest.
+pub(super) fn choice_tiles_level(found: &[Found]) -> Vec<String> {
+	let tiles: Vec<&Found> = found
+		.iter()
+		.filter(|tile| {
+			tile.name
+				.strip_prefix("ctl:lesson:choice-")
+				.or_else(|| tile.name.strip_prefix("reg:lesson:choice-"))
+				.is_some_and(|at| at.parse::<usize>().is_ok())
+		})
+		.collect();
+	let mut breaches = Vec::new();
+	for (at, tile) in tiles.iter().enumerate() {
+		for other in &tiles[at + 1..] {
+			let one_line = (f32::from(tile.bounds.top()) - f32::from(other.bounds.top())).abs() < SLACK;
+			if one_line && (f32::from(tile.bounds.size.height) - f32::from(other.bounds.size.height)).abs() >= SLACK {
+				breaches.push(format!("rule 8, tiles of one line differ in height: {} and {}", tile.shows(), other.shows()));
+			}
+		}
+	}
+	breaches
+}
+
+/// Whether the content of the scrolling region `region` reaches past its top or its bottom.
+fn overflows(found: &[Found], region: &Found) -> bool {
+	let (top, bottom) = (f32::from(region.bounds.top()) - SLACK, f32::from(region.bounds.bottom()) + SLACK);
+	found.iter().filter(|element| element.inside(region)).any(|element| f32::from(element.bounds.top()) < top || f32::from(element.bounds.bottom()) > bottom)
+}
+
+/// How far the content of the scrolling region `region` reaches past its top and its bottom, together.
+fn overflow(found: &[Found], region: &Found) -> f32 {
+	let inside = found.iter().filter(|element| element.inside(region));
+	let (top, bottom) = inside.fold((f32::from(region.bounds.top()), f32::from(region.bounds.bottom())), |(top, bottom), element| (top.min(f32::from(element.bounds.top())), bottom.max(f32::from(element.bounds.bottom()))));
+	(f32::from(region.bounds.top()) - top) + (bottom - f32::from(region.bounds.bottom()))
+}
+
+/// Whether `track` is the scrollbar gutter of `region`: just right of it, from its top.
+fn gutter_of(track: &Found, region: &Found) -> bool {
+	(f32::from(region.bounds.right()) - f32::from(track.bounds.left())).abs() < SLACK && (f32::from(region.bounds.top()) - f32::from(track.bounds.top())).abs() < SLACK
+}
+
+fn is_track(element: &Found) -> bool {
+	element.region_base().strip_prefix("reg:") == Some(SCROLL_TRACK)
+}
+
+/// Rule 11: a region with edge fades that scrolls by less than two fade bands nearly fits, and a
+/// control only partly shown in it is cut by a fade the learner has no reason to scroll past, as a
+/// key half under the bottom fade of a panel a few points too short. Drag grips are skipped as in
+/// rule 12, and so is a control taller than two fade bands (a whole diagram that opens on a click),
+/// since the fade hides only a sliver of it.
+pub(super) fn almost_fits(found: &[Found]) -> Vec<String> {
+	let mut breaches = Vec::new();
+	for region in found.iter().filter(|element| element.is(&["reg:scroll:"])) {
+		let over = overflow(found, region);
+		if over <= SLACK || over >= 2. * DITHER_BAND || !found.iter().any(|track| is_track(track) && gutter_of(track, region)) {
+			continue;
+		}
+		for control in found.iter().filter(|element| element.is(&["ctl:"]) && !element.name.ends_with("resize") && element.inside(region)) {
+			let (shown, whole) = (f32::from(control.shown.size.height), f32::from(control.bounds.size.height));
+			if whole <= 2. * DITHER_BAND && shown > SLACK && shown < whole - SLACK {
+				breaches.push(format!("rule 11, almost fits: {} scrolls {over:.1} pt, so {} is cut", region.shows(), control.shows()));
+			}
+		}
+	}
+	breaches
+}
+
+/// Rule 10: while a `reg:scroll:` region's content overflows it, so its scrollbar shows, no control
+/// or text lies on the bar, the right `SCROLLBAR_W` of the gutter just right of the region.
+/// Every gutter must stand just right of a region, or the rule could not see it.
+pub(super) fn under_the_scrollbar(found: &[Found]) -> Vec<String> {
+	let mut breaches = Vec::new();
+	for track in found.iter().filter(|element| is_track(element)) {
+		// A gutter beside no region would leave this rule and rule 11 blind to it, so it is a breach.
+		let Some(region) = found.iter().filter(|element| element.is(&["reg:scroll:"])).find(|region| gutter_of(track, region)) else {
+			breaches.push(format!("rule 10, a scrollbar's gutter stands beside no scrolling region, so rules 10 and 11 cannot read it: {}", track.shows()));
+			continue;
+		};
+		if !overflows(found, region) {
+			continue;
+		}
+		let t = track.bounds;
+		let bar = Bounds::from_corners(point(t.right() - px(SCROLLBAR_W), t.top()), t.bottom_right());
+		for element in found.iter().filter(|element| element.is(CONTROLS_AND_TEXTS) && overlap(element.shown, bar)) {
+			breaches.push(format!("rule 10, under the scrollbar of {}: {}", region.shows(), element.shows()));
+		}
+	}
+	breaches
+}
+
+/// Rule 12: a control lies on no region it is not inside, as a key placed over a picture would.
+/// A region inside the control is its own, a floating region is compared as in rule 2, and a drag
+/// grip (a control named `...resize`, a few points wide) lies on the edge of the panel it resizes.
+pub(super) fn control_over_region(found: &[Found]) -> Vec<String> {
+	let mut breaches = Vec::new();
+	for control in found.iter().filter(|element| element.is(&["ctl:"]) && !element.name.ends_with("resize")) {
+		for region in found.iter().filter(|element| element.is(REGIONS)) {
+			if floats_in(control) == floats_in(region) && !control.inside(region) && !region.inside(control) && overlap(control.shown, region.shown) {
+				breaches.push(format!("rule 12, a control over a region it is not in: {} over {}", control.shows(), region.shows()));
+			}
+		}
+	}
+	breaches
+}
+
+/// Each pop-up drawn open: its key (`reg:pop-key:<id>`), its own region (`reg:hang:<id>` when it
+/// hangs from a bar, `reg:popup:<id>` when it floats) and whether it hangs.
+fn pop_ups(found: &[Found]) -> impl Iterator<Item = (&Found, &Found, bool)> {
+	found.iter().filter(|element| element.is(&["reg:pop-key:"])).filter_map(|key| {
+		let id = &key.name["reg:pop-key:".len()..];
+		let (hang, float) = (format!("reg:hang:{id}"), format!("reg:popup:{id}"));
+		let popup = found.iter().find(|element| element.name == hang || element.name == float)?;
+		Some((key, popup, popup.name == hang))
+	})
+}
+
+/// Rule 13: a pop-up opened from a key in a bar hangs from it as Tauri's `.lh-hang` does: its
+/// surface starts at the lower edge of the bar that holds the key, and its left or right side lines
+/// up with the key's, unless the window's edge pushed it in. A hanging pop-up whose key sits in no
+/// bar, or that draws no menu or card, is a breach too, so the rule never passes what it cannot read.
+pub(super) fn hanging(found: &[Found], window: Size<Pixels>) -> Vec<String> {
+	// Each line of a two-line top bar is a bar of its own, so the bar holding a key is the
+	// smallest one around it.
+	let bars: Vec<&Found> = found.iter().filter(|element| Bar::ALL.iter().any(|bar| element.region_base().strip_prefix("reg:") == Some(bar.name()))).collect();
+	let near = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() < SLACK;
+	let mut breaches = Vec::new();
+	for (key, popup, _) in pop_ups(found).filter(|(_, _, hangs)| *hangs) {
+		let middle = key.bounds.center().y;
+		let holder = bars.iter().filter(|bar| bar.bounds.top() <= middle && middle <= bar.bounds.bottom()).min_by(|a, b| f32::from(a.bounds.size.height).total_cmp(&f32::from(b.bounds.size.height)));
+		let Some(edge) = holder.map(|bar| bar.bounds.bottom()) else {
+			breaches.push(format!("rule 13, a hanging pop-up's key sits in no bar: {}", key.shows()));
+			continue;
+		};
+		let Some(surface) = found.iter().find(|element| element.inside(popup) && element.is(&["reg:menu:", "reg:card:"])) else {
+			breaches.push(format!("rule 13, a hanging pop-up draws no menu or card: {}", popup.shows()));
+			continue;
+		};
+		let (s, k) = (surface.bounds, key.bounds);
+		if !near(s.top(), edge) {
+			breaches.push(format!("rule 13, a pop-up from a key in a bar does not start at the bar's lower edge {:.1}: {} under {}", f32::from(edge), surface.shows(), key.shows()));
+		}
+		let lined_up = near(s.left(), k.left()) || near(s.right(), k.right());
+		let pushed_in = near(s.left(), POPUP_EDGE) || near(s.right(), window.width - POPUP_EDGE);
+		if !lined_up && !pushed_in {
+			breaches.push(format!("rule 13, a pop-up from a key in a bar is not lined up with its key: {} under {}", surface.shows(), key.shows()));
+		}
+	}
+	breaches
+}
+
+/// Rule 14: a pop-up never covers the key that opened it; with no room under the key it opens above.
+pub(super) fn key_in_sight(found: &[Found]) -> Vec<String> {
+	pop_ups(found)
+		.filter(|(key, popup, _)| overlap(key.bounds, popup.bounds))
+		.map(|(key, popup, _)| format!("rule 14, a pop-up covers the key that opened it: {} over {}", popup.shows(), key.shows()))
+		.collect()
+}
+
+/// Rule 5: the page area is as wide as the frame says it is, and the page was composed for the
+/// width class of that room, which is `class`.
+pub(super) fn room(found: &[Found], predicted: Pixels, class: Width) -> Vec<String> {
+	let Some(page) = found.iter().find(|element| element.region_base() == "reg:page") else { return vec!["rule 5: no page area".to_owned()] };
+	let mut breaches = Vec::new();
+	let drawn = page.bounds.size.width;
+	if (f32::from(drawn) - f32::from(predicted)).abs() > 1. {
+		breaches.push(format!("rule 5, the page area is {:.1} wide, not {:.1}: {}", f32::from(drawn), f32::from(predicted), page.shows()));
+	}
+	if Width::of(drawn) != class {
+		breaches.push(format!("rule 5, the page area of {:.1} is {:?}, not {class:?}", f32::from(drawn), Width::of(drawn)));
+	}
+	// A page names the width it was composed for at the end of its region's id.
+	let composed = format!(":{}", class.name());
+	if !found.iter().any(|element| element.is(REGIONS) && element.region_base().ends_with(&composed) && element.inside(page)) {
+		breaches.push(format!("rule 5, the page was not composed as {}", class.name()));
+	}
+	breaches
+}
+
+/// Rule 6: an open Activity is beside the page, `beside` wide, or in the page's place, `taken`
+/// wide, as `room` says; and "Hide" stands in the close key's place exactly where the room says
+/// the page is squeezed or gone.
+pub(super) fn activity(found: &[Found], room: Option<ActivityRoom>, beside: Pixels, taken: Pixels) -> Vec<String> {
+	let named = |name: &str| found.iter().find(|element| element.region_base() == name);
+	let (activity, page) = (named("reg:activity"), named("reg:page"));
+	let wide = |element: &Found, width: Pixels| (f32::from(element.bounds.size.width) - f32::from(width)).abs() <= 1.;
+	let mut breaches = Vec::new();
+	match (room, activity) {
+		(None, None) => {}
+		(None, Some(activity)) => breaches.push(format!("rule 6, Activity is drawn while closed: {}", activity.shows())),
+		(Some(_), None) => breaches.push("rule 6, Activity is open and not drawn".to_owned()),
+		(Some(ActivityRoom::Beside { .. }), Some(activity)) => {
+			if !page.is_some_and(|page| activity.bounds.left() >= page.bounds.right()) || !wide(activity, beside) {
+				breaches.push(format!("rule 6, Activity is not {:.1} wide beside the page: {}", f32::from(beside), activity.shows()));
+			}
+		}
+		(Some(ActivityRoom::TakesPage), Some(activity)) => {
+			if page.is_some() || !wide(activity, taken) {
+				breaches.push(format!("rule 6, Activity does not take the page's {:.1}: {}", f32::from(taken), activity.shows()));
+			}
+		}
+	}
+	let hides = room.is_some_and(ActivityRoom::hides);
+	for (key, wanted) in [("ctl:activity:hide", hides), ("ctl:activity:close", room.is_some() && !hides)] {
+		if named(key).is_some() != wanted {
+			breaches.push(format!("rule 6, {key} is {}", if wanted { "missing" } else { "drawn where it should not be" }));
+		}
+	}
+	breaches
+}
+
+/// The tallest empty band, top to bottom, between two boxes that none of them crosses, naming the
+/// box above and the box below. Room above the first box and under the last does not count.
+fn empty_band<'a>(boxes: &[(&'a str, f32, f32)]) -> Option<(f32, &'a str, &'a str)> {
+	let mut sorted = boxes.to_vec();
+	sorted.sort_by(|a, b| a.1.total_cmp(&b.1));
+	let first = *sorted.first()?;
+	let mut above = first;
+	let mut best: Option<(f32, &'a str, &'a str)> = None;
+	for &(name, top, bottom) in &sorted[1..] {
+		let gap = top - above.2;
+		if gap > 0. && best.is_none_or(|(was, _, _)| gap > was) {
+			best = Some((gap, above.0, name));
+		}
+		if bottom > above.2 {
+			above = (name, top, bottom);
+		}
+	}
+	best
+}
+
+fn is_hollow(band: f32, height: f32) -> bool {
+	band > HOLLOW_LEAST.max(HOLLOW_SHARE * height)
+}
+
+/// Hollow box: a region at least 160 by 120 pt has no empty band taller than 160 pt and than 35%
+/// of its height between two things it draws, unless it explicitly says why with `reg_fills`.
+pub(super) fn hollow_boxes(found: &[Found]) -> Vec<String> {
+	let mut breaches = Vec::new();
+	for region in found.iter().filter(|element| element.is(REGIONS)) {
+		if region.fills_reason().is_some_and(|why| !why.trim().is_empty()) {
+			continue;
+		}
+		let box_ = region.shown;
+		let (width, height) = (f32::from(box_.size.width), f32::from(box_.size.height));
+		if width < BOX_MIN_WIDTH || height < BOX_MIN_HEIGHT {
+			continue;
+		}
+		let drawn: Vec<(&str, f32, f32)> = found
+			.iter()
+			.filter(|item| {
+				item.inside(region)
+					&& (item.is(CONTROLS_AND_TEXTS)
+						|| (item.is(REGIONS) && !found.iter().any(|child| child.inside(item) && child.is(CONTROLS_AND_TEXTS))))
+			})
+			.filter_map(|item| {
+				let part = item.shown.intersect(&box_);
+				(part.size.width > px(0.) && part.size.height > px(0.)).then(|| (item.name.as_str(), f32::from(part.top()), f32::from(part.bottom())))
+			})
+			.collect();
+		if let Some((band, above, below)) = empty_band(&drawn)
+			&& is_hollow(band, height)
+		{
+			breaches.push(format!("hollow box: {} is {height:.0} pt tall with an empty band of {band:.0} pt ({:.0}%) between {above} and {below}", region.shows(), 100. * band / height));
+		}
+	}
+	breaches
+}
+
+/// Tab reach ring check: a control's focus ring (drawn `outside` beyond its bounds) lies inside
+/// the window across, and down unless the control scrolls.
+pub(super) fn ring_inside_the_window(name: &str, bounds: Bounds<Pixels>, scrolls: bool, outside: Pixels, window: Size<Pixels>) -> Option<String> {
+	let (left, right) = (f32::from(bounds.left() - outside), f32::from(bounds.right() + outside));
+	let (top, bottom) = (f32::from(bounds.top() - outside), f32::from(bounds.bottom() + outside));
+	let across = left >= -SLACK && right <= f32::from(window.width) + SLACK;
+	let down = scrolls || (top >= -SLACK && bottom <= f32::from(window.height) + SLACK);
+	(!(across && down)).then(|| format!("tab reach, focus ring outside the window: {name} ring at x {left:.1} to {right:.1}, y {top:.1} to {bottom:.1}"))
+}
+
+#[cfg(test)]
+mod tests {
+	use gpui_kit::size;
+
+	use super::*;
+
+	fn found_item(name: &str, path: &[&str], (x, y, w, h): (f32, f32, f32, f32)) -> Found {
+		let bounds = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+		let path: Vec<ElementId> = path.iter().map(|part| ElementId::Name((*part).to_owned().into())).collect();
+		let around = path[..path.len().saturating_sub(1)].iter().filter_map(kit_name).collect();
+		Found { name: name.to_owned(), around, path, bounds, shown: bounds, clipped_move: false }
+	}
+
+	#[test]
+	fn cut_off_math_fails_unless_it_scrolls_sideways_or_its_box_clips_on_purpose() {
+		let wide_math_in = |holder: &str| {
+			vec![found_item(holder, &[holder], (0., 0., 300., 40.)), found_item("txt:math", &[holder, "txt:math"], (0., 0., 520., 30.))]
+		};
+		assert_eq!(no_text_cut_off(&wide_math_in("reg:lesson:card")).len(), 1, "math past its card fails");
+		assert!(no_text_cut_off(&wide_math_in("reg:sideways:math-1-0")).is_empty(), "a formula's own sideways scroll lets it through");
+		assert!(no_text_cut_off(&wide_math_in("reg:clip:lesson:answered-0")).is_empty(), "a deliberate clip lets it through");
+		assert_eq!(no_text_cut_off(&wide_math_in("reg:pan:cheat-sheet:plane")).len(), 1, "a pan surface is no exemption");
+	}
+
+	#[test]
+	fn a_clip_name_is_set_only_with_its_clip() {
+		let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+		let mut bare = Vec::new();
+		let mut dirs = vec![src];
+		while let Some(dir) = dirs.pop() {
+			for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+				let path = entry.path();
+				if path.is_dir() {
+					dirs.push(path);
+				} else if std::fs::read_to_string(&path).is_ok_and(|text| text.contains(".id(reg(\"clip:") || text.contains(".id(reg(&format!(\"clip:")) {
+					bare.push(path.display().to_string());
+				}
+			}
+		}
+		assert!(bare.is_empty(), "name a clipping box with kit::clipping, which also clips: {bare:?}");
+	}
+
+	#[test]
+	fn hollow_box_catches_stretched_boxes_and_exempts_only_stated_fills() {
+		let card = |name: &str| {
+			vec![
+				found_item(name, &[name], (0., 0., 400., 600.)),
+				found_item("txt:card:title", &[name, "txt:card:title"], (16., 16., 200., 24.)),
+				found_item("ctl:card:ok", &[name, "ctl:card:ok"], (16., 550., 80., 32.)),
+			]
+		};
+		assert_eq!(hollow_boxes(&card("reg:card")).len(), 1, "a tall empty band between title and foot fails");
+		assert!(hollow_boxes(&card("reg:card|fills=keeps actions at the foot")).is_empty(), "a stated fills reason lets it through");
+		assert_eq!(hollow_boxes(&card("reg:card|fills=")).len(), 1, "an empty fills reason is not exempted");
+		assert_eq!(hollow_boxes(&card("reg:card|fills=   ")).len(), 1, "a blank fills reason is not exempted");
+		let compact = vec![
+			found_item("reg:card", &["reg:card"], (0., 0., 400., 220.)),
+			found_item("txt:card:title", &["reg:card", "txt:card:title"], (16., 16., 200., 24.)),
+			found_item("ctl:card:ok", &["reg:card", "ctl:card:ok"], (16., 160., 80., 32.)),
+		];
+		assert!(hollow_boxes(&compact).is_empty(), "a band under 160 pt is not hollow");
+		let one = vec![
+			found_item("reg:card", &["reg:card"], (0., 0., 400., 600.)),
+			found_item("txt:card:only", &["reg:card", "txt:card:only"], (16., 240., 200., 24.)),
+		];
+		assert!(hollow_boxes(&one).is_empty(), "a box with one item has no band between two");
+	}
+
+	#[test]
+	fn under_the_scrollbar_catches_a_key_on_the_bar_only_while_the_region_overflows() {
+		let scroller = |content_h: f32, key: (f32, f32, f32, f32)| {
+			vec![
+				found_item("reg:list", &["reg:list"], (0., 0., 412., 300.)),
+				found_item("reg:scroll:list", &["reg:list", "reg:scroll:list"], (0., 0., 400., 300.)),
+				found_item("txt:list:row", &["reg:list", "reg:scroll:list", "txt:list:row"], (0., 0., 400., content_h)),
+				found_item("reg:scroll-track", &["reg:list", "reg:scroll-track"], (400., 0., 12., 300.)),
+				found_item("ctl:list:more", &["reg:list", "ctl:list:more"], key),
+			]
+		};
+		let on_bar = (380., 10., 30., 20.);
+		assert_eq!(under_the_scrollbar(&scroller(900., on_bar)).len(), 1, "a key on the bar of a list that scrolls fails");
+		assert!(under_the_scrollbar(&scroller(200., on_bar)).is_empty(), "no bar shows while nothing overflows");
+		assert!(under_the_scrollbar(&scroller(900., (360., 10., 40., 20.))).is_empty(), "a key that ends where the gutter starts is clear");
+	}
+
+	#[test]
+	fn almost_fits_catches_a_key_cut_by_a_region_a_few_points_too_short() {
+		let panel = |content_h: f32, key: (f32, f32, f32, f32), shown_h: f32| {
+			let mut key = found_item("ctl:panel:next", &["reg:panel", "reg:scroll:panel", "ctl:panel:next"], key);
+			key.shown.size.height = px(shown_h);
+			vec![
+				found_item("reg:panel", &["reg:panel"], (0., 0., 400., 300.)),
+				found_item("reg:scroll:panel", &["reg:panel", "reg:scroll:panel"], (0., 0., 400., 300.)),
+				found_item("txt:panel:words", &["reg:panel", "reg:scroll:panel", "txt:panel:words"], (0., 0., 400., content_h)),
+				found_item("reg:scroll-track", &["reg:panel", "reg:scroll-track"], (400., 0., 12., 300.)),
+				key,
+			]
+		};
+		assert_eq!(almost_fits(&panel(320., (0., 280., 120., 40.), 20.)).len(), 1, "a key half under the foot of a region 20 pt too short fails");
+		assert!(almost_fits(&panel(320., (0., 200., 120., 40.), 40.)).is_empty(), "a key shown whole is fine");
+		assert!(almost_fits(&panel(900., (0., 280., 120., 40.), 20.)).is_empty(), "a region with a long way to scroll is read by scrolling");
+		assert!(almost_fits(&panel(300., (0., 200., 120., 40.), 40.)).is_empty(), "a region that fits has nothing cut");
+		assert!(almost_fits(&panel(320., (0., 100., 400., 210.), 200.)).is_empty(), "a tall control with a sliver under the fade is still seen");
+		let mut no_fades = panel(320., (0., 280., 120., 40.), 20.);
+		no_fades.retain(|element| !is_track(element));
+		assert!(almost_fits(&no_fades).is_empty(), "a region with no edge fades is not dimmed where it cuts");
+	}
+
+	#[test]
+	fn control_over_region_catches_a_key_laid_on_a_picture_it_is_not_in() {
+		let figure = |key_path: &[&str]| {
+			vec![
+				found_item("reg:figure", &["reg:figure"], (0., 0., 400., 300.)),
+				found_item("reg:figure:image", &["reg:figure", "reg:figure:image"], (0., 40., 400., 260.)),
+				found_item("ctl:figure:enlarge", key_path, (300., 50., 90., 26.)),
+			]
+		};
+		assert_eq!(control_over_region(&figure(&["reg:figure", "ctl:figure:enlarge"])).len(), 1, "a key placed over the picture fails");
+		assert!(control_over_region(&figure(&["reg:figure", "reg:figure:image", "ctl:figure:enlarge"])).is_empty(), "a key inside the region it lies on is its own");
+	}
+
+	/// A box as `found_item` takes it: x, y, width, height.
+	type At = (f32, f32, f32, f32);
+
+	/// The bars given, a key `reg:pop-key:m` and the menu `reg:menu:m` hanging from it.
+	fn hanging_menu(bars: &[(&str, At)], key: At, menu: At) -> Vec<Found> {
+		let mut found: Vec<Found> = bars.iter().map(|(name, at)| found_item(name, &[name], *at)).collect();
+		found.push(found_item("reg:pop-key:m", &["reg:pop-key:m"], key));
+		found.push(found_item("reg:hang:m", &["reg:hang:m"], menu));
+		found.push(found_item("reg:menu:m", &["reg:hang:m", "reg:menu:m"], menu));
+		found
+	}
+
+	#[test]
+	fn hanging_catches_a_menu_off_its_bar_or_its_key() {
+		let window = size(px(1200.), px(800.));
+		let bar = [("reg:top-bar", (0., 0., 1200., 48.))];
+		let key = (1000., 6., 60., 36.);
+		assert!(hanging(&hanging_menu(&bar, key, (810., 48., 250., 200.)), window).is_empty(), "a menu at the bar's edge with its right side on the key's passes");
+		assert_eq!(hanging(&hanging_menu(&bar, key, (810., 52., 250., 200.)), window).len(), 1, "a menu 4 pt under the bar's edge fails");
+		assert_eq!(hanging(&hanging_menu(&bar, key, (800., 48., 250., 200.)), window).len(), 1, "a menu lined up with neither side of its key fails");
+		let by_the_edge = (1150., 6., 50., 36.);
+		assert!(hanging(&hanging_menu(&bar, by_the_edge, (942., 48., 250., 200.)), window).is_empty(), "a menu the window's edge pushed in passes");
+	}
+
+	#[test]
+	fn hanging_reads_the_line_of_a_two_line_bar_that_holds_the_key() {
+		let window = size(px(800.), px(800.));
+		let bars = [("reg:top-bar", (0., 0., 800., 96.)), ("reg:top-bar:upper", (0., 0., 800., 48.)), ("reg:top-bar:lower", (0., 48., 800., 48.))];
+		let key = (600., 6., 60., 36.);
+		assert!(hanging(&hanging_menu(&bars, key, (410., 48., 250., 200.)), window).is_empty(), "a menu at the edge of the key's line passes");
+		assert_eq!(hanging(&hanging_menu(&bars, key, (410., 96., 250., 200.)), window).len(), 1, "a menu at the edge of the whole bar fails");
+	}
+
+	#[test]
+	fn hanging_reports_a_key_in_no_bar_and_leaves_floating_pop_ups_alone() {
+		let window = size(px(1200.), px(800.));
+		let bar = [("reg:top-bar", (0., 0., 1200., 48.))];
+		let below_the_bar = (600., 300., 60., 36.);
+		assert_eq!(hanging(&hanging_menu(&bar, below_the_bar, (410., 336., 250., 200.)), window).len(), 1, "a hanging menu whose key sits in no bar fails");
+		let mut floating = hanging_menu(&bar, below_the_bar, (600., 340., 250., 200.));
+		for element in &mut floating {
+			element.name = element.name.replace("reg:hang:", "reg:popup:");
+		}
+		assert!(hanging(&floating, window).is_empty(), "a floating pop-up is not rule 13's");
+	}
+
+	#[test]
+	fn key_in_sight_catches_a_pop_up_over_its_key() {
+		let pop_up = |at: At| vec![found_item("reg:pop-key:f", &["reg:pop-key:f"], (100., 100., 80., 32.)), found_item("reg:popup:f", &["reg:popup:f"], at)];
+		assert_eq!(key_in_sight(&pop_up((100., 120., 250., 200.))).len(), 1, "a pop-up drawn over its key fails");
+		assert!(key_in_sight(&pop_up((100., 136., 250., 200.))).is_empty(), "a pop-up 4 pt under its key passes");
+		assert!(key_in_sight(&pop_up((100., 0., 250., 96.))).is_empty(), "a pop-up 4 pt above its key passes");
+	}
+
+	#[test]
+	fn ring_inside_the_window_catches_controls_hugging_the_edge() {
+		let window = size(px(800.), px(600.));
+		let inset = Bounds::new(point(px(8.), px(8.)), size(px(100.), px(32.)));
+		assert!(ring_inside_the_window("ctl:p:ok", inset, false, px(2.), window).is_none());
+		let edge = Bounds::new(point(px(0.), px(8.)), size(px(100.), px(32.)));
+		assert!(ring_inside_the_window("ctl:p:edge", edge, false, px(2.), window).is_some(), "a control at x=0 pushes its 2 pt ring outside");
+		let below = Bounds::new(point(px(8.), px(700.)), size(px(100.), px(32.)));
+		assert!(ring_inside_the_window("ctl:p:below", below, false, px(2.), window).is_some());
+		assert!(ring_inside_the_window("ctl:p:below", below, true, px(2.), window).is_none(), "a scrolling control checks across only");
+	}
+}

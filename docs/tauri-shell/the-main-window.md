@@ -7,7 +7,7 @@
 | Color | `appearance.background` from `<data>/settings.json`, read for each new window, else Graphite `#0c0c0c`. |
 | Title | `godspeed`, then the page's `document.title` (empty and unchanged titles skipped). |
 | Mac title bar | `TitleBarStyle::Overlay`, `hidden_title(true)`, `traffic_light_position(16, 25)`. |
-| Windows and Linux title bar | The system title bar. The menu bar is hidden after build; a lone Alt press and release toggles it. |
+| Windows and Linux title bar | The system title bar. The menu bar is hidden after build; a lone Alt press and release toggles it (Alt pressed with any other key in between does nothing). |
 | First paint | Starts hidden on `boot/index.html`, a blank page with no background. Moves to the app once the server is ready; `show_window` shows it. |
 | Show fallback | 5 s after the first finished load of an app page, the shell shows a window still hidden. |
 | Other settings | `zoom_hotkeys_enabled(false)`, `disable_drag_drop_handler()`, and on the Mac `allow_link_preview(false)`. |
@@ -15,6 +15,25 @@
 | Debug builds | Mac: `data_store_identifier(*b"godspeed-dev-web")`. Windows and Linux: `data_directory(<userData>/webview)`. A debug build never shares localStorage or cookies with the installed app. |
 
 The window is built by `window::create`: the shim, the navigation and new-window rules, downloads, the window color, the page's own drops, the Windows browser arguments and the debug profile above, and `allow_link_preview(false)` on the Mac.
+
+### The gpui app's title bar on Windows and Linux
+
+The gpui app (`crates/app`) has no system title bar on Windows: its top bar is the window's top edge. On Linux the system draws one where it can (KDE, X11); GNOME on Wayland draws none.
+
+| Part | What it does | Code |
+|---|---|---|
+| Menu row | A lone Alt shows a 32 px row above the top bar, which moves the page down. It holds the menus of `os::menus` (godspeed, Edit, View, Window, Help) as bar words, each opening the app's own hanging menu with the item's key beside it. Alt again, Esc or a pick hides it. | `crates/app/src/look/quiet/menu_row.rs`, `crates/app/src/frame/menu_row.rs` |
+| Window keys | Minimize, maximize (restore when maximized) and close at the right end of the top bar: always on Windows, and on Linux only when the system draws no title bar. On Windows each key is also the system's own button area (`WindowControlArea`), so a mouse press there is the system's own button press, snap layouts included; the key itself answers only the keyboard. Elsewhere the key runs the Window menu's actions. Close Window, from a key or a menu, runs the same close hook as the system close (`Frame::close_window`, then `finish_window_close`). Zoom restores a maximized window; on Windows, whose gpui zoom only maximizes, through `crates/app/src/os/win_window.rs`. | `crates/app/src/look/quiet/top_bar/window_keys.rs`, `crates/app/src/frame/window.rs` |
+
+### The gpui app's title bar drag on the Mac
+
+The gpui app's window opens with `app_owns_titlebar_drag` (`main_window_options` in `crates/app/src/frame/window.rs`), so AppKit never moves the window from its title bar strip, the top 28 pt. Left to AppKit, a click on a tab in that strip that slides a point while pressed would move the window. Only the parts below move it, each through `frame::window::drags` (press and drag moves, a double click does what System Settings asks of a title bar double click) or `kit::title_strip`.
+
+| Screen | What moves the window | Code |
+|---|---|---|
+| Every page | The top bar's plain parts: the traffic light gutter, the date, the clock and the space after the tabs. The tabs and words do not. | `crates/app/src/look/quiet/top_bar.rs` |
+| First run (no top bar) | A 28 pt strip at the top. The content scrolls below it, so no control sits under it. | `crates/app/src/kit/onboarding.rs` |
+| A dialog or the full picture open | A strip over the bar (at least 28 pt). A press that slides 3 px moves the window and leaves the layer open; a plain click does what a press on the layer does. | `crates/app/src/kit/title_strip.rs` |
 
 ### Mac traffic lights
 
@@ -131,5 +150,15 @@ Blob downloads (demo and visual cards, Export as Markdown) show a save dialog. O
 ### Printing
 
 Mac: `print_pdf(path)` canonicalizes the path and refuses anything that is not a `.pdf` file inside the data folder. It prints the PDF with PDFKit as a sheet on the main window, scaled to fit, on a copy of the shared print info. Windows and Linux keep the page's pdf.js and `window.print()` path; the `print` capability grants `core:webview:allow-print` there.
+
+The gpui app (`crates/app`) prints a cheat sheet through `os::print::print_pdf`, and Print stays busy until the dialog closes. The services hand out every sheet's PDF inside the cheat sheets folder of the godspeed folder in use (`sheet_pdf_file` copies a sheet's own PDF there when it was made under an earlier godspeed folder). Before printing, on every system, `os::print::printable` takes the file's real path and refuses anything that is not a `.pdf` file inside that folder (`cheat_sheets_dir`): "Only a cheat sheet's PDF in the godspeed folder can be printed."
+
+| System | What opens | Code |
+|---|---|---|
+| Mac | The PDFKit sheet, as above. | `crates/app/src/os/mac/print.rs` |
+| Windows | The system print dialog (`PrintDlgExW`) over the window: printer, pages and copies. Each chosen page is drawn by pdfium at the printer's resolution, up to 300 dpi, and placed at its own size, scaled down only to fit and centered. The dialog and the printer run on a thread of their own. | `crates/app/src/os/print/win.rs` |
+| Linux | The desktop's print portal (`org.freedesktop.portal.Print`): `PreparePrint` shows the dialog over the window, then `Print` hands the portal the PDF with the chosen settings. | `crates/app/src/os/print/linux.rs` |
+
+On Windows and Linux, when the dialog cannot open (no print portal, a dialog error), the PDF opens in the default viewer instead and the reason is logged as `[print]`. Cancelling the dialog prints nothing and shows nothing. A failure after the learner chose Print shows under the sheet as "Couldn't print: …".
 
 The app icon is in [magnifier-menu-bar-and-icon.md](magnifier-menu-bar-and-icon.md#app-icon).

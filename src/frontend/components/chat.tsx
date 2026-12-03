@@ -496,7 +496,6 @@ export function Chat({
 		statement: problemStatementOf(activeProblem.input, activeProblem.details),
 		piece: problemPiece,
 		choices: problemChoices,
-		line: !openProblem && practice ? `Problem ${practice.blocks.length}` : null,
 		part: openProblem ? (problems?.part ?? null) : null,
 		sent: activeProblem.sent,
 	};
@@ -513,10 +512,9 @@ export function Chat({
 						toolCallId: held.toolCallId,
 						statement: problemStatementOf(held.input, held.details),
 						piece: problemPieceOf(held.details),
-						line: problems === null && practice ? `Problem ${practice.finished + (held.discarded ? 1 : 0)}` : null,
 						discarded: held.discarded,
 					}),
-		[held, problems, practice],
+		[held],
 	);
 	const opens = bookOpen({ question: pending ? (pending.appPosed?.kind === "review" ? "review" : "teacher") : null, problem: problem !== null, held: held !== null });
 	// The desk in the lesson text, also while it leaves: the book waits for it. Whether it lays the page it reads there.

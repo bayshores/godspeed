@@ -1,0 +1,564 @@
+//! The lesson's keys, pressed as a learner would: each one changes the lesson as it says, sends
+//! answers/steers/approvals, leads to the page it names, or leaves the lesson where it is.
+
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, ScrollDelta, SharedString, point, px, size};
+use gs_base::clock;
+use gs_core::session::turn_cause::TurnCause;
+
+use super::lesson_fixture::{self, CHAT_ID, SPACE, choice_right};
+use super::lesson_views::{load_arrival, play_for, type_in};
+use super::reach::click_in_sight;
+use super::{open, settle, views};
+use crate::derive::learner_files::LearnerFile;
+use crate::derive::lesson::Verdict;
+use crate::frame::Frame;
+use crate::headless;
+use crate::kit::pan_zoom::view_id;
+use crate::kit::{ctl, reg};
+use crate::look::ActiveLook as _;
+use crate::motion::moment::Moment;
+use crate::pages::lesson::{Answer, Block, Enlarged, LessonPage, Waits, Work};
+use crate::pages::lesson_next::NextKey;
+use crate::pages::lesson_panels::LessonDialogKind;
+use crate::pages::lesson_state::TRY_ASKING;
+use crate::records::lesson::StepJump;
+use crate::derive::lesson_dock::DockPanelKind;
+use crate::view_state::{PLAN_OPEN_KEY, dock_key};
+use gs_json::Json;
+use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, ProblemListItem, VisualFigure};
+use crate::pages::{Place, SpacePage};
+
+const WIDE: f32 = 1500.;
+
+struct Opened {
+	cx: HeadlessAppContext,
+	window: AnyWindowHandle,
+	frame: Entity<Frame>,
+	page: Entity<LessonPage>,
+}
+
+impl Opened {
+	fn at(width: f32) -> Opened {
+		let (mut cx, window, frame) = open(width, |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+		let page = load_arrival(&mut cx, &frame);
+		play_for(&mut cx, window, 400);
+		Opened { cx, window, frame, page }
+	}
+
+	fn press_on(&mut self, page: &str, thing: &str) {
+		click_in_sight(&mut self.cx, self.window, ctl(page, thing));
+		settle(&mut self.cx, self.window);
+		self.cx.run_until_parked();
+	}
+
+	fn press(&mut self, thing: &str) {
+		self.press_on("lesson", thing);
+	}
+
+	fn place(&mut self) -> Place {
+		self.cx.update(|cx| self.frame.read(cx).place())
+	}
+
+	fn read<T>(&mut self, see: impl FnOnce(&LessonPage) -> T) -> T {
+		self.cx.update(|cx| see(self.page.read(cx)))
+	}
+
+	fn play(&mut self, ms: u64) {
+		play_for(&mut self.cx, self.window, ms);
+	}
+
+	fn busy(&mut self) -> bool {
+		self.read(LessonPage::busy)
+	}
+
+	fn plates(&mut self) -> Vec<String> {
+		self.read(|page| page.blocks.iter().filter_map(|block| if let Block::Plate(words, _) = block { Some(words.to_string()) } else { None }).collect())
+	}
+
+	fn sent(&mut self) -> Option<Answer> {
+		self.read(|page| match &page.waits {
+			Waits::Asking(asking) => asking.sent.as_ref().map(|(answer, _)| answer.clone()),
+			Waits::Nothing(_) => None,
+		})
+	}
+
+	fn shows(&mut self, id: ElementId) -> bool {
+		self.cx.update_window(self.window, |_, window, _| window.try_find(id).is_some_and(|found| found.visible())).unwrap()
+	}
+
+	fn bounds(&mut self, id: ElementId) -> Bounds<Pixels> {
+		self.cx.update_window(self.window, |_, window, _| window.find(id).bounds()).unwrap()
+	}
+
+	/// The share of the printed page's pixels that are near white, in a picture named `name`.
+	fn paper(&mut self, name: &str) -> f32 {
+		let figure = self.bounds(reg("lesson:figure-image"));
+		let window = self.cx.update_window(self.window, |_, window, _| Bounds::new(point(px(0.), px(0.)), window.viewport_size())).unwrap();
+		// Only the part inside the window is drawn.
+		let shown = figure.intersect(&window);
+		let picture = headless::picture(&mut self.cx, self.window, name);
+		let all = f32::from(shown.size.width) * f32::from(shown.size.height) * picture.scale * picture.scale;
+		1. - headless::differing(&picture, shown, image::Rgba([255, 255, 255, 255]), 40) as f32 / all
+	}
+}
+
+#[test]
+fn the_heads_keys_go_where_they_say_and_find_steps_through_the_text() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.press_on("nav", &format!("space-{SPACE}"));
+	assert_eq!(lesson.place(), Place::Space { id: SPACE.into(), page: SpacePage::Progress }, "the space's name did not open its Progress");
+	let mut lesson = Opened::at(WIDE);
+	lesson.press_on("head", "more");
+	assert!(matches!(lesson.place(), Place::SavedLesson(_)), "More left the lesson");
+	assert!(lesson.shows(reg("menu:lesson-more")), "More did not open the lesson's menu");
+	let mut lesson = Opened::at(WIDE);
+	lesson.press_on("head", "find");
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.input("positive", cx)).unwrap();
+	lesson.cx.run_until_parked();
+	let found = lesson.read(|page| page.find.as_ref().map(|find| (find.places.len(), find.at)));
+	assert!(matches!(found, Some((count, Some(0))) if count > 2), "find marked {found:?}");
+	headless::picture(&mut lesson.cx, lesson.window, "c-lesson-keys-find");
+	lesson.press_on("head", "find-after");
+	assert_eq!(lesson.read(|page| page.find.as_ref().and_then(|find| find.at)), Some(1));
+	lesson.press_on("head", "find-before");
+	assert_eq!(lesson.read(|page| page.find.as_ref().and_then(|find| find.at)), Some(0));
+	lesson.press_on("head", "find-close");
+	assert!(lesson.read(|page| page.find.is_none()), "the close key left find open");
+}
+
+#[test]
+fn the_plan_unfolds_and_the_page_shows_as_printed_and_back() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.press("plan");
+	assert!(lesson.shows(ElementId::Name("txt:lesson:plan-3".into())), "the plan did not unfold to name every step");
+	let ink = lesson.paper("c-lesson-keys-ink");
+	lesson.press("as-printed");
+	let printed = lesson.paper("c-lesson-keys-plan-printed");
+	assert!(ink < 0.1 && printed > 0.6, "near white: {ink} in the look's ink, {printed} as printed");
+	lesson.press("as-printed");
+	lesson.press("plan");
+	assert!(lesson.paper("c-lesson-keys-ink-again") < 0.1, "the page went back to the look's ink");
+	assert!(!lesson.shows(ElementId::Name("txt:lesson:plan-3".into())) && lesson.shows(ElementId::Name("cut:lesson:plan-current".into())), "the plan folded back to its row");
+}
+
+#[test]
+fn a_choice_is_picked_rated_and_sent_and_its_verdict_marks_the_record_and_lights_the_plan() {
+	let mut lesson = Opened::at(WIDE);
+	let wrong = (choice_right() + 2) % 4;
+	lesson.press(&format!("choice-{wrong}"));
+	lesson.press("sure-3");
+	let picked = lesson.read(|page| match &page.waits {
+		Waits::Asking(asking) => (asking.picked, asking.sure),
+		Waits::Nothing(_) => (None, None),
+	});
+	assert_eq!(picked, (Some(wrong), Some(3)));
+	lesson.press("plan");
+	let name = lesson.bounds(ElementId::Name("txt:lesson:plan-1".into()));
+	let strip = Bounds::new(point(name.left() - px(6.), name.top()), size(px(4.), name.size.height));
+	let lit_tone = lesson.cx.update(|cx| headless::pixel_of(cx.look().tokens.surface.selected));
+	let unlit = lesson.cx.update(|cx| headless::pixel_of(cx.look().tokens.surface.page));
+	let at_rest = headless::picture(&mut lesson.cx, lesson.window, "c-lesson-keys-plan-unlit");
+	assert_eq!(headless::differing(&at_rest, strip, unlit, 12), 0, "the cell has no fill before its step is done");
+	lesson.press("submit");
+	assert_eq!(lesson.sent(), Some(Answer::Picked(wrong)));
+	assert!(lesson.busy(), "the teacher did not start on the answer");
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.apply_fixture_verdict(Verdict::Wrong, Some(1), cx)));
+	lesson.play(300);
+	let lit = headless::picture(&mut lesson.cx, lesson.window, "c-lesson-keys-plan-lit");
+	assert_eq!(headless::differing(&lit, strip, lit_tone, 12), 0, "the done step's cell has its fill");
+	let (record, lit, done) = lesson.read(|page| (page.blocks.iter().find_map(|block| if let Block::Answered(a) = block { a.verdict } else { None }), page.lit.map(|(step, _)| step), page.done));
+	assert_eq!((record, lit, done), (Some(Verdict::Wrong), Some(1), 2), "the verdict, the lit step and the steps done");
+	// The done step now goes back to its answer.
+	let answer = lesson.read(|page| page.blocks.iter().find_map(|block| if let Block::Answered(a) = block { Some(a.tool_call_id.clone()) } else { None })).unwrap();
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.set_fixture_waits(Waits::Nothing(None), cx);
+			page.plan_jumps = vec![None, Some(StepJump { to: answer, right: Some((0, 1)) })];
+			page.following = true;
+		})
+	});
+	lesson.play(200);
+	lesson.press("plan-1-jump");
+	assert_eq!(lesson.read(|page| (page.following, page.homework.scrolled_up)), (false, true), "the done step did not go back to its answer");
+}
+
+#[test]
+fn a_drag_selects_the_learners_own_line_and_cmd_c_copies_it() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.press("hint");
+	lesson.press("stop");
+	lesson.play(300);
+	let at = lesson.read(|page| page.blocks.iter().rposition(|block| matches!(block, Block::Plate(..)))).expect("the hint was sent");
+	let line = lesson.bounds(ElementId::Name(format!("txt:lesson:plate-{at}").into()));
+	let (from, to) = (point(line.left() + px(1.), line.center().y), point(line.right() - px(1.), line.center().y));
+	lesson
+		.cx
+		.update_window(lesson.window, |_, window, cx| {
+			for event in [
+				PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: from, click_count: 1, ..Default::default() }),
+				PlatformInput::MouseMove(MouseMoveEvent { position: to, pressed_button: Some(MouseButton::Left), ..Default::default() }),
+				PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: to, click_count: 1, ..Default::default() }),
+			] {
+				window.dispatch_event(event, cx);
+				window.render_frame(cx);
+			}
+			window.press("cmd-c", cx);
+		})
+		.unwrap();
+	let copied = lesson.cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
+	assert_eq!(copied.as_deref(), Some("Give me a hint"), "the learner's line was not selected and copied");
+}
+
+#[test]
+fn the_stuck_keys_send_their_lines_and_stop_ends_the_turn() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.press("hint");
+	assert_eq!(lesson.plates(), ["Give me a hint"]);
+	assert!(lesson.busy(), "the hint was not sent");
+	lesson.press("stop");
+	assert!(!lesson.busy(), "Stop did not end the turn");
+	lesson.press("simpler");
+	assert_eq!(lesson.plates(), ["Give me a hint", "Explain it simpler"]);
+	lesson.press("stop");
+	lesson.press("dont-know");
+	assert_eq!(lesson.sent(), Some(Answer::DontKnow));
+}
+
+#[test]
+fn esc_on_the_page_stops_the_reply_then_asks_before_skipping_the_question() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.press("hint");
+	assert!(lesson.busy(), "the hint was not sent");
+	let escape = |lesson: &mut Opened| {
+		lesson.cx.update_window(lesson.window, |_, window, cx| window.press("escape", cx)).unwrap();
+		settle(&mut lesson.cx, lesson.window);
+	};
+	escape(&mut lesson);
+	assert!(!lesson.busy(), "Esc did not stop the reply");
+	assert!(lesson.read(|page| page.panels.dialog.is_none()), "Esc stopped the reply and asked too");
+	escape(&mut lesson);
+	assert!(lesson.read(|page| matches!(page.panels.dialog.as_ref().map(|d| &d.kind), Some(LessonDialogKind::SkipQuestion))), "Esc did not ask to skip the question");
+}
+
+#[test]
+fn a_sent_picture_shows_under_the_words_opens_full_size_and_esc_closes_only_it() {
+	let mut lesson = Opened::at(WIDE);
+	let mut png = Vec::new();
+	image::RgbaImage::from_pixel(120, 64, image::Rgba([200, 60, 60, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+	let files = vec![LearnerFile::Picture(png.into()), LearnerFile::Pdf { name: "Week 3 notes.pdf".into(), path: "/g/files/week-3.pdf".into() }];
+	let at = lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.blocks.push(Block::Plate("Is this right?".into(), files));
+			cx.notify();
+			page.blocks.len() - 1
+		})
+	});
+	lesson.play(300);
+	let drawn = |lesson: &mut Opened, id: ElementId| lesson.cx.update_window(lesson.window, |_, window, _| window.try_find(id).is_some()).unwrap();
+	assert!(drawn(&mut lesson, ctl("lesson", &format!("msg-picture-{at}-0"))), "the picture is not drawn under the words");
+	assert!(drawn(&mut lesson, ctl("lesson", &format!("msg-pdf-{at}-1"))), "the PDF chip is not drawn");
+	lesson.press(&format!("msg-picture-{at}-0"));
+	lesson.play(400);
+	assert!(drawn(&mut lesson, "picture-overlay".into()), "a click did not show the picture full size");
+	headless::picture(&mut lesson.cx, lesson.window, "lesson-picture-full-size");
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("escape", cx)).unwrap();
+	lesson.play(400);
+	assert!(!drawn(&mut lesson, "picture-overlay".into()), "Esc did not close the picture");
+	assert!(lesson.read(|page| page.panels.dialog.is_none()), "Esc reached the lesson too");
+}
+
+#[test]
+fn a_figure_enlarges_and_esc_closes_it() {
+	let mut lesson = Opened::at(WIDE);
+	let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="160"><rect width="320" height="160" fill="var(--ink, #222)"/></svg>"#;
+	let at = lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.blocks.push(Block::Visual(VisualFigure { tool_call_id: "vis_1".into(), svg: svg.into(), failed: None }));
+			cx.notify();
+			page.blocks.len() - 1
+		})
+	});
+	lesson.play(300);
+	lesson.press(&format!("visual-{at}-open"));
+	lesson.play(400);
+	assert!(lesson.read(|page| matches!(page.enlarged, Some((Enlarged::Figure(..), _, _)))), "Enlarge did not enlarge the figure");
+	assert!(lesson.shows(view_id("figure-focus")), "the enlarged figure is not drawn");
+	headless::picture(&mut lesson.cx, lesson.window, "lesson-figure-fullscreen");
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("escape", cx)).unwrap();
+	lesson.play(400);
+	assert!(lesson.read(|page| page.enlarged.is_none()), "Esc did not close the enlarged figure");
+}
+
+#[test]
+fn words_sent_while_the_teacher_works_steer_it_and_stop_takes_the_answer_back() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.press(&format!("choice-{}", choice_right()));
+	lesson.press("submit");
+	type_in(&mut lesson.cx, lesson.window, &lesson.page, "Use the table");
+	lesson.press("send");
+	assert!(lesson.read(|page| page.steps.iter().any(|step| step.as_ref() == "Read your note")), "the note did not steer the teacher");
+	lesson.press("stop");
+	assert_eq!(lesson.sent(), None, "after Stop the question did not wait again");
+	assert!(!lesson.busy());
+}
+
+#[test]
+fn the_allow_card_lets_the_request_go_ahead_or_not() {
+	for (key, expected) in [("allow", "Allowed the request"), ("deny", "Didn't run the request")] {
+		let mut lesson = Opened::at(WIDE);
+		lesson.cx.update(|cx| {
+			lesson.page.update(cx, |page, cx| {
+				let work = Work { cause: TurnCause::Answer, number: None, opened: Moment::now(cx), writing: None, approvals: vec![lesson_fixture::approval_item()], reading: None };
+				page.set_fixture_work(Some(work), Vec::new(), cx);
+			});
+		});
+		settle(&mut lesson.cx, lesson.window);
+		assert!(lesson.read(LessonPage::has_approval), "no Allow card waits");
+		lesson.press(key);
+		assert!(!lesson.read(LessonPage::has_approval), "{key} did not clear the Allow card");
+		assert!(lesson.read(|page| page.steps.iter().any(|said| said.as_ref() == expected)), "{key} did not record its step");
+	}
+}
+
+#[test]
+fn enter_on_the_page_presses_continue_and_enter_in_the_box_does_not() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: Some("c1".into()), words: "Continue".into(), line: Some("Base rates is next.".into()) })), cx);
+		});
+	});
+	lesson.play(300);
+	type_in(&mut lesson.cx, lesson.window, &lesson.page, "");
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("enter", cx)).unwrap();
+	settle(&mut lesson.cx, lesson.window);
+	assert!(!lesson.busy(), "Enter in the empty box pressed Continue");
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("escape", cx)).unwrap();
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("enter", cx)).unwrap();
+	settle(&mut lesson.cx, lesson.window);
+	assert!(lesson.busy(), "Enter on the page did not press Continue");
+}
+
+fn homework(numbers: &[(&str, bool)]) -> Vec<ProblemListItem> {
+	numbers.iter().map(|(number, done)| ProblemListItem { number: (*number).into(), title: format!("Title of {number}").into(), done: *done, page: None }).collect()
+}
+
+#[test]
+fn a_homework_lesson_offers_its_next_problem_and_its_row_opens_any_problem() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_problems(homework(&[("1", true), ("2", false), ("3", false)]), cx)));
+	lesson.play(300);
+	let words = lesson.read(|page| match &page.waits {
+		Waits::Nothing(Some(next)) => Some(next.words().to_string()),
+		_ => None,
+	});
+	assert_eq!(words.as_deref(), Some("Start problem 2"), "the go-ahead does not start the first problem not done");
+	assert!(lesson.shows(ElementId::Name("cut:lesson:plan-current".into())), "the folded plan row does not name the next problem");
+	lesson.press("plan");
+	lesson.play(300);
+	assert!(lesson.shows(ctl("lesson", "problem-3")), "the open row does not show each problem");
+	lesson.press("problem-3");
+	assert!(lesson.busy(), "picking a problem did not open it");
+	lesson.press("stop");
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_problems(homework(&[("1", true), ("2", true)]), cx)));
+	assert!(lesson.read(|page| matches!(page.waits, Waits::Nothing(None))), "a go-ahead shows with every problem done");
+}
+
+#[test]
+fn number_keys_pick_a_problems_choice_and_enter_sends_it() {
+	let mut lesson = Opened::at(WIDE);
+	let problem = OpenProblem {
+		tool_call_id: "p1".into(),
+		number: Some("2".into()),
+		statement: "Which is larger?".into(),
+		part: None,
+		piece: None,
+		choices: Some(ProblemChoices { labels: vec!["1/2".into(), "2/3".into()], multi_select: false }),
+		figure: None,
+		sent_after_open: false,
+	};
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.set_fixture_waits(Waits::Nothing(None), cx);
+			page.set_fixture_open_problem(Some(problem), cx);
+		})
+	});
+	lesson.play(300);
+	let key = |lesson: &mut Opened, key: &str| {
+		lesson.cx.update_window(lesson.window, |_, window, cx| window.press(key, cx)).unwrap();
+		settle(&mut lesson.cx, lesson.window);
+	};
+	key(&mut lesson, "2");
+	assert_eq!(lesson.read(|page| page.homework.problem_picked.clone()), [1], "2 did not pick the second choice");
+	key(&mut lesson, "enter");
+	assert!(lesson.busy(), "Enter did not send the picked choice");
+	assert_eq!(lesson.plates().last().map(|said| said.contains('B')), Some(true), "the sent words do not name the choice B");
+}
+
+#[test]
+fn the_plan_row_and_a_lessons_panel_are_there_when_a_lesson_opens_again() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.press("plan");
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.toggle_dock(DockPanelKind::Sheet, cx)));
+	lesson.cx.run_until_parked();
+	let mut view = lesson.cx.update(|cx| lesson.frame.read(cx).view_state().clone());
+	assert_eq!(view.kept(PLAN_OPEN_KEY), Some(&Json::from(true)), "the open plan row was not kept");
+	let dock = view.kept(&dock_key(CHAT_ID)).cloned().expect("the lesson's panel was not kept");
+	assert_eq!(dock["panel"].as_str(), Some("sheet"));
+	view.kept.insert(dock_key("chat_other"), dock);
+	let shown = lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.open_chat("chat_other".into(), None, None, None, &view, cx);
+			(page.plan_open, page.panels.asked_dock)
+		})
+	});
+	assert_eq!(shown, (true, Some(DockPanelKind::Sheet)), "the kept plan row and panel did not come back");
+}
+
+#[test]
+fn continue_ideas_and_done_for_today_work_as_labeled() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: Some("c1".into()), words: "Continue".into(), line: Some("Base rates is next.".into()) })), cx);
+		});
+	});
+	lesson.play(300);
+	for (at, line) in TRY_ASKING.iter().enumerate() {
+		lesson.press("ideas");
+		if at == 0 {
+			let card = lesson.cx.update_window(lesson.window, |_, window, _| window.try_find(reg("card:lesson-ideas")).map(|card| card.bounds())).unwrap();
+			let row = lesson.cx.update_window(lesson.window, |_, window, _| window.find(reg("lesson:writing")).bounds()).unwrap();
+			assert!(card.is_some_and(|card| card.bottom() <= row.bottom()), "the Ideas card did not open upward from the writing row");
+			headless::picture(&mut lesson.cx, lesson.window, "c-lesson-ideas-1500");
+		}
+		lesson.press(&format!("pop-idea-0-{at}"));
+		assert_eq!(lesson.plates().last().map(String::as_str), Some(*line));
+		lesson.press("stop");
+	}
+	type_in(&mut lesson.cx, lesson.window, &lesson.page, "Why does the base rate matter?");
+	lesson.press("ask");
+	assert_eq!(lesson.plates().last().map(String::as_str), Some("Why does the base rate matter?"));
+	lesson.press("stop");
+	// With a problem open, an Idea names it, so "Draw it" draws that problem.
+	let problem = OpenProblem { tool_call_id: "p1".into(), number: Some("2".into()), statement: "Which is larger?".into(), part: None, piece: None, choices: None, figure: None, sent_after_open: true };
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_open_problem(Some(problem), cx)));
+	lesson.play(300);
+	lesson.press("ideas");
+	lesson.press("pop-idea-0-0");
+	assert_eq!(lesson.plates().last().map(String::as_str), Some("Draw it for problem 2"));
+	lesson.press("stop");
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.set_fixture_open_problem(None, cx);
+			page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: Some("c1".into()), words: "Continue".into(), line: Some("Base rates is next.".into()) })), cx);
+		});
+	});
+	lesson.play(300);
+	lesson.press("next");
+	assert!(lesson.busy(), "Continue did not start the next turn");
+	lesson.press("stop");
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.done = 4;
+			page.set_fixture_waits(Waits::Nothing(Some(NextKey::DoneForToday)), cx);
+		});
+	});
+	lesson.play(300);
+	lesson.press("next");
+	assert_eq!(lesson.place(), Place::Home, "Done for today did not go Home");
+}
+
+#[test]
+fn stop_before_the_first_step_is_written_offers_start_again() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.apply_record(lesson_fixture::empty_record(), true, cx);
+			let work = Work { cause: TurnCause::First, number: Some(1), opened: Moment::now(cx), writing: None, approvals: Vec::new(), reading: None };
+			page.set_fixture_work(Some(work), Vec::new(), cx);
+		});
+	});
+	lesson.play(300);
+	lesson.press("stop");
+	assert!(lesson.read(|page| matches!(page.waits, Waits::Nothing(Some(NextKey::StartAgain)))), "Stop did not offer Start again");
+	lesson.press("next");
+	assert!(lesson.busy(), "Start again did not begin the first step again");
+}
+
+#[test]
+fn retry_clears_failure_and_restarts_turn() {
+	let mut lesson = Opened::at(WIDE);
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| page.set_fixture_failure(Some(SharedString::from("Network error")), cx));
+	});
+	lesson.play(300);
+	assert!(lesson.shows(ctl("lesson", "retry")), "Try again key did not appear");
+	lesson.press("retry");
+	assert!(lesson.read(|page| page.failure.is_none()), "Try again did not clear failure");
+	assert!(lesson.busy(), "Try again did not start a retry turn");
+}
+
+#[test]
+fn the_docked_turn_folds_to_its_well_and_opens_again() {
+	let mut lesson = Opened::at(720.);
+	assert!(lesson.shows(ctl("lesson", "choice-0")), "the open card shows the question's choices");
+	lesson.press("fold");
+	assert!(!lesson.shows(ctl("lesson", "choice-0")), "the folded card still draws the question");
+	assert!(lesson.shows(ctl("lesson", "fold")), "the folded card has its well and key");
+	headless::picture(&mut lesson.cx, lesson.window, "c-lesson-keys-folded-720");
+	lesson.press("fold");
+	assert!(lesson.shows(ctl("lesson", "choice-0")), "the card opened again");
+}
+
+impl Opened {
+	fn open_source(&mut self) -> Place {
+		self.cx
+			.update_window(self.window, |_, window, cx| {
+				window.scroll(reg("scroll:lesson:column"), ScrollDelta::Pixels(point(px(0.), px(20_000.))), cx);
+				window.render_frame(cx);
+				window.render_frame(cx);
+			})
+			.unwrap();
+		let at = self.cx.update_window(self.window, |_, window, _| window.find_all(("source-mark", 1_usize)).first().map(|mark| mark.bounds().center())).unwrap();
+		let at = at.expect("step one draws a source mark");
+		self.cx.update_window(self.window, |_, window, cx| window.drag(at, at, cx)).unwrap();
+		self.cx.run_until_parked();
+		self.place()
+	}
+}
+
+#[test]
+fn a_source_mark_leads_to_the_files_page_of_the_lessons_space() {
+	let source = Place::Space { id: SPACE.into(), page: SpacePage::Files };
+	let mut lesson = Opened::at(WIDE);
+	assert_eq!(lesson.open_source(), source, "the mark did not open its file's page");
+}
+
+#[test]
+fn a_branching_plans_map_opens_the_plan_which_pans_zooms_and_fits() {
+	let mut lesson = Opened::at(WIDE);
+	assert!(!lesson.shows(ctl("lesson", "plan-map-open")), "the folded row shows the map");
+	lesson.press("plan");
+	assert!(lesson.shows(ctl("lesson", "plan-map-open")), "the unfolded row of a branching plan has no map");
+	lesson.press("plan-map-open");
+	lesson.play(400);
+	assert!(lesson.read(|page| matches!(page.enlarged, Some((Enlarged::Plan, _, _)))), "the map did not open the plan");
+	let view = lesson.read(|page| page.enlarged.as_ref().map(|(_, _, view)| view.clone())).unwrap();
+	let fit = lesson.cx.update(|cx| view.read(cx).aim());
+	let bounds = lesson.bounds(view_id("plan-popup"));
+	let picture = headless::picture(&mut lesson.cx, lesson.window, "lesson-plan-popup");
+	assert!(headless::ink_in(&picture, bounds) > 2000, "the plan drew too little in its view");
+	assert!(lesson.shows(ElementId::Name("txt:plan-popup:live".into())), "the plan does not say it updates as you answer");
+
+	let at = bounds.center();
+	super::screens_magnified::send(&mut lesson.cx, lesson.window, [super::screens_magnified::scroll(at, 240.)]);
+	lesson.play(400);
+	assert!(lesson.cx.update(|cx| view.read(cx).aim()).zoom > fit.zoom, "a wheel up did not zoom the plan in");
+	lesson.press_on("plan-popup", "fit");
+	assert_eq!(lesson.cx.update(|cx| view.read(cx).aim()), fit, "Fit did not fit the plan again");
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("escape", cx)).unwrap();
+	lesson.play(400);
+	assert!(lesson.read(|page| page.enlarged.is_none()), "Esc did not close the plan");
+}

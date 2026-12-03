@@ -4,7 +4,7 @@
 
 | Rule | Gate |
 |---|---|
-| Import law (§2) | ESLint zone, `import/no-cycle`, Cargo |
+| Import law (§2) | Cargo. The ESLint zones and `import/no-cycle` in `eslint.config.mjs` cover the React screens, which lint no longer checks |
 | Time goes through the app clock (no `SystemTime::now`, no tokio timers), writes through atomic writers (no bare `fs::write`), nothing writes to stdout | `clippy.toml` |
 | No `unsafe` outside shell's platform modules | `unsafe_code = "deny"` in workspace lints |
 | Strict types, no silent indexing (`strict`, `noUncheckedIndexedAccess`, `verbatimModuleSyntax`) | `tsc --noEmit` |

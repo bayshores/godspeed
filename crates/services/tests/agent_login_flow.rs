@@ -56,7 +56,7 @@ async fn claude_code_signs_in_from_the_card_one_sign_in_at_a_time() {
 	send_login_code(&app, "good").await.unwrap();
 	let view = view_when(&app, |view| logged_in(view).as_str() == Some("passed") && view["checking"] == Json::Bool(false)).await;
 	assert_eq!((view["login"].clone(), view["failing"].clone()), (Json::Null, Json::Null));
-	assert_eq!(view["checks"][3]["fact"].as_str(), Some("Max plan"));
+	assert_eq!(view["checks"][3]["fact"].as_str(), Some("Ultra plan"));
 
 	// A cancel ends the child by its own PID, and the card shows no sign-in.
 	fsx::write_text_atomic(&dir.join("status"), SIGNED_OUT).unwrap();

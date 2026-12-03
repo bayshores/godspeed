@@ -1,0 +1,37 @@
+//! Rust ports of what today's browser works out from the server's records, each named after the
+//! function it ports and carrying its TypeScript tests.
+
+pub(crate) mod activity;
+pub(crate) mod cheat_sheet;
+pub(crate) mod effort;
+pub(crate) mod follow;
+pub(crate) mod gap_card;
+pub(crate) mod graph;
+pub(crate) mod graph_chain;
+pub(crate) mod graph_figures;
+pub(crate) mod graph_layout;
+pub(crate) mod home;
+pub(crate) mod ideas;
+pub(crate) mod learner_files;
+pub(crate) mod lesson;
+pub(crate) mod lesson_dock;
+pub(crate) mod lesson_layout;
+pub(crate) mod mock;
+pub(crate) mod models;
+pub(crate) mod next;
+pub(crate) mod plan_map;
+pub(crate) mod progress;
+pub(crate) mod search;
+pub(crate) mod settings_agent;
+pub(crate) mod sheet_canvas;
+pub(crate) mod space_dialog;
+pub(crate) mod spaces;
+pub(crate) mod studied;
+pub(crate) mod study_suggestions;
+pub(crate) mod talk;
+pub(crate) mod talk_floor;
+pub(crate) mod time_left;
+pub(crate) mod week;
+
+/// A point of a drawing or a view, in points.
+pub(crate) type P = (f32, f32);

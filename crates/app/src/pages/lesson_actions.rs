@@ -1,0 +1,395 @@
+//! Lesson More menu dialogs (Skip question, Discard problem, Move space, Delete lesson) and
+//! Markdown export for `LessonPage`.
+
+
+use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, Pixels, SharedString, Task, Window, div};
+use gs_core::session::download_slug::slugify;
+use gs_core::session::session_markdown::session_markdown;
+use gs_services::spaces::move_chat_to_space;
+
+use super::lesson::{Block, Enlarged, LessonPage, Waits};
+use super::lesson_panels::{LessonDialogKind, LessonDialogModal};
+use super::{Place, SpacePage};
+use crate::later::update_later;
+use crate::bridge;
+use crate::derive::lesson::{EscTarget, Verdict, esc_target};
+use crate::kit::dialog::Open;
+use crate::kit::files_out::save_as;
+use crate::kit::lesson::figure::{enlarged_figure, enlarged_page};
+use crate::kit::lesson::focus::{Shows, focus_over};
+use crate::kit::lesson::plan_map::{PlanSteps, plan_dialog};
+use crate::kit::notice::NoticeSpec;
+use crate::kit::pan_zoom::FitView;
+use crate::reading::{DiagramOpened, FoundAgain, SourceOpened, TeacherText, enlarged_diagram, reveal_in};
+use crate::records::lesson::QuestionKind;
+use crate::records::lesson_panels::{delete_lesson_now, dismiss_problem_now};
+use crate::records::plugins_runtime::{PluginAnsweredInfo, PluginQuestionInfo, build_lesson_context};
+
+impl LessonPage {
+	/// A question waits for the learner's answer, not yet sent.
+	pub(crate) fn waiting_question(&self) -> bool {
+		matches!(&self.waits, Waits::Asking(asking) if asking.sent.is_none())
+	}
+
+	/// Esc with nothing open: stops the running reply, or asks before skipping the waiting
+	/// question or discarding the open problem.
+	pub(crate) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		match esc_target(self.waiting_question(), self.homework.open_problem.is_some(), self.busy()) {
+			Some(EscTarget::StopReply) => self.stop(cx),
+			Some(EscTarget::SkipQuestion) => self.open_dialog(LessonDialogKind::SkipQuestion, window, cx),
+			Some(EscTarget::DiscardProblem) => self.open_dialog(LessonDialogKind::DiscardProblem, window, cx),
+			None => {}
+		}
+	}
+
+	/// Creates a `TeacherText` passage wired to the column reveal handle, source-mark clicks,
+	/// enlarged diagram modal requests, and find updates.
+	pub(crate) fn new_passage(&mut self, text: &str, cx: &mut Context<Self>) -> Entity<TeacherText> {
+		let passage = cx.new(|cx| TeacherText::new(text, Some(reveal_in(self.column.clone())), cx));
+		self.wire_passage(&passage, cx);
+		passage
+	}
+
+	/// Creates a streaming `TeacherText` passage whose incomplete fences hold a placeholder until `finish()`.
+	pub(crate) fn new_streaming_passage(&mut self, text: &str, cx: &mut Context<Self>) -> Entity<TeacherText> {
+		let passage = cx.new(|cx| TeacherText::streaming(text, Some(reveal_in(self.column.clone())), cx));
+		self.wire_passage(&passage, cx);
+		passage
+	}
+
+	fn wire_passage(&mut self, passage: &Entity<TeacherText>, cx: &mut Context<Self>) {
+		let opened = cx.subscribe(passage, |page, _, opened: &SourceOpened, cx| page.open_source(&opened.0, cx));
+		let found = cx.subscribe(passage, |page, _, _: &FoundAgain, cx| page.refresh_find(cx));
+		let diagram = cx.subscribe(passage, |_, _, opened: &DiagramOpened, cx| {
+			let source = opened.source.clone();
+			update_later(opened.window, cx.entity(), cx, move |page, window, cx| page.enlarge(Enlarged::Diagram(source), window, cx));
+		});
+		self._opened.push(opened);
+		self._opened.push(found);
+		self._opened.push(diagram);
+	}
+
+	/// True while either a Lesson More dialog or the enlarged view is open.
+	pub(crate) fn has_open_modal(&self) -> bool {
+		self.panels.dialog.is_some() || self.enlarged.is_some()
+	}
+
+	/// Shows `what` large over the lesson.
+	pub(crate) fn enlarge(&mut self, what: Enlarged, window: &mut Window, cx: &mut Context<Self>) {
+		let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
+		self.enlarged = Some((what, Open::new(back_to, window, cx), cx.new(|_| FitView::new())));
+		cx.notify();
+	}
+
+	/// Closes the enlarged view and gives the keys back.
+	pub(crate) fn close_enlarged(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if let Some((_, open, _)) = &mut self.enlarged {
+			open.close(window, cx);
+			cx.notify();
+		}
+	}
+
+	/// Saves `bytes` as `name` where the learner picks, with a notice of how it went.
+	pub(crate) fn save_file(&self, name: &str, bytes: Vec<u8>, cx: &mut Context<Self>) {
+		save_as(name, bytes, self.frame.clone(), cx);
+	}
+
+	fn forget_gone_enlarged(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if self.enlarged.as_ref().is_some_and(|(_, open, _)| open.gone(window, cx)) {
+			self.enlarged = None;
+		}
+	}
+
+	/// Draws "The plan" pop-up at the `Frame` overlay layer.
+	pub(crate) fn enlarged_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+		self.forget_gone_enlarged(window, cx);
+		let (Enlarged::Plan, open, view) = self.enlarged.as_ref()? else { return None };
+		let this = cx.entity();
+		let close = move |window: &mut Window, cx: &mut App| this.update(cx, |page, cx| page.close_enlarged(window, cx));
+		let steps = PlanSteps { titles: &self.plan_steps, links: &self.plan_links, visited: &self.plan_visited, current: self.current };
+		Some(plan_dialog(steps, open, view, close, window, cx))
+	}
+
+	/// Draws an enlarged diagram or figure over a lesson `room_h` tall.
+	pub(crate) fn enlarged_over(&mut self, room_h: Pixels, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+		self.forget_gone_enlarged(window, cx);
+		let (what, open, view) = self.enlarged.as_ref()?;
+		let this = cx.entity();
+		let close = move |window: &mut Window, cx: &mut App| this.update(cx, |page, cx| page.close_enlarged(window, cx));
+		let view = view.clone();
+		match what {
+			Enlarged::Diagram(source) => {
+				let source = source.clone();
+				let shows = Shows { name: "mermaid-focus", title: "Diagram" };
+				Some(focus_over(open, shows, room_h, move |height, window, cx| enlarged_diagram((&source, &view), height, window, cx), close, window, cx))
+			}
+			Enlarged::Figure(svg, accent) => {
+				let (svg, accent) = (svg.clone(), *accent);
+				let shows = Shows { name: "figure-focus", title: "Figure" };
+				let body = move |height, window: &mut Window, cx: &mut App| enlarged_figure((&svg, accent, &view), height, window, cx).unwrap_or_else(|| div().into_any_element());
+				Some(focus_over(open, shows, room_h, body, close, window, cx))
+			}
+			Enlarged::Page(bytes) => {
+				let (bytes, printed) = (bytes.clone(), self.printed);
+				let shows = Shows { name: "page-focus", title: "Problem page" };
+				let body = move |height, window: &mut Window, cx: &mut App| enlarged_page((&bytes, printed, &view), height, window, cx).unwrap_or_else(|| div().into_any_element());
+				Some(focus_over(open, shows, room_h, body, close, window, cx))
+			}
+			Enlarged::Plan => None,
+		}
+	}
+
+	/// Opens one of the Lesson More confirmation or Move dialogs.
+	pub(crate) fn open_dialog(&mut self, kind: LessonDialogKind, window: &mut Window, cx: &mut Context<Self>) {
+		let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
+		self.panels.dialog = Some(LessonDialogModal { open: Open::new(back_to, window, cx), kind, busy: false, error: None, _task: Task::ready(()) });
+		cx.notify();
+	}
+
+	pub(crate) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if let Some(modal) = &mut self.panels.dialog
+			&& !modal.busy
+		{
+			modal.open.close(window, cx);
+			cx.notify();
+		}
+	}
+
+	pub(crate) fn set_move_target(&mut self, space_id: Option<SharedString>, cx: &mut Context<Self>) {
+		if let Some(modal) = &mut self.panels.dialog
+			&& let LessonDialogKind::MoveSpace { picked } = &mut modal.kind
+		{
+			*picked = space_id;
+			cx.notify();
+		}
+	}
+
+	/// Confirms the active Lesson dialog with a single-send busy guard.
+	pub(crate) fn confirm_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let Some(modal) = &mut self.panels.dialog else { return };
+		if modal.busy || modal.open.closing() {
+			return;
+		}
+		match &modal.kind {
+			LessonDialogKind::SkipQuestion => {
+				modal.open.close(window, cx);
+				self.send_skip_question(cx);
+			}
+			LessonDialogKind::DiscardProblem => {
+				modal.open.close(window, cx);
+				if self.busy() {
+					self.send_stop(cx);
+				}
+				self.discard_open_problem(cx);
+			}
+			LessonDialogKind::MoveSpace { picked } => {
+				let target = picked.clone();
+				self.run_move_space(target, window, cx);
+			}
+			LessonDialogKind::DeleteLesson => self.run_delete_lesson(window, cx),
+		}
+	}
+
+	fn discard_open_problem(&mut self, cx: &mut Context<Self>) {
+		let Some(problem) = self.homework.open_problem.clone() else { return };
+		let Some(app) = self.app.clone() else {
+			self.homework.open_problem = None;
+			self.homework.problem_picked.clear();
+			self.sync_writing_box(cx);
+			cx.notify();
+			return;
+		};
+		let Some(chat_id) = self.chat_id.clone() else { return };
+		let (id, call_id) = (chat_id.to_string(), problem.tool_call_id.to_string());
+		bridge::read(
+			cx,
+			"lesson-discard-problem",
+			move || dismiss_problem_now(&app, &id, &call_id),
+			move |page, result, cx| match result.and_then(|r| r) {
+				Ok(()) => {
+					page.homework.open_problem = None;
+					page.homework.problem_picked.clear();
+					page.sync_writing_box(cx);
+					cx.notify();
+				}
+				Err(why) => {
+					eprintln!("[lesson] discard problem failed: {why}");
+					page.push_notice(why, true, cx);
+				}
+			},
+		)
+		.detach();
+	}
+
+	fn run_move_space(&mut self, target: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) {
+		let Some(modal) = &mut self.panels.dialog else { return };
+		if target == self.space {
+			modal.open.close(window, cx);
+			cx.notify();
+			return;
+		}
+		let Some(app) = self.app.clone() else {
+			self.space = target;
+			modal.open.close(window, cx);
+			cx.notify();
+			return;
+		};
+		let Some(chat_id) = self.chat_id.clone() else { return };
+		modal.busy = true;
+		modal.error = None;
+		let (id, dst, window_handle) = (chat_id.to_string(), target.as_ref().map(ToString::to_string), window.window_handle());
+		let task = bridge::run(
+			cx,
+			"lesson-move-space",
+			async move { move_chat_to_space(&app, &id, dst.as_deref()).await.map_err(|f| f.error) },
+			move |page, result, cx| match result.and_then(|r| r) {
+				Ok(moved_space) => {
+					page.space = moved_space.map(SharedString::from);
+					page.panels.picked_sheet_id = None;
+					page.panels.sheet_view = None;
+					if let Some(modal) = &mut page.panels.dialog {
+						modal.busy = false;
+						let _ = window_handle.update(cx, |_, window, cx| modal.open.close(window, cx));
+					}
+					page.feed.update(cx, |feed, cx| feed.read_lessons(cx));
+					page.reload_chat(chat_id.clone(), cx);
+					page.reload_panels(chat_id, cx);
+					cx.notify();
+				}
+				Err(why) => {
+					if let Some(modal) = &mut page.panels.dialog {
+						modal.busy = false;
+						modal.error = Some(SharedString::from(why));
+					}
+					cx.notify();
+				}
+			},
+		);
+		if let Some(modal) = &mut self.panels.dialog {
+			modal._task = task;
+		}
+		cx.notify();
+	}
+
+	fn run_delete_lesson(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let Some(modal) = &mut self.panels.dialog else { return };
+		let return_place = self.space.clone().map_or(Place::Home, |id| Place::Space { id, page: SpacePage::Progress });
+		let Some(app) = self.app.clone() else {
+			modal.open.close(window, cx);
+			if let Some(frame) = self.frame.upgrade() {
+				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(return_place, cx)));
+			}
+			cx.notify();
+			return;
+		};
+		let Some(chat_id) = self.chat_id.clone() else { return };
+		modal.busy = true;
+		modal.error = None;
+		let (id, window_handle) = (chat_id.to_string(), window.window_handle());
+		let task = bridge::run(
+			cx,
+			"lesson-delete",
+			async move { delete_lesson_now(&app, &id).await },
+			move |page, result, cx| match result.and_then(|r| r) {
+				Ok(()) => {
+					if let Some(modal) = &mut page.panels.dialog {
+						modal.busy = false;
+						let _ = window_handle.update(cx, |_, window, cx| modal.open.close(window, cx));
+					}
+					page.feed.update(cx, |feed, cx| feed.read_lessons(cx));
+					if let Some(frame) = page.frame.upgrade() {
+						cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(return_place, cx)));
+					}
+					cx.notify();
+				}
+				Err(why) => {
+					if let Some(modal) = &mut page.panels.dialog {
+						modal.busy = false;
+						modal.error = Some(SharedString::from(why));
+					}
+					cx.notify();
+				}
+			},
+		);
+		if let Some(modal) = &mut self.panels.dialog {
+			modal._task = task;
+		}
+		cx.notify();
+	}
+
+	/// Exports the lesson as Markdown: reads the chat off the UI thread, then asks where to save
+	/// `<slug>.md`.
+	pub(crate) fn export_markdown(&mut self, cx: &mut Context<Self>) {
+		let title = self.title.to_string();
+		let filename = format!("{}.md", slugify(&title));
+		let (Some(app), Some(chat_id)) = (self.app.clone(), self.chat_id.clone()) else {
+			self.save_file(&filename, format!("# {title}\n").into_bytes(), cx);
+			return;
+		};
+		let id = chat_id.to_string();
+		self.panels._export = bridge::read(
+			cx,
+			"lesson-export-read",
+			move || app.stores.chats.get_chat(&id).map(|rec| session_markdown(rec["messages"].items(), Some(&title))).unwrap_or_else(|| format!("# {title}\n")),
+			move |page, result, cx| match result {
+				Ok(markdown) => page.save_file(&filename, markdown.into_bytes(), cx),
+				Err(why) => {
+					eprintln!("[lesson-panels] could not export {chat_id}: {why}");
+					page.push_notice("Couldn't export this lesson.".to_owned(), true, cx);
+				}
+			},
+		);
+	}
+
+	pub(super) fn plugin_context(&self, cx: &App) -> gs_json::Json {
+		let space_pair = self.space.as_ref().and_then(|id| {
+			let name = self.feed.read(cx).data().spaces.ready()?.iter().find(|s| &s.id == id)?.name.to_string();
+			Some((id.to_string(), name))
+		});
+		let question = match &self.waits {
+			Waits::Asking(asking) => {
+				let options = match &asking.question.kind {
+					QuestionKind::MultiChoice(spec) => spec.choices.iter().map(|c| c.label.to_string()).collect(),
+					QuestionKind::Written(_) | QuestionKind::Code(_) => Vec::new(),
+				};
+				Some(PluginQuestionInfo { id: asking.question.tool_call_id.to_string(), text: asking.question.question.to_string(), options })
+			}
+			Waits::Nothing(_) => None,
+		};
+		let last_answered = self.blocks.iter().rev().find_map(|b| match b {
+			Block::Answered(a) => Some(PluginAnsweredInfo {
+				id: a.tool_call_id.to_string(),
+				text: a.question.to_string(),
+				options: a.options.iter().map(ToString::to_string).collect(),
+				answer: a.right_text.as_ref().map(ToString::to_string).or_else(|| a.typed_right.as_ref().map(|t| t.source.to_string())),
+				correct: a.verdict.and_then(|v| match v {
+					Verdict::Right => Some(true),
+					Verdict::Wrong => Some(false),
+					Verdict::DidntKnow => None,
+				}),
+			}),
+			_ => None,
+		});
+		let teacher_msg = self.blocks.iter().rev().find_map(|b| match b {
+			Block::Passage { text, .. } => Some(text.read(cx).written().to_owned()),
+			_ => None,
+		});
+		build_lesson_context(
+			space_pair.as_ref().map(|(id, name)| (id.as_str(), name.as_str())),
+			self.title.as_ref(),
+			question.as_ref(),
+			last_answered.as_ref(),
+			teacher_msg.as_deref(),
+		)
+	}
+
+	fn push_notice(&self, words: String, error: bool, cx: &mut Context<Self>) {
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| {
+				frame.update(cx, |frame, cx| {
+					let _ = frame.notify_notice(NoticeSpec { space_color: None, words: words.into(), error, undo: None }, cx);
+				});
+			});
+		}
+	}
+}

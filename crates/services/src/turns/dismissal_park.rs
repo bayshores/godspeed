@@ -10,7 +10,7 @@ use gs_json::{Json, json};
 
 use crate::App;
 
-pub fn park_dismissal(app: &App, chat_id: &str, input: DismissInput) {
+pub(crate) fn park_dismissal(app: &App, chat_id: &str, input: DismissInput) {
 	app.turns.parked.lock().insert(chat_id.to_owned(), input);
 }
 

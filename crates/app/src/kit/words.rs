@@ -1,0 +1,455 @@
+//! `Words`: the one way a line of text is drawn, in the look's face, size, OpenType numerals,
+//! quiet italic voice, and line height.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::{Arc, LazyLock};
+
+use gpui_kit::base::{ElementExt as _, SelectableText};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, AnyView, App, Context, Div, ElementId, Font, FontFeatures, FontStyle, Hsla, Pixels, ShapedLine, SharedString, TestSupportExt as _, TextRun, Window, div, font, relative};
+
+use crate::look::ActiveLook as _;
+use crate::look::tokens::{Tokens, TypeRole};
+use crate::look::fonts::display_face;
+
+/// Old-style proportional figures for running prose and interface text.
+static PROSE_NUMERALS: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(vec![("onum".into(), 1), ("pnum".into(), 1)])));
+/// Lining tabular figures for counts, dates, timers and code so digits align in columns.
+static TABULAR_NUMERALS: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(vec![("lnum".into(), 1), ("tnum".into(), 1)])));
+
+/// Which of the look's type roles a line takes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Role {
+	/// Shortcut hints, tags, compact marks (`text-sm`, 13 px).
+	Small,
+	Ui,
+	Body,
+	Key,
+	/// The words on a main or danger tile.
+	MainKey,
+	Section,
+	Title,
+	/// What is asked, and a deadline card's title (`text-ask`, 34 px light Literata).
+	Ask,
+	/// Card & section titles (`.lh-card-title`, 28 px light Literata).
+	Display,
+	/// Dates, clocks and counts (`font-count`, 16 px DotGothic16).
+	Count,
+	/// The teacher's note, in italic.
+	Note,
+	/// Home's wordmark, in the display face; `narrow` on a narrow page.
+	Mark { narrow: bool },
+	/// The teacher's text in a lesson.
+	Reading,
+	Question,
+	Talk,
+	/// What a command or search is about, in the code face at the size of `Ui`.
+	Code,
+}
+
+impl Role {
+	pub(crate) fn of(self, tokens: &Tokens) -> TypeRole {
+		match self {
+			Role::Small => tokens.type_.small,
+			Role::Ui => tokens.type_.ui,
+			Role::Body => tokens.type_.body,
+			Role::Key => tokens.type_.key,
+			Role::MainKey => tokens.type_.main_key,
+			Role::Section => tokens.type_.section,
+			Role::Title => tokens.type_.title,
+			Role::Ask => tokens.type_.ask,
+			Role::Display => tokens.type_.display,
+			Role::Count => tokens.type_.count,
+			Role::Note => tokens.type_.note,
+			Role::Mark { narrow: false } => tokens.type_.mark,
+			Role::Mark { narrow: true } => tokens.type_.mark_narrow,
+			Role::Reading => tokens.type_.reading,
+			Role::Question => tokens.type_.question,
+			Role::Talk => tokens.type_.talk,
+			Role::Code => tokens.type_.ui,
+		}
+	}
+
+	fn face(self, tokens: &Tokens) -> SharedString {
+		match self {
+			Role::Mark { .. } | Role::Ask | Role::Display | Role::Title => SharedString::from(display_face(self.of(tokens).size)),
+			Role::Count => SharedString::from(tokens.fonts.pixel),
+			Role::Note | Role::Reading | Role::Question | Role::Talk => tokens.fonts.reading.clone(),
+			Role::Code => SharedString::from(tokens.fonts.mono),
+			Role::Small | Role::Ui | Role::Body | Role::Key | Role::MainKey | Role::Section => SharedString::from(tokens.fonts.ui),
+		}
+	}
+
+	/// OpenType numeral features for this role: tabular lining figures for counts and code,
+	/// old-style proportional figures for prose and interface words.
+	pub(crate) fn features(self) -> FontFeatures {
+		match self {
+			Role::Count | Role::Code => TABULAR_NUMERALS.clone(),
+			_ => PROSE_NUMERALS.clone(),
+		}
+	}
+
+	/// Whether a non-interactive line in this role colored `color` takes book quiet italic by default.
+	pub(crate) fn is_quiet_italic(self, color: Hsla, tokens: &Tokens) -> bool {
+		if matches!(self, Role::Note) {
+			return true;
+		}
+		if matches!(self, Role::Ui | Role::Body | Role::Small | Role::Section) {
+			return color == tokens.text.two || color == tokens.text.three;
+		}
+		false
+	}
+}
+
+#[derive(IntoElement)]
+pub(crate) struct Words {
+	text: SharedString,
+	role: Role,
+	color: Hsla,
+	/// `<page>:<thing>` for its test id.
+	name: Option<String>,
+	fit: Fit,
+	struck: bool,
+	/// In the role's face at medium weight.
+	medium: bool,
+	/// Explicit slant override: `Some(true)` forces italic, `Some(false)` forces upright, `None`
+	/// applies the book quiet-italic rule.
+	slant: Option<bool>,
+	/// Joins the window's text selection, so a drag selects it and ⌘C copies it.
+	selectable: bool,
+}
+
+/// How a line meets the end of its room.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fit {
+	/// One line as wide as its text, so a line too long for its row shows past the row's edge in
+	/// the layout check instead of hiding.
+	Own,
+	/// One line, cut with an ellipsis where the room ends.
+	Cut,
+	/// As many lines as the room needs, as wide as its parent.
+	Wraps,
+	/// Wrapped onto at most this many lines, the last cut with an ellipsis.
+	Clamped(usize),
+}
+
+impl Words {
+	pub(crate) fn new(text: impl Into<SharedString>, role: Role, color: Hsla) -> Words {
+		Words { text: text.into(), role, color, name: None, fit: Fit::Own, struck: false, medium: false, slant: None, selectable: false }
+	}
+
+	pub(crate) fn named(mut self, page: &str, thing: &str) -> Words {
+		self.name = Some(format!("{page}:{thing}"));
+		self
+	}
+
+	/// Cut with an ellipsis where the room ends, instead of taking its own width.
+	pub(crate) fn cut(mut self) -> Words {
+		self.fit = Fit::Cut;
+		self
+	}
+
+	/// Wrapped onto as many lines as its parent's width needs.
+	pub(crate) fn wraps(mut self) -> Words {
+		self.fit = Fit::Wraps;
+		self
+	}
+
+	/// Wrapped onto at most `lines` lines, and cut with an ellipsis only on the last.
+	pub(crate) fn clamped(mut self, lines: usize) -> Words {
+		self.fit = Fit::Clamped(lines);
+		self
+	}
+
+	/// Struck through, as a done thing's name.
+	pub(crate) fn struck(mut self) -> Words {
+		self.struck = true;
+		self
+	}
+
+	/// Lets a drag select the words, as the learner's own lines can be in the Tauri app. It needs
+	/// a name, which its selection keeps across frames.
+	pub(crate) fn selectable(mut self) -> Words {
+		self.selectable = true;
+		self
+	}
+
+	/// At medium weight, as a lesson's title in the head.
+	pub(crate) fn medium(mut self) -> Words {
+		self.medium = true;
+		self
+	}
+
+	/// Forces italic slant regardless of role and color.
+	pub(crate) fn italic(mut self) -> Words {
+		self.slant = Some(true);
+		self
+	}
+
+	/// Keeps the line upright even when colored in a quiet ink (for interactive tabs, keys and links).
+	pub(crate) fn upright(mut self) -> Words {
+		self.slant = Some(false);
+		self
+	}
+
+	fn should_italicize(&self, tokens: &Tokens) -> bool {
+		self.slant.unwrap_or_else(|| self.role.is_quiet_italic(self.color, tokens))
+	}
+}
+
+/// A name striking through, left to right: `rest` is drawn struck once `strike` is 1, and while
+/// it runs `copy`, laid out as the name, shows struck up to `strike` of its width.
+pub(crate) fn striking(rest: Words, copy: Words, strike: f32) -> Div {
+	let rest = if strike >= 1. { rest.struck() } else { rest };
+	let running = (strike > 0.01 && strike < 1.).then(|| {
+		let copy = div().absolute().top_0().left_0().w(relative(1. / strike)).child(copy.struck());
+		div().absolute().top_0().left_0().bottom_0().w(relative(strike)).overflow_hidden().child(copy)
+	});
+	div().relative().min_w_0().child(rest).children(running)
+}
+
+/// A box whose text is in `role` and `color`, for text another element draws: the teacher's
+/// text, a line with math in it, the wait's sweeping sentence.
+pub(crate) fn in_role(role: Role, color: Hsla, cx: &App) -> Div {
+	let tokens = &cx.look().tokens;
+	let type_role = role.of(tokens);
+	div()
+		.font_family(role.face(tokens))
+		.font_features(role.features())
+		.text_size(type_role.size)
+		.line_height(type_role.line)
+		.font_weight(type_role.weight)
+		.text_color(color)
+}
+
+/// Collapses line breaks into single spaces so single-line text shaping never panics on `\n` or `\r`.
+pub(crate) fn single_line_text(text: &str) -> String {
+	if !text.contains(['\r', '\n']) {
+		return text.to_owned();
+	}
+	text.split(['\r', '\n']).map(str::trim).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// Shapes `text` onto a single line after normalizing any line breaks, preventing `gpui`'s
+/// `shape_line` panic when user-authored text contains `\n` or `\r`.
+pub(crate) fn shape_single_line(text: &str, font_size: Pixels, font: Font, color: Hsla, window: &Window) -> ShapedLine {
+	let clean = single_line_text(text);
+	let len = clean.len();
+	let run = TextRun { len, font, color, background_color: None, underline: None, strikethrough: None };
+	window.text_system().shape_line(SharedString::from(clean), font_size, &[run], None)
+}
+
+/// How wide `text` is on one line in `role`, for a layout that must know before it places it.
+pub(crate) fn width_of(text: &str, role: Role, window: &Window, cx: &App) -> Pixels {
+	line_width(text, role, false, window, cx)
+}
+
+/// `width_of` in the role's medium weight, as `Words::medium` draws it.
+pub(crate) fn medium_width_of(text: &str, role: Role, window: &Window, cx: &App) -> Pixels {
+	line_width(text, role, true, window, cx)
+}
+
+fn line_width(text: &str, role: Role, medium: bool, window: &Window, cx: &App) -> Pixels {
+	let clean = single_line_text(text);
+	let tokens = &cx.look().tokens;
+	let type_role = role.of(tokens);
+	let style = if matches!(role, Role::Note) { FontStyle::Italic } else { FontStyle::Normal };
+	let weight = if medium { gpui_kit::FontWeight::MEDIUM } else { type_role.weight };
+	let face = Font { weight, style, features: role.features(), ..font(role.face(tokens)) };
+	let run = TextRun { len: clean.len(), font: face, color: tokens.text.one, background_color: None, underline: None, strikethrough: None };
+	window.text_system().layout_line(&clean, type_role.size, &[run], None).width
+}
+
+impl RenderOnce for Words {
+	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+		let tokens = &cx.look().tokens;
+		let role = self.role.of(tokens);
+		let weight = if self.medium { gpui_kit::FontWeight::MEDIUM } else { role.weight };
+		let italic = self.should_italicize(tokens);
+		// Inside a space a quiet count takes the space's second ink, as `.font-count.text-ink-2`
+		// does under `:root[data-space]`; outside one the spot is the main ink and it stays quiet.
+		let color = if self.role == Role::Count && self.color == tokens.text.two && tokens.active_spot != tokens.text.one { tokens.active_spot } else { self.color };
+		let line = div()
+			.font_family(self.role.face(tokens))
+			.font_features(self.role.features())
+			.text_size(role.size)
+			.line_height(role.line)
+			.font_weight(weight)
+			.text_color(color);
+		let line = match self.fit {
+			Fit::Own => line.whitespace_nowrap().flex_none(),
+			Fit::Cut => line.whitespace_nowrap().min_w_0().overflow_hidden().text_ellipsis(),
+			Fit::Wraps => line.whitespace_normal().w_full(),
+			Fit::Clamped(lines) => line.whitespace_normal().w_full().line_clamp(lines).text_ellipsis(),
+		};
+		let line = if self.struck { line.line_through() } else { line };
+		let line = if italic { line.italic() } else { line };
+		let kind = if matches!(self.fit, Fit::Cut | Fit::Clamped(_)) { "cut" } else { "txt" };
+		let full = self.text.clone();
+		let text: AnyElement = match (&self.name, self.selectable) {
+			(Some(name), true) => SelectableText::new(ElementId::Name(format!("sel:{name}").into()), self.text).into_any_element(),
+			_ => self.text.into_any_element(),
+		};
+		let element: AnyElement = match self.name {
+			Some(name) => {
+				let line = line.id(ElementId::Name(format!("{kind}:{name}").into())).child(text);
+				let lines = match self.fit {
+					Fit::Cut => Some(1),
+					Fit::Clamped(lines) => Some(lines),
+					Fit::Own | Fit::Wraps => None,
+				};
+				match lines {
+					Some(lines) => full_on_hover(line, (full, self.role, lines), &name, window, cx).test_support().into_any_element(),
+					None => line.test_support().into_any_element(),
+				}
+			}
+			None => line.child(text).into_any_element(),
+		};
+		element
+	}
+}
+
+/// Shows the whole of words cut to `lines` lines in a tooltip, as the Tauri app's hover titles
+/// do, but only when they are cut: the words are measured against the room they were given.
+fn full_on_hover(line: gpui_kit::Stateful<Div>, (full, role, lines): (SharedString, Role, usize), name: &str, window: &mut Window, cx: &mut App) -> gpui_kit::Stateful<Div> {
+	let cut = window.use_keyed_state(ElementId::Name(format!("cut-seen:{name}").into()), cx, |_, _| Rc::new(Cell::new(false))).read(cx).clone();
+	let (measure, seen, tip) = (full.clone(), cut.clone(), full);
+	line.on_prepaint(move |bounds, window, cx| seen.set(width_of(&measure, role, window, cx) > bounds.size.width * lines as f32 + gpui_kit::px(0.5))).tooltip(move |window, cx| {
+		if cut.get() { Tooltip::new(tip.clone()).build(window, cx) } else { AnyView::from(cx.new(|_| NoTip)) }
+	})
+}
+
+/// A tooltip with nothing in it, for words that fit their room.
+struct NoTip;
+
+impl Render for NoTip {
+	fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+		div()
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::look::derive_theme::{AppearanceSpec, derive_quiet_tokens};
+	use crate::look::quiet;
+
+	#[test]
+	fn quiet_prose_and_labels_italicize_while_keys_counts_code_and_upright_stay_normal() {
+		let tokens = quiet::tokens();
+		assert!(Words::new("Hint", Role::Ui, tokens.text.two).should_italicize(&tokens));
+		assert!(Words::new("Caption", Role::Body, tokens.text.three).should_italicize(&tokens));
+		assert!(Words::new("Tag", Role::Small, tokens.text.two).should_italicize(&tokens));
+		assert!(Words::new("Note", Role::Note, tokens.text.one).should_italicize(&tokens));
+		assert!(!Words::new("Primary", Role::Body, tokens.text.one).should_italicize(&tokens));
+		assert!(!Words::new("Tab", Role::Section, tokens.text.two).upright().should_italicize(&tokens));
+		assert!(Words::new("Title", Role::Body, tokens.text.one).italic().should_italicize(&tokens));
+		assert!(!Words::new("Press", Role::Key, tokens.text.two).should_italicize(&tokens));
+		assert!(!Words::new("12:30", Role::Count, tokens.text.two).should_italicize(&tokens));
+		assert!(!Words::new("x + 1", Role::Code, tokens.text.two).should_italicize(&tokens));
+	}
+
+	#[test]
+	fn reading_font_applies_to_question_and_talk_and_numerals_match_role() {
+		let spec = AppearanceSpec { font_family: Some("Georgia".into()), ..AppearanceSpec::default() };
+		let tokens = derive_quiet_tokens(&spec);
+		assert_eq!(Role::Question.face(&tokens).as_ref(), "Georgia");
+		assert_eq!(Role::Talk.face(&tokens).as_ref(), "Georgia");
+		assert_eq!(Role::Reading.face(&tokens).as_ref(), "Georgia");
+		assert_eq!(Role::Ui.face(&tokens).as_ref(), "Literata");
+		assert_eq!(Role::Body.features().tag_value_list(), &[("onum".into(), 1), ("pnum".into(), 1)]);
+		assert_eq!(Role::Count.features().tag_value_list(), &[("lnum".into(), 1), ("tnum".into(), 1)]);
+		assert_eq!(Role::Code.features().tag_value_list(), &[("lnum".into(), 1), ("tnum".into(), 1)]);
+	}
+
+	#[test]
+	fn single_line_text_removes_line_breaks_from_multiline_descriptions() {
+		assert_eq!(single_line_text(""), "");
+		assert_eq!(single_line_text("\n"), "");
+		assert_eq!(single_line_text("\r\n"), "");
+		assert_eq!(single_line_text("Plain title"), "Plain title");
+		assert_eq!(single_line_text("Line one\nLine two"), "Line one Line two");
+		assert_eq!(single_line_text("Line one\r\nLine two"), "Line one Line two");
+		assert_eq!(single_line_text("  First line \r\n\n  Second line\rThird line  "), "First line Second line Third line");
+		for sample in ["", "\n", "\r\n", "Line one\nLine two\r\nLine three"] {
+			let cleaned = single_line_text(sample);
+			assert!(!cleaned.contains('\n') && !cleaned.contains('\r'), "cleaned text must not contain line breaks: {cleaned:?}");
+		}
+	}
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod headless_tests {
+	use gpui_kit::{Context, px, size};
+
+	use super::*;
+	use crate::headless;
+
+	struct EmptyView;
+
+	impl Render for EmptyView {
+		fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+			div().size_full()
+		}
+	}
+
+	#[test]
+	fn shape_single_line_handles_newlines_and_carriage_returns_without_panicking() {
+		let mut cx = headless::context();
+		let (window, _) = headless::open(&mut cx, size(px(400.), px(200.)), |_, cx| cx.new(|_| EmptyView));
+		cx.update_window(window, |_, window, cx| {
+			let tokens = &cx.look().tokens;
+			let face = Font { family: tokens.fonts.ui.into(), style: FontStyle::Italic, ..Font::default() };
+			for sample in ["", "\n", "\r\n", "Line one\nLine two", "Line one\r\n\r\nLine two"] {
+				let shaped = shape_single_line(sample, px(16.), face.clone(), tokens.text.one, window);
+				if !sample.trim().is_empty() {
+					assert!(shaped.width > px(0.), "expected positive shaped width for {sample:?}");
+				}
+			}
+		})
+		.unwrap();
+	}
+
+	/// Two names in 90 point boxes, far apart: one long enough to be cut, one that fits.
+	#[cfg(target_os = "macos")]
+	struct TwoNames;
+
+	#[cfg(target_os = "macos")]
+	impl Render for TwoNames {
+		fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+			let ink = cx.look().tokens.text.one;
+			let slot = |left: f32, words: Words| div().absolute().top(gpui_kit::px(20.)).left(gpui_kit::px(left)).w(gpui_kit::px(90.)).flex().child(words);
+			div()
+				.size_full()
+				.bg(cx.look().tokens.surface.page)
+				.child(slot(20., Words::new("Lecture 2 - Conditional Independence.md", Role::Ui, ink).named("t", "long").cut()))
+				.child(slot(400., Words::new("Notes", Role::Ui, ink).named("t", "short").cut()))
+		}
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_cut_name_shows_in_full_on_hover_and_one_that_fits_shows_no_tip() {
+		use gpui_kit::test::TestWindowExt as _;
+		use gpui_kit::{AppContext as _, Bounds, MouseMoveEvent, PlatformInput, point, px, size};
+		let mut cx = crate::headless::context();
+		let (window, _) = crate::headless::open(&mut cx, size(px(720.), px(240.)), |_, cx| cx.new(|_| TwoNames));
+		let mut hover_and_look = |x: f32| {
+			for _ in 0..2 {
+				cx.run_until_parked();
+				cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+			}
+			let at = point(px(x), px(30.));
+			cx.update_window(window, |_, window, cx| window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: at, ..Default::default() }), cx)).unwrap();
+			cx.background_executor.advance_clock(std::time::Duration::from_secs(2));
+			cx.run_until_parked();
+			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+			let picture = crate::headless::picture(&mut cx, window, "words-full-on-hover");
+			crate::headless::ink_in(&picture, Bounds::new(point(px(x - 60.), px(45.)), size(px(300.), px(120.))))
+		};
+		assert!(hover_and_look(60.) > 200, "the cut name showed no tooltip");
+		assert_eq!(hover_and_look(420.), 0, "a name that fits showed a tooltip");
+	}
+}

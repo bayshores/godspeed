@@ -1,0 +1,335 @@
+//! Headless Mac layout & interaction checks across all four `WIDTHS` for first-run Onboarding,
+//! full 5-tab Settings, retired old-setup notice, and the auto-updater banner:
+//! - First-run Onboarding (`intro` -> `1 Your teacher` reusing `AgentCard` -> `2 Add your first space`
+//!   -> `You're all set` / `You're almost set` -> Home).
+//! - Full 5-tab Settings shell (`General` with live updater status, `Appearance`, `Teacher`,
+//!   `Teaching`, `Plugins`) with zero placeholder slots remaining.
+//! - Retired `OldSetupNotice` corner banner (`Remove old setup` -> confirmation -> `OK`, and `Dismiss`).
+//! - `UpdateBanner` (`Downloading` progress + `Downloaded` ready with `Later` / `Restart to update`)
+//!   and `Restart godspeed?` confirmation dialog while a teacher turn is running.
+
+use std::path::PathBuf;
+
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{AnyWindowHandle, Entity, ExternalPaths, FileDropEvent, HeadlessAppContext, PlatformInput, px, size};
+use gs_base::clock;
+use gs_core::spaces::agent_folder::FolderAgent;
+
+use super::rules::{self, Found};
+use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, reach, screens_settings, screens_settings_agent, settle, tab_order, views};
+use crate::frame::Frame;
+use crate::headless;
+use crate::kit::settings::PAGE as SETTINGS_PAGE;
+use crate::kit::{ctl, reg};
+use crate::pages::Place;
+use crate::pages::onboarding::{OnboardingPicked, OnboardingStep};
+use crate::records::activity::ActivitySnapshot;
+use crate::records::settings_agent::{AgentCheckRow, AgentFailure, AgentHealthView};
+use crate::updater::{UpdateSnapshot, UpdateStatus};
+
+fn unready_health() -> AgentHealthView {
+	let fail = AgentFailure {
+		check: "loggedIn".to_owned(),
+		problem: "signedOut".to_owned(),
+		reason: Some("Sign in to Claude Code to start teaching.".to_owned()),
+		needs: None,
+		link: None,
+	};
+	AgentHealthView {
+		agent: FolderAgent::Claude,
+		checking: false,
+		own_command: false,
+		checks: vec![
+			AgentCheckRow { check: "installed".to_owned(), state: "passed".to_owned(), fact: Some("2.1.14".to_owned()), failure: None },
+			AgentCheckRow { check: "loggedIn".to_owned(), state: "failed".to_owned(), fact: None, failure: Some(fail.clone()) },
+		],
+		failing: Some(fail),
+		login: None,
+		update: None,
+	}
+}
+
+fn check_window_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str, width: f32) {
+	settle(cx, window);
+	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+	let breaches = [
+		rules::inside_the_window(&found, viewport),
+		rules::not_covered(&found),
+		rules::no_text_cut_off(&found),
+		rules::hollow_boxes(&found),
+	]
+	.concat();
+	assert!(breaches.is_empty(), "{label} at {width}x{HEIGHT} broke rules:\n{}", breaches.join("\n"));
+	let asked = frames_asked_at_rest(cx, window);
+	assert_eq!(asked, 0, "{label} at {width}x{HEIGHT} kept asking for {asked} frames at rest");
+}
+
+fn check_restart_dialog_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, width: f32) {
+	settle(cx, window);
+	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+	let card = rules::within(found, "reg:dialog:restart-update");
+	let mut breaches = [rules::inside_the_window(&card, viewport), rules::not_covered(&card), rules::no_text_cut_off(&card), rules::hollow_boxes(&card)].concat();
+	breaches.extend(tab_order::check_dialog_reach(cx, window, "reg:dialog:restart-update"));
+	assert!(breaches.is_empty(), "restart-update dialog at {width}x{HEIGHT}:\n{}", breaches.join("\n"));
+}
+
+fn seed_all_five_settings_tabs(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+	screens_settings::prepare_settings(cx, window, frame);
+	let (t_settings, t_segments, t_notes, t_search) = screens_settings_agent::sample_teaching_fixture();
+	let (installed, listed) = screens_settings_agent::sample_plugins_fixture();
+	cx.update_window(window, |_, window, cx| {
+		let settings = frame.read(cx).settings().clone();
+		let (teacher, teaching, plugins) = {
+			let s = settings.read(cx);
+			(s.teacher.clone(), s.teaching.clone(), s.plugins.clone())
+		};
+		let setup = teacher.read(cx).agent_setup.clone();
+		setup.update(cx, |s, cx| {
+			s.set_fixture(
+				Some(screens_settings_agent::ready_health()),
+				Some(screens_settings_agent::sample_folder()),
+				Some(screens_settings_agent::sample_models()),
+				None,
+				cx,
+			);
+		});
+		teacher.update(cx, |t, cx| t.set_command_editor_open(false, "", window, cx));
+		teaching.update(cx, |p, cx| p.set_fixture("facts", t_settings, t_segments, t_notes, t_search, cx));
+		plugins.update(cx, |p, cx| p.set_fixture(installed, listed, Some("flashcards"), false, false, cx));
+	})
+	.unwrap();
+	settle(cx, window);
+}
+
+#[test]
+pub(super) fn first_run_onboarding_settings_and_banners_pass_at_all_four_widths() {
+	let now_ms = clock::now_ms();
+	let pictures = std::env::var_os(super::GS_LAYOUT_PICTURES).is_some();
+
+	for (width, class) in WIDTHS {
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Home);
+		check_onboarding_flow(&mut cx, window, &frame, width, pictures);
+		check_old_setup_and_update_banners(&mut cx, window, &frame, width, class, pictures);
+		check_five_settings_tabs(&mut cx, window, &frame, width, class, pictures);
+	}
+}
+
+fn check_onboarding_flow(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, width: f32, pictures: bool) {
+	let onboarding = cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.open_onboarding_fixture(window, cx))).unwrap();
+	check_window_rules(cx, window, "onboarding-intro", width);
+
+	cx.update_window(window, |_, window, cx| window.click(ctl("onboarding", "start"), cx)).unwrap();
+	cx.update_window(window, |_, _, cx| {
+		let setup = onboarding.read(cx).agent_setup.clone();
+		setup.update(cx, |s, cx| {
+			s.set_fixture(
+				Some(screens_settings_agent::ready_health()),
+				Some(screens_settings_agent::sample_folder()),
+				Some(screens_settings_agent::sample_models()),
+				None,
+				cx,
+			);
+		});
+	})
+	.unwrap();
+	check_window_rules(cx, window, "onboarding-teacher", width);
+	if pictures && (width - 1500.).abs() < 1. {
+		headless::picture(cx, window, "first-run-onboarding-teacher-1500");
+	}
+
+	cx.update_window(window, |_, window, cx| window.click(ctl("onboarding", "agent-continue"), cx)).unwrap();
+	settle(cx, window);
+	// A folder dropped with files is linked; files alone are added.
+	let folder = std::env::temp_dir();
+	for (dropped, picked) in [
+		(vec![PathBuf::from("/nowhere/notes.pdf"), folder.clone()], OnboardingPicked::Folder(folder.clone())),
+		(vec![PathBuf::from("/nowhere/notes.pdf")], OnboardingPicked::Files(vec![PathBuf::from("/nowhere/notes.pdf")])),
+	] {
+		cx.update_window(window, |_, window, cx| {
+			let position = window.find(reg("onboarding:notes-drop")).bounds().center();
+			window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Entered { position, paths: ExternalPaths(dropped.into()) }), cx);
+			window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Submit { position }), cx);
+		})
+		.unwrap();
+		assert_eq!(cx.update(|cx| onboarding.read(cx).picked.clone()), Some(picked), "a drop on Notes and slides was not taken");
+	}
+	cx.update_window(window, |_, window, cx| {
+		let input = onboarding.read(cx).space_name_input.clone();
+		input.update(cx, |i, cx| i.set_value("CSE 21: Discrete Math", window, cx));
+		onboarding.update(cx, |p, cx| p.set_picked_fixture(Some(OnboardingPicked::Folder(PathBuf::from("/Users/learner/Courses/CSE21"))), cx));
+	})
+	.unwrap();
+	check_window_rules(cx, window, "onboarding-space", width);
+	if pictures && (width - 1500.).abs() < 1. {
+		headless::picture(cx, window, "first-run-onboarding-space-1500");
+	}
+
+	cx.update_window(window, |_, window, cx| window.click(ctl("onboarding", "space-continue"), cx)).unwrap();
+	settle(cx, window);
+	assert_eq!(cx.update(|cx| onboarding.read(cx).step), OnboardingStep::Done);
+	cx.update_window(window, |_, _, cx| {
+		let setup = onboarding.read(cx).agent_setup.clone();
+		setup.update(cx, |s, cx| s.set_fixture(Some(unready_health()), Some(screens_settings_agent::sample_folder()), None, None, cx));
+	})
+	.unwrap();
+	check_window_rules(cx, window, "onboarding-done-almost", width);
+
+	cx.update_window(window, |_, _, cx| {
+		let setup = onboarding.read(cx).agent_setup.clone();
+		setup.update(cx, |s, cx| {
+			s.set_fixture(
+				Some(screens_settings_agent::ready_health()),
+				Some(screens_settings_agent::sample_folder()),
+				Some(screens_settings_agent::sample_models()),
+				None,
+				cx,
+			);
+		});
+	})
+	.unwrap();
+	check_window_rules(cx, window, "onboarding-done-ready", width);
+
+	cx.update_window(window, |_, window, cx| window.click(ctl("onboarding", "finish"), cx)).unwrap();
+	settle(cx, window);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("onboarding:root")).is_none()).unwrap());
+}
+
+fn check_old_setup_and_update_banners(
+	cx: &mut HeadlessAppContext,
+	window: AnyWindowHandle,
+	frame: &Entity<Frame>,
+	width: f32,
+	class: crate::look::compose::Width,
+	pictures: bool,
+) {
+	cx.update_window(window, |_, _, cx| frame.update(cx, |f, cx| f.set_old_setup_fixture(true, true, "~/godspeed", cx))).unwrap();
+	// The pointer is left where Finish was pressed; away from the page, no block shows its hover key.
+	let away = gpui_kit::MouseMoveEvent { position: gpui_kit::point(gpui_kit::px(2.), gpui_kit::px(2.)), ..Default::default() };
+	cx.update_window(window, |_, window, cx| window.dispatch_event(gpui_kit::PlatformInput::MouseMove(away), cx)).unwrap();
+	settle(cx, window);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("old-setup-notice")).is_some()).unwrap());
+	let old_breaches = check_frame_rules(cx, window, class, false);
+	assert!(old_breaches.is_empty(), "old-setup notice at {width}:\n{}", old_breaches.join("\n"));
+	cx.update_window(window, |_, window, cx| window.click(ctl("old-setup", "remove"), cx)).unwrap();
+	settle(cx, window);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("old-setup", "ok")).is_some()).unwrap());
+	cx.update_window(window, |_, window, cx| window.click(ctl("old-setup", "ok"), cx)).unwrap();
+	settle(cx, window);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("old-setup-notice")).is_none()).unwrap());
+
+	cx.update_window(window, |_, _, cx| {
+		frame.update(cx, |f, cx| {
+			f.set_update_snapshot_fixture(
+				Some(UpdateSnapshot { status: UpdateStatus::Downloading, version: Some("0.7.0".to_owned()), percent: Some(42), revision: 1 }),
+				cx,
+			);
+		});
+	})
+	.unwrap();
+	settle(cx, window);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("update-banner")).is_some()).unwrap());
+	let dl_breaches = check_frame_rules(cx, window, class, false);
+	assert!(dl_breaches.is_empty(), "update banner downloading at {width}:\n{}", dl_breaches.join("\n"));
+
+	cx.update_window(window, |_, _, cx| {
+		frame.update(cx, |f, cx| {
+			f.set_update_snapshot_fixture(
+				Some(UpdateSnapshot { status: UpdateStatus::Downloaded, version: Some("0.7.0".to_owned()), percent: None, revision: 2 }),
+				cx,
+			);
+		});
+	})
+	.unwrap();
+	settle(cx, window);
+	let ready_breaches = check_frame_rules(cx, window, class, false);
+	assert!(ready_breaches.is_empty(), "update banner downloaded at {width}:\n{}", ready_breaches.join("\n"));
+	if pictures && (width - 1500.).abs() < 1. {
+		headless::picture(cx, window, "first-run-update-banner-home-1500");
+	}
+
+	cx.update_window(window, |_, _, cx| {
+		frame.update(cx, |f, cx| {
+			let mut snap = ActivitySnapshot::default();
+			snap.round.live = true;
+			f.set_activity_fixture(snap, Vec::new(), Vec::new(), Vec::new(), cx);
+		});
+	})
+	.unwrap();
+	settle(cx, window);
+	cx.update_window(window, |_, window, cx| window.click(ctl("update-banner", "restart"), cx)).unwrap();
+	settle(cx, window);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:restart-update")).is_some()).unwrap());
+	check_restart_dialog_rules(cx, window, width);
+	cx.update_window(window, |_, window, cx| window.click(ctl("restart-update", "later"), cx)).unwrap();
+	settle(cx, window);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:restart-update")).is_none()).unwrap());
+
+	cx.update_window(window, |_, _, cx| {
+		frame.update(cx, |f, cx| f.set_activity_fixture(ActivitySnapshot::default(), Vec::new(), Vec::new(), Vec::new(), cx));
+	})
+	.unwrap();
+	cx.update_window(window, |_, window, cx| window.click(ctl("update-banner", "later"), cx)).unwrap();
+	settle(cx, window);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("update-banner")).is_none()).unwrap());
+}
+
+fn check_five_settings_tabs(
+	cx: &mut HeadlessAppContext,
+	window: AnyWindowHandle,
+	frame: &Entity<Frame>,
+	width: f32,
+	class: crate::look::compose::Width,
+	pictures: bool,
+) {
+	cx.update_window(window, |_, _, cx| frame.update(cx, |f, cx| f.go(Place::Settings, cx))).unwrap();
+	seed_all_five_settings_tabs(cx, window, frame);
+	for (tab_id, expected_reg) in [
+		("nav-general", "settings:group-updates"),
+		("nav-appearance", "settings:group-background"),
+		("nav-teacher", "settings-teacher:card"),
+		("nav-teaching", "settings-teaching:sheet"),
+		("nav-plugins", "settings-plugins:sheet"),
+	] {
+		reach::click_in_sight(cx, window, ctl(SETTINGS_PAGE, tab_id));
+		settle(cx, window);
+		assert!(
+			cx.update_window(window, |_, window, _| window.try_find(reg(expected_reg)).is_some()).unwrap(),
+			"Settings tab {tab_id} must render real content ({expected_reg}) at {width}"
+		);
+		let tab_breaches = check_frame_rules(cx, window, class, false);
+		assert!(tab_breaches.is_empty(), "Settings {tab_id} at {width}:\n{}", tab_breaches.join("\n"));
+		if tab_id == "nav-teacher" {
+			if pictures && (width - 1500.).abs() < 1. {
+				headless::picture(cx, window, "first-run-settings-teacher-1500");
+			}
+			// Verify AgentSetupState updates propagate through SettingsTeacherPage -> SettingsPage -> Frame.
+			cx.update_window(window, |_, _, cx| {
+				let setup = frame.read(cx).settings().read(cx).teacher.read(cx).agent_setup.clone();
+				setup.update(cx, |s, cx| s.set_fixture(Some(unready_health()), Some(screens_settings_agent::sample_folder()), None, None, cx));
+			})
+			.unwrap();
+			settle(cx, window);
+			assert!(
+				cx.update_window(window, |_, window, _| {
+					window.try_find(ctl("agent", "account-key-0")).is_some() && window.try_find(ctl("agent", "model")).is_none()
+				})
+				.unwrap(),
+				"Settings Teacher must re-render automatically when AgentSetupState updates at {width}"
+			);
+			cx.update_window(window, |_, _, cx| {
+				let setup = frame.read(cx).settings().read(cx).teacher.read(cx).agent_setup.clone();
+				setup.update(cx, |s, cx| {
+					s.set_fixture(
+						Some(screens_settings_agent::ready_health()),
+						Some(screens_settings_agent::sample_folder()),
+						Some(screens_settings_agent::sample_models()),
+						None,
+						cx,
+					);
+				});
+			})
+			.unwrap();
+			settle(cx, window);
+		}
+	}
+}

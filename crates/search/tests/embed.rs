@@ -1,5 +1,6 @@
-//! The embedder against vectors the Node worker made for the same batches (tests/golden/embed.json,
-//! recorded from the Node server). Needs models/ at the repo root (node scripts/fetch-model.mjs).
+//! The embedder against vectors recorded for the same batches (tests/golden/embed.json, made by this
+//! embedder on Apple silicon with ONNX Runtime 1.31). Needs models/ at the repo root (node
+//! scripts/fetch-model.mjs).
 
 mod common;
 
@@ -32,11 +33,12 @@ fn cosine(a: &[f32], b: &[f32]) -> f32 {
 	a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-/// On the Apple silicon the recording came from: same batch, same bytes, so stored tables stay
-/// valid. Other CPUs run the quantized model through other ONNX Runtime kernels that differ in
-/// the low bits (the Node worker does too), so there the vectors must point the same way.
+/// On Apple silicon, where the recording was made: same batch, same bytes, so an ONNX Runtime
+/// update that moves the vectors is seen, and the recording is made again on purpose. Other CPUs
+/// run the quantized model through other kernels that differ in the low bits, so there the vectors
+/// must point the same way.
 #[tokio::test]
-async fn vectors_match_the_node_worker_bit_for_bit() {
+async fn vectors_match_the_recording_bit_for_bit() {
 	let embedder = Embedder::new(models());
 	common::load_runtime();
 	let want = golden("vectors");

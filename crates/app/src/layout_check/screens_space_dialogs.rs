@@ -1,0 +1,318 @@
+//! Headless Mac layout & interaction checks for Add/Edit/Reopen space dialogs, sidebar
+//! "+ Add a space" menu, Progress Continue card (one-bright-key rule), Progress lesson More menu,
+//! Vault note preview, SpaceCheck undo card, and live `gs_services` round-trips.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, Keystroke, SharedString, px, size};
+use gs_base::clock;
+use gs_base::config::Paths;
+use gs_base::fsx::write_atomic;
+use gs_base::ids;
+use gs_json::json;
+use gs_services::spaces::update_space;
+
+use super::progress_views::{FULL, progress_full};
+use super::reach::click_in_sight;
+use super::rules::{self, Found};
+use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order};
+use crate::derive::space_dialog::{SignatureKind, SpaceCheckCard, SpaceFields, SpaceSignatureDraft};
+use crate::frame::Frame;
+use crate::headless;
+use crate::kit::{ctl, reg};
+use crate::pages::{Place, SpacePage};
+use crate::records::Read;
+use crate::records::feed::tests::RUNTIME;
+use crate::records::progress::SpaceProgress;
+use crate::records::spaces::Space;
+
+#[test]
+pub(super) fn space_dialogs_and_progress_completion_pass_at_all_four_widths() {
+	LazyLock::force(&RUNTIME);
+	check_progress_continue_and_more_menu();
+	check_add_and_edit_space_dialogs();
+	check_sidebar_add_space_menu_and_no_space_progress();
+	check_space_check_corner_card_and_note_preview();
+	check_live_space_and_lesson_services();
+}
+
+fn check_overlay(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &str, label: &str) {
+	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+	let part = rules::within(found, region);
+	assert!(!part.is_empty(), "{label}: region {region} not drawn");
+	let breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part)].concat();
+	assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
+}
+
+fn press_key(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &'static str) {
+	let stroke = Keystroke::parse(key).unwrap();
+	cx.update_window(window, |_, window, cx| window.dispatch_keystroke(stroke, cx)).unwrap();
+	settle(cx, window);
+}
+
+fn check_progress_continue_and_more_menu() {
+	for reduce_motion in [false, true] {
+		for (width, class) in WIDTHS {
+			let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+			cx.update(|cx| cx.set_reduce_motion(reduce_motion));
+			cx.background_executor.advance_clock(Duration::from_secs(2));
+			cx.run_until_parked();
+			settle(&mut cx, window);
+
+			assert!(cx.update_window(window, |_, window, _| window.try_find(reg("progress:continue")).is_some()).unwrap(), "Continue card missing at {width}");
+			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "continue-chat_ps4")).is_some()).unwrap(), "older unfinished row missing at {width}");
+			if !reduce_motion && width == 1500. {
+				headless::picture(&mut cx, window, "progress-continue-1500");
+			}
+
+			let mut breaches = check_frame_rules(&mut cx, window, class, false);
+			breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
+			assert!(breaches.is_empty(), "progress continue breaches at {width} (reduce={reduce_motion}):\n{}", breaches.join("\n"));
+			cx.background_executor.advance_clock(Duration::from_secs(2));
+			cx.run_until_parked();
+			settle(&mut cx, window);
+			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "progress asks frames at rest ({width})");
+		}
+	}
+
+	// Open lesson More menu on Continue card -> Move lesson dialog -> Esc closes -> Delete lesson dialog with graph checkbox.
+	let (mut cx, window, _frame) = open_in(size(px(1500.), px(HEIGHT)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	click_in_sight(&mut cx, window, ctl("progress", "continue-more"));
+	settle(&mut cx, window);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "lesson-move")).is_some()).unwrap(), "More menu missing Move option");
+	click_and_settle(&mut cx, window, ctl("menu", "lesson-move"));
+	check_overlay(&mut cx, window, "reg:dialog:move-lesson", "Move lesson dialog");
+	headless::picture(&mut cx, window, "progress-move-lesson-1500");
+	press_key(&mut cx, window, "escape");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:move-lesson")).is_none()).unwrap(), "Esc did not close Move lesson dialog");
+
+	click_in_sight(&mut cx, window, ctl("progress", "continue-more"));
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("menu", "lesson-delete"));
+	check_overlay(&mut cx, window, "reg:dialog:delete-lesson", "Delete lesson dialog");
+	click_and_settle(&mut cx, window, ctl("progress", "delete-traces"));
+	press_key(&mut cx, window, "escape");
+}
+
+fn check_add_and_edit_space_dialogs() {
+	// Add a space opens directly when no closed spaces or no-space lessons exist.
+	let (mut cx, window, frame) = open_in(
+		size(px(1500.), px(HEIGHT)),
+		|_| {
+			let mut snap = progress_full(clock::now_ms());
+			snap.no_space = Read::Ready(SpaceProgress::default());
+			snap
+		},
+		Place::Space { id: FULL.into(), page: SpacePage::Progress },
+	);
+	settle(&mut cx, window);
+	click_in_sight(&mut cx, window, ctl("nav", "add-space"));
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("menu", "new-space"));
+	check_overlay(&mut cx, window, "reg:dialog:space-dialog", "Add a space dialog");
+
+	// Saving with an empty name shows inline validation error.
+	click_and_settle(&mut cx, window, ctl("space-dialog", "save"));
+	assert!(cx.update_window(window, |_, window, _| window.try_find("txt:space-dialog:error").is_some()).unwrap(), "empty name should show error");
+	press_key(&mut cx, window, "escape");
+
+	// Edit space dialog opened from space header pencil, seeded with full fields + saved rule.
+	click_in_sight(&mut cx, window, ctl("head", "edit-space"));
+	settle(&mut cx, window);
+	let dialog = cx.update(|cx| frame.read(cx).space_dialog().cloned()).expect("Edit space dialog did not open");
+	let fields = SpaceFields {
+		name: "Probability".to_owned(),
+		description: "Undergraduate probability and statistical inference.".to_owned(),
+		signature: Some(SpaceSignatureDraft { kind: SignatureKind::Math, value: r"P(A\mid B) = \frac{P(B\mid A)P(A)}{P(B)}".to_owned() }),
+		icon: Some("sigma".to_owned()),
+		color: 2,
+		rules: vec!["Show every algebra step".to_owned(), "Keep hints concise".to_owned()],
+	};
+	let mut saved = HashMap::new();
+	saved.insert("Show every algebra step".to_owned(), "2026-11-25T10:00:00Z".to_owned());
+	cx.update_window(window, |_, window, cx| dialog.update(cx, |s, cx| s.seed_fixture(fields, saved, window, cx))).unwrap();
+	settle(&mut cx, window);
+	check_overlay(&mut cx, window, "reg:dialog:space-dialog", "Edit space dialog");
+	headless::picture(&mut cx, window, "space-edit-dialog-1500");
+
+	// Dirtying a field and pressing Esc asks "Discard your changes?" before closing.
+	click_and_settle(&mut cx, window, ctl("space-dialog", "color-5"));
+	press_key(&mut cx, window, "escape");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("space-dialog:discard")).is_some()).unwrap(), "Esc with unsaved edits should ask Discard");
+	headless::picture(&mut cx, window, "space-discard-foot-1500");
+	click_and_settle(&mut cx, window, ctl("space-dialog", "discard-go"));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:space-dialog")).is_none()).unwrap(), "Discard did not close Edit space");
+}
+
+fn check_sidebar_add_space_menu_and_no_space_progress() {
+	let (mut cx, window, frame) = open_in(
+		size(px(1500.), px(HEIGHT)),
+		|_| {
+			let mut snap = progress_full(clock::now_ms());
+			if let Read::Ready(spaces) = &mut snap.spaces {
+				spaces.push(Space { id: "spc_hist".into(), name: "World history".into(), color_index: 4, closed: true, found: Vec::new(), file_count: 0 });
+				spaces.push(Space { id: "spc_bio".into(), name: "Cell biology".into(), color_index: 1, closed: true, found: Vec::new(), file_count: 0 });
+			}
+			let unspaced = json!({
+				"lessons": [{
+					"chatId": "chat_loose",
+					"title": "Quick vectors recap",
+					"kind": "study",
+					"updatedAt": "2026-11-29T12:00:00Z",
+					"unfinished": true,
+					"step": { "done": 1, "total": 3 },
+					"answers": []
+				}]
+			});
+			snap.no_space = Read::Ready(SpaceProgress::from_payload(&unspaced));
+			snap
+		},
+		Place::Home,
+	);
+	settle(&mut cx, window);
+
+	// Clicking "+ Add a space" opens the menu with New space, closed spaces, and Lessons with no space.
+	click_in_sight(&mut cx, window, ctl("nav", "add-space"));
+	settle(&mut cx, window);
+	check_overlay(&mut cx, window, "reg:menu:add-space-menu", "Add a space menu");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "new-space")).is_some()).unwrap());
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "reopen-spc_hist")).is_some()).unwrap());
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "no-space-lessons")).is_some()).unwrap());
+	headless::picture(&mut cx, window, "add-space-menu-1500");
+
+	// Picking "Lessons with no space" opens Place::NoSpace(SpacePage::Progress) with Continue card.
+	click_and_settle(&mut cx, window, ctl("menu", "no-space-lessons"));
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::NoSpace(SpacePage::Progress));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("progress:continue")).is_some()).unwrap(), "NoSpace Progress should render Continue card");
+	let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide, false);
+	assert!(breaches.is_empty(), "NoSpace Progress breaches:\n{}", breaches.join("\n"));
+}
+
+fn check_space_check_corner_card_and_note_preview() {
+	let temp = std::env::temp_dir().join(format!("gs-note-preview-{}", ids::uuid()));
+	std::fs::create_dir_all(&temp).unwrap();
+	let note_file = temp.join("Bayes.md");
+	write_atomic(&note_file, b"# Bayes' rule\n\nConditioning updates prior beliefs: $P(A\\mid B) = P(B\\mid A)P(A)/P(B)$.", None).unwrap();
+	let note_path = note_file.to_string_lossy().into_owned();
+
+	let (mut cx, window, frame) = open_in(
+		size(px(1500.), px(HEIGHT)),
+		move |_| {
+			let mut snap = progress_full(clock::now_ms());
+			if let Some(Read::Ready(p)) = snap.progress.get_mut(&SharedString::from(FULL))
+				&& let Some(first) = p.notes.first_mut()
+			{
+				first.path = Some(SharedString::from(note_path.clone()));
+			}
+			snap
+		},
+		Place::Space { id: FULL.into(), page: SpacePage::Progress },
+	);
+	settle(&mut cx, window);
+
+	// SpaceCheck corner card renders cleanly, Undo flips it to Undone, Close removes it.
+	cx.update(|cx| {
+		frame.update(cx, |frame, cx| {
+			frame.push_space_check(
+				SpaceCheckCard {
+					run: "chk_1".into(),
+					space_id: FULL.into(),
+					lines: vec!["Added Midterm 2".into(), "Moved Quiz 4 to Saturday".into()],
+					said: Some("Synced two syllabus changes.".into()),
+				},
+				cx,
+			);
+		});
+	});
+	settle(&mut cx, window);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("space-notice")).is_some()).unwrap(), "SpaceCheck card did not render");
+	click_and_settle(&mut cx, window, ctl("space-notice", "undo"));
+	click_and_settle(&mut cx, window, ctl("space-notice", "close"));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("space-notice")).is_none()).unwrap(), "SpaceCheck card did not close");
+
+	// Clicking a Vault note page opens the Markdown preview dialog.
+	click_in_sight(&mut cx, window, ctl("progress", "note-page-0"));
+	settle(&mut cx, window);
+	check_overlay(&mut cx, window, "reg:dialog:note-preview", "Vault note preview dialog");
+	press_key(&mut cx, window, "escape");
+	let _ = std::fs::remove_dir_all(&temp);
+}
+
+struct LiveScratch {
+	root: PathBuf,
+	app: Arc<gs_services::App>,
+	cx: HeadlessAppContext,
+	window: AnyWindowHandle,
+	frame: Entity<Frame>,
+}
+
+impl Drop for LiveScratch {
+	fn drop(&mut self) {
+		let _ = std::fs::remove_dir_all(&self.root);
+	}
+}
+
+impl LiveScratch {
+	fn until(&mut self, what: &str, check: impl Fn(&mut HeadlessAppContext, &Entity<Frame>) -> bool) {
+		for _ in 0..300 {
+			self.cx.background_executor.advance_clock(Duration::from_millis(20));
+			self.cx.run_until_parked();
+			let _ = self.cx.update_window(self.window, |_, window, cx| window.render_frame(cx));
+			if check(&mut self.cx, &self.frame) {
+				settle(&mut self.cx, self.window);
+				return;
+			}
+			std::thread::sleep(Duration::from_millis(10));
+		}
+		panic!("waited for {what}");
+	}
+}
+
+fn check_live_space_and_lesson_services() {
+	let made = std::env::temp_dir().join(format!("gs-live-space-{}", ids::uuid()));
+	for folder in ["data", "home", "tmp"] {
+		std::fs::create_dir_all(made.join(folder)).unwrap();
+	}
+	let root = std::fs::canonicalize(&made).unwrap();
+	LazyLock::force(&RUNTIME);
+	let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+	let closed = app.stores.spaces.create_space(&json!({ "name": "Archived Physics" })).unwrap();
+	let closed_id = SharedString::from(closed["id"].str_or_empty().to_owned());
+	update_space(&app, closed_id.as_ref(), &json!({ "closed": true })).unwrap();
+
+	let mut cx = headless::context();
+	cx.allow_parking();
+	let app_for_frame = app.clone();
+	let (window, frame) = headless::open(&mut cx, size(px(1500.), px(HEIGHT)), |window, cx| cx.new(|cx| Frame::new(app_for_frame, window, cx)));
+	settle(&mut cx, window);
+	let mut env = LiveScratch { root, app, cx, window, frame };
+
+	env.until("closed space to load in Feed", |cx, frame| {
+		cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().is_some_and(|s| s.iter().any(|sp| sp.id == closed_id && sp.closed)))
+	});
+
+	// Reopen closed space from "+ Add a space" menu -> navigates straight to its Progress.
+	click_in_sight(&mut env.cx, env.window, ctl("nav", "add-space"));
+	settle(&mut env.cx, env.window);
+	click_and_settle(&mut env.cx, env.window, ctl("menu", &format!("reopen-{closed_id}")));
+	let target_id = closed_id.clone();
+	env.until("reopened space to navigate to Progress", |cx, frame| {
+		cx.update(|cx| frame.read(cx).place() == Place::Space { id: target_id.clone(), page: SpacePage::Progress })
+	});
+	assert_eq!(env.app.stores.spaces.get_space(closed_id.as_ref()).unwrap()["closed"].as_bool(), Some(false));
+
+	// Edit space fills its fields from the record, and Save closes it: both land in a callback
+	// that already holds the dialog.
+	let edit_id = closed_id.clone();
+	env.cx.update_window(env.window, |_, window, cx| env.frame.update(cx, |frame, cx| frame.open_edit_space(edit_id, window, cx))).unwrap();
+	env.until("Edit space to load its fields", |cx, frame| {
+		cx.update(|cx| frame.read(cx).space_dialog().is_some_and(|dialog| dialog.read(cx).seeded.is_some()))
+	});
+	click_and_settle(&mut env.cx, env.window, ctl("space-dialog", "save"));
+	env.until("Edit space to close after Save", |cx, frame| cx.update(|cx| frame.read(cx).space_dialog().is_none_or(|dialog| dialog.read(cx).open.closing())));
+}

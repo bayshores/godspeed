@@ -48,6 +48,11 @@ pub(crate) fn runtime(app: &Arc<App>) -> Arc<Runtime> {
 	runtime
 }
 
+/// Whether lessons play on a stand-in teacher now, never the account's agent.
+pub fn plays_on_stand_in(app: &Arc<App>) -> bool {
+	runtime(app).plays_on_stand_in()
+}
+
 /// A session that could not start, or a sign-in the agent refused, checks the agent again.
 fn watched(app: &Arc<App>, runtime: Runtime) -> Arc<Runtime> {
 	let app = Arc::downgrade(app);

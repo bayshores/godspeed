@@ -6,12 +6,15 @@
 //! through; the wall once a learner input, logged with what came next. What was raised lives in
 //! memory; after a restart a topic or input may get one more.
 
+use std::sync::Arc;
+
 use gs_core::contracts::chat::ChatKind;
 use gs_core::messages::native_messages::active_problem_of;
 use gs_core::session::plot::PLOT_TOOL;
 use gs_core::study::reply_nudges::{LAST_REPLY_LEAD, Nudge, OPEN_PROBLEM_NOTE, WALL_WORDS, curve_refusal, prose_words, reply_nudges, short_reply_input, wall_note};
 use gs_core::study::topic_parts::{first_topic, reply_topic};
 use gs_engine::turn::messages::tool_calls;
+use gs_engine::turn::tool_host::{BeforeToolCall, BeforeToolCallFn};
 use gs_json::Json;
 
 use crate::App;
@@ -105,4 +108,13 @@ fn wall_line(app: &App, chat_id: &str, messages: &[Json], text: &str) -> Option<
 	eprintln!("[reply wall] lesson {chat_id}: noted a reply of {words} words");
 	walls.insert(chat_id.to_owned(), Wall { input, noted: Some(text.to_owned()) });
 	Some(wall_note(words))
+}
+
+/// A Study call whose words read as a curve is refused once a topic.
+pub(super) fn study_call_check(app: &Arc<App>, chat_id: &str) -> BeforeToolCallFn {
+	let (app, chat_id) = (Arc::downgrade(app), chat_id.to_owned());
+	Box::new(move |ctx: &BeforeToolCall| -> Option<String> {
+		let app = app.upgrade()?;
+		call_refusal(&app, &chat_id, ctx.message, ctx.call["name"].str_or_empty(), ctx.args)
+	})
 }

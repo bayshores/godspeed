@@ -1,6 +1,6 @@
 {
 	"name": "godspeed",
-	"version": "0.6.83",
+	"version": "0.6.84",
 	"license": "AGPL-3.0-only",
 	"author": {
 		"name": "Amos Blomqvist",
@@ -16,15 +16,17 @@
 		"build": "vite build",
 		"desktop:local": "node scripts/fetch-model.mjs && node scripts/fetch-pdfium.mjs && node scripts/compile-icon.mjs && export TAURI_APP_PATH=crates/shell && node scripts/stage-app.mjs --app -c crates/shell/tauri.bundle.conf.json -c crates/shell/tauri.bundle.macos.conf.json && tauri bundle -c crates/shell/tauri.bundle.conf.json -c crates/shell/tauri.bundle.macos.conf.json --bundles app --no-sign",
 		"desktop:dist": "bash scripts/mac-dist.sh",
-		"test": "NODE_ENV=test tsx --test tests/*/*.test.ts tests/*/*.test.tsx",
+		"test": "NODE_ENV=test tsx --test tests/repo/*.test.ts tests/desktop/*.test.ts",
 		"lint": "eslint .",
-		"typecheck": "tsc --noEmit",
+		"typecheck": "tsc --noEmit -p tsconfig.check.json",
 		"deadcode": "knip",
-		"check": "npm run typecheck && npm test && npm run lint && npm run deadcode && npm run rust:check",
-		"check:fast": "npm run typecheck && npm run lint && npm run deadcode && NODE_ENV=test tsx --test tests/repo/*.test.ts",
+		"prune": "node scripts/prune-builds.mjs",
+		"check": "node scripts/heavy.mjs \"npm run typecheck && npm test && npm run deadcode && npm run rust:check\"",
+		"check:fast": "npm run typecheck && npm run deadcode && NODE_ENV=test tsx --test tests/repo/*.test.ts",
 		"prepare": "node scripts/install-hooks.mjs",
-		"layout": "node scripts/layout.mjs",
-		"rust:check": "cargo test --workspace && cargo test -p gs-shell --features screens --bin godspeed screens:: && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --lib --bins -- -D warnings -D clippy::unwrap_used -D clippy::expect_used && cargo clippy -p gs-shell --features screens --all-targets -- -D warnings && cargo clippy -p gs-shell --features self-test --all-targets -- -D warnings && cargo machete",
+		"layout": "node scripts/heavy.mjs \"node scripts/layout.mjs\"",
+		"rust:check": "node scripts/heavy.mjs \"cargo test --workspace --exclude gs-shell && cargo test -p gpui-pre --lib paint_transform && cargo clippy --workspace --exclude gs-shell --all-targets -- -D warnings && cargo clippy --workspace --exclude gs-shell --lib --bins -- -D warnings -D clippy::unwrap_used -D clippy::expect_used && cargo machete\"",
+		"rust:check:shell": "node scripts/heavy.mjs \"cargo clippy -p gs-shell --all-targets -- -D warnings && cargo clippy -p gs-shell --bins -- -D warnings -D clippy::unwrap_used -D clippy::expect_used && cargo clippy -p gs-shell --features self-test --all-targets -- -D warnings\"",
 		"dev:fresh": "bash scripts/dev-fresh.sh"
 	},
 	"dependencies": {

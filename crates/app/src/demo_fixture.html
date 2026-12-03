@@ -1,0 +1,41 @@
+<!doctype html>
+<html>
+	<head>
+		<meta charset="utf-8" />
+		<title>Waves</title>
+		<style>
+			body {
+				margin: 0;
+				padding: 16px;
+				font: 15px/1.4 sans-serif;
+				background: #fff;
+				color: #111;
+			}
+			canvas {
+				display: block;
+				width: 100%;
+				height: 160px;
+			}
+		</style>
+	</head>
+	<body>
+		<label>Frequency <input id="frequency" type="range" min="1" max="8" value="2" /></label>
+		<canvas id="wave" width="440" height="160"></canvas>
+		<script>
+			const canvas = document.getElementById("wave");
+			const frequency = document.getElementById("frequency");
+			const draw = () => {
+				const pen = canvas.getContext("2d");
+				pen.clearRect(0, 0, canvas.width, canvas.height);
+				pen.beginPath();
+				for (let x = 0; x <= canvas.width; x += 2) {
+					const y = canvas.height / 2 - 60 * Math.sin((x / canvas.width) * Math.PI * 2 * Number(frequency.value));
+					x === 0 ? pen.moveTo(x, y) : pen.lineTo(x, y);
+				}
+				pen.stroke();
+			};
+			frequency.addEventListener("input", draw);
+			draw();
+		</script>
+	</body>
+</html>

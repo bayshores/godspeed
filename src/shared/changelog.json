@@ -1,5 +1,29 @@
 [
 	{
+		"version": "0.6.84",
+		"date": "2026-12-03",
+		"changes": [
+			"godspeed is a new app. It is built natively instead of on a web page, so it starts faster, uses less memory and answers clicks at once.",
+			"Your spaces, lessons, deadlines, notes and settings carry over, and a copy of your data is kept before the new app first opens it.",
+			"A lesson is laid out in sheets. The problem sits on a card beside the lesson, and in a narrow window it folds into a strip above it.",
+			"The box at the foot of a lesson is the same box Ask has. Ideas lists what you can ask, and one bright key does the next step, like Start or Continue.",
+			"A cheat sheet opens beside a lesson. Its rules stay folded under the This sheet's rules key until you click it.",
+			"Effort, in Settings, Teacher and in the model menu beside Send in Ask, lets you pick how hard the teacher thinks.",
+			"The Default row in the model list now names the model Claude Code runs.",
+			"godspeed now calls Claude's Max 20x plan the Ultra plan, and tells a free account that teaching needs Pro, Max or Ultra.",
+			"The Ask page has a new look that matches Home, and each chat can belong to a space.",
+			"Home's next deadline card has a check box to mark it done and a Change date key, and you can drag a deadline's block in the week to another day.",
+			"When godspeed opens, it now grades a mock exam that ended while it was closed.",
+			"godspeed now writes a log file called main.log in its logs folder, which helps when you report a bug.",
+			"Text you typed in a lesson but did not send, the widths you dragged panels to, and your Follow on or off choice do not carry over, so they start fresh.",
+			"The model you picked in Ask starts on Default again, and the Files page opens on Groups instead of the view you last used.",
+			"Code questions have no Vim switch yet.",
+			"The welcome screen is gone, and godspeed opens straight on Home.",
+			"On Linux, the first update of the .deb from 0.6.83 may stop before it finishes if your system lacks a library the new app needs. Running sudo apt-get -f install once finishes it.",
+			"This release also fixes data backups failing on Windows, the window moving when you click Home and Ask on a Mac, and plugin and demo windows not opening on Linux."
+		]
+	},
+	{
 		"version": "0.6.83",
 		"date": "2026-11-29",
 		"changes": [

@@ -84,7 +84,7 @@ pub(crate) fn load(base: &Path) -> Table {
 	if bytes.len() % 4 != 0 || meta["format"] != Json::from(FORMAT) || meta["model"] != Json::from(MODEL_ID) || bytes.len() / 4 != rows.len() * DIMS {
 		return Table::empty();
 	}
-	let vectors = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+	let vectors = bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
 	// Taken, not copied: a space's rows run to tens of MB in memory.
 	let Some(Json::Arr(rows)) = meta.get_mut("rows").map(std::mem::take) else { return Table::empty() };
 	let rows = rows.into_iter().map(Arc::new).collect();

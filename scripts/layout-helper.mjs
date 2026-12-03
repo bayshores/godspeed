@@ -1,6 +1,6 @@
 /**
- * layout-helper.mjs — the stand-in for godspeed's Claude helper that `npm run layout` starts
- * instead (LH_CLAUDE_HELPER, a debug build only). It speaks the helper's JSON lines
+ * layout-helper.mjs — the stand-in for godspeed's Claude helper that `npm run layout` and the gpui
+ * app's `--self-test` start instead (LH_CLAUDE_HELPER, a debug build only). It speaks the helper's JSON lines
  * (crates/runtime/src/claude/protocol.rs) and plays the made-up lessons of layout-lessons.mjs
  * through godspeed's real lesson tools, so no agent runs and every word is fixed.
  *
@@ -377,9 +377,9 @@ function open(message) {
 
 /** The models the stand-in offers, as the Agent SDK's supportedModels() names them. */
 const MODELS = [
-	{ value: "default", displayName: "Default (recommended)" },
-	{ value: "opus", displayName: "Opus" },
-	{ value: "haiku", displayName: "Haiku" },
+	{ value: "default", resolvedModel: "claude-opus-5-5", displayName: "Default (recommended)", description: "Opus 5.5 · Best for everyday, complex tasks" },
+	{ value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus", description: "Opus 5.5 · Most capable for ambitious work" },
+	{ value: "haiku", resolvedModel: "claude-haiku-4-5", displayName: "Haiku", description: "Haiku 4.5 · Fastest for quick answers" },
 ];
 
 function take(message) {

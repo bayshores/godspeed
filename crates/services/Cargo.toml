@@ -25,6 +25,7 @@ futures-util.workspace = true
 notify.workspace = true
 tokio.workspace = true
 parking_lot.workspace = true
+percent-encoding.workspace = true
 trash.workspace = true
 
 [features]

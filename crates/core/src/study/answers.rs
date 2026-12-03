@@ -8,7 +8,7 @@ use gs_json::{Json, Obj};
 use crate::messages::role::{Role, is_custom};
 use super::progress::{answer_outcome, is_answer_data};
 use crate::messages::pending::{is_graded_tool, is_question_tool};
-use crate::session::practice_outcomes::practice_outcomes;
+use crate::session::practice_outcomes::{Outcome, practice_outcomes};
 use crate::session::question_core::{confidence_level, normalize_quiz_type};
 
 /// How much a problem solved with hints counts toward a rate: one alone reads shaky, not strong.
@@ -17,11 +17,11 @@ const HINTED_WEIGHT: f64 = 0.6;
 /// A practice outcome as an answer: solved is right, solved with hints is "hinted" (counted at
 /// HINTED_WEIGHT), giving up or moving on is wrong.
 fn practice_answer_outcome(outcome: &str) -> Option<&'static str> {
-	match outcome {
-		"solved" => Some("right"),
-		"solvedWithHints" => Some("hinted"),
-		"movedOn" | "surrendered" => Some("wrong"),
-		_ => None,
+	match Outcome::parse(outcome)? {
+		Outcome::Solved => Some("right"),
+		Outcome::SolvedWithHints => Some("hinted"),
+		Outcome::MovedOn | Outcome::Surrendered => Some("wrong"),
+		Outcome::Dismissed => None,
 	}
 }
 
@@ -205,7 +205,8 @@ pub(crate) fn answer_ref(a: &Json) -> Json {
 
 /// The counts over graded answers and their right rate ("I don't know" counts as not right, a
 /// problem solved with hints as HINTED_WEIGHT of a right one).
-pub(crate) struct Tally {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tally {
 	pub answered: usize,
 	pub right: usize,
 	pub hinted: usize,

@@ -1,0 +1,110 @@
+//! The look's widgets. Behaviour, words and state live here once; the look gives tokens and
+//! placement.
+//!
+//! Every control, text and region the layout check reads has a test id: `ctl:<page>:<thing>`,
+//! `txt:<page>:<thing>` (`cut:` for a line the design cuts with an ellipsis) and `reg:<name>`
+//! (`reg:scroll:` for a region that scrolls; `reg_fills` marks a region allowed to stretch past
+//! what it holds, with the reason; `clipping` a box that clips what it holds on purpose).
+//! `test_support()` adds no layout node.
+
+pub(crate) mod activity;
+mod activity_sections;
+pub(crate) mod agent_card;
+mod agent_card_state;
+pub(crate) mod ask;
+pub(crate) mod cheat_sheet;
+pub(crate) mod chips;
+pub(crate) mod choice;
+pub(crate) mod confidence;
+pub(crate) mod corner_room;
+pub(crate) mod date;
+pub(crate) mod deadline_keys;
+pub(crate) mod deadlines;
+pub(crate) mod demo_card;
+pub(crate) mod dialog;
+pub(crate) mod error_line;
+pub(crate) mod fact_grid;
+pub(crate) mod field;
+pub(crate) mod figure_sheet;
+pub(crate) mod files_in;
+pub(crate) mod files_out;
+pub(crate) mod files_tab;
+pub(crate) mod focus;
+pub(crate) mod fold;
+pub(crate) mod follow_slip;
+pub(crate) mod gone;
+pub(crate) mod graph;
+pub(crate) mod home_continue;
+pub(crate) mod home_gap;
+pub(crate) mod home_overdue;
+pub(crate) mod home_spaces;
+pub(crate) mod icons;
+pub(crate) mod ideas_card;
+mod key_ranks;
+pub(crate) mod keymap;
+pub(crate) mod keys;
+pub(crate) mod lesson;
+pub(crate) mod marks;
+pub(crate) mod menu;
+pub(crate) mod message_files;
+pub(crate) mod meters;
+pub(crate) mod mock;
+pub(crate) mod move_lesson;
+pub(crate) mod notice;
+pub(crate) mod old_setup_notice;
+pub(crate) mod onboarding;
+pub(crate) mod outline_text;
+pub(crate) mod pan_zoom;
+pub(crate) mod pane;
+pub(crate) mod pencil;
+pub(crate) mod pixel;
+pub(crate) mod pixel_icon;
+pub(crate) mod placeholder;
+pub(crate) mod popup;
+pub(crate) mod scroll_edges;
+pub(crate) mod search;
+pub(crate) mod space_pick;
+pub(crate) mod settings;
+pub(crate) mod settings_plugins;
+mod settings_plugins_sheets;
+pub(crate) mod settings_teacher;
+pub(crate) mod settings_teaching;
+mod settings_teaching_panels;
+pub(crate) mod sheet;
+pub(crate) mod shortcuts;
+pub(crate) mod space_check;
+pub(crate) mod space_dialogs;
+pub(crate) mod study;
+pub(crate) mod study_page;
+pub(crate) mod teacher_popover;
+pub(crate) mod title_strip;
+pub(crate) mod update_banner;
+pub(crate) mod week;
+pub(crate) mod whats_new;
+pub(crate) mod words;
+pub(crate) mod writing_row;
+
+use gpui_kit::prelude::*;
+use gpui_kit::{Div, ElementId, Stateful};
+
+pub(crate) fn ctl(page: &str, thing: &str) -> ElementId {
+	ElementId::Name(format!("ctl:{page}:{thing}").into())
+}
+
+pub(crate) fn reg(name: &str) -> ElementId {
+	ElementId::Name(format!("reg:{name}").into())
+}
+
+/// `el` as a box that clips what it holds on purpose (math cut to its first row, the folded
+/// problem's excerpt), named `reg:clip:<name>`: the layout check calls no text cut off in it. The
+/// name and the clip come only together, so neither is set alone.
+pub(crate) fn clipping(el: Div, name: &str) -> Stateful<Div> {
+	el.id(ElementId::Name(format!("reg:clip:{name}").into())).overflow_hidden()
+}
+
+/// A region allowed to stretch past what it holds, with `why` stating the reason, as `data-fills`
+/// does in today's app: the layout check's hollow-box rule lets only these through.
+pub(crate) fn reg_fills(name: &str, why: &'static str) -> ElementId {
+	debug_assert!(!why.trim().is_empty(), "a region allowed to stretch past what it holds must say why");
+	ElementId::Name(format!("reg:{name}|fills={why}").into())
+}

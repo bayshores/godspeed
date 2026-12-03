@@ -1,0 +1,356 @@
+//! Progress's keys, pressed as a learner would: each one goes where it says, opens Activity to
+//! watch the teacher, or changes the page in place ("Next", "Mark done" and "Undo", "Show all", a
+//! lesson's detail). A More key opens its menu and leaves the window where it is.
+
+use std::sync::LazyLock;
+use std::time::Duration;
+
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, HeadlessAppContext, ScrollDelta, SharedString, point, px, size};
+use gs_base::config::Paths;
+use gs_base::{clock, fsx, ids};
+use gs_json::json;
+
+use super::progress_views::{FULL, ON_A_PATH, SPARSE, new_space, no_facts_studied, no_topics, progress_full, two_full};
+use super::reach::click_in_sight;
+use super::{HEIGHT, open, settle, views};
+use crate::frame::Frame;
+use crate::headless;
+use crate::kit::{ctl, reg};
+use crate::look::ActiveLook as _;
+use crate::look::compose::Width;
+use crate::pages::{Place, SpacePage};
+use crate::records::Read;
+use crate::records::feed::Snapshot;
+use crate::records::feed::tests::RUNTIME;
+
+const WIDE: f32 = 1500.;
+
+/// A feed to draw a page from, made at a given time.
+type Data = fn(i64) -> Snapshot;
+
+/// The scrolling page of Progress in a wide window.
+fn page_scroll() -> ElementId {
+	reg(&format!("scroll:progress:{}", Width::of(px(WIDE)).name()))
+}
+
+fn progress(id: &str) -> Place {
+	Place::Space { id: id.into(), page: SpacePage::Progress }
+}
+
+fn place(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -> Place {
+	cx.update(|cx| frame.read(cx).place())
+}
+
+fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> bool {
+	cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap()
+}
+
+fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, thing: &str) {
+	click_in_sight(cx, window, ctl("progress", thing));
+	settle(cx, window);
+}
+
+/// Each key of `data`'s page at `space` lands at its place, from a fresh page every time.
+fn lands(data: Data, space: &str, keys: &[(&str, Place)]) {
+	for (thing, wanted) in keys {
+		let (mut cx, window, frame) = open(WIDE, |_| data(clock::now_ms()), progress(space));
+		settle(&mut cx, window);
+		press(&mut cx, window, thing);
+		assert_eq!(&place(&mut cx, &frame), wanted, "{thing} on {space}'s Progress");
+	}
+}
+
+#[test]
+fn every_key_of_the_full_page_goes_where_it_says() {
+	let space = |page| Place::Space { id: FULL.into(), page };
+	let lesson = Place::SavedLesson("chat_new".into());
+	lands(
+		progress_full,
+		FULL,
+		&[
+			("now-open-dl_mid", Place::Deadline("dl_mid".into())),
+			("now-main", lesson.clone()),
+			("study-new", Place::Study),
+			("fact-0", space(SpacePage::Graph)),
+			("needed", lesson.clone()),
+			("path-study", lesson.clone()),
+			("sure-wrong-0", lesson.clone()),
+			("note-page-0", space(SpacePage::Progress)),
+			("continue-key", Place::SavedLesson("chat_trees".into())),
+			("continue-chat_ps4", Place::SavedLesson("chat_ps4".into())),
+		],
+	);
+}
+
+#[test]
+fn the_sparse_pages_keys_go_where_they_say() {
+	let space = |id: &str, page| Place::Space { id: id.into(), page };
+	let lesson = Place::SavedLesson("chat_new".into());
+	lands(no_facts_studied, SPARSE, &[("now-add-deadline", space(SPARSE, SpacePage::Deadlines)), ("now-main", lesson.clone()), ("fact-0", space(SPARSE, SpacePage::Graph))]);
+	lands(no_topics, SPARSE, &[("now-main", space(SPARSE, SpacePage::Deadlines))]);
+	lands(new_space, SPARSE, &[("start-files", space(SPARSE, SpacePage::Files)), ("start-deadline", space(SPARSE, SpacePage::Deadlines)), ("start-study", Place::Study)]);
+	lands(views::no_deadlines, ON_A_PATH, &[("now-main", lesson), ("facts-add-files", space(ON_A_PATH, SpacePage::Files))]);
+}
+
+/// The keys that ask the teacher open Activity, where the teacher's work rows land.
+#[test]
+fn asking_the_teacher_opens_activity() {
+	let asks: [(Data, &str, &str); 5] = [(progress_full, FULL, "path-change"), (no_facts_studied, SPARSE, "now-ask-path"), (no_topics, SPARSE, "now-ask-path"), (new_space, SPARSE, "start-path"), (views::no_deadlines, ON_A_PATH, "now-change-path")];
+	for (data, space, thing) in asks {
+		let (mut cx, window, frame) = open(WIDE, |_| data(clock::now_ms()), progress(space));
+		settle(&mut cx, window);
+		press(&mut cx, window, thing);
+		assert!(cx.update(|cx| frame.read(cx).activity().is_open()), "{thing} on {space} did not open Activity");
+	}
+}
+
+/// "Study something new" opens the Study page on this space, ready for the topic: the chip shows
+/// the Spanish space's color, though the first space is the probability one.
+#[test]
+fn study_something_new_opens_study_on_this_space() {
+	let (mut cx, window, frame) = open(WIDE, |_| views::with_data(clock::now_ms()), progress(ON_A_PATH));
+	settle(&mut cx, window);
+	press(&mut cx, window, "study-new");
+	assert_eq!(place(&mut cx, &frame), Place::Study);
+	let (chip, teal) = cx.update_window(window, |_, window, cx| (window.find(ctl("study", "space")).bounds(), headless::pixel_of(cx.look().tokens.spaces[5].fill))).unwrap();
+	let picture = headless::picture(&mut cx, window, "progress-study-new");
+	// Every drawn pixel is opaque, so none is the clear tone: that count is all of the chip's.
+	let all = headless::differing(&picture, chip, image::Rgba([0, 0, 0, 0]), 0);
+	assert!(all - headless::differing(&picture, chip, teal, 6) > 20, "Study's chip is not on the Spanish space");
+}
+
+#[test]
+fn next_turns_now_and_mark_done_keeps_it_for_undo() {
+	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
+	settle(&mut cx, window);
+	let holds = |cx: &mut HeadlessAppContext, id: &str| shows(cx, window, ctl("progress", &format!("now-open-{id}")));
+	assert!(holds(&mut cx, "dl_mid"), "Now does not hold the soonest deadline");
+	press(&mut cx, window, "now-next");
+	assert!(holds(&mut cx, "dl_quiz4"), "Next did not turn Now to the quiz");
+	press(&mut cx, window, "now-next");
+	assert!(holds(&mut cx, "dl_mid"), "Next from the last did not come round to the soonest");
+	press(&mut cx, window, "now-done");
+	let open_ids = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).feed().read(cx).data().deadlines.ready().map(|lists| lists.open.iter().map(|deadline| deadline.id.to_string()).collect::<Vec<_>>()).unwrap_or_default());
+	assert!(!open_ids(&mut cx).contains(&"dl_mid".to_owned()), "Mark done did not tick the midterm");
+	assert!(holds(&mut cx, "dl_mid") && shows(&mut cx, window, ctl("progress", "now-undo")) && !shows(&mut cx, window, ctl("progress", "now-main")), "the done form keeps only Undo");
+	headless::picture(&mut cx, window, "progress-ticked");
+	press(&mut cx, window, "now-undo");
+	assert!(open_ids(&mut cx).contains(&"dl_mid".to_owned()), "Undo did not put the midterm back");
+	assert!(shows(&mut cx, window, ctl("progress", "now-main")), "Undo did not bring the main key back");
+}
+
+#[test]
+fn show_all_and_a_finished_lesson_opens_its_detail() {
+	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
+	settle(&mut cx, window);
+	// Fifteen finished lessons show twelve and "Show all".
+	assert!(shows(&mut cx, window, ctl("progress", "lesson-chat_a")) && !shows(&mut cx, window, ctl("progress", "lesson-chat_old10")));
+	press(&mut cx, window, "lessons-show-all");
+	assert!(shows(&mut cx, window, ctl("progress", "lesson-chat_old10")), "Show all did not show every lesson");
+	press(&mut cx, window, "lesson-chat_c");
+	assert!(shows(&mut cx, window, reg("progress:detail")), "a finished lesson did not open its detail");
+	headless::picture(&mut cx, window, "progress-detail");
+	press(&mut cx, window, "detail-close");
+	assert!(!shows(&mut cx, window, reg("progress:detail")), "the close key did not close the detail");
+	press(&mut cx, window, "lesson-chat_c");
+	// The detail scrolls to its foot, where the homework notice in the corner would take the press.
+	click_in_sight(&mut cx, window, ctl("gap-notice", "answer"));
+	settle(&mut cx, window);
+	press(&mut cx, window, "detail-open");
+	assert_eq!(place(&mut cx, &frame), Place::SavedLesson("chat_c".into()), "Open lesson did not open the lesson");
+}
+
+#[test]
+fn a_narrow_detail_takes_the_column_and_back_returns() {
+	let (mut cx, window, _frame) = open(720., |_| progress_full(clock::now_ms()), progress(FULL));
+	settle(&mut cx, window);
+	press(&mut cx, window, "lesson-chat_c");
+	assert!(shows(&mut cx, window, ctl("progress", "detail-back")) && !shows(&mut cx, window, reg("progress:now")), "the narrow detail did not take the column");
+	headless::picture(&mut cx, window, "progress-detail-narrow");
+	press(&mut cx, window, "detail-back");
+	assert!(shows(&mut cx, window, reg("progress:now")), "Back did not return to the page");
+}
+
+/// A row's More key shows under the pointer, and leaves the window where it is.
+#[test]
+fn a_rows_more_key_shows_under_the_pointer() {
+	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, ctl("progress", "more-chat_a")), "More shows at rest");
+	cx.update_window(window, |_, window, cx| {
+		window.hover(ctl("progress", "lesson-chat_a"), cx);
+		window.render_frame(cx);
+	})
+	.unwrap();
+	press(&mut cx, window, "more-chat_a");
+	assert_eq!(place(&mut cx, &frame), progress(FULL), "More left Progress");
+	assert!(shows(&mut cx, window, reg("menu:progress-more:chat_a")), "More did not open the lesson's menu");
+}
+
+/// The notes' "All" grows the row into a grid; the path's "Show all" shows every topic.
+#[test]
+fn all_notes_and_the_whole_path() {
+	let (mut cx, window, _frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, ctl("progress", "note-page-7")), "the notes' row holds more pages than fit");
+	press(&mut cx, window, "notes-all");
+	assert!(shows(&mut cx, window, ctl("progress", "note-page-7")), "All did not grow the notes into a grid");
+	press(&mut cx, window, "path-show-all");
+	assert!(shows(&mut cx, window, ElementId::Name("cut:progress:path-row-5".into())), "Show all did not show every topic of the path");
+}
+
+/// Runs the app until `done` holds for the feed, which the services answer from their own threads.
+fn until(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, what: &str, done: impl Fn(&Snapshot) -> bool) {
+	for _ in 0..500 {
+		cx.run_until_parked();
+		if cx.update(|cx| done(frame.read(cx).feed().read(cx).data())) {
+			return;
+		}
+		std::thread::sleep(Duration::from_millis(10));
+	}
+	panic!("waited 5 s for {what}");
+}
+
+#[test]
+fn try_again_reads_the_space_again() {
+	let made = std::env::temp_dir().join(format!("gs-app-{}", ids::uuid()));
+	for folder in ["data", "home", "tmp"] {
+		std::fs::create_dir_all(made.join(folder)).unwrap();
+	}
+	let root = std::fs::canonicalize(&made).unwrap();
+	LazyLock::force(&RUNTIME);
+	let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+	let space = app.stores.spaces.create_space(&json!({ "name": "Calculus" })).unwrap();
+	let id = SharedString::from(space["id"].str_or_empty().to_owned());
+	// A graph stamped by a newer build refuses every read, until the stamp goes.
+	let stamp = root.join("data/spaces").join(&*id).join("graph/format.json");
+	fsx::write_text_atomic(&stamp, r#"{ "version": 9999 }"#).unwrap();
+	let mut cx = headless::context();
+	cx.allow_parking();
+	let place = progress(&id);
+	let (window, frame) = headless::open(&mut cx, size(px(WIDE), px(HEIGHT)), |window, cx| {
+		cx.new(|cx| {
+			let mut frame = Frame::new(app, window, cx);
+			frame.open_at(place, cx);
+			frame
+		})
+	});
+	until(&mut cx, &frame, "the space's progress to fail", |data| matches!(data.progress.get(&id), Some(Read::Failed(_))));
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, ctl("progress", "page-failed-retry")), "the failed page offers Try again");
+	std::fs::remove_file(&stamp).unwrap();
+	press(&mut cx, window, "page-failed-retry");
+	until(&mut cx, &frame, "the space's progress to be read again", |data| data.progress.get(&id).is_some_and(|read| read.ready().is_some()));
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, ctl("progress", "page-failed-retry")), "the failed line is gone");
+	assert!(shows(&mut cx, window, reg("progress:start")), "the space's page is drawn");
+	std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// The top of what `id` names, and the height of each confidence bar's fill.
+fn tops_and_fills(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> Option<(f32, Vec<f32>)> {
+	cx.update_window(window, |_, window, _| {
+		let top = window.try_find(id)?.bounds().top();
+		let fills = (1..=5).filter_map(|level| window.try_find(ElementId::Name(format!("bar-fill:progress:{level}").into()))).map(|fill| f32::from(fill.bounds().size.height)).collect();
+		Some((f32::from(top), fills))
+	})
+	.unwrap()
+}
+
+#[test]
+fn another_spaces_progress_opens_at_its_top_and_fills_its_bars_from_empty() {
+	let (mut cx, window, frame) = open(WIDE, |_| two_full(clock::now_ms()), progress(FULL));
+	settle(&mut cx, window);
+	let (mid, final_) = (ctl("progress", "now-open-dl_mid"), ctl("progress", "now-open-dl_final"));
+	let (at_top, filled) = tops_and_fills(&mut cx, window, mid.clone()).expect("the probability space's Now is drawn");
+	assert!(filled.len() == 5 && filled.iter().any(|height| *height > 10.), "its bars are filled: {filled:?}");
+	let region = page_scroll();
+	cx.update_window(window, |_, window, cx| {
+		window.scroll(region, ScrollDelta::Pixels(point(px(0.), px(-600.))), cx);
+		window.render_frame(cx);
+		window.render_frame(cx);
+	})
+	.unwrap();
+	let (scrolled, _) = tops_and_fills(&mut cx, window, mid.clone()).expect("still drawn");
+	assert!(scrolled < at_top - 150., "the page scrolled: {scrolled} from {at_top}");
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(progress(SPARSE), cx)));
+	let mut first = None;
+	for _ in 0..60 {
+		cx.background_executor.advance_clock(Duration::from_millis(5));
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		if !shows(&mut cx, window, mid.clone()) {
+			first = tops_and_fills(&mut cx, window, final_.clone());
+			if first.is_some() {
+				break;
+			}
+		}
+	}
+	let (top, fills) = first.expect("the linear algebra space's Now is drawn");
+	// Its first frame is still rising in from a few points below.
+	assert!(top >= at_top && top < at_top + 12., "it opens at its top: {top}, where the first space's page began at {at_top}");
+	assert!(fills.len() == 5 && fills.iter().all(|height| *height < 1.), "its bars start empty: {fills:?}");
+	settle(&mut cx, window);
+	let (top, settled) = tops_and_fills(&mut cx, window, final_).expect("still drawn");
+	assert!((top - at_top).abs() < 1., "it rests at its top: {top}, where the first space's page began at {at_top}");
+	assert!(settled.iter().any(|height| *height > 10.), "and fill: {settled:?}");
+}
+
+/// In a window too short for the side column, both columns move by the same amount at every step
+/// of a scroll, down to the page's end.
+#[test]
+fn a_side_column_taller_than_the_window_scrolls_with_the_record() {
+	let (mut cx, window, _frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
+	let resize = |cx: &mut HeadlessAppContext, height: f32| {
+		let scale = cx
+			.update_window(window, |_, window, _| {
+				window.resize(size(px(WIDE), px(height)));
+				window.scale_factor()
+			})
+			.unwrap();
+		cx.simulate_window_scale_factor_change(window, scale);
+		settle(cx, window);
+	};
+	resize(&mut cx, 420.);
+	let columns = |cx: &mut HeadlessAppContext| {
+		cx.update_window(window, |_, window, _| Some((window.try_find(reg("progress:side"))?.bounds(), window.try_find(reg("progress:lessons"))?.bounds()))).unwrap().expect("both columns are drawn")
+	};
+	let (side, record) = columns(&mut cx);
+	assert!(side.size.height > px(420.), "the side column is taller than the window: {:?}", side.size.height);
+	let region = page_scroll();
+	let mut moved = px(0.);
+	for step in 1..=40 {
+		cx.update_window(window, |_, window, cx| {
+			window.scroll(region.clone(), ScrollDelta::Pixels(point(px(0.), px(-40.))), cx);
+			window.render_frame(cx);
+			window.render_frame(cx);
+		})
+		.unwrap();
+		let (side_now, record_now) = columns(&mut cx);
+		moved = record.top() - record_now.top();
+		let apart = f32::from((side.top() - side_now.top()) - moved).abs();
+		assert!(apart < 1., "step {step}: the side column moved {:?} and the record {moved:?}", side.top() - side_now.top());
+	}
+	assert!(moved > side.size.height, "the page scrolled past the side column's height: {moved:?}");
+	// A lesson's detail, opened in a taller window, closed in the short one with the page scrolled:
+	// the cards are where the page has them from the first frame.
+	resize(&mut cx, HEIGHT);
+	press(&mut cx, window, "lesson-chat_c");
+	resize(&mut cx, 420.);
+	assert!(shows(&mut cx, window, reg("progress:detail")), "a finished lesson did not open its detail");
+	cx.update_window(window, |_, window, cx| {
+		window.scroll(region.clone(), ScrollDelta::Pixels(point(px(0.), px(-300.))), cx);
+		window.render_frame(cx);
+		window.render_frame(cx);
+		window.click(ctl("progress", "detail-close"), cx);
+		window.render_frame(cx);
+	})
+	.unwrap();
+	for frame in 0..3 {
+		let (side_now, record_now) = columns(&mut cx);
+		assert!(!shows(&mut cx, window, reg("progress:detail")), "the close key did not close the detail");
+		let apart = f32::from((side_now.top() - record_now.top()) - (side.top() - record.top())).abs();
+		assert!(apart < 1., "frame {frame} after the detail closed: the side column is {apart} from its place beside the record");
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	}
+}

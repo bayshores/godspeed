@@ -1,0 +1,129 @@
+//! The writing row Ask and the lesson share: a notched well holding the writing box, a row of keys
+//! under the box (one leading key at the left, the page's keys at the right), and one notched error
+//! well above it with an optional retry key. The row glides as it grows or shrinks. The pages pass
+//! their own keys; this file knows no page.
+
+use std::rc::Rc;
+
+use gpui_kit::base::Interpolate as _;
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
+
+use crate::kit::keys::{Key, KeyKind};
+use crate::kit::pixel;
+use crate::kit::words::{Role, Words};
+use crate::kit::{ctl, reg};
+use crate::look::ActiveLook as _;
+use crate::look::compose::is_short;
+use crate::motion::glide::glide;
+use crate::motion::{self, Travel};
+use crate::writing::WritingBox;
+
+/// What a key of the row does when pressed.
+pub(crate) type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// One key of the row, named `ctl:<page>:<thing>`.
+pub(crate) struct RowKey {
+	pub(crate) thing: &'static str,
+	pub(crate) words: SharedString,
+	/// The row's one bright key. Its fill fades in and out, so the bright fill moves between keys.
+	pub(crate) bright: bool,
+	/// Shown, and not pressable.
+	pub(crate) off: bool,
+	pub(crate) on_press: OnPress,
+}
+
+/// A failure shown over the row: its sentence, and the key that tries again.
+pub(crate) struct Failure {
+	pub(crate) sentence: SharedString,
+	pub(crate) retry: Option<RowKey>,
+}
+
+pub(crate) struct WritingRow {
+	pub(crate) page: &'static str,
+	/// The writing box.
+	pub(crate) writing: Entity<WritingBox>,
+	pub(crate) leading: Option<AnyElement>,
+	/// The keys at the right, in order; a page may put a line that gives way first among them.
+	pub(crate) trailing: Vec<AnyElement>,
+	pub(crate) failure: Option<Failure>,
+	/// The agent cannot run, so the row is dimmed.
+	pub(crate) dim: bool,
+}
+
+/// The writing row of `row.page`.
+pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) -> AnyElement {
+	let WritingRow { page, writing, leading, trailing, failure, dim } = row;
+	let error = failure.map(|failure| error_well(page, failure, window, cx));
+	let empty = !writing.read(cx).has_text(cx) && !writing.read(cx).has_files();
+	let one_row = empty && is_short(window);
+	let tokens = &cx.look().tokens;
+	let controls = h_flex().min_h(px(40.)).flex_none().items_center().gap(px(8.)).children(leading).when(!one_row, |row| row.w_full().child(div().flex_1())).children(trailing);
+	let field = div().id(ctl(page, "writing")).when(one_row, |field| field.flex_1().min_w_0()).when(!one_row, |field| field.w_full()).child(writing).test_support();
+	let well = div()
+		.id(reg(&format!("{page}:writing")))
+		.relative()
+		.w_full()
+		.flex_none()
+		.flex()
+		.when(one_row, |well| well.flex_row().items_center())
+		.when(!one_row, |well| well.flex_col())
+		.child(pixel::notched_backdrop(tokens.surface.hover, None))
+		.pt(px(12.))
+		.px(px(16.))
+		.pb(px(10.))
+		.gap(px(8.))
+		.when(dim, |el| el.opacity(0.55))
+		.child(field)
+		.child(controls)
+		.test_support();
+	let column = v_flex().w_full().gap(px(10.)).children(error).child(well);
+	// The row keeps its height in a column that caps its own; what is above it gives way.
+	div().w_full().flex_none().child(glide(&format!("{page}:writing"), column, window, cx)).into_any_element()
+}
+
+/// A key of the writing row, 40 high and as wide as its words.
+pub(crate) fn row_key(page: &str, key: RowKey, window: &mut Window, cx: &mut App) -> AnyElement {
+	faded_key(page, key, false, window, cx)
+}
+
+fn error_well(page: &str, failure: Failure, window: &mut Window, cx: &mut App) -> AnyElement {
+	let retry = failure.retry.map(|key| faded_key(page, key, true, window, cx));
+	let tokens = &cx.look().tokens;
+	h_flex()
+		.id(reg(&format!("{page}:error")))
+		.relative()
+		.w_full()
+		.items_center()
+		.gap(px(12.))
+		.px(px(14.))
+		.py(px(10.))
+		.child(pixel::notched_backdrop(tokens.surface.hover, None))
+		.child(div().flex_1().min_w_0().child(Words::new(failure.sentence, Role::Ui, tokens.status.wrong).named(page, "error").wraps()))
+		.children(retry)
+		.test_support()
+		.into_any_element()
+}
+
+/// A plate key, or the bright tile while `key.bright`. Between the two the tile's fill and the
+/// plate under it cross-fade, so the bright fill leaves one key as it reaches the next.
+fn faded_key(page: &str, key: RowKey, small: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+	let RowKey { thing, words, bright, off, on_press } = key;
+	let id = ctl(page, thing);
+	let focus_mv = cx.look().moves.focus;
+	let lit = window.with_element_namespace(id.clone(), |window| motion::to("bright", if bright { 1. } else { 0. }, focus_mv, Travel::Tone, window, cx)).clamp(0., 1.);
+	let tokens = &cx.look().tokens;
+	let tile = lit > 0.;
+	let ink = tokens.text.one.interpolate(&tokens.text.on_main, lit);
+	let role = if lit >= 0.5 { Role::MainKey } else { Role::Key };
+	let made = Key::new(id, if tile { KeyKind::Main } else { KeyKind::Plain });
+	let made = if small { made.small() } else { made.h(tokens.size.key).px(tokens.space.key_side) };
+	let made = made.fill_share(if tile { lit } else { 1. }).disabled(off).child(Words::new(words, role, ink).named(page, thing));
+	let made = if off { made } else { made.on_click(move |_, window, cx| on_press(window, cx)) };
+	let plate = tokens.keys.plain;
+	let fading = 1. - lit;
+	let under = (tile && lit < 1.).then(|| div().absolute().top_0().left_0().right_0().bottom_0().child(pixel::stepped_key_backdrop(plate.face.rest.opacity(fading), plate.lip.opacity(fading), if small { 2. } else { 3. })));
+	// The tile and the plate keep their own key state, so neither's fill tween starts from the other's color.
+	div().id(if tile { "tile" } else { "plate" }).relative().flex_none().children(under).child(made).into_any_element()
+}

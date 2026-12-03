@@ -3,8 +3,9 @@
 
 use std::sync::Arc;
 
+use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
-use gs_json::{Json, json};
+use gs_json::{Json, Obj, json};
 
 use super::settings_body::{NOT_A_RECORD, SETTINGS_SECTIONS, parse_section};
 use super::settings_record::record_or_new;
@@ -47,10 +48,11 @@ pub fn put_settings_section(app: &Arc<App>, section: &str, body: &Json) -> Resul
 	Ok((200, json!({ "settings": next })))
 }
 
-/// `body` holds the fields to change: a value sets its field, null removes it. The merged section
-/// goes through the parser a PUT of it would, so a bad value is refused the same way.
+/// `body` holds the fields to change: a value sets its field, null removes it, and an object
+/// changes only the fields it names (`{"tools": {"quiz": false}}` leaves the other tools). The
+/// merged section goes through the parser a PUT of it would, so a bad value is refused the same way.
 pub fn patch_settings_section(app: &Arc<App>, section: &str, body: &Json) -> Result<(u16, Json), String> {
-	if section != "general" {
+	if !PATCHABLE_SECTIONS.contains(&section) {
 		return Ok((404, json!({ "error": format!("settings section \"{section}\" cannot be patched") })));
 	}
 	let Some(changes) = body.as_obj() else { return Ok((400, json!({ "error": NOT_A_RECORD }))) };
@@ -58,18 +60,38 @@ pub fn patch_settings_section(app: &Arc<App>, section: &str, body: &Json) -> Res
 	let _held = app.locks.lock(LockKey::AppFile("settings.json"));
 	let record = record_or_new(app.stores.settings.read_settings()?);
 	let mut merged = record[section].as_obj().cloned().unwrap_or_default();
-	for (key, value) in changes.iter() {
-		match value {
-			Json::Null => merged.remove(key),
-			_ => merged.insert(key.as_str(), value.clone()),
-		};
-	}
+	merge_changes(&mut merged, changes);
 	let parsed = match parse_section(section, &Json::Obj(merged)) {
 		Some(Ok(parsed)) => parsed,
 		Some(Err(error)) => return Ok((400, json!({ "error": error }))),
 		None => return Ok((404, json!({ "error": format!("unknown settings section \"{section}\"") }))),
 	};
 	Ok((200, json!({ "settings": store_section(app, section, parsed)? })))
+}
+
+/// The sections a patch may change. The teacher saves its own rules into "agent", so a learner's
+/// change there must not send the whole section back.
+const PATCHABLE_SECTIONS: [&str; 2] = ["general", "agent"];
+
+/// Applies `changes` to `fields` as a patch does: null removes a field, an object over an object
+/// merges into it, anything else replaces it.
+pub fn merge_changes(fields: &mut Obj, changes: &Obj) {
+	for (key, value) in changes.iter() {
+		match (value, fields.get_mut(key)) {
+			(Json::Null, _) => {
+				fields.remove(key);
+			}
+			(Json::Obj(inner), Some(Json::Obj(existing))) => merge_changes(existing, inner),
+			(Json::Obj(inner), _) => {
+				let mut fresh = Obj::new();
+				merge_changes(&mut fresh, inner);
+				fields.insert(key.as_str(), Json::Obj(fresh));
+			}
+			_ => {
+				fields.insert(key.as_str(), value.clone());
+			}
+		}
+	}
 }
 
 /// The settings record with `section` set to `parsed`, saved.
@@ -82,6 +104,7 @@ fn store_section(app: &App, section: &str, parsed: Json) -> Result<Json, String>
 	}
 	app.stores.settings.write_settings(&next)?;
 	app.misc.settings_saved.notify_one();
+	app.events.emit(EventKind::RecordChanged, json!({}));
 	Ok(next)
 }
 
@@ -191,6 +214,23 @@ mod tests {
 		assert_eq!(stringify(&answer["settings"]["general"]), r#"{"sounds":false}"#);
 	}
 
+	/// A Teaching switch changes its own tool and leaves a rule the teacher saved meanwhile.
+	#[test]
+	fn an_agent_patch_changes_one_nested_field_and_keeps_the_rest() {
+		let root = scratch_dir("patch-agent");
+		let app = test_app(&root);
+		put_settings_section(&app, "agent", &json!({ "tools": { "demo": true, "explain": false }, "rules": { "voice": ["Keep answers short."] } })).unwrap();
+		let (status, answer) = patch_settings_section(&app, "agent", &json!({ "tools": { "demo": false } })).unwrap();
+		assert_eq!(status, 200, "{answer:?}");
+		let agent = &answer["settings"]["agent"];
+		assert_eq!(stringify(&agent["tools"]), r#"{"demo":false,"explain":false}"#);
+		assert_eq!(stringify(&agent["rules"]), r#"{"voice":["Keep answers short."]}"#);
+		let (_, answer) = patch_settings_section(&app, "agent", &json!({ "rules": { "voice": Json::Null }, "graphTools": { "enabled": false } })).unwrap();
+		let agent = &answer["settings"]["agent"];
+		assert!(agent["rules"]["voice"].is_null(), "{agent:?}");
+		assert_eq!(stringify(&agent["graphTools"]), r#"{"enabled":false}"#);
+	}
+
 	#[test]
 	fn a_patch_with_a_bad_value_is_refused_as_a_put_would_and_saves_nothing() {
 		let root = scratch_dir("patch-bad");
@@ -203,7 +243,7 @@ mod tests {
 	}
 
 	#[test]
-	fn a_patch_needs_an_object_and_only_the_general_section_can_be_patched() {
+	fn a_patch_needs_an_object_and_only_general_and_agent_can_be_patched() {
 		let root = scratch_dir("patch-refused");
 		let app = test_app(&root);
 		for body in [Json::Null, json!([]), json!("x")] {

@@ -8,6 +8,12 @@ use gs_json::lone;
 
 use crate::re::collapse_spaces;
 
+/// The words with their first letter made a capital: "tomorrow" becomes "Tomorrow".
+pub fn capitalized(words: &str) -> String {
+	let mut letters = words.chars();
+	letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
 /// UTF-16 units of one char: 2 above U+FFFF, 1 for a stand-in (it is one lone unit).
 fn units(c: char) -> usize {
 	if lone::unit_of(c).is_some() { 1 } else { c.len_utf16() }

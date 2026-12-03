@@ -1,0 +1,235 @@
+//! The main window's options, the parts of it that move it, and restoring and saving its bounds
+//! through `view_state`.
+//!
+//! On launch in a shown window, saved bounds are validated to be finite, at least the minimum
+//! window size, and intersecting at least one active display; invalid or off-screen bounds fall
+//! back to a centered default window. Resizes and moves debounce writes to disk, and closing the
+//! window flushes synchronously.
+
+use std::time::Duration;
+
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Bounds, Context, Div, MouseButton, Pixels, Size, Subscription, TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowOptions, point, px, size};
+
+use super::Frame;
+use crate::view_state::{SavedWindow, WindowMode};
+
+/// The default window size when no valid saved bounds exist.
+pub(crate) const DEFAULT_SIZE: (f32, f32) = (1280., 820.);
+/// The minimum window size enforced both on launch and when restoring saved bounds.
+pub(crate) const MIN_SIZE: (f32, f32) = (640., 480.);
+/// How long after the last window move or resize before the view-state file is written.
+const SAVE_DEBOUNCE: Duration = Duration::from_millis(300);
+/// The height of the strip the Mac's title bar takes at the window's top.
+pub(crate) const MAC_TITLE_STRIP: f32 = 28.;
+
+fn min_size() -> Size<Pixels> {
+	size(px(MIN_SIZE.0), px(MIN_SIZE.1))
+}
+
+/// The main window's options. The look draws its own top band, with the window buttons where it
+/// puts them, and moves the window itself from the band's plain parts (`drags`). So the
+/// app owns the title bar's drag: left to the Mac, a click on a tab in the band's top strip moves
+/// the window by however far the mouse slid while pressed.
+pub(crate) fn main_window_options(window_bounds: WindowBounds, hidden: bool) -> WindowOptions {
+	// Only the Mac's windows have buttons the look places.
+	#[cfg(target_os = "macos")]
+	let buttons = Some(crate::look::quiet::traffic_lights());
+	#[cfg(not(target_os = "macos"))]
+	let buttons = None;
+	WindowOptions {
+		titlebar: Some(TitlebarOptions { title: Some("godspeed".into()), appears_transparent: true, traffic_light_position: buttons }),
+		app_owns_titlebar_drag: true,
+		window_bounds: Some(window_bounds),
+		window_min_size: Some(min_size()),
+		show: !hidden,
+		focus: !hidden,
+		..Default::default()
+	}
+}
+
+pub(crate) fn default_bounds(cx: &App) -> WindowBounds {
+	WindowBounds::Windowed(Bounds::centered(None, size(px(DEFAULT_SIZE.0), px(DEFAULT_SIZE.1)), cx))
+}
+
+/// Validates `saved` against `displays`, returning `WindowBounds` to restore or `None` when the
+/// caller should fall back to `default_bounds`.
+pub(crate) fn resolve_bounds(saved: Option<SavedWindow>, displays: &[Bounds<Pixels>]) -> Option<WindowBounds> {
+	let saved = saved?;
+	if ![saved.x, saved.y, saved.width, saved.height].into_iter().all(f32::is_finite) {
+		return None;
+	}
+	if saved.width <= 0. || saved.height <= 0. {
+		return None;
+	}
+	let width = saved.width.max(MIN_SIZE.0);
+	let height = saved.height.max(MIN_SIZE.1);
+	let bounds = Bounds::new(point(px(saved.x), px(saved.y)), size(px(width), px(height)));
+	if !displays.iter().any(|display| overlaps(bounds, *display)) {
+		return None;
+	}
+	Some(match saved.mode {
+		WindowMode::Windowed => WindowBounds::Windowed(bounds),
+		WindowMode::Maximized => WindowBounds::Maximized(bounds),
+		WindowMode::Fullscreen => WindowBounds::Fullscreen(bounds),
+	})
+}
+
+/// The bounds to open a shown window with: `saved` when valid on a connected display, otherwise
+/// centered at `DEFAULT_SIZE`.
+pub(crate) fn initial_bounds(saved: Option<SavedWindow>, cx: &App) -> WindowBounds {
+	let displays: Vec<Bounds<Pixels>> = cx.displays().into_iter().map(|display| display.bounds()).collect();
+	resolve_bounds(saved, &displays).unwrap_or_else(|| default_bounds(cx))
+}
+
+/// Converts gpui's `WindowBounds` into the serializable `SavedWindow`.
+pub(crate) fn saved_window_of(bounds: WindowBounds) -> SavedWindow {
+	let (mode, rect) = match bounds {
+		WindowBounds::Windowed(rect) => (WindowMode::Windowed, rect),
+		WindowBounds::Maximized(rect) => (WindowMode::Maximized, rect),
+		WindowBounds::Fullscreen(rect) => (WindowMode::Fullscreen, rect),
+	};
+	SavedWindow {
+		mode,
+		x: f32::from(rect.origin.x),
+		y: f32::from(rect.origin.y),
+		width: f32::from(rect.size.width),
+		height: f32::from(rect.size.height),
+	}
+}
+
+/// Zoom maximizes the window, or restores it when maximized. gpui's Mac and Linux zoom already
+/// toggles; its Windows zoom only maximizes.
+pub(super) fn zoom(window: &mut Window) {
+	#[cfg(target_os = "windows")]
+	if window.is_maximized() {
+		if let Err(err) = crate::os::win_window::restore(window) {
+			eprintln!("[window] couldn't restore the window: {err}");
+		}
+		return;
+	}
+	window.zoom_window();
+}
+
+/// Makes a plain part of the window move it, as a title bar does: press and drag moves it, and a
+/// double click does what the system's title bar double click does. Windows reads the control
+/// area; the Mac and Linux never ask for it, so a press starts the move itself.
+pub(crate) fn drags(area: Div) -> Div {
+	area.window_control_area(WindowControlArea::Drag).on_mouse_down(MouseButton::Left, |event, window, _| {
+		if event.modifiers.modified() {
+			return;
+		}
+		if event.click_count == 2 { window.titlebar_double_click() } else { window.start_window_move() }
+	})
+}
+
+fn overlaps(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
+	a.left() < b.right() && a.right() > b.left() && a.top() < b.bottom() && a.bottom() > b.top()
+}
+
+impl Frame {
+	/// Registers the main-window close hook (closing any open plugin/demo browser windows and
+	/// flushing `view_state`) and watches window bounds changes when `view_state` backs a real file.
+	pub(super) fn watch_window_state(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Subscription> {
+		let weak = cx.weak_entity();
+		window.on_window_should_close(cx, move |window, cx| {
+			let bounds = saved_window_of(window.window_bounds());
+			// The frame may already be dropped; closing the window still proceeds.
+			let _ = weak.update(cx, |frame, cx| frame.finish_window_close(bounds, cx));
+			true
+		});
+		if !self.view_state.has_path() {
+			return None;
+		}
+		Some(cx.observe_window_bounds(window, |frame, window, cx| frame.record_window_bounds(window, cx)))
+	}
+
+	/// Close Window from a key or a menu: the system close's own hook first, then the window, so
+	/// every way to close does the same.
+	pub(super) fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.finish_window_close(saved_window_of(window.window_bounds()), cx);
+		window.remove_window();
+	}
+
+	fn finish_window_close(&mut self, bounds: SavedWindow, cx: &mut Context<Self>) {
+		if let Some(bar) = self.bar.clone() {
+			bar.update(cx, crate::lesson_bar::LessonBar::close_all_windows);
+		}
+		if let Some(app) = self.app.clone() {
+			let before = std::mem::replace(&mut self._telling, gpui_kit::Task::ready(()));
+			cx.background_executor()
+				.spawn(async move {
+					before.await;
+					if let Err(err) = gs_base::tasks::spawn_blocking("window close", move || gs_services::app::window_page::set_window_page(&app, None)).await {
+						eprintln!("[frame] couldn't clear the window's page on close: {err}");
+					}
+				})
+				.detach();
+		}
+		if self.view_state.has_path() {
+			self.view_state.set_window(bounds);
+			self.view_state.flush();
+		}
+	}
+
+	fn record_window_bounds(&mut self, window: &Window, cx: &mut Context<Self>) {
+		if !self.view_state.set_window(saved_window_of(window.window_bounds())) {
+			return;
+		}
+		self._save_state = cx.spawn(async move |frame, cx| {
+			cx.background_executor().timer(SAVE_DEBOUNCE).await;
+			// The frame is gone only once its window has closed, which already flushed on close.
+			let _ = frame.update(cx, |frame, _| frame.view_state.flush());
+		});
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn display(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+		Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+	}
+
+	#[test]
+	fn clamps_below_minimum_and_keeps_valid_modes() {
+		let screens = [display(0., 0., 1920., 1080.)];
+		let tiny = SavedWindow { mode: WindowMode::Windowed, x: 100., y: 80., width: 320., height: 200. };
+		assert_eq!(resolve_bounds(Some(tiny), &screens), Some(WindowBounds::Windowed(display(100., 80., MIN_SIZE.0, MIN_SIZE.1))));
+
+		let max = SavedWindow { mode: WindowMode::Maximized, x: 20., y: 30., width: 1200., height: 800. };
+		assert_eq!(resolve_bounds(Some(max), &screens), Some(WindowBounds::Maximized(display(20., 30., 1200., 800.))));
+
+		let full = SavedWindow { mode: WindowMode::Fullscreen, x: 0., y: 0., width: 1920., height: 1080. };
+		assert_eq!(resolve_bounds(Some(full), &screens), Some(WindowBounds::Fullscreen(display(0., 0., 1920., 1080.))));
+	}
+
+	#[test]
+	fn rejects_non_finite_non_positive_and_off_screen_rects() {
+		let screens = [display(0., 0., 1920., 1080.)];
+		assert_eq!(resolve_bounds(None, &screens), None);
+		assert_eq!(resolve_bounds(Some(SavedWindow { mode: WindowMode::Windowed, x: f32::NAN, y: 0., width: 1000., height: 700. }), &screens), None);
+		assert_eq!(resolve_bounds(Some(SavedWindow { mode: WindowMode::Windowed, x: 10., y: 10., width: f32::INFINITY, height: 700. }), &screens), None);
+		assert_eq!(resolve_bounds(Some(SavedWindow { mode: WindowMode::Windowed, x: 10., y: 10., width: 0., height: 700. }), &screens), None);
+		assert_eq!(resolve_bounds(Some(SavedWindow { mode: WindowMode::Windowed, x: 3000., y: 100., width: 1000., height: 700. }), &screens), None);
+		assert_eq!(resolve_bounds(Some(SavedWindow { mode: WindowMode::Windowed, x: 100., y: 100., width: 1000., height: 700. }), &[]), None);
+	}
+
+	/// Unless the app owns the title bar drag, the Mac moves the window from the strip under the Home
+	/// and Ask tabs, so a click there that slides a pixel moves it.
+	#[test]
+	fn the_app_owns_the_title_bar_drag() {
+		let options = main_window_options(WindowBounds::Windowed(display(0., 0., 1280., 820.)), false);
+		assert!(options.app_owns_titlebar_drag);
+		assert!(options.titlebar.is_some_and(|bar| bar.appears_transparent));
+	}
+
+	#[test]
+	fn accepts_secondary_display_and_round_trips_window_bounds() {
+		let screens = [display(0., 0., 1440., 900.), display(1440., 0., 2560., 1440.)];
+		let on_second = SavedWindow { mode: WindowMode::Windowed, x: 1600., y: 120., width: 1280., height: 820. };
+		let restored = resolve_bounds(Some(on_second), &screens).expect("window on second monitor restores");
+		assert_eq!(saved_window_of(restored), on_second);
+	}
+}

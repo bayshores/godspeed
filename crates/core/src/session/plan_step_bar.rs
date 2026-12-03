@@ -14,7 +14,7 @@ fn id_of(node: &Json) -> &str {
 
 /// Plan node ids in learning order: prerequisites first, ties in authored order. A malformed
 /// tree (a cycle) keeps the rest in authored order. A duplicated id resolves to its last node.
-pub(crate) fn ordered_plan_ids(tree: &Json) -> Vec<&str> {
+pub fn ordered_plan_ids(tree: &Json) -> Vec<&str> {
 	let nodes: &[Json] = tree["nodes"].items();
 	let index: HashMap<&str, usize> = nodes.iter().enumerate().map(|(i, n)| (id_of(n), i)).collect();
 	let mut indegree: HashMap<&str, usize> = nodes.iter().map(|n| (id_of(n), 0)).collect();

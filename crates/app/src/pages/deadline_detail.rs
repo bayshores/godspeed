@@ -1,0 +1,442 @@
+//! State and service actions for the Deadline detail page (`Place::Deadline(id)`).
+
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::prelude::*;
+use gpui_kit::{Context, Entity, SharedString, Subscription, Task, WeakEntity, Window};
+use gs_base::events::EventKind;
+use gs_core::spaces::deadline_requests::RequestKind;
+use gs_json::json;
+
+use crate::bridge;
+use crate::frame::Frame;
+use crate::kit::deadlines::model::{MINUTES_RANGE, QUESTIONS_RANGE, clamp_step};
+use crate::pages::deadline_dialog_state::{DeadlineDialogInit, DeadlineDialogState};
+use crate::pages::{Place, SpacePage};
+use crate::reading::TeacherText;
+use crate::records::Read;
+use crate::records::deadlines_page::{
+	DeadlineDetailData, create_mock_now, delete_mock_now, read_deadline_detail, request_deadline_now, update_deadline_now,
+};
+use crate::records::files_ops::{resolved_file_path, reveal_or_open_path};
+
+const DETAIL_EVENTS: &[EventKind] = &[
+	EventKind::SpacesChanged,
+	EventKind::FilesAdded,
+	EventKind::FilesRemoved,
+	EventKind::RecordChanged,
+	EventKind::DeadlineRequestChanged,
+	EventKind::MocksChanged,
+	EventKind::CheatSheetChanged,
+];
+
+pub(crate) struct DeadlineDetailPage {
+	app: Option<Arc<gs_services::App>>,
+	frame: WeakEntity<Frame>,
+	pub(crate) deadline_id: Option<SharedString>,
+	active: bool,
+	pub(crate) record: Read<Option<DeadlineDetailData>>,
+	pub(crate) about_md_view: Option<Entity<TeacherText>>,
+	pub(crate) show_left_out: bool,
+	pub(crate) saving: bool,
+	pub(crate) save_error: Option<SharedString>,
+	pub(crate) request_busy: bool,
+	pub(crate) ask_error: Option<(RequestKind, SharedString)>,
+	pub(crate) mock_box_open: bool,
+	pub(crate) mock_questions: i64,
+	pub(crate) mock_limited: bool,
+	pub(crate) mock_minutes: i64,
+	pub(crate) mock_busy: bool,
+	pub(crate) mock_error: Option<SharedString>,
+	pub(crate) removing_mock: Option<SharedString>,
+	pub(crate) dialog: Option<Entity<DeadlineDialogState>>,
+	_dialog_sub: Option<Subscription>,
+	_events: Task<()>,
+	_read: Task<()>,
+	_mutate: Task<()>,
+	_request_task: Task<()>,
+	_mock_task: Task<()>,
+}
+
+impl DeadlineDetailPage {
+	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, cx: &mut Context<Self>) -> Self {
+		let events = app
+			.as_ref()
+			.map(|app| {
+				bridge::on_event(&app.events, DETAIL_EVENTS, cx, |page, _, cx| {
+					if page.active {
+						page.reload(cx);
+					}
+				})
+			})
+			.unwrap_or_else(|| Task::ready(()));
+		Self {
+			app,
+			frame,
+			deadline_id: None,
+			active: false,
+			record: Read::Waiting { since: cx.background_executor().now() },
+			about_md_view: None,
+			show_left_out: false,
+			saving: false,
+			save_error: None,
+			request_busy: false,
+			ask_error: None,
+			mock_box_open: false,
+			mock_questions: QUESTIONS_RANGE.start,
+			mock_limited: false,
+			mock_minutes: MINUTES_RANGE.start,
+			mock_busy: false,
+			mock_error: None,
+			removing_mock: None,
+			dialog: None,
+			_dialog_sub: None,
+			_events: events,
+			_read: Task::ready(()),
+			_mutate: Task::ready(()),
+			_request_task: Task::ready(()),
+			_mock_task: Task::ready(()),
+		}
+	}
+
+	pub(crate) fn open_deadline(&mut self, deadline_id: &SharedString, cx: &mut Context<Self>) {
+		let same = self.deadline_id.as_ref() == Some(deadline_id);
+		let was_active = self.active;
+		self.active = true;
+		if same {
+			if !was_active && self.app.is_some() {
+				self.reload(cx);
+			}
+			return;
+		}
+		self.deadline_id = Some(deadline_id.clone());
+		self.about_md_view = None;
+		self.show_left_out = false;
+		self.saving = false;
+		self.save_error = None;
+		self.request_busy = false;
+		self.ask_error = None;
+		self.mock_box_open = false;
+		self.mock_busy = false;
+		self.mock_error = None;
+		self.removing_mock = None;
+		self.dialog = None;
+		self._dialog_sub = None;
+		if self.app.is_some() {
+			self.record = Read::Waiting { since: cx.background_executor().now() };
+			self.reload(cx);
+		}
+		cx.notify();
+	}
+
+	/// Stops background reloads and closes any open deadline dialog when leaving detail view.
+	pub(crate) fn leave_detail(&mut self) {
+		self.active = false;
+		self.dialog = None;
+		self._dialog_sub = None;
+		self._read = Task::ready(());
+	}
+
+	pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
+		let (Some(app), Some(deadline_id)) = (self.app.clone(), self.deadline_id.clone()) else { return };
+		let id = deadline_id.to_string();
+		self._read = bridge::read(cx, "deadline-detail", move || read_deadline_detail(&app, &id), move |page, result, cx| {
+			if page.deadline_id.as_ref() != Some(&deadline_id) {
+				return;
+			}
+			match result.and_then(|r| r) {
+				Ok(data) => {
+					page.about_md_view = data.as_ref().and_then(|d| d.about.as_ref()).map(|about| cx.new(|cx| TeacherText::new(&about.text, None, cx)));
+					page.record = Read::Ready(data);
+				}
+				Err(why) => {
+					eprintln!("[deadlines] couldn't read deadline {deadline_id}: {why}");
+					page.record = Read::Failed(why);
+				}
+			}
+			cx.notify();
+		});
+	}
+
+	pub(crate) fn detail(&self) -> Option<&DeadlineDetailData> {
+		self.record.ready().and_then(Option::as_ref)
+	}
+
+	pub(crate) fn toggle_left_out(&mut self, cx: &mut Context<Self>) {
+		self.show_left_out = !self.show_left_out;
+		cx.notify();
+	}
+
+	pub(crate) fn save_files(&mut self, file_ids: Vec<SharedString>, add: bool, cx: &mut Context<Self>) {
+		if self.saving || file_ids.is_empty() {
+			return;
+		}
+		let Some(detail) = self.detail() else { return };
+		let ids_set: HashSet<&str> = file_ids.iter().map(SharedString::as_ref).collect();
+		let patch = if add {
+			let mut next_files: Vec<String> = detail.deadline.file_ids.iter().map(|s| s.to_string()).collect();
+			for id in &file_ids {
+				if !next_files.iter().any(|existing| existing == id.as_ref()) {
+					next_files.push(id.to_string());
+				}
+			}
+			let next_left: Vec<String> = detail.deadline.left_out_ids.iter().filter(|id| !ids_set.contains(id.as_ref())).map(|s| s.to_string()).collect();
+			json!({ "fileIds": next_files, "leftOutIds": next_left })
+		} else {
+			let mut next_left: Vec<String> = detail.deadline.left_out_ids.iter().map(|s| s.to_string()).collect();
+			for id in &file_ids {
+				if !next_left.iter().any(|existing| existing == id.as_ref()) {
+					next_left.push(id.to_string());
+				}
+			}
+			json!({ "leftOutIds": next_left })
+		};
+		self.save_patch(patch, cx);
+	}
+
+	pub(crate) fn set_assignment_file(&mut self, file_id: Option<SharedString>, cx: &mut Context<Self>) {
+		let patch = match file_id {
+			Some(id) => json!({ "assignmentFileId": id.as_ref() }),
+			None => json!({ "assignmentFileId": null }),
+		};
+		self.save_patch(patch, cx);
+	}
+
+	pub(crate) fn open_assignment_file(&mut self, cx: &mut Context<Self>) {
+		let Some(detail) = self.detail() else { return };
+		let Some(file_id) = detail.deadline.assignment_file_id.as_deref() else { return };
+		let Some(path) = self.app.as_ref().and_then(|app| resolved_file_path(app, &detail.space_id, file_id)) else {
+			self.save_error = Some("Can't find that assignment file on your computer.".into());
+			cx.notify();
+			return;
+		};
+		if let Err(err) = reveal_or_open_path(&path, false) {
+			self.save_error = Some(err.into());
+			cx.notify();
+		}
+	}
+
+	pub(crate) fn toggle_done(&mut self, done: bool, cx: &mut Context<Self>) {
+		if self.app.is_none() {
+			if let Read::Ready(Some(d)) = &mut self.record {
+				d.deadline.done = done;
+				d.progress.done = done;
+			}
+			cx.notify();
+			return;
+		}
+		self.save_patch_with_sound(json!({ "done": done }), done, cx);
+	}
+
+	fn save_patch(&mut self, patch: gs_json::Json, cx: &mut Context<Self>) {
+		self.save_patch_with_sound(patch, false, cx);
+	}
+
+	fn save_patch_with_sound(&mut self, patch: gs_json::Json, play_done_on_ok: bool, cx: &mut Context<Self>) {
+		if self.saving {
+			return;
+		}
+		let Some(detail) = self.detail() else { return };
+		let (space_id, deadline_id) = (detail.space_id.to_string(), detail.deadline.id.to_string());
+		let expected = detail.deadline.id.clone();
+		let Some(app) = self.app.clone() else { return };
+		self.saving = true;
+		self.save_error = None;
+		cx.notify();
+		self._mutate = bridge::read(cx, "patch-deadline", move || update_deadline_now(&app, &space_id, &deadline_id, &patch).map(|_| ()), move |page, result, cx| {
+			if page.deadline_id.as_ref() != Some(&expected) {
+				return;
+			}
+			page.saving = false;
+			match result {
+				Ok(Ok(())) => {
+					if play_done_on_ok {
+						let _ = page.frame.update(cx, |frame, _| frame.play_done());
+					}
+					page.reload(cx);
+				}
+				Ok(Err(err)) => {
+					eprintln!("[deadlines] couldn't save deadline patch: {}", err.message);
+					page.save_error = Some("Couldn't save that. Try again.".into());
+				}
+				Err(why) => {
+					eprintln!("[deadlines] deadline patch task failed: {why}");
+					page.save_error = Some("Couldn't save that. Try again.".into());
+				}
+			}
+			cx.notify();
+		});
+	}
+
+	pub(crate) fn request(&mut self, kind: RequestKind, cx: &mut Context<Self>) {
+		let Some(detail) = self.detail() else { return };
+		if self.request_busy || detail.request.running.is_some() {
+			return;
+		}
+		let Some(app) = self.app.clone() else { return };
+		let (space_id, deadline_id) = (detail.space_id.to_string(), detail.deadline.id.to_string());
+		let expected = detail.deadline.id.clone();
+		self.request_busy = true;
+		self.ask_error = None;
+		cx.notify();
+		self._request_task = bridge::read(cx, "request-deadline", move || request_deadline_now(&app, &space_id, &deadline_id, kind), move |page, result, cx| {
+			if page.deadline_id.as_ref() != Some(&expected) {
+				return;
+			}
+			page.request_busy = false;
+			match result.and_then(|r| r) {
+				Ok(()) => page.reload(cx),
+				Err(why) => page.ask_error = Some((kind, why.into())),
+			}
+			cx.notify();
+		});
+	}
+
+	pub(crate) fn open_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let Some(detail) = self.detail() else { return };
+		let this = cx.weak_entity();
+		let frame = self.frame.clone();
+		let space_id = detail.space_id.clone();
+		let on_saved = Rc::new({
+			let this = this.clone();
+			move |cx: &mut gpui_kit::App| {
+				let _ = this.update(cx, |page, cx| page.reload(cx));
+			}
+		});
+		let on_removed = Rc::new(move |cx: &mut gpui_kit::App| {
+			let _ = frame.update(cx, |frame, cx| frame.go(Place::Space { id: space_id.clone(), page: SpacePage::Deadlines }, cx));
+		});
+		let init = DeadlineDialogInit {
+			app: self.app.clone(),
+			space_id: detail.space_id.clone(),
+			saved: Some(detail.deadline.clone()),
+			seed: None,
+			files: detail.files.clone(),
+			on_saved,
+			on_removed,
+		};
+		let entity = cx.new(|cx| DeadlineDialogState::new(init, window, cx));
+		self._dialog_sub = Some(cx.observe(&entity, |_, _, cx| cx.notify()));
+		self.dialog = Some(entity);
+		cx.notify();
+	}
+
+	pub(crate) fn toggle_mock_box(&mut self, cx: &mut Context<Self>) {
+		self.mock_box_open = !self.mock_box_open;
+		if self.mock_box_open {
+			self.mock_error = None;
+		}
+		cx.notify();
+	}
+
+	pub(crate) fn close_mock_box(&mut self, cx: &mut Context<Self>) {
+		self.mock_box_open = false;
+		cx.notify();
+	}
+
+	pub(crate) fn step_mock_questions(&mut self, delta: i64, cx: &mut Context<Self>) {
+		self.mock_questions = clamp_step(QUESTIONS_RANGE, self.mock_questions + delta);
+		cx.notify();
+	}
+
+	pub(crate) fn set_mock_limited(&mut self, limited: bool, cx: &mut Context<Self>) {
+		self.mock_limited = limited;
+		cx.notify();
+	}
+
+	pub(crate) fn step_mock_minutes(&mut self, delta: i64, cx: &mut Context<Self>) {
+		self.mock_minutes = clamp_step(MINUTES_RANGE, self.mock_minutes + delta);
+		cx.notify();
+	}
+
+	pub(crate) fn write_mock(&mut self, cx: &mut Context<Self>) {
+		if self.mock_busy {
+			return;
+		}
+		let Some(detail) = self.detail() else { return };
+		let (space_id, deadline_id) = (detail.space_id.clone(), detail.deadline.id.to_string());
+		let expected = detail.deadline.id.clone();
+		let (questions, minutes) = (self.mock_questions, self.mock_limited.then_some(self.mock_minutes));
+		let Some(app) = self.app.clone() else {
+			self.mock_box_open = false;
+			cx.notify();
+			return;
+		};
+		self.mock_busy = true;
+		self.mock_error = None;
+		cx.notify();
+		let space = space_id.to_string();
+		self._mock_task = bridge::read(cx, "create-mock", move || create_mock_now(&app, &space, &deadline_id, questions, minutes), move |page, result, cx| {
+			if page.deadline_id.as_ref() != Some(&expected) {
+				return;
+			}
+			page.mock_busy = false;
+			match result.and_then(|r| r) {
+				Ok(mock_id) => {
+					page.mock_box_open = false;
+					let _ = page.frame.update(cx, |frame, cx| frame.go(Place::Mock { space: space_id.clone(), mock: mock_id.into() }, cx));
+				}
+				Err(why) => page.mock_error = Some(why.into()),
+			}
+			cx.notify();
+		});
+	}
+
+	pub(crate) fn ask_remove_mock(&mut self, mock_id: Option<SharedString>, cx: &mut Context<Self>) {
+		self.removing_mock = mock_id;
+		cx.notify();
+	}
+
+	pub(crate) fn confirm_remove_mock(&mut self, mock_id: SharedString, cx: &mut Context<Self>) {
+		if self.mock_busy {
+			return;
+		}
+		let Some(detail) = self.detail() else { return };
+		let Some(app) = self.app.clone() else {
+			if let Read::Ready(Some(d)) = &mut self.record {
+				d.mocks.retain(|m| m.id != mock_id);
+			}
+			self.removing_mock = None;
+			cx.notify();
+			return;
+		};
+		let (space, id) = (detail.space_id.to_string(), mock_id.to_string());
+		let expected = detail.deadline.id.clone();
+		self.mock_busy = true;
+		self.mock_error = None;
+		cx.notify();
+		self._mock_task = bridge::read(cx, "delete-mock", move || delete_mock_now(&app, &space, &id), move |page, result, cx| {
+			if page.deadline_id.as_ref() != Some(&expected) {
+				return;
+			}
+			page.mock_busy = false;
+			page.removing_mock = None;
+			match result.and_then(|r| r) {
+				Ok(()) => page.reload(cx),
+				Err(why) => page.mock_error = Some(why.into()),
+			}
+			cx.notify();
+		});
+	}
+
+	/// Seeds deterministic Deadline-detail state for Mac headless layout checks and screenshots.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn set_fixture(&mut self, data: DeadlineDetailData, cx: &mut Context<Self>) {
+		self.deadline_id = Some(data.deadline.id.clone());
+		self.about_md_view = data.about.as_ref().map(|about| cx.new(|cx| TeacherText::new(&about.text, None, cx)));
+		self.record = Read::Ready(Some(data));
+		self.show_left_out = false;
+		self.saving = false;
+		self.save_error = None;
+		self.request_busy = false;
+		self.ask_error = None;
+		self.mock_box_open = false;
+		self.mock_busy = false;
+		self.mock_error = None;
+		self.removing_mock = None;
+		self.dialog = None;
+		cx.notify();
+	}
+}

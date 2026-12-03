@@ -1,0 +1,438 @@
+//! Motion gate: every move kind in `look::moves::Moves` is driven through its start, middle and
+//! end, breaking no layout rule at any point, and asking for no frames once it rests.
+//!
+//! `every_move_kind_in_moves_is_named` destructures `Moves` with no `..`, so adding a new move
+//! kind to `look/moves.rs` fails to compile until its start, middle and end are checked here.
+
+use std::time::Duration;
+
+use gpui_kit::prelude::*;
+use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{AnyWindowHandle, Context, ElementId, HeadlessAppContext, MouseButton, Render, SharedString, TestSupportExt as _, Window, div, point, px, size};
+use gs_base::clock;
+
+use super::lesson_fixture::{CHAT_ID, REPLY_STREAM, choice_right};
+use super::lesson_views::{QUIET, load_arrival, play_for};
+use super::progress_views::{FULL, progress_full};
+use super::reach::click_in_sight;
+use super::rules::{self, Found};
+use super::{frames_asked_at_rest, open, press_from_keys, settle, views};
+use crate::derive::lesson::Verdict;
+use crate::headless;
+use crate::kit::placeholder::{block, part};
+use crate::kit::words::{Role, Words};
+use crate::kit::{ctl, reg};
+use crate::look::ActiveLook as _;
+use crate::look::moves::Moves;
+use crate::pages::{Place, SpacePage};
+use crate::records::Read;
+
+fn draw(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+}
+
+fn step_draw(cx: &mut HeadlessAppContext, window: AnyWindowHandle, ms: u64) {
+	cx.background_executor.advance_clock(Duration::from_millis(ms));
+	cx.run_until_parked();
+	draw(cx, window);
+}
+
+fn click(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) {
+	cx.update_window(window, |_, window, cx| window.click(id, cx)).unwrap();
+}
+
+fn press_key(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
+	cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
+}
+
+/// Checks rules 1, 2, 3, 8 and hollow boxes on the current frame.
+fn check_drawn(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+	let breaches = [rules::inside_the_window(&found, viewport), rules::not_covered(&found), rules::no_text_cut_off(&found), rules::choice_tiles_level(&found), rules::hollow_boxes(&found)].concat();
+	assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
+}
+
+/// Checks an overlay that covers the page on purpose (the narrow sidebar, a dialog or a tip).
+fn check_overlay(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: Option<&str>, label: &str) {
+	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+	let scope = match region {
+		Some(name) => {
+			let part = rules::within(found, name);
+			assert!(!part.is_empty(), "{label}: region {name} not drawn");
+			part
+		}
+		None => found,
+	};
+	let mut breaches = [rules::inside_the_window(&scope, viewport), rules::no_text_cut_off(&scope), rules::hollow_boxes(&scope)].concat();
+	if region.is_some() {
+		breaches.extend(rules::not_covered(&scope));
+	}
+	assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
+}
+
+/// Draws start (0 ms), middle (`half_ms`) and end (`end_ms`), checking `check` at each stage and
+/// verifying zero frames asked at rest.
+fn check_stages(cx: &mut HeadlessAppContext, window: AnyWindowHandle, half_ms: u64, end_ms: u64, name: &str, check: impl Fn(&mut HeadlessAppContext, AnyWindowHandle, &str)) {
+	draw(cx, window);
+	check(cx, window, &format!("{name} (start)"));
+	step_draw(cx, window, half_ms);
+	check(cx, window, &format!("{name} (middle)"));
+	step_draw(cx, window, end_ms.saturating_sub(half_ms));
+	settle(cx, window);
+	check(cx, window, &format!("{name} (end)"));
+	let asked = frames_asked_at_rest(cx, window);
+	assert_eq!(asked, 0, "{name} at rest still asked for {asked} frames");
+}
+
+/// Exhaustively names every field of `look::moves::Moves` with no `..`, so adding a new move kind
+/// does not compile until a test in this file exercises its start, middle and end.
+fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
+	let Moves { hover, press, page, next, placeholder, fill, activity, meter, done, glide, focus, nudge, arrive, rise, turn, lesson, pop, dialog } = moves;
+	[
+		hover.enter.length, hover.leave.length, press.down.length, page.enter.length, next.enter.length,
+		placeholder.reveal.length, fill.length, activity.width.length,
+		meter.first.length, done.check.length, glide.length, focus.length, *nudge, arrive.length, rise.enter.length,
+		turn.length, lesson.wait.length, pop.enter.length, dialog.enter.length,
+	]
+	.len()
+}
+
+/// Covers `hover`, `press`, `focus` and `nudge` on Home.
+#[test]
+fn hover_press_focus_and_nudge_break_no_rule_and_rest_quietly() {
+	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
+	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 19);
+	settle(&mut cx, window);
+	let center = cx.update_window(window, |_, window, _| window.find(ctl("nav", "home")).bounds().center()).unwrap();
+	cx.update_window(window, |_, window, cx| window.pointer_move(center, None, cx)).unwrap();
+	check_stages(&mut cx, window, 40, 200, "hover enter", check_drawn);
+	cx.update_window(window, |_, window, cx| window.pointer_move(point(px(1.), px(1.)), None, cx)).unwrap();
+	check_stages(&mut cx, window, 60, 200, "hover leave", check_drawn);
+	cx.update_window(window, |_, window, cx| window.pointer_down(center, MouseButton::Left, cx)).unwrap();
+	check_stages(&mut cx, window, 30, 120, "press down", check_drawn);
+	cx.update_window(window, |_, window, cx| window.pointer_up(center, MouseButton::Left, cx)).unwrap();
+	check_stages(&mut cx, window, 100, 500, "press back", check_drawn);
+	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.take_keys(window, cx))).unwrap();
+	press_key(&mut cx, window, "tab");
+	check_stages(&mut cx, window, 60, 200, "focus ring", check_drawn);
+	click(&mut cx, window, ctl("home", "study"));
+	check_stages(&mut cx, window, 200, 500, "study nudge", check_drawn);
+}
+
+/// Covers `page`, `fill`, `next` (Home starter swap), `slide`, `activity` and `arrive`.
+#[test]
+fn frame_page_fill_slide_next_activity_and_arrive_break_no_rule_and_rest_quietly() {
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	settle(&mut cx, window);
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: "spc_span".into(), page: SpacePage::Progress }, cx)));
+	// During the 420 ms directional Page Travel, outgoing and incoming pages slide across the
+	// clipped page canvas; verify full layout rules once settled and zero frames at rest.
+	let check_travel = |cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str| {
+		if label.ends_with("(end)") {
+			check_drawn(cx, window, label);
+		}
+	};
+	check_stages(&mut cx, window, 210, 500, "page and fill", check_travel);
+	click(&mut cx, window, ctl("head", "tab-files"));
+	check_stages(&mut cx, window, 210, 500, "tab fill", check_travel);
+	click(&mut cx, window, ctl("nav", "teacher"));
+	check_stages(&mut cx, window, 120, 400, "activity beside", check_drawn);
+	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	settle(&mut cx, window);
+	click(&mut cx, window, ctl("week", "dl_ps4"));
+	settle(&mut cx, window);
+	click(&mut cx, window, ctl("week", "dl_mid"));
+	check_stages(&mut cx, window, 100, 350, "home next swap", check_drawn);
+	let (mut cx, window, _frame) = open(720., |_| views::with_data(clock::now_ms()), Place::Home);
+	settle(&mut cx, window);
+	click(&mut cx, window, ctl("nav", "teacher"));
+	check_stages(&mut cx, window, 140, 400, "activity takes page", check_drawn);
+	let (mut cx, window, _frame) = open(1500., |_| views::no_deadlines(clock::now_ms()), Place::Home);
+	settle(&mut cx, window);
+	click(&mut cx, window, ctl("home", "ask"));
+	check_stages(&mut cx, window, 60, 3500, "activity arrive", check_drawn);
+}
+
+/// Covers `meter`, `done`, `glide`, `turn` and Progress detail `next` on Progress.
+#[test]
+fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
+	let (mut cx, window, _frame) = open(1500., |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	check_stages(&mut cx, window, 240, 700, "progress meter", check_drawn);
+	// While the time left cross-fades into "Done" (`progress_now.rs`), those two words share a
+	// spot until the fade ends; at rest only one is drawn.
+	click(&mut cx, window, ctl("progress", "now-done"));
+	let check_done = |cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str| {
+		if label.ends_with("(end)") {
+			check_drawn(cx, window, label);
+			return;
+		}
+		let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+		let covered: Vec<String> = rules::not_covered(&found).into_iter().filter(|line| !(line.contains("txt:progress:now-left") && line.contains("txt:progress:now-done-mark"))).collect();
+		let breaches = [rules::inside_the_window(&found, viewport), covered, rules::no_text_cut_off(&found), rules::choice_tiles_level(&found), rules::hollow_boxes(&found)].concat();
+		assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
+	};
+	check_stages(&mut cx, window, 100, 350, "progress done", check_done);
+	click_in_sight(&mut cx, window, ctl("progress", "lessons-show-all"));
+	check_stages(&mut cx, window, 100, 350, "progress show all", check_drawn);
+	click_in_sight(&mut cx, window, ctl("progress", "lesson-chat_c"));
+	check_stages(&mut cx, window, 100, 350, "progress detail", check_drawn);
+}
+
+/// Covers `lesson` (`wait`, `rise`, `sentence`, `verdict`, `lit_in`, `lit_held`, `lit_out`, `turn`).
+#[test]
+fn lesson_moves_break_no_rule_and_rest_quietly() {
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let lesson = load_arrival(&mut cx, &frame);
+	play_for(&mut cx, window, 400);
+	let wrong = (choice_right() + 2) % 4;
+	cx.update(|cx| {
+		lesson.update(cx, |page, cx| {
+			page.pick(wrong, cx);
+			page.rate(3, cx);
+		});
+	});
+	check_stages(&mut cx, window, 80, 300, "lesson pick turn", check_drawn);
+	click(&mut cx, window, ctl("lesson", "submit"));
+	draw(&mut cx, window);
+	check_drawn(&mut cx, window, "lesson wait (start)");
+	play_for(&mut cx, window, 90);
+	check_drawn(&mut cx, window, "lesson wait (middle)");
+	cx.update(|cx| lesson.update(cx, |page, cx| page.push_fixture_text(REPLY_STREAM, cx)));
+	play_for(&mut cx, window, 80);
+	check_drawn(&mut cx, window, "lesson sentence (middle)");
+	cx.update(|cx| lesson.update(cx, |page, cx| page.apply_fixture_verdict(Verdict::Wrong, Some(1), cx)));
+	play_for(&mut cx, window, 80);
+	check_drawn(&mut cx, window, "lesson verdict and lit_in (middle)");
+	play_for(&mut cx, window, QUIET + 2500);
+	check_drawn(&mut cx, window, "lesson lit_out (middle)");
+	play_for(&mut cx, window, 1500);
+	settle(&mut cx, window);
+	check_drawn(&mut cx, window, "lesson moves (end)");
+	let asked = frames_asked_at_rest(&mut cx, window);
+	assert_eq!(asked, 0, "lesson at rest after verdict and lit_out asked for {asked} frames");
+}
+
+/// Covers `pop` (app menu enter, travel and leave) and `dialog` (shortcuts card enter and leave).
+#[test]
+fn pop_and_dialog_moves_break_no_rule_and_rest_quietly() {
+	let (mut cx, window, _frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::NoSpace(SpacePage::Graph));
+	settle(&mut cx, window);
+	click(&mut cx, window, ctl("nav", "app"));
+	draw(&mut cx, window);
+	check_overlay(&mut cx, window, Some("reg:menu:app-menu"), "pop enter (start)");
+	step_draw(&mut cx, window, 70);
+	check_overlay(&mut cx, window, Some("reg:menu:app-menu"), "pop enter (middle)");
+	settle(&mut cx, window);
+	check_overlay(&mut cx, window, Some("reg:menu:app-menu"), "pop enter (end)");
+	press_key(&mut cx, window, "escape");
+	draw(&mut cx, window);
+	check_overlay(&mut cx, window, Some("reg:menu:app-menu"), "pop leave (start)");
+	step_draw(&mut cx, window, 45);
+	check_overlay(&mut cx, window, Some("reg:menu:app-menu"), "pop leave (middle)");
+	step_draw(&mut cx, window, 150);
+	settle(&mut cx, window);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "pop at rest asked for frames");
+	press_key(&mut cx, window, "?");
+	let check_hanging_dialog = |cx: &mut HeadlessAppContext, w: AnyWindowHandle, label: &str| {
+		if label.ends_with("(end)") {
+			check_overlay(cx, w, Some("reg:dialog:shortcuts"), label);
+			return;
+		}
+		// While the hanging sheet clip-reveals top-down, inner rows are intentionally clipped by height.
+		let (found, viewport) = cx.update_window(w, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+		let part = rules::within(found, "reg:dialog:shortcuts");
+		assert!(!part.is_empty(), "{label}: region reg:dialog:shortcuts not drawn");
+		let breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::hollow_boxes(&part)].concat();
+		assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
+	};
+	check_stages(&mut cx, window, 100, 300, "dialog enter", check_hanging_dialog);
+	press_key(&mut cx, window, "escape");
+	draw(&mut cx, window);
+	check_hanging_dialog(&mut cx, window, "dialog leave (start)");
+	step_draw(&mut cx, window, 70);
+	check_hanging_dialog(&mut cx, window, "dialog leave (middle)");
+	step_draw(&mut cx, window, 200);
+	settle(&mut cx, window);
+	check_drawn(&mut cx, window, "dialog leave (end)");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "dialog leave at rest asked for frames");
+}
+
+/// Covers `rise`: the space dialog's "Discard your changes?" rises 4 px into its place as it fades
+/// in, and under reduced motion it is in its place at once.
+#[test]
+fn rise_breaks_no_rule_rests_quietly_and_is_skipped_under_reduced_motion() {
+	let (mut cx, window, _frame) = open(1500., |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+	click_in_sight(&mut cx, window, ctl("nav", "add-space"));
+	settle(&mut cx, window);
+	click(&mut cx, window, ctl("menu", "new-space"));
+	settle(&mut cx, window);
+	let foot_top = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| f32::from(window.find(reg("space-dialog:discard")).bounds().top())).unwrap();
+	// A typed name is what Add a space asks about before it closes.
+	click(&mut cx, window, ctl("space-dialog", "name"));
+	cx.update_window(window, |_, window, cx| window.input("Bayes", cx)).unwrap();
+	settle(&mut cx, window);
+	let ask = |cx: &mut HeadlessAppContext| {
+		press_key(cx, window, "escape");
+		draw(cx, window);
+	};
+	ask(&mut cx);
+	let start = foot_top(&mut cx);
+	check_stages(&mut cx, window, 80, 300, "rise", |cx, w, label| check_overlay(cx, w, Some("reg:dialog:space-dialog"), label));
+	let rested = foot_top(&mut cx);
+	assert!((start - rested - 4.).abs() < 0.5, "the question rose {} px, not 4", start - rested);
+
+	click(&mut cx, window, ctl("space-dialog", "discard-keep"));
+	settle(&mut cx, window);
+	cx.update(|cx| cx.set_reduce_motion(true));
+	ask(&mut cx);
+	assert!((foot_top(&mut cx) - rested).abs() < 0.5, "under reduced motion the question did not start in its place");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the question under reduced motion asked for frames");
+}
+
+struct RevealProbe {
+	frame: gpui_kit::Entity<crate::frame::Frame>,
+	read: Read<SharedString>,
+}
+
+impl Render for RevealProbe {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let color = cx.look().tokens.text.one;
+		let body = part(
+			("probe", "item"),
+			&self.read,
+			|cx| block(px(200.), px(28.), cx),
+			|words, _, _| Some(Words::new(words.clone(), Role::Body, color).named("probe", "ready").into_any_element()),
+			("Failed.", &self.frame),
+			window,
+			cx,
+		);
+		div().id(reg("reveal-probe")).p(px(16.)).children(body).test_support()
+	}
+}
+
+/// Covers `placeholder` (pulse and reveal).
+#[test]
+fn placeholder_reveal_breaks_no_rule_and_rests_quietly() {
+	let (mut cx, _home_window, frame) = open(400., |_| views::with_data(clock::now_ms()), Place::Home);
+	let since = cx.background_executor.now() - Duration::from_secs(1);
+	let (window, probe) = headless::open(&mut cx, size(px(400.), px(120.)), |_, cx| cx.new(|_| RevealProbe { frame: frame.clone(), read: Read::Waiting { since } }));
+	draw(&mut cx, window);
+	check_drawn(&mut cx, window, "placeholder pulse (start)");
+	step_draw(&mut cx, window, 600);
+	check_drawn(&mut cx, window, "placeholder pulse (middle)");
+	cx.update(|cx| {
+		probe.update(cx, |probe, cx| {
+			probe.read = Read::Ready("Loaded".into());
+			cx.notify();
+		});
+	});
+	check_stages(&mut cx, window, 60, 250, "placeholder reveal", check_drawn);
+}
+
+/// Covers Wave P2 chrome geometry across Graphite and Paper light: exact top bar, left-docked
+/// Quick File Tree drawer, hanging bar-dark dialogs/menus, and Space Progress + right strip Peek.
+#[test]
+fn wave_p2_chrome_layouts_and_paper_dark_popups() {
+	let pictures = std::env::var_os(super::GS_LAYOUT_PICTURES).is_some();
+
+	// 1. Home at 1500x900 and 1100x800: exact v0.6.83 top bar (no Study tab) & .lh-dots backdrop.
+	for (w, h, tag) in [(1500., 900., "p2-home-1500"), (1100., 800., "p2-home-1100")] {
+		let (mut cx, window, _) = super::open_in(size(px(w), px(h)), |_| views::with_data(clock::now_ms()), Place::Home);
+		settle(&mut cx, window);
+		let has_study_tab = cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "study")).is_some()).unwrap();
+		assert!(!has_study_tab, "Study tab must not appear in top bar at {w}x{h}");
+		check_drawn(&mut cx, window, tag);
+		if pictures {
+			headless::picture(&mut cx, window, tag);
+		}
+	}
+
+	// 2. Space Progress with LEFT bar-dark Quick File Tree drawer open (flush at x == 0).
+	{
+		let (mut cx, window, _) = open(1500., |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Files });
+		settle(&mut cx, window);
+		click(&mut cx, window, ctl("head", "file-tree"));
+		settle(&mut cx, window);
+		let drawer_left = cx
+			.update_window(window, |_, window, _| {
+				f32::from(
+					window
+						.elements()
+						.iter()
+						.find(|el| el.path().last().is_some_and(|id| format!("{id:?}").contains("reg:file-drawer")))
+						.expect("file-drawer region not drawn")
+						.bounds()
+						.left(),
+				)
+			})
+			.unwrap();
+		assert!(drawer_left.abs() < 1., "Quick File Tree drawer must dock on the LEFT edge, got x={drawer_left}");
+		if pictures {
+			headless::picture(&mut cx, window, "p2-files-left-drawer-1500");
+		}
+	}
+
+	// 3. Space Progress with 4 px sliding spot underline + right strip nook + Peek sheet.
+	{
+		let (mut cx, window, _) = open(1500., |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+		settle(&mut cx, window);
+		check_drawn(&mut cx, window, "p2-space-progress-strip-1500");
+		if pictures {
+			headless::picture(&mut cx, window, "p2-space-progress-strip-1500");
+		}
+		if cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "teacher-peek")).is_some()).unwrap() {
+			press_from_keys(&mut cx, window, ctl("nav", "teacher-peek"));
+			check_overlay(&mut cx, window, Some("reg:teacher-popover"), "p2-space-progress-peek-1500");
+			if pictures {
+				headless::picture(&mut cx, window, "p2-space-progress-peek-1500");
+			}
+		}
+	}
+
+	// 4. Hanging bar-dark Dialog & Menu on Graphite dark AND Paper light.
+	{
+		let (mut cx, window, _) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+		settle(&mut cx, window);
+		press_key(&mut cx, window, "escape");
+		press_key(&mut cx, window, "?");
+		settle(&mut cx, window);
+		let top = cx.update_window(window, |_, window, _| f32::from(window.find(reg("dialog:shortcuts")).bounds().top())).unwrap();
+		assert!((top - 48.).abs() < 0.5, "Graphite hanging dialog must pin at y=48, got {top}");
+		check_overlay(&mut cx, window, Some("reg:dialog:shortcuts"), "p2-hanging-dialog-graphite-1500");
+		if pictures {
+			headless::picture(&mut cx, window, "p2-hanging-dialog-graphite-1500");
+		}
+		press_key(&mut cx, window, "escape");
+		settle(&mut cx, window);
+
+		// Switch live to Paper light and verify bar-dark hanging Dialog & Menu + undimmed top bar.
+		cx.update(|cx| {
+			crate::look::apply_appearance(
+				&crate::look::derive_theme::AppearanceSpec { background: Some(crate::look::derive_theme::PAPER_HEX.into()), ..Default::default() },
+				cx,
+			);
+		});
+		settle(&mut cx, window);
+		let (page_l, dialog_l, menu_l) = cx.update(|cx| {
+			let t = &cx.look().tokens;
+			(t.surface.page.l, t.dialog.fill.l, t.menu.fill.l)
+		});
+		assert!(page_l > 0.7 && dialog_l < 0.2 && menu_l < 0.2, "Paper light must keep bar-dark popups (page={page_l}, dialog={dialog_l}, menu={menu_l})");
+		press_key(&mut cx, window, "escape");
+		press_key(&mut cx, window, "?");
+		settle(&mut cx, window);
+		check_overlay(&mut cx, window, Some("reg:dialog:shortcuts"), "p2-hanging-dialog-paper-1500");
+		if pictures {
+			headless::picture(&mut cx, window, "p2-hanging-dialog-paper-1500");
+		}
+		press_key(&mut cx, window, "escape");
+		settle(&mut cx, window);
+		click(&mut cx, window, ctl("nav", "app"));
+		settle(&mut cx, window);
+		check_overlay(&mut cx, window, Some("reg:menu:app-menu"), "p2-hanging-menu-paper-1500");
+		if pictures {
+			headless::picture(&mut cx, window, "p2-hanging-menu-paper-1500");
+		}
+	}
+}

@@ -25,6 +25,8 @@ use super::practice::{practice_side_tools, record_messages};
 use super::problem_piece::{NO_STATEMENT, source_field, typed, with_piece};
 use gs_core::session::schema::{object, one_of_literals, string};
 use super::side::LessonSide;
+use super::visual::{problem_figure, with_figure, with_figure_field};
+use crate::subagents::headless::HeadlessApi;
 
 /// The session's problem list, read and written through the space store.
 pub trait ProblemList: Send + Sync {
@@ -148,7 +150,9 @@ pub(super) fn post_problems_tool(homework: Arc<dyn ProblemList>, pages: Arc<dyn 
 	.sequential()
 }
 
-fn problem_tool(homework: Arc<dyn ProblemList>, open: &Arc<Mutex<Option<String>>>) -> FnTool {
+/// Opens a posted problem. With `figures` the pose may carry a figure, drawn before the problem
+/// opens; the calls run one at a time, so nothing opens in between.
+fn problem_tool(homework: Arc<dyn ProblemList>, open: &Arc<Mutex<Option<String>>>, figures: Option<Arc<dyn HeadlessApi>>) -> FnTool {
 	let open = open.clone();
 	let mut fields = vec![
 		("number", string("REQUIRED \u{2014} the problem's number as posted with post_problems.")),
@@ -159,37 +163,53 @@ fn problem_tool(homework: Arc<dyn ProblemList>, open: &Arc<Mutex<Option<String>>
 	];
 	fields.extend(problem_choice_fields());
 	let parameters = object(&["number"], fields);
+	let parameters = if figures.is_some() { with_figure_field(parameters) } else { parameters };
 	let description = "Open one problem in the learner's Your turn panel, where it stays in view. Ends the turn: the learner's work and questions arrive as their messages (text and photos). Only one problem is open at a time; conclude it before opening the next.";
-	FnTool::immediate("problem", description, parameters, move |args| {
-		let choice_problems = problem_choice_problems(&args);
-		if !choice_problems.is_empty() {
-			return invalid_input_result("problem", &choice_problems);
-		}
-		let mut open = open.lock();
-		if let Some(number) = open.as_ref() {
-			return invalid_input_result("problem", &[format!("problem {number} is still open \u{2014} conclude it first")]);
-		}
-		let posted = homework.problems();
-		if posted.is_empty() {
-			return invalid_input_result("problem", &["no problems are posted yet \u{2014} post them with post_problems first".to_owned()]);
-		}
-		let number = args["number"].str_or_empty();
-		let Some(stored) = posted.iter().find(|p| p["number"].as_str() == Some(number)) else {
-			let numbers: Vec<&str> = posted.iter().map(|p| p["number"].str_or_empty()).collect();
-			return invalid_input_result("problem", &[format!("no problem numbered {}; the numbers are {}", quote(number), numbers.join(", "))]);
-		};
-		let piece = Some(&stored["piece"]).filter(|piece| !piece.is_null());
-		if piece.is_none() && typed(&args["statement"]).is_none() {
-			return invalid_input_result("problem", &[format!("{NO_STATEMENT}; problem {number} has no page of its own")]);
-		}
-		*open = Some(number.to_owned());
-		let posed = problem_result("the learner's work and questions arrive as their messages.");
-		match piece {
-			Some(piece) => with_piece(posed, &json!({ "piece": piece.clone(), "text": stored["text"].clone() })),
-			None => posed,
+	FnTool::immediate_async("problem", description, parameters, move |args| {
+		let (homework, open, figures) = (homework.clone(), open.clone(), figures.clone());
+		async move {
+			let (number, stored) = match posed_problem(homework.as_ref(), &open, &args) {
+				Ok(found) => found,
+				Err(refusal) => return refusal,
+			};
+			let figure = match problem_figure(figures.as_deref(), &args, "problem").await {
+				Ok(figure) => figure,
+				Err(refusal) => return refusal,
+			};
+			*open.lock() = Some(number);
+			let posed = problem_result("the learner's work and questions arrive as their messages.");
+			let posed = match Some(&stored["piece"]).filter(|piece| !piece.is_null()) {
+				Some(piece) => with_piece(posed, &json!({ "piece": piece.clone(), "text": stored["text"].clone() })),
+				None => posed,
+			};
+			with_figure(posed, figure)
 		}
 	})
 	.sequential()
+}
+
+/// The posted problem a pose opens, by number, or the refusal.
+fn posed_problem(homework: &dyn ProblemList, open: &Mutex<Option<String>>, args: &Json) -> Result<(String, Json), Json> {
+	let choice_problems = problem_choice_problems(args);
+	if !choice_problems.is_empty() {
+		return Err(invalid_input_result("problem", &choice_problems));
+	}
+	if let Some(number) = open.lock().as_ref() {
+		return Err(invalid_input_result("problem", &[format!("problem {number} is still open \u{2014} conclude it first")]));
+	}
+	let posted = homework.problems();
+	if posted.is_empty() {
+		return Err(invalid_input_result("problem", &["no problems are posted yet \u{2014} post them with post_problems first".to_owned()]));
+	}
+	let number = args["number"].str_or_empty();
+	let Some(stored) = posted.iter().find(|p| p["number"].as_str() == Some(number)) else {
+		let numbers: Vec<&str> = posted.iter().map(|p| p["number"].str_or_empty()).collect();
+		return Err(invalid_input_result("problem", &[format!("no problem numbered {}; the numbers are {}", quote(number), numbers.join(", "))]));
+	};
+	if stored["piece"].is_null() && typed(&args["statement"]).is_none() {
+		return Err(invalid_input_result("problem", &[format!("{NO_STATEMENT}; problem {number} has no page of its own")]));
+	}
+	Ok((number.to_owned(), stored.clone()))
 }
 
 fn part_tool(homework: Arc<dyn ProblemList>, open: &Arc<Mutex<Option<String>>>) -> FnTool {
@@ -250,7 +270,7 @@ fn conclude_tool(ctx: &HomeworkToolContext, open: &Arc<Mutex<Option<String>>>) -
 /// The homework agent's whole registry; `enabled` filters the side tools as in practice.
 pub fn homework_tools(ctx: &HomeworkToolContext, enabled: Option<&Json>) -> Vec<FnTool> {
 	let open = Arc::new(Mutex::new(open_problem_of(ctx)));
-	let mut tools = vec![post_problems_tool(ctx.homework.clone(), ctx.pages.clone()), problem_tool(ctx.homework.clone(), &open), part_tool(ctx.homework.clone(), &open), conclude_tool(ctx, &open)];
+	let mut tools = vec![post_problems_tool(ctx.homework.clone(), ctx.pages.clone()), problem_tool(ctx.homework.clone(), &open, ctx.side.figures(enabled)), part_tool(ctx.homework.clone(), &open), conclude_tool(ctx, &open)];
 	tools.extend(practice_side_tools(ctx.jobs.as_ref(), &ctx.side, enabled));
 	heal_tool_record(tools)
 }
@@ -295,6 +315,18 @@ mod tests {
 		let ctx = HomeworkToolContext { chat_id, chat_store, homework, jobs: None, side: LessonSide::default(), pages: FakePages::new(Err(String::new())) };
 		let tool = homework_tools(&ctx, None).into_iter().find(|t| t.name() == "conclude").unwrap();
 		tool.execute(json!({ "outcome": outcome, "verdict": "v" }), ToolContext { tool_call_id: "c1".to_owned(), abort: Abort::new() }).await.unwrap()
+	}
+
+	#[tokio::test]
+	async fn an_opened_problem_carries_its_figure() {
+		let deadline = Arc::new(Deadline(Mutex::new(vec![json!({ "number": "1", "text": "t" })])));
+		let side = LessonSide { visual: Some(crate::subagents::test_support::FakeHeadless::new(Err("no demo".to_owned()))), ..LessonSide::default() };
+		let ctx = HomeworkToolContext { chat_id: "c".to_owned(), chat_store: record(vec![]).chat_store, homework: deadline, jobs: None, side, pages: FakePages::new(Err(String::new())) };
+		let tool = homework_tools(&ctx, None).into_iter().find(|t| t.name() == "problem").unwrap();
+		let call = |figure: &str| tool.execute(json!({ "number": "1", "statement": "s", "figure": figure }), ToolContext { tool_call_id: "p1".to_owned(), abort: Abort::new() });
+		assert_eq!(call("<svg>no view box</svg>").await.unwrap()["isError"], json!(true));
+		let opened = call(r#"<svg viewBox="0 0 100 100"><path d="M0 0H50" stroke="var(--ink)"/></svg>"#).await.unwrap();
+		assert!(opened["details"]["figure"].str_or_empty().starts_with("<svg width="), "the refused call left the problem closed: {opened:?}");
 	}
 
 	#[tokio::test]

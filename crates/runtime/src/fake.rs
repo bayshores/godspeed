@@ -200,8 +200,9 @@ impl Player {
 				write_line(&mut self.out, &json!({ "type": "closed", "session": session })).await
 			}
 			Some("models") => {
-				let model = |value: &str, name: &str| json!({ "value": value, "displayName": name, "description": "" });
-				write_line(&mut self.out, &json!({ "type": "models", "id": message["id"], "models": [model("default", "Default (recommended)"), model("sonnet", "Sonnet 5.5")] })).await
+				let model = |value: &str, name: &str, description: &str, efforts: &[&str]| json!({ "value": value, "displayName": name, "description": description, "supportedEffortLevels": efforts });
+				let models = [model("default", "Default (recommended)", "Opus 5.5 · Best for everyday, complex tasks", &["low", "medium", "high", "xhigh", "max"]), model("sonnet", "Sonnet", "Sonnet 5.5 · Most efficient for everyday tasks", &[])];
+				write_line(&mut self.out, &json!({ "type": "models", "id": message["id"], "models": models })).await
 			}
 			_ => Ok(()),
 		}
@@ -432,11 +433,11 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn the_fake_lists_a_default_model_and_one_more_for_each_agent() {
+	async fn the_fake_lists_a_default_model_with_efforts_and_one_without_for_each_agent() {
 		let agent = FakeAgent::default();
 		for runtime in [agent.runtime(), agent.codex_runtime()] {
 			let models = runtime.models().await.unwrap();
-			assert_eq!(models.iter().map(|model| model.default).collect::<Vec<_>>(), [true, false]);
+			assert_eq!(models.iter().map(|model| (model.default, model.efforts.is_empty())).collect::<Vec<_>>(), [(true, false), (false, true)]);
 		}
 	}
 }

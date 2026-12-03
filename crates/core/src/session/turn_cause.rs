@@ -11,14 +11,14 @@ use crate::messages::role::Role;
 const TURN_CAUSES: [&str; 10] = ["first", "answer", "message", "hint", "simpler", "next", "retry", "open_problem", "job", "talk"];
 
 /// The line the hint key sends (the window's `HELP_LINES.hint`).
-const HINT_LINE: &str = "Give me a hint";
+pub const HINT_LINE: &str = "Give me a hint";
 
 /// The line the simpler key sends (the window's `HELP_LINES.simpler`).
-const SIMPLER_LINE: &str = "Explain it simpler";
+pub const SIMPLER_LINE: &str = "Explain it simpler";
 
 /// The line the "I don't know" key sends under an open problem (the window's `DONT_KNOW`): the
 /// teacher writes the next step.
-const DONT_KNOW: &str = "I don't know";
+pub const DONT_KNOW: &str = "I don't know";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TurnCause {
@@ -48,6 +48,23 @@ pub enum TurnCause {
 impl TurnCause {
 	pub fn name(self) -> &'static str {
 		TURN_CAUSES[self as usize]
+	}
+
+	/// Parses a serialized cause name from `TURN_CAUSES` back into its `TurnCause`.
+	pub fn parse(raw: &str) -> Option<TurnCause> {
+		let all = [
+			TurnCause::First,
+			TurnCause::Answer,
+			TurnCause::Message,
+			TurnCause::Hint,
+			TurnCause::Simpler,
+			TurnCause::Next,
+			TurnCause::Retry,
+			TurnCause::OpenProblem,
+			TurnCause::Job,
+			TurnCause::Talk,
+		];
+		TURN_CAUSES.iter().position(|&name| name == raw).map(|index| all[index])
 	}
 }
 
@@ -100,6 +117,11 @@ mod tests {
 	fn each_name_is_its_cause_s() {
 		let all = [TurnCause::First, TurnCause::Answer, TurnCause::Message, TurnCause::Hint, TurnCause::Simpler, TurnCause::Next, TurnCause::Retry, TurnCause::OpenProblem, TurnCause::Job, TurnCause::Talk];
 		assert_eq!(all.map(TurnCause::name), TURN_CAUSES);
+		for cause in all {
+			assert_eq!(TurnCause::parse(cause.name()), Some(cause));
+		}
+		assert_eq!(TurnCause::parse("open-problem"), None);
+		assert_eq!(TurnCause::parse("unknown"), None);
 	}
 
 	#[test]

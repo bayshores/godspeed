@@ -50,6 +50,8 @@ Entries marked `displayOnly` are keys one surface owns, like the question rows b
 
 On the Mac the menu bar owns ⌘, (godspeed, Settings…), ⌘N (File, Study), ⌘⇧F (File, Search Lessons), ⌘G (Go, Graph), ⌘[ (Go, Back) and ⌘] (Go, Forward). Those keys never reach the page there; the menu pushes the item to the page, which runs it through the same code as the key. In a browser the page's listener handles ⌘N, ⌘⇧F, ⌘G and ⌘, (comma), and ⌘[ and ⌘] do nothing. Help, Keyboard Shortcuts has no key: a bare `?` would take it from the field being typed in. It sends the same event as the `?` key, on every system.
 
+On Windows and Linux a lone Alt, pressed and released with no other key, mouse press or window switch in between, shows or hides the menu bar. The Tauri app toggles its native menu bar (`crates/shell/src/shim.js` calls `toggle_menu` in `crates/shell/src/window.rs`). The gpui app shows its menu row above the top bar (`crates/app/src/os/lone_alt.rs` decides, `crates/app/src/frame/menu_row.rs` listens); Esc or a pick hides the row again.
+
 Search lessons opens a dialog over every space. In its field ↑/↓ walk the results and Enter opens one (the first match if none is picked).
 
 ## Keys that are only listed
@@ -60,7 +62,7 @@ Three rows of the list are `displayOnly` and never dispatched; each is handled w
 |---|---|---|
 | Pick an answer by its number | 1-9 | `use-choice-keys.ts`, see below |
 | Keep the calculator's answer, shown after a sum ending in `=` | Tab | `src/frontend/components/math-box-calculator.ts` |
-| Magnify the page, or pinch | ⌘ Scroll (Ctrl on Windows) | `crates/shell/src/shim.js` and `src/frontend/components/magnifier/`. The list shows it in a browser too, where it does nothing. |
+| Magnify the page, or pinch | ⌘ Scroll (Ctrl on Windows) | `crates/shell/src/shim.js` and `src/frontend/components/magnifier/`; in the gpui app, `crates/app/src/frame/magnify.rs`. The list shows it in a browser too, where it does nothing. |
 
 ## Graph topics
 

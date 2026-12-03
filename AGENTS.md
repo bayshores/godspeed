@@ -51,41 +51,41 @@ Keep godspeed small, tidy and easy to read. The checks below enforce these rules
 
 **Where code goes**
 - `src/frontend`: what the browser runs, built by Vite (`index.html`, `main.tsx`, `routes/` for the router and its screens, `components/`, `lib/`, `globals.css`, `fonts/`). `src/shared/core`: pure TypeScript logic, only what the frontend uses. `crates/`: all Rust. `crates/shell`: the desktop app (Tauri). Server crates: see `docs/rust-server.md`.
-- Tests sit in the matching place: `tests/frontend`, `tests/shared`, `tests/desktop` (the shim and `scripts/`), `tests/repo` (checks of the repo itself). Rust tests sit beside their crate. Shared helpers and `fixtures/` stay in `tests/` itself.
+- Tests sit in the matching place: `tests/frontend`, `tests/shared`, `tests/desktop` (`scripts/` and the Claude helper), `tests/repo` (checks of the repo itself). Rust tests sit beside their crate. Shared helpers and `fixtures/` stay in `tests/` itself.
 
 **One job per file**
 - Pure logic lives in `src/shared/core` (or a `*-model.ts` next to its component) with unit tests. Components render, hooks fetch. `src/frontend/routes` holds the router, its loaders and screens. Server crates own everything behind `/api`.
-- No import cycles. Keep the import law (`eslint.config.mjs`).
+- No import cycles. In the React screens, keep the import law (`eslint.config.mjs`); `npm run check` no longer runs lint.
 - Split a file that does two jobs when you touch it. Never grow it further.
 
 **One owner, one way**
 - Search before you write (`graphify query`): a helper, hook, type or component that does the job is used, not copied. The second copy is the moment to make the shared one.
 - Server data has one owner in the browser (a provider or one hook). Every other component reads from it. Never fetch the same record a second time and keep the copies in step with an event.
-- Every request from the browser goes through `send` or `getJson` in `src/frontend/lib/api.ts`. Lint fails any other `fetch`; one that cannot (a stream, a download) goes on the allow list in `eslint.config.mjs` with its reason.
-- Browser storage goes through `readStorage` and `writeStorage` in `src/frontend/lib/storage.ts`. Lint fails any other `localStorage` or `sessionStorage`.
+- Every request from the browser goes through `send` or `getJson` in `src/frontend/lib/api.ts`; one that cannot (a stream, a download) goes on the allow list in `eslint.config.mjs` with its reason. `npm run check` no longer runs lint.
+- Browser storage goes through `readStorage` and `writeStorage` in `src/frontend/lib/storage.ts`. `npm run check` no longer runs lint.
 - A hook that loads server data is built on `useServerResource` (newest read wins, reloads on the events it names and on reconnect). A request started by a click runs through `useGuardedAction` (busy, error line, no double send).
 - To change one field, send that field; the server merges it under its lock (as `PATCH /api/settings/general` does). Never read a record, change it and send the whole thing back.
 - A fixed set of values (a role, a status, a kind) is one type with its values named once, never the same strings compared in many files. Saved text stays the same.
 
 **Two languages, one truth**
 - The server decides, the browser shows. No TypeScript copy of logic the Rust server runs. A number or text the server knows is sent by the server.
-- Code only tests call is dead code, and knip cannot see it. An export in `src/shared/core` needs a user in `src/frontend` (`tests/repo/core-is-used.test.ts` fails otherwise).
-- A name, limit or text that must be written in both languages gets a line in `tests/repo/rust-twins.test.ts` (event names: `event-names.test.ts`; desktop commands: `bridge-names.test.ts` and `crates/shell/tests/command_lists.rs`).
+- Code only tests call is dead code, and knip cannot see it.
+- A name, limit or text that must be written in both languages gets a line in `tests/repo/rust-twins.test.ts`.
 
 **Failures are seen**
 - No silent failure: an error is shown, logged with where it happened, or handled for a stated reason. A damaged data file is kept aside, never read as empty and overwritten. Rust specifics: `docs/rust-server.md`.
-- A box allowed to stretch past what it holds carries `data-fills="<reason>"`, which the layout check reads. Nothing else exempts a box from its hollow-box finding.
+- A box in the gpui app allowed to stretch past what it holds is registered with `reg_fills` and its reason, which the layout gate reads. Nothing else exempts a box from its hollow-box finding.
 
 **Plain names and short comments**
 - One name per idea, everywhere (UI, code, tools, tests). Example: "deadline", never mixed with "exam" or "assignment".
 - Comments are short and say why, not what. No dates or history in code; git and `docs/` keep history. Trim old ones in code you change.
 
 **Done means clean**
-- `npm run check` passes: typecheck (unused variables and parameters are errors), tests, lint, `npm run deadcode` (knip) and `npm run rust:check` (cargo test, clippy, cargo machete). CI runs the same.
+- `npm run check` passes: typecheck (unused variables and parameters are errors), tests, `npm run deadcode` (knip) and `npm run rust:check` (cargo test, clippy, cargo machete). CI runs it on every branch push. On the Mac, run only the tests of what you changed, and every heavy job through `node scripts/heavy.mjs` (`docs/development.md`, Heavy jobs on the Mac). Its tests, typecheck and clippy leave out the deprecated React screens and Tauri shell (`docs/checks.md`, The old app).
 - `main` takes a commit only after CI's `quality` job passed on it: push the branch, wait for it, then move `main` (steps in `docs/checks.md`). Never skip a git hook with `--no-verify`.
 - A check lets something through only by a list in `tests/repo/exceptions/`, and a list only shrinks. Growing one needs a `Ratchet: <list>, <reason>` line in the commit message.
-- The Mac check does not build Rust code behind a Windows or Linux condition (`#[cfg(windows)]`, `demo_webview.rs`, `crates/shell/src/linux/`). After touching such a file, the change is finished only when CI's check job is green, or the same lint passed on the build box.
-- `npm run check` does not run `npm run layout`, whose stand-in helper (`scripts/layout-helper.mjs`, started through `LH_CLAUDE_HELPER` in a debug build) plays every lesson. After changing what the teacher is sent or refused (a tool refusal, a reply sent back, a work item, a lesson tool), run `npm run layout` on the Mac before merging.
+- A branch push runs only CI's Linux `quality` job. Mac-only code (the gpui layout gate, `#[cfg(target_os = "macos")]`) is checked before landing by step 2 of `docs/checks.md` on the Mac.
+- The Mac check does not build Rust code behind a Windows or Linux condition (`#[cfg(windows)]`, `#[cfg(target_os = "linux")]`). After touching such code in the gpui app or a crate it uses, the change is finished only when CI's `desktop` job is green, or the same lint passed on the build box.
 - Before calling a change finished, reread the diff and cut anything unused, duplicated or over-built. Ask of each new piece: is this data already loaded somewhere, does a helper already do this, does the server already know this, can two copies disagree?
 - Before a branch lands, a fresh agent that did not write it reviews it with `docs/review.md` as its whole brief. Fix what it finds, and report its findings with the change.
 - A new class of mistake gets a check in `npm run check`, in the same change that fixes it, with its row in `docs/checks.md`. A rule written here alone gets broken; write one only where no check can see the mistake.
@@ -104,6 +104,7 @@ Read only what the task needs. One topic per file; a README in each docs folder 
 | Layers, data ownership, chat turn, graph, study, agent boundary | `docs/architecture/README.md` |
 | Rust crates, server process, locks | `docs/rust-server.md` |
 | Desktop shell, `window.lh`, updates | `docs/tauri-shell/README.md` |
+| Updating GPUI Kit, or changing the vendored gpui | `docs/gpui-vendored.md` |
 | Building and releasing the desktop app | `docs/desktop-release.md` |
 | Writing a plugin | `docs/plugins/README.md` |
 | Teaching behavior and prompts | `docs/teaching-methodology.md` |

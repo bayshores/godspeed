@@ -9,7 +9,7 @@ All Rust lives in `crates/`, a Cargo workspace (`Cargo.toml` at repo root, toolc
 | Crate | Holds |
 |---|---|
 | `json` (gs-json) | `Json`: JSON with JS key order, JS number text, lone surrogates |
-| `base` (gs-base) | JS-compatible text, numbers, dates, regex, sorting, ids, hashes, app clock, paths, events, locks, atomic writes, shutdown, the environment of started programs |
+| `base` (gs-base) | JS-compatible text, numbers, dates, regex, sorting, ids, hashes, app clock, paths, events, locks, the data folder's lock, atomic writes, shutdown, the environment of started programs |
 | `core` (gs-core) | pure logic: `contracts`, `records`, `messages`, `session`, `graph`, `spaces`, `study`, `vault`, `mocks` |
 | `shell-rpc` (gs-shell-rpc) | line protocol between server and desktop shell |
 | `store` (gs-store) | every data file, read and written byte for byte as earlier versions did |
@@ -24,6 +24,7 @@ All Rust lives in `crates/`, a Cargo workspace (`Cargo.toml` at repo root, toolc
 | `agent` | prompts, lesson tools, file tools, background jobs, extraction |
 | `services` | `App` (all server state) and the services |
 | `server` (gs-server, binary `godspeed-server`) | HTTP layer, /api routes |
+| `app` (gs-app, binary `godspeed-app`) | godspeed's screens drawn natively with gpui. It starts the services in its own process on a tokio runtime and calls them directly, so no web server starts and no port opens. It holds the data folder with the same data lock as the server. It starts on `LH_DATA_DIR` when set; installed, on the OS application data folder the Tauri app used (on the Mac `~/Library/Application Support/godspeed/data`); else on `data` in the folder it starts in. Installed and shown, it first copies a data folder an older app wrote to `data-backup-<version>` beside it, once, and writes `shell.pid` there for Electron 0.5.51 (`crates/app/src/older_apps.rs`). `--self-test` and `--measure` open its window hidden. Installed and opened outside a terminal (on Windows, any release, which has no console), it sends its stderr (prints, panics with their backtrace, the C++ runtime's abort line) to `logs/main.log` beside the data folder, on the Mac `~/Library/Application Support/godspeed/logs/main.log`, once it holds the folder; a start that finds the file over 5 MiB moves it to `main.old.log` first. A Windows release prints only to a caller that pipes its output, so `--self-test` or `--measure` typed in a terminal there shows nothing. |
 
 ## Rules for every module
 
@@ -88,14 +89,14 @@ Where output must equal the original TypeScript's (formatting, ranking, merging,
 
 - Short files with one job, short comments that say why, no history or phase notes in comments, no dead code.
 - An item is `pub` only when another crate takes it, or a test outside its crate's `src` does (`crates/<crate>/tests/`, another crate's tests). Anything else is `pub(crate)` or private, so rustc reports it once nothing uses it. The shell has no library, so rustc already reports what it does not use: there `pub` is free inside a module. Nothing at the root of a binary's `main.rs` is `pub`.
-- No `unsafe`, except the shell's platform modules ([tauri-shell/files.md](tauri-shell/files.md#rules)).
+- No `unsafe`, except the shell's platform modules ([tauri-shell/files.md](tauri-shell/files.md#rules)) and the gpui app's `crates/app/src/os/mac/`, `crates/app/src/os/print/win.rs`, `crates/app/src/os/win_window.rs`, the Windows `redirect` in `crates/app/src/os/log_file.rs`, `destroy` in `crates/app/src/browser/gtk_host.rs` (Linux), and `load_address` in `crates/base/src/crash.rs`, each marked `expect(unsafe_code, reason = "...")`.
 - Workspace dependencies are listed in root `Cargo.toml`. Indent with tabs.
-- Done means `npm run rust:check` passes: cargo test, clippy with `-D warnings` (also with the shell's `screens` and `self-test` features, and over the libraries and binaries with `unwrap` and `expect` refused) and cargo-machete. Remove an unused dependency; do not ignore it.
+- Done means `npm run rust:check` passes: cargo test, clippy with `-D warnings` (also over the libraries and binaries with `unwrap` and `expect` refused) and cargo-machete, over every crate but the Tauri shell. The release workflow checks the shell ([checks.md](checks.md#the-old-app)). Remove an unused dependency; do not ignore it.
 
 ## What every module can use
 
 - `gs_json`: `Json`, `Obj`, `json!`, `parse`, `stringify`, `stringify_pretty`, `js_number`, `quote`, `lone`.
-- `gs_base`: `base64`, `clock`, `config` (`Paths`, `GraphFiles`, `resolve`, `VERSION`), `events` (`Events`, `EventKind`, `Event::sse_frame`), `fsx`, `hash`, `ids`, `locale`, `locks`, `num`, `posix`, `re`, `regexp`, `shutdown`, `tasks`, `text`, `time`.
+- `gs_base`: `base64`, `clock`, `config` (`Paths`, `GraphFiles`, `resolve`, `VERSION`), `data_lock`, `events` (`Events`, `EventKind`, `Event::sse_frame`), `fsx`, `hash`, `ids`, `locale`, `locks`, `num`, `posix`, `re`, `regexp`, `shutdown`, `tasks`, `text`, `time`.
 - `gs_core`: `contracts::{chat, space, graph}` (ids, versions, guards, space icons, deadline sort, scope parsing) and the pure logic above them.
 - `gs_store`: `Stores::new` with every store's constructor.
 - `gs_services`: `App::new(paths, shell)`.
@@ -189,7 +190,7 @@ Locks outside `LockKey`, each guarding one piece of memory or one task:
 
 ### One server per data folder
 
-On Mac and Linux, an advisory lock on the data folder itself (no lock file) keeps a second server off the same data. A new server waits up to 3 s for one still stopping. Windows cannot lock a directory, so there the desktop app's single-instance check and old-app check do this job (`crates/server/src/data_lock.rs`).
+On Mac and Linux, an advisory lock on the data folder itself (no lock file) keeps a second server off the same data. A new server waits up to 3 s for one still stopping. Windows cannot lock a directory, so there the desktop app's single-instance check and old-app check do this job (`crates/base/src/data_lock.rs`).
 
 ### Stopping
 
@@ -224,7 +225,7 @@ Demo iframes and plugin frames send `Sec-Fetch-Site: cross-site`, so their reque
 
 The contract lab replays recorded HTTP traffic from the last Node build against a server. It lives outside this repository, with its own README.
 
-1. Build a release server: `cargo build --release -p gs-server`.
+1. Build a release server: `node scripts/heavy.mjs "cargo build --release -p gs-server"`.
 2. Run a scenario on it from the lab:
 
 ```sh
@@ -243,7 +244,7 @@ CONTRACT_SERVER_CMD="/bin/sh <lab>/contract/lib/rust-server.sh" CONTRACT_PORTS=4
 - Source marks read Markdown with the `markdown` crate (CommonMark plus math), whose code offsets match mdast-util-from-markdown's. A web mark is checked with the `url` crate in place of `URL.canParse`.
 - Unicode's last 2048 private-use code points (U+10F800 to U+10FFFF) are the lone-surrogate stand-ins and cannot appear as real text.
 - A mock's Run examples runs JavaScript with the computer's own `node` (PATH, then Homebrew's folders), since the desktop app has no Node. Without one it answers "godspeed couldn't find Node.js on this computer. Install Node.js, or answer in Python.". Python is found as Node is.
-- Search vectors: if Rust's vectors do not match the stored ones exactly, the tables are rebuilt from saved text.
+- Search vectors: stored tables are kept across an ONNX Runtime update that moves vectors only in their low bits (1.28 to 1.31 moved them by under 0.002 in cosine), so a table can hold vectors from two runtimes. A table is rebuilt only for a new model or a new `FORMAT` (`crates/search/src/table.rs`); an update that moves vectors further bumps `FORMAT`.
 - PDFs read before the switch keep their saved text. Only new PDFs go through the Rust reader.
 - ONNX Runtime's KleidiAI kernels stay on. Turning them off (`mlas.disable_kleidiai`) saved about 200 MB but changed the vectors by up to 0.014.
 - The search model is dropped after 5 quiet minutes and loaded again on the next search (about 40 ms). On a Mac this frees about 15 MB; ONNX Runtime keeps the rest of its memory for the life of the process.

@@ -24,6 +24,8 @@ mod sheet_request;
 mod topic_links;
 mod work_on_next;
 
+pub use self::answers::Tally;
+
 use gs_base::text::cmp16;
 use gs_json::Json;
 

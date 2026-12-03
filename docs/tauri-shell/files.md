@@ -11,7 +11,7 @@
 |---|---|
 | `main.rs` | Builder: plugins, commands, setup, `RunEvent` handling. Release builds set `windows_subsystem = "windows"`. |
 | `paths.rs` | userData, data, logs, resources, pdfium path, updater cache, demo folder, dev variants. |
-| `log.rs` | `main.log` writer, rotation, panic hook. |
+| `log.rs` | `main.log` writer and rotation; panics are written there by `gs_base::crash`. |
 | `old_app.rs` | Whether Electron runs on this userData; writes and removes `shell.pid`. |
 | `first_run.rs` | One-time data backup, cleanup of Electron leftovers. |
 | `quit.rs` | The one exit routine: stop the server, clean up, install a downloaded update. |
@@ -45,7 +45,7 @@
 
 ### Rules
 
-- Workspace keeps `unsafe_code = "deny"`. Only `mac/mod.rs`, `win/mod.rs` and `linux/mod.rs` start with `#![expect(unsafe_code, reason = "...")]`, and `log.rs` marks `load_address` the same way. Every `unsafe` block there has a `// SAFETY:` line.
+- Workspace keeps `unsafe_code = "deny"`. Only `mac/mod.rs`, `win/mod.rs` and `linux/mod.rs` start with `#![expect(unsafe_code, reason = "...")]`. Every `unsafe` block there has a `// SAFETY:` line.
 - The shell uses `gs_base::clock` and `gs_base::fsx` like the server; `clippy.toml` applies.
 - It depends on `gs-base` and `gs-shell-rpc`, never on server crates.
 - stdout is the protocol channel. The workspace denies `print_stdout`, and `clippy.toml` bans `std::io::stdout`. The server's one writer (`ShellLink::new(std::io::stdout())` in `crates/server/src/main.rs`) carries `#[expect(clippy::disallowed_methods, reason = "...")]`.

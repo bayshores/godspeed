@@ -2,7 +2,7 @@
  * fetch-onnxruntime.mjs — download ONNX Runtime's library into .stage/, where it loads at run time.
  *
  * Linux: the static build `ort` links in on Apple silicon Macs and Windows needs a newer glibc
- * than the Linux app supports, so Linux loads the same version (the one `ort` 2.0.0-rc.13 links
+ * than the Linux app supports, so Linux loads the same version (the one `ort` 2.0.0-rc.15 links
  * in). Intel Macs: 1.23.2 is the last version Microsoft released for them. Both come from
  * Microsoft's own NuGet package, since its GitHub repository is gone; the libraries inside are the
  * same bytes as the old GitHub releases (fetch-library.mjs checks them). The desktop builds run this
@@ -13,10 +13,10 @@ import { fetchLibrary } from "./fetch-library.mjs";
 const NUGET = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime";
 const BUILDS = {
 	"linux-x64": {
-		url: `${NUGET}/1.28.0/microsoft.ml.onnxruntime.1.28.0.nupkg`,
-		archiveSha256: "769d1d3ea8ab6cd69f737c9dd4d4462aa4ad0ccfa106eaf506efc40d7bead5db",
+		url: `${NUGET}/1.31.0/microsoft.ml.onnxruntime.1.31.0.nupkg`,
+		archiveSha256: "7e35fdb4f5adb62f01e60798e2e5ed05108f5fbbe1cca03fbcc37903cf7c5e3b",
 		member: "runtimes/linux-x64/native/libonnxruntime.so",
-		librarySha256: "1461ef7cc3d9e49982591721683cc3e3a55580aeca9a5254e7aac47b75ee4bab",
+		librarySha256: "469849977cb60744ea160927e1a3a0643fd4c55c0aff743251c6d293402e334e",
 		file: "libonnxruntime.so",
 	},
 	"darwin-x64": {

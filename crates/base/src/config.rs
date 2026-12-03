@@ -81,7 +81,8 @@ pub fn is_absolute(path: &str) -> bool {
 	Path::new(path).has_root()
 }
 
-fn env_path(key: &str) -> Option<PathBuf> {
+/// An environment variable holding a path; unset or empty is `None`.
+pub fn env_path(key: &str) -> Option<PathBuf> {
 	std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 

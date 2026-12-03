@@ -96,16 +96,16 @@ It isn't noticeably faster to use, it's just a lot smaller and lighter on your c
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/assets/home.png" alt="Home in godspeed: the next deadline with a Continue button, the week of deadlines, an unfinished lesson and the topics to work on next"></td>
-    <td width="50%"><img src="docs/assets/progress.png" alt="Progress for a space: how ready you are for the midterm, one square for each fact, and a chart of how sure you were against how often you were right"></td>
+    <td width="50%"><img src="docs/assets/home.png" alt="Home in godspeed: the next deadline with a Study button, the week of deadlines, spaces, unfinished lessons and the top bar with Ask and Files"></td>
+    <td width="50%"><img src="docs/assets/progress.png" alt="Progress for a space: the Continue card for your newest unfinished lesson, the next deadline, lesson history and fact squares"></td>
   </tr>
   <tr>
     <td align="center"><sub>Home</sub></td>
     <td align="center"><sub>Progress</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/assets/deadline.png" alt="A deadline page: how ready you are for the exam, the files that are on it, and the topics that still need work"></td>
-    <td width="50%"><img src="docs/assets/files.png" alt="Files for a space: four lectures with how many of their facts you have studied, and the syllabus"></td>
+    <td width="50%"><img src="docs/assets/deadline.png" alt="A deadline page: readiness bar, covered files, study path by day and a Take a mock button"></td>
+    <td width="50%"><img src="docs/assets/files.png" alt="Files for a space: waiting study files awaiting approval, the live Folders tree on the left and the inline Markdown preview with copy-path actions on the right"></td>
   </tr>
   <tr>
     <td align="center"><sub>A deadline</sub></td>

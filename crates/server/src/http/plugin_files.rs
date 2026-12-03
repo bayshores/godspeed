@@ -14,45 +14,19 @@ use std::sync::Arc;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::Response;
-use gs_base::posix::extname;
 use gs_services::App;
-use gs_services::plugins::{plugin_csp, plugin_files_port, served_file};
+use gs_services::plugins::{file_type, plugin_csp, plugin_files_port, served_file};
 
 use super::reply;
 
-fn file_type(ext: &str) -> &'static str {
-	match ext {
-		".html" => "text/html; charset=utf-8",
-		".js" | ".mjs" => "text/javascript; charset=utf-8",
-		".css" => "text/css; charset=utf-8",
-		".json" | ".map" => "application/json",
-		".txt" => "text/plain; charset=utf-8",
-		".svg" => "image/svg+xml",
-		".png" => "image/png",
-		".jpg" | ".jpeg" => "image/jpeg",
-		".gif" => "image/gif",
-		".webp" => "image/webp",
-		".ico" => "image/x-icon",
-		".woff2" => "font/woff2",
-		".woff" => "font/woff",
-		".ttf" => "font/ttf",
-		".otf" => "font/otf",
-		".mp3" => "audio/mpeg",
-		".wav" => "audio/wav",
-		".ogg" => "audio/ogg",
-		".mp4" => "video/mp4",
-		".webm" => "video/webm",
-		_ => "application/octet-stream",
-	}
-}
-
+/// The path's parts come decoded by the router, as `decoded_path` decodes them in the native app.
 pub(crate) async fn plugin_file(State(app): State<Arc<App>>, Path((id, file)): Path<(String, String)>, headers: HeaderMap) -> Response {
 	let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or_default();
 	let Some(port) = plugin_files_port(host) else { return reply::not_found() };
 	let Some((bytes, manifest)) = served_file(&app, &id, &file).await else { return reply::not_found() };
 	let network = manifest["network"].strs();
 	let Ok(csp) = HeaderValue::from_str(&plugin_csp(port, &id, &network)) else { return reply::not_found() };
-	let mut res = reply::typed(200, bytes, file_type(&extname(&file).to_lowercase()));
+	let mut res = reply::typed(200, bytes, file_type(&file));
 	let out = res.headers_mut();
 	out.insert(header::CONTENT_SECURITY_POLICY, csp);
 	out.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));

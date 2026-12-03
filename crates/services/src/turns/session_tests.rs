@@ -15,16 +15,18 @@ use gs_core::study::reply_nudges::{LAST_REPLY_LEAD, Nudge, curve_refusal};
 use gs_json::{Json, json};
 use gs_engine::turn::events::AgentEvent;
 use gs_runtime::Runtime;
+use gs_runtime::process::AgentEnv;
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use parking_lot::Mutex;
 
 use super::chat_handler::handle_chat_input;
 use super::stand_in::{Lesson, bash, lesson, lesson_in, lesson_on, text, tool};
 use super::turn_liveness::is_turn_running;
-use super::turn_runs::{abort_turn, answer_approval, running_turn};
+use super::turn_runs::{abort_turn, answer_approval, running_turn, turn_failure};
 use super::turn_work::lesson_work;
 use crate::App;
 use crate::app::agent_folder::{agent_folder, folder_agent, set_agent_models, set_folder_agent};
+use crate::app::agents::use_runtime;
 use crate::app::test_support::scratch_dir;
 use crate::jobs::steer_live_chat;
 use crate::spaces::{add_file_from_path, write_agent_file};
@@ -418,6 +420,32 @@ async fn a_new_lesson_session_starts_on_the_picked_model() {
 	}
 }
 
+/// A Codex thread with no effort saved is sent its model's default with its first turn, opened or
+/// resumed, so a resumed thread cannot keep an effort it had before. A model that offers no
+/// levels is sent none, its named default included.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_codex_thread_runs_at_its_models_default_effort_when_none_is_saved() {
+	let turns = ["Sets.", "More.", "Faster.", "Again."].map(|words| vec![text(words)]).to_vec();
+	let fx = lesson_on("session-codex-effort", None, turns, FakeAgent::codex_runtime);
+	let say = |words: &'static str| {
+		let fx = &fx;
+		async move {
+			fx.say(words).await;
+			fx.settled().await;
+		}
+	};
+	say("Teach me sets").await;
+	say("Go on").await;
+	set_agent_models(&fx.app, &json!({ "codex": "gpt-6-luna" })).unwrap();
+	say("Faster now").await;
+	fx.app.turns.sessions.lock().clear();
+	say("And again").await;
+	assert_eq!(fx.requests("thread/resume").len(), 1, "the last turn resumed the thread");
+	let sent = |field: &str| fx.requests("turn/start").iter().map(|start| start["params"][field].clone()).collect::<Vec<_>>();
+	assert_eq!(sent("model"), [Json::Null, Json::Null, json!("gpt-6-luna"), Json::Null]);
+	assert_eq!(sent("effort"), [json!("medium"), Json::Null, Json::Null, Json::Null], "gpt-6-luna offers no levels");
+}
+
 /// Try again after a failed reply runs on from the record on a new session: the agent hears the
 /// learner's line once and answers it once, and the record holds the line once.
 #[tokio::test(flavor = "multi_thread")]
@@ -444,6 +472,31 @@ async fn try_again_after_a_failed_reply_answers_the_line_once() {
 		let users = fx.messages().iter().filter(|m| Role::User.is(m) && m["content"].as_str() == Some(LINE)).count();
 		assert_eq!(users, 1, "{}: the record holds the line once", agent.name());
 	}
+}
+
+/// A turn that fails before it is attached to still says so: a view that reads the lesson after
+/// the turn ended sees the failure, and the next turn starts without it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_turn_is_remembered_for_a_view_that_reads_it_later() {
+	let fx = lesson("session-failed-late", None, vec![vec![text("Sets, then.")]]);
+	use_runtime(&fx.app, missing_agent());
+	fx.say("Teach me sets").await;
+	fx.settled().await;
+	assert_eq!(
+		turn_failure(&fx.app, &fx.chat_id).as_deref(),
+		Some("godspeed's Claude helper is missing: /nonexistent/claude-helper.mjs"),
+	);
+	use_runtime(&fx.app, fx.agent.runtime());
+	fx.say("again").await;
+	fx.settled().await;
+	assert_eq!(turn_failure(&fx.app, &fx.chat_id), None, "the next turn starts without the old failure");
+	assert_eq!(fx.replies(), ["Sets, then."]);
+}
+
+/// A Claude Code runtime that cannot start because its helper is not there.
+fn missing_agent() -> Runtime {
+	let env = AgentEnv::fixed(vec![(std::ffi::OsString::from("PATH"), std::ffi::OsString::new())]);
+	Runtime::claude(Arc::new(env), std::path::PathBuf::from("/nonexistent/claude-helper.mjs"), Some("claude".to_owned()))
 }
 
 /// A new install has no godspeed folder: the first session sets it up, so the agent finds its

@@ -10,13 +10,12 @@ use axum::http::{HeaderName, HeaderValue, Uri, header};
 use axum::response::Response;
 use bytes::Bytes;
 use gs_base::clock;
-use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
 use gs_base::text;
 use gs_core::contracts::chat::ChatKind;
 use gs_core::contracts::space::parse_space_scope;
 use gs_core::graph::graph_deletion::ChatDeleteMode;
-use gs_core::messages::input_events::{TurnInput, dismiss_appends, parse_chat_input, parse_dismiss_input, parse_user_steer_input};
+use gs_core::messages::input_events::{TurnInput, parse_chat_input, parse_dismiss_input, parse_user_steer_input};
 use gs_core::messages::native_messages::new_user_steer;
 use gs_core::mocks::mock::is_mock_id;
 use gs_core::session::download_slug::slugify;
@@ -24,22 +23,21 @@ use gs_core::session::jobs::{JobKind, set_steer_ui_inverted};
 use gs_core::session::prices::session_cost;
 use gs_core::session::session_markdown::session_markdown;
 use gs_core::study::kept::KeptPart;
-use gs_engine::turn::messages::agent_model;
 use gs_engine::turn::ui_stream::SSE_HEADERS;
 use gs_json::{Json, Obj, json};
 use gs_services::App;
 use gs_services::spaces::{move_chat_to_space, start_space_scanner};
 use gs_services::talk::{create_talk_chat, earlier_words, set_talk_model, talk_chats};
 use gs_services::jobs::steer_live_chat;
-use gs_services::turns::chat_handler::{ChatReply, REVIEW_NOT_OPEN, ReplyBody, handle_chat_input};
+use gs_services::turns::chat_handler::{REVIEW_NOT_OPEN, handle_chat_input};
+use gs_services::turns::chat_reply::{ChatReply, ReplyBody};
 use gs_services::turns::chats::{delete_chat_session, session_coverage};
-use gs_services::turns::compaction::summarize_at_tokens;
+use gs_services::turns::compaction::agent_summarize_at_tokens;
 use gs_services::turns::deadline_lesson::DeadlineLesson;
-use gs_services::turns::dismissal_park::park_dismissal;
 use gs_services::turns::files_lesson::files_lesson;
 use gs_services::turns::homework::create_homework;
 use gs_services::turns::lesson_problems::{documents_view, problems_view};
-use gs_services::turns::lesson_events::{KeepGoing, KeptDrop, drop_kept_part, keep_going};
+use gs_services::turns::lesson_events::{DismissOutcome, KeepGoing, KeptDrop, dismiss_problem, drop_kept_part, keep_going};
 use gs_services::turns::lessons::{CreateLessonInput, LessonStart, create_lesson};
 use gs_services::turns::review::{ReviewReply, answer_review, next_review, skip_review};
 use gs_services::turns::turn_liveness::is_turn_running;
@@ -117,11 +115,11 @@ async fn list(State(app): State<Arc<App>>, uri: Uri) -> Result<Response, Unhandl
 /// deadline. With `fileIds` a lesson on files, which answers `continued: true` when an earlier
 /// lesson goes on, so the window sends no first message; refused with 400 and the reason. With
 /// `kind: "talk"` an Ask page chat for its first message, `text`, which names it, on
-/// `model` when one was picked first.
+/// `model` when one was picked first, about `spaceId` when the learner picked a space.
 async fn create(State(app): State<Arc<App>>, body: Body) -> Result<Response, Unhandled> {
 	let body = fields(body).await?;
 	if ChatKind::of(&body) == ChatKind::Talk {
-		return Ok(match create_talk_chat(&app, body["text"].as_str().unwrap_or_default(), body["model"].as_str()) {
+		return Ok(match create_talk_chat(&app, body["text"].as_str().unwrap_or_default(), body["model"].as_str(), None, body["spaceId"].as_str()) {
 			Ok(created) => reply::json(200, &json!({ "id": created["id"], "title": created["title"] })),
 			Err(refused) => error(400, &refused),
 		});
@@ -189,7 +187,7 @@ async fn read(State(app): State<Arc<App>>, Path(id): Path<String>) -> Result<Res
 		out.insert("turnError", error);
 	}
 	out.insert("coverage", session_coverage(&app, &chat)?);
-	out.insert("summarizeAt", summarize_at_tokens(&app.stores.settings.effective_settings()?, &agent_model()));
+	out.insert("summarizeAt", agent_summarize_at_tokens(&app.stores.settings.effective_settings()?));
 	if let Some(earlier) = earlier_words(&app, &chat) {
 		out.insert("earlier", earlier);
 	}
@@ -298,27 +296,16 @@ async fn move_space(State(app): State<Arc<App>>, Path(id): Path<String>, body: B
 /// record is all that moves. A running turn parks it (202) and applies it at settle.
 async fn dismiss(State(app): State<Arc<App>>, Path(id): Path<String>, body: Body) -> Result<Response, Unhandled> {
 	let body = json_body(body).await.unwrap_or(Json::Null);
-	{
-		let _guard = app.locks.lock(LockKey::Chat(&id));
-		let Some(chat) = app.stores.chats.get_chat(&id) else { return Ok(error(404, "Unknown chat")) };
-		let input = match parse_dismiss_input(&body["input"]) {
-			Ok(input) => input,
-			Err(err) => return Ok(error(400, &err.0)),
-		};
-		if is_turn_running(&app, &id) {
-			park_dismissal(&app, &id, input);
-			return Ok(reply::json(202, &json!({ "ok": true, "parked": true })));
-		}
-		let appends = match dismiss_appends(&chat, &input) {
-			Ok(appends) => appends,
-			Err(err) => return Ok(error(400, &err.0)),
-		};
-		let mut messages = chat["messages"].as_arr().cloned().unwrap_or_default();
-		messages.extend(appends);
-		app.stores.chats.save_messages(&id, &messages)?;
-	}
-	app.events.emit(EventKind::RecordChanged, json!({ "chatId": id }));
-	Ok(reply::ok())
+	let input = match parse_dismiss_input(&body["input"]) {
+		Ok(input) => input,
+		Err(err) => return Ok(error(400, &err.0)),
+	};
+	Ok(match dismiss_problem(&app, &id, input)? {
+		DismissOutcome::Done => reply::ok(),
+		DismissOutcome::Parked => reply::json(202, &json!({ "ok": true, "parked": true })),
+		DismissOutcome::UnknownLesson => error(404, "Unknown chat"),
+		DismissOutcome::Refused(why) => error(400, &why),
+	})
 }
 
 /// POST /api/chats/{id}/keep-going: `{input: {stopOf}}`, Keep going at the stop that call carries.

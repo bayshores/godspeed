@@ -1,0 +1,63 @@
+//! The one way between the services and the screens. The services run on tokio and read files
+//! under locks; gpui's views live on the main thread and must never wait for them. Work goes to a
+//! tokio thread and its result comes back to the view; events from `app.events` come back the
+//! same way. Both arrive through futures that do not care which executor polls them (a tokio
+//! `JoinHandle` and a tokio channel), so gpui's own executor awaits them.
+
+use gpui_kit::{Context, Task};
+use gs_base::events::{Event, EventKind, Events};
+use gs_base::tasks;
+
+/// Runs `work` on a tokio blocking thread and hands its result to `show` on the view's thread.
+/// Dropping the returned task drops a result that has not landed yet, so a view that keeps only
+/// its newest read never shows an older one. A panic in `work` arrives as `Err`.
+pub(crate) fn read<V, T>(
+	cx: &mut Context<V>,
+	label: &'static str,
+	work: impl FnOnce() -> T + Send + 'static,
+	show: impl FnOnce(&mut V, Result<T, String>, &mut Context<V>) + 'static,
+) -> Task<()>
+where
+	V: 'static,
+	T: Send + 'static,
+{
+	let answer = tasks::spawn_blocking(label, work);
+	cx.spawn(async move |view, cx| {
+		let result = answer.await.map_err(|err| format!("[{label}] {err}"));
+		// Err only when the view is gone, and then nobody is left to show it to.
+		let _ = view.update(cx, |view, cx| show(view, result, cx));
+	})
+}
+
+/// Runs an async tokio task `work` and hands its result to `show` on the view's thread.
+pub(crate) fn run<V, F, T>(
+	cx: &mut Context<V>,
+	label: &'static str,
+	work: F,
+	show: impl FnOnce(&mut V, Result<T, String>, &mut Context<V>) + 'static,
+) -> Task<()>
+where
+	V: 'static,
+	F: std::future::Future<Output = T> + Send + 'static,
+	T: Send + 'static,
+{
+	let answer = tasks::spawn(label, work);
+	cx.spawn(async move |view, cx| {
+		let result = answer.await.map_err(|err| format!("[{label}] {err}"));
+		let _ = view.update(cx, |view, cx| show(view, result, cx));
+	})
+}
+
+/// Calls `react` on the view's thread with each event of one of `kinds`, for as long as the view
+/// and the returned task live. Subscribe before the first read, so a change during that read is
+/// not missed.
+pub(crate) fn on_event<V: 'static>(events: &Events, kinds: &'static [EventKind], cx: &mut Context<V>, mut react: impl FnMut(&mut V, Event, &mut Context<V>) + 'static) -> Task<()> {
+	let mut events = events.subscribe();
+	cx.spawn(async move |view, cx| {
+		while let Some(event) = events.recv().await {
+			if kinds.contains(&event.kind) && view.update(cx, |view, cx| react(view, event, cx)).is_err() {
+				return;
+			}
+		}
+	})
+}
