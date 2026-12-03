@@ -1,8 +1,8 @@
 //! The installed app's log: `logs/main.log` beside the data folder. An app opened from Finder, the
 //! Dock or the Start menu has its stderr thrown away, so its stderr goes to this file instead:
-//! every `eprintln`, a panic's message and place, and the C++ runtime's last line before an abort.
-//! The redirect is at the file-descriptor level, so code outside Rust writes there too. A start
-//! that finds the file over 5 MB moves it to `main.old.log` first.
+//! every `eprintln`, a panic with its backtrace (`gs_base::crash`), and the C++ runtime's last line
+//! before an abort. The redirect is at the file-descriptor level, so code outside Rust writes there
+//! too. A start that finds the file over 5 MiB moves it to `main.old.log` first.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write as _};
@@ -13,12 +13,13 @@ use gs_base::config::VERSION;
 const CAP_BYTES: u64 = 5 * 1024 * 1024;
 
 /// `logs` beside the data folder: on the Mac `~/Library/Application Support/godspeed/logs`.
-pub(crate) fn folder(data: &Path) -> Option<PathBuf> {
+fn folder(data: &Path) -> Option<PathBuf> {
 	data.parent().map(|parent| parent.join("logs"))
 }
 
 /// Sends this process's stderr to `main.log` in the log folder beside `data`. When that fails,
-/// stderr stays as it was and says why.
+/// stderr stays as it was and the reason is written there, where an app opened from Finder or the
+/// Start menu has no reader, so it is lost.
 pub(crate) fn send_stderr_to_file(data: &Path) {
 	let Some(folder) = folder(data) else {
 		eprintln!("[log] {} has no parent folder for logs, so stderr stays as it is", data.display());
@@ -27,7 +28,7 @@ pub(crate) fn send_stderr_to_file(data: &Path) {
 	let file = folder.join("main.log");
 	let sent = open(&folder).and_then(redirect);
 	match sent {
-		Ok(()) => mark_panics_with_time(),
+		Ok(()) => gs_base::crash::log_panics(write_line),
 		Err(err) => eprintln!("[log] cannot send stderr to {}, so it stays as it is: {err}", file.display()),
 	}
 }
@@ -55,14 +56,10 @@ fn start_line(now: &str, pid: u32) -> String {
 	format!("[{now}] godspeed-app {VERSION} started ({build} build, {}-{}, pid {pid})\n", std::env::consts::OS, std::env::consts::ARCH)
 }
 
-/// The default hook writes the panic's thread, place and message; this line before it says when.
-fn mark_panics_with_time() {
-	let default = std::panic::take_hook();
-	std::panic::set_hook(Box::new(move |info| {
-		// A failed write must not panic inside the panic hook.
-		let _ = writeln!(io::stderr(), "[{}] panic", gs_base::time::iso_now());
-		default(info);
-	}));
+/// `[<ISO time>] <text>` on stderr, as the shell's log writes its lines.
+fn write_line(text: &str) {
+	// A failed write must not panic inside the panic hook.
+	let _ = writeln!(io::stderr(), "[{}] {text}", gs_base::time::iso_now());
 }
 
 #[cfg(unix)]
@@ -72,12 +69,12 @@ fn redirect(file: File) -> io::Result<()> {
 }
 
 /// Rust's stderr asks Windows for the standard error handle on every write, and C code writes to
-/// the C runtime's descriptor 2, so both are pointed at the file. Both keep the handle for the
-/// rest of the run.
+/// the C runtime's descriptor 2, so both are pointed at the file, the C runtime first: a failure
+/// there returns before stderr has changed. Both keep the handle for the rest of the run.
 #[cfg(windows)]
 #[expect(unsafe_code, reason = "setting the standard error handle and the C runtime's descriptor 2 are unsafe calls")]
 fn redirect(file: File) -> io::Result<()> {
-	use std::os::windows::io::IntoRawHandle as _;
+	use std::os::windows::io::{AsRawHandle as _, IntoRawHandle as _};
 
 	use windows::Win32::Foundation::HANDLE;
 	use windows::Win32::System::Console::{STD_ERROR_HANDLE, SetStdHandle};
@@ -85,20 +82,26 @@ fn redirect(file: File) -> io::Result<()> {
 	unsafe extern "C" {
 		fn _open_osfhandle(handle: isize, flags: i32) -> i32;
 		fn _dup2(from: i32, to: i32) -> i32;
+		fn _close(fd: i32) -> i32;
 	}
 	const O_WRONLY: i32 = 0x0001;
 	const O_APPEND: i32 = 0x0008;
 	const O_BINARY: i32 = 0x8000;
 
+	// SAFETY: the handle is open; on success the new descriptor owns it, on failure `file` still does.
+	let fd = unsafe { _open_osfhandle(file.as_raw_handle() as isize, O_WRONLY | O_APPEND | O_BINARY) };
+	if fd < 0 {
+		return Err(io::Error::other("the C runtime cannot open a descriptor for the file"));
+	}
 	let raw = file.into_raw_handle();
-	// SAFETY: `raw` is an open file handle this process owns and never closes.
-	unsafe { SetStdHandle(STD_ERROR_HANDLE, HANDLE(raw)) }.map_err(io::Error::other)?;
-	// SAFETY: the C runtime takes `raw` for a new descriptor, which `_dup2` copies onto 2.
-	let fd = unsafe { _open_osfhandle(raw as isize, O_WRONLY | O_APPEND | O_BINARY) };
-	if fd < 0 || unsafe { _dup2(fd, 2) } != 0 {
+	// SAFETY: `fd` is the descriptor just opened; closing it on failure closes the handle once.
+	if unsafe { _dup2(fd, 2) } != 0 {
+		unsafe { _close(fd) };
 		return Err(io::Error::other("the C runtime's descriptor 2 cannot be pointed at the file"));
 	}
-	Ok(())
+	// SAFETY: `raw` stays open for the rest of the run, owned by `fd`, which is never closed. Setting
+	// a standard handle of this process does not fail in practice.
+	unsafe { SetStdHandle(STD_ERROR_HANDLE, HANDLE(raw)) }.map_err(io::Error::other)
 }
 
 #[cfg(test)]
@@ -123,7 +126,7 @@ mod tests {
 	}
 
 	#[test]
-	fn only_a_file_over_five_megabytes_is_moved_aside() {
+	fn only_a_file_over_five_mebibytes_is_moved_aside() {
 		assert!(!over_cap(0));
 		assert!(!over_cap(5 * 1024 * 1024));
 		assert!(over_cap(5 * 1024 * 1024 + 1));
@@ -167,7 +170,8 @@ mod tests {
 		let text = std::fs::read_to_string(root.join("logs/main.log")).unwrap();
 		assert!(text.contains(" started ("), "{text}");
 		assert!(text.contains("eprintln reached the file"), "{text}");
-		assert!(text.contains("] panic\n") && text.contains("a panic reached the file") && text.contains("log_file.rs"), "{text}");
+		assert!(text.contains("] uncaught: panicked at") && text.contains("a panic reached the file") && text.contains("log_file.rs"), "{text}");
+		assert!(text.contains("\nload address 0x"), "{text}");
 		std::fs::remove_dir_all(&root).unwrap();
 	}
 

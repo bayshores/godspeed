@@ -43,7 +43,7 @@ use crate::paths::Paths;
 use crate::server::Server;
 
 fn main() {
-	log::catch_panics();
+	gs_base::crash::log_panics(log::line);
 	let builder = tauri::Builder::default();
 	// Another launch brings the running window forward. Debug builds skip it, so they run
 	// beside the installed app.
