@@ -193,10 +193,11 @@ pub fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
 	Ok(())
 }
 
-/// A copy that is on the disk before anything renames it into place.
+/// A copy that is on the disk before anything renames it into place. Opened for writing, since
+/// Windows refuses to flush a file opened only for reading ("Access is denied").
 pub fn copy_synced(from: &Path, to: &Path) -> io::Result<()> {
 	std::fs::copy(from, to)?;
-	std::fs::File::open(to)?.sync_all()
+	std::fs::OpenOptions::new().write(true).open(to)?.sync_all()
 }
 
 /// Removes a file or folder the app made and no longer needs: the temp file of a write that
@@ -301,6 +302,17 @@ mod tests {
 		assert!(!f.exists());
 		let aside = std::fs::read_dir(d.join("sub")).unwrap().next().unwrap().unwrap().file_name();
 		assert!(aside.to_string_lossy().starts_with("a.json.corrupt-"));
+		std::fs::remove_dir_all(d).unwrap();
+	}
+
+	#[test]
+	fn a_folder_copies_whole_with_each_file_flushed() {
+		let d = dir("copy");
+		write_text_atomic(&d.join("from/sub/a.json"), "one").unwrap();
+		write_text_atomic(&d.join("from/b.txt"), "two").unwrap();
+		copy_dir(&d.join("from"), &d.join("to")).unwrap();
+		assert_eq!(read_text(&d.join("to/sub/a.json")).unwrap(), "one");
+		assert_eq!(read_text(&d.join("to/b.txt")).unwrap(), "two");
 		std::fs::remove_dir_all(d).unwrap();
 	}
 
