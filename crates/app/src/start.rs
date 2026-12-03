@@ -125,13 +125,32 @@ pub(crate) async fn start(mode: Mode, paths: Paths, log_to_file: bool) -> Result
 		gs_services::app::menu_bar_countdown::start_menu_bar_countdown(&app);
 		gs_services::app::deadline_reminder::start_deadline_reminders(&app);
 	}
-	// Upgrade old prep records on start. Background startup catch-up (pending mocks, health check,
-	// lesson catch-up) stays deferred until the native app replaces the desktop shell.
 	let upgraded = gs_services::spaces::upgrade_old_preps(&app);
 	if upgraded > 0 {
 		eprintln!("[start] {upgraded} spaces saved as preps were upgraded");
 	}
+	// Only for the learner's window, so a self-test or measure run never sets an agent working.
+	if mode == Mode::Shown {
+		catch_up(&app);
+	}
 	Ok(StartOutcome::Ready(Started { app, instance, shell_rx, data_lock: lock }))
+}
+
+/// What a closed app left undone, in the server's order: mocks that ended or ran out of time get
+/// their questions or grades asked for again, the agent is checked, and lessons and notes the
+/// graph has not seen are handed to it. On a blocking thread, so the window does not wait.
+fn catch_up(app: &Arc<gs_services::App>) {
+	let app = app.clone();
+	tasks::detach("start catch-up", async move {
+		let jobs = tasks::spawn_blocking("start catch-up", move || {
+			gs_services::mocks::mocks::ask_waiting_mocks(&app);
+			gs_services::app::agent_health::check_health(&app);
+			gs_services::turns::catch_up(&app);
+		});
+		if let Err(err) = jobs.await {
+			eprintln!("[start catch-up] stopped: {err}");
+		}
+	});
 }
 
 /// Returns the OS application data folder a packaged build opens by default, matching the Tauri
@@ -206,10 +225,16 @@ fn has_bundled_resources(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
 	use std::fs;
+	use std::sync::LazyLock;
 
+	use gs_base::events::EventKind;
 	use gs_base::ids;
+	use gs_json::json;
+	use gs_runtime::fake::FakeAgent;
+	use gs_services::app::agents::use_runtime;
 
 	use super::*;
+	use crate::records::feed::tests::RUNTIME;
 
 	/// A temporary folder removed when the test ends.
 	struct TempDir(PathBuf);
@@ -218,6 +243,51 @@ mod tests {
 		fn drop(&mut self) {
 			let _ = fs::remove_dir_all(&self.0);
 		}
+	}
+
+	/// A mock whose time ran out while the app was closed gets its grades asked for, and the agent
+	/// is checked, by the start's catch-up.
+	#[test]
+	fn the_start_asks_for_a_waiting_mocks_grades_and_checks_the_agent() {
+		LazyLock::force(&RUNTIME);
+		let root = TempDir(std::env::temp_dir().join(format!("gs-start-catch-up-{}", ids::uuid())));
+		let [data, home, tmp, res] = ["data", "home", "tmp", "res"].map(|name| root.0.join(name));
+		for dir in [&data, &home, &tmp, &res] {
+			fs::create_dir_all(dir).unwrap();
+		}
+		let app = gs_services::App::new(Paths::new(data, home, tmp, res), None);
+		let agent = FakeAgent::default();
+		use_runtime(&app, agent.runtime());
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Algorithms" })).unwrap()["id"].str_or_empty().to_owned();
+		let deadline_id = app.stores.spaces.add_deadline(&space_id, &json!({ "name": "Onsite", "kind": "interview", "date": "2099-06-10" })).unwrap()["id"].str_or_empty().to_owned();
+		let mock = json!({
+			"version": 2,
+			"id": "mock_0a0b0c0d",
+			"deadlineId": deadline_id,
+			"n": 1,
+			"format": { "questions": 1, "minutes": 30 },
+			"createdAt": "2026-04-10T10:00:00.000Z",
+			"questions": [{ "id": "q1", "title": "Closures", "statement": "What is a closure?", "kind": "text" }],
+			"answers": { "q1": { "text": "A function with its scope.", "seconds": 30, "submitted": true } },
+			"pauses": [],
+			"startedAt": "2026-04-10T10:01:00.000Z",
+			"endsAt": "2026-04-10T10:31:00.000Z",
+		});
+		app.stores.mocks.write_mock(&space_id, &mock).unwrap();
+		let mut events = app.events.subscribe();
+
+		catch_up(&app);
+
+		let asked_grades = || agent.sent().iter().any(|sent| sent["type"].as_str() == Some("send") && sent["content"][0]["text"].str_or_empty().contains("What is a closure?"));
+		for _ in 0..500 {
+			if asked_grades() {
+				break;
+			}
+			std::thread::sleep(std::time::Duration::from_millis(10));
+		}
+		assert!(asked_grades(), "the start did not ask for the mock's grades");
+		let checked = std::iter::from_fn(|| events.try_recv().ok()).any(|event| event.kind == EventKind::AgentHealth);
+		assert!(checked, "the start did not check the agent");
 	}
 
 	#[test]
