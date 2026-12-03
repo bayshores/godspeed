@@ -330,8 +330,13 @@ jobs:
           esac
           chmod +x "$tools/bin/"*
           echo "$tools/bin" >> "$GITHUB_PATH"
+      # The Macs' 7 GB runners cannot link gs-app with fat LTO in one codegen unit: the link needs
+      # about 8 GB, and both Mac builds were still swapping after 68 and 81 minutes. They use thin
+      # LTO over 16 units; Windows and Linux keep Cargo.toml's release profile.
       - name: Build the app
-        run: cargo build --release --locked -p gs-app --target ${{ matrix.triple }}
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then export CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16; fi
+          cargo build --release --locked -p gs-app --target ${{ matrix.triple }}
 
       - name: Check the signing secrets
         if: github.event_name == 'push'
