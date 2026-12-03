@@ -204,7 +204,8 @@ fn reading_sheet(parts: &Parts<'_>, turn_w: Option<Pixels>, window: &mut Window,
 	let asking = matches!(seen.waits, Waits::Asking(_));
 	let waits_above = asking || seen.end_notes.is_some();
 	let floor = if waits_above { room.foot - f32::from(seen.turn_scroll.bounds().size.height) + f32::from(asked_floor(&seen.turn_scroll)) } else { room.foot };
-	let talk_min = if question_alone(seen, window).is_some() { 0. } else { TALK_MIN_H };
+	let alone = question_alone(seen, window).is_some();
+	let talk_min = if alone { 0. } else { TALK_MIN_H };
 	let cap = (room.area - SHEET_EDGES - talk_min).max(floor);
 	let panel = turn_w.map(|width| {
 		let panel = turn_panel(&seen.turn(&parts.model.page, parts.narrow, parts.changed, (parts.space_color, parts.accent), width), window, cx);
