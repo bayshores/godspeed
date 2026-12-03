@@ -67,6 +67,7 @@ The checks job runs beside it on each OS, on its own runner, because its builds 
 
 1. Intel Macs: `cargo test -p gs-search`. No other job runs the search model on the ONNX Runtime Intel Macs load.
 2. `cargo build -p gs-shell --features self-test`, then `godspeed --self-test` (`xvfb-run -a` on Linux).
+3. `cargo test -p gs-shell`, the shell's tests. The Apple chip Mac also runs its `screens::` test and its lint with the `screens` feature, and Windows its lint.
 
 Notes:
 
@@ -118,7 +119,7 @@ It then fetches the model and pdfium, compiles the icon, runs `stage-app.mjs --a
 
 `.github/workflows/ci.yml` runs on a push to any branch and on pull requests. `quality` runs every time, because `main` takes a commit only after it passed ([checks.md](checks.md)), except on a push to `main` of a commit it already passed on. `desktop` and `window` run on `main`, on pull requests and in a run started by hand (`gh workflow run ci.yml -R bayshores/godspeed --ref <branch>`), and not for a change to only `docs/**` and `README.md`.
 
-- `quality` (Ubuntu 24.04): fetches the model and ONNX Runtime, runs `npm run check` (typecheck, tests, knip, then cargo test, clippy and cargo machete) and the skill's Python tests. None of it checks the React screens or the Tauri shell, which are deprecated; the release workflow below still builds them and checks the shell.
+- `quality` (Ubuntu 24.04): fetches the model and ONNX Runtime, runs `npm run check` (typecheck, tests, knip, then cargo test, clippy and cargo machete) and the skill's Python tests. Its tests, typecheck and clippy leave out the deprecated React screens and Tauri shell ([checks.md](checks.md#the-old-app)); the release workflow below still builds them and checks the shell.
 - `desktop` (Windows, Ubuntu 22.04 container): builds the gpui app and runs clippy on it.
 - `window` (macOS 15): the gpui app's tests and its layout check (`cargo test -p gs-app`).
 - `release-cache`: on a push to main, starts a release rehearsal on main when the release caches are stale or missing (see [Build caches](#build-caches)).
@@ -137,10 +138,10 @@ Start it from **Run workflow**. A weekly scheduled run and the CI `release-cache
 
 Push tag `v<package.json version>`.
 
-1. `quality` checks the tag matches `package.json`, then runs `npm run check` and `npm run rust:check:shell`, the Tauri shell's tests and clippy runs, which `npm run check` leaves out ([checks.md](checks.md#the-old-app)). The shell is checked only here until releases ship the gpui app.
+1. `quality` checks the tag matches `package.json`, then runs `npm run check` and `npm run rust:check:shell`, the Tauri shell's lint on Linux, which `npm run check` leaves out ([checks.md](checks.md#the-old-app)).
 2. `draft` makes or reuses a **single draft release** with the alpha line, the download table and the notes from `src/shared/changelog.json`. A version with no notes, a published release or two matching releases fail it.
 3. The four `package` jobs check every secret is set, then build, sign, check and upload their downloads to the draft.
-4. The four `checks` jobs run the debug checks beside them.
+4. The four `checks` jobs run the debug checks beside them, the Tauri shell's tests among them. The shell is checked only in this workflow until releases ship the gpui app.
 5. `feeds` writes the four feeds from all downloads and uploads them.
 6. `verify` checks the draft, read-only, after `quality`, `checks` and `feeds`.
 

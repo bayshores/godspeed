@@ -6,12 +6,14 @@ A rule that is only written down gets broken. A kind of mistake is stopped by a 
 
 ## The old app
 
-The deprecated React screens and the Tauri shell are the old app: `src/`, `tests/frontend`, `tests/shared`, `tests/perf`, the test files at the top of `tests/`, `vite.config.ts` and `crates/shell`. `npm run check` and CI's `ci.yml` leave it out, each tool by its own setting: the `npm test` globs and `--exclude gs-shell` in `package.json`, `tsconfig.check.json`, and `OLD_APP` in `tests/repo/repo-source.ts` for the repo checks. A change to the set changes all four.
+The deprecated React screens and the Tauri shell are the old app: `src/`, `tests/frontend`, `tests/shared`, `tests/perf`, the test files at the top of `tests/`, `vite.config.ts` and `crates/shell`. The set is written in five places, and a change to it changes all five: the `npm test` globs and `--exclude gs-shell` in `package.json`, `tsconfig.check.json`, `OLD_APP` in `tests/repo/repo-source.ts`, and the ignores in `eslint.config.mjs`, which nothing runs.
 
-- The Tauri shell is checked only at release, until releases ship the gpui app: the release workflow's gates (`release.yml`, `quality`) run `npm run rust:check:shell`, its tests and clippy runs.
+- These leave the old app out: `npm test`, the typecheck, cargo test and clippy in `rust:check`, `comment-names` and `copies`.
+- These still read its files, so a change there can still fail them. knip must read the React code, or the packages and helpers only React uses would count as unused. cargo machete reads every crate's manifest. `file-size`, `system-launch`, `ignored-writes` and `rust-pub-used` read all Rust, the shell's too, which still ships. `gone-things` and `doc-paths` read every file, as a removed word or a dead path is wrong anywhere.
+- The Tauri shell is checked only at release, until releases ship the gpui app. The release workflow's `checks` job runs its tests on both Macs, Windows and Linux, its screens test and lint on the Apple chip Mac, and its lint on Windows. Its gates job (`quality`) lints it on Linux with `npm run rust:check:shell`.
 - The React checks moved to `tests/frontend`, where nothing runs them. Their lists stay in `tests/repo/exceptions/` (`core-tests-reach-inside`, `css-unused`, `own-headings`, `small-labels`), still guarded by the ratchet.
 - ESLint's rules (`eslint.config.mjs`) all cover the React screens, so `npm run check` and the git hooks no longer run `npm run lint`. The script and its config stay, beside the moved React tests, until the React app is deleted. `tsc` still parses the kept TypeScript.
-- cargo warns that the shell's `tauri-plugin-single-instance` dependency is unused; it is left as it is.
+- A debug build of the shell warns that `tauri-plugin-single-instance` is unused: the shell uses it only in release builds (`crates/shell/src/main.rs`), so it stays.
 
 ## When the checks run
 

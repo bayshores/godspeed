@@ -91,7 +91,8 @@ jobs:
       - run: node scripts/fetch-onnxruntime.mjs
       - run: node scripts/fetch-pdfium.mjs
       - run: npm run check
-      # The Tauri shell this workflow packages, which npm run check leaves out (docs/checks.md).
+      # The Tauri shell's lint on Linux, which npm run check leaves out; the checks job below runs its
+      # tests on every system (docs/checks.md, "The old app").
       - run: npm run rust:check:shell
       - name: Skill tests (Python)
         run: python3 -B -m unittest discover -s tests/skills
@@ -536,6 +537,21 @@ jobs:
             Linux) xvfb-run -a target/debug/godspeed --self-test ;;
             *) target/debug/godspeed --self-test ;;
           esac
+      # The Tauri shell's tests on each system it ships for, which npm run check leaves out
+      # (docs/checks.md, "The old app"). Linux lints it in the gates job above.
+      - name: Shell tests
+        timeout-minutes: 20
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then xvfb-run -a cargo test -p gs-shell; else cargo test -p gs-shell; fi
+      # The screenshot lab's control channel is Mac code only.
+      - name: Shell screens test and lint (Mac)
+        if: matrix.platform == 'mac'
+        run: |
+          cargo test -p gs-shell --features screens --bin godspeed screens::
+          cargo clippy -p gs-shell --features screens --all-targets -- -D warnings
+      - name: Shell lint (Windows)
+        if: matrix.platform == 'windows'
+        run: cargo clippy -p gs-shell --all-targets -- -D warnings
 
   feeds:
     name: Write the update feeds

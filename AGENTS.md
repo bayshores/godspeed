@@ -81,7 +81,7 @@ Keep godspeed small, tidy and easy to read. The checks below enforce these rules
 - Comments are short and say why, not what. No dates or history in code; git and `docs/` keep history. Trim old ones in code you change.
 
 **Done means clean**
-- `npm run check` passes: typecheck (unused variables and parameters are errors), tests, `npm run deadcode` (knip) and `npm run rust:check` (cargo test, clippy, cargo machete). CI runs it on every branch push. On the Mac, run only the tests of what you changed, and every heavy job through `node scripts/heavy.mjs` (`docs/development.md`, Heavy jobs on the Mac). None of it checks the deprecated React screens or Tauri shell.
+- `npm run check` passes: typecheck (unused variables and parameters are errors), tests, `npm run deadcode` (knip) and `npm run rust:check` (cargo test, clippy, cargo machete). CI runs it on every branch push. On the Mac, run only the tests of what you changed, and every heavy job through `node scripts/heavy.mjs` (`docs/development.md`, Heavy jobs on the Mac). Its tests, typecheck and clippy leave out the deprecated React screens and Tauri shell (`docs/checks.md`, The old app).
 - `main` takes a commit only after CI's `quality` job passed on it: push the branch, wait for it, then move `main` (steps in `docs/checks.md`). Never skip a git hook with `--no-verify`.
 - A check lets something through only by a list in `tests/repo/exceptions/`, and a list only shrinks. Growing one needs a `Ratchet: <list>, <reason>` line in the commit message.
 - A branch push runs only CI's Linux `quality` job. Mac-only code (the gpui layout gate, `#[cfg(target_os = "macos")]`) is checked before landing by step 2 of `docs/checks.md` on the Mac.

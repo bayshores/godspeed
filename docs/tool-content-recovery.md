@@ -90,6 +90,8 @@ Every lesson text, the teacher's prose included, goes through `transformMathDeli
 
 ## Tests
 
+These are tests of the deprecated React screens, and no check runs them. The gpui app's own repair is `crates/app/src/reading/repair.rs`, tested beside it.
+
 - `tests/shared/content-recovery.test.ts`: recovery and preservation rules, with hard row, comment and code examples.
 - `tests/frontend/tool-content-presentation.test.tsx`: labeled synthetic corpus, saved-answer joins, ambiguity.
 - `tests/frontend/escaped-code-recovery.test.tsx`: extra-layer fence profiles, what must stay as written, and the copy, submit and saved-answer flow for a recovered fence.

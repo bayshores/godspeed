@@ -91,7 +91,7 @@ Where output must equal the original TypeScript's (formatting, ranking, merging,
 - An item is `pub` only when another crate takes it, or a test outside its crate's `src` does (`crates/<crate>/tests/`, another crate's tests). Anything else is `pub(crate)` or private, so rustc reports it once nothing uses it. The shell has no library, so rustc already reports what it does not use: there `pub` is free inside a module. Nothing at the root of a binary's `main.rs` is `pub`.
 - No `unsafe`, except the shell's platform modules ([tauri-shell/files.md](tauri-shell/files.md#rules)) and the gpui app's `crates/app/src/os/mac/`, `crates/app/src/os/print/win.rs` and `crates/app/src/os/win_window.rs`, each marked `#![expect(unsafe_code, reason = "...")]`.
 - Workspace dependencies are listed in root `Cargo.toml`. Indent with tabs.
-- Done means `npm run rust:check` passes: cargo test, clippy with `-D warnings` (also over the libraries and binaries with `unwrap` and `expect` refused) and cargo-machete, over every crate but the Tauri shell. The shell's own run is `npm run rust:check:shell`, which the release workflow runs ([checks.md](checks.md)). Remove an unused dependency; do not ignore it.
+- Done means `npm run rust:check` passes: cargo test, clippy with `-D warnings` (also over the libraries and binaries with `unwrap` and `expect` refused) and cargo-machete, over every crate but the Tauri shell. The release workflow checks the shell ([checks.md](checks.md#the-old-app)). Remove an unused dependency; do not ignore it.
 
 ## What every module can use
 

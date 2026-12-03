@@ -26,7 +26,7 @@
 		"prepare": "node scripts/install-hooks.mjs",
 		"layout": "node scripts/heavy.mjs \"node scripts/layout.mjs\"",
 		"rust:check": "node scripts/heavy.mjs \"cargo test --workspace --exclude gs-shell && cargo test -p gpui-pre --lib paint_transform && cargo clippy --workspace --exclude gs-shell --all-targets -- -D warnings && cargo clippy --workspace --exclude gs-shell --lib --bins -- -D warnings -D clippy::unwrap_used -D clippy::expect_used && cargo machete\"",
-		"rust:check:shell": "node scripts/heavy.mjs \"cargo test -p gs-shell && cargo test -p gs-shell --features screens --bin godspeed screens:: && cargo clippy -p gs-shell --all-targets -- -D warnings && cargo clippy -p gs-shell --bins -- -D warnings -D clippy::unwrap_used -D clippy::expect_used && cargo clippy -p gs-shell --features screens --all-targets -- -D warnings && cargo clippy -p gs-shell --features self-test --all-targets -- -D warnings\"",
+		"rust:check:shell": "node scripts/heavy.mjs \"cargo clippy -p gs-shell --all-targets -- -D warnings && cargo clippy -p gs-shell --bins -- -D warnings -D clippy::unwrap_used -D clippy::expect_used && cargo clippy -p gs-shell --features self-test --all-targets -- -D warnings\"",
 		"dev:fresh": "bash scripts/dev-fresh.sh"
 	},
 	"dependencies": {
