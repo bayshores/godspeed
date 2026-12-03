@@ -456,10 +456,9 @@ async fn a_failed_turn_is_remembered_for_a_view_that_reads_it_later() {
 	use_runtime(&fx.app, missing_agent());
 	fx.say("Teach me sets").await;
 	fx.settled().await;
-	let failure = turn_failure(&fx.app, &fx.chat_id).expect("failed turn remembered its reason");
-	assert!(
-		failure == "godspeed couldn't find Claude Code on this computer." || failure.starts_with("godspeed's Claude helper is missing:"),
-		"expected a specific start failure, got: {failure}"
+	assert_eq!(
+		turn_failure(&fx.app, &fx.chat_id).as_deref(),
+		Some("godspeed's Claude helper is missing: /nonexistent/claude-helper.mjs"),
 	);
 	use_runtime(&fx.app, fx.agent.runtime());
 	fx.say("again").await;
@@ -468,10 +467,10 @@ async fn a_failed_turn_is_remembered_for_a_view_that_reads_it_later() {
 	assert_eq!(fx.replies(), ["Sets, then."]);
 }
 
-/// A Claude Code runtime that cannot start: no program is on its PATH and its helper is not there.
+/// A Claude Code runtime that cannot start because its helper is not there.
 fn missing_agent() -> Runtime {
 	let env = AgentEnv::fixed(vec![(std::ffi::OsString::from("PATH"), std::ffi::OsString::new())]);
-	Runtime::claude(Arc::new(env), std::path::PathBuf::from("/nonexistent/claude-helper.mjs"), None)
+	Runtime::claude(Arc::new(env), std::path::PathBuf::from("/nonexistent/claude-helper.mjs"), Some("claude".to_owned()))
 }
 
 /// A new install has no godspeed folder: the first session sets it up, so the agent finds its

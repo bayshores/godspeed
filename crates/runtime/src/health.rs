@@ -1,6 +1,6 @@
 //! Whether an agent can run in godspeed: each check of the setup card, in the card's order, with
-//! the fact it found (a version, the plan) and why it failed. A check makes no model call and the
-//! whole of it takes 15 seconds at most.
+//! the fact it found (a version, the plan) and why it failed. A check makes no model call and,
+//! once `PATH` is resolved, takes 15 seconds at most.
 
 use std::ffi::OsString;
 
@@ -33,7 +33,7 @@ const NODE_DOWNLOAD: &str = "https://nodejs.org/en/download";
 const CLAUDE_PLANS: &str = "https://claude.com/pricing";
 const GODSPEED_DOWNLOAD: &str = "https://learnatgodspeed.com";
 
-/// The whole check takes at most this long.
+/// The checks themselves (after `PATH` is resolved) take at most this long.
 const CHECK_MS: i64 = 15_000;
 
 /// One check, in the order the card shows them. `Helper` is godspeed's own part and has no row.

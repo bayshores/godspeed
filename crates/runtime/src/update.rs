@@ -54,7 +54,7 @@ impl Runtime {
 		// A Codex app-server kept for the next session runs the old program, and on Windows
 		// keeps its file from being replaced.
 		self.forget_connection().await;
-		let vars = env.vars().await.to_vec();
+		let vars = env.vars().await;
 		let (process, stdout, stderr) = AgentProcess::start_reading(&Launch::shell(command), &vars)?;
 		let (done, ended) = oneshot::channel();
 		let (told, lines) = mpsc::unbounded_channel();

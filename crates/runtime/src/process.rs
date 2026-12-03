@@ -4,7 +4,6 @@
 //! when godspeed drops it.
 
 use std::ffi::{OsStr, OsString};
-use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -76,7 +75,7 @@ fn env_value(vars: &[(OsString, OsString)], name: &str) -> Option<String> {
 fn extra_bin_dirs(vars: &[(OsString, OsString)]) -> Vec<String> {
 	let mut dirs = Vec::new();
 	if let Some(home) = env_value(vars, "HOME").filter(|home| !home.is_empty()) {
-		dirs.push(Path::new(&home).join(".local").join("bin").to_string_lossy().into_owned());
+		dirs.push(format!("{}/.local/bin", home.trim_end_matches('/')));
 	}
 	dirs.extend(HOMEBREW_BIN_DIRS.iter().map(|dir| (*dir).to_owned()));
 	dirs
@@ -166,6 +165,7 @@ impl AgentEnv {
 			Ok(path) => {
 				vars.retain(|(key, _)| !key.to_str().is_some_and(|key| key.eq_ignore_ascii_case("PATH")));
 				vars.push(("PATH".into(), path.into()));
+				with_fallback_path(&mut vars);
 				let ready: Vars = Arc::from(vars);
 				*cache = EnvCache::Ready(ready.clone());
 				ready
@@ -508,7 +508,7 @@ mod tests {
 		assert_eq!(probes.load(Ordering::SeqCst), 1);
 		assert_eq!(env_value(&during_cooldown, "PATH"), env_value(&first, "PATH"));
 
-		// After the cooldown, a retry succeeds and is cached permanently.
+		// After the cooldown, a retry succeeds (with fallback dirs appended) and is cached permanently.
 		now.store(1_000 + RETRY_PROBE_MS, Ordering::SeqCst);
 		let recovered = env
 			.resolve_with("macos", || now.load(Ordering::SeqCst), base, |_, _| {
@@ -517,7 +517,7 @@ mod tests {
 			})
 			.await;
 		assert_eq!(probes.load(Ordering::SeqCst), 2);
-		assert_eq!(env_value(&recovered, "PATH").as_deref(), Some("/custom/bin:/usr/bin"));
+		assert_eq!(env_value(&recovered, "PATH").as_deref(), Some("/custom/bin:/usr/bin:/Users/ada/.local/bin:/opt/homebrew/bin:/usr/local/bin"));
 
 		// Once resolved, later calls never probe again.
 		now.store(1_000 + RETRY_PROBE_MS * 10, Ordering::SeqCst);
@@ -528,6 +528,6 @@ mod tests {
 			})
 			.await;
 		assert_eq!(probes.load(Ordering::SeqCst), 2);
-		assert_eq!(env_value(&cached, "PATH").as_deref(), Some("/custom/bin:/usr/bin"));
+		assert_eq!(env_value(&cached, "PATH").as_deref(), Some("/custom/bin:/usr/bin:/Users/ada/.local/bin:/opt/homebrew/bin:/usr/local/bin"));
 	}
 }
