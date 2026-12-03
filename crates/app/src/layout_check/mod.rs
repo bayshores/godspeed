@@ -186,6 +186,7 @@ fn check_frame_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, class
 		rules::almost_fits(&found),
 		rules::control_over_region(&found),
 		rules::hanging(&found, viewport),
+		rules::key_in_sight(&found),
 	]
 	.concat();
 	if let Some((predicted, class)) = page {

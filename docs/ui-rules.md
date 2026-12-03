@@ -224,6 +224,7 @@ Every corner is cut in pixel steps. Nothing is round, and nothing is outlined wi
 - A pop-up that meets the top bar, the strip or the window's edge is square there, and the dark edge steps into it at the corner (`--lh-nook`). It sets the corner's step to `0px` (`--lh-tl`, `--lh-tr`, `--lh-br`, `--lh-bl`).
 - On a dark background a floating pop-up has a 2 px rim (`--lh-pop-rim`), since the page is close to its color.
 - A pop-up opened from a key in a bar hangs from it (`.lh-hang`; in the gpui app `menu::hanging` and `popup::hanging_card`): it starts at the lower edge of the bar, or of the bar's line, that holds the key, one side lined up with the key, square on top with stepped lower corners and no rim. The layout gate's rule 13 checks the edge and the side.
+- A floating pop-up never covers the key that opened it: with no room under the key it opens 4 points above it, and only where neither side has room does it keep its own side. The layout gate's rule 14 checks it.
 - A menu row is words only, 40 points tall with 12-point sides (`MENU_ITEM`): a space's color square before the words where the row names a space, and at most one thing after them (the shortcut on a key cap, a quiet word, or the picked row's check). No row is lit when a menu opens; the pointer or an arrow key lights one.
 - A shortcut is drawn on key caps: in a menu row as one cap (`KeyHint`), in the Keyboard shortcuts list as one cap per key.
 - No `rounded` class: lint fails every one but `rounded-full`. A new small box takes `lh-notch`.

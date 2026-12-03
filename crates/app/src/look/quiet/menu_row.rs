@@ -29,6 +29,7 @@ pub(super) fn menu_row(parts: &FrameParts, window: &mut Window, cx: &mut App) ->
 		return None;
 	}
 	let words: Vec<AnyElement> = build_menus().into_iter().map(|menu| menu_word(menu, &parts.frame, window, cx)).collect();
+	let span = popup::bar_span("menu-row", window, cx);
 	Some(
 		h_flex()
 			.id(reg("menu-row"))
@@ -39,7 +40,7 @@ pub(super) fn menu_row(parts: &FrameParts, window: &mut Window, cx: &mut App) ->
 			.bg(cx.look().tokens.surface.bar)
 			.children(words)
 			.child(drags(div().flex_1().h_full()))
-			.on_prepaint(|bounds, window, cx| popup::note_bar("menu-row", bounds, window, cx))
+			.on_prepaint(move |bounds, _, _| span.set(Some((bounds.top(), bounds.bottom()))))
 			.test_support()
 			.into_any_element(),
 	)

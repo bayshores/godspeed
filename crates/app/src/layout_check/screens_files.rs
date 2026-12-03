@@ -242,7 +242,11 @@ fn check_groups_pick_and_search_across_widths() {
 				assert!(cx.update_window(window, |_, window, cx| crate::kit::popup::open(popup, window, cx)).unwrap(), "{popup} did not open");
 				settle(&mut cx, window);
 				assert!(cx.update_window(window, |_, window, _| window.try_find(reg(region)).is_some()).unwrap(), "{region} missing");
-				let hanging = cx.update_window(window, |_, window, _| rules::hanging(&rules::Found::all(&window.elements()), window.viewport_size())).unwrap();
+				let hanging = cx.update_window(window, |_, window, _| {
+					let found = rules::Found::all(&window.elements());
+					[rules::hanging(&found, window.viewport_size()), rules::key_in_sight(&found)].concat()
+				})
+				.unwrap();
 				assert!(hanging.is_empty(), "{popup}:\n{}", hanging.join("\n"));
 				headless::picture(&mut cx, window, picture);
 				cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();

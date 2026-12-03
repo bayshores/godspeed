@@ -200,8 +200,9 @@ fn stat_row(label: &'static str, value: String, thing: &'static str, cx: &App) -
 		.justify_between()
 		.gap(px(8.))
 		.py(px(7.))
-		.child(div().min_w_0().child(Words::new(label, Role::Ui, tokens.bar.ink).named("stats", &format!("{thing}-label")).cut()))
-		.child(div().flex_none().child(Words::new(value, Role::Count, tokens.bar.muted).named("stats", thing)))
+		// The label is never cut; a long value wraps under itself instead, set to the right.
+		.child(div().flex_none().child(Words::new(label, Role::Ui, tokens.bar.ink).named("stats", &format!("{thing}-label"))))
+		.child(div().flex_1().min_w_0().text_right().child(Words::new(value, Role::Count, tokens.bar.muted).named("stats", thing).wraps()))
 		.into_any_element()
 }
 

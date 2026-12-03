@@ -30,7 +30,7 @@ fn show_row(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity
 
 fn check_region(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &str, label: &str) {
 	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
-	let hanging = rules::hanging(&found, viewport);
+	let hanging = [rules::hanging(&found, viewport), rules::key_in_sight(&found)].concat();
 	let part = rules::within(found, region);
 	assert!(!part.is_empty(), "{label}: region {region} not drawn");
 	let breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part), rules::hollow_boxes(&part), hanging].concat();

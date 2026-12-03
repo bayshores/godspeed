@@ -8,7 +8,7 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use gpui_kit::base::actions::{Cancel, Confirm};
@@ -35,30 +35,35 @@ pub(crate) trait Trigger: Selectable + IntoElement + 'static {
 	}
 }
 
-/// The span down the window of each bar a pop-up can hang from, per window, as last drawn.
+/// Where a bar was last drawn, down the window: its top and its lower edge.
+type BarSpan = Rc<Cell<Option<(Pixels, Pixels)>>>;
+
+/// Each bar a pop-up can hang from, per window. The span itself is the bar's element state, so it
+/// goes when the bar stops being drawn or its window closes, and a gone bar is never read.
 #[derive(Default)]
-struct Bars(HashMap<(WindowId, &'static str), (Pixels, Pixels)>);
+struct Bars(HashMap<(WindowId, &'static str), Weak<Cell<Option<(Pixels, Pixels)>>>>);
 
 impl Global for Bars {}
 
-/// Notes where the bar `name` (the top bar, the menu row) was drawn, for the pop-ups that hang
-/// from a key in it. Called from the bar's prepaint.
-pub(crate) fn note_bar(name: &'static str, bounds: Bounds<Pixels>, window: &Window, cx: &mut App) {
+/// The span of the bar `name` (the top bar, a line of it, the menu row), for the pop-ups that hang
+/// from a key in it. Call it while drawing the bar and set it from the bar's prepaint.
+pub(crate) fn bar_span(name: &'static str, window: &mut Window, cx: &mut App) -> BarSpan {
+	let span = window.use_keyed_state(ElementId::Name(format!("bar-span:{name}").into()), cx, |_, _| Rc::new(Cell::new(None))).read(cx).clone();
 	let id = window.window_handle().window_id();
-	cx.default_global::<Bars>().0.insert((id, name), (bounds.top(), bounds.bottom()));
+	let bars = &mut cx.default_global::<Bars>().0;
+	bars.retain(|_, span| span.strong_count() > 0);
+	bars.insert((id, name), Rc::downgrade(&span));
+	span
 }
 
-/// The lower edge of the bar that holds a key drawn at `key`, when one does. The lowest edge wins,
-/// since a menu row that has gone keeps its last span, which the top bar then covers.
+/// The lower edge of the bar that holds a key drawn at `key`, when one does.
 fn bar_edge(key: Bounds<Pixels>, window: &Window, cx: &App) -> Option<Pixels> {
 	let id = window.window_handle().window_id();
 	let middle = key.center().y;
-	cx.try_global::<Bars>()?
-		.0
-		.iter()
-		.filter(|((window_id, _), (top, bottom))| *window_id == id && *top <= middle && middle <= *bottom)
-		.map(|(_, (_, bottom))| *bottom)
-		.reduce(|a, b| a.max(b))
+	cx.try_global::<Bars>()?.0.iter().filter(|((window_id, _), _)| *window_id == id).find_map(|(_, span)| {
+		let (top, bottom) = span.upgrade()?.get()?;
+		(top <= middle && middle <= bottom).then_some(bottom)
+	})
 }
 
 /// Live open/leave phase handed to a pop-up body so hanging menus and peek sheets can animate
@@ -236,29 +241,61 @@ pub(crate) struct HostSpec {
 	pub(crate) on_key: Option<OnKey>,
 }
 
-/// Anchors a pop-up surface to `trigger`, owning open/leave motion, focus capture and return, Esc
-/// and outside press. `body` receives `(control, phase, window, cx)`.
-/// The Kit's pop-up around `trigger`: a hanging one is held down to the lower edge of the bar
-/// holding its key, any other floats `OFFSET` off it.
-fn placed<T: Trigger>(id: &str, anchor: Anchor, hang: bool, trigger: T, window: &mut Window, cx: &mut App) -> Popup {
-	if !hang {
-		return Popup::new(SharedString::from(format!("popup:{}", id)), trigger.into_any_element()).anchor(anchor).offset(OFFSET);
-	}
-	// The key as last drawn: the key itself while closed, so the first open frame is close, then the
-	// box the Kit anchors to, which can round half a point apart from it.
-	let seen = window.use_keyed_state(ElementId::Name(format!("popup-key:{}", id).into()), cx, |_, _| Rc::new(Cell::new(None::<Bounds<Pixels>>))).read(cx).clone();
-	let offset = seen.get().and_then(|key| bar_edge(key, window, cx).map(|edge| (edge - key.bottom()).max(px(0.)))).unwrap_or(px(0.));
-	// The layout check finds a hanging pop-up's key by this region.
-	let key = div().id(reg(&format!("hang-key:{}", id))).flex().flex_none().child(trigger).on_prepaint({
-		let seen = seen.clone();
-		move |key, _, _| seen.set(Some(key))
-	});
-	Popup::new(SharedString::from(format!("popup:{}", id)), key.test_support().into_any_element())
-		.anchor(anchor)
-		.offset(offset)
-		.on_position(move |_, key| seen.set(Some(key)))
+/// What a pop-up saw last frame: its key, and its own size once it was drawn.
+#[derive(Default, Clone, Copy)]
+struct Seen {
+	key: Option<Bounds<Pixels>>,
+	size: Option<gpui_kit::Size<Pixels>>,
 }
 
+/// The Kit's pop-up around `trigger`, and the anchor it was placed by. A hanging one is held down to
+/// the lower edge of the bar holding its key. Any other floats `OFFSET` off its key on `anchor`'s
+/// side, or on the other side when only that one has room for it, so it never covers its key.
+fn placed<T: Trigger>(id: &str, anchor: Anchor, hang: bool, trigger: T, window: &mut Window, cx: &mut App) -> (Popup, Anchor) {
+	// The key as last drawn: the key itself while closed, so the first open frame is close, then the
+	// box the Kit anchors to, which can round half a point apart from it.
+	let seen = window.use_keyed_state(ElementId::Name(format!("popup-seen:{id}").into()), cx, |_, _| Rc::new(Cell::new(Seen::default()))).read(cx).clone();
+	let (anchor, offset) = if hang {
+		let to_bar = seen.get().key.and_then(|key| bar_edge(key, window, cx).map(|edge| (edge - key.bottom()).max(px(0.))));
+		(anchor, to_bar.unwrap_or(px(0.)))
+	} else {
+		(fitted(anchor, seen.get(), window.viewport_size().height), OFFSET)
+	};
+	// The layout check finds a pop-up's key by this region.
+	let key = div().id(reg(&format!("pop-key:{id}"))).when(hang, |key| key.flex().flex_none()).child(trigger).on_prepaint({
+		let seen = seen.clone();
+		move |key, _, _| seen.set(Seen { key: Some(key), ..seen.get() })
+	});
+	let popup = Popup::new(SharedString::from(format!("popup:{id}")), key.test_support().into_any_element())
+		.anchor(anchor)
+		.offset(offset)
+		.on_position(move |at, key| seen.set(Seen { key: Some(key), size: Some(at.bounds.size) }));
+	(popup, anchor)
+}
+
+/// `anchor`, or its mirror above or below the key when the pop-up of the size last drawn has no
+/// room on `anchor`'s side and the other side has more.
+fn fitted(anchor: Anchor, seen: Seen, window_h: Pixels) -> Anchor {
+	let (Some(key), Some(size)) = (seen.key, seen.size) else { return anchor };
+	let below = window_h - px(POPUP_EDGE) - key.bottom() - OFFSET;
+	let above = key.top() - px(POPUP_EDGE) - OFFSET;
+	let (mirror, here, there) = match anchor {
+		Anchor::TopLeft => (Anchor::BottomLeft, below, above),
+		Anchor::TopCenter => (Anchor::BottomCenter, below, above),
+		Anchor::TopRight => (Anchor::BottomRight, below, above),
+		Anchor::BottomLeft => (Anchor::TopLeft, above, below),
+		Anchor::BottomCenter => (Anchor::TopCenter, above, below),
+		Anchor::BottomRight => (Anchor::TopRight, above, below),
+		Anchor::LeftCenter | Anchor::RightCenter => return anchor,
+	};
+	if size.height > here && there > here { mirror } else { anchor }
+}
+
+/// Where the Kit keeps a pop-up from the window's edge.
+const POPUP_EDGE: f32 = 8.;
+
+/// Anchors a pop-up surface to `trigger`, owning open/leave motion, focus capture and return, Esc
+/// and outside press. `body` receives `(control, phase, window, cx)`.
 pub(crate) fn host<T>(
 	spec: HostSpec,
 	trigger: T,
@@ -287,7 +324,7 @@ where
 	let selected = trigger.is_selected() || is_open;
 	let trigger = trigger.selected(selected);
 	let trigger = if is_open { trigger.opened() } else { trigger };
-	let popup = placed(&spec.id, spec.anchor, spec.hang, trigger, window, cx);
+	let (popup, anchor) = placed(&spec.id, spec.anchor, spec.hang, trigger, window, cx);
 	let popup = popup
 		.key_context(TRIGGER_CONTEXT)
 		.on_action({
@@ -317,11 +354,11 @@ where
 		match (is_open, opened, closing) {
 			(true, Some(opened), _) => (
 				opened.at(pop.enter, Duration::ZERO, Travel::Tone, window, cx),
-				travel_offset(spec.anchor, pop.travel, opened.at(pop.enter, Duration::ZERO, Travel::Place, window, cx)),
+				travel_offset(anchor, pop.travel, opened.at(pop.enter, Duration::ZERO, Travel::Place, window, cx)),
 			),
 			(false, _, Some(closing)) => (
 				1. - closing.at(pop.leave, Duration::ZERO, Travel::Tone, window, cx),
-				travel_offset(spec.anchor, pop.travel, 1. - closing.at(pop.leave, Duration::ZERO, Travel::Place, window, cx)),
+				travel_offset(anchor, pop.travel, 1. - closing.at(pop.leave, Duration::ZERO, Travel::Place, window, cx)),
 			),
 			_ => (1., px(0.)),
 		}

@@ -166,6 +166,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 	if two_lines {
 		// Each line is a bar of its own to the pop-ups, so a page word's menu hangs from its line
 		// and covers the tabs while it is open, as `.lh-bar-actions` does.
+		let (upper, lower) = (popup::bar_span("top-bar:upper", window, cx), popup::bar_span("top-bar:lower", window, cx));
 		let line_one = h_flex()
 			.id(reg("top-bar:upper"))
 			.w_full()
@@ -177,7 +178,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 			.children(actions)
 			.child(clock_el)
 			.children(window_buttons)
-			.on_prepaint(|bounds, window, cx| popup::note_bar("top-bar:upper", bounds, window, cx))
+			.on_prepaint(move |bounds, _, _| upper.set(Some((bounds.top(), bounds.bottom()))))
 			.test_support();
 		let line_two = h_flex()
 			.id(reg("top-bar:lower"))
@@ -190,7 +191,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 			.children(files)
 			.children(noise)
 			.child(menu)
-			.on_prepaint(|bounds, window, cx| popup::note_bar("top-bar:lower", bounds, window, cx))
+			.on_prepaint(move |bounds, _, _| lower.set(Some((bounds.top(), bounds.bottom()))))
 			.test_support();
 		return v_flex()
 			.id(reg("top-bar"))
@@ -204,6 +205,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 			.into_any_element();
 	}
 
+	let span = popup::bar_span("top-bar", window, cx);
 	h_flex()
 		.id(reg("top-bar"))
 		.w_full()
@@ -221,7 +223,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 		.child(menu)
 		.child(clock_el)
 		.children(window_buttons)
-		.on_prepaint(|bounds, window, cx| popup::note_bar("top-bar", bounds, window, cx))
+		.on_prepaint(move |bounds, _, _| span.set(Some((bounds.top(), bounds.bottom()))))
 		.test_support()
 		.into_any_element()
 }

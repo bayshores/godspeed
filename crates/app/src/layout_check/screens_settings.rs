@@ -179,3 +179,30 @@ pub(super) fn settings_general_appearance_and_whats_new_pass_at_all_four_widths(
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:whats-new")).is_none()).unwrap(), "Got it must close whats-new dialog");
 	}
 }
+
+/// The font list opens under its key where the window has room for it, and above it where it has
+/// not, never over the key (rule 14).
+#[test]
+fn the_font_list_opens_under_its_key_with_room_and_above_it_without() {
+	for (height, under, picture) in [(1400., true, "settings-font-list-under-1500"), (HEIGHT, false, "settings-font-list-above-1500")] {
+		let (mut cx, window, frame) = open_in(size(px(1500.), px(height)), |_| views::with_data(clock::now_ms()), Place::Settings);
+		prepare_settings(&mut cx, window, &frame);
+		cx.update_window(window, |_, window, cx| window.click(ctl(PAGE, "nav-appearance"), cx)).unwrap();
+		settle(&mut cx, window);
+		reach::click_in_sight(&mut cx, window, ctl(PAGE, "font-trigger"));
+		settle(&mut cx, window);
+		let (key, list, breaches) = cx
+			.update_window(window, |_, window, _| {
+				let found = Found::all(&window.elements());
+				(window.find(ctl(PAGE, "font-trigger")).bounds(), window.find(reg("settings:font-menu")).bounds(), rules::key_in_sight(&found))
+			})
+			.unwrap();
+		assert!(breaches.is_empty(), "{height}:\n{}", breaches.join("\n"));
+		if under {
+			assert!((f32::from(list.top() - key.bottom()) - 4.).abs() < 0.5, "at {height} the list is not 4 pt under its key: {list:?} {key:?}");
+		} else {
+			assert!((f32::from(key.top() - list.bottom()) - 4.).abs() < 0.5, "at {height} the list is not 4 pt above its key: {list:?} {key:?}");
+		}
+		headless::picture(&mut cx, window, picture);
+	}
+}
