@@ -321,13 +321,17 @@ pub(crate) fn at_least(version: &str, floor: &str) -> bool {
 	numbers(version) >= numbers(floor)
 }
 
-/// The words for each plan the agents name; another plan passes with no words.
-const PLAN_WORDS: [(&str, &str); 9] = [
+/// The words for each plan the agents name; another plan passes with no words. Claude's Max 20x
+/// tier is called Ultra and its Max 5x tier Max.
+const PLAN_WORDS: [(&str, &str); 12] = [
 	("free", "Free plan"),
 	("go", "Go plan"),
 	("plus", "Plus plan"),
 	("pro", "Pro plan"),
 	("max", "Max plan"),
+	("max_5x", "Max plan"),
+	("max_20x", "Ultra plan"),
+	("ultra", "Ultra plan"),
 	("team", "Team plan"),
 	("business", "Business plan"),
 	("enterprise", "Enterprise plan"),
@@ -338,7 +342,8 @@ fn plan_words(plan: &str) -> Option<String> {
 	PLAN_WORDS.iter().find(|(name, _)| *name == plan).map(|(_, words)| (*words).to_owned())
 }
 
-/// The plan's words from `claude auth status`'s JSON, or why Claude Code can't run on it.
+/// The plan's words from `claude auth status`'s JSON, or why Claude Code can't run on it. Its
+/// `planTier` tells Max's two tiers apart, which `subscriptionType` calls both "max".
 fn claude_login(out: &str) -> Result<Option<String>, Problem> {
 	let status = gs_json::parse(out.trim()).map_err(|_| Problem::Failed("claude auth status printed no JSON".to_owned()))?;
 	if status["loggedIn"].as_bool() != Some(true) {
@@ -347,7 +352,7 @@ fn claude_login(out: &str) -> Result<Option<String>, Problem> {
 	match status["authMethod"].as_str() {
 		Some("claude.ai") => match status["subscriptionType"].as_str() {
 			None | Some("free") => Err(Problem::FreeAccount),
-			Some(plan) => Ok(plan_words(plan)),
+			Some(plan) => Ok(status["planTier"].as_str().and_then(plan_words).or_else(|| plan_words(plan))),
 		},
 		// A key from a Console account, a key helper, or a cloud platform such as Bedrock.
 		Some("api_key" | "api_key_helper" | "third_party") => Err(Problem::BillsByUse),
