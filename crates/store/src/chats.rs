@@ -80,13 +80,16 @@ impl ChatStore {
 		self.write_new(record)
 	}
 
-	/// Starts a talk chat named `title`, on `model` when one was picked first and about `space_id`
-	/// when the learner picked a space, in one write.
-	pub fn create_talk_chat(&self, title: &str, model: Option<&str>, space_id: Option<&str>) -> Result<Json, String> {
+	/// Starts a talk chat named `title`, on `model` and `effort` (its own pick's saved text) when
+	/// they were picked first and about `space_id` when the learner picked a space, in one write.
+	pub fn create_talk_chat(&self, title: &str, model: Option<&str>, effort: Option<&str>, space_id: Option<&str>) -> Result<Json, String> {
 		let mut record = new_record(title, &time::iso_now());
 		record.insert("kind", ChatKind::Talk.name());
 		if let Some(model) = model {
 			record.insert("model", model);
+		}
+		if let Some(effort) = effort {
+			record.insert("effort", effort);
 		}
 		if let Some(space_id) = space_id.filter(|id| !id.is_empty()) {
 			record.insert("spaceId", space_id);
@@ -587,18 +590,18 @@ mod tests {
 	#[test]
 	fn a_talk_chat_keeps_its_space_and_stays_out_of_that_spaces_lessons() {
 		let fx = Fixture::new();
-		let talk = fx.store.create_talk_chat("What is due?", None, Some("sp_1")).unwrap();
+		let talk = fx.store.create_talk_chat("What is due?", None, None, Some("sp_1")).unwrap();
 		assert_eq!(talk["spaceId"], json!("sp_1"));
 		assert_eq!(fx.store.list_talk_chats()[0]["spaceId"], json!("sp_1"));
 		assert!(fx.store.list_space_chats("sp_1").is_empty(), "a chat is not one of the space's lessons");
-		let none = fx.store.create_talk_chat("Hi", None, Some("")).unwrap();
+		let none = fx.store.create_talk_chat("Hi", None, None, Some("")).unwrap();
 		assert!(none["spaceId"].is_null(), "an empty id is No space");
 	}
 
 	#[test]
 	fn a_talk_chat_is_answered_when_its_newest_reply_ended_whole() {
 		let fx = Fixture::new();
-		let talk = fx.store.create_talk_chat("What is due?", None, None).unwrap();
+		let talk = fx.store.create_talk_chat("What is due?", None, None, None).unwrap();
 		let id = talk["id"].as_str().unwrap();
 		let answered = || fx.store.list_talk_chats()[0]["answered"].clone();
 		let asked = json!({ "role": "user", "content": "What is due?" });

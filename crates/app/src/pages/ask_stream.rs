@@ -261,7 +261,7 @@ impl AskPage {
 			return;
 		}
 
-		// New chat: create the talk chat first on the chosen model, then navigate and start Turn 1.
+		// New chat: create the talk chat first on the chosen model and effort, then navigate and start Turn 1.
 		let title_seed = if text.is_empty() {
 			drafts.first().map(|d| d.attachment.name.clone()).unwrap_or_else(|| "New chat".to_owned())
 		} else {
@@ -278,13 +278,7 @@ impl AskPage {
 		self._send = bridge::read(
 			cx,
 			"ask-create-chat",
-			move || {
-				let created = create_talk_chat(&app, &title_seed, model.as_deref(), space.as_deref())?;
-				if let Some(level) = effort {
-					set_talk_effort(&app, created["id"].str_or_empty(), level.as_deref())?;
-				}
-				Ok::<_, String>(created)
-			},
+			move || create_talk_chat(&app, &title_seed, model.as_deref(), effort.as_ref().map(Option::as_deref), space.as_deref()),
 			move |page, result, cx| {
 				page.sending = false;
 				match result {
@@ -296,9 +290,10 @@ impl AskPage {
 							cx.notify();
 							return;
 						}
+						// What the menu showed for the new chat, until its record is read.
+						page.chat_effort = page.active_effort();
 						page.chat_id = Some(new_id.clone());
-						let next = page.spend_next_chat(cx);
-						(page.chat_model, page.chat_effort) = (next.model, next.effort);
+						page.chat_model = page.spend_next_chat(cx).model;
 						page.navigate_to_chat(new_id.clone(), cx);
 						page.push_optimistic_user(text.clone(), sent_files);
 						if let Some(app) = page.app.clone() {

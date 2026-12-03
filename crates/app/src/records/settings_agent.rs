@@ -12,7 +12,7 @@ use gs_services::app::agent_folder::{SetUpError, agent_folder_view, set_agent_ef
 use gs_services::app::agent_health::{check_health, health_view};
 use gs_services::app::agent_login::{cancel_login, send_login_code, start_login};
 use gs_services::app::agent_memory::agent_notes_view;
-use gs_services::app::agent_models::agent_models;
+use gs_services::app::agent_models::{Model, agent_model_list};
 use gs_services::app::agent_rules::agent_saved_rules;
 use gs_services::app::agent_update::start_update;
 use gs_services::app::prompt_segments::{prompt_segments, reset_prompt_segment, save_prompt_segment};
@@ -87,21 +87,10 @@ impl AgentFolderView {
 	}
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AgentModelOption {
-	pub(crate) id: String,
-	pub(crate) name: String,
-	pub(crate) is_default: bool,
-	/// The model's reasoning effort levels; none when it takes no effort.
-	pub(crate) efforts: Vec<String>,
-	/// The level it runs at when none is sent, when the agent says.
-	pub(crate) default_effort: Option<String>,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AgentModelsList {
 	pub(crate) agent: FolderAgent,
-	pub(crate) models: Vec<AgentModelOption>,
+	pub(crate) models: Vec<Model>,
 }
 
 fn parse_failure(raw: &Json) -> Option<AgentFailure> {
@@ -190,19 +179,7 @@ pub(crate) async fn read_agent_folder(app: Arc<gs_services::App>) -> Result<Agen
 }
 
 pub(crate) async fn read_agent_models(app: Arc<gs_services::App>) -> Result<AgentModelsList, String> {
-	let raw = agent_models(&app).await?;
-	let agent = raw["agent"].as_str().and_then(FolderAgent::from_name).unwrap_or(FolderAgent::Claude);
-	let models = raw["models"]
-		.items()
-		.iter()
-		.map(|m| AgentModelOption {
-			id: m["id"].str_or_empty().to_owned(),
-			name: m["name"].str_or_empty().to_owned(),
-			is_default: m["default"] == Json::Bool(true),
-			efforts: m["efforts"].strs().into_iter().map(str::to_owned).collect(),
-			default_effort: m["defaultEffort"].as_str().map(str::to_owned),
-		})
-		.collect();
+	let (agent, models) = agent_model_list(&app).await?;
 	Ok(AgentModelsList { agent, models })
 }
 

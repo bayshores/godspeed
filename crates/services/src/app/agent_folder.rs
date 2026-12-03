@@ -225,7 +225,7 @@ pub(crate) fn chat_effort(app: &App, record: &Json, agent: FolderAgent) -> Optio
 }
 
 /// The text a chat's own effort pick saves: the level, or the model's own default for None.
-pub fn saved_effort(effort: Option<&str>) -> &str {
+pub fn own_effort_text(effort: Option<&str>) -> &str {
 	effort.unwrap_or(DEFAULT_EFFORT)
 }
 
@@ -617,7 +617,7 @@ mod tests {
 		let effort = |record: Json| chat_effort(&app, &record, FolderAgent::Claude);
 		assert_eq!(effort(json!({})).as_deref(), Some("high"));
 		assert_eq!(effort(json!({ "effort": "low" })).as_deref(), Some("low"));
-		assert_eq!(effort(json!({ "effort": saved_effort(None) })), None, "the chat picked the model's own default");
+		assert_eq!(effort(json!({ "effort": own_effort_text(None) })), None, "the chat picked the model's own default");
 		assert_eq!(own_effort(&json!({ "effort": "default" })), Some(None));
 		assert_eq!(own_effort(&json!({ "effort": 7 })), None);
 		let on_codex = json!({ "effort": "low", "agentSession": { "agent": "codex", "id": "t" } });

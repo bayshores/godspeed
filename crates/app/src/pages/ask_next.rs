@@ -3,14 +3,14 @@
 
 use gpui_kit::{Context, SharedString};
 use gs_json::{Json, Obj};
-use gs_services::app::agent_folder::{own_effort, saved_effort};
+use gs_services::app::agent_folder::{own_effort, own_effort_text};
 
 use super::ask::AskPage;
 use crate::frame::keep_later;
 use crate::view_state::NEXT_CHAT_KEY;
 
-/// A new chat's picks, made on `agent`. `effort` is as the page's `chat_effort`: None runs at the
-/// saved effort, Some(None) at the model's own default.
+/// A new chat's picks, made on `agent`. `effort` None runs at the saved effort, Some(None) at the
+/// model's own default.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub(crate) struct NextChat {
 	agent: SharedString,
@@ -32,7 +32,7 @@ impl NextChat {
 			kept.insert("model", model.as_ref());
 		}
 		if let Some(effort) = &self.effort {
-			kept.insert("effort", saved_effort(effort.as_deref()));
+			kept.insert("effort", own_effort_text(effort.as_deref()));
 		}
 		Json::Obj(kept)
 	}

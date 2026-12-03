@@ -12,6 +12,7 @@ use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
 use gs_core::session::turn_cause::TurnCause;
+use gs_services::app::agent_models::Model;
 use gs_services::talk::{create_talk_chat, set_talk_model};
 
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
@@ -22,7 +23,6 @@ use crate::headless;
 use crate::kit::ctl;
 use crate::pages::Place;
 use crate::pages::ask::AskFixture;
-use crate::records::settings_agent::AgentModelOption;
 use crate::records::ask::{
 	AgentHealthSummary, ApprovalCardKind, AskApproval, AskChatLoad, AskDesk, PlanApprovalItem, SetupFix, TalkChatSummary, read_talk_chat, read_talk_chats,
 };
@@ -64,11 +64,11 @@ fn sample_chats(now: i64) -> Vec<TalkChatSummary> {
 	]
 }
 
-fn sample_models() -> Vec<AgentModelOption> {
+fn sample_models() -> Vec<Model> {
 	vec![
-		AgentModelOption { id: "claude-sonnet-4-5".into(), name: "Sonnet 4.5".into(), is_default: true, efforts: ["low", "medium", "high"].map(str::to_owned).to_vec(), default_effort: Some("medium".into()) },
-		AgentModelOption { id: "claude-opus-4-5".into(), name: "Opus 4.5".into(), is_default: false, efforts: Vec::new(), default_effort: None },
-		AgentModelOption { id: "claude-haiku-4-5".into(), name: "Haiku 4.5".into(), is_default: false, efforts: Vec::new(), default_effort: None },
+		Model { id: "claude-sonnet-4-5".into(), name: "Sonnet 4.5".into(), default: true, efforts: ["low", "medium", "high"].map(str::to_owned).to_vec(), default_effort: Some("medium".into()) },
+		Model { id: "claude-opus-4-5".into(), name: "Opus 4.5".into(), default: false, efforts: Vec::new(), default_effort: None },
+		Model { id: "claude-haiku-4-5".into(), name: "Haiku 4.5".into(), default: false, efforts: Vec::new(), default_effort: None },
 	]
 }
 
@@ -222,7 +222,7 @@ fn check_effort_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame
 	assert!(heading(cx).is_some_and(|top| top > model_top && top < effort_top), "the Effort heading sits between the models and the levels");
 	save_png(cx, window, "ask-model-menu-1500.png");
 	click_and_settle(cx, window, ctl("menu", "ask-effort-3"));
-	assert_eq!(cx.update(|cx| frame.read(cx).ask_page().read(cx).effort_pick()), Some(Some("high".into())), "the chat's own effort");
+	assert_eq!(cx.update(|cx| frame.read(cx).ask_page().read(cx).effort_pick()), Some("high".into()), "the chat's own effort");
 	// Switch to Opus 4.5, which takes no effort: its menu lists no effort levels.
 	click_and_settle(cx, window, ctl("ask", "model"));
 	click_and_settle(cx, window, ctl("menu", "ask-model-1"));
@@ -360,7 +360,7 @@ fn talk_chat_service_round_trips_create_model_and_read() {
 	}
 	let root = std::fs::canonicalize(&dir).unwrap();
 	let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
-	let created = create_talk_chat(&app, "Help me review Bayes' rule", Some("claude-sonnet-4-5"), None).expect("create talk chat");
+	let created = create_talk_chat(&app, "Help me review Bayes' rule", Some("claude-sonnet-4-5"), None, None).expect("create talk chat");
 	let id = created["id"].str_or_empty().to_owned();
 	assert!(!id.is_empty());
 

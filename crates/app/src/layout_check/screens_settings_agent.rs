@@ -15,6 +15,7 @@ use gs_base::config::Paths;
 use gs_base::ids;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json};
+use gs_services::app::agent_models::Model;
 
 use super::rules::{self, Found};
 use super::{HEIGHT, WIDTHS, frames_asked_at_rest, settle};
@@ -33,7 +34,7 @@ use crate::pages::settings_teacher::SettingsTeacherPage;
 use crate::pages::settings_teaching::SettingsTeachingPage;
 use crate::records::feed::tests::RUNTIME;
 use crate::records::settings_agent::{
-	AgentCheckRow, AgentFailure, AgentFolderView, AgentHealthView, AgentLoginState, AgentModelOption, AgentModelsList, AgentUpdateState, PromptSegmentRecord, RememberedNoteRecord,
+	AgentCheckRow, AgentFailure, AgentFolderView, AgentHealthView, AgentLoginState, AgentModelsList, AgentUpdateState, PromptSegmentRecord, RememberedNoteRecord,
 	TeachingSettingsView, WebSearchRecord,
 };
 use crate::records::settings_plugins::{InstalledPluginRecord, InstalledPluginState, ListedPluginRecord, LoadedPlugin, PluginSettingKind, PluginSettingSpec, PluginSourceRecord};
@@ -174,8 +175,8 @@ pub(super) fn sample_models() -> AgentModelsList {
 	AgentModelsList {
 		agent: FolderAgent::Claude,
 		models: vec![
-			AgentModelOption { id: "claude-sonnet-4-6".to_owned(), name: "Claude Sonnet 4.6".to_owned(), is_default: true, efforts: ["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec(), default_effort: None },
-			AgentModelOption { id: "claude-opus-4-6".to_owned(), name: "Claude Opus 4.6".to_owned(), is_default: false, efforts: Vec::new(), default_effort: None },
+			Model { id: "claude-sonnet-4-6".to_owned(), name: "Claude Sonnet 4.6".to_owned(), default: true, efforts: ["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec(), default_effort: None },
+			Model { id: "claude-opus-4-6".to_owned(), name: "Claude Opus 4.6".to_owned(), default: false, efforts: Vec::new(), default_effort: None },
 		],
 	}
 }

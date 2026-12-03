@@ -68,7 +68,7 @@ fn model_key(model: &AskModel, window: &mut Window, cx: &mut App) -> Option<AnyE
 		.iter()
 		.enumerate()
 		.map(|(at, option)| {
-			let picked = active_id.map_or(option.is_default, |id| id == option.id);
+			let picked = active_id.map_or(option.default, |id| id == option.id);
 			let (ask, next_id) = (model.ask.clone(), SharedString::from(option.id.clone()));
 			MenuItem {
 				id: SharedString::from(format!("ask-model-{at}")),

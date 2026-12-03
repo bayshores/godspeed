@@ -26,7 +26,7 @@ use crate::app::agent_folder::folder_agent;
 
 const IDLE_CLOSE_MS: i64 = 10 * 60_000;
 
-/// A chat's open session, the agent, model and effort it runs on, and the number of its last use.
+/// A chat's open session, the agent, model and effort it was given, and the number of its last use.
 pub(super) struct Kept {
 	session: Arc<Session>,
 	agent: FolderAgent,
@@ -111,12 +111,12 @@ impl SessionPlan {
 		cut.is_none_or(|cut| cut < at).then_some((id, Some(seen)))
 	}
 
-	fn spec(&self, effort: &Effort, resume: Option<&str>) -> SessionSpec {
+	fn spec(&self, effort: Option<&str>, resume: Option<&str>) -> SessionSpec {
 		SessionSpec {
 			cwd: self.cwd.clone(),
 			read_dirs: vec![self.attachments.clone()],
 			model: self.model.clone(),
-			effort: effort.sent.clone().or_else(|| effort.default.clone()),
+			effort: effort.map(str::to_owned),
 			instructions: self.prompt.clone(),
 			tools: self.tools.clone(),
 			resume: resume.map(str::to_owned),
@@ -135,38 +135,29 @@ impl SessionPlan {
 	}
 }
 
-/// The effort a turn sends, and the model's default level for going back to it.
-struct Effort {
-	sent: Option<String>,
-	default: Option<String>,
+/// The effort a session is given: `wanted` when `model` offers it, else the model's own default
+/// where the agent names it. None leaves the agent to run its default.
+fn given_effort(model: Option<&Model>, wanted: Option<&str>) -> Option<String> {
+	let model = model?;
+	wanted.filter(|wanted| model.offers(wanted)).map(str::to_owned).or_else(|| model.default_effort.clone())
 }
 
-impl Effort {
-	/// `wanted`, when `model` offers it.
-	fn of(model: Option<&Model>, wanted: Option<&str>) -> Effort {
-		let sent = wanted.filter(|wanted| model.is_some_and(|model| model.efforts.iter().any(|level| level == wanted)));
-		Effort { sent: sent.map(str::to_owned), default: model.and_then(|model| model.default_effort.clone()) }
-	}
-}
-
-/// The effort the plan's turn sends. Claude Code starts a program to list its models and names
-/// no default, so its levels are looked up only when an effort is wanted or the chat's open
-/// session has one. Codex lists them on its open connection, and its default is always needed.
-async fn effort_for(app: &App, plan: &SessionPlan) -> Effort {
-	let open_has_one = app.turns.sessions.lock().get(&plan.chat_id).is_some_and(|kept| kept.effort.is_some());
-	if plan.effort.is_none() && !open_has_one && plan.runtime.agent() == FolderAgent::Claude {
-		return Effort { sent: None, default: None };
+/// The effort the plan's turn gives its session. Claude Code names no default, so with no effort
+/// wanted it gets none, and its models, which it starts a program to list, are not looked up.
+async fn effort_for(plan: &SessionPlan) -> Option<String> {
+	if plan.effort.is_none() && plan.runtime.agent() == FolderAgent::Claude {
+		return None;
 	}
 	let model = plan.runtime.model(plan.model.as_deref()).await.unwrap_or_else(|err| {
 		eprintln!("[chat {}] the model's effort levels could not be listed, so its own default runs: {err}", plan.chat_id);
 		None
 	});
-	Effort::of(model.as_ref(), plan.effort.as_deref())
+	given_effort(model.as_ref(), plan.effort.as_deref())
 }
 
 /// The chat's open session, when it is the one named `id`, on `model` and `effort` from now on: a
 /// model or effort picked since its last turn applies from this one.
-fn kept(app: &App, chat_id: &str, id: &str, model: Option<&str>, effort: &Effort) -> Option<Arc<Session>> {
+fn kept(app: &App, chat_id: &str, id: &str, model: Option<&str>, effort: Option<&str>) -> Option<Arc<Session>> {
 	let mut sessions = app.turns.sessions.lock();
 	let kept = sessions.get_mut(chat_id).filter(|k| k.session.native_id() == id)?;
 	kept.used = app.turns.session_uses.fetch_add(1, Ordering::SeqCst);
@@ -176,19 +167,18 @@ fn kept(app: &App, chat_id: &str, id: &str, model: Option<&str>, effort: &Effort
 			Err(err) => eprintln!("[chat {chat_id}] the session could not change its model to {model}: {err}"),
 		}
 	}
-	if kept.effort != effort.sent {
-		// Going back to the default names it where the agent says what it is.
-		match kept.session.set_effort(effort.sent.as_deref().or(effort.default.as_deref())) {
-			Ok(()) => kept.effort = effort.sent.clone(),
-			Err(err) => eprintln!("[chat {chat_id}] the session could not change its effort to {:?}: {err}", effort.sent),
+	if kept.effort.as_deref() != effort {
+		match kept.session.set_effort(effort) {
+			Ok(()) => kept.effort = effort.map(str::to_owned),
+			Err(err) => eprintln!("[chat {chat_id}] the session could not change its effort to {effort:?}: {err}"),
 		}
 	}
 	Some(kept.session.clone())
 }
 
-fn keep(app: &App, plan: &SessionPlan, effort: &Effort, session: &Arc<Session>) {
+fn keep(app: &App, plan: &SessionPlan, effort: Option<&str>, session: &Arc<Session>) {
 	let used = app.turns.session_uses.fetch_add(1, Ordering::SeqCst);
-	let kept = Kept { session: session.clone(), agent: plan.runtime.agent(), model: plan.model.clone(), effort: effort.sent.clone(), used };
+	let kept = Kept { session: session.clone(), agent: plan.runtime.agent(), model: plan.model.clone(), effort: effort.map(str::to_owned), used };
 	app.turns.sessions.lock().insert(plan.chat_id.clone(), kept);
 }
 
@@ -214,23 +204,24 @@ pub(super) fn opener(app: &Arc<App>, plan: SessionPlan) -> OpenFn {
 async fn open(app: &App, plan: &SessionPlan, opening: Opening) -> Result<Opened, String> {
 	let chat_id = plan.chat_id.as_str();
 	let model = plan.model.as_deref();
-	let effort = effort_for(app, plan).await;
+	let effort = effort_for(plan).await;
+	let effort = effort.as_deref();
 	if let Some((id, seen)) = plan.goes_on().filter(|_| opening == Opening::GoOn) {
-		let (session, resumed) = match kept(app, chat_id, id, model, &effort) {
+		let (session, resumed) = match kept(app, chat_id, id, model, effort) {
 			Some(session) => (Ok(session), false),
-			None => (plan.runtime.open(plan.spec(&effort, Some(id))).await.map(Arc::new), true),
+			None => (plan.runtime.open(plan.spec(effort, Some(id))).await.map(Arc::new), true),
 		};
 		match session {
 			Ok(session) => {
-				keep(app, plan, &effort, &session);
+				keep(app, plan, effort, &session);
 				// A terminal chat resumed here hears where the learner is now, like a new session.
 				return Ok(Opened { session, input: plan.input(seen, resumed && seen.is_none()), knew: true });
 			}
 			Err(err) => eprintln!("[chat {chat_id}] the chat's session could not go on ({err}); a new one starts"),
 		}
 	}
-	let session = Arc::new(plan.runtime.open(plan.spec(&effort, None)).await?);
-	keep(app, plan, &effort, &session);
+	let session = Arc::new(plan.runtime.open(plan.spec(effort, None)).await?);
+	keep(app, plan, effort, &session);
 	Ok(Opened { session, input: plan.input(None, true), knew: false })
 }
 
@@ -274,13 +265,14 @@ mod tests {
 	}
 
 	#[test]
-	fn an_effort_is_sent_only_when_the_model_offers_it_and_its_default_is_kept_for_going_back() {
+	fn a_session_is_given_an_effort_its_model_offers_else_the_default_the_model_names() {
 		let codex = model(&["low", "medium", "high"], Some("medium"));
-		let sent = |model: Option<&Model>, wanted: Option<&str>| Effort::of(model, wanted).sent;
-		assert_eq!(sent(Some(&codex), Some("high")).as_deref(), Some("high"));
-		assert_eq!(sent(Some(&codex), Some("max")), None, "a level this model does not offer");
-		assert_eq!(sent(Some(&model(&[], None)), Some("high")), None, "a model that takes no effort");
-		assert_eq!(sent(None, Some("high")), None, "a model the agent did not list");
-		assert_eq!(Effort::of(Some(&codex), None).default.as_deref(), Some("medium"));
+		let given = |model: Option<&Model>, wanted: Option<&str>| given_effort(model, wanted);
+		assert_eq!(given(Some(&codex), Some("high")).as_deref(), Some("high"));
+		assert_eq!(given(Some(&codex), Some("max")).as_deref(), Some("medium"), "a level this model does not offer");
+		assert_eq!(given(Some(&codex), None).as_deref(), Some("medium"));
+		assert_eq!(given(Some(&model(&["low", "high"], None)), Some("max")), None, "Claude Code names no default");
+		assert_eq!(given(Some(&model(&[], None)), Some("high")), None, "a model that takes no effort");
+		assert_eq!(given(None, Some("high")), None, "a model the agent did not list");
 	}
 }

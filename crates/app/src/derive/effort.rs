@@ -2,7 +2,7 @@
 //! label, the Default choice that names the model's own level, and which choice a saved level
 //! shows as.
 
-use crate::records::settings_agent::AgentModelOption;
+use gs_services::app::agent_models::Model;
 
 /// One choice in an effort picker; `level` None is the model's own default.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,15 +20,10 @@ pub(crate) fn effort_label(level: &str) -> String {
 	chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
-/// The model `id` names, or the agent's default model for None.
-pub(crate) fn model_row<'a>(models: &'a [AgentModelOption], id: Option<&str>) -> Option<&'a AgentModelOption> {
-	models.iter().find(|model| id.map_or(model.is_default, |id| model.id == id))
-}
-
 /// The model's effort choices, Default first, and the one `wanted` shows as: a level the model
 /// does not offer shows as Default, since none is sent then. No choices when the model takes no
 /// effort.
-pub(crate) fn effort_choices(model: &AgentModelOption, wanted: Option<&str>) -> (Vec<EffortChoice>, usize) {
+pub(crate) fn effort_choices(model: &Model, wanted: Option<&str>) -> (Vec<EffortChoice>, usize) {
 	if model.efforts.is_empty() {
 		return (Vec::new(), 0);
 	}
@@ -38,7 +33,7 @@ pub(crate) fn effort_choices(model: &AgentModelOption, wanted: Option<&str>) -> 
 	};
 	let levels = model.efforts.iter().map(|level| EffortChoice { level: Some(level.clone()), label: effort_label(level) });
 	let choices: Vec<EffortChoice> = std::iter::once(EffortChoice { level: None, label: default }).chain(levels).collect();
-	let picked = wanted.and_then(|wanted| choices.iter().position(|choice| choice.level.as_deref() == Some(wanted))).unwrap_or(0);
+	let picked = wanted.filter(|wanted| model.offers(wanted)).and_then(|wanted| choices.iter().position(|choice| choice.level.as_deref() == Some(wanted))).unwrap_or(0);
 	(choices, picked)
 }
 
@@ -46,8 +41,8 @@ pub(crate) fn effort_choices(model: &AgentModelOption, wanted: Option<&str>) -> 
 mod tests {
 	use super::*;
 
-	fn model(id: &str, default: bool, efforts: &[&str], default_effort: Option<&str>) -> AgentModelOption {
-		AgentModelOption { id: id.into(), name: id.to_uppercase(), is_default: default, efforts: efforts.iter().map(|level| (*level).to_owned()).collect(), default_effort: default_effort.map(str::to_owned) }
+	fn model(id: &str, default: bool, efforts: &[&str], default_effort: Option<&str>) -> Model {
+		Model { id: id.into(), name: id.to_uppercase(), default, efforts: efforts.iter().map(|level| (*level).to_owned()).collect(), default_effort: default_effort.map(str::to_owned) }
 	}
 
 	#[test]
@@ -66,13 +61,5 @@ mod tests {
 		assert_eq!(effort_choices(&codex, None).1, 0);
 		assert_eq!(effort_choices(&model("opus", true, &["high"], None), None).0[0].label, "Default", "Claude Code names no default level");
 		assert!(effort_choices(&model("haiku", false, &[], None), Some("high")).0.is_empty(), "a model that takes no effort has no picker");
-	}
-
-	#[test]
-	fn the_model_row_is_the_one_named_or_the_agents_default() {
-		let models = [model("default", true, &[], None), model("sonnet", false, &[], None)];
-		assert_eq!(model_row(&models, Some("sonnet")).map(|m| m.id.as_str()), Some("sonnet"));
-		assert_eq!(model_row(&models, None).map(|m| m.id.as_str()), Some("default"));
-		assert!(model_row(&models, Some("gone")).is_none());
 	}
 }

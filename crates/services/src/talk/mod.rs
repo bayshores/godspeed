@@ -17,7 +17,7 @@ use gs_core::contracts::chat::ChatKind;
 use gs_json::Json;
 
 use crate::App;
-use crate::app::agent_folder::{chat_model, folder_agent, saved_effort, start_model, usable_effort, usable_model};
+use crate::app::agent_folder::{chat_effort, chat_model, folder_agent, own_effort_text, start_model, usable_effort, usable_model};
 use crate::turns::turn_liveness::is_turn_running;
 use crate::turns::turn_runs::turn_failure;
 pub(crate) use setup::{talk_opening, talk_setup};
@@ -51,11 +51,15 @@ pub fn talk_chats(app: &App) -> Vec<Json> {
 }
 
 /// POST /api/chats `{kind: "talk", text, model?, spaceId?}`: a new talk chat, named by the first
-/// line of the learner's words in the message it is made for (`name`), on the model picked before
-/// it was made, about the open space the learner picked. Err is the refusal.
-pub fn create_talk_chat(app: &App, text: &str, model: Option<&str>, space_id: Option<&str>) -> Result<Json, String> {
+/// line of the learner's words in the message it is made for (`name`), on the model and effort
+/// picked before it was made (as `set_talk_effort` takes it), about the open space the learner
+/// picked. Err is the refusal.
+pub fn create_talk_chat(app: &App, text: &str, model: Option<&str>, effort: Option<Option<&str>>, space_id: Option<&str>) -> Result<Json, String> {
 	if model.is_some_and(|model| !usable_model(model)) {
 		return Err(MODEL_REFUSED.to_owned());
+	}
+	if effort.flatten().is_some_and(|effort| !usable_effort(effort)) {
+		return Err(EFFORT_REFUSED.to_owned());
 	}
 	let space_id = space_id.filter(|id| !id.is_empty());
 	if let Some(id) = space_id
@@ -63,10 +67,11 @@ pub fn create_talk_chat(app: &App, text: &str, model: Option<&str>, space_id: Op
 	{
 		return Err(format!("no open space {id}"));
 	}
-	app.stores.chats.create_talk_chat(&name::chat_name(text), model, space_id)
+	app.stores.chats.create_talk_chat(&name::chat_name(text), model, effort.map(own_effort_text), space_id)
 }
 
 const MODEL_REFUSED: &str = "model must be one line naming one of the agent's models";
+const EFFORT_REFUSED: &str = "effort must be one word, an effort level's name";
 
 /// PATCH /api/chats/{id} `{model}`: the model the chat's next reply runs on. Err is the refusal.
 pub fn set_talk_model(app: &App, chat_id: &str, model: &str) -> Result<(), String> {
@@ -81,10 +86,16 @@ pub fn set_talk_model(app: &App, chat_id: &str, model: &str) -> Result<(), Strin
 /// the model's own default. Err is the refusal.
 pub fn set_talk_effort(app: &App, chat_id: &str, effort: Option<&str>) -> Result<(), String> {
 	if effort.is_some_and(|effort| !usable_effort(effort)) {
-		return Err("effort must be one word naming one of the model's effort levels".to_owned());
+		return Err(EFFORT_REFUSED.to_owned());
 	}
 	talk_chat(app, chat_id)?;
-	app.stores.chats.set_chat_effort(chat_id, saved_effort(effort))
+	app.stores.chats.set_chat_effort(chat_id, own_effort_text(effort))
+}
+
+/// The effort a talk chat's next reply asks for, before its model is checked for it; None is the
+/// model's own default.
+pub fn talk_effort(app: &App, record: &Json) -> Option<String> {
+	chat_effort(app, record, folder_agent(app))
 }
 
 fn talk_chat(app: &App, chat_id: &str) -> Result<(), String> {

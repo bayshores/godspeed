@@ -19,6 +19,18 @@ pub struct Model {
 	pub default_effort: Option<String>,
 }
 
+impl Model {
+	/// The model `id` names, or the agent's default for None.
+	pub fn find<'a>(models: &'a [Model], id: Option<&str>) -> Option<&'a Model> {
+		models.iter().find(|model| id.map_or(model.default, |id| model.id == id))
+	}
+
+	/// Whether the model takes `level`: one it does not is never sent, so its default runs.
+	pub fn offers(&self, level: &str) -> bool {
+		self.efforts.iter().any(|offered| offered == level)
+	}
+}
+
 /// Asking takes at most this long; Claude Code starts to answer.
 const LIST_MS: i64 = 15_000;
 
@@ -44,6 +56,24 @@ impl Runtime {
 			Some(models) => models,
 			None => self.models().await?,
 		};
-		Ok(models.into_iter().find(|model| id.map_or(model.default, |id| model.id == id)))
+		Ok(Model::find(&models, id).cloned())
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::Model;
+
+	fn model(id: &str, default: bool, efforts: &[&str]) -> Model {
+		Model { id: id.into(), name: id.to_uppercase(), default, efforts: efforts.iter().map(|level| (*level).to_owned()).collect(), default_effort: None }
+	}
+
+	#[test]
+	fn a_model_is_found_by_its_id_or_as_the_agents_default_and_offers_only_its_own_levels() {
+		let models = [model("default", true, &["low", "high"]), model("sonnet", false, &[])];
+		let found = |id: Option<&str>| Model::find(&models, id).map(|model| model.id.as_str());
+		assert_eq!((found(Some("sonnet")), found(None), found(Some("gone"))), (Some("sonnet"), Some("default"), None));
+		assert!(models[0].offers("high"));
+		assert!(!models[0].offers("max") && !models[1].offers("high"));
 	}
 }

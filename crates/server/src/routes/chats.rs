@@ -118,7 +118,7 @@ async fn list(State(app): State<Arc<App>>, uri: Uri) -> Result<Response, Unhandl
 async fn create(State(app): State<Arc<App>>, body: Body) -> Result<Response, Unhandled> {
 	let body = fields(body).await?;
 	if ChatKind::of(&body) == ChatKind::Talk {
-		return Ok(match create_talk_chat(&app, body["text"].as_str().unwrap_or_default(), body["model"].as_str(), body["spaceId"].as_str()) {
+		return Ok(match create_talk_chat(&app, body["text"].as_str().unwrap_or_default(), body["model"].as_str(), None, body["spaceId"].as_str()) {
 			Ok(created) => reply::json(200, &json!({ "id": created["id"], "title": created["title"] })),
 			Err(refused) => error(400, &refused),
 		});

@@ -11,9 +11,10 @@ use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
 use gs_core::spaces::agent_folder::FolderAgent;
+use gs_services::app::agent_models::Model;
 
 pub(crate) use super::agent_card_state::AgentSetupState;
-use crate::derive::effort::{EffortChoice, effort_choices, model_row as model_row_of};
+use crate::derive::effort::{EffortChoice, effort_choices};
 use crate::derive::settings_agent::{CardRow, RowKey, RowMark, SigningPanel, agent_label, agent_ready, card_rows, compact_card};
 use crate::kit::choice::{ChoiceOption, SelectSpec, segmented, select};
 use crate::kit::field::field;
@@ -22,7 +23,6 @@ use crate::kit::reg;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
-use crate::records::settings_agent::AgentModelOption;
 
 const PAGE: &str = "agent";
 
@@ -60,7 +60,7 @@ pub(crate) fn draw_agent_card(state: &Entity<AgentSetupState>, foot: Option<AnyE
 	let drawn_rows: Vec<AnyElement> = rows.into_iter().map(|row| draw_card_row(state, row, busy, copied, window, cx)).collect();
 	let model_row = show_model.then(|| draw_model_row(state, &model_list, saved_model.as_deref(), window, cx));
 	// The picked model's levels; a model that takes no effort has no row.
-	let effort_row = model_row_of(&model_list, saved_model.as_deref())
+	let effort_row = Model::find(&model_list, saved_model.as_deref())
 		.map(|model| effort_choices(model, saved_effort.as_deref()))
 		.filter(|(choices, _)| show_model && !choices.is_empty())
 		.map(|(choices, picked)| draw_effort_row(state, choices, picked, window, cx));
@@ -261,8 +261,8 @@ fn draw_run_command(state: &Entity<AgentSetupState>, prefix: &str, command: Stri
 		.into_any_element()
 }
 
-fn draw_model_row(state: &Entity<AgentSetupState>, models: &[AgentModelOption], saved: Option<&str>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let default_name = models.iter().find(|m| m.is_default).map(|m| m.name.as_str());
+fn draw_model_row(state: &Entity<AgentSetupState>, models: &[Model], saved: Option<&str>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let default_name = models.iter().find(|m| m.default).map(|m| m.name.as_str());
 	let default_label = match default_name {
 		Some(name) => format!("Default ({name})"),
 		None => "Default".to_owned(),
