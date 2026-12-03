@@ -289,3 +289,38 @@ fn another_spaces_progress_opens_at_its_top_and_fills_its_bars_from_empty() {
 	assert!((top - at_top).abs() < 1., "it rests at its top: {top}, where the first space's page began at {at_top}");
 	assert!(settled.iter().any(|height| *height > 10.), "and fill: {settled:?}");
 }
+
+/// In a window too short for the side column, both columns move by the same amount at every step
+/// of a scroll, down to the page's end.
+#[test]
+fn a_side_column_taller_than_the_window_scrolls_with_the_record() {
+	let (mut cx, window, _frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
+	let scale = cx
+		.update_window(window, |_, window, _| {
+			window.resize(size(px(WIDE), px(420.)));
+			window.scale_factor()
+		})
+		.unwrap();
+	cx.simulate_window_scale_factor_change(window, scale);
+	settle(&mut cx, window);
+	let columns = |cx: &mut HeadlessAppContext| {
+		cx.update_window(window, |_, window, _| Some((window.try_find(reg("progress:side"))?.bounds(), window.try_find(reg("progress:lessons"))?.bounds()))).unwrap().expect("both columns are drawn")
+	};
+	let (side, record) = columns(&mut cx);
+	assert!(side.size.height > px(420.), "the side column is taller than the window: {:?}", side.size.height);
+	let region = ElementId::Name(format!("reg:scroll:progress:{}", Width::of(px(WIDE)).name()).into());
+	let mut moved = px(0.);
+	for step in 1..=40 {
+		cx.update_window(window, |_, window, cx| {
+			window.scroll(region.clone(), ScrollDelta::Pixels(point(px(0.), px(-40.))), cx);
+			window.render_frame(cx);
+			window.render_frame(cx);
+		})
+		.unwrap();
+		let (side_now, record_now) = columns(&mut cx);
+		moved = record.top() - record_now.top();
+		let apart = f32::from((side.top() - side_now.top()) - moved).abs();
+		assert!(apart < 1., "step {step}: the side column moved {:?} and the record {moved:?}", side.top() - side_now.top());
+	}
+	assert!(moved > side.size.height, "the page scrolled past the side column's height: {moved:?}");
+}

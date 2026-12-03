@@ -66,28 +66,21 @@ struct Layout {
 }
 
 /// Where the side column sits in the page's content when the page has not moved it and how tall
-/// it is, as measured the last time it was laid out; how far the page moved it then, and the
-/// lesson whose detail it held.
+/// it is, as measured the last time it was laid out, and the lesson whose detail it held.
 #[derive(Clone, Default, PartialEq)]
 struct Stick {
 	top: Pixels,
 	height: Pixels,
-	shift: Pixels,
 	held: Option<SharedString>,
 }
 
 /// How far the page moves the side column down, `scrolled` into a page with `room` for it, and
 /// never past `most`, where its foot would leave the page's content. One that fits keeps its top
-/// under the head. A taller one moves with the page until its top or its foot meets the page's
-/// edge, so all of it can be read; one that has just changed starts with its top in sight.
+/// under the head. A taller one is not moved, so the page scrolls as one; one that has just
+/// changed starts with its top in sight, since a lesson's detail always fits.
 fn shift_of(kept: &Stick, scrolled: Pixels, room: Pixels, changed: bool, most: Pixels) -> Pixels {
 	let pinned = (scrolled - (kept.top - px(TOP))).max(px(0.));
-	let shift = if kept.height <= room || changed {
-		pinned
-	} else {
-		let foot = (pinned - (kept.height - room)).max(px(0.));
-		kept.shift.clamp(foot, pinned)
-	};
+	let shift = if kept.height <= room || changed { pinned } else { px(0.) };
 	shift.min(most).max(px(0.))
 }
 
@@ -234,9 +227,9 @@ fn side_column(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &m
 	// Measured where the page has not moved it: its place on screen less the shift, back up by the scroll.
 	let measure = move |children: Vec<gpui_kit::Bounds<Pixels>>, _: &mut Window, cx: &mut App| {
 		let Some(side) = children.first() else { return };
-		let found = Stick { top: side.top() - shift - scroll.bounds().top() - scroll.offset().y, height: side.size.height, shift, held: held.clone() };
+		let found = Stick { top: side.top() - shift - scroll.bounds().top() - scroll.offset().y, height: side.size.height, held: held.clone() };
 		let near = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() <= 0.5;
-		let changed = stick.read(cx).as_ref().is_none_or(|kept| !near(kept.top, found.top) || !near(kept.height, found.height) || !near(kept.shift, found.shift) || kept.held != found.held);
+		let changed = stick.read(cx).as_ref().is_none_or(|kept| !near(kept.top, found.top) || !near(kept.height, found.height) || kept.held != found.held);
 		if changed {
 			stick.update(cx, |kept, cx| {
 				*kept = Some(found);
@@ -305,19 +298,17 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn the_side_column_keeps_its_top_in_sight_while_it_fits_and_lets_a_tall_one_be_read_to_its_foot() {
-		let kept = |height: f32, shift: f32| Stick { top: px(TOP), height: px(height), shift: px(shift), held: None };
+	fn the_side_column_keeps_its_top_in_sight_while_it_fits_and_a_tall_one_scrolls_with_the_page() {
+		let kept = |height: f32| Stick { top: px(TOP), height: px(height), held: None };
 		let far = px(5000.);
 		// One that fits: its top stays under the head however far the page scrolls.
-		assert_eq!(shift_of(&kept(400., 0.), px(300.), px(800.), false, far), px(300.));
-		assert_eq!(shift_of(&kept(400., 0.), px(0.), px(800.), false, far), px(0.));
-		// A tall one moves with the page until its foot meets the page's foot, then stays.
-		assert_eq!(shift_of(&kept(1200., 0.), px(300.), px(800.), false, far), px(0.));
-		assert_eq!(shift_of(&kept(1200., 0.), px(600.), px(800.), false, far), px(200.));
-		// Scrolled back up, its top comes back into sight and stays there.
-		assert_eq!(shift_of(&kept(1200., 200.), px(100.), px(800.), false, far), px(100.));
+		assert_eq!(shift_of(&kept(400.), px(300.), px(800.), false, far), px(300.));
+		assert_eq!(shift_of(&kept(400.), px(0.), px(800.), false, far), px(0.));
+		// A tall one is never moved: it scrolls with the page, to the page's end.
+		assert_eq!(shift_of(&kept(1200.), px(300.), px(800.), false, far), px(0.));
+		assert_eq!(shift_of(&kept(1200.), px(600.), px(800.), false, far), px(0.));
 		// Just changed, it starts with its top in sight, as far as the page's content reaches.
-		assert_eq!(shift_of(&kept(1200., 0.), px(600.), px(800.), true, far), px(600.));
-		assert_eq!(shift_of(&kept(1200., 0.), px(600.), px(800.), true, px(150.)), px(150.));
+		assert_eq!(shift_of(&kept(1200.), px(600.), px(800.), true, far), px(600.));
+		assert_eq!(shift_of(&kept(1200.), px(600.), px(800.), true, px(150.)), px(150.));
 	}
 }
