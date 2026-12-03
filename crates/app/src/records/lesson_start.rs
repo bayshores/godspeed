@@ -191,34 +191,10 @@ fn deadline_chat_start(lesson: DeadlineLesson) -> (String, Option<String>) {
 
 #[cfg(test)]
 mod tests {
-	use std::path::PathBuf;
-	use std::sync::LazyLock;
-
-	use gs_base::config::Paths;
-	use gs_base::ids;
 	use gs_json::json;
 
 	use super::*;
-	use crate::records::feed::tests::RUNTIME;
-
-	struct Scratch(PathBuf);
-
-	impl Drop for Scratch {
-		fn drop(&mut self) {
-			let _ = std::fs::remove_dir_all(&self.0);
-		}
-	}
-
-	fn scratch_app() -> (Scratch, Arc<gs_services::App>) {
-		LazyLock::force(&RUNTIME);
-		let root = Scratch(std::env::temp_dir().join(format!("gs-lesson-start-{}", ids::uuid())));
-		let [data, home, tmp, res] = ["data", "home", "tmp", "res"].map(|name| root.0.join(name));
-		for dir in [&data, &home, &tmp, &res] {
-			std::fs::create_dir_all(dir).unwrap();
-		}
-		let app = gs_services::App::new(Paths::new(data, home, tmp, res), None);
-		(root, app)
-	}
+	use crate::records::feed::tests::{RUNTIME, scratch_app};
 
 	#[test]
 	fn typed_start_works_with_and_without_a_space_and_deadlines_create_then_continue() {

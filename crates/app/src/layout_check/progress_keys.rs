@@ -1,6 +1,6 @@
 //! Progress's keys, pressed as a learner would: each one goes where it says, opens Activity to
 //! watch the teacher, or changes the page in place ("Next", "Mark done" and "Undo", "Show all", a
-//! lesson's detail). A key whose menu is not built yet leaves the window where it is.
+//! lesson's detail). A More key opens its menu and leaves the window where it is.
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -184,7 +184,8 @@ fn a_rows_more_key_shows_under_the_pointer() {
 	})
 	.unwrap();
 	press(&mut cx, window, "more-chat_a");
-	assert_eq!(place(&mut cx, &frame), progress(FULL), "the lesson's menu is not built yet, so More leaves the window where it is");
+	assert_eq!(place(&mut cx, &frame), progress(FULL), "More left Progress");
+	assert!(shows(&mut cx, window, reg("menu:progress-more:chat_a")), "More did not open the lesson's menu");
 }
 
 /// The notes' "All" grows the row into a grid; the path's "Show all" shows every topic.

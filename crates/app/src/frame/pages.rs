@@ -1,5 +1,5 @@
 //! Each place's head and page, composed for its room from its model, which is kept between frames
-//! and built again only once what it reads changed. A place not built yet has the not-built page
+//! and built again only once what it reads changed. An address that leads nowhere has the gone page
 //! under its head.
 
 use std::rc::Rc;
@@ -10,7 +10,7 @@ use super::Frame;
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
 use crate::derive::progress::{Cell, fact_cells, upcoming};
 use crate::kit::files_tab::model::SPLIT_WIDTH_KEY;
-use crate::kit::not_built;
+use crate::kit::gone;
 use crate::look::compose::{DeadlineHead, Head, TabCounts};
 use crate::look::quiet::{self, DeadlineDetailModel, DeadlinesModel, FilesModel, PluginTabModel, SettingsModel};
 use crate::motion::travel::PageRenderer;
@@ -187,7 +187,7 @@ impl Frame {
 			}
 			Place::Gone(_) => {
 				let frame_ref = frame.clone();
-				Rc::new(move |_, _, _| not_built::gone(&frame_ref))
+				Rc::new(move |_, _, _| gone::gone(&frame_ref))
 			}
 		}
 	}

@@ -325,7 +325,7 @@ pub(super) fn tab_reaches_every_control_of_a_lesson_once_in_order() {
 }
 
 #[test]
-pub(super) fn tab_reaches_every_control_of_a_page_not_built_once_in_order() {
+pub(super) fn tab_reaches_every_control_of_settings_once_in_order() {
 	walks(720., views::with_data, Place::Settings, |_, _, _| {});
 }
 

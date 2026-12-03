@@ -46,7 +46,7 @@ The hooks are the files in `.githooks`. `npm install` points git at them for eve
 | A path in a doc that leads nowhere | `tests/repo/doc-paths.test.ts` | the test |
 | A removed thing still named by one of its listed words in a comment, a doc, a test or a text | `tests/repo/gone-things.test.ts` | the test's `GONE` list: removing a feature adds its words |
 | A value written in both languages that no longer matches | `tests/repo/rust-twins.test.ts` | the test |
-| A teacher tool with no row in `docs/features.md`, or a row naming a tool that is gone (that the row's control is in the gpui app is not checked yet) | `tests/repo/features.test.ts` | the test |
+| A teacher tool with no row in `docs/features.md`, a row naming a tool that is gone, a Home id no string in `crates/app/src` makes, or a Shown by file that is not a layout check | `tests/repo/features.test.ts` | the test |
 | A Rust warning, `unsafe`, `dbg!`, `println!` | clippy with `-D warnings` | `Cargo.toml`, `[workspace.lints]` |
 | An exception to a Rust lint without a reason, or one nothing needs any more (`#[allow]`) | clippy | `Cargo.toml`, `[workspace.lints]` |
 | A Rust function over 100 lines, a block nested more than 6 deep, a result dropped with `.ok();` | clippy | `Cargo.toml`, `clippy.toml` |

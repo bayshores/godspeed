@@ -2,15 +2,12 @@
 //! and 1500x900 dark Quiet screenshots for the Mock Exam page (`/space/mock/:spaceId/:mockId`).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, px, size};
 use gs_base::clock;
-use gs_base::config::Paths;
-use gs_base::ids;
 use gs_core::mocks::mock::{MockLanguage, MockState};
 use gs_json::json;
 use gs_runtime::fake::{FakeAgent, FakeStep};
@@ -26,7 +23,7 @@ use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::pages::Place;
 use crate::records::feed::Snapshot;
-use crate::records::feed::tests::RUNTIME;
+use crate::records::feed::tests::{self as feed_tests, Scratch};
 use crate::records::mock::{ExampleRunRecord, MockGrade, MockQuestion, MockRecord, MockViewRecord, QuestionBody, RunOutcomeRecord};
 
 const SPACE_ID: &str = "spc_prob";
@@ -210,22 +207,9 @@ pub(super) fn mock_screens() -> Vec<Screen> {
 	]
 }
 
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-	fn drop(&mut self) {
-		let _ = std::fs::remove_dir_all(&self.0);
-	}
-}
-
+/// The scratch services with a fake agent that answers the review chat.
 fn scratch_app() -> (Scratch, Arc<gs_services::App>) {
-	LazyLock::force(&RUNTIME);
-	let root = Scratch(std::env::temp_dir().join(format!("gs-mock-ui-{}", ids::uuid())));
-	let [data, home, tmp, res] = ["data", "home", "tmp", "res"].map(|name| root.0.join(name));
-	for dir in [&data, &home, &tmp, &res] {
-		std::fs::create_dir_all(dir).unwrap();
-	}
-	let app = gs_services::App::new(Paths::new(data, home, tmp, res), None);
+	let (root, app) = feed_tests::scratch_app();
 	let agent = FakeAgent::new(vec![
 		vec![FakeStep::Text("Let's review your answer to Bayes' rule.".to_owned())],
 		vec![FakeStep::Text("Here is the breakdown.".to_owned())],
