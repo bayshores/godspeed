@@ -267,8 +267,9 @@ impl AskPage {
 		} else {
 			text.clone()
 		};
-		let model = self.next_model().as_deref().map(str::to_owned);
-		let effort = self.pre_effort.clone().map(|level| level.map(String::from));
+		let next = self.next_chat().cloned().unwrap_or_default();
+		let model = next.model.as_deref().map(str::to_owned);
+		let effort = next.effort.map(|level| level.map(String::from));
 		let space = self.new_chat_space_id(cx);
 		self.sending = true;
 		self.failure = None;
@@ -296,8 +297,8 @@ impl AskPage {
 							return;
 						}
 						page.chat_id = Some(new_id.clone());
-						page.chat_model = page.spend_next_model(cx);
-						page.chat_effort = page.pre_effort.take();
+						let next = page.spend_next_chat(cx);
+						(page.chat_model, page.chat_effort) = (next.model, next.effort);
 						page.navigate_to_chat(new_id.clone(), cx);
 						page.push_optimistic_user(text.clone(), sent_files);
 						if let Some(app) = page.app.clone() {

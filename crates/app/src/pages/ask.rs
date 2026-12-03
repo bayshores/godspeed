@@ -15,16 +15,16 @@ use crate::derive::talk::EarlierWord;
 use crate::derive::activity::{Ago, ago, ago_label};
 use crate::derive::effort::{EffortChoice, effort_choices, model_row};
 use crate::derive::talk::{Speaker, TalkLine, shown_model};
-use crate::frame::{Frame, keep_later};
+use crate::frame::Frame;
 use crate::pages::Place;
+use crate::pages::ask_next::NextChat;
 use crate::pages::home::{SpaceRef, open_refs};
 use crate::reading::{TeacherText, reveal_in};
 use crate::records::Read;
 use crate::records::ask::{AgentHealthSummary, ApprovalCardKind, AskChatLoad, AskDesk, TalkChatSummary};
 use crate::records::settings_agent::AgentModelOption;
 use crate::records::feed::Feed;
-use crate::view_state::{LessonDraft, NEXT_MODEL_KEY};
-use gs_json::{Json, Obj};
+use crate::view_state::LessonDraft;
 use crate::writing::{BoxEvent, WritingBox};
 
 /// Persisted draft key for the Ask page's writing box.
@@ -232,12 +232,9 @@ pub(crate) struct AskPage {
 	pub(super) desk: Option<AskDesk>,
 	pub(super) failure: Option<SharedString>,
 	pub(super) writing: Entity<WritingBox>,
-	pub(super) pre_model: Option<SharedString>,
-	/// The model picked for a new chat in an earlier run, as `(agent, model)`, until a chat takes it.
-	pub(super) kept_model: Option<(SharedString, SharedString)>,
+	/// The picks for the next new chat, kept across runs.
+	pub(super) next_chat: Option<NextChat>,
 	pub(super) default_model: Option<SharedString>,
-	/// The effort picked for the next new chat in this run, as `chat_effort`.
-	pub(super) pre_effort: Option<Option<SharedString>>,
 	/// The effort the learner saved for new chats and lessons.
 	pub(super) default_effort: Option<SharedString>,
 	pub(super) models: Vec<AgentModelOption>,
@@ -267,7 +264,7 @@ pub(crate) struct AskPage {
 }
 
 impl AskPage {
-	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, next_chat: Option<NextChat>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let writing = cx.new(|cx| {
 			let mut box_ = WritingBox::new(window, cx);
 			box_.set_state("Ask anything".into(), false, true, cx);
@@ -300,10 +297,8 @@ impl AskPage {
 			desk: None,
 			failure: None,
 			writing,
-			pre_model: None,
-			kept_model: None,
+			next_chat,
 			default_model: None,
-			pre_effort: None,
 			default_effort: None,
 			models: Vec::new(),
 			health: AgentHealthSummary::default(),
@@ -337,9 +332,7 @@ impl AskPage {
 	}
 
 	/// Opens `/ask` (`None`) or `/ask/<id>` (`Some(id)`), restoring any saved draft for that slot.
-	pub(crate) fn open_place(&mut self, next_id: Option<SharedString>, saved_draft: Option<LessonDraft>, kept_model: Option<&Json>, cx: &mut Context<Self>) {
-		let text = |field: &str| kept_model.and_then(|kept| kept[field].as_str()).filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
-		self.kept_model = text("agent").zip(text("model"));
+	pub(crate) fn open_place(&mut self, next_id: Option<SharedString>, saved_draft: Option<LessonDraft>, cx: &mut Context<Self>) {
 		let same = self.chat_id == next_id;
 		if !same {
 			self.close_stream(cx);
@@ -389,9 +382,7 @@ impl AskPage {
 			self.chat_model = Some(model_id.clone());
 			self.save_chat_model(chat_id, model_id, cx);
 		} else {
-			let kept = Obj::from_iter([("agent", self.health.agent.as_ref()), ("model", model_id.as_ref())]);
-			keep_later(&self.frame, NEXT_MODEL_KEY.to_owned(), Some(Json::Obj(kept)), cx);
-			self.pre_model = Some(model_id);
+			self.pick_next(|next| next.model = Some(model_id), cx);
 		}
 		cx.notify();
 	}
@@ -402,7 +393,7 @@ impl AskPage {
 			self.chat_effort = Some(level.clone());
 			self.save_chat_effort(chat_id, level, cx);
 		} else {
-			self.pre_effort = Some(level);
+			self.pick_next(|next| next.effort = Some(level), cx);
 		}
 		cx.notify();
 	}
@@ -492,22 +483,8 @@ impl AskPage {
 	/// The effort the open chat, or the next new one, asks for; None is the model's own default.
 	/// The model shows it as Default when it does not offer it.
 	pub(super) fn active_effort(&self) -> Option<SharedString> {
-		let own = if self.chat_id.is_some() { self.chat_effort.clone() } else { self.pre_effort.clone() };
+		let own = if self.chat_id.is_some() { self.chat_effort.clone() } else { self.next_chat().and_then(|next| next.effort.clone()) };
 		own.unwrap_or_else(|| self.default_effort.clone())
-	}
-
-	/// The model picked for the next new chat: this run's pick, or one kept for the same agent.
-	pub(super) fn next_model(&self) -> Option<SharedString> {
-		self.pre_model.clone().or_else(|| self.kept_model.as_ref().filter(|(agent, _)| *agent == self.health.agent).map(|(_, model)| model.clone()))
-	}
-
-	/// A new chat took the picked model, so the next new chat starts on the default again.
-	pub(super) fn spend_next_model(&mut self, cx: &mut Context<Self>) -> Option<SharedString> {
-		let model = self.next_model();
-		if self.pre_model.take().is_some() || self.kept_model.take().is_some() {
-			keep_later(&self.frame, NEXT_MODEL_KEY.to_owned(), None, cx);
-		}
-		model
 	}
 
 	pub(super) fn apply_load(&mut self, load: AskChatLoad, cx: &mut Context<Self>) {

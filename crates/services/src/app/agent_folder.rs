@@ -211,8 +211,8 @@ fn session_on(record: &Json, agent: FolderAgent) -> bool {
 /// over the learner's saved effort.
 const DEFAULT_EFFORT: &str = "default";
 
-/// A talk chat's own effort pick: None when it has none and runs at the saved effort, Some(None)
-/// for the model's own default.
+/// A talk chat's own effort pick, or one kept for the next new chat: None when it has none and
+/// runs at the saved effort, Some(None) for the model's own default.
 pub fn own_effort(record: &Json) -> Option<Option<String>> {
 	let own = record["effort"].as_str().filter(|effort| usable_effort(effort))?;
 	Some((own != DEFAULT_EFFORT).then(|| own.to_owned()))
@@ -225,7 +225,7 @@ pub(crate) fn chat_effort(app: &App, record: &Json, agent: FolderAgent) -> Optio
 }
 
 /// The text a chat's own effort pick saves: the level, or the model's own default for None.
-pub(crate) fn saved_effort(effort: Option<&str>) -> &str {
+pub fn saved_effort(effort: Option<&str>) -> &str {
 	effort.unwrap_or(DEFAULT_EFFORT)
 }
 

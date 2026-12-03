@@ -332,7 +332,7 @@ impl ViewStateStore {
 /// The keys of the views kept in `ViewState::kept`.
 pub(crate) const PLAN_OPEN_KEY: &str = "plan-open";
 pub(crate) const MOCK_LANGUAGE_KEY: &str = "mock-language";
-pub(crate) const NEXT_MODEL_KEY: &str = "ask-next-model";
+pub(crate) const NEXT_CHAT_KEY: &str = "ask-next-model";
 
 pub(crate) fn files_view_key(space_id: &str) -> String {
 	format!("files-view:{space_id}")
