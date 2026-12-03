@@ -286,7 +286,7 @@ jobs:
       # Tag runs restore what a rehearsal on main saved: a tag's own cache can never be restored
       # by another run. Only the Intel Mac and Windows keep one. The Apple chip Mac spends its
       # time linking, not on dependencies, and Linux built from nothing still finishes first, so
-      # they leave room in the repository's 20 GB.
+      # they leave room in the repository's 10 GB.
       - uses: Swatinem/rust-cache@v2
         if: matrix.platform == 'mac-intel' || matrix.platform == 'windows'
         with:
