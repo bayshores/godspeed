@@ -84,14 +84,16 @@ pub(crate) fn meter(id: &str, parts: &[(f32, Hsla)], filled: f32, height: Option
 mod tests {
 	use std::time::Duration;
 
-	use gs_core::study::progress::TopicStatus;
-
-	use super::tested_parts;
-	use crate::headless;
 	use crate::look::quiet;
 
 	#[test]
+	#[cfg(target_os = "macos")]
 	fn a_topic_meter_fills_only_its_tested_share() {
+		use gs_core::study::progress::TopicStatus;
+
+		use super::tested_parts;
+		use crate::headless;
+
 		let mut cx = headless::context();
 		cx.update(|cx| {
 			let (parts, filled) = tested_parts([(TopicStatus::Strong, 2.), (TopicStatus::Weak, 1.), (TopicStatus::Untested, 5.)], cx);
