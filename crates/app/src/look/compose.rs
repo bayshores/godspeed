@@ -24,8 +24,8 @@ use crate::records::plugins_runtime::ShownPlugin;
 use crate::records::spaces::Space;
 
 /// A window under 700 points tall: a question draws at its small size, the conversation steps aside
-/// while it waits, and an empty writing row lays its field and keys on one row, so a question's
-/// choices keep room.
+/// while it waits (and the pinned problem strip too, for a choice question), and an empty writing
+/// row lays its field and keys on one row, so a question's choices keep room.
 pub(crate) fn is_short(window: &Window) -> bool {
 	window.viewport_size().height < px(700.)
 }

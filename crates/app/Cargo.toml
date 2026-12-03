@@ -91,7 +91,8 @@ gs-services = { workspace = true, features = ["stand-in"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gpui_apple = { workspace = true, features = ["font-kit"] }
-objc2-app-kit = { workspace = true, features = ["NSPDFInfo"] }
+objc2-app-kit = { workspace = true, features = ["NSImageRep", "NSPDFInfo"] }
+objc2-foundation = { workspace = true, features = ["NSArray"] }
 
 [lints]
 workspace = true

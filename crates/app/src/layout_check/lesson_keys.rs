@@ -110,7 +110,8 @@ fn the_heads_keys_go_where_they_say_and_find_steps_through_the_text() {
 	assert_eq!(lesson.place(), Place::Space { id: SPACE.into(), page: SpacePage::Progress }, "the space's name did not open its Progress");
 	let mut lesson = Opened::at(WIDE);
 	lesson.press_on("head", "more");
-	assert!(matches!(lesson.place(), Place::SavedLesson(_)), "the lesson's menu is not built yet, so More leaves the lesson open");
+	assert!(matches!(lesson.place(), Place::SavedLesson(_)), "More left the lesson");
+	assert!(lesson.shows(reg("menu:lesson-more")), "More did not open the lesson's menu");
 	let mut lesson = Opened::at(WIDE);
 	lesson.press_on("head", "find");
 	lesson.cx.update_window(lesson.window, |_, window, cx| window.input("positive", cx)).unwrap();

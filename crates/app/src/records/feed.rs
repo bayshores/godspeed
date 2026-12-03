@@ -496,7 +496,7 @@ pub(crate) mod tests {
 	});
 
 	/// A data folder of its own under the temp folder, removed when the test ends.
-	struct Scratch(PathBuf);
+	pub(crate) struct Scratch(PathBuf);
 
 	impl Drop for Scratch {
 		fn drop(&mut self) {
@@ -504,7 +504,9 @@ pub(crate) mod tests {
 		}
 	}
 
-	fn app_with_spaces(names: &[&str]) -> (Scratch, Arc<gs_services::App>) {
+	/// The services on a scratch data folder, with the tests' runtime running. Keep the `Scratch`
+	/// until the last task that writes there has ended.
+	pub(crate) fn scratch_app() -> (Scratch, Arc<gs_services::App>) {
 		LazyLock::force(&RUNTIME);
 		let root = Scratch(std::env::temp_dir().join(format!("gs-app-{}", ids::uuid())));
 		let [data, home, tmp, res] = ["data", "home", "tmp", "res"].map(|name| root.0.join(name));
@@ -512,6 +514,11 @@ pub(crate) mod tests {
 			std::fs::create_dir_all(dir).unwrap();
 		}
 		let app = gs_services::App::new(Paths::new(data, home, tmp, res), None);
+		(root, app)
+	}
+
+	fn app_with_spaces(names: &[&str]) -> (Scratch, Arc<gs_services::App>) {
+		let (root, app) = scratch_app();
 		for name in names {
 			app.stores.spaces.create_space(&json!({ "name": *name })).unwrap();
 		}
