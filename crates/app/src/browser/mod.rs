@@ -11,6 +11,8 @@ mod plugin_talk;
 mod scheme;
 
 pub(crate) use demo::{DemoEvent, DemoSession};
+#[cfg(target_os = "linux")]
+pub(crate) use gtk_host::left as gtk_left;
 pub(crate) use page_window::{PageEvent, PageWindow};
 pub(crate) use plugin_session::{PluginSession, PluginSessionEvent};
 pub(crate) use plugin_talk::Handshake;

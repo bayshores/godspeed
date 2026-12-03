@@ -39,7 +39,9 @@ pub(crate) enum PageEvent {
 }
 
 pub(crate) struct PageWindow {
-	/// Taken before the window closes: the web view must not outlive the window it draws in.
+	/// Taken before the window closes: the web view must not outlive the window it draws in. On
+	/// Linux the GTK window holds it.
+	#[cfg(not(target_os = "linux"))]
 	view: Option<WebView>,
 	/// The window it is drawn in.
 	window: Host,
@@ -47,7 +49,6 @@ pub(crate) struct PageWindow {
 	#[cfg(not(target_os = "linux"))]
 	_bounds: Subscription,
 }
-
 
 /// The window's size when it opens.
 const SIZE: (f32, f32) = (480., 640.);
@@ -64,12 +65,12 @@ impl PageWindow {
 			// Err only once the window is closing and nobody listens.
 			let _ = closed.send(PageEvent::Closed);
 		};
-		let (window, view) = GtkHost::open(page.title(), SIZE, show, on_close, |window| {
+		let window = GtkHost::open(page.title(), SIZE, show, on_close, |window| {
 			use wry::WebViewBuilderExtUnix as _;
 			build(&page, sender, WebViewBuilder::new()).build_gtk(window)
 		}, cx)
 		.map_err(|err| format!("cannot show {} in a browser: {err}", page.title()))?;
-		Ok(cx.new(|cx| Self { view: Some(view), window, _events: forward(events, cx) }))
+		Ok(cx.new(|cx| Self { window, _events: forward(events, cx) }))
 	}
 
 	/// Opens `page` in a new window, shown or hidden.
@@ -132,10 +133,20 @@ impl PageWindow {
 
 	/// Runs `script` in the page, as the app and not as the page: its policy does not apply.
 	pub(crate) fn run(&self, script: &str) {
-		let Some(view) = &self.view else { return };
+		let Some(view) = self.view() else { return };
 		if let Err(err) = view.evaluate_script(script) {
 			eprintln!("[browser] couldn't run a script in the page: {err}");
 		}
+	}
+
+	#[cfg(not(target_os = "linux"))]
+	fn view(&self) -> Option<&WebView> {
+		self.view.as_ref()
+	}
+
+	#[cfg(target_os = "linux")]
+	fn view(&self) -> Option<&WebView> {
+		self.window.view()
 	}
 
 	/// True when this browser window is currently the active (focused) OS window.
@@ -174,25 +185,8 @@ impl PageWindow {
 	/// Closes the window showing `page`, unless the learner already has: the web view goes first.
 	#[cfg(target_os = "linux")]
 	pub(crate) fn close(page: &Entity<Self>, cx: &mut App) {
-		page.update(cx, |this, _| this.shut());
+		page.update(cx, |this, _| this.window.close());
 	}
-
-	/// Drops the web view, then closes its GTK window.
-	#[cfg(target_os = "linux")]
-	fn shut(&mut self) {
-		self.view.take();
-		self.window.close();
-	}
-
-	/// The learner closed a GTK window with its own button, which leaves the closing to the app.
-	#[cfg(target_os = "linux")]
-	fn learner_closed(&mut self) {
-		self.shut();
-	}
-
-	/// A gpui window tells its close before it comes this way (`on_window_should_close`).
-	#[cfg(not(target_os = "linux"))]
-	fn learner_closed(&mut self) {}
 
 	#[cfg(not(target_os = "linux"))]
 	fn fit(&self, window: &Window) {
@@ -215,8 +209,10 @@ fn forward(mut events: UnboundedReceiver<PageEvent>, cx: &mut Context<PageWindow
 	cx.spawn(async move |this, cx| {
 		while let Some(event) = events.recv().await {
 			let heard = this.update(cx, |this, cx| {
+				// A GTK window's own close button leaves the closing to the app.
+				#[cfg(target_os = "linux")]
 				if matches!(event, PageEvent::Closed) {
-					this.learner_closed();
+					this.window.close();
 				}
 				cx.emit(event);
 			});

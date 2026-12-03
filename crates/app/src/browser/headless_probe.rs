@@ -238,11 +238,12 @@ fn svg_snapshot_script(width: u32, height: u32, token: &str) -> String {
 }
 
 struct ProbeWindow {
-	/// Dropped before the window closes so the child webview never outlives its window.
+	/// Dropped before the window closes so the child webview never outlives its window. On Linux
+	/// the GTK window holds it.
+	#[cfg(not(target_os = "linux"))]
 	view: Option<WebView>,
 	window: Host,
 }
-
 
 impl ProbeWindow {
 	#[cfg(target_os = "linux")]
@@ -255,9 +256,9 @@ impl ProbeWindow {
 		cx: &mut App,
 	) -> Result<Entity<Self>, String> {
 		use wry::WebViewBuilderExtUnix as _;
-		let (window, view) = GtkHost::open("Probe", dims, false, || {}, |window| builder(html, init_script, loaded, ipc).build_gtk(window), cx)
+		let window = GtkHost::open("Probe", dims, false, || {}, |window| builder(html, init_script, loaded, ipc).build_gtk(window), cx)
 			.map_err(|err| format!("cannot open headless probe webview: {err}"))?;
-		Ok(cx.new(|_| Self { view: Some(view), window }))
+		Ok(cx.new(|_| Self { window }))
 	}
 
 	#[cfg(not(target_os = "linux"))]
@@ -294,26 +295,24 @@ impl ProbeWindow {
 	}
 
 	fn run(&self, script: &str) -> Result<(), String> {
-		let Some(view) = &self.view else {
+		#[cfg(not(target_os = "linux"))]
+		let view = self.view.as_ref();
+		#[cfg(target_os = "linux")]
+		let view = self.window.view();
+		let Some(view) = view else {
 			return Err("headless probe webview already closed".to_owned());
 		};
 		view.evaluate_script(script).map_err(|err| err.to_string())
 	}
 
-	#[cfg(not(target_os = "linux"))]
+	/// Drops the web view, then removes its window.
 	fn close(entity: &Entity<Self>, cx: &mut AsyncApp) {
-		let window = entity.update(cx, |this, _| this.view.take().map(|_| this.window));
-		if let Some(window) = window {
+		#[cfg(target_os = "linux")]
+		entity.update(cx, |this, _| this.window.close());
+		#[cfg(not(target_os = "linux"))]
+		if let Some(window) = entity.update(cx, |this, _| this.view.take().map(|_| this.window)) {
 			let _ = window.update(cx, |_, window, _| window.remove_window());
 		}
-	}
-
-	#[cfg(target_os = "linux")]
-	fn close(entity: &Entity<Self>, cx: &mut AsyncApp) {
-		entity.update(cx, |this, _| {
-			this.view.take();
-			this.window.close();
-		});
 	}
 }
 
