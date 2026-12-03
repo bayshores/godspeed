@@ -56,7 +56,7 @@ pub(crate) const HANDOFF_TEXT: &str = concat!(
 	"When it's genuinely reasoned out, call plan_init and present the plan; I'll accept it or ask for changes."
 );
 
-pub const CONCLUDE_ACK_TEXT: &str = "Problem concluded. Say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls. The next problem waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). The one exception: when the learner asked for a different problem or part, that ask is the go-ahead, so pose it now. Between problems, answer their questions about the concluded one.";
+pub const CONCLUDE_ACK_TEXT: &str = "Problem concluded. He sees your verdict on a card under his answer, the model solution folded under *Show solution*; never say it shows anywhere else. Say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls. The next problem waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). The one exception: when the learner asked for a different problem or part, that ask is the go-ahead, so pose it now. Between problems, answer their questions about the concluded one.";
 
 /// The study conclude's result when it finishes a topic, in place of CONCLUDE_ACK_TEXT, so the
 /// agent never gets "END YOUR TURN" and "call topic_done" in one text.
@@ -71,6 +71,10 @@ pub const TOPIC_DONE_STORED_TEXT: &str = "Stored. He sees the stop now; the open
 
 /// topic_done's result text when it carries no opener, as after the lesson's last topic.
 pub const TOPIC_DONE_NO_OPENER_TEXT: &str = "Stored. He sees the stop now.";
+
+/// Said with a wrong graded answer, where the teacher decides its reply, so the reply names the
+/// mistake before it re-teaches.
+pub(crate) const WRONG_ANSWER_NOTE: &str = "Wrong. Open your reply with one plain sentence naming what his answer got wrong, then re-teach.";
 
 pub(crate) const NEXT_PROBLEM_TEXT: &str = "[NEXT PROBLEM] — the learner's explicit go-ahead: pose the next problem now per the selection rules, or wrap the session in text if the arc is complete.";
 

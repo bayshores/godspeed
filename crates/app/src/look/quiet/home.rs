@@ -16,7 +16,7 @@ use super::home_sparse::new_learner_row;
 use crate::frame::{Frame, go_to};
 use crate::kit::deadline_keys::{add_deadline, no_deadlines};
 use crate::kit::home_continue::continue_card;
-use crate::kit::home_spaces::{CHIP_SIDE, chip_words, files_chip, space_meter};
+use crate::kit::home_spaces::{chip_words, files_chip, files_chip_width, space_meter};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::placeholder::{block, part};
@@ -340,7 +340,7 @@ fn space_item(space: &SpaceRow, width: Pixels, frame: &Entity<Frame>, window: &m
 	let progress = Place::Space { id: space.id.clone(), page: SpacePage::Progress };
 	let words = chip_words(space);
 	let beside = words.as_ref().is_some_and(|words| {
-		let chip = width_of(words, Role::Small, window, cx) + px(2. * CHIP_SIDE + 20.);
+		let chip = files_chip_width(space, words, window, cx);
 		SQUARE + px(8.) + width_of(&space.name, Role::Section, window, cx) + px(8.) + chip <= width - px(2. * ITEM_SIDE)
 	});
 	let chip = words.map(|words| files_chip(space, words, &thing, frame, window, cx));

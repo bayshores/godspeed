@@ -17,6 +17,7 @@ use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, KeyDownEvent, ScrollH
 
 use super::figure::visual_figure;
 use super::figure_image::picture_on;
+use crate::derive::lesson::WARM_UP;
 use crate::kit::figure_sheet::figure_key;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::lesson::choices::parse_choice_key;
@@ -42,6 +43,8 @@ pub(crate) struct ProblemPane<'a> {
 	pub(crate) space_color: Option<usize>,
 	/// `Some` for the strip over the lesson sheet; `None` for the card beside it.
 	pub(crate) strip: Option<StripFold>,
+	/// Not one of the lesson's listed problems, which its tag says (`WARM_UP`).
+	pub(crate) warm_up: bool,
 }
 
 /// The strip's padding at its top and foot, and the gap under its head row.
@@ -133,13 +136,18 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 	let line_h = f32::from(tokens.type_.reading.line);
 	let problem = pane.problem;
 	let spot = tokens.spot(pane.space_color);
-	let part_tag = problem.part.as_ref().map(|part| {
+	let tag = match (&problem.part, pane.warm_up) {
+		(Some(part), _) => Some((format!("Part {part}"), "problem-part")),
+		(None, true) => Some((WARM_UP.to_owned(), "problem-warm-up")),
+		(None, false) => None,
+	};
+	let part_tag = tag.map(|(words, name)| {
 		div()
 			.relative()
 			.px(px(8.))
 			.py(px(2.))
 			.child(pixel::notched_backdrop(tokens.surface.well, None))
-			.child(Words::new(format!("Part {part}"), Role::Count, spot).named("lesson", "problem-part"))
+			.child(Words::new(words, Role::Count, spot).named("lesson", name))
 	});
 	let printed_bytes = problem.piece.as_ref().and_then(|p| p.bytes.clone());
 	let printed_keys = printed_bytes.map(|bytes| {

@@ -126,6 +126,11 @@ impl WritingBox {
 		}
 	}
 
+	/// Whether the box holds words; spaces alone are none.
+	pub(crate) fn has_text(&self, cx: &App) -> bool {
+		!self.text(cx).trim().is_empty()
+	}
+
 	pub(crate) fn has_files(&self) -> bool {
 		!self.tray.is_empty()
 	}

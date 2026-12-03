@@ -151,7 +151,7 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 		let (mut cx, window, frame) = open_in(
 			size(px(width), px(HEIGHT)),
 			|_| with_quiet_space_gap(now, false),
-			Place::Space { id: "spc_span".into(), page: SpacePage::Progress },
+			Place::Space { id: "spc_lin".into(), page: SpacePage::Progress },
 		);
 		settle(&mut cx, window);
 		let undo: crate::kit::popup::OnAction = Rc::new(|_, _| {});
@@ -368,4 +368,27 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 	// 5. Verify Deadlines::default() cleanly hides both overdue and gap cards.
 	let empty = Deadlines::default();
 	assert!(empty.gaps.is_empty() && empty.overdue_asked.is_empty());
+}
+
+#[test]
+fn a_short_space_name_is_never_cut_for_its_new_files_chip() {
+	for (width, _) in WIDTHS {
+		let (mut cx, window, _frame) = open_in(
+			size(px(width), px(HEIGHT)),
+			|_| {
+				let now = clock::now_ms();
+				let mut snapshot = views::with_data(now);
+				if let crate::records::Read::Ready(spaces) = &mut snapshot.spaces {
+					spaces[1].name = "CSE 29".into();
+					spaces[1].found = vec![iso(now - HOUR_MS)];
+				}
+				snapshot
+			},
+			crate::pages::Place::Home,
+		);
+		settle(&mut cx, window);
+		let drawn = cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("cut:home:space-spc_span".into())).map(|found| found.bounds().size.width)).unwrap().expect("the space's name is drawn");
+		let needs = cx.update_window(window, |_, window, cx| crate::kit::words::width_of("CSE 29", crate::kit::words::Role::Section, window, cx)).unwrap();
+		assert!(drawn >= needs - px(0.5), "at {width} the name gets {drawn:?} of the {needs:?} it needs");
+	}
 }

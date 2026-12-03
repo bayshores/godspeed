@@ -104,13 +104,15 @@ pub(crate) fn is_fence_incomplete(raw_source: &str) -> bool {
 }
 
 /// Font database for every `resvg` SVG and Mermaid render: the app's bundled faces, so figure
-/// text matches the page, with the system's fonts behind them for characters those faces lack.
+/// text matches the page, then the system's for characters those lack. usvg takes the first face
+/// in load order that has a missing character, so the signs face loads first.
 static SVG_FONT_DB: LazyLock<(Arc<usvg::fontdb::Database>, String)> = LazyLock::new(|| {
 	let mut db = usvg::fontdb::Database::new();
-	db.load_system_fonts();
+	db.load_font_data(crate::look::fonts::FIGURE_SIGNS.to_vec());
 	for file in crate::look::fonts::FILES {
 		db.load_font_data(file.to_vec());
 	}
+	db.load_system_fonts();
 	let fonts = crate::look::quiet::tokens().fonts;
 	let (ui, mono) = (fonts.ui.to_owned(), fonts.mono.to_owned());
 	db.set_sans_serif_family(ui.clone());
@@ -358,5 +360,20 @@ mod tests {
 		let id = db.query(&Query { families: &[Family::Name("system-ui"), Family::SansSerif], ..Query::default() }).expect("a face for sans-serif");
 		let face = db.face(id).expect("the face");
 		assert!(face.families.iter().any(|(name, _)| name == ui), "sans-serif drew {:?}", face.families);
+	}
+
+	#[test]
+	fn a_sign_the_page_face_lacks_leaves_the_rest_of_its_label_alone() {
+		let fontdb = super::shared_svg_fonts().0.clone();
+		let opts = usvg::Options { font_family: String::new(), fontdb, ..usvg::Options::default() };
+		let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="40"><text x="4" y="24" font-size="16">step, each k ≥ 4</text></svg>"#;
+		let tree = usvg::Tree::from_str(svg, &opts).expect("the figure parses");
+		let Some(usvg::Node::Text(text)) = tree.root().children().first() else { panic!("the label is text") };
+		let face_of = |wanted: &str| {
+			let glyph = text.layouted().iter().flat_map(|span| &span.positioned_glyphs).find(|glyph| glyph.text == wanted).expect("the glyph is laid out");
+			tree.fontdb().face(glyph.font).map(|face| face.families[0].0.clone()).unwrap_or_default()
+		};
+		let ui = crate::look::quiet::tokens().fonts.ui;
+		assert_eq!([face_of("k"), face_of("≥")], [ui.to_owned(), "Figure Signs".to_owned()]);
 	}
 }

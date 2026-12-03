@@ -9,7 +9,7 @@ use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
 
 use super::turn::TurnParts;
 use crate::derive::ideas::{Idea, IdeaGroup};
-use crate::derive::lesson::idea_words;
+use crate::derive::lesson::{idea_words, is_warm_up, open_problem_name};
 use crate::kit::ideas_card::ideas_card;
 use crate::kit::pencil::print_reveal;
 use crate::kit::words::{Role, Words};
@@ -33,8 +33,8 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 		let group = IdeaGroup { name: "Try asking".into(), ideas: TRY_ASKING.iter().map(|line| Idea { line: (*line).into(), needs: None }).collect() };
 		let pick = Rc::new(move |line: SharedString, _: &mut Window, cx: &mut App| {
 			page.update(cx, |page, cx| {
-				let open = page.homework.open_problem.as_ref().map(|problem| problem.number.as_deref());
-				page.say(idea_words(&line, open).into(), cx);
+				let open = page.homework.open_problem.as_ref().map(|problem| open_problem_name(problem.number.as_deref(), is_warm_up(problem.number.as_deref(), page.has_problem_list())));
+				page.say(idea_words(&line, open.as_deref()).into(), cx);
 			});
 		});
 		ideas_card(PAGE, vec![group], pick, window, cx)
@@ -84,7 +84,7 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 		let retry = RowKey { thing: "retry", words: "Try again".into(), bright: parts.view.retry_bright, off: false, on_press: Rc::new(move |_, cx| page.update(cx, LessonPage::retry)) };
 		Failure { sentence: sentence.clone(), retry: Some(retry) }
 	});
-	writing_row(WritingRow { page: PAGE, writing: parts.writing.clone().into_any_element(), leading: ideas, trailing, failure, dim: false }, window, cx)
+	writing_row(WritingRow { page: PAGE, writing: parts.writing.clone(), leading: ideas, trailing, failure, dim: false }, window, cx)
 }
 
 /// The line of what comes next, beside the keys: cut to its room, except the last topic's, which

@@ -25,6 +25,7 @@ use crate::derive::lesson::Verdict;
 use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
 use crate::records::lesson::{StreamEvent, parse_sse_line, read_lesson, read_work, saved_title};
+use crate::records::lesson_sheets::next_problem;
 use crate::records::lesson_questions::{build_choice_answer, build_code_answer, build_written_answer};
 use crate::writing::TypedMath;
 use crate::writing::attachments::DraftAttachment;
@@ -521,9 +522,7 @@ impl LessonPage {
 						Ok(Ok(KeepGoing::Kept { opener: true, .. })) | Ok(Ok(KeepGoing::Kept { running: true, .. })) => {
 							page.reload_chat(chat_id, cx);
 						}
-						Ok(Ok(KeepGoing::Kept { opener: false, running: false })) => {
-							page.dispatch_turn_input(ChatInput::Next, Vec::new(), TurnCause::Next, cx);
-						}
+						Ok(Ok(KeepGoing::Kept { opener: false, running: false })) => page.send_go_ahead(cx),
 						Ok(Ok(KeepGoing::UnknownLesson)) => {
 							page.failure = Some(SharedString::from("Couldn't find this lesson."));
 							cx.notify();
@@ -542,7 +541,16 @@ impl LessonPage {
 			);
 			return;
 		}
-		self.dispatch_turn_input(ChatInput::Next, Vec::new(), TurnCause::Next, cx);
+		self.send_go_ahead(cx);
+	}
+
+	/// The go-ahead does what its key says: in a lesson with a problem list it opens the next
+	/// problem ("Start problem 3"), never a warm-up in its place; otherwise it asks for the next step.
+	fn send_go_ahead(&mut self, cx: &mut Context<Self>) {
+		match next_problem(&self.homework.problem_list).map(|problem| problem.number.to_string()) {
+			Some(number) => self.dispatch_turn_input(ChatInput::Open { number }, Vec::new(), TurnCause::OpenProblem, cx),
+			None => self.dispatch_turn_input(ChatInput::Next, Vec::new(), TurnCause::Next, cx),
+		}
 	}
 
 	/// Sends the opening prompt (and any attachments added on the Study page) owed by a newly

@@ -16,6 +16,11 @@ use gpui_kit::{App, Pixels};
 /// Monaspace Neon Regular, also drawn from its outlines where text is turned sideways.
 pub(crate) const MONO_REGULAR: &[u8] = include_bytes!("../../fonts/monaspace-neon/MonaspaceNeon-Regular.otf");
 
+/// Signs Literata lacks (≥, →, ∈), cut from STIX Two Math with no letters or digits, for figures
+/// only. usvg swaps a whole label to a fallback face that has all its characters, so a face with
+/// only signs keeps the label's letters in Literata.
+pub(crate) const FIGURE_SIGNS: &[u8] = include_bytes!("../../fonts/figure-signs/FigureSigns-Regular.ttf");
+
 /// Every bundled face, also loaded into the figure renderer's font list so figures share the page's faces.
 pub(crate) const FILES: [&[u8]; 12] = [
 	include_bytes!("../../fonts/literata/Literata-Light.ttf"),

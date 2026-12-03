@@ -18,6 +18,7 @@ use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::reg;
 use crate::look::ActiveLook as _;
+use crate::look::compose::is_short;
 use crate::motion::Travel;
 use crate::pages::lesson::{Answer, Asking, LessonPage, Waits};
 use crate::pages::lesson_state::BoxView;
@@ -81,11 +82,11 @@ pub(crate) fn above(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Opt
 /// kind tag under it, its choices or drawn answer, and the `"Stuck?"` row.
 fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Option<Key>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
 	let tokens = &cx.look().tokens;
-	let short = asking.question.question.len() <= 140;
+	let big = asking.question.question.len() <= 140 && !is_short(window);
 	let own_wide = parts.docked.is_none() && window.viewport_size().width >= px(1280.);
-	let (q_size, q_line) = if short && own_wide {
+	let (q_size, q_line) = if big && own_wide {
 		(px(34.), px(44.))
-	} else if short {
+	} else if big {
 		(px(28.), px(36.))
 	} else {
 		(px(22.), px(31.))
