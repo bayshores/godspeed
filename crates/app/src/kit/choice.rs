@@ -9,7 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, ClickEvent, ElementId, KeyDownEvent, MouseButton, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::keys::{Key, KeyKind};
-use super::menu::{self, MenuItem, MenuLead};
+use super::menu::{self, MenuEnd, MenuItem};
 use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
@@ -232,6 +232,8 @@ impl Selectable for SelectTrigger {
 	}
 }
 
+impl super::popup::Trigger for SelectTrigger {}
+
 impl RenderOnce for SelectTrigger {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
 		let (height, fill_open, radius, ring_color, move_hover) = {
@@ -292,10 +294,9 @@ fn select_with(spec: SelectSpec, fill_rest: gpui_kit::Hsla, on_pick: OnPickIndex
 			let on_pick = on_pick.clone();
 			MenuItem {
 				id: opt.id,
-				lead: if spec.picked == Some(index) { MenuLead::Pixel(PixelGlyph::Check) } else { MenuLead::Blank },
+				square: None,
+				end: (spec.picked == Some(index)).then_some(MenuEnd::Picked),
 				label: opt.label,
-				hint: None,
-				tip: None,
 				danger: false,
 				on_pick: Rc::new(move |window, cx| on_pick(index, window, cx)),
 			}

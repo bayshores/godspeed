@@ -16,7 +16,7 @@ use super::progress::PAGE;
 use crate::frame::go_to;
 use crate::kit::field::field;
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::menu::{self, MenuItem, MenuLead};
+use crate::kit::menu::{self, MenuItem};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup;
 use crate::kit::sheet::sheet;
@@ -116,37 +116,33 @@ pub(super) fn lesson_more_menu(model: &ProgressModel, spec: LessonMenuSpec<'_>, 
 	let items = vec![
 		MenuItem {
 			id: "lesson-rename".into(),
-			lead: MenuLead::Icon(IconName::Pencil),
+			square: None,
 			label: "Rename".into(),
-			hint: None,
-			tip: None,
+			end: None,
 			danger: false,
 			on_pick: Rc::new(move |window, cx| p_ren.update(cx, |p, cx| p.start_rename(id_ren.clone(), title_ren.clone(), window, cx))),
 		},
 		MenuItem {
 			id: "lesson-export".into(),
-			lead: MenuLead::Icon(IconName::Download),
+			square: None,
 			label: "Export as Markdown".into(),
-			hint: None,
-			tip: None,
+			end: None,
 			danger: false,
 			on_pick: Rc::new(move |_, cx| p_exp.update(cx, |p, cx| p.export_lesson(id_exp.clone(), cx))),
 		},
 		MenuItem {
 			id: "lesson-move".into(),
-			lead: MenuLead::Icon(IconName::FolderInput),
+			square: None,
 			label: "Move to another space".into(),
-			hint: None,
-			tip: None,
+			end: None,
 			danger: false,
 			on_pick: Rc::new(move |window, cx| p_mov.update(cx, |p, cx| p.open_move_lesson(id_mov.clone(), title_mov.clone(), window, cx))),
 		},
 		MenuItem {
 			id: "lesson-delete".into(),
-			lead: MenuLead::Icon(IconName::Trash),
+			square: None,
 			label: "Delete".into(),
-			hint: None,
-			tip: None,
+			end: None,
 			danger: true,
 			on_pick: Rc::new(move |window, cx| p_del.update(cx, |p, cx| p.open_delete_lesson(id_del.clone(), title_del.clone(), window, cx))),
 		},

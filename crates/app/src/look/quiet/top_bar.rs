@@ -25,7 +25,7 @@ use crate::kit::cheat_sheet::head::cheat_sheet_bar_crumb;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::pixel;
-use crate::kit::popup;
+use crate::kit::popup::{self, Bar};
 use crate::kit::scroll_edges::edge_fades;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -164,7 +164,11 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 	let window_buttons = window_keys(window, cx);
 
 	if two_lines {
+		// Each line is a bar of its own to the pop-ups, so a page word's menu hangs from its line
+		// and covers the tabs while it is open, as `.lh-bar-actions` does.
+		let (upper, lower) = (popup::bar_span(Bar::TopUpper, window, cx), popup::bar_span(Bar::TopLower, window, cx));
 		let line_one = h_flex()
+			.id(reg(Bar::TopUpper.name()))
 			.w_full()
 			.h(row_h)
 			.items_center()
@@ -173,8 +177,11 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 			.child(drag_spacer())
 			.children(actions)
 			.child(clock_el)
-			.children(window_buttons);
+			.children(window_buttons)
+			.on_prepaint(move |bounds, _, _| upper.set(Some((bounds.top(), bounds.bottom()))))
+			.test_support();
 		let line_two = h_flex()
+			.id(reg(Bar::TopLower.name()))
 			.w_full()
 			.h(row_h)
 			.px(px(2.))
@@ -183,9 +190,11 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 			.children(zoom)
 			.children(files)
 			.children(noise)
-			.child(menu);
+			.child(menu)
+			.on_prepaint(move |bounds, _, _| lower.set(Some((bounds.top(), bounds.bottom()))))
+			.test_support();
 		return v_flex()
-			.id(reg("top-bar"))
+			.id(reg(Bar::Top.name()))
 			.w_full()
 			.h(narrow_h)
 			.flex_none()
@@ -196,8 +205,9 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 			.into_any_element();
 	}
 
+	let span = popup::bar_span(Bar::Top, window, cx);
 	h_flex()
-		.id(reg("top-bar"))
+		.id(reg(Bar::Top.name()))
 		.w_full()
 		.h(row_h)
 		.flex_none()
@@ -213,6 +223,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 		.child(menu)
 		.child(clock_el)
 		.children(window_buttons)
+		.on_prepaint(move |bounds, _, _| span.set(Some((bounds.top(), bounds.bottom()))))
 		.test_support()
 		.into_any_element()
 }

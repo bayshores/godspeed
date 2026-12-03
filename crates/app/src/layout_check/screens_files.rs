@@ -236,6 +236,24 @@ fn check_groups_pick_and_search_across_widths() {
 		let tab_breaches = tab_order::check_reach(&mut cx, window, &frame);
 		assert!(tab_breaches.is_empty(), "Files Groups tab reach at {window_width}:\n{}", tab_breaches.join("\n"));
 
+		// A file's menu floats off its row; the linked folder card hangs from its word in the bar.
+		if window_width == 1500. {
+			for (popup, region, picture) in [("file-row:f_lec1", "menu:file-row:f_lec1", "files-row-menu-1500"), ("files-linked-folder", "card:files-linked-folder", "linked-folder-card-1500")] {
+				assert!(cx.update_window(window, |_, window, cx| crate::kit::popup::open(popup, window, cx)).unwrap(), "{popup} did not open");
+				settle(&mut cx, window);
+				assert!(cx.update_window(window, |_, window, _| window.try_find(reg(region)).is_some()).unwrap(), "{region} missing");
+				let hanging = cx.update_window(window, |_, window, _| {
+					let found = rules::Found::all(&window.elements());
+					[rules::hanging(&found, window.viewport_size()), rules::key_in_sight(&found)].concat()
+				})
+				.unwrap();
+				assert!(hanging.is_empty(), "{popup}:\n{}", hanging.join("\n"));
+				headless::picture(&mut cx, window, picture);
+				cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+				settle(&mut cx, window);
+			}
+		}
+
 		// Pick two files -> PickedBar appears with names and bright Study key.
 		click_in_sight(&mut cx, window, ctl("files", "pick-f_lec1"));
 		settle(&mut cx, window);

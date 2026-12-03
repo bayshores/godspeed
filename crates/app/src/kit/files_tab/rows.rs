@@ -3,7 +3,6 @@
 
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -18,7 +17,7 @@ use crate::kit::marks::check_box;
 use crate::frame::{Frame, go_to};
 use crate::kit::fold::{self, FoldSpec};
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::menu::{self, MenuItem, MenuLead};
+use crate::kit::menu::{self, MenuItem};
 use crate::kit::marks::step_blocks;
 use crate::kit::meters::meter;
 use crate::kit::pixel;
@@ -281,8 +280,8 @@ fn row_state_slot(ctx: RowContext<'_>, file: &SpaceFile, state: &FileRowState, w
 	}
 }
 
-fn row_menu_item(id: String, icon: IconName, label: impl Into<SharedString>, danger: bool, on_pick: impl Fn(&mut Window, &mut App) + 'static) -> MenuItem {
-	MenuItem { id: id.into(), lead: MenuLead::Icon(icon), label: label.into(), hint: None, tip: None, danger, on_pick: Rc::new(on_pick) }
+fn row_menu_item(id: String, label: impl Into<SharedString>, danger: bool, on_pick: impl Fn(&mut Window, &mut App) + 'static) -> MenuItem {
+	MenuItem { id: id.into(), square: None, label: label.into(), end: None, danger, on_pick: Rc::new(on_pick) }
 }
 
 fn row_more_menu(page: &Entity<FilesPage>, file: &SpaceFile, disabled: bool, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -291,45 +290,45 @@ fn row_more_menu(page: &Entity<FilesPage>, file: &SpaceFile, disabled: bool, win
 	let mut items = Vec::new();
 	if can_build_facts(file) {
 		let (p, id) = (page.clone(), file.id.clone());
-		items.push(row_menu_item(format!("build-{}", file.id), IconName::Check, "Build facts", false, move |_, cx| p.update(cx, |p, cx| p.build_facts(id.clone(), cx))));
+		items.push(row_menu_item(format!("build-{}", file.id), "Build facts", false, move |_, cx| p.update(cx, |p, cx| p.build_facts(id.clone(), cx))));
 	}
 	{
 		let (p, f) = (page.clone(), file.clone());
-		items.push(row_menu_item(format!("move-{}", file.id), IconName::ArrowRight, format!("Move to {}", kind_title(other)), false, move |window, cx| {
+		items.push(row_menu_item(format!("move-{}", file.id), format!("Move to {}", kind_title(other)), false, move |window, cx| {
 			p.update(cx, |p, cx| p.set_kind(f.clone(), other, window, cx));
 		}));
 	}
 	if can_retry(file) {
 		let (p, id) = (page.clone(), file.id.clone());
-		items.push(row_menu_item(format!("retry-{}", file.id), IconName::Undo2, "Retry", false, move |_, cx| p.update(cx, |p, cx| p.retry_file(id.clone(), cx))));
+		items.push(row_menu_item(format!("retry-{}", file.id), "Retry", false, move |_, cx| p.update(cx, |p, cx| p.retry_file(id.clone(), cx))));
 	}
 	{
 		let (p, name) = (page.clone(), file.name.to_string());
-		items.push(row_menu_item(format!("copy-name-{}", file.id), IconName::Copy, "Copy file name", false, move |_, cx| {
+		items.push(row_menu_item(format!("copy-name-{}", file.id), "Copy file name", false, move |_, cx| {
 			let frame = p.read(cx).frame.clone();
 			crate::pages::files_state::copy_with_notice(&frame, name.clone(), "Copied file name", cx);
 		}));
 	}
 	{
 		let (p, f) = (page.clone(), file.clone());
-		items.push(row_menu_item(format!("copy-path-{}", file.id), IconName::Copy, "Copy path", false, move |_, cx| p.update(cx, |p, cx| p.copy_file_path(&f, cx))));
+		items.push(row_menu_item(format!("copy-path-{}", file.id), "Copy path", false, move |_, cx| p.update(cx, |p, cx| p.copy_file_path(&f, cx))));
 	}
 	{
 		let (p, rel) = (page.clone(), if file.origin == FileOrigin::Linked { file.path.to_string() } else { file.name.to_string() });
-		items.push(row_menu_item(format!("mention-{}", file.id), IconName::MessageCircle, "Mention in chat", false, move |_, cx| {
+		items.push(row_menu_item(format!("mention-{}", file.id), "Mention in chat", false, move |_, cx| {
 			let frame = p.read(cx).frame.clone();
 			crate::pages::files_state::mention_in_chat(&frame, &rel, cx);
 		}));
 	}
 	{
 		let (p, id) = (page.clone(), file.id.clone());
-		items.push(row_menu_item(format!("show-{}", file.id), IconName::FolderOpen, format!("Show in {}", file_browser_name()), false, move |_, cx| {
+		items.push(row_menu_item(format!("show-{}", file.id), format!("Show in {}", file_browser_name()), false, move |_, cx| {
 			p.update(cx, |p, cx| p.reveal_space_file(&id, cx));
 		}));
 	}
 	if can_remove(file) {
 		let (p, f) = (page.clone(), file.clone());
-		items.push(row_menu_item(format!("remove-{}", file.id), IconName::Trash, "Remove", true, move |window, cx| {
+		items.push(row_menu_item(format!("remove-{}", file.id), "Remove", true, move |window, cx| {
 			p.update(cx, |p, cx| p.ask_confirm(FileConfirm::Remove(f.clone()), window, cx));
 		}));
 	}

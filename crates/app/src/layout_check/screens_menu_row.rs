@@ -30,9 +30,10 @@ fn show_row(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity
 
 fn check_region(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &str, label: &str) {
 	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+	let hanging = [rules::hanging(&found, viewport), rules::key_in_sight(&found)].concat();
 	let part = rules::within(found, region);
 	assert!(!part.is_empty(), "{label}: region {region} not drawn");
-	let breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part), rules::hollow_boxes(&part)].concat();
+	let breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part), rules::hollow_boxes(&part), hanging].concat();
 	assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
 }
 
@@ -60,6 +61,7 @@ fn menu_row_sits_above_the_top_bar_opens_its_menus_and_hides_on_esc_and_a_pick()
 
 		show_row(&mut cx, window, &frame);
 		click_and_settle(&mut cx, window, ctl("menu-row", "help"));
+		press(&mut cx, window, "down");
 		press(&mut cx, window, "enter");
 		assert!(!shows(&mut cx, window, reg("menu-row")), "{width}: a pick did not hide the row");
 		assert!(shows(&mut cx, window, reg("dialog:shortcuts")), "{width}: Help, Keyboard Shortcuts did not open the list");

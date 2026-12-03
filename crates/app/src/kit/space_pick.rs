@@ -9,7 +9,7 @@ use gpui_kit::{Anchor, AnyElement, App, SharedString, Window, div, px};
 
 use super::keys::{Key, KeyKind};
 use super::marks::square;
-use super::menu::{self, MenuItem, MenuLead};
+use super::menu::{self, MenuItem};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
 use super::ctl;
@@ -46,10 +46,9 @@ pub(crate) fn space_pick(
 		let pick = pick.clone();
 		MenuItem {
 			id: format!("{id}-none").into(),
-			lead: MenuLead::Blank,
+			square: None,
 			label: "No space".into(),
-			hint: None,
-			tip: None,
+			end: None,
 			danger: false,
 			on_pick: Rc::new(move |window, cx| pick(None, window, cx)),
 		}

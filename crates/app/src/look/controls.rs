@@ -14,6 +14,8 @@ pub(crate) struct MenuLook {
 	/// Between its edge and its rows.
 	pub(crate) padding: Pixels,
 	pub(crate) row: Pixels,
+	/// A row's empty sides.
+	pub(crate) side: Pixels,
 	/// A row under the pointer or the keys.
 	pub(crate) row_hover: Hsla,
 	pub(crate) width: Pixels,

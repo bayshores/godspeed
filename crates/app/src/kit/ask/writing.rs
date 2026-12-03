@@ -3,14 +3,13 @@
 
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, SharedString, Window, px};
 
 use super::PAGE;
 use crate::derive::talk::TalkRetry;
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::menu::{self, MenuItem, MenuLead};
+use crate::kit::menu::{self, MenuEnd, MenuItem};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::{self, Failure, RowKey, WritingRow, row_key};
@@ -71,10 +70,9 @@ fn model_key(model: &AskModel, window: &mut Window, cx: &mut App) -> Option<AnyE
 			let (ask, next_id) = (model.ask.clone(), SharedString::from(option.id.clone()));
 			MenuItem {
 				id: SharedString::from(format!("ask-model-{at}")),
-				lead: if picked { MenuLead::Icon(IconName::Check) } else { MenuLead::Blank },
+				square: None,
+				end: picked.then_some(MenuEnd::Picked),
 				label: option.name.clone().into(),
-				hint: None,
-				tip: None,
 				danger: false,
 				on_pick: Rc::new(move |_, cx| ask.update(cx, |page, cx| page.pick_model(next_id.clone(), cx))),
 			}
@@ -83,10 +81,9 @@ fn model_key(model: &AskModel, window: &mut Window, cx: &mut App) -> Option<AnyE
 			let (ask, level) = (model.ask.clone(), choice.level.clone().map(SharedString::from));
 			MenuItem {
 				id: SharedString::from(format!("ask-effort-{at}")),
-				lead: if at == model.effort_picked { MenuLead::Icon(IconName::Check) } else { MenuLead::Blank },
+				square: None,
+				end: (at == model.effort_picked).then_some(MenuEnd::Picked),
 				label: choice.label.clone().into(),
-				hint: None,
-				tip: None,
 				danger: false,
 				on_pick: Rc::new(move |_, cx| ask.update(cx, |page, cx| page.pick_effort(level.clone(), cx))),
 			}
