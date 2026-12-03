@@ -74,13 +74,15 @@ fn model_list(models: &Json) -> Vec<Model> {
 }
 
 /// The `default` row's name, which names the model it runs ("Default (Opus 5.5)"), since its own
-/// ("Default (recommended)") does not: the listed model it resolves to, else the model its
-/// description starts with ("Opus 5.5 · Best for everyday, complex tasks"), else "Default".
+/// ("Default (recommended)") does not: the model its description starts with ("Opus 5.5 · Best for
+/// everyday, complex tasks"), else the name of the listed row it resolves to, else "Default".
 fn default_row_name(row: &Json, items: &[Json]) -> String {
-	let resolved = row["resolvedModel"].as_str().filter(|id| !id.is_empty());
-	let listed = resolved.and_then(|id| items.iter().find(|model| model["value"].as_str() != Some(OWN_DEFAULT) && model["resolvedModel"].as_str() == Some(id))).and_then(|model| model["displayName"].as_str());
-	let described = || row["description"].as_str().and_then(|text| text.split_once(" · ")).map(|(name, _)| name.trim());
-	listed.or_else(described).filter(|name| !name.is_empty()).map_or_else(|| "Default".to_owned(), default_name)
+	let described = row["description"].as_str().and_then(|text| text.split_once(" · ")).map(|(name, _)| name.trim());
+	let listed = || {
+		let resolved = row["resolvedModel"].as_str().filter(|id| !id.is_empty())?;
+		items.iter().find(|model| model["value"].as_str() != Some(OWN_DEFAULT) && model["resolvedModel"].as_str() == Some(resolved))?["displayName"].as_str()
+	};
+	described.filter(|name| !name.is_empty()).or_else(listed).filter(|name| !name.is_empty()).map_or_else(|| "Default".to_owned(), default_name)
 }
 
 /// Whether an SDK message says Claude Code's sign-in was refused.
