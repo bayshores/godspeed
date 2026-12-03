@@ -29,11 +29,11 @@ I was using Claude to study for discrete math and kept going in circles. I'd get
 
 So godspeed keeps all of that outside the chat. Your lessons, your answers, how sure you were on each one, and a graph of what you actually know all live in the app, and your agent teaches from that instead of from a blank chat.
 
-## What using it is like
+## How it teaches
 
-You make a space for each thing you're studying (a class, a cert, a language, whatever) and drop your lecture slides, PDFs, notes or recordings in it. Add your deadlines and Home shows what's coming up. Hit Study and the teacher figures out where your understanding stops, then goes one step at a time from there, quoting your own lecture and drawing plots when it helps. You guess before it tells you, say how sure you are, and then answer a question on your own to show you got it. Old questions come back later when they're due.
+Each thing you study gets its own space with your slides, PDFs, notes and lecture recordings, so the teacher works from your actual class and not from whatever it thinks the topic is. It starts by working out where your understanding stops and builds up from there one step at a time. You guess before it explains and say how sure you are, which is how it catches the stuff you think you know but don't. Old questions come back when they're due, and godspeed grades those itself so they don't cost you any tokens.
 
-There's also homework help that gives hints but never the answer, mock exams, cheat sheets your agent makes as a PDF, a calculator in every text box, and brown noise if you want it.
+Homework mode gives hints but won't hand you the answer, and there are mock exams and cheat sheets too.
 
 <table>
   <tr>
@@ -48,13 +48,11 @@ There's also homework help that gives hints but never the answer, mock exams, ch
 
 ![How godspeed works: you study in the godspeed app, your own agent teaches inside it, and your data stays on your computer](docs/assets/how-godspeed-works.png)
 
-## Getting it running
+## Good to know
 
-Grab it from the buttons up top and it keeps itself updated after that. You need macOS 14 or newer on a Mac, and Claude Code 2.1.331+ or Codex 0.169.0+. Open it, pick your agent under **Your teacher**, and it checks that it's installed and signed in. Your agent runs in its own `~/godspeed` folder without your other plugins and MCP servers, so it stays out of your normal chats and doesn't burn tokens on stuff it doesn't need.
+You need Claude Code 2.1.331+ or Codex 0.169.0+, and macOS 14 or newer on a Mac. Windows will warn you that the app isn't signed yet (More info, then Run anyway), and Linux also has a [.deb](https://github.com/bayshores/godspeed/releases/latest/download/godspeed-linux-x64.deb).
 
-On Windows you'll get a "Windows protected your PC" warning since the app isn't signed there yet, just click **More info** and then **Run anyway**. On Linux there's also a [.deb](https://github.com/bayshores/godspeed/releases/latest/download/godspeed-linux-x64.deb) if you'd rather not use the AppImage.
-
-Everything you make stays on your computer as plain files, and there's no account or subscription. It isn't offline though, since your agent still talks to Claude or OpenAI like it normally would. Anything big your agent wants to do (run a command, change files, rework a space) waits for you to allow it first.
+godspeed runs your agent in its own `~/godspeed` folder without your plugins and MCP servers, so lessons stay out of your normal chats and don't drag extra tokens along. Everything stays on your computer as plain files with no account, but it isn't offline, since your agent still talks to Claude or OpenAI like it normally does.
 
 ## Where it came from
 
