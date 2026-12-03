@@ -21,7 +21,7 @@ import {
 } from "../../scripts/gpui-package-common.mjs";
 import { MAX_GLIBC, MAX_GLIBCXX, checkGlibcVersions } from "../../scripts/gpui-package-linux.mjs";
 import { APPLE_OUTAGE } from "../../scripts/gpui-package-mac.mjs";
-import { KNOWN_ON_LINUX, LESSON_CHECKS, resolveSmokeTarget, selfTestVerdict } from "../../scripts/gpui-smoke.mjs";
+import { HEADLESS_STOP, KNOWN_ON_LINUX, LESSON_CHECKS, resolveSmokeTarget, selfTestVerdict } from "../../scripts/gpui-smoke.mjs";
 import { assetPlan, handOverZip } from "../../scripts/release-assets.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
@@ -215,6 +215,9 @@ describe("standalone GPUI packaging templates and naming", () => {
 		const browser = `${pass}\nself-test: FAIL: ${KNOWN_ON_LINUX[0]}: cannot show Probe in a browser`;
 		assert.equal(selfTestVerdict(browser, 1, { platform: "linux" }), null);
 		assert.match(selfTestVerdict(browser, 1, { platform: "win32" }) ?? "", /failed 1 check/, "known only on Linux");
+		assert.equal(selfTestVerdict(HEADLESS_STOP, 1, { platform: "win32", noWindows: true }), null, "a runner without windows stops at the first window");
+		assert.match(selfTestVerdict(HEADLESS_STOP, 1, { platform: "win32" }) ?? "", /failed 1 check/, "only a run told so");
+		assert.match(selfTestVerdict(`${HEADLESS_STOP}\n${browser}`, 1, { platform: "win32", noWindows: true }) ?? "", /failed 2 check/);
 	});
 
 	it("resolves native libraries from .stage, .dev-resources, and a linked worktree's main checkout", () => {
