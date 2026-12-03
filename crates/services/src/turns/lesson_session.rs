@@ -6,8 +6,9 @@
 //! which gets the summary and the kept tail. A session with no hash and nothing seen is a chat
 //! from the teacher's terminal, which goes on as it is. An open session stays open between turns
 //! and closes after 10 idle minutes. A reasoning effort the model does not offer is not sent, so
-//! the model's own default runs. Where the agent names its default (Codex), a new or resumed
-//! session is sent it, since a resumed one would otherwise keep the effort it last had.
+//! the model's own default runs. Where the agent names that default (Codex) and the model offers
+//! it, a new or resumed session is sent it, since a resumed one would otherwise keep the effort it
+//! last had.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -136,10 +137,10 @@ impl SessionPlan {
 }
 
 /// The effort a session is given: `wanted` when `model` offers it, else the model's own default
-/// where the agent names it. None leaves the agent to run its default.
+/// where the agent names one the model offers. None leaves the agent to run its default.
 fn given_effort(model: Option<&Model>, wanted: Option<&str>) -> Option<String> {
 	let model = model?;
-	wanted.filter(|wanted| model.offers(wanted)).map(str::to_owned).or_else(|| model.default_effort.clone())
+	[wanted, model.default_effort.as_deref()].into_iter().flatten().find(|level| model.offers(level)).map(str::to_owned)
 }
 
 /// The effort the plan's turn gives its session. Claude Code names no default, so with no effort
@@ -207,13 +208,13 @@ async fn open(app: &App, plan: &SessionPlan, opening: Opening) -> Result<Opened,
 	let effort = effort_for(plan).await;
 	let effort = effort.as_deref();
 	if let Some((id, seen)) = plan.goes_on().filter(|_| opening == Opening::GoOn) {
+		// A kept session holds what it took: a change it refused is tried again next turn.
 		let (session, resumed) = match kept(app, chat_id, id, model, effort) {
 			Some(session) => (Ok(session), false),
-			None => (plan.runtime.open(plan.spec(effort, Some(id))).await.map(Arc::new), true),
+			None => (plan.runtime.open(plan.spec(effort, Some(id))).await.map(Arc::new).inspect(|session| keep(app, plan, effort, session)), true),
 		};
 		match session {
 			Ok(session) => {
-				keep(app, plan, effort, &session);
 				// A terminal chat resumed here hears where the learner is now, like a new session.
 				return Ok(Opened { session, input: plan.input(seen, resumed && seen.is_none()), knew: true });
 			}
@@ -273,6 +274,7 @@ mod tests {
 		assert_eq!(given(Some(&codex), None).as_deref(), Some("medium"));
 		assert_eq!(given(Some(&model(&["low", "high"], None)), Some("max")), None, "Claude Code names no default");
 		assert_eq!(given(Some(&model(&[], None)), Some("high")), None, "a model that takes no effort");
+		assert_eq!(given(Some(&model(&[], Some("low"))), None), None, "nor its named default, which it does not offer");
 		assert_eq!(given(None, Some("high")), None, "a model the agent did not list");
 	}
 }

@@ -35,7 +35,7 @@ impl Model {
 const LIST_MS: i64 = 15_000;
 
 impl Runtime {
-	/// The agent's models, asked now. The list is kept for `model`.
+	/// The agent's models, asked now. The answer, a failure too, is kept for `model`.
 	pub async fn models(&self) -> Result<Vec<Model>, String> {
 		let listing = async {
 			match self.connection().await? {
@@ -43,17 +43,20 @@ impl Runtime {
 				Connection::Claude(claude) => claude.models().await,
 			}
 		};
-		let models = clock::within(LIST_MS, listing).await.unwrap_or_else(|| Err("the agent took too long to list its models".to_owned()))?;
+		let models = clock::within(LIST_MS, listing).await.unwrap_or_else(|| Err("the agent took too long to list its models".to_owned()));
 		*self.listed.lock() = Some(models.clone());
-		Ok(models)
+		models
 	}
 
 	/// The model `id` names, or the agent's default for None, from the last list. The agent is
-	/// asked only when nothing was listed yet: Claude Code starts a program to answer.
+	/// asked only when nothing was listed yet, since Claude Code starts a program to answer. After
+	/// a failed list no model is found and the agent is not asked again, so a turn never waits on
+	/// it twice; listing again from Settings or Ask tries anew.
 	pub async fn model(&self, id: Option<&str>) -> Result<Option<Model>, String> {
 		let listed = self.listed.lock().clone();
 		let models = match listed {
-			Some(models) => models,
+			Some(Ok(models)) => models,
+			Some(Err(_)) => return Ok(None),
 			None => self.models().await?,
 		};
 		Ok(Model::find(&models, id).cloned())

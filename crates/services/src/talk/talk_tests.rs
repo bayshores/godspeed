@@ -3,10 +3,11 @@
 
 use gs_base::{clock, fsx};
 use gs_core::messages::input_events::{ChatInput, TurnInput};
+use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json};
 use gs_runtime::fake::FakeStep;
 
-use super::{create_talk_chat, earlier_words, set_talk_effort, set_talk_model, talk_chats, talk_effort};
+use super::{create_talk_chat, earlier_words, set_talk_effort, set_talk_model, talk_chats, talk_effort, talk_model};
 use crate::app::agent_folder::{agent_folder, set_agent_efforts, set_agent_models};
 use crate::turns::chat_handler::handle_chat_input;
 use crate::turns::stand_in::{Lesson, bash, lesson, text, tool};
@@ -96,6 +97,8 @@ async fn a_chat_lists_the_model_its_next_reply_runs_on() {
 	assert_eq!(listed(&picked), json!("claude-opus-5-5"), "picked before the chat was made");
 	assert!(create_talk_chat(&fx.app, "Hi", Some("two\nlines"), None, None).is_err());
 	fx.app.stores.chats.set_agent_session(&picked, &json!({ "agent": "codex", "id": "thread-1" })).unwrap();
+	assert_eq!(listed(&picked), json!("claude-opus-5-5"), "picked on this agent, whatever its session is on");
+	fx.app.stores.chats.set_chat_model(&picked, "gpt-6-luna", FolderAgent::Codex).unwrap();
 	assert_eq!(listed(&picked), json!("claude-sonnet-5-5"), "a pick made on the other agent is not sent to this one");
 }
 
@@ -128,6 +131,26 @@ async fn a_talk_chat_sends_an_effort_only_its_model_offers_and_its_own_pick_hold
 	assert_eq!(talk_effort(&fx.app, &made(Some(None)).unwrap()), None, "or with the model's own default over the saved one");
 	assert_eq!(talk_effort(&fx.app, &made(None).unwrap()).as_deref(), Some("high"), "or at the saved effort");
 	assert!(made(Some(Some("two words"))).is_err());
+}
+
+/// A chat last answered on Codex, its model picked there. The learner moves to Claude and picks
+/// an effort: the first reply on Claude runs at it, and the Codex model pick is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pick_made_after_an_agent_switch_holds_for_the_first_reply_on_the_new_agent() {
+	let fx = talk("talk-switch-pick", vec![vec![text("On Claude now.")]]);
+	set_agent_efforts(&fx.app, &json!({ "claude": "high" })).unwrap();
+	let chats = &fx.app.stores.chats;
+	chats.set_chat_model(&fx.chat_id, "gpt-6-luna", FolderAgent::Codex).unwrap();
+	chats.set_agent_session(&fx.chat_id, &json!({ "agent": "codex", "id": "thread-1" })).unwrap();
+	let record = || chats.get_chat(&fx.chat_id).unwrap();
+	assert_eq!(talk_model(&fx.app, &record()), None, "a model picked on Codex is not Claude's");
+
+	set_talk_effort(&fx.app, &fx.chat_id, Some("max")).unwrap();
+	assert_eq!((record()["pickedOn"].clone(), record()["model"].clone()), (json!("claude"), Json::Null), "the Codex pick went");
+	assert_eq!(talk_effort(&fx.app, &record()).as_deref(), Some("max"), "before any turn moved the session");
+	fx.say("Hi").await;
+	fx.settled().await;
+	assert_eq!((opens(&fx)[0]["effort"].clone(), opens(&fx)[0]["model"].clone()), (json!("max"), Json::Null));
 }
 
 #[tokio::test(flavor = "multi_thread")]

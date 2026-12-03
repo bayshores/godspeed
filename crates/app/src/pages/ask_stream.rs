@@ -191,7 +191,7 @@ impl AskPage {
 				if let Ok(read) = result {
 					page.models = read.models;
 					page.default_model = read.saved_model;
-					page.default_effort = read.saved_effort;
+					page.saved_effort = read.saved_effort;
 					cx.notify();
 				}
 			},
@@ -291,9 +291,9 @@ impl AskPage {
 							return;
 						}
 						// What the menu showed for the new chat, until its record is read.
-						page.chat_effort = page.active_effort();
+						(page.chat_model, page.chat_effort) = (page.active_model_id(), page.active_effort());
 						page.chat_id = Some(new_id.clone());
-						page.chat_model = page.spend_next_chat(cx).model;
+						page.spend_next_chat(cx);
 						page.navigate_to_chat(new_id.clone(), cx);
 						page.push_optimistic_user(text.clone(), sent_files);
 						if let Some(app) = page.app.clone() {

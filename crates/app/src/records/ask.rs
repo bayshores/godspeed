@@ -11,7 +11,7 @@ use gs_services::App;
 use gs_services::app::agent_folder::agent_folder_view;
 use gs_services::app::agent_health::health_view;
 use gs_services::app::agent_models::Model;
-use gs_services::talk::{earlier_words, talk_chats, talk_effort};
+use gs_services::talk::{earlier_words, talk_chats, talk_effort, talk_model};
 use gs_services::turns::turn_liveness::is_turn_running;
 use gs_services::turns::turn_runs::turn_failure;
 use gs_services::turns::turn_work::lesson_work;
@@ -166,7 +166,7 @@ pub(crate) fn read_talk_chat(app: &App, chat_id: &str) -> Result<AskChatLoad, St
 	let running = is_turn_running(app, chat_id);
 	let failure = turn_failure(app, chat_id).map(SharedString::from);
 	let desk = read_ask_work(app, chat_id);
-	let model = raw["model"].as_str().filter(|m| !m.is_empty()).map(|m| SharedString::from(m.to_owned()));
+	let model = talk_model(app, &raw).map(SharedString::from);
 	let effort = talk_effort(app, &raw).map(SharedString::from);
 	Ok(AskChatLoad { model, effort, lines, asks_date: asks, running, failure, desk })
 }

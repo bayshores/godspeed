@@ -22,6 +22,7 @@ use gs_core::records::newer_first;
 use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, is_cut_reply, summary_folds_throw};
 use gs_core::messages::phases::{first_phase, phase_at3_lh};
 use gs_core::messages::role::Role;
+use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, Obj, js_number, json, parse};
 use parking_lot::Mutex;
 
@@ -81,8 +82,9 @@ impl ChatStore {
 	}
 
 	/// Starts a talk chat named `title`, on `model` and `effort` (its own pick's saved text) when
-	/// they were picked first and about `space_id` when the learner picked a space, in one write.
-	pub fn create_talk_chat(&self, title: &str, model: Option<&str>, effort: Option<&str>, space_id: Option<&str>) -> Result<Json, String> {
+	/// they were picked first on `agent`, and about `space_id` when the learner picked a space, in
+	/// one write.
+	pub fn create_talk_chat(&self, title: &str, model: Option<&str>, effort: Option<&str>, agent: FolderAgent, space_id: Option<&str>) -> Result<Json, String> {
 		let mut record = new_record(title, &time::iso_now());
 		record.insert("kind", ChatKind::Talk.name());
 		if let Some(model) = model {
@@ -90,6 +92,9 @@ impl ChatStore {
 		}
 		if let Some(effort) = effort {
 			record.insert("effort", effort);
+		}
+		if model.is_some() || effort.is_some() {
+			record.insert(PICKED_ON, agent.name());
 		}
 		if let Some(space_id) = space_id.filter(|id| !id.is_empty()) {
 			record.insert("spaceId", space_id);
@@ -227,13 +232,29 @@ impl ChatStore {
 	}
 
 	/// Sets the talk chat's model, which its next reply runs on. Quiet like a plan save.
-	pub fn set_chat_model(&self, id: &str, model: &str) -> Result<(), String> {
-		self.update(id, |record| set_field(record, "model", model)).map(drop)
+	pub fn set_chat_model(&self, id: &str, model: &str, agent: FolderAgent) -> Result<(), String> {
+		self.set_chat_pick(id, ("model", model), "effort", agent)
 	}
 
-	/// A talk chat's own reasoning effort pick.
-	pub fn set_chat_effort(&self, id: &str, effort: &str) -> Result<(), String> {
-		self.update(id, |record| set_field(record, "effort", effort)).map(drop)
+	/// A talk chat's own reasoning effort pick, made on `agent`.
+	pub fn set_chat_effort(&self, id: &str, effort: &str, agent: FolderAgent) -> Result<(), String> {
+		self.set_chat_pick(id, ("effort", effort), "model", agent)
+	}
+
+	/// Saves one of a talk chat's own picks and the agent it was made on. The `other` pick goes
+	/// when it was made on another agent, whose models and levels differ.
+	fn set_chat_pick(&self, id: &str, (field, value): (&str, &str), other: &str, agent: FolderAgent) -> Result<(), String> {
+		self.update(id, |record| {
+			let elsewhere = picked_on(record).is_some_and(|on| on != agent.name());
+			if let Some(fields) = record.as_obj_mut() {
+				if elsewhere {
+					fields.remove(other);
+				}
+				fields.insert(field, value);
+				fields.insert(PICKED_ON, agent.name());
+			}
+		})
+		.map(drop)
 	}
 
 	/// Saves which agent session holds the lesson (`{agent, id, promptHash, seen}`, null for none).
@@ -368,11 +389,12 @@ fn summarize(id: &str, record: &Json) -> Option<Json> {
 	Some(Json::Obj(summary))
 }
 
-/// A talk chat's list summary: its name, times, model, space, the agent whose session holds it, and
+/// A talk chat's list summary: its name, times, model and the agent it was picked on, space, the
+/// agent whose session holds it, and
 /// whether its newest reply ended whole, neither stopped nor failed (`answered`).
 fn talk_summary(record: &Json) -> Json {
 	let mut summary = Obj::new();
-	for key in ["id", "title", "createdAt", "updatedAt", "kind", "model", "spaceId"] {
+	for key in ["id", "title", "createdAt", "updatedAt", "kind", "model", PICKED_ON, "spaceId"] {
 		summary.insert_present(key, record.get(key));
 	}
 	summary.insert("agent", record["agentSession"]["agent"].clone());
@@ -391,6 +413,14 @@ fn new_record(title: &str, at: &str) -> Obj {
 	record.insert("updatedAt", at);
 	record.insert("messages", Json::Arr(vec![]));
 	record
+}
+
+const PICKED_ON: &str = "pickedOn";
+
+/// The agent a talk chat's own model and effort picks were made on: `pickedOn`, or for a chat
+/// saved before that field, the agent its session is on. None: they hold on either agent.
+pub fn picked_on(record: &Json) -> Option<&str> {
+	record[PICKED_ON].as_str().or_else(|| record["agentSession"]["agent"].as_str()).or_else(|| record["agent"].as_str())
 }
 
 fn set_field(record: &mut Json, key: &str, value: impl Into<Json>) {
@@ -590,18 +620,18 @@ mod tests {
 	#[test]
 	fn a_talk_chat_keeps_its_space_and_stays_out_of_that_spaces_lessons() {
 		let fx = Fixture::new();
-		let talk = fx.store.create_talk_chat("What is due?", None, None, Some("sp_1")).unwrap();
+		let talk = fx.store.create_talk_chat("What is due?", None, None, FolderAgent::Claude, Some("sp_1")).unwrap();
 		assert_eq!(talk["spaceId"], json!("sp_1"));
 		assert_eq!(fx.store.list_talk_chats()[0]["spaceId"], json!("sp_1"));
 		assert!(fx.store.list_space_chats("sp_1").is_empty(), "a chat is not one of the space's lessons");
-		let none = fx.store.create_talk_chat("Hi", None, None, Some("")).unwrap();
+		let none = fx.store.create_talk_chat("Hi", None, None, FolderAgent::Claude, Some("")).unwrap();
 		assert!(none["spaceId"].is_null(), "an empty id is No space");
 	}
 
 	#[test]
 	fn a_talk_chat_is_answered_when_its_newest_reply_ended_whole() {
 		let fx = Fixture::new();
-		let talk = fx.store.create_talk_chat("What is due?", None, None, None).unwrap();
+		let talk = fx.store.create_talk_chat("What is due?", None, None, FolderAgent::Claude, None).unwrap();
 		let id = talk["id"].as_str().unwrap();
 		let answered = || fx.store.list_talk_chats()[0]["answered"].clone();
 		let asked = json!({ "role": "user", "content": "What is due?" });

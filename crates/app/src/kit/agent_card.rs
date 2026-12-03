@@ -262,7 +262,7 @@ fn draw_run_command(state: &Entity<AgentSetupState>, prefix: &str, command: Stri
 }
 
 fn draw_model_row(state: &Entity<AgentSetupState>, models: &[Model], saved: Option<&str>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let default_name = models.iter().find(|m| m.default).map(|m| m.name.as_str());
+	let default_name = Model::find(models, None).map(|m| m.name.as_str());
 	let default_label = match default_name {
 		Some(name) => format!("Default ({name})"),
 		None => "Default".to_owned(),

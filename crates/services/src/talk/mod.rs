@@ -67,29 +67,37 @@ pub fn create_talk_chat(app: &App, text: &str, model: Option<&str>, effort: Opti
 	{
 		return Err(format!("no open space {id}"));
 	}
-	app.stores.chats.create_talk_chat(&name::chat_name(text), model, effort.map(own_effort_text), space_id)
+	app.stores.chats.create_talk_chat(&name::chat_name(text), model, effort.map(own_effort_text), folder_agent(app), space_id)
 }
 
 const MODEL_REFUSED: &str = "model must be one line naming one of the agent's models";
 const EFFORT_REFUSED: &str = "effort must be one word, an effort level's name";
 
-/// PATCH /api/chats/{id} `{model}`: the model the chat's next reply runs on. Err is the refusal.
+/// PATCH /api/chats/{id} `{model}`: the model the chat's next reply runs on, picked on the agent
+/// picked now (a pick made on the other agent goes). Err is the refusal.
 pub fn set_talk_model(app: &App, chat_id: &str, model: &str) -> Result<(), String> {
 	if !usable_model(model) {
 		return Err(MODEL_REFUSED.to_owned());
 	}
 	talk_chat(app, chat_id)?;
-	app.stores.chats.set_chat_model(chat_id, model)
+	app.stores.chats.set_chat_model(chat_id, model, folder_agent(app))
 }
 
-/// The reasoning effort the chat's next replies ask for, over the learner's saved one; None is
-/// the model's own default. Err is the refusal.
+/// The reasoning effort the chat's next replies ask for, over the learner's saved one, picked on
+/// the agent picked now as `set_talk_model` is; None is the model's own default. Err is the
+/// refusal.
 pub fn set_talk_effort(app: &App, chat_id: &str, effort: Option<&str>) -> Result<(), String> {
 	if effort.is_some_and(|effort| !usable_effort(effort)) {
 		return Err(EFFORT_REFUSED.to_owned());
 	}
 	talk_chat(app, chat_id)?;
-	app.stores.chats.set_chat_effort(chat_id, own_effort_text(effort))
+	app.stores.chats.set_chat_effort(chat_id, own_effort_text(effort), folder_agent(app))
+}
+
+/// The model a talk chat's next reply runs on; None is the agent's own default.
+pub fn talk_model(app: &App, record: &Json) -> Option<String> {
+	let agent = folder_agent(app);
+	chat_model(record, agent, start_model(app, agent))
 }
 
 /// The effort a talk chat's next reply asks for, before its model is checked for it; None is the

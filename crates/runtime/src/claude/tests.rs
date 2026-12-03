@@ -238,14 +238,18 @@ async fn the_models_come_from_claude_code_through_the_helper_with_their_efforts_
 }
 
 #[tokio::test]
-async fn a_models_question_claude_code_cannot_answer_says_why() {
+async fn a_models_question_claude_code_cannot_answer_says_why_once() {
 	let (runtime, mut peers) = runtime(FolderAgent::Claude);
-	let (models, ()) = tokio::join!(runtime.models(), async {
+	let (models, mut peer) = tokio::join!(runtime.models(), async {
 		let mut peer = peers.recv().await.unwrap();
 		let asked = peer.recv().await;
 		peer.send(&json!({ "type": "models", "id": asked["id"], "error": "Claude Code process exited with code 1" })).await;
+		peer
 	});
 	assert_eq!(models, Err("Claude Code process exited with code 1".into()));
+	// The failure is kept: a turn finds no model and does not wait on a second question.
+	assert_eq!(runtime.model(Some("sonnet")).await, Ok(None));
+	assert!(peer.quiet(50).await, "the agent was asked again");
 }
 
 #[tokio::test]

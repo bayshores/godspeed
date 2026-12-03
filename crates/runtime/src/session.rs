@@ -93,8 +93,8 @@ pub struct Runtime {
 	/// Held while the agent starts, which waits on its handshake, so two opens never start two.
 	connection: Mutex<Option<Connection>>,
 	trouble: Trouble,
-	/// The models the agent listed last.
-	pub(crate) listed: parking_lot::Mutex<Option<Vec<Model>>>,
+	/// The agent's last answer to a model list: its models, or why it gave none.
+	pub(crate) listed: parking_lot::Mutex<Option<Result<Vec<Model>, String>>>,
 }
 
 impl Runtime {

@@ -15,6 +15,7 @@ use gs_base::locks::LockKey;
 use gs_core::spaces::agent_folder::{FolderAgent, StartCommands, saved_start_commands, short_folder, usable_folder, usable_start_command};
 use gs_core::spaces::space_shortcuts::space_dirs;
 use gs_json::{Json, Obj, json, stringify_pretty};
+use gs_store::chats::picked_on;
 
 use super::agent_health::check_health;
 use super::disk::write_file_atomic;
@@ -192,19 +193,17 @@ fn start_effort(app: &App, agent: FolderAgent) -> Option<String> {
 	start_pick(app, agent, Pick::Effort)
 }
 
-/// The model a chat's next reply runs on: its own pick while its session is on `agent` (a pick
-/// made on the other agent names a model this one would refuse), else `start`, `agent`'s start
-/// model; None is the agent's own default.
+/// The model a chat's next reply runs on: its own pick when it was made on `agent`, else `start`,
+/// `agent`'s start model; None is the agent's own default.
 pub(crate) fn chat_model(record: &Json, agent: FolderAgent, start: Option<String>) -> Option<String> {
-	let own = record["model"].as_str().filter(|_| session_on(record, agent));
+	let own = record["model"].as_str().filter(|_| picked_on_agent(record, agent));
 	own.map(str::to_owned).or(start)
 }
 
-/// Whether the chat's session, if it has one, is on `agent`: a pick made on the other agent names
-/// what this one would refuse.
-fn session_on(record: &Json, agent: FolderAgent) -> bool {
-	let session = record["agentSession"]["agent"].as_str().or_else(|| record["agent"].as_str());
-	session.is_none_or(|on| on == agent.name())
+/// Whether the chat's own picks were made on `agent`: a pick made on the other agent names what
+/// this one would refuse.
+fn picked_on_agent(record: &Json, agent: FolderAgent) -> bool {
+	picked_on(record).is_none_or(|on| on == agent.name())
 }
 
 /// What a talk chat's own effort pick saves for the model's own default, which a chat may pick
@@ -218,10 +217,10 @@ pub fn own_effort(record: &Json) -> Option<Option<String>> {
 	Some((own != DEFAULT_EFFORT).then(|| own.to_owned()))
 }
 
-/// The effort a chat's next reply asks for: its own pick while its session is on `agent`, else
+/// The effort a chat's next reply asks for: its own pick when it was made on `agent`, else
 /// `agent`'s start effort; None is the model's own default.
 pub(crate) fn chat_effort(app: &App, record: &Json, agent: FolderAgent) -> Option<String> {
-	own_effort(record).filter(|_| session_on(record, agent)).unwrap_or_else(|| start_effort(app, agent))
+	own_effort(record).filter(|_| picked_on_agent(record, agent)).unwrap_or_else(|| start_effort(app, agent))
 }
 
 /// The text a chat's own effort pick saves: the level, or the model's own default for None.
@@ -611,7 +610,7 @@ mod tests {
 	}
 
 	#[test]
-	fn a_chats_own_effort_wins_over_the_saved_one_while_its_session_is_on_the_same_agent() {
+	fn a_chats_own_effort_wins_over_the_saved_one_when_it_was_made_on_the_same_agent() {
 		let app = test_app(&scratch_dir("folder-chat-effort"));
 		set_agent_efforts(&app, &json!({ "claude": "high" })).unwrap();
 		let effort = |record: Json| chat_effort(&app, &record, FolderAgent::Claude);
@@ -621,7 +620,10 @@ mod tests {
 		assert_eq!(own_effort(&json!({ "effort": "default" })), Some(None));
 		assert_eq!(own_effort(&json!({ "effort": 7 })), None);
 		let on_codex = json!({ "effort": "low", "agentSession": { "agent": "codex", "id": "t" } });
-		assert_eq!(effort(on_codex).as_deref(), Some("high"), "a pick made on the other agent is not sent to this one");
+		assert_eq!(effort(on_codex).as_deref(), Some("high"), "an older chat's pick holds on its session's agent only");
+		let picked_here = json!({ "effort": "low", "pickedOn": "claude", "agentSession": { "agent": "codex", "id": "t" } });
+		assert_eq!(effort(picked_here).as_deref(), Some("low"), "a pick made on this agent holds before its session moves");
+		assert_eq!(effort(json!({ "effort": "low", "pickedOn": "codex" })).as_deref(), Some("high"), "one made on the other agent does not");
 	}
 
 	#[test]

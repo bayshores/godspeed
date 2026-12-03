@@ -58,12 +58,10 @@ impl AskPage {
 	}
 
 	/// A new chat took the picks, so the next new chat starts on the saved ones again.
-	pub(super) fn spend_next_chat(&mut self, cx: &mut Context<Self>) -> NextChat {
-		let next = self.next_chat().cloned().unwrap_or_default();
+	pub(super) fn spend_next_chat(&mut self, cx: &mut Context<Self>) {
 		if self.next_chat.take().is_some() {
 			keep_later(&self.frame, NEXT_CHAT_KEY.to_owned(), None, cx);
 		}
-		next
 	}
 }
 

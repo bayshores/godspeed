@@ -122,8 +122,7 @@ impl AskModel {
 		});
 
 		let current_model_id = page.active_model_id();
-		let model_tuples: Vec<(SharedString, SharedString, bool)> = page.models.iter().map(|m| (m.id.clone().into(), m.name.clone().into(), m.default)).collect();
-		let current_model_label = shown_model(&model_tuples, current_model_id.as_deref());
+		let current_model_label = shown_model(&page.models, current_model_id.as_deref());
 		let (efforts, effort_picked) = Model::find(&page.models, current_model_id.as_deref()).map_or((Vec::new(), 0), |row| effort_choices(row, page.active_effort().as_deref()));
 
 		let has_text = !page.writing.read(cx).text(cx).trim().is_empty();
@@ -236,7 +235,7 @@ pub(crate) struct AskPage {
 	pub(super) next_chat: Option<NextChat>,
 	pub(super) default_model: Option<SharedString>,
 	/// The effort the learner saved for new chats and lessons.
-	pub(super) default_effort: Option<SharedString>,
+	pub(super) saved_effort: Option<SharedString>,
 	pub(super) models: Vec<Model>,
 	pub(super) health: AgentHealthSummary,
 	pub(super) setup_busy: bool,
@@ -299,7 +298,7 @@ impl AskPage {
 			writing,
 			next_chat,
 			default_model: None,
-			default_effort: None,
+			saved_effort: None,
 			models: Vec::new(),
 			health: AgentHealthSummary::default(),
 			setup_busy: false,
@@ -474,7 +473,7 @@ impl AskPage {
 
 	pub(super) fn active_model_id(&self) -> Option<SharedString> {
 		if self.chat_id.is_some() {
-			self.chat_model.clone().or_else(|| self.default_model.clone())
+			self.chat_model.clone()
 		} else {
 			self.next_model().or_else(|| self.default_model.clone())
 		}
@@ -486,7 +485,7 @@ impl AskPage {
 		if self.chat_id.is_some() {
 			return self.chat_effort.clone();
 		}
-		self.next_chat().and_then(|next| next.effort.clone()).unwrap_or_else(|| self.default_effort.clone())
+		self.next_chat().and_then(|next| next.effort.clone()).unwrap_or_else(|| self.saved_effort.clone())
 	}
 
 	pub(super) fn apply_load(&mut self, load: AskChatLoad, cx: &mut Context<Self>) {
