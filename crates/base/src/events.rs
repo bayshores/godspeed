@@ -1,6 +1,5 @@
-//! The event bus behind `GET /api/events` (src/shared/core/events.ts): every emitter announces a
-//! fact, every open window gets it as an SSE frame and fetches what it needs. Each subscriber has
-//! its own unbounded queue, so a slow window never loses or reorders events.
+//! The event bus: every emitter announces a fact, and every subscriber gets it and reads what it
+//! needs. Each subscriber has its own unbounded queue, so a slow one never loses or reorders events.
 
 use std::sync::Arc;
 

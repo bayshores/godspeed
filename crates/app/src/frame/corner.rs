@@ -1,4 +1,4 @@
-//! Corner upkeep cards (`GapCard` and `OverdueCard`) and live `ask_teacher`: owns the per-window
+//! Corner upkeep cards (the gap card and `OverdueCard`) and live `ask_teacher`: owns the per-window
 //! dismissed-gap set, multi-overdue tick selection, single-send save guards, and error lines.
 
 use std::collections::{HashMap, HashSet};
@@ -335,7 +335,7 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Builds at most one persistent corner upkeep card (`SpaceCheck`, `GapCard`, or `OverdueCard`
+	/// Builds at most one persistent corner upkeep card (`SpaceCheck`, the gap card, or `OverdueCard`
 	/// on non-Home pages) stacked directly above `NoticeStack`.
 	pub(super) fn corner_cards_drawn(&self, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
 		let place = self.place.shown();

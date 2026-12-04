@@ -197,7 +197,7 @@ fn tick_key(model: &HomeModel, id: &SharedString, done: bool, cx: &App) -> AnyEl
 	keys::own_press(key.on_click(move |_, _, cx| mark_done(&frame, &id, !done, cx))).into_any_element()
 }
 
-/// One thing due (`WeekBlock`): "late" first when past due, its name, and its time or date under it
+/// One thing due: "late" first when past due, its name, and its time or date under it
 /// when `when`; `wide` sets the name at interface size.
 fn block(model: &HomeModel, item: &WeekItem, (when, wide): (bool, bool), window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;

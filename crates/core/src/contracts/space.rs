@@ -1,4 +1,4 @@
-//! Space constants, id checks and file-type rules (src/shared/core/contracts/space.ts).
+//! Space constants, id checks and file-type rules.
 
 use std::cmp::Ordering;
 use std::sync::LazyLock;

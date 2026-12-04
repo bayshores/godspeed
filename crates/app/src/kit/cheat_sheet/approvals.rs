@@ -1,4 +1,4 @@
-//! Renders `AskedOn::Sheet` Permission and Plan approval cards inside `SheetChat` by reusing
+//! Renders `AskedOn::Sheet` Permission and Plan approval cards inside the sheet chat by reusing
 //! `kit::lesson::approvals::approval_card_with`.
 
 use std::rc::Rc;

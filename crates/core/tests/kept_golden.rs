@@ -1,9 +1,8 @@
-//! Kept cards agree with the window's copy: every case of tests/golden/kept.json (recorded from
-//! src/shared/core/kept-view.ts, also replayed by tests/shared/kept-golden.test.ts) is
+//! Kept cards match the recorded cases: every case of tests/golden/kept.json is
 //! `{ args, result }`. For each quiz call with a keep, the result is null (no kept card) or the
-//! sentence, whether its analogy lines and phrase show, and its source mark.
+//! sentence, whether its phrase shows, and its source mark.
 
-use gs_core::study::kept::{KeptPart, dropped, has_kept_part, kept_sentences};
+use gs_core::study::kept::kept_sentences;
 use gs_json::{Json, Obj, json, parse, stringify};
 
 #[test]
@@ -17,8 +16,7 @@ fn kept_cards_match_the_window() {
 			.map(|call| {
 				let id = call["id"].as_str().unwrap();
 				let card = kept.iter().find(|k| k.sentence["of"]["toolCallId"].as_str() == Some(id)).map_or(Json::Null, |k| {
-					let analogy = has_kept_part(messages, id, KeptPart::Analogy) && !dropped(messages, KeptPart::Analogy, id);
-					json!({ "text": k.sentence["text"], "analogy": analogy, "phrase": k.sentence.get("phrase").is_some(), "source": k.sentence.get("source").cloned().unwrap_or(Json::Null) })
+					json!({ "text": k.sentence["text"], "phrase": k.sentence.get("phrase").is_some(), "source": k.sentence.get("source").cloned().unwrap_or(Json::Null) })
 				});
 				(id.to_owned(), card)
 			})

@@ -34,7 +34,7 @@ impl PromptOverrides {
 	}
 
 	/// Renames the saved part from before the rename, once.
-	pub fn adopt_old_name(&self) {
+	fn adopt_old_name(&self) {
 		self.adopted.call_once(|| rename_old_part(&self.paths));
 	}
 

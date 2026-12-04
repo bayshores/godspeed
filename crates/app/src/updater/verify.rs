@@ -10,7 +10,8 @@ use minisign_verify::{PublicKey, Signature};
 /// Default release feed URL published on GitHub Releases.
 pub(crate) const DEFAULT_ENDPOINT: &str = "https://github.com/bayshores/godspeed/releases/latest/download/latest.json";
 
-/// Default base64-encoded minisign public key matching `crates/shell/tauri.conf.json`.
+/// Default base64-encoded minisign public key. Every released install checks updates with this
+/// key, so it never changes.
 pub(crate) const DEFAULT_PUBKEY: &str =
 	"dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENFMjlGNDg1OERGQUJENzMKUldSenZmcU5oZlFwemk0cTZVSzBJaWZWOG0yYTdiUTZLNWxzNy8wWDlwYlUwQ2E4SGRNS29MbVYK";
 

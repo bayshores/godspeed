@@ -1,5 +1,5 @@
-//! Home's next things after its deadline, ported from today's browser (`home-next-model.ts`) with
-//! its tests: the newest unfinished lessons and the topics to work on next, each across every open
+//! Home's next things after its deadline: the newest unfinished lessons and the topics to work on
+//! next, each across every open
 //! space, and the words of their starter rows.
 
 use gs_base::time::{MINUTE_MS, parse_date};
@@ -67,7 +67,7 @@ pub(crate) fn continue_key_label(lesson: &LessonRow) -> &'static str {
 	if lesson.kind == "homework" { "Work on it" } else { "Continue" }
 }
 
-/// A lesson's age matching `lessonAge` in `lessons-model.ts`: "now", "5 minutes ago", "yesterday",
+/// A lesson's age: "now", "5 minutes ago", "yesterday",
 /// "3 days ago", then its date ("Nov 5", or "Nov 5, 2025" in another year).
 pub(crate) fn lesson_age(iso: &str, now_ms: i64) -> String {
 	let Some(at_ms) = parse_date(iso) else { return String::new() };
@@ -94,8 +94,8 @@ pub(crate) fn lesson_age(iso: &str, now_ms: i64) -> String {
 	if day[..4] == now[..4] { month_day(&day) } else { format!("{}, {}", month_day(&day), &day[..4]) }
 }
 
-/// When an unfinished lesson was last worked in and where it stands, matching `leftWhen` in
-/// `lesson-record-model.ts`: "2 hours ago, in the middle of Recursion", "Yesterday, Recursion is
+/// When an unfinished lesson was last worked in and where it stands: "2 hours ago, in the middle of
+/// Recursion", "Yesterday, Recursion is
 /// next", or "Just now".
 pub(crate) fn left_when(lesson: &LessonRow, now_ms: i64) -> String {
 	let age = lesson_age(&lesson.updated_at, now_ms);

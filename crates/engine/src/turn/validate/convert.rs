@@ -57,7 +57,7 @@ fn convert_properties(schema: &Json, value: &mut Json) {
 	}
 }
 
-/// `FromType`.
+/// Loosely converts `value` to the type `schema` names.
 fn convert(schema: &Json, value: Json) -> Json {
 	match kind(schema) {
 		Kind::Union => {

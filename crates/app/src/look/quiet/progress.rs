@@ -1,4 +1,4 @@
-//! Quiet's Progress, a space's main page (`overview-body.tsx`): a side column of what to do
+//! Quiet's Progress, a space's main page: a side column of what to do
 //! (Continue, the deadline or what to do without one, the path, the most needed topic) beside the
 //! record (the teacher's note, the notes pages, the lessons, the facts, the confidence bars), with
 //! the side column on top on a narrow page; or, for a new space, one centred group of ways to

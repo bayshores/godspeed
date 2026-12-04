@@ -1,5 +1,4 @@
-//! The stop and opener twins agree with the window's copies: every case of tests/golden/topic_end.json
-//! (recorded from src/shared/core/topic-end.ts, also replayed by tests/shared/topic-end-golden.test.ts)
+//! The stop and the opener match the recorded cases: every case of tests/golden/topic_end.json
 //! is `{ args, result }`, and the Rust output must print the same JSON.
 
 use gs_core::study::topic_end::{lesson_stop, shown_openers};

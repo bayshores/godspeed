@@ -1,11 +1,11 @@
 //! Headless Mac layout & interaction checks across all four `WIDTHS` for first-run Onboarding,
 //! full 5-tab Settings, retired old-setup notice, and the auto-updater banner:
-//! - First-run Onboarding (`intro` -> `1 Your teacher` reusing `AgentCard` -> `2 Add your first space`
+//! - First-run Onboarding (`intro` -> `1 Your teacher` reusing the agent card -> `2 Add your first space`
 //!   -> `You're all set` / `You're almost set` -> Home).
 //! - Full 5-tab Settings shell (`General` with live updater status, `Appearance`, `Teacher`,
 //!   `Teaching`, `Plugins`) with zero placeholder slots remaining.
-//! - Retired `OldSetupNotice` corner banner (`Remove old setup` -> confirmation -> `OK`, and `Dismiss`).
-//! - `UpdateBanner` (`Downloading` progress + `Downloaded` ready with `Later` / `Restart to update`)
+//! - Retired old-setup corner banner (`Remove old setup` -> confirmation -> `OK`, and `Dismiss`).
+//! - The update banner (`Downloading` progress + `Downloaded` ready with `Later` / `Restart to update`)
 //!   and `Restart godspeed?` confirmation dialog while a teacher turn is running.
 
 use std::path::PathBuf;

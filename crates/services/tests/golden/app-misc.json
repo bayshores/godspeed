@@ -1061,46 +1061,6 @@
 					]
 				},
 				{
-					"op": "edit",
-					"outcome": {
-						"ok": true,
-						"rule": "Be very brief",
-						"for": "every lesson",
-						"where": "Every lesson, under Voice"
-					}
-				},
-				{
-					"op": "edit to an existing one",
-					"outcome": {
-						"ok": false,
-						"error": "You already have that rule.",
-						"code": "conflict"
-					}
-				},
-				{
-					"op": "edit a missing rule",
-					"outcome": {
-						"ok": false,
-						"error": "That rule was removed.",
-						"code": "not_found"
-					}
-				},
-				{
-					"op": "edit in a missing space",
-					"outcome": {
-						"ok": false,
-						"error": "That rule was removed.",
-						"code": "not_found"
-					}
-				},
-				{
-					"op": "edit to nothing",
-					"outcome": {
-						"ok": false,
-						"error": "A rule is one line of 1 to 200 characters."
-					}
-				},
-				{
 					"op": "remove",
 					"outcome": true
 				},
@@ -1115,6 +1075,13 @@
 				{
 					"op": "marks after",
 					"outcome": [
+						{
+							"where": {
+								"area": "voice"
+							},
+							"text": "Be brief",
+							"at": "<now>"
+						},
 						{
 							"where": {
 								"area": "voice"
@@ -1137,167 +1104,12 @@
 				"agent": {
 					"rules": {
 						"voice": [
-							"Be very brief",
+							"Be brief",
 							"Use one line",
 							"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 						]
 					}
 				}
-			}
-		}
-	},
-	{
-		"name": "reading documents",
-		"output": {
-			"documents": [
-				{
-					"name": "text",
-					"outcome": {
-						"ok": true,
-						"value": {
-							"kind": "text",
-							"textSha": "26c60a61d01db5836ca70fefd44a6a016620413c8ef5f259a6c5612d4f79d3b8",
-							"length": 11
-						}
-					}
-				},
-				{
-					"name": "with a nul byte",
-					"outcome": {
-						"ok": false,
-						"status": 415,
-						"error": "Not a text file"
-					}
-				},
-				{
-					"name": "over two megabytes",
-					"outcome": {
-						"ok": false,
-						"status": 413,
-						"error": "File too large"
-					}
-				},
-				{
-					"name": "exactly two megabytes",
-					"outcome": {
-						"ok": true,
-						"value": {
-							"kind": "text",
-							"textSha": "6932fd31e5daf4739b9fa78ff777b2831b0995cc1d0b0093cac80601902013bc",
-							"length": 2097152
-						}
-					}
-				},
-				{
-					"name": "bad utf-8",
-					"outcome": {
-						"ok": true,
-						"value": {
-							"kind": "text",
-							"textSha": "6774bd44b59de971bf094faab22578e687660a30e79971e8668db27e6c6e7d0d",
-							"length": 3
-						}
-					}
-				},
-				{
-					"name": "empty",
-					"outcome": {
-						"ok": true,
-						"value": {
-							"kind": "text",
-							"textSha": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-							"length": 0
-						}
-					}
-				},
-				{
-					"name": "missing",
-					"outcome": {
-						"ok": false,
-						"status": 404,
-						"error": "No such file"
-					}
-				},
-				{
-					"name": "a folder",
-					"outcome": {
-						"ok": false,
-						"status": 404,
-						"error": "No such file"
-					}
-				},
-				{
-					"name": "in a dot folder",
-					"outcome": {
-						"ok": false,
-						"status": 403,
-						"error": "Not a file the teacher can show"
-					}
-				},
-				{
-					"name": "a dot file",
-					"outcome": {
-						"ok": false,
-						"status": 403,
-						"error": "Not a file the teacher can show"
-					}
-				},
-				{
-					"name": "the home folder",
-					"outcome": {
-						"ok": false,
-						"status": 403,
-						"error": "Not a file the teacher can show"
-					}
-				},
-				{
-					"name": "outside home",
-					"outcome": {
-						"ok": false,
-						"status": 403,
-						"error": "Not a file the teacher can show"
-					}
-				},
-				{
-					"name": "a dotted way out",
-					"outcome": {
-						"ok": false,
-						"status": 403,
-						"error": "Not a file the teacher can show"
-					}
-				},
-				{
-					"name": "a way back in",
-					"outcome": {
-						"ok": true,
-						"value": {
-							"kind": "text",
-							"textSha": "26c60a61d01db5836ca70fefd44a6a016620413c8ef5f259a6c5612d4f79d3b8",
-							"length": 11
-						}
-					}
-				},
-				{
-					"name": "a pdf name on a text file",
-					"outcome": {
-						"ok": true,
-						"value": {
-							"kind": "text",
-							"textSha": "07bcbca5e5cff5eadb6a3578850bb9413f9bfd2406d9210b0c25b7f78449889a",
-							"length": 9
-						}
-					}
-				}
-			],
-			"notPdf": {
-				"ok": false,
-				"status": 415,
-				"error": "Not a PDF"
-			},
-			"hiddenPage": {
-				"ok": false,
-				"status": 403,
-				"error": "Not a file the teacher can show"
 			}
 		}
 	}

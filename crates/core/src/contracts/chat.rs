@@ -1,4 +1,4 @@
-//! Lesson record constants and model-facing marker texts (src/shared/core/contracts/chat.ts).
+//! Lesson record constants and model-facing marker texts.
 
 use gs_json::Json;
 

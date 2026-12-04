@@ -511,8 +511,8 @@ pub(crate) fn choice_options_descriptions_and_right(args: &Json, shuffle_seed: O
 	(choices, descriptions, right)
 }
 
-/// Deterministic mulberry32 PRNG seeded with FNV-1a over UTF-16 code units, matching
-/// `src/shared/core/question-data.ts::seededRandom` so shuffle order matches across reloads.
+/// Deterministic mulberry32 PRNG seeded with FNV-1a over UTF-16 code units, so a lesson saved by
+/// any version shuffles in the same order on every reload.
 struct Mulberry32(u32);
 
 impl Mulberry32 {

@@ -51,17 +51,6 @@ pub fn new_keep_check_marker(details: Json) -> Json {
 	Json::Obj(marker(new_message_id(), KEEP_CHECK, "", false, details))
 }
 
-/// He dropped (or with `back`, brought back) the analogy lines or the phrase of the kept sentence
-/// the quiz call `of` earned. `custom_type` is ANALOGY_DROP or PHRASE_DROP; the last one for a quiz
-/// wins.
-pub fn new_kept_drop_marker(custom_type: &str, of: &str, back: bool) -> Json {
-	let now = clock::now_ms();
-	let details = if back { json!({ "of": of, "back": true, "at": time::iso(now) }) } else { json!({ "of": of, "at": time::iso(now) }) };
-	let mut m = marker(new_message_id(), custom_type, "", false, details);
-	m.insert("timestamp", now);
-	Json::Obj(m)
-}
-
 /// The learner's answer to an opener (or its skip). `content` is the model-facing lines
 /// (app_notes::opener_answer_text); `details` is `{topicDoneCallId, answer}`.
 pub(crate) fn new_opener_answer_marker(content: String, details: Json) -> Json {
@@ -107,11 +96,6 @@ mod tests {
 		let check = new_keep_check_marker(json!({ "quizCallId": "q5", "keep": "shown", "fits": true, "phrase": false }));
 		assert_eq!((check["customType"].as_str(), check["display"].as_bool()), (Some("keep-check"), Some(false)));
 		assert!(is_ui_only(check["customType"].as_str()));
-		let drop = new_kept_drop_marker(ANALOGY_DROP, "q5", false);
-		assert_eq!(keys(&drop["details"]), ["of", "at"]);
-		assert_eq!(drop["details"]["at"].as_str(), Some(time::iso(drop["timestamp"].as_i64().unwrap()).as_str()));
-		let back = new_kept_drop_marker(PHRASE_DROP, "q5", true);
-		assert_eq!((back["customType"].as_str(), keys(&back["details"])), (Some("phrase-drop"), vec!["of", "back", "at"]));
 		assert!(is_ui_only(Some(ANALOGY_DROP)) && is_ui_only(Some(PHRASE_DROP)));
 	}
 

@@ -34,13 +34,13 @@ pub(crate) fn square(color_index: usize, cx: &App) -> Div {
 	div().size(px(10.)).flex_none().rounded(tokens.radius.square).bg(tokens.spaces[color_index].fill)
 }
 
-/// Steps or problems as 12 px blocks 3 apart, the done ones in ink (`StepBlocks`).
+/// Steps or problems as 12 px blocks 3 apart, the done ones in ink.
 pub(crate) fn step_blocks(done: u32, total: u32, cx: &App) -> Div {
 	let tokens = &cx.look().tokens;
 	blocks((0..total).map(|at| if at < done { tokens.text.one } else { tokens.surface.border }))
 }
 
-/// A deadline's topics as 12 px blocks in the ramp's colors, weakest first (`DeadlineMarks`).
+/// A deadline's topics as 12 px blocks in the ramp's colors, weakest first.
 pub(crate) fn status_blocks(statuses: &[TopicStatus], cx: &App) -> Div {
 	blocks(statuses.iter().map(|status| status_color(*status, cx)))
 }

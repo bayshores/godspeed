@@ -18,7 +18,7 @@ pub(crate) struct Errors {
 	pub list: Vec<Failure>,
 }
 
-/// TypeBox's `maxErrors` setting.
+/// How many errors one check keeps.
 const MAX_ERRORS: usize = 8;
 
 impl Errors {
@@ -26,7 +26,7 @@ impl Errors {
 		self.list.len() >= MAX_ERRORS
 	}
 
-	/// `AddError`: keeps the error while there is room; always false, the failed check.
+	/// Keeps the error while there is room; always false, the failed check.
 	fn add(&mut self, failure: Failure) -> bool {
 		if !self.full() {
 			self.list.push(failure);
@@ -80,7 +80,7 @@ fn bound(ok: bool, path: &str, message: String, errors: &mut Errors) -> bool {
 	ok || errors.add(failure(path, message))
 }
 
-/// `ErrorSchema`: true when `value` passes; failures go to `errors`.
+/// True when `value` passes; failures go to `errors`.
 pub(crate) fn walk(schema: &Json, value: &Json, path: &str, errors: &mut Errors) -> bool {
 	if errors.full() {
 		return false;
@@ -149,7 +149,7 @@ pub(crate) fn walk(schema: &Json, value: &Json, path: &str, errors: &mut Errors)
 	ok
 }
 
-/// `ErrorAnyOf`: when no member passes, every member's errors, then the anyOf error.
+/// When no member passes, every member's errors, then the anyOf error.
 fn any_of(members: &[Json], value: &Json, path: &str, errors: &mut Errors) -> bool {
 	let mut failed = Vec::new();
 	for member in members {

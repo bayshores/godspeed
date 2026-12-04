@@ -1,4 +1,4 @@
-//! Plot formulas (src/shared/core/plot-expr.ts; both replay tests/golden/plot_expr.json): the
+//! Plot formulas (the cases of tests/golden/plot_expr.json): the
 //! one plain-math grammar a teacher writes plot lines in. Numbers, the x and slider names, pi, e,
 //! the operators `+ - * / ^`, brackets, sin cos tan exp ln log10 sqrt abs (one argument), min max
 //! (two). No implicit multiplication. Nothing the agent writes runs as code: names are matched

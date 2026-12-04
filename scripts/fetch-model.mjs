@@ -4,8 +4,7 @@
  * models/ is gitignored: the files come from one pinned Hugging Face
  * revision and are checked by sha256, so every build ships the same bytes.
  * Files already present with the right hash are skipped. The desktop
- * builds run this before `npm run build`; crates/shell/tauri.bundle.conf.json
- * bundles models/ as an app resource.
+ * builds run this first; the packaging scripts ship models/ in the app.
  */
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";

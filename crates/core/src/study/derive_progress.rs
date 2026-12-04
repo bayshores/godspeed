@@ -23,7 +23,7 @@ use crate::graph::topics::{MIN_FACTS_FOR_TOPICS, resolve_topics};
 use crate::records::newer_first;
 use crate::spaces::problem_list::{ListOwner, lesson_list_owner};
 
-/// The progress payload for GET /api/progress.
+/// The progress payload of one space, built from `input`.
 ///
 /// `input` is `{ spaceId, today, facts, chains, topics, files, deadlines, lessons[,
 /// deadlineSessions, homeworkSessions, mockAnswers, finishedToday, grouping, path, studiedToday]

@@ -26,8 +26,8 @@ import {
 	stageSharedResources,
 } from "./gpui-package-common.mjs";
 
-const HOOKS_NSH = path.join(REPO_ROOT, "crates", "shell", "nsis", "hooks.nsh");
-const ICON_ICO = path.join(REPO_ROOT, "crates", "shell", "icons", "icon.ico");
+const HOOKS_NSH = path.join(REPO_ROOT, "crates", "app", "package", "nsis", "hooks.nsh");
+const ICON_ICO = path.join(REPO_ROOT, "crates", "app", "package", "icons", "icon.ico");
 const WEBVIEW2_BOOTSTRAPPER = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 
 /**

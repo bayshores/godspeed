@@ -29,7 +29,7 @@ use crate::records::progress::{Count, SpaceProgress};
 use crate::records::spaces::Space;
 use crate::writing::attachments::{AttachmentTray, DraftAttachment, read_attachment_paths};
 
-/// One proposition picked from the space's graph (`GraphContextPick` shape).
+/// One proposition picked from the space's graph.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FactPick {
 	pub(crate) id: SharedString,

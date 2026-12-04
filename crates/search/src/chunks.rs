@@ -1,6 +1,5 @@
 //! Space files cut into passages, each with where it sits in its file, and the places the agent
-//! names (chunkFile, chunkText, rangePoint, snippetOf in src/shared/core/search.ts). Every length
-//! and cut counts UTF-16 units like the TS.
+//! names. Every length and cut counts UTF-16 units, as the saved indexes do.
 
 use std::sync::LazyLock;
 
@@ -148,7 +147,7 @@ struct Cue {
 
 /// `\r\n` and lone `\r` as `\n`.
 /// The text with `\n` line ends, as text files are cut into lines.
-pub fn unix_lines(text: &str) -> String {
+fn unix_lines(text: &str) -> String {
 	text.replace("\r\n", "\n").replace('\r', "\n")
 }
 

@@ -131,7 +131,7 @@ impl SpaceStore {
 	}
 
 	/// Moves data/classes over, once.
-	pub fn adopt_old_folder(&self) {
+	fn adopt_old_folder(&self) {
 		self.adopted.call_once(|| adopt_old_folder(&self.old_root, &self.root));
 	}
 

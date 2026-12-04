@@ -74,7 +74,7 @@ fn fade_on_change(slot_id: &str, key: SharedString, window: &mut Window, cx: &mu
 	}
 }
 
-/// A flat word as tall as the top bar (`barWord`): `on` renders as a solid block of bar ink with
+/// A flat word as tall as the top bar: `on` renders as a solid block of bar ink with
 /// bar-dark text; off renders bar ink with subtle hover.
 pub(super) fn bar_word(page: &str, thing: &str, label: impl Into<SharedString>, on: bool, cx: &App) -> Key {
 	let bar = cx.look().tokens.bar;

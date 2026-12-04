@@ -2,13 +2,10 @@
   "compilerOptions": {
     "target": "ES2022",
     "lib": [
-      "ES2023",
-      "dom",
-      "dom.iterable"
+      "ES2023"
     ],
     "module": "esnext",
     "moduleResolution": "bundler",
-    "jsx": "react-jsx",
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noUnusedLocals": true,
@@ -24,22 +21,12 @@
     "types": [
       "node"
     ],
-    "paths": {
-      "@/*": [
-        "./src/*"
-      ]
-    },
     "allowJs": true
   },
   "include": [
-    "**/*.ts",
-    "**/*.tsx"
-  ],
-  "exclude": [
-    "node_modules",
-    "dist",
-    "dist-ui",
-    "crates",
-    "target"
+    "scripts/**/*.ts",
+    "tests/repo/**/*.ts",
+    "tests/desktop/**/*.ts",
+    "crates/app/src/writing/calc_bundle.ts"
   ]
 }

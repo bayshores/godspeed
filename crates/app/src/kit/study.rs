@@ -12,7 +12,7 @@ use super::words::Words;
 use crate::look::ActiveLook as _;
 use crate::pages::home::{HomeModel, HomePage};
 
-/// The field, in Literata item size (`17 px` matching `StudyLine`).
+/// The field, in Literata item size (17 px).
 pub(crate) fn study_field(model: &HomeModel, cx: &App) -> Textarea {
 	let tokens = &cx.look().tokens;
 	Textarea::new(&model.field)

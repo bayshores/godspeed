@@ -1,4 +1,4 @@
-//! End-of-lesson vault note cards (`end-notes.tsx`), styled in Quiet: a wrapping row of compact
+//! End-of-lesson vault note cards, styled in Quiet: a wrapping row of compact
 //! portrait note pages (`min_w(px(152.))`) with topic color band, optional recall prompt, `"Yours"`
 //! mark for learner-owned notes, dashed saving state, and the status line under them.
 

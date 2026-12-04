@@ -24,7 +24,7 @@ use crate::motion::moment::Moment;
 
 type OnDismiss = Rc<dyn Fn(u64, &mut App)>;
 
-/// How long a notice stays before leaving by itself, matching today's `DoneNotice`.
+/// How long a notice stays before leaving by itself.
 pub(crate) const NOTICE_FOR: Duration = Duration::from_secs(6);
 /// Drawn over the page and under dialogs (10) and pop-ups (100).
 const LAYER: usize = 5;

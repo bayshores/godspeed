@@ -3,7 +3,7 @@
 
 use gs_json::{Json, json};
 
-/// Weight tiers in order, mirrored in TypeScript (`WEIGHT_TIERS` in `src/shared/core/contracts/proposals.ts`).
+/// Weight tiers in order.
 const WEIGHT_TIERS: [&str; 3] = ["light", "medium", "heavy"];
 
 /// Upper bound of a "light" job in estimated tokens.

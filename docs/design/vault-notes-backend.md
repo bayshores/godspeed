@@ -10,8 +10,8 @@ Where the feature touches the app, the teacher's block and what it costs, the to
 | Progress | Next deadline, path, Most needed, Facts, Lessons | A card of note pages after the teacher's note |
 | Graph | The topic panel | One row, "Open in Obsidian", at the end of its list |
 | Files | The real record of the space's files | Nothing. The linked folder scan skips godspeed's notes |
-| Lessons | "Your turn" next states (`turn-next-model.ts`), "Done for today" at the last topic | Pages under "That was the last topic.", and the "My words" asks with Done for today, Skip and Save in the box. The lesson text never changes |
-| Strip and peek | Notices (`notice-store.ts`) | A failure notice |
+| Lessons | "Your turn" next states, "Done for today" at the last topic | Pages under "That was the last topic.", and the "My words" asks with Done for today, Skip and Save in the box. The lesson text never changes |
+| Strip and peek | Notices | A failure notice |
 | Teacher's pane | "Everything <teacher> can do", whose dim lines say what they need | "Note this", dim until a folder is picked |
 | Agent tools | `search_graph`, `search_space_files`, which search what was read into the graph | `write_vault_note` and `search_vault`; the notes folder is never read into the graph |
 | Work loop | Background items | A notes block, sent the cheapest way (below) |

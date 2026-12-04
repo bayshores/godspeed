@@ -10,7 +10,7 @@ use gs_core::records::teaching_areas::{TEACHING_AREAS, sanitize_area_rules};
 use gs_core::session::tool_switches::WRITABLE_TOOL_KEYS;
 use gs_json::{Json, Obj};
 
-/// PUT /api/settings/{section} takes these, in this order.
+/// The settings sections, in the order `put_settings_section` takes them.
 pub(crate) const SETTINGS_SECTIONS: [&str; 4] = ["general", "agent", "appearance", "graph"];
 
 /// The 400's message for a body that is not an object.

@@ -1,5 +1,5 @@
 //! Pure keyboard walking reducer for lesson choice lists (`1`-`9`, Up/Down, Space, Enter, Tab,
-//! Left/Right confidence), matching `use-choice-keys.ts` and `question-dock-state.ts`.
+//! Left/Right confidence).
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
@@ -24,7 +24,7 @@ pub(crate) struct ChoiceKeyState {
 	pub(crate) walked: Option<usize>,
 }
 
-/// Inputs to `step_choice_keys`, mirroring `use-choice-keys.ts`.
+/// Inputs to `step_choice_keys`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ChoiceKeyInput {
 	Digit(usize),
@@ -48,14 +48,13 @@ pub(crate) enum ChoiceKeyEffect {
 	Rate(usize),
 }
 
-/// Steps the 1-5 confidence meter by `dir` (-1 or +1). Unrated starts from the middle level (3),
-/// matching `stepConfidence` in `question-dock-state.ts`.
+/// Steps the 1-5 confidence meter by `dir` (-1 or +1). Unrated starts from the middle level (3).
 pub(crate) fn step_confidence(current: Option<usize>, dir: i32) -> usize {
 	let base = current.unwrap_or(3) as i32;
 	(base + dir).clamp(1, 5) as usize
 }
 
-/// Pure keyboard reducer for choice lists, matching `use-choice-keys.ts` and confidence arrows.
+/// Pure keyboard reducer for choice lists and confidence arrows.
 #[expect(clippy::too_many_arguments, reason = "pure reducer taking the full keyboard context without side effects")]
 pub(crate) fn step_choice_keys(
 	state: &mut ChoiceKeyState,

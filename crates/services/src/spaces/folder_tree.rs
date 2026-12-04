@@ -14,8 +14,8 @@ use super::{SpaceFailure, SpaceOutcome, fail, no_space};
 use crate::App;
 use crate::app::reading_pages::{ReadingError, TEXT_MAX_BYTES, is_pdf, render_pdf_page};
 
-/// Builds `{ linkedRoot, tree, copiedFiles, truncated, maxEntries, readError? }` for
-/// `GET /api/spaces/{id}/tree`.
+/// Builds `{ linkedRoot, tree, copiedFiles, truncated, maxEntries, readError? }` for a space's
+/// folder tree.
 pub fn space_tree(app: &Arc<App>, space_id: &str) -> SpaceOutcome<Json> {
 	let Some(record) = app.stores.spaces.get_space(space_id) else { return no_space() };
 	super::folder_watch::sync_folder_watchers(app);

@@ -314,13 +314,12 @@ async fn recovery_reruns_orphans_at_most_every_30_seconds() {
 	let respawned = Arc::new(Mutex::new(Vec::new()));
 	let seen = respawned.clone();
 	set_job_respawn(&app, Arc::new(move |id| seen.lock().push(id)));
-	list_jobs(&app, CHAT);
 	list_all_jobs(&app);
 	assert_eq!(*respawned.lock(), ["job_orphan"]);
 	assert_eq!(app.stores.jobs.get_job("job_orphan").unwrap()["activity"], json!("recovering: re-running"));
 	assert_eq!(app.stores.jobs.get_job("job_lessonless").unwrap()["activity"], json!("researching"));
 	app.jobs.wake.lock().last_sweep_at -= SWEEP_THROTTLE_MS;
-	list_jobs(&app, CHAT);
+	list_all_jobs(&app);
 	assert_eq!(*respawned.lock(), ["job_orphan", "job_orphan"]);
 }
 

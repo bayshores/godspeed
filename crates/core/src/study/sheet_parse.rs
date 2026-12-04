@@ -59,7 +59,7 @@ fn read_file(v: &Json) -> Option<Json> {
 }
 
 /// A region as sent or saved, or None when it isn't one.
-pub fn sheet_region_of(v: &Json) -> Option<Json> {
+fn sheet_region_of(v: &Json) -> Option<Json> {
 	v.as_obj()?;
 	let keys = ["n", "page", "x", "y", "w", "h"];
 	keys.iter().all(|k| is_number(&v[*k])).then(|| Json::Obj(keys.iter().map(|k| (*k, v[*k].clone())).collect()))

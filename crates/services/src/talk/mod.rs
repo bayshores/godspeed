@@ -22,7 +22,7 @@ use crate::turns::turn_liveness::is_turn_running;
 use crate::turns::turn_runs::turn_failure;
 pub(crate) use setup::{talk_opening, talk_setup};
 
-/// GET /api/chats?kind=talk: every talk chat, newest first (`{id, title, createdAt, updatedAt,
+/// Every talk chat, newest first (`{id, title, createdAt, updatedAt,
 /// kind, model, agent, running, answered}`), `model` being the one its next reply runs on (None: the
 /// agent's own default) and `answered` whether its newest reply ended whole, neither stopped nor
 /// failed. The terminal's old chats carry over first, and one an older build named by a paste's
@@ -50,7 +50,7 @@ pub fn talk_chats(app: &App) -> Vec<Json> {
 	chats
 }
 
-/// POST /api/chats `{kind: "talk", text, model?, spaceId?}`: a new talk chat, named by the first
+/// A new talk chat from `text`, `model` and `space_id`, named by the first
 /// line of the learner's words in the message it is made for (`name`), on the model and effort
 /// picked before it was made (as `set_talk_effort` takes it), about the open space the learner
 /// picked. Err is the refusal.
@@ -73,7 +73,7 @@ pub fn create_talk_chat(app: &App, text: &str, model: Option<&str>, effort: Opti
 const MODEL_REFUSED: &str = "model must be one line naming one of the agent's models";
 const EFFORT_REFUSED: &str = "effort must be one word, an effort level's name";
 
-/// PATCH /api/chats/{id} `{model}`: the model the chat's next reply runs on, picked on the agent
+/// Sets the model the chat's next reply runs on, picked on the agent
 /// picked now (a pick made on the other agent goes). Err is the refusal.
 pub fn set_talk_model(app: &App, chat_id: &str, model: &str) -> Result<(), String> {
 	if !usable_model(model) {

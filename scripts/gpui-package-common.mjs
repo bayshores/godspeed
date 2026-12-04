@@ -23,7 +23,7 @@ export function readVersion(root = REPO_ROOT) {
 
 /** Exact release download names for `platform` (single source of truth with release-assets.mjs). */
 export function gpuiAssetNames(platform, version) {
-	const plan = assetPlan(platform, version);
+	const plan = assetPlan(platform);
 	if (plan.length === 0) throw new Error(`unknown packaging platform: ${platform}`);
 	const files = plan.map(({ to, updater }) => ({ name: to, updater }));
 	return {
@@ -115,17 +115,13 @@ function resolveMainRepoRoot(root) {
 }
 
 /**
- * Finds a bundled native library by checking `.stage`, `.dev-resources`, and (for linked git
- * worktrees) the main checkout's `.dev-resources`.
+ * Finds a bundled native library in `.stage`, then (for a linked git worktree) in the main
+ * checkout's `.stage`.
  */
 export function resolveNativeLib(name, root = REPO_ROOT) {
 	if (!name) return null;
 	const mainRepoRoot = resolveMainRepoRoot(root);
-	const dirs = [
-		path.join(root, ".stage"),
-		path.join(root, ".dev-resources"),
-		...(mainRepoRoot ? [path.join(mainRepoRoot, ".dev-resources")] : []),
-	];
+	const dirs = [path.join(root, ".stage"), ...(mainRepoRoot ? [path.join(mainRepoRoot, ".stage")] : [])];
 	for (const dir of dirs) {
 		const candidate = path.join(dir, name);
 		if (fs.existsSync(candidate)) return candidate;
@@ -157,8 +153,8 @@ export async function stageSharedResources(
 		if (!name) return false;
 		const src = resolveNativeLib(name, root);
 		if (!src) {
-			if (required) throw new Error(`${name} is missing from .stage and .dev-resources; run the matching scripts/fetch-*.mjs first`);
-			console.log(`[gpui-package] note: ${name} not present in .stage or .dev-resources; skipping`);
+			if (required) throw new Error(`${name} is missing from .stage; run the matching scripts/fetch-*.mjs first`);
+			console.log(`[gpui-package] note: ${name} not present in .stage; skipping`);
 			return false;
 		}
 		fs.mkdirSync(frameworksDir, { recursive: true });
@@ -278,7 +274,7 @@ export const WINDOWS_INSTALL = {
 const WEBVIEW2_GUID = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
 
 /**
- * The per-user NSIS installer. It reuses `crates/shell/nsis/hooks.nsh` (which removes an Electron
+ * The per-user NSIS installer. It reuses `crates/app/package/nsis/hooks.nsh` (which removes an Electron
  * install) and takes the flags the Tauri updater and this app's updater pass: `/P` (passive),
  * `/UPDATE` (keep shortcuts, skip WebView2) and `/R` (start the app when done). `installed` lists
  * the staged top-level files and folders, which are all the uninstaller removes.

@@ -1,4 +1,4 @@
-//! The Graph's keys, as `onKey` in constellation.tsx: the picture is one stop of the Tab order,
+//! The Graph's keys: the picture is one stop of the Tab order,
 //! and while the keys are in it its stop is lit, the arrows move to the nearest topic that way,
 //! and Enter opens the lit one.
 

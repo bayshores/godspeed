@@ -40,7 +40,7 @@ pub fn is_turn_running(app: &App, chat_id: &str) -> bool {
 }
 
 /// How many chats, lessons and Ask page chats alike, have a turn running.
-pub fn turns_running(app: &App) -> usize {
+pub(crate) fn turns_running(app: &App) -> usize {
 	app.turns.in_flight.lock().len()
 }
 

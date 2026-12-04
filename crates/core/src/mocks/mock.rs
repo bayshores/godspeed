@@ -1,4 +1,4 @@
-//! The mock (mock.ts): one run of questions like the real thing a deadline is, a practice exam,
+//! The mock: one run of questions like the real thing a deadline is, a practice exam,
 //! quiz or interview. The teacher writes every question before it starts, the learner answers
 //! with no agent (with a time limit or without one, and a timed one can be paused), and the
 //! teacher grades everything once it ends. A code question names one function and gives
@@ -50,7 +50,7 @@ impl MockLanguage {
 		}
 	}
 
-	/// `isMockLanguage`.
+	/// A language from JSON, or None.
 	pub fn parse(v: &Json) -> Option<MockLanguage> {
 		v.as_str().and_then(MockLanguage::named)
 	}
@@ -91,7 +91,7 @@ pub fn mock_format(questions: &Json, minutes: Option<&Json>) -> Result<Json, Str
 
 const TITLE_MAX: usize = 80;
 const STATEMENT_MAX: i64 = 6000;
-pub const ANSWER_MAX: usize = 20000;
+const ANSWER_MAX: usize = 20000;
 const FEEDBACK_MAX: i64 = 2000;
 const MAX_EXAMPLES: usize = 6;
 const MAX_PARAMS: usize = 6;

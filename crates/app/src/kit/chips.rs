@@ -1,4 +1,4 @@
-//! A chip that names a thing (`chip(tone, "item")` in `ui/chip.ts`): a small notched block whose
+//! A chip that names a thing: a small notched block whose
 //! words wrap, ending closer to its edge when a remove key ends it.
 
 use gpui_kit::component::h_flex;

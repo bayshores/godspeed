@@ -419,7 +419,7 @@ pub(crate) fn open_mock_label(mock: &MockSummaryRecord) -> String {
 	}
 }
 
-/// Short status text on a mock row in `PathMocks`.
+/// Short status text on a mock row in the path.
 pub(crate) fn mock_row_line(mock: &MockSummaryRecord) -> String {
 	match mock.state {
 		MockState::Writing => if mock.error.is_some() { "Couldn't write".to_owned() } else { "Writing...".to_owned() },

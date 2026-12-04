@@ -203,7 +203,7 @@ pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window
 	}
 }
 
-/// Quick File Tree (`Files ⌘B`) toggle word (`ctl:head:file-tree`) with shortcut `KeyHint` badge.
+/// Quick File Tree (`Files ⌘B`) toggle word (`ctl:head:file-tree`) with shortcut key hint badge.
 pub(super) fn file_tree_word(parts: &FrameParts, window: &Window, cx: &App) -> Option<AnyElement> {
 	if parts.spaces.is_empty() {
 		return None;
@@ -291,7 +291,7 @@ pub(super) fn app_menu(parts: &FrameParts, window: &mut Window, cx: &mut App) ->
 	menu::hanging("app-menu", trigger, Anchor::TopRight, items, window, cx)
 }
 
-/// The Files page's words (`files-page.tsx` BarActions): Find while it has files, then the linked
+/// The Files page's words: Find while it has files, then the linked
 /// folder (or Link a folder) and Add files, which give way while Find is open.
 fn files_bar_words(files: &Entity<FilesPage>, narrow: bool, window: &mut Window, cx: &mut App) -> Option<(AnyElement, bool)> {
 	let page = files.read(cx);
@@ -332,7 +332,7 @@ fn files_bar_words(files: &Entity<FilesPage>, narrow: bool, window: &mut Window,
 	Some((h_flex().flex_none().items_center().children(find).child(folder).child(add).into_any_element(), false))
 }
 
-/// The Graph page's words (`graph-bar.tsx`): Find while it has facts, and with no space Add files,
+/// The Graph page's words: Find while it has facts, and with no space Add files,
 /// which gives way while Find is open.
 fn graph_bar_words(graph: &Entity<GraphPage>, narrow: bool, cx: &App) -> Option<(AnyElement, bool)> {
 	let page = graph.read(cx);

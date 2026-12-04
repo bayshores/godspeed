@@ -26,7 +26,7 @@ pub(crate) struct FoldSpec {
 	pub(crate) title: SharedString,
 	pub(crate) count: Option<SharedString>,
 	pub(crate) open: bool,
-	/// The head of a card (`SectionToggle`): its title at card size and its count in the count
+	/// The head of a card: its title at card size and its count in the count
 	/// face, with no fill; otherwise a filled row with the title at key size.
 	pub(crate) card: bool,
 }

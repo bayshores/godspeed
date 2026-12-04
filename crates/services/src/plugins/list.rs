@@ -2,7 +2,6 @@
 //! GitHub repository, one tag, and a copy of the fields of the manifest at that tag that the Add
 //! sheet shows and that were reviewed. A list that doesn't read is no list, never an error.
 
-use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use gs_base::re::Re;
@@ -85,12 +84,6 @@ pub async fn listed_plugins(app: &App) -> Json {
 
 fn last_list(app: &App) -> Json {
 	app.plugins.listed.lock().clone().unwrap_or_else(|| json!([]))
-}
-
-/// Reads the list from `file` instead of GitHub: the file `LH_PLUGIN_LIST` names in a debug
-/// server, and the tests' lists.
-pub fn read_list_from(app: &App, file: PathBuf) {
-	*app.plugins.list_file.lock() = Some(file);
 }
 
 /// The entry for the plugin `id` in the last list this run read, so an install takes what the
@@ -186,7 +179,7 @@ mod tests {
 		let root = crate::app::test_support::scratch_dir("plugin-list-read");
 		let app = crate::app::test_support::test_app(&root);
 		let file = root.join("plugins.json");
-		read_list_from(&app, file.clone());
+		*app.plugins.list_file.lock() = Some(file.clone());
 		assert_eq!(listed_plugins(&app).await, json!([]), "no file and nothing read before");
 		gs_base::fsx::write_text_atomic(&file, &list_of(&[MEMES])).unwrap();
 		assert_eq!(listed_plugins(&app).await[0]["tag"], json!("v0.2.0"));

@@ -1,6 +1,6 @@
 /**
- * layout-helper.mjs — the stand-in for godspeed's Claude helper that `npm run layout` and the gpui
- * app's `--self-test` start instead (LH_CLAUDE_HELPER, a debug build only). It speaks the helper's JSON lines
+ * layout-helper.mjs — the stand-in for godspeed's Claude helper that the gpui
+ * app's `--self-test` starts instead (LH_CLAUDE_HELPER, a debug build only). It speaks the helper's JSON lines
  * (crates/runtime/src/claude/protocol.rs) and plays the made-up lessons of layout-lessons.mjs
  * through godspeed's real lesson tools, so no agent runs and every word is fixed.
  *
@@ -15,7 +15,7 @@
  * to run a command (`approve`), write a reply's first sentence and go back to reading under it
  * (`stream`), or write its last sentence and end the turn (`finish`).
  *
- * While the stand-in agent is signed out (the state file LAYOUT_AGENT_STATE names, layout.mjs), a
+ * While the stand-in agent is signed out (the state file LAYOUT_AGENT_STATE names), a
  * lesson's turn fails at once, as Claude Code's does when it isn't logged in.
  *
  * A session that is not kept is one of godspeed's background jobs: its one turn plays the fixed

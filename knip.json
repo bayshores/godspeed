@@ -3,10 +3,8 @@
 	"entry": [
 		"scripts/*.{ts,mjs,cjs}",
 		"crates/runtime/src/claude/claude-helper.mjs",
-		"tests/**/*.test.{ts,tsx}",
-		"tests/perf/*.{ts,tsx}"
+		"crates/app/src/writing/calc_bundle.ts",
+		"tests/**/*.test.ts"
 	],
-	"project": ["**/*.{ts,tsx,js,mjs,cjs}"],
-	// globals.css loads it with `@import "tailwindcss"`, which knip does not read.
-	"ignoreDependencies": ["tailwindcss"]
+	"project": ["**/*.{ts,js,mjs,cjs}"]
 }

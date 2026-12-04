@@ -1,7 +1,5 @@
-//! The lesson's words, ports of today's lesson models: the wait's sentence (`deskHead` in
-//! wait-model.ts), the verdict's word (answered-card.tsx), the line naming the right choice
-//! (`answerWasLine` in answered-card-model.ts) and the line of what comes next (`stopLine` and
-//! the last topic's line in turn-next-model.ts). Pure.
+//! The lesson's words: the wait's sentence, the verdict's word, the line naming the right choice
+//! and the line of what comes next. Pure.
 
 use gs_core::contracts::chat::ChatKind;
 use gs_core::session::turn_cause::TurnCause;
@@ -76,7 +74,7 @@ pub(crate) fn open_problem_name(number: Option<&str>, warm_up: bool) -> String {
 }
 
 /// A problem by its number as the assignment writes it: "problem 3", or "Ex. 4" when the
-/// assignment names it so (`problemName` in plan-row-model.ts).
+/// assignment names it so.
 fn problem_name(number: &str) -> String {
 	if number.starts_with(|c: char| c.is_ascii_digit()) { format!("problem {number}") } else { number.to_owned() }
 }
@@ -113,7 +111,7 @@ pub(crate) fn stop_line(next: &str) -> String {
 pub(crate) const LAST_TOPIC: &str = "That was the last topic.";
 pub(crate) const DONE_FOR_TODAY: &str = "Done for today";
 
-/// The go-ahead key's words in Your turn (`goAheadLabel` in chat-helpers.ts), or None. Once the
+/// The go-ahead key's words in Your turn, or None. Once the
 /// teacher has spoken, a lesson with a problem list starts its first problem not done and Study
 /// continues; the other kinds ask for the next problem once one was posed. An open problem has
 /// none: the server refuses to move on until it is answered or discarded.
@@ -135,7 +133,7 @@ pub(crate) fn start_problem(number: &str) -> String {
 	format!("Start {}", problem_name(number))
 }
 
-/// What one Esc does in a lesson when nothing is open (`escAbortTarget` in chat-helpers.ts).
+/// What one Esc does in a lesson when nothing is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EscTarget {
 	/// Stops the running reply at once; what it wrote stays.

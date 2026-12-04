@@ -1,4 +1,4 @@
-//! Typed records and direct `gs_services` calls for Agent setup (`AgentCard`), Settings → Teacher,
+//! Typed records and direct `gs_services` calls for Agent setup (the agent card), Settings → Teacher,
 //! and Settings → Teaching (rules, tool switches, prompt segments, remembered notes, web search).
 
 use std::collections::HashMap;

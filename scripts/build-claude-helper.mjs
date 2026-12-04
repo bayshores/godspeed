@@ -7,9 +7,9 @@
  * at run time, which a bundler cannot follow, and only when no `claude` is given, while the helper
  * always gives the learner's own.
  *
- * Run directly, it writes .stage/agent/claude-helper.mjs, which the app bundle ships as
- * agent/claude-helper.mjs (crates/shell/tauri.bundle.conf.json). stage-app.mjs and
- * dev-resources.mjs call `buildClaudeHelper` with their own folder.
+ * Run directly, it writes .stage/agent/claude-helper.mjs. The packaging scripts
+ * (gpui-package-common.mjs) call `buildClaudeHelper` with the app bundle's folder, which ships it
+ * as agent/claude-helper.mjs.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";

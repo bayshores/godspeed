@@ -159,11 +159,11 @@ Open it and pick Claude Code or Codex under **Your teacher**, and godspeed check
 ```bash
 npm install
 node scripts/fetch-model.mjs   # once
-npm run dev                    # http://localhost:3000
+cargo run -p gs-app            # opens the app on ./data
 npm run check                  # everything CI runs
 ```
 
-`src/` is the React screens and `crates/` is the Rust server and the Tauri shell. The [development guide](docs/development.md) and [architecture](docs/architecture/README.md) have the rest. Bugs and requests go to [Issues](https://github.com/bayshores/godspeed/issues).
+All of the app is Rust in `crates/`, and `crates/app` is the screens. The [development guide](docs/development.md) and [architecture](docs/architecture/README.md) have the rest. Bugs and requests go to [Issues](https://github.com/bayshores/godspeed/issues).
 
 ## License
 

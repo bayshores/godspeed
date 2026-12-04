@@ -1,4 +1,4 @@
-//! Live state entity (`AgentSetupState`) for the shared Quiet `AgentCard` and `AgentCompact`.
+//! Live state entity (`AgentSetupState`) for the shared Quiet agent card and compact agent card.
 
 use std::sync::Arc;
 

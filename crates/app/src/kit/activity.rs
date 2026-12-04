@@ -1,4 +1,4 @@
-//! Teacher Activity panel (dark bar surface): dark `PanelHead` with teacher square + name,
+//! Teacher Activity panel (dark bar surface): dark head with teacher square + name,
 //! `Follow` / `Following` bar word, and Close/Hide, over tile-grouped sections (`You asked`,
 //! `Running in the background`, `Recent`, `Graph costs`).
 

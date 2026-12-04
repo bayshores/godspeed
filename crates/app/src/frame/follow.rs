@@ -1,5 +1,5 @@
 //! Follow engine, tour queue, Follow slip lifecycle, and full-border lit target management on
-//! `Frame`. Implements `follow.ts`, `tour.ts`, `follow-slip-model.ts`, and `lit-model.ts`.
+//! `Frame`.
 
 use std::time::Duration;
 

@@ -1,5 +1,5 @@
-//! GET /api/boot: what the window reads on each page load before its first paint. Asking also
-//! does what a page load does: it decides onboarding, records the version for "What's new",
+//! What the window reads on each launch before its first paint. Asking also
+//! does what a launch does: it decides onboarding, records the version for "What's new",
 //! refreshes the godspeed folder (once per start) and uses up this server's welcome screen.
 
 use std::sync::Arc;

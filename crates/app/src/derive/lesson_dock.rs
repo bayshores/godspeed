@@ -1,5 +1,4 @@
-//! Pure models for the lesson's docked panels, Document viewer, citation jumps and Lesson stats,
-//! matching `lesson-dock-model.ts`, `document-model.ts`, and `usage-format.ts`.
+//! Pure models for the lesson's docked panels, Document viewer, citation jumps and Lesson stats.
 
 use std::collections::HashMap;
 

@@ -131,7 +131,7 @@ fn background_card(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsR
 	settings_group("background", "Background", rows, cx)
 }
 
-/// A palette as a notched page of its own with three lines of its ink (`ThemeTile`), framed in
+/// A palette as a notched page of its own with three lines of its ink, framed in
 /// ink when it is the one shown.
 fn theme_tile(name: &str, hex: &str, active: bool, on_pick: impl Fn(&mut App) + 'static, cx: &App) -> AnyElement {
 	let (fill, _, ink) = preset_swatch(hex);
@@ -188,7 +188,7 @@ fn custom_theme_tile(shown_bg: &str, active: bool, on_click: impl Fn(&mut Window
 fn reading_card(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsRecord, text_size: f32, window: &mut Window, cx: &mut App) -> AnyElement {
 	let font_el = reading_font_block(page, appearance, window, cx);
 	let size_el = text_size_block(page, text_size, window, cx);
-	// A card with no head, its two controls 24 px apart (`appearance-section.tsx`).
+	// A card with no head, its two controls 24 px apart.
 	crate::kit::sheet::sheet(None, cx)
 		.id(reg("settings:card-reading"))
 		.flex()

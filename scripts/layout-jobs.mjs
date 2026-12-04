@@ -1,14 +1,13 @@
 /**
- * layout-jobs.mjs — godspeed's background jobs in `npm run layout`, and the stand-in helper's
- * fixed answer to each (layout-helper.mjs): a graph run's facts, the topic grouping, the space
- * check, a deadline's request, a cheat sheet and a mock's questions and grades. The seed
- * (layout-seed.mjs) names its deadlines and its second space's file from here, so a job knows them.
+ * layout-jobs.mjs — the stand-in helper's fixed answer to each of godspeed's background jobs
+ * (layout-helper.mjs): a graph run's facts, the topic grouping, the space check, a deadline's
+ * request, a cheat sheet and a mock's questions and grades.
  * A job is told by the tool it must call, or by its request's first words.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-export const FIXTURES = path.resolve(import.meta.dirname, "..", "tests", "fixtures");
+const FIXTURES = path.resolve(import.meta.dirname, "..", "tests", "fixtures");
 
 /** A passage's id in a tool's answer: a file id and a place in the file. */
 export const PASSAGE = /f_[0-9a-f]{12}:\d+/;
@@ -20,7 +19,7 @@ export const inDays = (days) => new Date(Date.now() + days * 86_400_000).toLocal
 
 /** Every made-up name has letters that hang below the line (g, j, p, q, y), so the check for
  *  cut-off letters has something to catch. */
-export const DEADLINE = "Pop quiz: graphing";
+const DEADLINE = "Pop quiz: graphing";
 /** Lab Algebra's facts by topic, so the Graph has topics that need and lead to others: Solving
  *  linear equations needs the first two and leads to the last two. */
 const LAB_TOPICS = [
@@ -41,18 +40,18 @@ const LAB_CHAINS = [
 	[["Isolate the variable"], "Translate words"],
 ].map(([premises, conclusion]) => ({ premises: premises.map(local), conclusion: local(conclusion) }));
 /** The second space's one file and its two facts. */
-export const BACKEND_FILE = "HTTP basics.md";
+const BACKEND_FILE = "HTTP basics.md";
 const BACKEND_FACTS = [
 	["Status codes", "A 4xx status means the request was wrong; a 5xx status means the server failed."],
 	["Idempotent methods", "Sending a PUT or DELETE twice leaves the server as sending it once does."],
 ];
 /** Deadlines for the cheat sheet and mock pages, far off so Home stays as it was. The spring
  *  exam's sheet and mock are never answered: a screen shows them being made. */
-export const MIDTERM = "Midterm: graphing and systems";
+const MIDTERM = "Midterm: graphing and systems";
 export const QUIZ = "Quiz 2: slopes and intercepts";
 export const SPRING_EXAM = "Spring exam: everything so far";
 
-export const SHEET_ASKS = {
+const SHEET_ASKS = {
 	[MIDTERM]: "Make my cheat sheet for the midterm. Solving equations first, then graphing, and no more than two pages.",
 	[QUIZ]: "Make me a cheat sheet for quiz 2.",
 	short: "Make it fit on one page.",

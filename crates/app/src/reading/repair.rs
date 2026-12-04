@@ -1,5 +1,5 @@
 //! Legacy math delimiter compatibility (`transform_math_delimiters`) and display-only
-//! tool-content recovery (`repair_math_for_display`), mirroring `src/shared/core/math-delims.ts`.
+//! tool-content recovery (`repair_math_for_display`).
 //! Source records are never rewritten.
 
 use super::spans::{ContentSpan, escaped, map_math_content, read_content_spans};

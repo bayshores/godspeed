@@ -14,7 +14,7 @@ use crate::look::ActiveLook as _;
 use crate::pages::graph::GraphModel;
 
 /// The lines saying which added files failed, over the graph; Find and No space's Add files are
-/// words in the top bar (`graph-bar.tsx`).
+/// words in the top bar.
 pub(crate) fn import_errors(model: &GraphModel, pad_x: gpui_kit::Pixels, cx: &App) -> Option<AnyElement> {
 	if model.import_errors.is_empty() {
 		return None;

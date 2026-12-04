@@ -67,7 +67,7 @@ pub(crate) fn draw_agent_card(state: &Entity<AgentSetupState>, foot: Option<AnyE
 		.map(|(choices, picked)| draw_effort_row(state, choices, picked, window, cx));
 	let tokens = &cx.look().tokens;
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "error").wraps());
-	// Its parts 16 px apart, the rows close with their own room (`AgentCard`), the foot under them.
+	// Its parts 16 px apart, the rows close with their own room, the foot under them.
 	v_flex()
 		.id(reg("agent:card"))
 		.w_full()

@@ -35,7 +35,7 @@ use crate::records::deadlines_page::{DeadlineAboutData, FileProblemRecord, Space
 use crate::records::files::SpaceFile;
 use crate::records::progress::LessonRow;
 
-/// How long a freshly ticked deadline keeps its active Done moment (`MOMENT_MS` in `presence.ts`).
+/// How long a freshly ticked deadline keeps its active Done moment.
 pub(crate) const MOMENT_MS: u64 = 840;
 /// Logical dimensions of the rotated `8deg` Done rubber stamp.
 const STAMP_W: f32 = 84.;
@@ -137,7 +137,7 @@ pub(crate) fn done_print_share(key: &str, done: bool, external_tick: Option<&Mom
 	share
 }
 
-/// Size variant for `count_block` / `done_block` / `deadline_block`, matching `count-block.tsx`.
+/// Size variant for `count_block` / `done_block` / `deadline_block`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BlockSize {
 	List,

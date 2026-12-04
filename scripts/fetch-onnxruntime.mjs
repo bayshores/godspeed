@@ -6,7 +6,7 @@
  * in). Intel Macs: 1.23.2 is the last version Microsoft released for them. Both come from
  * Microsoft's own NuGet package, since its GitHub repository is gone; the libraries inside are the
  * same bytes as the old GitHub releases (fetch-library.mjs checks them). The desktop builds run this
- * before `tauri build`; the bundle config ships the file with the app.
+ * first; the packaging scripts ship the file with the app.
  */
 import { fetchLibrary } from "./fetch-library.mjs";
 

@@ -1,6 +1,6 @@
 //! Parity with the TypeScript for turns (tests/golden/turns.json, recorded
-//! from the Node server using synthetic lessons): the settled stream terminal, the canonical turn
-//! save and PDF attachments.
+//! from the Node server using synthetic lessons): the canonical turn save and PDF
+//! attachments.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -12,7 +12,6 @@ use gs_core::messages::attachments::{ChatAttachment, PdfReader};
 use gs_json::{Json, json, parse, stringify_pretty};
 use gs_services::App;
 use gs_services::turns::attachments::{AttachmentError, store_attachments};
-use gs_services::turns::turn_runs::{clear_turn_failure, remember_turn_failure, settled_turn_frames};
 use gs_services::turns::turn_service::persist_turn;
 
 fn golden() -> Json {
@@ -42,16 +41,6 @@ impl Drop for Fixture {
 	fn drop(&mut self) {
 		let _ = std::fs::remove_dir_all(&self.dir);
 	}
-}
-
-#[test]
-fn settled_stream_matches_node() {
-	let fx = Fixture::new();
-	let want = case("settled stream");
-	clear_turn_failure(&fx.app, "chat_g");
-	assert_eq!(settled_turn_frames(&fx.app, "chat_g"), want["plain"].as_str().unwrap());
-	remember_turn_failure(&fx.app, "chat_g", "The reply could not be saved.");
-	assert_eq!(settled_turn_frames(&fx.app, "chat_g"), want["failed"].as_str().unwrap());
 }
 
 fn usage(input: f64, output: f64) -> Json {

@@ -239,21 +239,6 @@ pub fn run_approved_check(app: &Arc<App>, space_id: &str) -> Outcome<()> {
 	Ok(())
 }
 
-/// Marks a pending space check's current reasons as skipped so it will not propose them again
-/// until a new change arrives.
-pub fn skip_check(app: &Arc<App>, space_id: &str) -> Outcome<()> {
-	if app.stores.spaces.get_space(space_id).is_none() {
-		return refuse(404, "Unknown space");
-	}
-	let detected = detect_pending(app, clock::now_ms());
-	if let Some(reasons) = detected.get(space_id) {
-		change_record(app, |r| r.mark(reasons));
-	}
-	app.spaces.checks.pending.lock().remove(space_id);
-	app.events.emit(EventKind::ProposalsChanged, json!({}));
-	Ok(())
-}
-
 fn start_check(app: &Arc<App>, space: &Json, reasons: Vec<Reason>) -> bool {
 	let space_id = space["id"].str_or_empty().to_owned();
 	{
@@ -265,8 +250,6 @@ fn start_check(app: &Arc<App>, space: &Json, reasons: Vec<Reason>) -> bool {
 		running.checking = Some(space_id.clone());
 	}
 	let label = format!("Check: {}", space["name"].str_or_empty());
-	let abort = Abort::new();
-	app.spaces.requests.aborts.lock().insert(space_id.clone(), abort.clone());
 	app.spaces.requests.rows.lock().push(json!({ "id": space_id, "title": label, "startedAt": clock::now_ms() }));
 	app.events.emit(EventKind::ActivityChanged, json!({}));
 
@@ -279,7 +262,7 @@ fn start_check(app: &Arc<App>, space: &Json, reasons: Vec<Reason>) -> bool {
 		label,
 		prompt: check_text(space, &reasons),
 		tools: tools.into_iter().map(FnTool::into_arc).collect(),
-		abort,
+		abort: Abort::new(),
 	};
 	let end = CheckEnd { app: app.clone(), space_id };
 	detach("space-check", async move {
@@ -384,7 +367,6 @@ impl Drop for CheckEnd {
 	fn drop(&mut self) {
 		let state = &self.app.spaces.requests;
 		state.running.lock().checking = None;
-		state.aborts.lock().remove(&self.space_id);
 		state.rows.lock().retain(|row| row["id"].as_str() != Some(&self.space_id));
 		self.app.events.emit(EventKind::ActivityChanged, json!({}));
 		self.app.events.emit(EventKind::ProposalsChanged, json!({}));
@@ -431,7 +413,6 @@ mod tests {
 		check_spaces_now(&app, clock::now_ms());
 		assert!(run_approved_check(&app, &other).is_err(), "one check at a time");
 		assert_eq!(app.spaces.requests.running.lock().checking.as_deref(), Some(space_id.as_str()));
-		assert!(crate::spaces::deadline_requests::abort_request(&app, &space_id), "running check can be stopped");
 	}
 
 	#[tokio::test]
@@ -644,18 +625,5 @@ mod tests {
 		let results: Vec<Json> = agent.sent().into_iter().filter(|m| m["type"].as_str() == Some("tool_result")).collect();
 		assert_eq!((results[0]["isError"].clone(), results[0]["content"][0]["text"].clone()), (json!(true), json!("done is not for this check.")));
 		assert_eq!(recent_agent_actions(&app)[0]["background"], json!(true));
-	}
-
-	#[tokio::test]
-	async fn skipping_a_proposed_check_marks_its_reasons_and_clears_it() {
-		let root = scratch_dir("space-checks-skip");
-		let app = test_app(&root);
-		let (space_id, exam) = space_with_exam(&app);
-		check_spaces(&app, clock::now_ms());
-		assert!(app.spaces.checks.pending.lock().contains_key(&space_id));
-		skip_check(&app, &space_id).unwrap();
-		assert!(app.spaces.checks.pending.lock().is_empty());
-		assert_eq!(read_record(&app).asked.into_iter().collect::<Vec<_>>(), [exam]);
-		assert!(pending_checks_in(&app, &app.stores.spaces.list_space_records()).is_empty(), "skipped reasons are not re-proposed");
 	}
 }

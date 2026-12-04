@@ -374,7 +374,7 @@ pub(crate) fn read_deadline_detail(app: &Arc<gs_services::App>, deadline_id: &st
 }
 
 /// Adds a deadline to `space_id`, records the learner change, and kicks a coverage check when no
-/// files are linked yet (matching the HTTP route).
+/// files are linked yet.
 pub(crate) fn add_deadline_now(app: &Arc<gs_services::App>, space_id: &str, init: &Json) -> Result<SpaceDeadlineRecord, DeadlineWriteError> {
 	let added = add_space_deadline(app, space_id, init).map_err(write_error)?;
 	record_deadline_change(app, space_id, &added, &Json::from("added"));

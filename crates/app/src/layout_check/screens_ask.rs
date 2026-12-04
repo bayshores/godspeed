@@ -1,7 +1,7 @@
 //! Layout, interaction, and live-service checks for the Ask page (`/ask` and `/ask/:id`):
 //! NewChat with `Try asking` and `"All ideas"` fold, active Ask chat with `ask_deadline_date`
-//! Skip key and `ModelKey`/`Ideas` popups, interactive `propose_plan` approval steering,
-//! unhealthy `SetupFoot` dimming, narrow `< Chats` navigation, and real `gs_services` talk chat
+//! Skip key and model key and `Ideas` popups, interactive `propose_plan` approval steering,
+//! unhealthy setup card dimming, narrow `< Chats` navigation, and real `gs_services` talk chat
 //! round-trip.
 
 use std::path::Path;

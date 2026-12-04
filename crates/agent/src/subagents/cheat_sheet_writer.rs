@@ -53,7 +53,7 @@ fn reply_schema() -> Json {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TakenPdf {
 	pub bytes: Vec<u8>,
-	/// The sheet's pages (core `SheetPage` records).
+	/// The sheet's pages, as JSON records.
 	pub pages: Vec<Json>,
 	/// Its real path, in the working folder.
 	pub file: String,

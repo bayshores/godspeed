@@ -164,15 +164,6 @@ pub(crate) fn write_vault_note(app: &App, args: &Json) -> Result<Json, String> {
 	write_request(app, Request::parse(args)?, args)
 }
 
-/// Writes what the learner typed at a lesson end as the note's "My words". Answers like
-/// `write_vault_note`.
-pub(crate) fn write_vault_words(app: &App, space_id: &str, topic_id: &str, words: &str) -> Result<Json, String> {
-	let args = json!({ "space_id": space_id, "topic_id": topic_id });
-	let mut req = Request::parse(&args)?;
-	req.words = Some(words.to_owned());
-	write_request(app, req, &args)
-}
-
 fn write_request(app: &App, req: Request, args: &Json) -> Result<Json, String> {
 	let setting = super::setup::setting(app)?;
 	let vault = setting.path.ok_or(NO_VAULT)?;
@@ -545,15 +536,6 @@ mod tests {
 		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "x", "mistakes": mistakes }))).unwrap();
 		write_vault_note(&fx.app, &fx.request("t1", json!({ "mistakes": mistakes }))).unwrap();
 		assert_eq!(gs_json::stringify(&fx.app.stores.vault_notes.read()["notes"]["t1"]["mistakeIds"]), r#"["m1a2b3c"]"#);
-	}
-
-	#[test]
-	fn words_typed_at_a_lesson_end_become_my_words() {
-		let fx = Fixture::new(&[("t1", "Binary search")]);
-		write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "x" }))).unwrap();
-		write_vault_words(&fx.app, &fx.space_id, "t1", "It halves the range.").unwrap();
-		assert!(fx.read("CSE 21/Binary search.md").contains("## My words\nIt halves the range."));
-		assert_eq!(fx.app.stores.vault_notes.read()["notes"]["t1"]["words"].as_bool(), Some(true));
 	}
 
 	#[test]

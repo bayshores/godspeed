@@ -6,7 +6,7 @@ import path from "node:path";
 const root = path.resolve(import.meta.dirname, "../..");
 const read = (file: string) => readFileSync(path.join(root, file), "utf-8");
 
-export interface Row {
+interface Row {
 	feature: string;
 	home: string;
 	shownBy: string;

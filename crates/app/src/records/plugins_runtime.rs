@@ -98,7 +98,7 @@ pub(crate) struct PluginAnsweredInfo {
 	pub(crate) correct: Option<bool>,
 }
 
-/// Context passed to a lesson plugin (`get_context`), matching `lesson-plugins-model.ts`.
+/// Context passed to a lesson plugin (`get_context`).
 pub(crate) fn build_lesson_context(
 	space: Option<(&str, &str)>,
 	topic: &str,
@@ -139,7 +139,7 @@ pub(crate) fn build_lesson_context(
 	})
 }
 
-/// Reads the space's facts and lessons for the plugin `read_space` MCP tool (`plugin-host-api.ts`).
+/// Reads the space's facts and lessons for the plugin `read_space` MCP tool.
 pub(crate) fn read_space_snapshot(app: &gs_services::App, space_id: &str) -> Result<Json, String> {
 	let graph = gs_services::graph::graph::graph_view(app, Some(space_id))?;
 	let facts: Vec<Json> = graph["propositions"]

@@ -88,7 +88,7 @@ pub(crate) enum NoteKind {
 	Mine,
 }
 
-/// One portrait note card at the end of a lesson (`end-notes.tsx`).
+/// One portrait note card at the end of a lesson.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct VaultNoteCard {
 	pub(crate) topic_id: SharedString,
@@ -296,7 +296,7 @@ pub(crate) fn parse_end_notes(raw: &Json, obsidian: bool) -> EndNotesData {
 	EndNotesData { pages, saved_line, obsidian }
 }
 
-/// The line under end-of-lesson note cards (`note-pages-model.ts`).
+/// The line under end-of-lesson note cards.
 pub(crate) fn saved_status_line(pages: &[VaultNoteCard], obsidian: bool) -> Option<String> {
 	if pages.is_empty() {
 		return None;

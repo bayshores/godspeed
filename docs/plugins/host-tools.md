@@ -2,7 +2,7 @@
 
 What the page and godspeed say to each other, and the app's look. [README.md](README.md) says what a plugin is.
 
-## The handshake and the page's height
+## The handshake
 
 `kit.mjs` in [the template](https://github.com/bayshores/godspeed-plugins/tree/main/template) does all of this. A page that does not use it sends these messages itself.
 
@@ -14,18 +14,11 @@ The handshake, first in every plugin:
 
 Check `event.source === parent`; the page can't name godspeed's origin, so it posts to `"*"`.
 
-In a lesson, tell godspeed the page's height, so its window can be as tall as the page:
-
-1. After `initialized`, watch `document.documentElement` with a `ResizeObserver`.
-2. Each time it fires, send the notification `ui/notifications/size-changed` with `{ width, height }` in px, `height` from `document.documentElement.getBoundingClientRect()`. godspeed takes the height and keeps the width at 360.
-
-`tests/fixtures/plugins/layout/` is this handshake written out by hand, with the look and the size message and without the tool call; `npm run layout` installs it and loads it in the real window.
-
 ## Host tools
 
 Request `tools/call` with `{ name, arguments }`. The answer is a tool result or an error.
 
-A tool result is `{ content: [{ type: "text", text }], structuredContent }`: `text` is the same JSON as text, `structuredContent` the object to read. When the server refuses the work (a bad storage key, an ask the agent can't take), the result has `isError: true` and `content[0].text` holds the message.
+A tool result is `{ content: [{ type: "text", text }], structuredContent }`: `text` is the same JSON as text, `structuredContent` the object to read. When godspeed refuses the work (a bad storage key, an ask the agent can't take), the result has `isError: true` and `content[0].text` holds the message.
 
 A request godspeed won't take at all returns a JSON-RPC `error` with a code and message.
 
@@ -104,14 +97,14 @@ Read only: `{ facts: [{ name, statement }], lessons: [{ id, title, kind, updated
 
 ### Opening a link
 
-`ui/open-link` with `{ url }` opens an `http` or `https` link in the learner's browser, only while the plugin's page has focus. Otherwise `-32000`, "godspeed opens a link only after a click in the plugin."
+`ui/open-link` with `{ url }` opens an `http` or `https` link in the learner's own web browser, only while the plugin's window has focus. Otherwise `-32000`, "godspeed opens a link only after a click in the plugin."
 
 ## What godspeed sends by itself
 
 | Message | When | What the page does |
 |---|---|---|
 | The result of `ui/initialize` | The page's first request. | Read look and setting values; never resent. |
-| `ui/notifications/host-context-changed`, empty `params` | In a lesson, about 0.5 s after something `get_context` gives changed and held still, only after `initialized`. A streaming reply is one notice. | Call `get_context` again. |
+| `ui/notifications/host-context-changed`, empty `params` | After something `get_context` gives changed, only after `initialized`. | Call `get_context` again. |
 | `notifications/progress` | While an `ask_agent` with a `progressToken` waits. | Nothing, unless the page times out its own requests. |
 
 The result of `ui/initialize` holds:
@@ -121,12 +114,12 @@ The result of `ui/initialize` holds:
 | `protocolVersion` | `"2026-01-26"`. |
 | `hostInfo` | `{ name: "godspeed", version }`. |
 | `hostCapabilities` | `{ openLinks: {}, serverTools: {} }`. |
-| `hostContext.theme` | `"light"` or `"dark"`, as the app at page start. Always `"dark"` in a lesson's window (made of the top bar). |
+| `hostContext.theme` | `"light"` or `"dark"`, as the app at page start. |
 | `hostContext.styles.variables` | The CSS variables below, as text. |
 | `hostContext.styles.css.fonts` | `@font-face` rules for the fonts in `--font-sans`. |
 | `hostContext.settings` | Setting values by `key`, such as `{ "emphasis": true }`. |
 | `hostContext.displayMode`, `availableDisplayModes` | `"inline"`, `["inline"]`. |
-| `hostContext.platform`, `locale`, `timeZone` | `"desktop"`, browser language, learner's time zone. |
+| `hostContext.platform` | `"desktop"`. |
 
 A setting changed while the page is open reaches it the next time it opens; the page can't ask sooner.
 
@@ -148,9 +141,9 @@ document.head.append(fonts);
 
 | Variable | What it is |
 |---|---|
-| `--color-background-primary` | The page's ground: the top bar's color in a lesson's window, the sheet in a space's tab. Use it so page and box are one surface. |
+| `--color-background-primary` | The page's ground. Use it so page and box are one surface. |
 | `--color-background-secondary`, `--color-background-tertiary` | A field or card on the ground; a hovered or chosen row, or a chip. |
-| `--color-background-inverse` | The ground's opposite: the top bar's text color in a lesson's window, its color in a space's tab. |
+| `--color-background-inverse` | The ground's opposite. |
 | `--color-text-primary`, `--color-text-secondary`, `--color-text-tertiary` | Text on the ground, quieter, quietest. |
 | `--color-text-inverse` | Text on the inverse background. |
 | `--color-text-danger`, `--color-text-success` | A wrong or failed state, a right state. |

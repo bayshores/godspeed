@@ -68,7 +68,7 @@ impl SettingsSection {
 	}
 }
 
-/// The Appearance preview's prose (`appearance-section.tsx` Preview).
+/// The Appearance preview's prose.
 const PREVIEW: &str = "#### Why a derivative is a slope\n\nZoom in on a smooth curve and it **looks straight**.\n\nThat line's slope *is* the derivative at the point.\n\n#### Picking the line\n\nTake two points and slide one toward the other.";
 
 pub(crate) struct SettingsPage {

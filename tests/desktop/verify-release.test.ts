@@ -14,7 +14,7 @@ import { describe, it } from "node:test";
 
 import {
 	checkVersion, expectedAssets, isPlainAssetName, LEGACY_TEMPLATES, normalizeReleasePages,
-	parseReleases, selectDraft, verifyAssets, verifyConfigAssumptions, verifyFeeds,
+	parseReleases, selectDraft, verifyAssets, verifyFeeds,
 	type ReleaseAsset, type ReleaseRecord,
 } from "../../scripts/verify-release.ts";
 import { legacyFeed, macFeed, tauriFeed } from "../../scripts/release-feeds.mjs";
@@ -23,7 +23,7 @@ const require = createRequire(import.meta.url);
 const yaml = require("js-yaml") as { load(source: string): any };
 const repoRoot = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const script = path.join(repoRoot, "scripts", "verify-release.ts");
-const releaseDir = path.join(repoRoot, "crates", "shell", "release");
+const releaseDir = path.join(repoRoot, "crates", "app", "package", "release");
 const VERSION = "0.2.0";
 const TAG = `v${VERSION}`;
 const NOW = "2026-11-12T10:00:00.000Z";
@@ -162,44 +162,6 @@ describe("release gate: draft selection", () => {
 		const selection = selectDraft([healthyRelease(VERSION), healthyRelease(VERSION, "bare")], TAG, VERSION);
 		assert.ok(!selection.ok);
 		assert.match(selection.errors.join("\n"), /2 releases match/);
-	});
-});
-
-describe("release gate: packaging config drift guard", () => {
-	const realConfig = JSON.parse(fs.readFileSync(path.join(repoRoot, "crates", "shell", "tauri.conf.json"), "utf8"));
-	const realPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-
-	it("accepts the repository's real configuration", () => {
-		const verdict = verifyConfigAssumptions(realConfig, realPkg);
-		assert.ok(verdict.ok, JSON.stringify(verdict, null, 2));
-	});
-
-	const drifts: Array<[string, (config: any) => void, RegExp]> = [
-		["productName", (config) => { config.productName = "Godspeed"; }, /productName is "Godspeed"/],
-		["mainBinaryName", (config) => { config.mainBinaryName = "app"; }, /mainBinaryName/],
-		["identifier", (config) => { config.identifier = "com.example.godspeed"; }, /identifier/],
-		["version source", (config) => { config.version = "0.6.0"; }, /version is "0\.6\.0"/],
-		["bundle targets", (config) => { config.bundle.targets = ["app", "dmg", "msi"]; }, /bundle\.targets/],
-		["updater artifacts", (config) => { config.bundle.createUpdaterArtifacts = "v1Compatible"; }, /createUpdaterArtifacts/],
-		["Mac minimum", (config) => { config.bundle.macOS.minimumSystemVersion = "13.0"; }, /minimumSystemVersion/],
-		["updater endpoint", (config) => { config.plugins.updater.endpoints = ["https://example.com/latest.json"]; }, /endpoints/],
-		["empty pubkey", (config) => { config.plugins.updater.pubkey = ""; }, /pubkey is empty/],
-		["missing pubkey", (config) => { delete config.plugins.updater.pubkey; }, /pubkey is empty/],
-	];
-	for (const [label, mutate, pattern] of drifts) {
-		it(`fails when the ${label} drifts`, () => {
-			const config = structuredClone(realConfig);
-			mutate(config);
-			const verdict = verifyConfigAssumptions(config, realPkg);
-			assert.ok(!verdict.ok);
-			assert.match(verdict.errors.join("\n"), pattern);
-		});
-	}
-
-	it("fails when package.json is no longer godspeed", () => {
-		const verdict = verifyConfigAssumptions(realConfig, { ...realPkg, name: "other" });
-		assert.ok(!verdict.ok);
-		assert.match(verdict.errors.join("\n"), /no longer "godspeed"/);
 	});
 });
 
@@ -472,9 +434,8 @@ describe("release gate: CLI (offline, repo config)", () => {
 		try {
 			const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
 			fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ ...pkg, version: futureVersion }));
-			fs.mkdirSync(path.join(root, "crates", "shell", "release"), { recursive: true });
-			fs.copyFileSync(path.join(repoRoot, "crates", "shell", "tauri.conf.json"), path.join(root, "crates", "shell", "tauri.conf.json"));
-			for (const file of Object.values(LEGACY_TEMPLATES)) fs.copyFileSync(path.join(releaseDir, file), path.join(root, "crates", "shell", "release", file));
+			fs.mkdirSync(path.join(root, "crates", "app", "package", "release"), { recursive: true });
+			for (const file of Object.values(LEGACY_TEMPLATES)) fs.copyFileSync(path.join(releaseDir, file), path.join(root, "crates", "app", "package", "release", file));
 			const result = verifyIn(root, `v${futureVersion}`, root);
 			assert.equal(result.status, 0, String(result.stderr));
 			assert.ok(result.stdout.includes(`OK: draft for v${futureVersion} is complete`));

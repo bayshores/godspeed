@@ -15,8 +15,8 @@ const APART: f32 = 2.;
 /// Height of the centered quarter-tone dotted track behind the 14 px bar.
 const TRACK_H: f32 = 6.;
 
-/// A topic's status on a meter in the ramp's colors, as `rampColor` gives them for the status's rate
-/// (`STATUS_LEGEND`): strong 0.9, shaky 0.7, weak 0.3, and untested in the quietest ink.
+/// A topic's status on a meter in the ramp's colors, by the status's rate: strong 0.9, shaky 0.7,
+/// weak 0.3, and untested in the quietest ink.
 pub(crate) fn status_color(status: TopicStatus, cx: &App) -> Hsla {
 	let tokens = &cx.look().tokens;
 	match status {

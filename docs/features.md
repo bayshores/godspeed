@@ -160,5 +160,4 @@ Code that only upgrades older installs. Remove it when its last row no longer ap
 |---|---|---|
 | `crates/services/src/app/old_talk.rs` | Exports the old Talk chat once, as `Talk.md` in the godspeed folder. | Nobody updates from 0.6.6 or older. |
 | `crates/services/src/app/old_setup.rs` and `crates/app/src/kit/old_setup_notice.rs` | Remove the old Claude Code plugin and the Codex server block, and show the corner card that offers to remove them. | Nobody updates from before 0.5.8. |
-| `crates/shell/src/first_run.rs` | The Tauri app's cleanup on the first launch after the Electron app: it backs up the data once and removes what Electron left. The gpui app has no such cleanup, so someone on the Electron app updates through a Tauri release first. | Nobody updates from the Electron app (before 0.6.1). |
 | `crates/core/src/spaces/prep_upgrade.rs` | Turns a space saved as a prep into a normal space with a study guide, an interview deadline and its mocks. | Nobody updates from 0.6.5 or older. |

@@ -1,4 +1,4 @@
-//! Quiet "What's on it" (`CoversSheet`) card on the Deadline detail page:
+//! Quiet "What's on it" card on the Deadline detail page:
 //! week-grouped covered days, "Not on it, but before ..." highlight with Add / Leave out /
 //! Leave all out, collapsible "N left out" with Add back, Add files link, and Ask teacher to check.
 

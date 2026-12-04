@@ -28,7 +28,7 @@ pub struct BeforeToolCall<'a> {
 	pub args: &'a Json,
 }
 
-/// pi's `beforeToolCall`: `Some(reason)` refuses the call with that text alone (no echo).
+/// A hook run before each tool call: `Some(reason)` refuses the call with that text alone (no echo).
 pub type BeforeToolCallFn = Box<dyn Fn(&BeforeToolCall) -> Option<String> + Send + Sync>;
 
 /// The assistant message whose calls run, and the transcript before it.

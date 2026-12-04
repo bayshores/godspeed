@@ -1,5 +1,5 @@
 //! Pure timing and stateful animation helpers for the Knowledge Graph's constellation reveal
-//! (`constellation-reveal.ts`) and detail slip travel (`slip-motion-model.ts`).
+//! and detail slip travel.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -11,22 +11,22 @@ use crate::look::moves::{Curve, Move};
 use crate::motion::{self, Travel};
 use crate::motion::moment::Moment;
 
-/// From the leftmost cluster to the rightmost, in ms (`SWEEP` in `constellation-reveal.ts`).
+/// From the leftmost cluster to the rightmost, in ms.
 pub(crate) const REVEAL_SWEEP_MS: u64 = 420;
 /// Each cluster's fade-in length (`--lh-dur-slow`).
 pub(crate) const REVEAL_CLUSTER_MS: u64 = 220;
-/// Delay of a cluster's name after its core (`NAME_AFTER`).
+/// Delay of a cluster's name after its core.
 pub(crate) const REVEAL_NAME_AFTER_MS: u64 = 40;
-/// Delay of a connecting line after the later of its two endpoint clusters (`LINE_AFTER`).
+/// Delay of a connecting line after the later of its two endpoint clusters.
 pub(crate) const REVEAL_LINE_AFTER_MS: u64 = 200;
-/// Length of a connecting line's start-to-end draw (`SLOW_MS` / `.lh-reveal-line`).
+/// Length of a connecting line's start-to-end draw.
 pub(crate) const REVEAL_LINE_MS: u64 = 220;
 /// Slack before the reveal ends so no line is cut short (`SLACK`).
 pub(crate) const REVEAL_SLACK_MS: u64 = 40;
 /// Total constellation reveal window (`420 + 200 + 220 + 40 = 880 ms`).
 pub(crate) const REVEAL_MS: u64 = REVEAL_SWEEP_MS + REVEAL_LINE_AFTER_MS + REVEAL_LINE_MS + REVEAL_SLACK_MS;
 
-/// Link chips step in 20 ms apart; topic moons 15 ms apart; capped by 160 ms (`slip-motion-model.ts`).
+/// Link chips step in 20 ms apart; topic moons 15 ms apart; capped by 160 ms.
 pub(crate) const CHIP_GAP_MS: u64 = 20;
 pub(crate) const MOON_GAP_MS: u64 = 15;
 pub(crate) const LAST_BY_MS: u64 = 160;
@@ -181,7 +181,7 @@ pub(crate) enum PanelKey {
 	Fact { fact_id: SharedString, topic_id: Option<SharedString> },
 }
 
-/// How the shown Graph panel entered (`slip-motion-model.ts`).
+/// How the shown Graph panel entered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PanelMotion {
 	Still,

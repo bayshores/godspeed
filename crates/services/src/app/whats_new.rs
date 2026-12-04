@@ -1,4 +1,4 @@
-//! Who sees "What's new". `/api/boot` asks on every page load; the answer lives in settings.json
+//! Who sees "What's new". `boot_info` asks on every launch; the answer lives in settings.json
 //! as `general.lastSeenVersion`:
 //! - older than this version: show the notes since it, then record this version so they show once;
 //! - absent: a brand-new install records this version and shows nothing; an existing user

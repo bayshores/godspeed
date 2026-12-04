@@ -11,7 +11,7 @@ use gs_json::{Json, Obj, json};
 
 use super::progress::join_and;
 
-/// The three signature kinds a space supports, matching `SpaceSignatureField`.
+/// The three signature kinds a space supports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SignatureKind {
 	Math,

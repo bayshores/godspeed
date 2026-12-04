@@ -353,19 +353,18 @@ pub(crate) fn folder_notice_agent(app: &App) -> Option<&'static str> {
 	}
 }
 
-pub fn dismiss_folder_notice(app: &App) -> Result<(), String> {
-	let _held = app.locks.lock(STATE);
-	let mut state = read_state(app);
-	state.insert("noticeSeen", true);
-	write_state(app, state)
-}
-
 #[cfg(test)]
 mod tests {
 	use gs_json::stringify;
 
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
+
+	fn see_notice(app: &App) {
+		let mut state = read_state(app);
+		state.insert("noticeSeen", true);
+		write_state(app, state).unwrap();
+	}
 
 	#[test]
 	fn the_default_folder_is_godspeed_in_home_and_not_set_up() {
@@ -386,10 +385,10 @@ mod tests {
 		let app = test_app(&root);
 		write_file_atomic(&state_file(&app), r#"{"folder":"relative/path","noticeSeen":"yes","startCommands":{"claude":"a\nb","codex":""}}"#).unwrap();
 		assert!(read_state(&app).is_empty());
-		dismiss_folder_notice(&app).unwrap();
+		see_notice(&app);
 		assert_eq!(std::fs::read_to_string(state_file(&app)).unwrap(), "{\n\t\"noticeSeen\": true\n}\n");
 		write_file_atomic(&state_file(&app), r#"{"folder":"/somewhere/else","noticeSeen":true}"#).unwrap();
-		dismiss_folder_notice(&app).unwrap();
+		see_notice(&app);
 		assert_eq!(std::fs::read_to_string(state_file(&app)).unwrap(), "{\n\t\"folder\": \"/somewhere/else\",\n\t\"noticeSeen\": true\n}\n");
 		assert_eq!(folder_notice_agent(&app), None);
 	}
@@ -398,7 +397,7 @@ mod tests {
 	fn a_folder_added_to_a_notice_only_file_goes_after_the_notice() {
 		let root = scratch_dir("folder-order");
 		let app = test_app(&root);
-		dismiss_folder_notice(&app).unwrap();
+		see_notice(&app);
 		assert_eq!(remember_folder(&app, "/x/y"), Ok(None));
 		assert_eq!(std::fs::read_to_string(state_file(&app)).unwrap(), "{\n\t\"noticeSeen\": true,\n\t\"folder\": \"/x/y\"\n}\n");
 		assert_eq!(remember_folder(&app, "/x/z"), Ok(Some("/x/y".to_owned())));
@@ -445,7 +444,7 @@ mod tests {
 		set_start_command(&app, FolderAgent::Codex, " ").unwrap();
 		set_start_command(&app, FolderAgent::Claude, "").unwrap();
 		assert_eq!(std::fs::read_to_string(state_file(&app)).unwrap(), "{\n\t\"noticeSeen\": true,\n\t\"startCommands\": {}\n}\n");
-		dismiss_folder_notice(&app).unwrap();
+		see_notice(&app);
 		assert_eq!(std::fs::read_to_string(state_file(&app)).unwrap(), "{\n\t\"noticeSeen\": true\n}\n");
 	}
 

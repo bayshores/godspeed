@@ -1,5 +1,4 @@
-//! Native GPUI application menus matching `crates/shell/src/menu.rs` (without browser Reload or
-//! DevTools items): godspeed, File (Mac), Edit, View, Go (Mac), Window, and Help. Menu items
+//! Native GPUI application menus: godspeed, File (Mac), Edit, View, Go (Mac), Window, and Help. Menu items
 //! dispatch through `kit::keymap` actions and the menu-specific actions defined here, so shortcuts
 //! appear natively in the menu bar and fire identically from keyboard or menu click.
 
@@ -47,7 +46,7 @@ gpui_kit::actions!(
 );
 
 /// Binds menu-only keyboard shortcuts (zoom ladder, quit, fullscreen, Mac hide/minimize) without
-/// altering `kit::keymap::ACTIONS` (which mirrors `KEYBOARD_ACTIONS` for the shortcuts list).
+/// altering `kit::keymap::ACTIONS` (the shortcuts list).
 pub(crate) fn bind_menu_keys(cx: &mut App) {
 	let frame_or_input = KeyBindingContextPredicate::parse("Frame || Input").ok().map(Rc::new);
 	let mut bindings = Vec::new();

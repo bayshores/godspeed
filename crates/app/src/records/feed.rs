@@ -50,7 +50,7 @@ pub(crate) struct Snapshot {
 	pub(crate) teacher: Read<SharedString>,
 	/// Settings -> General's sound switches (`sounds` and `startupSound`).
 	pub(crate) sounds: SoundSettings,
-	/// Every lesson's summary, newest activity first, as `GET /api/chats` returns it.
+	/// Every lesson's summary, newest activity first.
 	pub(crate) lessons: Read<Vec<LessonSummary>>,
 }
 
@@ -475,7 +475,7 @@ impl Feed {
 		});
 	}
 
-	/// Reads every lesson's summary from `app.stores.chats.list_chats()`, as `GET /api/chats` does.
+	/// Reads every lesson's summary from `app.stores.chats.list_chats()`.
 	pub(crate) fn read_lessons(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		self.reading_lessons = bridge::read(

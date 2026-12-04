@@ -1,4 +1,4 @@
-//! Pure Ask page rules ported from `talk-model.ts`: earlier terminal words, visible thread lines,
+//! Pure Ask page rules: earlier terminal words, visible thread lines,
 //! the teacher's date question (`ask_deadline_date` / `Skip, start the lesson`), error wording,
 //! relative timestamps, model labels, and agent names.
 
@@ -194,7 +194,7 @@ pub(crate) fn agent_label(agent: &str) -> &'static str {
 	}
 }
 
-/// The other agent identifier and display name offered by `SetupFoot`'s switch key.
+/// The other agent identifier and display name offered by the Ask setup card's switch key.
 pub(crate) fn other_agent(agent: &str) -> (&'static str, &'static str) {
 	match agent {
 		"codex" => ("claude", "Claude Code"),

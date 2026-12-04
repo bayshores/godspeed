@@ -35,7 +35,7 @@ pub(crate) enum OnboardingPicked {
 	Files(Vec<PathBuf>),
 }
 
-/// Summary line for the Step 2 notes well, matching `space-step-model.ts`.
+/// Summary line for the Step 2 notes well.
 pub(crate) fn picked_summary(picked: Option<&OnboardingPicked>) -> Option<String> {
 	let picked = picked?;
 	match picked {

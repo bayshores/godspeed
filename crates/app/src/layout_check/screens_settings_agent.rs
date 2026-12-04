@@ -1,5 +1,5 @@
 //! Layout gate screens, 4-width geometric checks, 1500x900 dark Quiet screenshots, and live
-//! `gs_services::App` integration tests for `AgentCard`, Settings → Teacher, Teaching, and Plugins.
+//! `gs_services::App` integration tests for the agent card, Settings → Teacher, Teaching, and Plugins.
 
 use std::collections::HashMap;
 use std::path::PathBuf;

@@ -1,4 +1,4 @@
-//! Graph constants and the chat title rule (src/shared/core/contracts/graph.ts).
+//! Graph constants and the chat title rule.
 
 use gs_base::re::collapse_spaces;
 use gs_base::text;

@@ -28,7 +28,7 @@ use parking_lot::Mutex;
 
 use super::notes_list::{kind_of, page};
 use super::topic_data::{TopicFacts, space_topics};
-use super::write::{picked_vault, write_vault_note, write_vault_words};
+use super::write::{picked_vault, write_vault_note};
 use super::{notes_changed, setup, with_reader};
 use crate::App;
 use crate::graph::extraction_runs::runs;
@@ -439,55 +439,4 @@ pub fn lesson_vault_notes(app: &App, chat_id: &str) -> Result<Option<Json>, Stri
 		.filter_map(|t| known.iter().find(|k| k.id == t).map(|k| json!({ "topicId": t, "name": k.name, "maxLength": WORDS_MAX })))
 		.collect();
 	Ok(Some(json!({ "pages": pages, "asks": asks })))
-}
-
-/// What the learner did with an ask: typed "My words", or skipped it.
-pub enum Ask {
-	Words(String),
-	Skip,
-}
-
-pub enum AskReply {
-	Done,
-	/// The lesson owes no ask for that topic.
-	NotAsked,
-	Refused(String),
-}
-
-/// Answers one of the lesson's "My words" asks. A skip counts against the note; after
-/// `SKIPS_BEFORE_NEVER` skips it is never asked for again.
-pub fn answer_ask(app: &App, chat_id: &str, topic_id: &str, ask: Ask) -> Result<AskReply, String> {
-	let saved = app.stores.vault_notes.read();
-	if !saved["asks"][chat_id].items().iter().any(|t| t.as_str() == Some(topic_id)) {
-		return Ok(AskReply::NotAsked);
-	}
-	let note = &saved["notes"][topic_id];
-	let space_id = note["spaceId"].str_or_empty().to_owned();
-	match &ask {
-		Ask::Words(words) => {
-			let words = words.trim();
-			if words.is_empty() || words.chars().count() > WORDS_MAX {
-				return Ok(AskReply::Refused(format!("My words is 1 to {WORDS_MAX} characters.")));
-			}
-			if let Err(why) = write_vault_words(app, &space_id, topic_id, words) {
-				return Ok(AskReply::Refused(why));
-			}
-		}
-		Ask::Skip => {
-			let skips = note["skips"].as_i64().unwrap_or(0) + 1;
-			app.stores.vault_notes.update(|rec| {
-				let notes = rec.get_mut("notes").and_then(Json::as_obj_mut).ok_or("vault-notes.json has no notes.")?;
-				if let Some(note) = notes.get_mut(topic_id) {
-					note.set("skips", skips);
-				}
-				Ok(())
-			})?;
-		}
-	}
-	app.stores.vault_notes.update(|rec| {
-		let left: Vec<Json> = rec["asks"][chat_id].items().iter().filter(|t| t.as_str() != Some(topic_id)).cloned().collect();
-		set_in(rec, "asks", chat_id, Json::Arr(left))
-	})?;
-	notes_changed(app);
-	Ok(AskReply::Done)
 }

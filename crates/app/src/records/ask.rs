@@ -97,7 +97,7 @@ pub(crate) fn read_ask_work(app: &App, chat_id: &str) -> AskDesk {
 	parse_ask_work(&raw)
 }
 
-/// Parses `GET /api/chats/{id}/work` JSON into `AskDesk`.
+/// Parses the work of a chat's running turn into `AskDesk`.
 pub(crate) fn parse_ask_work(raw: &Json) -> AskDesk {
 	let live = raw["live"].truthy();
 	let cause = raw["cause"].as_str().and_then(TurnCause::parse);

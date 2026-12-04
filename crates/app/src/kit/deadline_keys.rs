@@ -30,7 +30,7 @@ pub(crate) fn to_deadlines(model: &HomeModel, key: Key, window: &mut Window, cx:
 	}
 }
 
-/// "Add" with a pixel plus, a word key in the Deadlines card head (`AddDeadline`).
+/// "Add" with a pixel plus, a word key in the Deadlines card head.
 pub(crate) fn add_deadline(model: &HomeModel, window: &mut Window, cx: &mut App) -> AnyElement {
 	let key = keys::quiet_plus("home", "add-deadline", "Add", cx).tip("Add a deadline");
 	to_deadlines(model, key, window, cx)

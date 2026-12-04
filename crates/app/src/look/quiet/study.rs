@@ -195,7 +195,7 @@ fn deadline_card(
 		None => row.due_line.to_string(),
 	};
 	let meta = (!meta_text.is_empty()).then(|| Words::new(meta_text, Role::Ui, tokens.text.two).named("study", &format!("dl-meta-{at}")));
-	// How far it is as blocks after the line (`DeadlineMarks`): its problems, or its topics.
+	// How far it is as blocks after the line: its problems, or its topics.
 	let marks = match row.problems {
 		Some(count) => Some(step_blocks(count.done, count.total, cx)),
 		None => (!row.statuses.is_empty()).then(|| status_blocks(&row.statuses, cx)),

@@ -1,4 +1,4 @@
-//! Lesson creation (lessons.ts): the one place a new lesson record is born (POST /api/chats and
+//! Lesson creation (lessons.ts): the one place a new lesson record is born (a chat started from the app and
 //! MCP start_lesson), so a lesson in a space always opens with its space card. Every new lesson
 //! is a study session: on a typed topic, picked facts, some of the space's topics, one question
 //! of a graded mock, a deadline, one topic of the space's path, or some of its files. With no

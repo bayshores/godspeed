@@ -1,5 +1,5 @@
 //! pi message records the loop builds itself, field for field in pi's key order. Messages are
-//! `Json` (pi's `AgentMessage`): `{role:"user"|"assistant"|"toolResult"|"system", content, …}`.
+//! `Json`: `{role:"user"|"assistant"|"toolResult"|"system", content, …}`.
 
 use gs_base::clock;
 use gs_core::messages::role::Role;

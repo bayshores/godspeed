@@ -62,17 +62,8 @@ pub(crate) struct DeadlineRequestsState {
 	/// Each running request's row in the activity feed, by its deadline's id (a check's by its
 	/// space's).
 	pub(super) rows: Mutex<Vec<Json>>,
-	/// Abort handles for running deadline requests and space checks, keyed by row id.
-	pub(super) aborts: Mutex<HashMap<String, Abort>>,
 	/// The last request from the page that changed nothing, why, and the deadline's links then.
 	failed: Mutex<HashMap<String, Failed>>,
-}
-
-/// Stops a running deadline request or space check by its activity row id.
-pub fn abort_request(app: &App, id: &str) -> bool {
-	let Some(abort) = app.spaces.requests.aborts.lock().get(id).cloned() else { return false };
-	abort.abort();
-	true
 }
 
 /// The deadline page asks for `kind` on one deadline.
@@ -170,11 +161,9 @@ fn start(app: &Arc<App>, kind: RequestKind, deadline: RequestedDeadline) -> bool
 	app.spaces.requests.rows.lock().push(json!({ "id": deadline.id, "title": label, "startedAt": clock::now_ms() }));
 	changed(app, &deadline);
 
-	let abort = Abort::new();
-	app.spaces.requests.aborts.lock().insert(deadline.id.clone(), abort.clone());
 	let writes = Arc::new(RunWrites::default());
 	let tools = deadline_request_tools(&writing_actions(app, writes.clone(), Mark::Asked), kind != RequestKind::Coverage);
-	let request = DeadlineRequest { label, prompt: request_text(kind, std::slice::from_ref(&deadline)), tools: tools.into_iter().map(FnTool::into_arc).collect(), abort };
+	let request = DeadlineRequest { label, prompt: request_text(kind, std::slice::from_ref(&deadline)), tools: tools.into_iter().map(FnTool::into_arc).collect(), abort: Abort::new() };
 	let end = RequestEnd { app: app.clone(), deadline };
 	detach("deadline-request", async move {
 		let outcome = run_deadline_request(job_agent(&end.app).as_ref(), request).await;
@@ -245,7 +234,6 @@ impl Drop for RequestEnd {
 	fn drop(&mut self) {
 		let state = &self.app.spaces.requests;
 		state.running.lock().deadlines.remove(&self.deadline.id);
-		state.aborts.lock().remove(&self.deadline.id);
 		state.rows.lock().retain(|row| row["id"].as_str() != Some(&self.deadline.id));
 		changed(&self.app, &self.deadline);
 	}

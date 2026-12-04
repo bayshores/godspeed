@@ -1,14 +1,13 @@
-//! The events POST /api/chat carries and the record
+//! The events a chat turn takes and the record
 //! appends each one makes. A send tells the server what happened, never what the client's list
 //! looks like, and a refused event appends nothing.
 
 use std::fmt;
 
-use gs_base::{clock, text, time};
+use gs_base::{clock, time};
 use gs_json::{Json, json};
 
-use super::attachments::{ChatAttachment, MAX_ATTACHMENTS, TOO_MANY_REFUSAL, attachment_refusal, base64_bytes};
-use gs_json::js_text::js_string;
+use super::attachments::ChatAttachment;
 use super::native_messages::{
 	concluded_by_dismissal_pair, dangling_question_of, active_problem_of, new_answer_result, new_next_message, new_problem_dismissed_marker, new_open_problem_message, new_side_question, new_user_message,
 	pending_problem_dismissal_of,
@@ -80,153 +79,12 @@ pub struct DismissInput {
 	pub problem_call_id: String,
 }
 
-/// A mid-turn steer from the composer, with the client-minted id.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UserSteerInput {
-	pub id: String,
-	pub text: String,
-}
-
-/// JavaScript's `typeof x === "object" && x !== null`: arrays count.
-fn is_object(v: &Json) -> bool {
-	matches!(v, Json::Obj(_) | Json::Arr(_))
-}
-
-fn non_empty_str(v: &Json) -> Option<&str> {
-	v.as_str().filter(|s| !s.is_empty())
-}
-
-fn object_input(input: &Json) -> Result<&Json, ChatInputError> {
-	if is_object(input) { Ok(input) } else { refuse("input must be an object") }
-}
-
-fn unknown_type<T>(input: &Json) -> Result<T, ChatInputError> {
-	refuse(format!("unknown input type: {}", js_string(input.get("type"))))
-}
-
-/// Parse and validate a problem discard off a request body.
-pub fn parse_dismiss_input(input: &Json) -> Result<DismissInput, ChatInputError> {
-	let i = object_input(input)?;
-	if i["type"].as_str() != Some("dismiss-problem") {
-		return unknown_type(i);
-	}
-	let Some(problem_call_id) = non_empty_str(&i["problemCallId"]) else { return refuse("dismiss-problem input requires problemCallId") };
-	Ok(DismissInput { problem_call_id: problem_call_id.to_owned() })
-}
-
-/// Parse and validate a steer event off a request body.
-pub fn parse_user_steer_input(input: &Json) -> Result<UserSteerInput, ChatInputError> {
-	let i = object_input(input)?;
-	if i["type"].as_str() != Some("steer") {
-		return unknown_type(i);
-	}
-	let Some(id) = non_empty_str(&i["id"]) else { return refuse("steer input requires a client-minted id") };
-	let Some(steer_text) = i["text"].as_str().filter(|t| !text::trim(t).is_empty()) else { return refuse("steer input requires non-empty text") };
-	Ok(UserSteerInput { id: id.to_owned(), text: steer_text.to_owned() })
-}
-
 /// The native append a problem discard makes: the problem must be the active one.
 pub fn dismiss_appends(record: &Json, input: &DismissInput) -> Result<Vec<Json>, ChatInputError> {
 	match active_problem_of(record["messages"].items()) {
 		Some(active) if active.tool_call_id == input.problem_call_id => Ok(vec![new_problem_dismissed_marker(&input.problem_call_id)]),
 		_ => refuse("dismiss-problem input targets no active problem"),
 	}
-}
-
-/// Parse and validate an input event off a request body.
-pub fn parse_chat_input(input: &Json) -> Result<ChatInput, ChatInputError> {
-	let i = object_input(input)?;
-	match i["type"].as_str() {
-		Some("text") => {
-			let attachments = parse_attachments(i.get("attachments"))?;
-			let text = required_text(i, &attachments, "text input requires non-empty text or attachments")?;
-			Ok(ChatInput::Text { text, attachments, about: parse_about(i.get("about"))? })
-		}
-		Some("answer") => {
-			let Some(tool_call_id) = non_empty_str(&i["toolCallId"]) else { return refuse("answer input requires toolCallId") };
-			if !is_object(&i["answer"]) {
-				return refuse("answer input requires the graded answer object");
-			}
-			let attachments = parse_attachments(i.get("attachments"))?;
-			Ok(ChatInput::Answer { tool_call_id: tool_call_id.to_owned(), answer: i["answer"].clone(), attachments })
-		}
-		Some("continue") => Ok(ChatInput::Continue),
-		Some("side") => {
-			let attachments = parse_attachments(i.get("attachments"))?;
-			Ok(ChatInput::Side { text: required_text(i, &attachments, "side input requires non-empty text or attachments")?, attachments })
-		}
-		Some("next") => Ok(ChatInput::Next),
-		Some("open") => match i["number"].as_str().map(str::trim).filter(|n| !n.is_empty()) {
-			Some(number) => Ok(ChatInput::Open { number: number.to_owned() }),
-			None => refuse("open input requires the problem's number"),
-		},
-		Some("opener-answer") => {
-			let Some(topic_done_call_id) = non_empty_str(&i["topicDoneCallId"]) else { return refuse("opener-answer input requires topicDoneCallId") };
-			// A missing answer is not a skip: only null is.
-			let answer = match i.get("answer") {
-				Some(Json::Null) => None,
-				Some(answer) if is_object(answer) => Some(answer.clone()),
-				_ => return refuse("opener-answer input requires the graded answer object, or null to skip"),
-			};
-			Ok(ChatInput::OpenerAnswer { topic_done_call_id: topic_done_call_id.to_owned(), answer })
-		}
-		_ => unknown_type(i),
-	}
-}
-
-/// A text input's `about`: absent, the opener it asks about, or the question from earlier.
-fn parse_about(raw: Option<&Json>) -> Result<Option<About>, ChatInputError> {
-	let Some(raw) = raw else { return Ok(None) };
-	if let Some(opener) = non_empty_str(&raw["opener"]) {
-		return Ok(Some(About::Opener(opener.to_owned())));
-	}
-	let of = &raw["reviewOf"];
-	let (Some(chat_id), Some(tool_call_id)) = (non_empty_str(&of["chatId"]), non_empty_str(&of["toolCallId"])) else {
-		return refuse("about requires opener (a topic_done call id) or reviewOf ({chatId, toolCallId})");
-	};
-	let picked = match raw.get("picked") {
-		None => Vec::new(),
-		Some(Json::Arr(labels)) if labels.iter().all(|l| l.as_str().is_some()) => labels.iter().filter_map(|l| l.as_str().map(str::to_owned)).collect(),
-		Some(_) => return refuse("about.picked must be a list of option labels"),
-	};
-	Ok(Some(About::Review { of: json!({ "chatId": chat_id, "toolCallId": tool_call_id }), picked }))
-}
-
-/// The input's text, which may be blank only when files came with it.
-fn required_text(i: &Json, attachments: &Option<Vec<ChatAttachment>>, refusal: &str) -> Result<String, ChatInputError> {
-	match i["text"].as_str() {
-		Some(t) if attachments.is_some() || !text::trim(t).is_empty() => Ok(t.to_owned()),
-		_ => refuse(refusal),
-	}
-}
-
-/// `^[A-Za-z0-9+/]+={0,2}$`
-fn is_base64(data: &str) -> bool {
-	let body = data.strip_suffix("==").or_else(|| data.strip_suffix('=')).unwrap_or(data);
-	!body.is_empty() && body.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
-}
-
-/// An input's files: absent, or 1 to MAX_ATTACHMENTS well-formed files the composer would have
-/// accepted. Anything else is a 400.
-pub fn parse_attachments(raw: Option<&Json>) -> Result<Option<Vec<ChatAttachment>>, ChatInputError> {
-	let Some(raw) = raw else { return Ok(None) };
-	let Some(files) = raw.as_arr().filter(|a| !a.is_empty()) else { return refuse("attachments must be a non-empty list") };
-	if files.len() > MAX_ATTACHMENTS {
-		return refuse(TOO_MANY_REFUSAL);
-	}
-	let mut out = Vec::with_capacity(files.len());
-	for file in files {
-		let (Some(name), Some(mime_type)) = (file["name"].as_str().filter(|n| !text::trim(n).is_empty()), non_empty_str(&file["mimeType"])) else {
-			return refuse("each attachment requires a name and a mimeType");
-		};
-		let data = file["data"].as_str().filter(|d| text::len16(d).is_multiple_of(4) && is_base64(d));
-		let Some(data) = data else { return refuse(format!("{name} is not valid base64")) };
-		if let Some(refusal) = attachment_refusal(name, mime_type, base64_bytes(data)) {
-			return refuse(refusal);
-		}
-		out.push(ChatAttachment { name: name.to_owned(), mime_type: mime_type.to_owned(), data: data.to_owned() });
-	}
-	Ok(Some(out))
 }
 
 /// The native appends an input event makes to the record. `attachments` are the input's files as
@@ -347,45 +205,6 @@ mod tests {
 		result.unwrap_err().0
 	}
 
-	#[test]
-	fn text_needs_words_or_files() {
-		assert_eq!(parse_chat_input(&json!({ "type": "text", "text": " hi" })).unwrap(), ChatInput::Text { text: " hi".into(), attachments: None, about: None });
-		assert_eq!(error_of(parse_chat_input(&json!({ "type": "text", "text": "  " }))), "text input requires non-empty text or attachments");
-		assert_eq!(error_of(parse_chat_input(&json!({ "type": "side" }))), "side input requires non-empty text or attachments");
-		let file = json!({ "name": "a.png", "mimeType": "image/png", "data": "QUJD" });
-		let parsed = parse_chat_input(&json!({ "type": "side", "text": "", "attachments": [file] })).unwrap();
-		assert_eq!(parsed, ChatInput::Side { text: String::new(), attachments: Some(vec![ChatAttachment { name: "a.png".into(), mime_type: "image/png".into(), data: "QUJD".into() }]) });
-	}
-
-	#[test]
-	fn unknown_and_malformed_inputs_are_refused_with_the_typescript_words() {
-		assert_eq!(error_of(parse_chat_input(&json!("x"))), "input must be an object");
-		assert_eq!(error_of(parse_chat_input(&json!(null))), "input must be an object");
-		assert_eq!(error_of(parse_chat_input(&json!({ "type": 5 }))), "unknown input type: 5");
-		assert_eq!(error_of(parse_chat_input(&json!({ "type": "thinking", "problemCallId": "p", "text": "x" }))), "unknown input type: thinking");
-		assert_eq!(error_of(parse_chat_input(&json!({}))), "unknown input type: undefined");
-		assert_eq!(error_of(parse_chat_input(&json!([]))), "unknown input type: undefined");
-		assert_eq!(error_of(parse_chat_input(&json!({ "type": "answer", "toolCallId": "q" }))), "answer input requires the graded answer object");
-		assert_eq!(error_of(parse_dismiss_input(&json!({ "type": "dismiss", "toolCallId": "q" }))), "unknown input type: dismiss");
-		assert_eq!(error_of(parse_dismiss_input(&json!({ "type": "dismiss-problem" }))), "dismiss-problem input requires problemCallId");
-		assert_eq!(error_of(parse_user_steer_input(&json!({ "type": "steer", "id": "s", "text": " " }))), "steer input requires non-empty text");
-	}
-
-	#[test]
-	fn attachments_are_checked_one_by_one() {
-		let file = |name: &str, data: &str| json!({ "name": name, "mimeType": "image/png", "data": data });
-		assert_eq!(error_of(parse_attachments(Some(&json!([])))), "attachments must be a non-empty list");
-		assert_eq!(error_of(parse_attachments(Some(&json!(null)))), "attachments must be a non-empty list");
-		assert_eq!(error_of(parse_attachments(Some(&Json::Arr(vec![file("a.png", "QUJD"); 6])))), TOO_MANY_REFUSAL);
-		assert_eq!(error_of(parse_attachments(Some(&json!([null])))), "each attachment requires a name and a mimeType");
-		assert_eq!(error_of(parse_attachments(Some(&json!([file("a.png", "QUJ")])))), "a.png is not valid base64");
-		assert_eq!(error_of(parse_attachments(Some(&json!([file("a.png", "QU=D")])))), "a.png is not valid base64");
-		assert_eq!(error_of(parse_attachments(Some(&json!([file("a.png", "====")])))), "a.png is not valid base64");
-		assert_eq!(error_of(parse_attachments(Some(&json!([{ "name": "a.heic", "mimeType": "image/heic", "data": "QUJD" }])))), "Can't use HEIC photos yet. Export as JPG.");
-		assert_eq!(parse_attachments(None), Ok(None));
-		assert!(parse_attachments(Some(&json!([file("a.png", "QQ==")]))).unwrap().is_some());
-	}
-
 	fn quiz_record() -> Json {
 		json!({ "kind": "practice", "messages": [{ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": {} }] }] })
 	}
@@ -445,9 +264,6 @@ mod tests {
 		// A homework lesson's list is its deadline's.
 		let lesson = |kind: &str, messages: &[Json]| json!({ "kind": kind, "deadlineId": if kind == "homework" { "ddl_1" } else { "" }, "messages": messages });
 		let pick = |number: &str| ChatInput::Open { number: number.into() };
-		assert_eq!(parse_chat_input(&json!({ "type": "open", "number": "2b" })).unwrap(), pick("2b"));
-		assert_eq!(error_of(parse_chat_input(&json!({ "type": "open", "number": " " }))), "open input requires the problem's number");
-
 		let appends = input_appends(&lesson("homework", &[]), &pick("2b"), &[]).unwrap();
 		assert_eq!((appends.len(), appends[0]["customType"].as_str(), appends[0]["details"].clone()), (1, Some("practice-next"), json!({ "number": "2b" })));
 		assert_eq!(appends[0]["content"].as_str(), Some(open_problem_text("2b").as_str()));
@@ -458,34 +274,6 @@ mod tests {
 		assert_eq!(error_of(input_appends(&json!({ "kind": "homework", "messages": [] }), &pick("1"), &[])), "open input is for a lesson with a problem list", "a homework with no deadline has none");
 		let question = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "question": "?" } }] });
 		assert_eq!(error_of(input_appends(&lesson("homework", &[question]), &pick("1"), &[])), "open input waits for the pending question's answer");
-	}
-
-	#[test]
-	fn an_opener_answer_is_an_answer_or_null_to_skip() {
-		let skip = ChatInput::OpenerAnswer { topic_done_call_id: "t1".into(), answer: None };
-		assert_eq!(parse_chat_input(&json!({ "type": "opener-answer", "topicDoneCallId": "t1", "answer": null })).unwrap(), skip);
-		let answer = json!({ "kind": "quiz", "answers": [] });
-		assert_eq!(parse_chat_input(&json!({ "type": "opener-answer", "topicDoneCallId": "t1", "answer": answer })).unwrap(), ChatInput::OpenerAnswer { topic_done_call_id: "t1".into(), answer: Some(answer) });
-		assert_eq!(error_of(parse_chat_input(&json!({ "type": "opener-answer", "answer": null }))), "opener-answer input requires topicDoneCallId");
-		for raw in [json!({ "type": "opener-answer", "topicDoneCallId": "t1" }), json!({ "type": "opener-answer", "topicDoneCallId": "t1", "answer": "A" })] {
-			assert_eq!(error_of(parse_chat_input(&raw)), "opener-answer input requires the graded answer object, or null to skip", "a missing answer is not a skip");
-		}
-	}
-
-	#[test]
-	fn text_takes_about_an_opener_or_a_question_from_earlier() {
-		let ask = parse_chat_input(&json!({ "type": "text", "text": "why?", "about": { "opener": "t1" } })).unwrap();
-		assert_eq!(ask, ChatInput::Text { text: "why?".into(), attachments: None, about: Some(About::Opener("t1".into())) });
-		let review = parse_chat_input(&json!({ "type": "text", "text": "why?", "about": { "reviewOf": { "chatId": "c", "toolCallId": "t1", "x": 1 }, "picked": ["About 60%"] } })).unwrap();
-		let of = json!({ "chatId": "c", "toolCallId": "t1" });
-		assert_eq!(review, ChatInput::Text { text: "why?".into(), attachments: None, about: Some(About::Review { of: of.clone(), picked: vec!["About 60%".into()] }) });
-		let unpicked = parse_chat_input(&json!({ "type": "text", "text": "why?", "about": { "reviewOf": of } })).unwrap();
-		assert_eq!(unpicked, ChatInput::Text { text: "why?".into(), attachments: None, about: Some(About::Review { of: of.clone(), picked: vec![] }) });
-		for about in [json!({}), json!(null), json!({ "opener": "" }), json!({ "reviewOf": { "chatId": "c" } })] {
-			assert_eq!(error_of(parse_chat_input(&json!({ "type": "text", "text": "why?", "about": about }))), "about requires opener (a topic_done call id) or reviewOf ({chatId, toolCallId})");
-		}
-		let bad = json!({ "type": "text", "text": "why?", "about": { "reviewOf": of, "picked": [1] } });
-		assert_eq!(error_of(parse_chat_input(&bad)), "about.picked must be a list of option labels");
 	}
 
 	/// Regularization ends on a conclude, topic_done stores the opener, and he kept going.

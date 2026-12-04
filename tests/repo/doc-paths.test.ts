@@ -71,21 +71,21 @@ it("every path a doc writes leads to a file or folder", () => {
 
 describe("the doc path reader", () => {
 	const repo = {
-		files: new Set(["docs/checks.md", "docs/tauri-shell/README.md", "src/frontend/lib/api.ts", "crates/runtime/src/claude/claude-helper.mjs"]),
-		folders: new Set(["docs", "docs/tauri-shell", "src", "src/frontend", "src/frontend/lib", "crates", "crates/runtime", "crates/runtime/src", "crates/runtime/src/claude"]),
+		files: new Set(["docs/checks.md", "docs/plugins/README.md", "scripts/lib/api.ts", "crates/runtime/src/claude/claude-helper.mjs"]),
+		folders: new Set(["docs", "docs/plugins", "scripts", "scripts/lib", "crates", "crates/runtime", "crates/runtime/src", "crates/runtime/src/claude"]),
 		names: new Set(["checks.md", "README.md", "api.ts", "claude-helper.mjs"]),
 		words: new Set(["details", "study"]),
 		written: new Set(["agent-folder.json", "claude-helper.mjs", ".godspeed/setup-claude-helper.mjs"]),
 	};
-	const top = new Set(["docs", "src", "crates"]);
+	const top = new Set(["docs", "scripts", "crates"]);
 
 	it("reads links and backtick paths, and leaves the rest alone", () => {
-		const line = "See [the shell](tauri-shell/README.md#start), `src/frontend`, `lib/api.ts`, `<crate>/src`, `*.md`, `~/godspeed/x.json`, `/api/chats`, `npm run check`, `.md`, `raw.githubusercontent.com/a/b.json` and [site](https://example.com/a.md).";
-		assert.deepEqual(pathsIn(line, top), ["tauri-shell/README.md", "src/frontend", "lib/api.ts"]);
+		const line = "See [plugins](plugins/README.md#start), `scripts/lib`, `lib/api.ts`, `<crate>/src`, `*.md`, `~/godspeed/x.json`, `/api/chats`, `npm run check`, `.md`, `raw.githubusercontent.com/a/b.json` and [site](https://example.com/a.md).";
+		assert.deepEqual(pathsIn(line, top), ["plugins/README.md", "scripts/lib", "lib/api.ts"]);
 	});
 
 	it("finds a path that leads nowhere, or to a file that moved", () => {
-		const written = ["tauri-shell/README.md", "lib/api.ts", "src/frontend", "data/agent-folder.json", ".godspeed/setup-claude-helper.mjs", "details.svg", "docs/gone.md", "agent/claude-helper.mjs", "shared/12-class-context.md", "study.ts"];
+		const written = ["plugins/README.md", "lib/api.ts", "scripts/lib", "data/agent-folder.json", ".godspeed/setup-claude-helper.mjs", "details.svg", "docs/gone.md", "agent/claude-helper.mjs", "shared/12-class-context.md", "study.ts"];
 		assert.deepEqual(
 			written.filter((path) => !leadsTo(path, "docs/README.md", repo)),
 			["docs/gone.md", "agent/claude-helper.mjs", "shared/12-class-context.md", "study.ts"],

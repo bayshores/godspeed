@@ -99,7 +99,7 @@ impl CheatSheetPage {
 		cx.notify();
 	}
 
-	/// Sends `REMAKE_PROMPT` for a sheet made by an older godspeed format (`OlderSheet`).
+	/// Sends `REMAKE_PROMPT` for a sheet made by an older godspeed format.
 	pub(crate) fn remake_older(&mut self, cx: &mut Context<Self>) {
 		let Some(view) = self.view.ready().cloned() else { return };
 		if self.busy_send || view.running.is_some() || view.newer {

@@ -1,4 +1,4 @@
-//! Compact `SetupFoot` sheet card shown above the Ask writing row whenever the picked agent needs
+//! Compact setup card shown above the Ask writing row whenever the picked agent needs
 //! sign-in, an update, installation, or is mid-login/update.
 
 use gpui_kit::component::h_flex;
@@ -16,7 +16,7 @@ use crate::look::ActiveLook as _;
 use crate::pages::ask::AskModel;
 use crate::records::ask::SetupFix;
 
-/// Renders `SetupFoot` when the picked agent is unhealthy or running sign-in/update; `None` when
+/// Renders the setup card when the picked agent is unhealthy or running sign-in/update; `None` when
 /// ready and quiet.
 pub(super) fn setup_foot(model: &AskModel, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let health = &model.health;

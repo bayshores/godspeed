@@ -1,6 +1,5 @@
 //! Shared scripts, limits, and result parsing for headless demo verification and SVG fallback
-//! snapshots, used by both the Tauri desktop shell (`crates/shell`) and the native GPUI app
-//! (`crates/app`).
+//! snapshots.
 
 use std::time::Duration;
 

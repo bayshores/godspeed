@@ -1,5 +1,4 @@
-//! Procedural stereo brown noise, matching `src/shared/core/brown-noise.ts`,
-//! `src/frontend/lib/noise-audio.ts`, and `src/frontend/components/noise.tsx`.
+//! Procedural stereo brown noise.
 //!
 //! Generates an 8-second stereo loop with independent channels and a seamless crossfade at the
 //! loop seam, ramped linearly in and out so toggling or disabling Sounds never clicks.

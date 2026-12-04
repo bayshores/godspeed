@@ -1,4 +1,4 @@
-//! pi-ai's `validateToolArguments` (utils/validation.ts) for TypeBox schemas: drop optional
+//! Tool argument validation for TypeBox schemas: drop optional
 //! nulls, convert loosely, check, and on failure throw pi's error text.
 
 mod check;

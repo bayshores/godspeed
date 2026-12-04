@@ -272,7 +272,7 @@ fn parse_stop(stop: &Json) -> Option<LessonStop> {
 	Some(LessonStop { kind, stop_of, next_title, kept_going })
 }
 
-/// Each plan step's answered questions in order, as `planStepBar` in plan-step-bar.ts finds them:
+/// Each plan step's answered questions in order:
 /// the call id, and whether it was right, or None for an explain answer, which is not graded.
 fn step_answers(messages: &[Json]) -> HashMap<String, Vec<(SharedString, Option<bool>)>> {
 	let mut asked: HashMap<&str, (&str, &str)> = HashMap::new();

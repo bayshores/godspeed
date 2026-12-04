@@ -7,7 +7,7 @@
  *       latest.json       the Tauri updater's feed, one entry per platform key, signatures inlined
  *       latest-mac.yml    electron-updater's feed for Electron Macs: the zip of the new app
  *       latest.yml        Electron on Windows and Linux: the last Electron release, from the
- *       latest-linux.yml  templates in crates/shell/release/, plus `newApp: <version>`
+ *       latest-linux.yml  templates in crates/app/package/release/, plus `newApp: <version>`
  *   node scripts/release-feeds.mjs <dir> --mac-staging <0-100> --mac-only
  *     Rewrites only <dir>/latest-mac.yml with a new share, keeping everything else in it.
  *
@@ -53,7 +53,7 @@ export function stagingShare(value) {
 export function tauriFeed(version, pubDate, signatures) {
 	const platforms = {};
 	for (const platform of PLATFORMS) {
-		for (const { to, updater } of assetPlan(platform, version)) {
+		for (const { to, updater } of assetPlan(platform)) {
 			if (updater) platforms[updater] = { signature: signatures[updater], url: `${DOWNLOAD}/v${version}/${to}` };
 		}
 	}
@@ -110,18 +110,18 @@ async function main(argv) {
 
 	const signatures = {};
 	for (const platform of PLATFORMS) {
-		for (const { to, updater } of assetPlan(platform, version)) {
+		for (const { to, updater } of assetPlan(platform)) {
 			if (updater) signatures[updater] = fs.readFileSync(file(`${to}.sig`), "utf8").trim();
 		}
 	}
 	write("latest.json", tauriFeed(version, now, signatures));
 
 	const described = async (name) => ({ url: name, sha512: await sha512(file(name)), size: fs.statSync(file(name)).size });
-	const dmg = assetPlan("mac", version).find((entry) => !entry.updater).to;
+	const dmg = assetPlan("mac").find((entry) => !entry.updater).to;
 	write("latest-mac.yml", macFeed({ version, zip: await described(handOverZip(version)), dmg: await described(dmg), releaseDate: now, staging }));
 
 	for (const [name, template] of Object.entries(LEGACY)) {
-		write(name, legacyFeed(fs.readFileSync(path.join(ROOT, "crates", "shell", "release", template), "utf8"), version));
+		write(name, legacyFeed(fs.readFileSync(path.join(ROOT, "crates", "app", "package", "release", template), "utf8"), version));
 	}
 }
 

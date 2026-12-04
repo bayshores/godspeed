@@ -1,4 +1,4 @@
-//! Pan and zoom over a picture, as `pan-zoom.ts` does it for the enlarged diagram, the figure and
+//! Pan and zoom over a picture, for the enlarged diagram, the figure and
 //! the plan: fully zoomed out is the fit, a drag pans above it, and a wheel or pinch zooms about the
 //! pointer up to the magnifier's most. The camera and its zoom about a point are the page
 //! magnifier's. `Through` draws a child through a camera, for these views, the cheat sheet canvas

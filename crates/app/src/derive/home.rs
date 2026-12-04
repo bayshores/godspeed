@@ -1,4 +1,4 @@
-//! Home's picks, ported from today's browser (`home-page-model.ts`) with its tests: Home's lists,
+//! Home's picks: Home's lists,
 //! which deadline the first starter row holds, and the words of a deadline's card and its key.
 
 use std::collections::HashMap;

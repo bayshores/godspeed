@@ -22,9 +22,6 @@ use super::call_ids::ToolCallIdUniquifier;
 use super::events::AgentEvent;
 use super::session_turn::SessionTurn;
 
-/// The headers of a turn's SSE response (GET /api/chats/{id}/stream).
-pub const SSE_HEADERS: [(&str, &str); 3] = [("Content-Type", "text/event-stream"), ("Cache-Control", "no-cache, no-transform"), ("X-Accel-Buffering", "no")];
-
 const DONE_FRAME: &str = "data: [DONE]\n\n";
 
 /// Why a turn's settlement failed: the reply could not be saved (views are told so), or anything

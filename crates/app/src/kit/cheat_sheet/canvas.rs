@@ -1,4 +1,4 @@
-//! Cheat Sheet Studio's canvas, as `sheet-canvas.tsx` draws it: every kept version's pages as
+//! Cheat Sheet Studio's canvas: every kept version's pages as
 //! artboards on a dotted plane, newest on the left, each version labeled and each page captioned.
 //! A drag pans, a scroll pans, a pinch or Ctrl or ⌘ and a scroll zooms toward the pointer, and the
 //! toolbar holds −, the percent (back to 100%), +, Fit, Point at the sheet and the paper. Pointing,
@@ -284,7 +284,7 @@ fn canvas_toolbar(model: &CheatSheetModel, view: &SheetStudioView, cx: &App) -> 
 }
 
 /// Empty studio canvas before any PDF version exists (blank paper preview on wide rooms, prompt
-/// heading, optional bare writing box, and `OlderSheet` card when upgrading an older format).
+/// heading, optional bare writing box, and a remake card for an older format).
 pub(crate) fn empty_canvas(model: &CheatSheetModel, view: &SheetStudioView, wide_preview: bool, bare_box: Option<AnyElement>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let paper_preview = wide_preview.then(|| {

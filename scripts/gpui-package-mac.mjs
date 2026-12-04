@@ -33,7 +33,7 @@ import {
 	stageSharedResources,
 } from "./gpui-package-common.mjs";
 
-const REQUIREMENT_FILE = path.join(REPO_ROOT, "crates", "shell", "release", "electron-requirement.txt");
+const REQUIREMENT_FILE = path.join(REPO_ROOT, "crates", "app", "package", "release", "electron-requirement.txt");
 
 /** What Apple's timestamp and notary services print when they do not answer, the only failures tried again. */
 export const APPLE_OUTAGE = /A timestamp was expected but was not found|The timestamp service is not available|NSURLErrorDomain|HTTP status code: 5\d\d|Record not found/;
@@ -148,7 +148,7 @@ async function main(argv) {
 	fs.copyFileSync(binary, installedBin);
 	fs.chmodSync(installedBin, 0o755);
 
-	fs.copyFileSync(path.join(REPO_ROOT, "crates", "shell", "icons", "icon.icns"), path.join(resourcesDir, "icon.icns"));
+	fs.copyFileSync(path.join(REPO_ROOT, "crates", "app", "package", "icons", "icon.icns"), path.join(resourcesDir, "icon.icns"));
 	const assetsCar = path.join(REPO_ROOT, ".stage", "Assets.car");
 	const hasAssetsCar = fs.existsSync(assetsCar);
 	if (hasAssetsCar) {

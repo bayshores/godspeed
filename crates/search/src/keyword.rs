@@ -1,5 +1,5 @@
 //! Keyword ranking as MiniSearch 7 does it for `new MiniSearch({ fields: ["text"], idField: "id" })`
-//! searched with `combineWith: "OR"` (keywordIndex, keywordRanking in src/shared/core/search.ts):
+//! searched with `combineWith: "OR"`:
 //! words split at spaces and punctuation, lowercased, exact matches only, BM25+ with k 1.2, b 0.7,
 //! d 0.5, summed over the query's words and multiplied by how many distinct words matched.
 

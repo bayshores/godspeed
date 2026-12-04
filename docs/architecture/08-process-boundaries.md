@@ -1,17 +1,14 @@
 ## 8. Process boundaries
 
-The shell is launcher and security guard. All app logic runs in `godspeed-server`, a child process the shell starts. Design: [tauri-shell/README.md](../tauri-shell/README.md). Server process, environment variables, access gate: [rust-server.md](../rust-server.md).
+godspeed is one app process, `godspeed-app` (`crates/app`). It draws the screens and runs every service in the same process, on a tokio runtime of its own (`crates/app/src/start.rs`). No HTTP server starts and no port opens. Data folder and environment variables: [rust-server.md](../rust-server.md).
 
 | Part | What it does |
 |---|---|
-| Shell (`crates/shell`) | single-instance lock; trust check on every command (main window on app's own origin only); navigation pinned to app origin; web links open in browser |
-| Starting server | shell picks port 47613 if free, else any free port; starts server with `PORT`, `LH_DATA_DIR`, `LH_SHELL=1`, `LH_DESKTOP_SERVER=1`, `LH_DESKTOP_API_SECRET`. Server binds 127.0.0.1 only |
-| Line protocol (`crates/shell-rpc`) | one JSON object per line on server's stdin and stdout. Server sends `ready` and `demo`, `svg`, `notify` requests; shell sends one-time `login` tokens and answers. Request timeout 60 s |
-| Access gate (`server::http::access`) | every `/api` path needs `gs_desktop` cookie and `Sec-Fetch-Site: same-origin`, except `/api/desktop/login` |
-| Data lock | advisory lock on data folder (`base::data_lock`) keeps a second server off same data |
-| Shutdown | closing server's stdin stops it, so a dying shell never leaves a server behind |
-| Crashes | shell restarts server max 3 times a minute with `LH_SERVER_RESTARTED=1` and reloads window. After that, a "godspeed stopped working" dialog offers Relaunch, Report a bug, Quit |
+| Single instance (`crates/app/src/os/single_instance.rs`) | a second launch on the same data folder hands off to the running app and exits |
+| Data lock | advisory lock on data folder (`base::data_lock`) keeps a second app off same data |
+| Shell link (`crates/shell-rpc`) | the message types between the services and the app's window and system actions: `notify`, `show_window`, the menu bar countdown, and the `demo` and `svg` checks. They travel over an in-process channel (`crates/app/src/os/shell_bridge.rs`), one JSON object per line. A run with no link (the self-test) skips them |
+| The learner's agent | Claude Code or Codex, started by `gs_runtime` as child processes of the app, never read from or written to except through their own protocols ([8.1](08.1-the-outside-agent-boundary.md)) |
+| Web views (`crates/app/src/browser`) | an installed plugin's page and a teacher's demo each run in a window of their own that holds the system web view. The page may load only its own address, opens no other window, downloads nothing and keeps no cookie or storage ([8.2](08.2-plugins.md)). The same web view runs the demo and SVG checks, hidden (`browser/headless_probe.rs`) |
+| Log | an installed app opened outside a terminal writes its stderr to `logs/main.log` beside the data folder (`crates/app/src/os/log_file.rs`); a panic writes its backtrace there (`gs_base::crash`) |
 
-The window stays hidden until the app drew its first screen. It reports that via `window.lh.showWindow` once `/api/boot` answered and React rendered, or is shown 5 seconds after first paint. First screen is the welcome screen (`src/frontend/components/welcome/welcome.tsx`, chosen by `first_load_screen` in `services::app::welcome`), which plays the startup sound (behind its own Startup sound switch); after a crash restart, a "godspeed restarted after a problem" notice instead.
-
-The page reaches the shell through `window.lh`, typed in `src/frontend/components/desktop-env.tsx` and defined by `crates/shell/src/shim.js` (calls the shell's Tauri commands). Kept in step by hand.
+The window opens after `start` has the services running. The first launch shows onboarding in place of the app (`crates/app/src/pages/onboarding.rs`, chosen by `boot_info`). The startup sound plays behind its own Startup sound switch (`crates/app/src/frame/sound.rs`).

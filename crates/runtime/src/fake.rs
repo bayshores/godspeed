@@ -1,6 +1,6 @@
 //! A stand-in agent that plays scripted turns. It speaks the Claude helper's JSON-lines protocol
 //! or `codex app-server`'s JSON-RPC, so godspeed's own code runs as it does with either agent. For
-//! other crates' tests and `npm run layout`.
+//! other crates' tests.
 
 mod codex;
 

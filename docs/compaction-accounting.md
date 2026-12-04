@@ -6,18 +6,16 @@ How a long lesson is shortened, how the lesson's size is measured and how token 
 
 | File | What it holds |
 |---|---|
-| `crates/core/src/session/compaction.rs` | Cutoff rule, token estimate, the lesson's size the threshold measures (`lesson_tokens`), `local_summary`, compaction marker. The copy the server runs. |
+| `crates/core/src/session/compaction.rs` | Cutoff rule, token estimate, the lesson's size the threshold measures (`lesson_tokens`), `local_summary`, compaction marker. |
 | `crates/services/src/turns/compaction.rs` | When shortening and the summary run. |
-| `src/shared/core/compaction.ts` | What the screens need to draw a shortened lesson (`activeCompactionOf`). The rule itself is Rust only. |
-| `src/shared/core/context-usage.ts` | `measuredContextTokens`, the lesson's size. |
-| `src/frontend/components/lesson/lesson-stats.tsx` | The Lesson stats pop-up from the open lesson's More; the size's words are `lessonSizeLabel` in `usage-format.ts`. |
-| `src/shared/core/prices.ts`, `src/shared/core/cost-summary.ts` | Usage totals and plan labels. |
+| `crates/core/src/messages/compaction_marks.rs` | What the screens need to draw a shortened lesson (`active_compaction_of`). |
+| `crates/core/src/session/compaction.rs` | `measured_context_tokens`, the lesson's size. |
+| `crates/app/src/kit/lesson/more.rs`, `crates/app/src/derive/lesson_dock.rs` | The Lesson stats pop-up from the open lesson's More; the size's words are `lesson_size_label`. |
 
 Tests:
 
 - `crates/core/src/session/compaction.rs` (`published_cases`): the cut cases published with the original package.
 - `crates/core/tests/session_golden.rs`: recorded outputs of the original TypeScript rule.
-- `tests/shared/compaction.test.ts`: the marker and divider the screens read.
 
 ## When a lesson gets shortened
 
@@ -33,7 +31,7 @@ Tests:
 
 The threshold measures the lesson's transcript only (`lesson_tokens`): the messages the model sees (the active summary, then every message from the cut onward), estimated as below. The system prompt and tool schemas (about 20,000 tokens) are left out, since no cut can shrink them; counting them would keep a shortened lesson over the threshold, so it would be cut again every turn. Provider-reported usage is not read here. After a cut the lesson holds the kept tail (about 20,000) and the summary (at most 6,000), so at least 10,000 tokens of new lesson fit before the next cut.
 
-1. Past the summarize point the server cuts the record at once and writes its own short version of the dropped part (`local_summary`), at the turn-start gate and when a turn settles, never during a live run.
+1. Past the summarize point godspeed cuts the record at once and writes its own short version of the dropped part (`local_summary`), at the turn-start gate and when a turn settles, never during a live run.
 2. The compaction marker is written right away with that version. A turn that starts now goes ahead on it.
 3. After 5 quiet minutes a background job on the learner's agent writes the real summary ([5.4](architecture/05.4-background-jobs.md)), replacing the marker's text in place.
 
@@ -70,7 +68,7 @@ The Lesson stats pop-up (open lesson's More menu) shows it in pages against the 
 - Number: the latest completed response's `input + output + cacheRead + cacheWrite`. Reasoning is already inside output. `totalTokens` is not used.
 - A response counts only if it ended with `stop`, `length` or `toolUse` and its usage is finite, not negative and not all zero. Partial stream updates, errors and aborts don't count.
 - A compaction marker clears every earlier reading. Summary runs never feed the size.
-- Maximum: the summarize point the server sends as `summarizeAt` with `GET /api/chats/{id}`: 40,000, capped by window minus reserve (`effective_threshold_tokens`).
+- Maximum: the summarize point, 40,000, capped by window minus reserve (`effective_threshold_tokens`), which the lesson's panels read with the chat (`summarize_at` in `crates/app/src/records/lesson_panels.rs`).
 - Shown at any size.
 - This number includes the system prompt and tool schemas, which the summarize point leaves out (see [When a lesson gets shortened](#when-a-lesson-gets-shortened)), so it can read above the summarize point while the lesson itself is under it.
 
@@ -78,7 +76,7 @@ The Lesson stats pop-up (open lesson's More menu) shows it in pages against the 
 
 Every model call runs on the learner's own agent, which bills the learner's own plan. Nothing has a dollar price, so the app only counts tokens.
 
-- `prices.ts` and `cost-summary.ts` add up token counts and name the plan "Your agent".
+- The usage totals add up token counts and name the plan "Your agent" (`crates/app/src/derive/activity.rs`).
 - Records from before the built-in sign-ins were removed keep their old plan labels: ChatGPT, GitHub Copilot and Grok.
 - A call with no plan shows as unpriced, never zero.
 - Saved input is the package's normalized fresh input, separate from the cache buckets. Never subtract cached reads from it again, and never migrate old logs as raw prompt tokens that include the cache.

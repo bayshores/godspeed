@@ -134,7 +134,7 @@ fn room_sheet(content: AnyElement, cx: &App) -> AnyElement {
 		.into_any_element()
 }
 
-/// Centered NewChat view: `SetupFoot` + `WritingRow` + `TryAsking` ("All ideas" columns). In a room
+/// Centered NewChat view: setup card + `WritingRow` + the "Try asking" ideas ("All ideas" columns). In a room
 /// too short for all of it, the ideas scroll under the title and the writing row.
 fn new_chat_column(model: &AskModel, two_col_ideas: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let setup = setup_foot(model, window, cx);

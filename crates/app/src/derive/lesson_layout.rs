@@ -82,7 +82,7 @@ pub(crate) fn excerpt_lines(area_h: f32, foot_h: f32, chrome: f32, line_h: f32) 
 /// The fewest lines of the problem the folded strip shows.
 const EXCERPT_MIN: usize = 2;
 
-/// Whether a pinned problem is folded (`turn-fold-model.ts`): honors the learner's choice for this
+/// Whether a pinned problem is folded: honors the learner's choice for this
 /// problem, otherwise folds once the learner has sent something so the teacher's reply has room.
 pub(crate) fn problem_folded(sent: bool, whole: Option<bool>) -> bool {
 	match whole {
@@ -179,7 +179,7 @@ fn sheet_start(parts: &[SheetPart], at: usize) -> usize {
 	if start > 0 && parts[start - 1].kind.as_ref() == "step-start" { start - 1 } else { start }
 }
 
-/// Groups a lesson's messages into one `StepSheet` per plan step or problem (`step-sheets-model.ts`).
+/// Groups a lesson's messages into one `StepSheet` per plan step or problem.
 pub(crate) fn step_sheets(messages: &[Vec<SheetPart>], plan_numbers: &HashMap<String, usize>) -> Vec<StepSheet> {
 	let blank = || StepSheet { step: None, label: None, counts: SheetCounts::Step, rows: Vec::new() };
 	let mut sheets = vec![blank()];
@@ -262,7 +262,7 @@ pub(crate) fn themed_figure(svg: &str, inks: [&str; 4]) -> Option<String> {
 	Some(out)
 }
 
-/// Reads an SVG root's declared pixel width (and optional height), matching `figureSize`.
+/// Reads an SVG root's declared pixel width (and optional height).
 pub(crate) fn figure_size(svg: &str) -> Option<(f32, Option<f32>)> {
 	let start = svg.find("<svg")?;
 	let rest = &svg[start..];

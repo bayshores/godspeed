@@ -1,5 +1,5 @@
-//! Quiet "What's new" dialog (`WhatsNewDialog`) and changelog entry helpers reading from
-//! `gs_core::records::changelog::changelog` (`src/shared/changelog.json`).
+//! Quiet "What's new" dialog and changelog entry helpers reading from
+//! `gs_core::records::changelog::changelog` (`crates/core/src/records/changelog.json`).
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -16,7 +16,7 @@ use crate::look::ActiveLook as _;
 const DIALOG_NAME: &str = "whats-new";
 const WHATS_NEW_WIDTH: f32 = 520.;
 
-/// One parsed release note entry from `src/shared/changelog.json`.
+/// One parsed release note entry from `crates/core/src/records/changelog.json`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ChangelogEntryRecord {
 	pub(crate) version: SharedString,

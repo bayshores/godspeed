@@ -81,7 +81,7 @@ pub(super) fn passed_update(app: &App) {
 	}
 }
 
-/// POST /api/agent/update: updates the picked agent and gives `{state, line, command}`. While one
+/// Updates the picked agent and gives `{state, line, command}`. While one
 /// runs for this agent, that one. When godspeed can't tell how the agent was installed, the
 /// update has failed at once with the command to run. An error says why none could start (the
 /// learner's own command, or no agent found).

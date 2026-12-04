@@ -1,7 +1,7 @@
 //! The pass that writes a lesson's notes, end to end against a stand-in agent: the block rides the
 //! topic grouping on its way, or goes as a job of its own at once when none is, a lesson that is
 //! left or found at the start is sent once, the keys follow the record once a day, and the
-//! "My words" asks stop at three and at two skips.
+//! "My words" asks stop at three.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -15,7 +15,7 @@ use gs_services::app::agents::use_runtime;
 use gs_services::graph::extraction_runs::runs;
 use gs_services::graph::topics::schedule_topic_grouping;
 use gs_services::turns::catch_up;
-use gs_services::vault::{Ask, AskReply, answer_ask, change_vault, lesson_left, lesson_vault_notes, minute_check, queue_lesson, reviewed, send_waiting, take_block};
+use gs_services::vault::{change_vault, lesson_left, lesson_vault_notes, minute_check, queue_lesson, reviewed, send_waiting, take_block};
 use gs_store::graph::Ledger;
 
 struct Fixture {
@@ -244,7 +244,7 @@ async fn the_keys_follow_the_record_once_a_day_and_again_after_a_review() {
 }
 
 #[tokio::test]
-async fn the_asks_stop_at_three_and_a_skipped_note_is_asked_once_more_then_never() {
+async fn the_asks_stop_at_three() {
 	let f = Fixture::new(&[("t1", "A"), ("t2", "B"), ("t3", "C"), ("t4", "D")]);
 	change_vault(&f.app, &json!({ "words": "mine" })).unwrap();
 	let chat = f.lesson(&["t1", "t2", "t3", "t4"]);
@@ -258,25 +258,4 @@ async fn the_asks_stop_at_three_and_a_skipped_note_is_asked_once_more_then_never
 	assert_eq!(view["pages"][0]["kind"].as_str(), Some("godspeed"));
 	assert_eq!(view["asks"].items().len(), 3, "at most three asks");
 	assert_eq!(view["asks"][0]["maxLength"].as_i64(), Some(600), "each ask says how long the words may be");
-	let asked: Vec<String> = view["asks"].items().iter().map(|a| a["topicId"].as_str().unwrap().to_owned()).collect();
-
-	assert!(matches!(answer_ask(&f.app, &chat, &asked[0], Ask::Words("It halves the range.".to_owned())).unwrap(), AskReply::Done));
-	assert!(f.vault.join("CSE 21").read_dir().unwrap().flatten().any(|e| std::fs::read_to_string(e.path()).unwrap().contains("## My words\nIt halves the range.")));
-	assert!(matches!(answer_ask(&f.app, &chat, &asked[0], Ask::Skip).unwrap(), AskReply::NotAsked), "answered once");
-	assert!(matches!(answer_ask(&f.app, &chat, &asked[1], Ask::Words(String::new())).unwrap(), AskReply::Refused(_)));
-	assert!(matches!(answer_ask(&f.app, &chat, &asked[1], Ask::Skip).unwrap(), AskReply::Done));
-
-	// The next passes ride the topic grouping.
-	f.grouping_on_its_way();
-	f.answer_wrong(&chat, &[asked[1].as_str()], "b");
-	queue_lesson(&f.app, &chat);
-	take_block(&f.app, &f.space_id).await.expect("the grouping takes the block").done(&f.app, true);
-	assert!(lesson_vault_notes(&f.app, &chat).unwrap().unwrap()["asks"].items().iter().any(|a| a["topicId"].as_str() == Some(asked[1].as_str())));
-	assert!(matches!(answer_ask(&f.app, &chat, &asked[1], Ask::Skip).unwrap(), AskReply::Done), "skipped once, asked again, skipped again");
-
-	f.answer_wrong(&chat, &[asked[1].as_str()], "c");
-	queue_lesson(&f.app, &chat);
-	take_block(&f.app, &f.space_id).await.expect("the grouping takes the block").done(&f.app, true);
-	let view = lesson_vault_notes(&f.app, &chat).unwrap().unwrap();
-	assert!(view["asks"].items().iter().all(|a| a["topicId"].as_str() != Some(asked[1].as_str())), "skipped twice: never again");
 }

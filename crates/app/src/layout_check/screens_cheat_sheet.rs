@@ -1,7 +1,7 @@
 //! Layout, interaction, and live-service checks for Cheat Sheet Studio (`/space/deadline/:id/cheat-sheet`):
-//! - Empty studio with blank paper preview, prompt heading, bare writing box, and `OlderSheet` card
+//! - Empty studio with blank paper preview, prompt heading, bare writing box, and older-format card
 //! - Active multi-version studio with rendered PDF pages, version switcher pills, pointed region
-//!   highlight + `PointedChip`, collapsible rules chips, learner plates, and agent `TeacherText`
+//!   highlight + pointed-region chip, collapsible rules chips, learner plates, and agent `TeacherText`
 //!   replies with `"Made version N · Show"`
 //! - Working state with `Stop`, `AskedOn::Sheet` Plan approval card (checkboxes + inline steering),
 //!   and failure / `Try again` state

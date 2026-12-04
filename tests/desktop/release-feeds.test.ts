@@ -127,7 +127,7 @@ describe("release-feeds.mjs (CLI)", () => {
 			]);
 			assert.equal(mac.stagingPercentage, 10);
 			for (const [feed, template] of [["latest.yml", "legacy-latest.yml"], ["latest-linux.yml", "legacy-latest-linux.yml"]]) {
-				const text = fs.readFileSync(path.join(repoRoot, "crates", "shell", "release", template!), "utf8");
+				const text = fs.readFileSync(path.join(repoRoot, "crates", "app", "package", "release", template!), "utf8");
 				assert.equal(fs.readFileSync(path.join(dir, feed!), "utf8"), `${text}newApp: ${version}\n`);
 			}
 

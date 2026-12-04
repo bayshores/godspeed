@@ -348,7 +348,7 @@ pub(crate) fn paint_dither(bounds: Bounds<Pixels>, edge: DitherEdge, surface: Hs
 	}
 }
 
-/// Paints a quarter-tone dotted track (2 px squares on a 4 px grid, matching `QUARTER_TONE`)
+/// Paints a quarter-tone dotted track (2 px squares on a 4 px grid)
 /// for progress bars and meters.
 pub(crate) fn quarter_tone_track(color: Hsla) -> AnyElement {
 	canvas(

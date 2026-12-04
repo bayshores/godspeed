@@ -1,4 +1,4 @@
-//! Quiet's Continue card at the top of Progress's side column (`continue-card.tsx`): the newest
+//! Quiet's Continue card at the top of Progress's side column: the newest
 //! unfinished lesson large with when and where it was left, its step or problem blocks, More and
 //! the bright Continue or Work on it key, which end the lesson's block in a card wider than a side
 //! column; under them the older unfinished lessons as rows, each its title with its blocks under

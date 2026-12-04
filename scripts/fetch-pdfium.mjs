@@ -2,7 +2,7 @@
  * fetch-pdfium.mjs — download pdfium's library for this OS into .stage/.
  *
  * The files come from one pinned bblanchon/pdfium-binaries release (fetch-library.mjs checks them).
- * The desktop builds run this before `tauri build`; the bundle config ships the file beside the app.
+ * The desktop builds run this first; the packaging scripts ship the file beside the app.
  */
 import * as path from "node:path";
 

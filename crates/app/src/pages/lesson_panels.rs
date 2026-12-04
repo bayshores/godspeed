@@ -154,7 +154,7 @@ impl LessonPanels {
 		shown_document(&self.documents, self.picked_doc_id.as_deref())
 	}
 
-	/// The panel kept for a lesson, as `useLessonDock` keeps it: which panel, its deadline, its file.
+	/// The panel kept for a lesson: which panel, its deadline, its file.
 	pub(crate) fn restore_dock(&mut self, kept: Option<&Json>) {
 		let Some(kept) = kept else { return };
 		let text = |field: &str| kept[field].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));

@@ -4,13 +4,13 @@ Every new lesson is a study session (`kind: "study"` on the chat record). No pro
 
 Started from:
 
-- "Study something new" on the Lessons sheet of a space's Progress page (study page, `/new`), the same words first in the top bar's plus list on every page, or on the "Start this space" card of a space with nothing in it
-- The line in Home's head ("What do you want to study?"): a typed topic and the space it goes in (a chip, drawn when there are several open spaces; it starts on the active space), started in that space with `POST /api/chats` and its `spaceId`. Before the first space the line is there too, and the lesson is made with no `spaceId`
+- "Study something new" on the Lessons sheet of a space's Progress page (the Study page), the same words first in the top bar's plus list on every page, or on the "Start this space" card of a space with nothing in it
+- The line in Home's head ("What do you want to study?"): a typed topic and the space it goes in (a chip, drawn when there are several open spaces; it starts on the active space), started in that space (`create_lesson`, `services::turns::lessons`, with its `spaceId`). Before the first space the line is there too, and the lesson is made with no `spaceId`
 - Study or Continue on Home's card, a topic row in Home's Work on next block, or Study on a deadline page
 - Study in a topic's or a fact's panel on Graph tab, or Study on Progress tab
 - "Go over it with {teacher}" on a mock's results
 - Study on a space's path (§6.3)
-- "Start from facts" (chain table in select mode, `src/frontend/components/study-page/facts-picker.tsx`)
+- "Start from facts" (a dialog over the chain table, `crates/app/src/kit/study_page/facts_picker.rs`)
 - Study on the Study page's "Next up" file, or on the Files page's picked bar (a lesson on files, [7.2](07.2-lessons-on-files-and-homework.md))
 - the Ask page chat's `start_lesson` tool
 
@@ -36,7 +36,7 @@ Lessons on files, the Document panel and homework sessions are in [7.2](07.2-les
 
 ### Unfinished lessons
 
-Each lesson row in the progress payload carries `step` (`{ done, total }`, the steps the lesson's step bar ticks, only when the lesson has a plan: a visited step, and the current one while the lesson waits at its topic's stop or ended there, `steps_done_lh`), `problems` (`{ done, total }` of a homework lesson's deadline's list or a lesson on files' first file's, only when one is listed; its blocks show instead of the steps), `unfinished` (set only when true), on an unfinished row where its plan stopped (`stop`: `{ at, next }` while it waits at a stop, else `inTopic`: the topic it is in the middle of, `insert_stopping_place`) and `deadlineId` (the deadline it was started from). The server decides `unfinished` (`derive_progress::lesson_rows`, with `plan_finished` from `core::study::continue_study`), and Progress (the unfinished lessons in its Continue card; the finished ones in its Lessons sheet, never both), Home's Continue card and the Study page's Continue row all read it. Each of a deadline's lessons is unfinished on its own. A lesson is unfinished when:
+Each lesson row in the progress read carries `step` (`{ done, total }`, the steps the lesson's step bar ticks, only when the lesson has a plan: a visited step, and the current one while the lesson waits at its topic's stop or ended there, `steps_done_lh`), `problems` (`{ done, total }` of a homework lesson's deadline's list or a lesson on files' first file's, only when one is listed; its blocks show instead of the steps), `unfinished` (set only when true), on an unfinished row where its plan stopped (`stop`: `{ at, next }` while it waits at a stop, else `inTopic`: the topic it is in the middle of, `insert_stopping_place`) and `deadlineId` (the deadline it was started from). The app decides `unfinished` (`derive_progress::lesson_rows`, with `plan_finished` from `core::study::continue_study`), and Progress (the unfinished lessons in its Continue card; the finished ones in its Lessons sheet, never both), Home's Continue card and the Study page's Continue row all read it. Each of a deadline's lessons is unfinished on its own. A lesson is unfinished when:
 
 1. It is a homework lesson, it is its deadline's latest homework lesson, the deadline is not done and not every problem is done. A deadline with no problems posted counts as not every problem done.
 2. It is a lesson on files with problems listed, and one is not done.
@@ -45,7 +45,7 @@ Each lesson row in the progress payload carries `step` (`{ done, total }`, the s
 
 ### The Continue card
 
-The first thing in the side column of a space's Progress page while a lesson is unfinished (`continue-card.tsx`), and reused under Home's deadlines across open spaces.
+The first thing in the side column of a space's Progress page while a lesson is unfinished (`crates/app/src/look/quiet/progress_continue.rs`), and reused under Home's deadlines across open spaces.
 
 | Part | Rule |
 |---|---|
@@ -65,13 +65,13 @@ The teacher's prompt and tools, without the planning part (`teacher/10-planning.
 
 Topics go in plan order. A `quiz`, `explain` or `problem` that is the first call on its node is refused when an earlier node in learning order (`ordered_plan_ids`: prerequisites first, then authored order) has no tagged call in the lesson (`skipped_node`, `core::session::plan_step_bar`; a shown opener's question counts). The refusal reads `nodeId "<this>": "<earlier>" comes first and nothing in this lesson asked it. Ask it first. His answers in this lesson justify skipping it: send the same call again.` It is sent once a node: the turn's question and problem share one check (`PlanOrder`, `agent::tools::questions`), so the same call sent again goes through, and once a call on that node is in the record it never blocks again.
 
-With no question or open problem, the turn shows its next state (`turnNext` in `src/frontend/components/lesson/turn-next-model.ts`): one line saying what is next when that is known, and one main key at the end of the writing row. Its label is the go-ahead key's (`goAheadLabel` in `chat-helpers.ts`): "Continue" in a Study session once the teacher has spoken, "Next problem" in practice once a problem was posed, "Start problem N" in homework. With no stop it shows once the teacher is idle and no error line is up, and sends the `next` input; in homework it sends the `open` input for problem N (§7.2). At a stop the learner has not kept going from, the line is "X is next." for a topic stop or "Next is X." for a problem stop (none in practice, and none in homework, whose key names the problem), and the key does what Keep going does (`keepGoing`); it shows even while the teacher reads ahead, with Stop beside it while the teacher works. X is the first topic after this one in learning order that neither ended nor is ticked on the step bar, else the first such topic before it (`lesson_stop`, `lessonStop`). With none left, the topic was the last: the line is "That was the last topic." and the key "Done for today" goes back to Home, with the deadline's card lit when the lesson has one. While the teacher writes with nothing waiting, the question just answered or skipped stays on the right page of a wide window, quiet, with the learner's pick and its verdict (§7.1); after any other move, the last next state's line stays, dimmed, with no key (`turnShown`). A first reply stopped before the teacher wrote anything shows "Start again" there instead (the `continue` input). A lesson that has never started (no user or assistant message and idle) shows "New lesson" in the empty pane with a bright "Start" key that sends its title, hiding "Try asking" while it waits. When the state changes, the old contents fade out (110 ms) and the new rise in, in place while the writing row stays still; with reduced motion they swap at once.
+With no question or open problem, the turn shows its next state (`crates/app/src/pages/lesson_next.rs`): one line saying what is next when that is known, and one main key at the end of the writing row. Its label is the go-ahead key's (`go_ahead` in `crates/app/src/derive/lesson.rs`): "Continue" in a Study session once the teacher has spoken, "Next problem" in practice once a problem was posed, "Start problem N" in homework. With no stop it shows once the teacher is idle and no error line is up, and sends the `next` input; in homework it sends the `open` input for problem N (§7.2). At a stop the learner has not kept going from, the line is "X is next." for a topic stop or "Next is X." for a problem stop (none in practice, and none in homework, whose key names the problem), and the key does what Keep going does (`keep_going`, `services::turns::lesson_events`); it shows even while the teacher reads ahead, with Stop beside it while the teacher works. X is the first topic after this one in learning order that neither ended nor is ticked on the step bar, else the first such topic before it (`lesson_stop`, `core::study::topic_end`). With none left, the topic was the last: the line is "That was the last topic." and the key "Done for today" goes back to Home, with the deadline's card lit when the lesson has one. While the teacher writes with nothing waiting, the question just answered or skipped stays on the right page of a wide window, quiet, with the learner's pick and its verdict (§7.1); after any other move, the last next state's line stays, dimmed, with no key. A first reply stopped before the teacher wrote anything shows "Start again" there instead (the `continue` input). A lesson that has never started (no user or assistant message and idle) shows "New lesson" in the empty pane with a bright "Start" key that sends its title, hiding "Try asking" while it waits. When the state changes, the old contents fade out (110 ms) and the new rise in, in place while the writing row stays still; with reduced motion they swap at once.
 
 A posed problem ends the turn. `practice-next` and `problem-dismissed` mark moving on or skipping. The lesson text draws nothing for `practice-next`: its row is an empty mark, and the page rests the reply at it. In homework and a lesson on files, a `practice-next` with a `number` is a pick from the problem list. Lessons from 0.6.74 may hold `teach-me` markers; they still count as the learner's input and read as his line "Teach me this". A study session is extracted into the graph. A problem solved with hints counts as an answer worth 0.6 of a right one (`HINTED_WEIGHT`), so alone it reads shaky, and counts print it apart: "1 of 2 right, 1 solved with hints". An answer whose facts are in no topic (none extracted yet, or new ones still in Ungrouped) counts once for its question's `nodeId` when that is one of the space's topics (`core::study::derive_progress`), so a topic studied today is not untested while its facts are being saved.
 
 ### Questions from earlier
 
-godspeed asks some earlier topics again by itself; the window grades them, so no agent is woken. Schedule: `core::study::review`.
+godspeed asks some earlier topics again by itself; the app grades them, so no agent is woken. Schedule: `core::study::review`.
 
 | Rule | Value |
 |---|---|
@@ -104,36 +104,36 @@ When a Study turn is saved (`save_turn`), each new keep gets a UI-only `keep-che
 
 Analogy lines show on one keep per topic. A keep's `source` must be one mark pointing at a passage, checked like a reply's marks. `note` reaches the teacher in the hidden note after the learner's answer to that quiz.
 
-The window turns a right-answered quiz with a `shown` verdict into the kept card (`src/shared/core/kept-view.ts`, twin of `core::study::kept`; both replay `crates/core/tests/golden/kept.json`).
+The lesson page turns a right-answered quiz with a `shown` verdict into the kept card (`core::study::kept`, replaying `crates/core/tests/golden/kept.json`).
 
 - Dropping analogy or phrase writes a UI-only `analogy-drop` or `phrase-drop` marker (`{of, back?, at}`).
 - Learner's next input carries one `[Analogy dropped] Regularization: "The leash fits one part"` line per analogy dropped since last such line. Dropping a phrase tells teacher nothing.
 - An answered question from earlier carries in `kept` topic's longest-ago shown kept sentence: `{of, text, source?, phrase?}`, never analogy lines.
 - Coverage counts `keep.text` as teaching when keep's fields hold.
 
-### Lesson routes that write without a turn
+### Lesson calls that write without a turn
 
-Allowed while a turn runs; never answer 409.
+Allowed while a turn runs; never refused for a running turn.
 
-| Route | Body | Answer |
+| Call | Input | Answer |
 |---|---|---|
-| `POST /api/chats/{id}/keep-going` | `{input: {stopOf}}` | `{ok: true, opener, running}`. 404 unknown lesson, 400 when no turn runs and that call has no stop |
-| `POST /api/chats/{id}/kept` | `{input: {of, part: "analogy" \| "phrase", back?: true}}` | `{ok: true}` (`services::turns::lesson_events::drop_kept_part`). 400 for a bad input or a quiz with no kept sentence learner saw with that part |
-| `POST /api/chats/{id}/review` | `{input: {type: "next"}}` | `{question: {of, nodeId, topic, quiz}}` or `{question: null}` |
-| | `{input: {type: "answer", of: {chatId, toolCallId}, answer}}` | `{ok: true}` |
-| | `{input: {type: "skip", of}}` | `{ok: true}`, storing nothing |
+| `keep_going` (`services::turns::lesson_events`) | the stop's `stopOf` | `{opener, running}`. An error for an unknown lesson, or when no turn runs and that call has no stop |
+| `drop_kept_part` (`services::turns::lesson_events`) | `{of, part: "analogy" \| "phrase", back?: true}` | done. An error for a bad input or a quiz with no kept sentence learner saw with that part |
+| `next_review` (`services::turns::review`) | none | `{question: {of, nodeId, topic, quiz}}` or `{question: null}` |
+| `answer_review` | `of: {chatId, toolCallId}`, `answer` | done |
+| `skip_review` | `of` | done, storing nothing |
 
-`review` (`services::turns::review`; 404 unknown lesson, 400 bad input):
+The review calls (`services::turns::review`) refuse a bad input:
 
-- `next` returns open question, so asking again gives same one. A question learner asked teacher about this sitting comes first until answered or skipped. The window asks once when a lesson opens, then when a wait begins and when a turn starts or ends.
-- `answer` takes window's graded quiz answer (`{kind: "quiz", correct, answers, confidence?, thinking?}` or `{kind: "quiz", dontKnow: true, answers: []}`), stamped `answeredAt` with server clock.
-- An `answer` or `skip` whose `of` is none of sitting's current picks gets 400 `That question from earlier is not open`; window then gives learner's words back and says question is no longer due.
-- Any other bad answer gets 400 `An answer is a graded quiz answer with a pick, or I don't know`.
+- `next` returns open question, so asking again gives same one. A question learner asked teacher about this sitting comes first until answered or skipped. The lesson page asks once when a lesson opens, then when a wait begins and when a turn starts or ends.
+- `answer` takes the page's graded quiz answer (`{kind: "quiz", correct, answers, confidence?, thinking?}` or `{kind: "quiz", dontKnow: true, answers: []}`), stamped `answeredAt` with the app clock.
+- An `answer` or `skip` whose `of` is none of sitting's current picks is refused with `That question from earlier is not open`; the page then gives learner's words back and says question is no longer due.
+- Any other bad answer is refused with `An answer is a graded quiz answer with a pick, or I don't know`.
 - A skipped question is passed by until sitting ends.
 
 ### The chain table
 
-`src/frontend/components/chain-table.tsx` lists every chain of the graph, grouped by birth cluster, with a search. Checkboxes pick clusters, chains or single facts.
+The chain table (`crates/app/src/kit/graph/chain_table.rs`) lists every chain of the graph, grouped by birth cluster, with a search. Checkboxes pick clusters, chains or single facts.
 
-- On Graph page, floating bar deletes selection through confirm dialog. Deletes run one at a time, stop at first failure, then announce `lh:graph-revision` so page refetches.
-- Opened from "Start from facts" on `/new`, bar has Done instead of Delete, and picks become new session's opening context.
+- On Graph page, floating bar deletes selection through confirm dialog. Deletes run one at a time and stop at first failure (`delete_graph_nodes`, `crates/app/src/records/graph.rs`), then the page reads the graph again.
+- Opened from "Start from facts" on the Study page, bar has Done instead of Delete, and picks become new session's opening context.

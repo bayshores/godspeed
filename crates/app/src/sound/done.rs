@@ -1,4 +1,4 @@
-//! When the teacher's reply sound plays, mirroring `src/frontend/components/teacher/done-sound-model.ts`.
+//! When the teacher's reply sound plays.
 //!
 //! A settled reply plays the done sound only while godspeed is not the active front window, and
 //! collapses replies that arrive within `DONE_GAP_MS` of the last played reply sound into one.

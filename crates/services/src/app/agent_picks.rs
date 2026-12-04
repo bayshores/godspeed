@@ -117,7 +117,7 @@ pub fn own_effort_text(effort: Option<&str>) -> &str {
 	effort.unwrap_or(DEFAULT_EFFORT)
 }
 
-/// PATCH /api/agent-folder `{model: {claude?, codex?}}`: each agent named gets its model, and
+/// Takes `{claude?, codex?}`: each agent named gets its model, and
 /// null clears one. Agents not named keep theirs.
 pub fn set_agent_models(app: &App, models: &Json) -> Result<Json, SetUpError> {
 	set_agent_picks(app, models, Pick::Model)

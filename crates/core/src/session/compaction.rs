@@ -53,8 +53,7 @@ pub fn effective_threshold_tokens(setting_tokens: Option<f64>, context_window_to
 	}
 }
 
-/// Latest completed conversation measurement from persisted messages, matching
-/// `measuredContextTokens` in `src/shared/core/context-usage.ts`. A compaction marker invalidates
+/// Latest completed conversation measurement from persisted messages. A compaction marker invalidates
 /// every earlier reading, and `totalTokens` is deliberately not used.
 pub fn measured_context_tokens(messages: &[Json]) -> Option<f64> {
 	for message in messages.iter().rev() {

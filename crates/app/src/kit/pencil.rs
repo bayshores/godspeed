@@ -1,4 +1,4 @@
-//! Working & e-ink motion primitives (`globals.css`), all honoring `cx.reduce_motion()`:
+//! Working & e-ink motion primitives, all honoring `cx.reduce_motion()`:
 //! `PencilLine`, `BrailleSpinner`, `WorkStripes`, `print_reveal`, and `stepped_list`.
 
 use std::time::Duration;
@@ -28,7 +28,7 @@ pub(crate) const PRINT_DURATION_MS: u64 = 180;
 pub(crate) const STEPPED_ITEM_MS: u64 = 30;
 const STEPPED_MAX_INDEX: usize = 7;
 
-/// Exact 10-frame monochrome braille spinner dot coordinates in a `4×8` cell (`braille-spinner.tsx`).
+/// Exact 10-frame monochrome braille spinner dot coordinates in a `4×8` cell.
 const BRAILLE_FRAMES: [&[(f32, f32)]; BRAILLE_FRAME_COUNT] = [
 	&[(1., 1.), (1., 3.), (3., 1.)],
 	&[(1., 1.), (3., 1.), (3., 3.)],
@@ -75,7 +75,7 @@ pub(crate) fn ink_rows(words: &[&str]) -> Vec<String> {
 	(0..INK_HEIGHT_ROWS).map(|row| cols.iter().map(|c| if c[row] { '#' } else { '.' }).collect()).collect()
 }
 
-/// Number of discrete horizontal steps for a pencil line of `columns` width (`pencil-line-model.ts`).
+/// Number of discrete horizontal steps for a pencil line of `columns` width.
 pub(crate) fn pencil_steps(columns: usize) -> usize {
 	((columns as f32) / 3.).round().max(1.) as usize
 }

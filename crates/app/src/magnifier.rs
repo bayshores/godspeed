@@ -1,4 +1,4 @@
-//! The page magnifier's camera math, mirroring `magnifier-model.ts` and `lib/camera.ts`.
+//! The page magnifier's camera math.
 //!
 //! A trackpad pinch or `mod+scroll` over the page zooms about the point under the pointer while
 //! keeping the shown part inside the page's room; while magnified a plain scroll moves the shown

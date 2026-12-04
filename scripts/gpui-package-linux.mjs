@@ -31,7 +31,7 @@ import {
 	stageSharedResources,
 } from "./gpui-package-common.mjs";
 
-const ICON_PNG = path.join(REPO_ROOT, "crates", "shell", "icons", "icon.png");
+const ICON_PNG = path.join(REPO_ROOT, "crates", "app", "package", "icons", "icon.png");
 
 /** The tools the Tauri bundler (2.10.4) built its AppImage with, pinned by hash. */
 export const APPIMAGE_TOOLS = {

@@ -77,7 +77,7 @@ pub(crate) struct SheetStudioView {
 }
 
 impl SheetStudioView {
-	/// Newest version (`versions.last()`), matching `currentVersion`.
+	/// Newest version (`versions.last()`).
 	pub(crate) fn current(&self) -> Option<&SheetVersionRecord> {
 		self.versions.last()
 	}

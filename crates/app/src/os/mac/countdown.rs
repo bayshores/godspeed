@@ -11,7 +11,7 @@ use objc2_app_kit::{NSCellImagePosition, NSImage, NSMenu, NSMenuItem, NSStatusBa
 use objc2_foundation::{NSData, NSObjectProtocol, NSSize, NSString};
 
 /// 27×36 @2x template mark (rendered at 13.5×18 pt in the menu bar).
-const MENU_BAR_ICON: &[u8] = include_bytes!("../../../../shell/icons/menu-bar-countdown.png");
+const MENU_BAR_ICON: &[u8] = include_bytes!("../../../package/icons/menu-bar-countdown.png");
 
 /// Action chosen from the menu bar countdown dropdown.
 #[derive(Clone, Debug, PartialEq, Eq)]

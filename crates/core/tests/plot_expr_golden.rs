@@ -1,6 +1,5 @@
-//! Plot formulas agree with the window's copy: every case of tests/golden/plot_expr.json
-//! (recorded from src/shared/core/plot-expr.ts, also replayed by
-//! tests/shared/plot-expr-golden.test.ts) is `{ args: { src, names, at }, result }`, where the
+//! Plot formulas match the recorded cases: every case of tests/golden/plot_expr.json is
+//! `{ args: { src, names, at }, result }`, where the
 //! result is the error line or the values at each `[x, slider]` point ("NaN", "Infinity" and
 //! "-Infinity" for values that are not numbers). sin, exp and the like may differ from
 //! JavaScript in the last bits, so finite values agree to 12 significant digits.

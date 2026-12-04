@@ -139,7 +139,7 @@ fn steps_row(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mu
 				.child(head)
 				.child(Words::new(name.clone(), Role::Ui, name_color).named("lesson", &format!("plan-{step}")).wraps())
 				.child(div().h(px(6.)).w_full().bg(tone(step)));
-			// A done step goes back to its first answer (`jumpTarget` in plan-row-model.ts).
+			// A done step goes back to its first answer.
 			let Some(jump) = at.jumps.get(step).cloned().flatten().filter(|_| at.is_done(step)) else { return cell.into_any_element() };
 			let tip = match jump.right {
 				Some((right, graded)) => format!("{name}, {right} of {graded} right"),
@@ -157,7 +157,7 @@ fn steps_row(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mu
 		h_flex().w_full().items_start().gap(px(24.)).child(cells).children(map).into_any_element()
 	} else {
 		// Folded, the steps run across the row as blocks, the current step's name and the count
-		// after them (`StepsRow`).
+		// after them.
 		let segments = at.steps.iter().enumerate().map(|(step, name)| {
 			let tip = name.to_string();
 			div().id(("plan-segment", step)).flex_1().min_w_0().h(px(8.)).bg(tone(step)).tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
@@ -183,7 +183,7 @@ fn steps_row(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mu
 	div().w_full().min_w_0().px(px(8.)).py(px(4.)).rounded(tokens.radius.row).bg(fill).child(content)
 }
 
-/// A problem list's row (`problemListRow` in plan-row-model.ts): folded, one segment per problem
+/// A problem list's row: folded, one segment per problem
 /// and the open one's number and title, or how many are done; open, every problem as a key that
 /// opens it, or takes the learner to the work when it is the open one.
 fn problem_row(page: &Entity<LessonPage>, problems: ProblemsAt<'_>, at: PlanAt<'_>, color: Hsla, cx: &App) -> Option<Div> {

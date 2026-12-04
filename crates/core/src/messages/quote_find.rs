@@ -149,7 +149,7 @@ fn unsafe_quote(quote: &str) -> bool {
 
 /// Where `quote` sits in `text` as UTF-16 offsets `(start, end)`, when it is there exactly once.
 /// A quote that starts or ends with a letter or digit matches only where a word starts or ends.
-pub fn find_once(text: &str, quote: &str) -> Result<(usize, usize), QuoteMiss> {
+fn find_once(text: &str, quote: &str) -> Result<(usize, usize), QuoteMiss> {
 	if unsafe_quote(quote) {
 		return Err(QuoteMiss::Unsafe);
 	}

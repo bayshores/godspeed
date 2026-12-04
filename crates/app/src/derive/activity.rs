@@ -1,6 +1,4 @@
-//! Pure Activity, You asked, Recent, Graph costs, and sidebar teacher-status projections ported
-//! from `activity-model.ts`, `asked-model.ts`, `timeline-model.ts`, `cost-model.ts`, and
-//! `strip-model.ts`.
+//! Pure Activity, You asked, Recent, Graph costs, and sidebar teacher-status projections.
 
 use std::collections::HashSet;
 
@@ -101,7 +99,7 @@ impl ActionTarget {
 	}
 }
 
-/// One action recorded by the agent, the app, or the learner (`GET /api/agent-actions`).
+/// One action recorded by the agent, the app, or the learner (from the activity log).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AgentActionRecord {
 	pub(crate) id: SharedString,

@@ -13,10 +13,14 @@
  *   crate's unit tests in `src` reach a `pub(crate)` one, so they do not count. Anything else is
  *   `pub(crate)` or private, where rustc sees it.
  *
- * A crate with no library is a binary only (the shell): no crate can take from it, and rustc
+ * A crate with no library is a binary only (the app): no crate can take from it, and rustc
  * already reports what it does not use, `pub` or not, as long as nothing at the root of the binary
- * is `pub`. So the second rule leaves such a crate out, and no binary's root file (`main.rs`, of
- * the shell and of the server alike) may hold a `pub` line.
+ * is `pub`. So the second rule leaves such a crate out, and no binary's root file (`main.rs`) may
+ * hold a `pub` line.
+ *
+ * A service whose control the app does not have yet is listed by file and name, with what it
+ * waits for, in exceptions/rust-pub-used.json. A listed one that is used again fails, so the list
+ * empties.
  */
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -117,14 +121,23 @@ function crateLibs(): Map<string, string> {
 	return new Map(crates.map((crate) => [crate, readFileSync(path.join(root, "crates", crate, "Cargo.toml"), "utf-8").match(/^name\s*=\s*"([^"]+)"/m)![1]!.replaceAll("-", "_")]));
 }
 
+const LIST = "tests/repo/exceptions/rust-pub-used.json";
+const waiting = Object.keys(JSON.parse(readFileSync(path.join(root, LIST), "utf-8")) as Record<string, string>);
+/** "file:line name" as the list writes it: "file name". */
+const keyOf = (line: string) => line.replace(/:\d+ /, " ");
+
 it("every top-level pub item in the crates is used by code the app builds", () => {
-	assert.deepEqual(unusedPub(appSources()), [], "These pub items are named nowhere in the code the app builds. Delete each one, with the tests that only exercised it; a helper a test still needs moves into that test's module.");
+	const unused = unusedPub(appSources());
+	const stale = waiting.filter((key) => !unused.some((line) => keyOf(line) === key)).map((key) => `${key} is used now: remove it from ${LIST}.`);
+	assert.deepEqual([...unused.filter((line) => !waiting.includes(keyOf(line))), ...stale], [], "These pub items are named nowhere in the code the app builds. Delete each one, with the tests that only exercised it; a helper a test still needs moves into that test's module.");
 });
 
 it("every top-level pub item in the crates is taken by another crate", () => {
 	const all = rustFiles().map(({ file, text }) => ({ file, code: readRust(text).code }));
 	assert.deepEqual(
-		widePub(appSources(), all, crateLibs()).map(({ file, line, name }) => `${file}:${line} ${name}`),
+		widePub(appSources(), all, crateLibs())
+			.filter(({ file, name }) => !waiting.includes(`${file} ${name}`))
+			.map(({ file, line, name }) => `${file}:${line} ${name}`),
 		[],
 		"No other crate takes these pub items. Make each one pub(crate), or private where only its own file uses it, so rustc reports it once nothing uses it.",
 	);

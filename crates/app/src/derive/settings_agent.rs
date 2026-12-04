@@ -1,4 +1,4 @@
-//! Pure view models for agent setup (`AgentCard` and Ask's `SetupFoot`), Teaching, and Plugins.
+//! Pure view models for agent setup (the agent card and Ask's setup card), Teaching, and Plugins.
 
 use std::collections::HashMap;
 
@@ -26,7 +26,7 @@ pub(crate) fn agent_label(agent: FolderAgent) -> &'static str {
 	}
 }
 
-/// Visual status mark on one `AgentCard` row.
+/// Visual status mark on one agent card row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RowMark {
 	Tick,
@@ -36,7 +36,7 @@ pub(crate) enum RowMark {
 	None,
 }
 
-/// Action key shown on an `AgentCard` row.
+/// Action key shown on an agent card row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RowKey {
 	Open { label: &'static str, href: String },
@@ -294,7 +294,7 @@ pub(crate) fn compact_card(health: Option<&AgentHealthView>, update: Option<&Age
 	Some(CompactCard { sentence, row: fixes })
 }
 
-/// What Ask's `SetupFoot` primary fix button does when the agent check fails.
+/// What the primary fix button of Ask's setup card does when the agent check fails.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SetupFix {
 	SignIn,
@@ -361,7 +361,7 @@ fn setup_failure_copy(label: &str, fail: &AgentFailure) -> (String, Option<Strin
 	}
 }
 
-/// Derives Ask's compact `SetupFoot` summary from a live `AgentHealthView` and optional update state.
+/// Derives the summary of Ask's setup card from a live `AgentHealthView` and optional update state.
 pub(crate) fn agent_health_summary(view: &AgentHealthView, update: Option<&AgentUpdateState>) -> AgentHealthSummary {
 	let label = agent_label(view.agent);
 	let (login_url, login_takes_code, login_failed) = match &view.login {

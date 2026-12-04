@@ -148,7 +148,7 @@ pub(crate) fn line_boxes(page: &PdfPage, boxes: &[Option<PdfRect>], text: &[u16]
 /// Grid cells per point when page points become fractions of the page.
 const GRID: f64 = 20.0;
 
-/// pdf.js's `normalizeUnicode` (NFKC on a fixed set of characters) for every character in that
+/// NFKC normalization of a fixed set of characters, for every character in that
 /// set except the Hebrew and Arabic presentation forms, which pass through unchanged.
 fn normalized(ch: char) -> Option<&'static str> {
 	Some(match ch {

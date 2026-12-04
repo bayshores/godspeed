@@ -93,7 +93,7 @@ pub(crate) fn settings(model: &SettingsModel, room: Room, window: &mut Window, c
 			let section_body = match section {
 				SettingsSection::General => general_section(&model.page, snap, model.update_snapshot.as_ref(), room_w, window, cx),
 				SettingsSection::Appearance => appearance_section(&model.page, snap, model.text_size, wide_appearance, window, cx),
-				// Wide, the card takes the first of two columns (`teacher-section.tsx`).
+				// Wide, the card takes the first of two columns.
 				SettingsSection::Teacher => {
 					let card = settings_teacher::draw_section(&teacher, window, cx);
 					if room_w >= 1000. { h_flex().w_full().items_start().gap(px(24.)).child(div().flex_1().min_w_0().child(card)).child(div().flex_1()).into_any_element() } else { card }

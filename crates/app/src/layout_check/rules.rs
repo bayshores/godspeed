@@ -17,7 +17,7 @@ const SLACK: f32 = 0.5;
 const BOX_MIN_WIDTH: f32 = 160.;
 const BOX_MIN_HEIGHT: f32 = 120.;
 /// An empty band between two drawn things is hollow past this height and past this share of its
-/// box, matching today's app (`scripts/layout-page.mjs`).
+/// box.
 const HOLLOW_LEAST: f32 = 160.;
 const HOLLOW_SHARE: f32 = 0.35;
 

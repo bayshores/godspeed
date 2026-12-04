@@ -1,5 +1,5 @@
 //! The page in small while it is magnified, with a box on the part shown, in the page's bottom left
-//! corner (React's `MiniMap`). A press or drag on it moves the shown part there.
+//! corner. A press or drag on it moves the shown part there.
 
 use std::cell::Cell;
 use std::rc::Rc;

@@ -13,8 +13,8 @@ use objc2_foundation::{NSData, NSString};
 use super::current_app_bundle;
 
 // Mac icon files, each holding the drawing at every size a Mac icon has.
-const PAPER_ICON: &[u8] = include_bytes!("../../../../shell/icons/choices/paper.icns");
-const CLASSIC_ICON: &[u8] = include_bytes!("../../../../shell/icons/choices/classic.icns");
+const PAPER_ICON: &[u8] = include_bytes!("../../../package/icons/choices/paper.icns");
+const CLASSIC_ICON: &[u8] = include_bytes!("../../../package/icons/choices/classic.icns");
 
 /// Returns the embedded icon file for a named choice matching `APP_ICONS` in `gs-core`, or
 /// `None` for the default icon or any unknown value.

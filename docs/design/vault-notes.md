@@ -38,7 +38,7 @@ The words, the code, the stored data, the routes and the rules for who owns a ke
 
 ### Leaving a lesson halfway
 
-The window tells the server which page it shows (`PUT /api/talk-page`). Leaving a lesson with answers since the last pass sends the notes block; so does the next start, for a lesson left when the app quit. The asks wait for the lesson's last topic.
+The window tells the server which page it shows. Leaving a lesson with answers since the last pass sends the notes block; so does the next start, for a lesson left when the app quit. The asks wait for the lesson's last topic.
 
 ### A second lesson, or a review, updates a note
 

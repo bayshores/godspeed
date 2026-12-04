@@ -2,7 +2,7 @@
 
 How the desktop app is built, checked in CI and released, and how installs of the older apps move to it. Read before cutting a release or changing a build script or workflow.
 
-Releases ship the gpui app (`crates/app`, binary `godspeed-app`) from 0.6.84 on. The Tauri app (`crates/shell`) and the scripts only it used (`stage-app.mjs`, `smoke-server.mjs`, `smoke-app.mjs`, `mac-dist.sh`, `npm run desktop:local` and `desktop:dist`) stay in the repository until 0.6.84 has proven itself, so a fixed Tauri release is still possible; its release workflow is `release.yml` at tag `v0.6.83`. The Tauri shell's own docs are in [tauri-shell/README.md](tauri-shell/README.md).
+Releases ship the gpui app (`crates/app`, binary `godspeed-app`). Installs of the Tauri app (0.6.83 and before) and of the Electron app (0.5.51) update to it.
 
 ## Platforms
 
@@ -28,17 +28,17 @@ Releases ship the gpui app (`crates/app`, binary `godspeed-app`) from 0.6.84 on.
 
 | File | For |
 |---|---|
-| `crates/shell/icons/icon.icon` | The Mac icon, an Icon Composer file. |
-| `crates/shell/icons/icon.icns` | The Mac icon on macOS older than 26. |
-| `crates/shell/icons/icon.ico`, `icon.png` | Windows and Linux. |
-| `crates/shell/icons/choices/*.icns`, `*.png` | The icons Settings offers besides the app's own: the icon file for the gpui app, the picture for the Tauri shell. See [App icon](tauri-shell/magnifier-menu-bar-and-icon.md#app-icon). |
-| `public/icon.png`, `public/app-icons/*.svg` | The page's own icon, and the pictures in Settings and on the welcome screen. |
+| `crates/app/package/icons/icon.icon` | The Mac icon, an Icon Composer file. |
+| `crates/app/package/icons/icon.icns` | The Mac icon on macOS older than 26. |
+| `crates/app/package/icons/icon.ico`, `icon.png` | Windows and Linux. |
+| `crates/app/package/icons/choices/*.icns` | The icons Settings offers besides the app's own, which the Mac stamps on the app (`crates/app/src/os/mac/app_icon.rs`). |
+| `crates/app/assets/app-icons/*.svg` | The pictures in Settings and on the welcome screen. |
 
-`crates/shell/icons/classic.svg` is the drawing of the Classic icon; the script reads it.
+`crates/app/package/icons/classic.svg` is the drawing of the Classic icon; the script reads it.
 
-`node scripts/compile-icon.mjs` compiles `icon.icon` into `.stage/Assets.car` with `actool` from Xcode 26 or newer (needs macOS 26). `tauri.bundle.macos.conf.json` ships that file. The bundler can compile the icon itself, but its `actool` call crashes on GitHub's macOS 26 runners.
+`node scripts/compile-icon.mjs` compiles `icon.icon` into `.stage/Assets.car` with `actool` from Xcode 26 or newer (needs macOS 26). `scripts/gpui-package-mac.mjs` copies that file into the app's `Resources`.
 
-The menu bar countdown's icon, `crates/shell/icons/menu-bar-countdown.png`, is the g from `icon.icon/Assets/g.svg` drawn at 3 pixels per cell with one empty cell around it, black on clear (macOS tints it as a template image). Remake it whenever the g changes.
+The menu bar countdown's icon, `crates/app/package/icons/menu-bar-countdown.png`, is the g from `icon.icon/Assets/g.svg` drawn at 3 pixels per cell with one empty cell around it, black on clear (macOS tints it as a template image). Remake it whenever the g changes.
 
 ### Not yet checked by a person on Windows and Linux
 
@@ -100,7 +100,7 @@ Notes:
 - It takes `/P` (passive), `/UPDATE` and `/R` (start the app when done), the flags the Tauri updater and this app's updater pass, and waits up to 15 s each for `godspeed.exe`, the Tauri server and `pdfium.dll` to be let go, since an updater starts it and then quits.
 - In a folder that holds `godspeed-server.exe` (only a Tauri install does), it deletes that file and the `ui` and `pdfjs-dist` folders before copying.
 - A fresh install runs the embedded WebView2 bootstrapper when no WebView2 is installed (plugin and demo pages need it); a failure there is noted and the install goes on.
-- `crates/shell/nsis/hooks.nsh` removes an Electron install first, as the Tauri installer did.
+- `crates/app/package/nsis/hooks.nsh` removes an Electron install first, as the Tauri installer did.
 - The uninstaller removes only the files and folders the installer staged, then the folder if it is empty, since the folder may be one the learner picked.
 
 ### Download names
@@ -130,7 +130,7 @@ The zip keeps symlinks, signatures and the notarization ticket.
 
 `.github/workflows/ci.yml` runs on a push to any branch and on pull requests. `quality` runs every time, because `main` takes a commit only after it passed ([checks.md](checks.md)), except on a push to `main` of a commit it already passed on. `desktop` and `window` run on `main`, on pull requests and in a run started by hand (`gh workflow run ci.yml -R bayshores/godspeed --ref <branch>`), and not for a change to only `docs/**` and `README.md`.
 
-- `quality` (Ubuntu 24.04): fetches the model and ONNX Runtime, runs `npm run check` (typecheck, tests, knip, then cargo test, clippy and cargo machete) and the skill's Python tests. Its tests, typecheck and clippy leave out the deprecated React screens and Tauri shell ([checks.md](checks.md#the-old-app)).
+- `quality` (Ubuntu 24.04): fetches the model and ONNX Runtime, runs `npm run check` (typecheck, tests, knip, then cargo test, clippy and cargo machete) and the skill's Python tests.
 - `desktop` (Windows, Ubuntu 22.04 container): builds the gpui app and runs clippy on it.
 - `window` (macOS 15): the gpui app's tests and its layout check (`cargo test -p gs-app`).
 - `release-cache`: on a push to main, starts a release rehearsal on main when the release caches are stale or missing (see [Build caches](#build-caches)).
@@ -150,7 +150,7 @@ Start it from **Run workflow**. A weekly scheduled run and the CI `release-cache
 Push tag `v<package.json version>`.
 
 1. `quality` checks the tag matches `package.json`, then runs `npm run check`.
-2. `draft` makes or reuses a **single draft release** with the alpha line, the download table and the notes from `src/shared/changelog.json`. A version with no notes, a published release or two matching releases fail it.
+2. `draft` makes or reuses a **single draft release** with the alpha line, the download table and the notes from `crates/core/src/records/changelog.json`. A version with no notes, a published release or two matching releases fail it.
 3. The four `package` jobs check every secret is set, then build, sign, notarize (Mac), start and check the app, and upload their downloads to the draft. The Mac jobs first import the Developer ID certificate (`MAC_CSC_LINK`) into a keychain the run makes.
 4. The four `checks` jobs run the debug checks beside them: the gpui app's tests and self-test on every system.
 5. `feeds` writes the four feeds from all downloads and uploads them.
@@ -179,7 +179,7 @@ On a tag push each Mac job checks its stapled app three ways, and the DMG's sign
 
 | Command | Proves |
 |---|---|
-| `codesign --verify --deep --strict --all-architectures -R "=<crates/shell/release/electron-requirement.txt>"` | The app meets the designated requirement of the published 0.5.51 Electron app, which Squirrel.Mac checks before swapping the app. |
+| `codesign --verify --deep --strict --all-architectures -R "=<crates/app/package/release/electron-requirement.txt>"` | The app meets the designated requirement of the published 0.5.51 Electron app, which Squirrel.Mac checks before swapping the app. |
 | `spctl --assess --type execute` | Gatekeeper accepts it. |
 | `xcrun stapler validate` | The notarization ticket is stapled. |
 
@@ -192,8 +192,6 @@ On a tag push each Mac job checks its stapled app three ways, and the DMG's sign
 `verify` runs only on tag pushes, after `quality` and `feeds`. It checks out the tagged revision without keeping credentials and runs `scripts/verify-release.ts`. GitHub lists drafts only to tokens with push access, so the job has `contents: write`. Every call is a GET, and only the two steps that read the API see the token.
 
 It finds the draft whose tag is `v<version>` or the bare `<version>`. No match, two matches or an already published match fail; a bare-version match passes with a warning to rename it.
-
-It checks `crates/shell/tauri.conf.json` still has the shape the names come from: product name, binary name, identifier, bundle targets, updater artifacts, `minimumSystemVersion` 14.0, the update endpoint, and a non-empty `pubkey`. Tauri installs check updates with that `pubkey` and endpoint, and a test in `tests/repo/gpui-package.test.ts` keeps the gpui app's updater (`DEFAULT_PUBKEY` and `DEFAULT_ENDPOINT` in `crates/app/src/updater/verify.rs`) on the same two.
 
 It fails unless the draft holds exactly these twelve assets, each non-empty and fully uploaded:
 
@@ -220,7 +218,7 @@ It then downloads and checks the four feeds:
 |---|---|
 | `latest.json` | The version, a valid `pub_date`, exactly the keys `darwin-aarch64-app`, `darwin-x86_64-app`, `windows-x86_64-nsis`, `linux-x86_64-appimage` and `linux-x86_64-deb`. Each URL is `https://github.com/bayshores/godspeed/releases/download/v<v>/<asset>` for an asset the draft holds, and each signature is one the bundler wrote for this version. |
 | `latest-mac.yml` | The version, zip first and DMG second, bare names only, sizes equal to the uploaded sizes, top-level `path` and `sha512` equal to the zip's, `minimumSystemVersion: 23.0.0`, and either no `stagingPercentage` or a whole number from 0 to 99. No other fields. |
-| `latest.yml`, `latest-linux.yml` | Exactly the committed templates in `crates/shell/release/` plus `newApp: <v>`. The templates point only at `../v0.5.51/<file>`. |
+| `latest.yml`, `latest-linux.yml` | Exactly the committed templates in `crates/app/package/release/` plus `newApp: <v>`. The templates point only at `../v0.5.51/<file>`. |
 
 ### Reading a crash log
 
@@ -247,7 +245,7 @@ Add these under the repository's **Settings → Secrets and variables → Action
 | `TAURI_SIGNING_PRIVATE_KEY` | `TAURI_SIGNING_PRIVATE_KEY` | the update signing key (`npx tauri signer generate`) |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | its password |
 
-- The update key's public half is `plugins.updater.pubkey` in `crates/shell/tauri.conf.json` and `DEFAULT_PUBKEY` in `crates/app/src/updater/verify.rs`.
+- The update key's public half is `DEFAULT_PUBKEY` in `crates/app/src/updater/verify.rs`. Every released install checks updates with it, so it never changes.
 - A tag push checks every secret is set before building. The Mac packager also refuses to sign with an identity and skip notarizing unless told `--skip-notarize`.
 - GitHub's own `GITHUB_TOKEN` uploads to the draft. No other GitHub token is needed.
 - Never commit a certificate, key or password.
@@ -258,7 +256,7 @@ Add these under the repository's **Settings → Secrets and variables → Action
 2. Install the Windows and Linux artifacts by hand and open them. Check window buttons and dragging, the top bar at narrow widths, zoom, onboarding and the teacher's setup card, a lesson and resume, and a demo.
 3. Read the `none:` rows of `docs/features.md`, then open the Home control of each row added or changed since the last release in the real app.
 4. Bump `package.json` and the lockfile to the release version.
-5. Add its notes to `src/shared/changelog.json`.
+5. Add its notes to `crates/core/src/records/changelog.json`.
 6. Run `npm run check`.
 7. Push a matching `v...` tag.
 8. Wait for all four package jobs, the feeds job and the verify job. If one fails, fix the cause and rerun the workflow on the tag. The gate rejects leftover assets.
@@ -276,7 +274,7 @@ Electron godspeed ended at 0.5.51, on `main` at tag `v0.5.51`; its own code teac
 3. Squirrel.Mac unzips it, finds the `.app` whose bundle id matches, and checks its signature against the running app's designated requirement.
 4. ShipIt swaps the bundle on quit (or on Restart now) and relaunches it.
 
-The app passes because it keeps bundle id `com.bayshores.godspeed`, executable name `godspeed` and the Developer ID Application certificate of team `TM8Y622C8X`. `crates/shell/release/electron-requirement.txt` holds the requirement text after `designated => ` in `codesign -d -r- godspeed.app`, read from the published Electron app. Electron godspeed never ran on Intel Macs, so `mac-intel` has no zip.
+The app passes because it keeps bundle id `com.bayshores.godspeed`, executable name `godspeed` and the Developer ID Application certificate of team `TM8Y622C8X`. `crates/app/package/release/electron-requirement.txt` holds the requirement text after `designated => ` in `codesign -d -r- godspeed.app`, read from the published Electron app. Electron godspeed never ran on Intel Macs, so `mac-intel` has no zip.
 
 `stagingPercentage` works per install: electron-updater compares a random id stored in `<userData>/.updaterId` with the percentage. No field means every Mac.
 
@@ -311,7 +309,7 @@ Windows and Linux installs get a download link, because the new app cannot insta
 - Each release publishes `latest.yml` and `latest-linux.yml` that still describe 0.5.51, plus `newApp: <new version>`.
 - Each `url` there is `../v0.5.51/<name>`, which electron-updater's GitHub provider resolves into the 0.5.51 release.
 - Older Electron installs update to 0.5.51 as usual. 0.5.51 then sees its own version, reads `newApp`, and shows once per launch "A new godspeed is ready." with Download (opens the latest release page) and Later.
-- The templates are `crates/shell/release/legacy-latest.yml` and `legacy-latest-linux.yml`, made once from 0.5.51's own feeds.
-- On Windows, the installer's NSIS hook (`crates/shell/nsis/hooks.nsh`) removes the Electron copy first ([tauri-shell/config-files.md](tauri-shell/config-files.md#nsis-hook)).
+- The templates are `crates/app/package/release/legacy-latest.yml` and `legacy-latest-linux.yml`, made once from 0.5.51's own feeds.
+- On Windows, the installer's NSIS hook (`crates/app/package/nsis/hooks.nsh`) removes the Electron copy first. It runs the old uninstaller with `_?=` and its folder, so the uninstaller waits and does not delete the shortcuts the new installer just made, then deletes the uninstaller and the folder.
 
 When the new app is open, 0.5.51 does not start. The Tauri app and the gpui app write their pid to `<userData>/shell.pid` while running. Before starting its server, 0.5.51 checks that pid; if it still runs, it says "A newer godspeed is already open. Quit it first." and quits without touching data. The other way round, the gpui app does not start while 0.5.51 runs on the same folder (Chromium's `SingletonSocket` answers on the Mac and Linux, its `lockfile` is held on Windows); it prints "The old godspeed is still open. Quit it, then open godspeed again." to its error output, shows no window, and quits before touching the folder.

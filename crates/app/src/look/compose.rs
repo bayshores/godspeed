@@ -117,7 +117,7 @@ impl Head {
 	}
 }
 
-/// The counts beside a space's tabs (`tabCount`): the share of its facts studied, in percent, its
+/// The counts beside a space's tabs: the share of its facts studied, in percent, its
 /// files, and its deadlines still coming up; the first and last none while their read is out.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct TabCounts {

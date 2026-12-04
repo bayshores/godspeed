@@ -1,5 +1,5 @@
-//! PUT /api/settings/{section}: one section of the settings record replaced whole.
-//! PATCH /api/settings/general: single fields of that section changed, the rest kept.
+//! `put_settings_section`: one section of the settings record replaced whole.
+//! `patch_settings_section`: single fields of that section changed, the rest kept.
 
 use std::sync::Arc;
 

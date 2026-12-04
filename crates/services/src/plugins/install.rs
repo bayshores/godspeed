@@ -217,7 +217,7 @@ mod tests {
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
 	use crate::plugins::installed::list_plugins;
-	use crate::plugins::list::{listed_plugins, read_list_from};
+	use crate::plugins::list::listed_plugins;
 	use crate::plugins::state::set_state;
 	use crate::plugins::storage::{storage_get, storage_set};
 	use crate::plugins::test_plugin::{manifest_text, zip_of};
@@ -371,7 +371,7 @@ mod tests {
 		let not_listed = Err(Stop::Refuse(404, "That plugin isn't on godspeed's list.".to_owned()));
 		let file = root.join("plugins.json");
 		gs_base::fsx::write_text_atomic(&file, &format!(r#"{{ "version": 1, "plugins": [{}] }}"#, gs_json::stringify(&entry("v0.2.0")))).unwrap();
-		read_list_from(&app, file);
+		*app.plugins.list_file.lock() = Some(file);
 		// Nothing read yet, so even a listed id isn't found, and nothing is fetched.
 		assert_eq!(install_from_list(&app, "memes").await, not_listed);
 		listed_plugins(&app).await;

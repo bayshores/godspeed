@@ -1,4 +1,4 @@
-//! A lesson on files (POST /api/chats with fileIds, start_lesson with file_ids). The first file
+//! A lesson on files (a chat started with fileIds, start_lesson with file_ids). The first file
 //! names the lesson and owns its problem list. Its deadline's assignment sheet is that deadline's
 //! homework; else an unfinished lesson on the same first file goes on; else a new one starts, tied
 //! to the one open deadline that covers every file.

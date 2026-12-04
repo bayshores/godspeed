@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-/// The app version from package.json (`LH_VERSION` in the Node build).
+/// The app version, read from package.json at build time.
 pub const VERSION: &str = env!("GODSPEED_VERSION");
 
 #[derive(Clone, Debug)]

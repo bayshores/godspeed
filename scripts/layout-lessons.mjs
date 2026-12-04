@@ -1,6 +1,6 @@
 /**
- * layout-lessons.mjs — the made-up lessons `npm run layout` plays, and what the stand-in helper
- * (layout-helper.mjs) says in each. A lesson is known by the first message its session is sent:
+ * layout-lessons.mjs — the made-up lessons the stand-in helper (layout-helper.mjs) plays, and
+ * what it says in each. A lesson is known by the first message its session is sent:
  * a topic lesson's title is a part of its own, and a homework lesson names its deadline.
  *
  * A lesson is a list of replies, played in order across its turns. A reply may say `text`, then
@@ -27,14 +27,14 @@ export const TALK_ROUND = "Update Lab Algebra";
 /** An Ask page chat message with these words is answered with a question about a date, under which the Skip key shows. */
 export const TALK_ASKS_DATE = "help me prepare for the spring final";
 /** An Ask page chat message that starts with these words is one of the seed's tool calls, as JSON
- *  after them; the stand-in helper calls the tool and replies with its answer (layout-seed.mjs). */
+ *  after them; the stand-in helper calls the tool and replies with its answer. */
 export const SEED_CALL = "Layout seed call: ";
 
-export const FIRST_TOPIC = "Solving linear equations by graphing";
-/** The lesson whose reply the helper holds; its address sends the first message (layout-screens.mjs). */
+const FIRST_TOPIC = "Solving linear equations by graphing";
+/** The lesson whose reply the helper holds; its first message starts the held turn. */
 export const WAITING_TOPIC = "Graphing two lines to find where they cross";
 /** A lesson in the second space, which has no deadline. */
-export const SHEETLESS_TOPIC = "Git and pull requests";
+const SHEETLESS_TOPIC = "Git and pull requests";
 
 /** The figure under the method the second homework lesson teaches first: 19 back to 15, then to 5. */
 const METHOD_FIGURE = `<svg viewBox="0 0 640 200"><title>Undoing 3x + 4 = 19 on a number line</title>
@@ -49,11 +49,11 @@ ${[0, 5, 10, 15, 20].map((n) => `<line x1="${60 + n * 26}" y1="122" x2="${60 + n
 </svg>`;
 
 /** The homework deadlines, each worked in its own lesson ("Work on <name>"). */
-export const HOMEWORK_OPEN = "Homework 3: graphing lines";
-export const HOMEWORK_FIRST = "Homework 4: solving equations";
-export const HOMEWORK_MANY = "Homework 5: graphing systems";
+const HOMEWORK_OPEN = "Homework 3: graphing lines";
+const HOMEWORK_FIRST = "Homework 4: solving equations";
+const HOMEWORK_MANY = "Homework 5: graphing systems";
 /** A homework whose assignment is a printed worksheet: its problems show as pieces of its pages. */
-export const HOMEWORK_PRINTED = "Homework 6: a printed worksheet";
+const HOMEWORK_PRINTED = "Homework 6: a printed worksheet";
 /** The worksheet's problems, pointed at by their first words; the second runs onto page 2. */
 const PRINTED_PROBLEMS = [
 	{ number: "1", title: "Flipping a coin", source: { page: 1, starts: "1. First problem" } },
@@ -62,7 +62,6 @@ const PRINTED_PROBLEMS = [
 ];
 /** The lesson on files: a practice quiz and its answer key, its problems pointed at by their first
  *  words. Problem 2 ends where page 2's running title starts, so its cut leaves that title out. */
-export const QUIZ_FILE_NAMES = ["Graphing practice quiz.pdf", "Graphing practice quiz key.pdf"];
 const FILES_TITLE = "Graphing practice quiz";
 const QUIZ_PROBLEMS = [
 	{ number: "1", title: "Slope through two points", source: { page: 1, starts: "1. Find the slope" } },
@@ -91,7 +90,7 @@ const HOMEWORK_PROBLEMS = {
 };
 
 /** Lessons the Lessons block lists besides the first lesson and the homework ones. */
-export const STUDIED_TOPICS = [
+const STUDIED_TOPICS = [
 	"Slope",
 	"Intercepts of a line",
 	"Solving two-step equations",
@@ -101,7 +100,7 @@ export const STUDIED_TOPICS = [
 	"Absolute value",
 	"Reading a graph",
 ];
-export const OPEN_TOPICS = ["Inequalities on a number line", "Slope-intercept form, with every kind of mistake people make while plotting by hand and reading the result back"];
+const OPEN_TOPICS = ["Inequalities on a number line", "Slope-intercept form, with every kind of mistake people make while plotting by hand and reading the result back"];
 /** A lesson whose question is answered in words, so "Your turn" holds a three-line box. */
 export const WRITTEN_TOPIC = "Why undo in reverse";
 const WRITTEN_REPLY = {
@@ -109,10 +108,10 @@ const WRITTEN_REPLY = {
 	tool_calls: [{ name: "ask_user_question", arguments: { question: "In your own words, why do we undo the steps in reverse order?" } }],
 };
 /** A lesson whose first reply is a problem and no words, so "Your turn" stands alone. */
-export const PROBLEM_FIRST_TOPIC = "Slope from two points";
+const PROBLEM_FIRST_TOPIC = "Slope from two points";
 const PROBLEM_FIRST = "A line passes through $(1, 2)$ and $(4, 11)$.\n\n(a) Find its slope.\n\n(b) Write its equation in the form $y = mx + b$.";
 /** A lesson whose open practice problem is one part longer than the window. */
-export const LONG_PROBLEM_TOPIC = "Equations from a story";
+const LONG_PROBLEM_TOPIC = "Equations from a story";
 const LONG_PROBLEM = [
 	"Two trains leave stations 300 miles apart at noon and run toward each other on the same line. The first runs at a steady $x$ miles an hour. The second runs 15 miles an hour faster than the first, but it stops for half an hour at a town halfway along before it goes on at the same speed.",
 	"A dispatcher sees them pass each other at a quarter to three. She writes one equation for the distance the first train covers, one for the second, and sets their sum equal to the distance between the stations:",
@@ -124,9 +123,8 @@ const LONG_PROBLEM = [
 /** Two lessons whose two steps each have a sheet in the lesson text. In the first both steps'
  *  questions are answered; in the second the learner asks something of their own while the last
  *  step's question is still open. */
-export const TWO_SHEETS_TOPIC = "Two-step equations";
-export const ASKED_FIRST_TOPIC = "Checking a solution";
-export const ASKED_FIRST = "Why do I check it at all?";
+const TWO_SHEETS_TOPIC = "Two-step equations";
+const ASKED_FIRST_TOPIC = "Checking a solution";
 const SHEET_STEPS = [
 	{
 		text: "To solve $2x + 3 = 11$, undo what was done to $x$, last step first. Adding 3 came last, so subtract 3 from both sides: $2x = 8$.",
@@ -142,7 +140,7 @@ const SHEET_ENDS = {
 	asked: "A check catches a slip in the steps. If the two sides do not come out equal, one of the steps was wrong, and you find it before anyone else does.",
 };
 /** A lesson whose question shows code and whose four choices are code blocks: more than the window holds. */
-export const CODE_CHOICES_TOPIC = "A function that solves it";
+const CODE_CHOICES_TOPIC = "A function that solves it";
 const fenced = (body) => "```js\nfunction solveLinear(a, b, c) {\n" + body + "\n}\n```";
 const CODE_CHOICES = [
 	fenced("\tconst left = c - b;\n\treturn left / a;"),
@@ -159,7 +157,7 @@ const CODE_QUIZ = {
 	explanation: "Subtract b first, then divide by a.",
 };
 /** A lesson whose question is answered in the code editor, which starts with the teacher's code. */
-export const CODE_WRITE_TOPIC = "Writing the solver";
+const CODE_WRITE_TOPIC = "Writing the solver";
 const CODE_WRITE = {
 	question: "Finish `solveLinear` so it returns the number that solves $ax + b = c$.",
 	language: "javascript",
@@ -169,11 +167,11 @@ const CODE_WRITE = {
 /** Lessons that each stop at one state of "Your turn" with nothing to answer: the teacher
  *  explained and asked nothing; a problem concluded, which ends its topic; a question skipped
  *  and answered; a problem discarded; the last topic ended. */
-export const EXPLAINED_TOPIC = "Isolating the variable";
+const EXPLAINED_TOPIC = "Isolating the variable";
 const EXPLAINED = "To get $x$ alone in $4x - 1 = 7$, undo the subtraction first: add 1 to both sides to get $4x = 8$. Then undo the multiplying: divide both sides by 4, and $x = 2$.";
-export const CONCLUDED_TOPIC = "Slope from a graph";
-export const SKIPPED_TOPIC = "Equations with fractions";
-export const DISCARDED_TOPIC = "Equations with variables on both sides";
+const CONCLUDED_TOPIC = "Slope from a graph";
+const SKIPPED_TOPIC = "Equations with fractions";
+const DISCARDED_TOPIC = "Equations with variables on both sides";
 export const LAST_TOPIC = "Checking by substitution";
 /** A plan of one step, so the topic its quiz ends is the last. */
 const ONE_STEP = "graph TD\n  only-step[Put it back]";

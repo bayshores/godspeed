@@ -1,5 +1,4 @@
-//! Pure Rust parser for the writing boxes' inline `=` calculator (porting
-//! `src/shared/core/calculator.ts` and `mathSpans` from `src/shared/core/math-typing.ts`):
+//! Pure Rust parser for the writing boxes' inline `=` calculator:
 //! finds a calculation at the caret (an expression ending in `=` or `solve <equation>`),
 //! gathers prior-line variable definitions (`x = 3`), converts plain typing into LaTeX for
 //! the compute engine, and computes the text edit applied when keeping an answer.
@@ -43,7 +42,7 @@ pub(crate) struct Calculation {
 }
 
 impl Calculation {
-	/// Serializes this calculation to the JSON shape expected by `src/frontend/lib/calculate.ts`.
+	/// Serializes this calculation to the JSON shape `calc_bundle.ts` reads.
 	pub(crate) fn to_engine_json(&self) -> Json {
 		let defs: Vec<Json> = self.defs.iter().map(|d| json!({ "name": d.name, "latex": d.latex })).collect();
 		json!({

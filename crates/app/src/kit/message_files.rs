@@ -1,5 +1,5 @@
-//! The learner's files under their message, in a lesson and on Ask (`MessageAttachments` in
-//! message-attachments.tsx): pictures as thumbnails, a click showing one full size over the
+//! The learner's files under their message, in a lesson and on Ask: pictures as thumbnails, a
+//! click showing one full size over the
 //! window, and PDFs as chips, a click opening the file in the computer's PDF app.
 
 use std::sync::Arc;

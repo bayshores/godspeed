@@ -2,11 +2,11 @@
  * make-icons.mjs — draw every app icon file from one place.
  *
  * The app's icon is the pixel g with its trail on graphite. Settings > Appearance offers it, the
- * same drawing on paper, and the classic paper tile (crates/shell/icons/classic.svg).
+ * same drawing on paper, and the classic paper tile (crates/app/package/icons/classic.svg).
  *
- * Writes the Mac icon's layers (crates/shell/icons/icon.icon), icon.icns, icon.ico and icon.png,
- * the pictures the Mac stamps on the app for a picked icon (crates/shell/icons/choices/), the
- * page's own icon (public/icon.png) and the picker's pictures (public/app-icons/). Run it after
+ * Writes the Mac icon's layers (crates/app/package/icons/icon.icon), icon.icns, icon.ico and icon.png,
+ * the icon files the Mac stamps on the app for a picked icon (crates/app/package/icons/choices/) and
+ * the picker's pictures (crates/app/assets/app-icons/). Run it after
  * changing a drawing, and commit what it writes.
  *
  * Needs rsvg-convert (librsvg), magick (ImageMagick) and iconutil (macOS).
@@ -17,7 +17,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-const ICONS = path.join(ROOT, "crates", "shell", "icons");
+const ICONS = path.join(ROOT, "crates", "app", "package", "icons");
 
 /** The logo's pixel g, one string per row. */
 const G = [".####.#", "#....#.", "#....#.", "#....#.", ".####..", "#......", ".#####.", "#.....#", "#.....#", ".#####."];
@@ -113,16 +113,13 @@ const sizes = [16, 24, 32, 48, 64, 128, 256].map((size) => {
 execFileSync("magick", [...sizes, path.join(ICONS, "icon.ico")]);
 
 // What the Mac stamps on the app for a picked icon. Graphite is the app's own icon and needs none.
-// The gpui app stamps the icon file with every size. The picture is the Tauri shell's alone and
-// goes when that shell does.
+// The app stamps the icon file with every size.
 for (const name of ["paper", "classic"]) {
-	png(forMac(DRAWINGS[name]), 1024, path.join(ICONS, "choices", `${name}.png`));
 	icns(DRAWINGS[name], path.join(ICONS, "choices", `${name}.icns`));
 }
 
-// The page: its own icon, and the picker's pictures.
-fs.copyFileSync(path.join(ICONS, "icon.png"), path.join(ROOT, "public", "icon.png"));
-for (const [name, drawing] of Object.entries(DRAWINGS)) write(path.join(ROOT, "public", "app-icons", `${name}.svg`), filled(drawing));
+// The picker's pictures.
+for (const [name, drawing] of Object.entries(DRAWINGS)) write(path.join(ROOT, "crates", "app", "assets", "app-icons", `${name}.svg`), filled(drawing));
 
 fs.rmSync(work, { recursive: true });
 console.log("[make-icons] wrote the icon files");

@@ -174,7 +174,7 @@ mod tests {
 	use crate::app::agents::use_runtime;
 	use crate::app::test_support::{scratch_dir, test_app};
 	use crate::spaces::add_copied_file;
-	use crate::spaces::space_checks::{check_spaces_now, skip_check};
+	use crate::spaces::space_checks::check_spaces_now;
 
 	#[tokio::test]
 	async fn added_files_wait_locally_with_zero_ai_calls_and_can_be_kept_searchable() {
@@ -207,7 +207,7 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn space_checks_propose_without_running_ai_and_can_be_skipped() {
+	async fn space_checks_propose_without_running_ai() {
 		let root = scratch_dir("proposals-check");
 		let app = test_app(&root);
 		let agent = FakeAgent::default();
@@ -222,9 +222,6 @@ mod tests {
 		let prop = &listed["proposals"][0];
 		assert_eq!((prop["kind"].as_str(), prop["title"].as_str()), (Some("space-check"), Some("Check Wave Optics")));
 		assert_eq!(prop["reasons"], json!(["Final has no linked study files yet"]));
-
-		skip_check(&app, &space_id).unwrap();
-		assert!(list_proposals(&app)["proposals"].items().is_empty(), "skipped check does not re-propose");
 	}
 
 	#[test]

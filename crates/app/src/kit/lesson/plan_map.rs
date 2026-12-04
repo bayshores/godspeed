@@ -1,4 +1,4 @@
-//! The plan as a map, as `plan-block.tsx` draws it. A branching plan's unfolded row carries it
+//! The plan as a map. A branching plan's unfolded row carries it
 //! drawn tiny, a box per step in its tone, and a click opens "The plan": every step boxed with its
 //! title, the current one lit, the links that reach a step not asked about yet drawn light, in a
 //! fitted view a drag pans and a wheel or pinch zooms.

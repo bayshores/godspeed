@@ -1,6 +1,25 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+# Each crate by name: a folder under crates/ with no manifest (what an older build left of a deleted
+# crate) would stop cargo if a glob took it for a member.
+members = [
+	"crates/agent",
+	"crates/app",
+	"crates/base",
+	"crates/core",
+	"crates/engine",
+	"crates/files",
+	"crates/json",
+	"crates/media",
+	"crates/pdf",
+	"crates/runtime",
+	"crates/search",
+	"crates/services",
+	"crates/shell-rpc",
+	"crates/store",
+	"crates/transcribe",
+	"crates/web",
+]
 # A patched copy of a crate is built as a dependency, not linted or tested as the workspace's own code.
 exclude = ["vendor/gpui-pre"]
 
@@ -27,13 +46,9 @@ gs-agent = { path = "crates/agent" }
 gs-services = { path = "crates/services" }
 gs-shell-rpc = { path = "crates/shell-rpc" }
 
-axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "multipart"] }
 block2 = "=0.6.2"
-bytes = "1.12"
-cairo-rs = "=0.18.5"
 dom_smoothie = "0.19"
 file-id = { version = "0.2.3", default-features = false }
-fontdb = "0.23"
 futures-util = "0.3.34"
 getrandom = "0.3.4"
 # GPUI Kit: gpui (gpui-pre =0.3.14, a weekly snapshot of Zed's), its platform backends, GPUI Base and
@@ -45,7 +60,6 @@ gpui-kit = "=0.11.0"
 gpui_apple = { package = "gpui-pre-apple", version = "=0.3.14" }
 gtk = "=0.18.2"
 htmd = "0.5.6"
-http-body-util = "0.1.5"
 icu_collator = "2.4"
 icu_locale_core = "2.4"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
@@ -57,7 +71,6 @@ objc2 = "=0.6.5"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std"] }
 objc2-pdf-kit = { version = "=0.3.2", default-features = false, features = ["std"] }
-objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["std"] }
 # gs-search adds the features each platform needs.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing"] }
 os_info = { version = "3.15.0", default-features = false }
@@ -73,7 +86,6 @@ ratex-layout = "=0.1.16"
 ratex-parser = "=0.1.16"
 ratex-types = "=0.1.16"
 regress = { version = "0.12", features = ["utf16"] }
-rfd = { version = "0.17.2", default-features = false, features = ["gtk3"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"] }
 resvg = "0.47"
 # Sound effects and procedural brown noise in crates/app (CoreAudio, WASAPI, ALSA).
@@ -85,20 +97,10 @@ ryu-js = "1.0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order", "float_roundtrip"] }
 sha2 = "0.10.9"
-tauri = "=2.12.5"
-tauri-build = "=2.7.4"
-tauri-plugin-dialog = "=2.8.4"
-tauri-plugin-notification = "=2.8.1"
-tauri-plugin-opener = "=2.7.2"
-tauri-plugin-single-instance = "=2.5.5"
-tauri-plugin-updater = "=2.14.1"
 tokenizers = { version = "0.22.2", default-features = false, features = ["fancy-regex"] }
-tower = { version = "0.5.3", default-features = false }
 trash = "5.2"
 url = "2.5.8"
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "time", "sync", "signal", "io-util", "io-std", "net", "process", "fs"] }
-webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
-webview2-com = "=0.39.1"
 win32job = "2.1.0"
 windows = "=0.62.2"
 # The system's web view (WKWebView, WebView2, WebKitGTK) for plugin and demo pages in crates/app; the

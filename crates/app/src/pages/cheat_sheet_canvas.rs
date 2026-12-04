@@ -1,4 +1,4 @@
-//! The cheat sheet canvas's camera and pointing, as `sheet-canvas.tsx` keeps them: the view starts
+//! The cheat sheet canvas's camera and pointing: the view starts
 //! on the newest version and moves to each new one and to a version the chat asks for, stays fitted
 //! to it through a resize until the learner moves it, and while pointing a drag on a page draws the
 //! box whose part goes with the next message.

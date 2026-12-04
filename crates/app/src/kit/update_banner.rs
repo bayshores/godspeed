@@ -1,4 +1,4 @@
-//! Auto-updater corner pop-up banner (`UpdateBanner`), restart confirmation dialog while a teacher
+//! Auto-updater corner pop-up banner, restart confirmation dialog while a teacher
 //! turn is running, and shared update status copy used by Settings -> General. Uses `tokens.bar.*`
 //! dark pop-up tones and DotGothic16 download progress percentage.
 
