@@ -1,5 +1,19 @@
 [
 	{
+		"version": "0.6.85",
+		"date": "2026-12-03",
+		"changes": [
+			"When a space needs a check, a card in the corner says why and how heavy it is. Run check has the teacher check the space, and Skip drops the offer. A check that changed something still shows what changed with Undo.",
+			"The Graph lays topics out as clusters instead of in columns. In the far view you can drag a cluster where you want it, and Reset layout puts everything back.",
+			"A lesson's plan sits in one compact row that you can fold away.",
+			"Notes the teacher saved to Obsidian show as a small strip at the foot of the lesson. Click a topic to open its note, and the strip goes away when you close it or send a message.",
+			"The bold highlighter band now runs unbroken through formulas and source marks.",
+			"On Progress, the side column no longer bounces past its end, and the page fades at the top and bottom when there is more to scroll.",
+			"godspeed is faster and uses less memory. Pictures and PDF pages load in the background, and a change reloads only the page it touches.",
+			"godspeed is no longer built for Macs with an Intel chip. An Intel Mac stays on 0.6.84."
+		]
+	},
+	{
 		"version": "0.6.84",
 		"date": "2026-12-03",
 		"changes": [
