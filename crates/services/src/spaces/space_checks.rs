@@ -239,6 +239,21 @@ pub fn run_approved_check(app: &Arc<App>, space_id: &str) -> Outcome<()> {
 	Ok(())
 }
 
+/// Marks a pending space check's reasons as asked, so the check is not proposed again until
+/// something new comes up.
+pub fn skip_check(app: &Arc<App>, space_id: &str) -> Outcome<()> {
+	if app.stores.spaces.get_space(space_id).is_none() {
+		return refuse(404, "Unknown space");
+	}
+	let detected = detect_pending(app, clock::now_ms());
+	if let Some(reasons) = detected.get(space_id) {
+		change_record(app, |r| r.mark(reasons));
+	}
+	app.spaces.checks.pending.lock().remove(space_id);
+	app.events.emit(EventKind::ProposalsChanged, json!({}));
+	Ok(())
+}
+
 fn start_check(app: &Arc<App>, space: &Json, reasons: Vec<Reason>) -> bool {
 	let space_id = space["id"].str_or_empty().to_owned();
 	{
@@ -281,6 +296,10 @@ fn check_ended(end: &CheckEnd, reasons: &[Reason], outcome: Result<String, RunEr
 		Err(err) => {
 			eprintln!("[space-check] the check of {} stopped: {err}", end.space_id);
 			end.app.spaces.checks.cooling.lock().insert(end.space_id.clone(), clock::now_ms() + COOL_MS);
+			// The learner asked for this check, so the app says it did not finish.
+			if matches!(err, RunError::Failed(_)) {
+				end.app.events.emit(EventKind::SpaceChecked, json!({ "spaceId": end.space_id, "failed": true }));
+			}
 			None
 		}
 	};
@@ -453,8 +472,10 @@ mod tests {
 		let reasons = vec![Reason::Unlinked(requested_deadline(&space, &space["deadlines"][0]))];
 		let writes = RunWrites::default();
 		let end = CheckEnd { app: app.clone(), space_id: space_id.clone() };
+		let mut events = app.events.subscribe();
 		check_ended(&end, &reasons, Err(RunError::Failed("the agent went away".to_owned())), &writes, "Claude Code");
 		assert!(read_record(&app).asked.is_empty(), "a failed run marks nothing");
+		assert_eq!(events.try_recv().unwrap().payload, json!({ "spaceId": space_id, "failed": true }), "a failed run is announced");
 		let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
 		runtime.block_on(async {
 			check_spaces_now(&app, clock::now_ms());
@@ -625,5 +646,18 @@ mod tests {
 		let results: Vec<Json> = agent.sent().into_iter().filter(|m| m["type"].as_str() == Some("tool_result")).collect();
 		assert_eq!((results[0]["isError"].clone(), results[0]["content"][0]["text"].clone()), (json!(true), json!("done is not for this check.")));
 		assert_eq!(recent_agent_actions(&app)[0]["background"], json!(true));
+	}
+
+	#[tokio::test]
+	async fn skipping_a_proposed_check_marks_its_reasons_and_clears_it() {
+		let root = scratch_dir("space-checks-skip");
+		let app = test_app(&root);
+		let (space_id, exam) = space_with_exam(&app);
+		check_spaces(&app, clock::now_ms());
+		assert!(app.spaces.checks.pending.lock().contains_key(&space_id));
+		skip_check(&app, &space_id).unwrap();
+		assert!(app.spaces.checks.pending.lock().is_empty());
+		assert_eq!(read_record(&app).asked.into_iter().collect::<Vec<_>>(), [exam]);
+		assert!(pending_checks_in(&app, &app.stores.spaces.list_space_records()).is_empty(), "skipped reasons are not proposed again");
 	}
 }
