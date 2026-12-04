@@ -241,10 +241,10 @@ jobs:
         timeout-minutes: 40
         run: cargo test -p gs-app
 
-  # Tag runs restore the release build caches that a rehearsal on main saved
-  # (docs/desktop-release.md). This starts one when they are stale or missing.
+  # Tag runs restore the release build cache that a rehearsal on main saved
+  # (docs/desktop-release.md). This starts one when it is stale or missing.
   release-cache:
-    name: Warm the release caches
+    name: Warm the release cache
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -252,7 +252,7 @@ jobs:
       actions: write
       contents: read
     steps:
-      - name: Start a release rehearsal on main when its caches are stale or missing
+      - name: Start a release rehearsal on main when its cache is stale or missing
         env:
           GH_TOKEN: ${{ github.token }}
           BEFORE: ${{ github.event.before }}
@@ -264,21 +264,18 @@ jobs:
           if grep -qxE 'Cargo\.(lock|toml)|rust-toolchain\.toml|crates/[^/]+/Cargo\.toml|\.github/workflows/release\.yml' <<<"$files"; then
             why="the Rust dependencies, the toolchain or release.yml changed"
           fi
-          # Also after GitHub deleted one (unused for 7 days, or pushed out of the 10 GB), at most once
-          # a day: all the caches need more than 10 GB, so a rehearsal's saves push out another cache,
-          # and starting one on every push kept 4 of the 5 Mac runners busy.
+          # Also after GitHub deleted it (unused for 7 days, or pushed out of the 10 GB), at most once
+          # a day: all the caches need more than 10 GB, so a rehearsal's save pushes out another cache,
+          # and starting one on every push kept the Mac runners busy.
           day_ago=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
           recent=$(gh run list -R "$GITHUB_REPOSITORY" --workflow release.yml --branch main --json createdAt --jq "map(select(.createdAt > \"$day_ago\")) | length")
-          if [[ -z "$why" && "$recent" == 0 ]]; then
-            for platform in mac-intel windows; do
-              if [[ -z "$(gh cache list -R "$GITHUB_REPOSITORY" --ref refs/heads/main --key "v1-rust-release-$platform-package-" --json id --jq '.[].id')" ]]; then
-                why="main has no $platform release cache"
-              fi
-            done
+          # The key starts with the prefix-key of release.yml's rust-cache step.
+          if [[ -z "$why" && "$recent" == 0 && -z "$(gh cache list -R "$GITHUB_REPOSITORY" --ref refs/heads/main --key "v2-rust-release-windows-package-" --json id --jq '.[].id')" ]]; then
+            why="main has no Windows release cache"
           fi
           if [[ -z "$why" ]]; then
             if [[ "$recent" == 0 ]]; then
-              echo "The release caches are current."
+              echo "The release cache is current."
             else
               echo "Nothing changed for the release build, and a rehearsal on main started in the last 24 hours."
             fi

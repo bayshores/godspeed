@@ -105,7 +105,7 @@ jobs:
       - name: Skill tests (Python)
         run: python3 -B -m unittest discover -s tests/skills
 
-  # Speed: the draft and the four package jobs start right away, in parallel with the gates.
+  # Speed: the draft and the three package jobs start right away, in parallel with the gates.
   # A failed gate still blocks the release: verify needs quality, and only the owner publishes.
   draft:
     name: Prepare one draft
@@ -147,7 +147,6 @@ jobs:
               "| Your computer | Download |",
               "|---|---|",
               `| Mac with an Apple chip (M1 or newer) | ${link("godspeed-mac-apple-silicon.dmg")} |`,
-              `| Mac with an Intel chip | ${link("godspeed-mac-intel.dmg")} |`,
               `| Windows | ${link("godspeed-windows-x64-setup.exe")} |`,
               `| Linux | ${link("godspeed-linux-x64.AppImage")} (or ${link("godspeed-linux-x64.deb")} for Ubuntu and Debian) |`,
               "",
@@ -193,13 +192,6 @@ jobs:
             platform: mac
             triple: aarch64-apple-darwin
             packager: mac
-            arch: aarch64
-          # An Intel Mac builds the Intel app: nothing is cross-built.
-          - os: macos-26-intel
-            platform: mac-intel
-            triple: x86_64-apple-darwin
-            packager: mac
-            arch: x64
           - os: windows-2025
             platform: windows
             triple: x86_64-pc-windows-msvc
@@ -223,7 +215,7 @@ jobs:
       CARGO_PROFILE_RELEASE_DEBUG: ${{ matrix.platform == 'linux' && 'false' || 'line-tables-only' }}
       # The packager's own files go to $RUNNER_TEMP/package: dist/ holds only the downloads, which are
       # uploaded whole.
-      PACKAGE_ARGS: --binary target/${{ matrix.triple }}/release/godspeed-app${{ matrix.platform == 'windows' && '.exe' || '' }} --out dist${{ matrix.arch && format(' --arch {0}', matrix.arch) || '' }}
+      PACKAGE_ARGS: --binary target/${{ matrix.triple }}/release/godspeed-app${{ matrix.platform == 'windows' && '.exe' || '' }} --out dist
     defaults:
       run:
         shell: bash
@@ -293,21 +285,22 @@ jobs:
           rustup toolchain install
           rustup target add ${{ matrix.triple }}
       # Tag runs restore what a rehearsal on main saved: a tag's own cache can never be restored
-      # by another run. Only the Intel Mac and Windows keep one. The Apple chip Mac spends its
-      # time linking, not on dependencies, and Linux built from nothing still finishes first, so
-      # they leave room in the repository's 10 GB.
+      # by another run. Only Windows keeps one. The Mac spends its time linking, not on
+      # dependencies, and Linux built from nothing still finishes first, so they leave room in the
+      # repository's 10 GB.
       - uses: Swatinem/rust-cache@v2
-        if: matrix.platform == 'mac-intel' || matrix.platform == 'windows'
+        if: matrix.platform == 'windows'
         with:
           # Change the prefix when the release builds a different app: rust-cache never saves over a
-          # key that already exists, so the old entries would keep being restored.
+          # key that already exists, so the old entries would keep being restored. ci.yml's
+          # release-cache job looks for this prefix.
           prefix-key: v2-rust
           key: release-${{ matrix.platform }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci
       - run: node scripts/fetch-model.mjs
       - run: node scripts/fetch-pdfium.mjs
-      - if: runner.os == 'Linux' || matrix.platform == 'mac-intel'
+      - if: runner.os == 'Linux'
         run: node scripts/fetch-onnxruntime.mjs
       - if: runner.os == 'macOS'
         run: node scripts/compile-icon.mjs
@@ -323,19 +316,8 @@ jobs:
           minisign=https://github.com/jedisct1/minisign/releases/download/0.12
           case "$RUNNER_OS" in
             macOS)
-              if [[ "$(uname -m)" == arm64 ]]; then
-                fetch "$minisign/minisign-0.12-macos.zip" minisign.zip 89000b19535765f9cffc65a65d64a820f433ef6db8020667f7570e06bf6aac63
-                unzip -oq "$tools/minisign.zip" minisign -d "$tools/bin"
-              else
-                # The release's Mac binary is arm64 only, so the Intel Mac builds its source.
-                fetch "$minisign/minisign-0.12.tar.gz" minisign-src.tar.gz 677e3dd52f559992c72be932d958587b5f731a1a295bcee37be878ed3f585926
-                mkdir -p "$tools/minisign-src" && tar -xzf "$tools/minisign-src.tar.gz" -C "$tools/minisign-src"
-                # The image's libsodium is fine: minisign uses only its stable primitives, and the
-                # version check below and the signature check after packaging catch a bad build.
-                brew list libsodium > /dev/null 2>&1 || brew install libsodium
-                sodium=$(brew --prefix libsodium)
-                cc -O2 -o "$tools/bin/minisign" "$tools/minisign-src/src/"*.c -I"$sodium/include" -L"$sodium/lib" -lsodium
-              fi ;;
+              fetch "$minisign/minisign-0.12-macos.zip" minisign.zip 89000b19535765f9cffc65a65d64a820f433ef6db8020667f7570e06bf6aac63
+              unzip -oq "$tools/minisign.zip" minisign -d "$tools/bin" ;;
             Windows)
               fetch "$minisign/minisign-0.12-win64.zip" minisign.zip 37b600344e20c19314b2e82813db2bfdcc408b77b876f7727889dbd46d539479
               unzip -oq -j "$tools/minisign.zip" minisign-win64/x86_64/minisign.exe -d "$tools/bin"
@@ -485,7 +467,7 @@ jobs:
           if-no-files-found: error
           path: dist/
 
-      # Not a release asset: the verify job expects exactly the twelve downloads.
+      # Not a release asset: the verify job expects exactly the ten downloads.
       - name: Save the symbols for reading crash logs
         if: matrix.platform != 'linux'
         uses: actions/upload-artifact@v7
@@ -516,8 +498,6 @@ jobs:
         include:
           - os: macos-26
             platform: mac
-          - os: macos-26-intel
-            platform: mac-intel
           - os: windows-2025
             platform: windows
           - os: ubuntu-24.04
@@ -578,14 +558,9 @@ jobs:
       - run: npm ci
       - run: node scripts/fetch-model.mjs
       - run: node scripts/fetch-pdfium.mjs
-      - if: runner.os == 'Linux' || matrix.platform == 'mac-intel'
+      - if: runner.os == 'Linux'
         run: node scripts/fetch-onnxruntime.mjs
-      # No other job runs the search model on the ONNX Runtime that Intel Macs load.
-      - name: Search tests on the Intel Mac's ONNX Runtime
-        if: matrix.platform == 'mac-intel'
-        run: cargo test -p gs-search
-      # CI runs these on the Apple chip Mac only. The Intel Mac needs about 28 minutes to build them
-      # and 20 to run them, twice the Apple chip's time.
+      # CI runs these on the Mac only.
       - name: The gpui app's tests
         timeout-minutes: 60
         run: |
@@ -673,7 +648,7 @@ jobs:
         run: gh release upload "$GITHUB_REF_NAME" dist/latest.json dist/latest-mac.yml dist/latest.yml dist/latest-linux.yml --clobber -R "$GITHUB_REPOSITORY"
 
   # The last gate before a human publishes: fail the run unless the tag's single draft holds
-  # exactly the twelve assets and the four feeds point at them at the package.json version.
+  # exactly the ten assets and the four feeds point at them at the package.json version.
   # Read-only: it never creates, edits, publishes or deletes anything. Rehearsals upload nothing,
   # so there is no draft to verify and the job stays skipped.
   verify:

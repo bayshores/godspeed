@@ -10,7 +10,6 @@
 
 <p align="center">
   <a href="https://github.com/bayshores/godspeed/releases/latest/download/godspeed-mac-apple-silicon.dmg"><img src="https://img.shields.io/badge/Mac_(Apple_chip)-2a2a2a?style=for-the-badge" alt="Download for Mac with an Apple chip"></a>
-  <a href="https://github.com/bayshores/godspeed/releases/latest/download/godspeed-mac-intel.dmg"><img src="https://img.shields.io/badge/Mac_(Intel)-2a2a2a?style=for-the-badge" alt="Download for Mac with an Intel chip"></a>
   <a href="https://github.com/bayshores/godspeed/releases/latest/download/godspeed-windows-x64-setup.exe"><img src="https://img.shields.io/badge/Windows-2a2a2a?style=for-the-badge" alt="Download for Windows"></a>
   <a href="https://github.com/bayshores/godspeed/releases/latest/download/godspeed-linux-x64.AppImage"><img src="https://img.shields.io/badge/Linux-2a2a2a?style=for-the-badge" alt="Download for Linux"></a>
 </p>

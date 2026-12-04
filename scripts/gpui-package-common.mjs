@@ -40,7 +40,6 @@ export function parseCliFlags(argv) {
 		// release uploads whole.
 		work: path.join(REPO_ROOT, "target", "gpui-package"),
 		binary: null,
-		arch: process.arch === "arm64" ? "aarch64" : "x64",
 		skipSign: false,
 		skipDmg: false,
 		skipNotarize: false,
@@ -54,7 +53,6 @@ export function parseCliFlags(argv) {
 		if (arg === "--out" && argv[i + 1]) flags.out = path.resolve(argv[++i]);
 		else if (arg === "--work" && argv[i + 1]) flags.work = path.resolve(argv[++i]);
 		else if (arg === "--binary" && argv[i + 1]) flags.binary = path.resolve(argv[++i]);
-		else if (arg === "--arch" && argv[i + 1]) flags.arch = argv[++i];
 		else if (arg === "--skip-sign") flags.skipSign = true;
 		else if (arg === "--skip-dmg") flags.skipDmg = true;
 		else if (arg === "--skip-notarize") flags.skipNotarize = true;
@@ -74,21 +72,19 @@ function isInside(child, parent) {
 }
 
 /** Finds the built `godspeed-app` executable (explicit path, release target, or debug fallback). */
-export function resolveBinary(explicitPath, { platform, arch, root = REPO_ROOT }) {
+export function resolveBinary(explicitPath, { platform, root = REPO_ROOT }) {
 	const exe = platform === "windows" ? "godspeed-app.exe" : "godspeed-app";
 	if (explicitPath) {
 		if (!fs.existsSync(explicitPath)) throw new Error(`binary not found: ${explicitPath}`);
 		return explicitPath;
 	}
 	const triples = {
-		"mac-aarch64": "aarch64-apple-darwin",
-		"mac-x64": "x86_64-apple-darwin",
-		"windows-x64": "x86_64-pc-windows-msvc",
-		"linux-x64": "x86_64-unknown-linux-gnu",
+		mac: "aarch64-apple-darwin",
+		windows: "x86_64-pc-windows-msvc",
+		linux: "x86_64-unknown-linux-gnu",
 	};
-	const triple = triples[`${platform}-${arch}`];
 	const candidates = [
-		...(triple ? [path.join(root, "target", triple, "release", exe)] : []),
+		path.join(root, "target", triples[platform], "release", exe),
 		path.join(root, "target", "release", exe),
 		path.join(root, "target", "debug", exe),
 	];

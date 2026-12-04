@@ -1744,7 +1744,7 @@ impl Window {
 
         // Modified for godspeed: a window without a tabbing identifier never shows a tab bar, so it
         // does not ask. The query makes AppKit build a tab item, which fetches the app icon over a
-        // synchronous IconServices call; on GitHub's Intel Mac that call never returns.
+        // synchronous IconServices call; on one of GitHub's Mac runners that call never returns.
         let tab_bar_visible = can_tab && platform_window.tab_bar_visible();
         SystemWindowTabController::init_visible(cx, tab_bar_visible);
         if let Some(tabs) = can_tab.then(|| platform_window.tabbed_windows()).flatten() {

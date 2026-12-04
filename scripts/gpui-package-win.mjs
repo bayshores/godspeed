@@ -52,7 +52,7 @@ async function main(argv) {
 	const version = readVersion();
 	const names = gpuiAssetNames("windows", version);
 	const setupName = names.files[0].name;
-	const binary = resolveBinary(flags.binary, { platform: "windows", arch: "x64" });
+	const binary = resolveBinary(flags.binary, { platform: "windows" });
 
 	fs.mkdirSync(flags.out, { recursive: true });
 	fs.mkdirSync(flags.work, { recursive: true });

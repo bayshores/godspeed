@@ -25,7 +25,7 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const DOWNLOAD = "https://github.com/bayshores/godspeed/releases/download";
 /** Darwin 23 is macOS 14; electron-updater compares this with `os.release()`. */
 export const MAC_MINIMUM_DARWIN = "23.0.0";
-const PLATFORMS = ["mac", "mac-intel", "windows", "linux"];
+const PLATFORMS = ["mac", "windows", "linux"];
 const LEGACY = { "latest.yml": "legacy-latest.yml", "latest-linux.yml": "legacy-latest-linux.yml" };
 
 /** The base64 sha512 electron-updater checks a download against. @param {string} file */

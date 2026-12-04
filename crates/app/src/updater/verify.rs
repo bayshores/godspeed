@@ -36,7 +36,6 @@ pub(crate) fn configured_pubkey() -> &'static str {
 #[cfg_attr(not(test), expect(dead_code, reason = "other platform targets are constructed on their respective OS/arch"))]
 pub(crate) enum PlatformTarget {
 	DarwinAarch64,
-	DarwinX86_64,
 	WindowsX86_64,
 	LinuxX86_64,
 	LinuxX86_64Deb,
@@ -59,10 +58,6 @@ impl PlatformTarget {
 		{
 			Some(PlatformTarget::DarwinAarch64)
 		}
-		#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-		{
-			Some(PlatformTarget::DarwinX86_64)
-		}
 		#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 		{
 			Some(PlatformTarget::WindowsX86_64)
@@ -73,7 +68,6 @@ impl PlatformTarget {
 		}
 		#[cfg(not(any(
 			all(target_os = "macos", target_arch = "aarch64"),
-			all(target_os = "macos", target_arch = "x86_64"),
 			all(target_os = "windows", target_arch = "x86_64"),
 			all(target_os = "linux", target_arch = "x86_64")
 		)))]
@@ -87,7 +81,6 @@ impl PlatformTarget {
 	pub(crate) fn feed_keys(self) -> &'static [&'static str] {
 		match self {
 			PlatformTarget::DarwinAarch64 => &["darwin-aarch64-app", "darwin-aarch64"],
-			PlatformTarget::DarwinX86_64 => &["darwin-x86_64-app", "darwin-x86_64"],
 			PlatformTarget::WindowsX86_64 => &["windows-x86_64-nsis", "windows-x86_64"],
 			PlatformTarget::LinuxX86_64 => &["linux-x86_64-appimage", "linux-x86_64"],
 			PlatformTarget::LinuxX86_64Deb => &["linux-x86_64-deb"],
@@ -211,7 +204,6 @@ mod tests {
 			"version": "0.7.0",
 			"platforms": {
 				"darwin-aarch64-app": { "url": "https://example.com/mac-arm.app.tar.gz", "signature": "SIG_ARM" },
-				"darwin-x86_64-app": { "url": "https://example.com/mac-x64.app.tar.gz", "signature": "SIG_X64" },
 				"windows-x86_64-nsis": { "url": "https://example.com/win.exe", "signature": "SIG_WIN" },
 				"linux-x86_64-appimage": { "url": "https://example.com/linux.AppImage", "signature": "SIG_LIN" },
 				"linux-x86_64-deb": { "url": "https://example.com/linux.deb", "signature": "SIG_DEB" }
@@ -219,7 +211,6 @@ mod tests {
 		}"#;
 		for (target, expected_sig) in [
 			(PlatformTarget::DarwinAarch64, "SIG_ARM"),
-			(PlatformTarget::DarwinX86_64, "SIG_X64"),
 			(PlatformTarget::WindowsX86_64, "SIG_WIN"),
 			(PlatformTarget::LinuxX86_64, "SIG_LIN"),
 			(PlatformTarget::LinuxX86_64Deb, "SIG_DEB"),

@@ -41,7 +41,7 @@ function asset(id: number, name: string, overrides: Partial<ReleaseAsset> = {}):
 	return { id, name, size: 5000, state: "uploaded", ...overrides };
 }
 
-/** The complete, healthy twelve-asset draft for a version. */
+/** The complete, healthy ten-asset draft for a version. */
 function healthyRelease(version: string, tagForm: "v" | "bare" = "v"): ReleaseRecord {
 	return {
 		id: 42,
@@ -57,7 +57,7 @@ const templates = () =>
 /** The four feeds exactly as scripts/release-feeds.mjs writes them. */
 function healthyFeeds(version: string, staging = 10): Record<string, string> {
 	const e = expectedAssets(version);
-	const keys = ["darwin-aarch64-app", "darwin-x86_64-app", "windows-x86_64-nsis", "linux-x86_64-appimage", "linux-x86_64-deb"];
+	const keys = ["darwin-aarch64-app", "windows-x86_64-nsis", "linux-x86_64-appimage", "linux-x86_64-deb"];
 	const feeds: Record<string, string> = {
 		[e.tauriFeed]: tauriFeed(version, NOW, Object.fromEntries(keys.map((key) => [key, signature(version)]))),
 		[e.mac.feed]: macFeed({
@@ -76,15 +76,13 @@ const check = (feeds: Record<string, string>, release = healthyRelease(VERSION),
 	verifyFeeds(feeds, legacy, release, expectedAssets(VERSION));
 
 describe("release gate: expected asset inventory", () => {
-	it("is exactly the twelve release files for the version", () => {
+	it("is exactly the ten release files for the version", () => {
 		assert.deepEqual(expectedAssets(VERSION).files, [
 			"godspeed-mac-apple-silicon.dmg",
-			"godspeed-mac-intel.dmg",
 			"godspeed-windows-x64-setup.exe",
 			"godspeed-linux-x64.AppImage",
 			"godspeed-linux-x64.deb",
 			"godspeed-mac-apple-silicon.app.tar.gz",
-			"godspeed-mac-intel.app.tar.gz",
 			"latest.json",
 			"godspeed-0.2.0-arm64-mac.zip",
 			"latest-mac.yml",
@@ -95,8 +93,8 @@ describe("release gate: expected asset inventory", () => {
 
 	it("matches the download links on the release page", () => {
 		const workflow = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "release.yml"), "utf8");
-		const { mac, macIntel, win, linux } = expectedAssets(VERSION);
-		for (const name of [mac.dmg, macIntel.dmg, win.exe, linux.appImage, linux.deb]) {
+		const { mac, win, linux } = expectedAssets(VERSION);
+		for (const name of [mac.dmg, win.exe, linux.appImage, linux.deb]) {
 			assert.ok(workflow.includes(`link("${name}")`), `release.yml should link ${name}`);
 		}
 	});
@@ -225,7 +223,7 @@ describe("release gate: update feeds", () => {
 		// latest.json
 		["a wrong version in latest.json", (f) => json(f, (info) => { info.version = "0.3.0"; }), /latest\.json: version is "0\.3\.0"/],
 		["a missing platform key", (f) => json(f, (info) => { delete info.platforms["linux-x86_64-deb"]; }), /platforms are \[.*\] but must be exactly/],
-		["an extra platform key", (f) => json(f, (info) => { info.platforms["darwin-x86_64"] = info.platforms["darwin-aarch64-app"]; }), /must be exactly/],
+		["an extra platform key", (f) => json(f, (info) => { info.platforms["linux-aarch64"] = info.platforms["darwin-aarch64-app"]; }), /must be exactly/],
 		["a URL into another release", (f) => json(f, (info) => { info.platforms["windows-x86_64-nsis"].url = `https://github.com/bayshores/godspeed/releases/download/v0.1.0/${e.win.exe}`; }), /windows-x86_64-nsis\.url/],
 		["a URL on another host", (f) => json(f, (info) => { info.platforms["darwin-aarch64-app"].url = `https://evil.example/${e.mac.archive}`; }), /darwin-aarch64-app\.url/],
 		["the wrong asset under a key", (f) => json(f, (info) => { info.platforms["linux-x86_64-deb"].url = `https://github.com/bayshores/godspeed/releases/download/v${VERSION}/${e.linux.appImage}`; }), /linux-x86_64-deb\.url/],
@@ -391,7 +389,7 @@ describe("release gate: CLI (offline, repo config)", () => {
 		try {
 			const result = verifyIn(root);
 			assert.equal(result.status, 0, String(result.stderr));
-			assert.match(result.stdout, /12\/12 expected files present/);
+			assert.match(result.stdout, /10\/10 expected files present/);
 			assert.ok(result.stdout.includes(`OK: draft for ${TAG} is complete`));
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });

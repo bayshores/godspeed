@@ -36,7 +36,7 @@ gpui has no way to tell assistive technology that a control takes no input, so a
 
 ## No tab query for a window that cannot tab
 
-Opening a window asked AppKit whether it shows a tab bar and which windows share its tabs. That query makes AppKit build a tab item, which fetches the app icon over a synchronous IconServices call, and on GitHub's Intel Mac runner that call never returns, so opening a second window hung the app. A window without a tabbing identifier never shows a tab bar, so it no longer asks.
+Opening a window asked AppKit whether it shows a tab bar and which windows share its tabs. That query makes AppKit build a tab item, which fetches the app icon over a synchronous IconServices call, and on one of GitHub's Mac runners that call never returns, so opening a second window hung the app. A window without a tabbing identifier never shows a tab bar, so it no longer asks.
 
 | Where | Change |
 |---|---|

@@ -11,13 +11,6 @@ describe("assetPlan", () => {
 		assert.equal(handOverZip("0.6.0"), "godspeed-0.6.0-arm64-mac.zip");
 	});
 
-	it("names the Intel Mac downloads under their own latest.json key", () => {
-		assert.deepEqual(assetPlan("mac-intel"), [
-			{ to: "godspeed-mac-intel.dmg", updater: null },
-			{ to: "godspeed-mac-intel.app.tar.gz", updater: "darwin-x86_64-app" },
-		]);
-	});
-
 	it("names the Windows and Linux downloads, each under its latest.json key", () => {
 		assert.deepEqual(assetPlan("windows"), [
 			{ to: "godspeed-windows-x64-setup.exe", updater: "windows-x86_64-nsis" },

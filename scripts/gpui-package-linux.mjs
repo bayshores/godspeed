@@ -169,7 +169,7 @@ async function main(argv) {
 	const names = gpuiAssetNames("linux", version);
 	const appImageName = names.files.find((f) => f.name.endsWith(".AppImage"))?.name;
 	const debName = names.files.find((f) => f.name.endsWith(".deb"))?.name;
-	const binary = resolveBinary(flags.binary, { platform: "linux", arch: "x64" });
+	const binary = resolveBinary(flags.binary, { platform: "linux" });
 
 	fs.mkdirSync(flags.out, { recursive: true });
 	fs.mkdirSync(flags.work, { recursive: true });

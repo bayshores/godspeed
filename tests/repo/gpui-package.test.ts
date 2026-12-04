@@ -26,9 +26,9 @@ import { assetPlan, handOverZip } from "../../scripts/release-assets.mjs";
 import { MAC_MINIMUM_DARWIN } from "../../scripts/release-feeds.mjs";
 
 describe("standalone GPUI packaging templates and naming", () => {
-	it("matches scripts/release-assets.mjs download names across all four platforms", () => {
+	it("matches scripts/release-assets.mjs download names across all three platforms", () => {
 		const version = "0.7.0";
-		for (const platform of ["mac", "mac-intel", "windows", "linux"]) {
+		for (const platform of ["mac", "windows", "linux"]) {
 			const expected = assetPlan(platform).map(({ to, updater }) => ({ name: to, updater }));
 			const actual = gpuiAssetNames(platform, version);
 			assert.deepEqual(actual.files, expected, platform);
@@ -160,9 +160,8 @@ describe("standalone GPUI packaging templates and naming", () => {
 	});
 
 	it("parses CLI packaging flags cleanly and rejects unknown flags", () => {
-		const flags = parseCliFlags(["--out", "/tmp/pkg", "--arch", "x64", "--skip-sign", "--skip-dmg", "--dry-run"]);
+		const flags = parseCliFlags(["--out", "/tmp/pkg", "--skip-sign", "--skip-dmg", "--dry-run"]);
 		assert.equal(flags.out, "/tmp/pkg");
-		assert.equal(flags.arch, "x64");
 		assert.equal(flags.skipSign, true);
 		assert.equal(flags.skipDmg, true);
 		assert.equal(flags.dryRun, true);

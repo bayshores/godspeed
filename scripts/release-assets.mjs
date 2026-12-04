@@ -17,10 +17,6 @@ export function assetPlan(platform) {
 			["godspeed-mac-apple-silicon.dmg", null],
 			["godspeed-mac-apple-silicon.app.tar.gz", "darwin-aarch64-app"],
 		],
-		"mac-intel": [
-			["godspeed-mac-intel.dmg", null],
-			["godspeed-mac-intel.app.tar.gz", "darwin-x86_64-app"],
-		],
 		windows: [["godspeed-windows-x64-setup.exe", "windows-x86_64-nsis"]],
 		linux: [
 			["godspeed-linux-x64.AppImage", "linux-x86_64-appimage"],

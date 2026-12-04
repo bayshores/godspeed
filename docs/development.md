@@ -30,7 +30,7 @@ You need Node, a Rust toolchain (`rust-toolchain.toml` pins it) and `cargo-mache
 
 1. Run `npm install`.
 2. Run `node scripts/fetch-model.mjs` to download the space-search model into `models/`.
-3. On Linux or an Intel Mac, run `node scripts/fetch-onnxruntime.mjs` to download ONNX Runtime's library into `.stage/`. Search loads it at run time.
+3. On Linux, run `node scripts/fetch-onnxruntime.mjs` to download ONNX Runtime's library into `.stage/`. Search loads it at run time.
 
 ## Commands
 
@@ -116,7 +116,7 @@ To import notes while testing, use the app: a space's linked folder or Files pag
 |---|---|
 | `fetch-model.mjs` | Downloads the space-search embedding model into `models/`. |
 | `fetch-pdfium.mjs` | Downloads pdfium's library for this OS into `.stage/`. |
-| `fetch-onnxruntime.mjs` | Downloads ONNX Runtime's library into `.stage/` (Linux and Intel Macs). |
+| `fetch-onnxruntime.mjs` | Downloads ONNX Runtime's library into `.stage/` (Linux). |
 | `fetch-library.mjs` | Shared download and checksum code for the two above. |
 | `make-icons.mjs` | Draws every app icon file. Run it after changing an icon drawing and commit what it writes. See [The app icon](desktop-release.md#the-app-icon). |
 | `compile-icon.mjs` | Compiles the Mac app icon into `.stage/Assets.car`. |

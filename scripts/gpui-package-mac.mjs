@@ -13,7 +13,7 @@
  *
  * Usage:
  *   node scripts/gpui-package-mac.mjs [--out <dir>] [--work <dir>] [--binary <path>]
- *     [--arch aarch64|x64] [--skip-sign] [--skip-dmg] [--skip-notarize]
+ *     [--skip-sign] [--skip-dmg] [--skip-notarize]
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -126,11 +126,10 @@ function buildDmg(appDir, dmgPath) {
 async function main(argv) {
 	const flags = parseCliFlags(argv);
 	const version = readVersion();
-	const platformKey = flags.arch === "x64" ? "mac-intel" : "mac";
-	const names = gpuiAssetNames(platformKey, version);
+	const names = gpuiAssetNames("mac", version);
 	const dmgAsset = names.files.find((f) => f.name.endsWith(".dmg"))?.name;
 	const tarAsset = names.files.find((f) => f.name.endsWith(".app.tar.gz"))?.name;
-	const binary = resolveBinary(flags.binary, { platform: "mac", arch: flags.arch });
+	const binary = resolveBinary(flags.binary, { platform: "mac" });
 
 	fs.mkdirSync(flags.out, { recursive: true });
 	fs.mkdirSync(flags.work, { recursive: true });
@@ -158,7 +157,6 @@ async function main(argv) {
 
 	await stageSharedResources(resourcesDir, {
 		pdfiumName: "libpdfium.dylib",
-		onnxName: flags.arch === "x64" ? "libonnxruntime.dylib" : null,
 		frameworksDir,
 		requireNativeLibs: Boolean(process.env.CI),
 	});
