@@ -254,15 +254,14 @@ impl DeadlinesPage {
 	}
 
 	/// Cached sorted Coming-up and Past indices, recomputed only when data changes or the minute ticks.
-	pub(crate) fn cached_order(&self, now_ms: i64) -> Option<Rc<DeadlinesOrder>> {
-		let data = self.record.ready()?;
+	pub(crate) fn cached_order(&self, data: &SpaceDeadlinesData, now_ms: i64) -> Rc<DeadlinesOrder> {
 		let bucket = now_ms / 60_000;
 		let mut cache = self.order_cache.borrow_mut();
 		if let Some(hit) = cache.as_ref()
 			&& hit.version == self.data_version
 			&& hit.bucket == bucket
 		{
-			return Some(Rc::clone(&hit.order));
+			return Rc::clone(&hit.order);
 		}
 		let (coming, past_refs) = deadline_lists(&data.deadlines, now_ms);
 		let rows = coming_rows(&coming, &data.gaps);
@@ -279,7 +278,7 @@ impl DeadlinesPage {
 			.collect();
 		let order = Rc::new(DeadlinesOrder { coming: coming_idx, past: past_idx });
 		*cache = Some(DeadlinesOrderCache { version: self.data_version, bucket, order: Rc::clone(&order) });
-		Some(order)
+		order
 	}
 
 	/// Seeds deterministic Deadlines-tab state for Mac headless layout checks and screenshots.

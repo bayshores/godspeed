@@ -173,17 +173,16 @@ impl DeadlineDetailPage {
 	}
 
 	/// Cached "What's on it" material grouping, recomputed only when the deadline record changes.
-	pub(crate) fn cached_material(&self) -> Option<Rc<DeadlineMaterial>> {
-		let detail = self.detail()?;
+	pub(crate) fn cached_material(&self, detail: &DeadlineDetailData) -> Rc<DeadlineMaterial> {
 		let mut cache = self.material_cache.borrow_mut();
 		if let Some((ver, mat)) = cache.as_ref()
 			&& *ver == self.data_version
 		{
-			return Some(Rc::clone(mat));
+			return Rc::clone(mat);
 		}
 		let mat = Rc::new(deadline_material(&detail.files, &detail.deadline, &detail.all_deadlines, &detail.coverage));
 		*cache = Some((self.data_version, Rc::clone(&mat)));
-		Some(mat)
+		mat
 	}
 
 	pub(crate) fn toggle_left_out(&mut self, cx: &mut Context<Self>) {

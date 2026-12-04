@@ -18,7 +18,6 @@ use crate::kit::corner_room;
 use crate::frame::{Frame, go_to};
 use crate::kit::deadlines::cards::{BlockSize, about_sheet, deadline_block, deadline_lessons_card, homework_card};
 use crate::kit::deadlines::covers::{CoversSpec, covers_sheet};
-use crate::kit::deadlines::material::DeadlineMaterial;
 use crate::kit::deadlines::model::{DETAIL_PAGE, is_overdue, progress_words, request_doing, request_failed_line, when_line};
 use crate::kit::deadlines::path_mocks::{PathSpec, path_sheet};
 use crate::kit::keys::{self, KeyKind};
@@ -48,7 +47,6 @@ pub(crate) struct DeadlineDetailModel {
 
 struct DetailSnap {
 	record: Read<Option<Rc<DeadlineDetailData>>>,
-	material: Option<Rc<DeadlineMaterial>>,
 	about_md: Option<Entity<TeacherText>>,
 	show_left_out: bool,
 	saving: bool,
@@ -65,7 +63,6 @@ pub(crate) fn deadline_detail(model: &DeadlineDetailModel, room: Room, window: &
 		let s = model.page.read(cx);
 		DetailSnap {
 			record: s.record.clone(),
-			material: s.cached_material(),
 			about_md: s.about_md_view.clone(),
 			show_left_out: s.show_left_out,
 			saving: s.saving,
@@ -140,7 +137,8 @@ fn request_banner(model: &DeadlineDetailModel, kind: RequestKind, cx: &App) -> A
 
 fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: &DetailSnap, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let past = is_overdue(&detail.deadline, model.now_ms);
-	let material = snap.material.as_deref().expect("cached_material is populated when record is Ready(Some)");
+	let material_rc = model.page.read(cx).cached_material(detail);
+	let material = material_rc.as_ref();
 	let requesting = snap.request_busy || detail.request.running.is_some();
 	let ask_ref = snap.ask_error.as_ref().map(|(k, m)| (*k, m.as_ref()));
 

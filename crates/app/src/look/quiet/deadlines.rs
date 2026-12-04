@@ -56,10 +56,10 @@ pub(crate) fn deadlines(model: &DeadlinesModel, room: Room, window: &mut Window,
 			.into_any_element();
 	}
 
-	let (record_read, order, gap_busy, gap_errors, done_busy) = {
+	let (record_read, gap_busy, gap_errors, done_busy) = {
 		let state = model.page.read(cx);
 		let gap_errors = if state.gap_errors.is_empty() { HashMap::new() } else { state.gap_errors.clone() };
-		(state.record.clone(), state.cached_order(model.now_ms), state.gap_busy.clone(), gap_errors, state.done_busy.clone())
+		(state.record.clone(), state.gap_busy.clone(), gap_errors, state.done_busy.clone())
 	};
 
 	let body: AnyElement = match &record_read {
@@ -81,8 +81,8 @@ pub(crate) fn deadlines(model: &DeadlinesModel, room: Room, window: &mut Window,
 				.into_any_element()
 		}
 		Read::Ready(data) => {
-			let order = order.as_deref().expect("cached_order is populated when record is Ready");
-			ready_body(model, data, order, (gap_busy.as_ref(), &gap_errors, done_busy.as_ref()), room, window, cx)
+			let order = model.page.read(cx).cached_order(data, model.now_ms);
+			ready_body(model, data, &order, (gap_busy.as_ref(), &gap_errors, done_busy.as_ref()), room, window, cx)
 		}
 	};
 

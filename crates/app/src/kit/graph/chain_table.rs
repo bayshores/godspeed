@@ -48,13 +48,14 @@ fn cached_chain_groups(model: &GraphModel, snap: &GraphSnapshotView, window: &mu
 	let data_key = (model.page.read(cx).data_version, snap.propositions.len(), snap.chains.len());
 	let cache = window.use_keyed_state("graph:chain-table-cache", cx, |_, _| ChainTableCache::default());
 	let needs_data = cache.read(cx).data_key != Some(data_key);
-	let needs_groups = needs_data || {
+	if !needs_data {
 		let st = cache.read(cx);
-		st.groups.is_none() || st.query != model.chain_query || st.sort != model.chain_sort
-	};
-	if !needs_groups {
-		let st = cache.read(cx);
-		return (Rc::clone(&st.prop_idx), Rc::clone(st.groups.as_ref().expect("checked above")));
+		if let Some(groups) = &st.groups
+			&& st.query == model.chain_query
+			&& st.sort == model.chain_sort
+		{
+			return (Rc::clone(&st.prop_idx), Rc::clone(groups));
+		}
 	}
 	let (prop_idx, all_chains) = if needs_data {
 		let prop_idx = Rc::new(snap.propositions.iter().enumerate().map(|(i, n)| (n.id.clone(), i)).collect());
