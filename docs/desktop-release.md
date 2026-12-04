@@ -146,7 +146,7 @@ Start it from **Run workflow**. A weekly scheduled run and the CI `release-cache
 Push tag `v<package.json version>`.
 
 1. `quality` checks the tag matches `package.json`, then runs `npm run check`.
-2. `draft` makes or reuses a **single draft release** with the alpha line, the download table and the notes from `crates/core/src/records/changelog.json`. A version with no notes, a published release or two matching releases fail it.
+2. `draft` makes or reuses a **single draft release** with the alpha line, the download table and the notes from `crates/core/src/records/changelog.json`. A version with no notes, a published release or two matching releases fail it. A draft that lost its tag (GitHub lists it as `untagged-...` after the tag is deleted and pushed again) is reused and gets the tag back, since the uploads find the release by its tag.
 3. The four `package` jobs check every secret is set, then build, sign, notarize (Mac), start and check the app, and upload their downloads to the draft. The Mac jobs first import the Developer ID certificate (`MAC_CSC_LINK`) into a keychain the run makes.
 4. The four `checks` jobs run the debug checks beside them: the gpui app's tests and self-test on every system.
 5. `feeds` writes the four feeds from all downloads and uploads them.

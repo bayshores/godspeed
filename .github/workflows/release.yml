@@ -160,8 +160,11 @@ jobs:
             const releases = await github.paginate(github.rest.repos.listReleases, {
               owner, repo, per_page: 100,
             });
+            // A draft whose tag was deleted and pushed again is listed as "untagged-...", and the
+            // uploads, which look the release up by tag, do not find it. It gets its tag back below.
             const matches = releases.filter(release =>
-              release.tag_name === tag || release.tag_name === version);
+              release.tag_name === tag || release.tag_name === version
+              || (release.draft && release.name === version && release.tag_name.startsWith("untagged-")));
             if (matches.length > 1) {
               throw new Error(`Multiple releases match ${tag}; resolve them before uploading.`);
             }
@@ -169,7 +172,7 @@ jobs:
               if (!matches[0].draft) {
                 throw new Error(`${tag} is already published; refusing to modify it.`);
               }
-              await github.rest.repos.updateRelease({owner, repo, release_id: matches[0].id, body});
+              await github.rest.repos.updateRelease({owner, repo, release_id: matches[0].id, tag_name: tag, body});
               core.info(`Reusing draft ${matches[0].id} for ${tag}`);
               return;
             }
