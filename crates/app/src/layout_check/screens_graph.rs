@@ -168,6 +168,8 @@ fn check_settled(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &E
 		breaches.push(format!("motion at rest: asked for {asked} frames after settling"));
 	}
 	assert!(breaches.is_empty(), "{label} ({class:?}):\n{}", breaches.join("\n"));
+	// `frames_asked_at_rest` clears the drawn frame; render once so hitboxes stay ready for clicks.
+	settle(cx, window);
 }
 
 #[test]
@@ -293,4 +295,217 @@ fn tab_reaches_the_picture_the_arrows_move_between_topics_and_enter_opens_one() 
 	assert!(moved.is_some(), "no arrow moved to another topic");
 	press(&mut cx, "enter");
 	assert_eq!(cx.update(|cx| graph.read(cx).selected_topic.clone()), moved, "Enter did not open the lit topic");
+}
+
+const LARGE_TOPIC_NAMES: [&str; 45] = [
+	"C Fundamentals", "Pointers & Addresses", "Arrays & Strings", "Memory Layout", "Dynamic Allocation",
+	"Structs & Unions", "Linked Lists", "Binary Trees", "Hash Tables", "Stack Frames",
+	"x86-64 Assembly", "CPU Caching", "Virtual Memory", "Processes & Fork", "Signals & Handlers",
+	"Pipes & Redirection", "Network Sockets", "Concurrency & Locks", "Binary Representation", "Two's Complement",
+	"Bitwise Operations", "Floating Point", "Endianness", "ASCII & Unicode", "UTF-8 Encoding",
+	"Shell & Bash", "Makefiles", "Preprocessing", "Compilation Stages", "Static & Dynamic Linking",
+	"GDB Debugging", "Valgrind & Leaks", "File Descriptors", "Buffered I/O", "HTTP Basics",
+	"DNS Resolution", "Heap Allocators", "Fragmentation", "Signal Safety", "Git Workflows",
+	"POSIX Permissions", "Regular Expressions", "Unit Testing", "Profiling Tools", "C Preprocessor Macros",
+];
+const LARGE_TOPIC_COUNTS: [usize; 45] = [
+	16, 14, 18, 12, 11, 15, 13, 9, 10, 14, 17, 12, 8, 11, 15, 13, 10, 9, 12, 16, 11, 8, 14, 10, 12,
+	13, 9, 11, 15, 12, 10, 8, 13, 14, 11, 9, 12, 10, 11, 8, 14, 10, 12, 9, 17,
+];
+
+fn large_space_graph_fixture() -> GraphData {
+	let now = clock::now_ms();
+	let mut topics = Vec::with_capacity(LARGE_TOPIC_NAMES.len());
+	let mut facts = Vec::with_capacity(538);
+	for (i, (&name, &count)) in LARGE_TOPIC_NAMES.iter().zip(LARGE_TOPIC_COUNTS.iter()).enumerate() {
+		let tid = format!("t_{i:02}");
+		let mut members = Vec::with_capacity(count);
+		let status = match i % 5 {
+			0 => TopicStatus::Strong,
+			1 | 2 => TopicStatus::Shaky,
+			3 => TopicStatus::Weak,
+			_ => TopicStatus::Untested,
+		};
+		for m in 0..count {
+			let fid = format!("f_{i:02}_{m:02}");
+			members.push(fid.clone().into());
+			let answers = match status {
+				TopicStatus::Strong => vec![ans(Outcome::Right, Some(now), Some(4)), ans(Outcome::Right, Some(now), Some(5))],
+				TopicStatus::Shaky if m % 2 == 0 => vec![ans(Outcome::Right, Some(now), Some(4)), ans(Outcome::Wrong, Some(now), Some(4))],
+				TopicStatus::Shaky => vec![ans(Outcome::Hinted, Some(now), Some(3))],
+				TopicStatus::Weak => vec![ans(Outcome::Wrong, Some(now), Some(4)), ans(Outcome::Wrong, Some(now), Some(3))],
+				TopicStatus::Untested => Vec::new(),
+			};
+			facts.push(fact(&fid, &tid, &format!("{name} fact {}", m + 1), "Core systems concept.", "src_cse29", status != TopicStatus::Untested, answers));
+		}
+		let (rate, right, answered) = match status {
+			TopicStatus::Strong => (Some(0.92), count, count),
+			TopicStatus::Shaky => (Some(0.65), count / 2, count),
+			TopicStatus::Weak => (Some(0.25), count / 4, count),
+			TopicStatus::Untested => (None, 0, 0),
+		};
+		topics.push(GraphTopicRecord {
+			id: tid.into(),
+			name: name.into(),
+			members,
+			ungrouped: false,
+			column: (i % 5) as i32,
+			status,
+			rate,
+			right,
+			hinted: 0,
+			answered,
+			sure_misses: 0,
+		});
+	}
+	let link = |a: usize, b: usize, w: u32| GraphTopicLink { from: format!("t_{a:02}").into(), to: format!("t_{b:02}").into(), weight: w };
+	let topic_links = vec![
+		// Main systems component (0..18)
+		link(0, 1, 3), link(1, 2, 3), link(1, 3, 2), link(3, 4, 3), link(1, 5, 2), link(4, 6, 2), link(6, 7, 2), link(5, 8, 2),
+		link(3, 9, 3), link(9, 10, 3), link(3, 11, 2), link(11, 12, 3), link(12, 13, 2), link(13, 14, 2), link(13, 15, 2), link(15, 16, 2), link(13, 17, 2),
+		// Data representation component (18..25)
+		link(18, 19, 3), link(18, 20, 3), link(19, 21, 2), link(18, 22, 2), link(22, 23, 2), link(23, 24, 3),
+		// Build & tooling component (25..32)
+		link(25, 26, 2), link(26, 27, 2), link(27, 28, 3), link(28, 29, 3), link(28, 30, 2), link(30, 31, 2),
+		// Disconnected pairs (32..39)
+		link(32, 33, 2), link(34, 35, 2), link(36, 37, 2), link(37, 38, 1),
+	];
+	GraphData {
+		scope: Some(SPACE_ID.into()),
+		grouping: false,
+		min_facts_for_topics: 10,
+		topics,
+		topic_links,
+		facts,
+		snapshot: Some(GraphSnapshotView::default()),
+		topic_notes: HashMap::new(),
+		vault_obsidian: false,
+	}
+}
+
+fn zoom_is_disabled(cx: &mut HeadlessAppContext, window: AnyWindowHandle, thing: &str) -> bool {
+	let id = ctl("graph", thing);
+	cx.update_window(window, |_, window, _| window.elements().iter().find(|el| el.path().last() == Some(&id)).and_then(|el| el.disabled()) == Some(true)).unwrap()
+}
+
+fn settle_flight(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	cx.background_executor.advance_clock(Duration::from_secs(1));
+	cx.run_until_parked();
+	settle(cx, window);
+}
+
+#[test]
+fn graph_zoom_controls_step_and_reset_cleanly() {
+	let pictures = std::env::var_os(super::GS_LAYOUT_PICTURES).is_some();
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), place);
+	prepare_space_graph(&mut cx, window, &frame);
+	check_settled(&mut cx, window, &frame, crate::look::compose::Width::Wide, "graph-zoom-load");
+
+	assert!(zoom_is_disabled(&mut cx, window, "zoom-out"), "zoom-out must be disabled at 100%");
+	assert!(zoom_is_disabled(&mut cx, window, "zoom-reset"), "zoom-reset must be disabled at 100%");
+	assert!(!zoom_is_disabled(&mut cx, window, "zoom-in"), "zoom-in must be enabled at 100%");
+	if pictures {
+		let _ = headless::picture(&mut cx, window, "graph-small-load-1500");
+	}
+
+	click_and_settle(&mut cx, window, ctl("graph", "zoom-in"));
+	settle_flight(&mut cx, window);
+	let z1 = cx.update(|cx| frame.read(cx).graph().read(cx).cam.map_or(1., |c| c.z));
+	assert!(z1 > 1.2, "zoom-in did not zoom camera in: z={z1}");
+	assert!(!zoom_is_disabled(&mut cx, window, "zoom-out"), "zoom-out must enable after zooming in");
+	assert!(!zoom_is_disabled(&mut cx, window, "zoom-reset"), "zoom-reset must enable after zooming in");
+	check_settled(&mut cx, window, &frame, crate::look::compose::Width::Wide, "graph-zoom-step-1");
+
+	click_and_settle(&mut cx, window, ctl("graph", "zoom-in"));
+	settle_flight(&mut cx, window);
+	let z2 = cx.update(|cx| frame.read(cx).graph().read(cx).cam.map_or(1., |c| c.z));
+	assert!(z2 > z1 + 0.1, "second zoom-in did not increase zoom: z1={z1}, z2={z2}");
+	if pictures {
+		let _ = headless::picture(&mut cx, window, "graph-small-zoomed-1500");
+	}
+
+	click_and_settle(&mut cx, window, ctl("graph", "zoom-out"));
+	settle_flight(&mut cx, window);
+	let z3 = cx.update(|cx| frame.read(cx).graph().read(cx).cam.map_or(1., |c| c.z));
+	assert!(z3 < z2 - 0.1 && z3 >= 1., "zoom-out did not step camera back out: z2={z2}, z3={z3}");
+
+	click_and_settle(&mut cx, window, ctl("graph", "zoom-reset"));
+	settle_flight(&mut cx, window);
+	let z_reset = cx.update(|cx| frame.read(cx).graph().read(cx).cam.map_or(1., |c| c.z));
+	assert!(z_reset <= 1.001, "zoom-reset did not return to 100%: z={z_reset}");
+	assert!(zoom_is_disabled(&mut cx, window, "zoom-out"), "zoom-out must disable again after reset");
+	assert!(zoom_is_disabled(&mut cx, window, "zoom-reset"), "zoom-reset must disable again after reset");
+	check_settled(&mut cx, window, &frame, crate::look::compose::Width::Wide, "graph-zoom-reset");
+
+	// Bare +, =, -, 0 keys work immediately on the Graph page without Tabbing into the canvas.
+	cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.take_keys(window, cx))).unwrap();
+	let press_and_fly = |cx: &mut HeadlessAppContext, key: &str| {
+		cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
+		settle_flight(cx, window);
+		cx.update(|cx| frame.read(cx).graph().read(cx).cam.map_or(1., |c| c.z))
+	};
+	let zk1 = press_and_fly(&mut cx, "+");
+	assert!(zk1 > 1.2, "bare '+' did not zoom in without canvas focus: z={zk1}");
+	let zk2 = press_and_fly(&mut cx, "=");
+	assert!(zk2 > zk1 + 0.1, "bare '=' did not zoom in further: zk1={zk1}, zk2={zk2}");
+	let zk3 = press_and_fly(&mut cx, "-");
+	assert!(zk3 < zk2 - 0.1 && zk3 >= 1., "bare '-' did not zoom out: zk2={zk2}, zk3={zk3}");
+	let zk0 = press_and_fly(&mut cx, "0");
+	assert!(zk0 <= 1.001, "bare '0' did not reset to 100%: z={zk0}");
+
+	// While Find input has focus, typing '+', '-', '0' goes to the input instead of zooming.
+	cx.update_window(window, |_, window, cx| window.press("secondary-f", cx)).unwrap();
+	settle(&mut cx, window);
+	let z_find = press_and_fly(&mut cx, "+");
+	assert!(z_find <= 1.001, "typing '+' while Find is open must not zoom the graph: z={z_find}");
+}
+
+#[test]
+fn graph_large_space_is_compact_and_renders_cleanly() {
+	let pictures = std::env::var_os(super::GS_LAYOUT_PICTURES).is_some();
+	let fixture = large_space_graph_fixture();
+	assert_eq!(fixture.topics.len(), 45);
+	assert_eq!(fixture.facts.len(), 538);
+
+	let place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), place.clone());
+	cx.update(|cx| {
+		let graph = frame.read(cx).graph().clone();
+		graph.update(cx, |g, cx| g.set_fixture(Some(SPACE_ID.into()), Read::Ready(fixture.clone()), cx));
+	});
+	check_settled(&mut cx, window, &frame, crate::look::compose::Width::Wide, "graph-large-45-load");
+
+	let (scale, avg_diam) = cx.update(|cx| {
+		let g = frame.read(cx).graph().read(cx);
+		let scene = g.last_scene.borrow();
+		let s = scene.as_ref().expect("large graph rendered a cached scene");
+		let avg_d = s.sky.clusters.iter().map(|k| 2. * k.r * s.frame.scale).sum::<f32>() / s.sky.clusters.len().max(1) as f32;
+		(s.frame.scale, avg_d)
+	});
+	assert!(scale >= 0.45, "45-topic graph initial scale {scale:.3} is too small");
+	assert!(avg_diam >= 22., "45-topic graph average cluster diameter {avg_diam:.1}px is too small");
+	if pictures {
+		let _ = headless::picture(&mut cx, window, "graph-large-45-load-1500");
+	}
+
+	click_and_settle(&mut cx, window, ctl("graph", "zoom-in"));
+	settle_flight(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("graph", "zoom-in"));
+	settle_flight(&mut cx, window);
+	check_settled(&mut cx, window, &frame, crate::look::compose::Width::Wide, "graph-large-45-zoomed");
+	if pictures {
+		let _ = headless::picture(&mut cx, window, "graph-large-45-zoomed-1500");
+	}
+
+	// Narrow 640px check ensures foot bar counts and zoom controls never overlap or clip.
+	let (mut cx_n, window_n, frame_n) = open_in(size(px(640.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), place);
+	cx_n.update(|cx| {
+		let graph = frame_n.read(cx).graph().clone();
+		graph.update(cx, |g, cx| g.set_fixture(Some(SPACE_ID.into()), Read::Ready(fixture), cx));
+	});
+	check_settled(&mut cx_n, window_n, &frame_n, crate::look::compose::Width::Narrow, "graph-large-45-narrow");
+	if pictures {
+		let _ = headless::picture(&mut cx_n, window_n, "graph-large-45-narrow-640");
+	}
 }

@@ -39,7 +39,7 @@ impl Frame {
 					frame.lesson.update(cx, |lesson, cx| lesson.toggle_find(window, cx));
 				} else if matches!(frame.place.shown(), Place::Space { page: SpacePage::Files, .. }) {
 					frame.files.update(cx, |files, cx| files.open_find(window, cx));
-				} else if matches!(frame.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph)) {
+				} else if frame.in_graph() {
 					frame.graph.update(cx, |graph, cx| graph.toggle_find(window, cx));
 				}
 			}))
@@ -78,10 +78,26 @@ impl Frame {
 			.on_action(cx.listener(|frame, _: &Forward, _, cx| frame.forward(cx)))
 			.on_action(cx.listener(|frame, _: &Dismiss, window, cx| frame.dismiss(window, cx)))
 			.on_key_down(cx.listener(|frame, event: &gpui_kit::KeyDownEvent, window, cx| {
-				if !frame.in_lesson() || frame.has_open_modal(cx) {
+				if frame.has_open_modal(cx) {
 					return;
 				}
 				if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
+					return;
+				}
+				if frame.in_graph() {
+					let measured = frame.page_bounds.get().size;
+					let room = if f32::from(measured.width) > 0. && f32::from(measured.height) > 0. {
+						(f32::from(measured.width), f32::from(measured.height))
+					} else {
+						let size = window.viewport_size();
+						(f32::from(size.width), f32::from(size.height))
+					};
+					if frame.graph.update(cx, |graph, cx| graph.zoom_key_down(event, room, cx)) {
+						cx.stop_propagation();
+					}
+					return;
+				}
+				if !frame.in_lesson() {
 					return;
 				}
 				let Some(input) = crate::kit::lesson::choices::parse_choice_key(event) else {
@@ -129,6 +145,10 @@ impl Frame {
 
 	fn in_lesson(&self) -> bool {
 		matches!(self.place.shown(), Place::SavedLesson(_))
+	}
+
+	fn in_graph(&self) -> bool {
+		matches!(self.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph))
 	}
 
 	/// The shortcuts list, from `?` or the app menu. A second `?` while it is open leaves it open.
@@ -240,9 +260,7 @@ impl Frame {
 			});
 			return;
 		}
-		if matches!(self.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph))
-			&& self.graph.update(cx, |graph, cx| graph.escape(window, cx))
-		{
+		if self.in_graph() && self.graph.update(cx, |graph, cx| graph.escape(window, cx)) {
 			window.focus(&self.focus, cx);
 			return;
 		}

@@ -83,6 +83,7 @@ pub(crate) mod week;
 pub(crate) mod whats_new;
 pub(crate) mod words;
 pub(crate) mod writing_row;
+pub(crate) mod zoom_strip;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Div, ElementId, Stateful};

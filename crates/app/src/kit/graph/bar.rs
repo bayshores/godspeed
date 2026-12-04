@@ -1,17 +1,27 @@
 //! Graph page's failed-import lines and pinned foot line (topic & fact counts, All-facts trigger,
-//! Find match status, and in-view counts + Whole space).
+//! Find match status, in-view counts + Whole space, Reset layout, and zoom controls).
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, TestSupportExt as _, px};
 
 use super::PAGE;
-use crate::derive::graph::{FindMatches, InView};
+use crate::derive::graph::{Cam, FindMatches, InView, zoomed};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::words::{Role, Words};
+use crate::kit::zoom_strip::{ZoomStrip, zoom_strip};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::graph::GraphModel;
+
+/// Counts, view state, and live zoom bounds rendered in the Graph page's pinned foot bar.
+pub(crate) struct FootInfo<'a> {
+	pub(crate) topic_count: usize,
+	pub(crate) fact_count: usize,
+	pub(crate) in_view: Option<&'a InView>,
+	pub(crate) can_open_chains: bool,
+	pub(crate) zoom: Option<(Cam, f32)>,
+}
 
 /// The lines saying which added files failed, over the graph; Find and No space's Add files are
 /// words in the top bar.
@@ -28,18 +38,11 @@ pub(crate) fn import_errors(model: &GraphModel, pad_x: gpui_kit::Pixels, cx: &Ap
 	Some(v_flex().id(reg("graph:import-errors")).w_full().max_w(tokens.size.page_max_w).mx_auto().px(pad_x).pt(px(12.)).gap(px(2.)).children(errs).test_support().into_any_element())
 }
 
-/// Pinned foot line at the bottom of the Graph page (topic/fact counts, All facts, Whole space).
-pub(crate) fn foot_bar(
-	model: &GraphModel,
-	topic_count: usize,
-	fact_count: usize,
-	in_view: Option<&InView>,
-	can_open_chains: bool,
-	pad_x: gpui_kit::Pixels,
-	cx: &App,
-) -> AnyElement {
+/// Pinned foot line at the bottom of the Graph page (topic/fact counts, All facts, Whole space,
+/// Reset layout, and right-aligned zoom controls).
+pub(crate) fn foot_bar(model: &GraphModel, info: FootInfo<'_>, pad_x: gpui_kit::Pixels, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let has_facts = fact_count > 0;
+	let has_facts = info.fact_count > 0;
 	let whole_key = || {
 		let page = model.page.clone();
 		Key::new(ctl(PAGE, "whole-space"), KeyKind::Flat)
@@ -49,30 +52,30 @@ pub(crate) fn foot_bar(
 			.on_click(move |_, _, cx| page.update(cx, |g, cx| g.fly_whole(cx)))
 	};
 
-	let mut bar = h_flex().id(reg("graph:foot")).w_full().max_w(tokens.size.page_max_w).mx_auto().flex_none().h(px(48.)).px(pad_x).items_center().gap(px(20.)).test_support();
+	let mut left = h_flex().flex_wrap().items_center().gap_x(px(20.)).gap_y(px(4.));
 
 	if let Some(matches) = &model.matches {
-		bar = bar.child(find_status(matches, topic_count, cx));
-	} else if has_facts && let Some(iv) = in_view && topic_count > 0 {
-		bar = bar.child(in_view_counts(iv, cx)).child(whole_key());
+		left = left.child(find_status(matches, info.topic_count, cx));
+	} else if has_facts && let Some(iv) = info.in_view && info.topic_count > 0 {
+		left = left.child(in_view_counts(iv, cx)).child(whole_key());
 	} else if has_facts {
-		if topic_count > 0 {
-			bar = bar.child(count_pair(topic_count, "topic", "topics-count", cx));
+		if info.topic_count > 0 {
+			left = left.child(count_pair(info.topic_count, "topic", "topics-count", cx));
 		}
-		if can_open_chains {
+		if info.can_open_chains {
 			let open_page = model.page.clone();
 			let facts_key = Key::new(ctl(PAGE, "all-facts"), KeyKind::Flat)
 				.h(tokens.size.bar_key)
 				.px(px(8.))
 				.tip("View all facts")
-				.child(count_pair(fact_count, "fact", "facts-count", cx))
+				.child(count_pair(info.fact_count, "fact", "facts-count", cx))
 				.on_click(move |_, window, cx| open_page.update(cx, |g, cx| g.open_chains(window, cx)));
-			bar = bar.child(facts_key);
+			left = left.child(facts_key);
 		} else {
-			bar = bar.child(count_pair(fact_count, "fact", "facts-count", cx));
+			left = left.child(count_pair(info.fact_count, "fact", "facts-count", cx));
 		}
-		if in_view.is_some() {
-			bar = bar.child(whole_key());
+		if info.in_view.is_some() {
+			left = left.child(whole_key());
 		}
 	}
 
@@ -83,10 +86,51 @@ pub(crate) fn foot_bar(
 			.px(px(10.))
 			.child(Words::new("Reset layout", Role::Ui, tokens.text.two).named(PAGE, "reset-layout-label"))
 			.on_click(move |_, _, cx| reset_page.update(cx, |g, cx| g.reset_layout(cx)));
-		bar = bar.child(reset_key);
+		left = left.child(reset_key);
 	}
 
-	bar.into_any_element()
+	let zoom_controls = info.zoom.filter(|_| has_facts).map(|(cam, max_zoom)| zoom_group(model, cam, max_zoom, cx));
+
+	h_flex()
+		.id(reg("graph:foot"))
+		.w_full()
+		.max_w(tokens.size.page_max_w)
+		.mx_auto()
+		.flex_none()
+		.min_h(px(48.))
+		.py(px(6.))
+		.px(pad_x)
+		.flex_wrap()
+		.items_center()
+		.justify_between()
+		.gap_x(px(16.))
+		.gap_y(px(4.))
+		.child(left)
+		.children(zoom_controls)
+		.test_support()
+		.into_any_element()
+}
+
+fn zoom_group(model: &GraphModel, cam: Cam, max_zoom: f32, cx: &App) -> AnyElement {
+	let at_min = !zoomed(cam);
+	let at_max = cam.z >= max_zoom.max(1.) - 0.01;
+	let (out_page, reset_page, in_page) = (model.page.clone(), model.page.clone(), model.page.clone());
+	zoom_strip(
+		ZoomStrip {
+			page: PAGE,
+			zoom: cam.z,
+			disable_out: at_min,
+			disable_reset: at_min,
+			disable_in: at_max,
+			on_out: Box::new(move |_, _, cx| out_page.update(cx, |g, cx| g.zoom_out(cx))),
+			on_reset: Box::new(move |_, _, cx| reset_page.update(cx, |g, cx| g.fly_whole(cx))),
+			on_in: Box::new(move |_, _, cx| in_page.update(cx, |g, cx| g.zoom_in(cx))),
+		},
+		cx,
+	)
+	.flex_none()
+	.ml_auto()
+	.into_any_element()
 }
 
 fn find_status(matches: &FindMatches, topic_count: usize, cx: &App) -> AnyElement {
@@ -105,8 +149,10 @@ fn in_view_counts(iv: &InView, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	if let Some(name) = &iv.name {
 		h_flex()
+			.flex_wrap()
 			.items_center()
-			.gap(px(14.))
+			.gap_x(px(14.))
+			.gap_y(px(4.))
 			.child(Words::new(name.clone(), Role::Ui, tokens.text.one).named(PAGE, "in-view-topic"))
 			.child(
 				h_flex()

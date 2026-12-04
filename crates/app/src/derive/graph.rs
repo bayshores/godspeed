@@ -21,6 +21,8 @@ pub(crate) const MOON_PITCH: f32 = 44.;
 const FLY_PITCH: f32 = 72.;
 /// Maximum zoom pitch (distance between neighboring stars in screen points).
 const TOP_PITCH: f32 = 92.;
+/// Zoom step factor for one `+` / `-` press or foot-bar zoom click.
+pub(crate) const ZOOM_STEP: f32 = 1.35;
 /// A flight to a topic fits its disc to this share of the canvas's shorter side.
 const FILL: f32 = 0.6;
 /// Room kept above a topic's top star/moon when the topic is taller than the canvas.
@@ -274,6 +276,13 @@ pub(crate) struct Rect {
 	pub(crate) y1: f32,
 }
 
+impl Rect {
+	/// True when `self` and `other` overlap after inflating by `(pad_x, pad_y)`.
+	pub(crate) fn collides(self, other: Rect, pad_x: f32, pad_y: f32) -> bool {
+		self.x0 - pad_x < other.x1 && self.x1 + pad_x > other.x0 && self.y0 - pad_y < other.y1 && self.y1 + pad_y > other.y0
+	}
+}
+
 pub(crate) fn home_cam(f: CamFrame) -> Cam {
 	Cam { z: 1., x: f.sky_w / 2., y: f.sky_h / 2. }
 }
@@ -306,6 +315,13 @@ pub(crate) fn zoom_at(c: Cam, f: CamFrame, factor: f32, sx: f32, sy: f32, z_max:
 	let z = (c.z * factor).clamp(1., z_max.max(1.));
 	let k = (f.scale * z).max(1e-4);
 	clamp_cam(Cam { z, x: ax - (sx - f.w / 2.) / k, y: ay - (sy - f.h / 2.) / k }, f, z_max)
+}
+
+/// Camera zoomed by `factor` around the canvas center, clamped to `[1.0, z_max]` and snapping back
+/// to `home_cam` when zooming out reaches the whole-space floor.
+pub(crate) fn zoom_centered(c: Cam, f: CamFrame, factor: f32, z_max: f32) -> Cam {
+	let next = zoom_at(c, f, factor, f.w / 2., f.h / 2., z_max);
+	if factor < 1. && next.z <= 1.005 { home_cam(f) } else { next }
 }
 
 pub(crate) fn pan_by(c: Cam, f: CamFrame, dx: f32, dy: f32, z_max: f32) -> Cam {
@@ -461,6 +477,20 @@ mod tests {
 		let clamped = clamp_cam(Cam { z: 1., x: 0., y: 0. }, small, 4.0);
 		assert!((clamped.x - 300.).abs() < 1e-3);
 		assert!((clamped.y - 200.).abs() < 1e-3);
+
+		// Centered zoom steps in/out cleanly, clamps to [1.0, z_max], and snaps back to home_cam.
+		let stepped_in = zoom_centered(home, f, ZOOM_STEP, 2.0);
+		assert!((stepped_in.z - ZOOM_STEP).abs() < 1e-4);
+		let stepped_out = zoom_centered(stepped_in, f, 1. / ZOOM_STEP, 2.0);
+		assert_eq!(stepped_out, home);
+		let capped = zoom_centered(stepped_in, f, 10.0, 2.0);
+		assert!((capped.z - 2.0).abs() < 1e-4);
+
+		// Rect collision with padding matches screen/layout AABB checks.
+		let a = Rect { x0: 10., x1: 50., y0: 20., y1: 40. };
+		let touching = Rect { x0: 54., x1: 90., y0: 20., y1: 40. };
+		assert!(!a.collides(touching, 2., 2.));
+		assert!(a.collides(touching, 6., 2.));
 	}
 
 	#[test]

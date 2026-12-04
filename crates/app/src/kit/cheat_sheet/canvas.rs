@@ -16,12 +16,12 @@ use crate::derive::sheet_canvas::{Artboard, Rect, bounds, dot_step, on_screen};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::lesson::figure_image::inked_image;
 use crate::kit::pan_zoom::{Through, ThroughEvents};
-use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
+use crate::kit::zoom_strip::{ZoomStrip, zoom_strip};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
-use crate::magnifier::{Camera, zoom_label};
+use crate::magnifier::Camera;
 use crate::pages::cheat_sheet::{CheatSheetModel, CheatSheetPage};
 use crate::pages::cheat_sheet_canvas::CanvasPlace;
 use crate::records::cheat_sheet::{SheetStudioView, SheetVersionRecord};
@@ -254,16 +254,22 @@ fn pointing_banner(model: &CheatSheetModel, cx: &App) -> AnyElement {
 fn canvas_toolbar(model: &CheatSheetModel, view: &SheetStudioView, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let zoom = model.page.read(cx).canvas_zoom();
-	let key = |thing: &str, tip: &'static str| Key::new(ctl(PAGE, thing), KeyKind::Flat).h(tokens.size.bar_key).px(px(8.)).tip(tip);
 	let (out_page, reset_page, in_page, fit_page, point_page) = (model.page.clone(), model.page.clone(), model.page.clone(), model.page.clone(), model.page.clone());
-	let zoom_out = key("zoom-out", "Zoom out").child(PixelIcon::new(PixelGlyph::Minus).color(tokens.text.two)).on_click(move |_, _, cx| out_page.update(cx, |p, cx| p.zoom_by(-1, cx)));
-	let zoom_pct = key("zoom-reset", "Zoom to 100%")
-		.min_w(px(66.))
-		.justify_center()
-		.child(Words::new(zoom_label(zoom), Role::Count, tokens.text.one).named(PAGE, "zoom-label"))
-		.on_click(move |_, _, cx| reset_page.update(cx, |p, cx| p.zoom_reset(cx)));
-	let zoom_in = key("zoom-in", "Zoom in").child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.two)).on_click(move |_, _, cx| in_page.update(cx, |p, cx| p.zoom_by(1, cx)));
 	let fit = keys::quiet(PAGE, "zoom-fit", "Fit", cx).h(tokens.size.bar_key).tip("Zoom to fit").on_click(move |_, _, cx| fit_page.update(cx, |p, cx| p.fit_canvas(cx)));
+	let strip = zoom_strip(
+		ZoomStrip {
+			page: PAGE,
+			zoom,
+			disable_out: false,
+			disable_reset: false,
+			disable_in: false,
+			on_out: Box::new(move |_, _, cx| out_page.update(cx, |p, cx| p.zoom_by(-1, cx))),
+			on_reset: Box::new(move |_, _, cx| reset_page.update(cx, |p, cx| p.zoom_reset(cx))),
+			on_in: Box::new(move |_, _, cx| in_page.update(cx, |p, cx| p.zoom_by(1, cx))),
+		},
+		cx,
+	)
+	.child(fit);
 	let point_kind = if model.pointing { KeyKind::OnRaised } else { KeyKind::Plain };
 	let point_btn = Key::new(ctl(PAGE, "point"), point_kind)
 		.h(tokens.size.bar_key)
@@ -278,7 +284,7 @@ fn canvas_toolbar(model: &CheatSheetModel, view: &SheetStudioView, cx: &App) -> 
 		.flex_wrap()
 		.items_center()
 		.gap(px(6.))
-		.child(h_flex().items_center().gap(px(2.)).child(zoom_out).child(zoom_pct).child(zoom_in).child(fit))
+		.child(strip)
 		.child(point_btn)
 		.children(paper_el)
 		.test_support()

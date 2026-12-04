@@ -1,10 +1,12 @@
 //! The Graph's keys: the picture is one stop of the Tab order,
 //! and while the keys are in it its stop is lit, the arrows move to the nearest topic that way,
-//! and Enter opens the lit one.
+//! and Enter opens the lit one. Bare `+`/`=`, `-`, and `0` step or reset zoom from anywhere on
+//! the Graph page while the canvas is shown.
 
 use gpui_kit::{Context, KeyDownEvent, SharedString};
 
 use super::graph::GraphPage;
+use crate::derive::graph::panel_alone;
 use crate::derive::graph_layout::{Cluster, Sky};
 
 /// The topic nearest `from` in direction `(dx, dy)`, favouring ones straight ahead.
@@ -31,12 +33,56 @@ fn direction(key: &str) -> Option<(f32, f32)> {
 	}
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ZoomKey {
+	In,
+	Out,
+	Whole,
+}
+
+fn zoom_key(key: &str) -> Option<ZoomKey> {
+	match key {
+		"+" | "=" => Some(ZoomKey::In),
+		"-" => Some(ZoomKey::Out),
+		"0" => Some(ZoomKey::Whole),
+		_ => None,
+	}
+}
+
 /// The topic the keys start from: the one they last reached, the picked one, or the first.
 pub(crate) fn stop<'a>(sky: &'a Sky, keyed: Option<&str>, picked: Option<&str>) -> Option<&'a Cluster> {
 	[keyed, picked].into_iter().flatten().find_map(|id| sky.cluster(id)).or(sky.clusters.first())
 }
 
 impl GraphPage {
+	/// Bare `+`/`=`/`-`/`0` zoom shortcuts handled from the Graph page whenever the canvas is
+	/// visible (not in All-facts, delete modal, empty state, or full-room narrow detail panel).
+	pub(crate) fn zoom_key_down(&mut self, event: &KeyDownEvent, (room_w, room_h): (f32, f32), cx: &mut Context<Self>) -> bool {
+		if self.chains_open || self.delete_modal.is_some() {
+			return false;
+		}
+		if self.data.ready().is_none_or(|d| d.topics.is_empty() || d.facts.is_empty()) {
+			return false;
+		}
+		let has_panel = self.selected_fact.is_some() || self.selected_topic.is_some();
+		if has_panel && panel_alone(room_w.max(320.), room_h.max(240.)) {
+			return false;
+		}
+		let mods = &event.keystroke.modifiers;
+		if mods.control || mods.alt || mods.platform {
+			return false;
+		}
+		let Some(action) = zoom_key(event.keystroke.key.as_str()) else {
+			return false;
+		};
+		match action {
+			ZoomKey::In => self.zoom_in(cx),
+			ZoomKey::Out => self.zoom_out(cx),
+			ZoomKey::Whole => self.fly_whole(cx),
+		}
+		true
+	}
+
 	/// An arrow moves from the stop to the nearest topic that way, and Enter opens the stop.
 	pub(crate) fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
 		let dir = direction(event.keystroke.key.as_str());
@@ -77,5 +123,14 @@ mod tests {
 		assert_eq!(next_topic(&sky, from, (1., 0.)).map(|k| k.topic_id.as_str()), Some("ahead"), "100 straight ahead beats 60 along and 40 aside");
 		assert_eq!(next_topic(&sky, from, (-1., 0.)).map(|k| k.topic_id.as_str()), Some("behind"));
 		assert!(next_topic(&sky, from, (0., -1.)).is_none(), "nothing lies up");
+	}
+
+	#[test]
+	fn zoom_keys_map_plus_equals_minus_and_zero() {
+		assert_eq!(zoom_key("+"), Some(ZoomKey::In));
+		assert_eq!(zoom_key("="), Some(ZoomKey::In));
+		assert_eq!(zoom_key("-"), Some(ZoomKey::Out));
+		assert_eq!(zoom_key("0"), Some(ZoomKey::Whole));
+		assert_eq!(zoom_key("a"), None);
 	}
 }

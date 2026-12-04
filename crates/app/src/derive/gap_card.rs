@@ -19,10 +19,18 @@ pub(crate) fn is_rhythm_gap(gap: &Gap) -> bool {
 	gap.day.is_some() && gap.label.is_some()
 }
 
-/// Whether corner upkeep cards wait on `place` (focused writing/exam pages whose pinned bottom
-/// controls would sit behind a corner card: lessons, mocks, Ask, and cheat sheets).
+/// Whether corner upkeep cards wait on `place` (focused writing/exam/canvas pages whose pinned
+/// bottom controls would sit behind a corner card: lessons, mocks, Ask, cheat sheets, and Graph).
 pub(crate) fn corner_cards_held(place: &Place) -> bool {
-	matches!(place, Place::SavedLesson(_) | Place::Mock { .. } | Place::Ask(_) | Place::CheatSheet(_))
+	matches!(
+		place,
+		Place::SavedLesson(_)
+			| Place::Mock { .. }
+			| Place::Ask(_)
+			| Place::CheatSheet(_)
+			| Place::Space { page: SpacePage::Graph, .. }
+			| Place::NoSpace(SpacePage::Graph)
+	)
 }
 
 /// The line sent to the teacher when the learner asks to update `space_name`.
@@ -146,6 +154,8 @@ mod tests {
 		assert_eq!(gap_to_show(&gaps, &Place::Mock { space: "spc_21".into(), mock: "m1".into() }, &open, &none), None);
 		assert_eq!(gap_to_show(&gaps, &Place::Ask(None), &open, &none), None);
 		assert_eq!(gap_to_show(&gaps, &Place::CheatSheet("dl_1".into()), &open, &none), None);
+		assert_eq!(gap_to_show(&gaps, &Place::Space { id: "spc_21".into(), page: SpacePage::Graph }, &open, &none), None);
+		assert_eq!(gap_to_show(&gaps, &Place::NoSpace(SpacePage::Graph), &open, &none), None);
 		// Gaps already handed to the teacher stay hidden for this run.
 		let updated: HashSet<SharedString> = ["spc_21:hw6:1".into()].into_iter().collect();
 		assert_eq!(gap_to_show(&gaps, &own_prog, &open, &updated), None);

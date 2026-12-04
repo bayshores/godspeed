@@ -8,7 +8,7 @@ use gpui_kit::{Context, SharedString, Window};
 
 use super::graph::{CachedScene, GraphPage};
 use super::graph_drag::apply_scene_overrides;
-use crate::derive::graph::{Cam, CamFrame, InView, between_cam, cam_on_topic, ease_out_cubic, home_cam, is_near, pitch_of, top_zoom, view_rect, zoomed};
+use crate::derive::graph::{Cam, CamFrame, InView, ZOOM_STEP, between_cam, cam_on_topic, ease_out_cubic, home_cam, is_near, pitch_of, top_zoom, view_rect, zoom_centered, zoomed};
 use crate::derive::graph_figures::{Figures, count_in_view};
 use crate::derive::graph_layout::Sky;
 use crate::records::graph::GraphTopicLink;
@@ -48,7 +48,7 @@ impl GraphPage {
 			};
 			if let Some(target) = target {
 				let from = self.cam.unwrap_or_else(|| home_cam(frame));
-				if cx.reduce_motion() {
+				if cx.reduce_motion() || same_cam(from, target) {
 					self.cam = Some(target);
 					self.flight = None;
 				} else {
@@ -90,13 +90,39 @@ impl GraphPage {
 	/// Starts a smooth flight (or instant jump under reduced motion) to `target`.
 	pub(crate) fn start_flight(&mut self, target: Cam, cx: &mut Context<Self>) {
 		let from = self.cam.or_else(|| self.last_scene.borrow().as_ref().map(|s| home_cam(s.frame))).unwrap_or(target);
-		if cx.reduce_motion() {
+		if cx.reduce_motion() || same_cam(from, target) {
 			self.cam = Some(target);
 			self.flight = None;
 		} else {
 			self.flight = Some(CameraFlight { from, to: target, started: cx.background_executor().now() });
 		}
 		cx.notify();
+	}
+
+	/// Smoothly zooms in one step about the canvas center.
+	pub(crate) fn zoom_in(&mut self, cx: &mut Context<Self>) {
+		self.step_zoom(ZOOM_STEP, cx);
+	}
+
+	/// Smoothly zooms out one step about the canvas center.
+	pub(crate) fn zoom_out(&mut self, cx: &mut Context<Self>) {
+		self.step_zoom(1. / ZOOM_STEP, cx);
+	}
+
+	fn step_zoom(&mut self, factor: f32, cx: &mut Context<Self>) {
+		let target = {
+			let guard = self.last_scene.borrow();
+			guard.as_ref().and_then(|s| {
+				let base = self.flight.map(|f| f.to).or(self.cam).unwrap_or_else(|| home_cam(s.frame));
+				let z_max = top_zoom(s.nn, s.frame);
+				let next = zoom_centered(base, s.frame, factor, z_max);
+				(!same_cam(base, next)).then_some(next)
+			})
+		};
+		if let Some(target) = target {
+			self.pending_flight = None;
+			self.start_flight(target, cx);
+		}
 	}
 
 	/// Flies back out to the whole space.
@@ -172,6 +198,10 @@ impl GraphPage {
 	pub(crate) fn close_panel(&mut self, cx: &mut Context<Self>) {
 		self.pick_topic(None, cx);
 	}
+}
+
+fn same_cam(a: Cam, b: Cam) -> bool {
+	(a.z - b.z).abs() < 1e-4 && (a.x - b.x).abs() < 0.5 && (a.y - b.y).abs() < 0.5
 }
 
 fn topic_target(s: &CachedScene, topic_id: &str) -> Option<Cam> {

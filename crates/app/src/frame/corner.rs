@@ -354,11 +354,7 @@ impl Frame {
 	/// on non-Home pages) stacked directly above `NoticeStack`.
 	pub(super) fn corner_cards_drawn(&self, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
 		let place = self.place.shown();
-		let graph_bar = matches!(place, Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph)) && {
-			let g = self.graph.read(cx);
-			g.chains_open && !g.chain_selection.is_empty()
-		};
-		if corner_cards_held(place) || (matches!(place, Place::Space { page: SpacePage::Files, .. }) && self.files.read(cx).boxes_shown()) || graph_bar {
+		if corner_cards_held(place) || (matches!(place, Place::Space { page: SpacePage::Files, .. }) && self.files.read(cx).boxes_shown()) {
 			return Vec::new();
 		}
 		let data = self.feed.read(cx).data();

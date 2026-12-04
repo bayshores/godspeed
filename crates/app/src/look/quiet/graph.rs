@@ -11,12 +11,12 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, TestSupportExt as _, Window, div, px};
 
-use crate::derive::graph::{CamFrame, nothing_grouped, panel_alone, sorts_next_line};
+use crate::derive::graph::{CamFrame, nothing_grouped, panel_alone, sorts_next_line, top_zoom};
 use crate::derive::graph_figures::{figures_of, rest_lines};
 use crate::derive::graph_layout::{fit_picture, star_pitch};
 use crate::frame::go_to;
 use crate::kit::graph::PAGE;
-use crate::kit::graph::bar::{foot_bar, import_errors};
+use crate::kit::graph::bar::{FootInfo, foot_bar, import_errors};
 use crate::kit::graph::canvas::constellation_canvas;
 use crate::kit::graph::chain_table::chain_table_overlay;
 use crate::kit::graph::panels::{fact_pane, topic_pane};
@@ -113,7 +113,7 @@ fn ready_graph(
 	let alone = has_panel && panel_alone(room_w, room_h);
 
 	let top_h = if top.is_some() { 44. } else { 0. };
-	let foot_h = 44.;
+	let foot_h = 48.;
 	let panel_est_h = if has_panel && !alone { (room_h * 0.36).clamp(180., 320.) } else { 0. };
 	let measured = model.page.read(cx).last_canvas_bounds.get().size;
 	let fallback_w = (room_w - f32::from(pad_x) * 2.).max(240.);
@@ -126,6 +126,7 @@ fn ready_graph(
 
 	let base_scene = cached_scene(model, data, canvas_w, canvas_h, cx);
 	let (cam, scene) = model.page.update(cx, |g, cx| g.current_cam(&base_scene, &data.topic_links, window, cx));
+	let max_zoom = top_zoom(scene.nn, scene.frame);
 	let in_view = if alone { None } else { model.page.read(cx).in_view(&scene.sky, scene.frame, cam, scene.nn, &scene.figures) };
 	let reveal = constellation_reveal(model.scope.as_ref(), &scene.sky, window, cx);
 
@@ -160,7 +161,13 @@ fn ready_graph(
 	};
 
 	let topic_count = data.topics.iter().filter(|t| !t.ungrouped).count();
-	let foot = foot_bar(model, topic_count, data.facts.len(), in_view.as_ref(), data.snapshot.is_some(), pad_x, cx);
+	let zoom = (!alone).then_some((cam, max_zoom));
+	let foot = foot_bar(
+		model,
+		FootInfo { topic_count, fact_count: data.facts.len(), in_view: in_view.as_ref(), can_open_chains: data.snapshot.is_some(), zoom },
+		pad_x,
+		cx,
+	);
 
 	v_flex()
 		.id(root_id)
