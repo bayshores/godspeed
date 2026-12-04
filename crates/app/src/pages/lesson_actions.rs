@@ -381,7 +381,7 @@ impl LessonPage {
 		)
 	}
 
-	fn push_notice(&self, words: String, error: bool, cx: &mut Context<Self>) {
+	pub(super) fn push_notice(&self, words: String, error: bool, cx: &mut Context<Self>) {
 		if let Some(frame) = self.frame.upgrade() {
 			cx.defer(move |cx| {
 				frame.update(cx, |frame, cx| {

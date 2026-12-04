@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::{App, Entity, Hsla, Pixels, ScrollHandle, SharedString};
+use gpui_kit::{App, Entity, Pixels, ScrollHandle, SharedString};
 
 use super::plan::{PlanAt, ProblemsAt};
 use super::turn::TurnParts;
@@ -44,6 +44,7 @@ pub(crate) struct LessonSeen {
 	pub(crate) problem_walked: Option<usize>,
 	pub(crate) problem_scroll: ScrollHandle,
 	pub(crate) end_notes: Option<EndNotesData>,
+	pub(crate) end_notes_arrived: Option<Moment>,
 	pub(crate) in_turn_id: Option<SharedString>,
 	pub(crate) filed_moments: HashMap<SharedString, Moment>,
 	pub(crate) scrolled_up: bool,
@@ -80,7 +81,8 @@ impl LessonSeen {
 			problem_picked: page.homework.problem_picked.clone(),
 			problem_walked: page.homework.problem_walked,
 			problem_scroll: page.homework.problem_scroll.clone(),
-			end_notes: page.homework.end_notes.clone(),
+			end_notes: page.homework.visible_end_notes(&page.waits).cloned(),
+			end_notes_arrived: page.homework.notes_arrived,
 			in_turn_id: page.in_turn_id().cloned(),
 			filed_moments: page.homework.filed_moments.clone(),
 			scrolled_up: page.homework.scrolled_up,
@@ -114,15 +116,13 @@ impl LessonSeen {
 		}
 	}
 
-	pub(crate) fn turn<'a>(&'a self, page: &'a Entity<LessonPage>, docked: bool, changed: Option<Moment>, (space_color, accent): (Option<usize>, Hsla), width: Pixels) -> TurnParts<'a> {
+	pub(crate) fn turn<'a>(&'a self, page: &'a Entity<LessonPage>, docked: bool, changed: Option<Moment>, space_color: Option<usize>, width: Pixels) -> TurnParts<'a> {
 		TurnParts {
 			page,
 			scroll: &self.turn_scroll,
 			waits: &self.waits,
 			failure: self.failure.as_ref(),
-			end_notes: self.end_notes.as_ref(),
 			space_color,
-			accent,
 			view: self.view.clone(),
 			writing: &self.writing,
 			docked: docked.then_some(self.folded),

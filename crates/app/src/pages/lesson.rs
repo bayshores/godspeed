@@ -449,7 +449,7 @@ impl LessonPage {
 	pub(super) fn apply_load(&mut self, load: LessonLoad, cx: &mut Context<Self>) {
 		self.failure = load.failure;
 		// The open problem first, so the record's go-ahead and box words read the current one.
-		self.apply_extras(load.extras, cx);
+		self.apply_extras(load.extras, false, cx);
 		if let Some(record) = load.record {
 			self.apply_record(record, load.running, cx);
 		}
@@ -460,6 +460,8 @@ impl LessonPage {
 	}
 
 	pub(crate) fn apply_record(&mut self, record: LessonRecord, running: bool, cx: &mut Context<Self>) {
+		let first_load = self.blocks.is_empty();
+		let was_end = matches!(&self.waits, Waits::Nothing(Some(NextKey::DoneForToday)));
 		let prev_done = self.done;
 		let prev_turn = self.in_turn_id().cloned();
 		self.title = record.title;
@@ -497,6 +499,11 @@ impl LessonPage {
 			self.waits_changed = Some(Moment::now(cx));
 		}
 		self.refresh_go();
+		let is_end = matches!(&self.waits, Waits::Nothing(Some(NextKey::DoneForToday)));
+		if !first_load && !was_end && is_end {
+			self.homework.reveal_end_notes_at_finish(cx);
+			self.rested_at_end.set(false);
+		}
 		self.show_revealed(cx);
 		if matches!(&self.waits, Waits::Nothing(_))
 			&& let Some(chat_id) = self.chat_id.clone()

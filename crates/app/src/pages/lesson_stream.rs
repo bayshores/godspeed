@@ -116,7 +116,7 @@ impl LessonPage {
 				}
 				match read {
 					Ok(extras) => {
-						page.apply_extras(extras, cx);
+						page.apply_extras(extras, true, cx);
 						cx.notify();
 					}
 					Err(why) => eprintln!("[lesson] could not read extras for {chat_id}: {why}"),

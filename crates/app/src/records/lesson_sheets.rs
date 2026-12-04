@@ -88,12 +88,11 @@ pub(crate) enum NoteKind {
 	Mine,
 }
 
-/// One portrait note card at the end of a lesson.
+/// One vault note chip shown in a lesson's saved-notes strip.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct VaultNoteCard {
 	pub(crate) topic_id: SharedString,
 	pub(crate) name: SharedString,
-	pub(crate) recall: Option<SharedString>,
 	pub(crate) color: SharedString,
 	pub(crate) kind: NoteKind,
 	pub(crate) path: Option<SharedString>,
@@ -257,19 +256,20 @@ pub(crate) fn read_end_notes(app: &gs_services::App, chat_id: &str) -> Option<En
 			return None;
 		}
 	};
-	let obsidian = match vault_status(app) {
-		Ok(status) => status["obsidian"].truthy(),
+	let (obsidian, root) = match vault_status(app) {
+		Ok(status) => (status["obsidian"].truthy(), status["folder"]["path"].non_empty().map(str::to_owned)),
 		Err(err) => {
 			eprintln!("[lesson-sheets] could not read vault status: {err}");
-			false
+			(false, None)
 		}
 	};
-	let data = parse_end_notes(&raw, obsidian);
+	let data = parse_end_notes(&raw, obsidian, root.as_deref());
 	(!data.pages.is_empty()).then_some(data)
 }
 
-/// Parses `{ pages }` from `lesson_vault_notes` into `EndNotesData`.
-pub(crate) fn parse_end_notes(raw: &Json, obsidian: bool) -> EndNotesData {
+/// Parses `{ pages }` from `lesson_vault_notes` into `EndNotesData`, joining relative note paths
+/// onto `vault_root` so clicking a chip opens the file directly in Obsidian or the file browser.
+pub(crate) fn parse_end_notes(raw: &Json, obsidian: bool, vault_root: Option<&str>) -> EndNotesData {
 	let pages: Vec<VaultNoteCard> = raw["pages"]
 		.items()
 		.iter()
@@ -281,13 +281,22 @@ pub(crate) fn parse_end_notes(raw: &Json, obsidian: bool) -> EndNotesData {
 				Some("mine") => NoteKind::Mine,
 				_ => NoteKind::Godspeed,
 			};
+			let path = p["path"].non_empty().map(|rel| {
+				let p = std::path::Path::new(rel);
+				if p.is_absolute() {
+					SharedString::from(rel.to_owned())
+				} else if let Some(root) = vault_root {
+					SharedString::from(std::path::Path::new(root).join(rel).to_string_lossy().into_owned())
+				} else {
+					SharedString::from(rel.to_owned())
+				}
+			});
 			Some(VaultNoteCard {
 				topic_id,
 				name,
-				recall: p["recall"].as_str().filter(|s| !s.trim().is_empty()).map(|s| SharedString::from(s.to_owned())),
 				color: p["color"].shared(),
 				kind,
-				path: p["path"].opt_shared(),
+				path,
 				saving: p["saving"].truthy(),
 			})
 		})
@@ -419,12 +428,14 @@ mod tests {
 				{ "topicId": "t2", "name": "Base rates", "recall": null, "color": "#d97706", "kind": "mine", "path": null, "saving": true }
 			]
 		});
-		let saving = parse_end_notes(&raw, true);
+		let saving = parse_end_notes(&raw, true, Some("/vault"));
 		assert_eq!(saving.pages.len(), 2);
 		assert_eq!(saving.saved_line.as_deref(), Some("Saving to Obsidian"));
+		assert_eq!(saving.pages[0].path.as_deref(), Some("/vault/Prob/Bayes.md"));
 		assert_eq!(saving.pages[1].kind, NoteKind::Mine);
-		let done = parse_end_notes(&json!({ "pages": [raw["pages"][0].clone()] }), false);
+		let done = parse_end_notes(&json!({ "pages": [raw["pages"][0].clone()] }), false, None);
 		assert_eq!(done.saved_line.as_deref(), Some("Saved to notes folder"));
+		assert_eq!(done.pages[0].path.as_deref(), Some("Prob/Bayes.md"));
 	}
 
 	#[test]
@@ -453,5 +464,67 @@ mod tests {
 		assert_eq!(problem_title("3"), "Problem 3");
 		assert_eq!(problem_title("2b"), "Problem 2b");
 		assert_eq!(problem_title("Ex. 4"), "Ex. 4");
+	}
+
+	#[test]
+	fn read_end_notes_resolves_real_obsidian_vault_paths_and_uri() {
+		use gs_base::{clock, config::Paths, fsx::write_text_atomic, ids, time};
+		use gs_json::stringify;
+		use gs_services::vault::change_vault;
+
+		let root = std::env::temp_dir().join(format!("gs-lesson-obsidian-{}", ids::uuid()));
+		let vault = root.join("Vault");
+		std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+		std::fs::create_dir_all(vault.join("MATH 2400")).unwrap();
+		let note_file = vault.join("MATH 2400/Fourier series.md");
+		write_text_atomic(&note_file, "---\ngodspeed: t1\n---\n\nPeriodic decomposition.\n").unwrap();
+
+		let paths = Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.join("res"));
+		let app = gs_services::App::new(paths.clone(), None);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "MATH 2400" })).unwrap()["id"].as_str().unwrap().to_owned();
+		let at = time::iso(clock::now_ms());
+		let graph_dir = paths.spaces.join(&space_id).join("graph");
+		std::fs::create_dir_all(&graph_dir).unwrap();
+		let node = json!({ "id": "f_t1", "name": "Fourier series", "statement": "Fourier series", "createdAt": at, "aliases": [], "provenance": [] });
+		let topics = json!({ "at": at, "topics": [{ "id": "t1", "name": "Fourier series", "members": ["f_t1"] }] });
+		write_text_atomic(&graph_dir.join("nodes.jsonl"), &format!("{}\n", stringify(&node))).unwrap();
+		write_text_atomic(&graph_dir.join("topics.jsonl"), &format!("{}\n", stringify(&topics))).unwrap();
+		change_vault(&app, &json!({ "path": vault.to_string_lossy() })).unwrap();
+
+		let chat_id = app.stores.chats.create_chat("Study", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		app.stores.chats.set_vault_picked(&chat_id, true).unwrap();
+		let details = json!({ "kind": "quiz", "dontKnow": false, "correct": true, "answers": [], "questionText": "Period?", "answeredAt": at });
+		let messages = vec![
+			json!({ "role": "assistant", "id": "m1", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "nodeId": "t1", "type": "check", "question": "Period?" } }], "timestamp": clock::now_ms() }),
+			json!({ "role": "toolResult", "toolCallId": "q1", "toolName": "quiz", "details": details, "isError": false, "timestamp": clock::now_ms() }),
+		];
+		app.stores.chats.save_messages(&chat_id, &messages).unwrap();
+		app.stores
+			.vault_notes
+			.update(|record| {
+				record
+					.as_obj_mut()
+					.unwrap()
+					.get_mut("notes")
+					.unwrap()
+					.as_obj_mut()
+					.unwrap()
+					.insert("t1", json!({ "spaceId": space_id, "path": "MATH 2400/Fourier series.md", "state": "active" }));
+				Ok(())
+			})
+			.unwrap();
+
+		let notes = read_end_notes(&app, &chat_id).expect("saved note from real obsidian sandbox");
+		assert!(notes.obsidian, "vault with .obsidian/ must detect Obsidian");
+		assert_eq!(notes.saved_line.as_deref(), Some("Saved to Obsidian"));
+		assert_eq!(notes.pages.len(), 1);
+		let path = notes.pages[0].path.as_deref().expect("resolved absolute path");
+		assert!(std::path::Path::new(path).is_absolute(), "expected absolute path, got {path}");
+		assert!(std::path::Path::new(path).is_file(), "expected real markdown file on disk at {path}");
+		let uri = crate::os::open::obsidian_open_uri(path);
+		assert!(uri.starts_with("obsidian://open?path="), "bad uri: {uri}");
+		assert!(uri.contains("Fourier%20series.md"), "uri missing encoded file name: {uri}");
+
+		let _ = std::fs::remove_dir_all(&root);
 	}
 }

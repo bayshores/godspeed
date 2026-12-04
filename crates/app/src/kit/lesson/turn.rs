@@ -1,15 +1,14 @@
 //! Your turn's content above the writing row: a waiting question with its answer control and the
-//! stuck keys, or the end notes, and what the writing row is drawn from.
+//! stuck keys, and what the writing row is drawn from.
 
 use std::time::Duration;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, FontWeight, Hsla, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, FontWeight, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::session::turn_cause::{DONT_KNOW, HINT_LINE, SIMPLER_LINE};
 
 use super::choices::choices;
-use super::end_notes::end_notes;
 use super::record::drawn;
 use crate::derive::lesson::Verdict;
 use crate::kit::keys::{self, Key};
@@ -23,7 +22,6 @@ use crate::motion::Travel;
 use crate::pages::lesson::{Answer, Asking, LessonPage, Waits};
 use crate::pages::lesson_state::BoxView;
 use crate::reading::math_line;
-use crate::records::lesson_sheets::EndNotesData;
 use crate::writing::{TypedMath, WritingBox};
 use crate::look::fonts::display_face;
 
@@ -35,12 +33,8 @@ pub(crate) struct TurnParts<'a> {
 	pub(crate) waits: &'a Waits,
 	/// Error line from the last failed turn or refused input.
 	pub(crate) failure: Option<&'a SharedString>,
-	/// End-of-lesson vault notes shown at the last topic when notes arrive.
-	pub(crate) end_notes: Option<&'a EndNotesData>,
 	/// Active space color index for `.lh-sheet` bottom lips and focused well accent.
 	pub(crate) space_color: Option<usize>,
-	/// Space accent color for end-of-lesson note bands.
-	pub(crate) accent: Hsla,
 	pub(crate) view: BoxView,
 	pub(crate) writing: &'a Entity<WritingBox>,
 	/// Docked at the page's foot, with the key that folds it to its well.
@@ -51,25 +45,21 @@ pub(crate) struct TurnParts<'a> {
 	pub(crate) width: Pixels,
 }
 
-/// What waits above the writing row, coming in as it changes: a question with its answer control,
-/// or with nothing asked only the end notes. None when there is nothing.
+/// What waits above the writing row, coming in as it changes: a question with its answer control.
+/// None when nothing is asked.
 pub(crate) fn above(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let body: Vec<AnyElement> = match parts.waits {
-		Waits::Asking(asking) => {
-			// Docked, the key that folds the question sits beside its first line, or alone once folded.
-			let fold = parts.docked.map(|folded| {
-				let page = parts.page.clone();
-				let icon = PixelIcon::new(PixelGlyph::Chevron).rotate(if folded { 270 } else { 90 });
-				keys::icon("lesson", "fold", icon, if folded { "Show the question" } else { "Fold the question" }, cx).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_fold))
-			});
-			if parts.docked == Some(true) {
-				let bar = cx.look().tokens.size.bar_key;
-				return Some(h_flex().w_full().min_h(bar).child(div().flex_1()).children(fold).into_any_element());
-			}
-			asking_parts(parts, asking, fold, window, cx)
-		}
-		Waits::Nothing(_) => parts.end_notes.map(|notes| end_notes(notes, parts.accent, cx)).into_iter().collect(),
-	};
+	let Waits::Asking(asking) = parts.waits else { return None };
+	// Docked, the key that folds the question sits beside its first line, or alone once folded.
+	let fold = parts.docked.map(|folded| {
+		let page = parts.page.clone();
+		let icon = PixelIcon::new(PixelGlyph::Chevron).rotate(if folded { 270 } else { 90 });
+		keys::icon("lesson", "fold", icon, if folded { "Show the question" } else { "Fold the question" }, cx).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_fold))
+	});
+	if parts.docked == Some(true) {
+		let bar = cx.look().tokens.size.bar_key;
+		return Some(h_flex().w_full().min_h(bar).child(div().flex_1()).children(fold).into_any_element());
+	}
+	let body = asking_parts(parts, asking, fold, window, cx);
 	if body.is_empty() {
 		return None;
 	}

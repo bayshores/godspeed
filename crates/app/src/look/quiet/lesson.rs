@@ -202,13 +202,12 @@ fn reading_sheet(parts: &Parts<'_>, turn_w: Option<Pixels>, window: &mut Window,
 	// short window it steps aside for any waiting question (`question_alone`).
 	let room = *parts.measured.read(cx);
 	let asking = matches!(seen.waits, Waits::Asking(_));
-	let waits_above = asking || seen.end_notes.is_some();
-	let floor = if waits_above { room.foot - f32::from(seen.turn_scroll.bounds().size.height) + f32::from(asked_floor(&seen.turn_scroll)) } else { room.foot };
+	let floor = if asking { room.foot - f32::from(seen.turn_scroll.bounds().size.height) + f32::from(asked_floor(&seen.turn_scroll)) } else { room.foot };
 	let alone = question_alone(seen, window).is_some();
 	let talk_min = if alone { 0. } else { TALK_MIN_H };
 	let cap = (room.area - SHEET_EDGES - talk_min).max(floor);
 	let panel = turn_w.map(|width| {
-		let panel = turn_panel(&seen.turn(&parts.model.page, parts.narrow, parts.changed, (parts.space_color, parts.accent), width), window, cx);
+		let panel = turn_panel(&seen.turn(&parts.model.page, parts.narrow, parts.changed, parts.space_color, width), window, cx);
 		let glide = row_glide(START_GLIDE, false, window, cx);
 		let offset = offset(&glide, window, cx);
 		v_flex()
@@ -246,7 +245,7 @@ fn reading_sheet(parts: &Parts<'_>, turn_w: Option<Pixels>, window: &mut Window,
 /// the writing row with Start together in the middle of the room.
 fn unstarted_sheet(parts: &Parts<'_>, plan: Option<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let column_w = px((parts.geom.pair_w - 2. * SHEET_SIDE).min(MEASURE));
-	let panel = turn_panel(&parts.seen.turn(&parts.model.page, parts.narrow, parts.changed, (parts.space_color, parts.accent), column_w), window, cx);
+	let panel = turn_panel(&parts.seen.turn(&parts.model.page, parts.narrow, parts.changed, parts.space_color, column_w), window, cx);
 	let glide = row_glide(START_GLIDE, true, window, cx);
 	let row = div().w_full().on_children_prepainted(measure_from(&glide)).child(panel);
 	let group = v_flex().w_full().max_w(px(MEASURE)).mx_auto().gap(px(24.)).children(plan).child(row);
@@ -292,7 +291,7 @@ fn side_by_side(parts: &Parts<'_>, window: &mut Window, cx: &mut App) -> AnyElem
 	let reading = reading_sheet(parts, (parts.place != TurnPlace::Beside).then_some(column_w), window, cx).id(sheet_id()).flex_1().h_full().test_support();
 	let turn = (turn_share > 0.).then(|| {
 		let content = if parts.place == TurnPlace::Beside {
-			let panel = turn_panel(&parts.seen.turn(&parts.model.page, false, parts.changed, (parts.space_color, parts.accent), px(turn_w - 2. * SHEET_SIDE)), window, cx);
+			let panel = turn_panel(&parts.seen.turn(&parts.model.page, false, parts.changed, parts.space_color, px(turn_w - 2. * SHEET_SIDE)), window, cx);
 			let risen = if motion.from == BookMode::Shut { motion.rise } else { 1. };
 			lesson_sheet(parts.space_color, cx)
 				.id(reg_fills("lesson:turn-sheet", "reaches the lesson sheet's foot beside it"))

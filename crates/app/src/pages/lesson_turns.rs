@@ -313,6 +313,7 @@ impl LessonPage {
 	}
 
 	pub(super) fn dispatch_turn_input(&mut self, input: ChatInput, drafts: Vec<DraftAttachment>, cause: TurnCause, cx: &mut Context<Self>) {
+		self.homework.dismiss_notes_on_send();
 		let Some(app) = self.app.clone() else {
 			self.begin_local_work(cause, cx);
 			return;
