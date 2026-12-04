@@ -8,12 +8,12 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 
-use gpui_kit::component::text::{RangeHighlight, TextView, TextViewMotion, TextViewState, TextViewStyle};
+use gpui_kit::component::text::{RangeHighlight, RenderedText, TextView, TextViewMotion, TextViewState, TextViewStyle};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, Hsla, Pixels, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, TestSupportExt as _, Window, div, px};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
-use super::bold_mark::bold_ranges;
+use super::bold_mark::{BoldSpans, bold_source_ranges};
 use super::cite::{Source, SourceMarks, number_marks, whole_marks};
 use super::code_copy;
 use super::code_lines;
@@ -91,8 +91,11 @@ pub(crate) struct TeacherText {
 	found: Vec<Range<usize>>,
 	searched: usize,
 	at: Option<usize>,
-	/// Memoized `(shown_len, rendered_len, mark_color, find_count, find_at)` to avoid highlight loops.
-	highlight_sig: Option<(usize, usize, Hsla, usize, Option<usize>)>,
+	/// The bold spans of the parsed source, for the formulas and source marks among them.
+	bold: Arc<BoldSpans>,
+	/// What the highlights were last made from: the parse, the band's color and Find's place.
+	/// Setting them tells the view, which tells this text again, so the same ones are set once.
+	highlight_sig: Option<(RenderedText, Hsla, Option<usize>)>,
 	reveal: Option<Reveal>,
 	_cursor_blink: Task<()>,
 	_opening: Task<()>,
@@ -133,10 +136,7 @@ impl TeacherText {
 			text.highlight(cx);
 			cx.notify();
 		});
-		let _look = cx.observe_global::<Look>(|text, cx| {
-			text.highlight_sig = None;
-			text.highlight(cx);
-		});
+		let _look = cx.observe_global::<Look>(|text, cx| text.highlight(cx));
 		let mut this = Self {
 			state,
 			written: text.to_owned(),
@@ -153,6 +153,7 @@ impl TeacherText {
 			found: Vec::new(),
 			searched: 0,
 			at: None,
+			bold: Arc::default(),
 			highlight_sig: None,
 			reveal,
 			_cursor_blink: Task::ready(()),
@@ -161,6 +162,8 @@ impl TeacherText {
 			_look,
 		};
 		this.sync_cursor_blink(cx);
+		// A short text is parsed as its view is made, before anything observes it.
+		this.highlight(cx);
 		this
 	}
 
@@ -295,12 +298,16 @@ impl TeacherText {
 		let rendered = self.state.read(cx).rendered_text();
 		let tokens = &cx.look().tokens;
 		let (mark_bg, find_tone) = (tokens.surface.highlight, tokens.status.soon);
-		let sig = (self.shown.len(), rendered.len(), mark_bg, self.found.len(), self.at);
-		if self.highlight_sig == Some(sig) {
+		let sig = (rendered.clone(), mark_bg, self.at);
+		if self.highlight_sig.as_ref() == Some(&sig) {
 			return;
 		}
 		self.highlight_sig = Some(sig);
-		let mut highlights: Vec<RangeHighlight> = bold_ranges(&self.shown, rendered.as_str()).into_iter().map(|range| RangeHighlight::new(range, mark_bg)).collect();
+		// The spans are read from the source this parse rendered, so they index it whatever has
+		// streamed in since.
+		let bold = bold_source_ranges(rendered.source());
+		let mut highlights: Vec<RangeHighlight> = bold.iter().filter_map(|span| rendered.range_for_source(span.clone())).map(|range| RangeHighlight::new(range, mark_bg)).collect();
+		self.bold.set(bold);
 		let at = self.at;
 		highlights.extend(
 			self.found
@@ -356,11 +363,12 @@ impl Render for TeacherText {
 				.inline_code_style(code_lines::inline_style(cx.look().tokens.surface.hover, body))
 				.code_block_actions(move |block, window, cx| div().relative().child(code_copy::actions(owner, block, window, cx)).children(numbered.then(|| code_lines::numbers(block, window, cx)).flatten())),
 			&self.math,
+			&self.bold,
 			Some(self.width.clone()),
 			owner,
 		);
 		let view = view
-			.plugin(SourceMarks(self.marks.clone()))
+			.plugin(SourceMarks { opened: self.marks.clone(), bold: self.bold.clone() })
 			.plugin(MermaidDiagram::new(owner, cx.weak_entity(), self.width.clone(), self.finished));
 		let view = match self.reveal.clone() {
 			Some(reveal) => view.on_reveal(move |bounds, window, cx| reveal(bounds, window, cx)),

@@ -1,7 +1,9 @@
 //! Source marks in the teacher's text. The teacher writes `[[<file id>/<place>/<file name>]]` or a
 //! web address in double brackets after a sentence (gs-core reads the marks). Each source renders as
 //! a borderless superscript `font-ui` number (`0.7em`) in `tokens.active_spot` with `110ms` subtle
-//! hover tint (`globals.css:876-893, 943-945`).
+//! hover tint.
+
+use std::sync::Arc;
 
 use gpui_kit::component::text::{InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast};
 use gpui_kit::prelude::*;
@@ -9,6 +11,7 @@ use gpui_kit::{App, TestSupportExt as _, Window, div, px, relative};
 use gs_core::messages::citations::{CiteMark, replace_cite_marks};
 use tokio::sync::mpsc::UnboundedSender;
 
+use super::bold_mark::{BoldSpans, on_bold_band};
 use crate::look::ActiveLook as _;
 use crate::motion::{self, Travel};
 
@@ -76,8 +79,13 @@ pub(crate) fn whole_marks(text: &str) -> &str {
 	}
 }
 
-/// Draws each numbered tag as a borderless superscript `font-ui` number (`0.7em`) in `active_spot`.
-pub(crate) struct SourceMarks(pub(crate) UnboundedSender<usize>);
+/// Draws each numbered tag as a borderless superscript `font-ui` number (`0.7em`) in `active_spot`,
+/// on the highlighter band where it lies in one of `bold`'s spans. A clicked one sends its number
+/// to `opened`.
+pub(crate) struct SourceMarks {
+	pub(crate) opened: UnboundedSender<usize>,
+	pub(crate) bold: Arc<BoldSpans>,
+}
 
 impl MarkdownPlugin for SourceMarks {
 	fn name(&self) -> &str {
@@ -93,7 +101,7 @@ impl MarkdownPlugin for SourceMarks {
 
 	fn render_inline(&self, node: &MarkdownNode, context: &InlineRenderContext, window: &mut Window, cx: &mut App) -> Option<InlineElement> {
 		let number = *node.data::<usize>()?;
-		let opened = self.0.clone();
+		let opened = self.opened.clone();
 		let hovered_state = window.use_keyed_state(("source-mark-hover", number), cx, |_, _| false);
 		let hovered = *hovered_state.read(cx);
 		let (ui_font, spot, fg, hover_mv) = {
@@ -136,7 +144,7 @@ impl MarkdownPlugin for SourceMarks {
 				}
 			});
 		let outer = div().ml(px(1.)).h(px(outer_h)).flex().items_start().child(mark);
-		Some(InlineElement::new(outer).with_baseline(px(outer_h - 1.)))
+		Some(on_bold_band(outer, px(outer_h), px(outer_h - 1.), self.bold.hold(node), context, window, cx))
 	}
 }
 

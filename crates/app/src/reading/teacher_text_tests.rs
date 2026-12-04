@@ -10,6 +10,7 @@ use gpui_kit::{AnyWindowHandle, Context, Entity, HeadlessAppContext, ScrollHandl
 use super::teacher_text::{STREAM_CURSOR_BLINK_MS, SourceOpened, TeacherText, FoundAgain, reveal_in, stream_cursor_visible};
 use crate::headless;
 use crate::kit::reg;
+use crate::look::ActiveLook as _;
 
 /// The text in a scrolling column, as the lesson draws a passage.
 struct Column {
@@ -219,4 +220,49 @@ fn streaming_block_cursor_renders_while_streaming_and_disappears_on_finish() {
 	cx.update(|cx| teacher.update(cx, TeacherText::finish));
 	settle(&mut cx, window);
 	assert!(!has_cursor(&mut cx), "finished TeacherText must remove the streaming block cursor");
+}
+
+/// The first and last row of `picture` whose pixel in the column at `x` is `tone`.
+fn rows_in(picture: &headless::Picture, x: gpui_kit::Pixels, tone: gpui_kit::Rgba) -> Option<(u32, u32)> {
+	let column = (f32::from(x) * picture.scale).round() as u32;
+	let is_tone = |row: &u32| {
+		let pixel = picture.image.get_pixel(column, *row).0;
+		[tone.r, tone.g, tone.b].iter().zip(pixel).all(|(want, got)| ((want * 255.).round() as i32 - i32::from(got)).abs() <= 2)
+	};
+	let mut rows = (0..picture.image.height()).filter(is_tone);
+	let first = rows.next()?;
+	Some((first, rows.next_back().unwrap_or(first)))
+}
+
+#[test]
+fn the_band_behind_bold_words_runs_unbroken_through_a_formula_among_them() {
+	let mut cx = headless::context();
+	let (window, _, _) = open(&mut cx, "1. **Ask what has to change at $t = 2$.** Then $x$ stays.", 200.);
+	let (bands, formulas) = cx
+		.update_window(window, |_, window, _| {
+			let bounds = |found: Vec<gpui_kit::test::ElementSnapshot>| found.iter().map(|one| one.bounds()).collect::<Vec<_>>();
+			(bounds(window.find_all(reg("reading:bold-band"))), bounds(window.find_all("txt:math")))
+		})
+		.unwrap();
+	assert_eq!(formulas.len(), 2);
+	assert_eq!(bands.len(), 1, "only the formula among the bold words lies on the band");
+	let (band, formula) = (bands[0], formulas.iter().min_by(|a, b| f32::from(a.left()).total_cmp(&f32::from(b.left()))).unwrap());
+	assert_eq!((band.left(), band.right()), (formula.left(), formula.right()), "the band is as wide as its formula");
+	let tone = cx.update(|cx| gpui_kit::Rgba::from(cx.look().tokens.surface.highlight));
+	let picture = headless::picture(&mut cx, window, "bold-band");
+	let under_formula = rows_in(&picture, band.left() + px(1.), tone).expect("no band behind the formula");
+	assert_eq!(rows_in(&picture, band.left() - px(2.), tone), Some(under_formula), "the band behind the words before the formula ends at other rows");
+	assert_eq!(rows_in(&picture, band.right() + px(1.), tone), Some(under_formula), "the band behind the full stop after the formula ends at other rows");
+}
+
+#[test]
+fn a_source_mark_among_bold_words_lies_on_the_band_and_one_after_them_does_not() {
+	let mut cx = headless::context();
+	let text = "**Bayes' rule [[f_0123456789ab/p. 12/Week 6 slides.pdf]] holds.** So does this [[https://example.com/x]].";
+	let (window, _, _) = open(&mut cx, text, 200.);
+	let (bands, first) = cx
+		.update_window(window, |_, window, _| (window.find_all(reg("reading:bold-band")), window.find_all(("source-mark", 1_usize))[0].bounds()))
+		.unwrap();
+	assert_eq!(bands.len(), 1);
+	assert!(bands[0].bounds().left() <= first.left() && first.right() <= bands[0].bounds().right(), "the band is not behind the first mark");
 }

@@ -15,6 +15,7 @@ use gpui_kit::component::text::{
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Pixels, SharedString, TestSupportExt as _, WeakEntity, Window, canvas, div, px};
 
+use super::bold_mark::{BoldSpans, on_bold_band};
 use super::repair::{repair_math_for_display, transform_math_delimiters};
 use crate::math::{Formula, Laid, Placement, lay_out};
 
@@ -35,11 +36,12 @@ impl MathTally {
 	}
 }
 
-/// `view` with its math drawn, and what became of each formula noted in `tally`. When `width` is
+/// `view` with its math drawn, and what became of each formula noted in `tally`. A formula in a
+/// line that lies in one of `bold`'s spans is drawn on the highlighter band. When `width` is
 /// supplied, inline formulas scale to stay inside that measured column width. `owner` keeps scroll
 /// element ids distinct across passages in the same window.
-pub(crate) fn with_math(view: TextView, tally: &Arc<MathTally>, width: Option<Arc<AtomicU32>>, owner: u64) -> TextView {
-	view.plugin(InlineMath { tally: tally.clone(), width, owner }).plugin(DisplayMath { tally: tally.clone(), owner })
+pub(crate) fn with_math(view: TextView, tally: &Arc<MathTally>, bold: &Arc<BoldSpans>, width: Option<Arc<AtomicU32>>, owner: u64) -> TextView {
+	view.plugin(InlineMath { tally: tally.clone(), bold: bold.clone(), width, owner }).plugin(DisplayMath { tally: tally.clone(), owner })
 }
 
 /// A column's measured width, kept under `key` across frames, for `width_sensor` to write and
@@ -135,7 +137,7 @@ fn line_with_math(id: ElementId, raw: SharedString, width: Option<Arc<AtomicU32>
 	id.hash(&mut hasher);
 	let owner = hasher.finish();
 	let prepared = prepare_math_markdown(raw.as_ref());
-	with_math(TextView::markdown(id, prepared), &Arc::default(), width, owner)
+	with_math(TextView::markdown(id, prepared), &Arc::default(), &Arc::default(), width, owner)
 }
 
 /// Lays a formula out and notes how it went. The node's text stays the formula's source with its
@@ -153,6 +155,7 @@ const DISPLAY: &str = "display-math";
 
 struct InlineMath {
 	tally: Arc<MathTally>,
+	bold: Arc<BoldSpans>,
 	width: Option<Arc<AtomicU32>>,
 	owner: u64,
 }
@@ -179,13 +182,13 @@ impl MarkdownPlugin for InlineMath {
 		formula_node(INLINE, &math.value, Placement::Inline, node, cx, &self.tally)
 	}
 
-	fn render_inline(&self, node: &MarkdownNode, context: &InlineRenderContext, window: &mut Window, _: &mut App) -> Option<InlineElement> {
+	fn render_inline(&self, node: &MarkdownNode, context: &InlineRenderContext, window: &mut Window, cx: &mut App) -> Option<InlineElement> {
 		// Without an element the view shows the node's text, the formula's source.
 		let laid = node.data::<Result<Laid, String>>()?.as_ref().ok()?;
 		let place = node.source_range().map_or(0, |r| r.start);
 		let formula = Formula::fitting(laid.clone(), context.font_size(), self.max_width(window), context.text_style().color, self.owner, place);
-		let baseline = formula.baseline();
-		Some(InlineElement::new(formula).with_baseline(baseline))
+		let (height, baseline) = (formula.box_height(), formula.baseline());
+		Some(on_bold_band(formula, height, baseline, self.bold.hold(node), context, window, cx))
 	}
 }
 
