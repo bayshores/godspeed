@@ -174,6 +174,7 @@ impl LessonPage {
 	}
 
 	pub(super) fn send_steer(&mut self, words: SharedString, cx: &mut Context<Self>) {
+		self.homework.dismiss_notes_on_send();
 		let Some(app) = self.app.clone() else {
 			// Fixed-snapshot test mode: record steer step locally.
 			self.steps.push(SharedString::from("Read your note"));
@@ -245,6 +246,7 @@ impl LessonPage {
 	}
 
 	pub(super) fn send_continue(&mut self, stop_of: Option<SharedString>, cx: &mut Context<Self>) {
+		self.homework.dismiss_notes_on_send();
 		let Some(app) = self.app.clone() else {
 			self.begin_local_work(TurnCause::Next, cx);
 			return;

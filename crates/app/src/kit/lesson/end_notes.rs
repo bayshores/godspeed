@@ -10,6 +10,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, SharedString, TestSupportExt as _, Window, div, px, rgb};
 
+use super::book::BLOCKS_APART;
 use crate::kit::files_tab::model::file_browser_name;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pixel;
@@ -25,9 +26,6 @@ use crate::motion::moment::Moment;
 use crate::motion::swap::Swap;
 use crate::pages::lesson::LessonPage;
 use crate::records::lesson_sheets::{EndNotesData, NoteKind, VaultNoteCard};
-
-/// Spacing above the strip inside the reading column, matching `BLOCKS_APART`.
-const STRIP_TOP: f32 = 20.;
 
 /// Renders the glided Obsidian / notes-folder strip at the end of the reading column.
 /// Collapses smoothly to zero height when hidden so it takes no space until notes are shown.
@@ -117,7 +115,7 @@ fn end_notes_strip(
 		.child(row)
 		.test_support();
 
-	v_flex().w_full().pt(px(STRIP_TOP)).opacity(opacity).child(strip).into_any_element()
+	v_flex().w_full().pt(px(BLOCKS_APART)).opacity(opacity).child(strip).into_any_element()
 }
 
 fn note_chip(

@@ -28,7 +28,7 @@ use crate::pages::lesson::{Block, LessonModel, LessonPage};
 
 pub(crate) const MEASURE: f32 = 760.;
 const STEPS_APART: f32 = 40.;
-const BLOCKS_APART: f32 = 20.;
+pub(super) const BLOCKS_APART: f32 = 20.;
 /// What waits over the writing row keeps at least this much of itself in sight.
 const ASKED_MIN_H: f32 = 120.;
 

@@ -281,16 +281,7 @@ pub(crate) fn parse_end_notes(raw: &Json, obsidian: bool, vault_root: Option<&st
 				Some("mine") => NoteKind::Mine,
 				_ => NoteKind::Godspeed,
 			};
-			let path = p["path"].non_empty().map(|rel| {
-				let p = std::path::Path::new(rel);
-				if p.is_absolute() {
-					SharedString::from(rel.to_owned())
-				} else if let Some(root) = vault_root {
-					SharedString::from(std::path::Path::new(root).join(rel).to_string_lossy().into_owned())
-				} else {
-					SharedString::from(rel.to_owned())
-				}
-			});
+			let path = p["path"].non_empty().and_then(|rel| super::files_ops::resolve_vault_note_path(rel, vault_root));
 			Some(VaultNoteCard {
 				topic_id,
 				name,
@@ -305,7 +296,7 @@ pub(crate) fn parse_end_notes(raw: &Json, obsidian: bool, vault_root: Option<&st
 	EndNotesData { pages, saved_line, obsidian }
 }
 
-/// The line under end-of-lesson note cards.
+/// The status line in the saved-notes strip header.
 pub(crate) fn saved_status_line(pages: &[VaultNoteCard], obsidian: bool) -> Option<String> {
 	if pages.is_empty() {
 		return None;
@@ -435,7 +426,7 @@ mod tests {
 		assert_eq!(saving.pages[1].kind, NoteKind::Mine);
 		let done = parse_end_notes(&json!({ "pages": [raw["pages"][0].clone()] }), false, None);
 		assert_eq!(done.saved_line.as_deref(), Some("Saved to notes folder"));
-		assert_eq!(done.pages[0].path.as_deref(), Some("Prob/Bayes.md"));
+		assert!(done.pages[0].path.is_none(), "relative path without a vault root must not stay clickable");
 	}
 
 	#[test]

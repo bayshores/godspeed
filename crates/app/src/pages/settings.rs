@@ -542,7 +542,7 @@ impl SettingsPage {
 		let Some(vault) = self.record.ready().and_then(|s| s.vault.as_ref()) else { return };
 		let Some(folder) = &vault.folder else { return };
 		let path = folder.path.as_ref();
-		let res = if vault.obsidian { crate::os::open::open_in_obsidian(path) } else { reveal_or_open_path(path, true) };
+		let res = crate::records::files_ops::open_vault_path(path, vault.obsidian);
 		if let Err(err) = res {
 			self.vault_error = Some(err.into());
 			cx.notify();

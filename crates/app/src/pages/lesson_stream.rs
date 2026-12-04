@@ -105,6 +105,7 @@ impl LessonPage {
 	/// Refreshes end-of-lesson vault notes and open problem extras without reloading the full chat.
 	pub(super) fn reload_extras(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
+		self.homework.notes_reload_pending = true;
 		let id = chat_id.to_string();
 		self._extras = bridge::read(
 			cx,
@@ -114,6 +115,7 @@ impl LessonPage {
 				if page.chat_id.as_ref() != Some(&chat_id) {
 					return;
 				}
+				page.homework.notes_reload_pending = false;
 				match read {
 					Ok(extras) => {
 						page.apply_extras(extras, true, cx);

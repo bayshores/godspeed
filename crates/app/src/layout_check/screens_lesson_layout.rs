@@ -260,8 +260,7 @@ fn check_printed_problem_visual_jump() {
 
 fn check_end_notes_strip_in_scroll() {
 	// 4. End-of-lesson Obsidian strip sits inside the reading scroll (not pinned in lesson:turn)
-	// across all 4 widths + reduced motion, hides mid-lesson for earlier saved notes, and glides
-	// shut on dismiss or after sending a message.
+	// across all 4 widths + reduced motion, and scrolls out of view when reading earlier steps.
 	for reduce_motion in [false, true] {
 		for (window_width, expected_width) in WIDTHS {
 			let (mut cx, window, frame) = open_in(size(px(window_width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
@@ -391,8 +390,25 @@ fn check_end_notes_lifecycle_and_motion() {
 		);
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "dismissed end-notes asks frames at rest");
 
-		// A fresh live save re-appears, then sending one message hides it cleanly.
+		// Re-sending the same unchanged notes payload does not re-open a dismissed strip.
 		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_end_notes_live(Some(sample_saved_end_notes()), cx)));
+		settle(&mut cx, window);
+		assert!(
+			cx.update_window(window, |_, window, _| window.try_find(reg("lesson:end-notes")).is_none()).unwrap(),
+			"unchanged notes payload must not re-open a dismissed strip"
+		);
+
+		// A fresh live save with a newly saved note re-appears, then sending one message hides it cleanly.
+		let mut updated_notes = sample_saved_end_notes();
+		updated_notes.pages.push(VaultNoteCard {
+			topic_id: SharedString::from("t_laplace"),
+			name: SharedString::from("Laplace transforms"),
+			color: SharedString::from("#7a5cc7"),
+			kind: NoteKind::Godspeed,
+			path: Some(SharedString::from("/vault/Math/Laplace transforms.md")),
+			saving: false,
+		});
+		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_end_notes_live(Some(updated_notes), cx)));
 		settle(&mut cx, window);
 		assert!(
 			cx.update_window(window, |_, window, _| window.try_find(reg("lesson:end-notes")).is_some()).unwrap(),

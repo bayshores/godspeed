@@ -302,8 +302,9 @@ fn load_topic_notes(app: &gs_services::App, space_id: &str) -> (HashMap<SharedSt
 	for note in raw["notes"].items() {
 		let Some(topic_id) = note["topicId"].opt_shared() else { continue };
 		let Some(rel) = note["path"].non_empty() else { continue };
-		let full = if Path::new(rel).is_absolute() { rel.to_owned() } else { Path::new(root).join(rel).to_string_lossy().into_owned() };
-		map.insert(topic_id, SharedString::from(full));
+		if let Some(full) = super::files_ops::resolve_vault_note_path(rel, Some(root)) {
+			map.insert(topic_id, full);
+		}
 	}
 	(map, obsidian)
 }

@@ -35,6 +35,9 @@ pub(crate) struct LessonHomework {
 	pub(crate) notes_live: bool,
 	/// When the notes strip arrived live during this visit, for its fade-in; None when opened at rest.
 	pub(crate) notes_arrived: Option<Moment>,
+	/// True while a live `VaultNotesChanged` reload is in flight, so a concurrent full chat reload
+	/// cannot overwrite `end_notes` and swallow the live diff before `reload_extras` lands.
+	pub(crate) notes_reload_pending: bool,
 	/// When each task id was released from Your turn into the reading column, for 220 ms glide.
 	pub(crate) filed_moments: HashMap<SharedString, Moment>,
 	/// True while the learner is scrolled above rest, showing the Quiet jump-to-end key.
@@ -60,6 +63,7 @@ impl LessonHomework {
 			notes_dismissed: false,
 			notes_live: false,
 			notes_arrived: None,
+			notes_reload_pending: false,
 			filed_moments: HashMap::new(),
 			scrolled_up: false,
 			thinking_all: None,
@@ -78,6 +82,7 @@ impl LessonHomework {
 		self.notes_dismissed = false;
 		self.notes_live = false;
 		self.notes_arrived = None;
+		self.notes_reload_pending = false;
 		self.filed_moments.clear();
 		self.scrolled_up = false;
 		self.thinking_all = None;
@@ -151,10 +156,21 @@ impl LessonPage {
 		}
 		self.homework.open_problem = extras.open_problem;
 		self.homework.problem_list = extras.problem_list;
-		if live_vault_update && extras.end_notes != self.homework.end_notes {
+		self.apply_end_notes(extras.end_notes, live_vault_update, cx);
+		self.maybe_load_problem_piece(cx);
+	}
+
+	/// Applies updated vault notes, gliding the strip in when a live `VaultNotesChanged` read
+	/// delivers new or changed notes. Skips overwriting during a non-live reload while a live
+	/// vault reload is already in flight so the live diff is never swallowed.
+	pub(super) fn apply_end_notes(&mut self, notes: Option<EndNotesData>, live_vault_update: bool, cx: &mut Context<Self>) {
+		if !live_vault_update && self.homework.notes_reload_pending {
+			return;
+		}
+		if live_vault_update && notes != self.homework.end_notes {
 			let was_visible = self.homework.visible_end_notes(&self.waits).is_some();
-			let has_notes = extras.end_notes.as_ref().is_some_and(|n| !n.pages.is_empty());
-			self.homework.end_notes = extras.end_notes;
+			let has_notes = notes.as_ref().is_some_and(|n| !n.pages.is_empty());
+			self.homework.end_notes = notes;
 			if has_notes {
 				self.homework.notes_dismissed = false;
 				self.homework.notes_live = true;
@@ -164,26 +180,19 @@ impl LessonPage {
 				}
 			}
 		} else {
-			self.homework.end_notes = extras.end_notes;
+			self.homework.end_notes = notes;
 		}
-		self.maybe_load_problem_piece(cx);
 	}
 
 	/// Dismisses the saved-notes strip at the foot of the reading column.
 	pub(crate) fn dismiss_end_notes(&mut self, cx: &mut Context<Self>) {
-		self.homework.notes_dismissed = true;
-		self.homework.notes_live = false;
+		self.homework.dismiss_notes_on_send();
 		cx.notify();
 	}
 
 	/// Opens a saved lesson note in Obsidian, or reveals it in the system file browser.
 	pub(crate) fn open_end_note(&mut self, path: SharedString, obsidian: bool, cx: &mut Context<Self>) {
-		let res = if obsidian {
-			crate::os::open::open_in_obsidian(path.as_ref())
-		} else {
-			crate::records::files_ops::reveal_or_open_path(path.as_ref(), true)
-		};
-		if let Err(err) = res {
+		if let Err(err) = crate::records::files_ops::open_vault_path(path.as_ref(), obsidian) {
 			self.push_notice(err, true, cx);
 		}
 	}
@@ -341,20 +350,10 @@ impl LessonPage {
 		cx.notify();
 	}
 
-	/// Test-only helper: delivers vault notes as a live update to exercise arrive/swap motion.
+	/// Test-only helper: delivers vault notes through the same live-update transition as `VaultNotesChanged`.
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn set_fixture_end_notes_live(&mut self, notes: Option<EndNotesData>, cx: &mut Context<Self>) {
-		let was_visible = self.homework.visible_end_notes(&self.waits).is_some();
-		let has_notes = notes.as_ref().is_some_and(|n| !n.pages.is_empty());
-		self.homework.end_notes = notes;
-		if has_notes {
-			self.homework.notes_dismissed = false;
-			self.homework.notes_live = true;
-			if !was_visible {
-				self.homework.notes_arrived = Some(Moment::now(cx));
-				self.rested_at_end.set(false);
-			}
-		}
+		self.apply_end_notes(notes, true, cx);
 		cx.notify();
 	}
 
