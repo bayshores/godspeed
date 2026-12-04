@@ -422,7 +422,8 @@ mod tests {
 		let saving = parse_end_notes(&raw, true, Some("/vault"));
 		assert_eq!(saving.pages.len(), 2);
 		assert_eq!(saving.saved_line.as_deref(), Some("Saving to Obsidian"));
-		assert_eq!(saving.pages[0].path.as_deref(), Some("/vault/Prob/Bayes.md"));
+		// Compared as a path: Windows joins the two parts with a backslash.
+		assert_eq!(saving.pages[0].path.as_deref().map(std::path::Path::new), Some(std::path::Path::new("/vault").join("Prob/Bayes.md").as_path()));
 		assert_eq!(saving.pages[1].kind, NoteKind::Mine);
 		let done = parse_end_notes(&json!({ "pages": [raw["pages"][0].clone()] }), false, None);
 		assert_eq!(done.saved_line.as_deref(), Some("Saved to notes folder"));
