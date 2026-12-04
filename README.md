@@ -6,7 +6,6 @@
 
 <p align="center">
   <a href="https://github.com/bayshores/godspeed/releases/latest/download/godspeed-mac-apple-silicon.dmg"><img src="https://img.shields.io/badge/Mac_(Apple_chip)-2a2a2a?style=for-the-badge" alt="Download for Mac with an Apple chip"></a>
-  <a href="https://github.com/bayshores/godspeed/releases/latest/download/godspeed-mac-intel.dmg"><img src="https://img.shields.io/badge/Mac_(Intel)-2a2a2a?style=for-the-badge" alt="Download for Mac with an Intel chip"></a>
   <a href="https://github.com/bayshores/godspeed/releases/latest/download/godspeed-windows-x64-setup.exe"><img src="https://img.shields.io/badge/Windows-2a2a2a?style=for-the-badge" alt="Download for Windows"></a>
   <a href="https://github.com/bayshores/godspeed/releases/latest/download/godspeed-linux-x64.AppImage"><img src="https://img.shields.io/badge/Linux-2a2a2a?style=for-the-badge" alt="Download for Linux"></a>
 </p>
@@ -50,7 +49,7 @@ Homework mode gives hints but won't hand you the answer, and there are mock exam
 
 ## Good to know
 
-You need Claude Code 2.1.331+ or Codex 0.169.0+, and macOS 14 or newer on a Mac. Windows will warn you that the app isn't signed yet (More info, then Run anyway), and Linux also has a [.deb](https://github.com/bayshores/godspeed/releases/latest/download/godspeed-linux-x64.deb).
+You need Claude Code 2.1.331+ or Codex 0.169.0+, and on a Mac, macOS 14 or newer and an Apple chip. Windows will warn you that the app isn't signed yet (More info, then Run anyway), and Linux also has a [.deb](https://github.com/bayshores/godspeed/releases/latest/download/godspeed-linux-x64.deb).
 
 godspeed runs your agent in its own `~/godspeed` folder without your plugins and MCP servers, so lessons stay out of your normal chats and don't drag extra tokens along. It isn't offline though, since your agent still talks to Claude or OpenAI like it normally does.
 
