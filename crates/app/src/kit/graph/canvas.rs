@@ -3,7 +3,8 @@
 //! derivation arrows and 9x9 pixel moons, topic names, hover name tags, and Find highlights.
 //! Handles pointer hover/click/drag-pan, scroll-wheel zoom, and trackpad pinch zoom directly.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, Font, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PinchEvent, Pixels, Point, ScrollEvent, TestSupportExt as _, TextAlign, Window, canvas, div, fill, point, px, size};
@@ -11,27 +12,23 @@ use gs_core::study::progress::TopicStatus;
 
 use super::reveal::ConstellationReveal;
 use super::{PAGE, paint_moon, star_hsla, topic_hsla};
-use crate::derive::graph::{Cam, CamFrame, FindMatches, MOON_PITCH, Proj, STAR_CAP, fact_is_lit, is_near, pitch_of, project};
-use crate::derive::graph_figures::{EdgeSeg, Figures, fact_path, rest_lines, route_topic_link};
-use crate::derive::graph_layout::{Cluster, MARK_W, NAME_LINE, NAME_PX, Sky, names_hidden};
+use crate::derive::graph::{Cam, FindMatches, MOON_PITCH, Proj, STAR_CAP, fact_is_lit, is_near, pitch_of, project};
+use crate::derive::graph_figures::{EdgeSeg, fact_path, route_topic_link};
+use crate::derive::graph_layout::{Cluster, MARK_W, NAME_LINE, NAME_PX, names_hidden};
 use crate::kit::{ctl, focus, reg_fills};
 use crate::pages::graph_keys::stop;
 use crate::kit::words::shape_single_line;
 use crate::look::ActiveLook as _;
 use crate::pages::graph::{CachedScene, GraphModel};
-use crate::records::graph::{GraphData, GraphFactRecord};
+use crate::records::graph::GraphData;
 
 /// Snapshot of everything the canvas paint closure needs for one frame.
 struct PaintState {
-	sky: Sky,
-	frame: CamFrame,
+	scene: Rc<CachedScene>,
 	proj: Proj,
 	near: bool,
 	moons: bool,
-	figures: Figures,
-	rest_edges: Vec<EdgeSeg>,
 	lit_edges: Vec<EdgeSeg>,
-	facts: HashMap<String, GraphFactRecord>,
 	selected_topic: Option<String>,
 	selected_fact: Option<String>,
 	hovered_topic: Option<String>,
@@ -42,12 +39,11 @@ struct PaintState {
 	reveal: ConstellationReveal,
 }
 
-fn build_paint_state(model: &GraphModel, data: &GraphData, scene: CachedScene, cam: Cam, note: Option<String>, reveal: ConstellationReveal, keys_in: bool) -> PaintState {
+fn build_paint_state(model: &GraphModel, data: &GraphData, scene: Rc<CachedScene>, cam: Cam, note: Option<String>, reveal: ConstellationReveal, keys_in: bool) -> PaintState {
 	let pitch = pitch_of(cam, scene.frame, scene.nn);
 	let near = is_near(pitch, cam.z);
 	let moons = near && pitch >= MOON_PITCH;
 	let proj = project(cam, scene.frame);
-	let rest_edges = if near { Vec::new() } else { rest_lines(&scene.sky, &data.topic_links) };
 	// While the keys are in the picture, their stop is lit as the pointer lights a topic.
 	let hovered_topic = model.hovered_topic.as_deref().map(str::to_owned).or_else(|| keys_in.then(|| stop(&scene.sky, model.keyed_topic.as_deref(), model.selected_topic.as_deref()).map(|k| k.topic_id.clone())).flatten());
 	let lead_topic = hovered_topic.as_deref().or(model.selected_topic.as_deref());
@@ -62,23 +58,19 @@ fn build_paint_state(model: &GraphModel, data: &GraphData, scene: CachedScene, c
 	} else {
 		Vec::new()
 	};
-	let facts: HashMap<String, GraphFactRecord> = data.facts.iter().map(|f| (f.id.to_string(), f.clone())).collect();
+	let hide_names = names_hidden(scene.frame.scale);
 	PaintState {
-		sky: scene.sky,
-		frame: scene.frame,
+		scene,
 		proj,
 		near,
 		moons,
-		figures: scene.figures,
-		rest_edges,
 		lit_edges,
-		facts,
 		selected_topic: model.selected_topic.as_ref().map(|s| s.to_string()),
 		selected_fact: model.selected_fact.as_ref().map(|s| s.to_string()),
 		hovered_topic,
 		hovered_fact: model.hovered_fact.as_ref().map(|s| s.to_string()),
 		matches: model.matches.clone(),
-		hide_names: names_hidden(scene.frame.scale),
+		hide_names,
 		note,
 		reveal,
 	}
@@ -88,7 +80,7 @@ fn build_paint_state(model: &GraphModel, data: &GraphData, scene: CachedScene, c
 pub(crate) fn constellation_canvas(
 	model: &GraphModel,
 	data: &GraphData,
-	scene: CachedScene,
+	scene: Rc<CachedScene>,
 	cam: Cam,
 	(note, reveal): (Option<String>, ConstellationReveal),
 	window: &Window,
@@ -145,7 +137,7 @@ pub(crate) fn constellation_canvas(
 			let sy = f32::from(event.position.y - b.origin.y);
 			page_move.update(cx, |g, cx| {
 				if g.drag.is_some() && event.pressed_button != Some(MouseButton::Left) {
-					g.cancel_drag();
+					g.cancel_drag(cx);
 				}
 				if b.contains(&event.position) || g.drag.is_some() {
 					g.pointer_move(sx, sy, cx);
@@ -199,15 +191,15 @@ fn paint_constellation(st: &PaintState, bounds: Bounds<Pixels>, window: &mut Win
 	let active_fact = st.hovered_fact.as_deref().or(st.selected_fact.as_deref());
 	let active_path: Option<(HashSet<String>, HashSet<String>)> = if st.near {
 		active_fact.and_then(|fid| {
-			let tid = st.sky.star(fid)?.topic_id.as_str();
-			let lines = st.figures.lines.get(tid)?;
+			let tid = st.scene.sky.star(fid)?.topic_id.as_str();
+			let lines = st.scene.figures.lines.get(tid)?;
 			Some(fact_path(lines, fid))
 		})
 	} else {
 		None
 	};
 
-	for k in &st.sky.clusters {
+	for k in &st.scene.sky.clusters {
 		let base_alpha = cluster_alpha(st, k);
 		let topic_alpha = base_alpha * st.reveal.cluster_alpha(&k.topic_id);
 		if topic_alpha > 0.005 {
@@ -273,7 +265,7 @@ fn paint_topic_edges(st: &PaintState, origin: Point<Pixels>, window: &mut Window
 	let tokens = &cx.look().tokens;
 	let has_lit = !st.lit_edges.is_empty();
 	let rest_color = tokens.text.four.opacity(if has_lit { 0.12 } else { 0.32 });
-	for seg in &st.rest_edges {
+	for seg in &st.scene.rest_edges {
 		let progress = st.reveal.edge_progress(&seg.from, &seg.to);
 		if progress > 0.005 {
 			stroke_polyline_partial(&seg.pts, st.proj, origin, progress, px(1.1), rest_color, window);
@@ -297,10 +289,10 @@ fn paint_topic_edges(st: &PaintState, origin: Point<Pixels>, window: &mut Window
 fn paint_figure_edges(st: &PaintState, origin: Point<Pixels>, window: &mut Window, cx: &App) {
 	let tokens = &cx.look().tokens;
 	let active_fact = st.hovered_fact.as_deref().or(st.selected_fact.as_deref());
-	for (tid, lines) in &st.figures.lines {
-		let active_path = active_fact.filter(|fid| st.sky.star(fid).is_some_and(|s| s.topic_id == *tid)).map(|fid| fact_path(lines, fid));
+	for (tid, lines) in &st.scene.figures.lines {
+		let active_path = active_fact.filter(|fid| st.scene.sky.star(fid).is_some_and(|s| s.topic_id == *tid)).map(|fid| fact_path(lines, fid));
 		for l in lines {
-			let (Some(&(ax, ay)), Some(&(zx, zy))) = (st.figures.places.get(&l.from), st.figures.places.get(&l.to)) else {
+			let (Some(&(ax, ay)), Some(&(zx, zy))) = (st.scene.figures.places.get(&l.from), st.scene.figures.places.get(&l.to)) else {
 				continue;
 			};
 			let (sax, say) = st.proj.screen(ax, ay);
@@ -317,8 +309,8 @@ fn paint_figure_edges(st: &PaintState, origin: Point<Pixels>, window: &mut Windo
 			let p0 = origin + point(px(sax + ux * trim), px(say + uy * trim));
 			let p1 = origin + point(px(szx - ux * trim), px(szy - uy * trim));
 
-			let lit_from = st.facts.get(&l.from).is_some_and(fact_is_lit);
-			let lit_to = st.facts.get(&l.to).is_some_and(fact_is_lit);
+			let lit_from = st.scene.facts.get(&l.from).is_some_and(fact_is_lit);
+			let lit_to = st.scene.facts.get(&l.to).is_some_and(fact_is_lit);
 			let mut color = match (lit_from, lit_to) {
 				(true, true) => tokens.text.one.opacity(0.65),
 				(true, false) | (false, true) => tokens.text.two.opacity(0.4),
@@ -366,9 +358,9 @@ fn paint_cluster_stars(st: &PaintState, k: &Cluster, ctx: StarCtx<'_>, window: &
 	let origin = bounds.origin;
 	let (view_w, view_h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
 	let tokens = &cx.look().tokens;
-	let star_side = (st.sky.s * st.proj.k).clamp(2.5, STAR_CAP);
+	let star_side = (st.scene.sky.s * st.proj.k).clamp(2.5, STAR_CAP);
 	for star in &k.stars {
-		let (lx, ly) = if st.near { st.figures.places.get(&star.id).copied().unwrap_or((star.cx, star.cy)) } else { (star.cx, star.cy) };
+		let (lx, ly) = if st.near { st.scene.figures.places.get(&star.id).copied().unwrap_or((star.cx, star.cy)) } else { (star.cx, star.cy) };
 		let (sx, sy) = st.proj.screen(lx, ly);
 		if sx < -24. || sx > view_w + 24. || sy < -24. || sy > view_h + 24. {
 			continue;
@@ -390,7 +382,7 @@ fn paint_cluster_stars(st: &PaintState, k: &Cluster, ctx: StarCtx<'_>, window: &
 		let center = origin + point(px(sx), px(sy));
 
 		if st.moons
-			&& let Some(fact) = st.facts.get(&star.id)
+			&& let Some(fact) = st.scene.facts.get(&star.id)
 		{
 			if is_picked {
 				let ring = Bounds::new(center - point(px(12.), px(12.)), size(px(24.), px(24.)));
@@ -418,7 +410,7 @@ fn paint_cluster_name(st: &PaintState, k: &Cluster, alpha: f32, bounds: Bounds<P
 		return;
 	}
 	let tokens = &cx.look().tokens;
-	let font_px = if st.hide_names { NAME_PX } else { (NAME_PX * st.frame.scale).clamp(11., 14.) };
+	let font_px = if st.hide_names { NAME_PX } else { (NAME_PX * st.scene.frame.scale).clamp(11., 14.) };
 	let (sx, sy) = st.proj.screen(k.cx, k.name_top);
 	if sy < 12. || sy > f32::from(bounds.size.height) - 20. {
 		return;
@@ -442,8 +434,8 @@ fn paint_cluster_name(st: &PaintState, k: &Cluster, alpha: f32, bounds: Bounds<P
 }
 
 fn paint_fact_tag(st: &PaintState, fact_id: &str, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-	let (Some(star), Some(fact)) = (st.sky.star(fact_id), st.facts.get(fact_id)) else { return };
-	let (lx, ly) = if st.near { st.figures.places.get(fact_id).copied().unwrap_or((star.cx, star.cy)) } else { (star.cx, star.cy) };
+	let (Some(star), Some(fact)) = (st.scene.sky.star(fact_id), st.scene.facts.get(fact_id)) else { return };
+	let (lx, ly) = if st.near { st.scene.figures.places.get(fact_id).copied().unwrap_or((star.cx, star.cy)) } else { (star.cx, star.cy) };
 	let (sx, sy) = st.proj.screen(lx, ly);
 	let tokens = &cx.look().tokens;
 	let mut label = fact.name.to_string();

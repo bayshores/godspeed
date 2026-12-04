@@ -6,6 +6,8 @@ use gs_core::messages::role::is_custom;
 use gs_core::session::jobs::JobKind;
 use gs_json::{Json, json};
 
+use super::JsonExt;
+
 /// Where a plugin can appear (`manifest.lesson` vs `manifest.space`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PluginSlot {
@@ -46,15 +48,10 @@ pub(crate) fn plugins_at(listed: &Json, slot: PluginSlot) -> Vec<ShownPlugin> {
 			}
 			let manifest = &view["manifest"];
 			let where_obj = manifest[key].as_obj()?;
-			let id = view["id"].as_str().filter(|s| !s.is_empty())?;
-			let name = manifest["name"].as_str().filter(|s| !s.is_empty()).unwrap_or(id);
-			let label = where_obj.get("label").and_then(Json::as_str).filter(|s| !s.is_empty()).unwrap_or(name);
-			let summary = manifest["summary"]
-				.as_str()
-				.or_else(|| manifest["description"].as_str())
-				.map(str::trim)
-				.filter(|s| !s.is_empty())
-				.map(|s| SharedString::from(s.to_owned()));
+			let id = view["id"].non_empty()?;
+			let name = manifest["name"].non_empty().unwrap_or(id);
+			let label = where_obj.get("label").and_then(JsonExt::non_empty).unwrap_or(name);
+			let summary = manifest["summary"].trimmed_shared().or_else(|| manifest["description"].trimmed_shared());
 			let uses = manifest["uses"]
 				.items()
 				.iter()
@@ -101,7 +98,7 @@ pub(crate) struct PluginAnsweredInfo {
 	pub(crate) correct: Option<bool>,
 }
 
-/// Context passed to a lesson plugin (`get_context`), matching `lesson-plugins-model.ts`.
+/// Context passed to a lesson plugin (`get_context`).
 pub(crate) fn build_lesson_context(
 	space: Option<(&str, &str)>,
 	topic: &str,
@@ -142,7 +139,7 @@ pub(crate) fn build_lesson_context(
 	})
 }
 
-/// Reads the space's facts and lessons for the plugin `read_space` MCP tool (`plugin-host-api.ts`).
+/// Reads the space's facts and lessons for the plugin `read_space` MCP tool.
 pub(crate) fn read_space_snapshot(app: &gs_services::App, space_id: &str) -> Result<Json, String> {
 	let graph = gs_services::graph::graph::graph_view(app, Some(space_id))?;
 	let facts: Vec<Json> = graph["propositions"]
@@ -184,10 +181,9 @@ pub(crate) fn extract_demo_steer(msg: &Json) -> Option<DemoArtifact> {
 		return None;
 	}
 	let id = msg["id"]
-		.as_str()
-		.or_else(|| details["jobId"].as_str())
-		.or_else(|| details["toolCallId"].as_str())
-		.filter(|s| !s.is_empty())
+		.non_empty()
+		.or_else(|| details["jobId"].non_empty())
+		.or_else(|| details["toolCallId"].non_empty())
 		.unwrap_or("demo")
 		.to_owned();
 	if is_custom(msg, "subagent-abort") {
@@ -205,7 +201,7 @@ pub(crate) fn extract_demo_steer(msg: &Json) -> Option<DemoArtifact> {
 	let result = &details["result"];
 	let title = result["title"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("Interactive demo").to_owned();
 	let html = result["html"].str_or_empty().to_owned();
-	let notes = result["notes"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
+	let notes = result["notes"].trimmed_shared();
 	let failed = html.is_empty();
 	Some(DemoArtifact { id: SharedString::from(id), title: SharedString::from(title), html: SharedString::from(html), notes, failed })
 }

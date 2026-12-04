@@ -169,12 +169,6 @@ fn sweep(app: &Arc<App>) -> Result<(), String> {
 	Ok(())
 }
 
-/// GET /api/jobs: one chat's jobs, after the lazy recovery.
-pub fn list_jobs(app: &Arc<App>, chat_id: &str) -> Vec<Arc<Json>> {
-	recover_stale_jobs(app);
-	app.stores.jobs.list_jobs(chat_id)
-}
-
 /// The activity feed: every job, after the lazy recovery.
 pub fn list_all_jobs(app: &Arc<App>) -> Vec<Arc<Json>> {
 	recover_stale_jobs(app);

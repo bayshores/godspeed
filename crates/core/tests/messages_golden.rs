@@ -3,8 +3,8 @@
 
 use std::collections::HashSet;
 
-use gs_core::messages::attachments::{PdfReader, attachment_refusal, base64_bytes, content_text, keeps_png, pdf_file_name, pdf_note, pdf_note_of};
-use gs_core::messages::input_events::{About, ChatInput, dismiss_appends, input_appends, parse_chat_input, parse_dismiss_input, parse_user_steer_input};
+use gs_core::messages::attachments::{ChatAttachment, PdfReader, attachment_refusal, content_text, keeps_png, pdf_file_name, pdf_note, pdf_note_of};
+use gs_core::messages::input_events::{ChatInput, DismissInput, dismiss_appends, input_appends};
 use gs_core::messages::native_messages::{
 	active_problem_of, space_card_text, space_files_text, concluded_by_dismissal_pair, dangling_question_of, failed_output_call_ids, has_probe_done, is_side_turn, new_answer_result,
 	new_space_context_message, new_graph_context_message, new_handoff_message, new_next_message, new_problem_dismissed_marker, new_side_question, new_study_context_message,
@@ -162,41 +162,20 @@ fn context_cards_match_node() {
 	}
 }
 
-fn files_json(files: &Option<Vec<gs_core::messages::attachments::ChatAttachment>>) -> Option<Json> {
-	files.as_ref().map(|files| files.iter().map(|f| json!({ "name": f.name, "mimeType": f.mime_type, "data": f.data })).collect())
+fn files_of(raw: Option<&Json>) -> Option<Vec<ChatAttachment>> {
+	raw.map(|files| arr(files).iter().map(|f| ChatAttachment { name: s(&f["name"]).to_owned(), mime_type: s(&f["mimeType"]).to_owned(), data: s(&f["data"]).to_owned() }).collect())
 }
 
-fn with_files(mut event: Obj, files: &Option<Vec<gs_core::messages::attachments::ChatAttachment>>) -> Json {
-	if let Some(files) = files_json(files) {
-		event.insert("attachments", files);
-	}
-	Json::Obj(event)
-}
-
-fn event(kind: &str, fields: Vec<(&str, Json)>) -> Obj {
-	std::iter::once(("type", Json::from(kind))).chain(fields).map(|(k, v)| (k.to_owned(), v)).collect()
-}
-
-fn chat_input_json(input: &ChatInput) -> Json {
-	match input {
-		ChatInput::Text { text, attachments, about } => {
-			let mut text = with_files(event("text", vec![("text", text.as_str().into())]), attachments);
-			let about = match about {
-				Some(About::Opener(opener)) => json!({ "opener": opener }),
-				Some(About::Review { of, picked }) => json!({ "reviewOf": of, "picked": picked }),
-				None => Json::Null,
-			};
-			if let (false, Some(o)) = (about.is_null(), text.as_obj_mut()) {
-				o.insert("about", about);
-			}
-			text
-		}
-		ChatInput::Answer { tool_call_id, answer, attachments } => with_files(event("answer", vec![("toolCallId", tool_call_id.as_str().into()), ("answer", answer.clone())]), attachments),
-		ChatInput::Continue => Json::Obj(event("continue", vec![])),
-		ChatInput::Side { text, attachments } => with_files(event("side", vec![("text", text.as_str().into())]), attachments),
-		ChatInput::Next => Json::Obj(event("next", vec![])),
-		ChatInput::Open { number } => Json::Obj(event("open", vec![("number", number.as_str().into())])),
-		ChatInput::OpenerAnswer { topic_done_call_id, answer } => Json::Obj(event("opener-answer", vec![("topicDoneCallId", topic_done_call_id.as_str().into()), ("answer", answer.clone().unwrap_or(Json::Null))])),
+/// The input event a golden case records, which the cases only write in the shapes the server accepts.
+fn chat_input_of(raw: &Json) -> ChatInput {
+	let attachments = files_of(raw.get("attachments"));
+	match s(&raw["type"]) {
+		"text" => ChatInput::Text { text: s(&raw["text"]).to_owned(), attachments, about: None },
+		"answer" => ChatInput::Answer { tool_call_id: s(&raw["toolCallId"]).to_owned(), answer: raw["answer"].clone(), attachments },
+		"continue" => ChatInput::Continue,
+		"side" => ChatInput::Side { text: s(&raw["text"]).to_owned(), attachments },
+		"next" => ChatInput::Next,
+		other => panic!("no input event {other}"),
 	}
 }
 
@@ -205,22 +184,6 @@ fn outcome<T, E: std::fmt::Display>(result: Result<T, E>, show: impl FnOnce(&T) 
 	match result {
 		Ok(v) => json!({ "ok": show(&v) }),
 		Err(e) => json!({ "error": e.to_string() }),
-	}
-}
-
-#[test]
-fn input_events_match_node() {
-	for case in arr(&golden("chat inputs")) {
-		let got = outcome(parse_chat_input(&case["raw"]), chat_input_json);
-		same(&got, &Json::Obj(event_pick(case)), &stringify(&case["raw"]));
-	}
-	for case in arr(&golden("dismiss inputs")) {
-		let got = outcome(parse_dismiss_input(&case["raw"]), |d| json!({ "type": "dismiss-problem", "problemCallId": d.problem_call_id }));
-		same(&got, &Json::Obj(event_pick(case)), &stringify(&case["raw"]));
-	}
-	for case in arr(&golden("steer inputs")) {
-		let got = outcome(parse_user_steer_input(&case["raw"]), |i| json!({ "type": "steer", "id": i.id, "text": i.text }));
-		same(&got, &Json::Obj(event_pick(case)), &stringify(&case["raw"]));
 	}
 }
 
@@ -238,11 +201,10 @@ fn appends_match_node() {
 	for case in cases {
 		let record = &records[s(&case["record"])];
 		let got = if let Some(raw) = case.get("dismiss") {
-			let parsed = parse_dismiss_input(raw).unwrap();
-			outcome(dismiss_appends(record, &parsed), |a| norm(&a.iter().cloned().collect()))
+			let dismissed = DismissInput { problem_call_id: s(&raw["problemCallId"]).to_owned() };
+			outcome(dismiss_appends(record, &dismissed), |a| norm(&a.iter().cloned().collect()))
 		} else {
-			let parsed = parse_chat_input(&case["input"]).unwrap();
-			outcome(input_appends(record, &parsed, arr(&case["stored"])), |a| norm(&a.iter().cloned().collect()))
+			outcome(input_appends(record, &chat_input_of(&case["input"]), arr(&case["stored"])), |a| norm(&a.iter().cloned().collect()))
 		};
 		same(&got, &Json::Obj(event_pick(case)), &format!("{} {}", s(&case["record"]), stringify(case.get("input").unwrap_or(&case["dismiss"]))));
 	}
@@ -253,9 +215,6 @@ fn attachment_rules_match_node() {
 	let rules = golden("attachment rules");
 	for c in arr(&rules["refusals"]) {
 		same(&opt(attachment_refusal(s(&c["name"]), s(&c["type"]), c["size"].as_f64().unwrap() as u64)), &c["refusal"], &stringify(c));
-	}
-	for c in arr(&rules["base64"]) {
-		assert_eq!(base64_bytes(s(&c["data"])) as f64, c["bytes"].as_f64().unwrap(), "{:?}", c["data"]);
 	}
 	for c in arr(&rules["png"]) {
 		let bytes = c["pngBytes"].as_f64().unwrap() as u64;

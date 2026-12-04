@@ -1,7 +1,7 @@
 //! Layout, interaction, and live-service checks for the Ask page (`/ask` and `/ask/:id`):
 //! NewChat with `Try asking` and `"All ideas"` fold, active Ask chat with `ask_deadline_date`
-//! Skip key and `ModelKey`/`Ideas` popups, interactive `propose_plan` approval steering,
-//! unhealthy `SetupFoot` dimming, narrow `< Chats` navigation, and real `gs_services` talk chat
+//! Skip key and model key and `Ideas` popups, interactive `propose_plan` approval steering,
+//! unhealthy setup card dimming, narrow `< Chats` navigation, and real `gs_services` talk chat
 //! round-trip.
 
 use std::path::Path;
@@ -12,6 +12,7 @@ use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, ScrollDel
 use gs_base::clock;
 use gs_base::config::Paths;
 use gs_core::session::turn_cause::TurnCause;
+use gs_core::spaces::work_weight::WeightTier;
 use gs_services::app::agent_models::Model;
 use gs_services::talk::{create_talk_chat, set_talk_model};
 
@@ -24,9 +25,8 @@ use crate::kit::{ctl, reg};
 use crate::look::compose::Width;
 use crate::pages::Place;
 use crate::pages::ask::AskFixture;
-use crate::records::ask::{
-	AgentHealthSummary, ApprovalCardKind, AskApproval, AskChatLoad, AskDesk, PlanApprovalItem, SetupFix, TalkChatSummary, read_talk_chat, read_talk_chats,
-};
+use crate::records::ask::{AgentHealthSummary, AskChatLoad, AskDesk, SetupFix, TalkChatSummary, read_talk_chat, read_talk_chats};
+use crate::records::lesson_approvals::{ApprovalItem, ApprovalKind, PlanApprovalItem};
 
 const SCREENSHOT_DIR: &str = "/Users/seane/.gemini/antigravity-cli/brain/c2b43244-e91e-4077-a4c0-8b11c0536169";
 
@@ -134,13 +134,14 @@ fn active_plan_chat() -> AskChatLoad {
 			live: true,
 			cause: Some(TurnCause::Talk),
 			steps: vec!["Read Syllabus.pdf".into(), "Checked existing deadlines in Probability".into()],
-			approvals: vec![AskApproval {
+			approvals: vec![ApprovalItem {
 				id: "plan_1".into(),
-				kind: ApprovalCardKind::Plan {
+				text: "Update Probability deadlines".into(),
+				kind: ApprovalKind::Plan {
 					title: "Update Probability deadlines".into(),
-					summary: "Add two homework deadlines and link the syllabus reading for Week 6.".into(),
-					tier: "medium".into(),
-					scope: "2 files, ~8k tokens".into(),
+					summary: Some("Add two homework deadlines and link the syllabus reading for Week 6.".into()),
+					weight_tier: WeightTier::Medium,
+					weight_label: Some("2 files, ~8k tokens".into()),
 					items: vec![
 						PlanApprovalItem { id: "hw7".into(), label: "Add Homework 7".into(), detail: Some("Due Friday at 11:59 PM".into()) },
 						PlanApprovalItem { id: "syl".into(), label: "Link Week 6 Syllabus notes".into(), detail: Some("Covers Bayes' rule and total probability".into()) },
@@ -332,11 +333,11 @@ pub(super) fn ask_screens_and_interactions_pass_at_all_four_widths() {
 	save_png(&mut cx, window, "ask-plan-approval-setup-1500.png");
 
 	// Toggle one plan item off -> checked count drops from 2 to 1, then open inline steering.
-	click_and_settle(&mut cx, window, ctl("ask", "plan-item-0-0"));
+	click_and_settle(&mut cx, window, ctl("ask", "plan-item-hw7"));
 	let checked = cx.update(|cx| frame.read(cx).ask_page().read(cx).plan_checked_count("plan_1"));
 	assert_eq!(checked, 1, "unchecking a plan item did not update selection");
-	click_and_settle(&mut cx, window, ctl("ask", "plan-instead-0"));
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("ask", "steer-input-0")).is_some()).unwrap(), "steering box did not open");
+	click_and_settle(&mut cx, window, ctl("ask", "instead"));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("ask", "instead-input")).is_some()).unwrap(), "steering box did not open");
 
 	// Narrow `< Chats` back navigation returns from `/ask/talk_midterm` to `/ask`.
 	let (mut cx, window, frame) = open_ask(

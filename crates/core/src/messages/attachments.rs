@@ -74,18 +74,6 @@ pub fn attachment_refusal(name: &str, mime: &str, size: u64) -> Option<String> {
 	Some(format!("Can't add {name}. Use a PNG, JPG, GIF, WebP or PDF."))
 }
 
-/// Decoded size of a base64 string, without decoding it.
-pub fn base64_bytes(data: &str) -> u64 {
-	let padding = if data.ends_with("==") {
-		2
-	} else if data.ends_with('=') {
-		1
-	} else {
-		0
-	};
-	(text::len16(data) as u64 * 3 / 4).saturating_sub(padding)
-}
-
 /// Keep a resized picture as PNG (transparency, or a small screenshot); everything else is
 /// stored as JPEG.
 pub fn keeps_png(transparent: bool, source_png: bool, png_bytes: u64) -> bool {
@@ -158,13 +146,6 @@ mod tests {
 		assert_eq!(attachment_refusal("x.tar.gz", "", 1).as_deref(), Some("Can't add x.tar.gz. Use a PNG, JPG, GIF, WebP or PDF."));
 		assert_eq!(attachment_refusal("x.", "", 1).as_deref(), Some("Can't add x.. Use a PNG, JPG, GIF, WebP or PDF."));
 		assert_eq!(attachment_refusal("photo.jpeg", "", 5), None);
-	}
-
-	#[test]
-	fn base64_sizes_drop_the_padding() {
-		assert_eq!(base64_bytes("QUJD"), 3);
-		assert_eq!(base64_bytes("QUI="), 2);
-		assert_eq!(base64_bytes("QQ=="), 1);
 	}
 
 	#[test]

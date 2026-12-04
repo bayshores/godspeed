@@ -3,9 +3,12 @@
 //! handles. `lesson_stream` owns the live `gs_services` turn stream and mutations.
 
 use std::cell::Cell;
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
-use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
+use gpui_kit::{App, AppContext as _, Context, Entity, EntityId, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
 use gs_core::contracts::chat::ChatKind;
 use gs_core::session::turn_cause::{DONT_KNOW, TurnCause};
 
@@ -27,7 +30,7 @@ use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
 use crate::records::feed::{Feed, Snapshot};
 use crate::records::lesson::{ApprovalItem, LessonLoad, LessonRecord, LiveWork, PendingQuestion, StepJump};
-use crate::records::lesson_items::{AnsweredRecord, ConcludedRecord, FigureData, RecordItem};
+use crate::records::lesson_items::{AnsweredRecord, ConcludedRecord, FigureData};
 use crate::records::lesson_sheets::VisualFigure;
 use crate::records::plugins_runtime::DemoArtifact;
 use crate::view_state::{LessonDraft, PLAN_OPEN_KEY, ViewState, dock_key};
@@ -185,7 +188,7 @@ pub(crate) struct LessonPage {
 	pub(crate) plan_open: bool,
 	pub(crate) printed: bool,
 	pub(crate) folded: bool,
-	pub(crate) blocks: Vec<Block>,
+	pub(crate) blocks: Rc<Vec<Block>>,
 	pub(crate) steps: Vec<SharedString>,
 	pub(crate) work: Option<Work>,
 	pub(crate) waits: Waits,
@@ -211,14 +214,19 @@ pub(crate) struct LessonPage {
 	pub(crate) enlarged: Option<(Enlarged, Open, Entity<FitView>)>,
 	pub(super) stream_passage: Option<(Entity<TeacherText>, String)>,
 	pub(super) stream_chat: Option<SharedString>,
+	pub(super) stream_buffered: Option<String>,
+	pub(super) stream_last_flush: Option<Instant>,
+	pub(super) stream_flush_pending: bool,
+	pub(super) _stream_flush: Task<()>,
 	pub(super) _events: Task<()>,
 	pub(super) _load: Task<()>,
+	pub(super) _extras: Task<()>,
 	pub(super) _work: Task<()>,
 	pub(super) _stream: Task<()>,
 	pub(super) _send: Task<()>,
 	pub(super) _writing: Subscription,
 	pub(super) _code_editor: Subscription,
-	pub(super) _opened: Vec<Subscription>,
+	pub(super) _opened: HashMap<EntityId, [Subscription; 3]>,
 }
 
 impl LessonPage {
@@ -261,7 +269,7 @@ impl LessonPage {
 			plan_open: false,
 			printed: false,
 			folded: false,
-			blocks: Vec::new(),
+			blocks: Rc::new(Vec::new()),
 			steps: Vec::new(),
 			work: None,
 			waits: Waits::Nothing(None),
@@ -284,14 +292,19 @@ impl LessonPage {
 			enlarged: None,
 			stream_passage: None,
 			stream_chat: None,
+			stream_buffered: None,
+			stream_last_flush: None,
+			stream_flush_pending: false,
+			_stream_flush: Task::ready(()),
 			_events: Task::ready(()),
 			_load: Task::ready(()),
+			_extras: Task::ready(()),
 			_work: Task::ready(()),
 			_stream: Task::ready(()),
 			_send: Task::ready(()),
 			_writing,
 			_code_editor,
-			_opened: Vec::new(),
+			_opened: HashMap::new(),
 		}
 	}
 
@@ -370,11 +383,17 @@ impl LessonPage {
 	pub(crate) fn leave_chat(&mut self, cx: &mut Context<Self>) {
 		self._events = Task::ready(());
 		self._load = Task::ready(());
+		self._extras = Task::ready(());
 		self._work = Task::ready(());
 		self._stream = Task::ready(());
+		self._stream_flush = Task::ready(());
+		self.stream_buffered = None;
+		self.stream_last_flush = None;
+		self.stream_flush_pending = false;
 		self.stream_passage = None;
 		self.stream_chat = None;
 		self.enlarged = None;
+		self.panels.cancel_doc_loads();
 		self.tell_frame_work(cx);
 	}
 
@@ -394,7 +413,7 @@ impl LessonPage {
 		self.plan_open = false;
 		self.printed = false;
 		self.folded = false;
-		self.blocks.clear();
+		Rc::make_mut(&mut self.blocks).clear();
 		self.steps.clear();
 		self.work = None;
 		self.waits = Waits::Nothing(None);
@@ -411,8 +430,13 @@ impl LessonPage {
 		self.enlarged = None;
 		self.stream_passage = None;
 		self.stream_chat = None;
+		self.stream_buffered = None;
+		self.stream_last_flush = None;
+		self.stream_flush_pending = false;
+		self._stream_flush = Task::ready(());
 		self._events = Task::ready(());
 		self._load = Task::ready(());
+		self._extras = Task::ready(());
 		self._stream = Task::ready(());
 		self._send = Task::ready(());
 		self._opened.clear();
@@ -425,7 +449,7 @@ impl LessonPage {
 	pub(super) fn apply_load(&mut self, load: LessonLoad, cx: &mut Context<Self>) {
 		self.failure = load.failure;
 		// The open problem first, so the record's go-ahead and box words read the current one.
-		self.apply_extras(load.extras, cx);
+		self.apply_extras(load.extras, false, cx);
 		if let Some(record) = load.record {
 			self.apply_record(record, load.running, cx);
 		}
@@ -436,6 +460,8 @@ impl LessonPage {
 	}
 
 	pub(crate) fn apply_record(&mut self, record: LessonRecord, running: bool, cx: &mut Context<Self>) {
+		let first_load = self.blocks.is_empty();
+		let was_end = matches!(&self.waits, Waits::Nothing(Some(NextKey::DoneForToday)));
 		let prev_done = self.done;
 		let prev_turn = self.in_turn_id().cloned();
 		self.title = record.title;
@@ -452,37 +478,7 @@ impl LessonPage {
 		if self.done > prev_done && prev_done > 0 {
 			self.lit = Some((self.done - 1, Moment::now(cx)));
 		}
-		// Rebuild reading column from the authoritative record (preserving live streaming block if
-		// a turn is still actively streaming text into it).
-		self._opened.clear();
-		self.blocks.clear();
-		let mut passage_idx: usize = 0;
-		for item in record.items {
-			match item {
-				RecordItem::Teacher(text) => {
-					let passage = self.new_passage(&text, cx);
-					let label = record.sheet_labels.get(&passage_idx).cloned();
-					passage_idx += 1;
-					self.blocks.push(Block::Passage { label, text: passage });
-				}
-				// A lead is no step of its own, so it takes no step label.
-				RecordItem::Lead(text) => {
-					let passage = self.new_passage(&text, cx);
-					self.blocks.push(Block::Passage { label: None, text: passage });
-				}
-				RecordItem::Learner(text, files) => self.blocks.push(Block::Plate(text, files)),
-				RecordItem::Concluded(concluded) => self.blocks.push(Block::Concluded(concluded)),
-				RecordItem::Aside(line) => self.blocks.push(Block::Aside(line)),
-				RecordItem::Answered(answered) => self.blocks.push(Block::Answered(AnsweredBlock::from_record(answered))),
-				RecordItem::Thinking { id, text } => self.blocks.push(Block::Thinking { id, text }),
-				RecordItem::Figure(figure) => self.blocks.push(Block::Figure(figure)),
-				RecordItem::Visual(visual) => self.blocks.push(Block::Visual(visual)),
-				RecordItem::Demo(demo) => self.blocks.push(Block::Demo(demo)),
-			}
-		}
-		if running && let Some((passage, _)) = &self.stream_passage {
-			self.blocks.push(Block::Passage { label: None, text: passage.clone() });
-		}
+		self.rebuild_blocks(record.items, &record.sheet_labels, running, cx);
 		let mut next_waits = derive_waits(record.pending, record.stop, record.unstarted, record.teacher_spoke, running, self.failure.is_some());
 		let same_question = match (&self.waits, &next_waits) {
 			(Waits::Asking(a), Waits::Asking(b)) => a.question.tool_call_id == b.question.tool_call_id,
@@ -503,6 +499,11 @@ impl LessonPage {
 			self.waits_changed = Some(Moment::now(cx));
 		}
 		self.refresh_go();
+		let is_end = matches!(&self.waits, Waits::Nothing(Some(NextKey::DoneForToday)));
+		if !first_load && !was_end && is_end {
+			self.homework.reveal_end_notes_at_finish(cx);
+			self.rested_at_end.set(false);
+		}
 		self.show_revealed(cx);
 		if matches!(&self.waits, Waits::Nothing(_))
 			&& let Some(chat_id) = self.chat_id.clone()

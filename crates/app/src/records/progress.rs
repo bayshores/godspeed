@@ -2,11 +2,11 @@
 //! with the space's note and notes pages read beside it.
 
 use gpui_kit::SharedString;
-use gs_base::time;
 use gs_core::study::progress::{TopicStatus, topic_status};
 use gs_json::Json;
 
-use super::space_study::{Answered, Fact, Level, Note, NotePage, Path, SureButWrong, text};
+use super::JsonExt;
+use super::space_study::{Answered, Fact, Level, Note, NotePage, Path, SureButWrong};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SpaceProgress {
@@ -44,8 +44,8 @@ pub(crate) struct NextUpFile {
 impl NextUpFile {
 	fn from_payload(raw: &Json) -> Option<Self> {
 		let obj = raw.as_obj()?;
-		let file_id = obj.get("fileId")?.as_str().filter(|s| !s.is_empty())?;
-		let display_name = obj.get("displayName").and_then(Json::as_str).filter(|s| !s.is_empty()).unwrap_or(file_id);
+		let file_id = obj.get("fileId")?.non_empty()?;
+		let display_name = obj.get("displayName").and_then(JsonExt::non_empty).unwrap_or(file_id);
 		let facts = obj.get("facts").and_then(Json::as_f64).map_or(0, |n| n.max(0.) as u32);
 		Some(Self { file_id: SharedString::from(file_id.to_owned()), display_name: SharedString::from(display_name.to_owned()), facts })
 	}
@@ -154,7 +154,7 @@ fn work_items(items: &Json, topics: &Json) -> Vec<WorkItem> {
 			let found = topic_of(id);
 			WorkItem {
 				topic_id: id.to_owned().into(),
-				name: item["name"].str_or_empty().to_owned().into(),
+				name: item["name"].shared(),
 				status: item["status"].as_str().and_then(TopicStatus::parse).unwrap_or(TopicStatus::Untested),
 				rate: found.and_then(|t| t["rate"].as_f64()),
 				right: count(found, "right"),
@@ -171,7 +171,7 @@ impl SpaceProgress {
 		let count = |key: &str| counts[key].as_f64().map_or(0, |n| n as u32);
 		let path = &payload["path"];
 		let next_id = path["nextId"].as_str();
-		let next_up = path["topics"].items().iter().find(|topic| next_id.is_some() && topic["id"].as_str() == next_id).map(|topic| text(&topic["name"]));
+		let next_up = path["topics"].items().iter().find(|topic| next_id.is_some() && topic["id"].as_str() == next_id).map(|topic| topic["name"].shared());
 		let next_up_file = NextUpFile::from_payload(&payload["nextUp"]);
 		let topics = &payload["topics"];
 		SpaceProgress {
@@ -207,17 +207,16 @@ impl LessonRow {
 	}
 
 	fn from_payload(lesson: &Json) -> LessonRow {
-		let words = |value: &Json| value.as_str().filter(|text| !text.is_empty()).map(|text| SharedString::from(text.to_owned()));
 		LessonRow {
-			chat_id: text(&lesson["chatId"]),
-			title: text(&lesson["title"]),
-			kind: text(&lesson["kind"]),
+			chat_id: lesson["chatId"].shared(),
+			title: lesson["title"].shared(),
+			kind: lesson["kind"].shared(),
 			updated_at: lesson["updatedAt"].str_or_empty().to_owned(),
 			unfinished: lesson["unfinished"].as_bool() == Some(true),
 			step: Count::from(&lesson["step"]),
 			problems: Count::from(&lesson["problems"]),
-			stop_next: words(&lesson["stop"]["next"]),
-			in_topic: words(&lesson["inTopic"]),
+			stop_next: lesson["stop"]["next"].opt_shared(),
+			in_topic: lesson["inTopic"].opt_shared(),
 			answers: lesson["answers"].items().iter().map(Answered::of).collect(),
 			deadline_id: lesson["deadlineId"].as_str().map(|id| id.to_owned().into()),
 		}
@@ -227,9 +226,8 @@ impl LessonRow {
 impl DeadlineProgress {
 	fn from_payload(deadline: &Json, topics: &Json) -> DeadlineProgress {
 		let study = &deadline["continueStudy"];
-		let words = |value: &Json| value.as_str().filter(|text| !text.is_empty()).map(|text| SharedString::from(text.to_owned()));
 		DeadlineProgress {
-			id: text(&deadline["id"]),
+			id: deadline["id"].shared(),
 			date: deadline["date"].str_or_empty().to_owned(),
 			days_until: deadline["daysUntil"].as_f64().map_or(0, |n| n as i64),
 			done: deadline["done"].as_bool() == Some(true),
@@ -237,11 +235,11 @@ impl DeadlineProgress {
 			topics: deadline["topics"].items().to_vec(),
 			ready: deadline["ready"].as_f64(),
 			problems: Count::from(&deadline["problems"]),
-			continue_study: study.as_obj().map(|_| study["stop"]["at"].as_str().and_then(time::parse_date)),
-			continue_study_chat_id: words(&study["chatId"]),
-			continue_homework: words(&deadline["continueHomework"]),
-			continue_next: words(&study["stop"]["next"]),
-			continue_in: words(&study["inTopic"]),
+			continue_study: study.as_obj().map(|_| study["stop"]["at"].date_ms()),
+			continue_study_chat_id: study["chatId"].opt_shared(),
+			continue_homework: deadline["continueHomework"].opt_shared(),
+			continue_next: study["stop"]["next"].opt_shared(),
+			continue_in: study["inTopic"].opt_shared(),
 			study_ended_today: deadline["studyEndedToday"].as_bool() == Some(true),
 			work_on_next: work_items(&deadline["workOnNext"], topics),
 		}
@@ -250,6 +248,7 @@ impl DeadlineProgress {
 
 #[cfg(test)]
 mod tests {
+	use gs_base::time;
 	use gs_json::json;
 
 	use super::*;

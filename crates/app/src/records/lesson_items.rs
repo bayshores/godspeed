@@ -13,6 +13,7 @@ use gs_core::session::practice_outcomes::{Outcome, conclusion_of};
 use gs_core::study::topic_end::shown_openers;
 use gs_json::Json;
 
+use super::JsonExt as _;
 use super::lesson_questions::choice_options_descriptions_and_right;
 use super::lesson_sheets::{VisualFigure, extract_visual_result};
 use super::plugins_runtime::{DemoArtifact, extract_demo_steer};
@@ -116,8 +117,7 @@ pub(super) fn project_items(messages: &[Json], failed: &HashSet<String>) -> (Vec
 				} else if tool_name == PRACTICE_CONCLUDE_TOOL {
 					items.extend(project_concluded(messages, call_id, args).map(RecordItem::Concluded));
 				} else if tool_name == TOPIC_DONE_TOOL {
-					let lead = openers.get(call_id).and_then(|opener| opener["lead"].as_str()).map(str::trim).filter(|lead| !lead.is_empty());
-					items.extend(lead.map(|lead| RecordItem::Lead(SharedString::from(lead.to_owned()))));
+					items.extend(openers.get(call_id).and_then(|opener| opener["lead"].trimmed_shared()).map(RecordItem::Lead));
 				} else if let Some(visual) = extract_visual_result(msg) {
 					items.push(RecordItem::Visual(visual));
 				}
@@ -137,14 +137,10 @@ pub(super) fn project_items(messages: &[Json], failed: &HashSet<String>) -> (Vec
 			}
 			_ => {
 				if is_custom(msg, "practice-thinking")
-					&& let Some(text) = msg["details"]["text"]
-						.as_str()
-						.or_else(|| msg["content"].as_str())
-						.map(str::trim)
-						.filter(|s| !s.is_empty())
+					&& let Some(text) = msg["details"]["text"].trimmed_shared().or_else(|| msg["content"].trimmed_shared())
 				{
-					let id = msg["id"].as_str().filter(|s| !s.is_empty()).map_or_else(|| format!("pt-{}", items.len()), str::to_owned);
-					items.push(RecordItem::Thinking { id: SharedString::from(id), text: SharedString::from(text.to_owned()) });
+					let id = msg["id"].opt_shared().unwrap_or_else(|| SharedString::from(format!("pt-{}", items.len())));
+					items.push(RecordItem::Thinking { id, text });
 				} else if let Some(demo) = extract_demo_steer(msg) {
 					items.push(RecordItem::Demo(demo));
 				}
@@ -167,7 +163,7 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json)
 	if details["dismissed"].truthy() {
 		return None;
 	}
-	let question = SharedString::from(args["question"].str_or_empty().to_owned());
+	let question = args["question"].shared();
 	let dont_know = details["dontKnow"].truthy();
 	let (choices, _, right) = choice_options_descriptions_and_right(args, None);
 	let is_choice = matches!(tool_name, "quiz" | "probe") || (tool_name == "ask_user_question" && !choices.is_empty());
@@ -195,12 +191,7 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json)
 	} else {
 		args["correctAnswer"].as_str().filter(|t| !t.trim().is_empty()).map(|t| SharedString::from(t.to_owned()))
 	};
-	let thinking = details["thinking"]
-		.as_str()
-		.or_else(|| details["note"].as_str())
-		.map(str::trim)
-		.filter(|s| !s.is_empty())
-		.map(|s| SharedString::from(s.to_owned()));
+	let thinking = details["thinking"].trimmed_shared().or_else(|| details["note"].trimmed_shared());
 	Some(AnsweredRecord { tool_call_id: SharedString::from(call_id.to_owned()), question, options, is_choice, given_text, dont_know, verdict, right_text, thinking })
 }
 

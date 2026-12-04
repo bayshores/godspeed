@@ -38,7 +38,7 @@ fn parse(pdfium: &Pdfium, bytes: Vec<u8>) -> Result<PdfDocument<'_>, String> {
 	})
 }
 
-/// Page `number` counted from 1; pdf.js's `getPage` text for one the document lacks.
+/// Page `number` counted from 1; the error text for one the document lacks.
 pub(crate) fn page<'a>(doc: &PdfDocument<'a>, number: u32) -> Result<PdfPage<'a>, String> {
 	if number == 0 || number > page_count(doc) {
 		return Err("Invalid page request.".to_owned());

@@ -5,6 +5,7 @@
 
 mod activity;
 mod appearance;
+mod check_offer;
 mod corner;
 mod deadline_move;
 mod first_run;
@@ -74,7 +75,6 @@ use crate::records::feed::Feed;
 use crate::records::feed::Snapshot;
 use crate::records::lesson_start::LessonStartState;
 use crate::records::settings_page::{AppearanceSettingsRecord, read_boot_launch};
-use crate::records::spaces::Space;
 use crate::sound::Audio;
 use crate::updater::UpdaterHandle;
 use crate::view_state::{NEXT_CHAT_KEY, ViewStateStore};
@@ -216,7 +216,9 @@ impl Frame {
 		let bar = cx.new(|cx| LessonBar::new(app.clone(), "", live_shown, cx));
 		let settled = bridge::on_event(&app.events, &[EventKind::TurnSettled], cx, |frame: &mut Frame, _, cx| frame.turn_settled(cx));
 		let space_checked = bridge::on_event(&app.events, &[EventKind::SpaceChecked], cx, |frame: &mut Frame, event, cx| {
-			if let Some(check) = crate::derive::space_dialog::SpaceCheckCard::from_event(&event.payload) {
+			if event.payload["failed"].truthy() {
+				frame.note_failed_check(event.payload["spaceId"].str_or_empty(), cx);
+			} else if let Some(check) = crate::derive::space_dialog::SpaceCheckCard::from_event(&event.payload) {
 				frame.push_space_check(check, cx);
 			}
 		});
@@ -230,6 +232,7 @@ impl Frame {
 		frame._settled = settled;
 		frame._space_checked = space_checked;
 		frame._activity_events = frame.watch_activity_events(app.clone(), cx);
+		frame.watch_check_offers(&app, cx);
 		frame._boot = bridge::read(cx, "boot-launch", move || read_boot_launch(&app), Frame::finish_boot);
 		frame.tell(cx);
 		frame
@@ -365,29 +368,13 @@ impl Frame {
 		frame
 	}
 
-	fn observe_pages(&self, cx: &mut Context<Self>) -> Vec<Subscription> {
-		vec![
-			cx.observe(&self.home, |frame, _, _| frame.changes.home += 1),
-			cx.observe(&self.progress, |frame, _, cx| { frame.changes.progress += 1; cx.notify(); }),
-			cx.observe(&self.study, |frame, _, cx| { frame.changes.study += 1; cx.notify(); }),
-			cx.observe(&self.lesson, |frame, _, cx| { frame.changes.lesson += 1; cx.notify(); }),
-			cx.observe(&self.ask_page, |frame, _, cx| { frame.changes.ask += 1; cx.notify(); }),
-			cx.observe(&self.files, |frame, _, cx| { frame.changes.files += 1; cx.notify(); }),
-			cx.observe(&self.file_tree, |_, _, cx| cx.notify()),
-			cx.observe(&self.mock, |_, _, cx| cx.notify()),
-			cx.observe(&self.deadlines, |frame, _, cx| { frame.changes.deadlines += 1; cx.notify(); }),
-			cx.observe(&self.deadline_detail, |frame, _, cx| { frame.changes.deadline_detail += 1; cx.notify(); }),
-			cx.observe(&self.cheat_sheet, |frame, _, cx| { frame.changes.cheat_sheet += 1; cx.notify(); }),
-			cx.observe(&self.graph, |frame, _, cx| { frame.changes.graph += 1; cx.notify(); }),
-			cx.observe(&self.settings, |frame, _, cx| { frame.changes.settings += 1; cx.notify(); }),
-		]
-	}
-
 	/// Draws again when the feed changes. A page in a space that is no longer open goes Home, and
 	/// a failed tick save surfaces as a notice at the window's foot.
 	fn watch(feed: &Entity<Feed>, cx: &mut Context<Self>) -> Subscription {
 		cx.observe(feed, |frame, feed, cx| {
-			frame.changes.feed += 1;
+			let prev_deadlines = frame.changes.feed.deadlines;
+			let versions = feed.read(cx).versions();
+			frame.changes.feed = versions;
 			let (sounds, teacher_ready) = {
 				let data = feed.read(cx).data();
 				(data.sounds, data.teacher.ready().is_some())
@@ -420,7 +407,9 @@ impl Frame {
 					}
 				}
 			}
-			frame.tick(cx);
+			if versions.deadlines != prev_deadlines {
+				frame.tick(cx);
+			}
 			cx.notify();
 		})
 	}
@@ -617,9 +606,7 @@ impl Render for Frame {
 		}
 		crate::kit::dialog::set_has_top_bar(true, cx);
 		let frame = cx.entity();
-		let all_spaces: Vec<Space> = self.feed.read(cx).data().spaces.ready().into_iter().flatten().cloned().collect();
-		let spaces: Vec<Space> = all_spaces.iter().filter(|space| !space.closed).cloned().collect();
-		let closed_spaces: Vec<Space> = all_spaces.iter().filter(|space| space.closed).cloned().collect();
+		let pages::SpaceLists { all: all_spaces, open: spaces, closed: closed_spaces } = self.space_lists(cx);
 		let has_no_space_lessons = self.feed.read(cx).data().no_space.ready().is_some_and(|p| !p.lessons.is_empty());
 		self.see_files(&spaces);
 		let head = self.head(&spaces, cx);

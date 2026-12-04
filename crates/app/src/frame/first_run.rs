@@ -1,5 +1,5 @@
 //! First-run Onboarding, retired old-setup corner notice, and standalone auto-updater wiring
-//! (status subscription, `UpdateBanner`, and restart-while-running confirmation dialog) on `Frame`.
+//! (status subscription, the update banner, and restart-while-running confirmation dialog) on `Frame`.
 
 use std::rc::Rc;
 
@@ -63,7 +63,7 @@ impl Default for FirstRunState {
 }
 
 impl Frame {
-	/// Subscribes `Frame` to `updater` so Settings -> General and `UpdateBanner` update live.
+	/// Subscribes `Frame` to `updater` so Settings -> General and the update banner update live.
 	pub(super) fn attach_updater(&mut self, updater: UpdaterHandle, cx: &mut Context<Self>) {
 		let initial = updater.snapshot();
 		let mut rx = updater.subscribe();
@@ -260,7 +260,7 @@ impl Frame {
 		}
 	}
 
-	/// Builds the floating `UpdateBanner` and `OldSetupNotice` cards to stack above `NoticeStack`.
+	/// Builds the floating update banner and old-setup notice cards to stack above `NoticeStack`.
 	pub(super) fn first_run_corner_cards(&self, max_w: Pixels, cx: &Context<Self>) -> Vec<AnyElement> {
 		if self.first_run.onboarding.is_some() {
 			return Vec::new();

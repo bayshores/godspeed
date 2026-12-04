@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use gs_base::events::EventKind;
-use gs_base::time;
 use gs_core::study::Tally;
 use gs_core::study::progress::TopicStatus;
 use gs_json::{Json, json};
@@ -19,7 +18,8 @@ use gs_services::graph::progress::progress_for;
 use gs_services::spaces::space_card::space_file_path;
 use gs_services::vault::{space_vault_notes, vault_status};
 
-use super::space_study::{Outcome, text};
+use super::JsonExt as _;
+use super::space_study::Outcome;
 
 /// One answer recorded on a fact, with its outcome and timestamp.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,11 +134,7 @@ pub(crate) struct NotesImportResult {
 fn parse_answers(raw: &Json) -> Vec<GraphAnswer> {
 	raw.items()
 		.iter()
-		.map(|a| GraphAnswer {
-			outcome: Outcome::of(a),
-			answered_at: a["answeredAt"].as_str().and_then(time::parse_date),
-			level: a["level"].as_f64().map(|v| v as u8),
-		})
+		.map(|a| GraphAnswer { outcome: Outcome::of(a), answered_at: a["answeredAt"].date_ms(), level: a["level"].as_f64().map(|v| v as u8) })
 		.collect()
 }
 
@@ -147,8 +143,8 @@ fn parse_topic(raw: &Json) -> GraphTopicRecord {
 	let sure_misses = answers.iter().filter(|a| a.outcome == Outcome::Wrong && a.level.is_some_and(|l| l >= 4)).count() as u32;
 	let count = |key: &str| raw[key].as_f64().map_or(0, |n| n as usize);
 	GraphTopicRecord {
-		id: text(&raw["id"]),
-		name: text(&raw["name"]),
+		id: raw["id"].shared(),
+		name: raw["name"].shared(),
 		members: raw["members"].items().iter().filter_map(|m| m.as_str().map(|s| SharedString::from(s.to_owned()))).collect(),
 		ungrouped: raw["ungrouped"].truthy(),
 		column: raw["column"].as_f64().map_or(0, |n| n as i32),
@@ -168,11 +164,11 @@ fn parse_fact(raw: &Json) -> GraphFactRecord {
 	let tail_start = answers.len().saturating_sub(4);
 	let moon_phase = answers[tail_start..].iter().filter(|a| a.outcome == Outcome::Right).count() as u8;
 	GraphFactRecord {
-		id: text(&raw["id"]),
-		name: text(&raw["name"]),
-		statement: text(&raw["statement"]),
-		topic_id: raw["topicId"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned())),
-		born: raw["born"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned())),
+		id: raw["id"].shared(),
+		name: raw["name"].shared(),
+		statement: raw["statement"].shared(),
+		topic_id: raw["topicId"].opt_shared(),
+		born: raw["born"].opt_shared(),
 		in_lessons: raw["inLessons"].truthy(),
 		answers,
 		right: tally.right,
@@ -195,14 +191,14 @@ pub(crate) fn parse_graph_snapshot(raw: &Json) -> GraphSnapshotView {
 		.items()
 		.iter()
 		.filter_map(|n| {
-			let id = n["id"].as_str().filter(|s| !s.is_empty())?;
-			let born = n["provenance"].items().first().and_then(|p| p["chatId"].as_str()).filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
+			let id = n["id"].opt_shared()?;
+			let born = n["provenance"].items().first().and_then(|p| p["chatId"].opt_shared());
 			Some(GraphProposition {
-				id: SharedString::from(id.to_owned()),
-				name: text(&n["name"]),
-				statement: text(&n["statement"]),
+				id,
+				name: n["name"].shared(),
+				statement: n["statement"].shared(),
 				aliases: n["aliases"].items().iter().filter_map(|a| a.as_str().map(|s| SharedString::from(s.to_owned()))).collect(),
-				created_at: text(&n["createdAt"]),
+				created_at: n["createdAt"].shared(),
 				born,
 			})
 		})
@@ -211,10 +207,10 @@ pub(crate) fn parse_graph_snapshot(raw: &Json) -> GraphSnapshotView {
 		.items()
 		.iter()
 		.filter_map(|c| {
-			let id = c["id"].as_str().filter(|s| !s.is_empty())?;
-			let conclusion = c["conclusion"].as_str().filter(|s| !s.is_empty())?;
+			let id = c["id"].opt_shared()?;
+			let conclusion = c["conclusion"].opt_shared()?;
 			let premises = c["premises"].items().iter().filter_map(|p| p.as_str().map(|s| SharedString::from(s.to_owned()))).collect();
-			Some(GraphChainRecord { id: SharedString::from(id.to_owned()), premises, conclusion: SharedString::from(conclusion.to_owned()) })
+			Some(GraphChainRecord { id, premises, conclusion })
 		})
 		.collect();
 	GraphSnapshotView {
@@ -271,6 +267,17 @@ pub(crate) fn load_graph_data(app: &Arc<gs_services::App>, scope: Option<&str>) 
 	Ok(data)
 }
 
+/// Reads saved custom normalized cluster positions for `scope` from `layout.json`.
+pub(crate) fn read_graph_layout(app: &Arc<gs_services::App>, scope: Option<&str>) -> HashMap<String, [f32; 2]> {
+	match app.stores.graphs.read_layout(scope) {
+		Ok(positions) => positions,
+		Err(err) => {
+			eprintln!("[graph] layout read failed: {err}");
+			HashMap::new()
+		}
+	}
+}
+
 fn load_topic_notes(app: &gs_services::App, space_id: &str) -> (HashMap<SharedString, SharedString>, bool) {
 	let status = match vault_status(app) {
 		Ok(s) => s,
@@ -279,7 +286,7 @@ fn load_topic_notes(app: &gs_services::App, space_id: &str) -> (HashMap<SharedSt
 			return (HashMap::new(), false);
 		}
 	};
-	let Some(root) = status["folder"]["path"].as_str().filter(|s| !s.is_empty()) else {
+	let Some(root) = status["folder"]["path"].non_empty() else {
 		return (HashMap::new(), false);
 	};
 	let obsidian = status["obsidian"].truthy();
@@ -293,10 +300,11 @@ fn load_topic_notes(app: &gs_services::App, space_id: &str) -> (HashMap<SharedSt
 	};
 	let mut map = HashMap::new();
 	for note in raw["notes"].items() {
-		let Some(topic_id) = note["topicId"].as_str().filter(|s| !s.is_empty()) else { continue };
-		let Some(rel) = note["path"].as_str().filter(|s| !s.is_empty()) else { continue };
-		let full = if Path::new(rel).is_absolute() { rel.to_owned() } else { Path::new(root).join(rel).to_string_lossy().into_owned() };
-		map.insert(SharedString::from(topic_id.to_owned()), SharedString::from(full));
+		let Some(topic_id) = note["topicId"].opt_shared() else { continue };
+		let Some(rel) = note["path"].non_empty() else { continue };
+		if let Some(full) = super::files_ops::resolve_vault_note_path(rel, Some(root)) {
+			map.insert(topic_id, full);
+		}
 	}
 	(map, obsidian)
 }

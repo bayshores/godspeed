@@ -1,7 +1,6 @@
-//! Dynamic `v0.6.83` ("Book + Color") theme derivation: exact port of `src/shared/core/ink.ts` and
-//! `src/frontend/components/settings/appearance-model.ts` for all 6 background presets (Graphite,
-//! Night, Black, Midnight, Forest, Paper light), any custom `#rrggbb` color, reading font override,
-//! and text size scaling while preserving WCAG contrast minimums.
+//! Dynamic theme derivation for all 6 background presets (Graphite, Night, Black, Midnight, Forest,
+//! Paper light), any custom `#rrggbb` color, reading font override, and text size scaling while
+//! preserving WCAG contrast minimums.
 
 use gpui_kit::{Hsla, SharedString, px, rgb};
 
@@ -27,9 +26,9 @@ pub(crate) const BACKGROUND_PRESETS: [(&str, Option<&str>); 6] = [
 /// App icon choices in stored order (`None` = Graphite default), each with the picture the Mac
 /// icon is made from (`scripts/make-icons.mjs`).
 pub(crate) const ICON_CHOICES: [(&str, Option<&str>, &[u8]); 3] = [
-	("Graphite", None, include_bytes!("../../../../public/app-icons/graphite.svg")),
-	("Paper", Some("paper"), include_bytes!("../../../../public/app-icons/paper.svg")),
-	("Classic", Some("classic"), include_bytes!("../../../../public/app-icons/classic.svg")),
+	("Graphite", None, include_bytes!("../../assets/app-icons/graphite.svg")),
+	("Paper", Some("paper"), include_bytes!("../../assets/app-icons/paper.svg")),
+	("Classic", Some("classic"), include_bytes!("../../assets/app-icons/classic.svg")),
 ];
 
 /// Default reading family when no reading font override is saved.
@@ -461,7 +460,7 @@ fn apply_paper_palette(tokens: &mut Tokens) {
 		on_main: rgb_to_hsla(bg),
 		on_space: hex(ON_SPACE),
 	};
-	// On Paper, floating pop-ups use bar-dark fill with readable status inks from globals.css `:root:not(.dark) .lh-popup`.
+	// On Paper, floating pop-ups use a dark bar fill with readable status inks.
 	tokens.bar = bar_tones(bar_hsla, bar_ink_hsla, bar_hsla, hex(0x5a5332), (hex(0x7db290), hex(0xda958b), hex(0xc9a938)));
 	tokens.status = Status {
 		right,
@@ -492,8 +491,8 @@ fn apply_paper_palette(tokens: &mut Tokens) {
 fn sync_control_looks(tokens: &mut Tokens) {
 	tokens.active_spot = tokens.text.one;
 	tokens.ring.color = tokens.text.two;
-	// Every pop-up, menu, dialog, card and notice stays bar-dark `.lh-popup` on every theme
-	// (including Paper light: `#24231f` fill / `#d7d5cb` ink), matching v0.6.83.
+	// Every pop-up, menu, dialog, card, and notice stays bar-dark on every theme
+	// (including Paper light: `#24231f` fill / `#d7d5cb` ink).
 	tokens.dialog.fill = tokens.bar.fill;
 	tokens.dialog.rim = tokens.bar.rim;
 	let pop_rim = tokens.bar.pop_rim();

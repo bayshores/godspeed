@@ -66,6 +66,7 @@ pub(crate) struct FilesPage {
 	pub(crate) preview_md_raw: bool,
 	pub(crate) preview_pdf_page: usize,
 	pub(crate) preview_pdf_pages: HashMap<(PreviewTarget, usize), Arc<[u8]>>,
+	pub(super) preview_pdf_order: Vec<(PreviewTarget, usize)>,
 	pub(crate) preview_pdf_error: Option<SharedString>,
 	pub(crate) preview_md_view: Option<Entity<TeacherText>>,
 	pub(crate) tree_edit_input: Entity<InputState>,
@@ -128,6 +129,7 @@ impl FilesPage {
 			preview_md_raw: false,
 			preview_pdf_page: 1,
 			preview_pdf_pages: HashMap::new(),
+			preview_pdf_order: Vec::new(),
 			preview_pdf_error: None,
 			preview_md_view: None,
 			tree_edit_input,
@@ -155,6 +157,7 @@ impl FilesPage {
 			if !was_active && self.app.is_some() {
 				self.reload(cx);
 				self.reload_tree(cx);
+				self.resume_preview(cx);
 				self.schedule_minute_tick(cx);
 			}
 			return;
@@ -172,6 +175,7 @@ impl FilesPage {
 		self.preview = None;
 		self.preview_target = None;
 		self.preview_pdf_pages.clear();
+		self.preview_pdf_order.clear();
 		self.preview_pdf_error = None;
 		self.preview_md_view = None;
 		self.search_inside = None;
@@ -189,10 +193,14 @@ impl FilesPage {
 		cx.notify();
 	}
 
-	/// Stops background minute ticks and event reloads while away from the Files tab.
+	/// Stops background minute ticks, in-flight loads, and event reloads while away from the Files tab.
 	pub(crate) fn leave(&mut self) {
 		self.active = false;
 		self._minute = Task::ready(());
+		self._read_files = Task::ready(());
+		self._read_tree = Task::ready(());
+		self._read_preview = Task::ready(());
+		self._read_pdf_page = Task::ready(());
 		self.browse.confirm = None;
 	}
 
@@ -248,6 +256,7 @@ impl FilesPage {
 			self.reload_tree(cx);
 			if let Some(target) = self.preview_target.clone() {
 				self.preview_pdf_pages.retain(|(cached, _), _| cached != &target);
+				self.preview_pdf_order.retain(|(cached, _)| cached != &target);
 				self.load_preview(target, cx);
 			}
 		}

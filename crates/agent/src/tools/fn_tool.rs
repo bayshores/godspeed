@@ -88,7 +88,7 @@ impl FnTool {
 		self
 	}
 
-	/// Replaces the arguments' preparation (pi's `prepareArguments`, before validation); its
+	/// Replaces the arguments' preparation (before validation); its
 	/// `Err` refuses the call with that text alone.
 	pub fn prepared(mut self, prepare: impl Fn(Json) -> Result<Json, String> + Send + Sync + 'static) -> FnTool {
 		self.prepare = Some(Arc::new(prepare));

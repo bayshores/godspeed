@@ -14,7 +14,7 @@ use crate::look::ActiveLook as _;
 use crate::pages::graph::GraphModel;
 
 /// The lines saying which added files failed, over the graph; Find and No space's Add files are
-/// words in the top bar (`graph-bar.tsx`).
+/// words in the top bar.
 pub(crate) fn import_errors(model: &GraphModel, pad_x: gpui_kit::Pixels, cx: &App) -> Option<AnyElement> {
 	if model.import_errors.is_empty() {
 		return None;
@@ -74,6 +74,16 @@ pub(crate) fn foot_bar(
 		if in_view.is_some() {
 			bar = bar.child(whole_key());
 		}
+	}
+
+	if has_facts && model.matches.is_none() && model.has_custom_layout {
+		let reset_page = model.page.clone();
+		let reset_key = Key::new(ctl(PAGE, "reset-layout"), KeyKind::Flat)
+			.h(tokens.size.bar_key)
+			.px(px(10.))
+			.child(Words::new("Reset layout", Role::Ui, tokens.text.two).named(PAGE, "reset-layout-label"))
+			.on_click(move |_, _, cx| reset_page.update(cx, |g, cx| g.reset_layout(cx)));
+		bar = bar.child(reset_key);
 	}
 
 	bar.into_any_element()

@@ -13,12 +13,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gs_base::config::Paths;
+use gs_base::locks::LockKey;
 use gs_base::{clock, fsx, ids, time};
 use gs_core::contracts::chat::{STUDY_TOPIC_END_ACK_TEXT, TOPIC_DONE_NO_OPENER_TEXT, TOPIC_DONE_STORED_TEXT};
 use gs_core::messages::input_events::{ChatInput, TurnInput};
 use gs_core::messages::role::is_custom;
 use gs_core::spaces::today_note::local_day;
-use gs_core::study::kept::KeptPart;
 use gs_core::study::topic_end::{lesson_stop, shown_openers};
 use gs_core::study::topic_parts::{NO_PLOT_YET, first_topic, topic_parts};
 use gs_json::{Json, json, stringify};
@@ -27,7 +27,7 @@ use gs_services::App;
 use gs_services::app::agents::use_runtime;
 use gs_services::graph::progress::progress_for;
 use gs_services::spaces::source_id_for;
-use gs_services::turns::lesson_events::{KeepGoing, KeptDrop, drop_kept_part, keep_going};
+use gs_services::turns::lesson_events::{KeepGoing, keep_going};
 use gs_services::turns::review::{ReviewReply, answer_review, next_review};
 use gs_services::turns::turn_work::lesson_work;
 use gs_services::turns::{answer_approval, every_turn_rules_for, handle_chat_input, is_turn_running};
@@ -435,6 +435,14 @@ async fn plot_and_guess(fx: &Fixture, chat: &str) {
 	fx.writes(chat).await;
 }
 
+/// What the window wrote when he dropped (or brought back) the analogy of the kept sentence `of` earned.
+fn drop_analogy(app: &App, chat: &str, of: &str, back: bool) {
+	let _held = app.locks.lock(LockKey::Chat(chat));
+	let mut messages = app.stores.chats.get_chat(chat).unwrap()["messages"].as_arr().cloned().unwrap_or_default();
+	messages.push(json!({ "id": ids::uuid(), "role": "custom", "customType": "analogy-drop", "content": "", "display": false, "details": { "of": of, "back": back }, "timestamp": clock::now_ms() }));
+	app.stores.chats.save_messages(chat, &messages).unwrap();
+}
+
 /// A quiz that carries a kept sentence, right; then Drop this analogy while the teacher writes.
 /// Returns the quiz's call id.
 async fn kept_quiz_and_drop(fx: &Fixture, chat: &str, stored_page: &str) -> String {
@@ -456,7 +464,7 @@ async fn kept_quiz_and_drop(fx: &Fixture, chat: &str, stored_page: &str) -> Stri
 	);
 	thinks();
 	fx.send(chat, answered(&keep_id, picked(2, "6", "B", true, 80)), vec![call("problem", problem("reg", "Why does an L2 penalty shrink the weights, and when does it stop helping?"))]).await;
-	assert_eq!(drop_kept_part(app, chat, &keep_id, KeptPart::Analogy, false), Ok(KeptDrop::Done), "Drop this analogy during the turn");
+	drop_analogy(app, chat, &keep_id, false);
 	fx.writes(chat).await;
 	assert!(fx.input_lines(chat).iter().all(|l| !l.starts_with("[Analogy dropped]") && !l.starts_with("keep")), "the drop came after this input, and the keep holds");
 	keep_id

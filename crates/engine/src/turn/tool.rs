@@ -30,12 +30,12 @@ pub trait Tool: Send + Sync {
 	fn execution_mode(&self) -> ExecutionMode {
 		ExecutionMode::Parallel
 	}
-	/// pi's `prepareArguments`: runs on the raw arguments before validation. `Err(message)`
+	/// Runs on the raw arguments before validation. `Err(message)`
 	/// refuses the call with that text alone, so the arguments are never echoed back.
 	fn prepare_arguments(&self, args: Json) -> Result<Json, String> {
 		Ok(args)
 	}
-	/// Runs one call with validated arguments. `Ok` is pi's `AgentToolResult` record:
+	/// Runs one call with validated arguments. `Ok` is the tool result record:
 	/// `{content: [pi content parts], details?, isError?, terminate?}` in the tool's own key
 	/// order (it is sent to the window as is). `Err(message)` is a throw: the model sees
 	/// `message` as an error result.

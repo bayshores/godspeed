@@ -162,6 +162,11 @@ pub fn check_spaces_now(app: &Arc<App>, now: i64) {
 
 /// Computes every open space's local check reasons right now (zero AI tokens).
 fn detect_pending(app: &Arc<App>, now: i64) -> HashMap<String, Vec<Reason>> {
+	detect_pending_in(app, &app.stores.spaces.list_space_records(), now)
+}
+
+/// `detect_pending` over space records already loaded by the caller.
+pub(crate) fn detect_pending_in(app: &Arc<App>, spaces: &[Json], now: i64) -> HashMap<String, Vec<Reason>> {
 	let mut record = read_record(app);
 	if record.since.is_none() {
 		change_record(app, |r| {
@@ -179,7 +184,7 @@ fn detect_pending(app: &Arc<App>, now: i64) -> HashMap<String, Vec<Reason>> {
 	let cooling = app.spaces.checks.cooling.lock().clone();
 	let today = local_day(now);
 	let mut found = HashMap::new();
-	for space in app.stores.spaces.list_space_records() {
+	for space in spaces {
 		let id = space["id"].str_or_empty();
 		if busy.contains(id) || checking.as_deref() == Some(id) || cooling.get(id).is_some_and(|until| now < *until) {
 			continue;
@@ -191,7 +196,7 @@ fn detect_pending(app: &Arc<App>, now: i64) -> HashMap<String, Vec<Reason>> {
 				None
 			}
 		};
-		let reasons = space_reasons(&space, path.as_ref(), &today, &record, &skip);
+		let reasons = space_reasons(space, path.as_ref(), &today, &record, &skip);
 		if !reasons.is_empty() {
 			found.insert(id.to_owned(), reasons);
 		}
@@ -199,15 +204,16 @@ fn detect_pending(app: &Arc<App>, now: i64) -> HashMap<String, Vec<Reason>> {
 	found
 }
 
-/// Current pending space checks, computed fresh locally (zero AI tokens) for GET /api/proposals.
-pub(crate) fn pending_checks(app: &Arc<App>) -> Vec<(Json, Vec<Reason>)> {
-	let detected = detect_pending(app, clock::now_ms());
+/// Current pending space checks, computed fresh locally (zero AI tokens) over space records
+/// already loaded by the caller (one space scan total).
+pub(crate) fn pending_checks_in(app: &Arc<App>, spaces: &[Json]) -> Vec<(Json, Vec<Reason>)> {
+	let detected = detect_pending_in(app, spaces, clock::now_ms());
 	*app.spaces.checks.pending.lock() = detected.clone();
 	let mut out = Vec::new();
-	for space in app.stores.spaces.list_space_records() {
+	for space in spaces {
 		let id = space["id"].str_or_empty();
 		if let Some(reasons) = detected.get(id) {
-			out.push((space, reasons.clone()));
+			out.push((space.clone(), reasons.clone()));
 		}
 	}
 	out
@@ -233,8 +239,8 @@ pub fn run_approved_check(app: &Arc<App>, space_id: &str) -> Outcome<()> {
 	Ok(())
 }
 
-/// Marks a pending space check's current reasons as skipped so it will not propose them again
-/// until a new change arrives.
+/// Marks a pending space check's reasons as asked, so the check is not proposed again until
+/// something new comes up.
 pub fn skip_check(app: &Arc<App>, space_id: &str) -> Outcome<()> {
 	if app.stores.spaces.get_space(space_id).is_none() {
 		return refuse(404, "Unknown space");
@@ -259,8 +265,6 @@ fn start_check(app: &Arc<App>, space: &Json, reasons: Vec<Reason>) -> bool {
 		running.checking = Some(space_id.clone());
 	}
 	let label = format!("Check: {}", space["name"].str_or_empty());
-	let abort = Abort::new();
-	app.spaces.requests.aborts.lock().insert(space_id.clone(), abort.clone());
 	app.spaces.requests.rows.lock().push(json!({ "id": space_id, "title": label, "startedAt": clock::now_ms() }));
 	app.events.emit(EventKind::ActivityChanged, json!({}));
 
@@ -273,7 +277,7 @@ fn start_check(app: &Arc<App>, space: &Json, reasons: Vec<Reason>) -> bool {
 		label,
 		prompt: check_text(space, &reasons),
 		tools: tools.into_iter().map(FnTool::into_arc).collect(),
-		abort,
+		abort: Abort::new(),
 	};
 	let end = CheckEnd { app: app.clone(), space_id };
 	detach("space-check", async move {
@@ -292,6 +296,10 @@ fn check_ended(end: &CheckEnd, reasons: &[Reason], outcome: Result<String, RunEr
 		Err(err) => {
 			eprintln!("[space-check] the check of {} stopped: {err}", end.space_id);
 			end.app.spaces.checks.cooling.lock().insert(end.space_id.clone(), clock::now_ms() + COOL_MS);
+			// The learner asked for this check, so the app says it did not finish.
+			if matches!(err, RunError::Failed(_)) {
+				end.app.events.emit(EventKind::SpaceChecked, json!({ "spaceId": end.space_id, "failed": true }));
+			}
 			None
 		}
 	};
@@ -378,7 +386,6 @@ impl Drop for CheckEnd {
 	fn drop(&mut self) {
 		let state = &self.app.spaces.requests;
 		state.running.lock().checking = None;
-		state.aborts.lock().remove(&self.space_id);
 		state.rows.lock().retain(|row| row["id"].as_str() != Some(&self.space_id));
 		self.app.events.emit(EventKind::ActivityChanged, json!({}));
 		self.app.events.emit(EventKind::ProposalsChanged, json!({}));
@@ -425,7 +432,6 @@ mod tests {
 		check_spaces_now(&app, clock::now_ms());
 		assert!(run_approved_check(&app, &other).is_err(), "one check at a time");
 		assert_eq!(app.spaces.requests.running.lock().checking.as_deref(), Some(space_id.as_str()));
-		assert!(crate::spaces::deadline_requests::abort_request(&app, &space_id), "running check can be stopped");
 	}
 
 	#[tokio::test]
@@ -466,8 +472,10 @@ mod tests {
 		let reasons = vec![Reason::Unlinked(requested_deadline(&space, &space["deadlines"][0]))];
 		let writes = RunWrites::default();
 		let end = CheckEnd { app: app.clone(), space_id: space_id.clone() };
+		let mut events = app.events.subscribe();
 		check_ended(&end, &reasons, Err(RunError::Failed("the agent went away".to_owned())), &writes, "Claude Code");
 		assert!(read_record(&app).asked.is_empty(), "a failed run marks nothing");
+		assert_eq!(events.try_recv().unwrap().payload, json!({ "spaceId": space_id, "failed": true }), "a failed run is announced");
 		let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
 		runtime.block_on(async {
 			check_spaces_now(&app, clock::now_ms());
@@ -650,6 +658,6 @@ mod tests {
 		skip_check(&app, &space_id).unwrap();
 		assert!(app.spaces.checks.pending.lock().is_empty());
 		assert_eq!(read_record(&app).asked.into_iter().collect::<Vec<_>>(), [exam]);
-		assert!(pending_checks(&app).is_empty(), "skipped reasons are not re-proposed");
+		assert!(pending_checks_in(&app, &app.stores.spaces.list_space_records()).is_empty(), "skipped reasons are not proposed again");
 	}
 }

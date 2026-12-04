@@ -9,20 +9,10 @@
 pub const FILES_PREFIX: &str = "/plugin-files";
 
 /// Where the app's own font files are served to plugin pages: `/plugin-fonts/<name>.woff2`.
-pub const FONTS_PREFIX: &str = "/plugin-fonts";
-
-/// The port when `host` (the request's Host header) is `localhost:<port>`, the one host plugin
-/// files are served at. The window is on `127.0.0.1`, the only host the shell's Tauri
-/// capabilities name, so a plugin's frame can never pass Tauri's capability check: a post to
-/// the window's IPC handler from it is refused even with the right invoke key.
-pub fn plugin_files_port(host: &str) -> Option<&str> {
-	let port = host.strip_prefix("localhost:")?;
-	(!port.is_empty() && port.len() <= 5 && port.chars().all(|c| c.is_ascii_digit())).then_some(port)
-}
+const FONTS_PREFIX: &str = "/plugin-fonts";
 
 /// The policy for plugin `id` reached at `localhost:<port>`, with its manifest's network hosts.
-/// The window that frames it is on `127.0.0.1` (the app) or `localhost` (`npm run dev` in a
-/// browser), at the same port.
+/// The app swaps that address for its own scheme's origin (`crates/app/src/browser/scheme.rs`).
 pub fn plugin_csp(port: &str, id: &str, network: &[&str]) -> String {
 	let own = format!("http://localhost:{port}{FILES_PREFIX}/{id}/");
 	let hosts: String = network.iter().map(|h| format!(" https://{h}")).collect();
@@ -57,13 +47,5 @@ mod tests {
 		assert!(offline.contains("connect-src 'none';"));
 		assert!(offline.contains("img-src http://localhost:3000/plugin-files/quiz/ data: blob:;"));
 		assert!(!offline.contains("/api"));
-	}
-
-	#[test]
-	fn plugin_files_are_served_at_localhost_only() {
-		assert_eq!(plugin_files_port("localhost:4000"), Some("4000"));
-		for bad in ["127.0.0.1:3000", "[::1]:3000", "localhost", "localhost:", "evil.com:3000", "localhost:30a0", "localhost:3000; script-src *", "localhost:123456", "localhost.evil.com:3000"] {
-			assert_eq!(plugin_files_port(bad), None, "{bad}");
-		}
 	}
 }

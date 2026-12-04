@@ -1,10 +1,9 @@
 //! What the teacher does in a chat's running turn, for the desk of the lesson or of the Ask
-//! page's chat (GET /api/chats/{id}/work): why the turn runs, whether the agent took it, its plan, its steps and
+//! page's chat (`lesson_work`): why the turn runs, whether the agent took it, its plan, its steps and
 //! the permission questions waiting for the learner. A step comes from a godspeed tool call, one
 //! of the agent's own tools, or the PDF reader's progress. Made when the turn begins and dropped
 //! when it ends, so a restart loses it with the turn. Every change goes out as "lesson-work". A
-//! Ask page chat's turn is also the teacher's round of work, which Follow's slip shows (GET
-//! /api/teacher-work): its beginning, each step and its end also go out as "teacher-work".
+//! Ask page chat's turn is also the teacher's round of work, which Follow's slip shows (`teacher_work`): its beginning, each step and its end also go out as "teacher-work".
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -316,7 +315,7 @@ pub(super) fn job_activity(app: &App, job_id: &str, line: &str) {
 	note_step(app, job["chatId"].str_or_empty(), step, None, path_reading(path, None, None, page));
 }
 
-/// GET /api/chats/{id}/work: `{live, cause, plan, steps, approvals, files}`; the files and
+/// The work of a chat's running turn: `{live, cause, plan, steps, approvals, files}`; the files and
 /// the lesson's jobs' permission questions go out with no turn too. None for an unknown lesson.
 pub fn lesson_work(app: &App, chat_id: &str) -> Option<Json> {
 	let lesson = app.stores.chats.chat_summary(chat_id)?;
@@ -342,7 +341,7 @@ fn round_step(step: &Step) -> Json {
 	Json::Obj(out)
 }
 
-/// GET /api/teacher-work, the teacher's round of work: `{live, since, chatId, writing, steps: [{id, at,
+/// The teacher's round of work: `{live, since, chatId, writing, steps: [{id, at,
 /// text, link?}]}`, the running turn of an Ask page chat, the newest begun when several run.
 pub fn teacher_work(app: &App) -> Json {
 	let turns = app.turns.work.lock();

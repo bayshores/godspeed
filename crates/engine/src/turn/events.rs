@@ -12,8 +12,7 @@ pub enum AgentEvent {
 	AgentStart,
 	TurnStart,
 	MessageStart(Json),
-	/// The streaming assistant message so far. pi also sends the provider's chunk event as
-	/// `assistantMessageEvent`; nothing reads it, so it is left out (the turn stream dropped it).
+	/// The streaming assistant message so far. The provider's chunk event is not kept: nothing reads it.
 	MessageUpdate(Json),
 	MessageEnd(Json),
 	ToolExecutionStart { tool_call_id: String, tool_name: String, args: Json },

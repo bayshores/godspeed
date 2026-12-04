@@ -1,4 +1,4 @@
-//! The plan diagram's geometry, as `plan-block-model.ts` makes it: boxes sized to their wrapped
+//! The plan diagram's geometry: boxes sized to their wrapped
 //! titles, placed top to bottom by dagre (`dugong`, the port the Mermaid renderer uses), and links
 //! drawn as dagre's routes through a basis curve, each ending on a straight run into an arrowhead
 //! that stops short of the box it points at. Steps and links are by their place in the plan.
@@ -265,7 +265,7 @@ fn link_path(route: &[P], target: Option<&StepBox>) -> Option<(Vec<Seg>, P, P)> 
 	Some((basis(&points), mouth, (ux, uy)))
 }
 
-/// d3's `curveBasis` through `points`: a B-spline that starts and ends on its first and last points.
+/// A basis curve through `points`: a B-spline that starts and ends on its first and last points.
 pub(crate) fn basis(points: &[P]) -> Vec<Seg> {
 	let Some(&first) = points.first() else { return Vec::new() };
 	let mut segs = vec![Seg::Move(first)];

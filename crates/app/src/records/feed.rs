@@ -7,16 +7,16 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
+use futures_util::future::join_all;
 use gpui_kit::{Context, SharedString, Task};
 use gs_base::clock;
-use gs_base::events::EventKind;
+use gs_base::events::{Event, EventKind};
+use gs_base::tasks;
 use gs_core::records::settings::DEFAULT_TEACHER_NAME;
-use gs_core::spaces::new_files::is_recent;
-use gs_core::spaces::space_record::summarize;
-use gs_core::spaces::today_note::local_day;
 
 use super::Read;
 use super::deadlines::Deadlines;
+use super::feed_read::{failed, no_space_progress, progress_read, read_sound_settings, space_progress, spaces_with_found};
 use super::progress::SpaceProgress;
 use super::spaces::Space;
 use super::ticks::Ticks;
@@ -27,6 +27,16 @@ use crate::sound::SoundSettings;
 
 /// The events after which some read is out of date.
 const CHANGES: &[EventKind] = &[EventKind::SpacesChanged, EventKind::RecordChanged, EventKind::ChatsChanged, EventKind::FilesAdded, EventKind::FilesRemoved, EventKind::VaultNotesChanged];
+
+/// Per-domain version counters so pages invalidate only when the slice of `Feed` they read changes.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(crate) struct FeedVersions {
+	pub(crate) spaces: u64,
+	pub(crate) deadlines: u64,
+	pub(crate) progress: u64,
+	pub(crate) lessons: u64,
+	pub(crate) teacher: u64,
+}
 
 /// What the feed holds, as the pages read it.
 pub(crate) struct Snapshot {
@@ -40,7 +50,7 @@ pub(crate) struct Snapshot {
 	pub(crate) teacher: Read<SharedString>,
 	/// Settings -> General's sound switches (`sounds` and `startupSound`).
 	pub(crate) sounds: SoundSettings,
-	/// Every lesson's summary, newest activity first, as `GET /api/chats` returns it.
+	/// Every lesson's summary, newest activity first.
 	pub(crate) lessons: Read<Vec<LessonSummary>>,
 }
 
@@ -81,20 +91,29 @@ pub(crate) struct Feed {
 	/// How many reads of the spaces have begun, and the number of the one that last landed.
 	spaces_reads: u64,
 	spaces_landed: u64,
+	/// Read number an explicit `reread_spaces` caller is waiting on; wakes observers even if unchanged.
+	spaces_notify_through: u64,
+	/// True once the initial spaces load has seeded `read_progress`.
+	progress_seeded: bool,
+	versions: FeedVersions,
 	reading_deadlines: Task<()>,
 	reading_teacher: Task<()>,
 	reading_lessons: Task<()>,
+	reading_progress_batch: Task<()>,
 	reading_progress: HashMap<SharedString, Task<()>>,
 	reading_no_space: Task<()>,
+	progress_seq: u64,
+	space_seq: HashMap<SharedString, u64>,
+	no_space_seq: u64,
 	_changes: Task<()>,
 }
 
 impl Feed {
 	pub(crate) fn new(app: Arc<gs_services::App>, cx: &mut Context<Self>) -> Feed {
-		let _changes = bridge::on_event(&app.events, CHANGES, cx, |feed, event, cx| feed.changed(event.kind, cx));
+		let _changes = bridge::on_event(&app.events, CHANGES, cx, |feed, event, cx| feed.changed(&event, cx));
 		let initial = Snapshot::waiting(cx.background_executor().now());
 		let mut feed = Feed::holding(Some(app), initial, _changes);
-		feed.read_spaces(cx);
+		feed.read_spaces(false, cx);
 		feed.read_deadlines(cx);
 		feed.read_teacher(cx);
 		feed.read_lessons(cx);
@@ -110,11 +129,38 @@ impl Feed {
 	fn holding(app: Option<Arc<gs_services::App>>, data: Snapshot, changes: Task<()>) -> Feed {
 		let read_deadlines = data.deadlines.ready().cloned();
 		let idle = || Task::ready(());
-		Feed { app, data, read_deadlines, deadline_reads: 0, ticks: Ticks::default(), saving: HashMap::new(), reading_spaces: idle(), spaces_reads: 0, spaces_landed: 0, reading_deadlines: idle(), reading_teacher: idle(), reading_lessons: idle(), reading_progress: HashMap::new(), reading_no_space: idle(), _changes: changes }
+		Feed {
+			app,
+			data,
+			read_deadlines,
+			deadline_reads: 0,
+			ticks: Ticks::default(),
+			saving: HashMap::new(),
+			reading_spaces: idle(),
+			spaces_reads: 0,
+			spaces_landed: 0,
+			spaces_notify_through: 0,
+			progress_seeded: false,
+			versions: FeedVersions::default(),
+			reading_deadlines: idle(),
+			reading_teacher: idle(),
+			reading_lessons: idle(),
+			reading_progress_batch: idle(),
+			reading_progress: HashMap::new(),
+			reading_no_space: idle(),
+			progress_seq: 0,
+			space_seq: HashMap::new(),
+			no_space_seq: 0,
+			_changes: changes,
+		}
 	}
 
 	pub(crate) fn data(&self) -> &Snapshot {
 		&self.data
+	}
+
+	pub(crate) fn versions(&self) -> FeedVersions {
+		self.versions
 	}
 
 	/// "Mark done", or with `done` false "Undo": shown at once, and saved as the deadline's own
@@ -254,6 +300,7 @@ impl Feed {
 	fn lay_ticks(&mut self, cx: &mut Context<Self>) {
 		if let Some(read) = &self.read_deadlines {
 			self.data.deadlines = Read::Ready(self.ticks.over(read));
+			bump(&mut self.versions.deadlines);
 			cx.notify();
 		}
 	}
@@ -264,14 +311,17 @@ impl Feed {
 		let since = cx.background_executor().now();
 		if matches!(self.data.spaces, Read::Failed(_)) {
 			self.data.spaces = Read::Waiting { since };
-			self.read_spaces(cx);
+			bump(&mut self.versions.spaces);
+			self.read_spaces(false, cx);
 		}
 		if matches!(self.data.deadlines, Read::Failed(_)) {
 			self.data.deadlines = Read::Waiting { since };
+			bump(&mut self.versions.deadlines);
 			self.read_deadlines(cx);
 		}
 		if matches!(self.data.lessons, Read::Failed(_)) {
 			self.data.lessons = Read::Waiting { since };
+			bump(&mut self.versions.lessons);
 			self.read_lessons(cx);
 		}
 		let mut progress_failed = false;
@@ -280,30 +330,52 @@ impl Feed {
 			progress_failed = true;
 		}
 		if progress_failed {
+			bump(&mut self.versions.progress);
 			self.read_progress(cx);
 		}
 		cx.notify();
 	}
 
-	fn changed(&mut self, kind: EventKind, cx: &mut Context<Self>) {
-		match kind {
-			// A new list of spaces reads their progress again when it lands.
+	fn changed(&mut self, event: &Event, cx: &mut Context<Self>) {
+		let space_id = event.payload["spaceId"].as_str().filter(|id| !id.is_empty()).map(|id| SharedString::from(id.to_owned()));
+		match event.kind {
+			// A new list of spaces refreshes progress when it lands.
 			EventKind::SpacesChanged => {
-				self.read_spaces(cx);
+				self.read_spaces(true, cx);
 				self.read_deadlines(cx);
 				self.read_lessons(cx);
 			}
-			// The settings are a record too.
+			// Chat-scoped record updates only affect lessons and the owning space's progress;
+			// unscoped record updates also cover settings (teacher name, sounds).
 			EventKind::RecordChanged => {
-				self.read_spaces(cx);
-				self.read_deadlines(cx);
-				self.read_teacher(cx);
-				self.read_lessons(cx);
+				if let Some(chat_id) = event.payload["chatId"].as_str().filter(|id| !id.is_empty()) {
+					self.read_lessons(cx);
+					if let Some(summary) = self.data.lessons.ready().and_then(|list| list.iter().find(|item| item.id.as_ref() == chat_id)) {
+						match summary.space_id.clone() {
+							Some(space) => self.read_space_progress(space, cx),
+							None => self.read_no_space_progress(cx),
+						}
+					} else {
+						self.read_progress(cx);
+					}
+				} else {
+					self.read_spaces(false, cx);
+					self.read_deadlines(cx);
+					self.read_teacher(cx);
+					self.read_lessons(cx);
+				}
 			}
 			EventKind::ChatsChanged => {
 				self.read_lessons(cx);
-				self.read_progress(cx);
+				match space_id {
+					Some(space) => self.read_space_progress(space, cx),
+					None => self.read_progress(cx),
+				}
 			}
+			EventKind::FilesAdded | EventKind::FilesRemoved | EventKind::VaultNotesChanged => match space_id {
+				Some(space) => self.read_space_progress(space, cx),
+				None => self.read_progress(cx),
+			},
 			_ => self.read_progress(cx),
 		}
 	}
@@ -312,7 +384,8 @@ impl Feed {
 	/// it or a later read has landed. None for a fixed feed, which reads nothing.
 	pub(crate) fn reread_spaces(&mut self, cx: &mut Context<Self>) -> Option<u64> {
 		self.app.as_ref()?;
-		self.read_spaces(cx);
+		self.read_spaces(false, cx);
+		self.spaces_notify_through = self.spaces_notify_through.max(self.spaces_reads);
 		Some(self.spaces_reads)
 	}
 
@@ -320,15 +393,35 @@ impl Feed {
 		self.spaces_landed
 	}
 
-	fn read_spaces(&mut self, cx: &mut Context<Self>) {
+	fn read_spaces(&mut self, refresh_progress: bool, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		self.spaces_reads += 1;
 		let number = self.spaces_reads;
 		self.reading_spaces = bridge::read(cx, "spaces", move || spaces_with_found(&app), move |feed, read, cx| {
 			feed.spaces_landed = number;
+			let prev_open: Option<Vec<SharedString>> = feed.data.spaces.ready().map(|spaces| spaces.iter().filter(|s| !s.closed).map(|s| s.id.clone()).collect());
+			let spaces_changed = match (&feed.data.spaces, &read) {
+				(Read::Ready(prev), Ok(next)) => prev != next,
+				_ => true,
+			};
 			feed.data.spaces = read.map_or_else(|why| failed("the spaces", why), Read::Ready);
-			feed.read_progress(cx);
-			cx.notify();
+			let next_open: Option<Vec<SharedString>> = feed.data.spaces.ready().map(|spaces| spaces.iter().filter(|s| !s.closed).map(|s| s.id.clone()).collect());
+			let open_changed = prev_open != next_open;
+			if spaces_changed {
+				bump(&mut feed.versions.spaces);
+			}
+			let should_read_progress = !feed.progress_seeded || refresh_progress || open_changed;
+			if should_read_progress && feed.data.spaces.ready().is_some() {
+				feed.progress_seeded = true;
+				feed.read_progress(cx);
+			}
+			let waiting_settled = feed.spaces_notify_through > 0 && number >= feed.spaces_notify_through;
+			if waiting_settled {
+				feed.spaces_notify_through = 0;
+			}
+			if spaces_changed || open_changed || waiting_settled {
+				cx.notify();
+			}
 		});
 	}
 
@@ -338,9 +431,9 @@ impl Feed {
 		let number = self.deadline_reads;
 		let work = move || {
 			let now = clock::now_ms();
-			let done = gs_services::spaces::list_deadlines_done_on(&app, &local_day(now));
+			let snap = gs_services::spaces::deadlines_snapshot(&app, now);
 			let asked = gs_services::spaces::deadline_requests::overdue_asked(&app);
-			Deadlines::from_lists(&gs_services::spaces::list_open_deadlines(&app), &done, &gs_services::spaces::gaps::open_gaps(&app, now)).with_overdue_asked(asked)
+			Deadlines::from_lists(&snap.open, &snap.done_today, &snap.gaps).with_overdue_asked(asked)
 		};
 		self.reading_deadlines = bridge::read(cx, "deadlines", work, move |feed, read, cx| {
 			match read {
@@ -349,9 +442,12 @@ impl Feed {
 					feed.ticks.settle(number);
 					feed.lay_ticks(cx);
 				}
-				Err(err) => feed.data.deadlines = failed("the deadlines", err),
+				Err(err) => {
+					feed.data.deadlines = failed("the deadlines", err);
+					bump(&mut feed.versions.deadlines);
+					cx.notify();
+				}
 			}
-			cx.notify();
 		});
 	}
 
@@ -362,16 +458,24 @@ impl Feed {
 		self.reading_teacher = bridge::read(cx, "teacher", work, |feed, read, cx| {
 			match read {
 				Ok((teacher, sounds)) => {
+					let changed = feed.data.teacher.ready() != Some(&teacher) || feed.data.sounds != sounds;
 					feed.data.teacher = Read::Ready(teacher);
 					feed.data.sounds = sounds;
+					if changed {
+						bump(&mut feed.versions.teacher);
+						cx.notify();
+					}
 				}
-				Err(why) => feed.data.teacher = failed("the teacher's name", why),
+				Err(why) => {
+					feed.data.teacher = failed("the teacher's name", why);
+					bump(&mut feed.versions.teacher);
+					cx.notify();
+				}
 			}
-			cx.notify();
 		});
 	}
 
-	/// Reads every lesson's summary from `app.stores.chats.list_chats()`, as `GET /api/chats` does.
+	/// Reads every lesson's summary from `app.stores.chats.list_chats()`.
 	pub(crate) fn read_lessons(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		self.reading_lessons = bridge::read(
@@ -379,101 +483,123 @@ impl Feed {
 			"lessons",
 			move || app.stores.chats.list_chats().iter().filter_map(LessonSummary::from_summary).collect::<Vec<_>>(),
 			|feed, read, cx| {
+				let changed = match (&feed.data.lessons, &read) {
+					(Read::Ready(prev), Ok(next)) => prev != next,
+					_ => true,
+				};
 				feed.data.lessons = read.map_or_else(|why| failed("the lessons", why), Read::Ready);
-				cx.notify();
+				if changed {
+					bump(&mut feed.versions.lessons);
+					cx.notify();
+				}
 			},
 		);
 	}
 
-	/// Reads each open space's progress and the lessons' with no space, and forgets the spaces no
-	/// longer open.
-	fn read_progress(&mut self, cx: &mut Context<Self>) {
+	/// Reads only one open space's progress, ignoring closed or unknown space ids.
+	fn read_space_progress(&mut self, id: SharedString, cx: &mut Context<Self>) {
 		let (Some(app), Read::Ready(spaces)) = (self.app.clone(), &self.data.spaces) else { return };
-		let no_space = app.clone();
-		let work = move || gs_services::graph::progress::progress_for(&no_space, None, None).map(|payload| payload.map(|payload| SpaceProgress::from_payload(&payload)));
-		self.reading_no_space = bridge::read(cx, "progress", work, |feed, read, cx| {
+		if !spaces.iter().any(|space| !space.closed && space.id == id) {
+			return;
+		}
+		self.progress_seq += 1;
+		let seq = self.progress_seq;
+		self.space_seq.insert(id.clone(), seq);
+		let since = cx.background_executor().now();
+		self.data.progress.entry(id.clone()).or_insert(Read::Waiting { since });
+		let key = id.clone();
+		let task = bridge::read(cx, "progress", move || space_progress(&app, &key), {
+			let id = id.clone();
+			move |feed, read, cx| {
+				if feed.space_seq.get(&id).copied() != Some(seq) {
+					return;
+				}
+				feed.data.progress.insert(id.clone(), progress_read(&format!("the progress of space {id}"), read));
+				bump(&mut feed.versions.progress);
+				cx.notify();
+			}
+		});
+		self.reading_progress.insert(id, task);
+	}
+
+	/// Reads only the progress of lessons with no space.
+	fn read_no_space_progress(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		self.progress_seq += 1;
+		let seq = self.progress_seq;
+		self.no_space_seq = seq;
+		self.reading_no_space = bridge::read(cx, "progress", move || no_space_progress(&app), move |feed, read, cx| {
+			if feed.no_space_seq != seq {
+				return;
+			}
 			feed.data.no_space = progress_read("the lessons with no space", read);
+			bump(&mut feed.versions.progress);
 			cx.notify();
 		});
+	}
+
+	/// Reads each open space's progress and the lessons' with no space concurrently, landing the
+	/// whole batch in one notification so `Frame` repaints once instead of N + 1 times.
+	fn read_progress(&mut self, cx: &mut Context<Self>) {
+		let (Some(app), Read::Ready(spaces)) = (self.app.clone(), &self.data.spaces) else { return };
 		let open: Vec<SharedString> = spaces.iter().filter(|space| !space.closed).map(|space| space.id.clone()).collect();
 		self.data.progress.retain(|id, _| open.contains(id));
-		self.reading_progress.retain(|id, _| open.contains(id));
+		self.space_seq.retain(|id, _| open.contains(id));
+		self.reading_progress.clear();
+		self.reading_no_space = Task::ready(());
+		self.progress_seq += 1;
+		let batch_seq = self.progress_seq;
+		self.no_space_seq = batch_seq;
 		let since = cx.background_executor().now();
-		for id in open {
+		for id in &open {
+			self.space_seq.insert(id.clone(), batch_seq);
 			self.data.progress.entry(id.clone()).or_insert(Read::Waiting { since });
-			let (app, key) = (app.clone(), id.clone());
-			let work = move || space_progress(&app, &key);
-			let task = bridge::read(cx, "progress", work, {
-				let id = id.clone();
-				move |feed, read, cx| {
-					let read = progress_read(&format!("the progress of space {id}"), read);
-					feed.data.progress.insert(id, read);
-					cx.notify();
+		}
+		let batch = async move {
+			let no_space_app = app.clone();
+			let no_space_task = tasks::spawn_blocking("progress", move || no_space_progress(&no_space_app));
+			let space_tasks = open.into_iter().map(|id| {
+				let app = app.clone();
+				let key = id.clone();
+				async move {
+					let read = tasks::spawn_blocking("progress", move || space_progress(&app, &key)).await.map_err(|err| format!("[progress] {err}"));
+					(id, read)
 				}
 			});
-			self.reading_progress.insert(id, task);
-		}
-	}
-}
-
-/// Reads Settings -> General's `sounds` and `startupSound` switches, defaulting both to `true`.
-fn read_sound_settings(app: &gs_services::App) -> SoundSettings {
-	let settings = match app.stores.settings.effective_settings() {
-		Ok(settings) => settings,
-		Err(err) => {
-			eprintln!("[feed] couldn't read sound settings: {err}");
-			return SoundSettings::default();
-		}
-	};
-	SoundSettings {
-		sounds: settings["general"]["sounds"].as_bool().unwrap_or(true),
-		startup_sound: settings["general"]["startupSound"].as_bool().unwrap_or(true),
-	}
-}
-
-/// A space's progress, with the description and note of its line in the space list (which leaves
-/// out a note an exam or quiz has passed since) and the pages of its notes folder.
-fn space_progress(app: &gs_services::App, id: &str) -> Result<Option<SpaceProgress>, String> {
-	let Some(payload) = gs_services::graph::progress::progress_for(app, Some(id), None)? else { return Ok(None) };
-	// The notes pages are read from the space's topics; if those cannot be read, the pages are left
-	// out, as today's Progress does.
-	let notes = gs_services::vault::space_vault_notes(app, id).unwrap_or_else(|why| {
-		eprintln!("[feed] couldn't read the notes pages of space {id}: {why}");
-		None
-	});
-	let line = app.stores.spaces.get_space(id).map(|record| summarize(&record, clock::now_ms()));
-	Ok(Some(SpaceProgress::from_payload(&payload).with_record(line.as_ref(), notes.as_ref())))
-}
-
-fn progress_read(what: &str, read: Result<Result<Option<SpaceProgress>, String>, String>) -> Read<SpaceProgress> {
-	match read.and_then(|answer| answer) {
-		Ok(Some(progress)) => Read::Ready(progress),
-		Ok(None) => failed(what, "the space is gone".to_owned()),
-		Err(err) => failed(what, err),
-	}
-}
-
-/// A read that failed, logged with what it read.
-fn failed<T>(what: &str, why: String) -> Read<T> {
-	eprintln!("[feed] couldn't read {what}: {why}");
-	Read::Failed(why)
-}
-
-/// The spaces, each with the files a scan of its linked folder found while its summary says the
-/// last scan was lately: only those records are read.
-fn spaces_with_found(app: &gs_services::App) -> Vec<Space> {
-	let now = clock::now_ms();
-	let summaries = app.stores.spaces.list_spaces();
-	summaries
-		.iter()
-		.map(|summary| {
-			let mut space = Space::from_summary(summary);
-			if is_recent(summary["lastFoundAt"].as_str(), now) {
-				space.found = app.stores.spaces.get_space(&space.id).map(|record| Space::found_in(&record)).unwrap_or_default();
+			let (no_space_res, spaces_res) = futures_util::future::join(no_space_task, join_all(space_tasks)).await;
+			(no_space_res.map_err(|err| format!("[progress] {err}")), spaces_res)
+		};
+		self.reading_progress_batch = bridge::run(cx, "progress-batch", batch, move |feed, read, cx| {
+			let mut updated = false;
+			match read {
+				Ok((no_space_res, spaces_res)) => {
+					if feed.no_space_seq == batch_seq {
+						feed.data.no_space = progress_read("the lessons with no space", no_space_res);
+						updated = true;
+					}
+					for (id, space_res) in spaces_res {
+						if feed.space_seq.get(&id).copied() == Some(batch_seq) {
+							feed.data.progress.insert(id.clone(), progress_read(&format!("the progress of space {id}"), space_res));
+							updated = true;
+						}
+					}
+				}
+				Err(err) if feed.no_space_seq == batch_seq => {
+					feed.data.no_space = failed("the lessons with no space", err);
+					updated = true;
+				}
+				Err(_) => {}
 			}
-			space
-		})
-		.collect()
+			if updated {
+				bump(&mut feed.versions.progress);
+				cx.notify();
+			}
+		});
+	}
+}
+
+fn bump(version: &mut u64) {
+	*version = version.wrapping_add(1);
 }
 
 #[cfg(test)]
@@ -549,5 +675,50 @@ pub(crate) mod tests {
 		cx.condition(&feed, |feed, _| feed.data().deadlines.ready().is_some_and(|deadlines| deadlines.open.is_empty())).await;
 		// A learner who never named the teacher has the usual name.
 		cx.condition(&feed, |feed, _| feed.data().teacher.ready().is_some_and(|name| name == "Teacher")).await;
+		// Batch progress load lands all spaces in one version bump rather than N + 1.
+		assert_eq!(feed.read_with(cx, |feed, _| feed.versions().progress), 1);
+	}
+
+	#[gpui_kit::test]
+	async fn chat_record_changed_skips_spaces_deadlines_and_teacher(cx: &mut TestAppContext) {
+		let (_scratch, app) = app_with_spaces(&["Calculus", "Spanish"]);
+		let spaces = app.stores.spaces.list_spaces();
+		let space_id = spaces[0]["id"].str_or_empty().to_owned();
+		let chat = app.stores.chats.create_chat("Limits", Some("study"), Some(&space_id), None, &[]).unwrap();
+		let chat_id = chat["id"].str_or_empty().to_owned();
+		cx.executor().allow_parking();
+		let feed = cx.new(|cx| Feed::new(app.clone(), cx));
+		cx.condition(&feed, |feed, _| {
+			feed.data().progress.len() == 2
+				&& feed.data().progress.values().all(|read| read.ready().is_some())
+				&& feed.data().deadlines.ready().is_some()
+				&& feed.data().teacher.ready().is_some()
+				&& feed.data().lessons.ready().is_some_and(|l| l.len() == 1)
+		})
+		.await;
+		let before = feed.read_with(cx, |feed, _| feed.versions());
+		app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
+		cx.condition(&feed, |feed, _| feed.versions().progress > before.progress).await;
+		let after = feed.read_with(cx, |feed, _| feed.versions());
+		assert_eq!(after.spaces, before.spaces);
+		assert_eq!(after.deadlines, before.deadlines);
+		assert_eq!(after.teacher, before.teacher);
+	}
+
+	#[gpui_kit::test]
+	async fn files_added_scopes_progress_reload_to_one_space(cx: &mut TestAppContext) {
+		let (_scratch, app) = app_with_spaces(&["Calculus", "Spanish"]);
+		let spaces = app.stores.spaces.list_spaces();
+		let first_id = spaces[0]["id"].str_or_empty().to_owned();
+		cx.executor().allow_parking();
+		let feed = cx.new(|cx| Feed::new(app.clone(), cx));
+		cx.condition(&feed, |feed, _| feed.data().progress.len() == 2 && feed.data().progress.values().all(|read| read.ready().is_some())).await;
+		let before = feed.read_with(cx, |feed, _| feed.versions());
+		app.events.emit(EventKind::FilesAdded, json!({ "spaceId": first_id, "files": [] }));
+		cx.condition(&feed, |feed, _| feed.versions().progress == before.progress + 1).await;
+		let after = feed.read_with(cx, |feed, _| feed.versions());
+		assert_eq!(after.spaces, before.spaces);
+		assert_eq!(after.deadlines, before.deadlines);
+		assert_eq!(after.lessons, before.lessons);
 	}
 }

@@ -1,5 +1,4 @@
-//! Vector ranking over normalized embeddings and the fusion of two rankings (vectorRanking,
-//! fuseRankings in src/shared/core/search.ts).
+//! Vector ranking over normalized embeddings and the fusion of two rankings.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;

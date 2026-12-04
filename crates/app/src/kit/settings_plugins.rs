@@ -1,5 +1,5 @@
 //! Quiet UI for Settings → Plugins: 2-column installed plugin list + `+ Add` and the
-//! manifest-driven `PluginSheet` (`Toggle` / `Choice` / `Text` / `Number`).
+//! manifest-driven plugin sheet (`Toggle` / `Choice` / `Text` / `Number`).
 
 use std::rc::Rc;
 

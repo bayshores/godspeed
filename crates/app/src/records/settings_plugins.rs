@@ -10,6 +10,7 @@ use gs_services::plugins::{
 	install_from_folder, install_from_list, installed_manifest, list_plugins, listed_plugins, plugin_view, remove_plugin, set_state,
 };
 
+use super::JsonExt;
 use crate::records::files_ops::stop_text;
 
 /// One manifest-declared plugin setting specification.
@@ -125,7 +126,7 @@ pub(crate) fn parse_installed_plugin(raw: &Json) -> InstalledPluginRecord {
 			PluginSourceRecord {
 				repo: s["repo"].str_or_empty().to_owned(),
 				tag: s["tag"].str_or_empty().to_owned(),
-				path: s["path"].as_str().filter(|p| !p.is_empty()).map(str::to_owned),
+				path: s["path"].non_empty().map(str::to_owned),
 			}
 		});
 		InstalledPluginState::Loaded(Box::new(LoadedPlugin {
@@ -152,7 +153,7 @@ pub(crate) fn parse_listed_plugin(raw: &Json) -> ListedPluginRecord {
 		id: raw["id"].str_or_empty().to_owned(),
 		repo: raw["repo"].str_or_empty().to_owned(),
 		tag: raw["tag"].str_or_empty().to_owned(),
-		path: raw["path"].as_str().filter(|p| !p.is_empty()).map(str::to_owned),
+		path: raw["path"].non_empty().map(str::to_owned),
 		name: raw["name"].str_or_empty().to_owned(),
 		description: raw["description"].str_or_empty().to_owned(),
 		network: list_of(&raw["network"]),

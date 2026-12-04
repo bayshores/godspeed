@@ -63,19 +63,28 @@ impl Connection {
 		self.reader.alive()
 	}
 
+	#[cfg(test)]
+	pub(crate) fn open_counts(&self) -> (usize, usize) {
+		(self.state.opening.len(), self.state.sessions.lock().len())
+	}
+
 	pub async fn open(self: &Arc<Self>, spec: SessionSpec) -> Result<Session, String> {
 		let key = format!("s{}", self.state.opening.next_id());
 		let answer = self.state.opening.ask(key.clone())?;
 		let (events, rx) = mpsc::unbounded_channel();
 		self.state.sessions.lock().insert(key.clone(), Arc::new(Open { events, turn: Mutex::new(Turn::default()) }));
+		let mut opening = Opening { state: self.state.clone(), key: Some(key.clone()) };
 		self.state.write(&protocol::open(&key, &spec, &self.program));
 		let native_id = match answer.await.unwrap_or_else(|_| Err(STOPPED.to_owned())) {
 			Ok(id) => id,
 			Err(err) => {
+				// The helper already failed or closed this open; drop the local entry without sending close.
+				opening.key = None;
 				self.state.sessions.lock().remove(&key);
 				return Err(err);
 			}
 		};
+		opening.key = None;
 		Ok(Session::new(native_id, rx, Link::Claude(SessionLink { connection: self.clone(), key })))
 	}
 
@@ -85,6 +94,22 @@ impl Connection {
 		let answer = self.state.models.ask(id.clone())?;
 		self.state.write(&protocol::models(&id, &self.program));
 		answer.await.unwrap_or_else(|_| Err(STOPPED.to_owned()))
+	}
+}
+
+/// Cleans up a Claude session if `open()` is cancelled before the helper replies.
+struct Opening {
+	state: Arc<State>,
+	key: Option<String>,
+}
+
+impl Drop for Opening {
+	fn drop(&mut self) {
+		if let Some(key) = self.key.take()
+			&& self.state.sessions.lock().remove(&key).is_some()
+		{
+			self.state.write(&protocol::close(&key));
+		}
 	}
 }
 

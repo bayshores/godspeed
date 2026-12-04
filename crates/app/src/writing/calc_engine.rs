@@ -1,9 +1,7 @@
 //! Single persistent background worker thread running the bundled `@cortex-js/compute-engine`
-//! + `src/frontend/lib/calculate.ts` script inside QuickJS (`rquickjs`).
+//! + `calc_bundle.ts` script inside QuickJS (`rquickjs`).
 //!
-//! Rebuild `calc_bundle.js.gz` from the repo root with:
-//! `esbuild --bundle --format=iife --global-name=GodspeedCalc --platform=neutral --main-fields=module,main --minify --loader=ts`
-//! wrapping `ComputeEngine` + `calculate`, piped through `gzip -9 -n`.
+//! Rebuild `calc_bundle.js.gz` with `node scripts/build-calc-bundle.mjs`.
 
 use std::io::Read as _;
 use std::sync::atomic::{AtomicU64, Ordering};

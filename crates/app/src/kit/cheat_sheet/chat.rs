@@ -3,7 +3,7 @@
 //! (pointed region note + image thumbnails / file chips),
 //! agent `TeacherText` replies with clickable `"Made version N · Show"` and saved-rule lines,
 //! live working indicator + `Stop`, `AskedOn::Sheet` Permission/Plan approval cards, failure +
-//! `Try again`, and the foot `WritingBox` with `PointedChip` and `"Ask <teacher>"`.
+//! `Try again`, and the foot `WritingBox` with the pointed-region chip and `"Ask <teacher>"`.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};

@@ -107,6 +107,11 @@ impl Frame {
 				frame.activity_live.snapshot.recent.retain(|a| a.id != action.id);
 				frame.activity_live.snapshot.recent.insert(0, action.clone());
 				frame.handle_agent_action(action, cx);
+				cx.notify();
+				return;
+			}
+			if event.kind == EventKind::RecordChanged && !frame.activity.is_open() && !event.payload["chatId"].is_null() {
+				return;
 			}
 			if event.kind == EventKind::TurnSettled
 				&& let Some(chat_id) = event.payload["chatId"].as_str()
@@ -124,6 +129,7 @@ impl Frame {
 	/// Reads all live Activity slices off the UI thread (newest read wins via single `_reload` slot).
 	pub(super) fn reload_activity(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
+		let include_costs = self.activity.is_open();
 		let scope = self.active_space_id().map(String::from);
 		let space_name = scope.as_deref().and_then(|id| {
 			self.feed.read(cx).data().spaces.ready()?.iter().find(|s| s.id.as_ref() == id).map(|s| s.name.clone())
@@ -131,7 +137,7 @@ impl Frame {
 		self.activity_live._reload = bridge::read(
 			cx,
 			"activity snapshot",
-			move || read_activity_snapshot(&app, scope.as_deref(), space_name),
+			move || read_activity_snapshot(&app, scope.as_deref(), space_name, include_costs),
 			|frame, result, cx| match result {
 				Ok(next) => frame.apply_activity_snapshot(next, cx),
 				Err(why) => eprintln!("[activity] couldn't read activity snapshot: {why}"),
@@ -194,9 +200,10 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Runs a 1-second ticker ONLY while background jobs are running so idle frames burn zero CPU.
+	/// Runs a 1-second ticker ONLY while Activity is open and background jobs are running so idle
+	/// or closed-drawer frames burn zero CPU.
 	fn sync_elapsed_ticker(&mut self, cx: &mut Context<Self>) {
-		if self.activity_live.snapshot.feed.blobs.is_empty() {
+		if !self.activity.is_open() || self.activity_live.snapshot.feed.blobs.is_empty() {
 			self.activity_live._elapsed = Task::ready(());
 			return;
 		}
@@ -431,10 +438,15 @@ impl Frame {
 	/// A "stay and watch" key asked the teacher `asked`: Activity opens by itself and shows the
 	/// live request.
 	pub(crate) fn stay_and_watch(&mut self, asked: SharedString, cx: &mut Context<Self>) {
-		if !self.activity.is_open() {
+		let was_open = self.activity.is_open();
+		if !was_open {
 			self.activity_changed = Some(Moment::now(cx));
 		}
 		self.activity.watch();
+		if !was_open {
+			self.reload_activity(cx);
+			self.sync_elapsed_ticker(cx);
+		}
 		self.watched.clear();
 		let number = self.next_row();
 		self.watched.push((number, ActivityRow::Asked(asked)));
@@ -462,6 +474,10 @@ impl Frame {
 	pub(crate) fn toggle_activity(&mut self, cx: &mut Context<Self>) {
 		self.activity.toggle();
 		self.activity_changed = Some(Moment::now(cx));
+		if self.activity.is_open() {
+			self.reload_activity(cx);
+		}
+		self.sync_elapsed_ticker(cx);
 		cx.notify();
 	}
 
@@ -469,6 +485,7 @@ impl Frame {
 	pub(crate) fn close_activity(&mut self, cx: &mut Context<Self>) {
 		self.activity.close();
 		self.activity_changed = Some(Moment::now(cx));
+		self.sync_elapsed_ticker(cx);
 		cx.notify();
 	}
 

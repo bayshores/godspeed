@@ -62,28 +62,35 @@ pub fn transcript_to_text(raw: &str) -> String {
 /// The file's text for the notes pipeline. Unreadable files fail with a message; recordings with
 /// `NeedsTranscript`, for the caller to route through the transcriber first.
 pub async fn file_to_text(pdf: &Pdf, file: &Path) -> Result<String, FileTextError> {
-	let name = file.to_string_lossy();
+	let name = file.to_string_lossy().into_owned();
 	let ext = extension_of(&name);
+	// Page-headed ("--- Page N ---"): the headings keep the extractor oriented in long readings.
+	if ext == ".pdf" {
+		return pdf.text(file).await.map_err(FileTextError::Failed);
+	}
+	if is_recording_file(&name) {
+		return Err(FileTextError::NeedsTranscript);
+	}
+	let path = file.to_owned();
+	gs_base::tasks::spawn_blocking("files", move || non_pdf_text(&path, &name, &ext))
+		.await
+		.map_err(|err| FileTextError::Failed(err.to_string()))?
+}
+
+fn non_pdf_text(file: &Path, name: &str, ext: &str) -> Result<String, FileTextError> {
 	let failed = FileTextError::Failed;
 	// No extension: only ever added after looks_like_text said it is text.
 	if ext.is_empty() || plain_text_extensions().any(|e| e == ext) {
 		return read_file(file).map(|bytes| from_utf8_lossy(&bytes)).map_err(failed);
 	}
-	if is_transcript_file(&name) {
+	if is_transcript_file(name) {
 		return read_file(file).map(|bytes| transcript_to_text(&from_utf8_lossy(&bytes))).map_err(failed);
 	}
-	// Page-headed ("--- Page N ---"): the headings keep the extractor oriented in long readings.
-	if ext == ".pdf" {
-		return pdf.text(file).await.map_err(failed);
-	}
-	if is_office_file(&name) {
+	if is_office_file(name) {
 		return office_text(file).map_err(failed);
 	}
 	if ext == ".epub" {
 		return epub_text(file).map_err(failed);
-	}
-	if is_recording_file(&name) {
-		return Err(FileTextError::NeedsTranscript);
 	}
 	Err(failed(format!("Unsupported file type: {ext}")))
 }

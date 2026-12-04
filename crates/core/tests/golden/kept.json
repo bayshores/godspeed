@@ -81,7 +81,6 @@
 			"result": {
 				"q1": {
 					"text": "Lambda prices large weights; it does not cap them.",
-					"analogy": true,
 					"phrase": true,
 					"source": "[[f_1a2b3c4d5e6f/p. 14/Lecture 6.pdf]]"
 				}
@@ -724,7 +723,6 @@
 			"result": {
 				"q1": {
 					"text": "Lambda prices large weights; it does not cap them.",
-					"analogy": false,
 					"phrase": true,
 					"source": "[[f_1a2b3c4d5e6f/p. 14/Lecture 6.pdf]]"
 				}
@@ -812,7 +810,6 @@
 			"result": {
 				"q1": {
 					"text": "Lambda prices large weights; it does not cap them.",
-					"analogy": true,
 					"phrase": true,
 					"source": null
 				}
@@ -895,7 +892,6 @@
 			"result": {
 				"q1": {
 					"text": "Lambda prices large weights; it does not cap them.",
-					"analogy": true,
 					"phrase": true,
 					"source": "[[f_1a2b3c4d5e6f/p. 14/Lecture 6.pdf]]"
 				}
@@ -1004,7 +1000,6 @@
 			"result": {
 				"q1": {
 					"text": "Lambda prices large weights; it does not cap them.",
-					"analogy": false,
 					"phrase": false,
 					"source": "[[f_1a2b3c4d5e6f/p. 14/Lecture 6.pdf]]"
 				}
@@ -1135,7 +1130,6 @@
 			"result": {
 				"q1": {
 					"text": "Lambda prices large weights; it does not cap them.",
-					"analogy": true,
 					"phrase": false,
 					"source": "[[f_1a2b3c4d5e6f/p. 14/Lecture 6.pdf]]"
 				}
@@ -1245,7 +1239,6 @@
 			"result": {
 				"q1": {
 					"text": "Lambda prices large weights; it does not cap them.",
-					"analogy": true,
 					"phrase": true,
 					"source": "[[f_1a2b3c4d5e6f/p. 14/Lecture 6.pdf]]"
 				}
@@ -1345,7 +1338,6 @@
 			"result": {
 				"q1": {
 					"text": "Lambda prices large weights; it does not cap them.",
-					"analogy": true,
 					"phrase": false,
 					"source": "[[f_1a2b3c4d5e6f/p. 14/Lecture 6.pdf]]"
 				}

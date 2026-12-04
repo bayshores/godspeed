@@ -9,6 +9,7 @@ use gs_core::session::question_core::{coerce_correct_answer, level_percent, pars
 use gs_core::session::turn_cause::DONT_KNOW;
 use gs_json::{Json, json};
 
+use super::JsonExt;
 use super::lesson::{ChoiceOption, PendingQuestion, QuestionKind};
 use crate::derive::lesson::{Verdict, WARM_UP};
 
@@ -193,12 +194,12 @@ pub(crate) fn question_tag(tool: &str, quiz_type: Option<&str>) -> &'static str 
 
 /// Parses any waiting question tool call into a typed `PendingQuestion`.
 pub(crate) fn build_pending_question(tool_call_id: &str, opener_call_id: Option<&str>, tool: &str, args: &Json) -> PendingQuestion {
-	let question = SharedString::from(args["question"].str_or_empty().to_owned());
-	let details = trimmed_opt(args["details"].as_str().or_else(|| args["context"].as_str()));
+	let question = args["question"].shared();
+	let details = args["details"].trimmed_shared().or_else(|| args["context"].trimmed_shared());
 	let tool_static = canonical_tool(tool);
 	if tool_static == "write_code" {
 		let language = code_language(args["language"].as_str());
-		let starter = SharedString::from(args["starter"].str_or_empty().to_owned());
+		let starter = args["starter"].shared();
 		return PendingQuestion {
 			tool_call_id: SharedString::from(tool_call_id.to_owned()),
 			opener_call_id: opener_call_id.map(|id| SharedString::from(id.to_owned())),
@@ -213,7 +214,7 @@ pub(crate) fn build_pending_question(tool_call_id: &str, opener_call_id: Option<
 	if !choices.is_empty() {
 		let multi = args["multiSelect"].truthy() || right.len() > 1;
 		let is_ask = tool_static == "ask_user_question";
-		let explanation = trimmed_opt(args["explanation"].as_str());
+		let explanation = args["explanation"].trimmed_shared();
 		return PendingQuestion {
 			tool_call_id: SharedString::from(tool_call_id.to_owned()),
 			opener_call_id: opener_call_id.map(|id| SharedString::from(id.to_owned())),
@@ -237,7 +238,7 @@ pub(crate) fn build_pending_question(tool_call_id: &str, opener_call_id: Option<
 		};
 	}
 
-	let correct_answer = trimmed_opt(args["correctAnswer"].as_str());
+	let correct_answer = args["correctAnswer"].trimmed_shared();
 	let kind_name = if matches!(tool_static, "explain" | "recall") { "explain" } else { "ask" };
 	let takes_files = answer_takes_files(tool_static) && opener_call_id.is_none();
 	PendingQuestion {
@@ -263,7 +264,7 @@ pub(crate) fn review_pending_question(raw: &Json) -> Option<PendingQuestion> {
 	let call = of["toolCallId"].as_str()?;
 	let id = format!("review:{chat}:{call}");
 	let quiz = raw.get("quiz")?;
-	let question = SharedString::from(quiz["question"].str_or_empty().to_owned());
+	let question = quiz["question"].shared();
 	if question.trim().is_empty() {
 		return None;
 	}
@@ -284,11 +285,11 @@ pub(crate) fn review_pending_question(raw: &Json) -> Option<PendingQuestion> {
 			multi,
 			allow_other: false,
 			show_confidence: true,
-			details: trimmed_opt(quiz["details"].as_str()),
+			details: quiz["details"].trimmed_shared(),
 			tag: "From earlier",
 			tool: "quiz",
 			question_type: normalized_quiz_type(quiz["type"].as_str()).map(SharedString::from),
-			explanation: trimmed_opt(quiz["explanation"].as_str()),
+			explanation: quiz["explanation"].trimmed_shared(),
 			review_of: Some(of),
 			review_topic: Some(SharedString::from(topic.to_owned())),
 			review_raw: Some(raw.clone()),
@@ -465,10 +466,6 @@ fn canonical_tool(tool: &str) -> &'static str {
 	}
 }
 
-fn trimmed_opt(raw: Option<&str>) -> Option<SharedString> {
-	raw.map(str::trim).filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()))
-}
-
 fn normalized_quiz_type(raw: Option<&str>) -> Option<String> {
 	let clean = raw?.trim().trim_matches(|c| matches!(c, '"' | '\'' | '`')).trim();
 	match clean {
@@ -484,12 +481,9 @@ pub(crate) fn choice_options_descriptions_and_right(args: &Json, shuffle_seed: O
 	let mut entries: Vec<(ChoiceOption, Option<SharedString>)> = options
 		.iter()
 		.filter_map(|opt| {
-			let label = opt["label"].as_str()?.trim();
-			if label.is_empty() {
-				return None;
-			}
-			let value = opt["value"].as_str().map(str::trim).filter(|v| !v.is_empty()).unwrap_or(label);
-			let desc = trimmed_opt(opt["description"].as_str());
+			let label = opt["label"].trimmed()?;
+			let value = opt["value"].trimmed().unwrap_or(label);
+			let desc = opt["description"].trimmed_shared();
 			Some((ChoiceOption { label: SharedString::from(label.to_owned()), value: SharedString::from(value.to_owned()) }, desc))
 		})
 		.collect();
@@ -517,8 +511,8 @@ pub(crate) fn choice_options_descriptions_and_right(args: &Json, shuffle_seed: O
 	(choices, descriptions, right)
 }
 
-/// Deterministic mulberry32 PRNG seeded with FNV-1a over UTF-16 code units, matching
-/// `src/shared/core/question-data.ts::seededRandom` so shuffle order matches across reloads.
+/// Deterministic mulberry32 PRNG seeded with FNV-1a over UTF-16 code units, so a lesson saved by
+/// any version shuffles in the same order on every reload.
 struct Mulberry32(u32);
 
 impl Mulberry32 {

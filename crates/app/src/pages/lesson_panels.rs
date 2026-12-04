@@ -46,6 +46,9 @@ pub(crate) struct LessonDialogModal {
 	pub(super) _task: Task<()>,
 }
 
+/// Maximum rendered PDF page PNGs cached at once in the lesson Document panel.
+const MAX_DOC_PAGES: usize = 24;
+
 /// All lesson head, More menu, and docked panel state held by `LessonPage`.
 pub(crate) struct LessonPanels {
 	pub(crate) rename: Option<RenameState>,
@@ -58,7 +61,7 @@ pub(crate) struct LessonPanels {
 	pub(crate) doc_page: usize,
 	pub(crate) doc_scroll: ScrollHandle,
 	pub(crate) doc_pages: HashMap<(SharedString, usize), Arc<[u8]>>,
-	doc_loading: HashSet<(SharedString, usize)>,
+	doc_tasks: HashMap<(SharedString, usize), Task<()>>,
 	pub(crate) sheet_deadlines: Vec<SheetDeadline>,
 	pub(crate) picked_sheet_id: Option<SharedString>,
 	pub(crate) sheet_view: Option<SheetViewData>,
@@ -81,7 +84,7 @@ impl LessonPanels {
 			doc_page: 1,
 			doc_scroll: ScrollHandle::new(),
 			doc_pages: HashMap::new(),
-			doc_loading: HashSet::new(),
+			doc_tasks: HashMap::new(),
 			sheet_deadlines: Vec::new(),
 			picked_sheet_id: None,
 			sheet_view: None,
@@ -102,13 +105,37 @@ impl LessonPanels {
 		self.picked_doc_id = None;
 		self.doc_page = 1;
 		self.doc_pages.clear();
-		self.doc_loading.clear();
+		self.doc_tasks.clear();
 		self.sheet_deadlines.clear();
 		self.picked_sheet_id = None;
 		self.sheet_view = None;
 		self._docs_load = Task::ready(());
 		self._sheet_load = Task::ready(());
 		self._export = Task::ready(());
+	}
+
+	/// Cancels in-flight PDF page renders when leaving the lesson.
+	pub(crate) fn cancel_doc_loads(&mut self) {
+		self.doc_tasks.clear();
+	}
+
+	/// Stores a rendered PDF page and evicts pages farthest from the active document page past `MAX_DOC_PAGES`.
+	pub(crate) fn insert_doc_page(&mut self, key: (SharedString, usize), bytes: Arc<[u8]>) {
+		self.doc_pages.insert(key, bytes);
+		let active_id = self.shown_doc().map(|d| d.id.clone()).or_else(|| self.picked_doc_id.clone());
+		let center = self.doc_page;
+		while self.doc_pages.len() > MAX_DOC_PAGES {
+			let victim = self
+				.doc_pages
+				.keys()
+				.max_by_key(|(fid, page_num)| {
+					let other_doc = usize::from(active_id.as_ref() != Some(fid));
+					(other_doc, page_num.abs_diff(center), *page_num)
+				})
+				.cloned();
+			let Some(victim) = victim else { break };
+			self.doc_pages.remove(&victim);
+		}
 	}
 
 	pub(crate) fn has_documents(&self) -> bool {
@@ -127,7 +154,7 @@ impl LessonPanels {
 		shown_document(&self.documents, self.picked_doc_id.as_deref())
 	}
 
-	/// The panel kept for a lesson, as `useLessonDock` keeps it: which panel, its deadline, its file.
+	/// The panel kept for a lesson: which panel, its deadline, its file.
 	pub(crate) fn restore_dock(&mut self, kept: Option<&Json>) {
 		let Some(kept) = kept else { return };
 		let text = |field: &str| kept[field].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
@@ -438,34 +465,42 @@ impl LessonPage {
 	}
 
 	fn ensure_document_pages_loaded(&mut self, cx: &mut Context<Self>) {
-		let (Some(app), Some(doc)) = (self.app.clone(), self.panels.shown_doc()) else { return };
+		let (Some(app), Some(expected_chat), Some(doc)) = (self.app.clone(), self.chat_id.clone(), self.panels.shown_doc()) else {
+			return;
+		};
 		let Some(page_count) = doc.pages.filter(|&n| n > 0) else { return };
 		let file_id = doc.id.clone();
 		let center = self.panels.doc_page.clamp(1, page_count);
 		let mut order: Vec<usize> = (1..=page_count).collect();
 		order.sort_by_key(|&p| p.abs_diff(center));
-		for page_num in order.into_iter().take(12) {
+		let window: Vec<usize> = order.into_iter().take(12).collect();
+		let wanted: HashSet<(SharedString, usize)> = window.iter().map(|&p| (file_id.clone(), p)).collect();
+		self.panels.doc_tasks.retain(|key, _| wanted.contains(key));
+		for page_num in window {
 			let key = (file_id.clone(), page_num);
-			if self.panels.doc_pages.contains_key(&key) || !self.panels.doc_loading.insert(key.clone()) {
+			if self.panels.doc_pages.contains_key(&key) || self.panels.doc_tasks.contains_key(&key) {
 				continue;
 			}
-			let (app, fid) = (app.clone(), file_id.to_string());
-			bridge::run(
+			let (app, fid, expected_chat, done_key) = (app.clone(), file_id.to_string(), expected_chat.clone(), key.clone());
+			let task = bridge::run(
 				cx,
 				"lesson-doc-page",
 				async move { fetch_doc_page_png(&app, &fid, page_num).await },
 				move |page, result, cx| {
-					page.panels.doc_loading.remove(&key);
+					page.panels.doc_tasks.remove(&done_key);
+					if page.chat_id.as_ref() != Some(&expected_chat) {
+						return;
+					}
 					match result {
 						Ok(Ok(bytes)) => {
-							page.panels.doc_pages.insert(key, bytes);
+							page.panels.insert_doc_page(done_key, bytes);
 							cx.notify();
 						}
-						Ok(Err(why)) | Err(why) => eprintln!("[lesson-panels] could not render page {page_num} of {}: {why}", key.0),
+						Ok(Err(why)) | Err(why) => eprintln!("[lesson-panels] could not render page {page_num} of {}: {why}", done_key.0),
 					}
 				},
-			)
-			.detach();
+			);
+			self.panels.doc_tasks.insert(key, task);
 		}
 	}
 
@@ -487,5 +522,25 @@ impl LessonPage {
 		self.panels.sheet_view = sheet_view;
 		self.panels.stats = stats;
 		cx.notify();
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn doc_page_cache_evicts_other_files_and_farthest_pages_past_cap() {
+		let mut panels = LessonPanels::new();
+		panels.picked_doc_id = Some("doc-a".into());
+		panels.doc_page = 15;
+		panels.insert_doc_page(("doc-b".into(), 15), Arc::from(&[1u8][..]));
+		for page in 1..=30 {
+			panels.insert_doc_page(("doc-a".into(), page), Arc::from(&[page as u8][..]));
+		}
+		assert_eq!(panels.doc_pages.len(), MAX_DOC_PAGES);
+		assert!(!panels.doc_pages.contains_key(&("doc-b".into(), 15)), "inactive document evicted first");
+		assert!(panels.doc_pages.contains_key(&("doc-a".into(), 15)), "current page retained");
+		assert!(!panels.doc_pages.contains_key(&("doc-a".into(), 1)), "distant page evicted");
 	}
 }

@@ -23,8 +23,8 @@ const FLY_PITCH: f32 = 72.;
 const TOP_PITCH: f32 = 92.;
 /// A flight to a topic fits its disc to this share of the canvas's shorter side.
 const FILL: f32 = 0.6;
-/// Room kept above a topic's top star when the topic is taller than the canvas.
-const TOP_ROOM: f32 = 8.;
+/// Room kept above a topic's top star/moon when the topic is taller than the canvas.
+const TOP_ROOM: f32 = 18.;
 /// Minimum room width/height for showing a slip below the picture rather than panel alone.
 pub(crate) const PANEL_ALONE_W: f32 = 760.;
 pub(crate) const PANEL_ALONE_H: f32 = 470.;
@@ -275,8 +275,7 @@ pub(crate) struct Rect {
 }
 
 pub(crate) fn home_cam(f: CamFrame) -> Cam {
-	let s = f.scale.max(1e-4);
-	Cam { z: 1., x: f.w / 2. / s, y: f.h / 2. / s }
+	Cam { z: 1., x: f.sky_w / 2., y: f.sky_h / 2. }
 }
 
 pub(crate) fn zoomed(c: Cam) -> bool {
@@ -298,7 +297,7 @@ pub(crate) fn view_rect(c: Cam, f: CamFrame, margin: f32) -> Rect {
 pub(crate) fn clamp_cam(c: Cam, f: CamFrame, z_max: f32) -> Cam {
 	let z = c.z.clamp(1., z_max.max(1.));
 	let k = (f.scale * z).max(1e-4);
-	let keep = |v: f32, half: f32, size: f32| if 2. * half >= size { half } else { v.clamp(half, size - half) };
+	let keep = |v: f32, half: f32, size: f32| if 2. * half >= size { size / 2. } else { v.clamp(half, size - half) };
 	Cam { z, x: keep(c.x, f.w / 2. / k, f.sky_w), y: keep(c.y, f.h / 2. / k, f.sky_h) }
 }
 
@@ -453,6 +452,15 @@ mod tests {
 		assert!(wheel_factor(40., false) > 1.0);
 		assert!(wheel_factor(-40., false) < 1.0);
 		assert!(wheel_factor(40., true) > wheel_factor(40., false));
+
+		// A fitted sky smaller than the canvas is centered, not pinned top-left.
+		let small = CamFrame { w: 1200., h: 800., scale: 1., sky_w: 600., sky_h: 400. };
+		let proj = project(home_cam(small), small);
+		assert!((proj.tx - 300.).abs() < 1e-3);
+		assert!((proj.ty - 200.).abs() < 1e-3);
+		let clamped = clamp_cam(Cam { z: 1., x: 0., y: 0. }, small, 4.0);
+		assert!((clamped.x - 300.).abs() < 1e-3);
+		assert!((clamped.y - 200.).abs() < 1e-3);
 	}
 
 	#[test]

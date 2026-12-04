@@ -1,7 +1,9 @@
 //! `data/spaces/<id>/mocks/<mock id>.json` is one mock of a deadline (core `mocks::mock`), stamped
 //! with its format. Written only by the mocks service; a space's delete takes the folder with it.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gs_base::config::Paths;
 use gs_base::fsx;
@@ -10,15 +12,20 @@ use gs_core::contracts::space::is_space_id;
 use gs_core::mocks::mock::{MOCK_FORMAT_VERSION, ParsedMock, is_mock_id, parse_mock};
 use gs_json::{Json, Obj};
 
+use crate::file_cache::FileCache;
+
 /// Built once by `Stores::new`.
 pub struct MockStore {
 	spaces: PathBuf,
 	locks: Locks,
+	/// Valid parsed mocks keyed by file path while mtime+size are unchanged. Corrupt or newer-build
+	/// files are never cached so a later locked read still sets them aside.
+	cache: FileCache<PathBuf, Arc<Json>>,
 }
 
 impl MockStore {
 	pub fn new(paths: &Paths, locks: &Locks) -> MockStore {
-		MockStore { spaces: paths.spaces.clone(), locks: locks.clone() }
+		MockStore { spaces: paths.spaces.clone(), locks: locks.clone(), cache: FileCache::new() }
 	}
 
 	fn mocks_dir(&self, space_id: &str) -> Result<PathBuf, String> {
@@ -40,7 +47,11 @@ impl MockStore {
 	pub fn read_mock(&self, space_id: &str, mock_id: &str) -> Result<Option<Json>, String> {
 		let file = self.mock_file(space_id, mock_id)?;
 		let _guard = self.locks.lock(LockKey::Space(space_id));
-		Ok(mock_of(fsx::read_json_or_set_aside(&file)))
+		Ok(self.load_mock(&file, fsx::read_json_or_set_aside))
+	}
+
+	fn load_mock(&self, file: &Path, read: impl Fn(&Path) -> Option<Json>) -> Option<Json> {
+		self.cache.load(file, file, || mock_of(read(file)).map(Arc::new)).map(|m| (*m).clone())
 	}
 
 	/// Every mock of a space, by number.
@@ -58,17 +69,24 @@ impl MockStore {
 
 	fn mocks_in(&self, space_id: &str, read: impl Fn(&Path) -> Option<Json>) -> Result<Vec<Json>, String> {
 		let dir = self.mocks_dir(space_id)?;
-		let Ok(entries) = std::fs::read_dir(&dir) else { return Ok(Vec::new()) };
+		let Ok(entries) = std::fs::read_dir(&dir) else {
+			self.cache.retain_keys(|path| !path.starts_with(&dir));
+			return Ok(Vec::new());
+		};
 		let mut names: Vec<String> = entries.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
 		names.sort();
+		let mut present = HashSet::new();
 		let mut mocks = Vec::new();
 		for name in names {
-			if name.strip_suffix(".json").is_some_and(is_mock_id)
-				&& let Some(mock) = mock_of(read(&dir.join(&name)))
-			{
-				mocks.push(mock);
+			if name.strip_suffix(".json").is_some_and(is_mock_id) {
+				let path = dir.join(&name);
+				present.insert(path.clone());
+				if let Some(mock) = self.load_mock(&path, &read) {
+					mocks.push(mock);
+				}
 			}
 		}
+		self.cache.retain_keys(|path| !path.starts_with(&dir) || present.contains(path));
 		let n = |m: &Json| m["n"].as_f64().unwrap_or(f64::NAN);
 		mocks.sort_by(|a, b| n(a).partial_cmp(&n(b)).unwrap_or(std::cmp::Ordering::Equal));
 		Ok(mocks)
@@ -82,7 +100,9 @@ impl MockStore {
 			record.insert(key.as_str(), value.clone());
 		}
 		let _guard = self.locks.lock(LockKey::Space(space_id));
-		fsx::write_json_atomic(&file, &Json::Obj(record))
+		fsx::write_json_atomic(&file, &Json::Obj(record))?;
+		self.cache.remove(&file);
+		Ok(())
 	}
 
 	pub fn remove_mock(&self, space_id: &str, mock_id: &str) -> Result<(), String> {
@@ -90,6 +110,7 @@ impl MockStore {
 		let _guard = self.locks.lock(LockKey::Space(space_id));
 		fsx::remove_if_present(&file, "rm")?;
 		fsx::remove_leftover_temps(&file);
+		self.cache.remove(&file);
 		Ok(())
 	}
 }
@@ -150,6 +171,25 @@ mod tests {
 		assert!(!file.exists(), "kept aside under another name");
 		assert_eq!(store.read_mock(SPACE, "../space").unwrap_err(), "Invalid mock id: ../space");
 		assert_eq!(store.list_mocks("../..").unwrap_err(), "Invalid space id: ../..");
+		std::fs::remove_dir_all(spaces.parent().unwrap()).unwrap();
+	}
+
+	#[test]
+	fn unlocked_reads_leave_corrupt_files_for_locked_reads_and_cache_valid_ones() {
+		let (store, spaces) = store("cache-unlocked");
+		let mock = new_mock("mock_00000001", "ddl_a", 1.0, &json!({ "questions": 2 }), "2026-11-11T09:00:00.000Z");
+		store.write_mock(SPACE, &mock).unwrap();
+		let broken = spaces.join(SPACE).join("mocks/mock_0000000b.json");
+		fsx::write_text_atomic(&broken, "{ broken").unwrap();
+		assert_eq!(store.list_mocks_unlocked(SPACE).unwrap().len(), 1);
+		assert!(broken.exists(), "unlocked read must not rename corrupt mock");
+		// Same-size write updates cache immediately.
+		let updated = new_mock("mock_00000001", "ddl_b", 1.0, &json!({ "questions": 2 }), "2026-11-11T09:00:00.000Z");
+		store.write_mock(SPACE, &updated).unwrap();
+		assert_eq!(store.list_mocks_unlocked(SPACE).unwrap()[0]["deadlineId"], json!("ddl_b"));
+		// Locked read now sets the corrupt file aside.
+		assert_eq!(store.list_mocks(SPACE).unwrap().len(), 1);
+		assert!(!broken.exists());
 		std::fs::remove_dir_all(spaces.parent().unwrap()).unwrap();
 	}
 }

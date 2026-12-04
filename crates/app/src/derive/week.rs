@@ -1,4 +1,4 @@
-//! Home's week, ported from today's browser (`week-columns-model.ts`) with its tests: seven day
+//! Home's week: seven day
 //! columns from today, each with what is due that day and the outlines expected on it, then Later.
 
 use gpui_kit::SharedString;

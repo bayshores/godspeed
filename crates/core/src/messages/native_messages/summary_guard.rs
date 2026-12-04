@@ -11,7 +11,7 @@ use super::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL};
 use crate::messages::pending::is_question_tool;
 use crate::messages::phases::{Phase3, refused_probe, tagged_node_id};
 
-/// Would `phaseAt3Lh(messages, start)`, `danglingQuestionOf` or `activeProblemOf` throw?
+/// Would the phase, dangling-question or active-problem fold throw?
 pub fn summary_folds_throw(messages: &[Json], start: Phase3) -> bool {
 	messages.iter().any(Json::is_null) || phase_fold_throws(messages, start) || dangling_fold_throws(messages) || active_fold_throws(messages)
 }

@@ -17,7 +17,7 @@ use crate::derive::cheat_sheet::{PointedRegion, sheet_box_placeholder};
 use crate::derive::sheet_canvas::PX_PER_PT;
 use crate::reading::TeacherText;
 use crate::records::Read;
-use crate::records::cheat_sheet::{SheetMessageRecord, SheetStudioView, load_chat_picture, load_studio, render_sheet_png};
+use crate::records::cheat_sheet::{SheetMessageRecord, SheetStudioView, SheetVersionRecord, load_chat_picture, load_studio, render_sheet_png};
 use crate::records::feed::Feed;
 use crate::writing::{BoxEvent, WritingBox};
 
@@ -41,9 +41,9 @@ pub(crate) struct CheatSheetPage {
 	pub(crate) pages_png: HashMap<(usize, usize), Arc<[u8]>>,
 	pub(crate) page_errors: HashMap<(usize, usize), SharedString>,
 	pub(super) pages_order: Vec<(usize, usize)>,
-	pub(super) pages_loading: HashSet<(usize, usize)>,
+	pub(super) page_tasks: HashMap<(usize, usize), Task<()>>,
 	pub(crate) chat_pictures: HashMap<SharedString, Arc<[u8]>>,
-	pub(super) pictures_loading: HashSet<SharedString>,
+	pub(super) picture_tasks: HashMap<SharedString, Task<()>>,
 	pub(crate) teacher_texts: HashMap<SharedString, Entity<TeacherText>>,
 	pub(crate) approvals: ApprovalUi,
 	pub(crate) chat_scroll: ScrollHandle,
@@ -80,9 +80,11 @@ impl CheatSheetModel {
 	pub(crate) fn new(feed: &Feed, page: Entity<CheatSheetPage>, cx: &App) -> Self {
 		let state = page.read(cx);
 		let teacher = feed.data().teacher_name();
-		let has_text = state.writing.read(cx).has_text(cx);
-		let has_files = state.writing.read(cx).has_files();
-		let blocked = state.busy_send || state.view.ready().is_none_or(|v| v.running.is_some() || v.newer);
+		let writing = state.writing.read(cx);
+		let has_text = writing.has_text(cx);
+		let has_files = writing.has_files();
+		let loading_files = writing.is_loading_files();
+		let blocked = state.busy_send || loading_files || state.view.ready().is_none_or(|v| v.running.is_some() || v.newer);
 		let can_send = !blocked && (has_text || has_files || state.pointed.is_some());
 		Self {
 			page: page.clone(),
@@ -129,9 +131,9 @@ impl CheatSheetPage {
 			pages_png: HashMap::new(),
 			page_errors: HashMap::new(),
 			pages_order: Vec::new(),
-			pages_loading: HashSet::new(),
+			page_tasks: HashMap::new(),
 			chat_pictures: HashMap::new(),
-			pictures_loading: HashSet::new(),
+			picture_tasks: HashMap::new(),
 			teacher_texts: HashMap::new(),
 			approvals: ApprovalUi::new(),
 			chat_scroll: ScrollHandle::new(),
@@ -173,9 +175,9 @@ impl CheatSheetPage {
 			self.pages_png.clear();
 			self.page_errors.clear();
 			self.pages_order.clear();
-			self.pages_loading.clear();
+			self.page_tasks.clear();
 			self.chat_pictures.clear();
-			self.pictures_loading.clear();
+			self.picture_tasks.clear();
 			self.teacher_texts.clear();
 			self.approvals.reset();
 			self.writing.update(cx, |box_, cx| box_.clear(cx));
@@ -189,11 +191,21 @@ impl CheatSheetPage {
 		cx.notify();
 	}
 
-	/// Detaches event listeners and background tasks when navigating away from Cheat Sheet Studio.
+	/// Detaches event listeners, cancels in-flight renders, and releases live page caches when
+	/// navigating away from Cheat Sheet Studio.
 	pub(crate) fn leave_sheet(&mut self) {
 		self._events = Task::ready(());
 		self._load = Task::ready(());
 		self._point = Task::ready(());
+		self.page_tasks.clear();
+		self.picture_tasks.clear();
+		if self.app.is_some() {
+			self.pages_png.clear();
+			self.pages_order.clear();
+			self.page_errors.clear();
+			self.chat_pictures.clear();
+			self.teacher_texts.clear();
+		}
 		self.pointing = false;
 		self.canvas.drawn = None;
 	}
@@ -304,31 +316,29 @@ impl CheatSheetPage {
 		cx.notify();
 	}
 
-	/// Renders every page of every kept version via `gs_services::cheat_sheets::render_sheet_page`,
-	/// twice a page's width at 100% so it stays sharp there on a Retina screen.
+	/// Renders up to `MAX_RENDERED_PAGES` pages prioritizing the newest versions so the working
+	/// set never evicts and re-renders itself, at twice a page's width at 100% for Retina sharpness.
 	pub(super) fn ensure_pages_rendered(&mut self, cx: &mut Context<Self>) {
 		let (Some(app), Some(view)) = (self.app.clone(), self.view.ready()) else { return };
 		let (space_id, deadline_id) = (view.space_id.to_string(), view.deadline_id.to_string());
-		let pages: Vec<(usize, usize, u32)> = view
-			.versions
-			.iter()
-			.flat_map(|v| v.pages.iter().enumerate().map(move |(at, size)| (v.n, at + 1, (size.width_pt * PX_PER_PT * 2.).round().clamp(480., 1800.) as u32)))
-			.collect();
+		let pages = planned_sheet_pages(&view.versions);
+		let wanted: HashSet<(usize, usize)> = pages.iter().map(|&(n, p, _)| (n, p)).collect();
+		self.page_tasks.retain(|key, _| wanted.contains(key));
 		for (n, page_num, width) in pages {
 			let key = (n, page_num);
-			if self.pages_png.contains_key(&key) || self.page_errors.contains_key(&key) || !self.pages_loading.insert(key) {
+			if self.pages_png.contains_key(&key) || self.page_errors.contains_key(&key) || self.page_tasks.contains_key(&key) {
 				continue;
 			}
 			let (app, sp, dl, expected_dl) = (app.clone(), space_id.clone(), deadline_id.clone(), deadline_id.clone());
-			bridge::run(
+			let task = bridge::run(
 				cx,
 				"cheat-sheet-render-page",
 				async move { render_sheet_png(&app, &sp, &dl, n, page_num, None, width).await },
 				move |page, result, cx| {
+					page.page_tasks.remove(&key);
 					if page.deadline_id.as_deref() != Some(expected_dl.as_str()) {
 						return;
 					}
-					page.pages_loading.remove(&key);
 					match result {
 						Ok(Ok(png)) => {
 							page.page_errors.remove(&key);
@@ -342,8 +352,8 @@ impl CheatSheetPage {
 						}
 					}
 				},
-			)
-			.detach();
+			);
+			self.page_tasks.insert(key, task);
 		}
 	}
 
@@ -369,31 +379,33 @@ impl CheatSheetPage {
 				SheetMessageRecord::Agent { .. } => Vec::new(),
 			})
 			.collect();
+		let wanted: HashSet<SharedString> = files.iter().cloned().collect();
+		self.picture_tasks.retain(|file, _| wanted.contains(file));
 		for file in files {
-			if self.chat_pictures.contains_key(&file) || !self.pictures_loading.insert(file.clone()) {
+			if self.chat_pictures.contains_key(&file) || self.picture_tasks.contains_key(&file) {
 				continue;
 			}
-			let (app, sp, dl, expected_dl, name) = (app.clone(), space_id.clone(), deadline_id.clone(), deadline_id.clone(), file.to_string());
-			bridge::read(
+			let (app, sp, dl, expected_dl, name, done_file) = (app.clone(), space_id.clone(), deadline_id.clone(), deadline_id.clone(), file.to_string(), file.clone());
+			let task = bridge::read(
 				cx,
 				"cheat-sheet-picture",
 				move || load_chat_picture(&app, &sp, &dl, &name),
 				move |page, result, cx| {
+					page.picture_tasks.remove(&done_file);
 					if page.deadline_id.as_deref() != Some(expected_dl.as_str()) {
 						return;
 					}
-					page.pictures_loading.remove(&file);
 					match result {
 						Ok(Some(bytes)) => {
-							page.chat_pictures.insert(file, bytes);
+							page.chat_pictures.insert(done_file, bytes);
 							cx.notify();
 						}
 						Ok(None) => {}
-						Err(why) => eprintln!("[cheat-sheet] could not read picture {file}: {why}"),
+						Err(why) => eprintln!("[cheat-sheet] could not read picture {done_file}: {why}"),
 					}
 				},
-			)
-			.detach();
+			);
+			self.picture_tasks.insert(file, task);
 		}
 	}
 
@@ -447,5 +459,40 @@ impl CheatSheetPage {
 		self.sync_writing_box(cx);
 		self.scroll_chat_to_end(cx);
 		cx.notify();
+	}
+}
+
+/// Prioritizes the newest versions first and caps the render list to `MAX_RENDERED_PAGES` so
+/// `cache_page_png` never evicts pages that `ensure_pages_rendered` would immediately queue again.
+fn planned_sheet_pages(versions: &[SheetVersionRecord]) -> Vec<(usize, usize, u32)> {
+	versions
+		.iter()
+		.rev()
+		.flat_map(|v| v.pages.iter().enumerate().map(move |(at, size)| (v.n, at + 1, (size.width_pt * PX_PER_PT * 2.).round().clamp(480., 1800.) as u32)))
+		.take(MAX_RENDERED_PAGES)
+		.collect()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::derive::cheat_sheet::SheetPageSize;
+
+	#[test]
+	fn planned_sheet_pages_caps_at_limit_newest_first() {
+		let versions: Vec<SheetVersionRecord> = (1..=25)
+			.map(|n| SheetVersionRecord {
+				n,
+				prompt: SharedString::default(),
+				at: SharedString::default(),
+				pages: vec![SheetPageSize { width_pt: 612., height_pt: 792. }; 2],
+				from_folder: false,
+			})
+			.collect();
+		let planned = planned_sheet_pages(&versions);
+		assert_eq!(planned.len(), MAX_RENDERED_PAGES);
+		assert_eq!(planned[0].0, 25);
+		assert_eq!(planned[0].1, 1);
+		assert_eq!(planned.last().map(|p| p.0), Some(6));
 	}
 }

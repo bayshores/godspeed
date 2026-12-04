@@ -1,5 +1,5 @@
-//! Pure rules for the corner cards that wait for the learner (`gap-card-model.ts` and
-//! `overdueToAsk` in `home-page-model.ts`): which missing-deadline gap shows on which page, and
+//! Pure rules for the corner cards that wait for the learner: which missing-deadline gap shows on
+//! which page, and
 //! which overdue deadlines ask "Done?" / "Not yet".
 
 use std::collections::HashSet;

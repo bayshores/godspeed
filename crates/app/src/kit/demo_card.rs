@@ -139,7 +139,7 @@ fn error_banner(title: &str, msg: &SharedString, at: usize, can_send: bool, on_s
 		.into_any_element()
 }
 
-/// Renders one `v0.6.83` `.lh-sheet` inline `DemoCard` in the lesson column.
+/// Renders one inline sheet `DemoCard` in the lesson column.
 fn draw_demo_card(demo: &DemoArtifact, at: usize, state: &DemoCardState, actions: DemoCardActions, cx: &App) -> AnyElement {
 	if demo.failed {
 		return failed_demo_card(demo, at, state.space_color, cx);

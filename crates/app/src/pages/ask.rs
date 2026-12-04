@@ -7,10 +7,13 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
+use gs_core::spaces::agent_folder::FolderAgent;
 use gs_services::app::agent_models::Model;
 
+use crate::bridge;
 use crate::derive::ideas::{IdeaFacts, IdeaGroup, Starter, everything, starters_for};
 use crate::derive::learner_files::LearnerFile;
+use crate::derive::settings_agent::agent_health_summary;
 #[cfg(all(test, target_os = "macos"))]
 use crate::derive::talk::EarlierWord;
 use crate::derive::activity::{Ago, ago, ago_label};
@@ -18,13 +21,19 @@ use crate::derive::effort::{EffortChoice, effort_choices};
 use crate::derive::models::shown_model;
 use crate::derive::talk::{FailLine, Speaker, TalkLine, talk_error};
 use crate::frame::Frame;
+use crate::kit::agent_card::AgentSetupState;
 use crate::pages::Place;
 use crate::pages::ask_next::NextChat;
 use crate::pages::home::{SpaceRef, open_refs};
+pub(crate) use crate::pages::lesson_approvals::ApprovalHost;
+use crate::pages::lesson_approvals::ApprovalUi;
 use crate::reading::{TeacherText, reveal_in};
 use crate::records::Read;
-use crate::records::ask::{AgentHealthSummary, ApprovalCardKind, AskChatLoad, AskDesk, TalkChatSummary};
+use crate::records::ask::{AgentHealthSummary, AskChatLoad, AskDesk, TalkChatSummary};
 use crate::records::feed::Feed;
+use crate::records::lesson_approvals::ApprovalItem;
+#[cfg(all(test, target_os = "macos"))]
+use crate::records::lesson_approvals::ApprovalKind;
 use crate::view_state::LessonDraft;
 use crate::writing::{BoxEvent, WritingBox};
 
@@ -76,9 +85,6 @@ pub(crate) struct AskModel {
 	pub(crate) health: AgentHealthSummary,
 	pub(crate) setup_busy: bool,
 	pub(crate) setup_error: Option<SharedString>,
-	pub(crate) plan_checked: HashMap<SharedString, HashSet<SharedString>>,
-	pub(crate) steering_approval: Option<SharedString>,
-	pub(crate) steer_input: Entity<InputState>,
 	pub(crate) login_code_input: Entity<InputState>,
 	pub(crate) thread_scroll: ScrollHandle,
 	pub(crate) chats_scroll: ScrollHandle,
@@ -126,9 +132,13 @@ impl AskModel {
 		let current_model_label = shown_model(&page.models, current_model_id.as_deref());
 		let (efforts, effort_picked) = Model::find(&page.models, current_model_id.as_deref()).map_or((Vec::new(), 0), |row| effort_choices(row, page.active_effort().as_deref()));
 
-		let has_text = page.writing.read(cx).has_text(cx);
-		let has_files = page.writing.read(cx).has_files();
-		let can_send = if page.running && page.chat_id.is_some() {
+		let writing = page.writing.read(cx);
+		let has_text = writing.has_text(cx);
+		let has_files = writing.has_files();
+		let loading_files = writing.is_loading_files();
+		let can_send = if loading_files {
+			false
+		} else if page.running && page.chat_id.is_some() {
 			page.health.askable && !page.sending && has_text && !has_files
 		} else {
 			page.health.askable && !page.sending && (has_text || has_files)
@@ -141,6 +151,7 @@ impl AskModel {
 			_ => SharedString::default(),
 		};
 
+		let setup = page.setup.read(cx);
 		AskModel {
 			frame,
 			ask,
@@ -165,12 +176,9 @@ impl AskModel {
 			all_ideas,
 			all_ideas_open: page.all_ideas_open,
 			health: page.health.clone(),
-			setup_busy: page.setup_busy,
-			setup_error: page.setup_error.clone(),
-			plan_checked: page.plan_checked.clone(),
-			steering_approval: page.steering_approval.clone(),
-			steer_input: page.steer_input.clone(),
-			login_code_input: page.login_code_input.clone(),
+			setup_busy: setup.busy,
+			setup_error: setup.error.clone(),
+			login_code_input: setup.code_input.clone(),
 			thread_scroll: page.thread_scroll.clone(),
 			chats_scroll: page.chats_scroll.clone(),
 			open,
@@ -216,6 +224,7 @@ fn chats_line(count: usize, newest_ms: Option<i64>, now_ms: i64) -> String {
 pub(crate) struct AskPage {
 	pub(super) frame: WeakEntity<Frame>,
 	pub(super) app: Option<Arc<gs_services::App>>,
+	pub(super) active: bool,
 	pub(super) chat_id: Option<SharedString>,
 	pub(super) chats: Read<Vec<TalkChatSummary>>,
 	pub(super) chat_model: Option<SharedString>,
@@ -239,14 +248,10 @@ pub(crate) struct AskPage {
 	pub(super) saved_effort: Option<SharedString>,
 	pub(super) models: Vec<Model>,
 	pub(super) health: AgentHealthSummary,
-	pub(super) setup_busy: bool,
-	pub(super) setup_error: Option<SharedString>,
+	pub(super) setup: Entity<AgentSetupState>,
 	pub(super) notes_folder: bool,
 	pub(super) all_ideas_open: bool,
-	pub(super) plan_checked: HashMap<SharedString, HashSet<SharedString>>,
-	pub(super) steering_approval: Option<SharedString>,
-	pub(super) steer_input: Entity<InputState>,
-	pub(super) login_code_input: Entity<InputState>,
+	pub(crate) approvals: ApprovalUi,
 	pub(super) thread_scroll: ScrollHandle,
 	pub(super) chats_scroll: ScrollHandle,
 	/// The space picked for a new chat, `Some(None)` for "No space"; None follows the space whose
@@ -254,13 +259,13 @@ pub(crate) struct AskPage {
 	pub(super) space: Option<Option<SharedString>>,
 	pub(super) following: bool,
 	pub(super) _writing_sub: Subscription,
+	pub(super) _setup_sub: Subscription,
 	pub(super) _events: Task<()>,
 	pub(super) _chats_load: Task<()>,
 	pub(super) _chat_load: Task<()>,
-	pub(super) _models_load: Task<()>,
+	pub(super) _notes_load: Task<()>,
 	pub(super) _stream: Task<()>,
 	pub(super) _send: Task<()>,
-	pub(super) _setup: Task<()>,
 }
 
 impl AskPage {
@@ -277,12 +282,16 @@ impl AskPage {
 			}
 			BoxEvent::Enter => page.submit_box(cx),
 		});
-		let steer_input = cx.new(|cx| InputState::new(window, cx).placeholder("Tell the teacher what to do instead..."));
-		let login_code_input = cx.new(|cx| InputState::new(window, cx).placeholder("Paste the sign-in code"));
+		let setup = cx.new(|cx| AgentSetupState::new_deferred(app.clone(), window, cx));
+		let _setup_sub = cx.observe(&setup, |page, setup, cx| {
+			page.sync_setup(&setup, cx);
+			cx.notify();
+		});
 
-		let mut page = AskPage {
+		AskPage {
 			frame,
 			app: app.clone(),
+			active: false,
 			chat_id: None,
 			chats: if app.is_some() { Read::Waiting { since: std::time::Instant::now() } } else { Read::Ready(Vec::new()) },
 			chat_model: None,
@@ -302,37 +311,29 @@ impl AskPage {
 			saved_effort: None,
 			models: Vec::new(),
 			health: AgentHealthSummary::default(),
-			setup_busy: false,
-			setup_error: None,
+			setup,
 			notes_folder: false,
 			all_ideas_open: false,
-			plan_checked: HashMap::new(),
-			steering_approval: None,
-			steer_input,
-			login_code_input,
+			approvals: ApprovalUi::new(),
 			thread_scroll: ScrollHandle::new(),
 			chats_scroll: ScrollHandle::new(),
 			space: None,
 			following: true,
 			_writing_sub,
+			_setup_sub,
 			_events: Task::ready(()),
 			_chats_load: Task::ready(()),
 			_chat_load: Task::ready(()),
-			_models_load: Task::ready(()),
+			_notes_load: Task::ready(()),
 			_stream: Task::ready(()),
 			_send: Task::ready(()),
-			_setup: Task::ready(()),
-		};
-		if app.is_some() {
-			page.watch_events(cx);
-			page.reload_chats(cx);
-			page.reload_health_and_models(cx);
 		}
-		page
 	}
 
 	/// Opens `/ask` (`None`) or `/ask/<id>` (`Some(id)`), restoring any saved draft for that slot.
 	pub(crate) fn open_place(&mut self, next_id: Option<SharedString>, saved_draft: Option<LessonDraft>, cx: &mut Context<Self>) {
+		let was_active = self.active;
+		self.active = true;
 		let same = self.chat_id == next_id;
 		if !same {
 			self.close_stream(cx);
@@ -348,22 +349,44 @@ impl AskPage {
 			self.sending = false;
 			self.desk = None;
 			self.failure = None;
-			self.steering_approval = None;
+			self.approvals.reset();
 			self.following = true;
 			let draft_text = saved_draft.map(|d| d.composer).unwrap_or_default();
-			self.writing.update(cx, |box_, cx| box_.set_text(draft_text, cx));
+			self.writing.update(cx, |box_, cx| {
+				box_.clear(cx);
+				if !draft_text.is_empty() {
+					box_.set_text(draft_text, cx);
+				}
+			});
 			self.sync_writing_box(cx);
 		}
 		if self.app.is_some() {
+			if !was_active {
+				self.watch_events(cx);
+			}
+			self.setup.update(cx, |s, cx| s.set_active(true, cx));
 			self.reload_chats(cx);
-			self.reload_health_and_models(cx);
+			self.reload_notes_folder(cx);
 			if let Some(id) = next_id
-				&& !(same && (self.sending || self.running))
+				&& (!was_active || !(same && (self.sending || self.running)))
 			{
 				self.reload_chat(id, cx);
 			}
 		}
 		cx.notify();
+	}
+
+	/// Detaches event listeners and live streams when leaving the Ask page.
+	pub(crate) fn leave_ask(&mut self, cx: &mut Context<Self>) {
+		self.active = false;
+		self.setup.update(cx, |s, cx| s.set_active(false, cx));
+		self._events = Task::ready(());
+		self._chats_load = Task::ready(());
+		self._chat_load = Task::ready(());
+		self._notes_load = Task::ready(());
+		self.close_stream(cx);
+		self.stream_chat = None;
+		self._stream = Task::ready(());
 	}
 
 	/// Picks the space the next new chat is about.
@@ -398,78 +421,77 @@ impl AskPage {
 		cx.notify();
 	}
 
-	pub(crate) fn toggle_plan_item(&mut self, approval_id: &SharedString, item_id: &SharedString, cx: &mut Context<Self>) {
-		let entry = self.plan_checked.entry(approval_id.clone()).or_default();
-		if !entry.remove(item_id) {
-			entry.insert(item_id.clone());
-		}
-		cx.notify();
+	pub(crate) fn open_setup_link(&mut self, url: &str, cx: &mut Context<Self>) {
+		self.setup.update(cx, |s, cx| s.open_link(url, cx));
 	}
 
-	pub(crate) fn open_approval_steer(&mut self, approval_id: SharedString, placeholder: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-		self.steering_approval = Some(approval_id);
-		self.steer_input.update(cx, |input, cx| {
-			input.set_value(String::new(), window, cx);
-			input.set_placeholder(placeholder, window, cx);
-			input.focus(window, cx);
-		});
-		cx.notify();
-	}
-
-	pub(crate) fn close_approval_steer(&mut self, cx: &mut Context<Self>) {
-		self.steering_approval = None;
-		cx.notify();
-	}
-
-	pub(crate) fn submit_approval_steer(&mut self, approval_id: SharedString, cx: &mut Context<Self>) {
-		let note = self.steer_input.read(cx).value().trim().to_owned();
-		if note.is_empty() {
-			return;
-		}
-		self.steering_approval = None;
-		self.send_approval(approval_id, false, Some(note), None, cx);
-	}
-
-	pub(crate) fn submit_plan_approval(&mut self, approval_id: SharedString, allow: bool, has_items: bool, cx: &mut Context<Self>) {
-		let selected = if allow && has_items {
-			let picked: Vec<String> = self
-				.desk
-				.as_ref()
-				.and_then(|desk| desk.approvals.iter().find(|a| a.id == approval_id))
-				.and_then(|approval| match &approval.kind {
-					ApprovalCardKind::Plan { items, .. } => {
-						let set = self.plan_checked.get(&approval_id);
-						Some(
-							items
-								.iter()
-								.filter(|item| set.is_none_or(|s| s.contains(&item.id)))
-								.map(|item| item.id.to_string())
-								.collect(),
-						)
-					}
-					ApprovalCardKind::Permission { .. } => None,
-				})
-				.unwrap_or_default();
-			if picked.is_empty() {
-				return;
-			}
-			Some(picked)
-		} else {
-			None
-		};
-		self.steering_approval = None;
-		self.send_approval(approval_id, allow, None, selected, cx);
+	pub(crate) fn start_setup_login(&mut self, cx: &mut Context<Self>) {
+		self.setup.update(cx, AgentSetupState::start_login);
 	}
 
 	pub(crate) fn submit_login_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.setup_busy {
+		self.setup.update(cx, |s, cx| s.send_code(window, cx));
+	}
+
+	pub(crate) fn cancel_setup_login(&mut self, cx: &mut Context<Self>) {
+		self.setup.update(cx, AgentSetupState::cancel_login);
+	}
+
+	pub(crate) fn start_setup_update(&mut self, cx: &mut Context<Self>) {
+		self.setup.update(cx, AgentSetupState::start_update);
+	}
+
+	pub(crate) fn recheck_setup(&mut self, cx: &mut Context<Self>) {
+		self.setup.update(cx, AgentSetupState::check_again);
+	}
+
+	pub(crate) fn switch_agent(&mut self, agent_name: &'static str, cx: &mut Context<Self>) {
+		if self.app.is_none() {
+			self.health.agent = SharedString::from(agent_name);
+			self.health.askable = true;
+			self.health.title = None;
+			cx.notify();
 			return;
 		}
-		let code = self.login_code_input.read(cx).value().trim().to_owned();
-		if code.is_empty() {
-			return;
+		let agent = FolderAgent::from_name(agent_name).unwrap_or(FolderAgent::Claude);
+		self.setup.update(cx, |s, cx| s.pick_agent(agent, cx));
+	}
+
+	fn sync_setup(&mut self, setup: &Entity<AgentSetupState>, cx: &App) {
+		let s = setup.read(cx);
+		if let Some(view) = &s.health {
+			self.health = agent_health_summary(view, s.update.as_ref());
 		}
-		self.send_setup_login_code(code, window.window_handle(), cx);
+		if let Some(list) = &s.models
+			&& list.agent == s.current_agent()
+		{
+			self.models = list.models.clone();
+		} else if self.app.is_some() {
+			self.models.clear();
+		}
+		if let Some(folder) = &s.folder {
+			let agent = s.current_agent();
+			self.default_model = folder.saved_model(agent).map(|m| SharedString::from(m.to_owned()));
+			self.saved_effort = folder.saved_effort(agent).map(|e| SharedString::from(e.to_owned()));
+		}
+	}
+
+	fn reload_notes_folder(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		self._notes_load = bridge::read(
+			cx,
+			"ask-notes-folder",
+			move || {
+				let settings = app.stores.settings.read_settings().ok().flatten();
+				settings.as_ref().and_then(|s| s["vault"]["path"].as_str()).is_some_and(|p| !p.trim().is_empty())
+			},
+			|page, result, cx| {
+				if let Ok(has_notes) = result {
+					page.notes_folder = has_notes;
+					cx.notify();
+				}
+			},
+		);
 	}
 
 	pub(super) fn active_model_id(&self) -> Option<SharedString> {
@@ -516,16 +538,8 @@ impl AskPage {
 	}
 
 	pub(super) fn sync_approvals(&mut self, desk: &AskDesk) {
-		let live_ids: HashSet<SharedString> = desk.approvals.iter().map(|a| a.id.clone()).collect();
-		self.plan_checked.retain(|id, _| live_ids.contains(id));
-		if self.steering_approval.as_ref().is_some_and(|id| !live_ids.contains(id)) {
-			self.steering_approval = None;
-		}
-		for approval in &desk.approvals {
-			if let ApprovalCardKind::Plan { items, .. } = &approval.kind {
-				self.plan_checked.entry(approval.id.clone()).or_insert_with(|| items.iter().map(|item| item.id.clone()).collect());
-			}
-		}
+		let live_ids: Vec<SharedString> = desk.approvals.iter().map(|a| a.id.clone()).collect();
+		self.approvals.prune(&live_ids);
 	}
 
 	pub(super) fn rebuild_thread(&mut self, lines: &[TalkLine], cx: &mut Context<Self>) {
@@ -585,6 +599,24 @@ impl AskPage {
 	}
 }
 
+impl ApprovalHost for AskPage {
+	fn approvals_ui(&self) -> &ApprovalUi {
+		&self.approvals
+	}
+
+	fn approvals_ui_mut(&mut self) -> &mut ApprovalUi {
+		&mut self.approvals
+	}
+
+	fn approval_items(&self) -> &[ApprovalItem] {
+		self.desk.as_ref().map_or(&[], |desk| desk.approvals.as_slice())
+	}
+
+	fn send_approval_answer(&mut self, approval_id: SharedString, allow: bool, message: Option<String>, selected_ids: Option<Vec<String>>, cx: &mut Context<Self>) {
+		self.send_approval(approval_id, allow, message, selected_ids, cx);
+	}
+}
+
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) struct AskFixture {
 	pub(crate) chats: Vec<TalkChatSummary>,
@@ -606,7 +638,14 @@ impl AskPage {
 	}
 
 	pub(crate) fn plan_checked_count(&self, approval_id: &str) -> usize {
-		self.plan_checked.get(approval_id).map_or(0, HashSet::len)
+		let id = SharedString::from(approval_id.to_owned());
+		self.desk
+			.as_ref()
+			.and_then(|desk| desk.approvals.iter().find(|a| a.id == id))
+			.map_or(0, |card| match &card.kind {
+				ApprovalKind::Plan { items, .. } => self.approvals.selected_ids(&id, items).len(),
+				ApprovalKind::Permission { .. } => 0,
+			})
 	}
 
 	/// Test-only helper for layout checks: populates chats, models, health, and an optional active
@@ -615,7 +654,10 @@ impl AskPage {
 		self.chats = Read::Ready(fixture.chats);
 		self.models = fixture.models;
 		self.health = fixture.health;
-		self.setup_error = None;
+		self.setup.update(cx, |s, _| {
+			s.busy = false;
+			s.error = None;
+		});
 		if let Some(mut load) = fixture.active {
 			self.chat_id = fixture.active_id;
 			if !fixture.earlier.is_empty() {

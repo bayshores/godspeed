@@ -46,7 +46,7 @@ impl Formula {
 
 	/// Whole-pixel height of the formula box. Rounding up keeps a zero-depth formula's measured
 	/// height at or above its baseline, so the text view never rejects it back to raw LaTeX.
-	fn box_height(&self) -> Pixels {
+	pub(crate) fn box_height(&self) -> Pixels {
 		(self.em * (self.laid.ascent().max(0.) + self.laid.descent().max(0.))).ceil().max(gpui_kit::px(1.))
 	}
 

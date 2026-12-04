@@ -18,7 +18,8 @@ use gs_pdf::test_support::pdfium_dir;
 
 use gs_base::base64::decode;
 use super::cheat_sheet_pdf::take_sheet_pdf;
-use super::{AskInput, ask, cheat_sheet_file, cheat_sheet_pdf, cheat_sheet_view, space_sheets_view, remove_rule, retry, sheet_pdf_file, stop};
+use super::reads::cheat_sheet_pdf;
+use super::{AskInput, ask, cheat_sheet_file, cheat_sheet_view, space_sheets_view, remove_rule, retry, sheet_pdf_file, stop};
 use crate::App;
 use crate::outcome::{Outcome, Stop};
 

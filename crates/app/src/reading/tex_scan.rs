@@ -29,14 +29,44 @@ pub(super) struct TexRange {
 	pub(super) factor: usize,
 }
 
+/// Maximum entries retained in the global TeX command probe cache.
+const MAX_TEX_COMMAND_CACHE: usize = 1024;
+
+#[derive(Default)]
+struct TexCommandCache {
+	tick: u64,
+	entries: HashMap<String, (u64, bool)>,
+}
+
+impl TexCommandCache {
+	fn get(&mut self, name: &str) -> Option<bool> {
+		let (used, known) = self.entries.get_mut(name)?;
+		self.tick = self.tick.wrapping_add(1);
+		*used = self.tick;
+		Some(*known)
+	}
+
+	fn insert(&mut self, name: String, known: bool) {
+		self.tick = self.tick.wrapping_add(1);
+		let tick = self.tick;
+		if self.entries.len() >= MAX_TEX_COMMAND_CACHE
+			&& !self.entries.contains_key(&name)
+			&& let Some(oldest) = self.entries.iter().min_by_key(|(_, (u, _))| *u).map(|(k, _)| k.clone())
+		{
+			self.entries.remove(&oldest);
+		}
+		self.entries.insert(name, (tick, known));
+	}
+}
+
 /// Probes whether `name` is a known TeX command in RaTeX (missing-argument errors still count as known).
 pub(super) fn known_tex_command(name: &str) -> bool {
 	if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphabetic()) {
 		return false;
 	}
-	static CACHE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
-	let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-	if let Some(&known) = cache.lock().unwrap_or_else(PoisonError::into_inner).get(name) {
+	static CACHE: OnceLock<Mutex<TexCommandCache>> = OnceLock::new();
+	let cache = CACHE.get_or_init(|| Mutex::new(TexCommandCache::default()));
+	if let Some(known) = cache.lock().unwrap_or_else(PoisonError::into_inner).get(name) {
 		return known;
 	}
 	let probe = format!("\\{name}");
@@ -410,4 +440,20 @@ pub(super) fn recover_document_layout(text: &str) -> String {
 		}
 	}
 	out
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn tex_command_cache_evicts_when_full() {
+		let mut cache = TexCommandCache::default();
+		cache.insert("frac".to_owned(), true);
+		for i in 0..MAX_TEX_COMMAND_CACHE {
+			cache.insert(format!("cmd{i}"), false);
+		}
+		assert_eq!(cache.entries.len(), MAX_TEX_COMMAND_CACHE);
+		assert!(cache.get("frac").is_none());
+	}
 }

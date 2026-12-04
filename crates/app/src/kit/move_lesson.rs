@@ -1,4 +1,4 @@
-//! "Move lesson to another space", as Tauri's `MoveLessonDialog` draws it, for the lesson page and
+//! "Move lesson to another space", for the lesson page and
 //! for Progress alike: the lesson's title, one radio row per space with "current" beside the space it
 //! is in, the note on what moving does to the graph, and Cancel and Move.
 
@@ -97,9 +97,9 @@ pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window
 	dialog::draw_with(open, card, !busy, move |window, cx| cancel(window, cx), window, cx)
 }
 
-/// One pick of the radio group, as Tauri's `CheckRow` draws it: the drawn box, the space's name and,
+/// One pick of the radio group: the drawn box, the space's name and,
 /// for the space the lesson is in, "current" at the right. The row has no fill of its own; from the
-/// keyboard the box wears a ring in the ink and drops its cut corners, as Tauri's box does.
+/// keyboard the box wears a ring in the ink and drops its cut corners.
 fn space_row(at: usize, (picked, current): (bool, bool), name: SharedString, busy: bool, (id, pick, keys): (Option<SharedString>, OnPickSpace, FocusHandle), window: &mut Window, cx: &mut App) -> AnyElement {
 	let bar = cx.look().tokens.bar;
 	let thing = format!("space-{at}");

@@ -4,7 +4,7 @@
 //!   folder and Add files are words in the top bar (`top_bar/menus.rs`).
 //! - Groups mode: 2-column wide layout (Recent changes in the side column, collapsible file groups
 //!   in the main column), empty state, and empty-Find "Search inside files" calling `gs_services`.
-//! - Folders mode: resizable split view with live `FileTree` on the left and `FileInspector` +
+//! - Folders mode: resizable split view with live file tree on the left and file inspector +
 //!   inline preview (Markdown, text/code, PDF) on the right, stacking cleanly on narrow rooms.
 //! - Full-page OS file drop zone (`kit::files_in::drop_zone`) and sticky `PickedBar` at foot.
 

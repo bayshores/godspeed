@@ -1,20 +1,19 @@
 //! Parity with the TypeScript for the app services (tests/golden/app-misc.json, recorded
 //! from the Node server over a synthetic space): the settings parsers, the prompt segment list, the
-//! activity log, the saved-rules code and the reading view.
+//! activity log and the saved-rules code.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gs_base::config::Paths;
 use gs_base::hash::sha256_hex;
-use gs_base::{fsx, ids, text};
+use gs_base::{fsx, ids};
 use gs_core::records::agent_rules::parse_where;
 use gs_json::{Json, json, parse, stringify};
 use gs_services::App;
 use gs_services::app::agent_actions::{note_agent_action, recent_agent_actions, record_answer, record_deadline_change, record_folder_files};
-use gs_services::app::agent_rules::{RuleFailure, agent_saved_rules, edit_rule, remove_rule, save_rule_by_agent};
+use gs_services::app::agent_rules::{agent_saved_rules, remove_rule, save_rule_by_agent};
 use gs_services::app::prompt_segments::{prompt_segments, save_prompt_segment};
-use gs_services::app::reading_pages::{ReadingError, reading_document, reading_pdf_page};
 use gs_services::app::settings_body::parse_section;
 
 const SPACE: &str = "cls_golden01_00000001";
@@ -130,20 +129,6 @@ fn saved_rule(outcome: Result<Json, String>) -> Json {
 	}
 }
 
-fn edited_rule(outcome: Result<Json, RuleFailure>) -> Json {
-	let refused = |error: &str, code: Option<&str>| match code {
-		Some(code) => json!({ "ok": false, "error": error, "code": code }),
-		None => json!({ "ok": false, "error": error }),
-	};
-	match outcome {
-		Ok(edited) => edited,
-		Err(RuleFailure::NotFound) => refused("That rule was removed.", Some("not_found")),
-		Err(RuleFailure::Conflict) => refused("You already have that rule.", Some("conflict")),
-		Err(RuleFailure::Refused(message)) => refused(&message, None),
-		Err(RuleFailure::Disk(message)) => panic!("{message}"),
-	}
-}
-
 #[test]
 fn saved_rules_match_node() {
 	let expected = case("saved rules");
@@ -160,11 +145,6 @@ fn saved_rules_match_node() {
 		saved_rule(save_rule_by_agent(&app, "Show the proof first", &mine, Some("Codex"))),
 		saved_rule(save_rule_by_agent(&app, "Anything", &missing, None)),
 		marks(&app),
-		edited_rule(edit_rule(&app, &voice, "Be brief", "Be very brief")),
-		edited_rule(edit_rule(&app, &voice, "Be very brief", "Use one line")),
-		edited_rule(edit_rule(&app, &voice, "Not here", "Anything")),
-		edited_rule(edit_rule(&app, &missing, "Not here", "Anything")),
-		edited_rule(edit_rule(&app, &voice, "Be very brief", " ")),
 		Json::from(remove_rule(&app, &mine, "Show the proof first").unwrap()),
 		Json::from(remove_rule(&app, &mine, "Show the proof first").unwrap()),
 		Json::from(remove_rule(&app, &missing, "x").unwrap()),
@@ -189,71 +169,4 @@ fn masked_marks(list: &[Json]) -> Json {
 			})
 			.collect(),
 	)
-}
-
-fn put(home: &Path, name: &str, content: &[u8]) {
-	fsx::write_atomic(&home.join(name), content, None).unwrap();
-}
-
-fn refused(outcome: ReadingError) -> Json {
-	match outcome {
-		ReadingError::Refused(status, error) => json!({ "ok": false, "status": status, "error": error }),
-		ReadingError::Failed(message) => panic!("{message}"),
-	}
-}
-
-#[tokio::test]
-async fn the_reading_view_matches_node() {
-	let expected = case("reading documents");
-	let (app, dir) = synthetic_app();
-	let (home, data) = (dir.join("home"), dir.join("data"));
-	put(&home, "notes/a.txt", b"hello\nworld");
-	put(&home, "notes/zero.txt", b"a\0b");
-	put(&home, "notes/big.txt", "x".repeat(2 * 1024 * 1024 + 1).as_bytes());
-	put(&home, "notes/edge.txt", "x".repeat(2 * 1024 * 1024).as_bytes());
-	put(&home, "notes/bytes.txt", &[0x68, 0xff, 0x69]);
-	put(&home, ".hidden/a.txt", b"x");
-	put(&home, "notes/.dot.txt", b"x");
-	put(&home, "notes/empty.txt", b"");
-	put(&home, "notes/page.png", b"not a pdf");
-	std::fs::create_dir_all(home.join("notes/folder")).unwrap();
-	let cases: Vec<(&str, String)> = [
-		("text", home.join("notes/a.txt")),
-		("with a nul byte", home.join("notes/zero.txt")),
-		("over two megabytes", home.join("notes/big.txt")),
-		("exactly two megabytes", home.join("notes/edge.txt")),
-		("bad utf-8", home.join("notes/bytes.txt")),
-		("empty", home.join("notes/empty.txt")),
-		("missing", home.join("notes/none.txt")),
-		("a folder", home.join("notes/folder")),
-		("in a dot folder", home.join(".hidden/a.txt")),
-		("a dot file", home.join("notes/.dot.txt")),
-		("the home folder", home.clone()),
-		("outside home", data.join("agent-actions.json")),
-		("a dotted way out", home.join("notes/../../etc/hosts")),
-		("a way back in", home.join("notes/../notes/a.txt")),
-		("a pdf name on a text file", home.join("notes/page.png")),
-	]
-	.into_iter()
-	.map(|(name, file)| (name, file.to_string_lossy().into_owned()))
-	.collect();
-	let documents = expected["documents"].as_arr().unwrap();
-	assert_eq!(cases.len(), documents.len());
-	for ((name, file), want) in cases.iter().zip(documents) {
-		assert_eq!(want["name"].as_str(), Some(*name));
-		let outcome = match reading_document(&app, file).await {
-			Ok(document) if document["kind"].as_str() == Some("text") => {
-				let shown = document["text"].as_str().unwrap();
-				json!({ "ok": true, "value": { "kind": "text", "textSha": sha256_hex(shown.as_bytes()), "length": text::len16(shown) } })
-			}
-			Ok(other) => panic!("{name}: {}", stringify(&other)),
-			Err(error) => refused(error),
-		};
-		assert_eq!(stringify(&outcome), stringify(&want["outcome"]), "{name}");
-	}
-	let not_pdf = reading_pdf_page(&app, &home.join("notes/a.txt").to_string_lossy(), 1).await.unwrap_err();
-	let hidden = reading_pdf_page(&app, &home.join(".hidden/a.txt").to_string_lossy(), 1).await.unwrap_err();
-	assert_eq!(stringify(&refused(not_pdf)), stringify(&expected["notPdf"]));
-	assert_eq!(stringify(&refused(hidden)), stringify(&expected["hiddenPage"]));
-	let _ = std::fs::remove_dir_all(dir);
 }

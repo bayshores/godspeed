@@ -1,4 +1,4 @@
-//! Corner upkeep cards (`GapCard` and `OverdueCard`) and live `ask_teacher`: owns the per-window
+//! Corner upkeep cards (the gap card and `OverdueCard`) and live `ask_teacher`: owns the per-window
 //! dismissed-gap set, multi-overdue tick selection, single-send save guards, and error lines.
 
 use std::collections::{HashMap, HashSet};
@@ -14,13 +14,14 @@ use gs_services::spaces::space_checks::undo_check;
 use gs_services::talk::create_talk_chat;
 
 use super::Frame;
+use super::check_offer::OfferAnswer;
 use crate::bridge;
 use crate::derive::gap_card::{corner_cards_held, gap_to_show, overdue_to_ask, update_line};
-use crate::derive::space_dialog::{SpaceCheckCard, add_check, change_is_progress, undone_words};
+use crate::derive::space_dialog::{SpaceCheckCard, SpaceCheckOffer, add_check, change_is_progress, undone_words};
 use crate::kit::home_gap::{GapCardModel, gap_card};
 use crate::kit::home_overdue::{OverdueModel, overdue_notice};
 use crate::kit::notice::NoticeSpec;
-use crate::kit::space_check::{SpaceCheckMode, SpaceCheckView, space_check_card};
+use crate::kit::space_check::{SpaceCheckMode, SpaceCheckOfferView, SpaceCheckView, space_check_card, space_check_offer_card};
 use crate::pages::{Place, SpacePage};
 use crate::records::send::send_input;
 
@@ -39,6 +40,11 @@ pub(super) struct CornerState {
 	pub(super) overdue_error: Option<SharedString>,
 	/// Active background space upkeep check cards (`EventKind::SpaceChecked`), keyed by space id.
 	pub(super) space_checks: Vec<(SpaceCheckCard, SpaceCheckMode)>,
+	/// The space checks the services propose; the first one is offered.
+	pub(super) check_offers: Vec<SpaceCheckOffer>,
+	pub(super) offer_busy: bool,
+	/// Why the last Run check or Skip was refused, with the space it was for.
+	pub(super) offer_error: Option<(SharedString, SharedString)>,
 	/// Monotonic change count so cached Home models rebuild when overdue state changes.
 	pub(super) version: u64,
 	_gap_save: Task<()>,
@@ -46,6 +52,9 @@ pub(super) struct CornerState {
 	next_ask: u64,
 	asks: HashMap<u64, Task<()>>,
 	_check_undo: HashMap<SharedString, Task<()>>,
+	pub(super) _offer_events: Task<()>,
+	pub(super) _offers_read: Task<()>,
+	pub(super) _offer_answer: Task<()>,
 }
 
 impl Default for CornerState {
@@ -58,12 +67,18 @@ impl Default for CornerState {
 			overdue_busy: false,
 			overdue_error: None,
 			space_checks: Vec::new(),
+			check_offers: Vec::new(),
+			offer_busy: false,
+			offer_error: None,
 			version: 0,
 			_gap_save: Task::ready(()),
 			_overdue_save: Task::ready(()),
 			next_ask: 0,
 			asks: HashMap::new(),
 			_check_undo: HashMap::new(),
+			_offer_events: Task::ready(()),
+			_offers_read: Task::ready(()),
+			_offer_answer: Task::ready(()),
 		}
 	}
 }
@@ -335,7 +350,7 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Builds at most one persistent corner upkeep card (`SpaceCheck`, `GapCard`, or `OverdueCard`
+	/// Builds at most one persistent corner upkeep card (`SpaceCheck`, the gap card, or `OverdueCard`
 	/// on non-Home pages) stacked directly above `NoticeStack`.
 	pub(super) fn corner_cards_drawn(&self, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
 		let place = self.place.shown();
@@ -368,6 +383,20 @@ impl Frame {
 					}),
 					on_undo: Rc::new(move |_, cx| undo_frame.update(cx, |frame, cx| frame.undo_space_check(undo_space.clone(), undo_run.clone(), cx))),
 					on_close: Rc::new(move |_, cx| close_frame.update(cx, |frame, cx| frame.dismiss_space_check(&close_run, cx))),
+				},
+				cx,
+			)];
+		}
+		if let Some(offer) = self.corner.check_offers.first() {
+			let (skip_frame, run_frame, space) = (cx.entity(), cx.entity(), offer.space_id.clone());
+			let skip_space = space.clone();
+			return vec![space_check_offer_card(
+				SpaceCheckOfferView {
+					offer: offer.clone(),
+					busy: self.corner.offer_busy,
+					error: self.corner.offer_error.as_ref().filter(|(of, _)| of == &offer.space_id).map(|(_, why)| why.clone()),
+					on_skip: Rc::new(move |_, cx| skip_frame.update(cx, |frame, cx| frame.answer_check_offer(skip_space.clone(), OfferAnswer::Skip, cx))),
+					on_run: Rc::new(move |_, cx| run_frame.update(cx, |frame, cx| frame.answer_check_offer(space.clone(), OfferAnswer::Run, cx))),
 				},
 				cx,
 			)];

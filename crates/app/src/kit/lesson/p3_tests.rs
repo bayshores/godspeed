@@ -1,7 +1,7 @@
 //! Headless Mac tests for Wave P3 craft:
 //! - `pencil.rs` primitives under reduced motion (0 frames at rest)
 //! - Open-book choice plates, the homework split, waiting desk (`WorkStripes`, `BrailleSpinner`,
-//!   `PencilLine`, `.lh-paper`), and collapsible 1-line `AnsweredCard` + superscript citations.
+//!   `PencilLine`, `.lh-paper`), and collapsible 1-line answered cards + superscript citations.
 //!
 //! When `GS_P3_SHOTS` is set to a directory path, also writes 1500×900 PNG screenshots of all 4
 //! lesson states for visual inspection.

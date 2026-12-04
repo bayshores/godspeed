@@ -1,6 +1,5 @@
-//! Quoted source marks agree with the window's copy: every case of tests/golden/citations_quotes.json
-//! (recorded from src/shared/core/citations.ts, also replayed by
-//! tests/shared/citations-quotes-golden.test.ts) is `{ args, result }`, and the Rust output must print
+//! Quoted source marks match the recorded cases: every case of tests/golden/citations_quotes.json
+//! is `{ args, result }`, and the Rust output must print
 //! the same JSON.
 
 use gs_core::messages::citations::{CiteMark, cites_in_words, file_cite_mark, replace_cite_marks};

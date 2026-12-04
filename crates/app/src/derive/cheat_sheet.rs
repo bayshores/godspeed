@@ -1,5 +1,5 @@
-//! Pure layout, version-label and pointed-region helpers for Cheat Sheet Studio, matching
-//! `studio-states.tsx` and `sheet-box-model.ts`; the canvas's math is in `sheet_canvas`.
+//! Pure layout, version-label and pointed-region helpers for Cheat Sheet Studio; the canvas's
+//! math is in `sheet_canvas`.
 
 use std::sync::Arc;
 
@@ -120,7 +120,7 @@ pub(crate) fn paper_label(pages: &[SheetPageSize]) -> SharedString {
 	SharedString::from(page_size_label(&raw))
 }
 
-/// Line shown above a version on the canvas (`versionLabel` in `studio-states.tsx`).
+/// Line shown above a version on the canvas.
 pub(crate) fn version_label(prompt: &str, at: &str, from_folder: bool, newest: bool) -> SharedString {
 	let when = if newest {
 		"Current".to_owned()

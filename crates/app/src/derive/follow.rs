@@ -1,6 +1,4 @@
-//! Pure Follow state machine, visit grouping, Follow slip model, and full-border lit target rules
-//! ported from `follow.ts`, `tour.ts`, `follow-slip-model.ts`, `lit-model.ts`, and
-//! `top-bar-model.ts`.
+//! Pure Follow state machine, visit grouping, Follow slip model, and full-border lit target rules.
 
 use std::collections::{HashMap, HashSet};
 

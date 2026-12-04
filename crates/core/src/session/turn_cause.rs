@@ -10,10 +10,10 @@ use crate::messages::role::Role;
 /// The causes by name, in `TurnCause` order (the window's `TURN_CAUSES`).
 const TURN_CAUSES: [&str; 10] = ["first", "answer", "message", "hint", "simpler", "next", "retry", "open_problem", "job", "talk"];
 
-/// The line the hint key sends (the window's `HELP_LINES.hint`).
+/// The line the hint key sends.
 pub const HINT_LINE: &str = "Give me a hint";
 
-/// The line the simpler key sends (the window's `HELP_LINES.simpler`).
+/// The line the simpler key sends.
 pub const SIMPLER_LINE: &str = "Explain it simpler";
 
 /// The line the "I don't know" key sends under an open problem (the window's `DONT_KNOW`): the

@@ -2,7 +2,7 @@
 
 Each system writes only its own store. Three protocols connect them:
 
-- Turn request: window posts one input event to Classroom (§5).
+- Turn request: the app sends one input event to Classroom (§5).
 - Ack-and-steer: a job tool answers at once, Workbench runs job, result returns into lesson (§5.1).
 - Extraction trigger: Classroom tells Library to read new teacher prose (§6).
 
@@ -12,7 +12,7 @@ Study, practice and homework are lesson kinds inside the Classroom, not separate
 flowchart TB
     LEARNER["the learner"]
 
-    subgraph STAGE["Stage: the window (writes nothing on the server)"]
+    subgraph STAGE["Stage: the app's screens (write nothing)"]
         UI["Home, Ask page, space pages, lesson screen, Graph page, teacher panel"]
     end
 
@@ -37,9 +37,9 @@ flowchart TB
     OUTSIDE["the learner's agent (Claude Code or Codex)"]
 
     LEARNER -->|"messages, answers"| UI
-    UI -->|"POST /api/chat, one input event"| TURN
+    UI -->|"handle_chat_input, one input event"| TURN
     TURN --> AGENTS
-    TURN -->|"question calls stream as SSE"| UI
+    TURN -->|"question calls stream as frames"| UI
     TURN -->|"save_messages, persist_turn"| CHATS
     TURN -->|"job tool: ack now, run in background"| RUNNER
     RUNNER -->|"result as a steer message"| WAKE
@@ -50,7 +50,7 @@ flowchart TB
     EXTRACT -->|"run ended"| TOPICS
     TOPICS -->|"appends topics.jsonl"| LEDGERS
     DERIVE -->|"reads"| LEDGERS
-    UI -->|"GET /api/graph, GET /api/progress"| DERIVE
+    UI -->|"graph_view, progress_for"| DERIVE
     AGENTS -.->|"the lesson's session"| OUTSIDE
     RUNNER -.->|"a one-off session per job"| OUTSIDE
     EXTRACT -.->|"a one-off session per job"| OUTSIDE

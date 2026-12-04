@@ -1,6 +1,5 @@
 //! Space files cut into passages, each with where it sits in its file, and the places the agent
-//! names (chunkFile, chunkText, rangePoint, snippetOf in src/shared/core/search.ts). Every length
-//! and cut counts UTF-16 units like the TS.
+//! names. Every length and cut counts UTF-16 units, as the saved indexes do.
 
 use std::sync::LazyLock;
 
@@ -38,17 +37,20 @@ const CAPTION_WINDOW_MAX_S: f64 = 90.0;
 /// PDFs (text with "--- Page N ---" heads) by page, PowerPoint ("--- Slide N ---") by slide, EPUB
 /// ("--- Section N ---") by section, .srt/.vtt (the raw caption file) by time, everything else by paragraph windows.
 pub fn chunk_file(name: &str, text: &str) -> ChunkedFile {
+	static PAGE_HEAD: LazyLock<Re> = LazyLock::new(|| Re::new(r"^--- Page (\d+) ---$", "m"));
+	static SLIDE_HEAD: LazyLock<Re> = LazyLock::new(|| Re::new(r"^--- Slide (\d+) ---$", "m"));
+	static SECTION_HEAD: LazyLock<Re> = LazyLock::new(|| Re::new(r"^--- Section (\d+) ---$", "m"));
 	match extension_of(name).as_str() {
-		".pdf" => chunk_headed(text, "Page", "p.", "page"),
-		".pptx" => chunk_headed(text, "Slide", "slide", "slide"),
-		".epub" => chunk_headed(text, "Section", "section", "section"),
+		".pdf" => chunk_headed(text, &PAGE_HEAD, "p.", "page"),
+		".pptx" => chunk_headed(text, &SLIDE_HEAD, "slide", "slide"),
+		".epub" => chunk_headed(text, &SECTION_HEAD, "section", "section"),
 		_ if is_transcript_file(name) => chunk_captions(text),
 		_ => chunk_text(text),
 	}
 }
 
-fn chunk_headed(text: &str, head: &str, label: &str, unit: &str) -> ChunkedFile {
-	let parts = Re::new(&format!("^--- {head} (\\d+) ---$"), "m").split(text);
+fn chunk_headed(text: &str, head: &Re, label: &str, unit: &str) -> ChunkedFile {
+	let parts = head.split(text);
 	let mut chunks = Vec::new();
 	let mut count = 0f64;
 	for pair in parts[1..].chunks(2) {
@@ -145,7 +147,7 @@ struct Cue {
 
 /// `\r\n` and lone `\r` as `\n`.
 /// The text with `\n` line ends, as text files are cut into lines.
-pub fn unix_lines(text: &str) -> String {
+fn unix_lines(text: &str) -> String {
 	text.replace("\r\n", "\n").replace('\r', "\n")
 }
 

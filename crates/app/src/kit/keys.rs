@@ -465,7 +465,7 @@ pub(crate) fn main(page: &str, thing: &str, words: impl Into<SharedString>, cx: 
 	Key::new(ctl(page, thing), KeyKind::Main).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.text.on_main).named(page, thing))
 }
 
-/// A big key of `kind` (`BIG_KEY`, `MAIN_KEY`): 48 high with its legend at item size, for a page's
+/// A big key of `kind`: 48 high with its legend at item size, for a page's
 /// main action and the plate beside it.
 pub(crate) fn big(kind: KeyKind, page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;

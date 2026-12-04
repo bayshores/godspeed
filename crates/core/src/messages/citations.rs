@@ -1,4 +1,4 @@
-//! Source marks in teacher text (src/shared/core/citations.ts). The teacher writes
+//! Source marks in teacher text. The teacher writes
 //! `[[<passage id>]]` or `[[<web address>]]` after a sentence, and may quote a few words of the
 //! passage: `[[<passage id> "<words>"]]`. The server checks each mark and keeps a space file's as
 //! `[[<file id>/<place>/<file name>]]` or `[[<file id>/<place>/<file name>|<words>]]`, which still

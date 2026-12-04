@@ -1,4 +1,4 @@
-//! The fitted view of `pan-zoom-viewport.tsx`, shared by the enlarged diagram, the figure and the
+//! The fitted view, shared by the enlarged diagram, the figure and the
 //! plan: the picture fitted and centered until the learner moves it, a drag that pans above the
 //! fit, a wheel or pinch that zooms about the pointer, and a bar along its foot with "Drag to pan,
 //! scroll to zoom" and Zoom out, Fit and Zoom in. Fit, the keys and a wheel glide; a drag follows

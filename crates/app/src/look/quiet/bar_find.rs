@@ -1,4 +1,4 @@
-//! A page's Find in the top bar (`bar-find.tsx`). Closed it is one key, the pixel glass with its
+//! A page's Find in the top bar. Closed it is one key, the pixel glass with its
 //! keycap; open it takes the place of the page's other words: the field, then the count and the
 //! keys to the place before and after where the page has them, then Close. The page does the finding.
 

@@ -1,5 +1,5 @@
 //! The learner's own files on a sent message, as the reading column shows them under the words
-//! (`MessageAttachments` in message-attachments.tsx): pictures, and PDFs saved to the godspeed
+//! as pictures, and PDFs saved to the godspeed
 //! folder, which the message keeps as a note for the teacher. Pure.
 
 use std::sync::Arc;

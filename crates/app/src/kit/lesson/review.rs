@@ -1,6 +1,6 @@
 //! Questions from earlier in a Study lesson: the "From earlier" banner with Skip, and the
 //! post-answer card with verdict, topic, confidence level, right answer, kept sentence, and "Why?"
-//! explanation fold. Pure projection mirrors `from-earlier-card-model.ts`.
+//! explanation fold. Pure projection.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -40,8 +40,7 @@ pub(crate) struct FromEarlierRow {
 	pub(crate) kept: Option<KeptSentence>,
 }
 
-/// Nearest 1-5 confidence level to a stored 0-100 percentage, matching `confidenceLevel` in
-/// `question-dock-state.ts` (ties go to the lower level).
+/// Nearest 1-5 confidence level to a stored 0-100 percentage (ties go to the lower level).
 pub(crate) fn confidence_level(percent: f64) -> usize {
 	let clamped = if percent.is_finite() { percent.clamp(0., 100.) } else { 60. };
 	let mut best = 1usize;

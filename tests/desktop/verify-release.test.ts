@@ -14,7 +14,7 @@ import { describe, it } from "node:test";
 
 import {
 	checkVersion, expectedAssets, isPlainAssetName, LEGACY_TEMPLATES, normalizeReleasePages,
-	parseReleases, selectDraft, verifyAssets, verifyConfigAssumptions, verifyFeeds,
+	parseReleases, selectDraft, verifyAssets, verifyFeeds,
 	type ReleaseAsset, type ReleaseRecord,
 } from "../../scripts/verify-release.ts";
 import { legacyFeed, macFeed, tauriFeed } from "../../scripts/release-feeds.mjs";
@@ -23,7 +23,7 @@ const require = createRequire(import.meta.url);
 const yaml = require("js-yaml") as { load(source: string): any };
 const repoRoot = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const script = path.join(repoRoot, "scripts", "verify-release.ts");
-const releaseDir = path.join(repoRoot, "crates", "shell", "release");
+const releaseDir = path.join(repoRoot, "crates", "app", "package", "release");
 const VERSION = "0.2.0";
 const TAG = `v${VERSION}`;
 const NOW = "2026-11-12T10:00:00.000Z";
@@ -41,7 +41,7 @@ function asset(id: number, name: string, overrides: Partial<ReleaseAsset> = {}):
 	return { id, name, size: 5000, state: "uploaded", ...overrides };
 }
 
-/** The complete, healthy twelve-asset draft for a version. */
+/** The complete, healthy ten-asset draft for a version. */
 function healthyRelease(version: string, tagForm: "v" | "bare" = "v"): ReleaseRecord {
 	return {
 		id: 42,
@@ -57,7 +57,7 @@ const templates = () =>
 /** The four feeds exactly as scripts/release-feeds.mjs writes them. */
 function healthyFeeds(version: string, staging = 10): Record<string, string> {
 	const e = expectedAssets(version);
-	const keys = ["darwin-aarch64-app", "darwin-x86_64-app", "windows-x86_64-nsis", "linux-x86_64-appimage", "linux-x86_64-deb"];
+	const keys = ["darwin-aarch64-app", "windows-x86_64-nsis", "linux-x86_64-appimage", "linux-x86_64-deb"];
 	const feeds: Record<string, string> = {
 		[e.tauriFeed]: tauriFeed(version, NOW, Object.fromEntries(keys.map((key) => [key, signature(version)]))),
 		[e.mac.feed]: macFeed({
@@ -76,15 +76,13 @@ const check = (feeds: Record<string, string>, release = healthyRelease(VERSION),
 	verifyFeeds(feeds, legacy, release, expectedAssets(VERSION));
 
 describe("release gate: expected asset inventory", () => {
-	it("is exactly the twelve release files for the version", () => {
+	it("is exactly the ten release files for the version", () => {
 		assert.deepEqual(expectedAssets(VERSION).files, [
 			"godspeed-mac-apple-silicon.dmg",
-			"godspeed-mac-intel.dmg",
 			"godspeed-windows-x64-setup.exe",
 			"godspeed-linux-x64.AppImage",
 			"godspeed-linux-x64.deb",
 			"godspeed-mac-apple-silicon.app.tar.gz",
-			"godspeed-mac-intel.app.tar.gz",
 			"latest.json",
 			"godspeed-0.2.0-arm64-mac.zip",
 			"latest-mac.yml",
@@ -95,8 +93,8 @@ describe("release gate: expected asset inventory", () => {
 
 	it("matches the download links on the release page", () => {
 		const workflow = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "release.yml"), "utf8");
-		const { mac, macIntel, win, linux } = expectedAssets(VERSION);
-		for (const name of [mac.dmg, macIntel.dmg, win.exe, linux.appImage, linux.deb]) {
+		const { mac, win, linux } = expectedAssets(VERSION);
+		for (const name of [mac.dmg, win.exe, linux.appImage, linux.deb]) {
 			assert.ok(workflow.includes(`link("${name}")`), `release.yml should link ${name}`);
 		}
 	});
@@ -165,44 +163,6 @@ describe("release gate: draft selection", () => {
 	});
 });
 
-describe("release gate: packaging config drift guard", () => {
-	const realConfig = JSON.parse(fs.readFileSync(path.join(repoRoot, "crates", "shell", "tauri.conf.json"), "utf8"));
-	const realPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-
-	it("accepts the repository's real configuration", () => {
-		const verdict = verifyConfigAssumptions(realConfig, realPkg);
-		assert.ok(verdict.ok, JSON.stringify(verdict, null, 2));
-	});
-
-	const drifts: Array<[string, (config: any) => void, RegExp]> = [
-		["productName", (config) => { config.productName = "Godspeed"; }, /productName is "Godspeed"/],
-		["mainBinaryName", (config) => { config.mainBinaryName = "app"; }, /mainBinaryName/],
-		["identifier", (config) => { config.identifier = "com.example.godspeed"; }, /identifier/],
-		["version source", (config) => { config.version = "0.6.0"; }, /version is "0\.6\.0"/],
-		["bundle targets", (config) => { config.bundle.targets = ["app", "dmg", "msi"]; }, /bundle\.targets/],
-		["updater artifacts", (config) => { config.bundle.createUpdaterArtifacts = "v1Compatible"; }, /createUpdaterArtifacts/],
-		["Mac minimum", (config) => { config.bundle.macOS.minimumSystemVersion = "13.0"; }, /minimumSystemVersion/],
-		["updater endpoint", (config) => { config.plugins.updater.endpoints = ["https://example.com/latest.json"]; }, /endpoints/],
-		["empty pubkey", (config) => { config.plugins.updater.pubkey = ""; }, /pubkey is empty/],
-		["missing pubkey", (config) => { delete config.plugins.updater.pubkey; }, /pubkey is empty/],
-	];
-	for (const [label, mutate, pattern] of drifts) {
-		it(`fails when the ${label} drifts`, () => {
-			const config = structuredClone(realConfig);
-			mutate(config);
-			const verdict = verifyConfigAssumptions(config, realPkg);
-			assert.ok(!verdict.ok);
-			assert.match(verdict.errors.join("\n"), pattern);
-		});
-	}
-
-	it("fails when package.json is no longer godspeed", () => {
-		const verdict = verifyConfigAssumptions(realConfig, { ...realPkg, name: "other" });
-		assert.ok(!verdict.ok);
-		assert.match(verdict.errors.join("\n"), /no longer "godspeed"/);
-	});
-});
-
 describe("release gate: asset inventory", () => {
 	it("passes a complete draft and names every deviation", () => {
 		assert.ok(verifyAssets(healthyRelease(VERSION), expectedAssets(VERSION)).ok);
@@ -263,7 +223,7 @@ describe("release gate: update feeds", () => {
 		// latest.json
 		["a wrong version in latest.json", (f) => json(f, (info) => { info.version = "0.3.0"; }), /latest\.json: version is "0\.3\.0"/],
 		["a missing platform key", (f) => json(f, (info) => { delete info.platforms["linux-x86_64-deb"]; }), /platforms are \[.*\] but must be exactly/],
-		["an extra platform key", (f) => json(f, (info) => { info.platforms["darwin-x86_64"] = info.platforms["darwin-aarch64-app"]; }), /must be exactly/],
+		["an extra platform key", (f) => json(f, (info) => { info.platforms["linux-aarch64"] = info.platforms["darwin-aarch64-app"]; }), /must be exactly/],
 		["a URL into another release", (f) => json(f, (info) => { info.platforms["windows-x86_64-nsis"].url = `https://github.com/bayshores/godspeed/releases/download/v0.1.0/${e.win.exe}`; }), /windows-x86_64-nsis\.url/],
 		["a URL on another host", (f) => json(f, (info) => { info.platforms["darwin-aarch64-app"].url = `https://evil.example/${e.mac.archive}`; }), /darwin-aarch64-app\.url/],
 		["the wrong asset under a key", (f) => json(f, (info) => { info.platforms["linux-x86_64-deb"].url = `https://github.com/bayshores/godspeed/releases/download/v${VERSION}/${e.linux.appImage}`; }), /linux-x86_64-deb\.url/],
@@ -373,10 +333,18 @@ describe("release gate: workflow wiring", () => {
 		assert.match(download.run, /releases\/assets\/\$id/);
 	});
 
-	it("saves no build cache on a tag, where no other run could restore it", () => {
+	it("saves a build cache only on main, the one place a release restores it from", () => {
 		const caches = Object.values<any>(workflow.jobs).flatMap((job) => (job.steps ?? []).filter((step: any) => step.uses?.startsWith("Swatinem/rust-cache")));
 		assert.ok(caches.length > 0);
-		for (const step of caches) assert.equal(step.with?.["save-if"], "${{ github.ref_type != 'tag' }}");
+		for (const step of caches) assert.equal(step.with?.["save-if"], "${{ github.ref == 'refs/heads/main' }}");
+	});
+
+	it("names its build cache the way CI's release-cache job looks for it", () => {
+		const cache = workflow.jobs.package.steps.find((step: any) => step.uses?.startsWith("Swatinem/rust-cache"));
+		assert.equal(cache.if, "matrix.platform == 'windows'");
+		const key = `${cache.with["prefix-key"]}-${cache.with.key.replace("${{ matrix.platform }}", "windows")}-package-`;
+		const ci = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "ci.yml"), "utf8");
+		assert.ok(ci.includes(`--key "${key}"`), `ci.yml should look for the cache key ${key}`);
 	});
 
 	it("never publishes, and uploads only on tag pushes", () => {
@@ -429,7 +397,7 @@ describe("release gate: CLI (offline, repo config)", () => {
 		try {
 			const result = verifyIn(root);
 			assert.equal(result.status, 0, String(result.stderr));
-			assert.match(result.stdout, /12\/12 expected files present/);
+			assert.match(result.stdout, /10\/10 expected files present/);
 			assert.ok(result.stdout.includes(`OK: draft for ${TAG} is complete`));
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });
@@ -472,9 +440,8 @@ describe("release gate: CLI (offline, repo config)", () => {
 		try {
 			const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
 			fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ ...pkg, version: futureVersion }));
-			fs.mkdirSync(path.join(root, "crates", "shell", "release"), { recursive: true });
-			fs.copyFileSync(path.join(repoRoot, "crates", "shell", "tauri.conf.json"), path.join(root, "crates", "shell", "tauri.conf.json"));
-			for (const file of Object.values(LEGACY_TEMPLATES)) fs.copyFileSync(path.join(releaseDir, file), path.join(root, "crates", "shell", "release", file));
+			fs.mkdirSync(path.join(root, "crates", "app", "package", "release"), { recursive: true });
+			for (const file of Object.values(LEGACY_TEMPLATES)) fs.copyFileSync(path.join(releaseDir, file), path.join(root, "crates", "app", "package", "release", file));
 			const result = verifyIn(root, `v${futureVersion}`, root);
 			assert.equal(result.status, 0, String(result.stderr));
 			assert.ok(result.stdout.includes(`OK: draft for v${futureVersion} is complete`));

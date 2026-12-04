@@ -1,5 +1,5 @@
 //! What the teacher can be asked on the Ask page: up to four contextual "Try asking" starter chips
-//! and the full four-group idea list, from `starter-model.ts` without "Teach me a new topic" (Home's
+//! and the full four-group idea list, without "Teach me a new topic" (Home's
 //! study box starts a new topic). Pure.
 
 use gpui_kit::SharedString;

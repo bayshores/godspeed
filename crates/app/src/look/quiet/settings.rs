@@ -1,8 +1,8 @@
-//! `v0.6.83` Settings page (`Place::Settings`):
-//! - `64 px` (`44 px` narrow) Literata Light `"Settings"` page title + horizontal `.lh-tabs` bar
+//! Settings page (`Place::Settings`):
+//! - `64 px` (`44 px` narrow) Literata Light `"Settings"` page title + horizontal tabs bar
 //!   (`General`, `Appearance`, `Teaching`, `Plugins`, `Teacher`) on a `2 px` bottom rule.
-//! - Scrolling `.lh-page` body rendering `.lh-sheet` cards for General, Appearance, Teaching
-//!   (including the full-page Instructions editor), Plugins, and Teacher.
+//! - Scrolling body rendering sheet cards for General, Appearance, Teaching (including the
+//!   full-page Instructions editor), Plugins, and Teacher.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -27,7 +27,7 @@ use crate::pages::settings::{SettingsPage, SettingsSection};
 use crate::records::Read;
 use crate::updater::UpdateSnapshot;
 
-/// Horizontal tab order matching `src/frontend/components/settings/settings-page.tsx`.
+/// Horizontal tab order for the Settings sections.
 fn settings_tabs() -> [SettingsSection; 5] {
 	let [general, appearance, teacher, teaching, plugins] = SettingsSection::ALL;
 	[general, appearance, teaching, plugins, teacher]
@@ -41,7 +41,7 @@ pub(crate) struct SettingsModel {
 	pub(crate) update_snapshot: Option<UpdateSnapshot>,
 }
 
-/// Renders the Settings page with horizontal `.lh-tabs` and `.lh-sheet` cards.
+/// Renders the Settings page with horizontal tabs and sheet cards.
 pub(crate) fn settings(model: &SettingsModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let _ = model.frame.entity_id();
 	let (section, record, error, teacher, teaching, plugins) = {
@@ -93,7 +93,7 @@ pub(crate) fn settings(model: &SettingsModel, room: Room, window: &mut Window, c
 			let section_body = match section {
 				SettingsSection::General => general_section(&model.page, snap, model.update_snapshot.as_ref(), room_w, window, cx),
 				SettingsSection::Appearance => appearance_section(&model.page, snap, model.text_size, wide_appearance, window, cx),
-				// Wide, the card takes the first of two columns (`teacher-section.tsx`).
+				// Wide, the card takes the first of two columns.
 				SettingsSection::Teacher => {
 					let card = settings_teacher::draw_section(&teacher, window, cx);
 					if room_w >= 1000. { h_flex().w_full().items_start().gap(px(24.)).child(div().flex_1().min_w_0().child(card)).child(div().flex_1()).into_any_element() } else { card }

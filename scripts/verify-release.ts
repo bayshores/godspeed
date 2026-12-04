@@ -1,23 +1,23 @@
 /**
  * verify-release.ts — the final desktop-release gate.
  *
- * Runs in the release workflow's last job, after the four packaging jobs and the feeds job have
+ * Runs in the release workflow's last job, after the three packaging jobs and the feeds job have
  * uploaded to the tag's one draft GitHub Release, and fails the workflow unless that draft holds
  * exactly what people and both updaters need. The workflow never publishes; this script only
  * reads (the release list and the four feeds, which the workflow fetches with GET-only calls; the
  * token needs contents: write because GitHub hides drafts from read-only tokens).
  *
- * The twelve assets (names from scripts/release-assets.mjs and scripts/release-feeds.mjs, kept
+ * The ten assets (names from scripts/release-assets.mjs and scripts/release-feeds.mjs, kept
  * separately here so a rename in either fails this gate instead of passing it):
- *   godspeed-mac-apple-silicon.dmg, godspeed-mac-intel.dmg, godspeed-windows-x64-setup.exe,
+ *   godspeed-mac-apple-silicon.dmg, godspeed-windows-x64-setup.exe,
  *   godspeed-linux-x64.AppImage, godspeed-linux-x64.deb
  *                                      the downloads the README links to (no version in the name)
- *   godspeed-mac-apple-silicon.app.tar.gz, godspeed-mac-intel.app.tar.gz
- *                                      the Tauri updater's Mac archives
+ *   godspeed-mac-apple-silicon.app.tar.gz
+ *                                      the Tauri updater's Mac archive
  *   latest.json                        the Tauri updater's feed
  *   godspeed-<v>-arm64-mac.zip, latest-mac.yml   the hand-over for Electron Macs
  *   latest.yml, latest-linux.yml       Electron on Windows and Linux: the last Electron release
- *                                      (crates/shell/release/legacy-*.yml) plus `newApp: <v>`
+ *                                      (crates/app/package/release/legacy-*.yml) plus `newApp: <v>`
  *
  * Draft selection fails closed and matches the way the draft job does: tag_name equals the tag
  * ("v0.6.0") or the bare version ("0.6.0"). Zero matches, two or more, or a published match fail.
@@ -28,9 +28,7 @@
  *   tsx scripts/verify-release.ts verify <releases.json> <feeds-dir> --tag <tag>
  *     → the full gate; a report on stdout; exit 0 only when everything passes.
  *
- * It fails on any of: the tag is not "v" + package.json's version; crates/shell/tauri.conf.json
- * drifting from the shape the names come from, or an empty updater `pubkey` (the bundler signs
- * without reading it, and an app built with none can never verify an update); draft selection
+ * It fails on any of: the tag is not "v" + package.json's version; draft selection
  * problems; assets missing, extra, duplicated, empty or not "uploaded"; a feed that does not
  * parse, carries the wrong version, points at anything but this release's own assets (the legacy
  * feeds: anything but the last Electron release), disagrees with an asset's size, or has a
@@ -56,7 +54,6 @@ export type DraftSelection = { ok: true; release: ReleaseRecord; warnings: strin
 export type ExpectedAssets = {
 	version: string;
 	mac: { dmg: string; archive: string; zip: string; feed: string };
-	macIntel: { dmg: string; archive: string };
 	win: { exe: string; feed: string };
 	linux: { appImage: string; deb: string; feed: string };
 	tauriFeed: string;
@@ -69,7 +66,6 @@ type LegacyTemplates = Record<string, string>;
 export const LEGACY_TEMPLATES = { "latest.yml": "legacy-latest.yml", "latest-linux.yml": "legacy-latest-linux.yml" };
 
 const REPO = "bayshores/godspeed";
-const TAURI_CONFIG = "crates/shell/tauri.conf.json";
 const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 
 export function checkVersion(version: unknown): { ok: true; version: string } | { ok: false; errors: Issues } {
@@ -86,18 +82,16 @@ export function expectedAssets(version: string): ExpectedAssets {
 		zip: `godspeed-${version}-arm64-mac.zip`,
 		feed: "latest-mac.yml",
 	};
-	const macIntel = { dmg: "godspeed-mac-intel.dmg", archive: "godspeed-mac-intel.app.tar.gz" };
 	const win = { exe: "godspeed-windows-x64-setup.exe", feed: "latest.yml" };
 	const linux = { appImage: "godspeed-linux-x64.AppImage", deb: "godspeed-linux-x64.deb", feed: "latest-linux.yml" };
 	const tauriFeed = "latest.json";
 	return {
 		version,
 		mac,
-		macIntel,
 		win,
 		linux,
 		tauriFeed,
-		files: [mac.dmg, macIntel.dmg, win.exe, linux.appImage, linux.deb, mac.archive, macIntel.archive, tauriFeed, mac.zip, mac.feed, win.feed, linux.feed],
+		files: [mac.dmg, win.exe, linux.appImage, linux.deb, mac.archive, tauriFeed, mac.zip, mac.feed, win.feed, linux.feed],
 	};
 }
 
@@ -105,7 +99,6 @@ export function expectedAssets(version: string): ExpectedAssets {
 function tauriPlatforms(expected: ExpectedAssets): Record<string, string> {
 	return {
 		"darwin-aarch64-app": expected.mac.archive,
-		"darwin-x86_64-app": expected.macIntel.archive,
 		"windows-x86_64-nsis": expected.win.exe,
 		"linux-x86_64-appimage": expected.linux.appImage,
 		"linux-x86_64-deb": expected.linux.deb,
@@ -191,40 +184,6 @@ export function selectDraft(releases: ReleaseRecord[], tag: string, version: str
 		);
 	}
 	return { ok: true, release: match, warnings };
-}
-
-// --- Packaging config drift guard ---------------------------------------------------------------
-
-/** The names above come from this config shape; drift means they must be checked again. */
-export function verifyConfigAssumptions(config: unknown, pkg: unknown): Verdict {
-	const errors: Issues = [];
-	const bad = (message: string) => errors.push(message);
-	if (!isPlainObject(pkg) || typeof pkg.version !== "string") bad("package.json has no string version");
-	if (!isPlainObject(pkg) || pkg.name !== "godspeed") bad('package.json name is no longer "godspeed"');
-	if (!isPlainObject(config)) return { ok: false, errors: [`${TAURI_CONFIG} is not a JSON object`, ...errors] };
-	const expect = (label: string, actual: unknown, wanted: unknown) => {
-		if (!isDeepStrictEqual(actual, wanted)) bad(`${label} is ${JSON.stringify(actual)}, expected ${JSON.stringify(wanted)}`);
-	};
-	const bundle = isPlainObject(config.bundle) ? config.bundle : {};
-	const macOS = isPlainObject(bundle.macOS) ? bundle.macOS : {};
-	const plugins = isPlainObject(config.plugins) ? config.plugins : {};
-	const updater = isPlainObject(plugins.updater) ? plugins.updater : {};
-	expect("productName", config.productName, "godspeed");
-	expect("mainBinaryName", config.mainBinaryName, "godspeed");
-	expect("identifier", config.identifier, "com.bayshores.godspeed");
-	expect("version", config.version, "../../package.json");
-	expect("bundle.targets", bundle.targets, ["app", "dmg", "nsis", "appimage", "deb"]);
-	expect("bundle.createUpdaterArtifacts", bundle.createUpdaterArtifacts, true);
-	expect("bundle.macOS.minimumSystemVersion", macOS.minimumSystemVersion, "14.0");
-	expect("plugins.updater.endpoints", updater.endpoints, [`https://github.com/${REPO}/releases/latest/download/latest.json`]);
-	if (typeof updater.pubkey !== "string" || updater.pubkey.trim() === "") {
-		bad("plugins.updater.pubkey is empty, so this build could never verify an update");
-	}
-	if (errors.length > 0) {
-		errors.push(`the packaging config drifted; check the expected assets in scripts/verify-release.ts against the new bundler output`);
-		return { ok: false, errors };
-	}
-	return { ok: true };
 }
 
 // --- Assets -------------------------------------------------------------------------------------
@@ -333,7 +292,7 @@ function verifyTemplate(name: string, template: Record<string, unknown>, errors:
 /** latest.yml and latest-linux.yml: the committed template plus `newApp: <version>`, nothing else. */
 function verifyLegacyFeed(file: string, content: string, templateText: string | undefined, expected: ExpectedAssets, errors: Issues) {
 	if (templateText == null) {
-		errors.push(`${file}: the template crates/shell/release/${LEGACY_TEMPLATES[file as keyof typeof LEGACY_TEMPLATES]} is missing`);
+		errors.push(`${file}: the template crates/app/package/release/${LEGACY_TEMPLATES[file as keyof typeof LEGACY_TEMPLATES]} is missing`);
 		return;
 	}
 	const template = loadYaml(`template for ${file}`, templateText, errors);
@@ -352,7 +311,7 @@ function isBundlerSignature(signature: unknown, version: string): boolean {
 	return text.startsWith("untrusted comment:") && new RegExp(`^trusted comment: .*\\bversion:${version.replaceAll(".", "\\.")}$`, "m").test(text);
 }
 
-/** latest.json: the version, exactly the five platform keys, each this release's own asset. */
+/** latest.json: the version, exactly the four platform keys, each this release's own asset. */
 function verifyTauriFeed(content: string, release: ReleaseRecord, expected: ExpectedAssets, errors: Issues) {
 	const file = expected.tauriFeed;
 	let info: unknown;
@@ -444,15 +403,6 @@ function loadReleases(file: string): { ok: true; releases: ReleaseRecord[] } | {
 	return parseReleases(normalized.releases);
 }
 
-/** The cwd's package.json and Tauri config; the workflow checks out the tagged revision first. */
-function loadRepoConfig(): { ok: true; pkg: unknown; config: unknown } | { ok: false; errors: Issues } {
-	const pkg = readJson("package.json");
-	if (!pkg.ok) return { ok: false, errors: [pkg.error] };
-	const config = readJson(TAURI_CONFIG);
-	if (!config.ok) return { ok: false, errors: [config.error] };
-	return { ok: true, pkg: pkg.value, config: config.value };
-}
-
 /** Reads each file in `names` from `dir`; a missing one is left out for the checks to name. */
 function readFiles(dir: string, names: string[]): Record<string, string> {
 	const files: Record<string, string> = {};
@@ -491,16 +441,17 @@ function parseArgs(argv: string[]): { ok: true; command: string; positional: str
 
 /** Tag and version agree, and the release list loads; shared by both commands. */
 function startGate(argv: string[]):
-	| { ok: true; tag: string; version: string; releases: ReleaseRecord[]; config: unknown; pkg: unknown; positional: string[] }
+	| { ok: true; tag: string; version: string; releases: ReleaseRecord[]; positional: string[] }
 	| { ok: false; errors: Issues } {
 	const parsed = parseArgs(argv);
 	if (!parsed.ok) return parsed;
 	const releasesFile = parsed.positional[0];
 	if (parsed.tag == null) return { ok: false, errors: ["--tag is required (the pushed tag, e.g. v0.6.0)"] };
 	if (releasesFile == null) return { ok: false, errors: [usage()] };
-	const repo = loadRepoConfig();
-	if (!repo.ok) return repo;
-	const versioned = checkVersion(isPlainObject(repo.pkg) ? repo.pkg.version : undefined);
+	// The workflow checks out the tagged revision first.
+	const pkg = readJson("package.json");
+	if (!pkg.ok) return { ok: false, errors: [pkg.error] };
+	const versioned = checkVersion(isPlainObject(pkg.value) ? pkg.value.version : undefined);
 	if (!versioned.ok) return versioned;
 	const expectedTag = `v${versioned.version}`;
 	if (parsed.tag !== expectedTag) {
@@ -508,7 +459,7 @@ function startGate(argv: string[]):
 	}
 	const releases = loadReleases(releasesFile);
 	if (!releases.ok) return releases;
-	return { ok: true, tag: parsed.tag, version: versioned.version, releases: releases.releases, config: repo.config, pkg: repo.pkg, positional: parsed.positional };
+	return { ok: true, tag: parsed.tag, version: versioned.version, releases: releases.releases, positional: parsed.positional };
 }
 
 function main(argv: string[]): number {
@@ -534,8 +485,6 @@ function main(argv: string[]): number {
 	const feedsDir = start.positional[1];
 	if (feedsDir == null) return fail([usage()]);
 	const errors: Issues = [];
-	const assumptions = verifyConfigAssumptions(start.config, start.pkg);
-	if (!assumptions.ok) errors.push(...assumptions.errors);
 	const selection = selectDraft(start.releases, start.tag, start.version);
 	if (!selection.ok) return fail([...errors, ...selection.errors]);
 	console.log(`draft release #${selection.release.id}, tag "${selection.release.tag_name}"`);
@@ -544,7 +493,7 @@ function main(argv: string[]): number {
 	if (!assets.ok) errors.push(...assets.errors);
 	const feedNames = [expected.tauriFeed, expected.mac.feed, expected.win.feed, expected.linux.feed];
 	const feeds = readFiles(feedsDir, feedNames);
-	const templateTexts = readFiles(path.join("crates", "shell", "release"), Object.values(LEGACY_TEMPLATES));
+	const templateTexts = readFiles(path.join("crates", "app", "package", "release"), Object.values(LEGACY_TEMPLATES));
 	const templates: LegacyTemplates = {};
 	for (const [feed, template] of Object.entries(LEGACY_TEMPLATES)) if (templateTexts[template] != null) templates[feed] = templateTexts[template];
 	const checked = verifyFeeds(feeds, templates, selection.release, expected);

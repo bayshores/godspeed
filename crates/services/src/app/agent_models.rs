@@ -1,4 +1,4 @@
-//! GET /api/agent/models: the models the picked agent offers, in its own order, with their effort
+//! The models the picked agent offers, in its own order, with their effort
 //! levels, for the card's model and effort pickers. The ones new chats and lessons start on are
 //! saved in agent-folder.json.
 

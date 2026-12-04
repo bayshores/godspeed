@@ -1,8 +1,7 @@
-//! `v0.6.83` ("Book + Color") window frame: full-width bar-dark Top Bar across the top,
-//! seamless bar-dark Left Quick File Tree drawer (`.lh-dock-left`), main page canvas with
-//! `.lh-dots` dot grid (except Lesson) and sliding `.lh-tabs` space sub-bar (`4 px --lh-spot`),
-//! bar-dark Follow's slip gliding vertically at the foot, seamless bar-dark docked Activity panel,
-//! and full-height `28 px` Right-Edge Teacher Strip.
+//! Window frame: full-width bar-dark Top Bar across the top, seamless bar-dark Left Quick File
+//! Tree drawer, main page canvas with dot grid (except Lesson) and sliding space sub-bar, bar-dark
+//! Follow's slip gliding vertically at the foot, seamless bar-dark docked Activity panel, and
+//! full-height `28 px` Right-Edge Teacher Strip.
 
 use std::cell::Cell;
 use std::rc::Rc;

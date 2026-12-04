@@ -1,6 +1,6 @@
 /**
  * A helper, constant or type is written once. This finds copies across the app code of crates/
- * (tests and the old app, OLD_APP, left out):
+ * (tests left out):
  * - Functions whose bodies are the same once names are set aside: the function's own name is dropped,
  *   and its locals are renamed by where they first appear, so renaming a copy hides nothing. A body under 40 characters of code repeats by chance (`{}`, `self.reader.alive()`), so it
  *   counts only for two helpers of the same name at the top of their files. Methods in an
@@ -15,7 +15,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { OLD_APP } from "./repo-source.ts";
 import { appSources, inTraitImpl, readAppCode, type RustToken, rustFunctions, rustTokens } from "./rust-source.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
@@ -194,9 +193,7 @@ function countByKey(copies: Copies[]): Map<string, { count: number; files: strin
 }
 
 function appPieces(): Piece[] {
-	return appSources()
-		.filter((source) => !OLD_APP.test(source.file))
-		.flatMap((source) => rustPieces(source.file, source.text, source.code));
+	return appSources().flatMap((source) => rustPieces(source.file, source.text, source.code));
 }
 
 it("no helper, constant or type is written in two files", () => {

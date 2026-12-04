@@ -7,6 +7,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, Pixels, ScrollEvent, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
+use super::end_notes::end_notes_block;
 use super::figure::{figure, visual_figure};
 use super::foot::foot;
 use super::record::{answered, aside, concluded, filed_card, plate, step_block, thinking_row};
@@ -27,7 +28,7 @@ use crate::pages::lesson::{Block, LessonModel, LessonPage};
 
 pub(crate) const MEASURE: f32 = 760.;
 const STEPS_APART: f32 = 40.;
-const BLOCKS_APART: f32 = 20.;
+pub(super) const BLOCKS_APART: f32 = 20.;
 /// What waits over the writing row keeps at least this much of itself in sight.
 const ASKED_MIN_H: f32 = 120.;
 
@@ -211,8 +212,8 @@ pub(crate) fn asked_floor(scroll: &ScrollHandle) -> Pixels {
 }
 
 /// Your turn on its sheet: what waits over the writing row, scrolling there (a waiting question,
-/// with its "Stuck?" row pinned under it, or the end notes), then the row. What waits gives way
-/// first when the sheet is short; the row keeps its height.
+/// with its "Stuck?" row pinned under it), then the row. What waits gives way first when the sheet
+/// is short; the row keeps its height.
 pub(crate) fn turn_panel(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let above = above(parts, window, cx);
 	let stuck = stuck(parts, cx);
@@ -271,6 +272,8 @@ pub(crate) fn reading_column(model: &LessonModel, seen: &LessonSeen, (space_colo
 	let wait = wait_block(&model.page, seen.work.as_ref(), &seen.steps, &model.teacher, WaitShow { steps_here: !model.activity_open, show_reading: show_reading_paper }, window, cx);
 	let wait_head = show_step_heads.then_some(wait_label).flatten();
 	items.push(step_block(wait_head.as_ref(), &seen.plan_steps, wait, (MEASURE, color), cx).pt(px(if seen.work.is_some() { wait_apart } else { 0. })).into_any_element());
+	let notes_strip = end_notes_block(&model.page, seen.end_notes.as_ref(), seen.end_notes_arrived, color, window, cx);
+	items.push(div().w_full().max_w(px(MEASURE)).child(notes_strip).into_any_element());
 	items
 }
 

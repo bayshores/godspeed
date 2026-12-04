@@ -22,6 +22,7 @@ use gs_services::spaces::gaps::{answer_gap, open_gaps};
 use gs_services::spaces::space_checks::check_spaces_now;
 use gs_services::spaces::{SpaceFailure, add_space_deadline, deadline_about, deadline_with_space, remove_space_deadline, update_space_deadline};
 
+use super::JsonExt as _;
 use super::files::{FileCoverage, SpaceFile, parse_progress_files, parse_space_file};
 use super::files_ops::stop_text;
 use super::progress::{DeadlineProgress, LessonRow, SpaceProgress};
@@ -161,28 +162,23 @@ impl DeadlineWriteError {
 
 pub(crate) fn parse_space_deadline(raw: &Json) -> SpaceDeadlineRecord {
 	let str_list = |key: &str| raw[key].items().iter().filter_map(|v| v.as_str().map(|s| SharedString::from(s.to_owned()))).collect();
-	let opt_str = |key: &str| raw[key].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
 	let problems = raw["problems"]
 		.items()
 		.iter()
-		.map(|p| FileProblemRecord {
-			number: SharedString::from(p["number"].str_or_empty().to_owned()),
-			title: SharedString::from(p["title"].str_or_empty().to_owned()),
-			done: p["done"].truthy(),
-		})
+		.map(|p| FileProblemRecord { number: p["number"].shared(), title: p["title"].shared(), done: p["done"].truthy() })
 		.collect();
 	SpaceDeadlineRecord {
-		id: SharedString::from(raw["id"].str_or_empty().to_owned()),
-		kind: SharedString::from(raw["kind"].str_or_empty().to_owned()),
-		name: SharedString::from(raw["name"].str_or_empty().to_owned()),
+		id: raw["id"].shared(),
+		kind: raw["kind"].shared(),
+		name: raw["name"].shared(),
 		date: raw["date"].str_or_empty().to_owned(),
-		time: raw["time"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
+		time: raw["time"].non_empty().map(str::to_owned),
 		due_ms: due_at(raw),
 		file_ids: str_list("fileIds"),
 		left_out_ids: str_list("leftOutIds"),
-		source: opt_str("source"),
-		assignment_file_id: opt_str("assignmentFileId"),
-		about_file_id: opt_str("aboutFileId"),
+		source: raw["source"].opt_shared(),
+		assignment_file_id: raw["assignmentFileId"].opt_shared(),
+		about_file_id: raw["aboutFileId"].opt_shared(),
 		done: raw["done"].truthy(),
 		problems,
 	}
@@ -190,10 +186,9 @@ pub(crate) fn parse_space_deadline(raw: &Json) -> SpaceDeadlineRecord {
 
 fn parse_waiting_deadline(raw: &Json) -> Option<WaitingDeadlineRecord> {
 	raw.as_obj()?;
-	let id = raw["id"].as_str().filter(|s| !s.is_empty())?;
+	let id = raw["id"].opt_shared()?;
 	let file_ids = raw["fileIds"].items().iter().filter_map(|v| v.as_str().map(|s| SharedString::from(s.to_owned()))).collect();
-	let about_file_id = raw["aboutFileId"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
-	Some(WaitingDeadlineRecord { id: id.to_owned().into(), name: raw["name"].str_or_empty().to_owned().into(), file_ids, about_file_id })
+	Some(WaitingDeadlineRecord { id, name: raw["name"].shared(), file_ids, about_file_id: raw["aboutFileId"].opt_shared() })
 }
 
 fn parse_request_kind(raw: &str) -> Option<RequestKind> {
@@ -209,9 +204,7 @@ pub(crate) fn parse_request_view(raw: &Json) -> DeadlineRequestView {
 	let running = raw["running"].as_str().and_then(parse_request_kind);
 	let failed = raw["failed"].as_obj().and_then(|_| {
 		let kind = raw["failed"]["kind"].as_str().and_then(parse_request_kind)?;
-		let said = raw["failed"]["said"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
-		let error = raw["failed"]["error"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
-		Some(DeadlineRequestFailed { kind, said, error })
+		Some(DeadlineRequestFailed { kind, said: raw["failed"]["said"].opt_shared(), error: raw["failed"]["error"].opt_shared() })
 	});
 	DeadlineRequestView { running, failed }
 }
@@ -227,17 +220,17 @@ pub(crate) fn parse_mock_summary(raw: &Json) -> MockSummaryRecord {
 		_ => MockState::Writing,
 	};
 	MockSummaryRecord {
-		id: SharedString::from(raw["id"].str_or_empty().to_owned()),
-		deadline_id: SharedString::from(raw["deadlineId"].str_or_empty().to_owned()),
+		id: raw["id"].shared(),
+		deadline_id: raw["deadlineId"].shared(),
 		n: raw["n"].as_f64().unwrap_or(1.0).max(1.0) as u32,
 		state,
 		questions: raw["format"]["questions"].as_f64().unwrap_or(5.0).max(1.0) as u32,
 		minutes: raw["format"]["minutes"].as_f64().map(|m| m.max(1.0) as u32),
 		created_at: raw["createdAt"].str_or_empty().to_owned(),
-		ended_at: raw["endedAt"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
+		ended_at: raw["endedAt"].non_empty().map(str::to_owned),
 		solved: raw["solved"].as_f64().map(|s| s.max(0.0) as u32),
 		working: raw["working"].truthy(),
-		error: raw["error"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned())),
+		error: raw["error"].opt_shared(),
 	}
 }
 
@@ -246,9 +239,9 @@ fn parse_topic_tallies(progress_json: &Json) -> HashMap<SharedString, TopicTally
 		.items()
 		.iter()
 		.filter_map(|t| {
-			let id = t["id"].as_str().filter(|s| !s.is_empty())?;
+			let id = t["id"].opt_shared()?;
 			Some((
-				SharedString::from(id.to_owned()),
+				id,
 				TopicTallyRecord {
 					right: t["right"].as_f64().unwrap_or(0.0) as u32,
 					hinted: t["hinted"].as_f64().unwrap_or(0.0) as u32,
@@ -271,9 +264,9 @@ pub(crate) fn read_space_deadlines(app: &Arc<gs_services::App>, space_id: &str) 
 	match space_sheets_view(app, space_id) {
 		Ok(view) => {
 			for card in view["cards"].items() {
-				if let Some(id) = card["deadlineId"].as_str().filter(|s| !s.is_empty()) {
+				if let Some(id) = card["deadlineId"].opt_shared() {
 					let has_sheet = card["status"].str_or_empty() != "none";
-					sheets.insert(SharedString::from(id.to_owned()), SheetCardRecord { deadline_id: id.to_owned().into(), has_sheet });
+					sheets.insert(id.clone(), SheetCardRecord { deadline_id: id, has_sheet });
 				}
 			}
 		}
@@ -296,7 +289,7 @@ pub(crate) fn read_space_deadlines(app: &Arc<gs_services::App>, space_id: &str) 
 
 	Ok(SpaceDeadlinesData {
 		space_id: space_id.to_owned().into(),
-		space_name: record["name"].str_or_empty().to_owned().into(),
+		space_name: record["name"].shared(),
 		deadlines,
 		files,
 		waiting_deadline,
@@ -350,8 +343,8 @@ pub(crate) fn read_deadline_detail(app: &Arc<gs_services::App>, deadline_id: &st
 	let lessons = space_progress.lessons.into_iter().filter(|l| l.deadline_id.as_deref() == Some(deadline_id)).collect();
 
 	let about = deadline_about(app, &space_id, deadline_id).map(|a| DeadlineAboutData {
-		file_id: SharedString::from(a["fileId"].str_or_empty().to_owned()),
-		name: SharedString::from(a["name"].str_or_empty().to_owned()),
+		file_id: a["fileId"].shared(),
+		name: a["name"].shared(),
 		text: a["text"].str_or_empty().to_owned(),
 	});
 	let request = parse_request_view(&deadline_request_view(app, &space_id, deadline_id));
@@ -365,7 +358,7 @@ pub(crate) fn read_deadline_detail(app: &Arc<gs_services::App>, deadline_id: &st
 
 	Ok(Some(DeadlineDetailData {
 		space_id: space_id.into(),
-		space_name: record["name"].str_or_empty().to_owned().into(),
+		space_name: record["name"].shared(),
 		deadline,
 		all_deadlines,
 		files,
@@ -381,7 +374,7 @@ pub(crate) fn read_deadline_detail(app: &Arc<gs_services::App>, deadline_id: &st
 }
 
 /// Adds a deadline to `space_id`, records the learner change, and kicks a coverage check when no
-/// files are linked yet (matching the HTTP route).
+/// files are linked yet.
 pub(crate) fn add_deadline_now(app: &Arc<gs_services::App>, space_id: &str, init: &Json) -> Result<SpaceDeadlineRecord, DeadlineWriteError> {
 	let added = add_space_deadline(app, space_id, init).map_err(write_error)?;
 	record_deadline_change(app, space_id, &added, &Json::from("added"));

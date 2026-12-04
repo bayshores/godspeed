@@ -1,10 +1,10 @@
-//! Live state entity (`AgentSetupState`) for the shared Quiet `AgentCard` and `AgentCompact`.
+//! Live state entity (`AgentSetupState`) for the shared Quiet agent card and compact agent card.
 
 use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AppContext as _, ClipboardItem, Context, Entity, SharedString, Subscription, Task, Window};
-use gs_base::events::EventKind;
+use gs_base::events::{Event, EventKind};
 use gs_core::spaces::agent_folder::FolderAgent;
 
 use crate::bridge;
@@ -17,6 +17,7 @@ use crate::records::settings_agent::{
 /// Shared live state for agent setup checks, browser login, updates, and model selection.
 pub(crate) struct AgentSetupState {
 	app: Option<Arc<gs_services::App>>,
+	active: bool,
 	pub(crate) health: Option<AgentHealthView>,
 	pub(crate) folder: Option<AgentFolderView>,
 	pub(crate) models: Option<AgentModelsList>,
@@ -55,27 +56,22 @@ fn resolve_update_state(
 
 impl AgentSetupState {
 	pub(crate) fn new(app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+		let mut state = Self::new_deferred(app, window, cx);
+		state.set_active(true, cx);
+		state
+	}
+
+	/// Creates `AgentSetupState` without subscribing or loading until `set_active(true, cx)` is called.
+	pub(crate) fn new_deferred(app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let code_input = cx.new(|cx| InputState::new(window, cx).placeholder("Paste the code from your browser"));
 		let code_sub = cx.subscribe_in(&code_input, window, |this, _, event: &InputEvent, window, cx| {
 			if matches!(event, InputEvent::PressEnter { .. }) {
 				this.send_code(window, cx);
 			}
 		});
-		let events = app.as_ref().map(|svc| {
-			bridge::on_event(&svc.events, &[EventKind::AgentHealth, EventKind::AgentUpdate], cx, |this, event, cx| match event.kind {
-				EventKind::AgentHealth => this.refresh_health(cx),
-				EventKind::AgentUpdate => {
-					if let Some(u) = parse_update(&event.payload) {
-						this.update = Some(u);
-						this.update_agent = Some(this.current_agent());
-						cx.notify();
-					}
-				}
-				_ => {}
-			})
-		});
-		let mut state = Self {
+		Self {
 			app,
+			active: false,
 			health: None,
 			folder: None,
 			models: None,
@@ -87,15 +83,49 @@ impl AgentSetupState {
 			code_input,
 			read_gen: 0,
 			health_gen: 0,
-			_events: events,
+			_events: None,
 			_read: None,
 			_health_read: None,
 			_models_read: None,
 			_action: None,
 			_subs: vec![code_sub],
-		};
-		state.reload(cx);
-		state
+		}
+	}
+
+	/// Enables or pauses background agent-health/update subscriptions and cancels idle reads when hidden.
+	pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
+		if self.active == active {
+			return;
+		}
+		self.active = active;
+		if active {
+			self._events = self.app.as_ref().map(|svc| {
+				bridge::on_event(&svc.events, &[EventKind::AgentHealth, EventKind::AgentUpdate], cx, Self::handle_event)
+			});
+			self.reload(cx);
+		} else {
+			self._events = None;
+			self._read = None;
+			self._health_read = None;
+			self._models_read = None;
+		}
+	}
+
+	fn handle_event(&mut self, event: Event, cx: &mut Context<Self>) {
+		if !self.active {
+			return;
+		}
+		match event.kind {
+			EventKind::AgentHealth => self.refresh_health(cx),
+			EventKind::AgentUpdate => {
+				if let Some(u) = parse_update(&event.payload) {
+					self.update = Some(u);
+					self.update_agent = Some(self.current_agent());
+					cx.notify();
+				}
+			}
+			_ => {}
+		}
 	}
 
 	fn sync_update_from_health(&mut self, view: &AgentHealthView) {

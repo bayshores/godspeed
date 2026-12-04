@@ -149,7 +149,7 @@ fn scanned_folder(record: &Json) -> Option<&str> {
 /// One scan of a space's linked folder. `linking` (the folder was just picked) takes the folder as
 /// it is at once and announces nothing. Synchronous except for the triage of new files and the
 /// queued processing; a scan asked for while new files are triaged runs after the triage.
-pub fn scan_linked_folder(app: &Arc<App>, space_id: &str, linking: bool) {
+pub(crate) fn scan_linked_folder(app: &Arc<App>, space_id: &str, linking: bool) {
 	if wait_for_triage(app, space_id, linking) {
 		return;
 	}

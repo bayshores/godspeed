@@ -1,6 +1,6 @@
-//! `v0.6.83` `.lh-popup` corner notice for retired setups left on the computer (the old Claude
-//! Code plugin or the old Codex MCP config entry) with `Remove old setup` and `Dismiss` actions.
-//! Uses `tokens.bar.*` dark pop-up tones for contrast on both dark Graphite and light Paper.
+//! Corner pop-up notice for retired setups left on the computer (the old Claude Code plugin or
+//! the old Codex MCP config entry) with `Remove old setup` and `Dismiss` actions. Uses
+//! `tokens.bar.*` dark pop-up tones for contrast on both dark Graphite and light Paper.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -57,7 +57,7 @@ pub(crate) struct OldSetupNoticeModel {
 	pub(crate) on_dismiss: OnAction,
 }
 
-/// Draws the `.lh-popup` corner card when a retired setup was detected (or just removed).
+/// Draws the corner pop-up card when a retired setup was detected (or just removed).
 pub(crate) fn old_setup_notice(model: OldSetupNoticeModel, max_w: Pixels, cx: &App) -> Option<AnyElement> {
 	let lines = old_setup_lines(model.plugin, model.codex, model.short.as_ref());
 	if lines.is_empty() && model.removed.is_none() {

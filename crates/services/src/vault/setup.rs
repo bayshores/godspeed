@@ -120,7 +120,7 @@ pub fn change_vault(app: &Arc<App>, body: &Json) -> Result<Json, String> {
 		set_vault_field(app, key, value.clone())?;
 	}
 	if fields.get("path").is_some() {
-		app.vault.reader.lock().take();
+		super::clear_reader(app);
 	}
 	notes_changed(app);
 	vault_status(app)

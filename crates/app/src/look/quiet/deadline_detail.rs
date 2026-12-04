@@ -268,7 +268,7 @@ fn detail_head_card(model: &DeadlineDetailModel, detail: &DeadlineDetailData, pa
 		.into_any_element()
 }
 
-/// Under the head's when line (`deadline-body.tsx`): the problems as 12 px steps with how many are
+/// Under the head's when line: the problems as 12 px steps with how many are
 /// done, then the topics as one 16 px bar in the ramp's colors with a count of each status.
 fn head_readiness_strip(detail: &DeadlineDetailData, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let progress = &detail.progress;

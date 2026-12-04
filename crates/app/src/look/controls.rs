@@ -1,13 +1,12 @@
-//! The looks of the controls filled from the `v0.6.83` ("Book + Color") tokens: `.lh-popup`
-//! menus, pop-up cards and notices (bar-dark with crisp 1 px rim, zero drop shadow), `.lh-well`
-//! fields with 1 px `--lh-edge` border and 2 px `--ring` focus edge, switches, segmented choices,
+//! Control styles filled from the look's tokens: bar-dark menus, pop-up cards and notices (crisp
+//! 1 px rim, zero drop shadow), well fields with 2 px focus edge, switches, segmented choices,
 //! select lists, folds, pane edges and file drops.
 
 use gpui_kit::{Hsla, Pixels};
 
 use super::moves::Move;
 
-/// A menu (`.lh-popup`): bar-dark surface with pixel-stepped corners and optional 2 px rim.
+/// A menu: bar-dark surface with pixel-stepped corners and optional 2 px rim.
 pub(crate) struct MenuLook {
 	pub(crate) fill: Hsla,
 	pub(crate) rim: Hsla,
@@ -21,7 +20,7 @@ pub(crate) struct MenuLook {
 	pub(crate) width: Pixels,
 }
 
-/// A card that pops up from a thing on the page (`.lh-popup`).
+/// A card that pops up from a thing on the page.
 pub(crate) struct CardLook {
 	pub(crate) fill: Hsla,
 	pub(crate) rim: Hsla,
@@ -30,7 +29,7 @@ pub(crate) struct CardLook {
 	pub(crate) width: Pixels,
 }
 
-/// The slim notice row at the window's foot (`.lh-popup`), with its space's square.
+/// The slim notice row at the window's foot, with its space's square.
 pub(crate) struct NoticeLook {
 	pub(crate) height: Pixels,
 	pub(crate) fill: Hsla,
@@ -39,8 +38,7 @@ pub(crate) struct NoticeLook {
 	pub(crate) square: Pixels,
 }
 
-/// A one-line field (`.lh-well`): 40 px tall, borderless notched well at rest, 2 px inset
-/// `--ring` frame when focused.
+/// A one-line field: 40 px tall, borderless notched well at rest, 2 px inset focus frame.
 pub(crate) struct FieldLook {
 	pub(crate) height: Pixels,
 	pub(crate) fill: Hsla,

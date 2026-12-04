@@ -1,4 +1,4 @@
-//! Home's next card for an outline picked in the week, as Tauri's `NextGap`: the outline of the
+//! Home's next card for an outline picked in the week: the outline of the
 //! deadline that looks missing, dashed in its space's color with no sheet, the time left to the day
 //! it was expected in a grey block, its name and line, and its keys: the answer that waves it off,
 //! "Add it myself", and asking the teacher.

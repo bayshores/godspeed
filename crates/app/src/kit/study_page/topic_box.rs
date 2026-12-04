@@ -1,7 +1,7 @@
-//! `v0.6.83` Study page TopicBox: `.lh-sheet` / `.lh-well` container with AttachmentTray,
-//! multiline `17 px` Literata textarea (Enter starts, Shift+Enter inserts newline), `"Start from
-//! facts"` chip + `"Clear"`, `"Add pictures or PDFs"` button with drag-and-drop, optional space
-//! selector chip, and bright `"Study"` main key.
+//! Study page TopicBox: sheet well container with AttachmentTray, multiline `17 px` Literata
+//! textarea (Enter starts, Shift+Enter inserts newline), `"Start from facts"` chip + `"Clear"`,
+//! `"Add pictures or PDFs"` button with drag-and-drop, optional space selector chip, and bright
+//! `"Study"` main key.
 
 use std::rc::Rc;
 
@@ -20,7 +20,7 @@ use crate::motion::{self, Travel};
 use crate::pages::study::{StudyModel, StudyPage};
 use crate::writing::attachments::draw_tray;
 
-/// Draws the `v0.6.83` TopicBox well for the Study page.
+/// Draws the TopicBox well for the Study page.
 pub(crate) fn topic_box(model: &StudyModel, window: &mut Window, cx: &mut App) -> AnyElement {
 	let page = model.page.clone();
 	let busy = model.frame.read(cx).lesson_start_busy();

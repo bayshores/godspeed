@@ -81,7 +81,7 @@ pub(crate) fn file_group_card(
 					})
 					.collect();
 				if let Some(label) = &item.label {
-					// An entry's name and day stand in a column beside its files (`files-sections.tsx`).
+					// An entry's name and day stand in a column beside its files.
 					let tokens = &cx.look().tokens;
 					let date_el = item.date.as_ref().map(|d| Words::new(day_label(d), Role::Count, tokens.text.two).named(PAGE, &format!("item-date-{}", item.key)));
 					h_flex()

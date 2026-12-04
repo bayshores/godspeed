@@ -14,7 +14,7 @@
 //! 30 s tool timeout and a quiet job's 10 minute limit.
 //!
 //! Left out because nothing in the app uses them: a tool's `label`, tool progress updates
-//! (`tool_execution_update`), the model identity line and pi's prompt cache. Partial replies
+//!, the model identity line and pi's prompt cache. Partial replies
 //! stream as one update per content block instead of pi's random chunk sizes; the last update
 //! of each block is the same.
 

@@ -1,8 +1,8 @@
-//! `v0.6.83` Study page (`/new`): `< Progress` back link above `64 px`/`44 px` Literata Light
-//! `"What do you want to study?"` title in a `.lh-page` column (`max_w 1460`, `pt 40`, `gap 24`),
-//! responsive 2-column layout (TopicBox + ErrorLine + Suggested `.lh-sheet` on left, Coming up
-//! deadline `.lh-sheet` rows with solid space-color DotGothic16 count blocks flush on their left
-//! edge on right), plus the `"Start from facts"` `.lh-popup` dialog.
+//! Study page (`/new`): `< Progress` back link above `64 px`/`44 px` Literata Light
+//! `"What do you want to study?"` title (`max_w 1460`, `pt 40`, `gap 24`), responsive 2-column
+//! layout (TopicBox + ErrorLine + Suggested sheet on left, Coming up deadline sheet rows with solid
+//! space-color DotGothic16 count blocks flush on their left edge on right), plus the `"Start from
+//! facts"` dialog.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -32,7 +32,7 @@ const COUNT_W: f32 = 96.;
 const STUDY_TOP: f32 = 40.;
 const STUDY_FOOT: f32 = 64.;
 
-/// Renders the `v0.6.83` Study page for `room`.
+/// Renders the Study page for `room`.
 pub(crate) fn study(model: &StudyModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	model.page.update(cx, |page, cx| page.prune_picker(window, cx));
 	let scroll = model.page.read(cx).scroll.clone();
@@ -195,7 +195,7 @@ fn deadline_card(
 		None => row.due_line.to_string(),
 	};
 	let meta = (!meta_text.is_empty()).then(|| Words::new(meta_text, Role::Ui, tokens.text.two).named("study", &format!("dl-meta-{at}")));
-	// How far it is as blocks after the line (`DeadlineMarks`): its problems, or its topics.
+	// How far it is as blocks after the line: its problems, or its topics.
 	let marks = match row.problems {
 		Some(count) => Some(step_blocks(count.done, count.total, cx)),
 		None => (!row.statuses.is_empty()).then(|| status_blocks(&row.statuses, cx)),

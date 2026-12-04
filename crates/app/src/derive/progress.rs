@@ -1,8 +1,6 @@
-//! Progress's picks and words, ported from today's browser with their tests: the deadline Now
-//! shows and where "Next" goes (`overview-model.ts`), the most needed topic, the confidence
-//! takeaway and the words of a level (`confidence-line.tsx`), when the teacher's note was
-//! written, the day a lesson names (`lesson-record-model.ts`), the fact grid's order
-//! (`fact-cells.ts`) and the path's next topic and rows (`path-block-model.ts`).
+//! Progress's picks and words: the deadline Now shows and where "Next" goes, the most needed
+//! topic, the confidence takeaway and the words of a level, when the teacher's note was written,
+//! the day a lesson names, the fact grid's order and the path's next topic and rows.
 
 use gpui_kit::SharedString;
 use gs_base::locale;

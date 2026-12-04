@@ -1,12 +1,11 @@
-//! The running-turn registry (turn-runs.ts): chat id to the live turn handle. GET
-//! /api/chats/{id}/stream attaches through it, the remote abort stops through it and the
+//! The running-turn registry (turn-runs.ts): chat id to the live turn handle. A view
+//! attaching to a turn goes through it, the remote abort stops through it and the
 //! learner's answers to permission questions reach the turn through it. A turn whose
 //! settlement failed leaves a small notice here for a view that attaches late.
 
 use std::sync::Arc;
 
 use gs_engine::turn::ui_stream::TurnHandle;
-use gs_json::{json, stringify};
 use gs_runtime::Verdict;
 
 use super::dismissal_park::log_parked_dismissal;
@@ -34,7 +33,7 @@ impl Drop for Unstarted<'_> {
 	}
 }
 
-pub fn remember_turn_failure(app: &App, chat_id: &str, error_text: &str) {
+pub(crate) fn remember_turn_failure(app: &App, chat_id: &str, error_text: &str) {
 	app.turns.failures.lock().insert(chat_id.to_owned(), error_text.to_owned());
 }
 
@@ -96,25 +95,18 @@ pub fn answer_approval(app: &App, chat_id: &str, approval_id: &str, allow: bool,
 		|| answer_job_ask(app, &AskedOn::Lesson(chat_id.to_owned()), approval_id, allow, message)
 }
 
-/// The stream body when no turn runs: a kept failure notice first, then "turn-settled" and the
-/// end, so the view refetches the record.
-pub fn settled_turn_frames(app: &App, chat_id: &str) -> String {
-	let notice = turn_failure(app, chat_id).map_or_else(String::new, |error_text| format!("data: {}\n\n", stringify(&json!({ "type": "error", "errorText": error_text }))));
-	format!("{notice}data: {{\"type\":\"turn-settled\"}}\n\ndata: [DONE]\n\n")
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
 
 	#[test]
-	fn the_settled_stream_carries_a_kept_failure_once_remembered() {
+	fn a_remembered_failure_is_kept_until_cleared() {
 		let root = scratch_dir("turn-runs");
 		let app = test_app(&root);
-		assert_eq!(settled_turn_frames(&app, "chat_a"), "data: {\"type\":\"turn-settled\"}\n\ndata: [DONE]\n\n");
+		assert_eq!(turn_failure(&app, "chat_a"), None);
 		remember_turn_failure(&app, "chat_a", "The reply could not be saved.");
-		assert_eq!(settled_turn_frames(&app, "chat_a"), "data: {\"type\":\"error\",\"errorText\":\"The reply could not be saved.\"}\n\ndata: {\"type\":\"turn-settled\"}\n\ndata: [DONE]\n\n");
+		assert_eq!(turn_failure(&app, "chat_a").as_deref(), Some("The reply could not be saved."));
 		clear_turn_failure(&app, "chat_a");
 		assert_eq!(turn_failure(&app, "chat_a"), None);
 		assert!(!abort_turn(&app, "chat_a"));

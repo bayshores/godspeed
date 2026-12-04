@@ -4,6 +4,8 @@ use gpui_kit::SharedString;
 use gs_core::contracts::space::is_space_color;
 use gs_json::{Json, lone};
 
+use super::JsonExt;
+
 /// A space as the pages show it, from one summary of `list_spaces`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Space {
@@ -23,7 +25,7 @@ impl Space {
 	pub(crate) fn from_summary(summary: &Json) -> Space {
 		let stored = is_space_color(&summary["color"]).then(|| summary["color"].as_f64()).flatten();
 		Space {
-			id: summary["id"].str_or_empty().to_owned().into(),
+			id: summary["id"].shared(),
 			// A lone UTF-16 half is drawn as U+FFFD, as every UTF-8 output writes it.
 			name: lone::to_well_formed(summary["name"].str_or_empty()).into_owned().into(),
 			color_index: stored.map_or(0, |n| n as usize - 1),

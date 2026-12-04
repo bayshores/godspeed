@@ -1,0 +1,898 @@
+[
+	{
+		"version": "0.6.85",
+		"date": "2026-12-03",
+		"changes": [
+			"When a space needs a check, a card in the corner says why and how heavy it is. Run check has the teacher check the space, and Skip drops the offer. A check that changed something still shows what changed with Undo.",
+			"The Graph lays topics out as clusters instead of in columns. In the far view you can drag a cluster where you want it, and Reset layout puts everything back.",
+			"A lesson's plan sits in one compact row that you can fold away.",
+			"Notes the teacher saved to Obsidian show as a small strip at the foot of the lesson. Click a topic to open its note, and the strip goes away when you close it or send a message.",
+			"The bold highlighter band now runs unbroken through formulas and source marks.",
+			"On Progress, the side column no longer bounces past its end, and the page fades at the top and bottom when there is more to scroll.",
+			"godspeed is faster and uses less memory. Pictures and PDF pages load in the background, and a change reloads only the page it touches.",
+			"godspeed is no longer built for Macs with an Intel chip. An Intel Mac stays on 0.6.84."
+		]
+	},
+	{
+		"version": "0.6.84",
+		"date": "2026-12-03",
+		"changes": [
+			"godspeed is a new app. It is built natively instead of on a web page, so it starts faster, uses less memory and answers clicks at once.",
+			"Your spaces, lessons, deadlines, notes and settings carry over, and a copy of your data is kept before the new app first opens it.",
+			"A lesson is laid out in sheets. The problem sits on a card beside the lesson, and in a narrow window it folds into a strip above it.",
+			"The box at the foot of a lesson is the same box Ask has. Ideas lists what you can ask, and one bright key does the next step, like Start or Continue.",
+			"A cheat sheet opens beside a lesson. Its rules stay folded under the This sheet's rules key until you click it.",
+			"Effort, in Settings, Teacher and in the model menu beside Send in Ask, lets you pick how hard the teacher thinks.",
+			"The Default row in the model list now names the model Claude Code runs.",
+			"godspeed now calls Claude's Max 20x plan the Ultra plan, and tells a free account that teaching needs Pro, Max or Ultra.",
+			"The Ask page has a new look that matches Home, and each chat can belong to a space.",
+			"Home's next deadline card has a check box to mark it done and a Change date key, and you can drag a deadline's block in the week to another day.",
+			"When godspeed opens, it now grades a mock exam that ended while it was closed.",
+			"godspeed now writes a log file called main.log in its logs folder, which helps when you report a bug.",
+			"Text you typed in a lesson but did not send, the widths you dragged panels to, and your Follow on or off choice do not carry over, so they start fresh.",
+			"The model you picked in Ask starts on Default again, and the Files page opens on Groups instead of the view you last used.",
+			"Code questions have no Vim switch yet.",
+			"The welcome screen is gone, and godspeed opens straight on Home.",
+			"On Linux, the first update of the .deb from 0.6.83 may stop before it finishes if your system lacks a library the new app needs. Running sudo apt-get -f install once finishes it.",
+			"This release also fixes data backups failing on Windows, the window moving when you click Home and Ask on a Mac, and plugin and demo windows not opening on Linux."
+		]
+	},
+	{
+		"version": "0.6.83",
+		"date": "2026-11-29",
+		"changes": [
+			"The terminal is gone. godspeed now runs Claude Code or Codex inside the app. Pick one in Settings, Teacher. godspeed checks that it is installed, new enough and signed in, and shows a key for whatever is missing. Claude Code needs 2.1.331 or newer and uses the sign-in you already have. Codex needs 0.169.0 or newer and asks you to sign in once inside godspeed.",
+			"Other MCP apps can no longer connect to godspeed.",
+			"Talking to your teacher has its own page, Ask. Replies appear as they are written, you can attach pictures and PDFs, and you pick the model next to Send. The panel on the right edge now only shows what the teacher is doing.",
+			"When the teacher wants to run a command, change a file or open a web page, a card asks you to Allow, Deny, or steer it with Instead….",
+			"Big workspace updates wait for your approval first. In Ask, the teacher shows a Plan Card with checkable steps and a weight badge where you can Approve, Cancel, or pick Do it differently. New study files and background space checks wait for your say-so before running, and you can stop running background checks or deadline asks.",
+			"The Files page has a Folders view beside Groups so you can browse a space's linked folder with an inline preview for Markdown, text and PDFs, and press ⌘B (or click Files in the top bar) from any page for a quick file tree drawer. You can copy file names or paths, mention files in chat, make folders, rename, drag to move or send to Trash, and the tree updates live as files change on disk.",
+			"With the panel shut, Follow's strip stays at the foot of the page with Back, Following or Follow, and Stop or Read controls, and clearer highlights of what the teacher is pointing at.",
+			"Ask it to get you ready for an exam with no deadline saved and it asks for the date first. A Skip key starts the lesson without one. A date you give during a study lesson is saved and tied to that lesson.",
+			"A space shows your newest unfinished lesson as a large Continue card, with when you left it and where you stopped.",
+			"The next deadline card has Mark done, and Next for the one after it. Overdue deadlines show a clear notice.",
+			"godspeed notices when a space looks to be missing a deadline, like weekly homework with no next one. It shows as a dashed outline, and one key asks the teacher to update the space.",
+			"A new look. Text is set more like a book, each space's color marks its small details, Graphite is darker, and clicks answer at once.",
+			"Lessons are laid out again. The box you type in stays at the bottom with Stop beside Send. In a wide window an open problem takes the left half, and a problem from a PDF is one sheet with your part highlighted.",
+			"While the teacher works, the lesson shows what it is doing and the page it is reading, and the reply is written in as it comes.",
+			"The teacher draws figures itself, under its reply.",
+			"Homework lessons teach before they ask, help gets stronger the more you miss, and the teacher stops repeating the open problem.",
+			"Click Noise in the top bar for soft brown noise while you study.",
+			"You can start a lesson from any page, even before you have made a space, and you can unlink a space's folder.",
+			"Asked to read a range of pages, the teacher now reads all of them instead of only the first, up to a size limit.",
+			"Claude Code's own memory is off inside godspeed, so the notes you can see in Settings are what the teacher remembers about you.",
+			"Windows narrower than before now fit, notices stay off your buttons, math in a line is no longer clipped on Windows, pressing Enter while typing with an IME no longer sends early, and trying a failed reply again no longer sends your message twice."
+		]
+	},
+	{
+		"version": "0.6.82",
+		"date": "2026-11-21",
+		"changes": [
+			"Graphite, the dark grey, is the default background. Paper is still in Settings, Appearance.",
+			"godspeed has a new icon, the pixel g on graphite. On a Mac, Settings, Appearance lets you pick it, the same drawing on paper, or the classic tile, and the Dock keeps your pick.",
+			"The Mac menu bar shows the time left to your nearest deadline, and its menu lists the next five. Clicking one opens it.",
+			"A trackpad pinch, or a scroll with ⌘ or Ctrl held, magnifies the page at the pointer up to 400%, with a small map of where you are. The top bar shows the size while you are zoomed, and a click on it goes back to 100%.",
+			"Home asks what you want to study and starts a lesson on any topic. An empty space shows one card with the ways to start it.",
+			"On the Files page you can pick files and press Study to get a lesson on them. The lesson can show the file in a panel beside it, and a .tex with its PDF counts as one file.",
+			"While the teacher writes, a pencil draws where the reply will begin, and the reply prints in line by line. The lesson's sheets glide to their new sizes instead of jumping.",
+			"A lesson is laid out as a book. With nothing asked it is one page in the middle, and it opens to two pages when the teacher asks you something. The right page keeps your last task with the key to go on. A lesson opens already in place instead of moving while it loads.",
+			"Each step of a lesson has its own sheet with its number on a tab, and your answer to a step shows where you gave it.",
+			"The Graph shows facts that are not in a topic yet as loose squares with one line under them, and when topics arrive each fact travels to its place.",
+			"On the Graph, a topic or fact you pick opens as a slip at the foot of the picture, where it had a box at the side. A fact shows its moon large, its words in a wide line, and what it builds on and leads to as keys. A topic shows its facts as moons you can click. The slip is laid up from the foot, and its edge glides when you go from one fact to the next.",
+			"The key for a fact's file on the Graph works. It opens a PDF and shows any other file in Finder, where Show in Finder did nothing.",
+			"godspeed can write what you learned into your Obsidian vault, or any notes folder, picked in Settings, General. At the end of a lesson the teacher writes one note for each idea you answered on and the lesson shows the note pages. Your own notes are linked, never changed.",
+			"The teacher explains before it tests when you say you never learned something or miss the first question, keeps replies short, works the plan in order, and asks what an exam makes you write as typed problems.",
+			"Asking a question or for an example in the middle of a problem keeps the problem open and no longer counts as wrong.",
+			"Practice tests and worksheets the teacher makes go into your space, tied to the lesson, and a new version replaces the old one. The next session knows the lesson has them.",
+			"When a deadline is less than 2 days away and its lesson is unfinished, the teacher goes back to that lesson instead of starting a new one, unless you ask for a new one.",
+			"The teacher costs far less to run. It starts without your own Claude Code plugins, servers and skills, sleeps between your answers instead of checking for them, and shortens its chat at 150,000 tokens. It needs Claude Code 2.1.330 or newer, and godspeed tells you if yours is older.",
+			"The helper sorts only new facts into topics after a lesson instead of the whole space, so it no longer runs out of room in long sessions.",
+			"The keyboard shortcuts list is in Menu and in Help, not only behind the ? key. Right-click menus are gone, and what they held is in each item's More key or in Edit space.",
+			"When Find on the Files page matches no file name, a key asks the teacher to look inside the files.",
+			"Pressing Enter in the teacher's terminal during a lesson no longer stops godspeed from starting a terminal until you restart it.",
+			"A lesson no longer scrolls into empty page after the window changes size, and a long lesson's clean-up no longer runs on every turn without making room.",
+			"The teacher's chat list names chats by what you said and leaves out chats that were never used."
+		]
+	},
+	{
+		"version": "0.6.81",
+		"date": "2026-11-20",
+		"changes": [
+			"Changing page moves now. Pages slide side by side in the order of the top bar, and a deadline, a lesson, a mock or a cheat sheet is laid on top from the bottom edge. With reduced motion turned on in your system, the new page is just there.",
+			"The lit tab in the top bar slides to the page you go to, and so does the underline under a space's tabs and Settings' sections.",
+			"A wait shows a spinner where the content will be. The key that started a lesson or a mock shows it too, and folds, overlays and Settings sections ease in and out.",
+			"The Study page shows your three soonest deadlines as rows with their days left and their keys, where it had a key for every deadline. Suggested is a card under the box.",
+			"A deadline's page opens with one card: the days left, the date, how far you are drawn as blocks, and Study. A homework has Study and Work on it there, and its problems are number tiles in two columns.",
+			"The Files page opens with the file count, each group is a card, and every file has a tile with its type, dark for study material. A file's menu is the three dots at the end of its row.",
+			"Before a cheat sheet is made, its page draws the blank paper beside the question.",
+			"The teacher's place is a strip down the window's right edge on every page. It marks what waits for you, resting the mouse on it lists what is live, and a click opens the teacher's panel.",
+			"The top bar starts with the date and is the same height on every page. In a window under 1100 points wide it is two lines tall everywhere.",
+			"The first page is named Home.",
+			"In a lesson you always type in the box under Your turn, and its keys follow what is waiting: Ask Teacher, Submit answer or Send. The cheat sheet page has the same box.",
+			"godspeed shows what the teacher can do: Try asking lines for the page you are on, and a list of everything, where one click sends a line.",
+			"A problem from a PDF is shown as the piece of its real page, in the theme's ink, with an As printed key for the white page. The part you are on stays clear.",
+			"A deadline can have several lessons. Continue opens the one you worked in last, and the deadline's page lists them.",
+			"A lesson that opens with a problem shows Your turn alone in the middle until the lesson text arrives. The teacher no longer announces a problem with a sentence that says nothing, and a problem's parts are lettered (a), (b), (c).",
+			"A check question shows in Your turn at once, your answer stays with its Right or Wrong while the teacher writes, and the lesson page no longer jumps when a reply lands.",
+			"In the teacher's chat list, pressing the chat that runs now goes to the lesson it last taught."
+		]
+	},
+	{
+		"version": "0.6.80",
+		"date": "2026-11-19",
+		"changes": [
+			"\"Your turn\" stays beside the lesson text for the whole lesson, so the page no longer drops to one column and back between problems. Its contents fade from one step to the next.",
+			"Between problems, \"Your turn\" says what is next and has one key that goes on: Continue, Next problem or Start problem N. It replaces the Keep going and Stop here card.",
+			"A problem can come with choices to tick, one or all that apply, above the box for your work. Send sends your picks with your work.",
+			"On a question with choices, words typed in the box with nothing picked go to the teacher, and the question stays open. Once you pick an answer, the words go with it as your reasoning.",
+			"While the teacher works, the lesson shows its plan, and the file it reads once it opens one. The pile of paper is gone, and so is the striped frame around a lesson.",
+			"The lesson page holds still while the teacher works, where it used to jump up and glide back.",
+			"The lesson text and \"Your turn\" start and end at the same height, and their edges keep their stepped corners where the window cuts them.",
+			"An open problem's title is its number, with Discard problem at the end of its title row and the Stuck keys in a row of their own.",
+			"The teacher no longer reads how sure you were about an earlier answer as a percent.",
+			"Code that numbers its own lines, like class pseudocode, no longer gets a second column of line numbers.",
+			"Math written as a block with its dollar signs on the lines of its first and last rows now shows as math instead of raw text."
+		]
+	},
+	{
+		"version": "0.6.79",
+		"date": "2026-11-19",
+		"changes": [
+			"Keys look like the tile in godspeed's logo, with an ink edge and a dotted shadow, and a pressed key slides into its shadow. They used to be round keycaps.",
+			"While the teacher works, its desk fills the lesson's page. The file it reads lies straight and bigger, and the lines it reads get a highlighter bar in the margin.",
+			"Pop out, in the terminal's bottom row, puts the teacher's terminal in a window of its own beside godspeed. Put back returns it.",
+			"When the terminal leaves a page too little room, the terminal's head shows a Hide key.",
+			"The cheat sheet and mock exam pages fit the room the open terminal leaves them. In a narrow window the sheet sits over its chat.",
+			"A cheat sheet now draws on macOS 15, where it used to stay a white page.",
+			"The top bar says what the teacher is doing in one pill, with the countdown to your next deadline inside it.",
+			"The teacher's terminal opens when the teacher needs you and closes once that is settled, and you can still open and close it yourself.",
+			"Inside godspeed, the terminal is a column down the right side of the window that moves the page aside. It no longer floats over the page.",
+			"The teacher's panel has a Chats key that lists your earlier chats and starts a new one.",
+			"The words in the top bar are flat like the tabs, where before they were raised keys.",
+			"A lesson's text holds only the lesson. The Space context and Graph context rows and the plan diagram are gone, and Lesson stats moved into More.",
+			"The box under an open problem asks for Your work, and a question for the teacher goes to its terminal.",
+			"On Today and Progress, a card's key sits in its head beside the title.",
+			"The Activity list is tiles with no lines between them, and Graph costs moved to its end.",
+			"Today's week of deadlines becomes a short list when there is no room for eight columns.",
+			"A Graph with no topics yet says so in the middle of the page.",
+			"The striped band that said a page was waiting for the teacher is gone, and the pill says it.",
+			"In the terminal, the key that ends the teacher reads Turn off Teacher.",
+			"A lesson with no title is named Untitled lesson.",
+			"Deleting a space while its files are still being read no longer fails and leaves its folder behind."
+		]
+	},
+	{
+		"version": "0.6.76",
+		"date": "2026-11-18",
+		"changes": [
+			"Each page's own actions sit in the top bar. A lesson's title joins its space tab, and Find, Cheat sheet and More are there too.",
+			"A lesson's More has Rename, Export as Markdown, Delete and Move to another space.",
+			"Find is a magnifying glass that opens into its field, and it also works on Files.",
+			"Every button looks like a key, and a button whose action has a shortcut shows the key inside it.",
+			"While the teacher works on a reply, the lesson shows a desk with your files, the plan and the step in progress, in place of a Thinking line.",
+			"Beside the lesson text, Your turn always fits the window, and in a problem with parts the other parts fold to one line.",
+			"Skip question makes the teacher move on at once, and a skipped question is no longer counted as wrong.",
+			"The box under an open problem asks for Your work or a question.",
+			"Today shows Unfinished lessons and Work on next under Deadlines.",
+			"The pop-up that says the teacher updated a space has a close key and a bar for the time left.",
+			"On the Mac, the godspeed menu has Settings.",
+			"In Settings, the Version row no longer crushes its text in a narrow window.",
+			"Changing a setting no longer undoes a change made elsewhere at the same moment, such as the space you just switched to.",
+			"A damaged data file is kept as a copy beside it, where before it was read as empty and overwritten.",
+			"A space page reads its record and its progress once, where it read them up to four times."
+		]
+	},
+	{
+		"version": "0.6.75",
+		"date": "2026-11-17",
+		"changes": [
+			"Every page has the same width and spacing, so nothing shifts when you move between pages.",
+			"A lesson is one page that scrolls, and in a wide window the lesson text and Your turn sit side by side.",
+			"The whole interface is set in Literata, the book face lessons already use.",
+			"Today shows your week at a glance and the one deadline that comes next.",
+			"A space's Progress page keeps your next deadline in a side column and your lessons in one list, in place of the Lessons tab.",
+			"The Graph is one picture of the space that zooms like a map, and each topic becomes a figure of its facts that lights up as you get them right.",
+			"Under a question, Stuck? has I don't know, Give me a hint and Explain it simpler.",
+			"A homework has Study for it first and Work on it, and in a homework lesson you can pick any problem.",
+			"The teacher can open a page in your window and start a deadline's lesson.",
+			"Text size in Settings sizes the whole app, Settings has its own Startup sound switch, and it asks before something is lost.",
+			"The notices count in the top bar says how many notices wait, in words, and stays while they are open."
+		]
+	},
+	{
+		"version": "0.6.74",
+		"date": "2026-11-16",
+		"changes": [
+			"Before a homework problem, the teacher checks what you've practiced and teaches a method you haven't seen yet with a different example first.",
+			"Start problem and Next problem sit at the bottom of the lesson text, and an open homework problem has a Teach me this button.",
+			"The homework screen shows the open problem once, with the parts you're not on lighter.",
+			"With nothing waiting for your answer, the lesson text sits in the middle of the window.",
+			"The teacher is no longer woken while it is already picking up your lesson.",
+			"A skipped question's card shows its math."
+		]
+	},
+	{
+		"version": "0.6.73",
+		"date": "2026-11-16",
+		"changes": [
+			"When the teacher's terminal opens, you can pick an earlier chat to pick up where you left off, or start a new one.",
+			"The teacher starts quietly. godspeed wakes it when a lesson or a job you asked for needs it, so nothing is sent that you didn't type.",
+			"You talk to the teacher only in its terminal, in lessons too. The lesson page keeps only what you answer.",
+			"A soft sound plays when the teacher finishes while you're looking away.",
+			"Follow sits in the top bar while the teacher works, and Activity is a plain log of what it did.",
+			"Shift+Enter adds a new line in the terminal.",
+			"A lesson's steps show their full names.",
+			"Each deadline on a space's Deadlines tab shows its cheat sheet, so the Cheat sheets tab is gone.",
+			"Fewer repeated labels and divider lines, and nothing is cut off or drawn over anymore.",
+			"The Mac menu bar has File and Go menus."
+		]
+	},
+	{
+		"version": "0.6.72",
+		"date": "2026-11-15",
+		"changes": [
+			"When you press Ask Claude on a deadline, your own agent does it in its window, where you can watch.",
+			"Reading new files and checking your spaces run in the background helper, so they stay out of your chat.",
+			"The background helper starts only when a job is waiting that nobody took."
+		]
+	},
+	{
+		"version": "0.6.71",
+		"date": "2026-11-15",
+		"changes": [
+			"Your agent keeps your spaces up to date by itself. Drop in a new syllabus, homework sheet or slides and it adds the deadlines they name and links the files to the deadlines they cover.",
+			"When your agent changes a space on its own, a card says what changed and has Undo. It never pulls you off the page you are on.",
+			"A deadline that just went past asks if it is done, with Done and Not yet.",
+			"A space can have a path toward a goal, for things you learn on your own. Progress shows where you are on it, Study moves along it, and it grows when only a few topics are left.",
+			"Your agent can look up what you already learned during any lesson, and the same idea is no longer added to your graph twice.",
+			"A lesson on something your space has no topics for gets a real plan.",
+			"Lesson text never loads pictures from other websites, and your agent's file tools stay out of private folders like keys and browser profiles.",
+			"Saves are safer, so a power cut can't leave an empty file.",
+			"godspeed starts faster and uses less memory."
+		]
+	},
+	{
+		"version": "0.6.7",
+		"date": "2026-11-15",
+		"changes": [
+			"Talk is gone. You type to your agent in its own screen and it answers there. Your old Talk chat is saved in your godspeed folder as Talk.md, with its pictures and PDFs.",
+			"Click your teacher's name in the top bar to open your agent's screen as a window. Drag its edges to resize it, or drag it to the bottom to dock it beside the page. Only that button closes it.",
+			"A pill in every top bar says what is happening now, like a reply that waits for you, background work or a deadline in its last day.",
+			"Drop a picture or PDF on your agent's screen to attach it. The names of your files there are links.",
+			"The Ask buttons on a deadline page run in the background, and the page shows what your agent said.",
+			"Today shows your deadlines with the next one big, and your spaces under it.",
+			"godspeed has plugins, in an early form. A plugin is a small add-on that shows in a lesson or as a tab in a space, and your own agent does its thinking. A plugin can't open your files.",
+			"Settings has a Plugins tab. Add a plugin from a folder there, turn it on or off and change its settings. In a lesson a plugin opens as a small window under the top bar.",
+			"A new look. Boxes have pixel corners and no outlines, and buttons look like keys.",
+			"The texts your agent reads are shorter, so a lesson uses fewer tokens.",
+			"godspeed is smaller and uses less memory when it reads a new file."
+		]
+	},
+	{
+		"version": "0.6.6",
+		"date": "2026-11-14",
+		"changes": [
+			"Your agent now runs inside godspeed. Start Claude Code or Codex with one button and godspeed keeps it running in the background, with no separate terminal window. Click the teacher's status to see its screen. Sending a message or starting a lesson starts it for you.",
+			"Interview prep is now a normal space. Tell your teacher in Talk what you're preparing for and it sets up the space, an Interview deadline, a \"What it's like\" page and a study guide. Your old preps are moved over with their mocks.",
+			"You can take a mock on any exam, quiz or interview deadline. The time limit is optional, and a timed mock can be paused.",
+			"Spaces work like browser tabs. Right-click a tab to close or delete it. The + after the tabs adds a space or reopens a closed one. Closing replaces archiving.",
+			"Today shows the next thing to do as one card, the days you studied this week, and a row for each space with its topics and new files.",
+			"A lesson's plan sits in one row at the top, with a small map when the plan branches. A homework lesson shows every problem there by its own number.",
+			"Questions are shorter. You rate how sure you are on one line after you pick, and you type your own answer in the same box.",
+			"The teacher asks one question at a time, can show a plot of a curve or of measured points, and can leave you a sentence to keep.",
+			"A problem you solved with hints now counts as part of a right answer, so Study moves on instead of planning the same topics again.",
+			"Settings has four tabs. The Keyboard tab, the two sliders, heading weight and the bold and italic colors are gone.",
+			"An older godspeed can't open spaces that this version has saved."
+		]
+	},
+	{
+		"version": "0.6.5",
+		"date": "2026-11-13",
+		"changes": [
+			"Formulas in PDFs are kept. The first time your agent has to look at a page with math, it writes the page out with the formulas and godspeed saves it, so search and later lessons get them.",
+			"While godspeed is running you get one notification a day when a deadline is 3 days away or less. You can turn it off in Settings, General.",
+			"Today says nothing more is planned today only when today's plan is empty.",
+			"The teacher quotes your lecture's own words when it opens each topic, and leaves at most 2 sentences to keep per topic."
+		]
+	},
+	{
+		"version": "0.6.4",
+		"date": "2026-11-13",
+		"changes": [
+			"You can add EPUB books to a space. godspeed reads them section by section, so your teacher can search and quote them like a PDF. Copy-protected books can't be read."
+		]
+	},
+	{
+		"version": "0.6.2",
+		"date": "2026-11-13",
+		"changes": [
+			"A Study session stops at the end of each topic. A card lets you keep going or stop there, and Today picks up where you stopped.",
+			"Questions from topics you learned earlier come back when they're due, up to 3 a day. godspeed asks and checks them itself.",
+			"When the teacher quotes your lecture, that page shows in the lesson with the quoted words highlighted.",
+			"The teacher can show a plot. You guess first, then the plot opens.",
+			"After a right answer the teacher can leave you one sentence to keep, sometimes with a short phrase to remember it by. You can drop an analogy or a phrase you don't like.",
+			"Open Claude Code opens a helper beside the teacher that reads files and builds the graph, so the teacher keeps teaching. Web search can use your own Tavily key, in Settings, Connection.",
+			"godspeed now runs on Intel Macs, with its own download.",
+			"Buttons look like keys that sink when clicked, the space head shows its signature on every tab, and the Lessons tab is tidier.",
+			"A second lesson no longer waits minutes for its first reply while your agent is still on the first one."
+		]
+	},
+	{
+		"version": "0.6.1",
+		"date": "2026-11-12",
+		"changes": [
+			"godspeed is a new app underneath. It looks and works the same, and the download is about a quarter of the size.",
+			"Your spaces, lessons and settings carry over. The first time the new app opens, it saves a copy of your data before it changes anything.",
+			"On a Mac it arrives like any update and needs macOS 14 or newer.",
+			"On Windows and Linux, download it once and install it. It takes the place of the old app, and after that it updates by itself."
+		]
+	},
+	{
+		"version": "0.5.51",
+		"date": "2026-11-12",
+		"changes": [
+			"godspeed has a new look. A top bar replaces the sidebar, with Today, a tab for each space, Follow, the teacher and Menu, and Settings, Appearance has a Paper and a Night background.",
+			"Classes are now called spaces, since you can study anything in one, like a course, a certification or a language. Your classes move over by themselves.",
+			"Today is one list of what's due next across every space, each with one button to start and a Done stamp you can undo. Deadlines further out sit under Later.",
+			"Each space has tabs for Progress, Lessons, Files, Graph, Cheat sheets and Deadlines. On Deadlines you add, change, mark done and delete them.",
+			"A lesson is the reading on the left and the teacher on the right, with one writing box for every message, answer and piece of work.",
+			"Prepare for something, in the menu, makes a prep for one interview or test. The teacher looks it up and writes a prep sheet with the topics to study, and you take timed mocks like the real thing. Code questions run their examples on your computer, and Go over it studies what you got wrong.",
+			"When the teacher uses your space's files or a web page, a small number marks it. Click it to see that page. The sources are listed under the message.",
+			"In study, each topic starts the way that fits it, whether it's a term, a method, an idea or a proof. A problem you gave up on comes back in a new form, and the session ends by asking where you'd use one of today's topics.",
+			"A wrong guess on a prediction question no longer counts as a mistake.",
+			"A space shows when the teacher is reading its files and what it made, on the space, on Today and in Talk.",
+			"If you start your agent through a launcher, Change command under the Open Claude Code button sets the command godspeed runs.",
+			"The new logo is a pixel g on a paper tile. The teacher has no mascot anymore, only its name and what it's doing.",
+			"The next godspeed is a new app. A Mac on macOS 14 or newer moves to it like any update, and an older Mac keeps this version. On Windows and Linux, godspeed tells you when the new app is ready to download, and your spaces and lessons stay."
+		]
+	},
+	{
+		"version": "0.5.50",
+		"date": "2026-11-11",
+		"changes": [
+			"Every problem now shows by itself on the right, in Study and Practice too, like homework. You work on it in the one message box at the bottom.",
+			"A message you send while a problem is open is your work on it, not a side question. The teacher can check it, close the problem or switch to the part you asked for, and you never have to discard a problem first.",
+			"The teacher answers the exact thing you asked first, follows your own method when it works, and keeps replies short when you're stuck. After one explanation that didn't land, it asks one small question to find what's confusing you.",
+			"Problem sets start at the first problem and its first part unless you pick another."
+		]
+	},
+	{
+		"version": "0.5.49",
+		"date": "2026-11-10",
+		"changes": [
+			"The teacher looks up how your class teaches something before explaining it, and uses your class's own words and method.",
+			"When an explanation isn't landing, the teacher stops explaining and asks one small question to find exactly what's confusing you.",
+			"Homework: when the assignment file isn't attached yet, the teacher finds it in your class files and attaches it.",
+			"Lessons use much less of your agent's memory. The class card no longer lists every file, and saving a rule or shortening a lesson no longer sends the whole lesson again."
+		]
+	},
+	{
+		"version": "0.5.48",
+		"date": "2026-11-10",
+		"changes": [
+			"Long lessons no longer make you wait. godspeed shortens the older part at once, and the teacher's written summary takes its place a few minutes later.",
+			"Open Claude Code also opens a backup teacher. When the main one stops to compact its memory, the backup answers your lesson and Talk messages so you don't wait."
+		]
+	},
+	{
+		"version": "0.5.47",
+		"date": "2026-11-10",
+		"changes": [
+			"Buttons are a step brighter, so they stand out from the text around them.",
+			"The attach and send buttons in the lesson's message box sit evenly inside it."
+		]
+	},
+	{
+		"version": "0.5.46",
+		"date": "2026-11-10",
+		"changes": [
+			"Homework: the whole problem stays in the Your turn panel while you work, so you never scroll up to find it. You work in the message box under the lesson, and the teacher checks each message and marks the problem done when your work is right.",
+			"The panel shows which part of a problem you're on, like q3 (b), and scrolls to it.",
+			"Math like 0<r<n no longer cuts off the rest of the teacher's message.",
+			"The teacher in the sidebar says what it's doing in a speech bubble, with talk and follow side by side.",
+			"Buttons that looked like plain text, like discard problem, skip question, cancel and try again, now look like buttons."
+		]
+	},
+	{
+		"version": "0.5.45",
+		"date": "2026-11-09",
+		"changes": [
+			"A calculator in every box you write in. End a calculation with = and the answer shows in grey after it. Click it or press Tab to keep it, or keep typing to skip it.",
+			"It works out numbers, letters you set on a line above (x = 3), expanding and simplifying, solve 2x + 3 = 11, derivatives (d/dx x^3 =) and integrals (int x^2 dx =). Exact answers come with their decimal."
+		]
+	},
+	{
+		"version": "0.5.44",
+		"date": "2026-11-09",
+		"changes": [
+			"A long problem shows in full in the lesson, where code and every part fit. The Your turn panel shows how it starts with a show the whole problem button, so the box you work in keeps its room.",
+			"Text that scrolls in the Your turn panel fades out before it reaches the panel's border and title."
+		]
+	},
+	{
+		"version": "0.5.43",
+		"date": "2026-11-09",
+		"changes": [
+			"Buttons are solid rounded blocks instead of text in brackets.",
+			"The sidebar is easier to scan: class names are bold, a class's pages hang off one line under it, and add class and settings sit quieter in their own group at the bottom.",
+			"On a Mac the window buttons sit in the middle of the top bar.",
+			"The bar under a question no longer covers the panel's border."
+		]
+	},
+	{
+		"version": "0.5.42",
+		"date": "2026-11-09",
+		"changes": [
+			"One message box in lessons: it sits under the lesson and never moves. If a question or problem is open, what you send is a side question and the question stays open. Talk is hidden while a lesson is open.",
+			"You can ask the teacher to add, move or remove a deadline in the middle of a lesson.",
+			"Homework mode: pick a homework or project's assignment file on its page and hit work on. The teacher lists its problems and opens them one at a time. You do the work, typed or as a photo, and the teacher checks it with hints but never gives you the answer. A problem counts as done once your own work is right.",
+			"Homework and projects show how many problems are done, on Home, on their page and beside the lesson. Mark done when you've handed it in.",
+			"The Graph page lays topics out in columns by level, from what you learn first to what builds on it. Pick a topic to see what it needs and what it leads to, or open a fact to see where it came from, its answers and a button to practice it.",
+			"The class Overview is tighter, so it fits on one screen."
+		]
+	},
+	{
+		"version": "0.5.41",
+		"date": "2026-11-07",
+		"changes": [
+			"A new look: godspeed now looks like a terminal app, with monospace type, panes with their names cut into the border and [ bracket ] buttons. The first time you open this version, a short boot screen plays and then the new look draws in.",
+			"The top bar shows where you are as a path you can click, and the left column holds your classes as a tree, your lessons with a + study button, and the teacher with follow and talk.",
+			"The teacher mascot is now a pixel character.",
+			"Home shows what's due next with a big countdown, everything else coming up with how ready you are, a grid of every fact in each class colored by how often you get it right, and what you and your agent did lately.",
+			"In a lesson the steps sit beside the text, how sure you are is five numbered buttons, and side questions open at the bottom of the right column.",
+			"The activity list is saved, so it's still there after a restart.",
+			"godspeed is dark only now. If you used Paper or White, it switches to Black.",
+			"Browser tab titles read like the top bar, like godspeed / graph."
+		]
+	},
+	{
+		"version": "0.5.40",
+		"date": "2026-11-06",
+		"changes": [
+			"If a class's linked folder gets no new files for 4 days, a pop-up tells you, with buttons to open the folder or see the class's files. Closing it hides it for another 4 days.",
+			"When files disappear from a class's linked folder, a pop-up says which ones.",
+			"The Files page has a Recent changes list with every file added or removed in the last 14 days."
+		]
+	},
+	{
+		"version": "0.5.39",
+		"date": "2026-11-06",
+		"changes": [
+			"Ask your agent in Talk to work on something, like a problem set, and it starts the lesson in the right class and opens it for you.",
+			"When godspeed asks your agent by itself what a deadline covers, it now waits until Talk has been quiet for 10 minutes, so it never cuts into your conversation.",
+			"Opening a lesson from another class switches the sidebar to that class, so the lesson shows up in the list."
+		]
+	},
+	{
+		"version": "0.5.38",
+		"date": "2026-11-06",
+		"changes": [
+			"With deadlines from more than one class, Due soon in the sidebar shows each deadline's name first and its class after it, so names like Quiz 4 no longer get cut off."
+		]
+	},
+	{
+		"version": "0.5.37",
+		"date": "2026-11-06",
+		"changes": [
+			"A calmer lesson screen. Send now sits inside each writing box instead of a big bar under it, the top bar has no more white blocks, and lessons and deadlines in the sidebar fit on one line.",
+			"The cheat sheet beside a lesson has one clear title, fits its pages to the panel and keeps its zoom buttons under them.",
+			"With the cheat sheet open, the lesson text no longer gets squeezed away. When the window is too narrow, the problem moves below the text."
+		]
+	},
+	{
+		"version": "0.5.36",
+		"date": "2026-11-04",
+		"changes": [
+			"Cleaner screens. The small bold labels like Your turn and Thinking while reading are gone, and the section names that stay are plain text at normal size."
+		]
+	},
+	{
+		"version": "0.5.35",
+		"date": "2026-11-04",
+		"changes": [
+			"Each cheat sheet has its own chat. Ask your agent what something on the sheet means, or tell it what to change, and it answers or makes a new version. It looks over every page and checks the formulas against your class before sending.",
+			"Point at the sheet. Drag a box over the part that confuses you and it goes with your message as a picture.",
+			"Things you say should always hold, like A4 both sides or no slang, are saved as rules for that sheet. You can see them and remove them.",
+			"Open your cheat sheet right next to a lesson, study or practice session with the Cheat sheet button. Questions you ask there include the problem you're on.",
+			"A newer PDF in the sheet's folder, say from editing it outside godspeed, shows up as a new version."
+		]
+	},
+	{
+		"version": "0.5.34",
+		"date": "2026-11-03",
+		"changes": [
+			"Each class has a Cheat sheets page in the sidebar. It shows every deadline, coming up first, with a preview of its sheet, or Make one when there isn't a sheet yet.",
+			"Show in Finder replaces Save as PDF, since your sheet is already a PDF on your computer."
+		]
+	},
+	{
+		"version": "0.5.33",
+		"date": "2026-11-03",
+		"changes": [
+			"Cheat sheets are real PDFs now. Your agent makes the file itself (LaTeX works great) in a folder it keeps, so changes edit the same sheet, and godspeed shows that exact PDF. Print and Save as PDF use the same file.",
+			"The cheat sheet studio is a canvas you can drag around and zoom, with Zoom to fit. Your last few versions sit next to the new one so you can compare them."
+		]
+	},
+	{
+		"version": "0.5.32",
+		"date": "2026-11-03",
+		"changes": [
+			"Cheat sheets are made from a prompt now. Say what you want, like both sides of A4 with a flowchart for any problem, and your agent lays it out, reading your syllabus for the rules and putting your weak topics and mistakes first. Ask for changes the same way, and if a page runs over, one click makes it fit."
+		]
+	},
+	{
+		"version": "0.5.31",
+		"date": "2026-11-03",
+		"changes": [
+			"Cheat sheets take your own instructions, like \"put Bayes' rule first\" or \"use my professor's notation\". Write them when you set it up or in the studio, and Remake sheet makes it again with them. Pinned blocks stay."
+		]
+	},
+	{
+		"version": "0.5.30",
+		"date": "2026-11-03",
+		"changes": [
+			"You can add pictures and PDFs to your answers, to the start page's topic box, and to Talk. Files you add wait for you if you leave and come back.",
+			"The lesson box, the side question box and Talk format math as you type.",
+			"Picking facts on the start page is enough to start studying, no topic needed.",
+			"Talk keeps what you typed, offers Try again when a reply fails, and Stop or Esc actually stops the reply.",
+			"Stop shows in the practice box whenever the teacher is working, and study sessions say Continue instead of Next problem.",
+			"The cheat sheet says when no agent is connected instead of spinning, and its change box sends on Enter."
+		]
+	},
+	{
+		"version": "0.5.29",
+		"date": "2026-11-03",
+		"changes": [
+			"You can ask your teacher something while a practice problem is open, with the same box as under lesson questions, pictures and PDFs included. The problem and your thinking stay put, and asking doesn't count as a hint."
+		]
+	},
+	{
+		"version": "0.5.28",
+		"date": "2026-11-03",
+		"changes": [
+			"Cheat sheets. When an exam lets you bring one, click Cheat sheet on its deadline page. Your agent reads the rules from your syllabus, you check them, and it writes a sheet that puts your past mistakes and weak topics first and leaves out what you already know cold.",
+			"The sheet shows at its real size with a note beside each block saying why it's there, and a meter shows if it still fits. Click a block to tighten it, redo it or ask for a change, then print it or save it as a PDF."
+		]
+	},
+	{
+		"version": "0.5.27",
+		"date": "2026-11-03",
+		"changes": [
+			"You can add pictures and PDFs in Talk and in the box for asking your teacher something while a question is open, the same way as in a lesson. Drag them in or paste them too."
+		]
+	},
+	{
+		"version": "0.5.26",
+		"date": "2026-11-03",
+		"changes": [
+			"Studying for a deadline picks up where you left off. When your last Study session for it isn't finished, the button says \"Continue studying for Midterm · 1 of 4 topics\" and opens that session. Once it's done, the button starts the next topics."
+		]
+	},
+	{
+		"version": "0.5.25",
+		"date": "2026-11-03",
+		"changes": [
+			"New lesson and Practice are now one Study button. Pick a deadline (\"Study for Midterm\") or type any topic, and your teacher decides for each topic: one you've never been tested on gets a short explanation with a worked example first, then a problem. A weak one goes straight to problems with hints, and a strong one gets one quick check.",
+			"Studying for a deadline takes about four topics at a time in the order your class covered them. Click it again and it moves on to the next topics that still need work.",
+			"Your old lessons and practice sessions work like before, and the sidebar now shows when a practice problem is waiting for you."
+		]
+	},
+	{
+		"version": "0.5.24",
+		"date": "2026-11-03",
+		"changes": [
+			"The last answers of a short lesson now always reach your graph, even when the app restarts soon after or a save is already running. A practice problem that names an idea twice counts once for it.",
+			"Code, diagrams and Edit class are readable on the Paper and White backgrounds, and math that's too wide scrolls instead of getting cut off.",
+			"Sending a message while a question is open closes that question, the same way your teacher sees it. After a side question the Teaching line stays where it was.",
+			"A new lesson's topic is sent only once, practice problems have a Stop button while your teacher writes, and the thinking box keeps its size in a short window.",
+			"Names that get cut off show in full when you hover them, the sidebar no longer slides in every time the app opens, and a link to a removed lesson or deadline shows a page with Go Home.",
+			"File groups aren't named after small words like \"and\" anymore, Save problems in Edit class scroll into view, and your agent's notes are kept if their file ever breaks."
+		]
+	},
+	{
+		"version": "0.5.23",
+		"date": "2026-11-02",
+		"changes": [
+			"Practice now counts toward being ready. A problem you solve counts as right for the ideas it uses, and one you give up on or skip counts as wrong.",
+			"Problems you solve with hints don't move your percentage either way, but your teacher sees them for two weeks so it can bring them back."
+		]
+	},
+	{
+		"version": "0.5.22",
+		"date": "2026-11-02",
+		"changes": [
+			"Questions now count toward being ready even when your teacher didn't re-explain the idea first. When a lesson is saved to your graph, your agent also says which ideas each question tested, so warm-up questions and exam practice move your deadline's percentage.",
+			"Lessons you already had get their questions read once, the next time your agent connects."
+		]
+	},
+	{
+		"version": "0.5.21",
+		"date": "2026-11-02",
+		"changes": [
+			"Short lessons now count toward being ready. What a lesson taught gets saved to your graph once it sits for 5 minutes, not only after a long stretch, so the questions you answered show up on your deadlines.",
+			"Lessons that were never saved get caught up as soon as your agent connects.",
+			"When a deadline has nothing linked, godspeed asks your agent to work out what's on it from your files, by itself. You'll see that request in Talk, from godspeed, not you."
+		]
+	},
+	{
+		"version": "0.5.20",
+		"date": "2026-11-02",
+		"changes": [
+			"A deadline's page shows what's on it as class days by week, so a day's slides, transcript and discussion are one row, and it names the file your agent went by.",
+			"Class days before an exam that aren't on it get flagged, each with Add or Leave out. Once every day is on it or left out, the page says so.",
+			"Your agent works out what a deadline covers from your files first, like a practice exam or the syllabus, and only asks you when they don't say.",
+			"A deadline with nothing linked no longer lists every file. Ask your teacher to work it out, or pick the files yourself.",
+			"No more false \"look missing\" warnings from numbered file names."
+		]
+	},
+	{
+		"version": "0.5.19",
+		"date": "2026-11-02",
+		"changes": [
+			"Talk messages reach your agent even while it's working on a lesson. It answers whichever came first, then goes back to the lesson."
+		]
+	},
+	{
+		"version": "0.5.18",
+		"date": "2026-11-02",
+		"changes": [
+			"The Follow chip shows what your agent is doing right now, like reading a file and how far along it is, and it moves you to the page it just changed. It hides when no agent is connected, and it's the only Follow switch now.",
+			"When no agent is connected, the Talk box, New lesson and Your turn each say so, with a button to open it.",
+			"Text and colors are easier to read on every theme, switches clearly show on and off, and marks that used color alone now have a shape too.",
+			"Better keyboard and screen reader support: dialogs keep and return focus, menus and tabs behave like menus and tabs, notices stay while you look at them, and each page has its own title.",
+			"The teacher panel makes room for the page instead of covering it, and the teacher moves out of the way of buttons.",
+			"The Graph fits its topics at a readable size, and the Where you're at panel can be hidden.",
+			"Edit class opens on the deadline you clicked, and a deadline's file list has a heading and a filter.",
+			"Fewer repeated labels: one name for topics you haven't been tested on, each deadline shows once on Home, plain words instead of technical ones in lessons and the fact list, and \"Add files\" everywhere.",
+			"Smaller windows get more room: the sidebar closes below 1000 pixels wide and long lists drop their progress bars first."
+		]
+	},
+	{
+		"version": "0.5.17",
+		"date": "2026-11-02",
+		"changes": [
+			"Classes can now hold Word and PowerPoint files, code files like .c, .py and .java, and plain text files with no extension. Everything is read on your computer.",
+			"While your agent reads a new file from a linked folder, it also sorts out course logistics like announcements, emails and schedules. Those become course info, so they never turn into quiz questions, but your teacher can still read them. A kind you pick yourself always stays.",
+			"Your teacher's daily note lists new course info apart from new study files, so it knows about things like a moved exam.",
+			"A lecture video whose transcript is already in the class isn't transcribed again. It uses the transcript.",
+			"A linked folder names the files it can't read, and tells you Google Docs need saving as PDF or Word first.",
+			"If Google Drive is paused or offline, the Files page says it isn't responding, and nothing is removed.",
+			"Files in a linked folder's subfolders that aren't part of a numbered series are grouped by their folder, and file names with dates like 20260924 are read as dates.",
+			"Textbook chapters no longer get paired with lecture transcripts just because their numbers match."
+		]
+	},
+	{
+		"version": "0.5.16",
+		"date": "2026-11-02",
+		"changes": [
+			"Your godspeed folder has a classes folder with shortcuts to every class file, grouped like the Files page, so you and your agent can find them. Show in Finder on the Files page opens it.",
+			"Link a class to its Google Drive folder and new course files show up on their own. Files you already added aren't added twice and keep what you studied.",
+			"A new file joins its series, so a new homework sheet is course info like the others and a new lecture is study material.",
+			"The Files page says which folder it's watching and when it last checked, marks new files as New for 3 days, and shows how many came in since you last looked. The sidebar's Files row gets a dot until you open it.",
+			"When new files come in you get a notice, a row in Activity, and your teacher hears about them. If no agent is connected they wait and get read when it connects.",
+			"If Google Drive is offline or still starting, nothing is deleted. Files still downloading wait until they finish, and renaming a file keeps its facts."
+		]
+	},
+	{
+		"version": "0.5.15",
+		"date": "2026-11-02",
+		"changes": [
+			"Each deadline has its own page. Click its ring on the Overview or its row in Coming up to see if its lectures, transcripts and discussions are all there, a day by day plan up to it with your weakest topics first, and how ready you are.",
+			"Check with the syllabus asks your teacher to compare the syllabus with your files and tell you what's missing.",
+			"The Files page groups your files by name, like lectures, discussions and homework. A lecture's notes and transcript share one row with its date, and you can search.",
+			"The teacher's panel opens along the right edge as a solid panel, and menus and pop-ups are solid boxes instead of see-through glass.",
+			"Once you pick an answer and start writing, your answer and how sure you are fold into one row so the thinking box gets the room. The side question waits behind Ask a side question.",
+			"The countdown counts calendar days, so it matches the rest of the app."
+		]
+	},
+	{
+		"version": "0.5.14",
+		"date": "2026-11-02",
+		"changes": [
+			"Click your teacher to talk to it outside lessons. Ask it to add a class, link a folder of course files, add deadlines from a syllabus, or answer a quick question about your classes.",
+			"Every change it makes shows in the chat as a row you can click to go there. Clear starts the chat over.",
+			"The teacher can't delete a class or a file from the chat. You still do that yourself.",
+			"What your agent is doing now and its recent changes moved to the Activity tab in the same panel.",
+			"Your teacher is called Teacher by default. You can still rename it in Settings."
+		]
+	},
+	{
+		"version": "0.5.13",
+		"date": "2026-11-02",
+		"changes": [
+			"Your thinking turns math into real math as you type. Write 1/2, x^2 or x_1 and it formats when you add a space, and >= becomes ≥.",
+			"Type a word like sqrt, choose or pi and a small list pops up. Click one to put it in, and click any math to change it.",
+			"Once you pick an answer and start writing, the answer list folds into one row so the thinking box gets more room. Click Change to open it again.",
+			"Your saved thinking shows its math properly too.",
+			"The lesson meter now shows how big the lesson is next to the point where it gets summarized, which you can change in Settings.",
+			"Follow your agent is on by default, and godspeed remembers when you turn it off."
+		]
+	},
+	{
+		"version": "0.5.12",
+		"date": "2026-11-01",
+		"changes": [
+			"If your lessons or the Teaching instructions can't load, you now see Try again instead of an empty list or greyed out buttons.",
+			"A lesson rename that fails keeps the old name and tells you.",
+			"Long deadline and class names are cut short with the full name on hover, so menus and Coming up stay tidy.",
+			"A diagram still being written shows its loading spinner.",
+			"Halley uses less battery while she waits next to a row."
+		]
+	},
+	{
+		"version": "0.5.11",
+		"date": "2026-11-01",
+		"changes": [
+			"You can now ask your teacher something while a question is waiting. Type in Ask the teacher something under Submit answer, and the question stays open until you answer it.",
+			"godspeed opens straight to the welcome screen, which now plays the startup sound. The separate loading screen is gone.",
+			"Answered questions show each option's full description, and hidden steps no longer leave empty rows in a reply.",
+			"Home, Overview and the activity list stay quicker as your classes grow.",
+			"Lots of small fixes in Settings, Edit class and lessons, like buttons that could be clicked twice and fields that stayed editable while saving."
+		]
+	},
+	{
+		"version": "0.5.10",
+		"date": "2026-10-31",
+		"changes": [
+			"If Node.js isn't installed, Open Claude Code and Open Codex now tell you to install it from nodejs.org instead of waiting forever.",
+			"Switching off Web research or PDF reading in Settings now turns them off in practice too, and your teacher stops planning around tools you switched off.",
+			"Edit class shows Try again when a class can't load, instead of empty fields.",
+			"A blank deadline row no longer blocks Save.",
+			"Moving a file with no facts no longer says its facts leave the graph."
+		]
+	},
+	{
+		"version": "0.5.9",
+		"date": "2026-10-31",
+		"changes": [
+			"Lots of small fixes all over the app, about 150 of them. Most you will never notice, but a few you might.",
+			"Stop now works during the very first reply of a lesson, and a lesson no longer gets stuck if a turn fails right after you dismiss a question.",
+			"Turning the knowledge graph back on in Settings starts the class files that were waiting, without a restart.",
+			"Due soon in the sidebar moves on to the next day after midnight.",
+			"Codex stops refusing to start when an old godspeed entry is left in its settings, and the copied start command works for home folders with unusual characters.",
+			"Figures, demos and PDF readings fail less often for no good reason, and your teacher handles binary and very large files more carefully."
+		]
+	},
+	{
+		"version": "0.5.8",
+		"date": "2026-10-31",
+		"changes": [
+			"If the old godspeed plugin is still on your computer, godspeed tells you in the corner and in Settings, with a Remove button. The old plugin let Claude Code chats outside your godspeed folder connect, so the app could say your agent was connected when it wasn't really there.",
+			"The same goes for an old godspeed entry in Codex's settings.",
+			"Setting up the godspeed folder now removes all of the old plugin, not just part of it."
+		]
+	},
+	{
+		"version": "0.5.7",
+		"date": "2026-10-30",
+		"changes": [
+			"Classes you made before an update now catch up. The next time your agent connects, it fills in a missing icon, signature or description on its own, and asks you when it isn't sure."
+		]
+	},
+	{
+		"version": "0.5.6",
+		"date": "2026-10-30",
+		"changes": [
+			"Your teacher can now save a rule on its own when you tell it how you like to learn, like using Python for code examples. It shows in the chat with Undo and Edit.",
+			"Claude Code can save rules from the terminal too, and godspeed shows a notice in the corner with Undo and Edit.",
+			"Rules your teacher saved are labeled in Settings and in Edit class. Hover the label to see when.",
+			"Text now follows your background color. It stays easy to read on any color and takes a hint of that color so it fits in.",
+			"Bold and italic colors are made a little lighter or darker if they would be hard to read on your background."
+		]
+	},
+	{
+		"version": "0.5.5",
+		"date": "2026-10-30",
+		"changes": [
+			"Your agent now has its own folder, ~/godspeed. One click on Open Claude Code makes it and starts Claude Code there in a terminal.",
+			"godspeed only loads in that folder, so your other Claude Code and Codex chats stay clean.",
+			"A live log under the button shows each step, from making the folder to your agent teaching.",
+			"The arrow next to the button switches to Codex, or shows the address and token for any other MCP app.",
+			"When no agent is open, the sidebar has an Open in godspeed folder button.",
+			"The Claude Code plugin is gone. If you had it, godspeed offers to set up the folder once and removes the plugin for you."
+		]
+	},
+	{
+		"version": "0.5.4",
+		"date": "2026-10-30",
+		"changes": [
+			"What you type in a lesson is saved as you go, so switching pages or a restart no longer wipes your answer.",
+			"Questions have a Skip question button and practice problems have Discard problem, so you never need the Esc key to move on.",
+			"If your agent takes a reply and goes quiet for a few minutes, a line next to Stop lets you stop and send again.",
+			"When no agent is teaching, the lesson says Waiting for your agent and shows how to connect it, instead of Thinking forever.",
+			"The sidebar and Settings show when your agent is connected but not teaching yet.",
+			"Unlinking a folder or removing a file asks first and says how many facts go with it.",
+			"Edit class asks before throwing away your changes.",
+			"Errors say what happened in plain words and come with a Try again button.",
+			"Ticking a deadline done shows an Undo for a few seconds.",
+			"Lesson rows in the sidebar have a ⋯ button for rename, move, export and delete.",
+			"Tab moves between buttons with a visible ring, and dialogs keep Tab inside them.",
+			"Plainer words all over, like Warm-up instead of Probe and lesson length in pages instead of tokens.",
+			"Long lessons get summarized sooner, so your agent stays fast and cheap.",
+			"Agents get smaller work items and Claude Code waits for free, so teaching uses fewer tokens.",
+			"godspeed works with the newest MCP version, and Codex and older agents still connect.",
+			"If godspeed has to restart after a problem, it tells you instead of replaying the welcome screen, and the crash dialog has Report a bug.",
+			"Security updates for Next.js and Electron, and links only open web and email addresses."
+		]
+	},
+	{
+		"version": "0.5.3",
+		"date": "2026-10-29",
+		"changes": [
+			"Follow no longer gets stuck when your cursor is in a text box. It only waits while you're typing or a dialog is open.",
+			"With Follow off, when your agent changes something on another page, the top bar shows what it did with a Go to button.",
+			"The white number box next to the class name is gone.",
+			"A class without a signature shows an Add a signature link on its cover.",
+			"A tall signature, like a fraction or a binomial, shrinks to fit the cover instead of being cut off."
+		]
+	},
+	{
+		"version": "0.5.2",
+		"date": "2026-10-29",
+		"changes": [
+			"Each class gets a signature, a line of math, code or text that shows big behind the class name and inks in as you study, with a progress line under it.",
+			"Halley leaves a note from your teacher on each class's cover.",
+			"Settings has a new Teaching section with six areas. Each one has its switches, your own rules, and the full instructions if you want to rewrite them.",
+			"You can give a class its own rules in Edit class.",
+			"Appearance works now. Pick a background or your own color, any font on your computer, text size, heading weight and one color for bold and italic, with a live preview.",
+			"The dark and light mode switch is gone. A light background makes the whole app light.",
+			"godspeed warns you when a linked folder is missing or has more than 500 files, and linking it again keeps the facts you already have.",
+			"Files from a linked folder show a folder mark, with Show in Finder to open them.",
+			"Sounds for the startup screen, onboarding and right or wrong answers, with one Sounds switch in Settings."
+		]
+	},
+	{
+		"version": "0.5.1",
+		"date": "2026-10-28",
+		"changes": [
+			"Adding class files is much faster and uses far fewer tokens. Each part of a file takes your agent one step instead of five or six, and topics are sorted once after a batch of files.",
+			"godspeed searches your class files on your computer, with no API key. Your agent finds the right pages or lecture minutes and reads just those instead of whole PDFs.",
+			"While your agent works on a reply, the lesson shows its plan, its steps and the pages it reads.",
+			"The logo forms each time you open the app, with your agent and next deadline under it.",
+			"Halley peeks from the bottom corner and rises when you hover.",
+			"Report a bug, in Settings and the Help menu, opens a GitHub issue with your app version and OS filled in.",
+			"Agent setup reminds you to turn off permission prompts so your agent can work on its own.",
+			"PDF text keeps its line breaks."
+		]
+	},
+	{
+		"version": "0.5.0",
+		"date": "2026-10-28",
+		"changes": [
+			"Home is the new start page. It lists every class's deadlines in one place, with a live countdown that turns red during the last day.",
+			"Exams are now deadlines. Each one has a kind (exam, homework, quiz or project), a date, an optional time and a box to mark it done. Your agent can add them from the syllabus.",
+			"Due soon in the sidebar shows the next deadlines from every class.",
+			"The class Overview shows how ready you are for each upcoming deadline.",
+			"Your agent always knows today's date and what's due.",
+			"Halley, a small comet, shows what your agent is changing in the app. Turn on Follow to go where it goes. You can rename it in Settings."
+		]
+	},
+	{
+		"version": "0.4.2",
+		"date": "2026-10-28",
+		"changes": [
+			"The download files have plain names, like godspeed-mac-apple-silicon.dmg, and the release page starts with a table that shows which one to download."
+		]
+	},
+	{
+		"version": "0.4.1",
+		"date": "2026-10-28",
+		"changes": [
+			"Reading class files and building the knowledge graph no longer gets stuck while an outside agent is teaching a lesson.",
+			"The Background agents panel tells you when no outside agent is running, and how to start one.",
+			"After an update, a What's new window lists the changes. Settings → General → Release notes shows it again."
+		]
+	},
+	{
+		"version": "0.4.0",
+		"date": "2026-10-27",
+		"changes": [
+			"godspeed is the new name. Claude Code, Codex or any MCP app can now be your teacher, on the plan you already pay for.",
+			"Classes: each class has its own lessons, files, knowledge graph and exams.",
+			"A new lesson layout: a step bar on top, a reading column, and an always-open Your turn panel.",
+			"The class Overview and the topic Graph show what you've covered and what to work on before each exam.",
+			"The Files page: drag files in, link a folder, and see which files you've studied.",
+			"Updates download on their own, and the Mac app is signed and notarized by Apple."
+		]
+	}
+]

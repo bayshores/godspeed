@@ -25,7 +25,7 @@ fn parse<T: DeserializeOwned>(line: &[u8]) -> Result<T, String> {
 
 /// Writes `msg` as one line in a single write, then flushes, so lines from several threads never
 /// mix and the other side sees each at once.
-pub fn write_line(out: &mut impl Write, msg: &impl Serialize) -> io::Result<()> {
+pub(crate) fn write_line(out: &mut impl Write, msg: &impl Serialize) -> io::Result<()> {
 	let mut line = serde_json::to_vec(msg)?;
 	line.push(b'\n');
 	out.write_all(&line)?;

@@ -40,7 +40,7 @@ impl LoginTokens {
 
 /// Compares in time that depends only on the length, so a guess learns nothing from how long a
 /// refusal took.
-pub fn same_bytes(a: &[u8], b: &[u8]) -> bool {
+fn same_bytes(a: &[u8], b: &[u8]) -> bool {
 	a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 

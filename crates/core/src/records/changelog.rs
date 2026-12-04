@@ -1,4 +1,4 @@
-//! The changelog entries (src/shared/changelog.json), newest first.
+//! The changelog entries (crates/core/src/records/changelog.json), newest first.
 
 use std::sync::LazyLock;
 
@@ -7,7 +7,7 @@ use gs_json::{Json, parse};
 
 #[expect(clippy::expect_used, reason = "the file is compiled into the app and the tests read it, so a broken one fails them first")]
 static ENTRIES: LazyLock<Vec<Json>> = LazyLock::new(|| {
-	let all = parse(include_str!("../../../../src/shared/changelog.json")).expect("changelog.json is valid JSON");
+	let all = parse(include_str!("changelog.json")).expect("changelog.json is valid JSON");
 	all.as_arr().cloned().unwrap_or_default()
 });
 
@@ -70,6 +70,6 @@ mod tests {
 			assert!(compare_versions(&newer, &older) > 0.0, "newest first, no duplicates: {newer} then {older}");
 		}
 		let version = gs_base::config::VERSION;
-		assert!(entries.iter().any(|e| e["version"].as_str() == Some(version)), "src/shared/changelog.json needs notes for {version}");
+		assert!(entries.iter().any(|e| e["version"].as_str() == Some(version)), "crates/core/src/records/changelog.json needs notes for {version}");
 	}
 }

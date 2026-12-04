@@ -1,5 +1,4 @@
-//! Topic parts agree with the window's copy: every case of tests/golden/topic_parts.json (recorded
-//! from src/shared/core/topic-parts.ts, also replayed by tests/shared/topic-parts-golden.test.ts) is
+//! Topic parts match the recorded cases: every case of tests/golden/topic_parts.json is
 //! `{ args, result }`, and the Rust output must print the same JSON.
 
 use gs_core::study::topic_parts::topic_parts;

@@ -64,7 +64,7 @@ fn has_deadline(app: &App, space_id: &str, deadline_id: &str) -> bool {
 }
 
 /// A version's PDF, as the agent made it; None when there is none.
-pub fn cheat_sheet_pdf(app: &App, space_id: &str, deadline_id: &str, n: f64) -> Option<Vec<u8>> {
+pub(crate) fn cheat_sheet_pdf(app: &App, space_id: &str, deadline_id: &str, n: f64) -> Option<Vec<u8>> {
 	has_deadline(app, space_id, deadline_id).then(|| app.stores.cheat_sheets.read_sheet_pdf(space_id, deadline_id, n)).flatten()
 }
 

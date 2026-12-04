@@ -9,17 +9,12 @@ SCOPE.md
 # raw real-data import sources (user directive 2026-09-13: never commit)
 real-data-extraction/
 dist/
-# the built UI (vite build, run by npm run build)
-dist-ui/
 
 # retired API-key store: old checkouts may still hold a repo-root auth.json — never commit it
 auth.json
 chatgpt-credentials.json*
 github-copilot-credentials.json*
 xai-credentials.json*
-
-# dev-fresh launcher scratch (fresh-user sim): disposable per launch
-.fresh-data/
 
 # graphify knowledge-graph output (generated locally)
 graphify-out/
@@ -39,13 +34,10 @@ target/
 # golden output made from real app data kept outside the repo
 crates/*/tests/golden/*.lab.json
 
-# the folder a debug godspeed-server runs in (scripts/dev-resources.mjs)
-.dev-resources/
-
-# what tauri-build writes on every build: permission schemas and one permission per app command
-crates/shell/gen/
-crates/shell/permissions/
-
-# what scripts/fetch-pdfium.mjs and scripts/stage-app.mjs put together for the app bundle, and the server binary they copy in
+# what the fetch scripts and scripts/build-claude-helper.mjs put together for the app bundle
 .stage/
-crates/shell/binaries/
+
+# build folders of the deleted React and Tauri app, which an older checkout may still hold
+dist-ui/
+.fresh-data/
+.dev-resources/

@@ -42,7 +42,7 @@ pub fn agent_writes_plan(record: &Json) -> bool {
 	record["tree"]["nodes"].as_arr().is_none_or(Vec::is_empty) || record["messages"].items().iter().any(is_plan_written)
 }
 
-/// `derivePlanStatusesLh`: statuses from the native record's tagging calls, in any state. A tag
+/// Statuses from the native record's tagging calls, in any state. A tag
 /// that is not a node of the tree moves nothing, and consecutive repeats count as one stay.
 /// `opener_nodes` maps each topic_done whose opener is shown to the opener question's node: that
 /// call tags it, as the opener's question does in the window.

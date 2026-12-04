@@ -18,6 +18,7 @@ pub mod old_setup;
 pub mod agent_briefing;
 pub mod today_note;
 pub mod menu_bar_countdown;
+mod time_zone_labels;
 pub mod time_zone_names;
 pub mod deadline_requests;
 pub mod check_lines;

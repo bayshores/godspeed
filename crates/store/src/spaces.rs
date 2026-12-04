@@ -8,14 +8,16 @@
 //! A record is a `Json` object; reading checks it field by field (`gs_core::spaces::space_record`)
 //! and every write stamps the current version.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Once;
+use std::sync::{Arc, Once};
 
 use gs_base::config::Paths;
 use gs_base::events::{EventKind, Events};
 use gs_base::locks::{LockKey, Locks};
 use gs_base::{clock, fsx, ids, time};
+use gs_core::spaces::new_files::is_recent_change;
 use gs_core::spaces::problem_list::{ListOwner, hand_list_to_file, with_problem_list};
 use gs_core::spaces::space_deadlines::{changed_deadline, checked_problems, file_ids_of, new_deadline};
 use gs_core::contracts::space::{CURRENT_SPACE_VERSION, SpaceDeadlineError, compare_deadlines, is_space_color, is_space_id, next_space_color};
@@ -27,6 +29,7 @@ use gs_json::{Json, Obj, json, parse};
 use parking_lot::Mutex;
 
 use crate::app_file::write_stamped;
+use crate::file_cache::{CacheLookup, FileCache};
 
 /// Why a space change was refused: a deadline that is wrong or missing, or anything else
 /// (an unknown space, a disk error).
@@ -110,15 +113,25 @@ pub struct SpaceStore {
 	/// Held while a color is picked and saved, so each pick sees the colors saved before it, as
 	/// in Node's one thread. Taken last: nothing else is locked under it.
 	coloring: Mutex<()>,
+	/// Validated, already-colored space records keyed by id while `space.json` is unchanged.
+	cache: FileCache<String, Arc<Json>>,
 }
 
 impl SpaceStore {
 	pub fn new(paths: &Paths, events: &Events, locks: &Locks) -> SpaceStore {
-		SpaceStore { root: paths.spaces.clone(), old_root: paths.data.join("classes"), adopted: Once::new(), events: events.clone(), locks: locks.clone(), coloring: Mutex::new(()) }
+		SpaceStore {
+			root: paths.spaces.clone(),
+			old_root: paths.data.join("classes"),
+			adopted: Once::new(),
+			events: events.clone(),
+			locks: locks.clone(),
+			coloring: Mutex::new(()),
+			cache: FileCache::new(),
+		}
 	}
 
 	/// Moves data/classes over, once.
-	pub fn adopt_old_folder(&self) {
+	fn adopt_old_folder(&self) {
 		self.adopted.call_once(|| adopt_old_folder(&self.old_root, &self.root));
 	}
 
@@ -141,6 +154,16 @@ impl SpaceStore {
 	/// The record under the name it had before spaces were called spaces.
 	fn old_record_file(&self, id: &str) -> Result<PathBuf, String> {
 		Ok(self.space_dir(id)?.join("class.json"))
+	}
+
+	/// Which record file currently exists on disk (`space.json`, else legacy `class.json`).
+	fn existing_record_file(&self, id: &str) -> Option<PathBuf> {
+		let file = self.record_file(id).ok()?;
+		if file.is_file() {
+			return Some(file);
+		}
+		let old = self.old_record_file(id).ok()?;
+		old.is_file().then_some(old)
 	}
 
 	fn read_record_text(&self, id: &str) -> Option<String> {
@@ -169,7 +192,10 @@ impl SpaceStore {
 		let file = self.record_file(id)?;
 		write_stamped(&file, record, CURRENT_SPACE_VERSION)?;
 		let old = self.old_record_file(id)?;
-		fsx::remove_if_present(&old, "rm")
+		fsx::remove_if_present(&old, "rm")?;
+		// A same-size write within the clock's tick keeps the file's mtime and size.
+		self.cache.remove(id);
+		Ok(())
 	}
 
 	/// The colors the other spaces wear, read straight from their records.
@@ -206,8 +232,18 @@ impl SpaceStore {
 
 	/// The full record, or None (unknown id, corrupt, or written by a newer build).
 	pub fn get_space(&self, id: &str) -> Option<Json> {
+		let Some(file) = self.existing_record_file(id) else {
+			self.cache.remove(id);
+			return None;
+		};
+		let stamp = match self.cache.lookup(id, &file) {
+			CacheLookup::Hit(hit) => return Some(prune_removed(&hit, clock::now_ms())),
+			CacheLookup::Missing => return None,
+			CacheLookup::Miss(stamp) => stamp,
+		};
 		let (record, colored) = self.read_space(id)?;
 		if colored {
+			self.cache.put_stamp(id.to_owned(), stamp, Arc::new(record.clone()));
 			return Some(record);
 		}
 		// A space from before colors keeps the one it is given here. Read again under the lock, so
@@ -262,9 +298,14 @@ impl SpaceStore {
 
 	/// Every space's full record (closed ones included), most recently updated first.
 	pub fn list_space_records(&self) -> Vec<Json> {
-		let Ok(entries) = std::fs::read_dir(self.root()) else { return Vec::new() };
+		let Ok(entries) = std::fs::read_dir(self.root()) else {
+			self.cache.retain_keys(|_| false);
+			return Vec::new();
+		};
 		let mut names: Vec<String> = entries.filter_map(|e| e.ok()?.file_name().into_string().ok()).filter(|n| is_space_id(n)).collect();
 		names.sort();
+		let present: HashSet<&String> = names.iter().collect();
+		self.cache.retain_keys(|cached| present.contains(cached));
 		let mut records: Vec<Json> = names.iter().filter_map(|name| self.get_space(name)).collect();
 		records.sort_by(newer_first);
 		records
@@ -494,9 +535,31 @@ impl SpaceStore {
 			return Ok(false);
 		}
 		std::fs::remove_dir_all(&dir).map_err(|e| fsx::node_error_message(&e, "rm", &dir))?;
+		self.cache.remove(id);
 		self.changed();
 		Ok(true)
 	}
+}
+
+/// Filters `removedFiles` against the current time window on a cache hit without re-parsing
+/// `space.json`. When no `removedFiles` key is present (the common case), returns a direct clone.
+fn prune_removed(record: &Json, now: i64) -> Json {
+	let Some(removed) = record.get("removedFiles").and_then(Json::as_arr) else {
+		return record.clone();
+	};
+	if removed.iter().all(|r| is_recent_change(r["at"].str_or_empty(), now)) {
+		return record.clone();
+	}
+	let mut out = record.clone();
+	let kept: Vec<Json> = removed.iter().filter(|r| is_recent_change(r["at"].str_or_empty(), now)).cloned().collect();
+	if let Some(obj) = out.as_obj_mut() {
+		if kept.is_empty() {
+			obj.remove("removedFiles");
+		} else {
+			obj.insert("removedFiles", Json::Arr(kept));
+		}
+	}
+	out
 }
 
 #[cfg(test)]
@@ -964,5 +1027,22 @@ mod tests {
 		fsx::write_text_atomic(&new.join(".DS_Store"), "finder").unwrap();
 		assert!(store.list_spaces().is_empty());
 		assert_eq!(names(&old), [".DS_Store"]);
+	}
+
+	#[test]
+	fn space_cache_invalidates_on_same_size_write_and_prunes_expired_removed_files() {
+		let (store, _, _) = store();
+		let id = store.create_space(&json!({ "name": "Alpha" })).unwrap()["id"].as_str().unwrap().to_owned();
+		let now_iso = time::iso_now();
+		store.save_files(&id, vec![], &[json!({ "id": "f1", "name": "Old.pdf", "at": now_iso })]).unwrap();
+		// Prime cache and verify removedFiles is present.
+		let cached = store.get_space(&id).unwrap();
+		assert_eq!(cached["removedFiles"].items().len(), 1);
+		// Same-length rename invalidates cache immediately.
+		store.update_space(&id, &json!({ "name": "Brava" })).unwrap();
+		assert_eq!(store.get_space(&id).unwrap()["name"], Json::from("Brava"));
+		// Past the 14-day window, cache hits prune removedFiles without shifting the global clock.
+		let pruned = prune_removed(&cached, clock::now_ms() + 15 * 86_400_000);
+		assert!(pruned.get("removedFiles").is_none());
 	}
 }

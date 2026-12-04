@@ -1,4 +1,4 @@
-//! Pure mock exam formatting and working-answer logic (`mock-model.ts`).
+//! Pure mock exam formatting and working-answer logic.
 //! Reuses `MockLanguage` and `MockState` directly from `gs_core::mocks::mock`.
 
 use gs_core::mocks::mock::MockLanguage;
@@ -86,7 +86,7 @@ impl Work {
 	}
 }
 
-/// Starter code shown in an untouched code question editor (`starterCode` in `mock.ts`).
+/// Starter code shown in an untouched code question editor.
 pub(crate) fn starter_code(fn_spec: &CodeFn, language: MockLanguage) -> String {
 	let params = fn_spec.params.join(", ");
 	match language {

@@ -87,24 +87,22 @@ impl Embedder {
 	}
 }
 
-/// ONNX Runtime's library, from the folder that holds `models/`. The Mac app signs it in `Frameworks`.
+/// ONNX Runtime's library, from the folder that holds `models/`.
 #[cfg(target_os = "linux")]
 const RUNTIME_LIBRARY: &str = "libonnxruntime.so";
-#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-const RUNTIME_LIBRARY: &str = "../Frameworks/libonnxruntime.dylib";
 
 /// ONNX Runtime allows one environment per process, ever, so the first one built is kept until the
 /// process exits: the model thread drops its session when idle and is restarted after a crash.
-/// Linux and Intel Macs load the library first. A failed start is tried again on the next batch.
+/// Linux loads the library first. A failed start is tried again on the next batch.
 fn environment(models: &Path) -> Result<Environment, String> {
 	static ENVIRONMENT: Mutex<Option<Environment>> = Mutex::new(None);
 	let mut kept = ENVIRONMENT.lock();
 	if let Some(environment) = kept.as_ref() {
 		return Ok(environment.clone());
 	}
-	#[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "x86_64")))]
+	#[cfg(target_os = "linux")]
 	let builder = ort::init_from(models.with_file_name(RUNTIME_LIBRARY)).map_err(|e| format!("The search engine could not load: {e}. Reinstall or update godspeed to fix it (from source: run `node scripts/fetch-onnxruntime.mjs`)."))?;
-	#[cfg(not(any(target_os = "linux", all(target_os = "macos", target_arch = "x86_64"))))]
+	#[cfg(not(target_os = "linux"))]
 	let builder = {
 		// Linked in at build time: no library to find.
 		let _ = models;

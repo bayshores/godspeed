@@ -1,6 +1,6 @@
 //! Sound effects and procedural brown noise for the desktop app.
 //!
-//! Embeds the bundled MP3 cues from `public/sounds/`, respects Settings -> General's `sounds` and
+//! Embeds the bundled MP3 cues from `crates/app/assets/sounds/`, respects Settings -> General's `sounds` and
 //! `startupSound` switches, opens the OS audio stream lazily on demand, releases it ~50 ms after
 //! playback finishes so the computer can sleep, and degrades to silence when no audio device
 //! exists or during hidden/test runs.
@@ -20,10 +20,10 @@ use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player};
 use self::brown_noise::{GainRamp, NoiseSource, NoiseState, SAMPLE_RATE, StereoLoop};
 
 /// How long an idle output stream stays open after all effects and Noise finish before being
-/// dropped so the system can sleep (mirroring `noise-audio.ts`).
+/// dropped so the system can sleep.
 const IDLE_RELEASE: Duration = Duration::from_millis(50);
 
-/// Every bundled sound cue embedded from `public/sounds/`.
+/// Every bundled sound cue embedded from `crates/app/assets/sounds/`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Sound {
 	Startup,
@@ -44,13 +44,13 @@ impl Sound {
 
 	fn bytes(self) -> &'static [u8] {
 		match self {
-			Sound::Startup => include_bytes!("../../../../public/sounds/startup.mp3"),
-			Sound::Intro => include_bytes!("../../../../public/sounds/intro.mp3"),
-			Sound::Connected => include_bytes!("../../../../public/sounds/connected.mp3"),
-			Sound::AllSet => include_bytes!("../../../../public/sounds/all-set.mp3"),
-			Sound::Right => include_bytes!("../../../../public/sounds/right.mp3"),
-			Sound::Wrong => include_bytes!("../../../../public/sounds/wrong.mp3"),
-			Sound::Done => include_bytes!("../../../../public/sounds/done.mp3"),
+			Sound::Startup => include_bytes!("../../assets/sounds/startup.mp3"),
+			Sound::Intro => include_bytes!("../../assets/sounds/intro.mp3"),
+			Sound::Connected => include_bytes!("../../assets/sounds/connected.mp3"),
+			Sound::AllSet => include_bytes!("../../assets/sounds/all-set.mp3"),
+			Sound::Right => include_bytes!("../../assets/sounds/right.mp3"),
+			Sound::Wrong => include_bytes!("../../assets/sounds/wrong.mp3"),
+			Sound::Done => include_bytes!("../../assets/sounds/done.mp3"),
 		}
 	}
 }

@@ -112,24 +112,19 @@ mod tests {
 	use crate::spaces::{keep_page, kept_pages_at, write_agent_file};
 
 	/// The folder the search model loads from: the repo root, which holds `models/`.
-	#[cfg(not(any(target_os = "linux", all(target_os = "macos", target_arch = "x86_64"))))]
+	#[cfg(not(target_os = "linux"))]
 	fn resources(_root: &Path, repo: &Path) -> std::path::PathBuf {
 		repo.to_owned()
 	}
 
-	/// Linux and Intel Macs also load ONNX Runtime from beside the model, so there the folder
-	/// links to `models/` and to the copy `node scripts/fetch-onnxruntime.mjs` puts in `.stage/`.
-	#[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "x86_64")))]
+	/// Linux also loads ONNX Runtime from beside the model, so there the folder links to
+	/// `models/` and to the copy `node scripts/fetch-onnxruntime.mjs` puts in `.stage/`.
+	#[cfg(target_os = "linux")]
 	fn resources(root: &Path, repo: &Path) -> std::path::PathBuf {
 		use std::os::unix::fs::symlink;
-		#[cfg(target_os = "linux")]
-		let library = root.join("res/libonnxruntime.so");
-		#[cfg(target_os = "macos")]
-		let library = root.join("Frameworks/libonnxruntime.dylib");
 		std::fs::create_dir_all(root.join("res")).unwrap();
-		std::fs::create_dir_all(library.parent().unwrap()).unwrap();
 		symlink(repo.join("models"), root.join("res/models")).unwrap();
-		symlink(repo.join(".stage").join(library.file_name().unwrap()), &library).unwrap();
+		symlink(repo.join(".stage/libonnxruntime.so"), root.join("res/libonnxruntime.so")).unwrap();
 		root.join("res")
 	}
 

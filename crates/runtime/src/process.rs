@@ -12,7 +12,7 @@ use gs_base::child_env::{self, app_variable, login_shell};
 use gs_base::{clock, tasks};
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_transcribe::programs::{HOMEBREW_BIN_DIRS, find_in};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
@@ -58,9 +58,8 @@ async fn login_path(vars: &[(OsString, OsString)], os: &str) -> Result<String, S
 	let shell = vars.iter().find(|(key, _)| key == "SHELL").and_then(|(_, value)| value.to_str()).unwrap_or_default();
 	let args = ["-l", "-i", "-c", &format!("printf '{PATH_MARK}%s{PATH_MARK}' \"$PATH\"")].map(OsString::from);
 	let launch = Launch { program: login_shell(shell, os).into(), args: args.into() };
-	let child = child_env::start(&mut command(&launch, vars, Stdio::null())).map_err(|err| err.to_string())?;
-	let output = clock::within(PROBE_MS, child.wait_with_output()).await.ok_or("it took too long")?.map_err(|err| err.to_string())?;
-	marked_path(&String::from_utf8_lossy(&output.stdout)).map(str::to_owned).ok_or_else(|| "it printed no PATH".to_owned())
+	let stdout = collect_stdout(&launch, vars, PROBE_MS).await.ok_or("it took too long")??;
+	marked_path(&stdout).map(str::to_owned).ok_or_else(|| "it printed no PATH".to_owned())
 }
 
 fn env_value(vars: &[(OsString, OsString)], name: &str) -> Option<String> {
@@ -216,13 +215,40 @@ impl AgentEnv {
 	}
 }
 
+/// Runs `launch` in its own process group / Windows job object, drains stdout and stderr
+/// concurrently, and waits for exit within `ms`. Timeout or drop kills the whole process tree.
+async fn collect_stdout(launch: &Launch, vars: &[(OsString, OsString)], ms: i64) -> Option<Result<String, String>> {
+	let (mut process, mut stdout, mut stderr) = match AgentProcess::start_reading(launch, vars) {
+		Ok(started) => started,
+		Err(err) => return Some(Err(err)),
+	};
+	let reading = async {
+		let mut out = Vec::new();
+		let mut sink = tokio::io::sink();
+		let read_out = stdout.read_to_end(&mut out);
+		let drain_err = tokio::io::copy(&mut stderr, &mut sink);
+		let (out_res, _err_res, status_res) = tokio::join!(read_out, drain_err, process.status());
+		out_res.map_err(|err| err.to_string())?;
+		status_res?;
+		Ok(String::from_utf8_lossy(&out).into_owned())
+	};
+	let outcome = clock::within(ms, reading).await;
+	if outcome.is_none() {
+		drop(process);
+	}
+	outcome
+}
+
 /// What a program prints with `args`, whatever its exit code, within `ms`. Its input is closed.
 pub(crate) async fn printed(launch: &Launch, args: &[&str], vars: &[(OsString, OsString)], ms: i64) -> Result<String, String> {
 	let name = Path::new(&launch.program).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
 	let said = format!("{name} {}", args.join(" "));
-	let child = child_env::start(command(launch, vars, Stdio::null()).args(args)).map_err(|err| format!("{said}: {err}"))?;
-	let output = clock::within(ms, child.wait_with_output()).await.ok_or_else(|| format!("{said} took too long"))?.map_err(|err| format!("{said}: {err}"))?;
-	Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+	let mut full = launch.clone();
+	full.args.extend(args.iter().map(OsString::from));
+	collect_stdout(&full, vars, ms)
+		.await
+		.ok_or_else(|| format!("{said} took too long"))?
+		.map_err(|err| format!("{said}: {err}"))
 }
 
 /// `launch` with `vars` as its whole environment, its outputs piped, ended when dropped.
@@ -256,7 +282,7 @@ pub(crate) struct AgentProcess {
 	#[cfg(unix)]
 	pid: Option<u32>,
 	#[cfg(windows)]
-	_job: win32job::Job,
+	_job: Option<win32job::Job>,
 }
 
 impl AgentProcess {
@@ -266,9 +292,11 @@ impl AgentProcess {
 		let mut command = command(launch, vars, stdin);
 		#[cfg(unix)]
 		command.process_group(0);
+		#[cfg(windows)]
+		let job = make_job()?;
 		let mut child = child_env::start(&mut command).map_err(|err| format!("cannot start {}: {err}", launch.program.display()))?;
 		#[cfg(windows)]
-		let job = hold(&child)?;
+		let job = hold(&mut child, job)?;
 		let (stdin, Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
 			return Err(format!("{} started without its pipes", launch.program.display()));
 		};
@@ -356,14 +384,25 @@ pub fn hide_window(command: &mut Command) {
 #[cfg(not(windows))]
 pub fn hide_window(_command: &mut Command) {}
 
-/// A job holding the child, so everything it starts ends with the job's handle.
+/// A job configured to end every assigned process when its handle closes.
 #[cfg(windows)]
-fn hold(child: &Child) -> Result<win32job::Job, String> {
+fn make_job() -> Result<win32job::Job, String> {
 	let failed = |err: win32job::JobError| format!("cannot hold the agent's processes: {err}");
-	let handle = child.raw_handle().ok_or("cannot hold the agent's processes: no process handle")?;
-	let job = win32job::Job::create_with_limit_info(win32job::ExtendedLimitInfo::new().limit_kill_on_job_close()).map_err(failed)?;
-	job.assign_process(handle as isize).map_err(failed)?;
-	Ok(job)
+	win32job::Job::create_with_limit_info(win32job::ExtendedLimitInfo::new().limit_kill_on_job_close()).map_err(failed)
+}
+
+/// Assigns `child` to `job`, returning `None` when a short-lived probe already exited before assignment.
+#[cfg(windows)]
+fn hold(child: &mut Child, job: win32job::Job) -> Result<Option<win32job::Job>, String> {
+	let failed = |err: win32job::JobError| format!("cannot hold the agent's processes: {err}");
+	let Some(handle) = child.raw_handle() else {
+		return if matches!(child.try_wait(), Ok(Some(_))) { Ok(None) } else { Err("cannot hold the agent's processes: no process handle".to_owned()) };
+	};
+	match job.assign_process(handle as isize) {
+		Ok(()) => Ok(Some(job)),
+		Err(_) if matches!(child.try_wait(), Ok(Some(_))) => Ok(None),
+		Err(err) => Err(failed(err)),
+	}
 }
 
 #[cfg(any(test, feature = "fake"))]
@@ -529,5 +568,25 @@ mod tests {
 			.await;
 		assert_eq!(probes.load(Ordering::SeqCst), 2);
 		assert_eq!(env_value(&cached, "PATH").as_deref(), Some("/custom/bin:/usr/bin:/Users/ada/.local/bin:/opt/homebrew/bin:/usr/local/bin"));
+	}
+
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn a_timed_out_probe_kills_its_grandchildren() {
+		let pid_file = std::env::temp_dir().join(format!("gs-runtime-probe-pid-{}", gs_base::ids::uuid()));
+		let tmp_file = pid_file.with_extension("tmp");
+		let script = format!("sleep 30 & echo $! > '{}' && mv '{}' '{}'; wait", tmp_file.display(), tmp_file.display(), pid_file.display());
+		let launch = Launch::shell(&script);
+		let err = printed(&launch, &[], &vars(&[("PATH", "/usr/bin:/bin")]), 400).await.unwrap_err();
+		assert!(err.contains("took too long"), "{err}");
+		let pid = std::fs::read_to_string(&pid_file).unwrap().trim().parse::<i32>().unwrap();
+		let _ = std::fs::remove_file(&pid_file);
+		let alive = |p: i32| rustix::process::test_kill_process(rustix::process::Pid::from_raw(p).unwrap()).is_ok();
+		let gone = clock::within(5_000, async {
+			while alive(pid) {
+				clock::sleep(20).await;
+			}
+		});
+		assert!(gone.await.is_some(), "grandchild {pid} should be killed on probe timeout");
 	}
 }

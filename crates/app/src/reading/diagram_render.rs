@@ -272,10 +272,24 @@ pub(super) fn request_diagram(source: &SharedString, palette: DiagramPalette, en
 	DiagramState::Pending
 }
 
-/// Evicts any cached render for `source` so Retry re-evaluates it cleanly.
+/// Evicts any cached render for `source` so Retry re-evaluates it cleanly, freeing its GPU texture.
 pub(super) fn evict_diagram(source: &SharedString, cx: &mut App) {
+	let mut freed = Vec::new();
 	let cache = cx.default_global::<DiagramCache>();
-	cache.entries.retain(|entry| &entry.key.source != source);
+	let mut i = 0;
+	while i < cache.entries.len() {
+		if &cache.entries[i].key.source == source {
+			let removed = cache.entries.remove(i);
+			if let DiagramState::Ready(old) = removed.state {
+				freed.push(old.image);
+			}
+		} else {
+			i += 1;
+		}
+	}
+	for image in freed {
+		free(image, cx);
+	}
 }
 
 #[cfg(test)]

@@ -221,7 +221,7 @@ pub(crate) fn tab_key_bare(page: &str, thing: &str, label: impl Into<SharedStrin
 /// One Settings group card (`.lh-sheet`): flat sheet surface with crisp 1 px border and 2 px lip.
 pub(crate) fn settings_group(id: &str, title: impl Into<SharedString>, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	// Each row keeps its own room above and below (`SettingsGroup`), so the rows stack close.
+	// Each row keeps its own room above and below, so the rows stack close.
 	let inner = v_flex()
 		.id(reg(&format!("settings:group-{id}")))
 		.w_full()
@@ -306,7 +306,7 @@ pub(crate) fn folder_line(status: &VaultStatusRecord, browser: &str) -> String {
 	}
 }
 
-/// One-line summary of pending vault notes waiting on a missing or refusing folder, matching `vault-model.ts`.
+/// One-line summary of pending vault notes waiting on a missing or refusing folder.
 pub(crate) fn waiting_line(waiting: &VaultWaitingRecord, obsidian: bool) -> String {
 	let names = &waiting.names;
 	let named = if names.len() <= 2 {

@@ -279,7 +279,7 @@ fn draw_remembered_row(
 		.into_any_element()
 }
 
-/// Draws the full-page `InstructionsPanel` (`← Teaching`, part tabs, Quiet `Textarea`, Save/Reset).
+/// Draws the full-page instructions panel (`← Teaching`, part tabs, Quiet `Textarea`, Save/Reset).
 pub(crate) fn draw_instructions(page: &Entity<SettingsTeachingPage>, area_id: &'static str, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let areas = teaching_areas();
 	let area = areas.iter().find(|a| a.id == area_id).unwrap_or(&areas[0]);

@@ -11,6 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use gs_base::config::Paths;
 use gs_base::events::{EventKind, Events};
@@ -40,7 +41,7 @@ fn is_old_talk(id: &str) -> bool {
 
 /// A summary kept while its record file's version (modified time and size) is unchanged, so a
 /// lesson list refresh does not parse every lesson again. None is a record that is not a lesson.
-type CachedSummary = (String, Option<Json>);
+type CachedSummary = (String, Option<Arc<Json>>);
 
 pub struct ChatStore {
 	dir: PathBuf,
@@ -178,20 +179,29 @@ impl ChatStore {
 		let names = crate::json_ids_in(&self.dir);
 		let present: HashSet<&String> = names.iter().collect();
 		self.summaries.lock().retain(|cached, _| present.contains(cached));
-		let mut summaries: Vec<Json> = names.iter().filter_map(|id| self.chat_summary(id)).filter(|summary| keep(summary)).collect();
+		let mut summaries: Vec<Json> = names
+			.iter()
+			.filter_map(|id| self.chat_summary_arc(id))
+			.filter(|summary| keep(summary))
+			.map(|summary| (*summary).clone())
+			.collect();
 		summaries.sort_by(newer_first);
 		summaries
 	}
 
 	/// One record's summary through the cache; None for an unreadable record or an invalid id.
 	pub fn chat_summary(&self, id: &str) -> Option<Json> {
+		self.chat_summary_arc(id).map(|summary| (*summary).clone())
+	}
+
+	fn chat_summary_arc(&self, id: &str) -> Option<Arc<Json>> {
 		let version = self.chat_version(id)?;
 		if let Some((cached, summary)) = self.summaries.lock().get(id)
 			&& *cached == version
 		{
 			return summary.clone();
 		}
-		let summary = self.get_chat(id).as_ref().and_then(|record| summarize(id, record));
+		let summary = self.get_chat(id).as_ref().and_then(|record| summarize(id, record)).map(Arc::new);
 		self.summaries.lock().insert(id.to_owned(), (version, summary.clone()));
 		summary
 	}

@@ -17,6 +17,7 @@ use gs_services::turns::compaction::agent_summarize_at_tokens;
 use gs_services::turns::lesson_events::{DismissOutcome, dismiss_problem};
 use gs_services::turns::lesson_problems::documents_view;
 
+use super::JsonExt;
 use crate::derive::lesson_dock::LessonDocument;
 use crate::records::lesson::{PendingQuestion, QuestionKind};
 
@@ -123,11 +124,7 @@ pub(crate) fn parse_sheet_deadlines(view: &Json) -> Vec<SheetDeadline> {
 	view["cards"]
 		.items()
 		.iter()
-		.filter_map(|card| {
-			let id = card["deadlineId"].as_str().filter(|s| !s.is_empty())?;
-			let name = card["name"].as_str().filter(|s| !s.is_empty())?;
-			Some(SheetDeadline { id: SharedString::from(id.to_owned()), name: SharedString::from(name.to_owned()) })
-		})
+		.filter_map(|card| Some(SheetDeadline { id: card["deadlineId"].opt_shared()?, name: card["name"].opt_shared()? }))
 		.collect()
 }
 
@@ -166,8 +163,8 @@ pub(crate) async fn read_panels_snapshot(app: &Arc<gs_services::App>, chat_id: &
 		.items()
 		.iter()
 		.map(|d| LessonDocument {
-			id: SharedString::from(d["id"].str_or_empty().to_owned()),
-			name: SharedString::from(d["name"].str_or_empty().to_owned()),
+			id: d["id"].shared(),
+			name: d["name"].shared(),
 			path: d["path"].as_str().map(|s| SharedString::from(s.to_owned())),
 			pdf: d["pdf"].truthy(),
 			pages: d["pages"].as_f64().map(|n| n as usize),
@@ -176,8 +173,7 @@ pub(crate) async fn read_panels_snapshot(app: &Arc<gs_services::App>, chat_id: &
 		.collect();
 	let list_file_id = docs_json["listFileId"].as_str().map(|s| SharedString::from(s.to_owned()));
 	let sheet_deadlines = chat["spaceId"]
-		.as_str()
-		.filter(|s| !s.is_empty())
+		.non_empty()
 		.and_then(|space_id| match space_sheets_view(app, space_id) {
 			Ok(view) => Some(view),
 			Err(err) => {
@@ -187,7 +183,7 @@ pub(crate) async fn read_panels_snapshot(app: &Arc<gs_services::App>, chat_id: &
 		})
 		.map(|view| parse_sheet_deadlines(&view))
 		.unwrap_or_default();
-	let default_deadline_id = chat["deadlineId"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
+	let default_deadline_id = chat["deadlineId"].opt_shared();
 	Some(PanelsSnapshot { stats, documents, list_file_id, sheet_deadlines, default_deadline_id })
 }
 
@@ -206,7 +202,7 @@ pub(crate) fn parse_sheet_view(deadline_id: &SharedString, view: &Json) -> Sheet
 		.collect();
 	SheetViewData {
 		deadline_id: deadline_id.clone(),
-		deadline_name: SharedString::from(view["deadlineName"].str_or_empty().to_owned()),
+		deadline_name: view["deadlineName"].shared(),
 		date: view["date"].as_str().map(|s| SharedString::from(s.to_owned())),
 		version_count: sheet["versions"].items().len(),
 		rules,

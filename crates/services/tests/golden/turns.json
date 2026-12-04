@@ -1,12 +1,5 @@
 [
 	{
-		"name": "settled stream",
-		"output": {
-			"plain": "data: {\"type\":\"turn-settled\"}\n\ndata: [DONE]\n\n",
-			"failed": "data: {\"type\":\"error\",\"errorText\":\"The reply could not be saved.\"}\n\ndata: {\"type\":\"turn-settled\"}\n\ndata: [DONE]\n\n"
-		}
-	},
-	{
 		"name": "persist plain turn",
 		"output": {
 			"stamped": [

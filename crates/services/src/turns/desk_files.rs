@@ -1,6 +1,6 @@
 //! The paper on a lesson's desk: the files the teacher has to work from (the stack), and the file
 //! and place one step reads. A file is `{name, path, kind}`, its path the one the window's paper
-//! reads through /api/reading; a place adds `{from, to, page}`.
+//! reads through the reading link; a place adds `{from, to, page}`.
 
 use std::collections::HashSet;
 

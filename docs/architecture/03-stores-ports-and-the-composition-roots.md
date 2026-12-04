@@ -16,7 +16,7 @@ Two traits in `crates/core` let pure code work against storage: `GraphStore` and
 
 ### The two composition roots
 
-`App` (`crates/services/src/lib.rs`) is the root for storage and state. `App::new` builds the stores and holds `paths`, `events`, `locks`, `stores`, `pdf`, `search`, `agents` (the learner's agent program), one state struct per service area, and the shell link when the shell started the server. Routes and the agent's tools get an `Arc<App>`. `graph_store_for(app, scope)` (`services::graph::graph`) hands out one `GraphStore` per graph folder (§6.1).
+`App` (`crates/services/src/lib.rs`) is the root for storage and state. `App::new` builds the stores and holds `paths`, `events`, `locks`, `stores`, `pdf`, `search`, `agents` (the learner's agent program), one state struct per service area, and the shell link (`crates/shell-rpc`) the app opens. The screens and the agent's tools get an `Arc<App>`. `graph_store_for(app, scope)` (`services::graph::graph`) hands out one `GraphStore` per graph folder (§6.1).
 
 `services::turns::chat_handler` is the root for a turn: wires stores, job runner, extraction pipeline and engine into it, and registers the wake pipeline's seams with `set_turn_runner` and `set_job_respawn`.
 
@@ -29,4 +29,4 @@ The agent layer takes dependencies as arguments, so tests inject the hosts produ
 
 The learner's own agent (Claude Code or Codex, `gs_runtime`) is the only model. A lesson's turn runs on the lesson's session ([5.3](05.3-the-agent-session.md), `engine::turn::session_turn`) and a background job on a one-off session ([5.4](05.4-background-jobs.md), `engine::turn::job_session`). No model settings, no API keys; the agent uses its own default model.
 
-Lesson records store the engine's own message shapes (`core::messages::native_messages`), so a turn replays the record directly. `to_llm_messages` turns app markers into model text and gives dangling tool calls an "interrupted" result. `engine::turn::ui_stream` streams the agent's events to the window as SSE; `engine::turn::call_ids` makes tool-call ids unique at that boundary.
+Lesson records store the engine's own message shapes (`core::messages::native_messages`), so a turn replays the record directly. `to_llm_messages` turns app markers into model text and gives dangling tool calls an "interrupted" result. `engine::turn::ui_stream` streams the agent's events to the app as frames (`TurnHandle::subscribe`); `engine::turn::call_ids` makes tool-call ids unique at that boundary.

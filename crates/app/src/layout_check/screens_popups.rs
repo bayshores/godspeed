@@ -120,7 +120,7 @@ fn app_menu_opens_walks_with_arrows_closes_on_esc_and_outside_and_restores_focus
 	settle(&mut cx, window);
 }
 
-/// Menu rows are `MENU_ITEM`'s size (40 pt apart, words 12 pt in) and, as in the Tauri menu, none
+/// Menu rows are 40 pt apart with words 12 pt in, and none
 /// is lit when the menu opens; Down lights the first.
 #[test]
 fn menu_rows_are_tauris_size_and_none_is_lit_until_a_key_or_the_pointer_lights_one() {

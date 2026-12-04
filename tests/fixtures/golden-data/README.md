@@ -27,7 +27,7 @@ own data helpers: chat records, graph ledgers, jobs and settings.
 
 ## Regenerating / extending
 
-Run the app (`npm run dev`), exercise the feature against `data/`, then copy
+Run the app, exercise the feature against its data folder, then copy
 the produced record in verbatim. Do not hand-edit content; if a record needs
 pruning, re-run the flow instead.
 

@@ -13,7 +13,7 @@
  *
  * Usage:
  *   node scripts/gpui-package-mac.mjs [--out <dir>] [--work <dir>] [--binary <path>]
- *     [--arch aarch64|x64] [--skip-sign] [--skip-dmg] [--skip-notarize]
+ *     [--skip-sign] [--skip-dmg] [--skip-notarize]
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -33,7 +33,7 @@ import {
 	stageSharedResources,
 } from "./gpui-package-common.mjs";
 
-const REQUIREMENT_FILE = path.join(REPO_ROOT, "crates", "shell", "release", "electron-requirement.txt");
+const REQUIREMENT_FILE = path.join(REPO_ROOT, "crates", "app", "package", "release", "electron-requirement.txt");
 
 /** What Apple's timestamp and notary services print when they do not answer, the only failures tried again. */
 export const APPLE_OUTAGE = /A timestamp was expected but was not found|The timestamp service is not available|NSURLErrorDomain|HTTP status code: 5\d\d|Record not found/;
@@ -126,11 +126,10 @@ function buildDmg(appDir, dmgPath) {
 async function main(argv) {
 	const flags = parseCliFlags(argv);
 	const version = readVersion();
-	const platformKey = flags.arch === "x64" ? "mac-intel" : "mac";
-	const names = gpuiAssetNames(platformKey, version);
+	const names = gpuiAssetNames("mac", version);
 	const dmgAsset = names.files.find((f) => f.name.endsWith(".dmg"))?.name;
 	const tarAsset = names.files.find((f) => f.name.endsWith(".app.tar.gz"))?.name;
-	const binary = resolveBinary(flags.binary, { platform: "mac", arch: flags.arch });
+	const binary = resolveBinary(flags.binary, { platform: "mac" });
 
 	fs.mkdirSync(flags.out, { recursive: true });
 	fs.mkdirSync(flags.work, { recursive: true });
@@ -148,7 +147,7 @@ async function main(argv) {
 	fs.copyFileSync(binary, installedBin);
 	fs.chmodSync(installedBin, 0o755);
 
-	fs.copyFileSync(path.join(REPO_ROOT, "crates", "shell", "icons", "icon.icns"), path.join(resourcesDir, "icon.icns"));
+	fs.copyFileSync(path.join(REPO_ROOT, "crates", "app", "package", "icons", "icon.icns"), path.join(resourcesDir, "icon.icns"));
 	const assetsCar = path.join(REPO_ROOT, ".stage", "Assets.car");
 	const hasAssetsCar = fs.existsSync(assetsCar);
 	if (hasAssetsCar) {
@@ -158,7 +157,6 @@ async function main(argv) {
 
 	await stageSharedResources(resourcesDir, {
 		pdfiumName: "libpdfium.dylib",
-		onnxName: flags.arch === "x64" ? "libonnxruntime.dylib" : null,
 		frameworksDir,
 		requireNativeLibs: Boolean(process.env.CI),
 	});

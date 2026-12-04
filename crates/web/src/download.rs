@@ -28,12 +28,9 @@ pub async fn download_pdf(url: &str, dir: &Path) -> Result<PathBuf, String> {
 	if http::content_length(&response) > MAX_PDF_BYTES {
 		return Err(TOO_LARGE.to_owned());
 	}
-	let bytes = http::read_body(response).await?;
+	let bytes = http::read_body(response, MAX_PDF_BYTES as usize, TOO_LARGE).await?;
 	if bytes.is_empty() {
 		return Err("Empty response".to_owned());
-	}
-	if bytes.len() as u64 > MAX_PDF_BYTES {
-		return Err(TOO_LARGE.to_owned());
 	}
 	let path = dir.join(pdf_file_name(url));
 	// writeFile does not make the folder; its open fails the way this check does.

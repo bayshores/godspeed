@@ -2,7 +2,7 @@
  * fetch-pdfium.mjs — download pdfium's library for this OS into .stage/.
  *
  * The files come from one pinned bblanchon/pdfium-binaries release (fetch-library.mjs checks them).
- * The desktop builds run this before `tauri build`; the bundle config ships the file beside the app.
+ * The desktop builds run this first; the packaging scripts ship the file beside the app.
  */
 import * as path from "node:path";
 
@@ -15,12 +15,6 @@ const BUILDS = {
 		archiveSha256: "4939bd935ac83ddc09a3a4f038bc43a19cea1660316a3667f26cb07a070e139d",
 		member: "lib/libpdfium.dylib",
 		librarySha256: "a45c44645523968525c710462691dd974f4efb1013ce1c249919a0939cfb373a",
-	},
-	"darwin-x64": {
-		archive: "pdfium-mac-x64.tgz",
-		archiveSha256: "8a5193535b80c7215d8932f6647ae5097465b6dba2811602c21e120c2af112b0",
-		member: "lib/libpdfium.dylib",
-		librarySha256: "a9f428a16f46bab89646c8724b348e01c3fe707e3126d9356026cd876a74aecb",
 	},
 	"win32-x64": {
 		archive: "pdfium-win-x64.tgz",

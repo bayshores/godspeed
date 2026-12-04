@@ -1,4 +1,4 @@
-//! State and service calls for the Add space and Edit space dialogs (`space-dialog.tsx`),
+//! State and service calls for the Add space and Edit space dialogs,
 //! owned by `Frame` while open or leaving.
 
 use std::collections::HashMap;

@@ -3,8 +3,8 @@
 //! each family by name.
 //!
 //! The browser sets Literata's optical size to the text's size; a static file has one. Text is cut
-//! at 12, and Light at each display size as a family of its own ("Literata 28"), cut from the
-//! browser's variable file (`src/frontend/fonts/literata-latin.woff2`, fontTools' instancer). The
+//! at 12, and Light at each display size as a family of its own ("Literata 28"), cut from
+//! Literata's variable file with fontTools' instancer. The
 //! text has no letter spacing here, so each cut carries in its advances the spacing of the title it
 //! serves: -0.02 em at 44 and 64 (page title), -0.015 em at 34 (what is asked), -0.012 em at 28 (a
 //! card title). No weight above medium is bundled: the browser draws bold as medium.

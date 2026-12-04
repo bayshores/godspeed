@@ -90,7 +90,7 @@ pub(super) fn passed_login(app: &App) {
 	}
 }
 
-/// POST /api/agent/login: starts the picked agent's sign-in and gives the page to open. While one
+/// Starts the picked agent's sign-in and gives the page to open. While one
 /// runs, its page; one left from the other agent is cancelled first.
 pub async fn start_login(app: &Arc<App>) -> Result<String, LoginError> {
 	let _starting = app.agents.login.starting.lock().await;
@@ -150,7 +150,7 @@ pub async fn start_login(app: &Arc<App>) -> Result<String, LoginError> {
 	Ok(url)
 }
 
-/// POST /api/agent/login/code: the code Claude Code's sign-in page showed.
+/// Sends the code Claude Code's sign-in page showed.
 pub async fn send_login_code(app: &Arc<App>, code: &str) -> Result<(), LoginError> {
 	let agent = folder_agent(app);
 	let control = match &*app.agents.login.signing.lock() {
@@ -160,7 +160,7 @@ pub async fn send_login_code(app: &Arc<App>, code: &str) -> Result<(), LoginErro
 	control.send_code(code).await.map_err(LoginError::Refused)
 }
 
-/// POST /api/agent/login/cancel: ends the running sign-in; the card shows Log in again.
+/// Ends the running sign-in; the card shows Log in again.
 pub async fn cancel_login(app: &Arc<App>) -> Result<(), LoginError> {
 	let Some(control) = take_running(&mut app.agents.login.signing.lock()) else { return Err(LoginError::NoLogin) };
 	told(app);

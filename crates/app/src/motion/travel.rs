@@ -1,4 +1,4 @@
-//! Directional 420 ms Page Travel (`.lh-travel`), ported from `travel-model.ts`.
+//! Directional 420 ms Page Travel (`.lh-travel`).
 //! Pages at depth 0 sit side by side in top-bar order (Home, Ask, open spaces with their sub-tabs,
 //! `+` / no-space, Settings); deeper sheets (Study, Deadline at depth 1; Lesson, Mock, CheatSheet
 //! at depth 2) slide up over the stationary lower page and back down when leaving.

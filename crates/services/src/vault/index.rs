@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 
 use gs_base::fsx;
@@ -32,11 +33,11 @@ pub(crate) struct Note {
 
 pub(crate) struct VaultReader {
 	root: PathBuf,
-	notes: HashMap<String, Note>,
+	notes: HashMap<String, Arc<Note>>,
 	/// The vault holds more notes than `MAX_VAULT_NOTES`.
 	pub capped: bool,
-	/// Built when a search needs it and dropped when a note changes.
-	index: Option<VaultIndex>,
+	/// Built lazily on the first search for this snapshot.
+	index: OnceLock<VaultIndex>,
 }
 
 fn read_note(root: &Path, rel: &str) -> io::Result<Note> {
@@ -58,9 +59,14 @@ fn owner_of(note: &Note) -> VaultOwner {
 impl VaultReader {
 	/// Reads the vault at `root`; Err when the folder cannot be read.
 	pub fn open(root: &Path) -> io::Result<VaultReader> {
-		let mut reader = VaultReader { root: root.to_owned(), notes: HashMap::new(), capped: false, index: None };
-		reader.rescan()?;
-		Ok(reader)
+		let walk = walk_markdown(root, MAX_VAULT_NOTES)?;
+		let mut notes = HashMap::with_capacity(walk.files.len());
+		for rel in walk.files {
+			if let Ok(note) = read_note(root, &rel) {
+				notes.insert(rel, Arc::new(note));
+			}
+		}
+		Ok(VaultReader { root: root.to_owned(), notes, capped: walk.capped, index: OnceLock::new() })
 	}
 
 	pub fn root(&self) -> &Path {
@@ -71,47 +77,53 @@ impl VaultReader {
 		self.notes.len()
 	}
 
-	/// Looks at the vault again and rereads only new files and files whose time or size changed.
-	/// Returns whether anything changed. A note that cannot be read is left out; Err only when the
-	/// vault folder itself cannot be read, and the old notes stay.
-	pub fn rescan(&mut self) -> io::Result<bool> {
+	/// Looks at the vault again without mutating this snapshot, reusing unchanged notes by `Arc`.
+	/// Returns `Ok(None)` when nothing changed so the warm search index stays intact, or
+	/// `Ok(Some(next))` with the updated snapshot. Err only when the vault folder itself cannot be
+	/// read.
+	pub fn rescan_snapshot(&self) -> io::Result<Option<VaultReader>> {
 		let walk = walk_markdown(&self.root, MAX_VAULT_NOTES)?;
 		let mut changed = walk.capped != self.capped;
-		self.capped = walk.capped;
-		let mut next: HashMap<String, Note> = HashMap::with_capacity(walk.files.len());
+		let mut next: HashMap<String, Arc<Note>> = HashMap::with_capacity(walk.files.len());
+		let mut reused = 0usize;
 		for rel in walk.files {
 			let meta = std::fs::metadata(self.root.join(&rel)).ok();
-			let same = match (self.notes.get(&rel), &meta) {
-				(Some(old), Some(meta)) => old.size == meta.len() && old.modified == meta.modified().ok(),
-				_ => false,
+			let unchanged = match (self.notes.get(&rel), &meta) {
+				(Some(old), Some(meta)) if old.size == meta.len() && old.modified == meta.modified().ok() => Some(old),
+				_ => None,
 			};
-			if same && let Some(note) = self.notes.remove(&rel) {
-				next.insert(rel, note);
+			if let Some(old) = unchanged {
+				if next.insert(rel, Arc::clone(old)).is_none() {
+					reused += 1;
+				}
 			} else if let Ok(note) = read_note(&self.root, &rel) {
 				changed = true;
-				next.insert(rel, note);
+				next.insert(rel, Arc::new(note));
 			}
 		}
-		// Whatever is left was removed or became unreadable.
-		changed |= !self.notes.is_empty();
-		self.notes = next;
-		if changed {
-			self.index = None;
+		// Any previous note not reused was removed, changed or became unreadable.
+		if !changed && reused == self.notes.len() {
+			return Ok(None);
 		}
-		Ok(changed)
+		Ok(Some(VaultReader { root: self.root.clone(), notes: next, capped: walk.capped, index: OnceLock::new() }))
 	}
 
-	/// Rereads one file after godspeed wrote it, so the next search and key lookup see it.
-	pub fn reread(&mut self, rel: &str) {
+	/// Builds a new snapshot with `rel` reread after godspeed wrote it.
+	pub fn reread_snapshot(&self, rel: &str) -> VaultReader {
+		let mut notes = self.notes.clone();
 		match read_note(&self.root, rel) {
-			Ok(note) => self.notes.insert(rel.to_owned(), note),
-			Err(_) => self.notes.remove(rel),
-		};
-		self.index = None;
+			Ok(note) => {
+				notes.insert(rel.to_owned(), Arc::new(note));
+			}
+			Err(_) => {
+				notes.remove(rel);
+			}
+		}
+		VaultReader { root: self.root.clone(), notes, capped: self.capped, index: OnceLock::new() }
 	}
 
 	pub fn note(&self, path: &str) -> Option<&Note> {
-		self.notes.get(path)
+		self.notes.get(path).map(Arc::as_ref)
 	}
 
 	/// The path of the note whose `godspeed` key is `topic_id`; the first in path order when a
@@ -148,10 +160,9 @@ impl VaultReader {
 	}
 
 	/// Up to `n` notes for the query, best first.
-	pub fn search(&mut self, query: &str, n: usize) -> Vec<VaultHit> {
-		let notes = &self.notes;
-		let index = self.index.get_or_insert_with(|| {
-			VaultIndex::new(notes.iter().map(|(path, note)| VaultEntry { path: path.clone(), title: note.name.clone(), text: note.text.clone(), owner: owner_of(note) }).collect())
+	pub fn search(&self, query: &str, n: usize) -> Vec<VaultHit> {
+		let index = self.index.get_or_init(|| {
+			VaultIndex::new(self.notes.iter().map(|(path, note)| VaultEntry { path: path.clone(), title: note.name.clone(), text: note.text.clone(), owner: owner_of(note) }).collect())
 		});
 		index.search(query, n)
 	}
@@ -192,7 +203,7 @@ mod tests {
 		vault.write("Mine.md", "---\ngodspeed: keep\n---\nPigeonhole principle.\n");
 		vault.write("Loose.md", "Pigeonhole again.\n");
 		vault.write("notes.txt", "pigeonhole but not markdown");
-		let mut reader = VaultReader::open(&vault.0).unwrap();
+		let reader = VaultReader::open(&vault.0).unwrap();
 		assert_eq!(reader.len(), 3);
 		let note = reader.note("CSE 21/Binary search.md").unwrap();
 		assert_eq!((note.space.as_deref(), note.standing.as_deref()), (Some("CSE 21"), Some("ok")));
@@ -220,22 +231,22 @@ mod tests {
 		let vault = Vault::new();
 		vault.write("A.md", "alpha text");
 		vault.write("B.md", "beta text");
-		let mut reader = VaultReader::open(&vault.0).unwrap();
-		assert!(!reader.rescan().unwrap(), "nothing changed");
+		let reader = VaultReader::open(&vault.0).unwrap();
+		assert!(reader.rescan_snapshot().unwrap().is_none(), "nothing changed");
 		// A file whose time and size are kept is not reread, so a swapped same-size body stays unseen.
 		let a = vault.0.join("A.md");
 		let before = fs::metadata(&a).unwrap().modified().unwrap();
 		let mut file = fs::File::options().write(true).truncate(true).open(&a).unwrap();
 		std::io::Write::write_all(&mut file, b"omega text").unwrap();
 		file.set_modified(before).unwrap();
-		assert!(!reader.rescan().unwrap());
+		assert!(reader.rescan_snapshot().unwrap().is_none());
 		assert!(reader.search("omega", 5).is_empty());
 		assert_eq!(reader.search("alpha", 5).len(), 1);
 		// A new size is reread, a new file is added, a removed file is dropped.
 		vault.write("A.md", "omega text longer now");
 		vault.write("C.md", "gamma text");
 		fs::remove_file(vault.0.join("B.md")).unwrap();
-		assert!(reader.rescan().unwrap());
+		let reader = reader.rescan_snapshot().unwrap().expect("changes produce a new snapshot");
 		assert_eq!(reader.search("omega", 5).len(), 1);
 		assert!(reader.search("alpha", 5).is_empty());
 		assert!(reader.search("beta", 5).is_empty());
@@ -249,9 +260,9 @@ mod tests {
 		assert!(VaultReader::open(&gone).is_err());
 		let vault = Vault::new();
 		vault.write("A.md", "alpha");
-		let mut reader = VaultReader::open(&vault.0).unwrap();
+		let reader = VaultReader::open(&vault.0).unwrap();
 		fs::remove_dir_all(&vault.0).unwrap();
-		assert!(reader.rescan().is_err());
+		assert!(reader.rescan_snapshot().is_err());
 		assert_eq!(reader.len(), 1);
 	}
 
@@ -259,13 +270,13 @@ mod tests {
 	fn a_note_written_by_godspeed_is_seen_after_a_reread() {
 		let vault = Vault::new();
 		vault.write("A.md", "alpha");
-		let mut reader = VaultReader::open(&vault.0).unwrap();
+		let reader = VaultReader::open(&vault.0).unwrap();
 		vault.write("Sub/B.md", "---\ngodspeed: tpc_9\n---\nbeta");
-		reader.reread("Sub/B.md");
+		let reader = reader.reread_snapshot("Sub/B.md");
 		assert_eq!(reader.path_of_topic("tpc_9"), Some("Sub/B.md"));
 		assert_eq!(reader.search("beta", 5).len(), 1);
 		fs::remove_file(vault.0.join("Sub/B.md")).unwrap();
-		reader.reread("Sub/B.md");
+		let reader = reader.reread_snapshot("Sub/B.md");
 		assert_eq!(reader.path_of_topic("tpc_9"), None);
 	}
 }

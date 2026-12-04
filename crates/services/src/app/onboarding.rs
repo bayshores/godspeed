@@ -1,4 +1,4 @@
-//! First-launch onboarding: who sees it. `/api/boot` asks on every page load; the answer lives in
+//! First-launch onboarding: who sees it. `boot_info` asks on every launch; the answer lives in
 //! settings.json as `general.onboarded`:
 //! - true: done (finished, or an existing user who skipped it);
 //! - false: in progress, shown until the learner finishes it;

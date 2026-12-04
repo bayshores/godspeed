@@ -1,9 +1,9 @@
-//! One chat turn over the server-owned record (chat-handler.ts), a lesson's or a talk chat's. POST
-//! /api/chat carries one input event (text, answer, side, next, continue, opener-answer), never a
+//! One chat turn over the server-owned record (chat-handler.ts), a lesson's or a talk chat's. A
+//! chat turn takes one input event (text, answer, side, next, continue, opener-answer), never a
 //! client transcript; the wake pipeline's steers come through here too. The event becomes record
 //! appends (written ahead, before the turn runs), the turn's instructions and tools are built from
 //! the record (a talk chat's are `talk_setup`), and the turn runs on the chat's agent session as a
-//! background object that views attach to through GET /api/chats/{id}/stream. The POST only
+//! background object that views attach to through `turn_runs`. Sending the event only
 //! acknowledges.
 
 use std::future::Future;

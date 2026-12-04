@@ -26,8 +26,8 @@ import {
 	stageSharedResources,
 } from "./gpui-package-common.mjs";
 
-const HOOKS_NSH = path.join(REPO_ROOT, "crates", "shell", "nsis", "hooks.nsh");
-const ICON_ICO = path.join(REPO_ROOT, "crates", "shell", "icons", "icon.ico");
+const HOOKS_NSH = path.join(REPO_ROOT, "crates", "app", "package", "nsis", "hooks.nsh");
+const ICON_ICO = path.join(REPO_ROOT, "crates", "app", "package", "icons", "icon.ico");
 const WEBVIEW2_BOOTSTRAPPER = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 
 /**
@@ -52,7 +52,7 @@ async function main(argv) {
 	const version = readVersion();
 	const names = gpuiAssetNames("windows", version);
 	const setupName = names.files[0].name;
-	const binary = resolveBinary(flags.binary, { platform: "windows", arch: "x64" });
+	const binary = resolveBinary(flags.binary, { platform: "windows" });
 
 	fs.mkdirSync(flags.out, { recursive: true });
 	fs.mkdirSync(flags.work, { recursive: true });

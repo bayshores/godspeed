@@ -1,0 +1,3 @@
+{
+	"crates/services/src/spaces/pipeline/scanner.rs start_space_scanner": "The app does not start the scanner yet, so nothing rescans linked folders, queues files left waiting, indexes unindexed files, proposes space checks or runs the vault's minute check on a timer."
+}

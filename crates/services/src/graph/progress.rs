@@ -39,6 +39,9 @@ struct Readout {
 	comebacks: Vec<(String, i64)>,
 	/// Set for a lesson with a plan.
 	plan: Option<Obj>,
+	/// Plan node ids (`tree.nodes[*].id`), cached so `studied_today` / `path_study_for` avoid
+	/// re-parsing full lesson JSON files.
+	tree_node_ids: Vec<String>,
 	/// Each topic stop's node and time.
 	topic_stops: Vec<(String, String)>,
 }
@@ -58,6 +61,7 @@ fn lesson_readout(app: &App, chat_id: &str) -> Option<Arc<Readout>> {
 	if skipped > 0 {
 		eprintln!("[progress] skipped {skipped} practice results with no time in {chat_id}");
 	}
+	let tree_node_ids = record["tree"]["nodes"].items().iter().map(|node| node["id"].str_or_empty().to_owned()).collect();
 	let readout = Arc::new(Readout {
 		version,
 		answers: collect_answers(chat_id, messages),
@@ -66,10 +70,16 @@ fn lesson_readout(app: &App, chat_id: &str) -> Option<Arc<Readout>> {
 		kept: kept_sentences(chat_id, messages),
 		comebacks: kept_comebacks(messages),
 		plan: has_plan.then(|| plan_state(&record["tree"], messages)),
+		tree_node_ids,
 		topic_stops: topic_stop_times(messages),
 	});
 	app.graph.readouts.0.lock().insert(chat_id.to_owned(), readout.clone());
 	Some(readout)
+}
+
+/// The cached plan node ids of a lesson (`tree.nodes[*].id`).
+pub(super) fn lesson_tree_node_ids(app: &App, chat_id: &str) -> Vec<String> {
+	lesson_readout(app, chat_id).map(|r| r.tree_node_ids.clone()).unwrap_or_default()
 }
 
 /// Whether the lesson's plan reached its end ("Done for today").
@@ -269,8 +279,11 @@ pub fn progress_for<'a>(app: &App, scope: impl Into<Option<&'a str>>, today: Opt
 	let known: HashSet<&str> = chats.iter().map(|c| c["id"].str_or_empty()).collect();
 	app.graph.readouts.0.lock().retain(|id, _| known.contains(id.as_str()));
 	let today = today.map_or_else(|| local_day(clock::now_ms()), str::to_owned);
+	let path = record.as_ref().map_or(Json::Null, |r| r["path"].clone());
+	let collect_studied = scope.is_some() && !path.is_null();
 	let (mut lessons, mut deadline_sessions, mut homework_sessions) = (Vec::new(), Vec::new(), Vec::new());
 	let mut finished_today: Vec<String> = Vec::new();
+	let mut studied_today_ids: HashSet<String> = HashSet::new();
 	for c in &chats {
 		if c["spaceId"].as_str() != scope {
 			continue;
@@ -288,6 +301,9 @@ pub fn progress_for<'a>(app: &App, scope: impl Into<Option<&'a str>>, today: Opt
 		if ChatKind::of(c) == ChatKind::Study {
 			let today_stops = readout.topic_stops.iter().filter(|(_, at)| time::parse_date(at).map(local_day).as_deref() == Some(today.as_str()));
 			finished_today.extend(today_stops.map(|(node, _)| node.clone()));
+			if collect_studied && time::parse_date(c["createdAt"].str_or_empty()).map(local_day).as_deref() == Some(today.as_str()) {
+				studied_today_ids.extend(readout.tree_node_ids.iter().cloned());
+			}
 		}
 		// A lesson whose agent has not written its plan yet is the deadline's session too,
 		// uncounted. A homework lesson is never one: Study for the deadline would reopen it.
@@ -301,11 +317,7 @@ pub fn progress_for<'a>(app: &App, scope: impl Into<Option<&'a str>>, today: Opt
 		}
 	}
 	let topics = app.stores.graphs.read_topics(scope)?.unwrap_or(Json::Null);
-	let path = record.as_ref().map_or(Json::Null, |r| r["path"].clone());
-	let studied_today = match scope {
-		Some(id) if !path.is_null() => studied_on(app, id, &today).into_iter().map(Json::from).collect(),
-		_ => Vec::new(),
-	};
+	let studied_today: Vec<Json> = studied_today_ids.into_iter().map(Json::from).collect();
 	let input = json!({
 		"spaceId": scope,
 		"today": today,
@@ -329,14 +341,13 @@ pub fn progress_for<'a>(app: &App, scope: impl Into<Option<&'a str>>, today: Opt
 /// The plan nodes of the space's study sessions created on `day` (the learner's local day).
 pub(super) fn studied_on(app: &App, space_id: &str, day: &str) -> HashSet<String> {
 	let mut ids = HashSet::new();
-	for c in app.stores.chats.list_chats() {
+	for c in app.stores.chats.list_space_chats(space_id) {
 		let created_day = time::parse_date(c["createdAt"].str_or_empty()).map(local_day);
-		if ChatKind::of(&c) != ChatKind::Study || c["spaceId"].as_str() != Some(space_id) || created_day.as_deref() != Some(day) {
+		if ChatKind::of(&c) != ChatKind::Study || created_day.as_deref() != Some(day) {
 			continue;
 		}
-		let record = app.stores.chats.get_chat(c["id"].str_or_empty());
-		for node in record.iter().flat_map(|r| r["tree"]["nodes"].items()) {
-			ids.insert(node["id"].str_or_empty().to_owned());
+		if let Some(readout) = lesson_readout(app, c["id"].str_or_empty()) {
+			ids.extend(readout.tree_node_ids.iter().cloned());
 		}
 	}
 	ids

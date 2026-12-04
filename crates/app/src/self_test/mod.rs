@@ -26,8 +26,9 @@ use crate::pages::lesson_state::BoxAction;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 
-/// How long the checks may take, from the window's opening.
-const RUN_LIMIT: Duration = Duration::from_secs(30);
+/// How long the checks may take, from the window's opening. The browser checks run first and the
+/// plugin's handshake alone may take `READY_WITHIN`, so the others still get their time after it.
+const RUN_LIMIT: Duration = Duration::from_secs(40);
 /// Topic played by `scripts/layout-helper.mjs` with inline math formulas.
 const SELF_TEST_TOPIC: &str = "Two-step equations";
 

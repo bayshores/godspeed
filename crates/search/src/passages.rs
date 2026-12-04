@@ -122,19 +122,23 @@ impl Search {
 		let at = self.passages_file(space_id);
 		let writer = self.writer(&at);
 		let _turn = writer.lock().await;
-		let old = self.read_table(&at);
+		let old = self.read_table_async(&at).await?;
 		if old.files.get(file_id).is_some_and(|f| f["fp"] == Json::from(fp)) {
 			return Ok(());
 		}
-		let chunked = chunk_file(name, text);
-		let texts: Vec<String> = chunked.chunks.iter().map(|c| c.text.clone()).collect();
-		let hashes: Vec<String> = texts.iter().map(|t| hash_of(t)).collect();
+		let (owned_name, owned_text) = (name.to_owned(), text.to_owned());
+		let (chunked, texts, hashes) = gs_base::tasks::spawn_blocking("search", move || {
+			let chunked = chunk_file(&owned_name, &owned_text);
+			let texts: Vec<String> = chunked.chunks.iter().map(|c| c.text.clone()).collect();
+			let hashes: Vec<String> = texts.iter().map(|t| hash_of(t)).collect();
+			(chunked, texts, hashes)
+		})
+		.await
+		.map_err(|e| e.to_string())?;
 		let vectors = self.with_vectors(&old, &hashes, &texts).await?;
-		let Some(_listed) = still_listed() else { return Ok(()) };
 		let mut files = old.files.clone();
 		let mut ids = PassageIds::of(&old, file_id);
-		drop(old);
-		let (mut rows, mut all) = self.take_rows(&at, |r| r["fileId"] != Json::from(file_id));
+		let mut added_rows = Vec::with_capacity(chunked.chunks.len());
 		for (chunk, hash) in chunked.chunks.into_iter().zip(hashes) {
 			let mut row = Obj::new();
 			row.insert("id", ids.next(file_id, &chunk.range));
@@ -144,14 +148,18 @@ impl Search {
 			row.insert("to", chunk.to);
 			row.insert("text", chunk.text);
 			row.insert("hash", hash);
-			rows.push(Arc::new(Json::Obj(row)));
+			added_rows.push(Arc::new(Json::Obj(row)));
 		}
-		all.extend(vectors);
 		let mut entry = Obj::new();
 		entry.insert("fp", fp);
 		entry.insert("extent", chunked.extent);
 		entry.insert("idsUsed", ids.used);
 		files.insert(file_id, entry);
+		let Some(_listed) = still_listed() else { return Ok(()) };
+		drop(old);
+		let (mut rows, mut all) = self.take_rows(&at, |r| r["fileId"] != Json::from(file_id));
+		rows.extend(added_rows);
+		all.extend(vectors);
 		self.write_table(&at, Table::new(rows, all, files)).map(drop)
 	}
 
@@ -160,43 +168,49 @@ impl Search {
 		let at = self.passages_file(space_id);
 		let writer = self.writer(&at);
 		let _turn = writer.lock().await;
-		let old = self.read_table(&at);
+		let old = self.read_table_async(&at).await?;
 		if !old.files.get(file_id).is_some_and(Json::truthy) {
 			return Ok(());
 		}
 		let mut files = old.files.clone();
 		drop(old);
 		files.remove(file_id);
-		let (rows, vectors) = self.take_rows(&at, |r| r["fileId"] != Json::from(file_id));
-		self.write_table(&at, Table::new(rows, vectors, files)).map(drop)
+		let dropped = file_id.to_owned();
+		let (rows, vectors) = self.take_rows_async(&at, move |r| r["fileId"] != Json::from(dropped.as_str())).await?;
+		self.write_table_async(&at, Table::new(rows, vectors, files)).await.map(drop)
 	}
 
 	/// The best passages for a query, as compact lines (id, file, place, snippet), and their stored
 	/// rows. `files` is the space record's file list.
 	pub async fn search_space_files(&self, space_id: &str, files: &[Json], query: &str, limit: usize) -> Result<(String, Vec<Json>), String> {
-		let table = self.read_table(&self.passages_file(space_id));
+		let table = self.read_table_async(&self.passages_file(space_id)).await?;
 		if table.rows.is_empty() {
 			return Ok(("No space files are indexed for search yet (files are indexed once their text is read).".to_owned(), Vec::new()));
 		}
 		let query_vector = self.embed(&[query.to_owned()], true).await?;
-		let keywords = keywords_of(&table, || table.rows.iter().map(|r| (field(r, "id").to_owned(), field(r, "text").to_owned())).collect())?;
-		let by_id: HashMap<&str, &Json> = table.rows.iter().map(|r| (field(r, "id"), &**r)).collect();
-		let hits = rank(&table, &[&query_vector], query, &keywords, limit);
-		let names = file_names(files);
-		let indexed = files.iter().filter(|f| table.files.get(field(f, "id")).is_some_and(Json::truthy)).count();
-		let mut lines = Vec::new();
-		if indexed < files.len() {
-			lines.push(format!("(Searching {indexed} of the space's {} files; the others are not indexed yet.)", files.len()));
-		}
-		lines.push(format!("Top {} of {} passages for \"{query}\":", hits.len(), table.rows.len()));
-		for id in &hits {
-			let p = by_id[id.as_str()];
-			let file_id = field(p, "fileId");
-			lines.push(format!("{id} · {} · {}", names.get(file_id).copied().unwrap_or(file_id), field(p, "range")));
-			lines.push(format!("  {}", snippet_of(field(p, "text"), query)));
-		}
-		lines.push("Open one with read_passage.".to_owned());
-		Ok((lines.join("\n"), hits.iter().map(|id| by_id[id.as_str()].clone()).collect()))
+		let (files, query) = (files.to_vec(), query.to_owned());
+		gs_base::tasks::spawn_blocking("search", move || {
+			let keywords = keywords_of(&table, || table.rows.iter().map(|r| (field(r, "id").to_owned(), field(r, "text").to_owned())).collect())?;
+			let by_id: HashMap<&str, &Json> = table.rows.iter().map(|r| (field(r, "id"), &**r)).collect();
+			let hits = rank(&table, &[&query_vector], &query, &keywords, limit);
+			let names = file_names(&files);
+			let indexed = files.iter().filter(|f| table.files.get(field(f, "id")).is_some_and(Json::truthy)).count();
+			let mut lines = Vec::new();
+			if indexed < files.len() {
+				lines.push(format!("(Searching {indexed} of the space's {} files; the others are not indexed yet.)", files.len()));
+			}
+			lines.push(format!("Top {} of {} passages for \"{query}\":", hits.len(), table.rows.len()));
+			for id in &hits {
+				let p = by_id[id.as_str()];
+				let file_id = field(p, "fileId");
+				lines.push(format!("{id} · {} · {}", names.get(file_id).copied().unwrap_or(file_id), field(p, "range")));
+				lines.push(format!("  {}", snippet_of(field(p, "text"), &query)));
+			}
+			lines.push("Open one with read_passage.".to_owned());
+			Ok((lines.join("\n"), hits.iter().map(|id| by_id[id.as_str()].clone()).collect()))
+		})
+		.await
+		.map_err(|e| e.to_string())?
 	}
 
 	/// The stored passages a reference names: the one passage of an id, or every passage of a

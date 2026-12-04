@@ -25,7 +25,7 @@ pub(crate) fn model_choices(models: &[Model], saved: Option<&str>) -> (Vec<Model
 	(choices, picked)
 }
 
-/// The model label shown on `ModelKey`: the name of the model `current` names, or of the agent's
+/// The model label shown on the model key: the name of the model `current` names, or of the agent's
 /// default for None, else the raw id when the list hasn't loaded yet or does not hold it.
 pub(crate) fn shown_model(models: &[Model], current: Option<&str>) -> Option<SharedString> {
 	let current = current.filter(|id| !id.is_empty());

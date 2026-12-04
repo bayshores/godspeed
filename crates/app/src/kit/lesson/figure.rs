@@ -4,6 +4,7 @@
 //! white paper and all, and back. The wait shows it small beside the file's name while the teacher
 //! reads it.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
@@ -12,7 +13,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, Pixels, SharedString, TestSupportExt as _, Window, div, img, px, relative};
 
-use super::figure_image::{cached_visual, figure_inks, picture_on, shown_svg};
+use super::figure_image::{VisualState, cached_visual, figure_inks, picture_on, shown_svg};
 use crate::derive::lesson_layout::figure_size;
 use crate::kit::figure_sheet::{figure_key, figure_sheet};
 use crate::kit::pan_zoom::{FitPicture, FitView, fit_view};
@@ -107,8 +108,18 @@ pub(crate) fn visual_figure(page: &Entity<LessonPage>, fig: &VisualFigure, name:
 	}
 	let (radius_row, tone) = (tokens.radius.row, tokens.text.two);
 	let inks = figure_inks(accent, cx);
-	let Some((rendered, nat_w, nat_h)) = cached_visual(&fig.svg, inks, cx) else {
-		return div().into_any_element();
+	let (rendered, nat_w, nat_h) = match cached_visual(&fig.svg, inks, cx) {
+		VisualState::Ready(image, w, h) => (image, w, h),
+		VisualState::Pending => {
+			let (disp_w, aspect) = match figure_size(&fig.svg) {
+				Some((w, Some(h))) if h > 0.0 => (w.min(640.0), w / h),
+				Some((w, None)) => (w.min(640.0), 16.0 / 9.0),
+				_ => (480.0, 16.0 / 9.0),
+			};
+			let placeholder = div().w(px(disp_w)).max_w_full().aspect_ratio(aspect).rounded(radius_row).bg(cx.look().tokens.surface.well);
+			return figure_sheet(&format!("lesson:{name}"), Vec::new(), placeholder, cx);
+		}
+		VisualState::Failed => return div().into_any_element(),
 	};
 	let (disp_w, aspect) = match figure_size(&fig.svg) {
 		Some((w, Some(h))) if h > 0.0 => (w.min(640.0), w / h),
@@ -131,7 +142,7 @@ pub(crate) fn visual_figure(page: &Entity<LessonPage>, fig: &VisualFigure, name:
 
 /// The printed problem page fitted in a pan and zoom view `height` tall, for the enlarged view over
 /// the lesson.
-pub(crate) fn enlarged_page((bytes, printed, view): (&[u8], bool, &Entity<FitView>), height: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+pub(crate) fn enlarged_page((bytes, printed, view): (&Arc<[u8]>, bool, &Entity<FitView>), height: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let fill = cx.look().tokens.surface.well;
 	picture_on(bytes, printed, fill, cx).map(|image| {
 		let natural = image.size(0);
@@ -145,8 +156,11 @@ pub(crate) fn enlarged_page((bytes, printed, view): (&[u8], bool, &Entity<FitVie
 pub(crate) fn enlarged_figure((svg, accent, view): (&SharedString, Hsla, &Entity<FitView>), height: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let inks = figure_inks(accent, cx);
 	let fill = cx.look().tokens.surface.well;
-	cached_visual(svg, inks, cx).map(|(image, w, h)| {
-		let spec = FitPicture { name: "figure-focus", size: Room { w, h }, fit_tip: "Fit figure to view", height, fill };
-		fit_view(spec, view, img(ImageSource::Render(image)).size_full().into_any_element(), window, cx)
-	})
+	match cached_visual(svg, inks, cx) {
+		VisualState::Ready(image, w, h) => {
+			let spec = FitPicture { name: "figure-focus", size: Room { w, h }, fit_tip: "Fit figure to view", height, fill };
+			Some(fit_view(spec, view, img(ImageSource::Render(image)).size_full().into_any_element(), window, cx))
+		}
+		VisualState::Pending | VisualState::Failed => None,
+	}
 }

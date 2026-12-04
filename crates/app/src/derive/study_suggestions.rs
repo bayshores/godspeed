@@ -1,5 +1,4 @@
-//! The Study page's "Coming up" deadlines and "Suggested for <space>" rows, ported from
-//! `src/frontend/components/study-page/suggestions-model.ts`. Pure.
+//! The Study page's "Coming up" deadlines and "Suggested for <space>" rows. Pure.
 
 use std::collections::HashSet;
 
@@ -63,7 +62,7 @@ pub(crate) fn study_page_suggestions(data: &SpaceProgress, shown_deadlines: &[&D
 	out
 }
 
-/// Subtitle line under a suggestion's name, matching `suggestionLine` in `suggestions-model.ts`.
+/// Subtitle line under a suggestion's name.
 pub(crate) fn suggestion_line(suggestion: &Suggestion) -> String {
 	match suggestion {
 		Suggestion::Continue(lesson) => {

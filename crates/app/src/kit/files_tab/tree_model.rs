@@ -171,7 +171,7 @@ pub(crate) fn moved_into(from_rel: &str, into: &str) -> Option<String> {
 	(!inside && parent_of_path(from_rel) != into).then(|| join_tree_path(into, name))
 }
 
-/// What a key does in the tree, as `onTreeKeyDown` in file-tree.tsx, as an index into the rows.
+/// What a key does in the tree, as an index into the rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TreeKey {
 	Select(usize),

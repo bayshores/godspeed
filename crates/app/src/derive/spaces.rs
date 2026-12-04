@@ -1,5 +1,4 @@
-//! A space's lines on Home, ported from today's browser (`spaceRow` and `newFilesLine` in
-//! `space-list-model.ts`) with their tests.
+//! A space's lines on Home: its row and its line on new files.
 
 use gs_base::time::parse_date;
 use gs_core::spaces::new_files::is_recent;
@@ -10,8 +9,7 @@ use gs_core::study::progress::TopicStatus;
 use super::home::weekday;
 use crate::records::progress::SpaceProgress;
 
-/// The topic statuses in the words the learner sees, strongest first (`STATUS_LEGEND` in
-/// `overview-model.ts`).
+/// The topic statuses in the words the learner sees, strongest first.
 const STATUS_WORDS: [&str; 4] = ["strong", "shaky", "weak", "not tested"];
 /// The statuses in `STATUS_WORDS`' order.
 const STATUSES: [TopicStatus; 4] = [TopicStatus::Strong, TopicStatus::Shaky, TopicStatus::Weak, TopicStatus::Untested];

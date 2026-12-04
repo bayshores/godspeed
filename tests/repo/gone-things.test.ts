@@ -12,7 +12,7 @@ import { describe, it } from "node:test";
 const root = path.resolve(import.meta.dirname, "../..");
 const TEXT = /\.(?:ts|tsx|js|mjs|cjs|rs|css|html|md|json|toml|sh)$/;
 /** What each version did is told with the names of its day; boards are pictures of their day. */
-const HISTORY = /^(?:src\/shared\/changelog\.json$|docs\/design\/)/;
+const HISTORY = /^(?:crates\/core\/src\/records\/changelog\.json$|docs\/design\/)/;
 const SELF = "tests/repo/gone-things.test.ts";
 
 /** The words for each removed thing, and what a line that reaches for them says now. */
@@ -21,6 +21,10 @@ const GONE: { words: RegExp; say: string }[] = [
 	{ words: /\bpanel's (?:writing row|list)\b/i, say: "the Ask page's writing row or the chats' list (the teacher's panel is Activity only)" },
 	{ words: /\beither window\b/i, say: "the window (the app has one window)" },
 	{ words: /\bchat(?:'s own)? window\b|\bpop(?:ped)? out\b/i, say: "nothing (a chat has no window of its own)" },
+	{ words: /\b(?:src|tests)\/(?:frontend|shared)\b|\bcrates\/(?:shell|server)(?![\w-])|\bgs-(?:shell|server)(?![\w-])/, say: "the gpui app's own file (the React screens, the Tauri shell and the HTTP server are deleted)" },
+	{ words: /\bnpm run (?:layout|lint|dev|build|desktop:\w+)\b/, say: "a command that exists (the old app's npm commands are deleted)" },
+	{ words: /\b(?:GET|POST|PUT|PATCH|DELETE) \/api\//, say: "the service function (the app calls the services directly; no route exists)" },
+	{ words: /\bIntel (?:chip|Macs?(?! OS X))\b|\bmac-intel\b|\bmacos-\d+-intel\b|darwin-x86_64|x86_64-apple-darwin|\bosx-x64\b|\bmac-x64\b/i, say: "nothing (godspeed has no Intel Mac build)" },
 ];
 
 /** The lines of `text` that name a removed thing, each as "<line number>: say <what>". */
@@ -46,6 +50,14 @@ describe("a removed thing", () => {
 			"async fn a_panel_chat_keeps_its_mark() {}",
 			"The model key sits in the panel's writing row.",
 			"Close does nothing in either window.",
+			"// Mirrors src/frontend/lib/api.ts, which crates/server serves.",
+			"gs-shell-rpc is in crates/shell-rpc.",
+			"Run npm run layout first.",
+			"/// What GET /api/chats returns, read from the store's /api/chats folder.",
+			"Intel Macs load it at run time.",
+			'const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)";',
+			"- os: macos-26-intel",
+			'archive: "pdfium-mac-x64.tgz",',
 		];
 		assert.deepEqual(goneIn(lines.join("\n")), [
 			`1: say ${GONE[0]!.say}`,
@@ -53,6 +65,12 @@ describe("a removed thing", () => {
 			`5: say ${GONE[0]!.say}`,
 			`6: say ${GONE[1]!.say}`,
 			`7: say ${GONE[2]!.say}`,
+			`8: say ${GONE[4]!.say}`,
+			`10: say ${GONE[5]!.say}`,
+			`11: say ${GONE[6]!.say}`,
+			`12: say ${GONE[7]!.say}`,
+			`14: say ${GONE[7]!.say}`,
+			`15: say ${GONE[7]!.say}`,
 		]);
 	});
 });

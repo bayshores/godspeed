@@ -7,9 +7,11 @@
 //!   one JSON record per line, appended and never edited. Reads skip lines that are not valid
 //!   JSON or not the right shape, so a torn append never takes the graph down.
 //! - sources.json: one JSON map of imported-notes records, read-modify-write.
+//! - layout.json: optional saved custom cluster positions (`version: 1`, normalized `[nx, ny]`).
 //! - format.json: the format stamp, written with the first write. A family stamped newer than
 //!   this build refuses every read, because a store must never rewrite what it does not understand.
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -62,12 +64,14 @@ pub struct GraphStores {
 	locks: Locks,
 	/// The valid lines of each ledger.
 	cache: FileCache<PathBuf, Arc<Vec<Json>>>,
+	/// Cached `format.json` version stamps keyed by path while mtime+size are unchanged.
+	format_cache: FileCache<PathBuf, Option<f64>>,
 }
 
 impl GraphStores {
 	pub fn new(paths: &Paths, locks: &Locks) -> GraphStores {
 		purge_legacy_ledgers(&paths.graph);
-		GraphStores { paths: paths.clone(), locks: locks.clone(), cache: FileCache::new() }
+		GraphStores { paths: paths.clone(), locks: locks.clone(), cache: FileCache::new(), format_cache: FileCache::new() }
 	}
 
 	/// A scope's files; Err for a space id that could be a path.
@@ -88,7 +92,7 @@ impl GraphStores {
 		if let Some(dir) = file.parent() {
 			std::fs::create_dir_all(dir).map_err(|err| fsx::node_error_message(&err, "mkdir", dir))?;
 		}
-		ensure_graph_format(&files.format)?;
+		ensure_graph_format(&files.format, &self.format_cache)?;
 		self.cache.remove(file);
 		let line = format!("{}\n", stringify(record));
 		let appended = std::fs::OpenOptions::new().create(true).append(true).open(file).and_then(|mut f| f.write_all(&text::utf8_bytes(&line)));
@@ -99,9 +103,14 @@ impl GraphStores {
 	/// this build.
 	pub fn read(&self, scope: Option<&str>, ledger: Ledger) -> Result<Arc<Vec<Json>>, String> {
 		let files = self.files(scope)?;
-		assert_graph_format(&files.format)?;
+		self.assert_format(&files.format)?;
 		let file = ledger.file(&files);
 		Ok(self.cache.load(file, file, || Some(Arc::new(parse_ledger(file, ledger)))).unwrap_or_default())
+	}
+
+	fn assert_format(&self, file: &Path) -> Result<(), String> {
+		let version = self.format_cache.load(file, file, || Some(stamped_version(file))).flatten();
+		check_graph_version(version)
 	}
 
 	/// The newest topic snapshot, if any.
@@ -130,29 +139,29 @@ impl GraphStores {
 		let id = source["id"].as_str().ok_or("a notes source needs an id")?;
 		let _guard = self.locks.lock(LockKey::Graph(scope));
 		let files = self.files(scope)?;
-		let mut all = read_source_map(&files)?;
+		let mut all = self.read_source_map(&files)?;
 		let mut next = source.clone();
 		if let (Some(prev), Some(record)) = (all.get(id), next.as_obj_mut()) {
 			record.set_or_remove("extractions", prev.get("extractions").cloned());
 		}
 		all.insert(id, next);
-		write_source_map(&files, all)
+		write_source_map(&files, all, &self.format_cache)
 	}
 
 	/// Every imported-notes record.
 	pub fn read_sources(&self, scope: Option<&str>) -> Result<Vec<Json>, String> {
-		Ok(read_source_map(&self.files(scope)?)?.into_iter().map(|(_, source)| source).collect())
+		Ok(self.read_source_map(&self.files(scope)?)?.into_iter().map(|(_, source)| source).collect())
 	}
 
 	/// False when no record has that id.
 	pub fn remove_source(&self, scope: Option<&str>, id: &str) -> Result<bool, String> {
 		let _guard = self.locks.lock(LockKey::Graph(scope));
 		let files = self.files(scope)?;
-		let mut all = read_source_map(&files)?;
+		let mut all = self.read_source_map(&files)?;
 		if all.remove(id).is_none() {
 			return Ok(false);
 		}
-		write_source_map(&files, all)?;
+		write_source_map(&files, all, &self.format_cache)?;
 		Ok(true)
 	}
 
@@ -161,7 +170,7 @@ impl GraphStores {
 	pub fn append_source_usage(&self, scope: Option<&str>, id: &str, entry: &Json) -> Result<(), String> {
 		let _guard = self.locks.lock(LockKey::Graph(scope));
 		let files = self.files(scope)?;
-		let mut all = read_source_map(&files)?;
+		let mut all = self.read_source_map(&files)?;
 		let Some(source) = all.get_mut(id) else { return Ok(()) };
 		let seen = source["extractions"].items().iter().any(|run| run["startedAt"] == entry["startedAt"]);
 		if !seen && let Some(record) = source.as_obj_mut() {
@@ -172,7 +181,21 @@ impl GraphStores {
 				}
 			}
 		}
-		write_source_map(&files, all)
+		write_source_map(&files, all, &self.format_cache)
+	}
+
+	/// sources.json as a map of id to record. Anything unreadable is an empty map. A `__proto__` key
+	/// is lost, as in JS, where assigning it sets the prototype instead of a key.
+	fn read_source_map(&self, files: &GraphFiles) -> Result<Obj, String> {
+		self.assert_format(&files.format)?;
+		let parsed = fsx::read_json_or_set_aside(&files.sources).unwrap_or(Json::Null);
+		let mut map = Obj::new();
+		for (id, value) in entries(&parsed) {
+			if is_notes_source(value) && id != "__proto__" {
+				map.insert(id, value.clone());
+			}
+		}
+		Ok(map)
 	}
 
 	/// Drops a deleted space's parsed ledgers: nothing reads them again.
@@ -181,6 +204,66 @@ impl GraphStores {
 		for file in [&files.nodes, &files.chains, &files.sessions, &files.coverage, &files.sources, &files.format, &files.topics] {
 			self.cache.remove(file);
 		}
+		self.format_cache.remove(&files.format);
+	}
+
+	/// Reads saved custom cluster positions (`topic_id -> [nx, ny]`) for `scope`.
+	pub fn read_layout(&self, scope: Option<&str>) -> Result<HashMap<String, [f32; 2]>, String> {
+		let _guard = self.locks.lock(LockKey::Graph(scope));
+		let files = self.files(scope)?;
+		self.assert_format(&files.format)?;
+		let Some(parsed) = fsx::read_json_or_set_aside(&files.layout) else {
+			return Ok(HashMap::new());
+		};
+		if parsed["version"].as_f64() != Some(1.0) {
+			return Ok(HashMap::new());
+		}
+		let mut out = HashMap::new();
+		for (id, value) in entries(&parsed["positions"]) {
+			if id == "__proto__" {
+				continue;
+			}
+			let items = value.items();
+			if items.len() == 2
+				&& let (Some(x), Some(y)) = (items[0].as_f64(), items[1].as_f64())
+				&& x.is_finite()
+				&& y.is_finite()
+			{
+				out.insert(id.to_owned(), [x as f32, y as f32]);
+			}
+		}
+		Ok(out)
+	}
+
+	/// Saves custom cluster positions (`topic_id -> [nx, ny]`) for `scope`. Removes `layout.json` when empty.
+	pub fn write_layout(&self, scope: Option<&str>, positions: &HashMap<String, [f32; 2]>) -> Result<(), String> {
+		let _guard = self.locks.lock(LockKey::Graph(scope));
+		let files = self.files(scope)?;
+		if positions.is_empty() {
+			return fsx::remove_if_present(&files.layout, "unlink");
+		}
+		if let Some(dir) = files.layout.parent() {
+			std::fs::create_dir_all(dir).map_err(|err| fsx::node_error_message(&err, "mkdir", dir))?;
+		}
+		ensure_graph_format(&files.format, &self.format_cache)?;
+		let mut keys: Vec<&String> = positions.keys().collect();
+		keys.sort();
+		let mut pos_obj = Obj::new();
+		for id in keys {
+			let [x, y] = positions[id];
+			if x.is_finite() && y.is_finite() {
+				pos_obj.insert(id.clone(), json!([x as f64, y as f64]));
+			}
+		}
+		let payload = json!({ "version": 1, "positions": Json::Obj(pos_obj) });
+		fsx::write_json_atomic(&files.layout, &payload)
+	}
+
+	/// Clears saved custom cluster positions for `scope` by removing `layout.json`.
+	pub fn clear_layout(&self, scope: Option<&str>) -> Result<(), String> {
+		let _guard = self.locks.lock(LockKey::Graph(scope));
+		let files = self.files(scope)?;
+		fsx::remove_if_present(&files.layout, "unlink")
 	}
 }
 
@@ -253,8 +336,8 @@ fn stamped_version(file: &Path) -> Option<f64> {
 }
 
 /// Err when the family was written by a newer build. Never writes.
-fn assert_graph_format(file: &Path) -> Result<(), String> {
-	match stamped_version(file) {
+fn check_graph_version(version: Option<f64>) -> Result<(), String> {
+	match version {
 		Some(v) if v > CURRENT_GRAPH_FORMAT_VERSION as f64 => Err(format!(
 			"Graph data is stamped with format version {}, but this build understands only {CURRENT_GRAPH_FORMAT_VERSION}. This version of godspeed is older than your data. Update the app to open your graph.",
 			js_number(v)
@@ -264,30 +347,18 @@ fn assert_graph_format(file: &Path) -> Result<(), String> {
 }
 
 /// Writes the stamp with the family's first write; afterwards it does nothing.
-fn ensure_graph_format(file: &Path) -> Result<(), String> {
-	if stamped_version(file).is_some() {
+fn ensure_graph_format(file: &Path, cache: &FileCache<PathBuf, Option<f64>>) -> Result<(), String> {
+	if cache.load(file, file, || Some(stamped_version(file))).flatten().is_some() {
 		return Ok(());
 	}
 	let stamp = format!("{}\n", stringify_pretty(&json!({ "version": CURRENT_GRAPH_FORMAT_VERSION }), "\t"));
-	fsx::write_text_atomic(file, &stamp).map_err(|err| fsx::node_error_message(&err, "open", file))
+	fsx::write_text_atomic(file, &stamp).map_err(|err| fsx::node_error_message(&err, "open", file))?;
+	cache.remove(file);
+	Ok(())
 }
 
-/// sources.json as a map of id to record. Anything unreadable is an empty map. A `__proto__` key
-/// is lost, as in JS, where assigning it sets the prototype instead of a key.
-fn read_source_map(files: &GraphFiles) -> Result<Obj, String> {
-	assert_graph_format(&files.format)?;
-	let parsed = fsx::read_json_or_set_aside(&files.sources).unwrap_or(Json::Null);
-	let mut map = Obj::new();
-	for (id, value) in entries(&parsed) {
-		if is_notes_source(value) && id != "__proto__" {
-			map.insert(id, value.clone());
-		}
-	}
-	Ok(map)
-}
-
-fn write_source_map(files: &GraphFiles, map: Obj) -> Result<(), String> {
-	ensure_graph_format(&files.format)?;
+fn write_source_map(files: &GraphFiles, map: Obj, cache: &FileCache<PathBuf, Option<f64>>) -> Result<(), String> {
+	ensure_graph_format(&files.format, cache)?;
 	fsx::write_json_atomic(&files.sources, &Json::Obj(map))
 }
 
@@ -314,5 +385,45 @@ mod tests {
 			assert!(!Ledger::Topics.is_valid(&parse(&line).unwrap()), "{material}");
 		}
 		assert!(!Ledger::Checkpoints.is_valid(&Json::Null));
+	}
+
+	#[test]
+	fn layout_positions_round_trip_per_scope_and_clear() {
+		let dir = std::env::temp_dir().join(format!("gs-graph-layout-store-{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		let paths = Paths::new(dir.clone(), dir.join("godspeed"), dir.join("tmp"), dir.join("res"));
+		let store = GraphStores::new(&paths, &Locks::new());
+
+		assert!(store.read_layout(None).unwrap().is_empty());
+		assert!(store.read_layout(Some("spc_a")).unwrap().is_empty());
+
+		let mut pos_no_space = HashMap::new();
+		pos_no_space.insert("t_1".to_owned(), [0.25, 0.75]);
+		pos_no_space.insert("t_2".to_owned(), [0.8, 0.2]);
+		store.write_layout(None, &pos_no_space).unwrap();
+
+		let mut pos_space = HashMap::new();
+		pos_space.insert("t_a".to_owned(), [0.5, 0.5]);
+		store.write_layout(Some("spc_a"), &pos_space).unwrap();
+
+		assert!(paths.graph.join("layout.json").exists());
+		assert!(paths.spaces.join("spc_a").join("graph").join("layout.json").exists());
+
+		let loaded_none = store.read_layout(None).unwrap();
+		assert_eq!(loaded_none.len(), 2);
+		assert!((loaded_none["t_1"][0] - 0.25).abs() < 1e-5);
+		assert!((loaded_none["t_1"][1] - 0.75).abs() < 1e-5);
+
+		let loaded_space = store.read_layout(Some("spc_a")).unwrap();
+		assert_eq!(loaded_space.len(), 1);
+		assert!((loaded_space["t_a"][0] - 0.5).abs() < 1e-5);
+
+		store.clear_layout(Some("spc_a")).unwrap();
+		assert!(!paths.spaces.join("spc_a").join("graph").join("layout.json").exists());
+		assert!(store.read_layout(Some("spc_a")).unwrap().is_empty());
+		// Clearing one scope leaves the other untouched.
+		assert_eq!(store.read_layout(None).unwrap().len(), 2);
+
+		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

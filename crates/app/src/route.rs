@@ -1,4 +1,4 @@
-//! Today's addresses (`src/frontend/routes/router.tsx`) and the places they lead to, both ways. A
+//! The app's addresses and the places they lead to, both ways. A
 //! space's page carries its space beside its path, as the services' window page and a page the
 //! teacher opens do.
 

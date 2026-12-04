@@ -1,5 +1,5 @@
 //! Quiet hover-revealed Copy key for fenced code blocks in the teacher's text. At rest the corner
-//! is empty, as `CopyCorner` is; hovering it (or clicking to copy) fades the Copy key in over `110ms`, flips to "Copied" with a check icon, then returns to rest asking zero
+//! is empty; hovering it (or clicking to copy) fades the Copy key in over `110ms`, flips to "Copied" with a check icon, then returns to rest asking zero
 //! frames.
 
 use std::time::Duration;

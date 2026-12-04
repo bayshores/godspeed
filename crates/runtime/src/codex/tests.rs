@@ -320,3 +320,96 @@ async fn a_refused_sign_in_in_a_turn_and_a_session_that_cannot_open_are_told() {
 	assert!(opened.is_err());
 	assert_eq!(told.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
+
+async fn connect_codex(runtime: &Runtime, peers: &mut UnboundedReceiver<Peer>) -> Peer {
+	let (conn, peer) = tokio::join!(runtime.connection(), async {
+		let mut peer = peers.recv().await.unwrap();
+		peer.answer("initialize", json!({})).await;
+		assert_eq!(peer.recv().await, json!({ "method": "initialized" }));
+		peer
+	});
+	conn.unwrap();
+	peer
+}
+
+#[tokio::test]
+async fn cancelling_a_thread_start_cleans_pending_and_unsubscribes_a_late_reply() {
+	let (runtime, mut peers) = runtime(FolderAgent::Codex);
+	let mut peer = connect_codex(&runtime, &mut peers).await;
+	let conn = runtime.codex_connection().await.unwrap();
+
+	let mut opening = Box::pin(runtime.open(spec(None)));
+	let req = tokio::select! {
+		biased;
+		res = &mut opening => panic!("open should wait for thread/start: {:?}", res.err()),
+		msg = peer.recv() => msg,
+	};
+	assert_eq!(req["method"].as_str(), Some("thread/start"));
+	assert_eq!(conn.pending_counts(), (1, 0, 0));
+	drop(opening);
+	assert_eq!(conn.pending_counts(), (0, 0, 0), "cancelled RPC waiter is removed synchronously");
+
+	// A late thread/start response still triggers thread/unsubscribe so Codex drops the thread.
+	peer.send(&json!({ "id": req["id"], "result": { "thread": { "id": "thr_late" } } })).await;
+	let unsub = peer.answer("thread/unsubscribe", json!({})).await;
+	assert_eq!(unsub, json!({ "threadId": "thr_late" }));
+}
+
+#[tokio::test]
+async fn cancelling_a_thread_resume_unsubscribes_and_dropping_login_clears_waiter() {
+	let (runtime, mut peers) = runtime(FolderAgent::Codex);
+	let mut peer = connect_codex(&runtime, &mut peers).await;
+	let conn = runtime.codex_connection().await.unwrap();
+
+	let mut opening = Box::pin(runtime.open(spec(Some("thr_res"))));
+	let req = tokio::select! {
+		biased;
+		res = &mut opening => panic!("open should wait for thread/resume: {:?}", res.err()),
+		msg = peer.recv() => msg,
+	};
+	assert_eq!(req["method"].as_str(), Some("thread/resume"));
+	drop(opening);
+	let unsub = peer.answer("thread/unsubscribe", json!({})).await;
+	assert_eq!(unsub, json!({ "threadId": "thr_res" }));
+	let settled = gs_base::clock::within(2_000, async {
+		while conn.pending_counts() != (0, 0, 0) {
+			gs_base::clock::sleep(10).await;
+		}
+	});
+	assert!(settled.await.is_some(), "unsubscribe RPC settles cleanly");
+
+	// Dropping login.ended without completion removes the login waiter.
+	let (login, ()) = tokio::join!(runtime.login(), async {
+		peer.answer("account/login/start", json!({ "type": "chatgpt", "loginId": "l_drop", "authUrl": "https://auth.openai.com/x" })).await;
+	});
+	let login = login.unwrap();
+	assert_eq!(conn.pending_counts().2, 1);
+	drop(login);
+	let cleared = gs_base::clock::within(2_000, async {
+		while conn.pending_counts().2 != 0 {
+			gs_base::clock::sleep(10).await;
+		}
+	});
+	assert!(cleared.await.is_some(), "dropped login clears its pending waiter");
+}
+
+#[tokio::test]
+async fn hung_codex_handshake_and_open_time_out_without_wedging_runtime() {
+	let (runtime, mut peers) = runtime(FolderAgent::Codex);
+	let (first, _hung_peer) = tokio::join!(runtime.connection_within(50), async {
+		let mut peer = peers.recv().await.unwrap();
+		assert_eq!(peer.recv().await["method"].as_str(), Some("initialize"));
+		peer
+	});
+	assert_eq!(first.err(), Some("Codex took too long to start".into()));
+
+	// Connection mutex was released, so a fresh connection succeeds immediately.
+	let mut peer = connect_codex(&runtime, &mut peers).await;
+	let conn = runtime.codex_connection().await.unwrap();
+
+	let (opened, ()) = tokio::join!(runtime.open_within(spec(None), 50), async {
+		assert_eq!(peer.recv().await["method"].as_str(), Some("thread/start"));
+	});
+	assert_eq!(opened.err(), Some("Codex took too long to open a session".into()));
+	assert_eq!(conn.pending_counts(), (0, 0, 0));
+}

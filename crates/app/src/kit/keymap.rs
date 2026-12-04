@@ -1,6 +1,4 @@
-//! The app's keyboard actions in one list, each with its words, where it works and its key: the
-//! list today's app keeps (`KEYBOARD_ACTIONS` in `src/shared/core/keyboard.ts`), then Back and
-//! Forward, which today's app has only on the Mac, in its Go menu (`crates/shell/src/menu.rs`). The
+//! The app's keyboard actions in one list, each with its words, where it works and its key. The
 //! keys that fire are bound here, in the frame; the others belong to one surface and are only
 //! listed. `mod` is ⌘ on the Mac and Ctrl elsewhere.
 

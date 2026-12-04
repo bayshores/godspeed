@@ -138,6 +138,14 @@ async fn a_pdf_page_does_not_call_the_reader() {
 	assert_eq!(server.requests().len(), 1);
 }
 
+#[tokio::test]
+async fn a_chunked_body_over_the_limit_stops_without_buffering_the_rest() {
+	let mut route = Route::ok("text/plain", &vec![b'a'; 5 * 1024 * 1024 + 1]);
+	route.chunked = true;
+	let server = serve(move |_| Some(route.clone())).await;
+	assert_eq!(extract(&format!("{}/big", server.origin), "http://127.0.0.1:1/").await.unwrap_err(), "Response too large");
+}
+
 #[test]
 fn the_fetch_future_can_move_between_threads() {
 	fn assert_send<T: Send>(_: &T) {}

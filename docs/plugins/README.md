@@ -6,7 +6,7 @@ godspeed is in alpha, so the plugin format can still change between updates.
 
 ## What a plugin is
 
-A plugin is a folder with a `manifest.json` and a web page, shown in a frame in a lesson (a window hanging from the top bar) or in a space (a tab). The page talks to godspeed in the MCP Apps format (protocol `2026-01-26`, JSON-RPC 2.0 over `postMessage`). No build step, no server.
+A plugin is a folder with a `manifest.json` and a web page, shown in a window of its own, opened from a lesson (a word on the top bar) or from a space (a tab). The page talks to godspeed in the MCP Apps format (protocol `2026-01-26`, JSON-RPC 2.0 over `postMessage`). No build step, no server.
 
 | A plugin can | How |
 |---|---|
@@ -18,8 +18,8 @@ A plugin is a folder with a `manifest.json` and a web page, shown in a frame in 
 
 | A plugin cannot | Why |
 |---|---|
-| Read the learner's files | The frame is sandboxed with no same-origin access (no window, cookies or browser storage), and godspeed's API refuses it. |
-| Call godspeed's API or the desktop app's commands | The page is served from `localhost`, which the app's permissions do not name. |
+| Read the learner's files | The page is sandboxed with an origin of its own (no cookies or browser storage); only the tools below reach godspeed. |
+| Call anything else in godspeed | The page is served from the app's own address, which no other page can reach, and only the tools below answer it. |
 | Load code from elsewhere | Scripts come only from the plugin's folder; ship any library there. |
 | Open pop-ups or navigate away | On navigation godspeed stops listening and shows that it didn't load. |
 
@@ -27,7 +27,7 @@ godspeed has no model. Model work goes to the learner's agent, one request at a 
 
 ## A smallest plugin
 
-Folder `hello/` with four files: the three below and `kit.mjs`, which is copied from [the template](https://github.com/bayshores/godspeed-plugins/tree/main/template) unchanged. `kit.mjs` does the handshake with godspeed, sets its colors and fonts on the page and reports the page's height. The page shows in lessons and prints the lesson's title.
+Folder `hello/` with four files: the three below and `kit.mjs`, which is copied from [the template](https://github.com/bayshores/godspeed-plugins/tree/main/template) unchanged. `kit.mjs` does the handshake with godspeed, sets its colors and fonts on the page. The page shows in lessons and prints the lesson's title.
 
 `manifest.json`
 
@@ -103,31 +103,31 @@ No title of its own; godspeed shows the label.
 
 | Place | The page's box |
 |---|---|
-| A lesson | A window hanging from the top bar under the plugin's word, right edges aligned, and clear of the strip. 360 px wide, as tall as the page says, from 48 px up to the room under the top bar less 16 px; a taller page scrolls inside. Before the page says, 120 px tall. The word closes it; so do Escape, opening the cheat sheet and opening the Teacher's window. |
-| A space | A tab that fills the space's page under its tabs. |
+| A lesson | A window of its own, opened and closed by the plugin's word on the top bar. |
+| A space | A window of its own, opened from the plugin's tab, which also has Focus and Close. |
 
-In a lesson, the page reports its height so the window can fit it; `kit.mjs` does that. Leave `html` and `body` at the height of their content: `height: 100%` measures the window, not the page, and never grows. Without a report the page stays 120 px tall and scrolls. In a space's tab the report does nothing. To send it yourself, see [The handshake and the page's height](host-tools.md#the-handshake-and-the-pages-height).
+The window is a fixed size and a taller page scrolls inside it.
 
 ## Trying a plugin
 
 1. Open Settings, then Plugins.
-2. Click Add. When the list has plugins you haven't added, a sheet shows them with Add beside each, and the last row, From a folder, has Choose. Otherwise Add opens the folder chooser itself (desktop app only). godspeed copies the folder. A red message says what is wrong, for example `manifest.json: id must be lowercase letters, digits and dashes, like meme-cards`.
+2. Click Add. When the list has plugins you haven't added, a sheet shows them with Add beside each, and the last row, From a folder, has Choose. Otherwise Add opens the folder chooser itself. godspeed copies the folder. A red message says what is wrong, for example `manifest.json: id must be lowercase letters, digits and dashes, like meme-cards`.
 3. The new plugin is picked in the list; its sheet shows the switch, its settings, Show folder and Remove. A plugin that is off shows nowhere, its files are not served, and `ask_agent` is refused.
-4. Open it. A lesson plugin is a word in the top bar, left of the cheat sheet: click opens the page in a window over the lesson, click again closes. A space plugin is a tab after the space's own tabs, in a real space only.
+4. Open it. A lesson plugin is a word in the top bar, left of the cheat sheet: click opens the page in a window of its own, click again closes. A space plugin is a tab after the space's own tabs, in a real space only; its Open key opens the window.
 5. After changing a file, click Add (then Choose if the sheet shows) and pick the same folder again. godspeed replaces the copy and keeps stored JSON and settings. Open the page again.
 
 A plugin added from the list shows Update beside Remove when the list moves its entry to another tag. Update installs that tag and keeps the switch, settings and stored JSON. Nothing updates by itself; a plugin added from a folder never shows Update.
 
 A plugin whose folder can no longer load stays in the list with its error and Remove.
 
-The frame shows "<name> didn't load." with Try again when the handshake did not finish within 10 seconds, or the page navigated away from its entry page (a link, a form or `location` change). To see why, open View, Toggle Developer Tools. They exist only in a debug build or one made with the `devtools` feature, not in a released app. The console shows script errors and blocked requests.
+A page that did not finish the handshake within 10 seconds, or that navigated away from its entry page (a link, a form or `location` change), didn't load.
 
 Every file is served with a policy limiting the page. If a request is blocked, check:
 
 | Policy | Effect |
 |---|---|
 | Scripts and styles | Only from your folder, plus inline ones. No `eval`. |
-| Images, fonts, audio and video | Your folder, `data:` and `blob:`, and the `network` hosts. Fonts also from the app's font files that `hostContext.styles.css.fonts` names. |
+| Images, fonts, audio and video | Your folder, `data:` and `blob:`, and the `network` hosts. |
 | `fetch` and other requests | Only the `network` hosts, over https. With none, no requests at all. |
 | Frames, forms and a changed base address | Not allowed. |
 

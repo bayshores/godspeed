@@ -1,6 +1,6 @@
-//! `v0.6.83` Home header pieces: left-aligned Literata Light `"godspeed"` page title (`64 px` wide,
-//! `44 px` narrow) and the crisp single-row `.lh-well` study box (`What do you want to study?`,
-//! optional space picker, and `Study` key).
+//! Home header pieces: left-aligned Literata Light `"godspeed"` page title (`64 px` wide, `44 px`
+//! narrow) and the crisp single-row study box well (`What do you want to study?`, optional space
+//! picker, and `Study` key).
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -35,8 +35,8 @@ pub(super) fn wordmark(narrow: bool, cx: &App) -> AnyElement {
 		.into_any_element()
 }
 
-/// Crisp `.lh-well` study box on Home: borderless 2 px pixel-notched well at rest (`560 px` wide
-/// inline), wearing a 2 px inset `--ring` frame transitioning over 110 ms when focused or nudged.
+/// Single-row study box well on Home: borderless 2 px pixel-notched well at rest (`560 px` wide
+/// inline), wearing a 2 px inset focus frame transitioning over 110 ms when focused or nudged.
 pub(super) fn study_box(model: &HomeModel, width: Pixels, narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (nudge, focus) = (cx.look().moves.nudge, cx.look().moves.focus);
 	let focused = model.field.read(cx).focus_handle(cx).is_focused(window);
@@ -51,7 +51,7 @@ pub(super) fn study_box(model: &HomeModel, width: Pixels, narrow: bool, window: 
 	let field = study_field(model, cx);
 	let chip = space_chip(model, window, cx);
 	// NextCard or "Add a space" owns Home's bright main key, so Study in the header bar stays a
-	// plain plate key matching `v0.6.83`'s `StudyLine`.
+	// plain plate key.
 	let study_btn = study_key(model, KeyKind::Plain, cx);
 	let tokens = &cx.look().tokens;
 	let field_wrap = div().id(ctl("home", "field")).flex_1().min_w_0().min_h(tokens.type_.field.line).child(field).test_support();

@@ -7,7 +7,6 @@ use gs_base::locks::LockKey;
 use gs_base::clock;
 use gs_base::tasks::detach;
 use gs_core::contracts::chat::extracts_facts;
-use gs_core::contracts::space::parse_space_scope;
 use gs_core::graph::graph_deletion::ChatDeleteMode;
 use gs_json::Json;
 
@@ -27,18 +26,6 @@ use crate::turns::turn_runs::clear_turn_failure;
 /// How long a delete waits for the space's file imports to stop.
 const IMPORT_WIND_DOWN_MS: i64 = 10_000;
 
-/// The space scope a request names with `?space=<id|none>` (absent is No space): Some(None) for
-/// No space, Some(Some(id)) for a space; None when malformed or the space doesn't exist.
-pub fn request_space_scope(app: &App, raw: Option<&str>) -> Option<Option<String>> {
-	let scope = parse_space_scope(raw)?;
-	if let Some(id) = &scope
-		&& app.stores.spaces.get_space(id).is_none()
-	{
-		return None;
-	}
-	Some(scope)
-}
-
 /// `patch` may hold `name`, `description`, `closed`, `signature` (null clears it), `icon`,
 /// `color` and `rules`.
 pub fn update_space(app: &App, id: &str, patch: &Json) -> SpaceOutcome<Json> {
@@ -46,12 +33,6 @@ pub fn update_space(app: &App, id: &str, patch: &Json) -> SpaceOutcome<Json> {
 		return no_space();
 	}
 	app.stores.spaces.update_space(id, patch).map_err(SpaceFailure::thrown)
-}
-
-/// Closes the summary of the teacher's last round of work on a space (nothing happens while a
-/// round is still going).
-pub fn close_space_work(app: &App, id: &str) -> Result<(), String> {
-	app.stores.spaces.close_work(id).map(|_| ())
 }
 
 /// Deletes a space with its lessons, copied files and graph; the ids of the lessons removed.

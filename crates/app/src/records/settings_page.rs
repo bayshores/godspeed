@@ -13,6 +13,7 @@ use gs_services::app::old_setup::remove_old_setup;
 use gs_services::app::{patch_settings_section, put_settings_section};
 use gs_services::vault::{change_vault, retry_vault, vault_status};
 
+use super::JsonExt;
 use crate::look::derive_theme::AppearanceSpec;
 use crate::sound::SoundSettings;
 
@@ -137,9 +138,9 @@ fn parse_folder(raw: &Json) -> Option<VaultFolderRecord> {
 	let path = raw["path"].as_str()?;
 	Some(VaultFolderRecord {
 		path: path.to_owned().into(),
-		name: raw["name"].str_or_empty().to_owned().into(),
-		short: raw["short"].str_or_empty().to_owned().into(),
-		parent: raw["parent"].str_or_empty().to_owned().into(),
+		name: raw["name"].shared(),
+		short: raw["short"].shared(),
+		parent: raw["parent"].shared(),
 	})
 }
 
@@ -151,14 +152,8 @@ pub(crate) fn parse_vault_status(raw: &Json) -> VaultStatusRecord {
 		_ => VaultState::None,
 	};
 	let waiting = raw["waiting"].as_obj().and_then(|obj| {
-		let why = obj.get("why")?.as_str().filter(|s| !s.is_empty())?;
-		let names: Vec<SharedString> = obj
-			.get("names")
-			.map(Json::items)
-			.unwrap_or(&[])
-			.iter()
-			.filter_map(|n| n.as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned())))
-			.collect();
+		let why = obj.get("why")?.non_empty()?;
+		let names: Vec<SharedString> = obj.get("names").map(Json::items).unwrap_or(&[]).iter().filter_map(JsonExt::opt_shared).collect();
 		(!names.is_empty()).then(|| VaultWaitingRecord { why: SharedString::from(why.to_owned()), names })
 	});
 	VaultStatusRecord {
@@ -182,7 +177,7 @@ pub(crate) fn parse_general(effective: &Json) -> GeneralSettingsRecord {
 		deadline_reminders: g["deadlineReminders"].as_bool().unwrap_or(true),
 		menu_bar_countdown: g["menuBarCountdown"].as_bool().unwrap_or(true),
 		auto_update: g["autoUpdate"].as_bool().unwrap_or(true),
-		teacher_name: g["teacherName"].as_str().filter(|s| !s.is_empty()).unwrap_or(DEFAULT_TEACHER_NAME).to_owned().into(),
+		teacher_name: g["teacherName"].opt_shared().unwrap_or_else(|| DEFAULT_TEACHER_NAME.into()),
 	}
 }
 
@@ -219,8 +214,7 @@ pub(crate) fn read_boot_launch(app: &Arc<gs_services::App>) -> BootLaunch {
 	let old_setup_plugin = folder_view["oldSetup"]["plugin"].as_bool() == Some(true);
 	let old_setup_codex = folder_view["oldSetup"]["codex"].as_bool() == Some(true);
 	let godspeed_path = folder_view["folder"]
-		.as_str()
-		.filter(|s| !s.is_empty())
+		.non_empty()
 		.map(str::to_owned)
 		.unwrap_or_else(|| app.paths.home.join("godspeed").to_string_lossy().into_owned());
 	let godspeed_dir_short = short_folder(&godspeed_path, &home).into();
@@ -249,8 +243,7 @@ pub(crate) fn read_settings_snapshot(app: &Arc<gs_services::App>) -> Result<Sett
 	let data_dir_short = short_folder(&data_dir, &home);
 	let folder_view = gs_services::app::agent_folder::agent_folder_view(app);
 	let godspeed_path = folder_view["folder"]
-		.as_str()
-		.filter(|s| !s.is_empty())
+		.non_empty()
 		.map(str::to_owned)
 		.unwrap_or_else(|| app.paths.home.join("godspeed").to_string_lossy().into_owned());
 	let godspeed_dir_short = short_folder(&godspeed_path, &home);

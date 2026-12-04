@@ -11,15 +11,14 @@ use std::sync::Arc;
 use gs_base::clock;
 use gs_base::config::Paths;
 use gs_base::ids;
+use gs_base::locks::LockKey;
 use gs_core::messages::input_events::{ChatInput, TurnInput};
 use gs_core::messages::native_messages::SIDE_ANSWER_LEAD;
 use gs_core::messages::role::is_custom;
-use gs_core::study::kept::KeptPart;
 use gs_json::{Json, json, stringify};
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_services::App;
 use gs_services::app::agents::use_runtime;
-use gs_services::turns::lesson_events::{KeptDrop, drop_kept_part};
 use gs_services::turns::turn_service::persist_turn;
 use gs_services::turns::turn_work::lesson_work;
 use gs_services::turns::{answer_approval, every_turn_rules_for, handle_chat_input, is_turn_running};
@@ -191,6 +190,14 @@ async fn a_keep_over_its_cap_poses_its_quiz_and_the_teacher_reads_why_after_his_
 	assert_eq!(fx.lines_sent("keep not stored").len(), 1);
 }
 
+/// What the window wrote when he dropped (or brought back) the analogy of the kept sentence `of` earned.
+fn drop_analogy(app: &App, chat: &str, of: &str, back: bool) {
+	let _held = app.locks.lock(LockKey::Chat(chat));
+	let mut messages = app.stores.chats.get_chat(chat).unwrap()["messages"].as_arr().cloned().unwrap_or_default();
+	messages.push(json!({ "id": ids::uuid(), "role": "custom", "customType": "analogy-drop", "content": "", "display": false, "details": { "of": of, "back": back }, "timestamp": clock::now_ms() }));
+	app.stores.chats.save_messages(chat, &messages).unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dropped_analogy_reaches_the_teacher_once_and_not_when_brought_back() {
 	let fx = Fixture::new();
@@ -199,12 +206,11 @@ async fn a_dropped_analogy_reaches_the_teacher_once_and_not_when_brought_back() 
 	let call = last_quiz(&record);
 	assert_eq!(verdict_of(&record, &call["id"]), json!({ "quizCallId": call["id"], "keep": "shown", "fits": true, "phrase": false }));
 	let of = call["id"].as_str().unwrap();
-	assert_eq!(drop_kept_part(&fx.app, &chat_id, of, KeptPart::Analogy, false), Ok(KeptDrop::NoSuchPart), "not seen before his answer");
 
 	fx.agent.push(vec![pause(), says("Next, how lambda is picked.")]);
 	fx.send(&chat_id, right(of)).await;
 	let approval = fx.approval(&chat_id).await;
-	assert_eq!(drop_kept_part(&fx.app, &chat_id, of, KeptPart::Analogy, false), Ok(KeptDrop::Done), "during the turn");
+	drop_analogy(&fx.app, &chat_id, of, false);
 	assert!(answer_approval(&fx.app, &chat_id, &approval, true, None, None));
 	fx.settled(&chat_id).await;
 	assert!(fx.lines_sent("[Analogy dropped]").is_empty(), "the drop came after this input");
@@ -216,9 +222,9 @@ async fn a_dropped_analogy_reaches_the_teacher_once_and_not_when_brought_back() 
 	fx.turn(&chat_id, text("And then?"), vec![says("Then we split again.")]).await;
 	assert_eq!(fx.lines_sent("[Analogy dropped]").len(), 1, "told once");
 
-	assert_eq!(drop_kept_part(&fx.app, &chat_id, of, KeptPart::Analogy, true), Ok(KeptDrop::Done));
-	assert_eq!(drop_kept_part(&fx.app, &chat_id, of, KeptPart::Analogy, false), Ok(KeptDrop::Done));
-	assert_eq!(drop_kept_part(&fx.app, &chat_id, of, KeptPart::Analogy, true), Ok(KeptDrop::Done));
+	drop_analogy(&fx.app, &chat_id, of, true);
+	drop_analogy(&fx.app, &chat_id, of, false);
+	drop_analogy(&fx.app, &chat_id, of, true);
 	fx.turn(&chat_id, text("One more?"), vec![says("Sure.")]).await;
 	assert_eq!(fx.lines_sent("[Analogy dropped]").len(), 1, "brought back before his input: no new line");
 }

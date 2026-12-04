@@ -1,4 +1,4 @@
-//! The cheat sheet canvas's math, as `canvas-model.ts` has it: each version's pages as artboards on
+//! The cheat sheet canvas's math: each version's pages as artboards on
 //! a plane, newest on the left, and the camera that pans and zooms over them. World units are
 //! points at 100% (a PDF point is 4/3 of one); the screen shows a world point p at
 //! p × zoom + (x, y), the page magnifier's camera.

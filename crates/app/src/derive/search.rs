@@ -1,7 +1,5 @@
-//! Search lessons: scoring, match ranges and grouping by space. Pure logic matching today's
-//! `fuzzyScore` (`src/shared/core/fuzzy.ts`) and `matchLessons` (`lessons-model.ts`), so typed
-//! words rank lessons in the exact same order, then group them by space with the highest-ranked
-//! space first.
+//! Search lessons: scoring, match ranges and grouping by space. Pure: typed words rank
+//! lessons, then the lessons group by space with the highest-ranked space first.
 
 use std::ops::Range;
 
@@ -49,7 +47,7 @@ pub(crate) struct SearchGroup {
 	pub(crate) lessons: Vec<MatchedLesson>,
 }
 
-/// Scores `title` against space-separated `query` tokens, matching `fuzzyScore` in `fuzzy.ts`:
+/// Scores `title` against space-separated `query` tokens:
 /// exact match 100, prefix 60, substring `30 - min(index, 27)`, plus 50 when the joined query
 /// appears verbatim. None when any token is missing; `Some(0)` when `query` is blank.
 pub(crate) fn fuzzy_score(query: &str, title: &str) -> Option<i32> {

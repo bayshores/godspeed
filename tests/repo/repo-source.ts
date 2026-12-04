@@ -12,13 +12,6 @@ import { tsComments, tsTokens } from "./ts-source.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 
-/**
- * The deprecated React screens, their tests and build, and the Tauri shell, which the checks leave
- * out (docs/checks.md). The test and typecheck globs and rust:check's `--exclude gs-shell`
- * name the same set.
- */
-export const OLD_APP = /^(?:src\/|tests\/(?:frontend|shared|perf)\/|tests\/[^/]+\.tsx?$|crates\/shell\/|vite\.config\.ts$)/;
-
 /** A file name: a name with one of these extensions. */
 export const EXTENSION = /\.(?:ts|tsx|js|mjs|cjs|rs|json|jsonl|md|css|html|toml|ya?ml|sh|pen|png|svg|pdf|tex|txt|py|lock|plist|srt|vtt|woff2|gif|mp4|mov)$/;
 const SOURCE = /\.(?:ts|tsx|js|mjs|cjs|rs|css|html|toml|sh|py)$/;
@@ -41,14 +34,14 @@ export type Repo = {
 export const wordsOf = (text: string) => text.match(/[A-Za-z_$][\w$]*/g) ?? [];
 
 /** Text with its `/* */` comments taken out, but not a `/*` inside a string such as `"dist/*.js"`. */
-export function withoutBlockComments(text: string): string {
+function withoutBlockComments(text: string): string {
 	return text.replace(/("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|\/\*[\s\S]*?\*\//g, (_whole, string?: string) => string ?? "");
 }
 
 /** A file's code as the text of its tokens, comments left out, and its comments. Other text files are read whole. */
 function readCode(file: string, text: string): { code: string[]; comments: Comment[] } {
 	if (SCRIPT.test(file)) {
-		const kind = file.endsWith("x") ? ts.ScriptKind.TSX : /\.[mc]?js$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
+		const kind = /\.[mc]?js$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
 		const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
 		return { code: tsTokens(source, source).map((token) => token.getText(source)), comments: tsComments(source).map((comment) => ({ file, ...comment })) };
 	}
@@ -78,7 +71,7 @@ export function readRepo(): Repo {
 
 /**
  * Whether a file path written in a doc or a comment of `from` leads somewhere: a file or folder of
- * the repo, from the top, from `from`'s folder or as the end of one (`lib/api.ts`); or a path the
+ * the repo, from the top, from `from`'s folder or as the end of one (`app/src/bridge.rs`); or a path the
  * code writes whole (`.godspeed/setup-spaces.md`); or a file the code names that the repo does not
  * hold, a data file. A repo file of that name in another folder means the path is stale.
  */

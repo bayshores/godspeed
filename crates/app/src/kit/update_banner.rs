@@ -1,6 +1,6 @@
-//! `v0.6.83` `.lh-popup` auto-updater corner banner (`UpdateBanner`), restart confirmation dialog
-//! while a teacher turn is running, and shared update status copy used by Settings -> General.
-//! Uses `tokens.bar.*` dark pop-up tones and DotGothic16 download progress percentage.
+//! Auto-updater corner pop-up banner, restart confirmation dialog while a teacher
+//! turn is running, and shared update status copy used by Settings -> General. Uses `tokens.bar.*`
+//! dark pop-up tones and DotGothic16 download progress percentage.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -45,7 +45,7 @@ pub(crate) struct UpdateBannerModel {
 	pub(crate) on_restart: OnAction,
 }
 
-/// Draws the `.lh-popup` update corner card while downloading or once downloaded and ready.
+/// Draws the update corner pop-up card while downloading or once downloaded and ready.
 pub(crate) fn update_banner(model: UpdateBannerModel, max_w: Pixels, cx: &App) -> Option<AnyElement> {
 	let ready = match model.snapshot.status {
 		UpdateStatus::Downloaded => true,

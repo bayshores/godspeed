@@ -3,11 +3,11 @@
 //! wider than their column scroll horizontally; wide inline formulas scale down smoothly to fit.
 //! One that cannot be laid out shows as the LaTeX it was written as.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use gpui_kit::component::text::{
 	InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView, markdown_ast,
@@ -15,6 +15,7 @@ use gpui_kit::component::text::{
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Pixels, SharedString, TestSupportExt as _, WeakEntity, Window, canvas, div, px};
 
+use super::bold_mark::{BoldSpans, on_bold_band};
 use super::repair::{repair_math_for_display, transform_math_delimiters};
 use crate::math::{Formula, Laid, Placement, lay_out};
 
@@ -35,11 +36,12 @@ impl MathTally {
 	}
 }
 
-/// `view` with its math drawn, and what became of each formula noted in `tally`. When `width` is
+/// `view` with its math drawn, and what became of each formula noted in `tally`. A formula in a
+/// line that lies in one of `bold`'s spans is drawn on the highlighter band. When `width` is
 /// supplied, inline formulas scale to stay inside that measured column width. `owner` keeps scroll
 /// element ids distinct across passages in the same window.
-pub(crate) fn with_math(view: TextView, tally: &Arc<MathTally>, width: Option<Arc<AtomicU32>>, owner: u64) -> TextView {
-	view.plugin(InlineMath { tally: tally.clone(), width, owner }).plugin(DisplayMath { tally: tally.clone(), owner })
+pub(crate) fn with_math(view: TextView, tally: &Arc<MathTally>, bold: &Arc<BoldSpans>, width: Option<Arc<AtomicU32>>, owner: u64) -> TextView {
+	view.plugin(InlineMath { tally: tally.clone(), bold: bold.clone(), width, owner }).plugin(DisplayMath { tally: tally.clone(), owner })
 }
 
 /// A column's measured width, kept under `key` across frames, for `width_sensor` to write and
@@ -94,12 +96,48 @@ pub(crate) fn fitted_math<T: 'static>(key: &str, text: impl Into<SharedString>, 
 	div().w_full().min_w_0().child(width_sensor(width.clone(), owner)).child(math_line_within(ElementId::Name(key.to_owned().into()), text, width))
 }
 
+/// Maximum cached display-prepared math strings kept across frames.
+const MAX_PREPARED_MATH: usize = 512;
+
+#[derive(Default)]
+struct PreparedMathCache {
+	tick: u64,
+	entries: HashMap<String, (u64, SharedString)>,
+}
+
+impl PreparedMathCache {
+	fn get_or_prepare(&mut self, raw: &str) -> SharedString {
+		self.tick = self.tick.wrapping_add(1);
+		let tick = self.tick;
+		if let Some((last_used, prepared)) = self.entries.get_mut(raw) {
+			*last_used = tick;
+			return prepared.clone();
+		}
+		let prepared: SharedString = transform_math_delimiters(&repair_math_for_display(raw)).into();
+		if self.entries.len() >= MAX_PREPARED_MATH
+			&& let Some(oldest_key) = self.entries.iter().min_by_key(|(_, (used, _))| *used).map(|(k, _)| k.clone())
+		{
+			self.entries.remove(&oldest_key);
+		}
+		self.entries.insert(raw.to_owned(), (tick, prepared.clone()));
+		prepared
+	}
+}
+
+/// Applies display-only math recovery and legacy delimiter conversion with a bounded LRU cache so
+/// per-frame `math_line` / `fitted_math` renders never re-run Markdown/RaTeX scans on unchanged text.
+fn prepare_math_markdown(raw: &str) -> SharedString {
+	static CACHE: OnceLock<Mutex<PreparedMathCache>> = OnceLock::new();
+	let cache = CACHE.get_or_init(|| Mutex::new(PreparedMathCache::default()));
+	cache.lock().unwrap_or_else(PoisonError::into_inner).get_or_prepare(raw)
+}
+
 fn line_with_math(id: ElementId, raw: SharedString, width: Option<Arc<AtomicU32>>) -> TextView {
 	let mut hasher = DefaultHasher::new();
 	id.hash(&mut hasher);
 	let owner = hasher.finish();
-	let prepared = transform_math_delimiters(&repair_math_for_display(raw.as_ref()));
-	with_math(TextView::markdown(id, prepared), &Arc::default(), width, owner)
+	let prepared = prepare_math_markdown(raw.as_ref());
+	with_math(TextView::markdown(id, prepared), &Arc::default(), &Arc::default(), width, owner)
 }
 
 /// Lays a formula out and notes how it went. The node's text stays the formula's source with its
@@ -117,6 +155,7 @@ const DISPLAY: &str = "display-math";
 
 struct InlineMath {
 	tally: Arc<MathTally>,
+	bold: Arc<BoldSpans>,
 	width: Option<Arc<AtomicU32>>,
 	owner: u64,
 }
@@ -143,13 +182,13 @@ impl MarkdownPlugin for InlineMath {
 		formula_node(INLINE, &math.value, Placement::Inline, node, cx, &self.tally)
 	}
 
-	fn render_inline(&self, node: &MarkdownNode, context: &InlineRenderContext, window: &mut Window, _: &mut App) -> Option<InlineElement> {
+	fn render_inline(&self, node: &MarkdownNode, context: &InlineRenderContext, window: &mut Window, cx: &mut App) -> Option<InlineElement> {
 		// Without an element the view shows the node's text, the formula's source.
 		let laid = node.data::<Result<Laid, String>>()?.as_ref().ok()?;
 		let place = node.source_range().map_or(0, |r| r.start);
 		let formula = Formula::fitting(laid.clone(), context.font_size(), self.max_width(window), context.text_style().color, self.owner, place);
-		let baseline = formula.baseline();
-		Some(InlineElement::new(formula).with_baseline(baseline))
+		let (height, baseline) = (formula.box_height(), formula.baseline());
+		Some(on_bold_band(formula, height, baseline, self.bold.band(node), context, window, cx))
 	}
 }
 
@@ -190,5 +229,22 @@ impl MarkdownPlugin for DisplayMath {
 			.py_1()
 			.child(div().flex_none().min_w_full().flex().justify_center().child(drawn))
 			.test_support()
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn prepared_math_cache_memoizes_and_bounds_entries() {
+		let mut cache = PreparedMathCache::default();
+		let first = cache.get_or_prepare(r"\(x^2 + 1\)");
+		let second = cache.get_or_prepare(r"\(x^2 + 1\)");
+		assert_eq!(first, second);
+		for i in 0..(MAX_PREPARED_MATH + 20) {
+			let _ = cache.get_or_prepare(&format!("$x_{i}$"));
+		}
+		assert_eq!(cache.entries.len(), MAX_PREPARED_MATH);
 	}
 }

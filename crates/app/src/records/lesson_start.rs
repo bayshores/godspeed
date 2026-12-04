@@ -1,4 +1,4 @@
-//! Shared lesson start contract (`use-lesson-start.ts`): one place that creates or reopens every
+//! Shared lesson start contract: one place that creates or reopens every
 //! kind of lesson through `gs_services` with a single in-flight guard and error state.
 
 use std::sync::Arc;

@@ -1,4 +1,4 @@
-//! Parity with src/shared/core/search.ts (tests/golden/search.json, recorded from the Node server): passages, places, snippets, MiniSearch hits with their exact scores, fusion
+//! The recorded cases of tests/golden/search.json: passages, places, snippets, MiniSearch hits with their exact scores, fusion
 //! and vector ranking.
 
 use gs_json::{Json, parse};

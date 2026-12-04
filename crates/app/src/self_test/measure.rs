@@ -201,7 +201,7 @@ impl Walk {
 }
 
 /// Writes `line` on stdout at once.
-#[expect(clippy::disallowed_methods, reason = "the measure run's lines are its output, read on stdout; this program is not the desktop shell, whose protocol stdout is")]
+#[expect(clippy::disallowed_methods, reason = "the measure run's lines are its output, read on stdout")]
 fn say(line: &str) {
 	let mut out = std::io::stdout().lock();
 	if let Err(err) = writeln!(out, "measure: {line}").and_then(|()| out.flush()) {

@@ -31,7 +31,7 @@ import {
 	stageSharedResources,
 } from "./gpui-package-common.mjs";
 
-const ICON_PNG = path.join(REPO_ROOT, "crates", "shell", "icons", "icon.png");
+const ICON_PNG = path.join(REPO_ROOT, "crates", "app", "package", "icons", "icon.png");
 
 /** The tools the Tauri bundler (2.10.4) built its AppImage with, pinned by hash. */
 export const APPIMAGE_TOOLS = {
@@ -169,7 +169,7 @@ async function main(argv) {
 	const names = gpuiAssetNames("linux", version);
 	const appImageName = names.files.find((f) => f.name.endsWith(".AppImage"))?.name;
 	const debName = names.files.find((f) => f.name.endsWith(".deb"))?.name;
-	const binary = resolveBinary(flags.binary, { platform: "linux", arch: "x64" });
+	const binary = resolveBinary(flags.binary, { platform: "linux" });
 
 	fs.mkdirSync(flags.out, { recursive: true });
 	fs.mkdirSync(flags.work, { recursive: true });

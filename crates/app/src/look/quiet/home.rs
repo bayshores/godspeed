@@ -1,8 +1,8 @@
-//! `v0.6.83` Home (`/`): `.lh-page` column (`max_w 1460`, `pt 40`, `gap 24`), left-aligned
-//! `64 px`/`44 px` Literata Light `"godspeed"` title beside the 7-day studied summary and `.lh-well`
-//! study box, followed by `.lh-sheet` cards: featured Next deadline sheet with solid space-color
-//! DotGothic16 count block flush on its edge, Deadlines week sheet beside Your spaces sheet at
-//! equal height, and Continue beside Work on next at equal height.
+//! Home (`/`): centered page column (`max_w 1460`, `pt 40`, `gap 24`), left-aligned `64 px`/`44 px`
+//! Literata Light `"godspeed"` title beside the 7-day studied summary and study box well, followed
+//! by sheet cards: featured Next deadline sheet with solid space-color DotGothic16 count block
+//! flush on its edge, Deadlines week sheet beside Your spaces sheet at equal height, and Continue
+//! beside Work on next at equal height.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -146,7 +146,7 @@ fn with_data_body(model: &HomeModel, width: Width, page_w: Pixels, window: &mut 
 	v_flex().id(reg("home:band")).w_full().gap(px(24.)).child(top_band).children(lower).test_support().into_any_element()
 }
 
-/// Featured next-deadline `.lh-sheet` card with solid space-color DotGothic16 count block flush on
+/// Featured next-deadline sheet card with solid space-color DotGothic16 count block flush on
 /// its left edge, title, supporting line + ready chip, and Home's one bright main key.
 fn featured_deadline(model: &HomeModel, column: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	if let Some(key) = &model.shown_outline {
@@ -187,7 +187,7 @@ fn deadlines_sheet(model: &HomeModel, width: Width, card_w: Pixels, window: &mut
 		.into_any_element()
 }
 
-/// Bottom row under deadlines: Continue and Work on next `.lh-sheet` cards side-by-side at equal
+/// Bottom row under deadlines: Continue and Work on next sheet cards side-by-side at equal
 /// height on medium/wide pages, or full-width when only one is present.
 fn lower_cards(model: &HomeModel, width: Width, continue_main: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let cont = continue_card(&model.continue_lessons, &model.frame, continue_main, window, cx);

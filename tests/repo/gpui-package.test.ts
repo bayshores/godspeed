@@ -25,23 +25,11 @@ import { LESSON_CHECKS, resolveSmokeTarget, selfTestVerdict } from "../../script
 import { assetPlan, handOverZip } from "../../scripts/release-assets.mjs";
 import { MAC_MINIMUM_DARWIN } from "../../scripts/release-feeds.mjs";
 
-const repoRoot = path.resolve(import.meta.dirname, "../..");
-
 describe("standalone GPUI packaging templates and naming", () => {
-	it("keeps the gpui app's updater on the feed and key Tauri installs check", () => {
-		const tauri = JSON.parse(fs.readFileSync(path.join(repoRoot, "crates/shell/tauri.conf.json"), "utf8"));
-		const verify = fs.readFileSync(path.join(repoRoot, "crates/app/src/updater/verify.rs"), "utf8");
-		const constant = (name: string) => verify.match(new RegExp(`const ${name}: &str =\\s*"([^"]+)"`))?.[1];
-		assert.equal(constant("DEFAULT_ENDPOINT"), tauri.plugins.updater.endpoints[0]);
-		assert.equal(constant("DEFAULT_PUBKEY"), tauri.plugins.updater.pubkey);
-		assert.equal(tauri.identifier, BUNDLE_ID);
-		assert.equal(tauri.mainBinaryName, APP_NAME);
-	});
-
-	it("matches scripts/release-assets.mjs download names across all four platforms", () => {
+	it("matches scripts/release-assets.mjs download names across all three platforms", () => {
 		const version = "0.7.0";
-		for (const platform of ["mac", "mac-intel", "windows", "linux"]) {
-			const expected = assetPlan(platform, version).map(({ to, updater }) => ({ name: to, updater }));
+		for (const platform of ["mac", "windows", "linux"]) {
+			const expected = assetPlan(platform).map(({ to, updater }) => ({ name: to, updater }));
 			const actual = gpuiAssetNames(platform, version);
 			assert.deepEqual(actual.files, expected, platform);
 			assert.equal(actual.handOverZip, platform === "mac" ? handOverZip(version) : null, platform);
@@ -73,14 +61,14 @@ describe("standalone GPUI packaging templates and naming", () => {
 			stageDir: "C:/build/stage-win",
 			outExe: "C:/build/godspeed-windows-x64-setup.exe",
 			iconPath: "C:/build/stage-win/icon.ico",
-			hooksPath: "C:/repo/crates/shell/nsis/hooks.nsh",
+			hooksPath: "C:/repo/crates/app/package/nsis/hooks.nsh",
 			webView2Setup: "C:/build/MicrosoftEdgeWebview2Setup.exe",
 			installed: [
 				{ name: "godspeed.exe", dir: false },
 				{ name: "models", dir: true },
 			],
 		});
-		assert.ok(nsi.includes('!include "C:\\repo\\crates\\shell\\nsis\\hooks.nsh"'));
+		assert.ok(nsi.includes('!include "C:\\repo\\crates\\app\\package\\nsis\\hooks.nsh"'));
 		assert.ok(nsi.includes("!insertmacro NSIS_HOOK_PREINSTALL"));
 		assert.ok(nsi.includes('VIProductVersion "0.7.0.0"'));
 		assert.ok(nsi.includes('VIAddVersionKey "FileVersion" "0.7.0-rc.1"'));
@@ -172,9 +160,8 @@ describe("standalone GPUI packaging templates and naming", () => {
 	});
 
 	it("parses CLI packaging flags cleanly and rejects unknown flags", () => {
-		const flags = parseCliFlags(["--out", "/tmp/pkg", "--arch", "x64", "--skip-sign", "--skip-dmg", "--dry-run"]);
+		const flags = parseCliFlags(["--out", "/tmp/pkg", "--skip-sign", "--skip-dmg", "--dry-run"]);
 		assert.equal(flags.out, "/tmp/pkg");
-		assert.equal(flags.arch, "x64");
 		assert.equal(flags.skipSign, true);
 		assert.equal(flags.skipDmg, true);
 		assert.equal(flags.dryRun, true);
@@ -220,7 +207,16 @@ describe("standalone GPUI packaging templates and naming", () => {
 		assert.match(selfTestVerdict(lessonFailed, 1) ?? "", /failed 2 check/, "the full self-test excuses no lesson check");
 	});
 
-	it("resolves native libraries from .stage, .dev-resources, and a linked worktree's main checkout", () => {
+	it("keeps the update address, the update key, the app's name and its id on what every released install uses", () => {
+		// What 0.6.83 and earlier installs were built with: they look for updates here, check them
+		// with this key, and the installers replace the app by this name and id.
+		const verify = fs.readFileSync(path.resolve(import.meta.dirname, "../../crates/app/src/updater/verify.rs"), "utf-8");
+		assert.ok(verify.includes('DEFAULT_ENDPOINT: &str = "https://github.com/bayshores/godspeed/releases/latest/download/latest.json"'));
+		assert.ok(verify.includes('"dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENFMjlGNDg1OERGQUJENzMKUldSenZmcU5oZlFwemk0cTZVSzBJaWZWOG0yYTdiUTZLNWxzNy8wWDlwYlUwQ2E4SGRNS29MbVYK"'));
+		assert.deepEqual([APP_NAME, BUNDLE_ID, MIN_MACOS_VERSION], ["godspeed", "com.bayshores.godspeed", "14.0"]);
+	});
+
+	it("resolves native libraries from .stage, then a linked worktree's main checkout", () => {
 		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "godspeed-native-lib-"));
 		try {
 			const mainRepo = path.join(fs.realpathSync(tmp), "main");
@@ -235,20 +231,15 @@ describe("standalone GPUI packaging templates and naming", () => {
 
 			assert.equal(resolveNativeLib("libpdfium.dylib", worktree), null);
 
-			const mainDevLib = path.join(mainRepo, ".dev-resources", "libpdfium.dylib");
-			fs.mkdirSync(path.dirname(mainDevLib), { recursive: true });
-			fs.writeFileSync(mainDevLib, "main-dev");
-			assert.equal(resolveNativeLib("libpdfium.dylib", worktree), mainDevLib);
+			const mainLib = path.join(mainRepo, ".stage", "libpdfium.dylib");
+			fs.mkdirSync(path.dirname(mainLib), { recursive: true });
+			fs.writeFileSync(mainLib, "main");
+			assert.equal(resolveNativeLib("libpdfium.dylib", worktree), mainLib);
 
-			const wtDevLib = path.join(worktree, ".dev-resources", "libpdfium.dylib");
-			fs.mkdirSync(path.dirname(wtDevLib), { recursive: true });
-			fs.writeFileSync(wtDevLib, "wt-dev");
-			assert.equal(resolveNativeLib("libpdfium.dylib", worktree), wtDevLib);
-
-			const wtStageLib = path.join(worktree, ".stage", "libpdfium.dylib");
-			fs.mkdirSync(path.dirname(wtStageLib), { recursive: true });
-			fs.writeFileSync(wtStageLib, "wt-stage");
-			assert.equal(resolveNativeLib("libpdfium.dylib", worktree), wtStageLib);
+			const ownLib = path.join(worktree, ".stage", "libpdfium.dylib");
+			fs.mkdirSync(path.dirname(ownLib), { recursive: true });
+			fs.writeFileSync(ownLib, "own");
+			assert.equal(resolveNativeLib("libpdfium.dylib", worktree), ownLib);
 		} finally {
 			fs.rmSync(tmp, { recursive: true, force: true });
 		}

@@ -38,7 +38,7 @@ const PAD_TOP: f32 = 20.;
 const PAD_BOTTOM: f32 = 24.;
 
 /// Splits a countdown string like `"in 3 days"`, `"5 hours late"`, or `"due now"` into `(num, unit)`
-/// for the flush solid DotGothic16 `CountBlock`.
+/// for the flush solid DotGothic16 count block.
 fn split_left_words(raw: &str) -> (SharedString, SharedString) {
 	let trimmed = raw.trim();
 	let rest = trimmed.strip_prefix("in ").unwrap_or(trimmed);
@@ -151,7 +151,7 @@ fn meter_row(drawn: AnyElement, ready: Option<String>, cx: &App) -> Div {
 	h_flex().w_full().pt(px(18.)).gap(px(12.)).child(div().flex_1().min_w_0().child(drawn)).children(ready.map(|ready| Words::new(ready, Role::Ui, two).named(PAGE, "now-ready")))
 }
 
-/// How far a deadline is as blocks (`DeadlineMarks`), with its words under them.
+/// How far a deadline is as blocks, with its words under them.
 fn marks_row(marks: Div, ready: Option<String>, cx: &App) -> Div {
 	let one = cx.look().tokens.text.one;
 	v_flex().w_full().pt(px(18.)).gap(px(8.)).child(marks).children(ready.map(|ready| Words::new(ready, Role::Ui, one).named(PAGE, "now-ready")))

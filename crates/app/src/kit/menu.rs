@@ -1,8 +1,8 @@
 //! Menus: the app menu, `+` menu, each space's menu, the lesson's More and open-spaces choosers.
 //! Built on `popup`, in bar-dark tones on every theme (including Paper light). A row holds its
-//! words (`MENU_ITEM`: 12 pt sides, 40 pt tall), a space's color square before them where it names
+//! words (12 pt sides, 40 pt tall), a space's color square before them where it names
 //! a space, and at most one thing after them. One notched highlight glides to the row under the
-//! pointer or the arrow keys; none is lit when the menu opens, as in `menu-shell.tsx`, apart from
+//! pointer or the arrow keys; none is lit when the menu opens, apart from
 //! the picked row, which keeps the lit tone and a check.
 
 use std::rc::Rc;
@@ -29,7 +29,7 @@ pub(crate) enum MenuEnd {
 	/// A quiet word.
 	Word(SharedString),
 	/// The row is the one picked now: a check, and the lit row's tone from the moment the menu
-	/// opens, as Tauri's `model-key.tsx` draws it.
+	/// opens.
 	Picked,
 }
 

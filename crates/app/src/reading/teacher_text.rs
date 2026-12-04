@@ -8,12 +8,12 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 
-use gpui_kit::component::text::{RangeHighlight, TextView, TextViewMotion, TextViewState, TextViewStyle};
+use gpui_kit::component::text::{RangeHighlight, RenderedText, TextView, TextViewMotion, TextViewState, TextViewStyle};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, Bounds, Context, ElementId, Entity, EventEmitter, Hsla, Pixels, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, Hsla, Pixels, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, TestSupportExt as _, Window, div, px};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
-use super::bold_mark::bold_ranges;
+use super::bold_mark::{BoldSpans, bold_source_ranges};
 use super::cite::{Source, SourceMarks, number_marks, whole_marks};
 use super::code_copy;
 use super::code_lines;
@@ -73,6 +73,10 @@ pub(crate) struct TeacherText {
 	shown: String,
 	/// True for loaded/persisted passages and after `finish()`; false while actively streaming.
 	finished: bool,
+	/// Current visibility of the stepped streaming cursor, driven by a 530 ms timer task.
+	cursor_lit: bool,
+	/// True while `_cursor_blink` is running.
+	cursor_blinking: bool,
 	/// Whether a code block in it shows line numbers, so its blocks keep their room.
 	numbered: bool,
 	math: Arc<MathTally>,
@@ -87,9 +91,13 @@ pub(crate) struct TeacherText {
 	found: Vec<Range<usize>>,
 	searched: usize,
 	at: Option<usize>,
-	/// Memoized `(shown_len, rendered_len, mark_color, find_count, find_at)` to avoid highlight loops.
-	highlight_sig: Option<(usize, usize, Hsla, usize, Option<usize>)>,
+	/// The bold spans of the parsed source, for the formulas and source marks among them.
+	bold: Arc<BoldSpans>,
+	/// What the highlights were last made from: the parse, the band's and Find's colors and Find's
+	/// place. Setting them tells the view, which tells this text again, so the same ones are set once.
+	highlight_sig: Option<(RenderedText, Hsla, Hsla, Option<usize>)>,
 	reveal: Option<Reveal>,
+	_cursor_blink: Task<()>,
 	_opening: Task<()>,
 	_changes: Subscription,
 	_look: Subscription,
@@ -128,16 +136,15 @@ impl TeacherText {
 			text.highlight(cx);
 			cx.notify();
 		});
-		let _look = cx.observe_global::<Look>(|text, cx| {
-			text.highlight_sig = None;
-			text.highlight(cx);
-		});
-		Self {
+		let _look = cx.observe_global::<Look>(|text, cx| text.highlight(cx));
+		let mut this = Self {
 			state,
 			written: text.to_owned(),
 			numbered: code_lines::wants_room(&shown),
 			shown,
 			finished,
+			cursor_lit: true,
+			cursor_blinking: false,
 			math: Arc::default(),
 			width: Arc::new(AtomicU32::new(0)),
 			sources,
@@ -146,12 +153,58 @@ impl TeacherText {
 			found: Vec::new(),
 			searched: 0,
 			at: None,
+			bold: Arc::default(),
 			highlight_sig: None,
 			reveal,
+			_cursor_blink: Task::ready(()),
 			_opening,
 			_changes,
 			_look,
+		};
+		this.sync_cursor_blink(cx);
+		// A short text is parsed as its view is made, before anything observes it.
+		this.highlight(cx);
+		this
+	}
+
+	/// Runs a 530 ms timer task while streaming so the stepped cursor never drives 60–120 FPS redraws.
+	fn sync_cursor_blink(&mut self, cx: &mut Context<Self>) {
+		if self.finished {
+			self.cursor_lit = true;
+			self.cursor_blinking = false;
+			self._cursor_blink = Task::ready(());
+			return;
 		}
+		if self.cursor_blinking {
+			return;
+		}
+		self.cursor_blinking = true;
+		let started = cx.background_executor().now();
+		let half = Duration::from_millis(STREAM_CURSOR_BLINK_MS / 2);
+		self._cursor_blink = cx.spawn(async move |this, cx| {
+			loop {
+				cx.background_executor().timer(half).await;
+				let keep_going = this
+					.update(cx, |text, cx| {
+						if text.finished {
+							text.cursor_lit = true;
+							text.cursor_blinking = false;
+							return false;
+						}
+						let elapsed_ms = cx.background_executor().now().saturating_duration_since(started).as_millis() as u64;
+						let next = stream_cursor_visible(elapsed_ms, cx.reduce_motion());
+						if text.cursor_lit != next {
+							text.cursor_lit = next;
+							cx.notify();
+						}
+						true
+					})
+					.unwrap_or(false);
+				if !keep_going {
+					break;
+				}
+			}
+		});
 	}
 
 	/// Requests that the owning page open the click-to-enlarge Mermaid diagram modal for `source`.
@@ -170,6 +223,7 @@ impl TeacherText {
 	/// each time, and a mark still being written waits until it is whole.
 	pub(crate) fn push(&mut self, piece: &str, cx: &mut Context<Self>) {
 		self.finished = false;
+		self.sync_cursor_blink(cx);
 		self.written.push_str(piece);
 		let whole = whole_marks(&self.written).to_owned();
 		self.show_marked(&whole, cx);
@@ -188,6 +242,7 @@ impl TeacherText {
 	/// The reply has ended or was stopped: what waited for a mark to close shows as written.
 	pub(crate) fn finish(&mut self, cx: &mut Context<Self>) {
 		self.finished = true;
+		self.sync_cursor_blink(cx);
 		let written = self.written.clone();
 		self.show_marked(&written, cx);
 		cx.notify();
@@ -197,7 +252,6 @@ impl TeacherText {
 	fn show_marked(&mut self, text: &str, cx: &mut Context<Self>) {
 		let (marked, sources) = number_marks(text);
 		let shown = transform_math_delimiters(&marked);
-		self.highlight_sig = None;
 		self.state.update(cx, |state, cx| state.set_text(&shown, cx));
 		self.numbered = code_lines::wants_room(&shown);
 		(self.shown, self.sources) = (shown, sources);
@@ -243,12 +297,16 @@ impl TeacherText {
 		let rendered = self.state.read(cx).rendered_text();
 		let tokens = &cx.look().tokens;
 		let (mark_bg, find_tone) = (tokens.surface.highlight, tokens.status.soon);
-		let sig = (self.shown.len(), rendered.len(), mark_bg, self.found.len(), self.at);
-		if self.highlight_sig == Some(sig) {
+		let sig = (rendered.clone(), mark_bg, find_tone, self.at);
+		if self.highlight_sig.as_ref() == Some(&sig) {
 			return;
 		}
 		self.highlight_sig = Some(sig);
-		let mut highlights: Vec<RangeHighlight> = bold_ranges(&self.shown, rendered.as_str()).into_iter().map(|range| RangeHighlight::new(range, mark_bg)).collect();
+		// The spans are read from the source this parse rendered, so they index it whatever has
+		// streamed in since.
+		let bold = bold_source_ranges(rendered.source());
+		let mut highlights: Vec<RangeHighlight> = bold.iter().filter_map(|span| rendered.range_for_source(span.clone())).map(|range| RangeHighlight::new(range, mark_bg)).collect();
+		self.bold.set(bold);
 		let at = self.at;
 		highlights.extend(
 			self.found
@@ -295,6 +353,7 @@ impl Render for TeacherText {
 		let (owner, numbered) = (cx.entity_id().as_u64(), self.numbered);
 		// The size of the text this passage lies in, which inline code and the cursor are sized from.
 		let body = window.text_style().font_size.to_pixels(window.rem_size());
+		self.bold.select(self.state.read(cx).selected_source_range());
 		let view = with_math(
 			TextView::new(&self.state)
 				.style(prose_view_style(self.numbered, cx))
@@ -304,11 +363,12 @@ impl Render for TeacherText {
 				.inline_code_style(code_lines::inline_style(cx.look().tokens.surface.hover, body))
 				.code_block_actions(move |block, window, cx| div().relative().child(code_copy::actions(owner, block, window, cx)).children(numbered.then(|| code_lines::numbers(block, window, cx)).flatten())),
 			&self.math,
+			&self.bold,
 			Some(self.width.clone()),
 			owner,
 		);
 		let view = view
-			.plugin(SourceMarks(self.marks.clone()))
+			.plugin(SourceMarks { opened: self.marks.clone(), bold: self.bold.clone() })
 			.plugin(MermaidDiagram::new(owner, cx.weak_entity(), self.width.clone(), self.finished));
 		let view = match self.reveal.clone() {
 			Some(reveal) => view.on_reveal(move |bounds, window, cx| reveal(bounds, window, cx)),
@@ -316,13 +376,7 @@ impl Render for TeacherText {
 		};
 		// Blinking block cursor (`0.6em × 1.15em`, `1060ms` stepped blink in `tokens.surface.tint`) while streaming.
 		let cursor = (!self.finished).then(|| {
-			let started = window.use_keyed_state(ElementId::Name(format!("stream-cursor-{owner}").into()), cx, |_, cx| cx.background_executor().now());
-			let reduced = cx.reduce_motion();
-			let elapsed_ms = cx.background_executor().now().saturating_duration_since(*started.read(cx)).as_millis() as u64;
-			if !reduced {
-				window.request_animation_frame();
-			}
-			let lit = stream_cursor_visible(elapsed_ms, reduced);
+			let lit = if cx.reduce_motion() { true } else { self.cursor_lit };
 			let tokens = &cx.look().tokens;
 			let em = f32::from(body);
 			div()

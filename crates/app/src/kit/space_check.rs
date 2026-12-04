@@ -1,5 +1,6 @@
-//! Quiet corner card for background upkeep checks (`EventKind::SpaceChecked`): shows what the
-//! teacher changed in a space, links to Progress or Deadlines, and offers Undo and Close.
+//! The corner card of a space check. Before the check it offers it, with its reasons and the keys
+//! Skip and Run check. After it (`EventKind::SpaceChecked`) it shows what the teacher changed in
+//! the space, links to Progress or Deadlines, and offers Undo and Close.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -12,8 +13,10 @@ use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::OnAction;
 use super::words::{Role, Words};
 use super::{ctl, reg};
-use crate::derive::space_dialog::{SpaceCheckCard, card_lines};
+use super::lesson::approvals::weight_title;
+use crate::derive::space_dialog::{SpaceCheckCard, SpaceCheckOffer, card_lines};
 use crate::look::ActiveLook as _;
+use gs_core::spaces::work_weight::WeightTier;
 
 /// Visual state of a SpaceCheck corner card.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,7 +38,7 @@ pub(crate) struct SpaceCheckView {
 	pub(crate) on_close: OnAction,
 }
 
-/// Renders `v0.6.83` SpaceCheck corner pop-up (`292 px` wide, `.lh-popup` bar-dark surface).
+/// Renders the SpaceCheck corner pop-up (`292 px` wide, bar-dark surface).
 pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
@@ -118,6 +121,63 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 		.child(open_body)
 		.children(err)
 		.child(h_flex().w_full().justify_end().child(undo_btn))
+		.test_support()
+		.into_any_element()
+}
+
+/// Everything the corner card needs to offer one space check.
+pub(crate) struct SpaceCheckOfferView {
+	pub(crate) offer: SpaceCheckOffer,
+	/// Run check or Skip is on its way to the services.
+	pub(crate) busy: bool,
+	pub(crate) error: Option<SharedString>,
+	pub(crate) on_skip: OnAction,
+	pub(crate) on_run: OnAction,
+}
+
+/// Renders the offer of a space check: its title and weight, up to three reasons, Skip and Run check.
+pub(crate) fn space_check_offer_card(view: SpaceCheckOfferView, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
+	let rim = (bar.rim != bar.fill).then_some(bar.rim);
+	let tier_ink = if view.offer.tier == WeightTier::Heavy { bar.wrong } else { bar.muted };
+	let head = h_flex()
+		.w_full()
+		.items_start()
+		.justify_between()
+		.gap(px(8.))
+		.child(div().flex_1().min_w_0().child(Words::new(view.offer.title.clone(), Role::Key, bar.ink).named("space-notice", "title").wraps()))
+		.child(Words::new(weight_title(view.offer.tier), Role::Key, tier_ink).named("space-notice", "weight"));
+	let scope = (!view.offer.scope.is_empty()).then(|| Words::new(view.offer.scope.clone(), Role::Ui, bar.muted).named("space-notice", "scope").wraps());
+	let (shown, more) = card_lines(&view.offer.reasons);
+	let reasons = shown.iter().enumerate().map(|(at, line)| Words::new(line.clone(), Role::Ui, bar.ink).named("space-notice", &format!("reason-{at}")).wraps());
+	let more_el = (more > 0).then(|| Words::new(format!("and {more} more"), Role::Ui, bar.muted).named("space-notice", "more"));
+	let err = view.error.map(|msg| Words::new(msg, Role::Ui, bar.wrong).named("space-notice", "error").wraps());
+
+	let mut skip = dialog::plain_key("space-notice", "skip", "Skip", cx);
+	let mut run = dialog::main_key("space-notice", "run", "Run check", cx);
+	if view.busy {
+		skip = skip.opacity(0.5);
+		run = run.opacity(0.5);
+	} else {
+		let (on_skip, on_run) = (view.on_skip, view.on_run);
+		skip = skip.on_click(move |_, window, cx| on_skip(window, cx));
+		run = run.on_click(move |_, window, cx| on_run(window, cx));
+	}
+
+	v_flex()
+		.id(reg("space-notice"))
+		.relative()
+		.w(px(292.))
+		.p(px(14.))
+		.gap(px(8.))
+		.occlude()
+		.child(pixel::stepped_popup_backdrop(bar.fill, rim, [SHEET_STEP; 4]))
+		.child(head)
+		.children(scope)
+		.child(v_flex().w_full().gap(px(4.)).children(reasons).children(more_el))
+		.children(err)
+		.child(h_flex().w_full().justify_end().gap(px(8.)).child(skip).child(run))
 		.test_support()
 		.into_any_element()
 }

@@ -5,7 +5,7 @@ use gs_media::png::provider_safe_png;
 use image::ImageEncoder;
 use pdfium_render::prelude::{PdfMatrix, PdfPage, PdfPageObject, PdfPageObjectCommon, PdfPageObjectsCommon, PdfPageXObjectFormObject, PdfQuadPoints, PdfRenderConfig};
 
-use crate::open::{open, open_resolved, page, page_count, page_size};
+use crate::open::{page, page_count, page_size};
 use crate::recolor::{PixelBox, recolor};
 use crate::worker::Pdf;
 
@@ -44,34 +44,41 @@ impl Pdf {
 	pub async fn render_pdf_pages(&self, file: &Path, pages: &[i64], dpi: Option<f64>) -> Result<Vec<RenderedPdfPage>, String> {
 		let (file, pages) = (file.to_owned(), pages.to_vec());
 		let scale = dpi.unwrap_or(DEFAULT_DPI) / 72.0;
-		self.run(move |pdfium| {
-			let doc = open_resolved(pdfium, &file)?;
-			let count = i64::from(page_count(&doc));
-			let mut out = Vec::new();
-			for number in pages.into_iter().filter(|n| (1..=count).contains(n)) {
-				let number = number as u32;
-				let page = page(&doc, number)?;
-				let (width, height) = page_size(&page);
-				let (width, height) = ((width * scale).ceil(), (height * scale).ceil());
-				let drawn = width >= 1.0 && height >= 1.0;
-				let width = if width >= 1.0 { width } else { DEFAULT_SIDES.0 };
-				let height = if height >= 1.0 { height } else { DEFAULT_SIDES.1 };
-				if width * height * 4.0 > MAX_BYTES {
-					return Err("Create skia surface failed".to_owned());
+		let bitmaps = self
+			.run(move |pdfium, cache| {
+				let doc = cache.open_resolved(pdfium, &file)?;
+				let count = i64::from(page_count(doc));
+				let mut out = Vec::new();
+				for number in pages.into_iter().filter(|n| (1..=count).contains(n)) {
+					let number = number as u32;
+					let page = page(doc, number)?;
+					let (width, height) = page_size(&page);
+					let (width, height) = ((width * scale).ceil(), (height * scale).ceil());
+					let drawn = width >= 1.0 && height >= 1.0;
+					let width = if width >= 1.0 { width } else { DEFAULT_SIDES.0 };
+					let height = if height >= 1.0 { height } else { DEFAULT_SIDES.1 };
+					if width * height * 4.0 > MAX_BYTES {
+						return Err("Create skia surface failed".to_owned());
+					}
+					let rgba = if drawn {
+						let config = PdfRenderConfig::new().set_target_size(width as i32, height as i32);
+						let bitmap = page.render_with_config(&config).map_err(|e| format!("Page {number} could not be rendered: {e}"))?;
+						bitmap.as_image().map_err(|e| format!("Page {number} could not be read back: {e}"))?.to_rgba8()
+					} else {
+						// pdf.js paints only the white paper on a canvas the page does not fit.
+						image::RgbaImage::from_pixel(width as u32, height as u32, image::Rgba([255; 4]))
+					};
+					out.push((number, rgba));
 				}
-				let rgba = if drawn {
-					let config = PdfRenderConfig::new().set_target_size(width as i32, height as i32);
-					let bitmap = page.render_with_config(&config).map_err(|e| format!("Page {number} could not be rendered: {e}"))?;
-					bitmap.as_image().map_err(|e| format!("Page {number} could not be read back: {e}"))?.to_rgba8()
-				} else {
-					// pdf.js paints only the white paper on a canvas the page does not fit.
-					image::RgbaImage::from_pixel(width as u32, height as u32, image::Rgba([255; 4]))
-				};
-				out.push(RenderedPdfPage { page: number, png: encode(&rgba)? });
-			}
-			Ok(out)
+				Ok(out)
+			})
+			.await?;
+		// Keep PNG compression off the single global pdfium thread.
+		gs_base::tasks::spawn_blocking("pdf", move || {
+			bitmaps.into_iter().map(|(page, rgba)| Ok(RenderedPdfPage { page, png: encode(&rgba)? })).collect()
 		})
 		.await
+		.map_err(|e| format!("Pages could not be encoded: {e}"))?
 	}
 
 	/// The `crop` of page `number` as a PNG about `width` pixels wide. With an `ink`, the piece is
@@ -83,9 +90,9 @@ impl Pdf {
 			return Err(format!("Page {number} has no such piece."));
 		}
 		let (mut rgba, pictures) = self
-			.run(move |pdfium| {
-				let doc = open(pdfium, &file)?;
-				let page = page(&doc, number)?;
+			.run(move |pdfium, cache| {
+				let doc = cache.open(pdfium, &file)?;
+				let page = page(doc, number)?;
 				let (points_w, points_h) = page_size(&page);
 				if points_w < 1.0 || points_h < 1.0 {
 					return Err(format!("Page {number} has no such piece."));

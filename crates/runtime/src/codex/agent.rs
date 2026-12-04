@@ -1,7 +1,7 @@
 //! One `codex app-server` and its threads: each godspeed session is one thread. Notifications
 //! and requests are routed to their thread's session by thread id.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use gs_base::config::VERSION;
@@ -12,13 +12,16 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::wire::{self, Item, Note, ServerRequest, TurnStatus};
 use crate::event::{End, Part, SessionEvent, ToolReply, Verdict};
-use crate::jsonrpc::{Incoming, Rpc, UNKNOWN_METHOD};
+use crate::jsonrpc::{Incoming, Rpc, RpcAsk, Taken, UNKNOWN_METHOD, finish_request};
 use crate::models::Model;
 use crate::pending::Pending;
 use crate::pipes::{self, Reader, Started};
 use crate::session::{Session, SessionSpec, Trouble};
 
 const LABEL: &str = "codex app-server";
+
+/// Cap on remembered cancelled `thread/start` request ids waiting for a late reply to unsubscribe.
+const CANCELLED_OPENS_MAX: usize = 64;
 
 pub(crate) struct Connection {
 	state: Arc<State>,
@@ -30,6 +33,8 @@ struct State {
 	threads: Mutex<HashMap<String, Arc<Thread>>>,
 	/// Sign-ins waiting to end, by login id.
 	logins: Pending<String, ()>,
+	/// Cancelled `thread/start` RPC ids so a late reply can still be unsubscribed.
+	cancelled_opens: Mutex<VecDeque<u64>>,
 	trouble: Trouble,
 }
 
@@ -68,7 +73,13 @@ impl Connection {
 	/// Starts talking to an app-server on `started`'s pipes and waits for its handshake. A refused
 	/// sign-in is told to `trouble`.
 	pub async fn start(started: Started, trouble: Trouble) -> Result<Arc<Connection>, String> {
-		let state = Arc::new(State { rpc: Rpc::new(pipes::writer(LABEL, started.writer)), threads: Mutex::new(HashMap::new()), logins: Pending::new(), trouble });
+		let state = Arc::new(State {
+			rpc: Rpc::new(pipes::writer(LABEL, started.writer)),
+			threads: Mutex::new(HashMap::new()),
+			logins: Pending::new(),
+			cancelled_opens: Mutex::new(VecDeque::new()),
+			trouble,
+		});
 		let (reading, ending) = (state.clone(), state.clone());
 		let reader = pipes::serve(LABEL, started.reader, started.process, move |line| reading.take(&line), move |why| ending.end(why));
 		let connection = Arc::new(Connection { state, reader });
@@ -83,14 +94,30 @@ impl Connection {
 
 	/// Starts a thread, or resumes the one `spec.resume` names.
 	pub async fn open(self: &Arc<Self>, spec: SessionSpec) -> Result<Session, String> {
-		let rpc = &self.state.rpc;
-		let result = match &spec.resume {
-			Some(thread) => rpc.request(wire::THREAD_RESUME, wire::thread_resume(thread, &spec)).await?,
-			None => rpc.request(wire::THREAD_START, wire::thread_start(&spec)).await?,
+		let (method, params) = match &spec.resume {
+			Some(thread) => (wire::THREAD_RESUME, wire::thread_resume(thread, &spec)),
+			None => (wire::THREAD_START, wire::thread_start(&spec)),
 		};
-		let id = wire::thread_id(&result).ok_or("Codex started a thread without an id")?;
+		let (request_id, answer) = self.state.rpc.send_request(method, params)?;
+		let mut guard = OpenGuard { state: self.state.clone(), request_id, answer, thread_id: spec.resume.clone(), armed: true };
+		let result = match finish_request(method, &mut guard.answer).await {
+			Ok(result) => result,
+			Err(err) => {
+				// Codex itself refused or the connection closed; nothing was opened to unsubscribe.
+				guard.armed = false;
+				return Err(err);
+			}
+		};
+		let id = match wire::thread_id(&result) {
+			Some(id) => id,
+			None => {
+				guard.armed = false;
+				return Err("Codex started a thread without an id".to_owned());
+			}
+		};
 		let (events, rx) = mpsc::unbounded_channel();
 		self.state.threads.lock().insert(id.clone(), Arc::new(Thread { events, turn: Mutex::new(Turn::default()), model: Mutex::new(None), effort: Mutex::new(spec.effort) }));
+		guard.armed = false;
 		Ok(Session::new(id.clone(), rx, crate::session::Link::Codex(ThreadLink { connection: self.clone(), id })))
 	}
 
@@ -101,7 +128,19 @@ impl Connection {
 	pub async fn login_start(&self) -> Result<CodexLogin, String> {
 		let result = self.state.rpc.request(wire::LOGIN_START, wire::login_start()).await?;
 		let (id, url) = wire::login_started(&result).ok_or("Codex started a sign-in without a page to open")?;
-		let ended = self.state.logins.ask(id.clone())?;
+		let wait = self.state.logins.ask(id.clone())?;
+		let (mut tx, ended) = oneshot::channel();
+		tasks::detach(LABEL, async move {
+			tokio::select! {
+				biased;
+				() = tx.closed() => {}
+				answer = wait => {
+					if let Ok(answer) = answer {
+						let _ = tx.send(answer);
+					}
+				}
+			}
+		});
 		Ok(CodexLogin { id, url, ended })
 	}
 
@@ -171,13 +210,39 @@ impl ThreadLink {
 		if self.connection.state.threads.lock().remove(&self.id).is_none() {
 			return;
 		}
-		let state = self.connection.state.clone();
-		let id = self.id.clone();
-		tasks::detach(LABEL, async move {
-			if let Err(err) = state.rpc.request(wire::THREAD_UNSUBSCRIBE, wire::thread_unsubscribe(&id)).await {
-				eprintln!("[{LABEL}] closing thread {id}: {err}");
+		self.connection.state.detach_unsubscribe(self.id.clone());
+	}
+}
+
+/// Cleans up a Codex thread open if cancelled or timed out before a `Session` takes ownership.
+struct OpenGuard {
+	state: Arc<State>,
+	request_id: u64,
+	answer: RpcAsk,
+	thread_id: Option<String>,
+	armed: bool,
+}
+
+impl Drop for OpenGuard {
+	fn drop(&mut self) {
+		if !self.armed {
+			return;
+		}
+		if self.thread_id.is_none() {
+			// Record before cancelling so a concurrent reply seeing a closed receiver still unsubscribes.
+			self.state.note_cancelled_open(self.request_id);
+			if let Some(ans) = self.answer.cancel() {
+				self.state.take_cancelled_open(self.request_id);
+				if let Ok(Ok(result)) = ans {
+					self.thread_id = wire::thread_id(&result);
+				}
 			}
-		});
+		} else {
+			let _ = self.answer.cancel();
+		}
+		if let Some(id) = self.thread_id.take() {
+			self.state.detach_unsubscribe(id);
+		}
 	}
 }
 
@@ -186,11 +251,49 @@ impl State {
 		self.threads.lock().get(id).cloned()
 	}
 
+	fn note_cancelled_open(&self, id: u64) {
+		let mut cancelled = self.cancelled_opens.lock();
+		if cancelled.len() >= CANCELLED_OPENS_MAX {
+			cancelled.pop_front();
+		}
+		cancelled.push_back(id);
+	}
+
+	fn take_cancelled_open(&self, id: u64) -> bool {
+		let mut cancelled = self.cancelled_opens.lock();
+		if let Some(at) = cancelled.iter().position(|seen| *seen == id) {
+			cancelled.remove(at);
+			true
+		} else {
+			false
+		}
+	}
+
+	fn detach_unsubscribe(self: &Arc<Self>, id: String) {
+		let state = self.clone();
+		tasks::detach(LABEL, async move {
+			if let Err(err) = state.rpc.request(wire::THREAD_UNSUBSCRIBE, wire::thread_unsubscribe(&id)).await {
+				eprintln!("[{LABEL}] closing thread {id}: {err}");
+			}
+		});
+	}
+
 	fn take(self: &Arc<Self>, line: &str) {
-		match self.rpc.take(line) {
-			None => {}
-			Some(Incoming::Notification { method, params }) => self.on_note(wire::note(&method, &params)),
-			Some(Incoming::Request { id, method, params }) => self.on_request(id, &method, &params),
+		match self.rpc.take_line(line) {
+			Taken::Handled => {}
+			Taken::Incoming(Incoming::Notification { method, params }) => self.on_note(wire::note(&method, &params)),
+			Taken::Incoming(Incoming::Request { id, method, params }) => self.on_request(id, &method, &params),
+			Taken::Unmatched { id, result } => {
+				if self.take_cancelled_open(id) {
+					if let Ok(result) = result
+						&& let Some(thread_id) = wire::thread_id(&result)
+					{
+						self.detach_unsubscribe(thread_id);
+					}
+				} else {
+					eprintln!("[jsonrpc] an answer to no request: {id}");
+				}
+			}
 		}
 	}
 
@@ -309,10 +412,18 @@ impl State {
 	fn end(&self, why: &str) {
 		eprintln!("[{LABEL}] stopped: {why}");
 		self.rpc.close();
+		self.cancelled_opens.lock().clear();
 		let why = format!("Codex stopped: {why}");
 		for (_, thread) in self.threads.lock().drain() {
 			let _ = thread.events.send(SessionEvent::Ended(End::Failed(why.clone())));
 		}
 		self.logins.close(&why);
+	}
+}
+
+#[cfg(test)]
+impl Connection {
+	pub(crate) fn pending_counts(&self) -> (usize, usize, usize) {
+		(self.state.rpc.pending_len(), self.state.threads.lock().len(), self.state.logins.len())
 	}
 }

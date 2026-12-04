@@ -16,6 +16,7 @@ pub mod agent_health;
 pub mod agent_login;
 pub mod agent_memory;
 pub mod agent_models;
+mod agent_picks;
 pub mod agent_rules;
 pub mod agent_update;
 pub mod agents;
@@ -58,8 +59,6 @@ pub struct MiscState {
 	pages: Mutex<VecDeque<(String, Arc<Vec<u8>>)>>,
 	/// Drawn pieces of cited PDF pages, held by their size.
 	pieces: Mutex<reading_pages::PieceCache>,
-	/// Where quoted words sit on cited PDF pages, oldest first.
-	pub(crate) quote_boxes: Mutex<VecDeque<(String, Json)>>,
 	/// The page the window shows, as it last said.
 	pub(crate) window_page: Mutex<Option<window_page::WindowPage>>,
 	/// Poked when a settings section is saved, so the menu bar countdown reads its switch again.

@@ -1,5 +1,5 @@
-//! `v0.6.83` `"Start from facts"` modal dialog built on `kit::dialog::draw`: filters graph
-//! propositions and toggles selection with crisp `2 px` checkboxes on the dialog surface.
+//! `"Start from facts"` modal dialog built on `kit::dialog::draw`: filters graph propositions and
+//! toggles selection with crisp `2 px` checkboxes on the dialog surface.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};

@@ -1,5 +1,4 @@
-//! Time left to a deadline in words, ported from today's Home (`countLeft` in
-//! `home-page-model.ts`), with its tests.
+//! Time left to a deadline in words.
 
 use gs_base::time::{DAY_MS, HOUR_MS, MINUTE_MS, parse_date};
 use gs_core::spaces::today_note::local_day;

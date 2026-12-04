@@ -13,11 +13,13 @@ pub struct Route {
 	pub body: Vec<u8>,
 	/// Sent as Content-Length instead of the body's size (the body is then cut short).
 	pub content_length: Option<usize>,
+	/// Send with `Transfer-Encoding: chunked` and no `Content-Length`.
+	pub chunked: bool,
 }
 
 impl Route {
 	pub fn ok(content_type: &str, body: &[u8]) -> Route {
-		Route { status: 200, reason: "OK".into(), headers: vec![("Content-Type".into(), content_type.into())], body: body.to_vec(), content_length: None }
+		Route { status: 200, reason: "OK".into(), headers: vec![("Content-Type".into(), content_type.into())], body: body.to_vec(), content_length: None, chunked: false }
 	}
 
 	pub fn redirect(location: &str) -> Route {
@@ -89,14 +91,29 @@ async fn answer(stream: TcpStream, route: Arc<impl Fn(&str) -> Option<Route>>, l
 	}
 	log.lock().unwrap().push(Seen { path: path.clone(), headers });
 
-	let route = route(&path).unwrap_or_else(|| Route { status: 404, reason: "Not Found".into(), headers: vec![("Content-Type".into(), "text/plain".into())], body: b"no such fixture".to_vec(), content_length: None });
-	let mut head = format!("HTTP/1.1 {} {}\r\nConnection: close\r\nContent-Length: {}\r\n", route.status, route.reason, route.content_length.unwrap_or(route.body.len()));
+	let route = route(&path).unwrap_or_else(|| Route { status: 404, reason: "Not Found".into(), headers: vec![("Content-Type".into(), "text/plain".into())], body: b"no such fixture".to_vec(), content_length: None, chunked: false });
+	let length_header = if route.chunked {
+		"Transfer-Encoding: chunked\r\n".to_owned()
+	} else {
+		format!("Content-Length: {}\r\n", route.content_length.unwrap_or(route.body.len()))
+	};
+	let mut head = format!("HTTP/1.1 {} {}\r\nConnection: close\r\n{length_header}", route.status, route.reason);
 	for (name, value) in &route.headers {
 		head.push_str(&format!("{name}: {value}\r\n"));
 	}
 	head.push_str("\r\n");
 	let mut stream = reader.into_inner();
 	let _ = stream.write_all(head.as_bytes()).await;
-	let _ = stream.write_all(&route.body).await;
+	if route.chunked {
+		for piece in route.body.chunks(64 * 1024) {
+			let header = format!("{:x}\r\n", piece.len());
+			if stream.write_all(header.as_bytes()).await.is_err() || stream.write_all(piece).await.is_err() || stream.write_all(b"\r\n").await.is_err() {
+				break;
+			}
+		}
+		let _ = stream.write_all(b"0\r\n\r\n").await;
+	} else {
+		let _ = stream.write_all(&route.body).await;
+	}
 	let _ = stream.shutdown().await;
 }

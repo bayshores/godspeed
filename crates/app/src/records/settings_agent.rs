@@ -1,4 +1,4 @@
-//! Typed records and direct `gs_services` calls for Agent setup (`AgentCard`), Settings → Teacher,
+//! Typed records and direct `gs_services` calls for Agent setup (the agent card), Settings → Teacher,
 //! and Settings → Teaching (rules, tool switches, prompt segments, remembered notes, web search).
 
 use std::collections::HashMap;
@@ -19,6 +19,7 @@ use gs_services::app::prompt_segments::{prompt_segments, reset_prompt_segment, s
 use gs_services::app::web_search::{KeyError, remove_search_key, save_search_key, web_search_view};
 use gs_services::app::{patch_settings_section, put_settings_section, teacher_name};
 
+use super::JsonExt as _;
 use crate::derive::settings_agent::saved_rule_times_map;
 
 // ─── Agent health, folder, models, login, update ─────────────────────────────
@@ -98,9 +99,9 @@ fn parse_failure(raw: &Json) -> Option<AgentFailure> {
 	Some(AgentFailure {
 		check: raw["check"].str_or_empty().to_owned(),
 		problem: problem.to_owned(),
-		reason: raw["reason"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
-		needs: raw["needs"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
-		link: raw["link"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
+		reason: raw["reason"].non_empty().map(str::to_owned),
+		needs: raw["needs"].non_empty().map(str::to_owned),
+		link: raw["link"].non_empty().map(str::to_owned),
 	})
 }
 
@@ -108,7 +109,7 @@ pub(crate) fn parse_update(raw: &Json) -> Option<AgentUpdateState> {
 	let state = raw["state"].as_str()?;
 	Some(AgentUpdateState {
 		state: state.to_owned(),
-		line: raw["line"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
+		line: raw["line"].non_empty().map(str::to_owned),
 		command: raw["command"].str_or_empty().to_owned(),
 	})
 }
@@ -124,7 +125,7 @@ pub(crate) fn parse_health_view(raw: &Json) -> AgentHealthView {
 			AgentCheckRow {
 				check: row["check"].str_or_empty().to_owned(),
 				state,
-				fact: row["fact"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
+				fact: row["fact"].non_empty().map(str::to_owned),
 				failure,
 			}
 		})
@@ -147,7 +148,7 @@ pub(crate) fn parse_health_view(raw: &Json) -> AgentHealthView {
 
 pub(crate) fn parse_folder_view(raw: &Json) -> AgentFolderView {
 	let per_agent = |key: &str| -> HashMap<&'static str, String> {
-		FolderAgent::ALL.iter().filter_map(|agent| raw[key][agent.name()].as_str().filter(|s| !s.is_empty()).map(|value| (agent.name(), value.to_owned()))).collect()
+		FolderAgent::ALL.iter().filter_map(|agent| raw[key][agent.name()].non_empty().map(|value| (agent.name(), value.to_owned()))).collect()
 	};
 	AgentFolderView {
 		short: raw["short"].str_or_empty().to_owned(),
@@ -403,7 +404,7 @@ pub(crate) async fn read_remembered_notes(app: Arc<gs_services::App>) -> Result<
 		.map(|n| RememberedNoteRecord {
 			id: n["id"].str_or_empty().to_owned(),
 			text: n["text"].str_or_empty().to_owned(),
-			space_name: n["spaceName"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
+			space_name: n["spaceName"].non_empty().map(str::to_owned),
 			created_at: n["createdAt"].str_or_empty().to_owned(),
 		})
 		.collect())
@@ -419,7 +420,7 @@ pub(crate) async fn delete_remembered_note(app: Arc<gs_services::App>, id: Strin
 			.map(|n| RememberedNoteRecord {
 				id: n["id"].str_or_empty().to_owned(),
 				text: n["text"].str_or_empty().to_owned(),
-				space_name: n["spaceName"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
+				space_name: n["spaceName"].non_empty().map(str::to_owned),
 				created_at: n["createdAt"].str_or_empty().to_owned(),
 			})
 			.collect())
@@ -430,10 +431,10 @@ pub(crate) async fn delete_remembered_note(app: Arc<gs_services::App>, id: Strin
 
 fn parse_web_search(raw: &Json) -> WebSearchRecord {
 	WebSearchRecord {
-		key_end: raw["keyEnd"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
+		key_end: raw["keyEnd"].non_empty().map(str::to_owned),
 		used: raw["used"].as_f64().filter(|n| n.is_finite() && *n >= 0.0).map(|n| n.round() as u64),
 		limit: raw["limit"].as_f64().filter(|n| n.is_finite() && *n >= 0.0).map(|n| n.round() as u64),
-		error: raw["error"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
+		error: raw["error"].non_empty().map(str::to_owned),
 	}
 }
 

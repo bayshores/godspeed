@@ -6,23 +6,22 @@ How screens repair broken LaTeX and escaping in text the agent wrote into a tool
 
 | File | What it does |
 |---|---|
-| `src/shared/core/content-reader.ts` | Splits tool-authored Markdown into prose, code and math spans (CommonMark parser plus math extension). Holds the TeX checks and `recoverDocumentLayout`. |
-| `src/shared/core/math-delims.ts` | `repairMathForDisplay`, the one entry point for display recovery. |
-| `src/shared/core/answer-presentation.ts` | `answerForPresentation`, for saved answers. |
-| `src/frontend/components/ai-elements/message.tsx` | `ToolContentResponse`, the renderer that applies the repair. |
-| `src/shared/core/argument-heal.ts`, `crates/agent/src/tools/heal.rs` | Argument shape healing, a separate step (below). |
+| `crates/app/src/reading/repair.rs` | `repair_math_for_display`, the one entry point for display recovery, and `transform_math_delimiters`. |
+| `crates/app/src/reading/tex_scan.rs` | TeX command probes, environment and comment boundaries, document-level escape recovery (`recover_document_layout`) and the extra-layer code fence decode. |
+| `crates/app/src/reading/math_nodes.rs` | Applies the repair to the text before the math in it is laid out and drawn. |
+| `crates/agent/src/tools/heal.rs` | Argument shape healing, a separate step (below). |
 
 ## The rule
 
 Recovery changes only what the learner sees. Saved tool arguments, option identities, learner answers, shuffling, grading and later answer snapshots use the content as parsed from the schema, never the repaired text.
 
-`ToolContentResponse` runs text through `repairMathForDisplay`, then the ordinary Markdown renderer. Questions, asks, recalls, explanations, and practice statements and solutions use it. Ordinary assistant prose does not.
+The app runs the text through `repair_math_for_display`, then the Markdown renderer (`math_nodes.rs`).
 
 Three separate steps:
 
 1. Argument and shape parsing: decodes encoded argument shapes, then converts, validates and cleans them against the schema. No LaTeX recovery.
 2. Content projection: tells literal code, prose and document structure, and math apart, and recovers only the escaping defects below.
-3. Presentation: renders Markdown and KaTeX, including paragraph layout. In a committed-answer reveal only the first paragraph sits inline with its label; later paragraphs keep normal layout.
+3. Presentation: renders Markdown and math (`crates/app/src/math/`), including paragraph layout. In a committed-answer reveal only the first paragraph sits inline with its label; later paragraphs keep normal layout.
 
 ## Recovery rules
 
@@ -51,7 +50,7 @@ A literal two-character `\n` differs from a real newline.
 
 ### Command prefixes swallowed by JSON
 
-Inside math, a control character can be what is left after JSON consumed the start of a command, for example TAB followed by `ext` instead of `\text`. Recovery rebuilds a command only if the control character plus the whole following word names a known KaTeX command. Every supported case recovers in one pass.
+Inside math, a control character can be what is left after JSON consumed the start of a command, for example TAB followed by `ext` instead of `\text`. Recovery rebuilds a command only if the control character plus the whole following word names a known TeX command. Every supported case recovers in one pass.
 
 | Case | What happens |
 |---|---|
@@ -76,11 +75,11 @@ Unbalanced, unsupported or ambiguous content is not rewritten into new math. Thi
 
 ### Display blocks with glued dollars
 
-Every lesson text, the teacher's prose included, goes through `transformMathDelimiters` in `MessageResponse`. Besides turning `\(...\)` and `\[...\]` into dollar math, it fixes one authoring slip: a display block whose `$$` sits on the line of its first and last rows (`$$\begin{aligned}` ... `\end{aligned}$$`). Markdown opens a math block only at `$$` alone on its line, so this would show as raw TeX. The pass moves both `$$` onto lines of their own, in prose only. One-line `$$...$$` math and blocks already on their own lines stay as written.
+Every lesson text, the teacher's prose included, goes through `transform_math_delimiters` (`crates/app/src/reading/repair.rs`). Besides turning `\(...\)` and `\[...\]` into dollar math, it fixes one authoring slip: a display block whose `$$` sits on the line of its first and last rows (`$$\begin{aligned}` ... `\end{aligned}$$`). Markdown opens a math block only at `$$` alone on its line, so this would show as raw TeX. The pass moves both `$$` onto lines of their own, in prose only. One-line `$$...$$` math and blocks already on their own lines stay as written.
 
 ## Saved answers
 
-`answerForPresentation` joins the display text the agent wrote to the original tool call, without changing the recorded answer.
+A saved answer is shown with the display text the agent wrote in the original tool call, without changing the recorded answer.
 
 - Option labels match only through an unambiguous selected value, an exact or recovered label, or the one pair left in a complete one-to-one match.
 - Ambiguous rows keep their saved snapshots.
@@ -90,11 +89,4 @@ Every lesson text, the teacher's prose included, goes through `transformMathDeli
 
 ## Tests
 
-These are tests of the deprecated React screens, and no check runs them. The gpui app's own repair is `crates/app/src/reading/repair.rs`, tested beside it.
-
-- `tests/shared/content-recovery.test.ts`: recovery and preservation rules, with hard row, comment and code examples.
-- `tests/frontend/tool-content-presentation.test.tsx`: labeled synthetic corpus, saved-answer joins, ambiguity.
-- `tests/frontend/escaped-code-recovery.test.tsx`: extra-layer fence profiles, what must stay as written, and the copy, submit and saved-answer flow for a recovered fence.
-- `tests/frontend/tool-content-interaction.test.tsx`: select, submit, save and reveal flow, paragraph structure.
-- `tests/frontend/repair-math-display.test.tsx`: `repairMathForDisplay` in the renderer.
-- Existing Markdown, card, practice, tool-shape and grading suites still apply.
+The repair's tests sit beside it in `crates/app/src/reading/repair.rs` and `crates/app/src/reading/tex_scan.rs`, with the labeled corpus in `crates/app/src/math/corpus_test.rs`.

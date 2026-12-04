@@ -105,27 +105,6 @@ pub fn accumulate_job_usage(total: Option<&Json>, model: &str, step: &Json) -> J
 	Json::Obj(out)
 }
 
-/// The messages with one demo steer's invert switch set; every
-/// other message comes back as it was.
-pub fn set_steer_ui_inverted(messages: &[Json], message_id: &str, inverted: bool) -> Vec<Json> {
-	messages
-		.iter()
-		.map(|m| {
-			let details = &m["details"];
-			if m["id"].as_str() != Some(message_id) || details["kind"].as_str() != Some(JobKind::Demo.name()) {
-				return m.clone();
-			}
-			let mut ui = details["ui"].as_obj().cloned().unwrap_or_default();
-			ui.insert("inverted", inverted);
-			let mut details = details.clone();
-			details.set("ui", ui);
-			let mut out = m.clone();
-			out.set("details", details);
-			out
-		})
-		.collect()
-}
-
 /// Whether a job's result is the failure shape (nothing built, or a failure brief).
 pub fn is_subagent_failure(kind: &str, result: &Json) -> bool {
 	static RESEARCH_FAILED: LazyLock<Re> = LazyLock::new(|| Re::new("^Research failed:", "i"));
@@ -245,7 +224,7 @@ mod tests {
 	}
 
 	#[test]
-	fn steers_say_what_to_do_and_flip_the_invert_switch() {
+	fn steers_say_what_to_do() {
 		let job = json!({ "id": "j1", "kind": "demo", "toolCallId": "c1" });
 		let ok = build_subagent_steer(&job, &json!({ "title": "T", "html": "<p/>", "notes": null }));
 		assert_eq!(ok["id"].as_str(), Some("steer_j1"));
@@ -254,9 +233,6 @@ mod tests {
 		assert!(failed["content"].as_str().unwrap().starts_with("The demo \"T\" could not be built: unknown reason."));
 		assert_eq!(build_abort_steer(&job)["details"]["aborted"], Json::Bool(true));
 		assert!(steer_delivered(std::slice::from_ref(&ok), "steer_j1"));
-		let flipped = set_steer_ui_inverted(&[ok, json!({ "id": "x" })], "steer_j1", true);
-		assert_eq!(flipped[0]["details"]["ui"]["inverted"], Json::Bool(true));
-		assert!(flipped[1]["details"].is_null());
 		assert!(is_subagent_failure("research", &json!({ "sources": [], "brief": "research failed: no" })));
 	}
 

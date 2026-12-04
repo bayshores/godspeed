@@ -11,7 +11,7 @@ use gs_core::session::compaction::{
 	KEEP_RECENT_TOKENS, build_compaction_prompt, compaction_cut_index, compaction_span, effective_threshold_tokens, estimate_message_tokens, estimate_tokens, local_summary, new_compaction_marker, plan_tree_to_text, serialize_for_summary,
 };
 use gs_core::session::cost_summary::graph_cost_summary;
-use gs_core::session::jobs::{accumulate_job_usage, build_abort_steer, build_subagent_steer, is_subagent_failure, pi_usage_to_step, set_steer_ui_inverted, steer_delivered};
+use gs_core::session::jobs::{accumulate_job_usage, build_abort_steer, build_subagent_steer, is_subagent_failure, pi_usage_to_step, steer_delivered};
 use gs_core::session::plan::{derive_plan_statuses_lh, derived_node_status};
 use gs_core::session::plan_step_bar::step_position;
 use gs_core::session::plan_tree::create_tree;
@@ -306,7 +306,6 @@ fn jobs_match_node() {
 	each(&case["failures"], "failure", |i| is_subagent_failure(s(&i[0]), &i[1]).into());
 	each(&case["steers"], "steer", |i| mask_marker(&build_subagent_steer(&i["job"], &i["result"])));
 	each(&case["aborts"], "abort", |i| mask_marker(&build_abort_steer(i)));
-	each(&case["inverted"], "inverted", |i| set_steer_ui_inverted(arr(&i["messages"]), s(&i["id"]), i["flag"].as_bool().unwrap()).into());
 	each(&case["delivered"], "delivered", |i| steer_delivered(&[json!({ "id": s(&i[0]) })], s(&i[1])).into());
 }
 

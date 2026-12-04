@@ -17,6 +17,7 @@ mod write;
 
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
 use parking_lot::Mutex;
 
@@ -26,7 +27,7 @@ use index::VaultReader;
 pub(crate) use lesson_tool::lesson_vault_tool;
 pub use maintain::{minute_check, reviewed};
 pub use notes_list::space_vault_notes;
-pub use pass::{Ask, AskReply, answer_ask, lesson_left, lesson_vault_notes, queue_lesson, send_waiting, take_block};
+pub use pass::{lesson_left, lesson_vault_notes, queue_lesson, send_waiting, take_block};
 pub(crate) use pass::{PassState, catch_up};
 pub(crate) use search::search_vault;
 pub use setup::{change_vault, retry_vault, vault_status};
@@ -35,10 +36,19 @@ pub(crate) use write::write_vault_note;
 
 pub(crate) const NO_VAULT: &str = "No vault picked. The learner picks one in Settings.";
 
+#[derive(Default)]
+struct ReaderSlot {
+	generation: u64,
+	snapshot: Option<Arc<VaultReader>>,
+}
+
 /// The vault's reader, opened on first use and again when the learner picks another folder.
 #[derive(Default)]
 pub struct VaultState {
-	reader: Mutex<Option<VaultReader>>,
+	/// Current immutable vault snapshot; locked only to clone, swap or clear the `Arc`.
+	reader: Mutex<ReaderSlot>,
+	/// Serializes disk walks and single-note rereads without blocking snapshot readers.
+	scanning: Mutex<()>,
 	pass: PassState,
 }
 
@@ -68,23 +78,114 @@ impl VaultError {
 	}
 }
 
-/// Runs `read` on the reader of the vault Settings names, opening it first when it is not open.
-fn with_reader<T>(app: &App, read: impl FnOnce(&mut VaultReader) -> T) -> Result<T, VaultError> {
-	let setting = setup::setting(app).map_err(VaultError::Failed)?;
-	let root = setting.path.ok_or(VaultError::NoVault)?;
-	let mut held = app.vault.reader.lock();
-	let reader = match held.take() {
-		Some(reader) if reader.root() == Path::new(&root) => reader,
-		_ => VaultReader::open(Path::new(&root)).map_err(|err| VaultError::of(&err))?,
-	};
-	Ok(read(held.insert(reader)))
+/// Drops the cached reader when the learner changes or unlinks the vault folder.
+fn clear_reader(app: &App) {
+	let mut slot = app.vault.reader.lock();
+	slot.generation = slot.generation.wrapping_add(1);
+	slot.snapshot = None;
 }
 
-/// Looks at the vault again. Ok(true) when a note changed.
+/// Runs `read` on an immutable snapshot of the vault Settings names, opening it first when not
+/// open. Reads never hold the vault or scanning mutex across search or indexing work.
+fn with_reader<T>(app: &App, read: impl FnOnce(&VaultReader) -> T) -> Result<T, VaultError> {
+	let setting = setup::setting(app).map_err(VaultError::Failed)?;
+	let root = setting.path.ok_or(VaultError::NoVault)?;
+	let root_path = Path::new(&root);
+	let snap = if let Some(snap) = app.vault.reader.lock().snapshot.as_ref().filter(|r| r.root() == root_path).cloned() {
+		snap
+	} else {
+		let _scan = app.vault.scanning.lock();
+		let (generation, existing) = {
+			let slot = app.vault.reader.lock();
+			(slot.generation, slot.snapshot.as_ref().filter(|r| r.root() == root_path).cloned())
+		};
+		match existing {
+			Some(snap) => snap,
+			None => {
+				let opened = Arc::new(VaultReader::open(root_path).map_err(|err| VaultError::of(&err))?);
+				let mut slot = app.vault.reader.lock();
+				if slot.generation == generation {
+					slot.snapshot = Some(Arc::clone(&opened));
+				}
+				opened
+			}
+		}
+	};
+	Ok(read(&snap))
+}
+
+/// Walks the vault off the reader lock and swaps in a new snapshot when anything changed.
+/// `Ok(true)` when the snapshot was opened or updated.
 fn rescan(app: &App) -> Result<bool, VaultError> {
-	with_reader(app, |reader| reader.rescan().map_err(|err| VaultError::of(&err)))?
+	let setting = setup::setting(app).map_err(VaultError::Failed)?;
+	let root = setting.path.ok_or(VaultError::NoVault)?;
+	let root_path = Path::new(&root);
+	let _scan = app.vault.scanning.lock();
+	let (generation, existing) = {
+		let slot = app.vault.reader.lock();
+		(slot.generation, slot.snapshot.as_ref().filter(|r| r.root() == root_path).cloned())
+	};
+	let (changed, next) = match existing {
+		Some(current) => match current.rescan_snapshot().map_err(|err| VaultError::of(&err))? {
+			Some(updated) => (true, Some(Arc::new(updated))),
+			None => (false, None),
+		},
+		None => (true, Some(Arc::new(VaultReader::open(root_path).map_err(|err| VaultError::of(&err))?))),
+	};
+	if let Some(next) = next {
+		let mut slot = app.vault.reader.lock();
+		if slot.generation == generation {
+			slot.snapshot = Some(next);
+		}
+	}
+	Ok(changed)
+}
+
+/// Rereads one note off the reader lock and swaps the updated snapshot in.
+fn reread(app: &App, rel: &str) -> Result<(), VaultError> {
+	let setting = setup::setting(app).map_err(VaultError::Failed)?;
+	let root = setting.path.ok_or(VaultError::NoVault)?;
+	let root_path = Path::new(&root);
+	let _scan = app.vault.scanning.lock();
+	let (generation, existing) = {
+		let slot = app.vault.reader.lock();
+		(slot.generation, slot.snapshot.as_ref().filter(|r| r.root() == root_path).cloned())
+	};
+	let next = match existing {
+		Some(current) => Arc::new(current.reread_snapshot(rel)),
+		None => Arc::new(VaultReader::open(root_path).map_err(|err| VaultError::of(&err))?),
+	};
+	let mut slot = app.vault.reader.lock();
+	if slot.generation == generation {
+		slot.snapshot = Some(next);
+	}
+	Ok(())
 }
 
 fn notes_changed(app: &App) {
 	app.events.emit(gs_base::events::EventKind::VaultNotesChanged, gs_json::json!({}));
+}
+
+#[cfg(test)]
+mod tests {
+	use super::test_support::Fixture;
+	use super::*;
+
+	#[test]
+	fn reads_use_cached_snapshot_without_waiting_on_scanning_lock() {
+		let fx = Fixture::new(&[]);
+		fx.write("Mine/Alpha.md", "pigeonhole principle");
+		// Even on cold open, `with_reader` drops `scanning` before running the caller's read closure.
+		clear_reader(&fx.app);
+		let unlocked_on_cold = with_reader(&fx.app, |r| {
+			assert!(fx.app.vault.scanning.try_lock().is_some(), "scanning lock must be released before read runs");
+			r.search("pigeonhole", 5).len()
+		})
+		.unwrap();
+		assert_eq!(unlocked_on_cold, 1);
+		// Hold the scanning lock as a background rescan would; snapshot reads must not block.
+		let _held = fx.app.vault.scanning.lock();
+		let count = with_reader(&fx.app, |r| r.search("pigeonhole", 5).len()).unwrap();
+		assert_eq!(count, 1);
+	}
 }

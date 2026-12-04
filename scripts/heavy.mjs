@@ -1,5 +1,5 @@
 /**
- * heavy.mjs: run a heavy job (a cargo build or test, `npm run check`, `npm run layout`) only when
+ * heavy.mjs: run a heavy job (a cargo build or test, `npm run check`) only when
  * no other heavy job runs on this Mac.
  *
  *   node scripts/heavy.mjs "CARGO_BUILD_JOBS=4 cargo test -p gs-app"
@@ -15,7 +15,7 @@
  * reused by another program) and, for a lock, no process of the job's group runs: a cargo left
  * running by a killed holder keeps the lock held.
  *
- * `npm run check`, `rust:check`, `rust:check:shell` and `layout` run through this script. A job started inside the
+ * `npm run check` and `rust:check` run through this script. A job started inside the
  * holder's job (`check` runs `rust:check`) runs at once, told by `GODSPEED_HEAVY_HELD`.
  */
 import { spawn, spawnSync } from "node:child_process";

@@ -19,6 +19,7 @@ use super::reach::click_in_sight;
 use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, views};
 use crate::headless;
 use crate::kit::{ctl, reg, reg_fills};
+use crate::look::compose::Width;
 use crate::pages::Place;
 use crate::pages::lesson::{Block, Waits};
 use crate::pages::lesson_next::NextKey;
@@ -68,26 +69,23 @@ fn sample_end_notes() -> EndNotesData {
 		pages: vec![
 			VaultNoteCard {
 				topic_id: SharedString::from("t_bayes"),
-				name: SharedString::from("Bayes' rule"),
-				recall: Some(SharedString::from("How do you flip P(+ | D) into P(D | +)?")),
+				name: SharedString::from("Fourier series"),
 				color: SharedString::from("#4f86c6"),
 				kind: NoteKind::Godspeed,
-				path: Some(SharedString::from("Probability/Bayes' rule.md")),
+				path: Some(SharedString::from("/vault/Math/Fourier series.md")),
 				saving: false,
 			},
 			VaultNoteCard {
 				topic_id: SharedString::from("t_base"),
-				name: SharedString::from("Base rate fallacy"),
-				recall: Some(SharedString::from("Why can a 99% accurate test still be wrong half the time?")),
+				name: SharedString::from("Diffusion equation"),
 				color: SharedString::from("#c97a2b"),
 				kind: NoteKind::Mine,
-				path: Some(SharedString::from("Probability/Base rate fallacy.md")),
+				path: Some(SharedString::from("/vault/Math/Diffusion equation.md")),
 				saving: false,
 			},
 			VaultNoteCard {
 				topic_id: SharedString::from("t_update"),
-				name: SharedString::from("Sequential updating"),
-				recall: None,
+				name: SharedString::from("Step and delta functions"),
 				color: SharedString::from("#3f9462"),
 				kind: NoteKind::Godspeed,
 				path: None,
@@ -99,10 +97,20 @@ fn sample_end_notes() -> EndNotesData {
 	}
 }
 
+fn sample_saved_end_notes() -> EndNotesData {
+	let mut notes = sample_end_notes();
+	notes.pages[2].saving = false;
+	notes.pages[2].path = Some(SharedString::from("/vault/Math/Step and delta functions.md"));
+	notes.saved_line = Some(SharedString::from("Saved to Obsidian"));
+	notes
+}
+
 #[test]
 pub(super) fn lesson_layout_screens_pass_at_all_four_widths() {
 	check_open_homework_split_and_pin();
-	check_printed_problem_visual_jump_and_end_notes();
+	check_printed_problem_visual_jump();
+	check_end_notes_strip_in_scroll();
+	check_end_notes_lifecycle_and_motion();
 	check_problem_choices_send_formatted_picks();
 }
 
@@ -178,7 +186,7 @@ fn check_open_homework_split_and_pin() {
 	}
 }
 
-fn check_printed_problem_visual_jump_and_end_notes() {
+fn check_printed_problem_visual_jump() {
 	// 2. Printed PDF problem with "As printed" toggle across all 4 widths.
 	for (window_width, expected_width) in WIDTHS {
 		let (mut cx, window, frame) = open_in(size(px(window_width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
@@ -248,8 +256,11 @@ fn check_printed_problem_visual_jump_and_end_notes() {
 		settle(&mut cx, window);
 		assert!(!cx.update(|cx| page.read(cx).homework.scrolled_up), "jump-to-end click did not return to rest");
 	}
+}
 
-	// 4. End-of-lesson vault notes row + status line across all 4 widths + reduced motion.
+fn check_end_notes_strip_in_scroll() {
+	// 4. End-of-lesson Obsidian strip sits inside the reading scroll (not pinned in lesson:turn)
+	// across all 4 widths + reduced motion, and scrolls out of view when reading earlier steps.
 	for reduce_motion in [false, true] {
 		for (window_width, expected_width) in WIDTHS {
 			let (mut cx, window, frame) = open_in(size(px(window_width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
@@ -259,18 +270,155 @@ fn check_printed_problem_visual_jump_and_end_notes() {
 				page.update(cx, |page, cx| {
 					page.done = 4;
 					page.current = None;
+					page.following = true;
 					page.set_fixture_waits(Waits::Nothing(Some(NextKey::DoneForToday)), cx);
 					page.set_fixture_end_notes(Some(sample_end_notes()), cx);
 				});
 			});
 			settle(&mut cx, window);
-			assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:end-notes")).is_some()).unwrap(), "end-notes row missing");
+			let (notes_snap, scroll_snap, turn_snap) = cx
+				.update_window(window, |_, window, _| {
+					(
+						window.try_find(reg("lesson:end-notes")),
+						window.try_find(reg("scroll:lesson:column")),
+						window.try_find(reg("lesson:turn")),
+					)
+				})
+				.unwrap();
+			let notes_snap = notes_snap.expect("end-notes strip missing at lesson end");
+			let scroll_snap = scroll_snap.expect("lesson reading scroll missing");
+			let turn_snap = turn_snap.expect("lesson turn panel missing");
+			assert!(
+				notes_snap.path().starts_with(scroll_snap.path()),
+				"end-notes must sit inside scroll:lesson:column, not pinned outside it"
+			);
+			assert!(
+				!notes_snap.path().starts_with(turn_snap.path()),
+				"end-notes must not be pinned inside lesson:turn"
+			);
+			assert!(
+				f32::from(notes_snap.bounds().size.height) <= 160.,
+				"end-notes strip should stay compact at {window_width}, got {}px",
+				f32::from(notes_snap.bounds().size.height)
+			);
+			// At rest at the bottom of the lesson, the strip is actually in view inside the scroll box.
+			assert!(
+				notes_snap.bounds().bottom() <= scroll_snap.bounds().bottom() + px(2.),
+				"end-notes strip should sit inside the visible bottom of scroll:lesson:column at {window_width}"
+			);
 			let breaches = check_frame_rules(&mut cx, window, expected_width, false);
 			assert!(breaches.is_empty(), "end-notes breaches at {window_width} (reduce={reduce_motion}):\n{}", breaches.join("\n"));
 			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "end-notes screen asks frames at rest");
+			if !reduce_motion && (window_width == 1500. || window_width == 720.) {
+				headless::picture(&mut cx, window, &format!("end-notes-{window_width:.0}"));
+			}
+			// Scrolling back up moves the strip out of the viewport cleanly with zero pinned space.
 			if !reduce_motion && window_width == 1500. {
-				headless::picture(&mut cx, window, "end-notes-1500");
+				cx.update(|cx| {
+					page.update(cx, |page, cx| {
+						page.following = false;
+						page.column.scroll_to_top_of_item(0);
+						page.set_fixture_scrolled_up(true, cx);
+					});
+				});
+				settle(&mut cx, window);
+				let (notes_up, scroll_up) = cx
+					.update_window(window, |_, window, _| {
+						(window.try_find(reg("lesson:end-notes")), window.try_find(reg("scroll:lesson:column")))
+					})
+					.unwrap();
+				assert!(
+					notes_up.is_none_or(|n| n.bounds().top() >= scroll_up.unwrap().bounds().bottom() - px(2.)),
+					"scrolling up should move end-notes out of the visible reading area"
+				);
 			}
 		}
+	}
+}
+
+fn check_end_notes_lifecycle_and_motion() {
+	// 4b. Mid-lesson suppression, live arrival + status swap, dismiss key, and dismiss on send.
+	{
+		let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+		let page = load_arrival(&mut cx, &frame);
+		// Reopening mid-lesson with earlier saved notes does not clutter the screen.
+		cx.update(|cx| {
+			page.update(cx, |page, cx| {
+				page.following = true;
+				page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: None, words: "Continue".into(), line: None })), cx);
+				page.set_fixture_end_notes(Some(sample_saved_end_notes()), cx);
+			});
+		});
+		settle(&mut cx, window);
+		assert!(
+			cx.update_window(window, |_, window, _| window.try_find(reg("lesson:end-notes")).is_none()).unwrap(),
+			"already-saved notes must stay hidden mid-lesson"
+		);
+
+		// A live save glides in (check mid-motion frame too), transitions Saving -> Saved cleanly,
+		// and dismisses via Dismiss.
+		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_end_notes_live(Some(sample_end_notes()), cx)));
+		play_for(&mut cx, window, 90);
+		let mid_breaches = check_frame_rules(&mut cx, window, Width::Wide, false);
+		assert!(mid_breaches.is_empty(), "mid-arrive end-notes breaches:\n{}", mid_breaches.join("\n"));
+		settle(&mut cx, window);
+		assert!(
+			cx.update_window(window, |_, window, _| window.try_find(reg("lesson:end-notes")).is_some()).unwrap(),
+			"live saving notes strip did not appear"
+		);
+		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_end_notes_live(Some(sample_saved_end_notes()), cx)));
+		play_for(&mut cx, window, 90);
+		let swap_breaches = check_frame_rules(&mut cx, window, Width::Wide, false);
+		assert!(swap_breaches.is_empty(), "mid-swap end-notes breaches:\n{}", swap_breaches.join("\n"));
+		settle(&mut cx, window);
+		assert!(
+			cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "note-page-2")).is_some()).unwrap(),
+			"saved note chip should become a clickable control"
+		);
+		let breaches = check_frame_rules(&mut cx, window, Width::Wide, false);
+		assert!(breaches.is_empty(), "live saved end-notes breaches:\n{}", breaches.join("\n"));
+		headless::picture(&mut cx, window, "end-notes-saved-1500");
+
+		click_in_sight(&mut cx, window, ctl("lesson", "notes-dismiss"));
+		play_for(&mut cx, window, 90);
+		let leave_breaches = check_frame_rules(&mut cx, window, Width::Wide, false);
+		assert!(leave_breaches.is_empty(), "mid-dismiss end-notes breaches:\n{}", leave_breaches.join("\n"));
+		settle(&mut cx, window);
+		assert!(
+			cx.update_window(window, |_, window, _| window.try_find(reg("lesson:end-notes")).is_none()).unwrap(),
+			"dismiss key did not hide end-notes strip"
+		);
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "dismissed end-notes asks frames at rest");
+
+		// Re-sending the same unchanged notes payload does not re-open a dismissed strip.
+		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_end_notes_live(Some(sample_saved_end_notes()), cx)));
+		settle(&mut cx, window);
+		assert!(
+			cx.update_window(window, |_, window, _| window.try_find(reg("lesson:end-notes")).is_none()).unwrap(),
+			"unchanged notes payload must not re-open a dismissed strip"
+		);
+
+		// A fresh live save with a newly saved note re-appears, then sending one message hides it cleanly.
+		let mut updated_notes = sample_saved_end_notes();
+		updated_notes.pages.push(VaultNoteCard {
+			topic_id: SharedString::from("t_laplace"),
+			name: SharedString::from("Laplace transforms"),
+			color: SharedString::from("#7a5cc7"),
+			kind: NoteKind::Godspeed,
+			path: Some(SharedString::from("/vault/Math/Laplace transforms.md")),
+			saving: false,
+		});
+		cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_end_notes_live(Some(updated_notes), cx)));
+		settle(&mut cx, window);
+		assert!(
+			cx.update_window(window, |_, window, _| window.try_find(reg("lesson:end-notes")).is_some()).unwrap(),
+			"fresh live save did not re-open end-notes strip"
+		);
+		cx.update(|cx| page.update(cx, |page, cx| page.say("What has to change at t=2?".into(), cx)));
+		settle(&mut cx, window);
+		assert!(
+			cx.update_window(window, |_, window, _| window.try_find(reg("lesson:end-notes")).is_none()).unwrap(),
+			"sending a message must hide the end-notes strip"
+		);
 	}
 }

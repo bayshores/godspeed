@@ -6,26 +6,25 @@ use std::sync::Arc;
 use gpui_kit::{Context, SharedString, Task};
 use gs_base::events::EventKind;
 use gs_base::ids;
-use gs_core::messages::attachments::ChatAttachment;
 use gs_core::messages::input_events::ChatInput;
 use gs_core::messages::native_messages::new_user_steer;
 use gs_core::session::turn_cause::TurnCause;
 use gs_services::jobs::steer_live_chat;
 use gs_services::talk::{create_talk_chat, set_talk_effort, set_talk_model};
 use gs_services::turns::turn_liveness::is_turn_running;
-use gs_services::turns::turn_runs::{abort_turn, answer_approval, attach_turn, clear_turn_failure, running_turn};
+use gs_services::turns::turn_runs::{answer_approval, clear_turn_failure};
 
 use super::ask::{AskPage, AskThreadItem};
-use crate::derive::ideas::Starter;
+use super::live_stream::{LiveTurnHooks, LiveTurnStream, PassageStep, abort_chat_turn, attachments_of, finish_passage, push_passage_delta};
 use crate::bridge;
-use crate::derive::talk::{FailLine, NOT_SENT, SKIP_LINE, talk_error};
-use crate::reading::TeacherText;
-use crate::records::Read;
-use crate::records::ask::{AskDesk, TalkChatSummary, read_agent_health, read_ask_models, read_ask_work, read_talk_chat, read_talk_chats};
-use crate::records::lesson::{StreamEvent, parse_sse_line};
+use crate::derive::ideas::Starter;
 use crate::derive::learner_files::{LearnerFile, draft_files};
-use crate::writing::attachments::DraftAttachment;
+use crate::derive::talk::{FailLine, NOT_SENT, SKIP_LINE, talk_error};
+use crate::records::Read;
+use crate::records::ask::{AskDesk, TalkChatSummary, read_ask_work, read_talk_chat, read_talk_chats};
+use crate::records::lesson::StreamEvent;
 use crate::records::send::send_input;
+use crate::writing::attachments::DraftAttachment;
 
 struct TurnRollback {
 	text: Option<String>,
@@ -43,17 +42,20 @@ impl AskPage {
 			EventKind::TurnSettled,
 			EventKind::LessonWork,
 			EventKind::RecordChanged,
-			EventKind::AgentHealth,
-			EventKind::AgentUpdate,
 		];
 		self._events = bridge::on_event(&app.events, kinds, cx, |page, event, cx| {
+			if !page.active {
+				return;
+			}
 			let event_chat = event.payload["chatId"].as_str();
 			let matches_active = page.chat_id.as_ref().is_some_and(|id| event_chat.is_none() || event_chat == Some(id.as_ref()));
+			let is_known_talk = event_chat.is_none_or(|cid| page.chats.ready().is_some_and(|list| list.iter().any(|c| c.id.as_ref() == cid)));
 			match event.kind {
 				EventKind::ChatsChanged => page.reload_chats(cx),
-				EventKind::AgentHealth | EventKind::AgentUpdate => page.reload_health_and_models(cx),
 				EventKind::TurnStarted => {
-					page.reload_chats(cx);
+					if matches_active || is_known_talk {
+						page.reload_chats(cx);
+					}
 					if matches_active && let Some(id) = page.chat_id.clone() {
 						page.failure = None;
 						page.running = true;
@@ -63,13 +65,17 @@ impl AskPage {
 					}
 				}
 				EventKind::LessonWork => {
-					page.reload_chats(cx);
+					if matches_active || is_known_talk {
+						page.reload_chats(cx);
+					}
 					if matches_active && let Some(id) = page.chat_id.clone() {
 						page.reload_work(id, cx);
 					}
 				}
 				EventKind::TurnSettled => {
-					page.reload_chats(cx);
+					if matches_active || is_known_talk {
+						page.reload_chats(cx);
+					}
 					if matches_active && let Some(id) = page.chat_id.clone() {
 						page.close_stream(cx);
 						page.stream_chat = None;
@@ -161,46 +167,9 @@ impl AskPage {
 		task.detach();
 	}
 
-	pub(super) fn reload_health_and_models(&mut self, cx: &mut Context<Self>) {
-		let Some(app) = self.app.clone() else { return };
-		let app_health = app.clone();
-		let notes_task = bridge::read(
-			cx,
-			"ask-health",
-			move || {
-				let health = read_agent_health(&app_health);
-				let settings = app_health.stores.settings.read_settings().ok().flatten();
-				let has_notes = settings.as_ref().and_then(|s| s["vault"]["path"].as_str()).is_some_and(|p| !p.trim().is_empty());
-				(health, has_notes)
-			},
-			|page, result, cx| {
-				if let Ok((health, has_notes)) = result {
-					page.health = health;
-					page.notes_folder = has_notes;
-					cx.notify();
-				}
-			},
-		);
-		notes_task.detach();
-
-		self._models_load = bridge::run(
-			cx,
-			"ask-models",
-			async move { read_ask_models(&app).await },
-			|page, result, cx| {
-				if let Ok(read) = result {
-					page.models = read.models;
-					page.default_model = read.saved_model;
-					page.saved_effort = read.saved_effort;
-					cx.notify();
-				}
-			},
-		);
-	}
-
 	/// Sends what is currently typed (and attached) in the Ask writing box.
 	pub(crate) fn submit_box(&mut self, cx: &mut Context<Self>) {
-		if !self.health.askable || self.sending {
+		if !self.health.askable || self.sending || self.writing.read(cx).is_loading_files() {
 			return;
 		}
 		let text = self.writing.read(cx).text(cx).trim().to_owned();
@@ -251,7 +220,7 @@ impl AskPage {
 			self.apply_local_send(text, drafts, cx);
 			return;
 		};
-		let attachments: Option<Vec<ChatAttachment>> = (!drafts.is_empty()).then(|| drafts.iter().map(|d| d.attachment.clone()).collect());
+		let attachments = attachments_of(&drafts);
 		let sent_files = draft_files(attachments.as_deref().unwrap_or_default());
 
 		if let Some(chat_id) = self.chat_id.clone() {
@@ -435,18 +404,7 @@ impl AskPage {
 		self.sync_writing_box(cx);
 		cx.notify();
 		let Some(app) = self.app.clone() else { return };
-		let id = chat_id.to_string();
-		let task = bridge::read(
-			cx,
-			"ask-stop",
-			move || abort_turn(&app, &id),
-			|_, result, _| {
-				if let Err(why) = result {
-					eprintln!("[ask] abort_turn failed: {why}");
-				}
-			},
-		);
-		task.detach();
+		abort_chat_turn(app, &chat_id, "ask-stop", "ask", cx);
 	}
 
 	pub(crate) fn retry_turn(&mut self, reload_only: bool, cx: &mut Context<Self>) {
@@ -528,98 +486,78 @@ impl AskPage {
 			return;
 		}
 		self.stream_chat = Some(chat_id.clone());
-		let id = chat_id.to_string();
-		self._stream = cx.spawn(async move |page, cx| {
-			let handle = match running_turn(&app, &id) {
-				Some(handle) => Some(handle),
-				None => gs_base::tasks::spawn("ask-attach", async move { attach_turn(&app, &id).await }).await.ok().flatten(),
-			};
-			let Some(handle) = handle else {
-				let _ = page.update(cx, |page, _| {
-					if page.stream_chat.as_ref() == Some(&chat_id) {
+		self._stream = LiveTurnStream::attach(
+			app,
+			chat_id,
+			"ask-attach",
+			LiveTurnHooks::<Self> {
+				is_current: |page, id| page.chat_id.as_ref() == Some(id),
+				on_event: AskPage::handle_stream_event,
+				on_missing: |page, id| {
+					if page.stream_chat.as_ref() == Some(id) {
 						page.stream_chat = None;
 					}
-				});
-				return;
-			};
-			let mut rx = handle.subscribe();
-			while let Some(frame) = rx.recv().await {
-				let Some(event) = parse_sse_line(&frame) else { continue };
-				let keep_going = page
-					.update(cx, |page, cx| {
-						if page.chat_id.as_ref() != Some(&chat_id) {
-							return false;
-						}
-						match event {
-							StreamEvent::MessageUpdate(full) => {
-								page.push_stream_text(&full, cx);
-								true
-							}
-							StreamEvent::MessageEnd(full) => {
-								page.push_stream_text(&full, cx);
-								page.close_stream(cx);
-								true
-							}
-							StreamEvent::Error(why) => {
-								page.failure = Some(talk_error(&why));
-								page.close_stream(cx);
-								cx.notify();
-								false
-							}
-							StreamEvent::Done => {
-								page.close_stream(cx);
-								false
-							}
-						}
-					})
-					.unwrap_or(false);
-				if !keep_going {
-					break;
-				}
+				},
+				on_done: |page, id, cx| {
+					if page.stream_chat.as_ref() == Some(id) {
+						page.close_stream(cx);
+						page.stream_chat = None;
+					}
+				},
+			},
+			cx,
+		);
+	}
+
+	fn handle_stream_event(&mut self, event: StreamEvent, cx: &mut Context<Self>) -> bool {
+		match event {
+			StreamEvent::MessageUpdate(full) => {
+				self.push_stream_text(&full, cx);
+				true
 			}
-			let _ = page.update(cx, |page, cx| {
-				if page.stream_chat.as_ref() == Some(&chat_id) {
-					page.close_stream(cx);
-					page.stream_chat = None;
-				}
-			});
-		});
+			StreamEvent::MessageEnd(full) => {
+				self.push_stream_text(&full, cx);
+				self.close_stream(cx);
+				true
+			}
+			StreamEvent::Error(why) => {
+				self.failure = Some(talk_error(&why));
+				self.close_stream(cx);
+				cx.notify();
+				false
+			}
+			StreamEvent::Done => {
+				self.close_stream(cx);
+				false
+			}
+		}
 	}
 
 	fn push_stream_text(&mut self, full: &str, cx: &mut Context<Self>) {
 		if full.is_empty() {
 			return;
 		}
-		if let Some((passage, prev)) = &mut self.stream_passage {
-			if let Some(delta) = full.strip_prefix(prev.as_str()) {
-				if !delta.is_empty() {
-					passage.update(cx, |text, cx| text.push(delta, cx));
-					prev.push_str(delta);
+		let mut stream_passage = self.stream_passage.take();
+		let step = push_passage_delta(&mut stream_passage, full, |text, cx| self.new_passage(text, cx), cx);
+		self.stream_passage = stream_passage;
+		match step {
+			PassageStep::Unchanged | PassageStep::Appended => {}
+			PassageStep::Replaced(fresh) => {
+				if let Some(AskThreadItem::Teacher { text }) = self.thread.last_mut() {
+					*text = fresh;
+				} else {
+					self.thread.push(AskThreadItem::Teacher { text: fresh });
 				}
-				self.follow_end();
-				cx.notify();
-				return;
 			}
-			let fresh = self.new_passage(full, cx);
-			if let Some(AskThreadItem::Teacher { text }) = self.thread.last_mut() {
-				*text = fresh.clone();
-			} else {
-				self.thread.push(AskThreadItem::Teacher { text: fresh.clone() });
+			PassageStep::Created(passage) => {
+				self.thread.push(AskThreadItem::Teacher { text: passage });
 			}
-			self.stream_passage = Some((fresh, full.to_owned()));
-			self.follow_end();
-			cx.notify();
-			return;
 		}
-		let passage = self.new_passage(full, cx);
-		self.thread.push(AskThreadItem::Teacher { text: passage.clone() });
-		self.stream_passage = Some((passage, full.to_owned()));
 		self.follow_end();
 		cx.notify();
 	}
 
 	pub(super) fn close_stream(&mut self, cx: &mut Context<Self>) {
-		let Some((passage, _)) = self.stream_passage.take() else { return };
-		passage.update(cx, TeacherText::finish);
+		finish_passage(&mut self.stream_passage, cx);
 	}
 }

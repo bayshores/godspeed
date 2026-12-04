@@ -165,6 +165,22 @@ pub(crate) fn reveal_or_open_path(path: &str, reveal: bool) -> Result<(), String
 	if reveal { crate::os::open::show_in_folder(path) } else { crate::os::open::open_path(path) }
 }
 
+/// Resolves a vault note path against `vault_root`, returning `None` when a relative path has no
+/// vault root to join onto.
+pub(crate) fn resolve_vault_note_path(rel: &str, vault_root: Option<&str>) -> Option<SharedString> {
+	if Path::new(rel).is_absolute() {
+		Some(SharedString::from(rel.to_owned()))
+	} else {
+		vault_root.map(|root| SharedString::from(Path::new(root).join(rel).to_string_lossy().into_owned()))
+	}
+}
+
+/// Opens a vault note or folder in Obsidian when `obsidian` is true, else reveals it in the system
+/// file browser.
+pub(crate) fn open_vault_path(path: &str, obsidian: bool) -> Result<(), String> {
+	if obsidian { crate::os::open::open_in_obsidian(path) } else { reveal_or_open_path(path, true) }
+}
+
 fn failure_text(failure: SpaceFailure) -> String {
 	failure.error
 }

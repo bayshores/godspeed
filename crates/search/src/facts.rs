@@ -30,7 +30,7 @@ impl Search {
 		let at = self.facts_file(scope);
 		let writer = self.writer(&at);
 		let _turn = writer.lock().await;
-		let old = self.read_table(&at);
+		let old = self.read_table_async(&at).await?;
 		let hashes: Vec<String> = nodes.iter().map(|n| hash_of(&format!("{}\n{}", fact_text(n), aliases(n).join("\n")))).collect();
 		let same = hashes.len() == old.rows.len() && nodes.iter().zip(&hashes).zip(&old.rows).all(|((n, h), r)| r["hash"] == Json::from(h.as_str()) && r["id"] == n["id"]);
 		let table = if same {
@@ -48,17 +48,27 @@ impl Search {
 					Arc::new(Json::Obj(row))
 				})
 				.collect();
-			self.write_table(&at, Table::new(rows, vectors, Obj::new()))?
+			self.write_table_async(&at, Table::new(rows, vectors, Obj::new())).await?
 		};
-		let keywords = keywords_of(&table, || {
-			nodes
-				.iter()
-				.map(|n| {
-					let words: Vec<&str> = [field(n, "name"), field(n, "statement")].into_iter().chain(aliases(n)).collect();
-					(field(n, "id").to_owned(), words.join(" "))
+		let keywords = match table.keywords.get() {
+			Some(ready) => ready.clone()?,
+			None => {
+				let (table, nodes) = (table.clone(), nodes.to_vec());
+				gs_base::tasks::spawn_blocking("search", move || {
+					keywords_of(&table, || {
+						nodes
+							.iter()
+							.map(|n| {
+								let words: Vec<&str> = [field(n, "name"), field(n, "statement")].into_iter().chain(aliases(n)).collect();
+								(field(n, "id").to_owned(), words.join(" "))
+							})
+							.collect()
+					})
 				})
-				.collect()
-		})?;
+				.await
+				.map_err(|e| e.to_string())??
+			}
+		};
 		Ok((table, keywords))
 	}
 
@@ -73,7 +83,8 @@ impl Search {
 		let (facts, query_vector) = tokio::join!(self.current_facts(scope, nodes), self.embed(&query, true));
 		let query_vector = query_vector?;
 		let (table, keywords) = facts?;
-		Ok(rank(&table, &[&query_vector], &query[0], &keywords, limit))
+		let keyword_query = query[0].clone();
+		gs_base::tasks::spawn_blocking("search", move || rank(&table, &[&query_vector], &keyword_query, &keywords, limit)).await.map_err(|e| e.to_string())
 	}
 
 	/// The existing facts most related to a passage of new material (graph building shows the
@@ -83,15 +94,21 @@ impl Search {
 		if nodes.is_empty() {
 			return Ok(Vec::new());
 		}
-		let windows: Vec<String> = chunk_text(text).chunks.into_iter().map(|c| c.text).collect();
+		let owned_text = text.to_owned();
+		let windows: Vec<String> = gs_base::tasks::spawn_blocking("search", move || chunk_text(&owned_text).chunks.into_iter().map(|c| c.text).collect()).await.map_err(|e| e.to_string())?;
 		if windows.is_empty() {
 			return Ok(Vec::new());
 		}
 		let (facts, vectors) = tokio::join!(self.current_facts(scope, nodes), self.embed(&windows, true));
 		let vectors = vectors?;
 		let (table, keywords) = facts?;
-		let queries: Vec<&[f32]> = vectors.chunks(DIMS).collect();
-		Ok(rank(&table, &queries, text, &keywords, limit))
+		let keyword_query = text.to_owned();
+		gs_base::tasks::spawn_blocking("search", move || {
+			let queries: Vec<&[f32]> = vectors.chunks(DIMS).collect();
+			rank(&table, &queries, &keyword_query, &keywords, limit)
+		})
+		.await
+		.map_err(|e| e.to_string())
 	}
 
 	/// For each new proposition (`{ name, statement, .. }`), the scope's facts nearest to it with
@@ -105,7 +122,13 @@ impl Search {
 		let (facts, vectors) = tokio::join!(self.current_facts(scope, nodes), self.embed(&texts, false));
 		let vectors = vectors?;
 		let (table, _) = facts?;
-		let ranked = vectors.chunks(DIMS).map(|query| cosine_ranking(query, &table.vectors, DIMS, limit).into_iter().map(|(row, score)| (field(&table.rows[row], "id").to_owned(), score)).collect());
-		Ok(ranked.collect())
+		gs_base::tasks::spawn_blocking("search", move || {
+			vectors
+				.chunks(DIMS)
+				.map(|query| cosine_ranking(query, &table.vectors, DIMS, limit).into_iter().map(|(row, score)| (field(&table.rows[row], "id").to_owned(), score)).collect())
+				.collect()
+		})
+		.await
+		.map_err(|e| e.to_string())
 	}
 }

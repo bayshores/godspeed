@@ -13,7 +13,7 @@ use gs_json::{Json, json};
 
 use super::files::{drop_source_facts, file_in, patch_file};
 use super::pipeline::enqueue_file;
-use super::space_checks::pending_checks;
+use super::space_checks::pending_checks_in;
 use crate::App;
 use crate::outcome::{Outcome, refuse};
 
@@ -35,8 +35,9 @@ fn queue_for_facts(app: &Arc<App>, space_id: &str, file_id: &str) {
 /// Every pending workspace proposal across all open spaces: waiting study files first, then
 /// pending space checks. Computed locally with zero AI calls.
 pub fn list_proposals(app: &Arc<App>) -> Json {
+	let spaces = app.stores.spaces.list_space_records();
 	let mut proposals = Vec::new();
-	for space in app.stores.spaces.list_space_records() {
+	for space in &spaces {
 		if space["closed"].truthy() {
 			continue;
 		}
@@ -82,7 +83,7 @@ pub fn list_proposals(app: &Arc<App>) -> Json {
 		}));
 	}
 
-	for (space, reasons) in pending_checks(app) {
+	for (space, reasons) in pending_checks_in(app, &spaces) {
 		let space_id = space["id"].str_or_empty();
 		let space_name = space["name"].str_or_empty();
 		let lines = learner_reason_lines(&reasons);
@@ -173,7 +174,7 @@ mod tests {
 	use crate::app::agents::use_runtime;
 	use crate::app::test_support::{scratch_dir, test_app};
 	use crate::spaces::add_copied_file;
-	use crate::spaces::space_checks::{check_spaces_now, skip_check};
+	use crate::spaces::space_checks::check_spaces_now;
 
 	#[tokio::test]
 	async fn added_files_wait_locally_with_zero_ai_calls_and_can_be_kept_searchable() {
@@ -206,7 +207,7 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn space_checks_propose_without_running_ai_and_can_be_skipped() {
+	async fn space_checks_propose_without_running_ai() {
 		let root = scratch_dir("proposals-check");
 		let app = test_app(&root);
 		let agent = FakeAgent::default();
@@ -221,9 +222,6 @@ mod tests {
 		let prop = &listed["proposals"][0];
 		assert_eq!((prop["kind"].as_str(), prop["title"].as_str()), (Some("space-check"), Some("Check Wave Optics")));
 		assert_eq!(prop["reasons"], json!(["Final has no linked study files yet"]));
-
-		skip_check(&app, &space_id).unwrap();
-		assert!(list_proposals(&app)["proposals"].items().is_empty(), "skipped check does not re-propose");
 	}
 
 	#[test]

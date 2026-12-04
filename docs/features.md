@@ -59,6 +59,7 @@ To add a row:
 | Delete facts | Graph, All facts | `ctl:graph:chains-delete` | `screens_graph.rs` | learner |  |
 | Import notes | Graph | `ctl:graph:import-notes` | `screens_graph.rs` | learner | `import_notes` |
 | Graph zoom and pan | Graph | none: scroll, pinch or drag only |  | learner |  |
+| Arrange topics on the Graph | Graph | none: drag a topic cluster in far view; Reset layout appears in the foot bar once moved |  | learner |  |
 | A diagram close up: Enlarge opens it fitted, a drag pans, a scroll or pinch zooms about the pointer, and Zoom out, Fit and Zoom in sit along its foot | Lesson | `ctl:reading:mermaid-expand-<key>` | `screens_diagrams.rs` | learner |  |
 | A figure close up, the same way: Enlarge above the figure the teacher drew | Lesson | `ctl:lesson:visual-<n>-open` | `screens_pan_zoom.rs` | learner |  |
 | The plan map: a branching plan's unfolded step row carries a small map, and a click opens The plan, every step boxed with the current one lit, which pans and zooms the same way | Lesson | `ctl:lesson:plan-map-open` | `lesson_keys.rs` | learner |  |
@@ -66,6 +67,7 @@ To add a row:
 | Deadlines | Deadlines | `ctl:head:tab-deadlines` | `reach.rs` | learner | `SpacePage::Deadlines` |
 | Add a deadline | Home, Deadlines | `ctl:home:add-deadline` | `screens_deadlines.rs` | learner | `add_space_deadline` |
 | A card when a space looks to be missing a deadline | Home and that space's tabs | `reg:gap-notice` | `screens_home_live.rs` | learner |  |
+| A card that offers a check of a space, with its reasons: Run check has the teacher check it, Skip drops the offer, and a check that changed something shows what changed with Undo | The corner of every page that shows corner cards | `ctl:space-notice:run` | `screens_space_dialogs.rs` | learner |  |
 | The outline of a deadline that looks missing, in the week, which opens in the card above | Home | `ctl:week:<id>` | `home_keys.rs` | learner |  |
 | The outline of a deadline that looks missing, among the rows | Deadlines | `ctl:deadlines:gap-add-<key>` | `screens_deadlines.rs` | learner |  |
 | Ask the teacher to update a space: a new chat on the Ask page, with the panel opened to watch it | Deadlines | `ctl:deadlines:ask-update` | `screens_deadlines.rs` | learner |  |
@@ -160,5 +162,4 @@ Code that only upgrades older installs. Remove it when its last row no longer ap
 |---|---|---|
 | `crates/services/src/app/old_talk.rs` | Exports the old Talk chat once, as `Talk.md` in the godspeed folder. | Nobody updates from 0.6.6 or older. |
 | `crates/services/src/app/old_setup.rs` and `crates/app/src/kit/old_setup_notice.rs` | Remove the old Claude Code plugin and the Codex server block, and show the corner card that offers to remove them. | Nobody updates from before 0.5.8. |
-| `crates/shell/src/first_run.rs` | The Tauri app's cleanup on the first launch after the Electron app: it backs up the data once and removes what Electron left. The gpui app has no such cleanup, so someone on the Electron app updates through a Tauri release first. | Nobody updates from the Electron app (before 0.6.1). |
 | `crates/core/src/spaces/prep_upgrade.rs` | Turns a space saved as a prep into a normal space with a study guide, an interview deadline and its mocks. | Nobody updates from 0.6.5 or older. |

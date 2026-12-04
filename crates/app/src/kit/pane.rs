@@ -1,7 +1,7 @@
 //! Draggable pane edge: clear at rest (Quiet draws no lines), fading in `tokens.pane_edge.hover`
-//! on hover or drag. Built on `gpui_kit::base::resize_handle` with pure width math matching
-//! `src/frontend/components/ui/pane-width-model.ts`, double-click reset to initial width, and
-//! keyboard resizing via ArrowLeft/ArrowRight (16 pt step), Home (min), and End (max).
+//! on hover or drag. Built on `gpui_kit::base::resize_handle` with clamped width math, double-click
+//! reset to initial width, and keyboard resizing via ArrowLeft/ArrowRight (16 pt step), Home (min),
+//! and End (max).
 
 use std::rc::Rc;
 

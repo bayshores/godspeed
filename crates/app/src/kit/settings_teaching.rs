@@ -105,7 +105,7 @@ pub(crate) fn draw_section(page: &Entity<SettingsTeachingPage>, wide: bool, wind
 
 fn draw_area_list(page: &Entity<SettingsTeachingPage>, areas: &[TeachingAreaMeta], pick: &str, cx: &App) -> AnyElement {
 	// One row per area, then Remembered, each a word in ink, the picked one medium on the
-	// highlighter (`teaching-section.tsx` AreaButton).
+	// highlighter.
 	let rows = areas.iter().map(|area| (area.id, area.label)).chain([("remembered", "Remembered")]).map(|(id, label)| {
 		let tokens = &cx.look().tokens;
 		let active = pick == id;
@@ -145,7 +145,7 @@ fn draw_area_sheet(
 	let tokens = &cx.look().tokens;
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "error").wraps());
 
-	// A settings card (`SettingsGroup`): its head, the area's line, then its rows close together.
+	// A settings card: its head, the area's line, then its rows close together.
 	let full_hint = format!("What {} reads before every lesson.{}", view.teacher_name, if edited { " You changed these." } else { "" });
 	sheet(None, cx)
 		.id(reg("settings-teaching:sheet"))
@@ -320,7 +320,7 @@ fn draw_rules_block(page: &Entity<SettingsTeachingPage>, area_id: &'static str, 
 			let remove_page = page.clone();
 			let rule_for_edit = rule.clone();
 			let rule_for_rm = rule.clone();
-			// "Saved by" names who saved it; its day is on hover (`RuleChip`).
+			// "Saved by" names who saved it; its day is on hover.
 			let saved = saved_at.map(|iso| {
 				let day = SharedString::from(saved_day_label(iso));
 				let words = Words::new(format!("Saved by {}", view.teacher_name), Role::Ui, cx.look().tokens.text.two).named(PAGE, &format!("rule-saved-{i}"));
@@ -343,7 +343,7 @@ fn draw_rules_block(page: &Entity<SettingsTeachingPage>, area_id: &'static str, 
 		})
 		.collect();
 
-	// Return adds the typed rule (`RuleChips`), so the field has no key of its own.
+	// Return adds the typed rule, so the field has no key of its own.
 	let add_field = field(PAGE, "rule-add-input", &rule_input, None, window, cx);
 	let tokens = &cx.look().tokens;
 	v_flex()

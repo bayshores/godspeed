@@ -21,7 +21,7 @@ use crate::records::mock::{MockQuestion, MockViewRecord, QuestionBody};
 
 const SIDE_BY_SIDE_MIN: f32 = 900.;
 
-/// Draws the graded mock results view in `v0.6.83` `.lh-sheet` style with DotGothic16 score block.
+/// Draws the graded mock results view as sheet cards with a DotGothic16 score block.
 pub(crate) fn mock_results(
 	page: &Entity<MockPage>,
 	view: &MockViewRecord,

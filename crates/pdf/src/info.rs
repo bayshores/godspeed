@@ -5,7 +5,7 @@ use gs_base::text::len16;
 use gs_json::{Json, json};
 use pdfium_render::prelude::{PdfPageObject, PdfPageObjectsCommon, PdfPageXObjectFormObject};
 
-use crate::open::{open, page, page_count};
+use crate::open::{page, page_count};
 use crate::text::page_text;
 use crate::worker::Pdf;
 
@@ -39,13 +39,13 @@ impl Pdf {
 	/// Page count plus the per-page triage signals. Always the first call on a PDF.
 	pub async fn pdf_info(&self, file: &Path) -> Result<PdfInfo, String> {
 		let file = file.to_owned();
-		self.run(move |pdfium| {
-			let doc = open(pdfium, &file)?;
-			let page_count = page_count(&doc);
+		self.run(move |pdfium, cache| {
+			let doc = cache.open(pdfium, &file)?;
+			let page_count = page_count(doc);
 			let mut pages = Vec::new();
 			let mut total_text = 0;
 			for number in 1..=page_count {
-				let page = page(&doc, number)?;
+				let page = page(doc, number)?;
 				let text = page_text(&page)?;
 				let text_length = len16(&text);
 				total_text += text_length;

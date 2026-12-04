@@ -1,4 +1,4 @@
-//! Quiet's Add space and Edit space dialogs (`space-dialog.tsx`), built on `kit::dialog`,
+//! Quiet's Add space and Edit space dialogs, built on `kit::dialog`,
 //! `kit::field`, and `kit::choice::segmented`.
 
 use std::rc::Rc;

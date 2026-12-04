@@ -17,6 +17,48 @@ use crate::kit::reg;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 
+/// One file read and base64-encoded off the UI thread, ready to land in `AttachmentTray`.
+pub(crate) struct LoadedAttachment {
+	pub(crate) attachment: ChatAttachment,
+	pub(crate) preview: Option<Arc<Image>>,
+}
+
+/// Reads, validates, and base64-encodes `paths` up to `MAX_ATTACHMENTS` (intended to run on a
+/// background thread so large PDFs/images never block the GPUI UI thread).
+pub(crate) fn read_attachment_paths(paths: &[std::path::PathBuf], existing_count: usize) -> (Vec<LoadedAttachment>, Option<SharedString>) {
+	let mut loaded = Vec::new();
+	let mut refusal: Option<String> = None;
+	for path in paths {
+		let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_owned();
+		if existing_count + loaded.len() >= MAX_ATTACHMENTS {
+			refusal = Some(TOO_MANY_REFUSAL.to_owned());
+			break;
+		}
+		let size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+		if let Some(why) = attachment_refusal(&name, "", size) {
+			refusal = Some(why);
+			continue;
+		}
+		let bytes = match std::fs::read(path) {
+			Ok(bytes) => bytes,
+			Err(err) => {
+				eprintln!("[attachments] couldn't read {}: {err}", path.display());
+				refusal = Some(format!("Can't read {name}."));
+				continue;
+			}
+		};
+		if let Some(why) = attachment_refusal(&name, "", bytes.len() as u64) {
+			refusal = Some(why);
+			continue;
+		}
+		let mime = mime_for_path(path);
+		let preview = preview_image(&mime, &bytes);
+		let data = base64::encode(&bytes);
+		loaded.push(LoadedAttachment { attachment: ChatAttachment { name, mime_type: mime, data }, preview });
+	}
+	(loaded, refusal.map(SharedString::from))
+}
+
 /// One waiting file in the writing box, ready to send as a `ChatAttachment`.
 #[derive(Clone)]
 pub(crate) struct DraftAttachment {
@@ -48,40 +90,25 @@ impl AttachmentTray {
 
 	/// Reads and validates local file `paths`, adding accepted ones up to `MAX_ATTACHMENTS`.
 	/// Returns the latest refusal message when any file was rejected.
+	#[cfg(test)]
 	pub(crate) fn add_paths(&mut self, paths: &[std::path::PathBuf]) -> Option<SharedString> {
-		let mut refusal: Option<String> = None;
-		for path in paths {
-			let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_owned();
+		let (loaded, refusal) = read_attachment_paths(paths, self.files.len());
+		self.apply_loaded(loaded, refusal)
+	}
+
+	/// Applies attachments read off the UI thread, respecting `MAX_ATTACHMENTS` even if multiple
+	/// async batches land out of order.
+	pub(crate) fn apply_loaded(&mut self, loaded: Vec<LoadedAttachment>, mut refusal: Option<SharedString>) -> Option<SharedString> {
+		for item in loaded {
 			if self.files.len() >= MAX_ATTACHMENTS {
-				refusal = Some(TOO_MANY_REFUSAL.to_owned());
+				refusal = Some(SharedString::from(TOO_MANY_REFUSAL));
 				break;
 			}
-			// Refused by name and size on disk first, so a huge file is never read on the UI thread.
-			let size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
-			if let Some(why) = attachment_refusal(&name, "", size) {
-				refusal = Some(why);
-				continue;
-			}
-			let bytes = match std::fs::read(path) {
-				Ok(bytes) => bytes,
-				Err(err) => {
-					eprintln!("[attachments] couldn't read {}: {err}", path.display());
-					refusal = Some(format!("Can't read {name}."));
-					continue;
-				}
-			};
-			if let Some(why) = attachment_refusal(&name, "", bytes.len() as u64) {
-				refusal = Some(why);
-				continue;
-			}
-			let mime = mime_for_path(path);
-			let preview = preview_image(&mime, &bytes);
-			let data = base64::encode(&bytes);
 			let id = self.next_id;
 			self.next_id += 1;
-			self.files.push(DraftAttachment { id, attachment: ChatAttachment { name, mime_type: mime, data }, preview });
+			self.files.push(DraftAttachment { id, attachment: item.attachment, preview: item.preview });
 		}
-		self.error = refusal.map(SharedString::from);
+		self.error = refusal;
 		self.error.clone()
 	}
 

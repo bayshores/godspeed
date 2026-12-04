@@ -1,7 +1,7 @@
 //! Settings -> Appearance: all 6 Background presets (Graphite, Night, Black, Midnight, Forest,
-//! Paper light) + Custom hex color, anchored `.lh-pop` Reading font picker, `v0.6.83` interactive
-//! `2 px`-track + `14×14 px` square-thumb Text size slider (`75%..=200%`), macOS App icon pictures
-//! with `18 px` `.lh-icon-ring`, and a live lesson Preview card.
+//! Paper light) + Custom hex color, anchored Reading font picker, interactive `2 px`-track +
+//! `14×14 px` square-thumb Text size slider (`75%..=200%`), macOS App icon pictures with `18 px`
+//! icon rings, and a live lesson Preview card.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -27,10 +27,10 @@ use crate::pages::settings::SettingsPage;
 use crate::records::settings_page::{AppearanceSettingsRecord, SettingsSnapshot};
 use crate::view_state::{TEXT_SIZES, snap_text_size};
 
-/// Thumb side length (`14×14 px`) and track thickness (`2 px`) of the `v0.6.83` Text size slider.
+/// Thumb side length (`14×14 px`) and track thickness (`2 px`) of the Text size slider.
 const SLIDER_THUMB: f32 = 14.;
 const SLIDER_TRACK_H: f32 = 2.;
-/// `.lh-icon-ring` border radius (`18 px`, `globals.css:871-873`).
+/// App icon selection ring border radius (`18 px`).
 const ICON_RING_RADIUS: f32 = 18.;
 
 /// Maps a local pointer x position along a slider track of width `track_w` to its nearest stop in
@@ -131,7 +131,7 @@ fn background_card(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsR
 	settings_group("background", "Background", rows, cx)
 }
 
-/// A palette as a notched page of its own with three lines of its ink (`ThemeTile`), framed in
+/// A palette as a notched page of its own with three lines of its ink, framed in
 /// ink when it is the one shown.
 fn theme_tile(name: &str, hex: &str, active: bool, on_pick: impl Fn(&mut App) + 'static, cx: &App) -> AnyElement {
 	let (fill, _, ink) = preset_swatch(hex);
@@ -188,7 +188,7 @@ fn custom_theme_tile(shown_bg: &str, active: bool, on_click: impl Fn(&mut Window
 fn reading_card(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsRecord, text_size: f32, window: &mut Window, cx: &mut App) -> AnyElement {
 	let font_el = reading_font_block(page, appearance, window, cx);
 	let size_el = text_size_block(page, text_size, window, cx);
-	// A card with no head, its two controls 24 px apart (`appearance-section.tsx`).
+	// A card with no head, its two controls 24 px apart.
 	crate::kit::sheet::sheet(None, cx)
 		.id(reg("settings:card-reading"))
 		.flex()

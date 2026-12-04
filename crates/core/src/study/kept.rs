@@ -4,8 +4,8 @@
 //! answer. A topic keeps at most 2 sentences and shows the analogy lines on at most 1, a keep
 //! needs a reply with no plot of its own and no plot or keep in the topic's reply before it, and a
 //! reply stores one. A sentence he kept comes back on the row of a question from earlier about its
-//! topic. Which quiz shows a kept card, and with which parts, is twin to
-//! src/shared/core/kept-view.ts; both replay tests/golden/kept.json.
+//! topic. Which quiz shows a kept card, and with which parts, is held by
+//! the cases of tests/golden/kept.json.
 
 use std::collections::{HashMap, HashSet};
 
@@ -146,25 +146,12 @@ impl KeptPart {
 			KeptPart::Phrase => PHRASE_DROP,
 		}
 	}
-
-	/// The keep-check verdict's flag that says it showed.
-	fn verdict_flag(self) -> &'static str {
-		match self {
-			KeptPart::Analogy => "fits",
-			KeptPart::Phrase => "phrase",
-		}
-	}
 }
 
 /// Whether his last drop marker of `part` for the quiz call `of` took it away; one with `back`
 /// brings it back.
 pub fn dropped(messages: &[Json], part: KeptPart, of: &str) -> bool {
 	messages.iter().rfind(|m| is_custom(m, part.drop_marker()) && m["details"]["of"].as_str() == Some(of)).is_some_and(|m| !m["details"]["back"].truthy())
-}
-
-/// Whether the quiz call `of` earned a kept sentence he saw with the part a drop takes away.
-pub fn has_kept_part(messages: &[Json], of: &str, part: KeptPart) -> bool {
-	kept_calls(messages).contains(of) && verdicts(messages).get(of).is_some_and(|v| v[part.verdict_flag()] == Json::Bool(true))
 }
 
 /// A sentence he kept, as a question from earlier carries it: its quiz, its topic, the sentence
@@ -394,14 +381,10 @@ mod tests {
 	fn the_note_drops_and_kept_parts_read_from_the_record() {
 		let mut messages = with_keep(lesson(), "q3", json!({ "text": "t", "fits": "f", "stops": "s", "phrase": "SOH CAH TOA" }), true);
 		assert!(keep_notes(&messages, &["q3"]).is_empty());
-		assert!(has_kept_part(&messages, "q3", KeptPart::Analogy) && has_kept_part(&messages, "q3", KeptPart::Phrase));
-		assert!(!has_kept_part(&messages, "q1", KeptPart::Analogy));
 		messages.push(json!({ "role": "custom", "customType": ANALOGY_DROP, "details": { "of": "q3" } }));
 		assert!(dropped(&messages, KeptPart::Analogy, "q3") && !dropped(&messages, KeptPart::Phrase, "q3"));
 		messages.push(json!({ "role": "custom", "customType": ANALOGY_DROP, "details": { "of": "q3", "back": true } }));
 		assert!(!dropped(&messages, KeptPart::Analogy, "q3"), "the last one wins");
-		let missed = with_keep(lesson(), "q3", json!({ "text": "t", "fits": "f", "stops": "s" }), false);
-		assert!(!has_kept_part(&missed, "q3", KeptPart::Analogy), "never shown");
 	}
 
 	#[test]

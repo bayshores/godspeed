@@ -29,12 +29,12 @@ describe("staleBuildFolders", () => {
 		copyAt(path.join(target, "debug/build/gs-app/newer-test"), "test-lib-gs_app", old);
 		copyAt(path.join(target, "debug/build/gpui-pre/old"), "lib-gpui", old);
 		copyAt(path.join(target, "debug/build/gpui-pre/new"), "lib-gpui", now);
-		copyAt(path.join(target, "x86_64-apple-darwin/release/build/gs-core/old"), "lib-gs_core", old);
-		copyAt(path.join(target, "x86_64-apple-darwin/release/build/gs-core/new"), "lib-gs_core", now);
+		copyAt(path.join(target, "x86_64-pc-windows-msvc/release/build/gs-core/old"), "lib-gs_core", old);
+		copyAt(path.join(target, "x86_64-pc-windows-msvc/release/build/gs-core/new"), "lib-gs_core", now);
 		const stale = staleBuildFolders(target, new Set(["gs-app", "gs-core"]), now - DAY_MS)
 			.map((folder) => path.relative(target, folder))
 			.sort();
-		assert.deepEqual(stale, ["debug/build/gs-app/old", "debug/build/gs-app/old-test", "x86_64-apple-darwin/release/build/gs-core/old"]);
+		assert.deepEqual(stale, ["debug/build/gs-app/old", "debug/build/gs-app/old-test", "x86_64-pc-windows-msvc/release/build/gs-core/old"]);
 		fs.rmSync(target, { recursive: true, force: true });
 	});
 

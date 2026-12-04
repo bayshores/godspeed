@@ -18,7 +18,7 @@ impl CheatSheetPage {
 	/// Submits the writing box text, any attached files, and any pointed region to the sheet's agent.
 	pub(crate) fn submit_box(&mut self, cx: &mut Context<Self>) {
 		let Some(view) = self.view.ready().cloned() else { return };
-		if self.busy_send || view.running.is_some() || view.newer {
+		if self.busy_send || self.writing.read(cx).is_loading_files() || view.running.is_some() || view.newer {
 			return;
 		}
 		let typed = self.writing.read(cx).text(cx).to_string();
@@ -99,7 +99,7 @@ impl CheatSheetPage {
 		cx.notify();
 	}
 
-	/// Sends `REMAKE_PROMPT` for a sheet made by an older godspeed format (`OlderSheet`).
+	/// Sends `REMAKE_PROMPT` for a sheet made by an older godspeed format.
 	pub(crate) fn remake_older(&mut self, cx: &mut Context<Self>) {
 		let Some(view) = self.view.ready().cloned() else { return };
 		if self.busy_send || view.running.is_some() || view.newer {

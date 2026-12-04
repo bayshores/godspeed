@@ -68,7 +68,7 @@ impl SettingsSection {
 	}
 }
 
-/// The Appearance preview's prose (`appearance-section.tsx` Preview).
+/// The Appearance preview's prose.
 const PREVIEW: &str = "#### Why a derivative is a slope\n\nZoom in on a smooth curve and it **looks straight**.\n\nThat line's slope *is* the derivative at the point.\n\n#### Picking the line\n\nTake two points and slide one toward the other.";
 
 pub(crate) struct SettingsPage {
@@ -182,20 +182,25 @@ impl SettingsPage {
 		self.error = None;
 		self.vault_error = None;
 		self.font_menu_open = false;
+		let teacher_active = self.section == SettingsSection::Teacher;
+		self.teacher.update(cx, |t, cx| t.set_active(teacher_active, cx));
 		if self.app.is_some() {
 			if !matches!(self.record, Read::Ready(_)) {
 				self.record = Read::Waiting { since: cx.background_executor().now() };
 			}
 			self.reload(cx);
-			self.reload_section(self.section, true, cx);
+			if !teacher_active {
+				self.reload_section(self.section, true, cx);
+			}
 		}
 		cx.notify();
 	}
 
 	/// Pauses Settings event refreshes when navigating away from `Place::Settings`.
-	pub(crate) fn leave_settings(&mut self) {
+	pub(crate) fn leave_settings(&mut self, cx: &mut Context<Self>) {
 		self.active = false;
 		self._read = Task::ready(());
+		self.teacher.update(cx, |t, cx| t.set_active(false, cx));
 	}
 
 	fn refresh_on_event(&mut self, cx: &mut Context<Self>) {
@@ -237,10 +242,12 @@ impl SettingsPage {
 		self.section = section;
 		self.font_menu_open = false;
 		self.error = None;
+		let teacher_active = self.active && section == SettingsSection::Teacher;
+		self.teacher.update(cx, |t, cx| t.set_active(teacher_active, cx));
 		if self.active && self.app.is_some() {
 			if matches!(section, SettingsSection::General | SettingsSection::Appearance) {
 				self.reload(cx);
-			} else {
+			} else if !teacher_active {
 				self.reload_section(section, true, cx);
 			}
 		}
@@ -535,7 +542,7 @@ impl SettingsPage {
 		let Some(vault) = self.record.ready().and_then(|s| s.vault.as_ref()) else { return };
 		let Some(folder) = &vault.folder else { return };
 		let path = folder.path.as_ref();
-		let res = if vault.obsidian { crate::os::open::open_in_obsidian(path) } else { reveal_or_open_path(path, true) };
+		let res = crate::records::files_ops::open_vault_path(path, vault.obsidian);
 		if let Err(err) = res {
 			self.vault_error = Some(err.into());
 			cx.notify();

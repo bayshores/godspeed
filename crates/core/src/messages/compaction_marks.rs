@@ -1,5 +1,5 @@
-//! activeCompactionOf and keptIndexFor from src/shared/core/compaction.ts, here so the messages
-//! module needs nothing from session.
+//! The active compaction and the kept index, here so the messages module needs nothing from
+//! session.
 
 use gs_json::Json;
 use crate::messages::role::is_custom;

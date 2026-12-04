@@ -7,7 +7,8 @@ use crate::{http, jina, markdown};
 
 pub(crate) const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 
-const MAX_RESPONSE_BYTES: u64 = 5 * 1024 * 1024;
+pub(crate) const MAX_RESPONSE_BYTES: u64 = 5 * 1024 * 1024;
+const TOO_LARGE: &str = "Response too large";
 const PDF_POINTER: &str = "web_fetch: this URL is a PDF document \u{2014} call web_fetch_pdf on it to download and read it.";
 
 /// A URL whose path ends in .pdf counts as a PDF whatever its content type: S3 and university
@@ -45,10 +46,10 @@ pub(crate) async fn extract(url: &str, reader_url: &str) -> Result<String, Strin
 		return Err(format!("Unsupported content type: {}", content_type.split(';').next().unwrap_or("")));
 	}
 	if http::content_length(&response) > MAX_RESPONSE_BYTES {
-		return Err("Response too large".to_owned());
+		return Err(TOO_LARGE.to_owned());
 	}
 
-	let text = http::read_text(response).await?;
+	let text = http::read_text(response, MAX_RESPONSE_BYTES as usize, TOO_LARGE).await?;
 	if !content_type.contains("html") {
 		return Ok(format!("{source_line}\n\n{text}"));
 	}

@@ -1,7 +1,6 @@
-//! Source-preserving boundaries in tool-authored Markdown (readContentSpans in
-//! src/shared/core/content-reader.ts): which parts are prose, code or math, so a rewrite of prose
-//! never enters code or math. The text is never re-serialized. Indexes are UTF-16 units, as in
-//! the TS.
+//! Source-preserving boundaries in tool-authored Markdown: which parts are prose, code or math, so
+//! a rewrite of prose never enters code or math. The text is never re-serialized. Indexes are
+//! UTF-16 units, as the saved records count.
 
 use std::sync::LazyLock;
 

@@ -152,12 +152,7 @@ impl GraphPage {
 
 	/// Opens a topic's vault note in Obsidian or reveals it in the system file browser.
 	pub(crate) fn open_topic_note(&mut self, path: SharedString, obsidian: bool, cx: &mut Context<Self>) {
-		let res = if obsidian {
-			crate::os::open::open_in_obsidian(path.as_ref())
-		} else {
-			crate::records::files_ops::reveal_or_open_path(path.as_ref(), true)
-		};
-		match res {
+		match crate::records::files_ops::open_vault_path(path.as_ref(), obsidian) {
 			Ok(()) => self.source_error = None,
 			Err(err) => self.source_error = Some(err.into()),
 		}

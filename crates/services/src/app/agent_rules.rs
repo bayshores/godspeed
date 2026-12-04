@@ -12,11 +12,9 @@ use gs_json::{Json, json};
 use super::settings_record::record_or_new;
 use crate::App;
 
-/// Why a rule could not be saved or changed.
+/// Why a rule could not be saved.
 #[derive(Debug)]
-pub enum RuleFailure {
-	NotFound,
-	Conflict,
+pub(crate) enum RuleFailure {
 	/// In words for the learner or the agent.
 	Refused(String),
 	/// The files could not be read or written.
@@ -24,10 +22,8 @@ pub enum RuleFailure {
 }
 
 impl RuleFailure {
-	pub fn message(&self) -> &str {
+	pub(crate) fn message(&self) -> &str {
 		match self {
-			RuleFailure::NotFound => "That rule was removed.",
-			RuleFailure::Conflict => "You already have that rule.",
 			RuleFailure::Refused(message) | RuleFailure::Disk(message) => message,
 		}
 	}
@@ -161,25 +157,6 @@ pub fn remove_rule(app: &App, place: &Json, text: &str) -> Result<bool, String> 
 	Ok(true)
 }
 
-/// Rewrite a rule in place. It becomes the learner's, so the mark goes.
-pub fn edit_rule(app: &App, place: &Json, text: &str, new_text: &str) -> Result<Json, RuleFailure> {
-	let rule = clean_line(new_text, RULE_MAX_CHARS);
-	if rule.is_empty() {
-		return Err(too_long());
-	}
-	let _list = lock_list(app, place);
-	let list = read_list(app, place)?;
-	let Some((list, at)) = list.and_then(|list| list.iter().position(|r| r == text).map(|at| (list, at))) else { return Err(RuleFailure::NotFound) };
-	if rule != text && list.contains(&rule) {
-		return Err(RuleFailure::Conflict);
-	}
-	let edited: Vec<String> = list.into_iter().enumerate().map(|(i, r)| if i == at { rule.clone() } else { r }).collect();
-	write_list(app, place, &edited)?;
-	unmark(app, place, text)?;
-	app.events.emit(EventKind::RulesChanged, json!({}));
-	Ok(outcome(app, place, &rule))
-}
-
 /// The agent-saved rules that are still in their lists. Marks for rules the learner removed or
 /// rewrote in Settings are dropped here.
 pub fn agent_saved_rules(app: &App) -> Result<Vec<Json>, String> {
@@ -283,21 +260,6 @@ mod tests {
 		assert!(rules_in_settings(&app)["teaching"].is_null());
 		assert!(app.stores.agent_rules.read_saved_rules().is_empty());
 		assert!(!remove_rule(&app, &area(), "Be brief").unwrap());
-	}
-
-	#[test]
-	fn editing_a_rule_makes_it_the_learners() {
-		let root = scratch_dir("rules-edit");
-		let app = test_app(&root);
-		save_rule_by_agent(&app, "Be brief", &area(), None).unwrap();
-		save_rule_by_agent(&app, "Use examples", &area(), None).unwrap();
-		assert!(matches!(edit_rule(&app, &area(), "Gone", "x"), Err(RuleFailure::NotFound)));
-		assert!(matches!(edit_rule(&app, &area(), "Be brief", "Use examples"), Err(RuleFailure::Conflict)));
-		assert!(matches!(edit_rule(&app, &area(), "Be brief", "  "), Err(RuleFailure::Refused(_))));
-		let edited = edit_rule(&app, &area(), "Be brief", "Be very brief").unwrap();
-		assert_eq!(edited["rule"].as_str(), Some("Be very brief"));
-		assert_eq!(stringify(&rules_in_settings(&app)), r#"{"teaching":["Be very brief","Use examples"]}"#);
-		assert_eq!(agent_saved_rules(&app).unwrap().len(), 1);
 	}
 
 	#[test]

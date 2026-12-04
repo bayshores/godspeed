@@ -1,5 +1,5 @@
-//! The parts a Study topic opens with, read from the record (src/shared/core/topic-parts.ts; both
-//! replay tests/golden/topic_parts.json). A reply is one assistant message; its topic is the
+//! The parts a Study topic opens with, read from the record (the cases of
+//! tests/golden/topic_parts.json). A reply is one assistant message; its topic is the
 //! nodeId its calls name (refused calls aside), else the latest earlier reply's or shown opener's,
 //! else the plan's first topic, where the lesson starts. A topic opens at its first reply that is
 //! not reads alone. Its page is the first quoted source mark in the shown opener's lead, else in

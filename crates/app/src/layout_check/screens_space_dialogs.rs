@@ -13,6 +13,7 @@ use gs_base::clock;
 use gs_base::config::Paths;
 use gs_base::fsx::write_atomic;
 use gs_base::ids;
+use gs_core::spaces::work_weight::WeightTier;
 use gs_json::json;
 use gs_services::spaces::update_space;
 
@@ -20,7 +21,7 @@ use super::progress_views::{FULL, progress_full};
 use super::reach::click_in_sight;
 use super::rules::{self, Found};
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order};
-use crate::derive::space_dialog::{SignatureKind, SpaceCheckCard, SpaceFields, SpaceSignatureDraft};
+use crate::derive::space_dialog::{SignatureKind, SpaceCheckCard, SpaceCheckOffer, SpaceFields, SpaceSignatureDraft};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -37,6 +38,7 @@ pub(super) fn space_dialogs_and_progress_completion_pass_at_all_four_widths() {
 	check_add_and_edit_space_dialogs();
 	check_sidebar_add_space_menu_and_no_space_progress();
 	check_space_check_corner_card_and_note_preview();
+	check_space_check_offer();
 	check_live_space_and_lesson_services();
 }
 
@@ -191,6 +193,43 @@ fn check_sidebar_add_space_menu_and_no_space_progress() {
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("progress:continue")).is_some()).unwrap(), "NoSpace Progress should render Continue card");
 	let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide, false);
 	assert!(breaches.is_empty(), "NoSpace Progress breaches:\n{}", breaches.join("\n"));
+}
+
+/// The corner offers a space check with more reasons than it lists; Skip takes the offer away and
+/// the next one shows, and Run check takes that one away.
+fn check_space_check_offer() {
+	let offer = |space: &str, title: &str, tier| SpaceCheckOffer {
+		space_id: space.to_owned().into(),
+		title: title.to_owned().into(),
+		tier,
+		scope: "4 items, ~31k tokens".into(),
+		reasons: vec![
+			"Midterm 2 on conditional probability and Bayes' rule has no linked study files yet".into(),
+			"New or updated info file: syllabus-fall.pdf".into(),
+			"2 new study files to check against Quiz 4".into(),
+			"Learning path is running low (few topics left)".into(),
+		],
+	};
+	for (width, class) in WIDTHS {
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+		settle(&mut cx, window);
+		let offers = vec![offer(FULL, "Check Probability and statistics for engineers", WeightTier::Heavy), offer("spc_other", "Check Algebra", WeightTier::Light)];
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_check_offers(offers, cx)));
+		settle(&mut cx, window);
+		let shows = |cx: &mut HeadlessAppContext, id| cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap();
+		assert!(shows(&mut cx, reg("space-notice")), "the check offer is missing at {width}");
+		assert!(shows(&mut cx, ctl("space-notice", "skip")), "the offer has no Skip key at {width}");
+		if width == 1500. {
+			headless::picture(&mut cx, window, "space-check-offer-1500");
+		}
+		let breaches = check_frame_rules(&mut cx, window, class, false);
+		assert!(breaches.is_empty(), "check offer breaches at {width}:\n{}", breaches.join("\n"));
+
+		click_and_settle(&mut cx, window, ctl("space-notice", "skip"));
+		assert!(shows(&mut cx, ctl("space-notice", "run")), "the second offer did not show after Skip at {width}");
+		click_and_settle(&mut cx, window, ctl("space-notice", "run"));
+		assert!(!shows(&mut cx, reg("space-notice")), "the offer stayed after Run check at {width}");
+	}
 }
 
 fn check_space_check_corner_card_and_note_preview() {

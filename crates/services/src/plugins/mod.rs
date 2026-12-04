@@ -25,10 +25,10 @@ use parking_lot::Mutex;
 pub use address::{decoded_path, file_address, file_type};
 pub use ask::ask_agent;
 pub(crate) use ask::plugin_ask_rows;
-pub use csp::{FILES_PREFIX, FONTS_PREFIX, plugin_csp, plugin_files_port};
+pub use csp::{FILES_PREFIX, plugin_csp};
 pub use install::{install_from_folder, install_from_list};
 pub use installed::{installed_manifest, list_plugins, plugin_view, remove_plugin, served_file};
-pub use list::{listed_plugins, read_list_from};
+pub use list::listed_plugins;
 pub use state::set_state;
 pub use storage::{storage_get, storage_set};
 

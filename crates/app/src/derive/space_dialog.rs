@@ -7,11 +7,12 @@ use std::collections::{HashMap, HashSet};
 use gpui_kit::SharedString;
 use gs_core::contracts::space::{SIGNATURE_MAX, clean_signature, is_space_color, is_space_icon};
 use gs_core::records::teaching_areas::{RULE_MAX_CHARS, RULES_MAX, clean_line};
+use gs_core::spaces::work_weight::WeightTier;
 use gs_json::{Json, Obj, json};
 
 use super::progress::join_and;
 
-/// The three signature kinds a space supports, matching `SpaceSignatureField`.
+/// The three signature kinds a space supports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SignatureKind {
 	Math,
@@ -234,6 +235,36 @@ impl SpaceCheckCard {
 	}
 }
 
+/// A space check the services propose and the learner has not run or skipped yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SpaceCheckOffer {
+	pub(crate) space_id: SharedString,
+	pub(crate) title: SharedString,
+	pub(crate) tier: WeightTier,
+	/// How much the check reads, as the services word it ("2 items, ~3k tokens").
+	pub(crate) scope: SharedString,
+	pub(crate) reasons: Vec<SharedString>,
+}
+
+/// The space checks in the services' list of proposals, in its order.
+pub(crate) fn check_offers(listed: &Json) -> Vec<SpaceCheckOffer> {
+	let text = |value: &Json| value.as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
+	listed["proposals"]
+		.items()
+		.iter()
+		.filter(|proposal| proposal["kind"].as_str() == Some("space-check"))
+		.filter_map(|proposal| {
+			Some(SpaceCheckOffer {
+				space_id: text(&proposal["spaceId"])?,
+				title: text(&proposal["title"])?,
+				tier: proposal["weight"]["tier"].as_str().and_then(WeightTier::parse)?,
+				scope: text(&proposal["weight"]["label"]).unwrap_or_default(),
+				reasons: proposal["reasons"].items().iter().filter_map(text).collect(),
+			})
+		})
+		.collect()
+}
+
 /// A second check in the same space replaces the earlier card for that space.
 pub(crate) fn add_check(checks: &mut Vec<SpaceCheckCard>, next: SpaceCheckCard) {
 	checks.retain(|c| c.space_id != next.space_id);
@@ -294,6 +325,19 @@ mod tests {
 			color: 2,
 			rules: vec!["Show steps".to_owned()],
 		}
+	}
+
+	#[test]
+	fn check_offers_are_the_space_checks_of_the_proposals() {
+		let listed = json!({ "proposals": [
+			{ "id": "files:spc_a", "kind": "files", "spaceId": "spc_a", "title": "1 new file in Algebra", "weight": { "tier": "light", "label": "1 file" }, "files": [] },
+			{ "id": "check:spc_a", "kind": "space-check", "spaceId": "spc_a", "title": "Check Algebra", "reasons": ["Quiz 2 has no linked study files yet"], "weight": { "tier": "medium", "label": "1 item, ~7k tokens" }, "askPrompt": "Update Algebra" },
+			{ "id": "check:spc_b", "kind": "space-check", "spaceId": "spc_b", "title": "Check Git", "reasons": [], "weight": { "tier": "huge" } },
+		] });
+		assert_eq!(
+			check_offers(&listed),
+			[SpaceCheckOffer { space_id: "spc_a".into(), title: "Check Algebra".into(), tier: WeightTier::Medium, scope: "1 item, ~7k tokens".into(), reasons: vec!["Quiz 2 has no linked study files yet".into()] }]
+		);
 	}
 
 	#[test]

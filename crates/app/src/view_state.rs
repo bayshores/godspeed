@@ -14,7 +14,7 @@ use gs_json::{Json, Obj};
 const FILE_NAME: &str = "view-state.json";
 const VERSION: i64 = 1;
 
-/// The app's text-size stops, matching `LADDER` in `text-size-model.ts` and `crates/shell/src/zoom.rs`.
+/// The app's text-size stops.
 pub(crate) const TEXT_SIZES: [f32; 8] = [0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 pub(crate) const DEFAULT_TEXT_SIZE: f32 = 1.0;
 

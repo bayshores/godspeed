@@ -27,7 +27,7 @@ fn status_json(run: &RunningExtraction) -> Json {
 }
 
 /// The runs in flight, oldest first: `{ chatId, part?, kind, label?, phase, startedAt }`.
-pub fn extraction_statuses(app: &App) -> Vec<Json> {
+pub(crate) fn extraction_statuses(app: &App) -> Vec<Json> {
 	runs(app).statuses().iter().map(status_json).collect()
 }
 

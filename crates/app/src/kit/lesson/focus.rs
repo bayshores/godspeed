@@ -1,4 +1,4 @@
-//! A diagram or figure enlarged over the lesson, as React's `MermaidOverlay` shows it: it covers
+//! A diagram or figure enlarged over the lesson: it covers
 //! the lesson area, names what it shows, and closes with Close or Esc.
 
 use std::rc::Rc;

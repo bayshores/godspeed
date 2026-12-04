@@ -86,7 +86,7 @@ fn failure(check: Check, problem: Option<&Problem>, agent: FolderAgent) -> Obj {
 	view
 }
 
-/// GET /api/agent/health: the picked agent's checks, the first that failed (with the version it
+/// The picked agent's checks, the first that failed (with the version it
 /// needs and the link to the page that fixes it, where there is one), its sign-in and its update.
 /// Before a check of this agent has ended its rows are unchecked; one starts if none runs.
 pub fn health_view(app: &Arc<App>) -> Json {
