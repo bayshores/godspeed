@@ -15,7 +15,8 @@
 		"typecheck": "tsc --noEmit",
 		"deadcode": "knip",
 		"prune": "node scripts/prune-builds.mjs",
-		"check": "node scripts/heavy.mjs \"npm run typecheck && npm test && npm run deadcode && npm run rust:check\"",
+		"check": "node scripts/heavy.mjs \"npm run check:light && npm run rust:check\"",
+		"check:light": "npm run typecheck && npm test && npm run deadcode",
 		"check:fast": "npm run typecheck && npm run deadcode && NODE_ENV=test tsx --test tests/repo/*.test.ts",
 		"prepare": "node scripts/install-hooks.mjs",
 		"rust:check": "node scripts/heavy.mjs \"cargo test --workspace && cargo test -p gpui-pre --lib paint_transform && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --lib --bins -- -D warnings -D clippy::unwrap_used -D clippy::expect_used && cargo machete\""

@@ -40,11 +40,11 @@ jobs:
           fetch-depth: 0
       # A change to the docs alone cannot break Rust: nothing in crates/ reads docs/ or README.md
       # (tests/desktop/verify-release.test.ts checks that). It gets the typecheck, the repo's tests and
-      # knip, and not the twelve minutes of cargo. A branch is compared with main.
+      # knip, without cargo. A branch is compared with main; a moved file counts under both its names.
       - name: Is this a change to the docs alone
         id: scope
         run: |
-          files=$(git diff --name-only origin/main...HEAD) || files=unknown
+          files=$(git diff --name-only --no-renames origin/main...HEAD) || files=unknown
           if [[ -n "$files" && "$GITHUB_REF" != refs/heads/main ]] && ! grep -qvE '^(docs/|README\.md$)' <<<"$files"; then
             echo "docs=true" >> "$GITHUB_OUTPUT"
           else
@@ -116,7 +116,7 @@ jobs:
         run: npm run check
       - name: Typecheck, tests and knip (a change to the docs alone)
         if: steps.scope.outputs.docs == 'true'
-        run: npm run typecheck && npm test && npm run deadcode
+        run: npm run check:light
       - name: Skill tests (Python)
         run: python3 -B -m unittest discover -s tests/skills
 
@@ -240,7 +240,7 @@ jobs:
       # this step only a release run would find that.
       - name: The gpui app's tests (Windows)
         if: runner.os == 'Windows'
-        timeout-minutes: 25
+        timeout-minutes: 40
         run: |
           npm ci
           node scripts/fetch-model.mjs

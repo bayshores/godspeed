@@ -172,7 +172,8 @@ jobs:
               if (!matches[0].draft) {
                 throw new Error(`${tag} is already published; refusing to modify it.`);
               }
-              await github.rest.repos.updateRelease({owner, repo, release_id: matches[0].id, tag_name: tag, body});
+              const retag = matches[0].tag_name.startsWith("untagged-") ? {tag_name: tag} : {};
+              await github.rest.repos.updateRelease({owner, repo, release_id: matches[0].id, ...retag, body});
               core.info(`Reusing draft ${matches[0].id} for ${tag}`);
               return;
             }
