@@ -1,4 +1,4 @@
-//! `v0.6.83` Home week columns: seven day columns from Today plus Later, each a subtle well
+//! Home week columns: seven day columns from Today plus Later, each a subtle well
 //! (`tokens.surface.hover`), Today headed in highlighter (`tokens.surface.highlight`), dates in
 //! DotGothic16, and each deadline drawn as a solid space-color block with dark ink (`on_space`),
 //! or a washed block when done, or a dashed outline for a missing rhythm deadline.

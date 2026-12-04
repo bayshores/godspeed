@@ -1,8 +1,8 @@
-//! Exact `v0.6.83` Top Bar (`reg:top-bar`): full-width bar-dark surface (`48 px` single line at
-//! `>= 1100`, `96 px` two lines at `< 1100`) with `92 px` macOS traffic-lights gutter, flush
-//! `48 px` tabs and words, sliding `.lh-lit-marker` (220 ms color & bounds glide with 110 ms ink
-//! flip), scrollable space strip with 24 px Bayer dither masks, `160 ms` fade-in on page-specific
-//! actions/zoom/crumb, `Files ⌘B`, `Noise`, `Menu`, and `DotGothic16` date & clock.
+//! Top Bar (`reg:top-bar`): full-width bar-dark surface (`48 px` single line at `>= 1100`, `96 px`
+//! two lines at `< 1100`) with `92 px` macOS traffic-lights gutter, flush `48 px` tabs and words,
+//! sliding active tab marker (220 ms color & bounds glide with 110 ms ink flip), scrollable space
+//! strip with 24 px Bayer dither masks, `160 ms` fade-in on page-specific actions/zoom/crumb,
+//! `Files ⌘B`, `Noise`, `Menu`, and `DotGothic16` date & clock.
 
 mod menus;
 mod window_keys;
@@ -127,7 +127,7 @@ fn place_fade_key(parts: &FrameParts) -> SharedString {
 	}
 }
 
-/// Draws the exact `v0.6.83` Top Bar (`48 px` single line at `>= 1100`, `96 px` two lines at `< 1100`).
+/// Draws the Top Bar (`48 px` single line at `>= 1100`, `96 px` two lines at `< 1100`).
 pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let viewport = window.viewport_size().width;
 	let two_lines = viewport < px(1100.);

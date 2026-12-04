@@ -1,6 +1,5 @@
-//! Crisp-edge pixel-grid glyphs ported directly from `src/frontend/components/ui/pixel-icon.tsx`.
-//! Each glyph snaps to an integer point scale per pixel and draws via `window.paint_quad` so
-//! every square stays razor-sharp at 1× and Retina scales.
+//! Crisp-edge pixel-grid glyphs. Each glyph snaps to an integer point scale per pixel and draws
+//! via `window.paint_quad` so every square stays razor-sharp at 1× and Retina scales.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, Hsla, Pixels, Window, canvas, div, fill, point, px, size};

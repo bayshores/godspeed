@@ -1,7 +1,7 @@
-//! `v0.6.83` first-run Onboarding (`intro -> 1 Your teacher -> 2 Add your first space -> You're all
-//! set`): animated constellation sky backdrop (`ob-dot-pop`, `ob-link-draw`, `ob-dim` to `0.12`),
-//! `360 ms` `.ob-step` rise-in on step transitions, `1.6 s` `.ob-pulse` breathing status dot while
-//! waiting, centered `.lh-sheet` cards, Literata Light titles, and DotGothic16 step badges.
+//! First-run Onboarding (`intro -> 1 Your teacher -> 2 Add your first space -> You're all set`):
+//! animated constellation sky backdrop (dot pop, link draw, dim to `0.12`), `360 ms` rise-in on
+//! step transitions, `1.6 s` breathing status dot while waiting, centered sheet cards, Literata
+//! Light titles, and DotGothic16 step badges.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -30,7 +30,7 @@ use crate::look::fonts::display_face;
 
 const PAGE: &str = "onboarding";
 const OB_EASE_OUT: Curve = Curve::Bezier(0.2, 0., 0., 1.);
-/// Constellation sky intro milestones (`globals.css:2434-2528` & `constellation.tsx`).
+/// Constellation sky intro timing milestones.
 const OB_FIRST_DOT_MS: u64 = 600;
 const OB_DOT_POP_MS: f32 = 250.;
 const OB_LINK_DRAW_MS: f32 = 350.;
@@ -40,7 +40,7 @@ const OB_INTRO_END_MS: f32 = OB_DIM_START_MS + OB_DIM_DUR_MS;
 const OB_STEP_MS: u64 = 360;
 const OB_PULSE_MS: u64 = 1600;
 
-/// Exact 20 topic star coordinates `(x, y, side)` in the `1440×900` onboarding sky (`constellation.tsx`).
+/// 20 topic star coordinates `(x, y, side)` in the `1440×900` onboarding sky.
 const OB_DOTS: [(f32, f32, f32); 20] = [
 	(150., 820., 8.),
 	(260., 700., 5.5),
@@ -64,7 +64,7 @@ const OB_DOTS: [(f32, f32, f32); 20] = [
 	(1300., 520., 5.5),
 ];
 
-/// Exact 26 connecting edges between `OB_DOTS` (`constellation.tsx`).
+/// 26 connecting edges between `OB_DOTS`.
 const OB_LINKS: [(usize, usize); 26] = [
 	(0, 1), (2, 1), (1, 3), (2, 4), (4, 3), (3, 5), (4, 7), (5, 6), (7, 6),
 	(6, 8), (7, 9), (8, 10), (9, 10), (9, 11), (10, 12), (11, 12), (8, 13),
@@ -72,8 +72,7 @@ const OB_LINKS: [(usize, usize); 26] = [
 	(16, 19), (18, 17),
 ];
 
-/// When a dot pops up in ms (`dotDelay` in `constellation.tsx`): left to right up to `x=740`, then
-/// faster outward.
+/// When a dot pops up in ms: left to right up to `x=740`, then faster outward.
 pub(crate) fn ob_dot_delay_ms(x: f32) -> u64 {
 	if x <= 740. {
 		(600. + 700. * ((x - 130.) / (740. - 130.)).max(0.)).round() as u64
@@ -136,7 +135,7 @@ pub(crate) fn ob_link_draw(step: OnboardingStep, elapsed_ms: f32, delay_ms: u64,
 	motion::easing(OB_EASE_OUT).sample((active / OB_LINK_DRAW_MS).clamp(0., 1.))
 }
 
-/// Breathing opacity (`1.0 <-> 0.35`, `1.6 s`) for the `.ob-pulse` waiting status dot.
+/// Breathing opacity (`1.0 <-> 0.35`, `1.6 s`) for the waiting status dot.
 pub(crate) fn ob_pulse_opacity(phase: f32, reduced: bool) -> f32 {
 	if reduced {
 		return 1.0;
@@ -157,7 +156,7 @@ struct SkyClock {
 	ticking: bool,
 }
 
-/// Paints the full-bleed `1440×900` constellation sky behind Onboarding (`ob-sky`).
+/// Paints the full-bleed `1440×900` constellation sky behind Onboarding.
 fn constellation_sky(step: OnboardingStep, window: &mut Window, cx: &mut App) -> AnyElement {
 	let now = cx.background_executor().now();
 	let reduced = cx.reduce_motion();
@@ -233,7 +232,7 @@ fn constellation_sky(step: OnboardingStep, window: &mut Window, cx: &mut App) ->
 	.into_any_element()
 }
 
-/// `1.6 s` breathing waiting dot (`.ob-pulse`, static under reduced motion).
+/// `1.6 s` breathing waiting dot (static under reduced motion).
 fn breathing_dot(cx: &App) -> AnyElement {
 	let color = cx.look().tokens.text.one;
 	let dot = div().size(px(8.)).flex_none().bg(color);

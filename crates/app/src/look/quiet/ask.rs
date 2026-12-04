@@ -1,7 +1,7 @@
-//! `v0.6.83` Ask page: `.lh-page` (`max_w 1460`, `pt 24`, `pb 18`) with Chats `.lh-sheet` card
-//! beside centered `820 px` chat column (aligned top & bottom), centered NewChat group (field +
-//! Try asking notched chips + All ideas columns), right-aligned learner plates (`<= 82%`), open
-//! teacher prose, desk steps & Plan Cards, `Skip, start the lesson`, and pinned `WritingRow`.
+//! Ask page (`max_w 1460`, `pt 24`, `pb 18`) with Chats sheet card beside centered `820 px` chat
+//! column (aligned top & bottom), centered NewChat group (field + Try asking notched chips + All
+//! ideas columns), right-aligned learner plates (`<= 82%`), open teacher prose, desk steps & Plan
+//! Cards, `Skip, start the lesson`, and pinned `WritingRow`.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -46,7 +46,7 @@ const IDEAS_LEAST: f32 = 120.;
 /// The writing row's glide from a new chat's middle to the thread's foot.
 const GLIDE: &str = "ask:writing-glide";
 
-/// Renders the `v0.6.83` Ask page for `room`.
+/// Renders the Ask page for `room`.
 pub(crate) fn ask(model: &AskModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	row_glide(GLIDE, model.chat_id.is_none(), window, cx);
 	let tokens = &cx.look().tokens;
@@ -306,7 +306,7 @@ fn gliding_foot(model: &AskModel, window: &mut Window, cx: &mut App) -> AnyEleme
 		.into_any_element()
 }
 
-/// Learner message `.lh-sheet` plate aligned to the right edge (`<= 82%` of the column).
+/// Learner message sheet plate aligned to the right edge (`<= 82%` of the column).
 fn learner_plate(text: &gpui_kit::SharedString, files: &[LearnerFile], at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
 	let files_row = message_files(PAGE, at, files, window, cx);
 	let tokens = &cx.look().tokens;

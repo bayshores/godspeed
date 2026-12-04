@@ -2,11 +2,12 @@
 //! outlines of deadlines that look missing.
 
 use gpui_kit::SharedString;
-use gs_base::time::parse_date;
 use gs_core::contracts::space::due_at;
 use gs_core::spaces::today_note::local_day;
 use gs_core::spaces::space_gaps::Gap;
 use gs_json::Json;
+
+use super::JsonExt;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Deadline {
@@ -28,17 +29,16 @@ pub(crate) struct Deadline {
 
 impl Deadline {
 	pub(crate) fn from_record(record: &Json) -> Deadline {
-		let text = |key: &str| SharedString::from(record[key].str_or_empty().to_owned());
 		Deadline {
-			id: text("id"),
-			space_id: text("spaceId"),
-			space_name: text("spaceName"),
-			name: text("name"),
-			kind: text("kind"),
+			id: record["id"].shared(),
+			space_id: record["spaceId"].shared(),
+			space_name: record["spaceName"].shared(),
+			name: record["name"].shared(),
+			kind: record["kind"].shared(),
 			date: record["date"].str_or_empty().to_owned(),
-			time: record["time"].as_str().filter(|time| !time.is_empty()).map(str::to_owned),
+			time: record["time"].non_empty().map(str::to_owned),
 			due_ms: due_at(record),
-			done_at: record["doneAt"].as_str().and_then(parse_date),
+			done_at: record["doneAt"].date_ms(),
 		}
 	}
 }
@@ -115,6 +115,7 @@ impl Deadlines {
 
 #[cfg(test)]
 mod tests {
+	use gs_base::time::parse_date;
 	use gs_json::json;
 
 	use super::*;

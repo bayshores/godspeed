@@ -1,9 +1,9 @@
-//! `v0.6.83` Right-Edge Teacher Strip (`reg:strip`): pure bar-dark `28 px` strip down the right
-//! edge under the top bar, zero left border, `8×8 px` stepped concave top-left corner nook,
-//! `28 → 34 px` hover widen (`110 ms`) when closed/unpeeked, `PixelIcon::Chevron` beckoning left
-//! every 4 s stepped when idle outside lessons (and 0.72 s on hover), breathing status square
-//! (`1.6 s` `1.0 ↔ 0.35`) when working, the teacher's name turned sideways down the strip, notice-arrival
-//! double highlight flash (`1.2 s` stepped), and hover/click Peek slide-out.
+//! Right-Edge Teacher Strip (`reg:strip`): pure bar-dark `28 px` strip down the right edge under
+//! the top bar, zero left border, `8×8 px` stepped concave top-left corner nook, `28 → 34 px` hover
+//! widen (`110 ms`) when closed/unpeeked, `PixelIcon::Chevron` beckoning left every 4 s stepped
+//! when idle outside lessons (and 0.72 s on hover), breathing status square (`1.6 s` `1.0 ↔ 0.35`)
+//! when working, the teacher's name turned sideways down the strip, notice-arrival double highlight
+//! flash (`1.2 s` stepped), and hover/click Peek slide-out.
 
 use std::rc::Rc;
 use std::time::Duration;

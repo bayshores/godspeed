@@ -10,6 +10,7 @@ use gs_core::messages::attachments::ChatAttachment;
 use gs_json::Json;
 use gs_services::cheat_sheets::{AskInput, ask, cheat_sheet_file, cheat_sheet_view, remove_rule, render_sheet_page, retry, sheet_pdf_file, stop};
 use gs_services::jobs::asks::{AskedOn, answer_job_ask};
+use super::JsonExt;
 use super::files_ops::stop_text;
 use gs_services::spaces::deadline_with_space;
 
@@ -122,8 +123,8 @@ pub(crate) fn parse_studio_view(space_id: &str, deadline_id: &str, raw: &Json) -
 				.collect();
 			Some(SheetVersionRecord {
 				n,
-				prompt: SharedString::from(v["prompt"].str_or_empty().to_owned()),
-				at: SharedString::from(v["at"].str_or_empty().to_owned()),
+				prompt: v["prompt"].shared(),
+				at: v["at"].shared(),
 				pages: if pages.is_empty() { vec![SheetPageSize { width_pt: 612.0, height_pt: 792.0 }] } else { pages },
 				from_folder: v["fromFolder"].truthy(),
 			})
@@ -135,16 +136,16 @@ pub(crate) fn parse_studio_view(space_id: &str, deadline_id: &str, raw: &Json) -
 		.iter()
 		.enumerate()
 		.filter_map(|(idx, m)| {
-			let id = SharedString::from(m["id"].as_str().filter(|s| !s.is_empty()).map_or_else(|| format!("msg_{idx}"), ToOwned::to_owned));
-			let text = SharedString::from(m["text"].str_or_empty().to_owned());
+			let id = m["id"].opt_shared().unwrap_or_else(|| SharedString::from(format!("msg_{idx}")));
+			let text = m["text"].shared();
 			match m["role"].as_str() {
 				Some("you") => {
 					let files = m["files"]
 						.items()
 						.iter()
 						.map(|f| {
-							let name = SharedString::from(f["name"].str_or_empty().to_owned());
-							let file = f["file"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
+							let name = f["name"].shared();
+							let file = f["file"].opt_shared();
 							let is_pdf = file.as_deref().unwrap_or(name.as_ref()).to_ascii_lowercase().ends_with(".pdf");
 							SheetFileRef { name, file, is_pdf }
 						})
@@ -153,7 +154,7 @@ pub(crate) fn parse_studio_view(space_id: &str, deadline_id: &str, raw: &Json) -
 				}
 				Some("agent") => {
 					let version = m["version"].as_f64().filter(|&v| v >= 1.0 && v.fract() == 0.0).map(|v| v as usize);
-					let rules = m["rules"].items().iter().filter_map(|r| r.as_str()).filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned())).collect();
+					let rules = m["rules"].items().iter().filter_map(JsonExt::opt_shared).collect();
 					Some(SheetMessageRecord::Agent { id, text, version, rules })
 				}
 				_ => None,
@@ -164,21 +165,18 @@ pub(crate) fn parse_studio_view(space_id: &str, deadline_id: &str, raw: &Json) -
 	let rules = sheet["rules"]
 		.items()
 		.iter()
-		.filter_map(|r| {
-			let text = r["text"].as_str().filter(|s| !s.is_empty())?;
-			Some(SheetRuleRecord { text: SharedString::from(text.to_owned()), at: SharedString::from(r["at"].str_or_empty().to_owned()) })
-		})
+		.filter_map(|r| Some(SheetRuleRecord { text: r["text"].opt_shared()?, at: r["at"].shared() }))
 		.collect();
 
 	let approvals = raw["approvals"].items().iter().filter_map(parse_approval).collect();
-	let running = raw["running"]["messageId"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
-	let error = raw["error"]["text"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
+	let running = raw["running"]["messageId"].opt_shared();
+	let error = raw["error"]["text"].opt_shared();
 
 	SheetStudioView {
 		space_id: SharedString::from(space_id.to_owned()),
-		space_name: SharedString::from(raw["spaceName"].str_or_empty().to_owned()),
+		space_name: raw["spaceName"].shared(),
 		deadline_id: SharedString::from(deadline_id.to_owned()),
-		deadline_name: SharedString::from(raw["deadlineName"].str_or_empty().to_owned()),
+		deadline_name: raw["deadlineName"].shared(),
 		versions,
 		messages,
 		rules,
@@ -195,7 +193,7 @@ pub(crate) async fn load_studio(app: &Arc<gs_services::App>, deadline_id: &str) 
 	let Some(found) = deadline_with_space(app, deadline_id) else {
 		return Err("Couldn't find this deadline.".to_owned());
 	};
-	let Some(space_id) = found["spaceId"].as_str().filter(|s| !s.is_empty()) else {
+	let Some(space_id) = found["spaceId"].non_empty() else {
 		return Err("Couldn't find this deadline's space.".to_owned());
 	};
 	let raw = cheat_sheet_view(app, space_id, deadline_id).await.map_err(stop_text)?;

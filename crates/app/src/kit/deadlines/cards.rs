@@ -169,7 +169,7 @@ fn pale_space_bg(color: Hsla, cx: &App) -> Hsla {
 	wash.blend(color.opacity(0.57))
 }
 
-/// Solid space-color DotGothic16 count block flush on a sheet's edge (`CountBlock` in `v0.6.83`).
+/// Solid space-color DotGothic16 count block flush on a sheet's edge.
 pub(crate) fn count_block(
 	page: &'static str,
 	(num_thing, unit_thing): (&str, &str),
@@ -213,8 +213,8 @@ fn block_fill(color: Hsla, edge: Option<SheetEdge>) -> AnyElement {
 	}
 }
 
-/// Red `8deg`-rotated rubber-stamp `Done` block on grey (`DoneBlock` / `Stamp` in `v0.6.83`),
-/// playing a 9-step (`180 ms`) top-to-bottom clip reveal when freshly ticked (`MOMENT_MS = 840 ms`).
+/// Red `8deg`-rotated rubber-stamp `Done` block on grey, playing a 9-step (`180 ms`)
+/// top-to-bottom clip reveal when freshly ticked (`MOMENT_MS = 840 ms`).
 pub(crate) fn done_block(
 	page: &'static str,
 	thing: &str,
@@ -263,8 +263,8 @@ pub(crate) fn done_block(
 		.child(stamp)
 }
 
-/// `v0.6.83` countdown block on a deadline row or Deadline detail head: DotGothic16 time left on
-/// the space's color (or pale when more than a week out), red `Done` stamp, or `was due` on grey.
+/// Countdown block on a deadline row or Deadline detail head: DotGothic16 time left on the
+/// space's color (or pale when more than a week out), red `Done` stamp, or `was due` on grey.
 pub(crate) fn deadline_block(
 	page: &'static str,
 	d: &SpaceDeadlineRecord,

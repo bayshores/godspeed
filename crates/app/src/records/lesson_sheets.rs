@@ -14,6 +14,7 @@ use gs_services::spaces::citations::cited_page;
 use gs_services::turns::lesson_problems::problems_view;
 use gs_services::vault::{lesson_vault_notes, vault_status};
 
+use super::JsonExt as _;
 use crate::derive::lesson_layout::{SheetPart, step_sheets};
 use crate::records::lesson::LessonPlan;
 
@@ -147,7 +148,7 @@ pub(crate) fn extract_open_problem(raw: &Json) -> Option<OpenProblem> {
 	let active = active_problem_of(messages)?;
 	let call_id = active.tool_call_id.as_str();
 	let args = &active.input;
-	let number = args["number"].as_str().filter(|s| !s.trim().is_empty()).map(|s| SharedString::from(s.trim().to_owned()));
+	let number = args["number"].trimmed_shared();
 	let mut statement = args["statement"]
 		.as_str()
 		.or_else(|| args["problem"].as_str())
@@ -161,7 +162,7 @@ pub(crate) fn extract_open_problem(raw: &Json) -> Option<OpenProblem> {
 		statement = text.to_owned();
 	}
 	let piece = details.and_then(|d| parse_problem_piece(&d["piece"]));
-	let figure = details.and_then(|d| d["figure"].as_str()).filter(|svg| !svg.is_empty()).map(|svg| drawn_figure(call_id, svg));
+	let figure = details.and_then(|d| d["figure"].non_empty()).map(|svg| drawn_figure(call_id, svg));
 	let clean: HashSet<&str> = messages.iter().filter(|m| Role::ToolResult.is(m) && !m["isError"].truthy()).filter_map(|m| m["toolCallId"].as_str()).collect();
 	let owner_pos = messages.iter().position(|m| Role::Assistant.is(m) && m["content"].items().iter().any(|b| b["id"].as_str() == Some(call_id))).unwrap_or(0);
 	let part = messages[owner_pos..]
@@ -174,7 +175,7 @@ pub(crate) fn extract_open_problem(raw: &Json) -> Option<OpenProblem> {
 					&& call["name"].as_str() == Some("part")
 					&& call["id"].as_str().is_some_and(|id| clean.contains(id))
 				{
-					call["arguments"]["part"].as_str().or_else(|| call["arguments"]["label"].as_str()).filter(|p| !p.trim().is_empty()).map(|p| SharedString::from(p.trim().to_owned()))
+					call["arguments"]["part"].trimmed_shared().or_else(|| call["arguments"]["label"].trimmed_shared())
 				} else {
 					None
 				}
@@ -186,7 +187,7 @@ pub(crate) fn extract_open_problem(raw: &Json) -> Option<OpenProblem> {
 }
 
 fn parse_problem_piece(piece: &Json) -> Option<ProblemPiece> {
-	let file_id = piece["fileId"].as_str().filter(|s| !s.is_empty())?;
+	let file_id = piece["fileId"].opt_shared()?;
 	let first = piece["parts"].items().first()?;
 	let page = first["page"].as_f64().filter(|n| *n >= 1.0)? as u32;
 	let crop_arr = first["crop"].items();
@@ -200,7 +201,7 @@ fn parse_problem_piece(piece: &Json) -> Option<ProblemPiece> {
 		crop_arr[3].as_f64().unwrap_or(1.0),
 	];
 	let aspect = first["aspect"].as_f64().filter(|a| *a > 0.05).unwrap_or(1.6) as f32;
-	Some(ProblemPiece { file_id: SharedString::from(file_id.to_owned()), page, crop, aspect, bytes: None, caption: SharedString::from(format!("Page {page}")) })
+	Some(ProblemPiece { file_id, page, crop, aspect, bytes: None, caption: SharedString::from(format!("Page {page}")) })
 }
 
 fn parse_problem_choices(args: &Json) -> Option<ProblemChoices> {
@@ -273,20 +274,20 @@ pub(crate) fn parse_end_notes(raw: &Json, obsidian: bool) -> EndNotesData {
 		.items()
 		.iter()
 		.filter_map(|p| {
-			let topic_id = p["topicId"].as_str().filter(|s| !s.is_empty())?;
-			let name = p["name"].as_str().filter(|s| !s.is_empty())?;
+			let topic_id = p["topicId"].opt_shared()?;
+			let name = p["name"].opt_shared()?;
 			let kind = match p["kind"].as_str() {
 				Some("kept") => NoteKind::Kept,
 				Some("mine") => NoteKind::Mine,
 				_ => NoteKind::Godspeed,
 			};
 			Some(VaultNoteCard {
-				topic_id: SharedString::from(topic_id.to_owned()),
-				name: SharedString::from(name.to_owned()),
+				topic_id,
+				name,
 				recall: p["recall"].as_str().filter(|s| !s.trim().is_empty()).map(|s| SharedString::from(s.to_owned())),
-				color: SharedString::from(p["color"].str_or_empty().to_owned()),
+				color: p["color"].shared(),
 				kind,
-				path: p["path"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned())),
+				path: p["path"].opt_shared(),
 				saving: p["saving"].truthy(),
 			})
 		})
@@ -310,7 +311,7 @@ fn parse_problem_list(raw: &Json) -> Vec<ProblemListItem> {
 		.items()
 		.iter()
 		.filter_map(|p| {
-			let number = p["number"].as_str().filter(|s| !s.is_empty())?;
+			let number = p["number"].non_empty()?;
 			let page = p["page"].as_f64().filter(|n| *n >= 1.0).map(|n| n as usize);
 			let title = p["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or(number);
 			Some(ProblemListItem { number: SharedString::from(number.to_owned()), title: SharedString::from(title.to_owned()), done: p["done"].truthy(), page })

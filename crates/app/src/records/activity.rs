@@ -15,6 +15,7 @@ use gs_services::turns::is_turn_running;
 use gs_services::turns::turn_runs::abort_turn;
 use gs_services::turns::turn_work::{lesson_work, teacher_work};
 
+use super::JsonExt as _;
 use crate::derive::activity::{
 	ActionTarget, ActivityBlob, ActivityFeedData, ActivityProcess, AgentActionRecord, ContextFootprint, CostRun, FailedJob, GraphCostData, ReadyLesson, StageCost, TalkSummary, TeacherRound,
 	TeacherStep, iso_ms,
@@ -49,19 +50,16 @@ pub(crate) fn read_activity_snapshot(app: &Arc<gs_services::App>, scope: Option<
 /// Parses one `AgentAction` JSON record from `recent_agent_actions` or an `EventKind::AgentAction` payload.
 pub(crate) fn parse_action(raw: &Json) -> AgentActionRecord {
 	let at = raw["at"].str_or_empty();
-	let target = (!raw["target"].is_null()).then(|| ActionTarget {
-		kind: raw["target"]["kind"].str_or_empty().to_owned().into(),
-		id: raw["target"]["id"].str_or_empty().to_owned().into(),
-	});
+	let target = (!raw["target"].is_null()).then(|| ActionTarget { kind: raw["target"]["kind"].shared(), id: raw["target"]["id"].shared() });
 	AgentActionRecord {
-		id: raw["id"].str_or_empty().to_owned().into(),
+		id: raw["id"].shared(),
 		at: at.to_owned().into(),
 		at_ms: iso_ms(at),
-		agent: raw["agent"].str_or_empty().to_owned().into(),
-		label: raw["label"].str_or_empty().to_owned().into(),
-		space_id: raw["spaceId"].as_str().map(|s| SharedString::from(s.to_owned())),
+		agent: raw["agent"].shared(),
+		label: raw["label"].shared(),
+		space_id: raw["spaceId"].opt_shared(),
 		target,
-		page: raw["page"].str_or_empty().to_owned().into(),
+		page: raw["page"].shared(),
 		removed: raw["removed"].truthy(),
 		open: raw["open"].truthy(),
 		background: raw["background"].truthy(),
@@ -89,28 +87,28 @@ fn parse_activity_feed(raw: &Json) -> ActivityFeedData {
 			Some(ContextFootprint { used, limit })
 		});
 		blobs.push(ActivityBlob {
-			id: job["id"].str_or_empty().to_owned().into(),
+			id: job["id"].shared(),
 			process: ActivityProcess::Job,
-			job_kind: job["kind"].as_str().map(|s| SharedString::from(s.to_owned())),
+			job_kind: job["kind"].opt_shared(),
 			phase: None,
-			title: job["title"].str_or_empty().to_owned().into(),
-			chat_id: job["chatId"].str_or_empty().to_owned().into(),
+			title: job["title"].shared(),
+			chat_id: job["chatId"].shared(),
 			opens_lesson: true,
 			started_at: iso_ms(job["createdAt"].str_or_empty()),
 			context,
-			activity: job["activity"].str_or_empty().to_owned().into(),
-			model: usage["model"].as_str().map(|s| SharedString::from(s.to_owned())),
+			activity: job["activity"].shared(),
+			model: usage["model"].opt_shared(),
 			steps: as_u64(&usage["steps"]),
 		});
 	}
 	for run in raw["extractions"].items() {
 		blobs.push(ActivityBlob {
-			id: run["id"].str_or_empty().to_owned().into(),
+			id: run["id"].shared(),
 			process: ActivityProcess::Extraction,
 			job_kind: None,
-			phase: run["phase"].as_str().map(|s| SharedString::from(s.to_owned())),
-			title: run["title"].str_or_empty().to_owned().into(),
-			chat_id: run["chatId"].str_or_empty().to_owned().into(),
+			phase: run["phase"].opt_shared(),
+			title: run["title"].shared(),
+			chat_id: run["chatId"].shared(),
 			opens_lesson: run["kind"].as_str() == Some("chat"),
 			started_at: as_i64(&run["startedAt"]).unwrap_or(0),
 			context: None,
@@ -121,11 +119,11 @@ fn parse_activity_feed(raw: &Json) -> ActivityFeedData {
 	}
 	for req in raw["requests"].items() {
 		blobs.push(ActivityBlob {
-			id: req["id"].str_or_empty().to_owned().into(),
+			id: req["id"].shared(),
 			process: ActivityProcess::Request,
 			job_kind: None,
 			phase: None,
-			title: req["title"].str_or_empty().to_owned().into(),
+			title: req["title"].shared(),
 			chat_id: SharedString::default(),
 			opens_lesson: false,
 			started_at: as_i64(&req["startedAt"]).unwrap_or(0),
@@ -139,11 +137,7 @@ fn parse_activity_feed(raw: &Json) -> ActivityFeedData {
 	let failed = raw["failed"]
 		.items()
 		.iter()
-		.map(|item| FailedJob {
-			id: item["id"].str_or_empty().to_owned().into(),
-			title: item["title"].str_or_empty().to_owned().into(),
-			error: item["error"].str_or_empty().to_owned().into(),
-		})
+		.map(|item| FailedJob { id: item["id"].shared(), title: item["title"].shared(), error: item["error"].shared() })
 		.collect();
 	ActivityFeedData { blobs, failed }
 }
@@ -154,16 +148,12 @@ pub(crate) fn read_teacher_work(app: &gs_services::App) -> TeacherRound {
 	let steps = raw["steps"]
 		.items()
 		.iter()
-		.map(|s| TeacherStep {
-			id: s["id"].str_or_empty().to_owned().into(),
-			at_ms: iso_ms(s["at"].str_or_empty()),
-			text: s["text"].str_or_empty().to_owned().into(),
-		})
+		.map(|s| TeacherStep { id: s["id"].shared(), at_ms: iso_ms(s["at"].str_or_empty()), text: s["text"].shared() })
 		.collect();
 	TeacherRound {
 		live: raw["live"].truthy(),
 		since_ms: raw["since"].as_str().map(iso_ms).filter(|ms| *ms > 0),
-		chat_id: raw["chatId"].as_str().map(|s| SharedString::from(s.to_owned())),
+		chat_id: raw["chatId"].opt_shared(),
 		writing: raw["writing"].truthy(),
 		steps,
 	}
@@ -178,12 +168,7 @@ pub(crate) fn read_recent_actions(app: &gs_services::App) -> Vec<AgentActionReco
 pub(crate) fn read_talk_summaries(app: &gs_services::App) -> Vec<TalkSummary> {
 	talk_chats(app)
 		.into_iter()
-		.map(|chat| TalkSummary {
-			id: chat["id"].str_or_empty().to_owned().into(),
-			title: chat["title"].str_or_empty().to_owned().into(),
-			running: chat["running"].truthy(),
-			answered: chat["answered"].truthy(),
-		})
+		.map(|chat| TalkSummary { id: chat["id"].shared(), title: chat["title"].shared(), running: chat["running"].truthy(), answered: chat["answered"].truthy() })
 		.collect()
 }
 
@@ -195,9 +180,9 @@ fn read_lesson_summaries(app: &gs_services::App) -> Vec<ReadyLesson> {
 		.into_iter()
 		.filter(|c| c["kind"].as_str() != Some("talk"))
 		.map(|c| {
-			let id = c["id"].str_or_empty().to_owned();
-			let title = c["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(&id).to_owned();
-			ReadyLesson { id: id.into(), title: title.into() }
+			let id = c["id"].shared();
+			let title = c["title"].opt_shared().unwrap_or_else(|| id.clone());
+			ReadyLesson { id, title }
 		})
 		.collect()
 }
@@ -231,11 +216,7 @@ fn parse_graph_costs(raw: &Json, space_name: Option<SharedString>) -> Option<Gra
 	let runs: Vec<CostRun> = raw["runs"]
 		.items()
 		.iter()
-		.map(|r| CostRun {
-			title: r["title"].str_or_empty().to_owned().into(),
-			started_at: as_i64(&r["startedAt"]).unwrap_or(0),
-			merged_nodes: as_u64(&r["merged"]["nodes"]),
-		})
+		.map(|r| CostRun { title: r["title"].shared(), started_at: as_i64(&r["startedAt"]).unwrap_or(0), merged_nodes: as_u64(&r["merged"]["nodes"]) })
 		.collect();
 	if runs.is_empty() {
 		return None;

@@ -1,6 +1,6 @@
-//! `v0.6.83` overdue deadline notice (`overdue-notice`): asks "Is <name> done?" for one overdue
-//! deadline, or "Which of these are done?" with sharp tick rows for two or more, as a dark `.lh-popup`
-//! corner card (`tokens.bar.*`) on every page but Home, whose next card asks instead.
+//! Overdue deadline notice (`overdue-notice`): asks "Is <name> done?" for one overdue deadline, or
+//! "Which of these are done?" with sharp tick rows for two or more, as a dark corner pop-up card
+//! (`tokens.bar.*`) on every page but Home, whose next card asks instead.
 
 use std::collections::HashSet;
 

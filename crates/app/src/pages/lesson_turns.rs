@@ -11,13 +11,14 @@ use gs_core::messages::native_messages::new_user_steer;
 use gs_core::session::turn_cause::TurnCause;
 use gs_services::jobs::steer_live_chat;
 use gs_services::turns::lesson_events::{KeepGoing, keep_going};
-use gs_services::turns::turn_runs::{abort_turn, clear_turn_failure};
+use gs_services::turns::turn_runs::clear_turn_failure;
 
 #[cfg(all(test, target_os = "macos"))]
 use super::lesson::AnsweredBlock;
 use super::lesson::{Answer, Block, LessonPage, Waits, Work};
-use super::lesson_drafts::learner_message_input;
+use super::lesson_input::learner_message_input;
 use super::lesson_next::NextKey;
+use super::live_stream::{abort_chat_turn, attachments_of};
 use crate::bridge;
 use crate::derive::learner_files::draft_files;
 use crate::derive::lesson::Verdict;
@@ -220,22 +221,11 @@ impl LessonPage {
 			return;
 		};
 		let Some(chat_id) = self.chat_id.clone() else { return };
-		let chat = chat_id.to_string();
 		self.work = None;
 		self.sending = false;
 		self.tell_frame_work(cx);
 		cx.notify();
-		let _task = bridge::read(
-			cx,
-			"lesson-stop",
-			move || abort_turn(&app, &chat),
-			|_, result, _| {
-				if let Err(why) = result {
-					eprintln!("[lesson] abort_turn failed: {why}");
-				}
-			},
-		);
-		_task.detach();
+		abort_chat_turn(app, &chat_id, "lesson-stop", "lesson", cx);
 	}
 
 	fn stop_local(&mut self, cx: &mut Context<Self>) {
@@ -374,10 +364,6 @@ impl LessonPage {
 		self.tell_frame_work(cx);
 		cx.notify();
 	}
-}
-
-fn attachments_of(drafts: &[DraftAttachment]) -> Option<Vec<gs_core::messages::attachments::ChatAttachment>> {
-	(!drafts.is_empty()).then(|| drafts.iter().map(|d| d.attachment.clone()).collect())
 }
 
 #[cfg(all(test, target_os = "macos"))]

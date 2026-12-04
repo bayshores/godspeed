@@ -1,0 +1,166 @@
+//! "From earlier" review question lifecycle (loading, marker hydration, answering, skipping,
+//! and explanation toggle) for `LessonPage`.
+
+use gpui_kit::{Context, SharedString};
+use gs_json::Json;
+use gs_services::turns::review::{ReviewReply, answer_review, next_review, skip_review};
+
+use super::lesson::{Asking, LessonPage, Waits};
+use crate::bridge;
+use crate::derive::lesson::Verdict;
+use crate::kit::lesson::review::from_earlier_row;
+use crate::motion::moment::Moment;
+use crate::records::lesson_questions::review_pending_question;
+
+impl LessonPage {
+	/// Checks `gs_services::turns::review::next_review` for an open From earlier question when no
+	/// teacher question is pending. Never opens the wide book by itself.
+	pub(super) fn refresh_review(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		if matches!(&self.waits, Waits::Asking(asking) if !asking.question.is_review()) {
+			return;
+		}
+		let id = chat_id.to_string();
+		let task = bridge::read(
+			cx,
+			"lesson-review-next",
+			move || next_review(&app, &id),
+			move |page, result, cx| {
+				if page.chat_id.as_ref() != Some(&chat_id) {
+					return;
+				}
+				if matches!(&page.waits, Waits::Asking(asking) if !asking.question.is_review()) {
+					return;
+				}
+				match result {
+					Ok(Ok(ReviewReply::Next(Some(raw)))) => {
+						if let Some(question) = review_pending_question(&raw) {
+							let already = matches!(&page.waits, Waits::Asking(a) if a.question.tool_call_id == question.tool_call_id);
+							if !already {
+								let mut asking = Asking::new(question);
+								asking.opened = Some(Moment::now(cx));
+								page.waits = Waits::Asking(Box::new(asking));
+								page.waits_changed = Some(Moment::now(cx));
+								page.sync_writing_box(cx);
+								cx.notify();
+							}
+						}
+					}
+					Ok(Ok(_)) => {}
+					Ok(Err(why)) | Err(why) => eprintln!("[lesson] could not load review question for {chat_id}: {why}"),
+				}
+			},
+		);
+		task.detach();
+	}
+
+	/// Hydrates a settled From earlier card from the persisted `review` marker so server-computed
+	/// `kept` sentences and source marks appear as soon as `RecordChanged` reloads the lesson.
+	pub(super) fn hydrate_review_marker(&mut self, reviews: &[Json]) {
+		let Waits::Asking(asking) = &mut self.waits else { return };
+		let Some(of) = asking.question.review_of() else { return };
+		let want = (of["chatId"].as_str(), of["toolCallId"].as_str());
+		if let Some(found) = reviews.iter().rev().find(|d| (d["of"]["chatId"].as_str(), d["of"]["toolCallId"].as_str()) == want) {
+			asking.review_row = Some(Box::new(from_earlier_row(found)));
+		}
+	}
+
+	/// Saves a From earlier review answer via `gs_services::turns::review::answer_review` without
+	/// waking the teacher agent, and displays its `FromEarlierRow` card.
+	pub(super) fn send_review_answer(&mut self, of: Json, payload: Json, _verdict: Verdict, review_raw: Option<Json>, cx: &mut Context<Self>) {
+		let mut details = review_raw.unwrap_or_else(|| Json::Obj(Default::default()));
+		if let Some(obj) = details.as_obj_mut() {
+			obj.insert("answer", payload.clone());
+		}
+		let row = from_earlier_row(&details);
+		if let Waits::Asking(asking) = &mut self.waits {
+			asking.review_row = Some(Box::new(row));
+			asking.judged = Some(Moment::now(cx));
+		}
+		self.sync_writing_box(cx);
+		cx.notify();
+
+		let Some(app) = self.app.clone() else { return };
+		let Some(chat_id) = self.chat_id.clone() else { return };
+		let id = chat_id.to_string();
+		let task = bridge::read(
+			cx,
+			"lesson-review-answer",
+			move || answer_review(&app, &id, &of, &payload),
+			move |page, result, cx| {
+				if page.chat_id.as_ref() != Some(&chat_id) {
+					return;
+				}
+				match result {
+					Ok(Ok(ReviewReply::Done)) => {}
+					Ok(Ok(ReviewReply::NotOpen | ReviewReply::UnknownLesson)) => {
+						page.waits = Waits::Nothing(None);
+						page.waits_changed = Some(Moment::now(cx));
+						page.failure = Some(SharedString::from("That question from earlier is no longer open."));
+						page.sync_writing_box(cx);
+						cx.notify();
+					}
+					Ok(Ok(ReviewReply::NotAnAnswer)) => {
+						if let Waits::Asking(asking) = &mut page.waits {
+							asking.sent = None;
+							asking.review_row = None;
+							asking.judged = None;
+						}
+						page.failure = Some(SharedString::from("Your review answer wasn't accepted. Try again."));
+						page.sync_writing_box(cx);
+						cx.notify();
+					}
+					Ok(Ok(ReviewReply::Next(_))) => {}
+					Err(why) | Ok(Err(why)) => {
+						eprintln!("[lesson] answer_review failed: {why}");
+						page.failure = Some(SharedString::from("Couldn't save your review answer."));
+						cx.notify();
+					}
+				}
+			},
+		);
+		task.detach();
+	}
+
+	/// Skips the open From earlier question via `gs_services::turns::review::skip_review`.
+	pub(crate) fn skip_review(&mut self, cx: &mut Context<Self>) {
+		let of = match &self.waits {
+			Waits::Asking(asking) => asking.question.review_of().cloned(),
+			Waits::Nothing(_) => None,
+		};
+		let Some(of) = of else { return };
+		self.waits = Waits::Nothing(None);
+		self.waits_changed = Some(Moment::now(cx));
+		self.sync_writing_box(cx);
+		cx.notify();
+
+		let Some(app) = self.app.clone() else { return };
+		let Some(chat_id) = self.chat_id.clone() else { return };
+		let id = chat_id.to_string();
+		let next_id = chat_id.clone();
+		let task = bridge::read(
+			cx,
+			"lesson-review-skip",
+			move || skip_review(&app, &id, &of),
+			move |page, result, cx| {
+				if page.chat_id.as_ref() != Some(&chat_id) {
+					return;
+				}
+				if let Err(why) | Ok(Err(why)) = result {
+					eprintln!("[lesson] skip_review failed: {why}");
+					return;
+				}
+				page.refresh_review(next_id, cx);
+			},
+		);
+		task.detach();
+	}
+
+	/// Toggles the "Why?" explanation fold on a settled From earlier review card.
+	pub(crate) fn toggle_review_why(&mut self, cx: &mut Context<Self>) {
+		if let Waits::Asking(asking) = &mut self.waits {
+			asking.why_open = !asking.why_open;
+			cx.notify();
+		}
+	}
+}

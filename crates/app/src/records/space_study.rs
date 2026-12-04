@@ -2,10 +2,11 @@
 //! facts with their answers, the confidence levels, the teacher's note and the notes pages.
 
 use gpui_kit::SharedString;
-use gs_base::time;
 use gs_core::study::Tally;
 use gs_core::study::progress::{TopicStatus, topic_status};
 use gs_json::Json;
+
+use super::JsonExt;
 
 /// How a graded answer went, as the services write it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,7 +40,7 @@ pub(crate) struct Answered {
 
 impl Answered {
 	pub(crate) fn of(answer: &Json) -> Answered {
-		Answered { at: answer["answeredAt"].as_str().and_then(time::parse_date), outcome: Outcome::of(answer), question: text(&answer["question"]) }
+		Answered { at: answer["answeredAt"].date_ms(), outcome: Outcome::of(answer), question: answer["question"].shared() }
 	}
 }
 
@@ -67,9 +68,9 @@ impl Path {
 		let topics = path["topics"]
 			.items()
 			.iter()
-			.map(|topic| PathTopic { id: text(&topic["id"]), name: text(&topic["name"]), covers: text(&topic["covers"]), status: topic_status(topic["rate"].as_f64()) })
+			.map(|topic| PathTopic { id: topic["id"].shared(), name: topic["name"].shared(), covers: topic["covers"].shared(), status: topic_status(topic["rate"].as_f64()) })
 			.collect();
-		Some(Path { goal: text(&path["goal"]), topics, next_id: path["nextId"].as_str().map(|id| id.to_owned().into()) })
+		Some(Path { goal: path["goal"].shared(), topics, next_id: path["nextId"].as_str().map(|id| id.to_owned().into()) })
 	}
 }
 
@@ -84,7 +85,7 @@ pub(crate) struct Fact {
 
 impl Fact {
 	pub(crate) fn of(fact: &Json) -> Fact {
-		Fact { name: text(&fact["name"]), in_lessons: fact["inLessons"].as_bool() == Some(true), tally: Tally::of(fact["answers"].items()) }
+		Fact { name: fact["name"].shared(), in_lessons: fact["inLessons"].as_bool() == Some(true), tally: Tally::of(fact["answers"].items()) }
 	}
 }
 
@@ -118,7 +119,7 @@ pub(crate) struct SureButWrong {
 
 impl SureButWrong {
 	pub(crate) fn of(answer: &Json) -> SureButWrong {
-		SureButWrong { chat_id: text(&answer["chatId"]), tool_call_id: text(&answer["toolCallId"]), question: text(&answer["question"]), level: answer["level"].as_f64().map_or(0, |n| n as u8) }
+		SureButWrong { chat_id: answer["chatId"].shared(), tool_call_id: answer["toolCallId"].shared(), question: answer["question"].shared(), level: answer["level"].as_f64().map_or(0, |n| n as u8) }
 	}
 }
 
@@ -134,7 +135,7 @@ impl Note {
 	pub(crate) fn of(record: &Json) -> Option<Note> {
 		let note = &record["note"];
 		let words = note["text"].as_str().filter(|words| !words.trim().is_empty())?;
-		Some(Note { text: words.to_owned().into(), at: note["at"].as_str().and_then(time::parse_date) })
+		Some(Note { text: words.to_owned().into(), at: note["at"].date_ms() })
 	}
 }
 
@@ -150,16 +151,9 @@ impl NotePage {
 		notes["notes"]
 			.items()
 			.iter()
-			.map(|page| NotePage {
-				name: text(&page["name"]),
-				path: page["path"].as_str().filter(|p| !p.is_empty()).map(|p| SharedString::from(p.to_owned())),
-			})
+			.map(|page| NotePage { name: page["name"].shared(), path: page["path"].opt_shared() })
 			.collect()
 	}
-}
-
-pub(crate) fn text(value: &Json) -> SharedString {
-	value.str_or_empty().to_owned().into()
 }
 
 #[cfg(test)]

@@ -7,13 +7,13 @@ use std::rc::Rc;
 use gpui_kit::{Context, Entity, EntityId, SharedString, Task};
 use gs_base::events::EventKind;
 use gs_services::turns::turn_liveness::is_turn_running;
-use gs_services::turns::turn_runs::{attach_turn, running_turn};
 
 use super::lesson::{AnsweredBlock, Block, LessonPage};
+use super::live_stream::{LiveTurnHooks, LiveTurnStream, PassageStep, finish_passage, push_passage_delta};
 use crate::bridge;
 use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
-use crate::records::lesson::{StreamEvent, parse_sse_line, read_lesson, read_work, saved_title};
+use crate::records::lesson::{StreamEvent, read_lesson, read_work, saved_title};
 use crate::records::lesson_items::RecordItem;
 
 impl LessonPage {
@@ -261,43 +261,27 @@ impl LessonPage {
 			return;
 		}
 		self.stream_chat = Some(chat_id.clone());
-		let id = chat_id.to_string();
-		let app_for_attach = app.clone();
-		self._stream = cx.spawn(async move |page, cx| {
-			let handle = match running_turn(&app_for_attach, &id) {
-				Some(handle) => Some(handle),
-				None => gs_base::tasks::spawn("lesson-attach", async move { attach_turn(&app_for_attach, &id).await }).await.ok().flatten(),
-			};
-			let Some(handle) = handle else {
-				let _ = page.update(cx, |page, _| {
-					if page.stream_chat.as_ref() == Some(&chat_id) {
+		self._stream = LiveTurnStream::attach(
+			app,
+			chat_id,
+			"lesson-attach",
+			LiveTurnHooks::<Self> {
+				is_current: |page, id| page.chat_id.as_ref() == Some(id),
+				on_event: LessonPage::handle_stream_event,
+				on_missing: |page, id| {
+					if page.stream_chat.as_ref() == Some(id) {
 						page.stream_chat = None;
 					}
-				});
-				return;
-			};
-			let mut rx = handle.subscribe();
-			while let Some(frame) = rx.recv().await {
-				let Some(event) = parse_sse_line(&frame) else { continue };
-				let keep_going = page
-					.update(cx, |page, cx| {
-						if page.chat_id.as_ref() != Some(&chat_id) {
-							return false;
-						}
-						page.handle_stream_event(event, cx)
-					})
-					.unwrap_or(false);
-				if !keep_going {
-					break;
-				}
-			}
-			let _ = page.update(cx, |page, cx| {
-				if page.stream_chat.as_ref() == Some(&chat_id) {
-					page.finish_stream_passage(cx);
-					page.stream_chat = None;
-				}
-			});
-		});
+				},
+				on_done: |page, id, cx| {
+					if page.stream_chat.as_ref() == Some(id) {
+						page.finish_stream_passage(cx);
+						page.stream_chat = None;
+					}
+				},
+			},
+			cx,
+		);
 	}
 
 	fn handle_stream_event(&mut self, event: StreamEvent, cx: &mut Context<Self>) -> bool {
@@ -382,40 +366,34 @@ impl LessonPage {
 			work.writing = Some(Moment::now(cx));
 			layout_changed = true;
 		}
-		if let Some((passage, prev)) = &mut self.stream_passage {
-			if let Some(delta) = full.strip_prefix(prev.as_str()) {
-				if !delta.is_empty() {
-					passage.update(cx, |text, cx| text.push(delta, cx));
-					prev.push_str(delta);
-				}
+		let mut stream_passage = self.stream_passage.take();
+		let step = push_passage_delta(&mut stream_passage, full, |text, cx| self.new_streaming_passage(text, cx), cx);
+		self.stream_passage = stream_passage;
+		match step {
+			PassageStep::Unchanged | PassageStep::Appended => {
 				if layout_changed {
 					cx.notify();
 				}
-				return;
 			}
-			// Prefix diverged: replace with a fresh passage.
-			let fresh = self.new_streaming_passage(full, cx);
-			let blocks = Rc::make_mut(&mut self.blocks);
-			if let Some(Block::Passage { text, .. }) = blocks.last_mut() {
-				*text = fresh.clone();
-			} else {
-				blocks.push(Block::Passage { label: None, text: fresh.clone() });
+			PassageStep::Replaced(fresh) => {
+				let blocks = Rc::make_mut(&mut self.blocks);
+				if let Some(Block::Passage { text, .. }) = blocks.last_mut() {
+					*text = fresh;
+				} else {
+					blocks.push(Block::Passage { label: None, text: fresh });
+				}
+				cx.notify();
 			}
-			self.stream_passage = Some((fresh, full.to_owned()));
-			cx.notify();
-			return;
+			PassageStep::Created(passage) => {
+				Rc::make_mut(&mut self.blocks).push(Block::Passage { label: None, text: passage });
+				cx.notify();
+			}
 		}
-		let passage = self.new_streaming_passage(full, cx);
-		Rc::make_mut(&mut self.blocks).push(Block::Passage { label: None, text: passage.clone() });
-		self.stream_passage = Some((passage, full.to_owned()));
-		cx.notify();
 	}
 
 	fn finish_stream_passage(&mut self, cx: &mut Context<Self>) {
 		self.flush_stream_buffer(cx);
 		self.stream_last_flush = None;
-		if let Some((passage, _)) = self.stream_passage.take() {
-			passage.update(cx, TeacherText::finish);
-		}
+		finish_passage(&mut self.stream_passage, cx);
 	}
 }

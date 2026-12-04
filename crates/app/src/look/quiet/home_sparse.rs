@@ -1,5 +1,5 @@
-//! `v0.6.83` new learner's Home card: a `.lh-sheet` `"Your spaces"` card with `"Add a space"` as
-//! the page's one bright main key in `.lh-card-head` and the quiet description under it.
+//! New learner's Home card: a `"Your spaces"` sheet card with `"Add a space"` as the page's one
+//! bright main key in the header and a quiet description under it.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;

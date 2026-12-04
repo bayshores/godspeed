@@ -1,8 +1,8 @@
-//! `v0.6.83` Settings page (`Place::Settings`):
-//! - `64 px` (`44 px` narrow) Literata Light `"Settings"` page title + horizontal `.lh-tabs` bar
+//! Settings page (`Place::Settings`):
+//! - `64 px` (`44 px` narrow) Literata Light `"Settings"` page title + horizontal tabs bar
 //!   (`General`, `Appearance`, `Teaching`, `Plugins`, `Teacher`) on a `2 px` bottom rule.
-//! - Scrolling `.lh-page` body rendering `.lh-sheet` cards for General, Appearance, Teaching
-//!   (including the full-page Instructions editor), Plugins, and Teacher.
+//! - Scrolling body rendering sheet cards for General, Appearance, Teaching (including the
+//!   full-page Instructions editor), Plugins, and Teacher.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -27,7 +27,7 @@ use crate::pages::settings::{SettingsPage, SettingsSection};
 use crate::records::Read;
 use crate::updater::UpdateSnapshot;
 
-/// Horizontal tab order matching `src/frontend/components/settings/settings-page.tsx`.
+/// Horizontal tab order for the Settings sections.
 fn settings_tabs() -> [SettingsSection; 5] {
 	let [general, appearance, teacher, teaching, plugins] = SettingsSection::ALL;
 	[general, appearance, teaching, plugins, teacher]
@@ -41,7 +41,7 @@ pub(crate) struct SettingsModel {
 	pub(crate) update_snapshot: Option<UpdateSnapshot>,
 }
 
-/// Renders the Settings page with horizontal `.lh-tabs` and `.lh-sheet` cards.
+/// Renders the Settings page with horizontal tabs and sheet cards.
 pub(crate) fn settings(model: &SettingsModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let _ = model.frame.entity_id();
 	let (section, record, error, teacher, teaching, plugins) = {

@@ -35,7 +35,7 @@ pub(crate) struct SpaceCheckView {
 	pub(crate) on_close: OnAction,
 }
 
-/// Renders `v0.6.83` SpaceCheck corner pop-up (`292 px` wide, `.lh-popup` bar-dark surface).
+/// Renders the SpaceCheck corner pop-up (`292 px` wide, bar-dark surface).
 pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;

@@ -1,6 +1,6 @@
-//! `v0.6.83` missing-deadline corner `.lh-popup` card (`gap-notice`): sits in its dedicated Frame
-//! slot directly above `NoticeStack` so auto-dismissing notices never crowd or dismiss it. Uses
-//! `tokens.bar.*` dark pop-up tones for high contrast on both dark Graphite and light Paper.
+//! Missing-deadline corner pop-up card (`gap-notice`): sits in its dedicated Frame slot directly
+//! above `NoticeStack` so auto-dismissing notices never crowd or dismiss it. Uses `tokens.bar.*`
+//! dark pop-up tones for high contrast on both dark Graphite and light Paper.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -14,8 +14,8 @@ use super::reg;
 use crate::frame::Frame;
 use crate::look::ActiveLook as _;
 
-/// Paints a crisp 2 px dashed outline inset inside its bounds (`.lh-dashed`), using pixel-snapped
-/// quads so missing-deadline gap blocks and saving note pages never show blurry 1 px strokes.
+/// Paints a crisp 2 px dashed outline inset inside its bounds, using pixel-snapped quads so
+/// missing-deadline gap blocks and saving note pages never show blurry 1 px strokes.
 pub(crate) fn dashed_outline(color: Hsla) -> AnyElement {
 	canvas(
 		|_, _, _| {},
@@ -68,7 +68,7 @@ pub(crate) struct GapCardModel {
 /// Maximum width of a floating corner card so it stays unobtrusive in the bottom-right corner.
 const CORNER_WIDTH: f32 = 312.;
 
-/// Draws the `.lh-popup` corner card for `model` inside `max_w`.
+/// Draws the corner pop-up card for `model` inside `max_w`.
 pub(crate) fn gap_card(model: GapCardModel, max_w: Pixels, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let bar = &tokens.bar;

@@ -18,6 +18,7 @@ use gs_services::turns::turn_liveness::is_turn_running;
 use gs_services::turns::turn_runs::turn_failure;
 use gs_services::turns::turn_work::lesson_work;
 
+use super::JsonExt;
 pub(crate) use super::lesson_approvals::ApprovalItem;
 use super::lesson_approvals::parse_approval;
 use super::lesson_items::{RecordItem, project_items};
@@ -195,7 +196,7 @@ pub(crate) fn parse_work(raw: &Json) -> LiveWork {
 	let steps = raw["steps"]
 		.items()
 		.iter()
-		.map(|step| WorkStep { id: SharedString::from(step["id"].str_or_empty().to_owned()), text: SharedString::from(step["text"].str_or_empty().to_owned()), reads: step["reads"].truthy() })
+		.map(|step| WorkStep { id: step["id"].shared(), text: step["text"].shared(), reads: step["reads"].truthy() })
 		.filter(|step| !step.text.is_empty())
 		.collect();
 	let approvals = raw["approvals"].items().iter().filter_map(parse_approval).collect();
@@ -209,11 +210,11 @@ pub(crate) fn saved_title(raw: &Json) -> Option<&str> {
 
 /// Projects a raw chat record JSON from `gs_store` into the lesson page's typed view.
 pub(crate) fn project_chat(raw: &Json) -> LessonRecord {
-	let id = SharedString::from(raw["id"].str_or_empty().to_owned());
+	let id = raw["id"].shared();
 	let title_str = saved_title(raw).unwrap_or("Lesson");
 	let title = SharedString::from(title_str.to_owned());
-	let space_id = raw["spaceId"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
-	let deadline_id = raw["deadlineId"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
+	let space_id = raw["spaceId"].opt_shared();
+	let deadline_id = raw["deadlineId"].opt_shared();
 	let kind = ChatKind::of(raw);
 	let messages = raw["messages"].items();
 	let tree = raw.get("tree").filter(|t| !t.is_null());
@@ -265,8 +266,8 @@ fn parse_stop(stop: &Json) -> Option<LessonStop> {
 		"end" => StopKind::End,
 		_ => return None,
 	};
-	let stop_of = SharedString::from(stop["stopOf"].str_or_empty().to_owned());
-	let next_title = stop["next"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
+	let stop_of = stop["stopOf"].shared();
+	let next_title = stop["next"].opt_shared();
 	let kept_going = stop["keptGoing"].truthy();
 	Some(LessonStop { kind, stop_of, next_title, kept_going })
 }

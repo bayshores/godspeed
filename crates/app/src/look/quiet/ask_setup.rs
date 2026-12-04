@@ -1,5 +1,5 @@
-//! `v0.6.83` compact `SetupFoot` `.lh-sheet` card shown above the Ask writing row whenever the
-//! picked agent needs sign-in, an update, installation, or is mid-login/update.
+//! Compact `SetupFoot` sheet card shown above the Ask writing row whenever the picked agent needs
+//! sign-in, an update, installation, or is mid-login/update.
 
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;

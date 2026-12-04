@@ -16,6 +16,7 @@ pub mod agent_health;
 pub mod agent_login;
 pub mod agent_memory;
 pub mod agent_models;
+mod agent_picks;
 pub mod agent_rules;
 pub mod agent_update;
 pub mod agents;

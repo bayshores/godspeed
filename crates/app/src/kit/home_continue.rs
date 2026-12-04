@@ -1,6 +1,6 @@
-//! `v0.6.83` Continue `.lh-sheet` card on Home: highlights the newest unfinished lesson with its
-//! space square, age/stopping place, sharp step or problem blocks with DotGothic16 count, and
-//! `Continue` / `Work on it` key, followed by compact rows for older unfinished lessons.
+//! Continue sheet card on Home: highlights the newest unfinished lesson with its space square,
+//! age/stopping place, sharp step or problem blocks with DotGothic16 count, and `Continue` /
+//! `Work on it` key, followed by compact rows for older unfinished lessons.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -33,7 +33,7 @@ pub(crate) struct ContinueLesson {
 	pub(crate) key_label: &'static str,
 }
 
-/// Draws Home's Continue `.lh-sheet` card, or `None` when no unfinished lesson waits.
+/// Draws Home's Continue sheet card, or `None` when no unfinished lesson waits.
 pub(crate) fn continue_card(lessons: &[ContinueLesson], frame: &Entity<Frame>, main: bool, window: &Window, cx: &App) -> Option<AnyElement> {
 	let newest = lessons.first()?;
 	let tokens = &cx.look().tokens;

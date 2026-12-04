@@ -1,7 +1,8 @@
-//! Pure view models for Settings → Teacher (`AgentCard`), Teaching, and Plugins
-//! (`agent-card-model.ts`, `teaching-model.ts`, `plugins-model.ts`).
+//! Pure view models for agent setup (`AgentCard` and Ask's `SetupFoot`), Teaching, and Plugins.
 
 use std::collections::HashMap;
+
+use gpui_kit::SharedString;
 
 use gs_base::time;
 use gs_core::records::teaching_areas::{RULE_MAX_CHARS, RULES_MAX, TEACHING_AREAS, clean_line};
@@ -17,7 +18,7 @@ pub(crate) const SEGMENTED_MAX: usize = 4;
 /// Minimum content width in logical pixels for Settings two-column sections (Teaching, Plugins).
 pub(crate) const SETTINGS_TWO_COL_MIN: f32 = 760.;
 
-/// Plain label for a folder agent (`AGENT_LABEL` in `agent-folder-model.ts`).
+/// Plain label for a folder agent.
 pub(crate) fn agent_label(agent: FolderAgent) -> &'static str {
 	match agent {
 		FolderAgent::Claude => "Claude Code",
@@ -293,6 +294,111 @@ pub(crate) fn compact_card(health: Option<&AgentHealthView>, update: Option<&Age
 	Some(CompactCard { sentence, row: fixes })
 }
 
+/// What Ask's `SetupFoot` primary fix button does when the agent check fails.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SetupFix {
+	SignIn,
+	Update,
+	Install { link: SharedString },
+	Recheck,
+}
+
+/// Compact agent-setup state shown above the Ask writing row when the picked agent is not ready.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AgentHealthSummary {
+	pub(crate) agent: SharedString,
+	pub(crate) checking: bool,
+	pub(crate) askable: bool,
+	pub(crate) title: Option<SharedString>,
+	pub(crate) detail: Option<SharedString>,
+	pub(crate) fix: Option<SetupFix>,
+	pub(crate) login_url: Option<SharedString>,
+	pub(crate) login_takes_code: bool,
+	pub(crate) login_failed: Option<SharedString>,
+	pub(crate) updating: bool,
+	pub(crate) update_line: Option<SharedString>,
+	pub(crate) update_failed: Option<SharedString>,
+}
+
+impl Default for AgentHealthSummary {
+	fn default() -> Self {
+		Self {
+			agent: "claude".into(),
+			checking: false,
+			askable: true,
+			title: None,
+			detail: None,
+			fix: None,
+			login_url: None,
+			login_takes_code: false,
+			login_failed: None,
+			updating: false,
+			update_line: None,
+			update_failed: None,
+		}
+	}
+}
+
+fn setup_failure_copy(label: &str, fail: &AgentFailure) -> (String, Option<String>, SetupFix) {
+	let install_or_recheck = || fail.link.as_deref().map_or(SetupFix::Recheck, |link| SetupFix::Install { link: SharedString::from(link.to_owned()) });
+	match fail.problem.as_str() {
+		"notInstalled" => (format!("{label} isn't installed."), fail.reason.clone(), install_or_recheck()),
+		"noNode" => (
+			"Node.js needs an update.".to_owned(),
+			fail.needs.as_ref().map(|n| format!("Needs Node.js {n} or newer.")).or_else(|| fail.reason.clone()),
+			install_or_recheck(),
+		),
+		"tooOld" => (format!("{label} needs an update."), fail.needs.as_ref().map(|n| format!("Version {n} or newer is required.")), SetupFix::Update),
+		"signedOut" => (format!("Sign in to {label} to ask."), fail.reason.clone(), SetupFix::SignIn),
+		"billsByUse" => (
+			format!("{label} is signed in with pay-per-use billing."),
+			fail.reason.clone().or_else(|| Some("Sign in with a subscription plan to avoid per-use API billing.".to_owned())),
+			SetupFix::SignIn,
+		),
+		"freeAccount" => (format!("{label} needs a paid plan."), fail.reason.clone(), install_or_recheck()),
+		"noHelper" => ("godspeed needs to be reinstalled.".to_owned(), fail.reason.clone(), install_or_recheck()),
+		_ => (format!("{label} isn't ready."), fail.reason.clone(), SetupFix::Recheck),
+	}
+}
+
+/// Derives Ask's compact `SetupFoot` summary from a live `AgentHealthView` and optional update state.
+pub(crate) fn agent_health_summary(view: &AgentHealthView, update: Option<&AgentUpdateState>) -> AgentHealthSummary {
+	let label = agent_label(view.agent);
+	let (login_url, login_takes_code, login_failed) = match &view.login {
+		Some(AgentLoginState::Running { url, code }) => ((!url.is_empty()).then(|| SharedString::from(url.clone())), *code, None),
+		Some(AgentLoginState::Failed { reason }) => (None, false, (!reason.is_empty()).then(|| SharedString::from(reason.clone()))),
+		None => (None, false, None),
+	};
+	let update = update.or(view.update.as_ref());
+	let updating = update.is_some_and(|u| u.state == "running");
+	let update_line = update.and_then(|u| u.line.as_ref()).filter(|s| !s.is_empty()).map(|s| SharedString::from(s.clone()));
+	let update_failed = update.filter(|u| u.state == "failed").map(|u| {
+		let line = u.line.as_deref().unwrap_or("Update failed.");
+		if u.command.is_empty() { SharedString::from(line.to_owned()) } else { SharedString::from(format!("{line} Run: {}", u.command)) }
+	});
+	let (askable, title, detail, fix) = match &view.failing {
+		None => (true, None, None, None),
+		Some(fail) => {
+			let (title, detail, fix) = setup_failure_copy(label, fail);
+			(view.checking, Some(SharedString::from(title)), detail.map(SharedString::from), Some(fix))
+		}
+	};
+	AgentHealthSummary {
+		agent: SharedString::from(view.agent.name()),
+		checking: view.checking,
+		askable,
+		title,
+		detail,
+		fix,
+		login_url,
+		login_takes_code,
+		login_failed,
+		updating,
+		update_line,
+		update_failed,
+	}
+}
+
 // ─── Teaching model ──────────────────────────────────────────────────────────
 
 /// Metadata for one of the six teaching areas, aligned with `TEACHING_AREAS`.
@@ -554,6 +660,67 @@ mod tests {
 		free_health.failing = Some(AgentFailure { check: "loggedIn".to_owned(), problem: "freeAccount".to_owned(), reason: None, needs: None, link: None });
 		assert_eq!(card_rows(Some(&free_health), None)[1].fact.as_deref(), Some("Free account; teaching needs Pro, Max or Ultra"));
 		assert_eq!(compact_card(Some(&free_health), None).map(|card| card.sentence).as_deref(), Some("Claude Code needs Pro, Max or Ultra."));
+	}
+
+	#[test]
+	fn agent_health_summary_derives_setup_foot_states_from_health_view() {
+		use crate::records::settings_agent::parse_health_view;
+
+		let healthy = agent_health_summary(&parse_health_view(&json!({ "agent": "claude", "checking": false, "failing": null, "login": null, "update": null })), None);
+		assert!(healthy.askable);
+		assert!(healthy.title.is_none());
+
+		let not_signed_in = agent_health_summary(
+			&parse_health_view(&json!({
+				"agent": "claude",
+				"checking": false,
+				"failing": { "check": "account", "problem": "signedOut", "reason": null, "needs": null, "link": null },
+				"login": null,
+				"update": null
+			})),
+			None,
+		);
+		assert!(!not_signed_in.askable);
+		assert_eq!(not_signed_in.title.as_deref(), Some("Sign in to Claude Code to ask."));
+		assert_eq!(not_signed_in.fix, Some(SetupFix::SignIn));
+
+		let no_node = agent_health_summary(
+			&parse_health_view(&json!({
+				"agent": "claude",
+				"checking": false,
+				"failing": { "check": "node", "problem": "noNode", "reason": null, "needs": "22", "link": "https://nodejs.org" },
+				"login": null,
+				"update": null
+			})),
+			None,
+		);
+		assert!(!no_node.askable);
+		assert_eq!(no_node.detail.as_deref(), Some("Needs Node.js 22 or newer."));
+		assert_eq!(no_node.fix, Some(SetupFix::Install { link: SharedString::from("https://nodejs.org") }));
+
+		let bills = agent_health_summary(
+			&parse_health_view(&json!({
+				"agent": "claude",
+				"checking": false,
+				"failing": { "check": "account", "problem": "billsByUse", "reason": null, "needs": null, "link": null },
+				"login": null,
+				"update": null
+			})),
+			None,
+		);
+		assert_eq!(bills.fix, Some(SetupFix::SignIn));
+
+		let free = agent_health_summary(
+			&parse_health_view(&json!({
+				"agent": "claude",
+				"checking": false,
+				"failing": { "check": "account", "problem": "freeAccount", "reason": null, "needs": null, "link": "https://claude.ai/upgrade" },
+				"login": null,
+				"update": null
+			})),
+			None,
+		);
+		assert_eq!(free.fix, Some(SetupFix::Install { link: SharedString::from("https://claude.ai/upgrade") }));
 	}
 
 	#[test]

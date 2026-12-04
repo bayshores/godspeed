@@ -1,6 +1,6 @@
-//! `v0.6.83` Teacher Activity panel (`.lh-popup` dark `BarWindow` surface): dark `PanelHead` with
-//! teacher square + name, `Follow` / `Following` bar word, and Close/Hide, over tile-grouped
-//! sections (`You asked`, `Running in the background`, `Recent`, `Graph costs`).
+//! Teacher Activity panel (dark bar surface): dark `PanelHead` with teacher square + name,
+//! `Follow` / `Following` bar word, and Close/Hide, over tile-grouped sections (`You asked`,
+//! `Running in the background`, `Recent`, `Graph costs`).
 
 use std::time::Duration;
 
@@ -25,7 +25,7 @@ use crate::motion::moment::Moment;
 use crate::pages::Place;
 use crate::pages::activity::{ActivityPanelModel, ActivityRow};
 
-/// Activity's dark `.lh-popup` head and scrollable list, filling the room the frame gives them.
+/// Activity's dark head and scrollable list, filling the room the frame gives them.
 pub(crate) fn content(
 	frame: &Entity<Frame>,
 	teacher: &SharedString,

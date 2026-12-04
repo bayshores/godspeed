@@ -9,7 +9,60 @@ use gs_services::turns::turn_runs::answer_approval;
 
 use super::lesson::LessonPage;
 use crate::bridge;
-use crate::records::lesson_approvals::{ApprovalKind, PlanApprovalItem};
+use crate::records::lesson_approvals::{ApprovalItem, ApprovalKind, PlanApprovalItem};
+
+/// Page owning an `ApprovalUi` and a list of waiting desk approvals (`LessonPage` and `AskPage`).
+pub(crate) trait ApprovalHost: Sized + 'static {
+	fn approvals_ui(&self) -> &ApprovalUi;
+	fn approvals_ui_mut(&mut self) -> &mut ApprovalUi;
+	fn approval_items(&self) -> &[ApprovalItem];
+	fn send_approval_answer(&mut self, approval_id: SharedString, allow: bool, message: Option<String>, selected_ids: Option<Vec<String>>, cx: &mut Context<Self>);
+
+	/// Toggles one checkable step on a waiting Plan Card.
+	fn toggle_approval_item(&mut self, approval_id: SharedString, item_id: SharedString, cx: &mut Context<Self>) {
+		self.approvals_ui_mut().toggle_item(approval_id, item_id);
+		cx.notify();
+	}
+
+	/// Opens the inline steering input for `approval_id` and focuses it.
+	fn open_approval_steer(&mut self, approval_id: SharedString, placeholder: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+		self.approvals_ui_mut().open_steer(approval_id, placeholder, window, cx, Self::submit_approval_steer);
+		cx.notify();
+	}
+
+	/// Closes the inline steering input without sending and returns focus.
+	fn close_approval_steer_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if self.approvals_ui_mut().close_steer(window, cx) {
+			cx.notify();
+		}
+	}
+
+	/// Sends the learner's steering note as `{ allow: false, message }` and closes the inline box.
+	fn submit_approval_steer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let Some((id, message)) = self.approvals_ui_mut().take_steer_message(window, cx) else { return };
+		self.send_approval_answer(id, false, Some(message), None, cx);
+	}
+
+	/// Approves a Plan Card with its checked step ids (refusing when items exist and none are checked).
+	fn approve_plan_card(&mut self, approval_id: SharedString, cx: &mut Context<Self>) {
+		let selected = match self.approval_items().iter().find(|a| a.id == approval_id).map(|c| &c.kind) {
+			Some(ApprovalKind::Plan { items, .. }) if !items.is_empty() => Some(self.approvals_ui().selected_ids(&approval_id, items)),
+			Some(ApprovalKind::Plan { .. }) => None,
+			_ => return,
+		};
+		if selected.as_ref().is_some_and(Vec::is_empty) {
+			return;
+		}
+		self.approvals_ui_mut().clear_card(&approval_id);
+		self.send_approval_answer(approval_id, true, None, selected, cx);
+	}
+
+	/// Answers a permission approval card with plain Allow or Deny, or cancels a Plan Card.
+	fn answer_approval_allow(&mut self, approval_id: SharedString, allow: bool, cx: &mut Context<Self>) {
+		self.approvals_ui_mut().clear_card(&approval_id);
+		self.send_approval_answer(approval_id, allow, None, None, cx);
+	}
+}
 
 /// Active inline steering box ("Instead…" / "Do it differently") for one waiting approval card.
 pub(crate) struct ApprovalSteer {
@@ -19,8 +72,8 @@ pub(crate) struct ApprovalSteer {
 	_sub: Subscription,
 }
 
-/// Interactive UI state for waiting permission and Plan approval cards (shared by `LessonPage` and
-/// `CheatSheetPage`).
+/// Interactive UI state for waiting permission and Plan approval cards (shared by `LessonPage`,
+/// `CheatSheetPage`, and `AskPage`).
 pub(crate) struct ApprovalUi {
 	/// Item ids unchecked by the learner per plan approval id (items default to checked).
 	unchecked: HashMap<SharedString, HashSet<SharedString>>,
@@ -123,68 +176,39 @@ impl ApprovalUi {
 	}
 }
 
+impl ApprovalHost for LessonPage {
+	fn approvals_ui(&self) -> &ApprovalUi {
+		&self.approvals
+	}
+
+	fn approvals_ui_mut(&mut self) -> &mut ApprovalUi {
+		&mut self.approvals
+	}
+
+	fn approval_items(&self) -> &[ApprovalItem] {
+		self.work.as_ref().map_or(&[], |work| work.approvals.as_slice())
+	}
+
+	fn send_approval_answer(&mut self, approval_id: SharedString, allow: bool, message: Option<String>, selected_ids: Option<Vec<String>>, cx: &mut Context<Self>) {
+		self.send_approval(approval_id, allow, message, selected_ids, cx);
+	}
+}
+
 impl LessonPage {
 	/// True while an approval card's inline "Instead…" / "Do it differently" box is open.
 	pub(crate) fn is_steering_approval(&self) -> bool {
 		self.approvals.is_steering()
 	}
 
-	/// Toggles one checkable step on a waiting Plan Card.
-	pub(crate) fn toggle_plan_item(&mut self, approval_id: SharedString, item_id: SharedString, cx: &mut Context<Self>) {
-		self.approvals.toggle_item(approval_id, item_id);
-		cx.notify();
-	}
-
-	/// Opens the inline steering input for `approval_id` and focuses it.
-	pub(crate) fn open_approval_steer(&mut self, approval_id: SharedString, placeholder: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-		self.approvals.open_steer(approval_id, placeholder, window, cx, Self::submit_approval_steer);
-		cx.notify();
-	}
-
 	/// Closes the inline steering input without sending and returns focus.
 	pub(crate) fn close_approval_steer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.approvals.close_steer(window, cx) {
-			cx.notify();
-		}
-	}
-
-	/// Sends the learner's steering note as `{ allow: false, message }` and closes the inline box.
-	pub(crate) fn submit_approval_steer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let Some((id, message)) = self.approvals.take_steer_message(window, cx) else { return };
-		self.send_approval(id, false, Some(message), None, cx);
+		self.close_approval_steer_box(window, cx);
 	}
 
 	/// Approves a Plan Card with its currently checked step ids (refusing when items exist and none are checked).
+	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn approve_plan(&mut self, approval_id: SharedString, cx: &mut Context<Self>) {
-		let selected = self.work.as_ref().and_then(|work| {
-			let card = work.approvals.iter().find(|a| a.id == approval_id)?;
-			match &card.kind {
-				ApprovalKind::Plan { items, .. } if !items.is_empty() => {
-					let chosen = self.approvals.selected_ids(&approval_id, items);
-					Some(Some(chosen))
-				}
-				ApprovalKind::Plan { .. } => Some(None),
-				ApprovalKind::Permission { .. } => None,
-			}
-		});
-		let Some(selected_ids) = selected else { return };
-		if selected_ids.as_ref().is_some_and(Vec::is_empty) {
-			return;
-		}
-		self.approvals.unchecked.remove(&approval_id);
-		if self.approvals.steer.as_ref().is_some_and(|s| s.id == approval_id) {
-			self.approvals.steer = None;
-		}
-		self.send_approval(approval_id, true, None, selected_ids, cx);
-	}
-
-	/// Answers a permission approval card with plain Allow or Deny, or cancels a Plan Card.
-	pub(crate) fn answer_allow(&mut self, approval_id: SharedString, allow: bool, cx: &mut Context<Self>) {
-		self.approvals.unchecked.remove(&approval_id);
-		if self.approvals.steer.as_ref().is_some_and(|s| s.id == approval_id) {
-			self.approvals.steer = None;
-		}
-		self.send_approval(approval_id, allow, None, None, cx);
+		self.approve_plan_card(approval_id, cx);
 	}
 
 	pub(super) fn send_approval(&mut self, approval_id: SharedString, allow: bool, message: Option<String>, selected_ids: Option<Vec<String>>, cx: &mut Context<Self>) {

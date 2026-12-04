@@ -1,7 +1,7 @@
-//! `v0.6.83` Follow's slip (`reg:follow-slip`): one bar-dark (`#000000`) line along the page's
-//! foot running right up to the 28 px right-edge strip while Activity is shut and the teacher's
-//! Ask round is live or just finished. Shows live status, DotGothic16 step count, expandable past
-//! timeline rows, and flat bar-word Back / Following or Follow / Stop or Read / Go to controls.
+//! Follow's slip (`reg:follow-slip`): one bar-dark (`#000000`) line along the page's foot running
+//! right up to the 28 px right-edge strip while Activity is shut and the teacher's Ask round is
+//! live or just finished. Shows live status, DotGothic16 step count, expandable past timeline
+//! rows, and flat bar-word Back / Following or Follow / Stop or Read / Go to controls.
 
 use std::time::Duration;
 

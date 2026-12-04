@@ -1,5 +1,4 @@
-//! Exact `v0.6.83` ("Book + Color") Graphite default tokens from `src/frontend/globals.css` and
-//! `src/frontend/components/settings/appearance-model.ts`, plus the look's motion curves.
+//! Default Graphite theme tokens and the look's motion curves.
 
 use std::time::Duration;
 

@@ -19,6 +19,7 @@ use crate::kit::sheet::inset;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::pages::ask::ApprovalHost;
 use crate::pages::lesson::LessonPage;
 use crate::records::lesson_approvals::{ApprovalItem, ApprovalKind, ApprovalSubject, ApprovalSubjectKind, PlanApprovalItem};
 
@@ -47,7 +48,7 @@ pub(crate) struct ApprovalCardState {
 	pub(crate) steering: Option<Entity<InputState>>,
 }
 
-/// Weight badge label matching `weightTitle` in `proposals-model.ts`.
+/// Weight badge label for a plan card's tier.
 pub(crate) fn weight_title(tier: WeightTier) -> &'static str {
 	match tier {
 		WeightTier::Light => "Light",
@@ -56,7 +57,7 @@ pub(crate) fn weight_title(tier: WeightTier) -> &'static str {
 	}
 }
 
-/// Primary approve button label matching `PlanCardBody` in `approval-card.tsx`.
+/// Primary approve button label for a plan card.
 pub(crate) fn approve_label(total: usize, chosen: usize) -> String {
 	if total == 0 || chosen == total {
 		"Approve".to_owned()
@@ -67,26 +68,31 @@ pub(crate) fn approve_label(total: usize, chosen: usize) -> String {
 
 /// Draws one waiting approval card (`Permission` or `Plan`) inside the lesson wait block.
 pub(crate) fn approval_card(page: &Entity<LessonPage>, item: &ApprovalItem, at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
+	approval_card_for("lesson", page, item, at, window, cx)
+}
+
+/// Draws one waiting approval card (`Permission` or `Plan`) for any `ApprovalHost` page.
+pub(crate) fn approval_card_for<T: ApprovalHost>(page_name: &'static str, page: &Entity<T>, item: &ApprovalItem, at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
 	let state = {
-		let read = page.read(cx);
+		let ui = page.read(cx).approvals_ui();
 		let checked = match &item.kind {
-			ApprovalKind::Plan { items, .. } => items.iter().map(|s| read.approvals.is_item_checked(&item.id, &s.id)).collect(),
+			ApprovalKind::Plan { items, .. } => items.iter().map(|s| ui.is_item_checked(&item.id, &s.id)).collect(),
 			ApprovalKind::Permission { .. } => Vec::new(),
 		};
-		ApprovalCardState { checked, steering: read.approvals.steering_field(&item.id).cloned() }
+		ApprovalCardState { checked, steering: ui.steering_field(&item.id).cloned() }
 	};
 	let actions = ApprovalActions {
 		on_allow: {
 			let p = page.clone();
-			Rc::new(move |id, allow, cx| p.update(cx, |page, cx| page.answer_allow(id, allow, cx)))
+			Rc::new(move |id, allow, cx| p.update(cx, |page, cx| page.answer_approval_allow(id, allow, cx)))
 		},
 		on_approve_plan: {
 			let p = page.clone();
-			Rc::new(move |id, cx| p.update(cx, |page, cx| page.approve_plan(id, cx)))
+			Rc::new(move |id, cx| p.update(cx, |page, cx| page.approve_plan_card(id, cx)))
 		},
 		on_toggle_item: {
 			let p = page.clone();
-			Rc::new(move |aid, sid, cx| p.update(cx, |page, cx| page.toggle_plan_item(aid, sid, cx)))
+			Rc::new(move |aid, sid, cx| p.update(cx, |page, cx| page.toggle_approval_item(aid, sid, cx)))
 		},
 		on_open_steer: {
 			let p = page.clone();
@@ -94,17 +100,17 @@ pub(crate) fn approval_card(page: &Entity<LessonPage>, item: &ApprovalItem, at: 
 		},
 		on_close_steer: {
 			let p = page.clone();
-			Rc::new(move |window, cx| p.update(cx, |page, cx| page.close_approval_steer(window, cx)))
+			Rc::new(move |window, cx| p.update(cx, |page, cx| page.close_approval_steer_box(window, cx)))
 		},
 		on_submit_steer: {
 			let p = page.clone();
 			Rc::new(move |window, cx| p.update(cx, |page, cx| page.submit_approval_steer(window, cx)))
 		},
 	};
-	approval_card_with("lesson", item, at, state, actions, window, cx)
+	approval_card_with(page_name, item, at, state, actions, window, cx)
 }
 
-/// Shared Quiet approval card renderer used by both Lesson and Cheat Sheet Studio.
+/// Shared Quiet approval card renderer used by Lesson, Cheat Sheet Studio, and Ask.
 pub(crate) fn approval_card_with(
 	page_name: &'static str,
 	item: &ApprovalItem,

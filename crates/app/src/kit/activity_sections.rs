@@ -1,6 +1,5 @@
 //! Activity's lower sections (`Running in the background`, `Recent`, `Graph costs`), styled as
-//! `v0.6.83` `.lh-popup` tile rows (`tokens.bar.*`) with `.lh-inner-title` section heads and
-//! DotGothic16 timestamps and counts.
+//! dark tile rows (`tokens.bar.*`) with section heads and DotGothic16 timestamps and counts.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;

@@ -11,6 +11,7 @@ use gs_core::mocks::mock::{MockLanguage, MockState, minutes_used, mock_state, qu
 use gs_json::Json;
 use gs_services::mocks::mocks::{MockAction, change_mock, delete_mock, mock_view, run_mock_examples};
 
+use super::JsonExt as _;
 use super::files_ops::stop_text;
 
 use crate::derive::mock::{CodeFn, MockExample, ResultVerdict, SavedAnswer};
@@ -126,13 +127,14 @@ pub(crate) struct RunOutcomeRecord {
 /// Parses `MockView::to_json()` into a typed `MockViewRecord`.
 pub(crate) fn parse_mock_view(raw: &Json) -> MockViewRecord {
 	let mock_json = &raw["mock"];
-	let space_id: SharedString = raw["spaceId"].str_or_empty().to_owned().into();
-	let deadline_id = raw["deadlineId"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
-	let deadline_name = raw["deadlineName"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
-	let working = raw["working"] == Json::Bool(true);
-	let error = raw["error"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
-	let mock = parse_mock_record(mock_json);
-	MockViewRecord { space_id, deadline_id, deadline_name, mock, working, error }
+	MockViewRecord {
+		space_id: raw["spaceId"].shared(),
+		deadline_id: raw["deadlineId"].opt_shared(),
+		deadline_name: raw["deadlineName"].opt_shared(),
+		mock: parse_mock_record(mock_json),
+		working: raw["working"] == Json::Bool(true),
+		error: raw["error"].opt_shared(),
+	}
 }
 
 fn parse_mock_record(raw: &Json) -> MockRecord {
@@ -155,9 +157,9 @@ fn parse_mock_record(raw: &Json) -> MockRecord {
 		);
 	}
 	let (pause_count, paused_ms) = parse_pauses(&raw["pauses"]);
-	let started_at_ms = raw["startedAt"].as_str().and_then(time::parse_date);
-	let ends_at_ms = raw["endsAt"].as_str().and_then(time::parse_date);
-	let ended_at_ms = raw["endedAt"].as_str().and_then(time::parse_date);
+	let started_at_ms = raw["startedAt"].date_ms();
+	let ends_at_ms = raw["endsAt"].date_ms();
+	let ended_at_ms = raw["endedAt"].date_ms();
 	let ended_day_label = ended_at_ms.map(|ms| SharedString::from(time::local(ms).strftime("%B %-d, %Y").to_string()));
 	let paused_left = raw["paused"]["left"].as_f64().filter(|n| n.is_finite() && *n >= 0.0).map(|n| n.round() as u64);
 	let grades = raw["grades"].as_obj().map(|obj| {
@@ -171,8 +173,8 @@ fn parse_mock_record(raw: &Json) -> MockRecord {
 		map
 	});
 	MockRecord {
-		id: raw["id"].str_or_empty().to_owned().into(),
-		deadline_id: raw["deadlineId"].str_or_empty().to_owned().into(),
+		id: raw["id"].shared(),
+		deadline_id: raw["deadlineId"].shared(),
 		n: raw["n"].as_f64().filter(|n| n.is_finite() && *n >= 1.0).map_or(1, |n| n.round() as u32),
 		format_questions: raw["format"]["questions"].as_f64().filter(|n| n.is_finite() && *n >= 0.0).map_or(questions.len(), |n| n.round() as usize),
 		format_minutes: raw["format"]["minutes"].as_f64().filter(|n| n.is_finite() && *n > 0.0).map(|n| n.round() as u64),
@@ -217,8 +219,8 @@ fn parse_pauses(raw: &Json) -> (usize, f64) {
 	let ms: f64 = items
 		.iter()
 		.filter_map(|p| {
-			let from = p["from"].as_str().and_then(time::parse_date)?;
-			let to = p["to"].as_str().and_then(time::parse_date)?;
+			let from = p["from"].date_ms()?;
+			let to = p["to"].date_ms()?;
 			let span = (to - from) as f64;
 			(span > 0.0).then_some(span)
 		})
@@ -236,8 +238,8 @@ pub(crate) fn parse_run_outcome(raw: &Json) -> RunOutcomeRecord {
 			passed: e["passed"] == Json::Bool(true),
 		})
 		.collect();
-	let error = raw["error"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
-	let printed = raw["printed"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+	let error = raw["error"].non_empty().map(str::to_owned);
+	let printed = raw["printed"].non_empty().map(str::to_owned);
 	RunOutcomeRecord { examples, error, printed }
 }
 

@@ -5,6 +5,8 @@ use gpui_kit::SharedString;
 use gs_core::spaces::work_weight::WeightTier;
 use gs_json::Json;
 
+use super::JsonExt as _;
+
 /// What a permission approval card is about, matching `APPROVAL_SUBJECTS` in `gs_core`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ApprovalSubjectKind {
@@ -80,37 +82,31 @@ impl ApprovalItem {
 
 /// Parses one entry from `lesson_work()["approvals"]` into a typed `ApprovalItem`.
 pub(crate) fn parse_approval(item: &Json) -> Option<ApprovalItem> {
-	let id = item["id"].as_str().filter(|id| !id.is_empty())?;
-	let text = SharedString::from(item["text"].str_or_empty().to_owned());
+	let id = item["id"].opt_shared()?;
+	let text = item["text"].shared();
 	let kind = match item["kind"].as_str() {
 		Some("plan") => {
 			let title = item["title"].as_str().filter(|t| !t.trim().is_empty()).map_or_else(|| text.clone(), |t| SharedString::from(t.to_owned()));
-			let summary = item["summary"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
+			let summary = item["summary"].trimmed_shared();
 			let weight_tier = item["weight"]["tier"].as_str().and_then(WeightTier::parse).unwrap_or(WeightTier::Medium);
-			let weight_label = item["weight"]["label"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
+			let weight_label = item["weight"]["label"].trimmed_shared();
 			let items = item["items"]
 				.items()
 				.iter()
-				.filter_map(|step| {
-					let step_id = step["id"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
-					let label = step["label"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
-					let detail = step["detail"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned()));
-					Some(PlanApprovalItem { id: SharedString::from(step_id.to_owned()), label: SharedString::from(label.to_owned()), detail })
-				})
+				.filter_map(|step| Some(PlanApprovalItem { id: step["id"].trimmed_shared()?, label: step["label"].trimmed_shared()?, detail: step["detail"].trimmed_shared() }))
 				.collect();
 			ApprovalKind::Plan { title, summary, weight_tier, weight_label, items }
 		}
 		_ => {
-			let subject = if let Some(words) = item["subject"]["text"].as_str().filter(|s| !s.is_empty()) {
-				let kind = ApprovalSubjectKind::parse(item["subject"]["kind"].str_or_empty());
-				Some(ApprovalSubject { kind, text: SharedString::from(words.to_owned()) })
+			let subject = if let Some(words) = item["subject"]["text"].opt_shared() {
+				Some(ApprovalSubject { kind: ApprovalSubjectKind::parse(item["subject"]["kind"].str_or_empty()), text: words })
 			} else {
-				item["subject"].as_str().filter(|s| !s.is_empty()).map(|words| ApprovalSubject { kind: ApprovalSubjectKind::Words, text: SharedString::from(words.to_owned()) })
+				item["subject"].opt_shared().map(|text| ApprovalSubject { kind: ApprovalSubjectKind::Words, text })
 			};
 			ApprovalKind::Permission { subject }
 		}
 	};
-	Some(ApprovalItem { id: SharedString::from(id.to_owned()), text, kind })
+	Some(ApprovalItem { id, text, kind })
 }
 
 #[cfg(test)]
