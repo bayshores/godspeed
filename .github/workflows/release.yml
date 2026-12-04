@@ -209,9 +209,9 @@ jobs:
     env:
       # No FUSE in containers; the AppImage tools unpack themselves instead.
       APPIMAGE_EXTRACT_AND_RUN: "1"
-      # Macs ship stripped binaries and keep a .dSYM. A Windows .exe holds no symbols, and
+      # The Mac ships a stripped binary and keeps a .dSYM. A Windows .exe holds no symbols, and
       # stripping there would also skip the .pdb. Linux keeps its symbols in the binary, as before.
-      CARGO_PROFILE_RELEASE_STRIP: ${{ startsWith(matrix.platform, 'mac') && 'true' || 'false' }}
+      CARGO_PROFILE_RELEASE_STRIP: ${{ matrix.platform == 'mac' && 'true' || 'false' }}
       CARGO_PROFILE_RELEASE_DEBUG: ${{ matrix.platform == 'linux' && 'false' || 'line-tables-only' }}
       # The packager's own files go to $RUNNER_TEMP/package: dist/ holds only the downloads, which are
       # uploaded whole.
@@ -292,8 +292,7 @@ jobs:
         if: matrix.platform == 'windows'
         with:
           # Change the prefix when the release builds a different app: rust-cache never saves over a
-          # key that already exists, so the old entries would keep being restored. ci.yml's
-          # release-cache job looks for this prefix.
+          # key that already exists, so the old entries would keep being restored.
           prefix-key: v2-rust
           key: release-${{ matrix.platform }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -437,21 +436,16 @@ jobs:
 
       # Squirrel.Mac checks the new app against the running Electron app's designated requirement,
       # so the app must satisfy that exact text, in the bundle and in the zip Electron gets.
-      # Only the Apple chip job has that zip.
       - name: Check the Mac signature, notarization and hand-over requirement
         if: github.event_name == 'push' && runner.os == 'macOS'
         timeout-minutes: 10
         run: |
           set -euo pipefail
           requirement="=$(cat crates/app/package/release/electron-requirement.txt)"
-          apps="$RUNNER_TEMP/package/godspeed.app"
-          if [[ "${{ matrix.platform }}" == mac ]]; then
-            version=$(node -p 'require("./package.json").version')
-            unzipped=$(mktemp -d)
-            ditto -x -k "dist/godspeed-$version-arm64-mac.zip" "$unzipped"
-            apps="$apps $unzipped/godspeed.app"
-          fi
-          for app in $apps; do
+          version=$(node -p 'require("./package.json").version')
+          unzipped=$(mktemp -d)
+          ditto -x -k "dist/godspeed-$version-arm64-mac.zip" "$unzipped"
+          for app in "$RUNNER_TEMP/package/godspeed.app" "$unzipped/godspeed.app"; do
             echo "checking $app"
             codesign --verify --deep --strict --all-architectures -R "$requirement" "$app"
             spctl --assess --type execute --verbose=2 "$app"

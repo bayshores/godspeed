@@ -24,7 +24,7 @@ const GONE: { words: RegExp; say: string }[] = [
 	{ words: /\b(?:src|tests)\/(?:frontend|shared)\b|\bcrates\/(?:shell|server)(?![\w-])|\bgs-(?:shell|server)(?![\w-])/, say: "the gpui app's own file (the React screens, the Tauri shell and the HTTP server are deleted)" },
 	{ words: /\bnpm run (?:layout|lint|dev|build|desktop:\w+)\b/, say: "a command that exists (the old app's npm commands are deleted)" },
 	{ words: /\b(?:GET|POST|PUT|PATCH|DELETE) \/api\//, say: "the service function (the app calls the services directly; no route exists)" },
-	{ words: /\bIntel (?:chip|Macs?(?! OS X))\b|\bmac-intel\b|\bmacos-\d+-intel\b|darwin-x86_64|x86_64-apple-darwin/i, say: "nothing (godspeed has no Intel Mac build)" },
+	{ words: /\bIntel (?:chip|Macs?(?! OS X))\b|\bmac-intel\b|\bmacos-\d+-intel\b|darwin-x86_64|x86_64-apple-darwin|\bosx-x64\b|\bmac-x64\b/i, say: "nothing (godspeed has no Intel Mac build)" },
 ];
 
 /** The lines of `text` that name a removed thing, each as "<line number>: say <what>". */
@@ -54,6 +54,10 @@ describe("a removed thing", () => {
 			"gs-shell-rpc is in crates/shell-rpc.",
 			"Run npm run layout first.",
 			"/// What GET /api/chats returns, read from the store's /api/chats folder.",
+			"Intel Macs load it at run time.",
+			'const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)";',
+			"- os: macos-26-intel",
+			'archive: "pdfium-mac-x64.tgz",',
 		];
 		assert.deepEqual(goneIn(lines.join("\n")), [
 			`1: say ${GONE[0]!.say}`,
@@ -64,6 +68,9 @@ describe("a removed thing", () => {
 			`8: say ${GONE[4]!.say}`,
 			`10: say ${GONE[5]!.say}`,
 			`11: say ${GONE[6]!.say}`,
+			`12: say ${GONE[7]!.say}`,
+			`14: say ${GONE[7]!.say}`,
+			`15: say ${GONE[7]!.say}`,
 		]);
 	});
 });

@@ -269,7 +269,6 @@ jobs:
           # and starting one on every push kept the Mac runners busy.
           day_ago=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
           recent=$(gh run list -R "$GITHUB_REPOSITORY" --workflow release.yml --branch main --json createdAt --jq "map(select(.createdAt > \"$day_ago\")) | length")
-          # The key starts with the prefix-key of release.yml's rust-cache step.
           if [[ -z "$why" && "$recent" == 0 && -z "$(gh cache list -R "$GITHUB_REPOSITORY" --ref refs/heads/main --key "v2-rust-release-windows-package-" --json id --jq '.[].id')" ]]; then
             why="main has no Windows release cache"
           fi

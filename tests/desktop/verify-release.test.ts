@@ -339,6 +339,14 @@ describe("release gate: workflow wiring", () => {
 		for (const step of caches) assert.equal(step.with?.["save-if"], "${{ github.ref == 'refs/heads/main' }}");
 	});
 
+	it("names its build cache the way CI's release-cache job looks for it", () => {
+		const cache = workflow.jobs.package.steps.find((step: any) => step.uses?.startsWith("Swatinem/rust-cache"));
+		assert.equal(cache.if, "matrix.platform == 'windows'");
+		const key = `${cache.with["prefix-key"]}-${cache.with.key.replace("${{ matrix.platform }}", "windows")}-package-`;
+		const ci = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "ci.yml"), "utf8");
+		assert.ok(ci.includes(`--key "${key}"`), `ci.yml should look for the cache key ${key}`);
+	});
+
 	it("never publishes, and uploads only on tag pushes", () => {
 		const text = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "release.yml"), "utf8");
 		assert.doesNotMatch(text, /draft:\s*false|--draft=false|gh release edit|updateRelease\(\{[^}]*draft/);
