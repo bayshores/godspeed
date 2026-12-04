@@ -44,6 +44,7 @@ pub struct GraphFiles {
 	pub sources: PathBuf,
 	pub format: PathBuf,
 	pub topics: PathBuf,
+	pub layout: PathBuf,
 }
 
 impl GraphFiles {
@@ -56,6 +57,7 @@ impl GraphFiles {
 			sources: dir.join("sources.json"),
 			format: dir.join("format.json"),
 			topics: dir.join("topics.jsonl"),
+			layout: dir.join("layout.json"),
 		}
 	}
 }

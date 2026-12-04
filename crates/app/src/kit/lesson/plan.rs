@@ -20,7 +20,6 @@ use crate::look::tokens::Tokens;
 use crate::motion::Travel;
 use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
-use crate::kit::keys::own_press;
 use crate::kit::lesson::plan_map::mini_map;
 use crate::pages::lesson::LessonPage;
 use crate::records::lesson::StepJump;
@@ -78,13 +77,27 @@ pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, windo
 		None if at.steps.is_empty() => return None,
 		None => steps_row(page, at, color, window, cx),
 	};
-	let row: AnyElement = if at.folds {
+	let row: AnyElement = if at.folds && !at.open {
 		let plan_page = page.clone();
 		Key::new(ctl("lesson", "plan"), KeyKind::Flat).flex_1().min_w_0().child(content).on_click(move |_, _, cx| plan_page.update(cx, LessonPage::toggle_plan)).into_any_element()
 	} else {
 		content.into_any_element()
 	};
 	Some(glide("lesson:plan", h_flex().w_full().min_w_0().child(row), window, cx))
+}
+
+/// The compact single-line header above an unfolded plan or problem list: a quiet collapse key on
+/// the left and an optional right-side action (such as the Plan map key).
+fn open_header(page: &Entity<LessonPage>, collapse_label: &'static str, collapse_tip: &'static str, trailing: Option<AnyElement>, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let plan_page = page.clone();
+	let collapse = Key::new(ctl("lesson", "plan"), KeyKind::Quiet)
+		.small()
+		.tip(collapse_tip)
+		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(270).color(tokens.text.two))
+		.child(Words::new(collapse_label, Role::Key, tokens.text.one).named("lesson", "plan-collapse"))
+		.on_click(move |_, _, cx| plan_page.update(cx, LessonPage::toggle_plan));
+	h_flex().w_full().min_w_0().items_center().justify_between().gap(px(12.)).child(collapse).children(trailing).into_any_element()
 }
 
 /// A step's color in the row: done in ink, the current one in the space's `color`, the rest light.
@@ -146,15 +159,18 @@ fn steps_row(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mu
 				None => name.to_string(),
 			};
 			let jump_page = page.clone();
-			let key = Key::new(ctl("lesson", &format!("plan-{step}-jump")), KeyKind::Flat)
-				.w_full()
+			Key::new(ctl("lesson", &format!("plan-{step}-jump")), KeyKind::Flat)
+				.flex_1()
+				.min_w(px(150.))
+				.max_w(px(260.))
 				.tip(tip)
 				.child(cell.w_full().max_w_full())
-				.on_click(move |_, _, cx| jump_page.update(cx, |page, cx| page.reveal_answer(jump.to.clone(), cx)));
-			own_press(key).flex_1().min_w(px(150.)).max_w(px(260.)).into_any_element()
+				.on_click(move |_, _, cx| jump_page.update(cx, |page, cx| page.reveal_answer(jump.to.clone(), cx)))
+				.into_any_element()
 		});
-		let cells = h_flex().flex_1().min_w_0().flex_wrap().gap(px(12.)).children(cells);
-		h_flex().w_full().items_start().gap(px(24.)).child(cells).children(map).into_any_element()
+		let header = at.folds.then(|| open_header(page, "Hide plan", "Hide the lesson plan", map, cx));
+		let cells = h_flex().w_full().min_w_0().flex_wrap().gap(px(12.)).children(cells);
+		v_flex().w_full().min_w_0().gap(px(8.)).children(header).child(cells).into_any_element()
 	} else {
 		// Folded, the steps run across the row as blocks, the current step's name and the count
 		// after them.
@@ -217,7 +233,7 @@ fn problem_row(page: &Entity<LessonPage>, problems: ProblemsAt<'_>, at: PlanAt<'
 				let head = h_flex().items_baseline().gap(px(8.)).children(check).child(Words::new(p.number.clone(), Role::Count, ink).named("lesson", &format!("{thing}-number")));
 				let name = (p.title != p.number).then(|| Words::new(p.title.clone(), Role::Ui, ink).named("lesson", &format!("{thing}-title")).wraps());
 				let (pick_page, number) = (page.clone(), p.number.clone());
-				let key = Key::new(ctl("lesson", &thing), KeyKind::Flat)
+				Key::new(ctl("lesson", &thing), KeyKind::Flat)
 					.min_w(px(150.))
 					.max_w(px(260.))
 					.flex_1()
@@ -229,11 +245,13 @@ fn problem_row(page: &Entity<LessonPage>, problems: ProblemsAt<'_>, at: PlanAt<'
 					.child(head)
 					.children(name)
 					.child(div().mt_auto().h(px(6.)).w_full().bg(tone(p)))
-					.on_click(move |_, window, cx| pick_page.update(cx, |page, cx| page.pick_problem(number.clone(), window, cx)));
-				own_press(key).flex_1().min_w(px(150.)).max_w(px(260.)).into_any_element()
+					.on_click(move |_, window, cx| pick_page.update(cx, |page, cx| page.pick_problem(number.clone(), window, cx)))
+					.into_any_element()
 			})
 			.collect();
-		h_flex().w_full().flex_wrap().gap(px(12.)).children(cells).into_any_element()
+		let header = at.folds.then(|| open_header(page, "Hide problems", "Hide the problem list", None, cx));
+		let cells = h_flex().w_full().min_w_0().flex_wrap().gap(px(12.)).children(cells);
+		v_flex().w_full().min_w_0().gap(px(8.)).children(header).child(cells).into_any_element()
 	} else {
 		let segments = problems.list.iter().enumerate().map(|(at, p)| {
 			let tip = p.title.to_string();

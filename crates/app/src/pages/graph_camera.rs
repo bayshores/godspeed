@@ -1,20 +1,20 @@
-//! Constellation camera flight interpolation, wheel/pinch zoom, pointer drag-pan, topic/fact
-//! picking, and canvas hit-testing for `GraphPage`.
+//! Constellation camera flight interpolation and topic/fact picking for `GraphPage`.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::Instant;
 
 use gpui_kit::{Context, SharedString, Window};
 
 use super::graph::{CachedScene, GraphPage};
-use crate::derive::graph::{Cam, CamFrame, InView, between_cam, cam_on_topic, ease_out_cubic, home_cam, is_near, pan_by, pitch_of, project, top_zoom, view_rect, wheel_factor, zoom_at, zoomed};
-use crate::derive::graph_figures::{CanvasHit, Figures, count_in_view, hit_test};
+use super::graph_drag::apply_scene_overrides;
+use crate::derive::graph::{Cam, CamFrame, InView, between_cam, cam_on_topic, ease_out_cubic, home_cam, is_near, pitch_of, top_zoom, view_rect, zoomed};
+use crate::derive::graph_figures::{Figures, count_in_view};
 use crate::derive::graph_layout::Sky;
+use crate::records::graph::GraphTopicLink;
 
 /// Duration of an automatic camera flight between views.
 pub(crate) const FLIGHT_MS: u64 = 300;
-/// Pointer drag threshold in points before a press becomes a pan instead of a click.
-const DRAG_THRESHOLD: f32 = 4.;
 
 /// Active camera flight interpolation.
 #[derive(Clone, Copy, Debug)]
@@ -31,25 +31,20 @@ pub(crate) enum PendingFlight {
 	Topic(SharedString),
 }
 
-/// Active pointer drag state on the constellation canvas.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct DragState {
-	pub(crate) start_x: f32,
-	pub(crate) start_y: f32,
-	pub(crate) last_x: f32,
-	pub(crate) last_y: f32,
-	pub(crate) moved: bool,
-}
-
 impl GraphPage {
-	/// Current camera evaluated for `frame`, resolving any deferred flight against the current
-	/// layout and requesting another animation frame only while the flight is in progress.
-	pub(crate) fn current_cam(&mut self, scene: &CachedScene, window: &mut Window, cx: &mut Context<Self>) -> Cam {
-		let frame = scene.frame;
+	/// Evaluates the effective scene (applying any custom/dragged/gliding cluster positions) and
+	/// current camera for `frame`, storing the effective scene in `last_scene` and requesting
+	/// another animation frame while a flight or cluster glide is in progress.
+	pub(crate) fn current_cam(&mut self, scene: &Rc<CachedScene>, topic_links: &[GraphTopicLink], window: &mut Window, cx: &mut Context<Self>) -> (Cam, Rc<CachedScene>) {
+		let overrides = self.active_cluster_overrides(&scene.sky, window, cx);
+		let effective = apply_scene_overrides(scene, topic_links, &overrides);
+		*self.last_scene.borrow_mut() = Some(Rc::clone(&effective));
+
+		let frame = effective.frame;
 		if let Some(pending) = self.pending_flight.take() {
 			let target = match pending {
 				PendingFlight::Whole => Some(home_cam(frame)),
-				PendingFlight::Topic(topic_id) => topic_target(scene, &topic_id),
+				PendingFlight::Topic(topic_id) => topic_target(&effective, &topic_id),
 			};
 			if let Some(target) = target {
 				let from = self.cam.unwrap_or_else(|| home_cam(frame));
@@ -63,7 +58,7 @@ impl GraphPage {
 		}
 		let base = self.cam.unwrap_or_else(|| home_cam(frame));
 		let Some(flight) = self.flight else {
-			return base;
+			return (base, effective);
 		};
 		let reduce = cx.reduce_motion();
 		let elapsed = cx.background_executor().now().saturating_duration_since(flight.started).as_secs_f32();
@@ -71,13 +66,13 @@ impl GraphPage {
 		if reduce || elapsed >= dur {
 			self.cam = Some(flight.to);
 			self.flight = None;
-			return flight.to;
+			return (flight.to, effective);
 		}
 		let t = ease_out_cubic(elapsed / dur);
 		let next = between_cam(flight.from, flight.to, t);
 		self.cam = Some(next);
 		window.request_animation_frame();
-		next
+		(next, effective)
 	}
 
 	/// Computes what is currently in view for the foot line; `None` at whole space.
@@ -176,132 +171,6 @@ impl GraphPage {
 	/// Closes both Fact and Topic panels and flies back to the pre-pick view.
 	pub(crate) fn close_panel(&mut self, cx: &mut Context<Self>) {
 		self.pick_topic(None, cx);
-	}
-
-	/// Handles scroll wheel zoom on the constellation canvas toward `(sx, sy)`.
-	pub(crate) fn wheel_zoom(&mut self, delta_y: f32, pinch: bool, sx: f32, sy: f32, cx: &mut Context<Self>) {
-		let next = {
-			let guard = self.last_scene.borrow();
-			guard.as_ref().map(|s| {
-				let cur = self.cam.unwrap_or_else(|| home_cam(s.frame));
-				let z_max = top_zoom(s.nn, s.frame);
-				zoom_at(cur, s.frame, wheel_factor(delta_y, pinch), sx, sy, z_max)
-			})
-		};
-		if let Some(cam) = next {
-			self.flight = None;
-			self.pending_flight = None;
-			self.cam = Some(cam);
-			cx.notify();
-		}
-	}
-
-	/// Handles trackpad pinch zoom on the constellation canvas toward `(sx, sy)`.
-	pub(crate) fn pinch_zoom(&mut self, factor: f32, sx: f32, sy: f32, cx: &mut Context<Self>) {
-		let next = {
-			let guard = self.last_scene.borrow();
-			guard.as_ref().map(|s| {
-				let cur = self.cam.unwrap_or_else(|| home_cam(s.frame));
-				let z_max = top_zoom(s.nn, s.frame);
-				zoom_at(cur, s.frame, factor.max(0.01), sx, sy, z_max)
-			})
-		};
-		if let Some(cam) = next {
-			self.flight = None;
-			self.pending_flight = None;
-			self.cam = Some(cam);
-			cx.notify();
-		}
-	}
-
-	/// Starts a pointer press on the canvas (may become a pan drag or click).
-	pub(crate) fn pointer_down(&mut self, sx: f32, sy: f32) {
-		self.drag = Some(DragState { start_x: sx, start_y: sy, last_x: sx, last_y: sy, moved: false });
-	}
-
-	/// Clears active topic/fact hover when the pointer leaves the canvas.
-	pub(crate) fn clear_hover(&mut self, cx: &mut Context<Self>) {
-		if self.hovered_topic.take().is_some() || self.hovered_fact.take().is_some() {
-			cx.notify();
-		}
-	}
-
-	/// Cancels an active drag if the pointer button was released outside the canvas.
-	pub(crate) fn cancel_drag(&mut self) {
-		self.drag = None;
-	}
-
-	/// Handles pointer movement over the canvas: pans if dragging while zoomed, otherwise updates hover.
-	pub(crate) fn pointer_move(&mut self, sx: f32, sy: f32, cx: &mut Context<Self>) {
-		if self.continue_drag(sx, sy, cx) {
-			return;
-		}
-		let hit = self.hit_at(sx, sy);
-		let (next_topic, next_fact) = match hit {
-			Some(CanvasHit::Topic(id)) => (Some(SharedString::from(id)), None),
-			Some(CanvasHit::Fact(id)) => (None, Some(SharedString::from(id))),
-			None => (None, None),
-		};
-		if next_topic != self.hovered_topic || next_fact != self.hovered_fact {
-			self.hovered_topic = next_topic;
-			self.hovered_fact = next_fact;
-			cx.notify();
-		}
-	}
-
-	fn continue_drag(&mut self, sx: f32, sy: f32, cx: &mut Context<Self>) -> bool {
-		let Some(mut drag) = self.drag else { return false };
-		let dist = (sx - drag.start_x).hypot(sy - drag.start_y);
-		if !drag.moved && dist < DRAG_THRESHOLD {
-			return false;
-		}
-		let panned = self.pan_camera(sx - drag.last_x, sy - drag.last_y);
-		drag.moved = true;
-		drag.last_x = sx;
-		drag.last_y = sy;
-		self.drag = Some(drag);
-		if let Some(cam) = panned {
-			self.flight = None;
-			self.pending_flight = None;
-			self.cam = Some(cam);
-			cx.notify();
-		}
-		true
-	}
-
-	fn pan_camera(&self, dx: f32, dy: f32) -> Option<Cam> {
-		let guard = self.last_scene.borrow();
-		let scene = guard.as_ref()?;
-		let cur = self.cam.unwrap_or_else(|| home_cam(scene.frame));
-		if !zoomed(cur) {
-			return None;
-		}
-		Some(pan_by(cur, scene.frame, dx, dy, top_zoom(scene.nn, scene.frame)))
-	}
-
-	/// Finishes a pointer press: if it did not drag, picks the hit topic/fact or closes the open panel.
-	pub(crate) fn pointer_up(&mut self, sx: f32, sy: f32, cx: &mut Context<Self>) {
-		let moved = self.drag.take().is_some_and(|d| d.moved);
-		if moved {
-			return;
-		}
-		match self.hit_at(sx, sy) {
-			Some(CanvasHit::Topic(id)) => self.pick_topic(Some(SharedString::from(id)), cx),
-			Some(CanvasHit::Fact(id)) => self.pick_fact(SharedString::from(id), cx),
-			None => {
-				if self.selected_fact.is_some() || self.selected_topic.is_some() {
-					self.close_panel(cx);
-				}
-			}
-		}
-	}
-
-	fn hit_at(&self, sx: f32, sy: f32) -> Option<CanvasHit> {
-		let guard = self.last_scene.borrow();
-		let scene = guard.as_ref()?;
-		let cam = self.cam.unwrap_or_else(|| home_cam(scene.frame));
-		let near = is_near(pitch_of(cam, scene.frame, scene.nn), cam.z);
-		hit_test(&scene.sky, project(cam, scene.frame), near, &scene.figures.places, sx, sy)
 	}
 }
 

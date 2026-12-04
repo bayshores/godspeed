@@ -137,7 +137,7 @@ pub(crate) fn constellation_canvas(
 			let sy = f32::from(event.position.y - b.origin.y);
 			page_move.update(cx, |g, cx| {
 				if g.drag.is_some() && event.pressed_button != Some(MouseButton::Left) {
-					g.cancel_drag();
+					g.cancel_drag(cx);
 				}
 				if b.contains(&event.position) || g.drag.is_some() {
 					g.pointer_move(sx, sy, cx);

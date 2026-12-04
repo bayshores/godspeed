@@ -267,6 +267,17 @@ pub(crate) fn load_graph_data(app: &Arc<gs_services::App>, scope: Option<&str>) 
 	Ok(data)
 }
 
+/// Reads saved custom normalized cluster positions for `scope` from `layout.json`.
+pub(crate) fn read_graph_layout(app: &Arc<gs_services::App>, scope: Option<&str>) -> HashMap<String, [f32; 2]> {
+	match app.stores.graphs.read_layout(scope) {
+		Ok(positions) => positions,
+		Err(err) => {
+			eprintln!("[graph] layout read failed: {err}");
+			HashMap::new()
+		}
+	}
+}
+
 fn load_topic_notes(app: &gs_services::App, space_id: &str) -> (HashMap<SharedString, SharedString>, bool) {
 	let status = match vault_status(app) {
 		Ok(s) => s,

@@ -7,13 +7,13 @@ use std::rc::Rc;
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Entity, Font, FontWeight, Global, Hsla, PathBuilder, Pixels, Point, SharedString, TextAlign, Window, canvas, div, fill, outline, point, px};
+use gpui_kit::{AnyElement, App, Bounds, Entity, Font, FontWeight, Global, Hsla, PathBuilder, Pixels, Point, SharedString, TextAlign, Window, canvas, fill, outline, point, px};
 
 use super::plan::{PlanAt, step_tone};
 use crate::derive::P;
 use crate::derive::plan_map::{ARROW_HEAD, HEAD_MOUTH, HEAD_SCALE, LINE_H, NODE_H, NODE_W_MIN, PlanLayout, Seg, plan_branches, plan_layout};
 use crate::kit::dialog::{self, Card, Open};
-use crate::kit::keys::{Key, KeyKind, own_press};
+use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pan_zoom::{FitPicture, FitView, fit_view};
 use crate::kit::words::{Role, Words, shape_single_line};
 use crate::kit::ctl;
@@ -23,12 +23,12 @@ use crate::pages::lesson::{Enlarged, LessonPage};
 
 /// Room around the diagram, so the outermost boxes' borders are not cut.
 const GRAPH_PAD: f32 = 8.;
-/// The small map's largest size, a box's size on it, and the room around it.
-pub(crate) const MAP_W: f32 = 140.;
-pub(crate) const MAP_H: f32 = 36.;
-const MAP_BOX_W: f32 = 22.;
-const MAP_BOX_H: f32 = 6.;
-const MAP_PAD: f32 = 4.;
+/// The compact preview's largest size inside the Plan map button, a box's size on it, and its room.
+const MAP_W: f32 = 40.;
+const MAP_H: f32 = 18.;
+const MAP_BOX_W: f32 = 12.;
+const MAP_BOX_H: f32 = 4.;
+const MAP_PAD: f32 = 2.;
 /// The pop-up's view is this tall where the window has room.
 const VIEW_H: f32 = 420.;
 
@@ -77,6 +77,7 @@ pub(crate) fn mini_map(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, c
 	let tokens = &cx.look().tokens;
 	let fills: Vec<Hsla> = (0..at.steps.len()).map(|step| step_tone(at, step, color, tokens)).collect();
 	let link_color = tokens.text.two;
+	let label_color = tokens.text.one;
 	let drawing = canvas(
 		|_, _, _| (),
 		move |bounds, (), window, _| {
@@ -96,13 +97,20 @@ pub(crate) fn mini_map(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, c
 			}
 		},
 	)
+	.flex_none()
 	.w(px(w))
 	.h(px(h));
 	let page = page.clone();
-	let key = Key::new(ctl("lesson", "plan-map-open"), KeyKind::Flat).tip("Open the plan map").child(drawing).on_click(move |_, window, cx| {
-		page.update(cx, |page, cx| page.enlarge(Enlarged::Plan, window, cx));
-	});
-	Some(div().flex_none().w(px(MAP_W)).h(px(MAP_H)).flex().items_start().justify_end().child(own_press(key)).into_any_element())
+	let key = Key::new(ctl("lesson", "plan-map-open"), KeyKind::Plain)
+		.small()
+		.gap(px(8.))
+		.tip("Open the plan map")
+		.child(drawing)
+		.child(Words::new("Plan map", Role::Key, label_color).named("lesson", "plan-map-label"))
+		.on_click(move |_, window, cx| {
+			page.update(cx, |page, cx| page.enlarge(Enlarged::Plan, window, cx));
+		});
+	Some(key.into_any_element())
 }
 
 /// The plan's steps as the pop-up shows them.

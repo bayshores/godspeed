@@ -76,6 +76,16 @@ pub(crate) fn foot_bar(
 		}
 	}
 
+	if has_facts && model.matches.is_none() && model.has_custom_layout {
+		let reset_page = model.page.clone();
+		let reset_key = Key::new(ctl(PAGE, "reset-layout"), KeyKind::Flat)
+			.h(tokens.size.bar_key)
+			.px(px(10.))
+			.child(Words::new("Reset layout", Role::Ui, tokens.text.two).named(PAGE, "reset-layout-label"))
+			.on_click(move |_, _, cx| reset_page.update(cx, |g, cx| g.reset_layout(cx)));
+		bar = bar.child(reset_key);
+	}
+
 	bar.into_any_element()
 }
 

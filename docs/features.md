@@ -59,6 +59,7 @@ To add a row:
 | Delete facts | Graph, All facts | `ctl:graph:chains-delete` | `screens_graph.rs` | learner |  |
 | Import notes | Graph | `ctl:graph:import-notes` | `screens_graph.rs` | learner | `import_notes` |
 | Graph zoom and pan | Graph | none: scroll, pinch or drag only |  | learner |  |
+| Arrange topics on the Graph | Graph | none: drag a topic cluster in far view; Reset layout appears in the foot bar once moved |  | learner |  |
 | A diagram close up: Enlarge opens it fitted, a drag pans, a scroll or pinch zooms about the pointer, and Zoom out, Fit and Zoom in sit along its foot | Lesson | `ctl:reading:mermaid-expand-<key>` | `screens_diagrams.rs` | learner |  |
 | A figure close up, the same way: Enlarge above the figure the teacher drew | Lesson | `ctl:lesson:visual-<n>-open` | `screens_pan_zoom.rs` | learner |  |
 | The plan map: a branching plan's unfolded step row carries a small map, and a click opens The plan, every step boxed with the current one lit, which pans and zooms the same way | Lesson | `ctl:lesson:plan-map-open` | `lesson_keys.rs` | learner |  |

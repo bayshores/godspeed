@@ -13,7 +13,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, Context, Entity, FocusHandle, Pixels, SharedString, Subscription, Task, WeakEntity, Window};
 use gs_base::events::EventKind;
 
-use super::graph_camera::{CameraFlight, DragState, PendingFlight};
+use super::graph_camera::{CameraFlight, PendingFlight};
+use super::graph_drag::{ClusterGlide, DragState};
 use crate::bridge;
 use crate::derive::graph::{Cam, CamFrame, FindMatches, find_matches};
 use crate::derive::graph_chain::ChainSort;
@@ -24,7 +25,7 @@ use crate::kit::dialog;
 use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::feed::Feed;
-use crate::records::graph::{GraphData, GraphFactRecord, load_graph_data};
+use crate::records::graph::{GraphData, GraphFactRecord, load_graph_data, read_graph_layout};
 
 /// Latest rendered constellation geometry, shared by `Rc` across paint and pointer handlers.
 pub(crate) struct CachedScene {
@@ -74,6 +75,9 @@ pub(crate) struct GraphPage {
 	pub(crate) last_scene: Rc<RefCell<Option<Rc<CachedScene>>>>,
 	pub(crate) scene_cache: SceneCache,
 	pub(crate) drag: Option<DragState>,
+	pub(crate) custom_positions: HashMap<String, [f32; 2]>,
+	pub(crate) drag_overrides: Option<HashMap<String, (f32, f32)>>,
+	pub(crate) cluster_glide: Option<ClusterGlide>,
 	pub(crate) chains_open: bool,
 	pub(crate) chain_search: Entity<InputState>,
 	pub(crate) chain_query: String,
@@ -91,6 +95,7 @@ pub(crate) struct GraphPage {
 	pub(super) _source: Task<()>,
 	pub(super) _delete: Task<()>,
 	pub(super) _import: Task<()>,
+	pub(super) _layout_save: Task<()>,
 	_subs: [Subscription; 2],
 }
 
@@ -119,6 +124,7 @@ pub(crate) struct GraphModel {
 	pub(crate) expanded_chains: HashSet<String>,
 	pub(crate) import_errors: Vec<SharedString>,
 	pub(crate) source_error: Option<SharedString>,
+	pub(crate) has_custom_layout: bool,
 }
 
 impl GraphModel {
@@ -149,6 +155,7 @@ impl GraphModel {
 			expanded_chains: g.expanded_chains.clone(),
 			import_errors: g.import_errors.clone(),
 			source_error: g.source_error.clone(),
+			has_custom_layout: !g.custom_positions.is_empty(),
 		}
 	}
 }
@@ -226,6 +233,9 @@ impl GraphPage {
 			last_scene: Rc::new(RefCell::new(None)),
 			scene_cache: Rc::new(RefCell::new(None)),
 			drag: None,
+			custom_positions: HashMap::new(),
+			drag_overrides: None,
+			cluster_glide: None,
 			chains_open: false,
 			chain_search,
 			chain_query: String::new(),
@@ -243,6 +253,7 @@ impl GraphPage {
 			_source: Task::ready(()),
 			_delete: Task::ready(()),
 			_import: Task::ready(()),
+			_layout_save: Task::ready(()),
 			_subs: [sub_find, sub_chain],
 		}
 	}
@@ -266,6 +277,7 @@ impl GraphPage {
 		self.hovered_topic = None;
 		self.hovered_fact = None;
 		self.drag = None;
+		self.drag_overrides = None;
 	}
 
 	pub(super) fn reset_view_state(&mut self) {
@@ -281,6 +293,9 @@ impl GraphPage {
 		self.flight = None;
 		self.pending_flight = None;
 		self.drag = None;
+		self.custom_positions.clear();
+		self.drag_overrides = None;
+		self.cluster_glide = None;
 		self.chains_open = false;
 		self.chain_query.clear();
 		self.chain_selection.clear();
@@ -294,6 +309,7 @@ impl GraphPage {
 		self._source = Task::ready(());
 		self._delete = Task::ready(());
 		self._import = Task::ready(());
+		self._layout_save = Task::ready(());
 	}
 
 	/// Reloads `GraphData` for the current scope through `gs_services`.
@@ -304,13 +320,26 @@ impl GraphPage {
 		self._load = bridge::read(
 			cx,
 			"load-graph",
-			move || load_graph_data(&app, scope_owned.as_deref()),
+			move || {
+				let data = load_graph_data(&app, scope_owned.as_deref())?;
+				let layout = read_graph_layout(&app, scope_owned.as_deref());
+				Ok::<_, String>((data, layout))
+			},
 			move |page, result, cx| {
 				if page.scope != scope {
 					return;
 				}
 				match result {
-					Ok(Ok(data)) => page.apply_data(data, cx),
+					Ok(Ok((data, layout))) => {
+						if page.drag.is_none() {
+							let topic_ids: HashSet<&str> = data.topics.iter().map(|t| t.id.as_ref()).collect();
+							page.custom_positions = layout
+								.into_iter()
+								.filter(|(id, _)| topic_ids.contains(id.as_str()))
+								.collect();
+						}
+						page.apply_data(data, cx);
+					}
 					Ok(Err(why)) | Err(why) => {
 						eprintln!("[graph] reload failed: {why}");
 						if page.data.ready().is_none() {

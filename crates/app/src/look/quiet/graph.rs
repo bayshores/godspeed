@@ -124,10 +124,8 @@ fn ready_graph(
 		(fallback_w, fallback_h)
 	};
 
-	let scene = cached_scene(model, data, canvas_w, canvas_h, cx);
-	*model.page.read(cx).last_scene.borrow_mut() = Some(Rc::clone(&scene));
-
-	let cam = model.page.update(cx, |g, cx| g.current_cam(&scene, window, cx));
+	let base_scene = cached_scene(model, data, canvas_w, canvas_h, cx);
+	let (cam, scene) = model.page.update(cx, |g, cx| g.current_cam(&base_scene, &data.topic_links, window, cx));
 	let in_view = if alone { None } else { model.page.read(cx).in_view(&scene.sky, scene.frame, cam, scene.nn, &scene.figures) };
 	let reveal = constellation_reveal(model.scope.as_ref(), &scene.sky, window, cx);
 

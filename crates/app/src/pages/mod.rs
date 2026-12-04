@@ -16,6 +16,7 @@ pub(crate) mod files_state;
 mod files_tree;
 pub(crate) mod graph;
 mod graph_camera;
+mod graph_drag;
 pub(crate) mod graph_keys;
 mod graph_actions;
 pub(crate) mod home;

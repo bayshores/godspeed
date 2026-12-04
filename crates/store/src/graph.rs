@@ -7,9 +7,11 @@
 //!   one JSON record per line, appended and never edited. Reads skip lines that are not valid
 //!   JSON or not the right shape, so a torn append never takes the graph down.
 //! - sources.json: one JSON map of imported-notes records, read-modify-write.
+//! - layout.json: optional saved custom cluster positions (`version: 1`, normalized `[nx, ny]`).
 //! - format.json: the format stamp, written with the first write. A family stamped newer than
 //!   this build refuses every read, because a store must never rewrite what it does not understand.
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -204,6 +206,65 @@ impl GraphStores {
 		}
 		self.format_cache.remove(&files.format);
 	}
+
+	/// Reads saved custom cluster positions (`topic_id -> [nx, ny]`) for `scope`.
+	pub fn read_layout(&self, scope: Option<&str>) -> Result<HashMap<String, [f32; 2]>, String> {
+		let _guard = self.locks.lock(LockKey::Graph(scope));
+		let files = self.files(scope)?;
+		self.assert_format(&files.format)?;
+		let Some(parsed) = fsx::read_json_or_set_aside(&files.layout) else {
+			return Ok(HashMap::new());
+		};
+		if parsed["version"].as_f64() != Some(1.0) {
+			return Ok(HashMap::new());
+		}
+		let mut out = HashMap::new();
+		for (id, value) in entries(&parsed["positions"]) {
+			if id == "__proto__" {
+				continue;
+			}
+			let items = value.items();
+			if items.len() == 2
+				&& let (Some(x), Some(y)) = (items[0].as_f64(), items[1].as_f64())
+				&& x.is_finite()
+				&& y.is_finite()
+			{
+				out.insert(id.to_owned(), [x as f32, y as f32]);
+			}
+		}
+		Ok(out)
+	}
+
+	/// Saves custom cluster positions (`topic_id -> [nx, ny]`) for `scope`. Removes `layout.json` when empty.
+	pub fn write_layout(&self, scope: Option<&str>, positions: &HashMap<String, [f32; 2]>) -> Result<(), String> {
+		let _guard = self.locks.lock(LockKey::Graph(scope));
+		let files = self.files(scope)?;
+		if positions.is_empty() {
+			return fsx::remove_if_present(&files.layout, "unlink");
+		}
+		if let Some(dir) = files.layout.parent() {
+			std::fs::create_dir_all(dir).map_err(|err| fsx::node_error_message(&err, "mkdir", dir))?;
+		}
+		ensure_graph_format(&files.format, &self.format_cache)?;
+		let mut keys: Vec<&String> = positions.keys().collect();
+		keys.sort();
+		let mut pos_obj = Obj::new();
+		for id in keys {
+			let [x, y] = positions[id];
+			if x.is_finite() && y.is_finite() {
+				pos_obj.insert(id.clone(), json!([x as f64, y as f64]));
+			}
+		}
+		let payload = json!({ "version": 1, "positions": Json::Obj(pos_obj) });
+		fsx::write_json_atomic(&files.layout, &payload)
+	}
+
+	/// Clears saved custom cluster positions for `scope` by removing `layout.json`.
+	pub fn clear_layout(&self, scope: Option<&str>) -> Result<(), String> {
+		let _guard = self.locks.lock(LockKey::Graph(scope));
+		let files = self.files(scope)?;
+		fsx::remove_if_present(&files.layout, "unlink")
+	}
 }
 
 /// Ledgers older builds kept and nothing reads or writes now; a stale file would only mislead.
@@ -324,5 +385,45 @@ mod tests {
 			assert!(!Ledger::Topics.is_valid(&parse(&line).unwrap()), "{material}");
 		}
 		assert!(!Ledger::Checkpoints.is_valid(&Json::Null));
+	}
+
+	#[test]
+	fn layout_positions_round_trip_per_scope_and_clear() {
+		let dir = std::env::temp_dir().join(format!("gs-graph-layout-store-{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		let paths = Paths::new(dir.clone(), dir.join("godspeed"), dir.join("tmp"), dir.join("res"));
+		let store = GraphStores::new(&paths, &Locks::new());
+
+		assert!(store.read_layout(None).unwrap().is_empty());
+		assert!(store.read_layout(Some("spc_a")).unwrap().is_empty());
+
+		let mut pos_no_space = HashMap::new();
+		pos_no_space.insert("t_1".to_owned(), [0.25, 0.75]);
+		pos_no_space.insert("t_2".to_owned(), [0.8, 0.2]);
+		store.write_layout(None, &pos_no_space).unwrap();
+
+		let mut pos_space = HashMap::new();
+		pos_space.insert("t_a".to_owned(), [0.5, 0.5]);
+		store.write_layout(Some("spc_a"), &pos_space).unwrap();
+
+		assert!(paths.graph.join("layout.json").exists());
+		assert!(paths.spaces.join("spc_a").join("graph").join("layout.json").exists());
+
+		let loaded_none = store.read_layout(None).unwrap();
+		assert_eq!(loaded_none.len(), 2);
+		assert!((loaded_none["t_1"][0] - 0.25).abs() < 1e-5);
+		assert!((loaded_none["t_1"][1] - 0.75).abs() < 1e-5);
+
+		let loaded_space = store.read_layout(Some("spc_a")).unwrap();
+		assert_eq!(loaded_space.len(), 1);
+		assert!((loaded_space["t_a"][0] - 0.5).abs() < 1e-5);
+
+		store.clear_layout(Some("spc_a")).unwrap();
+		assert!(!paths.spaces.join("spc_a").join("graph").join("layout.json").exists());
+		assert!(store.read_layout(Some("spc_a")).unwrap().is_empty());
+		// Clearing one scope leaves the other untouched.
+		assert_eq!(store.read_layout(None).unwrap().len(), 2);
+
+		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

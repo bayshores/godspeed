@@ -14,6 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::kit::corner_room;
+use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades_past};
 use super::home::COLUMN;
 use super::progress_continue::continue_card;
 use super::progress_dialogs::progress_dialog;
@@ -101,7 +102,7 @@ impl Layout {
 
 pub(crate) fn progress(model: &ProgressModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let (side, page_end) = (tokens.space.page_side.at(room.width), px(PAGE_END));
+	let (side, page_end, surface) = (tokens.space.page_side.at(room.width), px(PAGE_END), tokens.surface.page);
 	let inner = room.size.width - side * 2.;
 	let scroll = model.scroll.clone();
 	let layout = Layout::of((inner, room.size.height), scroll.clone());
@@ -115,8 +116,18 @@ pub(crate) fn progress(model: &ProgressModel, room: Room, window: &mut Window, c
 	let page = part((PAGE, "page"), &model.shown, |cx| waiting(&layout, cx), content, ("Couldn't load this space's progress.", &model.frame), window, cx);
 	let modal = progress_dialog(model, window, cx);
 	let id = ElementId::Name(format!("reg:scroll:progress:{}", room.width.name()).into());
-	let scroll_el = v_flex().id(id).size_full().overflow_y_scroll().track_scroll(&scroll).child(v_flex().w_full().px(side).pt(px(TOP)).pb(page_end).children(page)).child(corner_room::foot(cx)).test_support();
-	div().size_full().relative().child(scroll_el).children(modal).into_any_element()
+	let scroll_el = div()
+		.id(id)
+		.size_full()
+		.overflow_y_scroll()
+		.track_scroll(&scroll)
+		// The scrollbar's gutter beside the region comes out of the right side, so the content stays centered.
+		.child(v_flex().w_full().pl(side).pr(side - px(SCROLL_GUTTER)).pt(px(TOP)).pb(page_end).children(page))
+		.child(corner_room::foot(cx))
+		.test_support();
+	let end_room = EndRoom { top: px(TOP), bottom: page_end + corner_room::height(cx) };
+	let body = with_edge_fades_past(scroll_el, &scroll, surface, end_room).size_full();
+	div().size_full().relative().child(body).children(modal).into_any_element()
 }
 
 /// Blocks where Continue, the deadline, the lessons and the facts will be.
@@ -222,8 +233,11 @@ fn side_column(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &m
 	let stick = window.use_keyed_state("progress:stick", cx, |_, _| None::<Stick>);
 	let detail = shown.detail.is_some();
 	// The page's content, its bottom padding and the cards' room left out, as tall as the scroll says it is.
-	let bottom = layout.scroll.max_offset().y + layout.scroll.bounds().size.height - px(PAGE_END) - cards;
-	let shift = stick.read(cx).as_ref().map_or(px(0.), |kept| shift_of(kept, -layout.scroll.offset().y, room, detail, bottom - kept.top - kept.height));
+	let max_scroll = layout.scroll.max_offset().y.max(px(0.));
+	let bottom = max_scroll + layout.scroll.bounds().size.height - px(PAGE_END) - cards;
+	// Clamp the scroll offset so trackpad overscroll at the top or foot never pulls the column out of place.
+	let scrolled = (-layout.scroll.offset().y).clamp(px(0.), max_scroll);
+	let shift = stick.read(cx).as_ref().map_or(px(0.), |kept| shift_of(kept, scrolled, room, detail, bottom - kept.top - kept.height));
 	let scroll = layout.scroll.clone();
 	// Measured where the page has not moved it: its place on screen less the shift, back up by the scroll.
 	let measure = move |children: Vec<gpui_kit::Bounds<Pixels>>, _: &mut Window, cx: &mut App| {
@@ -313,5 +327,24 @@ mod tests {
 		// A lesson's detail over tall cards keeps its top in sight, as far as the page's content reaches.
 		assert_eq!(shift_of(&kept(1200.), px(600.), px(800.), true, far), px(600.));
 		assert_eq!(shift_of(&kept(1200.), px(600.), px(800.), true, px(150.)), px(150.));
+	}
+
+	#[test]
+	fn shift_of_clamps_overscroll_and_tall_sidebars() {
+		let kept = |cards: f32| Stick { top: px(TOP), height: px(cards), cards: px(cards) };
+		let far = px(5000.);
+		// Negative overscroll above the top never lifts the side column above its resting place.
+		assert_eq!(shift_of(&kept(400.), px(-60.), px(800.), false, far), px(0.));
+		assert_eq!(shift_of(&kept(400.), px(-60.), px(800.), true, far), px(0.));
+		// Past-bottom overscroll stops at `most`, and a negative `most` (short page) stays at zero.
+		assert_eq!(shift_of(&kept(400.), px(1200.), px(800.), false, px(500.)), px(500.));
+		assert_eq!(shift_of(&kept(400.), px(1200.), px(800.), false, px(-40.)), px(0.));
+		// A tall sidebar never shifts even under negative or past-bottom overscroll.
+		assert_eq!(shift_of(&kept(1200.), px(-60.), px(800.), false, far), px(0.));
+		assert_eq!(shift_of(&kept(1200.), px(1200.), px(800.), false, px(500.)), px(0.));
+		// When a lesson detail opens over a tall sidebar, it still clamps to `[0, most]`.
+		assert_eq!(shift_of(&kept(1200.), px(-60.), px(800.), true, px(500.)), px(0.));
+		assert_eq!(shift_of(&kept(1200.), px(1200.), px(800.), true, px(500.)), px(500.));
+		assert_eq!(shift_of(&kept(1200.), px(1200.), px(800.), true, px(-40.)), px(0.));
 	}
 }
