@@ -50,9 +50,9 @@ pub(super) fn continue_card(model: &ProgressModel, data: &ContinueData, width: P
 	let blocks_el = newest.blocks.map(|blocks| blocks_line(PAGE, blocks, newest.is_homework, cx));
 	let open_key = keys::big(KeyKind::Main, PAGE, "continue-key", newest.key_label, cx).on_click(go_to(&model.frame, Place::SavedLesson(newest.chat_id.clone()), window));
 	let fail_el = rename_failed.then(|| Words::new("Couldn't rename. Try again.", Role::Ui, tokens.status.wrong).named(PAGE, "continue-rename-err"));
-	let lesson = v_flex().flex_1().min_w_0().gap(px(16.)).child(v_flex().w_full().gap(px(4.)).child(title_el).children(when_el)).children(blocks_el);
+	let lesson = v_flex().flex_1().min_w_0().gap(px(12.)).child(v_flex().w_full().gap(px(4.)).child(title_el).children(when_el)).children(blocks_el);
 	let actions = h_flex().items_center().justify_between().gap(px(16.)).child(div().ml(px(-KEY_SIDE)).child(more)).child(open_key);
-	let top = if width >= px(KEYS_BESIDE) { h_flex().w_full().items_end().gap(px(24.)).child(lesson).child(actions) } else { v_flex().w_full().gap(px(16.)).child(lesson).child(actions.w_full()) };
+	let top = if width >= px(KEYS_BESIDE) { h_flex().w_full().items_end().gap(px(24.)).child(lesson).child(actions) } else { v_flex().w_full().gap(px(12.)).child(lesson).child(actions.w_full()) };
 
 	let older_els: Vec<AnyElement> = if data.older.is_empty() {
 		Vec::new()
@@ -71,12 +71,12 @@ pub(super) fn continue_card(model: &ProgressModel, data: &ContinueData, width: P
 		.flex_col()
 		.w_full()
 		.px(px(24.))
-		.pt(px(20.))
-		.pb(px(24.))
-		.gap(px(16.))
+		.pt(px(16.))
+		.pb(px(18.))
+		.gap(px(12.))
 		.child(top)
 		.children(fail_el)
-		.children((!older_els.is_empty()).then(|| v_flex().mx(px(-ROW_SIDE)).gap(px(4.)).children(older_els)))
+		.children((!older_els.is_empty()).then(|| v_flex().mx(px(-ROW_SIDE)).gap(px(2.)).children(older_els)))
 		.children(show_all)
 		.test_support()
 		.into_any_element()
@@ -107,10 +107,10 @@ fn older_row(model: &ProgressModel, row: &ContinueRow, color_index: Option<usize
 		.min_w_0()
 		.items_start()
 		.px(px(ROW_SIDE))
-		.py(px(8.))
+		.py(px(6.))
 		.gap(px(4.))
 		.corner(tokens.radius.row)
-		.child(v_flex().flex_1().min_w_0().gap(px(8.)).child(title).children(blocks))
+		.child(v_flex().flex_1().min_w_0().gap(px(6.)).child(title).children(blocks))
 		.end(div().w(more_w).flex_none(), div().w(more_w).flex_none().mt(px(-2.)).child(more))
 		.keep_end(open)
 		.on_click(go_to(&model.frame, Place::SavedLesson(row.chat_id.clone()), window));

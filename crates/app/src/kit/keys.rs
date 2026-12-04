@@ -69,7 +69,7 @@ impl KeyKind {
 }
 
 /// Where the pointer is, kept for each key between frames.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Pointer {
 	over: bool,
 	held: bool,
@@ -288,30 +288,13 @@ impl RenderOnce for Key {
 				}
 			}
 		}
-		let set = move |change: fn(&mut Pointer)| {
-			let pointer = pointer.clone();
-			move |cx: &mut App| {
-				pointer.update(cx, |pointer, cx| {
-					change(pointer);
-					cx.notify();
-				});
-			}
-		};
-		let (enter, leave, down, up, up_out) = (set(|p| p.over = true), set(|p| p.over = false), set(|p| p.held = true), set(|p| p.held = false), set(|p| p.held = false));
-		// The pointer is tracked while the key is off too, so a key turned back on is lit only
-		// when the pointer really is over it.
-		key = key.on_hover(move |over, _, cx| if *over { enter(cx) } else { leave(cx) });
+		let mut key = wire_pointer(key, &pointer, self.disabled, cx);
 		if self.disabled {
 			if self.kind != KeyKind::Quiet {
 				key = key.opacity(0.5);
 			}
 			return key.aria_disabled(true).test_support().into_any_element();
 		}
-		key = key
-			.cursor_pointer()
-			.on_mouse_down(MouseButton::Left, move |_, _, cx| down(cx))
-			.on_mouse_up(MouseButton::Left, move |_, _, cx| up(cx))
-			.on_mouse_up_out(MouseButton::Left, move |_, _, cx| up_out(cx));
 		if let Some(handler) = self.on_click {
 			key = key.on_click(move |event, window, cx| handler(event, window, cx));
 		}
@@ -320,6 +303,57 @@ impl RenderOnce for Key {
 		}
 		focus::take_with(key.test_support(), &id, &keys, radius, window, cx).into_any_element()
 	}
+}
+
+/// Wires hover, press, and release listeners onto `key` so `Pointer.held` cannot stick across
+/// child `stop_propagation`, mid-press disables, or mouse releases outside the window.
+fn wire_pointer(key: gpui_kit::Stateful<Div>, pointer: &gpui_kit::Entity<Pointer>, disabled: bool, cx: &mut App) -> gpui_kit::Stateful<Div> {
+	let set = |change: fn(&mut Pointer)| {
+		let pointer = pointer.clone();
+		move |cx: &mut App| {
+			pointer.update(cx, |pointer, cx| {
+				let before = *pointer;
+				change(pointer);
+				if *pointer != before {
+					cx.notify();
+				}
+			});
+		}
+	};
+	let (enter, leave) = (set(|p| p.over = true), set(|p| p.over = false));
+	// The pointer is tracked while the key is off too, so a key turned back on is lit only
+	// when the pointer really is over it.
+	let key = key.on_hover(move |over, _, cx| if *over { enter(cx) } else { leave(cx) });
+	if disabled {
+		if pointer.read(cx).held {
+			pointer.update(cx, |pointer, _| pointer.held = false);
+		}
+		return key;
+	}
+	let (down, up, up_out, release_move, release_exit) = (
+		set(|p| p.held = true),
+		set(|p| p.held = false),
+		set(|p| p.held = false),
+		set(|p| p.held = false),
+		set(|p| {
+			p.over = false;
+			p.held = false;
+		}),
+	);
+	key.cursor_pointer()
+		.on_mouse_down(MouseButton::Left, move |_, _, cx| down(cx))
+		.capture_any_mouse_up(move |event, _, cx| {
+			if event.button == MouseButton::Left {
+				up(cx);
+			}
+		})
+		.on_mouse_up_out(MouseButton::Left, move |_, _, cx| up_out(cx))
+		.on_mouse_move(move |event, _, cx| {
+			if event.pressed_button != Some(MouseButton::Left) {
+				release_move(cx);
+			}
+		})
+		.on_mouse_exit(move |_, _, cx| release_exit(cx))
 }
 
 /// The key of the action `id` of the app's one list, as the short text shown beside it.
@@ -635,5 +669,98 @@ mod tests {
 		assert!(!step(&|window, cx| window.hover("probe-away", cx)), "the pointer leaves while the key is off");
 		off.set(false);
 		assert!(!step(&|window, _| window.refresh()), "turned back on with the pointer gone, the key is at rest");
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn held_press_clears_on_capture_mouse_up_disabled_or_unpressed_move() {
+		use std::cell::Cell;
+		use std::time::Duration;
+
+		use gpui_kit::test::TestWindowExt as _;
+		use gpui_kit::{AppContext as _, Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Render, size};
+
+		struct Probe {
+			off: Rc<Cell<bool>>,
+		}
+		impl Render for Probe {
+			fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+				let child = div()
+					.id("probe-child")
+					.px(px(16.))
+					.py(px(8.))
+					.on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+					.child("Tap")
+					.test_support();
+				div()
+					.p(px(16.))
+					.child(
+						Key::new(ctl("probe", "hold"), KeyKind::Flat)
+							.h(px(40.))
+							.px(px(12.))
+							.disabled(self.off.get())
+							.child(child)
+							.on_click(|_, _, _| {}),
+					)
+			}
+		}
+		let mut cx = crate::headless::context();
+		let off = Rc::new(Cell::new(false));
+		let o = off.clone();
+		let (window, _) = crate::headless::open(&mut cx, size(px(300.), px(120.)), |_, cx| cx.new(|_| Probe { off: o }));
+		let advance = |cx: &mut gpui_kit::HeadlessAppContext| {
+			for _ in 0..16 {
+				cx.background_executor.advance_clock(Duration::from_millis(20));
+				cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+			}
+		};
+		advance(&mut cx);
+		let center = cx.update_window(window, |_, window, _| window.try_find("probe-child").unwrap().bounds().center()).unwrap();
+		let child_top = |cx: &mut gpui_kit::HeadlessAppContext| cx.update_window(window, |_, window, _| f32::from(window.try_find("probe-child").unwrap().bounds().top())).unwrap();
+		let rest_top = child_top(&mut cx);
+
+		// Press down -> sinks ~1 px.
+		cx.update_window(window, |_, window, cx| {
+			window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: center, click_count: 1, ..Default::default() }), cx);
+		})
+		.unwrap();
+		advance(&mut cx);
+		assert!(child_top(&mut cx) > rest_top + 0.5, "pressing down should depress the key");
+
+		// Release over a child that calls stop_propagation() -> capture-phase mouse-up still clears held.
+		cx.update_window(window, |_, window, cx| {
+			window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: center, click_count: 1, ..Default::default() }), cx);
+		})
+		.unwrap();
+		advance(&mut cx);
+		assert!((child_top(&mut cx) - rest_top).abs() < 0.25, "capture-phase mouse-up must release held even when a child stops propagation");
+
+		// Press down, then move with pressed_button: None (released outside window) -> self-heals.
+		cx.update_window(window, |_, window, cx| {
+			window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: center, click_count: 1, ..Default::default() }), cx);
+		})
+		.unwrap();
+		advance(&mut cx);
+		assert!(child_top(&mut cx) > rest_top + 0.5, "pressing down should depress again");
+		cx.update_window(window, |_, window, cx| {
+			window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: center, pressed_button: None, ..Default::default() }), cx);
+		})
+		.unwrap();
+		advance(&mut cx);
+		assert!((child_top(&mut cx) - rest_top).abs() < 0.25, "mouse move without left button held must clear stale held state");
+
+		// Press down, disable mid-press, then re-enable -> must not resurrect held state.
+		cx.update_window(window, |_, window, cx| {
+			window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: center, click_count: 1, ..Default::default() }), cx);
+		})
+		.unwrap();
+		advance(&mut cx);
+		off.set(true);
+		cx.update_window(window, |_, window, _| window.refresh()).unwrap();
+		advance(&mut cx);
+		off.set(false);
+		cx.update_window(window, |_, window, _| window.refresh()).unwrap();
+		advance(&mut cx);
+		assert!((child_top(&mut cx) - rest_top).abs() < 0.25, "disabling mid-press must clear held before re-enabling");
 	}
 }

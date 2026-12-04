@@ -238,11 +238,11 @@ fn outcome_color(outcome: Outcome, cx: &App) -> Hsla {
 }
 
 /// A finished lesson's detail: its title with a close key, its day and how many questions it
-/// asked, each question with how it went, and its keys. Beside the list (`beside`, the most it may
-/// take of the page's height) it scrolls on its own past that height, so its top stays in sight;
-/// on a narrow page "Back" stands above it and the page scrolls it.
-pub(super) fn detail_view(model: &ProgressModel, detail: &Detail, beside: Option<Pixels>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let narrow = beside.is_none();
+/// asked, each question with how it went, and its keys. Beside the list (`beside` true) it lives
+/// in the pinned side column (which scrolls on its own past the window height); on a narrow page
+/// "Back" stands above it and the page scrolls it.
+pub(super) fn detail_view(model: &ProgressModel, detail: &Detail, beside: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+	let narrow = !beside;
 	let menu_id = format!("progress-detail-more:{}", detail.chat_id);
 	let more = lesson_more_menu(model, LessonMenuSpec { chat_id: &detail.chat_id, title: &detail.title, menu_id: &menu_id, thing: "detail-more" }, window, cx);
 	let tokens = &cx.look().tokens;
@@ -288,18 +288,15 @@ pub(super) fn detail_view(model: &ProgressModel, detail: &Detail, beside: Option
 		.child(Words::new(detail.line.clone(), Role::Body, tokens.text.two).named(PAGE, "detail-line"))
 		.child(v_flex().w_full().gap(px(10.)).children(questions))
 		.child(keys.pt(px(8.)));
-	let detail = sheet(model.has_space.then_some(model.space.color_index), cx)
+	sheet(model.has_space.then_some(model.space.color_index), cx)
 		.id(reg("progress:detail"))
 		.w_full()
 		.px(px(24.))
 		.pt(px(20.))
 		.pb(px(24.))
 		.child(body)
-		.test_support();
-	match beside {
-		Some(most) => div().id(reg("scroll:progress:detail")).w_full().max_h(most).overflow_y_scroll().child(detail).test_support().into_any_element(),
-		None => detail.into_any_element(),
-	}
+		.test_support()
+		.into_any_element()
 }
 
 /// A question's verdict mark (a check, a cross, or a dash for "Didn't know") and its first line.

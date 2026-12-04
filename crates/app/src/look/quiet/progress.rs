@@ -2,16 +2,16 @@
 //! (Continue, the deadline or what to do without one, the path, the most needed topic) beside the
 //! record (the teacher's note, the notes pages, the lessons, the facts, the confidence bars), with
 //! the side column on top on a narrow page; or, for a new space, one centred group of ways to
-//! start. The page scrolls as one, and the side column stays in sight under the head while it fits
-//! in the page's height. Placeholders stand at the parts' sizes while the space's progress is
-//! read, and the error line is in their place if it failed.
+//! start. Side by side, the side column stays pinned while the record scrolls and scrolls on its
+//! own if its cards are taller than the window. Placeholders stand at the parts' sizes while the
+//! space's progress is read, and the error line is in their place if it failed.
 
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::kit::corner_room;
 use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades_past};
@@ -35,6 +35,7 @@ use crate::look::compose::{Room, Width};
 use crate::motion::Travel;
 use crate::pages::progress::{ProgressForm, ProgressModel, Shown};
 use crate::pages::{Place, SpacePage};
+use crate::records::Read;
 
 /// The page part of Progress's ids, which every part of the page names its keys and words with.
 pub(super) const PAGE: &str = "progress";
@@ -54,40 +55,17 @@ const PAGE_END: f32 = 64.;
 /// What a new space's group, as wide as Home's box, keeps off a narrow page's sides.
 const START_NARROW_SIDES: f32 = 32.;
 
-/// The page's content width, whether the side column stands beside the record and how wide each
-/// is; and the page's height and scroll, for the side column to stay in sight.
+/// The page's content width, whether the side column stands beside the record, and how wide each is.
 #[derive(Clone)]
 struct Layout {
 	page: Pixels,
 	beside: bool,
 	side: Pixels,
 	record: Pixels,
-	height: Pixels,
-	scroll: ScrollHandle,
-}
-
-/// Where the side column sits in the page's content when the page has not moved it and how tall
-/// it is, as measured the last time it was laid out, and how tall its cards were when it last
-/// held them, which a lesson's detail in their place does not change.
-#[derive(Clone, Default, PartialEq)]
-struct Stick {
-	top: Pixels,
-	height: Pixels,
-	cards: Pixels,
-}
-
-/// How far the page moves the side column down, `scrolled` into a page with `room` for it, and
-/// never past `most`, where its foot would leave the page's content. One that fits keeps its top
-/// under the head, as a lesson's `detail` always does. Taller cards are not moved, so the page
-/// scrolls as one.
-fn shift_of(kept: &Stick, scrolled: Pixels, room: Pixels, detail: bool, most: Pixels) -> Pixels {
-	let pinned = (scrolled - (kept.top - px(TOP))).max(px(0.));
-	let shift = if detail || kept.cards <= room { pinned } else { px(0.) };
-	shift.min(most).max(px(0.))
 }
 
 impl Layout {
-	fn of((inner, height): (Pixels, Pixels), scroll: ScrollHandle) -> Layout {
+	fn of(inner: Pixels) -> Layout {
 		let page = inner.min(px(PAGE_MOST));
 		let beside = page >= px(TWO_COLUMNS);
 		let (side, record) = if beside {
@@ -96,7 +74,23 @@ impl Layout {
 		} else {
 			(page, page)
 		};
-		Layout { page, beside, side, record, height, scroll }
+		Layout { page, beside, side, record }
+	}
+}
+
+fn has_side(model: &ProgressModel, shown: &Shown) -> bool {
+	model.has_space || shown.continue_card.is_some() || shown.detail.is_some()
+}
+
+fn no_space_has_lessons(shown: &Shown) -> bool {
+	shown.lessons.total_count > 0 || shown.continue_card.is_some()
+}
+
+fn has_two_columns(model: &ProgressModel, shown: &Shown) -> bool {
+	match shown.form {
+		ProgressForm::WithData | ProgressForm::NoDeadlineNoPath => has_side(model, shown),
+		ProgressForm::NoSpace => no_space_has_lessons(shown) && has_side(model, shown),
+		ProgressForm::NewSpace => false,
 	}
 }
 
@@ -104,30 +98,85 @@ pub(crate) fn progress(model: &ProgressModel, room: Room, window: &mut Window, c
 	let tokens = &cx.look().tokens;
 	let (side, page_end, surface) = (tokens.space.page_side.at(room.width), px(PAGE_END), tokens.surface.page);
 	let inner = room.size.width - side * 2.;
+	let layout = Layout::of(inner);
+	let modal = progress_dialog(model, window, cx);
 	let scroll = model.scroll.clone();
-	let layout = Layout::of((inner, room.size.height), scroll.clone());
+	let single_scroll = |inner_el: AnyElement, cx: &App| {
+		let id = ElementId::Name(format!("reg:scroll:progress:{}", room.width.name()).into());
+		let scroll_el = div()
+			.id(id)
+			.size_full()
+			.overflow_y_scroll()
+			.track_scroll(&scroll)
+			// The scrollbar's gutter beside the region comes out of the right side, so the content stays centered.
+			.child(v_flex().id(reg("progress:content")).w_full().pl(side).pr(side - px(SCROLL_GUTTER)).pt(px(TOP)).pb(page_end).child(inner_el).test_support())
+			.child(corner_room::foot(cx))
+			.test_support();
+		let end_room = EndRoom { top: px(TOP), bottom: page_end + corner_room::height(cx) };
+		with_edge_fades_past(scroll_el, &scroll, surface, end_room).w_full().h(room.size.height)
+	};
 	let content = |shown: &Shown, window: &mut Window, cx: &mut App| {
-		Some(match shown.form {
-			ProgressForm::NewSpace => new_space(model, shown, room, inner, window, cx),
-			ProgressForm::NoSpace => no_space_page(model, shown, &layout, window, cx),
-			ProgressForm::WithData | ProgressForm::NoDeadlineNoPath => columns(model, shown, &layout, window, cx),
+		Some(if layout.beside && has_two_columns(model, shown) {
+			two_columns(model, shown, &layout, (room, side, page_end, surface), window, cx)
+		} else {
+			let page_el = match shown.form {
+				ProgressForm::NewSpace => new_space(model, shown, room, inner, window, cx),
+				ProgressForm::NoSpace => no_space_page(model, shown, &layout, window, cx),
+				ProgressForm::WithData | ProgressForm::NoDeadlineNoPath => columns(model, shown, &layout, window, cx),
+			};
+			single_scroll(page_el, cx).into_any_element()
 		})
 	};
-	let page = part((PAGE, "page"), &model.shown, |cx| waiting(&layout, cx), content, ("Couldn't load this space's progress.", &model.frame), window, cx);
-	let modal = progress_dialog(model, window, cx);
-	let id = ElementId::Name(format!("reg:scroll:progress:{}", room.width.name()).into());
-	let scroll_el = div()
-		.id(id)
+	let page = part((PAGE, "page"), &model.shown, |cx| single_scroll(waiting(&layout, cx).into_any_element(), cx), content, ("Couldn't load this space's progress.", &model.frame), window, cx);
+	let body: Option<AnyElement> = match (&model.shown, page) {
+		(Read::Failed(_), Some(err)) => Some(single_scroll(err, cx).into_any_element()),
+		(_, other) => other,
+	};
+	div().size_full().relative().children(body).children(modal).into_any_element()
+}
+
+/// Side-by-side Progress: the side column stays pinned at the top (scrolling independently only
+/// when its own cards exceed the window height), while the record scrolls on its own beside it.
+fn two_columns(model: &ProgressModel, shown: &Shown, layout: &Layout, (room, side_pad, page_end, surface): (Room, Pixels, Pixels, gpui_kit::Hsla), window: &mut Window, cx: &mut App) -> AnyElement {
+	let extra_margin = ((room.size.width - layout.page) / 2.).max(side_pad);
+	let corner = corner_room::height(cx);
+	let side_scroll = model.side_scroll.clone();
+	let side_scroll_el = div()
+		.id(reg("scroll:progress-side"))
 		.size_full()
 		.overflow_y_scroll()
-		.track_scroll(&scroll)
-		// The scrollbar's gutter beside the region comes out of the right side, so the content stays centered.
-		.child(v_flex().id(reg("progress:content")).w_full().pl(side).pr(side - px(SCROLL_GUTTER)).pt(px(TOP)).pb(page_end).children(page).test_support())
+		.track_scroll(&side_scroll)
+		.child(v_flex().w_full().pl(extra_margin).pt(px(TOP)).pb(px(TOP)).child(side_column(model, shown, layout, window, cx)))
 		.child(corner_room::foot(cx))
 		.test_support();
-	let end_room = EndRoom { top: px(TOP), bottom: page_end + corner_room::height(cx) };
-	let body = with_edge_fades_past(scroll_el, &scroll, surface, end_room).size_full();
-	div().size_full().relative().child(body).children(modal).into_any_element()
+	let side_end = EndRoom { top: px(TOP), bottom: px(TOP) + corner };
+	let side_pane = with_edge_fades_past(side_scroll_el, &side_scroll, surface, side_end).w(extra_margin + layout.side + px(SCROLL_GUTTER)).h_full().flex_none();
+
+	let record = record_column(model, shown, layout.record, window, cx);
+	let record_scroll = model.scroll.clone();
+	let record_id = ElementId::Name(format!("reg:scroll:progress:{}", room.width.name()).into());
+	let record_scroll_el = div()
+		.id(record_id)
+		.size_full()
+		.overflow_y_scroll()
+		.track_scroll(&record_scroll)
+		// The side column's gutter already used `SCROLL_GUTTER` of the `APART` gap between columns.
+		.child(
+			v_flex()
+				.id(reg("progress:content"))
+				.w_full()
+				.pl(px(APART - SCROLL_GUTTER))
+				.pr((extra_margin - px(SCROLL_GUTTER)).max(px(0.)))
+				.pt(px(TOP))
+				.pb(page_end)
+				.child(record)
+				.test_support(),
+		)
+		.child(corner_room::foot(cx))
+		.test_support();
+	let record_end = EndRoom { top: px(TOP), bottom: page_end + corner };
+	let record_pane = with_edge_fades_past(record_scroll_el, &record_scroll, surface, record_end).flex_1().min_w_0().h_full();
+	h_flex().w_full().h(room.size.height).child(side_pane).child(record_pane).into_any_element()
 }
 
 /// Blocks where Continue, the deadline, the lessons and the facts will be.
@@ -143,31 +192,30 @@ fn centred(content: impl IntoElement) -> Div {
 	h_flex().w_full().justify_center().child(content)
 }
 
-/// The side column and the record: side by side once both fit, the side column on top on a narrow
-/// page, and the record across the page with nothing to put beside it.
+/// The wide record column (note, notes, lessons, facts, confidence), `width` wide.
+fn record_column(model: &ProgressModel, shown: &Shown, width: Pixels, window: &mut Window, cx: &mut App) -> Div {
+	v_flex()
+		.w(width)
+		.flex_none()
+		.gap(px(SECTIONS))
+		.children(record_head(model, shown, width, cx))
+		.child(lessons(model, &shown.lessons, window, cx))
+		.children(record_foot(model, shown, width, window, cx))
+}
+
+/// Single-column Progress: the side column stacked over the record on a narrow page, a narrow
+/// lesson detail taking the whole column with "Back", or the record alone with no side cards.
 fn columns(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> AnyElement {
-	let gap = px(SECTIONS);
 	if let (false, Some(detail)) = (layout.beside, &shown.detail) {
 		// On a narrow page a finished lesson's detail takes the whole column, with "Back".
-		return detail_view(model, detail, None, window, cx);
+		return detail_view(model, detail, false, window, cx);
 	}
-	let has_side = model.has_space || shown.continue_card.is_some() || shown.detail.is_some();
-	let record_w = if has_side { layout.record } else { layout.page };
-	let record = v_flex()
-		.w(record_w)
-		.flex_none()
-		.gap(gap)
-		.children(record_head(model, shown, record_w, cx))
-		.child(lessons(model, &shown.lessons, window, cx))
-		.children(record_foot(model, shown, record_w, window, cx));
-	if !has_side {
+	let record = record_column(model, shown, layout.page, window, cx);
+	if !has_side(model, shown) {
 		return centred(record).into_any_element();
 	}
-	if !layout.beside {
-		let side = side_content(model, shown, layout, window, cx);
-		return centred(v_flex().w(layout.page).gap(gap).children(side).child(record)).into_any_element();
-	}
-	centred(h_flex().w(layout.page).items_start().gap(px(APART)).child(side_column(model, shown, layout, window, cx)).child(record)).into_any_element()
+	let side = side_content(model, shown, layout, window, cx);
+	centred(v_flex().w(layout.page).gap(px(SECTIONS)).children(side).child(record)).into_any_element()
 }
 
 /// The side column's cards, top to bottom: Continue, the Now card, the path and the most needed topic.
@@ -183,7 +231,7 @@ fn side_content(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &
 /// "Lessons with no space" Progress view: the Continue card beside the finished lessons and the
 /// confidence bars, or "Pick a space to see how it's going." when no unspaced lessons exist.
 fn no_space_page(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> AnyElement {
-	if shown.lessons.total_count > 0 || shown.continue_card.is_some() {
+	if no_space_has_lessons(shown) {
 		return columns(model, shown, layout, window, cx);
 	}
 	let tokens = &cx.look().tokens;
@@ -214,15 +262,10 @@ fn no_space_page(model: &ProgressModel, shown: &Shown, layout: &Layout, window: 
 }
 
 /// The side column beside the record: its cards, or a picked lesson's detail, which comes in from
-/// the right over their place and goes back the same way. While it fits in the page's height it
-/// moves down as the page scrolls past its top, so it stays in sight under the head.
+/// the right over their place and goes back the same way.
 fn side_column(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> AnyElement {
-	let width = layout.side;
-	// The corner cards' room is no place for it: a key there could not be clicked.
-	let corner = corner_room::height(cx);
-	let room = layout.height - px(TOP * 2.) - corner;
 	let content = match &shown.detail {
-		Some(detail) => detail_view(model, detail, Some(room), window, cx),
+		Some(detail) => detail_view(model, detail, true, window, cx),
 		None => v_flex().w_full().gap(px(SECTIONS)).children(side_content(model, shown, layout, window, cx)).into_any_element(),
 	};
 	let moves = cx.look().moves.next;
@@ -230,42 +273,16 @@ fn side_column(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &m
 		Some(moment) => (moment.at(moves.enter, Duration::ZERO, Travel::Tone, window, cx), moment.at(moves.enter, Duration::ZERO, Travel::Place, window, cx)),
 		None => (1., 1.),
 	};
-	let stick = window.use_keyed_state("progress:stick", cx, |_, _| None::<Stick>);
-	let detail = shown.detail.is_some();
-	// The page's content, its bottom padding and the cards' room left out, as tall as the scroll says it is.
-	let max_scroll = layout.scroll.max_offset().y.max(px(0.));
-	let bottom = max_scroll + layout.scroll.bounds().size.height - px(PAGE_END) - corner;
-	// Clamp the scroll offset so trackpad overscroll at the top or foot never pulls the column out of place.
-	let scrolled = (-layout.scroll.offset().y).clamp(px(0.), max_scroll);
-	let shift = stick.read(cx).as_ref().map_or(px(0.), |kept| shift_of(kept, scrolled, room, detail, bottom - kept.top - kept.height));
-	let scroll = layout.scroll.clone();
-	// Measured where the page has not moved it: its place on screen less the shift, back up by the scroll.
-	let measure = move |children: Vec<gpui_kit::Bounds<Pixels>>, _: &mut Window, cx: &mut App| {
-		let Some(side) = children.first() else { return };
-		let height = side.size.height;
-		let cards = if detail { stick.read(cx).as_ref().map_or(px(0.), |kept| kept.cards) } else { height };
-		let found = Stick { top: side.top() - shift - scroll.bounds().top() - scroll.offset().y, height, cards };
-		let near = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() <= 0.5;
-		let changed = stick.read(cx).as_ref().is_none_or(|kept| !near(kept.top, found.top) || !near(kept.height, found.height) || !near(kept.cards, found.cards));
-		let next_max_scroll = scroll.max_offset().y.max(px(0.));
-		let next_bottom = next_max_scroll + scroll.bounds().size.height - px(PAGE_END) - corner;
-		let next_scrolled = (-scroll.offset().y).clamp(px(0.), next_max_scroll);
-		let next_shift = shift_of(&found, next_scrolled, room, detail, next_bottom - found.top - found.height);
-		// Notify only when the rendered shift actually needs to move; silent updates avoid extra scroll frames.
-		let needs_redraw = !near(next_shift, shift);
-		if changed || needs_redraw {
-			stick.update(cx, |kept, cx| {
-				if changed {
-					*kept = Some(found);
-				}
-				if needs_redraw {
-					cx.notify();
-				}
-			});
-		}
-	};
-	let inner = div().id(reg("progress:side")).w(width).relative().top(shift).left(moves.from.0 * (1. - travel)).opacity(opacity).child(content).test_support();
-	div().w(width).flex_none().on_children_prepainted(measure).child(inner).into_any_element()
+	div()
+		.id(reg("progress:side"))
+		.w(layout.side)
+		.flex_none()
+		.relative()
+		.left(moves.from.0 * (1. - travel))
+		.opacity(opacity)
+		.child(content)
+		.test_support()
+		.into_any_element()
 }
 
 /// A new space: "Start this space" and its description, "Add files" as the main key with its line
@@ -318,43 +335,4 @@ fn start_row(model: &ProgressModel, (thing, icon, name, said): (&str, IconName, 
 	let tokens = &cx.look().tokens;
 	let line = Words::new(said, Role::Body, tokens.text.three).named(PAGE, &format!("{thing}-line")).into_any_element();
 	keys::starter_row(PAGE, thing, (icon, tokens.spaces[model.space.color_index].fill), (name, line), width, cx)
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn the_side_column_keeps_its_top_in_sight_while_it_fits_and_a_tall_one_scrolls_with_the_page() {
-		let kept = |cards: f32| Stick { top: px(TOP), height: px(cards), cards: px(cards) };
-		let far = px(5000.);
-		// One that fits: its top stays under the head however far the page scrolls.
-		assert_eq!(shift_of(&kept(400.), px(300.), px(800.), false, far), px(300.));
-		assert_eq!(shift_of(&kept(400.), px(0.), px(800.), false, far), px(0.));
-		// A tall one is never moved: it scrolls with the page, to the page's end.
-		assert_eq!(shift_of(&kept(1200.), px(300.), px(800.), false, far), px(0.));
-		assert_eq!(shift_of(&kept(1200.), px(600.), px(800.), false, far), px(0.));
-		// A lesson's detail over tall cards keeps its top in sight, as far as the page's content reaches.
-		assert_eq!(shift_of(&kept(1200.), px(600.), px(800.), true, far), px(600.));
-		assert_eq!(shift_of(&kept(1200.), px(600.), px(800.), true, px(150.)), px(150.));
-	}
-
-	#[test]
-	fn shift_of_clamps_overscroll_and_tall_sidebars() {
-		let kept = |cards: f32| Stick { top: px(TOP), height: px(cards), cards: px(cards) };
-		let far = px(5000.);
-		// Negative overscroll above the top never lifts the side column above its resting place.
-		assert_eq!(shift_of(&kept(400.), px(-60.), px(800.), false, far), px(0.));
-		assert_eq!(shift_of(&kept(400.), px(-60.), px(800.), true, far), px(0.));
-		// Past-bottom overscroll stops at `most`, and a negative `most` (short page) stays at zero.
-		assert_eq!(shift_of(&kept(400.), px(1200.), px(800.), false, px(500.)), px(500.));
-		assert_eq!(shift_of(&kept(400.), px(1200.), px(800.), false, px(-40.)), px(0.));
-		// A tall sidebar never shifts even under negative or past-bottom overscroll.
-		assert_eq!(shift_of(&kept(1200.), px(-60.), px(800.), false, far), px(0.));
-		assert_eq!(shift_of(&kept(1200.), px(1200.), px(800.), false, px(500.)), px(0.));
-		// When a lesson detail opens over a tall sidebar, it still clamps to `[0, most]`.
-		assert_eq!(shift_of(&kept(1200.), px(-60.), px(800.), true, px(500.)), px(0.));
-		assert_eq!(shift_of(&kept(1200.), px(1200.), px(800.), true, px(500.)), px(500.));
-		assert_eq!(shift_of(&kept(1200.), px(1200.), px(800.), true, px(-40.)), px(0.));
-	}
 }

@@ -144,6 +144,8 @@ pub(crate) enum BlockSize {
 	List,
 	Card,
 	Band,
+	/// Compact horizontal countdown strip across the top of a side-column deadline card.
+	TopBand,
 	Head,
 }
 
@@ -153,8 +155,14 @@ impl BlockSize {
 			BlockSize::List => (px(96.), px(84.), px(32.), px(36.)),
 			BlockSize::Card => (px(112.), px(96.), px(48.), px(52.)),
 			BlockSize::Band => (px(116.), px(96.), px(48.), px(52.)),
+			BlockSize::TopBand => (px(116.), px(56.), px(32.), px(36.)),
 			BlockSize::Head => (px(120.), px(120.), px(64.), px(68.)),
 		}
+	}
+
+	/// Which edge of its card this block sits flush along.
+	pub(crate) fn edge(self) -> SheetEdge {
+		if self == BlockSize::TopBand { SheetEdge::Top } else { SheetEdge::Left }
 	}
 }
 
@@ -191,6 +199,21 @@ pub(crate) fn count_block(
 		.child(num)
 		.test_support();
 	let unit_el = (!unit.is_empty()).then(|| Words::new(unit, Role::Count, fg).named(page, unit_thing));
+	if size == BlockSize::TopBand {
+		return h_flex()
+			.w(w)
+			.min_h(min_h)
+			.flex_none()
+			.items_baseline()
+			.justify_center()
+			.px(px(12.))
+			.py(px(8.))
+			.gap(px(8.))
+			.relative()
+			.child(block_fill(bg, edge))
+			.child(num_el)
+			.children(unit_el);
+	}
 	v_flex()
 		.w(w)
 		.min_h(min_h)
@@ -260,7 +283,7 @@ pub(crate) fn done_block(
 		.items_center()
 		.justify_center()
 		.relative()
-		.child(pixel::sheet_edge_fill(grey_block_bg(cx), SheetEdge::Left))
+		.child(pixel::sheet_edge_fill(grey_block_bg(cx), size.edge()))
 		.child(stamp)
 }
 
@@ -290,7 +313,7 @@ pub(crate) fn deadline_block(
 			.items_center()
 			.justify_center()
 			.relative()
-			.child(pixel::sheet_edge_fill(grey_block_bg(cx), SheetEdge::Left))
+			.child(pixel::sheet_edge_fill(grey_block_bg(cx), size.edge()))
 			.child(Words::new("was due", Role::Count, tokens.text.one).named(page, &format!("blk-due-{id}")))
 			.into_any_element();
 	}
@@ -301,7 +324,7 @@ pub(crate) fn deadline_block(
 	} else {
 		(space_fill, tokens.text.on_space)
 	};
-	count_block(page, (&format!("blk-num-{id}"), &format!("blk-unit-{id}")), (num.into(), unit.into()), (bg, fg, Some(SheetEdge::Left)), size, cx).into_any_element()
+	count_block(page, (&format!("blk-num-{id}"), &format!("blk-unit-{id}")), (num.into(), unit.into()), (bg, fg, Some(size.edge())), size, cx).into_any_element()
 }
 
 /// Homework / project problems card with numbered chips, Mark done, and Assignment file selector.
