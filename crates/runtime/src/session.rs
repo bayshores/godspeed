@@ -5,9 +5,14 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use gs_base::clock;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::Json;
 use tokio::sync::{Mutex, mpsc};
+
+/// Maximum wait for starting an agent connection or opening a session.
+const CONNECT_MS: i64 = 30_000;
+const OPEN_MS: i64 = 30_000;
 
 use crate::claude::agent::{Connection as ClaudeConnection, SessionLink};
 use crate::claude::protocol::ClaudeProgram;
@@ -169,9 +174,17 @@ impl Runtime {
 	}
 
 	pub async fn open(&self, spec: SessionSpec) -> Result<Session, String> {
-		let opened = match self.connection().await {
-			Ok(Connection::Codex(codex)) => codex.open(spec).await,
-			Ok(Connection::Claude(claude)) => claude.open(spec).await,
+		self.open_within(spec, OPEN_MS).await
+	}
+
+	pub(crate) async fn open_within(&self, spec: SessionSpec, ms: i64) -> Result<Session, String> {
+		let opened = match self.connection_within(ms).await {
+			Ok(Connection::Codex(codex)) => clock::within(ms, codex.open(spec))
+				.await
+				.unwrap_or_else(|| Err(format!("{} took too long to open a session", self.agent.label()))),
+			Ok(Connection::Claude(claude)) => clock::within(ms, claude.open(spec))
+				.await
+				.unwrap_or_else(|| Err(format!("{} took too long to open a session", self.agent.label()))),
 			Err(err) => Err(err),
 		};
 		if opened.is_err() {
@@ -194,11 +207,17 @@ impl Runtime {
 
 	/// The running connection, or a new one when there is none or the last one stopped.
 	pub(crate) async fn connection(&self) -> Result<Connection, String> {
+		self.connection_within(CONNECT_MS).await
+	}
+
+	pub(crate) async fn connection_within(&self, ms: i64) -> Result<Connection, String> {
 		let mut held = self.connection.lock().await;
 		if let Some(connection) = held.as_ref().filter(|connection| connection.alive()) {
 			return Ok(connection.clone());
 		}
-		let connection = self.connect().await?;
+		let connection = clock::within(ms, self.connect())
+			.await
+			.ok_or_else(|| format!("{} took too long to start", self.agent.label()))??;
 		*held = Some(connection.clone());
 		Ok(connection)
 	}

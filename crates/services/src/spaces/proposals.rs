@@ -13,7 +13,7 @@ use gs_json::{Json, json};
 
 use super::files::{drop_source_facts, file_in, patch_file};
 use super::pipeline::enqueue_file;
-use super::space_checks::pending_checks;
+use super::space_checks::pending_checks_in;
 use crate::App;
 use crate::outcome::{Outcome, refuse};
 
@@ -35,8 +35,9 @@ fn queue_for_facts(app: &Arc<App>, space_id: &str, file_id: &str) {
 /// Every pending workspace proposal across all open spaces: waiting study files first, then
 /// pending space checks. Computed locally with zero AI calls.
 pub fn list_proposals(app: &Arc<App>) -> Json {
+	let spaces = app.stores.spaces.list_space_records();
 	let mut proposals = Vec::new();
-	for space in app.stores.spaces.list_space_records() {
+	for space in &spaces {
 		if space["closed"].truthy() {
 			continue;
 		}
@@ -82,7 +83,7 @@ pub fn list_proposals(app: &Arc<App>) -> Json {
 		}));
 	}
 
-	for (space, reasons) in pending_checks(app) {
+	for (space, reasons) in pending_checks_in(app, &spaces) {
 		let space_id = space["id"].str_or_empty();
 		let space_name = space["name"].str_or_empty();
 		let lines = learner_reason_lines(&reasons);

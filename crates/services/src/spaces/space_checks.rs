@@ -162,6 +162,11 @@ pub fn check_spaces_now(app: &Arc<App>, now: i64) {
 
 /// Computes every open space's local check reasons right now (zero AI tokens).
 fn detect_pending(app: &Arc<App>, now: i64) -> HashMap<String, Vec<Reason>> {
+	detect_pending_in(app, &app.stores.spaces.list_space_records(), now)
+}
+
+/// `detect_pending` over space records already loaded by the caller.
+pub(crate) fn detect_pending_in(app: &Arc<App>, spaces: &[Json], now: i64) -> HashMap<String, Vec<Reason>> {
 	let mut record = read_record(app);
 	if record.since.is_none() {
 		change_record(app, |r| {
@@ -179,7 +184,7 @@ fn detect_pending(app: &Arc<App>, now: i64) -> HashMap<String, Vec<Reason>> {
 	let cooling = app.spaces.checks.cooling.lock().clone();
 	let today = local_day(now);
 	let mut found = HashMap::new();
-	for space in app.stores.spaces.list_space_records() {
+	for space in spaces {
 		let id = space["id"].str_or_empty();
 		if busy.contains(id) || checking.as_deref() == Some(id) || cooling.get(id).is_some_and(|until| now < *until) {
 			continue;
@@ -191,7 +196,7 @@ fn detect_pending(app: &Arc<App>, now: i64) -> HashMap<String, Vec<Reason>> {
 				None
 			}
 		};
-		let reasons = space_reasons(&space, path.as_ref(), &today, &record, &skip);
+		let reasons = space_reasons(space, path.as_ref(), &today, &record, &skip);
 		if !reasons.is_empty() {
 			found.insert(id.to_owned(), reasons);
 		}
@@ -199,15 +204,16 @@ fn detect_pending(app: &Arc<App>, now: i64) -> HashMap<String, Vec<Reason>> {
 	found
 }
 
-/// Current pending space checks, computed fresh locally (zero AI tokens) for GET /api/proposals.
-pub(crate) fn pending_checks(app: &Arc<App>) -> Vec<(Json, Vec<Reason>)> {
-	let detected = detect_pending(app, clock::now_ms());
+/// Current pending space checks, computed fresh locally (zero AI tokens) over space records
+/// already loaded by the caller (one space scan total).
+pub(crate) fn pending_checks_in(app: &Arc<App>, spaces: &[Json]) -> Vec<(Json, Vec<Reason>)> {
+	let detected = detect_pending_in(app, spaces, clock::now_ms());
 	*app.spaces.checks.pending.lock() = detected.clone();
 	let mut out = Vec::new();
-	for space in app.stores.spaces.list_space_records() {
+	for space in spaces {
 		let id = space["id"].str_or_empty();
 		if let Some(reasons) = detected.get(id) {
-			out.push((space, reasons.clone()));
+			out.push((space.clone(), reasons.clone()));
 		}
 	}
 	out
@@ -650,6 +656,6 @@ mod tests {
 		skip_check(&app, &space_id).unwrap();
 		assert!(app.spaces.checks.pending.lock().is_empty());
 		assert_eq!(read_record(&app).asked.into_iter().collect::<Vec<_>>(), [exam]);
-		assert!(pending_checks(&app).is_empty(), "skipped reasons are not re-proposed");
+		assert!(pending_checks_in(&app, &app.stores.spaces.list_space_records()).is_empty(), "skipped reasons are not re-proposed");
 	}
 }

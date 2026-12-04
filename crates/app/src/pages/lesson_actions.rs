@@ -64,9 +64,7 @@ impl LessonPage {
 			let source = opened.source.clone();
 			update_later(opened.window, cx.entity(), cx, move |page, window, cx| page.enlarge(Enlarged::Diagram(source), window, cx));
 		});
-		self._opened.push(opened);
-		self._opened.push(found);
-		self._opened.push(diagram);
+		self._opened.insert(passage.entity_id(), [opened, found, diagram]);
 	}
 
 	/// True while either a Lesson More dialog or the enlarged view is open.

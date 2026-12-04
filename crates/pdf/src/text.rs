@@ -3,7 +3,7 @@ use std::path::Path;
 use gs_json::lone::from_utf16;
 use pdfium_render::prelude::{PdfPage, PdfPoints, PdfRect, PdfRenderConfig};
 
-use crate::open::{INVALID, open, page, page_count, page_size};
+use crate::open::{INVALID, page, page_count, page_size};
 use crate::ops::parse_page_spec;
 use crate::worker::Pdf;
 
@@ -56,7 +56,17 @@ pub(crate) fn page_units(page: &PdfPage) -> Result<(Vec<u16>, Vec<Option<PdfRect
 		match (after_hyphen, ch) {
 			(true, _) => push(&[u16::from(b'-')], bounds),
 			(false, Err(unit)) => push(&[unit], bounds),
-			(false, Ok(ch)) => push(&normalized(ch).map_or_else(|| ch.encode_utf16(&mut [0; 2]).to_vec(), |text| text.encode_utf16().collect()), bounds),
+			(false, Ok(ch)) => {
+				let mut buf = [0u16; 2];
+				match normalized(ch) {
+					Some(text) => {
+						for norm in text.chars() {
+							push(norm.encode_utf16(&mut buf), bounds);
+						}
+					}
+					None => push(ch.encode_utf16(&mut buf), bounds),
+				}
+			}
 		}
 	}
 	// pdf.js starts a line only at a visible glyph, so a line of nothing but spaces never shows.
@@ -169,16 +179,16 @@ impl Pdf {
 	/// `--- Page N ---` headings.
 	pub async fn pdf_extract(&self, file: &Path, page_spec: &str) -> Result<String, String> {
 		let (file, page_spec) = (file.to_owned(), page_spec.to_owned());
-		self.run(move |pdfium| {
-			let doc = open(pdfium, &file)?;
-			let pages = parse_page_spec(&page_spec, page_count(&doc));
+		self.run(move |pdfium, cache| {
+			let doc = cache.open(pdfium, &file)?;
+			let pages = parse_page_spec(&page_spec, page_count(doc));
 			if pages.is_empty() {
 				return Ok(NO_PAGES.to_owned());
 			}
 			let mut out = Vec::with_capacity(pages.len() * 2);
 			for number in pages {
 				out.push(format!("--- Page {number} ---"));
-				out.push(page_text(&page(&doc, number)?)?);
+				out.push(page_text(&page(doc, number)?)?);
 			}
 			Ok(out.join("\n"))
 		})
@@ -190,9 +200,9 @@ impl Pdf {
 	/// has no text (a scan).
 	pub async fn quote_boxes(&self, file: &Path, number: u32, find: impl FnOnce(&str) -> Option<(usize, usize)> + Send + 'static) -> Result<Vec<QuoteBox>, String> {
 		let file = file.to_owned();
-		self.run(move |pdfium| {
-			let doc = open(pdfium, &file)?;
-			let page = page(&doc, number)?;
+		self.run(move |pdfium, cache| {
+			let doc = cache.open(pdfium, &file)?;
+			let page = page(doc, number)?;
 			let (text, boxes) = page_units(&page)?;
 			Ok(find(&from_utf16(&text)).map_or_else(Vec::new, |(start, end)| line_boxes(&page, &boxes, &text, start, end)))
 		})

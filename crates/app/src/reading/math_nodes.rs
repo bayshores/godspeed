@@ -3,11 +3,11 @@
 //! wider than their column scroll horizontally; wide inline formulas scale down smoothly to fit.
 //! One that cannot be laid out shows as the LaTeX it was written as.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use gpui_kit::component::text::{
 	InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView, markdown_ast,
@@ -94,11 +94,47 @@ pub(crate) fn fitted_math<T: 'static>(key: &str, text: impl Into<SharedString>, 
 	div().w_full().min_w_0().child(width_sensor(width.clone(), owner)).child(math_line_within(ElementId::Name(key.to_owned().into()), text, width))
 }
 
+/// Maximum cached display-prepared math strings kept across frames.
+const MAX_PREPARED_MATH: usize = 512;
+
+#[derive(Default)]
+struct PreparedMathCache {
+	tick: u64,
+	entries: HashMap<String, (u64, SharedString)>,
+}
+
+impl PreparedMathCache {
+	fn get_or_prepare(&mut self, raw: &str) -> SharedString {
+		self.tick = self.tick.wrapping_add(1);
+		let tick = self.tick;
+		if let Some((last_used, prepared)) = self.entries.get_mut(raw) {
+			*last_used = tick;
+			return prepared.clone();
+		}
+		let prepared: SharedString = transform_math_delimiters(&repair_math_for_display(raw)).into();
+		if self.entries.len() >= MAX_PREPARED_MATH
+			&& let Some(oldest_key) = self.entries.iter().min_by_key(|(_, (used, _))| *used).map(|(k, _)| k.clone())
+		{
+			self.entries.remove(&oldest_key);
+		}
+		self.entries.insert(raw.to_owned(), (tick, prepared.clone()));
+		prepared
+	}
+}
+
+/// Applies display-only math recovery and legacy delimiter conversion with a bounded LRU cache so
+/// per-frame `math_line` / `fitted_math` renders never re-run Markdown/RaTeX scans on unchanged text.
+fn prepare_math_markdown(raw: &str) -> SharedString {
+	static CACHE: OnceLock<Mutex<PreparedMathCache>> = OnceLock::new();
+	let cache = CACHE.get_or_init(|| Mutex::new(PreparedMathCache::default()));
+	cache.lock().unwrap_or_else(PoisonError::into_inner).get_or_prepare(raw)
+}
+
 fn line_with_math(id: ElementId, raw: SharedString, width: Option<Arc<AtomicU32>>) -> TextView {
 	let mut hasher = DefaultHasher::new();
 	id.hash(&mut hasher);
 	let owner = hasher.finish();
-	let prepared = transform_math_delimiters(&repair_math_for_display(raw.as_ref()));
+	let prepared = prepare_math_markdown(raw.as_ref());
 	with_math(TextView::markdown(id, prepared), &Arc::default(), width, owner)
 }
 
@@ -190,5 +226,22 @@ impl MarkdownPlugin for DisplayMath {
 			.py_1()
 			.child(div().flex_none().min_w_full().flex().justify_center().child(drawn))
 			.test_support()
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn prepared_math_cache_memoizes_and_bounds_entries() {
+		let mut cache = PreparedMathCache::default();
+		let first = cache.get_or_prepare(r"\(x^2 + 1\)");
+		let second = cache.get_or_prepare(r"\(x^2 + 1\)");
+		assert_eq!(first, second);
+		for i in 0..(MAX_PREPARED_MATH + 20) {
+			let _ = cache.get_or_prepare(&format!("$x_{i}$"));
+		}
+		assert_eq!(cache.entries.len(), MAX_PREPARED_MATH);
 	}
 }

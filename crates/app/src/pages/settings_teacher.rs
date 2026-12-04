@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{AppContext as _, Context, Entity, SharedString, Subscription, Task, Window};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Context, Entity, SharedString, Subscription, Task, Window};
 use gs_core::records::settings::DEFAULT_TEACHER_NAME;
 use gs_services::app::teacher_name;
 
@@ -17,6 +17,7 @@ use crate::records::settings_agent::{change_agent_folder, save_start_command, sa
 /// Live state for Settings → Teacher.
 pub(crate) struct SettingsTeacherPage {
 	app: Option<Arc<gs_services::App>>,
+	window: AnyWindowHandle,
 	pub(crate) agent_setup: Entity<AgentSetupState>,
 	pub(crate) teacher_name: SharedString,
 	pub(crate) name_input: Entity<InputState>,
@@ -32,8 +33,8 @@ pub(crate) struct SettingsTeacherPage {
 
 impl SettingsTeacherPage {
 	pub(crate) fn new(app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-		let initial_name = app.as_ref().map(|svc| teacher_name(svc)).unwrap_or_else(|| DEFAULT_TEACHER_NAME.to_owned());
-		let agent_setup = cx.new(|cx| AgentSetupState::new(app.clone(), window, cx));
+		let initial_name = DEFAULT_TEACHER_NAME.to_owned();
+		let agent_setup = cx.new(|cx| AgentSetupState::new_deferred(app.clone(), window, cx));
 		let agent_sub = cx.observe(&agent_setup, |_, _, cx| cx.notify());
 		let name_clone = initial_name.clone();
 		let name_input = cx.new(|cx| InputState::new(window, cx).default_value(name_clone).placeholder(DEFAULT_TEACHER_NAME));
@@ -51,6 +52,7 @@ impl SettingsTeacherPage {
 		});
 		Self {
 			app,
+			window: window.window_handle(),
 			agent_setup,
 			teacher_name: initial_name.into(),
 			name_input,
@@ -65,6 +67,15 @@ impl SettingsTeacherPage {
 		}
 	}
 
+	pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
+		self.agent_setup.update(cx, |setup, cx| setup.set_active(active, cx));
+		if active {
+			self.refresh_teacher_name(cx);
+		} else {
+			self._read = None;
+		}
+	}
+
 	pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
 		self.refresh_teacher_name(cx);
 		self.agent_setup.update(cx, AgentSetupState::reload);
@@ -72,13 +83,20 @@ impl SettingsTeacherPage {
 
 	pub(crate) fn refresh_teacher_name(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
+		let window_handle = self.window;
 		self._read = Some(bridge::read(
 			cx,
 			"read teacher name",
 			move || teacher_name(&app),
-			|this, res, cx| {
+			move |this, res, cx| {
 				if let Ok(name) = res {
-					this.teacher_name = name.into();
+					let prev = this.teacher_name.clone();
+					this.teacher_name = name.clone().into();
+					if this.name_input.read(cx).value().trim() == prev.as_ref() {
+						let _ = window_handle.update(cx, |_, window, cx| {
+							this.name_input.update(cx, |input, cx| input.set_value(name, window, cx));
+						});
+					}
 					cx.notify();
 				}
 			},

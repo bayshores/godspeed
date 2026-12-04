@@ -1,6 +1,6 @@
 //! search_graph and import_notes: a space's knowledge graph, read and added to directly.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use gs_agent::extraction::extraction::NotesImportInput;
 use gs_base::re::Re;
@@ -15,6 +15,8 @@ use crate::graph::extraction::extraction;
 
 use super::reply::{failure, result};
 use super::{ToolCall, space_arg};
+
+static NOTE_EXT: LazyLock<Re> = LazyLock::new(|| Re::new(r"\.(md|markdown|txt)$", "i"));
 
 pub(crate) async fn search_graph(call: &ToolCall<'_>, args: &Json) -> Json {
 	let app = call.app;
@@ -44,7 +46,7 @@ pub(crate) fn import_notes(call: &ToolCall<'_>, args: &Json) -> Json {
 	};
 	// Compare as stored, so "week1/notes.md" finds "notes.md".
 	let clean = safe_name(name);
-	let file_name = if Re::new(r"\.(md|markdown|txt)$", "i").test(&clean) { clean } else { format!("{clean}.md") };
+	let file_name = if NOTE_EXT.test(&clean) { clean } else { format!("{clean}.md") };
 	// Only a note it imported or wrote before is replaced; the learner's own file never is.
 	let file = match crate::spaces::write_agent_file(app, &space_id, &file_name, &gs_base::text::utf8_bytes(text), FileKind::Study) {
 		Ok((file, _)) => file,

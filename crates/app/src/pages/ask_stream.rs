@@ -47,13 +47,19 @@ impl AskPage {
 			EventKind::AgentUpdate,
 		];
 		self._events = bridge::on_event(&app.events, kinds, cx, |page, event, cx| {
+			if !page.active {
+				return;
+			}
 			let event_chat = event.payload["chatId"].as_str();
 			let matches_active = page.chat_id.as_ref().is_some_and(|id| event_chat.is_none() || event_chat == Some(id.as_ref()));
+			let is_known_talk = event_chat.is_none_or(|cid| page.chats.ready().is_some_and(|list| list.iter().any(|c| c.id.as_ref() == cid)));
 			match event.kind {
 				EventKind::ChatsChanged => page.reload_chats(cx),
 				EventKind::AgentHealth | EventKind::AgentUpdate => page.reload_health_and_models(cx),
 				EventKind::TurnStarted => {
-					page.reload_chats(cx);
+					if matches_active || is_known_talk {
+						page.reload_chats(cx);
+					}
 					if matches_active && let Some(id) = page.chat_id.clone() {
 						page.failure = None;
 						page.running = true;
@@ -63,13 +69,17 @@ impl AskPage {
 					}
 				}
 				EventKind::LessonWork => {
-					page.reload_chats(cx);
+					if matches_active || is_known_talk {
+						page.reload_chats(cx);
+					}
 					if matches_active && let Some(id) = page.chat_id.clone() {
 						page.reload_work(id, cx);
 					}
 				}
 				EventKind::TurnSettled => {
-					page.reload_chats(cx);
+					if matches_active || is_known_talk {
+						page.reload_chats(cx);
+					}
 					if matches_active && let Some(id) = page.chat_id.clone() {
 						page.close_stream(cx);
 						page.stream_chat = None;
@@ -200,7 +210,7 @@ impl AskPage {
 
 	/// Sends what is currently typed (and attached) in the Ask writing box.
 	pub(crate) fn submit_box(&mut self, cx: &mut Context<Self>) {
-		if !self.health.askable || self.sending {
+		if !self.health.askable || self.sending || self.writing.read(cx).is_loading_files() {
 			return;
 		}
 		let text = self.writing.read(cx).text(cx).trim().to_owned();

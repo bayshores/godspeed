@@ -8,6 +8,7 @@ pub(crate) mod cheat_sheet;
 pub(crate) mod deadlines;
 pub(crate) mod deadlines_page;
 pub(crate) mod feed;
+mod feed_read;
 pub(crate) mod files;
 pub(crate) mod files_ops;
 pub(crate) mod graph;

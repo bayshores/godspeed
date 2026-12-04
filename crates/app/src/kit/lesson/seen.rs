@@ -2,6 +2,7 @@
 //! drawn from it.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui_kit::{App, Entity, Hsla, Pixels, ScrollHandle, SharedString};
 
@@ -17,7 +18,7 @@ use crate::writing::WritingBox;
 
 /// What the lesson page shows this frame, taken from `LessonPage` in one read.
 pub(crate) struct LessonSeen {
-	pub(crate) blocks: Vec<Block>,
+	pub(crate) blocks: Rc<Vec<Block>>,
 	pub(crate) waits: Waits,
 	pub(crate) work: Option<Work>,
 	pub(crate) steps: Vec<SharedString>,
@@ -56,7 +57,7 @@ impl LessonSeen {
 	pub(crate) fn of(model: &LessonModel, cx: &App) -> Self {
 		let page = model.page.read(cx);
 		Self {
-			blocks: page.blocks.clone(),
+			blocks: Rc::clone(&page.blocks),
 			waits: page.waits.clone(),
 			work: page.work.clone(),
 			steps: page.steps.clone(),

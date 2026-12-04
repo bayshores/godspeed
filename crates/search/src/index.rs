@@ -51,14 +51,99 @@ impl PassageRef {
 	}
 }
 
+/// Maximum estimated memory held by cached search tables across all spaces.
+const TABLE_CACHE_MAX_BYTES: usize = 96 * 1024 * 1024;
+
+struct CachedTable {
+	base: PathBuf,
+	bytes: usize,
+	table: Arc<Table>,
+}
+
+/// Bounded LRU cache of loaded search tables, keeping at least the most recently inserted table.
+pub(crate) struct TableCache {
+	entries: Vec<CachedTable>,
+	bytes: usize,
+	max_bytes: usize,
+}
+
+impl TableCache {
+	fn with_limit(max_bytes: usize) -> TableCache {
+		TableCache { entries: Vec::new(), bytes: 0, max_bytes }
+	}
+
+	fn get(&mut self, base: &Path) -> Option<Arc<Table>> {
+		let pos = self.entries.iter().position(|entry| entry.base == base)?;
+		let entry = self.entries.remove(pos);
+		let table = entry.table.clone();
+		self.entries.push(entry);
+		Some(table)
+	}
+
+	fn insert(&mut self, base: PathBuf, table: Arc<Table>) {
+		self.remove(&base);
+		let bytes = table.estimated_bytes();
+		self.bytes = self.bytes.saturating_add(bytes);
+		self.entries.push(CachedTable { base, bytes, table });
+		while self.bytes > self.max_bytes && self.entries.len() > 1 {
+			let evicted = self.entries.remove(0);
+			self.bytes = self.bytes.saturating_sub(evicted.bytes);
+		}
+	}
+
+	/// Returns an already-cached table (touching LRU order) without overwriting a newer writer's
+	/// entry; otherwise inserts `table`.
+	fn get_or_insert(&mut self, base: PathBuf, table: Arc<Table>) -> Arc<Table> {
+		if let Some(existing) = self.get(&base) {
+			return existing;
+		}
+		self.insert(base, table.clone());
+		table
+	}
+
+	fn remove(&mut self, base: &Path) -> Option<Arc<Table>> {
+		let pos = self.entries.iter().position(|entry| entry.base == base)?;
+		let entry = self.entries.remove(pos);
+		self.bytes = self.bytes.saturating_sub(entry.bytes);
+		Some(entry.table)
+	}
+}
+
+type LoadingMap = HashMap<PathBuf, Arc<Mutex<()>>>;
+
+/// Loads `base` once per concurrent cold miss, updating `tables`.
+fn load_table_dedup(tables: &Mutex<TableCache>, loading: &Mutex<LoadingMap>, base: &Path) -> Arc<Table> {
+	if let Some(table) = tables.lock().get(base) {
+		return table;
+	}
+	let slot = loading.lock().entry(base.to_owned()).or_default().clone();
+	let table = {
+		let _held = slot.lock();
+		if let Some(table) = tables.lock().get(base) {
+			table
+		} else {
+			let table = Arc::new(table::load(base));
+			tables.lock().get_or_insert(base.to_owned(), table)
+		}
+	};
+	drop(slot);
+	let mut map = loading.lock();
+	if map.get(base).is_some_and(|entry| Arc::strong_count(entry) == 1) {
+		map.remove(base);
+	}
+	table
+}
+
 /// The search model and the per-scope index tables. Keep this constructor's signature. The space
 /// files' methods are in passages.rs, the facts' in facts.rs.
 pub struct Search {
 	data: PathBuf,
 	spaces: PathBuf,
 	embedder: Embedder,
-	/// Tables read from disk or last written, by base path.
-	tables: Mutex<HashMap<PathBuf, Arc<Table>>>,
+	/// Tables read from disk or last written, by base path (LRU bounded).
+	tables: Arc<Mutex<TableCache>>,
+	/// Per-path lock so concurrent cold misses load and parse a table only once.
+	loading: Arc<Mutex<LoadingMap>>,
 	/// One writer per table at a time.
 	writers: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -69,7 +154,8 @@ impl Search {
 			data: paths.data.clone(),
 			spaces: paths.spaces.clone(),
 			embedder: Embedder::new(paths.resources.join("models")),
-			tables: Mutex::default(),
+			tables: Arc::new(Mutex::new(TableCache::with_limit(TABLE_CACHE_MAX_BYTES))),
+			loading: Arc::new(Mutex::default()),
 			writers: Mutex::default(),
 		}
 	}
@@ -87,13 +173,19 @@ impl Search {
 		self.search_dir(scope).join("facts")
 	}
 
-	/// A table from disk, cached.
+	/// A table from disk, cached and deduplicated across concurrent cold misses.
 	pub(crate) fn read_table(&self, base: &Path) -> Arc<Table> {
-		if let Some(t) = self.tables.lock().get(base) {
-			return t.clone();
+		load_table_dedup(&self.tables, &self.loading, base)
+	}
+
+	/// Async table read: returns cached tables immediately and offloads cold disk loads to a
+	/// blocking thread so Tokio workers never parse multi-MB tables inline.
+	pub(crate) async fn read_table_async(&self, base: &Path) -> Result<Arc<Table>, String> {
+		if let Some(table) = self.tables.lock().get(base) {
+			return Ok(table);
 		}
-		let table = Arc::new(table::load(base));
-		self.tables.lock().entry(base.to_owned()).or_insert(table).clone()
+		let (tables, loading, base) = (self.tables.clone(), self.loading.clone(), base.to_owned());
+		gs_base::tasks::spawn_blocking("search", move || load_table_dedup(&tables, &loading, &base)).await.map_err(|e| e.to_string())
 	}
 
 	/// Forget a cached table (its files stay).
@@ -113,12 +205,42 @@ impl Search {
 		}
 	}
 
+	/// Blocking-thread variant of `take_rows` for async writers that hold no `!Send` guard.
+	pub(crate) async fn take_rows_async(&self, base: &Path, keep: impl Fn(&Json) -> bool + Send + 'static) -> Result<(Vec<Arc<Json>>, Vec<f32>), String> {
+		let (tables, base) = (self.tables.clone(), base.to_owned());
+		gs_base::tasks::spawn_blocking("search", move || {
+			let table = tables.lock().remove(&base).unwrap_or_else(|| Arc::new(table::load(&base)));
+			match Arc::try_unwrap(table) {
+				Ok(table) => table.into_kept_rows(keep),
+				Err(shared) => shared.keep_rows(keep),
+			}
+		})
+		.await
+		.map_err(|e| e.to_string())
+	}
+
 	/// Caches the new table before its files are swapped, so no read loads them halfway. A failed
 	/// save forgets it again: the next read loads the old files, which the failed save left whole.
 	pub(crate) fn write_table(&self, base: &Path, table: Table) -> Result<Arc<Table>, String> {
 		let table = Arc::new(table);
 		self.tables.lock().insert(base.to_owned(), table.clone());
 		table::save(base, &table).map_err(|e| {
+			self.drop_cached(base);
+			e.to_string()
+		})?;
+		Ok(table)
+	}
+
+	/// Offloads `table::save` (serialization + `sync_all`) to a blocking thread.
+	pub(crate) async fn write_table_async(&self, base: &Path, table: Table) -> Result<Arc<Table>, String> {
+		let table = Arc::new(table);
+		self.tables.lock().insert(base.to_owned(), table.clone());
+		let (base_owned, saving) = (base.to_owned(), table.clone());
+		let saved = gs_base::tasks::spawn_blocking("search", move || table::save(&base_owned, &saving)).await.map_err(|e| {
+			self.drop_cached(base);
+			e.to_string()
+		})?;
+		saved.map_err(|e| {
 			self.drop_cached(base);
 			e.to_string()
 		})?;
@@ -209,5 +331,54 @@ mod tests {
 		assert_eq!(s.passages_file("cls_x"), Path::new("/d/spaces/cls_x/search/passages"));
 		assert_eq!(s.facts_file(None), Path::new("/d/search/facts"));
 		assert_eq!(hash_of("a"), "ca978112ca1bbdca");
+	}
+
+	#[test]
+	fn table_cache_evicts_least_recently_used_entries_past_its_byte_cap() {
+		let table_of = |text: &str| {
+			let row = Arc::new(gs_json::json!({ "id": "p1", "text": text }));
+			Arc::new(Table::new(vec![row], vec![0.0; DIMS], gs_json::Obj::new()))
+		};
+		let one = table_of("alpha");
+		let size = one.estimated_bytes();
+		let mut cache = TableCache::with_limit(size * 2);
+		cache.insert(PathBuf::from("a"), one);
+		cache.insert(PathBuf::from("b"), table_of("beta!"));
+		// Touch a so b becomes least recently used.
+		assert!(cache.get(Path::new("a")).is_some());
+		cache.insert(PathBuf::from("c"), table_of("gamma"));
+		assert!(cache.get(Path::new("a")).is_some());
+		assert!(cache.get(Path::new("c")).is_some());
+		assert!(cache.get(Path::new("b")).is_none(), "b was evicted");
+		// get_or_insert keeps an existing newer entry rather than overwriting it with a stale load.
+		let existing = cache.get(Path::new("c")).unwrap();
+		let kept = cache.get_or_insert(PathBuf::from("c"), table_of("stale"));
+		assert!(Arc::ptr_eq(&existing, &kept));
+	}
+
+	#[test]
+	fn concurrent_cold_reads_share_the_same_loaded_table() {
+		let dir = std::env::temp_dir().join(format!("gs-search-dedup-{}", gs_base::ids::uuid()));
+		let base = dir.join("search").join("facts");
+		let row = Arc::new(gs_json::json!({ "id": "n1", "hash": "abc" }));
+		table::save(&base, &Table::new(vec![row], vec![0.25; DIMS], gs_json::Obj::new())).unwrap();
+		let tables = Arc::new(Mutex::new(TableCache::with_limit(TABLE_CACHE_MAX_BYTES)));
+		let loading = Arc::new(Mutex::new(LoadingMap::new()));
+		let barrier = Arc::new(std::sync::Barrier::new(4));
+		let handles: Vec<_> = (0..4)
+			.map(|_| {
+				let (tables, loading, base, barrier) = (tables.clone(), loading.clone(), base.clone(), barrier.clone());
+				std::thread::spawn(move || {
+					barrier.wait();
+					load_table_dedup(&tables, &loading, &base)
+				})
+			})
+			.collect();
+		let results: Vec<Arc<Table>> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+		for other in &results[1..] {
+			assert!(Arc::ptr_eq(&results[0], other), "all threads share the single loaded Arc");
+		}
+		assert!(loading.lock().is_empty(), "per-path load slot is cleaned up");
+		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

@@ -10,7 +10,7 @@ use gs_core::study::study::{MAX_STUDY_FACTS, NEAREST_FACTS, deadline_study_topic
 use gs_json::{Json, Obj, json};
 
 use super::graph::graph_store_for;
-use super::progress::{progress_for, progress_files, space_reviews, studied_on};
+use super::progress::{lesson_tree_node_ids, progress_for, progress_files, space_reviews, studied_on};
 use crate::App;
 
 /// A study session's topics from its picked facts: grouped by space topic, in space order.
@@ -128,9 +128,9 @@ pub(crate) fn path_study_for(app: &App, space_id: &str, topic_id: &str) -> Resul
 	let t = &topics[at];
 	let lessons: HashSet<String> = app.stores.chats.list_space_chats(space_id)
 		.iter()
-		.filter_map(|c| app.stores.chats.get_chat(c["id"].str_or_empty()))
-		.filter(|c| c["tree"]["nodes"].items().iter().any(|n| n["id"].as_str() == Some(topic_id)))
-		.filter_map(|c| c["id"].as_str().map(str::to_owned))
+		.filter_map(|c| c["id"].as_str())
+		.filter(|id| lesson_tree_node_ids(app, id).iter().any(|node| node == topic_id))
+		.map(str::to_owned)
 		.collect();
 	let graph = get_graph(graph_store_for(app, Some(space_id)).as_ref())?;
 	let picks: Vec<Json> = graph

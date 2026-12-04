@@ -1,10 +1,15 @@
 //! Live folder tree selection, inline preview loading, PDF page rendering, and folder editing
 //! methods on `FilesPage`.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, SharedString, Window};
+use gpui_kit::{Context, SharedString, Task, Window};
+
+/// Maximum rendered PDF preview pages kept in memory on `FilesPage`.
+const MAX_PREVIEW_PDF_PAGES: usize = 16;
 
 use crate::bridge;
 use crate::kit::files_tab::tree_model::{join_tree_path, parent_of_path};
@@ -25,12 +30,16 @@ impl FilesPage {
 				self.preview = None;
 				self.preview_target = None;
 				self.preview_md_view = None;
+				self._read_preview = Task::ready(());
+				self._read_pdf_page = Task::ready(());
 			}
 			Some(TreeNode::Dir(dir)) => {
 				self.browse.selected = Some(SelectedNode::Dir(dir.rel_path));
 				self.preview = None;
 				self.preview_target = None;
 				self.preview_md_view = None;
+				self._read_preview = Task::ready(());
+				self._read_pdf_page = Task::ready(());
 			}
 			Some(TreeNode::File(file)) => {
 				let target = if file.copied
@@ -44,10 +53,21 @@ impl FilesPage {
 				};
 				self.preview_md_raw = false;
 				self.preview_pdf_page = 1;
+				self._read_pdf_page = Task::ready(());
 				self.load_preview(target, cx);
 			}
 		}
 		cx.notify();
+	}
+
+	/// Restarts any preview or PDF page load that `FilesPage::leave` cancelled when returning to the same space.
+	pub(super) fn resume_preview(&mut self, cx: &mut Context<Self>) {
+		let Some(target) = self.preview_target.clone() else { return };
+		if matches!(self.preview, Some(Read::Waiting { .. })) {
+			self.load_preview(target, cx);
+		} else if matches!(self.preview, Some(Read::Ready(FilePreviewData::Pdf { .. }))) {
+			self.load_pdf_page(target, self.preview_pdf_page, cx);
+		}
 	}
 
 	pub(super) fn load_preview(&mut self, target: PreviewTarget, cx: &mut Context<Self>) {
@@ -101,8 +121,11 @@ impl FilesPage {
 		cx.notify();
 	}
 
-	fn load_pdf_page(&mut self, target: PreviewTarget, page_num: usize, cx: &mut Context<Self>) {
-		if self.preview_pdf_pages.contains_key(&(target.clone(), page_num)) {
+	pub(super) fn load_pdf_page(&mut self, target: PreviewTarget, page_num: usize, cx: &mut Context<Self>) {
+		let cache_key = (target.clone(), page_num);
+		if self.preview_pdf_pages.contains_key(&cache_key) {
+			self.preview_pdf_order.retain(|k| k != &cache_key);
+			self.preview_pdf_order.push(cache_key);
 			return;
 		}
 		let (Some(app), Some(space_id)) = (self.app.clone(), self.space_id.clone()) else { return };
@@ -116,7 +139,7 @@ impl FilesPage {
 			match result.and_then(|r| r) {
 				Ok(bytes) => {
 					page.preview_pdf_error = None;
-					page.preview_pdf_pages.insert((target, page_num), bytes);
+					cache_preview_pdf_entry(&mut page.preview_pdf_pages, &mut page.preview_pdf_order, (target, page_num), bytes);
 				}
 				Err(err) => {
 					eprintln!("[files] couldn't render PDF page {page_num}: {err}");
@@ -218,5 +241,38 @@ impl FilesPage {
 			self.preview_pdf_pages = pdf_pages;
 		}
 		cx.notify();
+	}
+}
+
+fn cache_preview_pdf_entry(
+	pages: &mut HashMap<(PreviewTarget, usize), Arc<[u8]>>,
+	order: &mut Vec<(PreviewTarget, usize)>,
+	key: (PreviewTarget, usize),
+	bytes: Arc<[u8]>,
+) {
+	order.retain(|k| k != &key);
+	while order.len() >= MAX_PREVIEW_PDF_PAGES {
+		let oldest = order.remove(0);
+		pages.remove(&oldest);
+	}
+	order.push(key.clone());
+	pages.insert(key, bytes);
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn preview_pdf_cache_evicts_oldest_past_cap() {
+		let mut pages: HashMap<(PreviewTarget, usize), Arc<[u8]>> = HashMap::new();
+		let mut order: Vec<(PreviewTarget, usize)> = Vec::new();
+		let target = PreviewTarget::FileId("pdf-1".into());
+		for page in 1..=(MAX_PREVIEW_PDF_PAGES + 4) {
+			cache_preview_pdf_entry(&mut pages, &mut order, (target.clone(), page), Arc::from(&[page as u8][..]));
+		}
+		assert_eq!(pages.len(), MAX_PREVIEW_PDF_PAGES);
+		assert!(!pages.contains_key(&(target.clone(), 1)));
+		assert!(pages.contains_key(&(target, MAX_PREVIEW_PDF_PAGES + 4)));
 	}
 }

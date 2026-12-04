@@ -129,7 +129,7 @@ pub(super) fn plus_tab(parts: &FrameParts, cfg: PlusTabCfg, window: &mut Window,
 			on_pick: Rc::new(move |window, cx| new_frame.update(cx, |frame, cx| frame.open_add_space(window, cx))),
 		},
 	];
-	for closed in &parts.closed_spaces {
+	for closed in parts.closed_spaces.iter() {
 		let frame = parts.frame.clone();
 		let id = closed.id.clone();
 		items.push(MenuItem {

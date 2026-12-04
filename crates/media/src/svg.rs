@@ -25,14 +25,14 @@ pub fn svg_viewport(svg: &str, opts: RenderSvgOptions) -> (f64, f64) {
 	{
 		return (width, height);
 	}
+	static ROOT_SVG: LazyLock<Re> = LazyLock::new(|| Re::new(r"<svg\b[^>]*>", "i"));
+	static WIDTH_ATTR: LazyLock<Re> = LazyLock::new(|| Re::new(r#"(?<![\w-])width\s*=\s*["']?(\d+(?:\.\d+)?)(?![\d.]|%)"#, ""));
+	static HEIGHT_ATTR: LazyLock<Re> = LazyLock::new(|| Re::new(r#"(?<![\w-])height\s*=\s*["']?(\d+(?:\.\d+)?)(?![\d.]|%)"#, ""));
 	// The root tag's own size only: not stroke-width, a child's width, or a percentage.
-	let root = Re::new(r"<svg\b[^>]*>", "i").captures(svg).map(|m| m.as_string()).unwrap_or_default();
-	let attr = |name: &str| -> f64 {
-		let pattern = format!(r#"(?<![\w-]){name}\s*=\s*["']?(\d+(?:\.\d+)?)(?![\d.]|%)"#);
-		Re::new(&pattern, "").captures(&root).and_then(|m| m.get(1)).and_then(|n| n.parse().ok()).unwrap_or(f64::NAN)
-	};
+	let root = ROOT_SVG.captures(svg).map(|m| m.as_string()).unwrap_or_default();
+	let attr = |re: &Re| -> f64 { re.captures(&root).and_then(|m| m.get(1)).and_then(|n| n.parse().ok()).unwrap_or(f64::NAN) };
 	let side = |value: f64, fallback: f64| if value.is_finite() && value > 0.0 { value } else { fallback };
-	(side(attr("width"), 900.0).ceil(), side(attr("height"), 700.0).ceil())
+	(side(attr(&WIDTH_ATTR), 900.0).ceil(), side(attr(&HEIGHT_ATTR), 700.0).ceil())
 }
 
 /// Fonts for text in the figure: the machine's, with every generic family on the first one found.

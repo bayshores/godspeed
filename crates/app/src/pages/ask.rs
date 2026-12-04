@@ -126,9 +126,13 @@ impl AskModel {
 		let current_model_label = shown_model(&page.models, current_model_id.as_deref());
 		let (efforts, effort_picked) = Model::find(&page.models, current_model_id.as_deref()).map_or((Vec::new(), 0), |row| effort_choices(row, page.active_effort().as_deref()));
 
-		let has_text = page.writing.read(cx).has_text(cx);
-		let has_files = page.writing.read(cx).has_files();
-		let can_send = if page.running && page.chat_id.is_some() {
+		let writing = page.writing.read(cx);
+		let has_text = writing.has_text(cx);
+		let has_files = writing.has_files();
+		let loading_files = writing.is_loading_files();
+		let can_send = if loading_files {
+			false
+		} else if page.running && page.chat_id.is_some() {
 			page.health.askable && !page.sending && has_text && !has_files
 		} else {
 			page.health.askable && !page.sending && (has_text || has_files)
@@ -216,6 +220,7 @@ fn chats_line(count: usize, newest_ms: Option<i64>, now_ms: i64) -> String {
 pub(crate) struct AskPage {
 	pub(super) frame: WeakEntity<Frame>,
 	pub(super) app: Option<Arc<gs_services::App>>,
+	pub(super) active: bool,
 	pub(super) chat_id: Option<SharedString>,
 	pub(super) chats: Read<Vec<TalkChatSummary>>,
 	pub(super) chat_model: Option<SharedString>,
@@ -280,9 +285,10 @@ impl AskPage {
 		let steer_input = cx.new(|cx| InputState::new(window, cx).placeholder("Tell the teacher what to do instead..."));
 		let login_code_input = cx.new(|cx| InputState::new(window, cx).placeholder("Paste the sign-in code"));
 
-		let mut page = AskPage {
+		AskPage {
 			frame,
 			app: app.clone(),
+			active: false,
 			chat_id: None,
 			chats: if app.is_some() { Read::Waiting { since: std::time::Instant::now() } } else { Read::Ready(Vec::new()) },
 			chat_model: None,
@@ -322,17 +328,13 @@ impl AskPage {
 			_stream: Task::ready(()),
 			_send: Task::ready(()),
 			_setup: Task::ready(()),
-		};
-		if app.is_some() {
-			page.watch_events(cx);
-			page.reload_chats(cx);
-			page.reload_health_and_models(cx);
 		}
-		page
 	}
 
 	/// Opens `/ask` (`None`) or `/ask/<id>` (`Some(id)`), restoring any saved draft for that slot.
 	pub(crate) fn open_place(&mut self, next_id: Option<SharedString>, saved_draft: Option<LessonDraft>, cx: &mut Context<Self>) {
+		let was_active = self.active;
+		self.active = true;
 		let same = self.chat_id == next_id;
 		if !same {
 			self.close_stream(cx);
@@ -351,19 +353,39 @@ impl AskPage {
 			self.steering_approval = None;
 			self.following = true;
 			let draft_text = saved_draft.map(|d| d.composer).unwrap_or_default();
-			self.writing.update(cx, |box_, cx| box_.set_text(draft_text, cx));
+			self.writing.update(cx, |box_, cx| {
+				box_.clear(cx);
+				if !draft_text.is_empty() {
+					box_.set_text(draft_text, cx);
+				}
+			});
 			self.sync_writing_box(cx);
 		}
 		if self.app.is_some() {
+			if !was_active {
+				self.watch_events(cx);
+			}
 			self.reload_chats(cx);
 			self.reload_health_and_models(cx);
 			if let Some(id) = next_id
-				&& !(same && (self.sending || self.running))
+				&& (!was_active || !(same && (self.sending || self.running)))
 			{
 				self.reload_chat(id, cx);
 			}
 		}
 		cx.notify();
+	}
+
+	/// Detaches event listeners and live streams when leaving the Ask page.
+	pub(crate) fn leave_ask(&mut self, cx: &mut Context<Self>) {
+		self.active = false;
+		self._events = Task::ready(());
+		self._chats_load = Task::ready(());
+		self._chat_load = Task::ready(());
+		self._models_load = Task::ready(());
+		self.close_stream(cx);
+		self.stream_chat = None;
+		self._stream = Task::ready(());
 	}
 
 	/// Picks the space the next new chat is about.

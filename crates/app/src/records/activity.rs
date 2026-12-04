@@ -33,15 +33,16 @@ pub(crate) struct ActivitySnapshot {
 	pub(crate) graph_costs: Option<GraphCostData>,
 }
 
-/// Reads all live Activity slices for `scope` (active space id, or `None` for no-space lessons).
-pub(crate) fn read_activity_snapshot(app: &Arc<gs_services::App>, scope: Option<&str>, space_name: Option<SharedString>) -> ActivitySnapshot {
+/// Reads live Activity slices for `scope` (active space id, or `None` for no-space lessons).
+/// `graph_costs` is only fetched when `include_costs` is true (i.e. when the Activity drawer is open).
+pub(crate) fn read_activity_snapshot(app: &Arc<gs_services::App>, scope: Option<&str>, space_name: Option<SharedString>, include_costs: bool) -> ActivitySnapshot {
 	let feed = read_activity_feed(app);
 	let round = read_teacher_work(app);
 	let recent = read_recent_actions(app);
 	let talks = read_talk_summaries(app);
 	let lessons = read_lesson_summaries(app);
 	let (waiting_talks, waiting_lessons) = read_waiting_approvals(app, &talks, &lessons, &feed);
-	let graph_costs = read_graph_costs(app, scope, space_name);
+	let graph_costs = include_costs.then(|| read_graph_costs(app, scope, space_name)).flatten();
 	ActivitySnapshot { feed, round, recent, talks, lessons, waiting_talks, waiting_lessons, graph_costs }
 }
 

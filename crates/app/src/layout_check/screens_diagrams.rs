@@ -189,9 +189,9 @@ fn check_streaming_incomplete_fence() {
 	let page = cx.update(|cx| frame.read(cx).lesson().clone());
 	let passage = cx.update(|cx| {
 		page.update(cx, |page, cx| {
-			page.blocks.clear();
+			std::rc::Rc::make_mut(&mut page.blocks).clear();
 			let text = page.new_streaming_passage("Streaming a chart:\n\n```mermaid\nflowchart LR\n  A --> B", cx);
-			page.blocks.push(crate::pages::lesson::Block::Passage { label: None, text: text.clone() });
+			std::rc::Rc::make_mut(&mut page.blocks).push(crate::pages::lesson::Block::Passage { label: None, text: text.clone() });
 			cx.notify();
 			text
 		})

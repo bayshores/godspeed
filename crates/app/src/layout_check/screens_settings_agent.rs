@@ -538,6 +538,13 @@ fn live_settings_teacher_teaching_and_plugins_round_trip() {
 }
 
 fn exercise_live_teacher(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, app: &Arc<gs_services::App>, dir: &std::path::Path) {
+	// Teacher stays idle at app launch until Settings > Teacher is opened.
+	cx.update(|cx| {
+		let teacher = harness.read(cx).teacher.clone();
+		assert!(teacher.read(cx).agent_setup.read(cx).health.is_none(), "teacher agent setup stays idle until opened");
+		teacher.update(cx, |t, cx| t.set_active(true, cx));
+	});
+	drain_live(cx);
 	let folder_path = dir.join("agent-folder").to_string_lossy().into_owned();
 	cx.update_window(window, |_, window, cx| {
 		let teacher = harness.read(cx).teacher.clone();

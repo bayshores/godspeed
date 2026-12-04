@@ -206,7 +206,11 @@ impl EventEmitter<LessonBarNotice> for LessonBar {}
 
 impl LessonBar {
 	pub(crate) fn new(app: Arc<gs_services::App>, topic: &str, show_windows: bool, cx: &mut Context<Self>) -> Self {
-		let events = bridge::on_event(&app.events, &[EventKind::RecordChanged], cx, |bar, _, cx| bar.reload(cx));
+		let events = bridge::on_event(&app.events, &[EventKind::RecordChanged], cx, |bar, event, cx| {
+			if event.payload["chatId"].is_null() {
+				bar.reload(cx);
+			}
+		});
 		let mut bar = Self {
 			app: Some(app),
 			show_windows,

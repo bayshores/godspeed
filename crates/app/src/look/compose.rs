@@ -154,11 +154,11 @@ pub(crate) struct FrameParts {
 	/// Current epoch ms (frozen in tests) for the Top Bar's DotGothic16 date and clock.
 	pub(crate) now: i64,
 	/// The open spaces, for the navigation.
-	pub(crate) spaces: Vec<Space>,
+	pub(crate) spaces: Rc<[Space]>,
 	/// How many files are new in each open space, by its id, for its tab's "N new".
 	pub(crate) new_files: HashMap<SharedString, usize>,
 	/// Closed spaces, offered inside the "+" menu to reopen.
-	pub(crate) closed_spaces: Vec<Space>,
+	pub(crate) closed_spaces: Rc<[Space]>,
 	/// Whether any lessons exist outside a space ("Lessons with no space" entry in "+").
 	pub(crate) has_no_space_lessons: bool,
 	pub(crate) head: Head,

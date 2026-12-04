@@ -65,19 +65,39 @@ pub fn checked_arguments(name: &str, args: &Json) -> Result<Json, String> {
 /// Runs a listed tool on arguments `checked_arguments` passed.
 pub async fn run_tool(call: &ToolCall<'_>, name: &str, args: &Json) -> Json {
 	match name {
-		"list_lessons" => lessons::list_lessons(call, args),
-		"read_lesson" => lessons::read_lesson(call, args),
+		"list_lessons" => run_blocking_tool(call, args, lessons::list_lessons).await,
+		"read_lesson" => run_blocking_tool(call, args, lessons::read_lesson).await,
 		"search_graph" => graph::search_graph(call, args).await,
-		"import_notes" => graph::import_notes(call, args),
+		"import_notes" => run_blocking_tool(call, args, graph::import_notes).await,
 		"remember" => memory::remember(call, args),
 		"forget" => memory::forget(call, args),
 		"save_rule" => memory::save_rule(call, args),
 		"open_page" => outcome(open_page(call.app, call.caller, args)),
 		"ask_deadline_date" => result(&json!(DATE_ASKED)),
-		"search_vault" => vault::search_vault(call, args),
-		"write_vault_note" => vault::write_vault_note(call, args),
+		"search_vault" => run_blocking_tool(call, args, vault::search_vault).await,
+		"write_vault_note" => run_blocking_tool(call, args, vault::write_vault_note).await,
 		"propose_plan" => propose_plan(call, args).await,
 		other => spaces::space_tool(call, other, args).await.unwrap_or_else(|| failure(&format!("Tool {other} not found"))),
+	}
+}
+
+/// Runs a synchronous disk- or vault-heavy tool off the Tokio executor.
+async fn run_blocking_tool(call: &ToolCall<'_>, args: &Json, run: fn(&ToolCall<'_>, &Json) -> Json) -> Json {
+	let app = call.app.clone();
+	let caller = call.caller.map(str::to_owned);
+	let chat_id = call.chat_id.map(str::to_owned);
+	let args = args.clone();
+	match gs_base::tasks::spawn_blocking("talk-tool", move || {
+		let owned = ToolCall { app: &app, caller: caller.as_deref(), chat_id: chat_id.as_deref() };
+		run(&owned, &args)
+	})
+	.await
+	{
+		Ok(reply) => reply,
+		Err(err) => {
+			eprintln!("[talk-tool] worker failed: {err}");
+			failure("Tool call failed.")
+		}
 	}
 }
 

@@ -5,6 +5,7 @@
 //! - Binary / unsupported fallback note.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -39,7 +40,7 @@ pub(super) fn inline_preview(page: &Entity<FilesPage>, window: &mut Window, cx: 
 			div().w_full().p(px(14.)).rounded(tokens.radius.row).bg(tokens.surface.page).child(Words::new(reason, Role::Ui, tokens.text.two).named(PAGE, "prev-binary").wraps()).into_any_element()
 		}
 		Some(Read::Ready(FilePreviewData::Pdf { name, page_count, aspect })) => {
-			pdf_preview_block(page, &PdfPreviewMeta { name: &name, page_count, aspect, pdf_page, pdf_bytes: pdf_bytes.as_deref(), pdf_error: pdf_error.as_deref() }, cx)
+			pdf_preview_block(page, &PdfPreviewMeta { name: &name, page_count, aspect, pdf_page, pdf_bytes: pdf_bytes.as_ref(), pdf_error: pdf_error.as_deref() }, cx)
 		}
 		Some(Read::Ready(FilePreviewData::Markdown { text, .. })) => markdown_preview_block(page, text, md_raw, md_view, window, cx),
 		Some(Read::Ready(FilePreviewData::Text { text, .. })) => text_preview_block(page, text, cx),
@@ -51,7 +52,7 @@ struct PdfPreviewMeta<'a> {
 	page_count: usize,
 	aspect: f32,
 	pdf_page: usize,
-	pdf_bytes: Option<&'a [u8]>,
+	pdf_bytes: Option<&'a Arc<[u8]>>,
 	pdf_error: Option<&'a str>,
 }
 

@@ -4,13 +4,24 @@
 use gs_json::{Json, json, stringify};
 use tokio::sync::mpsc;
 
-use crate::pending::Pending;
+use crate::pending::{Ask, Pending};
 
 /// What the agent sent that is not an answer to us.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Incoming {
 	Request { id: Json, method: String, params: Json },
 	Notification { method: String, params: Json },
+}
+
+/// Waiter for one in-flight JSON-RPC request; dropping it cancels the pending entry.
+pub(crate) type RpcAsk = Ask<u64, Result<Json, String>>;
+
+/// Result of routing one incoming JSON-RPC line.
+pub(crate) enum Taken {
+	Incoming(Incoming),
+	/// An answer whose request id was not waiting (for example, cancelled before reply).
+	Unmatched { id: u64, result: Result<Json, String> },
+	Handled,
 }
 
 /// Method not found: a request this side does not handle.
@@ -31,14 +42,18 @@ impl Rpc {
 		Rpc { out, pending: Pending::new() }
 	}
 
+	/// Sends a request and returns its id and a waiter that drops its pending entry if cancelled.
+	pub fn send_request(&self, method: &str, params: Json) -> Result<(u64, RpcAsk), String> {
+		let id = self.pending.next_id();
+		let answer = self.pending.ask(id).map_err(|why| format!("{method}: {why}"))?;
+		self.write(&json!({ "id": id, "method": method, "params": params }));
+		Ok((id, answer))
+	}
+
 	/// Sends a request and waits for its result, or the error the agent answered.
 	pub async fn request(&self, method: &str, params: Json) -> Result<Json, String> {
-		let closed = |why: String| format!("{method}: {why}");
-		let id = self.pending.next_id();
-		let answer = self.pending.ask(id).map_err(closed)?;
-		self.write(&json!({ "id": id, "method": method, "params": params }));
-		let answered = answer.await.unwrap_or_else(|_| Err(CLOSED.to_owned()));
-		answered.unwrap_or_else(|why| Err(closed(why)))
+		let (_, mut answer) = self.send_request(method, params)?;
+		finish_request(method, &mut answer).await
 	}
 
 	pub fn notify(&self, method: &str) {
@@ -53,13 +68,14 @@ impl Rpc {
 		self.write(&json!({ "id": id, "error": { "code": code, "message": message } }));
 	}
 
-	/// Reads one line from the agent: an answer settles its request and gives None.
-	pub fn take(&self, line: &str) -> Option<Incoming> {
+	/// Reads one line from the agent: an answer settles its request and gives `Handled` or
+	/// `Unmatched` if nobody was waiting for that numeric id.
+	pub fn take_line(&self, line: &str) -> Taken {
 		let mut message = match gs_json::parse(line) {
 			Ok(message) => message,
 			Err(err) => {
 				eprintln!("[jsonrpc] a line that is not JSON ({err}): {}", line.chars().take(200).collect::<String>());
-				return None;
+				return Taken::Handled;
 			}
 		};
 		let method = message["method"].as_str().map(str::to_owned);
@@ -67,20 +83,43 @@ impl Rpc {
 		// Moved out, not copied: a notification's can be long, such as a command's whole output.
 		let params = message.get_mut("params").map(std::mem::take).unwrap_or_default();
 		match (method, id) {
-			(Some(method), Some(id)) => Some(Incoming::Request { id, method, params }),
-			(Some(method), None) => Some(Incoming::Notification { method, params }),
+			(Some(method), Some(id)) => Taken::Incoming(Incoming::Request { id, method, params }),
+			(Some(method), None) => Taken::Incoming(Incoming::Notification { method, params }),
 			(None, Some(id)) => {
 				let result = if message["error"].is_null() { Ok(message.get_mut("result").map(std::mem::take).unwrap_or_default()) } else { Err(error_text(&message["error"])) };
 				let request = id.as_i64().and_then(|id| u64::try_from(id).ok());
-				if !request.is_some_and(|request| self.pending.settle(&request, Ok(result))) {
-					eprintln!("[jsonrpc] an answer to no request: {}", stringify(&id));
+				match request {
+					Some(request) => match self.pending.take_waiter(&request) {
+						Some(tx) => match tx.send(Ok(result)) {
+							Ok(()) => Taken::Handled,
+							Err(Ok(result)) => Taken::Unmatched { id: request, result },
+							Err(Err(_)) => Taken::Handled,
+						},
+						None => Taken::Unmatched { id: request, result },
+					},
+					None => {
+						eprintln!("[jsonrpc] an answer to no request: {}", stringify(&id));
+						Taken::Handled
+					}
 				}
-				None
 			}
 			(None, None) => {
 				eprintln!("[jsonrpc] a message with neither method nor id: {}", line.chars().take(200).collect::<String>());
+				Taken::Handled
+			}
+		}
+	}
+
+	/// Reads one line from the agent: an answer settles its request and gives None.
+	#[cfg(test)]
+	pub fn take(&self, line: &str) -> Option<Incoming> {
+		match self.take_line(line) {
+			Taken::Incoming(incoming) => Some(incoming),
+			Taken::Unmatched { id, .. } => {
+				eprintln!("[jsonrpc] an answer to no request: {id}");
 				None
 			}
+			Taken::Handled => None,
 		}
 	}
 
@@ -89,10 +128,21 @@ impl Rpc {
 		self.pending.close(CLOSED);
 	}
 
+	#[cfg(test)]
+	pub fn pending_len(&self) -> usize {
+		self.pending.len()
+	}
+
 	fn write(&self, message: &Json) {
 		// The writer is gone only once the connection has ended, which the reader reports.
 		let _ = self.out.send(stringify(message));
 	}
+}
+
+/// Awaits an in-flight RPC waiter, formatting connection errors with `method`.
+pub(crate) async fn finish_request(method: &str, answer: &mut RpcAsk) -> Result<Json, String> {
+	let answered = answer.await.unwrap_or_else(|_| Err(CLOSED.to_owned()));
+	answered.unwrap_or_else(|why| Err(format!("{method}: {why}")))
 }
 
 fn error_text(error: &Json) -> String {
@@ -157,5 +207,21 @@ mod tests {
 		assert_eq!(out.try_recv().unwrap(), r#"{"id":3,"result":{"decision":"accept"}}"#);
 		assert_eq!(out.try_recv().unwrap(), r#"{"id":"r","error":{"code":-32601,"message":"not handled"}}"#);
 		assert_eq!(out.try_recv().unwrap(), r#"{"method":"initialized"}"#);
+	}
+
+	#[tokio::test]
+	async fn cancelling_a_request_removes_its_pending_waiter() {
+		let (rpc, mut out) = rpc();
+		let mut req = Box::pin(rpc.request("slow", json!({})));
+		tokio::select! {
+			biased;
+			_ = &mut req => panic!("request should still be pending"),
+			sent = out.recv() => {
+				assert!(sent.is_some());
+			}
+		}
+		assert_eq!(rpc.pending_len(), 1);
+		drop(req);
+		assert_eq!(rpc.pending_len(), 0);
 	}
 }

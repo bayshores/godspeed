@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use gs_base::clock;
-use gs_base::tasks::detach;
+use gs_base::tasks::{detach, spawn_blocking};
 use gs_core::spaces::file_state::FileStatus;
 
 use super::enqueue_file;
@@ -50,9 +50,16 @@ pub fn start_space_scanner(app: &Arc<App>) {
 					scan_linked_folder(&timer, summary["id"].str_or_empty(), false);
 				}
 			}
-			crate::vault::minute_check(&timer);
-			crate::vault::send_waiting(&timer);
-			crate::spaces::space_checks::check_spaces(&timer, clock::now_ms());
+			let check_app = timer.clone();
+			if let Err(err) = spawn_blocking("spaces-scan", move || {
+				crate::vault::minute_check(&check_app);
+				crate::vault::send_waiting(&check_app);
+				crate::spaces::space_checks::check_spaces(&check_app, clock::now_ms());
+			})
+			.await
+			{
+				eprintln!("[spaces] minute check failed: {err}");
+			}
 		}
 	});
 	let startup = app.clone();
@@ -72,7 +79,14 @@ async fn scan_at_start(app: &Arc<App>) {
 			scan_linked_folder(app, record["id"].str_or_empty(), false);
 		}
 	}
-	crate::spaces::space_checks::check_spaces(app, clock::now_ms());
+	let check_app = app.clone();
+	if let Err(err) = spawn_blocking("spaces-scan", move || {
+		crate::spaces::space_checks::check_spaces(&check_app, clock::now_ms());
+	})
+	.await
+	{
+		eprintln!("[spaces] startup space check failed: {err}");
+	}
 	index_unindexed_files(app).await;
 }
 

@@ -21,13 +21,17 @@ fn owner_word(owned_by_godspeed: bool) -> &'static str {
 
 pub(crate) fn search_vault(app: &App, args: &Json) -> Result<Json, String> {
 	let vault = super::setup::setting(app)?.path.ok_or(NO_VAULT)?;
+	if let Some(path) = args["path"].as_str().filter(|p| !p.is_empty()) {
+		let vault_dir = Path::new(&vault);
+		if !vault_dir.is_dir() {
+			return Err(VaultError::Missing.message());
+		}
+		return read_note(vault_dir, path);
+	}
 	match rescan(app) {
 		Ok(_) => {}
 		Err(VaultError::NoVault) => return Err(NO_VAULT.to_owned()),
 		Err(err) => return Err(err.message()),
-	}
-	if let Some(path) = args["path"].as_str().filter(|p| !p.is_empty()) {
-		return read_note(Path::new(&vault), path);
 	}
 	let query = args["query"].as_str().map(str::trim).filter(|q| !q.is_empty()).ok_or("Send a query or a path.")?;
 	let limit = args["limit"].as_i64().map_or(SEARCH_DEFAULT_LIMIT, |n| n.clamp(1, SEARCH_MAX_LIMIT as i64) as usize);
@@ -118,6 +122,19 @@ mod tests {
 			assert!(search_vault(&fx.app, &json!({ "path": path })).unwrap_err().contains("not a note in the vault"), "{path}");
 		}
 		assert_eq!(search_vault(&fx.app, &json!({ "path": "Mine/Nope.md" })).unwrap_err(), "There is no note at that path.");
+	}
+
+	#[test]
+	fn path_read_skips_full_vault_rescan_and_reports_missing_vault() {
+		let fx = Fixture::new(&[]);
+		fx.write("Mine/Direct.md", "direct read");
+		super::super::clear_reader(&fx.app);
+		assert!(fx.app.vault.reader.lock().snapshot.is_none());
+		let note = search_vault(&fx.app, &json!({ "path": "Mine/Direct.md" })).unwrap();
+		assert_eq!(note["text"].as_str(), Some("direct read"));
+		assert!(fx.app.vault.reader.lock().snapshot.is_none(), "reading one path must not open or walk the whole vault");
+		std::fs::remove_dir_all(&fx.vault).unwrap();
+		assert_eq!(search_vault(&fx.app, &json!({ "path": "Mine/Direct.md" })).unwrap_err(), VaultError::Missing.message());
 	}
 
 	#[test]

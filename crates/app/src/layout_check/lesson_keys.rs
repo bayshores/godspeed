@@ -249,7 +249,7 @@ fn a_sent_picture_shows_under_the_words_opens_full_size_and_esc_closes_only_it()
 	let files = vec![LearnerFile::Picture(png.into()), LearnerFile::Pdf { name: "Week 3 notes.pdf".into(), path: "/g/files/week-3.pdf".into() }];
 	let at = lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
-			page.blocks.push(Block::Plate("Is this right?".into(), files));
+			std::rc::Rc::make_mut(&mut page.blocks).push(Block::Plate("Is this right?".into(), files));
 			cx.notify();
 			page.blocks.len() - 1
 		})
@@ -274,7 +274,7 @@ fn a_figure_enlarges_and_esc_closes_it() {
 	let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="160"><rect width="320" height="160" fill="var(--ink, #222)"/></svg>"#;
 	let at = lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
-			page.blocks.push(Block::Visual(VisualFigure { tool_call_id: "vis_1".into(), svg: svg.into(), failed: None }));
+			std::rc::Rc::make_mut(&mut page.blocks).push(Block::Visual(VisualFigure { tool_call_id: "vis_1".into(), svg: svg.into(), failed: None }));
 			cx.notify();
 			page.blocks.len() - 1
 		})

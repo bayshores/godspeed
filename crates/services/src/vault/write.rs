@@ -21,7 +21,7 @@ use gs_json::{Json, json};
 
 use super::source::source_for;
 use super::topic_data::{TopicFacts, space_topics};
-use super::{NO_VAULT, VaultError, notes_changed, rescan, with_reader};
+use super::{NO_VAULT, VaultError, notes_changed, reread, rescan, with_reader};
 use crate::App;
 use crate::spaces::space_actions::{CLOSED_SPACE, no_space_text};
 
@@ -215,7 +215,7 @@ fn write_request(app: &App, req: Request, args: &Json) -> Result<Json, String> {
 	match outcome {
 		Outcome::Done(answer) => {
 			if let Some(path) = answer["path"].as_str() {
-				let _ = with_reader(app, |r| r.reread(path));
+				let _ = reread(app, path);
 			}
 			notes_changed(app);
 			Ok(answer)

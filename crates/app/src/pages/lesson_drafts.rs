@@ -422,7 +422,8 @@ impl LessonPage {
 		let has_problem_picks = self.homework.has_pinned_problem(&self.waits) && !self.homework.problem_picked.is_empty();
 		let typed = writing.has_text(cx) || has_problem_picks;
 		let has_files = writing.has_files();
-		lesson_box(teacher, self.busy() || self.sending, self.has_approval(), typed, has_files, turn)
+		let loading_files = writing.is_loading_files();
+		lesson_box(teacher, self.busy() || self.sending || loading_files, self.has_approval(), typed, has_files, turn)
 	}
 
 	pub(super) fn enter(&mut self, cx: &mut Context<Self>) {
@@ -436,7 +437,7 @@ impl LessonPage {
 	/// a question, side question, picked homework problem choices, or mid-turn steer; Next moves
 	/// the lesson on.
 	pub(crate) fn press(&mut self, action: BoxAction, cx: &mut Context<Self>) {
-		if self.sending {
+		if self.sending || self.writing.read(cx).is_loading_files() {
 			return;
 		}
 		match action {

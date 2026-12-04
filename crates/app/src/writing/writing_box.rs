@@ -4,6 +4,7 @@
 //! the attachment tray above the input. Enter tells the lesson to press its bright key, and Shift
 //! and Enter makes a new line.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -15,7 +16,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardEntry, Context, ElementId, Entity, EntityInputHandler as _, EventEmitter, SharedString, Subscription, Task, Window, px};
 
-use super::attachments::{AttachmentTray, DraftAttachment, draw_tray};
+use super::attachments::{AttachmentTray, DraftAttachment, draw_tray, read_attachment_paths};
 use super::calc_engine::calculate_versioned;
 use super::calc_parse::{answer_edit, find_calculation};
 use super::lay_out_typed;
@@ -58,6 +59,8 @@ pub(crate) struct WritingBox {
 	calc_task: Task<()>,
 	redraw: Task<()>,
 	picker: Task<()>,
+	attach_seq: u64,
+	attach_tasks: HashMap<u64, Task<()>>,
 	loading: bool,
 	_typing: Subscription,
 	_input_obs: Subscription,
@@ -74,7 +77,7 @@ impl WritingBox {
 				this.calculate_soon(cx);
 				cx.emit(BoxEvent::Changed);
 			}
-			InputEvent::PressEnter { shift: false, .. } => cx.emit(BoxEvent::Enter),
+			InputEvent::PressEnter { shift: false, .. } if !this.is_loading_files() => cx.emit(BoxEvent::Enter),
 			InputEvent::Blur => {
 				this.dismiss_calc(cx);
 			}
@@ -104,6 +107,8 @@ impl WritingBox {
 			calc_task: Task::ready(()),
 			redraw: Task::ready(()),
 			picker: Task::ready(()),
+			attach_seq: 0,
+			attach_tasks: HashMap::new(),
 			loading: false,
 			_typing,
 			_input_obs,
@@ -135,6 +140,11 @@ impl WritingBox {
 		!self.tray.is_empty()
 	}
 
+	/// True while one or more dropped/picked/pasted attachment files are still reading off-thread.
+	pub(crate) fn is_loading_files(&self) -> bool {
+		!self.attach_tasks.is_empty()
+	}
+
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn tray(&self) -> &AttachmentTray {
 		&self.tray
@@ -160,6 +170,7 @@ impl WritingBox {
 		self.drawn = None;
 		self.undrawable = false;
 		self.clear_calc_state();
+		self.attach_tasks.clear();
 		self.tray.clear();
 		cx.notify();
 	}
@@ -311,7 +322,20 @@ impl WritingBox {
 		if paths.is_empty() {
 			return;
 		}
-		self.tray.add_paths(paths);
+		self.attach_seq = self.attach_seq.wrapping_add(1);
+		let id = self.attach_seq;
+		let paths = paths.to_vec();
+		let existing = self.tray.files().len();
+		let task = cx.spawn(async move |this, cx| {
+			let (loaded, refusal) = cx.background_executor().spawn(async move { read_attachment_paths(&paths, existing) }).await;
+			let _ = this.update(cx, |box_, cx| {
+				box_.attach_tasks.remove(&id);
+				box_.tray.apply_loaded(loaded, refusal);
+				cx.emit(BoxEvent::Changed);
+				cx.notify();
+			});
+		});
+		self.attach_tasks.insert(id, task);
 		cx.emit(BoxEvent::Changed);
 		cx.notify();
 	}
@@ -364,14 +388,15 @@ impl WritingBox {
 		}
 		if !paths.is_empty() || !images.is_empty() {
 			cx.stop_propagation();
-			if !paths.is_empty() {
-				self.tray.add_paths(&paths);
-			}
 			for image in &images {
 				self.tray.add_clipboard_image(image);
 			}
-			cx.emit(BoxEvent::Changed);
-			cx.notify();
+			if !paths.is_empty() {
+				self.attach_paths(&paths, cx);
+			} else {
+				cx.emit(BoxEvent::Changed);
+				cx.notify();
+			}
 		}
 	}
 }
@@ -556,6 +581,7 @@ mod tests {
 		let files = ClipboardItem { entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(vec![file.clone()].into()))] };
 		cx.update(|cx| cx.write_to_clipboard(files));
 		cx.update_window(window, |_, window, cx| window.press("cmd-v", cx)).unwrap();
+		cx.run_until_parked();
 		cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("typed".to_owned())));
 		cx.update_window(window, |_, window, cx| window.press("cmd-v", cx)).unwrap();
 		let (names, value) = cx.update(|cx| {
@@ -581,6 +607,7 @@ mod tests {
 			window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Submit { position }), cx);
 		})
 		.unwrap();
+		cx.run_until_parked();
 		let names: Vec<String> = cx.update(|cx| writing.read(cx).tray.files().iter().map(|f| f.attachment.name.clone()).collect());
 		assert_eq!(names, ["graph.png"]);
 		if let Some(parent) = file.parent() {

@@ -40,6 +40,7 @@ fn route_from(spec: &Json) -> Route {
 		headers,
 		body,
 		content_length: spec["contentLength"].as_i64().map(|n| n as usize),
+		chunked: false,
 	}
 }
 

@@ -2,6 +2,7 @@
 //! Private and local addresses are refused (crate::guard). Dropping the future cancels the
 //! request, which is how the tool guard's timeout and Stop work.
 
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use gs_base::clock;
@@ -21,13 +22,18 @@ pub const BODY_CUT_SHORT: &str = "terminated";
 /// What Node's fetch sends when the caller does not set these (Accept is reqwest's own default).
 const NODE_DEFAULTS: [(&str, &str); 3] = [("user-agent", "node"), ("accept-language", "*"), ("sec-fetch-mode", "cors")];
 
+/// Shared across requests so TLS config, root certs and connection pools are built once.
+static CLIENT: LazyLock<Option<Client>> = LazyLock::new(|| {
+	Client::builder().redirect(guard::redirects(MAX_REDIRECTS)).dns_resolver(guard::PublicOnly).connect_timeout(CONNECT_TIMEOUT).no_proxy().build().ok()
+});
+
 pub(crate) async fn get(url: &str, headers: &[(&str, &str)]) -> Result<Response, String> {
 	let parsed = Url::parse(url).map_err(|_| format!("Failed to parse URL from {url}"))?;
 	if !parsed.username().is_empty() || parsed.password().is_some() {
 		return Err(format!("Request cannot be constructed from a URL that includes credentials: {url}"));
 	}
 	guard::check(&parsed).map_err(|refused| refused.to_string())?;
-	let client = Client::builder().redirect(guard::redirects(MAX_REDIRECTS)).dns_resolver(guard::PublicOnly).connect_timeout(CONNECT_TIMEOUT).no_proxy().build().map_err(|_| FETCH_FAILED.to_owned())?;
+	let client = CLIENT.as_ref().ok_or_else(|| FETCH_FAILED.to_owned())?;
 	let mut request = client.get(parsed);
 	for (name, value) in headers {
 		request = request.header(*name, *value);
@@ -68,11 +74,16 @@ pub(crate) fn content_length(response: &Response) -> u64 {
 	header(response, "content-length").and_then(|v| v.trim().parse().ok()).unwrap_or(0)
 }
 
-pub(crate) async fn read_body(mut response: Response) -> Result<Vec<u8>, String> {
+pub(crate) async fn read_body(mut response: Response, max_bytes: usize, too_large: &str) -> Result<Vec<u8>, String> {
 	let mut body = Vec::new();
 	loop {
 		match clock::within(SILENCE_LIMIT_MS, response.chunk()).await {
-			Some(Ok(Some(chunk))) => body.extend_from_slice(&chunk),
+			Some(Ok(Some(chunk))) => {
+				if body.len().saturating_add(chunk.len()) > max_bytes {
+					return Err(too_large.to_owned());
+				}
+				body.extend_from_slice(&chunk);
+			}
 			Some(Ok(None)) => return Ok(body),
 			_ => return Err(BODY_CUT_SHORT.to_owned()),
 		}
@@ -80,8 +91,8 @@ pub(crate) async fn read_body(mut response: Response) -> Result<Vec<u8>, String>
 }
 
 /// `response.text()`: UTF-8 whatever the charset says, a leading BOM dropped.
-pub(crate) async fn read_text(response: Response) -> Result<String, String> {
-	let body = read_body(response).await?;
+pub(crate) async fn read_text(response: Response, max_bytes: usize, too_large: &str) -> Result<String, String> {
+	let body = read_body(response, max_bytes, too_large).await?;
 	let body = body.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&body);
 	Ok(gs_base::text::from_utf8_lossy(body))
 }

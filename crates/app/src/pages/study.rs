@@ -3,6 +3,7 @@
 //! next). Calls `gs_services::graph::graph::graph_view` for the facts picker and routes lesson
 //! starts through `Frame`.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -26,7 +27,7 @@ use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::records::feed::Feed;
 use crate::records::progress::{Count, SpaceProgress};
 use crate::records::spaces::Space;
-use crate::writing::attachments::{AttachmentTray, DraftAttachment};
+use crate::writing::attachments::{AttachmentTray, DraftAttachment, read_attachment_paths};
 
 /// One proposition picked from the space's graph (`GraphContextPick` shape).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +72,8 @@ pub(crate) struct StudyPage {
 	pub(crate) scroll: ScrollHandle,
 	pub(crate) picker_scroll: ScrollHandle,
 	pending_drafts: Vec<DraftAttachment>,
+	attach_seq: u64,
+	attach_tasks: HashMap<u64, Task<()>>,
 	_facts_load: Task<()>,
 	_field_sub: Subscription,
 	_query_sub: Subscription,
@@ -108,6 +111,8 @@ impl StudyPage {
 			scroll: ScrollHandle::new(),
 			picker_scroll: ScrollHandle::new(),
 			pending_drafts: Vec::new(),
+			attach_seq: 0,
+			attach_tasks: HashMap::new(),
 			_facts_load: Task::ready(()),
 			_field_sub,
 			_query_sub,
@@ -185,7 +190,7 @@ impl StudyPage {
 
 	/// Starts a lesson from the typed topic, any picked graph facts, and any attached files.
 	pub(crate) fn start_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.is_starting(cx) {
+		if self.is_starting(cx) || !self.attach_tasks.is_empty() {
 			return;
 		}
 		let title = self.field.read(cx).value().trim().to_owned();
@@ -334,7 +339,19 @@ impl StudyPage {
 		if paths.is_empty() {
 			return;
 		}
-		self.attachments.add_paths(paths);
+		self.attach_seq = self.attach_seq.wrapping_add(1);
+		let id = self.attach_seq;
+		let paths = paths.to_vec();
+		let existing = self.attachments.files().len();
+		let task = cx.spawn(async move |this, cx| {
+			let (loaded, refusal) = cx.background_executor().spawn(async move { read_attachment_paths(&paths, existing) }).await;
+			let _ = this.update(cx, |page, cx| {
+				page.attach_tasks.remove(&id);
+				page.attachments.apply_loaded(loaded, refusal);
+				cx.notify();
+			});
+		});
+		self.attach_tasks.insert(id, task);
 		cx.notify();
 	}
 

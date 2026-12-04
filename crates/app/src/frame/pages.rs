@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, Window};
+use gpui_kit::{AnyElement, App, Context, ElementId, Entity, SharedString, Subscription, Window};
 
 use super::Frame;
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
@@ -23,33 +23,97 @@ use crate::pages::progress::ProgressModel;
 use crate::pages::study::StudyModel;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
+use crate::records::feed::FeedVersions;
 use crate::records::spaces::Space;
 
+/// Shared space slices rebuilt only when `FeedVersions::spaces` changes.
+#[derive(Clone, Default)]
+pub(super) struct SpaceLists {
+	pub(super) all: Rc<[Space]>,
+	pub(super) open: Rc<[Space]>,
+	pub(super) closed: Rc<[Space]>,
+}
+
+/// Cached `all`, `open`, and `closed` space slices rebuilt only when `FeedVersions::spaces` changes.
+#[derive(Default)]
+struct CachedSpaces {
+	version: Option<u64>,
+	lists: SpaceLists,
+}
+
 impl Frame {
-	/// The counts beside `space`'s tabs, from the feed, by the rules its Progress page shows: the
-	/// facts not left unstudied, and the deadlines still ahead.
-	fn tab_counts(&self, space: &Space, cx: &App) -> TabCounts {
-		let data = self.feed.read(cx).data();
-		let studied = data.progress.get(&space.id).and_then(Read::ready).filter(|progress| !progress.facts.is_empty()).map(|progress| {
-			let studied = fact_cells(&progress.facts).iter().filter(|fact| fact.cell != Cell::NotStudied).count();
-			(studied as f32 * 100. / progress.facts.len() as f32).round() as u32
-		});
-		let deadlines = data.deadlines.ready().map(|deadlines| {
-			let open: Vec<_> = deadlines.open.iter().filter(|d| d.space_id == space.id).collect();
-			upcoming(&open, self.now).len()
-		});
-		let on_files = matches!(self.place.shown(), Place::Space { page: SpacePage::Files, .. });
-		let files_new = !on_files && self.new_file_count(space) > 0;
-		TabCounts { studied, files: space.file_count, deadlines, files_new }
+	fn observe_page<T: 'static>(entity: &Entity<T>, bump: fn(&mut Changes), shown: fn(&Place) -> bool, cx: &mut Context<Self>) -> Subscription {
+		cx.observe(entity, move |frame, _, cx| {
+			bump(&mut frame.changes);
+			if shown(frame.place.shown()) {
+				cx.notify();
+			}
+		})
 	}
 
-	pub(super) fn head(&self, spaces: &[Space], cx: &App) -> Head {
-		match self.place.shown() {
+	pub(super) fn observe_pages(&self, cx: &mut Context<Self>) -> Vec<Subscription> {
+		use crate::pages::SpacePage as Sp;
+		vec![
+			cx.observe(&self.home, |frame, _, _| frame.changes.home += 1),
+			Self::observe_page(&self.progress, |c| c.progress += 1, |p| matches!(p, Place::Space { page: Sp::Progress, .. } | Place::NoSpace(Sp::Progress)), cx),
+			Self::observe_page(&self.study, |c| c.study += 1, |p| matches!(p, Place::Study), cx),
+			Self::observe_page(&self.lesson, |c| c.lesson += 1, |p| matches!(p, Place::SavedLesson(_)), cx),
+			Self::observe_page(&self.ask_page, |c| c.ask += 1, |p| matches!(p, Place::Ask(_)), cx),
+			Self::observe_page(&self.files, |c| c.files += 1, |p| matches!(p, Place::Space { page: Sp::Files, .. } | Place::NoSpace(Sp::Files)), cx),
+			cx.observe(&self.file_tree, |_, _, cx| cx.notify()),
+			Self::observe_page(&self.mock, |_| {}, |p| matches!(p, Place::Mock { .. }), cx),
+			Self::observe_page(&self.deadlines, |c| c.deadlines += 1, |p| matches!(p, Place::Space { page: Sp::Deadlines, .. } | Place::NoSpace(Sp::Deadlines)), cx),
+			Self::observe_page(&self.deadline_detail, |c| c.deadline_detail += 1, |p| matches!(p, Place::Deadline(_)), cx),
+			Self::observe_page(&self.cheat_sheet, |c| c.cheat_sheet += 1, |p| matches!(p, Place::CheatSheet(_)), cx),
+			Self::observe_page(&self.graph, |c| c.graph += 1, |p| matches!(p, Place::Space { page: Sp::Graph, .. } | Place::NoSpace(Sp::Graph)), cx),
+			Self::observe_page(&self.settings, |c| c.settings += 1, |p| matches!(p, Place::Settings), cx),
+		]
+	}
+
+	/// Returns cached space slices, rebuilding only when `changes.feed.spaces` moves.
+	pub(super) fn space_lists(&mut self, cx: &App) -> SpaceLists {
+		let ver = self.changes.feed.spaces;
+		if self.models.spaces.version == Some(ver) {
+			return self.models.spaces.lists.clone();
+		}
+		let all: Rc<[Space]> = self.feed.read(cx).data().spaces.ready().into_iter().flatten().cloned().collect::<Vec<_>>().into();
+		let open: Rc<[Space]> = all.iter().filter(|space| !space.closed).cloned().collect::<Vec<_>>().into();
+		let closed: Rc<[Space]> = all.iter().filter(|space| space.closed).cloned().collect::<Vec<_>>().into();
+		let lists = SpaceLists { all, open, closed };
+		self.models.spaces = CachedSpaces { version: Some(ver), lists: lists.clone() };
+		lists
+	}
+
+	/// The counts beside `space`'s tabs, from the feed, cached until progress, deadlines, `now`,
+	/// or new-file count changes.
+	fn tab_counts(&mut self, space: &Space, cx: &App) -> TabCounts {
+		let on_files = matches!(self.place.shown(), Place::Space { page: SpacePage::Files, .. });
+		let files_new = !on_files && self.new_file_count(space) > 0;
+		let key = (self.changes.feed.progress, self.changes.feed.deadlines, self.now, space.id.clone(), space.file_count, files_new);
+		let data = self.feed.read(cx).data();
+		let now = self.now;
+		*self.models.tab_counts.of(key, || {
+			let studied = data.progress.get(&space.id).and_then(Read::ready).filter(|progress| !progress.facts.is_empty()).map(|progress| {
+				let studied = fact_cells(&progress.facts).iter().filter(|fact| fact.cell != Cell::NotStudied).count();
+				(studied as f32 * 100. / progress.facts.len() as f32).round() as u32
+			});
+			let deadlines = data.deadlines.ready().map(|deadlines| {
+				let open: Vec<_> = deadlines.open.iter().filter(|d| d.space_id == space.id).collect();
+				upcoming(&open, now).len()
+			});
+			TabCounts { studied, files: space.file_count, deadlines, files_new }
+		})
+	}
+
+	pub(super) fn head(&mut self, spaces: &[Space], cx: &App) -> Head {
+		let place = self.place.shown().clone();
+		match &place {
 			Place::Home => Head::Home,
 			Place::Space { id, page } => match spaces.iter().find(|space| &space.id == id) {
 				Some(space) => {
 					let plugins = self.bar.as_ref().map(|b| b.read(cx).space_plugins().to_vec()).unwrap_or_default();
-					Head::Space { space: space.clone(), page: Some(*page), active_plugin: None, plugins, counts: self.tab_counts(space, cx) }
+					let counts = self.tab_counts(space, cx);
+					Head::Space { space: space.clone(), page: Some(*page), active_plugin: None, plugins, counts }
 				}
 				// The spaces are being read.
 				None => Head::Named { title: page.name().into() },
@@ -57,7 +121,8 @@ impl Frame {
 			Place::Plugin { space: id, plugin } => match spaces.iter().find(|space| &space.id == id) {
 				Some(space) => {
 					let plugins = self.bar.as_ref().map(|b| b.read(cx).space_plugins().to_vec()).unwrap_or_default();
-					Head::Space { space: space.clone(), page: None, active_plugin: Some(plugin.clone()), plugins, counts: self.tab_counts(space, cx) }
+					let counts = self.tab_counts(space, cx);
+					Head::Space { space: space.clone(), page: None, active_plugin: Some(plugin.clone()), plugins, counts }
 				}
 				None => Head::Named { title: plugin.clone() },
 			},
@@ -100,13 +165,16 @@ impl Frame {
 	/// during the 420 ms directional Page Travel window without entity duplication.
 	fn page_renderer(&mut self, place: &Place, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
 		let (feed, changes, now, view) = (self.feed.read(cx), self.changes, self.now, self.view_state.state());
+		let fv = changes.feed;
+		let overview_feed = (fv.spaces, fv.deadlines, fv.progress, fv.teacher);
+		let space_teacher = (fv.spaces, fv.teacher);
 		match place {
 			Place::Home => {
 				let entities = (frame.clone(), self.home.clone());
 				let last = self.last_space.clone();
 				let extra = (self.lesson_start.version, self.corner.version);
 				let start_state = &self.lesson_start;
-				let model = self.models.home.of((changes.feed, changes.home, now, last.clone(), extra), || {
+				let model = self.models.home.of((overview_feed, changes.home, now, last.clone(), extra), || {
 					HomeModel::new((feed, view), now, entities, last.as_ref(), start_state, cx)
 				});
 				Rc::new(move |room, window, cx| quiet::home(&model, room, window, cx))
@@ -115,12 +183,12 @@ impl Frame {
 				let (frame_ref, study) = (frame.clone(), self.study.clone());
 				let space = study.read(cx).space.clone();
 				let start_ver = self.lesson_start.version;
-				let model = self.models.study.of((changes.feed, changes.study, now, start_ver, space), || StudyModel::new(feed, now, frame_ref, study, cx));
+				let model = self.models.study.of((overview_feed, changes.study, now, start_ver, space), || StudyModel::new(feed, now, frame_ref, study, cx));
 				Rc::new(move |room, window, cx| quiet::study(&model, room, window, cx))
 			}
 			Place::Ask(chat_id) => {
 				let (frame_ref, ask, last) = (frame.clone(), self.ask_page.clone(), self.last_space.clone());
-				let model = self.models.ask.of((changes.feed, changes.ask, now, chat_id.clone(), last.clone()), || {
+				let model = self.models.ask.of((overview_feed, changes.ask, now, chat_id.clone(), last.clone()), || {
 					AskModel::new(feed, frame_ref, ask, last.as_ref(), now, cx)
 				});
 				Rc::new(move |room, window, cx| quiet::ask(&model, room, window, cx))
@@ -131,7 +199,7 @@ impl Frame {
 				let dock_width = self.view_state.state().pane_width(DOCK_WIDTH_KEY, DOCK_MIN_W, 1200.);
 				let dock_key = dock_width.map(|w| w.round() as i32);
 				let frame_ref = frame.clone();
-				let model = self.models.lesson.of((changes.feed, changes.lesson, space.clone(), open, dock_key), || LessonModel::new(feed.data(), space.as_ref(), frame_ref, lesson, open, dock_width));
+				let model = self.models.lesson.of((space_teacher, changes.lesson, space.clone(), open, dock_key), || LessonModel::new(feed.data(), space.as_ref(), frame_ref, lesson, open, dock_width));
 				Rc::new(move |room, window, cx| quiet::lesson(&model, room, window, cx))
 			}
 			Place::Mock { .. } => {
@@ -140,13 +208,13 @@ impl Frame {
 			}
 			Place::Space { id, page: SpacePage::Progress } => {
 				let entities = (frame.clone(), self.progress.clone());
-				let model = self.models.progress.of((changes.feed, changes.progress, now, Some(id.clone())), || ProgressModel::new(feed, Some(id), now, entities, cx));
+				let model = self.models.progress.of((overview_feed, changes.progress, now, Some(id.clone())), || ProgressModel::new(feed, Some(id), now, entities, cx));
 				let space = ElementId::Name(format!("space:{id}").into());
 				Rc::new(move |room, window, cx| window.with_element_namespace(space.clone(), |window| quiet::progress(&model, room, window, cx)))
 			}
 			Place::NoSpace(SpacePage::Progress) => {
 				let entities = (frame.clone(), self.progress.clone());
-				let model = self.models.progress.of((changes.feed, changes.progress, now, None), || ProgressModel::new(feed, None, now, entities, cx));
+				let model = self.models.progress.of((overview_feed, changes.progress, now, None), || ProgressModel::new(feed, None, now, entities, cx));
 				Rc::new(move |room, window, cx| window.with_element_namespace("space:no-space", |window| quiet::progress(&model, room, window, cx)))
 			}
 			Place::Space { id, page: SpacePage::Files } => self.files_page(Some(id), frame, cx),
@@ -158,7 +226,7 @@ impl Frame {
 			Place::NoSpace(SpacePage::Graph) => self.graph_page(None, frame, cx),
 			Place::CheatSheet(deadline_id) => {
 				let sheet = self.cheat_sheet.clone();
-				let model = self.models.cheat_sheet.of((changes.feed, changes.cheat_sheet, deadline_id.clone()), || CheatSheetModel::new(feed, sheet, cx));
+				let model = self.models.cheat_sheet.of((fv.teacher, changes.cheat_sheet, deadline_id.clone()), || CheatSheetModel::new(feed, sheet, cx));
 				Rc::new(move |room, window, cx| quiet::cheat_sheet(&model, room, window, cx))
 			}
 			Place::Settings => {
@@ -199,7 +267,8 @@ impl Frame {
 		let split_width = id.and_then(|_| self.view_state.state().pane_width(SPLIT_WIDTH_KEY, 240., 520.));
 		let split_key = split_width.map(|w| w.round() as i32);
 		let (frame_ref, page_ref, space_id) = (frame.clone(), self.files.clone(), id.cloned());
-		let model = self.models.files.of((changes.feed, changes.files, now, space_id.clone(), split_key), || FilesModel {
+		let space_teacher = (changes.feed.spaces, changes.feed.teacher);
+		let model = self.models.files.of((space_teacher, changes.files, now, space_id.clone(), split_key), || FilesModel {
 			frame: frame_ref,
 			page: page_ref,
 			space_id,
@@ -219,7 +288,8 @@ impl Frame {
 	fn graph_page(&mut self, id: Option<&SharedString>, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
 		let (feed, changes) = (self.feed.read(cx), self.changes);
 		let (frame_ref, graph) = (frame.clone(), self.graph.clone());
-		let model = self.models.graph.of((changes.feed, changes.graph, id.cloned()), || GraphModel::new(feed, frame_ref, graph, cx));
+		let space_teacher = (changes.feed.spaces, changes.feed.teacher);
+		let model = self.models.graph.of((space_teacher, changes.graph, id.cloned()), || GraphModel::new(feed, frame_ref, graph, cx));
 		Rc::new(move |room, window, cx| quiet::graph(&model, room, window, cx))
 	}
 
@@ -230,7 +300,8 @@ impl Frame {
 		let color_index = space_info.map_or(0, |s| s.color_index);
 		let space_name = space_info.map(|s| s.name.clone()).unwrap_or_default();
 		let (frame_ref, page_ref, space_id) = (frame.clone(), self.deadlines.clone(), id.cloned());
-		let model = self.models.deadlines.of((changes.feed, changes.deadlines, now, space_id.clone()), || DeadlinesModel {
+		let space_teacher = (changes.feed.spaces, changes.feed.teacher);
+		let model = self.models.deadlines.of((space_teacher, changes.deadlines, now, space_id.clone()), || DeadlinesModel {
 			frame: frame_ref,
 			page: page_ref,
 			space_id,
@@ -257,7 +328,8 @@ impl Frame {
 			.and_then(|d| feed.data().spaces.ready()?.iter().find(|s| s.id == d.space_id))
 			.map_or(0, |s| s.color_index);
 		let (frame_ref, page_ref) = (frame.clone(), self.deadline_detail.clone());
-		let model = self.models.deadline_detail.of((changes.feed, changes.deadline_detail, now, id.clone()), || DeadlineDetailModel {
+		let space_teacher = (changes.feed.spaces, changes.feed.teacher);
+		let model = self.models.deadline_detail.of((space_teacher, changes.deadline_detail, now, id.clone()), || DeadlineDetailModel {
 			frame: frame_ref,
 			page: page_ref,
 			color_index,
@@ -282,7 +354,7 @@ impl Frame {
 /// How many times the feed and the pages whose state a model reads have told of a change.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Changes {
-	pub(super) feed: u64,
+	pub(super) feed: FeedVersions,
 	pub(super) home: u64,
 	pub(super) progress: u64,
 	pub(super) study: u64,
@@ -296,22 +368,27 @@ pub(super) struct Changes {
 	pub(super) settings: u64,
 }
 
-type HomeKey = (u64, u64, i64, Option<SharedString>, (u64, u64));
-type LessonKey = (u64, u64, Option<SharedString>, bool, Option<i32>);
-type AskKey = (u64, u64, i64, Option<SharedString>, Option<SharedString>);
-type FilesKey = (u64, u64, i64, Option<SharedString>, Option<i32>);
-type DeadlinesKey = (u64, u64, i64, Option<SharedString>);
-type DeadlineDetailKey = (u64, u64, i64, SharedString);
+type OverviewFeed = (u64, u64, u64, u64);
+type SpaceTeacherFeed = (u64, u64);
+type HomeKey = (OverviewFeed, u64, i64, Option<SharedString>, (u64, u64));
+type LessonKey = (SpaceTeacherFeed, u64, Option<SharedString>, bool, Option<i32>);
+type AskKey = (OverviewFeed, u64, i64, Option<SharedString>, Option<SharedString>);
+type FilesKey = (SpaceTeacherFeed, u64, i64, Option<SharedString>, Option<i32>);
+type DeadlinesKey = (SpaceTeacherFeed, u64, i64, Option<SharedString>);
+type DeadlineDetailKey = (SpaceTeacherFeed, u64, i64, SharedString);
 type CheatSheetKey = (u64, u64, SharedString);
-type GraphKey = (u64, u64, Option<SharedString>);
+type GraphKey = (SpaceTeacherFeed, u64, Option<SharedString>);
+type TabCountsKey = (u64, u64, i64, SharedString, usize, bool);
 
 /// The pages' models, each kept with what it was built from: the changes counted, the time and
 /// the frame's own state it reads.
 #[derive(Default)]
 pub(super) struct Models {
+	spaces: CachedSpaces,
+	tab_counts: Kept<TabCountsKey, TabCounts>,
 	home: Kept<HomeKey, HomeModel>,
-	progress: Kept<(u64, u64, i64, Option<SharedString>), ProgressModel>,
-	study: Kept<(u64, u64, i64, u64, Option<SharedString>), StudyModel>,
+	progress: Kept<(OverviewFeed, u64, i64, Option<SharedString>), ProgressModel>,
+	study: Kept<(OverviewFeed, u64, i64, u64, Option<SharedString>), StudyModel>,
 	lesson: Kept<LessonKey, LessonModel>,
 	ask: Kept<AskKey, AskModel>,
 	files: Kept<FilesKey, FilesModel>,

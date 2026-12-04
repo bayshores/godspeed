@@ -44,10 +44,9 @@ pub(crate) struct SettingsPluginsPage {
 
 impl SettingsPluginsPage {
 	pub(crate) fn new(app: Option<Arc<gs_services::App>>, _cx: &mut Context<Self>) -> Self {
-		let name = app.as_ref().map(|svc| teacher_name(svc)).unwrap_or_else(|| DEFAULT_TEACHER_NAME.to_owned());
 		Self {
 			app,
-			teacher_name: name.into(),
+			teacher_name: DEFAULT_TEACHER_NAME.into(),
 			plugins: Read::Waiting { since: Instant::now() },
 			listed: Vec::new(),
 			picked_id: None,

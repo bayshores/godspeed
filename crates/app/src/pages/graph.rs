@@ -17,14 +17,14 @@ use gs_base::events::EventKind;
 use crate::bridge;
 use crate::derive::graph::{Cam, CamFrame, FindMatches, InView, between_cam, cam_on_topic, ease_out_cubic, find_matches, home_cam, is_near, pan_by, pitch_of, project, top_zoom, view_rect, wheel_factor, zoom_at, zoomed};
 use crate::derive::graph_chain::ChainSort;
-use crate::derive::graph_figures::{CanvasHit, Figures, count_in_view, hit_test};
+use crate::derive::graph_figures::{CanvasHit, EdgeSeg, Figures, count_in_view, hit_test};
 use crate::derive::graph_layout::Sky;
 use crate::frame::Frame;
 use crate::kit::dialog;
 use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::feed::Feed;
-use crate::records::graph::{GraphData, load_graph_data};
+use crate::records::graph::{GraphData, GraphFactRecord, load_graph_data};
 
 /// Duration of an automatic camera flight between views.
 pub(crate) const FLIGHT_MS: u64 = 300;
@@ -46,17 +46,18 @@ pub(crate) enum PendingFlight {
 	Topic(SharedString),
 }
 
-/// Latest rendered constellation geometry, shared with pointer and wheel handlers.
-#[derive(Clone)]
+/// Latest rendered constellation geometry, shared by `Rc` across paint and pointer handlers.
 pub(crate) struct CachedScene {
 	pub(crate) sky: Sky,
 	pub(crate) frame: CamFrame,
 	pub(crate) nn: f32,
 	pub(crate) figures: Figures,
+	pub(crate) rest_edges: Vec<EdgeSeg>,
+	pub(crate) facts: HashMap<String, GraphFactRecord>,
 }
 
 /// Cached constellation scene keyed by `(data_version, canvas_width_px, canvas_height_px)`.
-pub(crate) type SceneCache = Rc<RefCell<Option<((u64, u32, u32), CachedScene)>>>;
+pub(crate) type SceneCache = Rc<RefCell<Option<((u64, u32, u32), Rc<CachedScene>)>>>;
 
 /// Active pointer drag state on the constellation canvas.
 #[derive(Clone, Copy, Debug)]
@@ -100,7 +101,7 @@ pub(crate) struct GraphPage {
 	pub(crate) flight: Option<CameraFlight>,
 	pub(crate) pending_flight: Option<PendingFlight>,
 	pub(crate) last_canvas_bounds: Rc<Cell<Bounds<Pixels>>>,
-	pub(crate) last_scene: Rc<RefCell<Option<CachedScene>>>,
+	pub(crate) last_scene: Rc<RefCell<Option<Rc<CachedScene>>>>,
 	pub(crate) scene_cache: SceneCache,
 	pub(crate) drag: Option<DragState>,
 	pub(crate) chains_open: bool,

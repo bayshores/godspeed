@@ -4,6 +4,8 @@
 //! general.activeClass to activeSpace in version 3, and the retired prompt switches). Every write
 //! sanitizes again, so the file can never hold a value that shifts a knob.
 
+use std::sync::Arc;
+
 use gs_base::config::Paths;
 use gs_base::fsx;
 use gs_base::locks::{LockKey, Locks};
@@ -12,6 +14,7 @@ use gs_core::records::settings::sanitize_user_settings;
 use gs_core::records::settings_resolution::resolve_settings;
 use gs_json::Json;
 
+use crate::file_cache::{CacheLookup, FileCache};
 use crate::prompt_overrides::PromptOverrides;
 
 const FILE_LOCK: &str = "settings.json";
@@ -20,11 +23,12 @@ pub struct SettingsStore {
 	paths: Paths,
 	locks: Locks,
 	overrides: PromptOverrides,
+	cache: FileCache<(), Arc<Json>>,
 }
 
 impl SettingsStore {
 	pub fn new(paths: &Paths, locks: &Locks) -> SettingsStore {
-		SettingsStore { paths: paths.clone(), locks: locks.clone(), overrides: PromptOverrides::new(paths) }
+		SettingsStore { paths: paths.clone(), locks: locks.clone(), overrides: PromptOverrides::new(paths), cache: FileCache::new() }
 	}
 
 	/// The saved record, or None on first boot or when the file was unusable (it is kept aside
@@ -33,6 +37,11 @@ impl SettingsStore {
 	pub fn read_settings(&self) -> Result<Option<Json>, String> {
 		let _guard = self.locks.lock(LockKey::AppFile(FILE_LOCK));
 		let file = &self.paths.settings_file;
+		let stamp = match self.cache.lookup(&(), file) {
+			CacheLookup::Hit(hit) => return Ok(Some((*hit).clone())),
+			CacheLookup::Miss(stamp) => Some(stamp),
+			CacheLookup::Missing => None,
+		};
 		let Some(parsed) = fsx::read_json_or_set_aside(file) else { return Ok(None) };
 		let Some(mut record) = sanitize_user_settings(&parsed) else {
 			fsx::set_aside_corrupt(file);
@@ -41,6 +50,8 @@ impl SettingsStore {
 		let renamed = upgrade_to_v3(&mut record, &parsed);
 		if self.drop_prompt_switches(&parsed) || renamed {
 			self.write_settings(&record)?;
+		} else if let Some(stamp) = stamp {
+			self.cache.put_stamp((), stamp, Arc::new(record.clone()));
 		}
 		Ok(Some(record))
 	}
@@ -51,6 +62,7 @@ impl SettingsStore {
 		let _guard = self.locks.lock(LockKey::AppFile(FILE_LOCK));
 		let file = &self.paths.settings_file;
 		fsx::write_json_atomic(file, &settings)?;
+		self.cache.remove(&());
 		Ok(settings)
 	}
 
@@ -126,5 +138,21 @@ mod tests {
 		fsx::write_text_atomic(&paths.settings_file, plain).unwrap();
 		assert_eq!(store.read_settings().unwrap().unwrap()["version"], Json::from(3));
 		assert_eq!(std::fs::read_to_string(&paths.settings_file).unwrap(), plain);
+	}
+
+	#[test]
+	fn cache_invalidates_on_same_size_writes_and_external_edits() {
+		let dir = std::env::temp_dir().join(format!("gs-settings-cache-{}", gs_base::ids::uuid()));
+		let paths = Paths::new(dir.clone(), dir.clone(), dir.clone(), dir.clone());
+		let store = SettingsStore::new(&paths, &Locks::new());
+		store.write_settings(&gs_json::json!({ "version": 3, "general": { "teacherName": "Ada" } })).unwrap();
+		assert_eq!(store.read_settings().unwrap().unwrap()["general"]["teacherName"], Json::from("Ada"));
+		// Same-length overwrite inside the same clock tick must invalidate cache.
+		store.write_settings(&gs_json::json!({ "version": 3, "general": { "teacherName": "Bob" } })).unwrap();
+		assert_eq!(store.read_settings().unwrap().unwrap()["general"]["teacherName"], Json::from("Bob"));
+		// External change with different size also reloads.
+		fsx::write_text_atomic(&paths.settings_file, r#"{"version":3,"general":{"teacherName":"Grace"}}"#).unwrap();
+		assert_eq!(store.read_settings().unwrap().unwrap()["general"]["teacherName"], Json::from("Grace"));
+		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

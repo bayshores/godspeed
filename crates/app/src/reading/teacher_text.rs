@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use gpui_kit::component::text::{RangeHighlight, TextView, TextViewMotion, TextViewState, TextViewStyle};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, Bounds, Context, ElementId, Entity, EventEmitter, Hsla, Pixels, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, Hsla, Pixels, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, TestSupportExt as _, Window, div, px};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::bold_mark::bold_ranges;
@@ -73,6 +73,10 @@ pub(crate) struct TeacherText {
 	shown: String,
 	/// True for loaded/persisted passages and after `finish()`; false while actively streaming.
 	finished: bool,
+	/// Current visibility of the stepped streaming cursor, driven by a 530 ms timer task.
+	cursor_lit: bool,
+	/// True while `_cursor_blink` is running.
+	cursor_blinking: bool,
 	/// Whether a code block in it shows line numbers, so its blocks keep their room.
 	numbered: bool,
 	math: Arc<MathTally>,
@@ -90,6 +94,7 @@ pub(crate) struct TeacherText {
 	/// Memoized `(shown_len, rendered_len, mark_color, find_count, find_at)` to avoid highlight loops.
 	highlight_sig: Option<(usize, usize, Hsla, usize, Option<usize>)>,
 	reveal: Option<Reveal>,
+	_cursor_blink: Task<()>,
 	_opening: Task<()>,
 	_changes: Subscription,
 	_look: Subscription,
@@ -132,12 +137,14 @@ impl TeacherText {
 			text.highlight_sig = None;
 			text.highlight(cx);
 		});
-		Self {
+		let mut this = Self {
 			state,
 			written: text.to_owned(),
 			numbered: code_lines::wants_room(&shown),
 			shown,
 			finished,
+			cursor_lit: true,
+			cursor_blinking: false,
 			math: Arc::default(),
 			width: Arc::new(AtomicU32::new(0)),
 			sources,
@@ -148,10 +155,53 @@ impl TeacherText {
 			at: None,
 			highlight_sig: None,
 			reveal,
+			_cursor_blink: Task::ready(()),
 			_opening,
 			_changes,
 			_look,
+		};
+		this.sync_cursor_blink(cx);
+		this
+	}
+
+	/// Runs a 530 ms timer task while streaming so the stepped cursor never drives 60–120 FPS redraws.
+	fn sync_cursor_blink(&mut self, cx: &mut Context<Self>) {
+		if self.finished {
+			self.cursor_lit = true;
+			self.cursor_blinking = false;
+			self._cursor_blink = Task::ready(());
+			return;
 		}
+		if self.cursor_blinking {
+			return;
+		}
+		self.cursor_blinking = true;
+		let started = cx.background_executor().now();
+		let half = Duration::from_millis(STREAM_CURSOR_BLINK_MS / 2);
+		self._cursor_blink = cx.spawn(async move |this, cx| {
+			loop {
+				cx.background_executor().timer(half).await;
+				let keep_going = this
+					.update(cx, |text, cx| {
+						if text.finished {
+							text.cursor_lit = true;
+							text.cursor_blinking = false;
+							return false;
+						}
+						let elapsed_ms = cx.background_executor().now().saturating_duration_since(started).as_millis() as u64;
+						let next = stream_cursor_visible(elapsed_ms, cx.reduce_motion());
+						if text.cursor_lit != next {
+							text.cursor_lit = next;
+							cx.notify();
+						}
+						true
+					})
+					.unwrap_or(false);
+				if !keep_going {
+					break;
+				}
+			}
+		});
 	}
 
 	/// Requests that the owning page open the click-to-enlarge Mermaid diagram modal for `source`.
@@ -170,6 +220,7 @@ impl TeacherText {
 	/// each time, and a mark still being written waits until it is whole.
 	pub(crate) fn push(&mut self, piece: &str, cx: &mut Context<Self>) {
 		self.finished = false;
+		self.sync_cursor_blink(cx);
 		self.written.push_str(piece);
 		let whole = whole_marks(&self.written).to_owned();
 		self.show_marked(&whole, cx);
@@ -188,6 +239,7 @@ impl TeacherText {
 	/// The reply has ended or was stopped: what waited for a mark to close shows as written.
 	pub(crate) fn finish(&mut self, cx: &mut Context<Self>) {
 		self.finished = true;
+		self.sync_cursor_blink(cx);
 		let written = self.written.clone();
 		self.show_marked(&written, cx);
 		cx.notify();
@@ -316,13 +368,7 @@ impl Render for TeacherText {
 		};
 		// Blinking block cursor (`0.6em × 1.15em`, `1060ms` stepped blink in `tokens.surface.tint`) while streaming.
 		let cursor = (!self.finished).then(|| {
-			let started = window.use_keyed_state(ElementId::Name(format!("stream-cursor-{owner}").into()), cx, |_, cx| cx.background_executor().now());
-			let reduced = cx.reduce_motion();
-			let elapsed_ms = cx.background_executor().now().saturating_duration_since(*started.read(cx)).as_millis() as u64;
-			if !reduced {
-				window.request_animation_frame();
-			}
-			let lit = stream_cursor_visible(elapsed_ms, reduced);
+			let lit = if cx.reduce_motion() { true } else { self.cursor_lit };
 			let tokens = &cx.look().tokens;
 			let em = f32::from(body);
 			div()

@@ -39,6 +39,13 @@ impl Table {
 		&self.vectors[row * DIMS..(row + 1) * DIMS]
 	}
 
+	/// Approximate resident memory of this table (vectors + row JSON + room for its keyword index).
+	pub fn estimated_bytes(&self) -> usize {
+		let vector_bytes = self.vectors.len() * std::mem::size_of::<f32>();
+		let row_bytes: usize = self.rows.iter().map(|row| 192 + row["text"].as_str().map_or(0, str::len) * 2).sum();
+		vector_bytes.saturating_add(row_bytes)
+	}
+
 	/// The rows that pass `keep`, with their vectors.
 	pub fn keep_rows(&self, keep: impl Fn(&Json) -> bool) -> (Vec<Arc<Json>>, Vec<f32>) {
 		let mut rows = Vec::with_capacity(self.rows.len());

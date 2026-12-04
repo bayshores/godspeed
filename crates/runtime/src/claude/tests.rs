@@ -288,3 +288,44 @@ async fn a_refused_sign_in_in_a_turn_is_told() {
 	assert_eq!(end, End::Failed("Not logged in · Please run /login".into()));
 	assert_eq!(told.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn cancelling_an_open_cleans_up_state_and_closes_the_query() {
+	let (runtime, mut peers) = runtime(FolderAgent::Claude);
+	let mut opening = Box::pin(runtime.open(spec(None)));
+	let mut peer = tokio::select! {
+		biased;
+		res = &mut opening => panic!("open should wait for helper: {:?}", res.err()),
+		peer = peers.recv() => peer.unwrap(),
+	};
+	let first = tokio::select! {
+		biased;
+		res = &mut opening => panic!("open should wait for helper: {:?}", res.err()),
+		msg = peer.recv() => msg,
+	};
+	assert_eq!(first["type"].as_str(), Some("open"));
+	assert_eq!(first["session"].as_str(), Some("s1"));
+	drop(opening);
+	assert_eq!(peer.recv().await, json!({ "type": "close", "session": "s1" }));
+	let crate::session::Connection::Claude(conn) = runtime.connection().await.unwrap() else { panic!("expected claude") };
+	assert_eq!(conn.open_counts(), (0, 0));
+
+	// Subsequent opens still work on the same helper connection.
+	let mut held = Some(peer);
+	let session = open(&runtime, &mut held, &mut peers, None).await;
+	assert_eq!(session.native_id(), "sess-1");
+}
+
+#[tokio::test]
+async fn open_times_out_when_helper_never_replies_and_closes_the_query() {
+	let (runtime, mut peers) = runtime(FolderAgent::Claude);
+	let (opened, mut peer) = tokio::join!(runtime.open_within(spec(None), 50), async {
+		let mut peer = peers.recv().await.unwrap();
+		assert_eq!(peer.recv().await["type"].as_str(), Some("open"));
+		peer
+	});
+	assert_eq!(opened.err(), Some("Claude Code took too long to open a session".into()));
+	assert_eq!(peer.recv().await, json!({ "type": "close", "session": "s1" }));
+	let crate::session::Connection::Claude(conn) = runtime.connection().await.unwrap() else { panic!("expected claude") };
+	assert_eq!(conn.open_counts(), (0, 0));
+}

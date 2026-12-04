@@ -6,7 +6,7 @@ use std::path::Path;
 use gs_json::lone::from_utf16;
 use pdfium_render::prelude::{PdfDocument, PdfPage, PdfRect, PdfRenderConfig};
 
-use crate::open::{open, page, page_count, page_size};
+use crate::open::{page, page_count, page_size};
 use crate::render::PageCrop;
 use crate::text::{NEWLINE, QuoteBox, line_boxes, page_units};
 use crate::worker::Pdf;
@@ -203,9 +203,9 @@ impl Pdf {
 	/// UTF-16 offsets.
 	pub async fn find_piece(&self, file: &Path, number: u32, starts: String, ends: Option<String>, find: impl Fn(&str, &str) -> Option<(usize, usize)> + Send + 'static) -> Result<Found, String> {
 		let file = file.to_owned();
-		self.run(move |pdfium| {
-			let doc = open(pdfium, &file)?;
-			let first = page(&doc, number)?;
+		self.run(move |pdfium, cache| {
+			let doc = cache.open(pdfium, &file)?;
+			let first = page(doc, number)?;
 			let (text, boxes) = page_units(&first)?;
 			let whole = from_utf16(&text);
 			if whole.chars().filter(|c| !c.is_whitespace()).count() < SCAN_UNITS {
@@ -232,7 +232,7 @@ impl Pdf {
 			let Some(own) = part(look.crop(start.y, 1.0, false, true), number) else { return Ok(missing()) };
 			let mut lines = lines_of(&first, number, &text, &boxes, s0, text.len());
 			let mut piece = Piece { parts: vec![own], text: from_utf16(&text[s0..]), labels: Vec::new(), mark: None };
-			if let Some(more) = ends.as_deref().and_then(|ends| run_on(&doc, number, ends, &find).transpose()).transpose()? {
+			if let Some(more) = ends.as_deref().and_then(|ends| run_on(doc, number, ends, &find).transpose()).transpose()? {
 				piece.parts.extend(more.parts);
 				piece.text = [piece.text, more.text].join("\n").trim_end().to_owned();
 				lines.extend(more.lines);

@@ -12,7 +12,7 @@ use gs_core::vault::note_record::NoteState;
 use gs_json::{Json, json};
 
 use super::write::{is_icloud_placeholder, picked_vault, write_vault_note};
-use super::{notes_changed, rescan, with_reader};
+use super::{notes_changed, reread, rescan, with_reader};
 use crate::App;
 
 fn log(what: &str, err: &str) {
@@ -119,7 +119,7 @@ fn take_over_kept(app: &App) -> Result<bool, String> {
 			notes.insert(topic, json!({ "spaceId": space_id, "path": path, "state": NoteState::Kept.as_str(), "keys": {}, "sections": {}, "kinds": [] }));
 			Ok(())
 		})?;
-		let _ = with_reader(app, |r| r.reread(&path));
+		let _ = reread(app, &path);
 		changed = true;
 	}
 	Ok(changed)

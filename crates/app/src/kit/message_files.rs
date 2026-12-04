@@ -51,8 +51,14 @@ pub(crate) fn message_files(page: &'static str, at: usize, files: &[LearnerFile]
 fn thumbnail(page: &str, (at, n): (usize, usize), bytes: &Arc<[u8]>, full: &Entity<Option<FullPicture>>, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (well, ink) = (tokens.surface.well, tokens.text.two);
-	let Some(image) = figure_image::inked_image(bytes, true, cx) else {
-		return Words::new("This picture can't be shown.", Role::Small, ink).named(page, &format!("msg-picture-{at}-{n}")).into_any_element();
+	let image = match figure_image::inked_image_state(bytes, true, cx) {
+		figure_image::PictureState::Ready(image) => image,
+		figure_image::PictureState::Pending => {
+			return div().relative().w(px(THUMB_H)).h(px(THUMB_H)).p(px(4.)).child(pixel::notched_backdrop(well, None)).into_any_element();
+		}
+		figure_image::PictureState::Failed => {
+			return Words::new("This picture can't be shown.", Role::Small, ink).named(page, &format!("msg-picture-{at}-{n}")).into_any_element();
+		}
 	};
 	let natural = image.size(0);
 	let (w, h) = (natural.width.0 as f32, natural.height.0 as f32);

@@ -14,7 +14,7 @@ pub(crate) async fn fetch_via_jina(url: &str, reader_url: &str) -> Option<String
 	if !response.status().is_success() {
 		return None;
 	}
-	let content = http::read_text(response).await.ok()?;
+	let content = http::read_text(response, crate::fetch::MAX_RESPONSE_BYTES as usize, "Response too large").await.ok()?;
 	let start = content.find(MARKER)?;
 	let markdown = text::trim(&content[start + MARKER.len()..]);
 	if text::len16(markdown) < MIN_USEFUL_CONTENT || markdown.starts_with("Loading...") {

@@ -4,12 +4,15 @@
 //!   optional docked Topic or Fact slip below (or taking the room on small windows), pinned foot
 //!   bar with topic/fact counts + All facts + Whole space, and full-bleed All-facts chain table.
 
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, TestSupportExt as _, Window, div, px};
 
 use crate::derive::graph::{CamFrame, nothing_grouped, panel_alone, sorts_next_line};
-use crate::derive::graph_figures::figures_of;
+use crate::derive::graph_figures::{figures_of, rest_lines};
 use crate::derive::graph_layout::{fit_picture, star_pitch};
 use crate::frame::go_to;
 use crate::kit::graph::PAGE;
@@ -28,7 +31,7 @@ use crate::motion::glide::glide;
 use crate::pages::graph::{CachedScene, GraphModel};
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
-use crate::records::graph::GraphData;
+use crate::records::graph::{GraphData, GraphFactRecord};
 
 /// Composes the Knowledge Graph page for `room`.
 pub(crate) fn graph(model: &GraphModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -122,7 +125,7 @@ fn ready_graph(
 	};
 
 	let scene = cached_scene(model, data, canvas_w, canvas_h, cx);
-	*model.page.read(cx).last_scene.borrow_mut() = Some(scene.clone());
+	*model.page.read(cx).last_scene.borrow_mut() = Some(Rc::clone(&scene));
 
 	let cam = model.page.update(cx, |g, cx| g.current_cam(&scene, window, cx));
 	let in_view = if alone { None } else { model.page.read(cx).in_view(&scene.sky, scene.frame, cam, scene.nn, &scene.figures) };
@@ -172,22 +175,24 @@ fn ready_graph(
 		.into_any_element()
 }
 
-fn cached_scene(model: &GraphModel, data: &GraphData, canvas_w: f32, canvas_h: f32, cx: &App) -> CachedScene {
+fn cached_scene(model: &GraphModel, data: &GraphData, canvas_w: f32, canvas_h: f32, cx: &App) -> Rc<CachedScene> {
 	let g = model.page.read(cx);
 	let cache_key = (g.data_version, canvas_w.round() as u32, canvas_h.round() as u32);
 	let mut cache = g.scene_cache.borrow_mut();
 	if let Some((key, cached)) = cache.as_ref()
 		&& *key == cache_key
 	{
-		return cached.clone();
+		return Rc::clone(cached);
 	}
 	let (sky, scale) = fit_picture(&data.topics, &data.topic_links, &data.facts, canvas_w, canvas_h);
 	let nn = star_pitch(&sky);
 	let chains = data.snapshot.as_ref().map_or(&[][..], |s| s.chains.as_slice());
 	let figures = figures_of(&sky, chains, nn);
+	let rest_edges = rest_lines(&sky, &data.topic_links);
+	let facts: HashMap<String, GraphFactRecord> = data.facts.iter().map(|f| (f.id.to_string(), f.clone())).collect();
 	let cam_frame = CamFrame { w: canvas_w, h: canvas_h, scale, sky_w: sky.width, sky_h: sky.height };
-	let built = CachedScene { sky, frame: cam_frame, nn, figures };
-	*cache = Some((cache_key, built.clone()));
+	let built = Rc::new(CachedScene { sky, frame: cam_frame, nn, figures, rest_edges, facts });
+	*cache = Some((cache_key, Rc::clone(&built)));
 	built
 }
 

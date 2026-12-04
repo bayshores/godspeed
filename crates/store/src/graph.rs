@@ -62,12 +62,14 @@ pub struct GraphStores {
 	locks: Locks,
 	/// The valid lines of each ledger.
 	cache: FileCache<PathBuf, Arc<Vec<Json>>>,
+	/// Cached `format.json` version stamps keyed by path while mtime+size are unchanged.
+	format_cache: FileCache<PathBuf, Option<f64>>,
 }
 
 impl GraphStores {
 	pub fn new(paths: &Paths, locks: &Locks) -> GraphStores {
 		purge_legacy_ledgers(&paths.graph);
-		GraphStores { paths: paths.clone(), locks: locks.clone(), cache: FileCache::new() }
+		GraphStores { paths: paths.clone(), locks: locks.clone(), cache: FileCache::new(), format_cache: FileCache::new() }
 	}
 
 	/// A scope's files; Err for a space id that could be a path.
@@ -88,7 +90,7 @@ impl GraphStores {
 		if let Some(dir) = file.parent() {
 			std::fs::create_dir_all(dir).map_err(|err| fsx::node_error_message(&err, "mkdir", dir))?;
 		}
-		ensure_graph_format(&files.format)?;
+		ensure_graph_format(&files.format, &self.format_cache)?;
 		self.cache.remove(file);
 		let line = format!("{}\n", stringify(record));
 		let appended = std::fs::OpenOptions::new().create(true).append(true).open(file).and_then(|mut f| f.write_all(&text::utf8_bytes(&line)));
@@ -99,9 +101,14 @@ impl GraphStores {
 	/// this build.
 	pub fn read(&self, scope: Option<&str>, ledger: Ledger) -> Result<Arc<Vec<Json>>, String> {
 		let files = self.files(scope)?;
-		assert_graph_format(&files.format)?;
+		self.assert_format(&files.format)?;
 		let file = ledger.file(&files);
 		Ok(self.cache.load(file, file, || Some(Arc::new(parse_ledger(file, ledger)))).unwrap_or_default())
+	}
+
+	fn assert_format(&self, file: &Path) -> Result<(), String> {
+		let version = self.format_cache.load(file, file, || Some(stamped_version(file))).flatten();
+		check_graph_version(version)
 	}
 
 	/// The newest topic snapshot, if any.
@@ -130,29 +137,29 @@ impl GraphStores {
 		let id = source["id"].as_str().ok_or("a notes source needs an id")?;
 		let _guard = self.locks.lock(LockKey::Graph(scope));
 		let files = self.files(scope)?;
-		let mut all = read_source_map(&files)?;
+		let mut all = self.read_source_map(&files)?;
 		let mut next = source.clone();
 		if let (Some(prev), Some(record)) = (all.get(id), next.as_obj_mut()) {
 			record.set_or_remove("extractions", prev.get("extractions").cloned());
 		}
 		all.insert(id, next);
-		write_source_map(&files, all)
+		write_source_map(&files, all, &self.format_cache)
 	}
 
 	/// Every imported-notes record.
 	pub fn read_sources(&self, scope: Option<&str>) -> Result<Vec<Json>, String> {
-		Ok(read_source_map(&self.files(scope)?)?.into_iter().map(|(_, source)| source).collect())
+		Ok(self.read_source_map(&self.files(scope)?)?.into_iter().map(|(_, source)| source).collect())
 	}
 
 	/// False when no record has that id.
 	pub fn remove_source(&self, scope: Option<&str>, id: &str) -> Result<bool, String> {
 		let _guard = self.locks.lock(LockKey::Graph(scope));
 		let files = self.files(scope)?;
-		let mut all = read_source_map(&files)?;
+		let mut all = self.read_source_map(&files)?;
 		if all.remove(id).is_none() {
 			return Ok(false);
 		}
-		write_source_map(&files, all)?;
+		write_source_map(&files, all, &self.format_cache)?;
 		Ok(true)
 	}
 
@@ -161,7 +168,7 @@ impl GraphStores {
 	pub fn append_source_usage(&self, scope: Option<&str>, id: &str, entry: &Json) -> Result<(), String> {
 		let _guard = self.locks.lock(LockKey::Graph(scope));
 		let files = self.files(scope)?;
-		let mut all = read_source_map(&files)?;
+		let mut all = self.read_source_map(&files)?;
 		let Some(source) = all.get_mut(id) else { return Ok(()) };
 		let seen = source["extractions"].items().iter().any(|run| run["startedAt"] == entry["startedAt"]);
 		if !seen && let Some(record) = source.as_obj_mut() {
@@ -172,7 +179,21 @@ impl GraphStores {
 				}
 			}
 		}
-		write_source_map(&files, all)
+		write_source_map(&files, all, &self.format_cache)
+	}
+
+	/// sources.json as a map of id to record. Anything unreadable is an empty map. A `__proto__` key
+	/// is lost, as in JS, where assigning it sets the prototype instead of a key.
+	fn read_source_map(&self, files: &GraphFiles) -> Result<Obj, String> {
+		self.assert_format(&files.format)?;
+		let parsed = fsx::read_json_or_set_aside(&files.sources).unwrap_or(Json::Null);
+		let mut map = Obj::new();
+		for (id, value) in entries(&parsed) {
+			if is_notes_source(value) && id != "__proto__" {
+				map.insert(id, value.clone());
+			}
+		}
+		Ok(map)
 	}
 
 	/// Drops a deleted space's parsed ledgers: nothing reads them again.
@@ -181,6 +202,7 @@ impl GraphStores {
 		for file in [&files.nodes, &files.chains, &files.sessions, &files.coverage, &files.sources, &files.format, &files.topics] {
 			self.cache.remove(file);
 		}
+		self.format_cache.remove(&files.format);
 	}
 }
 
@@ -253,8 +275,8 @@ fn stamped_version(file: &Path) -> Option<f64> {
 }
 
 /// Err when the family was written by a newer build. Never writes.
-fn assert_graph_format(file: &Path) -> Result<(), String> {
-	match stamped_version(file) {
+fn check_graph_version(version: Option<f64>) -> Result<(), String> {
+	match version {
 		Some(v) if v > CURRENT_GRAPH_FORMAT_VERSION as f64 => Err(format!(
 			"Graph data is stamped with format version {}, but this build understands only {CURRENT_GRAPH_FORMAT_VERSION}. This version of godspeed is older than your data. Update the app to open your graph.",
 			js_number(v)
@@ -264,30 +286,18 @@ fn assert_graph_format(file: &Path) -> Result<(), String> {
 }
 
 /// Writes the stamp with the family's first write; afterwards it does nothing.
-fn ensure_graph_format(file: &Path) -> Result<(), String> {
-	if stamped_version(file).is_some() {
+fn ensure_graph_format(file: &Path, cache: &FileCache<PathBuf, Option<f64>>) -> Result<(), String> {
+	if cache.load(file, file, || Some(stamped_version(file))).flatten().is_some() {
 		return Ok(());
 	}
 	let stamp = format!("{}\n", stringify_pretty(&json!({ "version": CURRENT_GRAPH_FORMAT_VERSION }), "\t"));
-	fsx::write_text_atomic(file, &stamp).map_err(|err| fsx::node_error_message(&err, "open", file))
+	fsx::write_text_atomic(file, &stamp).map_err(|err| fsx::node_error_message(&err, "open", file))?;
+	cache.remove(file);
+	Ok(())
 }
 
-/// sources.json as a map of id to record. Anything unreadable is an empty map. A `__proto__` key
-/// is lost, as in JS, where assigning it sets the prototype instead of a key.
-fn read_source_map(files: &GraphFiles) -> Result<Obj, String> {
-	assert_graph_format(&files.format)?;
-	let parsed = fsx::read_json_or_set_aside(&files.sources).unwrap_or(Json::Null);
-	let mut map = Obj::new();
-	for (id, value) in entries(&parsed) {
-		if is_notes_source(value) && id != "__proto__" {
-			map.insert(id, value.clone());
-		}
-	}
-	Ok(map)
-}
-
-fn write_source_map(files: &GraphFiles, map: Obj) -> Result<(), String> {
-	ensure_graph_format(&files.format)?;
+fn write_source_map(files: &GraphFiles, map: Obj, cache: &FileCache<PathBuf, Option<f64>>) -> Result<(), String> {
+	ensure_graph_format(&files.format, cache)?;
 	fsx::write_json_atomic(&files.sources, &Json::Obj(map))
 }
 
