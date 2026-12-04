@@ -17,8 +17,8 @@ use super::spans::{markdown_math_options, parse_mdast};
 use crate::kit::reg;
 use crate::look::ActiveLook as _;
 
-/// Where the bold spans and the inline objects (formulas, and the tags source marks are drawn
-/// from) of a source lie in it, in bytes.
+/// Where the bold spans and the objects (formulas, in a line or on their own lines, and the tags
+/// source marks are drawn from) of a source lie in it, in bytes.
 #[derive(Default)]
 pub(super) struct Marked {
 	/// Every bold span that is not in a heading, its `**` included.
@@ -26,10 +26,11 @@ pub(super) struct Marked {
 	pub(super) objects: Vec<Range<usize>>,
 }
 
-/// What `source` holds. The objects are looked for only when `with_objects`, which a text with no
-/// bold words is otherwise not parsed for.
+/// What `source` holds. The objects are looked for only when `with_objects`. A text that can hold
+/// nothing looked for is not parsed.
 pub(super) fn marked(source: &str, with_objects: bool) -> Marked {
 	let mut marked = Marked::default();
+	let with_objects = with_objects && (source.contains('$') || source.contains('<'));
 	if !with_objects && !source.contains("**") && !source.contains("__") {
 		return marked;
 	}
@@ -41,7 +42,7 @@ pub(super) fn marked(source: &str, with_objects: bool) -> Marked {
 		let at = || node.position().map(|at| at.start.offset..at.end.offset);
 		match node {
 			Node::Strong(_) if !in_heading => marked.bold.extend(at()),
-			Node::InlineMath(_) | Node::Html(_) => marked.objects.extend(at()),
+			Node::InlineMath(_) | Node::Math(_) | Node::Html(_) if with_objects => marked.objects.extend(at()),
 			_ => {}
 		}
 		let in_heading = in_heading || matches!(node, Node::Heading(_));
@@ -55,7 +56,7 @@ pub(super) fn find_tone(shown: bool, cx: &App) -> Hsla {
 	cx.look().tokens.status.soon.opacity(if shown { 0.6 } else { 0.25 })
 }
 
-/// What lies behind the inline objects of one text, by where they were written in its source. The
+/// What lies behind the objects of one text, by where they were written in its source. The
 /// text sets the bold spans and the objects Find found when a parse lands or Find moves, and the
 /// selection as it draws; its inline plug-ins read them while they draw.
 #[derive(Default)]
@@ -88,12 +89,19 @@ impl Bands {
 		self.0.lock().unwrap_or_else(PoisonError::into_inner).selected = selected;
 	}
 
-	/// The band for `node`, when it was written among bold words or Find found a place in it.
+	/// Whether Find found a place in `node`, and then whether it is the place Find shows.
+	pub(super) fn found(&self, node: &MarkdownNode) -> Option<bool> {
+		let at = node.source_range()?;
+		self.0.lock().unwrap_or_else(PoisonError::into_inner).found.iter().find(|(object, _)| *object == at).map(|(_, shown)| *shown)
+	}
+
+	/// The band for the inline `node`, when it was written among bold words or Find found a place
+	/// in it.
 	pub(super) fn band(&self, node: &MarkdownNode) -> Option<Band> {
 		let at = node.source_range()?;
+		let found = self.found(node);
 		let held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
 		let bold = held.bold.iter().any(|span| span.start <= at.start && at.end <= span.end);
-		let found = held.found.iter().find(|(object, _)| *object == at).map(|(_, shown)| *shown);
 		let selected = held.selected.as_ref().is_some_and(|selected| selected.start < at.end && at.start < selected.end);
 		(bold || found.is_some()).then_some(Band { bold, found, selected })
 	}
@@ -160,10 +168,10 @@ mod tests {
 
 	#[test]
 	fn formulas_and_tags_are_the_objects_and_are_looked_for_only_when_asked() {
-		let source = "At $t = 2$ it holds <lh-cite n=\"1\"/>.";
+		let source = "At $t = 2$ it holds <lh-cite n=\"1\"/>.\n\n$$\nx^2\n$$\n";
 		assert!(marked(source, false).objects.is_empty());
 		let mut objects: Vec<&str> = marked(source, true).objects.into_iter().map(|range| &source[range]).collect();
 		objects.sort_unstable();
-		assert_eq!(objects, vec!["$t = 2$", "<lh-cite n=\"1\"/>"]);
+		assert_eq!(objects, vec!["$$\nx^2\n$$", "$t = 2$", "<lh-cite n=\"1\"/>"]);
 	}
 }

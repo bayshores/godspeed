@@ -303,3 +303,21 @@ fn a_place_find_found_in_a_formula_lights_the_whole_formula_and_stronger_when_sh
 	settle(&mut cx, window);
 	assert!(bands(&mut cx).is_empty(), "the formula stays lit with Find closed");
 }
+
+#[test]
+fn a_place_find_found_in_a_formula_on_its_own_lines_or_in_a_source_mark_lights_it() {
+	let mut cx = headless::context();
+	let text = "Bayes' rule [[f_0123456789ab/p. 12/Week 6 slides.pdf]] holds.\n\n$$\nq^2 + 7\n$$\n\nDone.";
+	let (window, teacher, _) = open(&mut cx, text, 300.);
+	for (word, lit) in [("q^2", "txt:math".into()), ("[1]", gpui_kit::ElementId::from(("source-mark", 1_usize)))] {
+		assert_eq!(cx.update(|cx| teacher.update(cx, |teacher, cx| {
+			teacher.mark(word, cx);
+			teacher.found()
+		})), 1, "{word:?} is not found once");
+		settle(&mut cx, window);
+		let (bands, inside) = cx.update_window(window, |_, window, _| (window.find_all(reg("reading:band")), window.find_all(lit)[0].bounds())).unwrap();
+		assert_eq!(bands.len(), 1, "{word:?} lights {} things", bands.len());
+		let band = bands[0].bounds();
+		assert!(band.left() <= inside.left() && inside.right() <= band.right() && band.top() <= inside.top() + px(1.), "the band for {word:?} at {band:?} is not behind {inside:?}");
+	}
+}
