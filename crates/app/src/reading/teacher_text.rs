@@ -13,7 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Bounds, Context, Entity, EventEmitter, Hsla, Pixels, ScrollHandle, SharedString, StyleRefinement, Subscription, Task, TestSupportExt as _, Window, div, px};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
-use super::bold_mark::{BoldSpans, bold_source_ranges};
+use super::band::{Bands, find_tone, marked};
 use super::cite::{Source, SourceMarks, number_marks, whole_marks};
 use super::code_copy;
 use super::code_lines;
@@ -91,8 +91,8 @@ pub(crate) struct TeacherText {
 	found: Vec<Range<usize>>,
 	searched: usize,
 	at: Option<usize>,
-	/// The bold spans of the parsed source, for the formulas and source marks among them.
-	bold: Arc<BoldSpans>,
+	/// What lies behind the formulas and source marks among bold words and in Find's places.
+	bands: Arc<Bands>,
 	/// What the highlights were last made from: the parse, the band's and Find's colors and Find's
 	/// place. Setting them tells the view, which tells this text again, so the same ones are set once.
 	highlight_sig: Option<(RenderedText, Hsla, Hsla, Option<usize>)>,
@@ -153,7 +153,7 @@ impl TeacherText {
 			found: Vec::new(),
 			searched: 0,
 			at: None,
-			bold: Arc::default(),
+			bands: Arc::default(),
 			highlight_sig: None,
 			reveal,
 			_cursor_blink: Task::ready(()),
@@ -296,25 +296,30 @@ impl TeacherText {
 	fn highlight(&mut self, cx: &mut Context<Self>) {
 		let rendered = self.state.read(cx).rendered_text();
 		let tokens = &cx.look().tokens;
-		let (mark_bg, find_tone) = (tokens.surface.highlight, tokens.status.soon);
-		let sig = (rendered.clone(), mark_bg, find_tone, self.at);
+		let (mark_bg, find_ink) = (tokens.surface.highlight, tokens.status.soon);
+		let sig = (rendered.clone(), mark_bg, find_ink, self.at);
 		if self.highlight_sig.as_ref() == Some(&sig) {
 			return;
 		}
 		self.highlight_sig = Some(sig);
 		// The spans are read from the source this parse rendered, so they index it whatever has
 		// streamed in since.
-		let bold = bold_source_ranges(rendered.source());
-		let mut highlights: Vec<RangeHighlight> = bold.iter().filter_map(|span| rendered.range_for_source(span.clone())).map(|range| RangeHighlight::new(range, mark_bg)).collect();
-		self.bold.set(bold);
+		let marked = marked(rendered.source(), !self.found.is_empty());
+		let mut highlights: Vec<RangeHighlight> = marked.bold.iter().filter_map(|span| rendered.range_for_source(span.clone())).map(|range| RangeHighlight::new(range, mark_bg)).collect();
 		let at = self.at;
-		highlights.extend(
-			self.found
-				.iter()
-				.cloned()
-				.enumerate()
-				.map(|(place, range)| RangeHighlight::new(range, find_tone.opacity(if Some(place) == at { 0.6 } else { 0.25 }))),
-		);
+		highlights.extend(self.found.iter().cloned().enumerate().map(|(place, range)| RangeHighlight::new(range, find_tone(Some(place) == at, cx))));
+		// A place in a formula's or a source mark's text shows as the whole of it lit.
+		let found_objects = marked
+			.objects
+			.into_iter()
+			.filter_map(|object| {
+				let shown = rendered.range_for_source(object.clone())?;
+				let mut places = self.found.iter().enumerate().filter(|(_, place)| place.start < shown.end && shown.start < place.end).map(|(place, _)| Some(place) == at).peekable();
+				places.peek()?;
+				Some((object, places.any(|is_shown| is_shown)))
+			})
+			.collect();
+		self.bands.set(marked.bold, found_objects);
 		if let Err(err) = self.state.update(cx, |state, cx| state.set_range_highlights(highlights, cx)) {
 			eprintln!("[reading] find could not mark its places: {err:?}");
 		}
@@ -353,7 +358,7 @@ impl Render for TeacherText {
 		let (owner, numbered) = (cx.entity_id().as_u64(), self.numbered);
 		// The size of the text this passage lies in, which inline code and the cursor are sized from.
 		let body = window.text_style().font_size.to_pixels(window.rem_size());
-		self.bold.select(self.state.read(cx).selected_source_range());
+		self.bands.select(self.state.read(cx).selected_source_range());
 		let view = with_math(
 			TextView::new(&self.state)
 				.style(prose_view_style(self.numbered, cx))
@@ -363,12 +368,12 @@ impl Render for TeacherText {
 				.inline_code_style(code_lines::inline_style(cx.look().tokens.surface.hover, body))
 				.code_block_actions(move |block, window, cx| div().relative().child(code_copy::actions(owner, block, window, cx)).children(numbered.then(|| code_lines::numbers(block, window, cx)).flatten())),
 			&self.math,
-			&self.bold,
+			&self.bands,
 			Some(self.width.clone()),
 			owner,
 		);
 		let view = view
-			.plugin(SourceMarks { opened: self.marks.clone(), bold: self.bold.clone() })
+			.plugin(SourceMarks { opened: self.marks.clone(), bands: self.bands.clone() })
 			.plugin(MermaidDiagram::new(owner, cx.weak_entity(), self.width.clone(), self.finished));
 		let view = match self.reveal.clone() {
 			Some(reveal) => view.on_reveal(move |bounds, window, cx| reveal(bounds, window, cx)),

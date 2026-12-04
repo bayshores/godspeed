@@ -11,7 +11,7 @@ use gpui_kit::{App, TestSupportExt as _, Window, div, px, relative};
 use gs_core::messages::citations::{CiteMark, replace_cite_marks};
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::bold_mark::{BoldSpans, on_bold_band};
+use super::band::{Bands, on_band};
 use crate::look::ActiveLook as _;
 use crate::motion::{self, Travel};
 
@@ -80,11 +80,11 @@ pub(crate) fn whole_marks(text: &str) -> &str {
 }
 
 /// Draws each numbered tag as a borderless superscript `font-ui` number (`0.7em`) in `active_spot`,
-/// on the highlighter band where it lies in one of `bold`'s spans. A clicked one sends its number
+/// on the band `bands` holds for it. A clicked one sends its number
 /// to `opened`.
 pub(crate) struct SourceMarks {
 	pub(crate) opened: UnboundedSender<usize>,
-	pub(crate) bold: Arc<BoldSpans>,
+	pub(crate) bands: Arc<Bands>,
 }
 
 impl MarkdownPlugin for SourceMarks {
@@ -144,7 +144,7 @@ impl MarkdownPlugin for SourceMarks {
 				}
 			});
 		let outer = div().ml(px(1.)).h(px(outer_h)).flex().items_start().child(mark);
-		Some(on_bold_band(outer, px(outer_h), px(outer_h - 1.), self.bold.band(node), context, window, cx))
+		Some(on_band(outer, px(outer_h), px(outer_h - 1.), self.bands.band(node), context, window, cx))
 	}
 }
 
