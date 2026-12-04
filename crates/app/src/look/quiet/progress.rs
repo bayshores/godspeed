@@ -122,7 +122,7 @@ pub(crate) fn progress(model: &ProgressModel, room: Room, window: &mut Window, c
 		.overflow_y_scroll()
 		.track_scroll(&scroll)
 		// The scrollbar's gutter beside the region comes out of the right side, so the content stays centered.
-		.child(v_flex().w_full().pl(side).pr(side - px(SCROLL_GUTTER)).pt(px(TOP)).pb(page_end).children(page))
+		.child(v_flex().id(reg("progress:content")).w_full().pl(side).pr(side - px(SCROLL_GUTTER)).pt(px(TOP)).pb(page_end).children(page).test_support())
 		.child(corner_room::foot(cx))
 		.test_support();
 	let end_room = EndRoom { top: px(TOP), bottom: page_end + corner_room::height(cx) };
