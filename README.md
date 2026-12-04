@@ -36,7 +36,7 @@ Homework mode gives hints but won't hand you the answer, and there are mock exam
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/assets/home.png" alt="Home in godspeed: the next deadline with a Study button, the week of deadlines, spaces and unfinished lessons"></td>
+    <td width="50%"><img src="docs/assets/home.png" alt="Home in godspeed: the next deadline with its Continue key, the week of deadlines, spaces and unfinished lessons"></td>
     <td width="50%"><img src="docs/assets/progress.png" alt="Progress for a space: the Continue card for your newest unfinished lesson, the next deadline, lesson history and fact squares"></td>
   </tr>
   <tr>
