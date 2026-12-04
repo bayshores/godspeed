@@ -213,6 +213,16 @@ jobs:
           cargo build -p gs-app
           cargo clippy -p gs-app --all-targets -- -D warnings
           cargo clippy -p gs-app --bins -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
+      # A test that passes on the Mac can fail on Windows (a path joined with a backslash). Without
+      # this step only a release run would find that.
+      - name: The gpui app's tests (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 25
+        run: |
+          npm ci
+          node scripts/fetch-model.mjs
+          node scripts/fetch-pdfium.mjs
+          cargo test -p gs-app
 
   # The gpui app's tests and its layout check, on the Mac.
   window:

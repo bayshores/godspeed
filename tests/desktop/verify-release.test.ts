@@ -347,6 +347,12 @@ describe("release gate: workflow wiring", () => {
 		assert.ok(ci.includes(`--key "${key}"`), `ci.yml should look for the cache key ${key}`);
 	});
 
+	it("is not the first run to test the app on Windows: CI's desktop job tests it there too", () => {
+		const ci: any = yaml.load(fs.readFileSync(path.join(repoRoot, ".github", "workflows", "ci.yml"), "utf8"));
+		const tests = ci.jobs.desktop.steps.find((step: any) => /cargo test -p gs-app/.test(step.run ?? ""));
+		assert.equal(tests?.if, "runner.os == 'Windows'");
+	});
+
 	it("never publishes, and uploads only on tag pushes", () => {
 		const text = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "release.yml"), "utf8");
 		assert.doesNotMatch(text, /draft:\s*false|--draft=false|gh release edit|updateRelease\(\{[^}]*draft/);
