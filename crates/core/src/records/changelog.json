@@ -1,5 +1,14 @@
 [
 	{
+		"version": "0.6.86",
+		"date": "2026-12-04",
+		"changes": [
+			"Scrolling is much smoother across Progress, Files, Graph, Deadlines and Study, especially in spaces with lots of topics or files.",
+			"On Progress, the side column stays pinned in place while you scroll, and clicking an active sliding tab keeps its look clean.",
+			"When you use Find inside a lesson and a match sits inside a formula or source mark, the whole formula or mark now lights up cleanly."
+		]
+	},
+	{
 		"version": "0.6.85",
 		"date": "2026-12-03",
 		"changes": [
