@@ -91,7 +91,13 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 				(false, false) => tones.rest,
 			};
 			let base_fill = motion::to("fill", target, mv, Travel::Tone, window, cx);
-			let mixed = if plate || input.kind.is_tile() { base_fill } else { base_fill.interpolate(&tones.pressed, sink) };
+			// A picked key whose fill is drawn by a sliding surface behind it must stay
+			// transparent while pressed, or opaque `tones.pressed` covers the sliding fill.
+			let mixed = if plate || input.kind.is_tile() || (input.picked && input.slid) {
+				base_fill
+			} else {
+				base_fill.interpolate(&tones.pressed, sink)
+			};
 			mixed.opacity(share)
 		};
 		KeyFrame { fill, sink, lift, hover_t }
@@ -130,5 +136,59 @@ pub(super) fn rank_backdrops(input: &RankInput<'_>, frame: &KeyFrame, cx: &App) 
 			sweep.into_iter().collect()
 		}
 		_ => Vec::new(),
+	}
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+	use std::cell::Cell;
+	use std::rc::Rc;
+	use std::time::Duration;
+
+	use gpui_kit::test::TestWindowExt as _;
+	use gpui_kit::{Context, Hsla, Render, size};
+
+	use super::*;
+	use crate::kit::ctl;
+
+	fn sample_fill(kind: KeyKind, picked: bool, slid: bool, over: bool, pressed_down: bool) -> Hsla {
+		struct Probe {
+			kind: KeyKind,
+			picked: bool,
+			slid: bool,
+			over: bool,
+			pressed_down: bool,
+			seen: Rc<Cell<Hsla>>,
+		}
+		impl Render for Probe {
+			fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+				let id = ctl("test", "rank-probe");
+				let input = RankInput { id: &id, kind: self.kind, picked: self.picked, slid: self.slid, small: false, fill_share: 1., custom_fill: None };
+				let frame = animate_key(&input, self.over, self.pressed_down, window, cx);
+				self.seen.set(frame.fill);
+				div().size_full()
+			}
+		}
+		let mut cx = crate::headless::context();
+		let seen = Rc::new(Cell::new(Hsla::default()));
+		let out = seen.clone();
+		let (window, _) = crate::headless::open(&mut cx, size(px(200.), px(80.)), |_, cx| cx.new(|_| Probe { kind, picked, slid, over, pressed_down, seen: out }));
+		for _ in 0..20 {
+			cx.background_executor.advance_clock(Duration::from_millis(20));
+			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		}
+		seen.get()
+	}
+
+	#[test]
+	fn pressing_a_picked_sliding_key_keeps_its_fill_transparent() {
+		let bar_lit_pressed = sample_fill(KeyKind::Bar, true, true, true, true);
+		assert!(bar_lit_pressed.a < 0.01, "a pressed lit top-bar tab must stay transparent over its sliding fill, got alpha {}", bar_lit_pressed.a);
+
+		let flat_lit_pressed = sample_fill(KeyKind::Flat, true, true, true, true);
+		assert!(flat_lit_pressed.a < 0.01, "a pressed picked sliding choice/row must stay transparent over its sliding fill, got alpha {}", flat_lit_pressed.a);
+
+		let bar_unlit_pressed = sample_fill(KeyKind::Bar, false, false, true, true);
+		assert!(bar_unlit_pressed.a > 0.9, "an unlit bar tab must still paint its pressed fill, got alpha {}", bar_unlit_pressed.a);
 	}
 }

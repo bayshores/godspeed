@@ -45,6 +45,8 @@ pub(crate) struct PopupPhase {
 	pub(crate) open: bool,
 	pub(crate) opened: Option<Moment>,
 	pub(crate) closing: Option<Moment>,
+	/// Monotonic count of opens so lazy pop-up bodies reset per-open state without an eager `on_open` hook.
+	pub(crate) open_gen: u64,
 }
 
 impl PopupPhase {
@@ -69,6 +71,7 @@ pub(crate) struct PopupState {
 	open: bool,
 	opened: Option<Moment>,
 	closing: Option<Moment>,
+	open_gen: u64,
 	focus: FocusHandle,
 	back_to: Option<FocusHandle>,
 	on_open: Option<OnAction>,
@@ -76,7 +79,7 @@ pub(crate) struct PopupState {
 
 impl PopupState {
 	fn new(cx: &mut App) -> PopupState {
-		PopupState { open: false, opened: None, closing: None, focus: cx.focus_handle(), back_to: None, on_open: None }
+		PopupState { open: false, opened: None, closing: None, open_gen: 0, focus: cx.focus_handle(), back_to: None, on_open: None }
 	}
 
 	pub(crate) fn is_open(&self) -> bool {
@@ -96,6 +99,7 @@ impl PopupState {
 		}
 		self.back_to = window.focused(cx);
 		self.open = true;
+		self.open_gen = self.open_gen.wrapping_add(1);
 		self.opened = Some(Moment::now(cx));
 		self.closing = None;
 		window.focus(&self.focus, cx);
@@ -150,12 +154,23 @@ struct PopupRegistry(HashMap<SharedString, (WeakEntity<PopupState>, gpui_kit::En
 
 impl Global for PopupRegistry {}
 
+/// Prune dead weak popup handles lazily once the registry reaches this size.
+const REGISTRY_PRUNE_AT: usize = 64;
+
 fn register(id: &SharedString, state: &Entity<PopupState>, parent: gpui_kit::EntityId, cx: &mut App) {
 	if !cx.has_global::<PopupRegistry>() {
 		cx.set_global(PopupRegistry::default());
 	}
 	let registry = cx.global_mut::<PopupRegistry>();
-	registry.0.retain(|_, (weak, _)| weak.upgrade().is_some());
+	if let Some(entry) = registry.0.get_mut(id.as_ref()) {
+		if entry.0.entity_id() != state.entity_id() || entry.1 != parent {
+			*entry = (state.downgrade(), parent);
+		}
+		return;
+	}
+	if registry.0.len() >= REGISTRY_PRUNE_AT {
+		registry.0.retain(|_, (weak, _)| weak.upgrade().is_some());
+	}
 	registry.0.insert(id.clone(), (state.downgrade(), parent));
 }
 
@@ -213,6 +228,24 @@ pub(crate) struct HostSpec {
 	pub(crate) on_key: Option<OnKey>,
 }
 
+fn popup_motion(hang: bool, anchor: Anchor, phase: PopupPhase, window: &mut Window, cx: &App) -> (f32, Pixels) {
+	if hang {
+		return (1., px(0.));
+	}
+	let pop = cx.look().moves.pop;
+	match (phase.open, phase.opened, phase.closing) {
+		(true, Some(opened), _) => (
+			opened.at(pop.enter, Duration::ZERO, Travel::Tone, window, cx),
+			travel_offset(anchor, pop.travel, opened.at(pop.enter, Duration::ZERO, Travel::Place, window, cx)),
+		),
+		(false, _, Some(closing)) => (
+			1. - closing.at(pop.leave, Duration::ZERO, Travel::Tone, window, cx),
+			travel_offset(anchor, pop.travel, 1. - closing.at(pop.leave, Duration::ZERO, Travel::Place, window, cx)),
+		),
+		_ => (1., px(0.)),
+	}
+}
+
 /// Anchors a pop-up surface to `trigger`, owning open/leave motion, focus capture and return, Esc
 /// and outside press. `body` receives `(control, phase, window, cx)`.
 pub(crate) fn host<T>(
@@ -230,15 +263,17 @@ where
 	register(&spec.id, &state, parent, cx);
 	let pop = cx.look().moves.pop;
 	let gone = state.read(cx).closing.is_some_and(|closing| closing.at(pop.leave, Duration::ZERO, Travel::Tone, window, cx) >= 1.);
-	state.update(cx, |state, _| {
-		state.on_open = spec.on_open;
-		if gone {
-			state.closing = None;
-		}
-	});
-	let (is_open, opened, closing, focus) = {
+	if gone || spec.on_open.is_some() || state.read(cx).on_open.is_some() {
+		state.update(cx, |state, _| {
+			state.on_open = spec.on_open;
+			if gone {
+				state.closing = None;
+			}
+		});
+	}
+	let (is_open, opened, closing, open_gen, focus) = {
 		let state = state.read(cx);
-		(state.open, state.opened, state.closing, state.focus_handle())
+		(state.open, state.opened, state.closing, state.open_gen, state.focus_handle())
 	};
 	let selected = trigger.is_selected() || is_open;
 	let trigger = trigger.selected(selected);
@@ -266,22 +301,8 @@ where
 	if !is_open && closing.is_none() {
 		return popup.into_any_element();
 	}
-	let phase = PopupPhase { open: is_open, opened, closing };
-	let (opacity, offset_y) = if spec.hang {
-		(1., px(0.))
-	} else {
-		match (is_open, opened, closing) {
-			(true, Some(opened), _) => (
-				opened.at(pop.enter, Duration::ZERO, Travel::Tone, window, cx),
-				travel_offset(anchor, pop.travel, opened.at(pop.enter, Duration::ZERO, Travel::Place, window, cx)),
-			),
-			(false, _, Some(closing)) => (
-				1. - closing.at(pop.leave, Duration::ZERO, Travel::Tone, window, cx),
-				travel_offset(anchor, pop.travel, 1. - closing.at(pop.leave, Duration::ZERO, Travel::Place, window, cx)),
-			),
-			_ => (1., px(0.)),
-		}
-	};
+	let phase = PopupPhase { open: is_open, opened, closing, open_gen };
+	let (opacity, offset_y) = popup_motion(spec.hang, anchor, phase, window, cx);
 	// Not yet sized, a floating pop-up cannot pick its side, so it may lie over its key for this one
 	// frame: it is drawn unseen until the next, once the Kit has measured it.
 	let opacity = if spec.hang || sized {

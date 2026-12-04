@@ -109,48 +109,60 @@ pub(super) struct LessonMenuSpec<'a> {
 /// Markdown, Move to another space, and Delete.
 pub(super) fn lesson_more_menu(model: &ProgressModel, spec: LessonMenuSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let trigger = keys::quiet(PAGE, spec.thing, "More", cx).small();
-	let (p_ren, id_ren, title_ren) = (model.page.clone(), spec.chat_id.clone(), spec.title.clone());
-	let (p_exp, id_exp) = (model.page.clone(), spec.chat_id.clone());
-	let (p_mov, id_mov, title_mov) = (model.page.clone(), spec.chat_id.clone(), spec.title.clone());
-	let (p_del, id_del, title_del) = (model.page.clone(), spec.chat_id.clone(), spec.title.clone());
-	let items = vec![
-		MenuItem {
-			id: "lesson-rename".into(),
-			square: None,
-			label: "Rename".into(),
-			end: None,
-			danger: false,
-			on_pick: Rc::new(move |window, cx| p_ren.update(cx, |p, cx| p.start_rename(id_ren.clone(), title_ren.clone(), window, cx))),
+	let page = model.page.clone();
+	let chat_id = spec.chat_id.clone();
+	let title = spec.title.clone();
+	let menu_el = menu::menu_lazy(
+		SharedString::from(spec.menu_id.to_owned()),
+		trigger,
+		Anchor::TopRight,
+		move || {
+			let (p_ren, id_ren, title_ren) = (page.clone(), chat_id.clone(), title.clone());
+			let (p_exp, id_exp) = (page.clone(), chat_id.clone());
+			let (p_mov, id_mov, title_mov) = (page.clone(), chat_id.clone(), title.clone());
+			let (p_del, id_del, title_del) = (page, chat_id, title);
+			vec![
+				MenuItem {
+					id: "lesson-rename".into(),
+					square: None,
+					label: "Rename".into(),
+					end: None,
+					danger: false,
+					on_pick: Rc::new(move |window, cx| p_ren.update(cx, |p, cx| p.start_rename(id_ren.clone(), title_ren.clone(), window, cx))),
+				},
+				MenuItem {
+					id: "lesson-export".into(),
+					square: None,
+					label: "Export as Markdown".into(),
+					end: None,
+					danger: false,
+					on_pick: Rc::new(move |_, cx| p_exp.update(cx, |p, cx| p.export_lesson(id_exp.clone(), cx))),
+				},
+				MenuItem {
+					id: "lesson-move".into(),
+					square: None,
+					label: "Move to another space".into(),
+					end: None,
+					danger: false,
+					on_pick: Rc::new(move |window, cx| p_mov.update(cx, |p, cx| p.open_move_lesson(id_mov.clone(), title_mov.clone(), window, cx))),
+				},
+				MenuItem {
+					id: "lesson-delete".into(),
+					square: None,
+					label: "Delete".into(),
+					end: None,
+					danger: true,
+					on_pick: Rc::new(move |window, cx| p_del.update(cx, |p, cx| p.open_delete_lesson(id_del.clone(), title_del.clone(), window, cx))),
+				},
+			]
 		},
-		MenuItem {
-			id: "lesson-export".into(),
-			square: None,
-			label: "Export as Markdown".into(),
-			end: None,
-			danger: false,
-			on_pick: Rc::new(move |_, cx| p_exp.update(cx, |p, cx| p.export_lesson(id_exp.clone(), cx))),
-		},
-		MenuItem {
-			id: "lesson-move".into(),
-			square: None,
-			label: "Move to another space".into(),
-			end: None,
-			danger: false,
-			on_pick: Rc::new(move |window, cx| p_mov.update(cx, |p, cx| p.open_move_lesson(id_mov.clone(), title_mov.clone(), window, cx))),
-		},
-		MenuItem {
-			id: "lesson-delete".into(),
-			square: None,
-			label: "Delete".into(),
-			end: None,
-			danger: true,
-			on_pick: Rc::new(move |window, cx| p_del.update(cx, |p, cx| p.open_delete_lesson(id_del.clone(), title_del.clone(), window, cx))),
-		},
-	];
+		window,
+		cx,
+	);
 	div()
 		.flex_none()
 		.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-		.child(menu::menu(SharedString::from(spec.menu_id.to_owned()), trigger, Anchor::TopRight, items, window, cx))
+		.child(menu_el)
 		.into_any_element()
 }
 
@@ -226,11 +238,11 @@ fn outcome_color(outcome: Outcome, cx: &App) -> Hsla {
 }
 
 /// A finished lesson's detail: its title with a close key, its day and how many questions it
-/// asked, each question with how it went, and its keys. Beside the list (`beside`, the most it may
-/// take of the page's height) it scrolls on its own past that height, so its top stays in sight;
-/// on a narrow page "Back" stands above it and the page scrolls it.
-pub(super) fn detail_view(model: &ProgressModel, detail: &Detail, beside: Option<Pixels>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let narrow = beside.is_none();
+/// asked, each question with how it went, and its keys. Beside the list (`beside` true) it lives
+/// in the pinned side column (which scrolls on its own past the window height); on a narrow page
+/// "Back" stands above it and the page scrolls it.
+pub(super) fn detail_view(model: &ProgressModel, detail: &Detail, beside: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+	let narrow = !beside;
 	let menu_id = format!("progress-detail-more:{}", detail.chat_id);
 	let more = lesson_more_menu(model, LessonMenuSpec { chat_id: &detail.chat_id, title: &detail.title, menu_id: &menu_id, thing: "detail-more" }, window, cx);
 	let tokens = &cx.look().tokens;
@@ -276,18 +288,15 @@ pub(super) fn detail_view(model: &ProgressModel, detail: &Detail, beside: Option
 		.child(Words::new(detail.line.clone(), Role::Body, tokens.text.two).named(PAGE, "detail-line"))
 		.child(v_flex().w_full().gap(px(10.)).children(questions))
 		.child(keys.pt(px(8.)));
-	let detail = sheet(model.has_space.then_some(model.space.color_index), cx)
+	sheet(model.has_space.then_some(model.space.color_index), cx)
 		.id(reg("progress:detail"))
 		.w_full()
 		.px(px(24.))
 		.pt(px(20.))
 		.pb(px(24.))
 		.child(body)
-		.test_support();
-	match beside {
-		Some(most) => div().id(reg("scroll:progress:detail")).w_full().max_h(most).overflow_y_scroll().child(detail).test_support().into_any_element(),
-		None => detail.into_any_element(),
-	}
+		.test_support()
+		.into_any_element()
 }
 
 /// A question's verdict mark (a check, a cross, or a dash for "Didn't know") and its first line.

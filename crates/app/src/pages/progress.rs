@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, WeakEntity};
+use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, WeakEntity, point, px};
 use gs_core::study::progress::TopicStatus;
 
 use super::home::{Meter, SpaceRef};
@@ -37,8 +37,10 @@ pub(crate) struct ProgressPage {
 	pub(super) detail: Option<SharedString>,
 	/// When the detail last opened, closed or turned to another lesson, for its move.
 	detail_changed: Option<Moment>,
-	/// How far the page is scrolled.
+	/// How far the page (or its record column when side by side) is scrolled.
 	scroll: ScrollHandle,
+	/// How far the side column is scrolled independently when side by side.
+	side_scroll: ScrollHandle,
 	/// Lesson More menu actions, inline rename, Move/Delete/NotePreview dialogs.
 	pub(crate) actions: ProgressActions,
 }
@@ -56,6 +58,7 @@ impl ProgressPage {
 			detail: None,
 			detail_changed: None,
 			scroll: ScrollHandle::new(),
+			side_scroll: ScrollHandle::new(),
 			actions: ProgressActions::default(),
 		}
 	}
@@ -129,6 +132,7 @@ impl ProgressPage {
 	pub(crate) fn pick_lesson(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
 		self.detail = if self.detail.as_ref() == Some(&chat_id) { None } else { Some(chat_id) };
 		self.detail_changed = Some(Moment::now(cx));
+		self.side_scroll.set_offset(point(px(0.), px(0.)));
 		cx.notify();
 	}
 
@@ -143,6 +147,7 @@ impl ProgressPage {
 	pub(crate) fn close_detail(&mut self, cx: &mut Context<Self>) {
 		self.detail = None;
 		self.detail_changed = Some(Moment::now(cx));
+		self.side_scroll.set_offset(point(px(0.), px(0.)));
 		cx.notify();
 	}
 }
@@ -181,6 +186,7 @@ pub(crate) struct ProgressModel {
 	pub(crate) ticks: Ticks,
 	pub(crate) detail_changed: Option<Moment>,
 	pub(crate) scroll: ScrollHandle,
+	pub(crate) side_scroll: ScrollHandle,
 	pub(crate) shown: Read<Shown>,
 }
 
@@ -392,8 +398,8 @@ impl ProgressModel {
 				Read::Ready(progress) => Read::Ready(shown_no_space(progress, &kept, edits, now_ms)),
 			},
 		};
-		let (ticks, detail_changed, scroll) = (feed.ticks().clone(), state.detail_changed, state.scroll.clone());
-		ProgressModel { frame, page, space, has_space, open_spaces, teacher, ticks, detail_changed, scroll, shown }
+		let (ticks, detail_changed, scroll, side_scroll) = (feed.ticks().clone(), state.detail_changed, state.scroll.clone(), state.side_scroll.clone());
+		ProgressModel { frame, page, space, has_space, open_spaces, teacher, ticks, detail_changed, scroll, side_scroll, shown }
 	}
 }
 

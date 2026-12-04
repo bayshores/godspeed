@@ -131,6 +131,11 @@ too_many_lines = "deny"
 [profile.dev]
 panic = "unwind"
 
+# Skip debug symbols for third-party libraries so dev builds link faster and CI's Rust caches stay
+# under GitHub's 10 GB limit. Workspace crates keep debug info.
+[profile.dev.package."*"]
+debug = 0
+
 # A class's search index is megabytes of JSON and vectors, rewritten on every file change.
 # Unoptimized, that write takes a quarter second, so these crates are optimized in dev builds too.
 [profile.dev.package.gs-json]
@@ -162,10 +167,12 @@ opt-level = 3
 [profile.dev.package.taffy]
 opt-level = 3
 
+# Thin LTO over 16 units: fat LTO in one unit needs about 8 GB to link gs-app, more than GitHub's
+# 7 GB Mac runners have, and builds several times slower.
 [profile.release]
 panic = "unwind"
-lto = "fat"
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 # The shipped binaries carry no symbols; the line tables go to a separate file (.dSYM, .pdb, .dwp)
 # that the release job keeps, so a crash log can still be read.
 strip = true

@@ -19,8 +19,8 @@
  *   latest.yml, latest-linux.yml       Electron on Windows and Linux: the last Electron release
  *                                      (crates/app/package/release/legacy-*.yml) plus `newApp: <v>`
  *
- * Draft selection fails closed and matches the way the draft job does: tag_name equals the tag
- * ("v0.6.0") or the bare version ("0.6.0"). Zero matches, two or more, or a published match fail.
+ * Draft selection fails closed: tag_name equals the tag ("v0.6.0") or the bare version ("0.6.0").
+ * The draft job has by then given a draft that lost its tag ("untagged-...") the tag back. Zero matches, two or more, or a published match fail.
  *
  * CLI (cwd = the checked-out tag revision):
  *   tsx scripts/verify-release.ts select <releases.json> --tag <tag>

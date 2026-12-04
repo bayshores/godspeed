@@ -69,8 +69,10 @@ pub(crate) fn page_title(page: &str, thing: &str, text: impl Into<SharedString>,
 		.into_any_element()
 }
 
+/// Stored picked-tab horizontal geometry `(origin.x, width, color)` so vertical scrolling never
+/// mutates tab marks or requests redundant refreshes.
 #[derive(Default)]
-struct PickedTabMarks(RefCell<HashMap<SharedString, (Bounds<Pixels>, Hsla)>>);
+struct PickedTabMarks(RefCell<HashMap<SharedString, (Pixels, Pixels, Hsla)>>);
 
 impl Global for PickedTabMarks {}
 
@@ -86,14 +88,15 @@ fn tab_group_key(page: &str, thing: &str) -> SharedString {
 
 fn record_picked_tab(group: &SharedString, bounds: Bounds<Pixels>, color: Hsla, window: &mut Window, cx: &App) {
 	let Some(marks) = cx.try_global::<PickedTabMarks>() else { return };
+	let mark = (bounds.origin.x, bounds.size.width, color);
 	let mut map = marks.0.borrow_mut();
-	if map.get(group) != Some(&(bounds, color)) {
-		map.insert(group.clone(), (bounds, color));
+	if map.get(group) != Some(&mark) {
+		map.insert(group.clone(), mark);
 		window.refresh();
 	}
 }
 
-fn picked_tab_mark(group: &str, cx: &App) -> Option<(Bounds<Pixels>, Hsla)> {
+fn picked_tab_mark(group: &str, cx: &App) -> Option<(Pixels, Pixels, Hsla)> {
 	cx.try_global::<PickedTabMarks>()?.0.borrow().get(group).copied()
 }
 
@@ -111,27 +114,27 @@ impl RenderOnce for SlidingTabRule {
 		}
 		let border = cx.look().tokens.surface.border;
 		let mv = cx.look().moves.fill;
-		let row_origin = window
-			.use_keyed_state(gpui_kit::ElementId::Name(format!("tab-row-origin:{}", self.group).into()), cx, |_, _| Rc::new(Cell::new(None::<gpui_kit::Point<Pixels>>)))
+		let row_x = window
+			.use_keyed_state(gpui_kit::ElementId::Name(format!("tab-row-origin:{}", self.group).into()), cx, |_, _| Rc::new(Cell::new(None::<Pixels>)))
 			.read(cx)
 			.clone();
-		let origin_val = row_origin.get();
-		let bar = origin_val.zip(picked_tab_mark(&self.group, cx)).map(|(origin, (bounds, color))| {
-			let rel_x = bounds.origin.x - origin.x;
+		let origin_x = row_x.get();
+		let bar = origin_x.zip(picked_tab_mark(&self.group, cx)).map(|(origin_x, (tab_x, tab_w, color))| {
+			let rel_x = tab_x - origin_x;
 			window.with_element_namespace(gpui_kit::ElementId::Name(format!("tab-underline:{}", self.group).into()), |window| {
 				let left = motion::to("x", rel_x, mv, Travel::Place, window, cx);
-				let width = motion::to("w", bounds.size.width, mv, Travel::Place, window, cx);
+				let width = motion::to("w", tab_w, mv, Travel::Place, window, cx);
 				let tone = motion::to("tone", color, mv, Travel::Tone, window, cx);
 				div().absolute().left(left).bottom_0().w(width).h(self.bar_h).bg(tone)
 			})
 		});
-		let origin_slot = row_origin;
+		let origin_slot = row_x;
 		div()
 			.relative()
 			.w_full()
 			.on_prepaint(move |bounds, window, _| {
-				if origin_slot.get() != Some(bounds.origin) {
-					origin_slot.set(Some(bounds.origin));
+				if origin_slot.get() != Some(bounds.origin.x) {
+					origin_slot.set(Some(bounds.origin.x));
 					window.refresh();
 				}
 			})

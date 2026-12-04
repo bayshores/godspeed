@@ -5,6 +5,8 @@
 //! - Responsive 2-column body (left: AboutSheet, HomeworkCard, CoversSheet; right: PathSheet with
 //!   day-by-day ramp & Mocks + MockBox, plus DeadlineLessonsCard when there are 2+ lessons).
 
+use std::rc::Rc;
+
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
@@ -16,7 +18,6 @@ use crate::kit::corner_room;
 use crate::frame::{Frame, go_to};
 use crate::kit::deadlines::cards::{BlockSize, about_sheet, deadline_block, deadline_lessons_card, homework_card};
 use crate::kit::deadlines::covers::{CoversSpec, covers_sheet};
-use crate::kit::deadlines::material::deadline_material;
 use crate::kit::deadlines::model::{DETAIL_PAGE, is_overdue, progress_words, request_doing, request_failed_line, when_line};
 use crate::kit::deadlines::path_mocks::{PathSpec, path_sheet};
 use crate::kit::keys::{self, KeyKind};
@@ -45,7 +46,7 @@ pub(crate) struct DeadlineDetailModel {
 }
 
 struct DetailSnap {
-	record: Read<Option<DeadlineDetailData>>,
+	record: Read<Option<Rc<DeadlineDetailData>>>,
 	about_md: Option<Entity<TeacherText>>,
 	show_left_out: bool,
 	saving: bool,
@@ -136,7 +137,8 @@ fn request_banner(model: &DeadlineDetailModel, kind: RequestKind, cx: &App) -> A
 
 fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: &DetailSnap, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let past = is_overdue(&detail.deadline, model.now_ms);
-	let material = deadline_material(&detail.files, &detail.deadline, &detail.all_deadlines, &detail.coverage);
+	let material_rc = model.page.read(cx).cached_material(detail);
+	let material = material_rc.as_ref();
 	let requesting = snap.request_busy || detail.request.running.is_some();
 	let ask_ref = snap.ask_error.as_ref().map(|(k, m)| (*k, m.as_ref()));
 
@@ -169,7 +171,7 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 				space_id: &detail.space_id,
 				color_index: model.color_index,
 				deadline: &detail.deadline,
-				material: &material,
+				material,
 				teacher_name: &model.teacher,
 				show_left_out: snap.show_left_out,
 				saving: snap.saving,
@@ -191,7 +193,7 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 			progress: &detail.progress,
 			today: &detail.today,
 			tallies: &detail.topic_tallies,
-			material: &material,
+			material,
 			past,
 			teacher_name: &model.teacher,
 			requesting,

@@ -29,6 +29,7 @@ The reviewer is a fresh agent: one that did not write the change and was not tol
 | A check dodged | A copy changed slightly so the copy check passes. A name added to a list of exceptions, or a `Ratchet:` line, whose reason would fit any change, or says it will be fixed elsewhere or later. An `#[expect]` whose reason restates the lint. A test weakened so it passes. | Would the reason still hold for the next agent who wants the same exception? |
 | Merged by force | Two facts that share a value by chance, joined so the copy check passes. A cast or a conversion at the use is a sign. | If one of them changes, should the other? |
 | A check that misses its target | A new or changed check whose reader is fooled by a real case of this repo: a test module near the top of a file, an item with the same name in another file, a phase named by a letter. Or its row in [checks.md](checks.md) says more than it sees. | Which real file would slip past it? Does its own test case cover that file's shape? |
+| Per-scroll-frame work | Sorting, filtering, date parsing, cloning whole page records, shaping text or building closed menus inside `render` or `on_prepaint` on every scroll tick; calling `window.refresh()` from `on_prepaint` when only `bounds.origin.y` moved; painting unlayered grids or long uncached lists without caching. | Does scrolling this page re-run this work on every tick? Can it be cached by data version, deferred until open, or measured once? |
 
 ## Not the reviewer's job
 

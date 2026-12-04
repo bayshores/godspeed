@@ -23,6 +23,7 @@ use crate::kit::meters::{meter, problem_color};
 use crate::kit::pencil::{PRINT_DURATION_MS, print_reveal_share};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::pixel::{self, SheetEdge};
+use crate::kit::popup;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -143,6 +144,8 @@ pub(crate) enum BlockSize {
 	List,
 	Card,
 	Band,
+	/// Compact horizontal countdown strip across the top of a side-column deadline card.
+	TopBand,
 	Head,
 }
 
@@ -152,8 +155,14 @@ impl BlockSize {
 			BlockSize::List => (px(96.), px(84.), px(32.), px(36.)),
 			BlockSize::Card => (px(112.), px(96.), px(48.), px(52.)),
 			BlockSize::Band => (px(116.), px(96.), px(48.), px(52.)),
+			BlockSize::TopBand => (px(116.), px(56.), px(32.), px(36.)),
 			BlockSize::Head => (px(120.), px(120.), px(64.), px(68.)),
 		}
+	}
+
+	/// Which edge of its card this block sits flush along.
+	pub(crate) fn edge(self) -> SheetEdge {
+		if self == BlockSize::TopBand { SheetEdge::Top } else { SheetEdge::Left }
 	}
 }
 
@@ -190,6 +199,21 @@ pub(crate) fn count_block(
 		.child(num)
 		.test_support();
 	let unit_el = (!unit.is_empty()).then(|| Words::new(unit, Role::Count, fg).named(page, unit_thing));
+	if size == BlockSize::TopBand {
+		return h_flex()
+			.w(w)
+			.min_h(min_h)
+			.flex_none()
+			.items_baseline()
+			.justify_center()
+			.px(px(12.))
+			.py(px(8.))
+			.gap(px(8.))
+			.relative()
+			.child(block_fill(bg, edge))
+			.child(num_el)
+			.children(unit_el);
+	}
 	v_flex()
 		.w(w)
 		.min_h(min_h)
@@ -259,7 +283,7 @@ pub(crate) fn done_block(
 		.items_center()
 		.justify_center()
 		.relative()
-		.child(pixel::sheet_edge_fill(grey_block_bg(cx), SheetEdge::Left))
+		.child(pixel::sheet_edge_fill(grey_block_bg(cx), size.edge()))
 		.child(stamp)
 }
 
@@ -289,7 +313,7 @@ pub(crate) fn deadline_block(
 			.items_center()
 			.justify_center()
 			.relative()
-			.child(pixel::sheet_edge_fill(grey_block_bg(cx), SheetEdge::Left))
+			.child(pixel::sheet_edge_fill(grey_block_bg(cx), size.edge()))
 			.child(Words::new("was due", Role::Count, tokens.text.one).named(page, &format!("blk-due-{id}")))
 			.into_any_element();
 	}
@@ -300,7 +324,7 @@ pub(crate) fn deadline_block(
 	} else {
 		(space_fill, tokens.text.on_space)
 	};
-	count_block(page, (&format!("blk-num-{id}"), &format!("blk-unit-{id}")), (num.into(), unit.into()), (bg, fg, Some(SheetEdge::Left)), size, cx).into_any_element()
+	count_block(page, (&format!("blk-num-{id}"), &format!("blk-unit-{id}")), (num.into(), unit.into()), (bg, fg, Some(size.edge())), size, cx).into_any_element()
 }
 
 /// Homework / project problems card with numbered chips, Mark done, and Assignment file selector.
@@ -340,19 +364,33 @@ pub(crate) fn homework_card(
 		list.test_support().into_any_element()
 	};
 
-	let mut options = vec![ChoiceOption { id: "assign-none".into(), label: "None picked".into() }];
-	options.extend(files.iter().map(|f| ChoiceOption { id: format!("assign-{}", f.id).into(), label: f.name.clone() }));
-	let picked = deadline
-		.assignment_file_id
-		.as_ref()
-		.and_then(|id| files.iter().position(|f| &f.id == id).map(|i| i + 1))
-		.or(Some(0));
-	let file_ids: Vec<SharedString> = files.iter().map(|f| f.id.clone()).collect();
+	// Only build all file menu options while the picker popup is open or closing; when closed the
+	// trigger only displays the currently picked file name.
+	let (placeholder, options, picked) = if popup::is_shown("hw-assignment", cx) {
+		let mut options = Vec::with_capacity(files.len() + 1);
+		options.push(ChoiceOption { id: "assign-none".into(), label: "None picked".into() });
+		options.extend(files.iter().map(|f| ChoiceOption { id: format!("assign-{}", f.id).into(), label: f.name.clone() }));
+		let picked = deadline
+			.assignment_file_id
+			.as_ref()
+			.and_then(|id| files.iter().position(|f| &f.id == id).map(|i| i + 1))
+			.or(Some(0));
+		(SharedString::from("None picked"), options, picked)
+	} else {
+		let current = deadline
+			.assignment_file_id
+			.as_ref()
+			.and_then(|id| files.iter().find(|f| &f.id == id).map(|f| f.name.clone()))
+			.unwrap_or_else(|| SharedString::from("None picked"));
+		(current, Vec::new(), None)
+	};
 	let p_assign = page.clone();
 	let picker = select(
-		SelectSpec { id: "hw-assignment".into(), page: DETAIL_PAGE, thing: "hw-assignment".into(), placeholder: "None picked".into(), options, picked },
+		SelectSpec { id: "hw-assignment".into(), page: DETAIL_PAGE, thing: "hw-assignment".into(), placeholder, options, picked },
 		Rc::new(move |idx, _, cx| {
-			let chosen = idx.checked_sub(1).and_then(|i| file_ids.get(i).cloned());
+			let chosen = idx
+				.checked_sub(1)
+				.and_then(|i| p_assign.read(cx).detail().and_then(|d| d.files.get(i).map(|f| f.id.clone())));
 			p_assign.update(cx, |p, cx| p.set_assignment_file(chosen, cx));
 		}),
 		window,

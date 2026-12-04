@@ -1,10 +1,12 @@
 //! Working & e-ink motion primitives, all honoring `cx.reduce_motion()`:
 //! `PencilLine`, `BrailleSpinner`, `WorkStripes`, `print_reveal`, and `stepped_list`.
 
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, ElementId, Hsla, Pixels, Window, canvas, div, fill, pattern_slash, point, px, size};
+use gpui_kit::{AnyElement, App, Bounds, ElementId, Global, Hsla, Pixels, Window, WindowId, canvas, div, fill, pattern_slash, point, px, size};
 
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::look::ActiveLook as _;
@@ -134,17 +136,71 @@ impl PencilLine {
 	}
 }
 
+/// Earliest pending timer wake per window on this `App`, so stepped spinners and placeholder delays
+/// share one timer without leaking `WindowId` slots across separate `App` instances.
+#[derive(Default)]
+struct Wakes(HashMap<WindowId, Instant>);
+
+impl Global for Wakes {}
+
+/// Refreshes `window` once at `when` unless an earlier wake is already pending for it.
+pub(super) fn wake_at(when: Instant, window: &Window, cx: &mut App) {
+	let (id, now) = (window.window_handle().window_id(), cx.background_executor().now());
+	let wakes = &mut cx.default_global::<Wakes>().0;
+	if wakes.get(&id).is_some_and(|at| *at > now && *at <= when) {
+		return;
+	}
+	wakes.insert(id, when);
+	window
+		.spawn(cx, async move |cx| {
+			cx.background_executor().timer(when.saturating_duration_since(now)).await;
+			let _ = cx.update(|window, cx| {
+				let wakes = &mut cx.default_global::<Wakes>().0;
+				if wakes.get(&id) == Some(&when) {
+					wakes.remove(&id);
+				}
+				window.refresh();
+			});
+		})
+		.detach();
+}
+
+static FULL_INK_ROWS: LazyLock<Vec<String>> = LazyLock::new(|| ink_rows(&PENCIL_WORDS));
+
+/// Milliseconds until the next discrete phase or step change of `PencilLine`.
+fn next_pencil_step_ms(elapsed_ms: u64, steps: usize) -> u64 {
+	let in_cycle = elapsed_ms % PENCIL_CYCLE_MS;
+	let cycle = PENCIL_CYCLE_MS as f32;
+	let phase = (in_cycle as f32) / cycle;
+	let steps = steps.max(1) as f32;
+	let next_in_cycle = if phase < 0.68 {
+		let current_step = ((phase / 0.68).clamp(0., 0.999_9) * steps).floor();
+		let next_phase = ((current_step + 1.) / steps) * 0.68;
+		(next_phase * cycle).ceil() as u64
+	} else if phase < 0.74 {
+		(0.74 * cycle).ceil() as u64
+	} else if phase < 0.86 {
+		(0.86 * cycle).ceil() as u64
+	} else {
+		PENCIL_CYCLE_MS
+	};
+	next_in_cycle.saturating_sub(in_cycle).max(1)
+}
+
 impl RenderOnce for PencilLine {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-		let started = window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.background_executor().now());
+		let now = cx.background_executor().now();
+		let started = window.use_keyed_state(self.id.clone(), cx, |_, _| now);
 		let reduced = cx.reduce_motion();
-		let elapsed_ms = cx.background_executor().now().saturating_duration_since(*started.read(cx)).as_millis() as u64;
-		if !reduced {
-			window.request_animation_frame();
-		}
-		let tokens = &cx.look().tokens;
-		let tip_color = tokens.surface.tint;
+		let elapsed_ms = now.saturating_duration_since(*started.read(cx)).as_millis() as u64;
+		let (tip_color, ink_color) = {
+			let tokens = &cx.look().tokens;
+			(tokens.surface.tint, tokens.text.body)
+		};
 		if self.compact {
+			if !reduced {
+				wake_at(now + Duration::from_millis(next_pencil_step_ms(elapsed_ms, PENCIL_MARK_STEPS)), window, cx);
+			}
 			let sample = pencil_sample(elapsed_ms, PENCIL_MARK_TRAVEL, PENCIL_MARK_STEPS, true, reduced);
 			return div()
 				.id(self.id)
@@ -161,12 +217,14 @@ impl RenderOnce for PencilLine {
 				)
 				.into_any_element();
 		}
-		let rows = ink_rows(&PENCIL_WORDS);
+		let rows: &'static [String] = &FULL_INK_ROWS;
 		let cols = rows.first().map_or(1, String::len);
 		let pencil_w = (cols as f32) * INK_PIXEL;
 		let steps = pencil_steps(cols);
+		if !reduced {
+			wake_at(now + Duration::from_millis(next_pencil_step_ms(elapsed_ms, steps)), window, cx);
+		}
 		let sample = pencil_sample(elapsed_ms, pencil_w, steps, false, reduced);
-		let ink_color = tokens.text.body;
 		let ink_h = (rows.len() as f32) * INK_PIXEL;
 		let reveal_cols = ((cols as f32) * sample.ink_reveal).round() as usize;
 		let show_ghost = sample.show_ghost;
@@ -240,11 +298,13 @@ impl BrailleSpinner {
 
 impl RenderOnce for BrailleSpinner {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-		let started = window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.background_executor().now());
+		let now = cx.background_executor().now();
+		let started = window.use_keyed_state(self.id.clone(), cx, |_, _| now);
 		let reduced = cx.reduce_motion();
-		let elapsed_ms = cx.background_executor().now().saturating_duration_since(*started.read(cx)).as_millis() as u64;
+		let elapsed_ms = now.saturating_duration_since(*started.read(cx)).as_millis() as u64;
 		if !reduced {
-			window.request_animation_frame();
+			let wait_ms = (BRAILLE_FRAME_MS - (elapsed_ms % BRAILLE_FRAME_MS)).max(1);
+			wake_at(now + Duration::from_millis(wait_ms), window, cx);
 		}
 		let frame = braille_frame_index(elapsed_ms, reduced);
 		let dots = BRAILLE_FRAMES[frame];
@@ -462,5 +522,9 @@ mod tests {
 		assert_eq!(stepped_delay_ms(1), 30);
 		assert_eq!(stepped_delay_ms(7), 210);
 		assert_eq!(stepped_delay_ms(12), 210, "capped at 8th item (210 ms)");
+
+		assert_eq!(next_pencil_step_ms(0, PENCIL_MARK_STEPS), 590);
+		assert_eq!(next_pencil_step_ms(1768, PENCIL_MARK_STEPS), 156);
+		assert_eq!(next_pencil_step_ms(2236, PENCIL_MARK_STEPS), 364);
 	}
 }

@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, Div, ElementId, Entity, Pixels, Window, div};
 
 use super::error_line::error_line;
+use super::pencil::wake_at;
 use crate::frame::Frame;
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
@@ -42,8 +43,8 @@ pub(crate) fn block(width: Pixels, height: Pixels, cx: &App) -> Div {
 fn waiting<E: Styled + IntoElement + 'static>(part: &str, since: Instant, blocks: E, window: &mut Window, cx: &mut App) -> AnyElement {
 	let stand = window.use_keyed_state(stand_key(part), cx, |_, _| Stand::default());
 	if cx.background_executor().now().saturating_duration_since(since) < DELAY {
-		// The blocks keep the part's room unseen, and the frames go on until they show.
-		window.request_animation_frame();
+		// The blocks keep the part's room unseen; wake once at the end of `DELAY`.
+		wake_at(since + DELAY, window, cx);
 		return blocks.opacity(0.).into_any_element();
 	}
 	stand.update(cx, |stand, _| *stand = Stand { shown: true, revealed: None });

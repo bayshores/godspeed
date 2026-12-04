@@ -38,6 +38,7 @@ You need Node, a Rust toolchain (`rust-toolchain.toml` pins it) and `cargo-mache
 |---|---|
 | `node scripts/heavy.mjs "cargo run -p gs-app"` | Builds the debug app and opens it on `data/` in this folder (`LH_DATA_DIR` names another). A debug build keeps its godspeed folder inside the data folder, so it never touches `~/godspeed`. |
 | `npm run check` | The done gate: typecheck, tests, deadcode and `rust:check`. CI's `quality` job runs it on Linux at every branch push. Its Mac-only part runs on the Mac before landing ([checks.md](checks.md)). |
+| `npm run check:light` | `check` without `rust:check`: typecheck, tests and deadcode. CI's `quality` job runs it, and no cargo, for a branch that changes only `docs/**` and `README.md`. |
 | `npm run check:fast` | The part of `check` that takes about 15 seconds: typecheck, deadcode and the repo checks in `tests/repo`. The git hooks run it at every commit and push. |
 | `npm test` | The repo checks in `tests/repo` and the script tests in `tests/desktop` (node:test through tsx). |
 | `npm run typecheck` | `tsc` over `scripts/`, `tests/repo`, `tests/desktop` and the calculator's source (`tsconfig.json`). Unused variables and parameters are errors. |

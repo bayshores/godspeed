@@ -21,8 +21,9 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # On a push to main it is left out when the same commit already passed it on its branch, as
-  # main takes no other commit (docs/checks.md). It runs whenever "What changed" could not tell.
+  # On a push to main it is left out when the same commit already passed it on its branch and main
+  # still holds a Rust quality cache (docs/checks.md). It runs when "What changed" could not tell
+  # or when main's quality cache is missing.
   quality:
     name: Typecheck, tests, lint, dead code, Rust
     needs: changes
@@ -38,6 +39,18 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      # A change to the docs alone cannot break Rust: nothing in crates/ reads docs/ or README.md
+      # (tests/desktop/verify-release.test.ts checks that). It gets the typecheck, the repo's tests and
+      # knip, without cargo. A branch is compared with main; a moved file counts under both its names.
+      - name: Is this a change to the docs alone
+        id: scope
+        run: |
+          files=$(git diff --name-only --no-renames origin/main...HEAD) || files=unknown
+          if [[ -n "$files" && "$GITHUB_REF" != refs/heads/main ]] && ! grep -qvE '^(docs/|README\.md$)' <<<"$files"; then
+            echo "docs=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "docs=false" >> "$GITHUB_OUTPUT"
+          fi
       # The runner's Ubuntu mirror sometimes takes over 10 minutes to send these packages, so the
       # downloaded files are kept in the cache, one copy per runner image. The key is CI's own, as
       # release.yml installs more packages and must not restore this smaller set. This job seldom
@@ -46,6 +59,7 @@ jobs:
         id: image
         run: echo "key=gpui-apt-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
       - name: Restore the downloaded Linux packages
+        if: steps.scope.outputs.docs != 'true'
         id: apt
         uses: actions/cache/restore@v6
         with:
@@ -57,6 +71,7 @@ jobs:
       # The gpui app's web view links against WebKitGTK, its X11 keyboard code against xkbcommon-x11
       # and its audio playback against ALSA; ONNX Runtime's download at build time needs OpenSSL.
       - name: Linux packages for the gpui app
+        if: steps.scope.outputs.docs != 'true'
         run: |
           mkdir -p ~/apt/partial
           sudo apt-get update
@@ -64,36 +79,46 @@ jobs:
             libwebkit2gtk-4.1-dev build-essential libssl-dev libxkbcommon-x11-dev libasound2-dev
           sudo chown -R "$USER" ~/apt
       - name: Save the downloaded Linux packages
-        if: steps.apt.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        if: steps.scope.outputs.docs != 'true' && steps.apt.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: ~/apt
           key: ${{ steps.image.outputs.key }}
+      # No built-in npm cache: setup-node saves ~210 MB on every branch and tag with no save-if,
+      # pushing Rust caches out of the 10 GB cap. With only a few packages, npm ci takes seconds.
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
-          cache: npm
       - name: Rust toolchain (the version pinned in rust-toolchain.toml)
+        if: steps.scope.outputs.docs != 'true'
         run: rustup toolchain install
       # Other branches and pull requests restore main's caches but save none, so they never push
       # main's out of the repository's 10 GB.
       # On main this job seldom runs, so the Rust cache branches restore is mostly the one release.yml's
       # gate job saves: the key holds the job id, and both jobs are `quality`. Keep the two ids and the two `CARGO_PROFILE_DEV_DEBUG` values equal.
       - uses: Swatinem/rust-cache@v2
+        if: steps.scope.outputs.docs != 'true'
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # A built cargo-machete from its release, instead of compiling it on every run.
       - uses: taiki-e/install-action@v2
+        if: steps.scope.outputs.docs != 'true'
         with:
           tool: cargo-machete@0.9.2
       - run: npm ci
       # The search and PDF tests load their libraries from .stage/.
-      - run: node scripts/fetch-model.mjs
-      - run: node scripts/fetch-onnxruntime.mjs
-      - run: node scripts/fetch-pdfium.mjs
+      - if: steps.scope.outputs.docs != 'true'
+        run: |
+          node scripts/fetch-model.mjs
+          node scripts/fetch-onnxruntime.mjs
+          node scripts/fetch-pdfium.mjs
       # Typecheck, tests, knip, then cargo test, clippy and cargo machete. The job keeps "lint" in its
       # name, which the ruleset "main takes checked commits" requires by that name.
-      - run: npm run check
+      - if: steps.scope.outputs.docs != 'true'
+        run: npm run check
+      - name: Typecheck, tests and knip (a change to the docs alone)
+        if: steps.scope.outputs.docs == 'true'
+        run: npm run check:light
       - name: Skill tests (Python)
         run: python3 -B -m unittest discover -s tests/skills
 
@@ -105,11 +130,13 @@ jobs:
     permissions:
       contents: read
       checks: read
+      actions: read
     outputs:
       app: ${{ steps.files.outputs.app }}
       checked: ${{ steps.checked.outputs.checked }}
     steps:
-      # Whether another run already passed quality on this commit. A failed lookup counts as no.
+      # Whether another run already passed quality on this commit, and main still holds a Rust
+      # quality cache for branches to restore. A failed lookup or missing cache runs quality.
       - id: checked
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
@@ -119,9 +146,13 @@ jobs:
           passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?filter=all&per_page=100" --jq '[.check_runs[]
             | select(.name == env.QUALITY and .app.slug == "github-actions" and .status == "completed" and .conclusion == "success")
             | select(.details_url | contains("/actions/runs/\(env.GITHUB_RUN_ID)/") | not)] | length') || passed=0
-          if [[ "$passed" =~ ^[1-9][0-9]*$ ]]; then
+          cached=$(gh cache list -R "$GITHUB_REPOSITORY" --ref refs/heads/main --key "v0-rust-quality-" --json id --jq '.[].id') || cached=""
+          if [[ "$passed" =~ ^[1-9][0-9]*$ && -n "$cached" ]]; then
             echo "Quality already passed on this commit in another run, so it is left out here."
             echo "checked=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$passed" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Quality already passed, but main has no Rust quality cache; running once to save it."
+            echo "checked=false" >> "$GITHUB_OUTPUT"
           else
             echo "checked=false" >> "$GITHUB_OUTPUT"
           fi
@@ -213,6 +244,16 @@ jobs:
           cargo build -p gs-app
           cargo clippy -p gs-app --all-targets -- -D warnings
           cargo clippy -p gs-app --bins -- -D warnings -D clippy::unwrap_used -D clippy::expect_used
+      # A test that passes on the Mac can fail on Windows (a path joined with a backslash). Without
+      # this step only a release run would find that.
+      - name: The gpui app's tests (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 40
+        run: |
+          npm ci
+          node scripts/fetch-model.mjs
+          node scripts/fetch-pdfium.mjs
+          cargo test -p gs-app
 
   # The gpui app's tests and its layout check, on the Mac.
   window:
@@ -223,10 +264,11 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+      # No built-in npm cache: setup-node saves ~210 MB on every branch and tag with no save-if,
+      # pushing Rust caches out of the 10 GB cap. With only a few packages, npm ci takes seconds.
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
-          cache: npm
       - name: Rust toolchain (the version pinned in rust-toolchain.toml)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2

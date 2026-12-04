@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::{App, Bounds, Font, Global, Hsla, PathBuilder, Pixels, Point, Rgba, TextRun, Window, fill, point, px, size};
+use gpui_kit::{App, Bounds, Font, Global, Hsla, LineLayout, PathBuilder, Pixels, Point, Rgba, TextRun, Window, fill, point, px, size};
 use ratex_font::{FontId, katex_ttf_glyph_char};
 use ratex_types::color::Color;
 use ratex_types::display_item::DisplayItem;
@@ -15,7 +15,7 @@ use ratex_types::path_command::PathCommand;
 
 use super::Laid;
 use super::fonts::{Face, face_for, file};
-use crate::kit::outline_text::{UnitOp, fill_path, read_outline, unit_path};
+use crate::kit::outline_text::{GenCache, UnitOp, fill_path, read_outline, unit_path};
 
 /// The stroke of a path drawn as a line, as RaTeX's own renderer draws it.
 const STROKE: Pixels = px(1.5);
@@ -32,7 +32,7 @@ pub(crate) fn paint(laid: &Laid, origin: Point<Pixels>, em: Pixels, color: Hsla,
 				let ch = katex_ttf_glyph_char(id, *char_code);
 				let (font_size, origin_at, color) = (em * *scale as f32, at(*x as f32, *y as f32), pick(*own, color));
 				match face_for(id, &text_font) {
-					Face::Text(font) => glyph(window, ch, font, font_size, origin_at, color),
+					Face::Text(font) => glyph(window, cx, (ch, font, font_size), origin_at, color),
 					Face::Outline => {
 						// A glyph with no outline, such as a space, draws nothing.
 						if let Some(outline) = outline_of(id, ch, cx).filter(|outline| !outline.is_empty()) {
@@ -45,13 +45,11 @@ pub(crate) fn paint(laid: &Laid, origin: Point<Pixels>, em: Pixels, color: Hsla,
 				let thick = em * *thickness as f32;
 				let start = at(*x as f32, *y as f32) - point(px(0.), thick * 0.5);
 				let length = em * *width as f32;
-				// Dashes four rules long with gaps as long, as KaTeX's dashed rules are.
-				let (dash, period) = if *dashed { (thick * 4., thick * 8.) } else { (length, length) };
-				let mut from = px(0.);
-				while from < length && period > px(0.) {
-					let piece = dash.min(length - from);
-					window.paint_quad(fill(Bounds::new(start + point(from, px(0.)), size(piece, thick)), pick(*own, color)));
-					from += period;
+				let fill_color = pick(*own, color);
+				if *dashed {
+					paint_dashed_line(window, start, length, thick, fill_color);
+				} else if length > px(0.) && thick > px(0.) {
+					window.paint_quad(fill(Bounds::new(start, size(length, thick)), fill_color));
 				}
 			}
 			DisplayItem::Rect { x, y, width, height, color: own } => {
@@ -65,17 +63,57 @@ pub(crate) fn paint(laid: &Laid, origin: Point<Pixels>, em: Pixels, color: Hsla,
 	}
 }
 
+/// Paints a dashed KaTeX rule (dashes four rules long with equal gaps) in a single GPU layer.
+fn paint_dashed_line(window: &mut Window, start: Point<Pixels>, length: Pixels, thick: Pixels, color: Hsla) {
+	if length <= px(0.) || thick <= px(0.) {
+		return;
+	}
+	let (dash, period) = (thick * 4., thick * 8.);
+	window.paint_layer(|window| {
+		let mut from = px(0.);
+		while from < length {
+			let piece = dash.min(length - from);
+			window.paint_quad(fill(Bounds::new(start + point(from, px(0.)), size(piece, thick)), color));
+			from += period;
+		}
+	});
+}
+
 /// The formula's own color, or `text` where it has none (RaTeX's default is black).
 fn pick(own: Color, text: Hsla) -> Hsla {
 	if own == Color::BLACK { text } else { Rgba { r: own.r, g: own.g, b: own.b, a: own.a }.into() }
 }
 
+/// Key for cached single-glyph `LineLayout`s (`LineLayout` holds glyph IDs and advances, not color).
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct GlyphKey {
+	ch: char,
+	font: Font,
+	size_bits: u32,
+	scale_bits: u32,
+}
+
+#[derive(Default)]
+struct GlyphCache(GenCache<GlyphKey, Arc<LineLayout>, 512>);
+
+impl Global for GlyphCache {}
+
 /// One glyph with its baseline at `at`. Shaping it through the text system lets a font that lacks
-/// it (CJK, emoji) fall back the way text does.
-fn glyph(window: &mut Window, ch: char, font: Font, font_size: Pixels, at: Point<Pixels>, color: Hsla) {
-	let text = ch.to_string();
-	let run = TextRun { len: text.len(), font, color, background_color: None, underline: None, strikethrough: None };
-	let line = window.text_system().layout_line(text, font_size, &[run], None);
+/// it (CJK, emoji) fall back the way text does, while caching the shaped layout per `App` (so
+/// embedded `FontId` indices always belong to this app's text system).
+fn glyph(window: &mut Window, cx: &mut App, (ch, font, font_size): (char, Font, Pixels), at: Point<Pixels>, color: Hsla) {
+	let key = GlyphKey { ch, font, size_bits: f32::from(font_size).to_bits(), scale_bits: window.scale_factor().to_bits() };
+	let line = match cx.default_global::<GlyphCache>().0.get(&key) {
+		Some(cached) => cached,
+		None => {
+			let mut buf = [0u8; 4];
+			let text: &str = ch.encode_utf8(&mut buf);
+			let run = TextRun { len: text.len(), font: key.font.clone(), color, background_color: None, underline: None, strikethrough: None };
+			let shaped = window.text_system().layout_line(text, font_size, &[run], None);
+			cx.default_global::<GlyphCache>().0.insert(key, shaped.clone());
+			shaped
+		}
+	};
 	for run in &line.runs {
 		for shaped in &run.glyphs {
 			let origin = at + shaped.position;

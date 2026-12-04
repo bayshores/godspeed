@@ -5,7 +5,6 @@
 //!   fact name & math-rendered statement, "Builds on" & "Leads to" fact chips, source file
 //!   or lesson key, Delete fact key, Study & Close.
 
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -14,9 +13,10 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
 
+use super::panel_cache::{cached_fact_links, cached_topic_links};
 use super::reveal::{CHIP_GAP_MS, MOON_GAP_MS, PanelMotion, step_chip_opacity};
 use super::{PAGE, moon_element, moon_element_revealed, topic_mark};
-use crate::derive::graph::{answer_line, fact_links, same_words, share_links, sure_miss_note, topic_count_line, topic_neighbors};
+use crate::derive::graph::{answer_line, same_words, share_links, sure_miss_note, topic_count_line};
 use crate::kit::pencil::{PRINT_DURATION_MS, print_reveal_share};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pixel::{self, SHEET_STEP};
@@ -75,10 +75,10 @@ pub(crate) fn topic_pane(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let by_id: HashMap<&str, &GraphTopicRecord> = data.topics.iter().map(|t| (t.id.as_ref(), t)).collect();
-	let fact_by_id: HashMap<&str, &GraphFactRecord> = data.facts.iter().map(|f| (f.id.as_ref(), f)).collect();
-	let (needs, leads) = topic_neighbors(&topic.id, &data.topic_links, &by_id);
-	let facts: Vec<&GraphFactRecord> = topic.members.iter().filter_map(|id| fact_by_id.get(id.as_ref()).copied()).collect();
+	let (needs_idx, leads_idx, facts_idx) = cached_topic_links(model, data, topic, window, cx);
+	let needs: Vec<&GraphTopicRecord> = needs_idx.iter().filter_map(|&i| data.topics.get(i)).collect();
+	let leads: Vec<&GraphTopicRecord> = leads_idx.iter().filter_map(|&i| data.topics.get(i)).collect();
+	let facts: Vec<&GraphFactRecord> = facts_idx.iter().filter_map(|&i| data.facts.get(i)).collect();
 
 	let total_links = needs.len() + leads.len();
 	let budget = if model.links_expanded { total_links } else { LINK_BUDGET };
@@ -178,10 +178,9 @@ pub(crate) fn fact_pane(
 ) -> AnyElement {
 	let stmt_entity = (!same_words(&fact.name, &fact.statement)).then(|| model.page.update(cx, |g, cx| g.fact_statement_text(&fact.id, &fact.statement, cx)));
 	let moon_reveal = fact_moon_reveal(&fact.id, motion, window, cx);
-	let fact_by_id: HashMap<&str, &GraphFactRecord> = data.facts.iter().map(|f| (f.id.as_ref(), f)).collect();
-	let (builds_ids, leads_ids) = data.snapshot.as_ref().map_or_else(|| (Vec::new(), Vec::new()), |s| fact_links(&fact.id, &s.chains));
-	let builds: Vec<&GraphFactRecord> = builds_ids.iter().filter_map(|id| fact_by_id.get(id.as_str()).copied()).collect();
-	let leads: Vec<&GraphFactRecord> = leads_ids.iter().filter_map(|id| fact_by_id.get(id.as_str()).copied()).collect();
+	let (builds_idx, leads_idx) = cached_fact_links(model, data, fact, window, cx);
+	let builds: Vec<&GraphFactRecord> = builds_idx.iter().filter_map(|&i| data.facts.get(i)).collect();
+	let leads: Vec<&GraphFactRecord> = leads_idx.iter().filter_map(|&i| data.facts.get(i)).collect();
 
 	let total_links = builds.len() + leads.len();
 	let budget = if model.links_expanded { total_links } else { LINK_BUDGET };

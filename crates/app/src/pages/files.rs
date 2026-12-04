@@ -4,6 +4,7 @@
 //! picks, Search-inside-files results, linked-folder form, and file mutations. Tree selection,
 //! inline preview, and edit actions live in `pages/files_tree.rs`.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -12,7 +13,7 @@ use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, Context, Entity, SharedString, Subscription, Task, WeakEntity, Window};
+use gpui_kit::{AnyWindowHandle, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, point, px};
 use gs_base::events::EventKind;
 use gs_core::spaces::file_state::FileKind;
 
@@ -22,14 +23,14 @@ use crate::frame::{Frame, keep_later};
 use crate::view_state::{files_collapsed_key, files_view_key, kept_names, names_kept};
 use gs_json::Json;
 use crate::kit::files_in::{PickOptions, pick_paths};
-use crate::kit::files_tab::model::{FULL_LINE, FileConfirm, FilesViewMode, MAX_LESSON_FILES, RowPick, grouped_and_filtered, keep_listed, toggle_pick};
-use crate::kit::files_tab::tree_model::full_path_for;
+use crate::kit::files_tab::model::{FULL_LINE, FileConfirm, FilesViewMode, RowPick, grouped_and_filtered, keep_listed, pick_of, toggle_pick};
+use crate::pages::files_cache::FilesRenderCache;
 use crate::pages::files_state::TreeBrowseState;
 use crate::reading::TeacherText;
 use crate::records::Read;
-use crate::records::files::{FileOrigin, FilePreviewData, PreviewTarget, SearchFilesResult, SpaceFile, SpaceFilesData, SpaceTreeData};
+use crate::records::files::{FilePreviewData, PreviewTarget, SearchFilesResult, SpaceFile, SpaceFilesData, SpaceTreeData};
 use crate::records::files_ops::{
-	build_facts_now, copy_paths_into_space, decide_waiting_files_now, link_folder_now, read_space_files, read_space_tree, remove_file_now, resolved_file_path, retry_file_now, search_inside_files, set_kind_now, trash_entry_now, unlink_folder_now,
+	build_facts_now, copy_paths_into_space, decide_waiting_files_now, link_folder_now, read_space_files, read_space_tree, remove_file_now, retry_file_now, search_inside_files, set_kind_now, trash_entry_now, unlink_folder_now,
 };
 
 const FILE_EVENTS: &[EventKind] = &[
@@ -46,8 +47,11 @@ pub(crate) struct FilesPage {
 	pub(crate) frame: WeakEntity<Frame>,
 	pub(crate) space_id: Option<SharedString>,
 	active: bool,
-	pub(crate) record: Read<SpaceFilesData>,
-	pub(crate) tree: Read<SpaceTreeData>,
+	pub(crate) record: Read<Rc<SpaceFilesData>>,
+	pub(crate) tree: Read<Rc<SpaceTreeData>>,
+	pub(super) record_version: u64,
+	pub(super) tree_version: u64,
+	pub(super) render_cache: RefCell<FilesRenderCache>,
 	pub(crate) view_mode: FilesViewMode,
 	pub(crate) find_input: Entity<InputState>,
 	pub(crate) find_query: String,
@@ -73,6 +77,7 @@ pub(crate) struct FilesPage {
 	pub(crate) search_inside: Option<Read<SearchFilesResult>>,
 	pub(crate) busy: bool,
 	pub(crate) error: Option<SharedString>,
+	pub(crate) scroll: ScrollHandle,
 	_events: Task<()>,
 	_read_files: Task<()>,
 	_read_tree: Task<()>,
@@ -113,6 +118,9 @@ impl FilesPage {
 			active: false,
 			record: Read::Waiting { since },
 			tree: Read::Waiting { since },
+			record_version: 0,
+			tree_version: 0,
+			render_cache: RefCell::new(FilesRenderCache::default()),
 			view_mode: FilesViewMode::Groups,
 			find_input,
 			find_query: String::new(),
@@ -136,6 +144,7 @@ impl FilesPage {
 			search_inside: None,
 			busy: false,
 			error: None,
+			scroll: ScrollHandle::new(),
 			_events: events,
 			_read_files: Task::ready(()),
 			_read_tree: Task::ready(()),
@@ -183,9 +192,12 @@ impl FilesPage {
 		self._mutate = Task::ready(());
 		self.error = None;
 		self.show_all_recent = false;
+		self.scroll.set_offset(point(px(0.), px(0.)));
 		if self.app.is_some() {
 			self.record = Read::Waiting { since };
 			self.tree = Read::Waiting { since };
+			self.record_version = self.record_version.wrapping_add(1);
+			self.tree_version = self.tree_version.wrapping_add(1);
 			self.reload(cx);
 			self.reload_tree(cx);
 			self.schedule_minute_tick(cx);
@@ -215,13 +227,14 @@ impl FilesPage {
 				Ok(data) => {
 					page.read_kept(&space_id, cx);
 					page.prune_picks(&data.files);
-					page.record = Read::Ready(data);
+					page.record = Read::Ready(Rc::new(data));
 				}
 				Err(why) => {
 					eprintln!("[files] couldn't load space files for {space_id}: {why}");
 					page.record = Read::Failed(why);
 				}
 			}
+			page.record_version = page.record_version.wrapping_add(1);
 			cx.notify();
 		});
 	}
@@ -236,13 +249,14 @@ impl FilesPage {
 			match result.and_then(|r| r) {
 				Ok(tree) => {
 					page.browse.read_kept(&page.frame, &space_id, cx);
-					page.tree = Read::Ready(tree);
+					page.tree = Read::Ready(Rc::new(tree));
 				}
 				Err(why) => {
 					eprintln!("[files] couldn't load folder tree for {space_id}: {why}");
 					page.tree = Read::Failed(why);
 				}
 			}
+			page.tree_version = page.tree_version.wrapping_add(1);
 			cx.notify();
 		});
 	}
@@ -349,13 +363,7 @@ impl FilesPage {
 	}
 
 	pub(crate) fn pick_state(&self, file_id: &SharedString) -> RowPick {
-		if self.picked.contains(file_id) {
-			RowPick::Picked
-		} else if self.picked.len() >= MAX_LESSON_FILES {
-			RowPick::Held
-		} else {
-			RowPick::Free
-		}
+		pick_of(&self.picked, file_id)
 	}
 
 	pub(crate) fn toggle_file_pick(&mut self, file_id: SharedString, held: bool, cx: &mut Context<Self>) {
@@ -542,29 +550,6 @@ impl FilesPage {
 				cx.notify();
 			},
 		);
-	}
-
-	pub(crate) fn copy_file_path(&mut self, file: &SpaceFile, cx: &mut Context<Self>) {
-		let path = if file.origin == FileOrigin::Linked {
-			let root = self.record.ready().and_then(|r| r.linked_folder.as_deref());
-			full_path_for(root, &file.path)
-		} else if let (Some(app), Some(space_id)) = (self.app.as_ref(), self.space_id.as_deref()) {
-			resolved_file_path(app, space_id, &file.id).unwrap_or_else(|| file.path.to_string())
-		} else {
-			file.path.to_string()
-		};
-		crate::pages::files_state::copy_with_notice(&self.frame, path, "Copied path", cx);
-	}
-
-	pub(crate) fn reveal_space_file(&mut self, file_id: &str, cx: &mut Context<Self>) {
-		let Some(path) = self.app.as_ref().and_then(|app| resolved_file_path(app, self.space_id.as_deref()?, file_id)) else {
-			self.error = Some("Can't find this file on your computer.".into());
-			cx.notify();
-			return;
-		};
-		if crate::pages::files_state::launch_or_report(&path, true, &mut self.error) {
-			cx.notify();
-		}
 	}
 
 	pub(super) fn run_mutation(&mut self, cx: &mut Context<Self>, label: &'static str, work: impl FnOnce() -> Result<(), String> + Send + 'static) {

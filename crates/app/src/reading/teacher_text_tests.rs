@@ -241,7 +241,7 @@ fn the_band_behind_bold_words_runs_unbroken_through_a_formula_among_them() {
 	let (bands, formulas) = cx
 		.update_window(window, |_, window, _| {
 			let bounds = |found: Vec<gpui_kit::test::ElementSnapshot>| found.iter().map(|one| one.bounds()).collect::<Vec<_>>();
-			(bounds(window.find_all(reg("reading:bold-band"))), bounds(window.find_all("txt:math")))
+			(bounds(window.find_all(reg("reading:band"))), bounds(window.find_all("txt:math")))
 		})
 		.unwrap();
 	assert_eq!(formulas.len(), 2);
@@ -272,8 +272,52 @@ fn a_source_mark_among_bold_words_lies_on_the_band_and_one_after_them_does_not()
 	let text = "**Bayes' rule [[f_0123456789ab/p. 12/Week 6 slides.pdf]] holds.** So does this [[https://example.com/x]].";
 	let (window, _, _) = open(&mut cx, text, 200.);
 	let (bands, first) = cx
-		.update_window(window, |_, window, _| (window.find_all(reg("reading:bold-band")), window.find_all(("source-mark", 1_usize))[0].bounds()))
+		.update_window(window, |_, window, _| (window.find_all(reg("reading:band")), window.find_all(("source-mark", 1_usize))[0].bounds()))
 		.unwrap();
 	assert_eq!(bands.len(), 1);
 	assert!(bands[0].bounds().left() <= first.left() && first.right() <= bands[0].bounds().right(), "the band is not behind the first mark");
+}
+
+#[test]
+fn a_place_find_found_in_a_formula_lights_the_whole_formula_and_stronger_when_shown() {
+	let mut cx = headless::context();
+	let (window, teacher, _) = open(&mut cx, "Start at $t = 2$ and wait. Then $x$ stays.", 200.);
+	let bands = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.find_all(reg("reading:band")).iter().map(|band| band.bounds()).collect::<Vec<_>>()).unwrap();
+	assert!(bands(&mut cx).is_empty());
+	let count = cx.update(|cx| {
+		teacher.update(cx, |teacher, cx| teacher.mark("t = 2", cx));
+		teacher.read(cx).found()
+	});
+	assert_eq!(count, 1);
+	settle(&mut cx, window);
+	let lit = bands(&mut cx);
+	assert_eq!(lit.len(), 1, "only the formula Find found a place in is lit");
+	let faint = headless::picture(&mut cx, window, "find-in-formula");
+	cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.show(Some(0), cx)));
+	settle(&mut cx, window);
+	let strong = headless::picture(&mut cx, window, "find-in-formula-shown");
+	let pixel = |picture: &headless::Picture| *picture.image.get_pixel((f32::from(lit[0].left() + px(1.)) * picture.scale).round() as u32, (f32::from(lit[0].top() + px(1.)) * picture.scale).round() as u32);
+	assert_ne!(pixel(&faint), *faint.image.get_pixel(0, 0), "the formula is not lit");
+	assert_ne!(pixel(&faint), pixel(&strong), "the place Find shows is lit no stronger");
+	cx.update(|cx| teacher.update(cx, |teacher, cx| teacher.mark("", cx)));
+	settle(&mut cx, window);
+	assert!(bands(&mut cx).is_empty(), "the formula stays lit with Find closed");
+}
+
+#[test]
+fn a_place_find_found_in_a_formula_on_its_own_lines_or_in_a_source_mark_lights_it() {
+	let mut cx = headless::context();
+	let text = "Bayes' rule [[f_0123456789ab/p. 12/Week 6 slides.pdf]] holds.\n\n$$\nq^2 + 7\n$$\n\nDone.";
+	let (window, teacher, _) = open(&mut cx, text, 300.);
+	for (word, lit) in [("q^2", "txt:math".into()), ("[1]", gpui_kit::ElementId::from(("source-mark", 1_usize)))] {
+		assert_eq!(cx.update(|cx| teacher.update(cx, |teacher, cx| {
+			teacher.mark(word, cx);
+			teacher.found()
+		})), 1, "{word:?} is not found once");
+		settle(&mut cx, window);
+		let (bands, inside) = cx.update_window(window, |_, window, _| (window.find_all(reg("reading:band")), window.find_all(lit)[0].bounds())).unwrap();
+		assert_eq!(bands.len(), 1, "{word:?} lights {} things", bands.len());
+		let band = bands[0].bounds();
+		assert!(band.left() <= inside.left() && inside.right() <= band.right() && band.top() <= inside.top() + px(1.), "the band for {word:?} at {band:?} is not behind {inside:?}");
+	}
 }

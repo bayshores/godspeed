@@ -12,13 +12,13 @@ use gpui_kit::{Context, SharedString, Task, Window};
 const MAX_PREVIEW_PDF_PAGES: usize = 16;
 
 use crate::bridge;
-use crate::kit::files_tab::tree_model::{join_tree_path, parent_of_path};
+use crate::kit::files_tab::tree_model::{full_path_for, join_tree_path, parent_of_path};
 use crate::pages::files::FilesPage;
 use crate::pages::files_state::SelectedNode;
 use crate::reading::TeacherText;
 use crate::records::Read;
-use crate::records::files::{FilePreviewData, PreviewTarget, TreeNode};
-use crate::records::files_ops::{create_folder_now, fetch_tree_pdf_page, move_entry_now, read_file_preview, upload_paths_to_folder};
+use crate::records::files::{FileOrigin, FilePreviewData, PreviewTarget, SpaceFile, TreeNode};
+use crate::records::files_ops::{create_folder_now, fetch_tree_pdf_page, move_entry_now, read_file_preview, resolved_file_path, upload_paths_to_folder};
 
 impl FilesPage {
 	pub(crate) fn select_tree_node(&mut self, node: Option<TreeNode>, cx: &mut Context<Self>) {
@@ -216,6 +216,29 @@ impl FilesPage {
 		}
 	}
 
+	pub(crate) fn copy_file_path(&mut self, file: &SpaceFile, cx: &mut Context<Self>) {
+		let path = if file.origin == FileOrigin::Linked {
+			let root = self.record.ready().and_then(|r| r.linked_folder.as_deref());
+			full_path_for(root, &file.path)
+		} else if let (Some(app), Some(space_id)) = (self.app.as_ref(), self.space_id.as_deref()) {
+			resolved_file_path(app, space_id, &file.id).unwrap_or_else(|| file.path.to_string())
+		} else {
+			file.path.to_string()
+		};
+		crate::pages::files_state::copy_with_notice(&self.frame, path, "Copied path", cx);
+	}
+
+	pub(crate) fn reveal_space_file(&mut self, file_id: &str, cx: &mut Context<Self>) {
+		let Some(path) = self.app.as_ref().and_then(|app| resolved_file_path(app, self.space_id.as_deref()?, file_id)) else {
+			self.error = Some("Can't find this file on your computer.".into());
+			cx.notify();
+			return;
+		};
+		if crate::pages::files_state::launch_or_report(&path, true, &mut self.error) {
+			cx.notify();
+		}
+	}
+
 	/// Seeds deterministic Files-tab state for Mac headless layout checks and screenshots.
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn set_fixture(
@@ -227,8 +250,10 @@ impl FilesPage {
 		cx: &mut Context<Self>,
 	) {
 		self.space_id = Some(space_id);
-		self.record = Read::Ready(record);
-		self.tree = Read::Ready(tree);
+		self.record = Read::Ready(std::rc::Rc::new(record));
+		self.tree = Read::Ready(std::rc::Rc::new(tree));
+		self.record_version = self.record_version.wrapping_add(1);
+		self.tree_version = self.tree_version.wrapping_add(1);
 		self.error = None;
 		if let Some(crate::pages::files_state::PreviewFixture { selected, target, data, pdf_pages }) = preview {
 			self.preview_md_view = match &data {

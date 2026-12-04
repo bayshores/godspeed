@@ -264,16 +264,21 @@ fn another_spaces_progress_opens_at_its_top_and_fills_its_bars_from_empty() {
 	settle(&mut cx, window);
 	let (mid, final_) = (ctl("progress", "now-open-dl_mid"), ctl("progress", "now-open-dl_final"));
 	let (at_top, filled) = tops_and_fills(&mut cx, window, mid.clone()).expect("the probability space's Now is drawn");
+	let record_at_top = cx.update_window(window, |_, window, _| f32::from(window.try_find(reg("progress:lessons")).unwrap().bounds().top())).unwrap();
 	assert!(filled.len() == 5 && filled.iter().any(|height| *height > 10.), "its bars are filled: {filled:?}");
-	let region = page_scroll();
+	let record_region = page_scroll();
+	let side_region = reg("scroll:progress-side");
 	cx.update_window(window, |_, window, cx| {
-		window.scroll(region, ScrollDelta::Pixels(point(px(0.), px(-600.))), cx);
+		window.scroll(record_region, ScrollDelta::Pixels(point(px(0.), px(-600.))), cx);
+		window.scroll(side_region, ScrollDelta::Pixels(point(px(0.), px(-300.))), cx);
 		window.render_frame(cx);
 		window.render_frame(cx);
 	})
 	.unwrap();
-	let (scrolled, _) = tops_and_fills(&mut cx, window, mid.clone()).expect("still drawn");
-	assert!(scrolled < at_top - 150., "the page scrolled: {scrolled} from {at_top}");
+	let record_scrolled = cx.update_window(window, |_, window, _| f32::from(window.try_find(reg("progress:lessons")).unwrap().bounds().top())).unwrap();
+	let (side_scrolled, _) = tops_and_fills(&mut cx, window, mid.clone()).expect("still drawn");
+	assert!(record_scrolled < record_at_top - 150., "the record column scrolled: {record_scrolled} from {record_at_top}");
+	assert!(side_scrolled < at_top - 50., "the side column scrolled: {side_scrolled} from {at_top}");
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(progress(SPARSE), cx)));
 	let mut first = None;
 	for _ in 0..60 {
@@ -292,14 +297,17 @@ fn another_spaces_progress_opens_at_its_top_and_fills_its_bars_from_empty() {
 	assert!(fills.len() == 5 && fills.iter().all(|height| *height < 1.), "its bars start empty: {fills:?}");
 	settle(&mut cx, window);
 	let (top, settled) = tops_and_fills(&mut cx, window, final_).expect("still drawn");
-	assert!((top - at_top).abs() < 1., "it rests at its top: {top}, where the first space's page began at {at_top}");
+	let record_reset = cx.update_window(window, |_, window, _| f32::from(window.try_find(reg("progress:lessons")).unwrap().bounds().top())).unwrap();
+	assert!((top - at_top).abs() < 1., "side column rests at its top: {top}, where the first space's page began at {at_top}");
+	assert!((record_reset - record_at_top).abs() < 1., "record column rests at its top: {record_reset}, where the first space's page began at {record_at_top}");
 	assert!(settled.iter().any(|height| *height > 10.), "and fill: {settled:?}");
 }
 
-/// In a window too short for the side column, both columns move by the same amount at every step
-/// of a scroll, down to the page's end.
+/// Side-by-side Progress pins the side column even when its cards are taller than the window:
+/// scrolling the record never moves the side column, scrolling the side column moves it on its
+/// own without moving the record, and opening/closing a lesson detail stays cleanly at the top.
 #[test]
-fn a_side_column_taller_than_the_window_scrolls_with_the_record() {
+fn a_tall_side_column_stays_pinned_while_the_record_scrolls_and_scrolls_independently() {
 	let (mut cx, window, _frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
 	let resize = |cx: &mut HeadlessAppContext, height: f32| {
 		let scale = cx
@@ -311,35 +319,65 @@ fn a_side_column_taller_than_the_window_scrolls_with_the_record() {
 		cx.simulate_window_scale_factor_change(window, scale);
 		settle(cx, window);
 	};
+	// First check a typical laptop window height (820 px): Continue + Deadline alone fit cleanly.
+	resize(&mut cx, 820.);
+	let (continue_h, now_h) = cx
+		.update_window(window, |_, window, _| {
+			let c = window.try_find(reg("progress:continue")).unwrap().bounds().size.height;
+			let n = window.try_find(reg("progress:now")).unwrap().bounds().size.height;
+			(f32::from(c), f32::from(n))
+		})
+		.unwrap();
+	assert!(
+		continue_h + 24. + now_h + 48. <= 728.,
+		"Continue ({continue_h:.1}) + gap + Deadline ({now_h:.1}) + padding should fit a normal laptop viewport without clipping"
+	);
+
+	// Now shrink to a short window where the side column genuinely overflows.
 	resize(&mut cx, 420.);
 	let columns = |cx: &mut HeadlessAppContext| {
 		cx.update_window(window, |_, window, _| Some((window.try_find(reg("progress:side"))?.bounds(), window.try_find(reg("progress:lessons"))?.bounds()))).unwrap().expect("both columns are drawn")
 	};
 	let (side, record) = columns(&mut cx);
 	assert!(side.size.height > px(420.), "the side column is taller than the window: {:?}", side.size.height);
-	let region = page_scroll();
+	let record_region = page_scroll();
+	let side_region = reg("scroll:progress-side");
 	let mut moved = px(0.);
-	for step in 1..=40 {
+	for step in 1..=25 {
 		cx.update_window(window, |_, window, cx| {
-			window.scroll(region.clone(), ScrollDelta::Pixels(point(px(0.), px(-40.))), cx);
+			window.scroll(record_region.clone(), ScrollDelta::Pixels(point(px(0.), px(-40.))), cx);
 			window.render_frame(cx);
 			window.render_frame(cx);
 		})
 		.unwrap();
 		let (side_now, record_now) = columns(&mut cx);
 		moved = record.top() - record_now.top();
-		let apart = f32::from((side.top() - side_now.top()) - moved).abs();
-		assert!(apart < 1., "step {step}: the side column moved {:?} and the record {moved:?}", side.top() - side_now.top());
+		let side_drift = f32::from(side.top() - side_now.top()).abs();
+		assert!(side_drift < 0.5, "step {step}: scrolling the record moved the side column by {side_drift} px");
 	}
-	assert!(moved > side.size.height, "the page scrolled past the side column's height: {moved:?}");
-	// A lesson's detail, opened in a taller window, closed in the short one with the page scrolled:
-	// the cards are where the page has them from the first frame.
+	assert!(moved > px(300.), "the record scrolled independently: {moved:?}");
+
+	// Scrolling over the side column moves the side column down to its foot without moving the record.
+	let record_before_side = columns(&mut cx).1.top();
+	for _ in 0..10 {
+		cx.update_window(window, |_, window, cx| {
+			window.scroll(side_region.clone(), ScrollDelta::Pixels(point(px(0.), px(-40.))), cx);
+			window.render_frame(cx);
+			window.render_frame(cx);
+		})
+		.unwrap();
+	}
+	let (side_after, record_after) = columns(&mut cx);
+	assert!(side.top() - side_after.top() > px(100.), "the tall side column scrolls independently when hovered");
+	assert!(f32::from(record_before_side - record_after.top()).abs() < 0.5, "scrolling the side column must not move the record");
+
+	// Opening a lesson detail resets the side column back to its top so the detail's close key is visible.
 	resize(&mut cx, HEIGHT);
 	press(&mut cx, window, "lesson-chat_c");
 	resize(&mut cx, 420.);
 	assert!(shows(&mut cx, window, reg("progress:detail")), "a finished lesson did not open its detail");
 	cx.update_window(window, |_, window, cx| {
-		window.scroll(region.clone(), ScrollDelta::Pixels(point(px(0.), px(-300.))), cx);
+		window.scroll(record_region.clone(), ScrollDelta::Pixels(point(px(0.), px(-300.))), cx);
 		window.render_frame(cx);
 		window.render_frame(cx);
 		window.click(ctl("progress", "detail-close"), cx);
@@ -347,10 +385,10 @@ fn a_side_column_taller_than_the_window_scrolls_with_the_record() {
 	})
 	.unwrap();
 	for frame in 0..3 {
-		let (side_now, record_now) = columns(&mut cx);
+		let (side_now, _) = columns(&mut cx);
 		assert!(!shows(&mut cx, window, reg("progress:detail")), "the close key did not close the detail");
-		let apart = f32::from((side_now.top() - record_now.top()) - (side.top() - record.top())).abs();
-		assert!(apart < 1., "frame {frame} after the detail closed: the side column is {apart} from its place beside the record");
+		let side_drift = f32::from(side_now.top() - side.top()).abs();
+		assert!(side_drift < 1., "frame {frame} after the detail closed: the side column drifted {side_drift} px from top");
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 	}
 }

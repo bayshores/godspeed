@@ -39,15 +39,38 @@ jobs:
   quality:
     name: Release gates
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      checks: read
     # The same as CI's quality job, so the Rust cache this job saves is the one CI's branches restore.
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     timeout-minutes: 60
     steps:
+      # On a tag push, skip the repeat check when CI already passed quality on this exact commit.
+      # Rehearsals on main always run it so the Rust quality cache stays warm.
+      - name: Check whether quality already passed on this commit
+        id: checked
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUALITY: Typecheck, tests, lint, dead code, Rust
+        run: |
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?filter=all&per_page=100" --jq '[.check_runs[]
+            | select(.name == env.QUALITY and .app.slug == "github-actions" and .status == "completed" and .conclusion == "success")] | length') || passed=0
+          if [[ "$passed" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Quality already passed on this commit; running only the tag check."
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "passed=false" >> "$GITHUB_OUTPUT"
+          fi
       # The whole history: the ratchet check compares the commit with origin/main.
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ steps.checked.outputs.passed == 'true' && 1 || 0 }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
       - name: Tag must match package.json
         if: github.event_name == 'push'
         run: |
@@ -60,9 +83,11 @@ jobs:
       # downloaded files are kept in the cache, one copy per runner image.
       # The same packages and cache key as CI's quality job.
       - name: Runner image
+        if: steps.checked.outputs.passed != 'true'
         id: image
         run: echo "key=gpui-apt-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
       - name: Restore the downloaded Linux packages
+        if: steps.checked.outputs.passed != 'true'
         id: apt
         uses: actions/cache/restore@v6
         with:
@@ -70,6 +95,7 @@ jobs:
           key: ${{ steps.image.outputs.key }}
           restore-keys: gpui-apt-
       - name: Linux packages for the gpui app
+        if: steps.checked.outputs.passed != 'true'
         run: |
           mkdir -p ~/apt/partial
           sudo apt-get update
@@ -78,31 +104,35 @@ jobs:
           sudo chown -R "$USER" ~/apt
       # Only main saves: a release never restores a cache saved on a tag or another branch.
       - name: Save the downloaded Linux packages
-        if: steps.apt.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        if: steps.checked.outputs.passed != 'true' && steps.apt.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: ~/apt
           key: ${{ steps.image.outputs.key }}
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "26"
-          cache: npm
       - name: Rust toolchain (the version pinned in rust-toolchain.toml)
+        if: steps.checked.outputs.passed != 'true'
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        if: steps.checked.outputs.passed != 'true'
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # A built cargo-machete from its release, instead of compiling it on every run.
       - uses: taiki-e/install-action@v2
+        if: steps.checked.outputs.passed != 'true'
         with:
           tool: cargo-machete@0.9.2
-      - run: npm ci
+      - if: steps.checked.outputs.passed != 'true'
+        run: npm ci
       # The search and PDF tests load their libraries from .stage/.
-      - run: node scripts/fetch-model.mjs
-      - run: node scripts/fetch-onnxruntime.mjs
-      - run: node scripts/fetch-pdfium.mjs
-      - run: npm run check
+      - if: steps.checked.outputs.passed != 'true'
+        run: |
+          node scripts/fetch-model.mjs
+          node scripts/fetch-onnxruntime.mjs
+          node scripts/fetch-pdfium.mjs
+      - if: steps.checked.outputs.passed != 'true'
+        run: npm run check
       - name: Skill tests (Python)
+        if: steps.checked.outputs.passed != 'true'
         run: python3 -B -m unittest discover -s tests/skills
 
   # Speed: the draft and the three package jobs start right away, in parallel with the gates.
@@ -160,8 +190,11 @@ jobs:
             const releases = await github.paginate(github.rest.repos.listReleases, {
               owner, repo, per_page: 100,
             });
+            // A draft whose tag was deleted and pushed again is listed as "untagged-...", and the
+            // uploads, which look the release up by tag, do not find it. It gets its tag back below.
             const matches = releases.filter(release =>
-              release.tag_name === tag || release.tag_name === version);
+              release.tag_name === tag || release.tag_name === version
+              || (release.draft && release.name === version && release.tag_name.startsWith("untagged-")));
             if (matches.length > 1) {
               throw new Error(`Multiple releases match ${tag}; resolve them before uploading.`);
             }
@@ -169,7 +202,8 @@ jobs:
               if (!matches[0].draft) {
                 throw new Error(`${tag} is already published; refusing to modify it.`);
               }
-              await github.rest.repos.updateRelease({owner, repo, release_id: matches[0].id, body});
+              const retag = matches[0].tag_name.startsWith("untagged-") ? {tag_name: tag} : {};
+              await github.rest.repos.updateRelease({owner, repo, release_id: matches[0].id, ...retag, body});
               core.info(`Reusing draft ${matches[0].id} for ${tag}`);
               return;
             }
@@ -274,7 +308,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
-          cache: npm
       - name: Select Xcode 26+ for actool (the Mac icon)
         if: runner.os == 'macOS'
         uses: maxim-lobanov/setup-xcode@v1
@@ -333,13 +366,8 @@ jobs:
           # A tool that cannot run fails here, not after the build.
           "$tools/bin/minisign" -v
           echo "$tools/bin" >> "$GITHUB_PATH"
-      # The Macs' 7 GB runners cannot link gs-app with fat LTO in one codegen unit: the link needs
-      # about 8 GB, and both Mac builds were still swapping after 68 and 81 minutes. They use thin
-      # LTO over 16 units; Windows and Linux keep Cargo.toml's release profile.
       - name: Build the app
-        run: |
-          if [[ "$RUNNER_OS" == macOS ]]; then export CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16; fi
-          cargo build --release --locked -p gs-app --target ${{ matrix.triple }}
+        run: cargo build --release --locked -p gs-app --target ${{ matrix.triple }}
 
       - name: Check the signing secrets
         if: github.event_name == 'push'
@@ -490,7 +518,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-26
+          # Same runner image as CI's window job so this restores its Rust cache; only package needs
+          # macOS 26 for Xcode 26's actool.
+          - os: macos-15
             platform: mac
           - os: windows-2025
             platform: windows
@@ -545,9 +575,14 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
-          cache: npm
       - name: Rust toolchain (the version pinned in rust-toolchain.toml)
         run: rustup toolchain install
+      # Restore CI's dev Rust cache from main without saving another copy into the 10 GB cap.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: ${{ matrix.platform == 'mac' && 'v0-rust' || 'v1-rust' }}
+          shared-key: ${{ matrix.platform == 'mac' && 'window' || format('{0}-desktop', matrix.platform) }}
+          save-if: "false"
       # The stand-in teacher (scripts/layout-helper.mjs) and the search and PDF libraries.
       - run: npm ci
       - run: node scripts/fetch-model.mjs
@@ -617,7 +652,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
-          cache: npm
       - run: npm ci
       - name: Gather every package job's downloads
         uses: actions/download-artifact@v8
@@ -664,7 +698,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
-          cache: npm
       - run: npm ci
       - name: List every release, drafts included
         env:

@@ -325,11 +325,13 @@ fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Windo
 	let tab_px = if compact { px(8.) } else { px(16.) };
 	let home = wrap_lit_measure(
 		home_lit,
+		false,
 		&geom,
 		top_tab(("home", "Home"), (home_lit, has_marker), (lit_ink, tab_px), go_to(&parts.frame, Place::Home, window), cx),
 	);
 	let ask = wrap_lit_measure(
 		ask_lit,
+		false,
 		&geom,
 		top_tab(("ask", "Ask"), (ask_lit, has_marker), (lit_ink, tab_px), go_to(&parts.frame, Place::Ask(None), window), cx),
 	);
@@ -344,13 +346,13 @@ fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Windo
 			let lit = lit_space == Some(space.id.as_ref());
 			let ink = if lit { lit_ink } else { cx.look().tokens.bar.ink };
 			let cfg = SpaceTabCfg { lit, has_marker, ink, crumb_op, max_w: max_tab_w, lit_max, compact };
-			wrap_lit_measure(lit, &geom, space_tab_render(parts, space, cfg, window, cx))
+			wrap_lit_measure(lit, true, &geom, space_tab_render(parts, space, cfg, window, cx))
 		})
 		.collect();
 
 	let spaces_strip = scrollable_spaces(spaces, &room, window, cx);
 	let plus_cfg = PlusTabCfg { lit: plus_lit, has_marker, lit_ink, crumb_op, narrow: compact };
-	let plus = wrap_lit_measure(plus_lit, &geom, plus_tab(parts, plus_cfg, window, cx));
+	let plus = wrap_lit_measure(plus_lit, false, &geom, plus_tab(parts, plus_cfg, window, cx));
 	let host_geom = geom;
 	h_flex()
 		.relative()
@@ -372,21 +374,19 @@ fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Windo
 		.into_any_element()
 }
 
-fn wrap_lit_measure(lit: bool, geom: &Rc<Cell<MarkerGeometry>>, child: AnyElement) -> AnyElement {
-	if !lit {
-		return child;
+/// Keeps every tab's ancestor element-ID path identical across lit/unlit switches so switching
+/// tabs never resets the tab Key's pointer state, keyboard focus, or hover fill transition.
+fn wrap_lit_measure(lit: bool, shrinkable: bool, geom: &Rc<Cell<MarkerGeometry>>, child: AnyElement) -> AnyElement {
+	let mut holder = div().relative().h_full().flex().items_center().child(child);
+	holder = if !shrinkable || lit { holder.flex_none() } else { holder.min_w_0().flex_shrink(1.) };
+	if lit {
+		holder = holder
+			.on_prepaint(measure(geom, |geom, bounds| geom.lit_bounds = Some(bounds)))
+			// Zero-height sibling carrying the lit tab's horizontal span for layout rule 9
+			// without wrapping the tab Key in a conditional element ID.
+			.child(div().id(reg("lit-tab")).absolute().top_0().left_0().right_0().h(px(0.)).test_support());
 	}
-	div()
-		// The layout gate's rule 9 reads this name.
-		.id(reg("lit-tab"))
-		.flex_none()
-		.h_full()
-		.flex()
-		.items_center()
-		.on_prepaint(measure(geom, |geom, bounds| geom.lit_bounds = Some(bounds)))
-		.child(child)
-		.test_support()
-		.into_any_element()
+	holder.into_any_element()
 }
 
 /// Horizontally scrollable space-tabs container with 24 px ordered Bayer dither masks on clipped ends.

@@ -59,7 +59,7 @@ The release workflow's package job runs these steps on each OS.
 4. Linux: `node scripts/fetch-onnxruntime.mjs` downloads Microsoft's ONNX Runtime library (from its NuGet package) into `.stage/` the same way.
 5. Mac: `node scripts/compile-icon.mjs` compiles the icon into `.stage/Assets.car`.
 6. The packaging tools, each checked against its sha256: minisign 0.12 on every OS. Windows uses the runner's NSIS (`makensis`) and installs it when missing. The Linux packager downloads its own AppImage tools (`APPIMAGE_TOOLS`, also pinned by sha256).
-7. `cargo build --release --locked -p gs-app --target <triple>`. The Mac builds with thin LTO over 16 codegen units (`CARGO_PROFILE_RELEASE_LTO`, `CARGO_PROFILE_RELEASE_CODEGEN_UNITS`): GitHub's 7 GB Mac runners cannot finish the fat, one-unit link of `Cargo.toml`'s release profile, which needs about 8 GB.
+7. `cargo build --release --locked -p gs-app --target <triple>`, with `Cargo.toml`'s release profile: thin LTO over 16 codegen units. Fat LTO in one unit needs about 8 GB to link, more than GitHub's 7 GB Mac runners have, and builds several times slower.
 8. `node scripts/gpui-package-<mac|win|linux>.mjs --binary target/<triple>/release/godspeed-app[.exe] --out dist --work $RUNNER_TEMP/package` makes the downloads in `dist/` under their names, with a `.sig` beside each updater file. Its own files (the staged app, the installer script) go to `--work`, never into `dist/`, which is uploaded whole. What each packager does is below.
 9. `node scripts/gpui-smoke.mjs` starts the installed app once with `--self-test` on a throwaway home and data folder: on Windows after a silent install, on Linux the installed `.deb` (which also proves apt finds every dependency) and the AppImage (under `xvfb-run`, with Mesa's software Vulkan), on the Mac the stapled `.app`. A release build never loads the stand-in teacher, so its two lesson checks may fail; any other failure fails the step.
 10. Mac, tag push only: the signature checks (below).
@@ -126,8 +126,8 @@ The zip keeps symlinks, signatures and the notarization ticket.
 
 `.github/workflows/ci.yml` runs on a push to any branch and on pull requests. `quality` runs every time, because `main` takes a commit only after it passed ([checks.md](checks.md)), except on a push to `main` of a commit it already passed on. `desktop` and `window` run on `main`, on pull requests and in a run started by hand (`gh workflow run ci.yml -R bayshores/godspeed --ref <branch>`), and not for a change to only `docs/**` and `README.md`.
 
-- `quality` (Ubuntu 24.04): fetches the model and ONNX Runtime, runs `npm run check` (typecheck, tests, knip, then cargo test, clippy and cargo machete) and the skill's Python tests.
-- `desktop` (Windows, Ubuntu 22.04 container): builds the gpui app and runs clippy on it.
+- `quality` (Ubuntu 24.04): fetches the model and ONNX Runtime, runs `npm run check` (typecheck, tests, knip, then cargo test, clippy and cargo machete) and the skill's Python tests. A branch that changes only `docs/**` and `README.md` gets the typecheck, the tests and knip without cargo.
+- `desktop` (Windows, Ubuntu 22.04 container): builds the gpui app and runs clippy on it. On Windows it also runs the app's tests (`cargo test -p gs-app`).
 - `window` (macOS 15): the gpui app's tests and its layout check (`cargo test -p gs-app`).
 - `release-cache`: on a push to main, starts a release rehearsal on main when the release cache is stale or missing (see [Build caches](#build-caches)).
 
@@ -146,7 +146,7 @@ Start it from **Run workflow**. A weekly scheduled run and the CI `release-cache
 Push tag `v<package.json version>`.
 
 1. `quality` checks the tag matches `package.json`, then runs `npm run check`.
-2. `draft` makes or reuses a **single draft release** with the alpha line, the download table and the notes from `crates/core/src/records/changelog.json`. A version with no notes, a published release or two matching releases fail it.
+2. `draft` makes or reuses a **single draft release** with the alpha line, the download table and the notes from `crates/core/src/records/changelog.json`. A version with no notes, a published release or two matching releases fail it. A draft that lost its tag (GitHub lists it as `untagged-...` after the tag is deleted and pushed again) is reused and gets the tag back, since the uploads find the release by its tag.
 3. The four `package` jobs check every secret is set, then build, sign, notarize (Mac), start and check the app, and upload their downloads to the draft. The Mac jobs first import the Developer ID certificate (`MAC_CSC_LINK`) into a keychain the run makes.
 4. The four `checks` jobs run the debug checks beside them: the gpui app's tests and self-test on every system.
 5. `feeds` writes the four feeds from all downloads and uploads them.
@@ -165,7 +165,7 @@ A run can restore a cache saved on its own branch or tag, or on main. Only runs 
 | Every Monday at 13:30 UTC | GitHub deletes caches unused for 7 days. |
 | By hand, **Run workflow** on main | Whenever the cache is cold. |
 
-The cache is cold when a release's `Swatinem/rust-cache` step says "No cache found", or when it restores an older key (the dependencies changed since the last rehearsal). The release still works; it is just slower, because every dependency compiles again. The app's own build is most of the time either way: warm, the 0.6.84 release took 84 minutes on Windows, nearly all of it gs-app's fat LTO build in one codegen unit, and cold runs took 66 to 108. The Mac took 28 minutes and Linux 26. To warm it, run the rehearsal on main (**Run workflow**) and wait for it to finish before pushing the tag. A cache download that stalls gives up after 5 minutes (`SEGMENT_DOWNLOAD_TIMEOUT_MINS` in `release.yml`) and the job goes on cold, instead of hanging until its time limit.
+The cache is cold when a release's `Swatinem/rust-cache` step says "No cache found", or when it restores an older key (the dependencies changed since the last rehearsal). The release still works; it is just slower, because every dependency compiles again. To warm it, run the rehearsal on main (**Run workflow**) and wait for it to finish before pushing the tag. A cache download that stalls gives up after 5 minutes (`SEGMENT_DOWNLOAD_TIMEOUT_MINS` in `release.yml`) and the job goes on cold, instead of hanging until its time limit.
 
 The repository has 10 GB of cache space, and its cache budget is $0. When the cache is full, GitHub deletes the caches used longest ago, so the release cache can be pushed out by CI's. Do not raise the limit without a budget: at a 20 GB limit the cache turned read-only at 10 GB and GitHub deleted nothing, so no run could save.
 

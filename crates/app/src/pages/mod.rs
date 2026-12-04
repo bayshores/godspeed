@@ -12,6 +12,7 @@ pub(crate) mod deadline_dialog_state;
 pub(crate) mod deadlines;
 pub(crate) mod file_tree;
 pub(crate) mod files;
+pub(crate) mod files_cache;
 pub(crate) mod files_state;
 mod files_tree;
 pub(crate) mod graph;

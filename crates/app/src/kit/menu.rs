@@ -57,11 +57,13 @@ pub(crate) fn slug(name: &str) -> String {
 	name.trim_end_matches('…').to_lowercase().replace(' ', "-")
 }
 
-/// The lit row, and whether the keys lit it: a row the pointer lit goes dark when it leaves.
+/// The lit row, whether the keys lit it (a row the pointer lit goes dark when it leaves), and the
+/// popup `open_gen` it belongs to so reopening always starts with no row lit.
 #[derive(Default)]
 struct MenuCursor {
 	lit: Option<usize>,
 	keyed: bool,
+	open_gen: u64,
 }
 
 fn cursor_key(id: &str) -> ElementId {
@@ -70,18 +72,31 @@ fn cursor_key(id: &str) -> ElementId {
 
 /// A menu named `id` floating off `trigger` with `items`.
 pub(crate) fn menu<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
-	menu_with(id.into(), trigger, anchor, items, MenuKind::Plain, window, cx)
+	menu_with_lazy(id.into(), trigger, anchor, move || items, MenuKind::Plain, window, cx)
+}
+
+/// A menu named `id` floating off `trigger` whose items are built only while the menu is open or
+/// playing its close animation, keeping closed rows free of item/closure allocations.
+pub(crate) fn menu_lazy<T: Trigger>(
+	id: impl Into<SharedString>,
+	trigger: T,
+	anchor: Anchor,
+	build_items: impl FnOnce() -> Vec<MenuItem>,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	menu_with_lazy(id.into(), trigger, anchor, build_items, MenuKind::Plain, window, cx)
 }
 
 /// A menu like `menu` whose rows from the one at `heading.0` on are a group under the quiet word
 /// `heading.1`, which is not a row: the keys and the highlight pass over it.
 pub(crate) fn menu_headed<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, heading: (usize, SharedString), window: &mut Window, cx: &mut App) -> AnyElement {
-	menu_with(id.into(), trigger, anchor, items, MenuKind::Headed(heading.0, heading.1), window, cx)
+	menu_with_lazy(id.into(), trigger, anchor, move || items, MenuKind::Headed(heading.0, heading.1), window, cx)
 }
 
 /// A menu hanging from a key in a bar, its rows arriving after it, top first.
 pub(crate) fn hanging<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
-	menu_with(id.into(), trigger, anchor, items, MenuKind::Hanging, window, cx)
+	menu_with_lazy(id.into(), trigger, anchor, move || items, MenuKind::Hanging, window, cx)
 }
 
 /// What the arrow keys do to the lit row of `count` rows: down from none lights the first, up from
@@ -96,16 +111,32 @@ fn walked(lit: Option<usize>, key: &str, count: usize) -> Option<usize> {
 	}
 }
 
-fn menu_with<T: Trigger>(id: SharedString, trigger: T, anchor: Anchor, items: Vec<MenuItem>, kind: MenuKind, window: &mut Window, cx: &mut App) -> AnyElement {
+fn menu_with_lazy<T: Trigger>(
+	id: SharedString,
+	trigger: T,
+	anchor: Anchor,
+	build_items: impl FnOnce() -> Vec<MenuItem>,
+	kind: MenuKind,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
 	let hang = matches!(kind, MenuKind::Hanging);
+	// While closed and at rest, register the popup host so triggers and `popup::open` work, but
+	// skip building items, cursor state, and keyboard handlers until the menu actually opens.
+	if !popup::is_shown(&id, cx) {
+		return popup::host(
+			HostSpec { id, anchor, hang, on_open: None, on_key: None },
+			trigger,
+			|_, _, _, _| div().into_any_element(),
+			window,
+			cx,
+		);
+	}
+	let items = build_items();
 	let cursor = window.use_keyed_state(cursor_key(&id), cx, |_, _| MenuCursor::default());
 	let count = items.len();
 	let actions: Vec<OnAction> = items.iter().map(|item| item.on_pick.clone()).collect();
 	let parent = window.current_view();
-	let on_open: OnAction = Rc::new({
-		let cursor = cursor.clone();
-		move |_, cx| cursor.update(cx, |cursor, _| *cursor = MenuCursor::default())
-	});
 	let on_key: OnKey = Rc::new({
 		let cursor = cursor.clone();
 		move |event: &KeyDownEvent, control, window, cx| {
@@ -116,7 +147,10 @@ fn menu_with<T: Trigger>(id: SharedString, trigger: T, anchor: Anchor, items: Ve
 			if let Some(next) = walked(cursor.read(cx).lit, key, count) {
 				cx.stop_propagation();
 				window.prevent_default();
-				cursor.update(cx, |cursor, _| *cursor = MenuCursor { lit: Some(next), keyed: true });
+				cursor.update(cx, |cursor, _| {
+					cursor.lit = Some(next);
+					cursor.keyed = true;
+				});
 				cx.notify(parent);
 			} else if matches!(key, "enter" | "space") {
 				// With no row lit the press does nothing, as on the Tauri menu's body.
@@ -131,9 +165,12 @@ fn menu_with<T: Trigger>(id: SharedString, trigger: T, anchor: Anchor, items: Ve
 	});
 	let name = format!("menu:{id}");
 	popup::host(
-		HostSpec { id: id.clone(), anchor, hang, on_open: Some(on_open), on_key: Some(on_key) },
+		HostSpec { id: id.clone(), anchor, hang, on_open: None, on_key: Some(on_key) },
 		trigger,
 		move |control, phase, window, cx| {
+			if cursor.read(cx).open_gen != phase.open_gen {
+				cursor.update(cx, |cursor, _| *cursor = MenuCursor { lit: None, keyed: false, open_gen: phase.open_gen });
+			}
 			let lit = cursor.read(cx).lit;
 			let host = RowHost { cursor: &cursor, control: &control, parent, stagger: hang.then_some(phase) };
 			let mut rows: Vec<AnyElement> = items.into_iter().enumerate().map(|(index, item)| menu_row(&host, index, item, window, cx)).collect();
@@ -224,7 +261,10 @@ fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, window: &mut Windo
 			let now = cursor.read(cx);
 			let next = if *over { Some(index) } else if now.lit == Some(index) && !now.keyed { None } else { now.lit };
 			if next != now.lit {
-				cursor.update(cx, |cursor, _| *cursor = MenuCursor { lit: next, keyed: false });
+				cursor.update(cx, |cursor, _| {
+					cursor.lit = next;
+					cursor.keyed = false;
+				});
 				cx.notify(parent);
 			}
 		})
