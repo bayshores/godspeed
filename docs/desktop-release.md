@@ -126,7 +126,7 @@ The zip keeps symlinks, signatures and the notarization ticket.
 
 `.github/workflows/ci.yml` runs on a push to any branch and on pull requests. `quality` runs every time, because `main` takes a commit only after it passed ([checks.md](checks.md)), except on a push to `main` of a commit it already passed on. `desktop` and `window` run on `main`, on pull requests and in a run started by hand (`gh workflow run ci.yml -R bayshores/godspeed --ref <branch>`), and not for a change to only `docs/**` and `README.md`.
 
-- `quality` (Ubuntu 24.04): fetches the model and ONNX Runtime, runs `npm run check` (typecheck, tests, knip, then cargo test, clippy and cargo machete) and the skill's Python tests.
+- `quality` (Ubuntu 24.04): fetches the model and ONNX Runtime, runs `npm run check` (typecheck, tests, knip, then cargo test, clippy and cargo machete) and the skill's Python tests. A branch that changes only `docs/**` and `README.md` gets the typecheck, the tests and knip without cargo.
 - `desktop` (Windows, Ubuntu 22.04 container): builds the gpui app and runs clippy on it. On Windows it also runs the app's tests (`cargo test -p gs-app`).
 - `window` (macOS 15): the gpui app's tests and its layout check (`cargo test -p gs-app`).
 - `release-cache`: on a push to main, starts a release rehearsal on main when the release cache is stale or missing (see [Build caches](#build-caches)).

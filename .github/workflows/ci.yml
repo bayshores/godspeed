@@ -38,6 +38,18 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      # A change to the docs alone cannot break Rust: nothing in crates/ reads docs/ or README.md
+      # (tests/desktop/verify-release.test.ts checks that). It gets the typecheck, the repo's tests and
+      # knip, and not the twelve minutes of cargo. A branch is compared with main.
+      - name: Is this a change to the docs alone
+        id: scope
+        run: |
+          files=$(git diff --name-only origin/main...HEAD) || files=unknown
+          if [[ -n "$files" && "$GITHUB_REF" != refs/heads/main ]] && ! grep -qvE '^(docs/|README\.md$)' <<<"$files"; then
+            echo "docs=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "docs=false" >> "$GITHUB_OUTPUT"
+          fi
       # The runner's Ubuntu mirror sometimes takes over 10 minutes to send these packages, so the
       # downloaded files are kept in the cache, one copy per runner image. The key is CI's own, as
       # release.yml installs more packages and must not restore this smaller set. This job seldom
@@ -46,6 +58,7 @@ jobs:
         id: image
         run: echo "key=gpui-apt-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
       - name: Restore the downloaded Linux packages
+        if: steps.scope.outputs.docs != 'true'
         id: apt
         uses: actions/cache/restore@v6
         with:
@@ -57,6 +70,7 @@ jobs:
       # The gpui app's web view links against WebKitGTK, its X11 keyboard code against xkbcommon-x11
       # and its audio playback against ALSA; ONNX Runtime's download at build time needs OpenSSL.
       - name: Linux packages for the gpui app
+        if: steps.scope.outputs.docs != 'true'
         run: |
           mkdir -p ~/apt/partial
           sudo apt-get update
@@ -64,7 +78,7 @@ jobs:
             libwebkit2gtk-4.1-dev build-essential libssl-dev libxkbcommon-x11-dev libasound2-dev
           sudo chown -R "$USER" ~/apt
       - name: Save the downloaded Linux packages
-        if: steps.apt.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        if: steps.scope.outputs.docs != 'true' && steps.apt.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: ~/apt
@@ -74,26 +88,35 @@ jobs:
           node-version: "26"
           cache: npm
       - name: Rust toolchain (the version pinned in rust-toolchain.toml)
+        if: steps.scope.outputs.docs != 'true'
         run: rustup toolchain install
       # Other branches and pull requests restore main's caches but save none, so they never push
       # main's out of the repository's 10 GB.
       # On main this job seldom runs, so the Rust cache branches restore is mostly the one release.yml's
       # gate job saves: the key holds the job id, and both jobs are `quality`. Keep the two ids and the two `CARGO_PROFILE_DEV_DEBUG` values equal.
       - uses: Swatinem/rust-cache@v2
+        if: steps.scope.outputs.docs != 'true'
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # A built cargo-machete from its release, instead of compiling it on every run.
       - uses: taiki-e/install-action@v2
+        if: steps.scope.outputs.docs != 'true'
         with:
           tool: cargo-machete@0.9.2
       - run: npm ci
       # The search and PDF tests load their libraries from .stage/.
-      - run: node scripts/fetch-model.mjs
-      - run: node scripts/fetch-onnxruntime.mjs
-      - run: node scripts/fetch-pdfium.mjs
+      - if: steps.scope.outputs.docs != 'true'
+        run: |
+          node scripts/fetch-model.mjs
+          node scripts/fetch-onnxruntime.mjs
+          node scripts/fetch-pdfium.mjs
       # Typecheck, tests, knip, then cargo test, clippy and cargo machete. The job keeps "lint" in its
       # name, which the ruleset "main takes checked commits" requires by that name.
-      - run: npm run check
+      - if: steps.scope.outputs.docs != 'true'
+        run: npm run check
+      - name: Typecheck, tests and knip (a change to the docs alone)
+        if: steps.scope.outputs.docs == 'true'
+        run: npm run typecheck && npm test && npm run deadcode
       - name: Skill tests (Python)
         run: python3 -B -m unittest discover -s tests/skills
 

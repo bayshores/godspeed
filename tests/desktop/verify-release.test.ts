@@ -353,6 +353,25 @@ describe("release gate: workflow wiring", () => {
 		assert.equal(tests?.if, "runner.os == 'Windows'");
 	});
 
+	it("lets CI skip cargo for a change to the docs alone: no Rust file in crates/ reads docs/ or README.md", () => {
+		const reads = /(include_(str|bytes)!|CARGO_MANIFEST_DIR|\.\.\/).*(docs\/|"docs"|README\.md)/;
+		const found: string[] = [];
+		const walk = (dir: string) => {
+			for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+				const file = path.join(dir, entry.name);
+				if (entry.isDirectory()) {
+					if (entry.name !== "target") walk(file);
+				} else if (entry.name.endsWith(".rs")) {
+					fs.readFileSync(file, "utf8").split("\n").forEach((line, at) => {
+						if (reads.test(line)) found.push(`${path.relative(repoRoot, file)}:${at + 1}`);
+					});
+				}
+			}
+		};
+		walk(path.join(repoRoot, "crates"));
+		assert.deepEqual(found, []);
+	});
+
 	it("never publishes, and uploads only on tag pushes", () => {
 		const text = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "release.yml"), "utf8");
 		assert.doesNotMatch(text, /draft:\s*false|--draft=false|gh release edit|updateRelease\(\{[^}]*draft/);
