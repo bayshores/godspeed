@@ -75,6 +75,7 @@ pub(crate) struct ConfirmCopy {
 #[derive(Clone, Debug)]
 pub(crate) struct EntryRow {
 	pub(crate) file: SpaceFile,
+	pub(crate) ext: SharedString,
 	pub(crate) has_tex_source: bool,
 }
 
@@ -175,6 +176,12 @@ pub(crate) fn file_type(name: &str) -> String {
 	}
 }
 
+/// Extension badge label for file rows ("PDF", "MD", or "FILE" when none).
+pub(crate) fn file_badge_label(name: &str) -> SharedString {
+	let ext = file_type(name);
+	if ext.is_empty() { SharedString::from("FILE") } else { SharedString::from(ext) }
+}
+
 /// "27 study material, 19 space info"; a kind with none is left out.
 pub(crate) fn files_summary(files: &[SpaceFile]) -> String {
 	let info = files.iter().filter(|f| f.kind == FileKind::Info).count();
@@ -228,9 +235,20 @@ fn pair_entry_rows(files: &[&SpaceFile]) -> Vec<EntryRow> {
 		if has_tex_source {
 			skip_next = true;
 		}
-		out.push(EntryRow { file: (*file).clone(), has_tex_source });
+		out.push(EntryRow { ext: file_badge_label(&file.name), file: (*file).clone(), has_tex_source });
 	}
 	out
+}
+
+/// Selection state for `file_id` given the currently `picked` ids (capped at `MAX_LESSON_FILES`).
+pub(crate) fn pick_of(picked: &[SharedString], file_id: &SharedString) -> RowPick {
+	if picked.contains(file_id) {
+		RowPick::Picked
+	} else if picked.len() >= MAX_LESSON_FILES {
+		RowPick::Held
+	} else {
+		RowPick::Free
+	}
 }
 
 /// Toggles `file_id` in click order while staying within `MAX_LESSON_FILES`.

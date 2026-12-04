@@ -58,6 +58,7 @@ The hooks are the files in `.githooks`. `npm install` points git at them for eve
 | The Mac's reopen building the gpui app's window before startup has put on the look, which ends the app as it starts (the Mac asks an app to reopen before it has started when reopen is its first event, as when the Dock opens it from Show All Windows) | `a_reopen_before_startup_builds_no_window` in `crates/app/src/main.rs` | the test |
 | The gpui app handing the Mac one big picture as the icon to save on the app, which logs a fault for each of the ten icon sizes and saves none of the small sharp-screen ones | `each_picked_icon_holds_every_size_a_mac_icon_has` in `crates/app/src/os/mac/app_icon.rs` | the test |
 | A list of exceptions that grew | `tests/repo/ratchet.test.ts` | `tests/repo/exceptions/` |
+| A scroll-frame trap in the gpui app: `PopupRegistry` scanning every entry before its `get_mut` fast path, an eager `menu::menu` or `menu::menu_headed` in a list row renderer, loop or iterator closure, a nested-loop `paint_quad` or `paint_rect` whose outermost loop is not wrapped in `paint_layer`, a `request_animation_frame` poll in `kit/placeholder.rs` or stepped `kit/pencil.rs` widgets, or a disconnected `scroll_perf` layout check | `tests/repo/gpui-scroll-perf.test.ts` | `tests/repo/exceptions/gpui-scroll-perf.json` |
 
 ## Exceptions
 

@@ -219,8 +219,8 @@ fn no_space_page(model: &ProgressModel, shown: &Shown, layout: &Layout, window: 
 fn side_column(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> AnyElement {
 	let width = layout.side;
 	// The corner cards' room is no place for it: a key there could not be clicked.
-	let cards = corner_room::height(cx);
-	let room = layout.height - px(TOP * 2.) - cards;
+	let corner = corner_room::height(cx);
+	let room = layout.height - px(TOP * 2.) - corner;
 	let content = match &shown.detail {
 		Some(detail) => detail_view(model, detail, Some(room), window, cx),
 		None => v_flex().w_full().gap(px(SECTIONS)).children(side_content(model, shown, layout, window, cx)).into_any_element(),
@@ -234,7 +234,7 @@ fn side_column(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &m
 	let detail = shown.detail.is_some();
 	// The page's content, its bottom padding and the cards' room left out, as tall as the scroll says it is.
 	let max_scroll = layout.scroll.max_offset().y.max(px(0.));
-	let bottom = max_scroll + layout.scroll.bounds().size.height - px(PAGE_END) - cards;
+	let bottom = max_scroll + layout.scroll.bounds().size.height - px(PAGE_END) - corner;
 	// Clamp the scroll offset so trackpad overscroll at the top or foot never pulls the column out of place.
 	let scrolled = (-layout.scroll.offset().y).clamp(px(0.), max_scroll);
 	let shift = stick.read(cx).as_ref().map_or(px(0.), |kept| shift_of(kept, scrolled, room, detail, bottom - kept.top - kept.height));
@@ -247,10 +247,20 @@ fn side_column(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &m
 		let found = Stick { top: side.top() - shift - scroll.bounds().top() - scroll.offset().y, height, cards };
 		let near = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() <= 0.5;
 		let changed = stick.read(cx).as_ref().is_none_or(|kept| !near(kept.top, found.top) || !near(kept.height, found.height) || !near(kept.cards, found.cards));
-		if changed {
+		let next_max_scroll = scroll.max_offset().y.max(px(0.));
+		let next_bottom = next_max_scroll + scroll.bounds().size.height - px(PAGE_END) - corner;
+		let next_scrolled = (-scroll.offset().y).clamp(px(0.), next_max_scroll);
+		let next_shift = shift_of(&found, next_scrolled, room, detail, next_bottom - found.top - found.height);
+		// Notify only when the rendered shift actually needs to move; silent updates avoid extra scroll frames.
+		let needs_redraw = !near(next_shift, shift);
+		if changed || needs_redraw {
 			stick.update(cx, |kept, cx| {
-				*kept = Some(found);
-				cx.notify();
+				if changed {
+					*kept = Some(found);
+				}
+				if needs_redraw {
+					cx.notify();
+				}
 			});
 		}
 	};

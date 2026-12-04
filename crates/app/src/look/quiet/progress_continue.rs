@@ -54,7 +54,12 @@ pub(super) fn continue_card(model: &ProgressModel, data: &ContinueData, width: P
 	let actions = h_flex().items_center().justify_between().gap(px(16.)).child(div().ml(px(-KEY_SIDE)).child(more)).child(open_key);
 	let top = if width >= px(KEYS_BESIDE) { h_flex().w_full().items_end().gap(px(24.)).child(lesson).child(actions) } else { v_flex().w_full().gap(px(16.)).child(lesson).child(actions.w_full()) };
 
-	let older_els: Vec<AnyElement> = data.older.iter().map(|row| older_row(model, row, color_index, window, cx)).collect();
+	let older_els: Vec<AnyElement> = if data.older.is_empty() {
+		Vec::new()
+	} else {
+		let more_w = more_width(window, cx);
+		data.older.iter().map(|row| older_row(model, row, color_index, more_w, window, cx)).collect()
+	};
 	let show_all = data.show_all.map(|total| {
 		let page = model.page.clone();
 		div().ml(px(-KEY_SIDE)).child(keys::quiet(PAGE, "continue-show-all", format!("Show all {total}"), cx).on_click(move |_, _, cx| page.update(cx, ProgressPage::show_all_continue)))
@@ -77,7 +82,7 @@ pub(super) fn continue_card(model: &ProgressModel, data: &ContinueData, width: P
 		.into_any_element()
 }
 
-fn older_row(model: &ProgressModel, row: &ContinueRow, color_index: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn older_row(model: &ProgressModel, row: &ContinueRow, color_index: Option<usize>, more_w: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
 	let thing = format!("continue-{}", row.chat_id);
 	let (renaming_input, rename_failed) = {
 		let state = model.page.read(cx);
@@ -92,7 +97,6 @@ fn older_row(model: &ProgressModel, row: &ContinueRow, color_index: Option<usize
 	let open = crate::kit::popup::is_shown(&menu_id, cx);
 	let more_thing = format!("more-{}", row.chat_id);
 	let more = lesson_more_menu(model, LessonMenuSpec { chat_id: &row.chat_id, title: &row.title, menu_id: &menu_id, thing: &more_thing }, window, cx);
-	let more_w = more_width(window, cx);
 	let tokens = &cx.look().tokens;
 	let title = Words::new(row.title.clone(), Role::Section, tokens.text.one).named(PAGE, &thing).clamped(2);
 	let blocks = row.blocks.map(|blocks| step_blocks(blocks.done, blocks.total, cx));

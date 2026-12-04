@@ -109,48 +109,60 @@ pub(super) struct LessonMenuSpec<'a> {
 /// Markdown, Move to another space, and Delete.
 pub(super) fn lesson_more_menu(model: &ProgressModel, spec: LessonMenuSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let trigger = keys::quiet(PAGE, spec.thing, "More", cx).small();
-	let (p_ren, id_ren, title_ren) = (model.page.clone(), spec.chat_id.clone(), spec.title.clone());
-	let (p_exp, id_exp) = (model.page.clone(), spec.chat_id.clone());
-	let (p_mov, id_mov, title_mov) = (model.page.clone(), spec.chat_id.clone(), spec.title.clone());
-	let (p_del, id_del, title_del) = (model.page.clone(), spec.chat_id.clone(), spec.title.clone());
-	let items = vec![
-		MenuItem {
-			id: "lesson-rename".into(),
-			square: None,
-			label: "Rename".into(),
-			end: None,
-			danger: false,
-			on_pick: Rc::new(move |window, cx| p_ren.update(cx, |p, cx| p.start_rename(id_ren.clone(), title_ren.clone(), window, cx))),
+	let page = model.page.clone();
+	let chat_id = spec.chat_id.clone();
+	let title = spec.title.clone();
+	let menu_el = menu::menu_lazy(
+		SharedString::from(spec.menu_id.to_owned()),
+		trigger,
+		Anchor::TopRight,
+		move || {
+			let (p_ren, id_ren, title_ren) = (page.clone(), chat_id.clone(), title.clone());
+			let (p_exp, id_exp) = (page.clone(), chat_id.clone());
+			let (p_mov, id_mov, title_mov) = (page.clone(), chat_id.clone(), title.clone());
+			let (p_del, id_del, title_del) = (page, chat_id, title);
+			vec![
+				MenuItem {
+					id: "lesson-rename".into(),
+					square: None,
+					label: "Rename".into(),
+					end: None,
+					danger: false,
+					on_pick: Rc::new(move |window, cx| p_ren.update(cx, |p, cx| p.start_rename(id_ren.clone(), title_ren.clone(), window, cx))),
+				},
+				MenuItem {
+					id: "lesson-export".into(),
+					square: None,
+					label: "Export as Markdown".into(),
+					end: None,
+					danger: false,
+					on_pick: Rc::new(move |_, cx| p_exp.update(cx, |p, cx| p.export_lesson(id_exp.clone(), cx))),
+				},
+				MenuItem {
+					id: "lesson-move".into(),
+					square: None,
+					label: "Move to another space".into(),
+					end: None,
+					danger: false,
+					on_pick: Rc::new(move |window, cx| p_mov.update(cx, |p, cx| p.open_move_lesson(id_mov.clone(), title_mov.clone(), window, cx))),
+				},
+				MenuItem {
+					id: "lesson-delete".into(),
+					square: None,
+					label: "Delete".into(),
+					end: None,
+					danger: true,
+					on_pick: Rc::new(move |window, cx| p_del.update(cx, |p, cx| p.open_delete_lesson(id_del.clone(), title_del.clone(), window, cx))),
+				},
+			]
 		},
-		MenuItem {
-			id: "lesson-export".into(),
-			square: None,
-			label: "Export as Markdown".into(),
-			end: None,
-			danger: false,
-			on_pick: Rc::new(move |_, cx| p_exp.update(cx, |p, cx| p.export_lesson(id_exp.clone(), cx))),
-		},
-		MenuItem {
-			id: "lesson-move".into(),
-			square: None,
-			label: "Move to another space".into(),
-			end: None,
-			danger: false,
-			on_pick: Rc::new(move |window, cx| p_mov.update(cx, |p, cx| p.open_move_lesson(id_mov.clone(), title_mov.clone(), window, cx))),
-		},
-		MenuItem {
-			id: "lesson-delete".into(),
-			square: None,
-			label: "Delete".into(),
-			end: None,
-			danger: true,
-			on_pick: Rc::new(move |window, cx| p_del.update(cx, |p, cx| p.open_delete_lesson(id_del.clone(), title_del.clone(), window, cx))),
-		},
-	];
+		window,
+		cx,
+	);
 	div()
 		.flex_none()
 		.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-		.child(menu::menu(SharedString::from(spec.menu_id.to_owned()), trigger, Anchor::TopRight, items, window, cx))
+		.child(menu_el)
 		.into_any_element()
 }
 

@@ -4,6 +4,7 @@
 //! offering `Clear` and `Delete`.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -11,7 +12,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::PAGE;
-use crate::derive::graph_chain::{ChainSortCol, GroupKind, ReasoningChain, TickMark, chains_for_propositions, count_line, fact_count, group_chains, group_display_name, matching_chains, tick_state};
+use crate::derive::graph_chain::{
+	ChainSort, ChainSortCol, ClusterGroup, GroupKind, ReasoningChain, TickMark, chains_for_propositions, count_line, fact_count, group_chains, group_display_name, matching_chains, tick_state,
+};
 use crate::kit::field::on_page;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::settings::page_title;
@@ -29,15 +32,58 @@ const SORTS: [(ChainSortCol, &str, &str); 3] = [
 	(ChainSortCol::Created, "Created", "sort-created"),
 ];
 
+type PropIndex = Rc<HashMap<SharedString, usize>>;
+
+#[derive(Default)]
+struct ChainTableCache {
+	data_key: Option<(u64, usize, usize)>,
+	prop_idx: PropIndex,
+	all_chains: Rc<Vec<ReasoningChain>>,
+	query: String,
+	sort: ChainSort,
+	groups: Option<Rc<Vec<ClusterGroup>>>,
+}
+
+fn cached_chain_groups(model: &GraphModel, snap: &GraphSnapshotView, window: &mut Window, cx: &mut App) -> (PropIndex, Rc<Vec<ClusterGroup>>) {
+	let data_key = (model.page.read(cx).data_version, snap.propositions.len(), snap.chains.len());
+	let cache = window.use_keyed_state("graph:chain-table-cache", cx, |_, _| ChainTableCache::default());
+	let needs_data = cache.read(cx).data_key != Some(data_key);
+	let needs_groups = needs_data || {
+		let st = cache.read(cx);
+		st.groups.is_none() || st.query != model.chain_query || st.sort != model.chain_sort
+	};
+	if !needs_groups {
+		let st = cache.read(cx);
+		return (Rc::clone(&st.prop_idx), Rc::clone(st.groups.as_ref().expect("checked above")));
+	}
+	let (prop_idx, all_chains) = if needs_data {
+		let prop_idx = Rc::new(snap.propositions.iter().enumerate().map(|(i, n)| (n.id.clone(), i)).collect());
+		let all_chains = Rc::new(chains_for_propositions(&snap.propositions, &snap.chains));
+		(prop_idx, all_chains)
+	} else {
+		let st = cache.read(cx);
+		(Rc::clone(&st.prop_idx), Rc::clone(&st.all_chains))
+	};
+	let by_id: HashMap<&str, &GraphProposition> = snap.propositions.iter().map(|n| (n.id.as_ref(), n)).collect();
+	let matched = matching_chains(&all_chains, &by_id, &model.chain_query);
+	let groups = Rc::new(group_chains(&matched, &by_id, &snap.sessions, &snap.file_sources, model.chain_sort));
+	cache.update(cx, |st, _| {
+		st.data_key = Some(data_key);
+		st.prop_idx = Rc::clone(&prop_idx);
+		st.all_chains = all_chains;
+		st.query = model.chain_query.clone();
+		st.sort = model.chain_sort;
+		st.groups = Some(Rc::clone(&groups));
+	});
+	(prop_idx, groups)
+}
+
 /// Renders the All-facts chain table overlay covering the Graph page area.
 pub(crate) fn chain_table_overlay(model: &GraphModel, snap: &GraphSnapshotView, pad_x: Pixels, narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let search_box = div().w(px(240.)).max_w_full().child(on_page(PAGE, "chains-search", &model.chain_search, None, window, cx));
+	let (prop_idx, groups) = cached_chain_groups(model, snap, window, cx);
 	let tokens = &cx.look().tokens;
-	let by_id: HashMap<&str, &GraphProposition> = snap.propositions.iter().map(|n| (n.id.as_ref(), n)).collect();
-	let all_chains = chains_for_propositions(&snap.propositions, &snap.chains);
 	let searching = !model.chain_query.trim().is_empty();
-	let matched = matching_chains(&all_chains, &by_id, &model.chain_query);
-	let groups = group_chains(&matched, &by_id, &snap.sessions, &snap.file_sources, model.chain_sort);
 
 	let close_page = model.page.clone();
 	let close_key = Key::new(ctl(PAGE, "chains-close"), KeyKind::Plain)
@@ -86,7 +132,7 @@ pub(crate) fn chain_table_overlay(model: &GraphModel, snap: &GraphSnapshotView, 
 		list = list.child(Words::new("No matching facts.", Role::Ui, tokens.text.two).named(PAGE, "chains-nomatch"));
 	} else {
 		for (gi, group) in groups.iter().enumerate() {
-			list = list.child(cluster_block(model, group, &by_id, gi, searching, cx));
+			list = list.child(cluster_block(model, group, (&snap.propositions, &prop_idx), gi, searching, cx));
 		}
 	}
 
@@ -117,7 +163,14 @@ pub(crate) fn chain_table_overlay(model: &GraphModel, snap: &GraphSnapshotView, 
 	v_flex().id(reg_fills("graph:chains", "all-facts overlay fills the graph area")).size_full().min_h_0().child(scroll_body).children(picked_bar).test_support().into_any_element()
 }
 
-fn cluster_block(model: &GraphModel, group: &crate::derive::graph_chain::ClusterGroup, by_id: &HashMap<&str, &GraphProposition>, gi: usize, searching: bool, cx: &App) -> AnyElement {
+fn cluster_block(
+	model: &GraphModel,
+	group: &ClusterGroup,
+	props: (&[GraphProposition], &HashMap<SharedString, usize>),
+	gi: usize,
+	searching: bool,
+	cx: &App,
+) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let open = searching || model.expanded_clusters.contains(&group.key);
 	let mark = tick_state(&group.node_ids, &model.chain_selection);
@@ -155,7 +208,7 @@ fn cluster_block(model: &GraphModel, group: &crate::derive::graph_chain::Cluster
 	let mut block = v_flex().w_full().gap(px(2.)).child(head_row);
 	if open {
 		for (ci, chain) in group.chains.iter().enumerate() {
-			block = block.child(chain_block(model, chain, by_id, gi, ci, cx));
+			block = block.child(chain_block(model, chain, props, gi, ci, cx));
 		}
 	}
 	block.into_any_element()
@@ -195,7 +248,15 @@ fn picked_selection_bar(model: &GraphModel, pad_x: Pixels, cx: &App) -> AnyEleme
 		.into_any_element()
 }
 
-fn chain_block(model: &GraphModel, chain: &ReasoningChain, by_id: &HashMap<&str, &GraphProposition>, gi: usize, ci: usize, cx: &App) -> AnyElement {
+fn chain_block(
+	model: &GraphModel,
+	chain: &ReasoningChain,
+	(props, prop_idx): (&[GraphProposition], &HashMap<SharedString, usize>),
+	gi: usize,
+	ci: usize,
+	cx: &App,
+) -> AnyElement {
+	let prop_of = |id: &str| prop_idx.get(id).and_then(|&i| props.get(i));
 	let tokens = &cx.look().tokens;
 	let ids = chain.all_ids();
 	let open = model.expanded_chains.contains(&chain.id);
@@ -212,7 +273,7 @@ fn chain_block(model: &GraphModel, chain: &ReasoningChain, by_id: &HashMap<&str,
 			let sym = if i + 1 == ids.len() { "⟹" } else { "∧" };
 			chips = chips.child(Words::new(sym, Role::Ui, tokens.text.three).named(PAGE, &format!("chain-op-{gi}-{ci}-{i}")));
 		}
-		let name = by_id.get(id.as_str()).map_or(id.as_str(), |n| n.name.as_ref()).to_owned();
+		let name = prop_of(id.as_str()).map_or(id.as_str(), |n| n.name.as_ref()).to_owned();
 		chips = chips.child(
 			div()
 				.px(px(8.))
@@ -225,7 +286,7 @@ fn chain_block(model: &GraphModel, chain: &ReasoningChain, by_id: &HashMap<&str,
 		);
 	}
 
-	let date: SharedString = by_id.get(chain.conclusion.as_str()).map_or("", |n| n.created_at.as_ref()).chars().take(10).collect::<String>().into();
+	let date: SharedString = prop_of(chain.conclusion.as_str()).map_or("", |n| n.created_at.as_ref()).chars().take(10).collect::<String>().into();
 	let row = h_flex()
 		.w_full()
 		.items_center()
@@ -241,7 +302,7 @@ fn chain_block(model: &GraphModel, chain: &ReasoningChain, by_id: &HashMap<&str,
 	let mut out = v_flex().w_full().child(row);
 	if open {
 		for (fi, id) in ids.iter().enumerate() {
-			let Some(node) = by_id.get(id.as_str()) else { continue };
+			let Some(node) = prop_of(id.as_str()) else { continue };
 			let checked = model.chain_selection.contains(id.as_str());
 			let mark = if checked { TickMark::Checked } else { TickMark::Empty };
 			let f_page = model.page.clone();

@@ -161,7 +161,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		Head::Space { space, page, active_plugin, plugins, counts } => Some(space_tabs_bar(&parts.frame, (space, *page, active_plugin.as_ref(), plugins), *counts, Width::of(page_room), window, cx)),
 		_ => None,
 	};
-	let content = activity::content(&parts.frame, &parts.teacher, &parts.watched, &parts.activity_live, (parts.follow, room.hides()), window, cx);
+	let content = activity_content(&parts, room, (open, shown), window, cx);
 	let page_bounds = parts.page_bounds.clone();
 	let page_area = magnifier::Room::of(parts.page_bounds.get().size);
 	let mini_map = magnifier::mini_map(parts.magnifier, page_area, map_shown, &parts.frame, window, cx);
@@ -182,7 +182,9 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 			frame_pinch.update(cx, |frame, cx| frame.pinch_page(event, cx));
 		})
 		.on_scroll(move |event: &ScrollEvent, _, cx| {
-			frame_scroll.update(cx, |frame, cx| frame.scroll_page(event, cx));
+			if event.modifiers.secondary(cx) {
+				frame_scroll.update(cx, |frame, cx| frame.scroll_page(event, cx));
+			}
 		})
 		.child(Through::page(parts.page, parts.magnifier, parts.frame.clone()))
 		.children(mini_map)
@@ -195,16 +197,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 	};
 	let page_column = v_flex().size_full().min_w_0().min_h_0().children(space_tabs).child(div().flex_1().min_h_0().w_full().child(page_stage)).into_any_element();
 
-	let (area, column) = match room {
-		ActivityRoom::TakesPage => (activity::takes_page(page_column, content, open, parts.activity_changed, window, cx), None),
-		ActivityRoom::Beside { .. } => {
-			let contents = match parts.activity_changed {
-				Some(changed) if open => activity_moves.from + (1. - activity_moves.from) * changed.at(activity_moves.contents, activity_moves.after, Travel::Tone, window, cx),
-				_ => 1.,
-			};
-			(page_column, (shown > 0.).then(|| docked_activity(&parts.frame, content, (default_beside, beside, shown, contents), window, cx)))
-		}
-	};
+	let (area, column) = arrange_activity(&parts.frame, room, page_column, content, (open, parts.activity_changed, default_beside, beside, shown), window, cx);
 	let slip = animated_follow_slip(&parts.frame, parts.follow_slip.as_ref(), window, cx);
 	let tokens = &cx.look().tokens;
 	let bar_bg = tokens.surface.bar;
@@ -225,6 +218,45 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 
 	let body = h_flex().flex_1().min_h_0().w_full().children(dock_left).child(main_canvas).children(column).child(right_strip);
 	v_flex().relative().size_full().bg(bar_bg).children(row).child(bar).child(body).into_any_element()
+}
+
+fn arrange_activity(
+	frame: &Entity<Frame>,
+	room: ActivityRoom,
+	page_column: AnyElement,
+	content: Option<AnyElement>,
+	(open, changed, default_beside, beside, shown): (bool, Option<Moment>, Pixels, Pixels, f32),
+	window: &mut Window,
+	cx: &mut App,
+) -> (AnyElement, Option<AnyElement>) {
+	let activity_moves = cx.look().moves.activity;
+	let (area, column, close_settled) = match (room, content) {
+		(ActivityRoom::TakesPage, Some(content)) => {
+			let (el, done) = activity::takes_page(page_column, content, open, changed, window, cx);
+			(el, None, done)
+		}
+		(ActivityRoom::Beside { .. }, Some(content)) => {
+			let contents = match changed {
+				Some(changed) if open => activity_moves.from + (1. - activity_moves.from) * changed.at(activity_moves.contents, activity_moves.after, Travel::Tone, window, cx),
+				_ => 1.,
+			};
+			(page_column, Some(docked_activity(frame, content, (default_beside, beside, shown, contents), window, cx)), false)
+		}
+		(_, None) => (page_column, None, !open && changed.is_some()),
+	};
+	if close_settled {
+		let frame = frame.clone();
+		cx.defer(move |cx| frame.update(cx, |frame, _| frame.clear_activity_closed()));
+	}
+	(area, column)
+}
+
+fn activity_content(parts: &FrameParts, room: ActivityRoom, (open, shown): (bool, f32), window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let visible = match room {
+		ActivityRoom::TakesPage => open || parts.activity_changed.is_some(),
+		ActivityRoom::Beside { .. } => shown > 0.001,
+	};
+	visible.then(|| activity::content(&parts.frame, &parts.teacher, &parts.watched, &parts.activity_live, (parts.follow, room.hides()), window, cx))
 }
 
 fn build_left_drawer(parts: &FrameParts, takes_page: bool, shown: f32, window: &mut Window, cx: &mut App) -> Option<AnyElement> {

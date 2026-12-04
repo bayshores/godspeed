@@ -54,7 +54,7 @@ use crate::magnifier::{self, Camera};
 use crate::motion::moment::Moment;
 use crate::motion::travel::PlaceSlot;
 use crate::pages::Place;
-use crate::pages::activity::{ActivityRow, ActivityState};
+use crate::pages::activity::{ActivityPanelModel, ActivityRow, ActivityState};
 use crate::pages::ask::{AskPage, new_chat_space};
 use crate::pages::ask_next::NextChat;
 use crate::pages::cheat_sheet::CheatSheetPage;
@@ -575,6 +575,14 @@ impl Frame {
 			crate::os::menus::open_godspeed_folder(app.clone());
 		}
 	}
+
+	/// Clears `activity_changed` once Quiet's close transition settles so idle closed frames skip
+	/// building Activity's panel model and watched rows.
+	pub(crate) fn clear_activity_closed(&mut self) {
+		if !self.activity.is_open() {
+			self.activity_changed = None;
+		}
+	}
 }
 
 /// "Mark done", or with `done` false "Undo", from any page: the feed saves it, with the moment its
@@ -620,12 +628,14 @@ impl Render for Frame {
 			self.study.update(cx, |study, cx| study.focus_field(window, cx));
 		}
 		let page_modals = self.page_modals_drawn(&frame, &all_spaces, &teacher, window, cx);
-		let (activity, activity_changed, watched) = (self.activity, self.activity_changed, self.watched.clone());
+		let activity_visible = self.activity.is_open() || self.activity_changed.is_some();
+		let (activity, activity_changed) = (self.activity, self.activity_changed);
+		let watched = if activity_visible { self.watched.clone() } else { Vec::new() };
 		let doing = self.teacher_doing(cx);
 		let follow = self.view_state.state().follow;
 		let activity_width = self.view_state.state().pane_width("activity", 260., 560.);
 		let file_tree_width = self.view_state.state().pane_width(DRAWER_WIDTH_KEY, DRAWER_BOUNDS.min, DRAWER_BOUNDS.max);
-		let activity_live = self.activity_panel_model(cx);
+		let activity_live = if activity_visible { self.activity_panel_model(cx) } else { ActivityPanelModel::default() };
 		let follow_slip = self.follow_slip_model(cx);
 		let teacher_popover = self.teacher_popover_model(teacher.clone(), cx);
 		let parts = FrameParts {

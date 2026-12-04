@@ -4,6 +4,7 @@
 pub(crate) mod bar;
 pub(crate) mod canvas;
 pub(crate) mod chain_table;
+mod panel_cache;
 pub(crate) mod panels;
 pub(crate) mod reveal;
 

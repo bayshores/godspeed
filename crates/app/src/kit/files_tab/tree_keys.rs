@@ -2,6 +2,7 @@
 //! and ⌘C act on the picked row, and a row dragged onto a folder moves into it, the folder
 //! opening after a short hover.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
@@ -19,7 +20,7 @@ const HOVER_OPEN: Duration = Duration::from_millis(550);
 /// What the tree's keys act on.
 pub(super) struct KeyedTree {
 	pub(super) page: &'static str,
-	pub(super) rows: Vec<FlatTreeRow>,
+	pub(super) rows: Rc<Vec<FlatTreeRow>>,
 	pub(super) selected: Option<SharedString>,
 	pub(super) linked_root: Option<String>,
 	/// A new folder or rename field is open, which takes the keys itself.

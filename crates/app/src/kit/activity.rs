@@ -291,15 +291,16 @@ fn watched_row(frame: &Entity<Frame>, teacher: &SharedString, (row, number): (&A
 }
 
 /// Activity in the page's area: the page fades out, then Activity fades in, and back on close.
-pub(crate) fn takes_page(page: AnyElement, content: AnyElement, open: bool, changed: Option<Moment>, window: &mut Window, cx: &App) -> AnyElement {
+/// Returns `(element, close_settled)` so the frame can drop `activity_changed` once closing finishes.
+pub(crate) fn takes_page(page: AnyElement, content: AnyElement, open: bool, changed: Option<Moment>, window: &mut Window, cx: &App) -> (AnyElement, bool) {
 	let moves = cx.look().moves.activity;
 	let activity = div().id(reg("activity")).size_full().child(content).test_support().into_any_element();
 	let (going, coming) = if open { (page, activity) } else { (activity, page) };
-	let Some(changed) = changed else { return coming };
+	let Some(changed) = changed else { return (coming, false) };
 	let out = changed.at(moves.out, Duration::ZERO, Travel::Tone, window, cx);
 	if out < 1. {
-		return div().size_full().opacity(1. - out).child(going).into_any_element();
+		return (div().size_full().opacity(1. - out).child(going).into_any_element(), false);
 	}
 	let into = changed.at(moves.into, moves.out.length, Travel::Tone, window, cx);
-	div().size_full().opacity(into).child(coming).into_any_element()
+	(div().size_full().opacity(into).child(coming).into_any_element(), !open && into >= 1.)
 }

@@ -1,5 +1,6 @@
 //! State and service actions for the Space Deadlines tab (`Place::Space { page: SpacePage::Deadlines }`).
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -11,7 +12,7 @@ use gs_json::json;
 
 use crate::bridge;
 use crate::frame::Frame;
-use crate::kit::deadlines::model::{DeadlineSeed, update_deadlines_line};
+use crate::kit::deadlines::model::{ComingRow, DeadlineSeed, coming_rows, deadline_lists, update_deadlines_line};
 use crate::kit::notice::NoticeSpec;
 use crate::pages::deadline_dialog_state::{DeadlineDialogInit, DeadlineDialogState};
 use crate::records::Read;
@@ -25,12 +26,33 @@ const DEADLINE_EVENTS: &[EventKind] = &[
 	EventKind::RecordChanged,
 ];
 
+/// Cached row index into `SpaceDeadlinesData::deadlines` or `SpaceDeadlinesData::gaps`.
+#[derive(Clone, Copy)]
+pub(crate) enum ComingIndex {
+	Deadline(usize),
+	Gap(usize),
+}
+
+/// Cached sorted indices for the Deadlines tab's Coming up and Done or past sections.
+pub(crate) struct DeadlinesOrder {
+	pub(crate) coming: Vec<ComingIndex>,
+	pub(crate) past: Vec<usize>,
+}
+
+struct DeadlinesOrderCache {
+	version: u64,
+	bucket: i64,
+	order: Rc<DeadlinesOrder>,
+}
+
 pub(crate) struct DeadlinesPage {
 	app: Option<Arc<gs_services::App>>,
 	frame: WeakEntity<Frame>,
 	pub(crate) space_id: Option<SharedString>,
 	active: bool,
-	pub(crate) record: Read<SpaceDeadlinesData>,
+	pub(crate) record: Read<Rc<SpaceDeadlinesData>>,
+	data_version: u64,
+	order_cache: RefCell<Option<DeadlinesOrderCache>>,
 	pub(crate) dialog: Option<Entity<DeadlineDialogState>>,
 	_dialog_sub: Option<Subscription>,
 	pub(crate) gap_busy: Option<SharedString>,
@@ -60,6 +82,8 @@ impl DeadlinesPage {
 			space_id: None,
 			active: false,
 			record: Read::Waiting { since: cx.background_executor().now() },
+			data_version: 0,
+			order_cache: RefCell::new(None),
 			dialog: None,
 			_dialog_sub: None,
 			gap_busy: None,
@@ -90,6 +114,7 @@ impl DeadlinesPage {
 		self.done_busy = None;
 		if self.app.is_some() {
 			self.record = Read::Waiting { since: cx.background_executor().now() };
+			self.data_version = self.data_version.wrapping_add(1);
 			self.reload(cx);
 		}
 		cx.notify();
@@ -110,12 +135,13 @@ impl DeadlinesPage {
 				return;
 			}
 			match result.and_then(|r| r) {
-				Ok(data) => page.record = Read::Ready(data),
+				Ok(data) => page.record = Read::Ready(Rc::new(data)),
 				Err(why) => {
 					eprintln!("[deadlines] couldn't read space deadlines for {space_id}: {why}");
 					page.record = Read::Failed(why);
 				}
 			}
+			page.data_version = page.data_version.wrapping_add(1);
 			cx.notify();
 		});
 	}
@@ -150,7 +176,8 @@ impl DeadlinesPage {
 		}
 		let (Some(app), Some(space_id)) = (self.app.clone(), self.space_id.clone()) else {
 			if let Read::Ready(data) = &mut self.record {
-				data.gaps.retain(|g| g.key != key.as_ref());
+				Rc::make_mut(data).gaps.retain(|g| g.key != key.as_ref());
+				self.data_version = self.data_version.wrapping_add(1);
 				cx.notify();
 			}
 			return;
@@ -185,9 +212,10 @@ impl DeadlinesPage {
 		}
 		let (Some(app), Some(space_id)) = (self.app.clone(), self.space_id.clone()) else {
 			if let Read::Ready(data) = &mut self.record
-				&& let Some(dl) = data.deadlines.iter_mut().find(|d| d.id == deadline_id)
+				&& let Some(dl) = Rc::make_mut(data).deadlines.iter_mut().find(|d| d.id == deadline_id)
 			{
 				dl.done = done;
+				self.data_version = self.data_version.wrapping_add(1);
 				cx.notify();
 			}
 			return;
@@ -225,11 +253,41 @@ impl DeadlinesPage {
 		});
 	}
 
+	/// Cached sorted Coming-up and Past indices, recomputed only when data changes or the minute ticks.
+	pub(crate) fn cached_order(&self, now_ms: i64) -> Option<Rc<DeadlinesOrder>> {
+		let data = self.record.ready()?;
+		let bucket = now_ms / 60_000;
+		let mut cache = self.order_cache.borrow_mut();
+		if let Some(hit) = cache.as_ref()
+			&& hit.version == self.data_version
+			&& hit.bucket == bucket
+		{
+			return Some(Rc::clone(&hit.order));
+		}
+		let (coming, past_refs) = deadline_lists(&data.deadlines, now_ms);
+		let rows = coming_rows(&coming, &data.gaps);
+		let coming_idx = rows
+			.into_iter()
+			.filter_map(|row| match row {
+				ComingRow::Deadline(d) => data.deadlines.iter().position(|x| std::ptr::eq(x, d)).map(ComingIndex::Deadline),
+				ComingRow::Gap(g) => data.gaps.iter().position(|x| std::ptr::eq(x, g)).map(ComingIndex::Gap),
+			})
+			.collect();
+		let past_idx = past_refs
+			.into_iter()
+			.filter_map(|d| data.deadlines.iter().position(|x| std::ptr::eq(x, d)))
+			.collect();
+		let order = Rc::new(DeadlinesOrder { coming: coming_idx, past: past_idx });
+		*cache = Some(DeadlinesOrderCache { version: self.data_version, bucket, order: Rc::clone(&order) });
+		Some(order)
+	}
+
 	/// Seeds deterministic Deadlines-tab state for Mac headless layout checks and screenshots.
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn set_fixture(&mut self, space_id: SharedString, data: SpaceDeadlinesData, cx: &mut Context<Self>) {
 		self.space_id = Some(space_id);
-		self.record = Read::Ready(data);
+		self.record = Read::Ready(Rc::new(data));
+		self.data_version = self.data_version.wrapping_add(1);
 		self.dialog = None;
 		self._dialog_sub = None;
 		self.gap_busy = None;

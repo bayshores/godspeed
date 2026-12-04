@@ -24,7 +24,8 @@ use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::records::files::{SpaceTreeData, TreeNode};
+use crate::pages::files_cache::CachedFlatTree;
+use crate::records::files::{SpaceTreeData, TreeDirNode, TreeFileNode, TreeNode};
 
 type SelectNodeCb = Rc<dyn Fn(Option<TreeNode>, &mut Window, &mut App)>;
 type PathCb = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
@@ -62,9 +63,9 @@ pub(crate) struct TreeCallbacks {
 #[derive(Clone, Copy)]
 struct TreeRowEnv<'a> {
 	page: &'static str,
-	linked_root: Option<&'a str>,
+	linked_root: Option<&'a SharedString>,
 	busy: bool,
-	cb: &'a TreeCallbacks,
+	cb: &'a Rc<TreeCallbacks>,
 }
 
 /// Rendering inputs for the shared `file_tree` component.
@@ -84,16 +85,36 @@ pub(crate) struct TreeViewSpec<'a> {
 /// Draws the interactive folder tree: root bar with live dot / New folder / Fold-Open, linked
 /// folder hierarchy, inline New folder / Rename input, and "Added to space" copied files section.
 pub(crate) fn file_tree(spec: TreeViewSpec<'_>, cb: TreeCallbacks, window: &mut Window, cx: &mut App) -> AnyElement {
-	let linked_rows = flatten_visible_tree(&spec.tree.tree, spec.expanded, spec.filter_query);
-	let copied_rows = flatten_visible_tree(&spec.tree.copied_files, spec.expanded, spec.filter_query);
+	let mut all_rows = flatten_visible_tree(&spec.tree.tree, spec.expanded, spec.filter_query);
+	let linked_len = all_rows.len();
+	all_rows.extend(flatten_visible_tree(&spec.tree.copied_files, spec.expanded, spec.filter_query));
 	let all_dirs = all_dir_paths(&spec.tree.tree);
+	let has_dirs = !all_dirs.is_empty();
 	let any_expanded = all_dirs.iter().any(|d| spec.expanded.contains(d));
-	let root_bar = spec.tree.linked_root.as_deref().map(|root| tree_root_bar(spec.page, &folder_name(root), !all_dirs.is_empty(), any_expanded, &cb, cx));
-	let err_el = spec.error.map(|msg| Words::new(msg.clone(), Role::Ui, cx.look().tokens.status.wrong).named(spec.page, "tree-error").wraps());
-	let env = TreeRowEnv { page: spec.page, linked_root: spec.tree.linked_root.as_deref(), busy: spec.busy, cb: &cb };
+	file_tree_inner(spec, (Rc::new(all_rows), linked_len), (has_dirs, any_expanded), cb, window, cx)
+}
 
-	let mut list_items = build_linked_items(&spec, &linked_rows, env, window, cx);
-	append_copied_items(&spec, &copied_rows, env, &mut list_items, window, cx);
+/// Draws the interactive folder tree using pre-flattened rows cached on `FilesPage`.
+pub(crate) fn file_tree_cached(spec: TreeViewSpec<'_>, flat: &CachedFlatTree, cb: TreeCallbacks, window: &mut Window, cx: &mut App) -> AnyElement {
+	file_tree_inner(spec, (Rc::clone(&flat.all_rows), flat.linked_len), (flat.has_dirs, flat.any_expanded), cb, window, cx)
+}
+
+fn file_tree_inner(
+	spec: TreeViewSpec<'_>,
+	(all_rows, linked_len): (Rc<Vec<FlatTreeRow>>, usize),
+	(has_dirs, any_expanded): (bool, bool),
+	cb: TreeCallbacks,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let cb = Rc::new(cb);
+	let (linked_rows, copied_rows) = all_rows.split_at(linked_len);
+	let root_bar = spec.tree.linked_root.as_deref().map(|root| tree_root_bar(spec.page, &folder_name(root), has_dirs, any_expanded, &cb, cx));
+	let err_el = spec.error.map(|msg| Words::new(msg.clone(), Role::Ui, cx.look().tokens.status.wrong).named(spec.page, "tree-error").wraps());
+	let env = TreeRowEnv { page: spec.page, linked_root: spec.tree.linked_root.as_ref(), busy: spec.busy, cb: &cb };
+
+	let mut list_items = build_linked_items(&spec, linked_rows, env, window, cx);
+	append_copied_items(&spec, copied_rows, env, &mut list_items, window, cx);
 	if spec.tree.linked_root.is_none() && copied_rows.is_empty() {
 		let text_two = cx.look().tokens.text.two;
 		list_items.push(
@@ -127,7 +148,7 @@ pub(crate) fn file_tree(spec: TreeViewSpec<'_>, cb: TreeCallbacks, window: &mut 
 				v_flex().id(reg(&format!("scroll:{}:tree", spec.page))).w_full().flex_1().min_h_0().gap(px(2.)).overflow_y_scroll().children(list_items).test_support(),
 				KeyedTree {
 					page: spec.page,
-					rows: linked_rows.into_iter().chain(copied_rows).collect(),
+					rows: all_rows,
 					selected: spec.selected_key.clone(),
 					linked_root: spec.tree.linked_root.clone().map(String::from),
 					editing: spec.renaming.is_some() || spec.creating_in.is_some(),
@@ -257,7 +278,7 @@ fn inline_edit_row(
 
 fn tree_row(env: TreeRowEnv<'_>, row: &FlatTreeRow, selected: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let TreeRowEnv { page, cb, .. } = env;
-	let safe_id = row.key.replace(['/', ':', ' ', '.'], "-");
+	let safe_id: SharedString = row.key.replace(['/', ':', ' ', '.'], "-").into();
 	let main_key = {
 		let tokens = &cx.look().tokens;
 		let indent = px((row.depth as f32 * 14.0) + 4.0);
@@ -321,54 +342,71 @@ fn tree_row(env: TreeRowEnv<'_>, row: &FlatTreeRow, selected: bool, window: &mut
 	line.into_any_element()
 }
 
-fn tree_row_menu(env: TreeRowEnv<'_>, safe_id: &str, node: &TreeNode, window: &mut Window, cx: &mut App) -> AnyElement {
+fn tree_row_menu(env: TreeRowEnv<'_>, safe_id: &SharedString, node: &TreeNode, window: &mut Window, cx: &mut App) -> AnyElement {
 	let TreeRowEnv { page, linked_root, busy, cb } = env;
 	let trigger = keys::icon(page, &format!("tree-more-{safe_id}"), PixelGlyph::More, "More", cx).size(px(26.)).when(busy, |el| el.opacity(0.4));
-	let full = match node {
-		TreeNode::File(f) => f.full_path.as_ref().map(|s| s.to_string()).unwrap_or_else(|| full_path_for(linked_root, &f.rel_path)),
-		TreeNode::Dir(d) => full_path_for(linked_root, &d.rel_path),
+	let cb = Rc::clone(cb);
+	let safe = safe_id.clone();
+	let linked_root = linked_root.cloned();
+	let (name, rel_path, full_path, is_dir, is_copied, supported, file_id, space_kind) = match node {
+		TreeNode::Dir(d) => (d.name.clone(), d.rel_path.clone(), None, true, false, false, None, None),
+		TreeNode::File(f) => (f.name.clone(), f.rel_path.clone(), f.full_path.clone(), false, f.copied, f.supported, f.file_id.clone(), f.space_kind),
 	};
-	let is_copied = matches!(node, TreeNode::File(f) if f.copied);
-	let mut items = Vec::new();
-	{
-		let (copy, name) = (cb.on_copy.clone(), node.name().to_owned());
-		items.push(MenuItem { id: format!("t-cname-{safe_id}").into(), square: None, label: "Copy name".into(), end: None, danger: false, on_pick: Rc::new(move |window, cx| copy(name.clone(), "Copied name", window, cx)) });
-	}
-	{
-		let (copy, path) = (cb.on_copy.clone(), full.clone());
-		items.push(MenuItem { id: format!("t-cpath-{safe_id}").into(), square: None, label: "Copy full path".into(), end: None, danger: false, on_pick: Rc::new(move |window, cx| copy(path.clone(), "Copied path", window, cx)) });
-	}
-	{
-		let (mention, rel) = (cb.on_mention.clone(), node.rel_path().to_owned());
-		items.push(MenuItem { id: format!("t-mention-{safe_id}").into(), square: None, label: "Mention in chat".into(), end: None, danger: false, on_pick: Rc::new(move |window, cx| mention(rel.clone(), window, cx)) });
-	}
-	{
-		let (open, path) = (cb.on_open.clone(), full);
-		items.push(MenuItem { id: format!("t-show-{safe_id}").into(), square: None, label: format!("Show in {}", file_browser_name()).into(), end: None, danger: false, on_pick: Rc::new(move |window, cx| open(path.clone(), true, window, cx)) });
-	}
-	if let TreeNode::Dir(dir) = node {
-		let (new_dir, rel) = (cb.on_start_new_folder.clone(), dir.rel_path.clone());
-		items.push(MenuItem { id: format!("t-newdir-{safe_id}").into(), square: None, label: "New folder".into(), end: None, danger: false, on_pick: Rc::new(move |window, cx| new_dir(rel.clone(), window, cx)) });
-	}
-	if !is_copied && linked_root.is_some() {
-		let (rename, rel, cur) = (cb.on_start_rename.clone(), SharedString::from(node.rel_path().to_owned()), node.name().to_owned());
-		items.push(MenuItem { id: format!("t-rename-{safe_id}").into(), square: None, label: "Rename".into(), end: None, danger: false, on_pick: Rc::new(move |window, cx| rename(rel.clone(), cur.clone(), window, cx)) });
-	}
-	if let TreeNode::File(f) = node
-		&& let (Some(fid), Some(kind), Some(move_kind)) = (f.file_id.clone(), f.space_kind, cb.on_move_kind.clone())
-	{
-		let other = if kind == FileKind::Study { FileKind::Info } else { FileKind::Study };
-		items.push(MenuItem { id: format!("t-kind-{safe_id}").into(), square: None, label: format!("Move to {}", kind_title(other)).into(), end: None, danger: false, on_pick: Rc::new(move |window, cx| move_kind(fid.clone(), other, window, cx)) });
-	}
-	if is_copied {
-		if let TreeNode::File(f) = node
-			&& let (Some(fid), Some(remove_cb)) = (f.file_id.clone(), cb.on_remove_copied.clone())
-		{
-			items.push(MenuItem { id: format!("t-remove-{safe_id}").into(), square: None, label: "Remove".into(), end: None, danger: true, on_pick: Rc::new(move |window, cx| remove_cb(fid.clone(), window, cx)) });
-		}
-	} else if linked_root.is_some() {
-		let (trash, target) = (cb.on_trash.clone(), node.clone());
-		items.push(MenuItem { id: format!("t-trash-{safe_id}").into(), square: None, label: "Move to Trash".into(), end: None, danger: true, on_pick: Rc::new(move |window, cx| trash(target.clone(), window, cx)) });
-	}
-	menu::menu(SharedString::from(format!("tree-menu:{page}:{safe_id}")), trigger, Anchor::TopRight, items, window, cx)
+	menu::menu_lazy(
+		SharedString::from(format!("tree-menu:{page}:{safe_id}")),
+		trigger,
+		Anchor::TopRight,
+		move || {
+			let full = full_path.as_ref().map(|s| s.to_string()).unwrap_or_else(|| full_path_for(linked_root.as_deref(), &rel_path));
+			let mut items = Vec::with_capacity(8);
+			{
+				let (copy, name_s) = (cb.on_copy.clone(), name.to_string());
+				items.push(MenuItem { id: format!("t-cname-{safe}").into(), square: None, label: "Copy name".into(), end: None, danger: false, on_pick: Rc::new(move |window, cx| copy(name_s.clone(), "Copied name", window, cx)) });
+			}
+			{
+				let (copy, path) = (cb.on_copy.clone(), full.clone());
+				items.push(MenuItem { id: format!("t-cpath-{safe}").into(), square: None, label: "Copy full path".into(), end: None, danger: false, on_pick: Rc::new(move |window, cx| copy(path.clone(), "Copied path", window, cx)) });
+			}
+			{
+				let (mention, rel) = (cb.on_mention.clone(), rel_path.to_string());
+				items.push(MenuItem { id: format!("t-mention-{safe}").into(), square: None, label: "Mention in chat".into(), end: None, danger: false, on_pick: Rc::new(move |window, cx| mention(rel.clone(), window, cx)) });
+			}
+			{
+				let (open, path) = (cb.on_open.clone(), full);
+				items.push(MenuItem { id: format!("t-show-{safe}").into(), square: None, label: format!("Show in {}", file_browser_name()).into(), end: None, danger: false, on_pick: Rc::new(move |window, cx| open(path.clone(), true, window, cx)) });
+			}
+			if is_dir {
+				let (new_dir, rel) = (cb.on_start_new_folder.clone(), rel_path.clone());
+				items.push(MenuItem { id: format!("t-newdir-{safe}").into(), square: None, label: "New folder".into(), end: None, danger: false, on_pick: Rc::new(move |window, cx| new_dir(rel.clone(), window, cx)) });
+			}
+			if !is_copied && linked_root.is_some() {
+				let (rename, rel, cur) = (cb.on_start_rename.clone(), rel_path.clone(), name.to_string());
+				items.push(MenuItem { id: format!("t-rename-{safe}").into(), square: None, label: "Rename".into(), end: None, danger: false, on_pick: Rc::new(move |window, cx| rename(rel.clone(), cur.clone(), window, cx)) });
+			}
+			if !is_dir
+				&& let (Some(fid), Some(kind), Some(move_kind)) = (file_id.clone(), space_kind, cb.on_move_kind.clone())
+			{
+				let other = if kind == FileKind::Study { FileKind::Info } else { FileKind::Study };
+				items.push(MenuItem { id: format!("t-kind-{safe}").into(), square: None, label: format!("Move to {}", kind_title(other)).into(), end: None, danger: false, on_pick: Rc::new(move |window, cx| move_kind(fid.clone(), other, window, cx)) });
+			}
+			if is_copied {
+				if !is_dir
+					&& let (Some(fid), Some(remove_cb)) = (file_id, cb.on_remove_copied.clone())
+				{
+					items.push(MenuItem { id: format!("t-remove-{safe}").into(), square: None, label: "Remove".into(), end: None, danger: true, on_pick: Rc::new(move |window, cx| remove_cb(fid.clone(), window, cx)) });
+				}
+			} else if linked_root.is_some() {
+				let trash = cb.on_trash.clone();
+				let target = if is_dir {
+					TreeNode::Dir(TreeDirNode { name, rel_path, children: Vec::new() })
+				} else {
+					TreeNode::File(TreeFileNode { name, rel_path, full_path, size: 0, supported, copied: false, file_id: None, space_kind, status: None })
+				};
+				items.push(MenuItem { id: format!("t-trash-{safe}").into(), square: None, label: "Move to Trash".into(), end: None, danger: true, on_pick: Rc::new(move |window, cx| trash(target.clone(), window, cx)) });
+			}
+			items
+		},
+		window,
+		cx,
+	)
 }

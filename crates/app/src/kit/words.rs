@@ -1,7 +1,9 @@
 //! `Words`: the one way a line of text is drawn, in the look's face, size, OpenType numerals,
 //! quiet italic voice, and line height.
 
-use std::cell::Cell;
+use std::borrow::Cow;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
@@ -82,13 +84,15 @@ impl Role {
 		}
 	}
 
+	/// Whether this role uses tabular lining numerals instead of old-style proportional figures.
+	fn is_tabular(self) -> bool {
+		matches!(self, Role::Count | Role::Code)
+	}
+
 	/// OpenType numeral features for this role: tabular lining figures for counts and code,
 	/// old-style proportional figures for prose and interface words.
 	pub(crate) fn features(self) -> FontFeatures {
-		match self {
-			Role::Count | Role::Code => TABULAR_NUMERALS.clone(),
-			_ => PROSE_NUMERALS.clone(),
-		}
+		if self.is_tabular() { TABULAR_NUMERALS.clone() } else { PROSE_NUMERALS.clone() }
 	}
 
 	/// Whether a non-interactive line in this role colored `color` takes book quiet italic by default.
@@ -251,15 +255,79 @@ pub(crate) fn medium_width_of(text: &str, role: Role, window: &Window, cx: &App)
 	line_width(text, role, true, window, cx)
 }
 
+/// Everything besides the text string that can change a single-line width measurement.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct WidthStyle {
+	family: SharedString,
+	size_bits: u32,
+	weight_bits: u32,
+	italic: bool,
+	tabular: bool,
+	scale_bits: u32,
+}
+
+/// Bounded two-generation width cache (at most `2 * WIDTH_CACHE_GEN` entries) so repeated scroll
+/// frames and cut-tooltip checks hit O(1) without reshaping through the platform text system.
+const WIDTH_CACHE_GEN: usize = 1024;
+
+#[derive(Default)]
+struct WidthCache {
+	current: HashMap<WidthStyle, HashMap<String, Pixels>>,
+	prev: HashMap<WidthStyle, HashMap<String, Pixels>>,
+	current_len: usize,
+}
+
+impl WidthCache {
+	fn get(&mut self, style: &WidthStyle, text: &str) -> Option<Pixels> {
+		if let Some(width) = self.current.get(style).and_then(|map| map.get(text)).copied() {
+			return Some(width);
+		}
+		let width = self.prev.get(style).and_then(|map| map.get(text)).copied()?;
+		self.insert(style.clone(), text, width);
+		Some(width)
+	}
+
+	fn insert(&mut self, style: WidthStyle, text: &str, width: Pixels) {
+		if self.current_len >= WIDTH_CACHE_GEN {
+			self.prev = std::mem::take(&mut self.current);
+			self.current_len = 0;
+		}
+		let bucket = self.current.entry(style).or_default();
+		if bucket.insert(text.to_owned(), width).is_none() {
+			self.current_len += 1;
+		}
+	}
+}
+
+thread_local! {
+	static WIDTH_CACHE: RefCell<WidthCache> = RefCell::default();
+}
+
 fn line_width(text: &str, role: Role, medium: bool, window: &Window, cx: &App) -> Pixels {
-	let clean = single_line_text(text);
 	let tokens = &cx.look().tokens;
 	let type_role = role.of(tokens);
-	let style = if matches!(role, Role::Note) { FontStyle::Italic } else { FontStyle::Normal };
+	let family = role.face(tokens);
+	let italic = matches!(role, Role::Note);
 	let weight = if medium { gpui_kit::FontWeight::MEDIUM } else { type_role.weight };
-	let face = Font { weight, style, features: role.features(), ..font(role.face(tokens)) };
+	let tabular = role.is_tabular();
+	let style_key = WidthStyle {
+		family: family.clone(),
+		size_bits: f32::from(type_role.size).to_bits(),
+		weight_bits: weight.0.to_bits(),
+		italic,
+		tabular,
+		scale_bits: window.scale_factor().to_bits(),
+	};
+	if let Some(cached) = WIDTH_CACHE.with_borrow_mut(|cache| cache.get(&style_key, text)) {
+		return cached;
+	}
+	let clean: Cow<'_, str> = if text.contains(['\r', '\n']) { Cow::Owned(single_line_text(text)) } else { Cow::Borrowed(text) };
+	let style = if italic { FontStyle::Italic } else { FontStyle::Normal };
+	let face = Font { weight, style, features: role.features(), ..font(family) };
 	let run = TextRun { len: clean.len(), font: face, color: tokens.text.one, background_color: None, underline: None, strikethrough: None };
-	window.text_system().layout_line(&clean, type_role.size, &[run], None).width
+	let width = window.text_system().layout_line(clean.as_ref(), type_role.size, &[run], None).width;
+	WIDTH_CACHE.with_borrow_mut(|cache| cache.insert(style_key, text, width));
+	width
 }
 
 impl RenderOnce for Words {
@@ -315,8 +383,10 @@ impl RenderOnce for Words {
 /// do, but only when they are cut: the words are measured against the room they were given.
 fn full_on_hover(line: gpui_kit::Stateful<Div>, (full, role, lines): (SharedString, Role, usize), name: &str, window: &mut Window, cx: &mut App) -> gpui_kit::Stateful<Div> {
 	let cut = window.use_keyed_state(ElementId::Name(format!("cut-seen:{name}").into()), cx, |_, _| Rc::new(Cell::new(false))).read(cx).clone();
-	let (measure, seen, tip) = (full.clone(), cut.clone(), full);
-	line.on_prepaint(move |bounds, window, cx| seen.set(width_of(&measure, role, window, cx) > bounds.size.width * lines as f32 + gpui_kit::px(0.5))).tooltip(move |window, cx| {
+	// Cached O(1) text width measured once here so `on_prepaint` only compares two floats.
+	let text_w = width_of(&full, role, window, cx);
+	let (seen, tip) = (cut.clone(), full);
+	line.on_prepaint(move |bounds, _, _| seen.set(text_w > bounds.size.width * lines as f32 + gpui_kit::px(0.5))).tooltip(move |window, cx| {
 		if cut.get() { Tooltip::new(tip.clone()).build(window, cx) } else { AnyView::from(cx.new(|_| NoTip)) }
 	})
 }

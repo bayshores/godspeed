@@ -53,11 +53,11 @@ fn fades(handle: &ScrollHandle, surface: Hsla, room: EndRoom) -> AnyElement {
 	let handle = handle.clone();
 	canvas(
 		|_, _, _| {},
-		move |bounds, (), window, _| {
+		move |bounds, (), window, cx| {
 			// Read while painting, after this frame's layout has set them, so a band is never a frame late.
 			for (edge, clipped) in cut_edges(handle.offset(), handle.max_offset(), room) {
 				if clipped {
-					paint_dither(bounds, edge, surface, window);
+					paint_dither(bounds, edge, surface, window, cx);
 				}
 			}
 		},

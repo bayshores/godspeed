@@ -67,6 +67,7 @@ pub(crate) struct StudyPage {
 	pub(crate) attachments: AttachmentTray,
 	pub(crate) space: Option<SharedString>,
 	pub(crate) facts: Vec<FactPick>,
+	pub(crate) facts_version: u64,
 	pub(crate) picks: Vec<FactPick>,
 	pub(crate) picker: Option<dialog::Open>,
 	pub(crate) scroll: ScrollHandle,
@@ -106,6 +107,7 @@ impl StudyPage {
 			attachments: AttachmentTray::default(),
 			space: None,
 			facts: Vec::new(),
+			facts_version: 0,
 			picks: Vec::new(),
 			picker: None,
 			scroll: ScrollHandle::new(),
@@ -126,6 +128,7 @@ impl StudyPage {
 		self.space = space.clone();
 		if changed {
 			self.facts.clear();
+			self.facts_version = self.facts_version.wrapping_add(1);
 			self.picks.clear();
 			self.picker = None;
 		}
@@ -141,6 +144,7 @@ impl StudyPage {
 		}
 		self.space = space.clone();
 		self.facts.clear();
+		self.facts_version = self.facts_version.wrapping_add(1);
 		self.picks.clear();
 		self.picker = None;
 		if let Some(frame) = self.frame.upgrade() {
@@ -170,6 +174,7 @@ impl StudyPage {
 				match result {
 					Ok(Ok(snapshot)) => {
 						page.facts = parse_graph_facts(&snapshot);
+						page.facts_version = page.facts_version.wrapping_add(1);
 						cx.notify();
 					}
 					Ok(Err(why)) | Err(why) => {

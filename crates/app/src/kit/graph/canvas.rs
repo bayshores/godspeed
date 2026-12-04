@@ -233,15 +233,17 @@ fn paint_dot_grid(bounds: Bounds<Pixels>, window: &mut Window, cx: &App) {
 	let step = 28.0f32;
 	let w = f32::from(bounds.size.width);
 	let h = f32::from(bounds.size.height);
-	let mut y = 14.0f32;
-	while y < h {
-		let mut x = 14.0f32;
-		while x < w {
-			window.paint_quad(fill(Bounds::new(bounds.origin + point(px(x), px(y)), size(px(1.5), px(1.5))), dot));
-			x += step;
+	window.paint_layer(|window| {
+		let mut y = 14.0f32;
+		while y < h {
+			let mut x = 14.0f32;
+			while x < w {
+				window.paint_quad(fill(Bounds::new(bounds.origin + point(px(x), px(y)), size(px(1.5), px(1.5))), dot));
+				x += step;
+			}
+			y += step;
 		}
-		y += step;
-	}
+	});
 }
 
 fn cluster_alpha(st: &PaintState, k: &Cluster) -> f32 {

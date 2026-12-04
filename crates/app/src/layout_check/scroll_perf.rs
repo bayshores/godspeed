@@ -13,7 +13,8 @@ use gs_base::time::DAY_MS;
 use gs_json::json;
 
 use super::progress_views::{FULL, progress_full};
-use super::{HEIGHT, open_in, screens_settings, settle, views};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, open_in, screens_settings, settle, views};
+use crate::headless;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::files::{FileCoverage, FileWork, FolderStatus, RemovedFile, SpaceFilesData, SpaceTreeData, parse_space_file};
@@ -24,6 +25,9 @@ const WIDE: f32 = 1500.;
 const SCROLL_STEPS: usize = 20;
 const PROGRESS_FACTS: usize = 578;
 const FILES_COUNT: usize = 251;
+/// Opt-in env var enabling wall-clock `avg_ms` assertions (skipped by default so parallel CPU load
+/// on CI or busy laptops never flakes deterministic quad/element/redraw gates).
+const GS_SCROLL_PERF_MS: &str = "GS_SCROLL_PERF_MS";
 
 struct ScrollStats {
 	name: &'static str,
@@ -31,8 +35,16 @@ struct ScrollStats {
 	p95_ms: f64,
 	avg_quads: usize,
 	max_quads: usize,
+	max_elements: usize,
 	scrolled_px: f32,
-	extra_redraws: usize,
+	dirty_redraws: usize,
+	anim_frames: usize,
+}
+
+struct PerfBudget {
+	max_quads: usize,
+	max_elements: usize,
+	max_avg_ms: f64,
 }
 
 fn frame_flags(window: AnyWindowHandle, cx: &App) -> (bool, u64) {
@@ -73,23 +85,29 @@ fn measure_scroll(
 	content_prefix: &str,
 ) -> ScrollStats {
 	settle(cx, window);
-	let center = find_bounds_by_prefix(cx, window, scroll_prefix).center();
+	let scroll_bounds = find_bounds_by_prefix(cx, window, scroll_prefix);
+	// Park the pointer in the scroll container's empty left margin so controls scrolling past the
+	// cursor do not trigger hover animations and mask real scroll-triggered redraw leaks.
+	let pointer = point(scroll_bounds.left() + px(4.), scroll_bounds.top() + px(80.));
 
-	// Park the pointer over the scroll container once and drain any hover redraw.
 	cx.update_window(window, |_, window, cx| {
 		window.dispatch_event(
-			MouseMoveEvent { position: center, modifiers: window.modifiers(), pressed_button: None }.to_platform_input(),
+			MouseMoveEvent { position: pointer, modifiers: window.modifiers(), pressed_button: None }.to_platform_input(),
 			cx,
 		);
 		window.render_frame(cx);
 	})
 	.unwrap();
+	// Drain any entrance or pointer-move motion so step 0 starts completely at rest.
+	settle(cx, window);
 
 	let top_before = f32::from(find_bounds_by_prefix(cx, window, content_prefix).top());
 	let mut max_shift = 0.0f32;
 	let mut times_ms = Vec::with_capacity(SCROLL_STEPS);
 	let mut quads = Vec::with_capacity(SCROLL_STEPS);
-	let mut extra_redraws = 0usize;
+	let mut max_elements = 0usize;
+	let mut dirty_redraws = 0usize;
+	let mut anim_frames = 0usize;
 
 	let half = SCROLL_STEPS / 2;
 	for step in 0..SCROLL_STEPS {
@@ -98,14 +116,14 @@ fn measure_scroll(
 
 		cx.update_window(window, |_, window, cx| {
 			window.dispatch_event(
-				ScrollEvent { position: center, delta, modifiers: window.modifiers(), ..Default::default() }.to_platform_input(),
+				ScrollEvent { position: pointer, delta, modifiers: window.modifiers(), ..Default::default() }.to_platform_input(),
 				cx,
 			);
 		})
 		.unwrap();
 		let (dirty_after_scroll, _) = cx.update(|cx| frame_flags(window, cx));
 
-		let (elapsed_ms, quad_count) = cx
+		let (elapsed_ms, quad_count, elem_count) = cx
 			.update_window(window, |_, window, cx| {
 				if !dirty_after_scroll {
 					window.refresh();
@@ -114,13 +132,19 @@ fn measure_scroll(
 				window.draw(cx).clear(cx);
 				let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
 				let quad_count = window.painted_quads().len();
-				(elapsed_ms, quad_count)
+				let elem_count = window.elements().len();
+				(elapsed_ms, quad_count, elem_count)
 			})
 			.unwrap();
 
 		let (still_dirty, pending_cbs) = cx.update(|cx| frame_flags(window, cx));
+		if still_dirty {
+			dirty_redraws += 1;
+		}
+		if pending_cbs > 0 {
+			anim_frames += 1;
+		}
 		if still_dirty || pending_cbs > 0 {
-			extra_redraws += 1;
 			cx.update_window(window, |_, window, cx| {
 				window.simulate_next_frame(cx);
 				window.draw(cx).clear(cx);
@@ -135,6 +159,7 @@ fn measure_scroll(
 
 		times_ms.push(elapsed_ms);
 		quads.push(quad_count);
+		max_elements = max_elements.max(elem_count);
 	}
 
 	let avg_ms = times_ms.iter().sum::<f64>() / times_ms.len() as f64;
@@ -145,7 +170,7 @@ fn measure_scroll(
 	let avg_quads = quads.iter().sum::<usize>() / quads.len();
 	let max_quads = quads.into_iter().max().unwrap_or(0);
 
-	ScrollStats { name, avg_ms, p95_ms, avg_quads, max_quads, scrolled_px: max_shift, extra_redraws }
+	ScrollStats { name, avg_ms, p95_ms, avg_quads, max_quads, max_elements, scrolled_px: max_shift, dirty_redraws, anim_frames }
 }
 
 /// Extends `progress_full` from 140 facts to `PROGRESS_FACTS` (578) with the same distribution of
@@ -270,12 +295,17 @@ fn heavy_files_data(now_ms: i64) -> SpaceFilesData {
 #[test]
 fn scroll_perf_baseline() {
 	let now_ms = clock::now_ms();
+	let pictures = std::env::var_os(GS_LAYOUT_PICTURES).is_some();
 	let mut results = Vec::with_capacity(4);
 
 	// 1. Space Progress (578 facts, 17 lessons, 8 notes, confidence bars, deadlines).
 	{
 		let (mut cx, window, _frame) = open_in(size(px(WIDE), px(HEIGHT)), move |_| heavy_progress_snapshot(now_ms), Place::Space { id: FULL.into(), page: SpacePage::Progress });
-		results.push(measure_scroll(&mut cx, window, "Progress (578 facts)", "reg:scroll:progress:", "reg:progress:content"));
+		let stats = measure_scroll(&mut cx, window, "Progress (578 facts)", "reg:scroll:progress:", "reg:progress:content");
+		if pictures {
+			headless::picture(&mut cx, window, "scroll-perf-progress");
+		}
+		results.push((stats, PerfBudget { max_quads: 900, max_elements: 250, max_avg_ms: 25.0 }));
 	}
 
 	// 2. Space Files (251 files across groups).
@@ -287,31 +317,51 @@ fn scroll_perf_baseline() {
 				p.set_fixture(FULL.into(), heavy_files_data(now_ms), SpaceTreeData::default(), None, cx);
 			});
 		});
-		results.push(measure_scroll(&mut cx, window, "Files (251 files)", "reg:scroll:files:", "reg:files:head"));
+		let stats = measure_scroll(&mut cx, window, "Files (251 files)", "reg:scroll:files:", "reg:files:head");
+		if pictures {
+			headless::picture(&mut cx, window, "scroll-perf-files");
+		}
+		results.push((stats, PerfBudget { max_quads: 500, max_elements: 450, max_avg_ms: 35.0 }));
 	}
 
 	// 3. Home (control baseline).
 	{
 		let (mut cx, window, _frame) = open_in(size(px(WIDE), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Home);
-		results.push(measure_scroll(&mut cx, window, "Home (control)", "reg:scroll:home:", "reg:home:band"));
+		let stats = measure_scroll(&mut cx, window, "Home (control)", "reg:scroll:home:", "reg:home:band");
+		results.push((stats, PerfBudget { max_quads: 500, max_elements: 250, max_avg_ms: 15.0 }));
 	}
 
 	// 4. Settings (check scroll cost and redundant redraw feedback loop).
 	{
 		let (mut cx, window, frame) = open_in(size(px(WIDE), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Settings);
 		screens_settings::prepare_settings(&mut cx, window, &frame);
-		results.push(measure_scroll(&mut cx, window, "Settings (General)", "reg:scroll:settings:", "reg:settings:nav"));
+		let stats = measure_scroll(&mut cx, window, "Settings (General)", "reg:scroll:settings:", "reg:settings:nav");
+		results.push((stats, PerfBudget { max_quads: 400, max_elements: 250, max_avg_ms: 15.0 }));
 	}
 
 	eprintln!("\n=== Headless Scroll Perf ({WIDE:.0}x{HEIGHT:.0}, {SCROLL_STEPS} scroll steps) ===");
-	eprintln!("{:<22} | {:>8} | {:>8} | {:>9} | {:>9} | {:>9} | {:>8}", "Page", "avg ms", "p95 ms", "avg quads", "max quads", "scroll px", "extra_rd");
-	eprintln!("{}", "-".repeat(89));
-	for r in &results {
-		eprintln!("{:<22} | {:>8.2} | {:>8.2} | {:>9} | {:>9} | {:>9.0} | {:>5}/{:<2}", r.name, r.avg_ms, r.p95_ms, r.avg_quads, r.max_quads, r.scrolled_px, r.extra_redraws, SCROLL_STEPS);
+	eprintln!(
+		"{:<22} | {:>8} | {:>8} | {:>9} | {:>9} | {:>8} | {:>9} | {:>7} | {:>7}",
+		"Page", "avg ms", "p95 ms", "avg quads", "max quads", "max elem", "scroll px", "dirty", "anim_cb"
+	);
+	eprintln!("{}", "-".repeat(109));
+	for (r, _) in &results {
+		eprintln!(
+			"{:<22} | {:>8.2} | {:>8.2} | {:>9} | {:>9} | {:>8} | {:>9.0} | {:>4}/{:<2} | {:>4}/{:<2}",
+			r.name, r.avg_ms, r.p95_ms, r.avg_quads, r.max_quads, r.max_elements, r.scrolled_px, r.dirty_redraws, SCROLL_STEPS, r.anim_frames, SCROLL_STEPS
+		);
 	}
 	eprintln!();
 
-	for r in &results {
+	let check_ms = std::env::var_os(GS_SCROLL_PERF_MS).is_some();
+	for (r, budget) in &results {
 		assert!(r.avg_ms.is_finite() && r.avg_quads > 0, "{} did not draw any quads", r.name);
+		assert!(r.scrolled_px > 50.0, "{} barely scrolled ({:.1} px <= 50 px)", r.name, r.scrolled_px);
+		assert!(r.max_quads <= budget.max_quads, "{} exceeded quad budget: {} > {}", r.name, r.max_quads, budget.max_quads);
+		assert!(r.max_elements <= budget.max_elements, "{} exceeded element budget: {} > {}", r.name, r.max_elements, budget.max_elements);
+		assert_eq!(r.dirty_redraws, 0, "{} left window dirty for {} redundant redraws while scrolling", r.name, r.dirty_redraws);
+		if check_ms {
+			assert!(r.avg_ms <= budget.max_avg_ms, "{} exceeded debug draw-time budget: {:.2} ms > {:.2} ms", r.name, r.avg_ms, budget.max_avg_ms);
+		}
 	}
 }

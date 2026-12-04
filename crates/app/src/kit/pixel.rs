@@ -2,8 +2,11 @@
 //! Every sheet, pop-up, well, key, dissolving scroll edge and progress track uses these crisp
 //! pixel geometries instead of smooth rounded corners, soft blurs or thin 1 px outlines.
 
+use std::sync::Arc;
+
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Bounds, Hsla, Pixels, Window, canvas, div, fill, point, px, size};
+use gpui_kit::{AnyElement, App, Bounds, ContentMask, Corners, Global, Hsla, Pixels, RenderImage, Window, canvas, div, fill, point, px, size};
+use image::{Frame as ImageFrame, RgbaImage};
 
 /// Step size for a sheet or pop-up corner: two 4 px steps cut 8 px from each corner.
 pub(crate) const SHEET_STEP: f32 = 4.;
@@ -27,6 +30,17 @@ const BAYER_RANK: [[u8; 4]; 4] = [
 	[15, 7, 13, 5],
 ];
 
+/// Bounded LRU size for cached pixel-pattern `RenderImage` tiles.
+const MAX_PATTERN_CACHE: usize = 32;
+/// Logical dimensions of the cached dot-grid tile (16 cols × 10 rows of the 16×24 pt period).
+const DOT_TILE_W: f32 = 256.;
+const DOT_TILE_H: f32 = 240.;
+/// Logical length of a cached Bayer dither dissolve strip (64 periods of 8 pt).
+const DITHER_STRIP_LEN: f32 = 512.;
+/// Logical dimensions of the cached quarter-tone track tile (32 periods of 8×8 pt).
+const QUARTER_TILE_W: f32 = 256.;
+const QUARTER_TILE_H: f32 = 8.;
+
 /// Orientation of an 8×8 px stepped concave inner corner where two dark edges meet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NookKind {
@@ -39,12 +53,204 @@ pub(crate) enum NookKind {
 }
 
 /// Which edge of a scrolling box dissolves into the surface behind it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum DitherEdge {
 	Top,
 	Bottom,
 	Left,
 	Right,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum PatternKind {
+	DotGrid,
+	Dither(DitherEdge),
+	QuarterTone,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct PatternKey {
+	kind: PatternKind,
+	bgra: [u8; 4],
+	scale_key: u32,
+}
+
+struct PatternTile {
+	image: Arc<RenderImage>,
+	dev_w: u32,
+	dev_h: u32,
+}
+
+struct PatternEntry {
+	key: PatternKey,
+	tile: PatternTile,
+	stamp: u64,
+}
+
+#[derive(Default)]
+struct PatternCache {
+	next_stamp: u64,
+	entries: Vec<PatternEntry>,
+}
+
+impl Global for PatternCache {}
+
+/// Converts `color` to straight (non-premultiplied) BGRA8 bytes matching GPUI's Metal and wgpu
+/// `PolychromeSprite` atlas format.
+fn hsla_to_bgra(color: Hsla) -> [u8; 4] {
+	let c = color.to_rgb();
+	let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
+	[byte(c.b), byte(c.g), byte(c.r), byte(c.a)]
+}
+
+/// Fills device-pixel rectangle `(x0..x1, y0..y1)` in a BGRA8 buffer of size `(buf_w, buf_h)`.
+fn fill_buf_rect(buf: &mut [u8], (buf_w, buf_h): (u32, u32), (x0, y0, x1, y1): (u32, u32, u32, u32), bgra: [u8; 4]) {
+	let x1 = x1.min(buf_w);
+	let y1 = y1.min(buf_h);
+	for y in y0.min(y1)..y1 {
+		let row = (y * buf_w) as usize;
+		for x in x0.min(x1)..x1 {
+			let off = (row + x as usize) * 4;
+			buf[off..off + 4].copy_from_slice(&bgra);
+		}
+	}
+}
+
+/// Fills a logical-point rectangle `(lx, ly, lw, lh)` snapped to device pixels at `scale`.
+fn fill_logical_rect(buf: &mut [u8], buf_size: (u32, u32), (lx, ly, lw, lh): (f32, f32, f32, f32), scale: f32, bgra: [u8; 4]) {
+	let x0 = (lx * scale).round().max(0.) as u32;
+	let y0 = (ly * scale).round().max(0.) as u32;
+	let x1 = ((lx + lw) * scale).round().max(x0 as f32 + 1.) as u32;
+	let y1 = ((ly + lh) * scale).round().max(y0 as f32 + 1.) as u32;
+	fill_buf_rect(buf, buf_size, (x0, y0, x1, y1), bgra);
+}
+
+fn build_pattern_tile(kind: PatternKind, bgra: [u8; 4], scale: f32) -> Option<PatternTile> {
+	let (log_w, log_h) = match kind {
+		PatternKind::DotGrid => (DOT_TILE_W, DOT_TILE_H),
+		PatternKind::Dither(DitherEdge::Top | DitherEdge::Bottom) => (DITHER_STRIP_LEN, DITHER_BAND),
+		PatternKind::Dither(DitherEdge::Left | DitherEdge::Right) => (DITHER_BAND, DITHER_STRIP_LEN),
+		PatternKind::QuarterTone => (QUARTER_TILE_W, QUARTER_TILE_H),
+	};
+	let dev_w = (log_w * scale).round().max(1.) as u32;
+	let dev_h = (log_h * scale).round().max(1.) as u32;
+	let mut buf = vec![0u8; (dev_w as usize) * (dev_h as usize) * 4];
+	match kind {
+		PatternKind::DotGrid => {
+			for r in 0..10 {
+				let ly = (r as f32) * 24.;
+				for c in 0..16 {
+					let lx = (c as f32) * 16.;
+					fill_logical_rect(&mut buf, (dev_w, dev_h), (lx, ly, 1., 1.), scale, bgra);
+				}
+			}
+		}
+		PatternKind::Dither(edge) => {
+			let upright = matches!(edge, DitherEdge::Left | DitherEdge::Right);
+			let far = matches!(edge, DitherEdge::Bottom | DitherEdge::Right);
+			let depth_cells = (DITHER_BAND / DITHER_CELL) as usize;
+			let along_cells = (DITHER_STRIP_LEN / DITHER_CELL) as usize;
+			for r in 0..depth_cells {
+				let depth = if far { DITHER_BAND - ((r + 1) as f32) * DITHER_CELL } else { (r as f32) * DITHER_CELL };
+				for c in 0..along_cells {
+					if !dither_covered(r, c, depth_cells) {
+						continue;
+					}
+					let along = (c as f32) * DITHER_CELL;
+					let (lx, ly) = if upright { (depth, along) } else { (along, depth) };
+					fill_logical_rect(&mut buf, (dev_w, dev_h), (lx, ly, DITHER_CELL, DITHER_CELL), scale, bgra);
+				}
+			}
+		}
+		PatternKind::QuarterTone => {
+			let rows = (QUARTER_TILE_H / DITHER_CELL) as usize;
+			let cols = (QUARTER_TILE_W / DITHER_CELL) as usize;
+			for r in 0..rows {
+				let ly = (r as f32) * DITHER_CELL;
+				for c in 0..cols {
+					if BAYER_RANK[r % 4][c % 4] < 4 {
+						let lx = (c as f32) * DITHER_CELL;
+						fill_logical_rect(&mut buf, (dev_w, dev_h), (lx, ly, DITHER_CELL, DITHER_CELL), scale, bgra);
+					}
+				}
+			}
+		}
+	}
+	let rgba = RgbaImage::from_raw(dev_w, dev_h, buf)?;
+	Some(PatternTile { image: Arc::new(RenderImage::new([ImageFrame::new(rgba)])), dev_w, dev_h })
+}
+
+/// Returns a cached 1:1 device-pixel pattern tile from the `App`-scoped LRU cache and drops any
+/// evicted tile from every window's GPU sprite atlas.
+fn cached_pattern_tile(kind: PatternKind, color: Hsla, scale: f32, cx: &mut App) -> Option<(Arc<RenderImage>, u32, u32)> {
+	let bgra = hsla_to_bgra(color);
+	if bgra[3] == 0 {
+		return None;
+	}
+	let scale_key = (scale * 100.).round().max(1.) as u32;
+	let key = PatternKey { kind, bgra, scale_key };
+	{
+		let cache = cx.default_global::<PatternCache>();
+		cache.next_stamp = cache.next_stamp.wrapping_add(1);
+		let stamp = cache.next_stamp;
+		if let Some(entry) = cache.entries.iter_mut().find(|e| e.key == key) {
+			entry.stamp = stamp;
+			return Some((entry.tile.image.clone(), entry.tile.dev_w, entry.tile.dev_h));
+		}
+	}
+	let built = build_pattern_tile(kind, bgra, scale)?;
+	let (image, dev_w, dev_h) = (built.image.clone(), built.dev_w, built.dev_h);
+	let evicted = {
+		let cache = cx.default_global::<PatternCache>();
+		let victim = if cache.entries.len() >= MAX_PATTERN_CACHE
+			&& let Some((victim_idx, _)) = cache.entries.iter().enumerate().min_by_key(|(_, e)| e.stamp)
+		{
+			Some(cache.entries.swap_remove(victim_idx).tile.image)
+		} else {
+			None
+		};
+		cache.next_stamp = cache.next_stamp.wrapping_add(1);
+		let stamp = cache.next_stamp;
+		cache.entries.push(PatternEntry { key, tile: built, stamp });
+		victim
+	};
+	if let Some(old) = evicted {
+		crate::kit::lesson::figure_image::free(old, cx);
+	}
+	Some((image, dev_w, dev_h))
+}
+
+/// Tiles a 1:1 device-pixel `RenderImage` starting at `start_origin` clipped to `clip_bounds`.
+/// Painting each tile with `bounds == image_bounds` inside `with_content_mask` avoids
+/// `paint_image`'s rounded `sub_tile` path so bilinear sampling hits exact texel centers.
+fn paint_tiled(clip_bounds: Bounds<Pixels>, start_origin: gpui_kit::Point<Pixels>, image: &Arc<RenderImage>, (dev_w, dev_h): (u32, u32), window: &mut Window) {
+	let visible = window.content_mask().bounds.intersect(&clip_bounds);
+	if visible.size.width <= Pixels::ZERO || visible.size.height <= Pixels::ZERO {
+		return;
+	}
+	let scale = window.scale_factor();
+	let ox_dev = (f32::from(start_origin.x) * scale).round();
+	let oy_dev = (f32::from(start_origin.y) * scale).round();
+	let tw = dev_w as f32;
+	let th = dev_h as f32;
+	let c0 = ((f32::from(visible.left()) * scale - ox_dev) / tw).floor().max(0.) as i32;
+	let c1 = ((f32::from(visible.right()) * scale - ox_dev) / tw).ceil().max(0.) as i32;
+	let r0 = ((f32::from(visible.top()) * scale - oy_dev) / th).floor().max(0.) as i32;
+	let r1 = ((f32::from(visible.bottom()) * scale - oy_dev) / th).ceil().max(0.) as i32;
+	let tile_size = size(px(tw / scale), px(th / scale));
+	window.with_content_mask(Some(ContentMask { bounds: clip_bounds }), |window| {
+		for r in r0..r1 {
+			let y = px((oy_dev + (r as f32) * th) / scale);
+			for c in c0..c1 {
+				let x = px((ox_dev + (c as f32) * tw) / scale);
+				let tile_rect = Bounds::new(point(x, y), tile_size);
+				if let Err(err) = window.paint_image(tile_rect, tile_rect, Corners::default(), image.clone(), 0, false) {
+					eprintln!("[pixel] could not paint pattern tile: {err}");
+					return;
+				}
+			}
+		}
+	});
 }
 
 /// Paints a single crisp pixel-snapped rectangle inside `origin`.
@@ -62,27 +268,17 @@ pub(crate) fn dot_grid_backdrop(fg: Hsla) -> AnyElement {
 	let dot = fg.opacity(0.10);
 	canvas(
 		|_, _, _| {},
-		move |bounds, (), window, _| {
+		move |bounds, (), window, cx| {
 			let w = f32::from(bounds.size.width);
 			let h = f32::from(bounds.size.height);
-			if w <= 0. || h <= 0. {
+			if w <= 0. || h <= 6. {
 				return;
 			}
-			let cols = (w / 16.).ceil() as usize;
-			let rows = ((h - 6.).max(0.) / 24.).ceil() as usize + 1;
-			for r in 0..rows {
-				let y = 6. + (r as f32) * 24.;
-				if y >= h {
-					break;
-				}
-				for c in 0..cols {
-					let x = (c as f32) * 16.;
-					if x >= w {
-						break;
-					}
-					paint_rect(window, bounds.origin, x, y, 1., 1., dot);
-				}
-			}
+			let Some((image, dev_w, dev_h)) = cached_pattern_tile(PatternKind::DotGrid, dot, window.scale_factor(), cx) else {
+				return;
+			};
+			let clip = Bounds::new(bounds.origin + point(px(0.), px(6.)), size(bounds.size.width, bounds.size.height - px(6.)));
+			paint_tiled(clip, clip.origin, &image, (dev_w, dev_h), window);
 		},
 	)
 	.absolute()
@@ -321,31 +517,46 @@ pub(crate) fn dither_covered(depth_idx: usize, along_idx: usize, depth_cells: us
 
 /// Paints a 2 px ordered 4×4 Bayer dither dissolve band in `surface` along `edge` of `bounds`,
 /// `DITHER_BAND` deep or as deep as `bounds` allows.
-pub(crate) fn paint_dither(bounds: Bounds<Pixels>, edge: DitherEdge, surface: Hsla, window: &mut Window) {
+pub(crate) fn paint_dither(bounds: Bounds<Pixels>, edge: DitherEdge, surface: Hsla, window: &mut Window, cx: &mut App) {
 	let cell = DITHER_CELL;
 	let upright = matches!(edge, DitherEdge::Left | DitherEdge::Right);
 	let far = matches!(edge, DitherEdge::Bottom | DitherEdge::Right);
 	let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
 	let (depth_px, along_px) = if upright { (w.min(DITHER_BAND), h) } else { (h.min(DITHER_BAND), w) };
-	let depth_cells = (depth_px / cell).ceil() as usize;
-	let along_cells = (along_px / cell).ceil() as usize;
+	if depth_px <= 0. || along_px <= 0. || surface.a <= 0. {
+		return;
+	}
 	// The band's own corner: the far edges count back from the region's right or bottom.
 	let origin = match edge {
 		DitherEdge::Right => bounds.origin + point(px(w - depth_px), px(0.)),
 		DitherEdge::Bottom => bounds.origin + point(px(0.), px(h - depth_px)),
 		DitherEdge::Top | DitherEdge::Left => bounds.origin,
 	};
-	for r in 0..depth_cells {
-		let depth = if far { depth_px - ((r + 1) as f32) * cell } else { (r as f32) * cell };
-		for c in 0..along_cells {
-			if !dither_covered(r, c, depth_cells) {
-				continue;
-			}
-			let along = (c as f32) * cell;
-			let (x, y) = if upright { (depth, along) } else { (along, depth) };
-			paint_rect(window, origin, x, y, cell, cell, surface);
-		}
+	if depth_px >= DITHER_BAND
+		&& let Some((image, dev_w, dev_h)) = cached_pattern_tile(PatternKind::Dither(edge), surface, window.scale_factor(), cx)
+	{
+		let band_size = if upright { size(px(DITHER_BAND), bounds.size.height) } else { size(bounds.size.width, px(DITHER_BAND)) };
+		let band_rect = Bounds::new(origin, band_size);
+		paint_tiled(band_rect, origin, &image, (dev_w, dev_h), window);
+		return;
 	}
+	// Thin regions (`< DITHER_BAND`) have fewer depth cells and alter Bayer step thresholds; fall
+	// back to a single-layer quad pass.
+	let depth_cells = (depth_px / cell).ceil() as usize;
+	let along_cells = (along_px / cell).ceil() as usize;
+	window.paint_layer(|window| {
+		for r in 0..depth_cells {
+			let depth = if far { depth_px - ((r + 1) as f32) * cell } else { (r as f32) * cell };
+			for c in 0..along_cells {
+				if !dither_covered(r, c, depth_cells) {
+					continue;
+				}
+				let along = (c as f32) * cell;
+				let (x, y) = if upright { (depth, along) } else { (along, depth) };
+				paint_rect(window, origin, x, y, cell, cell, surface);
+			}
+		}
+	});
 }
 
 /// Paints a quarter-tone dotted track (2 px squares on a 4 px grid)
@@ -353,23 +564,16 @@ pub(crate) fn paint_dither(bounds: Bounds<Pixels>, edge: DitherEdge, surface: Hs
 pub(crate) fn quarter_tone_track(color: Hsla) -> AnyElement {
 	canvas(
 		|_, _, _| {},
-		move |bounds, (), window, _| {
+		move |bounds, (), window, cx| {
 			let w = f32::from(bounds.size.width);
 			let h = f32::from(bounds.size.height);
 			if w <= 0. || h <= 0. {
 				return;
 			}
-			let cols = (w / DITHER_CELL).ceil() as usize;
-			let rows = (h / DITHER_CELL).ceil() as usize;
-			for r in 0..rows {
-				let y = (r as f32) * DITHER_CELL;
-				for c in 0..cols {
-					if BAYER_RANK[r % 4][c % 4] < 4 {
-						let x = (c as f32) * DITHER_CELL;
-						paint_rect(window, bounds.origin, x, y, DITHER_CELL, DITHER_CELL, color);
-					}
-				}
-			}
+			let Some((image, dev_w, dev_h)) = cached_pattern_tile(PatternKind::QuarterTone, color, window.scale_factor(), cx) else {
+				return;
+			};
+			paint_tiled(bounds, bounds.origin, &image, (dev_w, dev_h), window);
 		},
 	)
 	.size_full()

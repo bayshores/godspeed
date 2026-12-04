@@ -23,6 +23,7 @@ use crate::kit::meters::{meter, problem_color};
 use crate::kit::pencil::{PRINT_DURATION_MS, print_reveal_share};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::pixel::{self, SheetEdge};
+use crate::kit::popup;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -340,19 +341,33 @@ pub(crate) fn homework_card(
 		list.test_support().into_any_element()
 	};
 
-	let mut options = vec![ChoiceOption { id: "assign-none".into(), label: "None picked".into() }];
-	options.extend(files.iter().map(|f| ChoiceOption { id: format!("assign-{}", f.id).into(), label: f.name.clone() }));
-	let picked = deadline
-		.assignment_file_id
-		.as_ref()
-		.and_then(|id| files.iter().position(|f| &f.id == id).map(|i| i + 1))
-		.or(Some(0));
-	let file_ids: Vec<SharedString> = files.iter().map(|f| f.id.clone()).collect();
+	// Only build all file menu options while the picker popup is open or closing; when closed the
+	// trigger only displays the currently picked file name.
+	let (placeholder, options, picked) = if popup::is_shown("hw-assignment", cx) {
+		let mut options = Vec::with_capacity(files.len() + 1);
+		options.push(ChoiceOption { id: "assign-none".into(), label: "None picked".into() });
+		options.extend(files.iter().map(|f| ChoiceOption { id: format!("assign-{}", f.id).into(), label: f.name.clone() }));
+		let picked = deadline
+			.assignment_file_id
+			.as_ref()
+			.and_then(|id| files.iter().position(|f| &f.id == id).map(|i| i + 1))
+			.or(Some(0));
+		(SharedString::from("None picked"), options, picked)
+	} else {
+		let current = deadline
+			.assignment_file_id
+			.as_ref()
+			.and_then(|id| files.iter().find(|f| &f.id == id).map(|f| f.name.clone()))
+			.unwrap_or_else(|| SharedString::from("None picked"));
+		(current, Vec::new(), None)
+	};
 	let p_assign = page.clone();
 	let picker = select(
-		SelectSpec { id: "hw-assignment".into(), page: DETAIL_PAGE, thing: "hw-assignment".into(), placeholder: "None picked".into(), options, picked },
+		SelectSpec { id: "hw-assignment".into(), page: DETAIL_PAGE, thing: "hw-assignment".into(), placeholder, options, picked },
 		Rc::new(move |idx, _, cx| {
-			let chosen = idx.checked_sub(1).and_then(|i| file_ids.get(i).cloned());
+			let chosen = idx
+				.checked_sub(1)
+				.and_then(|i| p_assign.read(cx).detail().and_then(|d| d.files.get(i).map(|f| f.id.clone())));
 			p_assign.update(cx, |p, cx| p.set_assignment_file(chosen, cx));
 		}),
 		window,

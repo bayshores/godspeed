@@ -120,15 +120,17 @@ fn dots(cam: Camera, ink: Hsla) -> AnyElement {
 		move |b: Bounds<gpui_kit::Pixels>, (), window, _| {
 			let step = dot_step(cam.zoom);
 			let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
-			let mut y = cam.y.rem_euclid(step);
-			while y < h {
-				let mut x = cam.x.rem_euclid(step);
-				while x < w {
-					window.paint_quad(fill(Bounds::new(b.origin + point(px(x - 1.), px(y - 1.)), size(px(2.), px(2.))), ink).corner_radii(px(1.)));
-					x += step;
+			window.paint_layer(|window| {
+				let mut y = cam.y.rem_euclid(step);
+				while y < h {
+					let mut x = cam.x.rem_euclid(step);
+					while x < w {
+						window.paint_quad(fill(Bounds::new(b.origin + point(px(x - 1.), px(y - 1.)), size(px(2.), px(2.))), ink).corner_radii(px(1.)));
+						x += step;
+					}
+					y += step;
 				}
-				y += step;
-			}
+			});
 		},
 	)
 	.absolute()

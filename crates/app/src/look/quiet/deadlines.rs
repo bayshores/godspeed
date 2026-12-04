@@ -15,9 +15,7 @@ use gs_core::spaces::space_gaps::Gap;
 use crate::kit::corner_room;
 use crate::frame::{Frame, go_to};
 use crate::kit::deadlines::cards::{BlockSize, count_block, deadline_block};
-use crate::kit::deadlines::model::{
-	ComingRow, PAGE, coming_rows, deadline_line, deadline_lists, due_this_week, gap_due_ms, seed_from_gap, seed_from_waiting,
-};
+use crate::kit::deadlines::model::{PAGE, deadline_line, due_this_week, gap_due_ms, seed_from_gap, seed_from_waiting};
 use crate::kit::home_gap::dashed_outline;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::placeholder::block;
@@ -27,7 +25,7 @@ use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
 use crate::pages::Place;
-use crate::pages::deadlines::DeadlinesPage;
+use crate::pages::deadlines::{ComingIndex, DeadlinesOrder, DeadlinesPage};
 use crate::records::Read;
 use crate::records::deadlines_page::{SpaceDeadlineRecord, SpaceDeadlinesData, WaitingDeadlineRecord};
 use crate::records::progress::DeadlineProgress;
@@ -58,9 +56,10 @@ pub(crate) fn deadlines(model: &DeadlinesModel, room: Room, window: &mut Window,
 			.into_any_element();
 	}
 
-	let (record_read, gap_busy, gap_errors) = {
+	let (record_read, order, gap_busy, gap_errors, done_busy) = {
 		let state = model.page.read(cx);
-		(state.record.clone(), state.gap_busy.clone(), state.gap_errors.clone())
+		let gap_errors = if state.gap_errors.is_empty() { HashMap::new() } else { state.gap_errors.clone() };
+		(state.record.clone(), state.cached_order(model.now_ms), state.gap_busy.clone(), gap_errors, state.done_busy.clone())
 	};
 
 	let body: AnyElement = match &record_read {
@@ -81,7 +80,10 @@ pub(crate) fn deadlines(model: &DeadlinesModel, room: Room, window: &mut Window,
 				.child(h_flex().child(keys::plain(PAGE, "retry", "Try again", cx).on_click(move |_, _, cx| p.update(cx, DeadlinesPage::reload))))
 				.into_any_element()
 		}
-		Read::Ready(data) => ready_body(model, data, gap_busy.as_ref(), &gap_errors, room, window, cx),
+		Read::Ready(data) => {
+			let order = order.as_deref().expect("cached_order is populated when record is Ready");
+			ready_body(model, data, order, (gap_busy.as_ref(), &gap_errors, done_busy.as_ref()), room, window, cx)
+		}
 	};
 
 	let max_w = cx.look().tokens.size.page_max_w;
@@ -102,14 +104,12 @@ pub(crate) fn deadlines(model: &DeadlinesModel, room: Room, window: &mut Window,
 fn ready_body(
 	model: &DeadlinesModel,
 	data: &SpaceDeadlinesData,
-	gap_busy: Option<&SharedString>,
-	gap_errors: &HashMap<SharedString, SharedString>,
+	order: &DeadlinesOrder,
+	(gap_busy, gap_errors, done_busy): (Option<&SharedString>, &HashMap<SharedString, SharedString>, Option<&SharedString>),
 	room: Room,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let (coming, past) = deadline_lists(&data.deadlines, model.now_ms);
-	let rows = coming_rows(&coming, &data.gaps);
 	let two_col = room.size.width >= px(1060.);
 
 	let p_ask = model.page.clone();
@@ -122,16 +122,18 @@ fn ready_body(
 
 	let waiting_el = data.waiting_deadline.as_ref().map(|w| waiting_row(&model.page, w, cx));
 
-	let coming_cards: Vec<AnyElement> = rows
+	let coming_cards: Vec<AnyElement> = order
+		.coming
 		.iter()
-		.map(|row| match row {
-			ComingRow::Deadline(dl) => {
+		.map(|row| match *row {
+			ComingIndex::Deadline(idx) => {
+				let dl = &data.deadlines[idx];
 				let prog = data.progress_by_id.get(&dl.id);
 				let has_sheet = data.sheets.get(&dl.id).is_some_and(|s| s.has_sheet);
 				let pale = !due_this_week(dl, model.now_ms);
-				deadline_row(model, dl, prog, has_sheet, pale, window, cx)
+				deadline_row(model, dl, prog, (has_sheet, pale, done_busy == Some(&dl.id)), window, cx)
 			}
-			ComingRow::Gap(gap) => gap_row(&model.page, gap, model.color_index, gap_busy, gap_errors, model.now_ms, cx),
+			ComingIndex::Gap(idx) => gap_row(&model.page, &data.gaps[idx], model.color_index, gap_busy, gap_errors, model.now_ms, cx),
 		})
 		.collect();
 
@@ -141,13 +143,15 @@ fn ready_body(
 		card_grid("deadlines:coming-grid", coming_cards, two_col)
 	};
 
-	let past_section = (!past.is_empty()).then(|| {
-		let past_cards: Vec<AnyElement> = past
+	let past_section = (!order.past.is_empty()).then(|| {
+		let past_cards: Vec<AnyElement> = order
+			.past
 			.iter()
-			.map(|dl| {
+			.map(|&idx| {
+				let dl = &data.deadlines[idx];
 				let prog = data.progress_by_id.get(&dl.id);
 				let has_sheet = data.sheets.get(&dl.id).is_some_and(|s| s.has_sheet);
-				deadline_row(model, dl, prog, has_sheet, true, window, cx)
+				deadline_row(model, dl, prog, (has_sheet, true, done_busy == Some(&dl.id)), window, cx)
 			})
 			.collect();
 		let text_one = cx.look().tokens.text.one;
@@ -215,8 +219,7 @@ fn deadline_row(
 	model: &DeadlinesModel,
 	d: &SpaceDeadlineRecord,
 	progress: Option<&DeadlineProgress>,
-	has_sheet: bool,
-	pale: bool,
+	(has_sheet, pale, done_busy): (bool, bool, bool),
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -233,7 +236,6 @@ fn deadline_row(
 		)
 	});
 	let (p_done, dl_id, next_done) = (model.page.clone(), d.id.clone(), !d.done);
-	let done_busy = model.page.read(cx).done_busy.as_ref() == Some(&d.id);
 	let done_label = if d.done { "Undo" } else { "Mark done" };
 	let mut done_btn = keys::quiet(PAGE, &format!("done-{}", d.id), done_label, cx).h(tokens.size.small_key);
 	if done_busy {

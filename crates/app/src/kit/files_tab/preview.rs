@@ -12,11 +12,11 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::spaces::file_state::FileKind;
 use gs_core::spaces::linked_folder::folder_name;
 
-use super::model::{EntryRow, RowPick, file_browser_name, file_type, kind_title};
+use super::model::{EntryRow, RowPick, file_badge_label, file_browser_name, file_type, kind_title, pick_of};
 use super::preview_body::inline_preview;
 use super::rows::{PAGE, RowContext, RowMeta, file_row};
 use super::tree_model::{find_dir_node, format_file_size, full_path_for, path_breadcrumbs};
@@ -33,7 +33,7 @@ struct InspectorEnv<'a> {
 	ctx: RowContext<'a>,
 	record: &'a SpaceFilesData,
 	tree: &'a SpaceTreeData,
-	by_id: &'a HashMap<&'a str, &'a SpaceFile>,
+	by_id: &'a HashMap<SharedString, SpaceFile>,
 	root_label: &'a str,
 }
 
@@ -41,14 +41,14 @@ struct InspectorEnv<'a> {
 pub(crate) fn file_inspector(
 	ctx: RowContext<'_>,
 	record: &SpaceFilesData,
+	by_id: &HashMap<SharedString, SpaceFile>,
 	tree: &SpaceTreeData,
 	selected: Option<&TreeNode>,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let by_id: HashMap<&str, &SpaceFile> = record.files.iter().map(|f| (f.id.as_ref(), f)).collect();
 	let root_label = tree.linked_root.as_deref().map(folder_name).unwrap_or_else(|| "Files".to_owned());
-	let env = InspectorEnv { ctx, record, tree, by_id: &by_id, root_label: &root_label };
+	let env = InspectorEnv { ctx, record, tree, by_id, root_label: &root_label };
 	match selected {
 		Some(TreeNode::File(file)) => file_view(env, file, window, cx),
 		Some(TreeNode::Dir(dir)) => folder_view(env, Some(dir), window, cx),
@@ -59,7 +59,7 @@ pub(crate) fn file_inspector(
 fn file_view(env: InspectorEnv<'_>, file: &TreeFileNode, window: &mut Window, cx: &mut App) -> AnyElement {
 	let page = env.ctx.page;
 	let full_path = file.full_path.as_ref().map(|s| s.to_string()).unwrap_or_else(|| full_path_for(env.tree.linked_root.as_deref(), &file.rel_path));
-	let tracked = file.file_id.as_deref().and_then(|id| env.by_id.get(id).copied());
+	let tracked = file.file_id.as_deref().and_then(|id| env.by_id.get(id));
 	let pick_state = tracked.map(|f| page.read(cx).pick_state(&f.id));
 	let cov = tracked.and_then(|f| env.record.coverage.get(&f.id).copied());
 	let disabled = page.read(cx).busy;
@@ -199,13 +199,13 @@ fn file_action_bar(
 }
 
 fn folder_view(env: InspectorEnv<'_>, dir: Option<&TreeDirNode>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let entries: Vec<TreeNode> = match dir {
-		Some(d) => d.children.clone(),
-		None => env.tree.tree.iter().chain(&env.tree.copied_files).cloned().collect(),
+	let entries: Vec<&TreeNode> = match dir {
+		Some(d) => d.children.iter().collect(),
+		None => env.tree.tree.iter().chain(&env.tree.copied_files).collect(),
 	};
 	let child_dirs: Vec<&TreeDirNode> = entries.iter().filter_map(|e| if let TreeNode::Dir(d) = e { Some(d) } else { None }).collect();
 	let child_files: Vec<&TreeFileNode> = entries.iter().filter_map(|e| if let TreeNode::File(f) = e { Some(f) } else { None }).collect();
-	let tracked_files: Vec<&SpaceFile> = child_files.iter().filter_map(|f| f.file_id.as_deref().and_then(|id| env.by_id.get(id).copied())).collect();
+	let tracked_files: Vec<&SpaceFile> = child_files.iter().filter_map(|f| f.file_id.as_deref().and_then(|id| env.by_id.get(id))).collect();
 	let other_files: Vec<&TreeFileNode> = child_files.iter().copied().filter(|f| f.file_id.as_deref().is_none_or(|id| !env.by_id.contains_key(id))).collect();
 	let folder_full = match dir {
 		Some(d) => Some(full_path_for(env.tree.linked_root.as_deref(), &d.rel_path)),
@@ -295,15 +295,15 @@ fn folder_dirs_section(page: &Entity<FilesPage>, child_dirs: &[&TreeDirNode], cx
 }
 
 fn folder_tracked_section(env: InspectorEnv<'_>, tracked_files: &[&SpaceFile], window: &mut Window, cx: &mut App) -> AnyElement {
-	let (boxes, disabled) = {
+	let (boxes, disabled, picked) = {
 		let state = env.ctx.page.read(cx);
-		(state.boxes_shown(), state.busy)
+		(state.boxes_shown(), state.busy, state.picked.clone())
 	};
 	let rows: Vec<AnyElement> = tracked_files
 		.iter()
 		.map(|f| {
-			let entry = EntryRow { file: (*f).clone(), has_tex_source: false };
-			let pick = env.ctx.page.read(cx).pick_state(&f.id);
+			let entry = EntryRow { ext: file_badge_label(&f.name), file: (*f).clone(), has_tex_source: false };
+			let pick = pick_of(&picked, &f.id);
 			let meta = RowMeta { coverage: env.record.coverage.get(&f.id).copied(), work: env.record.work.get(&f.id), pick, boxes, disabled };
 			file_row(env.ctx, &entry, meta, window, cx)
 		})
@@ -384,20 +384,18 @@ fn breadcrumbs(page: &Entity<FilesPage>, tree: &SpaceTreeData, root_label: &str,
 }
 
 /// Wires `TreeCallbacks` for the full Space Files tab Folders split view.
-pub(crate) fn page_tree_callbacks(page: &Entity<FilesPage>, record: &SpaceFilesData) -> super::tree::TreeCallbacks {
+pub(crate) fn page_tree_callbacks(page: &Entity<FilesPage>) -> super::tree::TreeCallbacks {
 	use std::rc::Rc;
 
 	use super::model::FileConfirm;
 	use super::tree::TreeCallbacks;
 	use crate::pages::files_state::{copy_with_notice, launch_or_report, mention_in_chat};
 
-	let files_by_id: HashMap<gpui_kit::SharedString, SpaceFile> = record.files.iter().map(|f| (f.id.clone(), f.clone())).collect();
-	let files_for_remove = files_by_id.clone();
 	let cp = || page.clone();
 	TreeCallbacks {
 		on_select: Rc::new({ let p = cp(); move |node, _, cx| p.update(cx, |p, cx| p.select_tree_node(node, cx)) }),
 		on_toggle_dir: Rc::new({ let p = cp(); move |rel, _, cx| p.update(cx, |p, cx| { p.browse.toggle_dir(rel); p.browse.keep_open(&p.frame, p.space_id.as_ref(), cx); cx.notify(); }) }),
-		on_toggle_all: Rc::new({ let p = cp(); move |_, cx| p.update(cx, |p, cx| { p.browse.toggle_all_dirs(p.tree.ready()); p.browse.keep_open(&p.frame, p.space_id.as_ref(), cx); cx.notify(); }) }),
+		on_toggle_all: Rc::new({ let p = cp(); move |_, cx| p.update(cx, |p, cx| { p.browse.toggle_all_dirs(p.tree.ready().map(Rc::as_ref)); p.browse.keep_open(&p.frame, p.space_id.as_ref(), cx); cx.notify(); }) }),
 		on_start_new_folder: Rc::new({ let p = cp(); move |parent, window, cx| p.update(cx, |p, cx| p.start_new_folder(parent, window, cx)) }),
 		on_start_rename: Rc::new({ let p = cp(); move |rel, cur, window, cx| p.update(cx, |p, cx| p.start_rename(rel, &cur, window, cx)) }),
 		on_commit_edit: Rc::new({ let p = cp(); move |_, cx| p.update(cx, FilesPage::commit_tree_edit) }),
@@ -421,7 +419,7 @@ pub(crate) fn page_tree_callbacks(page: &Entity<FilesPage>, record: &SpaceFilesD
 		on_move_kind: Some(Rc::new({
 			let p = cp();
 			move |fid, kind, window, cx| {
-				if let Some(file) = files_by_id.get(&fid).cloned() {
+				if let Some(file) = p.read(cx).file_by_id(&fid) {
 					p.update(cx, |p, cx| p.set_kind(file, kind, window, cx));
 				}
 			}
@@ -429,7 +427,7 @@ pub(crate) fn page_tree_callbacks(page: &Entity<FilesPage>, record: &SpaceFilesD
 		on_remove_copied: Some(Rc::new({
 			let p = cp();
 			move |fid, window, cx| {
-				if let Some(file) = files_for_remove.get(&fid).cloned() {
+				if let Some(file) = p.read(cx).file_by_id(&fid) {
 					p.update(cx, |p, cx| p.ask_confirm(FileConfirm::Remove(file), window, cx));
 				}
 			}

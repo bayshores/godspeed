@@ -2,11 +2,12 @@
 //! fonts it refuses to load (the KaTeX ones) and words turned sideways (gpui lays text out in rows
 //! only). Each glyph's outline is read once and kept for the app's life.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Global, Hsla, PathBuilder, Pixels, Point, TestSupportExt as _, Window, canvas, div, point, px};
+use gpui_kit::{AnyElement, App, ElementId, Global, Hsla, Path, PathBuilder, Pixels, Point, SharedString, TestSupportExt as _, Window, canvas, div, point, px};
 
 use crate::look::fonts::MONO_REGULAR;
 
@@ -152,11 +153,55 @@ fn row_of(text: &str, cx: &mut App) -> Option<Rc<Row>> {
 	row
 }
 
+/// Bounded two-generation cache (at most `2 * MAX_GEN` entries) shared by outline and math-glyph
+/// caches so hot entries stay warm across frames without unbounded growth.
+pub(crate) struct GenCache<K, V, const MAX_GEN: usize> {
+	current: HashMap<K, V>,
+	prev: HashMap<K, V>,
+}
+
+impl<K, V, const MAX_GEN: usize> Default for GenCache<K, V, MAX_GEN> {
+	fn default() -> Self {
+		Self { current: HashMap::new(), prev: HashMap::new() }
+	}
+}
+
+impl<K: Clone + Eq + std::hash::Hash, V: Clone, const MAX_GEN: usize> GenCache<K, V, MAX_GEN> {
+	pub(crate) fn get(&mut self, key: &K) -> Option<V> {
+		if let Some(value) = self.current.get(key) {
+			return Some(value.clone());
+		}
+		let value = self.prev.get(key)?.clone();
+		self.insert(key.clone(), value.clone());
+		Some(value)
+	}
+
+	pub(crate) fn insert(&mut self, key: K, value: V) {
+		if self.current.len() >= MAX_GEN {
+			self.prev = std::mem::take(&mut self.current);
+		}
+		self.current.insert(key, value);
+	}
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct SidewaysKey {
+	text: SharedString,
+	size_bits: u32,
+	ox_bits: u32,
+	oy_bits: u32,
+}
+
+thread_local! {
+	static SIDEWAYS_CACHE: RefCell<GenCache<SidewaysKey, Rc<[Path]>, 32>> = RefCell::default();
+}
+
 /// `text` in the look's mono face, turned a quarter turn clockwise and read from the top, as the
 /// browser's `writing-mode: vertical-rl` sets it: the tops of the letters face right. Its box is
 /// the line's thickness wide and the word's length tall; a parent with less room clips the end.
 pub(crate) fn sideways(id: ElementId, text: &str, font_size: Pixels, color: Hsla, cx: &mut App) -> AnyElement {
 	let Some(row) = row_of(text, cx) else { return div().into_any_element() };
+	let text_key: SharedString = text.to_owned().into();
 	let em = f32::from(font_size);
 	let (width, height) = (px(row.thickness() * em), px(row.length * em));
 	div()
@@ -168,15 +213,36 @@ pub(crate) fn sideways(id: ElementId, text: &str, font_size: Pixels, color: Hsla
 			canvas(
 				|_, _, _| {},
 				move |bounds, (), window, _| {
-					// The baseline runs down the box, the ascent to its right.
-					let baseline_x = bounds.origin.x + px(-row.descent * em);
-					let top = bounds.origin.y;
-					for (start, ops) in &row.glyphs {
-						if ops.is_empty() {
-							continue;
+					let key = SidewaysKey {
+						text: text_key.clone(),
+						size_bits: em.to_bits(),
+						ox_bits: f32::from(bounds.origin.x).to_bits(),
+						oy_bits: f32::from(bounds.origin.y).to_bits(),
+					};
+					let paths = match SIDEWAYS_CACHE.with_borrow_mut(|cache| cache.get(&key)) {
+						Some(cached) => cached,
+						None => {
+							// The baseline runs down the box, the ascent to its right.
+							let baseline_x = bounds.origin.x + px(-row.descent * em);
+							let top = bounds.origin.y;
+							let mut built = Vec::with_capacity(row.glyphs.len());
+							for (start, ops) in &row.glyphs {
+								if ops.is_empty() {
+									continue;
+								}
+								let at = |x: f32, y: f32| point(baseline_x - px(y * em), top + px((start + x) * em));
+								match unit_path(ops, at).build() {
+									Ok(path) => built.push(path),
+									Err(err) => eprintln!("[outline_text] couldn't build a shape: {err:?}"),
+								}
+							}
+							let paths: Rc<[Path]> = built.into();
+							SIDEWAYS_CACHE.with_borrow_mut(|cache| cache.insert(key, paths.clone()));
+							paths
 						}
-						let at = |x: f32, y: f32| point(baseline_x - px(y * em), top + px((start + x) * em));
-						fill_path(window, unit_path(ops, at), color, "outline_text");
+					};
+					for path in paths.iter() {
+						window.paint_path(path.clone(), color);
 					}
 				},
 			)
