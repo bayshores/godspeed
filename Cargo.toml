@@ -162,10 +162,12 @@ opt-level = 3
 [profile.dev.package.taffy]
 opt-level = 3
 
+# Thin LTO over 16 units: fat LTO in one unit took gs-app 77 minutes to build on GitHub's Windows
+# runner and needed more memory than its 7 GB Mac runners have, for no measured gain in the app.
 [profile.release]
 panic = "unwind"
-lto = "fat"
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 # The shipped binaries carry no symbols; the line tables go to a separate file (.dSYM, .pdb, .dwp)
 # that the release job keeps, so a crash log can still be read.
 strip = true
