@@ -21,8 +21,9 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # On a push to main it is left out when the same commit already passed it on its branch, as
-  # main takes no other commit (docs/checks.md). It runs whenever "What changed" could not tell.
+  # On a push to main it is left out when the same commit already passed it on its branch and main
+  # still holds a Rust quality cache (docs/checks.md). It runs when "What changed" could not tell
+  # or when main's quality cache is missing.
   quality:
     name: Typecheck, tests, lint, dead code, Rust
     needs: changes
@@ -83,10 +84,11 @@ jobs:
         with:
           path: ~/apt
           key: ${{ steps.image.outputs.key }}
+      # No built-in npm cache: setup-node saves ~210 MB on every branch and tag with no save-if,
+      # pushing Rust caches out of the 10 GB cap. With only a few packages, npm ci takes seconds.
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
-          cache: npm
       - name: Rust toolchain (the version pinned in rust-toolchain.toml)
         if: steps.scope.outputs.docs != 'true'
         run: rustup toolchain install
@@ -128,11 +130,13 @@ jobs:
     permissions:
       contents: read
       checks: read
+      actions: read
     outputs:
       app: ${{ steps.files.outputs.app }}
       checked: ${{ steps.checked.outputs.checked }}
     steps:
-      # Whether another run already passed quality on this commit. A failed lookup counts as no.
+      # Whether another run already passed quality on this commit, and main still holds a Rust
+      # quality cache for branches to restore. A failed lookup or missing cache runs quality.
       - id: checked
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
@@ -142,9 +146,13 @@ jobs:
           passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?filter=all&per_page=100" --jq '[.check_runs[]
             | select(.name == env.QUALITY and .app.slug == "github-actions" and .status == "completed" and .conclusion == "success")
             | select(.details_url | contains("/actions/runs/\(env.GITHUB_RUN_ID)/") | not)] | length') || passed=0
-          if [[ "$passed" =~ ^[1-9][0-9]*$ ]]; then
+          cached=$(gh cache list -R "$GITHUB_REPOSITORY" --ref refs/heads/main --key "v0-rust-quality-" --json id --jq '.[].id') || cached=""
+          if [[ "$passed" =~ ^[1-9][0-9]*$ && -n "$cached" ]]; then
             echo "Quality already passed on this commit in another run, so it is left out here."
             echo "checked=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$passed" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Quality already passed, but main has no Rust quality cache; running once to save it."
+            echo "checked=false" >> "$GITHUB_OUTPUT"
           else
             echo "checked=false" >> "$GITHUB_OUTPUT"
           fi
@@ -256,10 +264,11 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+      # No built-in npm cache: setup-node saves ~210 MB on every branch and tag with no save-if,
+      # pushing Rust caches out of the 10 GB cap. With only a few packages, npm ci takes seconds.
       - uses: actions/setup-node@v7
         with:
           node-version: "26"
-          cache: npm
       - name: Rust toolchain (the version pinned in rust-toolchain.toml)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2

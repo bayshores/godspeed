@@ -131,6 +131,11 @@ too_many_lines = "deny"
 [profile.dev]
 panic = "unwind"
 
+# Skip debug symbols for third-party libraries so dev builds link faster and CI's Rust caches stay
+# under GitHub's 10 GB limit. Workspace crates keep debug info.
+[profile.dev.package."*"]
+debug = 0
+
 # A class's search index is megabytes of JSON and vectors, rewritten on every file change.
 # Unoptimized, that write takes a quarter second, so these crates are optimized in dev builds too.
 [profile.dev.package.gs-json]

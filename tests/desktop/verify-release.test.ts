@@ -336,7 +336,61 @@ describe("release gate: workflow wiring", () => {
 	it("saves a build cache only on main, the one place a release restores it from", () => {
 		const caches = Object.values<any>(workflow.jobs).flatMap((job) => (job.steps ?? []).filter((step: any) => step.uses?.startsWith("Swatinem/rust-cache")));
 		assert.ok(caches.length > 0);
-		for (const step of caches) assert.equal(step.with?.["save-if"], "${{ github.ref == 'refs/heads/main' }}");
+		for (const step of caches) {
+			const saveIf = String(step.with?.["save-if"] ?? "");
+			assert.ok(saveIf === "${{ github.ref == 'refs/heads/main' }}" || saveIf === "false", `unexpected save-if: ${saveIf}`);
+		}
+	});
+
+	it("never enables setup-node's built-in npm cache, which saves a copy on every branch and evicts Rust caches", () => {
+		const workflowsDir = path.join(repoRoot, ".github", "workflows");
+		const files = fs.readdirSync(workflowsDir).filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"));
+		assert.ok(files.length > 0);
+		for (const file of files) {
+			const parsed: any = yaml.load(fs.readFileSync(path.join(workflowsDir, file), "utf8"));
+			for (const [jobName, job] of Object.entries<any>(parsed.jobs ?? {})) {
+				for (const step of job.steps ?? []) {
+					if (step.uses?.startsWith("actions/setup-node")) {
+						assert.equal(step.with?.cache, undefined, `${file} job ${jobName} should not set setup-node cache`);
+					}
+				}
+			}
+		}
+	});
+
+	it("re-runs CI's quality job on main when main has no Rust quality cache", () => {
+		const ci: any = yaml.load(fs.readFileSync(path.join(repoRoot, ".github", "workflows", "ci.yml"), "utf8"));
+		assert.equal(ci.jobs.changes.permissions?.actions, "read");
+		const qualityCache = ci.jobs.quality.steps.find((step: any) => step.uses?.startsWith("Swatinem/rust-cache"));
+		const prefix = qualityCache?.with?.["prefix-key"] ?? "v0-rust";
+		const keyPart = qualityCache?.with?.["shared-key"] ?? (qualityCache?.with?.key ? `${qualityCache.with.key}-quality` : "quality");
+		const expected = `${prefix}-${keyPart}-`;
+		const checked = ci.jobs.changes.steps.find((step: any) => step.id === "checked");
+		assert.ok(checked?.run?.includes(`--key "${expected}"`), `changes.checked should look for --key "${expected}"`);
+		assert.equal(checked?.env?.QUALITY, ci.jobs.quality.name);
+	});
+
+	it("skips duplicate Release gates on tags using CI's exact quality check name", () => {
+		const ci: any = yaml.load(fs.readFileSync(path.join(repoRoot, ".github", "workflows", "ci.yml"), "utf8"));
+		assert.equal(workflow.jobs.quality.permissions?.checks, "read");
+		const checked = workflow.jobs.quality.steps.find((step: any) => step.id === "checked");
+		assert.equal(checked?.env?.QUALITY, ci.jobs.quality.name);
+	});
+
+	it("restores CI's dev Rust caches in release checks with matching keys and Mac runner", () => {
+		const ci: any = yaml.load(fs.readFileSync(path.join(repoRoot, ".github", "workflows", "ci.yml"), "utf8"));
+		const windowCache = ci.jobs.window.steps.find((step: any) => step.uses?.startsWith("Swatinem/rust-cache"));
+		const desktopCache = ci.jobs.desktop.steps.find((step: any) => step.uses?.startsWith("Swatinem/rust-cache"));
+		const windowPrefix = windowCache?.with?.["prefix-key"] ?? "v0-rust";
+		const desktopPrefix = desktopCache?.with?.["prefix-key"] ?? "v0-rust";
+		const windowShared = windowCache?.with?.["shared-key"] ?? (windowCache?.with?.key ? `${windowCache.with.key}-window` : "window");
+		assert.equal(desktopCache?.with?.key, "${{ matrix.platform }}");
+		const checksCache = workflow.jobs.checks.steps.find((step: any) => step.uses?.startsWith("Swatinem/rust-cache"));
+		assert.equal(String(checksCache?.with?.["save-if"]), "false");
+		assert.equal(checksCache?.with?.["prefix-key"], `\${{ matrix.platform == 'mac' && '${windowPrefix}' || '${desktopPrefix}' }}`);
+		assert.equal(checksCache?.with?.["shared-key"], `\${{ matrix.platform == 'mac' && '${windowShared}' || format('{0}-desktop', matrix.platform) }}`);
+		const macChecks = workflow.jobs.checks.strategy.matrix.include.find((entry: any) => entry.platform === "mac");
+		assert.equal(macChecks?.os, ci.jobs.window["runs-on"]);
 	});
 
 	it("names its build cache the way CI's release-cache job looks for it", () => {
