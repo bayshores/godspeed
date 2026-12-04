@@ -67,6 +67,7 @@ To add a row:
 | Deadlines | Deadlines | `ctl:head:tab-deadlines` | `reach.rs` | learner | `SpacePage::Deadlines` |
 | Add a deadline | Home, Deadlines | `ctl:home:add-deadline` | `screens_deadlines.rs` | learner | `add_space_deadline` |
 | A card when a space looks to be missing a deadline | Home and that space's tabs | `reg:gap-notice` | `screens_home_live.rs` | learner |  |
+| A card that offers a check of a space, with its reasons: Run check has the teacher check it, Skip drops the offer, and a check that changed something shows what changed with Undo | The corner of every page that shows corner cards | `ctl:space-notice:run` | `screens_space_dialogs.rs` | learner |  |
 | The outline of a deadline that looks missing, in the week, which opens in the card above | Home | `ctl:week:<id>` | `home_keys.rs` | learner |  |
 | The outline of a deadline that looks missing, among the rows | Deadlines | `ctl:deadlines:gap-add-<key>` | `screens_deadlines.rs` | learner |  |
 | Ask the teacher to update a space: a new chat on the Ask page, with the panel opened to watch it | Deadlines | `ctl:deadlines:ask-update` | `screens_deadlines.rs` | learner |  |

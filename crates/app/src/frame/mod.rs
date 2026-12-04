@@ -5,6 +5,7 @@
 
 mod activity;
 mod appearance;
+mod check_offer;
 mod corner;
 mod deadline_move;
 mod first_run;
@@ -215,7 +216,9 @@ impl Frame {
 		let bar = cx.new(|cx| LessonBar::new(app.clone(), "", live_shown, cx));
 		let settled = bridge::on_event(&app.events, &[EventKind::TurnSettled], cx, |frame: &mut Frame, _, cx| frame.turn_settled(cx));
 		let space_checked = bridge::on_event(&app.events, &[EventKind::SpaceChecked], cx, |frame: &mut Frame, event, cx| {
-			if let Some(check) = crate::derive::space_dialog::SpaceCheckCard::from_event(&event.payload) {
+			if event.payload["failed"].truthy() {
+				frame.note_failed_check(event.payload["spaceId"].str_or_empty(), cx);
+			} else if let Some(check) = crate::derive::space_dialog::SpaceCheckCard::from_event(&event.payload) {
 				frame.push_space_check(check, cx);
 			}
 		});
@@ -229,6 +232,7 @@ impl Frame {
 		frame._settled = settled;
 		frame._space_checked = space_checked;
 		frame._activity_events = frame.watch_activity_events(app.clone(), cx);
+		frame.watch_check_offers(&app, cx);
 		frame._boot = bridge::read(cx, "boot-launch", move || read_boot_launch(&app), Frame::finish_boot);
 		frame.tell(cx);
 		frame
