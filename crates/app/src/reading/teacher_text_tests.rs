@@ -253,6 +253,17 @@ fn the_band_behind_bold_words_runs_unbroken_through_a_formula_among_them() {
 	let under_formula = rows_in(&picture, band.left() + px(1.), tone).expect("no band behind the formula");
 	assert_eq!(rows_in(&picture, band.left() - px(2.), tone), Some(under_formula), "the band behind the words before the formula ends at other rows");
 	assert_eq!(rows_in(&picture, band.right() + px(1.), tone), Some(under_formula), "the band behind the full stop after the formula ends at other rows");
+	// Selected, the formula's piece of the band takes the selection's tint as the words' band does.
+	cx.update_window(window, |_, window, cx| {
+		window.drag(point(px(40.), band.center().y), point(band.right() + px(40.), band.center().y), cx);
+		window.render_frame(cx);
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	let picture = headless::picture(&mut cx, window, "bold-band-selected");
+	let pixel = |x: gpui_kit::Pixels| *picture.image.get_pixel((f32::from(x) * picture.scale).round() as u32, (f32::from(band.top() + px(1.)) * picture.scale).round() as u32);
+	assert!(rows_in(&picture, band.left() - px(2.), tone).is_none(), "the drag selected nothing");
+	assert_eq!(pixel(band.left() + px(1.)), pixel(band.left() - px(2.)), "the selected formula's band is not tinted as the words' band is");
 }
 
 #[test]

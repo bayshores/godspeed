@@ -188,7 +188,7 @@ impl MarkdownPlugin for InlineMath {
 		let place = node.source_range().map_or(0, |r| r.start);
 		let formula = Formula::fitting(laid.clone(), context.font_size(), self.max_width(window), context.text_style().color, self.owner, place);
 		let (height, baseline) = (formula.box_height(), formula.baseline());
-		Some(on_bold_band(formula, height, baseline, self.bold.hold(node), context, window, cx))
+		Some(on_bold_band(formula, height, baseline, self.bold.band(node), context, window, cx))
 	}
 }
 

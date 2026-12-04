@@ -144,7 +144,7 @@ impl MarkdownPlugin for SourceMarks {
 				}
 			});
 		let outer = div().ml(px(1.)).h(px(outer_h)).flex().items_start().child(mark);
-		Some(on_bold_band(outer, px(outer_h), px(outer_h - 1.), self.bold.hold(node), context, window, cx))
+		Some(on_bold_band(outer, px(outer_h), px(outer_h - 1.), self.bold.band(node), context, window, cx))
 	}
 }
 

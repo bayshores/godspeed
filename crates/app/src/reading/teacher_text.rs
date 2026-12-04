@@ -93,9 +93,9 @@ pub(crate) struct TeacherText {
 	at: Option<usize>,
 	/// The bold spans of the parsed source, for the formulas and source marks among them.
 	bold: Arc<BoldSpans>,
-	/// What the highlights were last made from: the parse, the band's color and Find's place.
-	/// Setting them tells the view, which tells this text again, so the same ones are set once.
-	highlight_sig: Option<(RenderedText, Hsla, Option<usize>)>,
+	/// What the highlights were last made from: the parse, the band's and Find's colors and Find's
+	/// place. Setting them tells the view, which tells this text again, so the same ones are set once.
+	highlight_sig: Option<(RenderedText, Hsla, Hsla, Option<usize>)>,
 	reveal: Option<Reveal>,
 	_cursor_blink: Task<()>,
 	_opening: Task<()>,
@@ -252,7 +252,6 @@ impl TeacherText {
 	fn show_marked(&mut self, text: &str, cx: &mut Context<Self>) {
 		let (marked, sources) = number_marks(text);
 		let shown = transform_math_delimiters(&marked);
-		self.highlight_sig = None;
 		self.state.update(cx, |state, cx| state.set_text(&shown, cx));
 		self.numbered = code_lines::wants_room(&shown);
 		(self.shown, self.sources) = (shown, sources);
@@ -298,7 +297,7 @@ impl TeacherText {
 		let rendered = self.state.read(cx).rendered_text();
 		let tokens = &cx.look().tokens;
 		let (mark_bg, find_tone) = (tokens.surface.highlight, tokens.status.soon);
-		let sig = (rendered.clone(), mark_bg, self.at);
+		let sig = (rendered.clone(), mark_bg, find_tone, self.at);
 		if self.highlight_sig.as_ref() == Some(&sig) {
 			return;
 		}
@@ -354,6 +353,7 @@ impl Render for TeacherText {
 		let (owner, numbered) = (cx.entity_id().as_u64(), self.numbered);
 		// The size of the text this passage lies in, which inline code and the cursor are sized from.
 		let body = window.text_style().font_size.to_pixels(window.rem_size());
+		self.bold.select(self.state.read(cx).selected_source_range());
 		let view = with_math(
 			TextView::new(&self.state)
 				.style(prose_view_style(self.numbered, cx))
