@@ -219,36 +219,93 @@ fn a_failed_turn_shows_in_the_error_well_at_all_four_widths() {
 	);
 }
 
-/// Study's model key lists the model's effort levels under an Effort heading, a pick holds for the
-/// chat, and a model that takes no effort lists neither.
+/// Study's model key shows the model list above an inset Effort slider, updates effort live
+/// without closing the popover, and hides Effort when the active model takes none.
 fn check_effort_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
 	click_and_settle(cx, window, ctl("study", "model"));
 	let item = |cx: &mut gpui_kit::HeadlessAppContext, id: &str| cx.update_window(window, |_, window, _| window.try_find(ctl("menu", id)).is_some()).unwrap();
+	let open = |cx: &mut gpui_kit::HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(reg("menu:study-model")).is_some()).unwrap();
 	assert!(item(cx, "study-effort-0") && item(cx, "study-effort-3") && !item(cx, "study-effort-4"), "Default, Low, Medium, High");
 	assert!(item(cx, "study-model-2") && !item(cx, "study-model-3"), "Claude Code's own default row is the one Default row");
-	let heading = |cx: &mut gpui_kit::HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name("txt:menu:study-model-heading".into())).map(|found| found.bounds().top())).unwrap();
+	let heading = |cx: &mut gpui_kit::HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name("txt:menu:study-effort-heading".into())).map(|found| found.bounds().top())).unwrap();
 	let effort_top = cx.update_window(window, |_, window, _| window.find(ctl("menu", "study-effort-0")).bounds().top()).unwrap();
 	let model_top = cx.update_window(window, |_, window, _| window.find(ctl("menu", "study-model-2")).bounds().top()).unwrap();
-	assert!(heading(cx).is_some_and(|top| top > model_top && top < effort_top), "the Effort heading sits between the models and the levels");
+	assert!(heading(cx).is_some_and(|top| top > model_top && top < effort_top), "the Effort label sits between the models and the slider");
 	headless::picture(cx, window, "study-model-menu-1500");
 	click_and_settle(cx, window, ctl("menu", "study-effort-3"));
+	assert!(open(cx), "picking effort on the slider keeps the popover open");
 	assert_eq!(cx.update(|cx| frame.read(cx).ask_page().read(cx).effort_pick()), Some("high".into()), "the chat's own effort");
 	assert_eq!(
 		cx.update(|cx| frame.read(cx).feed().read(cx).data().models.default_effort.clone()),
 		Some("high".into()),
 		"picking effort on a chat also updates the sticky default"
 	);
-	// Switch to Opus, which takes no effort: its menu lists no effort levels.
-	click_and_settle(cx, window, ctl("study", "model"));
+	// Switch to Opus, which takes no effort: closes popover, and reopening lists no Effort section.
 	click_and_settle(cx, window, ctl("menu", "study-model-1"));
+	assert!(!open(cx), "picking a model closes the popover");
 	assert_eq!(
 		cx.update(|cx| frame.read(cx).feed().read(cx).data().models.default_model.clone()),
 		Some("opus".into()),
 		"picking a model on a chat also updates the sticky default"
 	);
 	click_and_settle(cx, window, ctl("study", "model"));
-	assert!(!item(cx, "study-effort-0") && heading(cx).is_none(), "a model that takes no effort lists none, nor their heading");
+	assert!(!item(cx, "study-effort-0") && heading(cx).is_none(), "a model that takes no effort lists none, nor its slider");
 	click_and_settle(cx, window, ctl("study", "model"));
+}
+
+#[test]
+fn study_model_popover_renders_compact_with_effort_slider_on_dark_and_paper_themes() {
+	use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
+	let now = clock::now_ms();
+	let five_claude_models = || {
+		let all_efforts: Vec<String> = ["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec();
+		let std_efforts: Vec<String> = ["low", "medium", "high"].map(str::to_owned).to_vec();
+		vec![
+			Model { id: "default".into(), name: "Default (Opus 5.5)".into(), default: true, efforts: all_efforts.clone(), default_effort: None },
+			Model { id: "opus".into(), name: "Opus 5.5".into(), default: false, efforts: all_efforts, default_effort: None },
+			Model { id: "fable".into(), name: "Fable 5.2".into(), default: false, efforts: std_efforts.clone(), default_effort: None },
+			Model { id: "sonnet".into(), name: "Sonnet 5.5".into(), default: false, efforts: std_efforts, default_effort: None },
+			Model { id: "haiku".into(), name: "Haiku 5.5".into(), default: false, efforts: Vec::new(), default_effort: None },
+		]
+	};
+	for (tag, paper) in [("study-model-popover-dark-1440", false), ("study-model-popover-paper-1440", true)] {
+		let fixture = AskFixture {
+			chats: sample_sessions(now),
+			active_id: Some("talk_midterm".into()),
+			active: Some(AskChatLoad { effort: Some("high".into()), ..active_date_chat() }),
+			models: five_claude_models(),
+			health: AgentHealthSummary::default(),
+			earlier: Vec::new(),
+		};
+		let (mut cx, window, frame) = open_study(1440., Place::Study(Some("talk_midterm".into())), fixture);
+		if paper {
+			cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx));
+			settle(&mut cx, window);
+		}
+		click_and_settle(&mut cx, window, ctl("study", "model"));
+		let (found, viewport, pop_bounds) = cx
+			.update_window(window, |_, window, _| {
+				let elements = window.elements();
+				let pop = window.find(reg("menu:study-model")).bounds();
+				(Found::all(&elements), window.viewport_size(), pop)
+			})
+			.unwrap();
+		let pop_h = f32::from(pop_bounds.size.height);
+		assert!((250. ..=325.).contains(&pop_h), "{tag}: expected compact height 250..=325 px, got {pop_h:.1}");
+		assert!(f32::from(pop_bounds.top()) > 120., "{tag}: popover top {:.1} should sit well below the top bar", f32::from(pop_bounds.top()));
+		let part = rules::within(found, "reg:menu:study-model");
+		assert!(!part.is_empty(), "{tag}: popover region not drawn");
+		let breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part)].concat();
+		assert!(breaches.is_empty(), "{tag} breaches:\n{}", breaches.join("\n"));
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "{tag}: asked for frames at rest");
+		headless::picture(&mut cx, window, tag);
+
+		// Click Extra high on the slider -> updates live without closing.
+		click_and_settle(&mut cx, window, ctl("menu", "study-effort-4"));
+		assert_eq!(cx.update(|cx| frame.read(cx).ask_page().read(cx).effort_pick()), Some("xhigh".into()));
+		let still_open = cx.update_window(window, |_, window, _| window.try_find(reg("menu:study-model")).is_some()).unwrap();
+		assert!(still_open, "{tag}: Effort slider click must not close the popover");
+	}
 }
 
 #[test]

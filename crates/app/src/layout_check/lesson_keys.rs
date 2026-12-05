@@ -620,21 +620,28 @@ fn the_lessons_model_key_switches_model_and_effort_and_fits_across_widths() {
 	lesson.press("model");
 	assert!(lesson.shows(ctl("menu", "lesson-model-0")) && lesson.shows(ctl("menu", "lesson-model-2")) && !lesson.shows(ctl("menu", "lesson-model-3")));
 	assert!(lesson.shows(ctl("menu", "lesson-effort-0")) && lesson.shows(ctl("menu", "lesson-effort-3")) && !lesson.shows(ctl("menu", "lesson-effort-4")));
-	let heading = ElementId::Name("txt:menu:lesson-model-heading".into());
-	assert!(lesson.shows(heading.clone()), "Effort heading did not show for a model with effort levels");
+	let heading = ElementId::Name("txt:menu:lesson-effort-heading".into());
+	assert!(lesson.shows(heading.clone()), "Effort label did not show for a model with effort levels");
 	let model_top = lesson.bounds(ctl("menu", "lesson-model-2")).top();
 	let heading_top = lesson.bounds(heading.clone()).top();
 	let effort_top = lesson.bounds(ctl("menu", "lesson-effort-0")).top();
-	assert!(heading_top > model_top && heading_top < effort_top, "Effort heading must sit between models and efforts");
+	assert!(heading_top > model_top && heading_top < effort_top, "Effort label must sit between models and slider");
 
-	// Pick High effort -> updates both the lesson and the sticky default on Feed.
+	// Pick High effort on the slider -> updates lesson & sticky default live WITHOUT closing popover.
 	lesson.press_on("menu", "lesson-effort-3");
+	assert!(lesson.shows(reg("menu:lesson-model")), "clicking the Effort slider must keep the popover open");
 	assert_eq!(lesson.read(|page| page.chat_effort.as_deref().map(str::to_owned)), Some("high".to_owned()));
 	assert_eq!(lesson.cx.update(|cx| lesson.frame.read(cx).feed().read(cx).data().models.default_effort.clone()), Some("high".into()));
 
-	// Switch to Haiku (no effort levels) -> updates both the lesson and the sticky default, hides Effort.
-	lesson.press("model");
+	// Left arrow steps effort down live without closing the popover.
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("left", cx)).unwrap();
+	settle(&mut lesson.cx, lesson.window);
+	assert!(lesson.shows(reg("menu:lesson-model")), "Left arrow on Effort must keep the popover open");
+	assert_eq!(lesson.read(|page| page.chat_effort.as_deref().map(str::to_owned)), Some("medium".to_owned()));
+
+	// Switch to Haiku (no effort levels) -> updates both the lesson and the sticky default, closes popover, hides Effort.
 	lesson.press_on("menu", "lesson-model-2");
+	assert!(!lesson.shows(reg("menu:lesson-model")), "picking a model must close the popover");
 	assert_eq!(lesson.read(|page| page.chat_model.as_deref().map(str::to_owned)), Some("haiku".to_owned()));
 	assert_eq!(lesson.cx.update(|cx| lesson.frame.read(cx).feed().read(cx).data().models.default_model.clone()), Some("haiku".into()));
 	lesson.press("model");

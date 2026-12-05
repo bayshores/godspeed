@@ -253,6 +253,70 @@ fn the_default_row_names_its_described_model_else_the_listed_row_it_resolves_to_
 	assert_eq!(names(json!([default("Use the default model")])), ["Default"]);
 }
 
+#[test]
+fn model_list_keeps_only_active_family_aliases_and_drops_pinned_legacy_rows() {
+	let parsed = |models: gs_json::Json| match from_helper(&gs_json::stringify(&json!({ "type": "models", "id": "m1", "models": models }))) {
+		Ok(FromHelper::Models { models: Ok(models), .. }) => models,
+		other => panic!("{other:?}"),
+	};
+	let rows = json!([
+		{ "value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)", "description": "Opus 5.5 · Best for everyday, complex tasks", "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"] },
+		{ "value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus 5.5", "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"] },
+		{ "value": "fable", "resolvedModel": "claude-fable-5-2", "displayName": "Fable 5.2", "supportedEffortLevels": ["low", "medium", "high"] },
+		{ "value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "Sonnet 5.5", "supportedEffortLevels": ["low", "medium", "high"] },
+		{ "value": "haiku", "resolvedModel": "claude-haiku-5-5", "displayName": "Haiku 5.5" },
+		{ "value": "claude-opus-4-6", "resolvedModel": "claude-opus-4-6", "displayName": "Opus 4.6", "supportedEffortLevels": ["low", "medium", "high"] },
+		{ "value": "claude-fable-5-1", "resolvedModel": "claude-fable-5-1", "displayName": "Fable 5.1" },
+		{ "value": "claude-haiku-4-5-20251001", "resolvedModel": "claude-haiku-4-5-20251001", "displayName": "Haiku 4.5" },
+	]);
+	let kept = parsed(rows);
+	let summary: Vec<(String, String, bool)> = kept.iter().map(|m| (m.id.clone(), m.name.clone(), m.default)).collect();
+	assert_eq!(
+		summary,
+		[
+			("default".into(), "Default (Opus 5.5)".into(), true),
+			("opus".into(), "Opus 5.5".into(), false),
+			("fable".into(), "Fable 5.2".into(), false),
+			("sonnet".into(), "Sonnet 5.5".into(), false),
+			("haiku".into(), "Haiku 5.5".into(), false),
+		]
+	);
+	assert_eq!(kept[0].efforts, ["low", "medium", "high", "xhigh", "max"]);
+	assert!(kept[4].efforts.is_empty());
+}
+
+#[test]
+fn model_list_falls_back_to_keeping_all_rows_when_resolved_model_is_absent_or_no_aliases_exist() {
+	let parsed = |models: gs_json::Json| match from_helper(&gs_json::stringify(&json!({ "type": "models", "id": "m1", "models": models }))) {
+		Ok(FromHelper::Models { models: Ok(models), .. }) => models.into_iter().map(|m| (m.id, m.name)).collect::<Vec<_>>(),
+		other => panic!("{other:?}"),
+	};
+	let without_resolved = json!([
+		{ "value": "default", "displayName": "Default (recommended)", "description": "Opus 5.5 · Best for everyday, complex tasks" },
+		{ "value": "sonnet", "displayName": "Sonnet 5.5" },
+		{ "value": "haiku", "displayName": "Haiku 5.5" },
+	]);
+	assert_eq!(
+		parsed(without_resolved),
+		[
+			("default".into(), "Default (Opus 5.5)".into()),
+			("sonnet".into(), "Sonnet 5.5".into()),
+			("haiku".into(), "Haiku 5.5".into()),
+		]
+	);
+	let pinned_only = json!([
+		{ "value": "claude-opus-4-6", "resolvedModel": "claude-opus-4-6", "displayName": "Opus 4.6" },
+		{ "value": "claude-haiku-4-5-20251001", "resolvedModel": "claude-haiku-4-5-20251001", "displayName": "Haiku 4.5" },
+	]);
+	assert_eq!(
+		parsed(pinned_only),
+		[
+			("claude-opus-4-6".into(), "Opus 4.6".into()),
+			("claude-haiku-4-5-20251001".into(), "Haiku 4.5".into()),
+		]
+	);
+}
+
 #[tokio::test]
 async fn a_models_question_claude_code_cannot_answer_says_why_once() {
 	let (runtime, mut peers) = runtime(FolderAgent::Claude);

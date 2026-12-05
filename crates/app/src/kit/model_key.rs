@@ -1,22 +1,29 @@
-//! Shared upward Model and Effort picker key (`Anchor::BottomRight`) used in Study and Lesson
-//! writing rows. Reuses `derive/models` and `derive/effort` and builds menu items lazily so closed
-//! keys allocate nothing per frame.
+//! Shared upward Model and Effort picker (`Anchor::BottomRight`) used in Study and Lesson writing
+//! rows. Opens as one compact bar-dark popover with a capped scrollable model list on top and,
+//! when the active model supports reasoning effort, a discrete square-thumb Effort slider in a
+//! shaded inset well below. Builds popover items lazily so closed keys allocate nothing per frame.
 
 use std::rc::Rc;
 
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, SharedString, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, KeyDownEvent, SharedString, TestSupportExt as _, Window, div, px};
 use gs_services::app::agent_models::Model;
 
 use crate::derive::effort::effort_choices;
 use crate::derive::models::{model_choices, shown_model};
-use crate::kit::ctl;
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::menu::{self, MenuEnd, MenuItem};
+use crate::kit::menu::{self, MenuCursor, MenuEnd, MenuItem, RowHost};
+use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::popup;
+use crate::kit::popup::{self, HostSpec, OnAction, OnKey, Surface};
+use crate::kit::slider::{self, DiscreteSliderSpec};
 use crate::kit::words::{Role, Words};
+use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+
+/// Maximum height of the model list inside the popover (`6 × 40 px` rows) before scrolling.
+const MODEL_LIST_MAX_H: f32 = 240.;
 
 /// Callback when the learner picks a model or effort (None means Default).
 pub(crate) type OnPick = Rc<dyn Fn(Option<SharedString>, &mut Window, &mut App)>;
@@ -31,8 +38,9 @@ pub(crate) struct ModelKeySpec<'a> {
 	pub(crate) on_pick_effort: OnPick,
 }
 
-/// Upward Model and Effort trigger + menu (`ctl:<page>:model`), or None when no models are loaded.
-/// Shrinks cleanly with an ellipsis when the writing row is tight while keeping the chevron whole.
+/// Upward Model and Effort trigger + popover (`ctl:<page>:model`), or None when no models are
+/// loaded. Shrinks cleanly with an ellipsis when the writing row is tight while keeping the
+/// chevron whole.
 pub(crate) fn model_key(spec: ModelKeySpec<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	if spec.models.is_empty() {
 		return None;
@@ -55,49 +63,161 @@ pub(crate) fn model_key(spec: ModelKeySpec<'_>, window: &mut Window, cx: &mut Ap
 		.child(div().flex_none().child(PixelIcon::new(PixelGlyph::Chevron).rotate(270).color(tokens.text.three)));
 
 	let pop = if !menu_open {
-		menu::menu_lazy(menu_id, trigger, Anchor::BottomRight, Vec::new, window, cx)
+		popup::host(HostSpec { id: menu_id, anchor: Anchor::BottomRight, hang: false, on_open: None, on_key: None }, trigger, |_, _, _, _| div().into_any_element(), window, cx)
 	} else {
-		let (choices, picked_model) = model_choices(spec.models, spec.current_model);
-		let (efforts, picked_effort) = Model::find(spec.models, spec.current_model).map_or((Vec::new(), 0), |row| effort_choices(row, spec.current_effort));
-		let first_effort = choices.len();
-		let has_efforts = !efforts.is_empty();
-		let on_pick_model = spec.on_pick_model;
-		let on_pick_effort = spec.on_pick_effort;
-		let build_items = move || {
-			choices
-				.into_iter()
-				.enumerate()
-				.map(|(at, choice)| {
-					let on_pick = on_pick_model.clone();
-					let next = choice.model.map(SharedString::from);
-					MenuItem {
-						id: SharedString::from(format!("{page}-model-{at}")),
-						square: None,
-						end: (picked_model == Some(at)).then_some(MenuEnd::Picked),
-						label: choice.label.into(),
-						danger: false,
-						on_pick: Rc::new(move |window, cx| on_pick(next.clone(), window, cx)),
-					}
-				})
-				.chain(efforts.into_iter().enumerate().map(|(at, choice)| {
-					let on_pick = on_pick_effort.clone();
-					let level = choice.level.map(SharedString::from);
-					MenuItem {
-						id: SharedString::from(format!("{page}-effort-{at}")),
-						square: None,
-						end: (at == picked_effort).then_some(MenuEnd::Picked),
-						label: choice.label.into(),
-						danger: false,
-						on_pick: Rc::new(move |window, cx| on_pick(level.clone(), window, cx)),
-					}
-				}))
-				.collect()
-		};
-		if has_efforts {
-			menu::menu_headed_lazy(menu_id, trigger, Anchor::BottomRight, build_items, (first_effort, "Effort".into()), window, cx)
-		} else {
-			menu::menu_lazy(menu_id, trigger, Anchor::BottomRight, build_items, window, cx)
-		}
+		open_popover(page, menu_id, trigger, spec, window, cx)
 	};
 	Some(div().min_w(px(56.)).flex_shrink(1.).child(pop).into_any_element())
+}
+
+fn open_popover(page: &'static str, menu_id: SharedString, trigger: Key, spec: ModelKeySpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let (choices, picked_model) = model_choices(spec.models, spec.current_model);
+	let (efforts, picked_effort) = Model::find(spec.models, spec.current_model).map_or((Vec::new(), 0), |row| effort_choices(row, spec.current_effort));
+	let on_pick_model = spec.on_pick_model;
+	let on_pick_effort = spec.on_pick_effort;
+
+	let items: Vec<MenuItem> = choices
+		.into_iter()
+		.enumerate()
+		.map(|(at, choice)| {
+			let on_pick = on_pick_model.clone();
+			let next = choice.model.map(SharedString::from);
+			MenuItem {
+				id: SharedString::from(format!("{page}-model-{at}")),
+				square: None,
+				end: (picked_model == Some(at)).then_some(MenuEnd::Picked),
+				label: choice.label.into(),
+				danger: false,
+				on_pick: Rc::new(move |window, cx| on_pick(next.clone(), window, cx)),
+			}
+		})
+		.collect();
+
+	let model_count = items.len();
+	let model_actions: Vec<OnAction> = items.iter().map(|item| item.on_pick.clone()).collect();
+	let effort_levels: Vec<Option<SharedString>> = efforts.iter().map(|choice| choice.level.clone().map(SharedString::from)).collect();
+	let active_effort_label = efforts.get(picked_effort).map(|choice| SharedString::from(choice.label.clone()));
+
+	let cursor = window.use_keyed_state(menu::cursor_key(&menu_id), cx, |_, _| MenuCursor::default());
+	let parent = window.current_view();
+	let on_key: OnKey = Rc::new({
+		let cursor = cursor.clone();
+		let key_efforts = effort_levels.clone();
+		let on_key_effort = on_pick_effort.clone();
+		move |event: &KeyDownEvent, control, window, cx| {
+			if event.keystroke.modifiers.modified() {
+				return;
+			}
+			let key = event.keystroke.key.as_str();
+			if model_count > 0
+				&& let Some(next) = menu::walked(cursor.read(cx).lit, key, model_count)
+			{
+				cx.stop_propagation();
+				window.prevent_default();
+				cursor.update(cx, |cursor, _| {
+					cursor.lit = Some(next);
+					cursor.keyed = true;
+				});
+				cx.notify(parent);
+			} else if matches!(key, "enter" | "space") && model_count > 0 {
+				cx.stop_propagation();
+				window.prevent_default();
+				if let Some(at) = cursor.read(cx).lit {
+					control.close(window, cx);
+					model_actions[at](window, cx);
+				}
+			} else if matches!(key, "left" | "right") && !key_efforts.is_empty() {
+				cx.stop_propagation();
+				window.prevent_default();
+				let next = if key == "left" { picked_effort.saturating_sub(1) } else { (picked_effort + 1).min(key_efforts.len() - 1) };
+				if next != picked_effort {
+					on_key_effort(key_efforts[next].clone(), window, cx);
+				}
+			}
+		}
+	});
+
+	let name = format!("menu:{menu_id}");
+	popup::host(
+		HostSpec { id: menu_id, anchor: Anchor::BottomRight, hang: false, on_open: None, on_key: Some(on_key) },
+		trigger,
+		move |control, phase, window, cx| {
+			if cursor.read(cx).open_gen != phase.open_gen {
+				cursor.update(cx, |cursor, _| *cursor = MenuCursor { lit: None, keyed: false, open_gen: phase.open_gen });
+			}
+			let host = RowHost { cursor: &cursor, control: &control, parent, stagger: None };
+			let rows = menu::render_rows(&name, &host, items, window, cx);
+			let model_list = v_flex().id(reg(&format!("scroll:{page}:model-list"))).w_full().max_h(px(MODEL_LIST_MAX_H)).overflow_y_scroll().child(rows).test_support();
+			let effort_well = active_effort_label.map(|active_label| {
+				effort_section(EffortSection { page, active_label, levels: effort_levels, picked: picked_effort, open_gen: phase.open_gen, on_pick: on_pick_effort }, window, cx)
+			});
+			let (look, section_gap) = {
+				let m = &cx.look().tokens.menu;
+				(Surface { fill: m.fill, rim: m.rim, size: popup::Size::even(m.width, m.padding) }, m.padding)
+			};
+			let body = v_flex().w_full().gap(section_gap).child(model_list).children(effort_well).into_any_element();
+			popup::surface(&name, look, None, body, window, cx)
+		},
+		window,
+		cx,
+	)
+}
+
+struct EffortSection {
+	page: &'static str,
+	active_label: SharedString,
+	levels: Vec<Option<SharedString>>,
+	picked: usize,
+	open_gen: u64,
+	on_pick: OnPick,
+}
+
+/// Bottom Effort section inside the bar-dark popover: a subtly shaded notched inset well holding
+/// the `"Effort"` label + active level on one line and a discrete square-thumb slider below.
+fn effort_section(section: EffortSection, window: &mut Window, cx: &mut App) -> AnyElement {
+	let (well_fill, muted, ink, edge, side) = {
+		let tokens = &cx.look().tokens;
+		(tokens.bar.card, tokens.bar.muted, tokens.bar.ink, tokens.bar.edge, tokens.menu.side)
+	};
+	let EffortSection { page, active_label, levels, picked, open_gen, on_pick } = section;
+	let count = levels.len();
+	let header = h_flex()
+		.w_full()
+		.items_center()
+		.justify_between()
+		.gap(px(8.))
+		.child(Words::new("Effort", Role::Key, muted).named("menu", &format!("{page}-effort-heading")))
+		.child(Words::new(active_label, Role::Key, ink).named("menu", &format!("{page}-effort-value")));
+	let track = slider::discrete_slider(
+		DiscreteSliderSpec {
+			id: SharedString::from(format!("{page}-effort")),
+			region: SharedString::from(format!("{page}:effort-slider")),
+			cell_page: "menu",
+			cell_prefix: SharedString::from(format!("{page}-effort")),
+			count,
+			active_idx: picked,
+			filled: ink,
+			empty: edge,
+			show_ticks: true,
+			focus_cells: false,
+			reset_gen: open_gen,
+			on_pick: Rc::new(move |idx, window, cx| {
+				if let Some(level) = levels.get(idx) {
+					on_pick(level.clone(), window, cx);
+				}
+			}),
+		},
+		window,
+		cx,
+	);
+	div()
+		.id(reg(&format!("{page}:effort-well")))
+		.relative()
+		.w_full()
+		.px(side)
+		.py(px(10.))
+		.child(pixel::notched_backdrop(well_fill, None))
+		.child(v_flex().relative().w_full().gap(px(6.)).child(header).child(track))
+		.test_support()
+		.into_any_element()
 }

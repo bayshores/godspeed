@@ -53,13 +53,25 @@ pub(crate) fn models(id: &str, program: &ClaudeProgram) -> Json {
 	message
 }
 
+/// Whether a `supportedModels()` entry is an active family alias (`value` differs from its
+/// non-empty `resolvedModel`) rather than an older pinned version id (`value == resolvedModel`).
+fn is_active_alias(model: &Json) -> bool {
+	let value = model["value"].str_or_empty();
+	let resolved = model["resolvedModel"].str_or_empty();
+	!value.is_empty() && !resolved.is_empty() && value != resolved
+}
+
 /// The SDK's model list (`supportedModels()`): each model's alias or id, its name, whether it is
-/// Claude Code's own default (its `default` row), and its effort levels. The SDK names no model's
-/// default level.
+/// Claude Code's own default (its `default` row), and its effort levels. When active family aliases
+/// are present, older pinned version ids (`value == resolvedModel`) are dropped; when no row names
+/// an alias (or `resolvedModel` is omitted), every row is kept. The SDK names no model's default
+/// level.
 fn model_list(models: &Json) -> Vec<Model> {
 	let items = models.items();
+	let only_aliases = items.iter().any(is_active_alias);
 	items
 		.iter()
+		.filter(|model| !only_aliases || is_active_alias(model))
 		.map(|model| {
 			let default = model["value"].as_str() == Some(OWN_DEFAULT);
 			Model {

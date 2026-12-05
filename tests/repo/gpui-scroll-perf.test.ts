@@ -3,7 +3,7 @@
  * 1. `PopupRegistry` registration in `crates/app/src/kit/popup/mod.rs` stays O(1) on existing keys
  *    instead of scanning every popup with `.retain(...)` on every frame.
  * 2. High-count list row renderers, loops and iterator closures (`.map`, `.for_each`, `.flat_map`,
- *    `.filter_map`) use `menu::menu_lazy` or `menu::menu_headed_lazy` instead of eager `menu::menu`, so
+ *    `.filter_map`) use `menu::menu_lazy` instead of eager `menu::menu`, so
  *    closed rows allocate no menu items or closures.
  * 3. Nested loops that call `paint_quad` or `paint_rect` have their outermost loop wrapped in
  *    `paint_layer`, apart from the bounded tiny bitmaps listed in

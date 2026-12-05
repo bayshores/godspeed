@@ -43,11 +43,9 @@ pub(crate) struct MenuItem {
 	pub(crate) on_pick: OnAction,
 }
 
-/// How a menu hangs and groups its rows.
+/// How a menu hangs from its trigger.
 enum MenuKind {
 	Plain,
-	/// The rows from this one on are a group under a quiet word.
-	Headed(usize, SharedString),
 	/// Hanging from a key in a bar.
 	Hanging,
 }
@@ -60,13 +58,13 @@ pub(crate) fn slug(name: &str) -> String {
 /// The lit row, whether the keys lit it (a row the pointer lit goes dark when it leaves), and the
 /// popup `open_gen` it belongs to so reopening always starts with no row lit.
 #[derive(Default)]
-struct MenuCursor {
-	lit: Option<usize>,
-	keyed: bool,
-	open_gen: u64,
+pub(crate) struct MenuCursor {
+	pub(crate) lit: Option<usize>,
+	pub(crate) keyed: bool,
+	pub(crate) open_gen: u64,
 }
 
-fn cursor_key(id: &str) -> ElementId {
+pub(crate) fn cursor_key(id: &str) -> ElementId {
 	ElementId::Name(format!("menu-cursor:{id}").into())
 }
 
@@ -88,20 +86,6 @@ pub(crate) fn menu_lazy<T: Trigger>(
 	menu_with_lazy(id.into(), trigger, anchor, build_items, MenuKind::Plain, window, cx)
 }
 
-/// A menu like `menu_lazy` whose rows from `heading.0` on are a group under the quiet word
-/// `heading.1`, which is not a row: the keys and the highlight pass over it.
-pub(crate) fn menu_headed_lazy<T: Trigger>(
-	id: impl Into<SharedString>,
-	trigger: T,
-	anchor: Anchor,
-	build_items: impl FnOnce() -> Vec<MenuItem>,
-	heading: (usize, SharedString),
-	window: &mut Window,
-	cx: &mut App,
-) -> AnyElement {
-	menu_with_lazy(id.into(), trigger, anchor, build_items, MenuKind::Headed(heading.0, heading.1), window, cx)
-}
-
 /// A menu hanging from a key in a bar, its rows arriving after it, top first.
 pub(crate) fn hanging<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
 	menu_with_lazy(id.into(), trigger, anchor, move || items, MenuKind::Hanging, window, cx)
@@ -109,7 +93,7 @@ pub(crate) fn hanging<T: Trigger>(id: impl Into<SharedString>, trigger: T, ancho
 
 /// What the arrow keys do to the lit row of `count` rows: down from none lights the first, up from
 /// none the last, both wrap; Home and End light the ends. None for any other key.
-fn walked(lit: Option<usize>, key: &str, count: usize) -> Option<usize> {
+pub(crate) fn walked(lit: Option<usize>, key: &str, count: usize) -> Option<usize> {
 	match key {
 		"down" => Some(lit.map_or(0, |at| (at + 1) % count)),
 		"up" => Some(lit.map_or(count - 1, |at| (at + count - 1) % count)),
@@ -179,15 +163,12 @@ fn menu_with_lazy<T: Trigger>(
 			if cursor.read(cx).open_gen != phase.open_gen {
 				cursor.update(cx, |cursor, _| *cursor = MenuCursor { lit: None, keyed: false, open_gen: phase.open_gen });
 			}
-			let lit = cursor.read(cx).lit;
 			let host = RowHost { cursor: &cursor, control: &control, parent, stagger: hang.then_some(phase) };
-			let mut rows: Vec<AnyElement> = items.into_iter().enumerate().map(|(index, item)| menu_row(&host, index, item, window, cx)).collect();
-			let lit = add_heading(&mut rows, &kind, lit, &id, cx);
-			let (look, row_hover) = {
+			let rows = render_rows(&name, &host, items, window, cx);
+			let look = {
 				let m = &cx.look().tokens.menu;
-				(Surface { fill: m.fill, rim: m.rim, size: popup::Size::even(m.width, m.padding) }, m.row_hover)
+				Surface { fill: m.fill, rim: m.rim, size: popup::Size::even(m.width, m.padding) }
 			};
-			let rows = fill::sliding_hover(&name, v_flex().w_full().children(rows), lit, row_hover, window, cx);
 			popup::surface(&name, look, hang.then_some(phase), rows, window, cx)
 		},
 		window,
@@ -195,22 +176,13 @@ fn menu_with_lazy<T: Trigger>(
 	)
 }
 
-/// Puts the heading before its row, if the menu has one, and gives the lit row's place in the
-/// list, where the highlight finds a row and the heading takes one place.
-fn add_heading(rows: &mut Vec<AnyElement>, kind: &MenuKind, lit: Option<usize>, menu: &str, cx: &App) -> Option<usize> {
-	match kind {
-		MenuKind::Headed(at, word) if *at < rows.len() => {
-			rows.insert(*at, menu_heading(menu, word.clone(), cx));
-			lit.map(|lit| lit + usize::from(lit >= *at))
-		}
-		_ => lit,
-	}
-}
-
-/// A group's word in a row's frame, in the menu's quiet ink, so it lines up with the rows' words.
-fn menu_heading(menu: &str, word: SharedString, cx: &App) -> AnyElement {
-	let muted = cx.look().tokens.bar.muted;
-	row_frame(cx).child(row_line().child(Words::new(word, Role::Ui, muted).named("menu", &format!("{menu}-heading")))).into_any_element()
+/// Draws `items` as menu rows (`40 px` tall, `12 px` side padding) behind the shared gliding hover
+/// highlight, wired to `host`.
+pub(crate) fn render_rows(name: &str, host: &RowHost<'_>, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let lit = host.cursor.read(cx).lit;
+	let rows: Vec<AnyElement> = items.into_iter().enumerate().map(|(index, item)| menu_row(host, index, item, window, cx)).collect();
+	let row_hover = cx.look().tokens.menu.row_hover;
+	fill::sliding_hover(name, v_flex().w_full().children(rows), lit, row_hover, window, cx)
 }
 
 /// A row's box: its height and side room.
@@ -224,11 +196,11 @@ fn row_line() -> Div {
 	h_flex().relative().w_full().items_center().gap(px(10.))
 }
 
-struct RowHost<'a> {
-	cursor: &'a gpui_kit::Entity<MenuCursor>,
-	control: &'a PopupControl,
-	parent: gpui_kit::EntityId,
-	stagger: Option<PopupPhase>,
+pub(crate) struct RowHost<'a> {
+	pub(crate) cursor: &'a gpui_kit::Entity<MenuCursor>,
+	pub(crate) control: &'a PopupControl,
+	pub(crate) parent: gpui_kit::EntityId,
+	pub(crate) stagger: Option<PopupPhase>,
 }
 
 fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, window: &mut Window, cx: &mut App) -> AnyElement {

@@ -74,6 +74,7 @@ pub(crate) mod settings_teaching;
 mod settings_teaching_panels;
 pub(crate) mod sheet;
 pub(crate) mod shortcuts;
+pub(crate) mod slider;
 pub(crate) mod space_check;
 pub(crate) mod space_dialogs;
 pub(crate) mod teacher_popover;

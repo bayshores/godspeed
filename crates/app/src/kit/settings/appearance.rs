@@ -3,62 +3,36 @@
 //! `14×14 px` square-thumb Text size slider (`75%..=200%`), macOS App icon pictures with `18 px`
 //! icon rings, and a live lesson Preview card.
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Bounds, Entity, Hsla, Image, ImageFormat, ImageSource, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, SharedString, TestSupportExt as _, Window, canvas, div, fill, img, point, px, relative, size};
+use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, Image, ImageFormat, ImageSource, SharedString, TestSupportExt as _, Window, div, img, px, relative};
 
 use super::{PAGE, filter_fonts, settings_group};
-use crate::motion::fill;
 use crate::kit::field::field;
-use crate::kit::focus;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup::{self, HostSpec};
+use crate::kit::slider::{self, DiscreteSliderSpec};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::derive_theme::{BACKGROUND_PRESETS, DEFAULT_READING_FONT, GRAPHITE_HEX, ICON_CHOICES, preset_swatch};
+use crate::motion::fill;
 use crate::pages::settings::SettingsPage;
 use crate::records::settings_page::{AppearanceSettingsRecord, SettingsSnapshot};
 use crate::view_state::{TEXT_SIZES, snap_text_size};
 
-/// Thumb side length (`14×14 px`) and track thickness (`2 px`) of the Text size slider.
-const SLIDER_THUMB: f32 = 14.;
-const SLIDER_TRACK_H: f32 = 2.;
 /// App icon selection ring border radius (`18 px`).
 const ICON_RING_RADIUS: f32 = 18.;
-
-/// Maps a local pointer x position along a slider track of width `track_w` to its nearest stop in
-/// `TEXT_SIZES` (`0..TEXT_SIZES.len()`).
-pub(crate) fn slider_stop_for_x(local_x: f32, track_w: f32) -> usize {
-	let max_idx = TEXT_SIZES.len().saturating_sub(1);
-	if max_idx == 0 || track_w <= SLIDER_THUMB {
-		return 0;
-	}
-	let half = SLIDER_THUMB * 0.5;
-	let usable = (track_w - SLIDER_THUMB).max(1.);
-	let share = ((local_x - half) / usable).clamp(0., 1.);
-	(share * max_idx as f32).round() as usize
-}
-
-/// Returns the normalized thumb center ratio (`0.0..=1.0`) for `stop_idx`.
-pub(crate) fn slider_thumb_ratio(stop_idx: usize) -> f32 {
-	let max_idx = TEXT_SIZES.len().saturating_sub(1);
-	if max_idx == 0 { 0. } else { (stop_idx.min(max_idx) as f32) / (max_idx as f32) }
-}
 
 /// Nearest index in `TEXT_SIZES` for `text_size`.
 pub(crate) fn text_size_index(text_size: f32) -> usize {
 	let snapped = snap_text_size(text_size);
-	TEXT_SIZES
-		.iter()
-		.position(|&s| (s - snapped).abs() < 0.01)
-		.unwrap_or(2)
+	TEXT_SIZES.iter().position(|&s| (s - snapped).abs() < 0.01).unwrap_or(2)
 }
 
 /// Renders Settings -> Appearance (controls + live lesson preview side-by-side on wide rooms).
@@ -315,159 +289,47 @@ const FONT_MENU_W: f32 = 288.;
 /// How tall the fonts under the search field grow before they scroll (`max-h-72`).
 const FONT_LIST_H: f32 = 288.;
 
-#[derive(Clone, Copy, Default)]
-struct SliderDrag {
-	dragging: bool,
-	draft_idx: Option<usize>,
-}
-
-fn slider_track_canvas(ratio: f32, bounds_cell: Rc<Cell<Bounds<Pixels>>>, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let (filled_color, empty_color) = (tokens.text.one, tokens.surface.edge);
-	canvas(
-		move |bounds, _, _| bounds_cell.set(bounds),
-		move |bounds, (), window, _| {
-			let w = f32::from(bounds.size.width);
-			let h = f32::from(bounds.size.height);
-			if w <= SLIDER_THUMB || h <= 0. {
-				return;
-			}
-			let half = SLIDER_THUMB * 0.5;
-			let thumb_cx = half + (w - SLIDER_THUMB) * ratio;
-			let track_y = (h - SLIDER_TRACK_H) * 0.5;
-			let left_w = (thumb_cx - half).max(0.);
-			let right_w = (w - half - thumb_cx).max(0.);
-			window.paint_quad(fill(Bounds::new(bounds.origin + point(px(half), px(track_y)), size(px(left_w), px(SLIDER_TRACK_H))), filled_color));
-			window.paint_quad(fill(Bounds::new(bounds.origin + point(px(thumb_cx), px(track_y)), size(px(right_w), px(SLIDER_TRACK_H))), empty_color));
-			let thumb = Bounds::new(bounds.origin + point(px(thumb_cx - half), px((h - SLIDER_THUMB) * 0.5)), size(px(SLIDER_THUMB), px(SLIDER_THUMB)));
-			window.paint_quad(fill(thumb, filled_color));
-		},
-	)
-	.absolute()
-	.inset_0()
-	.into_any_element()
-}
-
-fn slider_stop_cells(page: &Entity<SettingsPage>, drag: &Entity<SliderDrag>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
-	TEXT_SIZES
-		.iter()
-		.enumerate()
-		.map(|(i, &stop)| {
-			let (p_click, p_key, d_click) = (page.clone(), page.clone(), drag.clone());
-			let id = ctl(PAGE, &format!("size-{i}"));
-			let seg = div()
-				.id(id.clone())
-				.flex_1()
-				.h_full()
-				.cursor_pointer()
-				.on_click(move |_, _, cx| {
-					d_click.update(cx, |d, _| *d = SliderDrag::default());
-					p_click.update(cx, |p, cx| p.set_text_size(stop, cx));
-				})
-				.on_key_down(move |event: &KeyDownEvent, _, cx| {
-					let next = match event.keystroke.key.as_str() {
-						"left" | "down" => Some(i.saturating_sub(1)),
-						"right" | "up" => Some((i + 1).min(TEXT_SIZES.len() - 1)),
-						"enter" | "space" => Some(i),
-						_ => None,
-					};
-					if let Some(idx) = next {
-						cx.stop_propagation();
-						p_key.update(cx, |p, cx| p.set_text_size(TEXT_SIZES[idx], cx));
-					}
-				})
-				.test_support();
-			focus::take(seg, &id, px(0.), window, cx).into_any_element()
-		})
-		.collect()
-}
-
 fn text_size_block(page: &Entity<SettingsPage>, text_size: f32, window: &mut Window, cx: &mut App) -> AnyElement {
-	let saved_idx = text_size_index(text_size);
-	let drag = window.use_keyed_state("settings:text-size-drag", cx, |_, _| SliderDrag::default());
-	let bounds_cell = window.use_keyed_state("settings:text-size-bounds", cx, |_, _| Rc::new(Cell::new(Bounds::<Pixels>::default()))).read(cx).clone();
-	let active_idx = drag.read(cx).draft_idx.unwrap_or(saved_idx);
+	let active_idx = text_size_index(text_size);
 	let pct = format!("{}%", (TEXT_SIZES[active_idx] * 100.0).round() as u32);
-	let track_canvas = slider_track_canvas(slider_thumb_ratio(active_idx), bounds_cell.clone(), cx);
-	let stops = slider_stop_cells(page, &drag, window, cx);
-
-	let (d_down, b_down, p_down) = (drag.clone(), bounds_cell.clone(), page.clone());
-	let (d_move, b_move) = (drag.clone(), bounds_cell.clone());
-	let (d_up, b_up, p_up) = (drag.clone(), bounds_cell, page.clone());
-	let (d_out, p_out) = (drag, page.clone());
-	let track = div()
-		.id(reg("settings:text-size-slider"))
-		.relative()
-		.flex_1()
-		.min_w(px(140.))
-		.h(px(24.))
-		.cursor_pointer()
-		.on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
-			let b = b_down.get();
-			let idx = slider_stop_for_x(f32::from(event.position.x - b.origin.x), f32::from(b.size.width));
-			d_down.update(cx, |d, cx| {
-				*d = SliderDrag { dragging: true, draft_idx: Some(idx) };
-				cx.notify();
-			});
-			p_down.update(cx, |p, cx| p.set_text_size(TEXT_SIZES[idx], cx));
-		})
-		.on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
-			if !d_move.read(cx).dragging {
-				return;
-			}
-			if event.pressed_button != Some(MouseButton::Left) {
-				d_move.update(cx, |d, cx| {
-					*d = SliderDrag::default();
-					cx.notify();
-				});
-				return;
-			}
-			let b = b_move.get();
-			let idx = slider_stop_for_x(f32::from(event.position.x - b.origin.x), f32::from(b.size.width));
-			if d_move.read(cx).draft_idx != Some(idx) {
-				d_move.update(cx, |d, cx| {
-					d.draft_idx = Some(idx);
-					cx.notify();
-				});
-			}
-		})
-		.on_mouse_up(MouseButton::Left, move |event: &MouseUpEvent, _, cx| {
-			if !d_up.read(cx).dragging {
-				return;
-			}
-			let b = b_up.get();
-			let idx = slider_stop_for_x(f32::from(event.position.x - b.origin.x), f32::from(b.size.width));
-			d_up.update(cx, |d, cx| {
-				*d = SliderDrag::default();
-				cx.notify();
-			});
-			p_up.update(cx, |p, cx| p.set_text_size(TEXT_SIZES[idx], cx));
-		})
-		.on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
-			if let Some(idx) = d_out.read(cx).draft_idx {
-				d_out.update(cx, |d, cx| {
-					*d = SliderDrag::default();
-					cx.notify();
-				});
-				p_out.update(cx, |p, cx| p.set_text_size(TEXT_SIZES[idx], cx));
-			}
-		})
-		.child(track_canvas)
-		.child(h_flex().size_full().children(stops))
-		.test_support();
-
-	let tokens = &cx.look().tokens;
+	let (filled, empty, text_one) = {
+		let tokens = &cx.look().tokens;
+		(tokens.text.one, tokens.surface.edge, tokens.text.one)
+	};
+	let p_pick = page.clone();
+	let track = div().flex_1().min_w(px(140.)).child(slider::discrete_slider(
+		DiscreteSliderSpec {
+			id: "settings:text-size".into(),
+			region: "settings:text-size-slider".into(),
+			cell_page: PAGE,
+			cell_prefix: "size".into(),
+			count: TEXT_SIZES.len(),
+			active_idx,
+			filled,
+			empty,
+			show_ticks: false,
+			focus_cells: true,
+			reset_gen: 0,
+			on_pick: Rc::new(move |idx, _, cx| {
+				if let Some(&stop) = TEXT_SIZES.get(idx) {
+					p_pick.update(cx, |p, cx| p.set_text_size(stop, cx));
+				}
+			}),
+		},
+		window,
+		cx,
+	));
 	v_flex()
 		.w_full()
 		.gap(px(8.))
-		.child(Words::new("Text size", Role::Section, tokens.text.one).named(PAGE, "size-lbl"))
+		.child(Words::new("Text size", Role::Section, text_one).named(PAGE, "size-lbl"))
 		.child(
 			h_flex()
 				.w_full()
 				.items_center()
 				.gap(px(14.))
 				.child(track)
-				.child(div().w(px(56.)).flex_none().flex().justify_end().child(Words::new(pct, Role::Count, tokens.text.one).named(PAGE, "size-val"))),
+				.child(div().w(px(56.)).flex_none().flex().justify_end().child(Words::new(pct, Role::Count, text_one).named(PAGE, "size-val"))),
 		)
 		.into_any_element()
 }
@@ -524,20 +386,21 @@ mod tests {
 
 	#[test]
 	fn text_size_slider_maps_pointer_positions_and_ratios_across_the_75_to_200_ladder() {
-		assert_eq!(slider_stop_for_x(0., 220.), 0);
-		assert_eq!(slider_stop_for_x(7., 220.), 0);
-		assert_eq!(slider_stop_for_x(213., 220.), TEXT_SIZES.len() - 1);
-		assert_eq!(slider_stop_for_x(999., 220.), TEXT_SIZES.len() - 1);
-		assert!((slider_thumb_ratio(0) - 0.).abs() < 1e-4);
-		assert!((slider_thumb_ratio(TEXT_SIZES.len() - 1) - 1.).abs() < 1e-4);
+		let count = TEXT_SIZES.len();
+		assert_eq!(slider::stop_for_x(0., 220., count), 0);
+		assert_eq!(slider::stop_for_x(7., 220., count), 0);
+		assert_eq!(slider::stop_for_x(213., 220., count), count - 1);
+		assert_eq!(slider::stop_for_x(999., 220., count), count - 1);
+		assert!((slider::thumb_ratio(0, count) - 0.).abs() < 1e-4);
+		assert!((slider::thumb_ratio(count - 1, count) - 1.).abs() < 1e-4);
 		assert_eq!(text_size_index(0.75), 0);
 		assert_eq!(text_size_index(1.0), 2);
 		assert_eq!(text_size_index(1.25), 4);
-		assert_eq!(text_size_index(2.0), TEXT_SIZES.len() - 1);
-		for i in 0..TEXT_SIZES.len() {
+		assert_eq!(text_size_index(2.0), count - 1);
+		for i in 0..count {
 			let track_w = 220.;
-			let x = SLIDER_THUMB * 0.5 + (track_w - SLIDER_THUMB) * slider_thumb_ratio(i);
-			assert_eq!(slider_stop_for_x(x, track_w), i, "stop {i} should round-trip cleanly");
+			let x = slider::THUMB_SIZE * 0.5 + (track_w - slider::THUMB_SIZE) * slider::thumb_ratio(i, count);
+			assert_eq!(slider::stop_for_x(x, track_w, count), i, "stop {i} should round-trip cleanly");
 		}
 	}
 
