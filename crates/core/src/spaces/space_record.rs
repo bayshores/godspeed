@@ -231,6 +231,12 @@ pub fn read_space_record(parsed: &Json, now: i64, fresh_color: impl FnOnce() -> 
 	if is_str(&parsed["linkedFolder"]) {
 		out.insert("linkedFolder", parsed["linkedFolder"].clone());
 	}
+	if parsed["fileRemindersMuted"].as_bool() == Some(true) {
+		out.insert("fileRemindersMuted", true);
+	}
+	if is_str(&parsed["fileCheckSnoozedUntil"]) {
+		out.insert("fileCheckSnoozedUntil", parsed["fileCheckSnoozedUntil"].clone());
+	}
 	out.insert("files", Json::Arr(files));
 	if !removed.is_empty() {
 		out.insert("removedFiles", Json::Arr(removed));
@@ -575,5 +581,26 @@ mod tests {
 		// An exam that already ended before the note was written does not hide a newer note.
 		let old_exam = json!({ "id": "d3", "kind": "quiz", "name": "Quiz 1", "date": "2026-11-05", "fileIds": [], "done": false });
 		assert!(summarize(&base(json!([old_exam])), ms("2026-11-15T12:00:00Z")).get("note").is_some());
+	}
+
+	#[test]
+	fn file_reminder_preferences_round_trip_on_read() {
+		let parsed = json!({
+			"id": "spc_1", "name": "BIO 101", "createdAt": "c", "updatedAt": "u",
+			"fileRemindersMuted": true,
+			"fileCheckSnoozedUntil": "2026-12-12T00:00:00Z",
+		});
+		let record = read_space_record(&parsed, 0, || 1).unwrap();
+		assert_eq!(record["fileRemindersMuted"], Json::from(true));
+		assert_eq!(record["fileCheckSnoozedUntil"], Json::from("2026-12-12T00:00:00Z"));
+
+		let false_muted = json!({
+			"id": "spc_2", "name": "CSE 29", "createdAt": "c", "updatedAt": "u",
+			"fileRemindersMuted": false,
+			"fileCheckSnoozedUntil": 123,
+		});
+		let cleaned = read_space_record(&false_muted, 0, || 1).unwrap();
+		assert!(cleaned.get("fileRemindersMuted").is_none());
+		assert!(cleaned.get("fileCheckSnoozedUntil").is_none());
 	}
 }

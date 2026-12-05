@@ -38,7 +38,7 @@ use crate::motion::moment::Moment;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
 use window_keys::window_keys;
-use menus::{app_menu, file_tree_word, noise_word, page_actions, plus_tab, space_more_anchor, zoom_word};
+use menus::{app_menu, file_tree_word, noise_word, page_actions, plus_tab, space_more_anchor, sync_word, zoom_word};
 
 /// Left gutter reserved for macOS traffic lights inside the 48 px top bar (`--lh-lights: 92px`).
 #[cfg(target_os = "macos")]
@@ -148,9 +148,10 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 	let nav_strip = nav_tabs(parts, two_lines || compact, action_op, window, cx);
 	let actions = page_actions(parts, two_lines || compact, window, cx).map(|el| div().flex_none().h_full().flex().items_center().opacity(action_op).child(el));
 	let zoom = zoom_word(parts, window, cx);
-	let files = file_tree_word(parts, window, cx);
-	let noise = noise_word(parts, window, cx);
-	let menu = app_menu(parts, window, cx);
+	let sync = sync_word(parts, compact, window, cx);
+	let files = file_tree_word(parts, compact, window, cx);
+	let noise = noise_word(parts, compact, window, cx);
+	let menu = app_menu(parts, compact, window, cx);
 	let window_buttons = window_keys(window, cx);
 
 	if two_lines {
@@ -185,6 +186,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 			.items_center()
 			.child(nav_strip)
 			.children(zoom)
+			.children(sync)
 			.children(files)
 			.children(noise)
 			.child(menu)
@@ -213,6 +215,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 		.child(nav_strip)
 		.children(actions)
 		.children(zoom)
+		.children(sync)
 		.children(files)
 		.children(noise)
 		.child(menu)
@@ -330,7 +333,7 @@ fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Windo
 		top_tab(("home", "Home"), (home_lit, has_marker), (lit_ink, tab_px), go_to(&parts.frame, Place::Home, window), cx),
 	);
 	let study_has_crumb = study_lit && matches!(parts.head, Head::Lesson { .. } | Head::Talk { .. });
-	let study_min_w = study_has_crumb.then(|| if compact { px(130.) } else { px(180.) });
+	let study_min_w = study_has_crumb.then(|| if compact { px(116.) } else { px(180.) });
 	let study = wrap_lit_measure(
 		study_lit,
 		study_has_crumb,

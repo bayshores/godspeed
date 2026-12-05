@@ -341,7 +341,7 @@ impl SpaceStore {
 				obj.insert("rules", rules);
 			}
 		}
-		for key in ["linkedFolder", "signature"] {
+		for key in ["linkedFolder", "signature", "fileCheckSnoozedUntil"] {
 			match patch.get(key) {
 				Some(Json::Null) => {
 					obj.remove(key);
@@ -352,12 +352,19 @@ impl SpaceStore {
 				None => {}
 			}
 		}
+		if let Some(muted) = patch["fileRemindersMuted"].as_bool() {
+			if muted {
+				obj.insert("fileRemindersMuted", true);
+			} else {
+				obj.remove("fileRemindersMuted");
+			}
+		}
 		for key in ["icon", "color", "note", "path"] {
 			obj.insert_present(key, patch.get(key));
 		}
-		// A new note alone doesn't count as an edit: the space list is ordered by updatedAt and
-		// shouldn't reshuffle after every lesson.
-		if patch.as_obj().is_some_and(|p| p.keys().any(|k| k != "note")) {
+		// A new note or reminder preference alone doesn't count as an edit: the space list is
+		// ordered by updatedAt and shouldn't reshuffle after every lesson or snooze.
+		if patch.as_obj().is_some_and(|p| p.keys().any(|k| !matches!(k.as_str(), "note" | "fileRemindersMuted" | "fileCheckSnoozedUntil"))) {
 			obj.insert("updatedAt", time::iso_now());
 		}
 		self.write_space(&record)?;

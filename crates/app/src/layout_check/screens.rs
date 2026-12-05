@@ -22,7 +22,7 @@ use gs_base::clock;
 
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{LESSON_ARMS, LESSON_STATES, LessonShows, lesson_screen, lesson_screens};
-use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_activity, screens_approvals, screens_ask, screens_calc, screens_cheat_sheet, screens_deadlines, screens_diagrams, screens_fields, screens_files, screens_first_run, screens_graph, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_os_menus, screens_plugins_demos, screens_popups, screens_questions, screens_reading, screens_settings, screens_settings_agent, screens_sound, screens_space_dialogs, screens_state, screens_study, settle, shortcuts, tab_order, teacher_key, views};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_activity, screens_approvals, screens_ask, screens_calc, screens_cheat_sheet, screens_deadlines, screens_diagrams, screens_fields, screens_files, screens_first_run, screens_graph, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_os_menus, screens_plugins_demos, screens_popups, screens_questions, screens_reading, screens_settings, screens_settings_agent, screens_sound, screens_space_dialogs, screens_state, screens_study, screens_sync, settle, shortcuts, tab_order, teacher_key, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::look::ActiveLook as _;
@@ -107,6 +107,7 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 	("space_dialogs:all", screens_space_dialogs::space_dialogs_and_progress_completion_pass_at_all_four_widths),
 	("state:all", screens_state::window_state_screens_pass_layout_at_the_four_widths),
 	("study:all", screens_study::study_page_screens_pass_at_all_four_widths),
+	("sync:all", screens_sync::global_file_sync_home_and_dialog_pass_at_all_widths_and_themes),
 	("shortcuts:dialog", shortcuts::the_shortcuts_list_shows_every_key_once_at_the_four_widths),
 	("tab-order:home", tab_order::tab_reaches_every_control_of_home_once_in_order),
 	("tab-order:progress", tab_order::tab_reaches_every_control_of_progress_once_in_order),

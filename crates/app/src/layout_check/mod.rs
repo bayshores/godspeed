@@ -53,6 +53,7 @@ mod screens_sound;
 mod screens_space_dialogs;
 mod screens_state;
 mod screens_study;
+mod screens_sync;
 mod screens_top_bar;
 mod scroll_perf;
 mod shortcuts;

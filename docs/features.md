@@ -49,6 +49,7 @@ To add a row:
 | Move, retry, remove or show a file | Files, a file's More menu | `ctl:files:more-<id>` | `screens_files.rs` | learner | `set_space_file_kind` |
 | Browse and organize files in a live folder tree with inline preview | Files | `reg:files:tree-pane` | `screens_files.rs` | learner |  |
 | Quick File Tree drawer (browse, copy paths and mention files from any page) | Top bar | `ctl:head:file-tree` | `screens_files.rs` | learner | `toggle-file-tree` |
+| Sync files across all spaces (pick spaces and files to sync, retry timed-out reads, rescan linked folders, or add, snooze or mute manual spaces) | Top bar; Home | `ctl:head:sync-files` | `screens_sync.rs` | learner |  |
 | Find a file by name | Files | `ctl:head:find` | `screens_files.rs` | learner |  |
 | A "new" mark on the Files tab while a space has files the learner has not seen there yet | Space tabs | `ctl:head:tab-files` | `screens_files.rs` | learner |  |
 | Pick files, then Study | Files | `ctl:files:pick-to-study` | `screens_files.rs` | learner |  |

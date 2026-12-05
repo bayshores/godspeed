@@ -165,8 +165,46 @@ pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window
 	}
 }
 
+/// Global Sync (`Sync` / `Sync N`) word (`ctl:head:sync-files`) that toggles the Sync files dialog.
+pub(super) fn sync_word(parts: &FrameParts, compact: bool, _window: &Window, cx: &App) -> Option<AnyElement> {
+	if parts.spaces.is_empty() {
+		return None;
+	}
+	let bar = cx.look().tokens.bar;
+	let open = parts.sync_open;
+	let count = parts.sync_attention;
+	let fg = if open { bar.fill } else { bar.ink };
+	let accent = if open {
+		bar.fill
+	} else if parts.sync_has_error {
+		bar.wrong
+	} else {
+		bar.soon
+	};
+	let frame = parts.frame.clone();
+	let mut key = Key::new(ctl("head", "sync-files"), KeyKind::Bar)
+		.h(px(WORD_H))
+		.px(if compact { px(7.) } else { px(10.) })
+		.gap(px(6.))
+		.corner(px(0.))
+		.selected(open)
+		.tip("Sync files across spaces");
+	if count > 0 {
+		key = key.child(div().size(px(8.)).flex_none().bg(accent));
+	}
+	key = key.child(Words::new("Sync", Role::Ui, fg).fixed().named("head", "sync-files"));
+	if count > 0 {
+		key = key.child(Words::new(count.to_string(), Role::Count, accent).fixed().named("head", "sync-count"));
+	}
+	key = key.on_click(move |_, window, cx| frame.update(cx, |f, cx| f.toggle_sync_dialog(window, cx)));
+	if open {
+		key = key.fill(bar.ink);
+	}
+	Some(key.into_any_element())
+}
+
 /// Quick File Tree (`Files ⌘B`) toggle word (`ctl:head:file-tree`) with shortcut key hint badge.
-pub(super) fn file_tree_word(parts: &FrameParts, window: &Window, cx: &App) -> Option<AnyElement> {
+pub(super) fn file_tree_word(parts: &FrameParts, compact: bool, window: &Window, cx: &App) -> Option<AnyElement> {
 	if parts.spaces.is_empty() {
 		return None;
 	}
@@ -176,7 +214,7 @@ pub(super) fn file_tree_word(parts: &FrameParts, window: &Window, cx: &App) -> O
 	let hint = keys::bar_keycap("toggle-file-tree", fg, "head", "file-tree-key");
 	let mut key = Key::new(ctl("head", "file-tree"), KeyKind::Bar)
 		.h(px(WORD_H))
-		.px(px(10.))
+		.px(if compact { px(7.) } else { px(10.) })
 		.gap(px(6.))
 		.corner(px(0.))
 		.selected(open)
@@ -210,20 +248,24 @@ pub(super) fn zoom_word(parts: &FrameParts, window: &mut Window, cx: &mut App) -
 	)
 }
 
-pub(super) fn noise_word(parts: &FrameParts, window: &Window, cx: &App) -> Option<AnyElement> {
+pub(super) fn noise_word(parts: &FrameParts, compact: bool, window: &Window, cx: &App) -> Option<AnyElement> {
 	if !parts.sounds_on {
 		return None;
 	}
-	Some(
-		bar_word("nav", "noise", "Noise", parts.noise_playing, cx)
-			.on_click(act(&parts.frame, window, Frame::toggle_noise))
-			.into_any_element(),
-	)
+	let mut key = bar_word("nav", "noise", "Noise", parts.noise_playing, cx)
+		.on_click(act(&parts.frame, window, Frame::toggle_noise));
+	if compact {
+		key = key.px(px(7.));
+	}
+	Some(key.into_any_element())
 }
 
-pub(super) fn app_menu(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(super) fn app_menu(parts: &FrameParts, compact: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let lit = parts.place == Place::Settings || popup::is_shown("app-menu", cx);
-	let trigger = bar_word("nav", "app", "Menu", lit, cx);
+	let mut trigger = bar_word("nav", "app", "Menu", lit, cx);
+	if compact {
+		trigger = trigger.px(px(7.));
+	}
 	let items = APP_MENU
 		.into_iter()
 		.map(|(name, id)| {

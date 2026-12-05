@@ -1,0 +1,352 @@
+//! Pure multi-space file-sync overview rules. Classifies each open space (linked folder, manual
+//! uploads, or no files) and computes which files or spaces need the learner's attention.
+
+use gs_base::time::{DAY_MS, parse_date};
+use gs_json::Json;
+
+use crate::contracts::space::is_space_color;
+use crate::spaces::file_state::{FileKind, FileStatus};
+use crate::spaces::work_weight::file_size_label;
+
+/// Upcoming deadline window (days) in which a manual-upload space nudges if stale.
+const MANUAL_DEADLINE_WINDOW_DAYS: i64 = 5;
+/// Days since last upload before a manual space nudges ahead of a deadline.
+const MANUAL_DEADLINE_STALE_DAYS: i64 = 7;
+/// Days since last upload before an active manual space (3+ files) shows a quiet stale note.
+const MANUAL_QUIET_STALE_DAYS: i64 = 14;
+/// Minimum files in a manual space before quiet staleness applies without an upcoming deadline.
+const MANUAL_QUIET_MIN_FILES: usize = 3;
+/// How long "Up to date" snoozes manual-upload reminders for a space.
+pub const MANUAL_SNOOZE_DAYS: i64 = 7;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpaceSyncMode {
+	LinkedFolder,
+	ManualUploads,
+	NoFiles,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncItemKind {
+	FailedRead,
+	WaitingApproval,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncFileItem {
+	pub file_id: String,
+	pub name: String,
+	pub kind: SyncItemKind,
+	pub error: Option<String>,
+	pub estimated_tokens: u64,
+	pub size_label: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ManualReminder {
+	BeforeDeadline {
+		deadline_name: String,
+		days_until: i64,
+		days_since_upload: i64,
+	},
+	Stale {
+		days_since_upload: i64,
+	},
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpaceSyncStatus {
+	pub space_id: String,
+	pub space_name: String,
+	/// 0-based space color index (0..=7, stored as 1..=8 in space records).
+	pub color_index: usize,
+	pub mode: SpaceSyncMode,
+	pub linked_folder: Option<String>,
+	pub folder_problem: Option<String>,
+	pub items: Vec<SyncFileItem>,
+	pub manual_reminder: Option<ManualReminder>,
+	pub muted: bool,
+	pub snoozed: bool,
+}
+
+impl SpaceSyncStatus {
+	/// Number of actionable items needing the learner's attention in this space.
+	pub fn attention_count(&self) -> usize {
+		self.items.len() + usize::from(self.folder_problem.is_some()) + usize::from(self.manual_reminder.is_some())
+	}
+
+	/// True when the space has a folder problem or at least one failed file read.
+	pub fn has_error(&self) -> bool {
+		self.folder_problem.is_some() || self.items.iter().any(|item| item.kind == SyncItemKind::FailedRead)
+	}
+}
+
+/// Computes a space's sync status from its stored record and live folder status.
+pub fn space_sync_status(space: &Json, folder_problem: Option<String>, now_ms: i64) -> SpaceSyncStatus {
+	let space_id = space["id"].str_or_empty().to_owned();
+	let space_name = space["name"].str_or_empty().to_owned();
+	let color_index = is_space_color(&space["color"])
+		.then(|| space["color"].as_f64())
+		.flatten()
+		.map_or(0, |n| n as usize - 1);
+	let linked_folder = space["linkedFolder"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+	let files = space["files"].items();
+	let mode = if linked_folder.is_some() {
+		SpaceSyncMode::LinkedFolder
+	} else if !files.is_empty() {
+		SpaceSyncMode::ManualUploads
+	} else {
+		SpaceSyncMode::NoFiles
+	};
+	let muted = space["fileRemindersMuted"].as_bool().unwrap_or(false);
+	let snoozed = space["fileCheckSnoozedUntil"].as_str().and_then(parse_date).is_some_and(|until| until > now_ms);
+
+	let mut items = Vec::new();
+	for file in files {
+		let Some(status) = FileStatus::of(file) else { continue };
+		let id = file["id"].str_or_empty();
+		let name = file["name"].str_or_empty();
+		if id.is_empty() || name.is_empty() {
+			continue;
+		}
+		match status {
+			FileStatus::Failed => {
+				items.push(SyncFileItem {
+					file_id: id.to_owned(),
+					name: name.to_owned(),
+					kind: SyncItemKind::FailedRead,
+					error: file["error"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
+					estimated_tokens: 0,
+					size_label: String::new(),
+				});
+			}
+			FileStatus::WaitingApproval if FileKind::of(file) == Some(FileKind::Study) => {
+				let pages = file["localPages"].as_f64().filter(|p| *p > 0.0).map(|p| p as u32);
+				let tokens = file["estimatedTokens"].as_f64().filter(|t| *t > 0.0).map_or(1_500, |t| t as u64);
+				items.push(SyncFileItem {
+					file_id: id.to_owned(),
+					name: name.to_owned(),
+					kind: SyncItemKind::WaitingApproval,
+					error: None,
+					estimated_tokens: tokens,
+					size_label: file_size_label(pages, tokens),
+				});
+			}
+			_ => {}
+		}
+	}
+
+	let manual_reminder = if mode == SpaceSyncMode::ManualUploads && !muted && !snoozed {
+		manual_reminder_for(space, files, now_ms)
+	} else {
+		None
+	};
+
+	SpaceSyncStatus {
+		space_id,
+		space_name,
+		color_index,
+		mode,
+		linked_folder,
+		folder_problem: if mode == SpaceSyncMode::LinkedFolder { folder_problem } else { None },
+		items,
+		manual_reminder,
+		muted,
+		snoozed,
+	}
+}
+
+fn manual_reminder_for(space: &Json, files: &[Json], now_ms: i64) -> Option<ManualReminder> {
+	let last_upload_ms = files.iter().filter_map(|f| f["addedAt"].as_str().and_then(parse_date)).max()?;
+	let days_since = ((now_ms - last_upload_ms).max(0)) / DAY_MS;
+
+	// Check for an upcoming open deadline within MANUAL_DEADLINE_WINDOW_DAYS.
+	let mut soonest: Option<(String, i64)> = None;
+	for ddl in space["deadlines"].items() {
+		if ddl["done"].truthy() || ddl["doneAt"].truthy() {
+			continue;
+		}
+		let Some(date_str) = ddl["date"].as_str() else { continue };
+		let Some(day_ms) = parse_date(date_str) else { continue };
+		// End of the deadline day so "today" is 0 days away, not negative.
+		let diff_ms = (day_ms + DAY_MS - 1) - now_ms;
+		if diff_ms < 0 {
+			continue;
+		}
+		let days_until = diff_ms / DAY_MS;
+		if days_until <= MANUAL_DEADLINE_WINDOW_DAYS {
+			let name = ddl["name"].str_or_empty().to_owned();
+			if !name.is_empty() && soonest.as_ref().is_none_or(|(_, best)| days_until < *best) {
+				soonest = Some((name, days_until));
+			}
+		}
+	}
+
+	if let Some((deadline_name, days_until)) = soonest
+		&& days_since >= MANUAL_DEADLINE_STALE_DAYS
+	{
+		return Some(ManualReminder::BeforeDeadline { deadline_name, days_until, days_since_upload: days_since });
+	}
+	if files.len() >= MANUAL_QUIET_MIN_FILES && days_since >= MANUAL_QUIET_STALE_DAYS {
+		return Some(ManualReminder::Stale { days_since_upload: days_since });
+	}
+	None
+}
+
+#[cfg(test)]
+mod tests {
+	use gs_json::json;
+
+	use super::*;
+
+	const NOW: i64 = 1_796_342_400_000; // 2026-12-04T00:00:00Z
+
+	#[test]
+	fn linked_space_collects_failed_and_waiting_files_and_normalizes_color() {
+		let space = json!({
+			"id": "s1",
+			"name": "CSE 29",
+			"color": 8,
+			"linkedFolder": "/tmp/cse29",
+			"files": [
+				{ "id": "f1", "name": "ok.pdf", "kind": "study", "status": "ready", "addedAt": "2026-12-01T00:00:00Z" },
+				{ "id": "f2", "name": "bad.txt", "kind": "study", "status": "failed", "error": "Operation timed out", "addedAt": "2026-12-01T00:00:00Z" },
+				{ "id": "f3", "name": "new.pdf", "kind": "study", "status": "waiting-approval", "estimatedTokens": 2000, "addedAt": "2026-12-02T00:00:00Z" },
+				{ "id": "f4", "name": "info.pdf", "kind": "info", "status": "waiting-approval", "addedAt": "2026-12-02T00:00:00Z" }
+			]
+		});
+		let status = space_sync_status(&space, None, NOW);
+		assert_eq!(status.color_index, 7);
+		assert_eq!(status.mode, SpaceSyncMode::LinkedFolder);
+		assert_eq!(status.items.len(), 2);
+		assert_eq!(status.items[0].kind, SyncItemKind::FailedRead);
+		assert_eq!(status.items[0].error.as_deref(), Some("Operation timed out"));
+		assert_eq!(status.items[1].kind, SyncItemKind::WaitingApproval);
+		assert!(status.has_error());
+		assert_eq!(status.attention_count(), 2);
+		assert!(status.manual_reminder.is_none());
+	}
+
+	#[test]
+	fn linked_space_folder_problem_counts_as_error_and_attention() {
+		let space = json!({
+			"id": "s1",
+			"name": "CSE 29",
+			"color": 99,
+			"linkedFolder": "/tmp/cse29",
+			"files": []
+		});
+		let status = space_sync_status(&space, Some("missing".into()), NOW);
+		assert_eq!(status.color_index, 0);
+		assert_eq!(status.folder_problem.as_deref(), Some("missing"));
+		assert!(status.has_error());
+		assert_eq!(status.attention_count(), 1);
+	}
+
+	#[test]
+	fn manual_space_nudges_before_deadline_when_stale() {
+		let space = json!({
+			"id": "s2",
+			"name": "BIO 101",
+			"files": [
+				{ "id": "f1", "name": "lec1.pdf", "kind": "study", "status": "ready", "addedAt": "2026-11-20T00:00:00Z" }
+			],
+			"deadlines": [
+				{ "id": "d0", "name": "Done Quiz", "date": "2026-12-05", "done": true },
+				{ "id": "d1", "name": "Final", "date": "2026-12-07" }
+			]
+		});
+		let status = space_sync_status(&space, None, NOW);
+		assert_eq!(status.mode, SpaceSyncMode::ManualUploads);
+		assert_eq!(status.manual_reminder, Some(ManualReminder::BeforeDeadline { deadline_name: "Final".into(), days_until: 3, days_since_upload: 14 }));
+		assert_eq!(status.attention_count(), 1);
+		assert!(!status.has_error());
+	}
+
+	#[test]
+	fn manual_space_quiet_when_recently_uploaded_or_few_files_without_deadline() {
+		let recent = json!({
+			"id": "s2",
+			"name": "BIO 101",
+			"files": [
+				{ "id": "f1", "name": "lec1.pdf", "kind": "study", "status": "ready", "addedAt": "2026-12-01T00:00:00Z" }
+			],
+			"deadlines": [{ "id": "d1", "name": "Final", "date": "2026-12-06" }]
+		});
+		assert!(space_sync_status(&recent, None, NOW).manual_reminder.is_none());
+
+		let few_files = json!({
+			"id": "s2",
+			"name": "BIO 101",
+			"files": [
+				{ "id": "f1", "name": "lec1.pdf", "kind": "study", "status": "ready", "addedAt": "2026-11-01T00:00:00Z" },
+				{ "id": "f2", "name": "lec2.pdf", "kind": "study", "status": "ready", "addedAt": "2026-11-01T00:00:00Z" }
+			]
+		});
+		assert!(space_sync_status(&few_files, None, NOW).manual_reminder.is_none());
+	}
+
+	#[test]
+	fn manual_space_nudges_stale_with_three_or_more_files_without_deadline() {
+		let stale = json!({
+			"id": "s2",
+			"name": "BIO 101",
+			"files": [
+				{ "id": "f1", "name": "lec1.pdf", "kind": "study", "status": "ready", "addedAt": "2026-11-10T00:00:00Z" },
+				{ "id": "f2", "name": "lec2.pdf", "kind": "study", "status": "ready", "addedAt": "2026-11-12T00:00:00Z" },
+				{ "id": "f3", "name": "lec3.pdf", "kind": "study", "status": "ready", "addedAt": "2026-11-15T00:00:00Z" }
+			]
+		});
+		let status = space_sync_status(&stale, None, NOW);
+		assert_eq!(status.manual_reminder, Some(ManualReminder::Stale { days_since_upload: 19 }));
+	}
+
+	#[test]
+	fn manual_space_respects_mute_and_active_vs_expired_snooze() {
+		let muted = json!({
+			"id": "s2",
+			"name": "BIO 101",
+			"fileRemindersMuted": true,
+			"files": [{ "id": "f1", "name": "lec1.pdf", "kind": "study", "status": "ready", "addedAt": "2026-11-20T00:00:00Z" }],
+			"deadlines": [{ "id": "d1", "name": "Final", "date": "2026-12-07" }]
+		});
+		assert!(space_sync_status(&muted, None, NOW).manual_reminder.is_none());
+
+		let snoozed = json!({
+			"id": "s2",
+			"name": "BIO 101",
+			"fileCheckSnoozedUntil": "2026-12-10T00:00:00Z",
+			"files": [{ "id": "f1", "name": "lec1.pdf", "kind": "study", "status": "ready", "addedAt": "2026-11-20T00:00:00Z" }],
+			"deadlines": [{ "id": "d1", "name": "Final", "date": "2026-12-07" }]
+		});
+		let status = space_sync_status(&snoozed, None, NOW);
+		assert!(status.snoozed);
+		assert!(status.manual_reminder.is_none());
+
+		let expired = json!({
+			"id": "s2",
+			"name": "BIO 101",
+			"fileCheckSnoozedUntil": "2026-12-03T00:00:00Z",
+			"files": [{ "id": "f1", "name": "lec1.pdf", "kind": "study", "status": "ready", "addedAt": "2026-11-20T00:00:00Z" }],
+			"deadlines": [{ "id": "d1", "name": "Final", "date": "2026-12-07" }]
+		});
+		let status = space_sync_status(&expired, None, NOW);
+		assert!(!status.snoozed);
+		assert!(status.manual_reminder.is_some());
+	}
+
+	#[test]
+	fn no_file_space_is_always_quiet() {
+		let space = json!({
+			"id": "s3",
+			"name": "System Design Prep",
+			"files": [],
+			"deadlines": [{ "id": "d1", "name": "Interview", "date": "2026-12-06" }]
+		});
+		let status = space_sync_status(&space, Some("ignored".into()), NOW);
+		assert_eq!(status.mode, SpaceSyncMode::NoFiles);
+		assert!(status.folder_problem.is_none());
+		assert_eq!(status.attention_count(), 0);
+		assert!(status.manual_reminder.is_none());
+	}
+}

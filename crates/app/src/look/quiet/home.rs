@@ -4,11 +4,13 @@
 //! Deadlines week sheet beside Your spaces sheet at equal height, and Continue beside Work on next
 //! at equal height.
 
+use std::time::Duration;
+
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, IntoElement, Pixels, TestSupportExt as _, Window, div, px};
 
-use super::home_next_card::next_deadline_sheet;
+use super::home_next_card::{CARD_STRIP_BELOW, next_deadline_sheet};
 use super::home_next_outline::next_outline_sheet;
 use super::home_sparse::new_learner_row;
 use crate::frame::{Frame, go_to};
@@ -18,6 +20,7 @@ use crate::kit::home_continue::continue_card;
 use crate::kit::home_spaces::{chip_words, files_chip, files_chip_width, space_meter};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::square;
+use crate::kit::pixel::{self, SheetEdge};
 use crate::kit::placeholder::{block, part};
 use crate::kit::sheet::sheet;
 use crate::kit::week::{WeekForm, week};
@@ -26,8 +29,9 @@ use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
 use crate::look::fonts::display_face;
+use crate::motion::Travel;
 use crate::motion::swap::Swap;
-use crate::pages::home::{HomeForm, HomeModel, SpaceRow};
+use crate::pages::home::{HomeForm, HomeModel, HomeSyncBand, SpaceRow};
 use crate::pages::home_next::{Starter, StarterAction, StarterKind};
 use crate::pages::{Place, SpacePage};
 
@@ -103,6 +107,12 @@ pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut 
 		HomeForm::WithData => with_data_body(model, room.width, page_w, window, cx),
 	};
 
+	let sync_band = model.sync_band.as_ref().and_then(|band| sync_band_sheet(band, page_w, &model.frame, window, cx));
+	let content = match sync_band {
+		Some(band_el) => v_flex().w_full().gap(px(24.)).child(band_el).child(body).into_any_element(),
+		None => body,
+	};
+
 	let page = v_flex()
 		.w_full()
 		.max_w(page_max_w + side * 2.)
@@ -112,10 +122,110 @@ pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut 
 		.pb(px(64.))
 		.gap(px(32.))
 		.child(header)
-		.child(body);
+		.child(content);
 
 	let id = ElementId::Name(format!("reg:scroll:home:{}", room.width.name()).into());
 	div().id(id).size_full().overflow_y_scroll().child(page).child(corner_room::foot(cx)).test_support().into_any_element()
+}
+
+fn sync_count_block(band: &HomeSyncBand, narrow: bool, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	// Space red (3) and yellow (4) hold 4.5:1 contrast with `on_space` on both Ink dark and Paper light.
+	let accent = if band.has_error { tokens.spaces[3].fill } else { tokens.spaces[4].fill };
+	let on_accent = tokens.text.on_space;
+	let unit = match (band.all_files, band.count) {
+		(true, 1) => "file",
+		(true, _) => "files",
+		(false, 1) => "item",
+		(false, _) => "items",
+	};
+	let num_el = div()
+		.id(ElementId::Name("txt:home:sync-count".into()))
+		.font_family(tokens.fonts.pixel)
+		.text_size(px(32.))
+		.line_height(px(36.))
+		.text_color(on_accent)
+		.whitespace_nowrap()
+		.flex_none()
+		.child(band.count.to_string())
+		.test_support();
+	let unit_el = Words::new(unit, Role::Count, on_accent).named("home", "sync-unit");
+	if narrow {
+		h_flex()
+			.relative()
+			.w_full()
+			.items_baseline()
+			.justify_center()
+			.gap(px(10.))
+			.py(px(8.))
+			.px(px(16.))
+			.child(pixel::sheet_edge_fill(accent, SheetEdge::Top))
+			.child(num_el)
+			.child(unit_el)
+			.into_any_element()
+	} else {
+		v_flex()
+			.relative()
+			.w(px(112.))
+			.flex_none()
+			.py(px(14.))
+			.px(px(12.))
+			.items_center()
+			.justify_center()
+			.child(pixel::sheet_edge_fill(accent, SheetEdge::Left))
+			.child(num_el)
+			.child(unit_el)
+			.into_any_element()
+	}
+}
+
+fn sync_band_sheet(band: &HomeSyncBand, page_w: Pixels, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> Option<AnyElement> {
+	let (op, dy, leaving) = match band.leaving {
+		Some(at) => {
+			let pop = cx.look().moves.pop;
+			let tone = at.at(pop.leave, Duration::ZERO, Travel::Tone, window, cx);
+			if tone >= 1. {
+				return None;
+			}
+			let place = at.at(pop.leave, Duration::ZERO, Travel::Place, window, cx);
+			(1. - tone, -pop.travel * place, true)
+		}
+		None => (1., px(0.), false),
+	};
+	let narrow = page_w < CARD_STRIP_BELOW;
+	let tokens = &cx.look().tokens;
+	let count_block = sync_count_block(band, narrow, cx);
+
+	let mid = v_flex()
+		.flex_1()
+		.min_w_0()
+		.gap(px(4.))
+		.child(Words::new(band.title.clone(), Role::Section, tokens.text.one).named("home", "sync-title").wraps())
+		.child(Words::new(band.detail.clone(), Role::Ui, tokens.text.two).named("home", "sync-detail").italic().wraps());
+
+	let frame_later = frame.clone();
+	let mut later = keys::quiet("home", "sync-later", "Later", cx).disabled(leaving);
+	let frame_review = frame.clone();
+	let mut review = keys::plain("home", "sync-review", "Review", cx).disabled(leaving);
+	if !leaving {
+		later = later.on_click(move |_, _, cx| frame_later.update(cx, Frame::dismiss_home_sync_band));
+		review = review.on_click(move |_, window, cx| frame_review.update(cx, |f, cx| f.show_sync_dialog(window, cx)));
+	}
+	let acts = h_flex().flex_none().items_center().gap(px(8.)).child(later).child(review);
+
+	let body: AnyElement = if narrow {
+		v_flex().w_full().px(px(20.)).py(px(16.)).gap(px(12.)).child(mid).child(h_flex().w_full().justify_end().child(acts)).into_any_element()
+	} else {
+		h_flex().flex_1().min_w_0().items_center().gap(px(20.)).px(px(24.)).py(px(16.)).child(mid).child(acts).into_any_element()
+	};
+
+	let base = sheet(None, cx).id(reg("home:sync-band")).w_full().overflow_hidden().relative().top(dy).opacity(op);
+	let el = if narrow {
+		base.flex().flex_col().child(count_block).child(body).test_support().into_any_element()
+	} else {
+		base.flex().flex_row().items_stretch().child(count_block).child(body).test_support().into_any_element()
+	};
+	Some(el)
 }
 
 fn with_data_body(model: &HomeModel, width: Width, page_w: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {

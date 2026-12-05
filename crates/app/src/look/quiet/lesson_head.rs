@@ -144,17 +144,21 @@ pub(super) fn lesson_bar_actions(
 	if finding.is_some() {
 		return find;
 	}
+	let pad = if narrow { px(7.) } else { px(10.) };
 	let toggle_frame = frame.clone();
 	let sessions_key = bar_word("head", "sessions", "Sessions", sessions_open, cx)
+		.px(pad)
 		.on_click(move |_, _, cx| toggle_frame.update(cx, Frame::toggle_study_sessions));
 	let doc_key = has_docs.then(|| {
 		let page = lesson.clone();
 		bar_word("head", "document", "Document", active_dock == Some(DockPanelKind::Document), cx)
+			.px(pad)
 			.on_click(move |_, _, cx| page.update(cx, |p, cx| p.toggle_dock(DockPanelKind::Document, cx)))
 	});
 	let sheet_key = has_sheets.then(|| {
 		let page = lesson.clone();
 		bar_word("head", "cheat-sheet", "Cheat sheet", active_dock == Some(DockPanelKind::Sheet), cx)
+			.px(pad)
 			.on_click(move |_, _, cx| page.update(cx, |p, cx| p.toggle_dock(DockPanelKind::Sheet, cx)))
 	});
 	let plugin_el = plugins.map(|plugins| plugin_words(plugins, cx));

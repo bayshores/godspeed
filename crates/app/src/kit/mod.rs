@@ -65,6 +65,7 @@ pub(crate) mod placeholder;
 pub(crate) mod popup;
 pub(crate) mod scroll_edges;
 pub(crate) mod search;
+pub(crate) mod sync_dialog;
 pub(crate) mod space_pick;
 pub(crate) mod settings;
 pub(crate) mod settings_plugins;

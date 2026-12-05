@@ -18,6 +18,7 @@ mod pages;
 mod saved;
 mod popups;
 mod sound;
+mod sync_modal;
 pub(crate) mod window;
 
 pub(crate) use deadline_move::move_deadline;
@@ -40,6 +41,7 @@ use self::first_run::FirstRunState;
 use self::follow::FollowEngine;
 use self::pages::{Changes, Models};
 use self::popups::{AskModal, SearchModal};
+use self::sync_modal::SyncState;
 use crate::bridge;
 use crate::derive::time_left::next_wake;
 use crate::kit::dialog::Open;
@@ -118,6 +120,8 @@ pub(crate) struct Frame {
 	search: Option<SearchModal>,
 	/// The "Ask first" dialog for closing or deleting a space, while open or leaving.
 	ask: Option<AskModal>,
+	/// Global Sync files dialog and Home band state.
+	sync: SyncState,
 	/// The Add space / Edit space dialog, while open or leaving.
 	space_dialog: Option<Entity<SpaceDialogState>>,
 	_space_dialog_sub: Option<Subscription>,
@@ -303,6 +307,7 @@ impl Frame {
 			about: None,
 			search: None,
 			ask: None,
+			sync: SyncState::default(),
 			space_dialog: None,
 			_space_dialog_sub: None,
 			whats_new: None,
@@ -638,6 +643,10 @@ impl Render for Frame {
 		let activity_live = if activity_visible { self.activity_panel_model(cx) } else { ActivityPanelModel::default() };
 		let follow_slip = self.follow_slip_model(cx);
 		let teacher_popover = self.teacher_popover_model(teacher.clone(), cx);
+		let (sync_attention, sync_has_error, sync_open) = {
+			let f = self.feed.read(cx);
+			(f.sync_attention(), f.sync_has_error(), self.sync_dialog_open())
+		};
 		let parts = FrameParts {
 			frame: frame.clone(),
 			place: self.place.shown().clone(),
@@ -661,6 +670,9 @@ impl Render for Frame {
 			page_bounds: self.page_bounds.clone(),
 			sounds_on: self.audio.sounds_on(),
 			noise_playing: self.audio.noise_playing(),
+			sync_attention,
+			sync_has_error,
+			sync_open,
 			file_tree: self.file_tree.clone(),
 			file_tree_width,
 			bar_page: match self.place.shown() {
@@ -670,12 +682,13 @@ impl Render for Frame {
 			},
 			menu_row: self.menu_row.shown,
 		};
-		let (notices, shortcuts, about, search, ask) = (
+		let (notices, shortcuts, about, search, ask, sync_modal) = (
 			self.notices_drawn(window, cx),
 			self.shortcuts_drawn(window, cx),
 			self.about_drawn(window, cx),
 			self.search_drawn(window, cx),
 			self.ask_drawn(window, cx),
+			self.render_sync_modal(window, cx),
 		);
 		Frame::answering(div().size_full().track_focus(&self.focus), cx)
 			.child(quiet::frame(parts, window, cx))
@@ -684,6 +697,7 @@ impl Render for Frame {
 			.children(about)
 			.children(search)
 			.children(ask)
+			.children(sync_modal)
 			.children(page_modals)
 	}
 }

@@ -13,6 +13,7 @@ use gs_base::clock;
 use gs_base::events::{Event, EventKind};
 use gs_base::tasks;
 use gs_core::records::settings::DEFAULT_TEACHER_NAME;
+use gs_core::spaces::sync_overview::SpaceSyncStatus;
 
 use super::Read;
 use super::agent_models::{AgentModels, ModelsCache};
@@ -33,6 +34,8 @@ const CHANGES: &[EventKind] = &[
 	EventKind::ChatsChanged,
 	EventKind::FilesAdded,
 	EventKind::FilesRemoved,
+	EventKind::FolderTreeChanged,
+	EventKind::ProposalsChanged,
 	EventKind::VaultNotesChanged,
 	EventKind::AgentHealth,
 ];
@@ -46,6 +49,7 @@ pub(crate) struct FeedVersions {
 	pub(crate) lessons: u64,
 	pub(crate) teacher: u64,
 	pub(crate) models: u64,
+	pub(crate) sync: u64,
 }
 
 /// What the feed holds, as the pages read it.
@@ -127,6 +131,8 @@ pub(crate) struct Feed {
 	progress_seq: u64,
 	space_seq: HashMap<SharedString, u64>,
 	no_space_seq: u64,
+	pub(super) sync_overview: Vec<SpaceSyncStatus>,
+	pub(super) reading_sync: Task<()>,
 	_changes: Task<()>,
 }
 
@@ -139,6 +145,7 @@ impl Feed {
 		feed.read_deadlines(cx);
 		feed.read_teacher(cx);
 		feed.read_lessons(cx);
+		feed.read_sync(cx);
 		feed.sync_agent_models(cx);
 		feed
 	}
@@ -175,6 +182,8 @@ impl Feed {
 			progress_seq: 0,
 			space_seq: HashMap::new(),
 			no_space_seq: 0,
+			sync_overview: Vec::new(),
+			reading_sync: idle(),
 			_changes: changes,
 		}
 	}
@@ -189,6 +198,11 @@ impl Feed {
 
 	pub(super) fn bump_models(&mut self, cx: &mut Context<Self>) {
 		bump(&mut self.versions.models);
+		cx.notify();
+	}
+
+	pub(super) fn bump_sync(&mut self, cx: &mut Context<Self>) {
+		bump(&mut self.versions.sync);
 		cx.notify();
 	}
 
@@ -373,6 +387,7 @@ impl Feed {
 				self.read_spaces(true, cx);
 				self.read_deadlines(cx);
 				self.read_lessons(cx);
+				self.read_sync(cx);
 			}
 			// Chat-scoped record updates only affect lessons and the owning space's progress;
 			// unscoped record updates also cover settings (teacher name, sounds).
@@ -392,6 +407,7 @@ impl Feed {
 					self.read_deadlines(cx);
 					self.read_teacher(cx);
 					self.read_lessons(cx);
+					self.read_sync(cx);
 				}
 			}
 			EventKind::ChatsChanged => {
@@ -401,7 +417,17 @@ impl Feed {
 					None => self.read_progress(cx),
 				}
 			}
-			EventKind::FilesAdded | EventKind::FilesRemoved | EventKind::VaultNotesChanged => match space_id {
+			EventKind::FilesAdded | EventKind::FilesRemoved => {
+				match space_id {
+					Some(space) => self.read_space_progress(space, cx),
+					None => self.read_progress(cx),
+				}
+				self.read_sync(cx);
+			}
+			EventKind::FolderTreeChanged | EventKind::ProposalsChanged => {
+				self.read_sync(cx);
+			}
+			EventKind::VaultNotesChanged => match space_id {
 				Some(space) => self.read_space_progress(space, cx),
 				None => self.read_progress(cx),
 			},

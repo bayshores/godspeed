@@ -135,6 +135,7 @@ pub(crate) async fn start(mode: Mode, paths: Paths, log_to_file: bool, installed
 	if mode == Mode::Shown {
 		gs_services::app::menu_bar_countdown::start_menu_bar_countdown(&app);
 		gs_services::app::deadline_reminder::start_deadline_reminders(&app);
+		gs_services::spaces::start_space_scanner(&app);
 	}
 	let upgraded = gs_services::spaces::upgrade_old_preps(&app);
 	if upgraded > 0 {

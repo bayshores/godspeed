@@ -1,12 +1,16 @@
 //! Blocking service-read helpers called off the UI thread by `records::feed::Feed`.
 
+use gpui_kit::Context;
 use gs_base::clock;
 use gs_core::spaces::new_files::is_recent;
 use gs_core::spaces::space_record::summarize;
+use gs_core::spaces::sync_overview::SpaceSyncStatus;
 
 use super::Read;
+use super::feed::Feed;
 use super::progress::SpaceProgress;
 use super::spaces::Space;
+use crate::bridge;
 use crate::sound::SoundSettings;
 
 pub(super) fn no_space_progress(app: &gs_services::App) -> Result<Option<SpaceProgress>, String> {
@@ -71,4 +75,43 @@ pub(super) fn spaces_with_found(app: &gs_services::App) -> Vec<Space> {
 			space
 		})
 		.collect()
+}
+
+impl Feed {
+	/// Latest multi-space file-sync status across all open spaces.
+	pub(crate) fn sync_overview(&self) -> &[SpaceSyncStatus] {
+		&self.sync_overview
+	}
+
+	pub(crate) fn sync_attention(&self) -> usize {
+		self.sync_overview.iter().map(SpaceSyncStatus::attention_count).sum()
+	}
+
+	pub(crate) fn sync_has_error(&self) -> bool {
+		self.sync_overview.iter().any(SpaceSyncStatus::has_error)
+	}
+
+	/// Refreshes the multi-space sync overview immediately.
+	pub(crate) fn reload_sync(&mut self, cx: &mut Context<Self>) {
+		self.read_sync(cx);
+	}
+
+	/// Seeds `sync_overview` directly on a fixed test feed.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn set_sync_overview(&mut self, overview: Vec<SpaceSyncStatus>, cx: &mut Context<Self>) {
+		self.sync_overview = overview;
+		self.bump_sync(cx);
+	}
+
+	pub(super) fn read_sync(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		self.reading_sync = bridge::read(cx, "sync-overview", move || gs_services::spaces::sync_all::global_sync_overview(&app), move |feed, read, cx| {
+			if let Ok(overview) = read
+				&& feed.sync_overview != overview
+			{
+				feed.sync_overview = overview;
+				feed.bump_sync(cx);
+			}
+		});
+	}
 }

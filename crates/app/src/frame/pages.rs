@@ -175,8 +175,9 @@ impl Frame {
 		match place {
 			Place::Home => {
 				let entities = (frame.clone(), self.home.clone());
-				let model = self.models.home.of((overview_feed, changes.home, now, self.corner.version), || {
-					HomeModel::new((feed, view), now, entities, cx)
+				let sync_leaving = self.home_sync_dismissed();
+				let model = self.models.home.of((overview_feed, fv.sync, sync_leaving.is_some(), changes.home, now, self.corner.version), || {
+					HomeModel::new((feed, view), now, sync_leaving, entities, cx)
 				});
 				Rc::new(move |room, window, cx| quiet::home(&model, room, window, cx))
 			}
@@ -358,7 +359,7 @@ pub(super) struct Changes {
 
 type OverviewFeed = (u64, u64, u64, u64);
 type SpaceTeacherFeed = (u64, u64);
-type HomeKey = (OverviewFeed, u64, i64, u64);
+type HomeKey = (OverviewFeed, u64, bool, u64, i64, u64);
 type LessonKey = (SpaceTeacherFeed, u64, u64, Option<SharedString>, bool, Option<i32>);
 type AskKey = (OverviewFeed, u64, u64, i64, Option<SharedString>, Option<SharedString>, u64);
 type FilesKey = (SpaceTeacherFeed, u64, i64, SharedString, Option<i32>);

@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use gpui_kit::component::calendar::{CalendarEvent, CalendarState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, SharedString, Subscription, WeakEntity, Window};
+use gs_core::spaces::sync_overview::{ManualReminder, SpaceSyncStatus, SyncItemKind};
 use gs_core::study::progress::TopicStatus;
 
 use super::home_next::{Starter, continue_lessons, starters};
@@ -114,11 +115,23 @@ pub(crate) enum HomeForm {
 	NoDeadlines,
 }
 
+pub(crate) struct HomeSyncBand {
+	pub(crate) count: usize,
+	pub(crate) all_files: bool,
+	pub(crate) has_error: bool,
+	pub(crate) title: SharedString,
+	pub(crate) detail: SharedString,
+	/// Set when the learner clicks "Later" so the band fades out over `moves.pop.leave`.
+	pub(crate) leaving: Option<Moment>,
+}
+
 pub(crate) struct HomeModel {
 	/// For the keys that go somewhere.
 	pub(crate) frame: Entity<Frame>,
 	pub(crate) page: Entity<HomePage>,
 	pub(crate) form: HomeForm,
+	/// Multi-space file-sync band shown on Home only while open spaces need attention.
+	pub(crate) sync_band: Option<HomeSyncBand>,
 	/// What the learner ticked, with the moment each tick's move starts from.
 	pub(crate) ticks: Ticks,
 	pub(crate) unfolded: bool,
@@ -213,6 +226,7 @@ impl HomeModel {
 	pub(crate) fn new(
 		(feed, view): (&Feed, &ViewState),
 		now_ms: i64,
+		sync_leaving: Option<Moment>,
 		(frame, page): (Entity<Frame>, Entity<HomePage>),
 		cx: &App,
 	) -> HomeModel {
@@ -238,8 +252,10 @@ impl HomeModel {
 		};
 		let teacher = data.teacher_name();
 		let continued = continue_lessons(data, &refs, now_ms);
+		let sync_band = (form != HomeForm::NewLearner).then(|| build_sync_band(feed.sync_overview(), sync_leaving)).flatten();
 		HomeModel {
 			form,
+			sync_band,
 			ticks: feed.ticks().clone(),
 			unfolded: state.unfolded,
 			starters: starters(data, &refs, picked_deadline.or(state.ticked.as_ref()), &continued, now_ms),
@@ -330,4 +346,58 @@ fn space_rows(data: &Snapshot, open: &[&Space], view: &ViewState, now_ms: i64) -
 			}
 		})
 		.collect()
+}
+
+fn build_sync_band(overview: &[SpaceSyncStatus], leaving: Option<Moment>) -> Option<HomeSyncBand> {
+	let needing: Vec<_> = overview.iter().filter(|s| s.attention_count() > 0).collect();
+	if needing.is_empty() {
+		return None;
+	}
+	let count: usize = needing.iter().map(|s| s.attention_count()).sum();
+	let all_files = needing.iter().all(|s| s.folder_problem.is_none() && s.manual_reminder.is_none());
+	let has_error = needing.iter().any(|s| s.has_error());
+	let title: SharedString = if needing.len() == 1 {
+		format!("Files to sync in {}", needing[0].space_name).into()
+	} else {
+		format!("Files to sync across {} spaces", needing.len()).into()
+	};
+	let parts: Vec<String> = needing
+		.iter()
+		.take(3)
+		.map(|s| {
+			let failed = s.items.iter().filter(|i| i.kind == SyncItemKind::FailedRead).count();
+			let waiting = s.items.iter().filter(|i| i.kind == SyncItemKind::WaitingApproval).count();
+			let mut bits = Vec::new();
+			if s.folder_problem.is_some() {
+				bits.push("folder paused".to_owned());
+			}
+			if waiting > 0 {
+				bits.push(format!("{waiting} new"));
+			}
+			if failed > 0 {
+				bits.push(format!("{failed} timed out"));
+			}
+			if let Some(rem) = &s.manual_reminder {
+				match rem {
+					ManualReminder::BeforeDeadline { deadline_name, days_until, .. } => {
+						let when = match *days_until {
+							0 => "today".to_owned(),
+							1 => "tomorrow".to_owned(),
+							n => format!("in {n} days"),
+						};
+						bits.push(format!("{deadline_name} {when}"));
+					}
+					ManualReminder::Stale { days_since_upload } => {
+						bits.push(format!("no uploads in {days_since_upload} days"));
+					}
+				}
+			}
+			format!("{} ({})", s.space_name, bits.join(", "))
+		})
+		.collect();
+	let mut detail = parts.join(", ");
+	if needing.len() > 3 {
+		detail.push_str(&format!(", and {} more", needing.len() - 3));
+	}
+	Some(HomeSyncBand { count, all_files, has_error, title, detail: detail.into(), leaving })
 }
