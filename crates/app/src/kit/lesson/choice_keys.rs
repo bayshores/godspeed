@@ -168,8 +168,16 @@ fn sure_block(page: &Entity<LessonPage>, asking: &Asking, level: usize, window: 
 		return div().id(reg(&format!("lesson:sure-{level}"))).child(block).test_support().into_any_element();
 	}
 	let (page, tip) = (page.clone(), format!("{level}, {}", CONFIDENCE_WORDS[level - 1]));
+	let aria_label = tip.clone();
+	let toggled = if lit { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False };
 	let key = div()
 		.id(id.clone())
+		.role(gpui_kit::Role::Button)
+		.aria_label(aria_label)
+		.aria_toggled(toggled)
+		.h(px(24.))
+		.flex()
+		.items_center()
 		.cursor_pointer()
 		.child(block)
 		.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))

@@ -271,6 +271,7 @@ impl LessonPage {
 			next_blocks.push(Block::Passage { label: None, text: passage.clone() });
 		}
 		self.blocks = Rc::new(next_blocks);
+		self.sync_played_verdicts(!self.record_loaded, cx);
 		let live_passages: HashSet<EntityId> = self
 			.blocks
 			.iter()

@@ -187,13 +187,15 @@ fn effort_section(section: EffortSection, window: &mut Window, cx: &mut App) -> 
 		.justify_between()
 		.gap(px(8.))
 		.child(Words::new("Effort", Role::Key, muted).named("menu", &format!("{page}-effort-heading")))
-		.child(Words::new(active_label, Role::Key, ink).named("menu", &format!("{page}-effort-value")));
+		.child(Words::new(active_label.clone(), Role::Key, ink).named("menu", &format!("{page}-effort-value")));
 	let track = slider::discrete_slider(
 		DiscreteSliderSpec {
 			id: SharedString::from(format!("{page}-effort")),
 			region: SharedString::from(format!("{page}:effort-slider")),
 			cell_page: "menu",
 			cell_prefix: SharedString::from(format!("{page}-effort")),
+			label: "Effort".into(),
+			value_text: active_label,
 			count,
 			active_idx: picked,
 			filled: ink,

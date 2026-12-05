@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui_kit::base::{Selectable, Switch, SwitchTrack};
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, ClickEvent, ElementId, KeyDownEvent, MouseButton, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, ClickEvent, ElementId, KeyDownEvent, MouseButton, Role as A11yRole, SharedString, TestSupportExt as _, Toggled, Window, div, px};
 
 use super::keys::{Key, KeyKind};
 use super::menu::{self, MenuEnd, MenuItem};
@@ -30,9 +30,9 @@ pub(crate) struct ChoiceOption {
 	pub(crate) label: SharedString,
 }
 
-/// A binary switch: "On"/"Off" text beside a 40×22 px notched track (hollow 2 px inset `--lh-edge`
-/// off-state brightening on hover → solid `--foreground` on-state) with a 16×16 px notched knob
-/// sliding `3 px ↔ 21 px` over 160 ms.
+/// A binary switch: "On"/"Off" text beside a 44×24 px notched track (hollow 2 px inset `--lh-edge`
+/// off-state brightening on hover → solid `--foreground` on-state) with an 18×18 px notched knob
+/// sliding `3 px ↔ 23 px` over 160 ms, inside a >= 28 px hit target.
 pub(crate) fn switch(
 	page: &str,
 	thing: &str,
@@ -77,6 +77,7 @@ pub(crate) fn switch(
 		.accessibility_label(label)
 		.track_focus(&keys)
 		.relative()
+		.min_h(px(28.))
 		.flex()
 		.items_center()
 		.gap(px(8.))
@@ -142,7 +143,11 @@ fn segmented_with(
 	};
 	let count = options.len();
 	let active = picked.min(count.saturating_sub(1));
-	let handles: Vec<gpui_kit::FocusHandle> = options.iter().map(|opt| focus::handle(&ctl(page, &opt.id), window, cx)).collect();
+	let handles: Vec<gpui_kit::FocusHandle> = options
+		.iter()
+		.enumerate()
+		.map(|(index, opt)| focus::handle(&ctl(page, &opt.id), window, cx).tab_stop(index == active))
+		.collect();
 	let inner_h = (height - gap * 2.).max(px(28.));
 	let items: Vec<AnyElement> = options
 		.into_iter()
@@ -153,6 +158,9 @@ fn segmented_with(
 			let color = if is_picked { tokens.text.on_main } else { tokens.text.one };
 			let on_pick = on_pick.clone();
 			Key::new(ctl(page, &opt.id), KeyKind::Flat)
+				.role(A11yRole::RadioButton)
+				.aria_label(opt.label.clone())
+				.aria_toggled(if is_picked { Toggled::True } else { Toggled::False })
 				.with_focus(handles[index].clone())
 				.slid(is_picked)
 				.h(inner_h)
@@ -167,6 +175,8 @@ fn segmented_with(
 	let body = sliding(id, list, (count > 0).then_some(active), picked_tone, window, cx);
 	div()
 		.id(ElementId::Name(format!("choice:{id}").into()))
+		.role(A11yRole::RadioGroup)
+		.aria_label(SharedString::from(id.to_owned()))
 		.relative()
 		.p(gap)
 		.flex()
@@ -244,6 +254,9 @@ impl RenderOnce for SelectTrigger {
 		let tokens = &cx.look().tokens;
 		let body = div()
 			.id(self.id.clone())
+			.role(A11yRole::ComboBox)
+			.aria_label(self.label.clone())
+			.aria_expanded(self.open)
 			.relative()
 			.w_full()
 			.h(height)

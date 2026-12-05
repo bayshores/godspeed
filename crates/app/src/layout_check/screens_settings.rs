@@ -20,6 +20,7 @@ use crate::pages::settings::SettingsSection;
 use crate::records::settings_page::{
 	AppearanceSettingsRecord, GeneralSettingsRecord, SettingsSnapshot, VaultFolderRecord, VaultState, VaultStatusRecord,
 };
+use crate::view_state::TEXT_SIZES;
 
 fn sample_settings() -> SettingsSnapshot {
 	SettingsSnapshot {
@@ -137,6 +138,25 @@ pub(super) fn settings_general_appearance_and_whats_new_pass_at_all_four_widths(
 			reach::click_in_sight(&mut cx, window, ctl(PAGE, "size-4"));
 			settle(&mut cx, window);
 			assert!((cx.update(|cx| frame.read(cx).view_state().text_size) - 1.25).abs() < 0.01, "125% stop must update view_state");
+			reach::click_in_sight(&mut cx, window, ctl(PAGE, "size-2"));
+			settle(&mut cx, window);
+			// Single-Tab Role::Slider keyboard navigation: Tab reaches ctl:settings:size once and
+			// Right/Left/End/Home step text size cleanly.
+			super::tab_to(&mut cx, window, &ctl(PAGE, "size"));
+			let slider_role = cx.update_window(window, |_, window, _| window.find(ctl(PAGE, "size")).role()).unwrap();
+			assert_eq!(slider_role, Some(gpui_kit::Role::Slider), "text size slider must expose Role::Slider");
+			cx.update_window(window, |_, window, cx| window.press("right", cx)).unwrap();
+			settle(&mut cx, window);
+			assert!((cx.update(|cx| frame.read(cx).view_state().text_size) - TEXT_SIZES[3]).abs() < 0.01, "Right arrow on slider must step up");
+			cx.update_window(window, |_, window, cx| window.press("home", cx)).unwrap();
+			settle(&mut cx, window);
+			assert!((cx.update(|cx| frame.read(cx).view_state().text_size) - TEXT_SIZES[0]).abs() < 0.01, "Home on slider must jump to smallest stop");
+			cx.update_window(window, |_, window, cx| window.press("end", cx)).unwrap();
+			settle(&mut cx, window);
+			assert!(
+				(cx.update(|cx| frame.read(cx).view_state().text_size) - TEXT_SIZES[TEXT_SIZES.len() - 1]).abs() < 0.01,
+				"End on slider must jump to largest stop"
+			);
 			reach::click_in_sight(&mut cx, window, ctl(PAGE, "size-2"));
 			settle(&mut cx, window);
 			reach::click_in_sight(&mut cx, window, ctl(PAGE, "font-trigger"));

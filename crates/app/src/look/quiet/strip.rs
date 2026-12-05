@@ -1,9 +1,9 @@
 //! Right-Edge Teacher Strip (`reg:strip`): pure bar-dark `28 px` strip down the right edge under
 //! the top bar, zero left border, `8×8 px` stepped concave top-left corner nook, `28 → 34 px` hover
-//! widen (`110 ms`) when closed/unpeeked, `PixelIcon::Chevron` beckoning left every 4 s stepped
-//! when idle outside lessons (and 0.72 s on hover), breathing status square (`1.6 s` `1.0 ↔ 0.35`)
-//! when working, the teacher's name turned sideways down the strip, notice-arrival double highlight
-//! flash (`1.2 s` stepped), and hover/click Peek slide-out.
+//! widen (`110 ms`) when closed/unpeeked, `PixelIcon::Chevron` stepping on hover (and one finite
+//! nudge when the teacher needs you), breathing status square (`1.6 s` `1.0 ↔ 0.35`) when working,
+//! the teacher's name turned sideways down the strip, notice-arrival double highlight flash (`1.2 s`
+//! stepped), and hover/click Peek slide-out.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -27,7 +27,6 @@ use crate::look::compose::FrameParts;
 use crate::look::moves::{Curve, Move};
 use crate::motion::moment::Moment;
 use crate::motion::{self, Travel};
-use crate::pages::Place;
 use crate::pages::activity::Doing;
 
 const FLASH_MS: u64 = 1200;
@@ -35,15 +34,16 @@ const FLASH_MS: u64 = 1200;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ArrowMode {
 	Still,
-	Beckon,
+	Pulse,
 	Hover,
 }
 
-/// Timer-driven strip state so idle beckoning and hover stepping never request idle animation frames.
+/// Timer-driven strip state so hover stepping and a single NeedsYou nudge never request idle animation frames.
 struct StripState {
 	hovered: bool,
 	arrow_mode: ArrowMode,
 	arrow_step: u8,
+	needs_you_pulsed: bool,
 	working: bool,
 	pulse_step: u8,
 	last_count: Option<usize>,
@@ -58,6 +58,7 @@ impl Default for StripState {
 			hovered: false,
 			arrow_mode: ArrowMode::Still,
 			arrow_step: 0,
+			needs_you_pulsed: false,
 			working: false,
 			pulse_step: 0,
 			last_count: None,
@@ -77,17 +78,20 @@ impl StripState {
 		self.arrow_step = 0;
 		self._arrow_task = match mode {
 			ArrowMode::Still => Task::ready(()),
-			ArrowMode::Beckon => cx.spawn(async move |this, cx| {
-				loop {
-					cx.background_executor().timer(Duration::from_millis(3280)).await;
-					if this.update(cx, |s, cx| { s.arrow_step = 1; cx.notify(); }).is_err() { break; }
-					cx.background_executor().timer(Duration::from_millis(240)).await;
-					if this.update(cx, |s, cx| { s.arrow_step = 2; cx.notify(); }).is_err() { break; }
-					cx.background_executor().timer(Duration::from_millis(240)).await;
-					if this.update(cx, |s, cx| { s.arrow_step = 1; cx.notify(); }).is_err() { break; }
-					cx.background_executor().timer(Duration::from_millis(240)).await;
-					if this.update(cx, |s, cx| { s.arrow_step = 0; cx.notify(); }).is_err() { break; }
+			ArrowMode::Pulse => cx.spawn(async move |this, cx| {
+				for (wait_ms, step) in [(0, 1), (240, 2), (240, 1), (240, 0)] {
+					if wait_ms > 0 {
+						cx.background_executor().timer(Duration::from_millis(wait_ms)).await;
+					}
+					if this.update(cx, |s, cx| { s.arrow_step = step; cx.notify(); }).is_err() {
+						break;
+					}
 				}
+				let _ = this.update(cx, |s, _| {
+					if s.arrow_mode == ArrowMode::Pulse {
+						s.arrow_mode = ArrowMode::Still;
+					}
+				});
 			}),
 			ArrowMode::Hover => cx.spawn(async move |this, cx| {
 				loop {
@@ -96,6 +100,26 @@ impl StripState {
 				}
 			}),
 		};
+	}
+
+	fn sync_doing(&mut self, needs_you: bool, working: bool, (open, reduced): (bool, bool), cx: &mut Context<Self>) {
+		if !needs_you {
+			self.needs_you_pulsed = false;
+		}
+		let desired_mode = if reduced || open {
+			ArrowMode::Still
+		} else if self.hovered {
+			ArrowMode::Hover
+		} else if needs_you && !self.needs_you_pulsed {
+			self.needs_you_pulsed = true;
+			ArrowMode::Pulse
+		} else if self.arrow_mode == ArrowMode::Pulse {
+			ArrowMode::Pulse
+		} else {
+			ArrowMode::Still
+		};
+		self.sync_arrow(desired_mode, cx);
+		self.sync_working(working && !reduced, cx);
 	}
 
 	fn sync_working(&mut self, working: bool, cx: &mut Context<Self>) {
@@ -146,11 +170,11 @@ fn strip_toggle(parts: &FrameParts, (open, on_press): (bool, OnAction), sq_color
 	let bar = cx.look().tokens.bar;
 	let arrow_deg = if open { 0 } else { 180 };
 	let status_tip = match &parts.doing {
-		Doing::Idle => format!("{} — Activity", parts.teacher),
-		Doing::Working(Some(step)) => format!("{} — {step}", parts.teacher),
-		Doing::Working(None) => format!("{} — Working", parts.teacher),
-		Doing::YourTurn => format!("{} — your turn", parts.teacher),
-		Doing::NeedsYou => format!("{} — needs you", parts.teacher),
+		Doing::Idle => format!("{}, Activity", parts.teacher),
+		Doing::Working(Some(step)) => format!("{}, {step}", parts.teacher),
+		Doing::Working(None) => format!("{}, Working", parts.teacher),
+		Doing::YourTurn => format!("{}, your turn", parts.teacher),
+		Doing::NeedsYou => format!("{}, needs you", parts.teacher),
 	};
 	let flag = match &parts.doing {
 		Doing::NeedsYou => Some(("!", bar.highlight, bar.ink)),
@@ -169,6 +193,7 @@ fn strip_toggle(parts: &FrameParts, (open, on_press): (bool, OnAction), sq_color
 		.justify_start()
 		.gap(px(10.))
 		.selected(open)
+		.aria_expanded(open)
 		.tip(status_tip);
 	if let Some(name) = name {
 		toggle = toggle.child(div().size(px(8.)).flex_none().bg(sq_color)).child(name);
@@ -185,23 +210,13 @@ fn strip_toggle(parts: &FrameParts, (open, on_press): (bool, OnAction), sq_color
 pub(super) fn strip(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let state = window.use_keyed_state(ElementId::Name("strip-state".into()), cx, |_, _| StripState::default());
 	let open = parts.activity.is_open();
-	let in_lesson = matches!(parts.place, Place::SavedLesson(_));
+	let needs_you = matches!(parts.doing, Doing::NeedsYou);
 	let working = matches!(parts.doing, Doing::Working(_));
 	let reduced = cx.reduce_motion();
 	let badge_count = count_items(&parts.teacher_popover);
 	let hovered = state.read(cx).hovered;
-	let desired_mode = if reduced || open {
-		ArrowMode::Still
-	} else if hovered {
-		ArrowMode::Hover
-	} else if !in_lesson {
-		ArrowMode::Beckon
-	} else {
-		ArrowMode::Still
-	};
 	state.update(cx, |s, cx| {
-		s.sync_arrow(desired_mode, cx);
-		s.sync_working(working && !reduced, cx);
+		s.sync_doing(needs_you, working, (open, reduced), cx);
 		s.sync_count(badge_count, cx);
 	});
 	let (arrow_step, pulse_step, flash_at) = {

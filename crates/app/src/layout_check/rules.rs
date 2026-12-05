@@ -20,6 +20,8 @@ const BOX_MIN_HEIGHT: f32 = 120.;
 /// box.
 const HOLLOW_LEAST: f32 = 160.;
 const HOLLOW_SHARE: f32 = 0.35;
+/// WCAG 2.2 AA minimum target size (`24×24 px`) for interactive controls (rule 17).
+const MIN_HIT_TARGET: f32 = 24.;
 
 /// One element the rules read: its own id and the ids of the elements around it, outermost first.
 pub(super) struct Found {
@@ -32,6 +34,12 @@ pub(super) struct Found {
 	shown: Bounds<Pixels>,
 	/// True when the element sits inside a height `glide:` or a clipping `reg:activity` panel.
 	clipped_move: bool,
+	/// True when the element is disabled in the accessibility tree.
+	disabled: bool,
+	/// True when the element or one of its descendants exposes an AccessKit role.
+	has_a11y_role: bool,
+	/// True when the element sits strictly inside an ancestor `Role::Slider` (pointer-only stop cell).
+	in_slider: bool,
 }
 
 fn clips_region(id: &ElementId) -> bool {
@@ -43,6 +51,9 @@ impl Found {
 	/// The elements of a frame that carry an id of the kit's scheme.
 	pub(super) fn all(elements: &[ElementSnapshot]) -> Vec<Found> {
 		let clipping: Vec<&ElementSnapshot> = elements.iter().filter(|element| element.path().last().is_some_and(clips_region)).collect();
+		let a11y_paths: Vec<&[ElementId]> = elements.iter().filter(|element| element.role().is_some()).map(|element| element.path()).collect();
+		let slider_paths: Vec<&[ElementId]> =
+			elements.iter().filter(|element| element.role() == Some(gpui_kit::Role::Slider)).map(|element| element.path()).collect();
 		elements
 			.iter()
 			.filter_map(|element| {
@@ -54,7 +65,10 @@ impl Found {
 				let clipped_move = around
 					.iter()
 					.any(|id| matches!(id, ElementId::Name(name) if name.starts_with("glide:") || name.starts_with("reg:pan:") || name.starts_with("reg:sideways:")) || is_region(id, "reg:activity"));
-				Some(Found { name, around: around.iter().filter_map(kit_name).collect(), path, bounds: element.bounds(), shown, clipped_move })
+				let disabled = element.disabled() == Some(true);
+				let has_a11y_role = element.role().is_some() || a11y_paths.iter().any(|p| p.len() > path.len() && p.starts_with(&path));
+				let in_slider = slider_paths.iter().any(|slider| path.len() > slider.len() && path.starts_with(slider));
+				Some(Found { name, around: around.iter().filter_map(kit_name).collect(), path, bounds: element.bounds(), shown, clipped_move, disabled, has_a11y_role, in_slider })
 			})
 			.collect()
 	}
@@ -556,6 +570,36 @@ pub(super) fn ring_inside_the_window(name: &str, bounds: Bounds<Pixels>, scrolls
 	(!(across && down)).then(|| format!("tab reach, focus ring outside the window: {name} ring at x {left:.1} to {right:.1}, y {top:.1} to {bottom:.1}"))
 }
 
+/// Non-interactive or structural controls exempt from Rule 17's hit-target and role checks:
+/// drag grips (`*resize`), heatmap squares (`:fact-`), and tooltip-only displays (`ctl:head:studied`, `-meter`).
+fn exempt_from_a11y_target(name: &str) -> bool {
+	name.ends_with("resize") || name.contains(":fact-") || name == "ctl:head:studied" || name.ends_with("-meter")
+}
+
+/// Custom pan/zoom canvas controls outside standard AccessKit widget roles (`kit/graph/canvas.rs`).
+fn exempt_from_a11y_role(name: &str) -> bool {
+	name == "ctl:graph:topics"
+}
+
+/// Rule 17: every enabled interactive control meets the WCAG 2.2 AA `24×24 px` minimum hit target
+/// and exposes an AccessKit role (either on itself or on an inner input/switch control).
+pub(super) fn accessibility(found: &[Found]) -> Vec<String> {
+	let mut breaches = Vec::new();
+	for control in found.iter().filter(|el| el.is(&["ctl:"]) && !el.disabled && !el.in_slider && !exempt_from_a11y_target(&el.name)) {
+		let (w, h) = (f32::from(control.bounds.size.width), f32::from(control.bounds.size.height));
+		if w <= SLACK || h <= SLACK {
+			continue;
+		}
+		if w < MIN_HIT_TARGET - SLACK || h < MIN_HIT_TARGET - SLACK {
+			breaches.push(format!("rule 17, hit target under 24x24 pt ({w:.1}x{h:.1}): {}", control.shows()));
+		}
+		if !control.has_a11y_role && !exempt_from_a11y_role(&control.name) {
+			breaches.push(format!("rule 17, interactive control has no AccessKit role: {}", control.shows()));
+		}
+	}
+	breaches
+}
+
 #[cfg(test)]
 mod tests {
 	use gpui_kit::size;
@@ -566,7 +610,7 @@ mod tests {
 		let bounds = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
 		let path: Vec<ElementId> = path.iter().map(|part| ElementId::Name((*part).to_owned().into())).collect();
 		let around = path[..path.len().saturating_sub(1)].iter().filter_map(kit_name).collect();
-		Found { name: name.to_owned(), around, path, bounds, shown: bounds, clipped_move: false }
+		Found { name: name.to_owned(), around, path, bounds, shown: bounds, clipped_move: false, disabled: false, has_a11y_role: true, in_slider: false }
 	}
 
 	#[test]
@@ -777,5 +821,26 @@ mod tests {
 		let below = Bounds::new(point(px(8.), px(700.)), size(px(100.), px(32.)));
 		assert!(ring_inside_the_window("ctl:p:below", below, false, px(2.), window).is_some());
 		assert!(ring_inside_the_window("ctl:p:below", below, true, px(2.), window).is_none(), "a scrolling control checks across only");
+	}
+
+	#[test]
+	fn rule_17_catches_small_hit_targets_and_missing_accesskit_roles() {
+		let good = vec![found_item("ctl:home:ok", &["ctl:home:ok"], (10., 10., 24., 24.))];
+		assert!(accessibility(&good).is_empty(), "a 24x24 control with an AccessKit role passes");
+
+		let small = vec![found_item("ctl:home:tiny", &["ctl:home:tiny"], (10., 10., 16., 16.))];
+		assert_eq!(accessibility(&small).len(), 1, "a 16x16 interactive control fails rule 17");
+
+		let mut unlabeled = found_item("ctl:home:bare", &["ctl:home:bare"], (10., 10., 40., 32.));
+		unlabeled.has_a11y_role = false;
+		assert_eq!(accessibility(&[unlabeled]).len(), 1, "a control without an AccessKit role fails rule 17");
+
+		let mut slider_cell = found_item("ctl:settings:size-0", &["ctl:settings:size", "ctl:settings:size-0"], (10., 10., 18., 28.));
+		slider_cell.has_a11y_role = false;
+		slider_cell.in_slider = true;
+		assert!(accessibility(&[slider_cell]).is_empty(), "pointer-only stop cells inside a Role::Slider are skipped");
+
+		let resize = vec![found_item("ctl:activity:resize", &["ctl:activity:resize"], (300., 0., 8., 600.))];
+		assert!(accessibility(&resize).is_empty(), "resize drag grips are exempt from 24x24 target size");
 	}
 }

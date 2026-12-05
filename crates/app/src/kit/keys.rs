@@ -10,9 +10,9 @@ use gpui_kit::base::Selectable;
 use gpui_kit::component::Icon;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, Hsla, KeyBinding, Keystroke, MouseButton, Pixels, SharedString, StyleRefinement, TestSupportExt as _, Window, div, point, px};
+use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, FlexDirection, FocusHandle, Hsla, KeyBinding, Keystroke, MouseButton, Pixels, Role as A11yRole, SharedString, StyleRefinement, TestSupportExt as _, Toggled, Window, div, point, px};
 
-use super::key_ranks::{RankInput, animate_key, px_pad, rank_backdrops, vertical_pads};
+use super::key_ranks::{RankInput, animate_key, px_pad, rank_backdrops};
 use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
@@ -100,6 +100,10 @@ pub(crate) struct Key {
 	system_mouse: bool,
 	tip: Option<SharedString>,
 	focus: Option<FocusHandle>,
+	a11y_role: A11yRole,
+	a11y_label: Option<SharedString>,
+	a11y_expanded: Option<bool>,
+	a11y_toggled: Option<Toggled>,
 }
 
 impl Key {
@@ -126,7 +130,35 @@ impl Key {
 			system_mouse: false,
 			tip: None,
 			focus: None,
+			a11y_role: A11yRole::Button,
+			a11y_label: None,
+			a11y_expanded: None,
+			a11y_toggled: None,
 		}
+	}
+
+	/// Sets the AccessKit role exposed to screen readers (defaults to `Role::Button`).
+	pub(crate) fn role(mut self, role: A11yRole) -> Key {
+		self.a11y_role = role;
+		self
+	}
+
+	/// Sets the explicit AccessKit label exposed to screen readers.
+	pub(crate) fn aria_label(mut self, label: impl Into<SharedString>) -> Key {
+		self.a11y_label = Some(label.into());
+		self
+	}
+
+	/// Sets the AccessKit expanded state for disclosure/menu triggers.
+	pub(crate) fn aria_expanded(mut self, expanded: bool) -> Key {
+		self.a11y_expanded = Some(expanded);
+		self
+	}
+
+	/// Sets the AccessKit toggled state for radio/toggle keys.
+	pub(crate) fn aria_toggled(mut self, toggled: Toggled) -> Key {
+		self.a11y_toggled = Some(toggled);
+		self
 	}
 
 	/// Uses `handle` instead of creating a separate keyed focus handle inside `Key::render`.
@@ -262,33 +294,66 @@ impl RenderOnce for Key {
 		let input = RankInput { id: &self.id, kind: self.kind, picked: self.picked, slid: self.slid, small: self.small, fill_share: self.fill_share, custom_fill: self.custom_fill };
 		let frame = animate_key(&input, over, pressed_down, window, cx);
 		let backdrops = rank_backdrops(&input, &frame, cx);
-		let (gt, gb, gl, gr) = {
-			let pad = &self.base.style().padding;
-			(px_pad(pad.top), px_pad(pad.bottom), px_pad(pad.left), px_pad(pad.right))
+		let (gt, gb, gl, gr, flex_dir, align_items, justify_content, gap, flex_wrap) = {
+			let style = self.base.style();
+			let pad = &style.padding;
+			(
+				px_pad(pad.top),
+				px_pad(pad.bottom),
+				px_pad(pad.left),
+				px_pad(pad.right),
+				style.flex_direction,
+				style.align_items,
+				style.justify_content,
+				std::mem::take(&mut style.gap),
+				style.flex_wrap,
+			)
 		};
 		let lead = self.lead.map(|(rest, under)| if shows_own { under } else { rest });
 		let end = self.end.map(|(rest, under)| if shows_own || self.keep_end { under } else { rest });
 		let id = self.id.clone();
-		let mut key = self.base.relative().children(backdrops).children(lead).children(self.children).children(end).id(self.id);
 		let plate = self.kind.plate(&cx.look().tokens.keys).is_some();
-		match self.kind {
+		// Keep outer padding constant across hover/press frames (no Taffy re-layout); shift only
+		// the foreground content layer via relative offset so the hit box stays anchored.
+		let (dx, dy) = match self.kind {
 			kind if kind.is_tile() => {
 				let drop = if self.small { 3. } else { 4. };
+				self.base = self.base.pt(px(gt)).pb(px(gb + drop)).pl(px((gl - drop * 0.5).max(0.))).pr(px(gr + drop * 0.5));
 				let d = drop * frame.sink - 2. * frame.lift;
-				let (pt, pb) = vertical_pads(gt, gb, d, drop);
-				key = key.pt(pt).pb(pb).pl(px((gl - drop * 0.5 + d).max(0.))).pr(px((gr + drop * 0.5 - d).max(0.)));
+				(d, d)
 			}
 			_ if plate => {
 				let base_lip = if self.small { 2. } else { 3. };
+				self.base = self.base.pt(px(gt)).pb(px(gb + base_lip));
 				let top_y = (base_lip - 1.) * frame.sink - frame.lift;
-				let (pt, pb) = vertical_pads(gt, gb, top_y, base_lip);
-				key = key.pt(pt).pb(pb);
+				(0., top_y)
 			}
+			KeyKind::Quiet => (0., frame.sink),
+			_ => (0., frame.sink),
+		};
+		let mut content = div().relative().flex().flex_grow(1.).min_w_0().left(px(dx)).top(px(dy));
+		if flex_dir == Some(FlexDirection::Column) {
+			content = content.w_full();
+		}
+		{
+			let cs = content.style();
+			cs.flex_direction = flex_dir;
+			cs.align_items = align_items;
+			cs.justify_content = justify_content;
+			cs.gap = gap;
+			cs.flex_wrap = flex_wrap;
+		}
+		let content = content.children(lead).children(self.children).children(end);
+		let mut key = self.base.relative().children(backdrops).child(content).id(self.id);
+		key = apply_a11y(key, self.a11y_role, self.a11y_label.or_else(|| self.tip.clone()), self.picked, self.a11y_expanded, self.a11y_toggled);
+		match self.kind {
+			kind if kind.is_tile() => {}
+			_ if plate => {}
 			KeyKind::Quiet => {
-				key = key.pt(px(gt + 2. * frame.sink)).opacity(if self.disabled { 0.5 } else { 0.86 + 0.14 * frame.hover_t });
+				key = key.opacity(if self.disabled { 0.5 } else { 0.86 + 0.14 * frame.hover_t });
 			}
 			_ => {
-				key = key.bg(frame.fill).rounded(radius).pt(px(gt + 2. * frame.sink));
+				key = key.bg(frame.fill).rounded(radius);
 				if let Some(accent) = self.row_accent
 					&& frame.hover_t > 0.01
 				{
@@ -373,6 +438,30 @@ fn wire_pointer(key: gpui_kit::Stateful<Div>, pointer: &gpui_kit::Entity<Pointer
 			}
 		})
 		.on_mouse_exit(move |_, _, cx| release_exit(cx))
+}
+
+fn apply_a11y(
+	key: gpui_kit::Stateful<Div>,
+	role: A11yRole,
+	label: Option<SharedString>,
+	picked: bool,
+	expanded: Option<bool>,
+	toggled: Option<Toggled>,
+) -> gpui_kit::Stateful<Div> {
+	let mut key = key.role(role);
+	if let Some(label) = label {
+		key = key.aria_label(label);
+	}
+	if matches!(role, A11yRole::Tab | A11yRole::ListBoxOption | A11yRole::TreeItem) {
+		key = key.aria_selected(picked);
+	}
+	if let Some(expanded) = expanded {
+		key = key.aria_expanded(expanded);
+	}
+	if let Some(toggled) = toggled {
+		key = key.aria_toggled(toggled);
+	}
+	key
 }
 
 /// The key of the action `id` of the app's one list, as the short text shown beside it.
@@ -498,19 +587,23 @@ fn modifier_name(modifier: &str, mac: bool) -> &'static str {
 /// A plate key with `words`, named `ctl:<page>:<thing>`.
 pub(crate) fn plain(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl(page, thing), KeyKind::Plain).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::Key, tokens.text.one).named(page, thing))
+	let words: SharedString = words.into();
+	Key::new(ctl(page, thing), KeyKind::Plain).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::Key, tokens.text.one).named(page, thing))
 }
 
 /// A quiet word key with `words`: transparent at rest, highlighter sweep on hover.
 pub(crate) fn quiet(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl(page, thing), KeyKind::Quiet).h(tokens.size.key).px(px(10.)).child(Words::new(words, Role::Key, tokens.text.one).named(page, thing))
+	let words: SharedString = words.into();
+	Key::new(ctl(page, thing), KeyKind::Quiet).aria_label(words.clone()).h(tokens.size.key).px(px(10.)).child(Words::new(words, Role::Key, tokens.text.one).named(page, thing))
 }
 
 /// A word key that adds something: a pixel plus before its words.
 pub(crate) fn quiet_plus(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let ink = cx.look().tokens.text.one;
+	let words: SharedString = words.into();
 	Key::new(ctl(page, thing), KeyKind::Quiet)
+		.aria_label(words.clone())
 		.h(cx.look().tokens.size.key)
 		.px(px(10.))
 		.gap(px(8.))
@@ -526,7 +619,8 @@ pub(crate) fn own_press(key: Key) -> Div {
 /// The view's one main tile key, with `words` in the main key's dark ink.
 pub(crate) fn main(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl(page, thing), KeyKind::Main).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.text.on_main).named(page, thing))
+	let words: SharedString = words.into();
+	Key::new(ctl(page, thing), KeyKind::Main).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.text.on_main).named(page, thing))
 }
 
 /// A big key of `kind`: 48 high with its legend at item size, for a page's
@@ -535,14 +629,16 @@ pub(crate) fn big(kind: KeyKind, page: &str, thing: &str, words: impl Into<Share
 	let tokens = &cx.look().tokens;
 	// A page's tile; the pop-up tiles take their words from the bar (`dialog::main_key`).
 	let tile = matches!(kind, KeyKind::Main | KeyKind::Danger);
-	let words = Words::new(words, Role::Section, if tile { tokens.text.on_main } else { tokens.text.one }).named(page, thing);
-	Key::new(ctl(page, thing), kind).h(px(48.)).px(px(28.)).child(if tile { words.medium() } else { words })
+	let words: SharedString = words.into();
+	let label = Words::new(words.clone(), Role::Section, if tile { tokens.text.on_main } else { tokens.text.one }).named(page, thing);
+	Key::new(ctl(page, thing), kind).aria_label(words).h(px(48.)).px(px(28.)).child(if tile { label.medium() } else { label })
 }
 
 /// A red tile key for a destructive confirmation, such as Delete space.
 pub(crate) fn danger(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl(page, thing), KeyKind::Danger).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.text.on_main).named(page, thing))
+	let words: SharedString = words.into();
+	Key::new(ctl(page, thing), KeyKind::Danger).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.text.on_main).named(page, thing))
 }
 
 /// A square key with a crisp pixel-art glyph, which its tooltip names.
@@ -555,6 +651,7 @@ pub(crate) fn icon(page: &str, thing: &str, glyph: impl Into<PixelIcon>, tip: &'
 pub(crate) fn starter_row(page: &str, thing: &str, (icon, tint): (IconName, Hsla), (name, line): (SharedString, AnyElement), width: Pixels, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	Key::new(ctl(page, thing), KeyKind::Flat)
+		.aria_label(name.clone())
 		.w(width)
 		.min_w_0()
 		.h(tokens.size.starter_row)
@@ -615,12 +712,12 @@ mod tests {
 	}
 
 	#[test]
-	fn disabled_pending_and_small_flags_and_vertical_pads_behave_consistently() {
-		let key = Key::new(ctl("test", "k"), KeyKind::Main).disabled(true).pending(true).small();
+	fn disabled_pending_and_small_flags_and_a11y_defaults_behave_consistently() {
+		let key = Key::new(ctl("test", "k"), KeyKind::Main).disabled(true).pending(true).small().role(A11yRole::Tab).aria_label("Overview").aria_expanded(true);
 		assert!(key.disabled && key.pending && key.small);
-		assert_eq!(vertical_pads(0., 0., 0., 4.), (px(0.), px(4.)));
-		assert_eq!(vertical_pads(0., 0., -2., 4.), (px(0.), px(8.)));
-		assert_eq!(vertical_pads(0., 0., 4., 4.), (px(4.), px(0.)));
+		assert_eq!(key.a11y_role, A11yRole::Tab);
+		assert_eq!(key.a11y_label.as_deref(), Some("Overview"));
+		assert_eq!(key.a11y_expanded, Some(true));
 	}
 
 	#[cfg(target_os = "macos")]

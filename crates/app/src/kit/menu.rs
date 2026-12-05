@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Div, ElementId, KeyDownEvent, MouseButton, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Div, ElementId, KeyDownEvent, MouseButton, Role as A11yRole, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::ctl;
 use super::keys;
@@ -182,7 +182,8 @@ pub(crate) fn render_rows(name: &str, host: &RowHost<'_>, items: Vec<MenuItem>, 
 	let lit = host.cursor.read(cx).lit;
 	let rows: Vec<AnyElement> = items.into_iter().enumerate().map(|(index, item)| menu_row(host, index, item, window, cx)).collect();
 	let row_hover = cx.look().tokens.menu.row_hover;
-	fill::sliding_hover(name, v_flex().w_full().children(rows), lit, row_hover, window, cx)
+	let list = fill::sliding_hover(name, v_flex().w_full().children(rows), lit, row_hover, window, cx);
+	div().id(ElementId::Name(format!("a11y:{name}").into())).role(A11yRole::Menu).w_full().child(list).into_any_element()
 }
 
 /// A row's box: its height and side room.
@@ -225,6 +226,7 @@ fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, window: &mut Windo
 		}
 		None => (1., px(0.)),
 	};
+	let aria_label = item.label.clone();
 	let inner = row_line()
 		.top(row_dy)
 		.opacity(row_opacity)
@@ -234,6 +236,8 @@ fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, window: &mut Windo
 	let (cursor, control) = (cursor.clone(), control.clone());
 	row_frame(cx)
 		.id(ctl("menu", &item.id))
+		.role(A11yRole::MenuItem)
+		.aria_label(aria_label)
 		.cursor_pointer()
 		.when(picked, |row| row.child(pixel::notched_backdrop(row_hover, None)))
 		.child(inner)

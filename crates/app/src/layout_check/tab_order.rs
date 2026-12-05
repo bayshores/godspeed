@@ -56,6 +56,7 @@ fn controls_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle, within: Opt
 		let elements = window.elements();
 		let region = within.and_then(|name| elements.iter().find(|element| element.path().last().is_some_and(|id| rules::is_region(id, name))).map(|element| element.path().to_vec()));
 		let groups: Vec<&[ElementId]> = elements.iter().filter(|element| element.role() == Some(gpui_kit::Role::RadioGroup)).map(|element| element.path()).collect();
+		let sliders: Vec<&[ElementId]> = elements.iter().filter(|element| element.role() == Some(gpui_kit::Role::Slider)).map(|element| element.path()).collect();
 		let radios: Vec<(&[ElementId], bool)> =
 			elements.iter().filter(|element| element.role() == Some(gpui_kit::Role::RadioButton)).map(|element| (element.path(), element.checked() == Some(true))).collect();
 		let mut found: Vec<Control> = Vec::new();
@@ -66,6 +67,9 @@ fn controls_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle, within: Opt
 				continue;
 			}
 			if element.disabled() == Some(true) {
+				continue;
+			}
+			if sliders.iter().any(|slider| element.path().len() > slider.len() && element.path().starts_with(slider)) {
 				continue;
 			}
 			if element.role() == Some(gpui_kit::Role::RadioButton) {

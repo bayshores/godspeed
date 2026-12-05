@@ -5,10 +5,10 @@
 use gpui_kit::test::TestWindowExt as _;
 use gs_base::clock;
 
-use super::{WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open, settle, tab_order, views};
+use super::{WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, lesson_fixture, lesson_views, open, screens_settings_agent, settle, tab_order, views};
 use crate::kit::ctl;
 use crate::pages::Place;
-use crate::sound::SoundSettings;
+use crate::sound::{Sound, SoundSettings};
 
 #[test]
 fn sidebar_noise_key_tracks_sounds_setting_and_playing_state() {
@@ -80,4 +80,80 @@ pub(super) fn sound_screens_pass_layout_at_the_four_widths() {
 		}
 	}
 	assert!(failures.is_empty(), "sound layout breaches:\n{}", failures.join("\n"));
+}
+
+#[test]
+fn lesson_verdict_cues_play_once_for_right_and_wrong_and_respect_sounds_setting() {
+	let right_idx = lesson_fixture::choice_right();
+	let wrong_idx = (right_idx + 1) % 4;
+
+	// Right answer plays Sound::Right once and does not replay on reload.
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::SavedLesson(lesson_fixture::CHAT_ID.into()));
+	lesson_views::prepare(lesson_views::LessonShows::Arrival, &mut cx, window, &frame);
+	cx.update(|cx| frame.update(cx, |frame, _| frame.clear_played_cues()));
+	click_and_settle(&mut cx, window, ctl("lesson", &format!("choice-{right_idx}")));
+	click_and_settle(&mut cx, window, ctl("lesson", "submit"));
+	assert_eq!(cx.update(|cx| frame.read(cx).played_cues().to_vec()), vec![Sound::Right], "a right choice answer should play Sound::Right");
+
+	// Reloading the lesson with that answered verdict must not replay Sound::Right.
+	let already_answered = lesson_fixture::after_choice_record();
+	cx.update(|cx| {
+		let page = frame.read(cx).lesson().clone();
+		page.update(cx, |p, cx| p.apply_record(already_answered, false, cx));
+	});
+	assert_eq!(cx.update(|cx| frame.read(cx).played_cues().to_vec()), vec![Sound::Right], "reloading an already-played verdict must not replay");
+
+	// Wrong answer plays Sound::Wrong.
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::SavedLesson(lesson_fixture::CHAT_ID.into()));
+	lesson_views::prepare(lesson_views::LessonShows::Arrival, &mut cx, window, &frame);
+	cx.update(|cx| frame.update(cx, |frame, _| frame.clear_played_cues()));
+	click_and_settle(&mut cx, window, ctl("lesson", &format!("choice-{wrong_idx}")));
+	click_and_settle(&mut cx, window, ctl("lesson", "submit"));
+	assert_eq!(cx.update(|cx| frame.read(cx).played_cues().to_vec()), vec![Sound::Wrong], "a wrong choice answer should play Sound::Wrong");
+
+	// With Sounds off, neither verdict cue plays.
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::SavedLesson(lesson_fixture::CHAT_ID.into()));
+	lesson_views::prepare(lesson_views::LessonShows::Arrival, &mut cx, window, &frame);
+	cx.update(|cx| {
+		frame.update(cx, |frame, cx| {
+			frame.set_sound_settings(SoundSettings { sounds: false, startup_sound: false }, cx);
+			frame.clear_played_cues();
+		});
+	});
+	click_and_settle(&mut cx, window, ctl("lesson", &format!("choice-{right_idx}")));
+	click_and_settle(&mut cx, window, ctl("lesson", "submit"));
+	assert!(cx.update(|cx| frame.read(cx).played_cues().is_empty()), "verdict cues must stay silent when Sounds is off");
+}
+
+#[test]
+fn onboarding_plays_connected_cue_once_when_teacher_becomes_ready() {
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	let onboarding = cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.open_onboarding_fixture(window, cx))).unwrap();
+	settle(&mut cx, window);
+	cx.update(|cx| frame.update(cx, |frame, _| frame.clear_played_cues()));
+
+	click_and_settle(&mut cx, window, ctl("onboarding", "start"));
+	assert!(cx.update(|cx| frame.read(cx).played_cues().is_empty()), "entering teacher step before ready should not play Connected");
+
+	// First transition to ready plays Sound::Connected once.
+	cx.update_window(window, |_, _, cx| {
+		let setup = onboarding.read(cx).agent_setup.clone();
+		setup.update(cx, |s, cx| {
+			s.set_fixture(Some(screens_settings_agent::ready_health()), Some(screens_settings_agent::sample_folder()), None, cx);
+		});
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).played_cues().to_vec()), vec![Sound::Connected], "becoming ready on Teacher step should play Sound::Connected");
+
+	// A second ready notification must not replay Connected.
+	cx.update_window(window, |_, _, cx| {
+		let setup = onboarding.read(cx).agent_setup.clone();
+		setup.update(cx, |s, cx| {
+			s.set_fixture(Some(screens_settings_agent::ready_health()), Some(screens_settings_agent::sample_folder()), None, cx);
+		});
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).played_cues().to_vec()), vec![Sound::Connected], "repeated ready notifications must not replay Connected");
 }

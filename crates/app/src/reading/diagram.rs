@@ -171,6 +171,8 @@ fn render_inline_diagram(spec: InlineDiagram<'_>, window: &mut Window, cx: &mut 
 	let click_src = source.clone();
 	let figure = div()
 		.id(ctl(PAGE, &format!("mermaid-open-{key}")))
+		.role(gpui_kit::Role::Button)
+		.aria_label("Open diagram")
 		.w(px(disp_w))
 		.h(px(disp_h))
 		.rounded(radius)

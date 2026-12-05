@@ -476,7 +476,6 @@ impl LessonPage {
 
 	pub(crate) fn apply_record(&mut self, record: LessonRecord, running: bool, cx: &mut Context<Self>) {
 		let first_load = !self.record_loaded;
-		self.record_loaded = true;
 		let was_end = matches!(&self.waits, Waits::Nothing(Some(NextKey::DoneForToday)));
 		let prev_done = self.done;
 		let prev_turn = self.in_turn_id().cloned();
@@ -499,6 +498,7 @@ impl LessonPage {
 			self.lit = Some((self.done - 1, Moment::now(cx)));
 		}
 		self.rebuild_blocks(record.items, &record.sheet_labels, running, cx);
+		self.record_loaded = true;
 		let mut next_waits = derive_waits(record.pending, record.stop, record.unstarted, record.teacher_spoke, running, self.failure.is_some());
 		let same_question = match (&self.waits, &next_waits) {
 			(Waits::Asking(a), Waits::Asking(b)) => a.question.tool_call_id == b.question.tool_call_id,

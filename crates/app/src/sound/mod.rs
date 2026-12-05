@@ -8,6 +8,7 @@
 pub(crate) mod brown_noise;
 pub(crate) mod done;
 
+use std::collections::HashSet;
 use std::io::Cursor;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -29,12 +30,9 @@ pub(crate) enum Sound {
 	Startup,
 	Done,
 	Intro,
-	#[cfg_attr(not(test), expect(dead_code, reason = "played when onboarding and live lesson cues land"))]
 	Connected,
 	AllSet,
-	#[cfg_attr(not(test), expect(dead_code, reason = "played when live lesson grading lands"))]
 	Right,
-	#[cfg_attr(not(test), expect(dead_code, reason = "played when live lesson grading lands"))]
 	Wrong,
 }
 
@@ -78,6 +76,40 @@ enum Command {
 	NoiseFade { on: bool, seconds: f32 },
 }
 
+#[cfg(all(test, target_os = "macos"))]
+struct CueLog(Vec<Sound>);
+
+#[cfg(all(test, target_os = "macos"))]
+impl CueLog {
+	fn new() -> Self {
+		Self(Vec::new())
+	}
+
+	fn record(&mut self, sound: Sound) {
+		self.0.push(sound);
+	}
+
+	fn played(&self) -> &[Sound] {
+		&self.0
+	}
+
+	fn clear(&mut self) {
+		self.0.clear();
+	}
+}
+
+#[cfg(not(all(test, target_os = "macos")))]
+struct CueLog;
+
+#[cfg(not(all(test, target_os = "macos")))]
+impl CueLog {
+	fn new() -> Self {
+		Self
+	}
+
+	fn record(&mut self, _sound: Sound) {}
+}
+
 /// Owns sound settings, Noise state, and a lazily spawned audio playback thread.
 ///
 /// Dropping `Audio` closes the command channel without joining the worker thread, so closing the
@@ -89,17 +121,20 @@ pub(crate) struct Audio {
 	settings: SoundSettings,
 	noise: NoiseState,
 	last_done_at: Option<i64>,
+	/// Graded question keys whose Right/Wrong cue already played, so reloads never replay cues.
+	played_verdicts: HashSet<String>,
+	cue_log: CueLog,
 }
 
 impl Audio {
 	/// A live audio controller that opens hardware lazily on the first played sound or Noise start.
 	pub(crate) fn live() -> Audio {
-		Audio { live: true, worker: None, settings: SoundSettings::default(), noise: NoiseState::default(), last_done_at: None }
+		Audio { live: true, worker: None, settings: SoundSettings::default(), noise: NoiseState::default(), last_done_at: None, played_verdicts: HashSet::new(), cue_log: CueLog::new() }
 	}
 
 	/// A silent controller for hidden runs and tests that tracks state without opening audio hardware.
 	pub(crate) fn silent() -> Audio {
-		Audio { live: false, worker: None, settings: SoundSettings::default(), noise: NoiseState::default(), last_done_at: None }
+		Audio { live: false, worker: None, settings: SoundSettings::default(), noise: NoiseState::default(), last_done_at: None, played_verdicts: HashSet::new(), cue_log: CueLog::new() }
 	}
 
 	/// Applies updated Settings -> General sound switches, cutting Noise quickly if Sounds turned off.
@@ -116,7 +151,20 @@ impl Audio {
 		if !allowed {
 			return;
 		}
+		self.cue_log.record(sound);
 		self.send(Command::Play(sound));
+	}
+
+	/// Marks `key` as already heard without playing a cue (used on initial load of saved lessons).
+	pub(crate) fn mark_verdict_seen(&mut self, key: String) {
+		self.played_verdicts.insert(key);
+	}
+
+	/// Plays `sound` once for `key`, ignoring repeat calls for the same graded answer.
+	pub(crate) fn play_verdict_once(&mut self, key: String, sound: Sound) {
+		if self.played_verdicts.insert(key) {
+			self.play(sound);
+		}
 	}
 
 	/// Handles a settled teacher turn, playing `Sound::Done` only when unfocused and past the gap.
@@ -141,6 +189,16 @@ impl Audio {
 
 	pub(crate) fn sounds_on(&self) -> bool {
 		self.noise.sounds_on()
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn played_cues(&self) -> &[Sound] {
+		self.cue_log.played()
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn clear_played_cues(&mut self) {
+		self.cue_log.clear();
 	}
 
 	fn send(&mut self, command: Command) {

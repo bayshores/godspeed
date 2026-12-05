@@ -68,6 +68,7 @@ pub(crate) struct OnboardingPage {
 	pub(crate) busy: bool,
 	pub(crate) error: Option<SharedString>,
 	pub(crate) save_failed: bool,
+	was_agent_ready: bool,
 	pub(crate) scroll: ScrollHandle,
 	_action: Option<Task<()>>,
 	_picker: Option<Task<()>>,
@@ -78,7 +79,18 @@ impl OnboardingPage {
 	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let agent_setup = cx.new(|cx| AgentSetupState::new(app.clone(), window, cx));
 		let space_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example, CSE 21: Discrete Math"));
-		let sub_agent = cx.observe(&agent_setup, |_, _, cx| cx.notify());
+		let sub_agent = cx.observe(&agent_setup, |this, _, cx| {
+			let ready = this.is_agent_ready(cx);
+			if ready
+				&& !this.was_agent_ready
+				&& this.step == OnboardingStep::Teacher
+				&& let Some(frame) = this.frame.upgrade()
+			{
+				frame.update(cx, |frame, _| frame.play_cue(Sound::Connected));
+			}
+			this.was_agent_ready = ready;
+			cx.notify();
+		});
 		let sub_space = cx.subscribe_in(&space_name_input, window, |this, _, event: &InputEvent, _, cx| match event {
 			InputEvent::Change => {
 				this.error = None;
@@ -98,6 +110,7 @@ impl OnboardingPage {
 			busy: false,
 			error: None,
 			save_failed: false,
+			was_agent_ready: false,
 			scroll: ScrollHandle::new(),
 			_action: None,
 			_picker: None,
@@ -115,6 +128,7 @@ impl OnboardingPage {
 
 	pub(crate) fn start_teacher(&mut self, cx: &mut Context<Self>) {
 		self.step = OnboardingStep::Teacher;
+		self.was_agent_ready = self.is_agent_ready(cx);
 		self.error = None;
 		cx.notify();
 	}

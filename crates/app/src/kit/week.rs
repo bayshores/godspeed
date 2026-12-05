@@ -193,7 +193,7 @@ fn tick_key(model: &HomeModel, id: &SharedString, done: bool, cx: &App) -> AnyEl
 		.corner(tokens.radius.mark_key)
 		.justify_center()
 		.tip(tip)
-		.child(Icon::new(icon).size(px(11.)).text_color(tokens.bar.ink));
+		.child(Icon::new(icon).size(px(13.)).text_color(tokens.bar.ink));
 	keys::own_press(key.on_click(move |_, _, cx| mark_done(&frame, &id, !done, cx))).into_any_element()
 }
 

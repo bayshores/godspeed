@@ -208,6 +208,9 @@ fn color_field(dialog_entity: &Entity<SpaceDialogState>, picked: usize, busy: bo
 		let entity = dialog_entity.clone();
 		let swatch = div()
 			.id(ctl(PAGE, &format!("color-{num}")))
+			.role(gpui_kit::Role::RadioButton)
+			.aria_label(format!("Color {num}"))
+			.aria_toggled(if is_picked { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False })
 			.size(px(28.))
 			.rounded(tokens.radius.block)
 			.bg(fill)
@@ -297,7 +300,7 @@ fn rules_field(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 			});
 			let rm_entity = dialog_entity.clone();
 			let rule_copy = rule.clone();
-			let mut rm = dialog::icon_key(PAGE, &format!("rule-rm-{at}"), PixelGlyph::Close, "Remove rule", cx).size(px(22.));
+			let mut rm = dialog::icon_key(PAGE, &format!("rule-rm-{at}"), PixelGlyph::Close, "Remove rule", cx).size(px(24.));
 			if !busy {
 				rm = rm.on_click(move |_, _, cx| rm_entity.update(cx, |s, cx| s.remove_rule(&rule_copy, cx)));
 			}

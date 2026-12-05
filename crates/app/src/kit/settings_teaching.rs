@@ -328,7 +328,7 @@ fn draw_rules_block(page: &Entity<SettingsTeachingPage>, area_id: &'static str, 
 			});
 			let tokens = &cx.look().tokens;
 			let rm_btn = Key::new(ctl(PAGE, &format!("rule-rm-{i}")), KeyKind::Flat)
-				.size(px(22.))
+				.size(px(24.))
 				.justify_center()
 				.tip("Remove rule")
 				.child(PixelIcon::new(PixelGlyph::Close).color(tokens.text.two))

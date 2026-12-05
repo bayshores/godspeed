@@ -73,10 +73,17 @@ impl LessonPage {
 			obj.insert("answer", payload.clone());
 		}
 		let row = from_earlier_row(&details);
+		let review_verdict = row.verdict;
+		let review_key = SharedString::from(format!(
+			"review:{}:{}",
+			of["chatId"].as_str().unwrap_or_default(),
+			of["toolCallId"].as_str().unwrap_or_default()
+		));
 		if let Waits::Asking(asking) = &mut self.waits {
 			asking.review_row = Some(Box::new(row));
 			asking.judged = Some(Moment::now(cx));
 		}
+		self.play_verdict_sound(review_key, review_verdict, cx);
 		self.sync_writing_box(cx);
 		cx.notify();
 

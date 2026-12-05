@@ -3,7 +3,7 @@
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, Pixels, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Hsla, Pixels, Role as A11yRole, TestSupportExt as _, Window, div, px};
 
 use super::ctl;
 use super::keys::{self, Key, KeyKind};
@@ -40,6 +40,7 @@ pub(crate) fn files_chip(space: &SpaceRow, words: String, thing: &str, frame: &E
 	let lit = space.new_files.is_some();
 	let chip = if lit {
 		Key::new(ctl("home", &format!("{thing}-files")), KeyKind::Flat)
+			.aria_label(words.clone())
 			.fill(tokens.surface.highlight)
 			.h(tokens.size.chip)
 			.px(px(CHIP_SIDE))
@@ -49,6 +50,7 @@ pub(crate) fn files_chip(space: &SpaceRow, words: String, thing: &str, frame: &E
 			.child(Words::new(words, Role::Small, tokens.text.one).named("home", &format!("{thing}-files")).medium())
 	} else {
 		Key::new(ctl("home", &format!("{thing}-files")), KeyKind::Plain)
+			.aria_label(words.clone())
 			.h(tokens.size.chip)
 			.px(px(CHIP_SIDE))
 			.corner(tokens.radius.block)
@@ -65,6 +67,16 @@ pub(crate) fn space_meter(space: &SpaceRow, thing: &str, line: Hsla, window: &mu
 	}
 	let (parts, filled) = tested_parts(space.segments.iter().map(|(status, count)| (*status, *count as f32)), cx);
 	let counts = space.line.clone();
+	let label = space.line.clone();
 	let drawn = meter(thing, &parts, filled, Some(px(8.)), window, cx);
-	div().id(ctl("home", &format!("{thing}-meter"))).flex_1().min_w_0().child(drawn).tooltip(move |window, cx| Tooltip::new(counts.clone()).build(window, cx)).test_support().into_any_element()
+	div()
+		.id(ctl("home", &format!("{thing}-meter")))
+		.role(A11yRole::Meter)
+		.aria_label(label)
+		.flex_1()
+		.min_w_0()
+		.child(drawn)
+		.tooltip(move |window, cx| Tooltip::new(counts.clone()).build(window, cx))
+		.test_support()
+		.into_any_element()
 }

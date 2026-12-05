@@ -303,6 +303,8 @@ fn text_size_block(page: &Entity<SettingsPage>, text_size: f32, window: &mut Win
 			region: "settings:text-size-slider".into(),
 			cell_page: PAGE,
 			cell_prefix: "size".into(),
+			label: "Text size".into(),
+			value_text: pct.clone().into(),
 			count: TEXT_SIZES.len(),
 			active_idx,
 			filled,

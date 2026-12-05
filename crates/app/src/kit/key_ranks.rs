@@ -3,7 +3,7 @@
 
 use gpui_kit::base::Interpolate as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AbsoluteLength, AnyElement, App, DefiniteLength, ElementId, Hsla, Pixels, Window, checkerboard, div, px, relative, white};
+use gpui_kit::{AbsoluteLength, AnyElement, App, DefiniteLength, ElementId, Hsla, Window, checkerboard, div, px, relative, white};
 
 use super::keys::KeyKind;
 use super::pixel;
@@ -35,13 +35,6 @@ pub(super) fn px_pad(edge: Option<DefiniteLength>) -> f32 {
 		Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(val))) => f32::from(val),
 		_ => 0.,
 	}
-}
-
-/// Computes `(top_pad, bottom_pad)` shifting vertically centred content by `dy` around a `foot`
-/// offset without producing negative padding.
-pub(super) fn vertical_pads(given_top: f32, given_bottom: f32, dy: f32, foot: f32) -> (Pixels, Pixels) {
-	let diff = 2. * dy - foot;
-	if diff >= 0. { (px(given_top + diff), px(given_bottom)) } else { (px(given_top), px(given_bottom - diff)) }
 }
 
 fn kind_tones(kind: KeyKind, cx: &App) -> KeyTones {

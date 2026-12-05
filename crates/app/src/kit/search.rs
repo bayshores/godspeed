@@ -189,6 +189,7 @@ fn draw_lesson_row(lesson: MatchedLesson, index: usize, picked: bool, on_pick: &
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
 	let base_color = if lesson.highlights.is_empty() { bar.ink } else { bar.muted };
+	let aria_label = lesson.title.clone();
 	let title_el: AnyElement = if lesson.highlights.is_empty() {
 		Words::new(lesson.title, Role::Body, base_color).named(NAME, &format!("lesson-{}", lesson.id)).cut().into_any_element()
 	} else {
@@ -207,6 +208,9 @@ fn draw_lesson_row(lesson: MatchedLesson, index: usize, picked: bool, on_pick: &
 	let (on_pick, on_move, id, is_talk) = (on_pick.clone(), on_move.clone(), lesson.id.clone(), lesson.is_talk);
 	let mut row = h_flex()
 		.id(ctl(NAME, &format!("lesson-{}", lesson.id)))
+		.role(gpui_kit::Role::ListBoxOption)
+		.aria_label(aria_label)
+		.aria_selected(picked)
 		.w_full()
 		.h(px(40.))
 		.px(px(12.))

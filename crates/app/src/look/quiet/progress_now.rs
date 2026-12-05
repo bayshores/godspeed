@@ -174,7 +174,15 @@ fn deadline_body(model: &ProgressModel, deadline: &DeadlineNow, (width, main): (
 		if named { words.named(PAGE, "now-title") } else { words }
 	};
 	let deadline_page = Place::Deadline(deadline.id.clone());
-	let title = div().id(ctl(PAGE, &format!("now-open-{}", deadline.id))).cursor_pointer().hover(|style| style.underline()).child(striking(name(true), name(false), strike)).on_click(go_to(&model.frame, deadline_page, window)).test_support();
+	let title = div()
+		.id(ctl(PAGE, &format!("now-open-{}", deadline.id)))
+		.role(gpui_kit::Role::Link)
+		.aria_label(deadline.words.title.clone())
+		.cursor_pointer()
+		.hover(|style| style.underline())
+		.child(striking(name(true), name(false), strike))
+		.on_click(go_to(&model.frame, deadline_page, window))
+		.test_support();
 	let space_fill = tokens.spaces[color_index % tokens.spaces.len()].fill;
 	let block_bg = match deadline.tone {
 		Tone::Ahead | Tone::Soon | Tone::Late => space_fill,

@@ -12,7 +12,7 @@ use crate::derive::settings_agent::{area_parts, comma_number, part_display_name,
 use crate::kit::field::field;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::settings::{page_title, tab_key, tab_row};
+use crate::kit::settings::{page_title, tab_key_bare, tab_row_sliding};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -303,16 +303,23 @@ pub(crate) fn draw_instructions(page: &Entity<SettingsTeachingPage>, area_id: &'
 	let side = cx.look().tokens.space.page_side.at(room.width);
 
 	let back_page = page.clone();
-	let tokens = &cx.look().tokens;
+	let (text_two, text_one) = {
+		let tokens = &cx.look().tokens;
+		(tokens.text.two, tokens.text.one)
+	};
 	let back_btn = Key::new(ctl(PAGE, "instructions-back"), KeyKind::Flat)
+		.aria_label("Back to Teaching")
 		.h(px(32.))
 		.px(px(8.))
 		.gap(px(6.))
-		.child(Icon::new(IconName::ArrowLeft).size(px(14.)).text_color(tokens.text.two))
-		.child(Words::new("Teaching", Role::Key, tokens.text.two).named(PAGE, "instructions-back-label"))
+		.child(Icon::new(IconName::ArrowLeft).size(px(14.)).text_color(text_two))
+		.child(Words::new("Teaching", Role::Key, text_two).named(PAGE, "instructions-back-label"))
 		.on_click(move |_, _, cx| back_page.update(cx, SettingsTeachingPage::request_close_instructions));
 
 	let tabs = draw_part_tabs(page, &parts, &active_part, cx);
+	let picked_idx = parts.iter().position(|part| part.path == active_part);
+	let tab_bar = tab_row_sliding((reg("settings-teaching:parts"), "settings-teaching:parts"), tabs, picked_idx, (text_one, px(2.)), window, cx);
+	let tokens = &cx.look().tokens;
 
 	let editor = div()
 		.id(ctl(PAGE, "instructions-editor"))
@@ -368,7 +375,7 @@ pub(crate) fn draw_instructions(page: &Entity<SettingsTeachingPage>, area_id: &'
 				.gap(px(20.))
 				.child(h_flex().w_full().items_center().justify_between().child(back_btn))
 				.child(page_title(PAGE, "instructions-title", area.label, narrow, cx))
-				.child(tab_row(reg("settings-teaching:parts"), tabs, cx))
+				.child(tab_bar)
 				.child(editor_sheet),
 		)
 		.child(corner_room::foot(cx))
@@ -382,7 +389,6 @@ fn draw_part_tabs(
 	active_part: &str,
 	cx: &App,
 ) -> Vec<AnyElement> {
-	let spot = cx.look().tokens.text.one;
 	parts
 		.iter()
 		.enumerate()
@@ -395,7 +401,7 @@ fn draw_part_tabs(
 			} else {
 				part_display_name(&part.path).to_owned()
 			};
-			tab_key(PAGE, &format!("part-tab-{i}"), label, selected, spot, cx)
+			tab_key_bare(PAGE, &format!("part-tab-{i}"), label, selected, cx)
 				.on_click(move |_, window, cx| switch_page.update(cx, |p, cx| p.switch_part(path.clone(), window, cx)))
 				.into_any_element()
 		})

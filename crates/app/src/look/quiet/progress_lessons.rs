@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Bounds, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, canvas, div, fill, point, px, size};
 
 use super::progress::PAGE;
 use crate::frame::go_to;
@@ -30,7 +30,7 @@ pub(super) const ROW_SIDE: f32 = 12.;
 /// Between a row's columns: the day, the title, More and the answers.
 const COLUMNS_APART: f32 = 16.;
 /// An answer's square and the gap between squares.
-const ANSWER: f32 = 12.;
+const ANSWER: f32 = 14.;
 const ANSWER_GAP: f32 = 3.;
 /// A word key's sides, which "More" sits between and a flush key's words line up past
 /// (`.lh-btn-flush`).
@@ -180,9 +180,10 @@ fn lesson_row(model: &ProgressModel, row: &Row, (day_w, more_w, answers_w): (Pix
 	let tokens = &cx.look().tokens;
 	let spot = tokens.spot(Some(model.space.color_index));
 	let title = Words::new(row.title.clone(), Role::Section, tokens.text.one).named(PAGE, &thing).cut();
-	let answers = || h_flex().w(answers_w).flex_none().justify_end().gap(px(ANSWER_GAP)).children(row.answers.iter().map(|outcome| div().size(px(ANSWER)).flex_none().bg(outcome_color(*outcome, cx))));
+	let answers = || h_flex().w(answers_w).flex_none().justify_end().gap(px(ANSWER_GAP)).children(row.answers.iter().map(|outcome| outcome_square(*outcome, cx)));
 	let end = |more: Option<AnyElement>| h_flex().flex_none().gap(px(COLUMNS_APART)).child(div().w(more_w).flex().justify_center().children(more)).child(answers());
 	let key = Key::new(ctl(PAGE, &thing), KeyKind::Flat)
+		.aria_label(row.title.clone())
 		.row_accent(spot)
 		.w_full()
 		.h(px(ROW))
@@ -208,6 +209,56 @@ fn lesson_row(model: &ProgressModel, row: &Row, (day_w, more_w, answers_w): (Pix
 	} else {
 		row_el
 	}
+}
+
+/// Draws one `14×14 px` outcome square with both color and an unmistakable shape cue so colorblind
+/// learners can tell outcomes apart at a glance: Right = check, Hinted = dash, Wrong = cross,
+/// DontKnow = hollow outlined square.
+fn outcome_square(outcome: Outcome, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	if outcome == Outcome::DontKnow {
+		return div()
+			.size(px(ANSWER))
+			.flex_none()
+			.border_2()
+			.border_color(tokens.text.three)
+			.bg(tokens.surface.track.opacity(0.35))
+			.into_any_element();
+	}
+	let bg = outcome_color(outcome, cx);
+	let mark = if (bg.l - tokens.surface.page.l).abs() >= (bg.l - tokens.text.one.l).abs() { tokens.surface.page } else { tokens.text.one };
+	div()
+		.size(px(ANSWER))
+		.flex_none()
+		.relative()
+		.bg(bg)
+		.child(
+			canvas(
+				|_, _, _| {},
+				move |bounds, (), window, _| {
+					let put = |x: f32, y: f32, w: f32, h: f32, window: &mut Window| {
+						window.paint_quad(fill(Bounds::new(bounds.origin + point(px(x), px(y)), size(px(w), px(h))), mark));
+					};
+					match outcome {
+						Outcome::Right => {
+							for &(x, y) in &[(3., 7.), (4., 8.), (5., 9.), (6., 8.), (7., 7.), (8., 6.), (9., 5.)] {
+								put(x, y, 2., 2., window);
+							}
+						}
+						Outcome::Hinted => put(3., 6., 8., 2., window),
+						Outcome::Wrong => {
+							for &(x, y) in &[(4., 4.), (5., 5.), (6., 6.), (7., 7.), (8., 8.), (8., 4.), (7., 5.), (5., 7.), (4., 8.)] {
+								put(x, y, 2., 2., window);
+							}
+						}
+						Outcome::DontKnow => {}
+					}
+				},
+			)
+			.absolute()
+			.inset_0(),
+		)
+		.into_any_element()
 }
 
 /// Right in the right color, wrong in the wrong one, solved with hints on the ramp's middle step,

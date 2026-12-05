@@ -28,6 +28,16 @@ impl Frame {
 		self.audio.play(cue);
 	}
 
+	/// Marks already-graded lesson answers as seen so opening a saved lesson stays quiet.
+	pub(crate) fn mark_verdict_seen(&mut self, key: String) {
+		self.audio.mark_verdict_seen(key);
+	}
+
+	/// Plays a Right or Wrong cue at most once per graded question key.
+	pub(crate) fn play_verdict_once(&mut self, key: String, cue: Sound) {
+		self.audio.play_verdict_once(key, cue);
+	}
+
 	/// Handles a settled teacher reply, playing the done cue only while the window is inactive and
 	/// outside the collapse gap.
 	pub(super) fn turn_settled(&mut self, cx: &mut Context<Self>) {
@@ -50,5 +60,15 @@ impl Frame {
 	pub(crate) fn set_sound_settings(&mut self, settings: SoundSettings, cx: &mut Context<Self>) {
 		self.audio.sync_settings(settings);
 		cx.notify();
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn played_cues(&self) -> &[Sound] {
+		self.audio.played_cues()
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn clear_played_cues(&mut self) {
+		self.audio.clear_played_cues();
 	}
 }

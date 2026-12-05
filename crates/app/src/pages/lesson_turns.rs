@@ -26,10 +26,50 @@ use crate::motion::moment::Moment;
 use crate::records::lesson_questions::{build_choice_answer, build_code_answer, build_written_answer};
 use crate::records::lesson_sheets::next_problem;
 use crate::records::send::send_input;
+use crate::sound::Sound;
 use crate::writing::TypedMath;
 use crate::writing::attachments::DraftAttachment;
 
+fn verdict_cue(verdict: Verdict) -> Option<Sound> {
+	match verdict {
+		Verdict::Right => Some(Sound::Right),
+		Verdict::Wrong => Some(Sound::Wrong),
+		Verdict::DidntKnow => None,
+	}
+}
+
 impl LessonPage {
+	/// Seeds already-graded answers on first load, and plays Right/Wrong once for any newly graded
+	/// answer that arrives on a subsequent reload (such as teacher-graded written or code answers).
+	pub(super) fn sync_played_verdicts(&mut self, first_load: bool, cx: &mut Context<Self>) {
+		let Some(frame) = self.frame.upgrade() else { return };
+		let graded: Vec<(String, Verdict)> = self
+			.blocks
+			.iter()
+			.filter_map(|block| match block {
+				Block::Answered(answered) => answered.verdict.map(|v| (answered.tool_call_id.to_string(), v)),
+				_ => None,
+			})
+			.collect();
+		frame.update(cx, |frame, _| {
+			for (id, verdict) in graded {
+				if first_load {
+					frame.mark_verdict_seen(id);
+				} else if let Some(cue) = verdict_cue(verdict) {
+					frame.play_verdict_once(id, cue);
+				}
+			}
+		});
+	}
+
+	/// Plays the Right or Wrong cue once per graded question key so reloads never replay cues.
+	pub(super) fn play_verdict_sound(&mut self, key: SharedString, verdict: Verdict, cx: &mut Context<Self>) {
+		let Some(cue) = verdict_cue(verdict) else { return };
+		if let Some(frame) = self.frame.upgrade() {
+			frame.update(cx, |frame, _| frame.play_verdict_once(key.to_string(), cue));
+		}
+	}
+
 	/// Submits the current waiting question's answer (choices, code, review, or written text/files).
 	pub(super) fn submit_answer(&mut self, cx: &mut Context<Self>) {
 		let Waits::Asking(asking) = &self.waits else { return };
@@ -91,6 +131,9 @@ impl LessonPage {
 			if let Some(of) = review_of {
 				self.send_review_answer(of, payload, verdict, review_raw, cx);
 				return;
+			}
+			if let Some(verdict) = maybe_verdict {
+				self.play_verdict_sound(call_id.clone(), verdict, cx);
 			}
 			let attachments = attachments_of(&drafts);
 			let input = match opener_call_id {

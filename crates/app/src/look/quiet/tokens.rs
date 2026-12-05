@@ -129,7 +129,7 @@ fn sizes() -> Sizes {
 		small_key: px(30.),
 		bar_key: px(30.),
 		block: px(28.),
-		mark_key: px(16.),
+		mark_key: px(24.),
 		chip: px(24.),
 		meter: px(14.),
 	}
@@ -176,11 +176,11 @@ fn control_looks(
 		NoticeLook { height: px(40.), fill: bar.fill, rim: bar.rim, radius: px(2.), square: px(8.) },
 		FieldLook { height: px(40.), fill: hex(0x0c0c0c), focused: hex(0x0c0c0c), focus_border: hex(0x9e9b94), radius: px(2.), side: px(12.), error: wrong, error_gap: px(6.) },
 		SwitchLook {
-			width: px(40.),
-			height: px(22.),
+			width: px(44.),
+			height: px(24.),
 			off: edge,
 			on: hex(0xc7c4bd),
-			knob: px(16.),
+			knob: px(18.),
 			knob_off: hex(0x9e9b94),
 			knob_on: hex(0x0c0c0c),
 			slide: Move::ms(160, Curve::Bezier(0.2, 0., 0., 1.)),

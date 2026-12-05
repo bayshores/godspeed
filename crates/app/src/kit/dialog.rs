@@ -151,25 +151,29 @@ pub(crate) fn quiet_key(page: &str, thing: &str, words: impl Into<SharedString>,
 }
 
 fn quiet_key_in(page: &str, thing: &str, words: impl Into<SharedString>, ink: Hsla, cx: &App) -> Key {
-	Key::new(ctl(page, thing), KeyKind::Bar).h(cx.look().tokens.size.key).px(px(12.)).child(Words::new(words, Role::Key, ink).named(page, thing))
+	let words: SharedString = words.into();
+	Key::new(ctl(page, thing), KeyKind::Bar).aria_label(words.clone()).h(cx.look().tokens.size.key).px(px(12.)).child(Words::new(words, Role::Key, ink).named(page, thing))
 }
 
 /// The plate key inside dialogs and pop-up cards, in the bar's ink.
 pub(crate) fn plain_key(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl(page, thing), KeyKind::OnPopup).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::Key, tokens.bar.ink).named(page, thing))
+	let words: SharedString = words.into();
+	Key::new(ctl(page, thing), KeyKind::OnPopup).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::Key, tokens.bar.ink).named(page, thing))
 }
 
 /// The one main tile key in a dialog or pop-up card, in the bar's ink.
 pub(crate) fn main_key(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl(page, thing), KeyKind::MainOnPopup).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.bar.fill).named(page, thing))
+	let words: SharedString = words.into();
+	Key::new(ctl(page, thing), KeyKind::MainOnPopup).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.bar.fill).named(page, thing))
 }
 
 /// A red confirmation tile key in a dialog or pop-up card.
 pub(crate) fn danger_key(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl(page, thing), KeyKind::DangerOnPopup).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.bar.fill).named(page, thing))
+	let words: SharedString = words.into();
+	Key::new(ctl(page, thing), KeyKind::DangerOnPopup).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.bar.fill).named(page, thing))
 }
 
 /// Bar-dark icon key for use inside dialogs and pop-up cards.

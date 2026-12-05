@@ -43,7 +43,7 @@ pub(crate) const RULES_APART: f32 = DITHER_BAND;
 pub(crate) const RULES_CHROME: f32 = RULES_TOP + 2. * RULES_WELL_PAD + RULES_APART;
 
 /// A rule chip's remove key, the padding above and below it, and the gap between two chips.
-const RULE_REMOVE: f32 = 22.;
+const RULE_REMOVE: f32 = 24.;
 const RULE_PAD_Y: f32 = 4.;
 const RULE_GAP: f32 = 6.;
 
@@ -471,7 +471,7 @@ fn pointed_chip(model: &CheatSheetModel, view: &SheetStudioView, pointed: &Point
 	let label = format!("Pointing at {}", pointed_label(&pointed.region, view.pages_of(pointed.region.n)));
 	let clear_page = model.page.clone();
 	let clear_btn = Key::new(ctl(PAGE, "pointed-clear"), KeyKind::Flat)
-		.size(px(22.))
+		.size(px(24.))
 		.justify_center()
 		.tip("Don't send the part you pointed at")
 		.child(Icon::new(IconName::Close).size(px(12.)).text_color(tokens.text.two))

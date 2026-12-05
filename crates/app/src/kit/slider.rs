@@ -10,8 +10,8 @@ use std::rc::Rc;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-	AnyElement, App, Bounds, Div, ElementId, Entity, EntityId, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, SharedString, Stateful, TestSupportExt as _,
-	Window, canvas, div, fill, point, px, relative, size,
+	AnyElement, App, Bounds, Div, ElementId, Entity, EntityId, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role as A11yRole, SharedString, Stateful,
+	TestSupportExt as _, Window, canvas, div, fill, point, px, relative, size,
 };
 
 use crate::kit::{ctl, focus, reg};
@@ -38,13 +38,17 @@ pub(crate) struct DiscreteSliderSpec {
 	/// Namespace for stop cell ids (`ctl:<cell_page>:<cell_prefix>-<i>`).
 	pub(crate) cell_page: &'static str,
 	pub(crate) cell_prefix: SharedString,
+	/// Accessible name for screen readers (for example `"Text size"` or `"Effort"`).
+	pub(crate) label: SharedString,
+	/// Human-readable current value announced by screen readers (for example `"100%"` or `"High"`).
+	pub(crate) value_text: SharedString,
 	pub(crate) count: usize,
 	pub(crate) active_idx: usize,
 	pub(crate) filled: Hsla,
 	pub(crate) empty: Hsla,
 	pub(crate) show_ticks: bool,
-	/// Whether each stop cell takes its own tab focus (`true` on Settings, `false` inside a
-	/// keyboard-managed popover where Left/Right step the slider directly).
+	/// Whether the slider takes Tab focus and handles Left/Right/Up/Down/Home/End directly
+	/// (`true` on Settings, `false` inside a keyboard-managed popover where the popover owns keys).
 	pub(crate) focus_cells: bool,
 	/// Generation counter; bumping it (e.g., on popup reopen) clears drag state and places the
 	/// thumb at rest immediately without sliding from a previous open.
@@ -168,11 +172,11 @@ fn track_canvas(draw: TrackDraw, bounds_cell: Rc<Cell<Bounds<Pixels>>>) -> AnyEl
 	.into_any_element()
 }
 
-fn stop_cells(spec: &DiscreteSliderSpec, count: usize, drag: &Entity<SliderDrag>, parent: EntityId, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+fn stop_cells(spec: &DiscreteSliderSpec, count: usize, drag: &Entity<SliderDrag>, parent: EntityId) -> Vec<AnyElement> {
 	let spans = count.saturating_sub(1) as f32;
 	(0..count)
 		.map(|i| {
-			let (on_click_pick, on_key_pick) = (spec.on_pick.clone(), spec.on_pick.clone());
+			let on_click_pick = spec.on_pick.clone();
 			let (d_click, d_hover) = (drag.clone(), drag.clone());
 			let id = ctl(spec.cell_page, &format!("{}-{i}", spec.cell_prefix));
 			// Voronoi-aligned widths (half-width ends, full-width interior) so cell hit/hover zones
@@ -184,8 +188,8 @@ fn stop_cells(spec: &DiscreteSliderSpec, count: usize, drag: &Entity<SliderDrag>
 			} else {
 				div().w(relative(1.0 / spans))
 			};
-			let seg = cell
-				.id(id.clone())
+			cell
+				.id(id)
 				.h_full()
 				.cursor_pointer()
 				.on_hover(move |over, _, cx| {
@@ -214,22 +218,8 @@ fn stop_cells(spec: &DiscreteSliderSpec, count: usize, drag: &Entity<SliderDrag>
 					}
 					cx.notify(parent);
 				})
-				.when(spec.focus_cells, |seg| {
-					seg.on_key_down(move |event: &KeyDownEvent, window, cx| {
-						let next = match event.keystroke.key.as_str() {
-							"left" | "down" => Some(i.saturating_sub(1)),
-							"right" | "up" => Some((i + 1).min(count - 1)),
-							"enter" | "space" => Some(i),
-							_ => None,
-						};
-						if let Some(idx) = next {
-							cx.stop_propagation();
-							on_key_pick(idx, window, cx);
-						}
-					})
-				})
-				.test_support();
-			if spec.focus_cells { focus::take(seg, &id, px(0.), window, cx).into_any_element() } else { seg.into_any_element() }
+				.test_support()
+				.into_any_element()
 		})
 		.collect()
 }
@@ -334,8 +324,9 @@ fn wire_drag(track: Stateful<Div>, host: DragHost) -> Stateful<Div> {
 		})
 }
 
-/// Interactive discrete slider with `24 px` hit height, smooth click/arrow glide, hover/press
-/// response, and live pointer drag tracking.
+/// Interactive discrete slider with `28 px` hit height, single Tab stop (`Role::Slider` with
+/// Left/Right/Up/Down/Home/End keyboard steps), smooth click/arrow glide, hover/press response,
+/// and live pointer drag tracking.
 pub(crate) fn discrete_slider(spec: DiscreteSliderSpec, window: &mut Window, cx: &mut App) -> AnyElement {
 	let count = spec.count.max(1);
 	let saved_idx = spec.active_idx.min(count - 1);
@@ -372,11 +363,48 @@ pub(crate) fn discrete_slider(spec: DiscreteSliderSpec, window: &mut Window, cx:
 	};
 	let canvas_el = track_canvas(draw, bounds_cell.clone());
 	let parent = window.current_view();
-	let stops = stop_cells(&spec, count, &drag, parent, window, cx);
-	let track = div().id(reg(&spec.region)).relative().w_full().h(px(24.)).cursor_pointer();
-	wire_drag(track, DragHost { drag, bounds: bounds_cell, on_pick: spec.on_pick, count, saved_idx, parent })
+	let stops = stop_cells(&spec, count, &drag, parent);
+	let slider_id = ctl(spec.cell_page, &spec.cell_prefix);
+	let on_key_pick = spec.on_pick.clone();
+	let slider_ctl = div()
+		.id(slider_id.clone())
+		.relative()
+		.size_full()
+		.role(A11yRole::Slider)
+		.aria_label(spec.label)
+		.aria_numeric_value(shown_idx as f64)
+		.aria_min_numeric_value(0.)
+		.aria_max_numeric_value(count.saturating_sub(1) as f64)
+		.aria_numeric_value_step(1.)
+		.aria_value(spec.value_text)
+		.when(spec.focus_cells, |el| {
+			el.on_key_down(move |event: &KeyDownEvent, window, cx| {
+				let next = match event.keystroke.key.as_str() {
+					"left" | "down" => Some(shown_idx.saturating_sub(1)),
+					"right" | "up" => Some((shown_idx + 1).min(count - 1)),
+					"home" => Some(0),
+					"end" => Some(count - 1),
+					_ => None,
+				};
+				if let Some(idx) = next {
+					cx.stop_propagation();
+					if idx != shown_idx {
+						on_key_pick(idx, window, cx);
+					}
+				}
+			})
+		})
 		.child(canvas_el)
 		.child(h_flex().size_full().children(stops))
+		.test_support();
+	let slider_el = if spec.focus_cells {
+		focus::take(slider_ctl, &slider_id, px(0.), window, cx).into_any_element()
+	} else {
+		slider_ctl.into_any_element()
+	};
+	let track = div().id(reg(&spec.region)).relative().w_full().h(px(28.)).cursor_pointer();
+	wire_drag(track, DragHost { drag, bounds: bounds_cell, on_pick: spec.on_pick, count, saved_idx, parent })
+		.child(slider_el)
 		.test_support()
 		.into_any_element()
 }

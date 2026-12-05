@@ -202,7 +202,8 @@ fn row(
 	let parts: Vec<AnyElement> = [lead.into_any_element(), words.into_any_element()].into_iter().chain(word).collect();
 
 	if open {
-		return open_choice_plate(page, at, &thing, (picked, walked), parts, window, cx);
+		let a11y_label = format!("{}, {label}", letter(at));
+		return open_choice_plate(page, at, (&thing, &a11y_label), (picked, multi, walked), parts, window, cx);
 	}
 
 	let tokens = &cx.look().tokens;
@@ -234,8 +235,8 @@ fn row(
 fn open_choice_plate(
 	page: &Entity<LessonPage>,
 	at: usize,
-	thing: &str,
-	(picked, walked): (bool, bool),
+	(thing, a11y_label): (&str, &str),
+	(picked, multi, walked): (bool, bool, bool),
 	parts: Vec<AnyElement>,
 	window: &mut Window,
 	cx: &mut App,
@@ -278,8 +279,13 @@ fn open_choice_plate(
 	};
 	let (enter, leave, down, up, up_out) = (set(|p| p.over = true), set(|p| p.over = false), set(|p| p.held = true), set(|p| p.held = false), set(|p| p.held = false));
 	let page = page.clone();
+	let role = if multi { gpui_kit::Role::CheckBox } else { gpui_kit::Role::Button };
+	let toggled = if picked { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False };
 	let outer = div()
 		.id(id.clone())
+		.role(role)
+		.aria_label(a11y_label.to_owned())
+		.aria_toggled(toggled)
 		.w_full()
 		.flex_1()
 		.flex()
