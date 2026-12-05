@@ -10,7 +10,7 @@ use std::sync::{Arc, LazyLock};
 use gpui_kit::base::{ElementExt as _, SelectableText};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyView, App, Context, Div, ElementId, Font, FontFeatures, FontStyle, Hsla, Pixels, ShapedLine, SharedString, TestSupportExt as _, TextRun, Window, div, font, relative};
+use gpui_kit::{AnyElement, AnyView, App, Bounds, Context, Div, ElementId, Font, FontFeatures, FontStyle, Hsla, Pixels, ShapedLine, SharedString, TestSupportExt as _, TextRun, Window, div, font, point, px, relative};
 
 use crate::look::ActiveLook as _;
 use crate::look::tokens::{Tokens, TypeRole, TypeScale};
@@ -120,6 +120,18 @@ impl Role {
 	}
 }
 
+/// Where a cut label's full-text hover tooltip opens so it never covers neighboring controls.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum TipPlace {
+	/// Default GPUI tooltip placement under the pointer.
+	#[default]
+	Default,
+	/// Above the truncated label, capped to its own width so buttons to its right stay clear.
+	AboveWithin,
+	/// To the left of a right-docked panel row (falling back to `AboveWithin` when narrow).
+	LeftOfRow,
+}
+
 #[derive(IntoElement)]
 pub(crate) struct Words {
 	text: SharedString,
@@ -138,6 +150,8 @@ pub(crate) struct Words {
 	selectable: bool,
 	/// Keeps the 100% unscaled role size even when the user zooms text with ⌘+ / ⌘-.
 	fixed: bool,
+	/// Placement of the cut-text hover tooltip.
+	tip_place: TipPlace,
 }
 
 /// How a line meets the end of its room.
@@ -156,7 +170,7 @@ enum Fit {
 
 impl Words {
 	pub(crate) fn new(text: impl Into<SharedString>, role: Role, color: Hsla) -> Words {
-		Words { text: text.into(), role, color, name: None, fit: Fit::Own, struck: false, medium: false, slant: None, selectable: false, fixed: false }
+		Words { text: text.into(), role, color, name: None, fit: Fit::Own, struck: false, medium: false, slant: None, selectable: false, fixed: false, tip_place: TipPlace::Default }
 	}
 
 	pub(crate) fn named(mut self, page: &str, thing: &str) -> Words {
@@ -216,6 +230,12 @@ impl Words {
 	/// Keeps the role's 100% size even when text size is zoomed, for fixed chrome like the top bar.
 	pub(crate) fn fixed(mut self) -> Words {
 		self.fixed = true;
+		self
+	}
+
+	/// Places a cut label's hover tooltip cleanly away from adjacent buttons.
+	pub(crate) fn tip_place(mut self, place: TipPlace) -> Words {
+		self.tip_place = place;
 		self
 	}
 
@@ -390,7 +410,7 @@ impl RenderOnce for Words {
 					Fit::Own | Fit::Wraps => None,
 				};
 				match lines {
-					Some(lines) => full_on_hover(line, (full, self.role, self.fixed, lines), &name, window, cx).test_support().into_any_element(),
+					Some(lines) => full_on_hover(line, (full, self.role, self.medium, self.fixed, lines, self.tip_place), &name, window, cx).test_support().into_any_element(),
 					None => line.test_support().into_any_element(),
 				}
 			}
@@ -402,14 +422,89 @@ impl RenderOnce for Words {
 
 /// Shows the whole of words cut to `lines` lines in a tooltip, as the Tauri app's hover titles
 /// do, but only when they are cut: the words are measured against the room they were given.
-fn full_on_hover(line: gpui_kit::Stateful<Div>, (full, role, fixed, lines): (SharedString, Role, bool, usize), name: &str, window: &mut Window, cx: &mut App) -> gpui_kit::Stateful<Div> {
-	let cut = window.use_keyed_state(ElementId::Name(format!("cut-seen:{name}").into()), cx, |_, _| Rc::new(Cell::new(false))).read(cx).clone();
+fn full_on_hover(
+	line: gpui_kit::Stateful<Div>,
+	(full, role, medium, fixed, lines, place): (SharedString, Role, bool, bool, usize, TipPlace),
+	name: &str,
+	window: &mut Window,
+	cx: &mut App,
+) -> gpui_kit::Stateful<Div> {
+	let cut_bounds = window.use_keyed_state(ElementId::Name(format!("cut-seen:{name}").into()), cx, |_, _| Rc::new(Cell::new(None::<Bounds<Pixels>>))).read(cx).clone();
 	// Cached O(1) text width measured once here so `on_prepaint` only compares two floats.
-	let text_w = line_width(&full, role, false, fixed, window, cx);
-	let (seen, tip) = (cut.clone(), full);
-	line.on_prepaint(move |bounds, _, _| seen.set(text_w > bounds.size.width * lines as f32 + gpui_kit::px(0.5))).tooltip(move |window, cx| {
-		if cut.get() { Tooltip::new(tip.clone()).build(window, cx) } else { AnyView::from(cx.new(|_| NoTip)) }
+	let text_w = line_width(&full, role, medium, fixed, window, cx);
+	let (seen, tip) = (cut_bounds.clone(), full);
+	line.on_prepaint(move |bounds, _, _| seen.set((text_w > bounds.size.width * lines as f32 + px(0.5)).then_some(bounds))).tooltip(move |window, cx| {
+		let Some(anchor) = cut_bounds.get() else {
+			return AnyView::from(cx.new(|_| NoTip));
+		};
+		match place {
+			TipPlace::Default => Tooltip::new(tip.clone()).build(window, cx),
+			TipPlace::AboveWithin | TipPlace::LeftOfRow => AnyView::from(cx.new(|_| PlacedTip { text: tip.clone(), anchor, place })),
+		}
 	})
+}
+
+/// Anchored cut-text tooltip positioned relative to the truncated label's bounds so it never
+/// covers neighboring action buttons (`Copy name` in Files, `Checking facts` / `Stop` in Activity).
+struct PlacedTip {
+	text: SharedString,
+	anchor: Bounds<Pixels>,
+	place: TipPlace,
+}
+
+impl Render for PlacedTip {
+	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+		let text_w = line_width(&self.text, Role::Ui, false, false, window, cx);
+		let tokens = &cx.look().tokens;
+		let bar = &tokens.bar;
+		let mouse = window.mouse_position();
+		// `window.rs::prepaint_tooltip` anchors a zero-sized tooltip root at `mouse + (1, 1)`.
+		let origin = point(mouse.x + px(1.), mouse.y + px(1.));
+		let viewport = window.viewport_size();
+		let gap = px(6.);
+		let edge_pad = px(8.);
+		let pad_x = px(10.);
+
+		let card = |max_w: Pixels| {
+			let w = (text_w + pad_x * 2. + px(6.)).min(max_w).max(px(40.));
+			div()
+				.id("cut-tip:card")
+				.w(w)
+				.px(pad_x)
+				.py(px(6.))
+				.rounded(tokens.radius.block)
+				.bg(bar.fill)
+				.border_2()
+				.border_color(bar.border)
+				.font_family(Role::Ui.face(tokens))
+				.font_features(Role::Ui.features())
+				.text_size(tokens.type_.ui.size)
+				.line_height(tokens.type_.ui.line)
+				.text_color(bar.ink)
+				.whitespace_normal()
+				.child(self.text.clone())
+				.test_support()
+		};
+
+		let left_room = self.anchor.left() - px(12.) - edge_pad;
+		let placed = if self.place == TipPlace::LeftOfRow && left_room >= px(180.) {
+			let max_w = left_room.min(px(320.));
+			let top = self.anchor.top().clamp(edge_pad, (viewport.height - px(48.)).max(edge_pad));
+			let right_edge = self.anchor.left() - px(12.);
+			div().absolute().right(origin.x - right_edge).top(top - origin.y).child(card(max_w))
+		} else {
+			let max_w = self.anchor.size.width.max(px(120.)).min((viewport.width - self.anchor.left() - edge_pad).max(px(120.)));
+			let dx = self.anchor.left() - origin.x;
+			if self.anchor.top() >= px(64.) {
+				let bottom_edge = self.anchor.top() - gap;
+				div().absolute().left(dx).bottom(origin.y - bottom_edge).child(card(max_w))
+			} else {
+				let top_edge = self.anchor.bottom() + gap;
+				div().absolute().left(dx).top(top_edge - origin.y).child(card(max_w))
+			}
+		};
+		div().size(px(0.)).child(placed)
+	}
 }
 
 /// A tooltip with nothing in it, for words that fit their room.

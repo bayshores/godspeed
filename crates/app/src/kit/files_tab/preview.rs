@@ -22,7 +22,7 @@ use super::rows::{PAGE, RowContext, RowMeta, file_row};
 use super::tree_model::{find_dir_node, format_file_size, full_path_for, path_breadcrumbs};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::sheet::sheet;
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, TipPlace, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::files::FilesPage;
@@ -332,7 +332,7 @@ fn folder_other_section(page: &Entity<FilesPage>, tree: &SpaceTreeData, other_fi
 						.h(px(32.))
 						.px(px(8.))
 						.gap(px(8.))
-						.child(div().flex_1().min_w_0().child(Words::new(f.name.clone(), Role::Ui, tokens.text.two).named(PAGE, &format!("insp-other-lbl-{safe}")).cut()))
+						.child(div().flex_1().min_w_0().child(Words::new(f.name.clone(), Role::Ui, tokens.text.two).named(PAGE, &format!("insp-other-lbl-{safe}")).cut().tip_place(TipPlace::AboveWithin)))
 						.child(Words::new(format_file_size(f.size), Role::Ui, tokens.text.three).named(PAGE, &format!("insp-other-sz-{safe}")))
 						.on_click(move |_, _, cx| p_sel.update(cx, |p, cx| p.select_tree_node(Some(node.clone()), cx))),
 				)

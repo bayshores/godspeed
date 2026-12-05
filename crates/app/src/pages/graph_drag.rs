@@ -169,6 +169,7 @@ impl GraphPage {
 		if let Some(cam) = next {
 			self.flight = None;
 			self.pending_flight = None;
+			self.cam_topic = None;
 			self.cam = Some(cam);
 			cx.notify();
 		}
@@ -187,6 +188,7 @@ impl GraphPage {
 		if let Some(cam) = next {
 			self.flight = None;
 			self.pending_flight = None;
+			self.cam_topic = None;
 			self.cam = Some(cam);
 			cx.notify();
 		}
@@ -283,6 +285,7 @@ impl GraphPage {
 		if let Some(cam) = panned {
 			self.flight = None;
 			self.pending_flight = None;
+			self.cam_topic = None;
 			self.cam = Some(cam);
 			cx.notify();
 		}

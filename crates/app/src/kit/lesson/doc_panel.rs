@@ -155,22 +155,33 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 		let boxes: Vec<&PageBox> = active_boxes.iter().filter(|b| b.page == page_num).collect();
 		let tokens = &cx.look().tokens;
 		let overlays = boxes.into_iter().map(|b| {
+			let x = b.x.clamp(0.0, 1.0);
+			let y = b.y.clamp(0.0, 1.0);
+			let w = b.w.clamp(0.0, 1.0 - x);
+			let h = b.h.clamp(0.0, 1.0 - y);
 			div()
 				.absolute()
-				.left(relative(b.x.clamp(0.0, 1.0)))
-				.top(relative(b.y.clamp(0.0, 1.0)))
-				.w(relative(b.w.clamp(0.0, 1.0)))
-				.h(relative(b.h.clamp(0.0, 1.0)))
+				.left(relative(x))
+				.top(relative(y))
+				.w(relative(w))
+				.h(relative(h))
 				.border_2()
 				.border_color(accent)
 				.rounded(px(4.))
 		});
 		let page_el = if let Some(picture) = picture {
+			let natural = picture.size(0);
+			let page_aspect = if natural.width.0 > 0 && natural.height.0 > 0 {
+				(natural.width.0 as f32 / natural.height.0 as f32).clamp(0.4, 2.5)
+			} else {
+				aspect.clamp(0.4, 2.5)
+			};
 			div()
 				.id(reg(&format!("doc-panel:page-{page_num}")))
 				.relative()
 				.w_full()
-				.aspect_ratio(aspect.clamp(0.4, 2.5))
+				.flex_none()
+				.aspect_ratio(page_aspect)
 				.rounded(tokens.radius.row)
 				.overflow_hidden()
 				.bg(tokens.surface.page)
@@ -182,6 +193,7 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 			div()
 				.id(reg(&format!("doc-panel:page-{page_num}")))
 				.w_full()
+				.flex_none()
 				.p(px(16.))
 				.rounded(tokens.radius.row)
 				.bg(tokens.surface.page)

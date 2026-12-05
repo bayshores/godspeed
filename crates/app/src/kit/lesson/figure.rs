@@ -121,11 +121,8 @@ pub(crate) fn visual_figure(page: &Entity<LessonPage>, fig: &VisualFigure, name:
 		}
 		VisualState::Failed => return div().into_any_element(),
 	};
-	let (disp_w, aspect) = match figure_size(&fig.svg) {
-		Some((w, Some(h))) if h > 0.0 => (w.min(640.0), w / h),
-		Some((w, None)) => (w.min(640.0), nat_w / nat_h),
-		_ => (nat_w.min(640.0), nat_w / nat_h),
-	};
+	let disp_w = figure_size(&fig.svg).map_or(nat_w, |(w, _)| w.max(nat_w)).min(640.0);
+	let aspect = (nat_w / nat_h.max(1.0)).clamp(0.25, 8.0);
 	let svg = shown_svg(&fig.svg, inks);
 	let (save_page, open_page, open_svg) = (page.clone(), page.clone(), fig.svg.clone());
 	let download = figure_key("lesson", &format!("{name}-download"), IconName::Download, "Download", tone).on_click(move |_, _, cx| {

@@ -77,6 +77,7 @@ pub(crate) fn constellation_canvas(
 	let page_up = model.page.clone();
 	let bounds_up = bounds_cell.clone();
 	let page_keys = model.page.clone();
+	let page_bounds = model.page.clone();
 
 	div()
 		.id(reg_fills(&format!("{PAGE}:canvas"), "constellation canvas fills the graph room"))
@@ -142,8 +143,16 @@ pub(crate) fn constellation_canvas(
 				})
 				.child(
 					canvas(
-						move |bounds, _, _| {
-							bounds_cell.set(bounds);
+						move |bounds, window, cx| {
+							let prev = bounds_cell.replace(bounds);
+							if (f32::from(bounds.size.width) - f32::from(prev.size.width)).abs() > 0.5
+								|| (f32::from(bounds.size.height) - f32::from(prev.size.height)).abs() > 0.5
+							{
+								let page = page_bounds.clone();
+								window.defer(cx, move |_, cx| {
+									page.update(cx, |_, cx| cx.notify());
+								});
+							}
 						},
 						move |bounds, (), window, cx| paint_constellation(&paint_state, bounds, window, cx),
 					)

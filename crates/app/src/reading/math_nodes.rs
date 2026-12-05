@@ -17,8 +17,9 @@ use gpui_kit::{AnyElement, App, ElementId, Pixels, SharedString, TestSupportExt 
 
 use super::band::{Bands, find_tone, on_band};
 use super::repair::{repair_math_for_display, transform_math_delimiters};
+use super::spans::{markdown_math_options, parse_mdast};
 use crate::kit::reg;
-use crate::math::{Formula, Laid, Placement, lay_out};
+use crate::math::{Formula, Laid, MATH_SCALE, Placement, lay_out};
 
 /// What the formulas of one text came to, by each one's place in the text, so that a text parsed
 /// again while it streams in counts every formula once.
@@ -96,6 +97,106 @@ pub(crate) fn math_line_within(id: impl Into<ElementId>, text: impl Into<SharedS
 pub(crate) fn fitted_math<T: 'static>(key: &str, text: impl Into<SharedString>, owner: WeakEntity<T>, window: &mut Window, cx: &mut App) -> gpui_kit::Div {
 	let width = column_width(ElementId::Name(format!("{key}:w").into()), window, cx);
 	div().w_full().min_w_0().child(width_sensor(width.clone(), owner)).child(math_line_within(ElementId::Name(key.to_owned().into()), text, width))
+}
+
+/// One-line tool text with inline math plus the minimum box height needed so tall formulas
+/// (2x2 matrices, stacked fractions) are never sliced vertically by `max_lines(1)`.
+pub(crate) fn one_line_math(id: impl Into<ElementId>, raw: impl Into<SharedString>, text_size: Pixels, line_height: Pixels) -> (TextView, Pixels) {
+	let id = id.into();
+	let raw = raw.into();
+	let (prepared, max_ascent_em, max_descent_em) = prepare_one_line_math(raw.as_ref());
+	let mut hasher = DefaultHasher::new();
+	id.hash(&mut hasher);
+	let owner = hasher.finish();
+	let view = with_math(TextView::markdown(id, prepared), &Arc::default(), &Arc::default(), None, owner).max_lines(1);
+	let em = f32::from(text_size) * MATH_SCALE;
+	let ts = f32::from(text_size);
+	let lh = f32::from(line_height);
+	// `TextView::max_lines(1)` centers the text's baseline inside `line_height` and clips at
+	// `line_height`. Grow `line_height` symmetrically around that baseline so tall inline formulas
+	// (2x2 matrices, fractions) fit completely inside the single line without vertical slicing.
+	let needed = if max_ascent_em > 0.0 || max_descent_em > 0.0 {
+		let above = em * max_ascent_em;
+		let below = em * max_descent_em;
+		let base_shift = ts * 0.45;
+		let for_top = 2.0 * above - base_shift;
+		let for_bottom = 2.0 * below + base_shift;
+		for_top.max(for_bottom).max(above + below + 4.0).max(lh).ceil() + 2.0
+	} else {
+		lh
+	};
+	(view, px(needed))
+}
+
+/// Flattens display math (`$$...$$`, `\[...\]`) to inline `$...$` and collapses line breaks so a
+/// one-line preview keeps its formulas on the single shown line.
+fn flatten_one_line_math(raw: &str) -> String {
+	let prepared = transform_math_delimiters(&repair_math_for_display(raw));
+	let mut out = String::with_capacity(prepared.len());
+	let mut rest = prepared.as_str();
+	while let Some(start) = rest.find("$$") {
+		out.push_str(&rest[..start]);
+		let after = &rest[start + 2..];
+		if let Some(end) = after.find("$$") {
+			out.push('$');
+			out.push_str(after[..end].trim());
+			out.push('$');
+			rest = &after[end + 2..];
+		} else {
+			out.push_str("$$");
+			rest = after;
+		}
+	}
+	out.push_str(rest);
+	out.split(['\r', '\n']).map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+fn measure_inline_math_extents(markdown: &str) -> (f32, f32) {
+	let Some(root) = parse_mdast(markdown, &markdown_math_options()) else {
+		return (0.0, 0.0);
+	};
+	let (mut max_ascent, mut max_descent) = (0.0_f32, 0.0_f32);
+	let mut stack = vec![&root];
+	while let Some(node) = stack.pop() {
+		if let markdown_ast::Node::InlineMath(math) = node
+			&& let Ok(laid) = lay_out(&math.value, Placement::Inline)
+		{
+			max_ascent = max_ascent.max(laid.ascent().max(0.0));
+			max_descent = max_descent.max(laid.descent().max(0.0));
+		}
+		if let Some(children) = node.children() {
+			stack.extend(children.iter());
+		}
+	}
+	(max_ascent, max_descent)
+}
+
+#[derive(Default)]
+struct OneLineMathCache {
+	tick: u64,
+	entries: HashMap<String, (u64, SharedString, f32, f32)>,
+}
+
+fn prepare_one_line_math(raw: &str) -> (SharedString, f32, f32) {
+	static CACHE: OnceLock<Mutex<OneLineMathCache>> = OnceLock::new();
+	let cache = CACHE.get_or_init(|| Mutex::new(OneLineMathCache::default()));
+	let mut guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
+	guard.tick = guard.tick.wrapping_add(1);
+	let tick = guard.tick;
+	if let Some((last_used, prepared, asc, desc)) = guard.entries.get_mut(raw) {
+		*last_used = tick;
+		return (prepared.clone(), *asc, *desc);
+	}
+	let flat = flatten_one_line_math(raw);
+	let (asc, desc) = measure_inline_math_extents(&flat);
+	let prepared: SharedString = flat.into();
+	if guard.entries.len() >= MAX_PREPARED_MATH
+		&& let Some(oldest) = guard.entries.iter().min_by_key(|(_, (used, ..))| *used).map(|(k, _)| k.clone())
+	{
+		guard.entries.remove(&oldest);
+	}
+	guard.entries.insert(raw.to_owned(), (tick, prepared.clone(), asc, desc));
+	(prepared, asc, desc)
 }
 
 /// Maximum cached display-prepared math strings kept across frames.

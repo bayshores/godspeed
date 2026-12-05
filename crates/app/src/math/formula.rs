@@ -9,7 +9,7 @@ use super::Laid;
 use super::paint::paint;
 
 /// KaTeX sets math 1.21 times the size of its text, so that its letters stand as tall as the text's.
-const MATH_SCALE: f32 = 1.21;
+pub(crate) const MATH_SCALE: f32 = 1.21;
 /// Smallest scale factor an overly wide inline formula shrinks to before scrolling horizontally.
 const MIN_INLINE_SCALE: f32 = 0.65;
 

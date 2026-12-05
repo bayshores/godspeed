@@ -344,3 +344,160 @@ fn whole_problem_shows_when_the_drawn_part_is_taller_than_the_folded_excerpt() {
 		assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 	}
 }
+
+#[test]
+fn homework_pdf_problem_doc_panel_and_folded_strip_render_cleanly() {
+	use std::io::Cursor;
+	use image::{ImageFormat, Rgba, RgbaImage};
+
+	// Portrait US Letter page (612x792) with crisp dark problem bars at y=[0.28..0.48], x=[0.08..0.92]
+	// and a cropped PNG of just that band (514x158, aspect ~3.25) carrying the whole page's aspect
+	// in `ProblemPiece::aspect` (matching what `gs-pdf` sends).
+	let mut full_page = RgbaImage::from_pixel(612, 792, Rgba([255, 255, 255, 255]));
+	for y in 222..380 {
+		for x in 49..563 {
+			if (y - 222) % 24 < 8 {
+				full_page.put_pixel(x, y, Rgba([20, 20, 20, 255]));
+			}
+		}
+	}
+	let mut full_bytes = Vec::new();
+	full_page.write_to(&mut Cursor::new(&mut full_bytes), ImageFormat::Png).unwrap();
+	let full_arc: Arc<[u8]> = Arc::from(full_bytes);
+
+	let crop_img = image::imageops::crop_imm(&full_page, 49, 222, 514, 158).to_image();
+	let mut crop_bytes = Vec::new();
+	crop_img.write_to(&mut Cursor::new(&mut crop_bytes), ImageFormat::Png).unwrap();
+	let crop_arc: Arc<[u8]> = Arc::from(crop_bytes);
+
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = load_arrival(&mut cx, &frame);
+	let docs = vec![LessonDocument {
+		id: SharedString::from("f_hw_portrait"),
+		name: SharedString::from("HW 3 Portrait"),
+		path: Some(SharedString::from("HW 3.pdf")),
+		pdf: true,
+		pages: Some(2),
+		aspect: Some(612.0 / 792.0),
+	}];
+	let pages = HashMap::from([
+		((SharedString::from("f_hw_portrait"), 1), full_arc.clone()),
+		((SharedString::from("f_hw_portrait"), 2), full_arc),
+	]);
+	let make_problem = |sent_after_open: bool| OpenProblem {
+		tool_call_id: SharedString::from("p_crop"),
+		number: Some(SharedString::from("1")),
+		statement: SharedString::from("Problem 1 statement."),
+		part: None,
+		piece: Some(ProblemPiece {
+			file_id: SharedString::from("f_hw_portrait"),
+			page: 1,
+			crop: [49.0 / 612.0, 222.0 / 792.0, 563.0 / 612.0, 380.0 / 792.0],
+			aspect: 612.0 / 792.0,
+			bytes: Some(crop_arc.clone()),
+			caption: SharedString::from("Page 1"),
+		}),
+		choices: None,
+		figure: None,
+		sent_after_open,
+	};
+	cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			page.set_fixture_panels(docs, pages, sample_sheet_deadlines(), Some(sample_sheet_view()), sample_stats(), cx);
+			page.set_fixture_waits(Waits::Nothing(None), cx);
+			page.set_fixture_open_problem(Some(make_problem(false)), cx);
+		});
+	});
+	settle(&mut cx, window);
+
+	// 1. Wide mode (Document panel closed): cropped image uses its natural ~3.25 ratio, not page 0.77.
+	let wide_img = cx.update_window(window, |_, window, _| window.find(reg("lesson:problem-piece-image")).bounds()).unwrap();
+	let wide_pic = headless::picture(&mut cx, window, "hw-wide-card-1500");
+	assert!(wide_img.size.width > wide_img.size.height * 2.5, "wide problem piece kept page aspect: {wide_img:?}");
+	assert!(headless::ink_in(&wide_pic, wide_img) > 500, "wide problem piece rendered blank");
+
+	// 2. Open Document panel -> narrows lesson under 1000px into open strip + shows portrait page 1.
+	click_in_sight(&mut cx, window, ctl("head", "document"));
+	settle(&mut cx, window);
+	let (strip_img, doc_page1) = cx
+		.update_window(window, |_, window, _| (window.find(reg("lesson:problem-piece-image")).bounds(), window.find(reg("doc-panel:page-1")).bounds()))
+		.unwrap();
+	let open_pic = headless::picture(&mut cx, window, "hw-doc-strip-open-1500");
+	assert!(strip_img.size.width > strip_img.size.height * 2.5, "strip problem piece stretched vertically: {strip_img:?}");
+	assert!(headless::ink_in(&open_pic, strip_img) > 500, "strip problem piece rendered blank when Document panel opened");
+	let page_ratio = f32::from(doc_page1.size.height) / f32::from(doc_page1.size.width).max(1.0);
+	assert!((page_ratio - 792.0 / 612.0).abs() < 0.08, "doc-panel:page-1 shrank out of portrait aspect (ratio {page_ratio:.2}, bounds {doc_page1:?})");
+	let open_breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide, false);
+	assert!(open_breaches.is_empty(), "open strip + doc panel breaches:\n{}", open_breaches.join("\n"));
+
+	// 3. Folded strip mode (`sent_after_open = true`) beside Document panel still draws crisp ink.
+	cx.update(|cx| page.update(cx, |p, cx| p.set_fixture_open_problem(Some(make_problem(true)), cx)));
+	settle(&mut cx, window);
+	let folded_strip = cx.update_window(window, |_, window, _| window.find(reg("lesson:problem-strip")).bounds()).unwrap();
+	let folded_img = cx.update_window(window, |_, window, _| window.find(reg("lesson:problem-piece-image")).bounds()).unwrap();
+	let visible_crop = folded_img.intersect(&folded_strip);
+	let folded_pic = headless::picture(&mut cx, window, "hw-doc-strip-folded-1500");
+	assert!(visible_crop.size.height >= px(40.), "folded strip hid the cropped problem image: {visible_crop:?}");
+	assert!(headless::ink_in(&folded_pic, visible_crop) > 500, "folded strip problem piece rendered blank");
+}
+
+#[test]
+fn collapsed_answered_matrix_and_svg_right_edge_render_unclipped() {
+	use crate::derive::lesson::Verdict;
+	use crate::pages::lesson::AnsweredBlock;
+	use crate::records::lesson_sheets::VisualFigure;
+
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = load_arrival(&mut cx, &frame);
+	let svg_clip = r##"<svg width="360" height="140" viewBox="0 0 360 140" xmlns="http://www.w3.org/2000/svg"><line x1="20" y1="70" x2="260" y2="70" stroke="var(--ink)" stroke-width="2"/><text x="245" y="75" font-size="16" fill="var(--ink)">E₃ = span{(-1, 1)}</text></svg>"##;
+	cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			page.set_fixture_waits(Waits::Nothing(None), cx);
+			page.set_fixture_open_problem(None, cx);
+			let blocks = std::rc::Rc::make_mut(&mut page.blocks);
+			blocks.clear();
+			blocks.push(Block::Answered(AnsweredBlock {
+				tool_call_id: SharedString::from("q_mat"),
+				question: SharedString::from(r"Find the eigenvalues of $A = \begin{pmatrix} 4 & 1 \\ -1 & 2 \end{pmatrix}$."),
+				options: Vec::new(),
+				answer_text: Some(SharedString::from(r"$\lambda = 3$")),
+				right_text: None,
+				typed_answer: None,
+				typed_right: None,
+				dont_know: false,
+				verdict: Some(Verdict::Right),
+				thinking: None,
+			}));
+			blocks.push(Block::Visual(VisualFigure {
+				tool_call_id: SharedString::from("v_clip"),
+				svg: SharedString::from(svg_clip),
+				failed: None,
+			}));
+		});
+	});
+	settle(&mut cx, window);
+	let (row_b, clip_b, fig_b, math_boxes) = cx
+		.update_window(window, |_, window, _| {
+			let row = window.find(reg("lesson:answered-0")).bounds();
+			let clip = window.find(reg("clip:lesson:answered-0-q")).bounds();
+			let fig = window.find(reg("lesson:visual-1-image")).bounds();
+			let maths: Vec<_> = window
+				.elements()
+				.into_iter()
+				.filter(|el| el.path().last().is_some_and(|id| id.to_string() == "txt:math"))
+				.map(|el| el.bounds())
+				.filter(|b| b.top() >= row.top() - px(4.) && b.bottom() <= row.bottom() + px(24.) && b.left() < clip.right())
+				.collect();
+			(row, clip, fig, maths)
+		})
+		.unwrap();
+	let _ = headless::picture(&mut cx, window, "matrix-and-svg-unclipped-1500");
+	assert!(!math_boxes.is_empty(), "expected at least one inline math box in collapsed answered row");
+	for mb in &math_boxes {
+		assert!(mb.top() >= clip_b.top() - px(1.) && mb.bottom() <= clip_b.bottom() + px(1.), "collapsed matrix {mb:?} clipped vertically by {clip_b:?}");
+		assert!(mb.top() >= row_b.top() - px(1.) && mb.bottom() <= row_b.bottom() + px(1.), "collapsed matrix {mb:?} overflowed row {row_b:?}");
+	}
+	assert!(fig_b.size.width > px(360.), "teacher SVG with right-edge label did not expand beyond 360px: {fig_b:?}");
+	let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide, false);
+	assert!(breaches.is_empty(), "matrix + SVG lesson breaches:\n{}", breaches.join("\n"));
+}

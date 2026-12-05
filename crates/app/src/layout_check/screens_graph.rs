@@ -191,6 +191,9 @@ pub(super) fn graph_screens_and_interactions_pass_at_all_four_widths() {
 		let note_id = ctl("graph", "topic-note-open");
 		let has_note_btn = cx.update_window(window, |_, window, _| window.elements().iter().any(|el| el.path().last() == Some(&note_id))).unwrap();
 		assert!(has_note_btn, "topic pane with a vault note must render the topic-note-open button ({class:?})");
+		if (width - 1500.).abs() < 1. {
+			assert_picked_topic_framed(&mut cx, &frame, "t_bayes", "small-graph-1500");
+		}
 
 		// Open Fact pane from topic moon.
 		cx.update(|cx| {
@@ -498,6 +501,17 @@ fn graph_large_space_is_compact_and_renders_cleanly() {
 		let _ = headless::picture(&mut cx, window, "graph-large-45-zoomed-1500");
 	}
 
+	// Picking a topic on the 45-topic graph must frame that cluster cleanly above the bottom slip,
+	// never flying off into empty void with 0 topics / 0 facts in view.
+	cx.update(|cx| {
+		let graph = frame.read(cx).graph().clone();
+		graph.update(cx, |g, cx| g.pick_topic(Some("t_03".into()), cx));
+	});
+	settle_flight(&mut cx, window);
+	check_settled(&mut cx, window, &frame, crate::look::compose::Width::Wide, "graph-large-45-pick-topic");
+	assert_picked_topic_framed(&mut cx, &frame, "t_03", "large-45-graph-1500");
+	let _ = headless::picture(&mut cx, window, "graph-large-45-pick-topic-1500");
+
 	// Narrow 640px check ensures foot bar counts and zoom controls never overlap or clip.
 	let (mut cx_n, window_n, frame_n) = open_in(size(px(640.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), place);
 	cx_n.update(|cx| {
@@ -508,4 +522,27 @@ fn graph_large_space_is_compact_and_renders_cleanly() {
 	if pictures {
 		let _ = headless::picture(&mut cx_n, window_n, "graph-large-45-narrow-640");
 	}
+}
+
+fn assert_picked_topic_framed(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, topic_id: &str, label: &str) {
+	cx.update(|cx| {
+		let g = frame.read(cx).graph().read(cx);
+		let cam = g.cam.expect("graph camera settled");
+		let scene = g.last_scene.borrow();
+		let s = scene.as_ref().expect("graph rendered a scene");
+		let cluster = s.sky.clusters.iter().find(|c| c.topic_id.as_str() == topic_id).expect("picked cluster exists");
+		let proj = crate::derive::graph::project(cam, s.frame);
+		let (sx, sy) = proj.screen(cluster.cx, cluster.cy);
+		assert!(
+			sx > 20. && sx < s.frame.w - 20. && sy > 20. && sy < s.frame.h - 20.,
+			"{label}: picked cluster {topic_id} projected outside visible canvas: ({sx:.1}, {sy:.1}) in {}x{} (cam={cam:?})",
+			s.frame.w,
+			s.frame.h,
+		);
+		let facts = g.data.ready().expect("graph data ready");
+		let by_id: HashMap<&str, &GraphFactRecord> = facts.facts.iter().map(|f| (f.id.as_ref(), f)).collect();
+		let fig_places = Some(&s.figures.places);
+		let in_view = crate::derive::graph_figures::count_in_view(&s.sky, crate::derive::graph::view_rect(cam, s.frame, 0.), &by_id, fig_places);
+		assert!(in_view.topics >= 1 && in_view.facts >= 1, "{label}: picked cluster {topic_id} had empty in_view {in_view:?}");
+	});
 }

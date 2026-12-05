@@ -504,4 +504,27 @@ mod tests {
 		assert!(same_words("Bayes' rule", "bayes' rule."));
 		assert!(!same_words("Bayes' rule", "P(A|B) = P(B|A)P(A)/P(B)."));
 	}
+
+	#[test]
+	fn cam_on_topic_frames_chosen_cluster_inside_short_post_slip_sky() {
+		// Reproduces a large multi-cluster sky where opening the bottom slip shortens the canvas
+		// (changing `scale` and `sky_w`/`sky_h`), verifying `cam_on_topic` always projects the
+		// chosen cluster cleanly inside the visible viewport.
+		let (w, h) = (1436.0_f32, 480.0_f32);
+		let sky_w = 1900.0_f32;
+		let sky_h = 1100.0_f32;
+		let scale = (w / sky_w).min(h / sky_h);
+		let frame = CamFrame { w, h, scale, sky_w, sky_h };
+		let nn = 22.0_f32;
+		let z_max = top_zoom(nn, frame);
+
+		for &(cx, cy, r) in &[(160.0_f32, 160.0_f32, 55.0_f32), (950.0, 550.0, 68.0), (1740.0, 940.0, 60.0)] {
+			let cam = cam_on_topic((cx, cy), r, cy - r, 1, frame, (nn, z_max));
+			let proj = project(cam, frame);
+			let (sx, sy) = proj.screen(cx, cy);
+			assert!(sx >= 0.0 && sx <= w, "cluster ({cx},{cy}) projected off-screen horizontally: sx={sx}, w={w}, cam={cam:?}");
+			assert!(sy >= 0.0 && sy <= h, "cluster ({cx},{cy}) projected off-screen vertically: sy={sy}, h={h}, cam={cam:?}");
+			assert!(cam.z >= 1.0 && cam.z <= z_max + 1e-4, "zoom out of bounds: {cam:?}, z_max={z_max}");
+		}
+	}
 }

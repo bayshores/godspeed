@@ -20,7 +20,7 @@ use crate::kit::focus;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pane::{KEY_STEP, OnResize, PaneBounds, PaneDrag, clamp_width};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, TipPlace, Words};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::motion::{self, Travel};
@@ -337,7 +337,7 @@ fn drawer_quick_bar(drawer: &Entity<FileTreeDrawerPage>, node: &crate::records::
 		.p(px(12.))
 		.gap(px(8.))
 		.bg(bar.card)
-		.child(Words::new(rel_display, Role::Ui, bar.ink).named(DRAWER_PAGE, "sel-path").cut())
+		.child(Words::new(rel_display, Role::Ui, bar.ink).named(DRAWER_PAGE, "sel-path").cut().tip_place(TipPlace::AboveWithin))
 		.child(
 			h_flex()
 				.w_full()

@@ -9,5 +9,5 @@ mod layout;
 mod paint;
 
 pub(crate) use fonts::register;
-pub(crate) use formula::Formula;
+pub(crate) use formula::{Formula, MATH_SCALE};
 pub(crate) use layout::{Laid, Placement, lay_out};

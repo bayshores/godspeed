@@ -445,3 +445,51 @@ fn the_files_tab_is_marked_new_until_its_page_is_seen() {
 		assert!(!new_mark(&mut cx), "the Files tab is still marked new on {} after its page was seen", page.name());
 	}
 }
+
+#[test]
+fn files_tree_hover_tooltip_does_not_cover_copy_name_or_more_buttons() {
+	let now_ms = clock::now_ms();
+	let mut tree = sample_tree_data();
+	if let TreeNode::Dir(dir) = &mut tree.tree[0]
+		&& let TreeNode::File(f) = &mut dir.children[1]
+	{
+		f.name = "Lecture 2 - Conditional Independence and Total Probability Proofs.md".into();
+		f.rel_path = "Lectures/Lecture 2 - Conditional Independence and Total Probability Proofs.md".into();
+	}
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(now_ms), Place::Space { id: SPACE_ID.into(), page: SpacePage::Files });
+	let page = cx.update(|cx| frame.read(cx).files().clone());
+	cx.update(|cx| {
+		page.update(cx, |p, cx| {
+			p.set_fixture(SPACE_ID.into(), sample_files_data(now_ms), tree, Some(sample_markdown_preview()), cx);
+			p.set_view_mode(FilesViewMode::Folders, cx);
+		})
+	});
+	settle(&mut cx, window);
+	click_in_sight(&mut cx, window, ctl("files", "tree-row-linked-Lectures"));
+	settle(&mut cx, window);
+	let safe_long = "linked-Lectures-Lecture-2---Conditional-Independence-and-Total-Probability-Proofs-md";
+	click_in_sight(&mut cx, window, ctl("files", &format!("tree-row-{safe_long}")));
+	settle(&mut cx, window);
+
+	let (lbl_bounds, copy_bounds, more_bounds) = cx
+		.update_window(window, |_, window, _| {
+			let lbl = window.find(ElementId::Name(format!("cut:files:tree-lbl-{safe_long}").into())).bounds();
+			let copy = window.find(ctl("files", "insp-copy-name")).bounds();
+			let more = window.find(ctl("files", &format!("tree-more-{safe_long}"))).bounds();
+			(lbl, copy, more)
+		})
+		.unwrap();
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: lbl_bounds.center(), ..Default::default() }), cx);
+	})
+	.unwrap();
+	cx.background_executor.advance_clock(Duration::from_secs(2));
+	cx.run_until_parked();
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+
+	let tip = cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("cut-tip:card".into())).map(|e| e.bounds())).unwrap().expect("truncated tree filename showed no tooltip");
+	let _ = headless::picture(&mut cx, window, "files-hover-tip-1500");
+	assert!(!tip.intersects(&copy_bounds), "Files hover tooltip {tip:?} covered Copy name button {copy_bounds:?}");
+	assert!(!tip.intersects(&more_bounds), "Files hover tooltip {tip:?} covered row More button {more_bounds:?}");
+	assert!(tip.right() <= lbl_bounds.right() + px(2.), "Files hover tooltip {tip:?} spilled past label {lbl_bounds:?}");
+}

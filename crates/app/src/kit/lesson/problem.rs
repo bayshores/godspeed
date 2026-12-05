@@ -263,12 +263,20 @@ fn problem_body(problem: &OpenProblem, printed: bool, column: TextColumn<'_>, pa
 		&& let Some(picture) = picture_on(bytes, printed, well, cx)
 	{
 		let tokens = &cx.look().tokens;
-		let aspect = piece.aspect.clamp(0.4, 3.0);
+		// Size the box to the cropped piece's own pixels, not the whole page's aspect, so
+		// `ObjectFit::Contain` does not center a wide strip below a narrow strip's viewport.
+		let natural = picture.size(0);
+		let aspect = if natural.width.0 > 0 && natural.height.0 > 0 {
+			(natural.width.0 as f32 / natural.height.0 as f32).clamp(0.25, 16.0)
+		} else {
+			piece.aspect.clamp(0.4, 3.0)
+		};
 		return v_flex()
 			.id(reg("lesson:problem-piece"))
 			.w_full()
+			.flex_none()
 			.gap(px(8.))
-			.child(div().id(reg("lesson:problem-piece-image")).w_full().aspect_ratio(aspect).rounded(tokens.radius.row).overflow_hidden().child(img(ImageSource::Render(picture)).size_full()).test_support())
+			.child(div().id(reg("lesson:problem-piece-image")).w_full().flex_none().aspect_ratio(aspect).rounded(tokens.radius.row).overflow_hidden().child(img(ImageSource::Render(picture)).size_full()).test_support())
 			.child(Words::new(piece.caption.clone(), Role::Ui, tokens.text.three).named("lesson", "problem-piece-caption"))
 			.test_support()
 			.into_any_element();

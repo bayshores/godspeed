@@ -21,7 +21,7 @@ use crate::kit::files_in::{DropSpec, drop_zone};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuItem};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, TipPlace, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::files_cache::CachedFlatTree;
@@ -182,7 +182,7 @@ fn tree_root_bar(page: &'static str, name: &str, has_dirs: bool, any_expanded: b
 				.min_w_0()
 				.h(tokens.size.bar_key)
 				.px(px(6.))
-				.child(Words::new(name.to_owned(), Role::Key, tokens.text.one).named(page, "tree-root").cut())
+				.child(Words::new(name.to_owned(), Role::Key, tokens.text.one).named(page, "tree-root").cut().tip_place(TipPlace::AboveWithin))
 				.on_click(move |_, window, cx| on_sel(None, window, cx)),
 		)
 		.child(new_btn)
@@ -316,7 +316,7 @@ fn tree_row(env: TreeRowEnv<'_>, row: &FlatTreeRow, selected: bool, window: &mut
 			.corner(tokens.radius.key)
 			.selected(selected)
 			.child(lead_icon)
-			.child(div().flex_1().min_w_0().child(Words::new(row.node.name().to_owned(), Role::Ui, text_color).named(page, &format!("tree-lbl-{safe_id}")).cut()))
+			.child(div().flex_1().min_w_0().child(Words::new(row.node.name().to_owned(), Role::Ui, text_color).named(page, &format!("tree-lbl-{safe_id}")).cut().tip_place(TipPlace::AboveWithin)))
 			.on_click(move |_, window, cx| {
 				if let TreeNode::Dir(dir) = &node_click {
 					on_tog(dir.rel_path.clone(), window, cx);

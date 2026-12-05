@@ -8,7 +8,7 @@ use gpui_kit::{Context, SharedString, Window};
 
 use super::graph::{CachedScene, GraphPage};
 use super::graph_drag::apply_scene_overrides;
-use crate::derive::graph::{Cam, CamFrame, InView, ZOOM_STEP, between_cam, cam_on_topic, ease_out_cubic, home_cam, is_near, pitch_of, top_zoom, view_rect, zoom_centered, zoomed};
+use crate::derive::graph::{Cam, CamFrame, InView, ZOOM_STEP, between_cam, cam_on_topic, clamp_cam, ease_out_cubic, home_cam, is_near, pitch_of, top_zoom, view_rect, zoom_centered, zoomed};
 use crate::derive::graph_figures::{Figures, count_in_view};
 use crate::derive::graph_layout::Sky;
 use crate::records::graph::GraphTopicLink;
@@ -17,10 +17,11 @@ use crate::records::graph::GraphTopicLink;
 pub(crate) const FLIGHT_MS: u64 = 300;
 
 /// Active camera flight interpolation.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct CameraFlight {
 	pub(crate) from: Cam,
 	pub(crate) to: Cam,
+	pub(crate) target: Option<PendingFlight>,
 	pub(crate) started: Instant,
 }
 
@@ -41,23 +42,45 @@ impl GraphPage {
 		*self.last_scene.borrow_mut() = Some(Rc::clone(&effective));
 
 		let frame = effective.frame;
+		let frame_changed = self.cam_frame != Some(frame);
+		self.cam_frame = Some(frame);
+		let z_max = top_zoom(effective.nn, frame);
 		if let Some(pending) = self.pending_flight.take() {
-			let target = match pending {
-				PendingFlight::Whole => Some(home_cam(frame)),
-				PendingFlight::Topic(topic_id) => topic_target(&effective, &topic_id),
-			};
+			let target = resolve_target(&effective, &pending);
 			if let Some(target) = target {
-				let from = self.cam.unwrap_or_else(|| home_cam(frame));
+				self.cam_topic = match &pending {
+					PendingFlight::Topic(id) => Some(id.clone()),
+					PendingFlight::Whole => None,
+				};
+				let from = self.cam.map_or_else(|| home_cam(frame), |c| if frame_changed { clamp_cam(c, frame, z_max) } else { c });
 				if cx.reduce_motion() || same_cam(from, target) {
 					self.cam = Some(target);
 					self.flight = None;
 				} else {
-					self.flight = Some(CameraFlight { from, to: target, started: cx.background_executor().now() });
+					self.flight = Some(CameraFlight { from, to: target, target: Some(pending), started: cx.background_executor().now() });
 				}
+			}
+		} else if frame_changed {
+			// When the bottom slip opens, closes or the window resizes, the sky lays out for the
+			// new canvas shape; retarget any active flight or focused topic to the new coordinates.
+			if let Some(flight) = self.flight.as_mut() {
+				flight.from = clamp_cam(flight.from, frame, z_max);
+				flight.to = flight
+					.target
+					.as_ref()
+					.and_then(|t| resolve_target(&effective, t))
+					.unwrap_or_else(|| clamp_cam(flight.to, frame, z_max));
+			} else if let Some(tid) = self.cam_topic.clone()
+				&& self.selected_topic.as_ref() == Some(&tid)
+				&& let Some(target) = topic_target(&effective, &tid)
+			{
+				self.cam = Some(target);
+			} else if let Some(cur) = self.cam {
+				self.cam = Some(if zoomed(cur) { clamp_cam(cur, frame, z_max) } else { home_cam(frame) });
 			}
 		}
 		let base = self.cam.unwrap_or_else(|| home_cam(frame));
-		let Some(flight) = self.flight else {
+		let Some(flight) = self.flight.clone() else {
 			return (base, effective);
 		};
 		let reduce = cx.reduce_motion();
@@ -94,7 +117,7 @@ impl GraphPage {
 			self.cam = Some(target);
 			self.flight = None;
 		} else {
-			self.flight = Some(CameraFlight { from, to: target, started: cx.background_executor().now() });
+			self.flight = Some(CameraFlight { from, to: target, target: None, started: cx.background_executor().now() });
 		}
 		cx.notify();
 	}
@@ -113,7 +136,7 @@ impl GraphPage {
 		let target = {
 			let guard = self.last_scene.borrow();
 			guard.as_ref().and_then(|s| {
-				let base = self.flight.map(|f| f.to).or(self.cam).unwrap_or_else(|| home_cam(s.frame));
+				let base = self.flight.as_ref().map(|f| f.to).or(self.cam).unwrap_or_else(|| home_cam(s.frame));
 				let z_max = top_zoom(s.nn, s.frame);
 				let next = zoom_centered(base, s.frame, factor, z_max);
 				(!same_cam(base, next)).then_some(next)
@@ -121,12 +144,14 @@ impl GraphPage {
 		};
 		if let Some(target) = target {
 			self.pending_flight = None;
+			self.cam_topic = None;
 			self.start_flight(target, cx);
 		}
 	}
 
 	/// Flies back out to the whole space.
 	pub(crate) fn fly_whole(&mut self, cx: &mut Context<Self>) {
+		self.cam_topic = None;
 		self.pending_flight = Some(PendingFlight::Whole);
 		cx.notify();
 	}
@@ -138,11 +163,12 @@ impl GraphPage {
 		self.links_expanded = false;
 		self.source_error = None;
 		if closes {
+			self.cam_topic = None;
 			let had = self.selected_topic.take().is_some();
 			if had {
-				let back = self.saved_back.take().or_else(|| self.last_scene.borrow().as_ref().map(|s| home_cam(s.frame)));
-				if let Some(target) = back {
-					self.start_flight(target, cx);
+				match self.saved_back.take() {
+					Some(back) if zoomed(back) => self.start_flight(back, cx),
+					_ => self.fly_whole(cx),
 				}
 			}
 		} else if let Some(id) = topic_id {
@@ -204,19 +230,31 @@ fn same_cam(a: Cam, b: Cam) -> bool {
 	(a.z - b.z).abs() < 1e-4 && (a.x - b.x).abs() < 0.5 && (a.y - b.y).abs() < 0.5
 }
 
+fn resolve_target(s: &CachedScene, pending: &PendingFlight) -> Option<Cam> {
+	match pending {
+		PendingFlight::Whole => Some(home_cam(s.frame)),
+		PendingFlight::Topic(topic_id) => topic_target(s, topic_id),
+	}
+}
+
 fn topic_target(s: &CachedScene, topic_id: &str) -> Option<Cam> {
 	let k = s.sky.cluster(topic_id)?;
-	let mut min_y = k.cy;
-	let mut max_y = k.cy;
-	let mut max_dx = k.r;
+	let (mut min_x, mut max_x, mut min_y, mut max_y) = if let Some(first) = k.stars.first() {
+		let (fx, fy) = s.figures.places.get(&first.id).copied().unwrap_or((first.cx, first.cy));
+		(fx, fx, fy, fy)
+	} else {
+		(k.cx, k.cx, k.cy, k.cy)
+	};
 	for st in &k.stars {
 		let (px, py) = s.figures.places.get(&st.id).copied().unwrap_or((st.cx, st.cy));
+		min_x = min_x.min(px);
+		max_x = max_x.max(px);
 		min_y = min_y.min(py);
 		max_y = max_y.max(py);
-		max_dx = max_dx.max((px - k.cx).abs());
 	}
-	let fig_r = k.r.max(max_dx).max((max_y - min_y) / 2. + 12.);
+	let fig_cx = (min_x + max_x) / 2.;
 	let fig_cy = (min_y + max_y) / 2.;
+	let fig_r = k.r.max((max_x - min_x) / 2. + 12.).max((max_y - min_y) / 2. + 12.);
 	let z_max = top_zoom(s.nn, s.frame);
-	Some(cam_on_topic((k.cx, fig_cy), fig_r, min_y, k.text.len(), s.frame, (s.nn, z_max)))
+	Some(cam_on_topic((fig_cx, fig_cy), fig_r, min_y, k.text.len(), s.frame, (s.nn, z_max)))
 }

@@ -28,7 +28,7 @@ use crate::motion::moment::Moment;
 use crate::motion::{Travel, easing};
 use crate::pages::lesson::{AnsweredBlock, LessonPage};
 use crate::records::lesson_items::ConcludedRecord;
-use crate::reading::{fitted_math, has_math, math_line};
+use crate::reading::{fitted_math, has_math, math_line, one_line_math};
 use crate::writing::TypedMath;
 
 /// Drawn math beside a line of `Talk`, at its size and a little more.
@@ -272,9 +272,11 @@ fn tool_text(name: &str, text: &SharedString, (role, ink, one_line): (Role, Hsla
 		let line = fitted_math(&format!("lesson-{name}"), text.clone(), page.downgrade(), window, cx);
 		return in_role(role, ink, cx).w_full().min_w_0().child(line).into_any_element();
 	}
-	let line = math_line(SharedString::from(format!("lesson-{name}")), text.clone());
-	// Math has no ellipsis: the line shows its first row and clips the rest, on purpose.
-	clipping(in_role(role, ink, cx), &format!("lesson:{name}")).w_full().min_w_0().child(line.max_lines(1)).test_support().into_any_element()
+	let type_role = role.of(&cx.look().tokens);
+	let (line, min_h) = one_line_math(SharedString::from(format!("lesson-{name}")), text.clone(), type_role.size, type_role.line);
+	// Math has no ellipsis: the line shows its first row, tall enough for matrices and fractions,
+	// and clips horizontal overflow cleanly.
+	clipping(in_role(role, ink, cx).line_height(min_h), &format!("lesson:{name}")).w_full().min_w_0().min_h(min_h).child(line).test_support().into_any_element()
 }
 
 /// Unified Quiet "Your thinking" collapsible row shared across earlier answered turns, standalone

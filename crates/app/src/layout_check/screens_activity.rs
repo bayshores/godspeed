@@ -408,3 +408,51 @@ fn a_page_reached_before_the_list_has_its_space_waits_for_a_newer_list() {
 	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(files.clone(), cx)));
 	h.until("a page of a closed space goes Home", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == Place::Home));
 }
+
+#[test]
+fn activity_hover_tooltip_does_not_cover_adjacent_buttons_or_rows() {
+	use gpui_kit::{MouseMoveEvent, PlatformInput};
+
+	let now = clock::now_ms();
+	let mut snap = rich_activity_snapshot(now);
+	snap.talks[0].title = "Update Introduction to probability lecture notes and practice problems".into();
+	if let Some(costs) = &mut snap.graph_costs {
+		costs.runs[0].title = "/notes/ch3_bayes_conditional_independence_full_proofs_and_examples.md".into();
+	}
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| no_gaps_snapshot(now), Place::Home);
+	cx.update(|cx| {
+		frame.update(cx, |frame, cx| {
+			frame.set_activity_fixture(
+				snap,
+				vec!["talk_done".into()],
+				vec![ReadyLesson { id: "chat_a".into(), title: "Conditional probability".into() }],
+				Vec::new(),
+				cx,
+			);
+		});
+	});
+	click_and_settle(&mut cx, window, teacher_key(1500.));
+
+	// Hover truncated Asked row beside Stop button.
+	let (asked_bounds, stop_bounds, audit_bounds) = cx
+		.update_window(window, |_, window, _| {
+			let asked = window.find(ElementId::Name("cut:activity:asked-talk_work".into())).bounds();
+			let stop = window.find(ctl("activity", "stop-talk_work")).bounds();
+			let audit = window.find(ElementId::Name("txt:activity:cost-audit-k".into())).bounds();
+			(asked, stop, audit)
+		})
+		.unwrap();
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: asked_bounds.center(), ..Default::default() }), cx);
+	})
+	.unwrap();
+	cx.background_executor.advance_clock(Duration::from_secs(2));
+	cx.run_until_parked();
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+
+	let tip = cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("cut-tip:card".into())).map(|e| e.bounds())).unwrap().expect("truncated Activity row showed no tooltip");
+	let _ = headless::picture(&mut cx, window, "activity-hover-tip-1500");
+	assert!(!tip.intersects(&stop_bounds), "Activity hover tooltip {tip:?} covered Stop button {stop_bounds:?}");
+	assert!(!tip.intersects(&audit_bounds), "Activity hover tooltip {tip:?} covered Checking facts row {audit_bounds:?}");
+	assert!(tip.right() <= asked_bounds.left(), "Activity hover tooltip {tip:?} should sit to the left of the panel row {asked_bounds:?}");
+}

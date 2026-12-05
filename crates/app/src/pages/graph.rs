@@ -68,6 +68,8 @@ pub(crate) struct GraphPage {
 	pub(crate) keyed_topic: Option<SharedString>,
 	pub(crate) links_expanded: bool,
 	pub(crate) cam: Option<Cam>,
+	pub(crate) cam_frame: Option<CamFrame>,
+	pub(crate) cam_topic: Option<SharedString>,
 	pub(crate) saved_back: Option<Cam>,
 	pub(crate) flight: Option<CameraFlight>,
 	pub(crate) pending_flight: Option<PendingFlight>,
@@ -226,6 +228,8 @@ impl GraphPage {
 			keyed_topic: None,
 			links_expanded: false,
 			cam: None,
+			cam_frame: None,
+			cam_topic: None,
 			saved_back: None,
 			flight: None,
 			pending_flight: None,
@@ -289,6 +293,8 @@ impl GraphPage {
 		self.hovered_fact = None;
 		self.links_expanded = false;
 		self.cam = None;
+		self.cam_frame = None;
+		self.cam_topic = None;
 		self.saved_back = None;
 		self.flight = None;
 		self.pending_flight = None;

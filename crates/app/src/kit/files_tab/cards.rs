@@ -91,7 +91,7 @@ pub(crate) fn folded_note_backdrop(page_fill: Hsla, fold_color: Hsla, band_color
 }
 use crate::kit::popup;
 use crate::kit::sheet::sheet;
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, TipPlace, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::files::FilesPage;
@@ -196,7 +196,7 @@ pub(crate) fn waiting_files_card(page: &Entity<FilesPage>, proposal: &WaitingFil
 				.w_full()
 				.min_w_0()
 				.gap(px(8.))
-				.child(div().flex_1().min_w_0().child(Words::new(file.name.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("wait-{}", file.id)).cut()))
+				.child(div().flex_1().min_w_0().child(Words::new(file.name.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("wait-{}", file.id)).cut().tip_place(TipPlace::AboveWithin)))
 				.child(Words::new(file.size_label.clone(), Role::Ui, tokens.text.three).named(PAGE, &format!("wait-size-{}", file.id)))
 				.into_any_element()
 		})
@@ -251,7 +251,7 @@ pub(crate) fn recent_changes_card(
 					.items_center()
 					.py(px(6.))
 					.gap(px(12.))
-					.child(div().flex_1().min_w_0().child(Words::new(c.name.clone(), Role::Ui, name_color).named(PAGE, &format!("chg-{}", c.id)).cut()))
+					.child(div().flex_1().min_w_0().child(Words::new(c.name.clone(), Role::Ui, name_color).named(PAGE, &format!("chg-{}", c.id)).cut().tip_place(TipPlace::AboveWithin)))
 					.child(div().w(px(70.)).flex_none().child(Words::new(kind_word, Role::Ui, kind_color).named(PAGE, &format!("chg-kind-{}", c.id))))
 					.child(div().w(px(96.)).flex_none().child(Words::new(day, Role::Count, tokens.text.two).named(PAGE, &format!("chg-day-{}", c.id))))
 					.into_any_element()
@@ -323,7 +323,7 @@ pub(crate) fn search_inside_card(page: &Entity<FilesPage>, result: &Read<SearchF
 								.w_full()
 								.gap(px(8.))
 								.items_center()
-								.child(div().flex_1().min_w_0().child(Words::new(format!("{} — {}", hit.file_name, hit.range), Role::Key, tokens.text.one).named(PAGE, &format!("hit-head-{i}")).cut()))
+								.child(div().flex_1().min_w_0().child(Words::new(format!("{} — {}", hit.file_name, hit.range), Role::Key, tokens.text.one).named(PAGE, &format!("hit-head-{i}")).cut().tip_place(TipPlace::AboveWithin)))
 								.child(pick_btn),
 						)
 						.child(Words::new(hit.excerpt.clone(), Role::Ui, tokens.text.two).named(PAGE, &format!("hit-body-{i}")).wraps())
@@ -385,7 +385,7 @@ pub(crate) fn picked_bar(page: &Entity<FilesPage>, files: &[SpaceFile], cx: &App
 					.min_w_0()
 					.items_center()
 					.gap(px(10.))
-					.child(div().flex_1().min_w_0().child(Words::new(line, Role::Ui, bar.ink).named(PAGE, "picked-names").cut()))
+					.child(div().flex_1().min_w_0().child(Words::new(line, Role::Ui, bar.ink).named(PAGE, "picked-names").cut().tip_place(TipPlace::AboveWithin)))
 					.child(clear)
 					.child(study),
 			)

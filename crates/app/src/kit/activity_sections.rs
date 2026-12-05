@@ -8,7 +8,7 @@ use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Windo
 use super::dialog;
 use super::keys::{Key, KeyKind};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
-use super::words::{Role, Words};
+use super::words::{Role, TipPlace, Words};
 use super::{ctl, reg};
 use crate::derive::activity::{
 	ActivityBlob, ActivityProcess, GraphCostData, RecentRow, ago_label, blob_label, display_unpriced_runs, fmt_tokens, format_elapsed, plan_line, run_key, run_name,
@@ -43,7 +43,7 @@ pub(super) fn jobs_section(frame: &Entity<Frame>, teacher: &SharedString, live: 
 				.gap(px(2.))
 				.rounded(tokens.radius.row)
 				.bg(bar.card)
-				.child(div().w_full().min_w_0().flex().child(Words::new(f.title.clone(), Role::Ui, bar.ink).named("activity", &format!("failed-{i}")).cut()))
+				.child(div().w_full().min_w_0().flex().child(Words::new(f.title.clone(), Role::Ui, bar.ink).named("activity", &format!("failed-{i}")).cut().tip_place(TipPlace::LeftOfRow)))
 				.child(Words::new(format!("Failed: {}", f.error), Role::Small, bar.wrong).named("activity", &format!("failed-err-{i}")).wraps())
 				.into_any_element()
 		})
@@ -83,14 +83,14 @@ fn job_row(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityPanelMo
 				.w_full()
 				.min_w_0()
 				.gap(px(2.))
-				.child(div().w_full().min_w_0().flex().child(Words::new(blob.title.clone(), Role::Ui, bar.ink).named("activity", &format!("blob-title-{}", blob.id)).cut()))
+				.child(div().w_full().min_w_0().flex().child(Words::new(blob.title.clone(), Role::Ui, bar.ink).named("activity", &format!("blob-title-{}", blob.id)).cut().tip_place(TipPlace::LeftOfRow)))
 				.child(
 					h_flex()
 						.w_full()
 						.min_w_0()
 						.gap(px(6.))
 						.items_baseline()
-						.child(Words::new(label, Role::Small, bar.muted).named("activity", &format!("label-{}", blob.id)).cut())
+						.child(Words::new(label, Role::Small, bar.muted).named("activity", &format!("label-{}", blob.id)).cut().tip_place(TipPlace::LeftOfRow))
 						.child(Words::new(elapsed, Role::Count, bar.muted).named("activity", &format!("elapsed-{}", blob.id))),
 				),
 		)
@@ -166,7 +166,7 @@ fn detail_kv(name: &str, value: SharedString, role: Role, thing: &str, cx: &App)
 		.justify_between()
 		.items_baseline()
 		.child(Words::new(name, Role::Small, bar.muted).named("activity", &format!("{thing}-k")))
-		.child(div().min_w_0().flex().child(Words::new(value, role, bar.ink).named("activity", thing).cut()))
+		.child(div().min_w_0().flex().child(Words::new(value, role, bar.ink).named("activity", thing).cut().tip_place(TipPlace::LeftOfRow)))
 		.into_any_element()
 }
 
@@ -186,9 +186,9 @@ pub(super) fn recent_section(frame: &Entity<Frame>, rows: &[RecentRow], now_ms: 
 				.min_w_0()
 				.gap(px(6.))
 				.items_baseline()
-				.child(div().flex_1().min_w_0().flex().child(Words::new(row.label.clone(), Role::Ui, bar.ink).named("activity", &format!("recent-label-{i}")).cut()))
+				.child(div().flex_1().min_w_0().flex().child(Words::new(row.label.clone(), Role::Ui, bar.ink).named("activity", &format!("recent-label-{i}")).cut().tip_place(TipPlace::LeftOfRow)))
 				.children((row.times > 1).then(|| Words::new(format!("{} times", row.times), Role::Small, bar.muted).named("activity", &format!("recent-times-{i}"))))
-				.children(row.space.clone().map(|sp| div().max_w(px(96.)).min_w_0().flex().child(Words::new(sp, Role::Small, bar.muted).named("activity", &format!("recent-space-{i}")).cut())));
+				.children(row.space.clone().map(|sp| div().max_w(px(96.)).min_w_0().flex().child(Words::new(sp, Role::Small, bar.muted).named("activity", &format!("recent-space-{i}")).cut().tip_place(TipPlace::LeftOfRow))));
 			let time = Words::new(ago, Role::Count, bar.muted).named("activity", &format!("recent-time-{i}"));
 			if safe_page(&row.action.page).is_some() {
 				let f = frame.clone();
@@ -280,7 +280,7 @@ pub(super) fn costs_section(costs: &GraphCostData, now_ms: i64, cx: &App) -> Any
 					.min_w_0()
 					.gap(px(6.))
 					.items_baseline()
-					.child(div().min_w_0().flex_shrink(1.).flex().child(Words::new(run_name(&run.title).to_owned(), Role::Ui, bar.ink).named("activity", &format!("cost-run-{i}")).cut()))
+					.child(div().min_w_0().flex_shrink(1.).flex().child(Words::new(run_name(&run.title).to_owned(), Role::Ui, bar.ink).named("activity", &format!("cost-run-{i}")).cut().tip_place(TipPlace::LeftOfRow)))
 					.children(merged),
 			)
 			.child(Words::new(ago_label(run.started_at, now_ms), Role::Count, bar.muted).named("activity", &format!("cost-time-{i}")))

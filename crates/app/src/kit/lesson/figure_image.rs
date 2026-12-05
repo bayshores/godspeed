@@ -241,14 +241,22 @@ fn rasterize_svg(svg: &str, bg: Rgb) -> Result<(Arc<RenderImage>, f32, f32), Str
 	let opts = usvg::Options { font_family: String::new(), font_size: 14.0, languages: vec!["en".to_owned()], fontdb, ..usvg::Options::default() };
 	let tree = usvg::Tree::from_str(svg, &opts).map_err(|err| err.to_string())?;
 	let natural = tree.size();
-	let (w, h) = (natural.width().max(1.0), natural.height().max(1.0));
+	let (nat_w, nat_h) = (natural.width().max(1.0), natural.height().max(1.0));
+	// Expand the render viewport when serif labels or strokes extend past the declared SVG edge.
+	let bbox = tree.root().bounding_box();
+	let pad = 8.0_f32;
+	let min_x = if bbox.left().is_finite() && bbox.left() < 0.0 { (bbox.left() - pad).max(-nat_w * 0.35) } else { 0.0 };
+	let min_y = if bbox.top().is_finite() && bbox.top() < 0.0 { (bbox.top() - pad).max(-nat_h * 0.35) } else { 0.0 };
+	let max_x = if bbox.right().is_finite() && bbox.right() > nat_w { (bbox.right() + pad).min(nat_w * 1.45) } else { nat_w };
+	let max_y = if bbox.bottom().is_finite() && bbox.bottom() > nat_h { (bbox.bottom() + pad).min(nat_h * 1.35) } else { nat_h };
+	let (w, h) = ((max_x - min_x).max(1.0), (max_y - min_y).max(1.0));
 	// Rasterize at 2x up to 1280px wide so strokes and labels stay crisp on Retina screens.
 	let scale = (2.0_f32).min(1280.0 / w).max(1.0);
 	let px_w = (w * scale).round().clamp(1.0, 2048.0) as u32;
 	let px_h = (h * scale).round().clamp(1.0, 2048.0) as u32;
 	let mut pixmap = tiny_skia::Pixmap::new(px_w, px_h).ok_or("zero-sized figure")?;
 	pixmap.fill(tiny_skia::Color::from_rgba8(bg[0], bg[1], bg[2], 255));
-	let transform = tiny_skia::Transform::from_scale(px_w as f32 / w, px_h as f32 / h);
+	let transform = tiny_skia::Transform::from_translate(-min_x, -min_y).post_scale(px_w as f32 / w, px_h as f32 / h);
 	resvg::render(&tree, transform, &mut pixmap.as_mut());
 	// All pixels are opaque over `bg`, so premultiplied RGBA swaps directly to GPUI BGRA.
 	let bgra: Vec<u8> = pixmap.data().as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
@@ -389,6 +397,31 @@ mod tests {
 		let size = picture.size(0);
 		assert_eq!((size.width.0, size.height.0), (16, 10));
 		assert!(drawn(b"not-a-valid-image", None).is_err());
+	}
+
+	#[test]
+	fn svg_right_edge_label_expands_viewport_without_clipping() {
+		let svg = r##"<svg width="360" height="120" viewBox="0 0 360 120" xmlns="http://www.w3.org/2000/svg"><line x1="20" y1="60" x2="250" y2="60" stroke="#eeeeee" stroke-width="2"/><text x="245" y="65" font-size="16" fill="#eeeeee">E₃ = span{(-1, 1)}</text></svg>"##;
+		let (img, w, h) = rasterize_svg(svg, [20, 20, 20]).expect("svg rasterizes");
+		assert!(w > 360.0, "expected viewport width to expand past 360 for overflowing right-edge label, got {w}");
+		assert!((h - 120.0).abs() < 1.0, "height unchanged: {h}");
+		let size = img.size(0);
+		let bg = [20u8, 20, 20];
+		let scale_x = size.width.0 as f32 / w;
+		let start_x = (360.0 * scale_x).floor() as u32;
+		let frame_bytes = img.as_bytes(0).expect("rendered bgra frame bytes");
+		let stride = (size.width.0 as usize) * 4;
+		let mut right_ink = 0usize;
+		for y in 0..(size.height.0 as usize) {
+			for x in (start_x as usize)..(size.width.0 as usize) {
+				let at = y * stride + x * 4;
+				let px = &frame_bytes[at..at + 4];
+				if px[0].abs_diff(bg[2]) > 30 || px[1].abs_diff(bg[1]) > 30 || px[2].abs_diff(bg[0]) > 30 {
+					right_ink += 1;
+				}
+			}
+		}
+		assert!(right_ink > 20, "right-edge label pixels past x=360 were clipped (right_ink={right_ink}, w={w})");
 	}
 
 	#[gpui_kit::test]

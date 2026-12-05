@@ -25,7 +25,7 @@ use crate::kit::pixel;
 use crate::kit::pixel_icon::PixelGlyph;
 use crate::kit::popup;
 use crate::kit::sheet::sheet;
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, TipPlace, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::Place;
@@ -249,7 +249,7 @@ fn render_shown_item(item: &ShownItem, rows: Vec<AnyElement>, cx: &App) -> AnyEl
 			.items_start()
 			.gap(px(12.))
 			.py(px(5.))
-			.child(v_flex().w(px(110.)).flex_none().pt(px(6.)).child(Words::new(label.clone(), Role::Ui, tokens.text.one).medium().named(PAGE, &format!("item-{}", item.key)).cut()).children(date_el))
+			.child(v_flex().w(px(110.)).flex_none().pt(px(6.)).child(Words::new(label.clone(), Role::Ui, tokens.text.one).medium().named(PAGE, &format!("item-{}", item.key)).cut().tip_place(TipPlace::AboveWithin)).children(date_el))
 			.child(v_flex().flex_1().min_w_0().children(rows))
 			.into_any_element()
 	} else {
@@ -313,7 +313,7 @@ pub(crate) fn file_row(ctx: RowContext<'_>, entry: &EntryRow, meta: RowMeta<'_>,
 					.min_w_0()
 					.gap(px(8.))
 					.items_center()
-					.child(div().flex_1().min_w_0().child(Words::new(file.name.clone(), Role::Section, tokens.text.one).named(PAGE, &format!("name-{}", file.id)).cut()))
+					.child(div().flex_1().min_w_0().child(Words::new(file.name.clone(), Role::Section, tokens.text.one).named(PAGE, &format!("name-{}", file.id)).cut().tip_place(TipPlace::AboveWithin)))
 					.children(tex_el)
 					.children(new_el),
 			)

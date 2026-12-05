@@ -15,7 +15,7 @@ use super::corner_room;
 use super::dialog;
 use super::keys::{Key, KeyKind};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
-use super::words::{Role, Words};
+use super::words::{Role, TipPlace, Words};
 use super::{ctl, reg};
 use crate::derive::activity::{AskedRow, AskedState, TimelineRow};
 use crate::frame::{Frame, act, go_to};
@@ -72,7 +72,7 @@ pub(crate) fn content(
 		.border_b_2()
 		.border_color(bar.border)
 		.child(div().size(px(8.)).flex_none().bg(bar.ink))
-		.child(div().flex_1().min_w_0().flex().child(Words::new(head_words, Role::Ui, bar.ink).named("activity", "teacher").cut()))
+		.child(div().flex_1().min_w_0().flex().child(Words::new(head_words, Role::Ui, bar.ink).named("activity", "teacher").cut().tip_place(TipPlace::LeftOfRow)))
 		.child(follow)
 		.child(close.on_click(act(frame, window, Frame::close_activity)))
 		.test_support();
@@ -143,7 +143,7 @@ fn asked_section(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityP
 						.flex_1()
 						.min_w_0()
 						.gap(px(2.))
-						.child(div().w_full().min_w_0().flex().child(Words::new(line.clone(), Role::Ui, bar.ink).named("activity", &format!("unsent-{i}")).cut()))
+						.child(div().w_full().min_w_0().flex().child(Words::new(line.clone(), Role::Ui, bar.ink).named("activity", &format!("unsent-{i}")).cut().tip_place(TipPlace::LeftOfRow)))
 						.child(Words::new("It didn't go through.", Role::Small, bar.wrong).named("activity", &format!("unsent-err-{i}"))),
 				)
 				.child(dialog::main_key("activity", &format!("retry-{i}"), "Try again", cx).small().on_click(move |_, _, cx| f.update(cx, |f, cx| f.retry_unsent_ask(retry_line.clone(), cx))))
@@ -211,7 +211,7 @@ fn asked_row(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityPanel
 						.flex_1()
 						.min_w_0()
 						.gap(px(2.))
-						.child(div().w_full().min_w_0().flex().child(Words::new(row.title.clone(), Role::Ui, bar.ink).named("activity", &format!("asked-{}", row.id)).cut()))
+						.child(div().w_full().min_w_0().flex().child(Words::new(row.title.clone(), Role::Ui, bar.ink).named("activity", &format!("asked-{}", row.id)).cut().tip_place(TipPlace::LeftOfRow)))
 						.children(subtitle.map(|s| Words::new(s, Role::Small, if row.state == AskedState::NeedsYou { bar.soon } else { bar.muted }).named("activity", &format!("says-{}", row.id)))),
 				)
 				.child(action_btn),
@@ -235,7 +235,7 @@ fn timeline_step_row(frame: &Entity<Frame>, step: &TimelineRow, at: usize, activ
 			.gap(px(8.))
 			.items_center()
 			.child(div().size(px(12.)).flex_none().child(mark))
-			.child(div().flex_1().min_w_0().flex().child(Words::new(text.clone(), Role::Small, bar.muted).named("activity", &thing).cut()))
+			.child(div().flex_1().min_w_0().flex().child(Words::new(text.clone(), Role::Small, bar.muted).named("activity", &thing).cut().tip_place(TipPlace::LeftOfRow)))
 			.into_any_element(),
 		TimelineRow::Change { text, action, .. } => {
 			let f = frame.clone();
@@ -246,7 +246,7 @@ fn timeline_step_row(frame: &Entity<Frame>, step: &TimelineRow, at: usize, activ
 				.px(px(4.))
 				.gap(px(8.))
 				.child(div().size(px(12.)).flex_none().child(mark))
-				.child(div().flex_1().min_w_0().flex().child(Words::new(text.clone(), Role::Small, bar.ink).named("activity", &thing).cut()))
+				.child(div().flex_1().min_w_0().flex().child(Words::new(text.clone(), Role::Small, bar.ink).named("activity", &thing).cut().tip_place(TipPlace::LeftOfRow)))
 				.on_click(move |_, _, cx| f.update(cx, |f, cx| f.follow_go(action.clone(), cx)))
 				.into_any_element()
 		}
