@@ -213,7 +213,7 @@ impl Frame {
 	pub(crate) fn sync_snooze_space(&mut self, space_id: &str, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		let Some(modal) = &mut self.sync.modal else { return };
-		if modal.busy {
+		if modal.busy || modal.scanning {
 			return;
 		}
 		modal.busy = true;
@@ -240,7 +240,7 @@ impl Frame {
 	pub(crate) fn sync_toggle_mute(&mut self, space_id: &str, muted: bool, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		let Some(modal) = &mut self.sync.modal else { return };
-		if modal.busy {
+		if modal.busy || modal.scanning {
 			return;
 		}
 		modal.busy = true;
@@ -265,6 +265,10 @@ impl Frame {
 	}
 
 	pub(crate) fn sync_add_files(&mut self, space_id: &str, cx: &mut Context<Self>) {
+		let Some(modal) = &self.sync.modal else { return };
+		if modal.busy || modal.scanning {
+			return;
+		}
 		let frame_entity = cx.entity();
 		let sid = space_id.to_owned();
 		let task = pick_paths(
@@ -283,7 +287,7 @@ impl Frame {
 		}
 		let Some(app) = self.app.clone() else { return };
 		let Some(modal) = &mut self.sync.modal else { return };
-		if modal.busy {
+		if modal.busy || modal.scanning {
 			return;
 		}
 		modal.busy = true;

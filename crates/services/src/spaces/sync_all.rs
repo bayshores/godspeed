@@ -13,6 +13,7 @@ use super::folder::{folder_status_of, scan_linked_folder};
 use super::lifecycle::update_space;
 use super::proposals::decide_files;
 use crate::App;
+use crate::outcome::Stop;
 
 /// Sync status across every open space, ordered with spaces needing attention first, then linked
 /// and manual spaces, then quiet no-file spaces.
@@ -88,7 +89,9 @@ pub fn apply_sync_selection(
 		grouped.entry(space_id.as_str()).or_default().1.push(file_id.clone());
 	}
 	for (space_id, (ext, keep)) in grouped {
-		decide_files(app, space_id, &ext, &keep).map_err(|stop| format!("{stop:?}"))?;
+		decide_files(app, space_id, &ext, &keep).map_err(|stop| match stop {
+			Stop::Refuse(_, msg) | Stop::Throw(msg) => msg,
+		})?;
 	}
 	Ok(())
 }
@@ -198,5 +201,8 @@ mod tests {
 		assert_eq!(global_sync_overview(&app)[0].items.len(), 1);
 		apply_sync_selection(&app, &[], &[], &[(id.clone(), "f1".to_owned())]).unwrap();
 		assert_eq!(global_sync_overview(&app)[0].items.len(), 0);
+
+		let err = apply_sync_selection(&app, &[], &[], &[("missing-space".to_owned(), "f1".to_owned())]).unwrap_err();
+		assert!(!err.contains("Refuse(") && !err.contains("Throw("), "raw Stop debug leaked into UI error: {err}");
 	}
 }
