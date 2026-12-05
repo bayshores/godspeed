@@ -483,7 +483,6 @@ impl Frame {
 		&self.deadlines
 	}
 
-	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn deadline_detail(&self) -> &Entity<DeadlineDetailPage> {
 		&self.deadline_detail
 	}
@@ -558,7 +557,6 @@ impl Frame {
 		&self.cheat_sheet
 	}
 
-	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn graph(&self) -> &Entity<GraphPage> {
 		&self.graph
 	}

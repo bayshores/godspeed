@@ -9,6 +9,7 @@
 //! which shares its window and its way of waiting.
 
 mod browser;
+pub(crate) mod journeys;
 pub(crate) mod measure;
 
 use std::cell::RefCell;
@@ -51,7 +52,12 @@ struct Run {
 /// Ends the run once every check answered, or with a failure for each still waiting after RUN_LIMIT.
 pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, services: &Arc<gs_services::App>, cx: &mut App) {
 	let started = Instant::now();
-	let run = Rc::new(RefCell::new(Run { waiting: vec![SPACES, LESSON, browser::PLUGIN, browser::DEMO, MOVES, LESSON_UI, KEYS, POPUPS], failed: false, lesson_chat: None, lesson_ran: false }));
+	let run = Rc::new(RefCell::new(Run {
+		waiting: vec![SPACES, LESSON, browser::PLUGIN, browser::DEMO, MOVES, LESSON_UI, KEYS, POPUPS, journeys::DEADLINE_MOCK, journeys::GRAPH_PICK],
+		failed: false,
+		lesson_chat: None,
+		lesson_ran: false,
+	}));
 	// A lesson plays only on the stand-in teacher: a self-test must not reach the account's agent.
 	let plays_lesson = gs_services::app::agents::plays_on_stand_in(services);
 	if plays_lesson {
@@ -75,7 +81,7 @@ pub(crate) fn watch(window: AnyWindowHandle, frame: &Entity<Frame>, services: &A
 	} else {
 		report(&run, LESSON, Err("no stand-in teacher, so no lesson played".to_owned()));
 	}
-	moves(window, frame.clone(), run.clone(), cx);
+	moves(window, frame.clone(), services.clone(), run.clone(), cx);
 	match bar {
 		Some(bar) => browser::check(bar, run.clone(), started, cx),
 		None => {
@@ -127,9 +133,9 @@ fn watch_lesson(window: AnyWindowHandle, frame: Entity<Frame>, lesson: Entity<cr
 /// Once every other check has answered, so none of them is drawn away from, goes Home, to the
 /// first open space's Progress, to Settings, and back to the lesson, with no change of page in
 /// motion. Then Home again, where its field has the keys, and Open Settings' key.
-fn moves(window: AnyWindowHandle, frame: Entity<Frame>, run: Rc<RefCell<Run>>, cx: &mut App) {
+fn moves(window: AnyWindowHandle, frame: Entity<Frame>, services: Arc<gs_services::App>, run: Rc<RefCell<Run>>, cx: &mut App) {
 	cx.spawn(async move |cx| {
-		let alone = |run: &Rc<RefCell<Run>>| run.borrow().waiting == [MOVES, LESSON_UI, KEYS, POPUPS];
+		let alone = |run: &Rc<RefCell<Run>>| run.borrow().waiting == [MOVES, LESSON_UI, KEYS, POPUPS, journeys::DEADLINE_MOCK, journeys::GRAPH_PICK];
 		if let Err(why) = browser::until(cx, "the other checks", RUN_LIMIT, |_| alone(&run).then_some(())).await {
 			return report(&run, MOVES, Err(why));
 		}
@@ -172,6 +178,7 @@ fn moves(window: AnyWindowHandle, frame: Entity<Frame>, run: Rc<RefCell<Run>>, c
 		report(&run, KEYS, pressed);
 		let popups = cx.update(|cx| open_menu_and_search(window, &frame, cx));
 		report(&run, POPUPS, popups);
+		journeys::check(window, &frame, &services, &run, cx).await;
 	})
 	.detach();
 }
