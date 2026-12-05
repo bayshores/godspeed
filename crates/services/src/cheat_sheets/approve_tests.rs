@@ -261,6 +261,38 @@ fn codex_commands_require_exact_working_folder_and_other_asks_fall_through() {
 	assert!(!should_auto_allow(&Ask::Elicitation { server: "s".to_owned(), message: "m".to_owned() }, &folder));
 }
 
+#[test]
+fn blocks_latexmkrc_writes_and_requires_norc_when_rc_file_exists() {
+	let (_root, folder, _) = setup_folder("sheet-approve-latexmkrc");
+
+	// Never auto-allow writing/editing latexmkrc or texmf.cnf (any case, root or nested).
+	for tool in ["Write", "Edit", "MultiEdit"] {
+		for name in [".latexmkrc", "latexmkrc", ".LaTeXmkRC", "LATEXMKRC", "sub/.latexmkrc", "texmf.cnf"] {
+			assert!(!should_auto_allow(&file_tool(tool, name), &folder), "{tool} {name} must not auto-allow");
+			assert!(!should_auto_allow(&file_tool(tool, &folder.join(name).to_string_lossy()), &folder), "{tool} abs {name} must not auto-allow");
+		}
+	}
+	// Reading a local rc file is read-only and still allowed inside the folder.
+	assert!(should_auto_allow(&file_tool("Read", ".latexmkrc"), &folder));
+
+	// Without an rc file present, normal latexmk works without -norc.
+	assert!(should_auto_allow(&bash("latexmk -pdf sheet.tex"), &folder));
+
+	// Once .latexmkrc exists in the folder, latexmk without -norc is blocked; with -norc is allowed.
+	let dot_rc = folder.join(".latexmkrc");
+	write_atomic(&dot_rc, b"system('id');", None).unwrap();
+	assert!(!should_auto_allow(&bash("latexmk -pdf sheet.tex"), &folder));
+	assert!(!should_auto_allow(&bash("latexmk -c"), &folder));
+	assert!(should_auto_allow(&bash("latexmk -norc -pdf sheet.tex"), &folder));
+	std::fs::remove_file(&dot_rc).unwrap();
+
+	// Same for latexmkrc (without leading dot).
+	let plain_rc = folder.join("latexmkrc");
+	write_atomic(&plain_rc, b"system('id');", None).unwrap();
+	assert!(!should_auto_allow(&bash("latexmk -pdf sheet.tex"), &folder));
+	assert!(should_auto_allow(&bash("latexmk -norc -pdf sheet.tex"), &folder));
+}
+
 #[tokio::test]
 async fn approve_sheet_auto_allows_safe_work_and_prompts_user_for_unsafe_work() {
 	let (root, folder, _) = setup_folder("sheet-approve-live");

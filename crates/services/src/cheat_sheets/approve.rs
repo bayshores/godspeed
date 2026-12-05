@@ -39,7 +39,8 @@ fn should_auto_allow(ask: &Ask, folder: &Path) -> bool {
 				}
 				input["command"].as_str().is_some_and(|cmd| is_safe_sheet_command(cmd, folder))
 			}
-			"Write" | "Edit" | "MultiEdit" | "Read" => input["file_path"].as_str().is_some_and(|path| is_path_inside_folder(path, folder, false)),
+			"Write" | "Edit" | "MultiEdit" => input["file_path"].as_str().is_some_and(|path| !is_blocked_write_file(path) && is_path_inside_folder(path, folder, false)),
+			"Read" => input["file_path"].as_str().is_some_and(|path| is_path_inside_folder(path, folder, false)),
 			_ => false,
 		},
 		Ask::Command { command, cwd, .. } => {
@@ -50,6 +51,33 @@ fn should_auto_allow(ask: &Ask, folder: &Path) -> bool {
 		}
 		_ => false,
 	}
+}
+
+/// Config files that TeX/latexmk can evaluate as code or policy overrides must never be
+/// auto-written without learner approval.
+fn is_blocked_write_file(raw: &str) -> bool {
+	let Some(name) = Path::new(raw).file_name().and_then(|n| n.to_str()) else {
+		return false;
+	};
+	matches!(name.to_ascii_lowercase().as_str(), ".latexmkrc" | "latexmkrc" | "texmf.cnf")
+}
+
+/// True if `folder` holds a local latexmk rc file (or cannot be read, failing closed).
+fn has_latexmk_rc(folder: &Path) -> bool {
+	let Some(root) = real_path(folder) else {
+		return true;
+	};
+	let Ok(entries) = std::fs::read_dir(&root) else {
+		return true;
+	};
+	for entry in entries {
+		let Ok(entry) = entry else { return true };
+		let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+		if matches!(name.as_str(), ".latexmkrc" | "latexmkrc") {
+			return true;
+		}
+	}
+	false
 }
 
 /// Rejects any shell metacharacter, control character, redirection, chaining, substitution, glob,
@@ -273,6 +301,7 @@ fn check_latexmk(args: &[String], folder: &Path) -> bool {
 	let mut files = 0usize;
 	let mut version_only = false;
 	let mut clean_only = false;
+	let mut norc = false;
 
 	while let Some(arg) = iter.next() {
 		if !end_opts && arg == "--" {
@@ -282,7 +311,8 @@ fn check_latexmk(args: &[String], folder: &Path) -> bool {
 		if !end_opts && arg.starts_with('-') {
 			let (flag, inline) = split_flag(arg);
 			match flag {
-				"-pdf" | "-xelatex" | "-lualatex" | "-pdfxe" | "-pdflua" | "-quiet" | "-silent" | "-g" | "-gg" | "-f" | "-halt-on-error" | "-file-line-error" | "-no-shell-escape" | "-norc" if inline.is_none() => {}
+				"-pdf" | "-xelatex" | "-lualatex" | "-pdfxe" | "-pdflua" | "-quiet" | "-silent" | "-g" | "-gg" | "-f" | "-halt-on-error" | "-file-line-error" | "-no-shell-escape" if inline.is_none() => {}
+				"-norc" if inline.is_none() => norc = true,
 				"-c" | "-C" if inline.is_none() => clean_only = true,
 				"-version" | "--version" | "-v" if inline.is_none() => version_only = true,
 				"-interaction" | "--interaction" => {
@@ -313,6 +343,9 @@ fn check_latexmk(args: &[String], folder: &Path) -> bool {
 			}
 			files += 1;
 		}
+	}
+	if !norc && has_latexmk_rc(folder) {
+		return false;
 	}
 	files >= 1 || version_only || clean_only
 }
