@@ -222,8 +222,9 @@ mod tests {
 		assert_eq!(parse_shell_page("/"), Place::Home);
 		assert_eq!(parse_shell_page("/space/files?space=spc_1"), Place::Space { id: "spc_1".into(), page: SpacePage::Files });
 		assert_eq!(parse_shell_page("/space/deadline/dl_9?space=spc_1"), Place::Deadline("dl_9".into()));
-		assert_eq!(parse_shell_page("/graph?space=none"), Place::NoSpace(SpacePage::Graph));
-		assert_eq!(parse_shell_page("/ask"), Place::Ask(None));
+		assert_eq!(parse_shell_page("/graph?space=none"), Place::Graph);
+		assert_eq!(parse_shell_page("/ask"), Place::Study(None));
+		assert_eq!(parse_shell_page("/study"), Place::Study(None));
 	}
 
 	#[test]

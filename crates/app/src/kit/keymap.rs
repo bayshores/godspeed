@@ -74,7 +74,7 @@ const fn mac_menu(id: &'static str, label: &'static str, key: &'static str, acti
 
 pub(crate) static ACTIONS: [KeyAction; 19] = [
 	fires("open-settings", "Open Settings", Scope::Global, "mod+,", || Box::new(OpenSettings)),
-	fires("sessions-search", "Search lessons", Scope::Global, "mod+shift+f", || Box::new(SearchLessons)),
+	fires("sessions-search", "Search sessions", Scope::Global, "mod+shift+f", || Box::new(SearchLessons)),
 	fires("jump-graph", "Go to Graph", Scope::Global, "mod+g", || Box::new(GoToGraph)),
 	fires("new-session", "Study", Scope::Global, "mod+n", || Box::new(Study)),
 	fires("toggle-file-tree", "Show or hide File Tree", Scope::Global, "mod+b", || Box::new(ToggleFileTree)),

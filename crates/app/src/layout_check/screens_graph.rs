@@ -1,5 +1,5 @@
 //! Layout gate and interactive checks for the Knowledge Graph page (`SpacePage::Graph` and
-//! `Place::NoSpace(SpacePage::Graph)`): constellation canvas, Find highlight, Topic & Fact panels,
+//! `Place::Graph`): constellation canvas, Find highlight, Topic & Fact panels,
 //! All-facts chain table, Delete fact confirmation, and No-space notes import empty state.
 
 use std::collections::HashMap;
@@ -266,7 +266,7 @@ pub(super) fn graph_screens_and_interactions_pass_at_all_four_widths() {
 
 	// 3. No-space Graph empty state with Add files across narrow + wide.
 	for (width, class) in [WIDTHS[0], WIDTHS[2]] {
-		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::NoSpace(SpacePage::Graph));
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Graph);
 		prepare_no_space_graph(&mut cx, window, &frame);
 		check_settled(&mut cx, window, &frame, class, "graph-no-space-empty");
 	}

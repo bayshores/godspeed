@@ -12,6 +12,7 @@ use crate::lesson_bar::LessonBar;
 use crate::magnifier::Camera;
 use crate::motion::moment::Moment;
 use crate::pages::activity::{ActivityPanelModel, ActivityRow, ActivityState, Doing, FollowSlipModel, TeacherPopoverModel};
+use crate::pages::ask::AskPage;
 use crate::pages::cheat_sheet::CheatSheetPage;
 use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::pages::file_tree::FileTreeDrawerPage;
@@ -91,9 +92,11 @@ pub(crate) enum Head {
 	Home,
 	/// A space's pages: its built-in tabs and any enabled Space plugin tabs, plus Edit space.
 	Space { space: Space, page: Option<SpacePage>, active_plugin: Option<SharedString>, plugins: Vec<ShownPlugin>, counts: TabCounts },
-	/// The lesson: the space it was opened from, its own title and its tools, with the plugins
-	/// that show in lessons where the services list them.
-	Lesson { space: Option<Space>, lesson: Entity<LessonPage>, plugins: Option<Entity<LessonBar>> },
+	/// The lesson inside Study: the space it belongs to, its own title and tools, whether the
+	/// Sessions sidebar is open, and lesson plugins where the services list them.
+	Lesson { space: Option<Space>, lesson: Entity<LessonPage>, plugins: Option<Entity<LessonBar>>, sessions_open: bool },
+	/// An open quick chat inside Study: its space, live title/rename crumb, and More menu.
+	Talk { space: Option<Space>, ask: Entity<AskPage> },
 	/// A mock exam: its space, deadline link, mock number, and live countdown clock.
 	Mock { space: Option<Space>, mock: Entity<MockPage> },
 	/// A deadline detail page: its space, deadline title, Cheat sheet link (unless interview),
@@ -101,8 +104,8 @@ pub(crate) enum Head {
 	Deadline(DeadlineHead),
 	/// Cheat Sheet Studio: `<deadline> › Cheat sheet` crumb with Show in Finder and Print when made.
 	CheatSheet { space: Option<Space>, deadline_id: SharedString, deadline_name: SharedString, can_export: bool, printing: bool, page: Entity<CheatSheetPage> },
-	/// Any other place, by its name.
-	Named { title: SharedString },
+	/// Any other place (Settings, Knowledge Graph without a space, or a missing place).
+	Named,
 }
 
 impl Head {
@@ -110,9 +113,9 @@ impl Head {
 	pub(crate) fn space_color(&self) -> Option<usize> {
 		match self {
 			Head::Space { space, .. } => Some(space.color_index),
-			Head::Lesson { space, .. } | Head::Mock { space, .. } | Head::CheatSheet { space, .. } => space.as_ref().map(|s| s.color_index),
+			Head::Lesson { space, .. } | Head::Talk { space, .. } | Head::Mock { space, .. } | Head::CheatSheet { space, .. } => space.as_ref().map(|s| s.color_index),
 			Head::Deadline(head) => head.space.as_ref().map(|s| s.color_index),
-			Head::Home | Head::Named { .. } => None,
+			Head::Home | Head::Named => None,
 		}
 	}
 }
@@ -159,8 +162,6 @@ pub(crate) struct FrameParts {
 	pub(crate) new_files: HashMap<SharedString, usize>,
 	/// Closed spaces, offered inside the "+" menu to reopen.
 	pub(crate) closed_spaces: Rc<[Space]>,
-	/// Whether any lessons exist outside a space ("Lessons with no space" entry in "+").
-	pub(crate) has_no_space_lessons: bool,
 	pub(crate) head: Head,
 	/// The page, already composed for its room.
 	pub(crate) page: AnyElement,

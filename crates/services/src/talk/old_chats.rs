@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use gs_base::{clock, fsx, time};
 use gs_core::records::teacher_chats::parse_teacher_chats;
 use gs_core::spaces::agent_folder::FolderAgent;
+use gs_core::contracts::chat::ChatKind;
 use gs_json::{Json, json};
 
 use super::name::{UNNAMED, chat_name, holds_wrapper, unwrapped};
@@ -51,11 +52,14 @@ pub(super) fn carry_over(app: &App) {
 /// file gone, by what the old name still holds. A session file that cannot be read leaves the name
 /// for a later read. Under the carry-over's lock, so two reads of the list never both rename.
 pub(super) fn rename_wrapped(app: &App, chats: &mut [Json]) {
-	if !chats.iter().any(|chat| holds_wrapper(chat["title"].str_or_empty())) {
+	if !chats.iter().any(|chat| ChatKind::of(chat) == ChatKind::Talk && holds_wrapper(chat["title"].str_or_empty())) {
 		return;
 	}
 	let _carrying = app.turns.carrying_talk.lock();
 	for chat in chats.iter_mut() {
+		if ChatKind::of(chat) != ChatKind::Talk {
+			continue;
+		}
 		let id = chat["id"].str_or_empty().to_owned();
 		// Read again under the lock: another read may have named it already.
 		let Some(record) = app.stores.chats.get_chat(&id).filter(|record| holds_wrapper(record["title"].str_or_empty())) else { continue };

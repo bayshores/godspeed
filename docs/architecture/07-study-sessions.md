@@ -4,15 +4,15 @@ Every new lesson is a study session (`kind: "study"` on the chat record). No pro
 
 Started from:
 
-- "Study something new" on the Lessons sheet of a space's Progress page (the Study page), the same words first in the top bar's plus list on every page, or on the "Start this space" card of a space with nothing in it
-- The line in Home's head ("What do you want to study?"): a typed topic and the space it goes in (a chip, drawn when there are several open spaces; it starts on the active space), started in that space (`create_lesson`, `services::turns::lessons`, with its `spaceId`). Before the first space the line is there too, and the lesson is made with no `spaceId`
-- Study or Continue on Home's card, a topic row in Home's Work on next block, or Study on a deadline page
+- The Study hub (`Study` tab in the top bar, `⌘N`): type a topic in the composer and press **Study** (or Enter), with an optional space pick (always offering "No space") and optional attachments or picked graph facts
+- "See all in Study" on the Lessons preview card of a space's Progress page, or "Start studying" on the "Start this space" card of a space with nothing in it
+- Study or Continue on Home's card, a topic row in Home's Work on next block, Study on a new learner's Home, or Study on a deadline page
 - Study in a topic's or a fact's panel on Graph tab, or Study on Progress tab
 - "Go over it with {teacher}" on a mock's results
 - Study on a space's path (§6.3)
-- "Start from facts" (a dialog over the chain table, `crates/app/src/kit/study_page/facts_picker.rs`)
-- Study on the Study page's "Next up" file, or on the Files page's picked bar (a lesson on files, [7.2](07.2-lessons-on-files-and-homework.md))
-- the Ask page chat's `start_lesson` tool
+- "Start from facts" (a dialog over the chain table, `crates/app/src/kit/ask/facts_picker.rs`)
+- Study on the Files page's picked bar (a lesson on files, [7.2](07.2-lessons-on-files-and-homework.md))
+- a quick chat's `start_lesson` tool inside Study
 
 Older `teach` and `practice` lessons on disk keep working with their own agents. Practice lessons are never extracted into the graph.
 

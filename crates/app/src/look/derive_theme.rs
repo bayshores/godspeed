@@ -358,7 +358,6 @@ fn apply_palette(tokens: &mut Tokens, background: &str) {
 		placeholder: rgb_to_hsla(card),
 		dim: hex(0x000000).opacity(0.4),
 		raised: rgb_to_hsla(card),
-		raised_hover: rgb_to_hsla(accent),
 		track: border_hsla,
 		hover: rgb_to_hsla(accent),
 	};
@@ -446,7 +445,6 @@ fn apply_paper_palette(tokens: &mut Tokens) {
 		placeholder: rgb_to_hsla(card),
 		dim: hex(0x000000).opacity(0.4),
 		raised: rgb_to_hsla(card),
-		raised_hover: rgb_to_hsla(accent),
 		track: rgb_to_hsla(border),
 		hover: rgb_to_hsla(accent),
 	};

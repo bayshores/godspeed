@@ -1,31 +1,27 @@
-//! Quiet's Lessons card on a space's Progress: its head with "Study something new", then the
-//! finished lessons newest first as flat rows, the day said once where it changes, with "Show all"
-//! for the rest. A row draws its day, its title and its answers as squares, every title starting
-//! at one edge and every run of answers ending at one; More shows under the pointer. Clicking a
-//! finished lesson opens its detail in the side column, or in the page's place on a narrow page.
+//! Quiet's compact Lessons preview card on a space's Progress: its head with "See all in Study"
+//! (opening Study pre-filtered to this space) and the recent finished lessons newest first as flat
+//! rows, the day said once where it changes. A row draws its day, its title and its answers as
+//! squares, every title starting at one edge and every run of answers ending at one; More shows
+//! under the pointer. Clicking a finished lesson opens it directly in Study.
 
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::base::Selectable as _;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, ClickEvent, Entity, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::progress::PAGE;
 use crate::frame::go_to;
 use crate::kit::field::field;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuItem};
-use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup;
 use crate::kit::sheet::sheet;
-use crate::kit::words::{Role, Words, in_role, width_of};
+use crate::kit::words::{Role, Words, width_of};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::Place;
-use crate::pages::progress::{Detail, Lessons, ProgressModel, ProgressPage, Row};
-use crate::reading::math_line;
+use crate::pages::progress::{Lessons, ProgressModel, Row};
 use crate::records::space_study::Outcome;
 
 const ROW: f32 = 40.;
@@ -42,14 +38,10 @@ pub(super) const KEY_SIDE: f32 = 10.;
 
 pub(super) fn lessons(model: &ProgressModel, lessons: &Lessons, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let new = model.has_space.then(|| {
-		let frame = model.frame.clone();
-		let space = model.space.id.clone();
-		keys::plain(PAGE, "study-new", "Study something new", cx)
-			.gap(px(10.))
-			.children(keys::keycap("new-session", tokens.text.one, PAGE, "study-new-key"))
-			.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.study_in(space.clone(), cx)))
-	});
+	let frame = model.frame.clone();
+	let space = model.space.id.clone();
+	let see_all = keys::plain(PAGE, "see-all-study", "See all in Study", cx)
+		.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.open_study_for_space(space.clone(), true, cx)));
 	let head = h_flex()
 		.w_full()
 		.min_h(px(48.))
@@ -59,7 +51,7 @@ pub(super) fn lessons(model: &ProgressModel, lessons: &Lessons, window: &mut Win
 		.gap_x(px(16.))
 		.gap_y(px(8.))
 		.child(Words::new("Lessons", Role::Display, tokens.text.one).named(PAGE, "lessons"))
-		.children(new);
+		.child(see_all);
 	let none = (lessons.total_count == 0).then(|| Words::new("No lessons yet.", Role::Ui, tokens.text.two).named(PAGE, "no-lessons"));
 	// The columns every row takes, so titles start at one edge and answers end at one.
 	let day_w = lessons.rows.iter().filter_map(|row| row.day.as_deref()).map(|day| width_of(day, Role::Count, window, cx)).fold(px(0.), Pixels::max).ceil();
@@ -67,11 +59,7 @@ pub(super) fn lessons(model: &ProgressModel, lessons: &Lessons, window: &mut Win
 	let more_w = more_width(window, cx);
 	let rows: Vec<AnyElement> = lessons.rows.iter().map(|row| lesson_row(model, row, (day_w, more_w, answers_w), window, cx)).collect();
 	let list = (!rows.is_empty()).then(|| v_flex().mx(px(-ROW_SIDE)).gap(px(2.)).children(rows));
-	let show_all = lessons.show_all.map(|all| {
-		let page = model.page.clone();
-		div().ml(px(-KEY_SIDE)).child(keys::quiet(PAGE, "lessons-show-all", format!("Show all {all}"), cx).on_click(move |_, _, cx| page.update(cx, ProgressPage::show_all_lessons)))
-	});
-	sheet(model.has_space.then_some(model.space.color_index), cx)
+	sheet(Some(model.space.color_index), cx)
 		.id(reg("progress:lessons"))
 		.flex()
 		.flex_col()
@@ -83,7 +71,6 @@ pub(super) fn lessons(model: &ProgressModel, lessons: &Lessons, window: &mut Win
 		.child(head)
 		.children(none)
 		.children(list)
-		.children(show_all)
 		.test_support()
 		.into_any_element()
 }
@@ -105,8 +92,8 @@ pub(super) struct LessonMenuSpec<'a> {
 	pub(super) thing: &'a str,
 }
 
-/// Shared lesson More menu for Progress rows, Continue card, and Detail sheet: Rename, Export as
-/// Markdown, Move to another space, and Delete.
+/// Shared lesson More menu for Progress rows and Continue card: Rename, Export as Markdown, Move
+/// to another space, and Delete.
 pub(super) fn lesson_more_menu(model: &ProgressModel, spec: LessonMenuSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let trigger = keys::quiet(PAGE, spec.thing, "More", cx).small();
 	let page = model.page.clone();
@@ -169,8 +156,8 @@ pub(super) fn lesson_more_menu(model: &ProgressModel, spec: LessonMenuSpec<'_>, 
 fn lesson_row(model: &ProgressModel, row: &Row, (day_w, more_w, answers_w): (Pixels, Pixels, Pixels), window: &mut Window, cx: &mut App) -> AnyElement {
 	let (renaming_input, rename_failed) = {
 		let state = model.page.read(cx);
-		let input = (!row.picked).then(|| state.actions.renaming.as_ref().filter(|(id, _, _)| id == &row.chat_id).map(|(_, inp, _)| inp.clone())).flatten();
-		let failed = !row.picked && state.actions.rename_failed.as_ref() == Some(&row.chat_id);
+		let input = state.actions.renaming.as_ref().filter(|(id, _, _)| id == &row.chat_id).map(|(_, inp, _)| inp.clone());
+		let failed = state.actions.rename_failed.as_ref() == Some(&row.chat_id);
 		(input, failed)
 	};
 	let tokens = &cx.look().tokens;
@@ -191,7 +178,7 @@ fn lesson_row(model: &ProgressModel, row: &Row, (day_w, more_w, answers_w): (Pix
 	let more_thing = format!("more-{}", row.chat_id);
 	let more = lesson_more_menu(model, LessonMenuSpec { chat_id: &row.chat_id, title: &row.title, menu_id: &menu_id, thing: &more_thing }, window, cx);
 	let tokens = &cx.look().tokens;
-	let spot = tokens.spot(model.has_space.then_some(model.space.color_index));
+	let spot = tokens.spot(Some(model.space.color_index));
 	let title = Words::new(row.title.clone(), Role::Section, tokens.text.one).named(PAGE, &thing).cut();
 	let answers = || h_flex().w(answers_w).flex_none().justify_end().gap(px(ANSWER_GAP)).children(row.answers.iter().map(|outcome| div().size(px(ANSWER)).flex_none().bg(outcome_color(*outcome, cx))));
 	let end = |more: Option<AnyElement>| h_flex().flex_none().gap(px(COLUMNS_APART)).child(div().w(more_w).flex().justify_center().children(more)).child(answers());
@@ -202,7 +189,6 @@ fn lesson_row(model: &ProgressModel, row: &Row, (day_w, more_w, answers_w): (Pix
 		.px(px(ROW_SIDE))
 		.gap(px(COLUMNS_APART))
 		.corner(tokens.radius.row)
-		.selected(row.picked)
 		.child(day)
 		.child(div().flex_1().min_w_0().flex().child(title))
 		.end(end(None), end(Some(more)))
@@ -211,8 +197,7 @@ fn lesson_row(model: &ProgressModel, row: &Row, (day_w, more_w, answers_w): (Pix
 		Some(tip) => key.tip(tip.clone()),
 		None => key,
 	};
-	let (page, id) = (model.page.clone(), row.chat_id.clone());
-	let row_el = key.on_click(move |_, _, cx| page.update(cx, |page, cx| page.pick_lesson(id.clone(), cx))).into_any_element();
+	let row_el = key.on_click(go_to(&model.frame, Place::SavedLesson(row.chat_id.clone()), window)).into_any_element();
 	if rename_failed {
 		v_flex()
 			.w_full()
@@ -235,84 +220,4 @@ fn outcome_color(outcome: Outcome, cx: &App) -> Hsla {
 		Outcome::Wrong => tokens.status.wrong,
 		Outcome::DontKnow => tokens.surface.track,
 	}
-}
-
-/// A finished lesson's detail: its title with a close key, its day and how many questions it
-/// asked, each question with how it went, and its keys. Beside the list (`beside` true) it lives
-/// in the pinned side column (which scrolls on its own past the window height); on a narrow page
-/// "Back" stands above it and the page scrolls it.
-pub(super) fn detail_view(model: &ProgressModel, detail: &Detail, beside: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let narrow = !beside;
-	let menu_id = format!("progress-detail-more:{}", detail.chat_id);
-	let more = lesson_more_menu(model, LessonMenuSpec { chat_id: &detail.chat_id, title: &detail.title, menu_id: &menu_id, thing: "detail-more" }, window, cx);
-	let tokens = &cx.look().tokens;
-	let close = |page: &Entity<ProgressPage>| {
-		let page = page.clone();
-		move |_: &ClickEvent, _: &mut Window, cx: &mut App| page.update(cx, ProgressPage::close_detail)
-	};
-	let back = narrow.then(|| {
-		Key::new(ctl(PAGE, "detail-back"), KeyKind::Flat)
-			.h(tokens.size.key)
-			.px(px(10.))
-			.gap(px(4.))
-			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(180).color(tokens.text.two))
-			.child(Words::new("Back", Role::Key, tokens.text.two).named(PAGE, "detail-back"))
-			.on_click(close(&model.page))
-	});
-	let (renaming_input, rename_failed) = {
-		let state = model.page.read(cx);
-		let input = state.actions.renaming.as_ref().filter(|(id, _, _)| id == &detail.chat_id).map(|(_, inp, _)| inp.clone());
-		let failed = state.actions.rename_failed.as_ref() == Some(&detail.chat_id);
-		(input, failed)
-	};
-	let title_inner: AnyElement = if let Some(input) = renaming_input {
-		field(PAGE, "detail-rename", &input, None, window, cx)
-	} else {
-		Words::new(detail.title.clone(), Role::Title, cx.look().tokens.text.one).named(PAGE, "detail-title").clamped(3).into_any_element()
-	};
-	let tokens = &cx.look().tokens;
-	let close_key = (!narrow).then(|| keys::icon(PAGE, "detail-close", PixelGlyph::Close, "Close", cx).on_click(close(&model.page)));
-	let title = h_flex().w_full().items_start().gap(px(8.)).child(div().flex_1().min_w_0().child(title_inner)).children(close_key);
-	let rename_err = rename_failed.then(|| Words::new("Couldn't rename. Try again.", Role::Ui, tokens.status.wrong).named(PAGE, "detail-rename-err"));
-	let questions = detail.questions.iter().enumerate().map(|(at, (outcome, question))| question_row(at, *outcome, question, cx));
-	let keys = h_flex()
-		.gap(px(4.))
-		.child(keys::plain(PAGE, "detail-open", "Open lesson", cx).on_click(go_to(&model.frame, Place::SavedLesson(detail.chat_id.clone()), window)))
-		.child(more);
-	let body = v_flex()
-		.w_full()
-		.gap(px(12.))
-		.children(back)
-		.child(title)
-		.children(rename_err)
-		.child(Words::new(detail.line.clone(), Role::Body, tokens.text.two).named(PAGE, "detail-line"))
-		.child(v_flex().w_full().gap(px(10.)).children(questions))
-		.child(keys.pt(px(8.)));
-	sheet(model.has_space.then_some(model.space.color_index), cx)
-		.id(reg("progress:detail"))
-		.w_full()
-		.px(px(24.))
-		.pt(px(20.))
-		.pb(px(24.))
-		.child(body)
-		.test_support()
-		.into_any_element()
-}
-
-/// A question's verdict mark (a check, a cross, or a dash for "Didn't know") and its first line.
-fn question_row(at: usize, outcome: Outcome, question: &SharedString, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let (icon, color) = match outcome {
-		Outcome::Right => (IconName::Check, tokens.status.right),
-		Outcome::Hinted => (IconName::Check, tokens.status.ramp[2]),
-		Outcome::Wrong => (IconName::Close, tokens.status.wrong),
-		Outcome::DontKnow => (IconName::Minus, tokens.text.three),
-	};
-	h_flex()
-		.w_full()
-		.items_start()
-		.gap(px(10.))
-		.child(div().pt(px(3.)).flex_none().child(Icon::new(icon).size(px(16.)).text_color(color)))
-		.child(in_role(Role::Body, tokens.text.one, cx).flex_1().min_w_0().child(math_line(SharedString::from(format!("detail-q-{at}")), question.clone()).max_lines(2)))
-		.into_any_element()
 }

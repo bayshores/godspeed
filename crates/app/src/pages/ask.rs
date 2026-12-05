@@ -1,34 +1,38 @@
-//! The Ask page's state and view model: chats list, active talk chat, `TeacherText` passages,
-//! `WritingBox` with draft persistence, model selection, contextual ideas, interactive permission
+//! The unified Study hub's state and view model: unified Sessions list (Lessons and quick Talk
+//! chats), space filter, active quick chat thread, `TeacherText` passages, `WritingBox` with draft
+//! persistence, model/effort selection, graph fact picks, contextual ideas, interactive permission
 //! and plan approvals, and agent setup health.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use gpui_kit::component::input::InputState;
 use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
 use gs_core::spaces::agent_folder::FolderAgent;
+#[cfg(all(test, target_os = "macos"))]
 use gs_services::app::agent_models::Model;
 
+use super::ask_actions::AskActions;
+#[cfg(all(test, target_os = "macos"))]
+use super::ask_actions::SessionFilter;
+use super::ask_facts::AskFacts;
+#[cfg(all(test, target_os = "macos"))]
+use super::ask_facts::FactPick;
+pub(crate) use super::ask_model::{AskModel, AskThreadItem, new_chat_space};
 use crate::bridge;
-use crate::derive::ideas::{IdeaFacts, IdeaGroup, Starter, everything, starters_for};
-use crate::derive::learner_files::LearnerFile;
 use crate::derive::settings_agent::agent_health_summary;
 #[cfg(all(test, target_os = "macos"))]
 use crate::derive::talk::EarlierWord;
-use crate::derive::activity::{Ago, ago, ago_label};
 use crate::derive::talk::{FailLine, Speaker, TalkLine, talk_error};
 use crate::frame::Frame;
 use crate::kit::agent_card::AgentSetupState;
 use crate::pages::Place;
-use crate::pages::home::{SpaceRef, open_refs};
 pub(crate) use crate::pages::lesson_approvals::ApprovalHost;
 use crate::pages::lesson_approvals::ApprovalUi;
 use crate::reading::{TeacherText, reveal_in};
 use crate::records::Read;
 #[cfg(all(test, target_os = "macos"))]
 use crate::records::agent_models::AgentModels;
-use crate::records::ask::{AgentHealthSummary, AskChatLoad, AskDesk, TalkChatSummary};
+use crate::records::ask::{AgentHealthSummary, AskChatLoad, AskDesk, SessionSummary};
 use crate::records::feed::Feed;
 use crate::records::lesson_approvals::ApprovalItem;
 #[cfg(all(test, target_os = "macos"))]
@@ -36,200 +40,25 @@ use crate::records::lesson_approvals::ApprovalKind;
 use crate::view_state::LessonDraft;
 use crate::writing::{BoxEvent, WritingBox};
 
-/// Persisted draft key for the Ask page's writing box.
+/// Persisted draft key for the Study hub's writing box.
 pub(crate) fn ask_draft_key(chat_id: Option<&SharedString>) -> String {
 	match chat_id {
-		Some(id) => format!("ask:{id}"),
-		None => "ask:new".to_owned(),
+		Some(id) => format!("study:{id}"),
+		None => "study:new".to_owned(),
 	}
 }
 
-/// One rendered message block in the active Ask thread.
-#[derive(Clone)]
-pub(crate) enum AskThreadItem {
-	You {
-		text: SharedString,
-		files: Vec<LearnerFile>,
-	},
-	Teacher {
-		text: Entity<TeacherText>,
-	},
-}
-
-/// Immutable snapshot of the Ask page passed to `quiet::ask` for one render.
-pub(crate) struct AskModel {
-	pub(crate) frame: Entity<Frame>,
-	pub(crate) ask: Entity<AskPage>,
-	pub(crate) teacher: SharedString,
-	pub(crate) chat_id: Option<SharedString>,
-	pub(crate) chats: Read<Vec<TalkChatSummary>>,
-	pub(crate) chats_mixed: bool,
-	pub(crate) now_ms: i64,
-	pub(crate) thread: Vec<AskThreadItem>,
-	pub(crate) asks_date: bool,
-	pub(crate) running: bool,
-	pub(crate) desk: Option<AskDesk>,
-	pub(crate) failure: Option<FailLine>,
-	pub(crate) writing: Entity<WritingBox>,
-	pub(crate) can_send: bool,
-	pub(crate) models: Vec<Model>,
-	pub(crate) current_model_id: Option<SharedString>,
-	pub(crate) current_effort: Option<SharedString>,
-	pub(crate) starters: Vec<Starter>,
-	pub(crate) all_ideas: Vec<IdeaGroup>,
-	pub(crate) all_ideas_open: bool,
-	pub(crate) health: AgentHealthSummary,
-	pub(crate) setup_busy: bool,
-	pub(crate) setup_error: Option<SharedString>,
-	pub(crate) login_code_input: Entity<InputState>,
-	pub(crate) thread_scroll: ScrollHandle,
-	pub(crate) chats_scroll: ScrollHandle,
-	/// The open spaces, for the picker.
-	pub(crate) open: Vec<SpaceRef>,
-	/// Every space, closed ones too, for the color square of a chat or idea about one.
-	pub(crate) known: Vec<SpaceRef>,
-	/// The space a new chat is about: the picked one, or else the one whose page was open last.
-	pub(crate) space: Option<SpaceRef>,
-	/// The italic line beside the page title.
-	pub(crate) line: SharedString,
-}
-
-impl AskModel {
-	/// Builds the view model from `AskPage` and `Feed` for one frame.
-	pub(crate) fn new(feed: &Feed, frame: Entity<Frame>, ask: Entity<AskPage>, active_space: Option<&SharedString>, now_ms: i64, cx: &App) -> AskModel {
-		let page = ask.read(cx);
-		let data = feed.data();
-		let teacher = data.teacher_name();
-		let spaces = data.spaces.ready().map(Vec::as_slice).unwrap_or(&[]);
-		let deadlines = data.deadlines.ready().map(|d| d.open.as_slice()).unwrap_or(&[]);
-		let gaps = data.deadlines.ready().map(|d| d.gaps.as_slice()).unwrap_or(&[]);
-		let open = open_refs(data);
-		let known: Vec<SpaceRef> = spaces.iter().map(SpaceRef::of).collect();
-		let space = new_chat_space(page.space.as_ref(), active_space, &open).cloned();
-		let space_id = space.as_ref().map(|space| &space.id);
-		let space_files = space_id.and_then(|id| data.progress.get(id)).and_then(|r| r.ready()).map_or(0, |p| p.files);
-		let facts = IdeaFacts::from_feed(spaces, space_id, space_files, deadlines, gaps, page.notes_folder);
-		let starters = starters_for(&facts);
-		let all_ideas = everything(&facts);
-
-		let chats_mixed = page.chats.ready().is_some_and(|list| {
-			let mut first: Option<&str> = None;
-			for chat in list {
-				match first {
-					None => first = Some(chat.agent.as_ref()),
-					Some(a) if a != chat.agent.as_ref() => return true,
-					_ => {}
-				}
-			}
-			false
-		});
-
-		let agent_models = &data.models;
-		let current_model_id = if page.chat_id.is_some() {
-			page.chat_model.clone()
-		} else {
-			agent_models.default_model.clone()
-		};
-		let current_effort = if page.chat_id.is_some() {
-			page.chat_effort.clone()
-		} else {
-			agent_models.default_effort.clone()
-		};
-
-		let writing = page.writing.read(cx);
-		let has_text = writing.has_text(cx);
-		let has_files = writing.has_files();
-		let loading_files = writing.is_loading_files();
-		let can_send = if loading_files {
-			false
-		} else if page.running && page.chat_id.is_some() {
-			page.health.askable && !page.sending && has_text && !has_files
-		} else {
-			page.health.askable && !page.sending && (has_text || has_files)
-		};
-
-		let desk = page.desk.as_ref().filter(|d| d.live || !d.approvals.is_empty()).cloned();
-		let line = match (&page.chats, &page.chat_id) {
-			(Read::Ready(list), Some(id)) => list.iter().find(|chat| &chat.id == id).map(|chat| chat.title.clone()).unwrap_or_default(),
-			(Read::Ready(list), None) => chats_line(list.len(), list.iter().map(|chat| chat.updated_at).max(), now_ms).into(),
-			_ => SharedString::default(),
-		};
-
-		let setup = page.setup.read(cx);
-		AskModel {
-			frame,
-			ask,
-			teacher,
-			chat_id: page.chat_id.clone(),
-			chats: page.chats.clone(),
-			chats_mixed,
-			now_ms,
-			thread: page.thread.clone(),
-			asks_date: page.asks_date,
-			running: page.running,
-			desk,
-			failure: page.failure.clone(),
-			writing: page.writing.clone(),
-			can_send,
-			models: agent_models.models.clone(),
-			current_model_id,
-			current_effort,
-			starters,
-			all_ideas,
-			all_ideas_open: page.all_ideas_open,
-			health: page.health.clone(),
-			setup_busy: setup.busy,
-			setup_error: setup.error.clone(),
-			login_code_input: setup.code_input.clone(),
-			thread_scroll: page.thread_scroll.clone(),
-			chats_scroll: page.chats_scroll.clone(),
-			open,
-			known,
-			space,
-			line,
-		}
-	}
-
-	/// Relative age label for a chat row in the Chats list.
-	pub(crate) fn chat_age(&self, updated_at: i64) -> SharedString {
-		ago_label(updated_at, self.now_ms).into()
-	}
-}
-
-/// The space a new chat is about: the one picked on the page (`Some(None)` is "No space"), or
-/// else `last` (the space whose page was open last), while it is open.
-pub(crate) fn new_chat_space<'a>(picked: Option<&Option<SharedString>>, last: Option<&SharedString>, open: &'a [SpaceRef]) -> Option<&'a SpaceRef> {
-	let named = |id: &SharedString| open.iter().find(|space| &space.id == id);
-	match picked {
-		Some(picked) => picked.as_ref().and_then(named),
-		None => last.and_then(named),
-	}
-}
-
-/// "14 chats, the last one 2 days ago." from the chat count and the newest chat's time.
-fn chats_line(count: usize, newest_ms: Option<i64>, now_ms: i64) -> String {
-	if count == 0 {
-		return "No chats yet.".to_owned();
-	}
-	let chats = format!("{count} chat{}", if count == 1 { "" } else { "s" });
-	let when = match newest_ms.and_then(|newest| ago(newest, now_ms)) {
-		None => return format!("{chats}."),
-		Some(Ago::Now) => "just now".to_owned(),
-		Some(Ago::Yesterday) => "yesterday".to_owned(),
-		Some(Ago::Since(span)) => format!("{span} ago"),
-		Some(Ago::On(date)) => format!("on {date}"),
-	};
-	format!("{chats}, the last one {when}.")
-}
-
-/// Live entity owning the Ask page's chats, active thread, streaming passages, and setup controls.
+/// Live entity owning the Study hub's sessions list, active quick chat thread, graph fact picks,
+/// session management actions, streaming passages, and setup controls.
 pub(crate) struct AskPage {
 	pub(super) frame: WeakEntity<Frame>,
 	pub(super) feed: Entity<Feed>,
 	pub(super) app: Option<Arc<gs_services::App>>,
 	pub(super) active: bool,
 	pub(super) chat_id: Option<SharedString>,
-	pub(super) chats: Read<Vec<TalkChatSummary>>,
+	pub(super) active_title: Option<SharedString>,
+	pub(super) active_space_id: Option<SharedString>,
+	pub(super) chats: Read<Vec<SessionSummary>>,
 	pub(super) chat_model: Option<SharedString>,
 	/// The effort the open chat's next reply asks for, as its record was read or its pick since;
 	/// None is the model's own default.
@@ -249,11 +78,13 @@ pub(crate) struct AskPage {
 	pub(super) notes_folder: bool,
 	pub(super) all_ideas_open: bool,
 	pub(crate) approvals: ApprovalUi,
+	pub(crate) facts: AskFacts,
+	pub(crate) actions: AskActions,
 	pub(super) thread_scroll: ScrollHandle,
 	pub(super) chats_scroll: ScrollHandle,
-	/// The space picked for a new chat, `Some(None)` for "No space"; None follows the space whose
-	/// page was open last.
-	pub(super) space: Option<Option<SharedString>>,
+	/// The space picked for a new session, `Some(None)` for "No space"; None follows the space
+	/// whose page was open last.
+	pub(crate) space: Option<Option<SharedString>>,
 	pub(super) following: bool,
 	pub(super) _writing_sub: Subscription,
 	pub(super) _setup_sub: Subscription,
@@ -269,21 +100,36 @@ impl AskPage {
 	pub(crate) fn new(frame: WeakEntity<Frame>, feed: Entity<Feed>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let writing = cx.new(|cx| {
 			let mut box_ = WritingBox::new(window, cx);
-			box_.set_state("Ask anything".into(), false, true, cx);
+			box_.set_state("A topic to study, or a quick question".into(), false, true, cx);
 			box_
 		});
 		let _writing_sub = cx.subscribe(&writing, |page, _, event: &BoxEvent, cx| match event {
 			BoxEvent::Changed => {
+				if let Some(frame) = page.frame.upgrade() {
+					cx.defer(move |cx| {
+						frame.update(cx, |frame, cx| {
+							frame.clear_lesson_start_error(cx);
+							frame.note_typing(cx);
+						});
+					});
+				}
 				page.persist_draft(cx);
 				cx.notify();
 			}
-			BoxEvent::Enter => page.submit_box(cx),
+			BoxEvent::Enter => {
+				if page.chat_id.is_none() {
+					page.start_lesson_from_box(cx);
+				} else {
+					page.submit_box(cx);
+				}
+			}
 		});
 		let setup = cx.new(|cx| AgentSetupState::new_deferred(app.clone(), window, cx));
 		let _setup_sub = cx.observe(&setup, |page, setup, cx| {
 			page.sync_setup(&setup, cx);
 			cx.notify();
 		});
+		let facts = AskFacts::new(window, cx);
 
 		AskPage {
 			frame,
@@ -291,6 +137,8 @@ impl AskPage {
 			app: app.clone(),
 			active: false,
 			chat_id: None,
+			active_title: None,
+			active_space_id: None,
 			chats: if app.is_some() { Read::Waiting { since: std::time::Instant::now() } } else { Read::Ready(Vec::new()) },
 			chat_model: None,
 			chat_effort: None,
@@ -309,6 +157,8 @@ impl AskPage {
 			notes_folder: false,
 			all_ideas_open: false,
 			approvals: ApprovalUi::new(),
+			facts,
+			actions: AskActions::default(),
 			thread_scroll: ScrollHandle::new(),
 			chats_scroll: ScrollHandle::new(),
 			space: None,
@@ -324,8 +174,8 @@ impl AskPage {
 		}
 	}
 
-	/// Opens `/ask` (`None`) or `/ask/<id>` (`Some(id)`), restoring any saved draft for that slot.
-	pub(crate) fn open_place(&mut self, next_id: Option<SharedString>, saved_draft: Option<LessonDraft>, cx: &mut Context<Self>) {
+	/// Opens `/study` (`None`) or `/study/<id>` (`Some(id)`), restoring any saved draft for that slot.
+	pub(crate) fn open_place(&mut self, next_id: Option<SharedString>, saved_draft: Option<LessonDraft>, resolved_space: Option<SharedString>, cx: &mut Context<Self>) {
 		let was_active = self.active;
 		self.active = true;
 		let same = self.chat_id == next_id;
@@ -334,6 +184,8 @@ impl AskPage {
 			self.stream_chat = None;
 			self._stream = Task::ready(());
 			self.chat_id = next_id.clone();
+			self.active_title = next_id.as_ref().and_then(|id| self.chats.ready()?.iter().find(|s| &s.id == id).map(|s| s.title.clone()));
+			self.active_space_id = next_id.as_ref().and_then(|id| self.chats.ready()?.iter().find(|s| &s.id == id).and_then(|s| s.space_id.clone()));
 			self.chat_model = None;
 			self.chat_effort = None;
 			self.thread.clear();
@@ -343,6 +195,7 @@ impl AskPage {
 			self.sending = false;
 			self.desk = None;
 			self.failure = None;
+			self.actions.renaming = None;
 			self.approvals.reset();
 			self.following = true;
 			let draft_text = saved_draft.map(|d| d.composer).unwrap_or_default();
@@ -353,6 +206,9 @@ impl AskPage {
 				}
 			});
 			self.sync_writing_box(cx);
+		}
+		if next_id.is_none() {
+			self.reload_facts(resolved_space, cx);
 		}
 		if self.app.is_some() {
 			if !was_active {
@@ -370,7 +226,35 @@ impl AskPage {
 		cx.notify();
 	}
 
-	/// Detaches event listeners and live streams when leaving the Ask page.
+	/// Focuses the Study writing box.
+	pub(crate) fn focus_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.writing.update(cx, |box_, cx| box_.focus(window, cx));
+	}
+
+	/// Title of the currently open Talk chat (for top-bar crumb and dialogs).
+	pub(crate) fn active_chat_title(&self) -> SharedString {
+		if let Some(title) = &self.active_title
+			&& !title.is_empty()
+		{
+			return title.clone();
+		}
+		self.chat_id
+			.as_ref()
+			.and_then(|id| self.chats.ready()?.iter().find(|s| &s.id == id).map(|s| s.title.clone()))
+			.unwrap_or_else(|| SharedString::from("Untitled chat"))
+	}
+
+	/// Space id of the currently open Talk chat (for top-bar color square and Move dialog).
+	pub(crate) fn active_chat_space_id(&self) -> Option<SharedString> {
+		if self.active_space_id.is_some() {
+			return self.active_space_id.clone();
+		}
+		self.chat_id
+			.as_ref()
+			.and_then(|id| self.chats.ready()?.iter().find(|s| &s.id == id).and_then(|s| s.space_id.clone()))
+	}
+
+	/// Detaches event listeners and live streams when leaving the Study hub.
 	pub(crate) fn leave_ask(&mut self, cx: &mut Context<Self>) {
 		self.active = false;
 		self.setup.update(cx, |s, cx| s.set_active(false, cx));
@@ -378,14 +262,16 @@ impl AskPage {
 		self._chats_load = Task::ready(());
 		self._chat_load = Task::ready(());
 		self._notes_load = Task::ready(());
+		self.facts._load = Task::ready(());
 		self.close_stream(cx);
 		self.stream_chat = None;
 		self._stream = Task::ready(());
 	}
 
-	/// Picks the space the next new chat is about.
+	/// Picks the space a new session is about and reloads that space's graph facts.
 	pub(crate) fn choose_space(&mut self, space: Option<SharedString>, cx: &mut Context<Self>) {
-		self.space = Some(space);
+		self.space = Some(space.clone());
+		self.reload_facts(space, cx);
 		cx.notify();
 	}
 
@@ -482,6 +368,8 @@ impl AskPage {
 	}
 
 	pub(super) fn apply_load(&mut self, load: AskChatLoad, cx: &mut Context<Self>) {
+		self.active_title = Some(load.title);
+		self.active_space_id = load.space_id;
 		self.chat_model = load.model;
 		self.chat_effort = load.effort;
 		self.asks_date = load.asks_date;
@@ -504,7 +392,8 @@ impl AskPage {
 
 	pub(super) fn sync_writing_box(&self, cx: &mut Context<Self>) {
 		let attach_allowed = !(self.running && self.chat_id.is_some());
-		self.writing.update(cx, |box_, cx| box_.set_state("Ask anything".into(), false, attach_allowed, cx));
+		let placeholder = if self.chat_id.is_none() { "A topic to study, or a quick question" } else { "Ask anything" };
+		self.writing.update(cx, |box_, cx| box_.set_state(placeholder.into(), false, attach_allowed, cx));
 	}
 
 	pub(super) fn sync_approvals(&mut self, desk: &AskDesk) {
@@ -551,7 +440,11 @@ impl AskPage {
 		let key = ask_draft_key(self.chat_id.as_ref());
 		let composer = self.writing.read(cx).text(cx).to_string();
 		let draft = LessonDraft { composer, questions: Default::default() };
-		let _ = self.frame.update(cx, |frame, _| frame.save_lesson_draft(key, draft));
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| {
+				frame.update(cx, |frame, _| frame.save_lesson_draft(key, draft));
+			});
+		}
 	}
 
 	/// The id of the open space a new chat made now is about, as `AskModel::space` shows it.
@@ -563,7 +456,15 @@ impl AskPage {
 	pub(super) fn navigate_to_chat(&self, chat_id: SharedString, cx: &mut Context<Self>) {
 		if let Some(frame) = self.frame.upgrade() {
 			cx.defer(move |cx| {
-				frame.update(cx, |frame, cx| frame.go(Place::Ask(Some(chat_id)), cx));
+				frame.update(cx, |frame, cx| frame.go(Place::Study(Some(chat_id)), cx));
+			});
+		}
+	}
+
+	pub(super) fn navigate_to_lesson(&self, chat_id: SharedString, cx: &mut Context<Self>) {
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| {
+				frame.update(cx, |frame, cx| frame.go(Place::SavedLesson(chat_id), cx));
 			});
 		}
 	}
@@ -589,7 +490,7 @@ impl ApprovalHost for AskPage {
 
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) struct AskFixture {
-	pub(crate) chats: Vec<TalkChatSummary>,
+	pub(crate) chats: Vec<SessionSummary>,
 	pub(crate) active_id: Option<SharedString>,
 	pub(crate) active: Option<AskChatLoad>,
 	pub(crate) models: Vec<Model>,
@@ -605,6 +506,33 @@ impl AskPage {
 
 	pub(crate) fn effort_pick(&self) -> Option<SharedString> {
 		self.chat_effort.clone()
+	}
+
+	pub(crate) fn writing(&self) -> &Entity<WritingBox> {
+		&self.writing
+	}
+
+	pub(crate) fn filter(&self) -> &SessionFilter {
+		&self.actions.filter
+	}
+
+	pub(crate) fn typed(&self, cx: &App) -> String {
+		self.writing.read(cx).text(cx).to_string()
+	}
+
+	pub(crate) fn field_focus(&self, window: &Window, cx: &App) -> (bool, std::ops::Range<usize>) {
+		use gpui_kit::Focusable as _;
+		let input = self.writing.read(cx).input().read(cx);
+		(input.focus_handle(cx).is_focused(window), input.selected_range())
+	}
+
+	pub(crate) fn focus_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.writing.update(cx, |box_, cx| box_.focus(window, cx));
+	}
+
+	pub(crate) fn set_fixture_facts(&mut self, facts: Vec<FactPick>, cx: &mut Context<Self>) {
+		self.facts.facts = facts;
+		cx.notify();
 	}
 
 	pub(crate) fn plan_checked_count(&self, approval_id: &str) -> usize {
@@ -654,37 +582,5 @@ impl AskPage {
 			self.sync_writing_box(cx);
 			cx.notify();
 		}
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	const DAY: i64 = 86_400_000;
-
-	fn space(id: &str) -> SpaceRef {
-		SpaceRef { id: id.into(), name: id.into(), color_index: 0 }
-	}
-
-	#[test]
-	fn the_chats_line_counts_chats_and_says_how_long_ago_the_last_was() {
-		let now = 100 * DAY;
-		assert_eq!(chats_line(0, None, now), "No chats yet.");
-		assert_eq!(chats_line(1, Some(now), now), "1 chat, the last one just now.");
-		assert_eq!(chats_line(3, Some(now - 3 * DAY), now), "3 chats, the last one 3 days ago.");
-		assert_eq!(chats_line(2, Some(now - DAY), now), "2 chats, the last one yesterday.");
-		assert_eq!(chats_line(2, Some(0), now), "2 chats.");
-	}
-
-	#[test]
-	fn a_new_chat_follows_the_last_space_until_the_learner_picks_one_or_no_space() {
-		let open = [space("a"), space("b")];
-		let (a, b, gone) = (SharedString::from("a"), SharedString::from("b"), SharedString::from("gone"));
-		let id = |found: Option<&SpaceRef>| found.map(|space| space.id.to_string());
-		assert_eq!(id(new_chat_space(None, Some(&a), &open)), Some("a".to_owned()));
-		assert_eq!(id(new_chat_space(Some(&Some(b)), Some(&a), &open)), Some("b".to_owned()));
-		assert_eq!(id(new_chat_space(Some(&None), Some(&a), &open)), None);
-		assert_eq!(id(new_chat_space(None, Some(&gone), &open)), None);
 	}
 }

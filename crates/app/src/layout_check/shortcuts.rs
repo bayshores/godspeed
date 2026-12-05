@@ -58,52 +58,54 @@ fn each_key_goes_where_todays_key_goes() {
 	press(&mut cx, window, "secondary-g");
 	assert_eq!(place(&mut cx, &frame), progress(SpacePage::Graph), "Go to Graph from Settings goes to the space open last");
 	press(&mut cx, window, "secondary-n");
-	assert_eq!(place(&mut cx, &frame), Place::Study, "Study opens the Study page");
+	assert_eq!(place(&mut cx, &frame), Place::Study(None), "Study opens the Study hub");
 	headless::picture(&mut cx, window, "study-key-chip");
 	// Pressed at once, while the page left fades out, and again once Study's box has the keys: a
 	// key with a modifier is the app's in a field too.
 	for when in ["while the page changes", "in Study's box"] {
 		press(&mut cx, window, "secondary-shift-f");
 		settle(&mut cx, window);
-		assert!(shows(&mut cx, window, reg("dialog:search")), "Search lessons did not open {when}");
+		assert!(shows(&mut cx, window, reg("dialog:search")), "Search sessions did not open {when}");
 		press(&mut cx, window, "escape");
 		settle(&mut cx, window);
 	}
-	assert!(cx.update(|cx| frame.read(cx).study().read(cx).field.read(cx).value().is_empty()), "the key typed in the box");
-	// Rename lesson belongs to a lesson, and does nothing on Study, as today's key.
+	assert!(cx.update(|cx| frame.read(cx).ask_page().read(cx).typed(cx).is_empty()), "the key typed in the box");
+	// Rename lesson belongs to an active session, and does nothing on a blank Study page.
 	press(&mut cx, window, "f2");
-	assert_eq!(place(&mut cx, &frame), Place::Study, "Rename lesson moved away from Study");
+	assert_eq!(place(&mut cx, &frame), Place::Study(None), "Rename session moved away from Study");
 	let (mut cx, window, frame) = open(1100., |_| views::new_learner(), Place::Home);
 	press(&mut cx, window, "secondary-g");
-	assert_eq!(place(&mut cx, &frame), Place::NoSpace(SpacePage::Graph), "with no space, Go to Graph opens the Graph of the lessons with no space");
+	assert_eq!(place(&mut cx, &frame), Place::Graph, "with no space, Go to Graph opens the unspaced Graph");
 }
 
 #[test]
-fn a_question_mark_in_homes_box_types_and_opens_nothing() {
-	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
+fn a_question_mark_in_studys_box_types_and_opens_nothing() {
+	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Study(None));
 	settle(&mut cx, window);
+	cx.update_window(window, |_, window, cx| frame.read(cx).ask_page().clone().update(cx, |ask, cx| ask.focus_writing(window, cx))).unwrap();
 	cx.update_window(window, |_, window, cx| window.input("?", cx)).unwrap();
-	let typed = cx.update(|cx| frame.read(cx).home().read(cx).typed(cx));
+	let typed = cx.update(|cx| frame.read(cx).ask_page().read(cx).typed(cx));
 	assert_eq!(typed, "?", "the question mark was not typed");
 	assert!(!shows(&mut cx, window, list()), "the shortcuts list opened while the box had the keys");
 	// Esc leaves the box, and then `?` is the list's key.
 	press(&mut cx, window, "escape");
 	cx.update_window(window, |_, window, cx| window.input("?", cx)).unwrap();
 	assert!(shows(&mut cx, window, list()), "`?` did not open the list once the box was left");
-	assert_eq!(cx.update(|cx| frame.read(cx).home().read(cx).typed(cx)), "?", "the second question mark was typed too");
+	assert_eq!(cx.update(|cx| frame.read(cx).ask_page().read(cx).typed(cx)), "?", "the second question mark was typed too");
 }
 
 #[test]
-fn esc_closes_a_dialog_then_a_menu_then_the_picked_lesson_one_per_press() {
-	let (mut cx, window, _frame) = open(1500., |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+fn esc_closes_a_dialog_then_a_menu_then_the_sessions_sidebar_one_per_press() {
+	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::SavedLesson(super::lesson_fixture::CHAT_ID.into()));
+	let _ = super::lesson_views::load_arrival(&mut cx, &frame);
 	settle(&mut cx, window);
-	click_and_settle(&mut cx, window, ctl("progress", "lesson-chat_c"));
+	click_and_settle(&mut cx, window, ctl("head", "sessions"));
 	click_and_settle(&mut cx, window, ctl("nav", "app"));
 	press(&mut cx, window, "?");
 	settle(&mut cx, window);
-	let open = |cx: &mut HeadlessAppContext| [shows(cx, window, list()), shows(cx, window, ctl("menu", "settings")), shows(cx, window, reg("progress:detail"))];
-	assert_eq!(open(&mut cx), [true, true, true], "the list, the menu and the detail are not all open");
-	headless::picture(&mut cx, window, "esc-dialog-menu-detail");
+	let open = |cx: &mut HeadlessAppContext| [shows(cx, window, list()), shows(cx, window, ctl("menu", "settings")), cx.update(|cx| frame.read(cx).ask_page().read(cx).lesson_sidebar_open())];
+	assert_eq!(open(&mut cx), [true, true, true], "the list, the menu and the Sessions sidebar are not all open");
+	headless::picture(&mut cx, window, "esc-dialog-menu-sessions");
 	for left in [[false, true, true], [false, false, true], [false, false, false]] {
 		press(&mut cx, window, "escape");
 		settle(&mut cx, window);

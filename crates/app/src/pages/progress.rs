@@ -1,20 +1,19 @@
 //! A space's Progress page, with no look in it. `ProgressPage` keeps what lasts between frames
-//! (the deadline Now turned to, the lists shown whole, the lesson whose detail is open);
-//! `ProgressModel` is what the page shows, worked out from the feed on each frame.
+//! (the deadline Now turned to, the lists shown whole); `ProgressModel` is what the page shows,
+//! worked out from the feed on each frame.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, WeakEntity, point, px};
+use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, WeakEntity};
 use gs_core::study::progress::TopicStatus;
 
 use super::home::{Meter, SpaceRef};
 use super::progress_actions::ProgressActions;
-use super::progress_parts::{confidence, detail, facts, lessons_and_continue, needed, note, now_of, path_side};
+use super::progress_parts::{confidence, facts, lessons_and_continue, needed, note, now_of, path_side};
 use crate::derive::home::CardWords;
 use crate::derive::progress::FactCell;
 use crate::frame::{Frame, mark_done};
-use crate::motion::moment::Moment;
 use crate::records::Read;
 use crate::records::deadlines::{Deadline, Deadlines};
 use crate::records::feed::Feed;
@@ -29,14 +28,8 @@ pub(crate) struct ProgressPage {
 	pub(super) space: Option<SharedString>,
 	/// The deadline "Next" turned Now to, or the one ticked done on it, which stays for "Undo".
 	picked: Option<SharedString>,
-	/// The finished lessons' "Show all" was pressed.
-	lessons_whole: bool,
 	path_whole: bool,
 	notes_whole: bool,
-	/// The finished lesson whose detail is open in the side column.
-	pub(super) detail: Option<SharedString>,
-	/// When the detail last opened, closed or turned to another lesson, for its move.
-	detail_changed: Option<Moment>,
 	/// How far the page (or its record column when side by side) is scrolled.
 	scroll: ScrollHandle,
 	/// How far the side column is scrolled independently when side by side.
@@ -52,23 +45,19 @@ impl ProgressPage {
 			app,
 			space: None,
 			picked: None,
-			lessons_whole: false,
 			path_whole: false,
 			notes_whole: false,
-			detail: None,
-			detail_changed: None,
 			scroll: ScrollHandle::new(),
 			side_scroll: ScrollHandle::new(),
 			actions: ProgressActions::default(),
 		}
 	}
 
-	/// The page of `space` opened (or `None` for "Lessons with no space"): another space starts
-	/// afresh, and revisiting the same space drops stale optimistic titles so renames done inside
-	/// a lesson show through.
-	pub(crate) fn open(&mut self, space: Option<&SharedString>) {
-		if self.space.as_ref() != space {
-			*self = ProgressPage { space: space.cloned(), ..ProgressPage::new(self.frame.clone(), self.app.clone()) };
+	/// The page of `space` opened: another space starts afresh, and revisiting the same space drops
+	/// stale optimistic titles so renames done inside a lesson show through.
+	pub(crate) fn open(&mut self, space: &SharedString) {
+		if self.space.as_ref() != Some(space) {
+			*self = ProgressPage { space: Some(space.clone()), ..ProgressPage::new(self.frame.clone(), self.app.clone()) };
 		} else {
 			self.actions.optimistic_titles.clear();
 			self.actions.rename_from.clear();
@@ -82,11 +71,7 @@ impl ProgressPage {
 			return;
 		}
 		let data = feed.read(cx).data();
-		let progress = match &self.space {
-			Some(id) => data.progress.get(id).and_then(Read::ready),
-			None => data.no_space.ready(),
-		};
-		let Some(progress) = progress else { return };
+		let Some(progress) = self.space.as_ref().and_then(|id| data.progress.get(id)).and_then(Read::ready) else { return };
 		let rename_from = &self.actions.rename_from;
 		self.actions.optimistic_titles.retain(|chat_id, expected| {
 			progress.lessons.iter().find(|lesson| &lesson.chat_id == chat_id).is_some_and(|lesson| {
@@ -111,12 +96,6 @@ impl ProgressPage {
 		cx.notify();
 	}
 
-	/// "Show all" under the finished lessons.
-	pub(crate) fn show_all_lessons(&mut self, cx: &mut Context<Self>) {
-		self.lessons_whole = true;
-		cx.notify();
-	}
-
 	pub(crate) fn show_whole_path(&mut self, cx: &mut Context<Self>) {
 		self.path_whole = true;
 		cx.notify();
@@ -127,39 +106,14 @@ impl ProgressPage {
 		self.notes_whole = !self.notes_whole;
 		cx.notify();
 	}
-
-	/// A finished lesson's row: its detail opens in the side column, or closes on a second click.
-	pub(crate) fn pick_lesson(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
-		self.detail = if self.detail.as_ref() == Some(&chat_id) { None } else { Some(chat_id) };
-		self.detail_changed = Some(Moment::now(cx));
-		self.side_scroll.set_offset(point(px(0.), px(0.)));
-		cx.notify();
-	}
-
-	/// Esc on the page: the picked lesson's detail closes, where one is open.
-	pub(crate) fn escape(&mut self, cx: &mut Context<Self>) {
-		if self.detail.is_some() {
-			self.close_detail(cx);
-		}
-	}
-
-	/// The detail's close key, or "Back" on a narrow page.
-	pub(crate) fn close_detail(&mut self, cx: &mut Context<Self>) {
-		self.detail = None;
-		self.detail_changed = Some(Moment::now(cx));
-		self.side_scroll.set_offset(point(px(0.), px(0.)));
-		cx.notify();
-	}
 }
 
 /// What the page's state says, read once for the frame being drawn.
 pub(crate) struct Kept<'a> {
 	pub(crate) picked: Option<&'a SharedString>,
-	pub(crate) lessons_whole: bool,
 	pub(crate) path_whole: bool,
 	pub(crate) notes_whole: bool,
 	pub(crate) continue_whole: bool,
-	pub(crate) detail: Option<&'a SharedString>,
 }
 
 /// Which composition the page takes.
@@ -170,8 +124,6 @@ pub(crate) enum ProgressForm {
 	NewSpace,
 	/// No deadline ahead and no path: Now holds the most needed topic, or a way to start.
 	NoDeadlineNoPath,
-	/// "Lessons with no space": Continue + finished lessons + confidence (or Pick a space).
-	NoSpace,
 }
 
 pub(crate) struct ProgressModel {
@@ -179,12 +131,9 @@ pub(crate) struct ProgressModel {
 	pub(crate) frame: Entity<Frame>,
 	pub(crate) page: Entity<ProgressPage>,
 	pub(crate) space: SpaceRef,
-	pub(crate) has_space: bool,
-	pub(crate) open_spaces: Vec<SpaceRef>,
 	pub(crate) teacher: SharedString,
 	/// What the learner ticked, with the moment each tick's move starts from.
 	pub(crate) ticks: Ticks,
-	pub(crate) detail_changed: Option<Moment>,
 	pub(crate) scroll: ScrollHandle,
 	pub(crate) side_scroll: ScrollHandle,
 	pub(crate) shown: Read<Shown>,
@@ -206,7 +155,6 @@ pub(crate) struct Shown {
 	pub(crate) confidence: Option<Confidence>,
 	/// The notes pages, weakest topic first, and whether "All" grew them into a grid.
 	pub(crate) notes: (Vec<NotePage>, bool),
-	pub(crate) detail: Option<Detail>,
 }
 
 /// Unfinished lessons shown in Progress's Continue card.
@@ -280,13 +228,11 @@ pub(crate) enum PathMark {
 	Ahead,
 }
 
-/// The finished lessons, newest first.
+/// The compact recent finished lessons preview, newest first.
 pub(crate) struct Lessons {
 	/// Finished and unfinished lessons, for "No lessons yet." when there is none at all.
 	pub(crate) total_count: usize,
 	pub(crate) rows: Vec<Row>,
-	/// "Show all 16": the count, while rows are left out.
-	pub(crate) show_all: Option<usize>,
 }
 
 pub(crate) struct Row {
@@ -298,8 +244,6 @@ pub(crate) struct Row {
 	pub(crate) answers: Vec<Outcome>,
 	/// "5 of 7 right".
 	pub(crate) tip: Option<String>,
-	/// Its detail is open.
-	pub(crate) picked: bool,
 }
 
 pub(crate) struct TeacherNote {
@@ -352,54 +296,32 @@ pub(crate) struct Bar {
 	pub(crate) tip: String,
 }
 
-pub(crate) struct Detail {
-	pub(crate) chat_id: SharedString,
-	pub(crate) title: SharedString,
-	/// "Yesterday, 7 questions".
-	pub(crate) line: String,
-	pub(crate) questions: Vec<(Outcome, SharedString)>,
-}
-
 impl ProgressModel {
-	pub(crate) fn new(feed: &Feed, id: Option<&SharedString>, now_ms: i64, (frame, page): (Entity<Frame>, Entity<ProgressPage>), cx: &App) -> ProgressModel {
+	pub(crate) fn new(feed: &Feed, id: &SharedString, now_ms: i64, (frame, page): (Entity<Frame>, Entity<ProgressPage>), cx: &App) -> ProgressModel {
 		let data = feed.data();
-		let open_spaces: Vec<SpaceRef> = data.spaces.ready().map(|s| s.iter().filter(|sp| !sp.closed).map(SpaceRef::of).collect()).unwrap_or_default();
-		let has_space = id.is_some();
-		let space = match id {
-			Some(space_id) => data
-				.spaces
-				.ready()
-				.and_then(|spaces| spaces.iter().find(|space| &space.id == space_id))
-				.map_or_else(|| SpaceRef { id: space_id.clone(), name: SharedString::default(), color_index: 0 }, SpaceRef::of),
-			None => SpaceRef { id: SharedString::default(), name: SharedString::from("Lessons with no space"), color_index: 0 },
-		};
+		let space = data
+			.spaces
+			.ready()
+			.and_then(|spaces| spaces.iter().find(|space| &space.id == id))
+			.map_or_else(|| SpaceRef { id: id.clone(), name: SharedString::default(), color_index: 0 }, SpaceRef::of);
 		let teacher = data.teacher_name();
 		let state = page.read(cx);
 		let kept = Kept {
 			picked: state.picked.as_ref(),
-			lessons_whole: state.lessons_whole,
 			path_whole: state.path_whole,
 			notes_whole: state.notes_whole,
 			continue_whole: state.actions.continue_whole,
-			detail: state.detail.as_ref(),
 		};
 		let edits = (&state.actions.optimistic_titles, &state.actions.hidden_lessons);
-		let shown = match id {
-			Some(space_id) => match (&data.spaces, data.progress.get(space_id), &data.deadlines) {
-				(Read::Failed(why), _, _) | (_, Some(Read::Failed(why)), _) | (_, _, Read::Failed(why)) => Read::Failed(why.clone()),
-				(_, Some(Read::Ready(progress)), Read::Ready(deadlines)) => Read::Ready(shown_space(progress, deadlines, (space_id, &teacher), &kept, edits, now_ms)),
-				(_, Some(Read::Waiting { since }), _) | (Read::Waiting { since }, _, _) | (_, _, Read::Waiting { since }) => Read::Waiting { since: *since },
-				// The spaces are read and this one is not among them: the frame goes Home.
-				(Read::Ready(_), None, Read::Ready(_)) => Read::Failed("the space is gone".to_owned()),
-			},
-			None => match &data.no_space {
-				Read::Failed(why) => Read::Failed(why.clone()),
-				Read::Waiting { since } => Read::Waiting { since: *since },
-				Read::Ready(progress) => Read::Ready(shown_no_space(progress, &kept, edits, now_ms)),
-			},
+		let shown = match (&data.spaces, data.progress.get(id), &data.deadlines) {
+			(Read::Failed(why), _, _) | (_, Some(Read::Failed(why)), _) | (_, _, Read::Failed(why)) => Read::Failed(why.clone()),
+			(_, Some(Read::Ready(progress)), Read::Ready(deadlines)) => Read::Ready(shown_space(progress, deadlines, (id, &teacher), &kept, edits, now_ms)),
+			(_, Some(Read::Waiting { since }), _) | (Read::Waiting { since }, _, _) | (_, _, Read::Waiting { since }) => Read::Waiting { since: *since },
+			// The spaces are read and this one is not among them: the frame goes Home.
+			(Read::Ready(_), None, Read::Ready(_)) => Read::Failed("the space is gone".to_owned()),
 		};
-		let (ticks, detail_changed, scroll, side_scroll) = (feed.ticks().clone(), state.detail_changed, state.scroll.clone(), state.side_scroll.clone());
-		ProgressModel { frame, page, space, has_space, open_spaces, teacher, ticks, detail_changed, scroll, side_scroll, shown }
+		let (ticks, scroll, side_scroll) = (feed.ticks().clone(), state.scroll.clone(), state.side_scroll.clone());
+		ProgressModel { frame, page, space, teacher, ticks, scroll, side_scroll, shown }
 	}
 }
 
@@ -447,32 +369,6 @@ fn shown_space(
 		path: progress.path.as_ref().filter(|_| holds_deadline).map(|path| path_side(path, kept.path_whole)),
 		confidence: confidence(progress),
 		notes: (progress.notes.clone(), kept.notes_whole),
-		detail: kept.detail.and_then(|chat_id| detail(&edited_lessons, chat_id, now_ms)),
 		now,
-	}
-}
-
-/// Progress view for "Lessons with no space": Continue card, finished lessons, and confidence.
-fn shown_no_space(
-	progress: &SpaceProgress,
-	kept: &Kept,
-	edits: (&std::collections::HashMap<SharedString, SharedString>, &HashSet<SharedString>),
-	now_ms: i64,
-) -> Shown {
-	let edited_lessons = apply_edits(&progress.lessons, edits);
-	let (continue_card, lessons) = lessons_and_continue(&edited_lessons, kept, now_ms);
-	Shown {
-		form: ProgressForm::NoSpace,
-		description: None,
-		now: Now::NoTopic,
-		continue_card,
-		lessons,
-		note: None,
-		facts: Facts::NoFiles,
-		needed: None,
-		path: None,
-		confidence: confidence(progress),
-		notes: (Vec::new(), false),
-		detail: kept.detail.and_then(|chat_id| detail(&edited_lessons, chat_id, now_ms)),
 	}
 }

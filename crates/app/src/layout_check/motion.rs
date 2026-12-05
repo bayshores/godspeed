@@ -87,21 +87,21 @@ fn check_stages(cx: &mut HeadlessAppContext, window: AnyWindowHandle, half_ms: u
 /// Exhaustively names every field of `look::moves::Moves` with no `..`, so adding a new move kind
 /// does not compile until a test in this file exercises its start, middle and end.
 fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
-	let Moves { hover, press, page, next, placeholder, fill, activity, meter, done, glide, focus, nudge, arrive, rise, turn, lesson, pop, dialog } = moves;
+	let Moves { hover, press, page, next, placeholder, fill, activity, meter, done, glide, focus, arrive, rise, turn, lesson, pop, dialog } = moves;
 	[
 		hover.enter.length, hover.leave.length, press.down.length, page.enter.length, next.enter.length,
 		placeholder.reveal.length, fill.length, activity.width.length,
-		meter.first.length, done.check.length, glide.length, focus.length, *nudge, arrive.length, rise.enter.length,
+		meter.first.length, done.check.length, glide.length, focus.length, arrive.length, rise.enter.length,
 		turn.length, lesson.wait.length, pop.enter.length, dialog.enter.length,
 	]
 	.len()
 }
 
-/// Covers `hover`, `press`, `focus` and `nudge` on Home.
+/// Covers `hover`, `press` and `focus` on Home.
 #[test]
-fn hover_press_focus_and_nudge_break_no_rule_and_rest_quietly() {
+fn hover_press_and_focus_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
-	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 19);
+	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 18);
 	settle(&mut cx, window);
 	let center = cx.update_window(window, |_, window, _| window.find(ctl("nav", "home")).bounds().center()).unwrap();
 	cx.update_window(window, |_, window, cx| window.pointer_move(center, None, cx)).unwrap();
@@ -115,8 +115,6 @@ fn hover_press_focus_and_nudge_break_no_rule_and_rest_quietly() {
 	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.take_keys(window, cx))).unwrap();
 	press_key(&mut cx, window, "tab");
 	check_stages(&mut cx, window, 60, 200, "focus ring", check_drawn);
-	click(&mut cx, window, ctl("home", "study"));
-	check_stages(&mut cx, window, 200, 500, "study nudge", check_drawn);
 }
 
 /// Covers `page`, `fill`, `next` (Home starter swap), `slide`, `activity` and `arrive`.
@@ -172,10 +170,8 @@ fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
 		assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
 	};
 	check_stages(&mut cx, window, 100, 350, "progress done", check_done);
-	click_in_sight(&mut cx, window, ctl("progress", "lessons-show-all"));
-	check_stages(&mut cx, window, 100, 350, "progress show all", check_drawn);
-	click_in_sight(&mut cx, window, ctl("progress", "lesson-chat_c"));
-	check_stages(&mut cx, window, 100, 350, "progress detail", check_drawn);
+	click_in_sight(&mut cx, window, ctl("progress", "path-show-all"));
+	check_stages(&mut cx, window, 100, 350, "progress path show all", check_drawn);
 }
 
 /// Covers `lesson` (`wait`, `rise`, `sentence`, `verdict`, `lit_in`, `lit_held`, `lit_out`, `turn`).
@@ -215,7 +211,7 @@ fn lesson_moves_break_no_rule_and_rest_quietly() {
 /// Covers `pop` (app menu enter, travel and leave) and `dialog` (shortcuts card enter and leave).
 #[test]
 fn pop_and_dialog_moves_break_no_rule_and_rest_quietly() {
-	let (mut cx, window, _frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::NoSpace(SpacePage::Graph));
+	let (mut cx, window, _frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Graph);
 	settle(&mut cx, window);
 	click(&mut cx, window, ctl("nav", "app"));
 	draw(&mut cx, window);
@@ -264,8 +260,6 @@ fn rise_breaks_no_rule_rests_quietly_and_is_skipped_under_reduced_motion() {
 	let (mut cx, window, _frame) = open(1500., |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	click_in_sight(&mut cx, window, ctl("nav", "add-space"));
-	settle(&mut cx, window);
-	click(&mut cx, window, ctl("menu", "new-space"));
 	settle(&mut cx, window);
 	let foot_top = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| f32::from(window.find(reg("space-dialog:discard")).bounds().top())).unwrap();
 	// A typed name is what Add a space asks about before it closes.
@@ -336,12 +330,14 @@ fn placeholder_reveal_breaks_no_rule_and_rests_quietly() {
 fn wave_p2_chrome_layouts_and_paper_dark_popups() {
 	let pictures = std::env::var_os(super::GS_LAYOUT_PICTURES).is_some();
 
-	// 1. Home at 1500x900 and 1100x800: exact v0.6.83 top bar (no Study tab) & .lh-dots backdrop.
+	// 1. Home at 1500x900 and 1100x800: unified top bar (Study tab, no Ask tab) & .lh-dots backdrop.
 	for (w, h, tag) in [(1500., 900., "p2-home-1500"), (1100., 800., "p2-home-1100")] {
 		let (mut cx, window, _) = super::open_in(size(px(w), px(h)), |_| views::with_data(clock::now_ms()), Place::Home);
 		settle(&mut cx, window);
-		let has_study_tab = cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "study")).is_some()).unwrap();
-		assert!(!has_study_tab, "Study tab must not appear in top bar at {w}x{h}");
+		let (has_study_tab, has_ask_tab) = cx
+			.update_window(window, |_, window, _| (window.try_find(ctl("nav", "study")).is_some(), window.try_find(ctl("nav", "ask")).is_some()))
+			.unwrap();
+		assert!(has_study_tab && !has_ask_tab, "Top bar must show Study tab and no Ask tab at {w}x{h}");
 		check_drawn(&mut cx, window, tag);
 		if pictures {
 			headless::picture(&mut cx, window, tag);

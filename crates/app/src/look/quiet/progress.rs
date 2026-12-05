@@ -6,8 +6,6 @@
 //! own if its cards are taller than the window. Placeholders stand at the parts' sizes while the
 //! space's progress is read, and the error line is in their place if it failed.
 
-use std::time::Duration;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -18,21 +16,19 @@ use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades_past};
 use super::home::COLUMN;
 use super::progress_continue::continue_card;
 use super::progress_dialogs::progress_dialog;
-use super::progress_lessons::{detail_view, lessons};
+use super::progress_lessons::lessons;
 use super::progress_now::{ask_words, now_object};
 use super::progress_side::{SECTIONS, record_foot, record_head, side_cards};
 use super::sparse;
 use crate::derive::progress::{PATH_LINE, START_LINES};
 use crate::frame::go_to;
-use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::marks::square;
+use crate::kit::keys::{self, Key};
 use crate::kit::placeholder::{block, part};
+use crate::kit::reg;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
-use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
-use crate::motion::Travel;
 use crate::pages::progress::{ProgressForm, ProgressModel, Shown};
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
@@ -78,20 +74,8 @@ impl Layout {
 	}
 }
 
-fn has_side(model: &ProgressModel, shown: &Shown) -> bool {
-	model.has_space || shown.continue_card.is_some() || shown.detail.is_some()
-}
-
-fn no_space_has_lessons(shown: &Shown) -> bool {
-	shown.lessons.total_count > 0 || shown.continue_card.is_some()
-}
-
-fn has_two_columns(model: &ProgressModel, shown: &Shown) -> bool {
-	match shown.form {
-		ProgressForm::WithData | ProgressForm::NoDeadlineNoPath => has_side(model, shown),
-		ProgressForm::NoSpace => no_space_has_lessons(shown) && has_side(model, shown),
-		ProgressForm::NewSpace => false,
-	}
+fn has_two_columns(shown: &Shown) -> bool {
+	matches!(shown.form, ProgressForm::WithData | ProgressForm::NoDeadlineNoPath)
 }
 
 pub(crate) fn progress(model: &ProgressModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -116,12 +100,11 @@ pub(crate) fn progress(model: &ProgressModel, room: Room, window: &mut Window, c
 		with_edge_fades_past(scroll_el, &scroll, surface, end_room).w_full().h(room.size.height)
 	};
 	let content = |shown: &Shown, window: &mut Window, cx: &mut App| {
-		Some(if layout.beside && has_two_columns(model, shown) {
+		Some(if layout.beside && has_two_columns(shown) {
 			two_columns(model, shown, &layout, (room, side, page_end, surface), window, cx)
 		} else {
 			let page_el = match shown.form {
 				ProgressForm::NewSpace => new_space(model, shown, room, inner, window, cx),
-				ProgressForm::NoSpace => no_space_page(model, shown, &layout, window, cx),
 				ProgressForm::WithData | ProgressForm::NoDeadlineNoPath => columns(model, shown, &layout, window, cx),
 			};
 			single_scroll(page_el, cx).into_any_element()
@@ -203,17 +186,9 @@ fn record_column(model: &ProgressModel, shown: &Shown, width: Pixels, window: &m
 		.children(record_foot(model, shown, width, window, cx))
 }
 
-/// Single-column Progress: the side column stacked over the record on a narrow page, a narrow
-/// lesson detail taking the whole column with "Back", or the record alone with no side cards.
+/// Single-column Progress: the side column stacked over the record on a narrow page.
 fn columns(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> AnyElement {
-	if let (false, Some(detail)) = (layout.beside, &shown.detail) {
-		// On a narrow page a finished lesson's detail takes the whole column, with "Back".
-		return detail_view(model, detail, false, window, cx);
-	}
 	let record = record_column(model, shown, layout.page, window, cx);
-	if !has_side(model, shown) {
-		return centred(record).into_any_element();
-	}
 	let side = side_content(model, shown, layout, window, cx);
 	centred(v_flex().w(layout.page).gap(px(SECTIONS)).children(side).child(record)).into_any_element()
 }
@@ -221,66 +196,19 @@ fn columns(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut W
 /// The side column's cards, top to bottom: Continue, the Now card, the path and the most needed topic.
 fn side_content(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
 	let mut cards: Vec<AnyElement> = shown.continue_card.as_ref().map(|data| continue_card(model, data, layout.side, window, cx)).into_iter().collect();
-	if model.has_space {
-		cards.push(now_object(model, &shown.now, (layout.side, shown.continue_card.is_none()), window, cx));
-	}
+	cards.push(now_object(model, &shown.now, (layout.side, shown.continue_card.is_none()), window, cx));
 	cards.extend(side_cards(model, shown, cx));
 	cards
 }
 
-/// "Lessons with no space" Progress view: the Continue card beside the finished lessons and the
-/// confidence bars, or "Pick a space to see how it's going." when no unspaced lessons exist.
-fn no_space_page(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> AnyElement {
-	if no_space_has_lessons(shown) {
-		return columns(model, shown, layout, window, cx);
-	}
-	let tokens = &cx.look().tokens;
-	let chips = model.open_spaces.iter().map(|sp| {
-		Key::new(ctl(PAGE, &format!("pick-space-{}", sp.id)), KeyKind::Plain)
-			.h(tokens.size.key)
-			.px(tokens.space.key_side)
-			.gap(px(8.))
-			.child(square(sp.color_index, cx))
-			.child(Words::new(sp.name.clone(), Role::Key, tokens.text.one).named(PAGE, &format!("pick-space-{}", sp.id)))
-			.on_click(go_to(&model.frame, Place::Space { id: sp.id.clone(), page: SpacePage::Progress }, window))
-	});
-	sheet(None, cx)
-		.id(reg("progress:pick-space"))
-		.flex()
-		.flex_col()
-		.w_full()
-		.max_w(px(COLUMN))
-		.mx_auto()
-		.px(px(24.))
-		.pt(px(20.))
-		.pb(px(24.))
-		.gap(px(16.))
-		.child(Words::new("Pick a space to see how it's going.", Role::Section, tokens.text.one).named(PAGE, "pick-space").wraps())
-		.child(h_flex().w_full().flex_wrap().gap(px(8.)).children(chips))
-		.test_support()
-		.into_any_element()
-}
-
-/// The side column beside the record: its cards, or a picked lesson's detail, which comes in from
-/// the right over their place and goes back the same way.
+/// The side column beside the record.
 fn side_column(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> AnyElement {
-	let content = match &shown.detail {
-		Some(detail) => detail_view(model, detail, true, window, cx),
-		None => v_flex().w_full().gap(px(SECTIONS)).children(side_content(model, shown, layout, window, cx)).into_any_element(),
-	};
-	let moves = cx.look().moves.next;
-	let (opacity, travel) = match model.detail_changed {
-		Some(moment) => (moment.at(moves.enter, Duration::ZERO, Travel::Tone, window, cx), moment.at(moves.enter, Duration::ZERO, Travel::Place, window, cx)),
-		None => (1., 1.),
-	};
-	div()
+	v_flex()
 		.id(reg("progress:side"))
 		.w(layout.side)
 		.flex_none()
-		.relative()
-		.left(moves.from.0 * (1. - travel))
-		.opacity(opacity)
-		.child(content)
+		.gap(px(SECTIONS))
+		.children(side_content(model, shown, layout, window, cx))
 		.test_support()
 		.into_any_element()
 }
@@ -300,7 +228,7 @@ fn new_space(model: &ProgressModel, shown: &Shown, room: Room, inner: Pixels, wi
 		.child(keys::main(PAGE, "start-files", "Add files", cx).on_click(go_to(&model.frame, files, window)))
 		.child(div().flex_1().min_w_0().child(Words::new(START_LINES[0], Role::Body, tokens.text.two).named(PAGE, "start-files-line").wraps()));
 	let frame = model.frame.clone();
-	let ask = move |_: &ClickEvent, _: &mut Window, cx: &mut App| frame.update(cx, |frame, cx| frame.stay_and_watch(PATH_LINE.into(), cx));
+	let ask = move |_: &ClickEvent, _: &mut Window, cx: &mut App| frame.update(cx, |frame, cx| frame.ask_teacher(PATH_LINE.into(), cx));
 	let space = model.space.id.clone();
 	let frame = model.frame.clone();
 	let study = move |_: &ClickEvent, _: &mut Window, cx: &mut App| frame.update(cx, |frame, cx| frame.study_in(space.clone(), cx));
@@ -311,7 +239,7 @@ fn new_space(model: &ProgressModel, shown: &Shown, room: Room, inner: Pixels, wi
 		.pt(px(16.))
 		.child(start_row(model, ("start-deadline", IconName::CalendarClock, "Add a deadline".into(), START_LINES[1]), rows_width, cx).on_click(go_to(&model.frame, deadlines, window)))
 		.child(start_row(model, ("start-path", IconName::Route, ask_words(PATH_LINE, &model.teacher).into(), START_LINES[2]), rows_width, cx).on_click(ask))
-		.child(start_row(model, ("start-study", IconName::Pencil, "Study something new".into(), START_LINES[3]), rows_width, cx).on_click(study));
+		.child(start_row(model, ("start-study", IconName::Pencil, "Start studying".into(), START_LINES[3]), rows_width, cx).on_click(study));
 	let group = sheet(Some(model.space.color_index), cx)
 		.id(reg("progress:start"))
 		.flex()

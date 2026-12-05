@@ -204,29 +204,34 @@ fn the_page_draws_magnified_while_the_bar_strip_and_activity_stay() {
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("magnifier:mini-map")).is_none()).unwrap(), "the mini-map stayed at 100%");
 }
 
-/// Drags across the Home field from 20% to 70% of its width, at the points drawn there through `cam`.
+/// Drags across the Study field's typed text from 24 px to 140 px in, at the points drawn there through `cam`.
 fn drag_across(cx: &mut HeadlessAppContext, window: AnyWindowHandle, field: Bounds<Pixels>, cam: Camera, page: Bounds<Pixels>) {
 	let t = magnifier::transform(cam, page.origin);
-	let at = |share: f32| t.apply(point(field.left() + field.size.width * share, field.center().y));
-	send(cx, window, [down(at(0.2)), to(at(0.45), true), to(at(0.7), true), up(at(0.7))]);
+	let at = |offset: f32| t.apply(point(field.left() + px(offset), field.center().y));
+	send(cx, window, [down(at(24.)), to(at(80.), true), to(at(140.), true), up(at(140.))]);
 }
 
 #[test]
 fn a_click_typing_a_drag_select_and_hover_land_on_what_is_drawn() {
-	let (mut cx, window, frame) = open(WIDTH, |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open(WIDTH, |_| views::with_data(clock::now_ms()), Place::Study(None));
 	settle(&mut cx, window);
-	let home = cx.update(|cx| frame.read(cx).home().clone());
+	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
 	let page = page_area(&mut cx, window);
-	let field = bounds_of(&mut cx, window, ctl("home", "field"));
-	let focus = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, cx| home.read(cx).field_focus(window, cx)).unwrap();
+	let field = bounds_of(&mut cx, window, ctl("study", "writing"));
+	let focus = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, cx| ask.read(cx).field_focus(window, cx)).unwrap();
 
-	cx.update_window(window, |_, window, cx| window.input("Bayes rule for priors", cx)).unwrap();
+	cx.update_window(window, |_, window, cx| {
+		ask.update(cx, |ask, cx| ask.focus_writing(window, cx));
+		window.input("Bayes rule for priors", cx);
+	})
+	.unwrap();
 	drag_across(&mut cx, window, field, magnifier::UNMAGNIFIED, page);
 	let (_, plain_range) = focus(&mut cx);
 	assert!(!plain_range.is_empty(), "a drag across the field selected nothing at 100%");
 
+	let focus_point = point(field.left() + px(80.), field.center().y);
 	for zoom in ZOOMS {
-		let cam = camera_on(zoom, field.center(), page);
+		let cam = camera_on(zoom, focus_point, page);
 		magnify(&mut cx, window, &frame, cam);
 		let t = magnifier::transform(cam, page.origin);
 		cx.update_window(window, |_, window, cx| window.blur(cx)).unwrap();
@@ -246,7 +251,7 @@ fn a_click_typing_a_drag_select_and_hover_land_on_what_is_drawn() {
 			window.input(&format!("zoom {zoom}"), cx);
 		})
 		.unwrap();
-		assert_eq!(cx.update(|cx| home.read(cx).typed(cx)), format!("zoom {zoom}"), "typing did not land in the field at {zoom}x");
+		assert_eq!(cx.update(|cx| ask.read(cx).typed(cx)), format!("zoom {zoom}"), "typing did not land in the field at {zoom}x");
 
 		cx.update_window(window, |_, window, cx| {
 			window.press("cmd-a", cx);
@@ -257,6 +262,9 @@ fn a_click_typing_a_drag_select_and_hover_land_on_what_is_drawn() {
 		assert_eq!(focus(&mut cx).1, plain_range, "a drag across the field selected another range at {zoom}x");
 	}
 
+	let (mut cx, window, frame) = open(WIDTH, |_| views::with_data(clock::now_ms()), Place::Home);
+	settle(&mut cx, window);
+	let page = page_area(&mut cx, window);
 	let block = bounds_of(&mut cx, window, ctl("week", "dl_quiz"));
 	let shows_done = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(ctl("week", "done-dl_quiz")).is_some()).unwrap();
 	for zoom in ZOOMS {

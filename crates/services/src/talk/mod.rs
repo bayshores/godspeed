@@ -13,7 +13,7 @@ mod setup;
 mod talk_tests;
 pub mod tools;
 
-use gs_core::contracts::chat::TALK_CHAT_ID;
+use gs_core::contracts::chat::{ChatKind, TALK_CHAT_ID};
 use gs_json::Json;
 
 use crate::App;
@@ -29,25 +29,38 @@ pub(crate) use setup::{talk_opening, talk_setup};
 /// wrapper is named again.
 pub fn talk_chats(app: &App) -> Vec<Json> {
 	old_chats::carry_over(app);
+	let mut chats = app.stores.chats.list_talk_chats();
+	enrich_sessions(app, &mut chats);
+	chats
+}
+
+/// Every session (lessons and talk chats together), newest first, carrying over terminal chats
+/// first and enriching each entry with live `running`, `model`, and failure status.
+pub fn all_sessions(app: &App) -> Vec<Json> {
+	old_chats::carry_over(app);
+	let mut sessions = app.stores.chats.list_all_sessions();
+	enrich_sessions(app, &mut sessions);
+	sessions
+}
+
+fn enrich_sessions(app: &App, sessions: &mut [Json]) {
 	let agent = folder_agent(app);
 	let start = start_model(app, agent);
-	let mut chats = app.stores.chats.list_talk_chats();
-	old_chats::rename_wrapped(app, &mut chats);
-	for chat in &mut chats {
-		let id = chat["id"].str_or_empty();
+	old_chats::rename_wrapped(app, sessions);
+	for session in sessions.iter_mut() {
+		let id = session["id"].str_or_empty();
 		let running = is_turn_running(app, id);
-		// The turn ended in a failure: its reply, saved or not, is not an answer.
 		let unsaved = turn_failure(app, id).is_some();
-		let model = chat_model(chat, agent, start.clone());
-		if let Some(fields) = chat.as_obj_mut() {
+		let model = chat_model(session, agent, start.clone());
+		let is_talk = ChatKind::of(session) == ChatKind::Talk;
+		if let Some(fields) = session.as_obj_mut() {
 			fields.insert("running", running);
-			if unsaved {
+			if is_talk && unsaved {
 				fields.insert("answered", false);
 			}
 			fields.insert("model", model.map_or(Json::Null, Json::from));
 		}
 	}
-	chats
 }
 
 /// A new talk chat from `text`, `model` and `space_id`, named by the first

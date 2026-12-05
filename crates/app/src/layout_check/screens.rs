@@ -37,9 +37,9 @@ use crate::records::feed::Snapshot;
 use crate::records::lesson::QuestionKind;
 
 const SHARDS: usize = 16;
-const PLACE_ARMS: usize = 18;
+const PLACE_ARMS: usize = 14;
 const HOME_ARMS: usize = 5;
-const PROGRESS_ARMS: usize = 6;
+const PROGRESS_ARMS: usize = 5;
 
 /// Drives an opened screen into the state its layout check tests.
 pub(super) type Prepare = fn(&mut HeadlessAppContext, AnyWindowHandle, &Entity<Frame>);
@@ -118,11 +118,10 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 fn places() -> [Place; PLACE_ARMS] {
 	let sp = |page| Place::Space { id: "spc_prob".into(), page };
 	[
-		Place::Home, Place::Study, Place::Ask(None), Place::Settings,
+		Place::Home, Place::Study(None), Place::Settings,
 		sp(SpacePage::Progress), sp(SpacePage::Files), sp(SpacePage::Deadlines), sp(SpacePage::Graph),
 		Place::Plugin { space: "spc_prob".into(), plugin: "probe".into() },
-		Place::NoSpace(SpacePage::Progress), Place::NoSpace(SpacePage::Files),
-		Place::NoSpace(SpacePage::Deadlines), Place::NoSpace(SpacePage::Graph),
+		Place::Graph,
 		Place::Deadline("dl_mid".into()), Place::CheatSheet("dl_mid".into()),
 		Place::Mock { space: "spc_prob".into(), mock: "mock_1".into() },
 		Place::SavedLesson(CHAT_ID.into()), Place::Gone("/missing".into()),
@@ -134,15 +133,14 @@ fn screens_for(place: &Place) -> (usize, Vec<Screen>) {
 	let sp = |page| Place::Space { id: "spc_prob".into(), page };
 	match place {
 		Place::Home => (0, home_screens()),
-		Place::Study => (1, one("study", Place::Study)),
-		Place::Ask(_) => (2, one("ask", Place::Ask(None))),
-		Place::Settings => (3, vec![Screen { name: "settings", place: Place::Settings, data: with_data, prepare: screens_settings::prepare_settings, animating: false, lesson: false }]),
+		Place::Study(_) => (1, one("study", Place::Study(None))),
+		Place::Settings => (2, vec![Screen { name: "settings", place: Place::Settings, data: with_data, prepare: screens_settings::prepare_settings, animating: false, lesson: false }]),
 		Place::Space { page, .. } => match page {
-			SpacePage::Progress => (4, progress_screens()),
-			SpacePage::Files => (5, vec![Screen { name: "space-files", place: sp(SpacePage::Files), data: with_data, prepare: screens_files::prepare_space_files, animating: false, lesson: false }]),
-			SpacePage::Deadlines => (6, vec![Screen { name: "space-deadlines", place: sp(SpacePage::Deadlines), data: with_data, prepare: screens_deadlines::prepare_space_deadlines, animating: false, lesson: false }]),
+			SpacePage::Progress => (3, progress_screens()),
+			SpacePage::Files => (4, vec![Screen { name: "space-files", place: sp(SpacePage::Files), data: with_data, prepare: screens_files::prepare_space_files, animating: false, lesson: false }]),
+			SpacePage::Deadlines => (5, vec![Screen { name: "space-deadlines", place: sp(SpacePage::Deadlines), data: with_data, prepare: screens_deadlines::prepare_space_deadlines, animating: false, lesson: false }]),
 			SpacePage::Graph => (
-				7,
+				6,
 				vec![Screen {
 					name: "space-graph",
 					place: sp(SpacePage::Graph),
@@ -153,26 +151,21 @@ fn screens_for(place: &Place) -> (usize, Vec<Screen>) {
 				}],
 			),
 		},
-		Place::Plugin { .. } => (8, vec![Screen { name: "plugin", place: Place::Plugin { space: "spc_prob".into(), plugin: "flashcards".into() }, data: with_data, prepare: screens_plugins_demos::prepare_space_plugin, animating: false, lesson: false }]),
-		Place::NoSpace(page) => match page {
-			SpacePage::Progress => (9, one("no-space-progress", Place::NoSpace(SpacePage::Progress))),
-			SpacePage::Files => (10, one("no-space-files", Place::NoSpace(SpacePage::Files))),
-			SpacePage::Deadlines => (11, one("no-space-deadlines", Place::NoSpace(SpacePage::Deadlines))),
-			SpacePage::Graph => (
-				12,
-				vec![Screen {
-					name: "no-space-graph",
-					place: Place::NoSpace(SpacePage::Graph),
-					data: with_data,
-					prepare: screens_graph::prepare_no_space_graph,
-					animating: false,
-					lesson: false,
-				}],
-			),
-		},
-		Place::Deadline(_) => (13, vec![Screen { name: "deadline", place: Place::Deadline("dl_mid".into()), data: with_data, prepare: screens_deadlines::prepare_deadline_detail, animating: false, lesson: false }]),
+		Place::Plugin { .. } => (7, vec![Screen { name: "plugin", place: Place::Plugin { space: "spc_prob".into(), plugin: "flashcards".into() }, data: with_data, prepare: screens_plugins_demos::prepare_space_plugin, animating: false, lesson: false }]),
+		Place::Graph => (
+			8,
+			vec![Screen {
+				name: "no-space-graph",
+				place: Place::Graph,
+				data: with_data,
+				prepare: screens_graph::prepare_no_space_graph,
+				animating: false,
+				lesson: false,
+			}],
+		),
+		Place::Deadline(_) => (9, vec![Screen { name: "deadline", place: Place::Deadline("dl_mid".into()), data: with_data, prepare: screens_deadlines::prepare_deadline_detail, animating: false, lesson: false }]),
 		Place::CheatSheet(_) => (
-			14,
+			10,
 			vec![Screen {
 				name: "cheat-sheet",
 				place: Place::CheatSheet("dl_mid".into()),
@@ -182,9 +175,9 @@ fn screens_for(place: &Place) -> (usize, Vec<Screen>) {
 				lesson: false,
 			}],
 		),
-		Place::Mock { .. } => (15, screens_mock::mock_screens()),
-		Place::SavedLesson(_) => (16, lesson_screens()),
-		Place::Gone(_) => (17, one("gone", Place::Gone("/missing".into()))),
+		Place::Mock { .. } => (11, screens_mock::mock_screens()),
+		Place::SavedLesson(_) => (12, lesson_screens()),
+		Place::Gone(_) => (13, one("gone", Place::Gone("/missing".into()))),
 	}
 }
 
@@ -209,7 +202,7 @@ fn home_screen(state: Read<HomeForm>) -> (usize, Screen) {
 }
 
 fn progress_states() -> [Read<ProgressForm>; PROGRESS_ARMS] {
-	[Read::Waiting { since: Instant::now() }, Read::Failed(String::new()), Read::Ready(ProgressForm::WithData), Read::Ready(ProgressForm::NewSpace), Read::Ready(ProgressForm::NoDeadlineNoPath), Read::Ready(ProgressForm::NoSpace)]
+	[Read::Waiting { since: Instant::now() }, Read::Failed(String::new()), Read::Ready(ProgressForm::WithData), Read::Ready(ProgressForm::NewSpace), Read::Ready(ProgressForm::NoDeadlineNoPath)]
 }
 
 fn progress_screens() -> Vec<Screen> {
@@ -229,7 +222,6 @@ fn progress_read_screens(state: Read<ProgressForm>) -> (usize, Vec<Screen>) {
 				p("progress-no-topics", progress_views::SPARSE, |_| progress_views::no_topics(clock::now_ms())),
 				p("progress-all-past", progress_views::SPARSE, |_| progress_views::all_past(clock::now_ms())),
 			]),
-			ProgressForm::NoSpace => (5, vec![Screen::plain("progress-no-space", Place::NoSpace(SpacePage::Progress), with_data)]),
 		},
 	}
 }
@@ -377,7 +369,7 @@ fn every_screen_in_the_list_is_named_once_and_covers_its_states() {
 		let got = cx.update(|cx| {
 			let feed = frame.read(cx).feed().read(cx);
 			let progress = frame.read(cx).progress().clone();
-			let model = crate::pages::progress::ProgressModel::new(feed, Some(&space.into()), now_ms, (frame.clone(), progress), cx);
+			let model = crate::pages::progress::ProgressModel::new(feed, &space.into(), now_ms, (frame.clone(), progress), cx);
 			model.shown.ready().map(|shown| now_screen_name(&shown.now))
 		});
 		assert_eq!(got, Some(wanted), "Progress screen {wanted} produced {got:?}");

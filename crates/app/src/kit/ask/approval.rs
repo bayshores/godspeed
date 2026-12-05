@@ -61,7 +61,7 @@ pub(crate) fn desk_block(model: &AskModel, desk: &AskDesk, window: &mut Window, 
 		.collect();
 
 	v_flex()
-		.id(reg("ask:desk"))
+		.id(reg("study:desk"))
 		.w_full()
 		.gap(px(10.))
 		.children(head)

@@ -1,5 +1,5 @@
 //! Headless Mac tests for native OS menus and menu-driven actions (`os::menus`):
-//! verifies menu bar routing (`GoHome`, `GoAsk`, `GoProgress`, `GoFiles`, `GoDeadlines`,
+//! verifies menu bar routing (`GoHome`, `Study`, `GoProgress`, `GoFiles`, `GoDeadlines`,
 //! `GoToGraph`, `CheckForUpdates`, `SearchLessons`, `ShowShortcuts`, `AboutApp`), zoom ladder
 //! shortcuts (`⌘=`, `⌘-`, `⌘0`) including magnifier reset, No-space Go routing, and About dialog
 //! layout rules and `Esc` dismissal.
@@ -17,10 +17,10 @@ use super::rules::{self, Found};
 use super::{HEIGHT, frames_asked_at_rest, open, settle, views};
 use crate::frame::Frame;
 use crate::headless;
-use crate::kit::keymap::{GoToGraph, OpenSettings, SearchLessons, ShowShortcuts};
+use crate::kit::keymap::{GoToGraph, OpenSettings, SearchLessons, ShowShortcuts, Study};
 use crate::kit::reg;
 use crate::magnifier::Camera;
-use crate::os::menus::{AboutApp, CheckForUpdates, EnsureWindow, GoAsk, GoDeadlines, GoFiles, GoHome, GoProgress, ZoomIn, ZoomOut, ZoomReset, register_reopen_handlers};
+use crate::os::menus::{AboutApp, CheckForUpdates, EnsureWindow, GoDeadlines, GoFiles, GoHome, GoProgress, ZoomIn, ZoomOut, ZoomReset, register_reopen_handlers};
 use crate::pages::{Place, SpacePage};
 
 fn dispatch(cx: &mut HeadlessAppContext, window: AnyWindowHandle, action: impl Action) {
@@ -70,8 +70,8 @@ pub(super) fn os_menu_actions_route_places_zoom_and_about_dialog_cleanly() {
 	assert_eq!(place(&mut cx, &frame), space(SpacePage::Graph));
 	dispatch(&mut cx, window, GoProgress);
 	assert_eq!(place(&mut cx, &frame), space(SpacePage::Progress));
-	dispatch(&mut cx, window, GoAsk);
-	assert!(matches!(place(&mut cx, &frame), Place::Ask(_)), "Go -> Ask should open Ask");
+	dispatch(&mut cx, window, Study);
+	assert_eq!(place(&mut cx, &frame), Place::Study(None), "File/Go -> Study should open Study");
 	dispatch(&mut cx, window, GoHome);
 	assert_eq!(place(&mut cx, &frame), Place::Home);
 	dispatch(&mut cx, window, CheckForUpdates);
@@ -112,17 +112,17 @@ pub(super) fn os_menu_actions_route_places_zoom_and_about_dialog_cleanly() {
 	assert!((size_of(&mut cx) - 1.0).abs() < 1e-4);
 	assert!((cx.update(|cx| frame.read(cx).magnifier().zoom) - 1.0).abs() < 1e-4, "Actual Size did not reset page magnifier");
 
-	// 4. With no open spaces, Go menu routes space pages to Place::NoSpace.
+	// 4. With no open spaces, Go menu routes Graph to Place::Graph, Progress to Study, and space-only pages Home.
 	let (mut cx, window, frame) = open(1100., |_| views::new_learner(), Place::Home);
 	settle(&mut cx, window);
 	dispatch(&mut cx, window, GoProgress);
-	assert_eq!(place(&mut cx, &frame), Place::NoSpace(SpacePage::Progress));
+	assert_eq!(place(&mut cx, &frame), Place::Study(None));
 	dispatch(&mut cx, window, GoFiles);
-	assert_eq!(place(&mut cx, &frame), Place::NoSpace(SpacePage::Files));
+	assert_eq!(place(&mut cx, &frame), Place::Home);
 	dispatch(&mut cx, window, GoDeadlines);
-	assert_eq!(place(&mut cx, &frame), Place::NoSpace(SpacePage::Deadlines));
+	assert_eq!(place(&mut cx, &frame), Place::Home);
 	dispatch(&mut cx, window, GoToGraph);
-	assert_eq!(place(&mut cx, &frame), Place::NoSpace(SpacePage::Graph));
+	assert_eq!(place(&mut cx, &frame), Place::Graph);
 
 	// 5. Reopening from zero windows executes menu actions directly on frame 0 (no lost action).
 	let mut cx = headless::context();

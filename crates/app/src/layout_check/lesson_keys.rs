@@ -756,8 +756,8 @@ fn live_frame_propagates_sticky_picks_between_ask_and_lessons_and_refreshes_on_a
 		(Some("sonnet".into()), Some("high".into()))
 	);
 
-	// Navigate to new Ask chat -> inherits sticky defaults; resetting to Default clears disk and Feed.
-	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Ask(None), cx)));
+	// Navigate to new Study composer -> inherits sticky defaults; resetting to Default clears disk and Feed.
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Study(None), cx)));
 	settle(&mut cx, window);
 	cx.update(|cx| frame.read(cx).ask_page().clone().update(cx, |ask, cx| ask.pick_model(None, cx)));
 	wait_until(&mut cx, "Default model reset cleared in agent-folder.json", &|_cx| agent_folder_view(&app)["model"]["claude"].is_null());
@@ -776,4 +776,82 @@ fn live_frame_propagates_sticky_picks_between_ask_and_lessons_and_refreshes_on_a
 	});
 
 	let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn sessions_word_toggles_sidebar_docked_and_covering_cleanly() {
+	use crate::pages::ask::AskFixture;
+	use crate::records::ask::{AgentHealthSummary, SessionSummary};
+	use gs_core::contracts::chat::ChatKind;
+
+	let now = clock::now_ms();
+	let sessions = vec![
+		SessionSummary {
+			id: CHAT_ID.into(),
+			title: "Bayes' rule and false positives".into(),
+			kind: ChatKind::Study,
+			updated_at: now - 300_000,
+			agent: "claude".into(),
+			model: Some("opus".into()),
+			space_id: Some("spc_prob".into()),
+			running: false,
+			asking: false,
+			unfinished: true,
+		},
+		SessionSummary {
+			id: "talk_schedule".into(),
+			title: "Plan next week's midterm review".into(),
+			kind: ChatKind::Talk,
+			updated_at: now - 7_200_000,
+			agent: "claude".into(),
+			model: Some("opus".into()),
+			space_id: Some("spc_lin".into()),
+			running: false,
+			asking: true,
+			unfinished: false,
+		},
+		SessionSummary {
+			id: "chat_nospace".into(),
+			title: "Logarithms quick drill".into(),
+			kind: ChatKind::Study,
+			updated_at: now - 172_800_000,
+			agent: "claude".into(),
+			model: None,
+			space_id: None,
+			running: false,
+			asking: false,
+			unfinished: false,
+		},
+	];
+	for (width, class, expect_back) in [(1440., Width::Wide, false), (1100., Width::Medium, false), (640., Width::Narrow, true)] {
+		let mut lesson = Opened::at(width);
+		let (ask, models) = lesson.cx.update(|cx| {
+			let f = lesson.frame.read(cx);
+			(f.ask_page().clone(), f.feed().read(cx).data().models.models.clone())
+		});
+		let seeded = sessions.clone();
+		lesson.cx.update(|cx| {
+			ask.update(cx, |page, cx| {
+				page.set_fixture(
+					AskFixture { chats: seeded, active_id: None, active: None, models, health: AgentHealthSummary::default(), earlier: Vec::new() },
+					cx,
+				);
+			});
+		});
+		settle(&mut lesson.cx, lesson.window);
+		assert!(lesson.shows(ctl("head", "sessions")), "Sessions word missing in lesson top bar at {width}");
+		assert!(!lesson.shows(ctl("study", "new")), "Sessions sidebar should start collapsed on an active lesson at {width}");
+		lesson.press_on("head", "sessions");
+		assert!(lesson.shows(ctl("study", "new")), "Sessions sidebar did not open on active lesson at {width}");
+		assert_eq!(lesson.shows(ctl("study", "back-lesson")), expect_back, "Back to lesson visibility mismatch at {width}");
+		let breaches = check_frame_rules(&mut lesson.cx, lesson.window, class, false);
+		assert!(breaches.is_empty(), "Lesson with Sessions sidebar open at {width}:\n{}", breaches.join("\n"));
+		assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "Lesson with Sessions sidebar asked frames at rest at {width}");
+		let reach = tab_order::check_reach(&mut lesson.cx, lesson.window, &lesson.frame);
+		assert!(reach.is_empty(), "Lesson with Sessions sidebar Tab reach at {width}:\n{}", reach.join("\n"));
+		headless::picture(&mut lesson.cx, lesson.window, &format!("lesson-sessions-open-{}", width as u32));
+		lesson.press_on("head", "sessions");
+		assert!(!lesson.shows(ctl("study", "new")), "Sessions word did not close sidebar at {width}");
+		assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "Lesson after closing Sessions asked frames at rest at {width}");
+	}
 }

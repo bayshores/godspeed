@@ -79,12 +79,9 @@ pub(crate) fn run(window: AnyWindowHandle, frame: &Entity<Frame>, started: Insta
 async fn steps(walk: &Walk, cx: &mut AsyncApp) -> Result<(), String> {
 	cx.background_executor().timer(FRESH).await;
 	cx.update(|cx| walk.mark("fresh", cx));
-	let (home, lesson) = cx.update(|cx| {
-		let frame = walk.frame.read(cx);
-		(frame.home().clone(), frame.lesson().clone())
-	});
+	let lesson = cx.update(|cx| walk.frame.read(cx).lesson().clone());
 	for number in 1..=LESSONS {
-		cx.update(|cx| walk.window.update(cx, |_, window, cx| home.update(cx, |home, cx| home.type_and_study(TOPIC, window, cx)))).map_err(|why| format!("the window is gone: {why}"))?;
+		cx.update(|cx| walk.frame.update(cx, |frame, cx| frame.study_topic(None, TOPIC.to_owned(), cx)));
 		until(cx, "end of the lesson's first turn", TURN, |cx| asks_choice(&lesson, cx).then_some(())).await?;
 		// The keys of "Your turn": pick the first choice, then "Submit answer".
 		cx.update(|cx| {

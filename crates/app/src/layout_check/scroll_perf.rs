@@ -305,7 +305,9 @@ fn scroll_perf_baseline() {
 		if pictures {
 			headless::picture(&mut cx, window, "scroll-perf-progress");
 		}
-		results.push((stats, PerfBudget { max_quads: 900, max_elements: 250, max_avg_ms: 25.0 }));
+		// With the compact 5-row Lessons preview, all 578 fact squares and the confidence bars
+		// enter the 900 px viewport simultaneously during the 400 px scroll.
+		results.push((stats, PerfBudget { max_quads: 1100, max_elements: 250, max_avg_ms: 25.0 }));
 	}
 
 	// 2. Space Files (251 files across groups).

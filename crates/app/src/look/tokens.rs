@@ -166,8 +166,6 @@ pub(crate) struct Surfaces {
 	pub(crate) dim: Hsla,
 	/// Raised sheet surface (`sheet`).
 	pub(crate) raised: Hsla,
-	/// Hovered sheet or focused well (`selected`).
-	pub(crate) raised_hover: Hsla,
 	/// Empty meter track (`border`).
 	pub(crate) track: Hsla,
 	/// Subtle hover tone (`selected`).

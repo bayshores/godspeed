@@ -15,7 +15,7 @@ use gs_services::turns::chats::delete_chat_session;
 use super::progress::ProgressPage;
 use crate::later::update_later;
 use crate::bridge;
-use crate::kit::dialog::Open;
+use crate::kit::dialog::{Modal, Open};
 use crate::kit::files_out::save_as;
 use crate::kit::notice::NoticeSpec;
 use crate::reading::TeacherText;
@@ -28,14 +28,6 @@ pub(crate) enum ProgressDialogKind {
 	NotePreview { name: SharedString, path: SharedString, body: Option<Entity<TeacherText>>, loading: bool, error: Option<SharedString>, scroll: ScrollHandle },
 }
 
-pub(crate) struct ProgressDialogModal {
-	pub(crate) open: Open,
-	pub(crate) kind: ProgressDialogKind,
-	pub(crate) busy: bool,
-	pub(crate) error: Option<SharedString>,
-	pub(crate) _task: Task<()>,
-}
-
 /// Inline rename, optimistic lesson edits/deletes, and dialog state held by `ProgressPage`.
 pub(crate) struct ProgressActions {
 	pub(crate) renaming: Option<(SharedString, Entity<InputState>, Subscription)>,
@@ -44,7 +36,7 @@ pub(crate) struct ProgressActions {
 	pub(crate) rename_from: HashMap<SharedString, SharedString>,
 	pub(crate) hidden_lessons: HashSet<SharedString>,
 	pub(crate) continue_whole: bool,
-	pub(crate) dialog: Option<ProgressDialogModal>,
+	pub(crate) dialog: Option<Modal<ProgressDialogKind>>,
 	_rename_task: Task<()>,
 }
 
@@ -65,7 +57,7 @@ impl Default for ProgressActions {
 
 impl ProgressPage {
 	pub(crate) fn has_open_dialog(&self) -> bool {
-		self.actions.dialog.as_ref().is_some_and(|m| !m.open.closing())
+		Modal::is_open(&self.actions.dialog)
 	}
 
 	pub(crate) fn is_renaming(&self) -> bool {
@@ -79,9 +71,7 @@ impl ProgressPage {
 
 	/// Drops a leaving dialog once its leave animation finishes.
 	pub(crate) fn prune_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.actions.dialog.as_ref().is_some_and(|m| m.open.gone(window, cx)) {
-			self.actions.dialog = None;
-		}
+		Modal::prune_slot(&mut self.actions.dialog, window, cx);
 	}
 
 	/// Begins inline renaming `chat_id` on Progress (from row More menu, Continue More, or Detail).
@@ -111,10 +101,7 @@ impl ProgressPage {
 		}
 		if let Some(frame) = self.frame.upgrade() {
 			let data = frame.read(cx).feed().read(cx).data();
-			let progress = match &self.space {
-				Some(id) => data.progress.get(id).and_then(crate::records::Read::ready),
-				None => data.no_space.ready(),
-			};
+			let progress = self.space.as_ref().and_then(|id| data.progress.get(id)).and_then(crate::records::Read::ready);
 			if let Some(prev) = progress.and_then(|p| p.lessons.iter().find(|l| l.chat_id == chat_id)).map(|l| l.title.clone()) {
 				self.actions.rename_from.insert(chat_id.clone(), prev);
 			}
@@ -186,7 +173,7 @@ impl ProgressPage {
 		let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
 		let from = self.space.clone();
 		let kind = ProgressDialogKind::MoveLesson { chat_id, title, from: from.clone(), target: from };
-		self.actions.dialog = Some(ProgressDialogModal { open: Open::new(back_to, window, cx), kind, busy: false, error: None, _task: Task::ready(()) });
+		self.actions.dialog = Some(Modal::new(Open::new(back_to, window, cx), kind, Task::ready(())));
 		cx.notify();
 	}
 
@@ -205,7 +192,7 @@ impl ProgressPage {
 	pub(crate) fn open_delete_lesson(&mut self, chat_id: SharedString, title: SharedString, window: &mut Window, cx: &mut Context<Self>) {
 		let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
 		let kind = ProgressDialogKind::DeleteLesson { chat_id, title, remove_traces: false };
-		self.actions.dialog = Some(ProgressDialogModal { open: Open::new(back_to, window, cx), kind, busy: false, error: None, _task: Task::ready(()) });
+		self.actions.dialog = Some(Modal::new(Open::new(back_to, window, cx), kind, Task::ready(())));
 		cx.notify();
 	}
 
@@ -246,7 +233,7 @@ impl ProgressPage {
 				cx.notify();
 			},
 		);
-		self.actions.dialog = Some(ProgressDialogModal { open: Open::new(back_to, window, cx), kind, busy: false, error: None, _task: task });
+		self.actions.dialog = Some(Modal::new(Open::new(back_to, window, cx), kind, task));
 		cx.notify();
 	}
 
@@ -262,10 +249,7 @@ impl ProgressPage {
 	}
 
 	pub(crate) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if let Some(modal) = &mut self.actions.dialog
-			&& !modal.busy
-		{
-			modal.open.close(window, cx);
+		if Modal::close_slot(&mut self.actions.dialog, window, cx) {
 			cx.notify();
 		}
 	}
@@ -371,9 +355,6 @@ impl ProgressPage {
 
 	fn finish_lesson_gone(&mut self, chat_id: &SharedString, deleted: bool, window: &mut Window, cx: &mut Context<Self>) {
 		self.actions.hidden_lessons.insert(chat_id.clone());
-		if self.detail.as_ref() == Some(chat_id) {
-			self.detail = None;
-		}
 		if let Some(modal) = &mut self.actions.dialog {
 			modal.busy = false;
 			modal.open.close(window, cx);

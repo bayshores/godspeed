@@ -103,7 +103,7 @@ pub(super) fn setup_foot(model: &AskModel, window: &mut Window, cx: &mut App) ->
 
 	Some(
 		sheet(None, cx)
-			.id(reg("ask:setup-foot"))
+			.id(reg("study:setup-foot"))
 			.w_full()
 			.flex()
 			.flex_col()

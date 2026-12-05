@@ -213,7 +213,7 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 fn every_page_key_scrolls_clear_of_the_corner_cards() {
 	let now = clock::now_ms();
 	let space = |page| Place::Space { id: "spc_span".into(), page };
-	for place in [space(SpacePage::Progress), space(SpacePage::Deadlines), space(SpacePage::Files), Place::Study, Place::Settings] {
+	for place in [space(SpacePage::Progress), space(SpacePage::Deadlines), space(SpacePage::Files), Place::Settings] {
 		for (width, _) in WIDTHS {
 			let (mut cx, window, _) = open_in(size(px(width), px(HEIGHT)), |_| floating_overdue_snapshot(now, true), place.clone());
 			settle(&mut cx, window);
@@ -347,13 +347,18 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(Place::Home, cx)));
 	settle(&mut h.cx, h.window);
 
-	// 3. Typing a topic on Home creates a real lesson and opens Place::SavedLesson(id).
+	// 3. Typing a topic on Study and pressing Study creates a real lesson and opens Place::SavedLesson(id).
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(Place::Study(None), cx)));
+	settle(&mut h.cx, h.window);
 	h.cx.update_window(h.window, |_, window, cx| {
-		let home = h.frame.read(cx).home().clone();
-		home.update(cx, |home, cx| home.type_and_study("Conditional probability", window, cx));
+		let ask = h.frame.read(cx).ask_page().clone();
+		ask.update(cx, |ask, cx| ask.focus_writing(window, cx));
+		window.input("Conditional probability", cx);
 	})
 	.unwrap();
-	h.until("typed Home topic to open a real SavedLesson", |cx, _, frame| {
+	settle(&mut h.cx, h.window);
+	click_in_sight(&mut h.cx, h.window, ctl("study", "start"));
+	h.until("typed Study topic to open a real SavedLesson", |cx, _, frame| {
 		cx.update(|cx| matches!(frame.read(cx).place(), Place::SavedLesson(_)))
 	});
 

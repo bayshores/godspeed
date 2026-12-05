@@ -69,7 +69,7 @@ impl Frame {
 			|| self.whats_new.is_some()
 			|| self.first_run.onboarding.is_some()
 			|| self.first_run.restart_ask.is_some()
-			|| self.study.read(cx).is_picker_open()
+			|| self.ask_page.read(cx).has_open_modal()
 			|| self.lesson.read(cx).has_open_modal()
 			|| self.files.read(cx).browse.confirm.is_some()
 			|| self.file_tree.read(cx).browse.confirm.is_some()
@@ -289,7 +289,7 @@ impl Frame {
 		if let Place::SavedLesson(id) = self.place.shown() {
 			self.activity_live.ready_lessons.retain(|l| &l.id != id);
 		}
-		if let Place::Ask(Some(id)) = self.place.shown() {
+		if let Place::Study(Some(id)) = self.place.shown() {
 			self.activity_live.replied_talks.retain(|r| r != id);
 		}
 	}

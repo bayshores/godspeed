@@ -1,52 +1,52 @@
-//! Ask page (`max_w 1460`, `pt 24`, `pb 18`) with Chats sheet card beside centered `820 px` chat
-//! column (aligned top & bottom), centered NewChat group (field + Try asking notched chips + All
-//! ideas columns), right-aligned learner plates (`<= 82%`), open teacher prose, desk steps & Plan
-//! Cards, `Skip, start the lesson`, and pinned `WritingRow`.
+//! Unified Study hub (`max_w 1460`, `pt 24`, `pb 18`) with Sessions sheet card beside centered
+//! `820 px` column: centered New Session composer (Space picker always offering No space, Start
+//! from facts, attachments, model/effort picker, plain `Ask` + primary bright `Study` keys, and
+//! Try asking / All ideas below) or active quick Talk chat thread with pinned `WritingRow`.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, TestSupportExt as _, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, ElementId, SharedString, TestSupportExt as _, Window, div, px, relative};
 
 use super::ask_chats::chats_column;
 use super::ask_ideas::{send_idea, try_asking};
 use super::ask_setup::setup_foot;
+use crate::derive::learner_files::LearnerFile;
 use crate::derive::talk::SKIP_LINE;
-use crate::kit::corner_room;
 use crate::frame::go_to;
 use crate::kit::ask::PAGE;
 use crate::kit::ask::approval::desk_block;
 use crate::kit::ask::writing::writing_row;
+use crate::kit::corner_room;
 use crate::kit::ideas_card::ideas_card;
-use crate::kit::keys::{Key, KeyKind};
+use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::message_files::message_files;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades_past};
 use crate::kit::settings::page_title;
 use crate::kit::sheet::sheet;
 use crate::kit::space_pick::space_pick;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg, reg_fills};
-use crate::derive::learner_files::LearnerFile;
-use crate::kit::message_files::message_files;
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
 use crate::motion::row_glide::{measure_from, measure_rest, offset, row_glide};
 use crate::pages::Place;
 use crate::pages::ask::{AskModel, AskThreadItem};
-use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 
 const SPLIT_AT: f32 = 762.;
-const WIDE_SIDE_AT: f32 = 1200.;
-const SIDE_STANDARD: f32 = 280.;
-const SIDE_WIDE: f32 = 340.;
+pub(super) const WIDE_SIDE_AT: f32 = 1200.;
+pub(super) const SIDE_STANDARD: f32 = 280.;
+pub(super) const SIDE_WIDE: f32 = 340.;
 const THREAD_MAX_W: f32 = 820.;
 /// The room at the thread's top and over the corner card at its foot.
 const THREAD_TOP: f32 = 20.;
 const THREAD_FOOT: f32 = 16.;
-/// The least of a new chat's ideas kept in sight under the writing row.
+/// The least of a new session's ideas kept in sight under the writing row.
 const IDEAS_LEAST: f32 = 120.;
-/// The writing row's glide from a new chat's middle to the thread's foot.
-const GLIDE: &str = "ask:writing-glide";
+/// The writing row's glide from a new session's middle to the thread's foot.
+const GLIDE: &str = "study:writing-glide";
 
-/// Renders the Ask page for `room`.
+/// Renders the Study hub (`Place::Study(_)`) for `room`.
 pub(crate) fn ask(model: &AskModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	row_glide(GLIDE, model.chat_id.is_none(), window, cx);
 	let tokens = &cx.look().tokens;
@@ -63,7 +63,7 @@ pub(crate) fn ask(model: &AskModel, room: Room, window: &mut Window, cx: &mut Ap
 			v_flex()
 				.size_full()
 				.gap(px(20.))
-				.child(chats_column(model, None, window, cx))
+				.child(chats_column(model, None, None, false, window, cx))
 				.child(room_sheet(new_chat_column(model, false, window, cx), cx))
 				.into_any_element()
 		}
@@ -76,15 +76,14 @@ pub(crate) fn ask(model: &AskModel, room: Room, window: &mut Window, cx: &mut Ap
 		h_flex()
 			.size_full()
 			.gap(px(24.))
-			.child(chats_column(model, Some(side_w), window, cx))
+			.child(chats_column(model, Some(side_w), None, false, window, cx))
 			.child(room_sheet(right, cx))
 			.into_any_element()
 	};
 	let body = v_flex().size_full().gap(px(20.)).child(page_head(model, narrow, cx)).child(div().flex_1().min_h_0().w_full().child(inner));
 
-	// The full-size root lets the page's auto margins centre it in a wide window.
 	let page = div()
-		.id(reg_fills(&format!("ask:{}", room.width.name()), "pins the Ask writing row at the foot"))
+		.id(reg_fills(&format!("study:{}", room.width.name()), "pins the Study writing row at the foot"))
 		.size_full()
 		.max_w(page_max_w)
 		.mx_auto()
@@ -96,30 +95,29 @@ pub(crate) fn ask(model: &AskModel, room: Room, window: &mut Window, cx: &mut Ap
 	div().size_full().child(page).into_any_element()
 }
 
-/// The page title, "Ask", with the italic line beside it (the chats so far, or the open chat's name).
+/// The page title, "Study", with the italic sessions line beside it.
 fn page_head(model: &AskModel, narrow: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	h_flex()
-		.id(reg("ask:head"))
+		.id(reg("study:head"))
 		.w_full()
 		.flex_none()
 		.items_baseline()
 		.gap(px(22.))
-		.child(page_title(PAGE, "title", "Ask", narrow, cx))
+		.child(page_title(PAGE, "title", "Study", narrow, cx))
 		.child(div().flex_1().min_w_0().flex().child(Words::new(model.line.clone(), Role::Ui, tokens.text.two).italic().named(PAGE, "line").cut()))
 		.test_support()
 		.into_any_element()
 }
 
-/// The sheet that holds a new chat or the open chat, beside the Chats card.
-/// A chat sheet's padding at its sides, top and foot, shared by Ask's chat and the lesson's sheets.
+/// A chat sheet's padding at its sides, top and foot, shared by Study's sheet and the lesson's sheets.
 pub(crate) const SHEET_SIDE: f32 = 32.;
 pub(crate) const SHEET_TOP: f32 = 8.;
 pub(crate) const SHEET_FOOT: f32 = 24.;
 
 fn room_sheet(content: AnyElement, cx: &App) -> AnyElement {
 	sheet(None, cx)
-		.id(reg_fills("ask:room", "holds the Ask chat beside the Chats card, top to bottom"))
+		.id(reg_fills("study:room", "holds the Study composer or chat beside the Sessions card, top to bottom"))
 		.flex_1()
 		.min_w_0()
 		.min_h_0()
@@ -134,8 +132,8 @@ fn room_sheet(content: AnyElement, cx: &App) -> AnyElement {
 		.into_any_element()
 }
 
-/// Centered NewChat view: setup card + `WritingRow` + the "Try asking" ideas ("All ideas" columns). In a room
-/// too short for all of it, the ideas scroll under the title and the writing row.
+/// Centered New Session view: title + setup card + shared composer (`Space` + `Model` + `Ask` +
+/// `Study`) + `"Start from facts"` row + `"Try asking"` / `"All ideas"` below.
 fn new_chat_column(model: &AskModel, two_col_ideas: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let setup = setup_foot(model, window, cx);
 	let glide = row_glide(GLIDE, true, window, cx);
@@ -143,30 +141,29 @@ fn new_chat_column(model: &AskModel, two_col_ideas: bool, window: &mut Window, c
 		.w_full()
 		.on_children_prepainted(measure_from(&glide))
 		.child(writing_row(model, space_key(model, window, cx), window, cx));
+	let facts_row = facts_strip(model, cx);
 	let ideas = try_asking(model, two_col_ideas, window, cx);
-	let title = Words::new("What do you want to ask?", Role::Display, cx.look().tokens.text.one).named(PAGE, "new-chat-title");
+	let title = Words::new("What do you want to study?", Role::Display, cx.look().tokens.text.one).named(PAGE, "new-chat-title");
 
-	// The ideas alone scroll, so the title and the writing row stay in sight in a short window.
 	let ideas = div().id(ideas_scroll()).w_full().min_h(px(IDEAS_LEAST)).overflow_y_scroll().child(ideas).test_support();
 
-	// Auto margins centre the group and, unlike a centred column, never push its top out of reach.
 	let group = v_flex()
 		.w_full()
 		.max_w(px(THREAD_MAX_W))
 		.max_h_full()
 		.mx_auto()
 		.my_auto()
-		.gap(px(16.))
+		.gap(px(14.))
 		.children(setup.map(|setup| div().flex_none().child(setup)))
 		.child(div().flex_none().child(title))
 		.child(box_el.flex_none())
-		.child(div().pt(px(14.)).min_h_0().flex().flex_col().child(ideas));
+		.children(facts_row.map(|row| div().flex_none().child(row)))
+		.child(div().pt(px(12.)).min_h_0().flex().flex_col().child(ideas));
 
 	let padded = v_flex().w_full().h_full().pt(px(20.)).pb(px(20.) + corner_room::height(cx)).child(group);
 
-	// In a room too short for the title, the writing row and a band of ideas, all of it scrolls.
 	let scroll = div()
-		.id(reg_fills("scroll:ask:new", "scrolls a new Ask chat too tall for its room"))
+		.id(reg_fills("scroll:study:new", "scrolls a new Study composer too tall for its room"))
 		.flex_1()
 		.min_h_0()
 		.w_full()
@@ -177,12 +174,32 @@ fn new_chat_column(model: &AskModel, two_col_ideas: bool, window: &mut Window, c
 	v_flex().flex_1().min_w_0().min_h_0().h_full().child(scroll).into_any_element()
 }
 
-/// The region that scrolls a new chat's ideas under its writing row.
-pub(crate) fn ideas_scroll() -> ElementId {
-	reg_fills("scroll:ask:ideas", "scrolls the starter ideas under the new Ask chat")
+/// `"Start from facts"` chip and `"Clear"` key shown when the selected space's graph has facts.
+fn facts_strip(model: &AskModel, cx: &App) -> Option<AnyElement> {
+	if model.facts.is_empty() {
+		return None;
+	}
+	let pick_count = model.picks.len();
+	let label: SharedString = match pick_count {
+		0 => "Start from facts".into(),
+		1 => "1 fact picked".into(),
+		n => format!("{n} facts picked").into(),
+	};
+	let ask_open = model.ask.clone();
+	let chip = keys::quiet(PAGE, "facts-chip", label, cx).small().on_click(move |_, window, cx| ask_open.update(cx, |p, cx| p.open_picker(window, cx)));
+	let clear = (pick_count > 0).then(|| {
+		let ask_clear = model.ask.clone();
+		keys::quiet(PAGE, "facts-clear", "Clear", cx).small().on_click(move |_, _, cx| ask_clear.update(cx, crate::pages::ask::AskPage::clear_picks))
+	});
+	Some(h_flex().w_full().flex_wrap().items_center().gap(px(8.)).child(chip).children(clear).into_any_element())
 }
 
-/// The space a new chat is about, picked from the open spaces; none while no space is open.
+/// The region that scrolls a new session's ideas under its writing row.
+pub(crate) fn ideas_scroll() -> ElementId {
+	reg_fills("scroll:study:ideas", "scrolls the starter ideas under the Study composer")
+}
+
+/// The space a new session is about, always offering "No space" whenever any space is open.
 fn space_key(model: &AskModel, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	if model.open.is_empty() {
 		return None;
@@ -192,20 +209,20 @@ fn space_key(model: &AskModel, window: &mut Window, cx: &mut App) -> Option<AnyE
 	Some(space_pick(PAGE, chosen, &model.open, true, move |space, _, cx| ask.update(cx, |page, cx| page.choose_space(space, cx)), window, cx))
 }
 
-/// Active Ask chat column: optional narrow `< Chats` back key, scrollable thread aligned with the
-/// Chats card top, and pinned writing row aligned with the Chats card foot.
+/// Active quick chat column: optional narrow `< Sessions` back key, scrollable thread, and pinned
+/// writing row.
 fn chat_column(model: &AskModel, narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let back_row = narrow.then(|| {
 		let tokens = &cx.look().tokens;
 		h_flex().w_full().flex_none().pb(px(8.)).child(
-			Key::new(ctl(PAGE, "back-chats"), KeyKind::Flat)
+			Key::new(ctl(PAGE, "back-sessions"), KeyKind::Flat)
 				.h(tokens.size.small_key)
 				.pl(px(0.))
 				.pr(px(8.))
 				.gap(px(4.))
 				.child(PixelIcon::new(PixelGlyph::Chevron).rotate(180).color(tokens.text.two))
-				.child(Words::new("Chats", Role::Key, tokens.text.two).named(PAGE, "back-chats"))
-				.on_click(go_to(&model.frame, Place::Ask(None), window)),
+				.child(Words::new("Sessions", Role::Key, tokens.text.two).named(PAGE, "back-sessions"))
+				.on_click(go_to(&model.frame, Place::Study(None), window)),
 		)
 	});
 
@@ -216,7 +233,7 @@ fn chat_column(model: &AskModel, narrow: bool, window: &mut Window, cx: &mut App
 		.map(|(at, item)| match item {
 			AskThreadItem::You { text, files } => learner_plate(text, files, at, window, cx),
 			AskThreadItem::Teacher { text } => div()
-				.id(reg(&format!("ask:teacher-{at}")))
+				.id(reg(&format!("study:teacher-{at}")))
 				.w_full()
 				.min_w_0()
 				.pl(px(12.))
@@ -259,7 +276,7 @@ fn chat_column(model: &AskModel, narrow: bool, window: &mut Window, cx: &mut App
 
 	let surface = cx.look().tokens.surface.sheet;
 	let scroll = div()
-		.id(reg_fills("scroll:ask:thread", "scrolls the Ask chat thread"))
+		.id(reg_fills("scroll:study:thread", "scrolls the Study quick chat thread"))
 		.flex_1()
 		.min_h_0()
 		.w_full()
@@ -311,7 +328,7 @@ fn learner_plate(text: &gpui_kit::SharedString, files: &[LearnerFile], at: usize
 	let files_row = message_files(PAGE, at, files, window, cx);
 	let tokens = &cx.look().tokens;
 	let plate = sheet(None, cx)
-		.id(reg(&format!("ask:you-{at}")))
+		.id(reg(&format!("study:you-{at}")))
 		.max_w(relative(0.82))
 		.flex()
 		.flex_col()
@@ -321,6 +338,5 @@ fn learner_plate(text: &gpui_kit::SharedString, files: &[LearnerFile], at: usize
 		.when(!text.is_empty(), |col| col.child(Words::new(text.clone(), Role::Talk, tokens.text.one).named(PAGE, &format!("you-{at}")).wraps().selectable()))
 		.children(files_row)
 		.test_support();
-
 	h_flex().w_full().justify_end().child(plate).into_any_element()
 }

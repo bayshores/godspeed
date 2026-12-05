@@ -75,8 +75,6 @@ pub(crate) mod sheet;
 pub(crate) mod shortcuts;
 pub(crate) mod space_check;
 pub(crate) mod space_dialogs;
-pub(crate) mod study;
-pub(crate) mod study_page;
 pub(crate) mod teacher_popover;
 pub(crate) mod title_strip;
 pub(crate) mod update_banner;

@@ -2,6 +2,9 @@
 
 pub(crate) mod activity;
 pub(crate) mod ask;
+pub(crate) mod ask_actions;
+pub(crate) mod ask_facts;
+pub(crate) mod ask_model;
 mod ask_stream;
 pub(crate) mod cheat_sheet;
 mod cheat_sheet_actions;
@@ -47,7 +50,6 @@ pub(crate) mod settings_plugins;
 pub(crate) mod settings_teacher;
 pub(crate) mod settings_teaching;
 pub(crate) mod space_dialog;
-pub(crate) mod study;
 
 use gpui_kit::SharedString;
 
@@ -56,49 +58,28 @@ use gpui_kit::SharedString;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
 	Home,
-	/// The dedicated Study start page (`/new`).
-	Study,
-	/// The teacher's chats, where a question is typed (`None` for a new chat, `Some(id)` for a saved one).
-	Ask(Option<SharedString>),
+	/// Unified Study hub (`None` for New Session composer, `Some(id)` for an open quick chat).
+	Study(Option<SharedString>),
 	Settings,
 	/// One of a space's pages.
 	Space { id: SharedString, page: SpacePage },
 	/// A plugin's tab in a space, by the plugin's id.
 	Plugin { space: SharedString, plugin: SharedString },
-	/// A space's page for the lessons with no space, which have only Progress and the Graph: an
-	/// opened page with no space leads there.
-	NoSpace(SpacePage),
+	/// Global Knowledge Graph for lessons and notes outside any space (`/graph`).
+	Graph,
 	/// A deadline's own page, by its id.
 	Deadline(SharedString),
 	/// A deadline's cheat sheet, by the deadline's id.
 	CheatSheet(SharedString),
 	/// A mock exam, by its space and its own id.
 	Mock { space: SharedString, mock: SharedString },
-	/// A lesson, by its chat id.
+	/// A lesson inside the Study hub, by its chat id.
 	SavedLesson(SharedString),
 	/// An address that leads to no page.
 	Gone(SharedString),
 }
 
 impl Place {
-	/// Its name over its page, as the window's title names it in today's app.
-	pub(crate) fn name(&self) -> SharedString {
-		let name = match self {
-			Place::Home => "Home",
-			Place::Study => "Study",
-			Place::Ask(_) => "Ask",
-			Place::Settings => "Settings",
-			Place::Space { page, .. } | Place::NoSpace(page) => page.name(),
-			Place::Plugin { plugin, .. } => return plugin.clone(),
-			Place::Deadline(_) => "Deadline",
-			Place::CheatSheet(_) => "Cheat sheet",
-			Place::Mock { .. } => "Mock",
-			Place::SavedLesson(_) => "Lesson",
-			Place::Gone(_) => GONE,
-		};
-		name.into()
-	}
-
 	/// The space whose page it is, which must stay open for the page to stay.
 	pub(crate) fn space(&self) -> Option<&SharedString> {
 		match self {
@@ -107,9 +88,6 @@ impl Place {
 		}
 	}
 }
-
-/// What a page that is gone says, as today's app says it.
-pub(crate) const GONE: &str = "This page doesn't exist.";
 
 /// A space's pages, in the order of their tabs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

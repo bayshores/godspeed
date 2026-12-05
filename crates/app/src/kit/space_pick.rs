@@ -1,6 +1,5 @@
-//! The key that names the space a new thing goes in (its color square and name, or "No space"),
-//! with a menu of the open spaces under it. Home's study box, the Study page and the Ask page use it;
-//! only Ask's menu offers "No space", since a lesson always sits in a space and a chat need not.
+//! The key that names the space a new session goes in (its color square and name, or "No space"),
+//! with a menu of the open spaces under it. Study's composer uses it and always offers "No space".
 
 use std::rc::Rc;
 

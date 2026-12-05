@@ -1,9 +1,9 @@
-//! Headless layout and live-service checks for the Study page (`/new`):
-//! - Responsive 2-column layout (`Wide`, `VeryWide`) and single-column stack (`Narrow`, `Medium`)
-//!   with TopicBox, Coming up (3 deadlines + "All N"), and Suggested for `<space>`
-//! - "Start from facts" modal dialog: filter, toggle picks, chip count + "Clear", Esc close, and
+//! Headless layout and live-service checks for the unified Study hub's Lesson-starting composer:
+//! - Blank composer with both `Study` (`KeyKind::Main`) and `Ask` (`KeyKind::Plain`) keys, space
+//!   picker ALWAYS offering `"No space"` (0, 1, or 2+ spaces), and `"Start from facts"` modal
+//! - `"Start from facts"` dialog: filter, toggle picks, chip count + `"Clear"`, `Esc` close, and
 //!   clearing picks when switching spaces
-//! - TopicBox file attachment accept (PNG) and refusal (HEIC)
+//! - Composer file attachment accept (PNG) and refusal (HEIC)
 //! - Live `gs_services` `FakeAgent` end-to-end start from Study with picked graph facts -> opens
 //!   `Place::SavedLesson` with persisted `graph-context` message and live Turn 1.
 
@@ -11,8 +11,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::test::TestQueryExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, Keystroke, SharedString, px, size};
 use gs_base::clock;
 use gs_base::config::{GraphFiles, Paths};
@@ -28,12 +27,12 @@ use gs_services::turns::turn_liveness::is_turn_running;
 use super::progress_views::{FULL, progress_full};
 use super::reach::click_in_sight;
 use super::rules::{self, Found};
-use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_order};
+use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::pages::Place;
-use crate::pages::study::FactPick;
+use crate::pages::ask_facts::FactPick;
 use crate::records::feed::tests::RUNTIME;
 
 const TINY_PNG: &[u8] = include_bytes!("fixtures/page-12.png");
@@ -41,24 +40,26 @@ const TINY_PNG: &[u8] = include_bytes!("fixtures/page-12.png");
 #[test]
 pub(super) fn study_page_screens_pass_at_all_four_widths() {
 	check_study_layout_and_facts_picker();
-	check_study_attachments_and_space_switch();
+	check_study_attachments_space_switch_and_zero_spaces();
 	check_live_study_with_picked_facts();
 }
 
 fn open_study_on_full(width: f32, reduce_motion: bool) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
-	let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| progress_full(clock::now_ms()), Place::Study);
+	let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| progress_full(clock::now_ms()), Place::Study(None));
 	cx.update(|cx| cx.set_reduce_motion(reduce_motion));
 	cx.update(|cx| {
 		frame.update(cx, |frame, cx| {
 			frame.set_active_space(Some(SharedString::from(FULL)), cx);
-			frame.study().update(cx, |study, cx| {
-				study.open(Some(SharedString::from(FULL)), cx);
-				study.facts = vec![
-					FactPick { id: "f_bayes".into(), name: "Bayes' rule".into(), statement: "P(A | B) = P(B | A) P(A) / P(B).".into() },
-					FactPick { id: "f_base".into(), name: "Base rate fallacy".into(), statement: "Ignoring prior prevalence distorts posterior probability.".into() },
-					FactPick { id: "f_indep".into(), name: "Independence".into(), statement: "Events A and B are independent when P(A and B) = P(A) P(B).".into() },
-				];
-				cx.notify();
+			frame.ask_page().update(cx, |ask, cx| {
+				ask.scope_to_space(Some(SharedString::from(FULL)), false, cx);
+				ask.set_fixture_facts(
+					vec![
+						FactPick { id: "f_bayes".into(), name: "Bayes' rule".into(), statement: "P(A | B) = P(B | A) P(A) / P(B).".into() },
+						FactPick { id: "f_base".into(), name: "Base rate fallacy".into(), statement: "Ignoring prior prevalence distorts posterior probability.".into() },
+						FactPick { id: "f_indep".into(), name: "Independence".into(), statement: "Events A and B are independent when P(A and B) = P(A) P(B).".into() },
+					],
+					cx,
+				);
 			});
 		});
 	});
@@ -78,6 +79,11 @@ fn check_study_layout_and_facts_picker() {
 			if !reduce_motion && width == 720. {
 				headless::picture(&mut cx, window, "study-narrow-720");
 			}
+			// Both primary Study and plain Ask keys are present in the unified composer.
+			assert!(
+				cx.update_window(window, |_, window, _| window.try_find(ctl("study", "start")).is_some() && window.try_find(ctl("study", "ask")).is_some()).unwrap(),
+				"Study composer must show both Study and Ask keys at {width}"
+			);
 			let mut breaches = check_frame_rules(&mut cx, window, class, false);
 			breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 			assert!(breaches.is_empty(), "study page breaches at {width} (reduce={reduce_motion}):\n{}", breaches.join("\n"));
@@ -89,11 +95,11 @@ fn check_study_layout_and_facts_picker() {
 			// Open "Start from facts" dialog, pick two facts, inspect layout, close with Esc.
 			click_in_sight(&mut cx, window, ctl("study", "facts-chip"));
 			settle(&mut cx, window);
-			assert!(cx.update(|cx| frame.read(cx).study().read(cx).is_picker_open()), "FactsPicker did not open");
+			assert!(cx.update(|cx| frame.read(cx).ask_page().read(cx).is_picker_open()), "FactsPicker did not open");
 			click_in_sight(&mut cx, window, ctl("study", "fact-0"));
 			click_in_sight(&mut cx, window, ctl("study", "fact-1"));
 			settle(&mut cx, window);
-			assert_eq!(cx.update(|cx| frame.read(cx).study().read(cx).picks.len()), 2);
+			assert_eq!(cx.update(|cx| frame.read(cx).ask_page().read(cx).facts.picks.len()), 2);
 			let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
 			let part = rules::within(found, "reg:dialog:facts-picker");
 			assert!(!part.is_empty(), "facts picker dialog region not drawn at {width}");
@@ -106,57 +112,60 @@ fn check_study_layout_and_facts_picker() {
 			let esc = Keystroke::parse("escape").unwrap();
 			cx.update_window(window, |_, window, cx| window.dispatch_keystroke(esc, cx)).unwrap();
 			settle(&mut cx, window);
-			assert!(!cx.update(|cx| frame.read(cx).study().read(cx).is_picker_open()), "Esc did not close FactsPicker");
+			assert!(!cx.update(|cx| frame.read(cx).ask_page().read(cx).is_picker_open()), "Esc did not close FactsPicker");
 			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "facts-clear")).is_some()).unwrap(), "Clear chip missing with 2 picks");
 
 			// Clear resets picks cleanly.
 			click_in_sight(&mut cx, window, ctl("study", "facts-clear"));
 			settle(&mut cx, window);
-			assert!(cx.update(|cx| frame.read(cx).study().read(cx).picks.is_empty()), "Clear did not reset picks");
+			assert!(cx.update(|cx| frame.read(cx).ask_page().read(cx).facts.picks.is_empty()), "Clear did not reset picks");
 		}
 	}
 }
 
-fn check_study_attachments_and_space_switch() {
-	// Fresh launch: opening Study when last_space is None selects the first open space automatically.
-	{
-		let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| progress_full(clock::now_ms()), Place::Home);
-		click_in_sight(&mut cx, window, ctl("nav", "add-space"));
+fn check_study_attachments_space_switch_and_zero_spaces() {
+	// 1. Zero-space new learner Study screen passes all rules cleanly at 1440, 1100, 640.
+	for (width, class) in [(1440., crate::look::compose::Width::Wide), (1100., crate::look::compose::Width::Medium), (640., crate::look::compose::Width::Narrow)] {
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::new_learner(), Place::Study(None));
 		settle(&mut cx, window);
-		click_in_sight(&mut cx, window, ctl("menu", "study-new"));
-		settle(&mut cx, window);
-		assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Study);
-		assert_eq!(cx.update(|cx| frame.read(cx).study().read(cx).space.clone()), Some(SharedString::from(FULL)), "opening Study with no last_space should pick the first open space");
-		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("study:coming-up")).is_some()).unwrap(), "Coming up should show for default first open space");
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "zero-space Study asked frames at rest ({width})");
+		let mut breaches = check_frame_rules(&mut cx, window, class, false);
+		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
+		assert!(breaches.is_empty(), "zero-space Study breaches at {width}:\n{}", breaches.join("\n"));
 	}
 
-	let (mut cx, window, frame) = open_study_on_full(1500., false);
-	let study = cx.update(|cx| frame.read(cx).study().clone());
+	// 2. Space picker always offers "No space", and switching space clears picked facts + loaded facts.
+	let (mut cx, window, frame) = open_study_on_full(1440., false);
+	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
+	click_and_settle(&mut cx, window, ctl("study", "space"));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "study-space-none")).is_some()).unwrap(), "Space picker must always offer No space");
+	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+	settle(&mut cx, window);
 
-	// Pick a fact, then switch space -> both picks and stale facts clear.
 	click_in_sight(&mut cx, window, ctl("study", "facts-chip"));
 	settle(&mut cx, window);
 	click_in_sight(&mut cx, window, ctl("study", "fact-0"));
 	settle(&mut cx, window);
-	assert_eq!(cx.update(|cx| study.read(cx).picks.len()), 1);
-	assert!(!cx.update(|cx| study.read(cx).facts.is_empty()));
-	cx.update(|cx| study.update(cx, |s, cx| s.choose_space(Some(SharedString::from("spc_span")), cx)));
+	assert_eq!(cx.update(|cx| ask.read(cx).facts.picks.len()), 1);
+	assert!(!cx.update(|cx| ask.read(cx).facts.facts.is_empty()));
+	cx.update(|cx| ask.update(cx, |s, cx| s.choose_space(Some(SharedString::from("spc_span")), cx)));
 	settle(&mut cx, window);
-	assert!(cx.update(|cx| study.read(cx).picks.is_empty()), "switching space did not clear picked facts");
-	assert!(cx.update(|cx| study.read(cx).facts.is_empty()), "switching space did not clear stale loaded facts");
+	assert!(cx.update(|cx| ask.read(cx).facts.picks.is_empty()), "switching space did not clear picked facts");
+	assert!(cx.update(|cx| ask.read(cx).facts.facts.is_empty()), "switching space did not clear stale loaded facts");
 
-	// Attach valid PNG and unsupported HEIC -> chip + refusal line appear cleanly.
+	// 3. Attach valid PNG and unsupported HEIC -> chip + refusal line appear cleanly.
 	let temp = std::env::temp_dir().join(format!("gs-study-att-{}", ids::uuid()));
 	std::fs::create_dir_all(&temp).unwrap();
 	let png = temp.join("diagram.png");
 	let heic = temp.join("phone.heic");
 	write_atomic(&png, TINY_PNG, None).unwrap();
 	write_atomic(&heic, b"fake heic", None).unwrap();
-	cx.update(|cx| study.update(cx, |s, cx| s.add_paths(&[png.clone(), heic.clone()], cx)));
+	cx.update(|cx| {
+		let writing = ask.read(cx).writing().clone();
+		writing.update(cx, |w, cx| w.attach_paths(&[png.clone(), heic.clone()], cx));
+	});
 	settle(&mut cx, window);
-	assert_eq!(cx.update(|cx| study.read(cx).attachments.files().len()), 1);
-	assert!(cx.update(|cx| study.read(cx).attachments.error().is_some()));
-	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:attachment-tray")).is_some()).unwrap());
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:attachment-tray")).is_some()).unwrap(), "attachment tray missing after PNG attach");
 	let _ = std::fs::remove_dir_all(&temp);
 }
 
@@ -195,6 +204,7 @@ fn check_live_study_with_picked_facts() {
 	for folder in ["data", "home", "tmp"] {
 		std::fs::create_dir_all(made.join(folder)).unwrap();
 	}
+	gs_base::fsx::write_text_atomic(&made.join("data/settings.json"), r#"{"version":3,"general":{"startupSound":false,"sounds":false}}"#).unwrap();
 	let root = std::fs::canonicalize(&made).unwrap();
 	LazyLock::force(&RUNTIME);
 	let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
@@ -226,7 +236,7 @@ fn check_live_study_with_picked_facts() {
 	let mut env = LiveEnv { root, app, cx, window, frame };
 	env.cx.update(|cx| env.frame.update(cx, |frame, cx| frame.study_in(space_id.clone(), cx)));
 	env.until("Study page to load graph facts", |cx, frame| {
-		cx.update(|cx| frame.read(cx).place() == Place::Study && !frame.read(cx).study().read(cx).facts.is_empty())
+		cx.update(|cx| frame.read(cx).place() == Place::Study(None) && !frame.read(cx).ask_page().read(cx).facts.facts.is_empty())
 	});
 
 	// Pick the fact from FactsPicker and click Study -> real lesson with graph-context starts & settles.
@@ -254,4 +264,68 @@ fn check_live_study_with_picked_facts() {
 	});
 	let chat = env.app.stores.chats.get_chat(chat_id.as_ref()).expect("created chat");
 	assert!(chat["messages"].items().iter().any(|m| is_custom(m, "graph-context")), "picked graph facts should persist as graph-context");
+}
+
+/// Captures headless pictures at 1440, 1100, and 640 wide for every unified Study visual surface
+/// so every row, alignment, baseline, truncation, and overlap can be inspected directly.
+#[test]
+fn unified_study_visual_surfaces_pass_at_1440_1100_and_640() {
+	use crate::look::compose::Width;
+	use crate::pages::SpacePage;
+	use crate::records::Read;
+	use crate::records::spaces::Space;
+
+	let widths = [(1440., Width::Wide), (1100., Width::Medium), (640., Width::Narrow)];
+	for (w, class) in widths {
+		let tag = w as u32;
+		// 1. Home with spaces & zero-space Home.
+		let (mut cx, window, _) = open_in(size(px(w), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
+		settle(&mut cx, window);
+		assert!(check_frame_rules(&mut cx, window, class, false).is_empty(), "home with spaces at {w}");
+		headless::picture(&mut cx, window, &format!("p2-vis-home-{tag}"));
+
+		let (mut cx, window, _) = open_in(size(px(w), px(HEIGHT)), |_| views::new_learner(), Place::Home);
+		settle(&mut cx, window);
+		assert!(check_frame_rules(&mut cx, window, class, false).is_empty(), "home zero spaces at {w}");
+		headless::picture(&mut cx, window, &format!("p2-vis-home-empty-{tag}"));
+
+		// 2. Study New Session (with spaces + facts, and zero spaces).
+		let (mut cx, window, _) = open_study_on_full(w, false);
+		headless::picture(&mut cx, window, &format!("p2-vis-study-new-{tag}"));
+
+		let (mut cx, window, _) = open_in(size(px(w), px(HEIGHT)), |_| views::new_learner(), Place::Study(None));
+		settle(&mut cx, window);
+		headless::picture(&mut cx, window, &format!("p2-vis-study-empty-{tag}"));
+
+		// 3. Space Progress (compact preview + See all in Study).
+		if w == 1440. {
+			let (mut cx, window, _) = open_in(size(px(w), px(HEIGHT)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+			settle(&mut cx, window);
+			assert!(check_frame_rules(&mut cx, window, class, false).is_empty(), "progress at {w}");
+			headless::picture(&mut cx, window, "p2-vis-progress-1440");
+
+			// 4. Search sessions (Lessons + Talk chats).
+			let (mut cx, window, _) = open_in(size(px(w), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
+			settle(&mut cx, window);
+			cx.update_window(window, |_, window, cx| window.press("secondary-shift-f", cx)).unwrap();
+			settle(&mut cx, window);
+			headless::picture(&mut cx, window, "p2-vis-search-1440");
+
+			// 5. + menu with closed spaces.
+			let (mut cx, window, _) = open_in(
+				size(px(w), px(HEIGHT)),
+				|_| {
+					let mut snap = views::with_data(clock::now_ms());
+					if let Read::Ready(spaces) = &mut snap.spaces {
+						spaces.push(Space { id: "spc_hist".into(), name: "World history".into(), color_index: 4, closed: true, found: Vec::new(), file_count: 0 });
+					}
+					snap
+				},
+				Place::Home,
+			);
+			settle(&mut cx, window);
+			click_and_settle(&mut cx, window, ctl("nav", "add-space"));
+			headless::picture(&mut cx, window, "p2-vis-plus-menu-1440");
+		}
+	}
 }

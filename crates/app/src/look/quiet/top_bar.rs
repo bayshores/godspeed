@@ -18,7 +18,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, ElementId, Hsla, MouseButton, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::lesson_head::lesson_bar_crumb;
+use super::lesson_head::{lesson_bar_crumb, talk_bar_crumb};
 use super::mock::mock_bar_crumb;
 use crate::frame::go_to;
 use crate::frame::window::drags;
@@ -38,7 +38,7 @@ use crate::motion::moment::Moment;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
 use window_keys::window_keys;
-use menus::{PlusTabCfg, app_menu, file_tree_word, noise_word, page_actions, plus_tab, space_more_anchor, zoom_word};
+use menus::{app_menu, file_tree_word, noise_word, page_actions, plus_tab, space_more_anchor, zoom_word};
 
 /// Left gutter reserved for macOS traffic lights inside the 48 px top bar (`--lh-lights: 92px`).
 #[cfg(target_os = "macos")]
@@ -101,8 +101,9 @@ fn bar_datetime(now_ms: i64) -> (SharedString, SharedString) {
 fn active_space_id(parts: &FrameParts) -> Option<&str> {
 	match &parts.place {
 		Place::Space { id, .. } | Place::Plugin { space: id, .. } | Place::Mock { space: id, .. } => Some(id.as_ref()),
+		Place::SavedLesson(_) | Place::Study(_) => None,
 		_ => match &parts.head {
-			Head::Lesson { space: Some(s), .. } | Head::Mock { space: Some(s), .. } => Some(s.id.as_ref()),
+			Head::Mock { space: Some(s), .. } => Some(s.id.as_ref()),
 			Head::Deadline(info) => info.space.as_ref().map(|s| s.id.as_ref()),
 			Head::CheatSheet { space: Some(s), .. } => Some(s.id.as_ref()),
 			_ => None,
@@ -113,12 +114,12 @@ fn active_space_id(parts: &FrameParts) -> Option<&str> {
 fn place_fade_key(parts: &FrameParts) -> SharedString {
 	match &parts.place {
 		Place::Home => "home".into(),
-		Place::Study => "study".into(),
-		Place::Ask(_) => "ask".into(),
+		Place::Study(None) => "study".into(),
+		Place::Study(Some(id)) => format!("study:{id}").into(),
 		Place::Settings => "settings".into(),
 		Place::Space { id, page } => format!("space:{id}:{}", page.name()).into(),
 		Place::Plugin { space, plugin } => format!("plugin:{space}:{plugin}").into(),
-		Place::NoSpace(page) => format!("no-space:{}", page.name()).into(),
+		Place::Graph => "graph".into(),
 		Place::Deadline(id) => format!("deadline:{id}").into(),
 		Place::CheatSheet(id) => format!("sheet:{id}").into(),
 		Place::Mock { space, mock } => format!("mock:{space}:{mock}").into(),
@@ -291,14 +292,13 @@ fn lit_ink_color(lit_key: SharedString, target_ink: Hsla, window: &mut Window, c
 	}
 }
 
-/// `[Home] [Ask] [Space tabs…] [+] [drag spacer]` with one sliding `.lh-lit-marker` behind all
+/// `[Home] [Study] [Space tabs…] [+] [drag spacer]` with one sliding `.lh-lit-marker` behind all
 /// tabs and 24 px Bayer dither masks on clipped ends of the scrollable space strip.
 fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Window, cx: &mut App) -> AnyElement {
 	let lit_space = active_space_id(parts);
 	let home_lit = parts.place == Place::Home;
-	let ask_lit = matches!(parts.place, Place::Ask(_));
-	let plus_lit = lit_space.is_none() && matches!(parts.place, Place::Study | Place::NoSpace(_) | Place::SavedLesson(_) | Place::Deadline(_) | Place::CheatSheet(_));
-	let any_lit = home_lit || ask_lit || lit_space.is_some() || plus_lit;
+	let study_lit = matches!(parts.place, Place::Study(_) | Place::SavedLesson(_));
+	let any_lit = home_lit || study_lit || lit_space.is_some();
 
 	let (marker_tone, lit_key, lit_target_ink) = {
 		let tokens = &cx.look().tokens;
@@ -308,10 +308,8 @@ fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Windo
 			(tokens.spaces[space.color_index % tokens.spaces.len()].fill, SharedString::from(format!("space:{sp_id}")), tokens.text.on_space)
 		} else if home_lit {
 			(tokens.surface.page, SharedString::from("home"), tokens.text.one)
-		} else if ask_lit {
-			(tokens.surface.page, SharedString::from("ask"), tokens.text.one)
-		} else if plus_lit {
-			(tokens.surface.page, SharedString::from("plus"), tokens.text.one)
+		} else if study_lit {
+			(tokens.surface.page, SharedString::from("study"), tokens.text.one)
 		} else {
 			(tokens.surface.bar, SharedString::from("none"), tokens.bar.ink)
 		}
@@ -327,14 +325,18 @@ fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Windo
 	let home = wrap_lit_measure(
 		home_lit,
 		false,
+		None,
 		&geom,
 		top_tab(("home", "Home"), (home_lit, has_marker), (lit_ink, tab_px), go_to(&parts.frame, Place::Home, window), cx),
 	);
-	let ask = wrap_lit_measure(
-		ask_lit,
-		false,
+	let study_has_crumb = study_lit && matches!(parts.head, Head::Lesson { .. } | Head::Talk { .. });
+	let study_min_w = study_has_crumb.then(|| if compact { px(130.) } else { px(180.) });
+	let study = wrap_lit_measure(
+		study_lit,
+		study_has_crumb,
+		study_min_w,
 		&geom,
-		top_tab(("ask", "Ask"), (ask_lit, has_marker), (lit_ink, tab_px), go_to(&parts.frame, Place::Ask(None), window), cx),
+		study_tab_render(parts, (study_lit, has_marker), (lit_ink, tab_px), crumb_op, compact, window, cx),
 	);
 
 	let room = window.use_keyed_state(ElementId::Name("top-bar:strip-room".into()), cx, |_, _| Rc::new(Cell::new(StripRoom::default()))).read(cx).clone();
@@ -346,14 +348,13 @@ fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Windo
 		.map(|space| {
 			let lit = lit_space == Some(space.id.as_ref());
 			let ink = if lit { lit_ink } else { cx.look().tokens.bar.ink };
-			let cfg = SpaceTabCfg { lit, has_marker, ink, crumb_op, max_w: max_tab_w, lit_max, compact };
-			wrap_lit_measure(lit, true, &geom, space_tab_render(parts, space, cfg, window, cx))
+			let cfg = SpaceTabCfg { lit, has_marker, ink, crumb_op, max_w: max_tab_w, lit_max, compact, quiet_tags: study_has_crumb };
+			wrap_lit_measure(lit, !lit, None, &geom, space_tab_render(parts, space, cfg, window, cx))
 		})
 		.collect();
 
 	let spaces_strip = scrollable_spaces(spaces, &room, window, cx);
-	let plus_cfg = PlusTabCfg { lit: plus_lit, has_marker, lit_ink, crumb_op, narrow: compact };
-	let plus = wrap_lit_measure(plus_lit, false, &geom, plus_tab(parts, plus_cfg, window, cx));
+	let plus = plus_tab(parts, window, cx);
 	let host_geom = geom;
 	h_flex()
 		.relative()
@@ -368,7 +369,7 @@ fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Windo
 		}))
 		.children(marker)
 		.child(home)
-		.child(ask)
+		.child(study)
 		.child(spaces_strip)
 		.child(plus)
 		.child(drag_spacer().on_prepaint(measure(&room, |room, bounds| room.spacer = bounds.size.width)))
@@ -377,9 +378,16 @@ fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Windo
 
 /// Keeps every tab's ancestor element-ID path identical across lit/unlit switches so switching
 /// tabs never resets the tab Key's pointer state, keyboard focus, or hover fill transition.
-fn wrap_lit_measure(lit: bool, shrinkable: bool, geom: &Rc<Cell<MarkerGeometry>>, child: AnyElement) -> AnyElement {
+fn wrap_lit_measure(lit: bool, shrinkable: bool, min_w: Option<Pixels>, geom: &Rc<Cell<MarkerGeometry>>, child: AnyElement) -> AnyElement {
 	let mut holder = div().relative().h_full().flex().items_center().child(child);
-	holder = if !shrinkable || lit { holder.flex_none() } else { holder.min_w_0().flex_shrink(1.) };
+	holder = if !shrinkable {
+		holder.flex_none()
+	} else if let Some(min_w) = min_w {
+		// Lit Study with a session crumb keeps its title legible while unlit spaces compress first.
+		holder.min_w(min_w).flex_shrink(1.)
+	} else {
+		holder.min_w_0().flex_shrink(1.)
+	};
 	if lit {
 		holder = holder
 			.on_prepaint(measure(geom, |geom, bounds| geom.lit_bounds = Some(bounds)))
@@ -408,12 +416,36 @@ fn scrollable_spaces(spaces: Vec<AnyElement>, room: &Rc<Cell<StripRoom>>, window
 		.relative()
 		.h_full()
 		.min_w_0()
-		.flex_shrink(1.)
+		.flex_shrink(3.)
 		.flex()
 		.items_center()
 		.on_prepaint(measure(room, |room, bounds| room.strip = bounds.size.width))
 		.child(scroller)
 		.child(edge_fades(&handle, bar_bg))
+		.into_any_element()
+}
+
+fn study_tab_render(
+	parts: &FrameParts,
+	(lit, has_marker): (bool, bool),
+	(lit_ink, pad_x): (Hsla, Pixels),
+	crumb_op: f32,
+	compact: bool,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let page_bg = cx.look().tokens.surface.page;
+	let tab = top_tab(("study", "Study"), (lit, has_marker), (lit_ink, pad_x), go_to(&parts.frame, Place::Study(None), window), cx);
+	let crumb = lit.then(|| active_crumb(parts, (lit_ink, page_bg), crumb_op, compact, window, cx)).flatten();
+	let has_crumb = crumb.is_some();
+	h_flex()
+		.h_full()
+		.items_center()
+		.when(has_crumb, |el| el.w_full().min_w_0().flex_shrink(1.))
+		.when(!has_crumb, |el| el.flex_none())
+		.when(lit && !has_marker, |el| el.bg(page_bg))
+		.child(tab)
+		.children(crumb)
 		.into_any_element()
 }
 
@@ -428,6 +460,7 @@ fn top_tab(
 	let fg = if lit { lit_ink } else { tokens.bar.ink };
 	let words = Words::new(label, Role::Ui, fg).fixed().named("nav", thing);
 	let mut key = Key::new(ctl("nav", thing), KeyKind::Bar)
+		.flex_none()
 		.h(px(TAB_H))
 		.px(pad_x)
 		.corner(px(0.))
@@ -450,6 +483,8 @@ struct SpaceTabCfg {
 	/// The room the strip has, which the lit tab and its crumb never pass.
 	lit_max: Option<Pixels>,
 	compact: bool,
+	/// Hides `"N new"` badges on unlit space tabs while a Study session crumb occupies the bar.
+	quiet_tags: bool,
 }
 
 fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -462,7 +497,7 @@ fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window:
 	let name = Words::new(space.name.clone(), Role::Ui, cfg.ink).fixed().named("nav", &thing).cut();
 	let name = if cfg.lit { name.medium() } else { name };
 	let fresh = parts.new_files.get(&space.id).copied().unwrap_or_default();
-	let work_tag = (fresh > 0 && (!cfg.compact || cfg.lit)).then(|| {
+	let work_tag = (fresh > 0 && (!cfg.compact || cfg.lit) && (!cfg.quiet_tags || cfg.lit)).then(|| {
 		let count = format!("{fresh} new");
 		let (tag_bg, tag_fg) = if cfg.lit { (cfg.ink, fill) } else { (tokens.bar.highlight, tokens.bar.ink) };
 		div()
@@ -513,15 +548,38 @@ fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window:
 		.into_any_element()
 }
 
+fn study_space_mark(space: Option<&Space>, cx: &App) -> AnyElement {
+	match space {
+		Some(space) => square(space.color_index, cx).flex_none().into_any_element(),
+		None => div().flex_none().size(px(10.)).border_1().border_color(cx.look().tokens.text.four).into_any_element(),
+	}
+}
+
 fn active_crumb(parts: &FrameParts, (ink, block_bg): (Hsla, Hsla), opacity: f32, narrow: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let inner = match &parts.head {
-		Head::Lesson { lesson, .. } => Some(lesson_bar_crumb(lesson, (ink, block_bg), narrow, window, cx)),
+		Head::Lesson { space, lesson, .. } => Some(
+			h_flex()
+				.min_w_0()
+				.flex_shrink(1.)
+				.items_center()
+				.gap(px(8.))
+				.child(study_space_mark(space.as_ref(), cx))
+				.child(lesson_bar_crumb(lesson, (ink, block_bg), narrow, window, cx))
+				.into_any_element(),
+		),
+		Head::Talk { space, ask } => Some(
+			h_flex()
+				.min_w_0()
+				.flex_shrink(1.)
+				.items_center()
+				.gap(px(8.))
+				.child(study_space_mark(space.as_ref(), cx))
+				.child(talk_bar_crumb(ask, (ink, block_bg), narrow, window, cx))
+				.into_any_element(),
+		),
 		Head::Deadline(info) => Some(deadline_crumb(info, ink, narrow)),
 		Head::CheatSheet { deadline_id, deadline_name, .. } => Some(cheat_sheet_bar_crumb(&parts.frame, deadline_id, deadline_name, (ink, block_bg), narrow, window)),
 		Head::Mock { mock, .. } => Some(mock_bar_crumb(&parts.frame, mock, (ink, block_bg), narrow, window, cx)),
-		Head::Named { title } if matches!(parts.place, Place::NoSpace(_) | Place::Study) => {
-			Some(div().max_w(px(160.)).min_w_0().pr(px(10.)).child(Words::new(title.clone(), Role::Ui, ink).fixed().named("head", "where").medium().cut()).into_any_element())
-		}
 		_ => None,
 	}?;
 	Some(
@@ -531,10 +589,10 @@ fn active_crumb(parts: &FrameParts, (ink, block_bg): (Hsla, Hsla), opacity: f32,
 			.flex_shrink(9999.)
 			.items_center()
 			// Compact, the crumb keeps closer to its tab, so the bar's words still fit.
-			.gap(px(if narrow { 4. } else { 16. }))
-			.pr(px(if narrow { 8. } else { 16. }))
+			.gap(px(if narrow { 4. } else { 12. }))
+			.pr(px(if narrow { 8. } else { 14. }))
 			.opacity(opacity)
-			.child(Words::new("›", Role::Ui, ink).fixed().named("top-bar", "crumb-sep"))
+			.child(div().flex_none().child(Words::new("›", Role::Ui, ink).fixed().named("top-bar", "crumb-sep")))
 			.child(inner)
 			.into_any_element(),
 	)

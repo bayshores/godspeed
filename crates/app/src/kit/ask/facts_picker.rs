@@ -7,8 +7,9 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
+use super::PAGE;
 use crate::kit::dialog::{self, Card};
 use crate::kit::field::field;
 use crate::kit::keys::{Key, KeyKind};
@@ -16,7 +17,8 @@ use crate::kit::scroll_edges::{SCROLL_GUTTER, with_edge_fades};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::pages::study::{FactPick, StudyModel, StudyPage};
+use crate::pages::ask::AskPage;
+use crate::pages::ask_facts::FactPick;
 
 const DIALOG_WIDTH: f32 = 560.;
 const LIST_HEIGHT: f32 = 340.;
@@ -43,9 +45,6 @@ fn estimate_fact_row_height(fact: &FactPick) -> f32 {
 	16.0 + name_lines * 22.0 + stmt_h
 }
 
-/// Computes the visible `[start, end)` row range and spacer heights for a vertical stack with `gap`.
-/// Spacer heights subtract one `gap` when adjacent to rendered rows so `v_flex().gap(gap)` keeps
-/// the exact total height and row positions.
 fn visible_slice(heights: &[f32], gap: f32, vis_top: f32, vis_bot: f32) -> VisibleSlice {
 	let n = heights.len();
 	if n == 0 {
@@ -129,7 +128,7 @@ fn cached_filtered_indices(
 }
 
 fn picker_list_body(
-	page: &gpui_kit::Entity<StudyPage>,
+	page: &Entity<AskPage>,
 	facts: &[FactPick],
 	filtered: Option<&[usize]>,
 	picked_ids: &HashSet<SharedString>,
@@ -143,7 +142,7 @@ fn picker_list_body(
 		return div()
 			.w_full()
 			.py(px(24.))
-			.child(Words::new("No facts match.", Role::Body, bar.muted).named("study", "facts-empty"))
+			.child(Words::new("No facts match.", Role::Body, bar.muted).named(PAGE, "facts-empty"))
 			.into_any_element();
 	}
 	let fact_at = |at: usize| -> Option<&FactPick> {
@@ -190,28 +189,29 @@ fn picker_list_body(
 	with_edge_fades(region, scroll, tokens.dialog.fill).mr(px(-SCROLL_GUTTER)).into_any_element()
 }
 
-/// Renders the FactsPicker dialog over the Study page while open or closing.
-pub(crate) fn facts_picker_dialog(model: &StudyModel, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let page = model.page.clone();
-	let (open, query_entity, query_text, picked_ids, scroll, facts_key) = {
+/// Renders the FactsPicker dialog over the Study hub while open or closing.
+pub(crate) fn facts_picker_dialog(page: &Entity<AskPage>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	page.update(cx, |p, cx| p.prune_picker(window, cx));
+	let (open, query_entity, query_text, picked_ids, scroll, facts, facts_key) = {
 		let state = page.read(cx);
-		let open = state.picker.clone()?;
-		let query_text = state.picker_query.read(cx).value().trim().to_lowercase();
-		let picked_ids: HashSet<SharedString> = state.picks.iter().map(|p| p.id.clone()).collect();
+		let open = state.facts.picker.clone()?;
+		let query_text = state.facts.query.read(cx).value().trim().to_lowercase();
+		let picked_ids: HashSet<SharedString> = state.facts.picks.iter().map(|p| p.id.clone()).collect();
+		let facts = state.facts.facts.clone();
 		let facts_key = (
-			state.facts_version,
-			state.space.clone(),
-			model.facts.len(),
-			model.facts.first().map(|f| f.id.clone()),
-			model.facts.last().map(|f| f.id.clone()),
+			state.facts.version,
+			state.facts.loaded_space.clone(),
+			facts.len(),
+			facts.first().map(|f| f.id.clone()),
+			facts.last().map(|f| f.id.clone()),
 		);
-		(open, state.picker_query.clone(), query_text, picked_ids, state.picker_scroll.clone(), facts_key)
+		(open, state.facts.query.clone(), query_text, picked_ids, state.facts.scroll.clone(), facts, facts_key)
 	};
 
 	let width = dialog::width(px(DIALOG_WIDTH), window, cx);
-	let search = field("study", "facts-search", &query_entity, None, window, cx);
-	let filtered_indices = cached_filtered_indices(&model.facts, facts_key, &query_text, window, cx);
-	let list_body = picker_list_body(&page, &model.facts, filtered_indices.as_deref().map(Vec::as_slice), &picked_ids, &scroll, cx);
+	let search = field(PAGE, "facts-search", &query_entity, None, window, cx);
+	let filtered_indices = cached_filtered_indices(&facts, facts_key, &query_text, window, cx);
+	let list_body = picker_list_body(page, &facts, filtered_indices.as_deref().map(Vec::as_slice), &picked_ids, &scroll, cx);
 	let bar = cx.look().tokens.bar;
 
 	let count_words = match picked_ids.len() {
@@ -221,17 +221,17 @@ pub(crate) fn facts_picker_dialog(model: &StudyModel, window: &mut Window, cx: &
 	};
 	let clear_btn = (!picked_ids.is_empty()).then(|| {
 		let clear_page = page.clone();
-		dialog::quiet_key("study", "picker-clear", "Clear", cx).on_click(move |_, _, cx| clear_page.update(cx, StudyPage::clear_picks))
+		dialog::quiet_key(PAGE, "picker-clear", "Clear", cx).on_click(move |_, _, cx| clear_page.update(cx, AskPage::clear_picks))
 	});
 	let done_page = page.clone();
-	let done_btn = dialog::main_key("study", "picker-done", "Done", cx).on_click(move |_, window, cx| done_page.update(cx, |p, cx| p.close_picker(window, cx)));
+	let done_btn = dialog::main_key(PAGE, "picker-done", "Done", cx).on_click(move |_, window, cx| done_page.update(cx, |p, cx| p.close_picker(window, cx)));
 
 	let count_role = if picked_ids.is_empty() { Role::Ui } else { Role::Count };
 	let foot = h_flex()
 		.w_full()
 		.items_center()
 		.gap(px(8.))
-		.child(div().flex_1().min_w_0().child(Words::new(count_words, count_role, bar.muted).named("study", "picker-count").cut()))
+		.child(div().flex_1().min_w_0().child(Words::new(count_words, count_role, bar.muted).named(PAGE, "picker-count").cut()))
 		.children(clear_btn)
 		.child(done_btn);
 
@@ -242,7 +242,7 @@ pub(crate) fn facts_picker_dialog(model: &StudyModel, window: &mut Window, cx: &
 	Some(dialog::draw(&open, card, close, window, cx))
 }
 
-fn fact_row(page: &gpui_kit::Entity<StudyPage>, fact: &FactPick, at: usize, checked: bool, cx: &App) -> AnyElement {
+fn fact_row(page: &Entity<AskPage>, fact: &FactPick, at: usize, checked: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
 	let (fill, mark) = if checked {
@@ -260,15 +260,15 @@ fn fact_row(page: &gpui_kit::Entity<StudyPage>, fact: &FactPick, at: usize, chec
 		.rounded(tokens.radius.mark_key)
 		.bg(fill)
 		.children(mark);
-	let stmt = (!fact.statement.is_empty()).then(|| Words::new(fact.statement.clone(), Role::Ui, bar.muted).named("study", &format!("fact-stmt-{at}")).wraps());
+	let stmt = (!fact.statement.is_empty()).then(|| Words::new(fact.statement.clone(), Role::Ui, bar.muted).named(PAGE, &format!("fact-stmt-{at}")).wraps());
 	let words = v_flex()
 		.flex_1()
 		.min_w_0()
 		.gap(px(2.))
-		.child(Words::new(fact.name.clone(), Role::Section, bar.ink).named("study", &format!("fact-name-{at}")).wraps())
+		.child(Words::new(fact.name.clone(), Role::Section, bar.ink).named(PAGE, &format!("fact-name-{at}")).wraps())
 		.children(stmt);
 	let (p, chosen) = (page.clone(), fact.clone());
-	Key::new(ctl("study", &format!("fact-{at}")), KeyKind::Bar)
+	Key::new(ctl(PAGE, &format!("fact-{at}")), KeyKind::Bar)
 		.fill(if checked { bar.hover } else { bar.card })
 		.w_full()
 		.px(px(12.))

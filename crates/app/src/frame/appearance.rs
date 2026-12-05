@@ -121,6 +121,7 @@ impl Frame {
 		);
 		[
 			self.space_dialog_drawn(teacher, window, cx),
+			matches!(shown, Place::Study(_) | Place::SavedLesson(_)).then(|| crate::look::quiet::study_modals(&self.ask_page, all_spaces, window, cx)).flatten(),
 			matches!(shown, Place::SavedLesson(_)).then(|| lesson_dialog(&self.lesson, all_spaces, teacher, window, cx)).flatten(),
 			matches!(shown, Place::SavedLesson(_)).then(|| self.lesson.update(cx, |page, cx| page.enlarged_view(window, cx))).flatten(),
 			matches!(shown, Place::Space { page: SpacePage::Files, .. }).then(|| files_confirm_dialog(&self.files, window, cx)).flatten(),
@@ -128,7 +129,7 @@ impl Frame {
 			matches!(shown, Place::Mock { .. }).then(|| mock_end_dialog(&self.mock, teacher, window, cx)).flatten(),
 			deadlines_modal,
 			deadline_detail_modal,
-			matches!(shown, Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph)).then(|| graph_dialog(&self.graph, window, cx)).flatten(),
+			matches!(shown, Place::Space { page: SpacePage::Graph, .. } | Place::Graph).then(|| graph_dialog(&self.graph, window, cx)).flatten(),
 			whats_new_modal,
 			self.restart_confirm_drawn(teacher, window, cx),
 		]

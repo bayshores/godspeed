@@ -9,18 +9,22 @@ use std::rc::Rc;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, MouseButton, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, MouseButton, Window, div, px};
 
 use super::bar_find::{BarFind, Found, OnBar, bar_find};
 use super::top_bar::{WORD_H, bar_word};
 use crate::derive::lesson_dock::DockPanelKind;
+use crate::frame::Frame;
 use crate::kit::ctl;
 use crate::kit::field;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::lesson::more::lesson_more;
+use crate::kit::menu::{self, MenuItem};
+use crate::kit::popup;
 use crate::kit::words::{Role, Words};
 use crate::lesson_bar::LessonBar;
 use crate::look::ActiveLook as _;
+use crate::pages::ask::AskPage;
 use crate::pages::lesson::LessonPage;
 
 /// Draws the lesson's live title (or inline rename field) on the lit space block.
@@ -42,7 +46,7 @@ pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, (ink, block_bg): (Hs
 	}
 	let tip_title = lesson_title.clone();
 	let rename_page = lesson.clone();
-	let max_w = if narrow { px(100.) } else { px(480.) };
+	let max_w = if narrow { px(100.) } else { px(300.) };
 	let title = Words::new(lesson_title, Role::Ui, ink).fixed().named("head", "where").medium().cut();
 	Key::new(ctl("head", "title"), KeyKind::Bar)
 		.fill(block_bg)
@@ -58,11 +62,83 @@ pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, (ink, block_bg): (Hs
 		.into_any_element()
 }
 
-/// Draws the lesson's right-side Top Bar words (`Document`, `Cheat sheet`, plugins, `Find`, `More`).
+/// Draws an active quick chat's live title (or inline rename field) on the lit Study tab.
+pub(super) fn talk_bar_crumb(ask: &Entity<AskPage>, (ink, block_bg): (Hsla, Hsla), narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+	let (chat_title, renaming) = {
+		let state = ask.read(cx);
+		(state.active_chat_title(), state.top_bar_rename())
+	};
+	if let Some((rename_field, error)) = &renaming {
+		let box_w = if narrow { px(130.) } else { px(200.) };
+		return div()
+			.w(box_w)
+			.min_w_0()
+			.flex_shrink(1.)
+			.occlude()
+			.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+			.child(field::in_bar("head", "rename-field", rename_field, error.clone(), window, cx))
+			.into_any_element();
+	}
+	let tip_title = chat_title.clone();
+	let rename_page = ask.clone();
+	let max_w = if narrow { px(100.) } else { px(300.) };
+	let title = Words::new(chat_title, Role::Ui, ink).fixed().named("head", "where").medium().cut();
+	Key::new(ctl("head", "title"), KeyKind::Bar)
+		.fill(block_bg)
+		.min_w_0()
+		.flex_shrink(1.)
+		.max_w(max_w)
+		.h(px(WORD_H))
+		.px(px(6.))
+		.corner(px(0.))
+		.tip(tip_title)
+		.child(title)
+		.on_click(move |_, window, cx| rename_page.update(cx, |p, cx| p.start_active_rename(window, cx)))
+		.into_any_element()
+}
+
+/// Draws the quick chat's right-side Top Bar `More` menu (`Rename`, `Move to another space`, `Delete`).
+pub(super) fn talk_bar_actions(ask: &Entity<AskPage>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let menu_id = "study-chat-more";
+	let lit = popup::is_shown(menu_id, cx);
+	let trigger = bar_word("head", "more", "More", lit, cx);
+	let (ren, mov, del) = (ask.clone(), ask.clone(), ask.clone());
+	let items = vec![
+		MenuItem {
+			id: "chat-rename".into(),
+			square: None,
+			label: "Rename".into(),
+			end: None,
+			danger: false,
+			on_pick: Rc::new(move |window, cx| ren.update(cx, |p, cx| p.start_active_rename(window, cx))),
+		},
+		MenuItem {
+			id: "chat-move".into(),
+			square: None,
+			label: "Move to another space".into(),
+			end: None,
+			danger: false,
+			on_pick: Rc::new(move |window, cx| mov.update(cx, |p, cx| p.open_active_move(window, cx))),
+		},
+		MenuItem {
+			id: "chat-delete".into(),
+			square: None,
+			label: "Delete".into(),
+			end: None,
+			danger: true,
+			on_pick: Rc::new(move |window, cx| del.update(cx, |p, cx| p.open_active_delete(window, cx))),
+		},
+	];
+	menu::hanging(menu_id, trigger, Anchor::TopRight, items, window, cx)
+}
+
+/// Draws the lesson's right-side Top Bar words (`Sessions`, plugins, `Find`, `Document`, `Cheat sheet`, `More`).
 /// When Find is open, its field takes the place of the other lesson words.
 pub(super) fn lesson_bar_actions(
+	frame: &Entity<Frame>,
 	lesson: &Entity<LessonPage>,
 	plugins: Option<&Entity<LessonBar>>,
+	sessions_open: bool,
 	narrow: bool,
 	window: &mut Window,
 	cx: &mut App,
@@ -80,6 +156,9 @@ pub(super) fn lesson_bar_actions(
 	if finding.is_some() {
 		return find;
 	}
+	let toggle_frame = frame.clone();
+	let sessions_key = bar_word("head", "sessions", "Sessions", sessions_open, cx)
+		.on_click(move |_, _, cx| toggle_frame.update(cx, Frame::toggle_study_sessions));
 	let doc_key = has_docs.then(|| {
 		let page = lesson.clone();
 		bar_word("head", "document", "Document", active_dock == Some(DockPanelKind::Document), cx)
@@ -95,6 +174,7 @@ pub(super) fn lesson_bar_actions(
 	h_flex()
 		.flex_none()
 		.items_center()
+		.child(sessions_key)
 		.children(plugin_el)
 		.child(find)
 		.children(doc_key)

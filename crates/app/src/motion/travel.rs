@@ -1,7 +1,7 @@
 //! Directional 420 ms Page Travel (`.lh-travel`).
-//! Pages at depth 0 sit side by side in top-bar order (Home, Ask, open spaces with their sub-tabs,
-//! `+` / no-space, Settings); deeper sheets (Study, Deadline at depth 1; Lesson, Mock, CheatSheet
-//! at depth 2) slide up over the stationary lower page and back down when leaving.
+//! Pages at depth 0 sit side by side in top-bar order (Home, Study, open spaces with their sub-tabs,
+//! Graph, Settings); deeper sheets (Deadline at depth 1; Lesson, Mock, CheatSheet at depth 2) slide
+//! up over the stationary lower page and back down when leaving.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -63,18 +63,20 @@ fn shares_page_entity(a: &Place, b: &Place) -> bool {
 	matches!(
 		(a, b),
 		(Place::Home, Place::Home)
-			| (Place::Study, Place::Study)
-			| (Place::Ask(_), Place::Ask(_))
+			| (Place::Study(_), Place::Study(_))
 			| (Place::Settings, Place::Settings)
 			| (Place::SavedLesson(_), Place::SavedLesson(_))
 			| (Place::Deadline(_), Place::Deadline(_))
 			| (Place::CheatSheet(_), Place::CheatSheet(_))
 			| (Place::Mock { .. }, Place::Mock { .. })
 			| (Place::Plugin { .. }, Place::Plugin { .. })
+			| (Place::Graph, Place::Graph)
+			| (Place::Space { page: SpacePage::Graph, .. }, Place::Graph)
+			| (Place::Graph, Place::Space { page: SpacePage::Graph, .. })
 			| (Place::Gone(_), Place::Gone(_))
 	) || matches!(
 		(a, b),
-		(Place::Space { page: p1, .. } | Place::NoSpace(p1), Place::Space { page: p2, .. } | Place::NoSpace(p2)) if p1 == p2
+		(Place::Space { page: p1, .. }, Place::Space { page: p2, .. }) if p1 == p2
 	)
 }
 
@@ -189,11 +191,11 @@ fn space_tab_offset(page: SpacePage) -> usize {
 	}
 }
 
-/// Depth of `place` in the sheet stack (0 for top-bar pages, 1 for Deadline/Study, 2 for Lesson/Mock/CheatSheet).
+/// Depth of `place` in the sheet stack (0 for top-bar pages, 1 for Deadline, 2 for Lesson/Mock/CheatSheet).
 pub(crate) fn place_depth(place: &Place) -> u8 {
 	match place {
 		Place::SavedLesson(_) | Place::Mock { .. } | Place::CheatSheet(_) => 2,
-		Place::Study | Place::Deadline(_) => 1,
+		Place::Deadline(_) => 1,
 		_ => 0,
 	}
 }
@@ -210,7 +212,7 @@ pub(crate) fn place_coord(place: &Place, open_spaces: &[Space], active_space: Op
 	};
 	match place {
 		Place::Home => TravelCoord { key: "home".into(), depth, column: 0 },
-		Place::Ask(_) => TravelCoord { key: "ask".into(), depth, column: SPACE_STRIDE },
+		Place::Study(_) => TravelCoord { key: "study".into(), depth, column: SPACE_STRIDE },
 		Place::Space { id, page } => TravelCoord {
 			key: format!("space:{id}:{}", page.name()).into(),
 			depth,
@@ -221,17 +223,12 @@ pub(crate) fn place_coord(place: &Place, open_spaces: &[Space], active_space: Op
 			depth,
 			column: space_col(space.as_ref()) + 4,
 		},
-		Place::NoSpace(page) => TravelCoord {
-			key: format!("no-space:{}", page.name()).into(),
+		Place::Graph => TravelCoord {
+			key: "graph".into(),
 			depth,
-			column: (2 + open_spaces.len()) * SPACE_STRIDE + space_tab_offset(*page),
+			column: (2 + open_spaces.len()) * SPACE_STRIDE + space_tab_offset(SpacePage::Graph),
 		},
 		Place::Settings => TravelCoord { key: "settings".into(), depth, column: (3 + open_spaces.len()) * SPACE_STRIDE },
-		Place::Study => TravelCoord {
-			key: "study".into(),
-			depth,
-			column: active_space.map_or((2 + open_spaces.len()) * SPACE_STRIDE, space_col),
-		},
 		Place::Deadline(id) => TravelCoord {
 			key: format!("deadline:{id}").into(),
 			depth,
@@ -240,7 +237,7 @@ pub(crate) fn place_coord(place: &Place, open_spaces: &[Space], active_space: Op
 		Place::SavedLesson(id) => TravelCoord {
 			key: format!("lesson:{id}").into(),
 			depth,
-			column: active_space.map_or((2 + open_spaces.len()) * SPACE_STRIDE, space_col),
+			column: SPACE_STRIDE,
 		},
 		Place::Mock { space, mock } => TravelCoord {
 			key: format!("mock:{space}:{mock}").into(),
@@ -358,20 +355,19 @@ mod tests {
 		let coord = |p: &Place, active: Option<&str>| place_coord(p, &spaces, active);
 
 		let home = coord(&Place::Home, None);
-		let ask_new = coord(&Place::Ask(None), None);
-		let ask_old = coord(&Place::Ask(Some("c1".into())), None);
+		let study_new = coord(&Place::Study(None), None);
+		let study_old = coord(&Place::Study(Some("c1".into())), None);
 		let spc_a_prog = coord(&Place::Space { id: "spc_a".into(), page: SpacePage::Progress }, Some("spc_a"));
 		let spc_a_files = coord(&Place::Space { id: "spc_a".into(), page: SpacePage::Files }, Some("spc_a"));
 		let spc_b_prog = coord(&Place::Space { id: "spc_b".into(), page: SpacePage::Progress }, Some("spc_b"));
 		let settings = coord(&Place::Settings, None);
-		let study = coord(&Place::Study, Some("spc_a"));
 		let deadline = coord(&Place::Deadline("dl_1".into()), Some("spc_a"));
 		let lesson = coord(&Place::SavedLesson("chat_1".into()), Some("spc_a"));
 
 		assert_eq!(way_between(&home, &home), None);
-		assert_eq!(way_between(&ask_new, &ask_old), None, "switching chats on Ask stays on the same page");
-		assert_eq!(way_between(&home, &ask_new), Some(TravelWay::Right));
-		assert_eq!(way_between(&ask_new, &home), Some(TravelWay::Left));
+		assert_eq!(way_between(&study_new, &study_old), None, "switching chats on Study stays on the same page");
+		assert_eq!(way_between(&home, &study_new), Some(TravelWay::Right));
+		assert_eq!(way_between(&study_new, &home), Some(TravelWay::Left));
 		assert_eq!(way_between(&home, &spc_a_prog), Some(TravelWay::Right));
 		assert_eq!(way_between(&spc_a_prog, &spc_a_files), Some(TravelWay::Right));
 		assert_eq!(way_between(&spc_a_files, &spc_a_prog), Some(TravelWay::Left));
@@ -379,7 +375,7 @@ mod tests {
 		assert_eq!(way_between(&spc_b_prog, &settings), Some(TravelWay::Right));
 		assert_eq!(way_between(&settings, &home), Some(TravelWay::Left));
 		assert_eq!(way_between(&spc_a_prog, &deadline), Some(TravelWay::Up));
-		assert_eq!(way_between(&spc_a_prog, &study), Some(TravelWay::Up));
+		assert_eq!(way_between(&study_new, &lesson), Some(TravelWay::Up));
 		assert_eq!(way_between(&deadline, &lesson), Some(TravelWay::Up));
 		assert_eq!(way_between(&lesson, &spc_a_prog), Some(TravelWay::Down));
 		assert_eq!(way_between(&deadline, &home), Some(TravelWay::Down));

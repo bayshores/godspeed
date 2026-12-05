@@ -7,8 +7,9 @@ use std::sync::Arc;
 use gs_agent::subagents::aborts::is_job_live;
 use gs_base::clock;
 use gs_base::locks::LockKey;
+use gs_core::contracts::chat::{ChatKind, TALK_CHAT_ID};
 use gs_core::graph::coverage::coverage_of;
-use gs_core::graph::graph_deletion::ChatDeleteMode;
+use gs_core::graph::graph_deletion::{ChatDeleteMode, ChatDeletionStats};
 use gs_json::{Json, json};
 use gs_store::graph::Ledger;
 
@@ -126,6 +127,9 @@ pub async fn delete_chat_session(app: &Arc<App>, chat_id: &str, mode: ChatDelete
 }
 
 async fn run_delete(app: &Arc<App>, chat_id: &str, mode: ChatDeleteMode) -> Result<Result<Deleted, Refusal>, String> {
+	if chat_id == TALK_CHAT_ID {
+		return Ok(Err(Refusal { status: 400, code: "talk_kept", error: "The archived Talk chat cannot be deleted", job_ids: None }));
+	}
 	if app.stores.chats.get_chat(chat_id).is_none() {
 		return Ok(Err(no_lesson()));
 	}
@@ -140,7 +144,8 @@ async fn run_delete(app: &Arc<App>, chat_id: &str, mode: ChatDeleteMode) -> Resu
 	}
 	let Some(record) = app.stores.chats.get_chat(chat_id) else { return Ok(Err(no_lesson())) };
 	let scope = record["spaceId"].as_str();
-	let stats = delete_chat_from_graph(app, scope, chat_id, mode)?;
+	let is_talk = ChatKind::of(&record) == ChatKind::Talk;
+	let stats = if is_talk { ChatDeletionStats::default() } else { delete_chat_from_graph(app, scope, chat_id, mode)? };
 	let jobs_removed = app.stores.jobs.delete_jobs_for_chat(chat_id);
 	if app.stores.chats.delete_chat(chat_id) {
 		discard_chat_deliveries(app, chat_id);
@@ -265,5 +270,19 @@ mod tests {
 		drop(writing);
 		assert_eq!(delete.join().unwrap().err().map(|refusal| refusal.code), Some("turn_in_flight"));
 		assert!(app.stores.chats.get_chat(&chat_id).is_some());
+	}
+
+	#[tokio::test]
+	async fn talk_chat_can_be_deleted_and_archived_talk_is_refused() {
+		let root = scratch_dir("delete-talk");
+		let app = test_app(&root);
+		let talk = app.stores.chats.create_talk_chat("Quick check", None, None, gs_core::spaces::agent_folder::FolderAgent::Claude, None).unwrap();
+		let talk_id = talk["id"].as_str().unwrap().to_owned();
+		let res = delete_chat_session(&app, &talk_id, ChatDeleteMode::DeleteNodes).await.unwrap();
+		assert!(res.is_ok());
+		assert!(app.stores.chats.get_chat(&talk_id).is_none());
+
+		let refused = delete_chat_session(&app, TALK_CHAT_ID, ChatDeleteMode::DeleteNodes).await.unwrap().err().unwrap();
+		assert_eq!(refused.code, "talk_kept");
 	}
 }

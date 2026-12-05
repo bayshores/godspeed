@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gpui_kit::{Context, SharedString, Task};
 use gs_base::events::EventKind;
 use gs_base::ids;
+use gs_core::contracts::chat::ChatKind;
 use gs_core::messages::input_events::ChatInput;
 use gs_core::messages::native_messages::new_user_steer;
 use gs_core::session::turn_cause::TurnCause;
@@ -21,7 +22,7 @@ use crate::derive::ideas::Starter;
 use crate::derive::learner_files::{LearnerFile, draft_files};
 use crate::derive::talk::{FailLine, NOT_SENT, SKIP_LINE, talk_error};
 use crate::records::Read;
-use crate::records::ask::{AskDesk, TalkChatSummary, read_ask_work, read_talk_chat, read_talk_chats};
+use crate::records::ask::{AskDesk, OpenChatLoad, SessionSummary, read_all_sessions, read_ask_work, read_talk_chat};
 use crate::records::lesson::StreamEvent;
 use crate::records::send::send_input;
 use crate::writing::attachments::DraftAttachment;
@@ -107,13 +108,13 @@ impl AskPage {
 		let Some(app) = self.app.clone() else { return };
 		self._chats_load = bridge::read(
 			cx,
-			"ask-chats",
-			move || read_talk_chats(&app),
+			"study-sessions",
+			move || read_all_sessions(&app),
 			|page, result, cx| {
 				match result {
 					Ok(list) => page.chats = Read::Ready(list),
 					Err(why) => {
-						eprintln!("[ask] could not list talk chats: {why}");
+						eprintln!("[study] could not list sessions: {why}");
 						page.chats = Read::Failed(why);
 					}
 				}
@@ -134,9 +135,10 @@ impl AskPage {
 					return;
 				}
 				match result {
-					Ok(Ok(load)) => {
+					Ok(Ok(OpenChatLoad::IsLesson)) => page.navigate_to_lesson(chat_id, cx),
+					Ok(Ok(OpenChatLoad::Talk(load))) => {
 						let running = load.running;
-						page.apply_load(load, cx);
+						page.apply_load(*load, cx);
 						if running {
 							page.attach_live_stream(chat_id, cx);
 						}
@@ -304,9 +306,12 @@ impl AskPage {
 			let title = if text.is_empty() { SharedString::from("New chat") } else { SharedString::from(text.clone()) };
 			let defaults = self.feed.read(cx).data().models.clone();
 			let (agent, model) = (self.health.agent.clone(), defaults.default_model.clone());
+			let space_id = self.new_chat_space_id(cx).map(SharedString::from);
 			(self.chat_model, self.chat_effort) = (defaults.default_model, defaults.default_effort);
+			self.active_title = Some(title.clone());
+			self.active_space_id = space_id.clone();
 			if let Read::Ready(list) = &mut self.chats {
-				list.insert(0, TalkChatSummary { id: new_id.clone(), title, updated_at: gs_base::clock::now_ms(), agent, model, space_id: None, running: false, asking: false });
+				list.insert(0, SessionSummary { id: new_id.clone(), title, kind: ChatKind::Talk, updated_at: gs_base::clock::now_ms(), agent, model, space_id, running: false, asking: false, unfinished: false });
 			}
 			self.chat_id = Some(new_id.clone());
 			self.navigate_to_chat(new_id, cx);

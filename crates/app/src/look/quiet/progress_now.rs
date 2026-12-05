@@ -303,5 +303,5 @@ pub(super) fn ask_words(asked: &str, teacher: &str) -> String {
 /// A quiet key that asks the teacher `asked`, and Activity opens to watch it work.
 pub(super) fn ask_path(model: &ProgressModel, asked: &'static str, thing: &str, cx: &App) -> Key {
 	let frame = model.frame.clone();
-	keys::quiet(PAGE, thing, ask_words(asked, &model.teacher), cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.stay_and_watch(asked.into(), cx)))
+	keys::quiet(PAGE, thing, ask_words(asked, &model.teacher), cx).on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.ask_teacher(asked.into(), cx)))
 }

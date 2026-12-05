@@ -11,7 +11,8 @@ use crate::pages::{Place, SpacePage};
 enum Route {
 	Home,
 	Study,
-	Ask,
+	AskAlias,
+	NewAlias,
 	Settings,
 	Graph,
 	Progress,
@@ -24,12 +25,13 @@ enum Route {
 	Lesson,
 }
 
-/// Every address of the window in today's app, in router.tsx's order. A part that starts with `:`
-/// stands for any one part, and one that ends with `?` may be left out.
-const ROUTES: [(&str, Route); 13] = [
+/// Every address of the window, including legacy `/ask` and `/new` aliases into Study. A part that
+/// starts with `:` stands for any one part, and one that ends with `?` may be left out.
+const ROUTES: [(&str, Route); 14] = [
 	("/", Route::Home),
-	("/new", Route::Study),
-	("/ask/:id?", Route::Ask),
+	("/study/:id?", Route::Study),
+	("/ask/:id?", Route::AskAlias),
+	("/new", Route::NewAlias),
 	("/settings", Route::Settings),
 	("/graph", Route::Graph),
 	("/space", Route::Progress),
@@ -75,14 +77,13 @@ fn parts(pattern: &str, path: &str) -> Option<Vec<SharedString>> {
 /// The place of `route` with its `parts`; none for a space's page that needs a space and has none.
 fn place(route: Route, parts: &[SharedString], space: Option<SharedString>) -> Option<Place> {
 	let part = |at: usize| parts.get(at).cloned();
-	let in_space = |page: SpacePage| Some(space.clone().map_or(Place::NoSpace(page), |id| Place::Space { id, page }));
 	match route {
 		Route::Home => Some(Place::Home),
-		Route::Study => Some(Place::Study),
-		Route::Ask => Some(Place::Ask(part(0))),
+		Route::Study | Route::AskAlias => Some(Place::Study(part(0))),
+		Route::NewAlias => Some(Place::Study(None)),
 		Route::Settings => Some(Place::Settings),
-		Route::Graph => in_space(SpacePage::Graph),
-		Route::Progress => in_space(SpacePage::Progress),
+		Route::Graph => Some(space.map_or(Place::Graph, |id| Place::Space { id, page: SpacePage::Graph })),
+		Route::Progress => Some(space.map_or(Place::Study(None), |id| Place::Space { id, page: SpacePage::Progress })),
 		Route::Files => space.map(|id| Place::Space { id, page: SpacePage::Files }),
 		Route::Deadlines => space.map(|id| Place::Space { id, page: SpacePage::Deadlines }),
 		Route::Plugin => Some(Place::Plugin { space: space?, plugin: part(0)? }),
@@ -103,11 +104,10 @@ pub(crate) fn path_of(place: &Place) -> (String, Option<SharedString>) {
 	};
 	match place {
 		Place::Home => (fill(Route::Home, &[]), None),
-		Place::Study => (fill(Route::Study, &[]), None),
-		Place::Ask(id) => (fill(Route::Ask, &id.iter().collect::<Vec<_>>()), None),
+		Place::Study(id) => (fill(Route::Study, &id.iter().collect::<Vec<_>>()), None),
 		Place::Settings => (fill(Route::Settings, &[]), None),
 		Place::Space { id, page: tab } => (fill(page(*tab), &[]), Some(id.clone())),
-		Place::NoSpace(tab) => (fill(page(*tab), &[]), None),
+		Place::Graph => (fill(Route::Graph, &[]), None),
 		Place::Plugin { space, plugin } => (fill(Route::Plugin, &[plugin]), Some(space.clone())),
 		Place::Deadline(id) => (fill(Route::Deadline, &[id]), None),
 		Place::CheatSheet(id) => (fill(Route::CheatSheet, &[id]), None),
@@ -146,16 +146,14 @@ mod tests {
 		let id = |text: &str| SharedString::from(text.to_owned());
 		let places = [
 			Place::Home,
-			Place::Study,
-			Place::Ask(None),
-			Place::Ask(Some(id("chat_1"))),
+			Place::Study(None),
+			Place::Study(Some(id("chat_1"))),
 			Place::Settings,
 			Place::Space { id: id("s1"), page: SpacePage::Progress },
 			Place::Space { id: id("s1"), page: SpacePage::Files },
 			Place::Space { id: id("s1"), page: SpacePage::Deadlines },
 			Place::Space { id: id("s1"), page: SpacePage::Graph },
-			Place::NoSpace(SpacePage::Progress),
-			Place::NoSpace(SpacePage::Graph),
+			Place::Graph,
 			Place::Plugin { space: id("s1"), plugin: id("memes") },
 			Place::Deadline(id("dl1")),
 			Place::CheatSheet(id("dl1")),
@@ -169,16 +167,19 @@ mod tests {
 		}
 		assert_eq!(path_of(&Place::Mock { space: id("s1"), mock: id("m1") }).0, "/space/mock/s1/m1");
 		assert_eq!(path_of(&Place::CheatSheet(id("dl1"))).0, "/space/deadline/dl1/cheat-sheet");
-		assert_eq!(path_of(&Place::Ask(None)).0, "/ask");
-		assert_eq!(path_of(&Place::Ask(Some(id("chat_1")))).0, "/ask/chat_1");
-		assert_eq!(place_of("/ask/chat_1", None), Place::Ask(Some(id("chat_1"))));
+		assert_eq!(path_of(&Place::Study(None)).0, "/study");
+		assert_eq!(path_of(&Place::Study(Some(id("chat_1")))).0, "/study/chat_1");
+		assert_eq!(place_of("/study/chat_1", None), Place::Study(Some(id("chat_1"))));
+		assert_eq!(place_of("/ask", None), Place::Study(None));
+		assert_eq!(place_of("/ask/chat_1", None), Place::Study(Some(id("chat_1"))));
 	}
 
 	#[test]
-	fn the_start_page_is_study_and_a_space_page_needs_its_space() {
-		assert_eq!(place_of("/new", None), Place::Study);
+	fn legacy_aliases_route_to_study_and_a_space_page_needs_its_space() {
+		assert_eq!(place_of("/new", None), Place::Study(None));
+		assert_eq!(place_of("/space", None), Place::Study(None));
 		assert_eq!(place_of("/space?space=s1", Some("s1")), Place::Space { id: "s1".into(), page: SpacePage::Progress });
-		assert_eq!(place_of("/graph", Some("none")), Place::NoSpace(SpacePage::Graph));
+		assert_eq!(place_of("/graph", Some("none")), Place::Graph);
 		for needs_one in ["/space/files", "/space/deadlines", "/space/plugin/memes"] {
 			assert_eq!(place_of(needs_one, None), Place::Gone(needs_one.into()), "{needs_one}");
 		}
@@ -186,7 +187,7 @@ mod tests {
 
 	#[test]
 	fn an_address_that_is_no_page_is_gone() {
-		for gone in ["/chat", "/chat/", "/space/deadline", "/nowhere", "/space/mock/s1", "/chat/a/b", "/ask/a/b"] {
+		for gone in ["/chat", "/chat/", "/space/deadline", "/nowhere", "/space/mock/s1", "/chat/a/b", "/ask/a/b", "/study/a/b"] {
 			assert!(matches!(place_of(gone, None), Place::Gone(_)), "{gone}");
 		}
 		assert_eq!(place_of("/", None), Place::Home);

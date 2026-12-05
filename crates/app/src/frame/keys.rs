@@ -17,7 +17,7 @@ use crate::kit::shortcuts;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::os::bug_report;
-use crate::os::menus::{self, AboutApp, CheckForUpdates, CloseWindow, GoAsk, GoDeadlines, GoFiles, GoHome, GoProgress, MinimizeWindow, OpenGodspeedFolder, ReportBug, ToggleFullScreen, ZoomIn, ZoomOut, ZoomReset, ZoomWindow};
+use crate::os::menus::{self, AboutApp, CheckForUpdates, CloseWindow, GoDeadlines, GoFiles, GoHome, GoProgress, MinimizeWindow, OpenGodspeedFolder, ReportBug, ToggleFullScreen, ZoomIn, ZoomOut, ZoomReset, ZoomWindow};
 use crate::pages::progress::ProgressPage;
 use crate::pages::{Place, SpacePage};
 
@@ -46,6 +46,8 @@ impl Frame {
 			.on_action(cx.listener(|frame, _: &RenameLesson, window, cx| {
 				if frame.in_lesson() {
 					frame.lesson.update(cx, |lesson, cx| lesson.start_rename(window, cx));
+				} else if matches!(frame.place.shown(), Place::Study(Some(_))) {
+					frame.ask_page.update(cx, |ask, cx| ask.start_active_rename(window, cx));
 				}
 			}))
 			.on_action(cx.listener(|frame, _: &ToggleThinking, _, cx| {
@@ -70,7 +72,6 @@ impl Frame {
 			.on_action(cx.listener(|_, _: &ZoomWindow, window, _| super::window::zoom(window)))
 			.on_action(cx.listener(|frame, _: &CloseWindow, window, cx| frame.close_window(window, cx)))
 			.on_action(cx.listener(|frame, _: &GoHome, _, cx| frame.go(Place::Home, cx)))
-			.on_action(cx.listener(|frame, _: &GoAsk, _, cx| frame.go(Place::Ask(None), cx)))
 			.on_action(cx.listener(|frame, _: &GoProgress, _, cx| frame.go_space_page(SpacePage::Progress, cx)))
 			.on_action(cx.listener(|frame, _: &GoFiles, _, cx| frame.go_space_page(SpacePage::Files, cx)))
 			.on_action(cx.listener(|frame, _: &GoDeadlines, _, cx| frame.go_space_page(SpacePage::Deadlines, cx)))
@@ -126,20 +127,25 @@ impl Frame {
 		(!self.gone(&Place::Space { id: space.clone(), page: SpacePage::Progress }, cx)).then(|| space.clone())
 	}
 
-	/// Opens `page` in the active space when one is open, or `Place::NoSpace(page)` otherwise.
+	/// Opens `page` in the active space when one is open; otherwise opens the unspaced Graph for
+	/// `Graph`, Study for `Progress`, or Home for pages that need a space.
 	pub(crate) fn go_space_page(&mut self, page: SpacePage, cx: &mut Context<Self>) {
 		let place = match self.active_space(cx) {
 			Some(id) => Place::Space { id, page },
-			None => Place::NoSpace(page),
+			None => match page {
+				SpacePage::Graph => Place::Graph,
+				SpacePage::Progress => Place::Study(None),
+				SpacePage::Files | SpacePage::Deadlines => Place::Home,
+			},
 		};
 		self.go(place, cx);
 	}
 
-	/// Starts a study lesson in the active space, or opens Study when no space is active.
+	/// Opens Study in the active space, or opens Study with No space when none is active.
 	pub(crate) fn go_study(&mut self, cx: &mut Context<Self>) {
 		match self.active_space(cx) {
 			Some(space) => self.study_in(space, cx),
-			None => self.go(Place::Study, cx),
+			None => self.go(Place::Study(None), cx),
 		}
 	}
 
@@ -148,7 +154,7 @@ impl Frame {
 	}
 
 	fn in_graph(&self) -> bool {
-		matches!(self.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::NoSpace(SpacePage::Graph))
+		matches!(self.place.shown(), Place::Space { page: SpacePage::Graph, .. } | Place::Graph)
 	}
 
 	/// The shortcuts list, from `?` or the app menu. A second `?` while it is open leaves it open.
@@ -230,7 +236,7 @@ impl Frame {
 		if self.hide_menu_row(cx) {
 			return;
 		}
-		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. } | Place::NoSpace(SpacePage::Progress)) {
+		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
 			if self.progress.read(cx).has_open_dialog() {
 				self.progress.update(cx, |p, cx| p.close_dialog(window, cx));
 				return;
@@ -240,9 +246,23 @@ impl Frame {
 				return;
 			}
 		}
-		if *self.place.shown() == Place::Study && self.study.read(cx).is_picker_open() {
-			self.study.update(cx, |study, cx| study.close_picker(window, cx));
-			return;
+		if matches!(self.place.shown(), Place::Study(_) | Place::SavedLesson(_)) {
+			if self.ask_page.read(cx).is_picker_open() {
+				self.ask_page.update(cx, |ask, cx| ask.close_picker(window, cx));
+				return;
+			}
+			if self.ask_page.read(cx).has_open_modal() {
+				self.ask_page.update(cx, |ask, cx| {
+					if crate::kit::dialog::Modal::close_slot(&mut ask.actions.dialog, window, cx) {
+						cx.notify();
+					}
+				});
+				return;
+			}
+			if self.ask_page.read(cx).is_renaming() {
+				self.ask_page.update(cx, |ask, cx| ask.cancel_rename(cx));
+				return;
+			}
 		}
 		if self.in_lesson() && self.lesson.read(cx).is_renaming() {
 			self.lesson.update(cx, |lesson, cx| lesson.cancel_rename(window, cx));
@@ -283,8 +303,11 @@ impl Frame {
 			self.cheat_sheet.update(cx, |sheet, cx| sheet.cancel_pointing(cx));
 			return;
 		}
+		self.dismiss_active_place(window, cx);
+	}
+
+	fn dismiss_active_place(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		match self.place.shown() {
-			Place::Space { page: SpacePage::Progress, .. } | Place::NoSpace(SpacePage::Progress) => self.progress.update(cx, ProgressPage::escape),
 			Place::Space { page: SpacePage::Files, .. } => self.files.update(cx, |files, cx| {
 				if files.browse.creating_in.is_some() || files.browse.renaming.is_some() {
 					files.browse.cancel_edit();
@@ -306,7 +329,11 @@ impl Frame {
 				});
 			}
 			Place::SavedLesson(_) if !self.lesson.read(cx).has_open_modal() => {
-				self.lesson.update(cx, |lesson, cx| lesson.escape(window, cx));
+				if self.ask_page.read(cx).lesson_sidebar_open() {
+					self.ask_page.update(cx, |ask, cx| ask.close_lesson_sidebar(cx));
+				} else {
+					self.lesson.update(cx, |lesson, cx| lesson.escape(window, cx));
+				}
 			}
 			_ => {}
 		}

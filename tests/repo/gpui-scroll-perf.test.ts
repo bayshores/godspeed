@@ -30,6 +30,7 @@ const SCROLL_PERF = "crates/app/src/layout_check/scroll_perf.rs";
 const ROW_MENU_FILES = new Set([
 	"crates/app/src/kit/files_tab/rows.rs",
 	"crates/app/src/kit/files_tab/tree.rs",
+	"crates/app/src/look/quiet/ask_chats.rs",
 	"crates/app/src/look/quiet/progress_lessons.rs",
 	"crates/app/src/look/quiet/progress_continue.rs",
 ]);

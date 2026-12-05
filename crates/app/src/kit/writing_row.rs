@@ -69,13 +69,15 @@ pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) ->
 			.flex_none()
 			.w_full()
 			.min_w_0()
+			.flex_wrap()
 			.items_center()
 			.justify_between()
-			.gap(px(8.))
+			.gap_x(px(8.))
+			.gap_y(px(6.))
 			.child(leading)
 			.child(h_flex().min_w_0().flex_shrink(1.).items_center().gap(px(8.)).children(trailing))
 	} else {
-		h_flex().min_h(px(40.)).flex_none().w_full().min_w_0().items_center().justify_end().gap(px(8.)).children(trailing)
+		h_flex().min_h(px(40.)).flex_none().w_full().min_w_0().flex_wrap().items_center().justify_end().gap_x(px(8.)).gap_y(px(6.)).children(trailing)
 	};
 	let field = div()
 		.id(ctl(page, "writing"))

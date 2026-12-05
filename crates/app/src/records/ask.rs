@@ -1,11 +1,12 @@
-//! Typed views of Ask page records from `gs_services`: talk chats list, active talk chat,
-//! and desk work (permission and interactive plan approvals).
+//! Typed views of Study hub records from `gs_services`: unified sessions list (lessons and talk
+//! chats), active talk chat, and desk work (permission and interactive plan approvals).
 
 use gpui_kit::SharedString;
+use gs_core::contracts::chat::ChatKind;
 use gs_core::session::turn_cause::TurnCause;
 use gs_json::Json;
 use gs_services::App;
-use gs_services::talk::{chat_effort_view, chat_model_view, earlier_words, talk_chats};
+use gs_services::talk::{all_sessions, chat_effort_view, chat_model_view, earlier_words};
 use gs_services::turns::turn_liveness::is_turn_running;
 use gs_services::turns::turn_runs::turn_failure;
 use gs_services::turns::turn_work::lesson_work;
@@ -14,21 +15,30 @@ pub(crate) use crate::derive::settings_agent::{AgentHealthSummary, SetupFix};
 use crate::derive::talk::{TalkLine, asks_date, read_earlier, talk_lines};
 use crate::records::lesson_approvals::{ApprovalItem, parse_approval};
 
-/// One row in the Ask page's Chats list.
+/// One row in the Study hub's unified Sessions sidebar (either a Lesson or a quick Talk chat).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct TalkChatSummary {
+pub(crate) struct SessionSummary {
 	pub(crate) id: SharedString,
 	pub(crate) title: SharedString,
+	pub(crate) kind: ChatKind,
 	pub(crate) updated_at: i64,
 	pub(crate) agent: SharedString,
 	pub(crate) model: Option<SharedString>,
-	/// The space the chat is about; None for No space.
+	/// The space the session belongs to; None for No space.
 	pub(crate) space_id: Option<SharedString>,
 	pub(crate) running: bool,
 	pub(crate) asking: bool,
+	/// True for an active lesson with an open question or problem waiting.
+	pub(crate) unfinished: bool,
 }
 
-/// Live desk work for a running Ask turn (steps + permission/plan approvals, no paper sheet).
+impl SessionSummary {
+	pub(crate) fn is_lesson(&self) -> bool {
+		self.kind != ChatKind::Talk
+	}
+}
+
+/// Live desk work for a running Talk turn (steps + permission/plan approvals, no paper sheet).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct AskDesk {
 	pub(crate) live: bool,
@@ -37,9 +47,11 @@ pub(crate) struct AskDesk {
 	pub(crate) approvals: Vec<ApprovalItem>,
 }
 
-/// Loaded state of one active Ask chat.
+/// Loaded state of one active Talk chat.
 #[derive(Clone, Debug)]
 pub(crate) struct AskChatLoad {
+	pub(crate) title: SharedString,
+	pub(crate) space_id: Option<SharedString>,
 	pub(crate) model: Option<SharedString>,
 	/// The effort the chat's next reply asks for, as the server works it out; None is the model's
 	/// own default.
@@ -51,13 +63,21 @@ pub(crate) struct AskChatLoad {
 	pub(crate) desk: AskDesk,
 }
 
-/// Reads every talk chat newest first, flagging any waiting approval (`asking`).
-pub(crate) fn read_talk_chats(app: &App) -> Vec<TalkChatSummary> {
-	talk_chats(app)
+/// Outcome of loading a `/study/:id` record: either a Talk chat or a Lesson that opens in LessonPage.
+pub(crate) enum OpenChatLoad {
+	Talk(Box<AskChatLoad>),
+	IsLesson,
+}
+
+/// Reads every session (lessons and talk chats) newest first, flagging approvals and open work.
+pub(crate) fn read_all_sessions(app: &App) -> Vec<SessionSummary> {
+	all_sessions(app)
 		.into_iter()
 		.map(|chat| {
 			let id = SharedString::from(chat["id"].str_or_empty().to_owned());
-			let title = chat["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or("New chat");
+			let kind = ChatKind::of(&chat);
+			let fallback = if kind == ChatKind::Talk { "New chat" } else { "Untitled lesson" };
+			let title = chat["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or(fallback);
 			let updated_at = chat["updatedAt"]
 				.as_str()
 				.and_then(gs_base::time::parse_date)
@@ -68,15 +88,22 @@ pub(crate) fn read_talk_chats(app: &App) -> Vec<TalkChatSummary> {
 			let model = chat["model"].as_str().filter(|m| !m.is_empty()).map(|m| SharedString::from(m.to_owned()));
 			let running = chat["running"].truthy();
 			let asking = lesson_work(app, &id).is_some_and(|work| !work["approvals"].items().is_empty());
+			let unfinished = kind != ChatKind::Talk && (chat["pendingQuestion"].truthy() || chat["pendingProblem"].truthy());
 			let space_id = chat["spaceId"].as_str().filter(|id| !id.is_empty()).map(|id| SharedString::from(id.to_owned()));
-			TalkChatSummary { id, title: SharedString::from(title.to_owned()), updated_at, agent: SharedString::from(agent.to_owned()), model, space_id, running, asking }
+			SessionSummary { id, title: SharedString::from(title.to_owned()), kind, updated_at, agent: SharedString::from(agent.to_owned()), model, space_id, running, asking, unfinished }
 		})
 		.collect()
 }
 
-/// Reads one talk chat's persisted record, carried-over terminal words, live work, and failure.
-pub(crate) fn read_talk_chat(app: &App, chat_id: &str) -> Result<AskChatLoad, String> {
+/// Reads one session record: returns `OpenChatLoad::IsLesson` when `chat_id` is a Lesson so Study
+/// routes seamlessly to the open-book Lesson view, or loads the full Talk chat otherwise.
+pub(crate) fn read_talk_chat(app: &App, chat_id: &str) -> Result<OpenChatLoad, String> {
 	let raw = app.stores.chats.get_chat(chat_id).ok_or_else(|| "Couldn't load this chat.".to_owned())?;
+	if ChatKind::of(&raw) != ChatKind::Talk {
+		return Ok(OpenChatLoad::IsLesson);
+	}
+	let title = raw["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or("Untitled chat");
+	let space_id = raw["spaceId"].as_str().filter(|id| !id.is_empty()).map(|id| SharedString::from(id.to_owned()));
 	let earlier = earlier_words(app, &raw).map_or_else(Vec::new, |v| read_earlier(&v));
 	let messages = raw["messages"].items();
 	let lines = talk_lines(messages, &earlier);
@@ -86,7 +113,7 @@ pub(crate) fn read_talk_chat(app: &App, chat_id: &str) -> Result<AskChatLoad, St
 	let desk = read_ask_work(app, chat_id);
 	let model = chat_model_view(app, &raw).map(SharedString::from);
 	let effort = chat_effort_view(app, &raw).map(SharedString::from);
-	Ok(AskChatLoad { model, effort, lines, asks_date: asks, running, failure, desk })
+	Ok(OpenChatLoad::Talk(Box::new(AskChatLoad { title: SharedString::from(title.to_owned()), space_id, model, effort, lines, asks_date: asks, running, failure, desk })))
 }
 
 /// Reads the live desk steps and permission/plan approval cards for `chat_id`.

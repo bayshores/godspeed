@@ -35,9 +35,6 @@ const CONFIDENCE_EXPLAINED: [&str; 2] = ["How sure you were, from 1 (guessing) t
 
 /// The side column's cards under Continue and the deadline: the path, then the most needed topic.
 pub(super) fn side_cards(model: &ProgressModel, shown: &Shown, cx: &App) -> Vec<AnyElement> {
-	if !model.has_space {
-		return Vec::new();
-	}
 	let color_index = Some(model.space.color_index);
 	let mut cards = Vec::new();
 	cards.extend(shown.path.as_ref().map(|path| path_section(model, path, color_index, cx)));
@@ -47,10 +44,10 @@ pub(super) fn side_cards(model: &ProgressModel, shown: &Shown, cx: &App) -> Vec<
 
 /// The wide column's cards over the lessons: the teacher's note, then the notes pages.
 pub(super) fn record_head(model: &ProgressModel, shown: &Shown, width: Pixels, cx: &App) -> Vec<AnyElement> {
-	let color_index = model.has_space.then_some(model.space.color_index);
+	let color_index = Some(model.space.color_index);
 	let mut cards: Vec<AnyElement> = shown.note.as_ref().map(|note| teacher_note(note, color_index, cx)).into_iter().collect();
 	let (pages, whole) = &shown.notes;
-	if model.has_space && !pages.is_empty() {
+	if !pages.is_empty() {
 		cards.push(notes(model, pages, *whole, color_index, width - px(INSET * 2.), cx));
 	}
 	cards
@@ -58,11 +55,8 @@ pub(super) fn record_head(model: &ProgressModel, shown: &Shown, width: Pixels, c
 
 /// The wide column's cards under the lessons: the facts, then the confidence bars.
 pub(super) fn record_foot(model: &ProgressModel, shown: &Shown, width: Pixels, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
-	let color_index = model.has_space.then_some(model.space.color_index);
-	let mut cards = Vec::new();
-	if model.has_space {
-		cards.push(facts(model, &shown.facts, color_index, width - px(INSET * 2.), window, cx));
-	}
+	let color_index = Some(model.space.color_index);
+	let mut cards = vec![facts(model, &shown.facts, color_index, width - px(INSET * 2.), window, cx)];
 	cards.extend(shown.confidence.as_ref().map(|confidence| confidence_section(model, confidence, color_index, window, cx)));
 	cards
 }

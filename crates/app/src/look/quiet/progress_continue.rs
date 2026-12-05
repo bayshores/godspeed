@@ -27,7 +27,7 @@ const KEYS_BESIDE: f32 = 480.;
 
 /// The card `width` wide.
 pub(super) fn continue_card(model: &ProgressModel, data: &ContinueData, width: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
-	let color_index = model.has_space.then_some(model.space.color_index);
+	let color_index = Some(model.space.color_index);
 	let newest = &data.newest;
 	let (renaming_input, rename_failed) = {
 		let state = model.page.read(cx);

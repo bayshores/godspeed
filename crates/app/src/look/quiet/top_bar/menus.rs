@@ -6,12 +6,12 @@ use std::rc::Rc;
 use gpui_kit::base::Selectable;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, SharedString, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Entity, SharedString, Window, div, px};
 
 use super::super::bar_find::{BarFind, bar_find};
-use super::super::lesson_head::lesson_bar_actions;
+use super::super::lesson_head::{lesson_bar_actions, talk_bar_actions};
 use super::super::mock::mock_bar_clock;
-use super::{TAB_H, WORD_H, active_crumb, bar_word, fade_on_change};
+use super::{TAB_H, WORD_H, bar_word, fade_on_change};
 use crate::frame::{Frame, act, go_to};
 use crate::kit::cheat_sheet::head::{SheetHeadProps, cheat_sheet_bar_actions};
 use crate::kit::files_tab::cards::linked_folder_button;
@@ -27,26 +27,18 @@ use crate::look::compose::{BarPage, FrameParts, Head};
 use crate::magnifier;
 use crate::pages::files::FilesPage;
 use crate::pages::graph::GraphPage;
-use crate::pages::{Place, SpacePage};
+use crate::pages::Place;
 use crate::records::Read;
 use crate::records::spaces::Space;
 
 const APP_MENU: [(&str, Option<&str>); 6] = [
 	("Settings", Some("open-settings")),
-	("Search lessons", Some("sessions-search")),
+	("Search sessions", Some("sessions-search")),
 	("Keyboard shortcuts", Some("shortcuts")),
 	("Release notes", None),
 	("Report a bug", None),
 	("Open godspeed Folder", None),
 ];
-
-pub(super) struct PlusTabCfg {
-	pub(super) lit: bool,
-	pub(super) has_marker: bool,
-	pub(super) lit_ink: Hsla,
-	pub(super) crumb_op: f32,
-	pub(super) narrow: bool,
-}
 
 pub(super) fn space_more_anchor(frame: &Entity<Frame>, space: &Space, menu_id: &str, window: &mut Window, cx: &mut App) -> AnyElement {
 	#[derive(IntoElement)]
@@ -89,46 +81,34 @@ pub(super) fn space_more_anchor(frame: &Entity<Frame>, space: &Space, menu_id: &
 	menu::hanging(SharedString::from(menu_id.to_owned()), AnchorTrigger(false), Anchor::TopRight, items, window, cx)
 }
 
-/// The `+` tab (`ctl:nav:add-space`): opens the hanging `add-space-menu` offering Study something
-/// new (`⌘N`), Add a space, any closed spaces to reopen, and Lessons with no space.
-pub(super) fn plus_tab(parts: &FrameParts, cfg: PlusTabCfg, window: &mut Window, cx: &mut App) -> AnyElement {
-	let PlusTabCfg { lit, has_marker, lit_ink, crumb_op, narrow } = cfg;
-	let (page_bg, fg) = {
-		let tokens = &cx.look().tokens;
-		(tokens.surface.page, if lit { lit_ink } else { tokens.bar.ink })
-	};
-	let tip = if parts.closed_spaces.is_empty() { "Study something new or add a space" } else { "Study something new, add a space or reopen a closed one" };
-	let mut trigger = Key::new(ctl("nav", "add-space"), KeyKind::Bar)
+/// The `+` tab (`ctl:nav:add-space`): opens Add a space directly when no closed spaces exist, or
+/// opens the hanging `add-space-menu` offering Add a space and any closed spaces to reopen.
+pub(super) fn plus_tab(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
+	let fg = cx.look().tokens.bar.ink;
+	let tip = if parts.closed_spaces.is_empty() { "Add a space" } else { "Add a space or reopen a closed one" };
+	let trigger = Key::new(ctl("nav", "add-space"), KeyKind::Bar)
 		.h(px(TAB_H))
 		.px(px(10.))
 		.corner(px(0.))
 		.tip(tip)
 		.child(PixelIcon::new(PixelGlyph::Plus).color(fg));
-	if lit && has_marker {
-		trigger = trigger.slid(true);
-	} else if lit {
-		trigger = trigger.selected(true).fill(page_bg);
-	}
-	let study_frame = parts.frame.clone();
 	let new_frame = parts.frame.clone();
-	let mut items = vec![
-		MenuItem {
-			id: "study-new".into(),
-			square: None,
-			label: "Study something new".into(),
-			end: keys::hint("new-session").map(MenuEnd::Key),
-			danger: false,
-			on_pick: Rc::new(move |_, cx| study_frame.update(cx, |frame, cx| frame.go(Place::Study, cx))),
-		},
-		MenuItem {
-			id: "new-space".into(),
-			square: None,
-			label: "Add a space".into(),
-			end: None,
-			danger: false,
-			on_pick: Rc::new(move |window, cx| new_frame.update(cx, |frame, cx| frame.open_add_space(window, cx))),
-		},
-	];
+	if parts.closed_spaces.is_empty() {
+		return h_flex()
+			.flex_none()
+			.h_full()
+			.items_center()
+			.child(trigger.on_click(move |_, window, cx| new_frame.update(cx, |frame, cx| frame.open_add_space(window, cx))))
+			.into_any_element();
+	}
+	let mut items = vec![MenuItem {
+		id: "new-space".into(),
+		square: None,
+		label: "Add a space".into(),
+		end: None,
+		danger: false,
+		on_pick: Rc::new(move |window, cx| new_frame.update(cx, |frame, cx| frame.open_add_space(window, cx))),
+	}];
 	for closed in parts.closed_spaces.iter() {
 		let frame = parts.frame.clone();
 		let id = closed.id.clone();
@@ -141,27 +121,8 @@ pub(super) fn plus_tab(parts: &FrameParts, cfg: PlusTabCfg, window: &mut Window,
 			on_pick: Rc::new(move |_, cx| frame.update(cx, |frame, cx| frame.reopen_and_open_space(id.clone(), cx))),
 		});
 	}
-	if parts.has_no_space_lessons {
-		let frame = parts.frame.clone();
-		items.push(MenuItem {
-			id: "no-space-lessons".into(),
-			square: None,
-			label: "Lessons with no space".into(),
-			end: None,
-			danger: false,
-			on_pick: Rc::new(move |_, cx| frame.update(cx, |frame, cx| frame.go(Place::NoSpace(SpacePage::Progress), cx))),
-		});
-	}
 	let plus_el = menu::hanging("add-space-menu", trigger, Anchor::TopLeft, items, window, cx);
-	let crumb = lit.then(|| active_crumb(parts, (fg, page_bg), crumb_op, narrow, window, cx)).flatten();
-	h_flex()
-		.flex_none()
-		.h_full()
-		.items_center()
-		.when(lit && !has_marker, |el| el.bg(page_bg))
-		.child(plus_el)
-		.children(crumb)
-		.into_any_element()
+	h_flex().flex_none().h_full().items_center().child(plus_el).into_any_element()
 }
 
 pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
@@ -182,7 +143,8 @@ pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window
 			}
 			Some(edit.into_any_element())
 		}
-		Head::Lesson { lesson, plugins, .. } => Some(lesson_bar_actions(lesson, plugins.as_ref(), narrow, window, cx)),
+		Head::Lesson { lesson, plugins, sessions_open, .. } => Some(lesson_bar_actions(&parts.frame, lesson, plugins.as_ref(), *sessions_open, narrow, window, cx)),
+		Head::Talk { ask, .. } => Some(talk_bar_actions(ask, window, cx)),
 		Head::Mock { mock, .. } => mock_bar_clock(mock, cx),
 		Head::Deadline(info) => {
 			let sheet_btn = (!info.is_interview).then(|| {
@@ -198,7 +160,7 @@ pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window
 			SheetHeadProps { can_export: *can_export, printing: *printing, page },
 			cx,
 		),
-		Head::Named { .. } => page_words.map(|(words, _)| words),
+		Head::Named => page_words.map(|(words, _)| words),
 		Head::Home => None,
 	}
 }

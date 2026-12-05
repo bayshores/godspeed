@@ -7,7 +7,7 @@ use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json};
 use gs_runtime::fake::FakeStep;
 
-use super::{chat_effort_view, chat_model_view, create_talk_chat, earlier_words, set_chat_effort, set_chat_model, talk_chats};
+use super::{all_sessions, chat_effort_view, chat_model_view, create_talk_chat, earlier_words, set_chat_effort, set_chat_model, talk_chats};
 use crate::app::agent_folder::{agent_folder, agent_folder_view, set_agent_efforts, set_agent_models};
 use crate::turns::chat_handler::handle_chat_input;
 use crate::turns::stand_in::{Lesson, bash, lesson, text, tool};
@@ -16,7 +16,7 @@ use crate::turns::turn_runs::{abort_turn, answer_approval};
 use crate::turns::turn_work::{lesson_work, teacher_work};
 
 /// Words only talk sessions are told, which key their own script.
-const TALK_KEY: &str = "godspeed's Ask page";
+const TALK_KEY: &str = "godspeed's Study page";
 
 const A: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
@@ -358,4 +358,20 @@ async fn a_talk_chat_is_about_the_open_space_the_learner_picked() {
 	assert!(create_talk_chat(&fx.app, "Hi", None, None, Some("sp_missing")).is_err(), "no such space");
 	fx.app.stores.spaces.update_space(&id, &json!({ "closed": true })).unwrap();
 	assert!(create_talk_chat(&fx.app, "Hi", None, None, Some(&id)).is_err(), "a closed space takes no new chat");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn all_sessions_lists_lessons_and_talk_chats_newest_first() {
+	let fx = talk("all-sessions", Vec::new());
+	let lesson = fx.app.stores.chats.create_chat("Bayes rule", Some("study"), None, None, &[]).unwrap();
+	let lesson_id = lesson["id"].str_or_empty().to_owned();
+	let list = all_sessions(&fx.app);
+	let ids: Vec<&str> = list.iter().filter_map(|s| s["id"].as_str()).collect();
+	assert!(ids.contains(&lesson_id.as_str()), "missing lesson: {ids:?}");
+	assert!(ids.contains(&fx.chat_id.as_str()), "missing talk chat: {ids:?}");
+	let found_lesson = list.iter().find(|s| s["id"] == json!(&lesson_id)).unwrap();
+	assert_eq!(found_lesson["kind"], json!("study"));
+	assert_eq!(found_lesson["running"], json!(false));
+	let found_talk = list.iter().find(|s| s["id"] == json!(&fx.chat_id)).unwrap();
+	assert_eq!(found_talk["kind"], json!("talk"));
 }

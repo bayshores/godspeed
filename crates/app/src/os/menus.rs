@@ -37,7 +37,6 @@ gpui_kit::actions!(
 		HideApp,
 		HideOthers,
 		GoHome,
-		GoAsk,
 		GoProgress,
 		GoFiles,
 		GoDeadlines,
@@ -117,7 +116,7 @@ fn build_app_menu() -> Menu {
 fn build_file_menu() -> Menu {
 	Menu::new("File").items(vec![
 		MenuItem::action("Study", Study),
-		MenuItem::action("Search Lessons", SearchLessons),
+		MenuItem::action("Search Sessions", SearchLessons),
 		MenuItem::separator(),
 		MenuItem::action("Open godspeed Folder", OpenGodspeedFolder),
 	])
@@ -162,7 +161,6 @@ fn build_go_menu() -> Menu {
 		MenuItem::separator(),
 		MenuItem::action("Home", GoHome),
 		MenuItem::action("Study", Study),
-		MenuItem::action("Ask", GoAsk),
 		MenuItem::action("Graph", GoToGraph),
 		MenuItem::action("Progress", GoProgress),
 		MenuItem::action("Files", GoFiles),
@@ -224,7 +222,6 @@ pub(crate) fn register_reopen_handlers(ensure_window: &EnsureWindow, cx: &mut Ap
 	reopen_and_run::<SearchLessons>(ensure_window, Frame::show_search, cx);
 	reopen_and_run::<GoToGraph>(ensure_window, |frame, _, cx| frame.go_space_page(SpacePage::Graph, cx), cx);
 	reopen_and_run::<GoHome>(ensure_window, |frame, _, cx| frame.go(Place::Home, cx), cx);
-	reopen_and_run::<GoAsk>(ensure_window, |frame, _, cx| frame.go(Place::Ask(None), cx), cx);
 	reopen_and_run::<GoProgress>(ensure_window, |frame, _, cx| frame.go_space_page(SpacePage::Progress, cx), cx);
 	reopen_and_run::<GoFiles>(ensure_window, |frame, _, cx| frame.go_space_page(SpacePage::Files, cx), cx);
 	reopen_and_run::<GoDeadlines>(ensure_window, |frame, _, cx| frame.go_space_page(SpacePage::Deadlines, cx), cx);

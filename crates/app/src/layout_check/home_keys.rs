@@ -35,17 +35,12 @@ fn is_done_today(deadlines: &Deadlines, id: &str) -> (bool, bool) {
 }
 
 #[test]
-fn study_with_nothing_typed_stays_and_with_a_topic_opens_the_lesson() {
-	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
+fn home_with_spaces_has_no_duplicate_box_and_new_learner_study_opens_study() {
+	let (mut cx, window, _frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("home", "field")).is_none()).unwrap(), "Home should not duplicate Study's typing box");
+	let (mut cx, window, frame) = open(1100., |_| views::new_learner(), Place::Home);
 	click_and_settle(&mut cx, window, ctl("home", "study"));
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Home, "Study with nothing typed left Home");
-	cx.update_window(window, |_, window, cx| {
-		window.input("Bayes' rule", cx);
-		window.press("enter", cx);
-	})
-	.unwrap();
-	settle(&mut cx, window);
-	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(_)), "Enter with a topic typed did not open a lesson");
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Study(None), "Study on the new learner's Home did not open Study");
 }
 
 #[test]
@@ -128,7 +123,7 @@ fn stay_and_watch_opens_activity_and_the_reply_is_read_on_ask() {
 	settle(&mut cx, window);
 	headless::picture(&mut cx, window, "home-watching");
 	click_and_settle(&mut cx, window, ctl("activity", "read"));
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Ask(None), "Read did not open the reply");
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Study(None), "Read did not open Study");
 	assert!(cx.update(|cx| frame.read(cx).activity().is_open()), "Activity closed by itself");
 }
 

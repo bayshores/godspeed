@@ -36,7 +36,7 @@ pub(super) fn space_dialogs_and_progress_completion_pass_at_all_four_widths() {
 	LazyLock::force(&RUNTIME);
 	check_progress_continue_and_more_menu();
 	check_add_and_edit_space_dialogs();
-	check_sidebar_add_space_menu_and_no_space_progress();
+	check_add_space_menu_with_closed_spaces();
 	check_space_check_corner_card_and_note_preview();
 	check_space_check_offer();
 	check_live_space_and_lesson_services();
@@ -102,7 +102,7 @@ fn check_progress_continue_and_more_menu() {
 }
 
 fn check_add_and_edit_space_dialogs() {
-	// Add a space opens directly when no closed spaces or no-space lessons exist.
+	// Add a space opens directly when no closed spaces exist (no button behind a button).
 	let (mut cx, window, frame) = open_in(
 		size(px(1500.), px(HEIGHT)),
 		|_| {
@@ -115,7 +115,6 @@ fn check_add_and_edit_space_dialogs() {
 	settle(&mut cx, window);
 	click_in_sight(&mut cx, window, ctl("nav", "add-space"));
 	settle(&mut cx, window);
-	click_and_settle(&mut cx, window, ctl("menu", "new-space"));
 	check_overlay(&mut cx, window, "reg:dialog:space-dialog", "Add a space dialog");
 
 	// Saving with an empty name shows inline validation error.
@@ -151,8 +150,8 @@ fn check_add_and_edit_space_dialogs() {
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:space-dialog")).is_none()).unwrap(), "Discard did not close Edit space");
 }
 
-fn check_sidebar_add_space_menu_and_no_space_progress() {
-	let (mut cx, window, frame) = open_in(
+fn check_add_space_menu_with_closed_spaces() {
+	let (mut cx, window, _frame) = open_in(
 		size(px(1500.), px(HEIGHT)),
 		|_| {
 			let mut snap = progress_full(clock::now_ms());
@@ -160,39 +159,24 @@ fn check_sidebar_add_space_menu_and_no_space_progress() {
 				spaces.push(Space { id: "spc_hist".into(), name: "World history".into(), color_index: 4, closed: true, found: Vec::new(), file_count: 0 });
 				spaces.push(Space { id: "spc_bio".into(), name: "Cell biology".into(), color_index: 1, closed: true, found: Vec::new(), file_count: 0 });
 			}
-			let unspaced = json!({
-				"lessons": [{
-					"chatId": "chat_loose",
-					"title": "Quick vectors recap",
-					"kind": "study",
-					"updatedAt": "2026-11-29T12:00:00Z",
-					"unfinished": true,
-					"step": { "done": 1, "total": 3 },
-					"answers": []
-				}]
-			});
-			snap.no_space = Read::Ready(SpaceProgress::from_payload(&unspaced));
 			snap
 		},
 		Place::Home,
 	);
 	settle(&mut cx, window);
 
-	// Clicking "+ Add a space" opens the menu with New space, closed spaces, and Lessons with no space.
+	// Clicking "+" with closed spaces opens the menu with Add a space and closed spaces only.
 	click_in_sight(&mut cx, window, ctl("nav", "add-space"));
 	settle(&mut cx, window);
 	check_overlay(&mut cx, window, "reg:menu:add-space-menu", "Add a space menu");
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "new-space")).is_some()).unwrap());
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "reopen-spc_hist")).is_some()).unwrap());
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "no-space-lessons")).is_some()).unwrap());
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "no-space-lessons")).is_none()).unwrap());
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "study-new")).is_none()).unwrap());
 	headless::picture(&mut cx, window, "add-space-menu-1500");
 
-	// Picking "Lessons with no space" opens Place::NoSpace(SpacePage::Progress) with Continue card.
-	click_and_settle(&mut cx, window, ctl("menu", "no-space-lessons"));
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::NoSpace(SpacePage::Progress));
-	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("progress:continue")).is_some()).unwrap(), "NoSpace Progress should render Continue card");
-	let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide, false);
-	assert!(breaches.is_empty(), "NoSpace Progress breaches:\n{}", breaches.join("\n"));
+	click_and_settle(&mut cx, window, ctl("menu", "new-space"));
+	check_overlay(&mut cx, window, "reg:dialog:space-dialog", "Add a space dialog from + menu");
 }
 
 /// The corner offers a space check with more reasons than it lists; Skip takes the offer away and

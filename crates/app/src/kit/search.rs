@@ -22,17 +22,17 @@ use crate::look::ActiveLook as _;
 use crate::records::Read;
 use crate::records::feed::Feed;
 
-pub(crate) type OnPick = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
+pub(crate) type OnPick = Rc<dyn Fn(SharedString, bool, &mut Window, &mut App)>;
 pub(crate) type OnMove = Rc<dyn Fn(usize, &mut App)>;
 pub(crate) type OnRetry = Rc<dyn Fn(&mut App)>;
 
 /// Its name in test ids.
 pub(crate) const NAME: &str = "search";
-pub(crate) const TITLE: &str = "Search lessons";
-pub(crate) const PLACEHOLDER: &str = "Search every lesson";
-pub(crate) const NO_MATCHES: &str = "No lessons match.";
-pub(crate) const NO_LESSONS: &str = "No lessons yet.";
-pub(crate) const LOAD_FAILED: &str = "Couldn't load your lessons.";
+pub(crate) const TITLE: &str = "Search sessions";
+pub(crate) const PLACEHOLDER: &str = "Search lessons and chats";
+pub(crate) const NO_MATCHES: &str = "No sessions match.";
+pub(crate) const NO_LESSONS: &str = "No sessions yet.";
+pub(crate) const LOAD_FAILED: &str = "Couldn't load your sessions.";
 /// Palette width from `quiet.md` line 51.
 const WIDTH: f32 = 640.;
 /// Maximum height of the scrollable results area inside the palette.
@@ -55,15 +55,15 @@ pub(crate) struct Callbacks {
 	pub(crate) on_close: OnAction,
 }
 
-/// The lesson id currently highlighted for `query` and `picked`, using the same ordering and
-/// clamping as `draw`. Called when the search field emits Enter.
-pub(crate) fn picked_id(feed: &Entity<Feed>, query: &str, picked: usize, now_ms: i64, cx: &App) -> Option<SharedString> {
+/// The session `(id, is_talk)` currently highlighted for `query` and `picked`, using the same
+/// ordering and clamping as `draw`. Called when the search field emits Enter.
+pub(crate) fn picked_id(feed: &Entity<Feed>, query: &str, picked: usize, now_ms: i64, cx: &App) -> Option<(SharedString, bool)> {
 	let data = feed.read(cx).data();
 	let spaces = data.spaces.ready().map(Vec::as_slice).unwrap_or(&[]);
 	let groups = search_groups(data.lessons.ready()?, spaces, query, now_ms);
 	let count: usize = groups.iter().map(|group| group.lessons.len()).sum();
 	let active = picked.min(count.saturating_sub(1));
-	groups.into_iter().flat_map(|group| group.lessons.into_iter()).nth(active).map(|lesson| lesson.id)
+	groups.into_iter().flat_map(|group| group.lessons.into_iter()).nth(active).map(|lesson| (lesson.id, lesson.is_talk))
 }
 
 /// Draws the Search lessons palette on the dialog shell.
@@ -154,14 +154,17 @@ fn draw_groups(groups: Vec<SearchGroup>, active: usize, on_pick: &OnPick, on_mov
 	let mut index = 0_usize;
 	let mut children: Vec<AnyElement> = Vec::new();
 	for (group_at, group) in groups.into_iter().enumerate() {
-		let mark = group.color_index.map(|color| square(color, cx));
+		let mark: AnyElement = match group.color_index {
+			Some(color) => square(color, cx).into_any_element(),
+			None => div().flex_none().size(px(10.)).border_1().border_color(tokens.bar.muted).into_any_element(),
+		};
 		let head = h_flex()
 			.w_full()
 			.h(px(32.))
 			.px(px(8.))
 			.gap(px(8.))
 			.items_center()
-			.children(mark)
+			.child(mark)
 			.child(Words::new(group.space_name, Role::Ui, tokens.bar.muted).named(NAME, &format!("group-{group_at}")).cut());
 		children.push(head.into_any_element());
 		for lesson in group.lessons {
@@ -201,7 +204,7 @@ fn draw_lesson_row(lesson: MatchedLesson, index: usize, picked: bool, on_pick: &
 			.test_support()
 			.into_any_element()
 	};
-	let (on_pick, on_move, id) = (on_pick.clone(), on_move.clone(), lesson.id.clone());
+	let (on_pick, on_move, id, is_talk) = (on_pick.clone(), on_move.clone(), lesson.id.clone(), lesson.is_talk);
 	let mut row = h_flex()
 		.id(ctl(NAME, &format!("lesson-{}", lesson.id)))
 		.w_full()
@@ -219,7 +222,7 @@ fn draw_lesson_row(lesson: MatchedLesson, index: usize, picked: bool, on_pick: &
 			}
 		})
 		.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-		.on_click(move |_, window, cx| on_pick(id.clone(), window, cx));
+		.on_click(move |_, window, cx| on_pick(id.clone(), is_talk, window, cx));
 	if !lesson.day_tip.is_empty() {
 		let tip = lesson.day_tip;
 		row = row.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));

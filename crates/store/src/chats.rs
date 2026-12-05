@@ -30,6 +30,7 @@ use parking_lot::Mutex;
 use crate::app_file::write_stamped;
 
 const UNTITLED: &str = "Untitled lesson";
+const UNTITLED_CHAT: &str = "Untitled chat";
 
 /// What a write to the old Talk chat answers.
 const TALK_KEPT: &str = "The Talk chat is kept as it was and can't be changed";
@@ -175,6 +176,12 @@ impl ChatStore {
 		self.summaries_where(|summary| ChatKind::of(summary) == ChatKind::Talk && !is_old_talk(summary["id"].str_or_empty()))
 	}
 
+	/// Every session's summary (lessons and talk chats together), newest activity first. The old
+	/// read-only Talk chat is excluded.
+	pub fn list_all_sessions(&self) -> Vec<Json> {
+		self.summaries_where(|summary| !is_old_talk(summary["id"].str_or_empty()))
+	}
+
 	fn summaries_where(&self, keep: impl Fn(&Json) -> bool) -> Vec<Json> {
 		let names = crate::json_ids_in(&self.dir);
 		let present: HashSet<&String> = names.iter().collect();
@@ -291,11 +298,14 @@ impl ChatStore {
 		self.update(id, |record| append_once(record, "extractions", entry, "startedAt")).map(drop)
 	}
 
-	/// Renames a lesson. Not conversation activity: `updatedAt` stays put. A blank title becomes
-	/// "Untitled lesson".
+	/// Renames a lesson or talk chat. Not conversation activity: `updatedAt` stays put. A blank
+	/// title becomes "Untitled lesson" (or "Untitled chat" for a talk chat).
 	pub fn rename_chat(&self, id: &str, title: &str) -> Result<Json, String> {
 		let title = text::trim(title);
-		let record = self.update(id, |record| set_field(record, "title", if title.is_empty() { UNTITLED } else { title }))?;
+		let record = self.update(id, |record| {
+			let fallback = if ChatKind::of(record) == ChatKind::Talk { UNTITLED_CHAT } else { UNTITLED };
+			set_field(record, "title", if title.is_empty() { fallback } else { title });
+		})?;
 		self.events.emit(EventKind::ChatsChanged, json!({}));
 		Ok(record)
 	}
@@ -768,5 +778,34 @@ mod tests {
 		fsx::write_text_atomic(&fx.store.dir.join("chat_f"), "file").unwrap();
 		assert!(fx.store.delete_chat("chat_f"));
 		assert!(!fx.store.dir.join("chat_f").exists());
+	}
+
+	#[test]
+	fn list_all_sessions_combines_lessons_and_talk_chats_and_excludes_archived_talk() {
+		let fx = Fixture::new();
+		fx.seed(old("chat_lesson", "2026-01-02T00:00:00.000Z"));
+		let talk = fx.store.create_talk_chat("Quick question", None, None, FolderAgent::Claude, Some("sp_1")).unwrap();
+		let talk_id = talk["id"].as_str().unwrap().to_owned();
+		fsx::write_text_atomic(&fx.file("chat_talk"), r#"{"id":"chat_talk","title":"Talk","createdAt":"x","updatedAt":"2099-02-01T00:00:00.000Z","kind":"talk","messages":[]}"#).unwrap();
+
+		let all = fx.store.list_all_sessions();
+		let ids: Vec<&str> = all.iter().filter_map(|s| s["id"].as_str()).collect();
+		assert_eq!(ids, [talk_id.as_str(), "chat_lesson"]);
+		assert_eq!(all[0]["kind"], json!("talk"));
+		assert_eq!(all[0]["spaceId"], json!("sp_1"));
+		assert_eq!(all[1]["kind"], json!("teach"));
+
+		// Talk chats support rename (with "Untitled chat" fallback), space move, and delete,
+		// while archived chat_talk stays protected.
+		fx.store.rename_chat(&talk_id, "Renamed talk").unwrap();
+		assert_eq!(fx.store.get_chat(&talk_id).unwrap()["title"], json!("Renamed talk"));
+		fx.store.rename_chat(&talk_id, "   ").unwrap();
+		assert_eq!(fx.store.get_chat(&talk_id).unwrap()["title"], json!("Untitled chat"));
+		fx.store.set_chat_space(&talk_id, None).unwrap();
+		assert!(fx.store.get_chat(&talk_id).unwrap()["spaceId"].is_null());
+		assert!(fx.store.delete_chat(&talk_id));
+		assert!(fx.store.get_chat(&talk_id).is_none());
+		assert!(fx.store.rename_chat("chat_talk", "No").is_err());
+		assert!(!fx.store.delete_chat("chat_talk"));
 	}
 }

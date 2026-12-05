@@ -1,19 +1,18 @@
 //! Home (`/`): centered page column (`max_w 1460`, `pt 40`, `gap 24`), left-aligned `64 px`/`44 px`
-//! Literata Light `"godspeed"` title beside the 7-day studied summary and study box well, followed
-//! by sheet cards: featured Next deadline sheet with solid space-color DotGothic16 count block
-//! flush on its edge, Deadlines week sheet beside Your spaces sheet at equal height, and Continue
-//! beside Work on next at equal height.
+//! Literata Light `"godspeed"` title beside the 7-day studied summary, followed by sheet cards:
+//! featured Next deadline sheet with solid space-color DotGothic16 count block flush on its edge,
+//! Deadlines week sheet beside Your spaces sheet at equal height, and Continue beside Work on next
+//! at equal height.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, IntoElement, Pixels, TestSupportExt as _, Window, div, px};
 
-use crate::kit::corner_room;
-use super::home_box::{study_box, wordmark};
 use super::home_next_card::next_deadline_sheet;
 use super::home_next_outline::next_outline_sheet;
 use super::home_sparse::new_learner_row;
 use crate::frame::{Frame, go_to};
+use crate::kit::corner_room;
 use crate::kit::deadline_keys::{add_deadline, no_deadlines};
 use crate::kit::home_continue::continue_card;
 use crate::kit::home_spaces::{chip_words, files_chip, files_chip_width, space_meter};
@@ -26,6 +25,7 @@ use crate::kit::words::{Role, Words, width_of};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
+use crate::look::fonts::display_face;
 use crate::motion::swap::Swap;
 use crate::pages::home::{HomeForm, HomeModel, SpaceRow};
 use crate::pages::home_next::{Starter, StarterAction, StarterKind};
@@ -35,9 +35,26 @@ use crate::pages::{Place, SpacePage};
 pub(super) const COLUMN: f32 = 680.;
 const SPACES_BESIDE: f32 = 340.;
 const SPACES_VERY_WIDE: f32 = 360.;
-const STUDY_LINE_W: f32 = 560.;
 const ITEM_SIDE: f32 = 12.;
 const SQUARE: Pixels = px(10.);
+
+/// `"godspeed"` page title in Literata Light (`64 px` wide, `44 px` narrow).
+fn wordmark(narrow: bool, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let role = if narrow { tokens.type_.page_title_narrow } else { tokens.type_.page_title };
+	div()
+		.id(ElementId::Name("txt:home:wordmark".into()))
+		.flex_none()
+		.font_family(display_face(role.size))
+		.text_size(role.size)
+		.line_height(role.line)
+		.font_weight(role.weight)
+		.text_color(tokens.text.one)
+		.whitespace_nowrap()
+		.child("godspeed")
+		.test_support()
+		.into_any_element()
+}
 
 pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (side, page_max_w, text_two) = {
@@ -53,27 +70,12 @@ pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut 
 			.flex_1()
 			.child(Words::new(line.clone(), Role::Ui, text_two).named("home", "studied").wraps())
 	});
-	let inline_study = room.size.width >= px(1300.);
-	let study_w = if inline_study { px(STUDY_LINE_W) } else { page_w };
-	let study = study_box(model, study_w, narrow, window, cx);
-	let header: AnyElement = if inline_study {
-		h_flex()
-			.w_full()
-			.items_center()
-			.gap(px(24.))
-			.child(wordmark(narrow, cx))
-			.children(studied)
-			.child(study)
-			.into_any_element()
-	} else {
-		let top = h_flex().w_full().flex_wrap().items_baseline().gap(px(20.)).child(wordmark(narrow, cx)).children(studied);
-		v_flex().w_full().gap(px(16.)).child(top).child(study).into_any_element()
-	};
+	let header = h_flex().w_full().flex_wrap().items_baseline().gap_x(px(24.)).gap_y(px(8.)).child(wordmark(narrow, cx)).children(studied);
 
 	let body: AnyElement = match model.form {
 		HomeForm::NewLearner => {
 			let cont = continue_card(&model.continue_lessons, &model.frame, false, window, cx);
-			v_flex().w_full().gap(px(24.)).child(new_learner_row(&model.frame, page_w, cx)).children(cont).into_any_element()
+			v_flex().w_full().gap(px(24.)).child(new_learner_row(&model.frame, page_w, window, cx)).children(cont).into_any_element()
 		}
 		HomeForm::NoDeadlines => {
 			let deadlines_card = sheet(None, cx)

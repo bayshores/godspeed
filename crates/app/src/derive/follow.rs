@@ -65,6 +65,8 @@ pub(crate) fn same_place(target_page: &str, target_space: Option<&str>, here_pat
 /// Focused workspaces where Follow's slip stays hidden and automatic Follow edits offer "Go to".
 pub(crate) fn is_focused_page(path: &str) -> bool {
 	path.starts_with("/chat/")
+		|| path == "/study"
+		|| path.starts_with("/study/")
 		|| path == "/ask"
 		|| path.starts_with("/ask/")
 		|| path.starts_with("/space/mock/")

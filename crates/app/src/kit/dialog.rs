@@ -12,7 +12,7 @@ use std::time::Duration;
 use gpui_kit::base::{Dialog, ElementExt as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, FocusHandle, Global, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, anchored, deferred, div, point, px};
+use gpui_kit::{AnyElement, App, ElementId, FocusHandle, Global, Hsla, MouseButton, Pixels, SharedString, Task, TestSupportExt as _, Window, anchored, deferred, div, point, px};
 
 use super::keys::{Key, KeyKind};
 use super::pixel::{self, NOOK_SIZE, NookKind, SHEET_STEP};
@@ -94,6 +94,41 @@ impl Open {
 
 	pub(crate) fn gone(&self, window: &mut Window, cx: &App) -> bool {
 		self.closing.is_some_and(|closing| closing.at(cx.look().moves.dialog.leave, Duration::ZERO, Travel::Tone, window, cx) >= 1.)
+	}
+}
+
+/// Shared modal dialog slot with busy state, inline error, and in-flight async task.
+pub(crate) struct Modal<K> {
+	pub(crate) open: Open,
+	pub(crate) kind: K,
+	pub(crate) busy: bool,
+	pub(crate) error: Option<SharedString>,
+	pub(crate) _task: Task<()>,
+}
+
+impl<K> Modal<K> {
+	pub(crate) fn new(open: Open, kind: K, task: Task<()>) -> Self {
+		Self { open, kind, busy: false, error: None, _task: task }
+	}
+
+	pub(crate) fn is_open(slot: &Option<Self>) -> bool {
+		slot.as_ref().is_some_and(|m| !m.open.closing())
+	}
+
+	pub(crate) fn prune_slot(slot: &mut Option<Self>, window: &mut Window, cx: &App) {
+		if slot.as_ref().is_some_and(|m| m.open.gone(window, cx)) {
+			*slot = None;
+		}
+	}
+
+	pub(crate) fn close_slot(slot: &mut Option<Self>, window: &mut Window, cx: &mut App) -> bool {
+		if let Some(modal) = slot
+			&& !modal.busy
+		{
+			modal.open.close(window, cx);
+			return true;
+		}
+		false
 	}
 }
 

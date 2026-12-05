@@ -71,7 +71,7 @@ fn every_key_of_the_full_page_goes_where_it_says() {
 		&[
 			("now-open-dl_mid", Place::Deadline("dl_mid".into())),
 			("now-main", lesson.clone()),
-			("study-new", Place::Study),
+			("see-all-study", Place::Study(None)),
 			("fact-0", space(SpacePage::Graph)),
 			("needed", lesson.clone()),
 			("path-study", lesson.clone()),
@@ -89,7 +89,7 @@ fn the_sparse_pages_keys_go_where_they_say() {
 	let lesson = Place::SavedLesson("chat_new".into());
 	lands(no_facts_studied, SPARSE, &[("now-add-deadline", space(SPARSE, SpacePage::Deadlines)), ("now-main", lesson.clone()), ("fact-0", space(SPARSE, SpacePage::Graph))]);
 	lands(no_topics, SPARSE, &[("now-main", space(SPARSE, SpacePage::Deadlines))]);
-	lands(new_space, SPARSE, &[("start-files", space(SPARSE, SpacePage::Files)), ("start-deadline", space(SPARSE, SpacePage::Deadlines)), ("start-study", Place::Study)]);
+	lands(new_space, SPARSE, &[("start-files", space(SPARSE, SpacePage::Files)), ("start-deadline", space(SPARSE, SpacePage::Deadlines)), ("start-study", Place::Study(None))]);
 	lands(views::no_deadlines, ON_A_PATH, &[("now-main", lesson), ("facts-add-files", space(ON_A_PATH, SpacePage::Files))]);
 }
 
@@ -105,16 +105,18 @@ fn asking_the_teacher_opens_activity() {
 	}
 }
 
-/// "Study something new" opens the Study page on this space, ready for the topic: the chip shows
-/// the Spanish space's color, though the first space is the probability one.
+/// "See all in Study" opens Study pre-filtered to this space and scoped to this space in the
+/// composer: the chip shows the Spanish space's color, though the first space is probability.
 #[test]
-fn study_something_new_opens_study_on_this_space() {
+fn see_all_in_study_opens_study_filtered_to_this_space() {
 	let (mut cx, window, frame) = open(WIDE, |_| views::with_data(clock::now_ms()), progress(ON_A_PATH));
 	settle(&mut cx, window);
-	press(&mut cx, window, "study-new");
-	assert_eq!(place(&mut cx, &frame), Place::Study);
+	press(&mut cx, window, "see-all-study");
+	assert_eq!(place(&mut cx, &frame), Place::Study(None));
+	let filter = cx.update(|cx| frame.read(cx).ask_page().read(cx).filter().clone());
+	assert_eq!(filter, crate::pages::ask_actions::SessionFilter::Space(ON_A_PATH.into()), "See all in Study did not pre-filter the Sessions sidebar");
 	let (chip, teal) = cx.update_window(window, |_, window, cx| (window.find(ctl("study", "space")).bounds(), headless::pixel_of(cx.look().tokens.spaces[5].fill))).unwrap();
-	let picture = headless::picture(&mut cx, window, "progress-study-new");
+	let picture = headless::picture(&mut cx, window, "progress-see-all-study");
 	// Every drawn pixel is opaque, so none is the clear tone: that count is all of the chip's.
 	let all = headless::differing(&picture, chip, image::Rgba([0, 0, 0, 0]), 0);
 	assert!(all - headless::differing(&picture, chip, teal, 6) > 20, "Study's chip is not on the Spanish space");
@@ -141,35 +143,16 @@ fn next_turns_now_and_mark_done_keeps_it_for_undo() {
 }
 
 #[test]
-fn show_all_and_a_finished_lesson_opens_its_detail() {
+fn compact_lessons_preview_shows_five_and_clicking_a_row_opens_it_in_study() {
 	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
 	settle(&mut cx, window);
-	// Fifteen finished lessons show twelve and "Show all".
-	assert!(shows(&mut cx, window, ctl("progress", "lesson-chat_a")) && !shows(&mut cx, window, ctl("progress", "lesson-chat_old10")));
-	press(&mut cx, window, "lessons-show-all");
-	assert!(shows(&mut cx, window, ctl("progress", "lesson-chat_old10")), "Show all did not show every lesson");
+	// Fifteen finished lessons show a compact preview of five, with "See all in Study" for the rest.
+	assert!(shows(&mut cx, window, ctl("progress", "lesson-chat_a")));
+	assert!(shows(&mut cx, window, ctl("progress", "lesson-chat_c")));
+	assert!(!shows(&mut cx, window, ctl("progress", "lesson-chat_old10")));
+	assert!(shows(&mut cx, window, ctl("progress", "see-all-study")));
 	press(&mut cx, window, "lesson-chat_c");
-	assert!(shows(&mut cx, window, reg("progress:detail")), "a finished lesson did not open its detail");
-	headless::picture(&mut cx, window, "progress-detail");
-	press(&mut cx, window, "detail-close");
-	assert!(!shows(&mut cx, window, reg("progress:detail")), "the close key did not close the detail");
-	press(&mut cx, window, "lesson-chat_c");
-	// The detail scrolls to its foot, where the homework notice in the corner would take the press.
-	click_in_sight(&mut cx, window, ctl("gap-notice", "answer"));
-	settle(&mut cx, window);
-	press(&mut cx, window, "detail-open");
-	assert_eq!(place(&mut cx, &frame), Place::SavedLesson("chat_c".into()), "Open lesson did not open the lesson");
-}
-
-#[test]
-fn a_narrow_detail_takes_the_column_and_back_returns() {
-	let (mut cx, window, _frame) = open(720., |_| progress_full(clock::now_ms()), progress(FULL));
-	settle(&mut cx, window);
-	press(&mut cx, window, "lesson-chat_c");
-	assert!(shows(&mut cx, window, ctl("progress", "detail-back")) && !shows(&mut cx, window, reg("progress:now")), "the narrow detail did not take the column");
-	headless::picture(&mut cx, window, "progress-detail-narrow");
-	press(&mut cx, window, "detail-back");
-	assert!(shows(&mut cx, window, reg("progress:now")), "Back did not return to the page");
+	assert_eq!(place(&mut cx, &frame), Place::SavedLesson("chat_c".into()), "clicking a finished lesson did not open it in Study");
 }
 
 /// A row's More key shows under the pointer, and leaves the window where it is.
@@ -370,25 +353,4 @@ fn a_tall_side_column_stays_pinned_while_the_record_scrolls_and_scrolls_independ
 	let (side_after, record_after) = columns(&mut cx);
 	assert!(side.top() - side_after.top() > px(100.), "the tall side column scrolls independently when hovered");
 	assert!(f32::from(record_before_side - record_after.top()).abs() < 0.5, "scrolling the side column must not move the record");
-
-	// Opening a lesson detail resets the side column back to its top so the detail's close key is visible.
-	resize(&mut cx, HEIGHT);
-	press(&mut cx, window, "lesson-chat_c");
-	resize(&mut cx, 420.);
-	assert!(shows(&mut cx, window, reg("progress:detail")), "a finished lesson did not open its detail");
-	cx.update_window(window, |_, window, cx| {
-		window.scroll(record_region.clone(), ScrollDelta::Pixels(point(px(0.), px(-300.))), cx);
-		window.render_frame(cx);
-		window.render_frame(cx);
-		window.click(ctl("progress", "detail-close"), cx);
-		window.render_frame(cx);
-	})
-	.unwrap();
-	for frame in 0..3 {
-		let (side_now, _) = columns(&mut cx);
-		assert!(!shows(&mut cx, window, reg("progress:detail")), "the close key did not close the detail");
-		let side_drift = f32::from(side_now.top() - side.top()).abs();
-		assert!(side_drift < 1., "frame {frame} after the detail closed: the side column drifted {side_drift} px from top");
-		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-	}
 }

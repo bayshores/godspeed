@@ -37,7 +37,7 @@ pub(super) fn try_asking(model: &AskModel, wide: bool, window: &mut Window, cx: 
 	let head_row = h_flex().w_full().items_center().justify_between().gap(px(12.)).child(head).children(all_key);
 
 	let shown = model.starters.clone();
-	let swap = window.use_keyed_state("ask:starters-swap", cx, |_, _| Swap::new(shown.clone()));
+	let swap = window.use_keyed_state("study:starters-swap", cx, |_, _| Swap::new(shown.clone()));
 	let moves = cx.look().moves.next;
 	let drawn = swap.update(cx, |swap, cx| {
 		if *swap.shown() == shown { swap.renew(shown.clone()) } else { swap.swap_to(shown.clone(), cx) }
@@ -56,13 +56,13 @@ pub(super) fn try_asking(model: &AskModel, wide: bool, window: &mut Window, cx: 
 
 	let groups = if open { idea_groups_view(model, &model.all_ideas, wide, cx) } else { v_flex().w_full().into_any_element() };
 	v_flex()
-		.id(reg("ask:try-asking"))
+		.id(reg("study:try-asking"))
 		.w_full()
 		.gap(px(12.))
 		.when(!askable, |el| el.opacity(0.45))
 		.child(head_row)
 		.child(tiles_el)
-		.child(glide("ask:all-ideas", groups, window, cx))
+		.child(glide("study:all-ideas", groups, window, cx))
 		.test_support()
 		.into_any_element()
 }

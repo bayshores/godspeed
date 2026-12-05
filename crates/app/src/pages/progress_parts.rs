@@ -5,7 +5,7 @@ use gpui_kit::SharedString;
 use gs_base::time::HOUR_MS;
 
 use super::home::meter_of;
-use super::progress::{Bar, Confidence, ContinueData, ContinueRow, DeadlineNow, Detail, Facts, Kept, Lessons, Needed, Now, PathMark, PathNow, PathSide, Row, TeacherNote, Tone};
+use super::progress::{Bar, Confidence, ContinueData, ContinueRow, DeadlineNow, Facts, Kept, Lessons, Needed, Now, PathMark, PathNow, PathSide, Row, TeacherNote, Tone};
 use crate::derive::home::next_card;
 use crate::derive::next::{continue_key_label, left_when};
 use crate::derive::progress::{Cell, day_word, deadline_after, fact_cells, has_calibration, is_overconfident, join_and, lesson_tip, level_words, most_needed, note_when, path_view, shown_deadline, shown_rows, split_lessons, takeaway, upcoming};
@@ -17,8 +17,8 @@ use crate::records::space_study::Path;
 
 /// Unfinished lessons the Continue card shows before "Show all", the large one among them.
 const CONTINUE_SHOWN: usize = 3;
-/// Finished lessons shown before "Show all".
-const FINISHED_SHOWN: usize = 12;
+/// Compact recent finished lessons preview on Progress; full history lives in Study.
+const FINISHED_SHOWN: usize = 5;
 
 /// Now: the deadline ahead (or the one "Next" turned to, or one ticked done here), else the
 /// path's next topic, else that every deadline is past, else the topic to work on.
@@ -81,11 +81,10 @@ pub(super) fn lessons_and_continue(lessons: &[LessonRow], kept: &Kept, now_ms: i
 	};
 	let (shown, show_all) = shown_rows(unfinished.len(), CONTINUE_SHOWN, kept.continue_whole);
 	let continue_card = unfinished.first().map(|newest| ContinueData { newest: to_row(newest), older: unfinished[1..shown].iter().map(to_row).collect(), show_all });
-	let (shown, show_all) = shown_rows(finished.len(), FINISHED_SHOWN, kept.lessons_whole);
 	let mut above: Option<String> = None;
 	let rows = finished
 		.iter()
-		.take(shown)
+		.take(FINISHED_SHOWN)
 		.map(|lesson| {
 			let day = day_word(&lesson.updated_at, now_ms);
 			let changed = above.as_ref() != Some(&day);
@@ -96,11 +95,10 @@ pub(super) fn lessons_and_continue(lessons: &[LessonRow], kept: &Kept, now_ms: i
 				day: changed.then_some(day),
 				answers: lesson.answers.iter().map(|answer| answer.outcome).collect(),
 				tip: lesson_tip(lesson),
-				picked: kept.detail == Some(&lesson.chat_id),
 			}
 		})
 		.collect();
-	(continue_card, Lessons { total_count: lessons.len(), rows, show_all })
+	(continue_card, Lessons { total_count: lessons.len(), rows })
 }
 
 /// The teacher's note, signed with the teacher's name and when it was written.
@@ -159,19 +157,4 @@ pub(super) fn confidence(progress: &SpaceProgress) -> Option<Confidence> {
 			.collect(),
 		sure_but_wrong: progress.sure_but_wrong.iter().map(|answer| (answer.chat_id.clone(), answer.question.clone(), answer.tool_call_id.clone(), answer.level)).collect(),
 	})
-}
-
-/// The finished lesson `chat_id`'s detail: its title, its day and how many questions it asked,
-/// and each question's first line with how it went.
-pub(super) fn detail(lessons: &[LessonRow], chat_id: &SharedString, now_ms: i64) -> Option<Detail> {
-	let lesson = lessons.iter().find(|lesson| &lesson.chat_id == chat_id && !lesson.unfinished)?;
-	let day = day_word(&lesson.updated_at, now_ms);
-	let asked = lesson.answers.len();
-	let line = match asked {
-		0 => day,
-		1 => format!("{day}, 1 question"),
-		_ => format!("{day}, {asked} questions"),
-	};
-	let questions = lesson.answers.iter().map(|answer| (answer.outcome, answer.question.lines().next().unwrap_or_default().to_owned().into())).collect();
-	Some(Detail { chat_id: lesson.chat_id.clone(), title: lesson.title.clone(), line, questions })
 }

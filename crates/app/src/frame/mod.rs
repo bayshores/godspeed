@@ -62,13 +62,12 @@ use crate::pages::deadlines::DeadlinesPage;
 use crate::pages::file_tree::FileTreeDrawerPage;
 use crate::pages::files::FilesPage;
 use crate::pages::graph::GraphPage;
-use crate::pages::home::{HomePage, focus_field, open_refs};
+use crate::pages::home::{HomePage, open_refs};
 use crate::pages::lesson::LessonPage;
 use crate::pages::mock::MockPage;
 use crate::pages::progress::ProgressPage;
 use crate::pages::settings::SettingsPage;
 use crate::pages::space_dialog::SpaceDialogState;
-use crate::pages::study::StudyPage;
 use crate::records::feed::Feed;
 #[cfg(all(test, target_os = "macos"))]
 use crate::records::feed::Snapshot;
@@ -153,7 +152,6 @@ pub(crate) struct Frame {
 	changes: Changes,
 	home: Entity<HomePage>,
 	progress: Entity<ProgressPage>,
-	study: Entity<StudyPage>,
 	lesson: Entity<LessonPage>,
 	ask_page: Entity<AskPage>,
 	files: Entity<FilesPage>,
@@ -271,7 +269,6 @@ impl Frame {
 		let this = cx.weak_entity();
 		let home = cx.new(|cx| HomePage::new(this.clone(), window, cx));
 		let progress = cx.new(|_| ProgressPage::new(this.clone(), app.clone()));
-		let study = cx.new(|cx| StudyPage::new(this.clone(), app.clone(), window, cx));
 		let lesson = cx.new(|cx| LessonPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
 		let ask_page = cx.new(|cx| AskPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
 		let files = cx.new(|cx| FilesPage::new(this.clone(), app.clone(), window, cx));
@@ -301,7 +298,7 @@ impl Frame {
 			lesson_initial_attachments: None,
 			window: window.window_handle(),
 			focus: cx.focus_handle(),
-			field_waits: true,
+			field_waits: false,
 			shortcuts: None,
 			about: None,
 			search: None,
@@ -323,7 +320,6 @@ impl Frame {
 			changes: Changes::default(),
 			home,
 			progress,
-			study,
 			lesson,
 			ask_page,
 			files,
@@ -359,6 +355,7 @@ impl Frame {
 		};
 		frame._pages = frame.observe_pages(cx);
 		frame._bounds = frame.watch_window_state(window, cx);
+		window.focus(&frame.focus, cx);
 		if (frame.view_state.state().text_size - crate::view_state::DEFAULT_TEXT_SIZE).abs() > 0.001 {
 			frame.apply_appearance(AppearanceSettingsRecord::default(), cx);
 		}
@@ -395,16 +392,6 @@ impl Frame {
 			if frame.shown_gone(cx) {
 				frame.go(Place::Home, cx);
 			}
-			if *frame.place.shown() == Place::Study {
-				let current = frame.study.read(cx).space.clone();
-				let still_open = current.as_ref().is_some_and(|id| !frame.gone(&Place::Space { id: id.clone(), page: crate::pages::SpacePage::Progress }, cx));
-				if !still_open {
-					let next = frame.default_study_space(cx);
-					if next != current {
-						frame.study.update(cx, |study, cx| study.open(next, cx));
-					}
-				}
-			}
 			if versions.deadlines != prev_deadlines {
 				frame.tick(cx);
 			}
@@ -434,13 +421,9 @@ impl Frame {
 		&self.feed
 	}
 
+	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn home(&self) -> &Entity<HomePage> {
 		&self.home
-	}
-
-	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn study(&self) -> &Entity<StudyPage> {
-		&self.study
 	}
 
 	#[cfg(all(test, target_os = "macos"))]
@@ -455,6 +438,12 @@ impl Frame {
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn ask_page(&self) -> &Entity<AskPage> {
 		&self.ask_page
+	}
+
+	/// Toggles the collapsible Sessions sidebar while viewing an active Lesson.
+	pub(crate) fn toggle_study_sessions(&mut self, cx: &mut Context<Self>) {
+		self.ask_page.update(cx, |page, cx| page.toggle_lesson_sidebar(cx));
+		cx.notify();
 	}
 
 	#[cfg(all(test, target_os = "macos"))]
@@ -619,17 +608,13 @@ impl Render for Frame {
 		crate::kit::dialog::set_has_top_bar(true, cx);
 		let frame = cx.entity();
 		let pages::SpaceLists { all: all_spaces, open: spaces, closed: closed_spaces } = self.space_lists(cx);
-		let has_no_space_lessons = self.feed.read(cx).data().no_space.ready().is_some_and(|p| !p.lessons.is_empty());
 		self.see_files(&spaces);
 		let head = self.head(&spaces, cx);
 		crate::look::set_active_spot(head.space_color(), cx);
 		let (page, drawn) = self.page_area(&frame, window, cx);
-		if self.field_waits && drawn == Place::Home {
+		if self.field_waits && matches!(drawn, Place::Study(None)) {
 			self.field_waits = false;
-			focus_field(&self.home, self.window, cx);
-		} else if self.field_waits && drawn == Place::Study {
-			self.field_waits = false;
-			self.study.update(cx, |study, cx| study.focus_field(window, cx));
+			self.ask_page.update(cx, |ask, cx| ask.focus_field(window, cx));
 		}
 		let page_modals = self.page_modals_drawn(&frame, &all_spaces, &teacher, window, cx);
 		let activity_visible = self.activity.is_open() || self.activity_changed.is_some();
@@ -649,7 +634,6 @@ impl Render for Frame {
 			new_files: spaces.iter().map(|space| (space.id.clone(), self.new_file_count(space))).collect(),
 			spaces,
 			closed_spaces,
-			has_no_space_lessons,
 			head,
 			page,
 			teacher,
@@ -669,8 +653,8 @@ impl Render for Frame {
 			file_tree: self.file_tree.clone(),
 			file_tree_width,
 			bar_page: match self.place.shown() {
-				Place::Space { page: crate::pages::SpacePage::Files, .. } | Place::NoSpace(crate::pages::SpacePage::Files) => Some(BarPage::Files(self.files.clone())),
-				Place::Space { page: crate::pages::SpacePage::Graph, .. } | Place::NoSpace(crate::pages::SpacePage::Graph) => Some(BarPage::Graph(self.graph.clone())),
+				Place::Space { page: crate::pages::SpacePage::Files, .. } => Some(BarPage::Files(self.files.clone())),
+				Place::Space { page: crate::pages::SpacePage::Graph, .. } | Place::Graph => Some(BarPage::Graph(self.graph.clone())),
 				_ => None,
 			},
 			menu_row: self.menu_row.shown,

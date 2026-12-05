@@ -1,17 +1,15 @@
 //! Home's page state and its model, with no look in it. `HomePage` keeps what lasts between frames
-//! (the study field, the space it studies in, a nudge of the box); `HomeModel` is what the page
+//! (picked week item, ticked deadline, unfolded days, date calendar); `HomeModel` is what the page
 //! shows, worked out from the feed on each frame.
 
 use std::collections::HashMap;
 
 use gpui_kit::component::calendar::{CalendarEvent, CalendarState};
-use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, Context, Entity, SharedString, Subscription, WeakEntity, Window};
+use gpui_kit::{App, Context, Entity, SharedString, Subscription, WeakEntity, Window};
 use gs_core::study::progress::TopicStatus;
 
 use super::home_next::{Starter, continue_lessons, starters};
-use crate::later::update_later;
 use crate::derive::home::{CardWords, home_lists, next_card, no_deadlines_line};
 use crate::derive::spaces::{new_files_line, space_line, status_segments};
 use crate::derive::studied::studied_line;
@@ -20,25 +18,20 @@ use crate::derive::week::{Thing, WeekColumn, week_columns};
 use crate::frame::{Frame, move_deadline};
 use crate::kit::date::{format_date, parse_date};
 use crate::kit::deadlines::model::day_end_ms;
-use crate::kit::popup::PopupControl;
-use crate::view_state::ViewState;
 use crate::kit::home_continue::ContinueLesson;
+use crate::kit::popup::PopupControl;
 use crate::motion::moment::Moment;
 use crate::records::Read;
 use crate::records::feed::{Feed, Snapshot};
 use crate::records::lesson_start::LessonStartState;
-use crate::records::ticks::Ticks;
 use crate::records::progress::{Count, DeadlineProgress};
 use crate::records::spaces::Space;
+use crate::records::ticks::Ticks;
+use crate::view_state::ViewState;
 
 /// What Home keeps between frames.
 pub(crate) struct HomePage {
 	frame: WeakEntity<Frame>,
-	field: Entity<TextareaState>,
-	/// The space the box's chip names, once the learner picked one.
-	chosen: Option<SharedString>,
-	/// When "Study" was pressed with nothing typed, which steps the box's fill up for a moment.
-	nudged: Option<Moment>,
 	/// The week shows every block, not only the first few of a full day.
 	unfolded: bool,
 	/// Deadline highlighted once after returning from a lesson's Done for today.
@@ -49,7 +42,6 @@ pub(crate) struct HomePage {
 	pub(crate) picked: Option<Thing>,
 	/// The card's Change date calendar, for the deadline it last opened on.
 	date_pick: Option<DatePick>,
-	_field: Subscription,
 }
 
 /// A calendar is made again when its deadline moved, so it always opens on the day it is on now.
@@ -61,32 +53,8 @@ struct DatePick {
 }
 
 impl HomePage {
-	pub(crate) fn new(frame: WeakEntity<Frame>, window: &mut Window, cx: &mut Context<Self>) -> HomePage {
-		let field = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 6).submit_on_enter(true).placeholder("What do you want to study?"));
-		let _field = cx.subscribe_in(&field, window, |page, _, event: &InputEvent, window, cx| match event {
-			InputEvent::PressEnter { .. } => page.study(window, cx),
-			InputEvent::Change => {
-				if let Some(frame) = page.frame.upgrade() {
-					frame.update(cx, |frame, cx| {
-						frame.clear_lesson_start_error(cx);
-						frame.note_typing(cx);
-					});
-				}
-			}
-			_ => {}
-		});
-		HomePage { frame, field, chosen: None, nudged: None, unfolded: false, lit_deadline: None, ticked: None, picked: None, date_pick: None, _field }
-	}
-
-	/// Restores `topic` into the study field after a failed lesson start so the learner's words
-	/// are never lost.
-	pub(crate) fn restore_topic(&mut self, topic: String, window: AnyWindowHandle, cx: &mut Context<Self>) {
-		update_later(window, self.field.clone(), cx, move |field, window, cx| {
-			if field.value().trim().is_empty() {
-				field.set_value(&topic, window, cx);
-			}
-		});
-		cx.notify();
+	pub(crate) fn new(frame: WeakEntity<Frame>, _window: &mut Window, _cx: &mut Context<Self>) -> HomePage {
+		HomePage { frame, unfolded: false, lit_deadline: None, ticked: None, picked: None, date_pick: None }
 	}
 
 	/// Lights up `deadline_id` once in Home's week after returning from a lesson's Done for today
@@ -135,61 +103,6 @@ impl HomePage {
 		self.unfolded = !self.unfolded;
 		cx.notify();
 	}
-
-	/// "Study": with words typed, starts a real lesson on that topic in the chip's space; with
-	/// none, the field takes the keys and the box steps up for a moment.
-	pub(crate) fn study(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let Some(frame) = self.frame.upgrade() else { return };
-		if frame.read(cx).lesson_start_busy() {
-			return;
-		}
-		let topic = self.field.read(cx).value().trim().to_owned();
-		if topic.is_empty() {
-			self.nudged = Some(Moment::now(cx));
-			self.field.update(cx, |field, cx| field.focus(window, cx));
-			cx.notify();
-			return;
-		}
-		self.field.update(cx, |field, cx| field.set_value("", window, cx));
-		let space = {
-			let frame = frame.read(cx);
-			let refs = open_refs(frame.feed().read(cx).data());
-			studied_in(self.chosen.as_ref(), frame.last_space(), &refs).map(|space| space.id.clone())
-		};
-		cx.defer(move |cx| frame.update(cx, |frame, cx| frame.study_topic(space, topic, cx)));
-	}
-
-	/// `words` typed into the field and "Study" pressed, as a learner does: the measure run's way into
-	/// a lesson.
-	pub(crate) fn type_and_study(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
-		self.field.update(cx, |field, cx| field.set_value(words, window, cx));
-		self.study(window, cx);
-	}
-
-	/// What the field holds.
-	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn typed(&self, cx: &App) -> String {
-		self.field.read(cx).value().to_string()
-	}
-
-	/// Whether the field has the keyboard, and what of it is selected.
-	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn field_focus(&self, window: &Window, cx: &App) -> (bool, std::ops::Range<usize>) {
-		let field = self.field.read(cx);
-		(gpui_kit::Focusable::focus_handle(field, cx).is_focused(window), field.selected_range())
-	}
-
-	pub(crate) fn choose(&mut self, space: SharedString, cx: &mut Context<Self>) {
-		self.chosen = Some(space);
-		cx.notify();
-	}
-}
-
-/// Home opened: its field takes the keys once the work at hand is over, as a window is focused only
-/// outside its own update.
-pub(crate) fn focus_field(home: &Entity<HomePage>, window: AnyWindowHandle, cx: &mut App) {
-	let field = home.read(cx).field.clone();
-	update_later(window, field, cx, |field, window, cx| field.focus(window, cx));
 }
 
 /// Which composition Home takes.
@@ -207,14 +120,10 @@ pub(crate) struct HomeModel {
 	pub(crate) frame: Entity<Frame>,
 	pub(crate) page: Entity<HomePage>,
 	pub(crate) form: HomeForm,
-	pub(crate) field: Entity<TextareaState>,
-	pub(crate) nudged: Option<Moment>,
 	/// What the learner ticked, with the moment each tick's move starts from.
 	pub(crate) ticks: Ticks,
 	pub(crate) unfolded: bool,
-	/// The space the box studies in, with two or more open spaces to choose from.
-	pub(crate) chip: Option<SpaceRef>,
-	/// The open spaces, for the box's chip and "Add a deadline".
+	/// The open spaces, for "Add a deadline".
 	pub(crate) open: Vec<SpaceRef>,
 	/// The starter rows, read once everything they depend on is, so they never change under the
 	/// reader.
@@ -228,9 +137,6 @@ pub(crate) struct HomeModel {
 	pub(crate) teacher: SharedString,
 	/// Unfinished lessons shown in the Continue card under deadlines.
 	pub(crate) continue_lessons: Vec<ContinueLesson>,
-	/// In-flight lesson start guard key and last failure message.
-	pub(crate) lesson_busy: Option<SharedString>,
-	pub(crate) lesson_error: Option<SharedString>,
 	/// Deadline id highlighted once on return from a lesson.
 	pub(crate) lit_deadline: Option<(SharedString, Moment)>,
 	/// "You studied 4 of the last 7 days and answered 31 questions.", once every open space has loaded.
@@ -305,13 +211,12 @@ pub(crate) struct SpaceRow {
 }
 
 impl HomeModel {
-	/// `last` is the space whose page was open last, which the box's chip starts on.
 	pub(crate) fn new(
 		(feed, view): (&Feed, &ViewState),
 		now_ms: i64,
 		(frame, page): (Entity<Frame>, Entity<HomePage>),
-		last: Option<&SharedString>,
-		start_state: &LessonStartState,
+		_last: Option<&SharedString>,
+		_start_state: &LessonStartState,
 		cx: &App,
 	) -> HomeModel {
 		let data = feed.data();
@@ -334,16 +239,12 @@ impl HomeModel {
 			Some(Thing::Deadline(id)) => Some(id),
 			_ => None,
 		};
-		let chip = studied_in(state.chosen.as_ref(), last, &refs).filter(|_| refs.len() > 1).cloned();
 		let teacher = data.teacher_name();
 		let continued = continue_lessons(data, &refs, now_ms);
 		HomeModel {
 			form,
-			field: state.field.clone(),
-			nudged: state.nudged,
 			ticks: feed.ticks().clone(),
 			unfolded: state.unfolded,
-			chip,
 			starters: starters(data, &refs, picked_deadline.or(state.ticked.as_ref()), &continued, now_ms),
 			shown_outline,
 			week,
@@ -351,8 +252,6 @@ impl HomeModel {
 			no_deadlines: no_deadlines_line(&teacher),
 			teacher,
 			continue_lessons: continued,
-			lesson_busy: start_state.busy_on.clone(),
-			lesson_error: start_state.error.clone(),
 			lit_deadline: state.lit_deadline.clone(),
 			studied: studied_of(data, &open, now_ms),
 			open: refs,
@@ -365,13 +264,6 @@ impl HomeModel {
 /// The open spaces, in the order the learner keeps them.
 pub(crate) fn open_refs(data: &Snapshot) -> Vec<SpaceRef> {
 	data.spaces.ready().into_iter().flatten().filter(|space| !space.closed).map(SpaceRef::of).collect()
-}
-
-/// The space a topic typed in Home's box is studied in: the one its chip names, picked by the
-/// learner or the one whose page was open last, and otherwise the first open space.
-fn studied_in<'a>(chosen: Option<&SharedString>, last: Option<&SharedString>, open: &'a [SpaceRef]) -> Option<&'a SpaceRef> {
-	let named = |id: &SharedString| open.iter().find(|space| &space.id == id);
-	chosen.and_then(named).or_else(|| last.and_then(named)).or(open.first())
 }
 
 /// The 7-day studying summary once every open space's progress and unspaced lessons have come back.

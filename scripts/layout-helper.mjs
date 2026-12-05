@@ -54,7 +54,7 @@ const sdk = (session, message) => write({ type: "sdk", session, message: { ...me
 const textDelta = (session, word) => sdk(session.key, { type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: word } } });
 
 /** Words only the Ask page's prompt holds, which mark a session as one of its chats. */
-const TALK_KEY = "godspeed's Ask page";
+const TALK_KEY = "godspeed's Study page";
 const TALK_REPLY =
 	"One thing this week: **Pop quiz: graphing**, Friday at 10:00 AM. You haven't tested either of its two topics yet, so start with *slope from a graph* tonight and *intercepts of a line* tomorrow.\n\nAfter that comes **Homework 3: graphing lines** on December 4.";
 const DATE_QUESTION = "Your files put the spring final in the last week of classes. Which day and time is yours?";
