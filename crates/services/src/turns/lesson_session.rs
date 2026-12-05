@@ -23,7 +23,7 @@ use gs_json::{Json, json, stringify};
 use gs_runtime::{Model, Part, Runtime, Session, SessionSpec, ToolSpec};
 
 use crate::App;
-use crate::app::agent_folder::folder_agent;
+use crate::app::agent_folder::{DEFAULT_PICK, folder_agent};
 
 const IDLE_CLOSE_MS: i64 = 10 * 60_000;
 
@@ -112,11 +112,15 @@ impl SessionPlan {
 		cut.is_none_or(|cut| cut < at).then_some((id, Some(seen)))
 	}
 
+	fn wanted_model(&self) -> Option<&str> {
+		self.model.as_deref().filter(|model| *model != DEFAULT_PICK)
+	}
+
 	fn spec(&self, effort: Option<&str>, resume: Option<&str>) -> SessionSpec {
 		SessionSpec {
 			cwd: self.cwd.clone(),
 			read_dirs: vec![self.attachments.clone()],
-			model: self.model.clone(),
+			model: self.wanted_model().map(str::to_owned),
 			effort: effort.map(str::to_owned),
 			instructions: self.prompt.clone(),
 			tools: self.tools.clone(),
@@ -143,29 +147,38 @@ fn given_effort(model: Option<&Model>, wanted: Option<&str>) -> Option<String> {
 	[wanted, model.default_effort.as_deref()].into_iter().flatten().find(|level| model.offers(level)).map(str::to_owned)
 }
 
-/// The effort the plan's turn gives its session. Claude Code names no default, so with no effort
-/// wanted it gets none, and its models, which it starts a program to list, are not looked up.
-async fn effort_for(plan: &SessionPlan) -> Option<String> {
+/// Looks up the model the plan runs on when needed: always on Codex (its default effort and
+/// default model id come from the list), and on Claude Code only when an effort is wanted
+/// (Claude Code starts a program to list models, and names no default effort).
+async fn model_for(plan: &SessionPlan, wanted: Option<&str>) -> Option<Model> {
 	if plan.effort.is_none() && plan.runtime.agent() == FolderAgent::Claude {
 		return None;
 	}
-	let model = plan.runtime.model(plan.model.as_deref()).await.unwrap_or_else(|err| {
-		eprintln!("[chat {}] the model's effort levels could not be listed, so its own default runs: {err}", plan.chat_id);
+	plan.runtime.model(wanted).await.unwrap_or_else(|err| {
+		eprintln!("[chat {}] the model could not be listed, so its own default runs: {err}", plan.chat_id);
 		None
-	});
-	given_effort(model.as_ref(), plan.effort.as_deref())
+	})
 }
 
-/// The chat's open session, when it is the one named `id`, on `model` and `effort` from now on: a
-/// model or effort picked since its last turn applies from this one.
-fn kept(app: &App, chat_id: &str, id: &str, model: Option<&str>, effort: Option<&str>) -> Option<Arc<Session>> {
+/// The chat's open session, when it is the one named `id`, on `wanted` and `effort` from now on:
+/// a model or effort picked since its last turn applies from this one, including switching back to
+/// the agent's own default.
+fn kept(app: &App, chat_id: &str, id: &str, wanted: Option<&str>, default_model_id: Option<&str>, effort: Option<&str>) -> Option<Arc<Session>> {
 	let mut sessions = app.turns.sessions.lock();
 	let kept = sessions.get_mut(chat_id).filter(|k| k.session.native_id() == id)?;
 	kept.used = app.turns.session_uses.fetch_add(1, Ordering::SeqCst);
-	if let Some(model) = model.filter(|model| kept.model.as_deref() != Some(model)) {
-		match kept.session.set_model(model) {
-			Ok(()) => kept.model = Some(model.to_owned()),
-			Err(err) => eprintln!("[chat {chat_id}] the session could not change its model to {model}: {err}"),
+	if kept.model.as_deref() != wanted {
+		let wire = match wanted {
+			Some(model) => Some(model),
+			None if kept.agent == FolderAgent::Claude => Some(DEFAULT_PICK),
+			None => default_model_id,
+		};
+		match wire {
+			Some(target) => match kept.session.set_model(target) {
+				Ok(()) => kept.model = wanted.map(str::to_owned),
+				Err(err) => eprintln!("[chat {chat_id}] the session could not change its model to {target}: {err}"),
+			},
+			None => eprintln!("[chat {chat_id}] the session could not change back to the agent's default model: default model unknown"),
 		}
 	}
 	if kept.effort.as_deref() != effort {
@@ -179,7 +192,7 @@ fn kept(app: &App, chat_id: &str, id: &str, model: Option<&str>, effort: Option<
 
 fn keep(app: &App, plan: &SessionPlan, effort: Option<&str>, session: &Arc<Session>) {
 	let used = app.turns.session_uses.fetch_add(1, Ordering::SeqCst);
-	let kept = Kept { session: session.clone(), agent: plan.runtime.agent(), model: plan.model.clone(), effort: effort.map(str::to_owned), used };
+	let kept = Kept { session: session.clone(), agent: plan.runtime.agent(), model: plan.wanted_model().map(str::to_owned), effort: effort.map(str::to_owned), used };
 	app.turns.sessions.lock().insert(plan.chat_id.clone(), kept);
 }
 
@@ -204,12 +217,14 @@ pub(super) fn opener(app: &Arc<App>, plan: SessionPlan) -> OpenFn {
 
 async fn open(app: &App, plan: &SessionPlan, opening: Opening) -> Result<Opened, String> {
 	let chat_id = plan.chat_id.as_str();
-	let model = plan.model.as_deref();
-	let effort = effort_for(plan).await;
+	let wanted = plan.wanted_model();
+	let model_info = model_for(plan, wanted).await;
+	let default_model_id = if wanted.is_none() { model_info.as_ref().map(|model| model.id.as_str()) } else { None };
+	let effort = given_effort(model_info.as_ref(), plan.effort.as_deref());
 	let effort = effort.as_deref();
 	if let Some((id, seen)) = plan.goes_on().filter(|_| opening == Opening::GoOn) {
 		// A kept session holds what it took: a change it refused is tried again next turn.
-		let (session, resumed) = match kept(app, chat_id, id, model, effort) {
+		let (session, resumed) = match kept(app, chat_id, id, wanted, default_model_id, effort) {
 			Some(session) => (Ok(session), false),
 			None => (plan.runtime.open(plan.spec(effort, Some(id))).await.map(Arc::new).inspect(|session| keep(app, plan, effort, session)), true),
 		};

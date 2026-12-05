@@ -17,18 +17,17 @@ use crate::derive::settings_agent::agent_health_summary;
 #[cfg(all(test, target_os = "macos"))]
 use crate::derive::talk::EarlierWord;
 use crate::derive::activity::{Ago, ago, ago_label};
-use crate::derive::effort::{EffortChoice, effort_choices};
-use crate::derive::models::shown_model;
 use crate::derive::talk::{FailLine, Speaker, TalkLine, talk_error};
 use crate::frame::Frame;
 use crate::kit::agent_card::AgentSetupState;
 use crate::pages::Place;
-use crate::pages::ask_next::NextChat;
 use crate::pages::home::{SpaceRef, open_refs};
 pub(crate) use crate::pages::lesson_approvals::ApprovalHost;
 use crate::pages::lesson_approvals::ApprovalUi;
 use crate::reading::{TeacherText, reveal_in};
 use crate::records::Read;
+#[cfg(all(test, target_os = "macos"))]
+use crate::records::agent_models::AgentModels;
 use crate::records::ask::{AgentHealthSummary, AskChatLoad, AskDesk, TalkChatSummary};
 use crate::records::feed::Feed;
 use crate::records::lesson_approvals::ApprovalItem;
@@ -75,10 +74,7 @@ pub(crate) struct AskModel {
 	pub(crate) can_send: bool,
 	pub(crate) models: Vec<Model>,
 	pub(crate) current_model_id: Option<SharedString>,
-	pub(crate) current_model_label: Option<SharedString>,
-	/// The current model's effort choices, none when it takes no effort, and the one picked.
-	pub(crate) efforts: Vec<EffortChoice>,
-	pub(crate) effort_picked: usize,
+	pub(crate) current_effort: Option<SharedString>,
 	pub(crate) starters: Vec<Starter>,
 	pub(crate) all_ideas: Vec<IdeaGroup>,
 	pub(crate) all_ideas_open: bool,
@@ -128,9 +124,17 @@ impl AskModel {
 			false
 		});
 
-		let current_model_id = page.active_model_id();
-		let current_model_label = shown_model(&page.models, current_model_id.as_deref());
-		let (efforts, effort_picked) = Model::find(&page.models, current_model_id.as_deref()).map_or((Vec::new(), 0), |row| effort_choices(row, page.active_effort().as_deref()));
+		let agent_models = &data.models;
+		let current_model_id = if page.chat_id.is_some() {
+			page.chat_model.clone()
+		} else {
+			agent_models.default_model.clone()
+		};
+		let current_effort = if page.chat_id.is_some() {
+			page.chat_effort.clone()
+		} else {
+			agent_models.default_effort.clone()
+		};
 
 		let writing = page.writing.read(cx);
 		let has_text = writing.has_text(cx);
@@ -167,11 +171,9 @@ impl AskModel {
 			failure: page.failure.clone(),
 			writing: page.writing.clone(),
 			can_send,
-			models: page.models.clone(),
+			models: agent_models.models.clone(),
 			current_model_id,
-			current_model_label,
-			efforts,
-			effort_picked,
+			current_effort,
 			starters,
 			all_ideas,
 			all_ideas_open: page.all_ideas_open,
@@ -223,6 +225,7 @@ fn chats_line(count: usize, newest_ms: Option<i64>, now_ms: i64) -> String {
 /// Live entity owning the Ask page's chats, active thread, streaming passages, and setup controls.
 pub(crate) struct AskPage {
 	pub(super) frame: WeakEntity<Frame>,
+	pub(super) feed: Entity<Feed>,
 	pub(super) app: Option<Arc<gs_services::App>>,
 	pub(super) active: bool,
 	pub(super) chat_id: Option<SharedString>,
@@ -241,12 +244,6 @@ pub(crate) struct AskPage {
 	pub(super) desk: Option<AskDesk>,
 	pub(super) failure: Option<FailLine>,
 	pub(super) writing: Entity<WritingBox>,
-	/// The picks for the next new chat, kept across runs.
-	pub(super) next_chat: Option<NextChat>,
-	pub(super) default_model: Option<SharedString>,
-	/// The effort the learner saved for new chats and lessons.
-	pub(super) saved_effort: Option<SharedString>,
-	pub(super) models: Vec<Model>,
 	pub(super) health: AgentHealthSummary,
 	pub(super) setup: Entity<AgentSetupState>,
 	pub(super) notes_folder: bool,
@@ -269,7 +266,7 @@ pub(crate) struct AskPage {
 }
 
 impl AskPage {
-	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, next_chat: Option<NextChat>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+	pub(crate) fn new(frame: WeakEntity<Frame>, feed: Entity<Feed>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let writing = cx.new(|cx| {
 			let mut box_ = WritingBox::new(window, cx);
 			box_.set_state("Ask anything".into(), false, true, cx);
@@ -290,6 +287,7 @@ impl AskPage {
 
 		AskPage {
 			frame,
+			feed,
 			app: app.clone(),
 			active: false,
 			chat_id: None,
@@ -306,10 +304,6 @@ impl AskPage {
 			desk: None,
 			failure: None,
 			writing,
-			next_chat,
-			default_model: None,
-			saved_effort: None,
-			models: Vec::new(),
 			health: AgentHealthSummary::default(),
 			setup,
 			notes_folder: false,
@@ -400,23 +394,28 @@ impl AskPage {
 		cx.notify();
 	}
 
-	pub(crate) fn pick_model(&mut self, model_id: SharedString, cx: &mut Context<Self>) {
+	/// None is the agent's own default model.
+	pub(crate) fn pick_model(&mut self, model_id: Option<SharedString>, cx: &mut Context<Self>) {
+		let model = model_id.filter(|id| !id.is_empty() && id.as_ref() != "default");
 		if let Some(chat_id) = self.chat_id.clone() {
-			self.chat_model = Some(model_id.clone());
-			self.save_chat_model(chat_id, model_id, cx);
+			self.chat_model.clone_from(&model);
+			self.feed.update(cx, |feed, cx| feed.note_sticky_model(model.clone(), cx));
+			self.save_chat_model(chat_id, model, cx);
 		} else {
-			self.pick_next(|next| next.model = Some(model_id), cx);
+			self.feed.update(cx, |feed, cx| feed.pick_default_model(model, cx));
 		}
 		cx.notify();
 	}
 
 	/// None is the model's own default effort.
 	pub(crate) fn pick_effort(&mut self, level: Option<SharedString>, cx: &mut Context<Self>) {
+		let level = level.filter(|id| !id.is_empty() && id.as_ref() != "default");
 		if let Some(chat_id) = self.chat_id.clone() {
 			self.chat_effort.clone_from(&level);
+			self.feed.update(cx, |feed, cx| feed.note_sticky_effort(level.clone(), cx));
 			self.save_chat_effort(chat_id, level, cx);
 		} else {
-			self.pick_next(|next| next.effort = Some(level), cx);
+			self.feed.update(cx, |feed, cx| feed.pick_default_effort(level, cx));
 		}
 		cx.notify();
 	}
@@ -462,18 +461,6 @@ impl AskPage {
 		if let Some(view) = &s.health {
 			self.health = agent_health_summary(view, s.update.as_ref());
 		}
-		if let Some(list) = &s.models
-			&& list.agent == s.current_agent()
-		{
-			self.models = list.models.clone();
-		} else if self.app.is_some() {
-			self.models.clear();
-		}
-		if let Some(folder) = &s.folder {
-			let agent = s.current_agent();
-			self.default_model = folder.saved_model(agent).map(|m| SharedString::from(m.to_owned()));
-			self.saved_effort = folder.saved_effort(agent).map(|e| SharedString::from(e.to_owned()));
-		}
 	}
 
 	fn reload_notes_folder(&mut self, cx: &mut Context<Self>) {
@@ -492,23 +479,6 @@ impl AskPage {
 				}
 			},
 		);
-	}
-
-	pub(super) fn active_model_id(&self) -> Option<SharedString> {
-		if self.chat_id.is_some() {
-			self.chat_model.clone()
-		} else {
-			self.next_model().or_else(|| self.default_model.clone())
-		}
-	}
-
-	/// The effort the open chat, or the next new one, asks for; None is the model's own default.
-	/// The model shows it as Default when it does not offer it.
-	pub(super) fn active_effort(&self) -> Option<SharedString> {
-		if self.chat_id.is_some() {
-			return self.chat_effort.clone();
-		}
-		self.next_chat().and_then(|next| next.effort.clone()).unwrap_or_else(|| self.saved_effort.clone())
 	}
 
 	pub(super) fn apply_load(&mut self, load: AskChatLoad, cx: &mut Context<Self>) {
@@ -652,7 +622,10 @@ impl AskPage {
 	/// chat thread without touching disk or spawning real agent turns.
 	pub(crate) fn set_fixture(&mut self, fixture: AskFixture, cx: &mut Context<Self>) {
 		self.chats = Read::Ready(fixture.chats);
-		self.models = fixture.models;
+		let agent = FolderAgent::from_name(fixture.health.agent.as_ref()).unwrap_or(FolderAgent::Claude);
+		self.feed.update(cx, |feed, cx| {
+			feed.set_fixture_models(AgentModels { agent: Some(agent), models: fixture.models, default_model: None, default_effort: None }, cx);
+		});
 		self.health = fixture.health;
 		self.setup.update(cx, |s, _| {
 			s.busy = false;

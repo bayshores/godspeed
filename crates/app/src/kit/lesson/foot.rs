@@ -11,6 +11,7 @@ use super::turn::TurnParts;
 use crate::derive::ideas::{Idea, IdeaGroup};
 use crate::derive::lesson::{idea_words, is_warm_up, open_problem_name};
 use crate::kit::ideas_card::ideas_card;
+use crate::kit::model_key::{ModelKeySpec, model_key};
 use crate::kit::pencil::print_reveal;
 use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::{Failure, RowKey, WritingRow, row_key, writing_row};
@@ -57,6 +58,20 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 	if let Some(next) = &drawn.content {
 		trailing.extend(next_line(next, parts, window, cx).map(|line| div().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).flex_shrink(1.).min_w_0().child(line).into_any_element()));
 	}
+	let page_model = parts.page.clone();
+	let page_effort = parts.page.clone();
+	trailing.extend(model_key(
+		ModelKeySpec {
+			page: PAGE,
+			models: parts.models,
+			current_model: parts.current_model,
+			current_effort: parts.current_effort,
+			on_pick_model: Rc::new(move |next, _, cx| page_model.update(cx, |page, cx| page.pick_model(next, cx))),
+			on_pick_effort: Rc::new(move |level, _, cx| page_effort.update(cx, |page, cx| page.pick_effort(level, cx))),
+		},
+		window,
+		cx,
+	));
 	if parts.view.busy {
 		let page = parts.page.clone();
 		trailing.push(row_key(PAGE, RowKey { thing: "stop", words: "Stop".into(), bright: false, off: false, on_press: Rc::new(move |_, cx| page.update(cx, LessonPage::stop)) }, window, cx));
@@ -95,6 +110,9 @@ fn next_line(next: &NextKey, parts: &TurnParts, window: &mut Window, cx: &mut Ap
 	if matches!(next, NextKey::DoneForToday) {
 		let words = Words::new(line, Role::Ui, ink).named(PAGE, "next-line").wraps().into_any_element();
 		return Some(print_reveal("lesson:complete-line", parts.changed, 0, words, window, cx));
+	}
+	if window.viewport_size().width < px(800.) {
+		return None;
 	}
 	Some(div().w_full().min_w(px(0.)).flex().justify_end().child(Words::new(line, Role::Ui, ink).named(PAGE, "next-line").cut()).into_any_element())
 }

@@ -13,7 +13,7 @@ use super::live_stream::{LiveTurnHooks, LiveTurnStream, PassageStep, finish_pass
 use crate::bridge;
 use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
-use crate::records::lesson::{StreamEvent, read_lesson, read_work, saved_title};
+use crate::records::lesson::{StreamEvent, read_lesson, read_lesson_picks, read_work, saved_title};
 use crate::records::lesson_items::RecordItem;
 
 impl LessonPage {
@@ -29,6 +29,7 @@ impl LessonPage {
 			EventKind::JobsChanged,
 			EventKind::VaultNotesChanged,
 			EventKind::CheatSheetChanged,
+			EventKind::AgentHealth,
 		];
 		self._events = bridge::on_event(&app.events, kinds, cx, move |page, event, cx| {
 			if page.chat_id.as_ref() != Some(&chat_id) {
@@ -68,6 +69,9 @@ impl LessonPage {
 				}
 				EventKind::CheatSheetChanged => {
 					page.reload_sheet_view(cx);
+				}
+				EventKind::AgentHealth => {
+					page.reload_chat_picks(chat_id.clone(), cx);
 				}
 				_ => {}
 			}
@@ -125,6 +129,25 @@ impl LessonPage {
 				}
 			},
 		);
+	}
+
+	/// Reloads only the lesson's resolved model and effort, e.g. after switching agents or a failed save.
+	pub(super) fn reload_chat_picks(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		let id = chat_id.to_string();
+		bridge::read(cx, "lesson-picks", move || read_lesson_picks(&app, &id), move |page, read, cx| {
+			if page.chat_id.as_ref() != Some(&chat_id) {
+				return;
+			}
+			if let Ok(Some((model, effort))) = read
+				&& (page.chat_model != model || page.chat_effort != effort)
+			{
+				page.chat_model = model;
+				page.chat_effort = effort;
+				cx.notify();
+			}
+		})
+		.detach();
 	}
 
 	/// Reloads persisted record, live work and failure for `chat_id` on a background thread.

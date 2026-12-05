@@ -241,17 +241,17 @@ impl ChatStore {
 		self.write_new(record)
 	}
 
-	/// Sets the talk chat's model, which its next reply runs on. Quiet like a plan save.
+	/// Sets the chat's model, which its next reply runs on. Quiet like a plan save.
 	pub fn set_chat_model(&self, id: &str, model: &str, agent: FolderAgent) -> Result<(), String> {
 		self.set_chat_pick(id, ("model", model), "effort", agent)
 	}
 
-	/// A talk chat's own reasoning effort pick, made on `agent`.
+	/// A chat's own reasoning effort pick, made on `agent`.
 	pub fn set_chat_effort(&self, id: &str, effort: &str, agent: FolderAgent) -> Result<(), String> {
 		self.set_chat_pick(id, ("effort", effort), "model", agent)
 	}
 
-	/// Saves one of a talk chat's own picks and the agent it was made on. The `other` pick goes
+	/// Saves one of a chat's own picks and the agent it was made on. The `other` pick goes
 	/// when it was made on another agent, whose models and levels differ.
 	fn set_chat_pick(&self, id: &str, (field, value): (&str, &str), other: &str, agent: FolderAgent) -> Result<(), String> {
 		self.update(id, |record| {

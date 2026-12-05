@@ -14,6 +14,7 @@ use gs_core::session::plan_step_bar::{ordered_plan_ids, step_bar};
 use gs_core::session::turn_cause::TurnCause;
 use gs_core::study::topic_end::{lesson_stop, shown_openers};
 use gs_json::{Json, parse};
+use gs_services::talk::{chat_effort_view, chat_model_view};
 use gs_services::turns::turn_liveness::is_turn_running;
 use gs_services::turns::turn_runs::turn_failure;
 use gs_services::turns::turn_work::lesson_work;
@@ -139,6 +140,8 @@ pub(crate) struct LiveWork {
 #[derive(Clone, Debug)]
 pub(crate) struct LessonLoad {
 	pub(crate) record: Option<LessonRecord>,
+	pub(crate) model: Option<SharedString>,
+	pub(crate) effort: Option<SharedString>,
 	pub(crate) extras: LessonExtras,
 	pub(crate) work: LiveWork,
 	pub(crate) failure: Option<SharedString>,
@@ -165,6 +168,8 @@ pub(crate) enum StreamEvent {
 pub(crate) fn read_lesson(app: &Arc<gs_services::App>, chat_id: &str) -> LessonLoad {
 	let raw = app.stores.chats.get_chat(chat_id);
 	let record = raw.as_ref().map(project_chat);
+	let model = raw.as_ref().and_then(|chat| chat_model_view(app, chat)).map(SharedString::from);
+	let effort = raw.as_ref().and_then(|chat| chat_effort_view(app, chat)).map(SharedString::from);
 	let work = read_work(app, chat_id);
 	let running = is_turn_running(app, chat_id);
 	let persisted_failure = if running {
@@ -181,7 +186,13 @@ pub(crate) fn read_lesson(app: &Arc<gs_services::App>, chat_id: &str) -> LessonL
 		.map(|chat| chat["messages"].items().iter().filter(|m| is_custom(m, "review")).map(|m| m["details"].clone()).collect())
 		.unwrap_or_default();
 	let extras = read_lesson_extras(app, chat_id);
-	LessonLoad { record, extras, work, failure, running, reviews }
+	LessonLoad { record, model, effort, extras, work, failure, running, reviews }
+}
+
+/// Reads only the resolved model and effort for `chat_id` after an agent switch.
+pub(crate) fn read_lesson_picks(app: &Arc<gs_services::App>, chat_id: &str) -> Option<(Option<SharedString>, Option<SharedString>)> {
+	let raw = app.stores.chats.get_chat(chat_id)?;
+	Some((chat_model_view(app, &raw).map(SharedString::from), chat_effort_view(app, &raw).map(SharedString::from)))
 }
 
 /// Reads the live turn work for `chat_id`.

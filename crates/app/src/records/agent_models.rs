@@ -1,0 +1,198 @@
+//! Shared cached model list and per-agent sticky defaults held on `Feed`, loaded once when the
+//! active agent becomes ready and invalidated when switching agents.
+
+use std::sync::Arc;
+
+use gpui_kit::{Context, SharedString, Task};
+use gs_core::spaces::agent_folder::FolderAgent;
+use gs_services::app::agent_models::Model;
+
+use super::feed::Feed;
+use crate::bridge;
+use crate::derive::settings_agent::agent_ready;
+use crate::records::settings_agent::{pick_agent_effort, pick_agent_model, read_agent_folder, read_agent_health, read_agent_models};
+
+/// The active agent's listed models and sticky defaults from `agent-folder.json`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct AgentModels {
+	pub(crate) agent: Option<FolderAgent>,
+	pub(crate) models: Vec<Model>,
+	pub(crate) default_model: Option<SharedString>,
+	pub(crate) default_effort: Option<SharedString>,
+}
+
+/// In-flight state for `Feed`'s shared model list so repeated health events or page switches
+/// never spawn duplicate model-list calls.
+pub(super) struct ModelsCache {
+	loaded_for: Option<FolderAgent>,
+	loading_for: Option<FolderAgent>,
+	list_gen: u64,
+	read_defaults: Task<()>,
+	read_list: Task<()>,
+	save_default: Task<()>,
+}
+
+impl ModelsCache {
+	pub(super) fn idle() -> Self {
+		Self {
+			loaded_for: None,
+			loading_for: None,
+			list_gen: 0,
+			read_defaults: Task::ready(()),
+			read_list: Task::ready(()),
+			save_default: Task::ready(()),
+		}
+	}
+}
+
+struct AgentDefaultsRead {
+	agent: FolderAgent,
+	ready: bool,
+	default_model: Option<SharedString>,
+	default_effort: Option<SharedString>,
+}
+
+async fn read_agent_defaults(app: Arc<gs_services::App>) -> Result<AgentDefaultsRead, String> {
+	let health = read_agent_health(app.clone()).await?;
+	let folder = read_agent_folder(app).await?;
+	let agent = health.agent;
+	let ready = agent_ready(Some(&health));
+	let default_model = folder.saved_model(agent).filter(|m| *m != "default").map(|m| SharedString::from(m.to_owned()));
+	let default_effort = folder.saved_effort(agent).filter(|e| *e != "default").map(|e| SharedString::from(e.to_owned()));
+	Ok(AgentDefaultsRead { agent, ready, default_model, default_effort })
+}
+
+fn normalize_pick(pick: Option<SharedString>) -> Option<SharedString> {
+	pick.filter(|value| !value.is_empty() && value.as_ref() != "default")
+}
+
+impl Feed {
+	/// Ensures the active agent's model list and sticky defaults are loaded when entering Ask or a
+	/// Lesson, without repeating a listing that already succeeded or is in flight.
+	pub(crate) fn ensure_agent_models(&mut self, cx: &mut Context<Self>) {
+		if self.app.is_none() {
+			return;
+		}
+		if self.models_cache.loaded_for.is_none() && self.models_cache.loading_for.is_none() {
+			self.sync_agent_models(cx);
+		}
+	}
+
+	/// Reads the active agent's health and sticky defaults, invalidating the cached model list if
+	/// the agent switched or became unready, and loading the list once when ready.
+	pub(super) fn sync_agent_models(&mut self, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		self.models_cache.read_defaults = bridge::run(cx, "agent-models-defaults", read_agent_defaults(app), |feed, res, cx| {
+			let Ok(Ok(read)) = res else { return };
+			let switched = feed.data.models.agent != Some(read.agent);
+			let mut changed = switched;
+			if switched {
+				feed.data.models.agent = Some(read.agent);
+				feed.data.models.models.clear();
+				feed.models_cache.loaded_for = None;
+				feed.models_cache.loading_for = None;
+				feed.models_cache.list_gen = feed.models_cache.list_gen.wrapping_add(1);
+				feed.models_cache.read_list = Task::ready(());
+			}
+			if feed.data.models.default_model != read.default_model {
+				feed.data.models.default_model = read.default_model;
+				changed = true;
+			}
+			if feed.data.models.default_effort != read.default_effort {
+				feed.data.models.default_effort = read.default_effort;
+				changed = true;
+			}
+			if !read.ready {
+				if !feed.data.models.models.is_empty() || feed.models_cache.loaded_for.is_some() {
+					feed.data.models.models.clear();
+					feed.models_cache.loaded_for = None;
+					feed.models_cache.loading_for = None;
+					changed = true;
+				}
+			} else if feed.models_cache.loaded_for != Some(read.agent) && feed.models_cache.loading_for != Some(read.agent) {
+				feed.load_agent_models(read.agent, cx);
+			}
+			if changed {
+				feed.bump_models(cx);
+			}
+		});
+	}
+
+	fn load_agent_models(&mut self, agent: FolderAgent, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		self.models_cache.loading_for = Some(agent);
+		self.models_cache.list_gen = self.models_cache.list_gen.wrapping_add(1);
+		let generation = self.models_cache.list_gen;
+		self.models_cache.read_list = bridge::run(cx, "agent-models-list", read_agent_models(app), move |feed, res, cx| {
+			if feed.models_cache.list_gen != generation {
+				return;
+			}
+			feed.models_cache.loading_for = None;
+			match res {
+				Ok(Ok(list)) if list.agent == agent => {
+					if !list.models.is_empty() {
+						feed.models_cache.loaded_for = Some(agent);
+					}
+					if feed.data.models.models != list.models {
+						feed.data.models.models = list.models;
+						feed.bump_models(cx);
+					}
+				}
+				Ok(Ok(_)) => {}
+				Ok(Err(err)) | Err(err) => eprintln!("[feed] couldn't load agent models: {err}"),
+			}
+		});
+	}
+
+	/// Keeps the in-memory sticky default model in sync after an open chat saves one.
+	pub(crate) fn note_sticky_model(&mut self, model: Option<SharedString>, cx: &mut Context<Self>) {
+		let model = normalize_pick(model);
+		if self.data.models.default_model != model {
+			self.data.models.default_model = model;
+			self.bump_models(cx);
+		}
+	}
+
+	/// Keeps the in-memory sticky default effort in sync after an open chat saves one.
+	pub(crate) fn note_sticky_effort(&mut self, effort: Option<SharedString>, cx: &mut Context<Self>) {
+		let effort = normalize_pick(effort);
+		if self.data.models.default_effort != effort {
+			self.data.models.default_effort = effort;
+			self.bump_models(cx);
+		}
+	}
+
+	/// Saves a sticky default model pick made before a chat exists (Ask's new chat).
+	pub(crate) fn pick_default_model(&mut self, model: Option<SharedString>, cx: &mut Context<Self>) {
+		let model = normalize_pick(model);
+		self.note_sticky_model(model.clone(), cx);
+		let Some(app) = self.app.clone() else { return };
+		let agent = self.data.models.agent.unwrap_or(FolderAgent::Claude);
+		self.models_cache.save_default = bridge::run(cx, "save-default-model", pick_agent_model(app, agent, model.map(String::from)), |feed, res, cx| {
+			if let Ok(Err(why)) | Err(why) = res {
+				eprintln!("[feed] couldn't save default model: {why}");
+				feed.sync_agent_models(cx);
+			}
+		});
+	}
+
+	/// Saves a sticky default effort pick made before a chat exists (Ask's new chat).
+	pub(crate) fn pick_default_effort(&mut self, effort: Option<SharedString>, cx: &mut Context<Self>) {
+		let effort = normalize_pick(effort);
+		self.note_sticky_effort(effort.clone(), cx);
+		let Some(app) = self.app.clone() else { return };
+		let agent = self.data.models.agent.unwrap_or(FolderAgent::Claude);
+		self.models_cache.save_default = bridge::run(cx, "save-default-effort", pick_agent_effort(app, agent, effort.map(String::from)), |feed, res, cx| {
+			if let Ok(Err(why)) | Err(why) = res {
+				eprintln!("[feed] couldn't save default effort: {why}");
+				feed.sync_agent_models(cx);
+			}
+		});
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn set_fixture_models(&mut self, models: AgentModels, cx: &mut Context<Self>) {
+		self.data.models = models;
+		self.bump_models(cx);
+	}
+}

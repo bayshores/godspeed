@@ -188,7 +188,7 @@ impl Frame {
 			}
 			Place::Ask(chat_id) => {
 				let (frame_ref, ask, last) = (frame.clone(), self.ask_page.clone(), self.last_space.clone());
-				let model = self.models.ask.of((overview_feed, changes.ask, now, chat_id.clone(), last.clone()), || {
+				let model = self.models.ask.of((overview_feed, fv.models, changes.ask, now, chat_id.clone(), last.clone()), || {
 					AskModel::new(feed, frame_ref, ask, last.as_ref(), now, cx)
 				});
 				Rc::new(move |room, window, cx| quiet::ask(&model, room, window, cx))
@@ -199,7 +199,7 @@ impl Frame {
 				let dock_width = self.view_state.state().pane_width(DOCK_WIDTH_KEY, DOCK_MIN_W, 1200.);
 				let dock_key = dock_width.map(|w| w.round() as i32);
 				let frame_ref = frame.clone();
-				let model = self.models.lesson.of((space_teacher, changes.lesson, space.clone(), open, dock_key), || LessonModel::new(feed.data(), space.as_ref(), frame_ref, lesson, open, dock_width));
+				let model = self.models.lesson.of((space_teacher, fv.models, changes.lesson, space.clone(), open, dock_key), || LessonModel::new(feed.data(), space.as_ref(), frame_ref, lesson, open, dock_width));
 				Rc::new(move |room, window, cx| quiet::lesson(&model, room, window, cx))
 			}
 			Place::Mock { .. } => {
@@ -371,8 +371,8 @@ pub(super) struct Changes {
 type OverviewFeed = (u64, u64, u64, u64);
 type SpaceTeacherFeed = (u64, u64);
 type HomeKey = (OverviewFeed, u64, i64, Option<SharedString>, (u64, u64));
-type LessonKey = (SpaceTeacherFeed, u64, Option<SharedString>, bool, Option<i32>);
-type AskKey = (OverviewFeed, u64, i64, Option<SharedString>, Option<SharedString>);
+type LessonKey = (SpaceTeacherFeed, u64, u64, Option<SharedString>, bool, Option<i32>);
+type AskKey = (OverviewFeed, u64, u64, i64, Option<SharedString>, Option<SharedString>);
 type FilesKey = (SpaceTeacherFeed, u64, i64, Option<SharedString>, Option<i32>);
 type DeadlinesKey = (SpaceTeacherFeed, u64, i64, Option<SharedString>);
 type DeadlineDetailKey = (SpaceTeacherFeed, u64, i64, SharedString);

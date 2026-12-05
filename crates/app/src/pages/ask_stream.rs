@@ -10,7 +10,7 @@ use gs_core::messages::input_events::ChatInput;
 use gs_core::messages::native_messages::new_user_steer;
 use gs_core::session::turn_cause::TurnCause;
 use gs_services::jobs::steer_live_chat;
-use gs_services::talk::{create_talk_chat, set_talk_effort, set_talk_model};
+use gs_services::talk::create_talk_chat;
 use gs_services::turns::turn_liveness::is_turn_running;
 use gs_services::turns::turn_runs::{answer_approval, clear_turn_failure};
 
@@ -42,6 +42,7 @@ impl AskPage {
 			EventKind::TurnSettled,
 			EventKind::LessonWork,
 			EventKind::RecordChanged,
+			EventKind::AgentHealth,
 		];
 		self._events = bridge::on_event(&app.events, kinds, cx, |page, event, cx| {
 			if !page.active {
@@ -88,6 +89,12 @@ impl AskPage {
 				}
 				EventKind::RecordChanged => {
 					if matches_active && !page.running && !page.sending && let Some(id) = page.chat_id.clone() {
+						page.reload_chat(id, cx);
+					}
+				}
+				EventKind::AgentHealth => {
+					page.reload_chats(cx);
+					if !page.running && !page.sending && let Some(id) = page.chat_id.clone() {
 						page.reload_chat(id, cx);
 					}
 				}
@@ -230,15 +237,12 @@ impl AskPage {
 			return;
 		}
 
-		// New chat: create the talk chat first on the chosen model and effort, then navigate and start Turn 1.
+		// New chat: create the talk chat on the sticky default in agent-folder.json, then navigate and start Turn 1.
 		let title_seed = if text.is_empty() {
 			drafts.first().map(|d| d.attachment.name.clone()).unwrap_or_else(|| "New chat".to_owned())
 		} else {
 			text.clone()
 		};
-		let next = self.next_chat().cloned().unwrap_or_default();
-		let model = next.model.as_deref().map(str::to_owned);
-		let effort = next.effort.map(|level| level.map(String::from));
 		let space = self.new_chat_space_id(cx);
 		self.sending = true;
 		self.failure = None;
@@ -247,7 +251,7 @@ impl AskPage {
 		self._send = bridge::read(
 			cx,
 			"ask-create-chat",
-			move || create_talk_chat(&app, &title_seed, model.as_deref(), effort.as_ref().map(Option::as_deref), space.as_deref()),
+			move || create_talk_chat(&app, &title_seed, None, None, space.as_deref()),
 			move |page, result, cx| {
 				page.sending = false;
 				match result {
@@ -260,9 +264,9 @@ impl AskPage {
 							return;
 						}
 						// What the menu showed for the new chat, until its record is read.
-						(page.chat_model, page.chat_effort) = (page.active_model_id(), page.active_effort());
+						let defaults = page.feed.read(cx).data().models.clone();
+						(page.chat_model, page.chat_effort) = (defaults.default_model, defaults.default_effort);
 						page.chat_id = Some(new_id.clone());
-						page.spend_next_chat(cx);
 						page.navigate_to_chat(new_id.clone(), cx);
 						page.push_optimistic_user(text.clone(), sent_files);
 						if let Some(app) = page.app.clone() {
@@ -298,7 +302,9 @@ impl AskPage {
 		if self.chat_id.is_none() {
 			let new_id = SharedString::from("talk_local");
 			let title = if text.is_empty() { SharedString::from("New chat") } else { SharedString::from(text.clone()) };
-			let (agent, model) = (self.health.agent.clone(), self.next_model());
+			let defaults = self.feed.read(cx).data().models.clone();
+			let (agent, model) = (self.health.agent.clone(), defaults.default_model.clone());
+			(self.chat_model, self.chat_effort) = (defaults.default_model, defaults.default_effort);
 			if let Read::Ready(list) = &mut self.chats {
 				list.insert(0, TalkChatSummary { id: new_id.clone(), title, updated_at: gs_base::clock::now_ms(), agent, model, space_id: None, running: false, asking: false });
 			}
@@ -458,25 +464,33 @@ impl AskPage {
 	}
 
 	pub(super) fn save_chat_effort(&mut self, chat_id: SharedString, level: Option<SharedString>, cx: &mut Context<Self>) {
-		let level = level.map(String::from);
-		self.save_chat_pick("ask-set-effort", "Couldn't change the effort. Try again.", move |app| set_talk_effort(app, &chat_id, level.as_deref()), cx);
-	}
-
-	pub(super) fn save_chat_model(&mut self, chat_id: SharedString, model: SharedString, cx: &mut Context<Self>) {
-		self.save_chat_pick("ask-set-model", "Couldn't change the model. Try again.", move |app| set_talk_model(app, &chat_id, &model), cx);
-	}
-
-	/// Saves one of the open chat's own picks; a refusal shows `failed` on the page.
-	fn save_chat_pick(&mut self, label: &'static str, failed: &'static str, save: impl FnOnce(&gs_services::App) -> Result<(), String> + Send + 'static, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
-		let task = bridge::read(cx, label, move || save(&app), move |page, result, cx| {
-			if let Ok(Err(why)) | Err(why) = result {
-				eprintln!("[ask] {label} failed: {why}");
-				page.failure = Some(FailLine::said(failed));
-				cx.notify();
+		let id = chat_id.clone();
+		bridge::set_chat_effort(cx, app, chat_id, level, move |page, result, cx| {
+			if let Err(why) = result {
+				eprintln!("[ask] set-chat-effort failed: {why}");
+				if page.chat_id.as_ref() == Some(&id) {
+					page.failure = Some(FailLine::said("Couldn't change the effort. Try again."));
+					cx.notify();
+				}
 			}
-		});
-		task.detach();
+		})
+		.detach();
+	}
+
+	pub(super) fn save_chat_model(&mut self, chat_id: SharedString, model: Option<SharedString>, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		let id = chat_id.clone();
+		bridge::set_chat_model(cx, app, chat_id, model, move |page, result, cx| {
+			if let Err(why) = result {
+				eprintln!("[ask] set-chat-model failed: {why}");
+				if page.chat_id.as_ref() == Some(&id) {
+					page.failure = Some(FailLine::said("Couldn't change the model. Try again."));
+					cx.notify();
+				}
+			}
+		})
+		.detach();
 	}
 
 	/// Attaches to the live `TurnHandle` for `chat_id` and streams assistant text into `TeacherText`.

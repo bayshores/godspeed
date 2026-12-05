@@ -381,6 +381,48 @@ impl LessonPage {
 		)
 	}
 
+	/// Sets the model this lesson's next reply runs on (None for the agent's own default) and
+	/// updates the active agent's sticky default.
+	pub(crate) fn pick_model(&mut self, model: Option<SharedString>, cx: &mut Context<Self>) {
+		let model = model.filter(|id| !id.is_empty() && id.as_ref() != "default");
+		self.chat_model.clone_from(&model);
+		self.feed.update(cx, |feed, cx| feed.note_sticky_model(model.clone(), cx));
+		cx.notify();
+		let (Some(app), Some(chat_id)) = (self.app.clone(), self.chat_id.clone()) else { return };
+		let id = chat_id.clone();
+		bridge::set_chat_model(cx, app, chat_id, model, move |page, result, cx| {
+			if let Err(why) = result {
+				eprintln!("[lesson] set-chat-model failed: {why}");
+				if page.chat_id.as_ref() == Some(&id) {
+					page.push_notice("Couldn't change the model. Try again.".to_owned(), true, cx);
+					page.reload_chat_picks(id, cx);
+				}
+			}
+		})
+		.detach();
+	}
+
+	/// Sets the reasoning effort this lesson's next replies ask for (None for the model's own
+	/// default) and updates the active agent's sticky default.
+	pub(crate) fn pick_effort(&mut self, effort: Option<SharedString>, cx: &mut Context<Self>) {
+		let effort = effort.filter(|id| !id.is_empty() && id.as_ref() != "default");
+		self.chat_effort.clone_from(&effort);
+		self.feed.update(cx, |feed, cx| feed.note_sticky_effort(effort.clone(), cx));
+		cx.notify();
+		let (Some(app), Some(chat_id)) = (self.app.clone(), self.chat_id.clone()) else { return };
+		let id = chat_id.clone();
+		bridge::set_chat_effort(cx, app, chat_id, effort, move |page, result, cx| {
+			if let Err(why) = result {
+				eprintln!("[lesson] set-chat-effort failed: {why}");
+				if page.chat_id.as_ref() == Some(&id) {
+					page.push_notice("Couldn't change the effort. Try again.".to_owned(), true, cx);
+					page.reload_chat_picks(id, cx);
+				}
+			}
+		})
+		.detach();
+	}
+
 	pub(super) fn push_notice(&self, words: String, error: bool, cx: &mut Context<Self>) {
 		if let Some(frame) = self.frame.upgrade() {
 			cx.defer(move |cx| {

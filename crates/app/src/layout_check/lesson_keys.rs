@@ -1,7 +1,7 @@
 //! The lesson's keys, pressed as a learner would: each one changes the lesson as it says, sends
 //! answers/steers/approvals, leads to the page it names, or leaves the lesson where it is.
 
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, ScrollDelta, SharedString, point, px, size};
 use gs_base::clock;
 use gs_core::session::turn_cause::TurnCause;
@@ -9,7 +9,8 @@ use gs_core::session::turn_cause::TurnCause;
 use super::lesson_fixture::{self, CHAT_ID, SPACE, choice_right};
 use super::lesson_views::{load_arrival, play_for, type_in};
 use super::reach::click_in_sight;
-use super::{open, settle, views};
+use super::rules::{self, Found};
+use super::{check_frame_rules, frames_asked_at_rest, open, settle, tab_order, views};
 use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
@@ -17,6 +18,7 @@ use crate::headless;
 use crate::kit::pan_zoom::view_id;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::look::compose::Width;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{Answer, Block, Enlarged, LessonPage, Waits, Work};
 use crate::pages::lesson_next::NextKey;
@@ -561,4 +563,78 @@ fn a_branching_plans_map_opens_the_plan_which_pans_zooms_and_fits() {
 	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("escape", cx)).unwrap();
 	lesson.play(400);
 	assert!(lesson.read(|page| page.enlarged.is_none()), "Esc did not close the plan");
+}
+
+fn check_lesson_model_at_width(width: f32, class: Width) {
+	let mut lesson = Opened::at(width);
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: Some("c1".into()), words: "Continue".into(), line: Some("Base rates is next.".into()) })), cx);
+		});
+	});
+	lesson.play(300);
+	settle(&mut lesson.cx, lesson.window);
+	let rest_breaches = check_frame_rules(&mut lesson.cx, lesson.window, class, false);
+	assert!(rest_breaches.is_empty(), "lesson model at rest in {width}:\n{}", rest_breaches.join("\n"));
+	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "lesson model at rest in {width} asked for frames");
+	headless::picture(&mut lesson.cx, lesson.window, &format!("lesson-model-rest-{}", width as u32));
+	let reach_breaches = tab_order::check_reach(&mut lesson.cx, lesson.window, &lesson.frame);
+	assert!(reach_breaches.is_empty(), "lesson model reach in {width}:\n{}", reach_breaches.join("\n"));
+	settle(&mut lesson.cx, lesson.window);
+
+	lesson.press("model");
+	assert!(lesson.shows(reg("menu:lesson-model")), "lesson model menu did not open at {width}");
+	let (found, viewport) = lesson.cx.update_window(lesson.window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+	let hanging = [rules::hanging(&found, viewport), rules::key_in_sight(&found)].concat();
+	let part = rules::within(found, "reg:menu:lesson-model");
+	assert!(!part.is_empty(), "lesson model menu region not drawn at {width}");
+	let open_breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part), hanging].concat();
+	assert!(open_breaches.is_empty(), "lesson model menu open in {width}:\n{}", open_breaches.join("\n"));
+	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "lesson model menu open in {width} asked for frames");
+	headless::picture(&mut lesson.cx, lesson.window, &format!("lesson-model-open-{}", width as u32));
+	lesson.press("model");
+
+	// Also verify busy state (Stop + Send + model key) fits without crowding at every width.
+	lesson.press("next");
+	lesson.play(100);
+	assert!(lesson.shows(ctl("lesson", "stop")) && lesson.shows(ctl("lesson", "model")), "Stop and model key must show while busy at {width}");
+	let busy_breaches = check_frame_rules(&mut lesson.cx, lesson.window, class, false);
+	assert!(busy_breaches.is_empty(), "lesson busy with model key in {width}:\n{}", busy_breaches.join("\n"));
+	lesson.press("stop");
+}
+
+#[test]
+fn the_lessons_model_key_switches_model_and_effort_and_fits_across_widths() {
+	let mut lesson = Opened::at(1440.);
+	lesson.press("model");
+	assert!(lesson.shows(ctl("menu", "lesson-model-0")) && lesson.shows(ctl("menu", "lesson-model-2")) && !lesson.shows(ctl("menu", "lesson-model-3")));
+	assert!(lesson.shows(ctl("menu", "lesson-effort-0")) && lesson.shows(ctl("menu", "lesson-effort-3")) && !lesson.shows(ctl("menu", "lesson-effort-4")));
+	let heading = ElementId::Name("txt:menu:lesson-model-heading".into());
+	assert!(lesson.shows(heading.clone()), "Effort heading did not show for a model with effort levels");
+	let model_top = lesson.bounds(ctl("menu", "lesson-model-2")).top();
+	let heading_top = lesson.bounds(heading.clone()).top();
+	let effort_top = lesson.bounds(ctl("menu", "lesson-effort-0")).top();
+	assert!(heading_top > model_top && heading_top < effort_top, "Effort heading must sit between models and efforts");
+
+	// Pick High effort -> updates both the lesson and the sticky default on Feed.
+	lesson.press_on("menu", "lesson-effort-3");
+	assert_eq!(lesson.read(|page| page.chat_effort.as_deref().map(str::to_owned)), Some("high".to_owned()));
+	assert_eq!(lesson.cx.update(|cx| lesson.frame.read(cx).feed().read(cx).data().models.default_effort.clone()), Some("high".into()));
+
+	// Switch to Haiku (no effort levels) -> updates both the lesson and the sticky default, hides Effort.
+	lesson.press("model");
+	lesson.press_on("menu", "lesson-model-2");
+	assert_eq!(lesson.read(|page| page.chat_model.as_deref().map(str::to_owned)), Some("haiku".to_owned()));
+	assert_eq!(lesson.cx.update(|cx| lesson.frame.read(cx).feed().read(cx).data().models.default_model.clone()), Some("haiku".into()));
+	lesson.press("model");
+	assert!(!lesson.shows(ctl("menu", "lesson-effort-0")) && !lesson.shows(heading), "a model without effort levels must hide Effort");
+
+	// Reset back to Default -> clears both the lesson's pick and the sticky default.
+	lesson.press_on("menu", "lesson-model-0");
+	assert_eq!(lesson.read(|page| page.chat_model.clone()), None);
+	assert_eq!(lesson.cx.update(|cx| lesson.frame.read(cx).feed().read(cx).data().models.default_model.clone()), None);
+
+	for (width, class) in [(1440., Width::Wide), (1100., Width::Medium), (640., Width::Narrow)] {
+		check_lesson_model_at_width(width, class);
+	}
 }

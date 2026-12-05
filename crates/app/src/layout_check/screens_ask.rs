@@ -14,7 +14,7 @@ use gs_base::config::Paths;
 use gs_core::session::turn_cause::TurnCause;
 use gs_core::spaces::work_weight::WeightTier;
 use gs_services::app::agent_models::Model;
-use gs_services::talk::{create_talk_chat, set_talk_model};
+use gs_services::talk::{create_talk_chat, set_chat_model};
 
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
 use crate::derive::learner_files::LearnerFile;
@@ -225,12 +225,23 @@ fn check_effort_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame
 	let effort_top = cx.update_window(window, |_, window, _| window.find(ctl("menu", "ask-effort-0")).bounds().top()).unwrap();
 	let model_top = cx.update_window(window, |_, window, _| window.find(ctl("menu", "ask-model-2")).bounds().top()).unwrap();
 	assert!(heading(cx).is_some_and(|top| top > model_top && top < effort_top), "the Effort heading sits between the models and the levels");
+	headless::picture(cx, window, "ask-model-menu-1500");
 	save_png(cx, window, "ask-model-menu-1500.png");
 	click_and_settle(cx, window, ctl("menu", "ask-effort-3"));
 	assert_eq!(cx.update(|cx| frame.read(cx).ask_page().read(cx).effort_pick()), Some("high".into()), "the chat's own effort");
+	assert_eq!(
+		cx.update(|cx| frame.read(cx).feed().read(cx).data().models.default_effort.clone()),
+		Some("high".into()),
+		"picking effort on a chat also updates the sticky default"
+	);
 	// Switch to Opus, which takes no effort: its menu lists no effort levels.
 	click_and_settle(cx, window, ctl("ask", "model"));
 	click_and_settle(cx, window, ctl("menu", "ask-model-1"));
+	assert_eq!(
+		cx.update(|cx| frame.read(cx).feed().read(cx).data().models.default_model.clone()),
+		Some("opus".into()),
+		"picking a model on a chat also updates the sticky default"
+	);
 	click_and_settle(cx, window, ctl("ask", "model"));
 	assert!(!item(cx, "ask-effort-0") && heading(cx).is_none(), "a model that takes no effort lists none, nor their heading");
 	click_and_settle(cx, window, ctl("ask", "model"));
@@ -369,7 +380,7 @@ fn talk_chat_service_round_trips_create_model_and_read() {
 	let id = created["id"].str_or_empty().to_owned();
 	assert!(!id.is_empty());
 
-	set_talk_model(&app, &id, "claude-opus-4-5").expect("set talk model");
+	set_chat_model(&app, &id, Some("claude-opus-4-5")).expect("set chat model");
 	let list = read_talk_chats(&app);
 	assert_eq!(list.len(), 1);
 	assert_eq!(list[0].id.as_ref(), id);
@@ -378,6 +389,10 @@ fn talk_chat_service_round_trips_create_model_and_read() {
 
 	let loaded = read_talk_chat(&app, &id).expect("read talk chat");
 	assert_eq!(loaded.model.as_deref(), Some("claude-opus-4-5"));
+
+	set_chat_model(&app, &id, None).expect("reset chat model to default");
+	let reset = read_talk_chat(&app, &id).expect("read reset talk chat");
+	assert_eq!(reset.model, None);
 
 	let _ = std::fs::remove_dir_all(&dir);
 }

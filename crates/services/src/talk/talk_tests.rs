@@ -7,8 +7,8 @@ use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json};
 use gs_runtime::fake::FakeStep;
 
-use super::{create_talk_chat, earlier_words, set_talk_effort, set_talk_model, talk_chats, talk_effort, talk_model};
-use crate::app::agent_folder::{agent_folder, set_agent_efforts, set_agent_models};
+use super::{chat_effort_view, chat_model_view, create_talk_chat, earlier_words, set_chat_effort, set_chat_model, talk_chats};
+use crate::app::agent_folder::{agent_folder, agent_folder_view, set_agent_efforts, set_agent_models};
 use crate::turns::chat_handler::handle_chat_input;
 use crate::turns::stand_in::{Lesson, bash, lesson, text, tool};
 use crate::turns::turn_liveness::is_turn_running;
@@ -71,19 +71,56 @@ async fn a_talk_chat_takes_only_messages() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_chat_s_model_opens_its_session_and_a_new_pick_applies_from_the_next_reply() {
-	let fx = talk("talk-model", vec![vec![text("One.")], vec![text("Two.")]]);
-	set_talk_model(&fx.app, &fx.chat_id, "claude-sonnet-5-5").unwrap();
+	let fx = talk("talk-model", vec![vec![text("One.")], vec![text("Two.")], vec![text("Three.")]]);
+	set_chat_model(&fx.app, &fx.chat_id, Some("claude-sonnet-5-5")).unwrap();
+	assert_eq!(agent_folder_view(&fx.app)["model"]["claude"], json!("claude-sonnet-5-5"), "sticky default follows the pick");
 	fx.say("Hi").await;
 	fx.settled().await;
 	assert_eq!(opens(&fx)[0]["model"], json!("claude-sonnet-5-5"));
-	set_talk_model(&fx.app, &fx.chat_id, "claude-opus-5-5").unwrap();
+	set_chat_model(&fx.app, &fx.chat_id, Some("claude-opus-5-5")).unwrap();
 	fx.say("Again").await;
 	fx.settled().await;
+	set_chat_model(&fx.app, &fx.chat_id, None).unwrap();
+	assert!(agent_folder_view(&fx.app)["model"]["claude"].is_null(), "resetting to Default clears the sticky default");
+	fx.say("Back to default").await;
+	fx.settled().await;
 	assert_eq!(opens(&fx).len(), 1);
-	assert_eq!(fx.sent("model").iter().map(|m| m["model"].clone()).collect::<Vec<_>>(), [json!("claude-opus-5-5")]);
-	assert!(set_talk_model(&fx.app, &fx.chat_id, "two\nlines").is_err());
-	let lesson = fx.app.stores.chats.create_chat("Sets", None, None, None, &[]).unwrap();
-	assert!(set_talk_model(&fx.app, lesson["id"].str_or_empty(), "claude-opus-5-5").is_err(), "a lesson's model is not the chat's to set");
+	assert_eq!(fx.sent("model").iter().map(|m| m["model"].clone()).collect::<Vec<_>>(), [json!("claude-opus-5-5"), json!("default")]);
+	assert!(set_chat_model(&fx.app, &fx.chat_id, Some("two\nlines")).is_err());
+	assert!(set_chat_model(&fx.app, "chat_missing", Some("claude-opus-5-5")).is_err());
+	assert!(agent_folder_view(&fx.app)["model"]["claude"].is_null(), "a refused pick leaves the sticky default alone");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lessons_keep_their_own_model_and_effort_while_old_talk_is_refused() {
+	let fx = lesson("lesson-picks", Some("study"), vec![vec![text("One.")], vec![text("Two.")]]);
+	let hw = fx.app.stores.chats.create_chat("HW 1", Some("homework"), None, None, &[]).unwrap();
+	let hw_id = hw["id"].str_or_empty().to_owned();
+	set_chat_model(&fx.app, &fx.chat_id, Some("sonnet")).unwrap();
+	set_chat_effort(&fx.app, &fx.chat_id, Some("high")).unwrap();
+	assert_eq!(chat_model_view(&fx.app, &fx.record()).as_deref(), Some("sonnet"));
+	assert_eq!(chat_effort_view(&fx.app, &fx.record()).as_deref(), Some("high"));
+	// A fresh lesson inherits the sticky picks saved from the first lesson.
+	let fresh = fx.app.stores.chats.get_chat(&hw_id).unwrap();
+	assert_eq!(chat_model_view(&fx.app, &fresh).as_deref(), Some("sonnet"));
+	assert_eq!(chat_effort_view(&fx.app, &fresh).as_deref(), Some("high"));
+	// Resetting one lesson back to Default clears the sticky default too.
+	set_chat_model(&fx.app, &hw_id, None).unwrap();
+	set_chat_effort(&fx.app, &hw_id, None).unwrap();
+	assert!(agent_folder_view(&fx.app)["model"]["claude"].is_null());
+	assert!(agent_folder_view(&fx.app)["effort"]["claude"].is_null());
+	// The first lesson still keeps its own explicit picks.
+	assert_eq!(chat_model_view(&fx.app, &fx.record()).as_deref(), Some("sonnet"));
+	assert_eq!(chat_effort_view(&fx.app, &fx.record()).as_deref(), Some("high"));
+	// Read-only old Talk rejects both setters without touching agent-folder.json.
+	let talk_file = fx.app.paths.chats.join("chat_talk.json");
+	let raw = r#"{"id":"chat_talk","title":"Talk","createdAt":"x","updatedAt":"2026-02-01T00:00:00.000Z","kind":"talk","messages":[]}"#;
+	fsx::write_text_atomic(&talk_file, raw).unwrap();
+	assert!(set_chat_model(&fx.app, "chat_talk", Some("opus")).is_err());
+	assert!(set_chat_effort(&fx.app, "chat_talk", Some("max")).is_err());
+	assert!(agent_folder_view(&fx.app)["model"]["claude"].is_null());
+	assert!(agent_folder_view(&fx.app)["effort"]["claude"].is_null());
+	assert_eq!(std::fs::read_to_string(&talk_file).unwrap(), raw);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -111,25 +148,25 @@ async fn a_talk_chat_sends_an_effort_only_its_model_offers_and_its_own_pick_hold
 	assert_eq!(opens(&fx)[0]["effort"], json!("high"), "the saved effort, which the default model offers");
 	let changes = || fx.sent("effort").iter().map(|sent| sent["effort"].clone()).collect::<Vec<_>>();
 
-	set_talk_effort(&fx.app, &fx.chat_id, None).unwrap();
+	set_chat_effort(&fx.app, &fx.chat_id, None).unwrap();
 	fx.say("Again").await;
 	fx.settled().await;
 	assert_eq!(changes(), [Json::Null], "the chat picked the model's own default over the saved effort");
 
-	set_talk_effort(&fx.app, &fx.chat_id, Some("max")).unwrap();
+	set_chat_effort(&fx.app, &fx.chat_id, Some("max")).unwrap();
 	fx.say("Harder").await;
 	fx.settled().await;
-	set_talk_model(&fx.app, &fx.chat_id, "sonnet").unwrap();
+	set_chat_model(&fx.app, &fx.chat_id, Some("sonnet")).unwrap();
 	fx.say("Faster").await;
 	fx.settled().await;
 	assert_eq!(changes(), [Json::Null, json!("max"), Json::Null], "a model that offers no effort runs at its own default");
 	assert_eq!(opens(&fx).len(), 1, "every change went to the open session");
-	assert!(set_talk_effort(&fx.app, &fx.chat_id, Some("two words")).is_err());
+	assert!(set_chat_effort(&fx.app, &fx.chat_id, Some("two words")).is_err());
 
 	let made = |effort: Option<Option<&str>>| create_talk_chat(&fx.app, "Hi", None, effort, None);
-	assert_eq!(talk_effort(&fx.app, &made(Some(Some("max"))).unwrap()).as_deref(), Some("max"), "a chat is made with its own effort");
-	assert_eq!(talk_effort(&fx.app, &made(Some(None)).unwrap()), None, "or with the model's own default over the saved one");
-	assert_eq!(talk_effort(&fx.app, &made(None).unwrap()).as_deref(), Some("high"), "or at the saved effort");
+	assert_eq!(chat_effort_view(&fx.app, &made(Some(Some("low"))).unwrap()).as_deref(), Some("low"), "a chat is made with its own effort");
+	assert_eq!(chat_effort_view(&fx.app, &made(Some(None)).unwrap()), None, "or with the model's own default over the sticky one");
+	assert_eq!(chat_effort_view(&fx.app, &made(None).unwrap()).as_deref(), Some("max"), "or inherits the sticky effort");
 	assert!(made(Some(Some("two words"))).is_err());
 }
 
@@ -143,11 +180,11 @@ async fn a_pick_made_after_an_agent_switch_holds_for_the_first_reply_on_the_new_
 	chats.set_chat_model(&fx.chat_id, "gpt-6-luna", FolderAgent::Codex).unwrap();
 	chats.set_agent_session(&fx.chat_id, &json!({ "agent": "codex", "id": "thread-1" })).unwrap();
 	let record = || chats.get_chat(&fx.chat_id).unwrap();
-	assert_eq!(talk_model(&fx.app, &record()), None, "a model picked on Codex is not Claude's");
+	assert_eq!(chat_model_view(&fx.app, &record()), None, "a model picked on Codex is not Claude's");
 
-	set_talk_effort(&fx.app, &fx.chat_id, Some("max")).unwrap();
+	set_chat_effort(&fx.app, &fx.chat_id, Some("max")).unwrap();
 	assert_eq!((record()["pickedOn"].clone(), record()["model"].clone()), (json!("claude"), Json::Null), "the Codex pick went");
-	assert_eq!(talk_effort(&fx.app, &record()).as_deref(), Some("max"), "before any turn moved the session");
+	assert_eq!(chat_effort_view(&fx.app, &record()).as_deref(), Some("max"), "before any turn moved the session");
 	fx.say("Hi").await;
 	fx.settled().await;
 	assert_eq!((opens(&fx)[0]["effort"].clone(), opens(&fx)[0]["model"].clone()), (json!("max"), Json::Null));

@@ -115,10 +115,15 @@ pub(super) fn placed<T: Trigger>(id: &str, anchor: Anchor, hang: bool, trigger: 
 	};
 	let sized = seen.get().size.is_some();
 	// The layout check finds a pop-up's key by this region.
-	let key = div().id(reg(&format!("pop-key:{id}"))).when(hang, |key| key.flex().flex_none()).child(trigger).on_prepaint({
-		let seen = seen.clone();
-		move |key, _, _| seen.set(Seen { key: Some(key), ..seen.get() })
-	});
+	let key = div()
+		.id(reg(&format!("pop-key:{id}")))
+		.when(hang, |key| key.flex().flex_none())
+		.when(!hang, |key| key.max_w_full().min_w_0())
+		.child(trigger)
+		.on_prepaint({
+			let seen = seen.clone();
+			move |key, _, _| seen.set(Seen { key: Some(key), ..seen.get() })
+		});
 	let popup = Popup::new(SharedString::from(format!("popup:{id}")), key.test_support().into_any_element())
 		.anchor(anchor)
 		.offset(offset)

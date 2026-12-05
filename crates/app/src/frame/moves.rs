@@ -189,6 +189,7 @@ impl Frame {
 				self.study.update(cx, |study, cx| study.open(active, cx));
 			}
 			Place::Ask(chat_id) => {
+				self.feed.update(cx, |feed, cx| feed.ensure_agent_models(cx));
 				let saved = self.lesson_draft(&ask_draft_key(chat_id.as_ref()));
 				self.ask_page.update(cx, |ask, cx| ask.open_place(chat_id.clone(), saved, cx));
 			}
@@ -225,6 +226,7 @@ impl Frame {
 				self.settings.update(cx, crate::pages::settings::SettingsPage::open);
 			}
 			Place::SavedLesson(chat_id) => {
+				self.feed.update(cx, |feed, cx| feed.ensure_agent_models(cx));
 				let hint = self.lesson_space_hint.take();
 				let prompt = self.lesson_initial_prompt.take();
 				let attachments = self.lesson_initial_attachments.take();

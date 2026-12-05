@@ -13,11 +13,11 @@ mod setup;
 mod talk_tests;
 pub mod tools;
 
-use gs_core::contracts::chat::ChatKind;
+use gs_core::contracts::chat::TALK_CHAT_ID;
 use gs_json::Json;
 
 use crate::App;
-use crate::app::agent_folder::{chat_effort, chat_model, folder_agent, own_effort_text, start_model, usable_effort, usable_model};
+use crate::app::agent_folder::{DEFAULT_PICK, chat_effort, chat_model, folder_agent, own_effort_text, own_model_text, set_sticky_effort, set_sticky_model, start_model, usable_effort, usable_model};
 use crate::turns::turn_liveness::is_turn_running;
 use crate::turns::turn_runs::turn_failure;
 pub(crate) use setup::{talk_opening, talk_setup};
@@ -52,7 +52,7 @@ pub fn talk_chats(app: &App) -> Vec<Json> {
 
 /// A new talk chat from `text`, `model` and `space_id`, named by the first
 /// line of the learner's words in the message it is made for (`name`), on the model and effort
-/// picked before it was made (as `set_talk_effort` takes it), about the open space the learner
+/// picked before it was made (as `set_chat_effort` takes it), about the open space the learner
 /// picked. Err is the refusal.
 pub fn create_talk_chat(app: &App, text: &str, model: Option<&str>, effort: Option<Option<&str>>, space_id: Option<&str>) -> Result<Json, String> {
 	if model.is_some_and(|model| !usable_model(model)) {
@@ -73,43 +73,53 @@ pub fn create_talk_chat(app: &App, text: &str, model: Option<&str>, effort: Opti
 const MODEL_REFUSED: &str = "model must be one line naming one of the agent's models";
 const EFFORT_REFUSED: &str = "effort must be one word, an effort level's name";
 
-/// Sets the model the chat's next reply runs on, picked on the agent
-/// picked now (a pick made on the other agent goes). Err is the refusal.
-pub fn set_talk_model(app: &App, chat_id: &str, model: &str) -> Result<(), String> {
-	if !usable_model(model) {
+/// Sets the model a chat's next reply runs on (a lesson or a talk chat), picked on the agent
+/// picked now, and saves it as that agent's default for new chats and lessons. None brings the
+/// agent's own default back. Err is the refusal.
+pub fn set_chat_model(app: &App, chat_id: &str, model: Option<&str>) -> Result<(), String> {
+	let model = model.filter(|model| *model != DEFAULT_PICK);
+	if model.is_some_and(|model| !usable_model(model)) {
 		return Err(MODEL_REFUSED.to_owned());
 	}
-	talk_chat(app, chat_id)?;
-	app.stores.chats.set_chat_model(chat_id, model, folder_agent(app))
+	editable_chat(app, chat_id)?;
+	let agent = folder_agent(app);
+	app.stores.chats.set_chat_model(chat_id, own_model_text(model), agent)?;
+	set_sticky_model(app, agent, model)
 }
 
-/// The reasoning effort the chat's next replies ask for, over the learner's saved one, picked on
-/// the agent picked now as `set_talk_model` is; None is the model's own default. Err is the
-/// refusal.
-pub fn set_talk_effort(app: &App, chat_id: &str, effort: Option<&str>) -> Result<(), String> {
+/// Sets the reasoning effort a chat's next replies ask for (a lesson or a talk chat), picked on
+/// the agent picked now, and saves it as that agent's default for new chats and lessons. None
+/// brings the model's own default back. Err is the refusal.
+pub fn set_chat_effort(app: &App, chat_id: &str, effort: Option<&str>) -> Result<(), String> {
+	let effort = effort.filter(|effort| *effort != DEFAULT_PICK);
 	if effort.is_some_and(|effort| !usable_effort(effort)) {
 		return Err(EFFORT_REFUSED.to_owned());
 	}
-	talk_chat(app, chat_id)?;
-	app.stores.chats.set_chat_effort(chat_id, own_effort_text(effort), folder_agent(app))
+	editable_chat(app, chat_id)?;
+	let agent = folder_agent(app);
+	app.stores.chats.set_chat_effort(chat_id, own_effort_text(effort), agent)?;
+	set_sticky_effort(app, agent, effort)
 }
 
-/// The model a talk chat's next reply runs on; None is the agent's own default.
-pub fn talk_model(app: &App, record: &Json) -> Option<String> {
+/// The model a chat's next reply runs on; None is the agent's own default.
+pub fn chat_model_view(app: &App, record: &Json) -> Option<String> {
 	let agent = folder_agent(app);
 	chat_model(record, agent, start_model(app, agent))
 }
 
-/// The effort a talk chat's next reply asks for, before its model is checked for it; None is the
+/// The effort a chat's next reply asks for, before its model is checked for it; None is the
 /// model's own default.
-pub fn talk_effort(app: &App, record: &Json) -> Option<String> {
+pub fn chat_effort_view(app: &App, record: &Json) -> Option<String> {
 	chat_effort(app, record, folder_agent(app))
 }
 
-fn talk_chat(app: &App, chat_id: &str) -> Result<(), String> {
+fn editable_chat(app: &App, chat_id: &str) -> Result<(), String> {
+	if chat_id == TALK_CHAT_ID {
+		return Err("The Talk chat is kept as it was and can't be changed".to_owned());
+	}
 	match app.stores.chats.get_chat(chat_id) {
-		Some(chat) if ChatKind::of(&chat) == ChatKind::Talk => Ok(()),
-		_ => Err("no such talk chat".to_owned()),
+		Some(_) => Ok(()),
+		None => Err("no such chat".to_owned()),
 	}
 }
 

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::{App, Entity, Pixels, ScrollHandle, SharedString};
+use gs_services::app::agent_models::Model;
 
 use super::plan::{PlanAt, ProblemsAt};
 use super::turn::TurnParts;
@@ -52,6 +53,9 @@ pub(crate) struct LessonSeen {
 	pub(crate) turn_scroll: ScrollHandle,
 	pub(crate) writing: Entity<WritingBox>,
 	pub(crate) view: BoxView,
+	pub(crate) models: Vec<Model>,
+	pub(crate) chat_model: Option<SharedString>,
+	pub(crate) chat_effort: Option<SharedString>,
 }
 
 impl LessonSeen {
@@ -90,6 +94,9 @@ impl LessonSeen {
 			turn_scroll: page.turn_scroll.clone(),
 			writing: page.writing.clone(),
 			view: page.box_view(&model.teacher, cx),
+			models: model.agent_models.models.clone(),
+			chat_model: page.chat_model.clone(),
+			chat_effort: page.chat_effort.clone(),
 		}
 	}
 
@@ -128,6 +135,9 @@ impl LessonSeen {
 			docked: docked.then_some(self.folded),
 			changed,
 			width,
+			models: &self.models,
+			current_model: self.chat_model.as_deref(),
+			current_effort: self.chat_effort.as_deref(),
 		}
 	}
 }

@@ -56,7 +56,6 @@ use crate::motion::travel::PlaceSlot;
 use crate::pages::Place;
 use crate::pages::activity::{ActivityPanelModel, ActivityRow, ActivityState};
 use crate::pages::ask::{AskPage, new_chat_space};
-use crate::pages::ask_next::NextChat;
 use crate::pages::cheat_sheet::CheatSheetPage;
 use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::pages::deadlines::DeadlinesPage;
@@ -77,7 +76,7 @@ use crate::records::lesson_start::LessonStartState;
 use crate::records::settings_page::{AppearanceSettingsRecord, read_boot_launch};
 use crate::sound::Audio;
 use crate::updater::UpdaterHandle;
-use crate::view_state::{NEXT_CHAT_KEY, ViewStateStore};
+use crate::view_state::ViewStateStore;
 
 pub(crate) struct Frame {
 	/// The services; none in a test's fixed frame, which reads nothing and tells them nothing.
@@ -274,8 +273,7 @@ impl Frame {
 		let progress = cx.new(|_| ProgressPage::new(this.clone(), app.clone()));
 		let study = cx.new(|cx| StudyPage::new(this.clone(), app.clone(), window, cx));
 		let lesson = cx.new(|cx| LessonPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
-		let next_chat = view_state.state().kept(NEXT_CHAT_KEY).and_then(NextChat::read);
-		let ask_page = cx.new(|cx| AskPage::new(this.clone(), app.clone(), next_chat, window, cx));
+		let ask_page = cx.new(|cx| AskPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
 		let files = cx.new(|cx| FilesPage::new(this.clone(), app.clone(), window, cx));
 		let file_tree = cx.new(|cx| FileTreeDrawerPage::new(this.clone(), app.clone(), window, cx));
 		let mock = cx.new(|cx| MockPage::new(this.clone(), app.clone(), window, cx));

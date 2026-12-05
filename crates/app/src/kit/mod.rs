@@ -49,6 +49,7 @@ pub(crate) mod menu;
 pub(crate) mod message_files;
 pub(crate) mod meters;
 pub(crate) mod mock;
+pub(crate) mod model_key;
 pub(crate) mod move_lesson;
 pub(crate) mod notice;
 pub(crate) mod old_setup_notice;

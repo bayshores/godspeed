@@ -3,6 +3,7 @@
 //! empty or `None`, never as a panic.
 
 pub(crate) mod activity;
+pub(crate) mod agent_models;
 pub(crate) mod ask;
 pub(crate) mod cheat_sheet;
 pub(crate) mod deadlines;

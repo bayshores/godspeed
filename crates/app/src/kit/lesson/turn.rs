@@ -7,6 +7,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, FontWeight, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::session::turn_cause::{DONT_KNOW, HINT_LINE, SIMPLER_LINE};
+use gs_services::app::agent_models::Model;
 
 use super::choices::choices;
 use super::record::drawn;
@@ -43,6 +44,10 @@ pub(crate) struct TurnParts<'a> {
 	pub(crate) changed: Option<crate::motion::moment::Moment>,
 	/// The width its content has.
 	pub(crate) width: Pixels,
+	/// The active agent's models and this lesson's current model and effort picks.
+	pub(crate) models: &'a [Model],
+	pub(crate) current_model: Option<&'a str>,
+	pub(crate) current_effort: Option<&'a str>,
 }
 
 /// What waits above the writing row, coming in as it changes: a question with its answer control.

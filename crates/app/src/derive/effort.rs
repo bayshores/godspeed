@@ -1,6 +1,5 @@
-//! The teacher's reasoning effort as Settings › Teacher and Ask's model key show it: each level's
-//! label, the Default choice that names the model's own level, and which choice a saved level
-//! shows as.
+//! The teacher's reasoning effort as Ask's and a lesson's model key show it: each level's label,
+//! the Default choice that names the model's own level, and which choice a saved level shows as.
 
 use gs_services::app::agent_models::Model;
 

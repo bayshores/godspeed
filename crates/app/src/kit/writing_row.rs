@@ -59,8 +59,21 @@ pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) ->
 	let empty = !writing.read(cx).has_text(cx) && !writing.read(cx).has_files();
 	let one_row = empty && is_short(window);
 	let tokens = &cx.look().tokens;
-	let controls = h_flex().min_h(px(40.)).flex_none().items_center().gap(px(8.)).children(leading).when(!one_row, |row| row.w_full().child(div().flex_1())).children(trailing);
-	let field = div().id(ctl(page, "writing")).when(one_row, |field| field.flex_1().min_w_0()).when(!one_row, |field| field.w_full()).child(writing).test_support();
+	let controls = h_flex()
+		.min_h(px(40.))
+		.when(one_row, |row| row.flex_shrink(1.).min_w_0())
+		.when(!one_row, |row| row.flex_none().w_full().min_w_0())
+		.items_center()
+		.gap(px(8.))
+		.children(leading)
+		.when(!one_row, |row| row.child(div().flex_1().min_w_0()))
+		.children(trailing);
+	let field = div()
+		.id(ctl(page, "writing"))
+		.when(one_row, |field| field.flex_1().min_w(px(96.)))
+		.when(!one_row, |field| field.w_full())
+		.child(writing)
+		.test_support();
 	let well = div()
 		.id(reg(&format!("{page}:writing")))
 		.relative()

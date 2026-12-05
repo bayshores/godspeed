@@ -5,7 +5,7 @@ use gpui_kit::SharedString;
 use gs_core::session::turn_cause::TurnCause;
 use gs_json::Json;
 use gs_services::App;
-use gs_services::talk::{earlier_words, talk_chats, talk_effort, talk_model};
+use gs_services::talk::{chat_effort_view, chat_model_view, earlier_words, talk_chats};
 use gs_services::turns::turn_liveness::is_turn_running;
 use gs_services::turns::turn_runs::turn_failure;
 use gs_services::turns::turn_work::lesson_work;
@@ -84,8 +84,8 @@ pub(crate) fn read_talk_chat(app: &App, chat_id: &str) -> Result<AskChatLoad, St
 	let running = is_turn_running(app, chat_id);
 	let failure = turn_failure(app, chat_id).map(SharedString::from);
 	let desk = read_ask_work(app, chat_id);
-	let model = talk_model(app, &raw).map(SharedString::from);
-	let effort = talk_effort(app, &raw).map(SharedString::from);
+	let model = chat_model_view(app, &raw).map(SharedString::from);
+	let effort = chat_effort_view(app, &raw).map(SharedString::from);
 	Ok(AskChatLoad { model, effort, lines, asks_date: asks, running, failure, desk })
 }
 

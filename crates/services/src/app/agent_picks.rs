@@ -59,7 +59,7 @@ pub(crate) fn usable_effort(effort: &str) -> bool {
 pub(super) fn saved_picks(raw: &Json, pick: Pick) -> Obj {
 	let mut saved = Obj::new();
 	for agent in FolderAgent::ALL {
-		if let Some(value) = raw[agent.name()].as_str().filter(|value| pick.usable(value)) {
+		if let Some(value) = raw[agent.name()].as_str().filter(|value| *value != DEFAULT_PICK && pick.usable(value)) {
 			saved.insert(agent.name(), value);
 		}
 	}
@@ -82,11 +82,26 @@ fn start_effort(app: &App, agent: FolderAgent) -> Option<String> {
 	start_pick(app, agent, Pick::Effort)
 }
 
+/// What a chat's own model or effort pick saves for the default, which a chat may pick over the
+/// learner's saved pick.
+pub(crate) const DEFAULT_PICK: &str = "default";
+
+/// A chat's own model pick: None when it has none and runs at the agent's saved model, Some(None)
+/// for the agent's own default.
+pub(crate) fn own_model(record: &Json) -> Option<Option<String>> {
+	let own = record["model"].as_str().filter(|model| usable_model(model))?;
+	Some((own != DEFAULT_PICK).then(|| own.to_owned()))
+}
+
+/// The text a chat's own model pick saves: the model's id, or the agent's own default for None.
+pub(crate) fn own_model_text(model: Option<&str>) -> &str {
+	model.filter(|model| *model != DEFAULT_PICK).unwrap_or(DEFAULT_PICK)
+}
+
 /// The model a chat's next reply runs on: its own pick when it was made on `agent`, else `start`,
 /// `agent`'s start model; None is the agent's own default.
 pub(crate) fn chat_model(record: &Json, agent: FolderAgent, start: Option<String>) -> Option<String> {
-	let own = record["model"].as_str().filter(|_| picked_on_agent(record, agent));
-	own.map(str::to_owned).or(start)
+	own_model(record).filter(|_| picked_on_agent(record, agent)).unwrap_or(start)
 }
 
 /// Whether the chat's own picks were made on `agent`: a pick made on the other agent names what
@@ -95,15 +110,11 @@ fn picked_on_agent(record: &Json, agent: FolderAgent) -> bool {
 	picked_on(record).is_none_or(|on| on == agent.name())
 }
 
-/// What a talk chat's own effort pick saves for the model's own default, which a chat may pick
-/// over the learner's saved effort.
-const DEFAULT_EFFORT: &str = "default";
-
-/// A talk chat's own effort pick, or one kept for the next new chat: None when it has none and
-/// runs at the saved effort, Some(None) for the model's own default.
-pub fn own_effort(record: &Json) -> Option<Option<String>> {
+/// A chat's own effort pick: None when it has none and runs at the saved effort, Some(None) for
+/// the model's own default.
+pub(crate) fn own_effort(record: &Json) -> Option<Option<String>> {
 	let own = record["effort"].as_str().filter(|effort| usable_effort(effort))?;
-	Some((own != DEFAULT_EFFORT).then(|| own.to_owned()))
+	Some((own != DEFAULT_PICK).then(|| own.to_owned()))
 }
 
 /// The effort a chat's next reply asks for: its own pick when it was made on `agent`, else
@@ -113,8 +124,20 @@ pub(crate) fn chat_effort(app: &App, record: &Json, agent: FolderAgent) -> Optio
 }
 
 /// The text a chat's own effort pick saves: the level, or the model's own default for None.
-pub fn own_effort_text(effort: Option<&str>) -> &str {
-	effort.unwrap_or(DEFAULT_EFFORT)
+pub(crate) fn own_effort_text(effort: Option<&str>) -> &str {
+	effort.filter(|effort| *effort != DEFAULT_PICK).unwrap_or(DEFAULT_PICK)
+}
+
+/// Updates `agent`'s saved default model under the state lock; None brings the agent's own
+/// default back.
+pub(crate) fn set_sticky_model(app: &App, agent: FolderAgent, model: Option<&str>) -> Result<(), String> {
+	write_picks(app, Pick::Model, &[(agent, model.filter(|m| *m != DEFAULT_PICK).map(str::to_owned))])
+}
+
+/// Updates `agent`'s saved default effort under the state lock; None brings the model's own
+/// default back.
+pub(crate) fn set_sticky_effort(app: &App, agent: FolderAgent, effort: Option<&str>) -> Result<(), String> {
+	write_picks(app, Pick::Effort, &[(agent, effort.filter(|e| *e != DEFAULT_PICK).map(str::to_owned))])
 }
 
 /// Takes `{claude?, codex?}`: each agent named gets its model, and
@@ -137,31 +160,34 @@ fn set_agent_picks(app: &App, given: &Json, pick: Pick) -> Result<Json, SetUpErr
 		let agent = FolderAgent::from_name(name).ok_or_else(shape)?;
 		match value {
 			Json::Null => changes.push((agent, None)),
+			Json::Str(value) if value == DEFAULT_PICK => changes.push((agent, None)),
 			Json::Str(value) if pick.usable(value) => changes.push((agent, Some(value.clone()))),
 			_ => return Err(shape()),
 		}
 	}
-	{
-		let _held = app.locks.lock(STATE);
-		let mut state = read_state(app);
-		let mut saved = match state.get(pick.key()) {
-			Some(Json::Obj(saved)) => saved.clone(),
-			_ => Obj::new(),
-		};
-		for (agent, value) in changes {
-			match value {
-				Some(value) => saved.insert(agent.name(), value),
-				None => saved.remove(agent.name()),
-			};
-		}
-		if saved.is_empty() {
-			state.remove(pick.key());
-		} else {
-			state.insert(pick.key(), Json::Obj(saved));
-		}
-		write_state(app, state).map_err(SetUpError::Disk)?;
-	}
+	write_picks(app, pick, &changes).map_err(SetUpError::Disk)?;
 	Ok(agent_folder_view(app))
+}
+
+fn write_picks(app: &App, pick: Pick, changes: &[(FolderAgent, Option<String>)]) -> Result<(), String> {
+	let _held = app.locks.lock(STATE);
+	let mut state = read_state(app);
+	let mut saved = match state.get(pick.key()) {
+		Some(Json::Obj(saved)) => saved.clone(),
+		_ => Obj::new(),
+	};
+	for (agent, value) in changes {
+		match value {
+			Some(value) => saved.insert(agent.name(), value.as_str()),
+			None => saved.remove(agent.name()),
+		};
+	}
+	if saved.is_empty() {
+		state.remove(pick.key());
+	} else {
+		state.insert(pick.key(), Json::Obj(saved));
+	}
+	write_state(app, state)
 }
 
 #[cfg(test)]
@@ -229,5 +255,15 @@ mod tests {
 		let picked_here = json!({ "effort": "low", "pickedOn": "claude", "agentSession": { "agent": "codex", "id": "t" } });
 		assert_eq!(effort(picked_here).as_deref(), Some("low"), "a pick made on this agent holds before its session moves");
 		assert_eq!(effort(json!({ "effort": "low", "pickedOn": "codex" })).as_deref(), Some("high"), "one made on the other agent does not");
+	}
+
+	#[test]
+	fn a_chats_own_model_wins_over_the_saved_one_including_an_explicit_default() {
+		let model = |record: Json| chat_model(&record, FolderAgent::Claude, Some("sonnet".to_owned()));
+		assert_eq!(model(json!({})).as_deref(), Some("sonnet"));
+		assert_eq!(model(json!({ "model": "opus" })).as_deref(), Some("opus"));
+		assert_eq!(model(json!({ "model": own_model_text(None) })), None, "the chat picked the agent's own default");
+		assert_eq!(own_model(&json!({ "model": "default" })), Some(None));
+		assert_eq!(model(json!({ "model": "gpt-6-luna", "pickedOn": "codex" })).as_deref(), Some("sonnet"));
 	}
 }

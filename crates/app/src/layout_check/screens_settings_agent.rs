@@ -15,7 +15,6 @@ use gs_base::config::Paths;
 use gs_base::ids;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, json};
-use gs_services::app::agent_models::Model;
 
 use super::rules::{self, Found};
 use super::{HEIGHT, WIDTHS, frames_asked_at_rest, settle};
@@ -34,7 +33,7 @@ use crate::pages::settings_teacher::SettingsTeacherPage;
 use crate::pages::settings_teaching::SettingsTeachingPage;
 use crate::records::feed::tests::RUNTIME;
 use crate::records::settings_agent::{
-	AgentCheckRow, AgentFailure, AgentFolderView, AgentHealthView, AgentLoginState, AgentModelsList, AgentUpdateState, PromptSegmentRecord, RememberedNoteRecord,
+	AgentCheckRow, AgentFailure, AgentFolderView, AgentHealthView, AgentLoginState, AgentUpdateState, PromptSegmentRecord, RememberedNoteRecord,
 	TeachingSettingsView, WebSearchRecord,
 };
 use crate::records::settings_plugins::{InstalledPluginRecord, InstalledPluginState, ListedPluginRecord, LoadedPlugin, PluginSettingKind, PluginSettingSpec, PluginSourceRecord};
@@ -168,19 +167,6 @@ pub(super) fn sample_folder() -> AgentFolderView {
 		picked_agent: Some(FolderAgent::Claude),
 		models: HashMap::from([("claude", "sonnet".to_owned())]),
 		efforts: HashMap::from([("claude", "high".to_owned())]),
-	}
-}
-
-pub(super) fn sample_models() -> AgentModelsList {
-	AgentModelsList {
-		agent: FolderAgent::Claude,
-		// Claude Code's list as the runtime reads it: its own default row, named for the model it
-		// runs, then its alias rows.
-		models: vec![
-			Model { id: "default".to_owned(), name: "Default (Opus 5.5)".to_owned(), default: true, efforts: ["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec(), default_effort: None },
-			Model { id: "sonnet".to_owned(), name: "Sonnet".to_owned(), default: false, efforts: ["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec(), default_effort: None },
-			Model { id: "haiku".to_owned(), name: "Haiku".to_owned(), default: false, efforts: Vec::new(), default_effort: None },
-		],
 	}
 }
 
@@ -354,7 +340,7 @@ fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 		harness.update(cx, |h, cx| {
 			h.tab = Tab::Teacher;
 			let setup = h.teacher.read(cx).agent_setup.clone();
-			setup.update(cx, |s, cx| s.set_fixture(Some(ready_health()), Some(sample_folder()), Some(sample_models()), None, cx));
+			setup.update(cx, |s, cx| s.set_fixture(Some(ready_health()), Some(sample_folder()), None, cx));
 			h.teacher.update(cx, |t, cx| t.set_command_editor_open(false, "", window, cx));
 			cx.notify();
 		});
@@ -364,7 +350,7 @@ fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 	if width == 1500. {
 		headless::picture(cx, window, "settings-teacher-1500");
 	}
-	check_effort_picker(cx, window, harness, width);
+	check_teacher_has_no_model_or_effort_rows(cx, window, width);
 
 	cx.update_window(window, |_, window, cx| {
 		harness.update(cx, |h, cx| {
@@ -373,7 +359,7 @@ fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 			login_h.checks[1].state = "failed".to_owned();
 			login_h.failing = Some(AgentFailure { check: "loggedIn".to_owned(), problem: "signedOut".to_owned(), reason: None, needs: None, link: None });
 			login_h.login = Some(AgentLoginState::Running { url: "https://claude.ai/login".to_owned(), code: true });
-			setup.update(cx, |s, cx| s.set_fixture(Some(login_h), Some(sample_folder()), None, None, cx));
+			setup.update(cx, |s, cx| s.set_fixture(Some(login_h), Some(sample_folder()), None, cx));
 			h.teacher.update(cx, |t, cx| t.set_command_editor_open(true, "claude --model sonnet", window, cx));
 			cx.notify();
 		});
@@ -388,7 +374,7 @@ fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 			old_h.checks[0].state = "failed".to_owned();
 			old_h.failing = Some(AgentFailure { check: "upToDate".to_owned(), problem: "tooOld".to_owned(), reason: None, needs: Some("2.1.0".to_owned()), link: None });
 			let failed_update = AgentUpdateState { state: "failed".to_owned(), line: Some("Permission denied".to_owned()), command: "npm install -g @anthropic-ai/claude-code".to_owned() };
-			h.compact_agent.update(cx, |s, cx| s.set_fixture(Some(old_h), Some(sample_folder()), None, Some(failed_update), cx));
+			h.compact_agent.update(cx, |s, cx| s.set_fixture(Some(old_h), Some(sample_folder()), Some(failed_update), cx));
 			cx.notify();
 		});
 	})
@@ -396,49 +382,16 @@ fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 	check_harness_rules(cx, window, "agent-compact-failed-update", width);
 }
 
-/// The Model picker lists one Default row, which names the model it runs, then the models; Claude
-/// Code's own `default` row is that Default row, not a second one.
-fn check_model_picker(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-	super::click_and_settle(cx, window, ctl("agent", "model"));
-	let rows = cx
-		.update_window(window, |_, window, _| {
-			let names = window.elements().into_iter().filter_map(|element| element.path().last().cloned());
-			names.filter_map(|id| match id {
-				gpui_kit::ElementId::Name(name) if name.starts_with("ctl:menu:model-") => Some(name.to_string()),
-				_ => None,
-			}).collect::<Vec<_>>()
-		})
-		.unwrap();
-	assert_eq!(rows, ["ctl:menu:model-default", "ctl:menu:model-sonnet", "ctl:menu:model-haiku"], "one Default row, then the models");
-	headless::picture(cx, window, "settings-teacher-model-open-1500");
-	super::click_and_settle(cx, window, ctl("agent", "model"));
-}
-
-/// The Effort picker sits under Model, opens like it, and is gone for a model that takes no effort.
-fn check_effort_picker(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, width: f32) {
+/// Settings › Teacher keeps agent selection, health checks, teacher name, folder, and start
+/// command, while Model and Effort live in Ask and lessons instead.
+fn check_teacher_has_no_model_or_effort_rows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, width: f32) {
 	let shows = |cx: &mut HeadlessAppContext, id: gpui_kit::ElementId| cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap();
-	let top = |cx: &mut HeadlessAppContext, thing: &str| cx.update_window(window, |_, window, _| window.find(ctl("agent", thing)).bounds().top()).unwrap();
-	assert!(shows(cx, ctl("agent", "effort")), "the Effort picker shows for a model with effort levels at {width}");
-	assert!(top(cx, "effort") > top(cx, "model"), "Effort sits under Model at {width}");
-	if width == 1500. {
-		check_model_picker(cx, window);
-		super::click_and_settle(cx, window, ctl("agent", "effort"));
-		assert!(shows(cx, reg("menu:agent-effort")), "the Effort picker opens its list");
-		headless::picture(cx, window, "settings-teacher-effort-open-1500");
-		super::click_and_settle(cx, window, ctl("agent", "effort"));
-	}
-	cx.update_window(window, |_, _, cx| {
-		harness.update(cx, |h, cx| {
-			let setup = h.teacher.read(cx).agent_setup.clone();
-			let mut folder = sample_folder();
-			folder.models.insert("claude", "haiku".to_owned());
-			setup.update(cx, |s, cx| s.set_fixture(Some(ready_health()), Some(folder), Some(sample_models()), None, cx));
-			cx.notify();
-		});
-	})
-	.unwrap();
-	settle(cx, window);
-	assert!(!shows(cx, ctl("agent", "effort")), "a model that takes no effort has no Effort picker at {width}");
+	assert!(shows(cx, ctl("agent", "pick-claude")), "Claude Code switcher shows at {width}");
+	assert!(shows(cx, ctl("agent", "pick-codex")), "Codex switcher shows at {width}");
+	assert!(shows(cx, ctl("settings-teacher", "name")), "Teacher name shows at {width}");
+	assert!(shows(cx, ctl("settings-teacher", "change-folder")), "godspeed folder shows at {width}");
+	assert!(!shows(cx, ctl("agent", "model")), "Settings › Teacher must not show Model at {width}");
+	assert!(!shows(cx, ctl("agent", "effort")), "Settings › Teacher must not show Effort at {width}");
 }
 
 fn check_teaching_and_plugins(cx: &mut HeadlessAppContext, window: AnyWindowHandle, harness: &Entity<SettingsHarness>, width: f32) {

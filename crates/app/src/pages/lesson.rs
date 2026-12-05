@@ -28,6 +28,7 @@ use crate::kit::lesson::review::FromEarlierRow;
 use crate::kit::pan_zoom::FitView;
 use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
+use crate::records::agent_models::AgentModels;
 use crate::records::feed::{Feed, Snapshot};
 use crate::records::lesson::{ApprovalItem, LessonLoad, LessonRecord, LiveWork, PendingQuestion, StepJump};
 use crate::records::lesson_items::{AnsweredRecord, ConcludedRecord, FigureData};
@@ -173,6 +174,10 @@ pub(crate) struct LessonPage {
 	pub(crate) title: SharedString,
 	pub(crate) space: Option<SharedString>,
 	pub(crate) deadline_id: Option<SharedString>,
+	/// The model the lesson's next reply runs on; None is the agent's own default.
+	pub(crate) chat_model: Option<SharedString>,
+	/// The reasoning effort the lesson's next reply asks for; None is the model's own default.
+	pub(crate) chat_effort: Option<SharedString>,
 	/// What the go-ahead key says depends on these, from the record.
 	pub(crate) kind: ChatKind,
 	pub(super) teacher_spoke: bool,
@@ -256,6 +261,8 @@ impl LessonPage {
 			title: SharedString::from("Lesson"),
 			space: None,
 			deadline_id: None,
+			chat_model: None,
+			chat_effort: None,
 			kind: ChatKind::Study,
 			teacher_spoke: false,
 			posed_problem: false,
@@ -402,6 +409,9 @@ impl LessonPage {
 		self.title = SharedString::from("Lesson");
 		self.space = space;
 		self.deadline_id = None;
+		let defaults = self.feed.read(cx).data().models.clone();
+		self.chat_model = defaults.default_model;
+		self.chat_effort = defaults.default_effort;
 		self.plan_steps.clear();
 		self.plan_jumps.clear();
 		self.plan_visited.clear();
@@ -447,6 +457,8 @@ impl LessonPage {
 
 	/// Applies a loaded snapshot of a persisted lesson and its live work.
 	pub(super) fn apply_load(&mut self, load: LessonLoad, cx: &mut Context<Self>) {
+		self.chat_model = load.model;
+		self.chat_effort = load.effort;
 		self.failure = load.failure;
 		// The open problem first, so the record's go-ahead and box words read the current one.
 		self.apply_extras(load.extras, false, cx);
@@ -619,11 +631,12 @@ pub(crate) struct LessonModel {
 	pub(crate) space: Option<crate::pages::home::SpaceRef>,
 	pub(crate) activity_open: bool,
 	pub(crate) dock_width: Option<f32>,
+	pub(crate) agent_models: AgentModels,
 }
 
 impl LessonModel {
 	pub(crate) fn new(data: &Snapshot, space: Option<&SharedString>, frame: Entity<Frame>, page: Entity<LessonPage>, activity_open: bool, dock_width: Option<f32>) -> LessonModel {
 		let space = space.and_then(|id| data.spaces.ready()?.iter().find(|each| &each.id == id)).map(crate::pages::home::SpaceRef::of);
-		LessonModel { frame, page, teacher: data.teacher_name(), space, activity_open, dock_width }
+		LessonModel { frame, page, teacher: data.teacher_name(), space, activity_open, dock_width, agent_models: data.models.clone() }
 	}
 }

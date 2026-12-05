@@ -88,6 +88,7 @@ To add a row:
 | Open a cheat sheet | Deadline, a lesson | `ctl:deadlines:sheet-<id>` | `screens_deadlines.rs` | learner | `Place::CheatSheet` |
 | Cheat sheet beside a lesson | Lesson | `reg:lesson:sheet-panel` | `screens_lesson_panels.rs` | learner |  |
 | Write to the teacher in a lesson, in the writing row at the lesson sheet's foot: a question, or while it writes, what to focus on, with Stop at the row's end | Lesson | `ctl:lesson:writing` | `lesson_keys.rs` | learner |  |
+| A lesson's model and effort, in the writing row | Lesson | `ctl:lesson:model` | `lesson_keys.rs` | learner |  |
 | The desk: while the teacher works on a reply, in the lesson text with no box, one sentence on what it does, its steps (its own web searches and file reads too) and the page of the file it reads as a sheet of paper, with no paper of its own while the open problem's sheet is on the page; its steps stay until the reply is finished, and in a wide window the page lies under the words at the left while the steps rest on the writing row at the right | Lesson | `reg:lesson:desk-paper` | `screens_live_lesson.rs` | learner |  |
 | The teacher's reply, written into the lesson as it comes (and a Start key on a never-started lesson) | Lesson | `ctl:lesson:next` | `screens_approvals.rs` | learner |  |
 | Allow, Deny or steer what the teacher wants to run (a command, a file change, a web page, or a proposed workspace plan), on a card on the desk, or under a cheat sheet's working line while the teacher works on it | Lesson; Cheat sheet; Ask | `ctl:lesson:allow` | `lesson_keys.rs` | teacher | `propose_plan` |
@@ -109,7 +110,7 @@ To add a row:
 | Teacher's strip, which opens and closes the teacher's panel and says when the teacher needs you | Right edge | `ctl:nav:teacher` | `reach.rs` | learner |  |
 | Ask page: the teacher's chats, one page for a new chat and for each | Ask, after Home in the top bar | `ctl:nav:ask` | `reach.rs` | learner | `Place::Ask` |
 | Chat with the teacher outside lessons: its reply written as it comes, its steps and Allow cards in the chat, Stop by Send | Ask | `ctl:ask:send` | `screens_ask.rs` | learner |  |
-| A chat's model, by Send | Ask | `ctl:ask:model` | `screens_ask.rs` | learner |  |
+| A chat's model and effort, by Send | Ask | `ctl:ask:model` | `screens_ask.rs` | learner |  |
 | A chat's space: picked for a new chat in its writing box, shown as a square on each chat row, and named under each Try asking idea | Ask | `ctl:ask:space` | `screens_ask.rs` | learner |  |
 | The teacher's panel: Activity on every page (with Waiting for you at the top for locally detected file and space updates), with the teacher's name or Working and the Follow key above it, never a chat or a box | Teacher's panel, opened from the strip | `reg:activity:list` | `screens_activity.rs` | learner |  |
 | You asked: the lines a page key handed the teacher, each with its steps while it works, a Stop, and Answer or Read once it needs you or has replied | Teacher's panel, Activity | `reg:activity:asked` | `screens_activity.rs` | learner |  |
@@ -124,8 +125,7 @@ To add a row:
 | Notes in Obsidian or a notes folder | Settings, General; Progress; lesson end; Graph | `ctl:settings:vault-other` | `screens_settings.rs` | teacher | `write_vault_note`, `search_vault` |
 | Add a remembered note | Settings, Teaching | none: only the teacher adds one; you can only delete | `screens_settings_agent.rs` | teacher | `remember` |
 | Settings | Menu | `ctl:menu:settings` | `reach.rs` | learner | `Place::Settings`, `open-settings` |
-| Pick the teacher's agent and model, and see whether it can teach | Settings, Teacher; onboarding | `reg:agent:card` | `screens_settings_agent.rs` | learner |  |
-| How hard the teacher thinks (effort): picked under Model for lessons and new chats, and for one chat in its model list by Send; only the levels the model offers, Default when none is picked | Settings, Teacher; Ask | `reg:agent:card` | `screens_settings_agent.rs` | learner |  |
+| Pick the teacher's agent, and see whether it can teach | Settings, Teacher; onboarding | `reg:agent:card` | `screens_settings_agent.rs` | learner |  |
 | While the agent can't run, the Ask page's writing row says why, with the key that fixes it and the other agent | Ask | `reg:ask:setup-foot` | `screens_ask.rs` | learner |  |
 | Log in to the agent | Settings, Teacher, and the card wherever it shows | `ctl:agent:account-key-0` | `screens_settings_agent.rs` | learner |  |
 | Update the agent | Settings, Teacher, and the card wherever it shows | `ctl:agent:version-key-0` | `screens_settings_agent.rs` | learner |  |

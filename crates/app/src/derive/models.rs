@@ -1,11 +1,11 @@
-//! The teacher's model as Settings › Teacher's model picker and Ask's model key show it. Both read
-//! a saved model through `Model::find`, as the Effort pickers do, so a saved model the agent does
-//! not list shows as its own id everywhere, with no effort levels: that id is what runs.
+//! The teacher's model as Ask's and a lesson's model key show it. Both read a saved model through
+//! `Model::find`, as effort choices do, so a saved model the agent does not list shows as its own
+//! id everywhere, with no effort levels: that id is what runs.
 
 use gpui_kit::SharedString;
 use gs_services::app::agent_models::Model;
 
-/// One choice in Settings' model picker; `model` None is the agent's own default.
+/// One choice in the model menu; `model` None is the agent's own default.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ModelChoice {
 	pub(crate) model: Option<String>,

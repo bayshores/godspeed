@@ -85,13 +85,7 @@ fn seed_all_five_settings_tabs(cx: &mut HeadlessAppContext, window: AnyWindowHan
 		};
 		let setup = teacher.read(cx).agent_setup.clone();
 		setup.update(cx, |s, cx| {
-			s.set_fixture(
-				Some(screens_settings_agent::ready_health()),
-				Some(screens_settings_agent::sample_folder()),
-				Some(screens_settings_agent::sample_models()),
-				None,
-				cx,
-			);
+			s.set_fixture(Some(screens_settings_agent::ready_health()), Some(screens_settings_agent::sample_folder()), None, cx);
 		});
 		teacher.update(cx, |t, cx| t.set_command_editor_open(false, "", window, cx));
 		teaching.update(cx, |p, cx| p.set_fixture("facts", t_settings, t_segments, t_notes, t_search, cx));
@@ -122,18 +116,21 @@ fn check_onboarding_flow(cx: &mut HeadlessAppContext, window: AnyWindowHandle, f
 	cx.update_window(window, |_, _, cx| {
 		let setup = onboarding.read(cx).agent_setup.clone();
 		setup.update(cx, |s, cx| {
-			s.set_fixture(
-				Some(screens_settings_agent::ready_health()),
-				Some(screens_settings_agent::sample_folder()),
-				Some(screens_settings_agent::sample_models()),
-				None,
-				cx,
-			);
+			s.set_fixture(Some(screens_settings_agent::ready_health()), Some(screens_settings_agent::sample_folder()), None, cx);
 		});
 	})
 	.unwrap();
 	check_window_rules(cx, window, "onboarding-teacher", width);
-	if pictures && (width - 1500.).abs() < 1. {
+	assert!(
+		cx.update_window(window, |_, window, _| {
+			window.try_find(ctl("agent", "pick-claude")).is_some()
+				&& window.try_find(ctl("agent", "model")).is_none()
+				&& window.try_find(ctl("agent", "effort")).is_none()
+		})
+		.unwrap(),
+		"Onboarding step 1 must show agent switcher without Model or Effort at {width}"
+	);
+	if (width - 1500.).abs() < 1. {
 		headless::picture(cx, window, "first-run-onboarding-teacher-1500");
 	}
 
@@ -169,7 +166,7 @@ fn check_onboarding_flow(cx: &mut HeadlessAppContext, window: AnyWindowHandle, f
 	assert_eq!(cx.update(|cx| onboarding.read(cx).step), OnboardingStep::Done);
 	cx.update_window(window, |_, _, cx| {
 		let setup = onboarding.read(cx).agent_setup.clone();
-		setup.update(cx, |s, cx| s.set_fixture(Some(unready_health()), Some(screens_settings_agent::sample_folder()), None, None, cx));
+		setup.update(cx, |s, cx| s.set_fixture(Some(unready_health()), Some(screens_settings_agent::sample_folder()), None, cx));
 	})
 	.unwrap();
 	check_window_rules(cx, window, "onboarding-done-almost", width);
@@ -177,13 +174,7 @@ fn check_onboarding_flow(cx: &mut HeadlessAppContext, window: AnyWindowHandle, f
 	cx.update_window(window, |_, _, cx| {
 		let setup = onboarding.read(cx).agent_setup.clone();
 		setup.update(cx, |s, cx| {
-			s.set_fixture(
-				Some(screens_settings_agent::ready_health()),
-				Some(screens_settings_agent::sample_folder()),
-				Some(screens_settings_agent::sample_models()),
-				None,
-				cx,
-			);
+			s.set_fixture(Some(screens_settings_agent::ready_health()), Some(screens_settings_agent::sample_folder()), None, cx);
 		});
 	})
 	.unwrap();
@@ -305,13 +296,15 @@ fn check_five_settings_tabs(
 			// Verify AgentSetupState updates propagate through SettingsTeacherPage -> SettingsPage -> Frame.
 			cx.update_window(window, |_, _, cx| {
 				let setup = frame.read(cx).settings().read(cx).teacher.read(cx).agent_setup.clone();
-				setup.update(cx, |s, cx| s.set_fixture(Some(unready_health()), Some(screens_settings_agent::sample_folder()), None, None, cx));
+				setup.update(cx, |s, cx| s.set_fixture(Some(unready_health()), Some(screens_settings_agent::sample_folder()), None, cx));
 			})
 			.unwrap();
 			settle(cx, window);
 			assert!(
 				cx.update_window(window, |_, window, _| {
-					window.try_find(ctl("agent", "account-key-0")).is_some() && window.try_find(ctl("agent", "model")).is_none()
+					window.try_find(ctl("agent", "account-key-0")).is_some()
+						&& window.try_find(ctl("agent", "model")).is_none()
+						&& window.try_find(ctl("agent", "effort")).is_none()
 				})
 				.unwrap(),
 				"Settings Teacher must re-render automatically when AgentSetupState updates at {width}"
@@ -319,17 +312,18 @@ fn check_five_settings_tabs(
 			cx.update_window(window, |_, _, cx| {
 				let setup = frame.read(cx).settings().read(cx).teacher.read(cx).agent_setup.clone();
 				setup.update(cx, |s, cx| {
-					s.set_fixture(
-						Some(screens_settings_agent::ready_health()),
-						Some(screens_settings_agent::sample_folder()),
-						Some(screens_settings_agent::sample_models()),
-						None,
-						cx,
-					);
+					s.set_fixture(Some(screens_settings_agent::ready_health()), Some(screens_settings_agent::sample_folder()), None, cx);
 				});
 			})
 			.unwrap();
 			settle(cx, window);
+			assert!(
+				cx.update_window(window, |_, window, _| {
+					window.try_find(ctl("agent", "model")).is_none() && window.try_find(ctl("agent", "effort")).is_none()
+				})
+				.unwrap(),
+				"Settings Teacher keeps Model and Effort hidden even when ready at {width}"
+			);
 		}
 	}
 }

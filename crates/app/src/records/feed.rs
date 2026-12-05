@@ -15,6 +15,7 @@ use gs_base::tasks;
 use gs_core::records::settings::DEFAULT_TEACHER_NAME;
 
 use super::Read;
+use super::agent_models::{AgentModels, ModelsCache};
 use super::deadlines::Deadlines;
 use super::feed_read::{failed, no_space_progress, progress_read, read_sound_settings, space_progress, spaces_with_found};
 use super::progress::SpaceProgress;
@@ -26,7 +27,15 @@ use crate::motion::moment::Moment;
 use crate::sound::SoundSettings;
 
 /// The events after which some read is out of date.
-const CHANGES: &[EventKind] = &[EventKind::SpacesChanged, EventKind::RecordChanged, EventKind::ChatsChanged, EventKind::FilesAdded, EventKind::FilesRemoved, EventKind::VaultNotesChanged];
+const CHANGES: &[EventKind] = &[
+	EventKind::SpacesChanged,
+	EventKind::RecordChanged,
+	EventKind::ChatsChanged,
+	EventKind::FilesAdded,
+	EventKind::FilesRemoved,
+	EventKind::VaultNotesChanged,
+	EventKind::AgentHealth,
+];
 
 /// Per-domain version counters so pages invalidate only when the slice of `Feed` they read changes.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -36,6 +45,7 @@ pub(crate) struct FeedVersions {
 	pub(crate) progress: u64,
 	pub(crate) lessons: u64,
 	pub(crate) teacher: u64,
+	pub(crate) models: u64,
 }
 
 /// What the feed holds, as the pages read it.
@@ -52,12 +62,23 @@ pub(crate) struct Snapshot {
 	pub(crate) sounds: SoundSettings,
 	/// Every lesson's summary, newest activity first.
 	pub(crate) lessons: Read<Vec<LessonSummary>>,
+	/// The active agent's cached models and sticky defaults.
+	pub(crate) models: AgentModels,
 }
 
 impl Snapshot {
 	/// Nothing read yet, every read begun at `since`.
 	pub(crate) fn waiting(since: Instant) -> Snapshot {
-		Snapshot { spaces: Read::Waiting { since }, deadlines: Read::Waiting { since }, progress: HashMap::new(), no_space: Read::Waiting { since }, teacher: Read::Waiting { since }, sounds: SoundSettings::default(), lessons: Read::Waiting { since } }
+		Snapshot {
+			spaces: Read::Waiting { since },
+			deadlines: Read::Waiting { since },
+			progress: HashMap::new(),
+			no_space: Read::Waiting { since },
+			teacher: Read::Waiting { since },
+			sounds: SoundSettings::default(),
+			lessons: Read::Waiting { since },
+			models: AgentModels::default(),
+		}
 	}
 
 	/// The teacher's name; the services' usual one while it is read, so no line names nobody.
@@ -78,8 +99,8 @@ pub(crate) enum Moved {
 
 pub(crate) struct Feed {
 	/// None for a fixed feed in a test.
-	app: Option<Arc<gs_services::App>>,
-	data: Snapshot,
+	pub(super) app: Option<Arc<gs_services::App>>,
+	pub(super) data: Snapshot,
 	/// The deadlines as last read, before the ticks are laid over them.
 	read_deadlines: Option<Deadlines>,
 	/// How many reads of the deadlines have begun, which the ticks are settled by.
@@ -95,7 +116,8 @@ pub(crate) struct Feed {
 	spaces_notify_through: u64,
 	/// True once the initial spaces load has seeded `read_progress`.
 	progress_seeded: bool,
-	versions: FeedVersions,
+	pub(super) versions: FeedVersions,
+	pub(super) models_cache: ModelsCache,
 	reading_deadlines: Task<()>,
 	reading_teacher: Task<()>,
 	reading_lessons: Task<()>,
@@ -142,6 +164,7 @@ impl Feed {
 			spaces_notify_through: 0,
 			progress_seeded: false,
 			versions: FeedVersions::default(),
+			models_cache: ModelsCache::idle(),
 			reading_deadlines: idle(),
 			reading_teacher: idle(),
 			reading_lessons: idle(),
@@ -161,6 +184,11 @@ impl Feed {
 
 	pub(crate) fn versions(&self) -> FeedVersions {
 		self.versions
+	}
+
+	pub(super) fn bump_models(&mut self, cx: &mut Context<Self>) {
+		bump(&mut self.versions.models);
+		cx.notify();
 	}
 
 	/// "Mark done", or with `done` false "Undo": shown at once, and saved as the deadline's own
@@ -376,6 +404,7 @@ impl Feed {
 				Some(space) => self.read_space_progress(space, cx),
 				None => self.read_progress(cx),
 			},
+			EventKind::AgentHealth => self.sync_agent_models(cx),
 			_ => self.read_progress(cx),
 		}
 	}

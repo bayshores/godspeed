@@ -30,6 +30,7 @@ use crate::app::agents::use_runtime;
 use crate::app::test_support::scratch_dir;
 use crate::jobs::steer_live_chat;
 use crate::spaces::{add_file_from_path, write_agent_file};
+use crate::talk::set_chat_model;
 
 const CURVE: &str = "| lambda | error |\n|---|---|\n| 0.1 | 9 |\n| 1 | 4 |\n| 10 | 6 |";
 const QUESTIONS: &str = "1. What is the score?\n2. Which lambda wins?";
@@ -444,6 +445,39 @@ async fn a_codex_thread_runs_at_its_models_default_effort_when_none_is_saved() {
 	let sent = |field: &str| fx.requests("turn/start").iter().map(|start| start["params"][field].clone()).collect::<Vec<_>>();
 	assert_eq!(sent("model"), [Json::Null, Json::Null, json!("gpt-6-luna"), Json::Null]);
 	assert_eq!(sent("effort"), [json!("medium"), Json::Null, Json::Null, Json::Null], "gpt-6-luna offers no levels");
+}
+
+/// Switching a kept live lesson session back to Default calls set_model on the live session on
+/// both Claude Code (`"default"`) and Codex (the agent's default model id, with its default effort).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kept_lesson_session_resets_back_to_default_on_claude_and_codex() {
+	let turns = || ["One.", "Two.", "Three."].map(|words| vec![text(words)]).to_vec();
+
+	let claude = lesson("session-reset-claude", None, turns());
+	set_chat_model(&claude.app, &claude.chat_id, Some("sonnet")).unwrap();
+	claude.say("Start").await;
+	claude.settled().await;
+	set_chat_model(&claude.app, &claude.chat_id, None).unwrap();
+	claude.say("Back to default").await;
+	claude.settled().await;
+	claude.say("Stay on default").await;
+	claude.settled().await;
+	assert_eq!(claude.sent("open").len(), 1);
+	assert_eq!(claude.sent("model").iter().map(|m| m["model"].clone()).collect::<Vec<_>>(), [json!("default")]);
+
+	let codex = lesson_on("session-reset-codex", None, turns(), FakeAgent::codex_runtime);
+	set_chat_model(&codex.app, &codex.chat_id, Some("gpt-6-luna")).unwrap();
+	codex.say("Start").await;
+	codex.settled().await;
+	set_chat_model(&codex.app, &codex.chat_id, None).unwrap();
+	codex.say("Back to default").await;
+	codex.settled().await;
+	codex.say("Stay on default").await;
+	codex.settled().await;
+	assert_eq!(codex.requests("thread/start").len(), 1);
+	let sent = |field: &str| codex.requests("turn/start").iter().map(|start| start["params"][field].clone()).collect::<Vec<_>>();
+	assert_eq!(sent("model"), [Json::Null, json!("gpt-6.1-sol"), Json::Null]);
+	assert_eq!(sent("effort"), [Json::Null, json!("medium"), Json::Null]);
 }
 
 /// Try again after a failed reply runs on from the record on a new session: the agent hears the

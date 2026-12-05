@@ -93,7 +93,7 @@ pub(crate) struct ViewState {
 	pub(crate) follow: bool,
 	pub(crate) text_size: f32,
 	/// Views the learner picked, under the keys below: a space's Files view and open folders, a
-	/// lesson's panel, the plan row open, the mock code language and the next Ask chat's model.
+	/// lesson's panel, the plan row open, and the mock code language.
 	pub(crate) kept: BTreeMap<String, Json>,
 }
 
@@ -332,7 +332,6 @@ impl ViewStateStore {
 /// The keys of the views kept in `ViewState::kept`.
 pub(crate) const PLAN_OPEN_KEY: &str = "plan-open";
 pub(crate) const MOCK_LANGUAGE_KEY: &str = "mock-language";
-pub(crate) const NEXT_CHAT_KEY: &str = "ask-next-model";
 
 pub(crate) fn files_view_key(space_id: &str) -> String {
 	format!("files-view:{space_id}")

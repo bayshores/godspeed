@@ -88,10 +88,18 @@ pub(crate) fn menu_lazy<T: Trigger>(
 	menu_with_lazy(id.into(), trigger, anchor, build_items, MenuKind::Plain, window, cx)
 }
 
-/// A menu like `menu` whose rows from the one at `heading.0` on are a group under the quiet word
+/// A menu like `menu_lazy` whose rows from `heading.0` on are a group under the quiet word
 /// `heading.1`, which is not a row: the keys and the highlight pass over it.
-pub(crate) fn menu_headed<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, heading: (usize, SharedString), window: &mut Window, cx: &mut App) -> AnyElement {
-	menu_with_lazy(id.into(), trigger, anchor, move || items, MenuKind::Headed(heading.0, heading.1), window, cx)
+pub(crate) fn menu_headed_lazy<T: Trigger>(
+	id: impl Into<SharedString>,
+	trigger: T,
+	anchor: Anchor,
+	build_items: impl FnOnce() -> Vec<MenuItem>,
+	heading: (usize, SharedString),
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	menu_with_lazy(id.into(), trigger, anchor, build_items, MenuKind::Headed(heading.0, heading.1), window, cx)
 }
 
 /// A menu hanging from a key in a bar, its rows arriving after it, top first.
