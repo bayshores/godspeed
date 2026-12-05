@@ -4,8 +4,11 @@
 //! Deadlines week sheet beside Your spaces sheet at equal height, and Continue beside Work on next
 //! at equal height.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, IntoElement, Pixels, TestSupportExt as _, Window, div, px};
@@ -109,7 +112,7 @@ pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut 
 
 	let sync_band = model.sync_band.as_ref().and_then(|band| sync_band_sheet(band, page_w, &model.frame, window, cx));
 	let content = match sync_band {
-		Some(band_el) => v_flex().w_full().gap(px(24.)).child(band_el).child(body).into_any_element(),
+		Some(band_el) => v_flex().w_full().child(band_el).child(body).into_any_element(),
 		None => body,
 	};
 
@@ -179,18 +182,23 @@ fn sync_count_block(band: &HomeSyncBand, narrow: bool, cx: &App) -> AnyElement {
 	}
 }
 
-fn sync_band_sheet(band: &HomeSyncBand, page_w: Pixels, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> Option<AnyElement> {
-	let (op, dy, leaving) = match band.leaving {
+fn sync_band_sheet(band: &HomeSyncBand, page_w: Pixels, frame: &Entity<Frame>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let full_h = window
+		.use_keyed_state("home:sync-band-h", cx, |_, _| Rc::new(Cell::new(None::<Pixels>)))
+		.read(cx)
+		.clone();
+	let (op, collapse, leaving) = match band.leaving {
 		Some(at) => {
 			let pop = cx.look().moves.pop;
 			let tone = at.at(pop.leave, Duration::ZERO, Travel::Tone, window, cx);
-			if tone >= 1. {
+			let place = at.at(pop.leave, Duration::ZERO, Travel::Place, window, cx);
+			// Collapse immediately once layout travel finishes (which is instant under reduced motion).
+			if place >= 1. || tone >= 1. {
 				return None;
 			}
-			let place = at.at(pop.leave, Duration::ZERO, Travel::Place, window, cx);
-			(1. - tone, -pop.travel * place, true)
+			(1. - tone, Some(1. - place), true)
 		}
-		None => (1., px(0.), false),
+		None => (1., None, false),
 	};
 	let narrow = page_w < CARD_STRIP_BELOW;
 	let tokens = &cx.look().tokens;
@@ -219,13 +227,28 @@ fn sync_band_sheet(band: &HomeSyncBand, page_w: Pixels, frame: &Entity<Frame>, w
 		h_flex().flex_1().min_w_0().items_center().gap(px(20.)).px(px(24.)).py(px(16.)).child(mid).child(acts).into_any_element()
 	};
 
-	let base = sheet(None, cx).id(reg("home:sync-band")).w_full().overflow_hidden().relative().top(dy).opacity(op);
-	let el = if narrow {
-		base.flex().flex_col().child(count_block).child(body).test_support().into_any_element()
+	let base = sheet(None, cx).w_full().overflow_hidden();
+	let card_el = if narrow {
+		base.flex().flex_col().child(count_block).child(body).into_any_element()
 	} else {
-		base.flex().flex_row().items_stretch().child(count_block).child(body).test_support().into_any_element()
+		base.flex().flex_row().items_stretch().child(count_block).child(body).into_any_element()
 	};
-	Some(el)
+	let inner = div()
+		.w_full()
+		.pb(px(24.))
+		.child(card_el)
+		.when(!leaving, |el| {
+			let measure = full_h.clone();
+			el.on_prepaint(move |bounds, _, _| measure.set(Some(bounds.size.height)))
+		});
+	let wrap = match collapse {
+		Some(share) => {
+			let h = full_h.get().unwrap_or(px(112.)) * share;
+			div().id(reg("home:sync-band")).w_full().h(h).overflow_hidden().opacity(op).child(inner).test_support()
+		}
+		None => div().id(reg("home:sync-band")).w_full().child(inner).test_support(),
+	};
+	Some(wrap.into_any_element())
 }
 
 fn with_data_body(model: &HomeModel, width: Width, page_w: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {

@@ -187,8 +187,10 @@ pub(super) fn sync_word(parts: &FrameParts, compact: bool, _window: &Window, cx:
 		.px(if compact { px(7.) } else { px(10.) })
 		.gap(px(6.))
 		.corner(px(0.))
-		.selected(open)
-		.tip("Sync files across spaces");
+		.selected(open);
+	if !open {
+		key = key.tip("Sync files across spaces");
+	}
 	if count > 0 {
 		key = key.child(div().size(px(8.)).flex_none().bg(accent));
 	}

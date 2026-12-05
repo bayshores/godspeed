@@ -162,17 +162,39 @@ fn check_home_sync_band_and_dismissal() {
 		}
 	}
 
-	// Render 1440px Ink dark screenshot of Home with the sync band, then verify smooth Later dismissal.
+	// Render 1440px Ink dark screenshot of Home with the sync band, then verify smooth height-collapsing Later dismissal.
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
 	seed_overview(&mut cx, window, &frame, mixed_sync_overview());
 	headless::picture(&mut cx, window, "sync-home-ink-1440");
 
+	let (full_h, band_top_before) = cx
+		.update_window(window, |_, window, _| (window.find(reg("home:sync-band")).bounds().size.height, window.find(reg("home:band")).bounds().top()))
+		.unwrap();
 	cx.update_window(window, |_, window, cx| window.click(ctl("home", "sync-later"), cx)).unwrap();
-	cx.background_executor.advance_clock(Duration::from_millis(50));
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("home:sync-band")).is_some()).unwrap(), "sync band popped away before its 110 ms leave finished");
+	cx.background_executor.advance_clock(Duration::from_millis(55));
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	let (mid_h, band_top_mid) = cx
+		.update_window(window, |_, window, _| (window.find(reg("home:sync-band")).bounds().size.height, window.find(reg("home:band")).bounds().top()))
+		.unwrap();
+	headless::picture(&mut cx, window, "sync-home-dismiss-mid-1440");
+	assert!(mid_h > px(10.) && mid_h < full_h - px(10.), "expected mid-dismissal height strictly between 10 and full ({mid_h:?} vs {full_h:?})");
+	assert!(band_top_mid < band_top_before - px(10.), "expected Home cards below sync band to glide upward during dismissal ({band_top_mid:?} vs {band_top_before:?})");
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("home:sync-band")).is_none()).unwrap(), "Later did not dismiss Home sync band");
+	let band_top_after = cx.update_window(window, |_, window, _| window.find(reg("home:band")).bounds().top()).unwrap();
+	assert!((f32::from(band_top_after) - f32::from(band_top_before - full_h)).abs() <= 2., "Home cards jumped unexpectedly after collapse ({band_top_after:?} vs {:?})", band_top_before - full_h);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Home asks frames at rest after sync band collapse");
+
+	// Under reduced motion, Later collapses the Home sync band immediately without sliding cards.
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
+	cx.update(|cx| cx.set_reduce_motion(true));
+	seed_overview(&mut cx, window, &frame, mixed_sync_overview());
+	cx.update_window(window, |_, window, cx| window.click(ctl("home", "sync-later"), cx)).unwrap();
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("home:sync-band")).is_none()).unwrap(), "reduced-motion Later should collapse immediately");
+	settle(&mut cx, window);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "reduced-motion Home asks frames at rest after collapse");
 }
 
 fn check_sync_dialog_widths_themes_and_selection() {
@@ -238,15 +260,20 @@ fn check_sync_dialog_widths_themes_and_selection() {
 	click_and_settle(&mut cx, window, ctl("home", "sync-review"));
 	check_overlay(&mut cx, window, "reg:dialog:sync-files", "Sync dialog opened from Home Review");
 
-	// Uncheck one file (partial), click space checkbox to re-check all, click again to uncheck all
-	// (hiding Keep searchable), then click once more to select all again.
-	click_and_settle(&mut cx, window, ctl("sync-dialog", "file-cb-spc_cse29-f_lec8"));
+	// Uncheck one file (partial), advance mid-transition to exercise checkbox/row tone animation,
+	// settle to 0 frames at rest, then toggle whole space on/off/on.
+	cx.update_window(window, |_, window, cx| window.click(ctl("sync-dialog", "file-cb-spc_cse29-f_lec8"), cx)).unwrap();
+	cx.background_executor.advance_clock(Duration::from_millis(40));
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	settle(&mut cx, window);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "checkbox toggle asks frames at rest after settling");
 	click_and_settle(&mut cx, window, ctl("sync-dialog", "space-cb-spc_cse29"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("sync-dialog", "keep-searchable")).is_some()).unwrap());
 	click_and_settle(&mut cx, window, ctl("sync-dialog", "space-cb-spc_cse29"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("sync-dialog", "keep-searchable")).is_none()).unwrap());
 	click_and_settle(&mut cx, window, ctl("sync-dialog", "space-cb-spc_cse29"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("sync-dialog", "keep-searchable")).is_some()).unwrap());
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "space checkbox toggle asks frames at rest after settling");
 
 	// Clicking Sync selected on a fixed frame closes the dialog cleanly.
 	click_and_settle(&mut cx, window, ctl("sync-dialog", "sync-selected"));
