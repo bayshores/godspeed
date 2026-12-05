@@ -12,7 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, HighlightStyle, KeyDownEvent, MouseButton, SharedString, StyledText, TestSupportExt as _, Window, div, px};
 
 use super::dialog::{self, Card, Open};
-use super::marks::square;
+use super::marks::{hollow_square, square};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::OnAction;
 use super::words::{Role, Words, in_role};
@@ -156,7 +156,7 @@ fn draw_groups(groups: Vec<SearchGroup>, active: usize, on_pick: &OnPick, on_mov
 	for (group_at, group) in groups.into_iter().enumerate() {
 		let mark: AnyElement = match group.color_index {
 			Some(color) => square(color, cx).into_any_element(),
-			None => div().flex_none().size(px(10.)).border_2().border_color(tokens.bar.muted).into_any_element(),
+			None => hollow_square(tokens.bar.muted, cx).into_any_element(),
 		};
 		let head = h_flex()
 			.w_full()

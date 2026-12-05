@@ -63,11 +63,11 @@ Several agent panes share one Mac, and two heavy jobs at once have crashed it. `
 
 Release builds run on the target OS, not as cross-builds from macOS. See [desktop-release.md](desktop-release.md) for Windows and Linux packages and the release flow.
 
-To import notes while testing, use the app: a space's linked folder or Files page, the Graph's Add files (No space only), or the Ask page chat's `import_notes` tool. All extraction runs on the picked agent.
+To import notes while testing, use the app: a space's linked folder or Files page, the Graph's Add files (No space only), or a Study quick chat's `import_notes` tool. All extraction runs on the picked agent.
 
 ## Environment
 
-- No model keys. The agent runs on the learner's own plan; Settings → Teacher picks the agent and its setup card signs it in, while Ask and lessons pick the model and reasoning effort.
+- No model keys. The agent runs on the learner's own plan; Settings → Teacher picks the agent and its setup card signs it in, while Study and lessons pick the model and reasoning effort.
 - The one optional key is the learner's own Tavily key, entered in Settings → Teaching → Facts and research and kept in `data/search-key` (mode 0600, never in `settings.json`). With it the research job gets a `web_search` tool; without it the agent may use its own web search.
 - Extraction batch size is fixed at 4096 tokens (`graph.extractionChunkTokens` in `factory_settings`). It is not a setting; a value in an old `settings.json` is ignored.
 - The app's environment variables are in [rust-server.md](rust-server.md).

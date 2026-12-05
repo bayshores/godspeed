@@ -1,5 +1,5 @@
 //! Knowledge Graph page state (`GraphPage` + `GraphModel`) for `SpacePage::Graph` and
-//! `Place::NoSpace(SpacePage::Graph)`: loads `GraphData` via `gs_services`, owns the constellation
+//! `Place::Graph`: loads `GraphData` via `gs_services`, owns the constellation
 //! camera and smooth fly animations, Find state, Topic/Fact panel selection, All-facts chain table
 //! state, Delete fact confirmation dialog, and No-space notes import.
 

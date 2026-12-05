@@ -1,6 +1,8 @@
 //! Graph-fact picking for the unified Study composer (`"Start from facts"`): loads propositions
 //! from the active space's Knowledge Graph and manages the modal picker and picked fact list.
 
+use std::rc::Rc;
+
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, Window};
 use gs_json::{Json, json};
@@ -27,7 +29,7 @@ impl FactPick {
 /// Graph facts and picker dialog state owned by `AskPage`.
 pub(crate) struct AskFacts {
 	pub(crate) loaded_space: Option<SharedString>,
-	pub(crate) facts: Vec<FactPick>,
+	pub(crate) facts: Rc<[FactPick]>,
 	pub(crate) version: u64,
 	pub(crate) picks: Vec<FactPick>,
 	pub(crate) picker: Option<dialog::Open>,
@@ -47,7 +49,7 @@ impl AskFacts {
 		});
 		Self {
 			loaded_space: None,
-			facts: Vec::new(),
+			facts: Rc::from([]),
 			version: 0,
 			picks: Vec::new(),
 			picker: None,
@@ -65,7 +67,7 @@ impl AskPage {
 	pub(crate) fn reload_facts(&mut self, space: Option<SharedString>, cx: &mut Context<Self>) {
 		if self.facts.loaded_space != space {
 			self.facts.loaded_space = space.clone();
-			self.facts.facts.clear();
+			self.facts.facts = Rc::from([]);
 			self.facts.version = self.facts.version.wrapping_add(1);
 			self.facts.picks.clear();
 			self.facts.picker = None;
@@ -82,7 +84,7 @@ impl AskPage {
 				}
 				match result {
 					Ok(Ok(snapshot)) => {
-						page.facts.facts = parse_graph_facts(&snapshot);
+						page.facts.facts = Rc::from(parse_graph_facts(&snapshot));
 						page.facts.version = page.facts.version.wrapping_add(1);
 						cx.notify();
 					}

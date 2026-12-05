@@ -16,13 +16,12 @@ use crate::look::ActiveLook as _;
 use crate::pages::home::SpaceRef;
 
 /// The picked space as `(name, color index)`, or None for "No space"; `pick` gets the id of the
-/// space chosen from the menu, or None for its "No space" row, which shows when `no_space` is set.
-/// `page` names the key's test ids (`ctl:<page>:space`).
+/// space chosen from the menu, or None for its "No space" row. `page` names the key's test ids
+/// (`ctl:<page>:space`).
 pub(crate) fn space_pick(
 	page: &str,
 	chosen: Option<(SharedString, usize)>,
 	open: &[SpaceRef],
-	no_space: bool,
 	pick: impl Fn(Option<SharedString>, &mut Window, &mut App) + 'static,
 	window: &mut Window,
 	cx: &mut App,
@@ -41,7 +40,7 @@ pub(crate) fn space_pick(
 		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.three));
 	let id = format!("{page}-space");
 	let pick = Rc::new(pick);
-	let none_row = no_space.then(|| {
+	let none_row = {
 		let pick = pick.clone();
 		MenuItem {
 			id: format!("{id}-none").into(),
@@ -51,8 +50,8 @@ pub(crate) fn space_pick(
 			danger: false,
 			on_pick: Rc::new(move |window, cx| pick(None, window, cx)),
 		}
-	});
+	};
 	let rows = menu::space_items(&id, open, move |space, window, cx| pick(Some(space), window, cx));
-	let items: Vec<MenuItem> = none_row.into_iter().chain(rows).collect();
+	let items: Vec<MenuItem> = std::iter::once(none_row).chain(rows).collect();
 	div().min_w_0().child(menu::menu(SharedString::from(format!("spaces:{id}")), trigger, Anchor::TopLeft, items, window, cx)).into_any_element()
 }

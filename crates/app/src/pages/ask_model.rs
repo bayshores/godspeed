@@ -1,25 +1,42 @@
 //! Immutable per-frame view model of the unified Study hub (`AskModel`), computed from `AskPage`
 //! and `Feed` for `quiet::ask` and `quiet::ask_chats`.
 
+use std::collections::HashSet;
+
 use gpui_kit::component::input::InputState;
 use gpui_kit::{App, Entity, ScrollHandle, SharedString};
 use gs_services::app::agent_models::Model;
 
 use super::ask::AskPage;
 use super::ask_actions::SessionFilter;
-use super::ask_facts::FactPick;
 use crate::derive::activity::{Ago, ago, ago_label};
 use crate::derive::ideas::{IdeaFacts, IdeaGroup, Starter, everything, starters_for};
 use crate::derive::learner_files::LearnerFile;
-use crate::derive::talk::FailLine;
+use crate::derive::talk::{FailLine, agent_label};
 use crate::frame::Frame;
 use crate::pages::home::{SpaceRef, open_refs};
 use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::ask::{AgentHealthSummary, AskDesk, SessionSummary};
-use crate::records::feed::Feed;
+use crate::records::feed::{Feed, Snapshot};
 use crate::records::lesson_start::LessonStartState;
 use crate::writing::WritingBox;
+
+/// One precomputed row in the Study hub's Sessions sidebar (filtered, with resolved space color,
+/// display title, `derive_progress` unfinished state, and relative age label).
+#[derive(Clone)]
+pub(crate) struct SessionRow {
+	pub(crate) id: SharedString,
+	pub(crate) title: SharedString,
+	pub(crate) display_title: SharedString,
+	pub(crate) is_lesson: bool,
+	pub(crate) space_id: Option<SharedString>,
+	pub(crate) color_index: Option<usize>,
+	pub(crate) running: bool,
+	pub(crate) asking: bool,
+	pub(crate) unfinished: bool,
+	pub(crate) age: SharedString,
+}
 
 /// One rendered message block in the active Study quick-chat thread.
 #[derive(Clone)]
@@ -39,10 +56,12 @@ pub(crate) struct AskModel {
 	pub(crate) ask: Entity<AskPage>,
 	pub(crate) teacher: SharedString,
 	pub(crate) chat_id: Option<SharedString>,
-	pub(crate) chats: Read<Vec<SessionSummary>>,
+	/// Filtered, precomputed rows for the Sessions list.
+	pub(crate) sessions: Read<Vec<SessionRow>>,
+	/// True when the learner has at least one session overall (even if the active filter hides it).
+	pub(crate) has_sessions: bool,
+	/// Active filter after falling back to `All` when a filtered space was deleted.
 	pub(crate) filter: SessionFilter,
-	pub(crate) chats_mixed: bool,
-	pub(crate) now_ms: i64,
 	pub(crate) thread: Vec<AskThreadItem>,
 	pub(crate) asks_date: bool,
 	pub(crate) running: bool,
@@ -56,8 +75,8 @@ pub(crate) struct AskModel {
 	pub(crate) models: Vec<Model>,
 	pub(crate) current_model_id: Option<SharedString>,
 	pub(crate) current_effort: Option<SharedString>,
-	pub(crate) facts: Vec<FactPick>,
-	pub(crate) picks: Vec<FactPick>,
+	pub(crate) has_facts: bool,
+	pub(crate) pick_count: usize,
 	pub(crate) starters: Vec<Starter>,
 	pub(crate) all_ideas: Vec<IdeaGroup>,
 	pub(crate) all_ideas_open: bool,
@@ -103,16 +122,15 @@ impl AskModel {
 		let starters = starters_for(&facts);
 		let all_ideas = everything(&facts);
 
-		let chats_mixed = page.chats.ready().is_some_and(|list| {
-			let mut first: Option<&str> = None;
-			for chat in list {
-				match first {
-					None => first = Some(chat.agent.as_ref()),
-					Some(a) if a != chat.agent.as_ref() => return true,
-					_ => {}
-				}
-			}
-			false
+		let filter = match &page.actions.filter {
+			SessionFilter::Space(id) if !known.iter().any(|s| &s.id == id) => SessionFilter::All,
+			other => other.clone(),
+		};
+		let has_sessions = page.chats.ready().is_some_and(|list| !list.is_empty());
+		let unfinished = unfinished_lessons(data);
+		let sessions = page.chats.map(|list| {
+			let mixed = chats_are_mixed(list);
+			build_session_rows(list, &filter, &known, &unfinished, mixed, now_ms)
 		});
 
 		let agent_models = &data.models;
@@ -157,10 +175,9 @@ impl AskModel {
 			ask,
 			teacher,
 			chat_id: page.chat_id.clone(),
-			chats: page.chats.clone(),
-			filter: page.actions.filter.clone(),
-			chats_mixed,
-			now_ms,
+			sessions,
+			has_sessions,
+			filter,
 			thread: page.thread.clone(),
 			asks_date: page.asks_date,
 			running: page.running,
@@ -174,8 +191,8 @@ impl AskModel {
 			models: agent_models.models.clone(),
 			current_model_id,
 			current_effort,
-			facts: page.facts.facts.clone(),
-			picks: page.facts.picks.clone(),
+			has_facts: !page.facts.facts.is_empty(),
+			pick_count: page.facts.picks.len(),
 			starters,
 			all_ideas,
 			all_ideas_open: page.all_ideas_open,
@@ -191,11 +208,67 @@ impl AskModel {
 			line,
 		}
 	}
+}
 
-	/// Relative age label for a session row in the Sessions list.
-	pub(crate) fn chat_age(&self, updated_at: i64) -> SharedString {
-		ago_label(updated_at, self.now_ms).into()
+/// Collects the ids of every lesson marked `unfinished` by `derive_progress` across all loaded
+/// spaces and No-space progress, keeping the Sessions rail in lockstep with Home and Progress.
+fn unfinished_lessons(data: &Snapshot) -> HashSet<&str> {
+	data.progress
+		.values()
+		.chain(std::iter::once(&data.no_space))
+		.filter_map(Read::ready)
+		.flat_map(|progress| progress.lessons.iter())
+		.filter(|lesson| lesson.unfinished)
+		.map(|lesson| lesson.chat_id.as_ref())
+		.collect()
+}
+
+/// True only when at least two sessions have started on different agents; unstarted sessions
+/// (`agent: None`) never flip the mixed flag.
+fn chats_are_mixed(list: &[SessionSummary]) -> bool {
+	let mut first: Option<&str> = None;
+	for chat in list {
+		let Some(agent) = chat.agent.as_deref() else { continue };
+		match first {
+			None => first = Some(agent),
+			Some(other) if other != agent => return true,
+			_ => {}
+		}
 	}
+	false
+}
+
+fn build_session_rows(
+	list: &[SessionSummary],
+	filter: &SessionFilter,
+	known: &[SpaceRef],
+	unfinished: &HashSet<&str>,
+	mixed: bool,
+	now_ms: i64,
+) -> Vec<SessionRow> {
+	list.iter()
+		.filter(|session| filter.matches(session.space_id.as_ref()))
+		.map(|session| {
+			let color_index = session.space_id.as_ref().and_then(|id| known.iter().find(|space| &space.id == id)).map(|space| space.color_index);
+			let display_title: SharedString = match (mixed, &session.agent) {
+				(true, Some(agent)) => format!("{}, {}", session.title, agent_label(agent)).into(),
+				_ => session.title.clone(),
+			};
+			let is_lesson = session.is_lesson();
+			SessionRow {
+				id: session.id.clone(),
+				title: session.title.clone(),
+				display_title,
+				is_lesson,
+				space_id: session.space_id.clone(),
+				color_index,
+				running: session.running,
+				asking: session.asking,
+				unfinished: is_lesson && unfinished.contains(session.id.as_ref()),
+				age: ago_label(session.updated_at, now_ms).into(),
+			}
+		})
+		.collect()
 }
 
 /// The space a new session is about: the one picked on the page (`Some(None)` is "No space"), or
@@ -256,5 +329,45 @@ mod tests {
 		assert_eq!(id(new_chat_space(Some(&Some(b.clone())), Some(&a), &open)), Some("b".to_owned()));
 		assert_eq!(id(new_chat_space(Some(&None), Some(&a), &open)), None);
 		assert_eq!(id(new_chat_space(Some(&Some(gone)), Some(&a), &open)), None);
+	}
+
+	#[test]
+	fn codex_only_and_unstarted_sessions_never_flip_mixed_flag_and_rows_follow_derive_progress_unfinished() {
+		use gs_core::contracts::chat::ChatKind;
+
+		let row = |id: &str, kind: ChatKind, agent: Option<&str>, space: Option<&str>| SessionSummary {
+			id: id.into(),
+			title: id.into(),
+			kind,
+			updated_at: 99 * DAY,
+			agent: agent.map(Into::into),
+			model: None,
+			space_id: space.map(Into::into),
+			running: false,
+			asking: false,
+		};
+		let codex_only = vec![
+			row("lsn_codex", ChatKind::Study, Some("codex"), Some("a")),
+			row("lsn_unstarted", ChatKind::Study, None, None),
+			row("talk_codex", ChatKind::Talk, Some("codex"), Some("a")),
+		];
+		assert!(!chats_are_mixed(&codex_only), "Codex lessons + unstarted sessions must not flip chats_mixed");
+
+		let mixed_list = vec![
+			row("lsn_codex", ChatKind::Study, Some("codex"), Some("a")),
+			row("lsn_unstarted", ChatKind::Study, None, None),
+			row("talk_claude", ChatKind::Talk, Some("claude"), Some("a")),
+		];
+		assert!(chats_are_mixed(&mixed_list));
+		let unfinished = HashSet::from(["lsn_codex", "talk_claude"]);
+		let rows = build_session_rows(&mixed_list, &SessionFilter::All, &[space("a")], &unfinished, true, 100 * DAY);
+		assert_eq!(rows[0].display_title.as_ref(), "lsn_codex, Codex");
+		assert_eq!(rows[1].display_title.as_ref(), "lsn_unstarted", "unstarted session keeps plain title");
+		assert_eq!(rows[2].display_title.as_ref(), "talk_claude, Claude Code");
+		assert!(rows[0].unfinished, "lesson flagged by derive_progress shows open");
+		assert!(!rows[1].unfinished);
+		assert!(!rows[2].unfinished, "talk chats never show lesson unfinished flag");
+		assert_eq!(rows[0].color_index, Some(0));
+		assert_eq!(rows[1].color_index, None);
 	}
 }

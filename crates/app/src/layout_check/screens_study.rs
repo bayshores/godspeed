@@ -378,24 +378,22 @@ fn check_paper_light_study_surfaces() {
 			title: "Prepare me for the Probability midterm".into(),
 			kind: ChatKind::Talk,
 			updated_at: now - 240_000,
-			agent: "claude".into(),
+			agent: Some("claude".into()),
 			model: Some("opus".into()),
 			space_id: Some(FULL.into()),
 			running: false,
 			asking: true,
-			unfinished: false,
 		},
 		SessionSummary {
 			id: "chat_nospace".into(),
 			title: "Logarithms quick drill".into(),
 			kind: ChatKind::Study,
 			updated_at: now - 172_800_000,
-			agent: "claude".into(),
+			agent: Some("claude".into()),
 			model: None,
 			space_id: None,
 			running: false,
 			asking: false,
-			unfinished: true,
 		},
 	];
 	let to_paper = |cx: &mut gpui_kit::HeadlessAppContext, window| {
@@ -457,4 +455,99 @@ fn check_paper_light_study_surfaces() {
 		assert!(b.is_empty(), "Paper Active Lesson + Sessions breaches at {w}:\n{}", b.join("\n"));
 		headless::picture(&mut cx, window, &format!("p2-paper-lesson-sessions-{tag}"));
 	}
+}
+
+/// Deleting a previously visited Talk chat from the Sessions rail while viewing an active Lesson
+/// keeps the learner on that Lesson, clears stale `AskPage::chat_id`, closes any open Facts picker
+/// on leaving Study, and lets `self.chats` supersede stale `active_title`/`active_space_id`.
+#[test]
+fn deleting_background_talk_chat_keeps_active_lesson_and_syncs_chat_state() {
+	use crate::pages::ask::AskFixture;
+	use crate::records::ask::{AgentHealthSummary, AskChatLoad, AskDesk, SessionSummary};
+	use gs_core::contracts::chat::ChatKind;
+
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_study_on_full(1440., true);
+	let sessions = vec![
+		SessionSummary {
+			id: "talk_bg".into(),
+			title: "Quick background chat".into(),
+			kind: ChatKind::Talk,
+			updated_at: now - 60_000,
+			agent: Some("claude".into()),
+			model: None,
+			space_id: Some(FULL.into()),
+			running: false,
+			asking: false,
+		},
+		SessionSummary {
+			id: "chat_bayes".into(),
+			title: "Bayes' rule lesson".into(),
+			kind: ChatKind::Study,
+			updated_at: now - 120_000,
+			agent: Some("claude".into()),
+			model: None,
+			space_id: Some(FULL.into()),
+			running: false,
+			asking: false,
+		},
+	];
+	let load = AskChatLoad {
+		title: "Stale seed title".into(),
+		space_id: Some(FULL.into()),
+		model: None,
+		effort: None,
+		lines: Vec::new(),
+		asks_date: false,
+		running: false,
+		failure: None,
+		desk: AskDesk::default(),
+	};
+	cx.update_window(window, |_, window, cx| {
+		let ask = frame.read(cx).ask_page().clone();
+		let models = frame.read(cx).feed().read(cx).data().models.models.clone();
+		ask.update(cx, |p, cx| {
+			p.set_fixture(AskFixture { chats: sessions.clone(), active_id: None, active: None, models: models.clone(), health: AgentHealthSummary::default(), earlier: Vec::new() }, cx);
+			p.open_picker(window, cx);
+		});
+		assert!(ask.read(cx).is_picker_open(), "Facts picker should open on Study New");
+		frame.update(cx, |f, cx| f.go(Place::Study(Some("talk_bg".into())), cx));
+		ask.update(cx, |p, cx| {
+			p.set_fixture(AskFixture { chats: sessions.clone(), active_id: Some("talk_bg".into()), active: Some(load), models, health: AgentHealthSummary::default(), earlier: Vec::new() }, cx);
+		});
+		assert!(!ask.read(cx).is_picker_open(), "Switching to a Talk chat must close Facts picker");
+		assert_eq!(ask.read(cx).active_chat_title().as_ref(), "Quick background chat", "self.chats supersedes stale seed title");
+	})
+	.unwrap();
+	settle(&mut cx, window);
+
+	// Re-open Facts picker artificially, then navigate to active Lesson -> leave_ask must clear it.
+	cx.update_window(window, |_, window, cx| {
+		let ask = frame.read(cx).ask_page().clone();
+		ask.update(cx, |p, cx| p.open_picker(window, cx));
+		let lesson = frame.read(cx).lesson().clone();
+		lesson.update(cx, |p, cx| p.apply_record(super::lesson_fixture::arrival_record(), false, cx));
+		frame.update(cx, |f, cx| f.go(Place::SavedLesson("chat_bayes".into()), cx));
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	assert!(!cx.update(|cx| frame.read(cx).ask_page().read(cx).is_picker_open()), "leave_ask must clear Facts picker");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:facts-picker")).is_none()).unwrap());
+
+	// Open Sessions rail beside active Lesson and delete the background Talk chat `talk_bg`.
+	click_and_settle(&mut cx, window, ctl("head", "sessions"));
+	cx.update_window(window, |_, window, cx| {
+		let ask = frame.read(cx).ask_page().clone();
+		ask.update(cx, |p, cx| {
+			p.open_delete_session(&SharedString::from("talk_bg"), window, cx);
+			p.confirm_dialog(window, cx);
+		});
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	assert_eq!(
+		cx.update(|cx| frame.read(cx).place()),
+		Place::SavedLesson("chat_bayes".into()),
+		"Deleting an inactive Talk chat from Sessions must not navigate away from the active Lesson"
+	);
 }

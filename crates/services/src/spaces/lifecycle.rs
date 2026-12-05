@@ -235,7 +235,7 @@ mod tests {
 		let root = scratch_dir("move-talk");
 		let app = test_app(&root);
 		let space_id = app.stores.spaces.create_space(&gs_json::json!({ "name": "Algebra" })).unwrap()["id"].as_str().unwrap().to_owned();
-		let talk = app.stores.chats.create_talk_chat("Quick check", None, None, gs_core::spaces::agent_folder::FolderAgent::Claude, None).unwrap();
+		let talk = app.stores.chats.create_talk_chat("Quick check", None).unwrap();
 		let talk_id = talk["id"].as_str().unwrap().to_owned();
 
 		let moved = move_chat_to_space(&app, &talk_id, Some(&space_id)).await.unwrap();

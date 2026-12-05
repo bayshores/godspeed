@@ -163,12 +163,14 @@ impl LessonPage {
 			if page.chat_id.as_ref() != Some(&chat_id) {
 				return;
 			}
-			if let Ok(Some((model, effort))) = read
-				&& (page.chat_model != model || page.chat_effort != effort)
-			{
-				page.chat_model = model;
-				page.chat_effort = effort;
-				cx.notify();
+			match read {
+				Ok(Some((model, effort))) if page.chat_model != model || page.chat_effort != effort => {
+					page.chat_model = model;
+					page.chat_effort = effort;
+					cx.notify();
+				}
+				Ok(_) => {}
+				Err(why) => eprintln!("[lesson] could not read picks for {chat_id}: {why}"),
 			}
 		})
 		.detach();

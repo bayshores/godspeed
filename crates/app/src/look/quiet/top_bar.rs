@@ -24,7 +24,7 @@ use crate::frame::go_to;
 use crate::frame::window::drags;
 use crate::kit::cheat_sheet::head::cheat_sheet_bar_crumb;
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::marks::square;
+use crate::kit::marks::{hollow_square, square};
 use crate::kit::pixel;
 use crate::kit::popup::{self, Bar};
 use crate::kit::scroll_edges::edge_fades;
@@ -557,7 +557,7 @@ fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window:
 fn study_space_mark(space: Option<&Space>, cx: &App) -> AnyElement {
 	match space {
 		Some(space) => square(space.color_index, cx).flex_none().into_any_element(),
-		None => div().flex_none().size(px(10.)).border_2().border_color(cx.look().tokens.text.four).into_any_element(),
+		None => hollow_square(cx.look().tokens.text.four, cx).into_any_element(),
 	}
 }
 

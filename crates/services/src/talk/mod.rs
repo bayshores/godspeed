@@ -1,4 +1,4 @@
-//! Free talk: the learner's chats with the teacher on the Ask page. A talk chat is a chat
+//! Free talk: the learner's quick chats with the teacher in Study. A talk chat is a chat
 //! record of kind "talk" in the lessons' store, so its turns run like a lesson's (the same lock,
 //! stream, Stop, desk and Allow cards); only its instructions and tools differ (`setup`). It is
 //! made on its first message, named by the learner's first line in it (`name`), and keeps its own model and effort. The
@@ -53,34 +53,31 @@ fn enrich_sessions(app: &App, sessions: &mut [Json]) {
 		let unsaved = turn_failure(app, id).is_some();
 		let model = chat_model(session, agent, start.clone());
 		let is_talk = ChatKind::of(session) == ChatKind::Talk;
+		let session_agent = session["agent"].as_str().or_else(|| session["agentSession"]["agent"].as_str()).map(str::to_owned);
 		if let Some(fields) = session.as_obj_mut() {
 			fields.insert("running", running);
 			if is_talk && unsaved {
 				fields.insert("answered", false);
+			}
+			if !is_talk {
+				fields.insert("agent", session_agent.map_or(Json::Null, Json::from));
 			}
 			fields.insert("model", model.map_or(Json::Null, Json::from));
 		}
 	}
 }
 
-/// A new talk chat from `text`, `model` and `space_id`, named by the first
-/// line of the learner's words in the message it is made for (`name`), on the model and effort
-/// picked before it was made (as `set_chat_effort` takes it), about the open space the learner
-/// picked. Err is the refusal.
-pub fn create_talk_chat(app: &App, text: &str, model: Option<&str>, effort: Option<Option<&str>>, space_id: Option<&str>) -> Result<Json, String> {
-	if model.is_some_and(|model| !usable_model(model)) {
-		return Err(MODEL_REFUSED.to_owned());
-	}
-	if effort.flatten().is_some_and(|effort| !usable_effort(effort)) {
-		return Err(EFFORT_REFUSED.to_owned());
-	}
+/// A new talk chat from `text` and `space_id`, named by the first line of the learner's words in
+/// the message it is made for (`name`), about the open space the learner picked. Inherits the
+/// active agent's sticky model and effort defaults. Err is the refusal.
+pub fn create_talk_chat(app: &App, text: &str, space_id: Option<&str>) -> Result<Json, String> {
 	let space_id = space_id.filter(|id| !id.is_empty());
 	if let Some(id) = space_id
 		&& !app.stores.spaces.get_space(id).is_some_and(|space| !space["closed"].truthy())
 	{
 		return Err(format!("no open space {id}"));
 	}
-	app.stores.chats.create_talk_chat(&name::chat_name(text), model, effort.map(own_effort_text), folder_agent(app), space_id)
+	app.stores.chats.create_talk_chat(&name::chat_name(text), space_id)
 }
 
 const MODEL_REFUSED: &str = "model must be one line naming one of the agent's models";

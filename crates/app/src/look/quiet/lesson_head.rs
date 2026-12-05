@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, MouseButton, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, MouseButton, SharedString, Window, div, px};
 
 use super::bar_find::{BarFind, Found, OnBar, bar_find};
 use super::top_bar::{WORD_H, bar_word};
@@ -29,10 +29,33 @@ use crate::pages::lesson::LessonPage;
 
 /// Draws the lesson's live title (or inline rename field) over the lit Study tab's sliding surface.
 pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, ink: Hsla, narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (lesson_title, renaming) = {
+	let (title, renaming) = {
 		let state = lesson.read(cx);
 		(state.title().clone(), state.panels.rename.as_ref().map(|r| (r.field.clone(), r.error.clone())))
 	};
+	let rename_page = lesson.clone();
+	session_bar_crumb(title, renaming, ink, narrow, move |window, cx| rename_page.update(cx, |p, cx| p.start_rename(window, cx)), window, cx)
+}
+
+/// Draws an active quick chat's live title (or inline rename field) over the lit Study tab.
+pub(super) fn talk_bar_crumb(ask: &Entity<AskPage>, ink: Hsla, narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+	let (title, renaming) = {
+		let state = ask.read(cx);
+		(state.active_chat_title(), state.top_bar_rename().map(|field| (field, None)))
+	};
+	let rename_page = ask.clone();
+	session_bar_crumb(title, renaming, ink, narrow, move |window, cx| rename_page.update(cx, |p, cx| p.start_active_rename(window, cx)), window, cx)
+}
+
+fn session_bar_crumb(
+	title: SharedString,
+	renaming: Option<(Entity<InputState>, Option<SharedString>)>,
+	ink: Hsla,
+	narrow: bool,
+	on_rename: impl Fn(&mut Window, &mut App) + 'static,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
 	if let Some((rename_field, error)) = &renaming {
 		let box_w = if narrow { px(130.) } else { px(200.) };
 		return div()
@@ -44,10 +67,9 @@ pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, ink: Hsla, narrow: b
 			.child(field::in_bar("head", "rename-field", rename_field, error.clone(), window, cx))
 			.into_any_element();
 	}
-	let tip_title = lesson_title.clone();
-	let rename_page = lesson.clone();
+	let tip_title = title.clone();
 	let max_w = if narrow { px(100.) } else { px(240.) };
-	let title = Words::new(lesson_title, Role::Ui, ink).fixed().named("head", "where").medium().cut();
+	let words = Words::new(title, Role::Ui, ink).fixed().named("head", "where").medium().cut();
 	let key = Key::new(ctl("head", "title"), KeyKind::Flat)
 		.min_w_0()
 		.flex_shrink(1.)
@@ -56,43 +78,9 @@ pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, ink: Hsla, narrow: b
 		.px(px(6.))
 		.corner(px(0.))
 		.tip(tip_title)
-		.child(title)
-		.on_click(move |_, window, cx| rename_page.update(cx, |p, cx| p.start_rename(window, cx)));
+		.child(words)
+		.on_click(move |_, window, cx| on_rename(window, cx));
 	// Stop mouse-down propagation so clicking the title to rename never starts a top-bar window drag.
-	div().min_w_0().flex_shrink(1.).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(key).into_any_element()
-}
-
-/// Draws an active quick chat's live title (or inline rename field) over the lit Study tab.
-pub(super) fn talk_bar_crumb(ask: &Entity<AskPage>, ink: Hsla, narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (chat_title, renaming) = {
-		let state = ask.read(cx);
-		(state.active_chat_title(), state.top_bar_rename())
-	};
-	if let Some(rename_field) = &renaming {
-		let box_w = if narrow { px(130.) } else { px(200.) };
-		return div()
-			.w(box_w)
-			.min_w_0()
-			.flex_shrink(1.)
-			.occlude()
-			.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-			.child(field::in_bar("head", "rename-field", rename_field, None, window, cx))
-			.into_any_element();
-	}
-	let tip_title = chat_title.clone();
-	let rename_page = ask.clone();
-	let max_w = if narrow { px(100.) } else { px(240.) };
-	let title = Words::new(chat_title, Role::Ui, ink).fixed().named("head", "where").medium().cut();
-	let key = Key::new(ctl("head", "title"), KeyKind::Flat)
-		.min_w_0()
-		.flex_shrink(1.)
-		.max_w(max_w)
-		.h(px(WORD_H))
-		.px(px(6.))
-		.corner(px(0.))
-		.tip(tip_title)
-		.child(title)
-		.on_click(move |_, window, cx| rename_page.update(cx, |p, cx| p.start_active_rename(window, cx)));
 	div().min_w_0().flex_shrink(1.).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(key).into_any_element()
 }
 

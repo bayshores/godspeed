@@ -5,7 +5,7 @@
 //! list's shape. The content writers stay silent, because every list-visible change they cause
 //! is already announced by turn-started and turn-settled.
 //!
-//! A record of kind "talk" is a free-talk chat from the Ask page, not a lesson: the lesson
+//! A record of kind "talk" is a quick chat from Study, not a lesson: the lesson
 //! list leaves it out. The Talk chat an older build kept (`chat_talk.json` and its folder) is the
 //! learner's: it is only read here, never written, made or deleted.
 
@@ -83,21 +83,10 @@ impl ChatStore {
 		self.write_new(record)
 	}
 
-	/// Starts a talk chat named `title`, on `model` and `effort` (its own pick's saved text) when
-	/// they were picked first on `agent`, and about `space_id` when the learner picked a space, in
-	/// one write.
-	pub fn create_talk_chat(&self, title: &str, model: Option<&str>, effort: Option<&str>, agent: FolderAgent, space_id: Option<&str>) -> Result<Json, String> {
+	/// Starts a talk chat named `title` about `space_id` when the learner picked a space, in one write.
+	pub fn create_talk_chat(&self, title: &str, space_id: Option<&str>) -> Result<Json, String> {
 		let mut record = new_record(title, &time::iso_now());
 		record.insert("kind", ChatKind::Talk.name());
-		if let Some(model) = model {
-			record.insert("model", model);
-		}
-		if let Some(effort) = effort {
-			record.insert("effort", effort);
-		}
-		if model.is_some() || effort.is_some() {
-			record.insert(PICKED_ON, agent.name());
-		}
 		if let Some(space_id) = space_id.filter(|id| !id.is_empty()) {
 			record.insert("spaceId", space_id);
 		}
@@ -640,18 +629,18 @@ mod tests {
 	#[test]
 	fn a_talk_chat_keeps_its_space_and_stays_out_of_that_spaces_lessons() {
 		let fx = Fixture::new();
-		let talk = fx.store.create_talk_chat("What is due?", None, None, FolderAgent::Claude, Some("sp_1")).unwrap();
+		let talk = fx.store.create_talk_chat("What is due?", Some("sp_1")).unwrap();
 		assert_eq!(talk["spaceId"], json!("sp_1"));
 		assert_eq!(fx.store.list_talk_chats()[0]["spaceId"], json!("sp_1"));
 		assert!(fx.store.list_space_chats("sp_1").is_empty(), "a chat is not one of the space's lessons");
-		let none = fx.store.create_talk_chat("Hi", None, None, FolderAgent::Claude, Some("")).unwrap();
+		let none = fx.store.create_talk_chat("Hi", Some("")).unwrap();
 		assert!(none["spaceId"].is_null(), "an empty id is No space");
 	}
 
 	#[test]
 	fn a_talk_chat_is_answered_when_its_newest_reply_ended_whole() {
 		let fx = Fixture::new();
-		let talk = fx.store.create_talk_chat("What is due?", None, None, FolderAgent::Claude, None).unwrap();
+		let talk = fx.store.create_talk_chat("What is due?", None).unwrap();
 		let id = talk["id"].as_str().unwrap();
 		let answered = || fx.store.list_talk_chats()[0]["answered"].clone();
 		let asked = json!({ "role": "user", "content": "What is due?" });
@@ -784,7 +773,7 @@ mod tests {
 	fn list_all_sessions_combines_lessons_and_talk_chats_and_excludes_archived_talk() {
 		let fx = Fixture::new();
 		fx.seed(old("chat_lesson", "2026-01-02T00:00:00.000Z"));
-		let talk = fx.store.create_talk_chat("Quick question", None, None, FolderAgent::Claude, Some("sp_1")).unwrap();
+		let talk = fx.store.create_talk_chat("Quick question", Some("sp_1")).unwrap();
 		let talk_id = talk["id"].as_str().unwrap().to_owned();
 		fsx::write_text_atomic(&fx.file("chat_talk"), r#"{"id":"chat_talk","title":"Talk","createdAt":"x","updatedAt":"2099-02-01T00:00:00.000Z","kind":"talk","messages":[]}"#).unwrap();
 

@@ -1,4 +1,4 @@
-//! Quiet layout for the Knowledge Graph page (`SpacePage::Graph` and `Place::NoSpace(SpacePage::Graph)`):
+//! Quiet layout for the Knowledge Graph page (`SpacePage::Graph` and `Place::Graph`):
 //! - Waiting / Failed + Retry / Empty (linking to Files tab in a space, or Add files on No space)
 //! - Active: quiet top Find / Add files strip, full-room native GPUI Constellation Canvas with
 //!   optional docked Topic or Fact slip below (or taking the room on small windows), pinned foot

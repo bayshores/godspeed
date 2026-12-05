@@ -5,7 +5,7 @@ use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, Obj};
 use gs_store::chats::picked_on;
 
-use super::agent_folder::{STATE, SetUpError, agent_folder_view, read_state, write_state};
+use super::agent_folder::{STATE, SetUpError, agent_folder_view, folder_agent, read_state, write_state};
 use crate::App;
 
 /// What the learner picks for each agent's new lessons and chats, saved under its own key as
@@ -140,18 +140,43 @@ pub(crate) fn set_sticky_effort(app: &App, agent: FolderAgent, effort: Option<&s
 	write_picks(app, Pick::Effort, &[(agent, effort.filter(|e| *e != DEFAULT_PICK).map(str::to_owned))])
 }
 
+/// Saves the active folder agent's sticky default model; None or `"default"` clears it.
+pub fn set_active_agent_model(app: &App, model: Option<&str>) -> Result<Json, SetUpError> {
+	set_active_agent_pick(app, Pick::Model, model)
+}
+
+/// Saves the active folder agent's sticky default reasoning effort; None or `"default"` clears it.
+pub fn set_active_agent_effort(app: &App, effort: Option<&str>) -> Result<Json, SetUpError> {
+	set_active_agent_pick(app, Pick::Effort, effort)
+}
+
+fn set_active_agent_pick(app: &App, pick: Pick, value: Option<&str>) -> Result<Json, SetUpError> {
+	let normalized = match value {
+		None => None,
+		Some(v) if v == DEFAULT_PICK => None,
+		Some(v) if pick.usable(v) => Some(v.to_owned()),
+		Some(_) => return Err(SetUpError::Folder(pick.shape().to_owned())),
+	};
+	let agent = folder_agent(app);
+	write_picks(app, pick, &[(agent, normalized)]).map_err(SetUpError::Disk)?;
+	Ok(agent_folder_view(app))
+}
+
 /// Takes `{claude?, codex?}`: each agent named gets its model, and
 /// null clears one. Agents not named keep theirs.
-pub fn set_agent_models(app: &App, models: &Json) -> Result<Json, SetUpError> {
+#[cfg(test)]
+pub(crate) fn set_agent_models(app: &App, models: &Json) -> Result<Json, SetUpError> {
 	set_agent_picks(app, models, Pick::Model)
 }
 
 /// `{effort: {claude?, codex?}}`: each agent named gets its reasoning effort, and null clears
 /// one. Agents not named keep theirs.
-pub fn set_agent_efforts(app: &App, efforts: &Json) -> Result<Json, SetUpError> {
+#[cfg(test)]
+pub(crate) fn set_agent_efforts(app: &App, efforts: &Json) -> Result<Json, SetUpError> {
 	set_agent_picks(app, efforts, Pick::Effort)
 }
 
+#[cfg(test)]
 fn set_agent_picks(app: &App, given: &Json, pick: Pick) -> Result<Json, SetUpError> {
 	let shape = || SetUpError::Folder(pick.shape().to_owned());
 	let Some(given) = given.as_obj().filter(|given| !given.is_empty()) else { return Err(shape()) };
@@ -265,5 +290,21 @@ mod tests {
 		assert_eq!(model(json!({ "model": own_model_text(None) })), None, "the chat picked the agent's own default");
 		assert_eq!(own_model(&json!({ "model": "default" })), Some(None));
 		assert_eq!(model(json!({ "model": "gpt-6-luna", "pickedOn": "codex" })).as_deref(), Some("sonnet"));
+	}
+
+	#[test]
+	fn active_agent_picks_resolve_the_selected_folder_agent_inside_the_service() {
+		let app = test_app(&scratch_dir("folder-active-agent-picks"));
+		write_file_atomic(&state_file(&app), r#"{"agent":"codex","model":{"claude":"sonnet"},"effort":{"claude":"low"}}"#).unwrap();
+		let view = set_active_agent_model(&app, Some("gpt-6-luna")).unwrap();
+		assert_eq!(stringify(&view["model"]), r#"{"claude":"sonnet","codex":"gpt-6-luna"}"#, "saves under codex, not claude");
+		let view = set_active_agent_effort(&app, Some("high")).unwrap();
+		assert_eq!(stringify(&view["effort"]), r#"{"claude":"low","codex":"high"}"#, "saves effort under codex");
+		let view = set_active_agent_model(&app, None).unwrap();
+		assert_eq!(stringify(&view["model"]), r#"{"claude":"sonnet"}"#, "clearing codex leaves claude intact");
+		let view = set_active_agent_effort(&app, Some("default")).unwrap();
+		assert_eq!(stringify(&view["effort"]), r#"{"claude":"low"}"#, "default clears codex effort only");
+		assert!(matches!(set_active_agent_model(&app, Some("bad\nmodel")), Err(SetUpError::Folder(_))));
+		assert!(matches!(set_active_agent_effort(&app, Some("two words")), Err(SetUpError::Folder(_))));
 	}
 }

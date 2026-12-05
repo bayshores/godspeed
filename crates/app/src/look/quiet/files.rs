@@ -1,4 +1,4 @@
-//! Quiet's Space Files tab (`Place::Space { page: SpacePage::Files }` and `Place::NoSpace(SpacePage::Files)`):
+//! Quiet's Space Files tab (`Place::Space { page: SpacePage::Files }`):
 //! - Summary header: file count, study/info breakdown, new/removed notes, live linked-folder status,
 //!   the Groups / Folders view, Show shortcuts in Finder, and Pick files to study. Find, the linked
 //!   folder and Add files are words in the top bar (`top_bar/menus.rs`).
@@ -50,7 +50,6 @@ const GROUP_CARD_GAP: f32 = 12.0;
 pub(crate) struct FilesModel {
 	pub(crate) frame: Entity<Frame>,
 	pub(crate) page: Entity<FilesPage>,
-	pub(crate) space_id: Option<SharedString>,
 	pub(crate) color_index: usize,
 	pub(crate) teacher: SharedString,
 	pub(crate) now_ms: i64,
@@ -69,19 +68,9 @@ struct PageSnapshot {
 	scroll: ScrollHandle,
 }
 
-/// Renders the Space Files tab (or No-space Files prompt when `model.space_id` is `None`).
+/// Renders the Space Files tab.
 pub(crate) fn files(model: &FilesModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let side = cx.look().tokens.space.page_side.at(room.width);
-	if model.space_id.is_none() {
-		let text_two = cx.look().tokens.text.two;
-		return v_flex()
-			.id(reg_fills(&format!("files:no-space:{}", room.width.name()), "centers the pick-a-space message"))
-			.size_full()
-			.p(side)
-			.child(Words::new("Pick a space to see its files.", Role::Body, text_two).named(PAGE, "pick-space"))
-			.test_support()
-			.into_any_element();
-	}
 
 	let (record_read, snap) = {
 		let state = model.page.read(cx);

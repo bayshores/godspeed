@@ -13,13 +13,13 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
-use crate::derive::talk::{ChatRowState, agent_label, chat_state};
+use crate::derive::talk::{ChatRowState, chat_state};
 use crate::frame::go_to;
 use crate::kit::ask::PAGE;
 use crate::kit::corner_room;
 use crate::kit::field::field;
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::marks::square;
+use crate::kit::marks::{hollow_square, square};
 use crate::kit::menu::{self, MenuItem};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::placeholder;
@@ -31,10 +31,9 @@ use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::motion::fill;
 use crate::pages::Place;
-use crate::pages::ask::AskModel;
+use crate::pages::ask::{AskModel, SessionRow};
 use crate::pages::ask_actions::SessionFilter;
 use crate::records::Read;
-use crate::records::ask::SessionSummary;
 
 /// Renders the Study hub's Sessions `.lh-sheet` card. When `active_id` overrides `model.chat_id`
 /// (e.g. when toggled open beside an active Lesson), that session highlights in the list.
@@ -47,7 +46,7 @@ pub(super) fn chats_column(
 	cx: &mut App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let list_empty = matches!(&model.chats, Read::Ready(list) if list.is_empty());
+	let list_empty = matches!(&model.sessions, Read::Ready(_)) && !model.has_sessions;
 	let active_id = active_override.or(model.chat_id.as_ref());
 	let show_new = !(list_empty && active_id.is_none() && !back_to_lesson);
 	let new_btn = show_new.then(|| {
@@ -84,10 +83,9 @@ pub(super) fn chats_column(
 		.children(new_btn)
 		.test_support();
 
-	let effective_filter = effective_filter(&model.filter, &model.known);
-	let filter_row = (!model.open.is_empty() && !list_empty).then(|| filter_picker(model, &effective_filter, window, cx));
+	let filter_row = (!model.open.is_empty() && !list_empty).then(|| filter_picker(model, &model.filter, window, cx));
 
-	let body: AnyElement = match &model.chats {
+	let body: AnyElement = match &model.sessions {
 		Read::Waiting { .. } => v_flex()
 			.w_full()
 			.gap(px(8.))
@@ -96,21 +94,19 @@ pub(super) fn chats_column(
 			.child(placeholder::block(px(190.), px(34.), cx))
 			.into_any_element(),
 		Read::Failed(_) => Words::new("Couldn't load your sessions.", Role::Ui, cx.look().tokens.status.wrong).named(PAGE, "sessions-failed").wraps().into_any_element(),
-		Read::Ready(list) if list.is_empty() => Words::new(format!("Your lessons and chats with {} are kept here.", model.teacher), Role::Ui, cx.look().tokens.text.two)
+		Read::Ready(_) if !model.has_sessions => Words::new(format!("Your lessons and chats with {} are kept here.", model.teacher), Role::Ui, cx.look().tokens.text.two)
 			.named(PAGE, "sessions-empty")
 			.wraps()
 			.into_any_element(),
-		Read::Ready(list) => {
-			let shown: Vec<&SessionSummary> = list.iter().filter(|s| effective_filter.matches(s.space_id.as_ref())).collect();
-			if shown.is_empty() {
-				Words::new("No sessions here yet.", Role::Ui, cx.look().tokens.text.two).named(PAGE, "sessions-filter-empty").wraps().into_any_element()
-			} else {
-				let picked = active_id.and_then(|id| shown.iter().position(|s| &s.id == id));
-				let rows: Vec<AnyElement> = shown.iter().enumerate().map(|(at, s)| session_row(model, s, at, Some(at) == picked, window, cx)).collect();
-				let list_el = v_flex().w_full().gap(px(6.)).children(rows);
-				let tone = cx.look().tokens.surface.highlight;
-				fill::sliding("study-sessions", list_el, picked, tone, window, cx)
-			}
+		Read::Ready(shown) if shown.is_empty() => {
+			Words::new("No sessions here yet.", Role::Ui, cx.look().tokens.text.two).named(PAGE, "sessions-filter-empty").wraps().into_any_element()
+		}
+		Read::Ready(shown) => {
+			let picked = active_id.and_then(|id| shown.iter().position(|s| &s.id == id));
+			let rows: Vec<AnyElement> = shown.iter().enumerate().map(|(at, s)| session_row(model, s, at, Some(at) == picked, window, cx)).collect();
+			let list_el = v_flex().w_full().gap(px(6.)).children(rows);
+			let tone = cx.look().tokens.surface.highlight;
+			fill::sliding("study-sessions", list_el, picked, tone, window, cx)
 		}
 	};
 
@@ -148,19 +144,11 @@ pub(super) fn chats_column(
 	}
 }
 
-/// Falls back to `All` when a previously filtered space is no longer known (deleted).
-fn effective_filter(filter: &SessionFilter, known: &[crate::pages::home::SpaceRef]) -> SessionFilter {
-	match filter {
-		SessionFilter::Space(id) if !known.iter().any(|s| &s.id == id) => SessionFilter::All,
-		other => other.clone(),
-	}
-}
-
 fn filter_picker(model: &AskModel, filter: &SessionFilter, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (mark, label): (Option<AnyElement>, SharedString) = match filter {
 		SessionFilter::All => (None, "All spaces".into()),
-		SessionFilter::NoSpace => (Some(hollow_square(cx)), "No space".into()),
+		SessionFilter::NoSpace => (Some(hollow_square(tokens.text.four, cx).into_any_element()), "No space".into()),
 		SessionFilter::Space(id) => match model.known.iter().find(|s| &s.id == id) {
 			Some(space) => (Some(square(space.color_index, cx).flex_none().into_any_element()), space.name.clone()),
 			None => (None, "All spaces".into()),
@@ -230,11 +218,7 @@ fn filter_picker(model: &AskModel, filter: &SessionFilter, window: &mut Window, 
 		.into_any_element()
 }
 
-fn hollow_square(cx: &App) -> AnyElement {
-	div().flex_none().size(px(10.)).border_2().border_color(cx.look().tokens.text.four).into_any_element()
-}
-
-fn session_row(model: &AskModel, session: &SessionSummary, at: usize, is_picked: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+fn session_row(model: &AskModel, session: &SessionRow, at: usize, is_picked: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (renaming_input, rename_failed) = {
 		let state = model.ask.read(cx);
 		let input = state.actions.renaming.as_ref().filter(|r| !r.in_bar && r.id == session.id).map(|r| r.field.clone());
@@ -242,10 +226,9 @@ fn session_row(model: &AskModel, session: &SessionSummary, at: usize, is_picked:
 		(input, failed)
 	};
 	let tokens = &cx.look().tokens;
-	let space = session.space_id.as_ref().and_then(|id| model.known.iter().find(|space| &space.id == id));
-	let mark: AnyElement = match space {
-		Some(space) => square(space.color_index, cx).flex_none().into_any_element(),
-		None => hollow_square(cx),
+	let mark: AnyElement = match session.color_index {
+		Some(color) => square(color, cx).flex_none().into_any_element(),
+		None => hollow_square(tokens.text.four, cx).into_any_element(),
 	};
 	if let Some(input) = renaming_input {
 		return h_flex()
@@ -259,11 +242,6 @@ fn session_row(model: &AskModel, session: &SessionSummary, at: usize, is_picked:
 			.into_any_element();
 	}
 
-	let title: SharedString = if model.chats_mixed {
-		format!("{}, {}", session.title, agent_label(&session.agent)).into()
-	} else {
-		session.title.clone()
-	};
 	let status_el: AnyElement = match chat_state(session.running, session.asking) {
 		ChatRowState::NeedsYou => {
 			// Contrast the pill against the sliding highlight when this row is active.
@@ -287,14 +265,14 @@ fn session_row(model: &AskModel, session: &SessionSummary, at: usize, is_picked:
 			.into_any_element(),
 		ChatRowState::Idle => div()
 			.flex_none()
-			.child(Words::new(model.chat_age(session.updated_at), Role::Count, tokens.text.two).named(PAGE, &format!("session-status-{at}")))
+			.child(Words::new(session.age.clone(), Role::Count, tokens.text.two).named(PAGE, &format!("session-status-{at}")))
 			.into_any_element(),
 	};
 
 	let menu_id = format!("study-more:{}", session.id);
 	let open = popup::is_shown(&menu_id, cx);
 	let more_btn = session_more_menu(model, session, &menu_id, window, cx);
-	let dest = if session.is_lesson() { Place::SavedLesson(session.id.clone()) } else { Place::Study(Some(session.id.clone())) };
+	let dest = if session.is_lesson { Place::SavedLesson(session.id.clone()) } else { Place::Study(Some(session.id.clone())) };
 	let tokens = &cx.look().tokens;
 	let row_el = Key::new(ctl(PAGE, &format!("session-{at}")), KeyKind::Flat)
 		.row_accent(tokens.active_spot)
@@ -307,7 +285,7 @@ fn session_row(model: &AskModel, session: &SessionSummary, at: usize, is_picked:
 		.corner(tokens.radius.row)
 		.tip(session.title.clone())
 		.child(mark)
-		.child(div().flex_1().min_w_0().flex().child(Words::new(title, Role::Ui, tokens.text.one).named(PAGE, &format!("session-title-{at}")).cut()))
+		.child(div().flex_1().min_w_0().flex().child(Words::new(session.display_title.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("session-title-{at}")).cut()))
 		.end(status_el, more_btn)
 		.keep_end(open)
 		.on_click(go_to(&model.frame, dest, window))
@@ -325,19 +303,20 @@ fn session_row(model: &AskModel, session: &SessionSummary, at: usize, is_picked:
 	}
 }
 
-fn session_more_menu(model: &AskModel, session: &SessionSummary, menu_id: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+fn session_more_menu(model: &AskModel, session: &SessionRow, menu_id: &str, window: &mut Window, cx: &mut App) -> AnyElement {
 	let trigger = keys::quiet(PAGE, &format!("more-{}", session.id), "More", cx).small();
 	let ask = model.ask.clone();
-	let snap = session.clone();
+	let id = session.id.clone();
+	let title = session.title.clone();
 	let can_move = !model.open.is_empty() || session.space_id.is_some();
 	let menu_el = menu::menu_lazy(
 		SharedString::from(menu_id.to_owned()),
 		trigger,
 		Anchor::TopRight,
 		move || {
-			let (a_ren, id_ren, title_ren) = (ask.clone(), snap.id.clone(), snap.title.clone());
-			let (a_mov, mov_snap) = (ask.clone(), snap.clone());
-			let (a_del, del_snap) = (ask, snap);
+			let (a_ren, id_ren, title_ren) = (ask.clone(), id.clone(), title);
+			let (a_mov, id_mov) = (ask.clone(), id.clone());
+			let (a_del, id_del) = (ask, id);
 			let mut items = vec![MenuItem {
 				id: "session-rename".into(),
 				square: None,
@@ -353,7 +332,7 @@ fn session_more_menu(model: &AskModel, session: &SessionSummary, menu_id: &str, 
 					label: "Move to another space".into(),
 					end: None,
 					danger: false,
-					on_pick: Rc::new(move |window, cx| a_mov.update(cx, |p, cx| p.open_move_session(&mov_snap, window, cx))),
+					on_pick: Rc::new(move |window, cx| a_mov.update(cx, |p, cx| p.open_move_session(&id_mov, window, cx))),
 				});
 			}
 			items.push(MenuItem {
@@ -362,7 +341,7 @@ fn session_more_menu(model: &AskModel, session: &SessionSummary, menu_id: &str, 
 				label: "Delete".into(),
 				end: None,
 				danger: true,
-				on_pick: Rc::new(move |window, cx| a_del.update(cx, |p, cx| p.open_delete_session(&del_snap, window, cx))),
+				on_pick: Rc::new(move |window, cx| a_del.update(cx, |p, cx| p.open_delete_session(&id_del, window, cx))),
 			});
 			items
 		},

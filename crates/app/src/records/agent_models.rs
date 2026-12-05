@@ -48,7 +48,7 @@ impl ModelsCache {
 	}
 }
 
-/// Reads the resolved model and effort for any saved Ask chat or lesson.
+/// Reads the resolved model and effort for any saved Study chat or lesson.
 pub(crate) fn read_chat_picks(app: &Arc<gs_services::App>, chat_id: &str) -> Option<(Option<SharedString>, Option<SharedString>)> {
 	let raw = app.stores.chats.get_chat(chat_id)?;
 	Some((chat_model_view(app, &raw).map(SharedString::from), chat_effort_view(app, &raw).map(SharedString::from)))
@@ -76,7 +76,7 @@ fn normalize_pick(pick: Option<SharedString>) -> Option<SharedString> {
 }
 
 impl Feed {
-	/// Ensures the active agent's model list and sticky defaults are loaded when entering Ask or a
+	/// Ensures the active agent's model list and sticky defaults are loaded when entering Study or a
 	/// Lesson, without repeating a listing that already succeeded or is in flight.
 	pub(crate) fn ensure_agent_models(&mut self, cx: &mut Context<Self>) {
 		if self.app.is_none() {
@@ -92,7 +92,13 @@ impl Feed {
 	pub(crate) fn sync_agent_models(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		self.models_cache.read_defaults = bridge::run(cx, "agent-models-defaults", read_agent_defaults(app), |feed, res, cx| {
-			let Ok(Ok(read)) = res else { return };
+			let read = match res {
+				Ok(Ok(read)) => read,
+				Ok(Err(why)) | Err(why) => {
+					eprintln!("[feed] couldn't read agent defaults: {why}");
+					return;
+				}
+			};
 			let switched = feed.data.models.agent != Some(read.agent);
 			let mut changed = switched;
 			if switched {
@@ -171,13 +177,12 @@ impl Feed {
 		}
 	}
 
-	/// Saves a sticky default model pick made before a chat exists (Ask's new chat).
+	/// Saves a sticky default model pick made before a session exists (Study's new session).
 	pub(crate) fn pick_default_model(&mut self, model: Option<SharedString>, cx: &mut Context<Self>) {
 		let model = normalize_pick(model);
 		self.note_sticky_model(model.clone(), cx);
 		let Some(app) = self.app.clone() else { return };
-		let agent = self.data.models.agent.unwrap_or(FolderAgent::Claude);
-		self.models_cache.save_default_model = bridge::run(cx, "save-default-model", pick_agent_model(app, agent, model.map(String::from)), |feed, res, cx| {
+		self.models_cache.save_default_model = bridge::run(cx, "save-default-model", pick_agent_model(app, model.map(String::from)), |feed, res, cx| {
 			if let Ok(Err(why)) | Err(why) = res {
 				eprintln!("[feed] couldn't save default model: {why}");
 				feed.sync_agent_models(cx);
@@ -185,13 +190,12 @@ impl Feed {
 		});
 	}
 
-	/// Saves a sticky default effort pick made before a chat exists (Ask's new chat).
+	/// Saves a sticky default effort pick made before a session exists (Study's new session).
 	pub(crate) fn pick_default_effort(&mut self, effort: Option<SharedString>, cx: &mut Context<Self>) {
 		let effort = normalize_pick(effort);
 		self.note_sticky_effort(effort.clone(), cx);
 		let Some(app) = self.app.clone() else { return };
-		let agent = self.data.models.agent.unwrap_or(FolderAgent::Claude);
-		self.models_cache.save_default_effort = bridge::run(cx, "save-default-effort", pick_agent_effort(app, agent, effort.map(String::from)), |feed, res, cx| {
+		self.models_cache.save_default_effort = bridge::run(cx, "save-default-effort", pick_agent_effort(app, effort.map(String::from)), |feed, res, cx| {
 			if let Ok(Err(why)) | Err(why) = res {
 				eprintln!("[feed] couldn't save default effort: {why}");
 				feed.sync_agent_models(cx);

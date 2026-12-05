@@ -96,7 +96,7 @@ impl AskPage {
 				}
 				EventKind::AgentHealth => {
 					page.reload_chats(cx);
-					if !page.running && !page.sending && let Some(id) = page.chat_id.clone() {
+					if page.active && !page.running && !page.sending && let Some(id) = page.chat_id.clone() {
 						page.reload_chat(id, cx);
 					}
 				}
@@ -259,7 +259,7 @@ impl AskPage {
 		self._send = bridge::read(
 			cx,
 			"ask-create-chat",
-			move || create_talk_chat(&app, &title_seed, None, None, space.as_deref()),
+			move || create_talk_chat(&app, &title_seed, space.as_deref()),
 			move |page, result, cx| {
 				page.sending = false;
 				match result {
@@ -314,13 +314,14 @@ impl AskPage {
 			let new_id = SharedString::from("talk_local");
 			let title = if text.is_empty() { SharedString::from("New chat") } else { SharedString::from(text.clone()) };
 			let defaults = self.feed.read(cx).data().models.clone();
-			let (agent, model) = (self.health.agent.clone(), defaults.default_model.clone());
+			let agent = (!self.health.agent.is_empty()).then(|| self.health.agent.clone());
+			let model = defaults.default_model.clone();
 			let space_id = self.new_chat_space_id(cx).map(SharedString::from);
 			(self.chat_model, self.chat_effort) = (defaults.default_model, defaults.default_effort);
 			self.active_title = Some(title.clone());
 			self.active_space_id = space_id.clone();
 			if let Read::Ready(list) = &mut self.chats {
-				list.insert(0, SessionSummary { id: new_id.clone(), title, kind: ChatKind::Talk, updated_at: gs_base::clock::now_ms(), agent, model, space_id, running: false, asking: false, unfinished: false });
+				list.insert(0, SessionSummary { id: new_id.clone(), title, kind: ChatKind::Talk, updated_at: gs_base::clock::now_ms(), agent, model, space_id, running: false, asking: false });
 			}
 			self.chat_id = Some(new_id.clone());
 			self.navigate_to_chat(new_id, cx);
@@ -484,12 +485,14 @@ impl AskPage {
 			if page.chat_id.as_ref() != Some(&chat_id) {
 				return;
 			}
-			if let Ok(Some((model, effort))) = read
-				&& (page.chat_model != model || page.chat_effort != effort)
-			{
-				page.chat_model = model;
-				page.chat_effort = effort;
-				cx.notify();
+			match read {
+				Ok(Some((model, effort))) if page.chat_model != model || page.chat_effort != effort => {
+					page.chat_model = model;
+					page.chat_effort = effort;
+					cx.notify();
+				}
+				Ok(_) => {}
+				Err(why) => eprintln!("[study] could not read picks for {chat_id}: {why}"),
 			}
 		})
 		.detach();

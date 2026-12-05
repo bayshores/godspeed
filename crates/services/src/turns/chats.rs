@@ -287,7 +287,7 @@ mod tests {
 	async fn talk_chat_can_be_deleted_and_archived_talk_is_refused() {
 		let root = scratch_dir("delete-talk");
 		let app = test_app(&root);
-		let talk = app.stores.chats.create_talk_chat("Quick check", None, None, gs_core::spaces::agent_folder::FolderAgent::Claude, None).unwrap();
+		let talk = app.stores.chats.create_talk_chat("Quick check", None).unwrap();
 		let talk_id = talk["id"].as_str().unwrap().to_owned();
 		let res = delete_chat_session(&app, &talk_id, ChatDeleteMode::DeleteNodes).await.unwrap();
 		assert!(res.is_ok());

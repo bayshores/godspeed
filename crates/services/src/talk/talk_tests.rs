@@ -1,5 +1,5 @@
 //! Talk chats on a stand-in agent (gs-runtime's FakeAgent): whole turns through the chat handler,
-//! as the Ask page sends them.
+//! as Study sends them.
 
 use gs_base::{clock, fsx};
 use gs_core::messages::input_events::{ChatInput, TurnInput};
@@ -55,11 +55,11 @@ async fn a_talk_chat_opens_on_where_you_left_off_and_answers_with_godspeed_s_too
 #[tokio::test(flavor = "multi_thread")]
 async fn a_talk_chat_is_named_by_its_first_line() {
 	let fx = talk("talk-name", Vec::new());
-	let made = create_talk_chat(&fx.app, &format!("\n  What is due {}?\nand more", "this week ".repeat(8)), None, None, None).unwrap();
+	let made = create_talk_chat(&fx.app, &format!("\n  What is due {}?\nand more", "this week ".repeat(8)), None).unwrap();
 	let title = made["title"].str_or_empty();
 	assert_eq!(title.chars().count(), 60);
 	assert!(title.starts_with("What is due this week this week"));
-	assert_eq!(create_talk_chat(&fx.app, "", None, None, None).unwrap()["title"], json!("A chat"), "a picture alone");
+	assert_eq!(create_talk_chat(&fx.app, "", None).unwrap()["title"], json!("A chat"), "a picture alone");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -130,13 +130,14 @@ async fn a_chat_lists_the_model_its_next_reply_runs_on() {
 	assert_eq!(listed(&fx.chat_id), Json::Null, "the agent's own default");
 	set_agent_models(&fx.app, &json!({ "claude": "claude-sonnet-5-5" })).unwrap();
 	assert_eq!(listed(&fx.chat_id), json!("claude-sonnet-5-5"), "the setup card's model");
-	let picked = create_talk_chat(&fx.app, "Hi", Some("claude-opus-5-5"), None, None).unwrap()["id"].str_or_empty().to_owned();
-	assert_eq!(listed(&picked), json!("claude-opus-5-5"), "picked before the chat was made");
-	assert!(create_talk_chat(&fx.app, "Hi", Some("two\nlines"), None, None).is_err());
+	let picked = create_talk_chat(&fx.app, "Hi", None).unwrap()["id"].str_or_empty().to_owned();
+	set_chat_model(&fx.app, &picked, Some("claude-opus-5-5")).unwrap();
+	assert_eq!(listed(&picked), json!("claude-opus-5-5"), "the chat's own model pick");
+	assert!(set_chat_model(&fx.app, &picked, Some("two\nlines")).is_err());
 	fx.app.stores.chats.set_agent_session(&picked, &json!({ "agent": "codex", "id": "thread-1" })).unwrap();
 	assert_eq!(listed(&picked), json!("claude-opus-5-5"), "picked on this agent, whatever its session is on");
 	fx.app.stores.chats.set_chat_model(&picked, "gpt-6-luna", FolderAgent::Codex).unwrap();
-	assert_eq!(listed(&picked), json!("claude-sonnet-5-5"), "a pick made on the other agent is not sent to this one");
+	assert_eq!(listed(&picked), json!("claude-opus-5-5"), "a pick made on the other agent falls back to the active agent's sticky default");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -163,11 +164,13 @@ async fn a_talk_chat_sends_an_effort_only_its_model_offers_and_its_own_pick_hold
 	assert_eq!(opens(&fx).len(), 1, "every change went to the open session");
 	assert!(set_chat_effort(&fx.app, &fx.chat_id, Some("two words")).is_err());
 
-	let made = |effort: Option<Option<&str>>| create_talk_chat(&fx.app, "Hi", None, effort, None);
-	assert_eq!(chat_effort_view(&fx.app, &made(Some(Some("low"))).unwrap()).as_deref(), Some("low"), "a chat is made with its own effort");
-	assert_eq!(chat_effort_view(&fx.app, &made(Some(None)).unwrap()), None, "or with the model's own default over the sticky one");
-	assert_eq!(chat_effort_view(&fx.app, &made(None).unwrap()).as_deref(), Some("max"), "or inherits the sticky effort");
-	assert!(made(Some(Some("two words"))).is_err());
+	let inherited = create_talk_chat(&fx.app, "Hi", None).unwrap();
+	assert_eq!(chat_effort_view(&fx.app, &inherited).as_deref(), Some("max"), "a new chat inherits the sticky effort");
+	let own_id = inherited["id"].str_or_empty().to_owned();
+	set_chat_effort(&fx.app, &own_id, Some("low")).unwrap();
+	assert_eq!(chat_effort_view(&fx.app, &fx.app.stores.chats.get_chat(&own_id).unwrap()).as_deref(), Some("low"), "a chat keeps its own effort");
+	set_chat_effort(&fx.app, &own_id, None).unwrap();
+	assert_eq!(chat_effort_view(&fx.app, &fx.app.stores.chats.get_chat(&own_id).unwrap()), None, "clearing effort returns to the model's default");
 }
 
 /// A chat last answered on Codex, its model picked there. The learner moves to Claude and picks
@@ -350,14 +353,14 @@ async fn a_talk_chat_is_about_the_open_space_the_learner_picked() {
 	let fx = talk("talk-space", Vec::new());
 	let space = fx.app.stores.spaces.create_space(&json!({ "name": "Botany" })).unwrap();
 	let id = space["id"].str_or_empty().to_owned();
-	let made = create_talk_chat(&fx.app, "Hi", None, None, Some(&id)).unwrap();
+	let made = create_talk_chat(&fx.app, "Hi", Some(&id)).unwrap();
 	assert_eq!(made["spaceId"], json!(id));
 	assert!(talk_chats(&fx.app).iter().any(|chat| chat["id"] == made["id"] && chat["spaceId"] == json!(id)), "the list says its space");
 	let opening = super::talk_opening(&fx.app, Some(&id));
 	assert!(opening.ends_with(&format!("in the space \"Botany\" (space_id {id}).")), "{opening}");
-	assert!(create_talk_chat(&fx.app, "Hi", None, None, Some("sp_missing")).is_err(), "no such space");
+	assert!(create_talk_chat(&fx.app, "Hi", Some("sp_missing")).is_err(), "no such space");
 	fx.app.stores.spaces.update_space(&id, &json!({ "closed": true })).unwrap();
-	assert!(create_talk_chat(&fx.app, "Hi", None, None, Some(&id)).is_err(), "a closed space takes no new chat");
+	assert!(create_talk_chat(&fx.app, "Hi", Some(&id)).is_err(), "a closed space takes no new chat");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -365,13 +368,20 @@ async fn all_sessions_lists_lessons_and_talk_chats_newest_first() {
 	let fx = talk("all-sessions", Vec::new());
 	let lesson = fx.app.stores.chats.create_chat("Bayes rule", Some("study"), None, None, &[]).unwrap();
 	let lesson_id = lesson["id"].str_or_empty().to_owned();
+	let codex_lesson = fx.app.stores.chats.create_chat("Codex eigenvalues", Some("study"), None, None, &[]).unwrap();
+	let codex_id = codex_lesson["id"].str_or_empty().to_owned();
+	fx.app.stores.chats.set_agent_session(&codex_id, &json!({ "agent": "codex", "id": "thread-1" })).unwrap();
 	let list = all_sessions(&fx.app);
 	let ids: Vec<&str> = list.iter().filter_map(|s| s["id"].as_str()).collect();
 	assert!(ids.contains(&lesson_id.as_str()), "missing lesson: {ids:?}");
+	assert!(ids.contains(&codex_id.as_str()), "missing codex lesson: {ids:?}");
 	assert!(ids.contains(&fx.chat_id.as_str()), "missing talk chat: {ids:?}");
 	let found_lesson = list.iter().find(|s| s["id"] == json!(&lesson_id)).unwrap();
 	assert_eq!(found_lesson["kind"], json!("study"));
 	assert_eq!(found_lesson["running"], json!(false));
+	assert!(found_lesson["agent"].is_null(), "unstarted lesson has null agent rather than defaulting to claude");
+	let found_codex = list.iter().find(|s| s["id"] == json!(&codex_id)).unwrap();
+	assert_eq!(found_codex["agent"], json!("codex"), "Codex lesson carries top-level agent from agentSession");
 	let found_talk = list.iter().find(|s| s["id"] == json!(&fx.chat_id)).unwrap();
 	assert_eq!(found_talk["kind"], json!("talk"));
 }

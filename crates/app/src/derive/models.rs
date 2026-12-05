@@ -1,4 +1,4 @@
-//! The teacher's model as Ask's and a lesson's model key show it. Both read a saved model through
+//! The teacher's model as Study's and a lesson's model key show it. Both read a saved model through
 //! `Model::find`, as effort choices do, so a saved model the agent does not list shows as its own
 //! id everywhere, with no effort levels: that id is what runs.
 

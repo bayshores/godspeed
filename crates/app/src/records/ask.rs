@@ -22,14 +22,13 @@ pub(crate) struct SessionSummary {
 	pub(crate) title: SharedString,
 	pub(crate) kind: ChatKind,
 	pub(crate) updated_at: i64,
-	pub(crate) agent: SharedString,
+	/// The agent whose session holds this record; None until a session starts on one.
+	pub(crate) agent: Option<SharedString>,
 	pub(crate) model: Option<SharedString>,
 	/// The space the session belongs to; None for No space.
 	pub(crate) space_id: Option<SharedString>,
 	pub(crate) running: bool,
 	pub(crate) asking: bool,
-	/// True for an active lesson with an open question or problem waiting.
-	pub(crate) unfinished: bool,
 }
 
 impl SessionSummary {
@@ -84,13 +83,12 @@ pub(crate) fn read_all_sessions(app: &App) -> Vec<SessionSummary> {
 				.or_else(|| chat["updatedAt"].as_i64())
 				.or_else(|| chat["updatedAt"].as_f64().map(|v| v as i64))
 				.unwrap_or(0);
-			let agent = chat["agent"].as_str().filter(|a| !a.is_empty()).unwrap_or("claude");
+			let agent = chat["agent"].as_str().filter(|a| !a.is_empty()).map(|a| SharedString::from(a.to_owned()));
 			let model = chat["model"].as_str().filter(|m| !m.is_empty()).map(|m| SharedString::from(m.to_owned()));
 			let running = chat["running"].truthy();
 			let asking = lesson_work(app, &id).is_some_and(|work| !work["approvals"].items().is_empty());
-			let unfinished = kind != ChatKind::Talk && (chat["pendingQuestion"].truthy() || chat["pendingProblem"].truthy());
 			let space_id = chat["spaceId"].as_str().filter(|id| !id.is_empty()).map(|id| SharedString::from(id.to_owned()));
-			SessionSummary { id, title: SharedString::from(title.to_owned()), kind, updated_at, agent: SharedString::from(agent.to_owned()), model, space_id, running, asking, unfinished }
+			SessionSummary { id, title: SharedString::from(title.to_owned()), kind, updated_at, agent, model, space_id, running, asking }
 		})
 		.collect()
 }

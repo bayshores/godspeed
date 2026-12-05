@@ -23,7 +23,6 @@ use crate::kit::popup::PopupControl;
 use crate::motion::moment::Moment;
 use crate::records::Read;
 use crate::records::feed::{Feed, Snapshot};
-use crate::records::lesson_start::LessonStartState;
 use crate::records::progress::{Count, DeadlineProgress};
 use crate::records::spaces::Space;
 use crate::records::ticks::Ticks;
@@ -53,7 +52,7 @@ struct DatePick {
 }
 
 impl HomePage {
-	pub(crate) fn new(frame: WeakEntity<Frame>, _window: &mut Window, _cx: &mut Context<Self>) -> HomePage {
+	pub(crate) fn new(frame: WeakEntity<Frame>) -> HomePage {
 		HomePage { frame, unfolded: false, lit_deadline: None, ticked: None, picked: None, date_pick: None }
 	}
 
@@ -215,8 +214,6 @@ impl HomeModel {
 		(feed, view): (&Feed, &ViewState),
 		now_ms: i64,
 		(frame, page): (Entity<Frame>, Entity<HomePage>),
-		_last: Option<&SharedString>,
-		_start_state: &LessonStartState,
 		cx: &App,
 	) -> HomeModel {
 		let data = feed.data();

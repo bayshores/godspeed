@@ -177,10 +177,10 @@ fn new_chat_column(model: &AskModel, two_col_ideas: bool, window: &mut Window, c
 
 /// `"Start from facts"` chip and `"Clear"` key shown when the selected space's graph has facts.
 fn facts_strip(model: &AskModel, cx: &App) -> Option<AnyElement> {
-	if model.facts.is_empty() {
+	if !model.has_facts {
 		return None;
 	}
-	let pick_count = model.picks.len();
+	let pick_count = model.pick_count;
 	let label: SharedString = match pick_count {
 		0 => "Start from facts".into(),
 		1 => "1 fact picked".into(),
@@ -207,7 +207,7 @@ fn space_key(model: &AskModel, window: &mut Window, cx: &mut App) -> Option<AnyE
 	}
 	let ask = model.ask.clone();
 	let chosen = model.space.as_ref().map(|space| (space.name.clone(), space.color_index));
-	Some(space_pick(PAGE, chosen, &model.open, true, move |space, _, cx| ask.update(cx, |page, cx| page.choose_space(space, cx)), window, cx))
+	Some(space_pick(PAGE, chosen, &model.open, move |space, _, cx| ask.update(cx, |page, cx| page.choose_space(space, cx)), window, cx))
 }
 
 /// Active quick chat column: optional narrow `< Sessions` back key, scrollable thread, and pinned

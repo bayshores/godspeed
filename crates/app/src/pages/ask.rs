@@ -17,7 +17,7 @@ use super::ask_actions::SessionFilter;
 use super::ask_facts::AskFacts;
 #[cfg(all(test, target_os = "macos"))]
 use super::ask_facts::FactPick;
-pub(crate) use super::ask_model::{AskModel, AskThreadItem, new_chat_space};
+pub(crate) use super::ask_model::{AskModel, AskThreadItem, SessionRow, new_chat_space};
 use crate::bridge;
 use crate::derive::settings_agent::agent_health_summary;
 #[cfg(all(test, target_os = "macos"))]
@@ -198,6 +198,7 @@ impl AskPage {
 			self.desk = None;
 			self.failure = None;
 			self.actions.renaming = None;
+			self.facts.picker = None;
 			self.approvals.reset();
 			self.following = true;
 			let draft_text = saved_draft.map(|d| d.composer).unwrap_or_default();
@@ -211,6 +212,8 @@ impl AskPage {
 		}
 		if next_id.is_none() {
 			self.reload_facts(resolved_space, cx);
+		} else {
+			self.facts.picker = None;
 		}
 		if self.app.is_some() {
 			self.sync_event_watch(cx);
@@ -231,33 +234,38 @@ impl AskPage {
 		self.writing.update(cx, |box_, cx| box_.focus(window, cx));
 	}
 
-	/// Title of the currently open Talk chat (for top-bar crumb and dialogs).
+	/// Title of the currently open Talk chat (for top-bar crumb and dialogs). Reads `self.chats`
+	/// first so external renames and `ChatsChanged` reloads immediately supersede the seed title.
 	pub(crate) fn active_chat_title(&self) -> SharedString {
+		if let Some(id) = &self.chat_id
+			&& let Some(row) = self.chats.ready().and_then(|list| list.iter().find(|s| &s.id == id))
+		{
+			return row.title.clone();
+		}
 		if let Some(title) = &self.active_title
 			&& !title.is_empty()
 		{
 			return title.clone();
 		}
-		self.chat_id
-			.as_ref()
-			.and_then(|id| self.chats.ready()?.iter().find(|s| &s.id == id).map(|s| s.title.clone()))
-			.unwrap_or_else(|| SharedString::from("Untitled chat"))
+		SharedString::from("Untitled chat")
 	}
 
-	/// Space id of the currently open Talk chat (for top-bar color square and Move dialog).
+	/// Space id of the currently open Talk chat (for top-bar color square and Move dialog). Reads
+	/// `self.chats` first so space deletion or external moves immediately clear stale values.
 	pub(crate) fn active_chat_space_id(&self) -> Option<SharedString> {
-		if self.active_space_id.is_some() {
-			return self.active_space_id.clone();
+		if let Some(id) = &self.chat_id
+			&& let Some(row) = self.chats.ready().and_then(|list| list.iter().find(|s| &s.id == id))
+		{
+			return row.space_id.clone();
 		}
-		self.chat_id
-			.as_ref()
-			.and_then(|id| self.chats.ready()?.iter().find(|s| &s.id == id).and_then(|s| s.space_id.clone()))
+		self.active_space_id.clone()
 	}
 
 	/// Detaches event listeners and live streams when leaving the Study hub (unless the lesson
 	/// Sessions rail stays open, in which case `ChatsChanged`/turn events keep updating the list).
 	pub(crate) fn leave_ask(&mut self, cx: &mut Context<Self>) {
 		self.active = false;
+		self.facts.picker = None;
 		self.setup.update(cx, |s, cx| s.set_active(false, cx));
 		self.sync_event_watch(cx);
 		self._chats_load = Task::ready(());
@@ -545,7 +553,7 @@ impl AskPage {
 	}
 
 	pub(crate) fn set_fixture_facts(&mut self, facts: Vec<FactPick>, cx: &mut Context<Self>) {
-		self.facts.facts = facts;
+		self.facts.facts = std::rc::Rc::from(facts);
 		cx.notify();
 	}
 

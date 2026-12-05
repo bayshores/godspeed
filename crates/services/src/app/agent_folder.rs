@@ -26,7 +26,9 @@ use crate::App;
 use crate::spaces::space_shortcuts::{sync_shortcuts_safely, watch_shortcuts};
 use crate::turns::lesson_session::close_other_agents_sessions;
 
-pub use super::agent_picks::{set_agent_efforts, set_agent_models};
+pub use super::agent_picks::{set_active_agent_effort, set_active_agent_model};
+#[cfg(test)]
+pub(crate) use super::agent_picks::{set_agent_efforts, set_agent_models};
 pub(crate) use super::agent_picks::{DEFAULT_PICK, chat_effort, chat_model, own_effort_text, own_model_text, set_sticky_effort, set_sticky_model, start_model, usable_effort, usable_model};
 
 pub(super) const STATE: LockKey<'static> = LockKey::AppFile("agent-folder.json");

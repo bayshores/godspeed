@@ -1,5 +1,4 @@
-//! Quiet's Space Deadlines tab (`Place::Space { page: SpacePage::Deadlines }` and
-//! `Place::NoSpace(SpacePage::Deadlines)`):
+//! Quiet's Space Deadlines tab (`Place::Space { page: SpacePage::Deadlines }`):
 //! - "Coming up" section with "Ask <teacher> to update", "+ Add a deadline",
 //!   optional WaitingDeadline outline row ("Add the date"), and a responsive 1/2-column grid of
 //!   DeadlineRow cards and GapRow outlines.
@@ -35,26 +34,15 @@ use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 pub(crate) struct DeadlinesModel {
 	pub(crate) frame: Entity<Frame>,
 	pub(crate) page: Entity<DeadlinesPage>,
-	pub(crate) space_id: Option<SharedString>,
 	pub(crate) space_name: SharedString,
 	pub(crate) color_index: usize,
 	pub(crate) teacher: SharedString,
 	pub(crate) now_ms: i64,
 }
 
-/// Renders the Space Deadlines tab (or the pick-a-space message when `model.space_id` is `None`).
+/// Renders the Space Deadlines tab.
 pub(crate) fn deadlines(model: &DeadlinesModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let side = cx.look().tokens.space.page_side.at(room.width);
-	if model.space_id.is_none() {
-		let text_two = cx.look().tokens.text.two;
-		return v_flex()
-			.id(reg_fills(&format!("deadlines:no-space:{}", room.width.name()), "centers the pick-a-space message"))
-			.size_full()
-			.p(side)
-			.child(Words::new("Pick a space to see its deadlines.", Role::Body, text_two).named(PAGE, "pick-space"))
-			.test_support()
-			.into_any_element();
-	}
 
 	let (record_read, gap_busy, gap_errors, done_busy) = {
 		let state = model.page.read(cx);
@@ -226,7 +214,7 @@ fn deadline_row(
 	let block_el = deadline_block(PAGE, d, (model.color_index, model.now_ms, BlockSize::List, pale), window, cx);
 	let tokens = &cx.look().tokens;
 	let sub_line = deadline_line(d, progress, model.now_ms);
-	let show_sheet = d.kind.as_ref() != "interview" && model.space_id.is_some();
+	let show_sheet = d.kind.as_ref() != "interview";
 	let sheet_btn = show_sheet.then(|| {
 		let label = if has_sheet { "Cheat sheet" } else { "Make cheat sheet" };
 		keys::own_press(

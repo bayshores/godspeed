@@ -170,6 +170,7 @@ pub(crate) struct LessonPage {
 	pub(super) frame: WeakEntity<Frame>,
 	pub(super) feed: Entity<Feed>,
 	pub(super) app: Option<Arc<gs_services::App>>,
+	pub(super) record_loaded: bool,
 	pub(crate) chat_id: Option<SharedString>,
 	pub(crate) title: SharedString,
 	pub(crate) space: Option<SharedString>,
@@ -257,6 +258,7 @@ impl LessonPage {
 			frame,
 			feed,
 			app,
+			record_loaded: false,
 			chat_id: None,
 			title: SharedString::from("Lesson"),
 			space: None,
@@ -407,6 +409,7 @@ impl LessonPage {
 	pub(super) fn reset_view(&mut self, chat_id: Option<SharedString>, space: Option<SharedString>, cx: &mut Context<Self>) {
 		self.chat_id = chat_id;
 		self.title = SharedString::from("Lesson");
+		self.record_loaded = false;
 		self.space = space;
 		self.deadline_id = None;
 		let defaults = self.feed.read(cx).data().models.clone();
@@ -472,7 +475,8 @@ impl LessonPage {
 	}
 
 	pub(crate) fn apply_record(&mut self, record: LessonRecord, running: bool, cx: &mut Context<Self>) {
-		let first_load = self.blocks.is_empty();
+		let first_load = !self.record_loaded;
+		self.record_loaded = true;
 		let was_end = matches!(&self.waits, Waits::Nothing(Some(NextKey::DoneForToday)));
 		let prev_done = self.done;
 		let prev_turn = self.in_turn_id().cloned();

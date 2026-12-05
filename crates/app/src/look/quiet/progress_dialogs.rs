@@ -4,18 +4,17 @@
 
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::progress::PAGE;
+use crate::kit::delete_session::{DeleteSession, DeleteSessionActions, delete_session_dialog};
 use crate::kit::dialog::{self, Card};
 use crate::kit::files_tab::model::file_browser_name;
-use crate::kit::keys::{Key, KeyKind};
 use crate::kit::move_lesson::{MoveActions, MoveLesson, move_lesson_dialog};
+use crate::kit::reg;
 use crate::kit::words::{Role, Words};
-use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::progress::{ProgressModel, ProgressPage};
 use crate::pages::progress_actions::ProgressDialogKind;
@@ -30,7 +29,7 @@ pub(super) fn progress_dialog(model: &ProgressModel, window: &mut Window, cx: &m
 	let busy = modal.busy;
 	let error = modal.error.clone();
 	let page = model.page.clone();
-	let on_close = move |window: &mut Window, cx: &mut App| page.update(cx, |p, cx| p.close_dialog(window, cx));
+	let on_close = Rc::new(move |window: &mut Window, cx: &mut App| page.update(cx, |p, cx| p.close_dialog(window, cx)));
 
 	match &modal.kind {
 		ProgressDialogKind::MoveLesson { title, from, target, .. } => {
@@ -39,76 +38,26 @@ pub(super) fn progress_dialog(model: &ProgressModel, window: &mut Window, cx: &m
 			let (pick_page, confirm_page) = (model.page.clone(), model.page.clone());
 			let acts = MoveActions {
 				pick: Rc::new(move |target, _, cx| pick_page.update(cx, |p, cx| p.set_move_target(target, cx))),
-				cancel: Rc::new(on_close),
+				cancel: on_close,
 				confirm: Rc::new(move |window, cx| confirm_page.update(cx, |p, cx| p.confirm_dialog(window, cx))),
 			};
 			Some(move_lesson_dialog(view, acts, window, cx))
 		}
 		ProgressDialogKind::DeleteLesson { title, remove_traces, .. } => {
-			let view = DeleteView { open: &open, title: title.clone(), remove_traces: *remove_traces, busy, error };
-			Some(draw_delete_dialog(&model.page, view, on_close, window, cx))
+			let view = DeleteSession { page: PAGE, open: &open, title: title.clone(), is_lesson: true, remove_traces: *remove_traces, busy, error };
+			let (toggle_p, confirm_p) = (model.page.clone(), model.page.clone());
+			let acts = DeleteSessionActions {
+				toggle_traces: Rc::new(move |_, cx| toggle_p.update(cx, ProgressPage::toggle_delete_traces)),
+				cancel: on_close,
+				confirm: Rc::new(move |window, cx| confirm_p.update(cx, |p, cx| p.confirm_dialog(window, cx))),
+			};
+			Some(delete_session_dialog(view, acts, window, cx))
 		}
 		ProgressDialogKind::NotePreview { name, body, loading, error: note_err, scroll, .. } => {
 			let view = NoteView { open: &open, name: name.clone(), body: body.clone(), loading: *loading, error: note_err.clone(), scroll: scroll.clone() };
-			Some(draw_note_dialog(&model.page, view, on_close, window, cx))
+			Some(draw_note_dialog(&model.page, view, move |window, cx| on_close(window, cx), window, cx))
 		}
 	}
-}
-
-struct DeleteView<'a> {
-	open: &'a dialog::Open,
-	title: SharedString,
-	remove_traces: bool,
-	busy: bool,
-	error: Option<SharedString>,
-}
-
-fn draw_delete_dialog(page: &Entity<ProgressPage>, view: DeleteView<'_>, on_close: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
-	let DeleteView { open, title, remove_traces, busy, error } = view;
-	let tokens = &cx.look().tokens;
-	let bar = tokens.bar;
-	let toggle_p = page.clone();
-	let box_mark = div()
-		.size(px(18.))
-		.flex_none()
-		.rounded(px(2.))
-		.bg(if remove_traces { bar.ink } else { bar.border })
-		.flex()
-		.items_center()
-		.justify_center()
-		.when(remove_traces, |el| el.child(Icon::new(IconName::Check).size(px(12.)).text_color(bar.fill)));
-	let mut traces_row = Key::new(ctl(PAGE, "delete-traces"), KeyKind::Bar)
-		.w_full()
-		.py(px(6.))
-		.px(px(6.))
-		.gap(px(10.))
-		.disabled(busy)
-		.child(box_mark)
-		.child(div().flex_1().min_w_0().child(Words::new("Also remove what it added to the graph", Role::Body, bar.ink).named(PAGE, "delete-traces").wraps()));
-	if !busy {
-		traces_row = traces_row.on_click(move |_, _, cx| toggle_p.update(cx, ProgressPage::toggle_delete_traces));
-	}
-
-	let cancel_p = page.clone();
-	let confirm_p = page.clone();
-	let mut cancel = dialog::plain_key(PAGE, "delete-cancel", dialog::CANCEL, cx).disabled(busy);
-	let mut confirm = dialog::danger_key(PAGE, "delete-confirm", "Delete lesson", cx).pending(busy);
-	if !busy {
-		cancel = cancel.on_click(move |_, window, cx| cancel_p.update(cx, |p, cx| p.close_dialog(window, cx)));
-		confirm = confirm.on_click(move |_, window, cx| confirm_p.update(cx, |p, cx| p.confirm_dialog(window, cx)));
-	}
-	let err = error.map(|msg| Words::new(msg, Role::Ui, bar.wrong).named(PAGE, "delete-error").wraps());
-	let body = v_flex()
-		.w_full()
-		.gap(px(12.))
-		.child(Words::new(title, Role::Body, bar.ink).named(PAGE, "delete-name").cut())
-		.child(traces_row)
-		.child(Words::new("This cannot be undone.", Role::Body, bar.muted).named(PAGE, "delete-permanent"))
-		.children(err)
-		.child(h_flex().w_full().justify_end().gap(px(8.)).child(cancel).child(confirm))
-		.into_any_element();
-	let card = Card { name: "delete-lesson", title: SharedString::from("Delete lesson?"), width: dialog::width(tokens.dialog.width, window, cx), body };
-	dialog::draw(open, card, on_close, window, cx)
 }
 
 struct NoteView<'a> {

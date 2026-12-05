@@ -37,48 +37,44 @@ fn sample_sessions(now: i64) -> Vec<SessionSummary> {
 			title: "Prepare me for the Probability midterm".into(),
 			kind: ChatKind::Talk,
 			updated_at: now - 4 * 60_000,
-			agent: "claude".into(),
+			agent: Some("claude".into()),
 			model: Some("default".into()),
 			space_id: Some("spc_prob".into()),
 			running: false,
 			asking: false,
-			unfinished: false,
 		},
 		SessionSummary {
 			id: "chat_bayes".into(),
 			title: "Bayes' rule with a medical test".into(),
 			kind: ChatKind::Study,
 			updated_at: now - 25 * 60_000,
-			agent: "claude".into(),
+			agent: Some("claude".into()),
 			model: Some("default".into()),
 			space_id: Some("spc_prob".into()),
 			running: false,
 			asking: false,
-			unfinished: true,
 		},
 		SessionSummary {
 			id: "talk_hw".into(),
 			title: "Update CSE 21 deadlines from the syllabus".into(),
 			kind: ChatKind::Talk,
 			updated_at: now - 55 * 60_000,
-			agent: "claude".into(),
+			agent: Some("claude".into()),
 			model: Some("opus".into()),
 			space_id: None,
 			running: true,
 			asking: true,
-			unfinished: false,
 		},
 		SessionSummary {
 			id: "talk_notes".into(),
 			title: "Summarize Eigenvalues lecture notes".into(),
 			kind: ChatKind::Talk,
 			updated_at: now - 2 * 86_400_000,
-			agent: "codex".into(),
+			agent: Some("codex".into()),
 			model: None,
 			space_id: None,
 			running: false,
 			asking: false,
-			unfinished: false,
 		},
 	]
 }
@@ -438,7 +434,8 @@ fn talk_chat_service_round_trips_create_model_and_unified_sessions_read() {
 	let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
 	let lesson = app.stores.chats.create_chat("Bayes lesson", Some("study"), None, None, &[]).expect("create lesson");
 	let lesson_id = lesson["id"].str_or_empty().to_owned();
-	let created = create_talk_chat(&app, "Help me review Bayes' rule", Some("claude-sonnet-4-5"), None, None).expect("create talk chat");
+	app.stores.chats.set_agent_session(&lesson_id, &gs_json::json!({ "agent": "codex", "id": "t_codex" })).expect("set codex agent session");
+	let created = create_talk_chat(&app, "Help me review Bayes' rule", None).expect("create talk chat");
 	let id = created["id"].str_or_empty().to_owned();
 	assert!(!id.is_empty());
 
@@ -447,10 +444,12 @@ fn talk_chat_service_round_trips_create_model_and_unified_sessions_read() {
 	assert_eq!(list.len(), 2, "read_all_sessions should return both the Talk chat and the Lesson");
 	let talk_row = list.iter().find(|s| s.id.as_ref() == id).expect("talk chat present");
 	assert_eq!(talk_row.kind, ChatKind::Talk);
+	assert_eq!(talk_row.agent, None, "unstarted talk chat should have no agent yet");
 	assert_eq!(talk_row.model.as_deref(), Some("claude-opus-4-5"));
 	assert!(talk_row.updated_at > 0, "updatedAt ISO string should parse to epoch ms");
 	let lesson_row = list.iter().find(|s| s.id.as_ref() == lesson_id).expect("lesson present");
 	assert_eq!(lesson_row.kind, ChatKind::Study);
+	assert_eq!(lesson_row.agent.as_deref(), Some("codex"), "Codex lesson should report codex, not default to claude");
 
 	let OpenChatLoad::Talk(loaded) = read_talk_chat(&app, &id).expect("read talk chat") else { panic!("expected Talk load") };
 	assert_eq!(loaded.model.as_deref(), Some("claude-opus-4-5"));

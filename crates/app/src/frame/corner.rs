@@ -100,7 +100,7 @@ impl Frame {
 			async move {
 				let app_create = app.clone();
 				let prompt_create = prompt.clone();
-				let chat = gs_base::tasks::spawn_blocking("create talk chat", move || create_talk_chat(&app_create, &prompt_create, None, None, space.as_deref()))
+				let chat = gs_base::tasks::spawn_blocking("create talk chat", move || create_talk_chat(&app_create, &prompt_create, space.as_deref()))
 					.await
 					.map_err(|err| err.to_string())??;
 				let chat_id = chat["id"].str_or_empty().to_owned();

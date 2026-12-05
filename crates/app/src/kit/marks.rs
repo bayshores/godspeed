@@ -34,6 +34,12 @@ pub(crate) fn square(color_index: usize, cx: &App) -> Div {
 	div().size(px(10.)).flex_none().rounded(tokens.radius.square).bg(tokens.spaces[color_index].fill)
 }
 
+/// A 10 pt hollow square for "No space", outlined in `border`.
+pub(crate) fn hollow_square(border: Hsla, cx: &App) -> Div {
+	let tokens = &cx.look().tokens;
+	div().size(px(10.)).flex_none().rounded(tokens.radius.square).border_2().border_color(border)
+}
+
 /// Steps or problems as 12 px blocks 3 apart, the done ones in ink.
 pub(crate) fn step_blocks(done: u32, total: u32, cx: &App) -> Div {
 	let tokens = &cx.look().tokens;

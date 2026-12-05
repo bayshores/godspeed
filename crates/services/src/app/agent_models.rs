@@ -1,5 +1,5 @@
 //! The models the picked agent offers, in its own order, with their effort
-//! levels, for Ask and lessons' model pickers. The sticky defaults new chats and lessons start on
+//! levels, for Study and lessons' model pickers. The sticky defaults new chats and lessons start on
 //! are saved in agent-folder.json.
 
 use std::sync::Arc;

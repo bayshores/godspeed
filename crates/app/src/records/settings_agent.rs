@@ -7,8 +7,8 @@ use std::sync::Arc;
 use gs_base::events::EventKind;
 use gs_base::tasks;
 use gs_core::spaces::agent_folder::FolderAgent;
-use gs_json::{Json, Obj, json};
-use gs_services::app::agent_folder::{SetUpError, agent_folder_view, set_agent_efforts, set_agent_models, set_folder_agent, set_start_command, set_up_agent_folder};
+use gs_json::{Json, json};
+use gs_services::app::agent_folder::{SetUpError, agent_folder_view, set_active_agent_effort, set_active_agent_model, set_folder_agent, set_start_command, set_up_agent_folder};
 use gs_services::app::agent_health::{check_health, health_view};
 use gs_services::app::agent_login::{cancel_login, send_login_code, start_login};
 use gs_services::app::agent_memory::agent_notes_view;
@@ -195,28 +195,17 @@ fn setup_err(err: SetUpError) -> String {
 	}
 }
 
-pub(crate) async fn pick_agent_model(app: Arc<gs_services::App>, agent: FolderAgent, model: Option<String>) -> Result<AgentFolderView, String> {
-	pick_for_agent(app, agent, model, "set agent model", set_agent_models).await
+pub(crate) async fn pick_agent_model(app: Arc<gs_services::App>, model: Option<String>) -> Result<AgentFolderView, String> {
+	let raw = tasks::spawn_blocking("set agent model", move || set_active_agent_model(&app, model.as_deref()).map_err(setup_err))
+		.await
+		.map_err(|e| e.to_string())??;
+	Ok(parse_folder_view(&raw))
 }
 
-pub(crate) async fn pick_agent_effort(app: Arc<gs_services::App>, agent: FolderAgent, effort: Option<String>) -> Result<AgentFolderView, String> {
-	pick_for_agent(app, agent, effort, "set agent effort", set_agent_efforts).await
-}
-
-/// Sends `agent`'s one pick, None clearing it, to `set`, which merges it under the lock.
-async fn pick_for_agent(
-	app: Arc<gs_services::App>,
-	agent: FolderAgent,
-	value: Option<String>,
-	label: &'static str,
-	set: fn(&gs_services::App, &Json) -> Result<Json, SetUpError>,
-) -> Result<AgentFolderView, String> {
-	let raw = tasks::spawn_blocking(label, move || {
-		let patch = Obj::from_iter([(agent.name(), value.map_or(Json::Null, Json::from))]);
-		set(&app, &Json::Obj(patch)).map_err(setup_err)
-	})
-	.await
-	.map_err(|e| e.to_string())??;
+pub(crate) async fn pick_agent_effort(app: Arc<gs_services::App>, effort: Option<String>) -> Result<AgentFolderView, String> {
+	let raw = tasks::spawn_blocking("set agent effort", move || set_active_agent_effort(&app, effort.as_deref()).map_err(setup_err))
+		.await
+		.map_err(|e| e.to_string())??;
 	Ok(parse_folder_view(&raw))
 }
 

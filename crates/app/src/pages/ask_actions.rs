@@ -17,7 +17,6 @@ use crate::kit::dialog::{Modal, Open};
 use crate::kit::notice::NoticeSpec;
 use crate::motion::moment::Moment;
 use crate::records::Read;
-use crate::records::ask::SessionSummary;
 use crate::writing::attachments::DraftAttachment;
 
 /// Which space slice the Study Sessions sidebar displays.
@@ -299,14 +298,17 @@ impl AskPage {
 		}
 	}
 
-	pub(crate) fn open_move_session(&mut self, session: &SessionSummary, window: &mut Window, cx: &mut Context<Self>) {
+	pub(crate) fn open_move_session(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+		let Some((title, is_lesson, from)) = self.chats.ready().and_then(|list| list.iter().find(|s| &s.id == id)).map(|s| (s.title.clone(), s.is_lesson(), s.space_id.clone())) else {
+			return;
+		};
 		self.open_dialog(
 			AskDialogKind::MoveSession {
-				id: session.id.clone(),
-				title: session.title.clone(),
-				is_lesson: session.is_lesson(),
-				from: session.space_id.clone(),
-				target: session.space_id.clone(),
+				id: id.clone(),
+				title,
+				is_lesson,
+				from: from.clone(),
+				target: from,
 			},
 			window,
 			cx,
@@ -320,12 +322,11 @@ impl AskPage {
 		self.open_dialog(AskDialogKind::MoveSession { id, title, is_lesson: false, from: from.clone(), target: from }, window, cx);
 	}
 
-	pub(crate) fn open_delete_session(&mut self, session: &SessionSummary, window: &mut Window, cx: &mut Context<Self>) {
-		self.open_dialog(
-			AskDialogKind::DeleteSession { id: session.id.clone(), title: session.title.clone(), is_lesson: session.is_lesson(), remove_traces: false },
-			window,
-			cx,
-		);
+	pub(crate) fn open_delete_session(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
+		let Some((title, is_lesson)) = self.chats.ready().and_then(|list| list.iter().find(|s| &s.id == id)).map(|s| (s.title.clone(), s.is_lesson())) else {
+			return;
+		};
+		self.open_dialog(AskDialogKind::DeleteSession { id: id.clone(), title, is_lesson, remove_traces: false }, window, cx);
 	}
 
 	pub(crate) fn open_active_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -480,9 +481,27 @@ impl AskPage {
 		if let Read::Ready(list) = &mut self.chats {
 			list.retain(|s| &s.id != id);
 		}
+		if self.chat_id.as_ref() == Some(id) {
+			self.close_stream(cx);
+			self.stream_chat = None;
+			self._stream = Task::ready(());
+			self.chat_id = None;
+			self.active_title = None;
+			self.active_space_id = None;
+			self.chat_model = None;
+			self.chat_effort = None;
+			self.thread.clear();
+			self.passages.clear();
+			self.desk = None;
+			self.failure = None;
+			self.running = false;
+			self.sending = false;
+		}
 		if let Some(frame) = self.frame.upgrade() {
-			let deleted_id = id.clone();
-			let viewing_deleted = self.chat_id.as_ref() == Some(id) || frame.read(cx).place() == Place::SavedLesson(deleted_id);
+			let viewing_deleted = match frame.read(cx).place() {
+				Place::Study(Some(open)) | Place::SavedLesson(open) => &open == id,
+				_ => false,
+			};
 			if viewing_deleted {
 				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(Place::Study(None), cx)));
 			}
