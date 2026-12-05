@@ -290,7 +290,9 @@ impl FileTreeDrawerPage {
 	pub(crate) fn open_full_files_tab(&mut self, cx: &mut Context<Self>) {
 		let Some(space_id) = self.space_id.clone() else { return };
 		self.open = false;
-		let _ = self.frame.update(cx, |frame, cx| frame.go(Place::Space { id: space_id, page: SpacePage::Files }, cx));
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: space_id, page: SpacePage::Files }, cx)));
+		}
 		cx.notify();
 	}
 

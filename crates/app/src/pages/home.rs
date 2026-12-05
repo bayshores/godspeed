@@ -156,7 +156,7 @@ impl HomePage {
 			let refs = open_refs(frame.feed().read(cx).data());
 			studied_in(self.chosen.as_ref(), frame.last_space(), &refs).map(|space| space.id.clone())
 		};
-		frame.update(cx, |frame, cx| frame.study_topic(space, topic, cx));
+		cx.defer(move |cx| frame.update(cx, |frame, cx| frame.study_topic(space, topic, cx)));
 	}
 
 	/// `words` typed into the field and "Study" pressed, as a learner does: the measure run's way into

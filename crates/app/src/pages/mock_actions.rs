@@ -340,7 +340,9 @@ impl MockPage {
 			match result {
 				Ok(Ok(())) => {
 					this.confirm_remove = false;
-					let _ = this.frame.update(cx, |frame, cx| frame.go(back, cx));
+					if let Some(frame) = this.frame.upgrade() {
+						cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(back, cx)));
+					}
 				}
 				Ok(Err(why)) | Err(why) => this.action_error = Some(format!("The mock wasn't removed: {why}").into()),
 			}

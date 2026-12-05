@@ -299,7 +299,9 @@ impl OnboardingPage {
 		}
 		let space_id = self.made_space_id.clone();
 		let Some(app) = self.app.clone() else {
-			let _ = self.frame.update(cx, |frame, cx| frame.complete_onboarding(space_id, cx));
+			if let Some(frame) = self.frame.upgrade() {
+				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.complete_onboarding(space_id, cx)));
+			}
 			return;
 		};
 		self.save_failed = false;
@@ -319,7 +321,9 @@ impl OnboardingPage {
 				this.busy = false;
 				match res.and_then(|inner| inner) {
 					Ok(()) => {
-						let _ = this.frame.update(cx, |frame, cx| frame.complete_onboarding(space_id, cx));
+						if let Some(frame) = this.frame.upgrade() {
+							cx.defer(move |cx| frame.update(cx, |frame, cx| frame.complete_onboarding(space_id, cx)));
+						}
 					}
 					Err(why) => {
 						eprintln!("[onboarding] couldn't save onboarded state: {why}");

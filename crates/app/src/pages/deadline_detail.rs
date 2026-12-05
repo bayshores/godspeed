@@ -329,7 +329,10 @@ impl DeadlineDetailPage {
 			}
 		});
 		let on_removed = Rc::new(move |cx: &mut gpui_kit::App| {
-			let _ = frame.update(cx, |frame, cx| frame.go(Place::Space { id: space_id.clone(), page: SpacePage::Deadlines }, cx));
+			if let Some(frame) = frame.upgrade() {
+				let space_id = space_id.clone();
+				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: space_id, page: SpacePage::Deadlines }, cx)));
+			}
 		});
 		let init = DeadlineDialogInit {
 			app: self.app.clone(),
@@ -399,7 +402,10 @@ impl DeadlineDetailPage {
 			match result.and_then(|r| r) {
 				Ok(mock_id) => {
 					page.mock_box_open = false;
-					let _ = page.frame.update(cx, |frame, cx| frame.go(Place::Mock { space: space_id.clone(), mock: mock_id.into() }, cx));
+					if let Some(frame) = page.frame.upgrade() {
+						let space = space_id.clone();
+						cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(Place::Mock { space, mock: mock_id.into() }, cx)));
+					}
 				}
 				Err(why) => page.mock_error = Some(why.into()),
 			}
