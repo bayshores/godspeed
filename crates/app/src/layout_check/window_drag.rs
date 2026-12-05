@@ -1,16 +1,20 @@
-//! The app owns the Mac's title bar drag, so every screen keeps a part at the window's top that
-//! moves the window: the top bar's plain parts, the first-run screen's strip, and the strip over a
-//! layer that covers the whole window (a dialog, the full picture).
+//! The app owns the title bar drag, so every screen keeps a drag band at the window's top:
+//! - Every non-control pixel of the top bar (and menu row) moves the window right on mouse-down,
+//!   while every button, tab and text field inside the bar stops propagation so pressing it never
+//!   drags the window.
+//! - First-run onboarding, dialogs and full-screen pictures keep a drag strip across the top that
+//!   moves the window on mouse-down without clicking through to what sits behind them.
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, point, px};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point, point, px};
 use gs_base::clock;
 
-use super::{open, settle, views};
-use crate::frame::window::MAC_TITLE_STRIP;
-use crate::kit::reg;
+use super::lesson_fixture::{self, CHAT_ID};
+use super::{click_and_settle, open, settle, views};
+use crate::frame::window::{MAC_TITLE_STRIP, take_titlebar_double_clicks, take_window_moves};
 use crate::kit::title_strip::STRIP_ID;
-use crate::pages::Place;
+use crate::kit::{ctl, reg};
+use crate::pages::{Place, SpacePage};
 
 fn strip(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Option<Bounds<Pixels>> {
 	cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(STRIP_ID.into())).map(|found| found.bounds())).unwrap()
@@ -20,11 +24,180 @@ fn shortcuts_open(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> bool 
 	cx.update_window(window, |_, window, _| window.try_find(reg("dialog:shortcuts")).is_some()).unwrap()
 }
 
-fn send(cx: &mut HeadlessAppContext, window: AnyWindowHandle, input: PlatformInput) {
+fn press_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle, position: Point<Pixels>, click_count: usize, modifiers: Modifiers) {
 	cx.update_window(window, |_, window, cx| {
-		window.dispatch_event(input, cx);
+		window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, click_count, modifiers, ..Default::default() }), cx);
 	})
 	.unwrap();
+}
+
+fn release_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle, position: Point<Pixels>) {
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, click_count: 1, ..Default::default() }), cx);
+	})
+	.unwrap();
+}
+
+/// Interactive controls inside `region` that must stay clickable without starting a window drag.
+fn bar_controls(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region_id: &str) -> (Bounds<Pixels>, Vec<(String, Bounds<Pixels>)>) {
+	cx.update_window(window, |_, window, _| {
+		let elements = window.elements();
+		let region = elements
+			.iter()
+			.find(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if name.as_ref() == region_id))
+			.unwrap_or_else(|| panic!("missing region {region_id}"));
+		let region_bounds = region.bounds();
+		let region_path = region.path().to_vec();
+		let controls = elements
+			.iter()
+			.filter(|el| el.path().len() > region_path.len() && el.path().starts_with(&region_path))
+			.filter_map(|el| match el.path().last() {
+				Some(ElementId::Name(name)) if name.starts_with("ctl:") => {
+					let b = el.bounds();
+					(b.size.width > px(0.) && b.size.height > px(0.)).then(|| (name.to_string(), b))
+				}
+				_ => None,
+			})
+			.collect();
+		(region_bounds, controls)
+	})
+	.unwrap()
+}
+
+fn contains_padded(bounds: Bounds<Pixels>, at: Point<Pixels>, pad: f32) -> bool {
+	let (x, y) = (f32::from(at.x), f32::from(at.y));
+	x > f32::from(bounds.left()) - pad
+		&& x < f32::from(bounds.right()) + pad
+		&& y > f32::from(bounds.top()) - pad
+		&& y < f32::from(bounds.bottom()) + pad
+}
+
+/// Samples a dense grid across `region_id`: every non-control point (including top and bottom
+/// edges of every row, plain text crumbs, gaps and clocks) must start a window move, and every
+/// control's center must not.
+fn assert_band_drag_coverage(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region_id: &str, label: &str) {
+	let (bar, controls) = bar_controls(cx, window, region_id);
+	let top = f32::from(bar.top());
+	let bottom = f32::from(bar.bottom());
+	let left = f32::from(bar.left());
+	let right = f32::from(bar.right());
+	let rows = ((bottom - top) / 48.).round().max(1.) as usize;
+	let row_h = (bottom - top) / rows as f32;
+	let mut ys = Vec::new();
+	for row in 0..rows {
+		let y0 = top + row as f32 * row_h;
+		ys.extend([y0 + 1., y0 + row_h * 0.5, y0 + row_h - 1.]);
+	}
+
+	let mut dead = Vec::new();
+	let mut checked_drag = 0usize;
+	for y in ys {
+		let mut x = left + 4.;
+		while x <= right - 4. {
+			let at = point(px(x), px(y));
+			if !controls.iter().any(|(_, b)| contains_padded(*b, at, 0.5)) {
+				let _ = take_window_moves();
+				press_at(cx, window, at, 1, Modifiers::default());
+				let moves = take_window_moves();
+				release_at(cx, window, at);
+				if moves != 1 {
+					dead.push(format!("({x:.0}, {y:.0})"));
+				}
+				checked_drag += 1;
+			}
+			x += 16.;
+		}
+	}
+	assert!(checked_drag > 0, "{label}: no non-control drag points sampled in {region_id}");
+	assert!(dead.is_empty(), "{label}: dead points in {region_id} did not start a window drag: {}", dead.join(", "));
+
+	for (name, bounds) in controls {
+		let center = bounds.center();
+		if !bar.contains(&center) {
+			continue;
+		}
+		let _ = take_window_moves();
+		press_at(cx, window, center, 1, Modifiers::default());
+		let moves = take_window_moves();
+		// Release outside the control so pressing a navigation tab or button does not change page
+		// while we inspect the rest of the bar.
+		release_at(cx, window, point(px(-10.), px(-10.)));
+		assert_eq!(moves, 0, "{label}: pressing control {name} at ({:.0}, {:.0}) started a window drag", f32::from(center.x), f32::from(center.y));
+	}
+}
+
+#[test]
+fn every_non_control_point_of_the_top_bar_drags_the_window_across_screens_and_widths() {
+	let cases: [(&str, f32, Place); 7] = [
+		("home-wide", 1440., Place::Home),
+		("home-narrow-two-lines", 900., Place::Home),
+		("space-crowded", 1100., Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }),
+		("deadline-crumb", 1440., Place::Deadline("dl_mid".into())),
+		("study-crumb", 1440., Place::Study),
+		("cheat-sheet-crumb", 1440., Place::CheatSheet("dl_mid".into())),
+		("mock-crumb", 1440., Place::Mock { space: "spc_prob".into(), mock: "mock_1".into() }),
+	];
+	for (label, width, place) in cases {
+		let (mut cx, window, _) = open(width, |_| views::with_data(clock::now_ms()), place);
+		settle(&mut cx, window);
+		assert_band_drag_coverage(&mut cx, window, "reg:top-bar", label);
+	}
+}
+
+#[test]
+fn lesson_top_bar_with_find_open_drags_from_every_non_control_point_and_not_from_find_input() {
+	let (mut cx, window, frame) = open(1440., |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = cx.update(|cx| frame.read(cx).lesson().clone());
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_record(lesson_fixture::arrival_record(), false, cx)));
+	settle(&mut cx, window);
+	assert_band_drag_coverage(&mut cx, window, "reg:top-bar", "lesson-closed-find");
+
+	click_and_settle(&mut cx, window, ctl("head", "find"));
+	assert_band_drag_coverage(&mut cx, window, "reg:top-bar", "lesson-open-find");
+}
+
+#[test]
+fn top_bar_drags_while_a_menu_is_open_and_honors_modifiers_and_double_click() {
+	let (mut cx, window, _) = open(1440., |_| views::with_data(clock::now_ms()), Place::Home);
+	settle(&mut cx, window);
+
+	click_and_settle(&mut cx, window, ctl("nav", "app"));
+	let drag_point = point(px(20.), px(6.));
+	let _ = take_window_moves();
+	press_at(&mut cx, window, drag_point, 1, Modifiers::default());
+	assert_eq!(take_window_moves(), 1, "dragging the top bar while Menu is open must move the window");
+	release_at(&mut cx, window, drag_point);
+	settle(&mut cx, window);
+
+	// Double-click runs the system title-bar double-click action instead of a window move.
+	let _ = (take_window_moves(), take_titlebar_double_clicks());
+	press_at(&mut cx, window, drag_point, 2, Modifiers::default());
+	assert_eq!(take_window_moves(), 0);
+	assert_eq!(take_titlebar_double_clicks(), 1);
+	release_at(&mut cx, window, drag_point);
+
+	// Command-drag on macOS and stray Fn flags keep dragging working; Shift/Alt/Control do not.
+	for (label, modifiers, expected) in [
+		("command", Modifiers { platform: true, ..Default::default() }, 1),
+		("function", Modifiers { function: true, ..Default::default() }, 1),
+		("shift", Modifiers { shift: true, ..Default::default() }, 0),
+		("alt", Modifiers { alt: true, ..Default::default() }, 0),
+		("control", Modifiers { control: true, ..Default::default() }, 0),
+	] {
+		let _ = take_window_moves();
+		press_at(&mut cx, window, drag_point, 1, modifiers);
+		assert_eq!(take_window_moves(), expected, "{label} modifier drag mismatch");
+		release_at(&mut cx, window, drag_point);
+	}
+}
+
+#[test]
+fn menu_row_drags_from_every_non_control_point_and_not_from_its_words() {
+	let (mut cx, window, frame) = open(1440., |_| views::with_data(clock::now_ms()), Place::Home);
+	settle(&mut cx, window);
+	cx.update(|cx| frame.update(cx, crate::frame::Frame::show_menu_row));
+	settle(&mut cx, window);
+	assert_band_drag_coverage(&mut cx, window, "reg:menu-row", "menu-row");
 }
 
 #[test]
@@ -44,27 +217,52 @@ fn the_first_run_screen_keeps_a_strip_that_moves_the_window_with_nothing_under_i
 		.unwrap()
 		.expect("the first-run scroll area is drawn");
 	assert!(scroll_top >= strip.bottom(), "the first-run content scrolls under the strip: it starts at {scroll_top:?}");
+
+	let at = point(px(700.), px(10.));
+	let _ = take_window_moves();
+	press_at(&mut cx, window, at, 1, Modifiers::default());
+	assert_eq!(take_window_moves(), 1, "pressing the first-run strip must start a window move");
+	release_at(&mut cx, window, at);
 }
 
 #[test]
-fn a_dialog_keeps_the_bar_strip_and_only_a_plain_click_there_closes_it() {
-	let (mut cx, window, _) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
-	settle(&mut cx, window);
-	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
-	cx.update_window(window, |_, window, cx| window.press("?", cx)).unwrap();
-	settle(&mut cx, window);
-	assert!(shortcuts_open(&mut cx, window));
-	let strip = strip(&mut cx, window).expect("a dialog leaves a strip over the bar that moves the window");
-	assert_eq!((strip.top(), strip.size.height), (px(0.), px(48.)));
+fn a_dialog_keeps_a_full_bar_drag_strip_that_moves_on_mouse_down_and_blocks_clicks_behind_it() {
+	for (width, expected_h) in [(1500., 48.), (900., 96.)] {
+		let (mut cx, window, frame) = open(width, |_| views::with_data(clock::now_ms()), Place::Home);
+		settle(&mut cx, window);
+		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+		cx.update_window(window, |_, window, cx| window.press("?", cx)).unwrap();
+		settle(&mut cx, window);
+		assert!(shortcuts_open(&mut cx, window));
+		let strip = strip(&mut cx, window).expect("a dialog leaves a strip over the bar that moves the window");
+		assert_eq!((strip.top(), strip.size.height), (px(0.), px(expected_h)));
 
-	// A press that shakes a pixel and lets go is a click, which closes the dialog as a press on the
-	// dim does; a press alone closes nothing yet, since it may still slide.
-	let at = point(px(700.), px(12.));
-	send(&mut cx, window, PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: at, click_count: 1, ..Default::default() }));
-	send(&mut cx, window, PlatformInput::MouseMove(MouseMoveEvent { position: point(px(701.), px(12.)), pressed_button: Some(MouseButton::Left), ..Default::default() }));
-	settle(&mut cx, window);
-	assert!(shortcuts_open(&mut cx, window), "a press on the strip closed the dialog before it could slide");
-	send(&mut cx, window, PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: point(px(701.), px(12.)), click_count: 1, ..Default::default() }));
-	settle(&mut cx, window);
-	assert!(!shortcuts_open(&mut cx, window), "a plain click on the strip left the dialog open");
+		// Pressing anywhere on the strip starts the move immediately on mouse-down (even over
+		// where the Ask tab sits behind the dialog) and neither closes the dialog nor switches tabs.
+		let ask_spot = point(px(280.), px(24.));
+		let _ = take_window_moves();
+		press_at(&mut cx, window, ask_spot, 1, Modifiers::default());
+		assert_eq!(take_window_moves(), 1, "{width}: pressing the dialog strip must start a window move on mouse-down");
+		release_at(&mut cx, window, ask_spot);
+		settle(&mut cx, window);
+		assert!(shortcuts_open(&mut cx, window), "{width}: pressing the dialog strip must keep the dialog open");
+		assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Home, "{width}: dialog strip must not click through to tabs behind it");
+
+		// Double-clicking the strip runs the title-bar double-click action.
+		let _ = take_titlebar_double_clicks();
+		press_at(&mut cx, window, point(px(700.), px(12.)), 2, Modifiers::default());
+		assert_eq!(take_titlebar_double_clicks(), 1, "{width}: double-clicking the dialog strip must trigger titlebar double-click");
+		release_at(&mut cx, window, point(px(700.), px(12.)));
+		settle(&mut cx, window);
+		assert!(shortcuts_open(&mut cx, window));
+
+		// Clicking the dimmed area below the strip closes the dialog without starting a window move.
+		let below = point(px(20.), px(expected_h + 40.));
+		let _ = take_window_moves();
+		press_at(&mut cx, window, below, 1, Modifiers::default());
+		assert_eq!(take_window_moves(), 0, "{width}: clicking below the strip must not drag the window");
+		release_at(&mut cx, window, below);
+		settle(&mut cx, window);
+		assert!(!shortcuts_open(&mut cx, window), "{width}: clicking the dimmed area below the strip must close the dialog");
+	}
 }

@@ -6,9 +6,10 @@
 
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{Action, AnyElement, App, ClickEvent, Decorations, Window, WindowControlArea, div, px};
+use gpui_kit::{Action, AnyElement, App, ClickEvent, Window, WindowControlArea, div, px};
 
 use super::WORD_H;
+use crate::frame::window::has_server_titlebar;
 use crate::kit::ctl;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
@@ -23,7 +24,7 @@ type WindowKey = (&'static str, &'static str, PixelGlyph, WindowControlArea, Box
 
 /// The window keys, when the system draws none.
 pub(super) fn window_keys(window: &Window, cx: &App) -> Option<AnyElement> {
-	let system_draws_them = cfg!(target_os = "macos") || (cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Server));
+	let system_draws_them = cfg!(target_os = "macos") || has_server_titlebar(window);
 	if system_draws_them {
 		return None;
 	}
@@ -35,7 +36,7 @@ pub(super) fn window_keys(window: &Window, cx: &App) -> Option<AnyElement> {
 	];
 	let ink = cx.look().tokens.bar.ink;
 	let keys = keys.map(|(thing, tip, glyph, area, action)| {
-		let key = Key::new(ctl("top-bar", thing), KeyKind::Bar)
+		let mut key = Key::new(ctl("top-bar", thing), KeyKind::Bar)
 			.h(px(WORD_H))
 			.w(px(KEY_W))
 			.corner(px(0.))
@@ -48,6 +49,9 @@ pub(super) fn window_keys(window: &Window, cx: &App) -> Option<AnyElement> {
 					window.dispatch_action(action.boxed_clone(), cx);
 				}
 			});
+		if cfg!(target_os = "windows") {
+			key = key.system_mouse();
+		}
 		div().flex_none().window_control_area(area).child(key)
 	});
 	Some(h_flex().flex_none().h_full().items_center().children(keys).into_any_element())

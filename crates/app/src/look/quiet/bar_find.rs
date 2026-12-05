@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, MouseButton, TestSupportExt as _, Window, div, px};
 
 use super::top_bar::WORD_H;
 use crate::kit::keys::{self, Key, KeyKind};
@@ -55,14 +55,18 @@ pub(super) fn bar_find(find: BarFind<'_>, cx: &App) -> AnyElement {
 	};
 	let tokens = &cx.look().tokens;
 	let well = div()
+		.id(ctl("head", "find-field"))
 		.relative()
 		.w(if find.narrow { px(150.) } else { px(220.) })
 		.h(px(30.))
 		.px(px(12.))
 		.flex()
 		.items_center()
+		.occlude()
+		.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 		.child(pixel::notched_backdrop(bar.ink.opacity(0.1), None))
-		.child(Input::new(field).appearance(false).font_family(tokens.fonts.ui).text_size(tokens.type_.ui.size).text_color(bar.ink));
+		.child(Input::new(field).appearance(false).font_family(tokens.fonts.ui).text_size(tokens.type_.ui.size).text_color(bar.ink))
+		.test_support();
 	let square = |thing: &str, tip: &'static str| Key::new(ctl("head", thing), KeyKind::Bar).size(px(30.)).justify_center().tip(tip);
 	let (said, steps) = match find.found {
 		Some(Found { said, step }) => {
@@ -77,7 +81,6 @@ pub(super) fn bar_find(find: BarFind<'_>, cx: &App) -> AnyElement {
 	};
 	let close = find.on_close;
 	h_flex()
-		.id(ctl("head", "find-field"))
 		.flex_none()
 		.items_center()
 		.pl(px(6.))
@@ -85,6 +88,5 @@ pub(super) fn bar_find(find: BarFind<'_>, cx: &App) -> AnyElement {
 		.children(said)
 		.children(steps.into_iter().flatten())
 		.child(square("find-close", "Close find").child(PixelIcon::new(PixelGlyph::Close).color(bar.ink)).on_click(move |_, window, cx| close(window, cx)))
-		.test_support()
 		.into_any_element()
 }

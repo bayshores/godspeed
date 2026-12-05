@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Hsla, MouseButton, Window, div, px};
 
 use super::bar_find::{BarFind, Found, OnBar, bar_find};
 use super::top_bar::{WORD_H, bar_word};
@@ -31,7 +31,14 @@ pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, (ink, block_bg): (Hs
 	};
 	if let Some((rename_field, error)) = &renaming {
 		let box_w = if narrow { px(130.) } else { px(200.) };
-		return div().w(box_w).min_w_0().flex_shrink(1.).child(on_page("head", "rename-field", rename_field, error.clone(), window, cx)).into_any_element();
+		return div()
+			.w(box_w)
+			.min_w_0()
+			.flex_shrink(1.)
+			.occlude()
+			.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+			.child(on_page("head", "rename-field", rename_field, error.clone(), window, cx))
+			.into_any_element();
 	}
 	let tip_title = lesson_title.clone();
 	let rename_page = lesson.clone();

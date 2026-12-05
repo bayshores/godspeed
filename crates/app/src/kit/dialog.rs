@@ -377,19 +377,22 @@ pub(crate) fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(
 		return deferred(anchored().position(point(px(0.), px(0.))).child(host)).with_priority(LAYER).into_any_element();
 	}
 	let on_dim = close.clone();
-	let on_strip = close.clone();
-	let strip = title_strip::covered(card.name, bar_h, move |window, cx| if closable { on_strip(window, cx) }, window, cx);
-	let dim = div().size_full().relative().child(dim_surface.occlude().on_mouse_down(MouseButton::Left, move |_, window, cx| {
-		cx.stop_propagation();
-		if closable {
-			on_dim(window, cx);
-		}
-	}));
-	let dim = dim.children(strip);
+	let strip_h = title_strip::covered_height(bar_h, window);
+	let dim = div()
+		.size_full()
+		.relative()
+		.child(dim_surface.occlude().on_mouse_down(MouseButton::Left, move |_, window, cx| {
+			cx.stop_propagation();
+			if closable {
+				on_dim(window, cx);
+			}
+		}))
+		.when(strip_h > px(0.), |el| el.child(title_strip::strip(strip_h, true)));
 	Dialog::new(cx)
 		.focus_handle(open.keys.clone())
 		.accessibility_label(label)
 		.close_on_escape(closable)
+		.dismiss_below_y(strip_h)
 		.on_ok(|_, _, _| false)
 		.when(hang, |d| d.items_start().justify_center().pt(bar_h))
 		.backdrop(dim)

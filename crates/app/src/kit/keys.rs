@@ -96,6 +96,8 @@ pub(crate) struct Key {
 	custom_fill: Option<Hsla>,
 	row_accent: Option<Hsla>,
 	on_click: Option<OnClick>,
+	/// True on Windows' native Min/Max/Close keys, which let the OS handle mouse presses.
+	system_mouse: bool,
 	tip: Option<SharedString>,
 	focus: Option<FocusHandle>,
 }
@@ -121,6 +123,7 @@ impl Key {
 			custom_fill: None,
 			row_accent: None,
 			on_click: None,
+			system_mouse: false,
 			tip: None,
 			focus: None,
 		}
@@ -202,6 +205,12 @@ impl Key {
 
 	pub(crate) fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Key {
 		self.on_click = Some(Rc::new(handler));
+		self
+	}
+
+	/// Lets the OS handle mouse presses on this key (Windows' native Min/Max/Close keys).
+	pub(crate) fn system_mouse(mut self) -> Key {
+		self.system_mouse = true;
 		self
 	}
 
@@ -288,7 +297,8 @@ impl RenderOnce for Key {
 				}
 			}
 		}
-		let mut key = wire_pointer(key, &pointer, self.disabled, cx);
+		let stop_drag = self.kind == KeyKind::Bar && !self.system_mouse && (self.on_click.is_some() || self.disabled);
+		let mut key = wire_pointer(key, &pointer, self.disabled, stop_drag, cx);
 		if self.disabled {
 			if self.kind != KeyKind::Quiet {
 				key = key.opacity(0.5);
@@ -306,8 +316,9 @@ impl RenderOnce for Key {
 }
 
 /// Wires hover, press, and release listeners onto `key` so `Pointer.held` cannot stick across
-/// child `stop_propagation`, mid-press disables, or mouse releases outside the window.
-fn wire_pointer(key: gpui_kit::Stateful<Div>, pointer: &gpui_kit::Entity<Pointer>, disabled: bool, cx: &mut App) -> gpui_kit::Stateful<Div> {
+/// child `stop_propagation`, mid-press disables, or mouse releases outside the window. When
+/// `stop_drag` is true, a left press does not bubble up to a surrounding bar's window-drag band.
+fn wire_pointer(key: gpui_kit::Stateful<Div>, pointer: &gpui_kit::Entity<Pointer>, disabled: bool, stop_drag: bool, cx: &mut App) -> gpui_kit::Stateful<Div> {
 	let set = |change: fn(&mut Pointer)| {
 		let pointer = pointer.clone();
 		move |cx: &mut App| {
@@ -323,10 +334,13 @@ fn wire_pointer(key: gpui_kit::Stateful<Div>, pointer: &gpui_kit::Entity<Pointer
 	let (enter, leave) = (set(|p| p.over = true), set(|p| p.over = false));
 	// The pointer is tracked while the key is off too, so a key turned back on is lit only
 	// when the pointer really is over it.
-	let key = key.on_hover(move |over, _, cx| if *over { enter(cx) } else { leave(cx) });
+	let mut key = key.on_hover(move |over, _, cx| if *over { enter(cx) } else { leave(cx) });
 	if disabled {
 		if pointer.read(cx).held {
 			pointer.update(cx, |pointer, _| pointer.held = false);
+		}
+		if stop_drag {
+			key = key.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
 		}
 		return key;
 	}
@@ -341,7 +355,12 @@ fn wire_pointer(key: gpui_kit::Stateful<Div>, pointer: &gpui_kit::Entity<Pointer
 		}),
 	);
 	key.cursor_pointer()
-		.on_mouse_down(MouseButton::Left, move |_, _, cx| down(cx))
+		.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+			if stop_drag {
+				cx.stop_propagation();
+			}
+			down(cx);
+		})
 		.capture_any_mouse_up(move |event, _, cx| {
 			if event.button == MouseButton::Left {
 				up(cx);

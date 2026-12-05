@@ -20,7 +20,7 @@ use super::sheet::sheet;
 use super::title_strip;
 use super::words::{Role, Words};
 use super::{reg, reg_fills};
-use crate::frame::window::{MAC_TITLE_STRIP, drags};
+use crate::frame::window::MAC_TITLE_STRIP;
 use crate::look::ActiveLook as _;
 use crate::look::moves::{Curve, Move};
 use crate::motion::{self, Travel};
@@ -278,12 +278,12 @@ pub(crate) fn draw(page: &Entity<OnboardingPage>, teacher: &SharedString, window
 	};
 	let animated_body = div().w_full().flex().justify_center().relative().top(step_offset_y).opacity(step_opacity).child(body);
 	let sky = constellation_sky(step, window, cx);
-	// On the Mac the strip where its title bar sits moves the window, as the top bar does on every
-	// other screen, and the content scrolls below it so no control sits under the strip.
-	let mac = cfg!(target_os = "macos");
-	let strip_h = if mac { px(MAC_TITLE_STRIP) } else { px(0.) };
-	let top_pad = if mac { px(44. - MAC_TITLE_STRIP) } else { px(24.) };
-	let title_strip = mac.then(|| drags(div()).id(title_strip::STRIP_ID).absolute().top_0().left_0().right_0().h(strip_h).test_support());
+	// Where the system draws no title bar of its own, keep a drag strip at the window's top and
+	// scroll the content below it so no control sits under the strip.
+	let needs_strip = !crate::frame::window::has_server_titlebar(window);
+	let strip_h = if needs_strip { px(MAC_TITLE_STRIP) } else { px(0.) };
+	let top_pad = if needs_strip { px(44. - MAC_TITLE_STRIP) } else { px(24.) };
+	let title_strip = needs_strip.then(|| title_strip::strip(strip_h, false));
 	let (page_bg, text_one) = {
 		let tokens = &cx.look().tokens;
 		(tokens.surface.page, tokens.text.one)

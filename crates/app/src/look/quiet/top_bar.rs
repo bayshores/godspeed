@@ -139,20 +139,8 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 
 	let (date_str, clock_str) = bar_datetime(parts.now);
 	let date_px = if compact { px(8.) } else { px(12.) };
-	let date_el = drags(div())
-		.flex_none()
-		.h(px(WORD_H))
-		.px(date_px)
-		.flex()
-		.items_center()
-		.child(Words::new(date_str, Role::Count, bar_ink).named("top-bar", "date"));
-	let clock_el = drags(div())
-		.flex_none()
-		.h(px(WORD_H))
-		.px(date_px)
-		.flex()
-		.items_center()
-		.child(Words::new(clock_str, Role::Count, bar_ink).named("top-bar", "clock"));
+	let bar_label = |thing, text| div().flex_none().h_full().px(date_px).flex().items_center().child(Words::new(text, Role::Count, bar_ink).named("top-bar", thing));
+	let (date_el, clock_el) = (bar_label("date", date_str), bar_label("clock", clock_str));
 
 	let fade_key = place_fade_key(parts);
 	let action_op = fade_on_change("actions", fade_key, window, cx);
@@ -166,22 +154,29 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 
 	if two_lines {
 		// Each line is a bar of its own to the pop-ups, so a page word's menu hangs from its line
-		// and covers the tabs while it is open, as `.lh-bar-actions` does.
+		// and covers the tabs while it is open, as `.lh-bar-actions` does. Keep `window_buttons`
+		// outside the drag band so Windows hit-testing sees their Min/Max/Close areas first.
 		let (upper, lower) = (popup::bar_span(Bar::TopUpper, window, cx), popup::bar_span(Bar::TopLower, window, cx));
-		let line_one = h_flex()
-			.id(reg(Bar::TopUpper.name()))
-			.w_full()
-			.h(row_h)
+		let upper_band = drags(h_flex())
+			.flex_1()
+			.min_w_0()
+			.h_full()
 			.items_center()
 			.child(traffic_gutter())
 			.child(date_el)
 			.child(drag_spacer())
 			.children(actions)
-			.child(clock_el)
+			.child(clock_el);
+		let line_one = h_flex()
+			.id(reg(Bar::TopUpper.name()))
+			.w_full()
+			.h(row_h)
+			.items_center()
+			.child(upper_band)
 			.children(window_buttons)
 			.on_prepaint(move |bounds, _, _| upper.set(Some((bounds.top(), bounds.bottom()))))
 			.test_support();
-		let line_two = h_flex()
+		let line_two = drags(h_flex())
 			.id(reg(Bar::TopLower.name()))
 			.w_full()
 			.h(row_h)
@@ -207,13 +202,11 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 	}
 
 	let span = popup::bar_span(Bar::Top, window, cx);
-	h_flex()
-		.id(reg(Bar::Top.name()))
-		.w_full()
-		.h(row_h)
-		.flex_none()
+	let band = drags(h_flex())
+		.flex_1()
+		.min_w_0()
+		.h_full()
 		.items_center()
-		.bg(bar_bg)
 		.child(traffic_gutter())
 		.child(date_el)
 		.child(nav_strip)
@@ -222,7 +215,15 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 		.children(files)
 		.children(noise)
 		.child(menu)
-		.child(clock_el)
+		.child(clock_el);
+	h_flex()
+		.id(reg(Bar::Top.name()))
+		.w_full()
+		.h(row_h)
+		.flex_none()
+		.items_center()
+		.bg(bar_bg)
+		.child(band)
 		.children(window_buttons)
 		.on_prepaint(move |bounds, _, _| span.set(Some((bounds.top(), bounds.bottom()))))
 		.test_support()
@@ -233,7 +234,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 const SPACER_MIN: f32 = 4.;
 
 fn drag_spacer() -> gpui_kit::Div {
-	drags(div().flex_1().min_w(px(SPACER_MIN)).h_full())
+	div().flex_1().min_w(px(SPACER_MIN)).h_full()
 }
 
 /// The space strip's width and the drag spacer's after it, as last drawn. Their sum is the room
@@ -265,9 +266,9 @@ fn measure<T: Copy + PartialEq + 'static>(cell: &Rc<Cell<T>>, keep: impl Fn(&mut
 	}
 }
 
-/// The space left for the window buttons, a part of the bar that moves the window.
+/// The space left for the window buttons inside the bar's drag band.
 fn traffic_gutter() -> AnyElement {
-	drags(div().flex_none().w(px(TRAFFIC_GUTTER)).h_full()).into_any_element()
+	div().flex_none().w(px(TRAFFIC_GUTTER)).h_full().into_any_element()
 }
 
 /// Computes the delayed ink flip color (`110 ms` delay) for the currently lit tab so text flips

@@ -126,7 +126,7 @@ fn full_picture(full: &Entity<Option<FullPicture>>, window: &mut Window, cx: &mu
 	};
 	let on_backdrop = close.clone();
 	let on_picture = close.clone();
-	let strip = title_strip::covered("picture", dialog::bar_height(window, cx), close.clone(), window, cx);
+	let strip_h = title_strip::covered_height(dialog::bar_height(window, cx), window);
 	let backdrop = div()
 		.size_full()
 		.relative()
@@ -134,7 +134,7 @@ fn full_picture(full: &Entity<Option<FullPicture>>, window: &mut Window, cx: &mu
 			cx.stop_propagation();
 			on_backdrop(window, cx);
 		}))
-		.children(strip);
+		.when(strip_h > px(0.), |el| el.child(title_strip::strip(strip_h, true)));
 	let picture = div()
 		.id("picture-overlay")
 		.cursor_pointer()
@@ -150,6 +150,7 @@ fn full_picture(full: &Entity<Option<FullPicture>>, window: &mut Window, cx: &mu
 			.focus_handle(shown.open.keys())
 			.accessibility_label("Picture")
 			.close_on_escape(true)
+			.dismiss_below_y(strip_h)
 			.on_ok(|_, _, _| false)
 			.backdrop(backdrop)
 			.popup(picture)

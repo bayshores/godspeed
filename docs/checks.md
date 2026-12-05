@@ -47,6 +47,7 @@ The hooks are the files in `.githooks`. `npm install` points git at them for eve
 | A Rust save or delete whose error is thrown away (`let _ =`, `.ok();`) | `tests/repo/ignored-writes.test.ts` | the test |
 | A Rust file over 17,000 characters, about 500 lines | `tests/repo/file-size.test.ts` | `tests/repo/exceptions/file-size.json` |
 | A link, file or folder handed to the system (`open`, `xdg-open`, `explorer`, `rundll32`, `open_url`) outside `crates/app/src/os/open.rs`, whose `start` keeps the command under tests so checks open no browser tab or window | `tests/repo/system-launch.test.ts` | `tests/repo/exceptions/system-launch.json` |
+| A direct `.start_window_move(` or `.titlebar_double_click(` call outside `crates/app/src/frame/window.rs` (every drag band goes through `frame::window::drags` on mouse-down), or a dead spot or clickable control that drags in the top bar, menu row, onboarding strip, or dialog strip | `tests/repo/window-drag.test.ts` and `crates/app/src/layout_check/window_drag.rs` | the tests |
 | An unused Rust dependency | `cargo machete` | `package.json`, `rust:check` |
 | PDF tests silently skipped in CI because pdfium is missing | `crates/pdf/src/test_support.rs` | `.github/workflows/ci.yml`, `.github/workflows/release.yml` |
 | CI's `release-cache` job looking for a cache key the release no longer saves | `tests/desktop/verify-release.test.ts` | the test |

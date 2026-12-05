@@ -111,16 +111,65 @@ pub(super) fn zoom(window: &mut Window) {
 	window.zoom_window();
 }
 
+/// True when the OS draws the window's own title bar and buttons (Linux with server decorations).
+pub(crate) fn has_server_titlebar(window: &Window) -> bool {
+	cfg!(target_os = "linux") && matches!(window.window_decorations(), gpui_kit::Decorations::Server)
+}
+
 /// Makes a plain part of the window move it, as a title bar does: press and drag moves it, and a
 /// double click does what the system's title bar double click does. Windows reads the control
 /// area; the Mac and Linux never ask for it, so a press starts the move itself.
 pub(crate) fn drags(area: Div) -> Div {
-	area.window_control_area(WindowControlArea::Drag).on_mouse_down(MouseButton::Left, |event, window, _| {
-		if event.modifiers.modified() {
+	area.window_control_area(WindowControlArea::Drag).on_mouse_down(MouseButton::Left, |event, window, cx| {
+		if drag_blocked(event.modifiers) {
+			cx.stop_propagation();
 			return;
 		}
-		if event.click_count == 2 { window.titlebar_double_click() } else { window.start_window_move() }
+		if event.click_count == 2 { double_click_titlebar(window) } else { begin_window_move(window) }
 	})
+}
+
+/// Whether `modifiers` should keep a press on the drag band from moving the window. Shift, Alt and
+/// Control block dragging everywhere; Command is allowed on the Mac (background-window drag), and
+/// the Function flag is ignored so a stray Fn state never disables dragging.
+fn drag_blocked(modifiers: gpui_kit::Modifiers) -> bool {
+	modifiers.control || modifiers.alt || modifiers.shift || (!cfg!(target_os = "macos") && modifiers.platform)
+}
+
+#[cfg(not(test))]
+fn begin_window_move(window: &mut Window) {
+	window.start_window_move();
+}
+
+#[cfg(not(test))]
+fn double_click_titlebar(window: &mut Window) {
+	window.titlebar_double_click();
+}
+
+#[cfg(test)]
+std::thread_local! {
+	static WINDOW_MOVES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+	static TITLEBAR_DOUBLE_CLICKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn begin_window_move(_window: &mut Window) {
+	WINDOW_MOVES.with(|count| count.set(count.get() + 1));
+}
+
+#[cfg(test)]
+fn double_click_titlebar(_window: &mut Window) {
+	TITLEBAR_DOUBLE_CLICKS.with(|count| count.set(count.get() + 1));
+}
+
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn take_window_moves() -> usize {
+	WINDOW_MOVES.with(|count| count.replace(0))
+}
+
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn take_titlebar_double_clicks() -> usize {
+	TITLEBAR_DOUBLE_CLICKS.with(|count| count.replace(0))
 }
 
 fn overlaps(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {

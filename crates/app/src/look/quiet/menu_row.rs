@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Entity, Menu, TestSupportExt as _, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Entity, Menu, TestSupportExt as _, Window, px};
 
 use super::top_bar::bar_word;
 use crate::frame::Frame;
@@ -33,7 +33,7 @@ pub(super) fn menu_row(parts: &FrameParts, window: &mut Window, cx: &mut App) ->
 	let words: Vec<AnyElement> = build_menus().into_iter().map(|menu| menu_word(menu, &parts.frame, window, cx)).collect();
 	let span = popup::bar_span(Bar::MenuRow, window, cx);
 	Some(
-		h_flex()
+		drags(h_flex())
 			.id(reg(Bar::MenuRow.name()))
 			.w_full()
 			.h(px(ROW_H))
@@ -41,7 +41,6 @@ pub(super) fn menu_row(parts: &FrameParts, window: &mut Window, cx: &mut App) ->
 			.items_center()
 			.bg(cx.look().tokens.surface.bar)
 			.children(words)
-			.child(drags(div().flex_1().h_full()))
 			.on_prepaint(move |bounds, _, _| span.set(Some((bounds.top(), bounds.bottom()))))
 			.test_support()
 			.into_any_element(),

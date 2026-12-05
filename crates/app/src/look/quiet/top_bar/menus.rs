@@ -321,13 +321,13 @@ fn files_bar_words(files: &Entity<FilesPage>, narrow: bool, window: &mut Window,
 		None => {
 			let files = files.clone();
 			let key = bar_word("files", "link-folder", "Link a folder", false, cx);
-			if busy { key.opacity(0.5) } else { key.on_click(move |_, _, cx| files.update(cx, FilesPage::pick_folder_to_link)) }.into_any_element()
+			if busy { key.disabled(true) } else { key.on_click(move |_, _, cx| files.update(cx, FilesPage::pick_folder_to_link)) }.into_any_element()
 		}
 	};
 	let add = {
 		let files = files.clone();
 		let key = bar_word("files", "add-files", "Add files", false, cx);
-		if busy { key.opacity(0.5) } else { key.on_click(move |_, _, cx| files.update(cx, FilesPage::pick_files_to_add)) }
+		if busy { key.disabled(true) } else { key.on_click(move |_, _, cx| files.update(cx, FilesPage::pick_files_to_add)) }
 	};
 	Some((h_flex().flex_none().items_center().children(find).child(folder).child(add).into_any_element(), false))
 }
@@ -341,7 +341,7 @@ fn graph_bar_words(graph: &Entity<GraphPage>, narrow: bool, cx: &App) -> Option<
 	let import = (page.scope.is_none() && !finding).then(|| {
 		let key = bar_word("graph", "import-notes", if page.importing { "Adding…" } else { "Add files" }, false, cx);
 		let graph = graph.clone();
-		if page.importing { key.opacity(0.5) } else { key.on_click(move |_, _, cx| graph.update(cx, GraphPage::pick_import_notes)) }
+		if page.importing { key.disabled(true) } else { key.on_click(move |_, _, cx| graph.update(cx, GraphPage::pick_import_notes)) }
 	});
 	let (open, close) = (graph.clone(), graph.clone());
 	let find = has_facts.then(|| {
