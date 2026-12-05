@@ -216,8 +216,11 @@ fn graph_pick_topic_frames_cluster_in_view_above_bottom_drawer() {
 fn homework_pdf_problem_renders_visible_image_when_document_panel_narrows_to_strip() {
 	let seeded = seed_backend();
 	let (mut cx, window, frame) = open_live(seeded.app.clone(), 1200., Place::SavedLesson(seeded.chat_id.clone().into()));
-	wait_until(&mut cx, window, "homework lesson loaded", |cx| {
-		cx.update(|cx| frame.read(cx).lesson().read(cx).chat_id.as_deref() == Some(seeded.chat_id.as_str()))
+	wait_until(&mut cx, window, "homework lesson and panels loaded", |cx| {
+		cx.update(|cx| {
+			let lesson = frame.read(cx).lesson().read(cx);
+			lesson.chat_id.as_deref() == Some(seeded.chat_id.as_str()) && !lesson.blocks.is_empty() && lesson.panels.stats.total_messages > 0
+		})
 	});
 
 	let docs = vec![LessonDocument {
@@ -240,7 +243,8 @@ fn homework_pdf_problem_renders_visible_image_when_document_panel_narrows_to_str
 			file_id: SharedString::from("f_hw1"),
 			page: 1,
 			crop: [0.05, 0.1, 0.95, 0.55],
-			aspect: 1200. / 640.,
+			// Whole-page portrait aspect paired with landscape cropped bytes catches strip blank-crop regressions.
+			aspect: 612. / 792.,
 			bytes: Some(bytes),
 			caption: SharedString::from("Page 1"),
 		}),

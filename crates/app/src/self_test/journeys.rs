@@ -195,8 +195,7 @@ async fn check_deadline_write_mock(window: AnyWindowHandle, frame: &Entity<Frame
 		}
 	})
 	.await??;
-	// Draw twice after flight settles so `last_scene` reflects final post-slip canvas bounds.
-	cx.update(|cx| draw_now(window, cx))?;
+	// Draw the landed Mock page frame once to confirm clean rendering.
 	let took = cx.update(|cx| draw_now(window, cx))?;
 	Ok(format!("Place::Mock drawn in {}", ms(took)))
 }
