@@ -1,6 +1,7 @@
-//! Shared discrete slider (`14×14 px` square thumb on a `2 px` track, optional `4×4 px` stop
-//! ticks). Used by Settings -> Appearance (Text size) and the Model+Effort popover (Effort).
-//! Clicks and arrow keys glide smoothly via `motion::to`; drags track the pointer live and settle
+//! Shared discrete slider (`14×14 px` square thumb on an edge-to-edge `2 px` track, optional
+//! `4×4 px` flush-aligned stop ticks). Used by Settings -> Appearance (Text size) and the
+//! Model+Effort popover (Effort). Clicks and arrow keys glide smoothly via `motion::to`, hover and
+//! press respond in `moves.hover` / `moves.press`, and drags track the pointer live before settling
 //! onto the nearest discrete stop on release.
 
 use std::cell::Cell;
@@ -10,7 +11,7 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
 	AnyElement, App, Bounds, Div, ElementId, Entity, EntityId, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, SharedString, Stateful, TestSupportExt as _,
-	Window, canvas, div, fill, point, px, size,
+	Window, canvas, div, fill, point, px, relative, size,
 };
 
 use crate::kit::{ctl, focus, reg};
@@ -78,6 +79,15 @@ pub(crate) fn thumb_ratio(stop_idx: usize, count: usize) -> f32 {
 	if max_idx == 0 { 0. } else { (stop_idx.min(max_idx) as f32) / (max_idx as f32) }
 }
 
+/// Tactile highlight tone for `filled` under hover or drag (`t` in `0.0..=1.0`): light ink
+/// brightens slightly on dark surfaces, dark ink deepens slightly on Paper light.
+fn active_thumb_tone(filled: Hsla, t: f32) -> Hsla {
+	if t <= 0.001 {
+		return filled;
+	}
+	if filled.l >= 0.5 { filled.blend(Hsla::white().opacity(0.28 * t)) } else { filled.blend(Hsla::black().opacity(0.32 * t)) }
+}
+
 #[derive(Clone, Copy, Default)]
 struct SliderDrag {
 	open_gen: u64,
@@ -87,9 +97,32 @@ struct SliderDrag {
 	draft_idx: Option<usize>,
 	pointer_ratio: Option<f32>,
 	emitted_on_down: Option<usize>,
+	hovered_track: bool,
+	hovered_stop: Option<usize>,
+	last_hovered_stop: Option<usize>,
 }
 
-fn track_canvas(ratio: f32, count: usize, show_ticks: bool, filled_color: Hsla, empty_color: Hsla, bounds_cell: Rc<Cell<Bounds<Pixels>>>) -> AnyElement {
+impl SliderDrag {
+	fn cleared_drag(&mut self) {
+		self.dragging = false;
+		self.drag_moved = false;
+		self.draft_idx = None;
+		self.pointer_ratio = None;
+	}
+}
+
+struct TrackDraw {
+	ratio: f32,
+	count: usize,
+	show_ticks: bool,
+	filled: Hsla,
+	empty: Hsla,
+	thumb_tone: Hsla,
+	press_offset: f32,
+	hovered_tick: Option<(usize, f32)>,
+}
+
+fn track_canvas(draw: TrackDraw, bounds_cell: Rc<Cell<Bounds<Pixels>>>) -> AnyElement {
 	canvas(
 		move |bounds, _, _| bounds_cell.set(bounds),
 		move |bounds, (), window, _| {
@@ -99,29 +132,35 @@ fn track_canvas(ratio: f32, count: usize, show_ticks: bool, filled_color: Hsla, 
 				return;
 			}
 			let half = THUMB_SIZE * 0.5;
-			let usable = w - THUMB_SIZE;
-			let thumb_cx = half + usable * ratio.clamp(0., 1.);
+			let thumb_cx = half + (w - THUMB_SIZE) * draw.ratio.clamp(0., 1.);
 			let track_y = (h - TRACK_HEIGHT) * 0.5;
-			let left_w = (thumb_cx - half).max(0.);
-			let right_w = (w - half - thumb_cx).max(0.);
+			// Edge-to-edge 2 px track spanning [0, w] so it shares exact edges with the header labels.
+			let left_w = thumb_cx.clamp(0., w);
+			let right_w = (w - thumb_cx).max(0.);
 			if left_w > 0. {
-				window.paint_quad(fill(Bounds::new(bounds.origin + point(px(half), px(track_y)), size(px(left_w), px(TRACK_HEIGHT))), filled_color));
+				window.paint_quad(fill(Bounds::new(bounds.origin + point(px(0.), px(track_y)), size(px(left_w), px(TRACK_HEIGHT))), draw.filled));
 			}
 			if right_w > 0. {
-				window.paint_quad(fill(Bounds::new(bounds.origin + point(px(thumb_cx), px(track_y)), size(px(right_w), px(TRACK_HEIGHT))), empty_color));
+				window.paint_quad(fill(Bounds::new(bounds.origin + point(px(thumb_cx), px(track_y)), size(px(right_w), px(TRACK_HEIGHT))), draw.empty));
 			}
-			if show_ticks && count > 1 {
+			if draw.show_ticks && draw.count > 1 {
 				let tick_half = TICK_SIZE * 0.5;
+				let tick_span = (w - TICK_SIZE).max(0.);
 				let tick_y = (h - TICK_SIZE) * 0.5;
-				for idx in 0..count {
-					let stop_cx = half + usable * thumb_ratio(idx, count);
-					let color = if stop_cx <= thumb_cx + 0.5 { filled_color } else { empty_color };
+				for idx in 0..draw.count {
+					let stop_cx = tick_half + tick_span * thumb_ratio(idx, draw.count);
+					let base = if stop_cx <= thumb_cx + 0.5 { draw.filled } else { draw.empty };
+					let color = match draw.hovered_tick {
+						Some((hi, t)) if hi == idx && t > 0.01 => base.blend(draw.thumb_tone.opacity(0.85 * t)),
+						_ => base,
+					};
 					let tick = Bounds::new(bounds.origin + point(px(stop_cx - tick_half), px(tick_y)), size(px(TICK_SIZE), px(TICK_SIZE)));
 					window.paint_quad(fill(tick, color));
 				}
 			}
-			let thumb = Bounds::new(bounds.origin + point(px(thumb_cx - half), px((h - THUMB_SIZE) * 0.5)), size(px(THUMB_SIZE), px(THUMB_SIZE)));
-			window.paint_quad(fill(thumb, filled_color));
+			let thumb_y = (h - THUMB_SIZE) * 0.5 + draw.press_offset;
+			let thumb = Bounds::new(bounds.origin + point(px(thumb_cx - half), px(thumb_y)), size(px(THUMB_SIZE), px(THUMB_SIZE)));
+			window.paint_quad(fill(thumb, draw.thumb_tone));
 		},
 	)
 	.absolute()
@@ -130,25 +169,47 @@ fn track_canvas(ratio: f32, count: usize, show_ticks: bool, filled_color: Hsla, 
 }
 
 fn stop_cells(spec: &DiscreteSliderSpec, count: usize, drag: &Entity<SliderDrag>, parent: EntityId, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+	let spans = count.saturating_sub(1) as f32;
 	(0..count)
 		.map(|i| {
-			let (on_click_pick, on_key_pick, d_click) = (spec.on_pick.clone(), spec.on_pick.clone(), drag.clone());
+			let (on_click_pick, on_key_pick) = (spec.on_pick.clone(), spec.on_pick.clone());
+			let (d_click, d_hover) = (drag.clone(), drag.clone());
 			let id = ctl(spec.cell_page, &format!("{}-{i}", spec.cell_prefix));
-			let seg = div()
+			// Voronoi-aligned widths (half-width ends, full-width interior) so cell hit/hover zones
+			// match `stop_for_x` across the track.
+			let cell = if count <= 1 {
+				div().flex_1()
+			} else if i == 0 || i + 1 == count {
+				div().w(relative(0.5 / spans))
+			} else {
+				div().w(relative(1.0 / spans))
+			};
+			let seg = cell
 				.id(id.clone())
-				.flex_1()
 				.h_full()
 				.cursor_pointer()
+				.on_hover(move |over, _, cx| {
+					let cur = d_hover.read(cx).hovered_stop;
+					let next = if *over { Some(i) } else if cur == Some(i) { None } else { cur };
+					if next != cur {
+						d_hover.update(cx, |d, _| {
+							d.hovered_stop = next;
+							if let Some(stop) = next {
+								d.last_hovered_stop = Some(stop);
+							}
+						});
+						cx.notify(parent);
+					}
+				})
 				.on_click(move |_, window, cx| {
+					// Pointer clicks are emitted once by `wire_drag`; only synthetic activations
+					// (where `emitted_on_down` is None) emit from the cell itself.
 					let emitted = d_click.update(cx, |d, _| {
 						let prev = d.emitted_on_down.take();
-						d.dragging = false;
-						d.drag_moved = false;
-						d.draft_idx = None;
-						d.pointer_ratio = None;
+						d.cleared_drag();
 						prev
 					});
-					if emitted != Some(i) {
+					if emitted.is_none() {
 						on_click_pick(i, window, cx);
 					}
 					cx.notify(parent);
@@ -184,21 +245,33 @@ struct DragHost {
 
 fn wire_drag(track: Stateful<Div>, host: DragHost) -> Stateful<Div> {
 	let DragHost { drag, bounds, on_pick, count, saved_idx, parent } = host;
-	let (d_down, b_down, p_down) = (drag.clone(), bounds.clone(), on_pick.clone());
+	let (d_hover, d_down, b_down, p_down) = (drag.clone(), drag.clone(), bounds.clone(), on_pick.clone());
 	let (d_move, b_move, p_move) = (drag.clone(), bounds.clone(), on_pick.clone());
 	let (d_up, b_up, p_up) = (drag.clone(), bounds, on_pick.clone());
+	let stop_at = move |b: Bounds<Pixels>, x: Pixels| {
+		let w = f32::from(b.size.width);
+		(w > THUMB_SIZE).then(|| {
+			let local_x = f32::from(x - b.origin.x);
+			(local_x, ratio_for_x(local_x, w), stop_for_x(local_x, w, count))
+		})
+	};
 	track
+		.on_hover(move |over, _, cx| {
+			if d_hover.read(cx).hovered_track != *over {
+				d_hover.update(cx, |d, _| {
+					d.hovered_track = *over;
+					if !*over {
+						d.hovered_stop = None;
+					}
+				});
+				cx.notify(parent);
+			}
+		})
 		.on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
 			window.prevent_default();
-			let b = b_down.get();
-			let w = f32::from(b.size.width);
-			if w <= THUMB_SIZE {
-				return;
-			}
-			let local_x = f32::from(event.position.x - b.origin.x);
-			let idx = stop_for_x(local_x, w, count);
+			let Some((local_x, _, idx)) = stop_at(b_down.get(), event.position.x) else { return };
 			d_down.update(cx, |d, _| {
-				*d = SliderDrag { open_gen: d.open_gen, dragging: true, drag_moved: false, down_x: local_x, draft_idx: Some(idx), pointer_ratio: None, emitted_on_down: Some(idx) };
+				(d.dragging, d.drag_moved, d.down_x, d.draft_idx, d.pointer_ratio, d.emitted_on_down) = (true, false, local_x, Some(idx), None, Some(idx));
 			});
 			p_down(idx, window, cx);
 			cx.notify(parent);
@@ -209,29 +282,21 @@ fn wire_drag(track: Stateful<Div>, host: DragHost) -> Stateful<Div> {
 				return;
 			}
 			if event.pressed_button != Some(MouseButton::Left) {
-				d_move.update(cx, |d, _| *d = SliderDrag { open_gen: d.open_gen, ..SliderDrag::default() });
+				d_move.update(cx, |d, _| {
+					d.cleared_drag();
+					d.emitted_on_down = None;
+				});
 				cx.notify(parent);
 				return;
 			}
-			let b = b_move.get();
-			let w = f32::from(b.size.width);
-			if w <= THUMB_SIZE {
-				return;
-			}
-			let local_x = f32::from(event.position.x - b.origin.x);
+			let Some((local_x, ratio, idx)) = stop_at(b_move.get(), event.position.x) else { return };
 			if !(cur.drag_moved || (local_x - cur.down_x).abs() > DRAG_THRESHOLD) {
 				return;
 			}
-			let ratio = ratio_for_x(local_x, w);
-			let idx = stop_for_x(local_x, w, count);
-			let changed = cur.draft_idx != Some(idx);
 			d_move.update(cx, |d, _| {
-				d.drag_moved = true;
-				d.draft_idx = Some(idx);
-				d.pointer_ratio = Some(ratio);
-				d.emitted_on_down = Some(idx);
+				(d.drag_moved, d.draft_idx, d.pointer_ratio, d.emitted_on_down) = (true, Some(idx), Some(ratio), Some(idx));
 			});
-			if changed {
+			if cur.draft_idx != Some(idx) {
 				p_move(idx, window, cx);
 			}
 			cx.notify(parent);
@@ -241,18 +306,12 @@ fn wire_drag(track: Stateful<Div>, host: DragHost) -> Stateful<Div> {
 			if !cur.dragging {
 				return;
 			}
-			let b = b_up.get();
-			let w = f32::from(b.size.width);
-			let idx = if w > THUMB_SIZE { stop_for_x(f32::from(event.position.x - b.origin.x), w, count) } else { cur.draft_idx.unwrap_or(saved_idx) };
-			let changed = cur.draft_idx != Some(idx);
+			let idx = stop_at(b_up.get(), event.position.x).map_or_else(|| cur.draft_idx.unwrap_or(saved_idx), |(_, _, idx)| idx);
 			d_up.update(cx, |d, _| {
-				d.dragging = false;
-				d.drag_moved = false;
-				d.draft_idx = None;
-				d.pointer_ratio = None;
+				d.cleared_drag();
 				d.emitted_on_down = Some(idx);
 			});
-			if changed {
+			if cur.draft_idx != Some(idx) {
 				p_up(idx, window, cx);
 			}
 			cx.notify(parent);
@@ -262,7 +321,10 @@ fn wire_drag(track: Stateful<Div>, host: DragHost) -> Stateful<Div> {
 			if !cur.dragging {
 				return;
 			}
-			drag.update(cx, |d, _| *d = SliderDrag { open_gen: d.open_gen, ..SliderDrag::default() });
+			drag.update(cx, |d, _| {
+				d.cleared_drag();
+				d.emitted_on_down = None;
+			});
 			if let Some(idx) = cur.draft_idx
 				&& idx != saved_idx
 			{
@@ -272,8 +334,8 @@ fn wire_drag(track: Stateful<Div>, host: DragHost) -> Stateful<Div> {
 		})
 }
 
-/// Interactive discrete slider with `24 px` hit height, smooth click/arrow glide, and live pointer
-/// drag tracking.
+/// Interactive discrete slider with `24 px` hit height, smooth click/arrow glide, hover/press
+/// response, and live pointer drag tracking.
 pub(crate) fn discrete_slider(spec: DiscreteSliderSpec, window: &mut Window, cx: &mut App) -> AnyElement {
 	let count = spec.count.max(1);
 	let saved_idx = spec.active_idx.min(count - 1);
@@ -286,11 +348,29 @@ pub(crate) fn discrete_slider(spec: DiscreteSliderSpec, window: &mut Window, cx:
 	let drag_state = *drag.read(cx);
 	let shown_idx = drag_state.draft_idx.unwrap_or(saved_idx).min(count - 1);
 	let target_ratio = drag_state.pointer_ratio.unwrap_or_else(|| thumb_ratio(shown_idx, count));
-	let glide_move = if drag_state.drag_moved || just_reset { Move::NONE } else { cx.look().moves.turn };
-	let drawn_ratio = window.with_element_namespace(ElementId::Name(format!("slider-motion:{}", spec.id).into()), |window| {
-		motion::to("ratio", target_ratio, glide_move, Travel::Place, window, cx)
+	let (glide_move, hover_move, press_moves) = {
+		let moves = &cx.look().moves;
+		(if drag_state.drag_moved || just_reset { Move::NONE } else { moves.turn }, if just_reset { Move::NONE } else { moves.hover.enter }, moves.press)
+	};
+	let (drawn_ratio, hover_t, press_t, tick_hover_t) = window.with_element_namespace(ElementId::Name(format!("slider-motion:{}", spec.id).into()), |window| {
+		let ratio = motion::to("ratio", target_ratio, glide_move, Travel::Place, window, cx);
+		let hover = motion::to("hover", if drag_state.hovered_track || drag_state.dragging { 1. } else { 0. }, hover_move, Travel::Tone, window, cx);
+		let press = if just_reset { motion::to("press", 0., Move::NONE, Travel::Place, window, cx) } else { motion::pressed(drag_state.dragging, &press_moves, window, cx) };
+		let tick_hover = motion::to("tick-hover", if drag_state.hovered_stop.is_some() { 1. } else { 0. }, hover_move, Travel::Tone, window, cx);
+		(ratio, hover, press, tick_hover)
 	});
-	let canvas_el = track_canvas(drawn_ratio, count, spec.show_ticks, spec.filled, spec.empty, bounds_cell.clone());
+	let hovered_tick = drag_state.hovered_stop.or(drag_state.last_hovered_stop).filter(|_| tick_hover_t > 0.01).map(|idx| (idx, tick_hover_t));
+	let draw = TrackDraw {
+		ratio: drawn_ratio,
+		count,
+		show_ticks: spec.show_ticks,
+		filled: spec.filled,
+		empty: spec.empty,
+		thumb_tone: active_thumb_tone(spec.filled, hover_t),
+		press_offset: press_t,
+		hovered_tick,
+	};
+	let canvas_el = track_canvas(draw, bounds_cell.clone());
 	let parent = window.current_view();
 	let stops = stop_cells(&spec, count, &drag, parent, window, cx);
 	let track = div().id(reg(&spec.region)).relative().w_full().h(px(24.)).cursor_pointer();
@@ -318,6 +398,19 @@ mod tests {
 				let track_w = 220.;
 				let x = THUMB_SIZE * 0.5 + (track_w - THUMB_SIZE) * thumb_ratio(i, count);
 				assert_eq!(stop_for_x(x, track_w, count), i, "stop {i} of {count} should round-trip");
+			}
+			// Voronoi-weighted cell centers also round-trip to their exact stop index.
+			let spans = (count - 1) as f32;
+			let track_w = 214.;
+			for i in 0..count {
+				let center = if i == 0 {
+					track_w * (0.25 / spans)
+				} else if i + 1 == count {
+					track_w * (1. - 0.25 / spans)
+				} else {
+					track_w * (i as f32 / spans)
+				};
+				assert_eq!(stop_for_x(center, track_w, count), i, "cell {i} of {count} center should map cleanly");
 			}
 		}
 		assert_eq!(stop_for_x(50., 220., 1), 0);

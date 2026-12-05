@@ -308,6 +308,132 @@ fn study_model_popover_renders_compact_with_effort_slider_on_dark_and_paper_them
 	}
 }
 
+/// Samples the horizontal center (in logical points) of the `14×14 px` square slider thumb from a
+/// rendered frame by inspecting a scanline 5 pt above the track center, where only the thumb sits
+/// (above both the `2 px` track and the `4×4 px` stop ticks).
+fn slider_thumb_center_x(picture: &headless::Picture, track: gpui_kit::Bounds<gpui_kit::Pixels>) -> f32 {
+	let y = ((f32::from(track.center().y) - 5.) * picture.scale).round() as u32;
+	let x0 = (f32::from(track.left()) * picture.scale).floor().max(0.) as u32;
+	let x1 = ((f32::from(track.right()) * picture.scale).ceil() as u32).min(picture.image.width());
+	let (mut sum, mut count) = (0f32, 0u32);
+	for x in x0..x1 {
+		let p = picture.image.get_pixel(x, y);
+		if p.0[0] > 140 && p.0[1] > 140 && p.0[2] > 140 {
+			sum += (x as f32) / picture.scale;
+			count += 1;
+		}
+	}
+	assert!(count > 0, "expected bright slider thumb pixels at y={y} across x={x0}..{x1}");
+	sum / (count as f32)
+}
+
+#[test]
+fn study_effort_slider_glides_monotonically_snaps_under_reduced_motion_and_never_double_jumps() {
+	use gpui_kit::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point};
+
+	let now = clock::now_ms();
+	let all_efforts: Vec<String> = ["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec();
+	let std_efforts: Vec<String> = ["low", "medium", "high"].map(str::to_owned).to_vec();
+	let models = vec![
+		Model { id: "default".into(), name: "Default (Opus 5.5)".into(), default: true, efforts: all_efforts.clone(), default_effort: None },
+		Model { id: "opus".into(), name: "Opus 5.5".into(), default: false, efforts: all_efforts, default_effort: None },
+		Model { id: "fable".into(), name: "Fable 5.2".into(), default: false, efforts: std_efforts.clone(), default_effort: None },
+		Model { id: "sonnet".into(), name: "Sonnet 5.5".into(), default: false, efforts: std_efforts, default_effort: None },
+		Model { id: "haiku".into(), name: "Haiku 5.5".into(), default: false, efforts: Vec::new(), default_effort: None },
+	];
+	let fixture = AskFixture {
+		chats: sample_sessions(now),
+		active_id: Some("talk_midterm".into()),
+		active: Some(AskChatLoad { effort: None, ..active_date_chat() }),
+		models,
+		health: AgentHealthSummary::default(),
+		earlier: Vec::new(),
+	};
+	let (mut cx, window, _frame) = open_study(1440., Place::Study(Some("talk_midterm".into())), fixture);
+	click_and_settle(&mut cx, window, ctl("study", "model"));
+	let track = cx.update_window(window, |_, window, _| window.find(reg("study:effort-slider")).bounds()).unwrap();
+
+	// 1. At rest on Default (stop 0).
+	let pic_start = headless::picture(&mut cx, window, "study-model-popover-glide-start-1440");
+	let x_start = slider_thumb_center_x(&pic_start, track);
+
+	// 2. Click Max (stop 5) and advance partway through the 160 ms `moves.turn` curve.
+	cx.update_window(window, |_, window, cx| window.click(ctl("menu", "study-effort-5"), cx)).unwrap();
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	cx.background_executor.advance_clock(Duration::from_millis(40));
+	cx.run_until_parked();
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	let pic_mid1 = headless::picture(&mut cx, window, "study-model-popover-mid-glide-1440");
+	let x_mid1 = slider_thumb_center_x(&pic_mid1, track);
+
+	cx.background_executor.advance_clock(Duration::from_millis(45));
+	cx.run_until_parked();
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	let pic_mid2 = headless::picture(&mut cx, window, "study-model-popover-mid-glide-late-1440");
+	let x_mid2 = slider_thumb_center_x(&pic_mid2, track);
+
+	cx.background_executor.advance_clock(Duration::from_millis(180));
+	cx.run_until_parked();
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	let pic_end = headless::picture(&mut cx, window, "study-model-popover-glide-end-1440");
+	let x_end = slider_thumb_center_x(&pic_end, track);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "settled slider must ask for 0 frames");
+	assert!(
+		x_start + 15. < x_mid1 && x_mid1 + 5. < x_mid2 && x_mid2 + 5. < x_end,
+		"expected monotonic thumb glide: start={x_start:.1}, mid1={x_mid1:.1}, mid2={x_mid2:.1}, end={x_end:.1}"
+	);
+
+	// 3. Under reduced motion, stepping back to Default snaps immediately with 0 frames at rest.
+	cx.update(|cx| cx.set_reduce_motion(true));
+	cx.update_window(window, |_, window, cx| window.click(ctl("menu", "study-effort-0"), cx)).unwrap();
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	let pic_reduced = headless::picture(&mut cx, window, "study-model-popover-reduced-1440");
+	let x_reduced = slider_thumb_center_x(&pic_reduced, track);
+	assert!((x_reduced - x_start).abs() <= 2.0, "reduced motion should snap thumb immediately ({x_reduced:.1} vs {x_start:.1})");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "reduced-motion slider must be at rest immediately");
+
+	// 4. Hovering a stop brightens its tick smoothly (test on stop 4 while thumb is at stop 0).
+	cx.update(|cx| cx.set_reduce_motion(false));
+	let stop4 = cx.update_window(window, |_, window, _| window.find(ctl("menu", "study-effort-4")).bounds()).unwrap();
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: stop4.center(), ..Default::default() }), cx)
+	})
+	.unwrap();
+	cx.background_executor.advance_clock(Duration::from_millis(140));
+	cx.run_until_parked();
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	let pic_hover = headless::picture(&mut cx, window, "study-model-popover-hover-1440");
+	let tick_luma = |idx: usize| {
+		let w = f32::from(track.size.width);
+		let cx_pt = f32::from(track.left()) + 2. + (w - 4.) * (idx as f32 / 5.);
+		let px_x = (cx_pt * pic_hover.scale).round() as u32;
+		let px_y = (f32::from(track.center().y) * pic_hover.scale).round() as u32;
+		pic_hover.image.get_pixel(px_x, px_y).0[0]
+	};
+	assert!(tick_luma(4) > tick_luma(3) + 20, "hovered stop tick should brighten over unhovered empty tick ({} vs {})", tick_luma(4), tick_luma(3));
+
+	// 5. Boundary click near the inner edge of stop 0 on a 4-stop slider never double-jumps.
+	let fixture4 = AskFixture {
+		chats: sample_sessions(now),
+		active_id: Some("talk_midterm".into()),
+		active: Some(AskChatLoad { effort: None, ..active_date_chat() }),
+		models: sample_models(),
+		health: AgentHealthSummary::default(),
+		earlier: Vec::new(),
+	};
+	let (mut cx4, window4, frame4) = open_study(1440., Place::Study(Some("talk_midterm".into())), fixture4);
+	click_and_settle(&mut cx4, window4, ctl("study", "model"));
+	let track4 = cx4.update_window(window4, |_, window, _| window.find(reg("study:effort-slider")).bounds()).unwrap();
+	let boundary_pt = point(track4.left() + px(48.), track4.center().y);
+	cx4.update_window(window4, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: boundary_pt, click_count: 1, ..Default::default() }), cx);
+		window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: boundary_pt, click_count: 1, ..Default::default() }), cx);
+	})
+	.unwrap();
+	settle(&mut cx4, window4);
+	assert_eq!(cx4.update(|cx| frame4.read(cx).ask_page().read(cx).effort_pick()), Some("low".into()), "boundary click at x=+48 must stay on Low without snapping back to Default");
+}
+
 #[test]
 pub(super) fn ask_screens_and_interactions_pass_at_all_four_widths() {
 	// 1. Healthy New Session across all four widths.
