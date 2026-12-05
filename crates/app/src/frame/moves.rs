@@ -220,7 +220,7 @@ impl Frame {
 			}
 			Place::SavedLesson(chat_id) => {
 				self.feed.update(cx, |feed, cx| feed.ensure_agent_models(cx));
-				self.ask_page.update(cx, |ask, _| ask.reset_lesson_sidebar());
+				self.ask_page.update(cx, |ask, cx| ask.reset_lesson_sidebar(cx));
 				let hint = self.lesson_space_hint.take();
 				let prompt = self.lesson_initial_prompt.take();
 				let attachments = self.lesson_initial_attachments.take();

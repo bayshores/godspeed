@@ -329,3 +329,132 @@ fn unified_study_visual_surfaces_pass_at_1440_1100_and_640() {
 		}
 	}
 }
+
+/// Checks Study composer with typed text (plain `Ask` vs bright `Study`), verifies picking facts
+/// disables `Ask` so facts are never silently dropped, and checks Paper light theme across Study
+/// New, Active Talk, and Active Lesson + Sessions at 1440 and 640 wide.
+#[test]
+fn study_composer_typed_facts_and_paper_light_theme_pass_layout() {
+	check_typed_and_facts_gate();
+	check_paper_light_study_surfaces();
+}
+
+fn check_typed_and_facts_gate() {
+	use crate::look::compose::Width;
+
+	let (mut cx, window, frame) = open_study_on_full(1440., false);
+	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
+	cx.update_window(window, |_, window, cx| {
+		ask.update(cx, |page, cx| page.focus_writing(window, cx));
+		window.input("Bayes' rule and false positives", cx);
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	assert!(check_frame_rules(&mut cx, window, Width::Wide, false).is_empty(), "typed Study composer at 1440");
+	headless::picture(&mut cx, window, "p2-study-typed-1440");
+
+	// Pick one fact -> clicking Ask must NOT start a talk chat (stays on Study(None)).
+	click_in_sight(&mut cx, window, ctl("study", "facts-chip"));
+	settle(&mut cx, window);
+	click_in_sight(&mut cx, window, ctl("study", "fact-0"));
+	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+	settle(&mut cx, window);
+	click_in_sight(&mut cx, window, ctl("study", "ask"));
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Study(None), "Ask must stay disabled when graph facts are picked");
+}
+
+fn check_paper_light_study_surfaces() {
+	use crate::look::compose::Width;
+	use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
+	use crate::pages::ask::AskFixture;
+	use crate::records::ask::{AgentHealthSummary, AskChatLoad, AskDesk, SessionSummary};
+	use gs_core::contracts::chat::ChatKind;
+
+	let now = clock::now_ms();
+	let sessions = vec![
+		SessionSummary {
+			id: "talk_paper".into(),
+			title: "Prepare me for the Probability midterm".into(),
+			kind: ChatKind::Talk,
+			updated_at: now - 240_000,
+			agent: "claude".into(),
+			model: Some("opus".into()),
+			space_id: Some(FULL.into()),
+			running: false,
+			asking: true,
+			unfinished: false,
+		},
+		SessionSummary {
+			id: "chat_nospace".into(),
+			title: "Logarithms quick drill".into(),
+			kind: ChatKind::Study,
+			updated_at: now - 172_800_000,
+			agent: "claude".into(),
+			model: None,
+			space_id: None,
+			running: false,
+			asking: false,
+			unfinished: true,
+		},
+	];
+	let to_paper = |cx: &mut gpui_kit::HeadlessAppContext, window| {
+		cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx));
+		settle(cx, window);
+	};
+	for (w, class) in [(1440., Width::Wide), (640., Width::Narrow)] {
+		let tag = w as u32;
+		// Paper Study New
+		let (mut cx, window, frame) = open_study_on_full(w, false);
+		let s = sessions.clone();
+		cx.update(|cx| {
+			let ask = frame.read(cx).ask_page().clone();
+			let models = frame.read(cx).feed().read(cx).data().models.models.clone();
+			ask.update(cx, |p, cx| p.set_fixture(AskFixture { chats: s, active_id: None, active: None, models, health: AgentHealthSummary::default(), earlier: Vec::new() }, cx));
+		});
+		to_paper(&mut cx, window);
+		let b = check_frame_rules(&mut cx, window, class, false);
+		assert!(b.is_empty(), "Paper Study New breaches at {w}:\n{}", b.join("\n"));
+		headless::picture(&mut cx, window, &format!("p2-paper-study-new-{tag}"));
+
+		// Paper Active Talk (active row also has NeedsYou badge to verify pill contrast!)
+		let (mut cx, window, frame) = open_in(size(px(w), px(HEIGHT)), |_| views::with_data(now), Place::Study(Some("talk_paper".into())));
+		let s = sessions.clone();
+		cx.update(|cx| {
+			let ask = frame.read(cx).ask_page().clone();
+			let models = frame.read(cx).feed().read(cx).data().models.models.clone();
+			let active = AskChatLoad {
+				title: "Prepare me for the Probability midterm".into(),
+				space_id: Some(FULL.into()),
+				model: Some("opus".into()),
+				effort: None,
+				lines: vec![crate::derive::talk::TalkLine { key: "t1".into(), who: crate::derive::talk::Speaker::Teacher, text: "When is your midterm? I can add it to your schedule or start the lesson now.".into(), files: Vec::new() }],
+				asks_date: true,
+				running: false,
+				failure: None,
+				desk: AskDesk::default(),
+			};
+			ask.update(cx, |p, cx| p.set_fixture(AskFixture { chats: s, active_id: Some("talk_paper".into()), active: Some(active), models, health: AgentHealthSummary::default(), earlier: Vec::new() }, cx));
+		});
+		to_paper(&mut cx, window);
+		let b = check_frame_rules(&mut cx, window, class, false);
+		assert!(b.is_empty(), "Paper Active Talk breaches at {w}:\n{}", b.join("\n"));
+		headless::picture(&mut cx, window, &format!("p2-paper-talk-{tag}"));
+
+		// Paper Active Lesson + Sessions open
+		let (mut cx, window, frame) = open_in(size(px(w), px(HEIGHT)), |_| views::with_data(now), Place::SavedLesson("chat_bayes".into()));
+		let s = sessions.clone();
+		cx.update(|cx| {
+			let lesson = frame.read(cx).lesson().clone();
+			lesson.update(cx, |p, cx| p.apply_record(super::lesson_fixture::arrival_record(), false, cx));
+			let ask = frame.read(cx).ask_page().clone();
+			let models = frame.read(cx).feed().read(cx).data().models.models.clone();
+			ask.update(cx, |p, cx| p.set_fixture(AskFixture { chats: s, active_id: None, active: None, models, health: AgentHealthSummary::default(), earlier: Vec::new() }, cx));
+		});
+		to_paper(&mut cx, window);
+		click_and_settle(&mut cx, window, ctl("head", "sessions"));
+		let b = check_frame_rules(&mut cx, window, class, false);
+		assert!(b.is_empty(), "Paper Active Lesson + Sessions breaches at {w}:\n{}", b.join("\n"));
+		headless::picture(&mut cx, window, &format!("p2-paper-lesson-sessions-{tag}"));
+	}
+}

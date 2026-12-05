@@ -156,7 +156,7 @@ fn draw_groups(groups: Vec<SearchGroup>, active: usize, on_pick: &OnPick, on_mov
 	for (group_at, group) in groups.into_iter().enumerate() {
 		let mark: AnyElement = match group.color_index {
 			Some(color) => square(color, cx).into_any_element(),
-			None => div().flex_none().size(px(10.)).border_1().border_color(tokens.bar.muted).into_any_element(),
+			None => div().flex_none().size(px(10.)).border_2().border_color(tokens.bar.muted).into_any_element(),
 		};
 		let head = h_flex()
 			.w_full()

@@ -44,12 +44,21 @@ fn strip_chrome(cx: &App) -> f32 {
 /// The lesson, with an enlarged diagram or figure over it while one is open. The full-size root
 /// lets the page's own auto margins centre it in a wide window.
 pub(crate) fn lesson(model: &LessonModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
+	lesson_with_left_pad(model, room, None, window, cx)
+}
+
+/// The lesson rendered beside the docked Study Sessions rail, keeping an exact 24 pt card gap.
+pub(super) fn lesson_beside_sessions(model: &LessonModel, room: Room, gap: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+	lesson_with_left_pad(model, room, Some(gap), window, cx)
+}
+
+fn lesson_with_left_pad(model: &LessonModel, room: Room, left_pad: Option<Pixels>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let over = model.page.update(cx, |page, cx| page.enlarged_over(room.size.height, window, cx));
-	let lesson = lesson_room(model, room, window, cx);
+	let lesson = lesson_room(model, room, left_pad, window, cx);
 	div().relative().size_full().child(lesson).children(over).into_any_element()
 }
 
-fn lesson_room(model: &LessonModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
+fn lesson_room(model: &LessonModel, room: Room, left_pad: Option<Pixels>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let seen = LessonSeen::of(model, cx);
 	let changed = model.page.read(cx).waits_changed;
 	let active_dock = model.page.read(cx).panels.active_dock();
@@ -59,25 +68,25 @@ fn lesson_room(model: &LessonModel, room: Room, window: &mut Window, cx: &mut Ap
 		space_color.map_or(tokens.text.one, |i| tokens.spaces[i % tokens.spaces.len()].fill)
 	};
 	if let Some(kind) = active_dock {
-		let window_w = f32::from(window.viewport_size().width);
+		let room_w = f32::from(room.size.width);
 		let dock = match kind {
-			DockPanelKind::Document => doc_panel(DocPanelView { frame: &model.frame, page: &model.page, accent: color, saved_width: model.dock_width, window_w }, window, cx),
-			DockPanelKind::Sheet => sheet_panel(SheetPanelView { frame: &model.frame, page: &model.page, saved_width: model.dock_width, window_w }, window, cx),
+			DockPanelKind::Document => doc_panel(DocPanelView { frame: &model.frame, page: &model.page, accent: color, saved_width: model.dock_width, window_w: room_w }, window, cx),
+			DockPanelKind::Sheet => sheet_panel(SheetPanelView { frame: &model.frame, page: &model.page, saved_width: model.dock_width, window_w: room_w }, window, cx),
 		};
 		if let Some(dock) = dock {
 			let outer_id = reg_fills(&format!("lesson:{}", room.width.name()), "holds the lesson beside its docked panel");
 			if room.size.width < px(820.) {
 				return h_flex().id(outer_id).size_full().justify_center().p(px(8.)).child(dock).test_support().into_any_element();
 			}
-			let max_w = dock_max_width(window_w);
+			let max_w = dock_max_width(room_w);
 			let default_w = match kind {
 				DockPanelKind::Document => DOCUMENT_DEFAULT_W.min(max_w).max(DOCK_DEFAULT_W),
 				DockPanelKind::Sheet => DOCK_DEFAULT_W,
 			};
-			let used = dock_width(model.dock_width.unwrap_or(default_w), window_w) + 12.;
+			let used = dock_width(model.dock_width.unwrap_or(default_w), room_w).min((room_w - 480. - 12.).max(260.)) + 12.;
 			let mut inner_size = room.size;
-			inner_size.width = (room.size.width - px(used)).max(px(360.));
-			let body = lesson_body(model, &seen, changed, (space_color, color), (Room::of(inner_size), false), window, cx);
+			inner_size.width = (room.size.width - px(used)).max(px(480.));
+			let body = lesson_body(model, &seen, changed, (space_color, color), (Room::of(inner_size), false, left_pad), window, cx);
 			return h_flex()
 				.id(outer_id)
 				.size_full()
@@ -88,7 +97,7 @@ fn lesson_room(model: &LessonModel, room: Room, window: &mut Window, cx: &mut Ap
 				.into_any_element();
 		}
 	}
-	lesson_body(model, &seen, changed, (space_color, color), (room, true), window, cx)
+	lesson_body(model, &seen, changed, (space_color, color), (room, true, left_pad), window, cx)
 }
 
 /// What every layout draws from.
@@ -120,9 +129,18 @@ const SHEET_EDGES: f32 = SHEET_TOP + SHEET_FOOT;
 
 /// The page's frame, as Ask's: centered at most `page_max_w` wide, the step line across it, and the
 /// sheets under it down to the page's foot.
-fn lesson_body(model: &LessonModel, seen: &LessonSeen, changed: Option<Moment>, (space_color, accent): (Option<usize>, Hsla), (room, tag_outer): (Room, bool), window: &mut Window, cx: &mut App) -> AnyElement {
+fn lesson_body(
+	model: &LessonModel,
+	seen: &LessonSeen,
+	changed: Option<Moment>,
+	(space_color, accent): (Option<usize>, Hsla),
+	(room, tag_outer, left_pad): (Room, bool, Option<Pixels>),
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
 	let side = cx.look().tokens.space.page_side.at(room.width);
-	let page_max_w = cx.look().tokens.size.page_max_w + side * 2.;
+	let left_side = left_pad.unwrap_or(side);
+	let page_max_w = cx.look().tokens.size.page_max_w + left_side + side;
 	let room_w = f32::from(room.size.width);
 	// An open problem keeps its card while a question waits; the question sits at the sheet's foot.
 	let place = turn_place(room_w, seen.open_problem.is_some(), matches!(seen.waits, Waits::Asking(_)));
@@ -132,7 +150,7 @@ fn lesson_body(model: &LessonModel, seen: &LessonSeen, changed: Option<Moment>, 
 		TurnPlace::Pinned | TurnPlace::Under => BookMode::Shut,
 	};
 	let motion = book_motion(mode, room_w, window, cx);
-	let geom = book_geometry(room_w, f32::from(side), seen.has_printed_problem);
+	let geom = book_geometry(room_w, f32::from(left_side + side) / 2., seen.has_printed_problem);
 	let unstarted = seen.unstarted();
 	// On Start the writing row glides from the sheet's middle to its foot, as Ask's does.
 	row_glide(START_GLIDE, unstarted, window, cx);
@@ -160,7 +178,8 @@ fn lesson_body(model: &LessonModel, seen: &LessonSeen, changed: Option<Moment>, 
 		.size_full()
 		.max_w(page_max_w)
 		.mx_auto()
-		.px(side)
+		.pl(left_side)
+		.pr(side)
 		.pt(px(20.))
 		.pb(px(18.))
 		.child(step_line)

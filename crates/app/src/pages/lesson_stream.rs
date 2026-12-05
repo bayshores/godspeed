@@ -24,6 +24,7 @@ impl LessonPage {
 	pub(super) fn watch_chat(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		let kinds: &'static [EventKind] = &[
+			EventKind::ChatsChanged,
 			EventKind::TurnStarted,
 			EventKind::TurnSettled,
 			EventKind::LessonWork,
@@ -42,6 +43,11 @@ impl LessonPage {
 				return;
 			}
 			match event.kind {
+				EventKind::ChatsChanged => {
+					if !page.sending && page.stream_chat.is_none() {
+						page.reload_chat(chat_id.clone(), cx);
+					}
+				}
 				EventKind::TurnStarted => {
 					page.failure = None;
 					page.attach_live_stream(chat_id.clone(), cx);

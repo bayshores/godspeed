@@ -27,8 +27,8 @@ use crate::look::ActiveLook as _;
 use crate::pages::ask::AskPage;
 use crate::pages::lesson::LessonPage;
 
-/// Draws the lesson's live title (or inline rename field) on the lit space block.
-pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, (ink, block_bg): (Hsla, Hsla), narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Draws the lesson's live title (or inline rename field) over the lit Study tab's sliding surface.
+pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, ink: Hsla, narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (lesson_title, renaming) = {
 		let state = lesson.read(cx);
 		(state.title().clone(), state.panels.rename.as_ref().map(|r| (r.field.clone(), r.error.clone())))
@@ -46,10 +46,9 @@ pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, (ink, block_bg): (Hs
 	}
 	let tip_title = lesson_title.clone();
 	let rename_page = lesson.clone();
-	let max_w = if narrow { px(100.) } else { px(300.) };
+	let max_w = if narrow { px(100.) } else { px(240.) };
 	let title = Words::new(lesson_title, Role::Ui, ink).fixed().named("head", "where").medium().cut();
-	Key::new(ctl("head", "title"), KeyKind::Bar)
-		.fill(block_bg)
+	let key = Key::new(ctl("head", "title"), KeyKind::Flat)
 		.min_w_0()
 		.flex_shrink(1.)
 		.max_w(max_w)
@@ -58,17 +57,18 @@ pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, (ink, block_bg): (Hs
 		.corner(px(0.))
 		.tip(tip_title)
 		.child(title)
-		.on_click(move |_, window, cx| rename_page.update(cx, |p, cx| p.start_rename(window, cx)))
-		.into_any_element()
+		.on_click(move |_, window, cx| rename_page.update(cx, |p, cx| p.start_rename(window, cx)));
+	// Stop mouse-down propagation so clicking the title to rename never starts a top-bar window drag.
+	div().min_w_0().flex_shrink(1.).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(key).into_any_element()
 }
 
-/// Draws an active quick chat's live title (or inline rename field) on the lit Study tab.
-pub(super) fn talk_bar_crumb(ask: &Entity<AskPage>, (ink, block_bg): (Hsla, Hsla), narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Draws an active quick chat's live title (or inline rename field) over the lit Study tab.
+pub(super) fn talk_bar_crumb(ask: &Entity<AskPage>, ink: Hsla, narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (chat_title, renaming) = {
 		let state = ask.read(cx);
 		(state.active_chat_title(), state.top_bar_rename())
 	};
-	if let Some((rename_field, error)) = &renaming {
+	if let Some(rename_field) = &renaming {
 		let box_w = if narrow { px(130.) } else { px(200.) };
 		return div()
 			.w(box_w)
@@ -76,15 +76,14 @@ pub(super) fn talk_bar_crumb(ask: &Entity<AskPage>, (ink, block_bg): (Hsla, Hsla
 			.flex_shrink(1.)
 			.occlude()
 			.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-			.child(field::in_bar("head", "rename-field", rename_field, error.clone(), window, cx))
+			.child(field::in_bar("head", "rename-field", rename_field, None, window, cx))
 			.into_any_element();
 	}
 	let tip_title = chat_title.clone();
 	let rename_page = ask.clone();
-	let max_w = if narrow { px(100.) } else { px(300.) };
+	let max_w = if narrow { px(100.) } else { px(240.) };
 	let title = Words::new(chat_title, Role::Ui, ink).fixed().named("head", "where").medium().cut();
-	Key::new(ctl("head", "title"), KeyKind::Bar)
-		.fill(block_bg)
+	let key = Key::new(ctl("head", "title"), KeyKind::Flat)
 		.min_w_0()
 		.flex_shrink(1.)
 		.max_w(max_w)
@@ -93,42 +92,43 @@ pub(super) fn talk_bar_crumb(ask: &Entity<AskPage>, (ink, block_bg): (Hsla, Hsla
 		.corner(px(0.))
 		.tip(tip_title)
 		.child(title)
-		.on_click(move |_, window, cx| rename_page.update(cx, |p, cx| p.start_active_rename(window, cx)))
-		.into_any_element()
+		.on_click(move |_, window, cx| rename_page.update(cx, |p, cx| p.start_active_rename(window, cx)));
+	div().min_w_0().flex_shrink(1.).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(key).into_any_element()
 }
 
-/// Draws the quick chat's right-side Top Bar `More` menu (`Rename`, `Move to another space`, `Delete`).
-pub(super) fn talk_bar_actions(ask: &Entity<AskPage>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Draws the quick chat's right-side Top Bar `More` menu (`Rename`, optional `Move to another space`, `Delete`).
+pub(super) fn talk_bar_actions(ask: &Entity<AskPage>, has_open_spaces: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let menu_id = "study-chat-more";
 	let lit = popup::is_shown(menu_id, cx);
 	let trigger = bar_word("head", "more", "More", lit, cx);
+	let can_move = has_open_spaces || ask.read(cx).active_chat_space_id().is_some();
 	let (ren, mov, del) = (ask.clone(), ask.clone(), ask.clone());
-	let items = vec![
-		MenuItem {
-			id: "chat-rename".into(),
-			square: None,
-			label: "Rename".into(),
-			end: None,
-			danger: false,
-			on_pick: Rc::new(move |window, cx| ren.update(cx, |p, cx| p.start_active_rename(window, cx))),
-		},
-		MenuItem {
+	let mut items = vec![MenuItem {
+		id: "chat-rename".into(),
+		square: None,
+		label: "Rename".into(),
+		end: None,
+		danger: false,
+		on_pick: Rc::new(move |window, cx| ren.update(cx, |p, cx| p.start_active_rename(window, cx))),
+	}];
+	if can_move {
+		items.push(MenuItem {
 			id: "chat-move".into(),
 			square: None,
 			label: "Move to another space".into(),
 			end: None,
 			danger: false,
 			on_pick: Rc::new(move |window, cx| mov.update(cx, |p, cx| p.open_active_move(window, cx))),
-		},
-		MenuItem {
-			id: "chat-delete".into(),
-			square: None,
-			label: "Delete".into(),
-			end: None,
-			danger: true,
-			on_pick: Rc::new(move |window, cx| del.update(cx, |p, cx| p.open_active_delete(window, cx))),
-		},
-	];
+		});
+	}
+	items.push(MenuItem {
+		id: "chat-delete".into(),
+		square: None,
+		label: "Delete".into(),
+		end: None,
+		danger: true,
+		on_pick: Rc::new(move |window, cx| del.update(cx, |p, cx| p.open_active_delete(window, cx))),
+	});
 	menu::hanging(menu_id, trigger, Anchor::TopRight, items, window, cx)
 }
 

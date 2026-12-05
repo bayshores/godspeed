@@ -98,6 +98,7 @@ pub(crate) fn ask(model: &AskModel, room: Room, window: &mut Window, cx: &mut Ap
 /// The page title, "Study", with the italic sessions line beside it.
 fn page_head(model: &AskModel, narrow: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	let line = (!model.line.is_empty()).then(|| div().flex_1().min_w_0().flex().child(Words::new(model.line.clone(), Role::Ui, tokens.text.two).italic().named(PAGE, "line").cut()));
 	h_flex()
 		.id(reg("study:head"))
 		.w_full()
@@ -105,7 +106,7 @@ fn page_head(model: &AskModel, narrow: bool, cx: &App) -> AnyElement {
 		.items_baseline()
 		.gap(px(22.))
 		.child(page_title(PAGE, "title", "Study", narrow, cx))
-		.child(div().flex_1().min_w_0().flex().child(Words::new(model.line.clone(), Role::Ui, tokens.text.two).italic().named(PAGE, "line").cut()))
+		.children(line)
 		.test_support()
 		.into_any_element()
 }
@@ -186,7 +187,7 @@ fn facts_strip(model: &AskModel, cx: &App) -> Option<AnyElement> {
 		n => format!("{n} facts picked").into(),
 	};
 	let ask_open = model.ask.clone();
-	let chip = keys::quiet(PAGE, "facts-chip", label, cx).small().on_click(move |_, window, cx| ask_open.update(cx, |p, cx| p.open_picker(window, cx)));
+	let chip = keys::quiet(PAGE, "facts-chip", label, cx).small().ml(px(-10.)).on_click(move |_, window, cx| ask_open.update(cx, |p, cx| p.open_picker(window, cx)));
 	let clear = (pick_count > 0).then(|| {
 		let ask_clear = model.ask.clone();
 		keys::quiet(PAGE, "facts-clear", "Clear", cx).small().on_click(move |_, _, cx| ask_clear.update(cx, crate::pages::ask::AskPage::clear_picks))

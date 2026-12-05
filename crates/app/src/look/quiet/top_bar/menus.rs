@@ -144,7 +144,7 @@ pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window
 			Some(edit.into_any_element())
 		}
 		Head::Lesson { lesson, plugins, sessions_open, .. } => Some(lesson_bar_actions(&parts.frame, lesson, plugins.as_ref(), *sessions_open, narrow, window, cx)),
-		Head::Talk { ask, .. } => Some(talk_bar_actions(ask, window, cx)),
+		Head::Talk { ask, .. } => Some(talk_bar_actions(ask, !parts.spaces.is_empty(), window, cx)),
 		Head::Mock { mock, .. } => mock_bar_clock(mock, cx),
 		Head::Deadline(info) => {
 			let sheet_btn = (!info.is_interview).then(|| {

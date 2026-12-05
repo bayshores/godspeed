@@ -35,7 +35,7 @@ pub(super) fn progress_dialog(model: &ProgressModel, window: &mut Window, cx: &m
 	match &modal.kind {
 		ProgressDialogKind::MoveLesson { title, from, target, .. } => {
 			let spaces: Vec<Space> = model.frame.read(cx).feed().read(cx).data().spaces.ready().into_iter().flatten().cloned().collect();
-			let view = MoveLesson { open: &open, title: title.clone(), spaces: &spaces, from: from.clone(), target: target.clone(), busy, error };
+			let view = MoveLesson { open: &open, title: title.clone(), is_lesson: true, spaces: &spaces, from: from.clone(), target: target.clone(), busy, error };
 			let (pick_page, confirm_page) = (model.page.clone(), model.page.clone());
 			let acts = MoveActions {
 				pick: Rc::new(move |target, _, cx| pick_page.update(cx, |p, cx| p.set_move_target(target, cx))),

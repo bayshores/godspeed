@@ -385,9 +385,15 @@ impl LessonPage {
 		}
 	}
 
-	/// Toggles the Document or Cheat sheet docked panel (opening one closes the other).
+	/// Toggles the Document or Cheat sheet docked panel (opening one closes the other and any open
+	/// Study Sessions rail).
 	pub(crate) fn toggle_dock(&mut self, kind: DockPanelKind, cx: &mut Context<Self>) {
 		self.panels.asked_dock = if self.panels.asked_dock == Some(kind) { None } else { Some(kind) };
+		if self.panels.asked_dock.is_some()
+			&& let Some(frame) = self.frame.upgrade()
+		{
+			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.close_study_sessions(cx)));
+		}
 		match self.panels.active_dock() {
 			Some(DockPanelKind::Document) => self.ensure_document_pages_loaded(cx),
 			Some(DockPanelKind::Sheet) => self.reload_sheet_view(cx),

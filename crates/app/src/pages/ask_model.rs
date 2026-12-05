@@ -134,7 +134,7 @@ impl AskModel {
 		let has_picks = !page.facts.picks.is_empty();
 		let lesson_busy = start.busy_on.is_some();
 		let lesson_error = start.error.clone();
-		let can_ask = !loading_files && page.health.askable && !page.sending && !lesson_busy && (has_text || has_files);
+		let can_ask = !loading_files && page.health.askable && !page.sending && !lesson_busy && !has_picks && (has_text || has_files);
 		let can_study = !loading_files && page.health.askable && !page.sending && !lesson_busy && (has_text || has_files || has_picks);
 		let can_send = if loading_files {
 			false
@@ -209,9 +209,10 @@ pub(crate) fn new_chat_space<'a>(picked: Option<&Option<SharedString>>, last: Op
 }
 
 /// "14 sessions, the last one 2 days ago." from the session count and newest activity time.
+/// Empty when zero so the Sessions empty card states it once without repeating in the header.
 fn sessions_line(count: usize, newest_ms: Option<i64>, now_ms: i64) -> String {
 	if count == 0 {
-		return "No sessions yet.".to_owned();
+		return String::new();
 	}
 	let sessions = format!("{count} session{}", if count == 1 { "" } else { "s" });
 	let when = match newest_ms.and_then(|newest| ago(newest, now_ms)) {
@@ -237,7 +238,7 @@ mod tests {
 	#[test]
 	fn the_sessions_line_counts_sessions_and_says_how_long_ago_the_last_was() {
 		let now = 100 * DAY;
-		assert_eq!(sessions_line(0, None, now), "No sessions yet.");
+		assert_eq!(sessions_line(0, None, now), "");
 		assert_eq!(sessions_line(1, Some(now), now), "1 session, the last one just now.");
 		assert_eq!(sessions_line(3, Some(now - 3 * DAY), now), "3 sessions, the last one 3 days ago.");
 		assert_eq!(sessions_line(2, Some(now - DAY), now), "2 sessions, the last one yesterday.");

@@ -823,7 +823,7 @@ fn sessions_word_toggles_sidebar_docked_and_covering_cleanly() {
 			unfinished: false,
 		},
 	];
-	for (width, class, expect_back) in [(1440., Width::Wide, false), (1100., Width::Medium, false), (640., Width::Narrow, true)] {
+	for (width, class, expect_back) in [(1440., Width::Wide, false), (1100., Width::Medium, false), (1000., Width::Medium, false), (640., Width::Narrow, true)] {
 		let mut lesson = Opened::at(width);
 		let (ask, models) = lesson.cx.update(|cx| {
 			let f = lesson.frame.read(cx);
@@ -854,4 +854,45 @@ fn sessions_word_toggles_sidebar_docked_and_covering_cleanly() {
 		assert!(!lesson.shows(ctl("study", "new")), "Sessions word did not close sidebar at {width}");
 		assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "Lesson after closing Sessions asked frames at rest at {width}");
 	}
+}
+
+#[test]
+fn sessions_sidebar_plays_nicely_with_lesson_docks_and_activity() {
+	use crate::derive::lesson_dock::{DockPanelKind, LessonDocument};
+	use crate::records::lesson_panels::LessonStatsData;
+	use std::collections::HashMap;
+	use std::sync::Arc;
+
+	// 1. Sessions + Activity panel at 1440 (docked beside lesson >= 480px) and 1100 (covers cleanly).
+	for (width, class, expect_back) in [(1440., Width::Wide, false), (1100., Width::Medium, true)] {
+		let mut lesson = Opened::at(width);
+		lesson.press_on("nav", "teacher");
+		lesson.press_on("head", "sessions");
+		assert!(lesson.shows(ctl("study", "new")), "Sessions did not open with Activity open at {width}");
+		assert_eq!(lesson.shows(ctl("study", "back-lesson")), expect_back, "Activity + Sessions covering mode mismatch at {width}");
+		let breaches = check_frame_rules(&mut lesson.cx, lesson.window, class, true);
+		assert!(breaches.is_empty(), "Lesson + Activity + Sessions at {width}:\n{}", breaches.join("\n"));
+		if width == 1440. {
+			headless::picture(&mut lesson.cx, lesson.window, "p2-lesson-sessions-activity-1440");
+		}
+	}
+
+	// 2. Sessions and Lesson Document dock mutually exclude each other cleanly (no 3-way squeeze).
+	let mut lesson = Opened::at(1440.);
+	let doc = LessonDocument { id: "f_slides".into(), name: "Lecture 4.pdf".into(), path: None, pdf: true, pages: Some(1), aspect: Some(1.29) };
+	let pages = HashMap::from([((SharedString::from("f_slides"), 1usize), Arc::<[u8]>::from(&b""[..]))]);
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |p, cx| p.set_fixture_panels(vec![doc], pages, Vec::new(), None, LessonStatsData::default(), cx));
+	});
+	settle(&mut lesson.cx, lesson.window);
+	lesson.press_on("head", "document");
+	assert_eq!(lesson.cx.update(|cx| lesson.page.read(cx).panels.active_dock()), Some(DockPanelKind::Document));
+	lesson.press_on("head", "sessions");
+	assert!(lesson.shows(ctl("study", "new")), "Sessions did not open when Document dock was active");
+	assert_eq!(lesson.cx.update(|cx| lesson.page.read(cx).panels.active_dock()), None, "Opening Sessions should close Document dock");
+	let breaches = check_frame_rules(&mut lesson.cx, lesson.window, Width::Wide, false);
+	assert!(breaches.is_empty(), "Lesson after switching Document -> Sessions:\n{}", breaches.join("\n"));
+	lesson.press_on("head", "document");
+	assert_eq!(lesson.cx.update(|cx| lesson.page.read(cx).panels.active_dock()), Some(DockPanelKind::Document));
+	assert!(!lesson.shows(ctl("study", "new")), "Opening Document dock should close Sessions rail");
 }

@@ -44,4 +44,4 @@ After a `conclude` not finishing the topic: closing words, end turn. Finishes to
 
 [From earlier] line lists earlier questions godspeed just re-asked. Don't reteach a miss now unless it's on current topic; godspeed brings it back.
 
-Learner gives the date of what this lesson prepares for, and the space has no deadline for it: add_space_deadline with it; godspeed ties this lesson to it. Say so in one line, back to the lesson. Other deadline changes happen on the Ask page: say so in one line, back to the lesson.
+Learner gives the date of what this lesson prepares for, and the space has no deadline for it: add_space_deadline with it; godspeed ties this lesson to it. Say so in one line, back to the lesson. Other deadline changes happen on the Study page: say so in one line, back to the lesson.

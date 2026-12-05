@@ -30,7 +30,7 @@ pub(super) fn new_learner_row(frame: &Entity<Frame>, width: Pixels, window: &Win
 		.gap_y(px(8.))
 		.child(Words::new("Start studying", Role::Display, tokens.text.one).named("home", "spaces"))
 		.child(actions);
-	let empty = Words::new("Study anything right away, or add a space to keep a subject's files, deadlines and progress together.", Role::Section, tokens.text.two)
+	let empty = Words::new("Jump straight into any topic, or organize a subject with its files, deadlines and progress.", Role::Section, tokens.text.two)
 		.named("home", "spaces-none")
 		.wraps();
 	let card = sheet(None, cx)

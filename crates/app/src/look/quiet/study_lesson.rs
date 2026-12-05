@@ -11,9 +11,9 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::ask::{SIDE_STANDARD, SIDE_WIDE, WIDE_SIDE_AT};
+use super::ask::{SIDE_STANDARD, SIDE_WIDE};
 use super::ask_chats::chats_column;
-use super::lesson::lesson;
+use super::lesson::{lesson, lesson_beside_sessions};
 use crate::kit::reg_fills;
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
@@ -23,7 +23,11 @@ use crate::pages::lesson::LessonModel;
 
 /// Minimum width the open-book Lesson must keep when the Sessions sidebar is docked beside it.
 const LESSON_MIN_BESIDE: f32 = 480.;
+/// Exact card-to-card gap between the Sessions sheet and the Lesson sheet (`docs/ui-rules.md`).
 const DOCK_GAP: f32 = 24.;
+/// Room width past which the docked rail expands to 340 pt while still giving a two-sheet lesson
+/// spread at least 480 pt per sheet.
+const RAIL_WIDE_AT: f32 = 1500.;
 
 /// Renders the active Lesson with its optional collapsible Sessions sidebar.
 pub(crate) fn study_lesson(
@@ -53,7 +57,7 @@ pub(crate) fn study_lesson(
 	}
 
 	let side_pad = cx.look().tokens.space.page_side.at(room.width);
-	let side_w = if room.size.width >= px(WIDE_SIDE_AT) { px(SIDE_WIDE) } else { px(SIDE_STANDARD) };
+	let side_w = if room.size.width >= px(RAIL_WIDE_AT) { px(SIDE_WIDE) } else { px(SIDE_STANDARD) };
 	let docked = room.size.width >= side_w + side_pad + px(DOCK_GAP + LESSON_MIN_BESIDE);
 	let region_id = reg_fills(&format!("study-lesson:{}", room.width.name()), "fills the page area while the Sessions sidebar sits beside or over the lesson");
 	if !docked {
@@ -82,7 +86,7 @@ pub(crate) fn study_lesson(
 
 	let mut inner_size = room.size;
 	inner_size.width = (room.size.width - shown_w).max(px(LESSON_MIN_BESIDE));
-	let lesson_el = lesson(lesson_model, Room::of(inner_size), window, cx);
+	let lesson_el = lesson_beside_sessions(lesson_model, Room::of(inner_size), px(DOCK_GAP), window, cx);
 	h_flex()
 		.id(region_id)
 		.size_full()

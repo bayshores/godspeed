@@ -139,6 +139,9 @@ pub(crate) fn page_name(page: &str) -> &'static str {
 	if page.starts_with("/chat/") {
 		return "lesson";
 	}
+	if page == "/study" || page.starts_with("/study/") || page == "/ask" || page.starts_with("/ask/") {
+		return "Study";
+	}
 	if page.starts_with("/space/deadline/") {
 		return if page.ends_with("/cheat-sheet") { "cheat sheet" } else { "deadline" };
 	}
@@ -400,6 +403,9 @@ mod tests {
 		let offer = go_offer(&recent, false, "/", None, 20_000).cloned();
 		assert!(offer.is_some());
 		assert_eq!(go_label(false, offer.as_ref(), false).as_deref(), Some("Go to Files"));
+		assert_eq!(page_name("/study"), "Study");
+		assert_eq!(page_name("/study/talk_1"), "Study");
+		assert_eq!(page_name("/ask/talk_1"), "Study");
 		assert!(go_offer(&recent, false, "/", None, 10_000 + GO_OFFER_MS).is_none());
 
 		let rows = vec![

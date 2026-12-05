@@ -47,11 +47,16 @@ pub(super) fn chats_column(
 	cx: &mut App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let new_btn = Key::new(ctl(PAGE, "new"), KeyKind::Plain)
-		.h(tokens.size.key)
-		.px(tokens.space.key_side)
-		.child(Words::new("New", Role::Key, tokens.text.one).named(PAGE, "new"))
-		.on_click(go_to(&model.frame, Place::Study(None), window));
+	let list_empty = matches!(&model.chats, Read::Ready(list) if list.is_empty());
+	let active_id = active_override.or(model.chat_id.as_ref());
+	let show_new = !(list_empty && active_id.is_none() && !back_to_lesson);
+	let new_btn = show_new.then(|| {
+		Key::new(ctl(PAGE, "new"), KeyKind::Plain)
+			.h(tokens.size.key)
+			.px(tokens.space.key_side)
+			.child(Words::new("New", Role::Key, tokens.text.one).named(PAGE, "new"))
+			.on_click(go_to(&model.frame, Place::Study(None), window))
+	});
 
 	let back_row = back_to_lesson.then(|| {
 		let ask = model.ask.clone();
@@ -76,12 +81,12 @@ pub(super) fn chats_column(
 		.justify_between()
 		.gap(px(12.))
 		.child(Words::new("Sessions", Role::Display, tokens.text.one).named(PAGE, "sessions-head"))
-		.child(new_btn)
+		.children(new_btn)
 		.test_support();
 
-	let filter_row = (!model.open.is_empty()).then(|| filter_picker(model, window, cx));
+	let effective_filter = effective_filter(&model.filter, &model.known);
+	let filter_row = (!model.open.is_empty() && !list_empty).then(|| filter_picker(model, &effective_filter, window, cx));
 
-	let active_id = active_override.or(model.chat_id.as_ref());
 	let body: AnyElement = match &model.chats {
 		Read::Waiting { .. } => v_flex()
 			.w_full()
@@ -96,7 +101,7 @@ pub(super) fn chats_column(
 			.wraps()
 			.into_any_element(),
 		Read::Ready(list) => {
-			let shown: Vec<&SessionSummary> = list.iter().filter(|s| model.filter.matches(s.space_id.as_ref())).collect();
+			let shown: Vec<&SessionSummary> = list.iter().filter(|s| effective_filter.matches(s.space_id.as_ref())).collect();
 			if shown.is_empty() {
 				Words::new("No sessions here yet.", Role::Ui, cx.look().tokens.text.two).named(PAGE, "sessions-filter-empty").wraps().into_any_element()
 			} else {
@@ -143,9 +148,17 @@ pub(super) fn chats_column(
 	}
 }
 
-fn filter_picker(model: &AskModel, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Falls back to `All` when a previously filtered space is no longer known (deleted).
+fn effective_filter(filter: &SessionFilter, known: &[crate::pages::home::SpaceRef]) -> SessionFilter {
+	match filter {
+		SessionFilter::Space(id) if !known.iter().any(|s| &s.id == id) => SessionFilter::All,
+		other => other.clone(),
+	}
+}
+
+fn filter_picker(model: &AskModel, filter: &SessionFilter, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let (mark, label): (Option<AnyElement>, SharedString) = match &model.filter {
+	let (mark, label): (Option<AnyElement>, SharedString) = match filter {
 		SessionFilter::All => (None, "All spaces".into()),
 		SessionFilter::NoSpace => (Some(hollow_square(cx)), "No space".into()),
 		SessionFilter::Space(id) => match model.known.iter().find(|s| &s.id == id) {
@@ -154,6 +167,8 @@ fn filter_picker(model: &AskModel, window: &mut Window, cx: &mut App) -> AnyElem
 		},
 	};
 	let trigger = Key::new(ctl(PAGE, "filter"), KeyKind::Flat)
+		.min_w_0()
+		.max_w_full()
 		.h(tokens.size.small_key)
 		.px(px(10.))
 		.gap(px(8.))
@@ -161,59 +176,62 @@ fn filter_picker(model: &AskModel, window: &mut Window, cx: &mut App) -> AnyElem
 		.fill(tokens.surface.hover)
 		.children(mark)
 		.child(div().min_w_0().flex_shrink(1.).flex().child(Words::new(label, Role::Ui, tokens.text.one).named(PAGE, "filter-label").cut()))
-		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.two));
+		.child(div().flex_none().child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.two)));
 
 	let ask = model.ask.clone();
 	let open = model.open.clone();
 	h_flex()
 		.w_full()
+		.min_w_0()
 		.flex_none()
-		.child(menu::menu_lazy(
-			"study-filter",
-			trigger,
-			Anchor::TopLeft,
-			move || {
-				let mut items = Vec::with_capacity(open.len() + 2);
-				let ask_all = ask.clone();
-				items.push(MenuItem {
-					id: "filter-all".into(),
-					square: None,
-					label: "All spaces".into(),
-					end: None,
-					danger: false,
-					on_pick: Rc::new(move |_, cx| ask_all.update(cx, |page, cx| page.set_filter(SessionFilter::All, cx))),
-				});
-				for space in &open {
-					let ask_sp = ask.clone();
-					let id = space.id.clone();
+		.child(
+			div().min_w_0().max_w_full().child(menu::menu_lazy(
+				"study-filter",
+				trigger,
+				Anchor::TopLeft,
+				move || {
+					let mut items = Vec::with_capacity(open.len() + 2);
+					let ask_all = ask.clone();
 					items.push(MenuItem {
-						id: format!("filter-{}", space.id).into(),
-						square: Some(space.color_index),
-						label: space.name.clone(),
+						id: "filter-all".into(),
+						square: None,
+						label: "All spaces".into(),
 						end: None,
 						danger: false,
-						on_pick: Rc::new(move |_, cx| ask_sp.update(cx, |page, cx| page.set_filter(SessionFilter::Space(id.clone()), cx))),
+						on_pick: Rc::new(move |_, cx| ask_all.update(cx, |page, cx| page.set_filter(SessionFilter::All, cx))),
 					});
-				}
-				let ask_none = ask.clone();
-				items.push(MenuItem {
-					id: "filter-none".into(),
-					square: None,
-					label: "No space".into(),
-					end: None,
-					danger: false,
-					on_pick: Rc::new(move |_, cx| ask_none.update(cx, |page, cx| page.set_filter(SessionFilter::NoSpace, cx))),
-				});
-				items
-			},
-			window,
-			cx,
-		))
+					for space in &open {
+						let ask_sp = ask.clone();
+						let id = space.id.clone();
+						items.push(MenuItem {
+							id: format!("filter-{}", space.id).into(),
+							square: Some(space.color_index),
+							label: space.name.clone(),
+							end: None,
+							danger: false,
+							on_pick: Rc::new(move |_, cx| ask_sp.update(cx, |page, cx| page.set_filter(SessionFilter::Space(id.clone()), cx))),
+						});
+					}
+					let ask_none = ask.clone();
+					items.push(MenuItem {
+						id: "filter-none".into(),
+						square: None,
+						label: "No space".into(),
+						end: None,
+						danger: false,
+						on_pick: Rc::new(move |_, cx| ask_none.update(cx, |page, cx| page.set_filter(SessionFilter::NoSpace, cx))),
+					});
+					items
+				},
+				window,
+				cx,
+			)),
+		)
 		.into_any_element()
 }
 
 fn hollow_square(cx: &App) -> AnyElement {
-	div().flex_none().size(px(10.)).border_1().border_color(cx.look().tokens.text.four).into_any_element()
+	div().flex_none().size(px(10.)).border_2().border_color(cx.look().tokens.text.four).into_any_element()
 }
 
 fn session_row(model: &AskModel, session: &SessionSummary, at: usize, is_picked: bool, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -247,14 +265,18 @@ fn session_row(model: &AskModel, session: &SessionSummary, at: usize, is_picked:
 		session.title.clone()
 	};
 	let status_el: AnyElement = match chat_state(session.running, session.asking) {
-		ChatRowState::NeedsYou => div()
-			.flex_none()
-			.px(px(6.))
-			.py(px(1.))
-			.rounded(tokens.radius.block)
-			.bg(tokens.surface.highlight)
-			.child(Words::new("needs you", Role::Small, tokens.text.one).named(PAGE, &format!("session-status-{at}")).medium())
-			.into_any_element(),
+		ChatRowState::NeedsYou => {
+			// Contrast the pill against the sliding highlight when this row is active.
+			let pill_bg = if is_picked { tokens.surface.sheet } else { tokens.surface.highlight };
+			div()
+				.flex_none()
+				.px(px(6.))
+				.py(px(1.))
+				.rounded(tokens.radius.block)
+				.bg(pill_bg)
+				.child(Words::new("needs you", Role::Small, tokens.text.one).named(PAGE, &format!("session-status-{at}")).medium())
+				.into_any_element()
+		}
 		ChatRowState::Working => div()
 			.flex_none()
 			.child(Words::new("working", Role::Ui, tokens.text.two).named(PAGE, &format!("session-status-{at}")))
@@ -307,6 +329,7 @@ fn session_more_menu(model: &AskModel, session: &SessionSummary, menu_id: &str, 
 	let trigger = keys::quiet(PAGE, &format!("more-{}", session.id), "More", cx).small();
 	let ask = model.ask.clone();
 	let snap = session.clone();
+	let can_move = !model.open.is_empty() || session.space_id.is_some();
 	let menu_el = menu::menu_lazy(
 		SharedString::from(menu_id.to_owned()),
 		trigger,
@@ -315,32 +338,33 @@ fn session_more_menu(model: &AskModel, session: &SessionSummary, menu_id: &str, 
 			let (a_ren, id_ren, title_ren) = (ask.clone(), snap.id.clone(), snap.title.clone());
 			let (a_mov, mov_snap) = (ask.clone(), snap.clone());
 			let (a_del, del_snap) = (ask, snap);
-			vec![
-				MenuItem {
-					id: "session-rename".into(),
-					square: None,
-					label: "Rename".into(),
-					end: None,
-					danger: false,
-					on_pick: Rc::new(move |window, cx| a_ren.update(cx, |p, cx| p.start_row_rename(id_ren.clone(), title_ren.clone(), window, cx))),
-				},
-				MenuItem {
+			let mut items = vec![MenuItem {
+				id: "session-rename".into(),
+				square: None,
+				label: "Rename".into(),
+				end: None,
+				danger: false,
+				on_pick: Rc::new(move |window, cx| a_ren.update(cx, |p, cx| p.start_row_rename(id_ren.clone(), title_ren.clone(), window, cx))),
+			}];
+			if can_move {
+				items.push(MenuItem {
 					id: "session-move".into(),
 					square: None,
 					label: "Move to another space".into(),
 					end: None,
 					danger: false,
 					on_pick: Rc::new(move |window, cx| a_mov.update(cx, |p, cx| p.open_move_session(&mov_snap, window, cx))),
-				},
-				MenuItem {
-					id: "session-delete".into(),
-					square: None,
-					label: "Delete".into(),
-					end: None,
-					danger: true,
-					on_pick: Rc::new(move |window, cx| a_del.update(cx, |p, cx| p.open_delete_session(&del_snap, window, cx))),
-				},
-			]
+				});
+			}
+			items.push(MenuItem {
+				id: "session-delete".into(),
+				square: None,
+				label: "Delete".into(),
+				end: None,
+				danger: true,
+				on_pick: Rc::new(move |window, cx| a_del.update(cx, |p, cx| p.open_delete_session(&del_snap, window, cx))),
+			});
+			items
 		},
 		window,
 		cx,

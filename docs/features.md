@@ -71,7 +71,7 @@ To add a row:
 | A card that offers a check of a space, with its reasons: Run check has the teacher check it, Skip drops the offer, and a check that changed something shows what changed with Undo | The corner of every page that shows corner cards | `ctl:space-notice:run` | `screens_space_dialogs.rs` | learner |  |
 | The outline of a deadline that looks missing, in the week, which opens in the card above | Home | `ctl:week:<id>` | `home_keys.rs` | learner |  |
 | The outline of a deadline that looks missing, among the rows | Deadlines | `ctl:deadlines:gap-add-<key>` | `screens_deadlines.rs` | learner |  |
-| Ask the teacher to update a space: a new chat on the Ask page, with the panel opened to watch it | Deadlines | `ctl:deadlines:ask-update` | `screens_deadlines.rs` | learner |  |
+| Ask the teacher to update a space: a new quick chat in Study, with the panel opened to watch it | Deadlines | `ctl:deadlines:ask-update` | `screens_deadlines.rs` | learner |  |
 | A deadline's page | Deadline | `ctl:deadlines:open-<id>` | `screens_deadlines.rs` | learner | `Place::Deadline` |
 | Edit a deadline | Deadline | `ctl:head:edit-deadline` | `screens_deadlines.rs` | learner | `update_space_deadline` |
 | Mark a deadline done | Home | `ctl:home:starter-deadline-done` | `home_keys.rs` | learner |  |
@@ -92,7 +92,7 @@ To add a row:
 | A lesson's model and effort, in the writing row | Lesson | `ctl:lesson:model` | `lesson_keys.rs` | learner |  |
 | The desk: while the teacher works on a reply, in the lesson text with no box, one sentence on what it does, its steps (its own web searches and file reads too) and the page of the file it reads as a sheet of paper, with no paper of its own while the open problem's sheet is on the page; its steps stay until the reply is finished, and in a wide window the page lies under the words at the left while the steps rest on the writing row at the right | Lesson | `reg:lesson:desk-paper` | `screens_live_lesson.rs` | learner |  |
 | The teacher's reply, written into the lesson as it comes (and a Start key on a never-started lesson) | Lesson | `ctl:lesson:next` | `screens_approvals.rs` | learner |  |
-| Allow, Deny or steer what the teacher wants to run (a command, a file change, a web page, or a proposed workspace plan), on a card on the desk, or under a cheat sheet's working line while the teacher works on it | Lesson; Cheat sheet; Ask | `ctl:lesson:allow` | `lesson_keys.rs` | teacher | `propose_plan` |
+| Allow, Deny or steer what the teacher wants to run (a command, a file change, a web page, or a proposed workspace plan), on a card on the desk, or under a cheat sheet's working line while the teacher works on it | Lesson; Cheat sheet; Study | `ctl:lesson:allow` | `lesson_keys.rs` | teacher | `propose_plan` |
 | Stuck keys, over the writing row while a question or problem waits | Lesson | `ctl:lesson:hint` | `lesson_keys.rs` | learner |  |
 | How a problem ended: under the learner's answer, the outcome and the teacher's verdict, with Show solution folding out the model solution; a discarded problem leaves one line | Lesson | none: drawn only after the teacher concluded a problem | `screens_lesson_close.rs` | teacher |  |
 | As printed: a problem shown as its PDF page turns into the page's own white paper, in the problem card's head, with Enlarge beside it to fill the window with the page | Lesson | `ctl:lesson:piece-printed` | `screens_lesson_layout.rs` | learner |  |
@@ -103,7 +103,7 @@ To add a row:
 | Lesson menu: skip the waiting question or discard the open problem (its first line, in an open lesson), export, move, stats, delete | Lesson, Progress | `ctl:head:more` | `screens_lesson_panels.rs` | learner |  |
 | Find in a lesson | Lesson | `ctl:head:find` | `lesson_keys.rs` | learner | `find` |
 | Document panel | Lesson | `ctl:head:document` | `screens_lesson_panels.rs` | learner |  |
-| Attach pictures or PDFs | Lesson; Ask | `ctl:lesson:attach` | `screens_questions.rs` | learner |  |
+| Attach pictures or PDFs | Lesson; Study | `ctl:lesson:attach` | `screens_questions.rs` | learner |  |
 | Your thinking in a lesson | Lesson | none: ⌘T shows or hides all of it; a single row's own key shows only on that row | `screens_questions.rs` | learner | `toggle-user-thinking` |
 | Search sessions (lessons and quick chats) | Menu | `ctl:menu:search-sessions` | `screens_popups.rs` | learner | `sessions-search` |
 | Calculator | Any writing box | `ctl:menu:keyboard-shortcuts` | `shortcuts.rs` | learner | `calculator-keep` |
@@ -117,7 +117,7 @@ To add a row:
 | You asked: the lines a page key handed the teacher, each with its steps while it works, a Stop, and Answer or Read once it needs you or has replied | Teacher's panel, Activity | `reg:activity:asked` | `screens_activity.rs` | learner |  |
 | Sessions list (lessons and quick chats), with space filter, New, and row More menu (Rename, Move, Delete) | Study | `ctl:study:new` | `screens_ask.rs` | learner |  |
 | Follow: while the panel is shut, Follow's slip at the page's foot saying what the teacher does and listing its steps (whether Follow is on or off), with inline Follow, Back, Stop and Read controls, full-border highlights cleared on click/focus, grouped multi-deadline visits, clickable Recent rows in Activity, and Follow holding automatic moves on lessons, mocks, cheat sheets and Study | Teacher's panel; the slip on every page but a lesson, a mock, a cheat sheet and Study | `ctl:activity:follow` | `screens_activity.rs` | learner | `open_page` |
-| Try asking | Study | `reg:study:try-asking` | `screens_ask.rs` | learner |  |
+| Or ask starter ideas | Study | `reg:study:try-asking` | `screens_ask.rs` | learner |  |
 | Preparing for something dated with no deadline: the teacher asks for the date first, and a Skip key under its question starts the lesson without one | Study | `ctl:study:skip-date` | `screens_ask.rs` | learner | `ask_deadline_date` |
 | Everything the teacher can do | Study | `ctl:study:all-ideas` | `screens_ask.rs` | learner |  |
 | Activity and graph costs | Teacher's panel, Activity | `reg:activity:costs` | `screens_activity.rs` | learner |  |

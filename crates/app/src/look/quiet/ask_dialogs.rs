@@ -42,8 +42,8 @@ pub(crate) fn study_modals(ask: &Entity<AskPage>, spaces: &[Space], window: &mut
 	};
 
 	match &modal.kind {
-		AskDialogKind::MoveSession { title, from, target, .. } => {
-			let view = MoveLesson { open: &open, title: title.clone(), spaces, from: from.clone(), target: target.clone(), busy, error };
+		AskDialogKind::MoveSession { title, is_lesson, from, target, .. } => {
+			let view = MoveLesson { open: &open, title: title.clone(), is_lesson: *is_lesson, spaces, from: from.clone(), target: target.clone(), busy, error };
 			let (pick_p, confirm_p) = (ask.clone(), ask.clone());
 			let acts = MoveActions {
 				pick: Rc::new(move |target, _, cx| pick_p.update(cx, |p, cx| p.set_move_target(target, cx))),

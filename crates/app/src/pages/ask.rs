@@ -55,6 +55,7 @@ pub(crate) struct AskPage {
 	pub(super) feed: Entity<Feed>,
 	pub(super) app: Option<Arc<gs_services::App>>,
 	pub(super) active: bool,
+	pub(super) watching_events: bool,
 	pub(super) chat_id: Option<SharedString>,
 	pub(super) active_title: Option<SharedString>,
 	pub(super) active_space_id: Option<SharedString>,
@@ -136,6 +137,7 @@ impl AskPage {
 			feed,
 			app: app.clone(),
 			active: false,
+			watching_events: false,
 			chat_id: None,
 			active_title: None,
 			active_space_id: None,
@@ -211,9 +213,7 @@ impl AskPage {
 			self.reload_facts(resolved_space, cx);
 		}
 		if self.app.is_some() {
-			if !was_active {
-				self.watch_events(cx);
-			}
+			self.sync_event_watch(cx);
 			self.setup.update(cx, |s, cx| s.set_active(true, cx));
 			self.reload_chats(cx);
 			self.reload_notes_folder(cx);
@@ -254,11 +254,12 @@ impl AskPage {
 			.and_then(|id| self.chats.ready()?.iter().find(|s| &s.id == id).and_then(|s| s.space_id.clone()))
 	}
 
-	/// Detaches event listeners and live streams when leaving the Study hub.
+	/// Detaches event listeners and live streams when leaving the Study hub (unless the lesson
+	/// Sessions rail stays open, in which case `ChatsChanged`/turn events keep updating the list).
 	pub(crate) fn leave_ask(&mut self, cx: &mut Context<Self>) {
 		self.active = false;
 		self.setup.update(cx, |s, cx| s.set_active(false, cx));
-		self._events = Task::ready(());
+		self.sync_event_watch(cx);
 		self._chats_load = Task::ready(());
 		self._chat_load = Task::ready(());
 		self._notes_load = Task::ready(());
@@ -266,6 +267,19 @@ impl AskPage {
 		self.close_stream(cx);
 		self.stream_chat = None;
 		self._stream = Task::ready(());
+	}
+
+	/// Keeps the `gs_services` event subscription alive whenever either the Study hub or the
+	/// active Lesson's collapsible Sessions rail is open.
+	pub(super) fn sync_event_watch(&mut self, cx: &mut Context<Self>) {
+		let needed = self.app.is_some() && (self.active || self.actions.lesson_sidebar.open);
+		if needed && !self.watching_events {
+			self.watching_events = true;
+			self.watch_events(cx);
+		} else if !needed && self.watching_events {
+			self.watching_events = false;
+			self._events = Task::ready(());
+		}
 	}
 
 	/// Picks the space a new session is about and reloads that space's graph facts.

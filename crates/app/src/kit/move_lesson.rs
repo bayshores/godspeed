@@ -20,13 +20,15 @@ use crate::look::ActiveLook as _;
 use crate::records::spaces::Space;
 
 const NAME: &str = "move-lesson";
-const NOTE: &str = "Its facts leave the current space's graph (facts another lesson or file also taught stay) and are rebuilt in the new space's graph. Rebuilding is done by your agent.";
+const LESSON_NOTE: &str = "Its facts leave the current space's graph (facts another lesson or file also taught stay) and are rebuilt in the new space's graph. Rebuilding is done by your agent.";
+const TALK_NOTE: &str = "This chat moves to the new space's session list. Your Knowledge Graph is not changed.";
 
 /// What the dialog shows. `spaces` is every space, closed ones too: a closed space is offered only
-/// while the lesson is in it. `None` is "No space".
+/// while the session is in it. `None` is "No space".
 pub(crate) struct MoveLesson<'a> {
 	pub(crate) open: &'a Open,
 	pub(crate) title: SharedString,
+	pub(crate) is_lesson: bool,
 	pub(crate) spaces: &'a [Space],
 	pub(crate) from: Option<SharedString>,
 	pub(crate) target: Option<SharedString>,
@@ -45,7 +47,7 @@ pub(crate) struct MoveActions {
 }
 
 pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window: &mut Window, cx: &mut App) -> AnyElement {
-	let MoveLesson { open, title, spaces, from, target, busy, error } = view;
+	let MoveLesson { open, title, is_lesson, spaces, from, target, busy, error } = view;
 	let MoveActions { pick, cancel, confirm } = acts;
 	let options: Vec<(Option<SharedString>, SharedString)> =
 		spaces.iter().filter(|space| !space.closed || from.as_ref() == Some(&space.id)).map(|space| (Some(space.id.clone()), space.name.clone())).chain([(None, SharedString::from("No space"))]).collect();
@@ -89,11 +91,12 @@ pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window
 				.when(!busy, |group| group.on_key_down(arrows))
 				.test_support(),
 		)
-		.child(Words::new(NOTE, Role::Ui, bar.muted).named(NAME, "note").wraps())
+		.child(Words::new(if is_lesson { LESSON_NOTE } else { TALK_NOTE }, Role::Ui, bar.muted).named(NAME, "note").wraps())
 		.children(error)
 		.child(h_flex().w_full().justify_end().gap(px(8.)).pt(px(8.)).child(cancel_key).child(move_key))
 		.into_any_element();
-	let card = Card { name: NAME, title: "Move lesson to another space".into(), width: dialog::width(tokens.dialog.width, window, cx), body };
+	let heading = if is_lesson { "Move lesson to another space" } else { "Move chat to another space" };
+	let card = Card { name: NAME, title: heading.into(), width: dialog::width(tokens.dialog.width, window, cx), body };
 	dialog::draw_with(open, card, !busy, move |window, cx| cancel(window, cx), window, cx)
 }
 

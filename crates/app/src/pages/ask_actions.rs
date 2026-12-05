@@ -14,6 +14,7 @@ use super::ask::AskPage;
 use super::ask_facts::FactPick;
 use crate::bridge;
 use crate::kit::dialog::{Modal, Open};
+use crate::kit::notice::NoticeSpec;
 use crate::motion::moment::Moment;
 use crate::records::Read;
 use crate::records::ask::SessionSummary;
@@ -43,7 +44,6 @@ pub(crate) struct AskRename {
 	pub(crate) id: SharedString,
 	pub(crate) in_bar: bool,
 	pub(crate) field: Entity<InputState>,
-	pub(crate) error: Option<SharedString>,
 	pub(crate) _sub: Subscription,
 }
 
@@ -52,6 +52,7 @@ pub(crate) enum AskDialogKind {
 	MoveSession {
 		id: SharedString,
 		title: SharedString,
+		is_lesson: bool,
 		from: Option<SharedString>,
 		target: Option<SharedString>,
 	},
@@ -90,16 +91,18 @@ impl AskPage {
 		}
 	}
 
-	/// Pre-selects a space in the composer and optionally scopes the sidebar filter to that space
-	/// (used by `"See all in Study"` on Space Progress and `⌘N` / `study_in`).
+	/// Pre-selects a space in the composer and scopes the sidebar filter (`All` unless
+	/// `filter_sidebar` is set, as from Progress's `"See all in Study"`).
 	pub(crate) fn scope_to_space(&mut self, space: Option<SharedString>, filter_sidebar: bool, cx: &mut Context<Self>) {
 		self.space = Some(space.clone());
-		if filter_sidebar {
-			self.actions.filter = match &space {
+		self.actions.filter = if filter_sidebar {
+			match &space {
 				Some(id) => SessionFilter::Space(id.clone()),
 				None => SessionFilter::NoSpace,
-			};
-		}
+			}
+		} else {
+			SessionFilter::All
+		};
 		self.reload_facts(space, cx);
 		cx.notify();
 	}
@@ -108,6 +111,7 @@ impl AskPage {
 	pub(crate) fn toggle_lesson_sidebar(&mut self, cx: &mut Context<Self>) {
 		self.actions.lesson_sidebar.open = !self.actions.lesson_sidebar.open;
 		self.actions.lesson_sidebar.changed = Some(Moment::now(cx));
+		self.sync_event_watch(cx);
 		if self.actions.lesson_sidebar.open {
 			self.reload_chats(cx);
 		}
@@ -115,8 +119,9 @@ impl AskPage {
 	}
 
 	/// Auto-collapses the Sessions sidebar on arrival at an active Lesson (no animation).
-	pub(crate) fn reset_lesson_sidebar(&mut self) {
+	pub(crate) fn reset_lesson_sidebar(&mut self, cx: &mut Context<Self>) {
 		self.actions.lesson_sidebar = LessonSidebarState::default();
+		self.sync_event_watch(cx);
 	}
 
 	/// Closes the Sessions sidebar with its leave motion.
@@ -124,6 +129,7 @@ impl AskPage {
 		if self.actions.lesson_sidebar.open {
 			self.actions.lesson_sidebar.open = false;
 			self.actions.lesson_sidebar.changed = Some(Moment::now(cx));
+			self.sync_event_watch(cx);
 			cx.notify();
 		}
 	}
@@ -201,8 +207,8 @@ impl AskPage {
 		self.actions.renaming.is_some()
 	}
 
-	pub(crate) fn top_bar_rename(&self) -> Option<(Entity<InputState>, Option<SharedString>)> {
-		self.actions.renaming.as_ref().filter(|r| r.in_bar).map(|r| (r.field.clone(), r.error.clone()))
+	pub(crate) fn top_bar_rename(&self) -> Option<Entity<InputState>> {
+		self.actions.renaming.as_ref().filter(|r| r.in_bar).map(|r| r.field.clone())
 	}
 
 	/// Starts inline rename for any session row in the sidebar.
@@ -229,7 +235,7 @@ impl AskPage {
 			_ => {}
 		});
 		self.actions.rename_failed = None;
-		self.actions.renaming = Some(AskRename { id, in_bar, field, error: None, _sub });
+		self.actions.renaming = Some(AskRename { id, in_bar, field, _sub });
 		cx.notify();
 	}
 
@@ -268,6 +274,13 @@ impl AskPage {
 				Err(why) => {
 					eprintln!("[study] rename session failed: {why}");
 					page.actions.rename_failed = Some(id);
+					if let Some(frame) = page.frame.upgrade() {
+						cx.defer(move |cx| {
+							frame.update(cx, |frame, cx| {
+								frame.notify_notice(NoticeSpec { space_color: None, words: "Couldn't rename. Try again.".into(), error: true, undo: None }, cx);
+							});
+						});
+					}
 					cx.notify();
 				}
 			},
@@ -288,7 +301,13 @@ impl AskPage {
 
 	pub(crate) fn open_move_session(&mut self, session: &SessionSummary, window: &mut Window, cx: &mut Context<Self>) {
 		self.open_dialog(
-			AskDialogKind::MoveSession { id: session.id.clone(), title: session.title.clone(), from: session.space_id.clone(), target: session.space_id.clone() },
+			AskDialogKind::MoveSession {
+				id: session.id.clone(),
+				title: session.title.clone(),
+				is_lesson: session.is_lesson(),
+				from: session.space_id.clone(),
+				target: session.space_id.clone(),
+			},
 			window,
 			cx,
 		);
@@ -298,7 +317,7 @@ impl AskPage {
 		let Some(id) = self.chat_id.clone() else { return };
 		let title = self.active_chat_title();
 		let from = self.active_chat_space_id();
-		self.open_dialog(AskDialogKind::MoveSession { id, title, from: from.clone(), target: from }, window, cx);
+		self.open_dialog(AskDialogKind::MoveSession { id, title, is_lesson: false, from: from.clone(), target: from }, window, cx);
 	}
 
 	pub(crate) fn open_delete_session(&mut self, session: &SessionSummary, window: &mut Window, cx: &mut Context<Self>) {

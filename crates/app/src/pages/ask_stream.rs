@@ -46,11 +46,12 @@ impl AskPage {
 			EventKind::AgentHealth,
 		];
 		self._events = bridge::on_event(&app.events, kinds, cx, |page, event, cx| {
-			if !page.active {
+			let rail_open = page.actions.lesson_sidebar.open;
+			if !page.active && !rail_open {
 				return;
 			}
 			let event_chat = event.payload["chatId"].as_str();
-			let matches_active = page.chat_id.as_ref().is_some_and(|id| event_chat.is_none() || event_chat == Some(id.as_ref()));
+			let matches_active = page.active && page.chat_id.as_ref().is_some_and(|id| event_chat.is_none() || event_chat == Some(id.as_ref()));
 			let is_known_talk = event_chat.is_none_or(|cid| page.chats.ready().is_some_and(|list| list.iter().any(|c| c.id.as_ref() == cid)));
 			match event.kind {
 				EventKind::ChatsChanged => page.reload_chats(cx),
@@ -181,6 +182,9 @@ impl AskPage {
 		if !self.health.askable || self.sending || self.writing.read(cx).is_loading_files() {
 			return;
 		}
+		if self.chat_id.is_none() && !self.facts.picks.is_empty() {
+			return;
+		}
 		let text = self.writing.read(cx).text(cx).trim().to_owned();
 		if self.running && self.chat_id.is_some() {
 			// Mid-turn steers carry text only; keep any waiting files untouched instead of sending a new turn.
@@ -246,6 +250,8 @@ impl AskPage {
 			text.clone()
 		};
 		let space = self.new_chat_space_id(cx);
+		let created_space = space.clone().map(SharedString::from);
+		let fallback_title = title_seed.clone();
 		self.sending = true;
 		self.failure = None;
 		cx.notify();
@@ -268,6 +274,9 @@ impl AskPage {
 						// What the menu showed for the new chat, until its record is read.
 						let defaults = page.feed.read(cx).data().models.clone();
 						(page.chat_model, page.chat_effort) = (defaults.default_model, defaults.default_effort);
+						let title = created["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or(&fallback_title);
+						page.active_title = Some(SharedString::from(title.to_owned()));
+						page.active_space_id = created["spaceId"].as_str().filter(|s| !s.is_empty()).map(|s| SharedString::from(s.to_owned())).or(created_space);
 						page.chat_id = Some(new_id.clone());
 						page.navigate_to_chat(new_id.clone(), cx);
 						page.push_optimistic_user(text.clone(), sent_files);

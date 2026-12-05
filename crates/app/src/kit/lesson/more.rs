@@ -245,7 +245,7 @@ pub(crate) fn lesson_dialog(lesson: &Entity<LessonPage>, spaces: &[Space], teach
 		}
 		LessonDialogKind::MoveSpace { picked } => {
 			let pick_page = lesson.clone();
-			let view = MoveLesson { open: &modal.open, title, spaces, from: current_space, target: picked.clone(), busy, error };
+			let view = MoveLesson { open: &modal.open, title, is_lesson: true, spaces, from: current_space, target: picked.clone(), busy, error };
 			let acts = MoveActions {
 				pick: Rc::new(move |target, _, cx| pick_page.update(cx, |p, cx| p.set_move_target(target, cx))),
 				cancel: Rc::new(cancel),

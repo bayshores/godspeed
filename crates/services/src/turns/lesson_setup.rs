@@ -162,7 +162,7 @@ fn own_deadline_args(app: &App, chat_id: &str, mut args: Json) -> Result<Json, &
 	let space = lesson.as_ref().and_then(|lesson| app.stores.spaces.get_space(lesson["spaceId"].as_str()?));
 	let (Some(lesson), Some(space)) = (lesson, space) else { return Err("This lesson isn't in a space, so it holds no deadline. Say so in one line, back to the lesson.") };
 	if lesson["deadlineId"].as_str().and_then(|id| deadline_of(&space, id)).is_some() {
-		return Err("This lesson already has its deadline. Changes to it happen on the Ask page: say so in one line, back to the lesson.");
+		return Err("This lesson already has its deadline. Changes to it happen on the Study page: say so in one line, back to the lesson.");
 	}
 	if let Some(obj) = args.as_obj_mut() {
 		obj.insert("space_id", space["id"].clone());

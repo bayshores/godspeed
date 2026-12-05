@@ -307,15 +307,23 @@ fn check_study_sidebar_interactions(now: i64) {
 		Place::Study(None),
 		AskFixture { chats: sample_sessions(now), active_id: None, active: None, models: sample_models(), health: AgentHealthSummary::default(), earlier: Vec::new() },
 	);
-	// Space filter filters the Sessions sidebar cleanly to Probability, No space, and back to All spaces.
+	// Space filter filters the Sessions sidebar cleanly to Probability, No space, and back to All spaces,
+	// passing every layout rule (no overflow into the chat sheet) when a long space name is selected.
 	click_and_settle(&mut cx, window, ctl("study", "filter"));
 	click_and_settle(&mut cx, window, ctl("menu", "filter-spc_prob"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "session-0")).is_some() && window.try_find(ctl("study", "session-2")).is_none()).unwrap(), "space filter did not narrow sessions to Probability");
+	let filter_breaches = check_frame_rules(&mut cx, window, Width::Wide, false);
+	assert!(filter_breaches.is_empty(), "filtered Sessions breaches at 1440:\n{}", filter_breaches.join("\n"));
 	click_and_settle(&mut cx, window, ctl("study", "filter"));
 	click_and_settle(&mut cx, window, ctl("menu", "filter-none"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "session-0")).is_some() && window.try_find(ctl("study", "session-2")).is_none()).unwrap(), "No space filter did not show only unspaced sessions");
-	click_and_settle(&mut cx, window, ctl("study", "filter"));
-	click_and_settle(&mut cx, window, ctl("menu", "filter-all"));
+	// scope_to_space(..., false) (as on Cmd+N) resets a previous sidebar filter back to All.
+	cx.update(|cx| {
+		let ask = _frame.read(cx).ask_page().clone();
+		ask.update(cx, |page, cx| page.scope_to_space(Some("spc_prob".into()), false, cx));
+	});
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| _frame.read(cx).ask_page().read(cx).filter().clone()), crate::pages::ask_actions::SessionFilter::All);
 
 	// Hovering a session row reveals More -> Move dialog & Delete dialog pass overlay layout rules.
 	cx.update_window(window, |_, window, cx| {
@@ -389,7 +397,7 @@ fn check_study_chat_interactions(now: i64) {
 	click_and_settle(&mut cx, window, ctl("study", "instead"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "instead-input")).is_some()).unwrap(), "steering box did not open");
 
-	// Active quick chat at 1100 medium width with filtered Sessions sidebar.
+	// Active quick chat at 1100 medium width with filtered Sessions sidebar (long space name must not overflow card).
 	let (mut cx, window, _) = open_study(
 		1100.,
 		Place::Study(Some("talk_midterm".into())),
@@ -397,6 +405,8 @@ fn check_study_chat_interactions(now: i64) {
 	);
 	click_and_settle(&mut cx, window, ctl("study", "filter"));
 	click_and_settle(&mut cx, window, ctl("menu", "filter-spc_prob"));
+	let breaches_1100 = check_frame_rules(&mut cx, window, Width::Medium, false);
+	assert!(breaches_1100.is_empty(), "filtered Sessions breaches at 1100:\n{}", breaches_1100.join("\n"));
 	headless::picture(&mut cx, window, "study-active-talk-1100");
 
 	// Narrow `< Sessions` back navigation returns from `/study/talk_midterm` to `/study`.

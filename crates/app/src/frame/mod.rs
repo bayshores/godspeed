@@ -440,9 +440,20 @@ impl Frame {
 		&self.ask_page
 	}
 
-	/// Toggles the collapsible Sessions sidebar while viewing an active Lesson.
+	/// Toggles the collapsible Sessions sidebar while viewing an active Lesson, closing any open
+	/// Document or Cheat sheet dock so the lesson keeps its full reading width.
 	pub(crate) fn toggle_study_sessions(&mut self, cx: &mut Context<Self>) {
+		let opening = !self.ask_page.read(cx).lesson_sidebar_open();
+		if opening {
+			self.lesson.update(cx, LessonPage::close_dock);
+		}
 		self.ask_page.update(cx, |page, cx| page.toggle_lesson_sidebar(cx));
+		cx.notify();
+	}
+
+	/// Closes the collapsible Sessions sidebar when a Lesson dock opens.
+	pub(crate) fn close_study_sessions(&mut self, cx: &mut Context<Self>) {
+		self.ask_page.update(cx, |page, cx| page.close_lesson_sidebar(cx));
 		cx.notify();
 	}
 

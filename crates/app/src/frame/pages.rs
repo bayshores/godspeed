@@ -127,11 +127,13 @@ impl Frame {
 			Place::SavedLesson(_) => {
 				let space_id = self.lesson.read(cx).space().or(self.lesson_space_hint.as_ref());
 				let sessions_open = self.ask_page.read(cx).lesson_sidebar_open();
-				Head::Lesson { space: spaces.iter().find(|open| Some(&open.id) == space_id).cloned(), lesson: self.lesson.clone(), plugins: self.bar.clone(), sessions_open }
+				let all_spaces = self.feed.read(cx).data().spaces.ready().map(Vec::as_slice).unwrap_or(spaces);
+				Head::Lesson { space: all_spaces.iter().find(|s| Some(&s.id) == space_id).cloned(), lesson: self.lesson.clone(), plugins: self.bar.clone(), sessions_open }
 			}
 			Place::Study(Some(_)) => {
 				let space_id = self.ask_page.read(cx).active_chat_space_id();
-				Head::Talk { space: space_id.as_ref().and_then(|id| spaces.iter().find(|open| &open.id == id).cloned()), ask: self.ask_page.clone() }
+				let all_spaces = self.feed.read(cx).data().spaces.ready().map(Vec::as_slice).unwrap_or(spaces);
+				Head::Talk { space: space_id.as_ref().and_then(|id| all_spaces.iter().find(|s| &s.id == id).cloned()), ask: self.ask_page.clone() }
 			}
 			Place::Mock { space, .. } => {
 				Head::Mock { space: spaces.iter().find(|open| &open.id == space).cloned(), mock: self.mock.clone() }

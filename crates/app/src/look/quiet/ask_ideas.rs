@@ -26,7 +26,7 @@ use crate::pages::ask::AskModel;
 pub(super) fn try_asking(model: &AskModel, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let askable = model.health.askable;
 	let tokens = &cx.look().tokens;
-	let head = Words::new("Try asking", Role::Title, tokens.text.one).named(PAGE, "try-asking-head");
+	let head = Words::new(format!("Or ask {}", model.teacher), Role::Title, tokens.text.one).named(PAGE, "try-asking-head");
 
 	// "All ideas" goes once it has unfolded every group under it.
 	let open = model.all_ideas_open;
@@ -67,15 +67,23 @@ pub(super) fn try_asking(model: &AskModel, wide: bool, window: &mut Window, cx: 
 		.into_any_element()
 }
 
-/// One starter line as a tile: the line, and under it the space it is about.
+/// One starter line as a tile: the line, and under it the space it is about when not already
+/// named in the prompt (omitted entirely when the learner has no spaces).
 fn starter_tile(model: &AskModel, at: usize, starter: &Starter, cx: &App) -> AnyElement {
 	let (ask, picked, askable) = (model.ask.clone(), starter.clone(), model.health.askable);
 	let line = &starter.line;
 	let tokens = &cx.look().tokens;
 	let space = starter.space.as_ref().and_then(|id| model.known.iter().find(|space| &space.id == id));
 	let note_row = match space {
-		Some(space) => h_flex().gap(px(8.)).items_center().child(square(space.color_index, cx)).child(Words::new(space.name.clone(), Role::Small, tokens.text.two).italic().named(PAGE, &format!("starter-{at}-space")).cut()),
-		None => h_flex().child(Words::new("All spaces", Role::Small, tokens.text.two).italic().named(PAGE, &format!("starter-{at}-space"))),
+		Some(space) if !line.as_ref().contains(space.name.as_ref()) => Some(
+			h_flex()
+				.gap(px(8.))
+				.items_center()
+				.child(square(space.color_index, cx))
+				.child(Words::new(space.name.clone(), Role::Small, tokens.text.two).italic().named(PAGE, &format!("starter-{at}-space")).cut()),
+		),
+		None if !model.open.is_empty() => Some(h_flex().child(Words::new("All spaces", Role::Small, tokens.text.two).italic().named(PAGE, &format!("starter-{at}-space")))),
+		_ => None,
 	};
 	Key::new(ctl(PAGE, &format!("starter-{at}")), KeyKind::Flat)
 		.fill(tokens.surface.hover)
@@ -91,7 +99,7 @@ fn starter_tile(model: &AskModel, at: usize, starter: &Starter, cx: &App) -> Any
 				.min_w_0()
 				.gap(px(6.))
 				.child(Words::new(line.clone(), Role::Section, tokens.text.one).named(PAGE, &format!("starter-{at}")).wraps())
-				.child(note_row),
+				.children(note_row),
 		)
 		.on_click(move |_, _, cx| {
 			if askable {
