@@ -60,7 +60,7 @@ impl Frame {
 		(path, space.map(String::from))
 	}
 
-	pub(super) fn has_open_modal(&self, cx: &gpui_kit::App) -> bool {
+	pub(super) fn has_modal_other_than_enlarged(&self, cx: &gpui_kit::App) -> bool {
 		self.shortcuts.is_some()
 			|| self.about.is_some()
 			|| self.search.is_some()
@@ -70,7 +70,7 @@ impl Frame {
 			|| self.first_run.onboarding.is_some()
 			|| self.first_run.restart_ask.is_some()
 			|| self.ask_page.read(cx).has_open_modal()
-			|| self.lesson.read(cx).has_open_modal()
+			|| self.lesson.read(cx).panels.dialog.is_some()
 			|| self.files.read(cx).browse.confirm.is_some()
 			|| self.file_tree.read(cx).browse.confirm.is_some()
 			|| self.mock.read(cx).confirm_end.is_some()
@@ -78,6 +78,10 @@ impl Frame {
 			|| self.deadline_detail.read(cx).dialog.is_some()
 			|| self.progress.read(cx).has_open_dialog()
 			|| self.graph.read(cx).delete_modal.is_some()
+	}
+
+	pub(super) fn has_open_modal(&self, cx: &gpui_kit::App) -> bool {
+		self.has_modal_other_than_enlarged(cx) || self.lesson.read(cx).enlarged.is_some()
 	}
 
 	fn lesson_has_unsent_draft(&self) -> bool {

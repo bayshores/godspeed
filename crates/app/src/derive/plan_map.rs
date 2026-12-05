@@ -1,5 +1,5 @@
 //! The plan diagram's geometry: boxes sized to their wrapped
-//! titles, placed top to bottom by dagre (`dugong`, the port the Mermaid renderer uses), and links
+//! titles, placed left to right by dagre (`dugong`, the port the Mermaid renderer uses), and links
 //! drawn as dagre's routes through a basis curve, each ending on a straight run into an arrowhead
 //! that stops short of the box it points at. Steps and links are by their place in the plan.
 

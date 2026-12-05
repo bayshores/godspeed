@@ -120,11 +120,9 @@ impl LessonPage {
 	pub(crate) fn enlarged_view(&mut self, space_color: Option<usize>, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
 		self.forget_gone_enlarged(window, cx);
 		let (Enlarged::Plan, open, view) = self.enlarged.as_ref()? else { return None };
-		let (color, spot) = {
+		let color = {
 			let tokens = &cx.look().tokens;
-			let color = space_color.map_or(tokens.bar.ink, |i| tokens.spaces[i % tokens.spaces.len()].fill);
-			let spot = tokens.spot(space_color);
-			(color, spot)
+			space_color.map_or(tokens.bar.ink, |i| tokens.spaces[i % tokens.spaces.len()].fill)
 		};
 		let this = cx.entity();
 		let close = move |window: &mut Window, cx: &mut App| this.update(cx, |page, cx| page.close_enlarged(window, cx));
@@ -142,7 +140,6 @@ impl LessonPage {
 			jumps: &self.plan_jumps,
 			current: self.current,
 			color,
-			spot,
 		};
 		Some(plan_dialog(steps, open, view, on_jump, close, window, cx))
 	}

@@ -79,14 +79,14 @@ impl Frame {
 			.on_action(cx.listener(|frame, _: &Forward, _, cx| frame.forward(cx)))
 			.on_action(cx.listener(|frame, _: &Dismiss, window, cx| frame.dismiss(window, cx)))
 			.on_key_down(cx.listener(|frame, event: &gpui_kit::KeyDownEvent, window, cx| {
-				if frame.in_lesson() && frame.lesson.update(cx, |page, cx| page.enlarged_key_down(event, cx)) {
+				if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
+					return;
+				}
+				if frame.in_lesson() && !frame.has_modal_other_than_enlarged(cx) && frame.lesson.update(cx, |page, cx| page.enlarged_key_down(event, cx)) {
 					cx.stop_propagation();
 					return;
 				}
 				if frame.has_open_modal(cx) {
-					return;
-				}
-				if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
 					return;
 				}
 				if frame.in_graph() {

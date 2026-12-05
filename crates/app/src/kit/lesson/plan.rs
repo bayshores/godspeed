@@ -12,7 +12,7 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, ScrollHandle, SharedString, TestSupportExt as _, Window, div, point, px, relative};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, Pixels, Point, ScrollHandle, SharedString, TestSupportExt as _, Window, div, point, px, relative};
 
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::lesson::plan_map::plan_map_key;
@@ -59,7 +59,7 @@ pub(crate) struct PlanAt<'a> {
 }
 
 impl PlanAt<'_> {
-	pub(crate) fn is_done(&self, step: usize) -> bool {
+	fn is_done(&self, step: usize) -> bool {
 		self.visited.get(step).copied().unwrap_or(false)
 	}
 }
@@ -80,9 +80,12 @@ struct ScrollOverflow {
 	right: bool,
 }
 
-/// Tracks the last current step scrolled into view so user panning is never overridden.
-#[derive(Default)]
-struct ScrolledTo(Option<usize>);
+impl ScrollOverflow {
+	fn of(offset: Point<Pixels>, max_offset: Point<Pixels>) -> Self {
+		let edges = cut_edges(offset, max_offset, Default::default());
+		Self { left: edges[2].1, right: edges[3].1 }
+	}
+}
 
 /// How lit the step marked done last is, 0 to 1: in, held, then out.
 fn lit_share(lit: Option<(usize, Moment)>, window: &mut Window, cx: &App) -> Option<(usize, f32)> {
@@ -131,7 +134,7 @@ fn open_header(page: &Entity<LessonPage>, collapse_label: &'static str, collapse
 }
 
 /// A step's color in the row: done in ink, current in the space's `color`, upcoming in WCAG-safe edge.
-pub(crate) fn step_tone(at: PlanAt<'_>, step: usize, color: Hsla, tokens: &Tokens) -> Hsla {
+fn step_tone(at: PlanAt<'_>, step: usize, color: Hsla, tokens: &Tokens) -> Hsla {
 	if at.is_done(step) {
 		tokens.text.one
 	} else if Some(step) == at.current {
@@ -206,7 +209,7 @@ fn step_cell(page: &Entity<LessonPage>, at: PlanAt<'_>, (step, name): (usize, &S
 fn horizontal_steps(cells: Vec<AnyElement>, current: Option<usize>, surface: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
 	let handle = window.use_keyed_state(ElementId::Name("lesson:plan-scroll".into()), cx, |_, _| ScrollHandle::new()).read(cx).clone();
 	let overflow = window.use_keyed_state(ElementId::Name("lesson:plan-scroll-overflow".into()), cx, |_, _| Rc::new(Cell::new(ScrollOverflow::default()))).read(cx).clone();
-	let scrolled_to = window.use_keyed_state(ElementId::Name("lesson:plan-scroll-current".into()), cx, |_, _| Rc::new(Cell::new(ScrolledTo::default().0))).read(cx).clone();
+	let scrolled_to = window.use_keyed_state(ElementId::Name("lesson:plan-scroll-current".into()), cx, |_, _| Rc::new(Cell::new(None::<usize>))).read(cx).clone();
 	let flags = overflow.get();
 	let track_handle = handle.clone();
 	let track_overflow = overflow.clone();
@@ -222,21 +225,23 @@ fn horizontal_steps(cells: Vec<AnyElement>, current: Option<usize>, surface: Hsl
 		.track_scroll(&handle)
 		.gap(px(STEP_GAP))
 		.on_prepaint(move |bounds, window, _| {
+			let mut moved = false;
 			if let Some(step) = current
 				&& track_scrolled.get() != Some(step)
 			{
 				let view_w = f32::from(bounds.size.width);
 				let max_x = f32::from(track_handle.max_offset().x);
 				if view_w > 0. && max_x > 1. {
+					let prev_x = f32::from(track_handle.offset().x);
 					let step_left = (step as f32) * (STEP_MIN_W + STEP_GAP);
-					let target = (step_left - (view_w - STEP_MIN_W) * 0.5).clamp(0., max_x);
-					track_handle.set_offset(point(px(-target), px(0.)));
+					let next_x = -(step_left - (view_w - STEP_MIN_W) * 0.5).clamp(0., max_x);
+					track_handle.set_offset(point(px(next_x), px(0.)));
 					track_scrolled.set(Some(step));
+					moved = (next_x - prev_x).abs() > 0.5;
 				}
 			}
-			let edges = cut_edges(track_handle.offset(), track_handle.max_offset(), Default::default());
-			let next = ScrollOverflow { left: edges[2].1, right: edges[3].1 };
-			if track_overflow.replace(next) != next {
+			let next = ScrollOverflow::of(track_handle.offset(), track_handle.max_offset());
+			if moved || track_overflow.replace(next) != next {
 				window.refresh();
 			}
 		})
@@ -256,10 +261,11 @@ fn horizontal_steps(cells: Vec<AnyElement>, current: Option<usize>, surface: Hsl
 			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(rot).color(muted))
 			.on_click(move |_, window, _| {
 				let cur = f32::from(h.offset().x);
-				let max_x = f32::from(h.max_offset().x);
-				let next_x = (cur + delta).clamp(-max_x, 0.);
-				h.set_offset(point(px(next_x), px(0.)));
-				ov.set(ScrollOverflow { left: -next_x > 1., right: max_x + next_x > 1. });
+				let max = h.max_offset();
+				let next_x = (cur + delta).clamp(-f32::from(max.x), 0.);
+				let next_offset = point(px(next_x), px(0.));
+				h.set_offset(next_offset);
+				ov.set(ScrollOverflow::of(next_offset, max));
 				window.refresh();
 			})
 	};

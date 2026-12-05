@@ -236,30 +236,41 @@ pub(super) fn choice_tiles_level(found: &[Found]) -> Vec<String> {
 	breaches
 }
 
-/// Rule 15: unfolded plan and problem cells sharing a row align top and bottom, their step numbers
-/// share one top line, and the unfolded Hide plan and Plan map controls stay grouped close to the cells.
+/// Rule 15: unfolded plan and problem cells sharing a row align top and bottom, their step/problem
+/// numbers share one top line, and the unfolded Hide plan and Plan map controls stay grouped close
+/// to the cells.
 pub(super) fn plan_cells_level(found: &[Found]) -> Vec<String> {
 	let mut breaches = Vec::new();
-	let cells: Vec<&Found> = found
+	let plan_cells: Vec<&Found> = found
 		.iter()
 		.filter(|el| el.name.starts_with("reg:lesson:plan-") && el.name.ends_with("-cell"))
 		.collect();
-	for (at, one) in cells.iter().enumerate() {
-		for other in &cells[at + 1..] {
-			let same_band = f32::from(one.bounds.top()) < f32::from(other.bounds.bottom()) - SLACK && f32::from(other.bounds.top()) < f32::from(one.bounds.bottom()) - SLACK;
-			if !same_band {
-				continue;
-			}
-			if (f32::from(one.bounds.top()) - f32::from(other.bounds.top())).abs() >= SLACK
-				|| (f32::from(one.bounds.bottom()) - f32::from(other.bounds.bottom())).abs() >= SLACK
-			{
-				breaches.push(format!("rule 15, plan cells of one row are not level: {} and {}", one.shows(), other.shows()));
+	let problem_cells: Vec<&Found> = found
+		.iter()
+		.filter(|el| {
+			el.name
+				.strip_prefix("ctl:lesson:problem-")
+				.is_some_and(|rest| !rest.is_empty() && !rest.starts_with("choice-") && !rest.starts_with("segment-"))
+		})
+		.collect();
+	for (kind, group) in [("plan", &plan_cells), ("problem", &problem_cells)] {
+		for (at, one) in group.iter().enumerate() {
+			for other in &group[at + 1..] {
+				let same_band = f32::from(one.bounds.top()) < f32::from(other.bounds.bottom()) - SLACK && f32::from(other.bounds.top()) < f32::from(one.bounds.bottom()) - SLACK;
+				if !same_band {
+					continue;
+				}
+				if (f32::from(one.bounds.top()) - f32::from(other.bounds.top())).abs() >= SLACK
+					|| (f32::from(one.bounds.bottom()) - f32::from(other.bounds.bottom())).abs() >= SLACK
+				{
+					breaches.push(format!("rule 15, {kind} cells of one row are not level: {} and {}", one.shows(), other.shows()));
+				}
 			}
 		}
 	}
 	let numbers: Vec<&Found> = found
 		.iter()
-		.filter(|el| el.name.starts_with("txt:lesson:plan-") && el.name.ends_with("-number"))
+		.filter(|el| (el.name.starts_with("txt:lesson:plan-") || el.name.starts_with("txt:lesson:problem-")) && el.name.ends_with("-number"))
 		.collect();
 	for (at, one) in numbers.iter().enumerate() {
 		for other in &numbers[at + 1..] {
@@ -280,7 +291,7 @@ pub(super) fn plan_cells_level(found: &[Found]) -> Vec<String> {
 		if horiz_gap > 120. {
 			breaches.push(format!("rule 15, Plan map floats {:.1} pt away from Hide plan: {} and {}", horiz_gap, collapse.shows(), map_btn.shows()));
 		}
-		if let Some(first_cell) = cells.first() {
+		if let Some(first_cell) = plan_cells.first() {
 			let vert_gap = f32::from(first_cell.bounds.top()) - f32::from(map_btn.bounds.bottom());
 			if vert_gap > 28. {
 				breaches.push(format!("rule 15, Plan map sits {:.1} pt above the step cells: {} and {}", vert_gap, map_btn.shows(), first_cell.shows()));
@@ -737,6 +748,16 @@ mod tests {
 			found_item("reg:lesson:plan-1-cell", &["reg:lesson:plan-1-cell"], (202., 48., 180., 96.)),
 		];
 		assert_eq!(plan_cells_level(&jagged).len(), 1, "vertically centered jagged cells fail");
+		let jagged_problems = vec![
+			found_item("ctl:lesson:problem-1", &["ctl:lesson:problem-1"], (12., 59., 180., 74.)),
+			found_item("ctl:lesson:problem-2", &["ctl:lesson:problem-2"], (202., 48., 180., 96.)),
+		];
+		assert_eq!(plan_cells_level(&jagged_problems).len(), 1, "jagged problem cells fail");
+		let jumped_numbers = vec![
+			found_item("txt:lesson:plan-0-number", &["reg:lesson:plan-0-cell", "txt:lesson:plan-0-number"], (20., 67., 12., 20.)),
+			found_item("txt:lesson:plan-1-number", &["reg:lesson:plan-1-cell", "txt:lesson:plan-1-number"], (210., 56., 12., 20.)),
+		];
+		assert_eq!(plan_cells_level(&jumped_numbers).len(), 1, "vertically jumping step numbers fail");
 		let orphaned = vec![
 			found_item("ctl:lesson:plan", &["ctl:lesson:plan"], (12., 10., 90., 30.)),
 			found_item("txt:lesson:plan-collapse", &["ctl:lesson:plan", "txt:lesson:plan-collapse"], (28., 14., 68., 21.)),

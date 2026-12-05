@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, FontWeight, Global, Hsla, MouseButton, PathBuilder, Pixels, Point, SharedString, TestSupportExt as _, Window, canvas, div, point, px};
+use gpui_kit::{AnyElement, App, Entity, FontWeight, Global, Hsla, PathBuilder, Pixels, Point, SharedString, TestSupportExt as _, Window, canvas, div, point, px};
 
 use super::plan::PlanAt;
 use crate::derive::P;
@@ -95,11 +95,22 @@ pub(crate) struct PlanSteps<'a> {
 	pub(crate) jumps: &'a [Option<StepJump>],
 	pub(crate) current: Option<usize>,
 	pub(crate) color: Hsla,
-	pub(crate) spot: Hsla,
 }
 
 /// Callback invoked when the learner clicks a visited step node to jump to its first answer.
 pub(crate) type OnJump = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
+
+/// Shared inputs for building the viewport-space node overlay inside "The plan".
+struct NodeDraw<'a> {
+	layout: &'a PlanLayout,
+	titles: &'a [SharedString],
+	status: &'a [Status],
+	jumps: &'a [Option<StepJump>],
+	accent: Hsla,
+	metrics: NodeMetrics,
+	cam: Camera,
+	on_jump: &'a OnJump,
+}
 
 /// "The plan" modal over the lesson.
 pub(crate) fn plan_dialog(
@@ -112,9 +123,9 @@ pub(crate) fn plan_dialog(
 	cx: &mut App,
 ) -> AnyElement {
 	let card_w = dialog::width(px(1080.), window, cx);
-	let (muted, wrong, well, ui_size, ui_line, edge) = {
+	let (muted, wrong, well, ui_size, ui_line, bar_edge) = {
 		let tokens = &cx.look().tokens;
-		(tokens.bar.muted, tokens.bar.wrong, tokens.bar.card, f32::from(tokens.type_.ui.size), f32::from(tokens.type_.ui.line), tokens.surface.edge)
+		(tokens.bar.muted, tokens.bar.wrong, tokens.bar.card, f32::from(tokens.type_.ui.size), f32::from(tokens.type_.ui.line), tokens.bar.edge)
 	};
 	let shown: AnyElement = if steps.titles.is_empty() {
 		Words::new("No plan in this lesson yet.", Role::Ui, muted).named("plan-popup", "empty").into_any_element()
@@ -138,25 +149,28 @@ pub(crate) fn plan_dialog(
 				let drawing = canvas(|_, _, _| (), move |bounds, (), window, cx| paint_links(&links_layout, &links_status, bounds.origin, window, cx)).size_full();
 				let node_titles: Vec<SharedString> = steps.titles.to_vec();
 				let node_jumps: Vec<Option<StepJump>> = steps.jumps.to_vec();
-				let (accent, spot) = (steps.color, steps.spot);
+				let accent = steps.color;
 				fit_view_with_overlay(
 					spec,
 					view,
 					drawing.into_any_element(),
-					move |cam, cx| Some(node_overlay(&layout, &node_titles, &status, &node_jumps, (accent, spot, metrics), cam, &on_jump, cx)),
+					move |cam, cx| {
+						let draw = NodeDraw { layout: &layout, titles: &node_titles, status: &status, jumps: &node_jumps, accent, metrics, cam, on_jump: &on_jump };
+						Some(node_overlay(&draw, cx))
+					},
 					window,
 					cx,
 				)
 			}
 		}
 	};
-	let body = v_flex().w_full().gap(px(12.)).child(legend(steps.color, edge, cx)).child(shown).into_any_element();
+	let body = v_flex().w_full().gap(px(12.)).child(legend(steps.color, bar_edge, cx)).child(shown).into_any_element();
 	let card = Card { name: "plan-popup", title: SharedString::from("The plan"), width: card_w, body };
 	dialog::draw(open, card, on_close, window, cx)
 }
 
 /// Compact legend row matching the strip's exact status symbols (no dot dividers).
-fn legend(accent: Hsla, edge: Hsla, cx: &App) -> AnyElement {
+fn legend(accent: Hsla, bar_edge: Hsla, cx: &App) -> AnyElement {
 	let bar = cx.look().tokens.bar;
 	let swatch = |fill: Hsla| div().flex_none().size(px(8.)).rounded(px(2.)).bg(fill);
 	let item = |mark: AnyElement, label: &'static str, id: &'static str| {
@@ -168,63 +182,41 @@ fn legend(accent: Hsla, edge: Hsla, cx: &App) -> AnyElement {
 		.gap(px(16.))
 		.child(item(PixelIcon::new(PixelGlyph::Check).color(bar.ink).into_any_element(), "Done", "legend-done"))
 		.child(item(swatch(accent).into_any_element(), "Current", "legend-current"))
-		.child(item(swatch(edge).into_any_element(), "Upcoming", "legend-upcoming"))
+		.child(item(swatch(bar_edge).into_any_element(), "Upcoming", "legend-upcoming"))
 		.into_any_element()
 }
 
-/// Viewport-space interactive GPUI nodes positioned from `cam`, giving 1:1 hitboxes, crisp text
-/// at every zoom level, and real accessible node labels.
-#[expect(clippy::too_many_arguments, reason = "pure overlay builder taking layout, step metadata, camera, and jump callback")]
-fn node_overlay(
-	layout: &PlanLayout,
-	titles: &[SharedString],
-	status: &[Status],
-	jumps: &[Option<StepJump>],
-	(accent, spot, metrics): (Hsla, Hsla, NodeMetrics),
-	cam: Camera,
-	on_jump: &OnJump,
-	cx: &App,
-) -> AnyElement {
-	let nodes = layout.boxes.iter().enumerate().filter_map(|(at, maybe_box)| {
+/// Viewport-space interactive GPUI nodes positioned from `draw.cam`, giving 1:1 hitboxes, crisp
+/// text at every zoom level, and real accessible node labels.
+fn node_overlay(draw: &NodeDraw<'_>, cx: &App) -> AnyElement {
+	let nodes = draw.layout.boxes.iter().enumerate().filter_map(|(at, maybe_box)| {
 		let b = maybe_box.as_ref()?;
-		let here = status.get(at).copied().unwrap_or(Status::Upcoming);
-		let title = titles.get(at).cloned().unwrap_or_default();
-		let jump = jumps.get(at).cloned().flatten().filter(|_| here == Status::Visited);
-		Some(plan_node(at, b, &title, here, jump, (accent, spot, metrics), layout.origin, cam, on_jump, cx))
+		Some(plan_node(at, b, draw, cx))
 	});
 	div().id(reg("pan:plan-popup-nodes")).absolute().inset_0().overflow_hidden().children(nodes).test_support().into_any_element()
 }
 
 /// One positioned step card inside the viewport overlay.
-#[expect(clippy::too_many_arguments, reason = "node renderer combining geometry, status, jump, theme colors, and camera")]
-fn plan_node(
-	at: usize,
-	b: &StepBox,
-	title: &SharedString,
-	here: Status,
-	jump: Option<StepJump>,
-	(accent, spot, metrics): (Hsla, Hsla, NodeMetrics),
-	origin: P,
-	cam: Camera,
-	on_jump: &OnJump,
-	cx: &App,
-) -> AnyElement {
+fn plan_node(at: usize, b: &StepBox, draw: &NodeDraw<'_>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let z = cam.zoom;
-	let x = cam.x + (b.x - origin.0 + GRAPH_PAD) * z;
-	let y = cam.y + (b.y - origin.1 + GRAPH_PAD) * z;
+	let here = draw.status.get(at).copied().unwrap_or(Status::Upcoming);
+	let title = draw.titles.get(at).cloned().unwrap_or_default();
+	let jump = draw.jumps.get(at).cloned().flatten().filter(|_| here == Status::Visited);
+	let z = draw.cam.zoom;
+	let x = draw.cam.x + (b.x - draw.layout.origin.0 + GRAPH_PAD) * z;
+	let y = draw.cam.y + (b.y - draw.layout.origin.1 + GRAPH_PAD) * z;
 	let w = (b.w * z).max(24.);
 	let h = (b.h * z).max(20.);
-	let pad_x = (metrics.pad_x * z).max(3.);
-	let pad_y = (metrics.pad_y * z).max(2.);
+	let pad_x = (draw.metrics.pad_x * z).max(3.);
+	let pad_y = (draw.metrics.pad_y * z).max(2.);
 	let title_px = (f32::from(tokens.type_.ui.size) * z).clamp(6., 28.);
-	let line_px = (metrics.line_h * z).clamp(8., 38.);
+	let line_px = (draw.metrics.line_h * z).clamp(8., 38.);
 	let count_px = (f32::from(tokens.type_.count.size) * z).clamp(6., 24.);
-	let head_h = (metrics.head_h * z).max(10.);
+	let head_h = (draw.metrics.head_h * z).max(10.);
 	let (bg, bar_strip, num_ink, title_ink, weight) = match here {
-		Status::Current => (accent, None, tokens.text.on_space, tokens.text.on_space, FontWeight::MEDIUM),
+		Status::Current => (draw.accent, None, tokens.text.on_space, tokens.text.on_space, FontWeight::MEDIUM),
 		Status::Visited => (tokens.bar.hover, Some(tokens.bar.ink), tokens.bar.ink, tokens.bar.ink, FontWeight::NORMAL),
-		Status::Upcoming => (tokens.bar.fill, Some(tokens.surface.edge), spot, tokens.bar.muted, FontWeight::NORMAL),
+		Status::Upcoming => (tokens.bar.fill, Some(tokens.bar.edge), tokens.bar.muted, tokens.bar.muted, FontWeight::NORMAL),
 	};
 	let check = (here == Status::Visited).then(|| PixelIcon::new(PixelGlyph::Check).size(px((10. * z).clamp(7., 16.))).color(num_ink));
 	let num = div()
@@ -249,7 +241,7 @@ fn plan_node(
 		.overflow_hidden()
 		.px(px(pad_x))
 		.py(px(pad_y))
-		.gap(px((metrics.head_gap * z).max(2.)))
+		.gap(px((draw.metrics.head_gap * z).max(2.)))
 		.rounded(tokens.radius.row)
 		.bg(bg)
 		.when_some(bar_strip, |el, color| el.border_l_2().border_color(color))
@@ -264,21 +256,21 @@ fn plan_node(
 		None => title.to_string(),
 	};
 	let to = jump.to;
-	let jump_cb = on_jump.clone();
-	let key = Key::new(ctl("plan-popup", &format!("step-{at}")), KeyKind::Flat)
+	let jump_cb = draw.on_jump.clone();
+	let key = Key::new(ctl("plan-popup", &format!("step-{at}")), KeyKind::Bar)
 		.size_full()
 		.items_start()
 		.tip(tip)
 		.child(body)
 		.on_click(move |_, window, cx| jump_cb(to.clone(), window, cx));
-	holder.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(key).into_any_element()
+	holder.child(key).into_any_element()
 }
 
-/// Paints only the connecting links and arrowheads (2 px strokes, WCAG-safe edge contrast).
+/// Paints only the connecting links and arrowheads (2 px strokes, bar-dark edge contrast).
 fn paint_links(layout: &PlanLayout, status: &[Status], corner: Point<Pixels>, window: &mut Window, cx: &mut App) {
 	let (traversed, upcoming_ink) = {
-		let tokens = &cx.look().tokens;
-		(tokens.bar.muted, tokens.surface.edge)
+		let bar = &cx.look().tokens.bar;
+		(bar.muted, bar.edge)
 	};
 	let to = |p: P| corner + point(px(p.0 - layout.origin.0 + GRAPH_PAD), px(p.1 - layout.origin.1 + GRAPH_PAD));
 	let upcoming = |at: usize| status.get(at) == Some(&Status::Upcoming);
