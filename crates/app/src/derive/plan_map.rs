@@ -8,18 +8,37 @@ use dugong::{EdgeLabel, GraphLabel, NodeLabel, RankDir};
 
 use super::P;
 
-/// The narrowest box and a one or two line box's height.
-pub(crate) const NODE_W_MIN: f32 = 96.;
-pub(crate) const NODE_H: f32 = 44.;
-/// Room each side of a box's longest line.
-const PAD_X: f32 = 16.;
-/// One character's width at 13 points in the reading font, an estimate so the layout needs no
-/// text measuring.
-const CHAR_W: f32 = 13. * 0.55;
-/// From one title line to the next.
-pub(crate) const LINE_H: f32 = 14.;
-const GAP_X: f32 = 24.;
-const GAP_Y: f32 = 48.;
+/// Box geometry inputs derived from the active font scale, so text zoom grows nodes cleanly.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct NodeMetrics {
+	pub(crate) min_w: f32,
+	pub(crate) pad_x: f32,
+	pub(crate) pad_y: f32,
+	pub(crate) head_h: f32,
+	pub(crate) head_gap: f32,
+	pub(crate) line_h: f32,
+}
+
+impl NodeMetrics {
+	/// Metrics for titles set at `font_size` with `line_h` leading.
+	pub(crate) fn for_scale(font_size: f32, line_h: f32) -> Self {
+		let scale = (font_size / 15.).max(0.75);
+		Self {
+			min_w: (152. * scale).round(),
+			pad_x: (14. * scale).round(),
+			pad_y: (10. * scale).round(),
+			head_h: (20. * scale).round(),
+			head_gap: (4. * scale).round(),
+			line_h: line_h.max(font_size * 1.25),
+		}
+	}
+}
+
+/// Space between sibling nodes in a rank (vertical in LR) and between ranks (horizontal in LR).
+const NODE_SEP: f32 = 20.;
+const RANK_SEP: f32 = 44.;
+/// Extra horizontal breathing room so medium-weight glyphs and subpixel kerning never clip.
+const WIDTH_SLACK: f32 = 8.;
 /// The longest title line, in characters.
 const LINE_CHARS: usize = 28;
 
@@ -84,8 +103,6 @@ pub(crate) struct LinkLine {
 	pub(crate) from: usize,
 	pub(crate) to: usize,
 	pub(crate) path: Vec<Seg>,
-	/// The straight polyline dagre routed, for the small map.
-	pub(crate) route: Vec<P>,
 	pub(crate) end: P,
 	pub(crate) toward: P,
 }
@@ -123,10 +140,12 @@ pub(crate) fn wrap_title(title: &str) -> Vec<String> {
 	lines
 }
 
-/// A box's width for its lines: the longest line's estimate plus the room each side.
-fn node_width(lines: &[String]) -> f32 {
-	let widest = lines.iter().map(|l| l.chars().count() as f32 * CHAR_W).fold(1., f32::max);
-	NODE_W_MIN.max(widest.ceil() + 2. * PAD_X)
+/// A box's size for its lines, using `measure` for each wrapped line's real rendered width.
+fn node_size(lines: &[String], metrics: NodeMetrics, measure: &impl Fn(&str) -> f32) -> (f32, f32) {
+	let widest = lines.iter().map(|line| measure(line)).fold(1., f32::max);
+	let w = metrics.min_w.max(widest.ceil() + 2. * metrics.pad_x + WIDTH_SLACK);
+	let h = metrics.pad_y * 2. + metrics.head_h + metrics.head_gap + (lines.len().max(1) as f32) * metrics.line_h;
+	(w, h)
 }
 
 /// Whether the plan branches: a step with two links out or two links in. A plan that is one chain
@@ -147,18 +166,23 @@ pub(crate) fn plan_branches(steps: usize, links: &[(usize, usize)]) -> bool {
 	false
 }
 
-/// Places `titles` and `links` top to bottom.
-pub(crate) fn plan_layout(titles: &[&str], links: &[(usize, usize)]) -> PlanLayout {
+/// Places `titles` and `links` left to right, matching the lesson's horizontal step strip and the
+/// landscape modal viewport. Returns an error if dagre cannot place the graph.
+pub(crate) fn plan_layout(
+	titles: &[&str],
+	links: &[(usize, usize)],
+	metrics: NodeMetrics,
+	measure: impl Fn(&str) -> f32,
+) -> Result<PlanLayout, String> {
 	if titles.is_empty() {
-		return PlanLayout::default();
+		return Ok(PlanLayout::default());
 	}
 	let mut g: Graph<NodeLabel, EdgeLabel, GraphLabel> = Graph::new(GraphOptions { multigraph: true, compound: false, ..Default::default() });
-	g.set_graph(GraphLabel { rankdir: RankDir::TB, nodesep: f64::from(GAP_X), ranksep: f64::from(GAP_Y), marginx: 0., marginy: 0., ..Default::default() });
+	g.set_graph(GraphLabel { rankdir: RankDir::LR, nodesep: f64::from(NODE_SEP), ranksep: f64::from(RANK_SEP), marginx: 0., marginy: 0., ..Default::default() });
 	g.set_default_edge_label(EdgeLabel::default);
 	let lines: Vec<Vec<String>> = titles.iter().map(|t| wrap_title(t)).collect();
-	let size = |l: &[String]| (node_width(l), NODE_H + l.len().saturating_sub(2) as f32 * LINE_H);
-	for (at, l) in lines.iter().enumerate() {
-		let (w, h) = size(l);
+	let sizes: Vec<(f32, f32)> = lines.iter().map(|l| node_size(l, metrics, &measure)).collect();
+	for (at, &(w, h)) in sizes.iter().enumerate() {
 		g.set_node(at.to_string(), NodeLabel { width: f64::from(w), height: f64::from(h), ..Default::default() });
 	}
 	let mut routed: Vec<(usize, usize)> = Vec::new();
@@ -170,14 +194,14 @@ pub(crate) fn plan_layout(titles: &[&str], links: &[(usize, usize)]) -> PlanLayo
 	}
 	if let Err(why) = dugong::layout(&mut g) {
 		eprintln!("[plan map] dagre could not place the plan: {why:?}");
-		return PlanLayout::default();
+		return Err(format!("Could not lay out this plan ({why:?})."));
 	}
 	let boxes: Vec<Option<StepBox>> = lines
 		.into_iter()
+		.zip(sizes)
 		.enumerate()
-		.map(|(at, l)| {
+		.map(|(at, (l, (w, h)))| {
 			let node = g.node(&at.to_string())?;
-			let (w, h) = size(&l);
 			let (cx, cy) = (node.x? as f32, node.y? as f32);
 			Some(StepBox { x: cx - w / 2., y: cy - h / 2., w, h, lines: l })
 		})
@@ -187,7 +211,7 @@ pub(crate) fn plan_layout(titles: &[&str], links: &[(usize, usize)]) -> PlanLayo
 		let Some(edge) = g.edge(&from.to_string(), &to.to_string(), None) else { continue };
 		let route: Vec<P> = edge.points.iter().map(|p| (p.x as f32, p.y as f32)).collect();
 		let Some((path, end, toward)) = link_path(&route, boxes[to].as_ref()) else { continue };
-		links_out.push(LinkLine { from, to, path, route, end, toward });
+		links_out.push(LinkLine { from, to, path, end, toward });
 	}
 	let mut ink = Extent::default();
 	for b in boxes.iter().flatten() {
@@ -207,7 +231,7 @@ pub(crate) fn plan_layout(titles: &[&str], links: &[(usize, usize)]) -> PlanLayo
 	let graph = g.graph();
 	let width = (graph.width as f32 - origin.0).max(ink.max.0 - origin.0).max(1.);
 	let height = (graph.height as f32 - origin.1).max(ink.max.1 - origin.1).max(1.);
-	PlanLayout { boxes, links: links_out, origin, width, height }
+	Ok(PlanLayout { boxes, links: links_out, origin, width, height })
 }
 
 #[derive(Default)]
@@ -290,14 +314,33 @@ pub(crate) fn basis(points: &[P]) -> Vec<Seg> {
 mod tests {
 	use super::*;
 
+	fn sample_metrics() -> NodeMetrics {
+		NodeMetrics::for_scale(15., 21.)
+	}
+
+	fn est_measure(char_w: f32) -> impl Fn(&str) -> f32 {
+		move |s: &str| s.chars().count() as f32 * char_w
+	}
+
 	#[test]
 	fn titles_wrap_at_28_characters_and_cut_a_longer_word() {
+		let m = sample_metrics();
 		assert_eq!(wrap_title("Bayes rule"), ["Bayes rule"]);
 		assert_eq!(wrap_title("Conditional probability from the counting definition"), ["Conditional probability from", "the counting definition"]);
 		let long = "x".repeat(30);
 		assert_eq!(wrap_title(&long), ["x".repeat(28), "xx".to_owned()]);
 		assert_eq!(wrap_title("   "), [""]);
-		assert_eq!(node_width(&["ab".to_owned()]), NODE_W_MIN, "a short title keeps the narrowest box");
+		assert_eq!(node_size(&["ab".to_owned()], m, &est_measure(8.)).0, m.min_w, "a short title keeps the narrowest box");
+	}
+
+	#[test]
+	fn scaled_metrics_grow_boxes_proportionally_for_text_zoom() {
+		let normal = NodeMetrics::for_scale(15., 21.);
+		let zoomed = NodeMetrics::for_scale(19., 27.);
+		let lines = wrap_title("Counting: stars and bars, inclusion-exclusion");
+		let (w1, h1) = node_size(&lines, normal, &est_measure(9.));
+		let (w2, h2) = node_size(&lines, zoomed, &est_measure(11.4));
+		assert!(w2 > w1 && h2 > h1, "zoomed text metrics must produce larger node boxes: ({w1},{h1}) vs ({w2},{h2})");
 	}
 
 	#[test]
@@ -319,19 +362,23 @@ mod tests {
 
 	#[test]
 	fn a_branching_plan_places_its_steps_in_ranks_and_ends_each_link_short_of_its_box() {
-		let layout = plan_layout(&["Counting", "Conditional probability", "Independence", "Bayes rule"], &[(0, 1), (0, 2), (1, 3), (2, 3)]);
+		let m = sample_metrics();
+		let layout = plan_layout(&["Counting", "Conditional probability", "Independence", "Bayes rule"], &[(0, 1), (0, 2), (1, 3), (2, 3)], m, est_measure(8.5)).unwrap();
 		let boxes: Vec<&StepBox> = layout.boxes.iter().map(|b| b.as_ref().expect("every step is placed")).collect();
-		assert!(boxes[0].y + boxes[0].h <= boxes[1].y && boxes[1].y + boxes[1].h <= boxes[3].y, "a step sits above the steps after it");
-		assert!((boxes[1].y - boxes[2].y).abs() < 1e-3, "the two middle steps share a rank");
-		assert!(boxes[1].x + boxes[1].w <= boxes[2].x || boxes[2].x + boxes[2].w <= boxes[1].x, "the middle steps overlap");
+		assert!(boxes[0].x + boxes[0].w <= boxes[1].x && boxes[1].x + boxes[1].w <= boxes[3].x, "a step sits left of the steps after it");
+		let center_x = |b: &StepBox| b.x + b.w / 2.;
+		assert!((center_x(boxes[1]) - center_x(boxes[2])).abs() < 1e-3, "the two middle steps share a rank");
+		assert!(boxes[1].y + boxes[1].h <= boxes[2].y || boxes[2].y + boxes[2].h <= boxes[1].y, "the middle steps overlap vertically");
 		assert_eq!(layout.links.len(), 4);
 		for link in &layout.links {
 			let target = boxes[link.to];
-			assert!(link.end.1 < target.y, "a link into {} ends at {:?}, inside its box", link.to, link.end);
-			let into = link.toward.1.atan2(link.toward.0.abs());
-			assert!(into > 0.8, "a link comes in steeper than 40 degrees off the top face: {:?}", link.toward);
+			let inside = link.end.0 > target.x && link.end.0 < target.x + target.w && link.end.1 > target.y && link.end.1 < target.y + target.h;
+			assert!(!inside, "a link into {} ends at {:?}, inside its box", link.to, link.end);
+			let n = face_normal(link.end, target);
+			let align = -(link.toward.0 * n.0 + link.toward.1 * n.1);
+			assert!(align >= ENTRY_LIMIT.cos() - 1e-2, "a link comes in steeper than 40 degrees off its face: {:?}", link.toward);
 		}
 		assert!(layout.width >= boxes.iter().map(|b| b.x + b.w).fold(0., f32::max) - layout.origin.0);
-		assert_eq!(plan_layout(&[], &[]), PlanLayout::default());
+		assert_eq!(plan_layout(&[], &[], m, est_measure(8.5)).unwrap(), PlanLayout::default());
 	}
 }

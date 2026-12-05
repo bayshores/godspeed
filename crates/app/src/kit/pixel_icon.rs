@@ -22,6 +22,7 @@ pub(crate) enum PixelGlyph {
 	File,
 	Copy,
 	Tree,
+	Branch,
 	Crystal,
 	Pencil,
 	PencilSmall,
@@ -74,6 +75,7 @@ impl PixelGlyph {
 			PixelGlyph::File => &["#####..", "#...##.", "#....##", "#.....#", "#.....#", "#######"],
 			PixelGlyph::Copy => &["..#####", "..#...#", "#####.#", "#...###", "#...#..", "#####.."],
 			PixelGlyph::Tree => &["##....", "##....", ".#.##.", ".#....", ".####."],
+			PixelGlyph::Branch => &["..###..", "...#...", ".#####.", ".#...#.", "##...##", "##...##"],
 			PixelGlyph::Crystal => &[
 				"...#.....",
 				"...###...",

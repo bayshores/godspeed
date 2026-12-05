@@ -281,7 +281,7 @@ pub(crate) fn enlarged_diagram((source, view): (&SharedString, &Entity<FitView>)
 	match request_diagram(source, palette, true, window, cx) {
 		DiagramState::Pending => div().w_full().h(height).flex().items_center().justify_center().child(block(px(640.), px(220.), cx)).into_any_element(),
 		DiagramState::Ready(diagram) => {
-			let spec = FitPicture { name: "mermaid-focus", size: Room { w: diagram.width, h: diagram.height }, fit_tip: "Fit diagram to view", height, fill: well };
+			let spec = FitPicture { name: "mermaid-focus", size: Room { w: diagram.width, h: diagram.height }, fit_tip: "Fit diagram to view", height, fill: well, on_popup: false };
 			fit_view(spec, view, img(ImageSource::Render(diagram.image)).size_full().into_any_element(), window, cx)
 		}
 		DiagramState::Failed(err) => Words::new(err, Role::Body, wrong).named("mermaid-focus", "error").wraps().into_any_element(),

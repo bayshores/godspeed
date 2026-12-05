@@ -50,8 +50,10 @@ impl Found {
 				let name = kit_name(own)?;
 				let path = element.path().to_vec();
 				let shown = clipping.iter().filter(|region| path.len() > region.path().len() && path.starts_with(region.path())).fold(element.bounds(), |shown, region| shown.intersect(&region.bounds()));
-				// A pan surface moves what it holds in both directions, so only its shown part counts.
-				let clipped_move = around.iter().any(|id| matches!(id, ElementId::Name(name) if name.starts_with("glide:") || name.starts_with("reg:pan:")) || is_region(id, "reg:activity"));
+				// A pan surface or horizontal scroll strip moves what it holds, so only its shown part counts.
+				let clipped_move = around
+					.iter()
+					.any(|id| matches!(id, ElementId::Name(name) if name.starts_with("glide:") || name.starts_with("reg:pan:") || name.starts_with("reg:sideways:")) || is_region(id, "reg:activity"));
 				Some(Found { name, around: around.iter().filter_map(kit_name).collect(), path, bounds: element.bounds(), shown, clipped_move })
 			})
 			.collect()
@@ -228,6 +230,60 @@ pub(super) fn choice_tiles_level(found: &[Found]) -> Vec<String> {
 			let one_line = (f32::from(tile.bounds.top()) - f32::from(other.bounds.top())).abs() < SLACK;
 			if one_line && (f32::from(tile.bounds.size.height) - f32::from(other.bounds.size.height)).abs() >= SLACK {
 				breaches.push(format!("rule 8, tiles of one line differ in height: {} and {}", tile.shows(), other.shows()));
+			}
+		}
+	}
+	breaches
+}
+
+/// Rule 15: unfolded plan and problem cells sharing a row align top and bottom, their step numbers
+/// share one top line, and the unfolded Hide plan and Plan map controls stay grouped close to the cells.
+pub(super) fn plan_cells_level(found: &[Found]) -> Vec<String> {
+	let mut breaches = Vec::new();
+	let cells: Vec<&Found> = found
+		.iter()
+		.filter(|el| el.name.starts_with("reg:lesson:plan-") && el.name.ends_with("-cell"))
+		.collect();
+	for (at, one) in cells.iter().enumerate() {
+		for other in &cells[at + 1..] {
+			let same_band = f32::from(one.bounds.top()) < f32::from(other.bounds.bottom()) - SLACK && f32::from(other.bounds.top()) < f32::from(one.bounds.bottom()) - SLACK;
+			if !same_band {
+				continue;
+			}
+			if (f32::from(one.bounds.top()) - f32::from(other.bounds.top())).abs() >= SLACK
+				|| (f32::from(one.bounds.bottom()) - f32::from(other.bounds.bottom())).abs() >= SLACK
+			{
+				breaches.push(format!("rule 15, plan cells of one row are not level: {} and {}", one.shows(), other.shows()));
+			}
+		}
+	}
+	let numbers: Vec<&Found> = found
+		.iter()
+		.filter(|el| el.name.starts_with("txt:lesson:plan-") && el.name.ends_with("-number"))
+		.collect();
+	for (at, one) in numbers.iter().enumerate() {
+		for other in &numbers[at + 1..] {
+			let same_band = (f32::from(one.bounds.top()) - f32::from(other.bounds.top())).abs() < 40.;
+			if same_band && (f32::from(one.bounds.top()) - f32::from(other.bounds.top())).abs() > 2.5 {
+				breaches.push(format!("rule 15, plan numbers of one row jump vertically: {} and {}", one.shows(), other.shows()));
+			}
+		}
+	}
+	let has_collapse = found.iter().any(|el| el.name == "txt:lesson:plan-collapse");
+	if has_collapse
+		&& let (Some(collapse), Some(map_btn)) = (
+			found.iter().find(|el| el.name == "ctl:lesson:plan"),
+			found.iter().find(|el| el.name == "ctl:lesson:plan-map-open"),
+		)
+	{
+		let horiz_gap = f32::from(map_btn.bounds.left()) - f32::from(collapse.bounds.right());
+		if horiz_gap > 120. {
+			breaches.push(format!("rule 15, Plan map floats {:.1} pt away from Hide plan: {} and {}", horiz_gap, collapse.shows(), map_btn.shows()));
+		}
+		if let Some(first_cell) = cells.first() {
+			let vert_gap = f32::from(first_cell.bounds.top()) - f32::from(map_btn.bounds.bottom());
+			if vert_gap > 28. {
+				breaches.push(format!("rule 15, Plan map sits {:.1} pt above the step cells: {} and {}", vert_gap, map_btn.shows(), first_cell.shows()));
 			}
 		}
 	}
@@ -662,6 +718,32 @@ mod tests {
 		assert_eq!(key_in_sight(&pop_up((100., 120., 250., 200.))).len(), 1, "a pop-up drawn over its key fails");
 		assert!(key_in_sight(&pop_up((100., 136., 250., 200.))).is_empty(), "a pop-up 4 pt under its key passes");
 		assert!(key_in_sight(&pop_up((100., 0., 250., 96.))).is_empty(), "a pop-up 4 pt above its key passes");
+	}
+
+	#[test]
+	fn plan_cells_level_catches_jagged_rows_and_orphaned_plan_map() {
+		let level = vec![
+			found_item("ctl:lesson:plan", &["reg:lesson:plan-strip", "ctl:lesson:plan"], (12., 10., 90., 30.)),
+			found_item("txt:lesson:plan-collapse", &["reg:lesson:plan-strip", "ctl:lesson:plan", "txt:lesson:plan-collapse"], (28., 14., 68., 21.)),
+			found_item("ctl:lesson:plan-map-open", &["reg:lesson:plan-strip", "ctl:lesson:plan-map-open"], (110., 10., 96., 30.)),
+			found_item("reg:lesson:plan-0-cell", &["reg:lesson:plan-strip", "reg:lesson:plan-0-cell"], (12., 48., 180., 96.)),
+			found_item("reg:lesson:plan-1-cell", &["reg:lesson:plan-strip", "reg:lesson:plan-1-cell"], (202., 48., 180., 96.)),
+			found_item("txt:lesson:plan-0-number", &["reg:lesson:plan-0-cell", "txt:lesson:plan-0-number"], (20., 56., 12., 20.)),
+			found_item("txt:lesson:plan-1-number", &["reg:lesson:plan-1-cell", "txt:lesson:plan-1-number"], (210., 56., 12., 20.)),
+		];
+		assert!(plan_cells_level(&level).is_empty(), "aligned cells and grouped header pass");
+		let jagged = vec![
+			found_item("reg:lesson:plan-0-cell", &["reg:lesson:plan-0-cell"], (12., 59., 180., 74.)),
+			found_item("reg:lesson:plan-1-cell", &["reg:lesson:plan-1-cell"], (202., 48., 180., 96.)),
+		];
+		assert_eq!(plan_cells_level(&jagged).len(), 1, "vertically centered jagged cells fail");
+		let orphaned = vec![
+			found_item("ctl:lesson:plan", &["ctl:lesson:plan"], (12., 10., 90., 30.)),
+			found_item("txt:lesson:plan-collapse", &["ctl:lesson:plan", "txt:lesson:plan-collapse"], (28., 14., 68., 21.)),
+			found_item("ctl:lesson:plan-map-open", &["ctl:lesson:plan-map-open"], (1280., 10., 130., 30.)),
+			found_item("reg:lesson:plan-0-cell", &["reg:lesson:plan-0-cell"], (12., 80., 180., 96.)),
+		];
+		assert_eq!(plan_cells_level(&orphaned).len(), 2, "wide gap and vertical float both fail");
 	}
 
 	#[test]

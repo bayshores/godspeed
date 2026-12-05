@@ -2,6 +2,8 @@
 //! Markdown export for `LessonPage`.
 
 
+use std::rc::Rc;
+
 use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, Pixels, SharedString, Task, Window, div};
 use gs_core::session::download_slug::slugify;
 use gs_core::session::session_markdown::session_markdown;
@@ -20,6 +22,7 @@ use crate::kit::lesson::focus::{Shows, focus_over};
 use crate::kit::lesson::plan_map::{PlanSteps, plan_dialog};
 use crate::kit::notice::NoticeSpec;
 use crate::kit::pan_zoom::FitView;
+use crate::look::ActiveLook as _;
 use crate::reading::{DiagramOpened, FoundAgain, SourceOpened, TeacherText, enlarged_diagram, reveal_in};
 use crate::records::lesson::QuestionKind;
 use crate::records::lesson_panels::{delete_lesson_now, dismiss_problem_now};
@@ -87,6 +90,21 @@ impl LessonPage {
 		}
 	}
 
+	/// Routes bare `+`/`-`/`0`/arrow keys to an open enlarged view (plan map, diagram, figure).
+	pub(crate) fn enlarged_key_down(&mut self, event: &gpui_kit::KeyDownEvent, cx: &mut Context<Self>) -> bool {
+		let Some((_, open, view)) = &self.enlarged else { return false };
+		if open.closing() {
+			return false;
+		}
+		view.update(cx, |view, cx| {
+			let handled = view.key_down(event);
+			if handled {
+				cx.notify();
+			}
+			handled
+		})
+	}
+
 	/// Saves `bytes` as `name` where the learner picks, with a notice of how it went.
 	pub(crate) fn save_file(&self, name: &str, bytes: Vec<u8>, cx: &mut Context<Self>) {
 		save_as(name, bytes, self.frame.clone(), cx);
@@ -99,13 +117,34 @@ impl LessonPage {
 	}
 
 	/// Draws "The plan" pop-up at the `Frame` overlay layer.
-	pub(crate) fn enlarged_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+	pub(crate) fn enlarged_view(&mut self, space_color: Option<usize>, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
 		self.forget_gone_enlarged(window, cx);
 		let (Enlarged::Plan, open, view) = self.enlarged.as_ref()? else { return None };
+		let (color, spot) = {
+			let tokens = &cx.look().tokens;
+			let color = space_color.map_or(tokens.bar.ink, |i| tokens.spaces[i % tokens.spaces.len()].fill);
+			let spot = tokens.spot(space_color);
+			(color, spot)
+		};
 		let this = cx.entity();
 		let close = move |window: &mut Window, cx: &mut App| this.update(cx, |page, cx| page.close_enlarged(window, cx));
-		let steps = PlanSteps { titles: &self.plan_steps, links: &self.plan_links, visited: &self.plan_visited, current: self.current };
-		Some(plan_dialog(steps, open, view, close, window, cx))
+		let jump_page = cx.entity();
+		let on_jump = Rc::new(move |to: SharedString, window: &mut Window, cx: &mut App| {
+			jump_page.update(cx, |page, cx| {
+				page.close_enlarged(window, cx);
+				page.reveal_answer(to, cx);
+			});
+		});
+		let steps = PlanSteps {
+			titles: &self.plan_steps,
+			links: &self.plan_links,
+			visited: &self.plan_visited,
+			jumps: &self.plan_jumps,
+			current: self.current,
+			color,
+			spot,
+		};
+		Some(plan_dialog(steps, open, view, on_jump, close, window, cx))
 	}
 
 	/// Draws an enlarged diagram or figure over a lesson `room_h` tall.

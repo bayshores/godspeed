@@ -123,7 +123,10 @@ impl Frame {
 			self.space_dialog_drawn(teacher, window, cx),
 			matches!(shown, Place::Study(_) | Place::SavedLesson(_)).then(|| crate::look::quiet::study_modals(&self.ask_page, all_spaces, window, cx)).flatten(),
 			matches!(shown, Place::SavedLesson(_)).then(|| lesson_dialog(&self.lesson, all_spaces, teacher, window, cx)).flatten(),
-			matches!(shown, Place::SavedLesson(_)).then(|| self.lesson.update(cx, |page, cx| page.enlarged_view(window, cx))).flatten(),
+			matches!(shown, Place::SavedLesson(_)).then(|| {
+				let color = self.lesson.read(cx).space.as_deref().and_then(|id| all_spaces.iter().find(|s| s.id.as_ref() == id)).map(|s| s.color_index);
+				self.lesson.update(cx, |page, cx| page.enlarged_view(color, window, cx))
+			}).flatten(),
 			matches!(shown, Place::Space { page: SpacePage::Files, .. }).then(|| files_confirm_dialog(&self.files, window, cx)).flatten(),
 			drawer_confirm_dialog(&self.file_tree, window, cx),
 			matches!(shown, Place::Mock { .. }).then(|| mock_end_dialog(&self.mock, teacher, window, cx)).flatten(),

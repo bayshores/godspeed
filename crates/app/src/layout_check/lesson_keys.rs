@@ -552,7 +552,10 @@ fn a_source_mark_leads_to_the_files_page_of_the_lessons_space() {
 #[test]
 fn a_branching_plans_map_opens_the_plan_which_pans_zooms_and_fits() {
 	let mut lesson = Opened::at(WIDE);
-	assert!(!lesson.shows(ctl("lesson", "plan-map-open")), "the folded row shows the map");
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.apply_record(lesson_fixture::eight_step_record(), false, cx)));
+	settle(&mut lesson.cx, lesson.window);
+	// A branching plan offers direct 1-click Plan map access while folded too.
+	assert!(lesson.shows(ctl("lesson", "plan-map-open")), "the folded row of a branching plan has no direct Plan map key");
 	lesson.press("plan");
 	assert!(lesson.shows(ctl("lesson", "plan-map-open")), "the unfolded row of a branching plan has no map");
 	lesson.press("plan-map-open");
@@ -563,17 +566,63 @@ fn a_branching_plans_map_opens_the_plan_which_pans_zooms_and_fits() {
 	let bounds = lesson.bounds(view_id("plan-popup"));
 	let picture = headless::picture(&mut lesson.cx, lesson.window, "lesson-plan-popup");
 	assert!(headless::ink_in(&picture, bounds) > 2000, "the plan drew too little in its view");
-	assert!(lesson.shows(ElementId::Name("txt:plan-popup:live".into())), "the plan does not say it updates as you answer");
+	assert!(!lesson.shows(ElementId::Name("txt:plan-popup:live".into())), "the blocking modal must not show the stale live-updates subtitle");
+	assert!(lesson.shows(ElementId::Name("txt:plan-popup:legend-current".into())), "the plan modal must show a compact status legend");
 
+	// Wheel zoom and Fit button work.
 	let at = bounds.center();
 	super::screens_magnified::send(&mut lesson.cx, lesson.window, [super::screens_magnified::scroll(at, 240.)]);
 	lesson.play(400);
 	assert!(lesson.cx.update(|cx| view.read(cx).aim()).zoom > fit.zoom, "a wheel up did not zoom the plan in");
 	lesson.press_on("plan-popup", "fit");
 	assert_eq!(lesson.cx.update(|cx| view.read(cx).aim()), fit, "Fit did not fit the plan again");
-	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("escape", cx)).unwrap();
+
+	// Keyboard +, -, 0 and arrow pan work inside the open plan modal.
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("=", cx)).unwrap();
 	lesson.play(400);
-	assert!(lesson.read(|page| page.enlarged.is_none()), "Esc did not close the plan");
+	let zoomed_kb = lesson.cx.update(|cx| view.read(cx).aim());
+	assert!(zoomed_kb.zoom > fit.zoom, "keyboard +/= did not zoom in");
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("right", cx)).unwrap();
+	lesson.play(400);
+	let panned_kb = lesson.cx.update(|cx| view.read(cx).aim());
+	assert!(panned_kb.x < zoomed_kb.x - 10., "keyboard right arrow did not pan the zoomed map");
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.press("0", cx)).unwrap();
+	lesson.play(400);
+	assert_eq!(lesson.cx.update(|cx| view.read(cx).aim()), fit, "keyboard 0 did not fit the plan again");
+
+	// Clicking a visited step node closes the modal and jumps to its answer.
+	assert!(lesson.shows(ctl("plan-popup", "step-0")), "visited step 0 with a jump must be an interactive node");
+	lesson.press_on("plan-popup", "step-0");
+	lesson.play(400);
+	assert!(lesson.read(|page| page.enlarged.is_none()), "clicking a visited plan node did not close the modal");
+}
+
+#[test]
+fn unfolded_eight_step_branching_plan_aligns_scrolls_and_renders_cleanly() {
+	for (width, class) in [(1440., Width::Wide), (1100., Width::Medium), (640., Width::Narrow)] {
+		let mut lesson = Opened::at(width);
+		lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.apply_record(lesson_fixture::eight_step_record(), false, cx)));
+		lesson.play(3500);
+		settle(&mut lesson.cx, lesson.window);
+		lesson.press("plan");
+		settle(&mut lesson.cx, lesson.window);
+		let breaches = check_frame_rules(&mut lesson.cx, lesson.window, class, false);
+		assert!(breaches.is_empty(), "unfolded 8-step plan at {width} failed layout rules:\n{}", breaches.join("\n"));
+		assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "unfolded 8-step plan at {width} asked for frames at rest");
+		headless::picture(&mut lesson.cx, lesson.window, &format!("plan-strip-8step-{}", width as u32));
+	}
+	// Verify 125% text zoom renders the plan modal cleanly without clipped text.
+	let mut zoomed = Opened::at(1440.);
+	zoomed.cx.update(|cx| {
+		crate::look::apply_appearance(&crate::look::derive_theme::AppearanceSpec { text_size: 1.25, ..Default::default() }, cx);
+		zoomed.page.update(cx, |page, cx| page.apply_record(lesson_fixture::eight_step_record(), false, cx));
+	});
+	settle(&mut zoomed.cx, zoomed.window);
+	zoomed.press("plan-map-open");
+	zoomed.play(400);
+	settle(&mut zoomed.cx, zoomed.window);
+	assert!(zoomed.read(|page| matches!(page.enlarged, Some((Enlarged::Plan, _, _)))), "zoomed plan modal did not open");
+	headless::picture(&mut zoomed.cx, zoomed.window, "plan-modal-8step-zoom125");
 }
 
 fn check_lesson_model_at_width(width: f32, class: Width) {

@@ -144,7 +144,7 @@ pub(crate) fn enlarged_page((bytes, printed, view): (&Arc<[u8]>, bool, &Entity<F
 	picture_on(bytes, printed, fill, cx).map(|image| {
 		let natural = image.size(0);
 		let size = Room { w: natural.width.0 as f32, h: natural.height.0 as f32 };
-		let spec = FitPicture { name: "page-focus", size, fit_tip: "Fit page to view", height, fill };
+		let spec = FitPicture { name: "page-focus", size, fit_tip: "Fit page to view", height, fill, on_popup: false };
 		fit_view(spec, view, img(ImageSource::Render(image)).size_full().into_any_element(), window, cx)
 	})
 }
@@ -155,7 +155,7 @@ pub(crate) fn enlarged_figure((svg, accent, view): (&SharedString, Hsla, &Entity
 	let fill = cx.look().tokens.surface.well;
 	match cached_visual(svg, inks, cx) {
 		VisualState::Ready(image, w, h) => {
-			let spec = FitPicture { name: "figure-focus", size: Room { w, h }, fit_tip: "Fit figure to view", height, fill };
+			let spec = FitPicture { name: "figure-focus", size: Room { w, h }, fit_tip: "Fit figure to view", height, fill, on_popup: false };
 			Some(fit_view(spec, view, img(ImageSource::Render(image)).size_full().into_any_element(), window, cx))
 		}
 		VisualState::Pending | VisualState::Failed => None,

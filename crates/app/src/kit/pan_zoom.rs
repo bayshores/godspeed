@@ -7,7 +7,7 @@
 mod fit_view;
 mod through;
 
-pub(crate) use fit_view::{FitPicture, FitView, fit_view};
+pub(crate) use fit_view::{FitPicture, FitView, fit_view, fit_view_with_overlay};
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use fit_view::view_id;
 pub(crate) use through::{Through, ThroughEvents, room_of};
@@ -22,6 +22,8 @@ const FIT_MOST: f32 = 1.5;
 const FIT_LEAST: f32 = 0.02;
 /// How far one key press zooms.
 pub(crate) const STEP: f32 = 1.25;
+/// How far one arrow press pans when zoomed above fit.
+pub(crate) const PAN_STEP: f32 = 48.;
 
 /// The zoom that fits `picture` in `view`, never past `FIT_MOST`.
 pub(crate) fn fit_zoom(picture: Room, view: Room) -> f32 {

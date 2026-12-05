@@ -59,8 +59,7 @@ fn the_enlarged_diagram_pans_zooms_about_the_pointer_and_fits_again() {
 
 	// At the fit a drag has nothing to move.
 	let at = bounds.origin + point(px(view_w * 0.3), px(view_h * 0.4));
-	// The picture's room starts inside the view's 1 point border.
-	let local = (view_w * 0.3 - 1., view_h * 0.4 - 1.);
+	let local = (view_w * 0.3, view_h * 0.4);
 	send_and_settle(&mut cx, window, [down(at), to(at + point(px(60.), px(40.)), true), up(at + point(px(60.), px(40.)))]);
 	assert_eq!(aim(&mut cx), fit, "a drag at the fit moved the diagram");
 
@@ -92,7 +91,7 @@ fn the_enlarged_diagram_pans_zooms_about_the_pointer_and_fits_again() {
 	click_and_settle(&mut cx, window, ctl("mermaid-focus", "zoom-in"));
 	let stepped = aim(&mut cx);
 	assert!(near(stepped.zoom, fit.zoom * 1.25), "Zoom in stepped to {} from {}", stepped.zoom, fit.zoom);
-	let middle = (view_w / 2. - 1., view_h / 2. - 1.);
+	let middle = (view_w / 2., view_h / 2.);
 	let (before, after) = (under(fit, middle), under(stepped, middle));
 	assert!(near(before.0, after.0) && near(before.1, after.1), "Zoom in did not keep the middle still");
 	click_and_settle(&mut cx, window, ctl("mermaid-focus", "zoom-out"));

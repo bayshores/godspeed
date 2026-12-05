@@ -10,7 +10,7 @@ use gs_core::spaces::work_weight::WeightTier;
 use gs_json::json;
 
 use crate::derive::lesson::Verdict;
-use crate::records::lesson::{ApprovalItem, LessonPlan, LessonRecord, PendingQuestion, PlanStep};
+use crate::records::lesson::{ApprovalItem, LessonPlan, LessonRecord, PendingQuestion, PlanStep, StepJump};
 use crate::records::lesson_items::{AnsweredRecord, FigureData, RecordItem};
 use crate::records::lesson_approvals::{ApprovalKind, ApprovalSubject, ApprovalSubjectKind, PlanApprovalItem};
 use crate::records::lesson_questions::build_pending_question;
@@ -43,6 +43,40 @@ pub(super) fn plan(done: usize, current: Option<usize>) -> LessonPlan {
 		.map(|(i, title)| PlanStep { id: SharedString::from(format!("step_{i}")), title: SharedString::from(title), jump: None, visited: i < current.unwrap_or(done) })
 		.collect();
 	LessonPlan { steps, done, current, links: vec![(0, 1), (0, 2), (1, 3), (2, 3)] }
+}
+
+/// Realistic 8-step branching plan with mixed 1/2/3-line titles (including a long counting title)
+/// and a jump target on step 0 so both horizontal scrolling and interactive map nodes are tested.
+pub(super) fn eight_step_branching_plan() -> LessonPlan {
+	let titles = [
+		"Logic and proofs",
+		"Sets and functions",
+		"Big-O asymptotics",
+		"Loop invariants and induction",
+		"Counting: stars and bars, inclusion-exclusion",
+		"Probability and expected value",
+		"Encoding: Huffman codes and ranking",
+		"Graphs: Euler paths, DAGs, trees",
+	];
+	let steps = titles
+		.into_iter()
+		.enumerate()
+		.map(|(i, title)| PlanStep {
+			id: SharedString::from(format!("s{i}")),
+			title: SharedString::from(title),
+			jump: (i == 0).then(|| StepJump { to: SharedString::from("q_choice"), right: Some((3, 4)) }),
+			visited: i < 2,
+		})
+		.collect();
+	let links = vec![(0, 1), (0, 2), (1, 3), (2, 3), (3, 4), (3, 5), (4, 6), (5, 6), (6, 7)];
+	LessonPlan { steps, done: 2, current: Some(2), links }
+}
+
+pub(super) fn eight_step_record() -> LessonRecord {
+	let mut record = after_choice_record();
+	record.plan = eight_step_branching_plan();
+	record.pending = None;
+	record
 }
 
 pub(super) fn choice_question() -> PendingQuestion {

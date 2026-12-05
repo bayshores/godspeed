@@ -184,6 +184,7 @@ fn check_frame_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, class
 		rules::no_text_cut_off(&found),
 		rules::activity(&found, room, beside, without),
 		rules::choice_tiles_level(&found),
+		rules::plan_cells_level(&found),
 		rules::hollow_boxes(&found),
 		rules::lit_tab_in_strip(&found),
 		rules::under_the_scrollbar(&found),
