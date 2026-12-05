@@ -211,7 +211,7 @@ pub(super) fn file_tree_word(parts: &FrameParts, window: &Window, cx: &App) -> O
 	let open = parts.file_tree.read(cx).open;
 	let bar = cx.look().tokens.bar;
 	let fg = if open { bar.fill } else { bar.ink };
-	let hint = keys::keycap("toggle-file-tree", fg, "head", "file-tree-key");
+	let hint = keys::bar_keycap("toggle-file-tree", fg, "head", "file-tree-key");
 	let mut key = Key::new(ctl("head", "file-tree"), KeyKind::Bar)
 		.h(px(WORD_H))
 		.px(px(10.))
@@ -219,7 +219,7 @@ pub(super) fn file_tree_word(parts: &FrameParts, window: &Window, cx: &App) -> O
 		.corner(px(0.))
 		.selected(open)
 		.tip("File Tree")
-		.child(Words::new("Files", Role::Ui, fg).named("head", "file-tree"))
+		.child(Words::new("Files", Role::Ui, fg).fixed().named("head", "file-tree"))
 		.children(hint)
 		.on_click(act(&parts.frame, window, Frame::toggle_file_tree));
 	if open {
@@ -242,7 +242,7 @@ pub(super) fn zoom_word(parts: &FrameParts, window: &mut Window, cx: &mut App) -
 			.corner(px(0.))
 			.opacity(op)
 			.tip("Back to 100%")
-			.child(Words::new(label, Role::Count, bar.ink).named("head", "zoom"))
+			.child(Words::new(label, Role::Count, bar.ink).fixed().named("head", "zoom"))
 			.on_click(act(&parts.frame, window, Frame::reset_magnifier))
 			.into_any_element(),
 	)

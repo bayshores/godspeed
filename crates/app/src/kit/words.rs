@@ -13,7 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, App, Context, Div, ElementId, Font, FontFeatures, FontStyle, Hsla, Pixels, ShapedLine, SharedString, TestSupportExt as _, TextRun, Window, div, font, relative};
 
 use crate::look::ActiveLook as _;
-use crate::look::tokens::{Tokens, TypeRole};
+use crate::look::tokens::{Tokens, TypeRole, TypeScale};
 use crate::look::fonts::display_face;
 
 /// Old-style proportional figures for running prose and interface text.
@@ -52,36 +52,49 @@ pub(crate) enum Role {
 }
 
 impl Role {
-	pub(crate) fn of(self, tokens: &Tokens) -> TypeRole {
+	fn in_scale(self, scale: &TypeScale) -> TypeRole {
 		match self {
-			Role::Small => tokens.type_.small,
-			Role::Ui => tokens.type_.ui,
-			Role::Body => tokens.type_.body,
-			Role::Key => tokens.type_.key,
-			Role::MainKey => tokens.type_.main_key,
-			Role::Section => tokens.type_.section,
-			Role::Title => tokens.type_.title,
-			Role::Ask => tokens.type_.ask,
-			Role::Display => tokens.type_.display,
-			Role::Count => tokens.type_.count,
-			Role::Note => tokens.type_.note,
-			Role::Mark { narrow: false } => tokens.type_.mark,
-			Role::Mark { narrow: true } => tokens.type_.mark_narrow,
-			Role::Reading => tokens.type_.reading,
-			Role::Question => tokens.type_.question,
-			Role::Talk => tokens.type_.talk,
-			Role::Code => tokens.type_.ui,
+			Role::Small => scale.small,
+			Role::Ui => scale.ui,
+			Role::Body => scale.body,
+			Role::Key => scale.key,
+			Role::MainKey => scale.main_key,
+			Role::Section => scale.section,
+			Role::Title => scale.title,
+			Role::Ask => scale.ask,
+			Role::Display => scale.display,
+			Role::Count => scale.count,
+			Role::Note => scale.note,
+			Role::Mark { narrow: false } => scale.mark,
+			Role::Mark { narrow: true } => scale.mark_narrow,
+			Role::Reading => scale.reading,
+			Role::Question => scale.question,
+			Role::Talk => scale.talk,
+			Role::Code => scale.ui,
 		}
 	}
 
-	fn face(self, tokens: &Tokens) -> SharedString {
+	pub(crate) fn of(self, tokens: &Tokens) -> TypeRole {
+		self.in_scale(&tokens.type_)
+	}
+
+	/// This role at 100% scale, ignoring the app's text-size zoom (for fixed bars).
+	pub(crate) fn fixed(self, tokens: &Tokens) -> TypeRole {
+		self.in_scale(&tokens.base_type)
+	}
+
+	fn face_for(self, role: TypeRole, tokens: &Tokens) -> SharedString {
 		match self {
-			Role::Mark { .. } | Role::Ask | Role::Display | Role::Title => SharedString::from(display_face(self.of(tokens).size)),
+			Role::Mark { .. } | Role::Ask | Role::Display | Role::Title => SharedString::from(display_face(role.size)),
 			Role::Count => SharedString::from(tokens.fonts.pixel),
 			Role::Note | Role::Reading | Role::Question | Role::Talk => tokens.fonts.reading.clone(),
 			Role::Code => SharedString::from(tokens.fonts.mono),
 			Role::Small | Role::Ui | Role::Body | Role::Key | Role::MainKey | Role::Section => SharedString::from(tokens.fonts.ui),
 		}
+	}
+
+	fn face(self, tokens: &Tokens) -> SharedString {
+		self.face_for(self.of(tokens), tokens)
 	}
 
 	/// Whether this role uses tabular lining numerals instead of old-style proportional figures.
@@ -123,6 +136,8 @@ pub(crate) struct Words {
 	slant: Option<bool>,
 	/// Joins the window's text selection, so a drag selects it and ⌘C copies it.
 	selectable: bool,
+	/// Keeps the 100% unscaled role size even when the user zooms text with ⌘+ / ⌘-.
+	fixed: bool,
 }
 
 /// How a line meets the end of its room.
@@ -141,7 +156,7 @@ enum Fit {
 
 impl Words {
 	pub(crate) fn new(text: impl Into<SharedString>, role: Role, color: Hsla) -> Words {
-		Words { text: text.into(), role, color, name: None, fit: Fit::Own, struck: false, medium: false, slant: None, selectable: false }
+		Words { text: text.into(), role, color, name: None, fit: Fit::Own, struck: false, medium: false, slant: None, selectable: false, fixed: false }
 	}
 
 	pub(crate) fn named(mut self, page: &str, thing: &str) -> Words {
@@ -198,6 +213,12 @@ impl Words {
 		self
 	}
 
+	/// Keeps the role's 100% size even when text size is zoomed, for fixed chrome like the top bar.
+	pub(crate) fn fixed(mut self) -> Words {
+		self.fixed = true;
+		self
+	}
+
 	fn should_italicize(&self, tokens: &Tokens) -> bool {
 		self.slant.unwrap_or_else(|| self.role.is_quiet_italic(self.color, tokens))
 	}
@@ -247,12 +268,12 @@ pub(crate) fn shape_single_line(text: &str, font_size: Pixels, font: Font, color
 
 /// How wide `text` is on one line in `role`, for a layout that must know before it places it.
 pub(crate) fn width_of(text: &str, role: Role, window: &Window, cx: &App) -> Pixels {
-	line_width(text, role, false, window, cx)
+	line_width(text, role, false, false, window, cx)
 }
 
 /// `width_of` in the role's medium weight, as `Words::medium` draws it.
 pub(crate) fn medium_width_of(text: &str, role: Role, window: &Window, cx: &App) -> Pixels {
-	line_width(text, role, true, window, cx)
+	line_width(text, role, true, false, window, cx)
 }
 
 /// Everything besides the text string that can change a single-line width measurement.
@@ -303,10 +324,10 @@ thread_local! {
 	static WIDTH_CACHE: RefCell<WidthCache> = RefCell::default();
 }
 
-fn line_width(text: &str, role: Role, medium: bool, window: &Window, cx: &App) -> Pixels {
+fn line_width(text: &str, role: Role, medium: bool, fixed: bool, window: &Window, cx: &App) -> Pixels {
 	let tokens = &cx.look().tokens;
-	let type_role = role.of(tokens);
-	let family = role.face(tokens);
+	let type_role = if fixed { role.fixed(tokens) } else { role.of(tokens) };
+	let family = role.face_for(type_role, tokens);
 	let italic = matches!(role, Role::Note);
 	let weight = if medium { gpui_kit::FontWeight::MEDIUM } else { type_role.weight };
 	let tabular = role.is_tabular();
@@ -333,14 +354,14 @@ fn line_width(text: &str, role: Role, medium: bool, window: &Window, cx: &App) -
 impl RenderOnce for Words {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
 		let tokens = &cx.look().tokens;
-		let role = self.role.of(tokens);
+		let role = if self.fixed { self.role.fixed(tokens) } else { self.role.of(tokens) };
 		let weight = if self.medium { gpui_kit::FontWeight::MEDIUM } else { role.weight };
 		let italic = self.should_italicize(tokens);
 		// Inside a space a quiet count takes the space's second ink, as `.font-count.text-ink-2`
 		// does under `:root[data-space]`; outside one the spot is the main ink and it stays quiet.
 		let color = if self.role == Role::Count && self.color == tokens.text.two && tokens.active_spot != tokens.text.one { tokens.active_spot } else { self.color };
 		let line = div()
-			.font_family(self.role.face(tokens))
+			.font_family(self.role.face_for(role, tokens))
 			.font_features(self.role.features())
 			.text_size(role.size)
 			.line_height(role.line)
@@ -369,7 +390,7 @@ impl RenderOnce for Words {
 					Fit::Own | Fit::Wraps => None,
 				};
 				match lines {
-					Some(lines) => full_on_hover(line, (full, self.role, lines), &name, window, cx).test_support().into_any_element(),
+					Some(lines) => full_on_hover(line, (full, self.role, self.fixed, lines), &name, window, cx).test_support().into_any_element(),
 					None => line.test_support().into_any_element(),
 				}
 			}
@@ -381,10 +402,10 @@ impl RenderOnce for Words {
 
 /// Shows the whole of words cut to `lines` lines in a tooltip, as the Tauri app's hover titles
 /// do, but only when they are cut: the words are measured against the room they were given.
-fn full_on_hover(line: gpui_kit::Stateful<Div>, (full, role, lines): (SharedString, Role, usize), name: &str, window: &mut Window, cx: &mut App) -> gpui_kit::Stateful<Div> {
+fn full_on_hover(line: gpui_kit::Stateful<Div>, (full, role, fixed, lines): (SharedString, Role, bool, usize), name: &str, window: &mut Window, cx: &mut App) -> gpui_kit::Stateful<Div> {
 	let cut = window.use_keyed_state(ElementId::Name(format!("cut-seen:{name}").into()), cx, |_, _| Rc::new(Cell::new(false))).read(cx).clone();
 	// Cached O(1) text width measured once here so `on_prepaint` only compares two floats.
-	let text_w = width_of(&full, role, window, cx);
+	let text_w = line_width(&full, role, false, fixed, window, cx);
 	let (seen, tip) = (cut.clone(), full);
 	line.on_prepaint(move |bounds, _, _| seen.set(text_w > bounds.size.width * lines as f32 + gpui_kit::px(0.5))).tooltip(move |window, cx| {
 		if cut.get() { Tooltip::new(tip.clone()).build(window, cx) } else { AnyView::from(cx.new(|_| NoTip)) }

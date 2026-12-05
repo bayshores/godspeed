@@ -15,7 +15,7 @@ use super::bar_find::{BarFind, Found, OnBar, bar_find};
 use super::top_bar::{WORD_H, bar_word};
 use crate::derive::lesson_dock::DockPanelKind;
 use crate::kit::ctl;
-use crate::kit::field::on_page;
+use crate::kit::field;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::lesson::more::lesson_more;
 use crate::kit::words::{Role, Words};
@@ -37,13 +37,13 @@ pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, (ink, block_bg): (Hs
 			.flex_shrink(1.)
 			.occlude()
 			.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-			.child(on_page("head", "rename-field", rename_field, error.clone(), window, cx))
+			.child(field::in_bar("head", "rename-field", rename_field, error.clone(), window, cx))
 			.into_any_element();
 	}
 	let tip_title = lesson_title.clone();
 	let rename_page = lesson.clone();
 	let max_w = if narrow { px(100.) } else { px(480.) };
-	let title = Words::new(lesson_title, Role::Ui, ink).named("head", "where").medium().cut();
+	let title = Words::new(lesson_title, Role::Ui, ink).fixed().named("head", "where").medium().cut();
 	Key::new(ctl("head", "title"), KeyKind::Bar)
 		.fill(block_bg)
 		.min_w_0()
@@ -129,7 +129,7 @@ fn plugin_words(plugins: &Entity<LessonBar>, cx: &App) -> AnyElement {
 	let listed = bar.plugins().and_then(|listed| listed.as_ref().ok()).map_or(&[][..], Vec::as_slice);
 	let open = bar.open_plugin();
 	let bar_t = cx.look().tokens.bar;
-	let failed = bar.failed().map(|failed| Words::new(format!("{} didn't load.", failed.name), Role::Small, bar_t.muted).named("head", "plugin-failed"));
+	let failed = bar.failed().map(|failed| Words::new(format!("{} didn't load.", failed.name), Role::Small, bar_t.muted).fixed().named("head", "plugin-failed"));
 	let words = listed.iter().enumerate().map(|(at, view)| {
 		let thing = format!("plugin-{at}");
 		let label = view["manifest"]["lesson"]["label"]

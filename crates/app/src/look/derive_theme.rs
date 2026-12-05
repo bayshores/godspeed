@@ -538,7 +538,7 @@ pub(crate) fn derive_quiet_tokens(spec: &AppearanceSpec) -> Tokens {
 		tokens.fonts.reading = SharedString::from(font.to_owned());
 	}
 	let factor = snap_text_size(spec.text_size);
-	tokens.type_ = scale_type(tokens.type_, factor);
+	tokens.type_ = scale_type(tokens.base_type, factor);
 	tokens
 }
 
@@ -568,6 +568,8 @@ mod tests {
 		let tokens = derive_quiet_tokens(&spec);
 		assert_eq!(tokens.fonts.reading.as_ref(), "Georgia");
 		assert_eq!(tokens.type_.body.size, px(19.));
+		assert_eq!(tokens.base_type.ui.size, px(15.), "unscaled type ladder stays at 100%");
+		assert_eq!(tokens.base_type.count.size, px(16.), "unscaled count stays at 100%");
 		assert!(tokens.surface.page.l > 0.7, "Paper page should be light, got l={}", tokens.surface.page.l);
 		assert!(tokens.text.one.l < 0.25, "Paper ink should be dark, got l={}", tokens.text.one.l);
 		assert!(tokens.bar.fill.l < 0.2, "Paper top bar should stay ink dark");

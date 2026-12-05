@@ -20,6 +20,8 @@ pub(crate) struct Tokens {
 	pub(crate) active_spot: Hsla,
 	pub(crate) fonts: Fonts,
 	pub(crate) type_: TypeScale,
+	/// The unscaled 100% type ladder kept for fixed chrome (top bar, menu row) that does not zoom.
+	pub(crate) base_type: TypeScale,
 	pub(crate) space: Spacing,
 	pub(crate) size: Sizes,
 	pub(crate) radius: Radii,
@@ -228,6 +230,7 @@ pub(crate) struct TypeRole {
 	pub(crate) weight: FontWeight,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct TypeScale {
 	/// Shortcut marks, page numbers, small tags (`text-sm`, 13 px).
 	pub(crate) small: TypeRole,

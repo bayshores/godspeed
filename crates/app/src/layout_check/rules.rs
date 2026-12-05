@@ -23,10 +23,10 @@ const HOLLOW_SHARE: f32 = 0.35;
 
 /// One element the rules read: its own id and the ids of the elements around it, outermost first.
 pub(super) struct Found {
-	name: String,
+	pub(super) name: String,
 	around: Vec<String>,
 	path: Vec<ElementId>,
-	bounds: Bounds<Pixels>,
+	pub(super) bounds: Bounds<Pixels>,
 	/// The part of it the clipping regions around it (`reg:scroll:`, `reg:pan:`, `reg:sideways:`,
 	/// `reg:clip:`, `glide:`, `reg:activity`) show: all of it outside one.
 	shown: Bounds<Pixels>,

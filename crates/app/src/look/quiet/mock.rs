@@ -39,7 +39,7 @@ pub(super) fn mock_bar_crumb(
 		(state.back_place(), ready.and_then(|v| v.deadline_name.clone()), ready.map(|v| v.mock.n))
 	};
 	let crumb = deadline_name.map(|name| {
-		let label = Words::new(name, Role::Ui, ink).named("head", "mock-deadline").cut();
+		let label = Words::new(name, Role::Ui, ink).fixed().named("head", "mock-deadline").cut();
 		let link = Key::new(ctl("head", "mock-deadline"), KeyKind::Bar)
 			.fill(block_bg)
 			.flex_shrink(1.)
@@ -56,13 +56,13 @@ pub(super) fn mock_bar_crumb(
 			.items_center()
 			.gap(px(4.))
 			.child(link)
-			.child(Words::new("›", Role::Ui, ink).named("head", "mock-slash"))
+			.child(Words::new("›", Role::Ui, ink).fixed().named("head", "mock-slash"))
 	});
 	let title_text = match mock_n {
 		Some(n) => format!("Mock {n}"),
 		None => "Mock".to_owned(),
 	};
-	let title = Words::new(title_text, Role::Ui, ink).named("head", "where").medium().cut();
+	let title = Words::new(title_text, Role::Ui, ink).fixed().named("head", "where").medium().cut();
 	h_flex().min_w_0().items_center().gap(px(4.)).children(crumb).child(div().min_w_0().child(title)).into_any_element()
 }
 
@@ -82,7 +82,7 @@ pub(super) fn mock_bar_clock(page: &Entity<MockPage>, cx: &App) -> Option<AnyEle
 			.px(px(10.))
 			.flex()
 			.items_center()
-			.child(Words::new(format!("{} left", clock_text(secs)), Role::Count, color).named("head", "mock-clock"))
+			.child(Words::new(format!("{} left", clock_text(secs)), Role::Count, color).fixed().named("head", "mock-clock"))
 			.into_any_element(),
 	)
 }

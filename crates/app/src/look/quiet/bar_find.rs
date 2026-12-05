@@ -5,11 +5,12 @@
 use std::rc::Rc;
 
 use gpui_kit::component::h_flex;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, MouseButton, TestSupportExt as _, Window, div, px};
 
 use super::top_bar::WORD_H;
+use crate::kit::field;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words};
@@ -49,11 +50,11 @@ pub(super) fn bar_find(find: BarFind<'_>, cx: &App) -> AnyElement {
 			.tip(find.label)
 			.child(PixelIcon::new(PixelGlyph::Search).color(bar.ink))
 			// The narrowest windows keep the glass alone, so the page's words clear the clock.
-			.children((!find.narrow).then(|| keys::keycap("find", bar.ink, "head", "find-key")).flatten())
+			.children((!find.narrow).then(|| keys::bar_keycap("find", bar.ink, "head", "find-key")).flatten())
 			.on_click(move |_, window, cx| open(window, cx))
 			.into_any_element();
 	};
-	let tokens = &cx.look().tokens;
+	let input = field::bar_input(field, Role::Ui, bar.ink, px(30.), px(4.), cx);
 	let well = div()
 		.id(ctl("head", "find-field"))
 		.relative()
@@ -65,7 +66,7 @@ pub(super) fn bar_find(find: BarFind<'_>, cx: &App) -> AnyElement {
 		.occlude()
 		.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 		.child(pixel::notched_backdrop(bar.ink.opacity(0.1), None))
-		.child(Input::new(field).appearance(false).font_family(tokens.fonts.ui).text_size(tokens.type_.ui.size).text_color(bar.ink))
+		.child(input)
 		.test_support();
 	let square = |thing: &str, tip: &'static str| Key::new(ctl("head", thing), KeyKind::Bar).size(px(30.)).justify_center().tip(tip);
 	let (said, steps) = match find.found {
@@ -75,7 +76,7 @@ pub(super) fn bar_find(find: BarFind<'_>, cx: &App) -> AnyElement {
 				square("find-before", "Place before").child(PixelIcon::new(PixelGlyph::Chevron).rotate(270).color(bar.ink)).on_click(move |_, window, cx| back(false, window, cx)),
 				square("find-after", "Place after").child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(bar.ink)).on_click(move |_, window, cx| ahead(true, window, cx)),
 			];
-			(said.map(|said| div().min_w(px(64.)).px(px(12.)).child(Words::new(said, Role::Count, bar.ink).named("head", "found"))), Some(keys))
+			(said.map(|said| div().min_w(px(64.)).px(px(12.)).child(Words::new(said, Role::Count, bar.ink).fixed().named("head", "found"))), Some(keys))
 		}
 		None => (None, None),
 	};

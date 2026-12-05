@@ -383,11 +383,22 @@ pub(crate) fn hint(id: &str) -> Option<SharedString> {
 /// The key of the action `id` as one keycap, drawn inside the button after its label; none when the
 /// action has no key.
 pub(crate) fn keycap(id: &str, ink: Hsla, page: &str, thing: &str) -> Option<AnyElement> {
-	Some(cap(hint(id)?, ink, page, thing))
+	Some(cap_with(hint(id)?, ink, false, page, thing))
+}
+
+/// Like `keycap`, kept at 100% scale for shortcuts inside the fixed-height top bar.
+pub(crate) fn bar_keycap(id: &str, ink: Hsla, page: &str, thing: &str) -> Option<AnyElement> {
+	Some(cap_with(hint(id)?, ink, true, page, thing))
 }
 
 /// One keycap (`KEYCAP`): a 2 px notched block of `ink` at 14 % with `words` in `ink` at 13 px.
 pub(crate) fn cap(words: impl Into<SharedString>, ink: Hsla, page: &str, thing: &str) -> AnyElement {
+	cap_with(words, ink, false, page, thing)
+}
+
+fn cap_with(words: impl Into<SharedString>, ink: Hsla, fixed: bool, page: &str, thing: &str) -> AnyElement {
+	let label = Words::new(words, Role::Small, ink).upright().named(page, thing);
+	let label = if fixed { label.fixed() } else { label };
 	div()
 		.relative()
 		.flex_none()
@@ -395,7 +406,7 @@ pub(crate) fn cap(words: impl Into<SharedString>, ink: Hsla, page: &str, thing: 
 		.items_center()
 		.px(px(5.))
 		.child(pixel::notched_backdrop(ink.opacity(0.14), None))
-		.child(Words::new(words, Role::Small, ink).upright().named(page, thing))
+		.child(label)
 		.into_any_element()
 }
 

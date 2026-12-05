@@ -569,6 +569,14 @@ impl Frame {
 		window.focus(&self.focus, cx);
 	}
 
+	/// Pins the top-bar clock at `now` and cancels timer ticks so frame-to-frame pixel checks stay deterministic.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn freeze_clock(&mut self, now: i64, cx: &mut Context<Self>) {
+		self.now = now;
+		self._clock = Task::ready(());
+		cx.notify();
+	}
+
 	/// Opens the configured godspeed folder in the OS file manager when running with live services.
 	pub(crate) fn open_godspeed_folder(&self) {
 		if let Some(app) = &self.app {

@@ -21,6 +21,7 @@ pub(crate) fn tokens() -> Tokens {
 	let soon = hex(0xc9a938);
 	let bar = bar_tones(bar_fill, bar_ink, border, highlight, (right, wrong, soon));
 	let (dialog, menu, card, notice, field, switch, choice, select, fold, pane_edge, drop) = control_looks(bar, accent, border, edge, wrong);
+	let base_type = type_scale();
 
 	Tokens {
 		is_light: false,
@@ -78,7 +79,8 @@ pub(crate) fn tokens() -> Tokens {
 		active_spot: hex(0xc7c4bd),
 		// The strip's sideways name draws `look::fonts::MONO_REGULAR` from its outlines: change both together.
 		fonts: Fonts { ui: "Literata", reading: "Literata".into(), mono: "Monaspace Neon", pixel: "DotGothic16" },
-		type_: type_scale(),
+		type_: base_type,
+		base_type,
 		space: spacing(),
 		size: sizes(),
 		radius: Radii { key: px(2.), square: px(0.), menu: px(2.), field: px(2.), block: px(2.), mark_key: px(0.), raised: px(2.), row: px(2.) },

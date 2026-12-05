@@ -84,7 +84,7 @@ pub(super) fn bar_word(page: &str, thing: &str, label: impl Into<SharedString>, 
 		.px(px(10.))
 		.corner(px(0.))
 		.selected(on)
-		.child(Words::new(label, Role::Ui, fg).named(page, thing));
+		.child(Words::new(label, Role::Ui, fg).fixed().named(page, thing));
 	if on {
 		key = key.fill(bar.ink);
 	}
@@ -139,7 +139,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 
 	let (date_str, clock_str) = bar_datetime(parts.now);
 	let date_px = if compact { px(8.) } else { px(12.) };
-	let bar_label = |thing, text| div().flex_none().h_full().px(date_px).flex().items_center().child(Words::new(text, Role::Count, bar_ink).named("top-bar", thing));
+	let bar_label = |thing, text| div().flex_none().h_full().px(date_px).flex().items_center().child(Words::new(text, Role::Count, bar_ink).fixed().named("top-bar", thing));
 	let (date_el, clock_el) = (bar_label("date", date_str), bar_label("clock", clock_str));
 
 	let fade_key = place_fade_key(parts);
@@ -426,11 +426,12 @@ fn top_tab(
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let fg = if lit { lit_ink } else { tokens.bar.ink };
+	let words = Words::new(label, Role::Ui, fg).fixed().named("nav", thing);
 	let mut key = Key::new(ctl("nav", thing), KeyKind::Bar)
 		.h(px(TAB_H))
 		.px(pad_x)
 		.corner(px(0.))
-		.child(if lit { Words::new(label, Role::Ui, fg).named("nav", thing).medium() } else { Words::new(label, Role::Ui, fg).named("nav", thing) })
+		.child(if lit { words.medium() } else { words })
 		.on_click(on_click);
 	if lit && has_marker {
 		key = key.slid(true);
@@ -458,7 +459,7 @@ fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window:
 	let progress = Place::Space { id: space.id.clone(), page: SpacePage::Progress };
 	let fill = tokens.spaces[space.color_index % tokens.spaces.len()].fill;
 	let sq = if cfg.lit { square(space.color_index, cx).bg(cfg.ink) } else { square(space.color_index, cx) };
-	let name = Words::new(space.name.clone(), Role::Ui, cfg.ink).named("nav", &thing).cut();
+	let name = Words::new(space.name.clone(), Role::Ui, cfg.ink).fixed().named("nav", &thing).cut();
 	let name = if cfg.lit { name.medium() } else { name };
 	let fresh = parts.new_files.get(&space.id).copied().unwrap_or_default();
 	let work_tag = (fresh > 0 && (!cfg.compact || cfg.lit)).then(|| {
@@ -472,7 +473,7 @@ fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window:
 			.flex()
 			.items_center()
 			.child(pixel::notched_backdrop(tag_bg, None))
-			.child(Words::new(count, Role::Small, tag_fg).named("nav", &format!("work-{}", space.id)))
+			.child(Words::new(count, Role::Small, tag_fg).fixed().named("nav", &format!("work-{}", space.id)))
 	});
 	let pad_x = if cfg.compact { px(8.) } else { px(16.) };
 	let mut tab = Key::new(ctl("nav", &thing), KeyKind::Bar)
@@ -519,7 +520,7 @@ fn active_crumb(parts: &FrameParts, (ink, block_bg): (Hsla, Hsla), opacity: f32,
 		Head::CheatSheet { deadline_id, deadline_name, .. } => Some(cheat_sheet_bar_crumb(&parts.frame, deadline_id, deadline_name, (ink, block_bg), narrow, window)),
 		Head::Mock { mock, .. } => Some(mock_bar_crumb(&parts.frame, mock, (ink, block_bg), narrow, window, cx)),
 		Head::Named { title } if matches!(parts.place, Place::NoSpace(_) | Place::Study) => {
-			Some(div().max_w(px(160.)).min_w_0().pr(px(10.)).child(Words::new(title.clone(), Role::Ui, ink).named("head", "where").medium().cut()).into_any_element())
+			Some(div().max_w(px(160.)).min_w_0().pr(px(10.)).child(Words::new(title.clone(), Role::Ui, ink).fixed().named("head", "where").medium().cut()).into_any_element())
 		}
 		_ => None,
 	}?;
@@ -533,7 +534,7 @@ fn active_crumb(parts: &FrameParts, (ink, block_bg): (Hsla, Hsla), opacity: f32,
 			.gap(px(if narrow { 4. } else { 16. }))
 			.pr(px(if narrow { 8. } else { 16. }))
 			.opacity(opacity)
-			.child(Words::new("›", Role::Ui, ink).named("top-bar", "crumb-sep"))
+			.child(Words::new("›", Role::Ui, ink).fixed().named("top-bar", "crumb-sep"))
 			.child(inner)
 			.into_any_element(),
 	)
@@ -543,6 +544,6 @@ fn deadline_crumb(info: &DeadlineHead, ink: Hsla, narrow: bool) -> AnyElement {
 	div()
 		.max_w(px(if narrow { 130. } else { 480. }))
 		.min_w_0()
-		.child(Words::new(info.title.clone(), Role::Ui, ink).named("head", "where").medium().cut())
+		.child(Words::new(info.title.clone(), Role::Ui, ink).fixed().named("head", "where").medium().cut())
 		.into_any_element()
 }

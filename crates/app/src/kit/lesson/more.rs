@@ -63,7 +63,7 @@ pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, window: &mut Window, cx: 
 		.px(px(10.))
 		.corner(px(0.))
 		.selected(open)
-		.child(Words::new("More", Role::Ui, if open { bar.fill } else { bar.ink }).named("head", "more"));
+		.child(Words::new("More", Role::Ui, if open { bar.fill } else { bar.ink }).fixed().named("head", "more"));
 	if open {
 		trigger = trigger.fill(bar.ink);
 	}
