@@ -1,5 +1,21 @@
 [
 	{
+		"version": "0.6.87",
+		"date": "2026-12-04",
+		"changes": [
+			"Ask is now Study. Lessons and quick chats live in one place with a space-filterable Sessions list, Study and Ask start buttons, unified search, and a fixed path button on Progress.",
+			"Pick your model and effort from a compact popover beside the message box in Study and lessons, with only current active models listed and a smooth effort slider that remembers your choice.",
+			"Sync files across all your open spaces from the top bar or Home, scan linked folders on demand, drop files onto manual spaces, and pick which files to process.",
+			"Large graphs stay compact with live-zoom labels, a scaling dot grid, and zoom buttons. Clicking a topic now centers its cluster cleanly above the bottom card.",
+			"The whole top bar and modal title strips are draggable, and zooming keeps the top bar at its regular size while scaling the page below it.",
+			"Fixed a crash when starting a mock exam from a deadline.",
+			"Cheat sheets finish reliably after compiling and checking pages, and safe LaTeX build commands inside the sheet folder no longer ask for repeated approvals.",
+			"Mock exam questions and grading now render math and matrices cleanly in LaTeX.",
+			"Opening the Document panel beside a homework problem keeps the cropped problem strip visible and lines up the page highlight box.",
+			"Tall math matrices in answered rows, right-edge labels in teacher diagrams, and hover tooltips in Files and Activity no longer clip or cover nearby buttons."
+		]
+	},
+	{
 		"version": "0.6.86",
 		"date": "2026-12-04",
 		"changes": [
