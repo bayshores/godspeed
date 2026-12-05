@@ -463,14 +463,34 @@ impl AskPage {
 		task.detach();
 	}
 
+	pub(super) fn reload_chat_picks(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		let id = chat_id.to_string();
+		bridge::read(cx, "ask-picks", move || crate::records::agent_models::read_chat_picks(&app, &id), move |page, read, cx| {
+			if page.chat_id.as_ref() != Some(&chat_id) {
+				return;
+			}
+			if let Ok(Some((model, effort))) = read
+				&& (page.chat_model != model || page.chat_effort != effort)
+			{
+				page.chat_model = model;
+				page.chat_effort = effort;
+				cx.notify();
+			}
+		})
+		.detach();
+	}
+
 	pub(super) fn save_chat_effort(&mut self, chat_id: SharedString, level: Option<SharedString>, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		let id = chat_id.clone();
 		bridge::set_chat_effort(cx, app, chat_id, level, move |page, result, cx| {
 			if let Err(why) = result {
 				eprintln!("[ask] set-chat-effort failed: {why}");
+				page.feed.update(cx, |feed, cx| feed.sync_agent_models(cx));
 				if page.chat_id.as_ref() == Some(&id) {
 					page.failure = Some(FailLine::said("Couldn't change the effort. Try again."));
+					page.reload_chat_picks(id, cx);
 					cx.notify();
 				}
 			}
@@ -484,8 +504,10 @@ impl AskPage {
 		bridge::set_chat_model(cx, app, chat_id, model, move |page, result, cx| {
 			if let Err(why) = result {
 				eprintln!("[ask] set-chat-model failed: {why}");
+				page.feed.update(cx, |feed, cx| feed.sync_agent_models(cx));
 				if page.chat_id.as_ref() == Some(&id) {
 					page.failure = Some(FailLine::said("Couldn't change the model. Try again."));
+					page.reload_chat_picks(id, cx);
 					cx.notify();
 				}
 			}

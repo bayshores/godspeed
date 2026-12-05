@@ -75,7 +75,7 @@ impl Runtime {
 	/// The model `id` names, or the agent's default for None, from the last list. The agent is
 	/// asked only when nothing was listed yet, since Claude Code starts a program to answer. After
 	/// a failed list no model is found and the agent is not asked again, so a turn never waits on
-	/// it twice; listing again from Settings or Ask tries anew.
+	/// it twice; listing again from Ask or a lesson tries anew.
 	pub async fn model(&self, id: Option<&str>) -> Result<Option<Model>, String> {
 		let listed = self.listed.lock().clone();
 		let models = match listed {

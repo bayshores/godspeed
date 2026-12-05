@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use gpui_kit::{Context, Entity, EntityId, SharedString, Task};
 use gs_base::events::EventKind;
+use gs_services::talk::{chat_effort_view, chat_model_view};
 use gs_services::turns::turn_liveness::is_turn_running;
 
 use super::lesson::{AnsweredBlock, Block, LessonPage};
@@ -13,7 +14,8 @@ use super::live_stream::{LiveTurnHooks, LiveTurnStream, PassageStep, finish_pass
 use crate::bridge;
 use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
-use crate::records::lesson::{StreamEvent, read_lesson, read_lesson_picks, read_work, saved_title};
+use crate::records::agent_models::read_chat_picks;
+use crate::records::lesson::{StreamEvent, read_lesson, read_work, saved_title};
 use crate::records::lesson_items::RecordItem;
 
 impl LessonPage {
@@ -78,24 +80,40 @@ impl LessonPage {
 		});
 	}
 
-	/// Reads only the saved title of a lesson whose first turn starts before its record is read,
-	/// so the tab names the lesson at once instead of "Lesson".
+	/// Reads the saved title and resolved model/effort of a lesson whose first turn starts before
+	/// its record is read, so the tab and model key reflect persisted state immediately.
 	pub(super) fn read_title(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		let id = chat_id.to_string();
 		self._load = bridge::read(
 			cx,
 			"lesson-title",
-			move || app.stores.chats.get_chat(&id),
-			move |page, chat, cx| {
+			move || {
+				app.stores.chats.get_chat(&id).map(|chat| {
+					let title = saved_title(&chat).map(str::to_owned);
+					let model = chat_model_view(&app, &chat).map(SharedString::from);
+					let effort = chat_effort_view(&app, &chat).map(SharedString::from);
+					(title, model, effort)
+				})
+			},
+			move |page, read, cx| {
 				if page.chat_id.as_ref() != Some(&chat_id) {
 					return;
 				}
-				match chat {
-					Ok(Some(chat)) => {
-						if let Some(title) = saved_title(&chat) {
-							page.title = SharedString::from(title.to_owned());
+				match read {
+					Ok(Some((title, model, effort))) => {
+						let mut changed = false;
+						if let Some(title) = title {
+							page.title = SharedString::from(title);
 							page.refresh_frame(cx);
+							changed = true;
+						}
+						if page.chat_model != model || page.chat_effort != effort {
+							page.chat_model = model;
+							page.chat_effort = effort;
+							changed = true;
+						}
+						if changed {
 							cx.notify();
 						}
 					}
@@ -135,7 +153,7 @@ impl LessonPage {
 	pub(super) fn reload_chat_picks(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		let id = chat_id.to_string();
-		bridge::read(cx, "lesson-picks", move || read_lesson_picks(&app, &id), move |page, read, cx| {
+		bridge::read(cx, "lesson-picks", move || read_chat_picks(&app, &id), move |page, read, cx| {
 			if page.chat_id.as_ref() != Some(&chat_id) {
 				return;
 			}

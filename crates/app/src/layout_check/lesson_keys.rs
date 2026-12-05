@@ -1,18 +1,30 @@
 //! The lesson's keys, pressed as a learner would: each one changes the lesson as it says, sends
 //! answers/steers/approvals, leads to the page it names, or leaves the lesson where it is.
 
+use std::sync::LazyLock;
+use std::time::Duration;
+
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Bounds, ElementId, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, ScrollDelta, SharedString, point, px, size};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, ScrollDelta, SharedString, point, px, size};
 use gs_base::clock;
+use gs_base::config::Paths;
+use gs_base::events::EventKind;
+use gs_base::ids;
 use gs_core::session::turn_cause::TurnCause;
+use gs_core::spaces::agent_folder::FolderAgent;
+use gs_json::{Json, json};
+use gs_runtime::fake::FakeAgent;
+use gs_services::app::agent_folder::{agent_folder_view, set_folder_agent};
+use gs_services::app::agents::use_runtime;
 
 use super::lesson_fixture::{self, CHAT_ID, SPACE, choice_right};
 use super::lesson_views::{load_arrival, play_for, type_in};
 use super::reach::click_in_sight;
 use super::rules::{self, Found};
-use super::{check_frame_rules, frames_asked_at_rest, open, settle, tab_order, views};
+use super::{HEIGHT, check_frame_rules, frames_asked_at_rest, open, open_in, settle, tab_order, views};
 use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
+use crate::derive::lesson_dock::DockPanelKind;
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::pan_zoom::view_id;
@@ -20,16 +32,15 @@ use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Width;
 use crate::motion::moment::Moment;
-use crate::pages::lesson::{Answer, Block, Enlarged, LessonPage, Waits, Work};
+use crate::pages::lesson::{Answer, Asking, Block, Enlarged, LessonPage, Waits, Work};
 use crate::pages::lesson_next::NextKey;
 use crate::pages::lesson_panels::LessonDialogKind;
 use crate::pages::lesson_state::TRY_ASKING;
-use crate::records::lesson::StepJump;
-use crate::derive::lesson_dock::DockPanelKind;
-use crate::view_state::{PLAN_OPEN_KEY, dock_key};
-use gs_json::Json;
-use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, ProblemListItem, VisualFigure};
 use crate::pages::{Place, SpacePage};
+use crate::records::feed::tests::RUNTIME;
+use crate::records::lesson::StepJump;
+use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, ProblemListItem, VisualFigure};
+use crate::view_state::{PLAN_OPEN_KEY, dock_key};
 
 const WIDE: f32 = 1500.;
 
@@ -637,4 +648,132 @@ fn the_lessons_model_key_switches_model_and_effort_and_fits_across_widths() {
 	for (width, class) in [(1440., Width::Wide), (1100., Width::Medium), (640., Width::Narrow)] {
 		check_lesson_model_at_width(width, class);
 	}
+}
+
+#[test]
+fn open_book_your_turn_and_done_for_today_and_short_windows_fit_with_model_key() {
+	// 1. OpenBook Your Turn (Waits::Asking) idle & busy at 1440, 1100, and 1028 wide.
+	for (width, class) in [(1440., Width::Wide), (1100., Width::Medium), (1028., Width::Medium)] {
+		let mut lesson = Opened::at(width);
+		settle(&mut lesson.cx, lesson.window);
+		assert!(lesson.shows(ctl("lesson", "model")), "Your Turn idle must show model key at {width}");
+		let idle = check_frame_rules(&mut lesson.cx, lesson.window, class, false);
+		assert!(idle.is_empty(), "Your Turn idle breaches at {width}:\n{}", idle.join("\n"));
+		assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "Your Turn idle asked for frames at {width}");
+		headless::picture(&mut lesson.cx, lesson.window, &format!("lesson-your-turn-idle-{}", width as u32));
+
+		lesson.press("hint");
+		lesson.play(100);
+		assert!(lesson.shows(ctl("lesson", "stop")) && !lesson.shows(ctl("lesson", "model")), "Your Turn asking-busy shows Stop without overflowing model key at {width}");
+		let busy = check_frame_rules(&mut lesson.cx, lesson.window, class, false);
+		assert!(busy.is_empty(), "Your Turn busy breaches at {width}:\n{}", busy.join("\n"));
+		headless::picture(&mut lesson.cx, lesson.window, &format!("lesson-your-turn-busy-{}", width as u32));
+		lesson.press("stop");
+	}
+
+	// 2. DoneForToday at 720 and 640 wide keeps model key crisp with no stacked next_line.
+	for width in [720., 640.] {
+		let mut lesson = Opened::at(width);
+		lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_waits(Waits::Nothing(Some(NextKey::DoneForToday)), cx)));
+		lesson.play(300);
+		settle(&mut lesson.cx, lesson.window);
+		assert!(lesson.shows(ctl("lesson", "model")), "DoneForToday must show model key at {width}");
+		assert!(!lesson.shows(ElementId::Name("txt:lesson:next-line".into())), "narrow DoneForToday must not stack next_line at {width}");
+		let breaches = check_frame_rules(&mut lesson.cx, lesson.window, Width::Narrow, false);
+		assert!(breaches.is_empty(), "DoneForToday breaches at {width}:\n{}", breaches.join("\n"));
+		assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "DoneForToday asked for frames at {width}");
+		headless::picture(&mut lesson.cx, lesson.window, &format!("lesson-done-{}", width as u32));
+	}
+
+	// 3. Short narrow 640x560 falls back cleanly to 2-row writing well so placeholder stays readable.
+	let (mut cx, window, frame) = open_in(size(px(640.), px(560.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = load_arrival(&mut cx, &frame);
+	let question = Asking::new(lesson_fixture::typed_question());
+	cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_waits(Waits::Asking(Box::new(question)), cx)));
+	play_for(&mut cx, window, 400);
+	settle(&mut cx, window);
+	let breaches = check_frame_rules(&mut cx, window, Width::Narrow, false);
+	assert!(breaches.is_empty(), "640x560 written question breaches:\n{}", breaches.join("\n"));
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "640x560 written question asked for frames");
+	headless::picture(&mut cx, window, "lesson-short-written-640x560");
+}
+
+#[test]
+fn live_frame_propagates_sticky_picks_between_ask_and_lessons_and_refreshes_on_agent_switch() {
+	let made = std::env::temp_dir().join(format!("gs-model-live-{}", ids::uuid()));
+	for folder in ["data", "home", "tmp"] {
+		std::fs::create_dir_all(made.join(folder)).unwrap();
+	}
+	gs_base::fsx::write_text_atomic(&made.join("data/settings.json"), r#"{"version":3,"general":{"startupSound":false,"sounds":false}}"#).unwrap();
+	let root = std::fs::canonicalize(&made).unwrap();
+	LazyLock::force(&RUNTIME);
+	let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+	let claude = FakeAgent::new(Vec::new());
+	set_folder_agent(&app, FolderAgent::Claude).unwrap();
+	use_runtime(&app, claude.runtime());
+	let created = app.stores.chats.create_chat("Bayes' rule", Some("study"), None, None, &[]).unwrap();
+	let lesson_id = SharedString::from(created["id"].str_or_empty().to_owned());
+
+	let mut cx = headless::context();
+	cx.allow_parking();
+	let app_for_frame = app.clone();
+	let (window, frame) = headless::open(&mut cx, size(px(1200.), px(HEIGHT)), |window, cx| cx.new(|cx| Frame::new(app_for_frame, window, cx)));
+	let wait_until = |cx: &mut HeadlessAppContext, what: &str, check: &dyn Fn(&mut HeadlessAppContext) -> bool| {
+		for _ in 0..300 {
+			cx.background_executor.advance_clock(Duration::from_millis(20));
+			cx.run_until_parked();
+			let _ = cx.update_window(window, |_, window, cx| window.render_frame(cx));
+			if check(cx) {
+				return;
+			}
+			std::thread::sleep(Duration::from_millis(10));
+		}
+		panic!("timed out waiting for {what}");
+	};
+
+	// Feed::new hydrates agent models/defaults on startup before visiting Ask or a Lesson.
+	wait_until(&mut cx, "initial Claude agent models", &|cx| cx.update(|cx| frame.read(cx).feed().read(cx).data().models.agent == Some(FolderAgent::Claude)));
+
+	// Pick Sonnet + High inside the lesson -> persists on disk and propagates to Feed + Ask new chat.
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::SavedLesson(lesson_id.clone()), cx)));
+	settle(&mut cx, window);
+	cx.update(|cx| {
+		let lesson = frame.read(cx).lesson().clone();
+		lesson.update(cx, |page, cx| {
+			page.pick_model(Some("sonnet".into()), cx);
+			page.pick_effort(Some("high".into()), cx);
+		});
+	});
+	wait_until(&mut cx, "sticky Claude model & effort saved to agent-folder.json", &|_cx| {
+		let folder = agent_folder_view(&app);
+		folder["model"]["claude"].as_str() == Some("sonnet") && folder["effort"]["claude"].as_str() == Some("high")
+	});
+	assert_eq!(
+		cx.update(|cx| {
+			let m = &frame.read(cx).feed().read(cx).data().models;
+			(m.default_model.clone(), m.default_effort.clone())
+		}),
+		(Some("sonnet".into()), Some("high".into()))
+	);
+
+	// Navigate to new Ask chat -> inherits sticky defaults; resetting to Default clears disk and Feed.
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Ask(None), cx)));
+	settle(&mut cx, window);
+	cx.update(|cx| frame.read(cx).ask_page().clone().update(cx, |ask, cx| ask.pick_model(None, cx)));
+	wait_until(&mut cx, "Default model reset cleared in agent-folder.json", &|_cx| agent_folder_view(&app)["model"]["claude"].is_null());
+	assert_eq!(cx.update(|cx| frame.read(cx).feed().read(cx).data().models.default_model.clone()), None);
+
+	// Switch agent Claude -> Codex and emit AgentHealth -> Feed switches agent and drops Claude effort.
+	let codex = FakeAgent::new(Vec::new());
+	set_folder_agent(&app, FolderAgent::Codex).unwrap();
+	use_runtime(&app, codex.codex_runtime());
+	app.events.emit(EventKind::AgentHealth, json!({}));
+	wait_until(&mut cx, "Feed switched to Codex with clean defaults", &|cx| {
+		cx.update(|cx| {
+			let m = &frame.read(cx).feed().read(cx).data().models;
+			m.agent == Some(FolderAgent::Codex) && m.default_model.is_none() && m.default_effort.is_none()
+		})
+	});
+
+	let _ = std::fs::remove_dir_all(&root);
 }

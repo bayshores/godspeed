@@ -14,6 +14,7 @@ use crate::kit::ctl;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::menu::{self, MenuEnd, MenuItem};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::kit::popup;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 
@@ -37,8 +38,12 @@ pub(crate) fn model_key(spec: ModelKeySpec<'_>, window: &mut Window, cx: &mut Ap
 		return None;
 	}
 	let page = spec.page;
+	let menu_id = SharedString::from(format!("{page}-model"));
+	let menu_open = popup::is_shown(&menu_id, cx);
 	let label = shown_model(spec.models, spec.current_model).unwrap_or_else(|| "Model".into());
 	let tokens = &cx.look().tokens;
+	let words = Words::new(label, Role::Key, tokens.text.two).named(page, "model").cut();
+	let words = if menu_open { words.no_tip() } else { words };
 	let trigger = Key::new(ctl(page, "model"), KeyKind::Flat)
 		.h(tokens.size.key)
 		.px(px(10.))
@@ -46,7 +51,7 @@ pub(crate) fn model_key(spec: ModelKeySpec<'_>, window: &mut Window, cx: &mut Ap
 		.max_w_full()
 		.min_w(px(56.))
 		.flex_shrink(1.)
-		.child(div().min_w_0().flex_shrink(1.).flex().child(Words::new(label, Role::Key, tokens.text.two).named(page, "model").cut()))
+		.child(div().min_w_0().flex_shrink(1.).flex().child(words))
 		.child(div().flex_none().child(PixelIcon::new(PixelGlyph::Chevron).rotate(270).color(tokens.text.three)));
 
 	let (choices, picked_model) = model_choices(spec.models, spec.current_model);
@@ -86,7 +91,6 @@ pub(crate) fn model_key(spec: ModelKeySpec<'_>, window: &mut Window, cx: &mut Ap
 			.collect()
 	};
 
-	let menu_id = SharedString::from(format!("{page}-model"));
 	let pop = if has_efforts {
 		menu::menu_headed_lazy(menu_id, trigger, Anchor::BottomRight, build_items, (first_effort, "Effort".into()), window, cx)
 	} else {

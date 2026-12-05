@@ -25,12 +25,17 @@ pub(crate) fn model_choices(models: &[Model], saved: Option<&str>) -> (Vec<Model
 	(choices, picked)
 }
 
-/// The model label shown on the model key: the name of the model `current` names, or of the agent's
-/// default for None, else the raw id when the list hasn't loaded yet or does not hold it.
+/// The model label shown on the closed model key: the name of the model `current` names, or of the
+/// agent's default for None (unwrapping a `"Default (<name>)"` wrapper so Claude Code matches
+/// Codex's short name on the trigger, while the open menu keeps `"Default (<name>)"`), else the
+/// raw id when the list hasn't loaded yet or does not hold it.
 pub(crate) fn shown_model(models: &[Model], current: Option<&str>) -> Option<SharedString> {
 	let current = current.filter(|id| !id.is_empty());
 	match Model::find(models, current) {
-		Some(model) => Some(model.name.clone().into()),
+		Some(model) => {
+			let compact = model.name.strip_prefix("Default (").and_then(|rest| rest.strip_suffix(')')).filter(|inner| !inner.is_empty()).unwrap_or(&model.name);
+			Some(compact.to_owned().into())
+		}
 		None => current.map(|id| SharedString::from(id.to_owned())),
 	}
 }
@@ -65,8 +70,11 @@ mod tests {
 		assert_eq!(shown_model(&models[1..], None), None, "no default row names no model");
 		assert_eq!(shown_model(&models, Some("opus")).as_deref(), Some("Opus 4.5"));
 		assert_eq!(shown_model(&models, Some("custom")).as_deref(), Some("custom"));
-		// Claude Code's own default row, as the runtime names it, for no pick and a saved `default`.
+		// Claude Code's own default row unwraps its "Default (...)" wrapper on the closed key so it
+		// matches Codex's short name; bare "Default" stays "Default".
 		let claude = [row("default", "Default (Opus 5.5)", true), row("sonnet", "Sonnet", false)];
-		assert_eq!((shown_model(&claude, None).as_deref(), shown_model(&claude, Some("default")).as_deref()), (Some("Default (Opus 5.5)"), Some("Default (Opus 5.5)")));
+		assert_eq!((shown_model(&claude, None).as_deref(), shown_model(&claude, Some("default")).as_deref()), (Some("Opus 5.5"), Some("Opus 5.5")));
+		let bare = [row("default", "Default", true)];
+		assert_eq!(shown_model(&bare, None).as_deref(), Some("Default"));
 	}
 }

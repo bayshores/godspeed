@@ -393,6 +393,7 @@ impl LessonPage {
 		bridge::set_chat_model(cx, app, chat_id, model, move |page, result, cx| {
 			if let Err(why) = result {
 				eprintln!("[lesson] set-chat-model failed: {why}");
+				page.feed.update(cx, |feed, cx| feed.sync_agent_models(cx));
 				if page.chat_id.as_ref() == Some(&id) {
 					page.push_notice("Couldn't change the model. Try again.".to_owned(), true, cx);
 					page.reload_chat_picks(id, cx);
@@ -414,6 +415,7 @@ impl LessonPage {
 		bridge::set_chat_effort(cx, app, chat_id, effort, move |page, result, cx| {
 			if let Err(why) = result {
 				eprintln!("[lesson] set-chat-effort failed: {why}");
+				page.feed.update(cx, |feed, cx| feed.sync_agent_models(cx));
 				if page.chat_id.as_ref() == Some(&id) {
 					page.push_notice("Couldn't change the effort. Try again.".to_owned(), true, cx);
 					page.reload_chat_picks(id, cx);

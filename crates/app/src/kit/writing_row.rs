@@ -50,27 +50,36 @@ pub(crate) struct WritingRow {
 	pub(crate) failure: Option<Failure>,
 	/// The agent cannot run, so the row is dimmed.
 	pub(crate) dim: bool,
+	/// Whether an empty box in a short window may collapse onto one row beside the keys.
+	pub(crate) allow_one_row: bool,
 }
 
 /// The writing row of `row.page`.
 pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) -> AnyElement {
-	let WritingRow { page, writing, leading, trailing, failure, dim } = row;
+	let WritingRow { page, writing, leading, trailing, failure, dim, allow_one_row } = row;
 	let error = failure.map(|failure| error_well(page, failure, window, cx));
 	let empty = !writing.read(cx).has_text(cx) && !writing.read(cx).has_files();
-	let one_row = empty && is_short(window);
+	let one_row = empty && is_short(window) && allow_one_row;
 	let tokens = &cx.look().tokens;
-	let controls = h_flex()
-		.min_h(px(40.))
-		.when(one_row, |row| row.flex_shrink(1.).min_w_0())
-		.when(!one_row, |row| row.flex_none().w_full().min_w_0())
-		.items_center()
-		.gap(px(8.))
-		.children(leading)
-		.when(!one_row, |row| row.child(div().flex_1().min_w_0()))
-		.children(trailing);
+	let controls = if one_row {
+		h_flex().min_h(px(40.)).flex_shrink(1.).min_w_0().items_center().gap(px(8.)).children(leading).children(trailing)
+	} else if let Some(leading) = leading {
+		h_flex()
+			.min_h(px(40.))
+			.flex_none()
+			.w_full()
+			.min_w_0()
+			.items_center()
+			.justify_between()
+			.gap(px(8.))
+			.child(leading)
+			.child(h_flex().min_w_0().flex_shrink(1.).items_center().gap(px(8.)).children(trailing))
+	} else {
+		h_flex().min_h(px(40.)).flex_none().w_full().min_w_0().items_center().justify_end().gap(px(8.)).children(trailing)
+	};
 	let field = div()
 		.id(ctl(page, "writing"))
-		.when(one_row, |field| field.flex_1().min_w(px(96.)))
+		.when(one_row, |field| field.flex_1().min_w(px(160.)))
 		.when(!one_row, |field| field.w_full())
 		.child(writing)
 		.test_support();

@@ -49,5 +49,9 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 	}
 	let ask = model.ask.clone();
 	trailing.push(row_key(PAGE, RowKey { thing: "send", words: "Send".into(), bright: model.can_send, off: !model.can_send, on_press: Rc::new(move |_, cx| ask.update(cx, |page, cx| page.submit_box(cx))) }, window, cx));
-	writing_row::writing_row(WritingRow { page: PAGE, writing: model.writing.clone(), leading, trailing, failure, dim: !model.health.askable }, window, cx)
+	writing_row::writing_row(
+		WritingRow { page: PAGE, writing: model.writing.clone(), leading, trailing, failure, dim: !model.health.askable, allow_one_row: true },
+		window,
+		cx,
+	)
 }

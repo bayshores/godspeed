@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gpui_kit::{Context, SharedString, Task};
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_services::app::agent_models::Model;
+use gs_services::talk::{chat_effort_view, chat_model_view};
 
 use super::feed::Feed;
 use crate::bridge;
@@ -29,7 +30,8 @@ pub(super) struct ModelsCache {
 	list_gen: u64,
 	read_defaults: Task<()>,
 	read_list: Task<()>,
-	save_default: Task<()>,
+	save_default_model: Task<()>,
+	save_default_effort: Task<()>,
 }
 
 impl ModelsCache {
@@ -40,9 +42,16 @@ impl ModelsCache {
 			list_gen: 0,
 			read_defaults: Task::ready(()),
 			read_list: Task::ready(()),
-			save_default: Task::ready(()),
+			save_default_model: Task::ready(()),
+			save_default_effort: Task::ready(()),
 		}
 	}
+}
+
+/// Reads the resolved model and effort for any saved Ask chat or lesson.
+pub(crate) fn read_chat_picks(app: &Arc<gs_services::App>, chat_id: &str) -> Option<(Option<SharedString>, Option<SharedString>)> {
+	let raw = app.stores.chats.get_chat(chat_id)?;
+	Some((chat_model_view(app, &raw).map(SharedString::from), chat_effort_view(app, &raw).map(SharedString::from)))
 }
 
 struct AgentDefaultsRead {
@@ -80,7 +89,7 @@ impl Feed {
 
 	/// Reads the active agent's health and sticky defaults, invalidating the cached model list if
 	/// the agent switched or became unready, and loading the list once when ready.
-	pub(super) fn sync_agent_models(&mut self, cx: &mut Context<Self>) {
+	pub(crate) fn sync_agent_models(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		self.models_cache.read_defaults = bridge::run(cx, "agent-models-defaults", read_agent_defaults(app), |feed, res, cx| {
 			let Ok(Ok(read)) = res else { return };
@@ -168,7 +177,7 @@ impl Feed {
 		self.note_sticky_model(model.clone(), cx);
 		let Some(app) = self.app.clone() else { return };
 		let agent = self.data.models.agent.unwrap_or(FolderAgent::Claude);
-		self.models_cache.save_default = bridge::run(cx, "save-default-model", pick_agent_model(app, agent, model.map(String::from)), |feed, res, cx| {
+		self.models_cache.save_default_model = bridge::run(cx, "save-default-model", pick_agent_model(app, agent, model.map(String::from)), |feed, res, cx| {
 			if let Ok(Err(why)) | Err(why) = res {
 				eprintln!("[feed] couldn't save default model: {why}");
 				feed.sync_agent_models(cx);
@@ -182,7 +191,7 @@ impl Feed {
 		self.note_sticky_effort(effort.clone(), cx);
 		let Some(app) = self.app.clone() else { return };
 		let agent = self.data.models.agent.unwrap_or(FolderAgent::Claude);
-		self.models_cache.save_default = bridge::run(cx, "save-default-effort", pick_agent_effort(app, agent, effort.map(String::from)), |feed, res, cx| {
+		self.models_cache.save_default_effort = bridge::run(cx, "save-default-effort", pick_agent_effort(app, agent, effort.map(String::from)), |feed, res, cx| {
 			if let Ok(Err(why)) | Err(why) = res {
 				eprintln!("[feed] couldn't save default effort: {why}");
 				feed.sync_agent_models(cx);

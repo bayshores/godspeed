@@ -152,6 +152,8 @@ pub(crate) struct Words {
 	fixed: bool,
 	/// Placement of the cut-text hover tooltip.
 	tip_place: TipPlace,
+	/// Suppresses the cut-text hover tooltip (for example while a trigger's own pop-up is open).
+	no_tip: bool,
 }
 
 /// How a line meets the end of its room.
@@ -170,7 +172,7 @@ enum Fit {
 
 impl Words {
 	pub(crate) fn new(text: impl Into<SharedString>, role: Role, color: Hsla) -> Words {
-		Words { text: text.into(), role, color, name: None, fit: Fit::Own, struck: false, medium: false, slant: None, selectable: false, fixed: false, tip_place: TipPlace::Default }
+		Words { text: text.into(), role, color, name: None, fit: Fit::Own, struck: false, medium: false, slant: None, selectable: false, fixed: false, tip_place: TipPlace::Default, no_tip: false }
 	}
 
 	pub(crate) fn named(mut self, page: &str, thing: &str) -> Words {
@@ -236,6 +238,12 @@ impl Words {
 	/// Places a cut label's hover tooltip cleanly away from adjacent buttons.
 	pub(crate) fn tip_place(mut self, place: TipPlace) -> Words {
 		self.tip_place = place;
+		self
+	}
+
+	/// Omits the cut-text hover tooltip even when cut.
+	pub(crate) fn no_tip(mut self) -> Words {
+		self.no_tip = true;
 		self
 	}
 
@@ -410,8 +418,8 @@ impl RenderOnce for Words {
 					Fit::Own | Fit::Wraps => None,
 				};
 				match lines {
-					Some(lines) => full_on_hover(line, (full, self.role, self.medium, self.fixed, lines, self.tip_place), &name, window, cx).test_support().into_any_element(),
-					None => line.test_support().into_any_element(),
+					Some(lines) if !self.no_tip => full_on_hover(line, (full, self.role, self.medium, self.fixed, lines, self.tip_place), &name, window, cx).test_support().into_any_element(),
+					_ => line.test_support().into_any_element(),
 				}
 			}
 			None => line.child(text).into_any_element(),

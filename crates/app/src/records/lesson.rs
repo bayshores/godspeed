@@ -189,12 +189,6 @@ pub(crate) fn read_lesson(app: &Arc<gs_services::App>, chat_id: &str) -> LessonL
 	LessonLoad { record, model, effort, extras, work, failure, running, reviews }
 }
 
-/// Reads only the resolved model and effort for `chat_id` after an agent switch.
-pub(crate) fn read_lesson_picks(app: &Arc<gs_services::App>, chat_id: &str) -> Option<(Option<SharedString>, Option<SharedString>)> {
-	let raw = app.stores.chats.get_chat(chat_id)?;
-	Some((chat_model_view(app, &raw).map(SharedString::from), chat_effort_view(app, &raw).map(SharedString::from)))
-}
-
 /// Reads the live turn work for `chat_id`.
 pub(crate) fn read_work(app: &Arc<gs_services::App>, chat_id: &str) -> LiveWork {
 	lesson_work(app, chat_id).map(|raw| parse_work(&raw)).unwrap_or_default()

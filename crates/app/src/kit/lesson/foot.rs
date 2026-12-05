@@ -58,20 +58,23 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 	if let Some(next) = &drawn.content {
 		trailing.extend(next_line(next, parts, window, cx).map(|line| div().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).flex_shrink(1.).min_w_0().child(line).into_any_element()));
 	}
-	let page_model = parts.page.clone();
-	let page_effort = parts.page.clone();
-	trailing.extend(model_key(
-		ModelKeySpec {
-			page: PAGE,
-			models: parts.models,
-			current_model: parts.current_model,
-			current_effort: parts.current_effort,
-			on_pick_model: Rc::new(move |next, _, cx| page_model.update(cx, |page, cx| page.pick_model(next, cx))),
-			on_pick_effort: Rc::new(move |level, _, cx| page_effort.update(cx, |page, cx| page.pick_effort(level, cx))),
-		},
-		window,
-		cx,
-	));
+	// While an asking turn is grading, Stop + disabled Ask + disabled Submit already fill narrow Your Turn sheets.
+	if !(parts.view.busy && matches!(parts.waits, Waits::Asking(_))) {
+		let page_model = parts.page.clone();
+		let page_effort = parts.page.clone();
+		trailing.extend(model_key(
+			ModelKeySpec {
+				page: PAGE,
+				models: parts.models,
+				current_model: parts.current_model,
+				current_effort: parts.current_effort,
+				on_pick_model: Rc::new(move |next, _, cx| page_model.update(cx, |page, cx| page.pick_model(next, cx))),
+				on_pick_effort: Rc::new(move |level, _, cx| page_effort.update(cx, |page, cx| page.pick_effort(level, cx))),
+			},
+			window,
+			cx,
+		));
+	}
 	if parts.view.busy {
 		let page = parts.page.clone();
 		trailing.push(row_key(PAGE, RowKey { thing: "stop", words: "Stop".into(), bright: false, off: false, on_press: Rc::new(move |_, cx| page.update(cx, LessonPage::stop)) }, window, cx));
@@ -99,20 +102,24 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 		let retry = RowKey { thing: "retry", words: "Try again".into(), bright: parts.view.retry_bright, off: false, on_press: Rc::new(move |_, cx| page.update(cx, LessonPage::retry)) };
 		Failure { sentence: sentence.clone(), retry: Some(retry) }
 	});
-	writing_row(WritingRow { page: PAGE, writing: parts.writing.clone(), leading: ideas, trailing, failure, dim: false }, window, cx)
+	writing_row(
+		WritingRow { page: PAGE, writing: parts.writing.clone(), leading: ideas, trailing, failure, dim: false, allow_one_row: parts.width >= px(520.) },
+		window,
+		cx,
+	)
 }
 
-/// The line of what comes next, beside the keys: cut to its room, except the last topic's, which
-/// wraps and prints in as the lesson finishes.
+/// The line of what comes next, beside the keys: shown only when the turn sheet has room beside
+/// Ideas, the model key and the action keys, so narrow sheets never stack it vertically.
 fn next_line(next: &NextKey, parts: &TurnParts, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	if parts.width < px(640.) {
+		return None;
+	}
 	let line = next.line()?;
 	let ink = cx.look().tokens.text.two;
 	if matches!(next, NextKey::DoneForToday) {
 		let words = Words::new(line, Role::Ui, ink).named(PAGE, "next-line").wraps().into_any_element();
 		return Some(print_reveal("lesson:complete-line", parts.changed, 0, words, window, cx));
-	}
-	if window.viewport_size().width < px(800.) {
-		return None;
 	}
 	Some(div().w_full().min_w(px(0.)).flex().justify_end().child(Words::new(line, Role::Ui, ink).named(PAGE, "next-line").cut()).into_any_element())
 }

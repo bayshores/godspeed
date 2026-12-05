@@ -139,6 +139,7 @@ impl Feed {
 		feed.read_deadlines(cx);
 		feed.read_teacher(cx);
 		feed.read_lessons(cx);
+		feed.sync_agent_models(cx);
 		feed
 	}
 
