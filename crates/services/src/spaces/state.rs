@@ -50,4 +50,6 @@ pub struct SpacesState {
 	pub(super) text_checks: TextChecks,
 	pub(super) speech_model: ModelDownload,
 	pub(super) watcher: Mutex<Option<super::folder_watch::FolderWatcher>>,
+	/// Cached zero-token semantic links (file-to-topic and file-to-file) per space.
+	pub(super) file_links: Mutex<HashMap<String, super::file_links::CachedSpaceLinks>>,
 }

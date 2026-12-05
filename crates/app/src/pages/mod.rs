@@ -15,6 +15,7 @@ pub(crate) mod deadlines;
 pub(crate) mod file_tree;
 pub(crate) mod files;
 pub(crate) mod files_cache;
+mod files_nav;
 pub(crate) mod files_state;
 mod files_tree;
 pub(crate) mod graph;

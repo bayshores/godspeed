@@ -8,22 +8,25 @@
 //!   inline preview (Markdown, text/code, PDF) on the right, stacking cleanly on narrow rooms.
 //! - Full-page OS file drop zone (`kit::files_in::drop_zone`) and sticky `PickedBar` at foot.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::time::Duration;
 
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::kit::corner_room;
 use crate::frame::Frame;
 use crate::kit::choice::{ChoiceOption, segmented_on_page};
 use crate::kit::files_in::{DropSpec, drop_zone};
-use crate::kit::files_tab::cards::{folder_status_row, picked_bar, recent_changes_card, search_inside_card, waiting_files_card};
+use crate::kit::files_tab::cards::{folder_status_row, new_files_card, picked_bar, recent_changes_card, search_inside_card};
 use crate::kit::pixel::SheetEdge;
-use crate::kit::files_tab::model::{FIRST_RECENT_SHOWN, FilesViewMode, SPLIT_WIDTH_KEY, ask_inside_line, file_browser_name};
+use crate::kit::files_tab::model::{FIRST_NEW_SHOWN, FIRST_RECENT_SHOWN, FilesViewMode, SPLIT_WIDTH_KEY, ask_inside_line, file_browser_name};
 use crate::kit::files_tab::preview::{file_inspector, page_tree_callbacks};
-use crate::kit::files_tab::rows::{CullWindow, GROUP_HEAD_HEIGHT, PAGE, RowContext, file_group_card, group_card_height};
+use crate::kit::files_tab::rows::{CullWindow, GROUP_CARD_GAP, GROUP_HEAD_HEIGHT, PAGE, RowContext, file_group_card, group_card_height, groups_top_y};
 use crate::kit::files_tab::tree::{TreeViewSpec, file_tree, file_tree_cached};
 use crate::kit::files_tab::tree_model::tree_node_key;
 use crate::kit::deadlines::cards::{BlockSize, count_block};
@@ -35,6 +38,8 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
+use crate::motion::Travel;
+use crate::motion::moment::Moment;
 use crate::pages::files::FilesPage;
 use crate::pages::files_cache::FilesTimedView;
 use crate::pages::files_state::launch_or_report;
@@ -44,7 +49,6 @@ use crate::records::files::{SearchFilesResult, SpaceFilesData};
 const SPLIT_BOUNDS: PaneBounds = PaneBounds { initial: 320., min: 240., max: 520. };
 const CULL_ROW_THRESHOLD: usize = 40;
 const CULL_OVERSCAN: f32 = 360.0;
-const GROUP_CARD_GAP: f32 = 12.0;
 
 /// Everything needed to draw the Files tab for a room.
 pub(crate) struct FilesModel {
@@ -60,9 +64,11 @@ struct PageSnapshot {
 	view_mode: FilesViewMode,
 	find_query: String,
 	collapsed: HashSet<SharedString>,
+	show_all_new: bool,
+	new_leaving: Option<Moment>,
 	show_all_recent: bool,
+	highlighted_file: Option<SharedString>,
 	search_inside: Option<Read<SearchFilesResult>>,
-	busy: bool,
 	error: Option<SharedString>,
 	boxes: bool,
 	scroll: ScrollHandle,
@@ -80,9 +86,11 @@ pub(crate) fn files(model: &FilesModel, room: Room, window: &mut Window, cx: &mu
 				view_mode: state.view_mode,
 				find_query: state.find_query.clone(),
 				collapsed: state.collapsed.clone(),
+				show_all_new: state.show_all_new,
+				new_leaving: state.new_leaving,
 				show_all_recent: state.show_all_recent,
+				highlighted_file: state.highlighted_file.clone(),
 				search_inside: state.search_inside.clone(),
-				busy: state.busy,
 				error: state.error.clone(),
 				boxes: state.boxes_shown(),
 				scroll: state.scroll.clone(),
@@ -111,7 +119,7 @@ pub(crate) fn files(model: &FilesModel, room: Room, window: &mut Window, cx: &mu
 		Read::Ready(record) => ready_content(model, record, &snap, room, window, cx),
 	};
 
-	let foot = record_read.ready().and_then(|record| picked_bar(&model.page, &record.files, cx));
+	let foot = record_read.ready().and_then(|record| picked_bar(&model.page, &record.files, window, cx));
 	let max_w = cx.look().tokens.size.page_max_w;
 	let scroll_col = v_flex()
 		.id(reg(&format!("scroll:files:{}", room.width.name())))
@@ -159,11 +167,47 @@ fn ready_content(model: &FilesModel, record: &SpaceFilesData, snap: &PageSnapsho
 	let timed = model.page.read(cx).cached_timed(model.now_ms);
 	let summary = summary_card(model, record, &timed, snap, window, cx);
 	let err_el = snap.error.as_ref().map(|msg| Words::new(msg.clone(), Role::Ui, cx.look().tokens.status.wrong).named(PAGE, "error").wraps());
-	let waiting = record.waiting_proposal.as_ref().map(|prop| waiting_files_card(&model.page, prop, snap.busy, cx));
+	let searching = !snap.find_query.trim().is_empty();
+	let row_ctx = RowContext {
+		frame: &model.frame,
+		page: &model.page,
+		new_ids: &timed.new_ids,
+		color_index: model.color_index,
+		id_prefix: "",
+		highlighted: snap.highlighted_file.as_ref(),
+		show_topics: !matches!(room.width, Width::Narrow),
+	};
+	let new_collapsed = snap.collapsed.contains(&SharedString::from("new-files"));
+	let new_card = (!searching && !timed.new_files.is_empty()).then_some(()).and_then(|()| {
+		let card = new_files_card(row_ctx, record, &timed.new_files, (new_collapsed, snap.show_all_new), window, cx);
+		let full_h = window.use_keyed_state("files:new-card-h", cx, |_, _| Rc::new(Cell::new(None::<Pixels>))).read(cx).clone();
+		let leaving = snap.new_leaving.is_some();
+		let inner = div().w_full().child(card).when(!leaving, |el| {
+			let measure = full_h.clone();
+			el.on_prepaint(move |bounds, _, _| measure.set(Some(bounds.size.height)))
+		});
+		if let Some(at) = snap.new_leaving {
+			let pop = cx.look().moves.pop;
+			let tone = at.at(pop.leave, Duration::ZERO, Travel::Tone, window, cx);
+			let place = at.at(pop.leave, Duration::ZERO, Travel::Place, window, cx);
+			if tone >= 1. {
+				return None;
+			}
+			let wrap = div().w_full().opacity(1. - tone).child(inner);
+			if cx.reduce_motion() {
+				Some(wrap.into_any_element())
+			} else {
+				let h = full_h.get().unwrap_or(px(160.)) * (1. - place);
+				Some(wrap.h(h).overflow_hidden().into_any_element())
+			}
+		} else {
+			Some(inner.into_any_element())
+		}
+	});
 	let has_any = !record.files.is_empty() || record.linked_folder.is_some();
 
 	let main_body: AnyElement = if snap.view_mode == FilesViewMode::Folders && has_any {
-		folders_split(model, record, &timed, room, window, cx)
+		folders_split(model, record, &timed, snap, room, window, cx)
 	} else {
 		groups_body(model, record, &timed, snap, room, window, cx)
 	};
@@ -174,7 +218,7 @@ fn ready_content(model: &FilesModel, record: &SpaceFilesData, snap: &PageSnapsho
 		.gap(px(24.))
 		.children(summary)
 		.children(err_el)
-		.children(waiting)
+		.children(new_card)
 		.child(main_body)
 		.into_any_element()
 }
@@ -244,9 +288,7 @@ fn summary_card(model: &FilesModel, record: &SpaceFilesData, timed: &FilesTimedV
 					.px(px(24.))
 					.py(px(16.))
 					.child(v_flex().flex_1().min_w(px(200.)).gap(px(6.)).children(summary_el).children(status_el))
-					.children(mode_toggle)
-					.children(shortcuts_btn)
-					.children(pick_btn),
+					.child(h_flex().flex_none().flex_wrap().items_center().gap(px(12.)).children(mode_toggle).children(shortcuts_btn).children(pick_btn)),
 			)
 			.test_support()
 			.into_any_element(),
@@ -274,44 +316,22 @@ fn groups_body(model: &FilesModel, record: &SpaceFilesData, timed: &FilesTimedVi
 	let groups = model.page.read(cx).cached_groups();
 	let searching = !snap.find_query.trim().is_empty();
 	if searching && groups.is_empty() {
-		let p_search = model.page.clone();
-		let frame_ask = model.frame.clone();
-		let ask_line = ask_inside_line(&snap.find_query);
-		let tokens = &cx.look().tokens;
-		let no_match_card = sheet(Some(model.color_index), cx)
-			.id(reg("files:no-match"))
-			.flex()
-			.flex_row()
-			.w_full()
-			.flex_wrap()
-			.items_center()
-			.justify_between()
-			.gap(px(12.))
-			.px(px(24.))
-			.py(px(20.))
-			.child(div().flex_1().min_w(px(180.)).child(Words::new(format!("No file names have \"{}\".", snap.find_query.trim()), Role::Body, tokens.text.two).named(PAGE, "no-match").wraps()))
-			.child(
-				h_flex()
-					.flex_wrap()
-					.gap(px(8.))
-					.child(keys::plain(PAGE, "search-inside", "Search inside files", cx).on_click(move |_, _, cx| p_search.update(cx, FilesPage::search_inside_now)))
-					.child(
-						keys::quiet(PAGE, "ask-inside", format!("Ask {} to look inside", model.teacher), cx)
-							.on_click(move |_, _, cx| {
-								frame_ask.update(cx, |frame, cx| frame.ask_teacher(SharedString::from(ask_line.clone()), cx));
-							}),
-					),
-			)
-			.test_support();
-		let results = snap.search_inside.as_ref().map(|res| search_inside_card(&model.page, res, cx));
-		return v_flex().w_full().gap(px(24.)).child(no_match_card).children(results).into_any_element();
+		return no_match_view(model, snap, cx);
 	}
 
 	let changes = &timed.recent;
 	let show_recent = !searching && !changes.is_empty();
 	let recent_collapsed = snap.collapsed.contains(&SharedString::from("recent-changes"));
 	let recent_el = show_recent.then(|| recent_changes_card(&model.page, changes, recent_collapsed, snap.show_all_recent, window, cx));
-	let row_ctx = RowContext { frame: &model.frame, page: &model.page, new_ids: &timed.new_ids, color_index: model.color_index };
+	let row_ctx = RowContext {
+		frame: &model.frame,
+		page: &model.page,
+		new_ids: &timed.new_ids,
+		color_index: model.color_index,
+		id_prefix: "",
+		highlighted: snap.highlighted_file.as_ref(),
+		show_topics: !matches!(room.width, Width::Narrow),
+	};
 	let side_by_side = matches!(room.width, Width::Wide | Width::VeryWide) && show_recent;
 	let uncollapsed_rows: usize = groups.iter().filter(|g| searching || !snap.collapsed.contains(&g.key)).map(|g| g.count).sum();
 	let cull_window = (uncollapsed_rows > CULL_ROW_THRESHOLD).then(|| {
@@ -321,20 +341,16 @@ fn groups_body(model: &FilesModel, record: &SpaceFilesData, timed: &FilesTimedVi
 		CullWindow { vis_top: (scrolled - CULL_OVERSCAN).max(0.0), vis_bot: scrolled + view_h + CULL_OVERSCAN }
 	});
 	// Estimate the y origin of `group_cards` inside `scroll:files` so culling tracks the viewport.
-	let mut cursor_y = 24.0;
-	if !record.files.is_empty() || record.linked_folder.is_some() || record.shortcuts_dir.is_some() {
-		cursor_y += 96.0 + 24.0;
-	}
-	if snap.error.is_some() {
-		cursor_y += 24.0 + 24.0;
-	}
-	if record.waiting_proposal.is_some() {
-		cursor_y += 120.0 + 24.0;
-	}
-	if show_recent && !side_by_side {
-		let shown_recent = if snap.show_all_recent { changes.len() } else { changes.len().min(FIRST_RECENT_SHOWN) };
-		cursor_y += if recent_collapsed { 84.0 } else { 96.0 + shown_recent as f32 * 30.0 } + GROUP_CARD_GAP;
-	}
+	let has_head = !record.files.is_empty() || record.linked_folder.is_some() || record.shortcuts_dir.is_some();
+	let new_shown = (!searching && !timed.new_files.is_empty()).then(|| {
+		let count = if snap.show_all_new { timed.new_files.len() } else { timed.new_files.len().min(FIRST_NEW_SHOWN) };
+		(count, snap.collapsed.contains(&SharedString::from("new-files")))
+	});
+	let stacked_recent = (show_recent && !side_by_side).then(|| {
+		let count = if snap.show_all_recent { changes.len() } else { changes.len().min(FIRST_RECENT_SHOWN) };
+		(count, recent_collapsed)
+	});
+	let mut cursor_y = groups_top_y(has_head, snap.error.is_some(), new_shown, stacked_recent);
 	let group_cards: Vec<AnyElement> = groups
 		.iter()
 		.map(|g| {
@@ -358,7 +374,38 @@ fn groups_body(model: &FilesModel, record: &SpaceFilesData, timed: &FilesTimedVi
 	}
 }
 
-fn folders_split(model: &FilesModel, record: &SpaceFilesData, timed: &FilesTimedView, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
+fn no_match_view(model: &FilesModel, snap: &PageSnapshot, cx: &App) -> AnyElement {
+	let p_search = model.page.clone();
+	let frame_ask = model.frame.clone();
+	let ask_line = ask_inside_line(&snap.find_query);
+	let tokens = &cx.look().tokens;
+	let no_match_card = sheet(Some(model.color_index), cx)
+		.id(reg("files:no-match"))
+		.flex()
+		.flex_row()
+		.w_full()
+		.flex_wrap()
+		.items_center()
+		.justify_between()
+		.gap(px(12.))
+		.px(px(24.))
+		.py(px(20.))
+		.child(div().flex_1().min_w(px(180.)).child(Words::new(format!("No file names have \"{}\".", snap.find_query.trim()), Role::Body, tokens.text.two).named(PAGE, "no-match").wraps()))
+		.child(
+			h_flex()
+				.flex_wrap()
+				.gap(px(8.))
+				.child(keys::plain(PAGE, "search-inside", "Search inside files", cx).on_click(move |_, _, cx| p_search.update(cx, FilesPage::search_inside_now)))
+				.child(keys::quiet(PAGE, "ask-inside", format!("Ask {} to look inside", model.teacher), cx).on_click(move |_, _, cx| {
+					frame_ask.update(cx, |frame, cx| frame.ask_teacher(SharedString::from(ask_line.clone()), cx));
+				})),
+		)
+		.test_support();
+	let results = snap.search_inside.as_ref().map(|res| search_inside_card(&model.page, res, cx));
+	v_flex().w_full().gap(px(24.)).child(no_match_card).children(results).into_any_element()
+}
+
+fn folders_split(model: &FilesModel, record: &SpaceFilesData, timed: &FilesTimedView, snap: &PageSnapshot, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tree_read = model.page.read(cx).tree.clone();
 	match &tree_read {
 		Read::Waiting { .. } => Words::new("Loading folder tree...", Role::Ui, cx.look().tokens.text.two).named(PAGE, "tree-loading").into_any_element(),
@@ -416,7 +463,15 @@ fn folders_split(model: &FilesModel, record: &SpaceFilesData, timed: &FilesTimed
 				.overflow_hidden()
 				.child(tree_el)
 				.test_support();
-			let row_ctx = RowContext { frame: &model.frame, page: &model.page, new_ids: &timed.new_ids, color_index: model.color_index };
+			let row_ctx = RowContext {
+				frame: &model.frame,
+				page: &model.page,
+				new_ids: &timed.new_ids,
+				color_index: model.color_index,
+				id_prefix: "",
+				highlighted: snap.highlighted_file.as_ref(),
+				show_topics: !matches!(room.width, Width::Narrow),
+			};
 			let inspector = file_inspector(row_ctx, record, &files_by_id, tree, selected.as_ref(), window, cx);
 			if room.size.width >= px(880.) {
 				let width = model.split_width.unwrap_or(SPLIT_BOUNDS.initial).clamp(SPLIT_BOUNDS.min, SPLIT_BOUNDS.max);
@@ -431,7 +486,7 @@ fn folders_split(model: &FilesModel, record: &SpaceFilesData, timed: &FilesTimed
 					window,
 					cx,
 				);
-				h_flex().w_full().items_start().gap(px(14.)).child(div().flex_1().min_w(px(240.)).child(tree_card)).child(right_panel).into_any_element()
+				h_flex().w_full().items_start().gap(px(24.)).child(div().flex_1().min_w(px(240.)).child(tree_card)).child(right_panel).into_any_element()
 			} else {
 				v_flex().w_full().gap(px(14.)).child(tree_card).child(inspector).into_any_element()
 			}

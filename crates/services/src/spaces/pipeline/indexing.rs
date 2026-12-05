@@ -105,34 +105,17 @@ mod tests {
 	use gs_search::index::PassageRef;
 
 	use super::*;
-	use crate::app::test_support::scratch_dir;
+	use crate::app::test_support::{scratch_dir, search_resources};
 	use crate::spaces::files::replace_copied_file;
 	use crate::spaces::space_search::space_search;
 	use crate::spaces::text_cache::{read_cached_text, write_cached_text};
 	use crate::spaces::{keep_page, kept_pages_at, write_agent_file};
 
-	/// The folder the search model loads from: the repo root, which holds `models/`.
-	#[cfg(not(target_os = "linux"))]
-	fn resources(_root: &Path, repo: &Path) -> std::path::PathBuf {
-		repo.to_owned()
-	}
-
-	/// Linux also loads ONNX Runtime from beside the model, so there the folder links to
-	/// `models/` and to the copy `node scripts/fetch-onnxruntime.mjs` puts in `.stage/`.
-	#[cfg(target_os = "linux")]
-	fn resources(root: &Path, repo: &Path) -> std::path::PathBuf {
-		use std::os::unix::fs::symlink;
-		std::fs::create_dir_all(root.join("res")).unwrap();
-		symlink(repo.join("models"), root.join("res/models")).unwrap();
-		symlink(repo.join(".stage/libonnxruntime.so"), root.join("res/libonnxruntime.so")).unwrap();
-		root.join("res")
-	}
-
 	#[tokio::test]
 	async fn a_book_is_read_once_and_searched_by_section() {
 		let root = scratch_dir("epub");
 		let repo = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
-		let app = App::new(gs_base::config::Paths::new(root.join("data"), root.join("home"), root.join("tmp"), resources(&root, repo)), None);
+		let app = App::new(gs_base::config::Paths::new(root.join("data"), root.join("home"), root.join("tmp"), search_resources(&root, repo)), None);
 		let space_id = app.stores.spaces.create_space(&gs_json::json!({ "name": "Discrete math" })).unwrap()["id"].as_str().unwrap().to_owned();
 		let book = std::fs::read(repo.join("tests/fixtures/sample-book.epub")).unwrap();
 		let file_id = write_agent_file(&app, &space_id, "Sample Book.epub", &book, FileKind::Info).unwrap().0["id"].as_str().unwrap().to_owned();
@@ -170,7 +153,7 @@ mod tests {
 	async fn a_kept_page_is_searched_from_one_index_and_goes_when_the_file_changes() {
 		let root = scratch_dir("kept-pages");
 		let repo = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
-		let app = App::new(gs_base::config::Paths::new(root.join("data"), root.join("home"), root.join("tmp"), resources(&root, repo)), None);
+		let app = App::new(gs_base::config::Paths::new(root.join("data"), root.join("home"), root.join("tmp"), search_resources(&root, repo)), None);
 		let space_id = app.stores.spaces.create_space(&gs_json::json!({ "name": "Physics" })).unwrap()["id"].as_str().unwrap().to_owned();
 		let pdf = std::fs::read(repo.join("tests/fixtures/sample-3page.pdf")).unwrap();
 		let fp = gs_base::hash::sha256_hex(&pdf)[..16].to_owned();

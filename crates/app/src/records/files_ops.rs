@@ -11,14 +11,15 @@ use gs_services::app::agent_folder::space_shortcut_dir;
 use gs_services::app::reading_pages::ReadingError;
 use gs_services::graph::progress::progress_for;
 use gs_services::outcome::Stop;
-use gs_services::spaces::proposals::{build_file_facts, decide_files, list_proposals};
+use gs_services::spaces::file_links::space_file_links;
+use gs_services::spaces::proposals::{build_file_facts, decide_files};
 use gs_services::spaces::space_card::space_file_path;
 use gs_services::spaces::{
 	SpaceFailure, add_copied_file, create_tree_folder, folder_status_of, link_folder, move_tree_entry, remove_file, retry_file, set_file_kind, space_tree, trash_tree_entry, tree_file_preview, tree_pdf_page, unlink_folder, upload_to_tree_folder,
 };
 
 use super::files::{
-	FilePreviewData, PreviewTarget, SearchFilesHit, SearchFilesResult, SpaceFilesData, SpaceTreeData, parse_file_preview, parse_folder_status, parse_progress_files, parse_space_files, parse_space_tree, parse_waiting_files_proposal,
+	FilePreviewData, FileTopicLink, PreviewTarget, RelatedFileLink, SearchFilesHit, SearchFilesResult, SpaceFilesData, SpaceTreeData, parse_file_preview, parse_folder_status, parse_progress_files, parse_space_files, parse_space_tree,
 };
 
 /// Reads the full Files-tab snapshot for `space_id` directly from `gs_services`.
@@ -37,8 +38,32 @@ pub(crate) fn read_space_files(app: &Arc<gs_services::App>, space_id: &str) -> R
 		}
 	};
 	let (coverage, work) = progress.as_ref().map(parse_progress_files).unwrap_or_default();
-	let waiting_proposal = parse_waiting_files_proposal(&list_proposals(app), space_id);
-	Ok(parse_space_files(&record, folder_status, shortcuts_dir, coverage, work, waiting_proposal))
+	let mut data = parse_space_files(&record, folder_status, shortcuts_dir, coverage, work);
+	let links = space_file_links(app, space_id);
+	let names: HashMap<&str, SharedString> = data.files.iter().map(|f| (f.id.as_ref(), f.name.clone())).collect();
+	data.file_topics = links
+		.file_topics
+		.iter()
+		.map(|(fid, list)| {
+			let items = list
+				.iter()
+				.map(|t| FileTopicLink { topic_id: SharedString::from(t.topic_id.clone()), topic_name: SharedString::from(t.topic_name.clone()) })
+				.collect();
+			(SharedString::from(fid.clone()), items)
+		})
+		.collect();
+	data.related_files = links
+		.related_files
+		.iter()
+		.filter_map(|(fid, list)| {
+			let items: Vec<RelatedFileLink> = list
+				.iter()
+				.filter_map(|r| names.get(r.file_id.as_str()).map(|name| RelatedFileLink { file_id: SharedString::from(r.file_id.clone()), file_name: name.clone() }))
+				.collect();
+			(!items.is_empty()).then(|| (SharedString::from(fid.clone()), items))
+		})
+		.collect();
+	Ok(data)
 }
 
 /// Reads the live folder tree for `space_id` via `gs_services::spaces::space_tree`.

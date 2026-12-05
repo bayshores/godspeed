@@ -1,8 +1,8 @@
 //! Right-hand Inspector and live inline File Preview for the Files tab's Folders split view:
-//! - Selected file: breadcrumbs, metadata chips, Copy name / relative path / full path, Mention in
-//!   chat, Open, Show in Finder, Pick to study, and inline preview (rendered Markdown with Raw
-//!   toggle, plain text/code with Copy text, PDF page viewer via `figure_image::inked_image`, or binary
-//!   note).
+//! - Selected file: notched type badge, metadata line, Pick to study, Open, Show in Finder, Mention
+//!   in chat, Copy path, linked Topics & Related chips, and inline preview (rendered Markdown with
+//!   Raw toggle, plain text/code with Copy text, PDF page viewer via `figure_image::inked_image`, or
+//!   binary note).
 //! - Selected folder (or root): breadcrumbs, Copy path / Show in Finder, subfolder buttons, tracked
 //!   space file rows, and other files in the folder.
 
@@ -18,9 +18,10 @@ use gs_core::spaces::linked_folder::folder_name;
 
 use super::model::{EntryRow, RowPick, file_badge_label, file_browser_name, file_type, kind_title, pick_of};
 use super::preview_body::inline_preview;
-use super::rows::{PAGE, RowContext, RowMeta, file_row};
+use super::rows::{PAGE, RowContext, RowMeta, ext_badge, file_row};
 use super::tree_model::{find_dir_node, format_file_size, full_path_for, path_breadcrumbs};
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, TipPlace, Words};
 use crate::kit::{ctl, reg};
@@ -67,23 +68,16 @@ fn file_view(env: InspectorEnv<'_>, file: &TreeFileNode, window: &mut Window, cx
 	let actions = file_action_bar(page, file, full_path, tracked, pick_state, disabled, cx);
 	let tokens = &cx.look().tokens;
 
-	let crumbs = (!file.copied).then(|| breadcrumbs(page, env.tree, env.root_label, &file.rel_path, cx));
 	let ext = file_type(&file.name);
-	let badge_bg = if file.space_kind == Some(FileKind::Study) { tokens.surface.page } else { tokens.surface.hover };
-	let badge = div()
-		.h(px(32.))
-		.min_w(px(44.))
-		.px(px(8.))
-		.flex_none()
-		.rounded(tokens.radius.block)
-		.bg(badge_bg)
-		.border_1()
-		.border_color(tokens.surface.border)
-		.flex()
-		.items_center()
-		.justify_center()
-		.child(Words::new(if ext.is_empty() { "TXT".to_owned() } else { ext }, Role::Small, tokens.text.one).named(PAGE, "insp-ext"));
-	let mut meta_parts = vec![format_file_size(file.size)];
+	let badge = ext_badge(if ext.is_empty() { "TXT" } else { &ext }, file.space_kind == Some(FileKind::Study), "insp-ext", cx);
+	let mut meta_parts = Vec::new();
+	if !file.copied
+		&& let Some((parent, _)) = file.rel_path.rsplit_once('/')
+		&& !parent.is_empty()
+	{
+		meta_parts.push(parent.to_owned());
+	}
+	meta_parts.push(format_file_size(file.size));
 	if let Some(kind) = file.space_kind.filter(|_| file.supported) {
 		meta_parts.push(kind_title(kind).to_owned());
 	} else if !file.supported {
@@ -92,6 +86,49 @@ fn file_view(env: InspectorEnv<'_>, file: &TreeFileNode, window: &mut Window, cx
 	if let Some(c) = cov.filter(|c| c.facts > 0) {
 		meta_parts.push(format!("{} of {} facts studied", c.in_lessons, c.facts));
 	}
+
+	let links_strip = tracked.and_then(|f| {
+		let topics = env.record.file_topics.get(&f.id).map(Vec::as_slice).unwrap_or(&[]);
+		let related = env.record.related_files.get(&f.id).map(Vec::as_slice).unwrap_or(&[]);
+		if topics.is_empty() && related.is_empty() {
+			return None;
+		}
+		let mut block = v_flex().w_full().gap(px(8.));
+		if !topics.is_empty() {
+			let mut row = h_flex().w_full().flex_wrap().items_center().gap(px(6.)).child(Words::new("Topics", Role::Ui, tokens.text.two).named(PAGE, "insp-topics-label"));
+			for (i, t) in topics.iter().enumerate() {
+				let p = page.clone();
+				let tid = t.topic_id.clone();
+				row = row.child(
+					Key::new(ctl(PAGE, &format!("insp-topic-{i}")), KeyKind::OnRaised)
+						.h(tokens.size.bar_key)
+						.px(px(10.))
+						.child(Words::new(t.topic_name.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("insp-topic-name-{i}")))
+						.on_click(move |_, _, cx| p.update(cx, |p, cx| p.open_topic_on_graph(tid.clone(), cx))),
+				);
+			}
+			block = block.child(row);
+		}
+		if !related.is_empty() {
+			let mut row = h_flex().w_full().flex_wrap().items_center().gap(px(6.)).child(Words::new("Related", Role::Ui, tokens.text.two).named(PAGE, "insp-related-label"));
+			for (i, rel) in related.iter().enumerate() {
+				let p = page.clone();
+				let fid = rel.file_id.clone();
+				row = row.child(
+					Key::new(ctl(PAGE, &format!("insp-rel-{i}")), KeyKind::OnRaised)
+						.h(tokens.size.bar_key)
+						.max_w(px(220.))
+						.px(px(10.))
+						.gap(px(6.))
+						.child(PixelIcon::new(PixelGlyph::Pages).size(px(12.)).color(tokens.text.two))
+						.child(div().min_w_0().child(Words::new(rel.file_name.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("insp-rel-name-{i}")).cut()))
+						.on_click(move |_, _, cx| p.update(cx, |p, cx| p.jump_to_file(fid.clone(), cx))),
+				);
+			}
+			block = block.child(row);
+		}
+		Some(block)
+	});
 
 	sheet(Some(env.ctx.color_index), cx)
 		.id(reg("files:inspector"))
@@ -103,7 +140,6 @@ fn file_view(env: InspectorEnv<'_>, file: &TreeFileNode, window: &mut Window, cx
 		.pt(px(20.))
 		.pb(px(24.))
 		.gap(px(14.))
-		.children(crumbs)
 		.child(
 			h_flex()
 				.w_full()
@@ -117,10 +153,11 @@ fn file_view(env: InspectorEnv<'_>, file: &TreeFileNode, window: &mut Window, cx
 						.min_w_0()
 						.gap(px(2.))
 						.child(Words::new(file.name.clone(), Role::Title, tokens.text.one).named(PAGE, "insp-name").wraps())
-						.child(Words::new(meta_parts.join(" · "), Role::Ui, tokens.text.two).named(PAGE, "insp-meta").wraps()),
+						.child(Words::new(meta_parts.join(", "), Role::Ui, tokens.text.two).named(PAGE, "insp-meta").wraps()),
 				),
 		)
 		.child(actions)
+		.children(links_strip)
 		.child(preview_el)
 		.test_support()
 		.into_any_element()
@@ -135,40 +172,34 @@ fn file_action_bar(
 	disabled: bool,
 	cx: &App,
 ) -> AnyElement {
+	let key_h = cx.look().tokens.size.bar_key;
 	let (p_name, fname) = (page.clone(), file.name.to_string());
-	let copy_name = keys::plain(PAGE, "insp-copy-name", "Copy name", cx).h(px(28.)).on_click(move |_, _, cx| {
+	let copy_name = keys::quiet(PAGE, "insp-copy-name", "Copy name", cx).h(key_h).on_click(move |_, _, cx| {
 		let frame = p_name.read(cx).frame.clone();
 		crate::pages::files_state::copy_with_notice(&frame, fname.clone(), "Copied name", cx);
 	});
-	let copy_rel = (!file.copied).then(|| {
-		let (p, rel) = (page.clone(), file.rel_path.to_string());
-		keys::plain(PAGE, "insp-copy-rel", "Copy relative path", cx).h(px(28.)).on_click(move |_, _, cx| {
-			let frame = p.read(cx).frame.clone();
-			crate::pages::files_state::copy_with_notice(&frame, rel.clone(), "Copied relative path", cx);
-		})
-	});
 	let (p_full, full_copy) = (page.clone(), full_path.clone());
-	let copy_full = keys::plain(PAGE, "insp-copy-full", "Copy full path", cx).h(px(28.)).on_click(move |_, _, cx| {
+	let copy_full = keys::quiet(PAGE, "insp-copy-full", "Copy path", cx).h(key_h).on_click(move |_, _, cx| {
 		let frame = p_full.read(cx).frame.clone();
-		crate::pages::files_state::copy_with_notice(&frame, full_copy.clone(), "Copied full path", cx);
+		crate::pages::files_state::copy_with_notice(&frame, full_copy.clone(), "Copied path", cx);
 	});
 	let (p_mention, rel_mention) = (page.clone(), file.rel_path.to_string());
-	let mention = keys::plain(PAGE, "insp-mention", "Mention in chat", cx).h(px(28.)).on_click(move |_, _, cx| {
+	let mention = keys::quiet(PAGE, "insp-mention", "Mention in chat", cx).h(key_h).on_click(move |_, _, cx| {
 		let frame = p_mention.read(cx).frame.clone();
 		crate::pages::files_state::mention_in_chat(&frame, &rel_mention, cx);
 	});
-	let (p_open, open_path) = (page.clone(), full_path.clone());
-	let open_btn = keys::plain(PAGE, "insp-open", "Open", cx).h(px(28.)).on_click(move |_, _, cx| {
-		p_open.update(cx, |p, cx| {
-			if crate::pages::files_state::launch_or_report(&open_path, false, &mut p.error) {
+	let (p_show, show_path) = (page.clone(), full_path.clone());
+	let show_btn = keys::quiet(PAGE, "insp-show", format!("Show in {}", file_browser_name()), cx).h(key_h).on_click(move |_, _, cx| {
+		p_show.update(cx, |p, cx| {
+			if crate::pages::files_state::launch_or_report(&show_path, true, &mut p.error) {
 				cx.notify();
 			}
 		});
 	});
-	let (p_show, show_path) = (page.clone(), full_path);
-	let show_btn = keys::plain(PAGE, "insp-show", format!("Show in {}", file_browser_name()), cx).h(px(28.)).on_click(move |_, _, cx| {
-		p_show.update(cx, |p, cx| {
-			if crate::pages::files_state::launch_or_report(&show_path, true, &mut p.error) {
+	let (p_open, open_path) = (page.clone(), full_path);
+	let open_btn = keys::plain(PAGE, "insp-open", "Open", cx).h(key_h).on_click(move |_, _, cx| {
+		p_open.update(cx, |p, cx| {
+			if crate::pages::files_state::launch_or_report(&open_path, false, &mut p.error) {
 				cx.notify();
 			}
 		});
@@ -178,7 +209,7 @@ fn file_action_bar(
 		let is_picked = pick_state == Some(RowPick::Picked);
 		let is_held = pick_state == Some(RowPick::Held);
 		let label = if is_picked { "Picked to study" } else { "Pick to study" };
-		let mut btn = keys::plain(PAGE, "insp-pick", label, cx).h(px(28.)).selected(is_picked);
+		let mut btn = keys::plain(PAGE, "insp-pick", label, cx).h(key_h).selected(is_picked);
 		if !disabled {
 			btn = btn.on_click(move |_, _, cx| p_pick.update(cx, |p, cx| p.toggle_file_pick(fid.clone(), is_held, cx)));
 		}
@@ -187,14 +218,14 @@ fn file_action_bar(
 	h_flex()
 		.w_full()
 		.flex_wrap()
-		.gap(px(6.))
-		.child(copy_name)
-		.children(copy_rel)
-		.child(copy_full)
-		.child(mention)
+		.items_center()
+		.gap(px(8.))
+		.children(pick_btn)
 		.child(open_btn)
 		.child(show_btn)
-		.children(pick_btn)
+		.child(mention)
+		.child(copy_name)
+		.child(copy_full)
 		.into_any_element()
 }
 
@@ -304,7 +335,14 @@ fn folder_tracked_section(env: InspectorEnv<'_>, tracked_files: &[&SpaceFile], w
 		.map(|f| {
 			let entry = EntryRow { ext: file_badge_label(&f.name), file: (*f).clone(), has_tex_source: false };
 			let pick = pick_of(&picked, &f.id);
-			let meta = RowMeta { coverage: env.record.coverage.get(&f.id).copied(), work: env.record.work.get(&f.id), pick, boxes, disabled };
+			let meta = RowMeta {
+				coverage: env.record.coverage.get(&f.id).copied(),
+				work: env.record.work.get(&f.id),
+				top_topic: env.record.file_topics.get(&f.id).and_then(|v| v.first()),
+				pick,
+				boxes,
+				disabled,
+			};
 			file_row(env.ctx, &entry, meta, window, cx)
 		})
 		.collect();

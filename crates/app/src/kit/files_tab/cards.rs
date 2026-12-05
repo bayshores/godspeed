@@ -1,22 +1,26 @@
 //! Cards, bars, popovers, and confirmation dialog for the Space Files tab:
-//! linked-folder status and popover, waiting-files approval card,
+//! linked-folder status and popover, pinned New files sheet,
 //! Recent changes fold, Search-inside-files results card, PickedBar, and confirmation dialog.
 
-use gpui_kit::base::Selectable as _;
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui_kit::base::{ElementExt as _, Selectable as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Bounds, Entity, Hsla, PathBuilder, SharedString, TestSupportExt as _, Window, canvas, div, fill, point, px, size};
+use gpui_kit::{Anchor, AnyElement, App, Bounds, Entity, Hsla, PathBuilder, Pixels, SharedString, TestSupportExt as _, Window, canvas, div, fill, point, px, size};
 
 use super::model::{
-	FIRST_RECENT_SHOWN, FileConfirm, RecentChange, confirm_copy, file_browser_name, folder_status_line, picked_names, problem_line, skipped_lines,
+	EntryRow, FIRST_NEW_SHOWN, FIRST_RECENT_SHOWN, FileConfirm, RecentChange, confirm_copy, file_browser_name, folder_status_line, pick_of, picked_names, problem_line, skipped_lines,
 };
-use super::rows::PAGE;
+use super::rows::{PAGE, RowContext, RowMeta, file_row};
 use crate::kit::dialog::{self, AskFirst};
 use crate::kit::fold::{self, FoldSpec};
-use gs_base::time::parse_date;
-use gs_core::spaces::today_note::{day_label, local_day};
 use crate::kit::home_gap::dashed_outline;
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::motion::{self, Travel};
+use gs_base::time::parse_date;
+use gs_core::spaces::today_note::{day_label, local_day};
 
 /// Width and height of a `.lh-note-page` folded note card (`168×212 px`, `globals.css:637-653`).
 pub(crate) const NOTE_PAGE_W: f32 = 168.;
@@ -96,7 +100,7 @@ use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::files::FilesPage;
 use crate::records::Read;
-use crate::records::files::{FolderProblem, FolderStatus, SearchFilesResult, SpaceFile, WaitingFilesProposal};
+use crate::records::files::{FolderProblem, FolderStatus, SearchFilesResult, SpaceFile, SpaceFilesData};
 
 /// Status line under the Files summary with a green/red indicator dot.
 pub(crate) fn folder_status_row(path: &str, status: &FolderStatus, now_ms: i64, cx: &App) -> AnyElement {
@@ -107,9 +111,9 @@ pub(crate) fn folder_status_row(path: &str, status: &FolderStatus, now_ms: i64, 
 	h_flex()
 		.w_full()
 		.min_w_0()
-		.items_center()
+		.items_start()
 		.gap(px(8.))
-		.child(div().size(px(8.)).flex_none().rounded(px(2.)).bg(dot_color))
+		.child(div().mt(px(7.)).size(px(8.)).flex_none().rounded(px(2.)).bg(dot_color))
 		.child(div().flex_1().min_w_0().child(Words::new(text, Role::Ui, text_color).named(PAGE, "folder-status").wraps()))
 		.into_any_element()
 }
@@ -177,31 +181,106 @@ pub(crate) fn linked_folder_button(trigger: Key, page: &Entity<FilesPage>, path:
 	)
 }
 
-/// Zero-token approval card for new study files waiting for graph fact extraction.
-pub(crate) fn waiting_files_card(page: &Entity<FilesPage>, proposal: &WaitingFilesProposal, disabled: bool, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let (p_build, p_keep) = (page.clone(), page.clone());
-	let mut build = keys::plain(PAGE, "waiting-build", "Build facts", cx);
-	let mut keep = keys::quiet(PAGE, "waiting-keep", "Keep searchable", cx);
-	if !disabled {
-		build = build.on_click(move |_, _, cx| p_build.update(cx, |p, cx| p.decide_waiting(true, cx)));
-		keep = keep.on_click(move |_, _, cx| p_keep.update(cx, |p, cx| p.decide_waiting(false, cx)));
-	}
-	let list: Vec<AnyElement> = proposal
-		.files
+/// Pinned top "New files" sheet combining newly arrived files and waiting-for-review study files
+/// in one place, newest first, with direct Build facts / Keep searchable or Dismiss actions.
+pub(crate) fn new_files_card(
+	ctx: RowContext<'_>,
+	record: &SpaceFilesData,
+	entries: &[EntryRow],
+	(collapsed, show_all): (bool, bool),
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let (boxes, disabled, picked) = {
+		let state = ctx.page.read(cx);
+		(state.boxes_shown(), state.busy, state.picked.clone())
+	};
+	let shown = if show_all { entries } else { &entries[..entries.len().min(FIRST_NEW_SHOWN)] };
+	let more = entries.len().saturating_sub(shown.len());
+	let new_ctx = RowContext { id_prefix: "new-", highlighted: None, ..ctx };
+	let rows: Vec<AnyElement> = shown
 		.iter()
-		.take(6)
-		.map(|file| {
-			h_flex()
-				.w_full()
-				.min_w_0()
-				.gap(px(8.))
-				.child(div().flex_1().min_w_0().child(Words::new(file.name.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("wait-{}", file.id)).cut().tip_place(TipPlace::AboveWithin)))
-				.child(Words::new(file.size_label.clone(), Role::Ui, tokens.text.three).named(PAGE, &format!("wait-size-{}", file.id)))
-				.into_any_element()
+		.map(|entry| {
+			let meta = RowMeta {
+				coverage: record.coverage.get(&entry.file.id).copied(),
+				work: record.work.get(&entry.file.id),
+				top_topic: record.file_topics.get(&entry.file.id).and_then(|v| v.first()),
+				pick: pick_of(&picked, &entry.file.id),
+				boxes,
+				disabled,
+			};
+			file_row(new_ctx, entry, meta, window, cx)
 		})
 		.collect();
-	sheet(None, cx)
+
+	let action_bar = if record.has_waiting_files() {
+		let (p_build, p_keep) = (ctx.page.clone(), ctx.page.clone());
+		let mut keep = keys::quiet(PAGE, "waiting-keep", "Keep searchable", cx);
+		let mut build = keys::plain(PAGE, "waiting-build", "Build facts", cx);
+		if !disabled {
+			keep = keep.on_click(move |_, _, cx| p_keep.update(cx, |p, cx| p.decide_waiting(false, cx)));
+			build = build.on_click(move |_, _, cx| p_build.update(cx, |p, cx| p.decide_waiting(true, cx)));
+		}
+		let note = Words::new("0 tokens to keep searchable, or build quiz facts.", Role::Ui, cx.look().tokens.text.two)
+			.upright()
+			.named(PAGE, "new-files-note")
+			.wraps();
+		h_flex()
+			.w_full()
+			.flex_wrap()
+			.items_center()
+			.justify_between()
+			.gap(px(10.))
+			.pb(px(6.))
+			.child(div().flex_1().min_w(px(200.)).child(note))
+			.child(h_flex().flex_none().items_center().gap(px(8.)).child(keep).child(build))
+	} else {
+		let p_dismiss = ctx.page.clone();
+		let dismiss = keys::quiet(PAGE, "new-dismiss", "Dismiss", cx).on_click(move |_, _, cx| p_dismiss.update(cx, FilesPage::dismiss_new_files));
+		let note = Words::new("Newest files, linked locally at 0 tokens.", Role::Ui, cx.look().tokens.text.two)
+			.upright()
+			.named(PAGE, "new-files-note")
+			.wraps();
+		h_flex()
+			.w_full()
+			.flex_wrap()
+			.items_center()
+			.justify_between()
+			.gap(px(10.))
+			.pb(px(6.))
+			.child(div().flex_1().min_w(px(200.)).child(note))
+			.child(dismiss)
+	};
+
+	let more_btn = (more > 0).then(|| {
+		let p = ctx.page.clone();
+		h_flex()
+			.w_full()
+			.justify_end()
+			.pt(px(4.))
+			.child(keys::quiet(PAGE, "new-more", format!("Show {more} more"), cx).on_click(move |_, _, cx| p.update(cx, FilesPage::show_all_new_files)))
+	});
+
+	let body = v_flex().w_full().child(action_bar).children(rows).children(more_btn);
+	let p_toggle = ctx.page.clone();
+	let count = entries.len();
+	let count_label = format!("{count} {}", if count == 1 { "file" } else { "files" });
+	let fold_el = fold::fold(
+		FoldSpec {
+			page: PAGE,
+			thing: "new-files".into(),
+			motion_key: "files:new-files".into(),
+			title: "New files".into(),
+			count: Some(count_label.into()),
+			open: !collapsed,
+			card: true,
+		},
+		body,
+		move |_, _, cx| p_toggle.update(cx, |p, cx| p.toggle_group("new-files".into(), cx)),
+		window,
+		cx,
+	);
+	sheet(Some(ctx.color_index), cx)
 		.id(reg("files:waiting-card"))
 		.flex()
 		.flex_col()
@@ -209,23 +288,13 @@ pub(crate) fn waiting_files_card(page: &Entity<FilesPage>, proposal: &WaitingFil
 		.px(px(24.))
 		.pt(px(20.))
 		.pb(px(24.))
-		.gap(px(10.))
-		.child(
-			h_flex()
-				.w_full()
-				.flex_wrap()
-				.items_center()
-				.gap(px(8.))
-				.child(div().flex_1().min_w_0().child(Words::new(proposal.title.clone(), Role::Display, tokens.text.one).named(PAGE, "waiting-title").wraps()))
-				.child(keep)
-				.child(build),
-		)
-		.child(v_flex().w_full().gap(px(4.)).children(list))
+		.child(fold_el)
 		.test_support()
 		.into_any_element()
 }
 
-/// Recent changes collapsible card: files added or removed in the last 14 days.
+/// Recent changes collapsible card: files added or removed in the last 14 days (Added first,
+/// clickable to jump straight to the file).
 pub(crate) fn recent_changes_card(
 	page: &Entity<FilesPage>,
 	changes: &[RecentChange],
@@ -245,16 +314,34 @@ pub(crate) fn recent_changes_card(
 				let name_color = if c.removed { tokens.text.three } else { tokens.text.one };
 				let kind_color = if c.removed { tokens.status.wrong } else { tokens.text.one };
 				let day = parse_date(&c.at).map_or_else(|| day_label(c.at.get(..10).unwrap_or(&c.at)), |at| day_label(&local_day(at)));
-				h_flex()
-					.w_full()
-					.min_w_0()
-					.items_center()
-					.py(px(6.))
-					.gap(px(12.))
-					.child(div().flex_1().min_w_0().child(Words::new(c.name.clone(), Role::Ui, name_color).named(PAGE, &format!("chg-{}", c.id)).cut().tip_place(TipPlace::AboveWithin)))
-					.child(div().w(px(70.)).flex_none().child(Words::new(kind_word, Role::Ui, kind_color).named(PAGE, &format!("chg-kind-{}", c.id))))
-					.child(div().w(px(96.)).flex_none().child(Words::new(day, Role::Count, tokens.text.two).named(PAGE, &format!("chg-day-{}", c.id))))
-					.into_any_element()
+				if c.removed {
+					h_flex()
+						.w_full()
+						.min_w_0()
+						.items_center()
+						.py(px(6.))
+						.px(px(6.))
+						.gap(px(10.))
+						.child(div().flex_1().min_w_0().child(Words::new(c.name.clone(), Role::Ui, name_color).named(PAGE, &format!("chg-{}", c.id)).cut().tip_place(TipPlace::AboveWithin)))
+						.child(div().w(px(62.)).flex_none().child(Words::new(kind_word, Role::Ui, kind_color).named(PAGE, &format!("chg-kind-{}", c.id))))
+						.child(h_flex().w(px(86.)).flex_none().justify_end().child(Words::new(day, Role::Count, tokens.text.two).named(PAGE, &format!("chg-day-{}", c.id))))
+						.into_any_element()
+				} else {
+					let p_jump = page.clone();
+					let fid = c.id.clone();
+					Key::new(ctl(PAGE, &format!("chg-open-{}", c.id)), KeyKind::Flat)
+						.w_full()
+						.min_w_0()
+						.py(px(6.))
+						.px(px(6.))
+						.gap(px(10.))
+						.corner(tokens.radius.row)
+						.child(div().flex_1().min_w_0().child(Words::new(c.name.clone(), Role::Ui, name_color).named(PAGE, &format!("chg-{}", c.id)).cut().tip_place(TipPlace::AboveWithin)))
+						.child(div().w(px(62.)).flex_none().child(Words::new(kind_word, Role::Ui, kind_color).upright().named(PAGE, &format!("chg-kind-{}", c.id))))
+						.child(h_flex().w(px(86.)).flex_none().justify_end().child(Words::new(day, Role::Count, tokens.text.two).upright().named(PAGE, &format!("chg-day-{}", c.id))))
+						.on_click(move |_, _, cx| p_jump.update(cx, |p, cx| p.jump_to_file(fid.clone(), cx)))
+						.into_any_element()
+				}
 			})
 			.collect()
 	};
@@ -306,7 +393,7 @@ pub(crate) fn search_inside_card(page: &Entity<FilesPage>, result: &Read<SearchF
 					let is_picked = pick == super::model::RowPick::Picked;
 					let is_held = pick == super::model::RowPick::Held;
 					let label = if is_picked { "Picked to study" } else { "Pick to study" };
-					let mut pick_btn = keys::quiet(PAGE, &format!("hit-pick-{i}"), label, cx).h(px(26.)).selected(is_picked);
+					let mut pick_btn = keys::quiet(PAGE, &format!("hit-pick-{i}"), label, cx).h(tokens.size.bar_key).selected(is_picked);
 					if !disabled {
 						pick_btn = pick_btn.on_click(move |_, _, cx| p.update(cx, |p, cx| p.toggle_file_pick(fid.clone(), is_held, cx)));
 					}
@@ -315,15 +402,13 @@ pub(crate) fn search_inside_card(page: &Entity<FilesPage>, result: &Read<SearchF
 						.p(px(10.))
 						.gap(px(4.))
 						.rounded(tokens.radius.field)
-						.bg(tokens.surface.page)
-						.border_1()
-						.border_color(tokens.surface.border)
+						.bg(tokens.surface.well)
 						.child(
 							h_flex()
 								.w_full()
 								.gap(px(8.))
 								.items_center()
-								.child(div().flex_1().min_w_0().child(Words::new(format!("{} — {}", hit.file_name, hit.range), Role::Key, tokens.text.one).named(PAGE, &format!("hit-head-{i}")).cut().tip_place(TipPlace::AboveWithin)))
+								.child(div().flex_1().min_w_0().child(Words::new(format!("{}, {}", hit.file_name, hit.range), Role::Key, tokens.text.one).named(PAGE, &format!("hit-head-{i}")).cut().tip_place(TipPlace::AboveWithin)))
 								.child(pick_btn),
 						)
 						.child(Words::new(hit.excerpt.clone(), Role::Ui, tokens.text.two).named(PAGE, &format!("hit-body-{i}")).wraps())
@@ -342,12 +427,20 @@ pub(crate) fn search_inside_card(page: &Entity<FilesPage>, result: &Read<SearchF
 }
 
 /// Sticky bottom bar while picking files to study together: picked file names, Clear/Cancel, and
-/// the bright Study key calling `Frame::start_files_lesson`.
-pub(crate) fn picked_bar(page: &Entity<FilesPage>, files: &[SpaceFile], cx: &App) -> Option<AnyElement> {
-	let state = page.read(cx);
-	if !state.boxes_shown() {
+/// the bright Study key calling `Frame::start_files_lesson`. Slides and fades cleanly on enter/leave.
+pub(crate) fn picked_bar(page: &Entity<FilesPage>, files: &[SpaceFile], window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let open = page.read(cx).boxes_shown();
+	let pop = cx.look().moves.pop;
+	let mv = if open { pop.enter } else { pop.leave };
+	let target = if open { 1.0_f32 } else { 0.0_f32 };
+	let tone = motion::to("files:picked-bar-tone", target, mv, Travel::Tone, window, cx);
+	let place = motion::to("files:picked-bar-place", target, mv, Travel::Place, window, cx);
+	let reduced = cx.reduce_motion();
+	if !open && tone <= 0.001 && (reduced || place <= 0.001) {
 		return None;
 	}
+	let full_h = window.use_keyed_state("files:picked-bar-h", cx, |_, _| Rc::new(Cell::new(None::<Pixels>))).read(cx).clone();
+	let state = page.read(cx);
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
 	let line = if state.picked.is_empty() { "No files picked yet".to_owned() } else { picked_names(&state.picked, files) };
@@ -355,43 +448,57 @@ pub(crate) fn picked_bar(page: &Entity<FilesPage>, files: &[SpaceFile], cx: &App
 	let can_study = !state.picked.is_empty();
 	let error = state.study_error.clone();
 	let (p_clear, p_study) = (page.clone(), page.clone());
-	let clear = Key::new(ctl(PAGE, "picked-clear"), KeyKind::Bar)
+	let mut clear = Key::new(ctl(PAGE, "picked-clear"), KeyKind::Bar)
 		.h(tokens.size.key)
 		.px(px(12.))
-		.child(Words::new(clear_label, Role::Key, bar.muted).named(PAGE, "picked-clear"))
-		.on_click(move |_, _, cx| p_clear.update(cx, FilesPage::clear_picks));
+		.child(Words::new(clear_label, Role::Key, bar.muted).named(PAGE, "picked-clear"));
+	if open {
+		clear = clear.on_click(move |_, _, cx| p_clear.update(cx, FilesPage::clear_picks));
+	}
 	let mut study = dialog::main_key(PAGE, "picked-study", "Study", cx);
-	if can_study {
+	if open && can_study {
 		study = study.on_click(move |_, _, cx| p_study.update(cx, FilesPage::study_picked));
 	} else {
 		study = study.opacity(0.45);
 	}
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, bar.wrong).named(PAGE, "picked-error").wraps());
-	Some(
-		v_flex()
-			.id(reg("files:picked-bar"))
-			.w_full()
-			.flex_none()
-			.px(px(24.))
-			.py(px(12.))
-			.gap(px(6.))
-			.bg(bar.fill)
-			.border_t_2()
-			.border_color(bar.rim)
-			.children(err_el)
-			.child(
-				h_flex()
-					.w_full()
-					.min_w_0()
-					.items_center()
-					.gap(px(10.))
-					.child(div().flex_1().min_w_0().child(Words::new(line, Role::Ui, bar.ink).named(PAGE, "picked-names").cut().tip_place(TipPlace::AboveWithin)))
-					.child(clear)
-					.child(study),
-			)
-			.test_support()
-			.into_any_element(),
-	)
+	let inner = v_flex()
+		.id(reg("files:picked-bar"))
+		.w_full()
+		.flex_none()
+		.px(px(24.))
+		.py(px(12.))
+		.gap(px(6.))
+		.bg(bar.fill)
+		.border_t_2()
+		.border_color(bar.rim)
+		.children(err_el)
+		.child(
+			h_flex()
+				.w_full()
+				.min_w_0()
+				.items_center()
+				.gap(px(10.))
+				.child(div().flex_1().min_w_0().child(Words::new(line, Role::Ui, bar.ink).named(PAGE, "picked-names").cut().tip_place(TipPlace::AboveWithin)))
+				.child(clear)
+				.child(study),
+		)
+		.when(open, |el| {
+			let measure = full_h.clone();
+			el.on_prepaint(move |bounds, _, _| measure.set(Some(bounds.size.height)))
+		})
+		.test_support();
+	let settled_open = open && tone >= 0.999 && (reduced || place >= 0.999);
+	if settled_open {
+		return Some(inner.into_any_element());
+	}
+	let wrap = div().w_full().flex_none().opacity(tone).child(inner);
+	if reduced {
+		Some(wrap.into_any_element())
+	} else {
+		let h = full_h.get().unwrap_or(px(64.)) * place;
+		Some(wrap.h(h).overflow_hidden().into_any_element())
+	}
 }
 
 /// Modal confirmation dialog for Unlink, Remove, Move to Space info, and Move to Trash.

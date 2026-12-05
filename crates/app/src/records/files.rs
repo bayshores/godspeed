@@ -38,6 +38,7 @@ pub(crate) struct SpaceFile {
 	pub(crate) transcript_id: Option<SharedString>,
 	pub(crate) pdf_id: Option<SharedString>,
 	pub(crate) facts_skipped: bool,
+	pub(crate) approved_for_facts: bool,
 	/// Raw JSON preserved for `gs_core::spaces::file_groups::file_groups`.
 	pub(crate) raw: Json,
 }
@@ -102,19 +103,23 @@ pub(crate) struct FileWork {
 	pub(crate) lesson_id: Option<SharedString>,
 }
 
-/// One study file waiting for learner approval before graph fact extraction runs.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct WaitingFileProposal {
-	pub(crate) id: SharedString,
-	pub(crate) name: SharedString,
-	pub(crate) size_label: SharedString,
+/// Whether a space file is eligible for manual "Build facts" extraction.
+pub(crate) fn can_build_facts_of(kind: FileKind, status: FileStatus, facts_skipped: bool) -> bool {
+	kind == FileKind::Study && (status == FileStatus::WaitingApproval || (status == FileStatus::Ready && facts_skipped))
 }
 
-/// Pending zero-token file-extraction proposal for a space.
+/// One Knowledge Graph topic linked to a space file (locally matched at 0 tokens or from extracted facts).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct WaitingFilesProposal {
-	pub(crate) title: SharedString,
-	pub(crate) files: Vec<WaitingFileProposal>,
+pub(crate) struct FileTopicLink {
+	pub(crate) topic_id: SharedString,
+	pub(crate) topic_name: SharedString,
+}
+
+/// One semantically related file in the same space (computed locally at 0 tokens).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RelatedFileLink {
+	pub(crate) file_id: SharedString,
+	pub(crate) file_name: SharedString,
 }
 
 /// Complete Files-tab snapshot for one space.
@@ -122,6 +127,7 @@ pub(crate) struct WaitingFilesProposal {
 pub(crate) struct SpaceFilesData {
 	pub(crate) space_id: SharedString,
 	pub(crate) space_name: SharedString,
+	pub(crate) closed: bool,
 	pub(crate) linked_folder: Option<SharedString>,
 	pub(crate) folder_status: FolderStatus,
 	pub(crate) shortcuts_dir: Option<SharedString>,
@@ -129,7 +135,25 @@ pub(crate) struct SpaceFilesData {
 	pub(crate) removed_files: Vec<RemovedFile>,
 	pub(crate) coverage: HashMap<SharedString, FileCoverage>,
 	pub(crate) work: HashMap<SharedString, FileWork>,
-	pub(crate) waiting_proposal: Option<WaitingFilesProposal>,
+	pub(crate) file_topics: HashMap<SharedString, Vec<FileTopicLink>>,
+	pub(crate) related_files: HashMap<SharedString, Vec<RelatedFileLink>>,
+}
+
+impl SpaceFilesData {
+	pub(crate) fn has_waiting_files(&self) -> bool {
+		!self.closed && self.files.iter().any(|f| f.kind == FileKind::Study && f.status == FileStatus::WaitingApproval)
+	}
+
+	pub(crate) fn waiting_file_ids(&self) -> Vec<String> {
+		if self.closed {
+			return Vec::new();
+		}
+		self.files
+			.iter()
+			.filter(|f| f.kind == FileKind::Study && f.status == FileStatus::WaitingApproval)
+			.map(|f| f.id.to_string())
+			.collect()
+	}
 }
 
 /// One node in the live folder tree.
@@ -229,7 +253,6 @@ pub(crate) fn parse_space_files(
 	shortcuts_dir: Option<SharedString>,
 	coverage: HashMap<SharedString, FileCoverage>,
 	work: HashMap<SharedString, FileWork>,
-	waiting_proposal: Option<WaitingFilesProposal>,
 ) -> SpaceFilesData {
 	let files = record["files"].items().iter().map(parse_space_file).collect();
 	let removed_files = record["removedFiles"]
@@ -240,6 +263,7 @@ pub(crate) fn parse_space_files(
 	SpaceFilesData {
 		space_id: record["id"].shared(),
 		space_name: record["name"].shared(),
+		closed: record["closed"].truthy(),
 		linked_folder: record["linkedFolder"].opt_shared(),
 		folder_status,
 		shortcuts_dir,
@@ -247,7 +271,8 @@ pub(crate) fn parse_space_files(
 		removed_files,
 		coverage,
 		work,
-		waiting_proposal,
+		file_topics: HashMap::new(),
+		related_files: HashMap::new(),
 	}
 }
 
@@ -266,6 +291,7 @@ pub(crate) fn parse_space_file(file: &Json) -> SpaceFile {
 		transcript_id: file["transcriptId"].opt_shared(),
 		pdf_id: file["pdfId"].opt_shared(),
 		facts_skipped: file["factsSkipped"].as_bool() == Some(true),
+		approved_for_facts: file["approvedForFacts"].as_bool() == Some(true),
 		raw: file.clone(),
 	}
 }
@@ -309,16 +335,6 @@ pub(crate) fn parse_progress_files(payload: &Json) -> (HashMap<SharedString, Fil
 		}
 	}
 	(coverage, work)
-}
-
-pub(crate) fn parse_waiting_files_proposal(listed: &Json, space_id: &str) -> Option<WaitingFilesProposal> {
-	let prop = listed["proposals"].items().iter().find(|p| p["kind"].as_str() == Some("files") && p["spaceId"].as_str() == Some(space_id))?;
-	let files: Vec<WaitingFileProposal> = prop["files"]
-		.items()
-		.iter()
-		.filter_map(|f| Some(WaitingFileProposal { id: f["id"].opt_shared()?, name: f["name"].shared(), size_label: f["sizeLabel"].shared() }))
-		.collect();
-	(!files.is_empty()).then(|| WaitingFilesProposal { title: prop["title"].shared(), files })
 }
 
 pub(crate) fn parse_space_tree(json: &Json) -> SpaceTreeData {

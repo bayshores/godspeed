@@ -14,6 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::panel_cache::{cached_fact_links, cached_topic_links};
+use super::panel_links::{fact_link_group, topic_files_group};
 use super::reveal::{CHIP_GAP_MS, MOON_GAP_MS, PanelMotion, step_chip_opacity};
 use super::{PAGE, moon_element, moon_element_revealed, topic_mark};
 use crate::derive::graph::{answer_line, same_words, share_links, sure_miss_note, topic_count_line};
@@ -92,7 +93,7 @@ pub(crate) fn topic_pane(
 			let op = step_chip_opacity(started, motion, idx, MOON_GAP_MS, window, cx);
 			let page = model.page.clone();
 			let fid = f.id.clone();
-			let tip = SharedString::from(format!("{} — {}", f.name, answer_line(f)));
+			let tip = SharedString::from(format!("{}, {}", f.name, answer_line(f)));
 			Key::new(ctl(PAGE, &format!("topic-moon-{idx}")), KeyKind::Flat)
 				.size(px(34.))
 				.justify_center()
@@ -106,6 +107,10 @@ pub(crate) fn topic_pane(
 
 	let needs_chips = topic_link_group(("Needs first", "needs"), &needs, needs_shown, (motion, started, 0), model, window, cx);
 	let leads_chips = topic_link_group(("Leads to", "leads"), &leads, leads_shown, (motion, started, needs_shown), model, window, cx);
+	let linked_files = data.topic_files.get(&topic.id).map(Vec::as_slice).unwrap_or(&[]);
+	let files_shown = if model.links_expanded { linked_files.len() } else { linked_files.len().min(4) };
+	let files_chips = topic_files_group(linked_files, files_shown, (motion, started, needs_shown + leads_shown), model, window, cx);
+	let buildable_ids: Vec<SharedString> = linked_files.iter().filter(|f| f.can_build_facts).map(|f| f.file_id.clone()).collect();
 	let tokens = &cx.look().tokens;
 
 	let close_page = model.page.clone();
@@ -114,15 +119,15 @@ pub(crate) fn topic_pane(
 		let note_page = model.page.clone();
 		let obsidian = data.vault_obsidian;
 		let label = crate::kit::settings::open_label(obsidian, crate::kit::files_tab::model::file_browser_name());
-		Key::new(ctl(PAGE, "topic-note-open"), KeyKind::OnRaised)
-			.h(tokens.size.bar_key)
-			.px(px(10.))
-			.gap(px(6.))
-			.child(PixelIcon::new(PixelGlyph::Pages).size(px(13.)).color(tokens.text.two))
-			.child(Words::new(label, Role::Ui, tokens.text.one).named(PAGE, "topic-note-label"))
-			.on_click(move |_, _, cx| note_page.update(cx, |g, cx| g.open_topic_note(path.clone(), obsidian, cx)))
+		keys::plain(PAGE, "topic-note-open", label, cx).on_click(move |_, _, cx| note_page.update(cx, |g, cx| g.open_topic_note(path.clone(), obsidian, cx)))
 	});
 	let note_err = model.source_error.clone().map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named(PAGE, "topic-note-err").wraps());
+	let build_key = (!buildable_ids.is_empty()).then(|| {
+		let build_page = model.page.clone();
+		let n = buildable_ids.len();
+		let label = if n == 1 { "Build facts".to_owned() } else { format!("Build facts ({n})") };
+		keys::quiet(PAGE, "topic-build-facts", label, cx).on_click(move |_, _, cx| build_page.update(cx, |g, cx| g.build_topic_files(buildable_ids.clone(), cx)))
+	});
 	let study_page = model.page.clone();
 	let tid = topic.id.to_string();
 	let study_key = keys::main(PAGE, "study-topic", "Study", cx).on_click(move |_, _, cx| study_page.update(cx, |g, cx| g.study_topic(tid.clone(), cx)));
@@ -135,7 +140,7 @@ pub(crate) fn topic_pane(
 		.child(Words::new(topic_count_line(facts.len(), topic), Role::Count, tokens.text.two).named(PAGE, "topic-score"));
 
 	if !moons.is_empty() {
-		mid = mid.child(h_flex().flex_wrap().gap(px(6.)).children(moons));
+		mid = mid.child(h_flex().ml(px(-6.)).flex_wrap().gap(px(6.)).children(moons));
 	}
 	if let Some(note) = sure_miss_note(topic) {
 		mid = mid.child(Words::new(note, Role::Ui, tokens.text.two).named(PAGE, "topic-sure-miss").wraps());
@@ -143,8 +148,15 @@ pub(crate) fn topic_pane(
 	if needs_chips.is_some() || leads_chips.is_some() {
 		mid = mid.child(h_flex().flex_wrap().gap_x(px(20.)).gap_y(px(8.)).children(needs_chips).children(leads_chips));
 	}
+	if let Some(files_row) = files_chips {
+		mid = mid.child(files_row);
+	}
 
-	let actions = v_flex().items_end().gap(px(8.)).children(note_err).child(h_flex().flex_wrap().items_center().gap(px(8.)).children(note_key).child(study_key));
+	let actions = v_flex()
+		.items_end()
+		.gap(px(8.))
+		.children(note_err)
+		.child(h_flex().flex_wrap().items_center().gap(px(8.)).children(note_key).children(build_key).child(study_key));
 
 	let inner = if stacked {
 		v_flex()
@@ -330,58 +342,6 @@ fn topic_link_group(
 		);
 	}
 	let more = topics.len().saturating_sub(shown);
-	if more > 0 {
-		let op = step_chip_opacity(started, motion, offset + 1 + shown, CHIP_GAP_MS, window, cx);
-		let expand_page = model.page.clone();
-		row = row.child(
-			Key::new(ctl(PAGE, &format!("{slug}-more")), KeyKind::OnRaised)
-				.h(tokens.size.bar_key)
-				.px(px(10.))
-				.opacity(op)
-				.child(Words::new(format!("{more} more"), Role::Ui, tokens.text.two).named(PAGE, &format!("{slug}-more-label")))
-				.on_click(move |_, _, cx| expand_page.update(cx, |g, cx| g.expand_links(cx))),
-		);
-	}
-	Some(row.into_any_element())
-}
-
-fn fact_link_group(
-	(label, slug): (&str, &str),
-	facts: &[&GraphFactRecord],
-	shown: usize,
-	(motion, started, offset): (PanelMotion, Option<Moment>, usize),
-	model: &GraphModel,
-	window: &mut Window,
-	cx: &App,
-) -> Option<AnyElement> {
-	if facts.is_empty() {
-		return None;
-	}
-	let label_op = step_chip_opacity(started, motion, offset, CHIP_GAP_MS, window, cx);
-	let tokens = &cx.look().tokens;
-	let mut row = h_flex()
-		.flex_wrap()
-		.items_center()
-		.gap(px(6.))
-		.child(div().opacity(label_op).child(Words::new(label.to_owned(), Role::Ui, tokens.text.two).named(PAGE, &format!("{slug}-label"))));
-	for (i, f) in facts.iter().take(shown).enumerate() {
-		let op = step_chip_opacity(started, motion, offset + 1 + i, CHIP_GAP_MS, window, cx);
-		let page = model.page.clone();
-		let fid = f.id.clone();
-		let tip = f.name.clone();
-		row = row.child(
-			Key::new(ctl(PAGE, &format!("{slug}-chip-{i}")), KeyKind::OnRaised)
-				.h(tokens.size.bar_key)
-				.px(px(10.))
-				.gap(px(6.))
-				.opacity(op)
-				.child(moon_element(f, 14.))
-				.child(Words::new(f.name.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("{slug}-chip-name-{i}")))
-				.tip(tip)
-				.on_click(move |_, _, cx| page.update(cx, |g, cx| g.pick_fact(fid.clone(), cx))),
-		);
-	}
-	let more = facts.len().saturating_sub(shown);
 	if more > 0 {
 		let op = step_chip_opacity(started, motion, offset + 1 + shown, CHIP_GAP_MS, window, cx);
 		let expand_page = model.page.clone();

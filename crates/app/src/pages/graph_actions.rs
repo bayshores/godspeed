@@ -159,6 +159,51 @@ impl GraphPage {
 		cx.notify();
 	}
 
+	/// Jumps from a linked file chip inside `topic_pane` straight to that file on the space's Files tab.
+	pub(crate) fn open_linked_file(&mut self, file_id: SharedString, cx: &mut Context<Self>) {
+		let Some(space_id) = self.scope.clone() else { return };
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.open_space_file(space_id, file_id, cx)));
+		}
+	}
+
+	/// Starts AI fact extraction on locally linked searchable study files for the current topic.
+	pub(crate) fn build_topic_files(&mut self, file_ids: Vec<SharedString>, cx: &mut Context<Self>) {
+		let (Some(app), Some(space_id)) = (self.app.clone(), self.scope.clone()) else { return };
+		if file_ids.is_empty() {
+			return;
+		}
+		let count = file_ids.len();
+		let ids: Vec<String> = file_ids.into_iter().map(|id| id.to_string()).collect();
+		let space = space_id.to_string();
+		self.source_error = None;
+		self._source = bridge::read(
+			cx,
+			"build-topic-files",
+			move || {
+				for id in &ids {
+					crate::records::files_ops::build_facts_now(&app, &space, id)?;
+				}
+				Ok::<(), String>(())
+			},
+			move |page, result, cx| {
+				match result.and_then(|r| r) {
+					Ok(()) => {
+						let word = if count == 1 { "file" } else { "files" };
+						let msg: SharedString = format!("Building facts for {count} {word}.").into();
+						if let Some(frame) = page.frame.upgrade() {
+							let notice = crate::kit::notice::NoticeSpec { space_color: None, words: msg, error: false, undo: None };
+							cx.defer(move |cx| _ = frame.update(cx, |f, cx| f.notify_notice(notice, cx)));
+						}
+						page.reload(cx);
+					}
+					Err(why) => page.source_error = Some(why.into()),
+				}
+				cx.notify();
+			},
+		);
+	}
+
 	/// Opens a fact's originating lesson in-app, or opens/reveals its source file on disk.
 	pub(crate) fn open_fact_source(&mut self, born: String, file_path: Option<String>, is_lesson: bool, cx: &mut Context<Self>) {
 		self.source_error = None;

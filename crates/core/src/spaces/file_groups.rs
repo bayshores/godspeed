@@ -3,11 +3,13 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
+use gs_base::re::{Re, collapse_spaces};
 use gs_base::locale;
 use gs_json::{Json, js_number};
+use std::sync::LazyLock;
 
+use super::file_series::{FileSeries, date_in_name, group_file_series, stem};
 use super::file_state::FileKind;
-use super::file_series::{FileSeries, date_in_name, group_file_series};
 use crate::contracts::space::{is_recording_or_captions, name_of};
 
 /// One entry of a group: a number of a series ("Lecture 3", with every file that carries it,
@@ -143,6 +145,90 @@ fn folder_groups<'a>(other: &[&'a Json]) -> (Vec<FileGroup<'a>>, Vec<&'a Json>) 
 	(groups, rest)
 }
 
+/// Parenthetical companion tags that mark two versions of the same lecture or worksheet
+/// (for example "(annotated lecture)" and "(lecture slides)" or "(blank)" and "(solutions)").
+static COMPANION_TAG: LazyLock<Re> = LazyLock::new(|| {
+	Re::new(
+		r"\s*\(\s*(?:annotated(?:\s+lecture|\s+notes|\s+slides)?|unannotated|lecture\s+slides|lecture\s+notes|slides|blank|solutions?|sol|notes|recording|transcript|captions|worksheet|handout|key|answer\s+key|filled)\s*\)\s*$",
+		"i",
+	)
+});
+
+/// Strips a trailing companion tag from `name` and returns `(normalized_key, display_title)` when
+/// the file carries one of those companion markers, or `None` for plain files.
+fn companion_base(name: &str) -> Option<(String, String)> {
+	let s = stem(name);
+	if !COMPANION_TAG.test(&s) {
+		return None;
+	}
+	let stripped = collapse_spaces(&COMPANION_TAG.replace(&s, ""));
+	let key = stripped.to_lowercase();
+	// Require enough substance so short filenames never collapse by accident.
+	if key.chars().filter(|c| !c.is_whitespace()).count() < 4 || !key.chars().any(char::is_alphabetic) {
+		return None;
+	}
+	Some((key, stripped))
+}
+
+/// Companion key used to treat two companion versions of the same item (e.g. slides + annotated
+/// lecture) as already paired so semantic "related files" does not repeat them.
+pub fn companion_identity(name: &str) -> String {
+	if let Some((key, _)) = companion_base(name) {
+		return key;
+	}
+	collapse_spaces(&stem(name)).to_lowercase()
+}
+
+/// Short label for a paired companion item: strips a leading YYYY-MM-DD date already shown beneath it.
+fn companion_label(display: &str, date: Option<&str>) -> String {
+	let cleaned = match date {
+		Some(d) => display.strip_prefix(d).map_or(display, |rest| rest.trim_start_matches([' ', '-', '_', '.'])),
+		None => display,
+	};
+	let trimmed = cleaned.trim();
+	if trimmed.is_empty() { display.to_owned() } else { trimmed.to_owned() }
+}
+
+/// Merges single-file unlabelled entries within the same group when they share a companion base
+/// (e.g. same-day "(annotated lecture).pdf" and "(lecture slides).pdf") into one entry.
+fn pair_companions<'a>(groups: Vec<FileGroup<'a>>) -> Vec<FileGroup<'a>> {
+	groups
+		.into_iter()
+		.map(|mut group| {
+			let mut merged: Vec<FileItem<'a>> = Vec::with_capacity(group.items.len());
+			let mut by_base: HashMap<String, (usize, String)> = HashMap::new();
+			for item in group.items {
+				if item.label.is_none()
+					&& item.files.len() == 1
+					&& let Some((base_key, display)) = companion_base(name_of(item.files[0]))
+				{
+					if let Some(&(idx, ref title)) = by_base.get(&base_key) {
+						let target = &mut merged[idx];
+						target.files.push(item.files[0]);
+						if target.date.is_none() {
+							target.date = item.date.or_else(|| date_in_name(name_of(item.files[0])));
+						}
+						target.label = Some(companion_label(title, target.date.as_deref()));
+						// Keep study files before info files, then deterministic name order.
+						target.files.sort_by(|a, b| {
+							let ka = FileKind::of(a) != Some(FileKind::Study);
+							let kb = FileKind::of(b) != Some(FileKind::Study);
+							ka.cmp(&kb).then_with(|| locale::compare_numeric(name_of(a), name_of(b)))
+						});
+						continue;
+					}
+					let idx = merged.len();
+					by_base.insert(base_key, (idx, display));
+				}
+				merged.push(item);
+			}
+			group.count = merged.iter().map(|i| i.files.len()).sum();
+			group.items = merged;
+			group
+		})
+		.collect()
+}
+
 /// Each .tex whose PDF is in the space (`pdfId`) leaves its own place and follows the PDF in the
 /// PDF's item, so the two are one entry. The server pairs one to one (`tex_output_for`).
 fn join_tex_to_pdf<'a>(files: &'a [Json], groups: Vec<FileGroup<'a>>) -> Vec<FileGroup<'a>> {
@@ -182,7 +268,7 @@ pub fn file_groups(files: &[Json]) -> Vec<FileGroup<'_>> {
 		let items = rest.iter().map(|&f| FileItem { key: f["id"].str_or_empty().to_owned(), label: None, date: None, files: vec![f] }).collect();
 		groups.push(FileGroup { key: "other".to_owned(), label: "Other".to_owned(), count: rest.len(), items });
 	}
-	join_tex_to_pdf(files, groups)
+	join_tex_to_pdf(files, pair_companions(groups))
 }
 
 #[cfg(test)]
@@ -223,5 +309,31 @@ mod tests {
 		let entries: Vec<Vec<&str>> = groups[0].items.iter().map(|i| i.files.iter().map(|f| f["id"].as_str().unwrap()).collect()).collect();
 		assert_eq!(entries, [vec!["a"], vec!["p", "t"], vec!["s"], vec!["u"]], "a second .tex on one PDF keeps its own entry");
 		assert_eq!(groups[0].count, 5);
+	}
+
+	#[test]
+	fn companion_lecture_slides_and_annotated_notes_pair_into_one_entry() {
+		let files = vec![
+			file("a", "2026-11-30 Graph Search Day 26 (lecture slides).pdf", "info"),
+			file("b", "2026-11-30 Graph Search Day 26 (annotated lecture).pdf", "study"),
+			file("c", "2026-12-04 Trees Last Class Day 28 (annotated lecture).pdf", "study"),
+			file("d", "2026-12-04 Trees Last Class Day 28 (lecture slides).pdf", "info"),
+			file("e", "syllabus.pdf", "info"),
+		];
+		let groups = file_groups(&files);
+		assert_eq!(groups.len(), 1);
+		assert_eq!(groups[0].count, 5);
+		assert_eq!(groups[0].items.len(), 3);
+		let first = &groups[0].items[0];
+		assert_eq!(first.label.as_deref(), Some("Graph Search Day 26"));
+		assert_eq!(first.date.as_deref(), Some("2026-11-30"));
+		let first_ids: Vec<&str> = first.files.iter().map(|f| f["id"].as_str().unwrap()).collect();
+		assert_eq!(first_ids, ["b", "a"], "study annotated lecture precedes info slides");
+		let second = &groups[0].items[1];
+		assert_eq!(second.label.as_deref(), Some("Trees Last Class Day 28"));
+		assert_eq!(second.date.as_deref(), Some("2026-12-04"));
+		let second_ids: Vec<&str> = second.files.iter().map(|f| f["id"].as_str().unwrap()).collect();
+		assert_eq!(second_ids, ["c", "d"]);
+		assert_eq!(groups[0].items[2].label, None);
 	}
 }

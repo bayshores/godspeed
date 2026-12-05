@@ -13,7 +13,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, IntoElement, Pixels, TestSupportExt as _, Window, div, px};
 
-use super::home_next_card::{CARD_STRIP_BELOW, next_deadline_sheet};
+use super::home_next_card::{CARD_STRIP_BELOW, COUNT_BLOCK_W, next_deadline_sheet};
 use super::home_next_outline::next_outline_sheet;
 use super::home_sparse::new_learner_row;
 use crate::frame::{Frame, go_to};
@@ -169,7 +169,7 @@ fn sync_count_block(band: &HomeSyncBand, narrow: bool, cx: &App) -> AnyElement {
 	} else {
 		v_flex()
 			.relative()
-			.w(px(112.))
+			.w(px(COUNT_BLOCK_W))
 			.flex_none()
 			.py(px(14.))
 			.px(px(12.))

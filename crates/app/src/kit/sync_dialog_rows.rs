@@ -123,9 +123,9 @@ fn linked_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, window: 
 						h_flex()
 							.min_w_0()
 							.items_center()
-							.gap(px(10.))
+							.gap(px(8.))
 							.child(square(color_index, cx))
-							.child(Words::new(space.space_name.clone(), Role::Ui, bar.ink).named(PAGE, &format!("name-{}", space.space_id)).cut()),
+							.child(Words::new(space.space_name.clone(), Role::Section, bar.ink).named(PAGE, &format!("name-{}", space.space_id)).cut()),
 					)
 					.child(Words::new(format!("{source_label}, up to date"), Role::Ui, bar.muted).named(PAGE, &format!("mode-{}", space.space_id)).italic()),
 			)
@@ -152,10 +152,11 @@ fn linked_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, window: 
 	});
 
 	let head_row = h_flex().w_full().items_center().justify_between().gap(px(10.)).child(head_left).children(count_el);
-	// Align subtitle directly with the space square (30 px after the 22 px effective checkbox width + 8 px gap).
-	let sub_pl = if space.items.is_empty() { px(18.) } else { px(30.) };
+	// Align subtitle directly with the space name text (18 px after square, or 48 px after checkbox + square).
+	let sub_pl = if space.items.is_empty() { px(18.) } else { px(48.) };
 	let sub_row = div().pl(sub_pl).child(Words::new(mode_text, Role::Ui, mode_color).named(PAGE, &format!("mode-{}", space.space_id)).italic().wraps());
-	let file_rows: Vec<AnyElement> = space.items.iter().map(|item| file_row(&space.space_id, item, view, window, cx)).collect();
+	let has_size_col = space.items.iter().any(|i| i.kind == SyncItemKind::WaitingApproval && !i.size_label.is_empty());
+	let file_rows: Vec<AnyElement> = space.items.iter().map(|item| file_row(&space.space_id, item, has_size_col, view, window, cx)).collect();
 	let files_list = (!file_rows.is_empty()).then(|| v_flex().mx(px(-8.)).pt(px(4.)).gap(px(2.)).children(file_rows));
 
 	space_card_shell(cx)
@@ -239,9 +240,14 @@ fn manual_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, window: 
 	right = right.child(add_btn);
 
 	let head_row = h_flex().w_full().flex_wrap().items_center().justify_between().gap_x(px(12.)).gap_y(px(8.)).child(head_left).child(right);
-	let sub_pl = if space.items.is_empty() { px(18.) } else { px(30.) };
-	let sub_row = div().pl(sub_pl).child(Words::new(mode_text, Role::Ui, mode_color).named(PAGE, &format!("mode-{}", space.space_id)).italic().wraps());
-	let file_rows: Vec<AnyElement> = space.items.iter().map(|item| file_row(&space.space_id, item, view, window, cx)).collect();
+	let sub_pl = if space.items.is_empty() { px(18.) } else { px(48.) };
+	let tone_mv = cx.look().moves.hover.enter;
+	let sub_color = window.with_element_namespace(ElementId::Name(format!("sync-sub:{}", space.space_id).into()), |window| {
+		motion::to("tone", mode_color, tone_mv, Travel::Tone, window, cx)
+	});
+	let sub_row = div().pl(sub_pl).child(Words::new(mode_text, Role::Ui, sub_color).named(PAGE, &format!("mode-{}", space.space_id)).italic().wraps());
+	let has_size_col = space.items.iter().any(|i| i.kind == SyncItemKind::WaitingApproval && !i.size_label.is_empty());
+	let file_rows: Vec<AnyElement> = space.items.iter().map(|item| file_row(&space.space_id, item, has_size_col, view, window, cx)).collect();
 	let files_list = (!file_rows.is_empty()).then(|| v_flex().mx(px(-8.)).pt(px(4.)).gap(px(2.)).children(file_rows));
 
 	let card = space_card_shell(cx)
@@ -277,9 +283,9 @@ fn no_files_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, cx: &A
 		.flex_1()
 		.min_w_0()
 		.items_center()
-		.gap(px(10.))
+		.gap(px(8.))
 		.child(square(color_index, cx))
-		.child(div().min_w_0().child(Words::new(space.space_name.clone(), Role::Ui, bar.muted).named(PAGE, &format!("name-{}", space.space_id)).cut()));
+		.child(div().min_w_0().child(Words::new(space.space_name.clone(), Role::Section, bar.muted).named(PAGE, &format!("name-{}", space.space_id)).cut()));
 
 	let frame_add = view.frame.clone();
 	let id_add = space.space_id.clone();
@@ -321,7 +327,7 @@ fn no_files_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, cx: &A
 	)
 }
 
-fn file_row(space_id: &str, item: &SyncFileItem, view: &SyncDialogView<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn file_row(space_id: &str, item: &SyncFileItem, has_size_col: bool, view: &SyncDialogView<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (bar, ink_mv) = {
 		let look = cx.look();
 		(look.tokens.bar, look.moves.hover.enter)
@@ -337,12 +343,11 @@ fn file_row(space_id: &str, item: &SyncFileItem, view: &SyncDialogView<'_>, wind
 		SyncItemKind::WaitingApproval => ("Waiting for facts", bar.muted),
 	};
 
-	let size_el = (item.kind == SyncItemKind::WaitingApproval && !item.size_label.is_empty()).then(|| {
-		h_flex()
-			.min_w(px(SIZE_COL_W))
-			.flex_none()
-			.justify_end()
-			.child(Words::new(item.size_label.clone(), Role::Count, bar.muted).named(PAGE, &format!("size-{}", item.file_id)))
+	let size_el = has_size_col.then(|| {
+		let label = (item.kind == SyncItemKind::WaitingApproval && !item.size_label.is_empty()).then(|| {
+			Words::new(item.size_label.clone(), Role::Count, bar.muted).named(PAGE, &format!("size-{}", item.file_id))
+		});
+		h_flex().min_w(px(SIZE_COL_W)).flex_none().justify_end().children(label)
 	});
 
 	let cb_ns = ElementId::Name(format!("sync-cb:file:{space_id}:{}", item.file_id).into());

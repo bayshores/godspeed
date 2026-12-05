@@ -142,20 +142,22 @@ fn dialog_footer(
 	let bar = cx.look().tokens.bar;
 	let disabled = view.busy || view.scanning || selected_count == 0;
 
-	let tokens_suffix = if selected_tokens > 0 {
-		let k = ((selected_tokens + 500) / 1_000).max(1);
-		format!(", ~{k}k tokens")
-	} else {
-		String::new()
-	};
 	let note: SharedString = if selected_count == 0 {
 		"No files selected".into()
-	} else if selected_spaces == 1 {
-		let fw = if selected_count == 1 { "file" } else { "files" };
-		format!("{selected_count} {fw} selected{tokens_suffix}").into()
 	} else {
-		let fw = if selected_count == 1 { "file" } else { "files" };
-		format!("{selected_count} {fw} selected across {selected_spaces} spaces{tokens_suffix}").into()
+		let scope = if selected_spaces > 1 {
+			format!("{selected_count} selected across {selected_spaces} spaces")
+		} else {
+			format!("{selected_count} selected")
+		};
+		if selected_waiting > 0 && selected_tokens > 0 {
+			let k = ((selected_tokens + 500) / 1_000).max(1);
+			format!("{scope}, 0 tokens searchable, ~{k}k to build").into()
+		} else if selected_waiting > 0 {
+			format!("{scope}, 0 tokens searchable").into()
+		} else {
+			format!("{scope} to retry").into()
+		}
 	};
 
 	let keep_btn = (selected_waiting > 0).then(|| {
@@ -168,13 +170,13 @@ fn dialog_footer(
 	});
 
 	let sync_label: SharedString = if view.busy {
-		"Syncing...".into()
+		"Applying...".into()
 	} else if selected_count == 0 {
-		"Sync selected".into()
+		"Build facts".into()
 	} else if selected_waiting == 0 {
 		format!("Retry {selected_count}").into()
 	} else {
-		format!("Sync {selected_count}").into()
+		format!("Build facts ({selected_count})").into()
 	};
 
 	let frame = view.frame.clone();
@@ -191,7 +193,7 @@ fn dialog_footer(
 		.justify_between()
 		.gap(px(12.))
 		.child(Words::new(note, Role::Ui, bar.muted).named(PAGE, "foot-note").italic())
-		.child(h_flex().flex_none().items_center().gap(px(8.)).children(keep_btn).child(sync_btn))
+		.child(h_flex().flex_none().ml_auto().items_center().gap(px(8.)).children(keep_btn).child(sync_btn))
 		.into_any_element()
 }
 

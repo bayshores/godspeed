@@ -10,6 +10,7 @@
 
 pub mod citations;
 pub mod deadline_requests;
+pub mod file_links;
 pub mod gaps;
 pub mod proposals;
 pub mod space_actions;

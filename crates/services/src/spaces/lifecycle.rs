@@ -110,6 +110,7 @@ async fn run_delete_space(app: &Arc<App>, id: &str) -> SpaceOutcome<Vec<String>>
 	app.search.forget_space_search(id);
 	app.spaces.folder_scans.lock().remove(id);
 	app.spaces.seen_files.lock().remove(id);
+	app.spaces.file_links.lock().remove(id);
 	super::folder_watch::sync_folder_watchers(app);
 	Ok(lesson_ids)
 }

@@ -44,7 +44,7 @@ pub(crate) fn cosine_ranking(query: &[f32], vectors: &[f32], dims: usize, n: usi
 }
 
 /// Normalized vectors' dot product is their cosine.
-fn dot(a: &[f32], b: &[f32]) -> f64 {
+pub(crate) fn dot(a: &[f32], b: &[f32]) -> f64 {
 	a.iter().zip(b).fold(0f64, |sum, (x, y)| sum + f64::from(*x) * f64::from(*y))
 }
 

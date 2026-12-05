@@ -16,21 +16,22 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, point, px};
 use gs_base::events::EventKind;
 use gs_core::spaces::file_state::FileKind;
+use gs_json::Json;
 
 use crate::later::update_later;
 use crate::bridge;
 use crate::frame::{Frame, keep_later};
-use crate::view_state::{files_collapsed_key, files_view_key, kept_names, names_kept};
-use gs_json::Json;
+use crate::view_state::{files_collapsed_key, files_new_dismissed_key, files_view_key, kept_names, names_kept};
 use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::kit::files_tab::model::{FULL_LINE, FileConfirm, FilesViewMode, RowPick, grouped_and_filtered, keep_listed, pick_of, toggle_pick};
+use crate::motion::moment::Moment;
 use crate::pages::files_cache::FilesRenderCache;
 use crate::pages::files_state::TreeBrowseState;
 use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::files::{FilePreviewData, PreviewTarget, SearchFilesResult, SpaceFile, SpaceFilesData, SpaceTreeData};
 use crate::records::files_ops::{
-	build_facts_now, copy_paths_into_space, decide_waiting_files_now, link_folder_now, read_space_files, read_space_tree, remove_file_now, retry_file_now, search_inside_files, set_kind_now, trash_entry_now, unlink_folder_now,
+	build_facts_now, copy_paths_into_space, decide_waiting_files_now, link_folder_now, read_space_files, read_space_tree, remove_file_now, retry_file_now, set_kind_now, trash_entry_now, unlink_folder_now,
 };
 
 const FILE_EVENTS: &[EventKind] = &[
@@ -45,6 +46,7 @@ const FILE_EVENTS: &[EventKind] = &[
 pub(crate) struct FilesPage {
 	pub(super) app: Option<Arc<gs_services::App>>,
 	pub(crate) frame: WeakEntity<Frame>,
+	pub(super) window: AnyWindowHandle,
 	pub(crate) space_id: Option<SharedString>,
 	active: bool,
 	pub(crate) record: Read<Rc<SpaceFilesData>>,
@@ -60,7 +62,12 @@ pub(crate) struct FilesPage {
 	pub(crate) collapsed: HashSet<SharedString>,
 	/// Set for a new space until its kept view and folded groups are read.
 	kept_unread: bool,
+	pub(crate) new_dismissed_at: Option<String>,
+	pub(crate) new_leaving: Option<Moment>,
+	pub(crate) show_all_new: bool,
 	pub(crate) show_all_recent: bool,
+	pub(crate) highlighted_file: Option<SharedString>,
+	pub(super) pending_jump_file: Option<SharedString>,
 	pub(crate) picking: bool,
 	pub(crate) picked: Vec<SharedString>,
 	pub(crate) study_error: Option<SharedString>,
@@ -83,10 +90,12 @@ pub(crate) struct FilesPage {
 	_read_tree: Task<()>,
 	pub(super) _read_preview: Task<()>,
 	pub(super) _read_pdf_page: Task<()>,
-	_search_task: Task<()>,
+	pub(super) _search_task: Task<()>,
 	_mutate: Task<()>,
 	_picker: Task<()>,
 	_minute: Task<()>,
+	pub(super) _highlight: Task<()>,
+	pub(super) _dismiss_new: Task<()>,
 	_subs: Vec<Subscription>,
 }
 
@@ -114,6 +123,7 @@ impl FilesPage {
 		Self {
 			app,
 			frame,
+			window: window.window_handle(),
 			space_id: None,
 			active: false,
 			record: Read::Waiting { since },
@@ -127,7 +137,12 @@ impl FilesPage {
 			finding: false,
 			collapsed: HashSet::new(),
 			kept_unread: false,
+			new_dismissed_at: None,
+			new_leaving: None,
+			show_all_new: false,
 			show_all_recent: false,
+			highlighted_file: None,
+			pending_jump_file: None,
 			picking: false,
 			picked: Vec::new(),
 			study_error: None,
@@ -154,6 +169,8 @@ impl FilesPage {
 			_mutate: Task::ready(()),
 			_picker: Task::ready(()),
 			_minute: Task::ready(()),
+			_highlight: Task::ready(()),
+			_dismiss_new: Task::ready(()),
 			_subs: vec![find_sub, edit_sub],
 		}
 	}
@@ -177,6 +194,13 @@ impl FilesPage {
 		update_later(window, self.find_input.clone(), cx, |input, window, cx| input.set_value("", window, cx));
 		self.collapsed.clear();
 		self.kept_unread = true;
+		self.new_dismissed_at = None;
+		self.new_leaving = None;
+		self._dismiss_new = Task::ready(());
+		self.show_all_new = false;
+		self.highlighted_file = None;
+		self._highlight = Task::ready(());
+		self.pending_jump_file = None;
 		self.picking = false;
 		self.picked.clear();
 		self.study_error = None;
@@ -213,6 +237,8 @@ impl FilesPage {
 		self._read_tree = Task::ready(());
 		self._read_preview = Task::ready(());
 		self._read_pdf_page = Task::ready(());
+		self.new_leaving = None;
+		self._dismiss_new = Task::ready(());
 		self.browse.confirm = None;
 	}
 
@@ -223,18 +249,25 @@ impl FilesPage {
 			if page.space_id.as_ref() != Some(&space_id) {
 				return;
 			}
-			match result.and_then(|r| r) {
+			let ready = match result.and_then(|r| r) {
 				Ok(data) => {
 					page.read_kept(&space_id, cx);
 					page.prune_picks(&data.files);
 					page.record = Read::Ready(Rc::new(data));
+					true
 				}
 				Err(why) => {
 					eprintln!("[files] couldn't load space files for {space_id}: {why}");
 					page.record = Read::Failed(why);
+					false
 				}
-			}
+			};
 			page.record_version = page.record_version.wrapping_add(1);
+			if ready && (page.view_mode != FilesViewMode::Folders || page.tree.ready().is_some())
+				&& let Some(target_id) = page.pending_jump_file.take()
+			{
+				page.jump_to_file(target_id, cx);
+			}
 			cx.notify();
 		});
 	}
@@ -246,17 +279,24 @@ impl FilesPage {
 			if page.space_id.as_ref() != Some(&space_id) {
 				return;
 			}
-			match result.and_then(|r| r) {
+			let ready = match result.and_then(|r| r) {
 				Ok(tree) => {
 					page.browse.read_kept(&page.frame, &space_id, cx);
 					page.tree = Read::Ready(Rc::new(tree));
+					true
 				}
 				Err(why) => {
 					eprintln!("[files] couldn't load folder tree for {space_id}: {why}");
 					page.tree = Read::Failed(why);
+					false
 				}
-			}
+			};
 			page.tree_version = page.tree_version.wrapping_add(1);
+			if ready && page.view_mode == FilesViewMode::Folders
+				&& let Some(target_id) = page.pending_jump_file.take()
+			{
+				page.jump_to_file(target_id, cx);
+			}
 			cx.notify();
 		});
 	}
@@ -336,6 +376,7 @@ impl FilesPage {
 		let view = frame.read(cx).view_state();
 		self.view_mode = if view.kept(&files_view_key(space)).and_then(Json::as_str) == Some("folders") { FilesViewMode::Folders } else { FilesViewMode::Groups };
 		self.collapsed = kept_names(view, &files_collapsed_key(space)).into_iter().collect();
+		self.new_dismissed_at = view.kept(&files_new_dismissed_key(space)).and_then(Json::as_str).map(str::to_owned);
 	}
 
 	pub(crate) fn toggle_group(&mut self, key: SharedString, cx: &mut Context<Self>) {
@@ -392,31 +433,6 @@ impl FilesPage {
 		if let Some(frame) = self.frame.upgrade() {
 			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.start_files_lesson(space, ids, None, cx)));
 		}
-	}
-
-	pub(crate) fn search_inside_now(&mut self, cx: &mut Context<Self>) {
-		let query = self.find_query.trim().to_owned();
-		if query.is_empty() {
-			return;
-		}
-		let (Some(app), Some(space_id)) = (self.app.clone(), self.space_id.clone()) else {
-			self.search_inside = Some(Read::Ready(SearchFilesResult { query: query.into(), summary: "Search inside files runs against indexed files in live sessions.".into(), hits: Vec::new() }));
-			cx.notify();
-			return;
-		};
-		self.search_inside = Some(Read::Waiting { since: cx.background_executor().now() });
-		cx.notify();
-		let space = space_id.to_string();
-		self._search_task = bridge::run(cx, "search-files", async move { search_inside_files(&app, &space, &query).await }, move |page, result, cx| {
-			if page.space_id.as_ref() != Some(&space_id) {
-				return;
-			}
-			page.search_inside = Some(match result.and_then(|r| r) {
-				Ok(found) => Read::Ready(found),
-				Err(why) => Read::Failed(why),
-			});
-			cx.notify();
-		});
 	}
 
 	pub(crate) fn pick_files_to_add(&mut self, cx: &mut Context<Self>) {
@@ -480,12 +496,7 @@ impl FilesPage {
 
 	pub(crate) fn decide_waiting(&mut self, extract: bool, cx: &mut Context<Self>) {
 		let (Some(app), Some(space_id)) = (self.app.clone(), self.space_id.clone()) else { return };
-		let ids: Vec<String> = self
-			.record
-			.ready()
-			.and_then(|r| r.waiting_proposal.as_ref())
-			.map(|p| p.files.iter().map(|f| f.id.to_string()).collect())
-			.unwrap_or_default();
+		let ids = self.record.ready().map(|r| r.waiting_file_ids()).unwrap_or_default();
 		if ids.is_empty() {
 			return;
 		}

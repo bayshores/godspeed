@@ -133,7 +133,9 @@ impl<K> Modal<K> {
 }
 
 pub(crate) fn width(most: Pixels, window: &Window, cx: &App) -> Pixels {
-	most.min(window.viewport_size().width - cx.look().tokens.dialog.margin * 2.)
+	let tokens = &cx.look().tokens;
+	let side = tokens.dialog.margin.max(tokens.size.strip_w + px(8.));
+	most.min((window.viewport_size().width - side * 2.).max(px(280.)))
 }
 
 pub(crate) struct Card {

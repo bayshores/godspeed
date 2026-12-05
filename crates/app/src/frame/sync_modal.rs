@@ -169,7 +169,10 @@ impl Frame {
 				}
 			}
 		}
-		let total = retries.len() + extract.len() + keep_searchable.len();
+		let n_extract = extract.len();
+		let n_keep = keep_searchable.len();
+		let n_retry = retries.len();
+		let total = n_retry + n_extract + n_keep;
 		if total == 0 {
 			return;
 		}
@@ -193,8 +196,8 @@ impl Frame {
 							frame.sync.home_band_dismissed = None;
 							frame.feed.update(cx, |feed, cx| feed.reload_sync(cx));
 							update_later(frame.window, cx.entity(), cx, |frame, window, cx| frame.close_sync_dialog(window, cx));
-							let word = if total == 1 { "file" } else { "files" };
-							frame.notify_notice(NoticeSpec { space_color: None, words: format!("Synced {total} {word}.").into(), error: false, undo: None }, cx);
+							let notice = sync_applied_notice(n_extract, n_keep, n_retry);
+							frame.notify_notice(NoticeSpec { space_color: None, words: notice, error: false, undo: None }, cx);
 						}
 						Err(why) => {
 							if let Some(modal) = &mut frame.sync.modal {
@@ -334,5 +337,42 @@ impl Frame {
 			window,
 			cx,
 		))
+	}
+}
+
+fn file_noun(n: usize) -> &'static str {
+	if n == 1 { "file" } else { "files" }
+}
+
+/// Accurate toast text matching what the user actually chose in the Sync modal.
+fn sync_applied_notice(extracted: usize, kept_searchable: usize, retried: usize) -> SharedString {
+	let mut parts = Vec::new();
+	if kept_searchable > 0 {
+		parts.push(format!("Kept {kept_searchable} {} searchable", file_noun(kept_searchable)));
+	}
+	if extracted > 0 {
+		parts.push(format!("Building facts for {extracted} {}", file_noun(extracted)));
+	}
+	if retried > 0 {
+		parts.push(format!("Retrying {retried} {}", file_noun(retried)));
+	}
+	if parts.is_empty() {
+		return "Files updated.".into();
+	}
+	format!("{}.", parts.join(", ")).into()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::sync_applied_notice;
+
+	#[test]
+	fn sync_applied_notice_reports_exact_action_taken() {
+		assert_eq!(sync_applied_notice(0, 1, 0), "Kept 1 file searchable.");
+		assert_eq!(sync_applied_notice(0, 10, 0), "Kept 10 files searchable.");
+		assert_eq!(sync_applied_notice(3, 0, 0), "Building facts for 3 files.");
+		assert_eq!(sync_applied_notice(0, 0, 2), "Retrying 2 files.");
+		assert_eq!(sync_applied_notice(2, 0, 1), "Building facts for 2 files, Retrying 1 file.");
+		assert_eq!(sync_applied_notice(0, 4, 1), "Kept 4 files searchable, Retrying 1 file.");
 	}
 }

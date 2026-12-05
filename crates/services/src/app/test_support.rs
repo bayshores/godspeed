@@ -53,6 +53,23 @@ fn app_on(root: &Path, shell: Option<ShellLink>) -> Arc<App> {
 	App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.join("res")), shell)
 }
 
+/// The folder the search model loads from: the repo root (which holds `models/`), or on Linux a
+/// scratch folder symlinking `models/` and `.stage/libonnxruntime.so`.
+#[cfg(not(target_os = "linux"))]
+pub fn search_resources(_root: &Path, repo: &Path) -> PathBuf {
+	repo.to_owned()
+}
+
+/// The folder the search model loads from: on Linux, links `models/` and `.stage/libonnxruntime.so`.
+#[cfg(target_os = "linux")]
+pub fn search_resources(root: &Path, repo: &Path) -> PathBuf {
+	use std::os::unix::fs::symlink;
+	std::fs::create_dir_all(root.join("res")).expect("the scratch res folder is writable");
+	symlink(repo.join("models"), root.join("res/models")).expect("models symlink succeeds");
+	symlink(repo.join(".stage/libonnxruntime.so"), root.join("res/libonnxruntime.so")).expect("onnx symlink succeeds");
+	root.join("res")
+}
+
 /// Hands each line the server writes to the shell to the test.
 struct Lines(mpsc::UnboundedSender<Vec<u8>>);
 

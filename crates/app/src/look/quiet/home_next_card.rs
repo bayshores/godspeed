@@ -23,7 +23,7 @@ use crate::pages::home::{Card, HomeModel};
 use crate::pages::home_next::{Starter, StarterAction};
 
 /// The count block's width beside the words; a card narrower than `CARD_STRIP_BELOW` puts it above them as a strip.
-const COUNT_BLOCK_W: f32 = 208.;
+pub(super) const COUNT_BLOCK_W: f32 = 208.;
 pub(super) const CARD_STRIP_BELOW: Pixels = px(720.);
 
 fn count_parts(detail: &str) -> (&str, &str) {

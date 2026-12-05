@@ -9,12 +9,14 @@ use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use gs_base::events::EventKind;
+use gs_core::spaces::file_state::{FileKind, FileStatus};
 use gs_core::study::Tally;
 use gs_core::study::progress::TopicStatus;
 use gs_json::{Json, json};
 use gs_services::graph::extraction::{NotesImportInput, extraction};
 use gs_services::graph::graph::{delete_graph_node, graph_view};
 use gs_services::graph::progress::progress_for;
+use gs_services::spaces::file_links::space_file_links;
 use gs_services::spaces::space_card::space_file_path;
 use gs_services::vault::{space_vault_notes, vault_status};
 
@@ -100,6 +102,15 @@ pub(crate) struct GraphSnapshotView {
 	pub(crate) file_sources: HashMap<String, String>,
 }
 
+/// One space file linked to a Knowledge Graph topic (from extracted facts or local 0-token matching).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GraphTopicFile {
+	pub(crate) file_id: SharedString,
+	pub(crate) file_name: SharedString,
+	pub(crate) from_facts: bool,
+	pub(crate) can_build_facts: bool,
+}
+
 /// Complete read model for the Graph page of one scope.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct GraphData {
@@ -115,6 +126,8 @@ pub(crate) struct GraphData {
 	pub(crate) topic_notes: HashMap<SharedString, SharedString>,
 	/// True when the linked notes folder is an Obsidian vault.
 	pub(crate) vault_obsidian: bool,
+	/// Topic id -> linked files (locally matched searchable files and extracted sources).
+	pub(crate) topic_files: HashMap<SharedString, Vec<GraphTopicFile>>,
 }
 
 /// Outcome of deleting one or more graph nodes sequentially.
@@ -245,6 +258,7 @@ pub(crate) fn parse_graph_data(scope: Option<SharedString>, progress: &Json, sna
 		snapshot: snapshot.map(parse_graph_snapshot),
 		topic_notes: HashMap::new(),
 		vault_obsidian: false,
+		topic_files: HashMap::new(),
 	}
 }
 
@@ -263,8 +277,48 @@ pub(crate) fn load_graph_data(app: &Arc<gs_services::App>, scope: Option<&str>) 
 		let (topic_notes, vault_obsidian) = load_topic_notes(app, space_id);
 		data.topic_notes = topic_notes;
 		data.vault_obsidian = vault_obsidian;
+		data.topic_files = load_topic_files(app, space_id);
 	}
 	Ok(data)
+}
+
+fn load_topic_files(app: &gs_services::App, space_id: &str) -> HashMap<SharedString, Vec<GraphTopicFile>> {
+	let Some(space) = app.stores.spaces.get_space(space_id) else {
+		return HashMap::new();
+	};
+	let by_id: HashMap<&str, (&str, bool)> = space["files"]
+		.items()
+		.iter()
+		.filter_map(|f| {
+			let id = f["id"].as_str()?;
+			let name = f["name"].as_str()?;
+			let kind = FileKind::of(f);
+			let status = FileStatus::of(f);
+			let skipped = f["factsSkipped"].as_bool() == Some(true);
+			let can_build = kind.zip(status).is_some_and(|(k, s)| super::files::can_build_facts_of(k, s, skipped));
+			Some((id, (name, can_build)))
+		})
+		.collect();
+	let links = space_file_links(app, space_id);
+	links
+		.topic_files
+		.iter()
+		.filter_map(|(tid, files)| {
+			let items: Vec<GraphTopicFile> = files
+				.iter()
+				.filter_map(|link| {
+					let &(name, can_build) = by_id.get(link.file_id.as_str())?;
+					Some(GraphTopicFile {
+						file_id: SharedString::from(link.file_id.clone()),
+						file_name: SharedString::from(name.to_owned()),
+						from_facts: link.from_facts,
+						can_build_facts: can_build,
+					})
+				})
+				.collect();
+			(!items.is_empty()).then(|| (SharedString::from(tid.clone()), items))
+		})
+		.collect()
 }
 
 /// Reads saved custom normalized cluster positions for `scope` from `layout.json`.

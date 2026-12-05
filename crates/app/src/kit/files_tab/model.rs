@@ -21,6 +21,8 @@ pub(crate) const FULL_LINE: &str = "A lesson takes 8 files at most.";
 
 /// How many recent changes show before "Show N more".
 pub(crate) const FIRST_RECENT_SHOWN: usize = 8;
+/// How many new files show in the pinned top "New files" card before "Show N more".
+pub(crate) const FIRST_NEW_SHOWN: usize = 6;
 
 /// Saved pane width keys in `view_state`.
 pub(crate) const SPLIT_WIDTH_KEY: &str = "files-split";
@@ -121,8 +123,14 @@ pub(crate) fn file_browser_name() -> &'static str {
 pub(crate) fn file_state(file: &SpaceFile, coverage: Option<FileCoverage>) -> FileRowState {
 	match file.status {
 		FileStatus::Extracting => FileRowState::Building,
-		FileStatus::Pending => if file.kind == FileKind::Study { FileRowState::Waiting("Waiting") } else { FileRowState::None },
-		FileStatus::WaitingApproval => if file.kind == FileKind::Study { FileRowState::Waiting("Searchable, waiting") } else { FileRowState::None },
+		FileStatus::Pending => {
+			if file.kind == FileKind::Study {
+				FileRowState::Waiting(if file.approved_for_facts { "Queued for facts" } else { "Reading file..." })
+			} else {
+				FileRowState::None
+			}
+		}
+		FileStatus::WaitingApproval => if file.kind == FileKind::Study { FileRowState::Waiting("Needs review") } else { FileRowState::None },
 		FileStatus::Failed => FileRowState::Failed { label: "Failed", install: None },
 		FileStatus::NeedsWhisper => FileRowState::Failed { label: "Needs a speech tool", install: Some(SPEECH_TOOL_INSTALL) },
 		FileStatus::Ready => {
@@ -144,7 +152,7 @@ pub(crate) fn file_state(file: &SpaceFile, coverage: Option<FileCoverage>) -> Fi
 }
 
 pub(crate) fn can_build_facts(file: &SpaceFile) -> bool {
-	file.kind == FileKind::Study && (file.status == FileStatus::WaitingApproval || (file.status == FileStatus::Ready && file.facts_skipped))
+	crate::records::files::can_build_facts_of(file.kind, file.status, file.facts_skipped)
 }
 
 pub(crate) fn can_retry(file: &SpaceFile) -> bool {
@@ -445,7 +453,47 @@ pub(crate) fn removed_lately(removed: &[RemovedFile], now_ms: i64) -> Option<Str
 	(count > 0).then(|| format!("{count} removed"))
 }
 
-/// Files added or removed within the recent-change window, newest first.
+/// Newly arrived or waiting-for-review files for the pinned top "New files" sheet, sorted with
+/// waiting-review files first, then newest additions first.
+pub(crate) fn new_files_list(files: &[SpaceFile], dismissed_at: Option<&str>, now_ms: i64) -> Vec<EntryRow> {
+	let pdf_ids: HashSet<&str> = files.iter().map(|f| f.id.as_ref()).collect();
+	let has_tex: HashSet<&str> = files.iter().filter_map(|f| f.pdf_id.as_deref()).collect();
+	let mut picked: Vec<&SpaceFile> = files
+		.iter()
+		.filter(|f| {
+			// Skip paired .tex sources whose PDF is in this space (shown as ".tex" on the PDF row).
+			if let Some(pid) = f.pdf_id.as_deref()
+				&& pdf_ids.contains(pid)
+			{
+				return false;
+			}
+			let needs_review = f.kind == FileKind::Study && f.status == FileStatus::WaitingApproval;
+			if needs_review {
+				return true;
+			}
+			let fresh = (f.found_by_scan || f.origin == FileOrigin::Copied) && is_recent(Some(&f.added_at), now_ms);
+			if !fresh {
+				return false;
+			}
+			dismissed_at.is_none_or(|cut| f.added_at.as_str() > cut)
+		})
+		.collect();
+	picked.sort_by(|a, b| {
+		let rank = |f: &SpaceFile| match (f.kind, f.status) {
+			(FileKind::Study, FileStatus::WaitingApproval) => 0u8,
+			(FileKind::Study, FileStatus::Pending | FileStatus::Extracting) => 1u8,
+			_ => 2u8,
+		};
+		rank(a).cmp(&rank(b)).then_with(|| b.added_at.cmp(&a.added_at)).then_with(|| a.name.cmp(&b.name))
+	});
+	picked
+		.into_iter()
+		.map(|f| EntryRow { ext: file_badge_label(&f.name), has_tex_source: has_tex.contains(f.id.as_ref()), file: f.clone() })
+		.collect()
+}
+
+/// Files added or removed within the recent-change window: Added always before Removed, newest
+/// first within each group so Google Drive removals never hide new additions.
 pub(crate) fn recent_changes(files: &[SpaceFile], removed: &[RemovedFile], now_ms: i64) -> Vec<RecentChange> {
 	let mut out: Vec<RecentChange> = files
 		.iter()
@@ -453,7 +501,7 @@ pub(crate) fn recent_changes(files: &[SpaceFile], removed: &[RemovedFile], now_m
 		.map(|f| RecentChange { removed: false, id: f.id.clone(), name: f.name.clone(), at: f.added_at.clone() })
 		.collect();
 	out.extend(removed.iter().filter(|r| is_recent_change(&r.at, now_ms)).map(|r| RecentChange { removed: true, id: r.id.clone(), name: r.name.clone(), at: r.at.clone() }));
-	out.sort_by(|a, b| b.at.cmp(&a.at));
+	out.sort_by(|a, b| a.removed.cmp(&b.removed).then_with(|| b.at.cmp(&a.at)).then_with(|| a.name.cmp(&b.name)));
 	out
 }
 
@@ -501,5 +549,46 @@ mod tests {
 		let mv = confirm_copy(&FileConfirm::MoveToInfo(pdf), "Prob", &[], &cov);
 		assert!(!mv.danger);
 		assert!(mv.body.contains("Its 6 facts leave the graph."));
+	}
+
+	#[test]
+	fn file_state_distinguishes_reading_queued_needs_review_and_searchable() {
+		let reading = parse_space_file(&json!({ "id": "f1", "name": "a.pdf", "path": "a.pdf", "kind": "study", "origin": "linked", "status": "pending", "addedAt": "2026-12-04T10:00:00Z" }));
+		assert_eq!(file_state(&reading, None), FileRowState::Waiting("Reading file..."));
+
+		let queued = parse_space_file(&json!({ "id": "f2", "name": "b.pdf", "path": "b.pdf", "kind": "study", "origin": "linked", "status": "pending", "approvedForFacts": true, "addedAt": "2026-12-04T10:00:00Z" }));
+		assert_eq!(file_state(&queued, None), FileRowState::Waiting("Queued for facts"));
+
+		let review = parse_space_file(&json!({ "id": "f3", "name": "c.pdf", "path": "c.pdf", "kind": "study", "origin": "linked", "status": "waiting-approval", "addedAt": "2026-12-04T10:00:00Z" }));
+		assert_eq!(file_state(&review, None), FileRowState::Waiting("Needs review"));
+
+		let searchable = parse_space_file(&json!({ "id": "f4", "name": "d.pdf", "path": "d.pdf", "kind": "study", "origin": "linked", "status": "ready", "factsSkipped": true, "addedAt": "2026-12-04T10:00:00Z" }));
+		assert_eq!(file_state(&searchable, None), FileRowState::Transcript("Searchable"));
+	}
+
+	#[test]
+	fn recent_changes_always_puts_added_before_removed() {
+		let now = time::parse_date("2026-12-05T12:00:00Z").unwrap();
+		let added = parse_space_file(&json!({ "id": "f_new", "name": "Day 28 Trees.pdf", "path": "Day 28 Trees.pdf", "kind": "study", "origin": "linked", "status": "ready", "foundByScan": true, "addedAt": "2026-12-04T10:00:00Z" }));
+		let removed = vec![RemovedFile { id: "f_rm".into(), name: "Old Rename.pdf".into(), at: "2026-12-05T11:00:00Z".into() }];
+		let list = recent_changes(&[added], &removed, now);
+		assert_eq!(list.len(), 2);
+		assert!(!list[0].removed && list[0].id.as_ref() == "f_new");
+		assert!(list[1].removed && list[1].id.as_ref() == "f_rm");
+	}
+
+	#[test]
+	fn new_files_list_orders_waiting_review_first_and_respects_dismiss() {
+		let now = time::parse_date("2026-12-05T12:00:00Z").unwrap();
+		let ready_new = parse_space_file(&json!({ "id": "f_ready", "name": "Notes.pdf", "path": "Notes.pdf", "kind": "study", "origin": "linked", "status": "ready", "factsSkipped": true, "foundByScan": true, "addedAt": "2026-12-05T11:00:00Z" }));
+		let waiting = parse_space_file(&json!({ "id": "f_wait", "name": "Graphs.pdf", "path": "Graphs.pdf", "kind": "study", "origin": "linked", "status": "waiting-approval", "foundByScan": true, "addedAt": "2026-12-04T09:00:00Z" }));
+		let list = new_files_list(&[ready_new.clone(), waiting.clone()], None, now);
+		let ids: Vec<&str> = list.iter().map(|r| r.file.id.as_ref()).collect();
+		assert_eq!(ids, ["f_wait", "f_ready"]);
+
+		// Dismissing hides already-ready files up to that timestamp, while waiting-review files stay visible.
+		let after_dismiss = new_files_list(&[ready_new, waiting], Some("2026-12-05T11:00:00Z"), now);
+		let ids_after: Vec<&str> = after_dismiss.iter().map(|r| r.file.id.as_ref()).collect();
+		assert_eq!(ids_after, ["f_wait"]);
 	}
 }

@@ -350,6 +350,11 @@ pub(crate) fn files_seen_key(space_id: &str) -> String {
 	format!("files-seen:{space_id}")
 }
 
+/// The newest file timestamp dismissed from the pinned "New files" sheet on a space's Files tab.
+pub(crate) fn files_new_dismissed_key(space_id: &str) -> String {
+	format!("files-new-dismissed:{space_id}")
+}
+
 pub(crate) fn dock_key(chat_id: &str) -> String {
 	format!("dock:{chat_id}")
 }

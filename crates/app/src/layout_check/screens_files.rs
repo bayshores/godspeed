@@ -23,10 +23,11 @@ use crate::kit::files_tab::model::{DRAWER_WIDTH_KEY, FilesViewMode};
 use crate::kit::{ctl, reg};
 use crate::layout_check::Found;
 use crate::look::compose::Width;
+use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
 use crate::pages::files_state::{PreviewFixture, SelectedNode};
 use crate::pages::{Place, SpacePage};
 use crate::records::files::{
-	FileCoverage, FilePreviewData, FileWork, FolderStatus, PreviewTarget, RemovedFile, SpaceFilesData, SpaceTreeData, TreeDirNode, TreeFileNode, TreeNode, WaitingFileProposal, WaitingFilesProposal, parse_space_file,
+	FileCoverage, FilePreviewData, FileTopicLink, FileWork, FolderStatus, PreviewTarget, RelatedFileLink, RemovedFile, SpaceFilesData, SpaceTreeData, TreeDirNode, TreeFileNode, TreeNode, parse_space_file,
 };
 use crate::records::progress::Count;
 
@@ -52,7 +53,7 @@ fn sample_files_data(now_ms: i64) -> SpaceFilesData {
 			"path": "Lectures/Lecture 2 - Conditional Independence.md",
 			"origin": "linked",
 			"kind": "study",
-			"status": "ready",
+			"status": "waiting-approval",
 			"addedAt": recent,
 			"foundByScan": true
 		})),
@@ -88,16 +89,32 @@ fn sample_files_data(now_ms: i64) -> SpaceFilesData {
 	let removed_files = vec![RemovedFile { id: "f_old".into(), name: "Draft Schedule.txt".into(), at: recent }];
 	let coverage = HashMap::from([
 		(SharedString::from("f_lec1"), FileCoverage { facts: 12, in_lessons: 8 }),
-		(SharedString::from("f_lec2"), FileCoverage { facts: 9, in_lessons: 3 }),
 	]);
 	let work = HashMap::from([(SharedString::from("f_hw1"), FileWork { problems: Count { done: 3, total: 5 }, lesson_id: Some("chat_hw".into()) })]);
-	let waiting_proposal = Some(WaitingFilesProposal {
-		title: "1 new file in Probability".into(),
-		files: vec![WaitingFileProposal { id: "f_lec2".into(), name: "Lecture 2 - Conditional Independence.md".into(), size_label: "4 pages".into() }],
-	});
+	let file_topics = HashMap::from([
+		(SharedString::from("f_lec1"), vec![FileTopicLink { topic_id: "t_bayes".into(), topic_name: "Conditional & Bayes".into() }]),
+		(
+			SharedString::from("f_lec2"),
+			vec![
+				FileTopicLink { topic_id: "t_bayes".into(), topic_name: "Conditional & Bayes".into() },
+				FileTopicLink { topic_id: "t_basics".into(), topic_name: "Probability Basics".into() },
+			],
+		),
+	]);
+	let related_files = HashMap::from([
+		(SharedString::from("f_lec1"), vec![RelatedFileLink { file_id: "f_lec2".into(), file_name: "Lecture 2 - Conditional Independence.md".into() }]),
+		(
+			SharedString::from("f_lec2"),
+			vec![
+				RelatedFileLink { file_id: "f_lec1".into(), file_name: "Lecture 1 - Bayes Rule.pdf".into() },
+				RelatedFileLink { file_id: "f_hw1".into(), file_name: "Homework 1.pdf".into() },
+			],
+		),
+	]);
 	SpaceFilesData {
 		space_id: SPACE_ID.into(),
 		space_name: "Probability".into(),
+		closed: false,
 		linked_folder: Some("/Users/learner/Courses/MATH180".into()),
 		folder_status: FolderStatus { problem: None, checked_at: Some(gs_base::time::iso(now_ms - 120_000)), settling: 0, skipped: None },
 		shortcuts_dir: Some("/Users/learner/godspeed/spaces/Probability".into()),
@@ -105,7 +122,8 @@ fn sample_files_data(now_ms: i64) -> SpaceFilesData {
 		removed_files,
 		coverage,
 		work,
-		waiting_proposal,
+		file_topics,
+		related_files,
 	}
 }
 
@@ -236,6 +254,27 @@ fn check_groups_pick_and_search_across_widths() {
 		let tab_breaches = tab_order::check_reach(&mut cx, window, &frame);
 		assert!(tab_breaches.is_empty(), "Files Groups tab reach at {window_width}:\n{}", tab_breaches.join("\n"));
 
+		// Pinned New files card renders at the top with action keys, and Recent changes Added rows are clickable.
+		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("files:waiting-card")).is_some()).unwrap(), "New files card missing at {window_width}");
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("files", "chg-open-f_lec1")).is_some()).unwrap(), "clickable Recent changes row missing at {window_width}");
+		if window_width == 1500. {
+			headless::picture(&mut cx, window, "files-groups-new-1500");
+			// Click a Recent changes Added row -> highlights that file smoothly and settles at 0 frames at rest.
+			click_in_sight(&mut cx, window, ctl("files", "chg-open-f_lec1"));
+			cx.background_executor.advance_clock(Duration::from_millis(80));
+			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+			assert_eq!(cx.update(|cx| page.read(cx).highlighted_file.clone()).as_deref(), Some("f_lec1"));
+			headless::picture(&mut cx, window, "files-recent-jump-highlight-1500");
+			cx.background_executor.advance_clock(Duration::from_secs(3));
+			cx.run_until_parked();
+			settle(&mut cx, window);
+			assert_eq!(cx.update(|cx| page.read(cx).highlighted_file.clone()), None);
+			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Files jump highlight asks frames at rest");
+		}
+		if window_width == 720. {
+			headless::picture(&mut cx, window, "files-groups-narrow-720");
+		}
+
 		// A file's menu floats off its row; the linked folder card hangs from its word in the bar.
 		if window_width == 1500. {
 			for (popup, region, picture) in [("file-row:f_lec1", "menu:file-row:f_lec1", "files-row-menu-1500"), ("files-linked-folder", "card:files-linked-folder", "linked-folder-card-1500")] {
@@ -271,6 +310,18 @@ fn check_groups_pick_and_search_across_widths() {
 		settle(&mut cx, window);
 		assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("chat_new".into()), "Study from PickedBar did not start files lesson");
 	}
+
+	// Capture Paper light theme screenshot of Files Groups view at 1500px to verify contrast and alignment.
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(now_ms), Place::Space { id: SPACE_ID.into(), page: SpacePage::Files });
+	cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx));
+	let page = cx.update(|cx| frame.read(cx).files().clone());
+	cx.update(|cx| {
+		page.update(cx, |p, cx| p.set_fixture(SPACE_ID.into(), sample_files_data(now_ms), sample_tree_data(), None, cx));
+	});
+	settle(&mut cx, window);
+	let paper_breaches = check_frame_rules(&mut cx, window, Width::Wide, false);
+	assert!(paper_breaches.is_empty(), "Files Groups Paper theme breaches:\n{}", paper_breaches.join("\n"));
+	headless::picture(&mut cx, window, "files-groups-paper-1500");
 }
 
 fn check_folders_split_preview_across_widths() {

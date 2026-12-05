@@ -35,7 +35,7 @@ pub struct FileSeries {
 static DATE: LazyLock<Re> =
 	LazyLock::new(|| Re::new(r"(\d{4})-(\d{2})-(\d{2})|(?<!\d)(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d)", ""));
 
-fn stem(name: &str) -> String {
+pub(super) fn stem(name: &str) -> String {
 	let ext = extension_of(name);
 	if ext.is_empty() { name.to_owned() } else { text::slice16(name, 0, Some(-(text::len16(&ext) as i64))) }
 }

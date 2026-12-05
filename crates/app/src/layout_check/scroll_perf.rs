@@ -281,6 +281,7 @@ fn heavy_files_data(now_ms: i64) -> SpaceFilesData {
 	SpaceFilesData {
 		space_id: FULL.into(),
 		space_name: "Probability".into(),
+		closed: false,
 		linked_folder: Some("/Users/learner/Courses/MATH180".into()),
 		folder_status: FolderStatus { problem: None, checked_at: Some(gs_base::time::iso(now_ms - 120_000)), settling: 0, skipped: None },
 		shortcuts_dir: Some("/Users/learner/godspeed/spaces/Probability".into()),
@@ -288,7 +289,8 @@ fn heavy_files_data(now_ms: i64) -> SpaceFilesData {
 		removed_files: vec![RemovedFile { id: "f_old".into(), name: "Draft Schedule.txt".into(), at: gs_base::time::iso(now_ms - DAY_MS) }],
 		coverage,
 		work,
-		waiting_proposal: None,
+		file_topics: HashMap::new(),
+		related_files: HashMap::new(),
 	}
 }
 

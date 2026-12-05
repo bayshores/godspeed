@@ -258,6 +258,18 @@ impl Frame {
 		}
 	}
 
+	/// Opens `space_id`'s Knowledge Graph and focuses `topic_id` once its graph data is ready.
+	pub(crate) fn open_space_topic(&mut self, space_id: SharedString, topic_id: SharedString, cx: &mut Context<Self>) {
+		self.go(Place::Space { id: space_id, page: SpacePage::Graph }, cx);
+		self.graph.update(cx, |graph, cx| graph.pick_topic_when_ready(topic_id, cx));
+	}
+
+	/// Opens `space_id`'s Files tab and jumps straight to `file_id` once its files load.
+	pub(crate) fn open_space_file(&mut self, space_id: SharedString, file_id: SharedString, cx: &mut Context<Self>) {
+		self.go(Place::Space { id: space_id, page: SpacePage::Files }, cx);
+		self.files.update(cx, |files, cx| files.jump_to_file_when_ready(file_id, cx));
+	}
+
 	/// A topic typed on Study (or tests): creates a real lesson through `gs_services` and opens it.
 	pub(crate) fn study_topic(&mut self, space: Option<SharedString>, topic: String, cx: &mut Context<Self>) {
 		if topic.trim().is_empty() {

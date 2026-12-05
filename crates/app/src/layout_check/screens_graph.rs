@@ -14,9 +14,10 @@ use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::ctl;
+use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
-use crate::records::graph::{GraphAnswer, GraphChainRecord, GraphData, GraphFactRecord, GraphProposition, GraphSnapshotView, GraphTopicLink, GraphTopicRecord};
+use crate::records::graph::{GraphAnswer, GraphChainRecord, GraphData, GraphFactRecord, GraphProposition, GraphSnapshotView, GraphTopicFile, GraphTopicLink, GraphTopicRecord};
 use crate::records::space_study::Outcome;
 
 const SPACE_ID: &str = "spc_prob";
@@ -112,6 +113,13 @@ pub(super) fn populated_graph_fixture() -> GraphData {
 		("src_ch4".to_owned(), "/notes/chapter-04-limits.md".to_owned()),
 	]);
 	let topic_notes = HashMap::from([("t_bayes".into(), "/notes/Probability/Bayes' theorem.md".into())]);
+	let topic_files = HashMap::from([(
+		"t_bayes".into(),
+		vec![
+			GraphTopicFile { file_id: "f_lec1".into(), file_name: "Lecture 1 - Bayes Rule.pdf".into(), from_facts: true, can_build_facts: false },
+			GraphTopicFile { file_id: "f_lec2".into(), file_name: "Lecture 2 - Conditional Independence.md".into(), from_facts: false, can_build_facts: true },
+		],
+	)]);
 	GraphData {
 		scope: Some(SPACE_ID.into()),
 		grouping: false,
@@ -121,6 +129,7 @@ pub(super) fn populated_graph_fixture() -> GraphData {
 		facts,
 		snapshot: Some(GraphSnapshotView { propositions, chains, sessions, file_sources }),
 		topic_notes,
+		topic_files,
 		vault_obsidian: true,
 	}
 }
@@ -147,6 +156,7 @@ pub(super) fn prepare_no_space_graph(cx: &mut HeadlessAppContext, window: AnyWin
 			facts: Vec::new(),
 			snapshot: Some(GraphSnapshotView::default()),
 			topic_notes: HashMap::new(),
+			topic_files: HashMap::new(),
 			vault_obsidian: false,
 		};
 		graph.update(cx, |g, cx| g.set_fixture(None, Read::Ready(empty), cx));
@@ -191,8 +201,22 @@ pub(super) fn graph_screens_and_interactions_pass_at_all_four_widths() {
 		let note_id = ctl("graph", "topic-note-open");
 		let has_note_btn = cx.update_window(window, |_, window, _| window.elements().iter().any(|el| el.path().last() == Some(&note_id))).unwrap();
 		assert!(has_note_btn, "topic pane with a vault note must render the topic-note-open button ({class:?})");
+		let file_chip_id = ctl("graph", "topic-file-chip-0");
+		let build_btn_id = ctl("graph", "topic-build-facts");
+		let (has_file_chip, has_build_btn) = cx
+			.update_window(window, |_, window, _| {
+				let els = window.elements();
+				(els.iter().any(|el| el.path().last() == Some(&file_chip_id)), els.iter().any(|el| el.path().last() == Some(&build_btn_id)))
+			})
+			.unwrap();
+		assert!(has_file_chip, "topic pane with linked files must render topic-file-chip-0 ({class:?})");
+		assert!(has_build_btn, "topic pane with searchable linked files must render topic-build-facts ({class:?})");
 		if (width - 1500.).abs() < 1. {
+			let _ = headless::picture(&mut cx, window, "graph-topic-pane-1500");
 			assert_picked_topic_framed(&mut cx, &frame, "t_bayes", "small-graph-1500");
+		}
+		if (width - 720.).abs() < 1. {
+			let _ = headless::picture(&mut cx, window, "graph-topic-pane-narrow-720");
 		}
 
 		// Open Fact pane from topic moon.
@@ -270,6 +294,17 @@ pub(super) fn graph_screens_and_interactions_pass_at_all_four_widths() {
 		prepare_no_space_graph(&mut cx, window, &frame);
 		check_settled(&mut cx, window, &frame, class, "graph-no-space-empty");
 	}
+
+	// 4. Paper light theme screenshot of Graph topic pane with locally linked files.
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph });
+	cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx));
+	prepare_space_graph(&mut cx, window, &frame);
+	cx.update(|cx| {
+		let graph = frame.read(cx).graph().clone();
+		graph.update(cx, |g, cx| g.pick_topic(Some("t_bayes".into()), cx));
+	});
+	check_settled(&mut cx, window, &frame, crate::look::compose::Width::Wide, "graph-topic-pane-paper");
+	let _ = headless::picture(&mut cx, window, "graph-topic-pane-paper-1500");
 }
 
 #[test]
@@ -382,6 +417,7 @@ fn large_space_graph_fixture() -> GraphData {
 		facts,
 		snapshot: Some(GraphSnapshotView::default()),
 		topic_notes: HashMap::new(),
+		topic_files: HashMap::new(),
 		vault_obsidian: false,
 	}
 }

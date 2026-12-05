@@ -8,6 +8,7 @@ pub(crate) mod drawer;
 pub(crate) mod model;
 pub(crate) mod preview;
 mod preview_body;
+mod row_menu;
 pub(crate) mod rows;
 pub(crate) mod tree;
 mod tree_keys;

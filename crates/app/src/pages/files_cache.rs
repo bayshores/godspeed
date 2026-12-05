@@ -7,16 +7,18 @@ use std::rc::Rc;
 use gpui_kit::SharedString;
 
 use super::files::FilesPage;
-use crate::kit::files_tab::model::{RecentChange, ShownGroup, files_summary, grouped_and_filtered, is_new_folder_file, new_since, recent_changes, removed_lately};
+use crate::kit::files_tab::model::{EntryRow, RecentChange, ShownGroup, files_summary, grouped_and_filtered, is_new_folder_file, new_files_list, new_since, recent_changes, removed_lately};
 use crate::kit::files_tab::tree_model::{FlatTreeRow, all_dir_paths, flatten_visible_tree};
 use crate::records::files::SpaceFile;
 
-/// Minute-bucketed derived values for the Files tab (summary line, recent changes, new-file ids).
+/// Minute-bucketed derived values for the Files tab (summary line, recent changes, new-file ids,
+/// and the pinned "New files" list).
 #[derive(Clone)]
 pub(crate) struct FilesTimedView {
 	pub(crate) summary: SharedString,
 	pub(crate) recent: Rc<Vec<RecentChange>>,
 	pub(crate) new_ids: Rc<HashSet<SharedString>>,
+	pub(crate) new_files: Rc<Vec<EntryRow>>,
 }
 
 /// Cached flattened folder tree rows and directory flags for the Files tab Folders view.
@@ -31,7 +33,7 @@ pub(crate) struct CachedFlatTree {
 pub(super) struct FilesRenderCache {
 	record_version: Option<u64>,
 	groups: Option<(String, Rc<Vec<ShownGroup>>)>,
-	timed: Option<(i64, FilesTimedView)>,
+	timed: Option<(i64, Option<String>, FilesTimedView)>,
 	files_by_id: Option<Rc<HashMap<SharedString, SpaceFile>>>,
 	tree_version: Option<u64>,
 	flat_tree: Option<(HashSet<SharedString>, String, Rc<CachedFlatTree>)>,
@@ -78,8 +80,9 @@ impl FilesPage {
 		let mut cache = self.render_cache.borrow_mut();
 		self.sync_record_cache(&mut cache);
 		let bucket = now_ms / 60_000;
-		if let Some((cached_bucket, view)) = &cache.timed
+		if let Some((cached_bucket, cached_dismiss, view)) = &cache.timed
 			&& *cached_bucket == bucket
+			&& *cached_dismiss == self.new_dismissed_at
 		{
 			return view.clone();
 		}
@@ -100,11 +103,17 @@ impl FilesPage {
 				}
 				let recent = Rc::new(recent_changes(&record.files, &record.removed_files, now_ms));
 				let new_ids = Rc::new(record.files.iter().filter(|f| is_new_folder_file(f, now_ms)).map(|f| f.id.clone()).collect());
-				FilesTimedView { summary: summary_text.into(), recent, new_ids }
+				let new_files = Rc::new(new_files_list(&record.files, self.new_dismissed_at.as_deref(), now_ms));
+				FilesTimedView { summary: summary_text.into(), recent, new_ids, new_files }
 			}
-			None => FilesTimedView { summary: SharedString::default(), recent: Rc::new(Vec::new()), new_ids: Rc::new(HashSet::new()) },
+			None => FilesTimedView {
+				summary: SharedString::default(),
+				recent: Rc::new(Vec::new()),
+				new_ids: Rc::new(HashSet::new()),
+				new_files: Rc::new(Vec::new()),
+			},
 		};
-		cache.timed = Some((bucket, view.clone()));
+		cache.timed = Some((bucket, self.new_dismissed_at.clone(), view.clone()));
 		view
 	}
 
