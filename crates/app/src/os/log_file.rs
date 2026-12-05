@@ -17,6 +17,20 @@ fn folder(data: &Path) -> Option<PathBuf> {
 	data.parent().map(|parent| parent.join("logs"))
 }
 
+/// On Windows release builds (`windows_subsystem = "windows"`), attaches to the parent terminal
+/// console when invoked with `--self-test` or `--measure` so stdout/stderr remain visible.
+pub(crate) fn attach_parent_console_if_available() {
+	#[cfg(windows)]
+	{
+		use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+
+		#[expect(unsafe_code, reason = "AttachConsole is a Win32 FFI call with no safe wrapper")]
+		unsafe {
+			let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+		}
+	}
+}
+
 /// Sends this process's stderr to `main.log` in the log folder beside `data`. When that fails,
 /// stderr stays as it was and the reason is written there, where an app opened from Finder or the
 /// Start menu has no reader, so it is lost.

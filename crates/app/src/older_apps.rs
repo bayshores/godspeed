@@ -7,10 +7,11 @@
 
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use gs_base::config::VERSION;
-use gs_base::fsx;
+use gs_base::{data_lock, fsx};
 
 use crate::os::single_instance;
 use crate::view_state::ViewStateStore;
@@ -19,9 +20,22 @@ pub(crate) const STILL_OPEN: &str = "The old godspeed is still open. Quit it, th
 
 const PID_FILE: &str = "shell.pid";
 
-/// What is in the folder but is no learner data: the search model an older app downloaded, and
-/// the files this app's own single-instance check makes before the backup runs.
-const NOT_DATA: [&str; 3] = ["models", single_instance::SOCKET_FILE, single_instance::MARKER_FILE];
+/// What is in the folder but is no learner data: the search model an older app downloaded, the
+/// OS lock file, and the files this app's own single-instance check makes before the backup runs.
+const NOT_DATA: [&str; 4] = ["models", data_lock::LOCK_FILE, single_instance::SOCKET_FILE, single_instance::MARKER_FILE];
+
+/// Shared counters read by the startup progress window while an older data folder is backed up.
+#[derive(Default)]
+pub(crate) struct BackupProgress {
+	pub(crate) copied: AtomicU64,
+	pub(crate) total: AtomicU64,
+}
+
+impl BackupProgress {
+	pub(crate) fn counts(&self) -> (u64, u64) {
+		(self.copied.load(Ordering::Relaxed), self.total.load(Ordering::Relaxed))
+	}
+}
 
 /// Whether Electron godspeed runs on `data`: its userData is the folder that holds `data`.
 pub(crate) fn electron_running(data: &Path) -> bool {
@@ -43,18 +57,30 @@ fn electron_holds(user_data: &Path) -> bool {
 	lockfile.exists() && std::fs::OpenOptions::new().write(true).open(&lockfile).is_err_and(|err| err.raw_os_error() == Some(SHARING_VIOLATION))
 }
 
-/// Backs `data` up once when no run of this app has used it: `view-state.json` is this app's own
-/// file, so a folder without it was last written by an older app. A failure is logged and the app
-/// opens the folder anyway, as the older apps did.
-pub(crate) fn back_up_before_first_open(data: &Path) {
-	match back_up(data, VERSION) {
+/// Whether `data` was written by an older app and still needs its one-time pre-upgrade backup.
+pub(crate) fn needs_backup(data: &Path) -> bool {
+	needs_backup_for(data, VERSION)
+}
+
+fn needs_backup_for(data: &Path, version: &str) -> bool {
+	let Some(parent) = data.parent() else { return false };
+	if ViewStateStore::path_in(data).exists() || !has_learner_data(data).unwrap_or(false) {
+		return false;
+	}
+	parent.join(format!("data-backup-{version}")).symlink_metadata().is_err()
+}
+
+/// Backs `data` up once when no run of this app has used it, updating `progress` as files copy.
+/// A failure is logged and the app opens the folder anyway, as the older apps did.
+pub(crate) fn back_up_with_progress(data: &Path, progress: &BackupProgress) {
+	match back_up(data, VERSION, Some(progress)) {
 		Ok(Some(done)) => eprintln!("[older-apps] {done}"),
 		Ok(None) => {}
 		Err(err) => eprintln!("[older-apps] could not back up {} before opening it: {err}", data.display()),
 	}
 }
 
-fn back_up(data: &Path, version: &str) -> io::Result<Option<String>> {
+fn back_up(data: &Path, version: &str, progress: Option<&BackupProgress>) -> io::Result<Option<String>> {
 	let Some(parent) = data.parent() else { return Ok(None) };
 	if ViewStateStore::path_in(data).exists() || !has_learner_data(data)? {
 		return Ok(None);
@@ -65,15 +91,40 @@ fn back_up(data: &Path, version: &str) -> io::Result<Option<String>> {
 	}
 	let partial = parent.join(format!("data-backup-{version}.partial"));
 	fsx::remove_leftover(&partial);
-	// A large folder takes seconds (3.2 GB took 16 s on Windows), before any window shows.
+	if let Some(progress) = progress {
+		progress.total.store(count_learner_entries(data), Ordering::Relaxed);
+	}
 	eprintln!("[older-apps] backing up {} to {} before opening it", data.display(), backup.display());
 	let started = Instant::now();
-	let copied = copy_learner_data(data, &partial).and_then(|()| fsx::rename_over(&partial, &backup));
+	let copied = copy_learner_data(data, &partial, progress).and_then(|()| fsx::rename_over(&partial, &backup));
 	if let Err(err) = copied {
 		fsx::remove_leftover(&partial);
 		return Err(err);
 	}
 	Ok(Some(format!("backed up {} to {} in {} ms", data.display(), backup.display(), started.elapsed().as_millis())))
+}
+
+fn count_learner_entries(from: &Path) -> u64 {
+	let Ok(entries) = std::fs::read_dir(from) else { return 0 };
+	let mut total = 0u64;
+	for entry in entries.flatten() {
+		if !is_not_data(&entry) {
+			total = total.saturating_add(count_entry(&entry));
+		}
+	}
+	total
+}
+
+fn count_entry(entry: &std::fs::DirEntry) -> u64 {
+	let Ok(kind) = entry.file_type() else { return 0 };
+	if kind.is_dir() {
+		let Ok(children) = std::fs::read_dir(entry.path()) else { return 0 };
+		children.flatten().map(|child| count_entry(&child)).sum()
+	} else if kind.is_file() || kind.is_symlink() {
+		1
+	} else {
+		0
+	}
 }
 
 fn has_learner_data(dir: &Path) -> io::Result<bool> {
@@ -88,15 +139,35 @@ fn is_not_data(entry: &std::fs::DirEntry) -> bool {
 	NOT_DATA.iter().any(|name| entry.file_name() == *name)
 }
 
-fn copy_learner_data(from: &Path, to: &Path) -> io::Result<()> {
+fn copy_learner_data(from: &Path, to: &Path, progress: Option<&BackupProgress>) -> io::Result<()> {
 	std::fs::create_dir(to)?;
 	for entry in std::fs::read_dir(from)? {
 		let entry = entry?;
 		if !is_not_data(&entry) {
-			fsx::copy_entry(&entry, &to.join(entry.file_name()))?;
+			copy_entry_with_progress(&entry, &to.join(entry.file_name()), progress)?;
 		}
 	}
 	Ok(())
+}
+
+fn copy_entry_with_progress(entry: &std::fs::DirEntry, target: &Path, progress: Option<&BackupProgress>) -> io::Result<()> {
+	let kind = entry.file_type()?;
+	if kind.is_dir() {
+		std::fs::create_dir(target)?;
+		for child in std::fs::read_dir(entry.path())? {
+			let child = child?;
+			copy_entry_with_progress(&child, &target.join(child.file_name()), progress)?;
+		}
+		Ok(())
+	} else {
+		fsx::copy_entry(entry, target)?;
+		if (kind.is_file() || kind.is_symlink())
+			&& let Some(progress) = progress
+		{
+			progress.copied.fetch_add(1, Ordering::Relaxed);
+		}
+		Ok(())
+	}
 }
 
 /// Writes this process's pid to `shell.pid` beside `data`.
@@ -133,7 +204,11 @@ mod tests {
 		fsx::write_text_atomic(&data.join("chats/lesson.json"), "{\"id\":1}").unwrap();
 		fsx::write_text_atomic(&data.join("models/model.onnx"), "big").unwrap();
 
-		assert!(back_up(&data, "9.9.9").unwrap().is_some());
+		let progress = BackupProgress::default();
+		assert!(needs_backup_for(&data, "9.9.9"));
+		assert!(back_up(&data, "9.9.9", Some(&progress)).unwrap().is_some());
+		assert_eq!(progress.counts(), (2, 2));
+		assert!(!needs_backup_for(&data, "9.9.9"));
 		let backup = root.join("data-backup-9.9.9");
 		assert_eq!(std::fs::read_to_string(backup.join("chats/lesson.json")).unwrap(), "{\"id\":1}");
 		assert!(backup.join("settings.json").is_file());
@@ -141,7 +216,7 @@ mod tests {
 		assert!(!root.join("data-backup-9.9.9.partial").exists());
 
 		fsx::write_text_atomic(&data.join("settings.json"), "{\"changed\":true}").unwrap();
-		assert!(back_up(&data, "9.9.9").unwrap().is_none(), "one backup per version");
+		assert!(back_up(&data, "9.9.9", None).unwrap().is_none(), "one backup per version");
 		assert_eq!(std::fs::read_to_string(backup.join("settings.json")).unwrap(), "{}");
 		std::fs::remove_dir_all(root).unwrap();
 	}
@@ -150,14 +225,15 @@ mod tests {
 	fn a_folder_this_app_opened_or_an_empty_one_is_not_backed_up() {
 		let root = temp("skip");
 		let data = root.join("data");
-		assert!(back_up(&data, "9.9.9").unwrap().is_none(), "empty folder");
+		assert!(back_up(&data, "9.9.9", None).unwrap().is_none(), "empty folder");
 		fsx::write_text_atomic(&data.join("app.instance"), "1").unwrap();
+		fsx::write_text_atomic(&data.join(".lock"), "").unwrap();
 		fsx::write_text_atomic(&data.join("models/model.onnx"), "big").unwrap();
-		assert!(back_up(&data, "9.9.9").unwrap().is_none(), "only this app's instance file and the model");
-		assert!(back_up(&root.join("missing"), "9.9.9").unwrap().is_none(), "no folder");
+		assert!(back_up(&data, "9.9.9", None).unwrap().is_none(), "only this app's instance file, lock and the model");
+		assert!(back_up(&root.join("missing"), "9.9.9", None).unwrap().is_none(), "no folder");
 		fsx::write_text_atomic(&data.join("settings.json"), "{}").unwrap();
 		fsx::write_text_atomic(&ViewStateStore::path_in(&data), "{}").unwrap();
-		assert!(back_up(&data, "9.9.9").unwrap().is_none(), "this app's own folder");
+		assert!(back_up(&data, "9.9.9", None).unwrap().is_none(), "this app's own folder");
 		assert!(!root.join("data-backup-9.9.9").exists());
 		std::fs::remove_dir_all(root).unwrap();
 	}

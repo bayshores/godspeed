@@ -134,6 +134,17 @@ fn load_table_dedup(tables: &Mutex<TableCache>, loading: &Mutex<LoadingMap>, bas
 	table
 }
 
+/// Flush a batched passages table to disk after this many file updates so long imports stay
+/// durable without rewriting the whole multi-MB table on every single file.
+const BATCH_FLUSH_EVERY: usize = 8;
+
+#[derive(Default)]
+struct BatchState {
+	depth: usize,
+	pending: usize,
+	dirty: Option<Arc<Table>>,
+}
+
 /// The search model and the per-scope index tables. Keep this constructor's signature. The space
 /// files' methods are in passages.rs, the facts' in facts.rs.
 pub struct Search {
@@ -146,6 +157,8 @@ pub struct Search {
 	loading: Arc<Mutex<LoadingMap>>,
 	/// One writer per table at a time.
 	writers: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
+	/// Per-table batching state that coalesces disk saves during multi-file imports.
+	batches: Mutex<HashMap<PathBuf, BatchState>>,
 }
 
 impl Search {
@@ -157,7 +170,43 @@ impl Search {
 			tables: Arc::new(Mutex::new(TableCache::with_limit(TABLE_CACHE_MAX_BYTES))),
 			loading: Arc::new(Mutex::default()),
 			writers: Mutex::default(),
+			batches: Mutex::default(),
 		}
+	}
+
+	/// Defers per-file disk rewrites for `space_id`'s passage table until `BATCH_FLUSH_EVERY` files
+	/// accumulate or `flush_passage_batch` runs. In-memory searches still see every update at once.
+	pub fn begin_passage_batch(&self, space_id: &str) {
+		let base = self.passages_file(space_id);
+		self.batches.lock().entry(base).or_default().depth += 1;
+	}
+
+	/// Ends a passage indexing batch for `space_id` and persists any coalesced table changes.
+	pub async fn flush_passage_batch(&self, space_id: &str) -> Result<(), String> {
+		let base = self.passages_file(space_id);
+		let writer = self.writer(&base);
+		let _turn = writer.lock().await;
+		let dirty = {
+			let mut map = self.batches.lock();
+			let Some(state) = map.get_mut(&base) else { return Ok(()) };
+			state.depth = state.depth.saturating_sub(1);
+			if state.depth > 0 {
+				return Ok(());
+			}
+			let dirty = state.dirty.take();
+			map.remove(&base);
+			dirty
+		};
+		let Some(table) = dirty else { return Ok(()) };
+		let base_owned = base.clone();
+		let saved = gs_base::tasks::spawn_blocking("search", move || table::save(&base_owned, &table)).await.map_err(|e| {
+			self.drop_cached(&base);
+			e.to_string()
+		})?;
+		saved.map_err(|e| {
+			self.drop_cached(&base);
+			e.to_string()
+		})
 	}
 
 	/// `search/` beside the scope's graph: data/search for "No space", else the space folder's.
@@ -191,6 +240,7 @@ impl Search {
 	/// Forget a cached table (its files stay).
 	pub(crate) fn drop_cached(&self, base: &Path) {
 		self.tables.lock().remove(base);
+		self.batches.lock().remove(base);
 	}
 
 	/// A writer's kept rows and vectors. The cached table is taken apart in place when no search
@@ -219,11 +269,32 @@ impl Search {
 		.map_err(|e| e.to_string())
 	}
 
-	/// Caches the new table before its files are swapped, so no read loads them halfway. A failed
-	/// save forgets it again: the next read loads the old files, which the failed save left whole.
+	fn defer_batch_write(&self, base: &Path, table: &Arc<Table>) -> bool {
+		let mut map = self.batches.lock();
+		if let Some(state) = map.get_mut(base)
+			&& state.depth > 0
+		{
+			state.pending += 1;
+			if state.pending < BATCH_FLUSH_EVERY {
+				state.dirty = Some(table.clone());
+				return true;
+			}
+			state.pending = 0;
+			state.dirty = None;
+		}
+		false
+	}
+
+	/// Caches the new table before its files are swapped, so no read loads them halfway. Inside an
+	/// active batch, defers the disk write until `BATCH_FLUSH_EVERY` files accumulate or the batch
+	/// flushes. A failed save forgets it again: the next read loads the old files, which the failed
+	/// save left whole.
 	pub(crate) fn write_table(&self, base: &Path, table: Table) -> Result<Arc<Table>, String> {
 		let table = Arc::new(table);
 		self.tables.lock().insert(base.to_owned(), table.clone());
+		if self.defer_batch_write(base, &table) {
+			return Ok(table);
+		}
 		table::save(base, &table).map_err(|e| {
 			self.drop_cached(base);
 			e.to_string()
@@ -231,10 +302,14 @@ impl Search {
 		Ok(table)
 	}
 
-	/// Offloads `table::save` (serialization + `sync_all`) to a blocking thread.
+	/// Offloads `table::save` (serialization + `sync_all`) to a blocking thread, honoring any
+	/// active batch deferral on `base`.
 	pub(crate) async fn write_table_async(&self, base: &Path, table: Table) -> Result<Arc<Table>, String> {
 		let table = Arc::new(table);
 		self.tables.lock().insert(base.to_owned(), table.clone());
+		if self.defer_batch_write(base, &table) {
+			return Ok(table);
+		}
 		let (base_owned, saving) = (base.to_owned(), table.clone());
 		let saved = gs_base::tasks::spawn_blocking("search", move || table::save(&base_owned, &saving)).await.map_err(|e| {
 			self.drop_cached(base);
@@ -379,6 +454,24 @@ mod tests {
 			assert!(Arc::ptr_eq(&results[0], other), "all threads share the single loaded Arc");
 		}
 		assert!(loading.lock().is_empty(), "per-path load slot is cleaned up");
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[tokio::test]
+	async fn passage_batch_coalesces_writes_until_flush() {
+		let dir = std::env::temp_dir().join(format!("gs-search-batch-{}", gs_base::ids::uuid()));
+		let s = Search::new(&Paths::new(dir.clone(), dir.clone(), dir.clone(), dir.clone()));
+		let base = s.passages_file("spc_1");
+		s.begin_passage_batch("spc_1");
+		for i in 0..3 {
+			let row = Arc::new(gs_json::json!({ "id": format!("p{i}"), "text": "hello" }));
+			s.write_table(&base, Table::new(vec![row], vec![0.1; DIMS], gs_json::Obj::new())).unwrap();
+		}
+		// Deferred in memory while inside the batch (< BATCH_FLUSH_EVERY writes).
+		assert!(!base.with_extension("json").exists(), "disk write deferred during batch");
+		assert_eq!(s.read_table(&base).rows.len(), 1);
+		s.flush_passage_batch("spc_1").await.unwrap();
+		assert!(base.with_extension("json").exists(), "flush persists coalesced table");
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

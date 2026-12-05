@@ -381,7 +381,7 @@ mod tests {
 		let homework = |id: &str, file: Option<&str>, problems: Json| {
 			let mut d = json!({ "id": id, "kind": "homework", "name": id, "date": "2026-11-20", "fileIds": [], "problems": problems, "done": false });
 			if let Some(file) = file {
-				d.set("assignmentFileId", file);
+				d.try_set("assignmentFileId", file).unwrap();
 			}
 			d
 		};
@@ -416,9 +416,9 @@ mod tests {
 	#[test]
 	fn a_files_problem_list_is_cleaned_like_a_deadlines() {
 		let mut f = file("f1", "copied", "t");
-		f.set("problems", json!([{ "number": "1", "title": "t", "text": "x", "done": true, "extra": 1 }, { "number": 2 }]));
+		f.try_set("problems", json!([{ "number": "1", "title": "t", "text": "x", "done": true, "extra": 1 }, { "number": 2 }])).unwrap();
 		let mut empty = file("f2", "copied", "t");
-		empty.set("problems", json!([{ "number": 2 }]));
+		empty.try_set("problems", json!([{ "number": 2 }])).unwrap();
 		let record = read_space_record(&json!({ "id": "spc_a", "name": "n", "createdAt": "c", "updatedAt": "u", "version": 13, "files": [f, empty] }), 0, || 1).unwrap();
 		assert_eq!(stringify(&record["files"][0]["problems"]), r#"[{"number":"1","title":"t","text":"x","done":true}]"#);
 		assert!(record["files"][1].get("problems").is_none());

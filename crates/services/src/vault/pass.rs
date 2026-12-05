@@ -244,7 +244,7 @@ fn notes_tool(app: &Arc<App>, space_id: &str) -> Arc<dyn Tool> {
 	let (call_app, space) = (app.clone(), space_id.to_owned());
 	let write: WriteVaultNote = Arc::new(move |args: &Json| {
 		let mut args = args.clone();
-		args.set("space_id", space.as_str());
+		args.try_set("space_id", space.as_str())?;
 		write_vault_note(&call_app, &args)
 	});
 	Arc::new(write_vault_note_tool(write))

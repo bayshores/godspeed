@@ -40,7 +40,8 @@ pub struct App {
 	pub misc: app::MiscState,
 	pub mocks: mocks::MocksState,
 	pub plugins: plugins::PluginsState,
-	/// The desktop shell, when it started us (`LH_SHELL=1`): demo checks and window logins go through it.
+	/// In-process handle to the desktop app's shell integrations (notifications, demo/SVG probes,
+	/// window navigation, and macOS menu bar countdown).
 	pub shell: Option<gs_shell_rpc::ShellLink>,
 }
 

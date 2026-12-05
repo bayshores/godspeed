@@ -160,10 +160,12 @@ mod tests {
 					content.retain(|b| b["id"] != call["id"]);
 				}
 				let mut result = tool_result_message(&call, &reply.result, reply.is_error, None);
-				result.set("held", reply.held);
-				result.set("endsTurn", reply.ends_turn);
-				if let Some(release) = &reply.releases {
-					result.set("releases", json!({ "toolCallId": release.id.clone(), "result": release.result.clone().unwrap_or(Json::Null) }));
+				if let Some(obj) = result.as_obj_mut() {
+					obj.insert("held", reply.held);
+					obj.insert("endsTurn", reply.ends_turn);
+					if let Some(release) = &reply.releases {
+						obj.insert("releases", json!({ "toolCallId": release.id.clone(), "result": release.result.clone().unwrap_or(Json::Null) }));
+					}
 				}
 				out.push(result);
 				if reply.ends_turn {

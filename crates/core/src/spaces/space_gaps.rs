@@ -54,9 +54,11 @@ impl Gap {
 	/// What the browser is sent: every word but the teacher's own line.
 	pub fn to_json(&self) -> Json {
 		let mut out = json!({ "spaceId": self.space_id, "key": self.key, "title": self.title, "line": self.line, "answer": self.answer, "close": self.close });
-		for (name, value) in [("kind", &self.kind), ("day", &self.day), ("name", &self.name), ("label", &self.label)] {
-			if let Some(value) = value {
-				out.set(name, json!(value));
+		if let Some(obj) = out.as_obj_mut() {
+			for (name, value) in [("kind", &self.kind), ("day", &self.day), ("name", &self.name), ("label", &self.label)] {
+				if let Some(value) = value {
+					obj.insert(name, json!(value));
+				}
 			}
 		}
 		out

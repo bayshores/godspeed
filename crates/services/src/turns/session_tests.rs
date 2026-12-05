@@ -297,7 +297,7 @@ async fn changed_instructions_roll_over_to_a_new_session() {
 	fx.say("Teach me sets").await;
 	fx.settled().await;
 	let mut stored = fx.record()["agentSession"].clone();
-	stored.set("promptHash", "an older prompt");
+	stored.try_set("promptHash", "an older prompt").unwrap();
 	fx.app.stores.chats.set_agent_session(&fx.chat_id, &stored).unwrap();
 	fx.say("more").await;
 	fx.settled().await;

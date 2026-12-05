@@ -42,26 +42,26 @@ pub fn ask(app: &Arc<App>, space_id: &str, deadline_id: &str, input: AskInput) -
 	let text = trim(&input.text);
 	let attachments = input.attachments.unwrap_or_default();
 	if text.is_empty() && attachments.is_empty() {
-		return refuse(400, "Say what you want to ask or change.");
+		return refuse("Say what you want to ask or change.");
 	}
 	if len16(text) > PROMPT_MAX {
-		return refuse(400, format!("Keep it under {PROMPT_MAX} characters."));
+		return refuse(format!("Keep it under {PROMPT_MAX} characters."));
 	}
 	if attachments.iter().any(|a| !is_pdf_type(&a.mime_type) && !a.mime_type.starts_with("image/")) {
-		return refuse(400, "Send pictures or PDFs.");
+		return refuse("Send pictures or PDFs.");
 	}
 	// One request at a time per sheet: the checks and the start happen under one lock.
 	let _guard = app.locks.lock(LockKey::Space(space_id));
 	let mut ctx = context_for(app, space_id, deadline_id)?;
 	if matches!(ctx.saved, Saved::Newer) {
-		return refuse(409, NEWER);
+		return refuse(NEWER);
 	}
 	if app.cheat_sheets.runs.lock().contains_key(deadline_id) {
-		return refuse(409, BUSY);
+		return refuse(BUSY);
 	}
 	let sheet = sheet_now(app, &ctx)?;
 	if let Some(wrong) = input.region.as_ref().and_then(|r| region_problem(r, sheet["versions"].items())) {
-		return refuse(400, wrong);
+		return refuse(wrong);
 	}
 	let files = keep_files(app, space_id, deadline_id, &attachments)?;
 	let mut message = gs_json::Obj::new();
@@ -85,7 +85,7 @@ pub fn ask(app: &Arc<App>, space_id: &str, deadline_id: &str, input: AskInput) -
 pub fn retry(app: &Arc<App>, space_id: &str, deadline_id: &str) -> Outcome<()> {
 	let _guard = app.locks.lock(LockKey::Space(space_id));
 	let failed = app.cheat_sheets.failed.lock().get(deadline_id).map(|f| f.message_id.clone());
-	let Some(message_id) = failed else { return refuse(409, "Nothing to try again.") };
+	let Some(message_id) = failed else { return refuse("Nothing to try again.") };
 	let ctx = context_for(app, space_id, deadline_id)?;
 	start_run(app, &ctx, &message_id)
 }
@@ -102,7 +102,7 @@ pub fn remove_rule(app: &App, space_id: &str, deadline_id: &str, text: &str) -> 
 	let _guard = app.locks.lock(LockKey::Space(space_id));
 	let ctx = context_for(app, space_id, deadline_id)?;
 	if matches!(ctx.saved, Saved::Newer) {
-		return refuse(409, NEWER);
+		return refuse(NEWER);
 	}
 	let sheet = sheet_now(app, &ctx)?;
 	app.stores.cheat_sheets.write_cheat_sheet(space_id, &without_rule(&sheet, text))?;
@@ -128,19 +128,19 @@ impl Drop for RunEnd {
 fn start_run(app: &Arc<App>, ctx: &Context, message_id: &str) -> Outcome<()> {
 	let id = ctx.deadline.id.clone();
 	if app.cheat_sheets.runs.lock().contains_key(&id) {
-		return refuse(409, BUSY);
+		return refuse(BUSY);
 	}
 	if matches!(ctx.saved, Saved::Newer) {
-		return refuse(409, NEWER);
+		return refuse(NEWER);
 	}
-	let folder = sheet_now(app, ctx).and_then(|sheet| working_folder(app, ctx, &sheet)).map_err(|e| Stop::Refuse(500, format!("Couldn't make the cheat sheet's folder: {e}")))?;
+	let folder = sheet_now(app, ctx).and_then(|sheet| working_folder(app, ctx, &sheet)).map_err(|e| Stop::Refuse(format!("Couldn't make the cheat sheet's folder: {e}")))?;
 	// Saved now, so a retry or a renamed deadline keeps the same folder.
 	if folder.sheet["folder"].as_str() != ctx.saved.folder() {
 		app.stores.cheat_sheets.write_cheat_sheet(&ctx.space_id, &folder.sheet)?;
 	}
 	let messages = folder.sheet["messages"].items();
 	let index = messages.iter().position(|m| m["id"].as_str() == Some(message_id));
-	let Some((index, message)) = index.map(|i| (i, &messages[i])).filter(|(_, m)| m["role"].as_str() == Some("you")) else { return refuse(409, "That message is gone.") };
+	let Some((index, message)) = index.map(|i| (i, &messages[i])).filter(|(_, m)| m["role"].as_str() == Some("you")) else { return refuse("That message is gone.") };
 	let abort = Abort::new();
 	app.cheat_sheets.runs.lock().insert(id.clone(), Running { message_id: message_id.to_owned(), abort: abort.clone() });
 	app.cheat_sheets.failed.lock().remove(&id);

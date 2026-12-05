@@ -49,7 +49,7 @@ pub async fn cheat_sheet_view(app: &App, space_id: &str, deadline_id: &str) -> O
 
 /// The space's Cheat sheets page: each deadline and where its sheet is.
 pub fn space_sheets_view(app: &App, space_id: &str) -> Outcome<Json> {
-	let Some(record) = app.stores.spaces.get_space(space_id) else { return refuse(404, "No such space") };
+	let Some(record) = app.stores.spaces.get_space(space_id) else { return refuse("No such space") };
 	let deadlines: &[Json] = record["deadlines"].items();
 	// A space's own deadline ids are valid sheet ids, so a read can't fail here.
 	let sheet_of = |id: &str| app.stores.cheat_sheets.read_cheat_sheet(space_id, id).ok().flatten();
@@ -80,7 +80,7 @@ pub fn cheat_sheet_file(app: &App, space_id: &str, deadline_id: &str, file: &str
 /// written there as "cheat sheet v<n>.pdf". A sheet made before the learner picked another
 /// godspeed folder so gets its copy in the folder in use.
 pub fn sheet_pdf_file(app: &App, space_id: &str, deadline_id: &str, n: f64) -> Outcome<String> {
-	let gone = || refuse::<String>(404, "No such cheat sheet");
+	let gone = || refuse::<String>("No such cheat sheet");
 	let Saved::Sheet(sheet) = read_saved(app, space_id, deadline_id)? else { return gone() };
 	let version = sheet["versions"].as_arr().and_then(|all| all.iter().find(|v| v["n"].as_f64() == Some(n)));
 	let bytes = version.and_then(|_| cheat_sheet_pdf(app, space_id, deadline_id, n));
@@ -107,10 +107,10 @@ pub fn sheet_pdf_file(app: &App, space_id: &str, deadline_id: &str, n: f64) -> O
 /// sheet version PDF as PNG bytes via `app.pdf`.
 pub async fn render_sheet_page(app: &App, space_id: &str, deadline_id: &str, n: f64, page: u32, crop: Option<[f64; 4]>, width: u32) -> Outcome<Vec<u8>> {
 	if !has_deadline(app, space_id, deadline_id) {
-		return refuse(404, "No such cheat sheet");
+		return refuse("No such cheat sheet");
 	}
 	let Some(path) = app.stores.cheat_sheets.sheet_pdf_path(space_id, deadline_id, n) else {
-		return refuse(404, "No such cheat sheet version");
+		return refuse("No such cheat sheet version");
 	};
 	let page_crop = match crop {
 		Some([left, top, right, bottom]) => PageCrop { left, top, right, bottom },

@@ -25,6 +25,7 @@ mod magnifier;
 mod math;
 mod motion;
 mod older_apps;
+mod older_apps_ui;
 mod os;
 mod pages;
 mod reading;
@@ -47,7 +48,8 @@ use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, QuitMode, Windowin
 
 use crate::frame::{Frame, window as frame_window};
 use crate::kit::icons::AppAssets;
-use crate::start::{Mode, StartOutcome};
+use crate::older_apps::BackupProgress;
+use crate::start::{AcquireOutcome, Mode};
 use crate::updater::UpdaterHandle;
 use crate::view_state::ViewStateStore;
 
@@ -86,8 +88,11 @@ fn bring_or_open_window(app: &Arc<gs_services::App>, updater: &Option<UpdaterHan
 /// The Mac's reopen: the Dock icon clicked while no window shows. Launched with reopen as its first
 /// event (the Dock does so from Show All Windows), the Mac asks before startup has run. Startup
 /// opens the window then, and one built here would have no look to draw with.
-fn reopen(app: &Arc<gs_services::App>, updater: &Option<UpdaterHandle>, cx: &mut App) {
-	if look::started(cx) {
+fn reopen(app: &Arc<Mutex<Option<Arc<gs_services::App>>>>, updater: &Option<UpdaterHandle>, cx: &mut App) {
+	if look::started(cx)
+		&& let Ok(guard) = app.lock()
+		&& let Some(app) = guard.as_ref()
+	{
 		let _ = bring_or_open_window(app, updater, cx);
 	}
 }
@@ -141,7 +146,7 @@ fn watch_single_instance(
 fn install_shown_services(
 	app: &Arc<gs_services::App>,
 	updater: &Option<UpdaterHandle>,
-	shell_rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>>,
+	shell_rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<gs_shell_rpc::ToShell>>,
 	locks: &Arc<RunLocks>,
 	cx: &mut App,
 ) {
@@ -181,16 +186,101 @@ fn install_shown_services(
 	.detach();
 }
 
+struct BootConfig {
+	mode: Mode,
+	installed: bool,
+	started: Instant,
+}
+
+fn finish_boot(
+	boot: BootConfig,
+	paths: gs_base::config::Paths,
+	updater: &Option<UpdaterHandle>,
+	locks: &Arc<RunLocks>,
+	live_app: &Arc<Mutex<Option<Arc<gs_services::App>>>>,
+	cx: &mut App,
+) {
+	let services = start::finish(boot.mode, paths, boot.installed);
+	let app = services.app;
+	let mut shell_rx = services.shell_rx;
+	if let Ok(mut slot) = live_app.lock() {
+		*slot = Some(app.clone());
+	}
+	let opened = open_window(app.clone(), boot.mode, updater.clone(), cx);
+	if boot.mode == Mode::Shown {
+		install_shown_services(&app, updater, &mut shell_rx, locks, cx);
+	}
+	match (opened, boot.mode) {
+		// The first reads land on this thread after this callback returns, so the watch sees them.
+		(Ok((window, frame)), Mode::SelfTest) => self_test::watch(window, &frame, &app, cx),
+		(Ok((window, frame)), Mode::Measure) => self_test::measure::run(window, &frame, boot.started, cx),
+		(Ok(_), Mode::Shown) => {}
+		(Err(why), _) => {
+			if boot.mode == Mode::SelfTest {
+				self_test::fail(&why);
+			}
+			eprintln!("{why}");
+			// AppKit's quit always exits with 0, and a window that never opened is a failure.
+			std::process::exit(1);
+		}
+	}
+}
+
+fn boot_inside_app(
+	boot: BootConfig,
+	paths: gs_base::config::Paths,
+	needs_backup: bool,
+	updater: Option<UpdaterHandle>,
+	locks: Arc<RunLocks>,
+	live_app: Arc<Mutex<Option<Arc<gs_services::App>>>>,
+	cx: &mut App,
+) {
+	gpui_kit::init(cx);
+	kit::keymap::bind(cx);
+	os::menus::bind_menu_keys(cx);
+	if let Err(why) = look::start(cx).and_then(|()| math::register(cx)) {
+		if boot.mode == Mode::SelfTest {
+			self_test::fail(&why);
+		}
+		eprintln!("{why}");
+		std::process::exit(1);
+	}
+	if needs_backup {
+		let progress = Arc::new(BackupProgress::default());
+		let progress_window = older_apps_ui::open_backup_window(progress.clone(), cx).ok();
+		let backup_dir = paths.data.clone();
+		let done = gs_base::tasks::spawn_blocking("older-apps-backup", move || {
+			older_apps::back_up_with_progress(&backup_dir, &progress);
+		});
+		cx.spawn(async move |cx| {
+			let _ = done.await;
+			cx.update(|cx| {
+				finish_boot(boot, paths, &updater, &locks, &live_app, cx);
+				if let Some(handle) = progress_window {
+					let _ = handle.update(cx, |_, window, _| window.remove_window());
+				}
+			});
+		})
+		.detach();
+	} else {
+		finish_boot(boot, paths, &updater, &locks, &live_app, cx);
+	}
+}
+
 fn main() -> ExitCode {
 	// The measure run counts its first frame from here.
 	let started = Instant::now();
 	let mode = match start::args(std::env::args().skip(1)) {
 		Ok(mode) => mode,
 		Err(usage) => {
+			os::log_file::attach_parent_console_if_available();
 			eprintln!("{usage}");
 			return ExitCode::FAILURE;
 		}
 	};
+	if mode != Mode::Shown {
+		os::log_file::attach_parent_console_if_available();
+	}
 	let packaged = start::packaged_resources();
 	// An installed app opened from Finder, the Dock or the Start menu loses its stderr, so it goes to
 	// the log file. Run from a terminal, it keeps printing there, except a Windows release, which has
@@ -206,18 +296,17 @@ fn main() -> ExitCode {
 		}
 	};
 	// Held, with the data folder's lock, until the app quits.
-	let services = match runtime.block_on(start::start(mode, paths, log_to_file, installed)) {
-		Ok(StartOutcome::Ready(services)) => services,
-		Ok(StartOutcome::HandedOff) => return ExitCode::SUCCESS,
+	let owned = match runtime.block_on(start::acquire(mode, paths, log_to_file, installed)) {
+		Ok(AcquireOutcome::Owned(owned)) => *owned,
+		Ok(AcquireOutcome::HandedOff) => return ExitCode::SUCCESS,
 		Err(err) => {
 			eprintln!("{err}");
 			return ExitCode::FAILURE;
 		}
 	};
-	let app = services.app.clone();
-	let mut shell_rx = services.shell_rx;
-	let updater = (mode == Mode::Shown).then(|| UpdaterHandle::start(&app.paths.data));
-	let locks = Arc::new(RunLocks { instance: Mutex::new(services.instance), data_lock: Mutex::new(services.data_lock) });
+	let updater = (mode == Mode::Shown).then(|| UpdaterHandle::start(&owned.paths.data));
+	let locks = Arc::new(RunLocks { instance: Mutex::new(owned.instance), data_lock: Mutex::new(owned.data_lock) });
+	let live_app: Arc<Mutex<Option<Arc<gs_services::App>>>> = Arc::new(Mutex::new(None));
 	// On macOS with native menus installed, closing the window keeps the app running until Quit.
 	let quit_mode = if mode == Mode::Shown && cfg!(target_os = "macos") { QuitMode::Explicit } else { QuitMode::LastWindowClosed };
 	let mut application = gpui_kit::application().with_assets(AppAssets).with_quit_mode(quit_mode);
@@ -229,42 +318,24 @@ fn main() -> ExitCode {
 		application = application.with_windowing(WindowingRequest::Headless);
 	}
 	if mode == Mode::Shown {
-		let reopen_app = app.clone();
+		let reopen_app = live_app.clone();
 		let reopen_updater = updater.clone();
 		application.on_reopen(move |cx| reopen(&reopen_app, &reopen_updater, cx));
 	}
-	let run_locks = locks.clone();
-	let run_updater = updater.clone();
-	application.run(move |cx| {
-		gpui_kit::init(cx);
-		kit::keymap::bind(cx);
-		os::menus::bind_menu_keys(cx);
-		let opened = look::start(cx).and_then(|()| math::register(cx)).and_then(|()| open_window(app.clone(), mode, run_updater.clone(), cx));
-		if mode == Mode::Shown {
-			install_shown_services(&app, &run_updater, &mut shell_rx, &run_locks, cx);
-		}
-		match (opened, mode) {
-			// The first reads land on this thread after this callback returns, so the watch sees them.
-			(Ok((window, frame)), Mode::SelfTest) => self_test::watch(window, &frame, &app, cx),
-			(Ok((window, frame)), Mode::Measure) => self_test::measure::run(window, &frame, started, cx),
-			(Ok(_), Mode::Shown) => {}
-			(Err(why), _) => {
-				if mode == Mode::SelfTest {
-					self_test::fail(&why);
-				}
-				eprintln!("{why}");
-				// AppKit's quit always exits with 0, and a window that never opened is a failure.
-				std::process::exit(1);
-			}
-		}
-	});
+	let (run_locks, run_updater, run_live_app) = (locks.clone(), updater.clone(), live_app.clone());
+	let (run_paths, needs_backup) = (owned.paths, owned.needs_backup);
+	let boot = BootConfig { mode, installed, started };
+	application.run(move |cx| boot_inside_app(boot, run_paths, needs_backup, run_updater, run_locks, run_live_app, cx));
 	// Ensure both `<data>/app.sock` and `<data>/lock` are released on shutdown.
 	locks.release_all();
 	// Tell the services the window closed so any open lesson queues its vault notes pass.
-	runtime.block_on(async {
-		let app = services.app.clone();
-		let _ = gs_base::tasks::spawn_blocking("window close", move || gs_services::app::window_page::set_window_page(&app, None)).await;
-	});
+	if let Ok(slot) = live_app.lock()
+		&& let Some(app) = slot.as_ref().cloned()
+	{
+		runtime.block_on(async {
+			let _ = gs_base::tasks::spawn_blocking("window close", move || gs_services::app::window_page::set_window_page(&app, None)).await;
+		});
+	}
 	ExitCode::SUCCESS
 }
 
@@ -280,7 +351,7 @@ mod tests {
 	fn a_reopen_before_startup_builds_no_window() {
 		let dir = std::env::temp_dir().join(format!("gs-reopen-{}", std::process::id()));
 		let _ = std::fs::remove_dir_all(&dir);
-		let app = Arc::new(gs_services::App::new(Paths::new(dir.clone(), dir.join("godspeed"), dir.join("tmp"), dir.join("res")), None));
+		let app = Arc::new(Mutex::new(Some(gs_services::App::new(Paths::new(dir.clone(), dir.join("godspeed"), dir.join("tmp"), dir.join("res")), None))));
 		// The services' runtime is up before the Mac sends anything.
 		std::sync::LazyLock::force(&records::feed::tests::RUNTIME);
 		let mut cx = headless::bare();

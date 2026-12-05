@@ -70,7 +70,7 @@ The packagers:
 | Packager | Does |
 |---|---|
 | `gpui-package-mac.mjs` | Builds `godspeed.app` (executable `godspeed`, bundle id `com.bayshores.godspeed`, `LSMinimumSystemVersion` 14.0, pdfium in `Contents/Frameworks`). With `APPLE_SIGNING_IDENTITY` it signs the library and the app with the hardened runtime, checks the Electron requirement, sends the app to Apple's notary service (`xcrun notarytool submit --wait`, with `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`) and staples the ticket. Only then does it make the `.app.tar.gz` (with `COPYFILE_DISABLE=1` and `--no-mac-metadata`, since both updaters unpack every entry into the bundle and a `._` file would break its signature), the hand-over zip and the DMG, and signs the DMG. Without an identity the app gets an ad-hoc signature and nothing is notarized. |
-| `gpui-package-win.mjs` | Stages `godspeed.exe`, `models/`, `agent/claude-helper.mjs`, `pdfium.dll` and `icon.ico`, downloads Microsoft's WebView2 bootstrapper (its Authenticode signature must be Microsoft's) and runs `makensis` on `renderNsisScript`'s installer. |
+| `gpui-package-win.mjs` | Stages `godspeed.exe`, `models/`, `agent/claude-helper.exe`, `pdfium.dll` and `icon.ico`, downloads Microsoft's WebView2 bootstrapper (its Authenticode signature must be Microsoft's) and runs `makensis` on `renderNsisScript`'s installer. |
 | `gpui-package-linux.mjs` | Builds an AppDir (`usr/bin/godspeed`, `usr/lib/godspeed/`), checks the glibc floor, builds the `.deb` with `dpkg-deb`, then the AppImage with linuxdeploy and its gtk plugin, which copy in WebKitGTK and every library it needs. |
 
 The checks job runs beside it on each OS, on its own runner, because its builds are debug builds:
@@ -147,8 +147,8 @@ Push tag `v<package.json version>`.
 
 1. `quality` checks the tag matches `package.json`, then runs `npm run check`.
 2. `draft` makes or reuses a **single draft release** with the alpha line, the download table and the notes from `crates/core/src/records/changelog.json`. A version with no notes, a published release or two matching releases fail it. A draft that lost its tag (GitHub lists it as `untagged-...` after the tag is deleted and pushed again) is reused and gets the tag back, since the uploads find the release by its tag.
-3. The four `package` jobs check every secret is set, then build, sign, notarize (Mac), start and check the app, and upload their downloads to the draft. The Mac jobs first import the Developer ID certificate (`MAC_CSC_LINK`) into a keychain the run makes.
-4. The four `checks` jobs run the debug checks beside them: the gpui app's tests and self-test on every system.
+3. The three `package` jobs check every secret is set, then build, sign, notarize (Mac), start and check the app, and upload their downloads to the draft. The Mac job first imports the Developer ID certificate (`MAC_CSC_LINK`) into a keychain the run makes.
+4. The three `checks` jobs run the debug checks beside them: the gpui app's tests and self-test on every system.
 5. `feeds` writes the four feeds from all downloads and uploads them.
 6. `verify` checks the draft, read-only, after `quality`, `checks` and `feeds`.
 

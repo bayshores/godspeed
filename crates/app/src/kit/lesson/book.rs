@@ -1,6 +1,8 @@
 //! The lesson's sheets: their widths, the motion between layouts (`240ms` slide, `220ms` rise), the
 //! reading column's one scroll, and the turn panel over the writing row.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::v_flex;
@@ -16,6 +18,7 @@ use super::turn::{TurnParts, above, stuck};
 use super::wait::{WaitShow, wait_block};
 use crate::derive::lesson_layout::{SHEETS_GAP, problem_card_w};
 use crate::kit::corner_room;
+use crate::kit::cull::{BlockHeightCache, ViewportBand, ViewportSlot, plan_viewport};
 use crate::kit::demo_card::demo_block;
 use crate::kit::reg;
 use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades, with_edge_fades_past};
@@ -226,46 +229,121 @@ pub(crate) fn turn_panel(parts: &TurnParts, window: &mut Window, cx: &mut App) -
 	v_flex().id(reg("lesson:turn")).w_full().min_h_0().gap(px(20.)).children(above).children(stuck).child(foot).test_support().into_any_element()
 }
 
+/// Culling threshold for long lesson reading columns; short lessons render all blocks directly.
+const CULL_BLOCKS_OVER: usize = 24;
+const BLOCK_CULL_OVERSCAN: f32 = 600.0;
+
+fn estimated_block_height(block: &Block) -> f32 {
+	match block {
+		Block::Passage { .. } => 180.0,
+		Block::Figure(_) | Block::Visual(_) | Block::Demo(_) => 260.0,
+		Block::Plate(_, _) | Block::Answered(_) | Block::Concluded(_) | Block::Aside(_) | Block::Thinking { .. } => 72.0,
+	}
+}
+
+fn render_lesson_block(
+	model: &LessonModel,
+	seen: &LessonSeen,
+	block: &Block,
+	(at, is_first, show_step_heads): (usize, bool, bool),
+	(space_color, color): (Option<usize>, Hsla),
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let (label, content, apart) = match block {
+		Block::Passage { label, text } => {
+			// A passage superseded by a later block has finished streaming; settle its cursor cleanly.
+			if at + 1 < seen.blocks.len() && text.read(cx).is_streaming() {
+				let passage = text.clone();
+				window.defer(cx, move |_, cx| passage.update(cx, crate::reading::TeacherText::finish));
+			}
+			(
+				label.clone(),
+				in_role(Role::Reading, cx.look().tokens.text.body, cx).id(reg(&format!("lesson:passage-{at}"))).w_full().child(text.clone()).test_support().into_any_element(),
+				if label.is_some() { STEPS_APART } else { BLOCKS_APART },
+			)
+		}
+		Block::Figure(data) => (None, figure(&model.page, data, seen.printed, cx), BLOCKS_APART),
+		Block::Visual(fig) => (None, visual_figure(&model.page, fig, &format!("visual-{at}"), color, cx), BLOCKS_APART),
+		Block::Demo(demo) => (None, demo_block(model, demo, at, seen.work.is_none(), cx), BLOCKS_APART),
+		Block::Plate(words, files) => (None, plate(words, files, at, space_color, window, cx), BLOCKS_APART),
+		Block::Answered(block) => {
+			let released = seen.filed_moments.get(&block.tool_call_id).copied();
+			let card = filed_card(&block.tool_call_id, released, answered(&model.page, block, at, released, window, cx), window, cx);
+			(None, card, BLOCKS_APART)
+		}
+		Block::Concluded(block) => (None, concluded(&model.page, block, at, window, cx), BLOCKS_APART),
+		Block::Aside(line) => (None, aside(line, at, cx), BLOCKS_APART),
+		Block::Thinking { id, text } => (None, thinking_row(&model.page, id, &format!("thinking-{at}"), text, (true, false), window, cx), BLOCKS_APART),
+	};
+	let apart = if is_first { 0. } else { apart };
+	let head_label = show_step_heads.then_some(label).flatten();
+	step_block(head_label.as_ref(), &seen.plan_steps, content, (MEASURE, color), cx).pt(px(apart)).into_any_element()
+}
+
+fn wrap_measured_block(built: AnyElement, at: usize, cache: Rc<RefCell<BlockHeightCache>>) -> AnyElement {
+	div()
+		.w_full()
+		.on_children_prepainted(move |children, _, _| {
+			if let Some(first) = children.first() {
+				cache.borrow_mut().record(at, f32::from(first.size.height));
+			}
+		})
+		.child(built)
+		.into_any_element()
+}
+
 /// The blocks of the lesson, then the wait while the teacher works.
 pub(crate) fn reading_column(model: &LessonModel, seen: &LessonSeen, (space_color, color): (Option<usize>, Hsla), show_reading_paper: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
 	let labeled_steps = seen.blocks.iter().filter(|b| matches!(b, Block::Passage { label: Some(_), .. })).count() + usize::from(seen.work.as_ref().and_then(|w| w.number).is_some());
 	let show_step_heads = labeled_steps > 1;
+	let visible_indices: Vec<usize> = seen
+		.blocks
+		.iter()
+		.enumerate()
+		.filter(|(_, block)| !matches!(block, Block::Answered(done) if seen.in_turn_id.as_ref() == Some(&done.tool_call_id)))
+		.map(|(at, _)| at)
+		.collect();
+
+	let (chat_id, find_open) = {
+		let page = model.page.read(cx);
+		(page.chat_id.clone(), page.find.is_some())
+	};
+	let width_bucket = (f32::from(seen.column.bounds().size.width) / 16.0).round() as i32;
+	let height_cache: Rc<RefCell<BlockHeightCache>> = window.use_keyed_state("lesson:block-heights", cx, |_, _| Rc::new(RefCell::new(BlockHeightCache::default()))).read(cx).clone();
+	height_cache.borrow_mut().sync(chat_id.as_ref(), width_bucket);
+
+	let cull_band = (!find_open && visible_indices.len() > CULL_BLOCKS_OVER)
+		.then(|| ViewportBand::from_scroll(&seen.column, BLOCK_CULL_OVERSCAN))
+		.flatten();
 	let mut items = Vec::new();
-	for (at, block) in seen.blocks.iter().enumerate() {
-		if let Block::Answered(done) = block
-			&& seen.in_turn_id.as_ref() == Some(&done.tool_call_id)
-		{
-			continue;
-		}
-		let (label, content, apart) = match block {
-			Block::Passage { label, text } => {
-				// A passage superseded by a later block has finished streaming; settle its cursor cleanly.
-				if at + 1 < seen.blocks.len() && text.read(cx).is_streaming() {
-					let passage = text.clone();
-					window.defer(cx, move |_, cx| passage.update(cx, crate::reading::TeacherText::finish));
-				}
-				(
-					label.clone(),
-					in_role(Role::Reading, cx.look().tokens.text.body, cx).id(reg(&format!("lesson:passage-{at}"))).w_full().child(text.clone()).test_support().into_any_element(),
-					if label.is_some() { STEPS_APART } else { BLOCKS_APART },
-				)
-			}
-			Block::Figure(data) => (None, figure(&model.page, data, seen.printed, cx), BLOCKS_APART),
-			Block::Visual(fig) => (None, visual_figure(&model.page, fig, &format!("visual-{at}"), color, cx), BLOCKS_APART),
-			Block::Demo(demo) => (None, demo_block(model, demo, at, seen.work.is_none(), cx), BLOCKS_APART),
-			Block::Plate(words, files) => (None, plate(words, files, at, space_color, window, cx), BLOCKS_APART),
-			Block::Answered(block) => {
-				let released = seen.filed_moments.get(&block.tool_call_id).copied();
-				let card = filed_card(&block.tool_call_id, released, answered(&model.page, block, at, released, window, cx), window, cx);
-				(None, card, BLOCKS_APART)
-			}
-			Block::Concluded(block) => (None, concluded(&model.page, block, at, window, cx), BLOCKS_APART),
-			Block::Aside(line) => (None, aside(line, at, cx), BLOCKS_APART),
-			Block::Thinking { id, text } => (None, thinking_row(&model.page, id, &format!("thinking-{at}"), text, (true, false), window, cx), BLOCKS_APART),
+	if let Some(band) = cull_band {
+		let count = visible_indices.len();
+		let top_pad = f32::from(column_room(cx).top);
+		let plan = {
+			let cache = height_cache.borrow();
+			plan_viewport(count, top_pad, band, |pos| {
+				let at = visible_indices[pos];
+				let h = cache.height_or(at, estimated_block_height(&seen.blocks[at]));
+				let pinned = pos == 0 || pos + 2 >= count || matches!(&seen.blocks[at], Block::Passage { text, .. } if text.read(cx).is_streaming());
+				(h, pinned)
+			})
 		};
-		let apart = if items.is_empty() { 0. } else { apart };
-		let head_label = show_step_heads.then_some(label).flatten();
-		items.push(step_block(head_label.as_ref(), &seen.plan_steps, content, (MEASURE, color), cx).pt(px(apart)).into_any_element());
+		for slot in plan {
+			match slot {
+				ViewportSlot::Gap(h) => items.push(div().w_full().h(px(h)).flex_none().into_any_element()),
+				ViewportSlot::Item(pos) => {
+					let at = visible_indices[pos];
+					let built = render_lesson_block(model, seen, &seen.blocks[at], (at, pos == 0, show_step_heads), (space_color, color), window, cx);
+					items.push(wrap_measured_block(built, at, height_cache.clone()));
+				}
+			}
+		}
+	} else {
+		for (pos, &at) in visible_indices.iter().enumerate() {
+			let built = render_lesson_block(model, seen, &seen.blocks[at], (at, pos == 0, show_step_heads), (space_color, color), window, cx);
+			items.push(wrap_measured_block(built, at, height_cache.clone()));
+		}
 	}
 	let wait_label = seen.work.as_ref().and_then(|work| work.number.map(|n| SharedString::from(n.to_string())));
 	let wait_apart = if items.is_empty() { 0. } else if wait_label.is_some() { STEPS_APART } else { BLOCKS_APART };

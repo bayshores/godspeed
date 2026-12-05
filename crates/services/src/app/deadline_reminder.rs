@@ -107,7 +107,7 @@ fn ready_of(app: &App, deadline: &Json) -> Option<f64> {
 #[cfg(test)]
 mod tests {
 	use gs_json::json;
-	use gs_shell_rpc::{ToServer, ToShell, read_lines};
+	use gs_shell_rpc::{ToServer, ToShell};
 	use tokio::sync::mpsc;
 
 	use super::*;
@@ -192,14 +192,14 @@ mod tests {
 
 	/// Runs one check at `now_ms` (not the one after the start). The shell answers `shown` to a
 	/// notification; the answer is what it was asked to show.
-	async fn check(app: &Arc<App>, lines: &mut mpsc::UnboundedReceiver<Vec<u8>>, now_ms: i64, shown: bool) -> Option<(String, String)> {
+	async fn check(app: &Arc<App>, messages: &mut mpsc::UnboundedReceiver<ToShell>, now_ms: i64, shown: bool) -> Option<(String, String)> {
 		let mut task = gs_base::tasks::spawn("test", {
 			let app = app.clone();
 			async move { remind(&app, app.shell.as_ref().unwrap(), now_ms, false).await }
 		});
 		tokio::select! {
-			line = lines.recv() => {
-				let Some(Ok(ToShell::Notify { id, title, body })) = read_lines::<ToShell>(&line.unwrap()[..]).next() else { panic!("a notify request") };
+			msg = messages.recv() => {
+				let Some(ToShell::Notify { id, title, body }) = msg else { panic!("a notify request") };
 				app.shell.as_ref().unwrap().receive(ToServer::NotifyDone { id, shown });
 				task.await.unwrap();
 				Some((title, body))

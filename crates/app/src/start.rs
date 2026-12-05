@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use gs_base::config::{Paths, env_path};
 use gs_base::{clock, data_lock, tasks};
+use gs_shell_rpc::ToShell;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinHandle;
 
@@ -40,20 +41,25 @@ pub(crate) fn args(args: impl Iterator<Item = String>) -> Result<Mode, String> {
 	Ok(mode)
 }
 
-/// The services on the data folder, with the folder's lock, held for the whole run where the
-/// folder can be locked.
-pub(crate) struct Started {
-	pub(crate) app: Arc<gs_services::App>,
+/// Data folder ownership acquired before services start.
+pub(crate) struct OwnedData {
+	pub(crate) paths: Paths,
 	pub(crate) instance: Option<InstanceHandle>,
-	pub(crate) shell_rx: Option<UnboundedReceiver<Vec<u8>>>,
 	pub(crate) data_lock: Option<File>,
+	pub(crate) needs_backup: bool,
 }
 
-/// Outcome of `start`: either services are live, or a second `Mode::Shown` launch handed off to
-/// the already-running instance and should exit 0 cleanly.
-pub(crate) enum StartOutcome {
-	Ready(Started),
+/// Outcome of `acquire`: either this process owns the data folder, or a second `Mode::Shown`
+/// launch handed off to the already-running instance and should exit 0 cleanly.
+pub(crate) enum AcquireOutcome {
+	Owned(Box<OwnedData>),
 	HandedOff,
+}
+
+/// The services on the data folder, ready for the window.
+pub(crate) struct Started {
+	pub(crate) app: Arc<gs_services::App>,
+	pub(crate) shell_rx: Option<UnboundedReceiver<ToShell>>,
 }
 
 /// The bundle's resource folder when this executable runs from an installed bundle; `None` in a
@@ -76,16 +82,16 @@ pub(crate) fn paths(packaged: Option<PathBuf>) -> Paths {
 	packaged_paths(paths, packaged, std::env::consts::OS, has_explicit_data_dir, appdata.as_deref(), xdg_config_home.as_deref())
 }
 
-/// Starts the services on `paths`, handing off to an already-running instance when shown. With
-/// `log_to_file`, stderr goes to the log file once this process holds the folder. An `installed`
-/// app shown to the learner first takes care of the older apps on the same folder.
-pub(crate) async fn start(mode: Mode, paths: Paths, log_to_file: bool, installed: bool) -> Result<StartOutcome, String> {
+/// Acquires the data folder lock, handles single-instance handoff, redirects stderr to the log
+/// file when requested, and reports whether an older Tauri/Electron folder still needs its
+/// one-time pre-upgrade backup before services open the folder.
+pub(crate) async fn acquire(mode: Mode, paths: Paths, log_to_file: bool, installed: bool) -> Result<AcquireOutcome, String> {
 	tasks::set_runtime();
 	clock::init_from_env()?;
 	// Fast-path read-only probe so a second launch wakes a running primary immediately without
 	// waiting on `data_lock` and without ever unlinking or overwriting the primary's socket.
 	if mode == Mode::Shown && single_instance::try_handoff(&paths.data) {
-		return Ok(StartOutcome::HandedOff);
+		return Ok(AcquireOutcome::HandedOff);
 	}
 	// Before this app touches the folder: Electron 0.5.51 takes no data lock.
 	if installed && mode == Mode::Shown && older_apps::electron_running(&paths.data) {
@@ -101,15 +107,15 @@ pub(crate) async fn start(mode: Mode, paths: Paths, log_to_file: bool, installed
 			// Another launch may have been binding while our initial probe ran; retry handoff
 			// read-only before reporting the folder in use.
 			if mode == Mode::Shown && single_instance::try_handoff(&paths.data) {
-				return Ok(StartOutcome::HandedOff);
+				return Ok(AcquireOutcome::HandedOff);
 			}
 			return Err(format!("another godspeed is using {}", paths.data.display()));
 		}
 	};
 	let instance = if mode == Mode::Shown {
-		// On platforms without directory locks (Windows), check handoff once more before binding.
+		// Check handoff once more if the OS could not lock the folder.
 		if lock.is_none() && single_instance::try_handoff(&paths.data) {
-			return Ok(StartOutcome::HandedOff);
+			return Ok(AcquireOutcome::HandedOff);
 		}
 		Some(single_instance::bind(&paths.data)?)
 	} else {
@@ -120,8 +126,13 @@ pub(crate) async fn start(mode: Mode, paths: Paths, log_to_file: bool, installed
 	if log_to_file {
 		log_file::send_stderr_to_file(&paths.data);
 	}
+	let needs_backup = installed && mode == Mode::Shown && older_apps::needs_backup(&paths.data);
+	Ok(AcquireOutcome::Owned(Box::new(OwnedData { paths, instance, data_lock: lock, needs_backup })))
+}
+
+/// Starts the services on `paths` once any first-upgrade backup has finished.
+pub(crate) fn finish(mode: Mode, paths: Paths, installed: bool) -> Started {
 	if installed && mode == Mode::Shown {
-		older_apps::back_up_before_first_open(&paths.data);
 		older_apps::write_pid(&paths.data);
 	}
 	gs_services::app::old_talk::back_up_talk(&paths);
@@ -150,7 +161,7 @@ pub(crate) async fn start(mode: Mode, paths: Paths, log_to_file: bool, installed
 			}
 		});
 	}
-	Ok(StartOutcome::Ready(Started { app, instance, shell_rx, data_lock: lock }))
+	Started { app, shell_rx }
 }
 
 /// What a closed app left undone: the agent is checked before the window can ask for its health,
@@ -198,7 +209,7 @@ fn packaged_paths(
 /// Resolves the bundled resource folder relative to a packaged executable, returning `None` for
 /// dev checkouts so `Paths::from_env()` keeps the repo working directory.
 /// - macOS `.app`: `<bundle>/Contents/MacOS/<bin>` -> `<bundle>/Contents/Resources`
-/// - Windows: `<dir>/<bin>.exe` -> `<dir>` (when `models/` or `agent/claude-helper.mjs` is present)
+/// - Windows: `<dir>/<bin>.exe` -> `<dir>` (when `models/` or the bundled Claude helper is present)
 /// - Linux: `$APPDIR/usr/lib/godspeed`, then `<prefix>/bin/<bin>` -> `<prefix>/lib/godspeed`
 pub(crate) fn resolve_packaged_resources(exe: &Path, os: &str, appdir: Option<&Path>) -> Option<PathBuf> {
 	let exe_dir = exe.parent()?;
@@ -232,7 +243,10 @@ pub(crate) fn resolve_packaged_resources(exe: &Path, os: &str, appdir: Option<&P
 }
 
 fn has_bundled_resources(dir: &Path) -> bool {
-	dir.join("models").is_dir() || dir.join("agent/claude-helper.mjs").is_file()
+	dir.join("models").is_dir()
+		|| dir.join("agent/claude-helper").is_file()
+		|| dir.join("agent/claude-helper.exe").is_file()
+		|| dir.join("agent/claude-helper.mjs").is_file()
 }
 
 #[cfg(test)]
@@ -366,10 +380,10 @@ mod tests {
 		assert_eq!(resolve_packaged_resources(&mac_exe, "macos", None), Some(mac_res));
 		assert_eq!(resolve_packaged_resources(&root.0.join("target/debug/godspeed-app"), "macos", None), None);
 
-		// Windows install folder
+		// Windows install folder (standalone helper binary or script)
 		let win_dir = root.0.join("win-app");
 		fs::create_dir_all(win_dir.join("agent")).unwrap();
-		gs_base::fsx::write_text_atomic(&win_dir.join("agent/claude-helper.mjs"), "export {};").unwrap();
+		gs_base::fsx::write_text_atomic(&win_dir.join("agent/claude-helper.exe"), "").unwrap();
 		assert_eq!(resolve_packaged_resources(&win_dir.join("godspeed.exe"), "windows", None), Some(win_dir));
 		assert_eq!(resolve_packaged_resources(&root.0.join("target/debug/godspeed-app.exe"), "windows", None), None);
 

@@ -33,7 +33,7 @@ use crate::writing::TypedMath;
 
 /// Drawn math beside a line of `Talk`, at its size and a little more.
 const MATH_SIZE: f32 = 18.;
-/// Inverse flash duration: holds solid right/wrong for 110 ms, then settles over 110 ms (`globals.css:2844-2859`).
+/// Inverse flash duration: holds solid right/wrong for 110 ms, then settles over 110 ms.
 pub(crate) const FLASH_MS: u64 = 220;
 
 /// Inverse flash intensity (`1.0` during first `110ms`, easing to `0.0` by `220ms`, `0.0` under reduced motion).

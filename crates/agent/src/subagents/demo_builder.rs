@@ -243,8 +243,10 @@ pub async fn run_demo_builder(title: &str, brief: &str, opts: &JobAgentOptions) 
 		}
 	}
 	let mut result = json!({ "title": title, "html": html, "tested": true });
-	if !trim(&final_text).is_empty() {
-		result.set("notes", trim(&final_text));
+	if !trim(&final_text).is_empty()
+		&& let Some(obj) = result.as_obj_mut()
+	{
+		obj.insert("notes", trim(&final_text));
 	}
 	result
 }

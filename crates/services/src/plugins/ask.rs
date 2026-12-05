@@ -46,32 +46,32 @@ pub(crate) fn plugin_ask_rows(app: &App) -> Vec<Json> {
 pub async fn ask_agent(app: &Arc<App>, id: &str, prompt: &str, schema: &Json) -> Outcome<Json> {
 	let manifest = installed_manifest(app, id)?;
 	if !uses(&manifest, "agent") {
-		return refuse(403, "This plugin doesn't say it uses the agent.");
+		return refuse("This plugin doesn't say it uses the agent.");
 	}
 	if !resolve_state(&manifest, &saved_entry(app, id)?).0 {
-		return refuse(409, "This plugin is off.");
+		return refuse("This plugin is off.");
 	}
 	if gs_base::text::trim(prompt).is_empty() {
-		return refuse(400, "Say what the agent should do.");
+		return refuse("Say what the agent should do.");
 	}
 	if prompt.len() > ASK_MAX_BYTES {
-		return refuse(400, "A request can be at most 4 KB.");
+		return refuse("A request can be at most 4 KB.");
 	}
 	if schema.as_obj().is_none() || stringify(schema).len() > ASK_MAX_BYTES {
-		return refuse(400, "The answer's schema must be a JSON Schema object of at most 4 KB.");
+		return refuse("The answer's schema must be a JSON Schema object of at most 4 KB.");
 	}
 	let name = manifest["name"].str_or_empty().to_owned();
 	{
 		let mut asking = app.plugins.asking.lock();
 		if asking.contains_key(id) {
-			return refuse(409, "The teacher is still on this plugin's last request.");
+			return refuse("The teacher is still on this plugin's last request.");
 		}
 		asking.insert(id.to_owned(), json!({ "id": format!("plugin:{id}"), "title": name.clone(), "startedAt": clock::now_ms() }));
 	}
 	app.events.emit(EventKind::ActivityChanged, json!({}));
 	let asking = Asking { app: app.clone(), id: id.to_owned(), abort: Abort::new() };
 	let ask = PluginAsk { name, prompt: prompt.to_owned(), schema: schema.clone(), signal: asking.abort.clone() };
-	let answer = ask_for_plugin(job_agent(app).as_ref(), ask).await.map_err(|e| Stop::Refuse(502, e.to_string()));
+	let answer = ask_for_plugin(job_agent(app).as_ref(), ask).await.map_err(|e| Stop::Refuse(e.to_string()));
 	drop(asking);
 	answer
 }
@@ -85,9 +85,9 @@ mod tests {
 	use crate::plugins::state::set_state;
 	use crate::plugins::test_plugin::install_test_plugin;
 
-	fn refusal(outcome: Outcome<Json>) -> (u16, String) {
+	fn refusal(outcome: Outcome<Json>) -> String {
 		match outcome {
-			Err(Stop::Refuse(status, message)) => (status, message),
+			Err(Stop::Refuse(message)) => message,
 			other => panic!("{other:?}"),
 		}
 	}
@@ -97,18 +97,18 @@ mod tests {
 		let root = scratch_dir("plugin-ask");
 		let app = test_app(&root);
 		let schema = json!({ "type": "object" });
-		assert_eq!(refusal(ask_agent(&app, "memes", "hi", &schema).await).0, 404);
+		assert!(!refusal(ask_agent(&app, "memes", "hi", &schema).await).is_empty());
 		install_test_plugin(&app, &json!({ "uses": [] }));
-		assert_eq!(refusal(ask_agent(&app, "memes", "hi", &schema).await), (403, "This plugin doesn't say it uses the agent.".to_owned()));
+		assert_eq!(refusal(ask_agent(&app, "memes", "hi", &schema).await), "This plugin doesn't say it uses the agent.");
 		let manifest = install_test_plugin(&app, &json!({}));
-		assert_eq!(refusal(ask_agent(&app, "memes", " ", &schema).await).0, 400);
-		assert_eq!(refusal(ask_agent(&app, "memes", &"x".repeat(4097), &schema).await), (400, "A request can be at most 4 KB.".to_owned()));
-		assert_eq!(refusal(ask_agent(&app, "memes", "hi", &json!("string")).await).0, 400);
-		assert_eq!(refusal(ask_agent(&app, "memes", "hi", &json!({ "description": "x".repeat(4096) })).await).0, 400);
+		assert_eq!(refusal(ask_agent(&app, "memes", " ", &schema).await), "Say what the agent should do.");
+		assert_eq!(refusal(ask_agent(&app, "memes", &"x".repeat(4097), &schema).await), "A request can be at most 4 KB.");
+		assert_eq!(refusal(ask_agent(&app, "memes", "hi", &json!("string")).await), "The answer's schema must be a JSON Schema object of at most 4 KB.");
+		assert_eq!(refusal(ask_agent(&app, "memes", "hi", &json!({ "description": "x".repeat(4096) })).await), "The answer's schema must be a JSON Schema object of at most 4 KB.");
 		app.plugins.asking.lock().insert("memes".to_owned(), json!({}));
-		assert_eq!(refusal(ask_agent(&app, "memes", "hi", &schema).await).0, 409);
+		assert_eq!(refusal(ask_agent(&app, "memes", "hi", &schema).await), "The teacher is still on this plugin's last request.");
 		set_state(&app, "memes", &manifest, &json!({ "enabled": false })).unwrap();
-		assert_eq!(refusal(ask_agent(&app, "memes", "hi", &schema).await), (409, "This plugin is off.".to_owned()));
+		assert_eq!(refusal(ask_agent(&app, "memes", "hi", &schema).await), "This plugin is off.");
 	}
 
 	#[test]

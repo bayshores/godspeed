@@ -44,15 +44,21 @@ pub(super) fn with_piece(mut result: Json, shown: &Json) -> Json {
 		if gs_pdf::may_hold_broken_formulas(words) {
 			said.push_str("\nFormulas in this text may read broken. The learner sees the page itself.");
 		}
-		result.set("content", vec![text_block(&said)]);
+		if let Some(obj) = result.as_obj_mut() {
+			obj.insert("content", vec![text_block(&said)]);
+		}
 	}
 	// A scan has no words to find a problem by, so the learner gets the page whole.
 	let whole = shown["piece"]["parts"].items().first().is_some_and(|part| part["crop"].items().iter().map(|side| side.as_f64()).eq([Some(0.0), Some(0.0), Some(1.0), Some(1.0)]));
 	if whole && shown["piece"]["mark"].is_null() {
-		let first = result["content"][0]["text"].str_or_empty();
-		result.set("content", vec![text_block(&format!("{first}\nThe page is a scan, so the learner sees all of it. Say which problem on it is theirs."))]);
+		let first = result["content"][0]["text"].str_or_empty().to_owned();
+		if let Some(obj) = result.as_obj_mut() {
+			obj.insert("content", vec![text_block(&format!("{first}\nThe page is a scan, so the learner sees all of it. Say which problem on it is theirs."))]);
+		}
 	}
-	result.set("details", shown.clone());
+	if let Some(obj) = result.as_obj_mut() {
+		obj.insert("details", shown.clone());
+	}
 	result
 }
 

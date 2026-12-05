@@ -8,8 +8,7 @@ publish.workspace = true
 
 [dependencies]
 gs-base.workspace = true
-serde.workspace = true
-serde_json.workspace = true
+gs-json.workspace = true
 tokio.workspace = true
 
 [lints]

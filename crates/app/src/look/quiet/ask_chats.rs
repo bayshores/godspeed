@@ -9,6 +9,7 @@
 
 use std::rc::Rc;
 
+use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, div, px};
@@ -17,6 +18,7 @@ use crate::derive::talk::{ChatRowState, chat_state};
 use crate::frame::go_to;
 use crate::kit::ask::PAGE;
 use crate::kit::corner_room;
+use crate::kit::cull::{ViewportBand, ViewportSlot, plan_viewport};
 use crate::kit::field::field;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::{hollow_square, square};
@@ -103,10 +105,15 @@ pub(super) fn chats_column(
 		}
 		Read::Ready(shown) => {
 			let picked = active_id.and_then(|id| shown.iter().position(|s| &s.id == id));
-			let rows: Vec<AnyElement> = shown.iter().enumerate().map(|(at, s)| session_row(model, s, at, Some(at) == picked, window, cx)).collect();
-			let list_el = v_flex().w_full().gap(px(6.)).children(rows);
-			let tone = cx.look().tokens.surface.highlight;
-			fill::sliding("study-sessions", list_el, picked, tone, window, cx)
+			let cull_win = (shown.len() > 30).then(|| ViewportBand::from_scroll(&model.chats_scroll, 320.)).flatten();
+			if let Some(band) = cull_win {
+				culled_session_list(model, shown, picked, band, window, cx)
+			} else {
+				let rows: Vec<AnyElement> = shown.iter().enumerate().map(|(at, s)| session_row(model, s, at, Some(at) == picked, false, window, cx)).collect();
+				let list_el = v_flex().w_full().gap(px(6.)).children(rows);
+				let tone = cx.look().tokens.surface.highlight;
+				fill::sliding("study-sessions", list_el, picked, tone, window, cx)
+			}
 		}
 	};
 
@@ -218,7 +225,38 @@ fn filter_picker(model: &AskModel, filter: &SessionFilter, window: &mut Window, 
 		.into_any_element()
 }
 
-fn session_row(model: &AskModel, session: &SessionRow, at: usize, is_picked: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Row height (40 pt) + vertical gap (6 pt) for culling long Study session lists.
+const SESSION_ROW_PITCH: f32 = 46.0;
+
+fn culled_session_list(model: &AskModel, shown: &[SessionRow], picked: Option<usize>, band: ViewportBand, window: &mut Window, cx: &mut App) -> AnyElement {
+	let renaming_id = model.ask.read(cx).actions.renaming.as_ref().filter(|r| !r.in_bar).map(|r| r.id.clone());
+	let mut menu_buf = String::with_capacity(32);
+	let plan = plan_viewport(shown.len(), 0.0, band, |at| {
+		let s = &shown[at];
+		let pinned = if Some(at) == picked || renaming_id.as_ref() == Some(&s.id) {
+			true
+		} else {
+			menu_buf.clear();
+			menu_buf.push_str("study-more:");
+			menu_buf.push_str(&s.id);
+			popup::is_shown(&menu_buf, cx)
+		};
+		(SESSION_ROW_PITCH, pinned)
+	});
+	let mut children = Vec::with_capacity(plan.len());
+	for slot in plan {
+		match slot {
+			ViewportSlot::Gap(h) => children.push(div().w_full().h(px(h)).flex_none().into_any_element()),
+			ViewportSlot::Item(at) => {
+				let row = session_row(model, &shown[at], at, Some(at) == picked, true, window, cx);
+				children.push(div().w_full().pb(px(6.)).child(row).into_any_element());
+			}
+		}
+	}
+	v_flex().w_full().children(children).into_any_element()
+}
+
+fn session_row(model: &AskModel, session: &SessionRow, at: usize, is_picked: bool, direct_highlight: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (renaming_input, rename_failed) = {
 		let state = model.ask.read(cx);
 		let input = state.actions.renaming.as_ref().filter(|r| !r.in_bar && r.id == session.id).map(|r| r.field.clone());
@@ -276,7 +314,8 @@ fn session_row(model: &AskModel, session: &SessionRow, at: usize, is_picked: boo
 	let tokens = &cx.look().tokens;
 	let row_el = Key::new(ctl(PAGE, &format!("session-{at}")), KeyKind::Flat)
 		.row_accent(tokens.active_spot)
-		.slid(is_picked)
+		.slid(is_picked && !direct_highlight)
+		.when(is_picked && direct_highlight, |key| key.selected(true))
 		.when(!is_picked, |key| key.fill(tokens.surface.hover))
 		.w_full()
 		.h(px(40.))

@@ -127,7 +127,7 @@ allow_attributes_without_reason = "deny"
 unused_result_ok = "deny"
 too_many_lines = "deny"
 
-# A panic in one request must answer an empty 500 and keep the server up (the HTTP layer catches it).
+# Keep unwind panics so crash hooks capture a readable backtrace in main.log.
 [profile.dev]
 panic = "unwind"
 

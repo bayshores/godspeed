@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { buildClaudeHelper } from "./build-claude-helper.mjs";
+import { buildClaudeHelper, buildClaudeHelperBinary, claudeHelperBinaryName } from "./build-claude-helper.mjs";
 import { assetPlan, handOverZip } from "./release-assets.mjs";
 
 export const REPO_ROOT = path.resolve(import.meta.dirname, "..");
@@ -126,12 +126,13 @@ export function resolveNativeLib(name, root = REPO_ROOT) {
 }
 
 /**
- * Stages bundled runtime resources (`models/`, `agent/claude-helper.mjs`, and platform native
- * libraries `pdfium` / `onnxruntime`) into `resourcesDir` (and optional separate `frameworksDir`).
+ * Stages bundled runtime resources (`models/`, standalone `agent/claude-helper` executable, and
+ * platform native libraries `pdfium` / `onnxruntime`) into `resourcesDir` (and optional separate
+ * `frameworksDir`).
  */
 export async function stageSharedResources(
 	resourcesDir,
-	{ root = REPO_ROOT, pdfiumName, onnxName = null, frameworksDir = resourcesDir, requireNativeLibs = false },
+	{ root = REPO_ROOT, platform = process.platform, pdfiumName, onnxName = null, frameworksDir = resourcesDir, requireNativeLibs = false, dryRun = false },
 ) {
 	fs.mkdirSync(resourcesDir, { recursive: true });
 	const modelSrc = path.join(root, "models");
@@ -141,9 +142,15 @@ export async function stageSharedResources(
 	// Dereference so worktree symlinks (`models -> <main>/models`) copy real files into the bundle.
 	fs.cpSync(modelSrc, path.join(resourcesDir, "models"), { recursive: true, dereference: true });
 
-	const helperOut = path.join(resourcesDir, "agent", "claude-helper.mjs");
-	fs.mkdirSync(path.dirname(helperOut), { recursive: true });
-	await buildClaudeHelper(helperOut);
+	if (dryRun) {
+		const helperOut = path.join(resourcesDir, "agent", "claude-helper.mjs");
+		fs.mkdirSync(path.dirname(helperOut), { recursive: true });
+		await buildClaudeHelper(helperOut);
+	} else {
+		const helperOut = path.join(resourcesDir, "agent", claudeHelperBinaryName(platform));
+		fs.mkdirSync(path.dirname(helperOut), { recursive: true });
+		await buildClaudeHelperBinary(helperOut);
+	}
 
 	const copyLib = (name, required) => {
 		if (!name) return false;

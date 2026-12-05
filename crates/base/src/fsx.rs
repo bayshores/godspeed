@@ -1,6 +1,5 @@
-//! File helpers with Node's behavior: text read as `readFileSync(f, "utf8")`, writes by temp
-//! file + rename, broken JSON set aside
-//! (set-aside.ts), and fs error texts worded like Node's.
+//! File helpers with Node's behavior: text read as UTF-8, writes by temp file + rename, broken
+//! JSON set aside beside the original, and fs error texts matching Node's wording.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};

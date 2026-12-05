@@ -220,7 +220,7 @@ mod tests {
 		assert_eq!(refused(None, &["f_test", "f_test"], None), "File \"f_test\" is named twice.");
 		assert_eq!(refused(None, &["f_test"], Some("ddl_none")), "No deadline \"ddl_none\" in this space. Use read_space.");
 		let mut tex = file("f_tex", "Practice midterm.tex");
-		tex.set("pdfId", "f_test");
+		tex.try_set("pdfId", "f_test").unwrap();
 		let mut files = app.stores.spaces.get_space(&space_id).unwrap()["files"].items().to_vec();
 		files.push(tex);
 		app.stores.spaces.save_files(&space_id, files, &[]).unwrap();

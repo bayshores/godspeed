@@ -45,20 +45,20 @@ pub(crate) fn saved_entry(app: &App, id: &str) -> Result<Json, String> {
 /// Applies `{ enabled?, values? }`: values are checked against the manifest and merged into the
 /// saved ones, so a control can send only its own.
 pub fn set_state(app: &App, id: &str, manifest: &Json, body: &Json) -> Outcome<()> {
-	let Some(body) = body.as_obj() else { return refuse(400, "Send { enabled, values }.") };
+	let Some(body) = body.as_obj() else { return refuse("Send { enabled, values }.") };
 	let enabled = match body.get("enabled") {
 		None => None,
 		Some(Json::Bool(on)) => Some(*on),
-		Some(_) => return refuse(400, "enabled must be true or false."),
+		Some(_) => return refuse("enabled must be true or false."),
 	};
 	let mut values = Obj::new();
 	if let Some(given) = body.get("values") {
-		let Some(given) = given.as_obj() else { return refuse(400, "values must be an object.") };
+		let Some(given) = given.as_obj() else { return refuse("values must be an object.") };
 		for (key, value) in given.iter() {
-			let Some(setting) = setting_of(manifest, key) else { return refuse(400, format!("This plugin has no setting \"{key}\".")) };
+			let Some(setting) = setting_of(manifest, key) else { return refuse(format!("This plugin has no setting \"{key}\".")) };
 			match checked_value(setting, value) {
 				Ok(value) => values.insert(key.as_str(), value),
-				Err(problem) => return refuse(400, problem),
+				Err(problem) => return refuse(problem),
 			};
 		}
 	}
@@ -134,7 +134,7 @@ mod tests {
 		let root = scratch_dir("plugin-state-bad");
 		let app = test_app(&root);
 		let refused = |body: Json| match set_state(&app, "memes", &manifest(), &body) {
-			Err(Stop::Refuse(400, message)) => message,
+			Err(Stop::Refuse(message)) => message,
 			other => panic!("{other:?}"),
 		};
 		assert_eq!(refused(json!({ "enabled": "no" })), "enabled must be true or false.");

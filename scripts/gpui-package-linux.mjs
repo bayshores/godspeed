@@ -1,7 +1,7 @@
 /**
  * gpui-package-linux.mjs — standalone Linux AppImage + `.deb` packager for `godspeed-app`.
  *
- * Stages `usr/bin/godspeed` and `usr/lib/godspeed/{models,agent/claude-helper.mjs,libpdfium.so,
+ * Stages `usr/bin/godspeed` and `usr/lib/godspeed/{models,agent/claude-helper,libpdfium.so,
  * libonnxruntime.so}`, enforces the Ubuntu 22.04 symbol floor (`GLIBC <= 2.35`,
  * `GLIBCXX <= 3.4.30`), and builds `godspeed-linux-x64.deb` (which names its libraries in Depends)
  * and `godspeed-linux-x64.AppImage` (+ optional minisign `.sig` files).
@@ -185,9 +185,11 @@ async function main(argv) {
 	fs.chmodSync(installedBin, 0o755);
 
 	await stageSharedResources(usrLib, {
+		platform: "linux",
 		pdfiumName: "libpdfium.so",
 		onnxName: "libonnxruntime.so",
 		requireNativeLibs: Boolean(process.env.CI),
+		dryRun: flags.dryRun,
 	});
 
 	const applications = path.join(appDir, "usr", "share", "applications");

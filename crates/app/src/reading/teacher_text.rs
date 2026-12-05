@@ -26,7 +26,7 @@ use crate::look::{ActiveLook as _, Look};
 
 /// How long a streamed piece takes to reach its full color.
 const STREAM_FADE: Duration = Duration::from_millis(140);
-/// Stepped blink cycle for the streaming block cursor (`globals.css:2868`).
+/// Stepped blink cycle for the streaming block cursor.
 pub(crate) const STREAM_CURSOR_BLINK_MS: u64 = 1060;
 
 /// Whether the streaming block cursor is lit at `elapsed_ms` (always lit under reduced motion).
@@ -344,7 +344,7 @@ impl TeacherText {
 }
 
 /// Chrome-melt `TextViewStyle`: borderless `--lh-well` code blocks, with room for line numbers
-/// when `numbered`, and borderless tables with a `2px` header rule (`globals.css:1456-1485`).
+/// when `numbered`, and borderless tables with a `2px` header rule.
 fn prose_view_style(numbered: bool, cx: &App) -> TextViewStyle {
 	let tokens = &cx.look().tokens;
 	let code_block = code_lines::block_style(StyleRefinement::default().border_0().bg(tokens.surface.well).rounded(tokens.radius.block), numbered, cx);

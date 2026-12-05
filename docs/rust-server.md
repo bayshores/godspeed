@@ -11,7 +11,7 @@ All Rust lives in `crates/`, a Cargo workspace (`Cargo.toml` at repo root, toolc
 | `json` (gs-json) | `Json`: JSON with JS key order, JS number text, lone surrogates |
 | `base` (gs-base) | JS-compatible text, numbers, dates, regex, sorting, ids, hashes, app clock, paths, events, locks, the data folder's lock, atomic writes, the environment of started programs |
 | `core` (gs-core) | pure logic: `contracts`, `records`, `messages`, `session`, `graph`, `spaces`, `study`, `vault`, `mocks` |
-| `shell-rpc` (gs-shell-rpc) | `ShellLink`, through which the services ask the app's hidden web view to run a demo or draw an SVG, as JSON lines |
+| `shell-rpc` (gs-shell-rpc) | `ShellLink`, the typed in-process channel through which the services ask the app's hidden web view to run a demo or draw an SVG, show notifications, or update the macOS menu bar |
 | `store` (gs-store) | every data file, read and written byte for byte as earlier versions did |
 | `media` | image re-encoding, SVG to PNG, PNG fixes |
 | `pdf` | pdfium on one thread: text, shape, search, page images |
@@ -73,7 +73,7 @@ Everything lives in `App` (`crates/services/src/lib.rs`): `paths`, `events`, `lo
 ### Events, errors and concurrency
 
 - Emit with `app.events.emit(EventKind::X, json!({...}))`. Payload is the event minus `type`.
-- A fallible function returns `Result<T, String>`, or a small error enum when callers match on kind. Code the app runs has no `unwrap`. An `expect` stays, under `#[expect(clippy::expect_used, reason = "...")]`, in two places only: on a call that cannot fail (a literal, compiled-in data), and in `Json::set`, which stops on a value that is not an object before a record read wrong is changed and saved. A caller that sets a key on a value from outside the app (a tool's arguments, a file) makes sure it is an object first, or returns its error.
+- A fallible function returns `Result<T, String>`, or a small error enum when callers match on kind. Code the app runs has no `unwrap`. An `expect` stays, under `#[expect(clippy::expect_used, reason = "...")]`, only on a call that cannot fail (a literal, compiled-in data). Setting a key on a `Json` value uses `Json::try_set` or `as_obj_mut()` so a non-object never panics.
 - A service the screens call returns `Outcome<T>` (`crates/services/src/outcome.rs`): the refusal's text is what the learner reads.
 - Start every task through `gs_base::tasks`: `detach(label, future)` for one nobody awaits (it prints `[label] task panicked: ...` if it panics), `spawn(label, future)` where the handle is awaited, stored or aborted, and `spawn_blocking(label, work)`. They use the current runtime, else the one `main` stored with `set_runtime`, so a task started from a plain `std::thread` (a thread the app starts itself) still runs, where `tokio::spawn` would panic. With no runtime at all `detach` logs `[label] no runtime` and returns, while `spawn` and `spawn_blocking` panic with that text, since they must hand back a handle; so code on a plain thread starts its tasks with `detach`. Clippy refuses `tokio::spawn`, `tokio::task::spawn`, `tokio::task::spawn_blocking` and `Handle::current` everywhere else (`clippy.toml`).
 - Never hold a lock across `.await`. See [Locks](#locks).
@@ -173,7 +173,7 @@ Locks outside `LockKey`, each guarding one piece of memory or one task:
 
 ### One app per data folder
 
-On Mac and Linux, an advisory lock on the data folder itself (no lock file) keeps a second app off the same data. A new one waits up to 3 s for one still stopping. Windows cannot lock a directory, so there the app's single-instance check and old-app check do this job (`crates/base/src/data_lock.rs`).
+On Mac and Linux, an advisory lock on the data folder itself (no lock file) keeps a second app off the same data. On Windows, an exclusive OS lock on `<data>/.lock` (`LockFileEx` via `File::try_lock`) does the same job (`crates/base/src/data_lock.rs`). On every OS a new launch waits up to 3 s for one still stopping.
 
 ### The hidden web view
 

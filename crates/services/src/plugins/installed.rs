@@ -34,11 +34,11 @@ const NO_SUCH_PLUGIN: &str = "No such plugin.";
 /// The installed plugin's checked manifest; 404 when there is no such plugin or it doesn't load.
 pub fn installed_manifest(app: &App, id: &str) -> Outcome<Json> {
 	if !is_plugin_id(id) {
-		return refuse(404, NO_SUCH_PLUGIN);
+		return refuse(NO_SUCH_PLUGIN);
 	}
-	let manifest = read_manifest(&plugin_dir(app, id)).map_err(|_| Stop::Refuse(404, NO_SUCH_PLUGIN.to_owned()))?;
+	let manifest = read_manifest(&plugin_dir(app, id)).map_err(|_| Stop::Refuse(NO_SUCH_PLUGIN.to_owned()))?;
 	if manifest["id"].as_str() != Some(id) {
-		return refuse(404, NO_SUCH_PLUGIN);
+		return refuse(NO_SUCH_PLUGIN);
 	}
 	Ok(manifest)
 }
@@ -91,14 +91,14 @@ pub async fn served_file(app: &App, id: &str, path: &str) -> Option<(Vec<u8>, Js
 /// Deletes the plugin's folder, its stored JSON with it, and its settings.
 pub fn remove_plugin(app: &App, id: &str) -> Outcome<()> {
 	if !is_plugin_id(id) {
-		return refuse(404, NO_SUCH_PLUGIN);
+		return refuse(NO_SUCH_PLUGIN);
 	}
 	{
 		let lock = plugin_lock(id);
 		let _held = app.locks.lock(LockKey::AppFile(&lock));
 		let dir = plugin_dir(app, id);
 		if !dir.is_dir() {
-			return refuse(404, NO_SUCH_PLUGIN);
+			return refuse(NO_SUCH_PLUGIN);
 		}
 		std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
 	}
@@ -145,6 +145,6 @@ mod tests {
 		remove_plugin(&app, "broken").unwrap();
 		remove_plugin(&app, "memes").unwrap();
 		assert_eq!(list_plugins(&app).unwrap(), json!([]));
-		assert_eq!(remove_plugin(&app, "memes"), Err(Stop::Refuse(404, NO_SUCH_PLUGIN.to_owned())));
+		assert_eq!(remove_plugin(&app, "memes"), Err(Stop::Refuse(NO_SUCH_PLUGIN.to_owned())));
 	}
 }

@@ -35,11 +35,11 @@ pub(crate) fn lesson_vault_tool(app: &Arc<App>, chat_id: &str, record: &Json) ->
 	let (app, chat_id) = (app.clone(), chat_id.to_owned());
 	Some(Arc::new(move |args: &Json| {
 		let mut args = args.clone();
-		args.set("space_id", space_id.as_str());
+		args.try_set("space_id", space_id.as_str())?;
 		if args["topic_id"].as_str().is_none_or(str::is_empty) {
 			let chat = app.stores.chats.get_chat(&chat_id).ok_or("This lesson is gone.")?;
 			let step = current_step_id(&chat["tree"], chat["messages"].items()).ok_or("No step is under way yet, so send topic_id.")?;
-			args.set("topic_id", step);
+			args.try_set("topic_id", step)?;
 		}
 		write_vault_note(&app, &args)
 	}))

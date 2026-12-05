@@ -2,11 +2,10 @@
 //! (menu bar countdown, deadline reminders, teacher-opened pages, and demo/svg requests) directly
 //! to GPUI and platform OS integrations without spawning a child server process.
 
-use std::io::{self, Write};
 use std::sync::Arc;
 
 use gpui_kit::App;
-use gs_shell_rpc::{DemoOutcome, ShellLink, SvgOutcome, ToServer, ToShell, read_lines};
+use gs_shell_rpc::{DemoOutcome, ShellLink, SvgOutcome, ToServer, ToShell};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use super::menus::EnsureWindow;
@@ -14,37 +13,9 @@ use super::notify;
 use crate::pages::Place;
 use crate::route;
 
-/// `Write` adapter feeding line-delimited JSON written by `ShellLink::send` into an unbounded
-/// tokio channel, flushing complete `\n`-terminated chunks immediately.
-struct ChannelWriter {
-	tx: UnboundedSender<Vec<u8>>,
-	buf: Vec<u8>,
-}
-
-impl Write for ChannelWriter {
-	fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-		self.buf.extend_from_slice(data);
-		while let Some(pos) = self.buf.iter().position(|&b| b == b'\n') {
-			let line: Vec<u8> = self.buf.drain(..=pos).collect();
-			let _ = self.tx.send(line);
-		}
-		Ok(data.len())
-	}
-
-	fn flush(&mut self) -> io::Result<()> {
-		if !self.buf.is_empty() {
-			let rest = std::mem::take(&mut self.buf);
-			let _ = self.tx.send(rest);
-		}
-		Ok(())
-	}
-}
-
 /// Creates a live in-process `(ShellLink, receiver)` pair for `Mode::Shown`.
-pub(crate) fn open_shell_link() -> (ShellLink, UnboundedReceiver<Vec<u8>>) {
-	let (tx, rx) = mpsc::unbounded_channel();
-	let link = ShellLink::new(ChannelWriter { tx, buf: Vec::new() });
-	(link, rx)
+pub(crate) fn open_shell_link() -> (ShellLink, UnboundedReceiver<ToShell>) {
+	ShellLink::channel()
 }
 
 /// Parses a shell navigation target like `"/space/deadline/dl_1?space=spc_1"` or
@@ -65,7 +36,7 @@ enum ProbeJob {
 
 /// Spawns the GPUI task that reads incoming `ToShell` messages from `rx` and routes them to the
 /// window, notifications, headless Wry probes, and macOS menu bar countdown.
-pub(crate) fn start(app: Arc<gs_services::App>, mut rx: UnboundedReceiver<Vec<u8>>, ensure_window: EnsureWindow, cx: &mut App) {
+pub(crate) fn start(app: Arc<gs_services::App>, mut rx: UnboundedReceiver<ToShell>, ensure_window: EnsureWindow, cx: &mut App) {
 	let Some(shell) = app.shell.clone() else { return };
 	#[cfg(target_os = "macos")]
 	let (action_tx, mut action_rx) = mpsc::unbounded_channel::<super::mac::countdown::CountdownAction>();
@@ -107,23 +78,16 @@ pub(crate) fn start(app: Arc<gs_services::App>, mut rx: UnboundedReceiver<Vec<u8
 	.detach();
 
 	cx.spawn(async move |cx| {
-		while let Some(line) = rx.recv().await {
-			for parsed in read_lines::<ToShell>(&line[..]) {
-				match parsed {
-					Ok(msg) => {
-						#[cfg(target_os = "macos")]
-						let tx = action_tx.clone();
-						let probes = probe_tx.clone();
-						cx.update(|cx| {
-							#[cfg(target_os = "macos")]
-							dispatch_message(msg, &shell, &ensure_window, &probes, Some(tx), cx);
-							#[cfg(not(target_os = "macos"))]
-							dispatch_message(msg, &shell, &ensure_window, &probes, cx);
-						});
-					}
-					Err(err) => eprintln!("[shell-bridge] ignoring malformed message: {err}"),
-				}
-			}
+		while let Some(msg) = rx.recv().await {
+			#[cfg(target_os = "macos")]
+			let tx = action_tx.clone();
+			let probes = probe_tx.clone();
+			cx.update(|cx| {
+				#[cfg(target_os = "macos")]
+				dispatch_message(msg, &shell, &ensure_window, &probes, Some(tx), cx);
+				#[cfg(not(target_os = "macos"))]
+				dispatch_message(msg, &shell, &ensure_window, &probes, cx);
+			});
 		}
 	})
 	.detach();
@@ -203,7 +167,7 @@ fn dispatch_common(msg: ToShell, shell: &ShellLink, ensure_window: &EnsureWindow
 				shell.receive(ToServer::SvgDone { id, outcome: SvgOutcome::Error("headless svg runner stopped".to_owned()) });
 			}
 		}
-		ToShell::Ready | ToShell::LoginOk { .. } | ToShell::AgentFolder { .. } | ToShell::MenuBarCountdown { .. } | ToShell::MenuBarCountdownOff => {}
+		ToShell::MenuBarCountdown { .. } | ToShell::MenuBarCountdownOff => {}
 	}
 }
 
@@ -239,24 +203,17 @@ mod tests {
 			shell.send(&ToShell::MenuBarCountdownOff);
 			shell.send(&ToShell::ShowWindow { page: "/space/files?space=spc_1".into() });
 
-			let first = rx.recv().await.expect("countdown line");
-			assert_eq!(
-				read_lines::<ToShell>(&first[..]).next().unwrap().unwrap(),
-				ToShell::MenuBarCountdown { title: Some("1d".into()), rows: vec![row] }
-			);
-			let second = rx.recv().await.expect("countdown off line");
-			assert_eq!(read_lines::<ToShell>(&second[..]).next().unwrap().unwrap(), ToShell::MenuBarCountdownOff);
-			let third = rx.recv().await.expect("show window line");
-			assert_eq!(
-				read_lines::<ToShell>(&third[..]).next().unwrap().unwrap(),
-				ToShell::ShowWindow { page: "/space/files?space=spc_1".into() }
-			);
+			let first = rx.recv().await.expect("countdown message");
+			assert_eq!(first, ToShell::MenuBarCountdown { title: Some("1d".into()), rows: vec![row] });
+			let second = rx.recv().await.expect("countdown off message");
+			assert_eq!(second, ToShell::MenuBarCountdownOff);
+			let third = rx.recv().await.expect("show window message");
+			assert_eq!(third, ToShell::ShowWindow { page: "/space/files?space=spc_1".into() });
 
 			// 2. Notify -> NotifyDone round-trip resolves `shell.notify(...)`.
 			let caller = shell.clone();
 			let pending = gs_base::tasks::spawn("shell-bridge-notify", async move { caller.notify("Quiz 2 is tomorrow", "Algebra.").await });
-			let notify_line = rx.recv().await.expect("notify line");
-			match read_lines::<ToShell>(&notify_line[..]).next().unwrap().unwrap() {
+			match rx.recv().await.expect("notify message") {
 				ToShell::Notify { id, title, body } => {
 					assert_eq!(title, "Quiz 2 is tomorrow");
 					assert_eq!(body, "Algebra.");

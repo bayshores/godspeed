@@ -16,6 +16,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
+import { claudeHelperBinaryName } from "./build-claude-helper.mjs";
 import { APP_NAME, REPO_ROOT } from "./gpui-package-common.mjs";
 
 const TIMEOUT_MS = 60_000;
@@ -88,9 +89,12 @@ async function runSmoke(targetArg) {
 	const { binary, resourcesDir } = resolveSmokeTarget(targetArg);
 	if (resourcesDir) {
 		const expectedModel = path.join(resourcesDir, "models");
-		const expectedHelper = path.join(resourcesDir, "agent", "claude-helper.mjs");
+		const expectedBin = path.join(resourcesDir, "agent", claudeHelperBinaryName());
+		const expectedScript = path.join(resourcesDir, "agent", "claude-helper.mjs");
 		if (!fs.existsSync(expectedModel)) throw new Error(`bundled models missing at ${expectedModel}`);
-		if (!fs.existsSync(expectedHelper)) throw new Error(`bundled claude-helper.mjs missing at ${expectedHelper}`);
+		if (!fs.existsSync(expectedBin) && !fs.existsSync(expectedScript)) {
+			throw new Error(`bundled Claude helper missing at ${expectedBin} or ${expectedScript}`);
+		}
 	}
 
 	const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "godspeed-gpui-smoke-"));

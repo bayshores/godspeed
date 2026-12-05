@@ -90,7 +90,8 @@ fn failure(check: Check, problem: Option<&Problem>, agent: FolderAgent) -> Obj {
 /// needs and the link to the page that fixes it, where there is one), its sign-in and its update.
 /// Before a check of this agent has ended its rows are unchecked; one starts if none runs.
 pub fn health_view(app: &Arc<App>) -> Json {
-	let agent = runtime(app).agent();
+	let rt = runtime(app);
+	let agent = rt.agent();
 	let own_command = start_command(app, agent).is_some();
 	let (last, checking) = {
 		let checks = app.agents.health.0.lock();
@@ -100,7 +101,7 @@ pub fn health_view(app: &Arc<App>) -> Json {
 		check_health(app);
 	}
 	let checking = checking || last.is_none();
-	let health = last.unwrap_or_else(|| AgentHealth::unchecked(agent, own_command));
+	let health = last.unwrap_or_else(|| rt.unchecked_health());
 	let checks: Json = health
 		.rows
 		.iter()

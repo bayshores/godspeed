@@ -522,9 +522,9 @@ mod tests {
 		app.stores
 			.vault_notes
 			.update(|record| {
-				record.get_mut("folders").unwrap().set(id.as_str(), "CSE 21");
-				record.get_mut("notes").unwrap().set("tpc_1", json!({ "spaceId": id, "path": "CSE 21/Sorting.md", "state": "active" }));
-				record.get_mut("notes").unwrap().set("tpc_2", json!({ "spaceId": id, "path": "Mine.md", "state": "kept" }));
+				record.get_mut("folders").unwrap().try_set(id.as_str(), "CSE 21").unwrap();
+				record.get_mut("notes").unwrap().try_set("tpc_1", json!({ "spaceId": id, "path": "CSE 21/Sorting.md", "state": "active" })).unwrap();
+				record.get_mut("notes").unwrap().try_set("tpc_2", json!({ "spaceId": id, "path": "Mine.md", "state": "kept" })).unwrap();
 				Ok(())
 			})
 			.unwrap();

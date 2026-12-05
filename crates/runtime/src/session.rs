@@ -168,6 +168,18 @@ impl Runtime {
 		}
 	}
 
+	/// Whether starting this runtime needs Node.js on the learner's machine. Packaged Claude builds
+	/// ship a standalone helper binary and need no Node.js; dev checkouts and `.mjs` stand-ins still
+	/// run the helper script on Node.js.
+	pub(crate) fn needs_node(&self) -> bool {
+		match &self.start {
+			Start::Claude { helper, .. } => !matches!(helper_file(helper), Ok(HelperLaunch::Binary(_))),
+			Start::Codex { .. } => false,
+			#[cfg(any(test, feature = "fake"))]
+			Start::Pipes(_) => self.agent == FolderAgent::Claude,
+		}
+	}
+
 	pub(crate) fn claude_helper(&self) -> Option<&PathBuf> {
 		match &self.start {
 			Start::Claude { helper, .. } => Some(helper),
@@ -255,9 +267,14 @@ impl Runtime {
 					Some(command) => ClaudeProgram::Command(command.clone()),
 					None => ClaudeProgram::Path(env.find_agent(FolderAgent::Claude).await?.to_string_lossy().into_owned()),
 				};
-				let helper = helper_file(helper).map_err(|missing| format!("godspeed's Claude helper is missing: {}", missing.display()))?;
-				let node = env.find("node").await.ok_or(NO_NODE)?;
-				let started = spawn("claude helper", &Launch { program: node, args: vec![helper.into_os_string()] }, &env.vars().await)?;
+				let launch = match helper_file(helper).map_err(|missing| format!("godspeed's Claude helper is missing: {}", missing.display()))? {
+					HelperLaunch::Binary(binary) => Launch { program: binary, args: Vec::new() },
+					HelperLaunch::Script(script) => {
+						let node = env.find("node").await.ok_or(NO_NODE)?;
+						Launch { program: node, args: vec![script.into_os_string()] }
+					}
+				};
+				let started = spawn("claude helper", &launch, &env.vars().await)?;
 				Ok(Connection::Claude(ClaudeConnection::start(started, program, self.trouble.clone())))
 			}
 			#[cfg(any(test, feature = "fake"))]
@@ -269,10 +286,41 @@ impl Runtime {
 	}
 }
 
-/// The helper that runs, from the bundled one: Ok when it is there, else Err with its path.
-pub(crate) fn helper_file(bundled: &Path) -> Result<PathBuf, PathBuf> {
-	let helper = helper_to_run(bundled, debug_helper());
-	if helper.is_file() { Ok(helper) } else { Err(helper) }
+/// Standalone packaged Claude helper executable name beside `claude-helper.mjs`.
+pub(crate) const HELPER_BINARY: &str = if cfg!(windows) { "claude-helper.exe" } else { "claude-helper" };
+
+/// How godspeed starts its Claude helper: a standalone packaged executable with Node embedded, or
+/// a JavaScript script run on the learner's Node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum HelperLaunch {
+	Binary(PathBuf),
+	Script(PathBuf),
+}
+
+/// The helper that runs, from the bundled `.mjs` path: prefers a debug `LH_CLAUDE_HELPER` stand-in,
+/// then a sibling standalone executable (`claude-helper` / `claude-helper.exe`), then the `.mjs`
+/// script itself.
+pub(crate) fn helper_file(bundled: &Path) -> Result<HelperLaunch, PathBuf> {
+	if let Some(named) = stand_in(debug_helper()) {
+		return if named.is_file() { Ok(classify_helper(named)) } else { Err(named) };
+	}
+	let standalone = standalone_helper(bundled);
+	if standalone.is_file() {
+		return Ok(HelperLaunch::Binary(standalone));
+	}
+	if bundled.is_file() {
+		return Ok(classify_helper(bundled.to_path_buf()));
+	}
+	Err(bundled.to_path_buf())
+}
+
+fn standalone_helper(bundled: &Path) -> PathBuf {
+	bundled.with_file_name(HELPER_BINARY)
+}
+
+fn classify_helper(path: PathBuf) -> HelperLaunch {
+	let is_script = path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext, "mjs" | "js" | "cjs"));
+	if is_script { HelperLaunch::Script(path) } else { HelperLaunch::Binary(path) }
 }
 
 /// The helper `LH_CLAUDE_HELPER` names (the stand-in teacher of the gpui self-test), so lessons play with no real agent. A release build never reads it: a variable
@@ -286,10 +334,6 @@ fn debug_helper() -> Option<OsString> {
 	{
 		None
 	}
-}
-
-fn helper_to_run(bundled: &Path, named: Option<OsString>) -> PathBuf {
-	stand_in(named).unwrap_or_else(|| bundled.to_path_buf())
 }
 
 /// The stand-in helper `named`, unless the name is empty.
@@ -400,10 +444,25 @@ mod tests {
 
 	#[test]
 	fn a_named_helper_replaces_the_bundled_one() {
-		let bundled = Path::new("/app/agent/claude-helper.mjs");
-		assert_eq!(helper_to_run(bundled, None), bundled);
-		assert_eq!(helper_to_run(bundled, Some(OsString::new())), bundled);
-		assert_eq!(helper_to_run(bundled, Some("/lab/layout-helper.mjs".into())), Path::new("/lab/layout-helper.mjs"));
+		assert_eq!(stand_in(None), None);
+		assert_eq!(stand_in(Some(OsString::new())), None);
+		assert_eq!(stand_in(Some("/lab/layout-helper.mjs".into())), Some(PathBuf::from("/lab/layout-helper.mjs")));
+		assert_eq!(classify_helper(PathBuf::from("/lab/layout-helper.mjs")), HelperLaunch::Script(PathBuf::from("/lab/layout-helper.mjs")));
+		assert_eq!(classify_helper(PathBuf::from("/app/agent/claude-helper")), HelperLaunch::Binary(PathBuf::from("/app/agent/claude-helper")));
+	}
+
+	#[test]
+	fn helper_file_prefers_standalone_binary_over_script() {
+		let dir = std::env::temp_dir().join(format!("gs-helper-resolve-{}", gs_base::ids::uuid()));
+		std::fs::create_dir_all(&dir).unwrap();
+		let script = dir.join("claude-helper.mjs");
+		let binary = dir.join(HELPER_BINARY);
+		assert_eq!(helper_file(&script), Err(script.clone()));
+		gs_base::fsx::write_text_atomic(&script, "export {};").unwrap();
+		assert_eq!(helper_file(&script), Ok(HelperLaunch::Script(script.clone())));
+		gs_base::fsx::write_text_atomic(&binary, "bin").unwrap();
+		assert_eq!(helper_file(&script), Ok(HelperLaunch::Binary(binary)));
+		let _ = std::fs::remove_dir_all(&dir);
 	}
 
 	#[test]

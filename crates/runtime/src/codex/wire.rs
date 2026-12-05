@@ -121,11 +121,13 @@ fn input(parts: &[Part]) -> Json {
 /// after.
 pub(crate) fn turn_start(thread: &str, parts: &[Part], model: Option<&str>, effort: Option<&str>) -> Json {
 	let mut params = json!({ "threadId": thread, "input": input(parts) });
-	if let Some(model) = model {
-		params.set("model", model);
-	}
-	if let Some(effort) = effort {
-		params.set("effort", effort);
+	if let Some(obj) = params.as_obj_mut() {
+		if let Some(model) = model {
+			obj.insert("model", model);
+		}
+		if let Some(effort) = effort {
+			obj.insert("effort", effort);
+		}
 	}
 	params
 }

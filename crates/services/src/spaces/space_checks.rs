@@ -222,17 +222,17 @@ pub(crate) fn pending_checks_in(app: &Arc<App>, spaces: &[Json]) -> Vec<(Json, V
 /// Runs a pending space check after the learner approves it.
 pub fn run_approved_check(app: &Arc<App>, space_id: &str) -> Outcome<()> {
 	let Some(space) = app.stores.spaces.get_space(space_id) else {
-		return refuse(404, "Unknown space");
+		return refuse("Unknown space");
 	};
 	if app.spaces.requests.running.lock().checking.is_some() {
-		return refuse(409, "Another space check is already running.");
+		return refuse("Another space check is already running.");
 	}
 	let detected = detect_pending(app, clock::now_ms());
 	let Some(reasons) = detected.get(space_id).cloned() else {
-		return refuse(409, "Nothing to check for this space.");
+		return refuse("Nothing to check for this space.");
 	};
 	if !start_check(app, &space, reasons) {
-		return refuse(409, "Another check or request is already running on this space.");
+		return refuse("Another check or request is already running on this space.");
 	}
 	app.spaces.checks.pending.lock().remove(space_id);
 	app.events.emit(EventKind::ProposalsChanged, json!({}));
@@ -243,7 +243,7 @@ pub fn run_approved_check(app: &Arc<App>, space_id: &str) -> Outcome<()> {
 /// something new comes up.
 pub fn skip_check(app: &Arc<App>, space_id: &str) -> Outcome<()> {
 	if app.stores.spaces.get_space(space_id).is_none() {
-		return refuse(404, "Unknown space");
+		return refuse("Unknown space");
 	}
 	let detected = detect_pending(app, clock::now_ms());
 	if let Some(reasons) = detected.get(space_id) {
@@ -343,10 +343,10 @@ fn has_work(app: &App, space_id: &str, deadline_id: &str) -> Result<bool, String
 pub fn undo_check(app: &Arc<App>, space_id: &str, run_id: &str) -> Outcome<Json> {
 	let run = {
 		let mut runs = app.spaces.checks.runs.lock();
-		let Some(at) = runs.iter().position(|r| r.id == run_id && r.space_id == space_id) else { return refuse(404, GONE) };
+		let Some(at) = runs.iter().position(|r| r.id == run_id && r.space_id == space_id) else { return refuse(GONE) };
 		runs.remove(at)
 	};
-	let Some(run) = run else { return refuse(404, GONE) };
+	let Some(run) = run else { return refuse(GONE) };
 	let (mut undone, mut changed_since, mut in_use) = (0, Vec::new(), Vec::new());
 	for (id, change) in &run.copies.deadlines {
 		let name = change.after["name"].str_or_empty().to_owned();
@@ -552,7 +552,7 @@ mod tests {
 		// Since the check: the learner renamed the quiz again, and HW 6 got a mock.
 		app.stores.spaces.update_deadline(&space_id, &quiz_id, &json!({ "name": "Quiz 1b" })).unwrap();
 		app.stores.mocks.write_mock(&space_id, &gs_core::mocks::mock::new_mock("mock_00000001", &hw6, 1.0, &json!({ "questions": 1 }), "t")).unwrap();
-		assert_eq!(undo_check(&app, &space_id, "chk_nope"), Err(Stop::Refuse(404, GONE.to_owned())));
+		assert_eq!(undo_check(&app, &space_id, "chk_nope"), Err(Stop::Refuse(GONE.to_owned())));
 		let undone = undo_check(&app, &space_id, &run).unwrap();
 		assert_eq!(undone, json!({ "undone": 2, "changedSince": ["Quiz one"], "inUse": ["HW 6"] }));
 		let after = app.stores.spaces.get_space(&space_id).unwrap();
@@ -560,7 +560,7 @@ mod tests {
 		assert_eq!(find(&exam), before["deadlines"].items().iter().find(|d| d["id"].as_str() == Some(&exam)).cloned(), "the exam is as it was");
 		assert!(find(&hw5).is_none() && find(&hw6).is_some());
 		assert_eq!(find(&quiz_id).unwrap()["name"], json!("Quiz 1b"));
-		assert_eq!(undo_check(&app, &space_id, &run), Err(Stop::Refuse(404, GONE.to_owned())), "a run is undone once");
+		assert_eq!(undo_check(&app, &space_id, &run), Err(Stop::Refuse(GONE.to_owned())), "a run is undone once");
 	}
 
 	#[test]
@@ -578,7 +578,7 @@ mod tests {
 		let copies = Copies { fields: vec![FieldChange { key: "description", before: json!(""), after: json!("Grown") }], ..Copies::default() };
 		keep_run(&app, &space_id, copies, "Claude Code", None);
 		let newest = app.spaces.checks.runs.lock().back().unwrap().id.clone();
-		assert_eq!(undo_check(&app, &space_id, &runs[0]), Err(Stop::Refuse(404, GONE.to_owned())), "the oldest went");
+		assert_eq!(undo_check(&app, &space_id, &runs[0]), Err(Stop::Refuse(GONE.to_owned())), "the oldest went");
 		assert_eq!(undo_check(&app, &space_id, &runs[1]).unwrap(), json!({ "undone": 0, "changedSince": ["description"], "inUse": [] }));
 		assert_eq!(undo_check(&app, &space_id, &newest).unwrap(), json!({ "undone": 1, "changedSince": [], "inUse": [] }));
 		assert_eq!(app.stores.spaces.get_space(&space_id).unwrap()["description"], json!(""));

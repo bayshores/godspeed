@@ -79,8 +79,9 @@ async fn posted_problem(item: &Json, next: Option<&Json>, pages: &Arc<dyn Proble
 	};
 	if source["ends"].is_null()
 		&& let Some(starts) = next.map(|next| &next["source"]["starts"]).filter(|starts| !starts.is_null())
+		&& let Some(obj) = source.as_obj_mut()
 	{
-		source.set("ends", starts.clone());
+		obj.insert("ends", starts.clone());
 	}
 	let found = pages.find(&source, words).await?;
 	let text = words.unwrap_or_else(|| found["text"].str_or_empty());
@@ -97,11 +98,11 @@ async fn posted_problem(item: &Json, next: Option<&Json>, pages: &Arc<dyn Proble
 /// A lesson on files lists its first file's problems: a source names that file or none.
 fn in_lesson_file(item: &Json, file_id: &str) -> Result<Json, String> {
 	let mut item = item.clone();
-	if let Some(source) = item.get_mut("source").filter(|source| source.as_obj().is_some()) {
-		match source["fileId"].as_str().filter(|id| !id.is_empty()) {
+	if let Some(source) = item.get_mut("source").and_then(Json::as_obj_mut) {
+		match source.get("fileId").and_then(Json::as_str).filter(|id| !id.is_empty()) {
 			Some(named) if named != file_id => return Err(format!("its source is in {named}, but this lesson lists the problems of {file_id} only")),
-			_ => source.set("fileId", file_id),
-		}
+			_ => source.insert("fileId", file_id),
+		};
 	}
 	Ok(item)
 }

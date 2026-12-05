@@ -87,13 +87,18 @@ pub(super) async fn index_unindexed_files(app: &Arc<App>) {
 			continue;
 		}
 		let Some(record) = app.stores.spaces.get_space(summary["id"].str_or_empty()) else { continue };
+		let space_id = record["id"].str_or_empty();
+		app.search.begin_passage_batch(space_id);
 		for file in record["files"].items() {
 			if !matches!(FileStatus::of(file), Some(FileStatus::Ready | FileStatus::WaitingApproval | FileStatus::Failed)) || !file["contentFp"].truthy() {
 				continue;
 			}
 			if let Some(abs) = space_file_path(app, &record, file).filter(|p| Path::new(p).exists()) {
-				index_for_search(app, record["id"].str_or_empty(), file, Path::new(&abs), file["contentFp"].str_or_empty(), None).await;
+				index_for_search(app, space_id, file, Path::new(&abs), file["contentFp"].str_or_empty(), None).await;
 			}
+		}
+		if let Err(err) = app.search.flush_passage_batch(space_id).await {
+			eprintln!("[spaces] could not flush search index for {space_id}: {err}");
 		}
 	}
 }

@@ -12,6 +12,7 @@ use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Windo
 use gs_core::spaces::space_gaps::Gap;
 
 use crate::kit::corner_room;
+use crate::kit::cull::{ViewportBand, ViewportSlot, plan_viewport};
 use crate::frame::{Frame, go_to};
 use crate::kit::deadlines::cards::{BlockSize, count_block, deadline_block};
 use crate::kit::deadlines::model::{PAGE, deadline_line, due_this_week, gap_due_ms, seed_from_gap, seed_from_waiting};
@@ -44,10 +45,10 @@ pub(crate) struct DeadlinesModel {
 pub(crate) fn deadlines(model: &DeadlinesModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let side = cx.look().tokens.space.page_side.at(room.width);
 
-	let (record_read, gap_busy, gap_errors, done_busy) = {
+	let (record_read, scroll, gap_busy, gap_errors, done_busy) = {
 		let state = model.page.read(cx);
 		let gap_errors = if state.gap_errors.is_empty() { HashMap::new() } else { state.gap_errors.clone() };
-		(state.record.clone(), state.gap_busy.clone(), gap_errors, state.done_busy.clone())
+		(state.record.clone(), state.scroll.clone(), state.gap_busy.clone(), gap_errors, state.done_busy.clone())
 	};
 
 	let body: AnyElement = match &record_read {
@@ -70,7 +71,7 @@ pub(crate) fn deadlines(model: &DeadlinesModel, room: Room, window: &mut Window,
 		}
 		Read::Ready(data) => {
 			let order = model.page.read(cx).cached_order(data, model.now_ms);
-			ready_body(model, data, &order, (gap_busy.as_ref(), &gap_errors, done_busy.as_ref()), room, window, cx)
+			ready_body(model, (data, &order, &scroll), (gap_busy.as_ref(), &gap_errors, done_busy.as_ref()), room, window, cx)
 		}
 	};
 
@@ -80,6 +81,7 @@ pub(crate) fn deadlines(model: &DeadlinesModel, room: Room, window: &mut Window,
 		.size_full()
 		.min_w_0()
 		.overflow_y_scroll()
+		.track_scroll(&scroll)
 		.px(side)
 		.pt(px(24.))
 		.pb(px(64.))
@@ -89,16 +91,21 @@ pub(crate) fn deadlines(model: &DeadlinesModel, room: Room, window: &mut Window,
 		.into_any_element()
 }
 
+/// Approximate card row height (112 pt card + 24 pt row gap) used when culling >30 deadlines.
+const DEADLINE_ROW_PITCH: f32 = 136.0;
+const CULL_DEADLINES_OVER: usize = 30;
+
 fn ready_body(
 	model: &DeadlinesModel,
-	data: &SpaceDeadlinesData,
-	order: &DeadlinesOrder,
+	(data, order, scroll): (&SpaceDeadlinesData, &DeadlinesOrder, &gpui_kit::ScrollHandle),
 	(gap_busy, gap_errors, done_busy): (Option<&SharedString>, &HashMap<SharedString, SharedString>, Option<&SharedString>),
 	room: Room,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
 	let two_col = room.size.width >= px(1060.);
+	let total_items = order.coming.len() + order.past.len();
+	let cull_win = (total_items > CULL_DEADLINES_OVER).then(|| ViewportBand::from_scroll(scroll, 400.)).flatten();
 
 	let p_ask = model.page.clone();
 	let space_name = if model.space_name.is_empty() { data.space_name.clone() } else { model.space_name.clone() };
@@ -110,38 +117,47 @@ fn ready_body(
 
 	let waiting_el = data.waiting_deadline.as_ref().map(|w| waiting_row(&model.page, w, cx));
 
-	let coming_cards: Vec<AnyElement> = order
-		.coming
-		.iter()
-		.map(|row| match *row {
-			ComingIndex::Deadline(idx) => {
-				let dl = &data.deadlines[idx];
-				let prog = data.progress_by_id.get(&dl.id);
-				let has_sheet = data.sheets.get(&dl.id).is_some_and(|s| s.has_sheet);
-				let pale = !due_this_week(dl, model.now_ms);
-				deadline_row(model, dl, prog, (has_sheet, pale, done_busy == Some(&dl.id)), window, cx)
-			}
-			ComingIndex::Gap(idx) => gap_row(&model.page, &data.gaps[idx], model.color_index, gap_busy, gap_errors, model.now_ms, cx),
-		})
-		.collect();
-
-	let coming_content: AnyElement = if coming_cards.is_empty() && data.waiting_deadline.is_none() {
+	let coming_rows_count = if two_col { order.coming.len().div_ceil(2) } else { order.coming.len() };
+	let coming_start_y = 84.0 + if waiting_el.is_some() { 112.0 } else { 0.0 };
+	let coming_content: AnyElement = if order.coming.is_empty() && data.waiting_deadline.is_none() {
 		Words::new("Nothing is coming up.", Role::Body, cx.look().tokens.text.two).named(PAGE, "empty-coming").into_any_element()
 	} else {
-		card_grid("deadlines:coming-grid", coming_cards, two_col)
+		culled_card_grid(
+			"deadlines:coming-grid",
+			order.coming.len(),
+			two_col,
+			cull_win.map(|win| (win, coming_start_y)),
+			|idx, window, cx| match order.coming[idx] {
+				ComingIndex::Deadline(d_idx) => {
+					let dl = &data.deadlines[d_idx];
+					let prog = data.progress_by_id.get(&dl.id);
+					let has_sheet = data.sheets.get(&dl.id).is_some_and(|s| s.has_sheet);
+					let pale = !due_this_week(dl, model.now_ms);
+					deadline_row(model, dl, prog, (has_sheet, pale, done_busy == Some(&dl.id)), window, cx)
+				}
+				ComingIndex::Gap(g_idx) => gap_row(&model.page, &data.gaps[g_idx], model.color_index, gap_busy, gap_errors, model.now_ms, cx),
+			},
+			window,
+			cx,
+		)
 	};
 
+	let past_start_y = coming_start_y + (coming_rows_count as f32) * DEADLINE_ROW_PITCH + 92.0;
 	let past_section = (!order.past.is_empty()).then(|| {
-		let past_cards: Vec<AnyElement> = order
-			.past
-			.iter()
-			.map(|&idx| {
-				let dl = &data.deadlines[idx];
+		let past_grid = culled_card_grid(
+			"deadlines:past-grid",
+			order.past.len(),
+			two_col,
+			cull_win.map(|win| (win, past_start_y)),
+			|idx, window, cx| {
+				let dl = &data.deadlines[order.past[idx]];
 				let prog = data.progress_by_id.get(&dl.id);
 				let has_sheet = data.sheets.get(&dl.id).is_some_and(|s| s.has_sheet);
 				deadline_row(model, dl, prog, (has_sheet, true, done_busy == Some(&dl.id)), window, cx)
-			})
-			.collect();
+			},
+			window,
+			cx,
+		);
 		let text_one = cx.look().tokens.text.one;
 		v_flex()
 			.id(reg("deadlines:past"))
@@ -154,7 +170,7 @@ fn ready_body(
 					.items_center()
 					.child(Words::new("Done or past", Role::Display, text_one).named(PAGE, "past-title")),
 			)
-			.child(card_grid("deadlines:past-grid", past_cards, two_col))
+			.child(past_grid)
 			.test_support()
 	});
 
@@ -186,20 +202,40 @@ fn ready_body(
 		.into_any_element()
 }
 
-fn card_grid(name: &'static str, items: Vec<AnyElement>, two_col: bool) -> AnyElement {
-	if !two_col {
-		return v_flex().id(reg(name)).w_full().gap(px(24.)).children(items).test_support().into_any_element();
+fn culled_card_grid(
+	name: &'static str,
+	count: usize,
+	two_col: bool,
+	cull: Option<(ViewportBand, f32)>,
+	mut render_item: impl FnMut(usize, &mut Window, &mut App) -> AnyElement,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let cols = if two_col { 2 } else { 1 };
+	let row_count = count.div_ceil(cols);
+	let render_row = |row_idx: usize, render_item: &mut dyn FnMut(usize, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App| -> AnyElement {
+		if !two_col {
+			return render_item(row_idx, window, cx);
+		}
+		let left = render_item(row_idx * 2, window, cx);
+		let right = (row_idx * 2 + 1 < count).then(|| render_item(row_idx * 2 + 1, window, cx));
+		match right {
+			Some(right) => h_flex().w_full().items_stretch().gap(px(24.)).child(div().flex_1().min_w_0().child(left)).child(div().flex_1().min_w_0().child(right)).into_any_element(),
+			None => h_flex().w_full().items_stretch().gap(px(24.)).child(div().flex_1().min_w_0().child(left)).child(div().flex_1().min_w_0()).into_any_element(),
+		}
+	};
+	if let Some((band, start_y)) = cull {
+		let plan = plan_viewport(row_count, start_y, band, |_| (DEADLINE_ROW_PITCH, false));
+		let mut rows = Vec::with_capacity(plan.len());
+		for slot in plan {
+			match slot {
+				ViewportSlot::Gap(h) => rows.push(div().w_full().h(px(h)).flex_none().into_any_element()),
+				ViewportSlot::Item(r) => rows.push(div().w_full().pb(px(24.)).child(render_row(r, &mut render_item, window, cx)).into_any_element()),
+			}
+		}
+		return v_flex().id(reg(name)).w_full().children(rows).test_support().into_any_element();
 	}
-	let mut rows: Vec<AnyElement> = Vec::with_capacity(items.len().div_ceil(2));
-	let mut iter = items.into_iter();
-	while let Some(left) = iter.next() {
-		let right = iter.next();
-		let row = match right {
-			Some(right) => h_flex().w_full().items_stretch().gap(px(24.)).child(div().flex_1().min_w_0().child(left)).child(div().flex_1().min_w_0().child(right)),
-			None => h_flex().w_full().items_stretch().gap(px(24.)).child(div().flex_1().min_w_0().child(left)).child(div().flex_1().min_w_0()),
-		};
-		rows.push(row.into_any_element());
-	}
+	let rows: Vec<AnyElement> = (0..row_count).map(|r| render_row(r, &mut render_item, window, cx)).collect();
 	v_flex().id(reg(name)).w_full().gap(px(24.)).children(rows).test_support().into_any_element()
 }
 

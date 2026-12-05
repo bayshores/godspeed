@@ -334,15 +334,17 @@ pub(crate) fn build_choice_answer(
 			"answers": answers,
 			"answeredAt": now,
 		});
-		if dont_know {
-			out.set("other", DONT_KNOW);
-		} else if answers.is_empty()
-			&& let Some(own) = other.map(str::trim).filter(|s| !s.is_empty())
-		{
-			out.set("other", own);
-		}
-		if !thinking_clean.is_empty() && (dont_know || !answers.is_empty()) {
-			out.set("thinking", thinking_clean);
+		if let Some(obj) = out.as_obj_mut() {
+			if dont_know {
+				obj.insert("other", DONT_KNOW);
+			} else if answers.is_empty()
+				&& let Some(own) = other.map(str::trim).filter(|s| !s.is_empty())
+			{
+				obj.insert("other", own);
+			}
+			if !thinking_clean.is_empty() && (dont_know || !answers.is_empty()) {
+				obj.insert("thinking", thinking_clean);
+			}
 		}
 		return (out, None);
 	}
@@ -357,17 +359,21 @@ pub(crate) fn build_choice_answer(
 		"correctIndices": right.iter().map(|i| Json::from((i + 1) as i64)).collect::<Vec<_>>(),
 		"answeredAt": now,
 	});
-	if let Some(qt) = question_type {
-		out.set("questionType", qt);
-	}
-	if let Some(expl) = explanation {
-		out.set("explanation", expl);
-	}
-	if !thinking_clean.is_empty() {
-		out.set("thinking", thinking_clean);
+	if let Some(obj) = out.as_obj_mut() {
+		if let Some(qt) = question_type {
+			obj.insert("questionType", qt);
+		}
+		if let Some(expl) = explanation {
+			obj.insert("explanation", expl);
+		}
+		if !thinking_clean.is_empty() {
+			obj.insert("thinking", thinking_clean);
+		}
 	}
 	if dont_know {
-		out.set("correct", false);
+		if let Some(obj) = out.as_obj_mut() {
+			obj.insert("correct", false);
+		}
 		return (out, Some(Verdict::DidntKnow));
 	}
 
@@ -375,8 +381,10 @@ pub(crate) fn build_choice_answer(
 	sorted.sort_unstable();
 	sorted.dedup();
 	if sorted.is_empty() {
-		out.set("dontKnow", true);
-		out.set("correct", false);
+		if let Some(obj) = out.as_obj_mut() {
+			obj.insert("dontKnow", true);
+			obj.insert("correct", false);
+		}
 		return (out, Some(Verdict::DidntKnow));
 	}
 	let answers: Vec<Json> = sorted
@@ -387,10 +395,12 @@ pub(crate) fn build_choice_answer(
 	right_sorted.sort_unstable();
 	right_sorted.dedup();
 	let correct = sorted == right_sorted;
-	out.set("answers", Json::Arr(answers));
-	out.set("correct", correct);
-	if let Some(conf) = sure.and_then(|level| u8::try_from(level).ok()).map(level_percent) {
-		out.set("confidence", conf);
+	if let Some(obj) = out.as_obj_mut() {
+		obj.insert("answers", Json::Arr(answers));
+		obj.insert("correct", correct);
+		if let Some(conf) = sure.and_then(|level| u8::try_from(level).ok()).map(level_percent) {
+			obj.insert("confidence", conf);
+		}
 	}
 	let verdict = if correct { Verdict::Right } else { Verdict::Wrong };
 	(out, Some(verdict))
@@ -413,12 +423,14 @@ pub(crate) fn build_code_answer(question: &PendingQuestion, code: &str, dont_kno
 		"answeredAt": time::iso(clock::now_ms()),
 	});
 	let trimmed_end = code.trim_end();
-	if !dont_know && !trimmed_end.is_empty() {
-		out.set("code", trimmed_end);
-	}
 	let thinking_clean = thinking.trim();
-	if !thinking_clean.is_empty() {
-		out.set("thinking", thinking_clean);
+	if let Some(obj) = out.as_obj_mut() {
+		if !dont_know && !trimmed_end.is_empty() {
+			obj.insert("code", trimmed_end);
+		}
+		if !thinking_clean.is_empty() {
+			obj.insert("thinking", thinking_clean);
+		}
 	}
 	out
 }
@@ -438,17 +450,19 @@ pub(crate) fn build_written_answer(question: &PendingQuestion, text: &str, dont_
 		"answers": [],
 		"answeredAt": time::iso(clock::now_ms()),
 	});
-	if kind_name == "ask" {
-		let body = if dont_know { DONT_KNOW } else { text.trim() };
-		if !body.is_empty() {
-			out.set("text", body);
-		}
-	} else {
-		if !dont_know && !text.trim().is_empty() {
-			out.set("text", text.trim());
-		}
-		if let Some(committed) = committed {
-			out.set("committed", committed);
+	if let Some(obj) = out.as_obj_mut() {
+		if kind_name == "ask" {
+			let body = if dont_know { DONT_KNOW } else { text.trim() };
+			if !body.is_empty() {
+				obj.insert("text", body);
+			}
+		} else {
+			if !dont_know && !text.trim().is_empty() {
+				obj.insert("text", text.trim());
+			}
+			if let Some(committed) = committed {
+				obj.insert("committed", committed);
+			}
 		}
 	}
 	out

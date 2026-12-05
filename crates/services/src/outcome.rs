@@ -1,11 +1,10 @@
-//! How a service call that has no value to return ends: a refusal the route answers with its
-//! status, or a throw.
+//! How a service call ends when it cannot finish: a refusal whose text the learner sees, or an
+//! unexpected internal error.
 
-/// Why a call did not finish: a refusal the route answers with its status, or a throw (the
-/// route's empty 500).
+/// Why a service call did not finish.
 #[derive(Debug, PartialEq)]
 pub enum Stop {
-	Refuse(u16, String),
+	Refuse(String),
 	Throw(String),
 }
 
@@ -17,6 +16,6 @@ impl From<String> for Stop {
 
 pub(crate) type Outcome<T> = Result<T, Stop>;
 
-pub(crate) fn refuse<T>(status: u16, error: impl Into<String>) -> Outcome<T> {
-	Err(Stop::Refuse(status, error.into()))
+pub(crate) fn refuse<T>(error: impl Into<String>) -> Outcome<T> {
+	Err(Stop::Refuse(error.into()))
 }

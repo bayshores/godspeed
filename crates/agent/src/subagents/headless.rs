@@ -69,7 +69,7 @@ impl From<DemoResult> for DemoRunResult {
 			page_errors: r.page_errors,
 			failed_requests: r.failed_requests,
 			// serde_json writes valid JSON, so the parse cannot fail.
-			probe_result: r.probe_result.and_then(|v| gs_json::parse(&v.to_string()).ok()),
+			probe_result: r.probe_result,
 			ok: r.ok,
 		}
 	}
@@ -130,41 +130,32 @@ mod tests {
 		assert_eq!(h.render_svg(r#"<svg xmlns="http://www.w3.org/2000/svg"><rect x="1""#).await, Err(NO_CHROME_MESSAGE.to_owned()));
 	}
 
-	/// Hands each line the server writes to the fake shell.
-	struct Lines(tokio::sync::mpsc::UnboundedSender<Vec<u8>>);
-
-	impl std::io::Write for Lines {
-		fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-			let _ = self.0.send(buf.to_vec());
-			Ok(buf.len())
-		}
-
-		fn flush(&mut self) -> std::io::Result<()> {
-			Ok(())
-		}
-	}
-
 	/// A shell that answers every demo with one console error and the probe's text, and every
 	/// SVG with `png`; it keeps the requests it saw.
 	fn fake_shell(png: Vec<u8>) -> (ShellLink, Arc<parking_lot::Mutex<Vec<ToShell>>>) {
-		let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-		let link = ShellLink::new(Lines(tx));
+		let (link, mut rx) = ShellLink::channel();
 		let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
 		gs_base::tasks::spawn("test", {
 			let (link, seen) = (link.clone(), seen.clone());
 			async move {
-				while let Some(line) = rx.recv().await {
-					let Some(Ok(msg)) = gs_shell_rpc::read_lines::<ToShell>(&line[..]).next() else { continue };
+				while let Some(msg) = rx.recv().await {
 					let answer = match &msg {
-						ToShell::Demo { id, probe, .. } => {
-							let probe = probe.as_deref().map_or(String::new(), |p| format!(r#","probeResult":{}"#, gs_json::quote(p)));
-							format!(r#"{{"t":"demo_done","id":{id},"result":{{"consoleErrors":["boom"],"pageErrors":[],"failedRequests":[]{probe},"ok":false}}}}"#)
-						}
-						ToShell::Svg { id, .. } => format!(r#"{{"t":"svg_done","id":{id},"png":"{}"}}"#, gs_base::base64::encode(&png)),
+						ToShell::Demo { id, probe, .. } => gs_shell_rpc::ToServer::DemoDone {
+							id: *id,
+							outcome: gs_shell_rpc::DemoOutcome::Result(DemoResult {
+								console_errors: vec!["boom".to_owned()],
+								probe_result: probe.clone().map(Json::Str),
+								..DemoResult::default()
+							}),
+						},
+						ToShell::Svg { id, .. } => gs_shell_rpc::ToServer::SvgDone {
+							id: *id,
+							outcome: gs_shell_rpc::SvgOutcome::Png(gs_base::base64::encode(&png)),
+						},
 						_ => continue,
 					};
 					seen.lock().push(msg);
-					link.listen(answer.as_bytes());
+					link.receive(answer);
 				}
 			}
 		});

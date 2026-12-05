@@ -99,10 +99,17 @@ impl Json {
 		}
 	}
 
-	/// Sets `key` on an object that the caller just built or read as one.
-	#[expect(clippy::expect_used, reason = "a record that is not an object was read wrong; stopping here keeps it from being changed and saved, which is safer for the learner's data than going on")]
-	pub fn set(&mut self, key: impl Into<String>, value: impl Into<Json>) {
-		self.as_obj_mut().expect("an object").insert(key, value);
+	/// Sets `key` on a JSON object, returning an error instead of panicking if `self` is not an
+	/// object.
+	pub fn try_set(&mut self, key: impl Into<String>, value: impl Into<Json>) -> Result<(), String> {
+		let key = key.into();
+		match self.as_obj_mut() {
+			Some(obj) => {
+				obj.insert(key, value);
+				Ok(())
+			}
+			None => Err(format!("expected JSON object while setting key \"{key}\"")),
+		}
 	}
 
 	/// `obj[key]` for an object; None for a missing key or a value that is not an object.
@@ -228,10 +235,12 @@ mod tests {
 	}
 
 	#[test]
-	fn set_writes_a_field_of_an_object() {
+	fn try_set_writes_object_fields_and_refuses_non_objects() {
 		let mut v = crate::parse(r#"{"a":1}"#).unwrap();
-		v.set("b", "x");
-		v.set("a", 2);
+		v.try_set("b", "x").unwrap();
+		v.try_set("a", 2).unwrap();
 		assert_eq!(crate::stringify(&v), r#"{"a":2,"b":"x"}"#);
+		let mut non_obj = Json::Arr(vec![]);
+		assert!(non_obj.try_set("a", 1).is_err());
 	}
 }

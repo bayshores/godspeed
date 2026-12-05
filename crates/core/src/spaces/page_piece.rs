@@ -123,7 +123,7 @@ mod tests {
 				Err(_) => at.get_mut(key).unwrap(),
 			};
 		}
-		at.set(path[path.len() - 1], value);
+		at.try_set(path[path.len() - 1], value).unwrap();
 		check_piece(&piece).unwrap_err()
 	}
 

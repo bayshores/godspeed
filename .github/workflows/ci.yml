@@ -214,7 +214,7 @@ jobs:
           printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nDir::Cache::Archives "/var/cache/debs";\n' > /etc/apt/apt.conf.d/80-godspeed
           mkdir -p /var/cache/debs/partial
           apt-get update
-          pkgs="ca-certificates git curl libwebkit2gtk-4.1-dev build-essential libssl-dev libxkbcommon-x11-dev libasound2-dev"
+          pkgs="ca-certificates git curl xvfb xauth libwebkit2gtk-4.1-dev build-essential libssl-dev libxkbcommon-x11-dev libasound2-dev mesa-vulkan-drivers libvulkan1"
           # A slow connection to the mirror stays slow for the whole download, so each try gets 5 minutes
           # on a new connection; apt resumes the partly downloaded files.
           for try in 1 2 3; do timeout 300 apt-get install -y --download-only --no-install-recommends $pkgs && break; echo "Package download try $try failed or ran past 5 minutes"; [ "$try" = 3 ] && exit 1; done
@@ -254,6 +254,20 @@ jobs:
           node scripts/fetch-model.mjs
           node scripts/fetch-pdfium.mjs
           cargo test -p gs-app
+      - uses: actions/setup-node@v7
+        if: runner.os == 'Linux'
+        with:
+          node-version: "26"
+      # Run Linux gs-app tests in CI too (not only at tag release) under xvfb-run.
+      - name: The gpui app's tests (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 40
+        run: |
+          npm ci
+          node scripts/fetch-model.mjs
+          node scripts/fetch-pdfium.mjs
+          node scripts/fetch-onnxruntime.mjs
+          xvfb-run -a cargo test -p gs-app
 
   # The gpui app's tests and its layout check, on the Mac.
   window:

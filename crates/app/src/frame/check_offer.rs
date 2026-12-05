@@ -81,7 +81,7 @@ impl Frame {
 					OfferAnswer::Run => run_approved_check(&app, &space),
 					OfferAnswer::Skip => skip_check(&app, &space),
 				};
-				done.map_err(|(Stop::Refuse(_, why) | Stop::Throw(why))| why)
+				done.map_err(|(Stop::Refuse(why) | Stop::Throw(why))| why)
 			},
 			move |frame, result, cx| {
 				frame.corner.offer_busy = false;

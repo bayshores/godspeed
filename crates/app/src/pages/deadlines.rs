@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, SharedString, Subscription, Task, WeakEntity, Window};
+use gpui_kit::{Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
 use gs_base::events::EventKind;
 use gs_json::json;
 
@@ -54,6 +54,7 @@ pub(crate) struct DeadlinesPage {
 	data_version: u64,
 	order_cache: RefCell<Option<DeadlinesOrderCache>>,
 	pub(crate) dialog: Option<Entity<DeadlineDialogState>>,
+	pub(crate) scroll: ScrollHandle,
 	_dialog_sub: Option<Subscription>,
 	pub(crate) gap_busy: Option<SharedString>,
 	pub(crate) gap_errors: HashMap<SharedString, SharedString>,
@@ -85,6 +86,7 @@ impl DeadlinesPage {
 			data_version: 0,
 			order_cache: RefCell::new(None),
 			dialog: None,
+			scroll: ScrollHandle::new(),
 			_dialog_sub: None,
 			gap_busy: None,
 			gap_errors: HashMap::new(),

@@ -228,10 +228,10 @@ fn write_request(app: &App, req: Request, args: &Json) -> Result<Json, String> {
 fn keep_waiting(rec: &mut Json, req: &Request, args: &Json, refused: Option<&str>, name: &str) -> Result<(), String> {
 	let notes = rec.get_mut("notes").and_then(Json::as_obj_mut).ok_or("vault-notes.json has no notes.")?;
 	let mut note = notes.get(&req.topic_id).cloned().unwrap_or_else(|| json!({ "spaceId": req.space_id, "state": NoteState::Active.as_str() }));
-	note.set("pending", args.clone());
-	note.set("title", name);
+	note.try_set("pending", args.clone())?;
+	note.try_set("title", name)?;
 	match refused {
-		Some(why) => note.set("failure", why),
+		Some(why) => note.try_set("failure", why)?,
 		None => {
 			if let Some(fields) = note.as_obj_mut() {
 				fields.remove("failure");
@@ -297,7 +297,11 @@ fn place(app: &App, vault: &Path, req: &Request, space_name: &str, note_title: &
 					return Ok(Outcome::Waits);
 				}
 				if vault.join(&gone).parent().is_some_and(Path::is_dir) {
-					rec.get_mut("notes").and_then(Json::as_obj_mut).and_then(|n| n.get_mut(&req.topic_id)).ok_or("vault-notes.json lost the note.")?.set("state", NoteState::Removed.as_str());
+					rec.get_mut("notes")
+						.and_then(Json::as_obj_mut)
+						.and_then(|n| n.get_mut(&req.topic_id))
+						.ok_or("vault-notes.json lost the note.")?
+						.try_set("state", NoteState::Removed.as_str())?;
 					return Ok(Outcome::Refused(REMOVED.to_owned()));
 				}
 			}
@@ -376,33 +380,36 @@ fn create(rec: &mut Json, vault: &Path, req: &Request, data: &NoteData, topic: &
 fn save_note(rec: &mut Json, req: &Request, rel: &str, state: NoteState, merged: Option<&Merged>, text: Option<&str>) {
 	let Some(notes) = rec.get_mut("notes").and_then(Json::as_obj_mut) else { return };
 	let mut note = notes.get(&req.topic_id).cloned().unwrap_or_else(|| json!({}));
-	note.set("spaceId", req.space_id.as_str());
-	note.set("path", rel);
-	note.set("state", state.as_str());
-	if let Some(merged) = merged {
-		for (key, value) in written_fields(&merged.written) {
-			note.set(key, value);
-		}
-	}
-	if let Some(text) = text {
-		note.set("kinds", Json::Arr(mistake_kinds(text).into_iter().map(Json::from).collect()));
-	}
-	if let Some(recall) = &req.recall {
-		note.set("recall", recall.as_str());
-	}
-	if !req.mistake_ids.is_empty() {
+	let mistake_ids: Option<Vec<Json>> = (!req.mistake_ids.is_empty()).then(|| {
 		let mut ids: Vec<String> = note["mistakeIds"].items().iter().filter_map(|id| id.as_str().map(str::to_owned)).collect();
 		for id in &req.mistake_ids {
 			if !ids.contains(id) {
 				ids.push(id.clone());
 			}
 		}
-		note.set("mistakeIds", Json::Arr(ids.into_iter().map(Json::from).collect()));
-	}
-	if req.words.is_some() {
-		note.set("words", true);
-	}
+		ids.into_iter().map(Json::from).collect()
+	});
 	if let Some(fields) = note.as_obj_mut() {
+		fields.insert("spaceId", req.space_id.as_str());
+		fields.insert("path", rel);
+		fields.insert("state", state.as_str());
+		if let Some(merged) = merged {
+			for (key, value) in written_fields(&merged.written) {
+				fields.insert(key, value);
+			}
+		}
+		if let Some(text) = text {
+			fields.insert("kinds", Json::Arr(mistake_kinds(text).into_iter().map(Json::from).collect()));
+		}
+		if let Some(recall) = &req.recall {
+			fields.insert("recall", recall.as_str());
+		}
+		if let Some(ids) = mistake_ids {
+			fields.insert("mistakeIds", Json::Arr(ids));
+		}
+		if req.words.is_some() {
+			fields.insert("words", true);
+		}
 		fields.remove("pending");
 		fields.remove("failure");
 	}

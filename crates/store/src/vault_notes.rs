@@ -93,7 +93,7 @@ mod tests {
 		assert_eq!(stringify(&store.read()), r#"{"folders":{},"notes":{},"keyUpdates":{},"asks":{},"passes":{}}"#);
 		store
 			.update(|r| {
-				r.get_mut("folders").unwrap().set("spc_a", "CSE 21");
+				r.get_mut("folders").unwrap().try_set("spc_a", "CSE 21").unwrap();
 				Ok(())
 			})
 			.unwrap();
@@ -112,7 +112,7 @@ mod tests {
 		assert_eq!(std::fs::read_to_string(data.join(&asides(&data)[0])).unwrap(), "{ not json");
 		store
 			.update(|r| {
-				r.get_mut("notes").unwrap().set("tpc_1", json!({ "state": "active" }));
+				r.get_mut("notes").unwrap().try_set("tpc_1", json!({ "state": "active" })).unwrap();
 				Ok(())
 			})
 			.unwrap();
@@ -144,7 +144,7 @@ mod tests {
 	fn a_failed_change_saves_nothing() {
 		let (store, data) = store();
 		assert!(store.update::<()>(|r| {
-			r.get_mut("folders").unwrap().set("spc_a", "x");
+			r.get_mut("folders").unwrap().try_set("spc_a", "x").unwrap();
 			Err("no".to_owned())
 		}).is_err());
 		assert_eq!(stringify(&store.read()["folders"]), "{}");

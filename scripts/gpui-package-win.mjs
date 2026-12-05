@@ -1,7 +1,7 @@
 /**
  * gpui-package-win.mjs — standalone Windows NSIS packager for `godspeed-app`.
  *
- * Stages `godspeed.exe`, `models/`, `agent/claude-helper.mjs`, `pdfium.dll`, and `icon.ico` in
+ * Stages `godspeed.exe`, `models/`, `agent/claude-helper.exe`, `pdfium.dll`, and `icon.ico` in
  * `<work>`, downloads Microsoft's WebView2 bootstrapper for machines without WebView2, generates
  * the NSIS script (`renderNsisScript`: the Tauri app's folder, uninstall entry and shortcuts),
  * invokes `makensis`, optionally runs `signtool` when `WINDOWS_SIGN_CERT` is set, and writes the
@@ -63,8 +63,10 @@ async function main(argv) {
 	fs.copyFileSync(binary, path.join(stageDir, `${APP_NAME}.exe`));
 	fs.copyFileSync(ICON_ICO, path.join(stageDir, "icon.ico"));
 	await stageSharedResources(stageDir, {
+		platform: "windows",
 		pdfiumName: "pdfium.dll",
 		requireNativeLibs: Boolean(process.env.CI),
+		dryRun: flags.dryRun,
 	});
 
 	const outExe = path.join(flags.out, setupName);

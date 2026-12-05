@@ -83,7 +83,9 @@ impl SpaceActions {
 			} else {
 				format!("Started homework lesson \"{title}\" for this file, so topic \"{given}\" was not used.")
 			};
-			answer.set("note", note);
+			if let Some(obj) = answer.as_obj_mut() {
+				obj.insert("note", note);
+			}
 		}
 		self.done(answer, vec![shown])
 	}

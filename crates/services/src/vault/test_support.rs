@@ -52,7 +52,7 @@ impl Fixture {
 	pub fn request(&self, topic_id: &str, extra: Json) -> Json {
 		let mut args = json!({ "space_id": self.space_id, "topic_id": topic_id });
 		for (key, value) in extra.as_obj().into_iter().flatten() {
-			args.set(key, value.clone());
+			args.try_set(key, value.clone()).unwrap();
 		}
 		args
 	}

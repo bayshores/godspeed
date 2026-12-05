@@ -59,7 +59,7 @@ fn staging(app: &App) -> Result<Staging, String> {
 }
 
 fn refused(problem: String) -> Stop {
-	Stop::Refuse(400, problem)
+	Stop::Refuse(problem)
 }
 
 fn write_file(dir: &Path, path: &str, bytes: &[u8]) -> Result<(), String> {
@@ -177,7 +177,7 @@ fn put_back(from: &Path, to: &Path) {
 pub fn install_from_folder(app: &App, folder: &str) -> Outcome<Json> {
 	let src = Path::new(folder);
 	if !src.is_absolute() || !src.is_dir() {
-		return refuse(400, "Pick a folder that holds a plugin.");
+		return refuse("Pick a folder that holds a plugin.");
 	}
 	// Checked before copying, so a wrong folder fails at once.
 	read_manifest(src).map_err(refused)?;
@@ -205,10 +205,10 @@ fn install_listed_zip(app: &App, entry: &Json, bytes: Vec<u8>) -> Outcome<Json> 
 /// Installs, or updates, the plugin godspeed's list names `id`, from the zip GitHub makes for the
 /// listed tag.
 pub async fn install_from_list(app: &App, id: &str) -> Outcome<Json> {
-	let Some(entry) = listed_entry(app, id) else { return refuse(404, "That plugin isn't on godspeed's list.") };
+	let Some(entry) = listed_entry(app, id) else { return refuse("That plugin isn't on godspeed's list.") };
 	let (owner, repo) = entry["repo"].str_or_empty().split_once('/').unwrap_or_default();
 	let url = gs_web::zip_download::tag_zip_url(owner, repo, entry["tag"].str_or_empty());
-	let bytes = gs_web::zip_download::download_zip(&url, MAX_ZIP_BYTES).await.map_err(|e| Stop::Refuse(502, format!("Couldn't download the plugin: {e}")))?;
+	let bytes = gs_web::zip_download::download_zip(&url, MAX_ZIP_BYTES).await.map_err(|e| Stop::Refuse(format!("Couldn't download the plugin: {e}")))?;
 	install_listed_zip(app, &entry, bytes)
 }
 
@@ -252,7 +252,7 @@ mod tests {
 
 	fn refusal(outcome: Outcome<Json>) -> String {
 		match outcome {
-			Err(Stop::Refuse(400, message)) => message,
+			Err(Stop::Refuse(message)) => message,
 			other => panic!("{other:?}"),
 		}
 	}
@@ -368,7 +368,7 @@ mod tests {
 	async fn only_a_plugin_on_the_list_can_be_installed_from_it() {
 		let root = scratch_dir("plugin-not-listed");
 		let app = test_app(&root);
-		let not_listed = Err(Stop::Refuse(404, "That plugin isn't on godspeed's list.".to_owned()));
+		let not_listed = Err(Stop::Refuse("That plugin isn't on godspeed's list.".to_owned()));
 		let file = root.join("plugins.json");
 		gs_base::fsx::write_text_atomic(&file, &format!(r#"{{ "version": 1, "plugins": [{}] }}"#, gs_json::stringify(&entry("v0.2.0")))).unwrap();
 		*app.plugins.list_file.lock() = Some(file);

@@ -37,7 +37,7 @@ fn record(outputs: &[(&str, Json)]) {
 	let mut cases = parse(&std::fs::read_to_string(GOLDEN).unwrap()).unwrap();
 	for case in cases.as_arr_mut().unwrap() {
 		if let Some((_, output)) = outputs.iter().find(|(name, _)| case["name"].as_str() == Some(*name)) {
-			case.set("output", output.clone());
+			case.try_set("output", output.clone()).unwrap();
 		}
 	}
 	fsx::write_text_atomic(std::path::Path::new(GOLDEN), &format!("{}\n", stringify_pretty(&cases, "\t"))).unwrap();

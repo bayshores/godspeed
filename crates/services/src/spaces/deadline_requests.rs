@@ -68,10 +68,10 @@ pub(crate) struct DeadlineRequestsState {
 
 /// The deadline page asks for `kind` on one deadline.
 pub fn request_deadline(app: &Arc<App>, space_id: &str, deadline_id: &str, kind: RequestKind) -> Outcome<()> {
-	let Some(space) = app.stores.spaces.get_space(space_id) else { return refuse(404, "Unknown space") };
-	let Some(deadline) = space["deadlines"].items().iter().find(|d| d["id"].as_str() == Some(deadline_id)) else { return refuse(404, "Unknown deadline") };
+	let Some(space) = app.stores.spaces.get_space(space_id) else { return refuse("Unknown space") };
+	let Some(deadline) = space["deadlines"].items().iter().find(|d| d["id"].as_str() == Some(deadline_id)) else { return refuse("Unknown deadline") };
 	if !start(app, kind, requested_deadline(&space, deadline)) {
-		return refuse(409, BUSY);
+		return refuse(BUSY);
 	}
 	Ok(())
 }
@@ -127,9 +127,9 @@ pub fn overdue_asked(app: &App) -> Vec<String> {
 
 /// The learner said Not yet to an overdue deadline: Home never asks about it again.
 pub fn not_yet(app: &App, space_id: &str, deadline_id: &str) -> Outcome<()> {
-	let Some(space) = app.stores.spaces.get_space(space_id) else { return refuse(404, "Unknown space") };
+	let Some(space) = app.stores.spaces.get_space(space_id) else { return refuse("Unknown space") };
 	if !space["deadlines"].items().iter().any(|d| d["id"].as_str() == Some(deadline_id)) {
-		return refuse(404, "Unknown deadline");
+		return refuse("Unknown deadline");
 	}
 	change_record(app, |r| {
 		r.overdue_asked.insert(deadline_id.to_owned());
@@ -277,7 +277,7 @@ mod tests {
 		let (app, exam) = one_exam("deadline-requests-checking");
 		let space_id = app.stores.spaces.list_space_records()[0]["id"].str_or_empty().to_owned();
 		app.spaces.requests.running.lock().checking = Some(space_id.clone());
-		assert_eq!(request_deadline(&app, &space_id, &exam, RequestKind::Coverage), Err(crate::outcome::Stop::Refuse(409, BUSY.to_owned())));
+		assert_eq!(request_deadline(&app, &space_id, &exam, RequestKind::Coverage), Err(crate::outcome::Stop::Refuse(BUSY.to_owned())));
 	}
 
 	#[test]
@@ -289,6 +289,6 @@ mod tests {
 		not_yet(&app, &space_id, &exam).unwrap();
 		assert_eq!(overdue_asked(&app), [exam]);
 		assert!(read_record(&app).asked.contains("d_old"), "a version 1 record keeps what it asked");
-		assert_eq!(not_yet(&app, &space_id, "ddl_nope"), Err(crate::outcome::Stop::Refuse(404, "Unknown deadline".to_owned())));
+		assert_eq!(not_yet(&app, &space_id, "ddl_nope"), Err(crate::outcome::Stop::Refuse("Unknown deadline".to_owned())));
 	}
 }

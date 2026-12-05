@@ -33,7 +33,7 @@ fn file_for(app: &App, id: &str, key: &str) -> Outcome<PathBuf> {
 	installed_manifest(app, id)?;
 	match key_file(&plugin_dir(app, id), key) {
 		Some(file) => Ok(file),
-		None => refuse(400, "A key is 1 to 64 letters, digits, _ or -."),
+		None => refuse("A key is 1 to 64 letters, digits, _ or -."),
 	}
 }
 
@@ -46,14 +46,14 @@ pub fn storage_get(app: &App, id: &str, key: &str) -> Outcome<Json> {
 pub fn storage_set(app: &App, id: &str, key: &str, value: &Json) -> Outcome<()> {
 	let file = file_for(app, id, key)?;
 	if stringify(value).len() > VALUE_MAX_BYTES {
-		return refuse(413, "A stored value can be at most 1 MB.");
+		return refuse("A stored value can be at most 1 MB.");
 	}
 	// Held so an install or a remove of the plugin never swaps the folder mid-write; a plugin
 	// removed meanwhile must not get its folder back.
 	let lock = plugin_lock(id);
 	let _held = app.locks.lock(LockKey::AppFile(&lock));
 	if !plugin_dir(app, id).join(MANIFEST_FILE).is_file() {
-		return refuse(404, "No such plugin.");
+		return refuse("No such plugin.");
 	}
 	fsx::write_json_atomic(&file, value)?;
 	Ok(())
@@ -86,8 +86,8 @@ mod tests {
 		storage_set(&app, "memes", "score", &json!({ "best": 4 })).unwrap();
 		assert_eq!(storage_get(&app, "memes", "score"), Ok(json!({ "best": 4 })));
 		assert!(plugin_dir(&app, "memes").join("data/score.json").is_file());
-		assert_eq!(storage_set(&app, "memes", "../manifest", &json!(1)), Err(Stop::Refuse(400, "A key is 1 to 64 letters, digits, _ or -.".to_owned())));
-		assert_eq!(storage_get(&app, "nope", "score"), Err(Stop::Refuse(404, "No such plugin.".to_owned())));
-		assert_eq!(storage_set(&app, "memes", "big", &json!("x".repeat(VALUE_MAX_BYTES))), Err(Stop::Refuse(413, "A stored value can be at most 1 MB.".to_owned())));
+		assert_eq!(storage_set(&app, "memes", "../manifest", &json!(1)), Err(Stop::Refuse("A key is 1 to 64 letters, digits, _ or -.".to_owned())));
+		assert_eq!(storage_get(&app, "nope", "score"), Err(Stop::Refuse("No such plugin.".to_owned())));
+		assert_eq!(storage_set(&app, "memes", "big", &json!("x".repeat(VALUE_MAX_BYTES))), Err(Stop::Refuse("A stored value can be at most 1 MB.".to_owned())));
 	}
 }

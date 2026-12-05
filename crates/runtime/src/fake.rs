@@ -164,7 +164,9 @@ struct Player {
 impl Player {
 	async fn sdk(&mut self, session: &str, message: Json) -> std::io::Result<()> {
 		let mut message = message;
-		message.set("parent_tool_use_id", Json::Null);
+		if let Some(obj) = message.as_obj_mut() {
+			obj.insert("parent_tool_use_id", Json::Null);
+		}
 		write_line(&mut self.out, &json!({ "type": "sdk", "session": session, "message": message })).await
 	}
 

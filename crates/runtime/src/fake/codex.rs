@@ -105,7 +105,9 @@ impl Player {
 	async fn item(&mut self, thread: &str, turn: &str, item: Json, done: bool) -> std::io::Result<()> {
 		let (method, at) = if done { ("item/completed", "completedAtMs") } else { ("item/started", "startedAtMs") };
 		let mut params = json!({ "threadId": thread, "turnId": turn, "item": item });
-		params.set(at, 0);
+		if let Some(obj) = params.as_obj_mut() {
+			obj.insert(at, 0);
+		}
 		self.note(method, params).await
 	}
 

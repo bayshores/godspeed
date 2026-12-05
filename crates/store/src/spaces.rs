@@ -476,7 +476,7 @@ impl SpaceStore {
 		let mut next = changed_deadline(&file_ids_of(&record), prev, patch, &time::iso_now())?;
 		let mut files = record["files"].as_arr().cloned().unwrap_or_default();
 		hand_list_to_file(&mut files, &mut next);
-		record.set("files", files);
+		record.try_set("files", files)?;
 		for d in deadlines.iter_mut().filter(|d| d["id"].as_str() == Some(deadline_id)) {
 			*d = next.clone();
 		}

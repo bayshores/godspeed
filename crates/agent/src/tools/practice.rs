@@ -527,7 +527,7 @@ mod tests {
 		assert!(*gate.problem_active.lock());
 		assert_eq!(pages.asked.lock().as_slice(), [(from_page()["source"].clone(), None)]);
 		let mut typed = from_page();
-		typed.set("statement", "Typed words");
+		typed.try_set("statement", "Typed words").unwrap();
 		let again = FakePages::new(Ok(shown));
 		pose_with(typed, again.clone()).await;
 		assert_eq!(again.asked.lock()[0].1.as_deref(), Some("Typed words"), "a scan keeps what the teacher typed");
@@ -547,7 +547,7 @@ mod tests {
 		bare.as_obj_mut().unwrap().remove("source");
 		let out = pose(bare.clone()).await;
 		assert_eq!(out["details"]["problems"][0].as_str(), Some("give the statement, or a source to show the page itself"));
-		bare.set("statement", "  ");
+		bare.try_set("statement", "  ").unwrap();
 		assert_eq!(pose(bare).await["isError"].as_bool(), Some(true), "spaces are no statement");
 		let (typed_only, _) = pose_with(json!({ "statement": "s", "mode": "recall", "modelSolution": "m", "nodeId": "reg" }), no_pages()).await;
 		assert_eq!(typed_only["details"], Json::Null);
@@ -586,7 +586,7 @@ mod tests {
 		}
 		fn mark_done(&self, number: &str) {
 			for p in self.0.lock().iter_mut().filter(|p| p["number"].as_str() == Some(number)) {
-				p.set("done", true);
+				p.try_set("done", true).unwrap();
 			}
 		}
 		fn file_id(&self) -> Option<String> {

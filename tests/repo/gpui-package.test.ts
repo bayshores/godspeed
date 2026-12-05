@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
+import { claudeHelperBinaryName } from "../../scripts/build-claude-helper.mjs";
 import {
 	APP_NAME,
 	BUNDLE_ID,
@@ -26,6 +27,14 @@ import { assetPlan, handOverZip } from "../../scripts/release-assets.mjs";
 import { MAC_MINIMUM_DARWIN } from "../../scripts/release-feeds.mjs";
 
 describe("standalone GPUI packaging templates and naming", () => {
+	it("names the standalone packaged Claude helper binary per platform", () => {
+		assert.equal(claudeHelperBinaryName("darwin"), "claude-helper");
+		assert.equal(claudeHelperBinaryName("mac"), "claude-helper");
+		assert.equal(claudeHelperBinaryName("linux"), "claude-helper");
+		assert.equal(claudeHelperBinaryName("win32"), "claude-helper.exe");
+		assert.equal(claudeHelperBinaryName("windows"), "claude-helper.exe");
+	});
+
 	it("matches scripts/release-assets.mjs download names across all three platforms", () => {
 		const version = "0.7.0";
 		for (const platform of ["mac", "windows", "linux"]) {

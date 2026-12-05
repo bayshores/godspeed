@@ -105,7 +105,7 @@ impl Tool for SubmitTool {
 				return Ok(to_tool_result(&Json::from(text)));
 			}
 			let mut result = to_tool_result(&value);
-			result.set("terminate", true);
+			result.try_set("terminate", true)?;
 			*self.submitted.lock() = Some(value);
 			Ok(result)
 		})

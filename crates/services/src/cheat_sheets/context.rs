@@ -81,7 +81,7 @@ pub(super) fn context_for(app: &App, space_id: &str, deadline_id: &str) -> Outco
 		_ => None,
 	};
 	let due = progress.as_ref().and_then(|p| p["deadlines"].as_arr()).and_then(|all| all.iter().find(|d| d["id"].as_str() == Some(deadline_id)));
-	let (Some(record), Some(deadline), Some(progress), Some(due)) = (&record, deadline, &progress, due) else { return refuse(404, "No such deadline") };
+	let (Some(record), Some(deadline), Some(progress), Some(due)) = (&record, deadline, &progress, due) else { return refuse("No such deadline") };
 
 	let all_topics: &[Json] = progress["topics"].items();
 	let topic_of = |id: &str| all_topics.iter().find(|t| t["id"].as_str() == Some(id));

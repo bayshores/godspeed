@@ -22,9 +22,11 @@ pub(crate) enum ClaudeProgram {
 
 /// How the helper starts Claude Code: its path, or the learner's command (`launcher`).
 fn set_program(message: &mut Json, program: &ClaudeProgram) {
-	match program {
-		ClaudeProgram::Path(path) => message.set("claudePath", path.as_str()),
-		ClaudeProgram::Command(command) => message.set("launcher", command.as_str()),
+	if let Some(obj) = message.as_obj_mut() {
+		match program {
+			ClaudeProgram::Path(path) => obj.insert("claudePath", path.as_str()),
+			ClaudeProgram::Command(command) => obj.insert("launcher", command.as_str()),
+		};
 	}
 }
 

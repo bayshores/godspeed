@@ -9,7 +9,7 @@ use gs_core::spaces::agent_folder::FolderAgent;
 
 use crate::codex::wire::{self, Account};
 use crate::process::{AgentEnv, Launch, printed};
-use crate::session::{Runtime, codex_vars, helper_file};
+use crate::session::{HelperLaunch, Runtime, codex_vars, helper_file};
 
 /// The oldest Claude Code the pinned Agent SDK was built with.
 const CLAUDE_FLOOR: &str = "2.1.331";
@@ -144,23 +144,20 @@ pub struct AgentHealth {
 	pub helper_missing: bool,
 }
 
-/// The card's rows for `agent`, in order. The learner's own command is asked nothing, but Claude
-/// Code's helper still runs on Node.js.
-fn checks_of(agent: FolderAgent, own_command: bool) -> &'static [Check] {
-	match (agent, own_command) {
-		(FolderAgent::Claude, false) => &[Check::Installed, Check::Node, Check::UpToDate, Check::LoggedIn],
-		(FolderAgent::Claude, true) => &[Check::Node],
-		(FolderAgent::Codex, false) => &[Check::Installed, Check::UpToDate, Check::LoggedIn],
-		(FolderAgent::Codex, true) => &[],
+/// The card's rows for `agent`, in order. The learner's own command is asked nothing; Claude Code
+/// checks Node.js only when its helper runs as a `.mjs` script rather than a standalone binary.
+fn checks_of(agent: FolderAgent, own_command: bool, needs_node: bool) -> &'static [Check] {
+	match (agent, own_command, needs_node) {
+		(FolderAgent::Claude, false, true) => &[Check::Installed, Check::Node, Check::UpToDate, Check::LoggedIn],
+		(FolderAgent::Claude, false, false) => &[Check::Installed, Check::UpToDate, Check::LoggedIn],
+		(FolderAgent::Claude, true, true) => &[Check::Node],
+		(FolderAgent::Claude, true, false) => &[],
+		(FolderAgent::Codex, false, _) => &[Check::Installed, Check::UpToDate, Check::LoggedIn],
+		(FolderAgent::Codex, true, _) => &[],
 	}
 }
 
 impl AgentHealth {
-	/// The card before any check has run.
-	pub fn unchecked(agent: FolderAgent, own_command: bool) -> AgentHealth {
-		AgentHealth { agent, own_command, rows: checks_of(agent, own_command).iter().map(|check| unchecked(*check)).collect(), helper_missing: false }
-	}
-
 	/// The first check that failed, in the card's order, and why.
 	pub fn failing(&self) -> Option<(Check, Problem)> {
 		let row = self.rows.iter().find_map(|row| match &row.outcome {
@@ -189,12 +186,20 @@ impl Deadline {
 }
 
 impl Runtime {
+	/// The setup card before any check has run for this runtime.
+	pub fn unchecked_health(&self) -> AgentHealth {
+		let agent = self.agent();
+		let own_command = self.own_command().is_some();
+		let rows = checks_of(agent, own_command, self.needs_node()).iter().map(|check| unchecked(*check)).collect();
+		AgentHealth { agent, own_command, rows, helper_missing: false }
+	}
+
 	pub async fn health(&self) -> AgentHealth {
 		let agent = self.agent();
 		let own_command = self.own_command().is_some();
 		let Some(env) = self.env() else {
 			// The fake agent is always ready.
-			let rows = checks_of(agent, own_command).iter().map(|check| row(*check, Outcome::Passed, None)).collect();
+			let rows = checks_of(agent, own_command, self.needs_node()).iter().map(|check| row(*check, Outcome::Passed, None)).collect();
 			return AgentHealth { agent, own_command, rows, helper_missing: false };
 		};
 		// Resolve the login shell's PATH before the check timer starts, so a slow shell profile on
@@ -203,8 +208,10 @@ impl Runtime {
 		let deadline = Deadline(clock::now_ms() + CHECK_MS);
 		let (rows, helper_missing) = match agent {
 			FolderAgent::Claude => {
-				let helper = self.claude_helper().is_some_and(|helper| helper_file(helper).is_ok());
-				(claude_rows(env, own_command, &deadline).await, !helper)
+				let resolved = self.claude_helper().map(|helper| helper_file(helper));
+				let helper_missing = !matches!(resolved, Some(Ok(_)));
+				let needs_node = !matches!(resolved, Some(Ok(HelperLaunch::Binary(_))));
+				(claude_rows(env, own_command, needs_node, &deadline).await, helper_missing)
 			}
 			FolderAgent::Codex => (if own_command { Vec::new() } else { codex_rows(self, env, &deadline).await }, false),
 		};
@@ -213,20 +220,20 @@ impl Runtime {
 }
 
 /// Claude Code's rows, in `checks_of`'s order.
-async fn claude_rows(env: &AgentEnv, own_command: bool, deadline: &Deadline) -> Vec<Row> {
-	let node = node_row(env, deadline).await;
+async fn claude_rows(env: &AgentEnv, own_command: bool, needs_node: bool, deadline: &Deadline) -> Vec<Row> {
+	let node = if needs_node { Some(node_row(env, deadline).await) } else { None };
 	if own_command {
-		return vec![node];
+		return node.into_iter().collect();
 	}
 	let launch = match installed(env, FolderAgent::Claude).await {
 		Ok(launch) => launch,
 		Err(failed) => {
 			let rest = |check: &Check| match check {
 				Check::Installed => failed.clone(),
-				Check::Node => node.clone(),
+				Check::Node => node.clone().unwrap_or_else(|| unchecked(Check::Node)),
 				_ => unchecked(*check),
 			};
-			return checks_of(FolderAgent::Claude, false).iter().map(rest).collect();
+			return checks_of(FolderAgent::Claude, false, needs_node).iter().map(rest).collect();
 		}
 	};
 	let vars = env.vars().await;
@@ -241,7 +248,13 @@ async fn claude_rows(env: &AgentEnv, own_command: bool, deadline: &Deadline) -> 
 	} else {
 		unchecked(Check::LoggedIn)
 	};
-	vec![installed, node, up_to_date, logged_in]
+	let mut rows = vec![installed];
+	if let Some(node) = node {
+		rows.push(node);
+	}
+	rows.push(up_to_date);
+	rows.push(logged_in);
+	rows
 }
 
 async fn node_row(env: &AgentEnv, deadline: &Deadline) -> Row {
@@ -264,7 +277,7 @@ async fn codex_rows(runtime: &Runtime, env: &AgentEnv, deadline: &Deadline) -> V
 		Ok(launch) => launch,
 		Err(failed) => {
 			let rest = |check: &Check| if *check == Check::Installed { failed.clone() } else { unchecked(*check) };
-			return checks_of(FolderAgent::Codex, false).iter().map(rest).collect();
+			return checks_of(FolderAgent::Codex, false, false).iter().map(rest).collect();
 		}
 	};
 	let (installed, up_to_date) = version_rows(found_version(&launch, &codex_vars(&env.vars().await, home), deadline.left(), "codex").await, floor(FolderAgent::Codex));

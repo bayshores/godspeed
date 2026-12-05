@@ -163,8 +163,10 @@ impl TranscriptBuilder {
 	pub fn text_done(&mut self, text: String, emit: &mut dyn FnMut(AgentEvent)) {
 		let step = self.writing(emit);
 		if step.open_text {
-			if let Some(block) = Self::blocks(step).last_mut() {
-				block.set("text", text);
+			if let Some(block) = Self::blocks(step).last_mut()
+				&& let Some(obj) = block.as_obj_mut()
+			{
+				obj.insert("text", text);
 			}
 		} else {
 			Self::blocks(step).push(json!({ "type": "text", "text": text }));
@@ -194,8 +196,9 @@ impl TranscriptBuilder {
 		if [PRACTICE_PROBLEM_TOOL, HOMEWORK_PART_TOOL].contains(&name)
 			&& let Some(line) = blocks.iter_mut().rev().find(|b| b["name"].as_str() != Some(PRACTICE_CONCLUDE_TOOL)).filter(|b| b["type"].as_str() == Some("text"))
 			&& let Some(ended) = end_lead_in(line["text"].str_or_empty())
+			&& let Some(obj) = line.as_obj_mut()
 		{
-			line.set("text", ended);
+			obj.insert("text", ended);
 		}
 		blocks.push(block.clone());
 		self.show(emit);

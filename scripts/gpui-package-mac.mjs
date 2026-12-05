@@ -74,6 +74,11 @@ function codesignApp(appDir, { identity }) {
 				runApple("codesign", ["--force", "--options", "runtime", "--timestamp", "--sign", identity, path.join(frameworks, entry)]);
 			}
 		}
+		const helperBin = path.join(appDir, "Contents", "Resources", "agent", "claude-helper");
+		if (fs.existsSync(helperBin)) {
+			// Node's embedded V8 JIT needs the same hardened-runtime entitlements as the main app.
+			runApple("codesign", ["--force", "--options", "runtime", "--timestamp", "--entitlements", entFile, "--sign", identity, helperBin]);
+		}
 		runApple("codesign", ["--force", "--options", "runtime", "--timestamp", "--entitlements", entFile, "--sign", identity, appDir]);
 		const req = `=${fs.readFileSync(REQUIREMENT_FILE, "utf8").trim()}`;
 		execFileSync("codesign", ["--verify", "--deep", "--strict", "--all-architectures", "-R", req, appDir], { stdio: "inherit" });
@@ -156,9 +161,11 @@ async function main(argv) {
 	fs.writeFileSync(path.join(contents, "Info.plist"), renderInfoPlist({ version, hasAssetsCar }));
 
 	await stageSharedResources(resourcesDir, {
+		platform: "mac",
 		pdfiumName: "libpdfium.dylib",
 		frameworksDir,
 		requireNativeLibs: Boolean(process.env.CI),
+		dryRun: flags.dryRun,
 	});
 
 	const identity = flags.skipSign ? null : process.env.APPLE_SIGNING_IDENTITY || null;

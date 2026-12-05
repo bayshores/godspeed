@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use serde_json::Value;
+use gs_json::Json;
 
 use crate::DemoResult;
 
@@ -66,9 +66,9 @@ pub fn svg_page(svg: &str) -> String {
 /// The run's result from what the page recorded (`answer`, the JSON from READ) and the errors
 /// it could not record itself (it never loaded, or never answered).
 pub fn result(answer: Option<&str>, mut errors: Vec<String>) -> DemoResult {
-	let answer: Value = answer.and_then(|text| serde_json::from_str(text).ok()).unwrap_or_default();
+	let answer = answer.and_then(|text| gs_json::parse(text).ok()).unwrap_or(Json::Null);
 	let list = |key: &str| -> Vec<String> {
-		answer["report"][key].as_array().map(|items| items.iter().filter_map(|item| item.as_str().map(str::to_owned)).collect()).unwrap_or_default()
+		answer["report"][key].items().iter().filter_map(|item| item.as_str().map(str::to_owned)).collect()
 	};
 	let mut result = DemoResult { console_errors: list("consoleErrors"), page_errors: list("pageErrors"), failed_requests: list("failedRequests"), ..DemoResult::default() };
 	result.page_errors.append(&mut errors);
@@ -77,24 +77,23 @@ pub fn result(answer: Option<&str>, mut errors: Vec<String>) -> DemoResult {
 		result.page_errors.push(format!("probe failed: {err}"));
 	}
 	// A probe whose value was undefined comes back without `json`, and stays absent.
-	result.probe_result = probe["json"].as_str().and_then(|json| serde_json::from_str(json).ok());
+	result.probe_result = probe["json"].as_str().and_then(|json| gs_json::parse(json).ok());
 	result.ok = result.console_errors.is_empty() && result.page_errors.is_empty() && result.failed_requests.is_empty();
 	result
 }
 
 #[cfg(test)]
 mod tests {
-	use serde_json::json;
+	use gs_json::{json, stringify};
 
 	use super::*;
 
 	#[test]
 	fn the_result_holds_what_the_page_recorded_and_what_it_could_not() {
-		let answer = json!({
+		let answer = stringify(&json!({
 			"report": { "consoleErrors": ["a"], "pageErrors": ["b"], "failedRequests": ["c"] },
 			"probe": { "json": "{\"n\":1}" },
-		})
-		.to_string();
+		}));
 		let result = super::result(Some(&answer), vec![NO_ANSWER.to_owned()]);
 		assert_eq!(result.console_errors, ["a"]);
 		assert_eq!(result.page_errors, ["b", NO_ANSWER]);
@@ -105,11 +104,11 @@ mod tests {
 
 	#[test]
 	fn a_failed_probe_is_a_page_error_and_an_undefined_one_stays_absent() {
-		let failed = json!({ "report": { "consoleErrors": [], "pageErrors": [], "failedRequests": [] }, "probe": { "error": "nope" } }).to_string();
+		let failed = stringify(&json!({ "report": { "consoleErrors": [], "pageErrors": [], "failedRequests": [] }, "probe": { "error": "nope" } }));
 		let result = super::result(Some(&failed), Vec::new());
 		assert_eq!(result.page_errors, ["probe failed: nope"]);
 		assert_eq!(result.probe_result, None);
-		let undefined = json!({ "report": { "consoleErrors": [], "pageErrors": [], "failedRequests": [] }, "probe": {} }).to_string();
+		let undefined = stringify(&json!({ "report": { "consoleErrors": [], "pageErrors": [], "failedRequests": [] }, "probe": {} }));
 		assert_eq!(super::result(Some(&undefined), Vec::new()), DemoResult { ok: true, ..DemoResult::default() });
 	}
 

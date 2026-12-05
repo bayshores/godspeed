@@ -243,8 +243,10 @@ fn start_of(app: &Arc<App>, scope: Option<&str>, start: &LessonStart) -> Result<
 				.iter()
 				.map(|f| {
 					let mut entry = json!({ "id": f["id"], "name": f["name"], "path": space_file_path(app, space, f) });
-					if let Some(tex) = all.iter().find(|t| t["pdfId"] == f["id"]) {
-						entry.set("source", json!({ "name": tex["name"], "path": space_file_path(app, space, tex) }));
+					if let Some(tex) = all.iter().find(|t| t["pdfId"] == f["id"])
+						&& let Some(obj) = entry.as_obj_mut()
+					{
+						obj.insert("source", json!({ "name": tex["name"], "path": space_file_path(app, space, tex) }));
 					}
 					entry
 				})

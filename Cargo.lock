@@ -4147,8 +4147,7 @@ name = "gs-shell-rpc"
 version = "0.0.0"
 dependencies = [
  "gs-base",
- "serde",
- "serde_json",
+ "gs-json",
  "tokio",
 ]
 

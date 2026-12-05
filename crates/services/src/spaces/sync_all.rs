@@ -90,7 +90,7 @@ pub fn apply_sync_selection(
 	}
 	for (space_id, (ext, keep)) in grouped {
 		decide_files(app, space_id, &ext, &keep).map_err(|stop| match stop {
-			Stop::Refuse(_, msg) | Stop::Throw(msg) => msg,
+			Stop::Refuse(msg) | Stop::Throw(msg) => msg,
 		})?;
 	}
 	Ok(())

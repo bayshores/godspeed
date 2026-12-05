@@ -1,24 +1,16 @@
-//! Every message, spelled as it travels.
+//! Typed messages passed in-process between the services and the desktop app.
 
-use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use gs_json::Json;
 
-/// Server to shell.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "t", rename_all = "snake_case")]
+/// Services to desktop shell.
+#[derive(Debug, Clone, PartialEq)]
 pub enum ToShell {
-	/// Listening; sent once, right after the bind.
-	Ready,
-	/// The login token is stored; the shell opens the login URL only after this.
-	LoginOk { id: u64 },
 	/// Run a demo's HTML and report what went wrong in it.
 	Demo { id: u64, html: String, probe: Option<String> },
 	/// Snapshot an SVG resvg could not draw, as a PNG of exactly `width` × `height` px.
 	Svg { id: u64, svg: String, width: u32, height: u32 },
 	/// Show a system notification (a deadline reminder) unless the window has the focus.
 	Notify { id: u64, title: String, body: String },
-	/// The answer to `ToServer::AgentFolder`: the godspeed folder, when it is set up.
-	AgentFolder { id: u64, folder: Option<String> },
 	/// The agent opened a page: bring the window forward, and send a window made again (or still
 	/// loading) to `page`, an app path with its `?space=`.
 	ShowWindow { page: String },
@@ -30,126 +22,42 @@ pub enum ToShell {
 }
 
 /// One deadline in the menu bar item's menu, and the app page it opens.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CountdownRow {
 	pub text: String,
 	pub page: String,
 }
 
-/// Shell to server.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "t", rename_all = "snake_case")]
+/// Desktop shell to services.
+#[derive(Debug, Clone, PartialEq)]
 pub enum ToServer {
-	/// Accept this one-time login token (64 hex).
-	Login { id: u64, token: String },
-	DemoDone {
-		id: u64,
-		#[serde(flatten)]
-		outcome: DemoOutcome,
-	},
-	SvgDone {
-		id: u64,
-		#[serde(flatten)]
-		outcome: SvgOutcome,
-	},
+	DemoDone { id: u64, outcome: DemoOutcome },
+	SvgDone { id: u64, outcome: SvgOutcome },
 	/// Whether the notification went to the system.
 	NotifyDone { id: u64, shown: bool },
-	/// Where the godspeed folder is, for the menu's Open godspeed Folder.
-	AgentFolder { id: u64 },
 }
 
-/// `"result": {…}` or `"error": "…"`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// Result or error text from running a demo check.
+#[derive(Debug, Clone, PartialEq)]
 pub enum DemoOutcome {
 	Result(DemoResult),
 	Error(String),
 }
 
-/// `"png": "<base64>"` or `"error": "…"`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// Base64 PNG or error text from rendering an SVG fallback.
+#[derive(Debug, Clone, PartialEq)]
 pub enum SvgOutcome {
 	Png(String),
 	Error(String),
 }
 
-/// What one demo run saw, as the server's demo checks read it.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// What one demo run saw, as the services' demo checks read it.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct DemoResult {
 	pub console_errors: Vec<String>,
 	pub page_errors: Vec<String>,
 	pub failed_requests: Vec<String>,
-	/// Absent when no probe ran; a probe that gave `null` is `Some(Value::Null)`.
-	#[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
-	pub probe_result: Option<Value>,
+	/// Absent when no probe ran; a probe that gave `null` is `Some(Json::Null)`.
+	pub probe_result: Option<Json>,
 	pub ok: bool,
-}
-
-/// Keeps a present `null` apart from a missing key.
-fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
-	Value::deserialize(d).map(Some)
-}
-
-#[cfg(test)]
-mod tests {
-	use serde_json::json;
-
-	use super::*;
-
-	fn round_trip<T: Serialize + for<'de> Deserialize<'de> + PartialEq + std::fmt::Debug>(msg: T, text: &str) {
-		assert_eq!(serde_json::to_string(&msg).unwrap(), text);
-		assert_eq!(serde_json::from_str::<T>(text).unwrap(), msg);
-	}
-
-	#[test]
-	fn server_messages_travel_as_spelled() {
-		round_trip(ToShell::Ready, r#"{"t":"ready"}"#);
-		round_trip(ToShell::LoginOk { id: 1 }, r#"{"t":"login_ok","id":1}"#);
-		round_trip(ToShell::Demo { id: 2, html: "<p>\n</p>".into(), probe: Some("x".into()) }, r#"{"t":"demo","id":2,"html":"<p>\n</p>","probe":"x"}"#);
-		round_trip(ToShell::Demo { id: 3, html: String::new(), probe: None }, r#"{"t":"demo","id":3,"html":"","probe":null}"#);
-		round_trip(ToShell::Svg { id: 4, svg: "<svg/>".into(), width: 900, height: 700 }, r#"{"t":"svg","id":4,"svg":"<svg/>","width":900,"height":700}"#);
-		round_trip(ToShell::Notify { id: 5, title: "Quiz 2 is tomorrow".into(), body: "Algebra.".into() }, r#"{"t":"notify","id":5,"title":"Quiz 2 is tomorrow","body":"Algebra."}"#);
-		round_trip(ToShell::AgentFolder { id: 6, folder: Some("/Users/sam/godspeed".into()) }, r#"{"t":"agent_folder","id":6,"folder":"/Users/sam/godspeed"}"#);
-		round_trip(ToShell::AgentFolder { id: 7, folder: None }, r#"{"t":"agent_folder","id":7,"folder":null}"#);
-		round_trip(ToShell::ShowWindow { page: "/space/files?space=spc_1".into() }, r#"{"t":"show_window","page":"/space/files?space=spc_1"}"#);
-		let row = CountdownRow { text: "Quiz 2 is tomorrow".into(), page: "/space/deadline/dl_1?space=spc_1".into() };
-		round_trip(
-			ToShell::MenuBarCountdown { title: Some("1d".into()), rows: vec![row] },
-			r#"{"t":"menu_bar_countdown","title":"1d","rows":[{"text":"Quiz 2 is tomorrow","page":"/space/deadline/dl_1?space=spc_1"}]}"#,
-		);
-		round_trip(ToShell::MenuBarCountdown { title: None, rows: vec![] }, r#"{"t":"menu_bar_countdown","title":null,"rows":[]}"#);
-		round_trip(ToShell::MenuBarCountdownOff, r#"{"t":"menu_bar_countdown_off"}"#);
-	}
-
-	#[test]
-	fn shell_messages_travel_as_spelled() {
-		let token = "ab".repeat(32);
-		round_trip(ToServer::Login { id: 1, token: token.clone() }, &format!(r#"{{"t":"login","id":1,"token":"{token}"}}"#));
-		let probed = DemoResult { console_errors: vec!["boom".into()], probe_result: Some(json!({"n": 1})), ..DemoResult::default() };
-		round_trip(
-			ToServer::DemoDone { id: 2, outcome: DemoOutcome::Result(probed) },
-			r#"{"t":"demo_done","id":2,"result":{"consoleErrors":["boom"],"pageErrors":[],"failedRequests":[],"probeResult":{"n":1},"ok":false}}"#,
-		);
-		let unprobed = DemoResult { ok: true, ..DemoResult::default() };
-		round_trip(ToServer::DemoDone { id: 3, outcome: DemoOutcome::Result(unprobed) }, r#"{"t":"demo_done","id":3,"result":{"consoleErrors":[],"pageErrors":[],"failedRequests":[],"ok":true}}"#);
-		let null_probe = DemoResult { probe_result: Some(Value::Null), ok: true, ..DemoResult::default() };
-		round_trip(
-			ToServer::DemoDone { id: 4, outcome: DemoOutcome::Result(null_probe) },
-			r#"{"t":"demo_done","id":4,"result":{"consoleErrors":[],"pageErrors":[],"failedRequests":[],"probeResult":null,"ok":true}}"#,
-		);
-		round_trip(ToServer::DemoDone { id: 5, outcome: DemoOutcome::Error("no view".into()) }, r#"{"t":"demo_done","id":5,"error":"no view"}"#);
-		round_trip(ToServer::SvgDone { id: 6, outcome: SvgOutcome::Png("iVBO".into()) }, r#"{"t":"svg_done","id":6,"png":"iVBO"}"#);
-		round_trip(ToServer::SvgDone { id: 7, outcome: SvgOutcome::Error("too big".into()) }, r#"{"t":"svg_done","id":7,"error":"too big"}"#);
-		round_trip(ToServer::NotifyDone { id: 8, shown: false }, r#"{"t":"notify_done","id":8,"shown":false}"#);
-		round_trip(ToServer::AgentFolder { id: 9 }, r#"{"t":"agent_folder","id":9}"#);
-	}
-
-	#[test]
-	fn unknown_messages_do_not_parse() {
-		assert!(serde_json::from_str::<ToServer>(r#"{"t":"hello","id":1}"#).is_err());
-		assert!(serde_json::from_str::<ToServer>(r#"{"t":"svg_done","id":1}"#).is_err());
-		assert!(serde_json::from_str::<ToShell>(r#"{"id":1}"#).is_err());
-	}
 }

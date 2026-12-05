@@ -58,7 +58,7 @@ fn without_extension(name: &str) -> &str {
 pub(super) fn keep_files(app: &App, space_id: &str, deadline_id: &str, attachments: &[ChatAttachment]) -> Outcome<Vec<Json>> {
 	let mut save = |file: &str, bytes: &[u8]| app.stores.cheat_sheets.save_cheat_sheet_file(space_id, deadline_id, file, bytes).map(|p| p.to_string_lossy().into_owned());
 	let parts = store_attachments(attachments, PdfReader::PdfTool, &mut save).map_err(|err| match err {
-		AttachmentError::Input(input) => Stop::Refuse(400, input.0),
+		AttachmentError::Input(input) => Stop::Refuse(input.0),
 		AttachmentError::Save(message) => Stop::Throw(message),
 	})?;
 	let mut kept = Vec::with_capacity(parts.len());

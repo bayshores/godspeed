@@ -1,17 +1,14 @@
-//! The server's end of the protocol: requests to the shell wait here for their answer, and login
-//! tokens wait for the window.
+//! In-process handle from the services to the desktop app: requests wait by id on oneshot
+//! channels and receive typed replies directly without JSON serialization.
 
 use std::collections::HashMap;
-use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use gs_base::clock;
 use gs_base::locks::lock;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
-use crate::lines::{read_lines, write_line};
-use crate::login::LoginTokens;
 use crate::messages::{DemoOutcome, DemoResult, SvgOutcome, ToServer, ToShell};
 
 /// How long the shell gets to answer a request.
@@ -35,29 +32,26 @@ impl Waiter {
 	}
 }
 
-/// The server's handle on the shell (clones share it).
+/// The services' handle on the desktop app (clones share it).
 #[derive(Clone)]
 pub struct ShellLink(Arc<Inner>);
 
-type AgentFolder = Box<dyn Fn() -> Option<String> + Send + Sync>;
-
 struct Inner {
-	out: Mutex<Box<dyn Write + Send>>,
+	out: mpsc::UnboundedSender<ToShell>,
 	last_id: AtomicU64,
 	pending: Mutex<HashMap<u64, Waiter>>,
-	login_tokens: LoginTokens,
-	agent_folder: Mutex<Option<AgentFolder>>,
 }
 
 impl ShellLink {
-	/// `out` is the server's stdout in the app; nothing else may write there.
-	pub fn new(out: impl Write + Send + 'static) -> ShellLink {
-		ShellLink(Arc::new(Inner { out: Mutex::new(Box::new(out)), last_id: AtomicU64::new(0), pending: Mutex::default(), login_tokens: LoginTokens::default(), agent_folder: Mutex::default() }))
+	/// Creates a live in-process `(ShellLink, receiver)` pair carrying typed `ToShell` messages.
+	pub fn channel() -> (ShellLink, mpsc::UnboundedReceiver<ToShell>) {
+		let (out, rx) = mpsc::unbounded_channel();
+		(ShellLink(Arc::new(Inner { out, last_id: AtomicU64::new(0), pending: Mutex::default() })), rx)
 	}
 
 	pub fn send(&self, msg: &ToShell) {
-		if let Err(err) = write_line(&mut *lock(&self.0.out), msg) {
-			eprintln!("cannot write to the desktop shell: {err}");
+		if self.0.out.send(msg.clone()).is_err() {
+			eprintln!("cannot send message to the desktop shell: receiver closed");
 		}
 	}
 
@@ -92,31 +86,8 @@ impl ShellLink {
 		}
 	}
 
-	/// Who says where the godspeed folder is, when it is set up.
-	pub fn on_agent_folder(&self, find: impl Fn() -> Option<String> + Send + Sync + 'static) {
-		*lock(&self.0.agent_folder) = Some(Box::new(find));
-	}
-
-	/// Handles every message on `input` (the server's stdin) until it ends; bad lines are logged
-	/// and skipped.
-	pub fn listen(&self, input: impl BufRead) {
-		for msg in read_lines(input) {
-			match msg {
-				Ok(msg) => self.receive(msg),
-				Err(err) => eprintln!("desktop shell: {err}"),
-			}
-		}
-	}
-
 	pub fn receive(&self, msg: ToServer) {
 		match msg {
-			ToServer::Login { id, token } => {
-				if self.0.login_tokens.add(token) {
-					self.send(&ToShell::LoginOk { id });
-				} else {
-					eprintln!("desktop shell: skipped a login token that is not 64 hex");
-				}
-			}
 			ToServer::DemoDone { id, outcome } => {
 				if let Some(Waiter::Demo(tx)) = self.waiter(id, "demo") {
 					let _ = tx.send(match outcome {
@@ -138,16 +109,7 @@ impl ShellLink {
 					let _ = tx.send(Ok(shown));
 				}
 			}
-			ToServer::AgentFolder { id } => {
-				let folder = lock(&self.0.agent_folder).as_ref().and_then(|find| find());
-				self.send(&ToShell::AgentFolder { id, folder });
-			}
 		}
-	}
-
-	/// Whether `token` is a login token the shell sent and has not expired; it works once.
-	pub fn take_login(&self, token: &str) -> bool {
-		self.0.login_tokens.take(token)
 	}
 
 	/// The waiter for an answer of `kind` to request `id`. An answer to a request that already
@@ -173,4 +135,3 @@ impl Drop for Waiting<'_> {
 		lock(&self.link.0.pending).remove(&self.id);
 	}
 }
-

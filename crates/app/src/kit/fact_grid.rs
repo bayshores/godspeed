@@ -5,6 +5,8 @@
 //! and how often it was right; a click opens it on the Graph.
 
 use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -196,6 +198,46 @@ fn paint_visible_cells(bounds: Bounds<Pixels>, cols: usize, row_fills: &[f32], c
 	});
 }
 
+#[derive(Default)]
+struct RenderedCellsCache {
+	key: (u64, usize),
+	cells: Rc<Vec<RenderedCell>>,
+}
+
+fn cells_fingerprint(cells: &[FactCell], cx: &App) -> (u64, usize) {
+	let mut hasher = DefaultHasher::new();
+	let tokens = &cx.look().tokens;
+	tokens.surface.track.h.to_bits().hash(&mut hasher);
+	tokens.surface.track.l.to_bits().hash(&mut hasher);
+	tokens.text.four.l.to_bits().hash(&mut hasher);
+	tokens.status.ramp[0].h.to_bits().hash(&mut hasher);
+	tokens.status.ramp[4].l.to_bits().hash(&mut hasher);
+	for cell in cells {
+		match cell.cell {
+			Cell::Answered(step) => (0u8, step).hash(&mut hasher),
+			Cell::Studied => (1u8, 0usize).hash(&mut hasher),
+			Cell::NotStudied => (2u8, 0usize).hash(&mut hasher),
+		}
+		cell.name.as_ref().hash(&mut hasher);
+		cell.right.hash(&mut hasher);
+	}
+	(hasher.finish(), cells.len())
+}
+
+fn cached_rendered_cells(page: &str, cells: &[FactCell], window: &mut Window, cx: &mut App) -> Rc<Vec<RenderedCell>> {
+	let key = cells_fingerprint(cells, cx);
+	let cache = window.use_keyed_state(ElementId::Name(format!("fact-grid-cells:{page}").into()), cx, |_, _| RenderedCellsCache::default());
+	if cache.read(cx).key == key {
+		return cache.read(cx).cells.clone();
+	}
+	let built: Rc<Vec<RenderedCell>> = Rc::new(cells.iter().map(|cell| RenderedCell { color: color(&cell.cell, cx), name: cell.name.clone(), right: cell.right.clone() }).collect());
+	cache.update(cx, |slot, _| {
+		slot.key = key;
+		slot.cells = built.clone();
+	});
+	built
+}
+
 /// The grid of `cells`, `width` wide, then what its colors mean. Each square takes `open` on a
 /// click.
 pub(crate) fn fact_grid(page: &str, cells: &[FactCell], width: Pixels, open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -208,7 +250,7 @@ pub(crate) fn fact_grid(page: &str, cells: &[FactCell], width: Pixels, open: imp
 	let shown = Moment::first_drawn(ElementId::Name(format!("facts:{page}").into()), window, cx);
 	let moves = cx.look().moves.meter;
 	let row_fills: Vec<f32> = (0..rows).map(|row| shown.at(moves.first, moves.apart * u32::try_from(row).unwrap_or(0), Travel::Tone, window, cx)).collect();
-	let rendered: Rc<Vec<RenderedCell>> = Rc::new(cells.iter().map(|cell| RenderedCell { color: color(&cell.cell, cx), name: cell.name.clone(), right: cell.right.clone() }).collect());
+	let rendered = cached_rendered_cells(page, cells, window, cx);
 	let state: Rc<RefCell<GridHoverState>> = window.use_keyed_state(ElementId::Name(format!("fact-grid-state:{page}").into()), cx, |_, _| Rc::new(RefCell::new(GridHoverState::default()))).read(cx).clone();
 
 	let prepaint_state = state.clone();

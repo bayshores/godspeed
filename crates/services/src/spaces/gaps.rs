@@ -29,10 +29,10 @@ pub(crate) fn open_gap_of(app: &App, space: &Json, now: i64) -> Option<Gap> {
 /// The learner waved off the space's gap with this key: it is not asked again.
 pub fn answer_gap(app: &App, space_id: &str, key: &str) -> Outcome<()> {
 	if app.stores.spaces.get_space(space_id).is_none() {
-		return refuse(404, "Unknown space");
+		return refuse("Unknown space");
 	}
 	if !key.strip_prefix(space_id).is_some_and(|rest| rest.starts_with(':')) {
-		return refuse(404, "Unknown gap");
+		return refuse("Unknown gap");
 	}
 	change_record(app, |r| r.answer_gap(key));
 	Ok(())
@@ -59,8 +59,8 @@ mod tests {
 		let gaps = open_gaps(&app, now);
 		assert_eq!(gaps.iter().map(|g| g.title.as_str()).collect::<Vec<_>>(), ["Nothing coming up in CSE 29"]);
 		let key = gaps[0].key.clone();
-		assert_eq!(answer_gap(&app, "spc_nope", &key), Err(crate::outcome::Stop::Refuse(404, "Unknown space".to_owned())));
-		assert_eq!(answer_gap(&app, &space_id, "spc_other:ddl:recent"), Err(crate::outcome::Stop::Refuse(404, "Unknown gap".to_owned())));
+		assert_eq!(answer_gap(&app, "spc_nope", &key), Err(crate::outcome::Stop::Refuse("Unknown space".to_owned())));
+		assert_eq!(answer_gap(&app, &space_id, "spc_other:ddl:recent"), Err(crate::outcome::Stop::Refuse("Unknown gap".to_owned())));
 		answer_gap(&app, &space_id, &key).unwrap();
 		assert!(open_gaps(&app, now).is_empty());
 		let later = open_gaps(&app, now + 20 * 86_400_000);

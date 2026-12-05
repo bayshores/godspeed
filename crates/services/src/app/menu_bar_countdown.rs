@@ -69,7 +69,6 @@ fn countdown(deadlines: &[Json], now_ms: i64) -> ToShell {
 mod tests {
 	use gs_core::spaces::today_note::local_day;
 	use gs_json::json;
-	use gs_shell_rpc::read_lines;
 	use tokio::sync::mpsc;
 
 	use super::*;
@@ -79,10 +78,9 @@ mod tests {
 
 	const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
-	/// The next line the server wrote to the shell, or None when none comes within a moment.
-	async fn next(lines: &mut mpsc::UnboundedReceiver<Vec<u8>>) -> Option<ToShell> {
-		let line = clock::within(300, lines.recv()).await??;
-		read_lines::<ToShell>(&line[..]).next()?.ok()
+	/// The next message the services sent to the shell, or None when none comes within a moment.
+	async fn next(messages: &mut mpsc::UnboundedReceiver<ToShell>) -> Option<ToShell> {
+		clock::within(300, messages.recv()).await?
 	}
 
 	fn logo_alone() -> Option<ToShell> {

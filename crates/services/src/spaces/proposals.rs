@@ -110,7 +110,7 @@ pub fn list_proposals(app: &Arc<App>) -> Json {
 /// - `keep_searchable_ids`: kept as Study material, searchable locally with 0 tokens (`ready` + `factsSkipped: true`).
 pub fn decide_files(app: &Arc<App>, space_id: &str, extract_ids: &[String], keep_searchable_ids: &[String]) -> Outcome<Json> {
 	let Some(space) = app.stores.spaces.get_space(space_id) else {
-		return refuse(404, "Unknown space");
+		return refuse("Unknown space");
 	};
 	let extract_set: HashSet<&str> = extract_ids.iter().map(String::as_str).collect();
 	let keep_set: HashSet<&str> = keep_searchable_ids.iter().map(String::as_str).filter(|id| !extract_set.contains(id)).collect();
@@ -152,13 +152,13 @@ pub fn decide_files(app: &Arc<App>, space_id: &str, extract_ids: &[String], keep
 /// Starts AI graph fact extraction on a single study file (e.g. from "Build facts" in the Files menu).
 pub fn build_file_facts(app: &Arc<App>, space_id: &str, file_id: &str) -> Outcome<()> {
 	let Some(space) = app.stores.spaces.get_space(space_id) else {
-		return refuse(404, "Unknown space");
+		return refuse("Unknown space");
 	};
 	let Some(file) = file_in(&space, file_id) else {
-		return refuse(404, "Unknown file");
+		return refuse("Unknown file");
 	};
 	if FileKind::of(file) != Some(FileKind::Study) {
-		return refuse(400, "Only study files can build graph facts.");
+		return refuse("Only study files can build graph facts.");
 	}
 	queue_for_facts(app, space_id, file_id);
 	app.events.emit(EventKind::ProposalsChanged, json!({}));

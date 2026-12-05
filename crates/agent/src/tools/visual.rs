@@ -270,10 +270,14 @@ pub(crate) fn with_figure(mut result: Json, figure: Option<(String, Vec<u8>)>) -
 	let Some((svg, png)) = figure else { return result };
 	let mut content = result["content"].items().to_vec();
 	content.extend([text_block(ON_PROBLEM_TEXT), image_block(&png)]);
-	result.set("content", content);
 	let mut details = if result["details"].as_obj().is_some() { result["details"].clone() } else { json!({}) };
-	details.set("figure", svg);
-	result.set("details", details);
+	if let Some(obj) = details.as_obj_mut() {
+		obj.insert("figure", svg);
+	}
+	if let Some(obj) = result.as_obj_mut() {
+		obj.insert("content", content);
+		obj.insert("details", details);
+	}
 	result
 }
 

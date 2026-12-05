@@ -276,7 +276,9 @@ impl LessonBar {
 
 	/// Updates the lesson topic exposed to lesson plugins and notifies any open lesson plugin.
 	pub(crate) fn set_topic(&mut self, topic: &str, cx: &mut Context<Self>) {
-		self.lesson_context.set("topic", topic);
+		if let Some(obj) = self.lesson_context.as_obj_mut() {
+			obj.insert("topic", topic);
+		}
 		let next = self.lesson_context.clone();
 		if let Some(open) = &self.plugin {
 			open.session.update(cx, |s, cx| s.set_context(next, cx));

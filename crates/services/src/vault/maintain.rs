@@ -71,13 +71,13 @@ fn follow_files(app: &App) -> Result<bool, String> {
 		for item in &seen {
 			match item {
 				Seen::Moved(topic, now) => {
-					if let Some(note) = notes.get_mut(topic) {
-						note.set("path", now.as_str());
+					if let Some(note) = notes.get_mut(topic).and_then(Json::as_obj_mut) {
+						note.insert("path", now.as_str());
 					}
 				}
 				Seen::Gone(topic) if gone == 1 => {
-					if let Some(note) = notes.get_mut(topic) {
-						note.set("state", NoteState::Removed.as_str());
+					if let Some(note) = notes.get_mut(topic).and_then(Json::as_obj_mut) {
+						note.insert("state", NoteState::Removed.as_str());
 					}
 				}
 				Seen::Gone(_) => {}

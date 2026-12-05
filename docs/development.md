@@ -129,7 +129,7 @@ To import notes while testing, use the app: a space's linked folder or Files pag
 | `worktree-builds.mjs` | The worktree list and the build folders cargo is using, for the two above. |
 | `gpui-package-mac.mjs`, `gpui-package-win.mjs`, `gpui-package-linux.mjs`, `gpui-package-common.mjs` | Package the app into the downloads a release publishes. See [Build pipeline](desktop-release.md#build-pipeline). |
 | `gpui-smoke.mjs` | Starts an installed app once with its self-test, to prove it runs. |
-| `build-claude-helper.mjs` | Bundles the Claude helper (`crates/runtime/src/claude/claude-helper.mjs`) with the Agent SDK into one file; the packagers run it. |
+| `build-claude-helper.mjs` | Bundles the Claude helper (`crates/runtime/src/claude/claude-helper.mjs`) with the Agent SDK into one ESM file or a standalone Node SEA executable; the packagers run it. |
 | `release-assets.mjs` | The download names (`assetPlan`), which the packagers read. |
 | `release-feeds.mjs` | Writes the update feeds a release publishes. |
 | `verify-release.ts` | The last check in the release workflow. |

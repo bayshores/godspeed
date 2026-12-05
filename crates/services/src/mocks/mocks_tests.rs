@@ -123,9 +123,9 @@ fn ago(ms: i64) -> Json {
 	Json::from(time::iso(clock::now_ms() - ms))
 }
 
-fn refusal<T: std::fmt::Debug>(outcome: Outcome<T>) -> (u16, String) {
+fn refusal<T: std::fmt::Debug>(outcome: Outcome<T>) -> String {
 	match outcome {
-		Err(Stop::Refuse(status, error)) => (status, error),
+		Err(Stop::Refuse(error)) => error,
 		other => panic!("not a refusal: {other:?}"),
 	}
 }
@@ -137,15 +137,15 @@ async fn a_mock_is_written_from_its_deadline_taken_with_no_agent_and_graded() {
 	let (space_id, onsite, homework) = interview_space(&app);
 	let agent = stand_in(&app);
 	let (questions, minutes) = two(Some(30));
-	assert_eq!(refusal(create_mock(&app, &space_id, &homework, &questions, None)), (400, "Mocks are for exams, quizzes and interviews.".to_owned()));
-	assert_eq!(refusal(create_mock(&app, &space_id, &onsite, &json!(11), None)).0, 400);
-	assert_eq!(refusal(create_mock(&app, &space_id, "ddl_gone", &questions, None)), (404, "No such deadline".to_owned()));
+	assert_eq!(refusal(create_mock(&app, &space_id, &homework, &questions, None)), "Mocks are for exams, quizzes and interviews.");
+	assert!(!refusal(create_mock(&app, &space_id, &onsite, &json!(11), None)).is_empty());
+	assert_eq!(refusal(create_mock(&app, &space_id, "ddl_gone", &questions, None)), "No such deadline");
 	app.stores.spaces.update_deadline(&space_id, &onsite, &json!({ "done": true })).unwrap();
-	assert_eq!(refusal(create_mock(&app, &space_id, &onsite, &questions, None)), (409, "This deadline is done.".to_owned()));
+	assert_eq!(refusal(create_mock(&app, &space_id, &onsite, &questions, None)), "This deadline is done.");
 	app.stores.spaces.update_deadline(&space_id, &onsite, &json!({ "done": false })).unwrap();
 	will(&agent, Some(("write_mock_questions", self::questions())));
 	let mock_id = create_mock(&app, &space_id, &onsite, &questions, minutes.as_ref()).unwrap();
-	assert_eq!(refusal(create_mock(&app, &space_id, &onsite, &questions, None)), (409, "Finish Mock 1 first.".to_owned()));
+	assert_eq!(refusal(create_mock(&app, &space_id, &onsite, &questions, None)), "Finish Mock 1 first.");
 	settled(&app, &space_id, &mock_id).await;
 	let asked = last_asked(&agent);
 	assert!(asked.starts_with("They are preparing for: Onsite (interview).\n\nWhat it is like:\nTwo coding rounds.\n\nWrite a mock of exactly 2 questions for 30 minutes."), "{asked}");
@@ -156,15 +156,15 @@ async fn a_mock_is_written_from_its_deadline_taken_with_no_agent_and_graded() {
 	assert_eq!(ready["mock"]["fromAbout"], json!(true), "written from what it is like alone");
 	assert_eq!(state(&app, &space_id, &mock_id), "ready");
 	let both = json!({ "javascript": CODE, "python": "def countVowels(s):\n    return 0\n" });
-	assert_eq!(refusal(change_mock(&app, &space_id, &mock_id, answer(CODE, both.clone(), 61.4))), (409, "This mock isn't running.".to_owned()));
+	assert_eq!(refusal(change_mock(&app, &space_id, &mock_id, answer(CODE, both.clone(), 61.4))), "This mock isn't running.");
 
 	change_mock(&app, &space_id, &mock_id, MockAction::Start).unwrap();
-	assert_eq!(refusal(change_mock(&app, &space_id, &mock_id, MockAction::Start)), (409, "This mock can't be started.".to_owned()));
+	assert_eq!(refusal(change_mock(&app, &space_id, &mock_id, MockAction::Start)), "This mock can't be started.");
 	change_mock(&app, &space_id, &mock_id, answer(CODE, both.clone(), 61.4)).unwrap();
 	assert_eq!(view(&app, &space_id, &mock_id)["mock"]["answers"]["q1"], json!({ "text": CODE, "language": "javascript", "code": both, "seconds": 61, "submitted": true }));
 	let ran = run_mock_examples(&app, &space_id, &mock_id, "q1", CODE, &Json::from("javascript")).await.unwrap();
 	assert_eq!(ran["examples"], json!([{ "returned": "2", "passed": true }, { "returned": "0", "passed": true }]));
-	assert_eq!(refusal(run_mock_examples(&app, &space_id, &mock_id, "q2", CODE, &Json::from("javascript")).await), (404, "No such code question".to_owned()));
+	assert_eq!(refusal(run_mock_examples(&app, &space_id, &mock_id, "q2", CODE, &Json::from("javascript")).await), "No such code question");
 
 	will(&agent, Some(("grade_mock", json!({ "grades": [{ "question": "q1", "verdict": "right", "feedback": "Correct." }] }))));
 	change_mock(&app, &space_id, &mock_id, MockAction::End).unwrap();
@@ -184,7 +184,7 @@ async fn a_mock_is_written_from_its_deadline_taken_with_no_agent_and_graded() {
 	assert_eq!(rows, [json!([2, "ready", null]), json!([1, "graded", 1])], "newest first, numbered per deadline");
 	assert!(list_mocks(&app, &space_id, Some(&homework)).unwrap().is_empty());
 	delete_mock(&app, &space_id, &next).unwrap();
-	assert_eq!(refusal(mock_view(&app, &space_id, &next)), (404, "No such mock".to_owned()));
+	assert_eq!(refusal(mock_view(&app, &space_id, &next)), "No such mock");
 }
 
 fn questions_one() -> Json {
@@ -205,9 +205,9 @@ async fn a_paused_mock_refuses_saves_and_runs_stays_paused_past_its_old_end_and_
 	edited(&app, &space_id, &mock_id, json!({ "startedAt": ago(7_260_000), "paused": { "at": ago(7_200_000), "left": 240 } }));
 	let still = view(&app, &space_id, &mock_id);
 	assert_eq!((mock_state(&still["mock"]).as_str(), still["mock"]["paused"]["left"].clone()), ("paused", json!(240)), "never ended by the clock");
-	assert_eq!(refusal(change_mock(&app, &space_id, &mock_id, answer(CODE, json!({ "javascript": CODE }), 5.0))), (409, "This mock is paused.".to_owned()));
-	assert_eq!(refusal(run_mock_examples(&app, &space_id, &mock_id, "q1", CODE, &Json::from("javascript")).await), (409, "This mock is paused.".to_owned()));
-	assert_eq!(refusal(change_mock(&app, &space_id, &mock_id, MockAction::Pause)), (409, "This mock is paused.".to_owned()));
+	assert_eq!(refusal(change_mock(&app, &space_id, &mock_id, answer(CODE, json!({ "javascript": CODE }), 5.0))), "This mock is paused.");
+	assert_eq!(refusal(run_mock_examples(&app, &space_id, &mock_id, "q1", CODE, &Json::from("javascript")).await), "This mock is paused.");
+	assert_eq!(refusal(change_mock(&app, &space_id, &mock_id, MockAction::Pause)), "This mock is paused.");
 
 	let before = clock::now_ms();
 	change_mock(&app, &space_id, &mock_id, MockAction::Resume).unwrap();
@@ -237,7 +237,7 @@ async fn a_mock_with_no_time_limit_runs_until_it_is_ended_and_cannot_be_paused()
 	change_mock(&app, &space_id, &mock_id, MockAction::Start).unwrap();
 	edited(&app, &space_id, &mock_id, json!({ "startedAt": ago(86_400_000) }));
 	assert_eq!(state(&app, &space_id, &mock_id), "running", "still running a day later");
-	assert_eq!(refusal(change_mock(&app, &space_id, &mock_id, MockAction::Pause)), (409, "This mock has no time limit.".to_owned()));
+	assert_eq!(refusal(change_mock(&app, &space_id, &mock_id, MockAction::Pause)), "This mock has no time limit.");
 	change_mock(&app, &space_id, &mock_id, answer(CODE, json!({ "javascript": CODE }), 5.0)).unwrap();
 }
 
@@ -250,7 +250,7 @@ async fn a_mock_past_its_time_refuses_answers_and_runs_and_ends_then() {
 	let mock_id = ready_mock(&app, &agent, &space_id, &onsite, Some(30)).await;
 	change_mock(&app, &space_id, &mock_id, MockAction::Start).unwrap();
 	edited(&app, &space_id, &mock_id, json!({ "endsAt": ago(60_000) }));
-	assert_eq!(refusal(change_mock(&app, &space_id, &mock_id, answer(CODE, json!({ "javascript": CODE }), 5.0))), (409, "Time is up.".to_owned()));
+	assert_eq!(refusal(change_mock(&app, &space_id, &mock_id, answer(CODE, json!({ "javascript": CODE }), 5.0))), "Time is up.");
 	let ended = app.stores.mocks.read_mock(&space_id, &mock_id).unwrap().unwrap();
 	assert_eq!(ended["answers"], json!({}), "the late answer isn't kept");
 	assert_eq!(mock_state(&ended).as_str(), "graded", "nothing answered, nothing to grade");
@@ -272,7 +272,7 @@ async fn a_failed_write_says_why_and_retry_asks_again() {
 	change_mock(&app, &space_id, &mock_id, MockAction::Retry).unwrap();
 	settled(&app, &space_id, &mock_id).await;
 	assert_eq!(state(&app, &space_id, &mock_id), "ready");
-	assert_eq!(refusal(change_mock(&app, &space_id, &mock_id, MockAction::Retry)), (409, "There is nothing to try again.".to_owned()));
+	assert_eq!(refusal(change_mock(&app, &space_id, &mock_id, MockAction::Retry)), "There is nothing to try again.");
 }
 
 #[tokio::test]
@@ -281,7 +281,7 @@ async fn a_deadline_with_nothing_to_write_from_takes_no_mock_and_a_removed_one_t
 	let app = test_app(&root);
 	let (space_id, onsite, _) = interview_space(&app);
 	let bare = app.stores.spaces.add_deadline(&space_id, &json!({ "kind": "exam", "name": "Final", "date": "2026-12-10" })).unwrap()["id"].str_or_empty().to_owned();
-	assert_eq!(refusal(create_mock(&app, &space_id, &bare, &json!(3), None)), (409, "This deadline has no study facts and no \"What it's like\" yet.".to_owned()));
+	assert_eq!(refusal(create_mock(&app, &space_id, &bare, &json!(3), None)), "This deadline has no study facts and no \"What it's like\" yet.");
 	stand_in(&app).push(vec![FakeStep::Silence]);
 	let mock_id = create_mock(&app, &space_id, &onsite, &json!(2), None).unwrap();
 	let key = mock_run_key(&space_id, &mock_id);
@@ -323,7 +323,7 @@ fn a_what_its_like_that_is_empty_or_not_text_is_nothing_to_write_from() {
 	let app = test_app(&root);
 	let (space_id, onsite, _) = interview_space(&app);
 	let file = app.stores.spaces.files_dir(&space_id).unwrap().join("f_about/What it's like.md");
-	let nothing = (409, "This deadline has no study facts and no \"What it's like\" yet.".to_owned());
+	let nothing = "This deadline has no study facts and no \"What it's like\" yet.";
 	for bytes in [&b" \n"[..], &b"%PDF-1.7\n\xff\xfe\x00"[..]] {
 		fsx::write_atomic(&file, bytes, None).unwrap();
 		assert_eq!(crate::spaces::deadline_about(&app, &space_id, &onsite), None, "the window shows no What it's like");

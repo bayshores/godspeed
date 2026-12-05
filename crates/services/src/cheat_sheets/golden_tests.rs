@@ -62,9 +62,26 @@ impl Mask {
 fn outcome(result: Outcome<Json>) -> Json {
 	match result {
 		Ok(value) => json!({ "ok": true, "value": value }),
-		Err(Stop::Refuse(status, error)) => json!({ "ok": false, "status": status, "error": error }),
+		Err(Stop::Refuse(error)) => json!({ "ok": false, "error": error }),
 		Err(Stop::Throw(message)) => json!({ "threw": message }),
 	}
+}
+
+/// Drops the legacy HTTP `status` field from a recorded golden refusal so the test compares only
+/// `ok` and `error`.
+fn without_legacy_status(expected: &Json) -> Json {
+	if expected["ok"].as_bool() == Some(false)
+		&& let Some(obj) = expected.as_obj()
+	{
+		let mut clean = Obj::new();
+		for (k, v) in obj.iter() {
+			if k != "status" {
+				clean.insert(k.clone(), v.clone());
+			}
+		}
+		return Json::Obj(clean);
+	}
+	expected.clone()
 }
 
 fn set_mtime(file: &Path, iso: &str) {
@@ -181,8 +198,9 @@ fn replays_the_recorded_steps() {
 		let app = App::new(Paths::new(data.clone(), home.clone(), tmp.clone(), pdfium), None);
 		for (i, step) in case["steps"].as_arr().unwrap().iter().enumerate() {
 			let got = replay(&app, &mask, &home, &data, step).await;
-			if stringify(&got) != stringify(&step["out"]) {
-				wrong.push(format!("step {i} {}:\n  want {}\n  got  {}", stringify(&json!({ "op": step["op"], "ddl": step["ddl"] })), stringify(&step["out"]), stringify(&got)));
+			let want = without_legacy_status(&step["out"]);
+			if stringify(&got) != stringify(&want) {
+				wrong.push(format!("step {i} {}:\n  want {}\n  got  {}", stringify(&json!({ "op": step["op"], "ddl": step["ddl"] })), stringify(&want), stringify(&got)));
 			}
 		}
 	});

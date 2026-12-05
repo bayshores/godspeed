@@ -260,7 +260,7 @@ mod tests {
 	fn the_summary_point_is_the_setting_cut_to_fit_the_models_window() {
 		let model = |window: f64| {
 			let mut model = agent_model();
-			model.set("contextWindow", window);
+			model.try_set("contextWindow", window).unwrap();
 			model
 		};
 		let setting = |tokens: f64| json!({ "compaction": { "thresholdTokens": tokens } });

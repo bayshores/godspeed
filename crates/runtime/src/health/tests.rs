@@ -168,6 +168,22 @@ mod stand_ins {
 	}
 
 	#[tokio::test]
+	async fn standalone_claude_helper_passes_without_node() {
+		// No `node` on PATH, only a packaged standalone `claude-helper` binary beside `claude-helper.mjs`.
+		let programs = Programs::new("claude-standalone").claude("2.1.332", status::MAX);
+		gs_base::fsx::write_text_atomic(&programs.0.join(crate::session::HELPER_BINARY), "#!/bin/sh\n").unwrap();
+		let runtime = Runtime::claude(programs.env(), programs.0.join("claude-helper.mjs"), None);
+		assert_eq!(rows(&runtime.unchecked_health()), [("installed", UNCHECKED, None), ("upToDate", UNCHECKED, None), ("loggedIn", UNCHECKED, None)]);
+		let health = runtime.health().await;
+		assert_eq!(rows(&health), [("installed", PASSED, Some("2.1.332")), ("upToDate", PASSED, None), ("loggedIn", PASSED, Some("Ultra plan"))]);
+		assert_eq!(health.failing(), None);
+
+		let own = Runtime::claude(programs.env(), programs.0.join("claude-helper.mjs"), Some("false".to_owned()));
+		let own_health = own.health().await;
+		assert_eq!((own_health.own_command, own_health.rows.len(), own_health.failing()), (true, 0, None));
+	}
+
+	#[tokio::test]
 	async fn a_check_that_cannot_read_its_answer_fails_with_the_reason() {
 		let programs = Programs::new("claude-garbled").node("v26.9.0").claude("2.1.332", "Not logged in. Run claude auth login to authenticate.");
 		let health = programs.claude_runtime(None).health().await;

@@ -83,8 +83,10 @@ impl From<ImageFileResult> for Json {
 	fn from(r: ImageFileResult) -> Json {
 		let images: Vec<Json> = r.images.into_iter().map(|i| json!({ "data": i.data, "mimeType": i.mime_type })).collect();
 		let mut v = json!({ "text": r.text, "images": images });
-		if let Some(details) = r.details {
-			v.set("details", details);
+		if let Some(details) = r.details
+			&& let Some(obj) = v.as_obj_mut()
+		{
+			obj.insert("details", details);
 		}
 		v
 	}

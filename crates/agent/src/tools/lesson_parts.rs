@@ -153,7 +153,7 @@ impl LessonParts {
 			Some(Decision::Draw { guess, releases }) => {
 				let mut drawn = self.draw(args, guess)?;
 				if let Some(guess_id) = releases {
-					drawn.set("releases", json!({ "toolCallId": guess_id }));
+					drawn.try_set("releases", json!({ "toolCallId": guess_id }))?;
 				}
 				Ok(drawn)
 			}

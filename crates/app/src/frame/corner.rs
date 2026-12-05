@@ -322,7 +322,7 @@ impl Frame {
 			"undo-space-check",
 			move || match undo_check(&app, &sp, &run_str) {
 				Ok(answer) => Ok(answer),
-				Err(Stop::Refuse(_, msg) | Stop::Throw(msg)) => Err(msg),
+				Err(Stop::Refuse(msg) | Stop::Throw(msg)) => Err(msg),
 			},
 			move |frame, result, cx| {
 				frame.corner._check_undo.remove(&run_key);

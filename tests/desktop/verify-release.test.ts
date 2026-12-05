@@ -540,4 +540,14 @@ describe("release gate: CLI (offline, repo config)", () => {
 			fs.rmSync(root, { recursive: true, force: true });
 		}
 	});
+
+	it("desktop-release.md platform job count stays in sync with release.yml", () => {
+		const releaseYml = yaml.load(fs.readFileSync(path.join(repoRoot, ".github", "workflows", "release.yml"), "utf8")) as {
+			jobs: { package: { strategy: { matrix: { include: unknown[] } } }; checks: { strategy: { matrix: { include: unknown[] } } } };
+		};
+		const doc = fs.readFileSync(path.join(repoRoot, "docs", "desktop-release.md"), "utf8");
+		assert.equal(releaseYml.jobs.package.strategy.matrix.include.length, 3);
+		assert.equal(releaseYml.jobs.checks.strategy.matrix.include.length, 3);
+		assert.doesNotMatch(doc, /\bfour `(?:package|checks)` jobs\b/i, "docs/desktop-release.md drifted from release.yml's 3 platforms");
+	});
 });

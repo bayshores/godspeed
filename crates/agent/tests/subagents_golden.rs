@@ -120,7 +120,7 @@ async fn the_demo_builder_plays_as_recorded() {
 		let activity = Json::Arr(activity.lock().iter().map(|l| Json::from(l.as_str())).collect());
 		let got = json!({ "config": config, "result": result, "shown": shown(&agent), "activity": activity });
 		if recording {
-			case.set("output", got);
+			case.try_set("output", got).unwrap();
 			continue;
 		}
 		for key in ["result", "shown", "activity"] {

@@ -68,7 +68,7 @@ mod tests {
 		let written = Written { keys: [("confidence".to_owned(), "confidence: ok".to_owned())].into(), sections: [("recall".to_owned(), "abc".to_owned())].into() };
 		let mut note = json!({ "topic": "tpc_1" });
 		for (key, value) in written_fields(&written) {
-			note.set(key, value);
+			note.try_set(key, value).unwrap();
 		}
 		assert_eq!(written_of(&note), written);
 		assert_eq!(written_of(&json!({ "keys": [1], "sections": { "a": 5, "b": "h" } })), Written { keys: Default::default(), sections: [("b".to_owned(), "h".to_owned())].into() });

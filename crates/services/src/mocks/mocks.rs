@@ -41,7 +41,7 @@ fn done() -> Outcome<()> {
 fn mock_of(app: &App, space_id: &str, mock_id: &str) -> Outcome<Json> {
 	match app.stores.mocks.read_mock(space_id, mock_id)? {
 		Some(mock) => Ok(mock),
-		None => refuse(404, "No such mock"),
+		None => refuse("No such mock"),
 	}
 }
 
@@ -58,7 +58,7 @@ fn summary(app: &App, space_id: &str, mock: &Json) -> Json {
 /// A space's mocks (one deadline's, when given) as rows, newest first.
 pub fn list_mocks(app: &Arc<App>, space_id: &str, deadline_id: Option<&str>) -> Outcome<Vec<Json>> {
 	if app.stores.spaces.get_space(space_id).is_none() {
-		return refuse(404, "No such space");
+		return refuse("No such space");
 	}
 	let mut mocks = current_mocks(app, space_id);
 	mocks.retain(|m| deadline_id.is_none_or(|d| m["deadlineId"].as_str() == Some(d)));
@@ -96,25 +96,25 @@ fn deadline_topics(app: &App, space_id: &str, deadline_id: &str) -> Result<Vec<J
 /// limit) and asks the teacher for its questions; the new mock's id.
 pub fn create_mock(app: &Arc<App>, space_id: &str, deadline_id: &str, questions: &Json, minutes: Option<&Json>) -> Outcome<String> {
 	let _guard = app.locks.lock(LockKey::Space(space_id));
-	let Some(record) = app.stores.spaces.get_space(space_id) else { return refuse(404, "No such space") };
-	let Some(deadline) = record["deadlines"].items().iter().find(|d| d["id"].as_str() == Some(deadline_id)) else { return refuse(404, "No such deadline") };
+	let Some(record) = app.stores.spaces.get_space(space_id) else { return refuse("No such space") };
+	let Some(deadline) = record["deadlines"].items().iter().find(|d| d["id"].as_str() == Some(deadline_id)) else { return refuse("No such deadline") };
 	if !takes_mocks(&deadline["kind"]) {
-		return refuse(400, "Mocks are for exams, quizzes and interviews.");
+		return refuse("Mocks are for exams, quizzes and interviews.");
 	}
 	// The window offers none on a deadline marked done.
 	if deadline["done"].truthy() {
-		return refuse(409, "This deadline is done.");
+		return refuse("This deadline is done.");
 	}
 	let format = match mock_format(questions, minutes) {
 		Ok(format) => format,
-		Err(problem) => return refuse(400, problem),
+		Err(problem) => return refuse(problem),
 	};
 	let mocks = deadline_mocks(app, space_id, deadline_id);
 	if let Some(open) = mocks.iter().find(|m| mock_state(m) != MockState::Graded) {
-		return refuse(409, format!("Finish Mock {} first.", js_number(open["n"].as_f64().unwrap_or(f64::NAN))));
+		return refuse(format!("Finish Mock {} first.", js_number(open["n"].as_f64().unwrap_or(f64::NAN))));
 	}
 	if deadline_about(app, space_id, deadline_id).is_none() && deadline_topics(app, space_id, deadline_id)?.is_empty() {
-		return refuse(409, "This deadline has no study facts and no \"What it's like\" yet.");
+		return refuse("This deadline has no study facts and no \"What it's like\" yet.");
 	}
 	let n = mocks.iter().filter_map(|m| m["n"].as_f64()).fold(0.0, f64::max) + 1.0;
 	let mock = new_mock(&ids::uuid_hex("mock", 8), deadline_id, n, &format, &time::iso_now());
@@ -183,7 +183,7 @@ pub fn ask_waiting_mocks(app: &Arc<App>) {
 pub fn mock_view(app: &Arc<App>, space_id: &str, mock_id: &str) -> Outcome<Json> {
 	let _guard = app.locks.lock(LockKey::Space(space_id));
 	let saved = mock_of(app, space_id, mock_id)?;
-	let Some(mock) = end_if_over(app, space_id, saved)? else { return refuse(404, "No such mock") };
+	let Some(mock) = end_if_over(app, space_id, saved)? else { return refuse("No such mock") };
 	let key = mock_run_key(space_id, mock_id);
 	let deadline_name = deadline_of(app, space_id, &mock).map_or(Json::Null, |d| d["name"].clone());
 	let view = MockView { space_id: space_id.to_owned(), deadline_name, mock, working: is_running(app, &key), error: run_error(app, &key) };
@@ -205,16 +205,16 @@ pub enum MockAction {
 /// A running mock reached past its time: it ends now, and what came is refused.
 fn time_is_up<T>(app: &Arc<App>, space_id: &str, mock: &Json) -> Outcome<T> {
 	finish(app, space_id, mock)?;
-	refuse(409, "Time is up.")
+	refuse("Time is up.")
 }
 
 /// Answers and code runs need a running mock with time left.
 fn taking(app: &Arc<App>, space_id: &str, mock: &Json) -> Outcome<()> {
 	match mock_state(mock) {
-		MockState::Paused => refuse(409, "This mock is paused."),
+		MockState::Paused => refuse("This mock is paused."),
 		MockState::Running if is_over(mock) => time_is_up(app, space_id, mock),
 		MockState::Running => done(),
-		_ => refuse(409, "This mock isn't running."),
+		_ => refuse("This mock isn't running."),
 	}
 }
 
@@ -226,7 +226,7 @@ pub fn change_mock(app: &Arc<App>, space_id: &str, mock_id: &str, change: MockAc
 	match change {
 		MockAction::Start => {
 			if state != MockState::Ready {
-				return refuse(409, "This mock can't be started.");
+				return refuse("This mock can't be started.");
 			}
 			app.stores.mocks.write_mock(space_id, &start_mock(&mock, now))?;
 			changed(app, space_id);
@@ -237,7 +237,7 @@ pub fn change_mock(app: &Arc<App>, space_id: &str, mock_id: &str, change: MockAc
 		}
 		MockAction::Pause => {
 			if !is_timed(&mock) {
-				return refuse(409, "This mock has no time limit.");
+				return refuse("This mock has no time limit.");
 			}
 			taking(app, space_id, &mock)?;
 			app.stores.mocks.write_mock(space_id, &pause_mock(&mock, now))?;
@@ -245,25 +245,25 @@ pub fn change_mock(app: &Arc<App>, space_id: &str, mock_id: &str, change: MockAc
 		}
 		MockAction::Resume => {
 			if state != MockState::Paused {
-				return refuse(409, "This mock isn't paused.");
+				return refuse("This mock isn't paused.");
 			}
 			app.stores.mocks.write_mock(space_id, &resume_mock(&mock, now))?;
 			changed(app, space_id);
 		}
 		MockAction::End => {
 			if !matches!(state, MockState::Running | MockState::Paused) {
-				return refuse(409, "This mock isn't running.");
+				return refuse("This mock isn't running.");
 			}
 			finish(app, space_id, &mock)?;
 		}
 		MockAction::Retry => {
 			if is_running(app, &mock_run_key(space_id, mock_id)) {
-				return refuse(409, "The teacher is still working on this mock.");
+				return refuse("The teacher is still working on this mock.");
 			}
 			match state {
 				MockState::Writing => ask_questions(app, space_id, &mock)?,
 				MockState::Grading => ask_grades(app, space_id, &mock)?,
-				_ => return refuse(409, "There is nothing to try again."),
+				_ => return refuse("There is nothing to try again."),
 			}
 		}
 	}
@@ -309,8 +309,8 @@ pub async fn run_mock_examples(app: &Arc<App>, space_id: &str, mock_id: &str, qu
 		let mock = mock_of(app, space_id, mock_id)?;
 		taking(app, space_id, &mock)?;
 		let question = mock["questions"].items().iter().find(|q| q["id"].as_str() == Some(question_id)).filter(|q| q["kind"].as_str() == Some("code")).cloned();
-		let Some(question) = question else { return refuse(404, "No such code question") };
-		let Some(language) = MockLanguage::parse(language) else { return refuse(400, "Pick JavaScript or Python.") };
+		let Some(question) = question else { return refuse("No such code question") };
+		let Some(language) = MockLanguage::parse(language) else { return refuse("Pick JavaScript or Python.") };
 		(question, language)
 	};
 	run_examples(&app.paths.tmp, &question, code, language, None).await.map_err(Stop::Throw)
