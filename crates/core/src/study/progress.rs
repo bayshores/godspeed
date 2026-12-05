@@ -20,8 +20,24 @@ pub fn ramp_step(rate: Option<f64>) -> Option<usize> {
 }
 
 /// The ramp color for a right rate (0 to 1); gray when untested.
-pub fn ramp_color(rate: Option<f64>) -> &'static str {
+#[cfg(test)]
+fn ramp_color(rate: Option<f64>) -> &'static str {
 	ramp_step(rate).map_or(UNTESTED_COLOR, |step| RAMP_COLORS[step])
+}
+
+/// The ramp color capped to match a topic's derived mastery status, so a topic held back to
+/// `shaky` by min-evidence or forgetting decay does not paint as strong green.
+pub(crate) fn status_color(rate: Option<f64>, status: TopicStatus) -> &'static str {
+	let Some(step) = ramp_step(rate) else {
+		return UNTESTED_COLOR;
+	};
+	let capped = match status {
+		TopicStatus::Untested => return UNTESTED_COLOR,
+		TopicStatus::Weak => step.min(1),
+		TopicStatus::Shaky => step.min(3),
+		TopicStatus::Strong => step,
+	};
+	RAMP_COLORS[capped]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

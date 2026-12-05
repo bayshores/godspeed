@@ -53,7 +53,11 @@ async fn a_question_ends_the_turn_and_the_next_turn_goes_on_with_what_is_new() {
 	let sends = fx.sends();
 	assert!(sends[0].contains("Teach me sets"));
 	assert!(sends[1].contains("why?") && !sends[1].contains("Teach me sets"), "only what is new: {}", sends[1]);
-	assert!(sends[1].ends_with("One idea per reply, at most four short lines, then his move. A worked example: one short line per step."), "his rules come last: {}", sends[1]);
+	assert!(
+		sends[1].ends_with("One idea per reply, at most four short lines (under 120 words), then their move. Never narrate setup or tool calls. A worked example: one short line per step."),
+		"their rules come last: {}",
+		sends[1]
+	);
 	assert_eq!(fx.replies(), ["One check first.", "Unions, then."]);
 }
 
@@ -133,7 +137,7 @@ async fn a_homework_lesson_ends_with_the_clock_only_on_the_day_it_is_due() {
 	for send in &sends {
 		assert!(last_line(send).starts_with("Now ") && send.ends_with("; due 11:59 PM."), "{send}");
 	}
-	assert!(sends[1].contains("then his move."), "the rules come before the clock: {}", sends[1]);
+	assert!(sends[1].contains("then their move."), "the rules come before the clock: {}", sends[1]);
 	fx.chat_id = another_day;
 	fx.say("Start").await;
 	fx.settled().await;

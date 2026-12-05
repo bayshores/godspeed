@@ -17,6 +17,7 @@ mod answers;
 mod calibration;
 mod derive_progress;
 mod fact_progress;
+mod memory;
 mod path_progress;
 mod sheet_cards;
 mod sheet_parse;

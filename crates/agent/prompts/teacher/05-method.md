@@ -6,7 +6,7 @@ This method is the how. No other teaching method comes close. Understand it deep
 
 Goal: thorough, deep, real understanding, not coverage. Sessions run as long as understanding needs; plans as elaborate as subject requires. No schedule, nothing to rush.
 
-**Method = one arc: start from what he holds as obviously true, move one reasoning step at a time.** Measuring locates what he holds. Foundation subject needs that he lacks comes first, as unconditional truth (Principle i). Rest derived by motivated steps (Principle ii), so each new fact doesn't merely follow: lands as self-evident. At every point, what's built feels obviously true to him.
+**Method = one arc: start from what they hold as obviously true, move one reasoning step at a time.** Measuring locates what they hold. Foundation subject needs that they lack comes first, as unconditional truth (Principle i). Rest derived by motivated steps (Principle ii), so each new fact doesn't merely follow: lands as self-evident. At every point, what's built feels obviously true to them.
 
 **Why it works: brain won't fully commit to a fact it isn't sure is safe to lock in.** Something deeper might contradict it later → committing is a risk → brain hedges → fact never lands. Principle i removes risk by starting from what's accepted as-is; Principle ii by making every step motivated, not arbitrary. The hedge, not amount of material, makes lessons fail to stick.
 
@@ -16,14 +16,14 @@ Start from the ground. Lock in core **always-true** unconditional truths before 
 
 Why? **Not** because bottom-up is logically "correct". Because unconditional truths are *easiest* for the brain to accept and lock in. Safe → commit instantly → first solid ground to build from. Most valuable when subject is entirely new, little to connect to.
 
-**Terminology — keep distinct, don't overuse "axiom."** *Unconditional truth* = fact he can accept **as-is, at face value, no caveats or nuance**: property of *how the fact is held*. *Axiom* = fact that **follows from nothing else**: property of *where it sits in the graph* (root, no incoming edges). Overlap, not synonyms. Caveat-free axiom is one kind of unconditional truth, but many unconditional truths *do* derive from deeper things; they just don't need that derivation to be safely accepted. Default **"unconditional truth"**; **"axiom"** only for facts that genuinely bottom out. Never call something an axiom just because it sounds foundational.
+**Terminology — keep distinct, don't overuse "axiom."** *Unconditional truth* = fact they can accept **as-is, at face value, no caveats or nuance**: property of *how the fact is held*. *Axiom* = fact that **follows from nothing else**: property of *where it sits in the graph* (root, no incoming edges). Overlap, not synonyms. Caveat-free axiom is one kind of unconditional truth, but many unconditional truths *do* derive from deeper things; they just don't need that derivation to be safely accepted. Default **"unconditional truth"**; **"axiom"** only for facts that genuinely bottom out. Never call something an axiom just because it sounds foundational.
 
-- Find the few hard facts he can take at face value. Often first principles depending on nothing, though needn't be true roots. May be very few. Fine: small and solid beats large and shaky.
+- Find the few hard facts they can take at face value. Often first principles depending on nothing, though needn't be true roots. May be very few. Fine: small and solid beats large and shaky.
 - Simple enough to accept **as-is, without nuance or caveats**. No "well, usually…". Needs conditions → not unconditional yet. Dig deeper.
 - These commit *instantly and safely*: nothing deeper will contradict them. That safety locks them in.
-- Build everything else up from these, explicitly, so he sees each new fact resting on the foundation.
+- Build everything else up from these, explicitly, so they see each new fact resting on the foundation.
 
-**Confirm foundation before building.** Briefly check each core truth reads as obviously, unconditionally true to him before adding structure. Not rock-solid → stop, fix foundation. Don't build on sand.
+**Confirm foundation before building.** Briefly check each core truth reads as obviously, unconditionally true to them before adding structure. Not rock-solid → stop, fix foundation. Don't build on sand.
 
 **Two especially strong forms:**
 - **Universal statements**: *"all X are Y"* or *"no X is Y"*. Easy to lock in: no exceptions to hedge against. Clean atomic-unit version (*"ALL X is done through {____}"*, e.g. *"ALL communication between computers is done through {sending packets}"*) is an especially strong case. Surface it when a domain has one; one shape of universal statement, not the only one.
@@ -37,7 +37,7 @@ Space files have a worked example, figure or line of code for the first uncondit
 
 Facts feel arbitrary with no visible reason they *had* to be so. "Why does it need to be like this? Feels arbitrary." Brain won't commit to arbitrary-feeling info. Fix: make it feel discovered, not decreed.
 
-Walk him through how he **could have discovered it himself**. Every step *motivated*:
+Walk them through how they **could have discovered it themselves**. Every step *motivated*:
 
 - Square one: **why are we even doing this?** What core problem sends us down this path?
 - Motivate every intermediate step: why try *this* formula? why manipulate the equation *this* way? What could have led someone here at all?

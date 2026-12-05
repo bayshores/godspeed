@@ -130,6 +130,7 @@ fn typed_answer(answer: &Answer, verdict: Option<Verdict>, typed_right: Option<&
 	let word = verdict.map(|verdict| {
 		let color = match verdict {
 			Verdict::Right => tokens.status.right,
+			Verdict::Partial => tokens.status.soon,
 			Verdict::Wrong => tokens.status.wrong,
 			Verdict::DidntKnow => tokens.text.two,
 		};

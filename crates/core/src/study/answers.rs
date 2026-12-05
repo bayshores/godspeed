@@ -5,14 +5,15 @@ use std::collections::HashMap;
 
 use gs_json::{Json, Obj};
 
+use crate::contracts::chat::GRADE_ANSWER_TOOL;
 use crate::messages::role::{Role, is_custom};
 use super::progress::{answer_outcome, is_answer_data};
-use crate::messages::pending::{is_graded_tool, is_question_tool};
+use crate::messages::pending::{is_graded_tool, is_open_graded_tool, is_question_tool};
 use crate::session::practice_outcomes::{Outcome, practice_outcomes};
 use crate::session::question_core::{confidence_level, normalize_quiz_type};
 
 /// How much a problem solved with hints counts toward a rate: one alone reads shaky, not strong.
-const HINTED_WEIGHT: f64 = 0.6;
+pub(crate) const HINTED_WEIGHT: f64 = 0.6;
 
 /// A practice outcome as an answer: solved is right, solved with hints is "hinted" (counted at
 /// HINTED_WEIGHT), giving up or moving on is wrong.
@@ -38,10 +39,18 @@ fn or_json(a: &Json, b: impl Into<Json>) -> Json {
 	if a.is_null() { b.into() } else { a.clone() }
 }
 
-/// Every graded quiz/probe answer and question from earlier in one lesson (predictions aside), in
-/// transcript order, then its practice problems' outcomes.
+/// An answered free-recall (`explain`/`recall`) or `write_code` question waiting for `grade_answer`.
+struct OpenAnswered<'a> {
+	call: Call<'a>,
+	details: &'a Json,
+}
+
+/// Every graded quiz/probe/explain/code answer and question from earlier in one lesson (predictions
+/// aside), in transcript order, then its practice problems' outcomes.
 pub fn collect_answers(chat_id: &str, messages: &[Json]) -> Vec<Json> {
 	let mut calls: HashMap<&str, Call> = HashMap::new();
+	let mut open_calls: HashMap<&str, Call> = HashMap::new();
+	let mut open_answered: HashMap<&str, OpenAnswered> = HashMap::new();
 	let mut out = Vec::new();
 	// Assistant messages of the current turn, newest last (reset at a user message or a
 	// question's answer, where a new turn starts).
@@ -52,10 +61,14 @@ pub fn collect_answers(chat_id: &str, messages: &[Json]) -> Vec<Json> {
 			Some(Role::Assistant) => {
 				for block in m["content"].items().iter() {
 					let (Some(id), Some(name)) = (block["id"].as_str().filter(|s| !s.is_empty()), block["name"].as_str().filter(|s| !s.is_empty())) else { continue };
-					if block["type"].as_str() != Some("toolCall") || !is_graded_tool(name) {
+					if block["type"].as_str() != Some("toolCall") {
 						continue;
 					}
-					calls.insert(id, Call { message_id: &m["id"], context: turn.iter().rev().copied().collect(), tool: name, args: &block["arguments"] });
+					if is_graded_tool(name) {
+						calls.insert(id, Call { message_id: &m["id"], context: turn.iter().rev().copied().collect(), tool: name, args: &block["arguments"] });
+					} else if is_open_graded_tool(name) {
+						open_calls.insert(id, Call { message_id: &m["id"], context: turn.iter().rev().copied().collect(), tool: name, args: &block["arguments"] });
+					}
 				}
 				turn.push(m["id"].str_or_empty());
 			}
@@ -65,14 +78,34 @@ pub fn collect_answers(chat_id: &str, messages: &[Json]) -> Vec<Json> {
 				if is_question_tool(m["toolName"].str_or_empty()) {
 					turn.clear();
 				}
-				let Some(call_id) = m["toolCallId"].as_str().filter(|s| !s.is_empty()) else { continue };
-				let Some(call) = calls.get(call_id) else { continue };
-				turn.clear();
-				if !is_answer_data(&m["details"]) {
+				if m["toolName"].as_str() == Some(GRADE_ANSWER_TOOL) && !m["isError"].truthy() {
+					if let Some(target_id) = m["details"]["targetCallId"].as_str()
+						&& let Some(answered) = open_answered.remove(target_id)
+						&& let Some(grade) = open_graded_answer(chat_id, target_id, &answered, &m["details"])
+					{
+						out.push(grade);
+					}
 					continue;
 				}
-				if let Some(answer) = graded_answer(chat_id, call_id, call, &m["details"]) {
-					out.push(answer);
+				let Some(call_id) = m["toolCallId"].as_str().filter(|s| !s.is_empty()) else { continue };
+				if let Some(call) = calls.get(call_id) {
+					turn.clear();
+					if is_answer_data(&m["details"])
+						&& let Some(answer) = graded_answer(chat_id, call_id, call, &m["details"])
+					{
+						out.push(answer);
+					}
+				} else if let Some(call) = open_calls.remove(call_id) {
+					turn.clear();
+					let ad = &m["details"];
+					if ad["dismissed"].truthy() || normalize_quiz_type(&or_json(&ad["questionType"], call.args["type"].clone())) == Some("predict") {
+						continue;
+					}
+					if ad["dontKnow"].truthy() {
+						out.push(build_open_answer(chat_id, call_id, &call, ad, "dontKnow"));
+					} else if is_answer_data(ad) {
+						open_answered.insert(call_id, OpenAnswered { call, details: ad });
+					}
 				}
 			}
 			_ => {}
@@ -121,6 +154,39 @@ fn review_answer(details: &Json) -> Option<Json> {
 	}
 	a.insert("answeredAt", or_json(&answer["answeredAt"], ""));
 	Some(Json::Obj(a))
+}
+
+/// Builds the recorded answer entry for a teacher-graded `explain`/`recall`/`write_code` item.
+fn open_graded_answer(chat_id: &str, call_id: &str, answered: &OpenAnswered, grade: &Json) -> Option<Json> {
+	let outcome = match grade["outcome"].as_str()? {
+		"right" => "right",
+		"partial" => "hinted",
+		"wrong" => "wrong",
+		_ => return None,
+	};
+	Some(build_open_answer(chat_id, call_id, &answered.call, answered.details, outcome))
+}
+
+fn build_open_answer(chat_id: &str, call_id: &str, call: &Call, ad: &Json, outcome: &'static str) -> Json {
+	let node_id = call.args["nodeId"].as_str().filter(|s| !s.is_empty());
+	let confidence = ad["confidence"].as_f64().filter(|_| outcome != "dontKnow");
+	let mut a = Obj::new();
+	a.insert("chatId", chat_id);
+	a.insert("messageId", call.message_id.clone());
+	a.insert("contextMessageIds", call.context.iter().copied().collect::<Json>());
+	a.insert("toolCallId", call_id);
+	a.insert("tool", or_json(&ad["tool"], call.tool));
+	if let Some(node_id) = node_id {
+		a.insert("nodeId", node_id);
+	}
+	a.insert("question", or_json(&ad["questionText"], call.args["question"].str_or_empty()));
+	a.insert("outcome", outcome);
+	if let Some(c) = confidence {
+		a.insert("confidence", c);
+		a.insert("level", u32::from(confidence_level(c)));
+	}
+	a.insert("answeredAt", or_json(&ad["answeredAt"], ""));
+	Json::Obj(a)
 }
 
 /// The answer a result `details` makes for its call, or None when it is not graded.
@@ -369,5 +435,26 @@ mod tests {
 		assert_eq!(facts_for_answer(&answer, &index), ["f1", "f2"]);
 		assert_eq!(facts_for_answer(&json!({ "chatId": "c", "messageId": "m3", "contextMessageIds": [], "factIds": ["x"] }), &index), ["x"]);
 		assert!(facts_for_answer(&json!({ "chatId": "other", "messageId": "m2", "contextMessageIds": [] }), &index).is_empty());
+	}
+
+	#[test]
+	fn graded_explain_and_write_code_answers_count_with_confidence_and_partial_weight() {
+		let messages = [
+			json!({ "role": "assistant", "id": "m1", "content": [{ "type": "toolCall", "id": "e1", "name": "explain", "arguments": { "question": "Why does hash lookup stay O(1)?", "nodeId": "tpc_hash" } }] }),
+			json!({ "role": "toolResult", "toolCallId": "e1", "toolName": "explain", "details": { "kind": "explain", "answer": "Buckets are indexed directly", "confidence": 80, "answeredAt": "2026-11-10T10:00:00.000Z" } }),
+			json!({ "role": "assistant", "id": "m2", "content": [{ "type": "toolCall", "id": "g1", "name": "grade_answer", "arguments": { "toolCallId": "e1", "outcome": "partial", "note": "Missed load factor." } }] }),
+			json!({ "role": "toolResult", "toolCallId": "g1", "toolName": "grade_answer", "details": { "part": "grade_answer", "targetCallId": "e1", "outcome": "partial", "note": "Missed load factor." } }),
+			json!({ "role": "assistant", "id": "m3", "content": [{ "type": "toolCall", "id": "w1", "name": "write_code", "arguments": { "question": "Write binary search", "nodeId": "tpc_bin" } }] }),
+			json!({ "role": "toolResult", "toolCallId": "w1", "toolName": "write_code", "details": { "kind": "code", "answer": "def bs...", "confidence": 100, "answeredAt": "2026-11-10T10:05:00.000Z" } }),
+			json!({ "role": "assistant", "id": "m4", "content": [{ "type": "toolCall", "id": "g2", "name": "grade_answer", "arguments": { "toolCallId": "w1", "outcome": "wrong", "note": "Off-by-one." } }] }),
+			json!({ "role": "toolResult", "toolCallId": "g2", "toolName": "grade_answer", "details": { "part": "grade_answer", "targetCallId": "w1", "outcome": "wrong", "note": "Off-by-one." } }),
+			json!({ "role": "assistant", "id": "m5", "content": [{ "type": "toolCall", "id": "e2", "name": "explain", "arguments": { "question": "Define amortized cost", "nodeId": "tpc_hash" } }] }),
+			json!({ "role": "toolResult", "toolCallId": "e2", "toolName": "explain", "details": { "kind": "explain", "dontKnow": true, "confidence": 20, "answeredAt": "2026-11-10T10:10:00.000Z" } }),
+		];
+		let got = collect_answers("c1", &messages);
+		assert_eq!(got.len(), 3);
+		assert_eq!((got[0]["toolCallId"].as_str(), got[0]["outcome"].as_str(), got[0]["level"].as_i64()), (Some("e1"), Some("hinted"), Some(4)));
+		assert_eq!((got[1]["toolCallId"].as_str(), got[1]["outcome"].as_str(), got[1]["level"].as_i64()), (Some("w1"), Some("wrong"), Some(5)));
+		assert_eq!((got[2]["toolCallId"].as_str(), got[2]["outcome"].as_str(), got[2].get("level")), (Some("e2"), Some("dontKnow"), None));
 	}
 }

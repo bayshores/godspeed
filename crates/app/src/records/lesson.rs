@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
-use gs_core::contracts::chat::ChatKind;
+use gs_core::contracts::chat::{ChatKind, GRADE_ANSWER_TOOL};
 use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, failed_output_call_ids, user_facing_text_of};
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::plan::derive_plan_statuses_lh;
@@ -278,9 +278,17 @@ fn parse_stop(stop: &Json) -> Option<LessonStop> {
 }
 
 /// Each plan step's answered questions in order:
-/// the call id, and whether it was right, or None for an explain answer, which is not graded.
+/// the call id, and whether it was right, or None for an ungraded explain answer.
 fn step_answers(messages: &[Json]) -> HashMap<String, Vec<(SharedString, Option<bool>)>> {
 	let mut asked: HashMap<&str, (&str, &str)> = HashMap::new();
+	let mut grades: HashMap<&str, bool> = HashMap::new();
+	for msg in messages.iter().filter(|m| Role::ToolResult.is(m) && is_ok_tool_result(m) && m["toolName"].as_str() == Some(GRADE_ANSWER_TOOL)) {
+		if let Some(target_id) = msg["details"]["targetCallId"].as_str()
+			&& let Some(outcome) = msg["details"]["outcome"].as_str()
+		{
+			grades.insert(target_id, outcome == "right");
+		}
+	}
 	let mut answers: HashMap<String, Vec<(SharedString, Option<bool>)>> = HashMap::new();
 	for msg in messages {
 		match Role::of(msg) {
@@ -299,7 +307,7 @@ fn step_answers(messages: &[Json]) -> HashMap<String, Vec<(SharedString, Option<
 				}
 				let outcome = match (details["dontKnow"].truthy(), *tool) {
 					(true, _) => Some(false),
-					(false, "explain") => None,
+					(false, "explain") => grades.get(call_id).copied(),
 					(false, _) => match details["correct"].as_bool() {
 						Some(right) => Some(right),
 						None => continue,

@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, div, px};
 
 use super::settings_plugins::PAGE;
-use crate::derive::settings_agent::{addable_plugins, plugin_line};
+use crate::derive::settings_plugins::{addable_plugins, plugin_line};
 use crate::kit::keys;
 use crate::kit::reg;
 use crate::kit::sheet::sheet;

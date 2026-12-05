@@ -106,9 +106,11 @@ fn replay(cases: &[Json], c: &Json) {
 	} else if name.starts_with("collect answers ") {
 		same(name, Json::Arr(progress::collect_answers(text(&args["chatId"]), &list(&args["messages"]))), want);
 	} else if name == "ramp color and status" {
+		const COLORS: [&str; 5] = ["var(--lh-ramp-1)", "var(--lh-ramp-2)", "var(--lh-ramp-3)", "var(--lh-ramp-4)", "var(--lh-ramp-5)"];
 		let rows = each(&args["rates"], |r| {
 			let rate = r.as_f64();
-			json!({ "color": progress::ramp_color(rate), "status": progress::topic_status(rate).as_str() })
+			let color = progress::ramp_step(rate).map_or("var(--lh-ink-3)", |step| COLORS[step]);
+			json!({ "color": color, "status": progress::topic_status(rate).as_str() })
 		});
 		same(name, rows, want);
 	} else if name == "days between" {

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
-use gs_core::contracts::chat::TOPIC_DONE_TOOL;
+use gs_core::contracts::chat::{GRADE_ANSWER_TOOL, TOPIC_DONE_TOOL};
 use gs_core::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, user_facing_text_of};
 use gs_core::messages::pending::is_question_tool;
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
@@ -75,9 +75,26 @@ pub(crate) enum RecordItem {
 /// The reading column's items, and whether the teacher wrote any words.
 pub(super) fn project_items(messages: &[Json], failed: &HashSet<String>) -> (Vec<RecordItem>, bool) {
 	let mut calls: HashMap<&str, (&str, &Json)> = HashMap::new();
-	for msg in messages.iter().filter(|m| Role::Assistant.is(m)) {
-		for call in msg["content"].items().iter().filter(|b| b["type"].as_str() == Some("toolCall")) {
-			calls.insert(call["id"].str_or_empty(), (call["name"].str_or_empty(), &call["arguments"]));
+	let mut grades: HashMap<&str, Verdict> = HashMap::new();
+	for msg in messages {
+		if Role::Assistant.is(msg) {
+			for call in msg["content"].items().iter().filter(|b| b["type"].as_str() == Some("toolCall")) {
+				calls.insert(call["id"].str_or_empty(), (call["name"].str_or_empty(), &call["arguments"]));
+			}
+		} else if Role::ToolResult.is(msg)
+			&& is_ok_tool_result(msg)
+			&& msg["toolName"].as_str() == Some(GRADE_ANSWER_TOOL)
+			&& let Some(target_id) = msg["details"]["targetCallId"].as_str()
+		{
+			let v = match msg["details"]["outcome"].as_str() {
+				Some("right") => Some(Verdict::Right),
+				Some("partial") => Some(Verdict::Partial),
+				Some("wrong") => Some(Verdict::Wrong),
+				_ => None,
+			};
+			if let Some(v) = v {
+				grades.insert(target_id, v);
+			}
 		}
 	}
 	let openers = shown_openers(messages);
@@ -113,7 +130,7 @@ pub(super) fn project_items(messages: &[Json], failed: &HashSet<String>) -> (Vec
 				let call_id = msg["toolCallId"].str_or_empty();
 				let (tool_name, args) = calls.get(call_id).copied().unwrap_or(("", &Json::Null));
 				if is_question_tool(tool_name) {
-					items.extend(project_answered(call_id, tool_name, args, &msg["details"]).map(RecordItem::Answered));
+					items.extend(project_answered(call_id, tool_name, args, &msg["details"], grades.get(call_id).copied()).map(RecordItem::Answered));
 				} else if tool_name == PRACTICE_CONCLUDE_TOOL {
 					items.extend(project_concluded(messages, call_id, args).map(RecordItem::Concluded));
 				} else if tool_name == TOPIC_DONE_TOOL {
@@ -132,7 +149,7 @@ pub(super) fn project_items(messages: &[Json], failed: &HashSet<String>) -> (Vec
 				if let Some(opener) = openers.get(topic_done)
 					&& !msg["details"]["answer"].is_null()
 				{
-					items.extend(project_answered(topic_done, "quiz", &opener["quiz"], &msg["details"]["answer"]).map(RecordItem::Answered));
+					items.extend(project_answered(topic_done, "quiz", &opener["quiz"], &msg["details"]["answer"], None).map(RecordItem::Answered));
 				}
 			}
 			_ => {
@@ -159,7 +176,7 @@ fn project_concluded(messages: &[Json], call_id: &str, args: &Json) -> Option<Co
 	Some(ConcludedRecord { tool_call_id: SharedString::from(call_id.to_owned()), outcome: ended.outcome, verdict: ended.verdict.map(SharedString::from), solution: ended.solution.map(SharedString::from) })
 }
 
-fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json) -> Option<AnsweredRecord> {
+fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json, teacher_verdict: Option<Verdict>) -> Option<AnsweredRecord> {
 	if details["dismissed"].truthy() {
 		return None;
 	}
@@ -182,7 +199,7 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json)
 	let verdict = if dont_know {
 		Some(Verdict::DidntKnow)
 	} else {
-		details["correct"].as_bool().map(|right| if right { Verdict::Right } else { Verdict::Wrong })
+		details["correct"].as_bool().map(|right| if right { Verdict::Right } else { Verdict::Wrong }).or(teacher_verdict)
 	};
 	let options: Vec<SharedString> = choices.iter().map(|c| c.label.clone()).collect();
 	let right_text = if is_choice {

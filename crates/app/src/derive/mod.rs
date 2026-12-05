@@ -24,6 +24,7 @@ pub(crate) mod plan_map;
 pub(crate) mod progress;
 pub(crate) mod search;
 pub(crate) mod settings_agent;
+pub(crate) mod settings_plugins;
 pub(crate) mod sheet_canvas;
 pub(crate) mod space_dialog;
 pub(crate) mod spaces;

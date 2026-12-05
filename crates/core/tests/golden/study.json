@@ -53533,7 +53533,7 @@
 						"right": 1,
 						"wrong": 1,
 						"dontKnow": 0,
-						"rate": 0.5,
+						"rate": 0.5405405405405405,
 						"status": "weak",
 						"color": "var(--lh-ramp-2)",
 						"overconfident": true,
@@ -53648,8 +53648,8 @@
 						"wrong": 0,
 						"dontKnow": 0,
 						"rate": 1,
-						"status": "strong",
-						"color": "var(--lh-ramp-5)",
+						"status": "shaky",
+						"color": "var(--lh-ramp-4)",
 						"overconfident": false,
 						"answers": [
 							{
@@ -54129,7 +54129,7 @@
 								"reason": "0% right"
 							}
 						],
-						"ready": 0.25,
+						"ready": 0.27027027027027023,
 						"topics": [
 							{
 								"id": "T2",
@@ -54139,7 +54139,7 @@
 							{
 								"id": "T1",
 								"name": "One",
-								"rate": 0.5
+								"rate": 0.5405405405405405
 							}
 						],
 						"continueStudy": {
@@ -67497,7 +67497,7 @@
 				{
 					"id": "ungrouped",
 					"name": "Ungrouped",
-					"status": "strong",
+					"status": "shaky",
 					"factIds": [
 						"f6"
 					]
@@ -67561,7 +67561,7 @@
 				{
 					"id": "ungrouped",
 					"name": "Ungrouped",
-					"status": "strong",
+					"status": "shaky",
 					"factIds": [
 						"f6"
 					]
@@ -67711,7 +67711,7 @@
 				{
 					"id": "ungrouped",
 					"name": "Ungrouped",
-					"status": "strong",
+					"status": "shaky",
 					"factIds": [
 						"f6"
 					]
@@ -67781,7 +67781,7 @@
 				{
 					"id": "ungrouped",
 					"name": "Ungrouped",
-					"status": "strong",
+					"status": "shaky",
 					"factIds": [
 						"f6"
 					]
@@ -68678,7 +68678,7 @@
 					}
 				]
 			},
-			"result": "[Study plan] — this session's topics, in the order the space covered them, each with its plan node, its material and where he stands from his track record:\n1. Counting — node tpc_a, procedure, weak (latest wrong), facts n_1, n_2\n2. Probability — node tpc_b, shaky, no facts picked\n3. Typed topic — node topic, untested, facts n_3\n4. Induction — node tpc_c, proof, strong, facts n_4"
+			"result": "[Study plan] — this session's topics, in the order the space covered them, each with its plan node, its material and where the learner stands from their track record:\n1. Counting — node tpc_a, procedure, weak (latest wrong), facts n_1, n_2\n2. Probability — node tpc_b, shaky, no facts picked\n3. Typed topic — node topic, untested, facts n_3\n4. Induction — node tpc_c, proof, strong, facts n_4"
 		}
 	},
 	{

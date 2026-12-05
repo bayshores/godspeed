@@ -12,7 +12,7 @@ use gs_json::{Json, Obj, json};
 
 use crate::messages::role::{Role, is_custom, is_ok_tool_result};
 use super::progress::answer_outcome;
-use crate::contracts::chat::TOPIC_DONE_TOOL;
+use crate::contracts::chat::{GRADE_ANSWER_TOOL, TOPIC_DONE_TOOL};
 use crate::messages::native_messages::{ActiveProblem, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL};
 use crate::messages::tool_calls;
 use crate::session::plan::{TAGGING_TOOLS, derive_plan_statuses_lh};
@@ -201,6 +201,21 @@ pub fn finished_topics(messages: &[Json]) -> Vec<(String, bool)> {
 					Some(_) if predict => {}
 					Some(outcome) => set(args["nodeId"].as_str(), (outcome == "right").then_some(true)),
 					None => {}
+				}
+			}
+			Some("explain" | "write_code") if m["details"]["dontKnow"].truthy() => {
+				let predict = normalize_quiz_type(&args["type"]) == Some("predict");
+				if !predict {
+					set(args["nodeId"].as_str(), None);
+				}
+			}
+			Some(GRADE_ANSWER_TOOL) => {
+				let target = m["details"]["targetCallId"].as_str().and_then(|id| calls.get(id).copied()).unwrap_or(&Json::Null);
+				let predict = normalize_quiz_type(&target["type"]) == Some("predict");
+				if !predict {
+					let node = m["details"]["nodeId"].as_str().or_else(|| target["nodeId"].as_str());
+					let outcome = m["details"]["outcome"].as_str();
+					set(node, (outcome == Some("right")).then_some(true));
 				}
 			}
 			_ => {}
@@ -565,5 +580,21 @@ mod tests {
 		assert!(opener_nodes(&regularization_ends()).is_empty());
 		let shown = opener_nodes(&[regularization_ends(), vec![keep_going(50.0)]].concat());
 		assert_eq!(shown, HashMap::from([("t1".to_owned(), "cv".to_owned())]));
+	}
+
+	#[test]
+	fn grade_answer_right_finishes_its_topic_and_wrong_or_partial_reopens_it() {
+		let explain_graded = |id: &str, node: &str, outcome: &str, minutes: f64| {
+			vec![
+				json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": id, "name": "explain", "arguments": { "type": "check", "nodeId": node } }], "timestamp": at(minutes) }),
+				json!({ "role": "toolResult", "toolCallId": id, "toolName": "explain", "details": { "kind": "explain", "answer": "a" }, "isError": false, "timestamp": at(minutes) }),
+				json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": format!("g_{id}"), "name": "grade_answer", "arguments": { "toolCallId": id, "outcome": outcome, "note": "n" } }], "timestamp": at(minutes + 0.5) }),
+				json!({ "role": "toolResult", "toolCallId": format!("g_{id}"), "toolName": "grade_answer", "details": { "part": "grade_answer", "targetCallId": id, "outcome": outcome, "note": "n" }, "isError": false, "timestamp": at(minutes + 0.5) }),
+			]
+		};
+		let right = explain_graded("e1", "cv", "right", 10.0);
+		assert_eq!(finished_topics(&right), vec![("cv".to_owned(), true)]);
+		let partial = [right.clone(), explain_graded("e2", "cv", "partial", 12.0)].concat();
+		assert!(finished_topics(&partial).is_empty(), "a newer partial clears finished");
 	}
 }

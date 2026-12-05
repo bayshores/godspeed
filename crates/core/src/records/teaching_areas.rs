@@ -96,7 +96,7 @@ pub fn learner_rules_section(rules: &Json, lesson_space: Option<(&str, &[String]
 }
 
 /// The reply's shape, said again on every lesson item: a line read once in long instructions fades.
-const EVERY_TURN_SHAPE: &str = "One idea per reply, at most four short lines, then his move. A worked example: one short line per step.";
+const EVERY_TURN_SHAPE: &str = "One idea per reply, at most four short lines (under 120 words), then their move. Never narrate setup or tool calls. A worked example: one short line per step.";
 
 /// Said with the shape while the lesson's teacher can draw: a teacher that read the figure
 /// tool's description once draws once and then goes back to words.
@@ -111,7 +111,7 @@ pub fn every_turn_rules(rules: &Json, lesson_space: Option<(&str, &[String])>, f
 	if lines.is_empty() {
 		return shape;
 	}
-	format!("{}\n{shape}", block("His rules, every turn (they win):", lines.into_iter()))
+	format!("{}\n{shape}", block("Their rules, every turn (they win):", lines.into_iter()))
 }
 
 #[cfg(test)]
@@ -147,9 +147,12 @@ mod tests {
 		let space_rules = ["Use Python.".to_owned()];
 		assert_eq!(
 			every_turn_rules(&rules, Some(("CSE 21", &space_rules)), false),
-			"His rules, every turn (they win):\n- Short.\n- No tables.\n- Use Python.\nOne idea per reply, at most four short lines, then his move. A worked example: one short line per step."
+			"Their rules, every turn (they win):\n- Short.\n- No tables.\n- Use Python.\nOne idea per reply, at most four short lines (under 120 words), then their move. Never narrate setup or tool calls. A worked example: one short line per step."
 		);
-		assert_eq!(every_turn_rules(&json!({}), Some(("CSE 21", &[])), false), "One idea per reply, at most four short lines, then his move. A worked example: one short line per step.");
+		assert_eq!(
+			every_turn_rules(&json!({}), Some(("CSE 21", &[])), false),
+			"One idea per reply, at most four short lines (under 120 words), then their move. Never narrate setup or tool calls. A worked example: one short line per step."
+		);
 		assert_eq!(
 			every_turn_rules(&rules, None, true).lines().last(),
 			Some("Your answer has a layout (a grid, a graph, a curve, forces, a structure, a tree): this reply carries a `visual`. Never describe what a figure would show."),

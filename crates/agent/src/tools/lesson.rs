@@ -12,6 +12,7 @@ use gs_engine::turn::tool_execute::invalid_input_result;
 use gs_json::Json;
 
 use super::fn_tool::FnTool;
+use super::grade::grade_answer_tool;
 use super::heal::heal_tool_record;
 use super::homework::ProblemList;
 use super::jobs::{JobToolContext, demo_tool, pdf_tool, research_tool};
@@ -118,13 +119,13 @@ pub fn prober_tools(ctx: &ProberToolContext, enabled: Option<&Json>) -> Vec<FnTo
 /// files. `enabled` drops any tool explicitly off.
 pub fn teacher_tools(ctx: &TeacherToolContext, enabled: Option<&Json>) -> Vec<FnTool> {
 	let question = if free_recall(enabled) { teach_explain_tool(&ctx.plan) } else { teach_quiz_tool(&ctx.plan) };
-	heal_tool_record(teacher_tools_asking(ctx, enabled, question, true))
+	heal_tool_record(teacher_tools_asking(ctx, enabled, question, true, None))
 }
 
 /// The teacher's tools with `question` as the graded question tool, not yet healed; plan_init
 /// only when `writes_plan`.
-fn teacher_tools_asking(ctx: &TeacherToolContext, enabled: Option<&Json>, question: FnTool, writes_plan: bool) -> Vec<FnTool> {
-	let mut tools = vec![question, ask_user_question_tool(), write_code_tool()];
+fn teacher_tools_asking(ctx: &TeacherToolContext, enabled: Option<&Json>, question: FnTool, writes_plan: bool, gate: Option<Arc<TurnGate>>) -> Vec<FnTool> {
+	let mut tools = vec![question, ask_user_question_tool(), write_code_tool(), grade_answer_tool(&ctx.plan, gate)];
 	tools.extend(file_tools());
 	if writes_plan {
 		tools.push(plan_init_tool(&ctx.plan));
@@ -139,7 +140,7 @@ fn teacher_tools_asking(ctx: &TeacherToolContext, enabled: Option<&Json>, questi
 /// only when the agent writes the plan) plus practice's problem and conclude, the problem naming
 /// its plan node like a quiz, the question and the problem sharing one plan-order check, the plot
 /// in multiple-choice lessons (its guess checked by `parts`' hook), and topic_done after a
-/// finished topic.
+/// finished topic (with review and opener enabled for both multiple-choice and free-recall).
 pub fn study_tools(ctx: &StudyToolContext, enabled: Option<&Json>, parts: &Arc<LessonParts>) -> Vec<FnTool> {
 	let plan = ctx.teacher.plan.clone();
 	let plan_nodes: PlanNodes = Arc::new(move || plan_node_ids(&plan));
@@ -148,11 +149,11 @@ pub fn study_tools(ctx: &StudyToolContext, enabled: Option<&Json>, parts: &Arc<L
 	let order = PlanOrder::new(&record);
 	let recall = free_recall(enabled);
 	let question = if recall { study_explain_tool(&ctx.teacher.plan, &order) } else { parts.guessing(study_quiz_tool(&ctx.teacher.plan, &order)) };
-	let mut tools = teacher_tools_asking(&ctx.teacher, enabled, question, ctx.writes_plan);
+	let mut tools = teacher_tools_asking(&ctx.teacher, enabled, question, ctx.writes_plan, Some(gate.clone()));
 	tools.extend(study_problem_tools(&gate, record.clone(), ctx.graph_nodes.clone(), (plan_nodes.clone(), order), &ctx.pages, ctx.problems.as_ref(), ctx.teacher.side.figures(enabled)));
 	if !recall {
 		tools.push(plot_tool(parts));
 	}
-	tools.push(topic_done_tool(record, &gate, ctx.check_marks.clone(), plan_nodes, !recall));
+	tools.push(topic_done_tool(record, &gate, ctx.check_marks.clone(), plan_nodes, true));
 	heal_tool_record(tools)
 }

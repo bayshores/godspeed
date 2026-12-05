@@ -8,9 +8,15 @@ use gs_json::{Json, json};
 
 use super::progress::{TopicStatus, days_between, topic_status};
 
+/// Reads the topic's explicit `status` when present (carrying decay and min-evidence), else falls
+/// back to its rate.
+fn status_of(topic: &Json) -> TopicStatus {
+	topic["status"].as_str().and_then(TopicStatus::parse).unwrap_or_else(|| topic_status(topic["rate"].as_f64()))
+}
+
 /// Weak first (lowest rate first), then not tried yet, then shaky.
 fn rank(topic: &Json) -> u8 {
-	match topic_status(topic["rate"].as_f64()) {
+	match status_of(topic) {
 		TopicStatus::Weak => 0,
 		TopicStatus::Untested => 1,
 		TopicStatus::Shaky => 2,
@@ -20,7 +26,7 @@ fn rank(topic: &Json) -> u8 {
 
 /// The topics that are not strong, in the order to work on them.
 pub fn topics_to_work_on(topics: &[Json]) -> Vec<Json> {
-	let mut work: Vec<&Json> = topics.iter().filter(|t| topic_status(t["rate"].as_f64()) != TopicStatus::Strong).collect();
+	let mut work: Vec<&Json> = topics.iter().filter(|t| status_of(t) != TopicStatus::Strong).collect();
 	work.sort_by(|a, b| rank(a).cmp(&rank(b)).then(a["rate"].as_f64().unwrap_or(0.0).partial_cmp(&b["rate"].as_f64().unwrap_or(0.0)).unwrap_or(Ordering::Equal)));
 	work.into_iter().cloned().collect()
 }

@@ -36,10 +36,7 @@ fn verdict(name: &str, problems: &[String]) -> Json {
 }
 
 pub(crate) fn ask_user_question_tool() -> FnTool {
-	let description = "Ask the learner a single question and pause until they answer. NOT graded \u{2014} there is no correct answer. \
-		Use when requirements are ambiguous, preferences are needed, a decision would materially affect the lesson, \
-		or you need an open-ended response. ONE question per turn: call a single ask_user_question, then end your \
-		turn \u{2014} his answer determines the next.";
+	let description = "Ask the learner one ungraded question and wait for their reply. Use when requirements, preferences, or decisions are ambiguous. ONE question per turn: call once, then end your turn.";
 	FnTool::immediate("ask_user_question", description, ask_input_schema(), |args| {
 		let options = args["options"].as_arr().cloned().unwrap_or_default();
 		verdict("ask_user_question", &ask_option_problems(&options))
@@ -81,21 +78,11 @@ fn quiz_example_body() -> Vec<(&'static str, Json)> {
 /// The quiz mechanics every variant shares; `with_node` is the teach variant, which also names
 /// the question's role and the plan node.
 fn quiz_description(name: &str, with_node: bool) -> String {
-	let mut text = format!(
-		"Ask the learner a GRADED question with a known correct answer, then instantly grade and give feedback. \
-		Unlike ask_user_question (which collects preferences/decisions with no right answer), {name} always has a \
-		correct answer supplied by you, marks the learner's selection right/wrong, reveals the correct answer, and \
-		can show an explanation. Options-only: single-select or multi-select, plus an automatic 'I don't know' \
-		choice so the learner can signal a genuine gap instead of guessing. An always-present optional thinking \
-		field lets the learner attach his reasoning to ANY answer; it reaches you only when non-empty. \
-		No free-text answers \u{2014} for non-graded questions use ask_user_question instead. "
-	);
+	let mut text = "Ask one GRADED multiple-choice question with a known correct answer, instantly graded. Options-only (single or multi-select) plus automatic 'I don't know' and optional learner thinking. ".to_owned();
 	if with_node {
-		text.push_str("Every call declares `type` \u{2014} the question's role in the teaching cycle; the field's own description says when each kind fires. ");
-		text.push_str(NODE_ID_RULE);
-		text.push_str("For off-map checks use ask_user_question. ");
+		text.push_str("Declare `type` and `nodeId` (validated against the plan map; off-map checks use ask_user_question). ");
 	}
-	text.push_str(&format!("ONE question per turn: call a single {name}, then end your turn \u{2014} his answer determines the next."));
+	text.push_str(&format!("ONE question per turn: call {name} once, then end your turn."));
 	// The teach example leads with the required pair models drop most; the probe one carries none.
 	let mut example = gs_json::Obj::new();
 	if with_node {
@@ -105,27 +92,22 @@ fn quiz_description(name: &str, with_node: bool) -> String {
 	for (key, value) in quiz_example_body() {
 		example.insert(key, value);
 	}
-	text.push_str("\nExample arguments \u{2014} copy the escaping exactly: inside JSON strings a LaTeX backslash is \\\\ and a newline is \\n.\n```json\n");
+	text.push_str("\nExample (escape LaTeX backslashes as \\\\ and newlines as \\n):\n```json\n");
 	text.push_str(&stringify_pretty(&Json::Obj(example), "  "));
 	text.push_str("\n```");
 	if with_node {
-		text.push_str(" The example's nodeId is illustrative \u{2014} copy an exact id from this session's plan_init.");
+		text.push_str(" Copy an exact nodeId from this session's plan_init.");
 	}
 	text
 }
 
-const NODE_ID_RULE: &str = "Set `nodeId` (required) to the plan node this question is about \u{2014} validated at call time against the session's plan map. ";
+const NODE_ID_RULE: &str = "Set `nodeId` (required) to a node id from this session's plan map. ";
 
 /// The explain mechanics (free-recall quizzing): the commitment rule is the grading contract.
 fn explain_description(name: &str, with_node: bool) -> String {
 	let node = if with_node { NODE_ID_RULE } else { "" };
 	format!(
-		"Ask the learner to EXPLAIN something in his own words \u{2014} a graded check with NO options: he types a free-text \
-		answer. Unlike ask_user_question (no right answer), {name} always has one. THE COMMITMENT RULE: \
-		correctAnswer is the FULL correct answer in your own words, reasoning included, COMMITTED before he ever \
-		sees the question. When his answer returns, grade it strictly against the commitment \u{2014} never revise it \
-		after seeing his words. He sees the committed answer on submit. {node}\
-		ONE question per turn: call a single {name}, then end your turn \u{2014} his answer determines the next."
+		"Ask the learner to EXPLAIN in their own words (graded free-recall check, no options). Commit the full `correctAnswer` (reasoning included) before they see it; they see it on submit. On return, call `grade_answer` strictly against your commitment before giving feedback. {node}ONE question per turn: call {name} once, then end your turn."
 	)
 }
 
@@ -141,11 +123,7 @@ pub(crate) fn probe_explain_tool() -> FnTool {
 }
 
 pub(crate) fn write_code_tool() -> FnTool {
-	let description = "Ask the learner to WRITE CODE. He gets a code editor (line numbers, syntax highlighting) that starts with \
-		`starter`, an 'I don't know' choice, and an optional thinking field. The app never runs or grades the code: \
-		his answer returns to you as {\"kind\":\"code\",\"code\":...,\"language\":...} (plus dontKnow: true instead of code \
-		when he doesn't know, and thinking when he wrote some), and your next reply grades it. \
-		ONE question per turn: call a single write_code, then end your turn. His answer determines the next.";
+	let description = "Ask the learner to WRITE CODE in an editor starting with `starter` (plus 'I don't know' and optional thinking). Returns {\"kind\":\"code\",\"code\":...,\"language\":...}; on return, call `grade_answer` before writing feedback. ONE question per turn: call once, then end your turn.";
 	FnTool::immediate("write_code", description, write_code_input_schema(), |args| verdict("write_code", &write_code_input_problems(&args))).sequential()
 }
 

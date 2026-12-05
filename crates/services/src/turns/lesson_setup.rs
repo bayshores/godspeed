@@ -215,10 +215,10 @@ pub(super) fn lesson_setup(app: &Arc<App>, record: &Json, effective: &Json, turn
 		(ChatKind::Study, problems) => {
 			let marks_app = app.clone();
 			let check_marks = Arc::new(move |text: &str| check_cites(&marks_app, text));
-			// Study saves only the deadline it prepares for; its other deadline changes happen on
-			// the Ask page.
-			let own = LessonDeadlines::Own(own_deadline_actions(app, &chat_id));
-			let teacher = TeacherToolContext { side: LessonSide { deadlines: Some(own), ..side.clone() }, ..teacher() };
+			// Study saves only the deadline it prepares for (when inside a space); other deadline
+			// changes happen on the Study page.
+			let deadlines = lesson_scope.map(|_| LessonDeadlines::Own(own_deadline_actions(app, &chat_id)));
+			let teacher = TeacherToolContext { side: LessonSide { deadlines, ..side.clone() }, ..teacher() };
 			study_setup(&StudyToolContext { teacher, graph_nodes: Some(graph_nodes(app, lesson_scope)), check_marks, pages, writes_plan: agent_writes_plan(record), problems }, opts)
 		}
 		_ if teaching => teacher_setup(Some(&teacher()), opts),
@@ -283,13 +283,17 @@ mod tests {
 	fn study_only_adds_its_own_deadline_and_other_lessons_keep_every_deadline_tool() {
 		let root = scratch_dir("lesson-agent");
 		let app = test_app(&root);
-		let study = tool_names(&app, "study");
-		assert!(study.contains(&"topic_done".to_owned()));
-		let deadline_tools: Vec<&String> = study.iter().filter(|t| t.contains("deadline") || *t == "list_spaces").collect();
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Math" })).unwrap()["id"].as_str().unwrap().to_owned();
+		let effective = app.stores.settings.effective_settings().unwrap();
+		let in_space = names_for(&app, &json!({ "id": "chat_a", "kind": "study", "spaceId": space_id, "messages": [] }), &effective);
+		assert!(in_space.contains(&"topic_done".to_owned()));
+		let deadline_tools: Vec<&String> = in_space.iter().filter(|t| t.contains("deadline") || *t == "list_spaces").collect();
 		assert_eq!(deadline_tools, ["add_space_deadline"]);
+		let no_space = tool_names(&app, "study");
+		assert!(!no_space.iter().any(|t| t.contains("deadline")), "No-space study omits deadline tools");
 		// The app fills in the space and the lesson, so the teacher sends the deadline alone.
-		let record = json!({ "id": "chat_a", "kind": "study", "messages": [] });
-		let setup = setup_of(&app, &record, &app.stores.settings.effective_settings().unwrap(), false);
+		let record = json!({ "id": "chat_a", "kind": "study", "spaceId": space_id, "messages": [] });
+		let setup = setup_of(&app, &record, &effective, false);
 		let add = setup.host.specs().into_iter().find(|spec| spec.name == "add_space_deadline").unwrap();
 		assert_eq!(add.input_schema["required"], json!(["deadlines"]));
 		for kind in ["practice", "lesson"] {

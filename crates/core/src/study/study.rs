@@ -234,7 +234,7 @@ fn material_and_standing(t: &Json) -> String {
 /// The study context's model-facing text: names, standings and fact ids only (the graph context
 /// above it carries the statements).
 pub fn study_context_text(topics: &[Json]) -> String {
-	let mut lines = vec!["[Study plan] \u{2014} this session's topics, in the order the space covered them, each with its plan node, its material and where he stands from his track record:".to_owned()];
+	let mut lines = vec!["[Study plan] \u{2014} this session's topics, in the order the space covered them, each with its plan node, its material and where the learner stands from their track record:".to_owned()];
 	for (i, t) in topics.iter().enumerate() {
 		let ids = fact_ids(t);
 		let facts = if ids.is_empty() { ", no facts picked".to_owned() } else { format!(", facts {}", ids.join(", ")) };
@@ -248,12 +248,12 @@ pub fn study_context_text(topics: &[Json]) -> String {
 /// he stands on each.
 pub fn no_topics_text(subject: &str, nearest: &[Json]) -> String {
 	let mut text = format!(
-		"[Study plan] \u{2014} no space topics for this: {subject}. You write the plan. `search_graph` if you have it: what his files and lessons cover; `asked: never` = not held, check before building on it. Then `plan_init` in first reply and start its first node. \
-		Map from what he holds to his goal, max 8 nodes, `-->` = must come first. Every node untested, no material named. \
-		Answers show map wrong, or he asks to change it: `plan_init` again, same slugs for nodes he worked on. No `review` in `topic_done`."
+		"[Study plan] \u{2014} no space topics for this: {subject}. You write the plan. `search_graph` if you have it: what their files and lessons cover; `asked: never` = not held, check before building on it. Call `plan_init` silently in your first reply (never narrate setup or announce the plan) and start its first node. \
+		Map from what they hold to their goal, max 8 nodes, `-->` = must come first. Every node untested, no material named. \
+		Answers show map wrong, or they ask to change it: `plan_init` again, same slugs for nodes already worked on."
 	);
 	if !nearest.is_empty() {
-		text.push_str("\nNearest space topics by search (drop any that don't fit), where he stands from his track record:");
+		text.push_str("\nNearest space topics by search (drop any that don't fit), where they stand from their track record:");
 		for t in nearest {
 			let count = match t["answered"].as_i64().unwrap_or(0) {
 				0 => String::new(),
@@ -346,7 +346,7 @@ mod tests {
 		assert_eq!(study_title(&got), "Study: Sums, Free");
 		assert_eq!(
 			study_context_text(&got),
-			"[Study plan] \u{2014} this session's topics, in the order the space covered them, each with its plan node, its material and where he stands from his track record:\n1. Sums \u{2014} node t1, procedure, weak (latest wrong), facts a, b\n2. Free \u{2014} node topic, weak, no facts picked"
+			"[Study plan] \u{2014} this session's topics, in the order the space covered them, each with its plan node, its material and where the learner stands from their track record:\n1. Sums \u{2014} node t1, procedure, weak (latest wrong), facts a, b\n2. Free \u{2014} node topic, weak, no facts picked"
 		);
 	}
 
@@ -354,7 +354,13 @@ mod tests {
 	fn with_no_topics_the_agent_writes_the_plan() {
 		let text = no_topics_text("Bayes' rule", &[]);
 		assert!(text.starts_with("[Study plan] \u{2014} no space topics for this: Bayes' rule. You write the plan."), "{text}");
-		assert!(text.contains("`asked: never` = not held") && text.contains("`plan_init` in first reply") && text.contains("max 8 nodes") && text.ends_with("No `review` in `topic_done`."), "{text}");
+		assert!(
+			text.contains("`asked: never` = not held")
+				&& text.contains("Call `plan_init` silently in your first reply")
+				&& text.contains("max 8 nodes")
+				&& text.ends_with("same slugs for nodes already worked on."),
+			"{text}"
+		);
 	}
 
 	#[test]
@@ -371,7 +377,10 @@ mod tests {
 		let near = nearest_topics(&hits, &topics);
 		assert_eq!(ids(&near), ["t2", "t1", "t3"], "best hit first, a topic once, Ungrouped never, three at most");
 		let text = no_topics_text("Forks", &near);
-		assert!(text.ends_with("No `review` in `topic_done`.\nNearest space topics by search (drop any that don't fit), where he stands from his track record:\n- T2: procedure, weak (latest wrong), 1 answer\n- T1: untested\n- T3: strong, 2 answers"), "{text}");
+		assert!(
+			text.ends_with("same slugs for nodes already worked on.\nNearest space topics by search (drop any that don't fit), where they stand from their track record:\n- T2: procedure, weak (latest wrong), 1 answer\n- T1: untested\n- T3: strong, 2 answers"),
+			"{text}"
+		);
 		assert!(nearest_topics(&["nope".to_owned()], &topics).is_empty());
 	}
 

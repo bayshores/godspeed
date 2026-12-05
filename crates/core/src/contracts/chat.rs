@@ -56,7 +56,7 @@ pub(crate) const HANDOFF_TEXT: &str = concat!(
 	"When it's genuinely reasoned out, call plan_init and present the plan; I'll accept it or ask for changes."
 );
 
-pub const CONCLUDE_ACK_TEXT: &str = "Problem concluded. He sees your verdict on a card under his answer, the model solution folded under *Show solution*; never say it shows anywhere else. Say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls. The next problem waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). The one exception: when the learner asked for a different problem or part, that ask is the go-ahead, so pose it now. Between problems, answer their questions about the concluded one.";
+pub const CONCLUDE_ACK_TEXT: &str = "Problem concluded. The learner sees your verdict on a card under their answer, the model solution folded under *Show solution*; never say it shows anywhere else. Say your closing words about the learner's work if useful, then END YOUR TURN — no further tool calls. The next problem waits for the learner's explicit go-ahead (a *Next problem* message, or their own words asking for the next one). The one exception: when the learner asked for a different problem or part, that ask is the go-ahead, so pose it now. Between problems, answer their questions about the concluded one.";
 
 /// The study conclude's result when it finishes a topic, in place of CONCLUDE_ACK_TEXT, so the
 /// agent never gets "END YOUR TURN" and "call topic_done" in one text.
@@ -66,15 +66,19 @@ pub const STUDY_TOPIC_END_ACK_TEXT: &str = "Problem concluded. This finishes the
 /// Its result ends the agent's turn.
 pub const TOPIC_DONE_TOOL: &str = "topic_done";
 
+/// The tool that records a structured verdict for a free-recall (`explain`/`recall`) or code
+/// (`write_code`) answer so it counts toward mastery, calibration and topic completion.
+pub const GRADE_ANSWER_TOOL: &str = "grade_answer";
+
 /// topic_done's result text when it carries the next topic's opener.
-pub const TOPIC_DONE_STORED_TEXT: &str = "Stored. He sees the stop now; the opener shows when he goes on.";
+pub const TOPIC_DONE_STORED_TEXT: &str = "Stored. The learner sees the stop now; the opener shows when they go on.";
 
 /// topic_done's result text when it carries no opener, as after the lesson's last topic.
-pub const TOPIC_DONE_NO_OPENER_TEXT: &str = "Stored. He sees the stop now.";
+pub const TOPIC_DONE_NO_OPENER_TEXT: &str = "Stored. The learner sees the stop now.";
 
 /// Said with a wrong graded answer, where the teacher decides its reply, so the reply names the
 /// mistake before it re-teaches.
-pub(crate) const WRONG_ANSWER_NOTE: &str = "Wrong. Open your reply with one plain sentence naming what his answer got wrong, then re-teach.";
+pub(crate) const WRONG_ANSWER_NOTE: &str = "Wrong. Open your reply with one plain sentence naming what their answer got wrong, then re-teach.";
 
 pub(crate) const NEXT_PROBLEM_TEXT: &str = "[NEXT PROBLEM] — the learner's explicit go-ahead: pose the next problem now per the selection rules, or wrap the session in text if the arc is complete.";
 

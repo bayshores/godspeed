@@ -7,13 +7,14 @@ use std::collections::{HashMap, HashSet};
 use gs_base::locale;
 use gs_json::{Json, Obj};
 
-use super::answers::{Tally, answer_ref, facts_by_message, facts_for_answer, is_overconfident};
+use super::answers::{HINTED_WEIGHT, Tally, answer_ref, facts_by_message, facts_for_answer, is_overconfident};
 use super::calibration::calibration;
 use super::continue_study::{continue_study_for, ended_today_for, insert_stopping_place, plan_finished};
 use super::fact_progress::{file_coverage, from_lesson, next_up_file};
 use super::homework::{latest_homework, problems_done};
+use super::memory::{mastery_status, recency_rate, topic_memory};
 use super::path_progress::path_progress;
-use super::progress::{days_between, ramp_color, topic_status};
+use super::progress::{days_between, status_color};
 use super::topic_links::{TopicLink, topic_columns, topic_links};
 use super::work_on_next::{TopicView, status_counts, work_on_next};
 use crate::contracts::chat::ChatKind;
@@ -93,10 +94,11 @@ pub fn derive_progress(input: &Json) -> Json {
 		}
 	}
 
+	let today = input["today"].str_or_empty();
 	let links = topic_links(input["chains"].items(), &topic_of_fact);
 	let topic_ids: Vec<String> = resolved.iter().map(|t| t["id"].str_or_empty().to_owned()).collect();
 	let columns = topic_columns(&topic_ids, &links);
-	let topics = topic_rows(&resolved, &topic_ids, &topic_answers, &columns);
+	let topics = topic_rows(&resolved, &topic_ids, &topic_answers, &columns, today);
 
 	let fact_rows = fact_rows(facts, &topic_of_fact, &fact_answers);
 
@@ -134,19 +136,23 @@ pub fn derive_progress(input: &Json) -> Json {
 	out.insert("totals", Tally::of(all_answers.iter().copied()).to_json());
 	if input["path"].as_obj().is_some() {
 		let studied_today: HashSet<String> = input["studiedToday"].items().iter().filter_map(|id| id.as_str().map(str::to_owned)).collect();
-		out.insert("path", path_progress(&input["path"], &all_answers, &studied_today));
+		out.insert("path", path_progress(&input["path"], &all_answers, &studied_today, today));
 	}
 	Json::Obj(out)
 }
 
-/// One row per topic: its tally over the answers that hit it, and its column in the graph.
-fn topic_rows(resolved: &[Json], topic_ids: &[String], topic_answers: &HashMap<&str, Vec<&Json>>, columns: &HashMap<String, i64>) -> Vec<Json> {
+/// One row per topic: its tally over the answers that hit it, recency-weighted mastery with
+/// forgetting decay and minimum-evidence floor, and its column in the graph.
+fn topic_rows(resolved: &[Json], topic_ids: &[String], topic_answers: &HashMap<&str, Vec<&Json>>, columns: &HashMap<String, i64>, today: &str) -> Vec<Json> {
 	resolved
 		.iter()
 		.zip(topic_ids)
 		.map(|(t, id)| {
 			let answers = topic_answers.get(id.as_str()).map_or(&[][..], Vec::as_slice);
-			let tally = Tally::of(answers.iter().copied());
+			let mut tally = Tally::of(answers.iter().copied());
+			tally.rate = recency_rate(answers, HINTED_WEIGHT);
+			let ret = topic_memory(answers, today).map(|(_, r)| r);
+			let status = mastery_status(tally.rate, tally.answered, ret);
 			let mut o = Obj::new();
 			o.insert("id", t["id"].clone());
 			o.insert("name", t["name"].clone());
@@ -156,8 +162,8 @@ fn topic_rows(resolved: &[Json], topic_ids: &[String], topic_answers: &HashMap<&
 			}
 			o.insert_present("material", t.get("material"));
 			tally.insert_into(&mut o);
-			o.insert("status", topic_status(tally.rate).as_str());
-			o.insert("color", ramp_color(tally.rate));
+			o.insert("status", status.as_str());
+			o.insert("color", status_color(tally.rate, status));
 			o.insert("overconfident", is_overconfident(answers));
 			o.insert("answers", answers.iter().map(|a| answer_ref(a)).collect::<Json>());
 			o.insert("column", columns.get(id).copied().unwrap_or(0));

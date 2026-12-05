@@ -25,6 +25,7 @@ pub(crate) fn wait_sentence(teacher: &str, cause: TurnCause, has_steps: bool) ->
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Verdict {
 	Right,
+	Partial,
 	Wrong,
 	/// "I don't know" answered it.
 	DidntKnow,
@@ -34,6 +35,7 @@ impl Verdict {
 	pub(crate) fn word(self) -> &'static str {
 		match self {
 			Verdict::Right => "Right",
+			Verdict::Partial => "Partly right",
 			Verdict::Wrong => "Wrong",
 			Verdict::DidntKnow => "Didn't know",
 		}

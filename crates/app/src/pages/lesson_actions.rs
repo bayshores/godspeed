@@ -396,7 +396,7 @@ impl LessonPage {
 				answer: a.right_text.as_ref().map(ToString::to_string).or_else(|| a.typed_right.as_ref().map(|t| t.source.to_string())),
 				correct: a.verdict.and_then(|v| match v {
 					Verdict::Right => Some(true),
-					Verdict::Wrong => Some(false),
+					Verdict::Partial | Verdict::Wrong => Some(false),
 					Verdict::DidntKnow => None,
 				}),
 			}),

@@ -515,47 +515,47 @@
 				{
 					"path": "system-prompt.md",
 					"shared": true,
-					"sourceSha": "4cacfa871468435e9b009c9f5e0acbc9b5324dcfa60bc97c0778801f59c32214"
+					"sourceSha": "68930924d2d843a561c1b5fa3b4b66704d3283c9939f16114c939362bd47a1c4"
 				},
 				{
 					"path": "teacher/05-method.md",
 					"shared": false,
-					"sourceSha": "5406f390682bfa1e6900c09a7e9477bab7bac6ae091cc976677b6c5bee2c9b12"
+					"sourceSha": "9e601f1fbe91883f69253c664799e3f4b7191a7c2aeed94a0ebf06519a7796bb"
 				},
 				{
 					"path": "teacher/10-planning.md",
 					"shared": false,
-					"sourceSha": "a7248ac1d56b30354cd71c1fbb606c0d108d198124717b9910a275841bfa6f4a"
+					"sourceSha": "5e726c58011dce6842cf5f8c9796374bc319618d79a96dc1ae75567bbf902b8e"
 				},
 				{
 					"path": "teacher/20-teaching.md",
 					"shared": false,
-					"sourceSha": "5ecde8a336913a515b91413f52425c4c3467f66a53de2eaf2c81031796bd3dae"
+					"sourceSha": "5741b24216d1ebd0cfd1eed305ea67ce77e75091609116e2ae57774e74295297"
 				},
 				{
 					"path": "teacher/28-predictions.md",
 					"shared": false,
-					"sourceSha": "2965b5acdf5bb3cd72fdb6b1bb2d88b19f5cfe2a0dd43a5e62de75bc00dd0de2"
+					"sourceSha": "2912a9b035d85c43aa43f47f1534bbd853616e55568c0a2aeaf94459084bdaa1"
 				},
 				{
 					"path": "teacher/30-question-principles.md",
 					"shared": false,
-					"sourceSha": "2e7fd96ba2f009e3cde21263e123a0c514bb9a8eb695cb9c9f6521ce128deef9"
+					"sourceSha": "5292124a28a4927da5b48c9f22ecaeffe8815290473cf03778fd83704a173573"
 				},
 				{
 					"path": "teacher/40-jobs.md",
 					"shared": false,
-					"sourceSha": "59bfb88345a109bc84d823ad6b3db25760ba35e470a3269301d05a4dd099fda9"
+					"sourceSha": "57cd7fec4ff836b708cf69afeb04c2501564cc99648061e03bdff242e35d7e55"
 				},
 				{
 					"path": "teacher/50-demos.md",
 					"shared": false,
-					"sourceSha": "0851cb7a8e4f9bd7ab6744091f3dda60e7a7a90914a0c07ece9f2cf5b9707810"
+					"sourceSha": "3daa74b27a8a4477f72a58bc59c4e51fb8e6f89b4e740b9b992ad8b6afd99fad"
 				},
 				{
 					"path": "shared/10-voice.md",
 					"shared": true,
-					"sourceSha": "3abb225919e85e11cf0b81adb1f02252cc255ffb1cf20c1414475340566f7ccd"
+					"sourceSha": "aa5b1968312684affb01cd55b32d7d849107a1c98a83187a978f28d6da5a0919"
 				},
 				{
 					"path": "shared/11-learner-first.md",
@@ -580,42 +580,42 @@
 				{
 					"path": "shared/15-accuracy.md",
 					"shared": true,
-					"sourceSha": "f708f5851cab816daaa40b713d4c886c19ff6e0712ab05953ae6a0e3e757a711"
+					"sourceSha": "27c602fa1c3826087afe9649ac56bd5fe6367f25a169d0aafb83f728478cb9e2"
 				},
 				{
 					"path": "shared/16-mental-model.md",
 					"shared": true,
-					"sourceSha": "250800fcaa663682643883cd36343f231a36c7a64f32f3dd728a46df0dd844f9"
+					"sourceSha": "2a3907d591100f16eba4314ff25c350ab6001fc5a4f2b7d6c9cbe688f32a9013"
 				},
 				{
 					"path": "shared/20-question-tools.md",
 					"shared": true,
-					"sourceSha": "63ecf37c34d317b999573ffd5ad88059a97dc8151fa705eff20d58cfe0531eab"
+					"sourceSha": "aebe0fb052a40718d22075d5654197ef2fef6ea467175420fd19a95fadc116b6"
 				},
 				{
 					"path": "shared/25-confidence.md",
 					"shared": true,
-					"sourceSha": "942565e1d7b7d336ea985c25a1d24161d4a7b624191af97bebf5fd2008e73b44"
+					"sourceSha": "cb12cf8cf3d32eca16f5be8db4cf5f67f79e0101d042e76860e49ea1b8c84f5e"
 				},
 				{
 					"path": "shared/30-learner-files.md",
 					"shared": true,
-					"sourceSha": "ab14dec252e8cd4d33f559ee482969f35ab24517210827c7743e2d55aaa4d714"
+					"sourceSha": "65247ef8b5d8611f275e1403d706b69e4e5a26ddad2b14e657cf95b3c8cb5858"
 				},
 				{
 					"path": "shared/35-work-plan.md",
 					"shared": true,
-					"sourceSha": "d13134c069c31815a316a9ed8dded5cefa8e982e53210f721a74b64033dd27f9"
+					"sourceSha": "4bb799045ce2a32b78215a659572746f4daa661e68538f8be18e32de727115da"
 				},
 				{
 					"path": "shared/40-formatting.md",
 					"shared": true,
-					"sourceSha": "4845994ca512d5665d3ba0c287b24d462b96bcffc6c1702a73c9ae7d5a14f855"
+					"sourceSha": "fd233ffbee66cd8345e6fb445e7d67ff8bfd26ea4b899f806d2ee37b397cea59"
 				},
 				{
 					"path": "prober/10-probe-doctrine.md",
 					"shared": false,
-					"sourceSha": "8a9e1171756ded0d62adf9d7633e39a0552c1cc847e04759a9e7f0bcc4a1fcfd"
+					"sourceSha": "a35d60ce3d048c8d75a90d85bd90d3b72fbe32e2f1b12af6beb778e34d90ff2a"
 				}
 			],
 			"supported": [

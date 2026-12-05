@@ -384,7 +384,7 @@ fn a_question_from_earlier_brings_back_the_sentence_he_kept_shown_longest_ago() 
 	assert_eq!(topic(&Some(fx.answer(&id))), Some("eig"));
 	assert!(last_row(&fx, &id).get("kept").is_none(), "a topic with no kept sentence");
 
-	clock::advance(8 * DAY_MS);
+	clock::advance(10 * DAY_MS);
 	let later = fx.waiting(&[user("Study", clock::now_ms())]);
 	let bayes = loop {
 		let question = fx.next(&later).expect("Bayes' rule comes back");
@@ -395,4 +395,69 @@ fn a_question_from_earlier_brings_back_the_sentence_he_kept_shown_longest_ago() 
 	};
 	assert_eq!(answer_review(&fx.app, &later, &bayes["of"], &graded()).unwrap(), ReviewReply::Done);
 	assert_eq!(last_row(&fx, &later)["kept"]["text"], json!("The base rate weighs in."), "the other one was shown longer ago");
+}
+
+#[test]
+fn path_topics_and_no_space_study_lessons_surface_spaced_reviews() {
+	let fx = Fixture::new();
+	let then = clock::now_ms() - 10 * DAY_MS;
+	let right = json!({ "kind": "quiz", "dontKnow": false, "correct": true, "answers": [{ "index": 1, "label": "A", "value": "A" }], "confidence": 80, "answeredAt": time::iso(then) });
+
+	// 1. A goal space with a learning path (no extracted graph topics): path topics still review.
+	let path_space = fx
+		.app
+		.stores
+		.spaces
+		.create_space(&json!({
+			"name": "Backend",
+			"path": { "goal": "backend dev", "topics": [{ "id": "pth_http", "name": "HTTP", "covers": "Methods and codes." }] }
+		}))
+		.unwrap();
+	let path_space_id = path_space["id"].as_str().unwrap().to_owned();
+	let pth_id = fx.app.stores.spaces.get_space(&path_space_id).unwrap()["path"]["topics"][0]["id"].as_str().unwrap().to_owned();
+	let earlier_path = fx.app.stores.chats.create_chat("Study: HTTP", Some("study"), Some(&path_space_id), None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+	fx.app
+		.stores
+		.chats
+		.save_messages(
+			&earlier_path,
+			&[
+				json!({ "role": "assistant", "id": "mp-q", "content": [{ "type": "toolCall", "id": "qp-1", "name": "quiz", "arguments": quiz(&pth_id) }], "timestamp": then }),
+				json!({ "role": "toolResult", "toolCallId": "qp-1", "toolName": "quiz", "details": right, "isError": false, "timestamp": then }),
+				json!({ "role": "assistant", "id": "mp-t", "content": [{ "type": "toolCall", "id": "tp-1", "name": "topic_done", "arguments": { "nodeId": pth_id, "review": quiz(&pth_id) } }], "timestamp": then }),
+				json!({ "role": "toolResult", "toolCallId": "tp-1", "toolName": "topic_done", "details": { "part": "topic_done", "v": 1 }, "isError": false, "timestamp": then }),
+			],
+		)
+		.unwrap();
+	let next_path = fx.app.stores.chats.create_chat("Study: SQL", Some("study"), Some(&path_space_id), None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+	fx.app.stores.chats.save_tree(&next_path, &json!({ "nodes": [{ "id": "pth_sql", "title": "SQL" }], "edges": [] })).unwrap();
+	fx.app.stores.chats.save_messages(&next_path, &[user("Study SQL", clock::now_ms())]).unwrap();
+	assert!(begin_turn(&fx.app, &next_path));
+	let path_pick = fx.next(&next_path).expect("path topic comes back for spaced review");
+	assert_eq!((path_pick["nodeId"].as_str(), path_pick["topic"].as_str()), (Some(pth_id.as_str()), Some("HTTP")));
+	assert_eq!(answer_review(&fx.app, &next_path, &path_pick["of"], &graded()).unwrap(), ReviewReply::Done);
+
+	// 2. A "No space" Study lesson (no spaceId at all): earlier No-space topics still review.
+	let earlier_solo = fx.app.stores.chats.create_chat("Study: Pointers", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+	fx.app.stores.chats.save_tree(&earlier_solo, &json!({ "nodes": [{ "id": "ptr", "title": "Pointers" }], "edges": [] })).unwrap();
+	fx.app
+		.stores
+		.chats
+		.save_messages(
+			&earlier_solo,
+			&[
+				json!({ "role": "assistant", "id": "ms-q", "content": [{ "type": "toolCall", "id": "qs-1", "name": "quiz", "arguments": quiz("ptr") }], "timestamp": then }),
+				json!({ "role": "toolResult", "toolCallId": "qs-1", "toolName": "quiz", "details": right, "isError": false, "timestamp": then }),
+				json!({ "role": "assistant", "id": "ms-t", "content": [{ "type": "toolCall", "id": "ts-1", "name": "topic_done", "arguments": { "nodeId": "ptr", "review": quiz("ptr") } }], "timestamp": then }),
+				json!({ "role": "toolResult", "toolCallId": "ts-1", "toolName": "topic_done", "details": { "part": "topic_done", "v": 1 }, "isError": false, "timestamp": then }),
+			],
+		)
+		.unwrap();
+	let next_solo = fx.app.stores.chats.create_chat("Study: Slices", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+	fx.app.stores.chats.save_tree(&next_solo, &json!({ "nodes": [{ "id": "slices", "title": "Slices" }], "edges": [] })).unwrap();
+	fx.app.stores.chats.save_messages(&next_solo, &[user("Study slices", clock::now_ms())]).unwrap();
+	assert!(begin_turn(&fx.app, &next_solo));
+	let solo_pick = fx.next(&next_solo).expect("no-space topic comes back for spaced review");
+	assert_eq!((solo_pick["nodeId"].as_str(), solo_pick["topic"].as_str()), (Some("ptr"), Some("Pointers")));
+	assert_eq!(answer_review(&fx.app, &next_solo, &solo_pick["of"], &graded()).unwrap(), ReviewReply::Done);
 }

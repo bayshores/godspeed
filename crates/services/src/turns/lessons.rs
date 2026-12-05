@@ -397,14 +397,22 @@ mod tests {
 		// Study takes the topic it is on, with its place and what it covers under the plan.
 		let (lesson, title) = start(&app, &space_id, LessonStart::PathTopic(ids[0].clone())).unwrap();
 		assert_eq!(title, "Study: Git");
-		assert_eq!(study_plan(&lesson), format!("{}\n\n{NO_PLOT_YET}\n\n[Path] Topic 1 of 3 on his path to backend developer. It covers: Commits and branches.", study_context_text(&[gs_json::json!({ "id": ids[0], "name": "Git", "status": "untested", "factIds": [] })])));
+		assert_eq!(study_plan(&lesson), format!("{}\n\n{NO_PLOT_YET}\n\n[Path] Topic 1 of 3 on their path to backend developer. It covers: Commits and branches.", study_context_text(&[gs_json::json!({ "id": ids[0], "name": "Git", "status": "untested", "factIds": [] })])));
 		assert_eq!(start(&app, &space_id, LessonStart::PathTopic("pth_nope".to_owned())).unwrap_err(), NotFound { code: "topics_not_found", error: "No such path topic" });
 
-		// Studied today and not strong yet: the path moves on. One right answer makes it strong.
+		// Studied today and not strong yet: the path moves on. One right answer stays shaky until reinforced; two make it strong.
 		let path = |app: &Arc<App>| crate::graph::study_start::path_for(app, &space_id).unwrap().unwrap();
 		assert_eq!(path(&app)["nextId"], gs_json::json!(ids[1]));
-		app.stores.chats.save_messages(lesson["id"].as_str().unwrap(), &solved(&ids[0])).unwrap();
-		assert_eq!(path(&app)["topics"][0]["status"], gs_json::json!("strong"), "the answer counts at once, with no facts read");
+		let mut two_solved = solved(&ids[0]);
+		app.stores.chats.save_messages(lesson["id"].as_str().unwrap(), &two_solved).unwrap();
+		assert_eq!(path(&app)["topics"][0]["status"], gs_json::json!("shaky"), "one right answer alone stays shaky");
+		let now = gs_base::clock::now_ms();
+		two_solved.extend([
+			gs_json::json!({ "role": "assistant", "id": "m2", "content": [{ "type": "toolCall", "id": "q2", "name": "quiz", "arguments": { "nodeId": ids[0], "type": "check", "question": "Which command?" } }], "timestamp": now }),
+			gs_json::json!({ "role": "toolResult", "toolCallId": "q2", "toolName": "quiz", "details": { "kind": "quiz", "correct": true, "answeredAt": gs_base::time::iso(now) }, "isError": false, "timestamp": now }),
+		]);
+		app.stores.chats.save_messages(lesson["id"].as_str().unwrap(), &two_solved).unwrap();
+		assert_eq!(path(&app)["topics"][0]["status"], gs_json::json!("strong"), "two right answers reach strong at once, with no facts read");
 
 		// read_space shows names and standings, and what the next one covers.
 		let read = value(actions.read_space(&gs_json::json!({ "space_id": space_id })));
@@ -421,7 +429,7 @@ mod tests {
 		let started = value(actions.start_lesson(&gs_json::json!({ "space_id": space_id, "topic": "sql" })).await);
 		let chat = app.stores.chats.get_chat(started["lessonId"].as_str().unwrap()).unwrap();
 		assert_eq!(chat["tree"]["nodes"][0]["id"], gs_json::json!(ids[2]));
-		assert!(study_plan(&chat).ends_with("[Path] Topic 1 of 2 on his path to backend developer. It covers: Joins."));
+		assert!(study_plan(&chat).ends_with("[Path] Topic 1 of 2 on their path to backend developer. It covers: Joins."));
 	}
 
 	#[test]

@@ -31,7 +31,7 @@ pub type CheckMarks = Arc<dyn Fn(&str) -> CheckedMarks + Send + Sync>;
 const LEAD_MAX: usize = 700;
 
 /// The refusal when no topic awaits its topic_done.
-const NOTHING_FINISHED: &str = "No topic is finished since the last topic_done: `conclude` on a problem or a right `quiz` tagged with its node ends one; `write_code` ends none. Don't pose a question only to close it: go on with the plan.";
+const NOTHING_FINISHED: &str = "No topic is finished since the last topic_done: `conclude` on a problem, a right `quiz`, or a `grade_answer` with outcome `right` tagged with its node ends one. Don't pose a question only to close it: go on with the plan.";
 
 /// The free-recall description is these two sentences alone.
 const DESCRIPTION_START: &str = "Study only. Call after the conclude that finishes a topic, once you have read what the next topic needs.";
@@ -97,7 +97,7 @@ fn parameters(multiple_choice: bool, checked: bool) -> Json {
 		let lead = if checked { json!({ "type": "string" }) } else { json!({ "type": "string", "maxLength": LEAD_MAX, "description": "Its first words; source marks go here." }) };
 		fields.push(("review", quiz("One standalone check on this topic, stored and asked weeks later, never shown now.")));
 		let opener = object(&["lead", "quiz"], vec![("lead", lead), ("quiz", quiz("Its first prediction."))]);
-		fields.push(("opener", described(opener, "The next topic's start, shown when he goes on, before you reply.")));
+		fields.push(("opener", described(opener, "The next topic's start, shown when they go on, before you reply.")));
 	}
 	object(&["nodeId"], fields)
 }

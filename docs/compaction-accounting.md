@@ -6,10 +6,9 @@ How a long lesson is shortened, how the lesson's size is measured and how token 
 
 | File | What it holds |
 |---|---|
-| `crates/core/src/session/compaction.rs` | Cutoff rule, token estimate, the lesson's size the threshold measures (`lesson_tokens`), `local_summary`, compaction marker. |
+| `crates/core/src/session/compaction.rs` | Cutoff rule, token estimate, `lesson_tokens` (used both by compaction and Lesson stats), `local_summary`, compaction marker. |
 | `crates/services/src/turns/compaction.rs` | When shortening and the summary run. |
 | `crates/core/src/messages/compaction_marks.rs` | What the screens need to draw a shortened lesson (`active_compaction_of`). |
-| `crates/core/src/session/compaction.rs` | `measured_context_tokens`, the lesson's size. |
 | `crates/app/src/kit/lesson/more.rs`, `crates/app/src/derive/lesson_dock.rs` | The Lesson stats pop-up from the open lesson's More; the size's words are `lesson_size_label`. |
 
 Tests:
@@ -65,12 +64,9 @@ Only cutoff selection is ported. godspeed keeps its own teaching summary prompt,
 
 The Lesson stats pop-up (open lesson's More menu) shows it in pages against the summarize point, for example "about 79 of 80 pages" (500 tokens a page), "about 79 pages" while the summarize point is unknown, and no row while the size is unknown. Never a percentage.
 
-- Number: the latest completed response's `input + output + cacheRead + cacheWrite`. Reasoning is already inside output. `totalTokens` is not used.
-- A response counts only if it ended with `stop`, `length` or `toolUse` and its usage is finite, not negative and not all zero. Partial stream updates, errors and aborts don't count.
-- A compaction marker clears every earlier reading. Summary runs never feed the size.
+- Number: `lesson_tokens(messages)` — the exact model-facing transcript estimate (active summary plus every kept message) that the summarize point compares against, excluding the fixed system prompt and tool schemas so the displayed page count never reads above the summarize point before compaction fires.
 - Maximum: the summarize point, 40,000, capped by window minus reserve (`effective_threshold_tokens`), which the lesson's panels read with the chat (`summarize_at` in `crates/app/src/records/lesson_panels.rs`).
-- Shown at any size.
-- This number includes the system prompt and tool schemas, which the summarize point leaves out (see [When a lesson gets shortened](#when-a-lesson-gets-shortened)), so it can read above the summarize point while the lesson itself is under it.
+- Shown at any non-zero size.
 
 ## Usage, not dollars
 

@@ -9,7 +9,7 @@ use gs_json::{Json, json};
 
 use super::teacher_steps::{RoundCall, StepNames, TeacherStep, quoted, round_call};
 use crate::contracts::space::{base_name, extension_of, is_recording_file};
-use crate::contracts::chat::TOPIC_DONE_TOOL;
+use crate::contracts::chat::{GRADE_ANSWER_TOOL, TOPIC_DONE_TOOL};
 use crate::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL};
 use crate::records::agent_actions::LABEL_MAX;
 use super::plot::PLOT_TOOL;
@@ -36,13 +36,14 @@ pub enum StepFile {
 }
 
 /// The tools a lesson reply sends that the lesson text shows by itself.
-const QUIET_TOOLS: [&str; 22] = [
+const QUIET_TOOLS: [&str; 23] = [
 	QUIZ_TOOL,
 	"probe",
 	"ask_user_question",
 	"explain",
 	"recall",
 	"write_code",
+	GRADE_ANSWER_TOOL,
 	PRACTICE_PROBLEM_TOOL,
 	PRACTICE_CONCLUDE_TOOL,
 	"part",

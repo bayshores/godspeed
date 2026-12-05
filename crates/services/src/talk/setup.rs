@@ -25,9 +25,11 @@ const BRIEFING_MAX_CHARS: usize = 8_000;
 pub(crate) fn talk_setup(app: &Arc<App>, agent: FolderAgent, chat_id: &str) -> LessonSetup {
 	let caller = agent.label();
 	let chat_id = chat_id.to_owned();
+	let has_vault = app.stores.settings.effective_settings().ok().and_then(|s| s["vault"]["path"].as_str().map(|p| !p.trim().is_empty())).unwrap_or(false);
 	let tools: Vec<Arc<dyn Tool>> = tool_list()
 		.items()
 		.iter()
+		.filter(|tool| has_vault || !matches!(tool["name"].as_str(), Some("search_vault" | "write_vault_note")))
 		.map(|tool| {
 			let name = tool["name"].str_or_empty().to_owned();
 			let (app, run_name, check_name, chat_id) = (Arc::downgrade(app), name.clone(), name.clone(), chat_id.clone());

@@ -72,15 +72,41 @@ pub(crate) fn askable(app: &App, chat_id: &str, record: &Json, of: &Json) -> Res
 	Ok(sitting_picks(app, chat_id, record)?.into_iter().find(|q| item_key(&q["of"]) == item_key(of)))
 }
 
-/// The questions from earlier this sitting may ask, the next one first.
+/// The questions from earlier this sitting may ask, the next one first. Works for grouped graph
+/// topics, Path topics (`pth_...`), and "No space" Study lessons alike.
 fn sitting_picks(app: &App, chat_id: &str, record: &Json) -> Result<Vec<Json>, String> {
-	let Some(space_id) = record["spaceId"].as_str().filter(|_| ChatKind::of(record) == ChatKind::Study) else { return Ok(Vec::new()) };
-	let Some(progress) = progress_for(app, space_id, None)? else { return Ok(Vec::new()) };
-	let order = space_order_for(app, space_id, &progress);
+	if ChatKind::of(record) != ChatKind::Study {
+		return Ok(Vec::new());
+	}
+	let scope = record["spaceId"].as_str();
+	let Some(progress) = progress_for(app, scope, None)? else { return Ok(Vec::new()) };
+	let order = space_order_for(app, scope, &progress);
 	let rank = |t: &Json| t["members"].items().iter().filter_map(|m| m.as_str().and_then(|id| order.get(id))).min().copied().unwrap_or(usize::MAX);
 	let mut topics: Vec<Json> = progress["topics"].as_arr().cloned().unwrap_or_default();
 	topics.sort_by_key(rank);
-	let reviews = space_reviews(app, space_id);
+	let mut seen: HashSet<String> = topics.iter().filter_map(|t| t["id"].as_str().map(str::to_owned)).collect();
+	for path_topic in progress["path"]["topics"].items() {
+		if let Some(id) = path_topic["id"].as_str()
+			&& seen.insert(id.to_owned())
+		{
+			topics.push(json!({ "id": id, "name": path_topic["name"] }));
+		}
+	}
+	let reviews = space_reviews(app, scope);
+	if scope.is_none() {
+		for item in &reviews.items {
+			let Some(node_id) = item["nodeId"].as_str().filter(|id| !id.is_empty()) else { continue };
+			if !seen.insert(node_id.to_owned()) {
+				continue;
+			}
+			let title = item["of"]["chatId"]
+				.as_str()
+				.and_then(|cid| app.stores.chats.get_chat(cid))
+				.and_then(|c| c["tree"]["nodes"].items().iter().find(|n| n["id"].as_str() == Some(node_id)).and_then(|n| n["title"].as_str().map(str::to_owned)))
+				.unwrap_or_else(|| node_id.to_owned());
+			topics.push(json!({ "id": node_id, "name": title }));
+		}
+	}
 	let (teaching, skipped) = (teaching_topics(record), skipped(app, chat_id, record, clock::now_ms()));
 	let space = ReviewSpace {
 		today: progress["today"].str_or_empty(),
@@ -133,7 +159,7 @@ pub fn answer_review(app: &App, chat_id: &str, of: &Json, answer: &Json) -> Resu
 		let Some(record) = app.stores.chats.get_chat(chat_id) else { return Ok(ReviewReply::UnknownLesson) };
 		let Some(question) = askable(app, chat_id, &record, of)? else { return Ok(ReviewReply::NotOpen) };
 		let mut details = question;
-		let space = space_reviews(app, record["spaceId"].str_or_empty());
+		let space = space_reviews(app, record["spaceId"].as_str());
 		let kept = kept_for(details["nodeId"].str_or_empty(), &space.kept, &space.comebacks).cloned();
 		if let Some(d) = details.as_obj_mut() {
 			d.insert("answer", stamped);
@@ -148,7 +174,9 @@ pub fn answer_review(app: &App, chat_id: &str, of: &Json, answer: &Json) -> Resu
 		record
 	};
 	record_answer(app, &record, answer);
-	crate::vault::reviewed(app, record["spaceId"].str_or_empty());
+	if let Some(space_id) = record["spaceId"].as_str() {
+		crate::vault::reviewed(app, space_id);
+	}
 	app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
 	Ok(ReviewReply::Done)
 }

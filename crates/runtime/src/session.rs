@@ -133,6 +133,14 @@ impl Runtime {
 		}
 	}
 
+	pub(crate) fn env_arc(&self) -> Option<Arc<AgentEnv>> {
+		match &self.start {
+			Start::Codex { env, .. } | Start::Claude { env, .. } => Some(env.clone()),
+			#[cfg(any(test, feature = "fake"))]
+			Start::Pipes(_) => None,
+		}
+	}
+
 	pub(crate) fn own_command(&self) -> Option<&str> {
 		match &self.start {
 			Start::Codex { own_command, .. } | Start::Claude { own_command, .. } => own_command.as_deref(),

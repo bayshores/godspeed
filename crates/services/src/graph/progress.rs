@@ -122,9 +122,14 @@ pub(crate) struct SpaceReviews {
 	pub comebacks: Vec<(String, i64)>,
 }
 
-pub(crate) fn space_reviews(app: &App, space_id: &str) -> SpaceReviews {
+pub(crate) fn space_reviews<'a>(app: &App, scope: impl Into<Option<&'a str>>) -> SpaceReviews {
+	let scope = scope.into();
 	let mut out = SpaceReviews::default();
-	for readout in app.stores.chats.list_space_chats(space_id).iter().filter_map(|c| lesson_readout(app, c["id"].str_or_empty())) {
+	let chats = match scope {
+		Some(space_id) => app.stores.chats.list_space_chats(space_id),
+		None => app.stores.chats.list_chats().into_iter().filter(|c| c["spaceId"].is_null()).collect(),
+	};
+	for readout in chats.iter().filter_map(|c| lesson_readout(app, c["id"].str_or_empty())) {
 		out.answers.extend(readout.answers.iter().cloned());
 		out.outcomes.extend(readout.outcomes.iter().cloned());
 		out.items.extend(readout.reviews.iter().cloned());
@@ -251,9 +256,9 @@ pub(super) fn progress_files(record: Option<&Json>) -> Vec<Json> {
 		.collect()
 }
 
-/// Each fact's place in the space's order.
-pub(crate) fn space_order_for(app: &App, space_id: &str, progress: &Json) -> HashMap<String, usize> {
-	let record = app.stores.spaces.get_space(space_id);
+/// Each fact's place in the space's order (empty for "No space").
+pub(crate) fn space_order_for<'a>(app: &App, scope: impl Into<Option<&'a str>>, progress: &Json) -> HashMap<String, usize> {
+	let record = scope.into().and_then(|space_id| app.stores.spaces.get_space(space_id));
 	fact_space_order(progress["facts"].items(), &progress_files(record.as_ref()))
 }
 

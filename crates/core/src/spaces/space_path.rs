@@ -80,7 +80,7 @@ pub fn clean_path(raw: &Json, old: Option<&Json>, mut new_id: impl FnMut() -> St
 /// What a path Study session's teacher reads under its plan: where the topic sits on the path
 /// and what it covers.
 pub fn path_lesson_note(goal: &str, position: usize, total: usize, covers: &str) -> String {
-	format!("[Path] Topic {position} of {total} on his path to {goal}. It covers: {covers}")
+	format!("[Path] Topic {position} of {total} on their path to {goal}. It covers: {covers}")
 }
 
 #[cfg(test)]
@@ -131,6 +131,6 @@ mod tests {
 
 	#[test]
 	fn the_lesson_note_names_the_place_and_what_it_covers() {
-		assert_eq!(path_lesson_note("backend developer", 4, 28, "Methods, status codes, headers."), "[Path] Topic 4 of 28 on his path to backend developer. It covers: Methods, status codes, headers.");
+		assert_eq!(path_lesson_note("backend developer", 4, 28, "Methods, status codes, headers."), "[Path] Topic 4 of 28 on their path to backend developer. It covers: Methods, status codes, headers.");
 	}
 }

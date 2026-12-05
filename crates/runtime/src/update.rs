@@ -16,9 +16,12 @@ use crate::process::{AgentEnv, AgentProcess, Launch, printed};
 use crate::session::Runtime;
 
 const CLAUDE_UPDATE: &str = "claude update";
+const CLAUDE_INSTALL_UNIX: &str = "curl -fsSL https://claude.ai/install.sh | bash";
+const CLAUDE_INSTALL_WIN: &str = "powershell -NoProfile -ExecutionPolicy Bypass -Command \"irm https://claude.ai/install.ps1 | iex\"";
 const CODEX_NPM: &str = "npm install -g @openai/codex@latest";
 const CODEX_BREW: &str = "brew upgrade codex";
-/// How long the update may take; Homebrew first updates itself, which can be slow.
+const CODEX_BREW_INSTALL: &str = "brew install codex";
+/// How long the install or update may take; Homebrew first updates itself, which can be slow.
 const UPDATE_MS: i64 = 10 * 60_000;
 /// How long npm or Homebrew may take to say where its folder is, and the agent its version.
 const ASK_MS: i64 = 15_000;
@@ -29,9 +32,10 @@ const OWN_COMMAND: &str = "godspeed starts this agent with your own command, so 
 
 pub enum Update {
 	/// `command` runs and `lines` gives each line it prints, closing when it stops printing;
-	/// `ended` is Ok once the agent is new enough, else the last line it printed or why it stopped.
+	/// `ended` is Ok once the agent is installed and new enough, else the last line it printed or why it stopped.
 	Running { command: &'static str, lines: mpsc::UnboundedReceiver<String>, ended: oneshot::Receiver<Result<(), String>> },
-	/// godspeed can't tell how the agent was installed, so the learner runs `command` themselves.
+	/// godspeed can't tell how the agent was installed (or neither Homebrew nor npm is present), so
+	/// the learner runs `command` themselves.
 	Unknown { command: &'static str },
 }
 
@@ -40,17 +44,28 @@ impl Runtime {
 		if self.own_command().is_some() {
 			return Err(OWN_COMMAND.to_owned());
 		}
-		let env = self.env().ok_or("the stand-in agent has no update")?;
+		let env = self.env_arc().ok_or("the stand-in agent has no update")?;
 		let agent = self.agent();
-		let program = env.find_agent(agent).await?;
-		let command = match agent {
-			FolderAgent::Claude => CLAUDE_UPDATE,
-			FolderAgent::Codex => match codex_way(env, &program).await {
+		let existing = env.find_agent(agent).await.ok();
+		let command = match (&existing, agent) {
+			(Some(_), FolderAgent::Claude) => CLAUDE_UPDATE,
+			(Some(program), FolderAgent::Codex) => match codex_way(&env, program).await {
+				Some(command) => command,
+				None => return Ok(Update::Unknown { command: CODEX_NPM }),
+			},
+			(None, FolderAgent::Claude) => match claude_install_way(&env).await {
+				Some(command) => command,
+				None => return Ok(Update::Unknown { command: if cfg!(windows) { CLAUDE_INSTALL_WIN } else { CLAUDE_INSTALL_UNIX } }),
+			},
+			(None, FolderAgent::Codex) => match codex_install_way(&env).await {
 				Some(command) => command,
 				None => return Ok(Update::Unknown { command: CODEX_NPM }),
 			},
 		};
-		let agent_launch = env.launch(program).await?;
+		let existing_launch = match existing {
+			Some(program) => Some(env.launch(program).await?),
+			None => None,
+		};
 		// A Codex app-server kept for the next session runs the old program, and on Windows
 		// keeps its file from being replaced.
 		self.forget_connection().await;
@@ -59,10 +74,45 @@ impl Runtime {
 		let (done, ended) = oneshot::channel();
 		let (told, lines) = mpsc::unbounded_channel();
 		let ran = async move { tokio::join!(read_lines(stdout, &told), read_lines(stderr, &told)) };
-		let checked = async move { new_enough(agent.name(), &agent_launch, &vars, floor(agent)).await };
+		let env_after = env.clone();
+		let checked = async move {
+			let launch = match existing_launch {
+				Some(launch) => launch,
+				None => {
+					let program = env_after.find_agent(agent).await?;
+					env_after.launch(program).await?
+				}
+			};
+			let vars_after = env_after.vars().await;
+			new_enough(agent.name(), &launch, &vars_after, floor(agent)).await
+		};
 		tasks::detach("agent update", watch(process, ran, checked, done));
 		Ok(Update::Running { command, lines, ended })
 	}
+}
+
+/// How to install Claude Code when it is not installed yet: official curl/bash script on Unix,
+/// PowerShell script on Windows. Returns None if the host lacks the shell helper so the learner
+/// sees the command to run themselves instead of a broken shell error.
+async fn claude_install_way(env: &AgentEnv) -> Option<&'static str> {
+	if cfg!(windows) {
+		env.find("powershell").await.map(|_| CLAUDE_INSTALL_WIN)
+	} else if env.find("curl").await.is_some() && env.find("bash").await.is_some() {
+		Some(CLAUDE_INSTALL_UNIX)
+	} else {
+		None
+	}
+}
+
+/// How to install Codex when it is not installed yet: Homebrew on Unix if available, else npm.
+async fn codex_install_way(env: &AgentEnv) -> Option<&'static str> {
+	if !cfg!(windows) && env.find("brew").await.is_some() {
+		return Some(CODEX_BREW_INSTALL);
+	}
+	if env.find("npm").await.is_some() {
+		return Some(CODEX_NPM);
+	}
+	None
 }
 
 /// The command that updates Codex the way it was installed: npm's when it sits in npm's global

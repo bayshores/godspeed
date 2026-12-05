@@ -8,6 +8,11 @@ pub(crate) fn is_graded_tool(name: &str) -> bool {
 	name == "quiz" || name == "probe"
 }
 
+/// Free-recall and code tools graded by the teacher via `grade_answer`.
+pub fn is_open_graded_tool(name: &str) -> bool {
+	matches!(name, "explain" | "recall" | "write_code")
+}
+
 /// The question kind a tool asks: "quiz", "explain", "code" or "ask".
 fn tool_question_kind(tool: &str) -> &'static str {
 	match tool {

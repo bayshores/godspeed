@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui_kit::SharedString;
 use gs_core::graph::graph_deletion::ChatDeleteMode;
 use gs_core::messages::input_events::{ChatInput, DismissInput};
-use gs_core::session::compaction::measured_context_tokens;
+use gs_core::session::compaction::lesson_tokens;
 use gs_core::session::prices::session_cost;
 use gs_json::{Json, json};
 use gs_services::app::reading_pages::PieceQuery;
@@ -134,7 +134,8 @@ pub(crate) async fn read_panels_snapshot(app: &Arc<gs_services::App>, chat_id: &
 	let cost = session_cost(&chat);
 	let providers = cost["subscriptionProviders"].items().iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
 	let replies = chat["turns"].items().len();
-	let context_tokens = measured_context_tokens(chat["messages"].items());
+	let tokens = lesson_tokens(chat["messages"].items());
+	let context_tokens = (tokens > 0.0).then_some(tokens);
 	let summarize_at = match app.stores.settings.effective_settings() {
 		Ok(eff) => Some(agent_summarize_at_tokens(&eff)),
 		Err(err) => {

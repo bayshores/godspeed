@@ -16,7 +16,7 @@ use gs_json::{Json, json};
 use super::fn_tool::FnTool;
 use super::lesson_parts::LessonParts;
 
-const DESCRIPTION: &str = "Draws one or two lines over x, instead of demo, when the idea is a curve: a formula with one slider, or measured points. Send it with a prediction on it (quiz.onPlot) in the same turn; it stays locked until he answers. While a question is open, send it with no prediction. Leave one plain reply after a keep.";
+const DESCRIPTION: &str = "Draws one or two lines over x, instead of demo, when the idea is a curve: a formula with one slider, or measured points. Send it with a prediction on it (quiz.onPlot) in the same turn; it stays locked until they answer. While a question is open, send it with no prediction. Leave one plain reply after a keep.";
 
 fn parameters() -> Json {
 	let name = |description: &str| json!({ "type": "string", "pattern": "^[a-z][a-z0-9_]{0,11}$", "description": description });
@@ -28,8 +28,8 @@ fn parameters() -> Json {
 		vec![
 			("label", label("One word, shown beside the line.")),
 			("expr", json!({ "type": "string", "maxLength": 200, "description": "Plain math, not LaTeX, in the x and slider names: + - * / ^, brackets, sin cos tan exp ln log10 sqrt abs, min max, pi, e. Example: min(a, 4/(1+lambda))" })),
-			("points", json!({ "type": "array", "items": pair, "minItems": 2, "maxItems": 12, "description": "Instead of expr: measured [x, y] by increasing x. A guess on it asks at one of these x. The point a guess asks at stays hidden until he answers." })),
-			("hidden", json!({ "type": "boolean", "description": "Held back until he answers; use it for the true line when the plot tests an analogy." })),
+			("points", json!({ "type": "array", "items": pair, "minItems": 2, "maxItems": 12, "description": "Instead of expr: measured [x, y] by increasing x. A guess on it asks at one of these x. The point a guess asks at stays hidden until they answer." })),
+			("hidden", json!({ "type": "boolean", "description": "Held back until they answer; use it for the true line when the plot tests an analogy." })),
 		],
 	);
 	object(

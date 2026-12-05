@@ -12,7 +12,8 @@ use gs_json::Json;
 use super::settings_plugins_sheets::{draw_add_sheet, draw_broken_sheet, draw_empty_sheet, draw_remove_confirm};
 #[cfg(all(test, target_os = "macos"))]
 use crate::derive::settings_agent::SETTINGS_TWO_COL_MIN;
-use crate::derive::settings_agent::{SEGMENTED_MAX, plugin_line, update_for_plugin};
+use crate::derive::settings_agent::SEGMENTED_MAX;
+use crate::derive::settings_plugins::{plugin_line, update_for_plugin};
 use crate::kit::choice::{ChoiceOption, SelectSpec, segmented, select, switch};
 use crate::kit::error_line::error_line;
 use crate::kit::field::field;

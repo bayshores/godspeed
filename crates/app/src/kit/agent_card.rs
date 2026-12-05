@@ -68,14 +68,23 @@ pub(crate) fn draw_agent_card(state: &Entity<AgentSetupState>, foot: Option<AnyE
 
 /// Renders the one-sentence compact agent card shown on Onboarding, Ask, or failed jobs when the agent cannot run.
 pub(crate) fn draw_agent_compact(state: &Entity<AgentSetupState>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let (compact, error, busy, copied) = {
+	let (agent, compact, error, busy, copied) = {
 		let s = state.read(cx);
 		let health = s.health.as_ref();
 		let update = s.update.as_ref().or_else(|| health.and_then(|h| h.update.as_ref()));
-		(compact_card(health, update)?, s.error.clone(), s.busy, s.copied)
+		(s.current_agent(), compact_card(health, update)?, s.error.clone(), s.busy, s.copied)
 	};
+	let other = if agent == FolderAgent::Claude { FolderAgent::Codex } else { FolderAgent::Claude };
 	let row = compact.row;
+	let switch_state = state.clone();
+	let mut switch_btn = keys::quiet(PAGE, "compact-switch", format!("Use {}", agent_label(other)), cx);
+	if busy {
+		switch_btn = switch_btn.opacity(0.6);
+	} else {
+		switch_btn = switch_btn.on_click(move |_, _, cx| switch_state.update(cx, |s, cx| s.pick_agent(other, cx)));
+	}
 	let keys_row = draw_row_keys(state, "compact", &row.keys, busy, cx);
+	let actions = h_flex().flex_none().items_center().gap(px(8.)).children(keys_row).child(switch_btn);
 	let signing_el = row.signing.map(|panel| draw_signing_panel(state, "compact", panel, busy, window, cx));
 	let cmd_el = row.run_command.map(|cmd| draw_run_command(state, "compact", cmd, copied, cx));
 	let tokens = &cx.look().tokens;
@@ -98,7 +107,7 @@ pub(crate) fn draw_agent_compact(state: &Entity<AgentSetupState>, window: &mut W
 					.justify_between()
 					.gap(px(12.))
 					.child(div().flex_1().min_w_0().child(Words::new(compact.sentence, Role::Body, tokens.text.one).named(PAGE, "compact-sentence").wraps()))
-					.children(keys_row),
+					.child(actions),
 			)
 			.children(tip_el)
 			.children(signing_el)

@@ -39,7 +39,8 @@ async fn a_talk_chat_opens_on_where_you_left_off_and_answers_with_godspeed_s_too
 	assert!(opens(&fx)[0]["systemPrompt"].str_or_empty().contains(TALK_KEY));
 	let opened = opens(&fx);
 	let tools: Vec<&str> = opened[0]["tools"].items().iter().filter_map(|t| t["name"].as_str()).collect();
-	assert_eq!(tools.len(), 26, "godspeed's data tools: {tools:?}");
+	assert_eq!(tools.len(), 24, "godspeed's data tools without a vault: {tools:?}");
+	assert!(!tools.contains(&"search_vault") && !tools.contains(&"write_vault_note"), "vault tools omitted when no vault is configured");
 	let sends = fx.sends();
 	assert!(sends[0].starts_with("## Where you left off"), "{}", sends[0]);
 	assert!(sends[0].contains("Make a space for botany"));

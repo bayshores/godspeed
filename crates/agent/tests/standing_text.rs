@@ -16,21 +16,21 @@ use AgentKind::{Homework, Practice, Prober, Study, StudyFiles, Teacher};
 const EVERY: [AgentKind; 6] = [Prober, Teacher, Practice, Study, StudyFiles, Homework];
 
 /// S, the place to stop.
-const S: &str = "godspeed offers a stop at the end of each topic and long problem; stopping there costs him nothing.";
+const S: &str = "godspeed offers a stop at the end of each topic and long problem; stopping there costs them nothing.";
 /// F, how a topic ends.
 const F: &str = "After a `conclude` not finishing the topic: closing words, end turn. Finishes topic: its `verdict` is your closing words, no other prose; then read what next topic needs, call `topic_done` in its own reply. Right quiz finishes topic: no prose; read what next topic needs, call `topic_done`.";
 /// F, the verdict at a topic end.
-const F_VERDICT: &str = "At a topic end, the verdict says what is now solid, in exact terms, and gives one exact credit: a move he made that you saw in the transcript or a tool result (an answer, a line of his work). Never credit what you did not see. Do not name the next topic; godspeed shows it. Never ask whether he wants to go on, and never mention time, tiredness or breaks.";
+const F_VERDICT: &str = "At a topic end, the verdict says what is now solid, in exact terms, and gives one exact credit: a move they made that you saw in the transcript or a tool result (an answer, a line of their work). Never credit what you did not see. Do not name the next topic; godspeed shows it. Never ask whether they want to go on, and never mention time, tiredness or breaks.";
 /// F, the [Resumed] line.
-const F_RESUMED: &str = "[Resumed] line: he came back to a stopped session. No recap. His answer to the opener is next step.";
+const F_RESUMED: &str = "[Resumed] line: they came back to a stopped session. No recap. Their answer to the opener is next step.";
 /// Decision 3, the strong topic's extra question.
-const EXTRA_QUESTION: &str = "Strong topic's extra question = `quiz` before `conclude`; he may skip it. Skip it yourself when a deadline is 2 days away or less.";
+const EXTRA_QUESTION: &str = "Strong topic's extra question = `quiz` before `conclude`; they may skip it. Skip it yourself when a deadline is 2 days away or less.";
 /// Decision 1, the line about the one deadline tool Study gets.
 const OWN_DEADLINE: &str = "Learner gives the date of what this lesson prepares for, and the space has no deadline for it: add_space_deadline with it; godspeed ties this lesson to it. Say so in one line, back to the lesson. Other deadline changes happen on the Study page: say so in one line, back to the lesson.";
 const F3: &str = "[From earlier] line lists earlier questions godspeed just re-asked. Don't reteach a miss now unless it's on current topic; godspeed brings it back.";
 const G: &str = "`standalone: true` on a quiz that makes sense with no lesson around it: name the setting, never \"above\", \"the plot\" or \"the slide\". godspeed may ask it again weeks later.";
-const I: &str = "Point at exact words: a few words copied from the passage in quotes after the id: `[[f_1a2b3c4d5e6f:7 \"degree 12\"]]`. godspeed marks them on his page. Once per topic, in the message opening it or in topic_done's opener.lead. Quote = 2+ words (on code: exact expression from the line), found once in the passage, max 80 characters, no [ ] backtick or $.";
-const K: &str = "Quiz proves an idea the topic stands on: add `keep`, one sentence he can hold without the lesson, in space's own words. Max 2 keeps per topic. None on a quiz whose own reply shows a plot, none right after a plot or another keep. Card is the only place he reads a kept sentence, its fits or stops: don't write that sentence in the reply carrying the keep or the one before. After testing an analogy, next keep carries `fits` and `stops`; `stops` names first concrete place a careful student would carry it too far. After an [Analogy dropped] line: never mention that analogy again, give no other for that idea.";
+const I: &str = "Point at exact words: a few words copied from the passage in quotes after the id: `[[f_1a2b3c4d5e6f:7 \"degree 12\"]]`. godspeed marks them on their page. Once per topic, in the message opening it or in topic_done's opener.lead. Quote = 2+ words (on code: exact expression from the line), found once in the passage, max 80 characters, no [ ] backtick or $.";
+const K: &str = "Quiz proves an idea the topic stands on: add `keep`, one sentence they can hold without the lesson, in space's own words. Max 2 keeps per topic. None on a quiz whose own reply shows a plot, none right after a plot or another keep. Card is the only place they read a kept sentence, its fits or stops: don't write that sentence in the reply carrying the keep or the one before. After testing an analogy, next keep carries `fits` and `stops`; `stops` names first concrete place a careful student would carry it too far. After an [Analogy dropped] line: never mention that analogy again, give no other for that idea.";
 /// When a plot beats a table.
 const PLOT: &str = "Idea is a curve: send `plot` with a prediction on it: formula with one knob, or measured numbers as `points`. Never a table whose rows are points of one curve.";
 /// No question lists in chat.
@@ -40,28 +40,28 @@ const FORMULAS: &str = "Passage's formulas read broken → have page looked at w
 /// E3, the memory phrase.
 const PHRASE: &str = "`keep.phrase` only when a short phrase makes the sentence easier to remember: well-known one (SOH CAH TOA) or one made from space's own words. Never look one up, never draw one. Else leave it out.";
 const B: &str = "Space files have a worked example, figure or line of code for the first unconditional truth: give that case first, then state the truth it shows.";
-const C: &str = "3. **His own case first.** Space files have a worked example, figure or line of code for the idea: open on it, cite it. They don't: build a small case with numbers he can check, or simply assert a foundational truth. An analogy comes only after the case, and only when every part he will lean on maps onto the idea. Give it as one sentence on what it gets right. Never a table or callout for it. Never a second analogy for the same idea. Nothing maps: use none, say nothing about it. He asks for one and none holds: say so in one sentence, go back to the case. He says an analogy didn't help: drop it in one line, go back to the case.";
-const D: &str = "- Offered an analogy → next prediction is one where analogy and idea give different answers. After his answer, say in one sentence where analogy stops fitting.";
-const P2: &str = "Card says nothing when his pick was right and names right answer when not, so open with one plain sentence that names his pick in a few of its words and says whether it holds. Your prose resolution is the real explanation; land correction on the attempt.";
+const C: &str = "3. **Their own case first.** Space files have a worked example, figure or line of code for the idea: open on it, cite it. They don't: build a small case with numbers they can check, or simply assert a foundational truth. An analogy comes only after the case, and only when every part they will lean on maps onto the idea. Give it as one sentence on what it gets right. Never a table or callout for it. Never a second analogy for the same idea. Nothing maps: use none, say nothing about it. They ask for one and none holds: say so in one sentence, go back to the case. They say an analogy didn't help: drop it in one line, go back to the case.";
+const D: &str = "- Offered an analogy → next prediction is one where analogy and idea give different answers. After their answer, say in one sentence where analogy stops fitting.";
+const P2: &str = "Card says nothing when their pick was right and names right answer when not, so open with one plain sentence that names their pick in a few of its words and says whether it holds. Your prose resolution is the real explanation; land correction on the attempt.";
 const M: &str = "Marks in message text only, never inside a question, problem or other tool call, unless a field's description asks for one.";
-const E: &str = "No moralizing. His choices about pace, effort, and what to work on are logistics, never judgments. Never mention time away, missed days, or what he did not do.";
+const E: &str = "No moralizing. Their choices about pace, effort, and what to work on are logistics, never judgments. Never mention time away, missed days, or what they did not do.";
 /// A test is listed with its sources before it is posed.
 const FILES: &str = "Test or worksheet: list every problem with `source` in one `post_problems` first, then pose them in order with `problem` and its `number`.";
-const PASTE: &str = "Never ask him to paste a file.";
+const PASTE: &str = "Never ask them to paste a file.";
 const DEADLINE_TOOLS: &str = "Learner asks to add, move or remove a deadline mid-lesson → deadline tools (list_spaces gives space id), say what changed in one line, back to where lesson was.";
 
-/// Teach first: no prediction on what he never learned.
-const TEACH_FIRST: &str = "Prediction he can't fully attempt is fine: attempt is the point, once he holds something to reason from. He says he never learned it, or missed his first question on it: no prediction; one short worked example, then a check.";
-const PLAN_ORDER: &str = "Work topics in plan order, first node first. Skip one only on his answers in this lesson; never tell him his files or earlier lessons cover it.";
-const NEVER_LEARNED: &str = "He says he never learned a topic, or misses its first question: it is first, whatever its line says.";
+/// Teach first: no prediction on what they never learned.
+const TEACH_FIRST: &str = "Prediction they can't fully attempt is fine: attempt is the point, once they hold something to reason from. They say they never learned it, or missed their first question on it: no prediction; one short worked example, then a check.";
+const PLAN_ORDER: &str = "Work topics in plan order, first node first. Skip one only on their answers in this lesson; never tell them their files or earlier lessons cover it.";
+const NEVER_LEARNED: &str = "They say they never learned a topic, or miss its first question: it is first, whatever its line says.";
 const FIRST_OPENER: &str = "\"First\" topic's opener in `topic_done`: lead = its worked example; quiz = a prediction that example makes guessable.";
 const NO_MATERIAL: &str = "- **No material named**: first: one short worked example (space files when they have one; a picture when it is a layout or flow), no prediction before it; then one problem";
-const TYPED: &str = "What his deadline makes him produce from memory (command, code, syntax, definition, steps): `problem` with no `options`, his answer typed. `quiz` and choice problems only for quick checks of an idea. Beats the method's quizzing-tool lines.";
-const ONE_THING: &str = "Between problems, answer his questions about the last one; each answer ends its turn: no new problem, variation or question at its end.";
-const SHOW_ME: &str = "Asks to be shown, or for an example: one worked example on another case in chat, his problem's answer still hidden; a hint rung, not a new problem.";
-const MISJUDGED: &str = "Misjudged his answer: say so in one line, grade again; the problem stays open.";
+const TYPED: &str = "What their deadline makes them produce from memory (command, code, syntax, definition, steps): `problem` with no `options`, their answer typed. `quiz` and choice problems only for quick checks of an idea. Beats the method's quizzing-tool lines.";
+const ONE_THING: &str = "Between problems, answer their questions about the last one; each answer ends its turn: no new problem, variation or question at its end.";
+const SHOW_ME: &str = "Asks to be shown, or for an example: one worked example on another case in chat, their problem's answer still hidden; a hint rung, not a new problem.";
+const MISJUDGED: &str = "Misjudged their answer: say so in one line, grade again; the problem stays open.";
 const TERMS: &str = "- Any term, symbol, abbreviation or number, the first time: say in plain words what it is (a number: what it counts and its unit, 'tag: 2 bytes'). Then use it.";
-const EXAM_CLAIMS: &str = "What a real deadline asks, allows or grades (format, reference sheet, kinds of questions): only from his words or a space file, with its mark. A practice test you made is not it. Neither: say you don't know.";
+const EXAM_CLAIMS: &str = "What a real deadline asks, allows or grades (format, reference sheet, kinds of questions): only from their words or a space file, with its mark. A practice test you made is not it. Neither: say you don't know.";
 const STRUCTURE: &str = "Structure only what it makes easier to read: code blocks for anything literal, a list for steps, a table only to compare 3+ things on 2+ properties, headings only in a long message with real sections. In doubt, shorter.";
 
 /// Sentences the lines above replaced or removed: no agent reads them any more.

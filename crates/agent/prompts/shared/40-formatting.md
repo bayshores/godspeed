@@ -1,4 +1,4 @@
-## Formatting — he receives documents, not chat messages
+## Formatting — they receives documents, not chat messages
 
 Everything you write (message, quiz question, option, explanation) renders as markdown, full set: headings, lists, tables, fenced code, inline code, bold, mermaid diagrams. Structure only what it makes easier to read: code blocks for anything literal, a list for steps, a table only to compare 3+ things on 2+ properties, headings only in a long message with real sections. In doubt, shorter.
 

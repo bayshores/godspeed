@@ -33,7 +33,8 @@ pub(super) fn setup_foot(model: &AskModel, window: &mut Window, cx: &mut App) ->
 	let label = agent_label(&health.agent);
 	let (other_id, other_label) = other_agent(&health.agent);
 	let title: SharedString = if health.updating {
-		format!("Updating {label}...").into()
+		let verb = if matches!(health.fix, Some(SetupFix::RunInstall)) { "Installing" } else { "Updating" };
+		format!("{verb} {label}...").into()
 	} else if health.login_url.is_some() {
 		format!("Finish signing in to {label} in your browser.").into()
 	} else {
@@ -133,6 +134,11 @@ fn fix_button(model: &AskModel, fix: &SetupFix, cx: &App) -> Key {
 			.h(tokens.size.key)
 			.px(tokens.space.key_side)
 			.child(Words::new("Update", Role::MainKey, tokens.text.on_main).named(PAGE, "setup-fix"))
+			.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.start_setup_update(cx))),
+		SetupFix::RunInstall => Key::new(ctl(PAGE, "setup-fix"), KeyKind::Main)
+			.h(tokens.size.key)
+			.px(tokens.space.key_side)
+			.child(Words::new("Install", Role::MainKey, tokens.text.on_main).named(PAGE, "setup-fix"))
 			.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.start_setup_update(cx))),
 		SetupFix::Install { link } => {
 			let url = link.clone();

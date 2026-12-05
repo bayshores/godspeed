@@ -2,6 +2,7 @@
 
 pub mod space;
 pub mod fn_tool;
+mod grade;
 pub mod graph;
 pub mod heal;
 pub mod homework;

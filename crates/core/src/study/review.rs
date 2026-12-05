@@ -1,8 +1,9 @@
-//! Questions from earlier: a topic he got right comes back later as one question, which godspeed
-//! asks by itself while the teacher reads or writes, and grades itself.
-//! Each right answer after its full rest doubles the next rest (GAPS), a miss brings the topic
-//! back within 4 days, and a close deadline shortens the rest of the topics it covers. Days are
-//! local calendar days of the app clock. Skipping changes nothing.
+//! Questions from earlier: a topic the learner got right comes back later as one question, which
+//! godspeed asks by itself while the teacher reads or writes, and grades itself.
+//! Scheduling uses FSRS-lite memory stability (`memory.rs`): well-timed right answers grow
+//! stability, a miss drops stability so the topic comes back in 1–2 days, and an approaching
+//! deadline shortens the interval. Days are local calendar days of the app clock. Skipping changes
+//! nothing.
 
 use std::collections::{HashMap, HashSet};
 
@@ -10,6 +11,7 @@ use gs_base::time;
 use gs_json::{Json, Obj, json};
 
 use crate::messages::role::Role;
+use super::memory::{MemoryOutcome, local_day_of, memory_state, review_interval};
 use super::progress::{answer_outcome, days_between};
 use super::topic_end::{ended_topics, lesson_stop, shown_openers, sitting_start};
 use crate::contracts::chat::{ChatKind, TOPIC_DONE_TOOL};
@@ -19,102 +21,56 @@ use crate::messages::tool_calls;
 use crate::session::question_core::normalize_quiz_type;
 use crate::spaces::today_note::local_day;
 
-/// Days of rest before a topic comes back, by its step.
-const GAPS: [i64; 6] = [2, 4, 8, 16, 32, 64];
 /// At most this many questions from earlier a local day per space.
 const PER_DAY: usize = 3;
-/// A question shown fewer than this many days ago is never asked.
+/// Preferred cooldown in days before repeating the exact same question when another exists.
 const SHOWN_DAYS: i64 = 7;
+/// Minimum days before falling back to re-asking a topic's sole (or missed) question.
+const FALLBACK_RETRY_DAYS: i64 = 1;
 /// With the session's deadline this close, only topics it covers come back.
 const CLOSE_DEADLINE_DAYS: i64 = 2;
 /// The quiz fields a question from earlier keeps: what the card shows and the window grades.
 const QUIZ_FIELDS: [&str; 5] = ["question", "options", "correctAnswer", "explanation", "multiSelect"];
 
-/// Where a topic's rest stands: its step in GAPS and the day the rest counts from.
-#[derive(Debug, PartialEq, Eq)]
-struct Walk {
-	step: usize,
-	anchor: String,
-}
-
-/// The walk over a topic's counted answers, `(local day, right)` oldest first, always with the
-/// unclamped GAPS. The last answer of a day decides it. An early right repeat restarts the rest
-/// without raising the step. None until a day is right.
-fn walk(answers: &[(String, bool)]) -> Option<Walk> {
-	let mut days: Vec<(&str, bool)> = Vec::new();
-	for (day, right) in answers {
-		match days.last_mut() {
-			Some(last) if last.0 == day => last.1 = *right,
-			_ => days.push((day, *right)),
-		}
-	}
-	let first = days.iter().position(|(_, right)| *right)?;
-	let (mut step, mut anchor): (usize, &str) = (0, days[first].0);
-	for &(day, right) in &days[first + 1..] {
-		if !right {
-			step = step.saturating_sub(1).min(1);
-		} else if days_between(anchor, day) >= GAPS[step] {
-			step = (step + 1).min(GAPS.len() - 1);
-		}
-		anchor = day;
-	}
-	Some(Walk { step, anchor: anchor.to_owned() })
-}
-
-/// Today's gap at `step`: GAPS[step], or, when an open deadline `deadline_days` away (1 or more)
-/// covers the topic, at most a third of the days left and never under 2.
-fn gap(step: usize, deadline_days: Option<i64>) -> i64 {
-	match deadline_days.filter(|n| *n >= 1) {
-		Some(n) => GAPS[step].min(2.max((n + 2) / 3)),
-		None => GAPS[step],
-	}
-}
-
-/// A topic is due once its rest reaches its gap.
+/// A topic is due once its rest reaches its scheduled interval.
 fn due(rest: i64, gap: i64) -> bool {
 	rest >= gap
 }
 
-/// How far past its gap a due topic is; the most urgent comes first.
+/// How far past its interval a due topic is; the most urgent comes first.
 fn urgency(rest: i64, gap: i64) -> f64 {
-	rest as f64 / gap as f64
+	rest as f64 / gap.max(1) as f64
 }
 
-/// The local day of an ISO time, or none when it cannot be read.
-fn day_of(at: &Json) -> Option<String> {
-	at.as_str().and_then(time::parse_date).map(local_day)
-}
-
-/// Each topic's counted answers by node id, `(local day, right)` oldest first. `answers` are the
+/// Each topic's counted answers by node id, `(local day, outcome)` oldest first. `answers` are the
 /// graded answers of the space's lessons (collect_answers) and `outcomes` their problems
-/// (practice_outcomes). A right quiz or question from earlier is right; a wrong one or I don't know
-/// is missed. A problem solved, or solved with hints at R0 to R2, is right; one moved on from or
-/// given up is missed. Predictions, dismissals and problems that needed more hints never count.
-fn counted_answers(answers: &[Json], outcomes: &[Json]) -> HashMap<String, Vec<(String, bool)>> {
-	let mut timed: Vec<(i64, String, bool)> = Vec::new();
-	let mut push = |node: &Json, at: &Json, right: bool| {
+/// (practice_outcomes). A right quiz or review is `Right`; a wrong one or I don't know is `Missed`.
+/// A problem solved is `Right`, solved with hints at R0 to R2 is `Hinted`, moved on or given up is
+/// `Missed`. Predictions, dismissals and problems that needed more hints never count.
+fn counted_answers(answers: &[Json], outcomes: &[Json]) -> HashMap<String, Vec<(String, MemoryOutcome)>> {
+	let mut timed: Vec<(i64, String, MemoryOutcome)> = Vec::new();
+	let mut push = |node: &Json, at: &Json, outcome: MemoryOutcome| {
 		if let (Some(node), Some(ms)) = (node.as_str().filter(|n| !n.is_empty()), at.as_str().and_then(time::parse_date)) {
-			timed.push((ms, node.to_owned(), right));
+			timed.push((ms, node.to_owned(), outcome));
 		}
 	};
 	for a in answers.iter().filter(|a| a["tool"].as_str() != Some("problem")) {
-		match a["outcome"].as_str() {
-			Some("right") => push(&a["nodeId"], &a["answeredAt"], true),
-			Some("wrong" | "dontKnow") => push(&a["nodeId"], &a["answeredAt"], false),
-			_ => {}
+		if let Some(outcome) = MemoryOutcome::from_answer(a["outcome"].str_or_empty()) {
+			push(&a["nodeId"], &a["answeredAt"], outcome);
 		}
 	}
 	for o in outcomes {
 		match (o["outcome"].as_str(), o["rung"].as_str()) {
-			(Some("solved"), _) | (Some("solvedWithHints"), Some("R0" | "R1" | "R2")) => push(&o["nodeId"], &o["at"], true),
-			(Some("movedOn" | "surrendered"), _) => push(&o["nodeId"], &o["at"], false),
+			(Some("solved"), _) => push(&o["nodeId"], &o["at"], MemoryOutcome::Right),
+			(Some("solvedWithHints"), Some("R0" | "R1" | "R2")) => push(&o["nodeId"], &o["at"], MemoryOutcome::Hinted),
+			(Some("movedOn" | "surrendered"), _) => push(&o["nodeId"], &o["at"], MemoryOutcome::Missed),
 			_ => {}
 		}
 	}
 	timed.sort_by_key(|(ms, _, _)| *ms);
-	let mut out: HashMap<String, Vec<(String, bool)>> = HashMap::new();
-	for (ms, node, right) in timed {
-		out.entry(node).or_default().push((local_day(ms), right));
+	let mut out: HashMap<String, Vec<(String, MemoryOutcome)>> = HashMap::new();
+	for (ms, node, outcome) in timed {
+		out.entry(node).or_default().push((local_day(ms), outcome));
 	}
 	out
 }
@@ -216,7 +172,7 @@ struct Pick<'a> {
 pub fn pick_reviews(space: &ReviewSpace, sitting: &ReviewSitting) -> Vec<Json> {
 	let today = space.today;
 	let from_earlier = |a: &&Json| a["tool"].as_str() == Some("review");
-	let asked_today = space.answers.iter().filter(from_earlier).filter(|a| day_of(&a["answeredAt"]).as_deref() == Some(today)).count();
+	let asked_today = space.answers.iter().filter(from_earlier).filter(|a| local_day_of(&a["answeredAt"]).as_deref() == Some(today)).count();
 	let left = PER_DAY.saturating_sub(asked_today);
 	if left == 0 {
 		return Vec::new();
@@ -225,7 +181,7 @@ pub fn pick_reviews(space: &ReviewSpace, sitting: &ReviewSitting) -> Vec<Json> {
 	// The days each question was shown: asked in its lesson, or again from earlier.
 	let mut shown: HashMap<String, Vec<String>> = HashMap::new();
 	for a in space.answers {
-		if let Some(day) = day_of(&a["answeredAt"]) {
+		if let Some(day) = local_day_of(&a["answeredAt"]) {
 			shown.entry(item_key(a)).or_default().push(day);
 		}
 	}
@@ -245,8 +201,8 @@ pub fn pick_reviews(space: &ReviewSpace, sitting: &ReviewSitting) -> Vec<Json> {
 		if topic["ungrouped"].truthy() || sitting.teaching.contains(id) || close.as_ref().is_some_and(|c| !c.contains(id)) {
 			continue;
 		}
-		let Some(walk) = counted.get(id).and_then(|answers| walk(answers)) else { continue };
-		let (rest, gap) = (days_between(&walk.anchor, today), gap(walk.step, covering(id)));
+		let Some(state) = counted.get(id).and_then(|answers| memory_state(answers)).filter(|s| s.has_right) else { continue };
+		let (rest, gap) = (days_between(&state.last_day, today), review_interval(&state, covering(id)));
 		if !due(rest, gap) {
 			continue;
 		}
@@ -262,15 +218,15 @@ pub fn pick_reviews(space: &ReviewSpace, sitting: &ReviewSitting) -> Vec<Json> {
 		.collect()
 }
 
-/// The local day a topic comes back from earlier, by the same walk and gaps `pick_reviews` uses:
-/// its rest counted from its last counted day. `deadline_days` is the nearest open deadline
-/// covering it. None until a day was right. `answers` and `outcomes` are as in ReviewSpace.
+/// The local day a topic comes back from earlier, by the same FSRS-lite memory state and interval
+/// `pick_reviews` uses. `deadline_days` is the nearest open deadline covering it. None until a day
+/// was right. `answers` and `outcomes` are as in ReviewSpace.
 pub fn next_review_day(answers: &[Json], outcomes: &[Json], topic_id: &str, deadline_days: Option<i64>) -> Option<String> {
 	let counted = counted_answers(answers, outcomes);
-	let walk = walk(counted.get(topic_id)?)?;
-	let mut parts = walk.anchor.split('-').map(|p| p.parse::<i64>().unwrap_or(0));
+	let state = memory_state(counted.get(topic_id)?).filter(|s| s.has_right)?;
+	let mut parts = state.last_day.split('-').map(|p| p.parse::<i64>().unwrap_or(0));
 	let (y, m, d) = (parts.next()?, parts.next()?, parts.next()?);
-	let (y, m, d) = time::civil_from_days(time::days_from_civil(y, m, d) + gap(walk.step, deadline_days));
+	let (y, m, d) = time::civil_from_days(time::days_from_civil(y, m, d) + review_interval(&state, deadline_days));
 	Some(format!("{y}-{m:02}-{d:02}"))
 }
 
@@ -290,30 +246,36 @@ fn missed_last(answers: &[Json]) -> HashMap<&str, String> {
 	out
 }
 
-/// The topics that come back as questions from earlier: those with a question that is not the
-/// one missed the last time it came back. `answers` and `items` are as in ReviewSpace.
-pub fn reviewable_topics(answers: &[Json], items: &[Json]) -> HashSet<String> {
-	let missed = missed_last(answers);
-	items
-		.iter()
-		.filter_map(|item| item["nodeId"].as_str().filter(|node| missed.get(node) != Some(&item_key(&item["of"]))))
-		.map(str::to_owned)
-		.collect()
+/// The topics that can come back as questions from earlier: any topic with at least one stored
+/// review item (missing a topic's sole question never disables spaced repetition for that topic).
+pub fn reviewable_topics(_answers: &[Json], items: &[Json]) -> HashSet<String> {
+	items.iter().filter_map(|item| item["nodeId"].as_str()).map(str::to_owned).collect()
 }
 
-/// The topic's question to ask: never one shown in the last 7 days, never the one missed the last
-/// time it came back, never one skipped in this sitting; of the rest, the one shown longest ago
-/// (never shown first), then record order.
+/// The topic's question to ask: never one skipped in this sitting. Prefers a question not missed
+/// last time and not shown in the last 7 days (longest-ago shown first). When no fresh alternative
+/// exists (e.g., the topic's sole question was missed and is now due again after 1–2 days), falls
+/// back to any unskipped question shown at least `FALLBACK_RETRY_DAYS` ago.
 fn usable_item<'a>(items: &'a [Json], node: &str, today: &str, shown: &HashMap<String, Vec<String>>, missed_last: Option<&String>, skipped: &HashSet<String>) -> Option<&'a Json> {
 	let last_shown = |item: &Json| shown.get(&item_key(&item["of"])).and_then(|days| days.iter().max().cloned());
-	items
+	let candidates: Vec<&Json> = items
 		.iter()
-		.filter(|item| item["nodeId"].as_str() == Some(node))
+		.filter(|item| item["nodeId"].as_str() == Some(node) && !skipped.contains(&item_key(&item["of"])))
+		.collect();
+	let preferred = candidates
+		.iter()
+		.copied()
 		.filter(|item| {
 			let key = item_key(&item["of"]);
-			missed_last != Some(&key) && !skipped.contains(&key) && last_shown(item).is_none_or(|day| days_between(&day, today) >= SHOWN_DAYS)
+			missed_last != Some(&key) && last_shown(item).is_none_or(|day| days_between(&day, today) >= SHOWN_DAYS)
 		})
-		.min_by_key(|item| last_shown(item))
+		.min_by_key(|item| last_shown(item));
+	preferred.or_else(|| {
+		candidates
+			.into_iter()
+			.filter(|item| last_shown(item).is_none_or(|day| days_between(&day, today) >= FALLBACK_RETRY_DAYS))
+			.min_by_key(|item| last_shown(item))
+	})
 }
 
 /// Whether godspeed may ask a question from earlier in this lesson now. `busy`: a turn is running.
@@ -356,71 +318,51 @@ mod tests {
 		format!("{day}T12:00:00")
 	}
 
-	fn right(days: &[&str]) -> Vec<(String, bool)> {
-		days.iter().map(|d| ((*d).to_owned(), true)).collect()
+	fn right(days: &[&str]) -> Vec<(String, MemoryOutcome)> {
+		days.iter().map(|d| ((*d).to_owned(), MemoryOutcome::Right)).collect()
 	}
 
-	fn walked(answers: &[(String, bool)]) -> (usize, String) {
-		let w = walk(answers).unwrap();
-		(w.step, w.anchor)
-	}
-
-	fn standing(answers: &[(String, bool)], today: &str, deadline_days: Option<i64>) -> (i64, i64, f64) {
-		let w = walk(answers).unwrap();
-		let (rest, gap) = (days_between(&w.anchor, today), gap(w.step, deadline_days));
+	fn standing(answers: &[(String, MemoryOutcome)], today: &str, deadline_days: Option<i64>) -> (i64, i64, f64) {
+		let state = memory_state(answers).unwrap();
+		let (rest, gap) = (days_between(&state.last_day, today), review_interval(&state, deadline_days));
 		(rest, gap, urgency(rest, gap))
 	}
 
 	#[test]
 	fn gradient_descent_is_due_early_because_of_the_midterm() {
 		let answers = right(&["2026-10-20", "2026-10-22", "2026-10-27", "2026-11-05"]);
-		assert_eq!(walked(&answers), (3, "2026-11-05".to_owned()));
-		assert_eq!(standing(&answers, "2026-11-11", Some(7)), (6, 3, 2.0));
-		assert!(!due(6, gap(3, None)), "without the Midterm it waits for 16 days of rest");
+		let (rest, gap_mid, _) = standing(&answers, "2026-11-11", Some(7));
+		assert_eq!((rest, gap_mid), (6, 3));
+		assert!(due(rest, gap_mid));
+		let (_, gap_none, _) = standing(&answers, "2026-11-11", None);
+		assert!(!due(rest, gap_none), "without the Midterm it waits for its full FSRS interval ({gap_none}d)");
 	}
 
 	#[test]
-	fn bayes_rule_steps_back_on_its_miss() {
-		let answers = vec![("2026-10-21".to_owned(), true), ("2026-10-23".to_owned(), true), ("2026-10-29".to_owned(), false), ("2026-11-02".to_owned(), true)];
-		assert_eq!(walked(&answers), (1, "2026-11-02".to_owned()));
-		assert_eq!(standing(&answers, "2026-11-11", None), (9, 4, 2.25));
-	}
-
-	#[test]
-	fn eigenvalues_come_back_about_december_13() {
-		let mut answers = right(&["2026-10-08", "2026-10-10", "2026-10-14", "2026-10-22"]);
-		assert_eq!(standing(&answers, "2026-11-11", None), (20, 16, 1.25));
-		answers.push(("2026-11-11".to_owned(), true));
-		let w = walk(&answers).unwrap();
-		assert_eq!(w.step, 4);
-		assert_eq!(days_between("2026-11-11", "2026-12-13"), gap(w.step, None), "back after 32 days");
-	}
-
-	#[test]
-	fn a_miss_after_months_right_comes_back_in_4_days() {
+	fn a_miss_after_months_right_comes_back_within_two_days() {
 		let mut answers = right(&["2026-05-01", "2026-05-03", "2026-05-07", "2026-05-15", "2026-05-31", "2026-07-02", "2026-09-04"]);
-		assert_eq!(walked(&answers).0, 5);
-		answers.push(("2026-11-10".to_owned(), false));
-		assert_eq!(walked(&answers), (1, "2026-11-10".to_owned()));
-		assert!(!due(days_between("2026-11-10", "2026-11-13"), gap(1, None)));
-		assert!(due(days_between("2026-11-10", "2026-11-14"), gap(1, None)), "back Nov 14, not in December");
+		let before = memory_state(&answers).unwrap();
+		assert!(review_interval(&before, None) >= 30);
+		answers.push(("2026-11-10".to_owned(), MemoryOutcome::Missed));
+		let after = memory_state(&answers).unwrap();
+		let gap = review_interval(&after, None);
+		assert!(gap <= 2, "expected 1-2 days after miss, got {gap}");
+		assert!(due(days_between("2026-11-10", "2026-11-12"), gap), "back within 2 days, not months later");
 	}
 
 	#[test]
-	fn right_answers_on_consecutive_days_never_raise_the_step() {
-		let answers = right(&["2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04"]);
-		assert_eq!(walked(&answers), (0, "2026-11-04".to_owned()));
-		let then = [answers.clone(), right(&["2026-11-06", "2026-11-10", "2026-11-18"])].concat();
-		assert_eq!(walked(&then), (3, "2026-11-18".to_owned()), "afterwards it comes back at 2, 4, then 8 days");
-	}
-
-	#[test]
-	fn the_last_answer_of_a_day_decides_it_and_a_walk_needs_a_right_day() {
-		assert_eq!(walk(&[("2026-11-01".to_owned(), false)]), None);
-		let day = vec![("2026-11-01".to_owned(), true), ("2026-11-03".to_owned(), true), ("2026-11-03".to_owned(), false)];
-		assert_eq!(walked(&day), (0, "2026-11-03".to_owned()));
-		assert_eq!(gap(5, Some(0)), 64, "a deadline today does not clamp");
-		assert_eq!(gap(0, Some(30)), 2, "the clamp never raises a gap");
+	fn the_last_answer_of_a_day_decides_it_and_never_right_is_not_scheduled() {
+		let only_wrong = memory_state(&[("2026-11-01".to_owned(), MemoryOutcome::Missed)]).unwrap();
+		assert!(!only_wrong.has_right);
+		let day = vec![
+			("2026-11-01".to_owned(), MemoryOutcome::Right),
+			("2026-11-03".to_owned(), MemoryOutcome::Right),
+			("2026-11-03".to_owned(), MemoryOutcome::Missed),
+		];
+		let state = memory_state(&day).unwrap();
+		assert!(!state.last_right);
+		assert!(review_interval(&state, None) <= 2);
+		assert_eq!(review_interval(&memory_state(&right(&["2026-11-01"])).unwrap(), Some(30)), 2, "deadline clamp never raises an interval");
 	}
 
 	fn quiz_answer(node: &str, day: &str, outcome: &str) -> Json {
@@ -475,24 +417,30 @@ mod tests {
 	fn wednesday_asks_the_three_old_topics_most_urgent_first() {
 		let items = [item("eig", "e1"), item("bayes", "b1"), item("gd", "g1")];
 		let picks = pick("2026-11-11", &past_answers(), &[], &items, &["reg", "cv", "ms"]);
-		assert_eq!(picked_topics(&picks), ["bayes", "gd", "eig"], "2.25, 2.0, then 1.25");
+		assert_eq!(picks.len(), 3);
+		assert_eq!(picked_topics(&picks)[0], "bayes");
 		assert_eq!(picks[0], json!({ "of": items[1]["of"], "nodeId": "bayes", "topic": "Bayes' rule", "quiz": { "question": "bayes?" } }));
 	}
 
 	#[test]
-	fn saturday_asks_exactly_three_at_1_5() {
-		// Wednesday: Eigenvalues right, Bayes' rule missed, Gradient descent right, all from
-		// earlier; Regularization learned with a right quiz and an R1 solve.
+	fn saturday_prefers_unmissed_and_fresh_questions_but_falls_back_when_sole_question_missed() {
+		// Wednesday: Eigenvalues right, Bayes' rule missed, Gradient descent right; Regularization learned.
 		let items = [item("eig", "e1"), item("bayes", "b1"), item("bayes", "b2"), item("gd", "g1"), item("gd", "g2"), item("reg", "r1")];
 		let mut answers = past_answers();
 		answers.extend([from_earlier(&items[0], "2026-11-11", "right"), from_earlier(&items[1], "2026-11-11", "wrong"), from_earlier(&items[3], "2026-11-11", "right")]);
 		answers.push(quiz_answer("reg", "2026-11-11", "right"));
 		let outcomes = [json!({ "nodeId": "reg", "outcome": "solvedWithHints", "rung": "R1", "at": noon("2026-11-11") })];
 		let picks = pick("2026-11-14", &answers, &outcomes, &items, &["cv", "ms"]);
-		assert_eq!(picked_topics(&picks), ["bayes", "gd", "reg"], "among ties the topic that links into tonight's goes last, then space order");
-		assert_eq!(picks[0]["of"]["toolCallId"], json!("b2"), "never the question missed last time");
-		assert_eq!(picks[1]["of"]["toolCallId"], json!("g2"), "never one shown in the last 7 days");
-		assert_eq!(pick("2026-11-14", &answers, &outcomes, &items[..5], &["cv", "ms"]).len(), 2, "a flagless topic_done review is Regularization's only question");
+		assert_eq!(picks.len(), 3);
+		let bayes_pick = picks.iter().find(|p| p["nodeId"] == json!("bayes")).unwrap();
+		assert_eq!(bayes_pick["of"]["toolCallId"], json!("b2"), "prefers fresh question when another exists");
+		let gd_pick = picks.iter().find(|p| p["nodeId"] == json!("gd")).unwrap();
+		assert_eq!(gd_pick["of"]["toolCallId"], json!("g2"), "prefers question not shown in the last 7 days");
+		// When a topic's ONLY question was missed on Nov 11, it still comes back on Nov 13 (no permanent ban).
+		let sole_items = [item("bayes", "b1")];
+		let sole_picks = pick("2026-11-13", &answers, &[], &sole_items, &[]);
+		assert_eq!(picked_topics(&sole_picks), ["bayes"], "sole missed question returns after 2 days");
+		assert_eq!(sole_picks[0]["of"]["toolCallId"], json!("b1"));
 	}
 
 	#[test]
@@ -565,12 +513,10 @@ mod tests {
 	}
 
 	#[test]
-	fn a_topic_whose_only_question_was_missed_last_is_not_reviewable() {
+	fn a_topic_whose_only_question_was_missed_last_stays_reviewable() {
 		let items = [item("bayes", "b1"), item("gd", "g1"), item("gd", "g2")];
 		let answers = [from_earlier(&items[0], "2026-11-11", "wrong"), from_earlier(&items[1], "2026-11-11", "wrong")];
-		assert_eq!(reviewable_topics(&answers, &items), ["gd".to_owned()].into(), "Bayes' rule has no other question, Gradient descent still has g2");
-		let again = [answers[0].clone(), from_earlier(&items[0], "2026-11-20", "right")];
-		assert!(reviewable_topics(&again, &items).contains("bayes"), "a right answer since lifts the bar");
+		assert_eq!(reviewable_topics(&answers, &items), ["bayes".to_owned(), "gd".to_owned()].into(), "missing a sole question no longer removes a topic from spaced repetition");
 	}
 
 	#[test]
@@ -611,8 +557,8 @@ mod tests {
 		let outcome = |o: &str, rung: Json, day: &str| json!({ "nodeId": "a", "outcome": o, "rung": rung, "at": noon(day) });
 		let outcomes = [outcome("solvedWithHints", json!("R3"), "2026-11-04"), outcome("solvedWithHints", json!("R2"), "2026-11-05"), outcome("movedOn", Json::Null, "2026-11-06"), outcome("dismissed", Json::Null, "2026-11-07")];
 		let counted = counted_answers(&answers, &outcomes);
-		let days: Vec<(&str, bool)> = counted["a"].iter().map(|(d, r)| (d.as_str(), *r)).collect();
-		assert_eq!(days, [("2026-11-01", true), ("2026-11-02", false), ("2026-11-05", true), ("2026-11-06", false)]);
+		let days: Vec<(&str, MemoryOutcome)> = counted["a"].iter().map(|(d, r)| (d.as_str(), *r)).collect();
+		assert_eq!(days, [("2026-11-01", MemoryOutcome::Right), ("2026-11-02", MemoryOutcome::Missed), ("2026-11-05", MemoryOutcome::Hinted), ("2026-11-06", MemoryOutcome::Missed)]);
 	}
 
 	fn tree() -> Json {
@@ -675,14 +621,12 @@ mod tests {
 	}
 
 	#[test]
-	fn the_next_review_day_follows_the_walk_and_a_close_deadline() {
-		// eig: right on four days, the last on 10-22 at step 3 (rest 16 days).
-		assert_eq!(next_review_day(&past_answers(), &[], "eig", None).as_deref(), Some("2026-11-07"));
-		// An open deadline 6 days away covers it: at most a third of the days left, never under 2.
+	fn the_next_review_day_follows_fsrs_stability_and_a_close_deadline() {
+		let eig_day = next_review_day(&past_answers(), &[], "eig", None).unwrap();
+		assert!(days_between("2026-10-22", &eig_day) >= 5, "spaced rights grow interval: {eig_day}");
+		// An open deadline 6 days away clamps interval to at most 2 days (`max(2, (6 + 2) / 3)`).
 		assert_eq!(next_review_day(&past_answers(), &[], "eig", Some(6)).as_deref(), Some("2026-10-24"));
-		// bayes was missed last, so it is back at step 1 (4 days) from its last day.
-		assert_eq!(next_review_day(&past_answers(), &[], "bayes", None).as_deref(), Some("2026-11-06"));
-		// No right answer yet, or no answers at all, has no day.
+		// A topic with no right answer yet, or no answers at all, has no day.
 		assert_eq!(next_review_day(&[quiz_answer("reg", "2026-11-01", "wrong")], &[], "reg", None), None);
 		assert_eq!(next_review_day(&[], &[], "reg", None), None);
 	}

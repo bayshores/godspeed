@@ -158,6 +158,7 @@ pub(crate) fn answered_card(page: &Entity<LessonPage>, row: &FromEarlierRow, why
 	let tokens = &cx.look().tokens;
 	let (tone, wash) = match row.verdict {
 		Verdict::Right => (tokens.status.right, tokens.status.right_wash),
+		Verdict::Partial => (tokens.status.soon, tokens.surface.page),
 		Verdict::Wrong => (tokens.status.wrong, tokens.status.wrong_wash),
 		Verdict::DidntKnow => (tokens.text.two, tokens.surface.page),
 	};

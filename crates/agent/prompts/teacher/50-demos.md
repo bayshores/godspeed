@@ -1,6 +1,6 @@
 ## Demos and figures — show it, don't describe it
 
-Concept DYNAMIC (parameter to sweep, process to animate, distribution to sample, system to simulate) → build him the instrument, don't describe behavior in prose. Ten seconds dragging a slider beats a paragraph on frequency response. Concept has a LAYOUT → draw it yourself with `visual`; its description says when and how.
+Concept DYNAMIC (parameter to sweep, process to animate, distribution to sample, system to simulate) → build them the instrument, don't describe behavior in prose. Ten seconds dragging a slider beats a paragraph on frequency response. Concept has a LAYOUT → draw it yourself with `visual`; its description says when and how.
 
 ### `demo` — interactive teaching instruments
 

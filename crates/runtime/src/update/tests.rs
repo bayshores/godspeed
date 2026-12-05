@@ -3,7 +3,6 @@
 //! version in a file the update rewrites. No test starts a real agent, npm or Homebrew.
 
 use super::*;
-use crate::process::NO_CLAUDE;
 use crate::stand_ins::Programs;
 
 /// The command, each line it printed, and how it ended.
@@ -102,10 +101,36 @@ async fn codex_installed_another_way_is_left_to_the_learner_with_the_command() {
 }
 
 #[tokio::test]
-async fn an_update_is_refused_for_the_learners_own_command_a_missing_agent_and_the_stand_in() {
+async fn an_update_is_refused_for_the_learners_own_command_and_the_stand_in() {
 	let programs = claude("update-refusals", "exit 0");
 	let refused = |update: Result<Update, String>| update.err().unwrap();
 	assert_eq!(refused(programs.claude_runtime(Some("my-claude")).update().await), OWN_COMMAND);
-	assert_eq!(refused(Programs::new("update-missing").claude_runtime(None).update().await), NO_CLAUDE);
 	assert_eq!(refused(crate::fake::FakeAgent::new(Vec::new()).runtime().update().await), "the stand-in agent has no update");
+}
+
+#[tokio::test]
+async fn a_missing_agent_installs_with_its_official_command_or_returns_the_command() {
+	let empty = Programs::new("install-unknown");
+	let bare_env = std::sync::Arc::new(AgentEnv::fixed(vec![(OsString::from("PATH"), empty.0.clone().into_os_string())]));
+	let bare_claude = Runtime::claude(bare_env, empty.helper(), None);
+	assert!(matches!(bare_claude.update().await, Ok(Update::Unknown { command: CLAUDE_INSTALL_UNIX })));
+
+	let programs = Programs::new("install-claude");
+	let dir = programs.0.display().to_string();
+	let programs = programs
+		.add("curl", "echo 'Downloading Claude Code...'; cat <<'EOF'\n#!/bin/sh\necho '2.1.340 (Claude Code)'\nEOF\n")
+		.add("bash", &format!("cat > '{dir}/claude' && chmod +x '{dir}/claude' && echo 'Installed Claude Code'\n"));
+	let (command, lines, ended) = ran(programs.claude_runtime(None).update().await).await;
+	assert_eq!((command, ended), (CLAUDE_INSTALL_UNIX, Ok(())));
+	assert!(lines.iter().any(|l| l.contains("Installed Claude Code")), "{lines:?}");
+
+	let codex_dir = Programs::new("install-codex");
+	let cdir = codex_dir.0.display().to_string();
+	let codex_dir = codex_dir.add(
+		"brew",
+		&format!("echo \"$*\" >> '{cdir}/asked'; printf '#!/bin/sh\\necho \"codex-cli 0.170.0\"\\n' > '{cdir}/codex'; chmod +x '{cdir}/codex'; echo 'Installed codex'\n"),
+	);
+	let (command, _, ended) = ran(codex_dir.codex_runtime(None).update().await).await;
+	assert_eq!((command, ended), (CODEX_BREW_INSTALL, Ok(())));
+	assert_eq!(asked(&codex_dir), "install codex\n");
 }

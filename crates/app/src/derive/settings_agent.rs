@@ -1,4 +1,4 @@
-//! Pure view models for agent setup (the agent card and Ask's setup card), Teaching, and Plugins.
+//! Pure view models for agent setup (the agent card and Ask's setup card) and Teaching.
 
 use std::collections::HashMap;
 
@@ -10,7 +10,6 @@ use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, Obj, json};
 
 use crate::records::settings_agent::{AgentFailure, AgentHealthView, AgentLoginState, AgentUpdateState, PromptSegmentRecord};
-use crate::records::settings_plugins::{InstalledPluginRecord, InstalledPluginState, ListedPluginRecord};
 
 /// A choice of this many options or fewer sits side by side; more open as a select list.
 pub(crate) const SEGMENTED_MAX: usize = 4;
@@ -126,8 +125,19 @@ fn apply_version_failed(row: &mut CardRow, f: &AgentFailure, update: Option<&Age
 	let open = |label: &'static str| f.link.clone().map_or_else(Vec::new, |href| vec![RowKey::Open { label, href }]);
 	match f.problem.as_str() {
 		"notInstalled" => {
-			row.fact = Some("Not installed".to_owned());
-			row.keys = open("Get it");
+			if let Some(u) = update.filter(|u| u.state == "failed") {
+				row.fact = Some("Install didn't finish".to_owned());
+				row.tip = u.line.clone();
+				let mut keys = vec![RowKey::Update { label: "Try again" }];
+				keys.extend(open("Guide"));
+				row.keys = keys;
+				row.run_command = Some(u.command.clone());
+			} else {
+				row.fact = Some("Not installed".to_owned());
+				let mut keys = vec![RowKey::Update { label: "Install" }];
+				keys.extend(open("Guide"));
+				row.keys = keys;
+			}
 		}
 		"tooOld" => {
 			if let Some(u) = update.filter(|u| u.state == "failed") {
@@ -176,11 +186,11 @@ fn apply_account_failed(row: &mut CardRow, f: &AgentFailure, login: Option<&Agen
 	match f.problem.as_str() {
 		"signedOut" => row.keys = vec![RowKey::Login { label: "Log in" }],
 		"billsByUse" => {
-			row.fact = Some("Console account, billed by use".to_owned());
+			row.fact = Some("Signed in with an API key; godspeed runs on your subscription plan".to_owned());
 			row.keys = vec![RowKey::Login { label: "Log in with your plan" }];
 		}
 		"freeAccount" => {
-			row.fact = Some(format!("Free account; teaching needs {PAID_PLANS}"));
+			row.fact = Some(format!("Free plan; teaching needs {PAID_PLANS}"));
 			row.keys = f.link.clone().map_or_else(Vec::new, |href| vec![RowKey::Open { label: "See plans", href }]);
 		}
 		_ => {
@@ -215,13 +225,16 @@ pub(crate) fn card_rows(health: Option<&AgentHealthView>, update: Option<&AgentU
 	}
 	let installed = h.checks.iter().find(|c| c.check == "installed");
 	let version_fail = failure_of(h, is_version_check);
-	let version_row = if update.is_some_and(|u| u.state == "running") {
+	let version_row = if let Some(u) = update.filter(|u| u.state == "running") {
 		let mut row = CardRow::bare("version", "Version", RowMark::Busy);
-		row.fact = Some("Updating".to_owned());
+		let installing = version_fail.as_ref().is_some_and(|f| f.problem == "notInstalled");
+		row.fact = Some(if installing { "Installing" } else { "Updating" }.to_owned());
+		row.tip = u.line.clone();
 		row
-	} else if update.is_some_and(|u| u.state == "done") && version_fail.as_ref().is_some_and(|f| f.problem == "tooOld") {
+	} else if update.is_some_and(|u| u.state == "done") && version_fail.as_ref().is_some_and(|f| matches!(f.problem.as_str(), "tooOld" | "notInstalled")) {
 		let mut row = CardRow::bare("version", "Version", RowMark::Busy);
-		row.fact = Some("Updated".to_owned());
+		let installing = version_fail.as_ref().is_some_and(|f| f.problem == "notInstalled");
+		row.fact = Some(if installing { "Installed" } else { "Updated" }.to_owned());
 		row
 	} else if let Some(f) = &version_fail {
 		let mut row = CardRow::bare("version", "Version", RowMark::Need);
@@ -299,6 +312,7 @@ pub(crate) fn compact_card(health: Option<&AgentHealthView>, update: Option<&Age
 pub(crate) enum SetupFix {
 	SignIn,
 	Update,
+	RunInstall,
 	Install { link: SharedString },
 	Recheck,
 }
@@ -342,20 +356,24 @@ impl Default for AgentHealthSummary {
 fn setup_failure_copy(label: &str, fail: &AgentFailure) -> (String, Option<String>, SetupFix) {
 	let install_or_recheck = || fail.link.as_deref().map_or(SetupFix::Recheck, |link| SetupFix::Install { link: SharedString::from(link.to_owned()) });
 	match fail.problem.as_str() {
-		"notInstalled" => (format!("{label} isn't installed."), fail.reason.clone(), install_or_recheck()),
+		"notInstalled" => (
+			format!("{label} isn't installed yet."),
+			fail.reason.clone().or_else(|| Some(format!("godspeed can install {label} for you, or you can switch to the other agent."))),
+			SetupFix::RunInstall,
+		),
 		"noNode" => (
 			"Node.js needs an update.".to_owned(),
 			fail.needs.as_ref().map(|n| format!("Needs Node.js {n} or newer.")).or_else(|| fail.reason.clone()),
 			install_or_recheck(),
 		),
 		"tooOld" => (format!("{label} needs an update."), fail.needs.as_ref().map(|n| format!("Version {n} or newer is required.")), SetupFix::Update),
-		"signedOut" => (format!("Sign in to {label} to ask."), fail.reason.clone(), SetupFix::SignIn),
+		"signedOut" => (format!("Sign in to {label} to start."), fail.reason.clone(), SetupFix::SignIn),
 		"billsByUse" => (
 			format!("{label} is signed in with pay-per-use billing."),
-			fail.reason.clone().or_else(|| Some("Sign in with a subscription plan to avoid per-use API billing.".to_owned())),
+			fail.reason.clone().or_else(|| Some("Sign in with your subscription plan instead of an API key.".to_owned())),
 			SetupFix::SignIn,
 		),
-		"freeAccount" => (format!("{label} needs a paid plan."), fail.reason.clone(), install_or_recheck()),
+		"freeAccount" => (format!("{label} needs {PAID_PLANS}."), fail.reason.clone(), install_or_recheck()),
 		"noHelper" => ("godspeed needs to be reinstalled.".to_owned(), fail.reason.clone(), install_or_recheck()),
 		_ => (format!("{label} isn't ready."), fail.reason.clone(), SetupFix::Recheck),
 	}
@@ -560,49 +578,6 @@ pub(crate) fn comma_number(n: u64) -> String {
 	out
 }
 
-// ─── Plugins model ───────────────────────────────────────────────────────────
-
-fn join_words(words: &[String]) -> String {
-	match words.len() {
-		0 => String::new(),
-		1 => words[0].clone(),
-		n => format!("{} and {}", words[..n - 1].join(", "), words[n - 1]),
-	}
-}
-
-/// What godspeed states about a plugin from its manifest ("Uses Quigley and the space's facts.").
-pub(crate) fn plugin_facts(network: &[String], uses: &[String], agent_name: &str) -> String {
-	let mut parts = Vec::new();
-	if uses.iter().any(|u| u == "agent") {
-		parts.push(agent_name.to_owned());
-	}
-	if uses.iter().any(|u| u == "space") {
-		parts.push("the space's facts".to_owned());
-	}
-	parts.extend(network.iter().cloned());
-	if parts.is_empty() { String::new() } else { format!("Uses {}.", join_words(&parts)) }
-}
-
-/// The description line under a plugin's name: its sentence followed by godspeed's facts.
-pub(crate) fn plugin_line(description: &str, network: &[String], uses: &[String], agent_name: &str) -> String {
-	let trimmed = description.trim();
-	let about = if trimmed.ends_with(['.', '!', '?']) { trimmed.to_owned() } else { format!("{trimmed}.") };
-	let facts = plugin_facts(network, uses, agent_name);
-	if facts.is_empty() { about } else { format!("{about} {facts}") }
-}
-
-/// Listed plugins that are not yet installed, in catalog order.
-pub(crate) fn addable_plugins<'a>(listed: &'a [ListedPluginRecord], installed: &[InstalledPluginRecord]) -> Vec<&'a ListedPluginRecord> {
-	listed.iter().filter(|entry| !installed.iter().any(|p| p.id == entry.id)).collect()
-}
-
-/// Returns the catalog entry if an installed plugin came from the catalog and a newer tag/repo/path exists.
-pub(crate) fn update_for_plugin<'a>(plugin: &InstalledPluginRecord, listed: &'a [ListedPluginRecord]) -> Option<&'a ListedPluginRecord> {
-	let InstalledPluginState::Loaded(loaded) = &plugin.state else { return None };
-	let source = loaded.source.as_ref()?;
-	listed.iter().find(|e| e.id == plugin.id && (e.repo != source.repo || e.tag != source.tag || e.path != source.path))
-}
-
 /// Extracts saved-by-agent rule timestamps indexed by `(area_id, rule_text)`.
 pub(crate) fn saved_rule_times_map(raw: &[Json]) -> HashMap<(String, String), String> {
 	let mut map = HashMap::new();
@@ -620,7 +595,6 @@ mod tests {
 
 	use super::*;
 	use crate::records::settings_agent::AgentCheckRow;
-	use crate::records::settings_plugins::{LoadedPlugin, PluginSourceRecord};
 
 	#[test]
 	fn agent_card_rows_cover_checking_ready_failed_and_login_waiting() {
@@ -658,8 +632,18 @@ mod tests {
 		let mut free_health = ready_health.clone();
 		free_health.checks[1].state = "failed".to_owned();
 		free_health.failing = Some(AgentFailure { check: "loggedIn".to_owned(), problem: "freeAccount".to_owned(), reason: None, needs: None, link: None });
-		assert_eq!(card_rows(Some(&free_health), None)[1].fact.as_deref(), Some("Free account; teaching needs Pro, Max or Ultra"));
+		assert_eq!(card_rows(Some(&free_health), None)[1].fact.as_deref(), Some("Free plan; teaching needs Pro, Max or Ultra"));
 		assert_eq!(compact_card(Some(&free_health), None).map(|card| card.sentence).as_deref(), Some("Claude Code needs Pro, Max or Ultra."));
+
+		let mut missing_health = ready_health.clone();
+		missing_health.checks[0].state = "failed".to_owned();
+		missing_health.failing = Some(AgentFailure { check: "installed".to_owned(), problem: "notInstalled".to_owned(), reason: None, needs: None, link: Some("https://claude.ai".to_owned()) });
+		let missing_rows = card_rows(Some(&missing_health), None);
+		assert!(matches!(missing_rows[0].keys.first(), Some(RowKey::Update { label: "Install" })));
+		let installing = AgentUpdateState { state: "running".to_owned(), line: Some("Downloading...".to_owned()), command: "curl -fsSL https://claude.ai/install.sh | bash".to_owned() };
+		let busy_rows = card_rows(Some(&missing_health), Some(&installing));
+		assert_eq!(busy_rows[0].fact.as_deref(), Some("Installing"));
+		assert_eq!(busy_rows[0].tip.as_deref(), Some("Downloading..."));
 	}
 
 	#[test]
@@ -681,7 +665,7 @@ mod tests {
 			None,
 		);
 		assert!(!not_signed_in.askable);
-		assert_eq!(not_signed_in.title.as_deref(), Some("Sign in to Claude Code to ask."));
+		assert_eq!(not_signed_in.title.as_deref(), Some("Sign in to Claude Code to start."));
 		assert_eq!(not_signed_in.fix, Some(SetupFix::SignIn));
 
 		let no_node = agent_health_summary(
@@ -721,6 +705,18 @@ mod tests {
 			None,
 		);
 		assert_eq!(free.fix, Some(SetupFix::Install { link: SharedString::from("https://claude.ai/upgrade") }));
+
+		let missing = agent_health_summary(
+			&parse_health_view(&json!({
+				"agent": "claude",
+				"checking": false,
+				"failing": { "check": "installed", "problem": "notInstalled", "reason": null, "needs": null, "link": "https://claude.ai" },
+				"login": null,
+				"update": null
+			})),
+			None,
+		);
+		assert_eq!(missing.fix, Some(SetupFix::RunInstall));
 	}
 
 	#[test]
@@ -732,35 +728,5 @@ mod tests {
 		assert_eq!(stringify(&rules_patch("voice", &[])), r#"{"rules":{"voice":null}}"#);
 		assert_eq!(tavily_usage_line(Some(1000)), "of 1,000 searches used this month");
 		assert!(add_rule_line(&["Short.".to_owned()], "Short.").is_err());
-	}
-
-	#[test]
-	fn plugin_line_addable_and_update_detection_match_spec() {
-		assert_eq!(
-			plugin_line("Flashcards for spaced review", &["anki.example".to_owned()], &["agent".to_owned(), "space".to_owned()], "Quigley"),
-			"Flashcards for spaced review. Uses Quigley, the space's facts and anki.example."
-		);
-		let installed = vec![InstalledPluginRecord {
-			id: "cards".to_owned(),
-			folder: "/tmp/cards".to_owned(),
-			state: InstalledPluginState::Loaded(Box::new(LoadedPlugin {
-				name: "Cards".to_owned(),
-				description: "Cards".to_owned(),
-				version: "1.0.0".to_owned(),
-				author: "Team".to_owned(),
-				network: Vec::new(),
-				uses: Vec::new(),
-				enabled: true,
-				values: HashMap::new(),
-				settings: Vec::new(),
-				source: Some(PluginSourceRecord { repo: "org/cards".to_owned(), tag: "v1.0.0".to_owned(), path: None }),
-			})),
-		}];
-		let listed = vec![
-			ListedPluginRecord { id: "cards".to_owned(), repo: "org/cards".to_owned(), tag: "v1.1.0".to_owned(), path: None, name: "Cards".to_owned(), description: "Cards".to_owned(), network: Vec::new(), uses: Vec::new() },
-			ListedPluginRecord { id: "quiz".to_owned(), repo: "org/quiz".to_owned(), tag: "v1.0.0".to_owned(), path: None, name: "Quiz".to_owned(), description: "Quiz".to_owned(), network: Vec::new(), uses: Vec::new() },
-		];
-		assert_eq!(addable_plugins(&listed, &installed).len(), 1);
-		assert!(update_for_plugin(&installed[0], &listed).is_some());
 	}
 }
