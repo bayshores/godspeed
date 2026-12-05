@@ -2,6 +2,7 @@
 //! requests behind it. Each message in a sheet's chat is one background request to the learner's
 //! agent; one request at a time per sheet, and each change goes out as "cheat-sheet-changed".
 
+mod approve;
 mod cheat_sheet_pdf;
 mod context;
 mod files;

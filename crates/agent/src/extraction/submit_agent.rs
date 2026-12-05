@@ -117,12 +117,18 @@ fn reminder(tool_name: &str) -> String {
 	format!("You have not called {tool_name} yet. Call it now; it is the only way your work reaches godspeed.")
 }
 
+/// What the agent reads when it hit its call limit before submitting.
+fn limit_reminder(tool_name: &str) -> String {
+	format!("You reached the step limit without calling {tool_name}. Stop other work and call {tool_name} now with your best result.")
+}
+
 /// Runs the agent until it makes one valid submit, and returns the (filled) value.
 pub(crate) async fn run_submit_agent(agent: &dyn JobAgent, opts: SubmitAgentOptions) -> Result<Json, RunError> {
 	let submitted = Arc::new(Mutex::new(None));
 	let noticed = Arc::new(AtomicBool::new(false));
 	let notice_call = usize::from(opts.notice.is_some());
-	let reminder = reminder(&opts.tool_name);
+	let normal_reminder = reminder(&opts.tool_name);
+	let capped_reminder = limit_reminder(&opts.tool_name);
 	let submit = SubmitTool { name: opts.tool_name, description: opts.tool_description, parameters: opts.parameters, fill: opts.fill, validate: opts.validate, notice: opts.notice, noticed, submitted: submitted.clone() };
 	let mut tools = opts.lookups;
 	tools.push(Arc::new(submit));
@@ -131,9 +137,78 @@ pub(crate) async fn run_submit_agent(agent: &dyn JobAgent, opts: SubmitAgentOpti
 	run.max_calls += notice_call;
 	run.follow_up = Some(Box::new({
 		let submitted = submitted.clone();
-		move |_: &str| submitted.lock().is_none().then(|| vec![Part::Text(reminder)])
+		move |_: &str, capped: bool| {
+			let text = if capped { capped_reminder } else { normal_reminder };
+			submitted.lock().is_none().then(|| vec![Part::Text(text)])
+		}
 	}));
 	run_subagent(agent, tools, run).await?;
 	let value = submitted.lock().take();
 	value.ok_or(RunError::Failed(opts.never_submitted))
+}
+
+#[cfg(test)]
+mod tests {
+	use gs_json::json;
+	use gs_runtime::Usage;
+	use gs_runtime::fake::FakeStep;
+
+	use super::*;
+	use crate::subagents::test_support::{says, stand_in, tool};
+
+	const USED: Usage = Usage { input: 50, cached: 10, output: 5 };
+
+	fn options(max_calls: usize) -> SubmitAgentOptions {
+		let mut opts = SubmitAgentOptions::new(
+			"send_answer",
+			"Send the answer.",
+			json!({ "type": "object", "required": ["answer"], "properties": { "answer": { "type": "string" } } }),
+			"Answer the prompt.".to_owned(),
+			Json::from("Go."),
+			"never answered",
+		);
+		opts.run.max_calls = max_calls;
+		opts
+	}
+
+	#[tokio::test]
+	async fn hitting_the_call_limit_sends_one_final_reminder_to_submit() {
+		let (agent, fake) = stand_in(vec![
+			vec![
+				FakeStep::Usage(USED),
+				FakeStep::OwnTool { name: "Bash".to_owned(), input: json!({ "command": "pdflatex sheet.tex" }) },
+				FakeStep::Usage(USED),
+				FakeStep::OwnTool { name: "Bash".to_owned(), input: json!({ "command": "pdfinfo sheet.pdf" }) },
+				FakeStep::Usage(USED),
+				says("still working"),
+			],
+			vec![FakeStep::Usage(USED), tool("send_answer", json!({ "answer": "ready" }))],
+		]);
+		let value = run_submit_agent(agent.as_ref(), options(2)).await.unwrap();
+		assert_eq!(value, json!({ "answer": "ready" }));
+		let sends: Vec<String> = fake.sent().iter().filter(|m| m["type"].as_str() == Some("send")).map(|m| m["content"][0]["text"].str_or_empty().to_owned()).collect();
+		assert_eq!(sends.len(), 2);
+		assert!(sends[1].contains("reached the step limit") && sends[1].contains("send_answer"));
+	}
+
+	#[tokio::test]
+	async fn finishing_at_the_call_limit_still_has_room_for_the_reminder_turn() {
+		let (agent, fake) = stand_in(vec![
+			vec![FakeStep::Usage(USED), says("I forgot to submit.")],
+			vec![FakeStep::Usage(USED), tool("send_answer", json!({ "answer": "submitted" }))],
+		]);
+		let value = run_submit_agent(agent.as_ref(), options(1)).await.unwrap();
+		assert_eq!(value, json!({ "answer": "submitted" }));
+		let sends: Vec<String> = fake.sent().iter().filter(|m| m["type"].as_str() == Some("send")).map(|m| m["content"][0]["text"].str_or_empty().to_owned()).collect();
+		assert_eq!(sends[1], reminder("send_answer"));
+	}
+
+	#[tokio::test]
+	async fn ignoring_the_limit_reminder_fails_cleanly() {
+		let (agent, _) = stand_in(vec![
+			vec![FakeStep::Usage(USED), FakeStep::Usage(USED), says("working")],
+			vec![FakeStep::Usage(USED), says("still no submit")],
+		]);
+		assert_eq!(run_submit_agent(agent.as_ref(), options(1)).await, Err(RunError::Failed("never answered".to_owned())));
+	}
 }

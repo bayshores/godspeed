@@ -24,7 +24,7 @@ const MOCK_QUESTIONS_INSTRUCTIONS: &str = r#"You write one practice run (a mock)
 - Never repeat a question from an earlier mock.
 - kind "code": answer is one function, checked by calling it. Give function_name (one plain name used in both JavaScript and Python), params, 2 to 4 examples. Takes and returns only JSON values (numbers, strings, true/false, null, arrays, objects), behaves the same in both languages. Example's args = JSON array, one item per parameter; expected = JSON value it returns. Work each example out by hand: a wrong one costs the learner the question.
 - kind "text": anything answered in words (explain, design, behavioral question, a choice with its reason).
-- statement, in markdown: what to do, what the function takes and returns, input limits. App shows examples under it: don't repeat them. No hints, no solution.
+- statement, in markdown with $LaTeX$ math: what to do, what the function takes and returns, input limits. Write all math expressions, symbols, equations, vectors and matrices in $...$ (inline) or $$...$$ (display, e.g. \begin{pmatrix}...\end{pmatrix}), never plain ASCII brackets like A = [[4, -2], [1, 1]]. App shows examples under it: don't repeat them. No hints, no solution.
 - No em-dashes."#;
 
 fn questions_schema() -> Json {
@@ -39,7 +39,7 @@ fn questions_schema() -> Json {
 					"required": ["title", "statement", "kind"],
 					"properties": {
 						"title": { "type": "string", "minLength": 1, "description": "A few words." },
-						"statement": { "type": "string", "minLength": 1, "description": "The whole question, in markdown." },
+						"statement": { "type": "string", "minLength": 1, "description": "The whole question, in markdown with $LaTeX$ / $$LaTeX$$ math for formulas, symbols and matrices." },
 						"kind": { "anyOf": [{ "type": "string", "const": "code" }, { "type": "string", "const": "text" }] },
 						"fact_ids": { "type": "array", "items": { "type": "string" }, "description": "The ids of the facts it tests." },
 						"function_name": { "type": "string", "description": "Code questions: the one function to write." },
@@ -69,7 +69,7 @@ const GRADE_MOCK_INSTRUCTIONS: &str = r#"You grade one finished practice run (a 
 - Grade every answered question. Skip the ones marked blank.
 - A code answer: decide whether it is correct for every input the question allows, not only its examples. If you can run code, run it on the edge cases (empty input, one item, repeats, the largest sizes). right: correct, and fast enough for the limits. partly: the idea is right but some inputs fail or it is too slow. wrong: anything else.
 - A written answer: right when it would pass in the real thing, partly when the core is there with real gaps, wrong otherwise.
-- feedback, to the learner as "you", under 120 words, in markdown: what was right, the first thing that breaks it (name an input that fails), and what to fix. Don't write out the full solution: they can go over it with you after.
+- feedback, to the learner as "you", under 120 words, in markdown with $LaTeX$ math: what was right, the first thing that breaks it (name an input that fails), and what to fix. Write all math expressions, symbols and matrices in $...$ or $$...$$, never plain ASCII brackets. Don't write out the full solution: they can go over it with you after.
 - No em-dashes."#;
 
 fn grades_schema() -> Json {
@@ -85,7 +85,7 @@ fn grades_schema() -> Json {
 					"properties": {
 						"question": { "type": "string", "description": "The question's id: \"q1\"." },
 						"verdict": { "anyOf": [{ "type": "string", "const": "right" }, { "type": "string", "const": "partly" }, { "type": "string", "const": "wrong" }] },
-						"feedback": { "type": "string", "minLength": 1, "description": "Under 120 words, markdown." },
+						"feedback": { "type": "string", "minLength": 1, "description": "Under 120 words, in markdown with $LaTeX$ / $$LaTeX$$ math." },
 					},
 				},
 			},
@@ -223,11 +223,13 @@ mod tests {
 	fn the_schemas_are_typebox_shaped() {
 		assert_eq!(
 			gs_json::stringify(&questions_schema()),
-			r#"{"type":"object","required":["questions"],"properties":{"questions":{"type":"array","items":{"type":"object","required":["title","statement","kind"],"properties":{"title":{"type":"string","minLength":1,"description":"A few words."},"statement":{"type":"string","minLength":1,"description":"The whole question, in markdown."},"kind":{"anyOf":[{"type":"string","const":"code"},{"type":"string","const":"text"}]},"fact_ids":{"type":"array","items":{"type":"string"},"description":"The ids of the facts it tests."},"function_name":{"type":"string","description":"Code questions: the one function to write."},"params":{"type":"array","items":{"type":"string"},"description":"Code questions: its parameter names, in order."},"examples":{"type":"array","items":{"type":"object","required":["args","expected"],"properties":{"args":{"type":"string","description":"A JSON array with one item per parameter: \"[[2,7,11,15], 9]\"."},"expected":{"type":"string","description":"The JSON value it returns: \"[0,1]\"."}}},"description":"Code questions: 2 to 4 calls and what each returns."}}},"minItems":1}}}"#
+			r#"{"type":"object","required":["questions"],"properties":{"questions":{"type":"array","items":{"type":"object","required":["title","statement","kind"],"properties":{"title":{"type":"string","minLength":1,"description":"A few words."},"statement":{"type":"string","minLength":1,"description":"The whole question, in markdown with $LaTeX$ / $$LaTeX$$ math for formulas, symbols and matrices."},"kind":{"anyOf":[{"type":"string","const":"code"},{"type":"string","const":"text"}]},"fact_ids":{"type":"array","items":{"type":"string"},"description":"The ids of the facts it tests."},"function_name":{"type":"string","description":"Code questions: the one function to write."},"params":{"type":"array","items":{"type":"string"},"description":"Code questions: its parameter names, in order."},"examples":{"type":"array","items":{"type":"object","required":["args","expected"],"properties":{"args":{"type":"string","description":"A JSON array with one item per parameter: \"[[2,7,11,15], 9]\"."},"expected":{"type":"string","description":"The JSON value it returns: \"[0,1]\"."}}},"description":"Code questions: 2 to 4 calls and what each returns."}}},"minItems":1}}}"#
 		);
 		assert_eq!(
 			gs_json::stringify(&grades_schema()),
-			r#"{"type":"object","required":["grades"],"properties":{"grades":{"type":"array","items":{"type":"object","required":["question","verdict","feedback"],"properties":{"question":{"type":"string","description":"The question's id: \"q1\"."},"verdict":{"anyOf":[{"type":"string","const":"right"},{"type":"string","const":"partly"},{"type":"string","const":"wrong"}]},"feedback":{"type":"string","minLength":1,"description":"Under 120 words, markdown."}}}}}}"#
+			r#"{"type":"object","required":["grades"],"properties":{"grades":{"type":"array","items":{"type":"object","required":["question","verdict","feedback"],"properties":{"question":{"type":"string","description":"The question's id: \"q1\"."},"verdict":{"anyOf":[{"type":"string","const":"right"},{"type":"string","const":"partly"},{"type":"string","const":"wrong"}]},"feedback":{"type":"string","minLength":1,"description":"Under 120 words, in markdown with $LaTeX$ / $$LaTeX$$ math."}}}}}}"#
 		);
+		assert!(MOCK_QUESTIONS_INSTRUCTIONS.contains("$LaTeX$") && MOCK_QUESTIONS_INSTRUCTIONS.contains("$$...$$"));
+		assert!(GRADE_MOCK_INSTRUCTIONS.contains("$LaTeX$") && GRADE_MOCK_INSTRUCTIONS.contains("$$...$$"));
 	}
 }

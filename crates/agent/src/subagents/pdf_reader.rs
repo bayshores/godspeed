@@ -266,7 +266,7 @@ pub(crate) async fn run_pdf_reader_agent(path: &str, question: &str, pdf: &Pdf, 
 	// The gate counts consulted pages, not read ones: a search-only brief is honest.
 	run.follow_up = Some(Box::new({
 		let reader = reader.clone();
-		move |_: &str| reader.read.lock().consulted.is_empty().then(|| vec![Part::Text(UNREAD_FINISH_MESSAGE.to_owned())])
+		move |_: &str, capped: bool| (!capped && reader.read.lock().consulted.is_empty()).then(|| vec![Part::Text(UNREAD_FINISH_MESSAGE.to_owned())])
 	}));
 	let brief = match run_subagent(opts.agent.as_ref(), pdf_tools(&reader, keeping), run).await {
 		Ok(finished) if finished.capped => format!("PDF failed: iteration limit ({MAX_ITERATIONS}) reached without a brief."),

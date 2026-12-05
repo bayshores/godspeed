@@ -135,7 +135,8 @@ async fn a_follow_up_sends_one_more_turn() {
 	let asked = Arc::new(Mutex::new(Vec::new()));
 	job.follow_up = Some(Box::new({
 		let asked = asked.clone();
-		move |text: &str| {
+		move |text: &str, capped: bool| {
+			assert!(!capped);
 			asked.lock().push(text.to_owned());
 			Some(vec![Part::Text("Read a page first.".to_owned())])
 		}
@@ -145,6 +146,23 @@ async fn a_follow_up_sends_one_more_turn() {
 	let sends: Vec<Json> = agent.sent().into_iter().filter(|m| m["type"].as_str() == Some("send")).collect();
 	assert_eq!(sends.len(), 2);
 	assert_eq!(sends[1]["content"][0]["text"].as_str(), Some("Read a page first."));
+}
+
+#[tokio::test]
+async fn a_capped_turn_can_run_one_final_follow_up_turn() {
+	let agent = FakeAgent::new(vec![
+		vec![FakeStep::Usage(USED), text("one"), tool("note"), FakeStep::Usage(USED), text("two"), tool("note")],
+		vec![FakeStep::Usage(USED), text("Final answer."), tool("submit")],
+	]);
+	let mut job = job(1);
+	job.follow_up = Some(Box::new(|_: &str, capped: bool| {
+		assert!(capped);
+		Some(vec![Part::Text("Submit now.".to_owned())])
+	}));
+	assert_eq!(run(&agent, job).await, Ok(Finished { text: "Final answer.".to_owned(), capped: false }));
+	let sends: Vec<Json> = agent.sent().into_iter().filter(|m| m["type"].as_str() == Some("send")).collect();
+	assert_eq!(sends.len(), 2);
+	assert_eq!(sends[1]["content"][0]["text"].as_str(), Some("Submit now."));
 }
 
 #[tokio::test]

@@ -47,8 +47,9 @@ pub type OnToolStart = Arc<dyn Fn(&str, &Json) -> Result<(), String> + Send + Sy
 type OnOwnTool = Arc<dyn Fn(&str, &Json) + Send + Sync>;
 /// The learner's answer to one of the agent's permission questions.
 pub type Approve = Arc<dyn Fn(Ask) -> BoxFuture<'static, Verdict> + Send + Sync>;
-/// Asked once, when the first turn ends, with its last text: input for one more turn, or None.
-pub type FollowUp = Box<dyn FnOnce(&str) -> Option<Vec<Part>> + Send>;
+/// Asked once, when the first turn ends, with its last text and whether it hit `max_calls`:
+/// input for one final turn, or None.
+pub type FollowUp = Box<dyn FnOnce(&str, bool) -> Option<Vec<Part>> + Send>;
 
 /// One job's session: what it opens with and sends, and what hears it run.
 pub struct OneOff {
@@ -109,11 +110,14 @@ pub async fn run_once(runtime: &Runtime, cwd: &Path, job: OneOff) -> Result<Fini
 	loop {
 		session.send(&input).await.map_err(RunError::Failed)?;
 		run.turn(&session).await?;
-		if run.capped {
-			break;
-		}
-		match follow_up.take().and_then(|follow_up| follow_up(&run.text)) {
-			Some(more) => input = more,
+		let was_capped = run.capped;
+		match follow_up.take().and_then(|follow_up| follow_up(&run.text, was_capped)) {
+			Some(more) => {
+				// Give the follow-up turn room for its final model call.
+				run.capped = false;
+				run.job.max_calls = run.job.max_calls.max(run.calls + 1);
+				input = more;
+			}
 			None => break,
 		}
 	}

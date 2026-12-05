@@ -22,6 +22,10 @@ use parking_lot::Mutex;
 use super::job_agent::{JobAgent, Priority};
 use crate::extraction::submit_agent::{SubmitAgentOptions, run_submit_agent};
 
+/// Enough model calls for checking tools, writing LaTeX, compiling twice, inspecting rendered pages,
+/// fixing layout issues, and calling `sheet_reply`.
+const MAX_CALLS: usize = 24;
+
 const CHEAT_SHEET_INSTRUCTIONS: &str = r#"You help a learner with their cheat sheet: notes they may bring into one exam, a real PDF you make in a working folder. These instructions are short to save tokens. Write to the learner in full, plain sentences. Each request = one learner message about it, with the exam, its topics, their mistakes, the sheet's rules and chat so far. Reply with one sheet_reply call.
 
 - A question ("what does pool mean?"): answer in plain words in text, leave the sheet alone. Sheet's wording caused the confusion: also fix the sheet.
@@ -135,7 +139,7 @@ pub async fn reply_on_sheet(agent: &dyn JobAgent, input: SheetRequest) -> Result
 		}
 	}));
 	opts.lookups = input.lookups;
-	opts.run.max_calls = 10;
+	opts.run.max_calls = MAX_CALLS;
 	opts.run.label = format!("Cheat sheet: {}", input.title);
 	// The learner asked for it.
 	opts.run.priority = Priority::Waited;
@@ -217,5 +221,44 @@ mod tests {
 		assert!(schema.starts_with(r#"{"type":"object","required":["text"],"properties":{"text":{"type":"string","minLength":1,"description":"#));
 		assert!(schema.contains(r#""new_rules":{"type":"array","items":{"type":"string","minLength":1,"maxLength":200},"description":"#));
 		assert!(schema.contains("1 to 4 pages."));
+	}
+
+	#[tokio::test]
+	async fn realistic_twelve_step_compile_inspect_and_reply_flow_succeeds() {
+		use gs_runtime::Usage;
+		let used = Usage { input: 200, cached: 100, output: 30 };
+		let own = |name: &str, input: Json| FakeStep::OwnTool { name: name.to_owned(), input };
+		let bash = |cmd: &str| own("Bash", json!({ "command": cmd }));
+		// 12 model calls: which, kpsewhich, Write, pdflatex x2, pdfinfo, pdftoppm, Read x2, Edit, pdflatex, sheet_reply.
+		let steps = vec![
+			FakeStep::Usage(used),
+			bash("which pdflatex pdfinfo pdftoppm"),
+			FakeStep::Usage(used),
+			bash("kpsewhich multicol.sty geometry.sty"),
+			FakeStep::Usage(used),
+			own("Write", json!({ "file_path": "/work/sheet.tex", "content": "\\documentclass{article}" })),
+			FakeStep::Usage(used),
+			bash("pdflatex -interaction=nonstopmode sheet.tex"),
+			FakeStep::Usage(used),
+			bash("pdflatex -interaction=nonstopmode sheet.tex"),
+			FakeStep::Usage(used),
+			bash("pdfinfo sheet.pdf"),
+			FakeStep::Usage(used),
+			bash("pdftoppm -r 60 -png sheet.pdf page"),
+			FakeStep::Usage(used),
+			own("Read", json!({ "file_path": "/work/page-1.png" })),
+			FakeStep::Usage(used),
+			own("Read", json!({ "file_path": "/work/page-2.png" })),
+			FakeStep::Usage(used),
+			own("Edit", json!({ "file_path": "/work/sheet.tex" })),
+			FakeStep::Usage(used),
+			bash("pdflatex -interaction=nonstopmode -jobname=v1 sheet.tex"),
+			FakeStep::Usage(used),
+			tool("sheet_reply", json!({ "text": "Built v1 on two pages.", "pdf_path": "v1.pdf" })),
+		];
+		let (agent, _) = stand_in(vec![steps]);
+		let reply = reply_on_sheet(agent.as_ref(), request(Arc::default())).await.unwrap();
+		assert_eq!(reply.text, "Built v1 on two pages.");
+		assert_eq!(reply.pdf.unwrap().file, "/work/v1.pdf");
 	}
 }

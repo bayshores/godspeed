@@ -16,6 +16,7 @@ use gs_core::study::cheat_sheet::{PROMPT_MAX, cheat_sheet_request_text, current_
 use gs_engine::turn::abort::Abort;
 use gs_json::{Json, json};
 
+use super::approve::approve_sheet;
 use super::cheat_sheet_pdf::take_sheet_pdf;
 use super::context::{Context, Saved, context_for, read_saved, sheet_now};
 use super::files::{files_for_agent, keep_files};
@@ -24,7 +25,6 @@ use super::{BUSY, Failed, NEWER, Running, changed};
 use crate::outcome::{Outcome, Stop, refuse};
 use crate::App;
 use crate::app::open_page::agent_open_page;
-use crate::jobs::asks::{AskedOn, approve_on};
 use crate::jobs::job_agent::job_agent;
 use crate::spaces::citations::check_cites;
 use crate::spaces::space_search::space_search;
@@ -180,7 +180,7 @@ fn start_run(app: &Arc<App>, ctx: &Context, message_id: &str) -> Outcome<()> {
 			Box::pin(async move { take_sheet_pdf(&app, &folder, &path).await })
 		}),
 		folder: folder.path.clone(),
-		approve: approve_on(app, AskedOn::Sheet(id.clone())),
+		approve: approve_sheet(app, id.clone(), folder.path.clone()),
 		signal: abort.clone(),
 	};
 	let answer = Answer { app: app.clone(), space_id: ctx.space_id.clone(), deadline_id: id, message_id: message_id.to_owned(), asked: message["text"].str_or_empty().to_owned() };
