@@ -243,15 +243,13 @@ impl LessonPage {
 			move |page, result, cx| match result.and_then(|r| r) {
 				Ok(moved_space) => {
 					page.space = moved_space.map(SharedString::from);
-					page.panels.picked_sheet_id = None;
-					page.panels.sheet_view = None;
 					if let Some(modal) = &mut page.panels.dialog {
 						modal.busy = false;
 						let _ = window_handle.update(cx, |_, window, cx| modal.open.close(window, cx));
 					}
 					page.feed.update(cx, |feed, cx| feed.read_lessons(cx));
-					page.reload_chat(chat_id.clone(), cx);
-					page.reload_panels(chat_id, cx);
+					page.reload_chat(chat_id, cx);
+					page.reset_space_panels(cx);
 					cx.notify();
 				}
 				Err(why) => {

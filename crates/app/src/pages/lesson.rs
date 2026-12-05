@@ -476,9 +476,13 @@ impl LessonPage {
 		let was_end = matches!(&self.waits, Waits::Nothing(Some(NextKey::DoneForToday)));
 		let prev_done = self.done;
 		let prev_turn = self.in_turn_id().cloned();
+		let prev_space = self.space.clone();
 		self.title = record.title;
-		if record.space_id.is_some() {
+		if self.app.is_some() || record.space_id.is_some() {
 			self.space = record.space_id;
+		}
+		if !first_load && self.space != prev_space {
+			self.reset_space_panels(cx);
 		}
 		self.deadline_id = record.deadline_id;
 		(self.kind, self.teacher_spoke, self.posed_problem) = (record.kind, record.teacher_spoke, record.posed_problem);

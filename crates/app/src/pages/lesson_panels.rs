@@ -403,6 +403,15 @@ impl LessonPage {
 		cx.notify();
 	}
 
+	/// Clears space-scoped panel selections and reloads documents/sheets when the lesson's space changes.
+	pub(super) fn reset_space_panels(&mut self, cx: &mut Context<Self>) {
+		self.panels.picked_sheet_id = None;
+		self.panels.sheet_view = None;
+		if let Some(chat_id) = self.chat_id.clone() {
+			self.reload_panels(chat_id, cx);
+		}
+	}
+
 	/// Closes whichever docked panel is open.
 	pub(crate) fn close_dock(&mut self, cx: &mut Context<Self>) {
 		if self.panels.asked_dock.take().is_some() {
@@ -430,7 +439,7 @@ impl LessonPage {
 	}
 
 	/// Opens a clicked `[[...]]` source mark in the Document panel when a matching PDF exists.
-	pub(super) fn open_source_in_document(&mut self, source: &str, cx: &mut Context<Self>) -> bool {
+	pub(crate) fn open_source_in_document(&mut self, source: &str, cx: &mut Context<Self>) -> bool {
 		let Some((file_name, page_num)) = parse_source_citation(source) else { return false };
 		let (want_display, want_raw) = (display_name(&file_name).to_ascii_lowercase(), file_name.to_ascii_lowercase());
 		let Some(doc) = document_choices(&self.panels.documents).into_iter().find(|doc| {
@@ -442,6 +451,9 @@ impl LessonPage {
 		let (doc_id, aspect) = (doc.id.clone(), doc.aspect.unwrap_or(0.77).clamp(0.4, 2.5));
 		let clamped = doc.pages.map_or(page_num, |max| page_num.min(max).max(1));
 		self.panels.asked_dock = Some(DockPanelKind::Document);
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.close_study_sessions(cx)));
+		}
 		self.panels.picked_doc_id = Some(doc_id);
 		self.panels.doc_page = clamped;
 		let bounds = self.panels.doc_scroll.bounds();

@@ -895,4 +895,12 @@ fn sessions_sidebar_plays_nicely_with_lesson_docks_and_activity() {
 	lesson.press_on("head", "document");
 	assert_eq!(lesson.cx.update(|cx| lesson.page.read(cx).panels.active_dock()), Some(DockPanelKind::Document));
 	assert!(!lesson.shows(ctl("study", "new")), "Opening Document dock should close Sessions rail");
+
+	// 3. Opening a `[[...]]` source citation while Sessions is open closes Sessions and opens Document.
+	lesson.press_on("head", "sessions");
+	assert!(lesson.shows(ctl("study", "new")));
+	assert!(lesson.cx.update(|cx| lesson.page.update(cx, |p, cx| p.open_source_in_document("Lecture 4.pdf, p. 1", cx))));
+	settle(&mut lesson.cx, lesson.window);
+	assert_eq!(lesson.cx.update(|cx| lesson.page.read(cx).panels.active_dock()), Some(DockPanelKind::Document));
+	assert!(!lesson.shows(ctl("study", "new")), "Opening a source citation should close the Sessions rail");
 }
