@@ -111,7 +111,7 @@ describe("the stand-in helper", () => {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
 	});
-	it("calls the tool a seed message in an Ask page chat names, and replies with the tool's answer word for word", async () => {
+	it("calls the tool a seed message in a Study quick chat names, and replies with the tool's answer word for word", async () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "layout-helper-"));
 		const helper = spawn(process.execPath, [path.join(import.meta.dirname, "../../scripts/layout-helper.mjs")], { env: { ...process.env, LAYOUT_HELPER_DIR: dir }, stdio: ["pipe", "pipe", "inherit"] });
 		const lines = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
@@ -124,7 +124,7 @@ describe("the stand-in helper", () => {
 			return message;
 		};
 		try {
-			say({ type: "open", session: "s1", systemPrompt: "The learner talks to you on godspeed's Ask page." });
+			say({ type: "open", session: "s1", systemPrompt: "The learner talks to you on godspeed's Study page." });
 			assert.equal((await next()).type, "opened");
 			say({ type: "send", session: "s1", content: [{ type: "text", text: `${SEED_CALL}${JSON.stringify({ name: "read_space", arguments: { space_id: "spc_1" } })}` }] });
 			const call = await past((message) => message.type === "tool_call");

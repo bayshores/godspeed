@@ -39,9 +39,10 @@ describe("the teacher's question for a date", () => {
 });
 
 describe("the self-test's stand-in teacher", () => {
-	it("tells an Ask page chat by words the chat's prompt holds", () => {
+	it("tells a Study quick chat by words the chat's prompt and helper test both hold", () => {
 		const [key] = strings(read("scripts/layout-helper.mjs"), "TALK_KEY");
 		assert.ok(read("crates/services/src/talk/prompt.rs").includes(key!), `the prompt no longer says "${key}"`);
+		assert.ok(read("tests/desktop/layout-helper.test.ts").includes(key!), `layout-helper.test.ts no longer says "${key}"`);
 	});
 });
 
