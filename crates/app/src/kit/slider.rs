@@ -49,7 +49,7 @@ pub(crate) struct DiscreteSliderSpec {
 	pub(crate) show_ticks: bool,
 	/// Whether the slider takes Tab focus and handles Left/Right/Up/Down/Home/End directly
 	/// (`true` on Settings, `false` inside a keyboard-managed popover where the popover owns keys).
-	pub(crate) focus_cells: bool,
+	pub(crate) focusable: bool,
 	/// Generation counter; bumping it (e.g., on popup reopen) clears drag state and places the
 	/// thumb at rest immediately without sliding from a previous open.
 	pub(crate) reset_gen: u64,
@@ -377,8 +377,11 @@ pub(crate) fn discrete_slider(spec: DiscreteSliderSpec, window: &mut Window, cx:
 		.aria_max_numeric_value(count.saturating_sub(1) as f64)
 		.aria_numeric_value_step(1.)
 		.aria_value(spec.value_text)
-		.when(spec.focus_cells, |el| {
+		.when(spec.focusable, |el| {
 			el.on_key_down(move |event: &KeyDownEvent, window, cx| {
+				if event.keystroke.modifiers.modified() {
+					return;
+				}
 				let next = match event.keystroke.key.as_str() {
 					"left" | "down" => Some(shown_idx.saturating_sub(1)),
 					"right" | "up" => Some((shown_idx + 1).min(count - 1)),
@@ -397,7 +400,7 @@ pub(crate) fn discrete_slider(spec: DiscreteSliderSpec, window: &mut Window, cx:
 		.child(canvas_el)
 		.child(h_flex().size_full().children(stops))
 		.test_support();
-	let slider_el = if spec.focus_cells {
+	let slider_el = if spec.focusable {
 		focus::take(slider_ctl, &slider_id, px(0.), window, cx).into_any_element()
 	} else {
 		slider_ctl.into_any_element()

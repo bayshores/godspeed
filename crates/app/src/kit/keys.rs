@@ -10,7 +10,7 @@ use gpui_kit::base::Selectable;
 use gpui_kit::component::Icon;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, FlexDirection, FocusHandle, Hsla, KeyBinding, Keystroke, MouseButton, Pixels, Role as A11yRole, SharedString, StyleRefinement, TestSupportExt as _, Toggled, Window, div, point, px};
+use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, Hsla, KeyBinding, Keystroke, MouseButton, Pixels, Role as A11yRole, SharedString, StyleRefinement, TestSupportExt as _, Toggled, Window, div, point, px};
 
 use super::key_ranks::{RankInput, animate_key, px_pad, rank_backdrops};
 use super::pixel;
@@ -303,10 +303,10 @@ impl RenderOnce for Key {
 				px_pad(pad.left),
 				px_pad(pad.right),
 				style.flex_direction,
-				style.align_items,
-				style.justify_content,
+				std::mem::take(&mut style.align_items),
+				std::mem::take(&mut style.justify_content),
 				std::mem::take(&mut style.gap),
-				style.flex_wrap,
+				std::mem::take(&mut style.flex_wrap),
 			)
 		};
 		let lead = self.lead.map(|(rest, under)| if shows_own { under } else { rest });
@@ -331,10 +331,10 @@ impl RenderOnce for Key {
 			KeyKind::Quiet => (0., frame.sink),
 			_ => (0., frame.sink),
 		};
-		let mut content = div().relative().flex().flex_grow(1.).min_w_0().left(px(dx)).top(px(dy));
-		if flex_dir == Some(FlexDirection::Column) {
-			content = content.w_full();
-		}
+		// Stretch `content` across `self.base` so fixed-height / `.items_start()` / `.h_full()`
+		// children see the key's full inner box while `content` applies the caller's alignment.
+		self.base = self.base.items_stretch();
+		let mut content = div().relative().flex().flex_grow(1.).min_w_0().min_h_0().left(px(dx)).top(px(dy));
 		{
 			let cs = content.style();
 			cs.flex_direction = flex_dir;

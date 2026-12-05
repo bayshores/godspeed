@@ -13,8 +13,11 @@ use super::{ctl, reg};
 
 /// A key on a figure's bar, `ctl:<page>:<thing>`: an icon and its words in `tone`.
 pub(crate) fn figure_key(page: &str, thing: &str, icon: IconName, words: impl Into<SharedString>, tone: Hsla) -> Key {
+	let words: SharedString = words.into();
 	Key::new(ctl(page, thing), KeyKind::OnRaised)
-		.min_h(px(26.))
+		.aria_label(words.clone())
+		.small()
+		.min_h(px(30.))
 		.px(px(8.))
 		.gap(px(5.))
 		.child(Icon::new(icon).size(px(13.)).text_color(tone))

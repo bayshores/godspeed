@@ -133,6 +133,8 @@ pub(crate) fn constellation_canvas(
 			// The picture is one stop of the Tab order; its keys move between the topics.
 			div()
 				.id(ctl(PAGE, "topics"))
+				.role(gpui_kit::Role::Canvas)
+				.aria_label("Knowledge graph")
 				.size_full()
 				.test_support()
 				.track_focus(&keys)

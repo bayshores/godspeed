@@ -213,7 +213,9 @@ fn lesson_row(model: &ProgressModel, row: &Row, (day_w, more_w, answers_w): (Pix
 
 /// Draws one `14×14 px` outcome square with both color and an unmistakable shape cue so colorblind
 /// learners can tell outcomes apart at a glance: Right = check, Hinted = dash, Wrong = cross,
-/// DontKnow = hollow outlined square.
+/// DontKnow = hollow outlined square. Paints `2 px` quads directly so each glyph keeps `2–3 px`
+/// inner margin inside `14×14` (where integer-scaled `PixelIcon` bitmaps are either `7×5` or flush
+/// `14×10` to the square edges).
 fn outcome_square(outcome: Outcome, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	if outcome == Outcome::DontKnow {

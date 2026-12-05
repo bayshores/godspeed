@@ -310,7 +310,7 @@ fn text_size_block(page: &Entity<SettingsPage>, text_size: f32, window: &mut Win
 			filled,
 			empty,
 			show_ticks: false,
-			focus_cells: true,
+			focusable: true,
 			reset_gen: 0,
 			on_pick: Rc::new(move |idx, _, cx| {
 				if let Some(&stop) = TEXT_SIZES.get(idx) {

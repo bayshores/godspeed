@@ -176,7 +176,6 @@ fn segmented_with(
 	div()
 		.id(ElementId::Name(format!("choice:{id}").into()))
 		.role(A11yRole::RadioGroup)
-		.aria_label(SharedString::from(id.to_owned()))
 		.relative()
 		.p(gap)
 		.flex()

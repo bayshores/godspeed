@@ -201,7 +201,7 @@ fn effort_section(section: EffortSection, window: &mut Window, cx: &mut App) -> 
 			filled: ink,
 			empty: edge,
 			show_ticks: true,
-			focus_cells: false,
+			focusable: false,
 			reset_gen: open_gen,
 			on_pick: Rc::new(move |idx, window, cx| {
 				if let Some(level) = levels.get(idx) {

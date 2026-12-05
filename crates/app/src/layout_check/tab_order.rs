@@ -20,7 +20,7 @@ use crate::pages::{Place, SpacePage};
 /// since a grid of hundreds of squares as Tab stops would make the page's other keys far off; the
 /// studied days and a space's meter on Home only show a tooltip, which the pointer alone opens,
 /// and take no press.
-const TAKE_NO_KEYS: [&str; 3] = [":fact-", "ctl:head:studied", "-meter"];
+pub(super) const TAKE_NO_KEYS: [&str; 3] = [":fact-", "ctl:head:studied", "-meter"];
 
 /// The controls that walk their own parts while they keep the keys, so back-to-back presses in one
 /// are one stop: Tab in the deadline's time field walks its hour and then its minute, as Chrome's

@@ -86,7 +86,7 @@ impl OnboardingPage {
 				&& this.step == OnboardingStep::Teacher
 				&& let Some(frame) = this.frame.upgrade()
 			{
-				frame.update(cx, |frame, _| frame.play_cue(Sound::Connected));
+				cx.defer(move |cx| frame.update(cx, |frame, _| frame.play_cue(Sound::Connected)));
 			}
 			this.was_agent_ready = ready;
 			cx.notify();

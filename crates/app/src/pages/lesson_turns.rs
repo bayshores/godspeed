@@ -51,14 +51,19 @@ impl LessonPage {
 				_ => None,
 			})
 			.collect();
-		frame.update(cx, |frame, _| {
-			for (id, verdict) in graded {
-				if first_load {
-					frame.mark_verdict_seen(id);
-				} else if let Some(cue) = verdict_cue(verdict) {
-					frame.play_verdict_once(id, cue);
+		if graded.is_empty() {
+			return;
+		}
+		cx.defer(move |cx| {
+			frame.update(cx, |frame, _| {
+				for (id, verdict) in graded {
+					if first_load {
+						frame.mark_verdict_seen(id);
+					} else if let Some(cue) = verdict_cue(verdict) {
+						frame.play_verdict_once(id, cue);
+					}
 				}
-			}
+			});
 		});
 	}
 
@@ -66,7 +71,10 @@ impl LessonPage {
 	pub(super) fn play_verdict_sound(&mut self, key: SharedString, verdict: Verdict, cx: &mut Context<Self>) {
 		let Some(cue) = verdict_cue(verdict) else { return };
 		if let Some(frame) = self.frame.upgrade() {
-			frame.update(cx, |frame, _| frame.play_verdict_once(key.to_string(), cue));
+			let key = key.to_string();
+			cx.defer(move |cx| {
+				frame.update(cx, |frame, _| frame.play_verdict_once(key, cue));
+			});
 		}
 	}
 

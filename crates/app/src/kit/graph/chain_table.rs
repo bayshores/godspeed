@@ -326,7 +326,9 @@ fn chain_block(
 fn expander(slug: &str, open: bool, on_click: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	Key::new(ctl(PAGE, slug), KeyKind::Flat)
-		.size(px(22.))
+		.aria_label(if open { "Collapse group" } else { "Expand group" })
+		.aria_expanded(open)
+		.size(px(24.))
 		.justify_center()
 		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 90 } else { 0 }).color(tokens.text.two))
 		.on_click(move |_, window, cx| on_click(window, cx))
@@ -345,8 +347,16 @@ fn tick_box(slug: &str, mark: TickMark, on_click: impl Fn(&mut Window, &mut App)
 		TickMark::Mixed => Some(div().w(px(8.)).h(px(2.)).bg(tokens.text.one).into_any_element()),
 		TickMark::Checked => Some(Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.on_main).into_any_element()),
 	};
+	let toggled = match mark {
+		TickMark::Empty => gpui_kit::Toggled::False,
+		TickMark::Mixed => gpui_kit::Toggled::Mixed,
+		TickMark::Checked => gpui_kit::Toggled::True,
+	};
 	Key::new(ctl(PAGE, slug), KeyKind::Flat)
-		.size(px(20.))
+		.role(gpui_kit::Role::CheckBox)
+		.aria_label("Select")
+		.aria_toggled(toggled)
+		.size(px(24.))
 		.justify_center()
 		.child(div().size(px(16.)).rounded(tokens.radius.key).border_1().border_color(tokens.surface.border).bg(bg).flex().items_center().justify_center().children(inner))
 		.on_click(move |_, window, cx| on_click(window, cx))

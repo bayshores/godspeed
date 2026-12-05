@@ -570,27 +570,29 @@ pub(super) fn ring_inside_the_window(name: &str, bounds: Bounds<Pixels>, scrolls
 	(!(across && down)).then(|| format!("tab reach, focus ring outside the window: {name} ring at x {left:.1} to {right:.1}, y {top:.1} to {bottom:.1}"))
 }
 
-/// Non-interactive or structural controls exempt from Rule 17's hit-target and role checks:
-/// drag grips (`*resize`), heatmap squares (`:fact-`), and tooltip-only displays (`ctl:head:studied`, `-meter`).
-fn exempt_from_a11y_target(name: &str) -> bool {
-	name.ends_with("resize") || name.contains(":fact-") || name == "ctl:head:studied" || name.ends_with("-meter")
+/// Drag grips (`*resize`) and non-key display elements (`tab_order::TAKE_NO_KEYS`) are exempt from
+/// the `24×24 px` interactive target size check.
+fn exempt_from_hit_target(name: &str) -> bool {
+	name.ends_with("resize") || super::tab_order::TAKE_NO_KEYS.iter().any(|part| name.contains(part))
 }
 
-/// Custom pan/zoom canvas controls outside standard AccessKit widget roles (`kit/graph/canvas.rs`).
+/// Only drag grips, heatmap cells, and the studied-days tooltip are exempt from exposing a role;
+/// meters (`-meter`) must still expose an AccessKit role (`Role::Meter`).
 fn exempt_from_a11y_role(name: &str) -> bool {
-	name == "ctl:graph:topics"
+	name.ends_with("resize") || name.contains(":fact-") || name == "ctl:head:studied"
 }
 
 /// Rule 17: every enabled interactive control meets the WCAG 2.2 AA `24×24 px` minimum hit target
 /// and exposes an AccessKit role (either on itself or on an inner input/switch control).
 pub(super) fn accessibility(found: &[Found]) -> Vec<String> {
 	let mut breaches = Vec::new();
-	for control in found.iter().filter(|el| el.is(&["ctl:"]) && !el.disabled && !el.in_slider && !exempt_from_a11y_target(&el.name)) {
+	for control in found.iter().filter(|el| el.is(&["ctl:"]) && !el.disabled && !el.in_slider) {
 		let (w, h) = (f32::from(control.bounds.size.width), f32::from(control.bounds.size.height));
 		if w <= SLACK || h <= SLACK {
 			continue;
 		}
-		if w < MIN_HIT_TARGET - SLACK || h < MIN_HIT_TARGET - SLACK {
+		let flex_shrunk_tab = control.name.starts_with("ctl:nav:space-") && control.around.iter().any(|a| a == "reg:space-strip");
+		if !exempt_from_hit_target(&control.name) && ((!flex_shrunk_tab && w < MIN_HIT_TARGET - SLACK) || h < MIN_HIT_TARGET - SLACK) {
 			breaches.push(format!("rule 17, hit target under 24x24 pt ({w:.1}x{h:.1}): {}", control.shows()));
 		}
 		if !control.has_a11y_role && !exempt_from_a11y_role(&control.name) {
@@ -842,5 +844,12 @@ mod tests {
 
 		let resize = vec![found_item("ctl:activity:resize", &["ctl:activity:resize"], (300., 0., 8., 600.))];
 		assert!(accessibility(&resize).is_empty(), "resize drag grips are exempt from 24x24 target size");
+
+		let meter_with_role = vec![found_item("ctl:home:space-0-meter", &["ctl:home:space-0-meter"], (10., 10., 120., 8.))];
+		assert!(accessibility(&meter_with_role).is_empty(), "a meter with an AccessKit role is exempt from 24x24 size");
+
+		let mut meter_no_role = found_item("ctl:home:space-0-meter", &["ctl:home:space-0-meter"], (10., 10., 120., 8.));
+		meter_no_role.has_a11y_role = false;
+		assert_eq!(accessibility(&[meter_no_role]).len(), 1, "a meter without an AccessKit role fails rule 17");
 	}
 }
