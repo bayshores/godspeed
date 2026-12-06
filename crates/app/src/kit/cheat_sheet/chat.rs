@@ -126,12 +126,12 @@ pub(crate) fn sheet_chat_panel(model: &CheatSheetModel, view: &SheetStudioView, 
 	let (column, thread_hidden) = match rules {
 		Some(RulesParts { key, region, measured, thread_hidden }) => {
 			let whole = measured.clone();
-			panel = panel.on_children_prepainted(move |children, _, cx| {
+			panel = panel.on_children_prepainted(move |children, window, cx| {
 				if let Some(column) = children.last() {
-					remeasure(&whole, cx, |room| room.panel = f32::from(column.size.height));
+					remeasure(&whole, window, cx, |room| room.panel = f32::from(column.size.height));
 				}
 			});
-			let column = column.on_children_prepainted(move |children, _, cx| measure_rules_parts(&measured, &children, cx));
+			let column = column.on_children_prepainted(move |children, window, cx| measure_rules_parts(&measured, &children, window, cx));
 			(column.child(key).child(region), thread_hidden)
 		}
 		None => (column, false),
@@ -180,9 +180,9 @@ struct RulesParts {
 }
 
 /// Reads the column's first child (the rules key), second (the rules) and last (the foot).
-fn measure_rules_parts(measured: &Entity<RulesRoom>, children: &[Bounds<Pixels>], cx: &mut App) {
+fn measure_rules_parts(measured: &Entity<RulesRoom>, children: &[Bounds<Pixels>], window: &Window, cx: &mut App) {
 	let (Some(key), Some(rules), Some(foot)) = (children.first(), children.get(1), children.last()) else { return };
-	remeasure(measured, cx, |room| {
+	remeasure(measured, window, cx, |room| {
 		room.key = f32::from(key.size.height);
 		room.region = f32::from(rules.size.height);
 		room.foot = f32::from(foot.size.height);
@@ -190,14 +190,14 @@ fn measure_rules_parts(measured: &Entity<RulesRoom>, children: &[Bounds<Pixels>]
 }
 
 /// Writes a measure, and draws again only when it changed.
-fn remeasure(measured: &Entity<RulesRoom>, cx: &mut App, change: impl FnOnce(&mut RulesRoom)) {
+fn remeasure(measured: &Entity<RulesRoom>, window: &Window, cx: &mut App, change: impl FnOnce(&mut RulesRoom)) {
 	let mut room = *measured.read(cx);
 	change(&mut room);
 	if *measured.read(cx) != room {
-		measured.update(cx, |measured, cx| {
+		measured.update(cx, |measured, _| {
 			*measured = room;
-			cx.notify();
 		});
+		crate::motion::redraw_next_frame(window);
 	}
 }
 

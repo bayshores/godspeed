@@ -175,7 +175,7 @@ fn ready_content(model: &FilesModel, record: &SpaceFilesData, snap: &PageSnapsho
 		color_index: model.color_index,
 		id_prefix: "",
 		highlighted: snap.highlighted_file.as_ref(),
-		show_topics: !matches!(room.width, Width::Narrow),
+		show_topics: !matches!(room.width, Width::Narrow) && !record.file_topics.is_empty(),
 	};
 	let new_collapsed = snap.collapsed.contains(&SharedString::from("new-files"));
 	let new_card = (!searching && !timed.new_files.is_empty()).then_some(()).and_then(|()| {
@@ -330,7 +330,7 @@ fn groups_body(model: &FilesModel, record: &SpaceFilesData, timed: &FilesTimedVi
 		color_index: model.color_index,
 		id_prefix: "",
 		highlighted: snap.highlighted_file.as_ref(),
-		show_topics: !matches!(room.width, Width::Narrow),
+		show_topics: !matches!(room.width, Width::Narrow) && !record.file_topics.is_empty(),
 	};
 	let side_by_side = matches!(room.width, Width::Wide | Width::VeryWide) && show_recent;
 	let uncollapsed_rows: usize = groups.iter().filter(|g| searching || !snap.collapsed.contains(&g.key)).map(|g| g.count).sum();
@@ -470,7 +470,7 @@ fn folders_split(model: &FilesModel, record: &SpaceFilesData, timed: &FilesTimed
 				color_index: model.color_index,
 				id_prefix: "",
 				highlighted: snap.highlighted_file.as_ref(),
-				show_topics: !matches!(room.width, Width::Narrow),
+				show_topics: matches!(room.width, Width::Wide | Width::VeryWide) && !record.file_topics.is_empty(),
 			};
 			let inspector = file_inspector(row_ctx, record, &files_by_id, tree, selected.as_ref(), window, cx);
 			if room.size.width >= px(880.) {

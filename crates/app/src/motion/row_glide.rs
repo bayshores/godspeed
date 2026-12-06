@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gpui_kit::{App, Bounds, Entity, Pixels, Window, px};
 
-use super::Travel;
+use super::{Travel, redraw_next_frame};
 use super::moment::Moment;
 use crate::look::moves::{Curve, Move};
 
@@ -67,18 +67,22 @@ pub(crate) fn measure_from(glide: &Entity<RowGlide>) -> impl Fn(Vec<Bounds<Pixel
 /// row's rest (its `row`th child) is measured and the glide begins, if the row moved.
 pub(crate) fn measure_rest(glide: &Entity<RowGlide>, offset: Pixels, row: fn(&[Bounds<Pixels>]) -> Option<&Bounds<Pixels>>) -> impl Fn(Vec<Bounds<Pixels>>, &mut Window, &mut App) + 'static {
 	let glide = glide.clone();
-	move |children, _, cx| {
+	move |children, window, cx| {
 		let Some(rest) = row(&children).map(|row| f32::from(row.origin.y - offset)) else { return };
 		let (pending, from) = (glide.read(cx).pending, glide.read(cx).from);
 		if let (true, Some(from)) = (pending, from) {
+			let mut started = false;
 			glide.update(cx, |glide, cx| {
 				glide.pending = false;
 				let dy = from - rest;
 				if dy.abs() > 2. {
 					glide.active = Some((dy, Moment::now(cx), glide_duration_ms(dy)));
-					cx.notify();
+					started = true;
 				}
 			});
+			if started {
+				redraw_next_frame(window);
+			}
 		}
 	}
 }

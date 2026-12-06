@@ -39,7 +39,7 @@ pub(crate) fn clear(window: &Window, cx: &mut App) {
 
 /// A refresh asked for while a frame is drawing is dropped, so it waits for the next frame.
 fn redraw(window: &Window) {
-	window.on_next_frame(|window, _| window.refresh());
+	crate::motion::redraw_next_frame(window);
 }
 
 /// How tall the corner cards stand, with the room under them; nothing with no card up.

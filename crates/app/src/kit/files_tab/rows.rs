@@ -367,18 +367,21 @@ pub(crate) fn file_row(ctx: RowContext<'_>, entry: &EntryRow, meta: RowMeta<'_>,
 			.on_click(move |_, _, cx| p_pick.update(cx, |p, cx| p.toggle_file_pick(pick_id.clone(), held, cx)))
 	};
 
-	let topic_chip = top_topic.filter(|_| ctx.show_topics).map(|topic| {
-		let tokens = &cx.look().tokens;
-		let p_topic = ctx.page.clone();
-		let tid = topic.topic_id.clone();
-		Key::new(ctl(PAGE, &format!("{pfx}topic-{}", file.id)), KeyKind::OnRaised)
-			.h(tokens.size.bar_key)
-			.max_w(px(164.))
-			.px(px(10.))
-			.flex_none()
-			.tip(format!("Open {} on Graph", topic.topic_name))
-			.child(div().min_w_0().child(Words::new(topic.topic_name.clone(), Role::Ui, tokens.text.one).upright().named(PAGE, &format!("{pfx}topic-name-{}", file.id)).cut()))
-			.on_click(move |_, _, cx| p_topic.update(cx, |p, cx| p.open_topic_on_graph(tid.clone(), cx)))
+	let topic_slot = ctx.show_topics.then(|| {
+		let chip = top_topic.map(|topic| {
+			let tokens = &cx.look().tokens;
+			let p_topic = ctx.page.clone();
+			let tid = topic.topic_id.clone();
+			Key::new(ctl(PAGE, &format!("{pfx}topic-{}", file.id)), KeyKind::OnRaised)
+				.h(tokens.size.bar_key)
+				.max_w(px(164.))
+				.px(px(10.))
+				.flex_none()
+				.tip(format!("Open {} on Graph", topic.topic_name))
+				.child(div().min_w_0().child(Words::new(topic.topic_name.clone(), Role::Ui, tokens.text.one).upright().named(PAGE, &format!("{pfx}topic-name-{}", file.id)).cut()))
+				.on_click(move |_, _, cx| p_topic.update(cx, |p, cx| p.open_topic_on_graph(tid.clone(), cx)))
+		});
+		h_flex().w(px(164.)).flex_none().items_center().justify_start().children(chip)
 	});
 
 	let status_el = row_state_slot(ctx, file, &state, work, disabled, window, cx);
@@ -390,7 +393,7 @@ pub(crate) fn file_row(ctx: RowContext<'_>, entry: &EntryRow, meta: RowMeta<'_>,
 		.w_full()
 		.rounded(row_radius)
 		.when(flash_alpha > 0.01, |el| el.bg(highlight_bg))
-		.child(h_flex().w_full().min_w_0().items_center().gap(px(8.)).child(main_btn).children(topic_chip).child(status_el).child(menu_el))
+		.child(h_flex().w_full().min_w_0().items_center().gap(px(8.)).child(main_btn).children(topic_slot).child(status_el).child(menu_el))
 		.children(install_el)
 		.into_any_element()
 }

@@ -156,6 +156,57 @@ fn the_plan_unfolds_and_the_page_shows_as_printed_and_back() {
 }
 
 #[test]
+fn plan_toggle_wakes_next_frame_and_glides_without_extra_input() {
+	let mut lesson = Opened::at(WIDE);
+	let glide_id = ElementId::Name("glide:lesson:step-line".into());
+	let folded_h = f32::from(lesson.bounds(glide_id.clone()).size.height);
+
+	// Step ONLY frames actually requested by the app (no manual `window.refresh()`).
+	let drive_requested = |lesson: &mut Opened| -> usize {
+		let mut frames = 0;
+		for _ in 0..45 {
+			let requested = lesson.cx.update_window(lesson.window, |_, window, cx| window.simulate_next_frame(cx)).unwrap();
+			if requested == 0 {
+				break;
+			}
+			frames += 1;
+			lesson.cx.advance_clock(Duration::from_millis(16));
+			lesson.cx.update_window(lesson.window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+		}
+		frames
+	};
+
+	// Click once to open the plan; do NOT call `settle` or move the mouse.
+	click_in_sight(&mut lesson.cx, lesson.window, ctl("lesson", "plan"));
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+	let open_frames = drive_requested(&mut lesson);
+	assert!(open_frames > 0, "clicking the folded plan bar must wake next frames on its own");
+	let open_glide = lesson.bounds(glide_id.clone());
+	let open_strip = lesson.bounds(reg("lesson:plan-strip"));
+	assert!(
+		open_glide.bottom() >= open_strip.bottom() - px(1.),
+		"unfolded plan strip was clipped by its glide box: glide bottom {:?} < strip bottom {:?}",
+		open_glide.bottom(),
+		open_strip.bottom()
+	);
+	headless::picture(&mut lesson.cx, lesson.window, "c-plan-unfolded-wakeup");
+	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "unfolded plan must rest at 0 frames");
+
+	// Click Hide plan once; glide must collapse back to the folded height with zero leftover void.
+	click_in_sight(&mut lesson.cx, lesson.window, ctl("lesson", "plan"));
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+	let close_frames = drive_requested(&mut lesson);
+	assert!(close_frames > 0, "clicking Hide plan must wake next frames on its own");
+	let closed_h = f32::from(lesson.bounds(glide_id).size.height);
+	assert!(
+		(closed_h - folded_h).abs() <= 2.,
+		"closing the plan left a height void: folded was {folded_h}, after close is {closed_h}"
+	);
+	headless::picture(&mut lesson.cx, lesson.window, "c-plan-folded-wakeup");
+	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "folded plan must rest at 0 frames");
+}
+
+#[test]
 fn a_choice_is_picked_rated_and_sent_and_its_verdict_marks_the_record_and_lights_the_plan() {
 	let mut lesson = Opened::at(WIDE);
 	let wrong = (choice_right() + 2) % 4;

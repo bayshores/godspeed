@@ -60,6 +60,13 @@ where
 	transition(id, target, policy, window, cx)
 }
 
+/// Requests one redraw on the next frame. Inside `on_prepaint` / `on_children_prepainted`, GPUI
+/// drops both `window.refresh()` (`not_drawing()` is false) and `cx.notify()` (`draw_phase !=
+/// DrawPhase::None`), so any layout measurement that changed must wake the next frame this way.
+pub(crate) fn redraw_next_frame(window: &Window) {
+	window.on_next_frame(|window, _| window.refresh());
+}
+
 /// How far a key is pressed, from 0 at rest to 1 held down: it eases down with `press.down` and
 /// releases with `press.back` (non-bouncing ease-out). Under reduced motion it snaps at once.
 pub(crate) fn pressed(held: bool, press: &Press, window: &mut Window, cx: &mut App) -> f32 {

@@ -53,11 +53,36 @@ fn likeness(a: &FileSeries, b: &FileSeries) -> f64 {
 	if shared < 2 { 0.0 } else { shared as f64 / all.len() as f64 }
 }
 
+/// Non-lecture coursework category named by a series' key or label (for example `"hw"`, `"ps"`,
+/// `"quiz"`, `"discussion"`, `"lab"`). A transcript/recording series only pairs with a notes series
+/// of the same category, so `"Lecture01..10.srt"` never swallows `"HW1..7"` or `"Week 1 Discussion"`.
+fn series_category(series: &FileSeries) -> Option<&'static str> {
+	let mut category: Option<&'static str> = None;
+	for raw in series.key.split(|c: char| !c.is_alphanumeric()).chain(series.label.split(|c: char| !c.is_alphanumeric())) {
+		let token = raw.to_ascii_lowercase();
+		let found = match token.as_str() {
+			"hw" | "homework" | "assignment" | "assignments" | "ps" | "pset" | "pa" | "problem" | "problems" => Some("assignment"),
+			"quiz" | "quizzes" | "exam" | "exams" | "midterm" | "midterms" | "final" | "finals" => Some("exam"),
+			"lab" | "labs" => Some("lab"),
+			"discussion" | "discussions" | "disc" | "section" | "sections" | "recitation" | "recitations" | "tutorial" | "tutorials" => Some("discussion"),
+			"worksheet" | "worksheets" | "practice" => Some("practice"),
+			"email" | "piazza" | "gradescope" | "receipt" | "digest" => Some("admin"),
+			_ => None,
+		};
+		if found.is_some() {
+			category = found;
+			break;
+		}
+	}
+	category
+}
+
 /// Which notes series each transcript series pairs with (transcript index to notes index): a
-/// series made only of transcripts or recordings pairs with the one series that has none and
-/// shares the most of its numbers (at least two, and at least half of all their numbers). Names
-/// that start with their number ("01_Logic") are chapters or readings, not lecture notes, so
-/// they never pair. A tie pairs nothing, and a notes series pairs once.
+/// series made only of transcripts or recordings pairs with the one series that has none, belongs
+/// to the same coursework category (so lectures never pair with homework, labs, discussions, or
+/// exams), and shares the most of its numbers (at least two, and at least half of all their
+/// numbers). Names that start with their number ("01_Logic") are chapters or readings, not lecture
+/// notes, so they never pair. A tie pairs nothing, and a notes series pairs once.
 pub fn pair_series(files: &[Json], series: &[FileSeries]) -> HashMap<usize, usize> {
 	let all = |s: &FileSeries, test: fn(&str) -> bool| s.items.iter().all(|i| i.files.iter().all(|f| test(name_of(&files[*f]))));
 	let transcripts: Vec<usize> = (0..series.len()).filter(|&i| all(&series[i], is_recording_or_captions)).collect();
@@ -65,7 +90,14 @@ pub fn pair_series(files: &[Json], series: &[FileSeries]) -> HashMap<usize, usiz
 	// (transcript, notes, score) in transcript order.
 	let mut best: Vec<(usize, usize, f64)> = Vec::new();
 	for &t in &transcripts {
-		let mut scored: Vec<(usize, f64)> = notes.iter().map(|&n| (n, likeness(&series[t], &series[n]))).filter(|(_, score)| *score >= 0.5).collect();
+		let t_cat = series_category(&series[t]);
+		let mut scored: Vec<(usize, f64)> = notes
+			.iter()
+			.copied()
+			.filter(|&n| series_category(&series[n]) == t_cat)
+			.map(|n| (n, likeness(&series[t], &series[n])))
+			.filter(|(_, score)| *score >= 0.5)
+			.collect();
 		scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(Ordering::Equal));
 		if scored.is_empty() || scored.get(1).is_some_and(|second| second.1 == scored[0].1) {
 			continue;
@@ -335,5 +367,30 @@ mod tests {
 		let second_ids: Vec<&str> = second.files.iter().map(|f| f["id"].as_str().unwrap()).collect();
 		assert_eq!(second_ids, ["c", "d"]);
 		assert_eq!(groups[0].items[2].label, None);
+	}
+
+	#[test]
+	fn lecture_captions_never_swallow_homework_or_discussion_series() {
+		let mut files = Vec::new();
+		for n in 1..=10 {
+			files.push(file(&format!("srt{n}"), &format!("Lecture{n:02}_2026-09-{:02}.srt", 10 + n), "study"));
+		}
+		for n in 1..=7 {
+			files.push(file(&format!("hw{n}"), &format!("HW{n}_F26.pdf"), "info"));
+			files.push(file(&format!("hwsol{n}"), &format!("HW{n}_F26_solutions.pdf"), "info"));
+		}
+		files.push(file("hw1p", "hw1_practice.pdf", "info"));
+		for n in 1..=6 {
+			files.push(file(&format!("disc{n}"), &format!("Week {n} Discussion.pdf"), "study"));
+		}
+		let groups = file_groups(&files);
+		let hw = groups.iter().find(|g| g.key == "hw").expect("HW must stay its own group");
+		assert_eq!(hw.label, "HW");
+		assert_eq!(hw.count, 15);
+		assert_eq!(hw.items[0].label.as_deref(), Some("HW 1"));
+		assert_eq!(hw.items[0].date, None, "homework must not inherit a lecture caption date");
+		let lec = groups.iter().find(|g| g.key == "lecture").expect("Lecture captions stay their own group");
+		assert_eq!(lec.count, 10);
+		assert!(lec.items.iter().all(|i| i.files.iter().all(|f| f["name"].str_or_empty().ends_with(".srt"))));
 	}
 }

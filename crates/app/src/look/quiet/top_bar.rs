@@ -248,7 +248,7 @@ fn measure<T: Copy + PartialEq + 'static>(cell: &Rc<Cell<T>>, keep: impl Fn(&mut
 		keep(&mut next, bounds);
 		if next != cell.get() {
 			cell.set(next);
-			window.refresh();
+			crate::motion::redraw_next_frame(window);
 		}
 	}
 }

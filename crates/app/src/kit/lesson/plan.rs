@@ -23,8 +23,7 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::tokens::Tokens;
-use crate::motion::Travel;
-use crate::motion::glide::glide;
+use crate::motion::{Travel, redraw_next_frame};
 use crate::motion::moment::Moment;
 use crate::pages::lesson::LessonPage;
 use crate::records::lesson::StepJump;
@@ -116,7 +115,9 @@ pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, windo
 	} else {
 		content
 	};
-	Some(glide("lesson:plan", h_flex().w_full().min_w_0().child(row), window, cx))
+	// The lesson's outer `glide("lesson:step-line", ...)` owns the height transition; wrapping a
+	// second glide here nests two height clips that fight each other on fold/unfold.
+	Some(h_flex().w_full().min_w_0().child(row).into_any_element())
 }
 
 /// The compact single-line header inside an unfolded plan or problem container: collapse key and
@@ -242,7 +243,7 @@ fn horizontal_steps(cells: Vec<AnyElement>, current: Option<usize>, surface: Hsl
 			}
 			let next = ScrollOverflow::of(track_handle.offset(), track_handle.max_offset());
 			if moved || track_overflow.replace(next) != next {
-				window.refresh();
+				redraw_next_frame(window);
 			}
 		})
 		.children(cells)

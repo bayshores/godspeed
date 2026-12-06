@@ -6,7 +6,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Pixels, TestSupportExt as _, Window, div};
 
-use super::{Travel, to};
+use super::{Travel, redraw_next_frame, to};
 use crate::look::ActiveLook as _;
 
 /// `content` in a box named `id` that glides to its height.
@@ -19,15 +19,94 @@ pub(crate) fn glide(id: &str, content: impl IntoElement, window: &mut Window, cx
 		(height, measured)
 	});
 	// Neither part shrinks to the box, so the content is measured at its own height.
-	let inner = div().flex_none().on_children_prepainted(move |children, _, cx| {
+	let inner = div().flex_none().on_children_prepainted(move |children, window, cx| {
 		let Some(own) = children.first().map(|child| child.size.height) else { return };
 		if *measured.read(cx) != Some(own) {
-			measured.update(cx, |measured, cx| {
+			measured.update(cx, |measured, _| {
 				*measured = Some(own);
-				cx.notify();
 			});
+			redraw_next_frame(window);
 		}
 	});
 	let outer = div().id(id).overflow_hidden();
 	outer.when_some(height, |outer, height| outer.h(height)).child(inner.child(div().flex_none().child(content))).test_support().into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+	use std::time::Duration;
+
+	use gpui_kit::test::TestWindowExt as _;
+	use gpui_kit::{Context, ElementId, IntoElement, Render, TestAppContext, div, px};
+
+	use super::*;
+	use crate::look::{Look, quiet};
+
+	struct ToggleBox {
+		tall: bool,
+	}
+
+	impl Render for ToggleBox {
+		fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+			let h = if self.tall { px(140.) } else { px(34.) };
+			glide("test-box", div().w(px(200.)).h(h), window, cx)
+		}
+	}
+
+	#[gpui_kit::test]
+	fn glide_wakes_next_frame_on_expand_and_collapse(cx: &mut TestAppContext) {
+		cx.update(|cx| cx.set_global(Look { tokens: quiet::tokens(), moves: quiet::moves() }));
+		let (view, cx) = cx.add_window_view(|_, _| ToggleBox { tall: false });
+		// Initial paint measures 34 px.
+		cx.update(|window, cx| {
+			window.draw(cx).clear(cx);
+			window.simulate_next_frame(cx);
+			window.draw(cx).clear(cx);
+		});
+		let id = ElementId::Name("glide:test-box".into());
+		let start_h = cx.update(|window, _| f32::from(window.find(id.clone()).bounds().size.height));
+		assert!((start_h - 34.).abs() < 1., "expected folded height 34, got {start_h}");
+
+		// Expand without calling manual `window.refresh()`: prepaint MUST wake a next frame.
+		view.update(cx, |b, cx| {
+			b.tall = true;
+			cx.notify();
+		});
+		cx.update(|window, cx| window.draw(cx).clear(cx));
+		let woke = cx.update(|window, cx| window.simulate_next_frame(cx));
+		assert!(woke > 0, "expanding glide must schedule a next-frame wakeup without extra input");
+		for _ in 0..40 {
+			cx.executor().advance_clock(Duration::from_millis(16));
+			let more = cx.update(|window, cx| {
+				window.draw(cx).clear(cx);
+				window.simulate_next_frame(cx)
+			});
+			if more == 0 {
+				break;
+			}
+		}
+		let expanded_h = cx.update(|window, _| f32::from(window.find(id.clone()).bounds().size.height));
+		assert!((expanded_h - 140.).abs() < 1., "glide must settle to 140 px on its own frames, got {expanded_h}");
+
+		// Collapse back to 34 px strictly via app-requested frames (zero leftover black void).
+		view.update(cx, |b, cx| {
+			b.tall = false;
+			cx.notify();
+		});
+		cx.update(|window, cx| window.draw(cx).clear(cx));
+		let woke = cx.update(|window, cx| window.simulate_next_frame(cx));
+		assert!(woke > 0, "collapsing glide must schedule a next-frame wakeup without extra input");
+		for _ in 0..40 {
+			cx.executor().advance_clock(Duration::from_millis(16));
+			let more = cx.update(|window, cx| {
+				window.draw(cx).clear(cx);
+				window.simulate_next_frame(cx)
+			});
+			if more == 0 {
+				break;
+			}
+		}
+		let collapsed_h = cx.update(|window, _| f32::from(window.find(id).bounds().size.height));
+		assert!((collapsed_h - 34.).abs() < 1., "glide must collapse back to 34 px with no leftover void, got {collapsed_h}");
+	}
 }

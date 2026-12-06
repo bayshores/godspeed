@@ -188,13 +188,13 @@ fn lesson_body(
 				.w_full()
 				.flex_1()
 				.min_h_0()
-				.on_children_prepainted(move |children, _, cx| {
+				.on_children_prepainted(move |children, window, cx| {
 					let Some(area) = children.first().map(|sheets| f32::from(sheets.size.height)) else { return };
 					if area_measure.read(cx).area != area {
-						area_measure.update(cx, |room, cx| {
+						area_measure.update(cx, |room, _| {
 							room.area = area;
-							cx.notify();
 						});
+						crate::motion::redraw_next_frame(window);
 					}
 				})
 				.child(sheets),
@@ -245,13 +245,13 @@ fn reading_sheet(parts: &Parts<'_>, turn_w: Option<Pixels>, window: &mut Window,
 	let measured = parts.measured.clone();
 	lesson_sheet(parts.space_color, cx)
 		.when(panel.is_some(), |sheet| {
-			sheet.on_children_prepainted(move |children, _, cx| {
+			sheet.on_children_prepainted(move |children, window, cx| {
 				let Some(foot) = children.last().map(|panel| f32::from(panel.size.height)) else { return };
 				if measured.read(cx).foot != foot {
-					measured.update(cx, |room, cx| {
+					measured.update(cx, |room, _| {
 						room.foot = foot;
-						cx.notify();
 					});
+					crate::motion::redraw_next_frame(window);
 				}
 			})
 		})

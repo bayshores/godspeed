@@ -7,7 +7,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, Div, ElementId, Hsla, Pixels, Point, Window, div, px};
 
-use super::{Travel, to};
+use super::{Travel, redraw_next_frame, to};
 use crate::kit::pixel;
 use crate::look::ActiveLook as _;
 use crate::look::moves::Move;
@@ -62,14 +62,14 @@ fn slide(id: &str, list: Div, picked: Option<usize>, mv: Move, shape: impl FnOnc
 		});
 		(fill, measured)
 	});
-	let list = list.on_children_prepainted(move |children, _, cx| {
+	let list = list.on_children_prepainted(move |children, window, cx| {
 		let Some(first) = children.first().map(|child| child.origin) else { return };
 		let children: Vec<Bounds<Pixels>> = children.iter().map(|child| Bounds { origin: child.origin - first, size: child.size }).collect();
 		if *measured.read(cx) != children {
-			measured.update(cx, |measured, cx| {
+			measured.update(cx, |measured, _| {
 				*measured = children;
-				cx.notify();
 			});
+			redraw_next_frame(window);
 		}
 	});
 	div().id(id).relative().children(fill).child(list).into_any_element()
@@ -99,14 +99,14 @@ pub(crate) fn sliding_underline(
 		});
 		(bar, measured)
 	});
-	let list = list.on_children_prepainted(move |children, _, cx| {
+	let list = list.on_children_prepainted(move |children, window, cx| {
 		let Some(first) = children.first().map(|child| child.origin) else { return };
 		let children: Vec<Bounds<Pixels>> = children.iter().map(|child| Bounds { origin: child.origin - first, size: child.size }).collect();
 		if *measured.read(cx) != children {
-			measured.update(cx, |measured, cx| {
+			measured.update(cx, |measured, _| {
 				*measured = children;
-				cx.notify();
 			});
+			redraw_next_frame(window);
 		}
 	});
 	div().id(el_id).relative().w_full().child(list).children(bar).into_any_element()

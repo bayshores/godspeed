@@ -427,13 +427,13 @@ pub(crate) fn print_reveal(id: &str, moment: Option<Moment>, delay_ms: u64, cont
 	let key = ElementId::Name(format!("print:{id}").into());
 	let measured = window.use_keyed_state(key, cx, |_, _| None::<Pixels>);
 	let known = *measured.read(cx);
-	let probe = div().on_children_prepainted(move |children, _, cx| {
+	let probe = div().on_children_prepainted(move |children, window, cx| {
 		let Some(h) = children.first().map(|c| c.size.height) else { return };
 		if *measured.read(cx) != Some(h) {
-			measured.update(cx, |m, cx| {
+			measured.update(cx, |m, _| {
 				*m = Some(h);
-				cx.notify();
 			});
+			crate::motion::redraw_next_frame(window);
 		}
 	});
 	let inner = probe.child(content);

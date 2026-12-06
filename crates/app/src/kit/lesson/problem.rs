@@ -115,13 +115,13 @@ fn measured(part: AnyElement, part_h: Entity<Option<f32>>) -> AnyElement {
 	v_flex()
 		.w_full()
 		.child(div().flex_none().w_full().child(part))
-		.on_children_prepainted(move |children, _, cx| {
+		.on_children_prepainted(move |children, window, cx| {
 			let Some(drawn) = children.first().map(|part| f32::from(part.size.height)) else { return };
 			if *part_h.read(cx) != Some(drawn) {
-				part_h.update(cx, |part_h, cx| {
+				part_h.update(cx, |part_h, _| {
 					*part_h = Some(drawn);
-					cx.notify();
 				});
+				crate::motion::redraw_next_frame(window);
 			}
 		})
 		.into_any_element()
