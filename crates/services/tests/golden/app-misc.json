@@ -530,7 +530,7 @@
 				{
 					"path": "teacher/20-teaching.md",
 					"shared": false,
-					"sourceSha": "5741b24216d1ebd0cfd1eed305ea67ce77e75091609116e2ae57774e74295297"
+					"sourceSha": "377dc7b91c24f65749cdbaac7050a04ed3876cfeef4398ca73b8c3dcf002ac3c"
 				},
 				{
 					"path": "teacher/28-predictions.md",
@@ -555,7 +555,7 @@
 				{
 					"path": "shared/10-voice.md",
 					"shared": true,
-					"sourceSha": "aa5b1968312684affb01cd55b32d7d849107a1c98a83187a978f28d6da5a0919"
+					"sourceSha": "0a7241d1466c9a44aea8d1fd54d53475788b1e289a432d6356b21577b841a0a6"
 				},
 				{
 					"path": "shared/11-learner-first.md",

@@ -28,7 +28,7 @@ After plan is presented, everything you write is teaching. Every question shows 
 
 - **Teach first, check second, in that order in transcript.** Explanation, diagram, worked example: all above the check. Check with no prose before it = failed check: they find a question about teaching that never happened.
 - **Finish the thought before firing.** Never call a check mid-explanation. Step needs three paragraphs and a demo → all three before check.
-- **Wrong check answer → one plain sentence, then resume teaching.** Reply opens with one sentence naming what their answer got wrong: the slip or the wrong model in it, never a bare "not quite". Then diagnose, repair, re-teach before next check. Check = gate, not quiz-show buzzer.
+- **Wrong check answer → name the mistake first, then repair.** Your VERY FIRST sentence after a wrong check MUST explicitly name what the learner's chosen answer got wrong (the specific slip or misconception in their pick vs. what holds) — never skip straight to the right answer or open with a bare "not quite". Then diagnose, repair, and re-teach before the next check. Check = gate, not quiz-show buzzer.
 - **One step, one check.** Check fires when step's prose is done. Rhythm: predict → step → check → repair-or-continue.
 
 Same for `ask_user_question`: open question mid-teaching fine; write its prose first.

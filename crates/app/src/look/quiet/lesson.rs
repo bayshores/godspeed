@@ -356,11 +356,11 @@ enum Alone {
 	WithChoices,
 }
 
-/// In a short window a waiting question takes the column; `None` when no question waits or the
-/// window is tall enough for both.
+/// In a short window an unfolded waiting question takes the column; `None` when no question waits,
+/// the learner folded it to look back, or the window is tall enough for both.
 fn question_alone(seen: &LessonSeen, window: &Window) -> Option<Alone> {
 	let Waits::Asking(asking) = &seen.waits else { return None };
-	if !is_short(window) {
+	if !is_short(window) || seen.folded {
 		return None;
 	}
 	Some(if matches!(asking.question.kind, QuestionKind::MultiChoice(_)) { Alone::WithChoices } else { Alone::Writing })

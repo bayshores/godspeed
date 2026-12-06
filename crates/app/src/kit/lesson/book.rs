@@ -24,6 +24,7 @@ use crate::kit::reg;
 use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades, with_edge_fades_past};
 use crate::kit::words::{Role, in_role};
 use crate::look::ActiveLook as _;
+use crate::look::compose::is_short;
 use crate::look::moves::{Curve, Move};
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
@@ -227,7 +228,8 @@ pub(crate) fn turn_panel(parts: &TurnParts, window: &mut Window, cx: &mut App) -
 		let region = div().id(reg("scroll:lesson:turn")).w_full().min_h_0().flex_shrink(1.).overflow_y_scroll().track_scroll(parts.scroll).child(above).test_support();
 		with_edge_fades(region, parts.scroll, sheet).flex_shrink(1.).min_h(asked_floor(parts.scroll)).mr(px(-SCROLL_GUTTER))
 	});
-	v_flex().id(reg("lesson:turn")).w_full().min_h_0().gap(px(20.)).children(above).children(stuck).child(foot).test_support().into_any_element()
+	let gap = if is_short(window) { px(12.) } else { px(20.) };
+	v_flex().id(reg("lesson:turn")).w_full().min_h_0().gap(gap).children(above).children(stuck).child(foot).test_support().into_any_element()
 }
 
 /// Culling threshold for long lesson reading columns; short lessons render all blocks directly.

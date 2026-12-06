@@ -77,8 +77,8 @@ pub const TOPIC_DONE_STORED_TEXT: &str = "Stored. The learner sees the stop now;
 pub const TOPIC_DONE_NO_OPENER_TEXT: &str = "Stored. The learner sees the stop now.";
 
 /// Said with a wrong graded answer, where the teacher decides its reply, so the reply names the
-/// mistake before it re-teaches.
-pub(crate) const WRONG_ANSWER_NOTE: &str = "Wrong. Open your reply with one plain sentence naming what their answer got wrong, then re-teach.";
+/// learner's specific mistake before repairing or guiding the next step.
+pub(crate) const WRONG_ANSWER_NOTE: &str = "Wrong. Required first sentence: name specifically what their chosen answer got wrong (the slip or misconception in their pick) before repairing or guiding the next step.";
 
 pub(crate) const NEXT_PROBLEM_TEXT: &str = "[NEXT PROBLEM] — the learner's explicit go-ahead: pose the next problem now per the selection rules, or wrap the session in text if the arc is complete.";
 

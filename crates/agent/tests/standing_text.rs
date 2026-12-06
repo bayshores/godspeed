@@ -63,6 +63,9 @@ const MISJUDGED: &str = "Misjudged their answer: say so in one line, grade again
 const TERMS: &str = "- Any term, symbol, abbreviation or number, the first time: say in plain words what it is (a number: what it counts and its unit, 'tag: 2 bytes'). Then use it.";
 const EXAM_CLAIMS: &str = "What a real deadline asks, allows or grades (format, reference sheet, kinds of questions): only from their words or a space file, with its mark. A practice test you made is not it. Neither: say you don't know.";
 const STRUCTURE: &str = "Structure only what it makes easier to read: code blocks for anything literal, a list for steps, a table only to compare 3+ things on 2+ properties, headings only in a long message with real sections. In doubt, shorter.";
+const WRONG_CHECK_FIRST: &str = "Your VERY FIRST sentence after a wrong check MUST explicitly name what the learner's chosen answer got wrong (the specific slip or misconception in their pick vs. what holds) \u{2014} never skip straight to the right answer or open with a bare \"not quite\".";
+const NO_SETUP_NARRATION: &str = "Emit zero text before or between setup tool calls (`plan_init`, `search_graph`, `read`, `work_plan`); your very first sentence teaches or answers.";
+const STUDY_SILENT_PLAN: &str = "Note says space has no topics for this: call `plan_init` silently with zero setup narration and start its first node directly in your first reply.";
 
 /// Sentences the lines above replaced or removed: no agent reads them any more.
 const GONE: [&str; 21] = [
@@ -105,14 +108,14 @@ fn lands_in(line: &str, readers: &[AgentKind]) {
 
 #[test]
 fn the_study_only_lines_reach_study_alone() {
-	for line in [S, F, F_VERDICT, F_RESUMED, EXTRA_QUESTION, OWN_DEADLINE, F3, G, I, K, PLOT, PROBLEMS, PHRASE, PLAN_ORDER, NEVER_LEARNED, FIRST_OPENER, NO_MATERIAL, TYPED, ONE_THING, SHOW_ME, MISJUDGED] {
+	for line in [S, F, F_VERDICT, F_RESUMED, EXTRA_QUESTION, OWN_DEADLINE, F3, G, I, K, PLOT, PROBLEMS, PHRASE, PLAN_ORDER, NEVER_LEARNED, FIRST_OPENER, NO_MATERIAL, TYPED, ONE_THING, SHOW_ME, MISJUDGED, STUDY_SILENT_PLAN] {
 		lands_in(line, &[Study, StudyFiles]);
 	}
 }
 
 #[test]
 fn the_case_analogy_and_prediction_lines_reach_study_and_ordinary_lessons() {
-	for line in [B, C, D, P2, TEACH_FIRST] {
+	for line in [B, C, D, P2, TEACH_FIRST, WRONG_CHECK_FIRST] {
 		lands_in(line, &[Study, StudyFiles, Teacher]);
 	}
 }
@@ -121,6 +124,7 @@ fn the_case_analogy_and_prediction_lines_reach_study_and_ordinary_lessons() {
 fn the_marks_line_reaches_every_lesson_agent_and_the_voice_line_every_agent() {
 	lands_in(M, &EVERY);
 	lands_in(E, &EVERY);
+	lands_in(NO_SETUP_NARRATION, &EVERY);
 }
 
 #[test]

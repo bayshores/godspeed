@@ -76,7 +76,13 @@ pub fn turn_input(messages: &[Json], seen: Option<&str>) -> Vec<Json> {
 				let parts = m["content"].items();
 				let answer = parts.first().filter(|a| a["type"].as_str() == Some("text")).map_or_else(String::new, |a| js_string(a.get("text")));
 				out.push(text_part(format!("{lead}{answer}")));
-				out.extend(parts.iter().skip(1).filter(|p| p["type"].as_str() == Some("image")).cloned());
+				out.extend(
+					parts
+						.iter()
+						.skip(1)
+						.filter(|p| (p["type"].as_str() == Some("text") && !p["text"].str_or_empty().is_empty()) || p["type"].as_str() == Some("image"))
+						.cloned(),
+				);
 			}
 			_ => {
 				out.extend(flat(m));
@@ -114,5 +120,37 @@ mod tests {
 	fn a_seen_id_not_in_the_record_starts_over() {
 		let messages = vec![json!({ "id": "u1", "role": "user", "content": "hi" })];
 		assert_eq!(turn_input(&messages, Some("gone")), vec![text_part("hi")]);
+	}
+
+	#[test]
+	fn wrong_quiz_answer_guidance_is_forwarded_in_turn_input() {
+		let q = json!({
+			"id": "a_q1",
+			"role": "assistant",
+			"content": [{
+				"type": "toolCall",
+				"id": "q1",
+				"name": "quiz",
+				"arguments": {
+					"type": "check",
+					"question": "2 + 2?",
+					"options": [{ "label": "4", "value": "a" }, { "label": "5", "value": "b" }],
+					"correctAnswer": "a",
+				},
+			}],
+		});
+		let result = crate::messages::native_messages::new_answer_result(
+			"q1",
+			"quiz",
+			&json!({ "kind": "quiz", "correct": false, "answers": [{ "index": 1, "label": "5", "value": "b" }] }),
+			Some(&q["content"][0]["arguments"]),
+			&[],
+		);
+		let messages = vec![json!({ "id": "u1", "role": "user", "content": "Teach me sums" }), q, result];
+		let sent = turn_input(&messages, Some("a_q1"));
+		assert_eq!(sent.len(), 2, "turn_input must forward the wrong-answer note instead of dropping non-image parts");
+		let guidance = sent[1]["text"].str_or_empty();
+		assert!(guidance.contains(r#"Learner picked: "5"."#) && guidance.contains(r#"Expected: "4"."#), "{guidance}");
+		assert!(guidance.contains("Required first sentence"), "{guidance}");
 	}
 }

@@ -54,7 +54,7 @@ async fn a_question_ends_the_turn_and_the_next_turn_goes_on_with_what_is_new() {
 	assert!(sends[0].contains("Teach me sets"));
 	assert!(sends[1].contains("why?") && !sends[1].contains("Teach me sets"), "only what is new: {}", sends[1]);
 	assert!(
-		sends[1].ends_with("One idea per reply, at most four short lines (under 120 words), then their move. Never narrate setup or tool calls. A worked example: one short line per step."),
+		sends[1].ends_with("One idea per reply, at most four short lines (under 120 words), then their move. Never narrate setup or tool calls. After a wrong check, your first sentence names what their chosen answer got wrong. A worked example: one short line per step."),
 		"their rules come last: {}",
 		sends[1]
 	);

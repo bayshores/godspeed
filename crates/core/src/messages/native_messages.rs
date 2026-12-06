@@ -13,7 +13,7 @@ use crate::messages::role::Role;
 use super::citations::cites_in_words;
 use super::message_id::new_message_id;
 use crate::contracts::chat::{CONCLUDE_ACK_TEXT, HANDOFF_TEXT, NEXT_PROBLEM_TEXT, WRONG_ANSWER_NOTE, open_problem_text};
-use crate::session::question_core::compact_answer_for_model;
+use crate::session::question_core::{coerce_correct_answer, compact_answer_for_model, normalize_quiz_type};
 use crate::study::progress::answer_outcome;
 use super::tool_calls;
 
@@ -144,12 +144,78 @@ pub fn new_user_steer(text: &str, id: &str) -> Json {
 	json!({ "id": id, "role": Role::User.as_str(), "content": text, "timestamp": clock::now_ms() })
 }
 
+/// Labels of the option(s) the learner picked, in order.
+fn picked_option_labels(answer: &Json) -> Vec<String> {
+	answer["answers"]
+		.items()
+		.iter()
+		.filter_map(|a| a["label"].as_str().or_else(|| a["value"].as_str()).map(text::trim).filter(|s| !s.is_empty()).map(str::to_owned))
+		.collect()
+}
+
+/// Labels of the expected correct option(s) from the original quiz call's `options` and
+/// `correctAnswer`.
+fn expected_option_labels(question_input: &Json) -> Vec<String> {
+	let options = question_input["options"].items();
+	let mut pairs: Vec<(String, String)> = Vec::new();
+	for option in options {
+		let label = text::trim(option["label"].str_or_empty());
+		if label.is_empty() {
+			continue;
+		}
+		let value = text::trim(option["value"].str_or_empty());
+		let key = if value.is_empty() { label } else { value };
+		pairs.push((key.to_owned(), label.to_owned()));
+	}
+	let keys: Vec<String> = pairs.iter().map(|(k, _)| k.clone()).collect();
+	let mut expected = Vec::new();
+	for want in coerce_correct_answer(&question_input["correctAnswer"], &keys) {
+		if let Some((_, label)) = pairs.iter().find(|(k, _)| k == &want)
+			&& !expected.contains(label)
+		{
+			expected.push(label.clone());
+		}
+	}
+	expected
+}
+
+fn format_quoted_list(items: &[String]) -> String {
+	items.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(", ")
+}
+
+/// Model-facing note attached to a wrong graded quiz answer so the teacher always sees the
+/// learner's chosen option(s) alongside the expected answer(s) before replying.
+fn wrong_answer_feedback(answer: &Json, question_input: Option<&Json>) -> Option<String> {
+	if answer_outcome(answer) != Some("wrong") {
+		return None;
+	}
+	if question_input.is_some_and(|q| normalize_quiz_type(&q["type"]) == Some("predict")) {
+		return None;
+	}
+	let picked = picked_option_labels(answer);
+	let expected = question_input.map(expected_option_labels).unwrap_or_default();
+	let mut parts = Vec::new();
+	if !picked.is_empty() {
+		parts.push(format!("Learner picked: {}.", format_quoted_list(&picked)));
+	}
+	if !expected.is_empty() {
+		parts.push(format!("Expected: {}.", format_quoted_list(&expected)));
+	}
+	if parts.is_empty() {
+		Some(WRONG_ANSWER_NOTE.to_owned())
+	} else {
+		let rest = WRONG_ANSWER_NOTE.strip_prefix("Wrong. ").unwrap_or(WRONG_ANSWER_NOTE);
+		Some(format!("Wrong. {} {rest}", parts.join(" ")))
+	}
+}
+
 /// The learner's answer: the question call's tool result. The model sees the compact record (with
-/// `WRONG_ANSWER_NOTE` after a wrong one), `details` keeps the full graded answer for the record
-/// and the view, and the answer's files follow as content parts.
-pub fn new_answer_result(tool_call_id: &str, tool_name: &str, answer: &Json, attachments: &[Json]) -> Json {
+/// wrong-answer guidance naming the learner's pick vs. the expected answer from `question_input`
+/// after a wrong graded quiz), `details` keeps the full graded answer for the record and the view,
+/// and the answer's files follow as content parts.
+pub fn new_answer_result(tool_call_id: &str, tool_name: &str, answer: &Json, question_input: Option<&Json>, attachments: &[Json]) -> Json {
 	let record = json!({ "type": "text", "text": stringify(&compact_answer_for_model(answer)) });
-	let wrong = (answer_outcome(answer) == Some("wrong")).then(|| json!({ "type": "text", "text": WRONG_ANSWER_NOTE }));
+	let wrong = wrong_answer_feedback(answer, question_input).map(|note| json!({ "type": "text", "text": note }));
 	json!({
 		"id": new_message_id(),
 		"role": Role::ToolResult.as_str(),
@@ -268,19 +334,62 @@ mod tests {
 		assert_eq!(new_next_message()["details"], json!({}));
 		let open = new_open_problem_message("2b");
 		assert_eq!((open["customType"].as_str(), open["content"].as_str(), open["details"].clone()), (Some("practice-next"), Some(open_problem_text("2b").as_str()), json!({ "number": "2b" })));
-		let answer = new_answer_result("c1", "quiz", &json!({ "kind": "quiz", "correct": true }), &[]);
+		let answer = new_answer_result("c1", "quiz", &json!({ "kind": "quiz", "correct": true }), None, &[]);
 		assert_eq!(keys(&answer), ["id", "role", "toolCallId", "toolName", "content", "details", "isError", "timestamp"]);
 		assert_eq!(answer["content"][0]["text"], json!(r#"{"kind":"quiz","correct":true}"#));
 	}
 
 	#[test]
 	fn only_a_wrong_answer_tells_the_teacher_to_say_what_went_wrong() {
-		let texts = |answer: Json| new_answer_result("c1", "quiz", &answer, &[])["content"].items().iter().map(|part| part["text"].str_or_empty().to_owned()).collect::<Vec<_>>();
+		let texts = |answer: Json| new_answer_result("c1", "quiz", &answer, None, &[])["content"].items().iter().map(|part| part["text"].str_or_empty().to_owned()).collect::<Vec<_>>();
 		assert_eq!(texts(json!({ "kind": "quiz", "correct": false })), [r#"{"kind":"quiz","correct":false}"#, WRONG_ANSWER_NOTE]);
 		assert_eq!(texts(json!({ "kind": "quiz", "correct": true })).len(), 1);
 		assert_eq!(texts(json!({ "kind": "quiz", "dontKnow": true, "correct": false })).len(), 1, "not knowing is not a slip to name");
 		assert_eq!(texts(json!({ "kind": "quiz" })).len(), 1, "a prediction is never marked");
 		assert_eq!(texts(json!({ "kind": "quiz", "dismissed": true, "correct": false })).len(), 1, "a dismissed question was never answered");
+	}
+
+	#[test]
+	fn wrong_quiz_result_surfaces_picked_option_vs_expected_answer() {
+		let question = json!({
+			"type": "check",
+			"question": "What is $\\frac{dy}{dt}$?",
+			"options": [
+				{ "label": "$6\\cos(2x)$", "value": "a" },
+				{ "label": "$2\\cos(2x)$", "value": "b" },
+			],
+			"correctAnswer": "a",
+		});
+		let answer = json!({
+			"kind": "quiz",
+			"correct": false,
+			"answers": [{ "index": 1, "label": "$2\\cos(2x)$", "value": "b" }],
+		});
+		let result = new_answer_result("c1", "quiz", &answer, Some(&question), &[]);
+		let note = result["content"][1]["text"].str_or_empty();
+		assert!(note.contains(r#"Learner picked: "$2\cos(2x)$"."#), "{note}");
+		assert!(note.contains(r#"Expected: "$6\cos(2x)$"."#), "{note}");
+		assert!(note.contains("Required first sentence: name specifically what their chosen answer got wrong"), "{note}");
+
+		// Multi-select lists all picked and expected labels.
+		let multi_q = json!({
+			"type": "check",
+			"multiSelect": true,
+			"options": [
+				{ "label": "Linear", "value": "a" },
+				{ "label": "Continuous", "value": "b" },
+				{ "label": "Constant", "value": "c" },
+			],
+			"correctAnswer": ["a", "b"],
+		});
+		let multi_a = json!({ "kind": "quiz", "correct": false, "answers": [{ "index": 2, "label": "Constant" }] });
+		let multi_note = new_answer_result("c2", "quiz", &multi_a, Some(&multi_q), &[])["content"][1]["text"].str_or_empty().to_owned();
+		assert!(multi_note.contains(r#"Learner picked: "Constant"."#) && multi_note.contains(r#"Expected: "Linear", "Continuous"."#), "{multi_note}");
+
+		// A prediction never gets a wrong-check note even if a caller passes correct: false.
+		let predict_q = json!({ "type": "predict", "options": [{ "label": "Yes", "value": "y" }], "correctAnswer": "y" });
+		let predict_res = new_answer_result("c3", "quiz", &answer, Some(&predict_q), &[]);
+		assert_eq!(predict_res["content"].items().len(), 1);
 	}
 
 	#[test]

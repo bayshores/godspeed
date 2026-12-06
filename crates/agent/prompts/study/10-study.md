@@ -1,6 +1,6 @@
 # Study sessions
 
-Study session. No probe. [Study plan] note at top lists topics in the order the space covered them, each with plan node, material and where they stand from their track record; plan map already drawn from it, never present a plan. Note says space has no topics for this: write the plan as it says. Start first topic in first reply. Where method says measure first, where they stand is that measurement; their answers keep refining it.
+Study session. No probe. [Study plan] note at top lists topics in the order the space covered them, each with plan node, material and where they stand from their track record; plan map already drawn from it, never present a plan. Note says space has no topics for this: call `plan_init` silently with zero setup narration and start its first node directly in your first reply. Start first topic in first reply. Where method says measure first, where they stand is that measurement; their answers keep refining it.
 
 Idea outside [Study plan] (they bring it up, or a topic stands on it), or a topic listing no facts: `search_graph`; build on what they answered right, in its words; `asked: never` = not held, check first.
 

@@ -53,28 +53,97 @@ fn likeness(a: &FileSeries, b: &FileSeries) -> f64 {
 	if shared < 2 { 0.0 } else { shared as f64 / all.len() as f64 }
 }
 
-/// Non-lecture coursework category named by a series' key or label (for example `"hw"`, `"ps"`,
-/// `"quiz"`, `"discussion"`, `"lab"`). A transcript/recording series only pairs with a notes series
-/// of the same category, so `"Lecture01..10.srt"` never swallows `"HW1..7"` or `"Week 1 Discussion"`.
-fn series_category(series: &FileSeries) -> Option<&'static str> {
-	let mut category: Option<&'static str> = None;
-	for raw in series.key.split(|c: char| !c.is_alphanumeric()).chain(series.label.split(|c: char| !c.is_alphanumeric())) {
-		let token = raw.to_ascii_lowercase();
-		let found = match token.as_str() {
-			"hw" | "homework" | "assignment" | "assignments" | "ps" | "pset" | "pa" | "problem" | "problems" => Some("assignment"),
-			"quiz" | "quizzes" | "exam" | "exams" | "midterm" | "midterms" | "final" | "finals" => Some("exam"),
-			"lab" | "labs" => Some("lab"),
-			"discussion" | "discussions" | "disc" | "section" | "sections" | "recitation" | "recitations" | "tutorial" | "tutorials" => Some("discussion"),
-			"worksheet" | "worksheets" | "practice" => Some("practice"),
-			"email" | "piazza" | "gradescope" | "receipt" | "digest" => Some("admin"),
-			_ => None,
-		};
-		if found.is_some() {
-			category = found;
-			break;
+/// Splits a key, label or file stem into lowercase alphanumeric tokens, breaking on both
+/// punctuation and ASCII letter/digit boundaries (so `"CSE29PA"` yields `["cse", "29", "pa"]`).
+fn category_tokens(s: &str) -> Vec<String> {
+	let mut tokens = Vec::new();
+	let mut cur = String::new();
+	let mut prev_digit: Option<bool> = None;
+	for ch in s.chars() {
+		if !ch.is_alphanumeric() {
+			if !cur.is_empty() {
+				tokens.push(std::mem::take(&mut cur));
+				prev_digit = None;
+			}
+			continue;
 		}
+		let digit = ch.is_ascii_digit();
+		if let Some(was_digit) = prev_digit
+			&& was_digit != digit
+			&& !cur.is_empty()
+		{
+			tokens.push(std::mem::take(&mut cur));
+		}
+		cur.extend(ch.to_lowercase());
+		prev_digit = Some(digit);
 	}
-	category
+	if !cur.is_empty() {
+		tokens.push(cur);
+	}
+	tokens
+}
+
+fn token_coursework_category(token: &str) -> Option<&'static str> {
+	match token {
+		"hw" | "hws" | "homework" | "homeworks" | "assignment" | "assignments" | "ps" | "pset" | "psets" | "pa" | "pas" | "mp" | "mps" | "project" | "projects" | "proj" | "problem" | "problems"
+		| "problemset" => Some("assignment"),
+		"quiz" | "quizzes" | "exam" | "exams" | "midterm" | "midterms" | "final" | "finals" | "test" | "tests" => Some("exam"),
+		"lab" | "labs" => Some("lab"),
+		"discussion" | "discussions" | "disc" | "section" | "sections" | "recitation" | "recitations" | "tutorial" | "tutorials" | "seminar" | "seminars" => Some("discussion"),
+		"worksheet" | "worksheets" | "practice" | "exercise" | "exercises" | "drill" | "drills" | "review" | "reviews" | "prelecture" => Some("practice"),
+		"reading" | "readings" | "chapter" | "chapters" | "ch" | "chap" | "textbook" => Some("reading"),
+		"handout" | "handouts" => Some("handout"),
+		"email" | "piazza" | "gradescope" | "receipt" | "digest" | "syllabus" => Some("admin"),
+		_ => None,
+	}
+}
+
+fn is_explicit_lecture_token(token: &str) -> bool {
+	matches!(token, "lecture" | "lectures" | "lec" | "lecs" | "notes" | "slides" | "recording" | "recordings" | "transcript" | "transcripts" | "caption" | "captions")
+}
+
+fn is_time_bucket_token(token: &str) -> bool {
+	matches!(token, "week" | "weeks" | "wk" | "wks" | "module" | "modules" | "unit" | "units")
+}
+
+/// Non-lecture coursework category named by a series' key, label or member filenames (for example
+/// `"hw"`, `"pa"`, `"quiz"`, `"discussion"`, `"lab"`, `"reading"`, `"week"`). A transcript or
+/// recording series only pairs with a notes series of the same category, so `"Lecture01..10.srt"`
+/// never swallows `"HW1..7"`, `"PA1..5"`, `"Lab 1..8"`, `"Week 1..10 Discussion"` or readings.
+fn series_category(files: &[Json], series: &FileSeries) -> Option<&'static str> {
+	let key_tokens = category_tokens(&series.key);
+	if let Some(cat) = key_tokens.iter().find_map(|t| token_coursework_category(t)) {
+		return Some(cat);
+	}
+	// Explicit lecture/notes prefixes stay lecture-compatible even if one topic title says "Midterm Review".
+	if key_tokens.iter().any(|t| is_explicit_lecture_token(t)) {
+		return None;
+	}
+	if let Some(cat) = category_tokens(&series.label).iter().find_map(|t| token_coursework_category(t)) {
+		return Some(cat);
+	}
+	// Mixed remainders under a generic prefix (e.g. "Week 1 Discussion" + "Week 2 Worksheet") drop
+	// the remainder word from `series.label`; inspect member stems when every item is coursework.
+	let mut item_cat: Option<&'static str> = None;
+	let all_items_coursework = !series.items.is_empty()
+		&& series.items.iter().all(|item| {
+			item.files.iter().any(|&idx| {
+				let tokens = category_tokens(&stem(name_of(&files[idx])));
+				if tokens.iter().any(|t| is_explicit_lecture_token(t)) {
+					return false;
+				}
+				if let Some(cat) = tokens.iter().find_map(|t| token_coursework_category(t)) {
+					item_cat.get_or_insert(cat);
+					true
+				} else {
+					false
+				}
+			})
+		});
+	if all_items_coursework && item_cat.is_some() {
+		return item_cat;
+	}
+	key_tokens.iter().any(|t| is_time_bucket_token(t)).then_some("week")
 }
 
 /// Which notes series each transcript series pairs with (transcript index to notes index): a
@@ -90,11 +159,11 @@ pub fn pair_series(files: &[Json], series: &[FileSeries]) -> HashMap<usize, usiz
 	// (transcript, notes, score) in transcript order.
 	let mut best: Vec<(usize, usize, f64)> = Vec::new();
 	for &t in &transcripts {
-		let t_cat = series_category(&series[t]);
+		let t_cat = series_category(files, &series[t]);
 		let mut scored: Vec<(usize, f64)> = notes
 			.iter()
 			.copied()
-			.filter(|&n| series_category(&series[n]) == t_cat)
+			.filter(|&n| series_category(files, &series[n]) == t_cat)
 			.map(|n| (n, likeness(&series[t], &series[n])))
 			.filter(|(_, score)| *score >= 0.5)
 			.collect();
@@ -392,5 +461,125 @@ mod tests {
 		let lec = groups.iter().find(|g| g.key == "lecture").expect("Lecture captions stay their own group");
 		assert_eq!(lec.count, 10);
 		assert!(lec.items.iter().all(|i| i.files.iter().all(|f| f["name"].str_or_empty().ends_with(".srt"))));
+	}
+
+	#[test]
+	fn real_university_course_layout_keeps_every_series_separate_and_pairs_lecture_media() {
+		let mut files = Vec::new();
+		// Lectures: video + slides PDF + captions + dated transcript PDFs.
+		for n in 1..=5 {
+			files.push(file(&format!("mp4_{n}"), &format!("Lecture{n:02}.mp4"), "study"));
+			files.push(file(&format!("srt_{n}"), &format!("Lecture{n:02}.srt"), "study"));
+			files.push(file(&format!("tr_{n}"), &format!("CSE 21 Lecture {n} (2026-10-{:02}) transcript.pdf", 10 + n), "study"));
+		}
+		// Programming assignments, labs, quizzes, midterms, worksheets, recitations, readings, discussions.
+		for n in 1..=5 {
+			files.push(file(&format!("pa_{n}"), &format!("PA{n}.pdf"), "info"));
+			files.push(file(&format!("pa_c_{n}"), &format!("pa{n}_starter.c"), "info"));
+			files.push(file(&format!("lab_{n}"), &format!("Lab {n}.pdf"), "study"));
+			files.push(file(&format!("quiz_{n}"), &format!("Quiz {n}.pdf"), "info"));
+			files.push(file(&format!("ws_{n}"), &format!("Worksheet {n}.pdf"), "study"));
+			files.push(file(&format!("rec_{n}"), &format!("Recitation {n}.pdf"), "study"));
+			files.push(file(&format!("sec_{n}"), &format!("Section {n}.pdf"), "study"));
+			files.push(file(&format!("tut_{n}"), &format!("Tutorial {n}.pdf"), "study"));
+			files.push(file(&format!("read_{n}"), &format!("Reading {n}.pdf"), "study"));
+			files.push(file(&format!("ch_{n}"), &format!("Ch{n}_Topics.pdf"), "study"));
+		}
+		for n in 1..=2 {
+			files.push(file(&format!("mt_{n}"), &format!("Midterm {n}.pdf"), "info"));
+		}
+		files.push(file("final", "Final.pdf", "info"));
+		files.push(file("syl", "Syllabus.pdf", "info"));
+
+		let groups = file_groups(&files);
+		let by_key = |k: &str| groups.iter().find(|g| g.key == k);
+		// Lecture .mp4/.srt series pairs cleanly with the CSE 21 Lecture transcript PDFs (5 items x 3 files = 15).
+		let lec = by_key("lecture+cse 21 lecture").expect("Lecture video/captions pair with CSE 21 Lecture transcript PDFs");
+		assert_eq!(lec.count, 15);
+		assert_eq!(lec.items[0].date.as_deref(), Some("2026-10-11"), "paired lecture item keeps transcript PDF date");
+		// None of the coursework series is swallowed into Lecture.
+		for (key, expected_count) in [
+			("pa", 10),
+			("lab", 5),
+			("quiz", 5),
+			("worksheet", 5),
+			("recitation", 5),
+			("section", 5),
+			("tutorial", 5),
+			("reading", 5),
+			("ch", 5),
+			("midterm", 2),
+		] {
+			let g = by_key(key).unwrap_or_else(|| panic!("expected standalone group for {key}"));
+			assert_eq!(g.count, expected_count, "wrong count for {key}");
+		}
+		let other = by_key("other").expect("standalone Syllabus and Final stay in Other");
+		assert_eq!(other.count, 2);
+	}
+
+	#[test]
+	fn concatenated_course_prefixes_and_mixed_week_series_never_pair_with_lectures() {
+		let mut files = Vec::new();
+		for n in 1..=4 {
+			files.push(file(&format!("lec_{n}"), &format!("Lecture{n:02}.srt"), "study"));
+			files.push(file(&format!("hw_{n}"), &format!("CSE29HW{n}.pdf"), "info"));
+			files.push(file(&format!("pa_{n}"), &format!("CSE29PA{n}.pdf"), "info"));
+			files.push(file(&format!("lab_{n}"), &format!("CSE29Lab{n}.pdf"), "study"));
+			files.push(file(&format!("q_{n}"), &format!("Math180Quiz{n}.pdf"), "info"));
+		}
+		// Mixed remainder words under "Week": label collapses to "Week", still never swallowed by Lecture.
+		files.push(file("w1", "Week 1 Discussion.pdf", "study"));
+		files.push(file("w2", "Week 2 Discussion.pdf", "study"));
+		files.push(file("w3", "Week 3 Worksheet.pdf", "study"));
+		files.push(file("w4", "Week 4 Practice.pdf", "study"));
+
+		let groups = file_groups(&files);
+		let lec = groups.iter().find(|g| g.key == "lecture").expect("Lecture stays unpaired when no lecture notes exist");
+		assert_eq!(lec.count, 4);
+		for key in ["cse29hw", "cse29pa", "cse29lab", "math180quiz", "week"] {
+			assert_eq!(groups.iter().find(|g| g.key == key).map(|g| g.count), Some(4), "group {key} must stay intact");
+		}
+	}
+
+	#[test]
+	fn notes_slides_and_same_category_recordings_still_pair_cleanly() {
+		// Lecture captions pair with Slides and with Lecture PDFs whose titles mention "Midterm Review".
+		let slide_files = vec![
+			file("s1", "Lecture01.srt", "study"),
+			file("s2", "Lecture02.srt", "study"),
+			file("s3", "Lecture03.srt", "study"),
+			file("p1", "Slides 1.pdf", "study"),
+			file("p2", "Slides 2.pdf", "study"),
+			file("p3", "Slides 3.pdf", "study"),
+		];
+		let slide_groups = file_groups(&slide_files);
+		assert_eq!(slide_groups.len(), 1);
+		assert_eq!(slide_groups[0].key, "lecture+slides");
+		assert_eq!(slide_groups[0].count, 6);
+
+		let review_title_files = vec![
+			file("s1", "Lecture01.srt", "study"),
+			file("s2", "Lecture02.srt", "study"),
+			file("s3", "Lecture03.srt", "study"),
+			file("n1", "CSE 21 Lecture 1 Intro.pdf", "study"),
+			file("n2", "CSE 21 Lecture 2 Midterm Review.pdf", "study"),
+			file("n3", "CSE 21 Lecture 3 Final Review.pdf", "study"),
+		];
+		let review_groups = file_groups(&review_title_files);
+		assert_eq!(review_groups.len(), 1);
+		assert_eq!(review_groups[0].key, "lecture+cse 21 lecture");
+
+		// Same-category recordings pair with their own category notes (e.g. Lab video + Lab PDF).
+		let lab_files = vec![
+			file("v1", "Lab 1 Walkthrough.mp4", "study"),
+			file("v2", "Lab 2 Walkthrough.mp4", "study"),
+			file("d1", "CSE29_Lab1.pdf", "study"),
+			file("d2", "CSE29_Lab2.pdf", "study"),
+			file("l1", "Lecture 1.srt", "study"),
+			file("l2", "Lecture 2.srt", "study"),
+		];
+		let lab_groups = file_groups(&lab_files);
+		assert_eq!(lab_groups.iter().find(|g| g.key == "lab+cse29_lab").map(|g| g.count), Some(4));
+		assert_eq!(lab_groups.iter().find(|g| g.key == "lecture").map(|g| g.count), Some(2));
 	}
 }

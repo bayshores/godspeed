@@ -9,8 +9,8 @@ use gs_json::{Json, json};
 
 use super::attachments::ChatAttachment;
 use super::native_messages::{
-	concluded_by_dismissal_pair, dangling_question_of, active_problem_of, new_answer_result, new_next_message, new_problem_dismissed_marker, new_open_problem_message, new_side_question, new_user_message,
-	pending_problem_dismissal_of,
+	concluded_by_dismissal_pair, dangling_question_of, active_problem_of, new_answer_result, new_next_message, new_problem_dismissed_marker, new_open_problem_message, new_side_question,
+	new_user_message, pending_problem_dismissal_of,
 };
 use super::app_notes::opener_answer_text;
 use super::lesson_markers::new_opener_answer_marker;
@@ -111,7 +111,7 @@ pub fn input_appends(record: &Json, input: &ChatInput, attachments: &[Json]) -> 
 			if !attachments.is_empty() && !answer_takes_files(&pending.tool) {
 				return refuse(format!("a {} answer takes no files", pending.tool));
 			}
-			Ok(vec![new_answer_result(tool_call_id, &pending.tool, answer, attachments)])
+			Ok(vec![new_answer_result(tool_call_id, &pending.tool, answer, Some(&pending.input), attachments)])
 		}
 		ChatInput::Continue => Ok(dismissal_conclusion(messages)),
 		ChatInput::Side { text, .. } => {
@@ -324,5 +324,40 @@ mod tests {
 		assert_eq!(appends[0]["role"], json!("user"));
 		let asked = [kept(), appends].concat();
 		assert!(input_appends(&study(asked), &skip, &[]).is_ok(), "the opener stays open after Ask Teacher");
+	}
+
+	#[test]
+	fn wrong_quiz_answer_append_includes_picked_and_expected_labels() {
+		let record = json!({
+			"kind": "study",
+			"messages": [{
+				"role": "assistant",
+				"content": [{
+					"type": "toolCall",
+					"id": "q1",
+					"name": "quiz",
+					"arguments": {
+						"type": "check",
+						"question": "Base rate 1%, false positive 10%. Roughly $P(D \\mid +)$?",
+						"options": [
+							{ "label": "About 50%", "value": "a" },
+							{ "label": "About 9%", "value": "b" },
+						],
+						"correctAnswer": "b",
+					},
+				}],
+			}],
+		});
+		let answer = ChatInput::Answer {
+			tool_call_id: "q1".into(),
+			answer: json!({ "kind": "quiz", "correct": false, "answers": [{ "index": 0, "label": "About 50%", "value": "a" }] }),
+			attachments: None,
+		};
+		let appends = input_appends(&record, &answer, &[]).unwrap();
+		assert_eq!(appends.len(), 1);
+		let note = appends[0]["content"][1]["text"].str_or_empty();
+		assert!(note.contains(r#"Learner picked: "About 50%"."#), "{note}");
+		assert!(note.contains(r#"Expected: "About 9%"."#), "{note}");
+		assert!(note.contains("Required first sentence"), "{note}");
 	}
 }

@@ -38,6 +38,7 @@ pub(crate) fn plan_init_tool(ctx: &PlanContext) -> FnTool {
 	);
 	let description = "Write or REWRITE this session's plan map \u{2014} the dependency graph the learner follows live in the plan window. \
 		Call once before teaching; re-call whenever the map is wrong (the new block replaces the old tree). \
+		Call silently: emit no preamble text about setting up or creating the plan; begin prose directly with lesson content (or, after a probe, the plan approach). \
 		A mermaid graph block (any direction): one node per line (`slug[Short Title]` \u{2014} slugs are permanent lowercase ids: a-z, 0-9, hyphens/underscores), \
 		`-->` edges meaning 'from must be understood before to' (chains fine). A map, not a syllabus \u{2014} one reasoning step per node, compress. \
 		Every check you fire names the node it assesses via `nodeId`; where the lesson stands derives from those tags.";

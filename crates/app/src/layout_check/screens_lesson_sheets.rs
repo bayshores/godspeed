@@ -292,9 +292,101 @@ fn a_question_under_a_pinned_problem_in_a_short_window_keeps_its_first_choice_in
 		let choice = cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "choice-0")).map(|found| found.bounds())).unwrap().expect("the first choice is drawn");
 		let room = cx.update(|cx| page.read(cx).turn_scroll.bounds());
 		assert!(choice.top() >= room.top() && choice.bottom() <= room.bottom(), "{name}: the first choice spans {:?} to {:?}, outside the question's room {:?} to {:?}", choice.top(), choice.bottom(), room.top(), room.bottom());
+		let submit = cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "submit")).map(|found| found.bounds())).unwrap().expect("the writing row's Submit key is drawn");
+		assert!(submit.top() >= room.bottom() && submit.bottom() <= px(560.), "{name}: submit key {:?}..{:?} must stay visible under the choices inside 560 pt", submit.top(), submit.bottom());
 		let breaches = check_frame_rules(&mut cx, window, Width::Narrow, false);
 		assert!(breaches.is_empty(), "{name}:\n{}", breaches.join("\n"));
 	}
+}
+
+fn drive_glide_frames(cx: &mut HeadlessAppContext, window: gpui_kit::AnyWindowHandle) {
+	for _ in 0..45 {
+		cx.advance_clock(std::time::Duration::from_millis(16));
+		let woke = cx.update_window(window, |_, window, cx| {
+			window.draw(cx).clear(cx);
+			window.simulate_next_frame(cx)
+		}).unwrap();
+		if woke == 0 {
+			break;
+		}
+	}
+}
+
+fn strip_glide_height(cx: &mut HeadlessAppContext, window: gpui_kit::AnyWindowHandle) -> f32 {
+	cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name("glide:lesson:strip".into())).map_or(0., |f| f32::from(f.bounds().size.height))).unwrap()
+}
+
+/// Full 720x560 round-trip with a pinned problem + choice quiz: the strip glides aside on its own
+/// `redraw_next_frame` ticks so the choices and writing row are cleanly visible, folding the
+/// question reveals the strip again, clearing the quiz glides the strip back, reduced motion snaps
+/// immediately, and a wide 1500x900 window keeps the problem card beside the lesson sheet.
+#[test]
+fn pinned_problem_strip_glides_aside_for_choice_quiz_and_back_at_720x560() {
+	let (mut cx, window, frame) = open_in(size(px(720.), px(560.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = load_arrival(&mut cx, &frame);
+	cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_open_problem(Some(long_homework_problem()), cx)));
+	settle(&mut cx, window);
+	assert!(strip_glide_height(&mut cx, window) > 60., "pinned problem strip should start visible");
+
+	// Longer QA math quiz arrives: strip glides aside without extra input, choices + writing row visible.
+	let mut qa_q = lesson_fixture::choice_question();
+	qa_q.question = "To prove $2^n > n^2$, you show $P(5)$: $32 > 25$. You also show that for every integer $k \\ge 5$, $P(k) \\Rightarrow P(k+1)$. Which are proven?".into();
+	cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_waits(Waits::Asking(Box::new(Asking::new(qa_q.clone()))), cx)));
+	cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+	assert!(cx.update_window(window, |_, window, cx| window.simulate_next_frame(cx)).unwrap() > 0, "strip stepping aside must schedule redraw_next_frame");
+	drive_glide_frames(&mut cx, window);
+	settle(&mut cx, window);
+	assert!(strip_glide_height(&mut cx, window) < 1., "problem strip must step aside to 0 pt while choice quiz waits");
+	headless::picture(&mut cx, window, "question-pinned-long-720x560");
+	let choice0 = cx.update_window(window, |_, window, _| window.find(ctl("lesson", "choice-0")).bounds()).unwrap();
+	let submit = cx.update_window(window, |_, window, _| window.find(ctl("lesson", "submit")).bounds()).unwrap();
+	let room = cx.update(|cx| page.read(cx).turn_scroll.bounds());
+	assert!(choice0.top() >= room.top() && choice0.bottom() <= room.bottom(), "long QA quiz first choice must sit cleanly in view");
+	assert!(submit.top() >= room.bottom() && submit.bottom() <= px(560.), "writing row must stay visible under choices");
+	let breaches = check_frame_rules(&mut cx, window, Width::Narrow, false);
+	assert!(breaches.is_empty(), "question-pinned-long-720x560:\n{}", breaches.join("\n"));
+
+	// Folding the waiting question reveals the pinned problem strip again.
+	click_in_sight(&mut cx, window, ctl("lesson", "fold"));
+	drive_glide_frames(&mut cx, window);
+	settle(&mut cx, window);
+	assert!(strip_glide_height(&mut cx, window) > 60., "folding the choice quiz must bring the pinned problem strip back");
+	click_in_sight(&mut cx, window, ctl("lesson", "fold"));
+	drive_glide_frames(&mut cx, window);
+	settle(&mut cx, window);
+	assert!(strip_glide_height(&mut cx, window) < 1., "unfolding the choice quiz must step the strip aside again");
+
+	// Clearing the quiz glides the problem strip smoothly back into view on its own frames.
+	cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_waits(Waits::Nothing(None), cx)));
+	cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+	assert!(cx.update_window(window, |_, window, cx| window.simulate_next_frame(cx)).unwrap() > 0, "strip gliding back must schedule redraw_next_frame");
+	drive_glide_frames(&mut cx, window);
+	settle(&mut cx, window);
+	assert!(strip_glide_height(&mut cx, window) > 60., "problem strip must glide back once choice quiz is gone");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "no residual frames once strip settles back");
+
+	// Reduced motion snaps the strip aside and back immediately.
+	cx.update(|cx| cx.set_reduce_motion(true));
+	cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_waits(Waits::Asking(Box::new(Asking::new(qa_q))), cx)));
+	settle(&mut cx, window);
+	assert!(strip_glide_height(&mut cx, window) < 1., "reduced motion must hide strip immediately");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
+	cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_waits(Waits::Nothing(None), cx)));
+	settle(&mut cx, window);
+	assert!(strip_glide_height(&mut cx, window) > 60., "reduced motion must restore strip immediately");
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
+	cx.update(|cx| cx.set_reduce_motion(false));
+
+	// Wide window (1500x900) keeps the problem card beside the lesson sheet while a choice quiz waits.
+	let (mut cx_w, win_w, frame_w) = open_in(size(px(1500.), px(900.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page_w = load_arrival(&mut cx_w, &frame_w);
+	cx_w.update(|cx| page_w.update(cx, |page, cx| page.set_fixture_open_problem(Some(long_homework_problem()), cx)));
+	cx_w.update(|cx| page_w.update(cx, |page, cx| page.set_fixture_waits(Waits::Asking(Box::new(Asking::new(lesson_fixture::choice_question()))), cx)));
+	play_for(&mut cx_w, win_w, 400);
+	settle(&mut cx_w, win_w);
+	headless::picture(&mut cx_w, win_w, "question-pinned-wide-1500x900");
+	let wide_breaches = check_frame_rules(&mut cx_w, win_w, Width::Wide, false);
+	assert!(wide_breaches.is_empty(), "question-pinned-wide-1500x900:\n{}", wide_breaches.join("\n"));
 }
 
 /// A written question in the same short window keeps the problem strip, since its answer is often

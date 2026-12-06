@@ -70,7 +70,8 @@ pub(crate) fn above(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Opt
 	}
 	let moves = cx.look().moves.lesson;
 	let (shown, risen) = parts.changed.map_or((1., 1.), |changed| (changed.at(moves.turn, Duration::ZERO, Travel::Tone, window, cx), changed.at(moves.turn, Duration::ZERO, Travel::Place, window, cx)));
-	Some(v_flex().w_full().gap(px(16.)).pt(moves.rise * (1. - risen)).opacity(shown).children(body).into_any_element())
+	let gap = if is_short(window) { px(10.) } else { px(16.) };
+	Some(v_flex().w_full().gap(gap).pt(moves.rise * (1. - risen)).opacity(shown).children(body).into_any_element())
 }
 
 /// A waiting question: large `28px` (`34px` on `>= 1280` own page) Literata Light prompt + `.lh-kind`
@@ -98,10 +99,11 @@ fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Option<Key>, window: &
 		.child(math_line("lesson-question", asking.question.question.clone()))
 		.test_support();
 	let kind_tag = asking.question.tag().map(|tag| Words::new(tag, Role::Count, tokens.text.two).named("lesson", "question-kind"));
+	let head_gap = if is_short(window) { px(6.) } else { px(10.) };
 	let question = v_flex()
 		.w_full()
 		.items_start()
-		.gap(px(10.))
+		.gap(head_gap)
 		.child(h_flex().w_full().items_start().gap(px(8.)).child(prompt).children(fold))
 		.children(kind_tag)
 		.into_any_element();
