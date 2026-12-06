@@ -145,9 +145,9 @@ fn frame_page_fill_slide_next_activity_and_arrive_break_no_rule_and_rest_quietly
 	settle(&mut cx, window);
 	click(&mut cx, window, ctl("nav", "teacher"));
 	check_stages(&mut cx, window, 140, 400, "activity takes page", check_drawn);
-	let (mut cx, window, _frame) = open(1500., |_| views::no_deadlines(clock::now_ms()), Place::Home);
+	let (mut cx, window, _frame) = open(1500., |_| views::no_deadlines(clock::now_ms()), Place::Space { id: "spc_span".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	click(&mut cx, window, ctl("home", "ask"));
+	click(&mut cx, window, ctl("progress", "now-change-path"));
 	check_stages(&mut cx, window, 60, 3500, "activity arrive", check_drawn);
 }
 
