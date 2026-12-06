@@ -84,17 +84,23 @@ fn pressing_an_active_space_tab_keeps_its_color_and_element_path() {
 	assert!(diff <= 4, "pressing a lit space tab painted over its sliding fill: rest={rest_px:?} pressed={pressed_px:?}");
 }
 
-fn bar_boxes(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> (Bounds<Pixels>, BTreeMap<String, Bounds<Pixels>>) {
+type BoxMap = BTreeMap<String, Bounds<Pixels>>;
+
+fn region_boxes(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region_id: &str) -> Option<(Bounds<Pixels>, BoxMap)> {
 	cx.update_window(window, |_, window, _| {
+		let bar = window.try_find(gpui_kit::ElementId::Name(region_id.to_owned().into()))?.bounds();
 		let found = Found::all(&window.elements());
-		let bar = window.find(reg("top-bar")).bounds();
 		let mut map = BTreeMap::new();
-		for item in rules::within(found, "reg:top-bar") {
+		for item in rules::within(found, region_id) {
 			map.insert(item.name, item.bounds);
 		}
-		(bar, map)
+		Some((bar, map))
 	})
 	.unwrap()
+}
+
+fn bar_boxes(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> (Bounds<Pixels>, BoxMap) {
+	region_boxes(cx, window, "reg:top-bar").expect("reg:top-bar is drawn")
 }
 
 fn assert_boxes_match(label: &str, want: &BTreeMap<String, Bounds<Pixels>>, got: &BTreeMap<String, Bounds<Pixels>>) {
@@ -140,6 +146,7 @@ fn step_zoom(cx: &mut HeadlessAppContext, window: AnyWindowHandle, delta: i32) {
 fn assert_bar_invariant_across_zoom(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
 	let base_body = cx.update(|cx| cx.look().tokens.base_type.body.size);
 	let (bar_bounds, base_boxes) = bar_boxes(cx, window);
+	let base_menu_row = region_boxes(cx, window, "reg:menu-row");
 	assert!(base_boxes.len() > 4, "{label}: expected multiple elements in reg:top-bar");
 	let base_pic = headless::picture(cx, window, &format!("{label}-100"));
 	let two_lines = f32::from(bar_bounds.size.height) > 70.;
@@ -151,11 +158,12 @@ fn assert_bar_invariant_across_zoom(cx: &mut HeadlessAppContext, window: AnyWind
 	// Step along TEXT_SIZES = [0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0] without ZoomReset so
 	// an active page magnifier stays visible in the bar during the check.
 	let mut capped_boxes: Option<BTreeMap<String, Bounds<Pixels>>> = None;
+	let mut capped_menu_row: Option<BTreeMap<String, Bounds<Pixels>>> = None;
 	for (delta, factor, tag) in [(-2, 0.75_f32, "75"), (5, 1.5, "150"), (2, 2.0, "200")] {
 		step_zoom(cx, window, delta);
-		let (got_body, got_base, got_bar_body) = cx.update(|cx| {
+		let (got_body, got_base, got_bar_body, bar_ui_line) = cx.update(|cx| {
 			let tokens = &cx.look().tokens;
-			(tokens.type_.body.size, tokens.base_type.body.size, tokens.bar_type.body.size)
+			(tokens.type_.body.size, tokens.base_type.body.size, tokens.bar_type.body.size, tokens.bar_type.ui.line)
 		});
 		assert_eq!(got_base, base_body, "{label} at {tag}%: base_type.body must stay fixed");
 		assert_eq!(got_body, px((f32::from(base_body) * factor).round()), "{label} at {tag}%: ZoomIn/ZoomOut did not reach Frame");
@@ -173,23 +181,53 @@ fn assert_bar_invariant_across_zoom(cx: &mut HeadlessAppContext, window: AnyWind
 			got_bar.size.height
 		);
 		assert!(got_boxes.contains_key("ctl:head:zoom"), "{label} at {tag}%: text-size zoom must show zoom chip in top bar");
-		if factor >= 1.25 {
-			if let Some(prev) = &capped_boxes {
-				assert_boxes_match(&format!("{label} capped bar at {tag}%"), prev, &got_boxes);
+		if factor < 1.0 {
+			for (name, a) in &base_boxes {
+				let b = got_boxes.get(name).unwrap_or_else(|| panic!("{label} at {tag}%: missing {name}"));
+				assert!(
+					(f32::from(a.origin.y - b.origin.y)).abs() <= 0.5 && (f32::from(a.size.height - b.size.height)).abs() <= 0.5,
+					"{label} at {tag}%: `{name}` changed vertical size/position from {a:?} to {b:?}"
+				);
+			}
+		} else if let Some(prev) = &capped_boxes {
+			assert_boxes_match(&format!("{label} capped bar at {tag}%"), prev, &got_boxes);
+		} else {
+			capped_boxes = Some(got_boxes);
+		}
+
+		if let Some((_, base_row_boxes)) = &base_menu_row {
+			let (got_row, got_row_boxes) = region_boxes(cx, window, "reg:menu-row").expect("reg:menu-row stayed visible");
+			let want_row_h = f32::from((bar_ui_line + px(4.)).max(px(28.)) + px(4.));
+			assert!((f32::from(got_row.size.height) - want_row_h).abs() <= 0.5, "{label} at {tag}%: menu row height was {:?}, expected {want_row_h}", got_row.size.height);
+			if factor < 1.0 {
+				assert_boxes_match(&format!("{label} menu row at {tag}%"), base_row_boxes, &got_row_boxes);
+			} else if let Some(prev) = &capped_menu_row {
+				assert_boxes_match(&format!("{label} capped menu row at {tag}%"), prev, &got_row_boxes);
 			} else {
-				capped_boxes = Some(got_boxes);
+				capped_menu_row = Some(got_row_boxes);
 			}
 		}
 
-		let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
-		let bar_items = rules::within(found, "reg:top-bar");
-		let breaches = [
+		let (bar_items, row_items, viewport) = cx
+			.update_window(window, |_, window, _| {
+				let elements = window.elements();
+				let bar = rules::within(Found::all(&elements), "reg:top-bar");
+				let row = base_menu_row.as_ref().map(|_| rules::within(Found::all(&elements), "reg:menu-row"));
+				(bar, row, window.viewport_size())
+			})
+			.unwrap();
+		let mut breaches = [
 			rules::inside_the_window(&bar_items, viewport),
 			rules::not_covered(&bar_items),
 			rules::no_text_cut_off(&bar_items),
 			rules::lit_tab_in_strip(&bar_items),
 		]
 		.concat();
+		if let Some(row_items) = row_items {
+			breaches.extend(rules::inside_the_window(&row_items, viewport));
+			breaches.extend(rules::not_covered(&row_items));
+			breaches.extend(rules::no_text_cut_off(&row_items));
+		}
 		assert!(breaches.is_empty(), "{label} at {tag}%:\n{}", breaches.join("\n"));
 
 		let zoomed_pic = headless::picture(cx, window, &format!("{label}-{tag}"));
@@ -207,18 +245,18 @@ fn assert_bar_invariant_across_zoom(cx: &mut HeadlessAppContext, window: AnyWind
 fn top_bar_stays_at_one_scale_across_zoom_steps() {
 	let now = clock::now_ms();
 
-	// 1. Wide Home (single-line bar): date, Home, Ask, spaces with work tags, +, Files ⌘B, Noise, Menu, clock.
+	// 1. Wide Home (single-line bar): Home, Study, spaces with work tags, +, Sync, Files ⌘B, Menu.
 	let (mut cx, window, frame) = open(1440., move |_| views::with_data(now), Place::Home);
 	settle(&mut cx, window);
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.freeze_clock(now, cx)));
 	settle(&mut cx, window);
 	assert_bar_invariant_across_zoom(&mut cx, window, "top-bar-zoom-home-1440");
-	// With the Windows/Linux menu row visible above the top bar, both bars stay pixel-identical.
+	// With the Windows/Linux menu row visible above the top bar, both bars stay cleanly on the capped bar scale.
 	cx.update(|cx| frame.update(cx, crate::frame::Frame::show_menu_row));
 	settle(&mut cx, window);
 	assert_bar_invariant_across_zoom(&mut cx, window, "top-bar-zoom-menu-row-1440");
 
-	// 2. Narrow Space Progress (two-line bar at 800 px): Edit space, compact tabs, Files ⌘B, Noise, Menu.
+	// 2. Narrow Space Progress (two-line bar at 800 px): Edit space, compact tabs, Sync, Files ⌘B, Menu.
 	let (mut cx, window, frame) = open(800., move |_| two_full(now), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.freeze_clock(now, cx)));

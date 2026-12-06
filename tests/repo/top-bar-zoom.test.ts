@@ -122,7 +122,7 @@ describe("top bar zoom", () => {
 		const good = [
 			'let a = Words::new("Home", Role::Ui, fg).fixed().named("nav", "home").medium();',
 			'let b = keys::bar_keycap("find", ink, "head", "find-key");',
-			"let c = tokens.base_type.ui.size;",
+			"let c = tokens.bar_type.ui.size;",
 			'let d = field::in_bar("head", "rename", state, None, window, cx);',
 			"let e = field::bar_input(state, Role::Ui, ink, px(30.), px(4.), cx);",
 			"let well = div(); let field = Some(state);",
@@ -139,7 +139,7 @@ describe("top bar zoom", () => {
 		assert.deepEqual(zoomedBarUsesInTokens(fns.find((f) => f.name === "dialog_part")!.body), ["Words::new(...) without .fixed()"]);
 	});
 
-	it("keeps every top-bar file and top-bar function on fixed 100% text sizing", () => {
+	it("keeps every top-bar file and top-bar function on the capped bar text scale", () => {
 		const seenFiles = new Set<string>();
 		const seenFunctions = new Set<string>();
 		const problems: string[] = [];
@@ -162,6 +162,6 @@ describe("top bar zoom", () => {
 		assert.deepEqual([...seenFiles].sort(), [...BAR_FILES].sort(), "a top-bar file moved: update BAR_FILES in tests/repo/top-bar-zoom.test.ts");
 		const expectedFunctions = [...BAR_FUNCTIONS.entries()].flatMap(([file, names]) => names.map((name) => `${file}::${name}`)).sort();
 		assert.deepEqual([...seenFunctions].sort(), expectedFunctions, "a top-bar function moved: update BAR_FUNCTIONS in tests/repo/top-bar-zoom.test.ts");
-		assert.deepEqual(problems, [], `Top bar text must stay unscaled on ⌘+/⌘− zoom:\n${problems.join("\n")}`);
+		assert.deepEqual(problems, [], `Top bar text must use the capped bar scale (Words::fixed / bar_type), not unbounded type_:\n${problems.join("\n")}`);
 	});
 });

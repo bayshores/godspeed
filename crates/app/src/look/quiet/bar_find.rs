@@ -49,17 +49,18 @@ pub(super) fn bar_find(find: BarFind<'_>, cx: &App) -> AnyElement {
 			.gap(px(8.))
 			.tip(find.label)
 			.child(PixelIcon::new(PixelGlyph::Search).color(bar.ink))
-			// The narrowest windows keep the glass alone, so the page's words clear the clock.
+			// Compact windows keep the glass alone so the page's words stay clear.
 			.children((!find.narrow).then(|| keys::bar_keycap("find", bar.ink, "head", "find-key")).flatten())
 			.on_click(move |_, window, cx| open(window, cx))
 			.into_any_element();
 	};
-	let input = field::bar_input(field, Role::Ui, bar.ink, px(30.), px(4.), cx);
+	let field_h = (tokens.bar_type.ui.line + px(6.)).max(px(30.));
+	let input = field::bar_input(field, Role::Ui, bar.ink, field_h, px(3.), cx);
 	let well = div()
 		.id(ctl("head", "find-field"))
 		.relative()
 		.w(if find.narrow { px(150.) } else { px(220.) })
-		.h(px(30.))
+		.h(field_h)
 		.px(px(12.))
 		.flex()
 		.items_center()
@@ -68,7 +69,7 @@ pub(super) fn bar_find(find: BarFind<'_>, cx: &App) -> AnyElement {
 		.child(pixel::notched_backdrop(bar.ink.opacity(0.1), None))
 		.child(input)
 		.test_support();
-	let square = |thing: &str, tip: &'static str| Key::new(ctl("head", thing), KeyKind::Bar).size(px(30.)).justify_center().tip(tip);
+	let square = |thing: &str, tip: &'static str| Key::new(ctl("head", thing), KeyKind::Bar).size(field_h).justify_center().tip(tip);
 	let (said, steps) = match find.found {
 		Some(Found { said, step }) => {
 			let (back, ahead) = (step.clone(), step);

@@ -1,5 +1,5 @@
-//! Quiet UI for Settings → Teacher: "Your teacher" card wrapping `draw_agent_card` with footer
-//! rows for Teacher name, godspeed folder, and per-agent custom start command.
+//! Quiet UI for Settings → Teacher: `"Your teacher"` card (`draw_agent_card`) paired with a
+//! `"Workspace"` card for Teacher name, godspeed folder, and per-agent custom start command.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -19,13 +19,16 @@ use crate::pages::settings_teacher::SettingsTeacherPage;
 
 const PAGE: &str = "settings-teacher";
 
+/// Minimum room width in logical pixels for placing `"Your teacher"` and `"Workspace"` side by side.
+pub(crate) const TEACHER_TWO_COL_AT: f32 = 1000.;
+
 /// Renders Settings → Teacher inside its own scrolling page region (used by standalone layout checks).
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) fn draw(page: &Entity<SettingsTeacherPage>, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let side = tokens.space.page_side.at(room.width);
 	let page_max_w = tokens.size.page_max_w;
-	let wide = f32::from(room.size.width) >= 1000.;
+	let wide = f32::from(room.size.width) >= TEACHER_TWO_COL_AT;
 	let content = draw_section(page, wide, window, cx);
 	v_flex()
 		.id(reg(&format!("scroll:settings-teacher:{}", room.width.name())))

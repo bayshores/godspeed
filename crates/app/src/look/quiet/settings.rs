@@ -96,7 +96,7 @@ pub(crate) fn settings(model: &SettingsModel, room: Room, window: &mut Window, c
 			let section_body = match section {
 				SettingsSection::General => general_section(&model.page, snap, model.update_snapshot.as_ref(), room_w, window, cx),
 				SettingsSection::Appearance => appearance_section(&model.page, snap, model.text_size, wide_appearance, window, cx),
-				SettingsSection::Teacher => settings_teacher::draw_section(&teacher, room_w >= 1000., window, cx),
+				SettingsSection::Teacher => settings_teacher::draw_section(&teacher, room_w >= settings_teacher::TEACHER_TWO_COL_AT, window, cx),
 				SettingsSection::Teaching => settings_teaching::draw_section(&teaching, wide_two_col, window, cx),
 				SettingsSection::Plugins => settings_plugins::draw_section(&plugins, wide_two_col, window, cx),
 			};

@@ -73,12 +73,12 @@ pub(crate) fn on_page(page: &str, thing: &str, state: &Entity<InputState>, error
 	field_with(page, thing, state, error, FieldPlace::Page, window, cx)
 }
 
-/// A one-line field inside the fixed-height top bar (keeps 100% text size and height on zoom).
+/// A one-line field inside the top bar (follows the capped `1.0×..=1.25×` bar text scale).
 pub(crate) fn in_bar(page: &str, thing: &str, state: &Entity<InputState>, error: Option<SharedString>, window: &mut Window, cx: &mut App) -> AnyElement {
 	field_with(page, thing, state, error, FieldPlace::Bar, window, cx)
 }
 
-/// A single-line `Input` locked to 100% scale inside a fixed bar.
+/// A single-line `Input` on the top bar's gently capped `1.0×..=1.25×` scale (`Role::fixed`).
 /// Sets height via Styled::h (Input's own height method only runs on multi-line inputs) so rem-based input sizing never scales it.
 pub(crate) fn bar_input(state: &Entity<InputState>, role: Role, color: Hsla, height: Pixels, pad_y: Pixels, cx: &App) -> Input {
 	let tokens = &cx.look().tokens;

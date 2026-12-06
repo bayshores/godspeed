@@ -490,10 +490,11 @@ fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window:
 	let work_tag = (fresh > 0 && !cfg.compact && (!cfg.quiet_tags || cfg.lit)).then(|| {
 		let count = format!("{fresh} new");
 		let (tag_bg, tag_fg) = if cfg.lit { (cfg.ink, fill) } else { (tokens.bar.highlight, tokens.bar.ink) };
+		let tag_h = (tokens.bar_type.small.line + px(2.)).max(px(22.));
 		div()
 			.relative()
 			.flex_none()
-			.h(px(22.))
+			.h(tag_h)
 			.px(px(6.))
 			.flex()
 			.items_center()

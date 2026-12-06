@@ -570,7 +570,7 @@ impl Frame {
 		window.focus(&self.focus, cx);
 	}
 
-	/// Pins the top-bar clock at `now` and cancels timer ticks so frame-to-frame pixel checks stay deterministic.
+	/// Pins the frame clock at `now` and cancels timer ticks so frame-to-frame pixel checks stay deterministic.
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn freeze_clock(&mut self, now: i64, cx: &mut Context<Self>) {
 		self.now = now;
