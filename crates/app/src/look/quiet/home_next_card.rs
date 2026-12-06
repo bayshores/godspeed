@@ -139,7 +139,8 @@ pub(super) fn next_deadline_sheet(model: &HomeModel, starter: &Starter, column: 
 			.into_any_element()
 	};
 
-	let base = sheet(color_index, cx).w_full().min_h(px(104.)).overflow_hidden();
+	let card_color = (!starter.done).then_some(color_index).flatten();
+	let base = sheet(card_color, cx).w_full().min_h(px(104.)).overflow_hidden();
 	if narrow {
 		base.flex().flex_col().child(count_block).child(body).into_any_element()
 	} else {

@@ -61,7 +61,7 @@ fn hsla_to_rgb24(color: Hsla) -> u32 {
 	(r << 16) | (g << 8) | b
 }
 
-/// Rasterizes the `8deg`-rotated `2 px`-bordered `.lh-notch` `"Done"` rubber stamp at 2× Retina.
+/// Rasterizes the `8deg`-rotated `2 px` rounded-border `"Done"` rubber stamp at 2× Retina.
 fn done_stamp_image(color: Hsla) -> Option<Arc<RenderImage>> {
 	let key = hsla_to_rgb24(color);
 	if let Ok(cache) = STAMP_CACHE.lock()
@@ -73,7 +73,7 @@ fn done_stamp_image(color: Hsla) -> Option<Arc<RenderImage>> {
 	let svg = format!(
 		r##"<svg xmlns="http://www.w3.org/2000/svg" width="84" height="44" viewBox="0 0 84 44">
 			<g transform="rotate(8 42 22)">
-				<path fill-rule="evenodd" fill="{hex}" d="M12 9H72V11H74V33H72V35H12V33H10V11H12ZM12 11H72V33H12Z"/>
+				<rect x="11" y="10" width="62" height="24" rx="4" ry="4" fill="none" stroke="{hex}" stroke-width="2"/>
 				<text x="42" y="27.5" text-anchor="middle" font-family="Literata" font-size="17" fill="{hex}">Done</text>
 			</g>
 		</svg>"##
@@ -178,7 +178,7 @@ fn pale_space_bg(color: Hsla, cx: &App) -> Hsla {
 	wash.blend(color.opacity(0.57))
 }
 
-/// Solid space-color DotGothic16 count block flush on a sheet's edge.
+/// Solid space-color tabular count block flush on a sheet's edge.
 pub(crate) fn count_block(
 	page: &'static str,
 	(num_thing, unit_thing): (&str, &str),
@@ -287,7 +287,7 @@ pub(crate) fn done_block(
 		.child(stamp)
 }
 
-/// Countdown block on a deadline row or Deadline detail head: DotGothic16 time left on the
+/// Countdown block on a deadline row or Deadline detail head: tabular time left on the
 /// space's color (or pale when more than a week out), red `Done` stamp, or `was due` on grey.
 pub(crate) fn deadline_block(
 	page: &'static str,

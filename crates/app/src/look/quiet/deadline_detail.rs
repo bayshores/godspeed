@@ -238,7 +238,8 @@ fn detail_head_card(model: &DeadlineDetailModel, detail: &DeadlineDetailData, pa
 	let strip_el = head_readiness_strip(detail, window, cx);
 	let actions_el = head_actions(model, detail, past, saving, mute_primary, cx);
 	let tokens = &cx.look().tokens;
-	sheet(Some(model.color_index), cx)
+	let head_color = (!detail.deadline.done && !past).then_some(model.color_index);
+	sheet(head_color, cx)
 		.id(reg("deadline:head"))
 		.flex()
 		.flex_row()

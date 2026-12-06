@@ -324,7 +324,7 @@ fn learner_files(model: &CheatSheetModel, msg_idx: usize, files: &[SheetFileRef]
 					.rounded(tokens.radius.row)
 					.bg(tokens.surface.page)
 					.overflow_hidden()
-					.child(img(ImageSource::Render(rendered)).size_full())
+					.child(img(ImageSource::Render(rendered)).size_full().rounded(tokens.radius.row))
 					.test_support()
 					.into_any_element();
 			}
@@ -463,7 +463,7 @@ fn pointed_chip(model: &CheatSheetModel, view: &SheetStudioView, pointed: &Point
 			.rounded(px(3.))
 			.bg(gpui_kit::rgb(0xffffff))
 			.overflow_hidden()
-			.child(img(ImageSource::Render(picture)).size_full())
+			.child(img(ImageSource::Render(picture)).size_full().rounded(px(3.)))
 	});
 	let tokens = &cx.look().tokens;
 	let label = format!("Pointing at {}", pointed_label(&pointed.region, view.pages_of(pointed.region.n)));

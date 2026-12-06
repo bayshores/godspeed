@@ -33,9 +33,18 @@ pub(crate) enum SheetEdge {
 }
 
 /// Smooth rounded elevated sheet backdrop (`8 px` corners, clean tonal fill, optional subtle `2 px`
-/// bottom accent bar when tinted for a space).
+/// bottom accent bar inset past the corner arcs so GPUI's box-clipped children never poke out).
 pub(crate) fn sheet_backdrop(fill_color: Hsla, accent: Option<Hsla>) -> AnyElement {
-	let strip = accent.map(|color| div().absolute().left_0().right_0().bottom_0().h(px(2.)).bg(color));
+	let strip = accent.map(|color| {
+		div()
+			.absolute()
+			.left(px(SHEET_STEP))
+			.right(px(SHEET_STEP))
+			.bottom_0()
+			.h(px(2.))
+			.rounded_t(px(1.))
+			.bg(color)
+	});
 	div()
 		.absolute()
 		.inset_0()

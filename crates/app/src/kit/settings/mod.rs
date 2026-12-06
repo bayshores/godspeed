@@ -108,7 +108,7 @@ pub(crate) fn tab_key_bare(page: &str, thing: &str, label: impl Into<SharedStrin
 		)
 }
 
-/// One Settings group card (`.lh-sheet`): flat sheet surface with crisp 1 px border and 2 px lip.
+/// One Settings group card on a rounded tonal sheet surface.
 pub(crate) fn settings_group(id: &str, title: impl Into<SharedString>, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	// Each row keeps its own room above and below, so the rows stack close.

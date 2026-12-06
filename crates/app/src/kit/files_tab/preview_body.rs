@@ -85,7 +85,7 @@ fn pdf_preview_block(page: &Entity<FilesPage>, meta: &PdfPreviewMeta<'_>, cx: &m
 			.rounded(tokens.radius.row)
 			.overflow_hidden()
 			.bg(tokens.surface.page)
-			.child(img(ImageSource::Render(picture)).size_full())
+			.child(img(ImageSource::Render(picture)).size_full().rounded(tokens.radius.row))
 			.into_any_element()
 	} else if let Some(err) = pdf_error {
 		div()

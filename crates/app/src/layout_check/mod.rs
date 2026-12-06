@@ -16,6 +16,7 @@ mod progress_keys;
 mod progress_views;
 mod reach;
 mod reduced_motion;
+mod rounded_corners;
 mod rules;
 mod screens;
 mod screens_activity;

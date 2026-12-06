@@ -38,7 +38,7 @@ const PAD_TOP: f32 = 20.;
 const PAD_BOTTOM: f32 = 24.;
 
 /// Splits a countdown string like `"in 3 days"`, `"5 hours late"`, or `"due now"` into `(num, unit)`
-/// for the flush solid DotGothic16 count block.
+/// for the flush solid tabular count block.
 fn split_left_words(raw: &str) -> (SharedString, SharedString) {
 	let trimmed = raw.trim();
 	let rest = trimmed.strip_prefix("in ").unwrap_or(trimmed);
@@ -98,7 +98,11 @@ pub(super) fn now_object(model: &ProgressModel, now: &Now, (width, main): (Pixel
 		Now::AllPast => padded(nothing_ahead(model, window, cx)),
 	};
 	let inside = div().w_full().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).child(body);
-	sheet(Some(model.space.color_index), cx)
+	let card_color = match now {
+		Now::Deadline(deadline) if deadline.done => None,
+		_ => Some(model.space.color_index),
+	};
+	sheet(card_color, cx)
 		.id(reg("progress:now"))
 		.w_full()
 		.overflow_hidden()

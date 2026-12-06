@@ -15,7 +15,7 @@ use crate::kit::corner_room;
 use crate::kit::cull::{ViewportBand, ViewportSlot, plan_viewport};
 use crate::frame::{Frame, go_to};
 use crate::kit::deadlines::cards::{BlockSize, count_block, deadline_block};
-use crate::kit::deadlines::model::{PAGE, deadline_line, due_this_week, gap_due_ms, seed_from_gap, seed_from_waiting};
+use crate::kit::deadlines::model::{PAGE, deadline_line, due_this_week, gap_due_ms, is_overdue, seed_from_gap, seed_from_waiting};
 use crate::kit::home_gap::dashed_outline;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::placeholder::block;
@@ -300,7 +300,10 @@ fn deadline_row(
 		)
 		.on_click(go_to(&model.frame, Place::Deadline(d.id.clone()), window));
 
-	sheet(Some(model.color_index), cx)
+	// Completed or overdue cards carry a grey left tile, so keep their sheet neutral without a
+	// competing space-color bottom accent strip.
+	let card_color = (!d.done && !is_overdue(d, model.now_ms)).then_some(model.color_index);
+	sheet(card_color, cx)
 		.id(reg(&format!("deadlines:row-{}", d.id)))
 		.flex()
 		.flex_row()

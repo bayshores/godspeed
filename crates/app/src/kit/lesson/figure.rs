@@ -42,17 +42,17 @@ pub(crate) fn figure(page: &Entity<LessonPage>, data: &FigureData, printed: bool
 	let tokens = &cx.look().tokens;
 	let page = page.clone();
 	let key = figure_key("lesson", "as-printed", IconName::File, "As printed", tokens.text.two).selected(printed).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_printed));
-	let shown = div().id(reg("lesson:figure-image")).w_full().aspect_ratio(SHAPE).rounded(tokens.radius.row).overflow_hidden().children(picture.map(|picture| img(ImageSource::Render(picture)).size_full())).test_support();
+	let shown = div().id(reg("lesson:figure-image")).w_full().aspect_ratio(SHAPE).rounded(tokens.radius.row).overflow_hidden().children(picture.map(|picture| img(ImageSource::Render(picture)).size_full().rounded(tokens.radius.row))).test_support();
 	let caption = Words::new(data.caption.clone(), Role::Body, tokens.text.two).named("lesson", "figure-caption").wraps();
 	v_flex().w_full().gap(px(8.)).child(figure_sheet("lesson:figure", vec![key.into_any_element()], shown, cx)).child(caption).into_any_element()
 }
 
-/// The desk paper slip (`.lh-paper`, `#e9e9e7` dimmed 0.82 on dark themes): `WorkStripes` top band,
-/// `900ms` `.lh-read-mark` 6 px margin highlighter bar drawing top-to-bottom, and the file page.
+/// The desk paper slip (`#e9e9e7` dimmed 0.82 on dark themes): inset `WorkStripes` top band,
+/// `900ms` 6 px rounded margin highlighter bar drawing top-to-bottom, and the file page thumbnail.
 pub(crate) fn reading_row(data: &FigureData, opened: Moment, window: &mut Window, cx: &mut App) -> AnyElement {
 	let picture = picture_on(&data.bytes, true, cx.look().tokens.surface.page, cx);
 	let tokens = &cx.look().tokens;
-	// `.lh-paper`: `#e9e9e7` / ink `#2b2b2b`, dimmed to 0.82 brightness on dark themes.
+	// Paper slip palette (`#e9e9e7` / ink `#2b2b2b`), dimmed to 0.82 brightness on dark themes.
 	let (paper_bg, paper_ink, paper_muted) = if tokens.is_light {
 		(hex(0xe9e9e7), hex(0x2b2b2b), hex(0x555552))
 	} else {
@@ -60,7 +60,7 @@ pub(crate) fn reading_row(data: &FigureData, opened: Moment, window: &mut Window
 	};
 	let highlight = tokens.surface.highlight;
 	let mark_share = opened.at(Move::ms(900, Curve::Bezier(0.2, 0., 0., 1.)), Duration::ZERO, Travel::Place, window, cx).clamp(0., 1.);
-	let small = div().w(px(56.)).aspect_ratio(SHAPE).flex_none().overflow_hidden().children(picture.map(|picture| img(ImageSource::Render(picture)).size_full()));
+	let small = div().w(px(56.)).aspect_ratio(SHAPE).flex_none().rounded(px(3.)).overflow_hidden().children(picture.map(|picture| img(ImageSource::Render(picture)).size_full().rounded(px(3.))));
 	let words = v_flex()
 		.flex_1()
 		.min_w_0()
@@ -72,14 +72,15 @@ pub(crate) fn reading_row(data: &FigureData, opened: Moment, window: &mut Window
 		.flex_none()
 		.self_stretch()
 		.relative()
-		.child(div().absolute().top_0().left_0().w(px(6.)).h(relative(mark_share)).bg(highlight));
+		.child(div().absolute().top_0().left_0().w(px(6.)).h(relative(mark_share)).rounded(px(3.)).bg(highlight));
 	v_flex()
 		.id(reg("lesson:desk-paper"))
 		.relative()
 		.w_full()
 		.overflow_hidden()
 		.child(pixel::sheet_backdrop(paper_bg, None))
-		.child(WorkStripes::new("lesson:paper-stripes").height(px(4.)))
+		// Inset the top stripe band past the 8 px rounded corners so GPUI never lets square corners poke out.
+		.child(div().w_full().px(px(pixel::SHEET_STEP)).child(WorkStripes::new("lesson:paper-stripes").height(px(4.))))
 		.child(h_flex().w_full().items_center().gap(px(12.)).px(px(12.)).py(px(10.)).child(read_mark).child(small).child(words))
 		.test_support()
 		.into_any_element()
@@ -132,7 +133,7 @@ pub(crate) fn visual_figure(page: &Entity<LessonPage>, fig: &VisualFigure, name:
 		let svg = SharedString::from(open_svg.to_string());
 		open_page.update(cx, |page, cx| page.enlarge(Enlarged::Figure(svg, accent), window, cx));
 	});
-	let picture = div().id(reg(&format!("lesson:{name}-image"))).w(px(disp_w)).max_w_full().aspect_ratio(aspect).rounded(radius_row).overflow_hidden().child(img(ImageSource::Render(rendered)).size_full()).test_support();
+	let picture = div().id(reg(&format!("lesson:{name}-image"))).w(px(disp_w)).max_w_full().aspect_ratio(aspect).rounded(radius_row).overflow_hidden().child(img(ImageSource::Render(rendered)).size_full().rounded(radius_row)).test_support();
 	figure_sheet(&format!("lesson:{name}"), vec![download.into_any_element(), enlarge.into_any_element()], picture, cx)
 }
 
