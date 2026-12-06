@@ -35,6 +35,8 @@ pub(crate) struct ActivityBlob {
 	pub(crate) job_kind: Option<SharedString>,
 	pub(crate) phase: Option<SharedString>,
 	pub(crate) title: SharedString,
+	/// The lesson's title when `title` names the job's own subject (e.g., a PDF filename).
+	pub(crate) lesson_title: Option<SharedString>,
 	pub(crate) chat_id: SharedString,
 	pub(crate) opens_lesson: bool,
 	pub(crate) started_at: i64,

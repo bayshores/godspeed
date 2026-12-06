@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use gs_base::{clock, locale, text, time};
 use gs_core::records::settings::OUTSIDE_AGENT_CONTEXT_WINDOW;
+use gs_core::session::jobs::job_subject;
 use gs_engine::turn::messages::agent_model_id;
 use gs_json::{Json, Obj, json};
 
@@ -28,6 +29,15 @@ pub fn activity_feed(app: &Arc<App>) -> Json {
 	let jobs = list_all_jobs(app);
 	let mut feed = compose_feed(now, &chats, &jobs, &extraction_statuses(app));
 	if let Json::Obj(fields) = &mut feed {
+		if let Some(Json::Arr(job_rows)) = fields.get_mut("jobs") {
+			for row in job_rows {
+				if let Some(subject) = job_subject(row)
+					&& let Some(obj) = row.as_obj_mut()
+				{
+					obj.insert("subject", subject);
+				}
+			}
+		}
 		let mut requests = deadline_request_rows(app);
 		requests.extend(plugin_ask_rows(app));
 		fields.insert("requests", Json::from(requests));
@@ -105,4 +115,34 @@ fn extraction_row(run: &Json, titles: &HashMap<&str, &Json>) -> Json {
 	row.insert("phase", run["phase"].clone());
 	row.insert("startedAt", run["startedAt"].clone());
 	Json::Obj(row)
+}
+
+#[cfg(test)]
+mod tests {
+	use gs_store::jobs::CreateJobInit;
+
+	use super::*;
+	use crate::app::test_support::{scratch_dir, test_app};
+
+	#[tokio::test]
+	async fn activity_feed_attaches_the_job_subject_while_keeping_the_lesson_title() {
+		let root = scratch_dir("observability-subject");
+		let app = test_app(&root);
+		let chat = app.stores.chats.create_chat("for pa5, can you give me bash commands", Some("study"), None, None, &[]).unwrap();
+		let chat_id = chat["id"].str_or_empty();
+		app.stores
+			.jobs
+			.create_job(&CreateJobInit {
+				kind: "pdf",
+				chat_id,
+				tool_call_id: "c1",
+				activity: Some("reading pdf"),
+				input: Some(json!({ "path": "/Users/a/Downloads/CSE29 Study Guide.pdf", "question": "PS5?" })),
+			})
+			.unwrap();
+		let feed = activity_feed(&app);
+		let row = &feed["jobs"][0];
+		assert_eq!(row["title"], json!("for pa5, can you give me bash commands"));
+		assert_eq!(row["subject"], json!("CSE29 Study Guide.pdf"));
+	}
 }

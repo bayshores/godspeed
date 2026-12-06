@@ -128,6 +128,13 @@ pub(crate) struct WorkStep {
 	pub(crate) reads: bool,
 }
 
+/// One running background helper job for this lesson, read from `lesson_work["jobs"]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BackgroundJob {
+	pub(crate) id: SharedString,
+	pub(crate) line: SharedString,
+}
+
 /// Live turn work read from `gs_services::turns::turn_work::lesson_work`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LiveWork {
@@ -135,6 +142,7 @@ pub(crate) struct LiveWork {
 	pub(crate) cause: Option<TurnCause>,
 	pub(crate) steps: Vec<WorkStep>,
 	pub(crate) approvals: Vec<ApprovalItem>,
+	pub(crate) jobs: Vec<BackgroundJob>,
 }
 
 /// Everything the lesson page loads for one chat.
@@ -206,7 +214,16 @@ pub(crate) fn parse_work(raw: &Json) -> LiveWork {
 		.filter(|step| !step.text.is_empty())
 		.collect();
 	let approvals = raw["approvals"].items().iter().filter_map(parse_approval).collect();
-	LiveWork { live, cause, steps, approvals }
+	let jobs = raw["jobs"]
+		.items()
+		.iter()
+		.filter_map(|job| {
+			let id = job["id"].as_str().filter(|s| !s.is_empty())?;
+			let line = job["line"].as_str().filter(|s| !s.is_empty())?;
+			Some(BackgroundJob { id: id.to_owned().into(), line: line.to_owned().into() })
+		})
+		.collect();
+	LiveWork { live, cause, steps, approvals, jobs }
 }
 
 /// The lesson's saved title, when it has one that is not blank.

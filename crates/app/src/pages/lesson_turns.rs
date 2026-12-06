@@ -2,6 +2,7 @@
 //! code, written, review, "I don't know"), sending learner messages and steers, stopping,
 //! continuing, retrying, and macOS headless fixture helpers.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui_kit::{Context, SharedString};
@@ -23,6 +24,7 @@ use crate::bridge;
 use crate::derive::learner_files::draft_files;
 use crate::derive::lesson::Verdict;
 use crate::motion::moment::Moment;
+use crate::records::lesson::LiveWork;
 use crate::records::lesson_questions::{build_choice_answer, build_code_answer, build_written_answer};
 use crate::records::lesson_sheets::next_problem;
 use crate::records::send::send_input;
@@ -409,14 +411,77 @@ impl LessonPage {
 		);
 	}
 
+	pub(crate) fn apply_work(&mut self, work: LiveWork, running: bool, cx: &mut Context<Self>) {
+		let turn_live = running || work.live;
+		let live_job_ids: HashSet<&SharedString> = work.jobs.iter().map(|job| &job.id).collect();
+		self.stopping_jobs.retain(|id| live_job_ids.contains(id));
+		if !turn_live && work.approvals.is_empty() && work.jobs.is_empty() {
+			self.work = None;
+			self.approvals.reset();
+			if !work.steps.is_empty() {
+				self.steps = work.steps.into_iter().map(|s| s.text).collect();
+			}
+			self.tell_frame_work(cx);
+			return;
+		}
+		let live_ids: Vec<SharedString> = work.approvals.iter().map(|a| a.id.clone()).collect();
+		self.approvals.prune(&live_ids);
+		let cause = work.cause.unwrap_or_else(|| self.work.as_ref().map_or(TurnCause::Message, |w| w.cause));
+		let number = if turn_live { self.work.as_ref().and_then(|w| w.number) } else { None };
+		let opened = self.work.as_ref().map_or_else(|| Moment::now(cx), |w| w.opened);
+		let writing = if turn_live { self.work.as_ref().and_then(|w| w.writing) } else { None };
+		let reading = if turn_live { self.work.as_ref().and_then(|w| w.reading.clone()) } else { None };
+		self.steps = if turn_live { work.steps.into_iter().map(|s| s.text).collect() } else { Vec::new() };
+		self.work = Some(Work { turn_live, cause, number, opened, writing, approvals: work.approvals, reading, jobs: work.jobs });
+		self.sync_writing_box(cx);
+		self.tell_frame_work(cx);
+	}
+
 	fn begin_local_work(&mut self, cause: TurnCause, cx: &mut Context<Self>) {
 		self.following = true;
 		self.steps.clear();
 		let number = (cause == TurnCause::First).then_some(1);
-		self.work = Some(Work { cause, number, opened: Moment::now(cx), writing: None, approvals: Vec::new(), reading: None });
+		let jobs = self.work.as_ref().map_or_else(Vec::new, |w| w.jobs.clone());
+		self.work = Some(Work { turn_live: true, cause, number, opened: Moment::now(cx), writing: None, approvals: Vec::new(), reading: None, jobs });
 		self.sync_writing_box(cx);
 		self.tell_frame_work(cx);
 		cx.notify();
+	}
+
+	/// Stops a background helper job running for this lesson from the inline status row.
+	pub(crate) fn stop_background_job(&mut self, job_id: SharedString, cx: &mut Context<Self>) {
+		if self.stopping_jobs.contains(&job_id) {
+			return;
+		}
+		let Some(app) = self.app.clone() else {
+			if let Some(work) = &mut self.work {
+				work.jobs.retain(|job| job.id != job_id);
+				if !work.turn_live && work.approvals.is_empty() && work.jobs.is_empty() {
+					self.work = None;
+				}
+			}
+			self.tell_frame_work(cx);
+			cx.notify();
+			return;
+		};
+		let Some(chat_id) = self.chat_id.clone() else { return };
+		self.stopping_jobs.insert(job_id.clone());
+		cx.notify();
+		let id = job_id.to_string();
+		crate::bridge::read(
+			cx,
+			"stop background job",
+			move || gs_services::jobs::abort_job(&app, &id),
+			move |page, result, cx| {
+				page.stopping_jobs.remove(&job_id);
+				if let Err(why) = result {
+					eprintln!("[lesson] couldn't stop background job {job_id}: {why}");
+				}
+				page.reload_work(chat_id, cx);
+				cx.notify();
+			},
+		)
+		.detach();
 	}
 }
 

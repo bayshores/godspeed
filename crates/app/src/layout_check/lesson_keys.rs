@@ -322,7 +322,7 @@ fn the_allow_card_lets_the_request_go_ahead_or_not() {
 		let mut lesson = Opened::at(WIDE);
 		lesson.cx.update(|cx| {
 			lesson.page.update(cx, |page, cx| {
-				let work = Work { cause: TurnCause::Answer, number: None, opened: Moment::now(cx), writing: None, approvals: vec![lesson_fixture::approval_item()], reading: None };
+				let work = Work { turn_live: true, cause: TurnCause::Answer, number: None, opened: Moment::now(cx), writing: None, approvals: vec![lesson_fixture::approval_item()], reading: None, jobs: Vec::new() };
 				page.set_fixture_work(Some(work), Vec::new(), cx);
 			});
 		});
@@ -489,7 +489,7 @@ fn stop_before_the_first_step_is_written_offers_start_again() {
 	lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
 			page.apply_record(lesson_fixture::empty_record(), true, cx);
-			let work = Work { cause: TurnCause::First, number: Some(1), opened: Moment::now(cx), writing: None, approvals: Vec::new(), reading: None };
+			let work = Work { turn_live: true, cause: TurnCause::First, number: Some(1), opened: Moment::now(cx), writing: None, approvals: Vec::new(), reading: None, jobs: Vec::new() };
 			page.set_fixture_work(Some(work), Vec::new(), cx);
 		});
 	});

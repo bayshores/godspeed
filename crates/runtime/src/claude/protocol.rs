@@ -44,6 +44,11 @@ pub(crate) fn open(session: &str, spec: &SessionSpec, program: &ClaudeProgram) -
 		"systemPrompt": spec.instructions,
 		"tools": tools,
 	});
+	if !spec.disallowed_tools.is_empty()
+		&& let Some(obj) = message.as_obj_mut()
+	{
+		obj.insert("disallowedTools", spec.disallowed_tools.clone());
+	}
 	set_program(&mut message, program);
 	message
 }

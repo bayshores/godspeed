@@ -49,6 +49,8 @@ pub struct SessionSpec {
 	pub resume: Option<String>,
 	/// Whether the agent keeps the session, so it can be resumed later.
 	pub persist: bool,
+	/// Extra built-in agent tools to disallow on this session (merged with the helper's defaults).
+	pub disallowed_tools: Vec<String>,
 }
 
 /// `own_command` is the learner's own start command for the agent, if they set one.

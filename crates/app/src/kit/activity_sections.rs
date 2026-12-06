@@ -128,6 +128,7 @@ fn job_row(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityPanelMo
 			.pb(px(6.))
 			.gap(px(4.))
 			.children(doing.map(|d| Words::new(d, Role::Ui, bar.ink).named("activity", &format!("blob-doing-{}", blob.id)).wraps()))
+			.children(blob.lesson_title.clone().map(|l| detail_kv("Lesson", l, Role::Ui, &format!("blob-lesson-title-{}", blob.id), cx)))
 			.child(detail_kv("Context", ctx_line, Role::Count, &format!("blob-ctx-{}", blob.id), cx))
 			.children(blob.model.clone().map(|m| detail_kv("Model", m, Role::Ui, &format!("blob-model-{}", blob.id), cx)))
 			.children(blob.steps.map(|s| detail_kv("Steps", s.to_string().into(), Role::Count, &format!("blob-steps-{}", blob.id), cx)))

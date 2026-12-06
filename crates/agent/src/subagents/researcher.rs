@@ -12,7 +12,7 @@ use gs_json::Json;
 use gs_pdf::Pdf;
 
 use super::job_agent::{JobAgent, Priority};
-use super::pi_run::{OnUsage, SubagentRunOptions, run_subagent};
+use super::pi_run::{OnUsage, RESEARCH_DISALLOWED_TOOLS, SubagentRunOptions, disallowed_list, run_subagent};
 use crate::fs_tools::pdf_read::create_pdf_read_tools;
 use crate::fs_tools::web::{web_search_tool, web_tools};
 
@@ -109,6 +109,7 @@ pub(crate) async fn run_researcher_agent(agent: &dyn JobAgent, prompt: &str, opt
 	run.on_tool_start = opts.on_tool_start;
 	run.priority = Priority::Waited;
 	run.approve = opts.approve;
+	run.disallowed_tools = disallowed_list(RESEARCH_DISALLOWED_TOOLS);
 	Ok(run_subagent(agent, tools, run).await?.text)
 }
 
@@ -143,5 +144,30 @@ mod tests {
 		assert!(text.contains("web_search, not a web search of your own"));
 		assert!(text.contains("If web_search fails, carry on with your own web\n   search if you have one, or pick"));
 		assert!(!text.contains("{find_sources}"));
+	}
+
+	#[tokio::test]
+	async fn researcher_disallows_builtin_shell_and_file_tools_but_keeps_web_search() {
+		use gs_runtime::fake::FakeStep;
+		let (agent, fake) = crate::subagents::test_support::stand_in(vec![vec![FakeStep::Text("Brief.".into())]]);
+		let pdf = Pdf::new(Path::new("/nonexistent"));
+		let opts = ResearcherRunOptions {
+			pdf: &pdf,
+			pdf_dir: Path::new("/nonexistent"),
+			abort_signal: None,
+			on_usage: None,
+			on_tool_start: None,
+			label: "Research: test".to_owned(),
+			search_key: None,
+			approve: None,
+		};
+		let brief = run_researcher_agent(agent.as_ref(), "Check topic", opts).await.unwrap();
+		assert_eq!(brief, "Brief.");
+		let open = fake.sent().into_iter().find(|m| m["type"].as_str() == Some("open")).expect("open message");
+		let blocked: Vec<&str> = open["disallowedTools"].items().iter().filter_map(|v| v.as_str()).collect();
+		for tool_name in ["Bash", "Edit", "Write", "Read", "Glob", "Grep", "WebFetch"] {
+			assert!(blocked.contains(&tool_name), "researcher must disallow {tool_name}, got {blocked:?}");
+		}
+		assert!(!blocked.contains(&"WebSearch"), "researcher keeps WebSearch, got {blocked:?}");
 	}
 }

@@ -314,3 +314,17 @@ async fn a_notice_leaves_every_retry_for_rule_failures() {
 	assert_eq!(extraction.import_notes(notes_input("src_b")).await.unwrap(), json!({ "nodes": 1, "chains": 0 }));
 	assert_eq!(logged_steps(&host, "src_b"), vec![5]);
 }
+
+#[tokio::test]
+async fn extractor_disallows_builtin_shell_and_file_tools() {
+	let host = host();
+	let extraction = Extraction::new(host.clone());
+	let agent = host.agent();
+	agent.push(submit(merging("Merging")));
+	assert_eq!(extraction.import_notes(notes_input("src_lockout")).await.unwrap(), json!({ "nodes": 1, "chains": 0 }));
+	let open = agent.sent().into_iter().find(|m| m["type"].as_str() == Some("open")).expect("open message");
+	let blocked: Vec<&str> = open["disallowedTools"].items().iter().filter_map(|v| v.as_str()).collect();
+	for tool_name in ["Bash", "Edit", "Write", "Read", "Glob", "Grep", "WebFetch", "WebSearch"] {
+		assert!(blocked.contains(&tool_name), "extractor must disallow {tool_name}, got {blocked:?}");
+	}
+}

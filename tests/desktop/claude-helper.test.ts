@@ -138,6 +138,9 @@ test("two sessions open at once, one new and one resumed, each with its own opti
 		assert.equal(options.includePartialMessages, true);
 		assert.deepEqual(options.systemPrompt, { type: "preset", preset: "claude_code", append: "You are a tutor." });
 	}
+	send(open("s3", { claudePath: "/bin/claude", disallowedTools: ["Bash", "Read", "Agent"] }));
+	await next();
+	assert.deepEqual(seen.options[2]!.disallowedTools, ["Agent", "Skill", "Bash", "Read"], "extra disallowed tools merge with defaults");
 	assert.equal(fresh!.pathToClaudeCodeExecutable, "/bin/claude");
 	assert.equal(resumed!.pathToClaudeCodeExecutable, undefined);
 	assert.equal(typeof resumed!.spawnClaudeCodeProcess, "function");

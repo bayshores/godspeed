@@ -420,7 +420,7 @@ async fn a_demo_made_with_no_question_open_rides_one_wake_turn_as_before() {
 }
 
 #[tokio::test]
-async fn a_demo_shows_at_once_too_but_a_research_brief_waits_for_the_answer() {
+async fn a_demo_shows_at_once_and_a_research_brief_wakes_while_question_is_side_held() {
 	let root = scratch_dir("jobs");
 	let app = test_app(&root);
 	write_chat(&app, CHAT, side_question_record());
@@ -429,10 +429,95 @@ async fn a_demo_shows_at_once_too_but_a_research_brief_waits_for_the_answer() {
 	let calls = saving_runner(&app, 200);
 	deliver_job_result(&app, steer_for(&app, "job_r"));
 	deliver_job_result(&app, steer_for(&app, "job_d"));
-	clock::sleep(POLL_MS + 100).await;
-	assert_eq!(ids_on_disk(&app).last().map(String::as_str), Some("steer_job_d"));
-	assert!(calls.lock().is_empty() && !is_turn_running(&app, CHAT), "no teacher turn");
-	assert_eq!((delivery_status(&app, "job_d"), delivery_status(&app, "job_r")), ("delivered".into(), "pending".into()));
-	assert_eq!(queued(&app, None), [("steer_job_r".into(), false, false, false)], "the brief rides the answer turn");
+	clock::sleep(GRACE_MS + POLL_MS + 250).await;
+	assert_eq!(ids_on_disk(&app), ["msg_q", "msg_s", "msg_r", "msg_a", "steer_job_d", "steer_job_r"]);
+	assert_eq!(calls.lock().len(), 1, "demo flushed first, then research woke once");
+	assert_eq!((delivery_status(&app, "job_d"), delivery_status(&app, "job_r")), ("delivered".into(), "delivered".into()));
+	assert!(queued(&app, None).is_empty());
 	assert_eq!(dangling_question_of(app.stores.chats.get_chat(CHAT).unwrap()["messages"].items()).unwrap().tool_call_id, "q1");
+}
+
+#[tokio::test]
+async fn a_finished_pdf_brief_delivers_as_a_side_turn_and_keeps_the_open_quiz() {
+	use gs_core::messages::input_events::{ChatInput, TurnInput};
+	use gs_runtime::fake::{FakeAgent, FakeStep};
+
+	use crate::app::agent_folder::set_folder_agent;
+	use crate::app::agents::use_runtime;
+	use crate::turns::chat_handler::handle_chat_input;
+
+	let root = scratch_dir("jobs-pdf-side");
+	let app = test_app(&root);
+	let agent = FakeAgent::new(vec![
+		vec![
+			FakeStep::Tool { name: "quiz".to_owned(), args: json!({ "type": "check", "nodeId": "n1", "question": "Second quiz?" }) },
+			FakeStep::Text("The study guide on p. 29 uses 24 leading spaces.".to_owned()),
+		],
+		vec![FakeStep::Text("Got the second PDF brief too.".to_owned())],
+	]);
+	let rt = agent.runtime();
+	set_folder_agent(&app, rt.agent()).unwrap();
+	use_runtime(&app, rt);
+
+	write_chat(&app, CHAT, vec![
+		json!({ "id": "msg_q", "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "question": "First quiz?" } }] }),
+		json!({ "id": "msg_s", "role": "user", "content": "/Users/a/CSE29 Guide.pdf", "side": true }),
+		json!({ "id": "msg_r", "role": "assistant", "content": [{ "type": "toolCall", "id": "call_pdf", "name": "pdf", "arguments": { "path": "/Users/a/CSE29 Guide.pdf", "question": "PS5?" } }] }),
+		json!({ "id": "msg_a", "role": "toolResult", "toolCallId": "call_pdf", "toolName": "pdf", "isError": false }),
+		json!({ "id": "msg_t", "role": "assistant", "content": [{ "type": "text", "text": "Reading the guide." }] }),
+	]);
+	write_job(&app, "job_pdf", json!({
+		"kind": "pdf",
+		"input": { "path": "/Users/a/CSE29 Guide.pdf", "question": "PS5?" },
+		"status": "done",
+		"activity": "finished",
+		"result": { "path": "/Users/a/CSE29 Guide.pdf", "question": "PS5?", "brief": "24 spaces (p. 29)." },
+		"delivery": { "kind": "result", "status": "pending" },
+	}));
+
+	let runner_app = app.clone();
+	set_turn_runner(&app, Arc::new(move |chat_id, body| {
+		let app = runner_app.clone();
+		Box::pin(async move {
+			let steers = body["steers"].as_arr().cloned().unwrap_or_default();
+			handle_chat_input(&app, &chat_id, TurnInput::Steers(steers)).await.status
+		})
+	}));
+
+	deliver_job_result(&app, steer_for(&app, "job_pdf"));
+	for _ in 0..100 {
+		if delivery_status(&app, "job_pdf") == "delivered" && !is_turn_running(&app, CHAT) {
+			break;
+		}
+		clock::sleep(30).await;
+	}
+	assert_eq!(delivery_status(&app, "job_pdf"), "delivered");
+	let record = app.stores.chats.get_chat(CHAT).unwrap();
+	let msgs = record["messages"].items();
+	assert!(msgs.iter().any(|m| m["id"].as_str() == Some("steer_job_pdf")), "pdf steer landed in transcript");
+	assert!(msgs.iter().any(|m| m["role"].as_str() == Some("toolResult") && m["toolName"].as_str() == Some("quiz") && m["isError"].truthy()), "second quiz refused on side wake");
+	assert_eq!(dangling_question_of(msgs).unwrap().tool_call_id, "q1", "original quiz stays open");
+
+	// A follow-up side question also picks up a pending brief on disk and delivers it cleanly.
+	write_job(&app, "job_pdf_2", json!({
+		"kind": "pdf",
+		"input": { "path": "/Users/a/PA5 Spec.pdf", "question": "Limits?" },
+		"status": "done",
+		"activity": "finished",
+		"result": { "path": "/Users/a/PA5 Spec.pdf", "question": "Limits?", "brief": "Max 100000 (p. 2)." },
+		"delivery": { "kind": "result", "status": "pending" },
+	}));
+	let reply = handle_chat_input(&app, CHAT, TurnInput::Chat(ChatInput::Side { text: "verdict?".to_owned(), attachments: None })).await;
+	assert!(reply.ok(), "{}", reply.text());
+	for _ in 0..100 {
+		if !is_turn_running(&app, CHAT) {
+			break;
+		}
+		clock::sleep(30).await;
+	}
+	assert_eq!(delivery_status(&app, "job_pdf_2"), "delivered", "follow-up side turn delivered pending brief");
+	let record = app.stores.chats.get_chat(CHAT).unwrap();
+	let msgs = record["messages"].items();
+	assert!(msgs.iter().any(|m| m["id"].as_str() == Some("steer_job_pdf_2")));
+	assert_eq!(dangling_question_of(msgs).unwrap().tool_call_id, "q1", "original quiz still open after side turn");
 }

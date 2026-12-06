@@ -14,6 +14,7 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt 
 use super::approvals::approval_card;
 use super::figure::reading_row;
 use crate::derive::lesson::wait_sentence;
+use crate::kit::keys;
 use crate::kit::pencil::{BrailleSpinner, PencilLine, WorkStripes, stepped_list};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::reg;
@@ -23,6 +24,7 @@ use crate::motion::Travel;
 use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{LessonPage, Work};
+use crate::records::lesson::BackgroundJob;
 
 /// One sweep of the light across the sentence (`1000ms`, matching `globals.css:1566`).
 pub(crate) const SWEEP: Duration = Duration::from_millis(1000);
@@ -42,8 +44,8 @@ pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: 
 		let risen = work.opened.at(moves.wait, Duration::ZERO, Travel::Place, window, cx);
 		let faded = work.opened.at(moves.wait, Duration::ZERO, Travel::Tone, window, cx);
 		let gone = work.writing.map_or(0., |began| began.at(moves.sentence, Duration::ZERO, Travel::Tone, window, cx));
-		let stripes = (gone < 1.).then(|| WorkStripes::new("lesson:wait-stripes").height(px(4.)));
-		let sentence = (gone < 1.).then(|| {
+		let stripes = (work.turn_live && gone < 1.).then(|| WorkStripes::new("lesson:wait-stripes").height(px(4.)));
+		let sentence = (work.turn_live && gone < 1.).then(|| {
 			let tokens = &cx.look().tokens;
 			h_flex()
 				.w_full()
@@ -53,9 +55,10 @@ pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: 
 				.child(BrailleSpinner::new("lesson:wait-braille", tokens.text.one).size(px(12.)))
 				.child(div().flex_1().min_w_0().child(sentence(&wait_sentence(teacher, work.cause, !steps.is_empty()), cx)))
 		});
-		let steps_el = (show.steps_here && !steps.is_empty()).then(|| step_rows(steps, work.opened, window, cx));
-		let pencil_el = work.writing.is_some().then(|| PencilLine::full("lesson:pencil-line"));
-		let reading = work.reading.as_ref().filter(|_| show.steps_here && show.show_reading).map(|figure| reading_row(figure, work.opened, window, cx));
+		let steps_el = (work.turn_live && show.steps_here && !steps.is_empty()).then(|| step_rows(steps, work.opened, window, cx));
+		let pencil_el = (work.turn_live && work.writing.is_some()).then(|| PencilLine::full("lesson:pencil-line"));
+		let reading = work.reading.as_ref().filter(|_| work.turn_live && show.steps_here && show.show_reading).map(|figure| reading_row(figure, work.opened, window, cx));
+		let bg_jobs_el = (!work.turn_live && !work.jobs.is_empty()).then(|| background_job_rows(page, &work.jobs, cx));
 		let cards: Vec<AnyElement> = work.approvals.iter().enumerate().map(|(at, item)| approval_card(page, item, at, window, cx)).collect();
 		v_flex()
 			.id(reg("lesson:wait"))
@@ -68,10 +71,44 @@ pub(crate) fn wait_block(page: &Entity<LessonPage>, work: Option<&Work>, steps: 
 			.children(steps_el)
 			.children(pencil_el)
 			.children(reading)
+			.children(bg_jobs_el)
 			.children(cards)
 			.test_support()
 	});
 	glide("lesson:wait", div().w_full().children(content), window, cx)
+}
+
+/// Calm inline rows for background helpers running while no main teacher turn is active.
+fn background_job_rows(page: &Entity<LessonPage>, jobs: &[BackgroundJob], cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let stopping = &page.read(cx).stopping_jobs;
+	let rows: Vec<AnyElement> = jobs
+		.iter()
+		.enumerate()
+		.map(|(at, job)| {
+			let is_stopping = stopping.contains(&job.id);
+			let stop_key = {
+				let mut key = keys::quiet("lesson", &format!("stop-job-{}", job.id), "Stop", cx).small();
+				if is_stopping {
+					key = key.opacity(0.45);
+				} else {
+					let page = page.clone();
+					let id = job.id.clone();
+					key = key.on_click(move |_, _, cx| page.update(cx, |p, cx| p.stop_background_job(id.clone(), cx)));
+				}
+				key
+			};
+			h_flex()
+				.w_full()
+				.items_center()
+				.gap(px(8.))
+				.child(BrailleSpinner::new(ElementId::Name(format!("lesson:job-braille-{}", job.id).into()), tokens.text.two).size(px(12.)))
+				.child(div().flex_1().min_w_0().child(Words::new(job.line.clone(), Role::Ui, tokens.text.two).italic().named("lesson", &format!("bg-job-{at}")).wraps()))
+				.child(stop_key)
+				.into_any_element()
+		})
+		.collect();
+	v_flex().id(reg("lesson:bg-jobs")).w_full().gap(px(6.)).children(rows).test_support().into_any_element()
 }
 
 /// The wait's sentence, with the light sweeping across it every `1000ms` unless motion is reduced.

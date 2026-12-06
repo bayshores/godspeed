@@ -86,12 +86,19 @@ fn parse_activity_feed(raw: &Json) -> ActivityFeedData {
 				+ as_u64(&last["cacheWriteTokens"]).unwrap_or(0);
 			Some(ContextFootprint { used, limit })
 		});
+		let raw_title = job["title"].shared();
+		let subject = job["subject"].opt_shared().filter(|s| !s.is_empty());
+		let (title, lesson_title) = match subject {
+			Some(subject) => (subject.clone(), (!raw_title.is_empty() && raw_title != subject).then_some(raw_title)),
+			None => (raw_title, None),
+		};
 		blobs.push(ActivityBlob {
 			id: job["id"].shared(),
 			process: ActivityProcess::Job,
 			job_kind: job["kind"].opt_shared(),
 			phase: None,
-			title: job["title"].shared(),
+			title,
+			lesson_title,
 			chat_id: job["chatId"].shared(),
 			opens_lesson: true,
 			started_at: iso_ms(job["createdAt"].str_or_empty()),
@@ -108,6 +115,7 @@ fn parse_activity_feed(raw: &Json) -> ActivityFeedData {
 			job_kind: None,
 			phase: run["phase"].opt_shared(),
 			title: run["title"].shared(),
+			lesson_title: None,
 			chat_id: run["chatId"].shared(),
 			opens_lesson: run["kind"].as_str() == Some("chat"),
 			started_at: as_i64(&run["startedAt"]).unwrap_or(0),
@@ -124,6 +132,7 @@ fn parse_activity_feed(raw: &Json) -> ActivityFeedData {
 			job_kind: None,
 			phase: None,
 			title: req["title"].shared(),
+			lesson_title: None,
 			chat_id: SharedString::default(),
 			opens_lesson: false,
 			started_at: as_i64(&req["startedAt"]).unwrap_or(0),
@@ -286,6 +295,7 @@ mod tests {
 				"kind": "pdf",
 				"chatId": "c1",
 				"title": "Probability",
+				"subject": "Lecture 4.pdf",
 				"createdAt": "2026-11-29T12:00:00Z",
 				"activity": "Reading page 3",
 				"contextLimit": 200000,
@@ -301,6 +311,8 @@ mod tests {
 		}));
 		assert_eq!(feed.blobs.len(), 2);
 		assert_eq!(feed.blobs[0].process, ActivityProcess::Extraction);
+		assert_eq!(feed.blobs[1].title.as_ref(), "Lecture 4.pdf");
+		assert_eq!(feed.blobs[1].lesson_title.as_deref(), Some("Probability"));
 		assert_eq!(feed.blobs[1].context, Some(ContextFootprint { used: 2000, limit: 200000 }));
 		assert_eq!(feed.failed.len(), 1);
 

@@ -264,7 +264,7 @@ fn prepare_first(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &En
 	cx.update(|cx| {
 		page.update(cx, |page, cx| {
 			page.apply_record(lesson_fixture::empty_record(), true, cx);
-			let work = Work { cause: TurnCause::First, number: Some(1), opened: Moment::now(cx), writing: None, approvals: Vec::new(), reading: None };
+			let work = Work { turn_live: true, cause: TurnCause::First, number: Some(1), opened: Moment::now(cx), writing: None, approvals: Vec::new(), reading: None, jobs: Vec::new() };
 			page.set_fixture_work(Some(work), Vec::new(), cx);
 		});
 	});
@@ -275,7 +275,7 @@ fn prepare_wait(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Ent
 	answer(cx, page, wrong);
 	cx.update(|cx| {
 		page.update(cx, |page, cx| {
-			let work = Work { cause: TurnCause::Answer, number: None, opened: Moment::now(cx), writing: None, approvals: Vec::new(), reading: Some(lesson_fixture::figure_data()) };
+			let work = Work { turn_live: true, cause: TurnCause::Answer, number: None, opened: Moment::now(cx), writing: None, approvals: Vec::new(), reading: Some(lesson_fixture::figure_data()), jobs: Vec::new() };
 			page.set_fixture_work(Some(work), vec![SharedString::from("Read Week 6 slides.pdf, p. 12")], cx);
 		});
 	});
@@ -293,7 +293,7 @@ fn prepare_typed(shows: LessonShows, cx: &mut HeadlessAppContext, window: AnyWin
 	if matches!(shows, LessonShows::Allow) {
 		cx.update(|cx| {
 			page.update(cx, |page, cx| {
-				let work = Work { cause: TurnCause::Answer, number: None, opened: Moment::now(cx), writing: None, approvals: vec![lesson_fixture::approval_item()], reading: None };
+				let work = Work { turn_live: true, cause: TurnCause::Answer, number: None, opened: Moment::now(cx), writing: None, approvals: vec![lesson_fixture::approval_item()], reading: None, jobs: Vec::new() };
 				page.set_fixture_work(Some(work), vec![SharedString::from("Checked your fraction")], cx);
 			});
 		});

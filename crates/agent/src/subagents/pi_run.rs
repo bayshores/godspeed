@@ -20,6 +20,15 @@ use super::job_agent::{JobAgent, Priority};
 /// Called with each model call's usage (pi's usage record) and the `provider:id` it ran on.
 pub(crate) type OnUsage = Arc<dyn Fn(&Json, &str) + Send + Sync>;
 
+/// Claude Code built-in tools blocked on MCP-only subagents (PDF reader, demo builder, extractor).
+pub(crate) const NO_OWN_TOOLS: &[&str] = &["Bash", "Edit", "Write", "NotebookEdit", "Read", "Glob", "Grep", "WebFetch", "WebSearch"];
+/// Claude Code built-in tools blocked on the web researcher (keeps `WebSearch` plus MCP tools).
+pub(crate) const RESEARCH_DISALLOWED_TOOLS: &[&str] = &["Bash", "Edit", "Write", "NotebookEdit", "Read", "Glob", "Grep", "WebFetch"];
+
+pub(crate) fn disallowed_list(tools: &[&str]) -> Vec<String> {
+	tools.iter().map(|t| (*t).to_owned()).collect()
+}
+
 pub struct SubagentRunOptions {
 	/// Names the job in the log ("Research: Bayes' rule").
 	pub label: String,
@@ -38,6 +47,8 @@ pub struct SubagentRunOptions {
 	/// The learner's answer to the agent's permission questions; None refuses them.
 	pub approve: Option<Approve>,
 	pub follow_up: Option<FollowUp>,
+	/// Built-in agent tools disallowed on this subagent session.
+	pub disallowed_tools: Vec<String>,
 }
 
 impl SubagentRunOptions {
@@ -54,7 +65,13 @@ impl SubagentRunOptions {
 			cwd: None,
 			approve: None,
 			follow_up: None,
+			disallowed_tools: Vec::new(),
 		}
+	}
+
+	/// Blocks Claude Code's built-in tools on MCP-only subagents.
+	pub(crate) fn block_own_tools(&mut self) {
+		self.disallowed_tools = disallowed_list(NO_OWN_TOOLS);
 	}
 }
 
@@ -98,6 +115,7 @@ pub async fn run_subagent(agent: &dyn JobAgent, tools: Vec<Arc<dyn Tool>>, opts:
 	job.on_tool_start = opts.on_tool_start;
 	job.approve = opts.approve;
 	job.follow_up = opts.follow_up;
+	job.disallowed_tools = opts.disallowed_tools;
 	if let Some(on_usage) = opts.on_usage {
 		let model = agent_model_id();
 		job.on_usage = Some(Arc::new(move |usage| on_usage(&usage_json(usage), &model)));

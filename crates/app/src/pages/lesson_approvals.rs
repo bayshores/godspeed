@@ -215,6 +215,9 @@ impl LessonPage {
 		let Some(app) = self.app.clone() else {
 			if let Some(work) = &mut self.work {
 				work.approvals.retain(|item| item.id != approval_id);
+				if !work.turn_live && work.approvals.is_empty() && work.jobs.is_empty() {
+					self.work = None;
+				}
 			}
 			let step = if allow && selected_ids.is_some() {
 				SharedString::from("Approved the plan")
@@ -233,6 +236,9 @@ impl LessonPage {
 		let Some(chat_id) = self.chat_id.clone() else { return };
 		if let Some(work) = &mut self.work {
 			work.approvals.retain(|item| item.id != approval_id);
+			if !work.turn_live && work.approvals.is_empty() && work.jobs.is_empty() {
+				self.work = None;
+			}
 		}
 		cx.notify();
 		let (chat, id) = (chat_id.to_string(), approval_id.to_string());

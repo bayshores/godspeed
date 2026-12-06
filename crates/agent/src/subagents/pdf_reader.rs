@@ -254,12 +254,13 @@ pub(crate) async fn run_pdf_reader_agent(path: &str, question: &str, pdf: &Pdf, 
 	run.abort_signal = opts.abort_signal.clone();
 	run.priority = Priority::Waited;
 	run.approve = opts.approve.clone();
+	run.block_own_tools();
 	run.on_usage = Some(Arc::new({
-		let (reader, on_usage) = (reader.clone(), opts.on_usage.clone());
-		move |usage: &Json, model: &str| {
-			reader.calls.fetch_add(1, Ordering::SeqCst);
-			if let Some(on_usage) = &on_usage {
-				on_usage(usage, model);
+		let (r, f) = (reader.clone(), opts.on_usage.clone());
+		move |u: &Json, m: &str| {
+			r.calls.fetch_add(1, Ordering::SeqCst);
+			if let Some(f) = &f {
+				f(u, m);
 			}
 		}
 	}));

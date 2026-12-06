@@ -396,3 +396,16 @@ async fn a_save_much_shorter_than_its_page_is_refused() {
 	assert_eq!(texts[1], "Saved page 1. Later readings and search get this text for it.");
 	assert_eq!(saved.lock().len(), 1);
 }
+
+#[tokio::test]
+async fn pdf_reader_disallows_builtin_shell_and_file_tools() {
+	let Some(pdf) = shared_pdf() else { return };
+	let turn = vec![call(), tool("pdf_info", json!({})), call(), says("Summary (p. 1).")];
+	let (opts, agent, _) = job_agent_options(vec![turn], FakeHeadless::new(no_demo()));
+	run_pdf_reader_agent(&lines_pdf(), "What is on page 1?", &pdf, None, &opts).await;
+	let open = agent.sent().into_iter().find(|m| m["type"].as_str() == Some("open")).expect("open message");
+	let blocked: Vec<&str> = open["disallowedTools"].items().iter().filter_map(|v| v.as_str()).collect();
+	for tool_name in ["Bash", "Edit", "Write", "Read", "Glob", "Grep", "WebFetch", "WebSearch"] {
+		assert!(blocked.contains(&tool_name), "pdf_reader must disallow {tool_name}, got {blocked:?}");
+	}
+}

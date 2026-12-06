@@ -187,10 +187,11 @@ fn defer_or_reject(app: &App, chat_id: &str, seq: u64, error: &str) {
 	}
 }
 
-/// Waits until the chat can take a wake turn: no turn running and no open question (its answer
-/// arrives as the call's result, and no turn may run in between). Meanwhile a demo
-/// finished while a side question holds the open question is shown at once (`show_held_artifacts`). The
-/// record is parsed again only when its file changed.
+/// Waits until the chat can take a wake turn: no turn running and no unheld open question (its
+/// answer arrives as the call's result, and no turn may run in between). While a side question
+/// holds the open question, finished demos show at once (`show_held_artifacts`) and non-demo job
+/// briefs/aborts wake as a side turn so the open question stays untouched. The record is parsed
+/// again only when its file changed.
 async fn wait_for_idle(app: &Arc<App>, chat_id: &str) {
 	// The record's version, whether a question waits, and whether a side question holds it.
 	let mut seen: Option<(String, bool, bool)> = None;
@@ -206,16 +207,28 @@ async fn wait_for_idle(app: &Arc<App>, chat_id: &str) {
 	};
 	loop {
 		let Some((question, held)) = question_waits() else { return };
-		let fireable = app.jobs.wake.lock().queue(chat_id).iter().any(|e| !e.waking && !e.deferred && e.handed_to.is_none());
+		let (fireable, held_wakeable) = {
+			let wake = app.jobs.wake.lock();
+			let mut any = false;
+			let mut non_artifact_job = false;
+			for e in wake.queue(chat_id).iter().filter(|e| !e.waking && !e.deferred && e.handed_to.is_none()) {
+				any = true;
+				if job_id_of(&e.steer).is_some() && !is_artifact(&e.steer) {
+					non_artifact_job = true;
+				}
+			}
+			(any, non_artifact_job)
+		};
 		if !fireable {
 			return;
 		}
 		if held && !is_turn_running(app, chat_id) && show_held_artifacts(app, chat_id) {
 			continue;
 		}
-		if !is_turn_running(app, chat_id) && !question {
+		let can_wake = !question || (held && held_wakeable);
+		if !is_turn_running(app, chat_id) && can_wake {
 			clock::sleep(GRACE_MS).await;
-			if !is_turn_running(app, chat_id) && question_waits().is_some_and(|(question, _)| !question) {
+			if !is_turn_running(app, chat_id) && question_waits().is_some_and(|(q, h)| !q || (h && held_wakeable)) {
 				return;
 			}
 		}

@@ -68,11 +68,26 @@ pub struct OneOff {
 	/// None refuses every permission question.
 	pub approve: Option<Approve>,
 	pub follow_up: Option<FollowUp>,
+	/// Extra built-in agent tools disallowed on this job session.
+	pub disallowed_tools: Vec<String>,
 }
 
 impl OneOff {
 	pub fn new(instructions: String, input: Vec<Part>, host: ToolHost, max_calls: usize, abort: Abort) -> OneOff {
-		OneOff { instructions, input, host, cwd: None, max_calls, abort, on_usage: None, on_tool_start: None, on_own_tool: None, approve: None, follow_up: None }
+		OneOff {
+			instructions,
+			input,
+			host,
+			cwd: None,
+			max_calls,
+			abort,
+			on_usage: None,
+			on_tool_start: None,
+			on_own_tool: None,
+			approve: None,
+			follow_up: None,
+			disallowed_tools: Vec::new(),
+		}
 	}
 }
 
@@ -97,7 +112,17 @@ pub async fn run_once(runtime: &Runtime, cwd: &Path, job: OneOff) -> Result<Fini
 	if job.abort.is_aborted() {
 		return Err(RunError::Aborted);
 	}
-	let spec = SessionSpec { cwd: cwd.to_path_buf(), read_dirs: Vec::new(), model: None, effort: None, instructions: job.instructions.clone(), tools: job.host.specs(), resume: None, persist: false };
+	let spec = SessionSpec {
+		cwd: cwd.to_path_buf(),
+		read_dirs: Vec::new(),
+		model: None,
+		effort: None,
+		instructions: job.instructions.clone(),
+		tools: job.host.specs(),
+		resume: None,
+		persist: false,
+		disallowed_tools: job.disallowed_tools.clone(),
+	};
 	let abort = job.abort.clone();
 	let session = tokio::select! {
 		biased;

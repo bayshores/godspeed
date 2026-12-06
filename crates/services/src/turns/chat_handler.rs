@@ -17,7 +17,7 @@ use gs_core::contracts::chat::{ChatKind, TALK_CHAT_ID, extracts_facts};
 use gs_core::messages::app_notes::app_note_for;
 use gs_core::messages::attachments::{ChatAttachment, PdfReader};
 use gs_core::messages::input_events::{About, ChatInput, ChatInputError, TurnInput, input_appends};
-use gs_core::messages::native_messages::{dangling_question_of, has_probe_done, is_side_turn, retry_context};
+use gs_core::messages::native_messages::{dangling_question_of, has_probe_done, is_side_turn, open_question_held, retry_context};
 use gs_core::messages::role::Role;
 use gs_core::session::jobs::steer_delivered;
 use gs_core::session::lesson_steps::{lesson_call, talk_call};
@@ -265,7 +265,8 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 	// Try again runs again from before a failed or stopped reply, on a new session.
 	let fresh = matches!(input, TurnInput::Chat(ChatInput::Continue));
 	let context: Vec<Json> = if fresh { retry_context(&merged).to_vec() } else { merged.clone() };
-	let side_turn = is_side_turn(&context);
+	let held_open = open_question_held(&context);
+	let side_turn = is_side_turn(&context) || (matches!(input, TurnInput::Steers(_)) && held_open);
 	let model = agent_model();
 	let model_id = agent_model_id();
 	let runtime = agents::runtime(app);
@@ -322,8 +323,8 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 	}));
 
 	// Registered before the turn starts, so markers pending for the chat ride its first call. A
-	// side turn takes no job results: they wait for the answer turn.
-	if !side_turn {
+	// side turn around a held open question can also take job results while keeping the question open.
+	if !side_turn || held_open {
 		let wake_ids = matches!(input, TurnInput::Steers(_)).then(|| appends.iter().filter_map(|m| m["id"].as_str().map(str::to_owned)).collect());
 		let allow_deferred = !matches!(input, TurnInput::Steers(_) | TurnInput::Chat(ChatInput::Continue));
 		register_live_agent(app, chat_id, &turn, allow_deferred, wake_ids.as_ref())?;

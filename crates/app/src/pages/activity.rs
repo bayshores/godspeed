@@ -134,7 +134,7 @@ pub(crate) struct TeacherPopoverModel {
 impl TeacherPopoverModel {
 	/// True when the sidebar teacher row has live peek items worth offering a popover for.
 	pub(crate) fn has_items(&self) -> bool {
-		self.waits_at.is_some() || !self.ready_lessons.is_empty() || self.go_offer.is_some() || self.due_soon.is_some()
+		self.waits_at.is_some() || !self.ready_lessons.is_empty() || self.go_offer.is_some() || self.due_soon.is_some() || self.background_count > 0
 	}
 }
 
@@ -198,5 +198,13 @@ mod tests {
 		assert_eq!(room(479.), ActivityRoom::TakesPage);
 		assert_eq!(room(480.), ActivityRoom::Beside { page: px(480.) });
 		assert_eq!([room(479.).hides(), room(799.).hides(), room(800.).hides()], [true, true, false]);
+	}
+
+	#[test]
+	fn background_only_enables_teacher_peek() {
+		let mut model = TeacherPopoverModel::default();
+		assert!(!model.has_items());
+		model.background_count = 1;
+		assert!(model.has_items());
 	}
 }

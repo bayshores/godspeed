@@ -3,12 +3,14 @@
 
 use std::sync::LazyLock;
 
-use gs_base::{clock, re::Re};
+use gs_base::{clock, re::Re, text};
 use gs_json::{Json, Obj, json};
 
 use gs_json::js_text::{field_text, js_string};
-use crate::messages::role::Role;
 use crate::contracts::space::base_name;
+use crate::messages::role::Role;
+use crate::records::agent_actions::LABEL_MAX;
+use crate::session::lesson_steps::pdf_progress;
 
 /// The background job kinds; the job tool of each kind has the kind's name. A record of a kind
 /// that no longer runs (the old figure job) has none.
@@ -197,6 +199,64 @@ pub fn steer_delivered(messages: &[Json], steer_id: &str) -> bool {
 	messages.iter().any(|m| m["id"].as_str() == Some(steer_id))
 }
 
+/// The job's own subject for Activity and lesson status rows: the PDF filename, demo title, or
+/// research question, so rows describe what the job is working on rather than the chat's title.
+pub fn job_subject(job: &Json) -> Option<String> {
+	let input = &job["input"];
+	match JobKind::of(job["kind"].str_or_empty())? {
+		JobKind::Pdf => input["path"]
+			.as_str()
+			.map(text::trim)
+			.filter(|p| !p.is_empty())
+			.map(|p| text::one_line(base_name(p), LABEL_MAX)),
+		JobKind::Demo => input["title"]
+			.as_str()
+			.map(text::trim)
+			.filter(|t| !t.is_empty())
+			.map(|t| text::one_line(t, LABEL_MAX)),
+		JobKind::Research => input["question"]
+			.as_str()
+			.map(text::trim)
+			.filter(|q| !q.is_empty())
+			.map(|q| text::one_line(q, LABEL_MAX)),
+	}
+}
+
+/// One plain status line for a running background job inside its lesson (no em-dashes or dot
+/// dividers).
+pub fn job_status_line(job: &Json) -> String {
+	let subject = job_subject(job);
+	let activity = text::trim(job["activity"].str_or_empty());
+	match JobKind::of(job["kind"].str_or_empty()) {
+		Some(JobKind::Pdf) => {
+			let name = subject.as_deref().unwrap_or("PDF");
+			if let Some((step, _)) = pdf_progress(activity, name) {
+				return step.text;
+			}
+			subject.map_or_else(|| "Reading a PDF".to_owned(), |name| format!("Reading {name}"))
+		}
+		Some(JobKind::Demo) => {
+			let base = subject.map_or_else(|| "Building a demo".to_owned(), |title| format!("Building {title}"));
+			if activity.is_empty() || activity == "building demo" || activity == "starting" {
+				base
+			} else if let Some(rest) = activity.strip_prefix("write_demo:") {
+				format!("{base}, writing ({})", text::trim(rest))
+			} else if activity.starts_with("run_demo") {
+				format!("{base}, testing")
+			} else {
+				text::one_line(&format!("{base}, {activity}"), LABEL_MAX)
+			}
+		}
+		Some(JobKind::Research) => {
+			if let Some(host) = activity.strip_prefix("web_fetch:").map(text::trim).filter(|h| !h.is_empty()) {
+				return text::one_line(&format!("Checking {host}"), LABEL_MAX);
+			}
+			subject.map_or_else(|| "Checking the web".to_owned(), |q| text::one_line(&format!("Researching {q}"), LABEL_MAX))
+		}
+		None => subject.unwrap_or_else(|| "Working in the background".to_owned()),
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use gs_json::stringify;
@@ -245,5 +305,23 @@ mod tests {
 		let failed = json!({ "svg": "" });
 		assert!(is_subagent_failure("figure", &failed));
 		assert_eq!(build_subagent_steer(&job, &failed)["content"].as_str(), Some("The figure could not be made: unknown reason. Fall back to prose or mermaid, or draw it with visual."));
+	}
+
+	#[test]
+	fn job_subject_and_status_line_describe_the_job_plainly() {
+		let pdf = json!({ "kind": "pdf", "input": { "path": "/Users/a/Downloads/CSE29 Guide.pdf" }, "activity": "pdf_render: 29 @150dpi" });
+		assert_eq!(job_subject(&pdf).as_deref(), Some("CSE29 Guide.pdf"));
+		assert_eq!(job_status_line(&pdf), "Looking closely at page 29 of CSE29 Guide.pdf");
+
+		let pdf_start = json!({ "kind": "pdf", "input": { "path": "/a/Notes.pdf" }, "activity": "reading pdf" });
+		assert_eq!(job_status_line(&pdf_start), "Reading Notes.pdf");
+
+		let demo = json!({ "kind": "demo", "input": { "title": "Wave interference" }, "activity": "run_demo" });
+		assert_eq!(job_subject(&demo).as_deref(), Some("Wave interference"));
+		assert_eq!(job_status_line(&demo), "Building Wave interference, testing");
+
+		let res = json!({ "kind": "research", "input": { "question": "POSIX fork semantics" }, "activity": "web_fetch: man7.org" });
+		assert_eq!(job_subject(&res).as_deref(), Some("POSIX fork semantics"));
+		assert_eq!(job_status_line(&res), "Checking man7.org");
 	}
 }

@@ -181,6 +181,7 @@ pub async fn group_topics(agent: &dyn JobAgent, input: TopicGrouperInput) -> Res
 		Box::pin(async move { problem })
 	}));
 	opts.run.abort_signal = input.abort;
+	opts.run.block_own_tools();
 	let submitted = run_submit_agent(agent, opts).await?;
 	let fact_ids: Vec<String> = input.facts.iter().map(|f| f["id"].str_or_empty().to_owned()).collect();
 	let submitted = drafts(&submitted);

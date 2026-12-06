@@ -236,6 +236,7 @@ fn choice_plates_and_visual_shots() {
 		page.update(cx, |page, cx| {
 			page.set_fixture_open_problem(None, cx);
 			let work = Work {
+				turn_live: true,
 				cause: TurnCause::Answer,
 				number: Some(2),
 				opened: Moment::now(cx),
@@ -247,6 +248,7 @@ fn choice_plates_and_visual_shots() {
 					caption: "False-positive tree diagram".into(),
 					bytes: Arc::from(png),
 				}),
+				jobs: Vec::new(),
 			};
 			page.set_fixture_work(Some(work), vec!["Read Week 6 slides.pdf, p. 12".into(), "Checking your calculation".into()], cx);
 		});

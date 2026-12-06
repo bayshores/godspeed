@@ -119,10 +119,14 @@ pub fn pending_problem_dismissal_of(messages: &[Json]) -> Option<String> {
 	None
 }
 
-/// Is the assistant message at `i` part of a reply to a side question (only reply steps and
-/// bookkeeping lie between it and that question)?
+/// Is the assistant message at `i` part of a reply to a side question (only reply steps,
+/// sub-agent result/abort steers and bookkeeping lie between it and that question)?
 pub(super) fn replies_to_side_question(messages: &[Json], i: usize) -> bool {
-	messages[..i].iter().rev().find(|m| !matches!(Role::of(m), Some(Role::Assistant | Role::ToolResult)) && !is_bookkeeping(m)).is_some_and(is_side_question)
+	messages[..i]
+		.iter()
+		.rev()
+		.find(|m| !matches!(Role::of(m), Some(Role::Assistant | Role::ToolResult)) && !is_bookkeeping(m) && !is_custom(m, "subagent-steer") && !is_custom(m, "subagent-abort"))
+		.is_some_and(is_side_question)
 }
 
 /// The question the learner is being asked: the newest assistant message's first question call

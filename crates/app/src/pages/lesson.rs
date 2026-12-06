@@ -3,7 +3,7 @@
 //! handles. `lesson_stream` owns the live `gs_services` turn stream and mutations.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -30,7 +30,7 @@ use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
 use crate::records::agent_models::AgentModels;
 use crate::records::feed::{Feed, Snapshot};
-use crate::records::lesson::{ApprovalItem, LessonLoad, LessonRecord, LiveWork, PendingQuestion, StepJump};
+use crate::records::lesson::{ApprovalItem, BackgroundJob, LessonLoad, LessonRecord, PendingQuestion, StepJump};
 use crate::records::lesson_items::{AnsweredRecord, ConcludedRecord, FigureData};
 use crate::records::lesson_sheets::VisualFigure;
 use crate::records::plugins_runtime::DemoArtifact;
@@ -155,15 +155,18 @@ pub(crate) enum Waits {
 	Nothing(Option<NextKey>),
 }
 
-/// What the wait shows while the teacher works.
+/// What the wait shows while the teacher or a background helper works.
 #[derive(Clone)]
 pub(crate) struct Work {
+	/// True while a main teacher turn is running; false when only background jobs or their approvals wait.
+	pub(crate) turn_live: bool,
 	pub(crate) cause: TurnCause,
 	pub(crate) number: Option<usize>,
 	pub(crate) opened: Moment,
 	pub(crate) writing: Option<Moment>,
 	pub(crate) approvals: Vec<ApprovalItem>,
 	pub(crate) reading: Option<FigureData>,
+	pub(crate) jobs: Vec<BackgroundJob>,
 }
 
 pub(crate) struct LessonPage {
@@ -215,6 +218,7 @@ pub(crate) struct LessonPage {
 	pub(crate) homework: LessonHomework,
 	pub(crate) panels: LessonPanels,
 	pub(crate) approvals: ApprovalUi,
+	pub(crate) stopping_jobs: HashSet<SharedString>,
 	/// The diagram or figure shown large over the lesson, kept here so a reload never closes it.
 	pub(crate) enlarged: Option<(Enlarged, Open, Entity<FitView>)>,
 	pub(super) stream_passage: Option<(Entity<TeacherText>, String)>,
@@ -297,6 +301,7 @@ impl LessonPage {
 			homework: LessonHomework::new(),
 			panels: LessonPanels::new(),
 			approvals: ApprovalUi::new(),
+			stopping_jobs: HashSet::new(),
 			enlarged: None,
 			stream_passage: None,
 			stream_chat: None,
@@ -337,7 +342,7 @@ impl LessonPage {
 	}
 
 	pub(crate) fn busy(&self) -> bool {
-		self.work.is_some()
+		self.work.as_ref().is_some_and(|work| work.turn_live)
 	}
 
 	/// Whether an approval card is waiting in the wait block.
@@ -351,6 +356,8 @@ impl LessonPage {
 			Doing::NeedsYou
 		} else if self.busy() {
 			Doing::Working(self.steps.last().cloned())
+		} else if let Some(line) = self.work.as_ref().and_then(|work| work.jobs.last()).map(|job| job.line.clone()) {
+			Doing::Working(Some(line))
 		} else {
 			Doing::Idle
 		}
@@ -439,6 +446,7 @@ impl LessonPage {
 		self.homework.reset();
 		self.panels.reset();
 		self.approvals.reset();
+		self.stopping_jobs.clear();
 		self.enlarged = None;
 		self.stream_passage = None;
 		self.stream_chat = None;
@@ -538,30 +546,6 @@ impl LessonPage {
 		}
 	}
 
-	pub(super) fn apply_work(&mut self, work: LiveWork, running: bool, cx: &mut Context<Self>) {
-		let live = running || work.live;
-		if !live {
-			self.work = None;
-			self.approvals.reset();
-			if !work.steps.is_empty() {
-				self.steps = work.steps.into_iter().map(|s| s.text).collect();
-			}
-			self.tell_frame_work(cx);
-			return;
-		}
-		let live_ids: Vec<SharedString> = work.approvals.iter().map(|a| a.id.clone()).collect();
-		self.approvals.prune(&live_ids);
-		let cause = work.cause.unwrap_or_else(|| self.work.as_ref().map_or(TurnCause::Message, |w| w.cause));
-		let number = self.work.as_ref().and_then(|w| w.number);
-		let opened = self.work.as_ref().map_or_else(|| Moment::now(cx), |w| w.opened);
-		let writing = self.work.as_ref().and_then(|w| w.writing);
-		let reading = self.work.as_ref().and_then(|w| w.reading.clone());
-		self.steps = work.steps.into_iter().map(|s| s.text).collect();
-		self.work = Some(Work { cause, number, opened, writing, approvals: work.approvals, reading });
-		self.sync_writing_box(cx);
-		self.tell_frame_work(cx);
-	}
-
 	pub(super) fn sync_writing_box(&self, cx: &mut Context<Self>) {
 		let teacher = self.feed.read(cx).data().teacher_name();
 		let view = self.box_view(&teacher, cx);
@@ -597,7 +581,7 @@ impl LessonPage {
 
 	pub(super) fn tell_frame_work(&self, cx: &mut Context<Self>) {
 		let Some(frame) = self.frame.upgrade() else { return };
-		let cause = self.work.as_ref().map(|work| work.cause);
+		let cause = self.work.as_ref().filter(|work| work.turn_live).map(|work| work.cause);
 		let steps = self.steps.clone();
 		cx.defer(move |cx| {
 			frame.update(cx, |frame, cx| frame.lesson_work(cause, steps, cx));

@@ -127,7 +127,8 @@ export function serve({ input, output, query = sdkQuery }) {
 	}
 
 	function open(message) {
-		const { session: key, cwd, readDirs, model, effort, resume, persist, systemPrompt, tools } = message;
+		const { session: key, cwd, readDirs, model, effort, resume, persist, systemPrompt, tools, disallowedTools = [] } = message;
+		const blocked = [...new Set(["Agent", "Skill", ...(Array.isArray(disallowedTools) ? disallowedTools : [])])];
 		const session = { key, queue: inputQueue(), endAfter: new Set(), query: null, closing: false };
 		const nativeId = resume ?? randomUUID();
 		try {
@@ -142,7 +143,7 @@ export function serve({ input, output, query = sdkQuery }) {
 					...(resume ? { resume } : { sessionId: nativeId }),
 					persistSession: persist,
 					systemPrompt: { type: "preset", preset: "claude_code", append: systemPrompt },
-					disallowedTools: ["Agent", "Skill"],
+					disallowedTools: blocked,
 					mcpServers: { [TOOL_SERVER]: toolServer(session, tools) },
 					includePartialMessages: true,
 					permissionMode: "default",

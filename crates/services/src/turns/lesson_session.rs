@@ -126,6 +126,7 @@ impl SessionPlan {
 			tools: self.tools.clone(),
 			resume: resume.map(str::to_owned),
 			persist: true,
+			disallowed_tools: Vec::new(),
 		}
 	}
 

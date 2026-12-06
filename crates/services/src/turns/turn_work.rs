@@ -13,7 +13,7 @@ use gs_base::events::EventKind;
 use gs_base::{clock, ids, time};
 use gs_core::contracts::space::base_name;
 use gs_core::session::approval_card::approval_card;
-use gs_core::session::jobs::JobKind;
+use gs_core::session::jobs::{JobKind, job_status_line, job_subject};
 use gs_core::session::lesson_steps::{LessonCall, pdf_progress};
 use gs_core::session::teacher_steps::{StepNames, TeacherStep, keep_step, own_tool_input_step, step_head};
 use gs_core::session::turn_cause::TurnCause;
@@ -306,29 +306,58 @@ pub(super) fn desk_listener(app: &Arc<App>, chat_id: &str) -> DeskListener {
 	})
 }
 
-/// A job's new activity line: the PDF reader's progress is a step on its lesson's desk, at the
-/// page it reads.
+/// A job's new activity line: the PDF reader's progress is a step on its lesson's desk while a
+/// turn runs, and notifies the lesson window when idle so its background job status updates live.
 pub(super) fn job_activity(app: &App, job_id: &str, line: &str) {
-	let Some(job) = app.stores.jobs.get_job(job_id).filter(|job| job["kind"].as_str() == Some(JobKind::Pdf.name())) else { return };
-	let Some(path) = job["input"]["path"].as_str().map(gs_base::text::trim).filter(|p| !p.is_empty()) else { return };
-	let Some((step, page)) = pdf_progress(line, base_name(path)) else { return };
-	note_step(app, job["chatId"].str_or_empty(), step, None, path_reading(path, None, None, page));
+	let Some(job) = app.stores.jobs.get_job(job_id) else { return };
+	let chat_id = job["chatId"].str_or_empty();
+	if chat_id.is_empty() {
+		return;
+	}
+	if job["kind"].as_str() == Some(JobKind::Pdf.name())
+		&& let Some(path) = job["input"]["path"].as_str().map(gs_base::text::trim).filter(|p| !p.is_empty())
+		&& let Some((step, page)) = pdf_progress(line, base_name(path))
+		&& app.turns.work.lock().contains_key(chat_id)
+	{
+		note_step(app, chat_id, step, None, path_reading(path, None, None, page));
+		return;
+	}
+	lesson_work_changed(app, chat_id);
 }
 
-/// The work of a chat's running turn: `{live, cause, plan, steps, approvals, files}`; the files and
-/// the lesson's jobs' permission questions go out with no turn too. None for an unknown lesson.
+/// Running background jobs for `chat_id`, oldest first, shaped for the lesson's live status row.
+fn running_jobs(app: &App, chat_id: &str) -> Vec<Json> {
+	let mut jobs: Vec<Arc<Json>> = app.stores.jobs.list_jobs(chat_id).into_iter().filter(|j| j["status"].as_str() == Some("running")).collect();
+	jobs.sort_by(|a, b| gs_base::locale::compare(a["createdAt"].str_or_empty(), b["createdAt"].str_or_empty()));
+	jobs.into_iter()
+		.map(|job| {
+			json!({
+				"id": job["id"].clone(),
+				"kind": job["kind"].clone(),
+				"subject": job_subject(&job),
+				"line": job_status_line(&job),
+				"startedAt": job["createdAt"].clone(),
+			})
+		})
+		.collect()
+}
+
+/// The work of a chat's running turn: `{live, cause, plan, steps, approvals, files, jobs}`; the
+/// files, running background jobs and their permission questions go out with no turn too. None for
+/// an unknown lesson.
 pub fn lesson_work(app: &App, chat_id: &str) -> Option<Json> {
 	let lesson = app.stores.chats.chat_summary(chat_id)?;
 	let files = desk_files(app, &lesson);
 	let job_asks = asks_on(app, &AskedOn::Lesson(chat_id.to_owned()));
+	let jobs = running_jobs(app, chat_id);
 	let turns = app.turns.work.lock();
 	Some(match turns.get(chat_id) {
 		Some(work) => {
 			let plan_cards: Vec<Json> = work.plan_approvals.iter().map(|p| p.card.clone()).collect();
 			let approvals = [work.approvals.clone(), plan_cards, job_asks].concat();
-			json!({ "live": true, "cause": work.cause.name(), "plan": work.plan.clone(), "steps": work.steps.iter().map(|step| step.desk.clone()).collect::<Vec<_>>(), "approvals": approvals, "files": files })
+			json!({ "live": true, "cause": work.cause.name(), "plan": work.plan.clone(), "steps": work.steps.iter().map(|step| step.desk.clone()).collect::<Vec<_>>(), "approvals": approvals, "files": files, "jobs": jobs })
 		}
-		None => json!({ "live": false, "cause": null, "plan": null, "steps": [], "approvals": job_asks, "files": files }),
+		None => json!({ "live": false, "cause": null, "plan": null, "steps": [], "approvals": job_asks, "files": files, "jobs": jobs }),
 	})
 }
 
@@ -381,7 +410,7 @@ mod tests {
 		let lesson = |title: &str| app.stores.chats.create_chat(title, Some("study"), None, None, &[]).unwrap()["id"].str_or_empty().to_owned();
 		let (a, b) = (lesson("Pointers"), lesson("Sets"));
 		let mut events = app.events.subscribe();
-		assert_eq!(lesson_work(&app, &a), Some(json!({ "live": false, "cause": null, "plan": null, "steps": [], "approvals": [], "files": [] })));
+		assert_eq!(lesson_work(&app, &a), Some(json!({ "live": false, "cause": null, "plan": null, "steps": [], "approvals": [], "files": [], "jobs": [] })));
 		assert_eq!(lesson_work(&app, "chat_gone"), None);
 
 		for chat in [&a, &b] {
@@ -522,5 +551,16 @@ mod tests {
 		assert_eq!(steps[0]["text"], json!("Looking closely at page 4 of HW7.pdf"));
 		assert_eq!(steps[0]["reads"], json!({ "name": "HW7.pdf", "path": "/a/HW7.pdf", "kind": "pdf", "from": null, "to": null, "page": 4 }));
 		end_turn(&app, &chat);
+
+		// Once the main turn ends, the running PDF job still reports through lesson_work["jobs"] and notifies the window.
+		let mut events = app.events.subscribe();
+		app.stores.jobs.update_job(&job, &json!({ "activity": "pdf_render: 29 @150dpi" })).unwrap();
+		job_activity(&app, &job, "pdf_render: 29 @150dpi");
+		let idle = lesson_work(&app, &chat).unwrap();
+		assert_eq!(idle["live"], json!(false));
+		assert_eq!(idle["jobs"].items().len(), 1);
+		assert_eq!(idle["jobs"][0]["subject"], json!("HW7.pdf"));
+		assert_eq!(idle["jobs"][0]["line"], json!("Looking closely at page 29 of HW7.pdf"));
+		assert!(!told(&mut events).is_empty(), "idle pdf job activity still notifies the lesson");
 	}
 }
