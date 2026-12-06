@@ -19,7 +19,7 @@ use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::lesson::figure_image::inked_image;
 use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades, with_edge_fades_past};
 use crate::kit::sheet::{inset, sheet};
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide;
@@ -356,7 +356,7 @@ fn agent_message(
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let body: Option<AnyElement> = if let Some(entity) = model.teacher_texts.get(id) {
-		Some(div().w_full().child(entity.clone()).into_any_element())
+		Some(in_role(Role::Reading, tokens.text.body, cx).w_full().child(entity.clone()).into_any_element())
 	} else if !text.trim().is_empty() {
 		Some(Words::new(text.clone(), Role::Body, tokens.text.one).named(PAGE, &format!("msg-agent-{idx}")).wraps().into_any_element())
 	} else {

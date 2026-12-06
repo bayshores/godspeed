@@ -169,18 +169,19 @@ fn draw_demo_card(demo: &DemoArtifact, at: usize, state: &DemoCardState, actions
 		.child(
 			v_flex()
 				.flex_1()
-				.min_w_0()
+				.min_w(px(180.))
 				.gap(px(4.))
 				.child(Words::new(demo.title.clone(), Role::Section, tokens.text.one).named("lesson", &format!("demo-title-{at}")).wraps())
 				.child(
 					h_flex()
+						.flex_wrap()
 						.items_center()
 						.gap(px(8.))
 						.child(Words::new("Interactive demo", Role::Count, tokens.text.three).named("lesson", &format!("demo-kind-{at}")))
 						.children(status),
 				),
 		)
-		.child(h_flex().flex_none().items_center().gap(px(6.)).child(download_btn).children(close_btn).child(open_btn));
+		.child(h_flex().flex_wrap().max_w_full().items_center().gap(px(6.)).child(download_btn).children(close_btn).child(open_btn));
 	let note_el = demo.notes.as_ref().map(|notes| {
 		Words::new(notes.clone(), Role::Ui, tokens.text.two).named("lesson", &format!("demo-notes-{at}")).wraps()
 	});

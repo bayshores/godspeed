@@ -249,7 +249,7 @@ fn field_types_steps_fill_shows_error_and_esc_blurs() {
 		let look = &cx.look().tokens.field;
 		(window.find(ctl(PAGE, "name")).bounds(), headless::pixel_of(look.fill), headless::pixel_of(look.focused))
 	}).unwrap();
-	let corner = Bounds::new(point(bounds.left() + px(2.), bounds.top() + px(2.)), size(px(6.), px(6.)));
+	let corner = Bounds::new(point(bounds.left() + px(6.), bounds.top() + px(6.)), size(px(6.), px(6.)));
 	assert_eq!(headless::differing(&headless::picture(&mut cx, window, "fields-input-rest"), corner, rest_tone, 4), 0, "unfocused field did not paint rest fill");
 	cx.update_window(window, |_, window, cx| { let s = view.read(cx).name_field.clone(); s.update(cx, |i, cx| i.focus(window, cx)); }).unwrap();
 	settle(&mut cx, window);

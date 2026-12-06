@@ -1,9 +1,8 @@
 //! The right-edge strip's **Peek sheet** (`reg:teacher-popover`): slides horizontally out from
 //! top-right beside the 28 px right-edge strip (`top: bar_h, right: strip_w`) in 220 ms ease-out
-//! (110 ms exit), with top-left & bottom-right 8×8 px stepped concave nooks, flush top/right
-//! edges + stepped bottom-left corner, and staggered rows (`50 ms + 28 ms * i`, `8 px` from right).
-//! Opens on hovering the right strip, or from the keyboard on its key, and closes on Esc, outside
-//! press, or pointer leave.
+//! (110 ms exit), with flush top/right edges + rounded bottom-left corner, and staggered rows
+//! (`50 ms + 28 ms * i`, `8 px` from right). Opens on hovering the right strip, or from the
+//! keyboard on its key, and closes on Esc, outside press, or pointer leave.
 
 use std::time::Duration;
 
@@ -18,7 +17,7 @@ use gpui_kit::{
 use super::dialog;
 use super::keys::{Key, KeyKind};
 use super::marks::square;
-use super::pixel::{self, NOOK_SIZE, NookKind, SHEET_STEP};
+use super::pixel::{self, SHEET_STEP};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::OnAction;
 use super::words::{Role, Words};
@@ -334,21 +333,16 @@ fn peek_overlay(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let (enter_mv, leave_mv, bar_h, strip_w, bar_t) = {
+	let (enter_mv, leave_mv, bar_h, strip_w) = {
 		let look = cx.look();
 		let room = window.viewport_size();
 		let bh = if room.width < px(BAR_TWO_LINE_AT) { look.tokens.size.bar_h_narrow } else { look.tokens.size.bar_h };
-		(look.moves.dialog.enter, look.moves.pop.leave, bh, look.tokens.size.strip_w, look.tokens.bar)
+		(look.moves.dialog.enter, look.moves.pop.leave, bh, look.tokens.size.strip_w)
 	};
 	let reveal = if is_open {
 		opened.map_or(1., |m| m.at(enter_mv, Duration::ZERO, Travel::Place, window, cx))
 	} else {
 		1. - closing.map_or(1., |m| m.at(leave_mv, Duration::ZERO, Travel::Place, window, cx))
-	};
-	let nook_op = if is_open {
-		opened.map_or(1., |m| m.at(cx.look().moves.pop.enter, Duration::ZERO, Travel::Tone, window, cx))
-	} else {
-		1. - closing.map_or(1., |m| m.at(leave_mv, Duration::ZERO, Travel::Tone, window, cx))
 	};
 	let room = window.viewport_size();
 	let width = px(POPOVER_W).min((room.width - strip_w - px(20.)).max(px(220.)));
@@ -365,14 +359,10 @@ fn peek_overlay(
 	} else {
 		div().w(width).child(body)
 	};
-	let top_nook = (nook_op > 0.01).then(|| div().absolute().top_0().left(px(-NOOK_SIZE)).opacity(nook_op).child(pixel::nook(NookKind::TopRight, bar_t.fill)));
-	let bot_nook = (nook_op > 0.01).then(|| div().absolute().bottom(px(-NOOK_SIZE)).right_0().opacity(nook_op).child(pixel::nook(NookKind::TopRight, bar_t.fill)));
 	let hover_state = state.clone();
 	let mut sheet = div()
 		.id(ElementId::Name("peek-sheet-host".into()))
 		.relative()
-		.children(top_nook)
-		.children(bot_nook)
 		.child(clipped)
 		.on_hover(move |over, window, cx| {
 			hover_state.update(cx, |s, cx| s.set_sheet_hover(*over, window, cx));

@@ -454,12 +454,12 @@ pub(crate) fn keycap(id: &str, ink: Hsla, page: &str, thing: &str) -> Option<Any
 	Some(cap_with(hint(id)?, ink, false, page, thing))
 }
 
-/// Like `keycap`, kept at 100% scale for shortcuts inside the fixed-height top bar.
+/// Like `keycap`, using the top bar's capped scale (`tokens.bar_type`, `1.0×..=1.25×`).
 pub(crate) fn bar_keycap(id: &str, ink: Hsla, page: &str, thing: &str) -> Option<AnyElement> {
 	Some(cap_with(hint(id)?, ink, true, page, thing))
 }
 
-/// One keycap (`KEYCAP`): a 2 px notched block of `ink` at 14 % with `words` in `ink` at 13 px.
+/// One keycap (`KEYCAP`): a smooth rounded block of `ink` at 14 % with `words` in `ink` at 13 px.
 pub(crate) fn cap(words: impl Into<SharedString>, ink: Hsla, page: &str, thing: &str) -> AnyElement {
 	cap_with(words, ink, false, page, thing)
 }

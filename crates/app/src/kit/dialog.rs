@@ -1,8 +1,8 @@
 //! The dialog shell (`.lh-sheet-wrap` + `.lh-hang` + `.lh-popup`): hangs flush down from the
 //! middle of the top bar on every screen with a top bar (leaving the top bar undimmed, dimming
-//! only below `--lh-bar-h` at flat 0.4 opacity), with left/right 8×8 px stepped concave nooks,
-//! 220 ms top-down clip reveal (110 ms exit), staggered title & body, and an `× Close` quiet key.
-//! Falls back to a centered 4-corner stepped dialog on Onboarding where no top bar is shown.
+//! only below `--lh-bar-h` at flat 0.4 opacity), with 220 ms top-down clip reveal (110 ms exit),
+//! staggered title & body, and an `× Close` quiet key.
+//! Falls back to a centered rounded dialog on Onboarding where no top bar is shown.
 //! Stays bar-dark (`tokens.bar.*`) on every theme including Paper light.
 
 use std::cell::Cell;
@@ -15,7 +15,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, FocusHandle, Global, Hsla, MouseButton, Pixels, SharedString, Task, TestSupportExt as _, Window, anchored, deferred, div, point, px};
 
 use super::keys::{Key, KeyKind};
-use super::pixel::{self, NOOK_SIZE, NookKind, SHEET_STEP};
+use super::pixel::{self, SHEET_STEP};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
 use super::{ctl, reg, title_strip};
@@ -310,8 +310,8 @@ fn stagger_child(open: &Open, index: usize, window: &mut Window, cx: &App) -> (f
 fn wrap_dialog_popup(
 	name: &'static str,
 	card_box: AnyElement,
-	(hang, card_width, look_fill): (bool, Pixels, Hsla),
-	(reveal, nook_share, measured): (f32, f32, Option<Pixels>),
+	(hang, card_width): (bool, Pixels),
+	(reveal, measured): (f32, Option<Pixels>),
 ) -> AnyElement {
 	if !hang {
 		return div().occlude().child(card_box).into_any_element();
@@ -322,27 +322,22 @@ fn wrap_dialog_popup(
 	} else {
 		div().id(reg(&format!("dialog:{name}"))).w(card_width).child(card_box).test_support()
 	};
-	let nook_h = px(NOOK_SIZE * nook_share);
-	let left_nook = (nook_share > 0.01).then(|| div().absolute().top_0().left(px(-NOOK_SIZE)).h(nook_h).overflow_hidden().child(pixel::nook(NookKind::TopRight, look_fill)));
-	let right_nook = (nook_share > 0.01).then(|| div().absolute().top_0().right(px(-NOOK_SIZE)).h(nook_h).overflow_hidden().child(pixel::nook(NookKind::TopLeft, look_fill)));
-	div().relative().occlude().children(left_nook).children(right_nook).child(clipped).into_any_element()
+	div().relative().occlude().child(clipped).into_any_element()
 }
 
-fn dialog_motion(open: &Open, window: &mut Window, cx: &mut App) -> (f32, f32, f32, f32) {
+fn dialog_motion(open: &Open, window: &mut Window, cx: &mut App) -> (f32, f32, f32) {
 	let moves = cx.look().moves.dialog;
-	let nook_mv = cx.look().moves.hover.enter;
 	let at = |moment: Moment, mv, travel, window: &mut Window| moment.at(mv, Duration::ZERO, travel, window, cx);
 	match open.closing {
 		Some(closing) => {
 			let left_tone = 1. - at(closing, moves.leave, Travel::Tone, window);
 			let left_place = 1. - at(closing, moves.leave, Travel::Place, window);
-			(left_tone, left_place, left_tone, left_tone)
+			(left_tone, left_place, left_tone)
 		}
 		None => (
 			at(open.opened, moves.enter, Travel::Tone, window),
 			at(open.opened, moves.enter, Travel::Place, window),
 			at(open.opened, moves.dim, Travel::Tone, window),
-			at(open.opened, nook_mv, Travel::Place, window),
 		),
 	}
 }
@@ -350,7 +345,7 @@ fn dialog_motion(open: &Open, window: &mut Window, cx: &mut App) -> (f32, f32, f
 /// `draw`, with the close key held while `closable` is false (as a busy dialog holds it).
 pub(crate) fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
 	let rise = cx.look().moves.dialog.rise;
-	let (shown, reveal, dimmed, nook_share) = dialog_motion(open, window, cx);
+	let (shown, reveal, dimmed) = dialog_motion(open, window, cx);
 	let hang = has_top_bar(cx);
 	let room = window.viewport_size();
 	let bar_h = bar_height(window, cx);
@@ -404,7 +399,7 @@ pub(crate) fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(
 	} else {
 		card_box.id(reg(&format!("dialog:{}", card.name))).test_support().into_any_element()
 	};
-	let popup_el = wrap_dialog_popup(card.name, card_el, (hang, card.width, look_fill), (reveal, nook_share, measured));
+	let popup_el = wrap_dialog_popup(card.name, card_el, (hang, card.width), (reveal, measured));
 	let dim_surface = div().absolute().top(bar_h).left_0().right_0().bottom_0().bg(dim_base.opacity(dimmed));
 	if open.closing() {
 		let host = div()

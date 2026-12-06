@@ -1,9 +1,9 @@
 //! Right-Edge Teacher Strip (`reg:strip`): pure bar-dark `28 px` strip down the right edge under
-//! the top bar, zero left border, `8×8 px` stepped concave top-left corner nook, `28 → 34 px` hover
-//! widen (`110 ms`) when closed/unpeeked, `PixelIcon::Chevron` stepping on hover (and one finite
-//! nudge when the teacher needs you), breathing status square (`1.6 s` `1.0 ↔ 0.35`) when working,
-//! the teacher's name turned sideways down the strip, notice-arrival double highlight flash (`1.2 s`
-//! stepped), and hover/click Peek slide-out.
+//! the top bar, zero left border, `28 → 34 px` hover widen (`110 ms`) when closed/unpeeked,
+//! `PixelIcon::Chevron` stepping on hover (and one finite nudge when the teacher needs you),
+//! breathing status square (`1.6 s` `1.0 ↔ 0.35`) when working, the teacher's name turned sideways
+//! down the strip, notice-arrival double highlight flash (`1.2 s` stepped), and hover/click Peek
+//! slide-out.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -16,7 +16,6 @@ use gpui_kit::{AnyElement, App, Context, ElementId, Hsla, Task, TestSupportExt a
 use crate::frame::Frame;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::outline_text;
-use crate::kit::pixel::{self, NOOK_SIZE, NookKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup::OnAction;
 use crate::kit::teacher_popover::{count_items, dismiss_peek, is_peek_shown, on_strip_hover, teacher_popover};
@@ -292,7 +291,6 @@ pub(super) fn strip(parts: &FrameParts, window: &mut Window, cx: &mut App) -> An
 			}
 			on_strip_hover(*over, has_items && !open, window, cx);
 		})
-		.child(div().absolute().top_0().left(px(-NOOK_SIZE)).child(pixel::nook(NookKind::TopRight, bar.fill)))
 		.child(toggle)
 		.children(peek)
 		.test_support()

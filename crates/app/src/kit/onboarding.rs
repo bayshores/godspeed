@@ -15,7 +15,6 @@ use super::agent_card::{draw_agent_card, draw_agent_compact};
 use super::field::field;
 use super::files_in::{DropSpec, drop_zone};
 use super::keys;
-use super::pixel;
 use super::sheet::sheet;
 use super::title_strip;
 use super::words::{Role, Words};
@@ -284,10 +283,7 @@ pub(crate) fn draw(page: &Entity<OnboardingPage>, teacher: &SharedString, window
 	let strip_h = if needs_strip { px(MAC_TITLE_STRIP) } else { px(0.) };
 	let top_pad = if needs_strip { px(44. - MAC_TITLE_STRIP) } else { px(24.) };
 	let title_strip = needs_strip.then(|| title_strip::strip(strip_h, false));
-	let (page_bg, text_one) = {
-		let tokens = &cx.look().tokens;
-		(tokens.surface.page, tokens.text.one)
-	};
+	let page_bg = cx.look().tokens.surface.page;
 	let key_page = page.clone();
 
 	div()
@@ -301,7 +297,6 @@ pub(crate) fn draw(page: &Entity<OnboardingPage>, teacher: &SharedString, window
 				key_page.update(cx, |p, cx| p.handle_enter(window, cx));
 			}
 		})
-		.child(pixel::dot_grid_backdrop(text_one))
 		.child(sky)
 		.child(
 			v_flex()

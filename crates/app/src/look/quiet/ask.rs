@@ -25,7 +25,7 @@ use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades_past};
 use crate::kit::settings::page_title;
 use crate::kit::sheet::sheet;
 use crate::kit::space_pick::space_pick;
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
@@ -233,7 +233,7 @@ fn chat_column(model: &AskModel, narrow: bool, window: &mut Window, cx: &mut App
 		.enumerate()
 		.map(|(at, item)| match item {
 			AskThreadItem::You { text, files } => learner_plate(text, files, at, window, cx),
-			AskThreadItem::Teacher { text } => div()
+			AskThreadItem::Teacher { text } => in_role(Role::Reading, cx.look().tokens.text.body, cx)
 				.id(reg(&format!("study:teacher-{at}")))
 				.w_full()
 				.min_w_0()

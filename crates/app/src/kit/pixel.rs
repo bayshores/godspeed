@@ -9,21 +9,10 @@ use gpui_kit::{AnyElement, App, Bounds, BoxShadow, Hsla, Pixels, Window, div, fi
 pub(crate) const SHEET_STEP: f32 = 8.;
 /// Corner radius for keys, fields, chips, and recessed wells (6 px).
 const CONTROL_RADIUS: f32 = 6.;
-/// Legacy nook size constant kept for callers that size corner overlays.
-pub(crate) const NOOK_SIZE: f32 = 8.;
 /// Depth of a smooth scroll-edge fade band in points.
 pub(crate) const DITHER_BAND: f32 = 24.;
 /// Number of alpha strips in a smooth scroll-edge fade band.
 const FADE_STRIPS: usize = 12;
-
-/// Orientation of a concave inner corner where two dark chrome edges meet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NookKind {
-	/// Edge above and edge on the right.
-	TopRight,
-	/// Edge above and edge on the left.
-	TopLeft,
-}
 
 /// Which edge of a scrolling box fades into the surface behind it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -41,11 +30,6 @@ pub(crate) enum SheetEdge {
 	Left,
 	/// Across the sheet's top, as a narrow layout's strip.
 	Top,
-}
-
-/// Page backdrop: clean solid canvas with no dot-grid texture.
-pub(crate) fn dot_grid_backdrop(_fg: Hsla) -> AnyElement {
-	div().into_any_element()
 }
 
 /// Smooth rounded elevated sheet backdrop (`8 px` corners, clean tonal fill, optional subtle `2 px`
@@ -97,11 +81,6 @@ pub(crate) fn stepped_popup_backdrop(fill_color: Hsla, rim: Option<Hsla>, corner
 		box_ = box_.border_2().border_color(rim_color);
 	}
 	box_.into_any_element()
-}
-
-/// Concave corner nook retired in favor of clean straight bar edges.
-pub(crate) fn nook(_kind: NookKind, _color: Hsla) -> AnyElement {
-	div().into_any_element()
 }
 
 /// Smooth `6 px` rounded container backdrop with an optional `2 px` border (fields, wells,
