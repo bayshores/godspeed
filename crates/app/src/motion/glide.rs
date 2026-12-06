@@ -4,9 +4,9 @@
 //! takes the content's own height.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Pixels, TestSupportExt as _, Window, div};
+use gpui_kit::{AnyElement, App, ElementId, Pixels, TestSupportExt as _, Window, div, px};
 
-use super::{Travel, redraw_next_frame, to};
+use super::{Travel, inert, redraw_next_frame, to};
 use crate::look::ActiveLook as _;
 
 /// `content` in a box named `id` that glides to its height.
@@ -29,6 +29,40 @@ pub(crate) fn glide(id: &str, content: impl IntoElement, window: &mut Window, cx
 		}
 	});
 	let outer = div().id(id).overflow_hidden();
+	outer.when_some(height, |outer, height| outer.h(height)).child(inner.child(div().flex_none().child(content))).test_support().into_any_element()
+}
+
+/// `content` in a collapsible box named `id` that glides open to its content height and glides
+/// shut over the actual content (inert to clicks while closing) before unmounting at 0 px.
+pub(crate) fn glide_open(id: &str, open: bool, content: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
+	let id = ElementId::Name(format!("glide:{id}").into());
+	let mv = cx.look().moves.glide;
+	let (height, measured) = window.with_element_namespace(id.clone(), |window| {
+		// A box that starts closed seeds `measured` at 0 px so its height transition is already
+		// anchored at 0 px when opened, avoiding a 1-frame full-height flash before gliding open.
+		let measured = window.use_keyed_state("measured", cx, |_, _| (!open).then_some(px(0.)));
+		let target = if open { *measured.read(cx) } else { Some(px(0.)) };
+		let height = target.map(|target| to("height", target, mv, Travel::Place, window, cx));
+		(height, measured)
+	});
+	if !open && height.is_none_or(|h| h <= px(0.5)) {
+		return div().id(id).w_full().h(px(0.)).overflow_hidden().test_support().into_any_element();
+	}
+	let mut inner = div().flex_none();
+	if open {
+		inner = inner.on_children_prepainted(move |children, window, cx| {
+			let Some(own) = children.first().map(|child| child.size.height) else { return };
+			if *measured.read(cx) != Some(own) {
+				measured.update(cx, |measured, _| {
+					*measured = Some(own);
+				});
+				redraw_next_frame(window);
+			}
+		});
+	} else {
+		inner = inert(inner);
+	}
+	let outer = div().id(id).w_full().overflow_hidden();
 	outer.when_some(height, |outer, height| outer.h(height)).child(inner.child(div().flex_none().child(content))).test_support().into_any_element()
 }
 

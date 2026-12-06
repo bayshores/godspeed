@@ -25,7 +25,7 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{activity, follow_slip, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{FrameParts, Head, TabCounts, Width};
-use crate::look::moves::{Curve, Move};
+use crate::look::moves::Move;
 use crate::magnifier;
 use crate::motion::moment::Moment;
 use crate::motion::{self, Travel};
@@ -52,13 +52,14 @@ struct SlipTravel {
 	measured_h: Rc<Cell<f32>>,
 }
 
-fn slip_duration(height: f32, entering: bool) -> Move {
+fn slip_duration(height: f32, entering: bool, cx: &App) -> Move {
+	let pop = cx.look().moves.pop;
 	if entering {
 		let ms = (220. + (height * 0.25).clamp(0., 100.)).round() as u64;
-		Move::ms(ms, Curve::Bezier(0.2, 0., 0., 1.))
+		Move::ms(ms, pop.enter.curve)
 	} else {
 		let ms = (110. + (height * 0.125).clamp(0., 50.)).round() as u64;
-		Move::ms(ms, Curve::Bezier(0.4, 0., 1., 1.))
+		Move::ms(ms, pop.leave.curve)
 	}
 }
 
@@ -88,7 +89,7 @@ fn animated_follow_slip(frame: &Entity<Frame>, current: Option<&FollowSlipModel>
 	};
 	let measured_h = measured_cell.get();
 	let model = model?;
-	let mv = slip_duration(measured_h, live);
+	let mv = slip_duration(measured_h, live, cx);
 	let share = match changed {
 		Some(at) => {
 			let t = at.at(mv, Duration::ZERO, Travel::Place, window, cx);
@@ -113,6 +114,7 @@ fn animated_follow_slip(frame: &Entity<Frame>, current: Option<&FollowSlipModel>
 			}
 		})
 		.child(inner);
+	let measured_inner = if live { measured_inner } else { motion::inert(measured_inner) };
 	if share >= 0.999 {
 		return Some(measured_inner.into_any_element());
 	}
@@ -159,7 +161,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 	let frame_scroll = parts.frame.clone();
 	let frame_clear_lit = parts.frame.clone();
 	let drawer_takes = page_room < px(820.) || (open && page_room < px(1100.));
-	let left_drawer = (drawer_shown > 0.001).then(|| build_left_drawer(&parts, drawer_takes, drawer_shown, window, cx)).flatten();
+	let left_drawer = (drawer_shown > 0.001).then(|| build_left_drawer(&parts, drawer_open, drawer_takes, drawer_shown, window, cx)).flatten();
 
 	let page_inner = div()
 		.id(reg_fills("page", "fills the canvas height under the top bar"))
@@ -227,7 +229,7 @@ fn arrange_activity(
 				Some(changed) if open => activity_moves.from + (1. - activity_moves.from) * changed.at(activity_moves.contents, activity_moves.after, Travel::Tone, window, cx),
 				_ => 1.,
 			};
-			(page_column, Some(docked_activity(frame, content, (default_beside, beside, shown, contents), window, cx)), false)
+			(page_column, Some(docked_activity(frame, content, open, (default_beside, beside, shown, contents), window, cx)), false)
 		}
 		(_, None) => (page_column, None, !open && changed.is_some()),
 	};
@@ -246,7 +248,7 @@ fn activity_content(parts: &FrameParts, room: ActivityRoom, (open, shown): (bool
 	visible.then(|| activity::content(&parts.frame, &parts.teacher, &parts.watched, &parts.activity_live, (parts.follow, room.hides()), window, cx))
 }
 
-fn build_left_drawer(parts: &FrameParts, takes_page: bool, shown: f32, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+fn build_left_drawer(parts: &FrameParts, open: bool, takes_page: bool, shown: f32, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let drawer = quick_file_tree_drawer(
 		DrawerSpec {
 			frame: &parts.frame,
@@ -261,17 +263,19 @@ fn build_left_drawer(parts: &FrameParts, takes_page: bool, shown: f32, window: &
 		cx,
 	)?;
 	if takes_page {
-		return Some(div().size_full().bg(cx.look().tokens.bar.fill).opacity(shown).child(drawer).into_any_element());
+		let wrap = div().size_full().bg(cx.look().tokens.bar.fill).opacity(shown).child(drawer);
+		return Some(if open { wrap } else { motion::inert(wrap) }.into_any_element());
 	}
 	let full_w = parts.file_tree_width.unwrap_or(DRAWER_BOUNDS.initial).clamp(DRAWER_BOUNDS.min, DRAWER_BOUNDS.max);
 	let visible_w = px(full_w * shown);
 	let bar_fill = cx.look().tokens.bar.fill;
-	Some(div().flex_none().w(visible_w).h_full().bg(bar_fill).overflow_hidden().child(drawer).into_any_element())
+	let wrap = div().flex_none().w(visible_w).h_full().bg(bar_fill).overflow_hidden().child(drawer);
+	Some(if open { wrap } else { motion::inert(wrap) }.into_any_element())
 }
 
 /// Seamless bar-dark Activity docked beside the page directly left of the 28 px right-edge strip,
 /// with zero left border so it flows cleanly out of the dark strip.
-fn docked_activity(frame: &Entity<Frame>, content: AnyElement, (default_w, full, shown, contents): (Pixels, Pixels, f32, f32), window: &mut Window, cx: &mut App) -> AnyElement {
+fn docked_activity(frame: &Entity<Frame>, content: AnyElement, open: bool, (default_w, full, shown, contents): (Pixels, Pixels, f32, f32), window: &mut Window, cx: &mut App) -> AnyElement {
 	let inner = div().w(full).h_full().opacity(contents).child(content);
 	let body = if (shown - 1.).abs() < 0.01 {
 		let resize_frame = frame.clone();
@@ -291,7 +295,8 @@ fn docked_activity(frame: &Entity<Frame>, content: AnyElement, (default_w, full,
 	// while what it holds stays where it ends, never cut off on the strip's side.
 	let held = div().absolute().top_0().right_0().w(full).h_full().child(body);
 	let panel = div().id(reg("activity")).relative().size_full().bg(bar_fill).overflow_hidden().child(held).test_support();
-	div().flex_none().w(full * shown).h_full().child(panel).into_any_element()
+	let wrap = div().flex_none().w(full * shown).h_full().child(panel);
+	if open { wrap } else { motion::inert(wrap) }.into_any_element()
 }
 
 /// The lit "new" tag on the Files tab.

@@ -303,6 +303,11 @@ fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Windo
 	let lit_ink = lit_ink_color(lit_key, lit_target_ink, window, cx);
 
 	let geom = window.use_keyed_state(ElementId::Name("top-bar:marker-geom".into()), cx, |_, _| Rc::new(Cell::new(MarkerGeometry::default()))).read(cx).clone();
+	if !any_lit && geom.get().lit_bounds.is_some() {
+		let mut cleared = geom.get();
+		cleared.lit_bounds = None;
+		geom.set(cleared);
+	}
 	let target_bounds = any_lit.then(|| geom.get().relative()).flatten();
 	let has_marker = target_bounds.is_some();
 	let marker = lit_marker_element("top-bar", target_bounds, marker_tone, window, cx);

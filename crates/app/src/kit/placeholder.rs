@@ -100,6 +100,6 @@ pub(crate) fn part<T>((page, name): (&str, &str), read: &Read<T>, blocks: impl F
 			let content = content(value, window, cx)?;
 			landed(&page_part, div().w_full().child(content), window, cx)
 		}
-		Read::Failed(_) => error_line(page, &format!("{name}-failed"), failed, retry(frame), cx),
+		Read::Failed(_) => error_line(page, &format!("{name}-failed"), failed, retry(frame), window, cx),
 	})
 }

@@ -118,7 +118,7 @@ pub(crate) fn mock(page: &Entity<MockPage>, frame: &Entity<Frame>, room: Room, w
 		Read::Failed(_) => {
 			let side = cx.look().tokens.space.page_side.at(room.width);
 			let retry_page = page.clone();
-			let err = error_line("mock", "load", "This mock couldn't load.", move |_, cx| retry_page.update(cx, MockPage::reload), cx);
+			let err = error_line("mock", "load", "This mock couldn't load.", move |_, cx| retry_page.update(cx, MockPage::reload), window, cx);
 			sparse(v_flex().size_full().items_center().px(side), err, px(24.), cx)
 				.id(reg_fills(&format!("mock:{}", room.width.name()), "load error fills the mock page"))
 				.test_support()

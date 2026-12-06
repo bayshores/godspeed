@@ -9,8 +9,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Focusable as _, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::ctl;
+use super::error_line::field_error;
 use super::pixel;
-use super::words::{Role, Words};
+use super::words::Role;
 use crate::look::ActiveLook as _;
 use crate::motion::{self, Travel};
 
@@ -49,10 +50,7 @@ fn well_with(spec: WellSpec<'_>, rest_fill: gpui_kit::Hsla, fixed: bool, inner: 
 		.child(pixel::notched_backdrop(rest_fill, inset_border))
 		.child(inner)
 		.test_support();
-	let error_line = spec.error.map(|text| {
-		let line = Words::new(text, Role::Ui, error_color).named(spec.page, &format!("{}-error", spec.thing));
-		if fixed { line.fixed() } else { line }
-	});
+	let error_line = field_error(spec.page, spec.thing, spec.error, error_color, fixed, window, cx);
 	v_flex().when(spec.full_width, |el| el.w_full()).gap(error_gap).child(box_el).children(error_line).into_any_element()
 }
 

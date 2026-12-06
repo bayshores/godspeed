@@ -427,7 +427,7 @@ pub(crate) fn print_reveal(id: &str, moment: Option<Moment>, delay_ms: u64, cont
 	let key = ElementId::Name(format!("print:{id}").into());
 	let measured = window.use_keyed_state(key, cx, |_, _| None::<Pixels>);
 	let known = *measured.read(cx);
-	let probe = div().on_children_prepainted(move |children, window, cx| {
+	let probe = div().flex_none().on_children_prepainted(move |children, window, cx| {
 		let Some(h) = children.first().map(|c| c.size.height) else { return };
 		if *measured.read(cx) != Some(h) {
 			measured.update(cx, |m, _| {
@@ -436,10 +436,12 @@ pub(crate) fn print_reveal(id: &str, moment: Option<Moment>, delay_ms: u64, cont
 			crate::motion::redraw_next_frame(window);
 		}
 	});
-	let inner = probe.child(content);
+	let inner = probe.child(div().flex_none().child(content));
 	match known {
 		Some(full_h) => div().h(full_h).child(div().h(full_h * share).overflow_hidden().child(inner)).into_any_element(),
-		None => div().opacity(if share > 0. { 1. } else { 0. }).child(inner).into_any_element(),
+		// Keep hidden until the first prepaint measures `full_h`, so a late-starting moment never
+		// flashes 100% unclipped height for one frame before snapping back to `full_h * share`.
+		None => div().opacity(0.).child(inner).into_any_element(),
 	}
 }
 
@@ -462,7 +464,7 @@ pub(crate) fn stepped_list(moment: Option<Moment>, items: Vec<AnyElement>, windo
 		.enumerate()
 		.map(|(index, item)| {
 			let delay = Duration::from_millis(stepped_delay_ms(index));
-			let shown = moment.at(Move::ms(1, Curve::Linear), delay, Travel::Place, window, cx);
+			let shown = moment.at(Move::NONE, delay, Travel::Place, window, cx);
 			if shown >= 1. { item } else { div().opacity(0.).child(item).into_any_element() }
 		})
 		.collect()

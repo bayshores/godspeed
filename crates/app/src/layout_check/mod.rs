@@ -12,6 +12,7 @@ mod lesson_fixture;
 mod lesson_keys;
 mod lesson_views;
 mod motion;
+mod motion_qa;
 mod progress_keys;
 mod progress_views;
 mod reach;

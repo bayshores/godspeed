@@ -158,20 +158,20 @@ impl PageTravel {
 		window: &mut Window,
 		cx: &App,
 	) -> AnyElement {
-		let Some(travel) = active.as_ref() else {
-			return container_query(move |size, window, cx| incoming(Room::of(size), window, cx)).into_any_element();
-		};
-		let curve = cx.look().moves.page.enter.curve;
-		let mv = Move { length: PAGE_TRAVEL.length, curve };
-		let progress = travel.began.at(mv, Duration::ZERO, Travel::Place, window, cx);
-		if progress >= 1. {
+		let state = active.as_ref().and_then(|travel| {
+			let curve = cx.look().moves.page.enter.curve;
+			let mv = Move { length: PAGE_TRAVEL.length, curve };
+			let progress = travel.began.at(mv, Duration::ZERO, Travel::Place, window, cx);
+			(progress < 1.).then(|| (travel.way, progress, travel.outgoing.clone()))
+		});
+		if state.is_none() {
 			*active = None;
-			return container_query(move |size, window, cx| incoming(Room::of(size), window, cx)).into_any_element();
 		}
-		let outgoing = travel.outgoing.clone();
-		let way = travel.way;
-		container_query(move |size, window, cx| {
-			compose_travel(size, way, progress, outgoing.clone(), incoming.clone(), window, cx)
+		// One `container_query` closure type for both active travel and rest so GPUI keeps every
+		// keyed element state inside `incoming` alive across `progress >= 1.0` without remounting.
+		container_query(move |size, window, cx| match &state {
+			Some((way, progress, outgoing)) => compose_travel(size, *way, *progress, outgoing.clone(), incoming.clone(), window, cx),
+			None => at_rest(size, incoming.clone(), window, cx),
 		})
 		.into_any_element()
 	}
@@ -263,6 +263,13 @@ pub(crate) fn way_between(from: &TravelCoord, to: &TravelCoord) -> Option<Travel
 	Some(if to.column < from.column { TravelWay::Left } else { TravelWay::Right })
 }
 
+/// Keeps the incoming page under one stable `ElementId` (`"travel-in"`) both during and after
+/// travel so keyed `RenderOnce` states (keys, spinners, meters) do not reset at `progress >= 1.0`.
+fn at_rest(size: Size<Pixels>, incoming: PageRenderer, window: &mut Window, cx: &mut App) -> AnyElement {
+	let in_el = incoming(Room::of(size), window, cx);
+	div().relative().size_full().overflow_hidden().child(div().id("travel-in").size_full().child(in_el)).into_any_element()
+}
+
 fn compose_travel(
 	size: Size<Pixels>,
 	way: TravelWay,
@@ -274,7 +281,10 @@ fn compose_travel(
 ) -> AnyElement {
 	let room = Room::of(size);
 	let (w, h) = (f32::from(size.width), f32::from(size.height));
-	let out_el = outgoing.map(|render| window.with_element_namespace("travel-out", |window| render(room, window, cx)));
+	let out_el = outgoing.map(|render| {
+		let el = window.with_element_namespace("travel-out", |window| render(room, window, cx));
+		super::inert(div().size_full().child(el)).into_any_element()
+	});
 	let in_el = incoming(room, window, cx);
 	let page_bg = cx.look().tokens.surface.page;
 	let host = div().relative().size_full().overflow_hidden();
@@ -283,25 +293,26 @@ fn compose_travel(
 			let span = w + TRAVEL_GAP;
 			host
 				.children(out_el.map(|el| div().absolute().top_0().left(px(-span * progress)).w(size.width).h(size.height).child(el)))
-				.child(div().absolute().top_0().left(px(span * (1. - progress))).w(size.width).h(size.height).child(in_el))
+				.child(div().id("travel-in").absolute().top_0().left(px(span * (1. - progress))).w(size.width).h(size.height).child(in_el))
 				.into_any_element()
 		}
 		TravelWay::Left => {
 			let span = w + TRAVEL_GAP;
 			host
 				.children(out_el.map(|el| div().absolute().top_0().left(px(span * progress)).w(size.width).h(size.height).child(el)))
-				.child(div().absolute().top_0().left(px(-span * (1. - progress))).w(size.width).h(size.height).child(in_el))
+				.child(div().id("travel-in").absolute().top_0().left(px(-span * (1. - progress))).w(size.width).h(size.height).child(in_el))
 				.into_any_element()
 		}
 		TravelWay::Up => {
 			let sheet = div()
+				.id("travel-in")
 				.absolute()
 				.top(px(h * (1. - progress)))
 				.left_0()
 				.w(size.width)
 				.h(size.height)
 				.bg(page_bg)
-				.child(div().relative().size_full().child(in_el));
+				.child(in_el);
 			host
 				.children(out_el.map(|el| div().absolute().inset_0().child(el)))
 				.child(sheet)
@@ -319,7 +330,7 @@ fn compose_travel(
 					.child(div().relative().size_full().child(el))
 			});
 			host
-				.child(div().absolute().inset_0().child(in_el))
+				.child(div().id("travel-in").absolute().inset_0().child(in_el))
 				.children(sheet)
 				.into_any_element()
 		}

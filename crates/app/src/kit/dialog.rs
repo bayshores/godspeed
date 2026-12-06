@@ -311,16 +311,16 @@ fn wrap_dialog_popup(
 	name: &'static str,
 	card_box: AnyElement,
 	(hang, card_width): (bool, Pixels),
-	(reveal, measured): (f32, Option<Pixels>),
+	(reveal, opacity, measured): (f32, f32, Option<Pixels>),
 ) -> AnyElement {
 	if !hang {
 		return div().occlude().child(card_box).into_any_element();
 	}
 	let clipped = if reveal < 0.999 {
 		let h = measured.unwrap_or(px(280.)) * reveal;
-		div().id(reg(&format!("dialog:{name}"))).w(card_width).h(h).overflow_hidden().child(card_box).test_support()
+		div().id(reg(&format!("dialog:{name}"))).w(card_width).h(h).overflow_hidden().opacity(opacity).child(card_box).test_support()
 	} else {
-		div().id(reg(&format!("dialog:{name}"))).w(card_width).child(card_box).test_support()
+		div().id(reg(&format!("dialog:{name}"))).w(card_width).opacity(opacity).child(card_box).test_support()
 	};
 	div().relative().occlude().child(clipped).into_any_element()
 }
@@ -340,6 +340,19 @@ fn dialog_motion(open: &Open, window: &mut Window, cx: &mut App) -> (f32, f32, f
 			at(open.opened, moves.dim, Travel::Tone, window),
 		),
 	}
+}
+
+fn closing_host(room: gpui_kit::Size<Pixels>, hang: bool, bar_h: Pixels, dim_surface: gpui_kit::Div, popup_el: AnyElement) -> AnyElement {
+	let host = div()
+		.w(room.width)
+		.h(room.height)
+		.flex()
+		.justify_center()
+		.when(hang, |el| el.items_start().pt(bar_h))
+		.when(!hang, |el| el.items_center())
+		.child(div().absolute().inset_0().child(dim_surface))
+		.child(crate::motion::inert(div().child(popup_el)));
+	deferred(anchored().position(point(px(0.), px(0.))).child(host)).with_priority(LAYER).into_any_element()
 }
 
 /// `draw`, with the close key held while `closable` is false (as a busy dialog holds it).
@@ -383,6 +396,8 @@ pub(crate) fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(
 	let max_h = if hang { (room.height - bar_h - look_margin).max(px(160.)) } else { (room.height - look_margin * 2.).max(px(160.)) };
 	let full_h = window.use_keyed_state(ElementId::Name(format!("dialog-h:{}", card.name).into()), cx, |_, _| Rc::new(Cell::new(None::<Pixels>))).read(cx).clone();
 	let measured = full_h.get();
+	let hang_reveal = if hang && open.closing() && cx.reduce_motion() { 1. } else { reveal };
+	let hang_opacity = if hang && open.closing() && cx.reduce_motion() { shown } else { 1. };
 	let card_box = v_flex()
 		.relative()
 		.w(card.width)
@@ -393,25 +408,21 @@ pub(crate) fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(
 		.child(pixel::stepped_popup_backdrop(look_fill, rim, corners))
 		.child(title)
 		.child(inner_body)
-		.on_prepaint(move |bounds, _, _| full_h.set(Some(bounds.size.height)));
+		.on_prepaint(move |bounds, window, _| {
+			let h = Some(bounds.size.height);
+			if full_h.replace(h) != h && hang_reveal < 0.999 {
+				crate::motion::redraw_next_frame(window);
+			}
+		});
 	let card_el = if hang {
 		card_box.into_any_element()
 	} else {
 		card_box.id(reg(&format!("dialog:{}", card.name))).test_support().into_any_element()
 	};
-	let popup_el = wrap_dialog_popup(card.name, card_el, (hang, card.width), (reveal, measured));
+	let popup_el = wrap_dialog_popup(card.name, card_el, (hang, card.width), (hang_reveal, hang_opacity, measured));
 	let dim_surface = div().absolute().top(bar_h).left_0().right_0().bottom_0().bg(dim_base.opacity(dimmed));
 	if open.closing() {
-		let host = div()
-			.w(room.width)
-			.h(room.height)
-			.flex()
-			.justify_center()
-			.when(hang, |el| el.items_start().pt(bar_h))
-			.when(!hang, |el| el.items_center())
-			.child(div().absolute().inset_0().child(dim_surface))
-			.child(popup_el);
-		return deferred(anchored().position(point(px(0.), px(0.))).child(host)).with_priority(LAYER).into_any_element();
+		return closing_host(room, hang, bar_h, dim_surface, popup_el);
 	}
 	let on_dim = close.clone();
 	let strip_h = title_strip::covered_height(bar_h, window);

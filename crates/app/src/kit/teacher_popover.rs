@@ -315,6 +315,7 @@ fn peek_body(
 	let pressable = fill::hover_list("teacher-popover", pressable, cx.look().tokens.menu.row_hover, window, cx);
 	v_flex()
 		.id(reg(POPOVER_ID))
+		.flex_none()
 		.relative()
 		.w(width)
 		.max_h(max_h)
@@ -362,7 +363,7 @@ fn peek_overlay(
 		div().w(width).child(body)
 	};
 	let hover_state = state.clone();
-	let mut sheet = div()
+	let sheet = div()
 		.id(ElementId::Name("peek-sheet-host".into()))
 		.relative()
 		.child(clipped)
@@ -370,10 +371,10 @@ fn peek_overlay(
 			hover_state.update(cx, |s, cx| s.set_sheet_hover(*over, window, cx));
 			cx.notify(parent);
 		});
-	if is_open {
+	let sheet = if is_open {
 		let esc_state = state.clone();
 		let out_state = state.clone();
-		sheet = sheet
+		sheet
 			.occlude()
 			.tab_group()
 			.track_focus(focus)
@@ -387,8 +388,11 @@ fn peek_overlay(
 				out_state.update(cx, |s, cx| s.close(window, cx));
 				cx.notify(parent);
 			})
-			.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-	}
+			.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+			.into_any_element()
+	} else {
+		crate::motion::inert(div().child(sheet)).into_any_element()
+	};
 	let x = (room.width - strip_w - visible_w).max(px(0.));
 	deferred(anchored().position(point(x, bar_h)).child(sheet)).with_priority(PEEK_LAYER).into_any_element()
 }

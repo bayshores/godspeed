@@ -219,8 +219,10 @@ pub(crate) fn slip_frame(target: Option<PanelKey>, est_height: f32, window: &mut
 		last_height: est_height.max(180.),
 	});
 	let mut st = state.read(cx).clone();
-	if est_height > 40. {
+	let mut height_changed = false;
+	if est_height > 40. && (est_height - st.last_height).abs() > 1. {
 		st.last_height = est_height;
+		height_changed = true;
 	}
 	if st.current != target {
 		let prev = st.current.clone();
@@ -244,6 +246,8 @@ pub(crate) fn slip_frame(target: Option<PanelKey>, est_height: f32, window: &mut
 			(None, None) => {}
 		}
 		state.update(cx, |s, _| *s = st.clone());
+	} else if height_changed {
+		state.update(cx, |s, _| s.last_height = st.last_height);
 	}
 
 	if let Some(closing_key) = st.closing.clone() {
@@ -275,8 +279,23 @@ pub(crate) fn slip_frame(target: Option<PanelKey>, est_height: f32, window: &mut
 	{
 		let dur = slip_travel_ms(st.last_height, true);
 		let t = started.at(Move::ms(dur, Curve::EASE_OUT), Duration::ZERO, Travel::Place, window, cx);
+		if t >= 1. && started.at(Move::NONE, Duration::from_millis(LAST_BY_MS), Travel::Place, window, cx) >= 1. {
+			state.update(cx, |s, _| {
+				s.motion = PanelMotion::Still;
+				s.started = None;
+			});
+		}
 		px(st.last_height * (1. - t))
 	} else {
+		if st.motion == PanelMotion::Swap
+			&& let Some(started) = st.started
+			&& started.at(Move::NONE, Duration::from_millis(LAST_BY_MS), Travel::Place, window, cx) >= 1.
+		{
+			state.update(cx, |s, _| {
+				s.motion = PanelMotion::Still;
+				s.started = None;
+			});
+		}
 		px(0.)
 	};
 	SlipFrame { shown: Some(active_key), motion: st.motion, started: st.started, offset_y, closing: false }
@@ -291,7 +310,7 @@ pub(crate) fn step_chip_opacity(started: Option<Moment>, motion: PanelMotion, in
 		return 1.;
 	};
 	let delay = Duration::from_millis(step_delay_ms(index, gap_ms));
-	if started.at(Move::ms(1, Curve::Linear), delay, Travel::Tone, window, cx) >= 1. { 1. } else { 0. }
+	if started.at(Move::NONE, delay, Travel::Tone, window, cx) >= 1. { 1. } else { 0. }
 }
 
 #[cfg(test)]

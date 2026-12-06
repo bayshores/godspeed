@@ -54,24 +54,38 @@ pub(crate) fn surface(name: &str, look: Surface, hang: Option<PopupPhase>, body:
 		return box_.id(reg_id).test_support().into_any_element();
 	};
 	let full_h = window.use_keyed_state(ElementId::Name(format!("popup-h:{name}").into()), cx, |_, _| Rc::new(Cell::new(None::<Pixels>))).read(cx).clone();
-	let reveal = hang_progress(phase, window, cx);
+	let (reveal, fade_opacity) = hang_motion(phase, window, cx);
 	let measure = full_h.clone();
-	let box_ = box_.on_prepaint(move |bounds, _, _| measure.set(Some(bounds.size.height)));
+	let box_ = box_.on_prepaint(move |bounds, window, _| {
+		let h = Some(bounds.size.height);
+		if measure.replace(h) != h && reveal < 0.999 {
+			crate::motion::redraw_next_frame(window);
+		}
+	});
 	// Unmeasured, it shows nothing for its first frame rather than its full height.
-	let clipped = if reveal < 0.999 { div().id(reg_id).w(width).h(full_h.get().unwrap_or(px(0.)) * reveal).overflow_hidden().child(box_) } else { div().id(reg_id).w(width).child(box_) };
+	let clipped = if reveal < 0.999 {
+		div().id(reg_id).w(width).h(full_h.get().unwrap_or(px(0.)) * reveal).overflow_hidden().opacity(fade_opacity).child(box_)
+	} else {
+		div().id(reg_id).w(width).opacity(fade_opacity).child(box_)
+	};
 	clipped.test_support().into_any_element()
 }
 
-/// How far a hanging surface has grown down, from 0 to 1.
-fn hang_progress(phase: PopupPhase, window: &mut Window, cx: &App) -> f32 {
+/// How far a hanging surface has grown down (`0..=1`) and its surface opacity (`0..=1`). Under
+/// reduced motion, closing keeps full height while fading out so the leave tone is visible.
+fn hang_motion(phase: PopupPhase, window: &mut Window, cx: &App) -> (f32, f32) {
 	let (enter, leave): (Move, Move) = {
 		let moves = &cx.look().moves;
 		(moves.dialog.enter, moves.pop.leave)
 	};
 	if !phase.open {
+		if cx.reduce_motion() {
+			let left = phase.closing.map_or(1., |m| m.at(leave, Duration::ZERO, Travel::Tone, window, cx));
+			return (1., 1. - left);
+		}
 		let left = phase.closing.map_or(1., |m| m.at(leave, Duration::ZERO, Travel::Place, window, cx));
-		return 1. - left;
+		return (1. - left, 1.);
 	}
-	let Some(opened) = phase.opened else { return 1. };
-	opened.at(enter, Duration::ZERO, Travel::Place, window, cx)
+	let Some(opened) = phase.opened else { return (1., 1.) };
+	(opened.at(enter, Duration::ZERO, Travel::Place, window, cx), 1.)
 }

@@ -20,7 +20,7 @@ use crate::kit::graph::bar::{FootInfo, foot_bar, import_errors};
 use crate::kit::graph::canvas::constellation_canvas;
 use crate::kit::graph::chain_table::chain_table_overlay;
 use crate::kit::graph::panels::{fact_pane, topic_pane};
-use crate::kit::graph::reveal::{PanelKey, PanelMotion, constellation_reveal, slip_frame};
+use crate::kit::graph::reveal::{PanelKey, constellation_reveal, slip_frame};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
@@ -220,8 +220,12 @@ fn build_moving_panel(
 			Some(topic_pane(model, data, topic, (stacked, alone), (slip_info.motion, slip_info.started), window, cx))
 		}
 	})?;
-	let inner = if slip_info.motion == PanelMotion::Swap && !alone { glide("graph-slip", panel_el, window, cx) } else { panel_el };
-	Some(div().w_full().overflow_hidden().child(div().w_full().relative().top(slip_info.offset_y).child(inner)).into_any_element())
+	// Keep the slip inside `glide("graph-slip", ...)` while open so its height is already
+	// measured before a `PanelMotion::Swap`, allowing swap transitions to glide smoothly.
+	let inner = if !alone { glide("graph-slip", panel_el, window, cx) } else { panel_el };
+	let body = div().w_full().relative().top(slip_info.offset_y).child(inner);
+	let body = if slip_info.closing { crate::motion::inert(body) } else { body };
+	Some(div().w_full().overflow_hidden().child(body).into_any_element())
 }
 
 fn empty_graph(model: &GraphModel, pad_x: gpui_kit::Pixels, window: &Window, cx: &App) -> AnyElement {

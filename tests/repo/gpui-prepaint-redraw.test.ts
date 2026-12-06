@@ -8,11 +8,14 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { appSources, readAppCode, rustFunctions, rustTokens, type RustToken } from "./rust-source.ts";
+import { appSources, readAppCode, readRust, rustFiles, rustFunctions, rustTokens, type RustToken } from "./rust-source.ts";
 
 const PREPAINT_METHODS = new Set(["on_prepaint", "on_children_prepainted"]);
+const DRAW_TRAIT_METHODS = new Set(["request_layout", "prepaint", "paint"]);
 const DROPPED_CALLS = new Set(["refresh", "notify"]);
-const DEFERRED_CALLS = new Set(["on_next_frame", "defer"]);
+const DEFERRED_CALLS = new Set(["on_next_frame", "defer", "spawn", "on_mouse_event", "on_key_event"]);
+const LAYOUT_CHECK_MOD = "crates/app/src/layout_check/mod.rs";
+const MOTION_QA = "crates/app/src/layout_check/motion_qa.rs";
 
 type Unit = { file: string; text: string; code: string };
 type FnEntry = { file: string; text: string; name: string; body: RustToken[]; traitImpl: boolean; free: boolean };
@@ -39,10 +42,12 @@ function closeParen(tokens: RustToken[], open: number): number {
 	return -1;
 }
 
-/** First argument token slice of a call whose `(` is at `open`, respecting closure `|...|` pipes. */
-function firstArgSlice(tokens: RustToken[], open: number): RustToken[] {
+/** Argument token slices of a call whose `(` is at `open`, respecting closure `|...|` pipes. */
+function callArgSlices(tokens: RustToken[], open: number): RustToken[][] {
 	const end = closeParen(tokens, open);
 	if (end === -1) return [];
+	const args: RustToken[][] = [];
+	let start = open + 1;
 	let depth = 0;
 	let inPipes = false;
 	for (let i = open + 1; i < end; i++) {
@@ -50,9 +55,13 @@ function firstArgSlice(tokens: RustToken[], open: number): RustToken[] {
 		if (t === "(" || t === "[" || t === "{") depth++;
 		else if (t === ")" || t === "]" || t === "}") depth--;
 		else if (depth === 0 && t === "|") inPipes = !inPipes;
-		else if (depth === 0 && !inPipes && t === ",") return tokens.slice(open + 1, i);
+		else if (depth === 0 && !inPipes && t === ",") {
+			args.push(tokens.slice(start, i));
+			start = i + 1;
+		}
 	}
-	return tokens.slice(open + 1, end);
+	if (start < end) args.push(tokens.slice(start, end));
+	return args;
 }
 
 /** Direct `.refresh(` / `.notify(` calls in `slice`, skipping nested `on_next_frame`/`defer` closures. */
@@ -74,10 +83,17 @@ function droppedInSlice(file: string, text: string, slice: RustToken[], origin: 
 	return found;
 }
 
-/** Free-function calls (not `.method(` and not `Type::method(`) invoked inside `slice`. */
+/** Free-function calls (not `.method(` and not `Type::method(`) invoked inside `slice`, skipping deferred/event closures. */
 function helperCalls(slice: RustToken[]): string[] {
 	const names: string[] = [];
 	for (let i = 0; i < slice.length; i++) {
+		if (slice[i]?.text === "." && DEFERRED_CALLS.has(slice[i + 1]?.text ?? "") && slice[i + 2]?.text === "(") {
+			const end = closeParen(slice, i + 2);
+			if (end !== -1) {
+				i = end;
+				continue;
+			}
+		}
 		const name = slice[i]!.text;
 		if (!/^[a-z_]\w*$/.test(name) || slice[i + 1]?.text !== "(") continue;
 		const prev = slice[i - 1]?.text;
@@ -107,11 +123,11 @@ function droppedPrepaintRedraws(units: Unit[]): string[] {
 
 	const freeFnsByName = new Map<string, FnEntry[]>();
 	const importsByFile = new Map<string, Set<string>>();
-	const prepaintFns: FnEntry[] = [];
+	const drawTraitFns: FnEntry[] = [];
 	for (const u of parsed) {
 		importsByFile.set(u.file, u.imported);
 		for (const fn of u.fns) {
-			if (fn.name === "prepaint" && fn.traitImpl) prepaintFns.push(fn);
+			if (DRAW_TRAIT_METHODS.has(fn.name) && fn.traitImpl) drawTraitFns.push(fn);
 			if (fn.free) {
 				const list = freeFnsByName.get(fn.name) ?? [];
 				list.push(fn);
@@ -162,17 +178,31 @@ function droppedPrepaintRedraws(units: Unit[]): string[] {
 				const end = closeParen(u.tokens, i + 2);
 				if (end !== -1) inspect(u.file, u.text, u.tokens.slice(i + 3, end), `.${u.tokens[i + 1]!.text}(`);
 			} else if (tok === "canvas" && u.tokens[i + 1]?.text === "(" && u.tokens[i - 1]?.text !== "fn" && u.tokens[i - 1]?.text !== ".") {
-				inspect(u.file, u.text, firstArgSlice(u.tokens, i + 1), "canvas(");
+				const args = callArgSlices(u.tokens, i + 1);
+				if (args[0]) inspect(u.file, u.text, args[0], "canvas(");
+				if (args[1]) inspect(u.file, u.text, args[1], "canvas paint(");
 			}
 		}
 	}
 
-	for (const def of prepaintFns) inspect(def.file, def.text, def.body, "fn prepaint");
+	for (const def of drawTraitFns) inspect(def.file, def.text, def.body, `fn ${def.name}`);
 	return hits;
 }
 
+/** Checks that `layout_check::motion_qa` stays declared in `layout_check/mod.rs` with tests. */
+function motionQaWiringIssues(modText: string, qaText: string): string[] {
+	const issues: string[] = [];
+	if (!/\bmod\s+motion_qa\s*;/.test(readRust(modText).code)) {
+		issues.push(`${LAYOUT_CHECK_MOD} does not declare \`mod motion_qa;\``);
+	}
+	if (!/#\[\s*test\s*\]/.test(readRust(qaText).code)) {
+		issues.push(`${MOTION_QA} has no #[test] function`);
+	}
+	return issues;
+}
+
 describe("gpui prepaint redraw calls", () => {
-	it("catches inline callbacks, canvas prepaint, fn prepaint, same-file and cross-file helpers, and ignores Type::func and safe wakeups", () => {
+	it("catches inline callbacks, canvas prepaint/paint, Element draw fns, same-file and cross-file helpers, and ignores safe wakeups and event registrations", () => {
 		const aText = [
 			"use b::measure_rest;",
 			"fn redraw_next_frame(window: &Window) { window.on_next_frame(|window, _| window.refresh()); }",
@@ -182,9 +212,11 @@ describe("gpui prepaint redraw calls", () => {
 			"fn inline_bad() {",
 			"  div().on_prepaint(|_, window, _| { window.refresh(); });",
 			"  div().on_children_prepainted(|_, _, cx| { cx.notify(); });",
-			"  canvas(|_, window, _| { window.refresh(); }, |_, _, _, _| {});",
+			"  canvas(|_, window, _| { window.refresh(); }, |_, _, window, _| { window.on_mouse_event(|_, _, w, _| event_helper(w)); });",
+			"  canvas(|_, _, _| {}, |_, _, window, _| { window.refresh(); });",
 			"}",
-			"impl El for X { fn prepaint(&mut self, window: &mut Window) { window.refresh(); } }",
+			"fn event_helper(window: &mut Window) { window.refresh(); }",
+			"impl El for X { fn prepaint(&mut self, window: &mut Window) { window.refresh(); } fn paint(&mut self, window: &mut Window) { window.refresh(); } }",
 			"fn local_call() { div().on_children_prepainted(|c, _, cx| outer_helper(c, cx)); }",
 			"fn outer_helper(c: (), cx: &mut App) { inner_helper(cx); }",
 			"fn inner_helper(cx: &mut App) { cx.notify(); }",
@@ -200,19 +232,32 @@ describe("gpui prepaint redraw calls", () => {
 			"a.rs:7: .refresh( inside .on_prepaint(",
 			"a.rs:8: .notify( inside .on_children_prepainted(",
 			"a.rs:9: .refresh( inside canvas(",
-			"a.rs:14: .notify( inside .on_children_prepainted( -> fn inner_helper",
+			"a.rs:10: .refresh( inside canvas paint(",
+			"a.rs:16: .notify( inside .on_children_prepainted( -> fn inner_helper",
 			"b.rs:1: .notify( inside .on_children_prepainted( -> fn measure_rest",
-			"a.rs:11: .refresh( inside fn prepaint",
+			"a.rs:13: .refresh( inside fn prepaint",
+			"a.rs:13: .refresh( inside fn paint",
 		]);
+		assert.deepEqual(motionQaWiringIssues("mod motion_qa;\n", "#[test]\nfn t() {}\n"), []);
+		assert.equal(motionQaWiringIssues("// mod motion_qa;\n", "fn t() {}\n").length, 2);
 	});
 
-	it("never calls window.refresh() or cx.notify() during prepaint in crates/app", () => {
+	it("never calls window.refresh() or cx.notify() during draw/prepaint in crates/app", () => {
 		const units = appSources().filter(({ file }) => file.startsWith("crates/app/src/")).map(({ file, text, code }) => ({ file, text, code }));
 		const found = droppedPrepaintRedraws(units);
 		assert.deepEqual(
 			found,
 			[],
-			`Use crate::motion::redraw_next_frame(window) instead of window.refresh() or cx.notify() during prepaint:\n${found.join("\n")}`,
+			`Use crate::motion::redraw_next_frame(window) instead of window.refresh() or cx.notify() during prepaint/paint:\n${found.join("\n")}`,
 		);
+	});
+
+	it("keeps layout_check::motion_qa wired in", () => {
+		const allRust = new Map(rustFiles().map((entry) => [entry.file, entry.text]));
+		const modText = allRust.get(LAYOUT_CHECK_MOD);
+		const qaText = allRust.get(MOTION_QA);
+		assert.ok(modText, `${LAYOUT_CHECK_MOD} not found`);
+		assert.ok(qaText, `${MOTION_QA} not found`);
+		assert.deepEqual(motionQaWiringIssues(modText, qaText), []);
 	});
 });

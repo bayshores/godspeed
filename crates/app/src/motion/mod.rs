@@ -12,7 +12,8 @@ pub(crate) mod travel;
 use std::time::Duration;
 
 use gpui_kit::base::{Easing, Interpolate, ReducedMotion, Transition, TransitionId, transition};
-use gpui_kit::{App, Window};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Div, Window};
 
 use crate::look::moves::{Curve, Move, Press};
 
@@ -65,6 +66,19 @@ where
 /// DrawPhase::None`), so any layout measurement that changed must wake the next frame this way.
 pub(crate) fn redraw_next_frame(window: &Window) {
 	window.on_next_frame(|window, _| window.refresh());
+}
+
+/// Blocks pointer presses on an exiting surface so leaving pop-ups, dialogs, slips, folds and
+/// outgoing pages take no click while their exit plays.
+pub(crate) fn inert(el: Div) -> Div {
+	el.capture_any_mouse_down(|_, window, cx| {
+		window.prevent_default();
+		cx.stop_propagation();
+	})
+	.capture_any_mouse_up(|_, window, cx| {
+		window.prevent_default();
+		cx.stop_propagation();
+	})
 }
 
 /// How far a key is pressed, from 0 at rest to 1 held down: it eases down with `press.down` and

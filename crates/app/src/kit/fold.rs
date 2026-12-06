@@ -10,7 +10,7 @@ use super::keys::{Key, KeyKind};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
 use crate::look::ActiveLook as _;
-use crate::motion::glide::glide;
+use crate::motion::glide::glide_open;
 use crate::motion::{self, Travel};
 
 /// Side padding inside a fold's head row (and the rows aligned under it).
@@ -59,8 +59,8 @@ pub(crate) fn fold(
 			.child(Words::new(spec.title, Role::Display, tokens.text.one).named(spec.page, &spec.thing))
 			.children(count)
 			.on_click(on_toggle);
-		let content = if spec.open { body.into_any_element() } else { v_flex().w_full().into_any_element() };
-		return v_flex().w_full().gap(px(6.)).child(head).child(glide(&spec.motion_key, content, window, cx)).into_any_element();
+		let content = div().w_full().pt(px(6.)).child(body);
+		return v_flex().w_full().child(head).child(glide_open(&spec.motion_key, spec.open, content, window, cx)).into_any_element();
 	}
 	let count = spec.count.map(|count| Words::new(count, Role::Ui, tokens.text.three).upright().named(spec.page, &format!("{}-count", spec.thing)));
 	let chevron = chevron.child(PixelIcon::new(PixelGlyph::Chevron).rotate(degrees.round() as i32).color(tokens.text.three));
@@ -75,6 +75,6 @@ pub(crate) fn fold(
 		.children(count)
 		.on_click(on_toggle);
 	let head = div().w_full().rounded(look.radius).bg(look.fill).child(head);
-	let content = if spec.open { body.into_any_element() } else { v_flex().w_full().into_any_element() };
-	v_flex().w_full().gap(px(2.)).child(head).child(glide(&spec.motion_key, content, window, cx)).into_any_element()
+	let content = div().w_full().pt(px(2.)).child(body);
+	v_flex().w_full().child(head).child(glide_open(&spec.motion_key, spec.open, content, window, cx)).into_any_element()
 }

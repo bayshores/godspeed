@@ -256,7 +256,8 @@ pub(crate) fn fact_grid(page: &str, cells: &[FactCell], width: Pixels, open: imp
 
 	let shown = Moment::first_drawn(ElementId::Name(format!("facts:{page}").into()), window, cx);
 	let moves = cx.look().moves.meter;
-	let row_fills: Vec<f32> = (0..rows).map(|row| shown.at(moves.first, moves.apart * u32::try_from(row).unwrap_or(0), Travel::Tone, window, cx)).collect();
+	// Cap stagger at 8 rows (160 ms) so large fact grids finish promptly instead of running for seconds.
+	let row_fills: Vec<f32> = (0..rows).map(|row| shown.at(moves.first, moves.apart * u32::try_from(row.min(8)).unwrap_or(0), Travel::Tone, window, cx)).collect();
 	let rendered = cached_rendered_cells(page, cells, window, cx);
 	let state: Rc<RefCell<GridHoverState>> = window.use_keyed_state(ElementId::Name(format!("fact-grid-state:{page}").into()), cx, |_, _| Rc::new(RefCell::new(GridHoverState::default()))).read(cx).clone();
 

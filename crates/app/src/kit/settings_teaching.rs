@@ -70,7 +70,7 @@ pub(crate) fn draw_section(page: &Entity<SettingsTeachingPage>, wide: bool, wind
 		}
 		Read::Failed(_) => {
 			let retry_page = page.clone();
-			return error_line(PAGE, "load-error", "Couldn't load teaching settings.", move |_, cx| retry_page.update(cx, SettingsTeachingPage::reload), cx);
+			return error_line(PAGE, "load-error", "Couldn't load teaching settings.", move |_, cx| retry_page.update(cx, SettingsTeachingPage::reload), window, cx);
 		}
 	};
 	let segs = segments.ready().cloned().unwrap_or_default();

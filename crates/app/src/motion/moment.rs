@@ -74,6 +74,21 @@ thread_local! {
 	static WAKES: RefCell<HashMap<WindowId, Instant>> = RefCell::default();
 }
 
+struct WakeGuard {
+	id: WindowId,
+	when: Instant,
+}
+
+impl Drop for WakeGuard {
+	fn drop(&mut self) {
+		WAKES.with_borrow_mut(|wakes| {
+			if wakes.get(&self.id) == Some(&self.when) {
+				wakes.remove(&self.id);
+			}
+		});
+	}
+}
+
 /// Draws `window` again at `when`, unless it is already woken by then. A wake set for later still
 /// draws a frame, which then finds nothing waiting.
 fn wake_at(when: Instant, window: &Window, cx: &App) {
@@ -88,8 +103,10 @@ fn wake_at(when: Instant, window: &Window, cx: &App) {
 	if woken {
 		return;
 	}
+	let guard = WakeGuard { id, when };
 	window
 		.spawn(cx, async move |cx| {
+			let _guard = guard;
 			cx.background_executor().timer(when.saturating_duration_since(now)).await;
 			// An error means the window has closed, and nothing is left to draw.
 			cx.update(|window, _| window.refresh()).unwrap_or_default();

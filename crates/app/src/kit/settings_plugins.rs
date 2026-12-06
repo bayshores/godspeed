@@ -73,7 +73,7 @@ pub(crate) fn draw_section(page: &Entity<SettingsPluginsPage>, wide: bool, windo
 		}
 		Read::Failed(_) => {
 			let retry_page = page.clone();
-			return error_line(PAGE, "load-error", "Couldn't load plugins.", move |_, cx| retry_page.update(cx, SettingsPluginsPage::reload), cx);
+			return error_line(PAGE, "load-error", "Couldn't load plugins.", move |_, cx| retry_page.update(cx, SettingsPluginsPage::reload), window, cx);
 		}
 	};
 

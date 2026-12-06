@@ -315,7 +315,7 @@ where
 	let surface = body(control.clone(), phase, window, cx);
 	let wrapped = div().relative().top(offset_y).opacity(opacity).child(surface);
 	if !is_open {
-		return popup.content(wrapped).into_any_element();
+		return popup.content(crate::motion::inert(wrapped)).into_any_element();
 	}
 	let on_key = spec.on_key;
 	// The layout check tells a hanging pop-up (`reg:hang:`) from a floating one (`reg:popup:`).

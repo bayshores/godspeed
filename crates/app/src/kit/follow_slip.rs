@@ -19,9 +19,9 @@ use crate::derive::activity::TimelineRow;
 use crate::derive::follow::SlipMark;
 use crate::frame::{Frame, act, go_to};
 use crate::look::ActiveLook as _;
-use crate::motion::Travel;
-use crate::motion::glide::glide;
+use crate::motion::glide::glide_open;
 use crate::motion::moment::Moment;
+use crate::motion::{self, Travel};
 use crate::pages::Place;
 use crate::pages::activity::FollowSlipModel;
 
@@ -56,7 +56,7 @@ pub(crate) fn follow_slip(frame: &Entity<Frame>, model: &FollowSlipModel, window
 	let tokens = &cx.look().tokens;
 	let bar_t = tokens.bar;
 	let lists = !model.view.past.is_empty();
-	let list_body = if model.open && lists {
+	let list_body = if lists {
 		let rows: Vec<AnyElement> = model.view.past.iter().enumerate().map(|(i, row)| past_row(frame, row, i, cx)).collect();
 		v_flex()
 			.id(reg("follow-slip-list"))
@@ -79,9 +79,12 @@ pub(crate) fn follow_slip(frame: &Entity<Frame>, model: &FollowSlipModel, window
 		SlipMark::Still => PixelIcon::new(PixelGlyph::PencilSmall).color(bar_t.muted).into_any_element(),
 		SlipMark::Done => PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(bar_t.right).into_any_element(),
 	};
+	let turn_move = cx.look().moves.turn;
 	let chevron = lists.then(|| {
-		let deg = if model.open { 90 } else { 270 };
-		PixelIcon::new(PixelGlyph::Chevron).rotate(deg).color(bar_t.muted)
+		let deg = window.with_element_namespace(ElementId::Name("follow-slip:chevron".into()), |window| {
+			motion::to("deg", if model.open { 90. } else { 270. }, turn_move, Travel::Place, window, cx)
+		});
+		PixelIcon::new(PixelGlyph::Chevron).rotate(deg.round() as i32).color(bar_t.muted)
 	});
 	let (line_op, line_dy) = stepped_in("line", model.view.line.clone(), window, cx);
 	let count_el = model.view.count.clone().map(|c| {
@@ -113,7 +116,7 @@ pub(crate) fn follow_slip(frame: &Entity<Frame>, model: &FollowSlipModel, window
 		.w_full()
 		.flex_none()
 		.bg(bar_t.fill)
-		.child(glide("follow-slip-list", list_body, window, cx))
+		.child(glide_open("follow-slip-list", model.open && lists, list_body, window, cx))
 		.child(bar)
 		.children(stop_err)
 		.test_support()
