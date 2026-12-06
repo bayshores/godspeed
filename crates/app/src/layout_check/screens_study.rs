@@ -585,3 +585,82 @@ fn quick_check_chip_opens_inline_and_grades_in_study() {
 	click_and_settle(&mut cx, window, ctl("study", "quick-choice-0"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "quick-next")).is_some()).unwrap(), "Picking a choice grades inline and shows Done/Next");
 }
+
+#[test]
+fn progress_quick_check_opens_and_loads_in_live_study() {
+	let made = std::env::temp_dir().join(format!("gs-live-quick-check-{}", ids::uuid()));
+	for folder in ["data", "home", "tmp"] {
+		std::fs::create_dir_all(made.join(folder)).unwrap();
+	}
+	gs_base::fsx::write_text_atomic(&made.join("data/settings.json"), r#"{"version":3,"general":{"startupSound":false,"sounds":false}}"#).unwrap();
+	let root = std::fs::canonicalize(&made).unwrap();
+	LazyLock::force(&RUNTIME);
+	let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+
+	let space = app
+		.stores
+		.spaces
+		.create_space(&json!({
+			"name": "Algorithms",
+			"path": { "goal": "interviews", "topics": [{ "id": "pth_dp", "name": "Dynamic programming", "covers": "Memoization and tabulation." }] }
+		}))
+		.unwrap();
+	let space_id = SharedString::from(space["id"].str_or_empty().to_owned());
+	let chat = app.stores.chats.create_chat("Study: DP", None, Some(space_id.as_ref()), None, &[]).unwrap();
+	let chat_id = chat["id"].str_or_empty().to_owned();
+	app.stores
+		.chats
+		.save_messages(
+			&chat_id,
+			&[
+				json!({
+					"role": "assistant", "id": "m1", "timestamp": 1,
+					"content": [{
+						"type": "toolCall", "id": "q1", "name": "quiz",
+						"arguments": {
+							"type": "check", "nodeId": "pth_dp", "standalone": true,
+							"question": "What does memoization cache?",
+							"options": [{ "label": "Subproblem results" }, { "label": "Loop counters" }],
+							"correctAnswer": "Subproblem results",
+							"explanation": "Memoization stores computed subproblem outputs."
+						}
+					}]
+				}),
+				json!({
+					"role": "toolResult", "toolCallId": "q1", "toolName": "quiz", "isError": false, "timestamp": 2,
+					"details": { "kind": "quiz", "correct": true, "answeredAt": "2020-01-01T12:00:00.000Z", "answers": [{ "index": 1, "label": "Subproblem results" }] }
+				}),
+			],
+		)
+		.unwrap();
+
+	let mut cx = headless::context();
+	cx.allow_parking();
+	let app_for_frame = app.clone();
+	let (window, frame) = headless::open(&mut cx, size(px(1440.), px(HEIGHT)), |window, cx| cx.new(|cx| Frame::new(app_for_frame, window, cx)));
+	settle(&mut cx, window);
+
+	let mut env = LiveEnv { root, app, cx, window, frame };
+	let target = Place::Space { id: space_id.clone(), page: crate::pages::SpacePage::Progress };
+	env.cx.update(|cx| env.frame.update(cx, |frame, cx| frame.go(target, cx)));
+	env.until("Progress page to show Quick check chip", |cx, _| {
+		cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "quick-check")).is_some()).unwrap()
+	});
+
+	click_in_sight(&mut env.cx, env.window, ctl("progress", "quick-check"));
+	env.until("Study Quick check card to open with the loaded due question", |cx, frame| {
+		let on_study = cx.update(|cx| frame.read(cx).place() == Place::Study(None));
+		let card_visible = cx.update_window(window, |_, window, _| {
+			window.try_find(reg("study:quick-check")).is_some() && window.try_find(ctl("study", "quick-choice-0")).is_some()
+		}).unwrap();
+		on_study && card_visible
+	});
+
+	click_in_sight(&mut env.cx, env.window, ctl("study", "quick-choice-0"));
+	env.until("Quick check answer to save and show Done", |cx, frame| {
+		let not_busy = cx.update(|cx| !frame.read(cx).ask_page().read(cx).quick_check.busy);
+		let has_done = cx.update_window(window, |_, window, _| window.try_find(ctl("study", "quick-next")).is_some()).unwrap();
+		not_busy && has_done
+	});
+	assert!(gs_services::turns::review::due_reviews_for(&env.app, Some(space_id.as_ref())).unwrap().is_empty(), "answered due review should persist and no longer be due");
+}

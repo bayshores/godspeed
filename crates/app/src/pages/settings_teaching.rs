@@ -1,5 +1,5 @@
 //! Settings → Teaching page state: six teaching areas (tool switches, Tavily web search key and
-//! usage, graph toggles, custom rules, full prompt segment overrides) plus Remembered notes.
+//! usage, graph toggles, custom rules, full prompt segment overrides), Space rules, and Remembered notes.
 
 use std::collections::HashMap;
 use std::sync::Arc;

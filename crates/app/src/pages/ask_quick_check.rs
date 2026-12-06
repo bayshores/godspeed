@@ -22,6 +22,7 @@ pub(crate) struct QuickCheckResult {
 pub(crate) struct AskQuickCheck {
 	pub(crate) loaded_space: Option<SharedString>,
 	pub(crate) open: bool,
+	pub(crate) pending_open: bool,
 	pub(crate) items: Vec<PendingQuestion>,
 	pub(crate) index: usize,
 	pub(crate) picked: Vec<usize>,
@@ -37,6 +38,7 @@ impl Default for AskQuickCheck {
 		Self {
 			loaded_space: None,
 			open: false,
+			pending_open: false,
 			items: Vec::new(),
 			index: 0,
 			picked: Vec::new(),
@@ -86,19 +88,28 @@ impl AskPage {
 				if page.quick_check.loaded_space != space {
 					return;
 				}
+				let open_after = std::mem::take(&mut page.quick_check.pending_open);
 				match result {
 					Ok(Ok(raw_items)) => {
 						// Do not clobber an active in-progress quick check session while grading.
-						if !page.quick_check.open {
+						if open_after || !page.quick_check.open {
 							page.quick_check.items = raw_items.iter().filter_map(review_pending_question).collect();
 							page.quick_check.index = 0;
 							page.quick_check.picked.clear();
 							page.quick_check.result = None;
+							page.quick_check.error = None;
+							if open_after {
+								page.quick_check.open = !page.quick_check.items.is_empty();
+							}
 						}
 						cx.notify();
 					}
 					Ok(Err(why)) | Err(why) => {
 						eprintln!("[study] couldn't load due quick check items: {why}");
+						if open_after {
+							page.quick_check.open = false;
+							cx.notify();
+						}
 					}
 				}
 			},
@@ -111,6 +122,7 @@ impl AskPage {
 			return;
 		}
 		self.quick_check.open = true;
+		self.quick_check.pending_open = false;
 		self.quick_check.index = 0;
 		self.quick_check.picked.clear();
 		self.quick_check.result = None;
@@ -120,46 +132,18 @@ impl AskPage {
 
 	/// Opens Quick check directly when jumping from a space's Progress page.
 	pub(crate) fn open_quick_check_for_space(&mut self, space: SharedString, cx: &mut Context<Self>) {
-		self.scope_to_space(Some(space.clone()), false, cx);
-		self.quick_check.open = true;
+		self.quick_check.pending_open = self.app.is_some();
+		self.quick_check.open = self.app.is_none();
 		self.quick_check.index = 0;
 		self.quick_check.picked.clear();
 		self.quick_check.result = None;
 		self.quick_check.error = None;
-		if let Some(app) = self.app.clone() {
-			let scope = space.to_string();
-			let expected = Some(space);
-			self.quick_check.loaded_space = expected.clone();
-			self.quick_check._load = bridge::read(
-				cx,
-				"study-quick-check-open",
-				move || due_reviews_for(&app, Some(&scope)),
-				move |page, result, cx| {
-					if page.quick_check.loaded_space != expected {
-						return;
-					}
-					match result {
-						Ok(Ok(raw_items)) => {
-							page.quick_check.items = raw_items.iter().filter_map(review_pending_question).collect();
-							if page.quick_check.items.is_empty() {
-								page.quick_check.open = false;
-							}
-							cx.notify();
-						}
-						Ok(Err(why)) | Err(why) => {
-							eprintln!("[study] couldn't load due quick check items: {why}");
-							page.quick_check.open = false;
-							cx.notify();
-						}
-					}
-				},
-			);
-		}
-		cx.notify();
+		self.scope_to_space(Some(space), false, cx);
 	}
 
 	pub(crate) fn close_quick_check(&mut self, cx: &mut Context<Self>) {
 		self.quick_check.open = false;
+		self.quick_check.pending_open = false;
 		self.quick_check.picked.clear();
 		self.quick_check.result = None;
 		self.quick_check.error = None;

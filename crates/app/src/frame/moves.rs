@@ -451,8 +451,8 @@ impl Frame {
 	/// Opens Study pre-selected on `space` with the inline Quick check card open immediately.
 	pub(crate) fn open_quick_check(&mut self, space: SharedString, cx: &mut Context<Self>) {
 		self.set_active_space(Some(space.clone()), cx);
-		self.ask_page.update(cx, |ask, cx| ask.open_quick_check_for_space(space, cx));
 		self.go(Place::Study(None), cx);
+		self.ask_page.update(cx, |ask, cx| ask.open_quick_check_for_space(space, cx));
 	}
 }
 

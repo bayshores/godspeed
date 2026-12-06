@@ -191,7 +191,7 @@ impl SpaceProgress {
 			description: None,
 			note: None,
 			notes: Vec::new(),
-			due_reviews: payload["dueReviews"].as_f64().map_or(0, |n| n.max(0.) as usize),
+			due_reviews: 0,
 		}
 	}
 

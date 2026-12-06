@@ -22,7 +22,7 @@ use gs_json::{Json, json};
 use super::turn_liveness::is_turn_running;
 use crate::App;
 use crate::app::agent_actions::record_answer;
-use crate::graph::progress::{progress_for, space_order_for, space_reviews};
+use crate::graph::progress::{SpaceReviews, progress_for, space_order_for, space_reviews};
 
 /// The questions from earlier skipped in a lesson's sitting, and when the last one was.
 pub(crate) struct Skips {
@@ -105,12 +105,19 @@ fn sitting_picks(app: &App, chat_id: &str, record: &Json) -> Result<Vec<Json>, S
 	} else {
 		teaching_topics(record)
 	};
-	scope_picks(app, scope, &teaching, record["deadlineId"].as_str(), &skipped)
+	scope_picks_with(app, scope, &teaching, record["deadlineId"].as_str(), &skipped).map(|(picks, _)| picks)
 }
 
-/// Shared due-review picker for a space (`Some(id)`) or No-space (`None`).
-fn scope_picks(app: &App, scope: Option<&str>, teaching: &HashSet<String>, deadline_id: Option<&str>, skipped: &HashSet<String>) -> Result<Vec<Json>, String> {
-	let Some(progress) = progress_for(app, scope, None)? else { return Ok(Vec::new()) };
+/// Shared due-review picker for a space (`Some(id)`) or No-space (`None`), also returning the
+/// `SpaceReviews` snapshot so callers avoid scanning lessons a second time.
+fn scope_picks_with(
+	app: &App,
+	scope: Option<&str>,
+	teaching: &HashSet<String>,
+	deadline_id: Option<&str>,
+	skipped: &HashSet<String>,
+) -> Result<(Vec<Json>, SpaceReviews), String> {
+	let Some(progress) = progress_for(app, scope, None)? else { return Ok((Vec::new(), SpaceReviews::default())) };
 	let order = space_order_for(app, scope, &progress);
 	let rank = |t: &Json| t["members"].items().iter().filter_map(|m| m.as_str().and_then(|id| order.get(id))).min().copied().unwrap_or(usize::MAX);
 	let mut topics: Vec<Json> = progress["topics"].as_arr().cloned().unwrap_or_default();
@@ -160,7 +167,7 @@ fn scope_picks(app: &App, scope: Option<&str>, teaching: &HashSet<String>, deadl
 				obj.insert("nodeId", node);
 			}
 		}
-		return Ok(picks);
+		return Ok((picks, reviews));
 	}
 	let space = ReviewSpace {
 		today: progress["today"].str_or_empty(),
@@ -171,52 +178,69 @@ fn scope_picks(app: &App, scope: Option<&str>, teaching: &HashSet<String>, deadl
 		outcomes: &reviews.outcomes,
 		items: &reviews.items,
 	};
-	Ok(pick_reviews(&space, &ReviewSitting { teaching, deadline_id, skipped }))
+	Ok((pick_reviews(&space, &ReviewSitting { teaching, deadline_id, skipped }), reviews))
 }
 
 /// Due spaced-repetition review questions (at most 3 per day) for a space or No-space, for inline
 /// Quick check chips on Study and Progress.
 pub fn due_reviews_for(app: &App, scope: Option<&str>) -> Result<Vec<Json>, String> {
 	let empty = HashSet::new();
-	scope_picks(app, scope, &empty, None, &empty)
+	scope_picks_with(app, scope, &empty, None, &empty).map(|(picks, _)| picks)
 }
 
-/// Saves a graded answer from an inline Quick check card onto the review item's source lesson,
-/// updating FSRS memory stability, activity, and vault notes with one source of truth.
-pub fn answer_quick_review(app: &App, scope: Option<&str>, of: &Json, answer: &Json) -> Result<ReviewReply, String> {
+/// Shared save path for graded review answers from both in-lesson `answer_review` and inline
+/// Study `answer_quick_review`.
+fn write_review_answer(
+	app: &App,
+	chat_id: &str,
+	answer: &Json,
+	resolve: impl FnOnce(&Json) -> Result<Option<(Json, String, SpaceReviews)>, String>,
+) -> Result<ReviewReply, String> {
 	let graded = answer["dontKnow"].truthy() || answer["correct"].as_bool().is_some();
 	let Some(stamped) = stamped_quiz_answer(answer).filter(|_| graded && !answer["dismissed"].truthy()) else { return Ok(ReviewReply::NotAnAnswer) };
-	let target_chat_id = of["chatId"].str_or_empty();
-	if target_chat_id.is_empty() {
-		return Ok(ReviewReply::UnknownLesson);
-	}
 	let record = {
-		let _guard = app.locks.lock(LockKey::Chat(target_chat_id));
-		let Some(record) = app.stores.chats.get_chat(target_chat_id) else { return Ok(ReviewReply::UnknownLesson) };
-		let Some(question) = due_reviews_for(app, scope)?.into_iter().find(|q| item_key(&q["of"]) == item_key(of)) else {
-			return Ok(ReviewReply::NotOpen);
-		};
-		let mut details = question;
-		let space = space_reviews(app, scope);
-		let kept = kept_for(details["nodeId"].str_or_empty(), &space.kept, &space.comebacks).cloned();
+		let _guard = app.locks.lock(LockKey::Chat(chat_id));
+		let Some(record) = app.stores.chats.get_chat(chat_id) else { return Ok(ReviewReply::UnknownLesson) };
+		let Some((mut details, sitting, reviews)) = resolve(&record)? else { return Ok(ReviewReply::NotOpen) };
+		let kept = kept_for(details["nodeId"].str_or_empty(), &reviews.kept, &reviews.comebacks).cloned();
 		if let Some(d) = details.as_obj_mut() {
 			d.insert("answer", stamped);
-			d.insert("sitting", time::iso(clock::now_ms()));
+			d.insert("sitting", sitting);
 			if let Some(kept) = kept {
 				d.insert("kept", kept);
 			}
 		}
 		let mut messages = record["messages"].as_arr().cloned().unwrap_or_default();
 		messages.push(new_review_marker(details));
-		app.stores.chats.save_messages(target_chat_id, &messages)?;
+		app.stores.chats.save_messages(chat_id, &messages)?;
 		record
 	};
 	record_answer(app, &record, answer);
-	if let Some(space_id) = scope {
+	if let Some(space_id) = record["spaceId"].as_str() {
 		crate::vault::reviewed(app, space_id);
 	}
-	app.events.emit(EventKind::RecordChanged, json!({ "chatId": target_chat_id }));
+	app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
 	Ok(ReviewReply::Done)
+}
+
+/// Saves a graded answer from an inline Quick check card onto the review item's source lesson,
+/// updating FSRS memory stability, activity, and vault notes with one source of truth.
+pub fn answer_quick_review(app: &App, scope: Option<&str>, of: &Json, answer: &Json) -> Result<ReviewReply, String> {
+	let target_chat_id = of["chatId"].str_or_empty();
+	if target_chat_id.is_empty() {
+		return Ok(ReviewReply::UnknownLesson);
+	}
+	write_review_answer(app, target_chat_id, answer, |record| {
+		if record["spaceId"].as_str() != scope {
+			return Ok(None);
+		}
+		let empty = HashSet::new();
+		let (picks, reviews) = scope_picks_with(app, scope, &empty, None, &empty)?;
+		let Some(question) = picks.into_iter().find(|q| item_key(&q["of"]) == item_key(of)) else {
+			return Ok(None);
+		};
+		Ok(Some((question, time::iso(clock::now_ms()), reviews)))
+	})
 }
 
 /// The question from earlier to show now: the one he asked the teacher about in this sitting
@@ -251,33 +275,12 @@ fn asked_this_sitting(record: &Json, now: i64) -> Option<&Json> {
 /// its topic that was shown longest ago (`kept`, when there is one), and counted in the activity
 /// feed like any quiz answer of the lesson. Err: the lesson could not be saved.
 pub fn answer_review(app: &App, chat_id: &str, of: &Json, answer: &Json) -> Result<ReviewReply, String> {
-	let graded = answer["dontKnow"].truthy() || answer["correct"].as_bool().is_some();
-	let Some(stamped) = stamped_quiz_answer(answer).filter(|_| graded && !answer["dismissed"].truthy()) else { return Ok(ReviewReply::NotAnAnswer) };
-	let record = {
-		let _guard = app.locks.lock(LockKey::Chat(chat_id));
-		let Some(record) = app.stores.chats.get_chat(chat_id) else { return Ok(ReviewReply::UnknownLesson) };
-		let Some(question) = askable(app, chat_id, &record, of)? else { return Ok(ReviewReply::NotOpen) };
-		let mut details = question;
-		let space = space_reviews(app, record["spaceId"].as_str());
-		let kept = kept_for(details["nodeId"].str_or_empty(), &space.kept, &space.comebacks).cloned();
-		if let Some(d) = details.as_obj_mut() {
-			d.insert("answer", stamped);
-			d.insert("sitting", time::iso(sitting_start(&times(&record), clock::now_ms() as f64) as i64));
-			if let Some(kept) = kept {
-				d.insert("kept", kept);
-			}
-		}
-		let mut messages = record["messages"].as_arr().cloned().unwrap_or_default();
-		messages.push(new_review_marker(details));
-		app.stores.chats.save_messages(chat_id, &messages)?;
-		record
-	};
-	record_answer(app, &record, answer);
-	if let Some(space_id) = record["spaceId"].as_str() {
-		crate::vault::reviewed(app, space_id);
-	}
-	app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
-	Ok(ReviewReply::Done)
+	write_review_answer(app, chat_id, answer, |record| {
+		let Some(question) = askable(app, chat_id, record, of)? else { return Ok(None) };
+		let reviews = space_reviews(app, record["spaceId"].as_str());
+		let sitting = time::iso(sitting_start(&times(record), clock::now_ms() as f64) as i64);
+		Ok(Some((question, sitting, reviews)))
+	})
 }
 
 /// Skip question on a question from earlier still askable: nothing is stored, and the next pick

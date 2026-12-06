@@ -38,6 +38,7 @@ pub(crate) fn quick_check_card(model: &AskModel, cx: &App) -> Option<AnyElement>
 	let ask_close = model.ask.clone();
 	let close = keys::quiet(PAGE, "quick-close", "Close", cx)
 		.small()
+		.disabled(busy)
 		.on_click(move |_, _, cx| ask_close.update(cx, AskPage::close_quick_check));
 
 	let head = h_flex()
@@ -123,21 +124,38 @@ fn choice_rows(
 					.child(Words::new(opt.label.clone(), Role::Body, ink).named(PAGE, &format!("quick-opt-{at}")).wraps())
 					.into_any_element()
 			};
-			let ask_pick = model.ask.clone();
-			let mut row = Key::new(crate::kit::ctl(PAGE, &format!("quick-choice-{at}")), KeyKind::Flat)
-				.fill(bg)
-				.w_full()
-				.min_h(px(40.))
-				.px(px(12.))
-				.py(px(8.))
-				.gap(px(10.))
-				.corner(tokens.radius.row)
-				.child(Words::new(letter(at).to_string(), Role::Count, tokens.text.two).named(PAGE, &format!("quick-letter-{at}")))
-				.child(label_el);
-			if !graded && !busy {
-				row = row.on_click(move |_, _, cx| ask_pick.update(cx, |p, cx| p.pick_quick_choice(at, cx)));
+			let id = crate::kit::ctl(PAGE, &format!("quick-choice-{at}"));
+			let letter_el = Words::new(letter(at).to_string(), Role::Count, tokens.text.two).named(PAGE, &format!("quick-letter-{at}"));
+			if graded {
+				h_flex()
+					.id(id)
+					.bg(bg)
+					.w_full()
+					.min_h(px(40.))
+					.px(px(12.))
+					.py(px(8.))
+					.gap(px(10.))
+					.rounded(tokens.radius.row)
+					.items_center()
+					.child(letter_el)
+					.child(label_el)
+					.into_any_element()
+			} else {
+				let ask_pick = model.ask.clone();
+				Key::new(id, KeyKind::Flat)
+					.fill(bg)
+					.w_full()
+					.min_h(px(40.))
+					.px(px(12.))
+					.py(px(8.))
+					.gap(px(10.))
+					.corner(tokens.radius.row)
+					.disabled(busy)
+					.child(letter_el)
+					.child(label_el)
+					.on_click(move |_, _, cx| ask_pick.update(cx, |p, cx| p.pick_quick_choice(at, cx)))
+					.into_any_element()
 			}
-			row.into_any_element()
 		})
 		.collect()
 }

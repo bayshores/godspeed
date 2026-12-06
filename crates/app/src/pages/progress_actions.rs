@@ -42,6 +42,7 @@ pub(crate) struct ProgressActions {
 	pub(crate) continue_whole: bool,
 	pub(crate) dialog: Option<Modal<ProgressDialogKind>>,
 	_rename_task: Task<()>,
+	_mock_check: Task<()>,
 }
 
 impl Default for ProgressActions {
@@ -55,6 +56,7 @@ impl Default for ProgressActions {
 			continue_whole: false,
 			dialog: None,
 			_rename_task: Task::ready(()),
+			_mock_check: Task::ready(()),
 		}
 	}
 }
@@ -252,20 +254,48 @@ impl ProgressPage {
 		}
 	}
 
-	/// Opens a space-level mock: jumps to an unfinished space mock if one exists, otherwise opens
-	/// the format picker dialog.
+	/// Opens a space-level mock: checks off the UI thread for an unfinished space mock to resume,
+	/// otherwise opens the format picker dialog.
 	pub(crate) fn open_take_mock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		let Some(space_id) = self.space.clone() else { return };
-		if let Some(app) = self.app.as_ref()
-			&& let Some(mock_id) = open_space_mock_id(app, space_id.as_ref())
-		{
-			if let Some(frame) = self.frame.upgrade() {
-				let place = Place::Mock { space: space_id, mock: SharedString::from(mock_id) };
-				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(place, cx)));
-			}
-			return;
-		}
 		let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
+		let Some(app) = self.app.clone() else {
+			self.open_new_mock_dialog(back_to, window, cx);
+			return;
+		};
+		let (sp, win) = (space_id.to_string(), window.window_handle());
+		self.actions._mock_check = bridge::read(
+			cx,
+			"progress-check-space-mock",
+			move || open_space_mock_id(&app, &sp),
+			move |page, result, cx| {
+				if page.space.as_ref() != Some(&space_id) {
+					return;
+				}
+				match result {
+					Ok(Some(mock_id)) => {
+						if let Some(frame) = page.frame.upgrade() {
+							let place = Place::Mock { space: space_id.clone(), mock: SharedString::from(mock_id) };
+							cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(place, cx)));
+						}
+					}
+					Ok(None) => {
+						let entity = cx.entity();
+						let focus = back_to.clone();
+						update_later(win, entity, cx, move |p, window, cx| p.open_new_mock_dialog(focus, window, cx));
+					}
+					Err(why) => {
+						eprintln!("[progress] couldn't check space mocks for {space_id}: {why}");
+						let entity = cx.entity();
+						let focus = back_to.clone();
+						update_later(win, entity, cx, move |p, window, cx| p.open_new_mock_dialog(focus, window, cx));
+					}
+				}
+			},
+		);
+	}
+
+	fn open_new_mock_dialog(&mut self, back_to: gpui_kit::FocusHandle, window: &mut Window, cx: &mut Context<Self>) {
 		let kind = ProgressDialogKind::NewMock { questions: 5, limited: false, minutes: 30 };
 		self.actions.dialog = Some(Modal::new(Open::new(back_to, window, cx), kind, Task::ready(())));
 		cx.notify();
