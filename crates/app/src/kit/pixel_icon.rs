@@ -156,7 +156,7 @@ impl PixelIcon {
 
 	fn resolved_size(&self) -> Pixels {
 		let pts = match self.size {
-			Some(requested) => requested.max(12.),
+			Some(requested) => requested.max(1.),
 			None => self.glyph.default_size(),
 		};
 		px(pts)

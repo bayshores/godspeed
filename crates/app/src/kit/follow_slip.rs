@@ -1,7 +1,7 @@
 //! Follow's slip (`reg:follow-slip`): one bar-dark (`#000000`) line along the page's foot running
 //! right up to the 28 px right-edge strip while Activity is shut and the teacher's Ask round is
-//! live or just finished. Shows live status, DotGothic16 step count, expandable past timeline
-//! rows, and flat bar-word Back / Following or Follow / Stop or Read / Go to controls.
+//! live or just finished. Shows live status, tabular step count, expandable past timeline rows,
+//! and flat bar-word Back / Following or Follow / Stop or Read / Go to controls.
 
 use std::time::Duration;
 
@@ -12,7 +12,6 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt 
 
 use super::dialog;
 use super::keys::{Key, KeyKind};
-use super::pixel::{self, NOOK_SIZE, NookKind};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
 use super::{ctl, reg};
@@ -114,7 +113,6 @@ pub(crate) fn follow_slip(frame: &Entity<Frame>, model: &FollowSlipModel, window
 		.w_full()
 		.flex_none()
 		.bg(bar_t.fill)
-		.child(div().absolute().top(px(-NOOK_SIZE)).right_0().child(pixel::nook(NookKind::BottomRight, bar_t.fill)))
 		.child(glide("follow-slip-list", list_body, window, cx))
 		.child(bar)
 		.children(stop_err)

@@ -23,8 +23,6 @@ pub(crate) enum NookKind {
 	TopRight,
 	/// Edge above and edge on the left.
 	TopLeft,
-	/// Edge below and edge on the right.
-	BottomRight,
 }
 
 /// Which edge of a scrolling box fades into the surface behind it.
@@ -62,11 +60,6 @@ pub(crate) fn sheet_backdrop(fill_color: Hsla, accent: Option<Hsla>) -> AnyEleme
 		.bg(fill_color)
 		.children(strip)
 		.into_any_element()
-}
-
-/// Smooth rounded sheet backdrop with clean tonal fill and no bottom lip.
-pub(crate) fn stepped_sheet_backdrop(fill_color: Hsla, _lip: Hsla) -> AnyElement {
-	sheet_backdrop(fill_color, None)
 }
 
 /// The fill of a block flush on a sheet's edge, matching the sheet's `8 px` rounded outer corners.
@@ -121,9 +114,9 @@ pub(crate) fn notched_backdrop(fill_color: Hsla, inset_border: Option<Hsla>) -> 
 	box_.into_any_element()
 }
 
-/// Smooth `6 px` rounded tonal key surface with no bottom lip or outer border.
-pub(crate) fn stepped_key_backdrop(fill_color: Hsla, _lip_color: Hsla, _lip_h: f32) -> AnyElement {
-	div().absolute().inset_0().rounded(px(CONTROL_RADIUS)).bg(fill_color).into_any_element()
+/// Smooth rounded tonal key surface with `radius` corners and no bottom lip or outer border.
+pub(crate) fn key_backdrop(fill_color: Hsla, radius: Pixels) -> AnyElement {
+	div().absolute().inset_0().rounded(radius).bg(fill_color).into_any_element()
 }
 
 /// Alpha share for strip `index` (0 at the outer edge, `strips - 1` innermost) using a smooth

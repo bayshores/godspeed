@@ -52,11 +52,11 @@ pub(crate) fn figure(page: &Entity<LessonPage>, data: &FigureData, printed: bool
 pub(crate) fn reading_row(data: &FigureData, opened: Moment, window: &mut Window, cx: &mut App) -> AnyElement {
 	let picture = picture_on(&data.bytes, true, cx.look().tokens.surface.page, cx);
 	let tokens = &cx.look().tokens;
-	// `.lh-paper`: `#e9e9e7` / lip `#bdbdb8` / ink `#2b2b2b`, dimmed to 0.82 brightness on dark themes.
-	let (paper_bg, paper_lip, paper_ink, paper_muted) = if tokens.is_light {
-		(hex(0xe9e9e7), hex(0xbdbdb8), hex(0x2b2b2b), hex(0x555552))
+	// `.lh-paper`: `#e9e9e7` / ink `#2b2b2b`, dimmed to 0.82 brightness on dark themes.
+	let (paper_bg, paper_ink, paper_muted) = if tokens.is_light {
+		(hex(0xe9e9e7), hex(0x2b2b2b), hex(0x555552))
 	} else {
-		(hex(0xbfbfbd), hex(0x9b9b97), hex(0x232323), hex(0x4a4a47))
+		(hex(0xbfbfbd), hex(0x232323), hex(0x4a4a47))
 	};
 	let highlight = tokens.surface.highlight;
 	let mark_share = opened.at(Move::ms(900, Curve::Bezier(0.2, 0., 0., 1.)), Duration::ZERO, Travel::Place, window, cx).clamp(0., 1.);
@@ -77,9 +77,8 @@ pub(crate) fn reading_row(data: &FigureData, opened: Moment, window: &mut Window
 		.id(reg("lesson:desk-paper"))
 		.relative()
 		.w_full()
-		.pb(px(4.))
 		.overflow_hidden()
-		.child(pixel::stepped_sheet_backdrop(paper_bg, paper_lip))
+		.child(pixel::sheet_backdrop(paper_bg, None))
 		.child(WorkStripes::new("lesson:paper-stripes").height(px(4.)))
 		.child(h_flex().w_full().items_center().gap(px(12.)).px(px(12.)).py(px(10.)).child(read_mark).child(small).child(words))
 		.test_support()

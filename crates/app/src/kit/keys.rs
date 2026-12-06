@@ -290,7 +290,7 @@ impl RenderOnce for Key {
 		let pressed_down = !self.disabled && (held || self.pending);
 		let keys = self.focus.clone().unwrap_or_else(|| focus::handle(&self.id, window, cx));
 		let shows_own = !self.disabled && (over || focus::within(&keys, window, cx));
-		let input = RankInput { id: &self.id, kind: self.kind, picked: self.picked, slid: self.slid, fill_share: self.fill_share, custom_fill: self.custom_fill };
+		let input = RankInput { id: &self.id, kind: self.kind, picked: self.picked, slid: self.slid, fill_share: self.fill_share, radius, custom_fill: self.custom_fill };
 		let frame = animate_key(&input, over, pressed_down, window, cx);
 		let backdrops = rank_backdrops(&input, &frame, cx);
 		let (flex_dir, align_items, justify_content, gap, flex_wrap) = {

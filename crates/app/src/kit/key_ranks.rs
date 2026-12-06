@@ -4,7 +4,7 @@
 
 use gpui_kit::base::Interpolate as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, BoxShadow, ElementId, Hsla, Window, div, hsla, point, px, white};
+use gpui_kit::{AnyElement, App, BoxShadow, ElementId, Hsla, Pixels, Window, div, hsla, point, px, white};
 
 use super::keys::KeyKind;
 use super::pixel;
@@ -26,6 +26,7 @@ pub(super) struct RankInput<'a> {
 	pub(super) picked: bool,
 	pub(super) slid: bool,
 	pub(super) fill_share: f32,
+	pub(super) radius: Pixels,
 	pub(super) custom_fill: Option<Hsla>,
 }
 
@@ -95,14 +96,14 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 pub(super) fn rank_backdrops(input: &RankInput<'_>, frame: &KeyFrame, cx: &App) -> Vec<AnyElement> {
 	let tokens = &cx.look().tokens;
 	let share = input.fill_share;
-	if let Some(plate) = input.kind.plate(&tokens.keys) {
-		let backdrop = pixel::stepped_key_backdrop(frame.fill, plate.lip.opacity(share), 0.);
-		return vec![backdrop];
+	let radius = input.radius;
+	if input.kind.plate(&tokens.keys).is_some() {
+		return vec![pixel::key_backdrop(frame.fill, radius)];
 	}
 	match input.kind {
 		kind if kind.is_tile() => {
 			let shadow_alpha = 0.24 * (1. - frame.sink) * share;
-			let mut tile = div().absolute().inset_0().rounded(tokens.radius.key).bg(frame.fill);
+			let mut tile = div().absolute().inset_0().rounded(radius).bg(frame.fill);
 			if shadow_alpha > 0.01 {
 				tile = tile.shadow(vec![BoxShadow {
 					color: hsla(0., 0., 0., shadow_alpha),
@@ -117,7 +118,7 @@ pub(super) fn rank_backdrops(input: &RankInput<'_>, frame: &KeyFrame, cx: &App) 
 		KeyKind::Quiet => {
 			let wash_alpha = 0.12 * frame.hover_t * share;
 			let wash = (wash_alpha > 0.004).then(|| {
-				div().absolute().inset_0().rounded(tokens.radius.key).bg(tokens.active_spot.opacity(wash_alpha)).into_any_element()
+				div().absolute().inset_0().rounded(radius).bg(tokens.active_spot.opacity(wash_alpha)).into_any_element()
 			});
 			wash.into_iter().collect()
 		}
@@ -149,7 +150,7 @@ mod tests {
 		impl Render for Probe {
 			fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 				let id = ctl("test", "rank-probe");
-				let input = RankInput { id: &id, kind: self.kind, picked: self.picked, slid: self.slid, fill_share: 1., custom_fill: None };
+				let input = RankInput { id: &id, kind: self.kind, picked: self.picked, slid: self.slid, fill_share: 1., radius: px(6.), custom_fill: None };
 				let frame = animate_key(&input, self.over, self.pressed_down, window, cx);
 				self.seen.set(frame.fill);
 				div().size_full()

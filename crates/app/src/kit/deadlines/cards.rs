@@ -25,7 +25,7 @@ use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::pixel::{self, SheetEdge};
 use crate::kit::popup;
 use crate::kit::sheet::sheet;
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::moment::Moment;
@@ -482,7 +482,7 @@ pub(crate) fn about_sheet(
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let body: AnyElement = if let Some(view) = md_view {
-		div().w_full().child(view).into_any_element()
+		in_role(Role::Reading, tokens.text.body, cx).w_full().child(view).into_any_element()
 	} else {
 		Words::new(about.text.clone(), Role::Body, tokens.text.one).named(DETAIL_PAGE, "about-text").wraps().into_any_element()
 	};

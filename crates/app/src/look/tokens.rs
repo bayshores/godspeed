@@ -355,18 +355,17 @@ pub(crate) struct KeyTones {
 	pub(crate) pressed: Hsla,
 }
 
-/// A plate key's look: its face at rest, under the pointer and held, and its lip.
+/// A tonal secondary key's fills at rest, under the pointer and held.
 #[derive(Clone, Copy)]
 pub(crate) struct Plate {
 	pub(crate) face: KeyTones,
-	pub(crate) lip: Hsla,
 }
 
 impl Plate {
 	/// The tonal secondary key drawn in `ink`: a subtle elevated fill at 12 %, rising to 20 %
 	/// under the pointer and 25 % when held.
 	pub(crate) fn of(ink: Hsla) -> Plate {
-		Plate { face: KeyTones { rest: ink.opacity(0.12), hover: ink.opacity(0.20), pressed: ink.opacity(0.25) }, lip: ink.opacity(0.12) }
+		Plate { face: KeyTones { rest: ink.opacity(0.12), hover: ink.opacity(0.20), pressed: ink.opacity(0.25) } }
 	}
 }
 

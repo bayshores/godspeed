@@ -147,7 +147,10 @@ fn faded_key(page: &str, key: RowKey, small: bool, window: &mut Window, cx: &mut
 	let made = if off { made } else { made.on_click(move |_, window, cx| on_press(window, cx)) };
 	let plate = tokens.keys.plain;
 	let fading = 1. - lit;
-	let under = (tile && lit < 1.).then(|| div().absolute().top_0().left_0().right_0().bottom_0().child(pixel::stepped_key_backdrop(plate.face.rest.opacity(fading), plate.lip.opacity(fading), if small { 2. } else { 3. })));
+	let under = (tile && lit < 1.).then(|| {
+		let radius = if small { px(5.) } else { tokens.radius.key };
+		div().absolute().top_0().left_0().right_0().bottom_0().child(pixel::key_backdrop(plate.face.rest.opacity(fading), radius))
+	});
 	// The tile and the plate keep their own key state, so neither's fill tween starts from the other's color.
 	div().id(if tile { "tile" } else { "plate" }).relative().flex_none().children(under).child(made).into_any_element()
 }

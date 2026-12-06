@@ -14,7 +14,7 @@ use crate::kit::dialog::{self, Card};
 use crate::kit::files_tab::model::file_browser_name;
 use crate::kit::move_lesson::{MoveActions, MoveLesson, move_lesson_dialog};
 use crate::kit::reg;
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, Words, in_role};
 use crate::look::ActiveLook as _;
 use crate::pages::progress::{ProgressModel, ProgressPage};
 use crate::pages::progress_actions::ProgressDialogKind;
@@ -79,9 +79,10 @@ fn draw_note_dialog(page: &Entity<ProgressPage>, view: NoteView<'_>, on_close: i
 		Words::new(msg, Role::Ui, bar.wrong).named(PAGE, "note-error").wraps().into_any_element()
 	} else if let Some(text) = body {
 		// On Paper light, TeacherText draws in dark body ink; set it on a paper sheet inside the dark dialog.
-		div()
+		let ink = if tokens.is_light { tokens.text.body } else { bar.ink };
+		in_role(Role::Reading, ink, cx)
 			.w_full()
-			.when(tokens.is_light, |el| el.p(px(12.)).bg(tokens.surface.sheet))
+			.when(tokens.is_light, |el| el.p(px(12.)).rounded(tokens.radius.block).bg(tokens.surface.sheet))
 			.child(text)
 			.into_any_element()
 	} else {

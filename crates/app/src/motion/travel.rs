@@ -11,7 +11,6 @@ use gpui_kit::{AnyElement, App, SharedString, Size, Pixels, Window, container_qu
 
 use super::moment::Moment;
 use super::Travel;
-use crate::kit::pixel;
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
 use crate::look::moves::{Curve, Move};
@@ -52,7 +51,6 @@ pub(crate) struct TravelCoord {
 /// Active directional travel holding the frozen outgoing page until the 420 ms slide completes.
 pub(crate) struct PageTravel {
 	outgoing: Option<PageRenderer>,
-	outgoing_is_lesson: bool,
 	way: TravelWay,
 	began: Moment,
 }
@@ -128,7 +126,7 @@ impl PlaceSlot {
 				}
 				Some(renderer.clone())
 			};
-			PageTravel::start(outgoing, matches!(prev, Place::SavedLesson(_)), way, cx)
+			PageTravel::start(outgoing, way, cx)
 		});
 	}
 
@@ -139,18 +137,17 @@ impl PlaceSlot {
 
 	/// Draws the current page, sliding simultaneously with any frozen outgoing page for 420 ms.
 	pub(crate) fn draw(&mut self, incoming: PageRenderer, window: &mut Window, cx: &App) -> AnyElement {
-		let is_lesson = matches!(self.shown, Place::SavedLesson(_));
-		PageTravel::render(&mut self.travel, incoming, is_lesson, window, cx)
+		PageTravel::render(&mut self.travel, incoming, window, cx)
 	}
 }
 
 impl PageTravel {
 	/// Starts a directional travel from `outgoing` unless reduced motion is enabled.
-	pub(crate) fn start(outgoing: Option<PageRenderer>, outgoing_is_lesson: bool, way: TravelWay, cx: &App) -> Option<PageTravel> {
+	pub(crate) fn start(outgoing: Option<PageRenderer>, way: TravelWay, cx: &App) -> Option<PageTravel> {
 		if cx.reduce_motion() {
 			return None;
 		}
-		Some(PageTravel { outgoing, outgoing_is_lesson, way, began: Moment::now(cx) })
+		Some(PageTravel { outgoing, way, began: Moment::now(cx) })
 	}
 
 	/// Renders either the live incoming page alone (at rest or once travel finishes) or both the
@@ -158,7 +155,6 @@ impl PageTravel {
 	pub(crate) fn render(
 		active: &mut Option<PageTravel>,
 		incoming: PageRenderer,
-		incoming_is_lesson: bool,
 		window: &mut Window,
 		cx: &App,
 	) -> AnyElement {
@@ -173,10 +169,9 @@ impl PageTravel {
 			return container_query(move |size, window, cx| incoming(Room::of(size), window, cx)).into_any_element();
 		}
 		let outgoing = travel.outgoing.clone();
-		let outgoing_is_lesson = travel.outgoing_is_lesson;
 		let way = travel.way;
 		container_query(move |size, window, cx| {
-			compose_travel(size, way, progress, (outgoing.clone(), outgoing_is_lesson), (incoming.clone(), incoming_is_lesson), window, cx)
+			compose_travel(size, way, progress, outgoing.clone(), incoming.clone(), window, cx)
 		})
 		.into_any_element()
 	}
@@ -272,8 +267,8 @@ fn compose_travel(
 	size: Size<Pixels>,
 	way: TravelWay,
 	progress: f32,
-	(outgoing, outgoing_is_lesson): (Option<PageRenderer>, bool),
-	(incoming, incoming_is_lesson): (PageRenderer, bool),
+	outgoing: Option<PageRenderer>,
+	incoming: PageRenderer,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -281,10 +276,7 @@ fn compose_travel(
 	let (w, h) = (f32::from(size.width), f32::from(size.height));
 	let out_el = outgoing.map(|render| window.with_element_namespace("travel-out", |window| render(room, window, cx)));
 	let in_el = incoming(room, window, cx);
-	let (page_bg, dot_fg) = {
-		let t = &cx.look().tokens;
-		(t.surface.page, t.text.one)
-	};
+	let page_bg = cx.look().tokens.surface.page;
 	let host = div().relative().size_full().overflow_hidden();
 	match way {
 		TravelWay::Right => {
@@ -309,7 +301,6 @@ fn compose_travel(
 				.w(size.width)
 				.h(size.height)
 				.bg(page_bg)
-				.children((!incoming_is_lesson).then(|| pixel::dot_grid_backdrop(dot_fg)))
 				.child(div().relative().size_full().child(in_el));
 			host
 				.children(out_el.map(|el| div().absolute().inset_0().child(el)))
@@ -325,7 +316,6 @@ fn compose_travel(
 					.w(size.width)
 					.h(size.height)
 					.bg(page_bg)
-					.children((!outgoing_is_lesson).then(|| pixel::dot_grid_backdrop(dot_fg)))
 					.child(div().relative().size_full().child(el))
 			});
 			host
@@ -386,9 +376,9 @@ mod tests {
 		let dummy: PageRenderer = Rc::new(|_, _, _| div().into_any_element());
 		cx.update(|cx| {
 			cx.set_reduce_motion(true);
-			assert!(PageTravel::start(Some(dummy.clone()), false, TravelWay::Right, cx).is_none());
+			assert!(PageTravel::start(Some(dummy.clone()), TravelWay::Right, cx).is_none());
 			cx.set_reduce_motion(false);
-			assert!(PageTravel::start(Some(dummy), false, TravelWay::Right, cx).is_some());
+			assert!(PageTravel::start(Some(dummy), TravelWay::Right, cx).is_some());
 		});
 	}
 }

@@ -1,7 +1,7 @@
 //! Window frame: full-width bar-dark Top Bar across the top, seamless bar-dark Left Quick File
-//! Tree drawer, main page canvas with dot grid (except Lesson) and sliding space sub-bar, bar-dark
-//! Follow's slip gliding vertically at the foot, seamless bar-dark docked Activity panel, and
-//! full-height `28 px` Right-Edge Teacher Strip.
+//! Tree drawer, clean main page canvas with sliding space sub-bar, bar-dark Follow's slip gliding
+//! vertically at the foot, seamless bar-dark docked Activity panel, and full-height `28 px`
+//! Right-Edge Teacher Strip.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -20,7 +20,6 @@ use crate::kit::files_tab::drawer::{DRAWER_BOUNDS, DrawerSpec, quick_file_tree_d
 use crate::kit::keys;
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
 use crate::kit::pan_zoom::Through;
-use crate::kit::pixel::{self, NOOK_SIZE, NookKind};
 use crate::kit::settings::{tab_key_bare, tab_row_sliding};
 use crate::kit::words::{Role, Words};
 use crate::kit::{activity, follow_slip, reg, reg_fills};
@@ -117,17 +116,8 @@ fn animated_follow_slip(frame: &Entity<Frame>, current: Option<&FollowSlipModel>
 	if share >= 0.999 {
 		return Some(measured_inner.into_any_element());
 	}
-	let bar_fill = cx.look().tokens.bar.fill;
 	let visible_h = px(measured_h * share);
-	Some(
-		div()
-			.relative()
-			.w_full()
-			.flex_none()
-			.child(div().absolute().top(px(-NOOK_SIZE)).right_0().opacity(share).child(pixel::nook(NookKind::BottomRight, bar_fill)))
-			.child(div().w_full().h(visible_h).overflow_hidden().child(measured_inner))
-			.into_any_element(),
-	)
+	Some(div().w_full().flex_none().h(visible_h).overflow_hidden().child(measured_inner).into_any_element())
 }
 
 pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -201,7 +191,6 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 	let slip = animated_follow_slip(&parts.frame, parts.follow_slip.as_ref(), window, cx);
 	let tokens = &cx.look().tokens;
 	let bar_bg = tokens.surface.bar;
-	let left_nook = dock_left.is_some().then(|| div().absolute().top_0().left_0().child(pixel::nook(NookKind::TopLeft, bar_bg)));
 	let main_canvas = v_flex()
 		.id(reg_fills("panel", "fills the window height under the top bar"))
 		.relative()
@@ -210,10 +199,8 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		.h_full()
 		.bg(tokens.surface.page)
 		.overflow_hidden()
-		.child(pixel::dot_grid_backdrop(tokens.text.one))
 		.child(div().relative().flex_1().min_h_0().w_full().child(area))
 		.children(slip)
-		.children(left_nook)
 		.test_support();
 
 	let body = h_flex().flex_1().min_h_0().w_full().children(dock_left).child(main_canvas).children(column).child(right_strip);

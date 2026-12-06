@@ -115,12 +115,6 @@ impl Role {
 			UI_NUMERALS.clone()
 		}
 	}
-
-	/// Whether a line in this role takes italic by default: teacher notes in the reading serif do;
-	/// sans-serif interface text stays upright unless `.italic()` is requested explicitly.
-	pub(crate) fn is_quiet_italic(self, _color: Hsla, _tokens: &Tokens) -> bool {
-		matches!(self, Role::Note)
-	}
 }
 
 /// Where a cut label's full-text hover tooltip opens so it never covers neighboring controls.
@@ -147,7 +141,7 @@ pub(crate) struct Words {
 	/// In the role's face at medium weight.
 	medium: bool,
 	/// Explicit slant override: `Some(true)` forces italic, `Some(false)` forces upright, `None`
-	/// applies the book quiet-italic rule.
+	/// italicizes `Role::Note` in the reading serif while keeping sans-serif UI text upright.
 	slant: Option<bool>,
 	/// Joins the window's text selection, so a drag selects it and ⌘C copies it.
 	selectable: bool,
@@ -250,8 +244,8 @@ impl Words {
 		self
 	}
 
-	fn should_italicize(&self, tokens: &Tokens) -> bool {
-		self.slant.unwrap_or_else(|| self.role.is_quiet_italic(self.color, tokens))
+	fn should_italicize(&self) -> bool {
+		self.slant.unwrap_or(self.role == Role::Note)
 	}
 }
 
@@ -387,7 +381,7 @@ impl RenderOnce for Words {
 		let tokens = &cx.look().tokens;
 		let role = if self.fixed { self.role.fixed(tokens) } else { self.role.of(tokens) };
 		let weight = if self.medium { gpui_kit::FontWeight::MEDIUM } else { role.weight };
-		let italic = self.should_italicize(tokens);
+		let italic = self.should_italicize();
 		// Inside a space a quiet count takes the space's second ink, as `.font-count.text-ink-2`
 		// does under `:root[data-space]`; outside one the spot is the main ink and it stays quiet.
 		let color = if self.role == Role::Count && self.color == tokens.text.two && tokens.active_spot != tokens.text.one { tokens.active_spot } else { self.color };
@@ -536,16 +530,16 @@ mod tests {
 	#[test]
 	fn notes_and_explicit_italics_slant_while_ui_keys_counts_and_code_stay_upright() {
 		let tokens = quiet::tokens();
-		assert!(Words::new("Note", Role::Note, tokens.text.one).should_italicize(&tokens));
-		assert!(Words::new("Title", Role::Body, tokens.text.one).italic().should_italicize(&tokens));
-		assert!(!Words::new("Hint", Role::Ui, tokens.text.two).should_italicize(&tokens));
-		assert!(!Words::new("Caption", Role::Body, tokens.text.three).should_italicize(&tokens));
-		assert!(!Words::new("Tag", Role::Small, tokens.text.two).should_italicize(&tokens));
-		assert!(!Words::new("Primary", Role::Body, tokens.text.one).should_italicize(&tokens));
-		assert!(!Words::new("Tab", Role::Section, tokens.text.two).upright().should_italicize(&tokens));
-		assert!(!Words::new("Press", Role::Key, tokens.text.two).should_italicize(&tokens));
-		assert!(!Words::new("12:30", Role::Count, tokens.text.two).should_italicize(&tokens));
-		assert!(!Words::new("x + 1", Role::Code, tokens.text.two).should_italicize(&tokens));
+		assert!(Words::new("Note", Role::Note, tokens.text.one).should_italicize());
+		assert!(Words::new("Title", Role::Body, tokens.text.one).italic().should_italicize());
+		assert!(!Words::new("Hint", Role::Ui, tokens.text.two).should_italicize());
+		assert!(!Words::new("Caption", Role::Body, tokens.text.three).should_italicize());
+		assert!(!Words::new("Tag", Role::Small, tokens.text.two).should_italicize());
+		assert!(!Words::new("Primary", Role::Body, tokens.text.one).should_italicize());
+		assert!(!Words::new("Tab", Role::Section, tokens.text.two).upright().should_italicize());
+		assert!(!Words::new("Press", Role::Key, tokens.text.two).should_italicize());
+		assert!(!Words::new("12:30", Role::Count, tokens.text.two).should_italicize());
+		assert!(!Words::new("x + 1", Role::Code, tokens.text.two).should_italicize());
 	}
 
 	#[test]
