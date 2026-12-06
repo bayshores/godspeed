@@ -143,35 +143,30 @@ fn home_cards_and_ticked_done_card_have_crisp_rounded_corners_in_dark_and_paper(
 			switch_to_paper(&mut cx, window);
 		}
 		let picture = headless::picture(&mut cx, window, tag);
-		let (page_bg, next_card, continue_card, spaces_card) = cx
+		let (page_bg, viewport_h, sheet_card, featured_card, gap_card) = cx
 			.update_window(window, |_, window, cx| {
 				let bg = headless::pixel_of(cx.look().tokens.surface.page);
-				let next = window.find(reg("home:starters")).bounds();
-				let cont = window.try_find(reg("home:continue")).map(|el| el.bounds());
-				let spaces = window.try_find(reg("home:spaces")).map(|el| el.bounds());
-				(bg, next, cont, spaces)
+				let vh = window.viewport_size().height;
+				let sheet = window.find(reg("home:sheet")).bounds();
+				let featured = window.try_find(ctl("home", "featured-deadline")).map(|el| el.bounds());
+				let gap = window.try_find(reg("home:teacher-gap")).map(|el| el.bounds());
+				(bg, vh, sheet, featured, gap)
 			})
 			.unwrap();
-		assert_corners_clean(&picture, next_card, page_bg, &format!("{tag} next card"));
-		if let Some(cont) = continue_card {
-			assert_corners_clean(&picture, cont, page_bg, &format!("{tag} continue card"));
+		if sheet_card.top() >= px(0.) && sheet_card.bottom() <= viewport_h {
+			assert_corners_clean(&picture, sheet_card, page_bg, &format!("{tag} middle sheet"));
 		}
-		if let Some(spaces) = spaces_card {
-			assert_corners_clean(&picture, spaces, page_bg, &format!("{tag} spaces card"));
+		if let Some(featured) = featured_card
+			&& featured.top() >= px(0.)
+			&& featured.bottom() <= viewport_h
+		{
+			assert_corners_clean(&picture, featured, page_bg, &format!("{tag} featured deadline card"));
 		}
-
-		// Tick the featured next deadline card Done on wide Graphite and verify zero bleed or leaked accent.
-		if !paper && (width - 1440.).abs() < 1. {
-			click_and_settle(&mut cx, window, ctl("home", "starter-deadline-done"));
-			let ticked_pic = headless::picture(&mut cx, window, "corners-home-ticked-graphite-1440");
-			let (accent, ticked_card) = cx
-				.update_window(window, |_, window, cx| {
-					let tokens = &cx.look().tokens;
-					(headless::pixel_of(tokens.sheet_lip_for(Some(2))), window.find(reg("home:starters")).bounds())
-				})
-				.unwrap();
-			assert_corners_clean(&ticked_pic, ticked_card, page_bg, "home ticked Done card");
-			assert_no_accent_along_bottom(&ticked_pic, ticked_card, accent, "home ticked Done card");
+		if let Some(gap) = gap_card
+			&& gap.top() >= px(0.)
+			&& gap.bottom() <= viewport_h
+		{
+			assert_corners_clean(&picture, gap, page_bg, &format!("{tag} teacher question card"));
 		}
 	}
 }

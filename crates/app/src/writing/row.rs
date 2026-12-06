@@ -7,8 +7,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, MouseButton, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::calc_parse::{CalcAnswer, CalcKind, Calculation};
-use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::pixel_icon::PixelGlyph;
+use crate::kit::keys::{Key, KeyKind};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -111,7 +111,13 @@ pub(crate) fn draw_input_row(
 	cx: &App,
 ) -> AnyElement {
 	let attach_btn = attach_allowed.then(|| {
-		keys::icon("lesson", "attach", PixelGlyph::Plus, "Add pictures or PDFs", cx).on_click(move |_, _, cx| on_attach(cx))
+		let tokens = &cx.look().tokens;
+		Key::new(ctl("lesson", "attach"), KeyKind::Plain)
+			.size(tokens.size.bar_key)
+			.justify_center()
+			.tip("Add pictures or PDFs")
+			.child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.two))
+			.on_click(move |_, _, cx| on_attach(cx))
 	});
 	let tokens = &cx.look().tokens;
 	let (face, size, line) = if math {

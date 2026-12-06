@@ -131,47 +131,42 @@ fn frame_page_fill_slide_next_activity_and_arrive_break_no_rule_and_rest_quietly
 		}
 	};
 	check_stages(&mut cx, window, 210, 500, "page and fill", check_travel);
-	click(&mut cx, window, ctl("head", "tab-files"));
+	click(&mut cx, window, ctl("head", "space-graph"));
 	check_stages(&mut cx, window, 210, 500, "tab fill", check_travel);
 	click(&mut cx, window, ctl("nav", "teacher"));
 	check_stages(&mut cx, window, 120, 400, "activity beside", check_drawn);
-	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
-	settle(&mut cx, window);
-	click(&mut cx, window, ctl("week", "dl_ps4"));
-	settle(&mut cx, window);
-	click(&mut cx, window, ctl("week", "dl_mid"));
-	check_stages(&mut cx, window, 100, 350, "home next swap", check_drawn);
 	let (mut cx, window, _frame) = open(720., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
 	click(&mut cx, window, ctl("nav", "teacher"));
 	check_stages(&mut cx, window, 140, 400, "activity takes page", check_drawn);
 	let (mut cx, window, _frame) = open(1500., |_| views::no_deadlines(clock::now_ms()), Place::Space { id: "spc_span".into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
-	click(&mut cx, window, ctl("progress", "now-change-path"));
+	click(&mut cx, window, ctl("progress", "change-path"));
 	check_stages(&mut cx, window, 60, 3500, "activity arrive", check_drawn);
 }
 
-/// Covers `meter`, `done`, `glide`, `turn` and Progress detail `next` on Progress.
+/// Covers One Window Space `Files ⌘B` collapse glide, inline filter glide, and `Earlier` expansion.
 #[test]
 fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, _frame) = open(1500., |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
-	check_stages(&mut cx, window, 240, 700, "progress meter", check_drawn);
-	// While the time left cross-fades into "Done" (`progress_now.rs`), those two words share a
-	// spot until the fade ends; at rest only one is drawn.
-	click(&mut cx, window, ctl("progress", "now-done"));
-	let check_done = |cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str| {
+	settle(&mut cx, window);
+	// While the left Files column width-glides in its `overflow_hidden` clip, inner file rows are
+	// clipped by the animating width; verify full layout rules once settled.
+	let check_files_glide = |cx: &mut HeadlessAppContext, w: AnyWindowHandle, label: &str| {
 		if label.ends_with("(end)") {
-			check_drawn(cx, window, label);
+			check_drawn(cx, w, label);
 			return;
 		}
-		let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
-		let covered: Vec<String> = rules::not_covered(&found).into_iter().filter(|line| !(line.contains("txt:progress:now-left") && line.contains("txt:progress:now-done-mark"))).collect();
-		let breaches = [rules::inside_the_window(&found, viewport), covered, rules::no_text_cut_off(&found), rules::choice_tiles_level(&found), rules::hollow_boxes(&found)].concat();
+		let (found, viewport) = cx.update_window(w, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+		let breaches = [rules::inside_the_window(&found, viewport), rules::hollow_boxes(&found)].concat();
 		assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
 	};
-	check_stages(&mut cx, window, 100, 350, "progress done", check_done);
-	click_in_sight(&mut cx, window, ctl("progress", "path-show-all"));
-	check_stages(&mut cx, window, 100, 350, "progress path show all", check_drawn);
+	click(&mut cx, window, ctl("head", "file-tree"));
+	check_stages(&mut cx, window, 110, 350, "files collapse", check_files_glide);
+	click(&mut cx, window, ctl("head", "file-tree"));
+	check_stages(&mut cx, window, 110, 350, "files reopen", check_files_glide);
+	click_in_sight(&mut cx, window, ctl("progress", "all-sessions"));
+	check_stages(&mut cx, window, 100, 350, "earlier sessions expand", check_drawn);
 }
 
 /// Covers `lesson` (`wait`, `rise`, `sentence`, `verdict`, `lit_in`, `lit_held`, `lit_out`, `turn`).
@@ -337,7 +332,7 @@ fn wave_p2_chrome_layouts_and_paper_dark_popups() {
 		let (has_study_tab, has_ask_tab) = cx
 			.update_window(window, |_, window, _| (window.try_find(ctl("nav", "study")).is_some(), window.try_find(ctl("nav", "ask")).is_some()))
 			.unwrap();
-		assert!(has_study_tab && !has_ask_tab, "Top bar must show Study tab and no Ask tab at {w}x{h}");
+		assert!(!has_study_tab && !has_ask_tab, "One Window top bar hides Study and Ask tabs at {w}x{h}");
 		check_drawn(&mut cx, window, tag);
 		if pictures {
 			headless::picture(&mut cx, window, tag);

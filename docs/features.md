@@ -21,27 +21,25 @@ To add a row:
 | Feature | Page | Home | Shown by | Made by | Covers |
 |---|---|---|---|---|---|
 | Home | Home | `ctl:nav:home` | `reach.rs` | learner |  |
-| Next deadline with its Start key | Home | `ctl:home:starter-deadline` | `home_keys.rs` | learner |  |
-| Study hub: lessons and quick chats in one place, with a collapsible Sessions sidebar on active lessons | Study, after Home in the top bar | `ctl:nav:study` | `reach.rs` | learner | `Place::Study`, `new-session` |
+| Featured next deadline and later deadlines | Home; Space | `ctl:home:featured-deadline` | `screens_one_window.rs` | learner |  |
+| Study hub: lessons and quick chats in one place, with a collapsible Sessions sidebar on active lessons | Home; Space; Study | `ctl:study:ask` | `screens_one_window.rs` | learner | `Place::Study`, `new-session` |
 | Start a lesson from a typed topic or picked graph facts, before the first space too | Study | `ctl:study:start` | `screens_study.rs` | learner | `start_lesson` |
 | Toggle the Sessions sidebar during an active lesson | Lesson | `ctl:head:sessions` | `lesson_keys.rs` | learner |  |
 | Add a space | Top bar, plus list; a new learner's Home | `ctl:nav:add-space` | `screens_space_dialogs.rs` | learner | `create_space` |
 | Switch between spaces | Top bar | `ctl:nav:space-<id>` | `reach.rs` | learner |  |
-| Edit a space's name and description | Space head, Edit space | `ctl:head:edit-space` | `screens_space_dialogs.rs` | learner | `update_space` |
+| Edit a space's name and description | Space tab menu | `ctl:menu:edit-space` | `screens_space_dialogs.rs` | learner | `update_space` |
 | A space's signature, icon and color | Edit space | `ctl:space-dialog:icon-<id>` | `screens_space_dialogs.rs` | learner |  |
 | Rules for one space | Edit space; Settings, Teaching | `ctl:settings-teaching:area-space-rules` | `screens_settings_agent.rs` | learner |  |
 | Close a space | Edit space | `ctl:space-dialog:close-space` | `screens_space_dialogs.rs` | learner | `update_space` |
 | Reopen a closed space | Top bar, plus list | `ctl:menu:reopen-<id>` | `screens_space_dialogs.rs` | learner | `update_space` |
 | Delete a space | Edit space | `ctl:space-dialog:delete-space` | `screens_popups.rs` | learner |  |
-| Progress | Progress | `ctl:head:tab-progress` | `reach.rs` | learner | `SpacePage::Progress` |
-| Lessons preview on Progress, with "See all in Study" | Progress | `ctl:progress:see-all-study` | `progress_keys.rs` | learner | `Place::SavedLesson` |
-| Continue your newest unfinished lesson, large at the top of the side column (and under deadlines on Home), with when it was left, where it stopped and the older unfinished ones under it | Progress; Home | `reg:progress:continue` | `progress_keys.rs` | learner |  |
-| Confidence against results | Progress | `reg:progress:confidence` | `progress_views.rs` | learner |  |
-| The deadline after the next one, on the next deadline's card | Progress | `ctl:progress:now-next` | `progress_keys.rs` | learner |  |
-| Most needed topic | Progress | `ctl:progress:needed` | `progress_keys.rs` | learner |  |
-| Teacher's note | Progress | none: drawn only after the teacher wrote one | `progress_views.rs` | teacher |  |
-| Path to a goal | Progress | `ctl:progress:start-path` | `progress_keys.rs` | teacher |  |
-| Files | Files | `ctl:head:tab-files` | `reach.rs` | learner | `SpacePage::Files` |
+| Space overview (Files column, unified composer, Continue, Earlier, Deadlines, and Made) | Space | `ctl:nav:space-<id>` | `screens_one_window.rs` | learner | `SpacePage::Progress` |
+| Earlier sessions preview with "All N sessions" | Space; Home | `ctl:progress:all-sessions` | `screens_one_window.rs` | learner | `Place::SavedLesson` |
+| Continue your newest unfinished lesson in the space's color, with step blocks and Quick check when reviews are due | Space; Home | `ctl:progress:continue` | `screens_one_window.rs` | learner |  |
+| Teacher's headline note | Space | none: drawn once the teacher wrote a note | `screens_one_window.rs` | teacher |  |
+| Path to a goal | Space (no folder) | `ctl:progress:change-path` | `screens_one_window.rs` | teacher |  |
+| Inline Files column with collapsible groups, Add files (+), and inline filter (⌘F) | Space | `ctl:ow-files:add` | `screens_one_window.rs` | learner | `SpacePage::Files` |
+| Add a folder to a folderless space or new learner Home | Top bar; New learner Home | `ctl:head:add-folder` | `screens_one_window.rs` | learner |  |
 | Add or drop files | Files | `ctl:files:add-files` | `screens_files.rs` | learner | `add_space_file` |
 | Link a folder | Files | `ctl:files:link-folder` | `screens_files.rs` | learner | `link_space_folder` |
 | Re-link or unlink a folder | Files, linked folder | `ctl:folder-card:unlink` | `screens_files.rs` | learner | `unlink_space_folder` |
@@ -49,14 +47,14 @@ To add a row:
 | Move, retry, remove or show a file | Files, a file's More menu | `ctl:files:more-<id>` | `screens_files.rs` | learner | `set_space_file_kind` |
 | Browse and organize files in a live folder tree with inline preview | Files | `reg:files:tree-pane` | `screens_files.rs` | learner |  |
 | Quick File Tree drawer (browse, copy paths and mention files from any page) | Top bar | `ctl:head:file-tree` | `screens_files.rs` | learner | `toggle-file-tree` |
-| Sync files across all spaces (pick spaces and files to keep searchable at 0 tokens or build facts, retry timed-out reads, rescan linked folders, or add, snooze or mute manual spaces) | Top bar; Home | `ctl:head:sync-files` | `screens_sync.rs` | learner |  |
+| Sync files across all spaces (pick spaces and files to keep searchable at 0 tokens or build facts, retry timed-out reads, rescan linked folders, or add, snooze or mute manual spaces) | Space tab menu | `ctl:menu:sync-space-files` | `screens_sync.rs` | learner |  |
 | New files pinned at the top of Files (with direct Keep searchable, Build facts, and Dismiss actions) and clickable Recent changes (Added before Removed) | Files | `reg:files:waiting-card` | `screens_files.rs` | learner |  |
 | Local topic and related-file links (0-token topic chips on file rows, Topics and Related links in Folders, and linked searchable files with Build facts in Graph topic panels) | Files; Graph | `ctl:graph:topic-build-facts` | `screens_graph.rs` | learner |  |
 | Find a file by name | Files | `ctl:head:find` | `screens_files.rs` | learner |  |
-| A "new" mark on the Files tab while a space has files the learner has not seen there yet | Space tabs | `ctl:head:tab-files` | `screens_files.rs` | learner |  |
+| A "new" badge on newly scanned files in the Files column | Space | `ctl:head:file-tree` | `screens_one_window.rs` | learner |  |
 | Pick files, then Study | Files | `ctl:files:pick-to-study` | `screens_files.rs` | learner |  |
 | Search inside files | Files | `ctl:files:ask-inside` | `screens_files.rs` | teacher | `search_space_files` |
-| Graph | Graph | `ctl:head:tab-graph` | `reach.rs` | learner | `SpacePage::Graph`, `Place::Graph`, `jump-graph` |
+| Graph | Top bar; Graph | `ctl:head:space-graph` | `reach.rs` | learner | `SpacePage::Graph`, `Place::Graph`, `jump-graph` |
 | Find on the Graph | Graph | `ctl:head:find` | `screens_graph.rs` | learner |  |
 | Topic and fact panels | Graph | `reg:graph:topic-pane` | `screens_graph.rs` | learner |  |
 | All facts table | Graph | `ctl:graph:all-facts` | `screens_graph.rs` | learner |  |
@@ -68,18 +66,15 @@ To add a row:
 | A figure close up, the same way: Enlarge above the figure the teacher drew | Lesson | `ctl:lesson:visual-<n>-open` | `screens_pan_zoom.rs` | learner |  |
 | The plan map: a branching plan's unfolded step row carries a small map, and a click opens The plan, every step boxed with the current one lit, which pans and zooms the same way | Lesson | `ctl:lesson:plan-map-open` | `lesson_keys.rs` | learner |  |
 | The cheat sheet canvas: every kept version's pages on a dotted plane, newest on the left, a drag or scroll pans, a pinch or Ctrl and a scroll zooms, and −, the percent, +, Fit and Point at the sheet below | Cheat sheet | `ctl:cheat-sheet:zoom-fit` | `screens_sheet_canvas.rs` | learner |  |
-| Deadlines | Deadlines | `ctl:head:tab-deadlines` | `reach.rs` | learner | `SpacePage::Deadlines` |
-| Add a deadline | Home, Deadlines | `ctl:home:add-deadline` | `screens_deadlines.rs` | learner | `add_space_deadline` |
-| A card when a space looks to be missing a deadline | Home and that space's tabs | `reg:gap-notice` | `screens_home_live.rs` | learner |  |
+| Deadlines | Space right column; Deadlines | `ctl:progress:add-deadline` | `reach.rs` | learner | `SpacePage::Deadlines` |
+| Add a deadline | Home, Space right column, Deadlines | `ctl:home:add-deadline` | `screens_deadlines.rs` | learner | `add_space_deadline` |
+| A card when a space looks to be missing a deadline | Home and Space right column; corner on other pages | `reg:home:teacher-gap` | `screens_one_window.rs` | learner |  |
 | A card that offers a check of a space, with its reasons: Run check has the teacher check it, Skip drops the offer, and a check that changed something shows what changed with Undo | The corner of every page that shows corner cards | `ctl:space-notice:run` | `screens_space_dialogs.rs` | learner |  |
-| The outline of a deadline that looks missing, in the week, which opens in the card above | Home | `ctl:week:<id>` | `home_keys.rs` | learner |  |
 | The outline of a deadline that looks missing, among the rows | Deadlines | `ctl:deadlines:gap-add-<key>` | `screens_deadlines.rs` | learner |  |
 | Ask the teacher to update a space: a new quick chat in Study, with the panel opened to watch it | Deadlines | `ctl:deadlines:ask-update` | `screens_deadlines.rs` | learner |  |
 | A deadline's page | Deadline | `ctl:deadlines:open-<id>` | `screens_deadlines.rs` | learner | `Place::Deadline` |
 | Edit a deadline | Deadline | `ctl:head:edit-deadline` | `screens_deadlines.rs` | learner | `update_space_deadline` |
-| Mark a deadline done | Home | `ctl:home:starter-deadline-done` | `home_keys.rs` | learner |  |
-| Move a deadline to another day: drag its block in Home's week onto the day, its time stays, and the notice's Undo moves it back | Home | none: a drag of a week block only | `home_keys.rs` | learner |  |
-| Change a deadline's date from Home's top card: Change date opens a calendar on its day, and a day picked moves it there with the same notice and Undo | Home | `ctl:home:starter-deadline-date` | `home_keys.rs` | learner |  |
+| Mark a deadline done | Deadlines | `ctl:deadlines:done-<id>` | `screens_deadlines.rs` | learner |  |
 | Remove a deadline | Edit deadline | `ctl:deadline-dialog:remove` | `screens_deadlines.rs` | learner | `remove_space_deadline` |
 | What a deadline covers and leaves out | Deadline | `ctl:deadline:covers-pick` | `screens_deadlines.rs` | learner |  |
 | Ask the teacher to check what a deadline covers | Deadline | `ctl:deadline:covers-ask` | `screens_deadlines.rs` | learner |  |
@@ -87,9 +82,9 @@ To add a row:
 | Homework problems | Deadline, a lesson | `ctl:deadline:work` | `screens_deadlines.rs` | learner |  |
 | Study guide for an interview | Deadline | `ctl:deadline:ask-guide` |  | teacher |  |
 | What it's like file | Deadline | none: drawn only after the teacher linked the file |  | teacher |  |
-| Mock exams (for a deadline or a whole space) | Deadline; Progress; a mock | `ctl:progress:take-mock` | `progress_keys.rs` | learner | `Place::Mock` |
+| Mock exams (for a deadline or a whole space) | Deadline; Space Made; a mock | `ctl:deadline:mock-take` | `screens_deadlines.rs` | learner | `Place::Mock` |
 | Make a cheat sheet | Cheat sheet | `reg:cheat-sheet:empty` | `screens_cheat_sheet.rs` | teacher |  |
-| Open a cheat sheet (for a deadline or a whole space) | Deadline; Progress; a lesson | `ctl:progress:cheat-sheet` | `progress_keys.rs` | learner | `Place::CheatSheet` |
+| Open a cheat sheet (for a deadline or a whole space) | Deadline; Space Made; a lesson | `ctl:deadlines:sheet-<id>` | `screens_deadlines.rs` | learner | `Place::CheatSheet` |
 | Cheat sheet beside a lesson | Lesson | `reg:lesson:sheet-panel` | `screens_lesson_panels.rs` | learner |  |
 | Write to the teacher in a lesson, in the writing row at the lesson sheet's foot: a question, or while it writes, what to focus on, with Stop at the row's end | Lesson | `ctl:lesson:writing` | `lesson_keys.rs` | learner |  |
 | A lesson's model and effort, in the writing row | Lesson | `ctl:lesson:model` | `lesson_keys.rs` | learner |  |

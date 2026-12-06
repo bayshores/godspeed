@@ -64,6 +64,7 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 	let tones = kind_tones(input.kind, cx);
 	let picked = if input.kind == KeyKind::Bar { look.tokens.bar.hover } else { look.tokens.surface.selected };
 	let press_tint = look.tokens.surface.frame.opacity(0.12);
+	let hover_lift = look.tokens.text.max.opacity(0.16);
 	let share = input.fill_share;
 	let custom_fill = input.custom_fill;
 	window.with_element_namespace(input.id.clone(), |window| {
@@ -71,7 +72,10 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 		let mv = if over { hover.enter } else { hover.leave };
 		let hover_t = motion::to("hover", if over { 1. } else { 0. }, mv, Travel::Tone, window, cx).clamp(0., 1.);
 		let fill = if let Some(solid) = custom_fill {
-			solid.interpolate(&solid.blend(press_tint), sink).opacity(share)
+			let hovered = if input.kind.is_tile() { solid.blend(hover_lift) } else { solid };
+			let target = if over { hovered } else { solid };
+			let base_fill = motion::to("fill", target, mv, Travel::Tone, window, cx);
+			base_fill.interpolate(&solid.blend(press_tint), sink).opacity(share)
 		} else {
 			let target = match (input.picked, over) {
 				(true, _) if input.slid => tones.rest,
@@ -139,18 +143,23 @@ mod tests {
 	use crate::kit::ctl;
 
 	fn sample_fill(kind: KeyKind, picked: bool, slid: bool, over: bool, pressed_down: bool) -> Hsla {
+		sample_fill_with(kind, picked, slid, over, pressed_down, None)
+	}
+
+	fn sample_fill_with(kind: KeyKind, picked: bool, slid: bool, over: bool, pressed_down: bool, custom_fill: Option<Hsla>) -> Hsla {
 		struct Probe {
 			kind: KeyKind,
 			picked: bool,
 			slid: bool,
 			over: bool,
 			pressed_down: bool,
+			custom_fill: Option<Hsla>,
 			seen: Rc<Cell<Hsla>>,
 		}
 		impl Render for Probe {
 			fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 				let id = ctl("test", "rank-probe");
-				let input = RankInput { id: &id, kind: self.kind, picked: self.picked, slid: self.slid, fill_share: 1., radius: px(6.), custom_fill: None };
+				let input = RankInput { id: &id, kind: self.kind, picked: self.picked, slid: self.slid, fill_share: 1., radius: px(6.), custom_fill: self.custom_fill };
 				let frame = animate_key(&input, self.over, self.pressed_down, window, cx);
 				self.seen.set(frame.fill);
 				div().size_full()
@@ -159,7 +168,7 @@ mod tests {
 		let mut cx = crate::headless::context();
 		let seen = Rc::new(Cell::new(Hsla::default()));
 		let out = seen.clone();
-		let (window, _) = crate::headless::open(&mut cx, size(px(200.), px(80.)), |_, cx| cx.new(|_| Probe { kind, picked, slid, over, pressed_down, seen: out }));
+		let (window, _) = crate::headless::open(&mut cx, size(px(200.), px(80.)), |_, cx| cx.new(|_| Probe { kind, picked, slid, over, pressed_down, custom_fill, seen: out }));
 		for _ in 0..20 {
 			cx.background_executor.advance_clock(Duration::from_millis(20));
 			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
@@ -177,5 +186,15 @@ mod tests {
 
 		let bar_unlit_pressed = sample_fill(KeyKind::Bar, false, false, true, true);
 		assert!(bar_unlit_pressed.a > 0.9, "an unlit bar tab must still paint its pressed fill, got alpha {}", bar_unlit_pressed.a);
+	}
+
+	#[test]
+	fn custom_filled_space_primary_key_brightens_on_hover_and_darkens_on_press() {
+		let green = hsla(0.39, 0.22, 0.52, 1.0);
+		let rest = sample_fill_with(KeyKind::Main, false, false, false, false, Some(green));
+		let hover = sample_fill_with(KeyKind::Main, false, false, true, false, Some(green));
+		let pressed = sample_fill_with(KeyKind::Main, false, false, true, true, Some(green));
+		assert!(hover.l > rest.l, "hovering a space-colored key must brighten it ({} vs {})", hover.l, rest.l);
+		assert!(pressed.l < rest.l, "pressing a space-colored key must deepen its tone ({} vs {})", pressed.l, rest.l);
 	}
 }

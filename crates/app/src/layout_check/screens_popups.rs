@@ -67,7 +67,7 @@ fn focused_handle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Optio
 
 #[test]
 fn app_menu_opens_walks_with_arrows_closes_on_esc_and_outside_and_restores_focus() {
-	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
 	let before = focused_handle(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl("nav", "app"));
@@ -95,16 +95,13 @@ fn app_menu_opens_walks_with_arrows_closes_on_esc_and_outside_and_restores_focus
 	click_outside(&mut cx, window);
 	assert!(!shows(&mut cx, window, reg("menu:app-menu")), "outside press did not close app menu");
 	assert_eq!(focused_handle(&mut cx, window), before, "outside press did not restore focus");
-	// Study's space chooser uses the same menu and switches the chosen space via arrows + Enter.
-	click_and_settle(&mut cx, window, ctl("nav", "study"));
-	click_and_settle(&mut cx, window, ctl("study", "space"));
-	assert!(shows(&mut cx, window, reg("menu:spaces:study-space")), "space chooser menu did not open");
+	// Home's composer space chooser uses the same menu and switches the chosen space via arrows + Enter.
+	click_and_settle(&mut cx, window, ctl("home", "space"));
+	assert!(shows(&mut cx, window, reg("menu:spaces:home-space")), "space chooser menu did not open");
 	press(&mut cx, window, "down");
 	press(&mut cx, window, "enter");
 	settle(&mut cx, window);
-	assert!(!shows(&mut cx, window, reg("menu:spaces:study-space")), "Enter did not close space chooser");
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Study(None));
-	click_and_settle(&mut cx, window, ctl("nav", "home"));
+	assert!(!shows(&mut cx, window, reg("menu:spaces:home-space")), "Enter did not close space chooser");
 	// Programmatic open (as on space-row right-click) runs on_open too, so no row is lit again.
 	assert!(cx.update_window(window, |_, window, cx| crate::kit::popup::open("space-more:spc_prob", window, cx)).unwrap());
 	settle(&mut cx, window);
@@ -116,8 +113,7 @@ fn app_menu_opens_walks_with_arrows_closes_on_esc_and_outside_and_restores_focus
 	press(&mut cx, window, "down");
 	press(&mut cx, window, "enter");
 	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, reg("dialog:ask-space")), "reopening space menu programmatically did not open Ask first");
-	assert_eq!(cx.update(|cx| frame.read(cx).ask_action()), Some(dialog::CLOSE_SPACE_ACTION), "reopening the space menu kept the old lit row, so Down did not light Close space");
+	assert!(shows(&mut cx, window, reg("dialog:space-dialog")), "reopening space menu programmatically did not light Edit space");
 	press(&mut cx, window, "escape");
 	settle(&mut cx, window);
 }
@@ -451,7 +447,7 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 			|_| {
 				let mut snap = views::with_data(clock::now_ms());
 				if let crate::records::Read::Ready(spaces) = &mut snap.spaces {
-					spaces.push(crate::records::spaces::Space { id: "spc_closed".into(), name: "World history".into(), color_index: 4, closed: true, found: Vec::new(), file_count: 0 });
+					spaces.push(crate::records::spaces::Space { id: "spc_closed".into(), name: "World history".into(), color_index: 4, closed: true, found: Vec::new(), file_count: 0, linked_folder: None });
 				}
 				snap
 			},
@@ -481,13 +477,7 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 		settle(&mut cx, window);
 		check_overlay(&mut cx, window, "reg:card:lesson-stats", &format!("Lesson stats at {width}"));
 
-		// 2. Change date's calendar on Home's top card at 4 widths.
-		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
-		settle(&mut cx, window);
-		click_and_settle(&mut cx, window, ctl("home", "starter-deadline-date"));
-		check_overlay(&mut cx, window, "reg:card:home-date", &format!("Change date at {width}"));
-
-		// 3. Ask first dialog (Delete space) at 4 widths.
+		// 2. Ask first dialog (Delete space) at 4 widths.
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Home);
 		settle(&mut cx, window);
 		cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.ask_delete_space("spc_span".into(), "Spanish".into(), window, cx))).unwrap();

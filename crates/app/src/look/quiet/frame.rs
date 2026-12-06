@@ -135,7 +135,8 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		(m.activity, m.pop.leave)
 	};
 	let open = parts.activity.is_open();
-	let drawer_open = parts.file_tree.read(cx).open;
+	let on_one_window_space = matches!(parts.place, Place::Space { page: SpacePage::Progress, .. }) && parts.space_has_files;
+	let drawer_open = !on_one_window_space && parts.file_tree.read(cx).open;
 	let magnified = parts.magnifier.zoom > 1.;
 	let (shown, drawer_shown, map_shown) = window.with_element_namespace("frame", |window| {
 		let act_share = motion::to("activity", if open { 1. } else { 0. }, activity_moves.width, Travel::Place, window, cx);
@@ -150,7 +151,9 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 	let bar = top_bar(&parts, window, cx);
 	let right_strip = strip(&parts, window, cx);
 	let space_tabs = match &parts.head {
-		Head::Space { space, page, active_plugin, plugins, counts } => Some(space_tabs_bar(&parts.frame, (space, *page, active_plugin.as_ref(), plugins), *counts, Width::of(page_room), window, cx)),
+		Head::Space { space, page, active_plugin, plugins, counts } if *page != Some(SpacePage::Progress) => {
+			Some(space_tabs_bar(&parts.frame, (space, *page, active_plugin.as_ref(), plugins), *counts, Width::of(page_room), window, cx))
+		}
 		_ => None,
 	};
 	let content = activity_content(&parts, room, (open, shown), window, cx);

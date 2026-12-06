@@ -112,13 +112,13 @@ fn floating_overdue_snapshot(now: i64, multi: bool) -> Snapshot {
 #[test]
 pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 	let now = clock::now_ms();
-	// 1. Home with an overdue deadline asks on its next card, not in a notice, and shows the Continue card.
+	// 1. Home with an overdue deadline shows the inline Continue hero and suppresses floating overdue & gap corner cards.
 	for (width, class) in WIDTHS {
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(now), Place::Home);
 		settle(&mut cx, window);
-		assert!(!shows(&mut cx, window, reg("overdue-notice")), "Home showed the overdue notice at {width}; its next card asks there");
-		assert!(shows(&mut cx, window, reg("home:continue")), "Continue card missing on Home at {width}");
-		assert!(!shows(&mut cx, window, ctl("home", "starter-lesson")), "Work on next repeats the lesson the Continue card shows at {width}");
+		assert!(!shows(&mut cx, window, reg("overdue-notice")), "Home showed the overdue notice at {width}");
+		assert!(!shows(&mut cx, window, reg("gap-notice")), "Home showed the floating corner gap card at {width}; it belongs in the right column");
+		assert!(shows(&mut cx, window, ctl("home", "continue")), "Continue button missing on Home at {width}");
 		let mut breaches = check_frame_rules(&mut cx, window, class, false);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "Home overdue + Continue at {width}:\n{}", breaches.join("\n"));
@@ -131,7 +131,7 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Home asked for frames at rest at {width}");
 	}
 
-	// 2. Home with several overdue deadlines and a multi-row Continue card across widths.
+	// 2. Home with several overdue deadlines and multiple unfinished lessons across widths.
 	for (width, class) in WIDTHS {
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| multi_overdue_and_continue(now), Place::Home);
 		settle(&mut cx, window);
@@ -140,18 +140,16 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "Home multi-overdue + Continue at {width}:\n{}", breaches.join("\n"));
 		if (width - 1500.).abs() < 1. {
-			super::reach::scroll_to(&mut cx, window, &reg("home:continue"));
-			settle(&mut cx, window);
 			headless::picture(&mut cx, window, "home-multi-overdue-and-continue-1500");
 		}
 	}
 
-	// 3. Dedicated Gap corner card slot stacked directly above NoticeStack with zero collision.
+	// 3. Dedicated Gap corner card slot stacked directly above NoticeStack on non-One-Window sub-pages (Deadlines).
 	for (width, class) in WIDTHS {
 		let (mut cx, window, frame) = open_in(
 			size(px(width), px(HEIGHT)),
 			|_| with_quiet_space_gap(now, false),
-			Place::Space { id: "spc_lin".into(), page: SpacePage::Progress },
+			Place::Space { id: "spc_lin".into(), page: SpacePage::Deadlines },
 		);
 		settle(&mut cx, window);
 		let undo: crate::kit::popup::OnAction = Rc::new(|_, _| {});
@@ -161,7 +159,7 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 			});
 		});
 		settle(&mut cx, window);
-		assert!(shows(&mut cx, window, reg("gap-notice")), "Gap corner card missing at {width}");
+		assert!(shows(&mut cx, window, reg("gap-notice")), "Gap corner card missing on Deadlines at {width}");
 		assert!(shows(&mut cx, window, reg("notices")), "NoticeStack missing below Gap card at {width}");
 		let (gap_bottom, notices_top) = cx
 			.update_window(window, |_, window, _| {
@@ -177,11 +175,13 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 		}
 	}
 
-	// 4. "Is <space> over?" corner card with Close space + Still going passes at all widths.
+	// 4. "Is <space> over?" teacher question card in Home's right column with Close space + Still going passes at all widths.
 	for (width, class) in WIDTHS {
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| with_quiet_space_gap(now, true), Place::Home);
 		settle(&mut cx, window);
-		assert!(shows(&mut cx, window, ctl("gap-notice", "close-space")), "Close space key missing at {width}");
+		assert!(shows(&mut cx, window, reg("home:teacher-gap")), "Right-column teacher question card missing at {width}");
+		assert!(shows(&mut cx, window, ctl("home", "gap-primary")), "Close space key missing at {width}");
+		assert!(!shows(&mut cx, window, reg("gap-notice")), "Floating corner gap card must not duplicate right-column card at {width}");
 		let mut breaches = check_frame_rules(&mut cx, window, class, false);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "Close-space gap card at {width}:\n{}", breaches.join("\n"));
@@ -303,29 +303,30 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 	});
 	let (prob_id, ps4_id, lab2_id, hist_id) = ids_out;
 
-	// The overdue question waits in the corner of every page but Home, whose next card asks.
-	h.until("Home feed and Gap card to load", |cx, window, _| shows(cx, window, reg("gap-notice")));
+	// On Home the teacher question card lives in the right column (never floating in the corner).
+	h.until("Home feed and right-column teacher question card to load", |cx, window, _| shows(cx, window, reg("home:teacher-gap")));
 	assert!(!shows(&mut h.cx, h.window, reg("overdue-notice")), "Home showed the overdue notice");
+	assert!(!shows(&mut h.cx, h.window, reg("gap-notice")), "Home showed the floating corner gap card");
 
 	let app = h.app.clone();
-	// 1. Handle both non-rhythm Gap corner cards in whichever order `open_gaps` returns them:
-	//    - "Is History over?" (`close-space`): wave off via `answer_gap` ("Still going")
-	//    - "Nothing coming up in CSE 29" (`update`): click "Ask Teacher" -> creates talk chat & opens Activity
+	// 1. Handle both Gap cards in whichever order `open_gaps` returns them:
+	//    - "Is History over?" (`close: true`): wave off via `answer_gap` ("Still going")
+	//    - "Nothing coming up in CSE 29": click "Ask Teacher" -> creates talk chat & opens Activity
 	for _ in 0..2 {
-		if shows(&mut h.cx, h.window, ctl("gap-notice", "close-space")) {
-			click_in_sight(&mut h.cx, h.window, ctl("gap-notice", "answer"));
-			h.until("History gap answered via answer_gap", |cx, window, _| {
-				!open_gaps(&app, clock::now_ms()).iter().any(|g| g.space_id == hist_id) && !shows(cx, window, ctl("gap-notice", "close-space"))
+		if open_gaps(&app, clock::now_ms()).first().is_some_and(|g| g.space_id == hist_id) {
+			click_in_sight(&mut h.cx, h.window, ctl("home", "gap-wave"));
+			h.until("History gap answered via answer_gap", |_, _, _| {
+				!open_gaps(&app, clock::now_ms()).iter().any(|g| g.space_id == hist_id)
 			});
 		} else {
-			click_in_sight(&mut h.cx, h.window, ctl("gap-notice", "update"));
+			click_in_sight(&mut h.cx, h.window, ctl("home", "gap-primary"));
 			h.until("talk chat created and Activity opened", |cx, _, frame| {
 				cx.update(|cx| frame.read(cx).activity().is_open()) && !talk_chats(&app).is_empty()
 			});
 		}
 		settle(&mut h.cx, h.window);
 	}
-	h.until("both gap cards handled", |cx, window, _| !shows(cx, window, reg("gap-notice")));
+	h.until("both gap cards handled", |cx, window, _| !shows(cx, window, reg("home:teacher-gap")));
 	assert!(!open_gaps(&app, clock::now_ms()).iter().any(|g| g.space_id == hist_id));
 	assert!(!talk_chats(&app).is_empty());
 
@@ -392,8 +393,8 @@ fn a_short_space_name_is_never_cut_for_its_new_files_chip() {
 			crate::pages::Place::Home,
 		);
 		settle(&mut cx, window);
-		let drawn = cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("cut:home:space-spc_span".into())).map(|found| found.bounds().size.width)).unwrap().expect("the space's name is drawn");
-		let needs = cx.update_window(window, |_, window, cx| crate::kit::words::width_of("CSE 29", crate::kit::words::Role::Section, window, cx)).unwrap();
+		let drawn = cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:home:space-spc_span".into())).map(|found| found.bounds().size.width)).unwrap().expect("the space's name is drawn");
+		let needs = cx.update_window(window, |_, window, cx| crate::kit::words::width_of("CSE 29", crate::kit::words::Role::Ui, window, cx)).unwrap();
 		assert!(drawn >= needs - px(0.5), "at {width} the name gets {drawn:?} of the {needs:?} it needs");
 	}
 }

@@ -76,7 +76,6 @@ impl Frame {
 			|| self.mock.read(cx).confirm_end.is_some()
 			|| self.deadlines.read(cx).dialog.is_some()
 			|| self.deadline_detail.read(cx).dialog.is_some()
-			|| self.progress.read(cx).has_open_dialog()
 			|| self.graph.read(cx).delete_modal.is_some()
 	}
 
@@ -263,12 +262,6 @@ impl Frame {
 			self.follow._tour = Task::ready(());
 			self.follow._resume = Task::ready(());
 		}
-	}
-
-	/// True when `key` (e.g. `deadline:<id>`) is currently lit on the shown page.
-	pub(crate) fn is_target_lit(&self, key: &str) -> bool {
-		let (path, _) = self.current_place_info();
-		self.follow.lit.is_lit(key, &path)
 	}
 
 	/// Clears any full-border lit highlights once the learner clicks or focuses on the page.

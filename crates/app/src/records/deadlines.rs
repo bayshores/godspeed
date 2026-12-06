@@ -106,11 +106,6 @@ impl Deadlines {
 		let today = local_day(now_ms);
 		self.done_today.iter().filter(|deadline| deadline.done_at.is_some_and(|at| local_day(at) == today)).collect()
 	}
-
-	/// Any deadline or outline at all, open, done today or missing.
-	pub(crate) fn any(&self) -> bool {
-		!(self.open.is_empty() && self.done_today.is_empty() && self.outlines.is_empty())
-	}
 }
 
 #[cfg(test)]
@@ -160,6 +155,6 @@ mod tests {
 		assert_eq!(outline.map(|o| (o.day, o.label.to_string(), o.answer.to_string())), Some(("2026-12-04".to_owned(), "HW7?".to_owned(), "No HW7".to_owned())));
 		assert_eq!(Outline::of(&gap(None, None)), None);
 		let lists = Deadlines::from_lists(&[], &[], &[gap(None, None)]);
-		assert!(!lists.any(), "a gap with no day draws nothing in the week");
+		assert!(lists.outlines.is_empty(), "a gap with no day makes no outline");
 	}
 }

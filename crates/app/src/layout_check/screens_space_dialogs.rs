@@ -65,8 +65,8 @@ fn check_progress_continue_and_more_menu() {
 			cx.run_until_parked();
 			settle(&mut cx, window);
 
-			assert!(cx.update_window(window, |_, window, _| window.try_find(reg("progress:continue")).is_some()).unwrap(), "Continue card missing at {width}");
-			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "continue-chat_ps4")).is_some()).unwrap(), "older unfinished row missing at {width}");
+			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "continue")).is_some()).unwrap(), "Continue button missing at {width}");
+			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "all-sessions")).is_some()).unwrap(), "All sessions button missing at {width}");
 			if !reduce_motion && width == 1500. {
 				headless::picture(&mut cx, window, "progress-continue-1500");
 			}
@@ -80,25 +80,6 @@ fn check_progress_continue_and_more_menu() {
 			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "progress asks frames at rest ({width})");
 		}
 	}
-
-	// Open lesson More menu on Continue card -> Move lesson dialog -> Esc closes -> Delete lesson dialog with graph checkbox.
-	let (mut cx, window, _frame) = open_in(size(px(1500.), px(HEIGHT)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
-	settle(&mut cx, window);
-	click_in_sight(&mut cx, window, ctl("progress", "continue-more"));
-	settle(&mut cx, window);
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "lesson-move")).is_some()).unwrap(), "More menu missing Move option");
-	click_and_settle(&mut cx, window, ctl("menu", "lesson-move"));
-	check_overlay(&mut cx, window, "reg:dialog:move-lesson", "Move lesson dialog");
-	headless::picture(&mut cx, window, "progress-move-lesson-1500");
-	press_key(&mut cx, window, "escape");
-	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:move-lesson")).is_none()).unwrap(), "Esc did not close Move lesson dialog");
-
-	click_in_sight(&mut cx, window, ctl("progress", "continue-more"));
-	settle(&mut cx, window);
-	click_and_settle(&mut cx, window, ctl("menu", "lesson-delete"));
-	check_overlay(&mut cx, window, "reg:dialog:delete-lesson", "Delete lesson dialog");
-	click_and_settle(&mut cx, window, ctl("progress", "delete-traces"));
-	press_key(&mut cx, window, "escape");
 }
 
 fn check_add_and_edit_space_dialogs() {
@@ -122,9 +103,10 @@ fn check_add_and_edit_space_dialogs() {
 	assert!(cx.update_window(window, |_, window, _| window.try_find("txt:space-dialog:error").is_some()).unwrap(), "empty name should show error");
 	press_key(&mut cx, window, "escape");
 
-	// Edit space dialog opened from space header pencil, seeded with full fields + saved rule.
-	click_in_sight(&mut cx, window, ctl("head", "edit-space"));
+	// Edit space dialog opened from Space tab `...` menu, seeded with full fields + saved rule.
+	click_in_sight(&mut cx, window, ctl("nav", &format!("space-more-{FULL}")));
 	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("menu", "edit-space"));
 	let dialog = cx.update(|cx| frame.read(cx).space_dialog().cloned()).expect("Edit space dialog did not open");
 	let fields = SpaceFields {
 		name: "Probability".to_owned(),
@@ -156,8 +138,8 @@ fn check_add_space_menu_with_closed_spaces() {
 		|_| {
 			let mut snap = progress_full(clock::now_ms());
 			if let Read::Ready(spaces) = &mut snap.spaces {
-				spaces.push(Space { id: "spc_hist".into(), name: "World history".into(), color_index: 4, closed: true, found: Vec::new(), file_count: 0 });
-				spaces.push(Space { id: "spc_bio".into(), name: "Cell biology".into(), color_index: 1, closed: true, found: Vec::new(), file_count: 0 });
+				spaces.push(Space { id: "spc_hist".into(), name: "World history".into(), color_index: 4, closed: true, found: Vec::new(), file_count: 0, linked_folder: None });
+				spaces.push(Space { id: "spc_bio".into(), name: "Cell biology".into(), color_index: 1, closed: true, found: Vec::new(), file_count: 0, linked_folder: None });
 			}
 			snap
 		},
@@ -258,11 +240,8 @@ fn check_space_check_corner_card_and_note_preview() {
 	click_and_settle(&mut cx, window, ctl("space-notice", "close"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("space-notice")).is_none()).unwrap(), "SpaceCheck card did not close");
 
-	// Clicking a Vault note page opens the Markdown preview dialog.
-	click_in_sight(&mut cx, window, ctl("progress", "note-page-0"));
-	settle(&mut cx, window);
-	check_overlay(&mut cx, window, "reg:dialog:note-preview", "Vault note preview dialog");
-	press_key(&mut cx, window, "escape");
+	// Made section renders the space's vault notes.
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("progress:made")).is_some()).unwrap(), "Made section missing");
 	let _ = std::fs::remove_dir_all(&temp);
 }
 

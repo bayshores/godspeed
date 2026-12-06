@@ -19,7 +19,7 @@ pub(crate) mod lesson_dock;
 pub(crate) mod lesson_layout;
 pub(crate) mod mock;
 pub(crate) mod models;
-pub(crate) mod next;
+pub(crate) mod one_window;
 pub(crate) mod plan_map;
 pub(crate) mod progress;
 pub(crate) mod search;
@@ -32,7 +32,6 @@ pub(crate) mod studied;
 pub(crate) mod talk;
 pub(crate) mod talk_floor;
 pub(crate) mod time_left;
-pub(crate) mod week;
 
 /// A point of a drawing or a view, in points.
 pub(crate) type P = (f32, f32);

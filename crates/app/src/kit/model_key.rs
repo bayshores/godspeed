@@ -50,17 +50,17 @@ pub(crate) fn model_key(spec: ModelKeySpec<'_>, window: &mut Window, cx: &mut Ap
 	let menu_open = popup::is_shown(&menu_id, cx);
 	let label = shown_model(spec.models, spec.current_model).unwrap_or_else(|| "Model".into());
 	let tokens = &cx.look().tokens;
-	let words = Words::new(label, Role::Key, tokens.text.two).named(page, "model").cut();
+	let words = Words::new(label, Role::Key, tokens.text.one).named(page, "model").cut();
 	let words = if menu_open { words.no_tip() } else { words };
-	let trigger = Key::new(ctl(page, "model"), KeyKind::Flat)
+	let trigger = Key::new(ctl(page, "model"), KeyKind::Plain)
 		.h(tokens.size.key)
-		.px(px(10.))
-		.gap(px(4.))
+		.px(px(12.))
+		.gap(px(6.))
 		.max_w_full()
 		.min_w(px(56.))
 		.flex_shrink(1.)
 		.child(div().min_w_0().flex_shrink(1.).flex().child(words))
-		.child(div().flex_none().child(PixelIcon::new(PixelGlyph::Chevron).rotate(270).color(tokens.text.three)));
+		.child(div().flex_none().child(PixelIcon::new(PixelGlyph::Chevron).rotate(270).color(tokens.text.two)));
 
 	let pop = if !menu_open {
 		popup::host(HostSpec { id: menu_id, anchor: Anchor::BottomRight, hang: false, on_open: None, on_key: None }, trigger, |_, _, _, _| div().into_any_element(), window, cx)

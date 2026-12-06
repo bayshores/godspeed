@@ -112,10 +112,6 @@ impl<K> Modal<K> {
 		Self { open, kind, busy: false, error: None, _task: task }
 	}
 
-	pub(crate) fn is_open(slot: &Option<Self>) -> bool {
-		slot.as_ref().is_some_and(|m| !m.open.closing())
-	}
-
 	pub(crate) fn prune_slot(slot: &mut Option<Self>, window: &mut Window, cx: &App) {
 		if slot.as_ref().is_some_and(|m| m.open.gone(window, cx)) {
 			*slot = None;

@@ -90,8 +90,6 @@ pub(crate) struct MeterMoves {
 #[derive(Clone, Copy)]
 pub(crate) struct DoneMoves {
 	pub(crate) check: Move,
-	/// The strike through the name, left to right, while the words dim.
-	pub(crate) strike: Move,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::{AnyElement, Context, SharedString, Task, Window, px};
+use gpui_kit::{AnyElement, App, Context, SharedString, Task, Window, px};
 use gs_core::messages::input_events::ChatInput;
 use gs_services::outcome::Stop;
 use gs_services::spaces::deadline_requests::not_yet;
@@ -21,6 +21,7 @@ use crate::derive::space_dialog::{SpaceCheckCard, SpaceCheckOffer, add_check, ch
 use crate::kit::home_gap::{GapCardModel, gap_card};
 use crate::kit::home_overdue::{OverdueModel, overdue_notice};
 use crate::kit::notice::NoticeSpec;
+use crate::kit::one_window::right_column::RightGapData;
 use crate::kit::space_check::{SpaceCheckMode, SpaceCheckOfferView, SpaceCheckView, space_check_card, space_check_offer_card};
 use crate::pages::{Place, SpacePage};
 use crate::records::send::send_input;
@@ -350,6 +351,29 @@ impl Frame {
 		cx.notify();
 	}
 
+	/// Returns the inline right-column teacher question card data for One Window Home (`None`) or
+	/// a Space (`Some(space_id)`), including rhythm gaps so they appear cleanly at the top of the
+	/// right column instead of floating in the bottom corner.
+	pub(super) fn right_column_gap(&self, space_filter: Option<&str>, cx: &App) -> Option<RightGapData> {
+		let data = self.feed.read(cx).data();
+		let (spaces, deadlines) = (data.spaces.ready()?, data.deadlines.ready()?);
+		let open_ids: HashSet<&str> = spaces.iter().filter(|s| !s.closed).map(|s| s.id.as_ref()).collect();
+		let gap = deadlines.gaps.iter().find(|gap| {
+			open_ids.contains(gap.space_id.as_str())
+				&& !self.corner.gap_updated.contains(gap.key.as_str())
+				&& space_filter.is_none_or(|target| gap.space_id.as_str() == target)
+		})?;
+		let space = spaces.iter().find(|s| !s.closed && s.id.as_ref() == gap.space_id.as_str());
+		Some(RightGapData {
+			gap: gap.clone(),
+			space_name: space.map(|s| s.name.clone()).unwrap_or_default(),
+			space_color: space.map_or(0, |s| s.color_index),
+			teacher: data.teacher_name(),
+			busy: self.corner.gap_busy,
+			error: self.corner.gap_error.as_ref().filter(|(k, _)| k.as_ref() == gap.key.as_str()).map(|(_, msg)| msg.clone()),
+		})
+	}
+
 	/// Builds at most one persistent corner upkeep card (`SpaceCheck`, the gap card, or `OverdueCard`
 	/// on non-Home pages) stacked directly above `NoticeStack`.
 	pub(super) fn corner_cards_drawn(&self, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
@@ -403,7 +427,10 @@ impl Frame {
 		let max_w = (window.viewport_size().width - px(32.)).max(px(200.)).min(px(560.));
 		let color_of = |space_id: &str| spaces.iter().find(|s| !s.closed && s.id.as_ref() == space_id).map_or(0, |s| s.color_index);
 		let open_ids: HashSet<&str> = spaces.iter().filter(|s| !s.closed).map(|s| s.id.as_ref()).collect();
-		if let Some(gap) = gap_to_show(&deadlines.gaps, place, &open_ids, &self.corner.gap_updated) {
+		let inline_gap_screen = *place == Place::Home || matches!(place, Place::Space { page: SpacePage::Progress, .. });
+		if !inline_gap_screen
+			&& let Some(gap) = gap_to_show(&deadlines.gaps, place, &open_ids, &self.corner.gap_updated)
+		{
 			let space = spaces.iter().find(|s| !s.closed && s.id.as_ref() == gap.space_id.as_str());
 			let space_name = space.map(|s| s.name.clone()).unwrap_or_default();
 			let space_color = space.map_or(0, |s| s.color_index);

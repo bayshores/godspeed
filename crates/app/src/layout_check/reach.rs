@@ -20,15 +20,14 @@ use crate::records::activity::ActivitySnapshot;
 fn steps() -> Vec<(Vec<ElementId>, Place)> {
 	let space = |id: &str, page| Place::Space { id: id.into(), page };
 	let mut steps = vec![
-		(vec![ctl("nav", "study")], Place::Study(None)),
-		(vec![ctl("nav", "home"), ctl("home", "starter-deadline")], Place::SavedLesson("chat_new".into())),
-		(vec![ctl("nav", "space-spc_span")], space("spc_span", SpacePage::Progress)),
-		(vec![ctl("head", "tab-files")], space("spc_span", SpacePage::Files)),
-		(vec![ctl("head", "tab-deadlines")], space("spc_span", SpacePage::Deadlines)),
-		(vec![ctl("head", "tab-graph")], space("spc_span", SpacePage::Graph)),
-		(vec![ctl("head", "tab-progress")], space("spc_span", SpacePage::Progress)),
-		(vec![ctl("head", "edit-space")], space("spc_span", SpacePage::Progress)),
-		(vec![ctl("nav", "add-space")], space("spc_span", SpacePage::Progress)),
+		(vec![ctl("home", "continue")], Place::SavedLesson("chat_trees".into())),
+		(vec![ctl("nav", "space-spc_prob")], space("spc_prob", SpacePage::Progress)),
+		(vec![ctl("head", "space-graph")], space("spc_prob", SpacePage::Graph)),
+		(vec![ctl("head", "tab-files")], space("spc_prob", SpacePage::Files)),
+		(vec![ctl("head", "tab-deadlines")], space("spc_prob", SpacePage::Deadlines)),
+		(vec![ctl("head", "tab-progress")], space("spc_prob", SpacePage::Progress)),
+		(vec![ctl("nav", "space-more-spc_prob"), ctl("menu", "edit-space")], space("spc_prob", SpacePage::Progress)),
+		(vec![ctl("nav", "add-space")], space("spc_prob", SpacePage::Progress)),
 		(vec![ctl("nav", "home"), ctl("home", "space-spc_lin")], space("spc_lin", SpacePage::Progress)),
 	];
 	for (thing, place) in [("settings", Place::Settings), ("search-sessions", Place::Home), ("keyboard-shortcuts", Place::Home), ("release-notes", Place::Home), ("report-a-bug", Place::Home)] {
@@ -131,14 +130,14 @@ fn back_and_forward_keys_walk_the_places_visited() {
 	click_and_settle(&mut cx, window, ctl("nav", "space-spc_span"));
 	// A space closed since its page was visited.
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space("spc_closed"), cx)));
-	click_and_settle(&mut cx, window, ctl("nav", "study"));
-	for (key, to) in [("cmd-[", space("spc_span")), ("cmd-[", Place::Home), ("cmd-]", space("spc_span")), ("cmd-]", Place::Study(None))] {
+	click_and_settle(&mut cx, window, ctl("nav", "space-spc_prob"));
+	for (key, to) in [("cmd-[", space("spc_span")), ("cmd-[", Place::Home), ("cmd-]", space("spc_span")), ("cmd-]", space("spc_prob"))] {
 		cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
 		settle(&mut cx, window);
 		assert_eq!(cx.update(|cx| frame.read(cx).place()), to, "after {key}");
 	}
 	// A mouse's side buttons do the same.
-	for (button, to) in [(NavigationDirection::Back, space("spc_span")), (NavigationDirection::Forward, Place::Study(None))] {
+	for (button, to) in [(NavigationDirection::Back, space("spc_span")), (NavigationDirection::Forward, space("spc_prob"))] {
 		cx.update_window(window, |_, window, cx| {
 			let position = window.bounds().size.center();
 			window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Navigate(button), position, modifiers: Modifiers::default(), click_count: 1, first_mouse: false }), cx);
@@ -207,7 +206,7 @@ fn activity_stays_open_until_the_learner_closes_it() {
 		let open = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).activity().is_open());
 		click_and_settle(&mut cx, window, teacher_key(width));
 		assert!(open(&mut cx), "the teacher's key did not open Activity at {width}");
-		for control in [ctl("nav", "study"), ctl("nav", "home")] {
+		for control in [ctl("nav", "space-spc_prob"), ctl("nav", "home")] {
 			click_and_settle(&mut cx, window, control);
 		}
 		assert!(open(&mut cx), "Activity closed by itself at {width}");

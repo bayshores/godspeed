@@ -143,7 +143,6 @@ pub(crate) fn done_print_share(key: &str, done: bool, external_tick: Option<&Mom
 pub(crate) enum BlockSize {
 	List,
 	Card,
-	Band,
 	/// Compact horizontal countdown strip across the top of a side-column deadline card.
 	TopBand,
 	Head,
@@ -154,7 +153,6 @@ impl BlockSize {
 		match self {
 			BlockSize::List => (px(96.), px(84.), px(32.), px(36.)),
 			BlockSize::Card => (px(112.), px(96.), px(48.), px(52.)),
-			BlockSize::Band => (px(116.), px(96.), px(48.), px(52.)),
 			BlockSize::TopBand => (px(116.), px(56.), px(32.), px(36.)),
 			BlockSize::Head => (px(120.), px(120.), px(64.), px(68.)),
 		}

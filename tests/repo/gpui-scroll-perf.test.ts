@@ -31,8 +31,8 @@ const ROW_MENU_FILES = new Set([
 	"crates/app/src/kit/files_tab/rows.rs",
 	"crates/app/src/kit/files_tab/tree.rs",
 	"crates/app/src/look/quiet/ask_chats.rs",
-	"crates/app/src/look/quiet/progress_lessons.rs",
-	"crates/app/src/look/quiet/progress_continue.rs",
+	"crates/app/src/kit/one_window/middle_sheet.rs",
+	"crates/app/src/kit/one_window/files_column.rs",
 ]);
 
 const STEPPED_PENCIL_IMPLS = ["impl RenderOnce for PencilLine", "impl RenderOnce for BrailleSpinner"];

@@ -1,258 +1,347 @@
-//! Quiet's Progress, a space's main page: a side column of what to do
-//! (Continue, the deadline or what to do without one, the path, the most needed topic) beside the
-//! record (the teacher's note, the notes pages, the lessons, the facts, the confidence bars), with
-//! the side column on top on a narrow page; or, for a new space, one centred group of ways to
-//! start. Side by side, the side column stays pinned while the record scrolls and scrolls on its
-//! own if its cards are taller than the window. Placeholders stand at the parts' sizes while the
-//! space's progress is read, and the error line is in their place if it failed.
+//! One Window Space landing (`Place::Space { id, page: SpacePage::Progress }`):
+//! - With folder/files: 3-column workspace (`296 px` collapsible left `Files`
+//!   column toggled by `Files ⌘B`, elevated middle sheet with `2 px` space accent line at bottom on
+//!   dark, teacher headline, space-colored `Continue` + optional `Quick check N due`, unified `AskPage`
+//!   composer, `Earlier` 3 sessions + `All N sessions`, and `336 px` right column with teacher
+//!   question card, featured deadline card, later deadlines + `+ Add a deadline`, and `Made`).
+//! - Without folder/files: centered Path view (`4 of 7`, segmented
+//!   bar, teacher italic line, space-colored `Continue` + `Ask <teacher> to change the path` +
+//!   `+ Add a deadline`), composer, and `Earlier` sessions — no empty left or right column.
 
-use gpui_kit::assets::IconName;
+use std::rc::Rc;
+
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
 
-use crate::kit::corner_room;
-use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades_past};
-use super::home::COLUMN;
-use super::progress_continue::continue_card;
-use super::progress_dialogs::progress_dialog;
-use super::progress_lessons::lessons;
-use super::progress_now::{ask_words, now_object};
-use super::progress_side::{SECTIONS, record_foot, record_head, side_cards};
-use super::sparse;
-use crate::derive::progress::{PATH_LINE, START_LINES};
 use crate::frame::go_to;
-use crate::kit::keys::{self, Key};
+use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::one_window::files_column::{FilesColumnSpec, files_column};
+use crate::kit::one_window::middle_sheet::{EarlierSectionSpec, MiddleSheetSpec, earlier_section, middle_sheet, one_window_composer};
+use crate::kit::one_window::right_column::{RightColumnSpec, right_column};
+use crate::kit::one_window::{THREE_COL_AT, ThreeColSpec, three_column_shell};
 use crate::kit::placeholder::{block, part};
-use crate::kit::reg;
-use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
+use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::look::compose::{Room, Width};
-use crate::look::tokens::TWO_COL_AT;
-use crate::pages::progress::{ProgressForm, ProgressModel, Shown};
+use crate::look::compose::Room;
+use crate::pages::progress::{Now, PathMark, ProgressModel, Shown};
 use crate::pages::{Place, SpacePage};
-use crate::records::Read;
 
-/// The page part of Progress's ids, which every part of the page names its keys and words with.
 pub(super) const PAGE: &str = "progress";
-/// The side column beside the record once both fit, and from a wider page on (`@[762px]`,
-/// `@[1200px]`).
-const SIDE: f32 = 280.;
-const SIDE_ON_WIDE: f32 = 340.;
-const WIDE_FROM: f32 = 1200.;
-/// Between the columns, and under the space tab bar before the first card (`--lh-gap`).
-const APART: f32 = 24.;
-const TOP: f32 = 24.;
-/// Room at the page's foot, before the corner cards' room (`corner_room`).
-const PAGE_END: f32 = 64.;
-/// What a new space's group, as wide as Home's box, keeps off a narrow page's sides.
-const START_NARROW_SIDES: f32 = 32.;
 
-/// The page's content width, whether the side column stands beside the record, and how wide each is.
-#[derive(Clone)]
-struct Layout {
-	page: Pixels,
-	beside: bool,
-	side: Pixels,
-	record: Pixels,
-}
-
-impl Layout {
-	fn of(inner: Pixels, page_max_w: Pixels) -> Layout {
-		let page = inner.min(page_max_w);
-		let beside = page >= px(TWO_COL_AT);
-		let (side, record) = if beside {
-			let side = px(if page >= px(WIDE_FROM) { SIDE_ON_WIDE } else { SIDE });
-			(side, page - side - px(APART))
-		} else {
-			(page, page)
-		};
-		Layout { page, beside, side, record }
-	}
-}
-
-fn has_two_columns(shown: &Shown) -> bool {
-	matches!(shown.form, ProgressForm::WithData | ProgressForm::NoDeadlineNoPath)
-}
+const NO_FOLDER_MAX_W: f32 = 720.;
 
 pub(crate) fn progress(model: &ProgressModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let (side, page_end, surface, page_max_w) = (tokens.space.page_side.at(room.width), px(PAGE_END), tokens.surface.page, tokens.size.page_max_w);
-	let inner = room.size.width - side * 2.;
-	let layout = Layout::of(inner, page_max_w);
-	let modal = progress_dialog(model, window, cx);
-	let scroll = model.scroll.clone();
-	let single_scroll = |inner_el: AnyElement, cx: &App| {
-		let id = ElementId::Name(format!("reg:scroll:progress:{}", room.width.name()).into());
-		let scroll_el = div()
-			.id(id)
-			.size_full()
-			.overflow_y_scroll()
-			.track_scroll(&scroll)
-			// The scrollbar's gutter beside the region comes out of the right side, so the content stays centered.
-			.child(v_flex().id(reg("progress:content")).w_full().pl(side).pr(side - px(SCROLL_GUTTER)).pt(px(TOP)).pb(page_end).child(inner_el).test_support())
-			.child(corner_room::foot(cx))
-			.test_support();
-		let end_room = EndRoom { top: px(TOP), bottom: page_end + corner_room::height(cx) };
-		with_edge_fades_past(scroll_el, &scroll, surface, end_room).w_full().h(room.size.height)
-	};
-	let content = |shown: &Shown, window: &mut Window, cx: &mut App| {
-		Some(if layout.beside && has_two_columns(shown) {
-			two_columns(model, shown, &layout, (room, side, page_end, surface), window, cx)
+	if !matches!(model.shown, crate::records::Read::Ready(_)) {
+		let body = part(
+			(PAGE, "page"),
+			&model.shown,
+			|cx| {
+				v_flex()
+					.w_full()
+					.p(px(24.))
+					.gap(px(20.))
+					.child(block(px(460.), px(40.), cx))
+					.child(block(px(640.), px(140.), cx))
+			},
+			|_, _, _| None,
+			("Couldn't load this space's progress.", &model.frame),
+			window,
+			cx,
+		);
+		return div()
+			.id(reg(&format!("{PAGE}:{}", room.width.name())))
+			.w_full()
+			.relative()
+			.children(body)
+			.test_support()
+			.into_any_element();
+	}
+
+	let body = model.shown.ready().map(|shown| {
+		if model.has_folder_or_files {
+			space_three_columns(model, shown, room, window, cx)
 		} else {
-			let page_el = match shown.form {
-				ProgressForm::NewSpace => new_space(model, shown, room, inner, window, cx),
-				ProgressForm::WithData | ProgressForm::NoDeadlineNoPath => columns(model, shown, &layout, window, cx),
-			};
-			single_scroll(page_el, cx).into_any_element()
-		})
-	};
-	let page = part((PAGE, "page"), &model.shown, |cx| single_scroll(waiting(&layout, cx).into_any_element(), cx), content, ("Couldn't load this space's progress.", &model.frame), window, cx);
-	let body: Option<AnyElement> = match (&model.shown, page) {
-		(Read::Failed(_), Some(err)) => Some(single_scroll(err, cx).into_any_element()),
-		(_, other) => other,
-	};
-	div().size_full().relative().children(body).children(modal).into_any_element()
+			space_no_folder(model, shown, room, window, cx)
+		}
+	});
+
+	div().size_full().relative().children(body).into_any_element()
 }
 
-/// Side-by-side Progress: the side column stays pinned at the top (scrolling independently only
-/// when its own cards exceed the window height), while the record scrolls on its own beside it.
-fn two_columns(model: &ProgressModel, shown: &Shown, layout: &Layout, (room, side_pad, page_end, surface): (Room, Pixels, Pixels, gpui_kit::Hsla), window: &mut Window, cx: &mut App) -> AnyElement {
-	let extra_margin = ((room.size.width - layout.page) / 2.).max(side_pad);
-	let corner = corner_room::height(cx);
-	let side_scroll = model.side_scroll.clone();
-	let side_scroll_el = div()
-		.id(reg("scroll:progress-side"))
+fn space_files_column(model: &ProgressModel, shown: &Shown, scrollable: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+	let add_frame = model.frame.clone();
+	let add_space_id = model.space.id.clone();
+	let on_add_files = Rc::new(move |_: &mut Window, cx: &mut App| {
+		add_frame.update(cx, |f, cx| f.add_files_to_space(add_space_id.clone(), cx));
+	});
+
+	let page_clear = model.page.clone();
+	let on_clear_filter = Rc::new(move |window: &mut Window, cx: &mut App| {
+		page_clear.update(cx, |p, cx| p.clear_files_filter(window, cx));
+	});
+
+	let page_group = model.page.clone();
+	let on_toggle_group = Rc::new(move |key: SharedString, _: &mut Window, cx: &mut App| {
+		page_group.update(cx, |p, cx| p.toggle_file_group(key, cx));
+	});
+
+	let open_frame = model.frame.clone();
+	let open_space_id = model.space.id.clone();
+	let on_open_file = Rc::new(move |file_id: SharedString, _: &mut Window, cx: &mut App| {
+		open_frame.update(cx, |f, cx| f.open_space_file(open_space_id.clone(), file_id, cx));
+	});
+
+	files_column(
+		FilesColumnSpec {
+			space_color: model.space.color_index,
+			view: &shown.left_files,
+			collapsed: &model.files_collapsed,
+			filter_open: model.files_filter_open,
+			filter_query: &model.files_filter_query,
+			filter_input: &model.files_filter_input,
+			scroll: &model.files_scroll,
+			scrollable,
+			on_add_files,
+			on_clear_filter,
+			on_toggle_group,
+			on_open_file,
+		},
+		window,
+		cx,
+	)
+}
+
+fn space_three_columns(model: &ProgressModel, shown: &Shown, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
+	let wide = room.size.width >= px(THREE_COL_AT);
+	let left = space_files_column(model, shown, wide, window, cx);
+
+	let page_toggle = model.page.clone();
+	let on_toggle_earlier = Rc::new(move |_: &mut Window, cx: &mut App| {
+		page_toggle.update(cx, |p, cx| {
+			p.earlier.toggle(cx);
+			cx.notify();
+		});
+	});
+
+	let qc_frame = model.frame.clone();
+	let qc_space = model.space.id.clone();
+	let on_quick_check = Some(Rc::new(move |_: &mut Window, cx: &mut App| {
+		qc_frame.update(cx, |f, cx| f.open_quick_check(qc_space.clone(), cx));
+	}) as Rc<dyn Fn(&mut Window, &mut App)>);
+
+	let middle = middle_sheet(
+		MiddleSheetSpec {
+			page: PAGE,
+			space_color: Some(model.space.color_index),
+			headline: shown.headline.clone(),
+			continue_hero: shown.continue_hero.as_ref(),
+			due_reviews: shown.due_reviews,
+			on_quick_check,
+			ask_model: &model.ask_model,
+			show_space_picker: false,
+			earlier: &shown.earlier,
+			total_sessions: shown.total_sessions,
+			earlier_expanded: model.earlier_expanded,
+			earlier_expanded_at: model.earlier_expanded_at,
+			show_row_space_square: false,
+			on_toggle_earlier,
+			frame: &model.frame,
+			scroll: &model.scroll,
+			fill_height: wide,
+		},
+		window,
+		cx,
+	);
+
+	let deadlines_place = Place::Space { id: model.space.id.clone(), page: SpacePage::Deadlines };
+	let add_btn = keys::plain_plus(PAGE, "add-deadline", "Add a deadline", cx)
+		.on_click(go_to(&model.frame, deadlines_place, window))
+		.into_any_element();
+
+	let right = right_column(
+		RightColumnSpec {
+			page: PAGE,
+			space_color: Some(model.space.color_index),
+			gap: model.right_gap.as_ref(),
+			featured_deadline: shown.featured_deadline.as_ref(),
+			later_deadlines: &shown.later_deadlines,
+			add_deadline_btn: Some(add_btn),
+			made: &shown.made,
+			frame: &model.frame,
+			scroll: &model.side_scroll,
+			scrollable: wide,
+		},
+		window,
+		cx,
+	);
+
+	three_column_shell(
+		ThreeColSpec {
+			id: PAGE,
+			room,
+			left_open: model.files_col_open,
+			left: Some(left),
+			middle,
+			right: Some(right),
+		},
+		window,
+		cx,
+	)
+}
+
+fn no_folder_head(model: &ProgressModel, shown: &Shown, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let color_idx = model.space.color_index;
+	let space_fill = tokens.spaces[color_idx % tokens.spaces.len()].fill;
+	let spot = tokens.spaces[color_idx % tokens.spaces.len()].spot;
+	let deadlines_place = Place::Space { id: model.space.id.clone(), page: SpacePage::Deadlines };
+	let narrow = matches!(room.width, crate::look::compose::Width::Narrow);
+
+	let add_deadline = keys::plain_plus(PAGE, "add-deadline", "Add a deadline", cx)
+		.h(px(48.))
+		.on_click(go_to(&model.frame, deadlines_place, window));
+
+	let quick_check = (shown.due_reviews > 0).then(|| {
+		let qc_frame = model.frame.clone();
+		let qc_space = model.space.id.clone();
+		let due = shown.due_reviews;
+		Key::new(ctl(PAGE, "quick-check"), KeyKind::Plain)
+			.h(px(48.))
+			.px(px(16.))
+			.gap(px(8.))
+			.child(Words::new("Quick check", Role::Key, tokens.text.one).named(PAGE, "qc-label"))
+			.child(Words::new(format!("{due} due"), Role::Count, spot).named(PAGE, "qc-due"))
+			.on_click(move |_, _, cx| qc_frame.update(cx, |f, cx| f.open_quick_check(qc_space.clone(), cx)))
+	});
+
+	if let Now::Path(path) = &shown.now {
+		let title = Words::new(path.name.clone(), Role::Mark { narrow }, tokens.text.one).named(PAGE, "path-title").wraps();
+		let bar = h_flex()
+			.w_full()
+			.items_center()
+			.gap(px(14.))
+			.child(Words::new(path.count.clone(), Role::Count, spot).named(PAGE, "path-count"))
+			.child(
+				h_flex()
+					.flex_1()
+					.h(px(6.))
+					.gap(px(4.))
+					.children(path.marks.iter().map(|mark| {
+						let bg = match mark {
+							PathMark::Done => tokens.text.one,
+							PathMark::Here => space_fill,
+							PathMark::Ahead => tokens.surface.border,
+						};
+						div().flex_1().h_full().rounded(px(2.)).bg(bg)
+					})),
+			);
+
+		let italic_words = shown.note.as_ref().map(|n| n.text.clone()).unwrap_or_else(|| path.covers.clone());
+		let italic_line = (!italic_words.is_empty()).then(|| Words::new(italic_words, Role::Note, tokens.text.two).italic().named(PAGE, "path-note").wraps());
+
+		let cont_frame = model.frame.clone();
+		let cont_space = model.space.id.clone();
+		let cont_topic = path.id.to_string();
+		let cont_btn = keys::big_space_main(PAGE, "continue", "Continue", color_idx, cx).on_click(move |_, _, cx| {
+			cont_frame.update(cx, |f, cx| f.start_path_lesson(cont_space.clone(), cont_topic.clone(), cx));
+		});
+
+		let change_frame = model.frame.clone();
+		let change_label = format!("Ask {} to change the path", model.teacher);
+		let change_btn = Key::new(ctl(PAGE, "change-path"), KeyKind::Plain)
+			.h(px(48.))
+			.px(px(18.))
+			.child(Words::new(change_label, Role::Key, tokens.text.one).named(PAGE, "change-path"))
+			.on_click(move |_, _, cx| change_frame.update(cx, |f, cx| f.ask_teacher("Change the path".into(), cx)));
+
+		let actions = h_flex()
+			.w_full()
+			.flex_wrap()
+			.items_center()
+			.justify_between()
+			.gap(px(12.))
+			.child(h_flex().flex_wrap().items_center().gap(px(10.)).child(cont_btn).child(change_btn).children(quick_check))
+			.child(add_deadline);
+
+		return v_flex().w_full().gap(px(16.)).child(title).child(bar).children(italic_line).child(actions).into_any_element();
+	}
+
+	let title = Words::new(model.space.name.clone(), Role::Mark { narrow }, tokens.text.one).named(PAGE, "space-title").wraps();
+	let subtitle = Words::new(shown.headline.clone(), Role::Note, tokens.text.two).italic().named(PAGE, "space-note").wraps();
+	let plan_frame = model.frame.clone();
+	let plan_label = format!("Ask {} to plan a path", model.teacher);
+	let plan_btn = Key::new(ctl(PAGE, "plan-path"), KeyKind::Plain)
+		.h(px(48.))
+		.px(px(18.))
+		.child(Words::new(plan_label, Role::Key, tokens.text.one).named(PAGE, "plan-path"))
+		.on_click(move |_, _, cx| plan_frame.update(cx, |f, cx| f.ask_teacher("Plan a path for this space".into(), cx)));
+
+	let actions = h_flex()
+		.w_full()
+		.flex_wrap()
+		.items_center()
+		.justify_between()
+		.gap(px(12.))
+		.child(h_flex().flex_wrap().items_center().gap(px(10.)).child(plan_btn).children(quick_check))
+		.child(add_deadline);
+
+	v_flex().w_full().gap(px(16.)).child(title).child(subtitle).child(actions).into_any_element()
+}
+
+/// Centered single-column layout for a space with no linked folder or files: Path heading +
+/// segmented progress bar + teacher italic note + space-colored `Continue` +
+/// `Ask <teacher> to change the path` + `+ Add a deadline`, composer, and `Earlier` sessions.
+fn space_no_folder(model: &ProgressModel, shown: &Shown, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let side = tokens.space.page_side.at(room.width);
+	let spot = tokens.spaces[model.space.color_index % tokens.spaces.len()].spot;
+	let head_block = no_folder_head(model, shown, room, window, cx);
+
+	let composer = one_window_composer(PAGE, &model.ask_model, false, true, window, cx);
+
+	let page_toggle = model.page.clone();
+	let on_toggle_earlier = Rc::new(move |_: &mut Window, cx: &mut App| {
+		page_toggle.update(cx, |p, cx| {
+			p.earlier.toggle(cx);
+			cx.notify();
+		});
+	});
+	let earlier = earlier_section(
+		EarlierSectionSpec {
+			page: PAGE,
+			rows: &shown.earlier,
+			total_sessions: shown.total_sessions,
+			expanded: model.earlier_expanded,
+			expanded_at: model.earlier_expanded_at,
+			show_space_square: false,
+			spot,
+			on_toggle: on_toggle_earlier,
+			frame: &model.frame,
+		},
+		window,
+		cx,
+	);
+
+	let column = v_flex()
+		.w_full()
+		.max_w(px(NO_FOLDER_MAX_W))
+		.mx_auto()
+		.px(side)
+		.pt(px(48.))
+		.pb(px(64.))
+		.gap(px(24.))
+		.child(head_block)
+		.child(composer)
+		.children(earlier);
+
+	div()
+		.id(reg(&format!("scroll:progress:{}", room.width.name())))
 		.size_full()
 		.overflow_y_scroll()
-		.track_scroll(&side_scroll)
-		.child(v_flex().w_full().pl(extra_margin).pt(px(TOP)).pb(px(TOP)).child(side_column(model, shown, layout, window, cx)))
-		.child(corner_room::foot(cx))
-		.test_support();
-	let side_end = EndRoom { top: px(TOP), bottom: px(TOP) + corner };
-	let side_pane = with_edge_fades_past(side_scroll_el, &side_scroll, surface, side_end).w(extra_margin + layout.side + px(SCROLL_GUTTER)).h_full().flex_none();
-
-	let record = record_column(model, shown, layout.record, window, cx);
-	let record_scroll = model.scroll.clone();
-	let record_id = ElementId::Name(format!("reg:scroll:progress:{}", room.width.name()).into());
-	let record_scroll_el = div()
-		.id(record_id)
-		.size_full()
-		.overflow_y_scroll()
-		.track_scroll(&record_scroll)
-		// The side column's gutter already used `SCROLL_GUTTER` of the `APART` gap between columns.
-		.child(
-			v_flex()
-				.id(reg("progress:content"))
-				.w_full()
-				.pl(px(APART - SCROLL_GUTTER))
-				.pr((extra_margin - px(SCROLL_GUTTER)).max(px(0.)))
-				.pt(px(TOP))
-				.pb(page_end)
-				.child(record)
-				.test_support(),
-		)
-		.child(corner_room::foot(cx))
-		.test_support();
-	let record_end = EndRoom { top: px(TOP), bottom: page_end + corner };
-	let record_pane = with_edge_fades_past(record_scroll_el, &record_scroll, surface, record_end).flex_1().min_w_0().h_full();
-	h_flex().w_full().h(room.size.height).child(side_pane).child(record_pane).into_any_element()
-}
-
-/// Blocks where Continue, the deadline, the lessons and the facts will be.
-fn waiting(layout: &Layout, cx: &App) -> Div {
-	let gap = px(SECTIONS);
-	let side = v_flex().gap(gap).child(block(layout.side, px(300.), cx)).child(block(layout.side, px(120.), cx));
-	let record = v_flex().gap(gap).child(block(layout.record, px(280.), cx)).child(block(layout.record, px(240.), cx));
-	centred(if layout.beside { h_flex().w(layout.page).items_start().gap(px(APART)).child(side).child(record) } else { v_flex().w(layout.page).gap(gap).child(side).child(record) })
-}
-
-/// The page's content in the middle of a window wider than `--lh-page-w`.
-fn centred(content: impl IntoElement) -> Div {
-	h_flex().w_full().justify_center().child(content)
-}
-
-/// The wide record column (note, notes, lessons, facts, confidence), `width` wide.
-fn record_column(model: &ProgressModel, shown: &Shown, width: Pixels, window: &mut Window, cx: &mut App) -> Div {
-	v_flex()
-		.w(width)
-		.flex_none()
-		.gap(px(SECTIONS))
-		.children(record_head(model, shown, width, cx))
-		.child(lessons(model, &shown.lessons, (shown.can_practice, shown.due_reviews), window, cx))
-		.children(record_foot(model, shown, width, window, cx))
-}
-
-/// Single-column Progress: the side column stacked over the record on a narrow page.
-fn columns(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> AnyElement {
-	let record = record_column(model, shown, layout.page, window, cx);
-	let side = side_content(model, shown, layout, window, cx);
-	centred(v_flex().w(layout.page).gap(px(SECTIONS)).children(side).child(record)).into_any_element()
-}
-
-/// The side column's cards, top to bottom: Continue, the Now card, the path and the most needed topic.
-fn side_content(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
-	let mut cards: Vec<AnyElement> = shown.continue_card.as_ref().map(|data| continue_card(model, data, layout.side, window, cx)).into_iter().collect();
-	cards.push(now_object(model, &shown.now, (layout.side, shown.continue_card.is_none()), window, cx));
-	cards.extend(side_cards(model, shown, cx));
-	cards
-}
-
-/// The side column beside the record.
-fn side_column(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &mut Window, cx: &mut App) -> AnyElement {
-	v_flex()
-		.id(reg("progress:side"))
-		.w(layout.side)
-		.flex_none()
-		.gap(px(SECTIONS))
-		.children(side_content(model, shown, layout, window, cx))
+		.track_scroll(&model.scroll)
+		.child(column)
 		.test_support()
 		.into_any_element()
-}
-
-/// A new space: "Start this space" and its description, with four balanced ways to start for any
-/// learner (start studying, build a path to a goal, add files, or add a deadline). The group's top
-/// sits at the look's share of the height left over.
-fn new_space(model: &ProgressModel, shown: &Shown, room: Room, inner: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let width = if room.width == Width::Narrow { (inner - px(START_NARROW_SIDES)).min(px(COLUMN)) } else { px(COLUMN) };
-	let files = Place::Space { id: model.space.id.clone(), page: SpacePage::Files };
-	let description = shown.description.clone().map(|said| div().pt(px(4.)).child(Words::new(said, Role::Body, tokens.text.two).named(PAGE, "start-description").wraps()));
-	let frame = model.frame.clone();
-	let ask = move |_: &ClickEvent, _: &mut Window, cx: &mut App| frame.update(cx, |frame, cx| frame.ask_teacher(PATH_LINE.into(), cx));
-	let space = model.space.id.clone();
-	let frame = model.frame.clone();
-	let study = move |_: &ClickEvent, _: &mut Window, cx: &mut App| frame.update(cx, |frame, cx| frame.study_in(space.clone(), cx));
-	let deadlines = Place::Space { id: model.space.id.clone(), page: SpacePage::Deadlines };
-	let rows_width = (width - px(48.)).max(px(220.));
-	let rows = v_flex()
-		.w_full()
-		.pt(px(16.))
-		.child(start_row(model, ("start-study", IconName::Pencil, "Start studying".into(), START_LINES[0]), rows_width, cx).on_click(study))
-		.child(start_row(model, ("start-path", IconName::Route, ask_words(PATH_LINE, &model.teacher).into(), START_LINES[1]), rows_width, cx).on_click(ask))
-		.child(start_row(model, ("start-files", IconName::File, "Add files".into(), START_LINES[2]), rows_width, cx).on_click(go_to(&model.frame, files, window)))
-		.child(start_row(model, ("start-deadline", IconName::CalendarClock, "Add a deadline".into(), START_LINES[3]), rows_width, cx).on_click(go_to(&model.frame, deadlines, window)));
-	let group = sheet(Some(model.space.color_index), cx)
-		.id(reg("progress:start"))
-		.flex()
-		.flex_col()
-		.w(width)
-		.px(px(24.))
-		.pt(px(20.))
-		.pb(px(24.))
-		.child(Words::new("Start this space", Role::Display, tokens.text.one).named(PAGE, "start-title").wraps())
-		.children(description)
-		.child(rows)
-		.test_support();
-	// The column fills the page's room inside its padding, so the group is placed in that height.
-	let column = v_flex().w_full().min_h(room.size.height - px(TOP) - tokens.space.section).items_center();
-	sparse(column, group, px(0.), cx).into_any_element()
-}
-
-/// A way to start, as Home's starter rows: its icon in the space's color, its name and its line.
-fn start_row(model: &ProgressModel, (thing, icon, name, said): (&str, IconName, SharedString, &'static str), width: Pixels, cx: &App) -> Key {
-	let tokens = &cx.look().tokens;
-	let line = Words::new(said, Role::Body, tokens.text.three).named(PAGE, &format!("{thing}-line")).into_any_element();
-	keys::starter_row(PAGE, thing, (icon, tokens.spaces[model.space.color_index].fill), (name, line), width, cx)
 }

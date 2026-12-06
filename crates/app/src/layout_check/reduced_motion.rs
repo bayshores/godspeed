@@ -76,13 +76,11 @@ fn under_reduce_motion_each_frame_after_a_cause_is_at_rest() {
 	cx.update(|cx| cx.set_reduce_motion(true));
 	settle(&mut cx, window);
 	let walk = [
-		("week", "dl_quiz4".into()),
 		("nav", format!("space-{FULL}")),
-		("progress", "now-next".into()),
-		("progress", "now-done".into()),
-		("progress", "now-undo".into()),
-		("progress", "path-show-all".into()),
-		("progress", "now-main".into()),
+		("head", "file-tree".into()),
+		("head", "file-tree".into()),
+		("progress", "all-sessions".into()),
+		("progress", "continue".into()),
 	];
 	for (page, thing) in &walk {
 		press(&mut cx, window, page, thing);

@@ -109,11 +109,17 @@ pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) ->
 
 /// A key of the writing row, 40 high and as wide as its words.
 pub(crate) fn row_key(page: &str, key: RowKey, window: &mut Window, cx: &mut App) -> AnyElement {
-	faded_key(page, key, false, window, cx)
+	faded_key(page, key, false, None, window, cx)
+}
+
+/// A key of the writing row whose bright state uses `space_color` fill with dark `on_space`
+/// ink when in a space, or a neutral active tonal plate when no space is active — never white).
+pub(crate) fn space_row_key(page: &str, key: RowKey, space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
+	faded_key(page, key, false, Some(space_color), window, cx)
 }
 
 fn error_well(page: &str, failure: Failure, window: &mut Window, cx: &mut App) -> AnyElement {
-	let retry = failure.retry.map(|key| faded_key(page, key, true, window, cx));
+	let retry = failure.retry.map(|key| faded_key(page, key, true, None, window, cx));
 	let tokens = &cx.look().tokens;
 	h_flex()
 		.id(reg(&format!("{page}:error")))
@@ -132,16 +138,26 @@ fn error_well(page: &str, failure: Failure, window: &mut Window, cx: &mut App) -
 
 /// A plate key, or the bright tile while `key.bright`. Between the two the tile's fill and the
 /// plate under it cross-fade, so the bright fill leaves one key as it reaches the next.
-fn faded_key(page: &str, key: RowKey, small: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+fn faded_key(page: &str, key: RowKey, small: bool, pick_a: Option<Option<usize>>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let RowKey { thing, words, bright, off, on_press } = key;
 	let id = ctl(page, thing);
 	let focus_mv = cx.look().moves.focus;
 	let lit = window.with_element_namespace(id.clone(), |window| motion::to("bright", if bright { 1. } else { 0. }, focus_mv, Travel::Tone, window, cx)).clamp(0., 1.);
 	let tokens = &cx.look().tokens;
 	let tile = lit > 0.;
-	let ink = tokens.text.one.interpolate(&tokens.text.on_main, lit);
+	let (target_ink, custom_fill) = match pick_a {
+		Some(Some(idx)) => (tokens.text.on_space, Some(tokens.spaces[idx % tokens.spaces.len()].fill)),
+		Some(None) => (tokens.text.one, Some(tokens.surface.hover.blend(tokens.text.one.opacity(0.22)))),
+		None => (tokens.text.on_main, None),
+	};
+	let ink = tokens.text.one.interpolate(&target_ink, lit);
 	let role = if lit >= 0.5 { Role::MainKey } else { Role::Key };
-	let made = Key::new(id, if tile { KeyKind::Main } else { KeyKind::Plain });
+	let mut made = Key::new(id, if tile { KeyKind::Main } else { KeyKind::Plain });
+	if tile
+		&& let Some(fill) = custom_fill
+	{
+		made = made.fill(fill);
+	}
 	let made = if small { made.small() } else { made.h(tokens.size.key).px(tokens.space.key_side) };
 	let made = made.fill_share(if tile { lit } else { 1. }).disabled(off).child(Words::new(words, role, ink).named(page, thing));
 	let made = if off { made } else { made.on_click(move |_, window, cx| on_press(window, cx)) };

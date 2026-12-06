@@ -110,8 +110,6 @@ fn spacing() -> Spacing {
 		page_side: ByWidth { narrow: px(24.), medium: px(32.), wide: px(32.), very_wide: px(32.) },
 		key_side: px(16.),
 		sparse_top: 0.34,
-		section: px(32.),
-		inside: px(16.),
 	}
 }
 
@@ -122,14 +120,9 @@ fn sizes() -> Sizes {
 		strip_w: px(28.),
 		page_max_w: px(1460.),
 		activity: px(360.),
-		head: px(44.),
-		starter_row: px(40.),
-		spaces_row: px(52.),
 		key: px(40.),
 		small_key: px(30.),
 		bar_key: px(30.),
-		block: px(28.),
-		mark_key: px(24.),
 		chip: px(24.),
 		meter: px(14.),
 	}
@@ -212,7 +205,7 @@ pub(crate) fn moves() -> Moves {
 			into: Move::ms(160, out),
 		},
 		meter: MeterMoves { first: Move::ms(420, out), apart: Duration::from_millis(20), glide: Move::ms(420, out) },
-		done: DoneMoves { check: Move::ms(160, out), strike: Move::ms(220, out) },
+		done: DoneMoves { check: Move::ms(160, out) },
 		glide: Move::ms(220, out),
 		focus: Move::ms(110, out),
 		arrive: Move::ms(160, out),

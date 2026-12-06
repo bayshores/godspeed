@@ -25,7 +25,6 @@ mod graph_drag;
 pub(crate) mod graph_keys;
 mod graph_actions;
 pub(crate) mod home;
-pub(crate) mod home_next;
 pub(crate) mod lesson;
 mod lesson_actions;
 mod lesson_approvals;
@@ -44,7 +43,6 @@ pub(crate) mod mock;
 mod mock_actions;
 pub(crate) mod onboarding;
 pub(crate) mod progress;
-pub(crate) mod progress_actions;
 mod progress_parts;
 pub(crate) mod settings;
 pub(crate) mod settings_instructions;
@@ -110,5 +108,24 @@ impl SpacePage {
 			SpacePage::Deadlines => "Deadlines",
 			SpacePage::Graph => "Graph",
 		}
+	}
+}
+
+/// Shared expand/collapse state for the `Earlier` session list on Home and Space pages.
+#[derive(Default)]
+pub(crate) struct EarlierState {
+	pub(crate) expanded: bool,
+	pub(crate) expanded_at: Option<crate::motion::moment::Moment>,
+}
+
+impl EarlierState {
+	pub(crate) fn toggle(&mut self, cx: &gpui_kit::App) {
+		self.expanded = !self.expanded;
+		self.expanded_at = self.expanded.then(|| crate::motion::moment::Moment::now(cx));
+	}
+
+	pub(crate) fn reset(&mut self) {
+		self.expanded = false;
+		self.expanded_at = None;
 	}
 }

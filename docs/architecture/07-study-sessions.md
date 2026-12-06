@@ -43,9 +43,9 @@ Each lesson row in the progress read carries `step` (`{ done, total }`, the step
 3. It has a plan that has not reached its end, and either it is not at its last step in learning order or a stop is left to go on from.
 4. It has no plan and a question or problem waits for the learner, or nothing has been answered yet.
 
-### The Continue card
+### The Continue hero
 
-The first thing in the side column of a space's Progress page while a lesson is unfinished (`crates/app/src/look/quiet/progress_continue.rs`), and reused under Home's deadlines across open spaces.
+The top action row of the One Window middle sheet (`crates/app/src/kit/one_window/middle_sheet.rs`) on both Space landing and Home across open spaces.
 
 | Part | Rule |
 |---|---|

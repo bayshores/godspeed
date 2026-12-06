@@ -14,7 +14,7 @@ use gs_core::spaces::sync_overview::{ManualReminder, SpaceSyncMode, SpaceSyncSta
 use gs_json::json;
 
 use super::rules::{self, Found};
-use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
+use super::{HEIGHT, click_and_settle, frames_asked_at_rest, open_in, settle, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -134,77 +134,31 @@ pub(super) fn global_file_sync_home_and_dialog_pass_at_all_widths_and_themes() {
 	check_live_sync_service_round_trip();
 }
 
+fn open_sync_from_space_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, space_id: &str) {
+	click_and_settle(cx, window, ctl("nav", &format!("space-more-{space_id}")));
+	cx.update_window(window, |_, window, cx| window.click(ctl("menu", "sync-space-files"), cx)).unwrap();
+}
+
 fn check_home_sync_band_and_dismissal() {
 	let now = clock::now_ms();
 
-	// Up-to-date spaces render zero sync band on Home.
+	// One Window hides the top-bar Sync word and Home sync band; Sync is reached from the
+	// active space tab's `...` menu (`Sync files now`).
 	let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("home:sync-band")).is_none()).unwrap());
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "sync-files")).is_some()).unwrap());
-
-	// Mixed attention items show the Home sync band cleanly at every width and under reduced motion.
-	for reduce_motion in [false, true] {
-		for (width, class) in WIDTHS {
-			let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
-			cx.update(|cx| cx.set_reduce_motion(reduce_motion));
-			seed_overview(&mut cx, window, &frame, mixed_sync_overview());
-
-			assert!(cx.update_window(window, |_, window, _| window.try_find(reg("home:sync-band")).is_some()).unwrap(), "sync band missing at {width}");
-			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("home", "sync-review")).is_some()).unwrap(), "Review key missing at {width}");
-			let mut breaches = check_frame_rules(&mut cx, window, class, false);
-			breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
-			assert!(breaches.is_empty(), "Home sync band breaches at {width} (reduce={reduce_motion}):\n{}", breaches.join("\n"));
-			cx.background_executor.advance_clock(Duration::from_secs(2));
-			cx.run_until_parked();
-			settle(&mut cx, window);
-			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Home sync band asks frames at rest ({width})");
-		}
-	}
-
-	// Render 1440px Ink dark screenshot of Home with the sync band, then verify smooth height-collapsing Later dismissal.
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
-	seed_overview(&mut cx, window, &frame, mixed_sync_overview());
-	headless::picture(&mut cx, window, "sync-home-ink-1440");
-
-	let (full_h, band_top_before) = cx
-		.update_window(window, |_, window, _| (window.find(reg("home:sync-band")).bounds().size.height, window.find(reg("home:band")).bounds().top()))
-		.unwrap();
-	cx.update_window(window, |_, window, cx| window.click(ctl("home", "sync-later"), cx)).unwrap();
-	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-	cx.background_executor.advance_clock(Duration::from_millis(55));
-	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-	let (mid_h, band_top_mid) = cx
-		.update_window(window, |_, window, _| (window.find(reg("home:sync-band")).bounds().size.height, window.find(reg("home:band")).bounds().top()))
-		.unwrap();
-	headless::picture(&mut cx, window, "sync-home-dismiss-mid-1440");
-	assert!(mid_h > px(10.) && mid_h < full_h - px(10.), "expected mid-dismissal height strictly between 10 and full ({mid_h:?} vs {full_h:?})");
-	assert!(band_top_mid < band_top_before - px(10.), "expected Home cards below sync band to glide upward during dismissal ({band_top_mid:?} vs {band_top_before:?})");
-	settle(&mut cx, window);
-	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("home:sync-band")).is_none()).unwrap(), "Later did not dismiss Home sync band");
-	let band_top_after = cx.update_window(window, |_, window, _| window.find(reg("home:band")).bounds().top()).unwrap();
-	assert!((f32::from(band_top_after) - f32::from(band_top_before - full_h)).abs() <= 2., "Home cards jumped unexpectedly after collapse ({band_top_after:?} vs {:?})", band_top_before - full_h);
-	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Home asks frames at rest after sync band collapse");
-
-	// Under reduced motion, Later collapses the Home sync band immediately without sliding cards.
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
-	cx.update(|cx| cx.set_reduce_motion(true));
-	seed_overview(&mut cx, window, &frame, mixed_sync_overview());
-	cx.update_window(window, |_, window, cx| window.click(ctl("home", "sync-later"), cx)).unwrap();
-	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("home:sync-band")).is_none()).unwrap(), "reduced-motion Later should collapse immediately");
-	settle(&mut cx, window);
-	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "reduced-motion Home asks frames at rest after collapse");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "sync-files")).is_none()).unwrap());
 }
 
 fn check_sync_dialog_widths_themes_and_selection() {
 	let now = clock::now_ms();
+	let prob_place = Place::Space { id: "spc_prob".into(), page: crate::pages::SpacePage::Progress };
 
 	// Verify smooth mid-transition reveal of the Sync files dialog (and instant placement under reduced motion).
 	{
-		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), prob_place.clone());
 		seed_overview(&mut cx, window, &frame, mixed_sync_overview());
-		cx.update_window(window, |_, window, cx| window.click(ctl("head", "sync-files"), cx)).unwrap();
+		open_sync_from_space_menu(&mut cx, window, "spc_prob");
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 		cx.background_executor.advance_clock(Duration::from_millis(120));
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
@@ -215,10 +169,10 @@ fn check_sync_dialog_widths_themes_and_selection() {
 		assert!(mid_h > px(20.) && mid_h < full_h - px(20.), "expected mid-open height strictly between 0 and settled ({mid_h:?} vs {full_h:?})");
 	}
 	{
-		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), prob_place.clone());
 		cx.update(|cx| cx.set_reduce_motion(true));
 		seed_overview(&mut cx, window, &frame, mixed_sync_overview());
-		cx.update_window(window, |_, window, cx| window.click(ctl("head", "sync-files"), cx)).unwrap();
+		open_sync_from_space_menu(&mut cx, window, "spc_prob");
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 		let reduced_h = cx.update_window(window, |_, window, _| window.find(reg("dialog:sync-files")).bounds().size.height).unwrap();
@@ -236,12 +190,13 @@ fn check_sync_dialog_widths_themes_and_selection() {
 		(1100., None, false),
 		(2200., None, false),
 	] {
-		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
+		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now), prob_place.clone());
 		if paper {
 			cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx));
 		}
 		seed_overview(&mut cx, window, &frame, mixed_sync_overview());
-		click_and_settle(&mut cx, window, ctl("head", "sync-files"));
+		open_sync_from_space_menu(&mut cx, window, "spc_prob");
+		settle(&mut cx, window);
 
 		check_overlay(&mut cx, window, "reg:dialog:sync-files", &format!("Sync files dialog at {width} (paper={paper})"));
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Sync files dialog asks frames at rest ({width})");
@@ -252,13 +207,13 @@ fn check_sync_dialog_widths_themes_and_selection() {
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:sync-files")).is_none()).unwrap(), "Esc did not close Sync files dialog at {width}");
 	}
 
-	// Interactive selection toggling inside the dialog: uncheck single file, toggle whole space, and
-	// toggle open/close from Home's Review button and Top Bar Sync button.
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
+	// Interactive selection toggling inside the dialog opened from Space `...` -> `Sync files now`.
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), prob_place);
 	seed_overview(&mut cx, window, &frame, mixed_sync_overview());
 
-	click_and_settle(&mut cx, window, ctl("home", "sync-review"));
-	check_overlay(&mut cx, window, "reg:dialog:sync-files", "Sync dialog opened from Home Review");
+	open_sync_from_space_menu(&mut cx, window, "spc_prob");
+	settle(&mut cx, window);
+	check_overlay(&mut cx, window, "reg:dialog:sync-files", "Sync dialog opened from Space menu");
 
 	// Uncheck one file (partial), advance mid-transition to exercise checkbox/row tone animation,
 	// settle to 0 frames at rest, then toggle whole space on/off/on.
@@ -356,8 +311,10 @@ fn check_live_sync_service_round_trip() {
 
 	env.until("sync overview to load", |cx, frame| cx.update(|cx| frame.read(cx).feed().read(cx).sync_attention() == 2));
 
-	// Open Sync dialog from the top bar.
-	click_and_settle(&mut env.cx, env.window, ctl("head", "sync-files"));
+	// Open Sync dialog from the active space's `...` menu (`Sync files now`).
+	click_and_settle(&mut env.cx, env.window, ctl("nav", &format!("space-{sp_wait}")));
+	open_sync_from_space_menu(&mut env.cx, env.window, &sp_wait);
+	settle(&mut env.cx, env.window);
 	check_overlay(&mut env.cx, env.window, "reg:dialog:sync-files", "Live Sync files dialog");
 
 	// Snooze the stale manual space via "Up to date".

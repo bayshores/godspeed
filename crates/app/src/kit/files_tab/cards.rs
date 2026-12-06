@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gpui_kit::base::{ElementExt as _, Selectable as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Bounds, Entity, Hsla, PathBuilder, Pixels, SharedString, TestSupportExt as _, Window, canvas, div, fill, point, px, size};
+use gpui_kit::{Anchor, AnyElement, App, Entity, Pixels, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::model::{
 	EntryRow, FIRST_NEW_SHOWN, FIRST_RECENT_SHOWN, FileConfirm, RecentChange, confirm_copy, file_browser_name, folder_status_line, pick_of, picked_names, problem_line, skipped_lines,
@@ -16,83 +16,10 @@ use super::model::{
 use super::rows::{PAGE, RowContext, RowMeta, file_row};
 use crate::kit::dialog::{self, AskFirst};
 use crate::kit::fold::{self, FoldSpec};
-use crate::kit::home_gap::dashed_outline;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::motion::{self, Travel};
 use gs_base::time::parse_date;
 use gs_core::spaces::today_note::{day_label, local_day};
-
-/// Width and height of a `.lh-note-page` folded note card (`168×212 px`, `globals.css:637-653`).
-pub(crate) const NOTE_PAGE_W: f32 = 168.;
-pub(crate) const NOTE_PAGE_H: f32 = 212.;
-/// Diagonal dog-ear corner fold size on a `.lh-note-page`.
-const NOTE_FOLD: f32 = 22.;
-/// Bottom accent band height on a `.lh-note-page`.
-const NOTE_BAND_H: f32 = 8.;
-
-/// Paints a `.lh-note-page` backdrop via `canvas`: either a 2 px dashed saving outline with a
-/// half-width bottom bar, or a flat page with a 22 px diagonal folded top-right dog-ear corner
-/// and full-width bottom color band.
-pub(crate) fn folded_note_backdrop(page_fill: Hsla, fold_color: Hsla, band_color: Hsla, saving: bool) -> AnyElement {
-	if saving {
-		return div()
-			.absolute()
-			.inset_0()
-			.child(dashed_outline(fold_color))
-			.child(
-				canvas(
-					|_, _, _| {},
-					move |bounds, (), window, _| {
-						let w = f32::from(bounds.size.width);
-						let h = f32::from(bounds.size.height);
-						if w <= 0. || h <= NOTE_BAND_H {
-							return;
-						}
-						let bar = Bounds::new(bounds.origin + point(px(0.), px(h - NOTE_BAND_H)), size(px(w * 0.5), px(NOTE_BAND_H)));
-						window.paint_quad(fill(bar, fold_color));
-					},
-				)
-				.size_full(),
-			)
-			.into_any_element();
-	}
-	canvas(
-		|_, _, _| {},
-		move |bounds, (), window, _| {
-			let w = f32::from(bounds.size.width);
-			let h = f32::from(bounds.size.height);
-			if w <= NOTE_FOLD || h <= NOTE_FOLD {
-				return;
-			}
-			let o = bounds.origin;
-			let mut body = PathBuilder::fill();
-			body.move_to(o);
-			body.line_to(o + point(px(w - NOTE_FOLD), px(0.)));
-			body.line_to(o + point(px(w), px(NOTE_FOLD)));
-			body.line_to(o + point(px(w), px(h)));
-			body.line_to(o + point(px(0.), px(h)));
-			body.close();
-			if let Ok(built) = body.build() {
-				window.paint_path(built, page_fill);
-			}
-			let mut dog_ear = PathBuilder::fill();
-			dog_ear.move_to(o + point(px(w - NOTE_FOLD), px(0.)));
-			dog_ear.line_to(o + point(px(w), px(NOTE_FOLD)));
-			dog_ear.line_to(o + point(px(w - NOTE_FOLD), px(NOTE_FOLD)));
-			dog_ear.close();
-			if let Ok(built) = dog_ear.build() {
-				window.paint_path(built, fold_color);
-			}
-			if h > NOTE_BAND_H {
-				let band = Bounds::new(o + point(px(0.), px(h - NOTE_BAND_H)), size(px(w), px(NOTE_BAND_H)));
-				window.paint_quad(fill(band, band_color));
-			}
-		},
-	)
-	.absolute()
-	.inset_0()
-	.into_any_element()
-}
 use crate::kit::popup;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, TipPlace, Words};

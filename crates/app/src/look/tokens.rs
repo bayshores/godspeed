@@ -284,10 +284,6 @@ pub(crate) struct Spacing {
 	pub(crate) key_side: Pixels,
 	/// Where a sparse page's one group starts, as a share of the page's height.
 	pub(crate) sparse_top: f32,
-	/// Between the sections of a page.
-	pub(crate) section: Pixels,
-	/// Inside a section, from its label to its content, and between its items.
-	pub(crate) inside: Pixels,
 }
 
 pub(crate) struct Sizes {
@@ -300,20 +296,12 @@ pub(crate) struct Sizes {
 	pub(crate) page_max_w: Pixels,
 	/// Activity docked beside the page.
 	pub(crate) activity: Pixels,
-	/// Page sub-head height (when a page draws a head row).
-	pub(crate) head: Pixels,
-	pub(crate) starter_row: Pixels,
-	pub(crate) spaces_row: Pixels,
 	/// Standard key height (40 px).
 	pub(crate) key: Pixels,
 	/// Small key height (30 px).
 	pub(crate) small_key: Pixels,
 	/// A compact action/icon key in a row or bar.
 	pub(crate) bar_key: Pixels,
-	/// A block in the week.
-	pub(crate) block: Pixels,
-	/// The square key over a block's color square, "Mark done" and "Undo".
-	pub(crate) mark_key: Pixels,
 	/// A chip tag height (`24 px`).
 	pub(crate) chip: Pixels,
 	/// A meter's height.

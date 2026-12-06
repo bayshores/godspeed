@@ -127,11 +127,11 @@ fn page_travel_and_tab_slide_wake_progress_and_rest() {
 	check_basic_rules(&mut cx, window, "page travel settled");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "page travel must rest at 0 frames");
 
-	cx.update_window(window, |_, w, cx| w.click(ctl("head", "tab-files"), cx)).unwrap();
+	cx.update_window(window, |_, w, cx| w.click(ctl("nav", "space-spc_lin"), cx)).unwrap();
 	draw_now(&mut cx, window);
 	let tab_woke = film_steps(&mut cx, window, Some((0., 0., 1160., 128.)), [80, 80, 140], "filmstrip-tab-slide");
-	assert!(tab_woke >= 4, "tab underline slide must wake frames via redraw_next_frame (got {tab_woke})");
-	step_requested(&mut cx, window, 250);
+	assert!(tab_woke >= 4, "tab marker slide must wake frames via redraw_next_frame (got {tab_woke})");
+	step_requested(&mut cx, window, 450);
 	check_basic_rules(&mut cx, window, "tab slide settled");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "tab slide must rest at 0 frames");
 
@@ -360,7 +360,7 @@ fn popup_menu_and_peek_enter_exit_inert_and_no_squish() {
 		cx.update_window(window, |_, w, cx| w.click(ctl("menu", "settings"), cx)).unwrap();
 		assert_eq!(cx.update(|cx| frame.read(cx).place().clone()), Place::Home, "exiting menu must NOT accept clicks");
 	}
-	step_requested(&mut cx, window, 160);
+	step_requested(&mut cx, window, 250);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 
 	cx.update(|cx| cx.set_reduce_motion(true));
@@ -372,7 +372,7 @@ fn popup_menu_and_peek_enter_exit_inert_and_no_squish() {
 	step_requested(&mut cx, window, 32);
 	let fade_h = cx.update_window(window, |_, w, _| f32::from(w.find(reg("menu:app-menu")).bounds().size.height)).unwrap();
 	assert!((fade_h - open_h).abs() < 1., "reduced-motion hanging close must keep full height while fading");
-	step_requested(&mut cx, window, 120);
+	step_requested(&mut cx, window, 250);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0);
 
 	let (mut cx, window, _) = open_in(size(px(1200.), px(720.)), |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });

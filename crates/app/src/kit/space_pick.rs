@@ -27,7 +27,7 @@ pub(crate) fn space_pick(
 	cx: &mut App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let mut trigger = Key::new(ctl(page, "space"), KeyKind::Flat).h(tokens.size.key).min_w_0().max_w(px(200.)).px(px(8.)).gap(px(8.));
+	let mut trigger = Key::new(ctl(page, "space"), KeyKind::Plain).h(tokens.size.key).min_w_0().max_w(px(240.)).px(px(12.)).gap(px(8.));
 	let name = match chosen {
 		Some((name, color_index)) => {
 			trigger = trigger.child(square(color_index, cx));
@@ -36,8 +36,8 @@ pub(crate) fn space_pick(
 		None => SharedString::from("No space"),
 	};
 	let trigger = trigger
-		.child(Words::new(name, Role::Key, tokens.text.two).named(page, "space").cut())
-		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.three));
+		.child(Words::new(name, Role::Key, tokens.text.one).named(page, "space").cut())
+		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.two));
 	let id = format!("{page}-space");
 	let pick = Rc::new(pick);
 	let none_row = {

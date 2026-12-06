@@ -12,7 +12,7 @@ use gpui_kit::{AnyElement, App, Window};
 use super::PAGE;
 use crate::derive::talk::TalkRetry;
 use crate::kit::model_key::{ModelKeySpec, model_key};
-use crate::kit::writing_row::{self, Failure, RowKey, WritingRow, row_key};
+use crate::kit::writing_row::{self, Failure, RowKey, WritingRow, row_key, space_row_key};
 use crate::pages::ask::AskModel;
 
 /// Study's writing row with `leading` at its left (the space picker on New Session, Ideas in an
@@ -66,7 +66,8 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 			cx,
 		));
 		let study_btn = model.ask.clone();
-		trailing.push(row_key(
+		let space_color = model.space.as_ref().map(|s| s.color_index);
+		trailing.push(space_row_key(
 			PAGE,
 			RowKey {
 				thing: "start",
@@ -75,6 +76,7 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 				off: !model.can_study,
 				on_press: Rc::new(move |_, cx| study_btn.update(cx, |page, cx| page.start_lesson_from_box(cx))),
 			},
+			space_color,
 			window,
 			cx,
 		));

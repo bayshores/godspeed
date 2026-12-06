@@ -71,7 +71,7 @@ fn session_bar_crumb(
 	let max_w = if narrow { px(100.) } else { px(240.) };
 	let words = Words::new(title, Role::Ui, ink).fixed().named("head", "where").medium().cut();
 	let key = Key::new(ctl("head", "title"), KeyKind::Flat)
-		.min_w_0()
+		.min_w(px(36.))
 		.flex_shrink(1.)
 		.max_w(max_w)
 		.h(cx.look().tokens.size.bar_word_h())

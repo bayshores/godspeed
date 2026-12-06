@@ -1,14 +1,19 @@
 //! Blocking service-read helpers called off the UI thread by `records::feed::Feed`.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use gpui_kit::Context;
 use gs_base::clock;
 use gs_core::spaces::new_files::is_recent;
 use gs_core::spaces::space_record::summarize;
 use gs_core::spaces::sync_overview::SpaceSyncStatus;
+use gs_core::study::cheat_sheet::ParsedSheet;
 
 use super::Read;
 use super::feed::Feed;
-use super::progress::SpaceProgress;
+use super::files::parse_space_file;
+use super::progress::{MadeMock, MadeSheet, SPACE_LEVEL_SHEET_ID, SpaceProgress, SpaceProgressExtras};
 use super::spaces::Space;
 use crate::bridge;
 use crate::sound::SoundSettings;
@@ -33,8 +38,9 @@ pub(super) fn read_sound_settings(app: &gs_services::App) -> SoundSettings {
 }
 
 /// A space's progress, with the description and note of its line in the space list (which leaves
-/// out a note an exam or quiz has passed since) and the pages of its notes folder.
-pub(super) fn space_progress(app: &gs_services::App, id: &str) -> Result<Option<SpaceProgress>, String> {
+/// out a note an exam or quiz has passed since), the pages of its notes folder, its files, and
+/// its created cheat sheets and mocks.
+pub(super) fn space_progress(app: &Arc<gs_services::App>, id: &str) -> Result<Option<SpaceProgress>, String> {
 	let Some(payload) = gs_services::graph::progress::progress_for(app, Some(id), None)? else { return Ok(None) };
 	// The notes pages are read from the space's topics; if those cannot be read, the pages are left
 	// out, as today's Progress does.
@@ -42,9 +48,45 @@ pub(super) fn space_progress(app: &gs_services::App, id: &str) -> Result<Option<
 		eprintln!("[feed] couldn't read the notes pages of space {id}: {why}");
 		None
 	});
-	let line = app.stores.spaces.get_space(id).map(|record| summarize(&record, clock::now_ms()));
+	let notes_is_obsidian = match gs_services::vault::vault_status(app) {
+		Ok(status) => status["obsidian"].truthy(),
+		Err(why) => {
+			eprintln!("[feed] couldn't read vault status for space {id}: {why}");
+			false
+		}
+	};
+	let record = app.stores.spaces.get_space(id);
+	let line = record.as_ref().map(|record| summarize(record, clock::now_ms()));
+	let space_name = record.as_ref().map(|r| r["name"].str_or_empty()).unwrap_or("");
+	let space_files = record.as_ref().map(|r| r["files"].items().iter().map(parse_space_file).collect()).unwrap_or_default();
+	let deadline_names: HashMap<&str, &str> = record
+		.as_ref()
+		.map(|r| r["deadlines"].items().iter().filter_map(|d| Some((d["id"].as_str()?, d["name"].as_str()?))).collect())
+		.unwrap_or_default();
+	let made_sheets = match gs_services::cheat_sheets::space_sheets_view(app, id) {
+		Ok(view) => {
+			let space_sheet_parsed = app.stores.cheat_sheets.read_cheat_sheet(id, SPACE_LEVEL_SHEET_ID).ok().flatten();
+			let space_sheet_ref = match &space_sheet_parsed {
+				Some(ParsedSheet::Sheet(s)) => Some((s, false)),
+				_ => None,
+			};
+			MadeSheet::from_views(id, space_name, view["cards"].items(), space_sheet_ref)
+		}
+		Err(why) => {
+			eprintln!("[feed] couldn't read cheat sheets for space {id}: {why:?}");
+			Vec::new()
+		}
+	};
+	let made_mocks = match gs_services::mocks::mocks::list_mocks(app, id, None) {
+		Ok(summaries) => MadeMock::from_summaries(&summaries, &deadline_names, space_name),
+		Err(why) => {
+			eprintln!("[feed] couldn't read mocks for space {id}: {why:?}");
+			Vec::new()
+		}
+	};
 	let due_reviews = gs_services::turns::review::due_reviews_for(app, Some(id)).map_or(0, |items| items.len());
-	Ok(Some(SpaceProgress::from_payload(&payload).with_record(line.as_ref(), notes.as_ref(), due_reviews)))
+	let extras = SpaceProgressExtras { due_reviews, made_sheets, made_mocks, notes_is_obsidian, space_files };
+	Ok(Some(SpaceProgress::from_payload(&payload).with_record(line.as_ref(), notes.as_ref(), extras)))
 }
 
 pub(super) fn progress_read(what: &str, read: Result<Result<Option<SpaceProgress>, String>, String>) -> Read<SpaceProgress> {
@@ -84,12 +126,9 @@ impl Feed {
 		&self.sync_overview
 	}
 
+	#[cfg(test)]
 	pub(crate) fn sync_attention(&self) -> usize {
 		self.sync_overview.iter().map(SpaceSyncStatus::attention_count).sum()
-	}
-
-	pub(crate) fn sync_has_error(&self) -> bool {
-		self.sync_overview.iter().any(SpaceSyncStatus::has_error)
 	}
 
 	/// Refreshes the multi-space sync overview immediately.

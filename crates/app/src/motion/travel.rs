@@ -58,11 +58,13 @@ pub(crate) struct PageTravel {
 /// Whether two `Place`s share a singleton page entity/scroll handle in `Frame` (so both cannot be
 /// painted simultaneously in the same GPUI frame without colliding on inline elements).
 fn shares_page_entity(a: &Place, b: &Place) -> bool {
+	let uses_ask = |p: &Place| matches!(p, Place::Home | Place::Study(_) | Place::Space { page: SpacePage::Progress, .. });
+	if uses_ask(a) && uses_ask(b) {
+		return true;
+	}
 	matches!(
 		(a, b),
-		(Place::Home, Place::Home)
-			| (Place::Study(_), Place::Study(_))
-			| (Place::Settings, Place::Settings)
+		(Place::Settings, Place::Settings)
 			| (Place::SavedLesson(_), Place::SavedLesson(_))
 			| (Place::Deadline(_), Place::Deadline(_))
 			| (Place::CheatSheet(_), Place::CheatSheet(_))
@@ -345,8 +347,8 @@ mod tests {
 
 	fn sample_spaces() -> Vec<Space> {
 		vec![
-			Space { id: "spc_a".into(), name: "Linear".into(), color_index: 0, closed: false, found: Vec::new(), file_count: 0 },
-			Space { id: "spc_b".into(), name: "Physics".into(), color_index: 2, closed: false, found: Vec::new(), file_count: 0 },
+			Space { id: "spc_a".into(), name: "Linear".into(), color_index: 0, closed: false, found: Vec::new(), file_count: 0, linked_folder: None },
+			Space { id: "spc_b".into(), name: "Physics".into(), color_index: 2, closed: false, found: Vec::new(), file_count: 0, linked_folder: None },
 		]
 	}
 

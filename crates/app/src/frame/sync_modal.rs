@@ -15,15 +15,12 @@ use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::kit::notice::NoticeSpec;
 use crate::kit::sync_dialog::{SyncDialogView, sync_dialog};
 use crate::later::update_later;
-use crate::motion::moment::Moment;
 use crate::records::files_ops::copy_paths_into_space;
 
-/// Global Sync files modal and Home sync-band dismiss state.
+/// Global Sync files modal state.
 #[derive(Default)]
 pub(super) struct SyncState {
 	modal: Option<SyncModal>,
-	/// When the learner clicked "Later" on Home's sync band, so it fades out smoothly over 110 ms.
-	pub(crate) home_band_dismissed: Option<Moment>,
 }
 
 /// The Sync files dialog while open or leaving.
@@ -43,16 +40,7 @@ impl Frame {
 		self.sync.modal.as_ref().is_some_and(|m| !m.open.closing())
 	}
 
-	/// Toggles the global Sync files dialog from the top bar.
-	pub(crate) fn toggle_sync_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.sync_dialog_open() {
-			self.close_sync_dialog(window, cx);
-		} else {
-			self.show_sync_dialog(window, cx);
-		}
-	}
-
-	/// Opens the global Sync files overlay dialog from the top bar or Home's sync band.
+	/// Opens the global Sync files overlay dialog.
 	pub(crate) fn show_sync_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if self.sync_dialog_open() {
 			return;
@@ -77,17 +65,6 @@ impl Frame {
 			&& !modal.busy
 		{
 			modal.open.close(window, cx);
-			cx.notify();
-		}
-	}
-
-	pub(crate) fn home_sync_dismissed(&self) -> Option<Moment> {
-		self.sync.home_band_dismissed
-	}
-
-	pub(crate) fn dismiss_home_sync_band(&mut self, cx: &mut Context<Self>) {
-		if self.sync.home_band_dismissed.is_none() {
-			self.sync.home_band_dismissed = Some(Moment::now(cx));
 			cx.notify();
 		}
 	}
@@ -193,7 +170,6 @@ impl Frame {
 							if let Some(modal) = &mut frame.sync.modal {
 								modal.busy = false;
 							}
-							frame.sync.home_band_dismissed = None;
 							frame.feed.update(cx, |feed, cx| feed.reload_sync(cx));
 							update_later(frame.window, cx.entity(), cx, |frame, window, cx| frame.close_sync_dialog(window, cx));
 							let notice = sync_applied_notice(n_extract, n_keep, n_retry);

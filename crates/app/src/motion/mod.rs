@@ -212,7 +212,7 @@ mod tests {
 	#[test]
 	fn the_looks_curves_build() {
 		let moves = quiet::moves();
-		let home = [moves.meter.first, moves.meter.glide, moves.done.check, moves.done.strike, moves.glide, moves.focus, moves.arrive, moves.rise.enter, moves.next.enter];
+		let home = [moves.meter.first, moves.meter.glide, moves.done.check, moves.glide, moves.focus, moves.arrive, moves.rise.enter, moves.next.enter];
 		let frame = [moves.hover.enter, moves.hover.leave, moves.press.down, moves.press.back, moves.page.leave, moves.page.enter, moves.placeholder.reveal, moves.fill, moves.activity.width];
 		for mv in frame.into_iter().chain(home) {
 			if let Curve::Bezier(x1, y1, x2, y2) = mv.curve {

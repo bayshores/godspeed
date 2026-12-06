@@ -79,16 +79,6 @@ impl Frame {
 		let from_space = self.place.shown().space().cloned().or_else(|| self.last_space.clone());
 		if changing {
 			self.lesson_start.clear_error();
-			// Leaving Home lets go of the deadline ticked on its card; Home may be what is moving.
-			if *self.place.shown() == Place::Home {
-				let home = self.home.clone();
-				cx.defer(move |cx| {
-					home.update(cx, |home, cx| {
-						home.ticked = None;
-						cx.notify();
-					});
-				});
-			}
 		}
 		self.arrive(&place, cx);
 		// A page reached before the list has its space open waits for a newer list before it
@@ -146,7 +136,11 @@ impl Frame {
 			Place::Space { page: SpacePage::Files, .. } => self.files.update(cx, |files, _| files.leave()),
 			Place::Space { page: SpacePage::Deadlines, .. } => self.deadlines.update(cx, |deadlines, _| deadlines.leave()),
 			Place::Deadline(_) => self.deadline_detail.update(cx, |detail, _| detail.leave_detail()),
-			Place::Study(_) if !matches!(next, Place::Study(_)) => self.ask_page.update(cx, crate::pages::ask::AskPage::leave_ask),
+			Place::Study(_) | Place::Home | Place::Space { page: SpacePage::Progress, .. }
+				if !matches!(next, Place::Study(_) | Place::Home | Place::Space { page: SpacePage::Progress, .. }) =>
+			{
+				self.ask_page.update(cx, crate::pages::ask::AskPage::leave_ask);
+			}
 			Place::Settings => self.settings.update(cx, crate::pages::settings::SettingsPage::leave_settings),
 			_ => {}
 		}
@@ -164,10 +158,24 @@ impl Frame {
 		});
 		self.leave_previous(place, cx);
 		match place {
+			Place::Home => {
+				self.feed.update(cx, |feed, cx| feed.ensure_agent_models(cx));
+				let saved = self.lesson_draft(&ask_draft_key(None));
+				let picked = self.ask_page.read(cx).space.clone();
+				let space = self.new_chat_space_id(picked.as_ref(), cx).map(SharedString::from);
+				self.ask_page.update(cx, |ask, cx| ask.open_place(None, saved, space, cx));
+			}
 			Place::Space { id, page } => {
 				self.set_active_space(Some(id.clone()), cx);
 				self.progress.update(cx, |progress, _| progress.open(id));
-				if *page == SpacePage::Files {
+				if *page == SpacePage::Progress {
+					self.feed.update(cx, |feed, cx| feed.ensure_agent_models(cx));
+					let saved = self.lesson_draft(&ask_draft_key(None));
+					self.ask_page.update(cx, |ask, cx| {
+						ask.scope_to_space(Some(id.clone()), false, cx);
+						ask.open_place(None, saved, Some(id.clone()), cx);
+					});
+				} else if *page == SpacePage::Files {
 					self.files.update(cx, |files, cx| files.open_space(id, self.window, cx));
 				} else if *page == SpacePage::Deadlines {
 					self.deadlines.update(cx, |deadlines, cx| deadlines.open_space(id, cx));
@@ -343,7 +351,7 @@ impl Frame {
 	) {
 		let key = request.busy_key();
 		let space = request.space_id();
-		let from_study = matches!(self.place.shown(), Place::Study(None));
+		let from_study = matches!(self.place.shown(), Place::Study(None) | Place::Home | Place::Space { page: SpacePage::Progress, .. });
 		if !self.lesson_start.begin(key) {
 			if from_study {
 				self.ask_page.update(cx, |ask, cx| ask.restore_pending_lesson_drafts(cx));
@@ -378,16 +386,6 @@ impl Frame {
 				}
 			},
 		);
-	}
-
-	/// Opens lesson `chat_id` scrolled to answer `tool_call_id`, as "Sure but wrong" on Progress does.
-	pub(crate) fn open_lesson_at(&mut self, chat_id: SharedString, tool_call_id: SharedString, cx: &mut Context<Self>) {
-		if chat_id.is_empty() {
-			self.go(Place::SavedLesson("chat_new".into()), cx);
-			return;
-		}
-		self.go(Place::SavedLesson(chat_id), cx);
-		self.lesson.update(cx, |lesson, cx| lesson.reveal_answer(tool_call_id, cx));
 	}
 
 	fn open_started_lesson(&mut self, space: Option<SharedString>, chat_id: String, initial_prompt: Option<String>, cx: &mut Context<Self>) {

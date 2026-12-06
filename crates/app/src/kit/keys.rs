@@ -6,9 +6,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::base::{ElementExt as _, Selectable};
-use gpui_kit::component::Icon;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, Hsla, KeyBinding, Keystroke, MouseButton, Pixels, Role as A11yRole, SharedString, StyleRefinement, TestSupportExt as _, Toggled, Window, div, point, px};
@@ -591,6 +589,20 @@ pub(crate) fn quiet(page: &str, thing: &str, words: impl Into<SharedString>, cx:
 	Key::new(ctl(page, thing), KeyKind::Quiet).aria_label(words.clone()).h(tokens.size.key).px(px(10.)).child(Words::new(words, Role::Key, tokens.text.one).named(page, thing))
 }
 
+/// A plate key with a plus icon before its words, for actions like "+ Add a deadline".
+pub(crate) fn plain_plus(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	let ink = tokens.text.one;
+	let words: SharedString = words.into();
+	Key::new(ctl(page, thing), KeyKind::Plain)
+		.aria_label(words.clone())
+		.h(tokens.size.key)
+		.px(px(14.))
+		.gap(px(8.))
+		.child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.two))
+		.child(Words::new(words, Role::Key, ink).named(page, thing))
+}
+
 /// A word key that adds something: a pixel plus before its words.
 pub(crate) fn quiet_plus(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let ink = cx.look().tokens.text.one;
@@ -616,6 +628,19 @@ pub(crate) fn main(page: &str, thing: &str, words: impl Into<SharedString>, cx: 
 	Key::new(ctl(page, thing), KeyKind::Main).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.text.on_main).named(page, thing))
 }
 
+/// Large primary tile key (`48 px` high) filled in the space's color with dark `on_space` text.
+pub(crate) fn big_space_main(page: &str, thing: &str, words: impl Into<SharedString>, color_index: usize, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	let fill = tokens.spaces[color_index % tokens.spaces.len()].fill;
+	let words: SharedString = words.into();
+	Key::new(ctl(page, thing), KeyKind::Main)
+		.fill(fill)
+		.aria_label(words.clone())
+		.h(px(48.))
+		.px(px(28.))
+		.child(Words::new(words, Role::Section, tokens.text.on_space).named(page, thing).medium())
+}
+
 /// A big key of `kind`: 48 high with its legend at item size, for a page's
 /// main action and the plate beside it.
 pub(crate) fn big(kind: KeyKind, page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
@@ -638,22 +663,6 @@ pub(crate) fn danger(page: &str, thing: &str, words: impl Into<SharedString>, cx
 pub(crate) fn icon(page: &str, thing: &str, glyph: impl Into<PixelIcon>, tip: &'static str, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	Key::new(ctl(page, thing), KeyKind::Flat).size(tokens.size.bar_key).justify_center().tip(tip).child(glyph.into().color(tokens.text.two))
-}
-
-/// A way to start, on Home and in "Start this space", with a 4 px spot bar on hover.
-pub(crate) fn starter_row(page: &str, thing: &str, (icon, tint): (IconName, Hsla), (name, line): (SharedString, AnyElement), width: Pixels, cx: &App) -> Key {
-	let tokens = &cx.look().tokens;
-	Key::new(ctl(page, thing), KeyKind::Flat)
-		.aria_label(name.clone())
-		.w(width)
-		.min_w_0()
-		.h(tokens.size.starter_row)
-		.px(px(12.))
-		.gap(px(12.))
-		.row_accent(tokens.active_spot)
-		.child(Icon::new(icon).size(px(16.)).flex_none().text_color(tint))
-		.child(div().flex_1().min_w_0().flex().child(Words::new(name, Role::Body, tokens.text.one).named(page, thing).cut()))
-		.child(line)
 }
 
 #[cfg(test)]

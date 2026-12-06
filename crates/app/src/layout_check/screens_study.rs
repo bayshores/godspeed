@@ -317,7 +317,7 @@ fn unified_study_visual_surfaces_pass_at_1440_1100_and_640() {
 				|_| {
 					let mut snap = views::with_data(clock::now_ms());
 					if let Read::Ready(spaces) = &mut snap.spaces {
-						spaces.push(Space { id: "spc_hist".into(), name: "World history".into(), color_index: 4, closed: true, found: Vec::new(), file_count: 0 });
+						spaces.push(Space { id: "spc_hist".into(), name: "World history".into(), color_index: 4, closed: true, found: Vec::new(), file_count: 0, linked_folder: None });
 					}
 					snap
 				},

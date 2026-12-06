@@ -339,6 +339,7 @@ impl LitTargets {
 		false
 	}
 
+	#[cfg(test)]
 	pub(crate) fn is_lit(&self, key: &str, page: &str) -> bool {
 		self.page.as_ref() == page && self.keys.contains(key)
 	}

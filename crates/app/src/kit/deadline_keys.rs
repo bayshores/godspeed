@@ -3,7 +3,7 @@
 
 use gpui_kit::{AnyElement, App, IntoElement as _, Window};
 
-use super::keys::{self, Key};
+use super::keys::Key;
 use super::menu;
 use crate::frame::go_to;
 use crate::pages::home::HomeModel;
@@ -20,10 +20,4 @@ pub(crate) fn to_deadlines(model: &HomeModel, key: Key, window: &mut Window, cx:
 			menu::spaces("add-deadline", key, open, move |id, _, cx| frame.update(cx, |frame, cx| frame.go(deadlines(id), cx)), window, cx)
 		}
 	}
-}
-
-/// Quiet add-deadline key with a plus icon, leading to the space's Deadlines page.
-pub(crate) fn add_deadline(model: &HomeModel, label: &'static str, window: &mut Window, cx: &mut App) -> AnyElement {
-	let key = keys::quiet_plus("home", "add-deadline", label, cx).tip("Add a deadline");
-	to_deadlines(model, key, window, cx)
 }

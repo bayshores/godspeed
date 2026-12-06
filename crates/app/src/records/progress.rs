@@ -1,11 +1,16 @@
 //! A space's progress as Home and its Progress page show it, from the services' progress payload,
 //! with the space's note and notes pages read beside it.
 
+use std::collections::HashMap;
+
 use gpui_kit::SharedString;
+use gs_core::mocks::mock::MockState;
+use gs_core::study::cheat_sheet::{SPACE_SHEET_ID, current_version, space_sheet_key};
 use gs_core::study::progress::{TopicStatus, topic_status};
 use gs_json::Json;
 
 use super::JsonExt;
+use super::files::{SpaceFile, parse_space_file};
 use super::space_study::{Answered, Fact, Level, Note, NotePage, Path, SureButWrong};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -33,7 +38,116 @@ pub(crate) struct SpaceProgress {
 	pub(crate) notes: Vec<NotePage>,
 	/// Number of spaced-repetition review questions currently due in this space (0-3).
 	pub(crate) due_reviews: usize,
+	/// Cheat sheets created or currently being written for this space.
+	pub(crate) made_sheets: Vec<MadeSheet>,
+	/// Mock exams created for this space, newest first.
+	pub(crate) made_mocks: Vec<MadeMock>,
+	/// True when the learner's notes folder is an Obsidian vault.
+	pub(crate) notes_is_obsidian: bool,
+	/// Space files read from the space record for the One Window left Files column.
+	pub(crate) space_files: Vec<SpaceFile>,
 }
+
+/// Summary of one cheat sheet belonging to a space or deadline for the right-column `Made` list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MadeSheet {
+	/// Deadline id, or `"space:<space_id>"` for a space-level sheet.
+	pub(crate) deadline_id: SharedString,
+	pub(crate) title: SharedString,
+	pub(crate) pages: usize,
+	pub(crate) running: bool,
+}
+
+impl MadeSheet {
+	pub(crate) fn from_views(space_id: &str, space_name: &str, cards: &[Json], space_sheet: Option<(&Json, bool)>) -> Vec<Self> {
+		let mut out = Vec::new();
+		if let Some((sheet, running)) = space_sheet {
+			let pages = current_version(sheet).map(|v| v["pages"].items().len()).unwrap_or(0);
+			if pages > 0 || running {
+				let title = if space_name.is_empty() { "Cheat sheet".to_owned() } else { format!("{space_name} cheat sheet") };
+				out.push(Self {
+					deadline_id: SharedString::from(space_sheet_key(space_id)),
+					title: SharedString::from(title),
+					pages,
+					running,
+				});
+			}
+		}
+		for card in cards {
+			let status = card["status"].str_or_empty();
+			let running = status == "making";
+			let pages = card["version"]["pages"].items().len();
+			if !running && pages == 0 {
+				continue;
+			}
+			let Some(deadline_id) = card["deadlineId"].opt_shared() else { continue };
+			let name = card["name"].str_or_empty();
+			let title = if name.is_empty() { "Cheat sheet".to_owned() } else { format!("{name} cheat sheet") };
+			out.push(Self { deadline_id, title: SharedString::from(title), pages, running });
+		}
+		out
+	}
+}
+
+/// Summary of one mock exam belonging to a space for the right-column `Made` list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MadeMock {
+	pub(crate) id: SharedString,
+	pub(crate) deadline_id: Option<SharedString>,
+	pub(crate) n: u32,
+	pub(crate) title: SharedString,
+	pub(crate) solved: usize,
+	pub(crate) total: usize,
+	pub(crate) state: MockState,
+}
+
+impl MadeMock {
+	pub(crate) fn from_summaries(summaries: &[Json], deadline_names: &HashMap<&str, &str>, space_name: &str) -> Vec<Self> {
+		summaries
+			.iter()
+			.filter_map(|item| {
+				let id = item["id"].opt_shared()?;
+				let deadline_id = item["deadlineId"].opt_shared();
+				let n = item["n"].as_f64().map_or(1, |v| v.max(1.) as u32);
+				let total = item["format"]["questions"].as_f64().map_or(0, |v| v.max(0.) as usize);
+				let solved = item["solved"].as_f64().map_or(0, |v| v.max(0.) as usize);
+				let state = parse_mock_state(item["state"].str_or_empty());
+				let base = deadline_id
+					.as_deref()
+					.and_then(|did| deadline_names.get(did).copied())
+					.filter(|name| !name.is_empty())
+					.unwrap_or(if space_name.is_empty() { "Practice" } else { space_name });
+				let title = SharedString::from(format!("{base} mock {n}"));
+				Some(Self { id, deadline_id, n, title, solved, total, state })
+			})
+			.collect()
+	}
+}
+
+fn parse_mock_state(raw: &str) -> MockState {
+	match raw {
+		"writing" => MockState::Writing,
+		"ready" => MockState::Ready,
+		"running" => MockState::Running,
+		"paused" => MockState::Paused,
+		"grading" => MockState::Grading,
+		"graded" => MockState::Graded,
+		_ => MockState::Ready,
+	}
+}
+
+/// Record extras bundled with `SpaceProgress` from the concurrent space read.
+#[derive(Default)]
+pub(crate) struct SpaceProgressExtras {
+	pub(crate) due_reviews: usize,
+	pub(crate) made_sheets: Vec<MadeSheet>,
+	pub(crate) made_mocks: Vec<MadeMock>,
+	pub(crate) notes_is_obsidian: bool,
+	pub(crate) space_files: Vec<SpaceFile>,
+}
+
+/// Parses `SPACE_SHEET_ID` helper re-export so `feed_read` uses one source of truth.
+pub(crate) const SPACE_LEVEL_SHEET_ID: &str = SPACE_SHEET_ID;
 
 /// Earliest unstudied study file in the space (`payload["nextUp"]`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -176,10 +290,16 @@ impl SpaceProgress {
 		let next_up = path["topics"].items().iter().find(|topic| next_id.is_some() && topic["id"].as_str() == next_id).map(|topic| topic["name"].shared());
 		let next_up_file = NextUpFile::from_payload(&payload["nextUp"]);
 		let topics = &payload["topics"];
+		let raw_files = payload["files"].items();
+		let space_files = raw_files
+			.iter()
+			.filter(|f| f["id"].non_empty().is_some() && f["name"].non_empty().is_some())
+			.map(parse_space_file)
+			.collect();
 		SpaceProgress {
 			deadlines: payload["deadlines"].items().iter().map(|deadline| DeadlineProgress::from_payload(deadline, topics)).collect(),
 			counts: StatusCounts { strong: count("strong"), shaky: count("shaky"), weak: count("weak"), untested: count("untested") },
-			files: payload["files"].items().len(),
+			files: raw_files.len(),
 			next_up,
 			next_up_file,
 			lessons: payload["lessons"].items().iter().map(LessonRow::from_payload).collect(),
@@ -192,14 +312,29 @@ impl SpaceProgress {
 			note: None,
 			notes: Vec::new(),
 			due_reviews: 0,
+			made_sheets: Vec::new(),
+			made_mocks: Vec::new(),
+			notes_is_obsidian: false,
+			space_files,
 		}
 	}
 
-	/// With the description and note of `record`, the space's line in the space list, and the pages
-	/// of its `notes` folder listing.
-	pub(crate) fn with_record(self, record: Option<&Json>, notes: Option<&Json>, due_reviews: usize) -> SpaceProgress {
+	/// With the description and note of `record`, the space's line in the space list, the pages
+	/// of its `notes` folder listing, and its concurrent `extras` (made sheets, mocks, files).
+	pub(crate) fn with_record(self, record: Option<&Json>, notes: Option<&Json>, extras: SpaceProgressExtras) -> SpaceProgress {
 		let description = record.and_then(|record| record["description"].as_str()).filter(|words| !words.trim().is_empty()).map(|words| words.to_owned().into());
-		SpaceProgress { description, note: record.and_then(Note::of), notes: notes.map(NotePage::list).unwrap_or_default(), due_reviews, ..self }
+		let space_files = if extras.space_files.is_empty() { self.space_files } else { extras.space_files };
+		SpaceProgress {
+			description,
+			note: record.and_then(Note::of),
+			notes: notes.map(NotePage::list).unwrap_or_default(),
+			due_reviews: extras.due_reviews,
+			made_sheets: extras.made_sheets,
+			made_mocks: extras.made_mocks,
+			notes_is_obsidian: extras.notes_is_obsidian,
+			space_files,
+			..self
+		}
 	}
 }
 
@@ -284,5 +419,33 @@ mod tests {
 	#[test]
 	fn an_empty_payload_reads_as_nothing_yet() {
 		assert_eq!(SpaceProgress::from_payload(&json!({})), SpaceProgress::default());
+	}
+
+	#[test]
+	fn made_sheets_and_mocks_parse_empty_and_populated_views() {
+		assert!(MadeSheet::from_views("spc_1", "Prob", &[], None).is_empty());
+		let cards = vec![
+			json!({ "deadlineId": "dl_mid", "name": "Midterm 2", "status": "made", "version": { "n": 2, "pages": [{ "widthPt": 612, "heightPt": 792 }, { "widthPt": 612, "heightPt": 792 }] } }),
+			json!({ "deadlineId": "dl_none", "name": "Quiz 4", "status": "none", "version": null }),
+			json!({ "deadlineId": "dl_run", "name": "Final", "status": "making", "version": null }),
+		];
+		let sheets = MadeSheet::from_views("spc_1", "Probability", &cards, None);
+		assert_eq!(sheets.len(), 2);
+		assert_eq!((sheets[0].deadline_id.as_ref(), sheets[0].title.as_ref(), sheets[0].pages, sheets[0].running), ("dl_mid", "Midterm 2 cheat sheet", 2, false));
+		assert_eq!((sheets[1].deadline_id.as_ref(), sheets[1].title.as_ref(), sheets[1].pages, sheets[1].running), ("dl_run", "Final cheat sheet", 0, true));
+
+		let mut names = HashMap::new();
+		names.insert("dl_mid", "Midterm 2");
+		let mocks = MadeMock::from_summaries(
+			&[
+				json!({ "id": "m1", "deadlineId": "dl_mid", "n": 1, "state": "graded", "solved": 6, "format": { "questions": 8 } }),
+				json!({ "id": "m2", "n": 2, "state": "running", "format": { "questions": 5 } }),
+			],
+			&names,
+			"Probability",
+		);
+		assert_eq!(mocks.len(), 2);
+		assert_eq!((mocks[0].title.as_ref(), mocks[0].solved, mocks[0].total, mocks[0].state), ("Midterm 2 mock 1", 6, 8, MockState::Graded));
+		assert_eq!((mocks[1].title.as_ref(), mocks[1].deadline_id.as_deref(), mocks[1].state), ("Probability mock 2", None, MockState::Running));
 	}
 }

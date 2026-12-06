@@ -300,15 +300,16 @@ fn scroll_perf_baseline() {
 	let pictures = std::env::var_os(GS_LAYOUT_PICTURES).is_some();
 	let mut results = Vec::with_capacity(4);
 
-	// 1. Space Progress (578 facts, 17 lessons, 8 notes, confidence bars, deadlines).
+	// 1. Space Progress (expanded sessions list inside the One Window middle sheet).
 	{
 		let (mut cx, window, _frame) = open_in(size(px(WIDE), px(HEIGHT)), move |_| heavy_progress_snapshot(now_ms), Place::Space { id: FULL.into(), page: SpacePage::Progress });
-		let stats = measure_scroll(&mut cx, window, "Progress (578 facts)", "reg:scroll:progress:", "reg:progress:content");
+		if cx.update_window(window, |_, w, _| w.try_find(crate::kit::ctl("progress", "all-sessions")).is_some()).unwrap() {
+			super::click_and_settle(&mut cx, window, crate::kit::ctl("progress", "all-sessions"));
+		}
+		let stats = measure_scroll(&mut cx, window, "Progress (17 sessions)", "reg:scroll:ow-progress-middle", "txt:progress:headline");
 		if pictures {
 			headless::picture(&mut cx, window, "scroll-perf-progress");
 		}
-		// With the compact 5-row Lessons preview, all 578 fact squares and the confidence bars
-		// enter the 900 px viewport simultaneously during the 400 px scroll.
 		results.push((stats, PerfBudget { max_quads: 1100, max_elements: 250, max_avg_ms: 25.0 }));
 	}
 
@@ -328,10 +329,13 @@ fn scroll_perf_baseline() {
 		results.push((stats, PerfBudget { max_quads: 500, max_elements: 450, max_avg_ms: 35.0 }));
 	}
 
-	// 3. Home (control baseline).
+	// 3. Home (control baseline, expanded sessions list inside the One Window middle sheet).
 	{
-		let (mut cx, window, _frame) = open_in(size(px(WIDE), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Home);
-		let stats = measure_scroll(&mut cx, window, "Home (control)", "reg:scroll:home:", "reg:home:band");
+		let (mut cx, window, _frame) = open_in(size(px(WIDE), px(HEIGHT)), move |_| heavy_progress_snapshot(now_ms), Place::Home);
+		if cx.update_window(window, |_, w, _| w.try_find(crate::kit::ctl("home", "all-sessions")).is_some()).unwrap() {
+			super::click_and_settle(&mut cx, window, crate::kit::ctl("home", "all-sessions"));
+		}
+		let stats = measure_scroll(&mut cx, window, "Home (control)", "reg:scroll:ow-home-middle", "txt:home:headline");
 		results.push((stats, PerfBudget { max_quads: 500, max_elements: 250, max_avg_ms: 15.0 }));
 	}
 

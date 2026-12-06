@@ -1,15 +1,11 @@
-//! What the learner ticked while its save is out: deadlines marked done or undone or moved to
-//! another day, and outlines answered. Each tick is laid over every read of the deadlines until a read begun after its save
+//! What the learner ticked while its save is out: deadlines marked done or undone, and outlines
+//! answered. Each tick is laid over every read of the deadlines until a read begun after its save
 //! answered lands, which holds it by then. A save that fails takes its tick back and leaves the
-//! words that say so. A deadline's tick also keeps the moment its move starts from, which every
-//! page that draws the deadline reads.
+//! words that say so.
 
 use gpui_kit::SharedString;
 
-use gs_core::contracts::space::due_at;
-
 use super::deadlines::Deadlines;
-use crate::motion::moment::Moment;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Ticks {
@@ -19,8 +15,6 @@ pub(crate) struct Ticks {
 	waved: Vec<(SharedString, Laid)>,
 	/// Overdue deadlines answered "Not yet", by deadline id, while laid over the reads.
 	not_yet: Vec<(SharedString, Laid)>,
-	/// Deadlines moved to another day (YYYY-MM-DD), by deadline id, while laid over the reads.
-	moved: Vec<(SharedString, String, Laid)>,
 	/// The last save that failed: the deadline's id or the outline's key, and what the page says.
 	failure: Option<(SharedString, SharedString)>,
 }
@@ -30,7 +24,6 @@ struct Tick {
 	id: SharedString,
 	/// Done at this time, or back to open.
 	done_at: Option<i64>,
-	moment: Moment,
 	laid: Laid,
 }
 
@@ -46,15 +39,15 @@ enum Laid {
 }
 
 impl Ticks {
-	/// Ticks the deadline `id` done at `done_at`, or with none open again, at `moment`. False while
-	/// the save of its last tick is still out, so a second press sends nothing.
-	pub(crate) fn set_done(&mut self, id: &SharedString, done_at: Option<i64>, moment: Moment) -> bool {
+	/// Ticks the deadline `id` done at `done_at`, or with none open again. False while the save of
+	/// its last tick is still out, so a second press sends nothing.
+	pub(crate) fn set_done(&mut self, id: &SharedString, done_at: Option<i64>) -> bool {
 		if self.deadlines.iter().any(|tick| tick.id == *id && tick.laid == Laid::Saving) {
 			return false;
 		}
 		self.failure = None;
 		self.deadlines.retain(|tick| tick.id != *id);
-		self.deadlines.push(Tick { id: id.clone(), done_at, moment, laid: Laid::Saving });
+		self.deadlines.push(Tick { id: id.clone(), done_at, laid: Laid::Saving });
 		true
 	}
 
@@ -79,26 +72,13 @@ impl Ticks {
 		true
 	}
 
-	/// The deadline `id` moved to `day`, keeping its time. False while the save of its last move
-	/// is still out.
-	pub(crate) fn move_to(&mut self, id: &SharedString, day: &str) -> bool {
-		if self.moved.iter().any(|(moved, _, laid)| moved == id && *laid == Laid::Saving) {
-			return false;
-		}
-		self.failure = None;
-		self.moved.retain(|(moved, _, _)| moved != id);
-		self.moved.push((id.clone(), day.to_owned(), Laid::Saving));
-		true
-	}
-
 	/// The save of the tick of `id` (a deadline's id or an outline's key) answered once `reads`
 	/// reads had begun.
 	pub(crate) fn saved(&mut self, id: &str, reads: u64) {
 		let lays = self.deadlines.iter_mut().filter(|tick| tick.id == id).map(|tick| &mut tick.laid);
 		let waved = self.waved.iter_mut().filter(|(key, _)| key == id).map(|(_, laid)| laid);
 		let not_yet = self.not_yet.iter_mut().filter(|(key, _)| key == id).map(|(_, laid)| laid);
-		let moved = self.moved.iter_mut().filter(|(key, _, _)| key == id).map(|(_, _, laid)| laid);
-		for laid in lays.chain(waved).chain(not_yet).chain(moved) {
+		for laid in lays.chain(waved).chain(not_yet) {
 			*laid = Laid::Saved(reads);
 		}
 	}
@@ -108,7 +88,6 @@ impl Ticks {
 		self.deadlines.retain(|tick| tick.id != *id);
 		self.waved.retain(|(key, _)| key != id);
 		self.not_yet.retain(|(key, _)| key != id);
-		self.moved.retain(|(key, _, _)| key != id);
 		self.failure = Some((id.clone(), words));
 	}
 
@@ -121,12 +100,6 @@ impl Ticks {
 		}
 		self.waved.retain(|(_, laid)| !held(*laid));
 		self.not_yet.retain(|(_, laid)| !held(*laid));
-		self.moved.retain(|(_, _, laid)| !held(*laid));
-	}
-
-	/// When the deadline `id` was last marked done or undone.
-	pub(crate) fn moment(&self, id: &str) -> Option<Moment> {
-		self.deadlines.iter().find(|tick| tick.id == id).map(|tick| tick.moment)
 	}
 
 	/// Takes the last save failure so the frame can raise a notice for it once.
@@ -145,12 +118,6 @@ impl Ticks {
 				let mut moved = from.remove(at);
 				moved.done_at = tick.done_at;
 				to.push(moved);
-			}
-		}
-		for (id, day, _) in &self.moved {
-			for deadline in lists.open.iter_mut().chain(lists.done_today.iter_mut()).filter(|deadline| deadline.id == *id) {
-				deadline.date.clone_from(day);
-				deadline.due_ms = due_at(&gs_json::json!({ "date": day, "time": deadline.time }));
 			}
 		}
 		// A day with no due time sorts last, as the services sort it.
@@ -181,68 +148,42 @@ mod tests {
 		list.iter().map(|deadline| deadline.id.as_ref()).collect()
 	}
 
-	#[gpui_kit::test]
-	fn a_tick_moves_a_deadline_to_done_today_and_undo_puts_it_back_in_its_place(cx: &mut gpui_kit::TestAppContext) {
-		let moment = cx.update(|cx| Moment::now(cx));
+	#[test]
+	fn a_tick_moves_a_deadline_to_done_today_and_undo_puts_it_back_in_its_place() {
 		let mut ticks = Ticks::default();
-		assert!(ticks.set_done(&"a".into(), Some(7), moment));
-		assert!(!ticks.set_done(&"a".into(), None, moment), "a second press while the save is out sends nothing");
+		assert!(ticks.set_done(&"a".into(), Some(7)));
+		assert!(!ticks.set_done(&"a".into(), None), "a second press while the save is out sends nothing");
 		let lists = ticks.over(&read());
 		assert_eq!((ids(&lists.open), ids(&lists.done_today)), (vec!["b", "c"], vec!["d", "a"]));
 		assert_eq!(lists.done_today[1].done_at, Some(7), "the tick keeps its time");
-		assert!(ticks.moment("a").is_some() && ticks.moment("b").is_none(), "and the moment its move starts from");
 		ticks.saved("a", 0);
-		assert!(ticks.set_done(&"a".into(), None, moment));
-		assert!(ticks.set_done(&"d".into(), None, moment));
+		assert!(ticks.set_done(&"a".into(), None));
+		assert!(ticks.set_done(&"d".into(), None));
 		let lists = ticks.over(&read());
 		assert_eq!((ids(&lists.open), ids(&lists.done_today)), (vec!["a", "d", "b", "c"], vec![]));
 	}
 
 	#[test]
-	fn a_move_takes_a_deadline_to_its_new_day_keeping_its_time_until_a_read_holds_it() {
+	fn a_tick_stays_laid_until_a_read_begun_after_its_save_lands() {
 		let mut ticks = Ticks::default();
-		let open = [json!({ "id": "a", "date": "2026-12-01", "time": "19:00" }), json!({ "id": "b", "date": "2026-12-03" })];
-		let read = Deadlines::from_lists(&open, &[], &[]);
-		assert!(ticks.move_to(&"a".into(), "2026-12-05"));
-		assert!(!ticks.move_to(&"a".into(), "2026-12-06"), "a second drop while the save is out sends nothing");
-		let lists = ticks.over(&read);
-		assert_eq!(ids(&lists.open), vec!["b", "a"], "the moved deadline sorts by its new day");
-		let moved = &lists.open[1];
-		assert_eq!((moved.date.as_str(), moved.time.as_deref()), ("2026-12-05", Some("19:00")));
-		assert_eq!(moved.due_ms, gs_base::time::parse_date("2026-12-05T19:00"));
-		ticks.saved("a", 2);
-		ticks.settle(3);
-		assert_eq!(ticks.over(&read).open[0].date, "2026-12-01", "a read begun after the save holds the move, so the read is shown as it is");
-		ticks.move_to(&"b".into(), "2026-12-04");
-		ticks.failed(&"b".into(), "Couldn't move it. Try again.".into());
-		assert_eq!(ticks.over(&read).open[1].date, "2026-12-03", "a failed move is taken back");
-	}
-
-	#[gpui_kit::test]
-	fn a_tick_stays_laid_until_a_read_begun_after_its_save_lands(cx: &mut gpui_kit::TestAppContext) {
-		let moment = cx.update(|cx| Moment::now(cx));
-		let mut ticks = Ticks::default();
-		ticks.set_done(&"a".into(), Some(7), moment);
+		ticks.set_done(&"a".into(), Some(7));
 		ticks.saved("a", 3);
 		ticks.settle(3);
 		assert_eq!(ids(&ticks.over(&read()).done_today), vec!["d", "a"], "a read begun before the save answered does not hold it");
 		ticks.settle(4);
 		assert_eq!(ids(&ticks.over(&read()).done_today), vec!["d"], "a later read holds it, so the read is shown as it is");
-		assert!(ticks.moment("a").is_some(), "the moment stays for the move");
 	}
 
-	#[gpui_kit::test]
-	fn a_failed_save_takes_the_tick_back_and_says_so_until_the_next_tick(cx: &mut gpui_kit::TestAppContext) {
-		let moment = cx.update(|cx| Moment::now(cx));
+	#[test]
+	fn a_failed_save_takes_the_tick_back_and_says_so_until_the_next_tick() {
 		let mut ticks = Ticks::default();
-		ticks.set_done(&"a".into(), Some(7), moment);
+		ticks.set_done(&"a".into(), Some(7));
 		ticks.failed(&"a".into(), "Couldn't mark it done. Try again.".into());
 		assert_eq!(ids(&ticks.over(&read()).open), vec!["a", "b", "c"]);
-		assert!(ticks.moment("a").is_none(), "no move plays for a tick taken back");
 		assert_eq!(ticks.take_failure().map(|(_, words)| words).as_deref(), Some("Couldn't mark it done. Try again."));
 		assert!(ticks.take_failure().is_none());
 		ticks.failed(&"a".into(), "Couldn't mark it done. Try again.".into());
-		ticks.set_done(&"b".into(), Some(8), moment);
+		ticks.set_done(&"b".into(), Some(8));
 		assert!(ticks.take_failure().is_none());
 	}
 

@@ -7,13 +7,13 @@ mod activity;
 mod appearance;
 mod check_offer;
 mod corner;
-mod deadline_move;
 mod first_run;
 mod follow;
 mod keys;
 mod magnify;
 mod menu_row;
 mod moves;
+mod one_window;
 mod pages;
 mod saved;
 mod popups;
@@ -21,7 +21,6 @@ mod sound;
 mod sync_modal;
 pub(crate) mod window;
 
-pub(crate) use deadline_move::move_deadline;
 pub(crate) use saved::keep_later;
 
 use std::cell::Cell;
@@ -271,8 +270,8 @@ impl Frame {
 		let _feed = Frame::watch(&feed, cx);
 		let _activation = cx.observe_window_activation(window, Frame::window_switched);
 		let this = cx.weak_entity();
-		let home = cx.new(|_| HomePage::new(this.clone()));
-		let progress = cx.new(|_| ProgressPage::new(this.clone(), app.clone()));
+		let home = cx.new(|_| HomePage::new());
+		let progress = cx.new(|cx| ProgressPage::new(window, cx));
 		let lesson = cx.new(|cx| LessonPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
 		let ask_page = cx.new(|cx| AskPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
 		let files = cx.new(|cx| FilesPage::new(this.clone(), app.clone(), window, cx));
@@ -387,7 +386,6 @@ impl Frame {
 			if let Some((space_color, words)) = feed.update(cx, |feed, _| feed.take_tick_failure()) {
 				frame.notify_notice(NoticeSpec { space_color, words, error: true, undo: None }, cx);
 			}
-			frame.progress.update(cx, |progress, cx| progress.reconcile_feed(&feed, cx));
 			if let Some(pending) = frame.pending_space.clone()
 				&& frame.space_is_open(&pending, cx)
 			{
@@ -424,11 +422,6 @@ impl Frame {
 
 	pub(crate) fn feed(&self) -> &Entity<Feed> {
 		&self.feed
-	}
-
-	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn home(&self) -> &Entity<HomePage> {
-		&self.home
 	}
 
 	#[cfg(all(test, target_os = "macos"))]
@@ -493,14 +486,6 @@ impl Frame {
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn settings(&self) -> &Entity<SettingsPage> {
 		&self.settings
-	}
-
-	/// Toggles the global Quick File Tree drawer (`⌘B` or head File Tree icon).
-	pub(crate) fn toggle_file_tree(&mut self, cx: &mut Context<Self>) {
-		let fallback = self.feed.read(cx).data().spaces.ready().and_then(|spaces| spaces.iter().find(|s| !s.closed).map(|s| s.id.clone()));
-		let default_space = self.active_space(cx).or(fallback);
-		self.file_tree.update(cx, |drawer, cx| drawer.toggle(default_space, cx));
-		cx.notify();
 	}
 
 	fn watch_bar(bar: &Entity<LessonBar>, cx: &mut Context<Self>) -> Vec<Subscription> {
@@ -643,10 +628,6 @@ impl Render for Frame {
 		let activity_live = if activity_visible { self.activity_panel_model(cx) } else { ActivityPanelModel::default() };
 		let follow_slip = self.follow_slip_model(cx);
 		let teacher_popover = self.teacher_popover_model(teacher.clone(), cx);
-		let (sync_attention, sync_has_error, sync_open) = {
-			let f = self.feed.read(cx);
-			(f.sync_attention(), f.sync_has_error(), self.sync_dialog_open())
-		};
 		let parts = FrameParts {
 			frame: frame.clone(),
 			place: self.place.shown().clone(),
@@ -670,10 +651,9 @@ impl Render for Frame {
 			page_bounds: self.page_bounds.clone(),
 			sounds_on: self.audio.sounds_on(),
 			noise_playing: self.audio.noise_playing(),
-			sync_attention,
-			sync_has_error,
-			sync_open,
 			file_tree: self.file_tree.clone(),
+			space_files_open: self.progress.read(cx).files_col_open,
+			space_has_files: self.active_space_has_files(cx),
 			file_tree_width,
 			bar_page: match self.place.shown() {
 				Place::Space { page: crate::pages::SpacePage::Files, .. } => Some(BarPage::Files(self.files.clone())),

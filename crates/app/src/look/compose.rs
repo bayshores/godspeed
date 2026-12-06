@@ -191,14 +191,12 @@ pub(crate) struct FrameParts {
 	pub(crate) sounds_on: bool,
 	/// Whether procedural brown Noise is currently playing.
 	pub(crate) noise_playing: bool,
-	/// Total file-sync items needing attention across all open spaces.
-	pub(crate) sync_attention: usize,
-	/// Whether any open space has a folder problem or failed file read.
-	pub(crate) sync_has_error: bool,
-	/// Whether the global Sync files dialog is currently open.
-	pub(crate) sync_open: bool,
 	/// Global Quick File Tree drawer entity (`⌘B`).
 	pub(crate) file_tree: Entity<FileTreeDrawerPage>,
+	/// Whether the One Window Space left `Files` column is open (`Files ⌘B`).
+	pub(crate) space_files_open: bool,
+	/// Whether the active Space has a linked folder or files (determines `Files ⌘B` vs `Add a folder`).
+	pub(crate) space_has_files: bool,
 	/// The page that puts words in the top bar (Find and its keys), when one is shown.
 	pub(crate) bar_page: Option<BarPage>,
 	/// Saved Quick File Tree drawer width when resized; `None` uses default.

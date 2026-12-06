@@ -10,7 +10,7 @@ use std::sync::{Arc, LazyLock};
 use gpui_kit::base::{ElementExt as _, SelectableText};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyView, App, Bounds, Context, Div, ElementId, Font, FontFeatures, FontStyle, Hsla, Pixels, ShapedLine, SharedString, TestSupportExt as _, TextRun, Window, div, font, point, px, relative};
+use gpui_kit::{AnyElement, AnyView, App, Bounds, Context, Div, ElementId, Font, FontFeatures, FontStyle, Hsla, Pixels, ShapedLine, SharedString, TestSupportExt as _, TextRun, Window, div, font, point, px};
 
 use crate::look::ActiveLook as _;
 use crate::look::tokens::{Tokens, TypeRole, TypeScale};
@@ -139,7 +139,6 @@ pub(crate) struct Words {
 	/// `<page>:<thing>` for its test id.
 	name: Option<String>,
 	fit: Fit,
-	struck: bool,
 	/// In the role's face at medium weight.
 	medium: bool,
 	/// Explicit slant override: `Some(true)` forces italic, `Some(false)` forces upright, `None`
@@ -171,7 +170,7 @@ enum Fit {
 
 impl Words {
 	pub(crate) fn new(text: impl Into<SharedString>, role: Role, color: Hsla) -> Words {
-		Words { text: text.into(), role, color, name: None, fit: Fit::Own, struck: false, medium: false, slant: None, selectable: false, fixed: false, tip_place: TipPlace::Default, no_tip: false }
+		Words { text: text.into(), role, color, name: None, fit: Fit::Own, medium: false, slant: None, selectable: false, fixed: false, tip_place: TipPlace::Default, no_tip: false }
 	}
 
 	pub(crate) fn named(mut self, page: &str, thing: &str) -> Words {
@@ -194,12 +193,6 @@ impl Words {
 	/// Wrapped onto at most `lines` lines, and cut with an ellipsis only on the last.
 	pub(crate) fn clamped(mut self, lines: usize) -> Words {
 		self.fit = Fit::Clamped(lines);
-		self
-	}
-
-	/// Struck through, as a done thing's name.
-	pub(crate) fn struck(mut self) -> Words {
-		self.struck = true;
 		self
 	}
 
@@ -251,17 +244,6 @@ impl Words {
 	}
 }
 
-/// A name striking through, left to right: `rest` is drawn struck once `strike` is 1, and while
-/// it runs `copy`, laid out as the name, shows struck up to `strike` of its width.
-pub(crate) fn striking(rest: Words, copy: Words, strike: f32) -> Div {
-	let rest = if strike >= 1. { rest.struck() } else { rest };
-	let running = (strike > 0.01 && strike < 1.).then(|| {
-		let copy = div().absolute().top_0().left_0().w(relative(1. / strike)).child(copy.struck());
-		div().absolute().top_0().left_0().bottom_0().w(relative(strike)).overflow_hidden().child(copy)
-	});
-	div().relative().min_w_0().child(rest).children(running)
-}
-
 /// A box whose text is in `role` and `color`, for text another element draws: the teacher's
 /// text, a line with math in it, the wait's sweeping sentence.
 pub(crate) fn in_role(role: Role, color: Hsla, cx: &App) -> Div {
@@ -294,6 +276,7 @@ pub(crate) fn shape_single_line(text: &str, font_size: Pixels, font: Font, color
 }
 
 /// How wide `text` is on one line in `role`, for a layout that must know before it places it.
+#[cfg(test)]
 pub(crate) fn width_of(text: &str, role: Role, window: &Window, cx: &App) -> Pixels {
 	line_width(text, role, false, false, window, cx)
 }
@@ -400,7 +383,6 @@ impl RenderOnce for Words {
 			Fit::Wraps => line.whitespace_normal().w_full(),
 			Fit::Clamped(lines) => line.whitespace_normal().w_full().line_clamp(lines).text_ellipsis(),
 		};
-		let line = if self.struck { line.line_through() } else { line };
 		let line = if italic { line.italic() } else { line };
 		let kind = if matches!(self.fit, Fit::Cut | Fit::Clamped(_)) { "cut" } else { "txt" };
 		let full = self.text.clone();

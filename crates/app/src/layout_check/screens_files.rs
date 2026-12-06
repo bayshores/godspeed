@@ -365,7 +365,7 @@ fn check_folders_split_preview_across_widths() {
 fn check_quick_file_tree_drawer_across_widths() {
 	let now_ms = clock::now_ms();
 	for (window_width, _) in WIDTHS {
-		let (mut cx, window, frame) = open_in(size(px(window_width), px(HEIGHT)), |_| views::with_data(now_ms), Place::Space { id: SPACE_ID.into(), page: SpacePage::Progress });
+		let (mut cx, window, frame) = open_in(size(px(window_width), px(HEIGHT)), |_| views::with_data(now_ms), Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph });
 		let drawer = cx.update(|cx| frame.read(cx).file_tree().clone());
 		cx.update(|cx| {
 			drawer.update(cx, |d, cx| {
@@ -487,11 +487,11 @@ fn the_files_tab_is_marked_new_until_its_page_is_seen() {
 		}
 		data
 	};
-	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), with_found, Place::Space { id: SPACE_ID.into(), page: SpacePage::Progress });
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), with_found, Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph });
 	settle(&mut cx, window);
 	let new_mark = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:head:tab-files-new".into())).is_some()).unwrap();
 	assert!(new_mark(&mut cx), "the Files tab is not marked new for a file a scan just found");
-	for page in [SpacePage::Files, SpacePage::Progress] {
+	for page in [SpacePage::Files, SpacePage::Graph] {
 		cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: SPACE_ID.into(), page }, cx)));
 		settle(&mut cx, window);
 		assert!(!new_mark(&mut cx), "the Files tab is still marked new on {} after its page was seen", page.name());
@@ -794,47 +794,8 @@ fn top_bar_sync_and_files_tooltips_open_below_bar_and_files_clicks_toggle_drawer
 	use crate::frame::window::take_window_moves;
 
 	let now_ms = clock::now_ms();
-	let cases = [
-		ZoomCase { label: "sync-tip-dark-100", bg: None, text_size: 1.0, pic: None },
-		ZoomCase { label: "sync-tip-dark-118", bg: None, text_size: 1.18, pic: Some("sync-tip-fixed-dark-118") },
-		ZoomCase { label: "sync-tip-paper-118", bg: Some(PAPER_HEX), text_size: 1.18, pic: Some("sync-tip-fixed-paper-118") },
-	];
-	for case in cases {
-		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(now_ms), Place::Home);
-		cx.update(|cx| apply_zoom_view(&frame, case.bg, case.text_size, cx));
-		settle(&mut cx, window);
-		let (bar_bounds, sync_bounds, zoom_bounds) = cx
-			.update_window(window, |_, window, _| {
-				(
-					window.find(reg("top-bar")).bounds(),
-					window.find(ctl("head", "sync-files")).bounds(),
-					window.try_find(ctl("head", "zoom")).map(|e| e.bounds()),
-				)
-			})
-			.unwrap();
-		cx.update_window(window, |_, window, cx| {
-			window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: sync_bounds.center(), ..Default::default() }), cx);
-		})
-		.unwrap();
-		cx.background_executor.advance_clock(Duration::from_secs(2));
-		cx.run_until_parked();
-		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-
-		let tip = cx
-			.update_window(window, |_, window, _| window.try_find(ElementId::Name("bar-tip:card".into())).map(|e| e.bounds()))
-			.unwrap()
-			.unwrap_or_else(|| panic!("{}: hovering Sync showed no anchored bar-tip:card tooltip", case.label));
-		assert!(tip.top() >= bar_bounds.bottom(), "{}: Sync tooltip {tip:?} overlapped top bar {bar_bounds:?}", case.label);
-		if let Some(zoom) = zoom_bounds {
-			assert!(!tip.intersects(&zoom), "{}: Sync tooltip {tip:?} overlapped zoom chip {zoom:?}", case.label);
-		}
-		assert!(tip.left() >= px(0.) && tip.right() <= px(1440.), "{}: Sync tooltip {tip:?} escaped viewport", case.label);
-		if let Some(pic_name) = case.pic {
-			let _ = headless::picture(&mut cx, window, pic_name);
-		}
-	}
-
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(now_ms), Place::Home);
+	let graph_place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(now_ms), graph_place);
 	cx.update(|cx| apply_zoom_view(&frame, None, 1.18, cx));
 	settle(&mut cx, window);
 	let click_at = |cx: &mut HeadlessAppContext, pos: gpui_kit::Point<gpui_kit::Pixels>| -> usize {
@@ -900,12 +861,10 @@ fn home_layout_has_zero_clipping_at_118_and_125_zoom_with_drawer_open_and_closed
 		("1280-125-drawer", 1280., 800., 1.25, true),
 	];
 	let check_ids = [
-		ctl("home", "starter-deadline"),
-		ctl("home", "starter-deadline-date"),
+		ctl("home", "continue"),
 		ctl("home", "add-deadline"),
-		ctl("home", "space-spc_prob-files"),
-		ctl("home", "space-spc_es-files"),
-		reg("home:spaces"),
+		ctl("home", "space-spc_prob"),
+		ctl("home", "space-spc_span"),
 	];
 	for (label, w, h, zoom, drawer_open) in setups {
 		let (mut cx, window, frame) = open_in(size(px(w), px(h)), |_| views::with_data(now_ms), Place::Home);

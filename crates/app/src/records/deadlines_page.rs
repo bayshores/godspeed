@@ -418,21 +418,6 @@ pub(crate) fn create_mock_now(app: &Arc<gs_services::App>, space_id: &str, deadl
 	create_mock(app, space_id, Some(deadline_id), &q, m.as_ref()).map_err(stop_text)
 }
 
-/// Creates a space-level mock exam with no deadline, returning its id.
-pub(crate) fn create_space_mock_now(app: &Arc<gs_services::App>, space_id: &str, questions: i64, minutes: Option<i64>) -> Result<String, String> {
-	let q = json!(questions);
-	let m = minutes.map(|v| json!(v));
-	create_mock(app, space_id, None, &q, m.as_ref()).map_err(stop_text)
-}
-
-/// Returns the newest unfinished space-level mock id (with no deadline), if any.
-pub(crate) fn open_space_mock_id(app: &Arc<gs_services::App>, space_id: &str) -> Option<String> {
-	let list = list_mocks(app, space_id, None).ok()?;
-	list.into_iter()
-		.find(|m| m["deadlineId"].is_null() && m["state"].as_str() != Some("graded"))
-		.and_then(|m| m["id"].as_str().map(str::to_owned))
-}
-
 /// Removes one mock exam from `space_id`.
 pub(crate) fn delete_mock_now(app: &Arc<gs_services::App>, space_id: &str, mock_id: &str) -> Result<(), String> {
 	delete_mock(app, space_id, mock_id).map_err(stop_text)

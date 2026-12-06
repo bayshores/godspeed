@@ -22,7 +22,7 @@ use gs_base::clock;
 
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{LESSON_ARMS, LESSON_STATES, LessonShows, lesson_screen, lesson_screens};
-use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_activity, screens_approvals, screens_ask, screens_calc, screens_cheat_sheet, screens_deadlines, screens_diagrams, screens_fields, screens_files, screens_first_run, screens_graph, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_os_menus, screens_plugins_demos, screens_popups, screens_questions, screens_reading, screens_settings, screens_settings_agent, screens_sound, screens_space_dialogs, screens_state, screens_study, screens_sync, settle, shortcuts, tab_order, teacher_key, views};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, predicted_page, progress_views, screens_activity, screens_approvals, screens_ask, screens_calc, screens_cheat_sheet, screens_deadlines, screens_diagrams, screens_fields, screens_files, screens_first_run, screens_graph, screens_home_live, screens_lesson_layout, screens_lesson_panels, screens_live_lesson, screens_mock, screens_one_window, screens_os_menus, screens_plugins_demos, screens_popups, screens_questions, screens_reading, screens_settings, screens_settings_agent, screens_sound, screens_space_dialogs, screens_state, screens_study, screens_sync, settle, shortcuts, tab_order, teacher_key, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::look::ActiveLook as _;
@@ -96,6 +96,7 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 	("lesson-panels:all", screens_lesson_panels::lesson_panels_head_more_and_docks_pass_at_all_four_widths),
 	("live-lesson:all", screens_live_lesson::live_lesson_turn_stream_approvals_stop_and_exit_work_end_to_end),
 	("mock:all", screens_mock::mock_screens_and_live_flows_pass_at_all_four_widths),
+	("one-window:all", screens_one_window::one_window_phase_1_screens_zoom_and_motion_pass_and_capture_shots),
 	("os-menus:all", screens_os_menus::os_menu_actions_route_places_zoom_and_about_dialog_cleanly),
 	("plugins-demos:all", screens_plugins_demos::plugins_and_demos_pass_at_all_four_widths),
 	("popups:all", screens_popups::all_popups_pass_layout_at_the_four_widths),
@@ -290,9 +291,9 @@ fn check_shard(shard: usize) {
 
 fn now_screen_name(now: &Now) -> &'static str {
 	match now {
-		Now::Deadline(_) => "progress",
+		Now::Deadline => "progress",
 		Now::Path(_) => "progress-path",
-		Now::Topic { .. } => "progress-no-facts-studied",
+		Now::Topic => "progress-no-facts-studied",
 		Now::NoTopic => "progress-no-topics",
 		Now::AllPast => "progress-all-past",
 	}
@@ -370,7 +371,10 @@ fn every_screen_in_the_list_is_named_once_and_covers_its_states() {
 		let got = cx.update(|cx| {
 			let feed = frame.read(cx).feed().read(cx);
 			let progress = frame.read(cx).progress().clone();
-			let model = crate::pages::progress::ProgressModel::new(feed, &space.into(), now_ms, (frame.clone(), progress), cx);
+			let space_id = gpui_kit::SharedString::from(space);
+			let start = crate::records::lesson_start::LessonStartState::default();
+			let ask_model = std::rc::Rc::new(crate::pages::ask::AskModel::new(feed, frame.clone(), frame.read(cx).ask_page().clone(), Some(&space_id), &start, now_ms, cx));
+			let model = crate::pages::progress::ProgressModel::new(feed, &space_id, now_ms, (frame.clone(), progress), ask_model, None, cx);
 			model.shown.ready().map(|shown| now_screen_name(&shown.now))
 		});
 		assert_eq!(got, Some(wanted), "Progress screen {wanted} produced {got:?}");

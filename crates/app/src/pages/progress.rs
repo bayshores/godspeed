@@ -1,383 +1,313 @@
-//! A space's Progress page, with no look in it. `ProgressPage` keeps what lasts between frames
-//! (the deadline Now turned to, the lists shown whole); `ProgressModel` is what the page shows,
-//! worked out from the feed on each frame.
+//! One Window Space landing (`SpacePage::Progress`) page state and model, with no look in it.
+//! `ProgressPage` keeps what lasts between frames (Files column open/collapsed, inline filter,
+//! collapsed file groups, `Earlier` expansion, scroll handles); `ProgressModel` is derived from
+//! the feed on each frame.
 
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
-use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, WeakEntity};
-use gs_core::study::progress::TopicStatus;
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, Subscription, Window};
 
-use super::home::{Meter, SpaceRef};
-use super::progress_actions::ProgressActions;
-use super::progress_parts::{confidence, facts, lessons_and_continue, needed, note, now_of, path_side};
-use crate::derive::home::CardWords;
-use crate::derive::progress::FactCell;
-use crate::frame::{Frame, mark_done};
+use super::EarlierState;
+use super::ask::AskModel;
+use super::home::SpaceRef;
+use super::progress_parts::{note, now_of};
+use crate::derive::one_window::{
+	ContinueHero, EarlierRow, FeaturedDeadline, LaterDeadline, LeftFilesView, MadeItem, SPACE_EARLIER_LIMIT, earlier_rows, made_rows, right_deadlines, space_continue_hero, space_file_groups,
+	teacher_headline,
+};
+use crate::frame::Frame;
+use crate::kit::one_window::right_column::RightGapData;
+use crate::motion::moment::Moment;
 use crate::records::Read;
 use crate::records::deadlines::{Deadline, Deadlines};
 use crate::records::feed::Feed;
-use crate::records::progress::{Count, LessonRow, SpaceProgress};
-use crate::records::space_study::{NotePage, Outcome};
-use crate::records::ticks::Ticks;
+use crate::records::progress::{DeadlineProgress, LessonRow, SpaceProgress};
 
-/// What the page keeps between frames, for the space it was last opened on.
+/// What the Space landing page keeps between frames, for the space it was last opened on.
 pub(crate) struct ProgressPage {
-	pub(super) frame: WeakEntity<Frame>,
-	pub(super) app: Option<Arc<gs_services::App>>,
-	pub(super) space: Option<SharedString>,
-	/// The deadline "Next" turned Now to, or the one ticked done on it, which stays for "Undo".
-	picked: Option<SharedString>,
-	path_whole: bool,
-	notes_whole: bool,
-	/// How far the page (or its record column when side by side) is scrolled.
+	space: Option<SharedString>,
 	scroll: ScrollHandle,
-	/// How far the side column is scrolled independently when side by side.
 	side_scroll: ScrollHandle,
-	/// Lesson More menu actions, inline rename, Move/Delete/NotePreview dialogs.
-	pub(crate) actions: ProgressActions,
+	/// One Window left `Files` column open/collapsed (`Files ⌘B`).
+	pub(crate) files_col_open: bool,
+	/// One Window inline files filter bar (`⌘F`).
+	pub(crate) files_filter_open: bool,
+	pub(crate) files_filter_input: Entity<InputState>,
+	pub(crate) files_filter_query: String,
+	/// Collapsed file groups in the One Window left `Files` column.
+	pub(crate) files_collapsed: HashSet<SharedString>,
+	pub(crate) files_scroll: ScrollHandle,
+	/// Whether `Earlier` sessions are expanded past the initial 3 rows.
+	pub(crate) earlier: EarlierState,
+	_files_filter_sub: Subscription,
 }
 
 impl ProgressPage {
-	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>) -> ProgressPage {
+	pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> ProgressPage {
+		let files_filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter files"));
+		let _files_filter_sub = cx.subscribe_in(&files_filter_input, window, |page, input, event, _, cx| {
+			if matches!(event, InputEvent::Change) {
+				page.files_filter_query = input.read(cx).value().to_string();
+				cx.notify();
+			}
+		});
 		ProgressPage {
-			frame,
-			app,
 			space: None,
-			picked: None,
-			path_whole: false,
-			notes_whole: false,
 			scroll: ScrollHandle::new(),
 			side_scroll: ScrollHandle::new(),
-			actions: ProgressActions::default(),
+			files_col_open: true,
+			files_filter_open: false,
+			files_filter_input,
+			files_filter_query: String::new(),
+			files_collapsed: HashSet::new(),
+			files_scroll: ScrollHandle::new(),
+			earlier: EarlierState::default(),
+			_files_filter_sub,
 		}
 	}
 
-	/// The page of `space` opened: another space starts afresh, and revisiting the same space drops
-	/// stale optimistic titles so renames done inside a lesson show through.
+	/// Resets per-space ephemeral UI state when opening a different space.
 	pub(crate) fn open(&mut self, space: &SharedString) {
 		if self.space.as_ref() != Some(space) {
-			*self = ProgressPage { space: Some(space.clone()), ..ProgressPage::new(self.frame.clone(), self.app.clone()) };
-		} else {
-			self.actions.optimistic_titles.clear();
-			self.actions.rename_from.clear();
+			self.space = Some(space.clone());
+			self.files_filter_open = false;
+			self.files_filter_query.clear();
+			self.files_collapsed.clear();
+			self.earlier.reset();
 		}
 	}
 
-	/// Drops optimistic lesson renames and hidden ids once `Feed` reflects the saved state, so
-	/// later edits made outside Progress (e.g. inside a lesson) are never shadowed.
-	pub(crate) fn reconcile_feed(&mut self, feed: &Entity<Feed>, cx: &App) {
-		if self.actions.optimistic_titles.is_empty() && self.actions.hidden_lessons.is_empty() {
-			return;
+	/// Toggles the Space left `Files` column (`Files ⌘B`).
+	pub(crate) fn toggle_files_col(&mut self, cx: &mut Context<Self>) {
+		self.files_col_open = !self.files_col_open;
+		if !self.files_col_open {
+			self.files_filter_open = false;
 		}
-		let data = feed.read(cx).data();
-		let Some(progress) = self.space.as_ref().and_then(|id| data.progress.get(id)).and_then(Read::ready) else { return };
-		let rename_from = &self.actions.rename_from;
-		self.actions.optimistic_titles.retain(|chat_id, expected| {
-			progress.lessons.iter().find(|lesson| &lesson.chat_id == chat_id).is_some_and(|lesson| {
-				&lesson.title != expected && rename_from.get(chat_id).is_none_or(|old| &lesson.title == old)
-			})
-		});
-		self.actions.rename_from.retain(|chat_id, _| self.actions.optimistic_titles.contains_key(chat_id));
-		self.actions.hidden_lessons.retain(|chat_id| progress.lessons.iter().any(|lesson| &lesson.chat_id == chat_id));
-	}
-
-	/// "Next": Now turns to the deadline `id`.
-	pub(crate) fn turn_to(&mut self, id: SharedString, cx: &mut Context<Self>) {
-		self.picked = Some(id);
 		cx.notify();
 	}
 
-	/// "Mark done", or with `done` false "Undo". The deadline stays in Now, so its "Undo" is there.
-	pub(crate) fn set_done(&mut self, id: SharedString, done: bool, cx: &mut Context<Self>) {
-		let Some(frame) = self.frame.upgrade() else { return };
-		mark_done(&frame, &id, done, cx);
-		self.picked = Some(id);
+	/// Opens and focuses the inline `Files` filter field (`⌘F` on Space).
+	pub(crate) fn open_files_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.files_col_open = true;
+		self.files_filter_open = true;
+		self.files_filter_input.update(cx, |input, cx| input.focus(window, cx));
 		cx.notify();
 	}
 
-	pub(crate) fn show_whole_path(&mut self, cx: &mut Context<Self>) {
-		self.path_whole = true;
+	/// Clears the inline `Files` filter query and glides the filter bar shut.
+	pub(crate) fn clear_files_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.files_filter_query.clear();
+		self.files_filter_open = false;
+		self.files_filter_input.update(cx, |input, cx| input.set_value("", window, cx));
 		cx.notify();
 	}
 
-	/// The notes' "All": the row grows into a grid, or goes back to one row.
-	pub(crate) fn toggle_notes(&mut self, cx: &mut Context<Self>) {
-		self.notes_whole = !self.notes_whole;
+	/// Toggles collapse state of one group in the left `Files` column.
+	pub(crate) fn toggle_file_group(&mut self, key: SharedString, cx: &mut Context<Self>) {
+		if !self.files_collapsed.remove(&key) {
+			self.files_collapsed.insert(key);
+		}
 		cx.notify();
 	}
 }
 
-/// What the page's state says, read once for the frame being drawn.
-pub(crate) struct Kept<'a> {
-	pub(crate) picked: Option<&'a SharedString>,
-	pub(crate) path_whole: bool,
-	pub(crate) notes_whole: bool,
-	pub(crate) continue_whole: bool,
-}
-
-/// Which composition the page takes.
+/// Which composition a Space landing page takes (covered exhaustively by `layout_check::screens`).
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ProgressForm {
 	WithData,
-	/// No files, no deadline, no path and no lesson yet.
 	NewSpace,
-	/// No deadline ahead and no path: Now holds the most needed topic, or a way to start.
 	NoDeadlineNoPath,
 }
 
 pub(crate) struct ProgressModel {
-	/// For the keys that go somewhere.
 	pub(crate) frame: Entity<Frame>,
 	pub(crate) page: Entity<ProgressPage>,
 	pub(crate) space: SpaceRef,
 	pub(crate) teacher: SharedString,
-	/// What the learner ticked, with the moment each tick's move starts from.
-	pub(crate) ticks: Ticks,
 	pub(crate) scroll: ScrollHandle,
 	pub(crate) side_scroll: ScrollHandle,
 	pub(crate) shown: Read<Shown>,
+	/// True when this space has a linked folder or study files (renders 3-column workspace instead of centered Path).
+	pub(crate) has_folder_or_files: bool,
+	/// Shared composer model reused inside the middle sheet.
+	pub(crate) ask_model: Rc<AskModel>,
+	/// Teacher question card at the top of the right column when a gap exists for this space.
+	pub(crate) right_gap: Option<RightGapData>,
+	pub(crate) files_col_open: bool,
+	pub(crate) files_filter_open: bool,
+	pub(crate) files_filter_query: String,
+	pub(crate) files_filter_input: Entity<InputState>,
+	pub(crate) files_collapsed: HashSet<SharedString>,
+	pub(crate) files_scroll: ScrollHandle,
+	pub(crate) earlier_expanded: bool,
+	pub(crate) earlier_expanded_at: Option<Moment>,
 }
 
-/// The page once the space's progress and the deadlines are read.
 pub(crate) struct Shown {
-	pub(crate) form: ProgressForm,
-	/// True once the space has studied topics, studied facts, or a path (unlocks space-level mocks and cheat sheets).
-	pub(crate) can_practice: bool,
-	/// Due spaced-repetition questions for this space (0-3).
+	/// Number of spaced-repetition questions currently due for this space.
 	pub(crate) due_reviews: usize,
-	/// The new space's line under "Start this space".
-	pub(crate) description: Option<SharedString>,
 	pub(crate) now: Now,
-	/// Unfinished lessons card at the top of the side column (newest large + older rows).
-	pub(crate) continue_card: Option<ContinueData>,
-	pub(crate) lessons: Lessons,
 	pub(crate) note: Option<TeacherNote>,
-	pub(crate) facts: Facts,
-	pub(crate) needed: Option<Needed>,
-	pub(crate) path: Option<PathSide>,
-	pub(crate) confidence: Option<Confidence>,
-	/// The notes pages, weakest topic first, and whether "All" grew them into a grid.
-	pub(crate) notes: (Vec<NotePage>, bool),
+	/// One Window teacher headline for the middle sheet.
+	pub(crate) headline: SharedString,
+	/// One Window featured Continue hero for this space.
+	pub(crate) continue_hero: Option<ContinueHero>,
+	/// One Window Earlier sessions (3 at rest, or all when expanded) + total count.
+	pub(crate) earlier: Vec<EarlierRow>,
+	pub(crate) total_sessions: usize,
+	/// One Window right-column featured next deadline + later deadlines.
+	pub(crate) featured_deadline: Option<FeaturedDeadline>,
+	pub(crate) later_deadlines: Vec<LaterDeadline>,
+	/// One Window right-column Made items (cheat sheets, mocks, Obsidian/Notes).
+	pub(crate) made: Vec<MadeItem>,
+	/// One Window left-column grouped + filtered files.
+	pub(crate) left_files: LeftFilesView,
 }
 
-/// Unfinished lessons shown in Progress's Continue card.
-pub(crate) struct ContinueData {
-	pub(crate) newest: ContinueRow,
-	pub(crate) older: Vec<ContinueRow>,
-	/// "Show all N" when older unfinished lessons are hidden.
-	pub(crate) show_all: Option<usize>,
-}
-
-/// One unfinished lesson in Progress's Continue card.
-pub(crate) struct ContinueRow {
-	pub(crate) chat_id: SharedString,
-	pub(crate) title: SharedString,
-	pub(crate) when: String,
-	pub(crate) blocks: Option<Count>,
-	pub(crate) is_homework: bool,
-	pub(crate) key_label: &'static str,
-	pub(crate) tip: Option<String>,
-}
-
-/// The forms of the card under Continue: the next deadline, or what to do without one.
 pub(crate) enum Now {
-	Deadline(DeadlineNow),
-	/// No deadline ahead, and the path's next topic.
+	Deadline,
 	Path(PathNow),
-	/// No deadline and no path: the topic to work on, by its status word.
-	Topic { topic_id: SharedString, name: SharedString, status: &'static str, meter: Vec<(TopicStatus, u32)> },
-	/// No deadline, no path and no topic yet.
-	NoTopic,
-	/// Deadlines, all past.
 	AllPast,
+	Topic,
+	NoTopic,
 }
 
-pub(crate) struct DeadlineNow {
-	pub(crate) id: SharedString,
-	pub(crate) words: CardWords,
-	/// "in 2 days", "5 hours late".
-	pub(crate) left: String,
-	pub(crate) tone: Tone,
-	pub(crate) meter: Meter,
-	/// Ticked done here.
-	pub(crate) done: bool,
-	/// The deadline "Next" turns to, by id and name.
-	pub(crate) next: Option<(SharedString, SharedString)>,
-}
-
-/// How the time left is colored.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Tone {
-	Ahead,
-	/// Under an hour left.
-	Soon,
-	Late,
-}
-
-pub(crate) struct PathNow {
-	pub(crate) id: SharedString,
-	pub(crate) name: SharedString,
-	/// "3 of 7".
-	pub(crate) count: String,
-	pub(crate) covers: SharedString,
-	/// The path's topics in order: those before this one, this one, those after.
-	pub(crate) marks: Vec<PathMark>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub(crate) enum PathMark {
 	Done,
 	Here,
 	Ahead,
 }
 
-/// The compact recent finished lessons preview, newest first.
-pub(crate) struct Lessons {
-	/// Finished and unfinished lessons, for "No lessons yet." when there is none at all.
-	pub(crate) total_count: usize,
-	pub(crate) rows: Vec<Row>,
-}
-
-pub(crate) struct Row {
-	pub(crate) chat_id: SharedString,
-	pub(crate) title: SharedString,
-	/// "Yesterday", "Nov 27": the day it was last worked in, where it differs from the row above's.
-	pub(crate) day: Option<String>,
-	/// Its answers, in order.
-	pub(crate) answers: Vec<Outcome>,
-	/// "5 of 7 right".
-	pub(crate) tip: Option<String>,
+pub(crate) struct PathNow {
+	pub(crate) id: SharedString,
+	pub(crate) name: SharedString,
+	/// "4 of 7".
+	pub(crate) count: String,
+	pub(crate) covers: SharedString,
+	pub(crate) marks: Vec<PathMark>,
 }
 
 pub(crate) struct TeacherNote {
 	pub(crate) text: SharedString,
-	/// "Quigley, after Tuesday's lesson"; none when the note has no time.
-	pub(crate) by: Option<String>,
-}
-
-pub(crate) enum Facts {
-	NoFiles,
-	/// Files, and no fact read from them yet.
-	NotRead,
-	Grid { cells: Vec<FactCell>, studied: usize },
-}
-
-pub(crate) struct Needed {
-	pub(crate) topic_id: SharedString,
-	pub(crate) name: SharedString,
-	/// "Most needed for Midterm 2 and Quiz 4".
-	pub(crate) line: String,
-}
-
-pub(crate) struct PathSide {
-	/// "Path, 3 of 7".
-	pub(crate) head: String,
-	/// The next topic (id and name); none once every topic is strong.
-	pub(crate) next: Option<(SharedString, SharedString)>,
-	pub(crate) rows: Vec<SharedString>,
-	pub(crate) show_all: Option<usize>,
-}
-
-pub(crate) struct Confidence {
-	pub(crate) takeaway: Option<String>,
-	pub(crate) bars: Vec<Bar>,
-	/// Each sure-but-wrong answer as `(chat_id, question, tool_call_id, level picked)`.
-	pub(crate) sure_but_wrong: Vec<(SharedString, SharedString, SharedString, u8)>,
-}
-
-pub(crate) struct Bar {
-	pub(crate) level: u8,
-	/// "5/9" right of answered, or "–" before its first answer.
-	pub(crate) count: String,
-	/// How often it was right, 0 to 1.
-	pub(crate) share: f32,
-	/// The share it claims, 0 to 1.
-	pub(crate) target: f32,
-	/// A sure level right less often than it claims.
-	pub(crate) short: bool,
-	/// "Fairly sure: 6 of 9 right".
-	pub(crate) tip: String,
 }
 
 impl ProgressModel {
-	pub(crate) fn new(feed: &Feed, id: &SharedString, now_ms: i64, (frame, page): (Entity<Frame>, Entity<ProgressPage>), cx: &App) -> ProgressModel {
+	pub(crate) fn new(
+		feed: &Feed,
+		id: &SharedString,
+		now_ms: i64,
+		(frame, page): (Entity<Frame>, Entity<ProgressPage>),
+		ask_model: Rc<AskModel>,
+		right_gap: Option<RightGapData>,
+		cx: &App,
+	) -> ProgressModel {
 		let data = feed.data();
-		let space = data
-			.spaces
-			.ready()
-			.and_then(|spaces| spaces.iter().find(|space| &space.id == id))
-			.map_or_else(|| SpaceRef { id: id.clone(), name: SharedString::default(), color_index: 0 }, SpaceRef::of);
+		let space_rec = data.spaces.ready().and_then(|spaces| spaces.iter().find(|space| &space.id == id));
+		let space = space_rec.map_or_else(|| SpaceRef { id: id.clone(), name: SharedString::default(), color_index: 0 }, SpaceRef::of);
+		let known_refs: Vec<SpaceRef> = data.spaces.ready().into_iter().flatten().map(SpaceRef::of).collect();
 		let teacher = data.teacher_name();
 		let state = page.read(cx);
-		let kept = Kept {
-			picked: state.picked.as_ref(),
-			path_whole: state.path_whole,
-			notes_whole: state.notes_whole,
-			continue_whole: state.actions.continue_whole,
-		};
-		let edits = (&state.actions.optimistic_titles, &state.actions.hidden_lessons);
+		let sessions = data.lessons.ready().map(Vec::as_slice).unwrap_or(&[]);
+		let filter_q = state.files_filter_query.clone();
+		let earlier_exp = state.earlier.expanded;
+		let has_folder_or_files = space_rec.is_some_and(|s| s.linked_folder.is_some() || s.file_count > 0)
+			|| data.progress.get(id).and_then(Read::ready).is_some_and(|p| p.files > 0 || !p.space_files.is_empty());
 		let shown = match (&data.spaces, data.progress.get(id), &data.deadlines) {
 			(Read::Failed(why), _, _) | (_, Some(Read::Failed(why)), _) | (_, _, Read::Failed(why)) => Read::Failed(why.clone()),
-			(_, Some(Read::Ready(progress)), Read::Ready(deadlines)) => Read::Ready(shown_space(progress, deadlines, (id, &teacher), &kept, edits, now_ms)),
+			(_, Some(Read::Ready(progress)), Read::Ready(deadlines)) => Read::Ready(shown_space(
+				progress,
+				deadlines,
+				(&space, &known_refs),
+				sessions,
+				(&filter_q, earlier_exp),
+				now_ms,
+			)),
 			(_, Some(Read::Waiting { since }), _) | (Read::Waiting { since }, _, _) | (_, _, Read::Waiting { since }) => Read::Waiting { since: *since },
 			// The spaces are read and this one is not among them: the frame goes Home.
 			(Read::Ready(_), None, Read::Ready(_)) => Read::Failed("the space is gone".to_owned()),
 		};
-		let (ticks, scroll, side_scroll) = (feed.ticks().clone(), state.scroll.clone(), state.side_scroll.clone());
-		ProgressModel { frame, page, space, teacher, ticks, scroll, side_scroll, shown }
+		let (scroll, side_scroll) = (state.scroll.clone(), state.side_scroll.clone());
+		ProgressModel {
+			frame,
+			page,
+			space,
+			teacher,
+			scroll,
+			side_scroll,
+			shown,
+			has_folder_or_files,
+			ask_model,
+			right_gap,
+			files_col_open: state.files_col_open,
+			files_filter_open: state.files_filter_open,
+			files_filter_query: filter_q,
+			files_filter_input: state.files_filter_input.clone(),
+			files_collapsed: state.files_collapsed.clone(),
+			files_scroll: state.files_scroll.clone(),
+			earlier_expanded: earlier_exp,
+			earlier_expanded_at: state.earlier.expanded_at,
+		}
 	}
 }
 
-fn apply_edits(lessons: &[LessonRow], (titles, hidden): (&std::collections::HashMap<SharedString, SharedString>, &HashSet<SharedString>)) -> Vec<LessonRow> {
-	lessons
-		.iter()
-		.filter(|l| !hidden.contains(&l.chat_id))
-		.map(|l| match titles.get(&l.chat_id) {
-			Some(title) => LessonRow { title: title.clone(), ..l.clone() },
-			None => l.clone(),
-		})
-		.collect()
-}
-
-/// Every part of a space's Progress page, from the space's progress and the deadlines.
+/// Every part of a space's One Window landing page, derived from the space's progress and deadlines.
 fn shown_space(
 	progress: &SpaceProgress,
 	deadlines: &Deadlines,
-	(id, teacher): (&SharedString, &SharedString),
-	kept: &Kept,
-	edits: (&std::collections::HashMap<SharedString, SharedString>, &HashSet<SharedString>),
+	(space, known_refs): (&SpaceRef, &[SpaceRef]),
+	sessions: &[crate::derive::search::LessonSummary],
+	(filter_query, earlier_expanded): (&str, bool),
 	now_ms: i64,
 ) -> Shown {
-	let edited_lessons = apply_edits(&progress.lessons, edits);
+	let id = &space.id;
 	let open: Vec<&Deadline> = deadlines.open.iter().filter(|deadline| &deadline.space_id == id).collect();
 	let done: Vec<&Deadline> = deadlines.done_on(now_ms).into_iter().filter(|deadline| &deadline.space_id == id).collect();
 	let any_deadline = !open.is_empty() || !done.is_empty() || !progress.deadlines.is_empty();
-	let now = now_of(progress, (&open, &done), any_deadline, kept, now_ms);
-	let blank = progress.files == 0 && !any_deadline && progress.path.is_none() && edited_lessons.is_empty();
-	let form = match &now {
-		_ if blank => ProgressForm::NewSpace,
-		Now::Topic { .. } | Now::NoTopic | Now::AllPast => ProgressForm::NoDeadlineNoPath,
-		Now::Deadline(_) | Now::Path(_) => ProgressForm::WithData,
-	};
-	let holds_deadline = matches!(now, Now::Deadline(_));
-	let (continue_card, lessons) = lessons_and_continue(&edited_lessons, kept, now_ms);
-	let can_practice = !progress.work_on_next.is_empty()
-		|| progress.facts.iter().any(|f| f.in_lessons || f.tally.answered > 0)
-		|| progress.path.as_ref().is_some_and(|p| !p.topics.is_empty());
+	let now = now_of(progress, (&open, &done), any_deadline, now_ms);
+
+	let headline = teacher_headline(progress, &open);
+	let continue_hero = space_continue_hero(space, progress, &open);
+	let lesson_refs: Vec<&LessonRow> = progress.lessons.iter().collect();
+	let limit = (!earlier_expanded).then_some(SPACE_EARLIER_LIMIT);
+	let (earlier, total_sessions) = earlier_rows(
+		sessions,
+		&lesson_refs,
+		known_refs,
+		Some(id.as_ref()),
+		continue_hero.as_ref().and_then(ContinueHero::chat_id),
+		limit,
+		now_ms,
+	);
+	let dl_prog: HashMap<&str, &DeadlineProgress> = progress.deadlines.iter().map(|d| (d.id.as_ref(), d)).collect();
+	let space_slice = [space.clone()];
+	let (featured_deadline, later_deadlines) = right_deadlines(&open, &space_slice, &dl_prog, now_ms);
+	let mut prog_map = HashMap::new();
+	prog_map.insert(id.clone(), progress);
+	let made = made_rows(&space_slice, &prog_map, Some(id.as_ref()));
+	let new_ids: HashSet<&str> = progress
+		.space_files
+		.iter()
+		.filter(|f| f.found_by_scan)
+		.map(|f| f.id.as_ref())
+		.collect();
+	let left_files = space_file_groups(&progress.space_files, filter_query, &new_ids);
+
 	Shown {
-		form,
-		can_practice,
 		due_reviews: progress.due_reviews,
-		description: progress.description.clone(),
-		continue_card,
-		lessons,
-		note: note(progress, teacher, now_ms),
-		facts: facts(progress),
-		needed: needed(progress, &open, now_ms),
-		path: progress.path.as_ref().filter(|_| holds_deadline).map(|path| path_side(path, kept.path_whole)),
-		confidence: confidence(progress),
-		notes: (progress.notes.clone(), kept.notes_whole),
 		now,
+		note: note(progress),
+		headline,
+		continue_hero,
+		earlier,
+		total_sessions,
+		featured_deadline,
+		later_deadlines,
+		made,
+		left_files,
 	}
 }

@@ -161,7 +161,7 @@ fn the_page_draws_magnified_while_the_bar_strip_and_activity_stay() {
 	click_and_settle(&mut cx, window, teacher_key(WIDTH));
 	let page = page_area(&mut cx, window);
 	let (bar, strip, activity) = (region(&mut cx, window, "reg:top-bar"), region(&mut cx, window, "reg:strip"), region(&mut cx, window, "reg:activity"));
-	let mark = bounds_of(&mut cx, window, ElementId::Name("txt:home:wordmark".into()));
+	let mark = bounds_of(&mut cx, window, ElementId::Name("txt:home:continue".into()));
 	let plain = headless::picture(&mut cx, window, "magnified-1x");
 	// The bar changes only where it shows the page's size word.
 	let moving = [ctl("head", "zoom")];
@@ -264,17 +264,20 @@ fn a_click_typing_a_drag_select_and_hover_land_on_what_is_drawn() {
 	let (mut cx, window, frame) = open(WIDTH, |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
 	let page = page_area(&mut cx, window);
-	let block = bounds_of(&mut cx, window, ctl("week", "dl_quiz"));
-	let shows_done = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(ctl("week", "done-dl_quiz")).is_some()).unwrap();
+	let space_row = bounds_of(&mut cx, window, ctl("home", "space-spc_span"));
 	for zoom in ZOOMS {
-		let cam = camera_on(zoom, block.center(), page);
+		let cam = camera_on(zoom, space_row.center(), page);
 		magnify(&mut cx, window, &frame, cam);
-		send(&mut cx, window, [to(page.origin + point(px(4.), px(4.)), false)]);
+		let drawn = magnifier::transform(cam, page.origin).apply(space_row.center());
+		send(&mut cx, window, [down(drawn), up(drawn)]);
 		settle(&mut cx, window);
-		assert!(!shows_done(&mut cx), "the week block showed Mark done with the pointer away at {zoom}x");
-		send(&mut cx, window, [to(magnifier::transform(cam, page.origin).apply(block.center()), false)]);
+		assert_eq!(
+			cx.update(|cx| frame.read(cx).place()),
+			Place::Space { id: "spc_span".into(), page: crate::pages::SpacePage::Progress },
+			"clicking the magnified space row did not open Spanish at {zoom}x"
+		);
+		cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::Home, cx)));
 		settle(&mut cx, window);
-		assert!(shows_done(&mut cx), "hovering the week block as drawn did not show Mark done at {zoom}x");
 	}
 }
 

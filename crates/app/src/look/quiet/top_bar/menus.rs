@@ -3,8 +3,9 @@
 
 use std::rc::Rc;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable;
-use gpui_kit::component::h_flex;
+use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, SharedString, Window, div, px};
 
@@ -27,7 +28,7 @@ use crate::look::compose::{BarPage, FrameParts, Head};
 use crate::magnifier;
 use crate::pages::files::FilesPage;
 use crate::pages::graph::GraphPage;
-use crate::pages::Place;
+use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::spaces::Space;
 
@@ -65,26 +66,55 @@ pub(super) fn space_more_control(
 			div().w(px(0.)).h(px(0.))
 		}
 	}
+	let (edit_frame, edit_id) = (frame.clone(), space.id.clone());
+	let sync_frame = frame.clone();
+	let (finder_frame, finder_id) = (frame.clone(), space.id.clone());
 	let (close_frame, close_id, close_name, close_color) = (frame.clone(), space.id.clone(), space.name.clone(), space.color_index);
 	let (del_frame, del_id, del_name) = (frame.clone(), space.id.clone(), space.name.clone());
-	let items = vec![
+	let mut items = vec![
 		MenuItem {
-			id: "close-space".into(),
+			id: "edit-space".into(),
 			square: None,
-			label: "Close space".into(),
+			label: "Edit space".into(),
 			end: None,
 			danger: false,
-			on_pick: Rc::new(move |window, cx| close_frame.update(cx, |frame, cx| frame.ask_close_space(close_id.clone(), close_name.clone(), close_color, window, cx))),
+			on_pick: Rc::new(move |window, cx| edit_frame.update(cx, |frame, cx| frame.open_edit_space(edit_id.clone(), window, cx))),
 		},
 		MenuItem {
-			id: "delete-space".into(),
+			id: "sync-space-files".into(),
 			square: None,
-			label: "Delete space".into(),
+			label: "Sync files now".into(),
 			end: None,
-			danger: true,
-			on_pick: Rc::new(move |window, cx| del_frame.update(cx, |frame, cx| frame.ask_delete_space(del_id.clone(), del_name.clone(), window, cx))),
+			danger: false,
+			on_pick: Rc::new(move |window, cx| sync_frame.update(cx, |frame, cx| frame.show_sync_dialog(window, cx))),
 		},
 	];
+	if space.linked_folder.is_some() {
+		items.push(MenuItem {
+			id: "show-in-finder".into(),
+			square: None,
+			label: "Show in Finder".into(),
+			end: None,
+			danger: false,
+			on_pick: Rc::new(move |_, cx| finder_frame.read(cx).show_space_in_finder(&finder_id, cx)),
+		});
+	}
+	items.push(MenuItem {
+		id: "close-space".into(),
+		square: None,
+		label: "Close space".into(),
+		end: None,
+		danger: false,
+		on_pick: Rc::new(move |window, cx| close_frame.update(cx, |frame, cx| frame.ask_close_space(close_id.clone(), close_name.clone(), close_color, window, cx))),
+	});
+	items.push(MenuItem {
+		id: "delete-space".into(),
+		square: None,
+		label: "Remove space".into(),
+		end: None,
+		danger: true,
+		on_pick: Rc::new(move |window, cx| del_frame.update(cx, |frame, cx| frame.ask_delete_space(del_id.clone(), del_name.clone(), window, cx))),
+	});
 	let id = SharedString::from(menu_id.to_owned());
 	if !visible {
 		return menu::hanging(id, AnchorTrigger(false), Anchor::TopRight, items, window, cx);
@@ -162,6 +192,42 @@ pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window
 		None => None,
 	};
 	match &parts.head {
+		Head::Space { space, page: Some(SpacePage::Progress), .. } => {
+			let tokens = &cx.look().tokens;
+			let bar = tokens.bar;
+			let pad_x = if narrow { px(7.) } else { px(10.) };
+			let left_word = if parts.space_has_files {
+				let hint = (!narrow).then(|| keys::bar_keycap("toggle-file-tree", bar.ink, "head", "file-tree-key")).flatten();
+				Key::new(ctl("head", "file-tree"), KeyKind::Bar)
+					.h(tokens.size.bar_word_h())
+					.px(pad_x)
+					.gap(px(6.))
+					.corner(px(0.))
+					.aria_expanded(parts.space_files_open)
+					.tip("Files")
+					.child(Words::new("Files", Role::Ui, bar.ink).fixed().named("head", "file-tree"))
+					.children(hint)
+					.on_click(act(&parts.frame, window, Frame::toggle_file_tree))
+			} else {
+				let link_frame = parts.frame.clone();
+				let link_id = space.id.clone();
+				bar_word("head", "add-folder", "Add a folder", false, cx)
+					.px(pad_x)
+					.on_click(move |_, _, cx| link_frame.update(cx, |frame, cx| frame.link_folder_to_space(link_id.clone(), cx)))
+			};
+			let graph_hint = (!narrow).then(|| keys::bar_keycap("jump-graph", bar.ink, "head", "graph-key")).flatten();
+			let graph_word = Key::new(ctl("head", "space-graph"), KeyKind::Bar)
+				.h(tokens.size.bar_word_h())
+				.px(pad_x)
+				.gap(px(6.))
+				.corner(px(0.))
+				.tip("Graph")
+				.child(Words::new("Graph", Role::Ui, bar.ink).fixed().named("head", "space-graph"))
+				.children(graph_hint)
+				.on_click(go_to(&parts.frame, Place::Space { id: space.id.clone(), page: SpacePage::Graph }, window));
+			let find_word = one_window_find_word(&parts.frame, narrow, cx);
+			Some(h_flex().flex_none().items_center().child(left_word).child(graph_word).child(find_word).into_any_element())
+		}
 		Head::Space { space, .. } => {
 			let edit_frame = parts.frame.clone();
 			let edit_id = space.id.clone();
@@ -191,54 +257,34 @@ pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window
 			cx,
 		),
 		Head::Named => page_words.map(|(words, _)| words),
-		Head::Home => None,
+		Head::Home => (!parts.spaces.is_empty()).then(|| one_window_find_word(&parts.frame, narrow, cx)),
 	}
 }
 
-/// Global Sync (`Sync` / `Sync N`) word (`ctl:head:sync-files`) that toggles the Sync files dialog.
-pub(super) fn sync_word(parts: &FrameParts, compact: bool, _window: &Window, cx: &App) -> Option<AnyElement> {
-	if parts.spaces.is_empty() {
-		return None;
-	}
+/// Magnifying glass + `⌘F` bar word for One Window Space (opens Files filter) and Home (opens Search).
+fn one_window_find_word(frame: &Entity<Frame>, narrow: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
-	let open = parts.sync_open;
-	let count = parts.sync_attention;
-	let fg = if open { bar.fill } else { bar.ink };
-	let accent = if open {
-		bar.fill
-	} else if parts.sync_has_error {
-		bar.wrong
-	} else {
-		bar.soon
-	};
-	let frame = parts.frame.clone();
-	let mut key = Key::new(ctl("head", "sync-files"), KeyKind::Bar)
+	let hint = (!narrow).then(|| keys::bar_keycap("find", bar.ink, "head", "find-key")).flatten();
+	let f = frame.clone();
+	Key::new(ctl("head", "find"), KeyKind::Bar)
 		.h(tokens.size.bar_word_h())
-		.px(if compact { px(7.) } else { px(10.) })
+		.px(if narrow { px(7.) } else { px(10.) })
 		.gap(px(6.))
 		.corner(px(0.))
-		.selected(open);
-	if !open {
-		key = key.tip("Sync files across spaces");
-	}
-	if count > 0 {
-		key = key.child(div().size(px(8.)).flex_none().bg(accent));
-	}
-	key = key.child(Words::new("Sync", Role::Ui, fg).fixed().named("head", "sync-files"));
-	if count > 0 {
-		key = key.child(Words::new(count.to_string(), Role::Count, accent).fixed().named("head", "sync-count"));
-	}
-	key = key.on_click(move |_, window, cx| frame.update(cx, |f, cx| f.toggle_sync_dialog(window, cx)));
-	if open {
-		key = key.fill(bar.ink);
-	}
-	Some(key.into_any_element())
+		.tip("Find")
+		.child(Icon::new(IconName::Search).size(px(14.)).text_color(bar.ink))
+		.children(hint)
+		.on_click(move |_, window, cx| f.update(cx, |frame, cx| frame.open_one_window_find(window, cx)))
+		.into_any_element()
 }
 
-/// Quick File Tree (`Files ⌘B`) toggle word (`ctl:head:file-tree`) with shortcut key hint badge.
+/// Quick File Tree (`Files ⌘B`) toggle word (`ctl:head:file-tree`) on non-One-Window pages.
 pub(super) fn file_tree_word(parts: &FrameParts, compact: bool, window: &Window, cx: &App) -> Option<AnyElement> {
-	if parts.spaces.is_empty() {
+	if parts.spaces.is_empty()
+		|| parts.place == Place::Home
+		|| matches!(parts.place, Place::Space { page: SpacePage::Progress, .. })
+	{
 		return None;
 	}
 	let open = parts.file_tree.read(cx).open;

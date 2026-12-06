@@ -270,7 +270,7 @@ fn a_dialog_keeps_a_full_bar_drag_strip_that_moves_on_mouse_down_and_blocks_clic
 
 #[test]
 fn clicking_files_button_on_label_keycap_or_edges_toggles_drawer_without_window_drag() {
-	let (mut cx, window, frame) = open(1440., |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open(1440., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Graph });
 	settle(&mut cx, window);
 
 	let (btn, label_pos, keycap_pos) = cx

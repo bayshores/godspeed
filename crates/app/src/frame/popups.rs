@@ -414,13 +414,4 @@ impl Frame {
 	pub(crate) fn ask_busy(&self) -> bool {
 		self.ask.as_ref().is_some_and(|modal| modal.busy)
 	}
-
-	/// The open "Ask first" dialog's action label, for tests.
-	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn ask_action(&self) -> Option<&'static str> {
-		self.ask.as_ref().filter(|modal| !modal.open.closing()).map(|modal| match modal.kind {
-			AskKind::CloseSpace { .. } => dialog::CLOSE_SPACE_ACTION,
-			AskKind::DeleteSpace { .. } => dialog::DELETE_SPACE_ACTION,
-		})
-	}
 }
