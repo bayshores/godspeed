@@ -118,7 +118,7 @@ async fn a_missing_agent_installs_with_its_official_command_or_returns_the_comma
 	let programs = Programs::new("install-claude");
 	let dir = programs.0.display().to_string();
 	let programs = programs
-		.add("curl", "echo 'Downloading Claude Code...'; cat <<'EOF'\n#!/bin/sh\necho '2.1.340 (Claude Code)'\nEOF\n")
+		.add("curl", "echo 'Downloading Claude Code...' >&2; cat <<'EOF'\n#!/bin/sh\necho '2.1.340 (Claude Code)'\nEOF\n")
 		.add("bash", &format!("cat > '{dir}/claude' && chmod +x '{dir}/claude' && echo 'Installed Claude Code'\n"));
 	let (command, lines, ended) = ran(programs.claude_runtime(None).update().await).await;
 	assert_eq!((command, ended), (CLAUDE_INSTALL_UNIX, Ok(())));
