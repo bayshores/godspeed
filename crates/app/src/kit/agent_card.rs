@@ -1,7 +1,6 @@
 //! Shared Quiet agent setup cards (`draw_agent_card` and `draw_agent_compact`).
 //!
-//! Used by Settings → Teacher (with footer rows for teacher name, folder, and start command),
-//! Onboarding, and Ask/job failure compact recovery.
+//! Used by Settings → Teacher, Onboarding, and Ask/job failure compact recovery.
 
 use std::rc::Rc;
 
@@ -24,8 +23,8 @@ use crate::look::ActiveLook as _;
 
 const PAGE: &str = "agent";
 
-/// Renders the full Quiet agent setup card (agent switcher, status rows, optional footer).
-pub(crate) fn draw_agent_card(state: &Entity<AgentSetupState>, foot: Option<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Renders the full Quiet agent setup card (agent switcher and status rows).
+pub(crate) fn draw_agent_card(state: &Entity<AgentSetupState>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (agent, rows, error, busy, copied) = {
 		let s = state.read(cx);
 		let health = s.health.as_ref();
@@ -53,7 +52,7 @@ pub(crate) fn draw_agent_card(state: &Entity<AgentSetupState>, foot: Option<AnyE
 	let drawn_rows: Vec<AnyElement> = rows.into_iter().map(|row| draw_card_row(state, row, busy, copied, window, cx)).collect();
 	let tokens = &cx.look().tokens;
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "error").wraps());
-	// Its parts 16 px apart, the rows close with their own room, the foot under them.
+	// Its parts 16 px apart, the rows close with their own room.
 	v_flex()
 		.id(reg("agent:card"))
 		.w_full()
@@ -61,7 +60,6 @@ pub(crate) fn draw_agent_card(state: &Entity<AgentSetupState>, foot: Option<AnyE
 		.child(h_flex().w_full().items_center().justify_between().gap(px(12.)).child(switcher))
 		.child(v_flex().w_full().children(drawn_rows))
 		.children(err_el)
-		.children(foot)
 		.test_support()
 		.into_any_element()
 }

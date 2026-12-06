@@ -60,7 +60,7 @@ pub(crate) fn draw_section(page: &Entity<SettingsTeacherPage>, wide: bool, windo
 		(agent_setup, s.name_input.clone(), s.command_input.clone(), s.changing_command, s.busy, s.error.clone(), folder_short, start_command)
 	};
 
-	let card_inner = draw_agent_card(&setup, None, window, cx);
+	let card_inner = draw_agent_card(&setup, window, cx);
 	let foot = draw_foot(page, &name_input, (&command_input, changing_command), (&folder_short, start_command.as_deref()), (busy, error), window, cx);
 	let tokens = &cx.look().tokens;
 

@@ -428,7 +428,7 @@ fn step_sheet(at: u8, title: &'static str, sub: &'static str, body: Vec<AnyEleme
 
 fn draw_teacher_step(page: &Entity<OnboardingPage>, ready: bool, waiting: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let setup = page.read(cx).agent_setup.clone();
-	let card = draw_agent_card(&setup, None, window, cx);
+	let card = draw_agent_card(&setup, window, cx);
 	let next_page = page.clone();
 	let pulse = waiting.then(|| {
 		h_flex()
