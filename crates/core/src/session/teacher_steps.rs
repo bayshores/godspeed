@@ -90,16 +90,45 @@ pub fn round_call(tool: &str, args: &Json, names: &dyn StepNames) -> Option<Roun
 	Some(RoundCall::Step(TeacherStep { text: one_line(&words, LABEL_MAX), link: None }))
 }
 
+/// Parses an external Claude Code MCP tool name (`mcp__<server>__<tool>`) into `(server, tool)`.
+/// Returns None for godspeed's own server or non-MCP tools.
+fn external_mcp_parts(name: &str) -> Option<(&str, &str)> {
+	let rest = name.strip_prefix("mcp__")?;
+	let (server, tool) = rest.split_once("__")?;
+	if server.is_empty() || server == "godspeed" {
+		return None;
+	}
+	Some((server, tool))
+}
+
 /// One of the agent's own tools as its session names it: Claude Code's tool and input, or Codex's
-/// item type and item (its commands and patches come as Bash and apply_patch). Only the subject
-/// shows. None for a tool with no words here.
+/// item type and item (its commands and patches come as Bash and apply_patch). Covers web search,
+/// file reads, commands, file edits, installed skills, user MCP servers, image views, and helper
+/// subagents across runtimes. Only the subject shows. None for a tool with no words here.
 pub fn own_tool_input_step(name: &str, input: &Json) -> Option<TeacherStep> {
 	let tool = match name {
 		"commandExecution" => "Bash",
 		"fileChange" => "apply_patch",
 		"webSearch" => "WebSearch",
+		"collabAgentToolCall" => "Agent",
 		other => other,
 	};
+	let field = |key: &str| input[key].as_str().map(text::trim).filter(|s| !s.is_empty());
+	if tool == "mcpToolCall" {
+		let server = field("server");
+		let tool_name = field("tool");
+		let words = match (server, tool_name) {
+			(Some(server), Some(t)) => format!("Using {server} ({t})"),
+			(Some(server), None) => format!("Using {server}"),
+			(None, Some(t)) => format!("Using {t}"),
+			(None, None) => "Using a tool".to_owned(),
+		};
+		return Some(TeacherStep { text: one_line(&words, LABEL_MAX), link: None });
+	}
+	if let Some((server, mcp_tool)) = external_mcp_parts(tool) {
+		let words = if mcp_tool.is_empty() { format!("Using {server}") } else { format!("Using {server} ({mcp_tool})") };
+		return Some(TeacherStep { text: one_line(&words, LABEL_MAX), link: None });
+	}
 	let subject = own_tool_subject(tool, input).map(|(_, words)| words);
 	let words = match (tool, subject) {
 		("WebSearch", Some(query)) => format!("Searching the web for {}", quoted(&query)),
@@ -111,6 +140,18 @@ pub fn own_tool_input_step(name: &str, input: &Json) -> Option<TeacherStep> {
 		("Grep", None) => "Searching files".to_owned(),
 		("Glob", _) => "Looking for files".to_owned(),
 		("Bash", _) => "Running a command".to_owned(),
+		("Skill", _) => match field("skill") {
+			Some(skill) => format!("Using skill {}", quoted(skill)),
+			None => "Using a skill".to_owned(),
+		},
+		("Agent" | "Task", _) => match field("description") {
+			Some(desc) => format!("Running helper {}", quoted(desc)),
+			None => "Running a helper".to_owned(),
+		},
+		("imageView", _) => match field("path").map(base_name).filter(|name| !name.is_empty()) {
+			Some(name) => format!("Looking at {name}"),
+			None => "Looking at an image".to_owned(),
+		},
 		(tool, _) if CHANGE_TOOLS.contains(&tool) || tool == "apply_patch" => "Changing files".to_owned(),
 		_ => return None,
 	};
@@ -308,9 +349,16 @@ mod tests {
 		for tool in ["WebSearch", "WebFetch", "Read", "Grep", "Glob", "Bash", "Edit", "MultiEdit", "Write", "NotebookEdit", "apply_patch"] {
 			assert_eq!(own(tool, json!({ "query": "x" })).map(|(_, link)| link), Some(None), "{tool}: a step, with nothing to open");
 		}
-		for tool in ["Agent", "TodoWrite", "mcp__godspeed__read_space", "read_space"] {
+		for tool in ["TodoWrite", "mcp__godspeed__read_space", "read_space"] {
 			assert_eq!(own_tool_input_step(tool, &json!({})), None, "{tool}");
 		}
+		assert_eq!(words("Skill", json!({ "skill": "pdf" })).as_deref(), Some("Using skill “pdf”"));
+		assert_eq!(words("Skill", json!({})).as_deref(), Some("Using a skill"));
+		assert_eq!(words("Agent", json!({ "description": "Read lecture slides" })).as_deref(), Some("Running helper “Read lecture slides”"));
+		assert_eq!(words("Agent", json!({})).as_deref(), Some("Running a helper"));
+		assert_eq!(words("collabAgentToolCall", json!({ "description": "Check homework" })).as_deref(), Some("Running helper “Check homework”"));
+		assert_eq!(words("mcp__github__search_code", json!({})).as_deref(), Some("Using github (search_code)"));
+		assert_eq!(words("imageView", json!({ "path": "/a/diagram.png" })).as_deref(), Some("Looking at diagram.png"));
 		let long = words("WebSearch", json!({ "query": "how to find the inverse of a matrix ".repeat(4) })).unwrap_or_default();
 		assert_eq!(text::len16(&long), LABEL_MAX);
 	}
@@ -326,7 +374,8 @@ mod tests {
 		assert_eq!(words("commandExecution", json!({ "command": "rm -rf ~" })).as_deref(), Some("Running a command"));
 		assert_eq!(words("fileChange", json!({ "changes": [] })).as_deref(), Some("Changing files"));
 		assert_eq!(words("webSearch", json!({ "query": "eigenvalues" })).as_deref(), Some("Searching the web for “eigenvalues”"));
-		assert_eq!(words("mcpToolCall", json!({})), None);
+		assert_eq!(words("mcpToolCall", json!({ "server": "github", "tool": "list_issues" })).as_deref(), Some("Using github (list_issues)"));
+		assert_eq!(words("mcpToolCall", json!({})).as_deref(), Some("Using a tool"));
 	}
 
 	#[test]

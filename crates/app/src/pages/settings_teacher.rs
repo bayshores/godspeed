@@ -7,12 +7,13 @@ use std::sync::Arc;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AnyWindowHandle, AppContext as _, Context, Entity, SharedString, Subscription, Task, Window};
 use gs_core::records::settings::DEFAULT_TEACHER_NAME;
-use gs_services::app::teacher_name;
+use gs_json::json;
+use gs_services::app::{agent_use_own_tools, teacher_name};
 
 use crate::bridge;
 use crate::kit::agent_card::AgentSetupState;
 use crate::kit::files_in::{PickOptions, pick_paths};
-use crate::records::settings_agent::{change_agent_folder, save_start_command, save_teacher_name};
+use crate::records::settings_agent::{change_agent_folder, save_agent_patch, save_start_command, save_teacher_name};
 
 /// Live state for Settings → Teacher.
 pub(crate) struct SettingsTeacherPage {
@@ -20,6 +21,7 @@ pub(crate) struct SettingsTeacherPage {
 	window: AnyWindowHandle,
 	pub(crate) agent_setup: Entity<AgentSetupState>,
 	pub(crate) teacher_name: SharedString,
+	pub(crate) use_own_tools: bool,
 	pub(crate) name_input: Entity<InputState>,
 	pub(crate) command_input: Entity<InputState>,
 	pub(crate) changing_command: bool,
@@ -55,6 +57,7 @@ impl SettingsTeacherPage {
 			window: window.window_handle(),
 			agent_setup,
 			teacher_name: initial_name.into(),
+			use_own_tools: true,
 			name_input,
 			command_input,
 			changing_command: false,
@@ -86,17 +89,39 @@ impl SettingsTeacherPage {
 		let window_handle = self.window;
 		self._read = Some(bridge::read(
 			cx,
-			"read teacher name",
-			move || teacher_name(&app),
+			"read teacher settings",
+			move || (teacher_name(&app), agent_use_own_tools(&app)),
 			move |this, res, cx| {
-				if let Ok(name) = res {
+				if let Ok((name, use_own_tools)) = res {
 					let prev = this.teacher_name.clone();
 					this.teacher_name = name.clone().into();
+					this.use_own_tools = use_own_tools;
 					if this.name_input.read(cx).value().trim() == prev.as_ref() {
 						let _ = window_handle.update(cx, |_, window, cx| {
 							this.name_input.update(cx, |input, cx| input.set_value(name, window, cx));
 						});
 					}
+					cx.notify();
+				}
+			},
+		));
+	}
+
+	/// Toggles loading the learner's own agent skills, plugins, and MCP servers in lessons and chats.
+	pub(crate) fn toggle_own_tools(&mut self, on: bool, cx: &mut Context<Self>) {
+		let prev = self.use_own_tools;
+		self.use_own_tools = on;
+		self.error = None;
+		cx.notify();
+		let Some(app) = self.app.clone() else { return };
+		self._action = Some(bridge::run(
+			cx,
+			"save own tools setting",
+			async move { save_agent_patch(app, json!({ "useOwnTools": on })).await },
+			move |this, res, cx| {
+				if let Ok(Err(err)) | Err(err) = res {
+					this.use_own_tools = prev;
+					this.error = Some(err.into());
 					cx.notify();
 				}
 			},

@@ -71,18 +71,46 @@ function launcher(command) {
 }
 
 /**
- * What every query starts Claude Code with: none of the learner's own settings, hooks, skills,
- * subagents or MCP servers, its errors logged under `label`, and started the way the learner
- * starts it.
+ * True when `GODSPEED_ISOLATE_AGENT` forces isolated sessions (no user skills, plugins, or MCP
+ * servers), used by automated tests and sandboxes.
+ * @param {Record<string, string | undefined>} [env]
  */
-function agentOptions({ claudePath, launcher: command }, label) {
+export function isIsolatedEnv(env = process.env) {
+	const flag = String(env?.GODSPEED_ISOLATE_AGENT ?? "").trim().toLowerCase();
+	return flag === "1" || flag === "true" || flag === "yes";
+}
+
+/**
+ * What a query starts Claude Code with: when `useOwnTools` is true (and not isolated by env),
+ * loads the learner's user and project settings, skills, plugins, and MCP servers alongside
+ * godspeed's own tools while keeping autoMemoryEnabled off; otherwise stays fully isolated.
+ * @param {{ claudePath?: string; launcher?: string; useOwnTools?: boolean }} options
+ * @param {string} label
+ * @param {Record<string, string | undefined>} [env]
+ */
+export function buildAgentOptions({ claudePath, launcher: command, useOwnTools = false }, label, env = process.env) {
+	const allowOwn = Boolean(useOwnTools) && !isIsolatedEnv(env);
 	return {
-		settingSources: [],
+		settingSources: allowOwn ? ["user", "project"] : [],
 		settings: SETTINGS,
-		strictMcpConfig: true,
+		strictMcpConfig: !allowOwn,
 		stderr: (data) => process.stderr.write(`[claude ${label}] ${data}`),
 		...(command ? { spawnClaudeCodeProcess: launcher(command) } : { pathToClaudeCodeExecutable: claudePath }),
 	};
+}
+
+/**
+ * Built-in Claude Code tools blocked for a session. Isolated sessions block Agent and Skill by
+ * default; sessions with `useOwnTools` enabled unlock Skill and Agent while still honoring any
+ * caller-supplied `disallowedTools` (e.g. MCP-only background jobs).
+ * @param {{ useOwnTools?: boolean; disallowedTools?: string[] }} options
+ * @param {Record<string, string | undefined>} [env]
+ */
+export function buildDisallowedTools({ useOwnTools = false, disallowedTools = [] }, env = process.env) {
+	const allowOwn = Boolean(useOwnTools) && !isIsolatedEnv(env);
+	const defaults = allowOwn ? [] : ["Agent", "Skill"];
+	const extra = Array.isArray(disallowedTools) ? disallowedTools : [];
+	return [...new Set([...defaults, ...extra])];
 }
 
 const errorText = (err) => (err instanceof Error ? err.message : String(err));
@@ -127,8 +155,8 @@ export function serve({ input, output, query = sdkQuery }) {
 	}
 
 	function open(message) {
-		const { session: key, cwd, readDirs, model, effort, resume, persist, systemPrompt, tools, disallowedTools = [] } = message;
-		const blocked = [...new Set(["Agent", "Skill", ...(Array.isArray(disallowedTools) ? disallowedTools : [])])];
+		const { session: key, cwd, readDirs, model, effort, resume, persist, systemPrompt, tools } = message;
+		const blocked = buildDisallowedTools(message);
 		const session = { key, queue: inputQueue(), endAfter: new Set(), query: null, closing: false };
 		const nativeId = resume ?? randomUUID();
 		try {
@@ -159,7 +187,7 @@ export function serve({ input, output, query = sdkQuery }) {
 						// A question for the learner ends the turn right after its result.
 						PostToolUse: [{ hooks: [async (hook) => (session.endAfter.delete(hook.tool_use_id) ? { continue: false, stopReason: "godspeed is waiting for the learner." } : {})] }],
 					},
-					...agentOptions(message, key),
+					...buildAgentOptions(message, key),
 				},
 			});
 		} catch (err) {
@@ -178,7 +206,10 @@ export function serve({ input, output, query = sdkQuery }) {
 		const { id } = message;
 		const queue = inputQueue();
 		try {
-			const listing = query({ prompt: queue, options: { cwd: tmpdir(), persistSession: false, ...agentOptions(message, "models") } });
+			const listing = query({
+				prompt: queue,
+				options: { cwd: tmpdir(), persistSession: false, ...buildAgentOptions({ claudePath: message.claudePath, launcher: message.launcher, useOwnTools: false }, "models") },
+			});
 			try {
 				write({ type: "models", id, models: await listing.supportedModels() });
 			} finally {

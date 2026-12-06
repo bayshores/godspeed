@@ -52,6 +52,24 @@ pub struct SessionSpec {
 	/// Extra Claude Code built-in tools to disallow on this session (merged with the helper's
 	/// defaults). Applies to Claude Code sessions only; Codex enforces its own read-only sandbox.
 	pub disallowed_tools: Vec<String>,
+	/// Whether to load the learner's own agent skills, plugins, and MCP servers in this session.
+	/// Kept false for one-off background jobs and overridden to false when `GODSPEED_ISOLATE_AGENT`
+	/// is set in automated tests or sandboxes.
+	pub use_own_tools: bool,
+}
+
+/// Environment variable that forces every agent session into isolated mode (no user skills,
+/// plugins, or MCP servers), used by automated tests and sandboxes.
+const ISOLATE_ENV: &str = "GODSPEED_ISOLATE_AGENT";
+
+/// Whether `value` enables agent isolation (`"1"`, `"true"`, or `"yes"`, case-insensitive).
+fn is_isolated_flag(value: Option<&str>) -> bool {
+	value.map(str::trim).is_some_and(|v| v.eq_ignore_ascii_case("1") || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes"))
+}
+
+/// True when `GODSPEED_ISOLATE_AGENT` forces isolated sessions across all runtimes.
+pub(crate) fn isolated_agent_env() -> bool {
+	is_isolated_flag(std::env::var(ISOLATE_ENV).ok().as_deref())
 }
 
 /// `own_command` is the learner's own start command for the agent, if they set one.
@@ -474,5 +492,15 @@ mod tests {
 		assert!(!programs.codex_runtime(None).plays_on_stand_in());
 		assert!(crate::fake::FakeAgent::default().codex_runtime().plays_on_stand_in());
 		assert!(crate::fake::FakeAgent::default().runtime().plays_on_stand_in());
+	}
+
+	#[test]
+	fn isolated_flag_parses_truthy_env_values_only() {
+		for truthy in ["1", "true", "TRUE", " yes "] {
+			assert!(is_isolated_flag(Some(truthy)), "{truthy}");
+		}
+		for falsy in [None, Some(""), Some("0"), Some("false"), Some("no")] {
+			assert!(!is_isolated_flag(falsy), "{falsy:?}");
+		}
 	}
 }

@@ -34,17 +34,24 @@ pub(crate) fn initialize(version: &str) -> Json {
 	})
 }
 
-/// What godspeed's threads leave out, as Claude Code runs with no setting sources. godspeed's own
-/// settings folder holds none of the learner's setup, but Codex still adds by default: the ChatGPT
-/// apps of the account signed in, sub-agents, a list of skills (the learner's `~/.agents/skills`
-/// among them), and the folder's AGENTS.md.
-fn thread_config() -> Json {
-	json!({
-		"features.apps": false,
-		"agents.enabled": false,
-		"skills.include_instructions": false,
-		"project_doc_max_bytes": 0,
-	})
+/// Thread config overrides for Codex: isolated threads (background jobs, user setting off, or
+/// `GODSPEED_ISOLATE_AGENT`) disable apps, sub-agents, skills, and folder AGENTS.md. Interactive
+/// sessions with `use_own_tools` enabled load the learner's apps, skills (`~/.agents/skills`),
+/// sub-agents, and project instructions.
+fn thread_config(use_own_tools: bool) -> Json {
+	if use_own_tools && !crate::session::isolated_agent_env() {
+		json!({
+			"features.apps": true,
+			"skills.include_instructions": true,
+		})
+	} else {
+		json!({
+			"features.apps": false,
+			"agents.enabled": false,
+			"skills.include_instructions": false,
+			"project_doc_max_bytes": 0,
+		})
+	}
 }
 
 pub(crate) fn account_read() -> Json {
@@ -78,7 +85,7 @@ fn settings(spec: &SessionSpec) -> Obj {
 	settings.insert("sandbox", SANDBOX);
 	settings.insert("approvalPolicy", APPROVAL_POLICY);
 	settings.insert("developerInstructions", spec.instructions.clone());
-	settings.insert("config", thread_config());
+	settings.insert("config", thread_config(spec.use_own_tools));
 	settings
 }
 
@@ -221,8 +228,8 @@ pub(crate) enum Item {
 	Other,
 }
 
-/// Codex's own tools, by item type.
-const OWN_ITEMS: [&str; 5] = ["commandExecution", "fileChange", "mcpToolCall", "webSearch", "imageView"];
+/// Codex's own tools, by item type (including sub-agent calls).
+const OWN_ITEMS: [&str; 6] = ["commandExecution", "fileChange", "mcpToolCall", "webSearch", "imageView", "collabAgentToolCall"];
 
 fn item(item: &Json) -> Item {
 	let id = item["id"].str_or_empty().to_owned();
@@ -362,6 +369,22 @@ mod tests {
 		let started = thread_start(&job);
 		assert_eq!((started["config"]["project_doc_max_bytes"].as_i64(), started["ephemeral"].as_bool()), (Some(0), Some(true)));
 		assert_eq!(thread_resume("thr_1", &job)["config"]["project_doc_max_bytes"].as_i64(), Some(0));
+	}
+
+	#[test]
+	fn own_tools_thread_enables_codex_apps_and_skills_while_isolated_disables_them() {
+		let own = SessionSpec { use_own_tools: true, ..crate::test_peer::spec(None) };
+		let started = thread_start(&own);
+		assert_eq!(started["config"]["features.apps"], json!(true));
+		assert_eq!(started["config"]["skills.include_instructions"], json!(true));
+		assert!(started["config"].get("agents.enabled").is_none());
+		assert!(started["config"].get("project_doc_max_bytes").is_none());
+		let resumed = thread_resume("thr_1", &own);
+		assert_eq!(resumed["config"]["skills.include_instructions"], json!(true));
+
+		let isolated = SessionSpec { use_own_tools: false, ..crate::test_peer::spec(None) };
+		assert_eq!(thread_start(&isolated)["config"]["skills.include_instructions"], json!(false));
+		assert_eq!(thread_start(&isolated)["config"]["features.apps"], json!(false));
 	}
 
 	#[test]

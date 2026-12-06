@@ -16,6 +16,7 @@ use gpui_kit::{AnyElement, App, Context, ElementId, Hsla, Task, TestSupportExt a
 use crate::frame::Frame;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::outline_text;
+use crate::kit::pencil::BrailleSpinner;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup::OnAction;
 use crate::kit::teacher_popover::{count_items, dismiss_peek, is_peek_shown, on_strip_hover, teacher_popover};
@@ -43,12 +44,9 @@ struct StripState {
 	arrow_mode: ArrowMode,
 	arrow_step: u8,
 	needs_you_pulsed: bool,
-	working: bool,
-	pulse_step: u8,
 	last_count: Option<usize>,
 	flash_at: Option<Moment>,
 	_arrow_task: Task<()>,
-	_pulse_task: Task<()>,
 }
 
 impl Default for StripState {
@@ -58,12 +56,9 @@ impl Default for StripState {
 			arrow_mode: ArrowMode::Still,
 			arrow_step: 0,
 			needs_you_pulsed: false,
-			working: false,
-			pulse_step: 0,
 			last_count: None,
 			flash_at: None,
 			_arrow_task: Task::ready(()),
-			_pulse_task: Task::ready(()),
 		}
 	}
 }
@@ -101,7 +96,7 @@ impl StripState {
 		};
 	}
 
-	fn sync_doing(&mut self, needs_you: bool, working: bool, (open, reduced): (bool, bool), cx: &mut Context<Self>) {
+	fn sync_doing(&mut self, needs_you: bool, (open, reduced): (bool, bool), cx: &mut Context<Self>) {
 		if !needs_you {
 			self.needs_you_pulsed = false;
 		}
@@ -118,25 +113,6 @@ impl StripState {
 			ArrowMode::Still
 		};
 		self.sync_arrow(desired_mode, cx);
-		self.sync_working(working && !reduced, cx);
-	}
-
-	fn sync_working(&mut self, working: bool, cx: &mut Context<Self>) {
-		if self.working == working {
-			return;
-		}
-		self.working = working;
-		self.pulse_step = 0;
-		self._pulse_task = if working {
-			cx.spawn(async move |this, cx| {
-				loop {
-					cx.background_executor().timer(Duration::from_millis(400)).await;
-					if this.update(cx, |s, cx| { s.pulse_step = (s.pulse_step + 1) % 4; cx.notify(); }).is_err() { break; }
-				}
-			})
-		} else {
-			Task::ready(())
-		};
 	}
 
 	fn sync_count(&mut self, count: usize, cx: &App) {
@@ -195,7 +171,20 @@ fn strip_toggle(parts: &FrameParts, (open, on_press): (bool, OnAction), sq_color
 		.aria_expanded(open)
 		.tip(status_tip);
 	if let Some(name) = name {
-		toggle = toggle.child(div().size(px(8.)).flex_none().bg(sq_color)).child(name);
+		let mark: AnyElement = if matches!(parts.doing, Doing::Working(_)) {
+			div()
+				.w(px(14.))
+				.h(px(14.))
+				.flex_none()
+				.flex()
+				.items_center()
+				.justify_center()
+				.child(BrailleSpinner::new("strip:working-braille", bar.soon).size(px(12.)))
+				.into_any_element()
+		} else {
+			div().size(px(8.)).flex_none().bg(sq_color).into_any_element()
+		};
+		toggle = toggle.child(mark).child(name);
 	}
 	toggle
 		.child(div().relative().left(arrow_dx).flex().items_center().justify_center().child(PixelIcon::new(PixelGlyph::Chevron).rotate(arrow_deg).color(bar.ink)))
@@ -210,17 +199,16 @@ pub(super) fn strip(parts: &FrameParts, window: &mut Window, cx: &mut App) -> An
 	let state = window.use_keyed_state(ElementId::Name("strip-state".into()), cx, |_, _| StripState::default());
 	let open = parts.activity.is_open();
 	let needs_you = matches!(parts.doing, Doing::NeedsYou);
-	let working = matches!(parts.doing, Doing::Working(_));
 	let reduced = cx.reduce_motion();
 	let badge_count = count_items(&parts.teacher_popover);
 	let hovered = state.read(cx).hovered;
 	state.update(cx, |s, cx| {
-		s.sync_doing(needs_you, working, (open, reduced), cx);
+		s.sync_doing(needs_you, (open, reduced), cx);
 		s.sync_count(badge_count, cx);
 	});
-	let (arrow_step, pulse_step, flash_at) = {
+	let (arrow_step, flash_at) = {
 		let s = state.read(cx);
-		(s.arrow_step, s.pulse_step, s.flash_at)
+		(s.arrow_step, s.flash_at)
 	};
 	let flash_lit = if let Some(at) = flash_at {
 		let t = at.at(Move::ms(FLASH_MS, Curve::Linear), Duration::ZERO, Travel::Tone, window, cx);
@@ -240,16 +228,7 @@ pub(super) fn strip(parts: &FrameParts, window: &mut Window, cx: &mut App) -> An
 	};
 	let target_w = if hovered && !open && !peek_shown { strip_w + px(6.) } else { strip_w };
 	let cur_w = window.with_element_namespace("strip-anim", |window| motion::to("width", target_w, hover_mv, Travel::Place, window, cx));
-	let pulse_op = if working && !reduced {
-		match pulse_step {
-			1 | 3 => 0.68,
-			2 => 0.35,
-			_ => 1.,
-		}
-	} else {
-		1.
-	};
-	let sq_color = doing_square(&parts.doing, cx).opacity(pulse_op);
+	let sq_color = doing_square(&parts.doing, cx);
 	let arrow_dx = match arrow_step {
 		1 => px(-2.),
 		2 => px(-4.),

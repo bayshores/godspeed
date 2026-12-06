@@ -119,22 +119,29 @@ pub(crate) struct DueSoonCard {
 	pub(crate) left: SharedString,
 }
 
-/// Render model for Quiet's compact bottom-left sidebar teacher popover.
+/// One running background item shown in the right-strip Peek sheet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BackgroundPeekItem {
+	pub(crate) id: SharedString,
+	pub(crate) line: SharedString,
+}
+
+/// Render model for Quiet's right-edge strip Peek sheet.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TeacherPopoverModel {
 	pub(crate) teacher: SharedString,
 	pub(crate) activity_open: bool,
 	pub(crate) waits_at: Option<Place>,
 	pub(crate) ready_lessons: Vec<ReadyLesson>,
+	pub(crate) background_items: Vec<BackgroundPeekItem>,
 	pub(crate) go_offer: Option<(SharedString, AgentActionRecord)>,
 	pub(crate) due_soon: Option<DueSoonCard>,
-	pub(crate) background_count: usize,
 }
 
 impl TeacherPopoverModel {
 	/// True when the sidebar teacher row has live peek items worth offering a popover for.
 	pub(crate) fn has_items(&self) -> bool {
-		self.waits_at.is_some() || !self.ready_lessons.is_empty() || self.go_offer.is_some() || self.due_soon.is_some() || self.background_count > 0
+		self.waits_at.is_some() || !self.ready_lessons.is_empty() || !self.background_items.is_empty() || self.go_offer.is_some() || self.due_soon.is_some()
 	}
 }
 
@@ -204,7 +211,7 @@ mod tests {
 	fn background_only_enables_teacher_peek() {
 		let mut model = TeacherPopoverModel::default();
 		assert!(!model.has_items());
-		model.background_count = 1;
+		model.background_items.push(BackgroundPeekItem { id: "j1".into(), line: "Reading HW5.pdf".into() });
 		assert!(model.has_items());
 	}
 }

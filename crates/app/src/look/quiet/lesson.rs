@@ -18,6 +18,7 @@ use crate::kit::lesson::problem::{ProblemPane, STRIP_FOOT, STRIP_GAP, STRIP_TOP,
 use crate::kit::lesson::record::jump_to_end_row;
 use crate::kit::lesson::seen::LessonSeen;
 use crate::kit::lesson::sheet_panel::{SheetPanelView, sheet_panel};
+use crate::kit::lesson::wait::background_job_rows;
 use crate::kit::sheet::sheet;
 use super::ask::{SHEET_FOOT, SHEET_SIDE, SHEET_TOP};
 use crate::motion::row_glide::{measure_from, measure_rest, offset, row_glide};
@@ -242,6 +243,15 @@ fn reading_sheet(parts: &Parts<'_>, turn_w: Option<Pixels>, window: &mut Window,
 			.child(panel)
 	});
 	let reading = v_flex().w_full().flex_1().min_h_0().child(scrolling(&seen.column, &parts.model.page, items, cx));
+	let bg_jobs = seen.work.as_ref().filter(|work| !work.jobs.is_empty()).map(|work| {
+		div()
+			.w_full()
+			.max_w(px(MEASURE))
+			.mx_auto()
+			.pt(px(10.))
+			.child(background_job_rows(&parts.model.page, &work.jobs, work.opened, window, cx))
+	});
+	let bg_jobs = glide("lesson:bg-jobs-bar", div().w_full().children(bg_jobs), window, cx);
 	let measured = parts.measured.clone();
 	lesson_sheet(parts.space_color, cx)
 		.when(panel.is_some(), |sheet| {
@@ -257,6 +267,7 @@ fn reading_sheet(parts: &Parts<'_>, turn_w: Option<Pixels>, window: &mut Window,
 		})
 		.child(reading)
 		.children(jump)
+		.child(bg_jobs)
 		.children(panel)
 }
 

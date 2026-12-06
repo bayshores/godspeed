@@ -13,6 +13,7 @@ use gs_services::turns::turn_work::lesson_work;
 
 pub(crate) use crate::derive::settings_agent::{AgentHealthSummary, SetupFix};
 use crate::derive::talk::{TalkLine, asks_date, read_earlier, talk_lines};
+use crate::records::lesson::{BackgroundJob, parse_background_jobs};
 use crate::records::lesson_approvals::{ApprovalItem, parse_approval};
 
 /// One row in the Study hub's unified Sessions sidebar (either a Lesson or a quick Talk chat).
@@ -37,13 +38,14 @@ impl SessionSummary {
 	}
 }
 
-/// Live desk work for a running Talk turn (steps + permission/plan approvals, no paper sheet).
+/// Live desk work for a running Talk turn or active background helpers (steps, jobs, approvals).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct AskDesk {
 	pub(crate) live: bool,
 	pub(crate) cause: Option<TurnCause>,
 	pub(crate) steps: Vec<SharedString>,
 	pub(crate) approvals: Vec<ApprovalItem>,
+	pub(crate) jobs: Vec<BackgroundJob>,
 }
 
 /// Loaded state of one active Talk chat.
@@ -132,7 +134,8 @@ pub(crate) fn parse_ask_work(raw: &Json) -> AskDesk {
 		.filter_map(|step| step["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(|t| SharedString::from(t.to_owned())))
 		.collect();
 	let approvals: Vec<ApprovalItem> = raw["approvals"].items().iter().filter_map(parse_approval).collect();
-	AskDesk { live, cause, steps, approvals }
+	let jobs = parse_background_jobs(&raw["jobs"]);
+	AskDesk { live, cause, steps, approvals, jobs }
 }
 
 #[cfg(test)]
@@ -148,6 +151,7 @@ mod tests {
 			"live": true,
 			"cause": "talk",
 			"steps": [{ "text": "Reading syllabus.pdf" }],
+			"jobs": [{ "id": "job_pdf_1", "line": "Looking closely at page 12 of HW5.pdf" }],
 			"approvals": [
 				{ "id": "a1", "kind": "permission", "text": "Claude wants to run this command.", "subject": { "kind": "command", "text": "ls -la" } },
 				{
@@ -164,6 +168,9 @@ mod tests {
 		assert!(desk.live);
 		assert_eq!(desk.cause, Some(TurnCause::Talk));
 		assert_eq!(desk.steps, vec![SharedString::from("Reading syllabus.pdf")]);
+		assert_eq!(desk.jobs.len(), 1);
+		assert_eq!(desk.jobs[0].id.as_ref(), "job_pdf_1");
+		assert_eq!(desk.jobs[0].line.as_ref(), "Looking closely at page 12 of HW5.pdf");
 		assert_eq!(desk.approvals.len(), 2);
 		assert!(matches!(
 			&desk.approvals[0].kind,

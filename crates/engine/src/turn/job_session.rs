@@ -122,6 +122,7 @@ pub async fn run_once(runtime: &Runtime, cwd: &Path, job: OneOff) -> Result<Fini
 		resume: None,
 		persist: false,
 		disallowed_tools: job.disallowed_tools.clone(),
+		use_own_tools: false,
 	};
 	let abort = job.abort.clone();
 	let session = tokio::select! {

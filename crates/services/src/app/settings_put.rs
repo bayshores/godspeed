@@ -255,4 +255,17 @@ mod tests {
 		assert_eq!(stringify(&answer), r#"{"error":"settings section \"graph\" cannot be patched"}"#);
 		assert!(app.stores.settings.read_settings().unwrap().is_none());
 	}
+
+	#[test]
+	fn use_own_tools_defaults_on_and_round_trips_through_agent_patch() {
+		let root = scratch_dir("patch-own-tools");
+		let app = test_app(&root);
+		assert!(crate::app::agent_use_own_tools(&app), "defaults on when unset");
+		let (status, answer) = patch_settings_section(&app, "agent", &json!({ "useOwnTools": false })).unwrap();
+		assert_eq!(status, 200, "{answer:?}");
+		assert!(!crate::app::agent_use_own_tools(&app));
+		let (status, _) = patch_settings_section(&app, "agent", &json!({ "useOwnTools": true })).unwrap();
+		assert_eq!(status, 200);
+		assert!(crate::app::agent_use_own_tools(&app));
+	}
 }

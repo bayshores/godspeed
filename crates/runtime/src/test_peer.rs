@@ -71,6 +71,7 @@ pub fn spec(resume: Option<&str>) -> SessionSpec {
 		resume: resume.map(str::to_owned),
 		persist: true,
 		disallowed_tools: Vec::new(),
+		use_own_tools: false,
 	}
 }
 

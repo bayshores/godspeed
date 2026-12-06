@@ -14,13 +14,13 @@ use gs_core::session::turn_cause::TurnCause;
 use super::Frame;
 use crate::bridge;
 use crate::derive::activity::{
-	ActivityProcess, ReadyLesson, asked_rows, due_soon, keep_ready, keep_replied, recent_rows, round_timeline, run_key,
+	ActivityProcess, ReadyLesson, asked_rows, background_peek_line, due_soon, keep_ready, keep_replied, recent_rows, round_timeline, run_key,
 };
 use crate::derive::follow::go_label;
 use crate::derive::lesson::wait_sentence;
 use crate::derive::time_left;
 use crate::motion::moment::Moment;
-use crate::pages::activity::{ActivityPanelModel, ActivityRow, Doing, DueSoonCard, TeacherPopoverModel};
+use crate::pages::activity::{ActivityPanelModel, ActivityRow, BackgroundPeekItem, Doing, DueSoonCard, TeacherPopoverModel};
 use crate::pages::{Place, SpacePage};
 use crate::records::activity::{ActivitySnapshot, abort_background, abort_talk_turn, parse_action, read_activity_snapshot};
 use crate::route;
@@ -366,8 +366,8 @@ impl Frame {
 			let step = self.activity_live.snapshot.round.steps.last().map(|s| s.text.clone());
 			return Doing::Working(step.or_else(|| Some("Working".into())));
 		}
-		if !self.activity_live.snapshot.feed.blobs.is_empty() {
-			return Doing::Working(Some("Working".into()));
+		if let Some(first) = self.activity_live.snapshot.feed.blobs.first() {
+			return Doing::Working(Some(background_peek_line(first).into()));
 		}
 		Doing::Idle
 	}
@@ -398,14 +398,20 @@ impl Frame {
 				left: time_left::long(due_ms, self.now).into(),
 			})
 		});
+		let background_items: Vec<BackgroundPeekItem> = snap
+			.feed
+			.blobs
+			.iter()
+			.map(|blob| BackgroundPeekItem { id: blob.id.clone(), line: background_peek_line(blob).into() })
+			.collect();
 		TeacherPopoverModel {
 			teacher,
 			activity_open: self.activity.is_open(),
 			waits_at,
 			ready_lessons: self.activity_live.ready_lessons.clone(),
+			background_items,
 			go_offer,
 			due_soon: due_soon_card,
-			background_count: snap.feed.blobs.len(),
 		}
 	}
 

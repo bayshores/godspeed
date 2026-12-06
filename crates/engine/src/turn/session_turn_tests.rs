@@ -103,6 +103,7 @@ async fn stop_while_codex_turn_is_starting_still_interrupts_it() {
 				resume: None,
 				persist: false,
 				disallowed_tools: Vec::new(),
+				use_own_tools: false,
 			})
 			.await
 			.unwrap(),

@@ -151,6 +151,7 @@ To add a row:
 | Edit full instructions | Settings, Teaching | `ctl:settings-teaching:edit-instructions` | `screens_settings_agent.rs` | learner |  |
 | Web search key | Settings, Teaching | `ctl:settings-teaching:tavily-save` | `screens_settings_agent.rs` | learner |  |
 | Teacher folder and start command | Settings, Teacher | `ctl:settings-teacher:change-folder` | `screens_settings_agent.rs` | learner |  |
+| Agent's own skills, plugins and MCP servers | Settings, Teacher | `ctl:settings-teacher:own-tools` | `screens_settings_agent.rs` | learner |  |
 | Onboarding | First launch | `ctl:onboarding:start` | `screens_first_run.rs` | learner |  |
 | Page magnifier | Any page | `ctl:menu:keyboard-shortcuts` | `shortcuts.rs` | learner | `page-magnify` |
 | Keyboard shortcuts list | Menu | `ctl:menu:keyboard-shortcuts` | `shortcuts.rs` | learner | `shortcuts` |

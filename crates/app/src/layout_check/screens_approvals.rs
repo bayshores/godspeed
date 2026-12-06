@@ -29,6 +29,8 @@ use crate::derive::activity::{ActivityBlob, ActivityFeedData, ActivityProcess};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
+use crate::look::compose::Width;
+use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
 use crate::motion::moment::Moment;
 use crate::pages::Place;
 use crate::pages::lesson::{Waits, Work};
@@ -36,7 +38,7 @@ use crate::pages::lesson_next::NextKey;
 use crate::records::activity::ActivitySnapshot;
 use crate::records::Read;
 use crate::records::feed::tests::RUNTIME;
-use crate::records::lesson::{BackgroundJob, LiveWork};
+use crate::records::lesson::{BackgroundJob, LiveWork, WorkStep};
 use gs_core::session::turn_cause::TurnCause;
 
 #[test]
@@ -250,7 +252,28 @@ fn check_live_start_and_approval_steering() {
 #[test]
 pub(super) fn background_helper_and_idle_approval_pass_layout_and_peek() {
 	let now = clock::now_ms();
-	let bg_snapshot = || ActivitySnapshot {
+	let pdf_line: SharedString = "Looking closely at page 29 of CSE29 Problem Sets Study Guide.pdf".into();
+	for (width, class) in [(1440., Width::Wide), (1100., Width::Medium), (640., Width::Narrow)] {
+		let (mut cx, window, frame) = open_in(
+			size(px(width), px(HEIGHT)),
+			|_| {
+				let mut snap = views::with_data(now);
+				// Clear deadlines so the running background helper is the sole item enabling Peek.
+				snap.deadlines = Read::Ready(Default::default());
+				snap
+			},
+			Place::SavedLesson(CHAT_ID.into()),
+		);
+		let page = load_arrival(&mut cx, &frame);
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.set_activity_fixture(bg_helper_snapshot(now), Vec::new(), Vec::new(), Vec::new(), cx)));
+		check_live_turn_with_bg_helper(&mut cx, window, &page, &pdf_line, width, class);
+		check_idle_bg_helper_and_peek(&mut cx, window, &page, &pdf_line, width, class);
+		check_idle_bg_approval(&mut cx, window, &page, width, class);
+	}
+}
+
+fn bg_helper_snapshot(now: i64) -> ActivitySnapshot {
+	ActivitySnapshot {
 		feed: ActivityFeedData {
 			blobs: vec![ActivityBlob {
 				id: "job_pdf_1".into(),
@@ -270,94 +293,127 @@ pub(super) fn background_helper_and_idle_approval_pass_layout_and_peek() {
 			failed: Vec::new(),
 		},
 		..ActivitySnapshot::default()
-	};
-
-	for (width, class) in WIDTHS {
-		let (mut cx, window, frame) = open_in(
-			size(px(width), px(HEIGHT)),
-			|_| {
-				let mut snap = views::with_data(now);
-				// Clear deadlines so `background_count == 1` is the sole item enabling Peek.
-				snap.deadlines = Read::Ready(Default::default());
-				snap
-			},
-			Place::SavedLesson(CHAT_ID.into()),
-		);
-		let page = load_arrival(&mut cx, &frame);
-		cx.update(|cx| {
-			frame.update(cx, |frame, cx| frame.set_activity_fixture(bg_snapshot(), Vec::new(), Vec::new(), Vec::new(), cx));
-			page.update(cx, |page, cx| {
-				page.apply_work(
-					LiveWork {
-						live: false,
-						cause: None,
-						steps: Vec::new(),
-						approvals: Vec::new(),
-						jobs: vec![BackgroundJob {
-							id: "job_pdf_1".into(),
-							line: "Looking closely at page 29 of CSE29 Problem Sets Study Guide.pdf".into(),
-						}],
-					},
-					false,
-					cx,
-				);
-				cx.notify();
-			});
-		});
-		play_for(&mut cx, window, QUIET);
-
-		// Main turn stays idle so the learner can keep typing/answering while the helper runs.
-		assert!(!cx.update(|cx| page.read(cx).busy()), "background job must not mark lesson busy");
-		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:bg-jobs")).is_some()).unwrap(), "in-lesson background job row missing at {width}");
-		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "teacher-peek")).is_some()).unwrap(), "right-strip background badge/peek missing at {width}");
-		let breaches = check_frame_rules(&mut cx, window, class, false);
-		assert!(breaches.is_empty(), "background helper layout breaches at {width}:\n{}", breaches.join("\n"));
-
-		if (width - 1500.).abs() < 1. {
-			headless::picture(&mut cx, window, "lesson-bg-helper-1500");
-			// Open the right-strip Peek sheet and verify it shows cleanly for background-only state.
-			press_from_keys(&mut cx, window, ctl("nav", "teacher-peek"));
-			play_for(&mut cx, window, QUIET);
-			assert!(cx.update_window(window, |_, window, _| window.try_find(reg("teacher-popover")).is_some()).unwrap(), "peek popover did not open for background-only state");
-			let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
-			let part = rules::within(found, "reg:teacher-popover");
-			let peek_breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part), rules::hollow_boxes(&part)].concat();
-			assert!(peek_breaches.is_empty(), "background-only peek breaches at 1500:\n{}", peek_breaches.join("\n"));
-			headless::picture(&mut cx, window, "lesson-bg-helper-peek-1500");
-			// Open Activity panel and verify the PDF filename headline shows cleanly.
-			click_in_sight(&mut cx, window, ctl("teacher-popover", "activity"));
-			play_for(&mut cx, window, QUIET);
-			let act_breaches = check_frame_rules(&mut cx, window, class, true);
-			assert!(act_breaches.is_empty(), "activity panel with PDF subject breaches at 1500:\n{}", act_breaches.join("\n"));
-			headless::picture(&mut cx, window, "lesson-bg-helper-activity-1500");
-			click_in_sight(&mut cx, window, ctl("activity", "close"));
-			play_for(&mut cx, window, QUIET);
-		}
-
-		// Clicking Stop on the inline background helper row clears it cleanly.
-		click_in_sight(&mut cx, window, ctl("lesson", "stop-job-job_pdf_1"));
-		play_for(&mut cx, window, QUIET);
-		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:bg-jobs")).is_none()).unwrap(), "Stop did not clear background helper row at {width}");
-
-		// Idle background-job permission approval (live: false, running: false) must survive `apply_work` and be answerable.
-		cx.update(|cx| {
-			page.update(cx, |page, cx| {
-				page.apply_work(
-					LiveWork { live: false, cause: None, steps: Vec::new(), approvals: vec![lesson_fixture::approval_item()], jobs: Vec::new() },
-					false,
-					cx,
-				);
-				cx.notify();
-			});
-		});
-		play_for(&mut cx, window, QUIET);
-		assert!(cx.update(|cx| page.read(cx).has_approval()), "idle background approval missing");
-		assert!(!cx.update(|cx| page.read(cx).busy()), "idle background approval must not mark main turn busy");
-		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:allow")).is_some()).unwrap(), "idle background approval card not rendered at {width}");
-		let appr_breaches = check_frame_rules(&mut cx, window, class, false);
-		assert!(appr_breaches.is_empty(), "idle background approval breaches at {width}:\n{}", appr_breaches.join("\n"));
-		click_in_sight(&mut cx, window, ctl("lesson", "allow"));
-		play_for(&mut cx, window, QUIET);
-		assert!(!cx.update(|cx| page.read(cx).has_approval()), "Allow did not clear idle background approval");
 	}
+}
+
+fn check_live_turn_with_bg_helper(
+	cx: &mut HeadlessAppContext,
+	window: AnyWindowHandle,
+	page: &Entity<crate::pages::lesson::LessonPage>,
+	pdf_line: &SharedString,
+	width: f32,
+	class: Width,
+) {
+	cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			page.following = true;
+			page.apply_work(
+				LiveWork {
+					live: true,
+					cause: Some(TurnCause::Message),
+					steps: vec![
+						WorkStep { id: "s1".into(), text: "Reading syllabus.pdf".into(), reads: false },
+						WorkStep { id: "s2".into(), text: "Running a command".into(), reads: false },
+						WorkStep { id: "s3".into(), text: pdf_line.clone(), reads: false },
+					],
+					approvals: Vec::new(),
+					jobs: vec![BackgroundJob { id: "job_pdf_1".into(), line: pdf_line.clone() }],
+				},
+				true,
+				cx,
+			);
+			cx.notify();
+		});
+	});
+	play_for(cx, window, QUIET);
+	let bg_live = cx.update_window(window, |_, window, _| window.try_find(reg("lesson:bg-jobs"))).unwrap().expect("background job row missing during live turn").bounds();
+	assert!(bg_live.size.height > px(0.) && bg_live.top() >= px(0.) && bg_live.bottom() <= px(HEIGHT), "background job row off-screen at {width}: {bg_live:?}");
+	let step = cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name("txt:lesson:step-1".into()))).unwrap().expect("active Bash step missing").bounds();
+	assert!(step.top() >= px(0.) && step.bottom() <= px(HEIGHT), "active tool step off-screen at {width}: {step:?}");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name("txt:lesson:step-2".into())).is_none()).unwrap(), "duplicate job line repeated at {width}");
+	let live_breaches = check_frame_rules(cx, window, class, false);
+	assert!(live_breaches.is_empty(), "live turn + background helper breaches at {width}:\n{}", live_breaches.join("\n"));
+	if (width - 1440.).abs() < 1. {
+		headless::picture(cx, window, "lesson-bg-live-dark-1440");
+		cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx));
+		play_for(cx, window, QUIET);
+		let paper_breaches = check_frame_rules(cx, window, class, false);
+		assert!(paper_breaches.is_empty(), "live turn + background helper Paper breaches at 1440:\n{}", paper_breaches.join("\n"));
+		headless::picture(cx, window, "lesson-bg-live-paper-1440");
+		cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec::default(), cx));
+		play_for(cx, window, QUIET);
+	}
+}
+
+fn check_idle_bg_helper_and_peek(
+	cx: &mut HeadlessAppContext,
+	window: AnyWindowHandle,
+	page: &Entity<crate::pages::lesson::LessonPage>,
+	pdf_line: &SharedString,
+	width: f32,
+	class: Width,
+) {
+	cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			page.following = false;
+			page.column.scroll_to_top_of_item(1);
+			page.apply_work(
+				LiveWork { live: false, cause: None, steps: Vec::new(), approvals: Vec::new(), jobs: vec![BackgroundJob { id: "job_pdf_1".into(), line: pdf_line.clone() }] },
+				false,
+				cx,
+			);
+			cx.notify();
+		});
+	});
+	play_for(cx, window, QUIET);
+	let bg_idle = cx.update_window(window, |_, window, _| window.try_find(reg("lesson:bg-jobs"))).unwrap().expect("background job row missing while scrolled up").bounds();
+	assert!(bg_idle.size.height > px(0.) && bg_idle.top() >= px(0.) && bg_idle.bottom() <= px(HEIGHT), "background job row must stay pinned while scrolled up at {width}: {bg_idle:?}");
+	assert!(!cx.update(|cx| page.read(cx).busy()), "background job must not mark lesson busy");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "teacher-peek")).is_some()).unwrap(), "right-strip background badge/peek missing at {width}");
+	let breaches = check_frame_rules(cx, window, class, false);
+	assert!(breaches.is_empty(), "background helper layout breaches at {width}:\n{}", breaches.join("\n"));
+	if (width - 1440.).abs() < 1. {
+		press_from_keys(cx, window, ctl("nav", "teacher-peek"));
+		play_for(cx, window, QUIET);
+		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("teacher-popover")).is_some()).unwrap(), "peek popover did not open for background-only state");
+		assert!(cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name("cut:teacher-popover:bg-0".into())).is_some()).unwrap(), "peek popover missing background helper row");
+		let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+		let part = rules::within(found, "reg:teacher-popover");
+		let peek_breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part), rules::hollow_boxes(&part)].concat();
+		assert!(peek_breaches.is_empty(), "background-only peek breaches at 1440:\n{}", peek_breaches.join("\n"));
+		headless::picture(cx, window, "lesson-bg-helper-peek-1440");
+		click_in_sight(cx, window, ctl("teacher-popover", "activity"));
+		play_for(cx, window, QUIET);
+		let act_breaches = check_frame_rules(cx, window, class, true);
+		assert!(act_breaches.is_empty(), "activity panel with PDF subject breaches at 1440:\n{}", act_breaches.join("\n"));
+		click_in_sight(cx, window, ctl("activity", "close"));
+		play_for(cx, window, QUIET);
+	}
+	click_in_sight(cx, window, ctl("lesson", "stop-job-job_pdf_1"));
+	play_for(cx, window, QUIET);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:bg-jobs")).is_none()).unwrap(), "Stop did not clear background helper row at {width}");
+}
+
+fn check_idle_bg_approval(
+	cx: &mut HeadlessAppContext,
+	window: AnyWindowHandle,
+	page: &Entity<crate::pages::lesson::LessonPage>,
+	width: f32,
+	class: Width,
+) {
+	cx.update(|cx| {
+		page.update(cx, |page, cx| {
+			page.apply_work(LiveWork { live: false, cause: None, steps: Vec::new(), approvals: vec![lesson_fixture::approval_item()], jobs: Vec::new() }, false, cx);
+			cx.notify();
+		});
+	});
+	play_for(cx, window, QUIET);
+	assert!(cx.update(|cx| page.read(cx).has_approval()), "idle background approval missing");
+	assert!(!cx.update(|cx| page.read(cx).busy()), "idle background approval must not mark main turn busy");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:allow")).is_some()).unwrap(), "idle background approval card not rendered at {width}");
+	let appr_breaches = check_frame_rules(cx, window, class, false);
+	assert!(appr_breaches.is_empty(), "idle background approval breaches at {width}:\n{}", appr_breaches.join("\n"));
+	click_in_sight(cx, window, ctl("lesson", "allow"));
+	play_for(cx, window, QUIET);
+	assert!(!cx.update(|cx| page.read(cx).has_approval()), "Allow did not clear idle background approval");
 }

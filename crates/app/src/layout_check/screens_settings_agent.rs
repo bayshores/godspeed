@@ -28,6 +28,7 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
+use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
 use crate::pages::settings_plugins::SettingsPluginsPage;
 use crate::pages::settings_teacher::SettingsTeacherPage;
 use crate::pages::settings_teaching::SettingsTeachingPage;
@@ -372,6 +373,11 @@ fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 	check_harness_rules(cx, window, "settings-teacher-ready", width);
 	if width == 1500. {
 		headless::picture(cx, window, "settings-teacher-1500");
+		cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx));
+		check_harness_rules(cx, window, "settings-teacher-ready-paper", width);
+		headless::picture(cx, window, "settings-teacher-paper-1500");
+		cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec::default(), cx));
+		settle(cx, window);
 	}
 	check_teacher_has_no_model_or_effort_rows(cx, window, width);
 
@@ -413,6 +419,7 @@ fn check_teacher_has_no_model_or_effort_rows(cx: &mut HeadlessAppContext, window
 	assert!(shows(cx, ctl("agent", "pick-codex")), "Codex switcher shows at {width}");
 	assert!(shows(cx, ctl("settings-teacher", "name")), "Teacher name shows at {width}");
 	assert!(shows(cx, ctl("settings-teacher", "change-folder")), "godspeed folder shows at {width}");
+	assert!(shows(cx, ctl("settings-teacher", "own-tools")), "Own skills and tools switch shows at {width}");
 	assert!(!shows(cx, ctl("agent", "model")), "Settings › Teacher must not show Model at {width}");
 	assert!(!shows(cx, ctl("agent", "effort")), "Settings › Teacher must not show Effort at {width}");
 }
@@ -571,6 +578,23 @@ fn exercise_live_teacher(cx: &mut HeadlessAppContext, window: AnyWindowHandle, h
 		let agent = setup.current_agent();
 		assert_eq!(setup.folder.as_ref().and_then(|f| f.start_command(agent)), Some("claude --verbose"));
 	});
+	// Own skills and tools toggle round-trips through settings.json (default on -> off -> on).
+	assert!(gs_services::app::agent_use_own_tools(app), "useOwnTools should default on");
+	cx.update_window(window, |_, _, cx| {
+		let teacher = harness.read(cx).teacher.clone();
+		teacher.update(cx, |t, cx| t.toggle_own_tools(false, cx));
+	})
+	.unwrap();
+	drain_live(cx);
+	assert!(!gs_services::app::agent_use_own_tools(app), "toggling off should persist useOwnTools=false");
+	cx.update_window(window, |_, _, cx| {
+		let teacher = harness.read(cx).teacher.clone();
+		teacher.update(cx, |t, cx| t.toggle_own_tools(true, cx));
+	})
+	.unwrap();
+	drain_live(cx);
+	assert!(gs_services::app::agent_use_own_tools(app), "toggling back on should persist useOwnTools=true");
+
 	// Emitting EventKind::AgentHealth with empty `{}` payload re-reads live health without wiping checks.
 	app.events.emit(gs_base::events::EventKind::AgentHealth, json!({}));
 	drain_live(cx);

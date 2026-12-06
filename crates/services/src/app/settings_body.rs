@@ -139,6 +139,9 @@ fn parse_agent(body: &Json) -> Parsed {
 		}
 		out.insert("graphTools", Json::Obj(kept));
 	}
+	if let Some(v) = boolean(raw, "useOwnTools")? {
+		out.insert("useOwnTools", v);
+	}
 	Ok(Json::Obj(out))
 }
 
@@ -222,6 +225,9 @@ mod tests {
 		assert_eq!(run("agent", r#"{"graphTools":{"enabled":false,"z":1}}"#).unwrap(), r#"{"graphTools":{"enabled":false}}"#);
 		assert_eq!(run("agent", r#"{"graphTools":{}}"#).unwrap(), r#"{"graphTools":{}}"#);
 		assert_eq!(run("agent", r#"{"graphTools":{"enabled":"y"}}"#).unwrap_err(), "graphTools.enabled must be a boolean");
+		assert_eq!(run("agent", r#"{"useOwnTools":false}"#).unwrap(), r#"{"useOwnTools":false}"#);
+		assert_eq!(run("agent", r#"{"useOwnTools":true}"#).unwrap(), r#"{"useOwnTools":true}"#);
+		assert_eq!(run("agent", r#"{"useOwnTools":"on"}"#).unwrap_err(), "useOwnTools must be a boolean");
 	}
 
 	#[test]

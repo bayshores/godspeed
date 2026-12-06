@@ -1,7 +1,7 @@
 //! The settings record changed the way the TS does it with object spreads, so a key already in
 //! the record keeps its place and a new one goes last.
 
-use gs_core::records::settings::{CURRENT_SETTINGS_VERSION, DEFAULT_TEACHER_NAME};
+use gs_core::records::settings::{CURRENT_SETTINGS_VERSION, DEFAULT_TEACHER_NAME, use_own_tools_enabled};
 use gs_json::{Json, json};
 
 use crate::App;
@@ -32,6 +32,13 @@ pub fn teacher_name(app: &App) -> String {
 pub(crate) fn general_switch_on(app: &App, key: &str) -> bool {
 	let record = app.stores.settings.read_settings().ok().flatten();
 	record.is_none_or(|r| r["general"][key].as_bool() != Some(false))
+}
+
+/// Whether interactive lessons and chats load the learner's own agent skills, plugins, and MCP
+/// servers (`agent.useOwnTools`, default on unless explicitly saved as `false`).
+pub fn agent_use_own_tools(app: &App) -> bool {
+	let record = app.stores.settings.read_settings().ok().flatten();
+	use_own_tools_enabled(record.as_ref())
 }
 
 #[cfg(test)]

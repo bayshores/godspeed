@@ -80,6 +80,7 @@ pub(crate) struct AskPage {
 	pub(super) notes_folder: bool,
 	pub(super) all_ideas_open: bool,
 	pub(crate) approvals: ApprovalUi,
+	pub(crate) stopping_jobs: HashSet<SharedString>,
 	pub(crate) facts: AskFacts,
 	pub(crate) quick_check: AskQuickCheck,
 	pub(crate) actions: AskActions,
@@ -161,6 +162,7 @@ impl AskPage {
 			notes_folder: false,
 			all_ideas_open: false,
 			approvals: ApprovalUi::new(),
+			stopping_jobs: HashSet::new(),
 			facts,
 			quick_check: AskQuickCheck::default(),
 			actions: AskActions::default(),
@@ -203,6 +205,7 @@ impl AskPage {
 			self.actions.renaming = None;
 			self.facts.picker = None;
 			self.approvals.reset();
+			self.stopping_jobs.clear();
 			self.following = true;
 			let draft_text = saved_draft.map(|d| d.composer).unwrap_or_default();
 			self.writing.update(cx, |box_, cx| {
@@ -427,6 +430,40 @@ impl AskPage {
 	pub(super) fn sync_approvals(&mut self, desk: &AskDesk) {
 		let live_ids: Vec<SharedString> = desk.approvals.iter().map(|a| a.id.clone()).collect();
 		self.approvals.prune(&live_ids);
+		let live_jobs: HashSet<&SharedString> = desk.jobs.iter().map(|j| &j.id).collect();
+		self.stopping_jobs.retain(|id| live_jobs.contains(id));
+	}
+
+	/// Stops a running background helper job for this Study chat from the inline status row.
+	pub(crate) fn stop_background_job(&mut self, job_id: SharedString, cx: &mut Context<Self>) {
+		if self.stopping_jobs.contains(&job_id) {
+			return;
+		}
+		let Some(app) = self.app.clone() else {
+			if let Some(desk) = &mut self.desk {
+				desk.jobs.retain(|job| job.id != job_id);
+			}
+			cx.notify();
+			return;
+		};
+		let Some(chat_id) = self.chat_id.clone() else { return };
+		self.stopping_jobs.insert(job_id.clone());
+		cx.notify();
+		let id = job_id.to_string();
+		bridge::read(
+			cx,
+			"stop study background job",
+			move || gs_services::jobs::abort_job(&app, &id),
+			move |page, result, cx| {
+				page.stopping_jobs.remove(&job_id);
+				if let Err(why) = result {
+					eprintln!("[study] couldn't stop background job {job_id}: {why}");
+				}
+				page.reload_work(chat_id, cx);
+				cx.notify();
+			},
+		)
+		.detach();
 	}
 
 	pub(super) fn rebuild_thread(&mut self, lines: &[TalkLine], cx: &mut Context<Self>) {

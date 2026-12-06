@@ -131,7 +131,16 @@ fn sanitize_agent(raw: &Json) -> Json {
 			Some(_) => {}
 		}
 	}
+	if let Some(use_own_tools) = raw["useOwnTools"].as_bool() {
+		out.insert("useOwnTools", use_own_tools);
+	}
 	Json::Obj(out)
+}
+
+/// Whether the learner's own agent skills, plugins, and MCP servers are enabled in interactive
+/// lessons and chats (default on unless explicitly set to `false`).
+pub fn use_own_tools_enabled(settings: Option<&Json>) -> bool {
+	settings.and_then(|s| s["agent"]["useOwnTools"].as_bool()).unwrap_or(true)
 }
 
 /// Who writes a note's "My words": the teacher, or the learner at a lesson's end.
@@ -288,5 +297,15 @@ mod tests {
 	fn colors_and_names() {
 		assert!(is_hex_color("#abc") && is_hex_color("#A1b2C3") && !is_hex_color("#abcd") && !is_hex_color("abc"));
 		assert_eq!(sanitize_teacher_name("  Zed\n the  great "), "Zed the great");
+	}
+
+	#[test]
+	fn use_own_tools_defaults_on_and_keeps_only_a_boolean() {
+		assert!(use_own_tools_enabled(None));
+		assert!(use_own_tools_enabled(Some(&parse("{}").unwrap())));
+		assert!(!use_own_tools_enabled(Some(&parse(r#"{"agent":{"useOwnTools":false}}"#).unwrap())));
+		assert!(use_own_tools_enabled(Some(&parse(r#"{"agent":{"useOwnTools":true}}"#).unwrap())));
+		assert_eq!(clean(r#"{"agent":{"useOwnTools":false}}"#), r#"{"version":3,"agent":{"useOwnTools":false}}"#);
+		assert_eq!(clean(r#"{"agent":{"useOwnTools":"yes"}}"#), r#"{"version":3,"agent":{}}"#);
 	}
 }

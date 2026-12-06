@@ -203,6 +203,18 @@ pub(crate) fn read_work(app: &Arc<gs_services::App>, chat_id: &str) -> LiveWork 
 	lesson_work(app, chat_id).map(|raw| parse_work(&raw)).unwrap_or_default()
 }
 
+/// Parses `lesson_work["jobs"]` into typed running background helper rows (shared by Lesson and Study).
+pub(crate) fn parse_background_jobs(raw: &Json) -> Vec<BackgroundJob> {
+	raw.items()
+		.iter()
+		.filter_map(|job| {
+			let id = job["id"].as_str().filter(|s| !s.is_empty())?;
+			let line = job["line"].as_str().filter(|s| !s.is_empty())?;
+			Some(BackgroundJob { id: id.to_owned().into(), line: line.to_owned().into() })
+		})
+		.collect()
+}
+
 /// Parses `lesson_work`'s JSON payload into typed live work.
 pub(crate) fn parse_work(raw: &Json) -> LiveWork {
 	let live = raw["live"].truthy();
@@ -214,15 +226,7 @@ pub(crate) fn parse_work(raw: &Json) -> LiveWork {
 		.filter(|step| !step.text.is_empty())
 		.collect();
 	let approvals = raw["approvals"].items().iter().filter_map(parse_approval).collect();
-	let jobs = raw["jobs"]
-		.items()
-		.iter()
-		.filter_map(|job| {
-			let id = job["id"].as_str().filter(|s| !s.is_empty())?;
-			let line = job["line"].as_str().filter(|s| !s.is_empty())?;
-			Some(BackgroundJob { id: id.to_owned().into(), line: line.to_owned().into() })
-		})
-		.collect();
+	let jobs = parse_background_jobs(&raw["jobs"]);
 	LiveWork { live, cause, steps, approvals, jobs }
 }
 

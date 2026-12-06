@@ -164,7 +164,7 @@ impl AskModel {
 			page.health.askable && !page.sending && (has_text || has_files)
 		};
 
-		let desk = page.desk.as_ref().filter(|d| d.live || !d.approvals.is_empty()).cloned();
+		let desk = page.desk.as_ref().filter(|d| d.live || !d.approvals.is_empty() || !d.jobs.is_empty()).cloned();
 		// Never repeat the active chat's title in the page head since the top bar displays Study › <Title>.
 		let line = match &page.chats {
 			Read::Ready(list) => sessions_line(list.len(), list.iter().map(|chat| chat.updated_at).max(), now_ms).into(),

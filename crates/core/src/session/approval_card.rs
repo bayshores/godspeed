@@ -101,7 +101,18 @@ fn tool_card(teacher: &str, name: &str, input: &Json) -> Json {
 		"Read" => with_subject(format!("{teacher} wants to read this file."), format!("{teacher} wants to read a file.")),
 		"WebFetch" => with_subject(format!("{teacher} wants to open a page on this site."), format!("{teacher} wants to open a web page.")),
 		"WebSearch" => with_subject(format!("{teacher} wants to search the web for this."), format!("{teacher} wants to search the web.")),
-		_ => card(format!("{teacher} wants to use this tool."), Some((Subject::Tool, name))),
+		"Skill" => match field("skill") {
+			Some(skill) => card(format!("{teacher} wants to use this skill."), Some((Subject::Tool, skill))),
+			None => card(format!("{teacher} wants to use a skill."), None),
+		},
+		_ => {
+			if let Some((server, tool)) = name.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")).filter(|(s, _)| !s.is_empty() && *s != "godspeed") {
+				let label = if tool.is_empty() { server.to_owned() } else { format!("{server} / {tool}") };
+				card(format!("{teacher} wants to use this tool."), Some((Subject::Tool, label.as_str())))
+			} else {
+				card(format!("{teacher} wants to use this tool."), Some((Subject::Tool, name)))
+			}
+		}
 	}
 }
 
@@ -154,6 +165,8 @@ mod tests {
 		assert_eq!(said(json!({ "kind": "tool", "name": "WebFetch", "input": { "url": "nope" } })), ("Claude wants to open a web page.".to_owned(), Json::Null));
 		assert_eq!(said(json!({ "kind": "tool", "name": "WebSearch", "input": { "query": "limits" } })), ("Claude wants to search the web for this.".to_owned(), subject("search", "limits")));
 		assert_eq!(said(json!({ "kind": "tool", "name": "Glob", "input": {} })), ("Claude wants to use this tool.".to_owned(), subject("tool", "Glob")));
+		assert_eq!(said(json!({ "kind": "tool", "name": "Skill", "input": { "skill": "pdf" } })), ("Claude wants to use this skill.".to_owned(), subject("tool", "pdf")));
+		assert_eq!(said(json!({ "kind": "tool", "name": "mcp__github__search_code", "input": {} })), ("Claude wants to use this tool.".to_owned(), subject("tool", "github / search_code")));
 	}
 
 	#[test]

@@ -17,6 +17,7 @@ use gpui_kit::{
 use super::dialog;
 use super::keys::{Key, KeyKind};
 use super::marks::square;
+use super::pencil::BrailleSpinner;
 use super::pixel::{self, SHEET_STEP};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::OnAction;
@@ -187,8 +188,9 @@ pub(crate) fn teacher_popover(frame: &Entity<Frame>, model: &TeacherPopoverModel
 	let bar_t = cx.look().tokens.bar;
 	let badge_count = count_items(model);
 	let has_urgent = model.waits_at.is_some();
+	let has_background = !model.background_items.is_empty();
 	let count_box = (badge_count > 0).then(|| {
-		let (bg, fg) = if has_urgent || flash_lit { (bar_t.highlight, bar_t.ink) } else { (bar_t.hover, bar_t.ink) };
+		let (bg, fg) = if has_urgent || has_background || flash_lit { (bar_t.highlight, bar_t.ink) } else { (bar_t.hover, bar_t.ink) };
 		div()
 			.min_w(px(20.))
 			.h(px(20.))
@@ -231,7 +233,7 @@ pub(crate) fn count_items(model: &TeacherPopoverModel) -> usize {
 		+ usize::from(model.waits_at.is_some())
 		+ usize::from(model.go_offer.is_some())
 		+ usize::from(model.due_soon.is_some())
-		+ model.background_count
+		+ model.background_items.len()
 }
 
 fn stagger_side(open: bool, opened: Option<Moment>, closing: Option<Moment>, index: usize, window: &mut Window, cx: &App) -> (f32, gpui_kit::Pixels) {
@@ -261,8 +263,8 @@ fn peek_body(
 		"Needs your answer".into()
 	} else if !model.ready_lessons.is_empty() {
 		"Your turn".into()
-	} else if model.background_count > 0 {
-		format!("{} running in background", model.background_count).into()
+	} else if !model.background_items.is_empty() {
+		"Working".into()
 	} else {
 		"Updates".into()
 	};
@@ -441,6 +443,19 @@ fn popover_rows(frame: &Entity<Frame>, model: &TeacherPopoverModel, close: &OnAc
 					close(window, cx);
 					frame.update(cx, |f, cx| f.go(Place::SavedLesson(id.clone()), cx));
 				}))
+				.into_any_element(),
+		);
+	}
+	for (at, item) in model.background_items.iter().enumerate() {
+		rows.push(
+			h_flex()
+				.w_full()
+				.px(px(16.))
+				.py(px(6.))
+				.gap(px(8.))
+				.items_center()
+				.child(BrailleSpinner::new(ElementId::Name(format!("peek:bg-{}", item.id).into()), bar_t.soon).size(px(12.)))
+				.child(div().flex_1().min_w_0().flex().child(Words::new(item.line.clone(), Role::Ui, bar_t.ink).named("teacher-popover", &format!("bg-{at}")).cut()))
 				.into_any_element(),
 		);
 	}

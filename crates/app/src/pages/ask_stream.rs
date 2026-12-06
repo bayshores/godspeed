@@ -42,6 +42,7 @@ impl AskPage {
 			EventKind::TurnStarted,
 			EventKind::TurnSettled,
 			EventKind::LessonWork,
+			EventKind::JobsChanged,
 			EventKind::RecordChanged,
 			EventKind::AgentHealth,
 		];
@@ -67,7 +68,7 @@ impl AskPage {
 						page.reload_work(id, cx);
 					}
 				}
-				EventKind::LessonWork => {
+				EventKind::LessonWork | EventKind::JobsChanged => {
 					if matches_active || is_known_talk {
 						page.reload_chats(cx);
 					}
@@ -157,7 +158,7 @@ impl AskPage {
 		);
 	}
 
-	fn reload_work(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
+	pub(super) fn reload_work(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		let id = chat_id.to_string();
 		let task = bridge::read(
@@ -352,7 +353,8 @@ impl AskPage {
 		self.asks_date = false;
 		self.failure = None;
 		self.following = true;
-		self.desk = Some(AskDesk { live: true, cause: Some(TurnCause::Talk), steps: Vec::new(), approvals: Vec::new() });
+		let jobs = self.desk.as_ref().map(|d| d.jobs.clone()).unwrap_or_default();
+		self.desk = Some(AskDesk { live: true, cause: Some(TurnCause::Talk), steps: Vec::new(), approvals: Vec::new(), jobs });
 		self.sync_writing_box(cx);
 		self.follow_end();
 		cx.notify();

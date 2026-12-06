@@ -25,9 +25,11 @@ use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::compose::Width;
+use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
 use crate::pages::Place;
 use crate::pages::ask::AskFixture;
 use crate::records::ask::{AgentHealthSummary, AskChatLoad, AskDesk, OpenChatLoad, SessionSummary, SetupFix, read_all_sessions, read_talk_chat};
+use crate::records::lesson::BackgroundJob;
 use crate::records::lesson_approvals::{ApprovalItem, ApprovalKind, PlanApprovalItem};
 
 fn sample_sessions(now: i64) -> Vec<SessionSummary> {
@@ -152,6 +154,7 @@ fn active_plan_chat() -> AskChatLoad {
 			live: true,
 			cause: Some(TurnCause::Talk),
 			steps: vec!["Read Syllabus.pdf".into(), "Checked existing deadlines in Probability".into()],
+			jobs: Vec::new(),
 			approvals: vec![ApprovalItem {
 				id: "plan_1".into(),
 				text: "Update Probability deadlines".into(),
@@ -684,4 +687,63 @@ fn a_short_new_chat_scrolls_its_ideas_under_the_writing_row() {
 	let mut breaches = check_frame_rules(&mut cx, window, Width::Narrow, false);
 	breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 	assert!(breaches.is_empty(), "a new Study session with setup lines in 640x480:\n{}", breaches.join("\n"));
+}
+
+/// Study quick chat shows active tool steps and running background helper jobs cleanly across
+/// 1440, 1100, and 640 widths (and both Graphite dark and Paper light themes) without repeating
+/// duplicate status lines or breaking layout rules.
+#[test]
+fn study_chat_shows_active_tools_and_background_helpers_at_all_widths() {
+	let now = clock::now_ms();
+	let pdf_line = "Looking closely at page 29 of CSE29 Problem Sets Study Guide.pdf";
+	for (width, class) in [(1440., Width::Wide), (1100., Width::Medium), (640., Width::Narrow)] {
+		let fixture = AskFixture {
+			chats: sample_sessions(now),
+			active_id: Some("talk_hw".into()),
+			active: Some(AskChatLoad {
+				title: "PA5 bash commands".into(),
+				space_id: Some("spc_prob".into()),
+				model: Some("opus".into()),
+				effort: None,
+				lines: vec![TalkLine {
+					key: "u1".into(),
+					who: Speaker::You,
+					text: "For PA5, can you check the study guide and give me the bash test commands?".into(),
+					files: Vec::new(),
+				}],
+				asks_date: false,
+				running: true,
+				failure: None,
+				desk: AskDesk {
+					live: true,
+					cause: Some(TurnCause::Talk),
+					steps: vec!["Running a command".into(), "Running helper “Read PA5 guide”".into(), pdf_line.into()],
+					approvals: Vec::new(),
+					jobs: vec![BackgroundJob { id: "job_study_pdf".into(), line: pdf_line.into() }],
+				},
+			}),
+			models: sample_models(),
+			health: AgentHealthSummary::default(),
+			earlier: Vec::new(),
+		};
+		let (mut cx, window, _frame) = open_study(width, Place::Study(Some("talk_hw".into())), fixture);
+		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("study:bg-jobs")).is_some()).unwrap(), "Study background helper row missing at {width}");
+		// Duplicate step matching job.line must be filtered out ("Say it once").
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:study:desk-step-1".into())).is_some()).unwrap(), "helper step missing at {width}");
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:study:desk-step-2".into())).is_none()).unwrap(), "duplicate job status must not repeat in Study steps at {width}");
+		let breaches = check_frame_rules(&mut cx, window, class, false);
+		assert!(breaches.is_empty(), "Study active tools + bg helper breaches at {width}:\n{}", breaches.join("\n"));
+		if (width - 1440.).abs() < 1. {
+			headless::picture(&mut cx, window, "study-bg-helper-dark-1440");
+			cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx));
+			settle(&mut cx, window);
+			let paper_breaches = check_frame_rules(&mut cx, window, class, false);
+			assert!(paper_breaches.is_empty(), "Study active tools + bg helper Paper breaches at 1440:\n{}", paper_breaches.join("\n"));
+			headless::picture(&mut cx, window, "study-bg-helper-paper-1440");
+			cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec::default(), cx));
+			settle(&mut cx, window);
+		}
+		click_and_settle(&mut cx, window, ctl("study", "stop-job-job_study_pdf"));
+		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("study:bg-jobs")).is_none()).unwrap(), "Stop did not clear Study background helper at {width}");
+	}
 }

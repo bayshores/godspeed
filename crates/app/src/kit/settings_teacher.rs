@@ -1,11 +1,14 @@
 //! Quiet UI for Settings → Teacher: `"Your teacher"` card (`draw_agent_card`) paired with a
 //! `"Workspace"` card for Teacher name, godspeed folder, and per-agent custom start command.
 
+use std::rc::Rc;
+
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
 
 use crate::kit::agent_card::draw_agent_card;
+use crate::kit::choice::switch;
 use crate::kit::field::field;
 use crate::kit::keys;
 use crate::kit::reg;
@@ -47,7 +50,7 @@ pub(crate) fn draw(page: &Entity<SettingsTeacherPage>, room: Room, window: &mut 
 /// Renders the `"Your teacher"` and `"Workspace"` Quiet section cards side by side when wide, or
 /// stacked when narrow, matching General and Appearance.
 pub(crate) fn draw_section(page: &Entity<SettingsTeacherPage>, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (setup, name_input, command_input, changing_command, busy, error, folder_short, start_command) = {
+	let (setup, name_input, command_input, changing_command, use_own_tools, busy, error, folder_short, start_command) = {
 		let s = page.read(cx);
 		let agent_setup = s.agent_setup.clone();
 		let (folder_short, start_command) = {
@@ -57,11 +60,11 @@ pub(crate) fn draw_section(page: &Entity<SettingsTeacherPage>, wide: bool, windo
 			let cmd = a.folder.as_ref().and_then(|f| f.start_command(agent)).map(str::to_owned);
 			(short, cmd)
 		};
-		(agent_setup, s.name_input.clone(), s.command_input.clone(), s.changing_command, s.busy, s.error.clone(), folder_short, start_command)
+		(agent_setup, s.name_input.clone(), s.command_input.clone(), s.changing_command, s.use_own_tools, s.busy, s.error.clone(), folder_short, start_command)
 	};
 
 	let card_inner = draw_agent_card(&setup, window, cx);
-	let foot = draw_foot(page, &name_input, (&command_input, changing_command), (&folder_short, start_command.as_deref()), (busy, error), window, cx);
+	let foot = draw_foot(page, &name_input, (&command_input, changing_command), (&folder_short, start_command.as_deref()), (use_own_tools, busy, error), window, cx);
 	let tokens = &cx.look().tokens;
 
 	let teacher_card = sheet(None, cx)
@@ -108,7 +111,7 @@ fn draw_foot(
 	name_input: &Entity<gpui_kit::component::input::InputState>,
 	(command_input, changing_command): (&Entity<gpui_kit::component::input::InputState>, bool),
 	(folder_short, start_command): (&str, Option<&str>),
-	(busy, error): (bool, Option<gpui_kit::SharedString>),
+	(use_own_tools, busy, error): (bool, bool, Option<gpui_kit::SharedString>),
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -119,18 +122,36 @@ fn draw_foot(
 		.disabled(busy)
 		.on_click(move |_, _, cx| folder_page.update(cx, SettingsTeacherPage::pick_folder_dialog));
 
+	let own_page = page.clone();
+	let own_sw = switch(
+		PAGE,
+		"own-tools",
+		use_own_tools,
+		"Own skills and tools",
+		Rc::new(move |on, _, cx| own_page.update(cx, |p, cx| p.toggle_own_tools(on, cx))),
+		window,
+		cx,
+	);
+
 	let cmd_block = draw_start_command_row(page, command_input, changing_command, start_command, busy, window, cx);
 	let tokens = &cx.look().tokens;
 	let folder_label = if folder_short.is_empty() { "Not set" } else { folder_short };
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "error").wraps());
 
-	// Settings rows: the folder's path in the quiet italic, the command in code.
+	// Settings rows: the folder's path in the quiet ink, the command in code.
 	let folder_value = h_flex().min_w_0().items_center().gap(px(12.)).child(div().min_w_0().child(Words::new(folder_label.to_owned(), Role::Ui, tokens.text.two).named(PAGE, "folder-path").wraps())).child(change_folder);
 	v_flex()
 		.w_full()
 		.child(settings_row("name", "Name", None, div().w(px(200.)).child(name_field).into_any_element(), cx))
 		.child(settings_row("folder", "Folder", None, folder_value.into_any_element(), cx))
 		.child(cmd_block)
+		.child(settings_row(
+			"own-tools",
+			"Own skills and tools",
+			Some("Load your agent's installed skills, plugins, and MCP servers in lessons and chats".into()),
+			own_sw,
+			cx,
+		))
 		.children(err_el)
 		.into_any_element()
 }

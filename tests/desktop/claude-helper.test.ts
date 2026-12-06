@@ -16,7 +16,7 @@ import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { serve } from "../../crates/runtime/src/claude/claude-helper.mjs";
+import { buildAgentOptions, buildDisallowedTools, isIsolatedEnv, serve } from "../../crates/runtime/src/claude/claude-helper.mjs";
 
 type Json = Record<string, unknown>;
 type Hook = (input: Json, toolUseId: string, options: { signal: AbortSignal }) => Promise<Json>;
@@ -253,4 +253,50 @@ test("a models question starts Claude Code with no input or settings of the lear
 	assert.deepEqual(seen.calls, ["close"]);
 	send({ type: "models", id: "m2", claudePath: "/missing/claude" });
 	assert.deepEqual(await next(), { type: "models", id: "m2", error: "Claude Code executable not found at /missing/claude" });
+});
+
+test("useOwnTools enables user and project setting sources, user MCP servers, and skills while keeping autoMemory off and approval checks intact", async () => {
+	const { seen, send, next } = helper();
+	send(open("s_own", { claudePath: "/bin/claude", useOwnTools: true }));
+	await next();
+	const options = seen.options[0]!;
+	assert.deepEqual(options.settingSources, ["user", "project"]);
+	assert.equal(options.strictMcpConfig, false);
+	assert.deepEqual(options.settings, { autoMemoryEnabled: false }, "autoMemory stays off even with own tools enabled");
+	assert.deepEqual(options.disallowedTools, [], "Skill and Agent are unlocked when useOwnTools is enabled");
+
+	// A user-configured MCP tool still goes through approval; godspeed's own SDK tool still runs directly.
+	const ownSdk = await options.canUseTool("mcp__godspeed__quiz", { question: "?" }, { signal: signal(), toolUseID: "toolu_sdk", mcpServer: { name: "godspeed", source: "sdk" } });
+	assert.deepEqual(ownSdk, { behavior: "allow", updatedInput: { question: "?" } });
+
+	const userMcpPromise = options.canUseTool("mcp__github__search_code", { query: "malloc" }, { signal: signal(), toolUseID: "toolu_ext", mcpServer: { name: "github", source: "user" } });
+	const asked = await next();
+	assert.deepEqual(asked, { type: "approval", session: "s_own", tool: "mcp__github__search_code", input: { query: "malloc" }, toolUseId: "toolu_ext", id: asked.id });
+	send({ type: "approval", id: asked.id, allow: true });
+	assert.deepEqual(await userMcpPromise, { behavior: "allow", updatedInput: { query: "malloc" } });
+
+	// Explicit disallowedTools still merge even when useOwnTools is true.
+	send(open("s_extra", { claudePath: "/bin/claude", useOwnTools: true, disallowedTools: ["Bash"] }));
+	await next();
+	assert.deepEqual(seen.options[1]!.disallowedTools, ["Bash"]);
+});
+
+test("GODSPEED_ISOLATE_AGENT forces isolated options and blocks Agent/Skill even when useOwnTools is requested", () => {
+	assert.equal(isIsolatedEnv({}), false);
+	assert.equal(isIsolatedEnv({ GODSPEED_ISOLATE_AGENT: "0" }), false);
+	assert.equal(isIsolatedEnv({ GODSPEED_ISOLATE_AGENT: "1" }), true);
+	assert.equal(isIsolatedEnv({ GODSPEED_ISOLATE_AGENT: "true" }), true);
+	assert.equal(isIsolatedEnv({ GODSPEED_ISOLATE_AGENT: "YES" }), true);
+
+	const enabled = buildAgentOptions({ claudePath: "/bin/claude", useOwnTools: true }, "s1", {});
+	assert.deepEqual(enabled.settingSources, ["user", "project"]);
+	assert.equal(enabled.strictMcpConfig, false);
+
+	const isolated = buildAgentOptions({ claudePath: "/bin/claude", useOwnTools: true }, "s1", { GODSPEED_ISOLATE_AGENT: "1" });
+	assert.deepEqual(isolated.settingSources, []);
+	assert.equal(isolated.strictMcpConfig, true);
+
+	assert.deepEqual(buildDisallowedTools({ useOwnTools: true }, {}), []);
+	assert.deepEqual(buildDisallowedTools({ useOwnTools: true }, { GODSPEED_ISOLATE_AGENT: "1" }), ["Agent", "Skill"]);
+	assert.deepEqual(buildDisallowedTools({ useOwnTools: false, disallowedTools: ["Bash"] }, {}), ["Agent", "Skill", "Bash"]);
 });

@@ -88,6 +88,59 @@ pub(crate) fn blob_label(process: ActivityProcess, job_kind: Option<&str>, teach
 	}
 }
 
+/// One plain status line for a background blob in the right-strip Peek sheet and strip tooltip,
+/// delegating PDF progress parsing to `gs_core::session::lesson_steps::pdf_progress`.
+pub(crate) fn background_peek_line(blob: &ActivityBlob) -> String {
+	let title = blob.title.trim();
+	let activity = blob.activity.trim();
+	match blob.process {
+		ActivityProcess::Job => match blob.job_kind.as_deref() {
+			Some("pdf") => {
+				let name = if title.is_empty() { "PDF" } else { title };
+				if let Some((step, _)) = gs_core::session::lesson_steps::pdf_progress(activity, name) {
+					return step.text;
+				}
+				format!("Reading {name}")
+			}
+			Some("demo") => {
+				if title.is_empty() {
+					"Building a demo".to_owned()
+				} else if activity.starts_with("run_demo") {
+					format!("Building {title}, testing")
+				} else {
+					format!("Building {title}")
+				}
+			}
+			Some("research") => {
+				if let Some(host) = activity.strip_prefix("web_fetch:").map(str::trim).filter(|h| !h.is_empty()) {
+					format!("Checking {host}")
+				} else if title.is_empty() {
+					"Checking the web".to_owned()
+				} else {
+					format!("Researching {title}")
+				}
+			}
+			_ => if title.is_empty() { "Working in the background".to_owned() } else { title.to_owned() },
+		},
+		ActivityProcess::Extraction => {
+			if title.is_empty() {
+				"Building facts".to_owned()
+			} else if blob.phase.as_deref() == Some("reading") {
+				format!("Reading {title}")
+			} else {
+				format!("Building facts for {title}")
+			}
+		}
+		ActivityProcess::Request => {
+			if title.is_empty() {
+				"Working".to_owned()
+			} else {
+				title.to_owned()
+			}
+		}
+	}
+}
+
 /// Target of an agent action (`kind:id`, e.g. `deadline:dl_1`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ActionTarget {
@@ -552,5 +605,29 @@ mod tests {
 		assert!(due_soon(&list, now, "/").is_none());
 		assert_eq!(due_soon(&list, now, "/space").map(|d| d.id.as_ref()), Some("d_sooner"));
 		assert_eq!(due_soon(&list, now, "/space/deadline/d_sooner").map(|d| d.id.as_ref()), Some("d_soon"));
+	}
+
+	#[test]
+	fn background_peek_line_names_the_running_work_plainly() {
+		let base = ActivityBlob {
+			id: "j1".into(),
+			process: ActivityProcess::Job,
+			job_kind: Some("pdf".into()),
+			phase: None,
+			title: "CSE29 Study Guide.pdf".into(),
+			lesson_title: Some("PA5".into()),
+			chat_id: "c1".into(),
+			opens_lesson: true,
+			started_at: 0,
+			context: None,
+			activity: "pdf_render: 29 @150dpi".into(),
+			model: None,
+			steps: Some(3),
+		};
+		assert_eq!(background_peek_line(&base), "Looking closely at page 29 of CSE29 Study Guide.pdf");
+		let demo = ActivityBlob { job_kind: Some("demo".into()), title: "Memory layout".into(), activity: "run_demo".into(), ..base.clone() };
+		assert_eq!(background_peek_line(&demo), "Building Memory layout, testing");
+		let extract = ActivityBlob { process: ActivityProcess::Extraction, job_kind: None, phase: Some("reading".into()), title: "06_Counting.pdf".into(), activity: String::new().into(), ..base };
+		assert_eq!(background_peek_line(&extract), "Reading 06_Counting.pdf");
 	}
 }

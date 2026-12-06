@@ -32,6 +32,7 @@ fn set_program(message: &mut Json, program: &ClaudeProgram) {
 
 pub(crate) fn open(session: &str, spec: &SessionSpec, program: &ClaudeProgram) -> Json {
 	let tools: Json = spec.tools.iter().map(|tool| json!({ "name": tool.name, "description": tool.description, "inputSchema": tool.input_schema })).collect();
+	let use_own_tools = spec.use_own_tools && !crate::session::isolated_agent_env();
 	let mut message = json!({
 		"type": "open",
 		"session": session,
@@ -41,6 +42,7 @@ pub(crate) fn open(session: &str, spec: &SessionSpec, program: &ClaudeProgram) -
 		"effort": spec.effort,
 		"resume": spec.resume,
 		"persist": spec.persist,
+		"useOwnTools": use_own_tools,
 		"systemPrompt": spec.instructions,
 		"tools": tools,
 	});

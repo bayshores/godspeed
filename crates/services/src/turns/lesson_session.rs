@@ -67,6 +67,8 @@ pub(super) struct SessionPlan {
 	/// The time now and the time due, for a homework lesson on the day it is due: no stored
 	/// message keeps it current, so every turn ends with it.
 	pub due_today: Option<String>,
+	/// Whether to load the learner's own agent skills, plugins, and MCP servers for this chat.
+	pub use_own_tools: bool,
 }
 
 /// What a turn's settle needs of its plan.
@@ -75,15 +77,15 @@ pub(super) struct SessionPlanFacts {
 	pub hash: String,
 }
 
-/// The hash of a session's instructions and tools: a change opens a new session.
-fn prompt_hash(prompt: &str, tools: &[ToolSpec]) -> String {
+/// The hash of a session's instructions, tools, and own-tools setting: a change opens a new session.
+fn prompt_hash(prompt: &str, tools: &[ToolSpec], use_own_tools: bool) -> String {
 	let specs: Vec<Json> = tools.iter().map(|t| json!({ "name": t.name, "description": t.description, "inputSchema": t.input_schema })).collect();
-	sha256_text(&format!("{prompt}\0{}", stringify(&Json::Arr(specs))))[..32].to_owned()
+	sha256_text(&format!("{prompt}\0{}\0{use_own_tools}", stringify(&Json::Arr(specs))))[..32].to_owned()
 }
 
 impl SessionPlan {
 	fn hash(&self) -> String {
-		prompt_hash(&self.prompt, &self.tools)
+		prompt_hash(&self.prompt, &self.tools, self.use_own_tools)
 	}
 
 	pub(super) fn facts(&self) -> SessionPlanFacts {
@@ -127,6 +129,7 @@ impl SessionPlan {
 			resume: resume.map(str::to_owned),
 			persist: true,
 			disallowed_tools: Vec::new(),
+			use_own_tools: self.use_own_tools,
 		}
 	}
 

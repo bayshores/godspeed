@@ -47,6 +47,7 @@ async fn a_session_opens_with_godspeeds_tools_on_the_learners_own_claude() {
 				"effort": "high",
 				"resume": null,
 				"persist": true,
+				"useOwnTools": false,
 				"systemPrompt": "You are a tutor inside godspeed.",
 				"tools": [{ "name": "quiz", "description": "Show the learner one quiz question.", "inputSchema": { "type": "object", "properties": { "question": { "type": "string" } }, "required": ["question"] } }],
 				"claudePath": "claude",
@@ -67,6 +68,21 @@ async fn a_session_opens_with_godspeeds_tools_on_the_learners_own_claude() {
 	assert_eq!(peer.recv().await, json!({ "type": "send", "session": "s1", "content": [{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "iVBO" } }] }));
 	drop(session);
 	assert_eq!(peer.recv().await, json!({ "type": "close", "session": "s1" }), "a dropped session closes its query");
+}
+
+#[tokio::test]
+async fn a_session_with_own_tools_passes_use_own_tools_to_the_helper() {
+	let (runtime, mut peers) = runtime(FolderAgent::Claude);
+	let spec = SessionSpec { use_own_tools: true, ..spec(None) };
+	let (session, mut peer) = tokio::join!(runtime.open(spec), async {
+		let mut peer = peers.recv().await.unwrap();
+		let open = peer.recv().await;
+		assert_eq!(open["useOwnTools"], json!(true));
+		peer.send(&json!({ "type": "opened", "session": "s1", "nativeId": "sess-own" })).await;
+		peer
+	});
+	drop(session.unwrap());
+	assert_eq!(peer.recv().await, json!({ "type": "close", "session": "s1" }));
 }
 
 #[tokio::test]
