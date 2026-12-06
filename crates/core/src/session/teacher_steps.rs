@@ -92,7 +92,7 @@ pub fn round_call(tool: &str, args: &Json, names: &dyn StepNames) -> Option<Roun
 
 /// Parses an external Claude Code MCP tool name (`mcp__<server>__<tool>`) into `(server, tool)`.
 /// Returns None for godspeed's own server or non-MCP tools.
-fn external_mcp_parts(name: &str) -> Option<(&str, &str)> {
+pub(crate) fn external_mcp_parts(name: &str) -> Option<(&str, &str)> {
 	let rest = name.strip_prefix("mcp__")?;
 	let (server, tool) = rest.split_once("__")?;
 	if server.is_empty() || server == "godspeed" {

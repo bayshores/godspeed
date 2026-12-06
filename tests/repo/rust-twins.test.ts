@@ -27,6 +27,14 @@ describe("the Claude helper's tool server", () => {
 	});
 });
 
+describe("the agent isolation environment variable", () => {
+	it("is shared between the Rust runtime and the Claude helper", () => {
+		const helper = read("crates/runtime/src/claude/claude-helper.mjs");
+		const session = read("crates/runtime/src/session.rs");
+		assert.deepEqual(strings(helper, "ISOLATE_ENV"), strings(session, "ISOLATE_ENV"));
+	});
+});
+
 describe("the teacher's question for a date", () => {
 	it("is asked by a tool the Ask page has, which says what the Skip key sends", () => {
 		const talk = read("crates/app/src/derive/talk.rs");

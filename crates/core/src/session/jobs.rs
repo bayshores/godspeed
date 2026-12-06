@@ -222,14 +222,21 @@ pub fn job_subject(job: &Json) -> Option<String> {
 	}
 }
 
-/// One plain status line for a running background job inside its lesson (no em-dashes or dot
-/// dividers).
+/// One plain status line for a running background job (no em-dashes or dot dividers).
 pub fn job_status_line(job: &Json) -> String {
 	let subject = job_subject(job);
 	let activity = text::trim(job["activity"].str_or_empty());
-	match JobKind::of(job["kind"].str_or_empty()) {
+	job_status_line_parts(job["kind"].as_str(), subject.as_deref(), activity)
+}
+
+/// Formats one plain status line from a job's kind, optional subject, and live activity string.
+/// Shared between `job_status_line` and the Activity / Peek projections so both always agree.
+pub fn job_status_line_parts(kind: Option<&str>, subject: Option<&str>, activity: &str) -> String {
+	let subject = subject.map(text::trim).filter(|s| !s.is_empty());
+	let activity = text::trim(activity);
+	match kind.and_then(JobKind::of) {
 		Some(JobKind::Pdf) => {
-			let name = subject.as_deref().unwrap_or("PDF");
+			let name = subject.unwrap_or("PDF");
 			if let Some((step, _)) = pdf_progress(activity, name) {
 				return step.text;
 			}
@@ -253,7 +260,7 @@ pub fn job_status_line(job: &Json) -> String {
 			}
 			subject.map_or_else(|| "Checking the web".to_owned(), |q| text::one_line(&format!("Researching {q}"), LABEL_MAX))
 		}
-		None => subject.unwrap_or_else(|| "Working in the background".to_owned()),
+		None => subject.map_or_else(|| "Working in the background".to_owned(), str::to_owned),
 	}
 }
 

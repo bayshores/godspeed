@@ -5,6 +5,7 @@
 use gs_base::text;
 use gs_json::{Json, json};
 
+use super::teacher_steps::external_mcp_parts;
 use crate::contracts::space::base_name;
 use crate::spaces::work_weight::WeightTier;
 
@@ -106,7 +107,7 @@ fn tool_card(teacher: &str, name: &str, input: &Json) -> Json {
 			None => card(format!("{teacher} wants to use a skill."), None),
 		},
 		_ => {
-			if let Some((server, tool)) = name.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")).filter(|(s, _)| !s.is_empty() && *s != "godspeed") {
+			if let Some((server, tool)) = external_mcp_parts(name) {
 				let label = if tool.is_empty() { server.to_owned() } else { format!("{server} / {tool}") };
 				card(format!("{teacher} wants to use this tool."), Some((Subject::Tool, label.as_str())))
 			} else {

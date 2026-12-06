@@ -89,39 +89,12 @@ pub(crate) fn blob_label(process: ActivityProcess, job_kind: Option<&str>, teach
 }
 
 /// One plain status line for a background blob in the right-strip Peek sheet and strip tooltip,
-/// delegating PDF progress parsing to `gs_core::session::lesson_steps::pdf_progress`.
+/// delegating job status formatting to `gs_core::session::jobs::job_status_line_parts`.
 pub(crate) fn background_peek_line(blob: &ActivityBlob) -> String {
 	let title = blob.title.trim();
 	let activity = blob.activity.trim();
 	match blob.process {
-		ActivityProcess::Job => match blob.job_kind.as_deref() {
-			Some("pdf") => {
-				let name = if title.is_empty() { "PDF" } else { title };
-				if let Some((step, _)) = gs_core::session::lesson_steps::pdf_progress(activity, name) {
-					return step.text;
-				}
-				format!("Reading {name}")
-			}
-			Some("demo") => {
-				if title.is_empty() {
-					"Building a demo".to_owned()
-				} else if activity.starts_with("run_demo") {
-					format!("Building {title}, testing")
-				} else {
-					format!("Building {title}")
-				}
-			}
-			Some("research") => {
-				if let Some(host) = activity.strip_prefix("web_fetch:").map(str::trim).filter(|h| !h.is_empty()) {
-					format!("Checking {host}")
-				} else if title.is_empty() {
-					"Checking the web".to_owned()
-				} else {
-					format!("Researching {title}")
-				}
-			}
-			_ => if title.is_empty() { "Working in the background".to_owned() } else { title.to_owned() },
-		},
+		ActivityProcess::Job => gs_core::session::jobs::job_status_line_parts(blob.job_kind.as_deref(), (!title.is_empty()).then_some(title), activity),
 		ActivityProcess::Extraction => {
 			if title.is_empty() {
 				"Building facts".to_owned()

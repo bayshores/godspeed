@@ -17,6 +17,9 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 /** The MCP server godspeed's tools live on; Claude Code names them `mcp__godspeed__<tool>`. */
 const TOOL_SERVER = "godspeed";
 
+/** Env var that forces isolated agent sessions (mirrored by `ISOLATE_ENV` in `crates/runtime/src/session.rs`). */
+const ISOLATE_ENV = "GODSPEED_ISOLATE_AGENT";
+
 /** Claude Code's own memory stays off: godspeed's remember and forget notes are the teacher's only
  *  memory, and no session leaves a memory folder in the learner's ~/.claude/projects. */
 const SETTINGS = { autoMemoryEnabled: false };
@@ -76,7 +79,7 @@ function launcher(command) {
  * @param {Record<string, string | undefined>} [env]
  */
 export function isIsolatedEnv(env = process.env) {
-	const flag = String(env?.GODSPEED_ISOLATE_AGENT ?? "").trim().toLowerCase();
+	const flag = String(env?.[ISOLATE_ENV] ?? "").trim().toLowerCase();
 	return flag === "1" || flag === "true" || flag === "yes";
 }
 
