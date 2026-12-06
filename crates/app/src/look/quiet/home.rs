@@ -174,7 +174,7 @@ fn new_learner(model: &HomeModel, room: Room, window: &mut Window, cx: &mut App)
 			let ask = model.ask_model.ask.clone();
 			let text = SharedString::from(*line);
 			Key::new(ctl(PAGE, &format!("try-chip-{idx}")), KeyKind::Plain)
-				.h(px(36.))
+				.h(tokens.size.key)
 				.px(px(14.))
 				.child(Words::new(text.clone(), Role::Key, tokens.text.one).named(PAGE, &format!("try-chip-{idx}")))
 				.on_click(move |_, _, cx| ask.update(cx, |p, cx| p.send_line(text.clone(), cx)))

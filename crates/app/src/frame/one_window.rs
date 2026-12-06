@@ -13,18 +13,7 @@ impl Frame {
 		let Place::Space { id, page: SpacePage::Progress } = self.place.shown() else {
 			return false;
 		};
-		let data = self.feed.read(cx).data();
-		let has_space_files = data
-			.spaces
-			.ready()
-			.and_then(|spaces| spaces.iter().find(|s| &s.id == id))
-			.is_some_and(|s| s.linked_folder.is_some() || s.file_count > 0);
-		let has_progress_files = data
-			.progress
-			.get(id)
-			.and_then(crate::records::Read::ready)
-			.is_some_and(|p| p.files > 0 || !p.space_files.is_empty());
-		has_space_files || has_progress_files
+		self.feed.read(cx).data().space_has_folder_or_files(id)
 	}
 
 	/// Toggles the integrated Space `Files` column on Space landing (when it has files/folder), or
@@ -69,9 +58,9 @@ impl Frame {
 		}
 	}
 
-	/// Opens a vault note in Obsidian or the default notes app.
-	pub(crate) fn open_vault_note_or_graph(&self, _space_id: SharedString, path: SharedString, _cx: &App) {
-		if let Err(why) = crate::os::open::open_in_obsidian(&path) {
+	/// Opens a resolved vault note in Obsidian or the system file browser.
+	pub(crate) fn open_vault_note(&self, path: &str, obsidian: bool) {
+		if let Err(why) = crate::records::files_ops::open_vault_path(path, obsidian) {
 			eprintln!("[frame] couldn't open note {path}: {why}");
 		}
 	}

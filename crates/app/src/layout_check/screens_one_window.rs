@@ -166,6 +166,7 @@ fn prob_progress_fixture(now: i64, due_reviews: usize) -> SpaceProgress {
 				state: gs_core::mocks::mock::MockState::Graded,
 			}],
 			notes_is_obsidian: true,
+			vault_root: Some("/Users/learner/Vault".into()),
 			space_files: prob_files,
 		},
 	)
@@ -461,6 +462,27 @@ fn check_space_menu_and_home_screens(now: i64) {
 		);
 	}
 
+	// 7b. Clicking "All N sessions" on Home must redraw and reveal older sessions.
+	{
+		let (mut cx, window, _frame) = open_in(
+			size(px(1440.), px(900.)),
+			|_| {
+				let mut snap = one_window_snapshot(now, 0, false, false);
+				if let Read::Ready(lessons) = &mut snap.lessons {
+					lessons.push(LessonSummary { id: "chat_extra_1".into(), title: "Extra older session 1".into(), is_talk: false, space_id: Some(PROB.into()), updated_at: iso(now - 9 * DAY_MS).into() });
+					lessons.push(LessonSummary { id: "chat_extra_2".into(), title: "Extra older session 2".into(), is_talk: false, space_id: Some(OS.into()), updated_at: iso(now - 10 * DAY_MS).into() });
+				}
+				snap
+			},
+			Place::Home,
+		);
+		settle(&mut cx, window);
+		assert!(shows(&mut cx, window, ctl("home", "all-sessions")), "Home All N sessions button missing when > 10 earlier sessions exist");
+		assert!(!shows(&mut cx, window, ctl("home", "session-chat_extra_2")), "12th session should start hidden on Home");
+		click_and_settle(&mut cx, window, ctl("home", "all-sessions"));
+		assert!(shows(&mut cx, window, ctl("home", "session-chat_extra_2")), "Clicking Home All N sessions must redraw and reveal all sessions");
+	}
+
 	// 8. New learner (0 spaces) at 1440x900, 118% zoom, and 640x800.
 	for (dims, zoom, shot) in [
 		((1440., 900.), None, Some("ow-08-new-learner-1440")),
@@ -471,10 +493,15 @@ fn check_space_menu_and_home_screens(now: i64) {
 			"new-learner",
 			dims,
 			zoom,
-			|_| views::new_learner(),
+			|_| {
+				let mut snap = views::new_learner();
+				snap.models = views::sample_agent_models();
+				snap
+			},
 			Place::Home,
 			|cx, window, _| {
 				assert!(shows(cx, window, ctl("home", "add-folder")), "Add a folder plate missing on New Learner");
+				assert!(shows(cx, window, ctl("study", "model")), "Model picker missing on New Learner composer");
 				assert!(!shows(cx, window, ctl("home", "space")), "Space picker must hide on New Learner");
 				assert!(!shows(cx, window, ctl("home", "ideas")), "Ideas button must hide on New Learner");
 			},

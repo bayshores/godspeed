@@ -122,7 +122,7 @@ fn teacher_question_card(page: &'static str, data: &RightGapData, frame: &Entity
 			data.space_color,
 		);
 		let mut k = Key::new(ctl(page, "gap-primary"), KeyKind::OnRaised)
-			.h(px(36.))
+			.h(tokens.size.key)
 			.px(px(14.))
 			.disabled(data.busy)
 			.child(Words::new("Close space", Role::Key, tokens.text.one).named(page, "gap-primary"));
@@ -134,7 +134,7 @@ fn teacher_question_card(page: &'static str, data: &RightGapData, frame: &Entity
 		let (f, key, sp_name) = (frame.clone(), SharedString::from(data.gap.key.clone()), data.space_name.clone());
 		let label = format!("Ask {}", data.teacher);
 		let mut k = Key::new(ctl(page, "gap-primary"), KeyKind::OnRaised)
-			.h(px(36.))
+			.h(tokens.size.key)
 			.px(px(14.))
 			.disabled(data.busy)
 			.child(Words::new(label, Role::Key, tokens.text.one).named(page, "gap-primary"));
@@ -151,7 +151,7 @@ fn teacher_question_card(page: &'static str, data: &RightGapData, frame: &Entity
 			SharedString::from(data.gap.key.clone()),
 		);
 		let mut k = Key::new(ctl(page, "gap-wave"), KeyKind::OnRaised)
-			.h(px(36.))
+			.h(tokens.size.key)
 			.px(px(14.))
 			.disabled(data.busy)
 			.child(Words::new(data.gap.answer.clone(), Role::Key, tokens.text.one).named(page, "gap-wave"));
@@ -188,8 +188,8 @@ fn featured_deadline_card(page: &'static str, dl: &FeaturedDeadline, frame: &Ent
 	let num_el = div()
 		.id(ElementId::Name(format!("txt:{page}:feat-dl-num").into()))
 		.font_family(tokens.fonts.pixel)
-		.text_size(px(28.))
-		.line_height(px(32.))
+		.text_size(tokens.type_.display.size)
+		.line_height(tokens.type_.display.line)
 		.font_weight(FontWeight::MEDIUM)
 		.text_color(on_space)
 		.whitespace_nowrap()
@@ -199,8 +199,9 @@ fn featured_deadline_card(page: &'static str, dl: &FeaturedDeadline, frame: &Ent
 
 	let banner = h_flex()
 		.w_full()
-		.h(px(48.))
+		.min_h(px(48.))
 		.px(px(16.))
+		.py(px(8.))
 		.rounded_tl(tokens.radius.raised)
 		.rounded_tr(tokens.radius.raised)
 		.bg(space_fill)
@@ -325,17 +326,18 @@ fn made_row(page: &'static str, item: &MadeItem, spot: Hsla, frame: &Entity<Fram
 		.px(px(6.))
 		.py(px(5.))
 		.gap(px(10.))
+		.items_start()
 		.justify_between()
 		.child(
 			h_flex()
 				.flex_1()
 				.min_w_0()
-				.items_center()
+				.items_start()
 				.gap(px(10.))
-				.child(Icon::new(icon_name).size(px(14.)).flex_none().text_color(tokens.text.three))
-				.child(div().flex_1().min_w_0().flex().child(Words::new(item.title.clone(), Role::Ui, tokens.text.one).named(page, &format!("made-{}", item.id)).cut())),
+				.child(div().pt(px(5.)).flex_none().child(Icon::new(icon_name).size(px(14.)).text_color(tokens.text.three)))
+				.child(div().flex_1().min_w_0().child(Words::new(item.title.clone(), Role::Ui, tokens.text.one).named(page, &format!("made-{}", item.id)).wraps())),
 		)
-		.child(Words::new(item.meta.clone(), Role::Ui, tokens.text.two).named(page, &format!("made-meta-{}", item.id)));
+		.child(div().flex_none().child(Words::new(item.meta.clone(), Role::Ui, tokens.text.two).named(page, &format!("made-meta-{}", item.id))));
 
 	match &item.kind {
 		MadeKind::CheatSheet { deadline_id } => {
@@ -344,15 +346,16 @@ fn made_row(page: &'static str, item: &MadeItem, spot: Hsla, frame: &Entity<Fram
 		MadeKind::Mock { space_id, mock_id } => {
 			key = key.on_click(go_to(frame, Place::Mock { space: space_id.clone(), mock: mock_id.clone() }, window));
 		}
-		MadeKind::Note { space_id, path } => {
+		MadeKind::Note { space_id, path, obsidian } => {
 			let f = frame.clone();
 			let sp = space_id.clone();
 			let note_path = path.clone();
+			let obsidian = *obsidian;
 			key = key.on_click(move |_, _, cx| {
 				if let Some(p) = &note_path
 					&& !p.is_empty()
 				{
-					f.read(cx).open_vault_note_or_graph(sp.clone(), p.clone(), cx);
+					f.read(cx).open_vault_note(p, obsidian);
 				} else {
 					f.update(cx, |frame, cx| frame.go(Place::Space { id: sp.clone(), page: SpacePage::Graph }, cx));
 				}

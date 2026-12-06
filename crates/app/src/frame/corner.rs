@@ -138,6 +138,7 @@ impl Frame {
 			return;
 		}
 		self.corner.gap_error = None;
+		self.corner.version += 1;
 		let Some(app) = self.app.clone() else {
 			self.feed.update(cx, |feed, cx| feed.wave(&key, cx));
 			cx.notify();
@@ -158,6 +159,7 @@ impl Frame {
 						frame.corner.gap_error = Some((err_key, "Couldn't save that. Try again.".into()));
 					}
 				}
+				frame.corner.version += 1;
 				cx.notify();
 			},
 		);
@@ -170,6 +172,7 @@ impl Frame {
 			return;
 		}
 		self.corner.gap_error = None;
+		self.corner.version += 1;
 		let Some(app) = self.app.clone() else {
 			if self.place.shown().space() == Some(&space_id) {
 				self.go(Place::Home, cx);
@@ -192,6 +195,7 @@ impl Frame {
 						frame.corner.gap_error = Some((gap_key, why.into()));
 					}
 				}
+				frame.corner.version += 1;
 				cx.notify();
 			},
 		);

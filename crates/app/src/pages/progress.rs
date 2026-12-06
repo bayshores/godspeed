@@ -215,8 +215,7 @@ impl ProgressModel {
 		let sessions = data.lessons.ready().map(Vec::as_slice).unwrap_or(&[]);
 		let filter_q = state.files_filter_query.clone();
 		let earlier_exp = state.earlier.expanded;
-		let has_folder_or_files = space_rec.is_some_and(|s| s.linked_folder.is_some() || s.file_count > 0)
-			|| data.progress.get(id).and_then(Read::ready).is_some_and(|p| p.files > 0 || !p.space_files.is_empty());
+		let has_folder_or_files = data.space_has_folder_or_files(id);
 		let shown = match (&data.spaces, data.progress.get(id), &data.deadlines) {
 			(Read::Failed(why), _, _) | (_, Some(Read::Failed(why)), _) | (_, _, Read::Failed(why)) => Read::Failed(why.clone()),
 			(_, Some(Read::Ready(progress)), Read::Ready(deadlines)) => Read::Ready(shown_space(
@@ -292,7 +291,7 @@ fn shown_space(
 	let new_ids: HashSet<&str> = progress
 		.space_files
 		.iter()
-		.filter(|f| f.found_by_scan)
+		.filter(|f| f.found_by_scan && gs_core::spaces::new_files::is_recent(Some(&f.added_at), now_ms))
 		.map(|f| f.id.as_ref())
 		.collect();
 	let left_files = space_file_groups(&progress.space_files, filter_query, &new_ids);

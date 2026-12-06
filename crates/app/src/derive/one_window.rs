@@ -83,7 +83,7 @@ pub(crate) struct EarlierRow {
 pub(crate) enum MadeKind {
 	CheatSheet { deadline_id: SharedString },
 	Mock { space_id: SharedString, mock_id: SharedString },
-	Note { space_id: SharedString, path: Option<SharedString> },
+	Note { space_id: SharedString, path: Option<SharedString>, obsidian: bool },
 }
 
 /// One row in the right-column `Made` list (cheat sheets, mocks, Obsidian/Notes).
@@ -424,7 +424,7 @@ pub(crate) fn made_rows(
 				id: format!("note:{}:{}", space.id, note.name).into(),
 				title,
 				meta: notes_word.into(),
-				kind: MadeKind::Note { space_id: space.id.clone(), path: note.path.clone() },
+				kind: MadeKind::Note { space_id: space.id.clone(), path: note.path.clone(), obsidian: prog.notes_is_obsidian },
 			});
 		}
 	}

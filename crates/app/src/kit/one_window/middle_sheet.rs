@@ -77,7 +77,7 @@ pub(crate) fn middle_sheet(spec: MiddleSheetSpec<'_>, window: &mut Window, cx: &
 			let on_qc = on_qc.clone();
 			let due_text = format!("{} due", spec.due_reviews);
 			let btn = Key::new(ctl(spec.page, "quick-check"), KeyKind::OnRaised)
-				.h(px(44.))
+				.h(px(48.))
 				.px(px(16.))
 				.gap(px(10.))
 				.child(Words::new("Quick check", Role::Key, tokens.text.one).named(spec.page, "quick-check"))
@@ -372,6 +372,7 @@ fn earlier_row(
 
 	Key::new(ctl(page, &format!("session-{}", row.id)), KeyKind::Flat)
 		.row_accent(row_spot)
+		.tip(row.title.clone())
 		.w_full()
 		.min_w_0()
 		.min_h(px(36.))
@@ -386,7 +387,7 @@ fn earlier_row(
 				.items_center()
 				.gap(px(10.))
 				.children(sq)
-				.child(div().flex_1().min_w_0().flex().child(Words::new(row.title.clone(), Role::Ui, tokens.text.one).named(page, &format!("er-{}", row.id)).cut())),
+				.child(div().flex_1().min_w_0().flex().child(Words::new(row.title.clone(), Role::Ui, tokens.text.one).named(page, &format!("er-{}", row.id)).cut().no_tip())),
 		)
 		.child(suffix)
 		.on_click(go_to(frame, target, window))

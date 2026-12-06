@@ -53,7 +53,7 @@ impl Frame {
 	pub(super) fn observe_pages(&self, cx: &mut Context<Self>) -> Vec<Subscription> {
 		use crate::pages::SpacePage as Sp;
 		vec![
-			cx.observe(&self.home, |frame, _, _| frame.changes.home += 1),
+			Self::observe_page(&self.home, |c| c.home += 1, |p| *p == Place::Home, cx),
 			Self::observe_page(&self.progress, |c| c.progress += 1, |p| matches!(p, Place::Space { page: Sp::Progress, .. }), cx),
 			Self::observe_page(&self.lesson, |c| c.lesson += 1, |p| matches!(p, Place::SavedLesson(_)), cx),
 			Self::observe_page(
@@ -264,7 +264,7 @@ impl Frame {
 		let overview = (fv.spaces, fv.deadlines, fv.progress, fv.teacher);
 		let entities = (frame.clone(), self.home.clone());
 		let extra = (fv.lessons, fv.models, changes.ask, self.lesson_start.version, self.last_space.clone());
-		let model = self.models.home.of((overview, fv.sync, false, changes.home, now, self.corner.version, extra), || {
+		let model = self.models.home.of((overview, changes.home, now, self.corner.version, extra), || {
 			HomeModel::new(feed, now, entities, ask_model, right_gap, cx)
 		});
 		Rc::new(move |room, window, cx| quiet::home(&model, room, window, cx))
@@ -386,7 +386,7 @@ type OverviewFeed = (u64, u64, u64, u64);
 type SpaceTeacherFeed = (u64, u64);
 type HomeExtraKey = (u64, u64, u64, u64, Option<SharedString>);
 type ProgressExtraKey = (u64, u64, u64, u64, u64);
-type HomeKey = (OverviewFeed, u64, bool, u64, i64, u64, HomeExtraKey);
+type HomeKey = (OverviewFeed, u64, i64, u64, HomeExtraKey);
 type ProgressKey = (OverviewFeed, u64, i64, SharedString, ProgressExtraKey);
 type LessonKey = (SpaceTeacherFeed, u64, u64, Option<SharedString>, bool, Option<i32>);
 type AskKey = (OverviewFeed, u64, u64, i64, Option<SharedString>, Option<SharedString>, u64);

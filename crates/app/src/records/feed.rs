@@ -90,6 +90,22 @@ impl Snapshot {
 	pub(crate) fn teacher_name(&self) -> SharedString {
 		self.teacher.ready().cloned().unwrap_or_else(|| DEFAULT_TEACHER_NAME.into())
 	}
+
+	/// True when `space_id` has a linked folder or any study files (showing the 3-column Files
+	/// workspace instead of the centered folderless Path view).
+	pub(crate) fn space_has_folder_or_files(&self, space_id: &SharedString) -> bool {
+		let has_space_files = self
+			.spaces
+			.ready()
+			.and_then(|spaces| spaces.iter().find(|s| &s.id == space_id))
+			.is_some_and(|s| s.linked_folder.is_some() || s.file_count > 0);
+		let has_progress_files = self
+			.progress
+			.get(space_id)
+			.and_then(Read::ready)
+			.is_some_and(|p| p.files > 0 || !p.space_files.is_empty());
+		has_space_files || has_progress_files
+	}
 }
 
 pub(crate) struct Feed {

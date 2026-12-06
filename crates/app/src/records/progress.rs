@@ -143,6 +143,7 @@ pub(crate) struct SpaceProgressExtras {
 	pub(crate) made_sheets: Vec<MadeSheet>,
 	pub(crate) made_mocks: Vec<MadeMock>,
 	pub(crate) notes_is_obsidian: bool,
+	pub(crate) vault_root: Option<String>,
 	pub(crate) space_files: Vec<SpaceFile>,
 }
 
@@ -324,10 +325,18 @@ impl SpaceProgress {
 	pub(crate) fn with_record(self, record: Option<&Json>, notes: Option<&Json>, extras: SpaceProgressExtras) -> SpaceProgress {
 		let description = record.and_then(|record| record["description"].as_str()).filter(|words| !words.trim().is_empty()).map(|words| words.to_owned().into());
 		let space_files = if extras.space_files.is_empty() { self.space_files } else { extras.space_files };
+		let mut notes = notes.map(NotePage::list).unwrap_or_default();
+		if let Some(root) = extras.vault_root.as_deref() {
+			for page in &mut notes {
+				if let Some(rel) = page.path.as_deref() {
+					page.path = crate::records::files_ops::resolve_vault_note_path(rel, Some(root));
+				}
+			}
+		}
 		SpaceProgress {
 			description,
 			note: record.and_then(Note::of),
-			notes: notes.map(NotePage::list).unwrap_or_default(),
+			notes,
 			due_reviews: extras.due_reviews,
 			made_sheets: extras.made_sheets,
 			made_mocks: extras.made_mocks,

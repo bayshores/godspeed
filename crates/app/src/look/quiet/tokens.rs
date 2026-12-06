@@ -204,6 +204,7 @@ pub(crate) fn moves() -> Moves {
 			out: Move::ms(110, leave),
 			into: Move::ms(160, out),
 		},
+		column_close: Move::ms(220, leave),
 		meter: MeterMoves { first: Move::ms(420, out), apart: Duration::from_millis(20), glide: Move::ms(420, out) },
 		done: DoneMoves { check: Move::ms(160, out) },
 		glide: Move::ms(220, out),

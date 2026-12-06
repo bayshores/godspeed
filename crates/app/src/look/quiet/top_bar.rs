@@ -2,7 +2,7 @@
 //! two lines at `< 860`) with `92 px` macOS traffic-lights gutter, flush tabs and words, sliding
 //! active tab marker (220 ms color & bounds glide with 110 ms ink flip), scrollable space strip
 //! with 24 px Bayer dither masks, `160 ms` fade-in on page-specific actions/zoom/crumb, active
-//! space `More` trigger, `Sync`, `Files ⌘B`, active `Noise` chip, and `Menu`.
+//! space `More` trigger, `Files ⌘B`, `Graph ⌘G`, `Find ⌘F`, active `Noise` chip, and `Menu`.
 
 mod menus;
 mod window_keys;
@@ -381,7 +381,7 @@ fn wrap_lit_measure(lit: bool, shrinkable: bool, min_w: Option<Pixels>, geom: &R
 	holder = if !shrinkable {
 		holder.flex_none()
 	} else if let Some(min_w) = min_w {
-		// Lit Study with a session crumb keeps its title legible while unlit spaces compress first.
+		// Lit tab with a session crumb keeps its title legible while unlit spaces compress first.
 		holder.min_w(min_w).flex_shrink(1.)
 	} else {
 		holder.min_w_0().flex_shrink(1.)

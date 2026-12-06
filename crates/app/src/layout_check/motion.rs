@@ -87,12 +87,15 @@ fn check_stages(cx: &mut HeadlessAppContext, window: AnyWindowHandle, half_ms: u
 /// Exhaustively names every field of `look::moves::Moves` with no `..`, so adding a new move kind
 /// does not compile until a test in this file exercises its start, middle and end.
 fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
-	let Moves { hover, press, page, next, placeholder, fill, activity, meter, done, glide, focus, arrive, rise, turn, lesson, pop, dialog } = moves;
+	let Moves {
+		hover, press, page, next, placeholder, fill, activity, meter, done, glide, focus, arrive,
+		rise, turn, lesson, pop, dialog, column_close,
+	} = moves;
 	[
 		hover.enter.length, hover.leave.length, press.down.length, page.enter.length, next.enter.length,
 		placeholder.reveal.length, fill.length, activity.width.length,
 		meter.first.length, done.check.length, glide.length, focus.length, arrive.length, rise.enter.length,
-		turn.length, lesson.wait.length, pop.enter.length, dialog.enter.length,
+		turn.length, lesson.wait.length, pop.enter.length, dialog.enter.length, column_close.length,
 	]
 	.len()
 }
@@ -101,7 +104,7 @@ fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
 #[test]
 fn hover_press_and_focus_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
-	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 18);
+	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 19);
 	settle(&mut cx, window);
 	let center = cx.update_window(window, |_, window, _| window.find(ctl("nav", "home")).bounds().center()).unwrap();
 	cx.update_window(window, |_, window, cx| window.pointer_move(center, None, cx)).unwrap();

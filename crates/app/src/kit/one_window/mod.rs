@@ -15,7 +15,6 @@ use gpui_kit::{AnyElement, App, Pixels, TestSupportExt as _, Window, div, px};
 use crate::kit::{reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
-use crate::look::moves::Move;
 use crate::motion::{self, Travel};
 
 /// Left column width (`Files` on Space, `Spaces` on Home) matching the approved boards.
@@ -65,9 +64,7 @@ pub(crate) fn three_column_shell(spec: ThreeColSpec, window: &mut Window, cx: &m
 	}
 
 	let moves = &cx.look().moves;
-	let open_mv = moves.activity.width;
-	let close_mv = Move::ms(220, moves.pop.leave.curve);
-	let mv = if spec.left_open { open_mv } else { close_mv };
+	let mv = if spec.left_open { moves.activity.width } else { moves.column_close };
 	let target_w: Pixels = if spec.left.is_some() && spec.left_open { px(LEFT_COL_W) } else { px(0.) };
 	let anim_w = window.with_element_namespace(format!("ow-left:{}", spec.id), |window| {
 		motion::to("width", target_w, mv, Travel::Place, window, cx)
@@ -77,14 +74,31 @@ pub(crate) fn three_column_shell(spec: ThreeColSpec, window: &mut Window, cx: &m
 
 	let left_slot = (shown_w > 0.5).then(|| {
 		spec.left.map(|el| {
-			let inner = div().w(px(LEFT_COL_W)).h_full().flex_none().child(el);
+			let sliding = shown_w < LEFT_COL_W - 0.5;
+			let inner = div()
+				.w(px(LEFT_COL_W))
+				.when(sliding, |d| d.ml(px(shown_w - LEFT_COL_W)))
+				.h_full()
+				.flex_none()
+				.child(el);
+			let content: AnyElement = if sliding {
+				div()
+					.id(gpui_kit::ElementId::Name(format!("glide:ow-left:{}", spec.id).into()))
+					.size_full()
+					.overflow_hidden()
+					.child(inner)
+					.test_support()
+					.into_any_element()
+			} else {
+				inner.into_any_element()
+			};
 			let clip = div()
 				.id(reg_fills(&format!("ow:{}:left", spec.id), "left column fills window height beside the center sheet"))
 				.w(px(shown_w))
 				.h_full()
 				.flex_none()
 				.overflow_hidden()
-				.child(inner)
+				.child(content)
 				.test_support();
 			let gap_w = px(COL_GAP * share);
 			let wrapped = h_flex().flex_none().h_full().child(clip).child(div().w(gap_w).flex_none());

@@ -17,6 +17,8 @@ pub(crate) struct Moves {
 	/// The picked row's or tab's fill, sliding to the next pick.
 	pub(crate) fill: Move,
 	pub(crate) activity: ActivityMoves,
+	/// A collapsible workspace side column sliding shut (220 ms ease-in).
+	pub(crate) column_close: Move,
 	/// A meter's segments on first show, and gliding to a new share later.
 	pub(crate) meter: MeterMoves,
 	/// "Mark done": the check fills in the space's color, the name strikes through and dims.

@@ -1,5 +1,5 @@
 //! Top-bar hanging menus (`+`, `Menu`, space options menu) and right-side bar controls
-//! (page actions, Zoom, Sync, `Files ⌘B`, active `Noise` chip).
+//! (page actions, Zoom, `Files ⌘B`, active `Noise` chip).
 
 use std::rc::Rc;
 

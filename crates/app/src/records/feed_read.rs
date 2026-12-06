@@ -48,11 +48,14 @@ pub(super) fn space_progress(app: &Arc<gs_services::App>, id: &str) -> Result<Op
 		eprintln!("[feed] couldn't read the notes pages of space {id}: {why}");
 		None
 	});
-	let notes_is_obsidian = match gs_services::vault::vault_status(app) {
-		Ok(status) => status["obsidian"].truthy(),
+	let (notes_is_obsidian, vault_root) = match gs_services::vault::vault_status(app) {
+		Ok(status) => (
+			status["obsidian"].truthy(),
+			status["path"].as_str().filter(|p| !p.trim().is_empty()).map(str::to_owned),
+		),
 		Err(why) => {
 			eprintln!("[feed] couldn't read vault status for space {id}: {why}");
-			false
+			(false, None)
 		}
 	};
 	let record = app.stores.spaces.get_space(id);
@@ -85,7 +88,7 @@ pub(super) fn space_progress(app: &Arc<gs_services::App>, id: &str) -> Result<Op
 		}
 	};
 	let due_reviews = gs_services::turns::review::due_reviews_for(app, Some(id)).map_or(0, |items| items.len());
-	let extras = SpaceProgressExtras { due_reviews, made_sheets, made_mocks, notes_is_obsidian, space_files };
+	let extras = SpaceProgressExtras { due_reviews, made_sheets, made_mocks, notes_is_obsidian, vault_root, space_files };
 	Ok(Some(SpaceProgress::from_payload(&payload).with_record(line.as_ref(), notes.as_ref(), extras)))
 }
 
