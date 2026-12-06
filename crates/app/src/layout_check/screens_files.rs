@@ -550,7 +550,6 @@ struct ZoomCase {
 	label: &'static str,
 	bg: Option<&'static str>,
 	text_size: f32,
-	mag: f32,
 	pic: Option<&'static str>,
 }
 
@@ -611,29 +610,29 @@ fn long_filename_tree() -> SpaceTreeData {
 	}
 }
 
-fn apply_zoom_view(frame: &Entity<Frame>, bg: Option<&str>, text_size: f32, mag: f32, cx: &mut gpui_kit::App) {
+fn apply_zoom_view(frame: &Entity<Frame>, bg: Option<&str>, text_size: f32, cx: &mut gpui_kit::App) {
 	frame.update(cx, |f, cx| {
 		f.apply_appearance(AppearanceSettingsRecord { background: bg.map(str::to_owned), ..Default::default() }, cx);
 		f.set_text_size(text_size, cx);
-		if (mag - 1.0).abs() > 0.001 {
-			f.set_magnifier(crate::magnifier::Camera { x: 0., y: 0., zoom: mag }, cx);
-		}
 	});
+	// `set_text_size` snaps to `TEXT_SIZES` rungs (1.1, 1.25, ...); apply exact `text_size` to Quiet
+	// tokens when testing an in-between zoom such as 1.18x without activating pinch-to-zoom.
+	crate::look::apply_appearance(&AppearanceSpec { background: bg.map(str::to_owned), text_size, ..Default::default() }, cx);
 }
 
 #[test]
 fn files_drawer_and_tab_truncate_long_names_and_show_root_folder_across_zooms() {
 	let now_ms = clock::now_ms();
 	let cases = [
-		ZoomCase { label: "dark-100", bg: None, text_size: 1.0, mag: 1.0, pic: None },
-		ZoomCase { label: "dark-118", bg: None, text_size: 1.1, mag: 1.18 / 1.1, pic: Some("drawer-fixed-dark-118") },
-		ZoomCase { label: "paper-118", bg: Some(PAPER_HEX), text_size: 1.1, mag: 1.18 / 1.1, pic: Some("drawer-fixed-paper-118") },
-		ZoomCase { label: "dark-125", bg: None, text_size: 1.25, mag: 1.0, pic: None },
+		ZoomCase { label: "dark-100", bg: None, text_size: 1.0, pic: None },
+		ZoomCase { label: "dark-118", bg: None, text_size: 1.18, pic: Some("drawer-fixed-dark-118") },
+		ZoomCase { label: "paper-118", bg: Some(PAPER_HEX), text_size: 1.18, pic: Some("drawer-fixed-paper-118") },
+		ZoomCase { label: "dark-125", bg: None, text_size: 1.25, pic: None },
 	];
 	for case in cases {
 		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(now_ms), Place::Home);
 		cx.update(|cx| {
-			apply_zoom_view(&frame, case.bg, case.text_size, case.mag, cx);
+			apply_zoom_view(&frame, case.bg, case.text_size, cx);
 			let drawer = frame.read(cx).file_tree().clone();
 			drawer.update(cx, |d, cx| {
 				d.set_fixture(SPACE_ID.into(), long_filename_tree(), None, cx);
@@ -705,7 +704,7 @@ fn assert_files_tab_long_names_118(now_ms: i64) {
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(now_ms), Place::Space { id: SPACE_ID.into(), page: SpacePage::Files });
 	let page = cx.update(|cx| frame.read(cx).files().clone());
 	cx.update(|cx| {
-		apply_zoom_view(&frame, None, 1.1, 1.18 / 1.1, cx);
+		apply_zoom_view(&frame, None, 1.18, cx);
 		page.update(cx, |p, cx| {
 			p.set_fixture(SPACE_ID.into(), sample_files_data(now_ms), long_filename_tree(), Some(sample_markdown_preview()), cx);
 			p.set_view_mode(FilesViewMode::Folders, cx);
@@ -796,13 +795,13 @@ fn top_bar_sync_and_files_tooltips_open_below_bar_and_files_clicks_toggle_drawer
 
 	let now_ms = clock::now_ms();
 	let cases = [
-		ZoomCase { label: "sync-tip-dark-100", bg: None, text_size: 1.0, mag: 1.0, pic: None },
-		ZoomCase { label: "sync-tip-dark-118", bg: None, text_size: 1.1, mag: 1.18 / 1.1, pic: Some("sync-tip-fixed-dark-118") },
-		ZoomCase { label: "sync-tip-paper-118", bg: Some(PAPER_HEX), text_size: 1.1, mag: 1.18 / 1.1, pic: Some("sync-tip-fixed-paper-118") },
+		ZoomCase { label: "sync-tip-dark-100", bg: None, text_size: 1.0, pic: None },
+		ZoomCase { label: "sync-tip-dark-118", bg: None, text_size: 1.18, pic: Some("sync-tip-fixed-dark-118") },
+		ZoomCase { label: "sync-tip-paper-118", bg: Some(PAPER_HEX), text_size: 1.18, pic: Some("sync-tip-fixed-paper-118") },
 	];
 	for case in cases {
 		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(now_ms), Place::Home);
-		cx.update(|cx| apply_zoom_view(&frame, case.bg, case.text_size, case.mag, cx));
+		cx.update(|cx| apply_zoom_view(&frame, case.bg, case.text_size, cx));
 		settle(&mut cx, window);
 		let (bar_bounds, sync_bounds, zoom_bounds) = cx
 			.update_window(window, |_, window, _| {
@@ -836,7 +835,7 @@ fn top_bar_sync_and_files_tooltips_open_below_bar_and_files_clicks_toggle_drawer
 	}
 
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(now_ms), Place::Home);
-	cx.update(|cx| apply_zoom_view(&frame, None, 1.1, 1.18 / 1.1, cx));
+	cx.update(|cx| apply_zoom_view(&frame, None, 1.18, cx));
 	settle(&mut cx, window);
 	let click_at = |cx: &mut HeadlessAppContext, pos: gpui_kit::Point<gpui_kit::Pixels>| -> usize {
 		let _ = take_window_moves();
@@ -885,4 +884,68 @@ fn top_bar_sync_and_files_tooltips_open_below_bar_and_files_clicks_toggle_drawer
 	let bottom_edge = point(btn_bounds.center().x, btn_bounds.bottom() - px(1.));
 	assert_eq!(click_at(&mut cx, bottom_edge), 0, "clicking bottom edge of Files ⌘B must not start a window move");
 	assert!(!is_open(&mut cx), "clicking bottom edge of Files ⌘B did not close drawer");
+}
+
+#[test]
+fn home_layout_has_zero_clipping_at_118_and_125_zoom_with_drawer_open_and_closed() {
+	let now_ms = clock::now_ms();
+	let setups = [
+		("1440-118-closed", 1440., 900., 1.18, false),
+		("1440-118-drawer", 1440., 900., 1.18, true),
+		("1280-118-closed", 1280., 800., 1.18, false),
+		("1280-118-drawer", 1280., 800., 1.18, true),
+		("1440-125-closed", 1440., 900., 1.25, false),
+		("1440-125-drawer", 1440., 900., 1.25, true),
+		("1280-125-closed", 1280., 800., 1.25, false),
+		("1280-125-drawer", 1280., 800., 1.25, true),
+	];
+	let check_ids = [
+		ctl("home", "starter-deadline"),
+		ctl("home", "starter-deadline-date"),
+		ctl("home", "add-deadline"),
+		ctl("home", "space-spc_prob-files"),
+		ctl("home", "space-spc_es-files"),
+		reg("home:spaces"),
+	];
+	for (label, w, h, zoom, drawer_open) in setups {
+		let (mut cx, window, frame) = open_in(size(px(w), px(h)), |_| views::with_data(now_ms), Place::Home);
+		cx.update(|cx| {
+			apply_zoom_view(&frame, None, zoom, cx);
+			if drawer_open {
+				let drawer = frame.read(cx).file_tree().clone();
+				drawer.update(cx, |d, cx| {
+					d.set_fixture(SPACE_ID.into(), long_filename_tree(), None, cx);
+					d.browse.expanded.insert("2026-10-16".into());
+					d.open = true;
+					cx.notify();
+				});
+			}
+		});
+		settle(&mut cx, window);
+
+		let breaches = check_drawer_rules(&mut cx, window);
+		assert!(breaches.is_empty(), "{label}: Home layout breaches:\n{}", breaches.join("\n"));
+
+		let (page_bounds, items) = cx
+			.update_window(window, |_, window, _| {
+				let page = window
+					.elements()
+					.iter()
+					.find_map(|el| match el.path().last() {
+						Some(ElementId::Name(name)) if name.starts_with("reg:page") => Some(el.bounds()),
+						_ => None,
+					})
+					.expect("missing reg:page region");
+				let items: Vec<_> = check_ids.iter().filter_map(|id| window.try_find(id.clone()).map(|el| (format!("{id:?}"), el.bounds()))).collect();
+				(page, items)
+			})
+			.unwrap();
+		assert!(!items.is_empty(), "{label}: expected Home controls inside page");
+		for (name, bounds) in items {
+			assert!(
+				bounds.left() >= page_bounds.left() - px(0.5) && bounds.right() <= page_bounds.right() + px(0.5),
+				"{label}: Home element {name} ({bounds:?}) overflowed page bounds ({page_bounds:?})"
+			);
+		}
+	}
 }
