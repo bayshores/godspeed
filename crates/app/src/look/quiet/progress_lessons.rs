@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Bounds, Hsla, MouseButton, Pixels, SharedString, TestSupportExt as _, Window, canvas, div, fill, point, px, size};
+use gpui_kit::{Anchor, AnyElement, App, Hsla, MouseButton, PathBuilder, Pixels, SharedString, TestSupportExt as _, Window, canvas, div, point, px};
 
 use super::progress::PAGE;
 use crate::frame::go_to;
@@ -213,9 +213,8 @@ fn lesson_row(model: &ProgressModel, row: &Row, (day_w, more_w, answers_w): (Pix
 
 /// Draws one `14×14 px` outcome square with both color and an unmistakable shape cue so colorblind
 /// learners can tell outcomes apart at a glance: Right = check, Hinted = dash, Wrong = cross,
-/// DontKnow = hollow outlined square. Paints `2 px` quads directly so each glyph keeps `2–3 px`
-/// inner margin inside `14×14` (where integer-scaled `PixelIcon` bitmaps are either `7×5` or flush
-/// `14×10` to the square edges).
+/// DontKnow = hollow outlined square. Uses stroked paths instead of per-pixel quads so Progress
+/// stays inside its scroll-perf quad budget while keeping `2–3 px` inner margin inside `14×14`.
 fn outcome_square(outcome: Outcome, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	if outcome == Outcome::DontKnow {
@@ -238,20 +237,24 @@ fn outcome_square(outcome: Outcome, cx: &App) -> AnyElement {
 			canvas(
 				|_, _, _| {},
 				move |bounds, (), window, _| {
-					let put = |x: f32, y: f32, w: f32, h: f32, window: &mut Window| {
-						window.paint_quad(fill(Bounds::new(bounds.origin + point(px(x), px(y)), size(px(w), px(h))), mark));
+					let pt = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
+					let stroke_seg = |pts: &[(f32, f32)], width: f32, window: &mut Window| {
+						let Some((first, rest)) = pts.split_first() else { return };
+						let mut path = PathBuilder::stroke(px(width));
+						path.move_to(pt(first.0, first.1));
+						for &(x, y) in rest {
+							path.line_to(pt(x, y));
+						}
+						if let Ok(built) = path.build() {
+							window.paint_path(built, mark);
+						}
 					};
 					match outcome {
-						Outcome::Right => {
-							for &(x, y) in &[(3., 7.), (4., 8.), (5., 9.), (6., 8.), (7., 7.), (8., 6.), (9., 5.)] {
-								put(x, y, 2., 2., window);
-							}
-						}
-						Outcome::Hinted => put(3., 6., 8., 2., window),
+						Outcome::Right => stroke_seg(&[(3.2, 7.2), (5.8, 9.8), (10.8, 4.4)], 1.8, window),
+						Outcome::Hinted => stroke_seg(&[(3.2, 7.0), (10.8, 7.0)], 2.0, window),
 						Outcome::Wrong => {
-							for &(x, y) in &[(4., 4.), (5., 5.), (6., 6.), (7., 7.), (8., 8.), (8., 4.), (7., 5.), (5., 7.), (4., 8.)] {
-								put(x, y, 2., 2., window);
-							}
+							stroke_seg(&[(3.8, 3.8), (10.2, 10.2)], 1.8, window);
+							stroke_seg(&[(10.2, 3.8), (3.8, 10.2)], 1.8, window);
 						}
 						Outcome::DontKnow => {}
 					}
