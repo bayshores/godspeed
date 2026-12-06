@@ -49,7 +49,8 @@ pub struct SessionSpec {
 	pub resume: Option<String>,
 	/// Whether the agent keeps the session, so it can be resumed later.
 	pub persist: bool,
-	/// Extra built-in agent tools to disallow on this session (merged with the helper's defaults).
+	/// Extra Claude Code built-in tools to disallow on this session (merged with the helper's
+	/// defaults). Applies to Claude Code sessions only; Codex enforces its own read-only sandbox.
 	pub disallowed_tools: Vec<String>,
 }
 

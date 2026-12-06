@@ -102,7 +102,7 @@ impl LessonSeen {
 
 	/// A lesson not started yet, waiting on Start, with no turn running.
 	pub(crate) fn unstarted(&self) -> bool {
-		self.work.is_none() && matches!(self.waits, Waits::Nothing(Some(NextKey::Start)))
+		!self.work.as_ref().is_some_and(|w| w.turn_live) && matches!(self.waits, Waits::Nothing(Some(NextKey::Start)))
 	}
 
 	/// The plan as the step line draws it. Before the lesson starts it lies open with nothing to fold,

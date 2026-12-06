@@ -88,15 +88,12 @@ fn background_job_rows(page: &Entity<LessonPage>, jobs: &[BackgroundJob], cx: &A
 		.map(|(at, job)| {
 			let is_stopping = stopping.contains(&job.id);
 			let stop_key = {
-				let mut key = keys::quiet("lesson", &format!("stop-job-{}", job.id), "Stop", cx).small();
-				if is_stopping {
-					key = key.opacity(0.45);
-				} else {
-					let page = page.clone();
-					let id = job.id.clone();
-					key = key.on_click(move |_, _, cx| page.update(cx, |p, cx| p.stop_background_job(id.clone(), cx)));
-				}
-				key
+				let page = page.clone();
+				let id = job.id.clone();
+				keys::quiet("lesson", &format!("stop-job-{}", job.id), "Stop", cx)
+					.small()
+					.disabled(is_stopping)
+					.on_click(move |_, _, cx| page.update(cx, |p, cx| p.stop_background_job(id.clone(), cx)))
 			};
 			h_flex()
 				.w_full()

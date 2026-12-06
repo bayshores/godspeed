@@ -275,7 +275,7 @@ impl LessonPage {
 			return;
 		};
 		let Some(chat_id) = self.chat_id.clone() else { return };
-		self.work = None;
+		self.clear_turn_work();
 		self.sending = false;
 		self.tell_frame_work(cx);
 		cx.notify();
@@ -283,7 +283,7 @@ impl LessonPage {
 	}
 
 	fn stop_local(&mut self, cx: &mut Context<Self>) {
-		self.work = None;
+		self.clear_turn_work();
 		self.sending = false;
 		if let Waits::Asking(asking) = &mut self.waits
 			&& asking.judged.is_none()
@@ -392,7 +392,7 @@ impl LessonPage {
 						page.attach_live_stream(chat_id, cx);
 					}
 					Ok(Err(why)) | Err(why) => {
-						page.work = None;
+						page.clear_turn_work();
 						if !drafts.is_empty() {
 							page.writing.update(cx, |box_, cx| box_.restore_drafts(drafts, cx));
 						}
@@ -437,12 +437,27 @@ impl LessonPage {
 		self.tell_frame_work(cx);
 	}
 
+	/// Clears the main turn's live state while keeping any running background helpers or idle
+	/// background approvals intact.
+	fn clear_turn_work(&mut self) {
+		let keep = self.work.as_mut().is_some_and(|work| {
+			work.turn_live = false;
+			work.number = None;
+			work.writing = None;
+			work.reading = None;
+			!work.approvals.is_empty() || !work.jobs.is_empty()
+		});
+		if !keep {
+			self.work = None;
+		}
+	}
+
 	fn begin_local_work(&mut self, cause: TurnCause, cx: &mut Context<Self>) {
 		self.following = true;
 		self.steps.clear();
 		let number = (cause == TurnCause::First).then_some(1);
-		let jobs = self.work.as_ref().map_or_else(Vec::new, |w| w.jobs.clone());
-		self.work = Some(Work { turn_live: true, cause, number, opened: Moment::now(cx), writing: None, approvals: Vec::new(), reading: None, jobs });
+		let (approvals, jobs) = self.work.as_ref().map_or_else(|| (Vec::new(), Vec::new()), |w| (w.approvals.clone(), w.jobs.clone()));
+		self.work = Some(Work { turn_live: true, cause, number, opened: Moment::now(cx), writing: None, approvals, reading: None, jobs });
 		self.sync_writing_box(cx);
 		self.tell_frame_work(cx);
 		cx.notify();

@@ -13,7 +13,7 @@ use gs_base::events::EventKind;
 use gs_base::{clock, ids, time};
 use gs_core::contracts::space::base_name;
 use gs_core::session::approval_card::approval_card;
-use gs_core::session::jobs::{JobKind, job_status_line, job_subject};
+use gs_core::session::jobs::{JobKind, job_status_line};
 use gs_core::session::lesson_steps::{LessonCall, pdf_progress};
 use gs_core::session::teacher_steps::{StepNames, TeacherStep, keep_step, own_tool_input_step, step_head};
 use gs_core::session::turn_cause::TurnCause;
@@ -329,17 +329,7 @@ pub(super) fn job_activity(app: &App, job_id: &str, line: &str) {
 fn running_jobs(app: &App, chat_id: &str) -> Vec<Json> {
 	let mut jobs: Vec<Arc<Json>> = app.stores.jobs.list_jobs(chat_id).into_iter().filter(|j| j["status"].as_str() == Some("running")).collect();
 	jobs.sort_by(|a, b| gs_base::locale::compare(a["createdAt"].str_or_empty(), b["createdAt"].str_or_empty()));
-	jobs.into_iter()
-		.map(|job| {
-			json!({
-				"id": job["id"].clone(),
-				"kind": job["kind"].clone(),
-				"subject": job_subject(&job),
-				"line": job_status_line(&job),
-				"startedAt": job["createdAt"].clone(),
-			})
-		})
-		.collect()
+	jobs.into_iter().map(|job| json!({ "id": job["id"].clone(), "line": job_status_line(&job) })).collect()
 }
 
 /// The work of a chat's running turn: `{live, cause, plan, steps, approvals, files, jobs}`; the
@@ -559,7 +549,7 @@ mod tests {
 		let idle = lesson_work(&app, &chat).unwrap();
 		assert_eq!(idle["live"], json!(false));
 		assert_eq!(idle["jobs"].items().len(), 1);
-		assert_eq!(idle["jobs"][0]["subject"], json!("HW7.pdf"));
+		assert_eq!(idle["jobs"][0]["id"], json!(job));
 		assert_eq!(idle["jobs"][0]["line"], json!("Looking closely at page 29 of HW7.pdf"));
 		assert!(!told(&mut events).is_empty(), "idle pdf job activity still notifies the lesson");
 	}

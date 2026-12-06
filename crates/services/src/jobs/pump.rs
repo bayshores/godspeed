@@ -135,9 +135,22 @@ async fn run_pump(app: &Arc<App>, chat_id: &str) -> bool {
 			return true;
 		};
 		// A live run may have delivered some while the gates were closed.
-		note_steers_durable(app, chat_id, fresh["messages"].items());
-		let fire: Vec<u64> = app.jobs.wake.lock().queue(chat_id).iter().filter(|e| !e.waking && !e.deferred && e.handed_to.is_none()).map(|e| e.seq).collect();
+		let fresh_messages = fresh["messages"].items();
+		note_steers_durable(app, chat_id, fresh_messages);
+		let held = open_question_held(fresh_messages);
+		if held && !is_turn_running(app, chat_id) && show_held_artifacts(app, chat_id) {
+			continue;
+		}
+		let (fire, has_other_pending) = {
+			let wake = app.jobs.wake.lock();
+			let pending: Vec<&QueuedSteer> = wake.queue(chat_id).iter().filter(|e| !e.waking && !e.deferred && e.handed_to.is_none()).collect();
+			let fire: Vec<u64> = pending.iter().filter(|e| !held || is_held_wakeable(&e.steer)).map(|e| e.seq).collect();
+			(fire, !pending.is_empty())
+		};
 		if fire.is_empty() {
+			if has_other_pending {
+				continue;
+			}
 			return false;
 		}
 		let steers = start_waking(app, chat_id, &fire);
@@ -205,20 +218,21 @@ async fn wait_for_idle(app: &Arc<App>, chat_id: &str) {
 		}
 		seen.as_ref().map(|(_, dangling, held)| (*dangling, *held))
 	};
+	let queue_state = || -> (bool, bool) {
+		let wake = app.jobs.wake.lock();
+		let mut any = false;
+		let mut non_artifact_job = false;
+		for e in wake.queue(chat_id).iter().filter(|e| !e.waking && !e.deferred && e.handed_to.is_none()) {
+			any = true;
+			if is_held_wakeable(&e.steer) {
+				non_artifact_job = true;
+			}
+		}
+		(any, non_artifact_job)
+	};
 	loop {
 		let Some((question, held)) = question_waits() else { return };
-		let (fireable, held_wakeable) = {
-			let wake = app.jobs.wake.lock();
-			let mut any = false;
-			let mut non_artifact_job = false;
-			for e in wake.queue(chat_id).iter().filter(|e| !e.waking && !e.deferred && e.handed_to.is_none()) {
-				any = true;
-				if job_id_of(&e.steer).is_some() && !is_artifact(&e.steer) {
-					non_artifact_job = true;
-				}
-			}
-			(any, non_artifact_job)
-		};
+		let (fireable, held_wakeable) = queue_state();
 		if !fireable {
 			return;
 		}
@@ -228,12 +242,18 @@ async fn wait_for_idle(app: &Arc<App>, chat_id: &str) {
 		let can_wake = !question || (held && held_wakeable);
 		if !is_turn_running(app, chat_id) && can_wake {
 			clock::sleep(GRACE_MS).await;
-			if !is_turn_running(app, chat_id) && question_waits().is_some_and(|(q, h)| !q || (h && held_wakeable)) {
+			let (still_fireable, still_held_wakeable) = queue_state();
+			if !is_turn_running(app, chat_id) && still_fireable && question_waits().is_some_and(|(q, h)| !q || (h && still_held_wakeable)) {
 				return;
 			}
 		}
 		clock::sleep(POLL_MS).await;
 	}
+}
+
+/// Whether `steer` is a non-demo background job notice that may wake a side-held lesson.
+fn is_held_wakeable(steer: &Json) -> bool {
+	job_id_of(steer).is_some() && !is_artifact(steer)
 }
 
 /// A finished demo's result marker (not its abort notice): what the window draws.
