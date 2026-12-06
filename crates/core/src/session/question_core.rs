@@ -69,7 +69,7 @@ pub fn confidence_level(percent: f64) -> u8 {
 }
 
 /// A quiz's role in the teaching cycle, "predict" or "check", read past a model's copy debris.
-pub(crate) fn normalize_quiz_type(raw: &Json) -> Option<&'static str> {
+pub fn normalize_quiz_type(raw: &Json) -> Option<&'static str> {
 	match strip_model_value_debris(raw.as_str()?).as_str() {
 		"predict" => Some("predict"),
 		"check" => Some("check"),

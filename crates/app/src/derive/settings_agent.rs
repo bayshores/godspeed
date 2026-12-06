@@ -391,7 +391,9 @@ pub(crate) fn agent_health_summary(view: &AgentHealthView, update: Option<&Agent
 	let updating = update.is_some_and(|u| u.state == "running");
 	let update_line = update.and_then(|u| u.line.as_ref()).filter(|s| !s.is_empty()).map(|s| SharedString::from(s.clone()));
 	let update_failed = update.filter(|u| u.state == "failed").map(|u| {
-		let line = u.line.as_deref().unwrap_or("Update failed.");
+		let installing = view.failing.as_ref().is_some_and(|f| f.problem == "notInstalled");
+		let fallback = if installing { "Install failed." } else { "Update failed." };
+		let line = u.line.as_deref().unwrap_or(fallback);
 		if u.command.is_empty() { SharedString::from(line.to_owned()) } else { SharedString::from(format!("{line} Run: {}", u.command)) }
 	});
 	let (askable, title, detail, fix) = match &view.failing {
@@ -717,6 +719,17 @@ mod tests {
 			None,
 		);
 		assert_eq!(missing.fix, Some(SetupFix::RunInstall));
+		let install_failed = agent_health_summary(
+			&parse_health_view(&json!({
+				"agent": "claude",
+				"checking": false,
+				"failing": { "check": "installed", "problem": "notInstalled", "reason": null, "needs": null, "link": "https://claude.ai" },
+				"login": null,
+				"update": null
+			})),
+			Some(&AgentUpdateState { state: "failed".to_owned(), line: None, command: String::new() }),
+		);
+		assert_eq!(install_failed.update_failed.as_deref(), Some("Install failed."));
 	}
 
 	#[test]

@@ -129,9 +129,21 @@ pub(crate) fn space_reviews<'a>(app: &App, scope: impl Into<Option<&'a str>>) ->
 		Some(space_id) => app.stores.chats.list_space_chats(space_id),
 		None => app.stores.chats.list_chats().into_iter().filter(|c| c["spaceId"].is_null()).collect(),
 	};
-	for readout in chats.iter().filter_map(|c| lesson_readout(app, c["id"].str_or_empty())) {
+	for c in &chats {
+		let cid = c["id"].str_or_empty();
+		let Some(readout) = lesson_readout(app, cid) else { continue };
 		out.answers.extend(readout.answers.iter().cloned());
-		out.outcomes.extend(readout.outcomes.iter().cloned());
+		if scope.is_none() {
+			out.outcomes.extend(readout.outcomes.iter().map(|o| {
+				let mut o = o.clone();
+				if let Some(obj) = o.as_obj_mut() {
+					obj.insert("chatId", cid);
+				}
+				o
+			}));
+		} else {
+			out.outcomes.extend(readout.outcomes.iter().cloned());
+		}
 		out.items.extend(readout.reviews.iter().cloned());
 		out.kept.extend(readout.kept.iter().cloned());
 		out.comebacks.extend(readout.comebacks.iter().cloned());

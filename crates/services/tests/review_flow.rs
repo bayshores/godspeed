@@ -437,27 +437,28 @@ fn path_topics_and_no_space_study_lessons_surface_spaced_reviews() {
 	assert_eq!((path_pick["nodeId"].as_str(), path_pick["topic"].as_str()), (Some(pth_id.as_str()), Some("HTTP")));
 	assert_eq!(answer_review(&fx.app, &next_path, &path_pick["of"], &graded()).unwrap(), ReviewReply::Done);
 
-	// 2. A "No space" Study lesson (no spaceId at all): earlier No-space topics still review.
+	// 2. Two unrelated "No space" Study lessons reusing generic plan nodeId "n1":
+	//    namespacing by (chatId, nodeId) prevents the active lesson from blocking or colliding with the earlier one.
 	let earlier_solo = fx.app.stores.chats.create_chat("Study: Pointers", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
-	fx.app.stores.chats.save_tree(&earlier_solo, &json!({ "nodes": [{ "id": "ptr", "title": "Pointers" }], "edges": [] })).unwrap();
+	fx.app.stores.chats.save_tree(&earlier_solo, &json!({ "nodes": [{ "id": "n1", "title": "Pointers" }], "edges": [] })).unwrap();
 	fx.app
 		.stores
 		.chats
 		.save_messages(
 			&earlier_solo,
 			&[
-				json!({ "role": "assistant", "id": "ms-q", "content": [{ "type": "toolCall", "id": "qs-1", "name": "quiz", "arguments": quiz("ptr") }], "timestamp": then }),
+				json!({ "role": "assistant", "id": "ms-q", "content": [{ "type": "toolCall", "id": "qs-1", "name": "quiz", "arguments": quiz("n1") }], "timestamp": then }),
 				json!({ "role": "toolResult", "toolCallId": "qs-1", "toolName": "quiz", "details": right, "isError": false, "timestamp": then }),
-				json!({ "role": "assistant", "id": "ms-t", "content": [{ "type": "toolCall", "id": "ts-1", "name": "topic_done", "arguments": { "nodeId": "ptr", "review": quiz("ptr") } }], "timestamp": then }),
+				json!({ "role": "assistant", "id": "ms-t", "content": [{ "type": "toolCall", "id": "ts-1", "name": "topic_done", "arguments": { "nodeId": "n1", "review": quiz("n1") } }], "timestamp": then }),
 				json!({ "role": "toolResult", "toolCallId": "ts-1", "toolName": "topic_done", "details": { "part": "topic_done", "v": 1 }, "isError": false, "timestamp": then }),
 			],
 		)
 		.unwrap();
 	let next_solo = fx.app.stores.chats.create_chat("Study: Slices", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
-	fx.app.stores.chats.save_tree(&next_solo, &json!({ "nodes": [{ "id": "slices", "title": "Slices" }], "edges": [] })).unwrap();
+	fx.app.stores.chats.save_tree(&next_solo, &json!({ "nodes": [{ "id": "n1", "title": "Slices" }], "edges": [] })).unwrap();
 	fx.app.stores.chats.save_messages(&next_solo, &[user("Study slices", clock::now_ms())]).unwrap();
 	assert!(begin_turn(&fx.app, &next_solo));
-	let solo_pick = fx.next(&next_solo).expect("no-space topic comes back for spaced review");
-	assert_eq!((solo_pick["nodeId"].as_str(), solo_pick["topic"].as_str()), (Some("ptr"), Some("Pointers")));
+	let solo_pick = fx.next(&next_solo).expect("no-space topic comes back even when active lesson reuses n1");
+	assert_eq!((solo_pick["nodeId"].as_str(), solo_pick["topic"].as_str()), (Some("n1"), Some("Pointers")));
 	assert_eq!(answer_review(&fx.app, &next_solo, &solo_pick["of"], &graded()).unwrap(), ReviewReply::Done);
 }

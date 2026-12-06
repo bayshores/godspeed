@@ -10,6 +10,7 @@ use gs_base::time;
 use gs_json::js_text::js_string;
 use gs_json::{Json, Obj, json};
 
+use crate::messages::pending::is_open_graded_tool;
 use crate::messages::role::{Role, is_custom, is_ok_tool_result};
 use super::progress::answer_outcome;
 use crate::contracts::chat::{GRADE_ANSWER_TOOL, TOPIC_DONE_TOOL};
@@ -203,7 +204,7 @@ pub fn finished_topics(messages: &[Json]) -> Vec<(String, bool)> {
 					None => {}
 				}
 			}
-			Some("explain" | "write_code") if m["details"]["dontKnow"].truthy() => {
+			Some(name) if is_open_graded_tool(name) && m["details"]["dontKnow"].truthy() => {
 				let predict = normalize_quiz_type(&args["type"]) == Some("predict");
 				if !predict {
 					set(args["nodeId"].as_str(), None);

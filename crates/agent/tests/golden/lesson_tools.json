@@ -4478,7 +4478,7 @@
 					"properties": {
 						"nodeId": {
 							"type": "string",
-							"description": "the topic just finished (concluded, or ended by a right quiz)"
+							"description": "the topic just finished (concluded, or ended by a right quiz or grade_answer)"
 						},
 						"review": {
 							"type": "object",
@@ -5670,7 +5670,7 @@
 					"properties": {
 						"nodeId": {
 							"type": "string",
-							"description": "the topic just finished (concluded, or ended by a right quiz)"
+							"description": "the topic just finished (concluded, or ended by a right quiz or grade_answer)"
 						},
 						"review": {
 							"type": "object",
@@ -6938,7 +6938,7 @@
 					"properties": {
 						"nodeId": {
 							"type": "string",
-							"description": "the topic just finished (concluded, or ended by a right quiz)"
+							"description": "the topic just finished (concluded, or ended by a right quiz or grade_answer)"
 						},
 						"review": {
 							"type": "object",

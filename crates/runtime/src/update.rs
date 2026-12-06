@@ -79,6 +79,7 @@ impl Runtime {
 			let launch = match existing_launch {
 				Some(launch) => launch,
 				None => {
+					env_after.refresh().await;
 					let program = env_after.find_agent(agent).await?;
 					env_after.launch(program).await?
 				}

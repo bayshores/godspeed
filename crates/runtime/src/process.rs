@@ -80,6 +80,15 @@ fn extra_bin_dirs(vars: &[(OsString, OsString)]) -> Vec<String> {
 	dirs
 }
 
+/// Folders searched after `PATH` on Windows: `%USERPROFILE%\.local\bin` (where Claude Code's
+/// native PowerShell installer puts `claude.exe`).
+fn win_extra_bin_dirs(vars: &[(OsString, OsString)]) -> Vec<String> {
+	env_value(vars, "USERPROFILE")
+		.filter(|profile| !profile.is_empty())
+		.map(|profile| vec![format!("{}\\.local\\bin", profile.trim_end_matches(['\\', '/']))])
+		.unwrap_or_default()
+}
+
 /// Appends Unix fallback folders missing from `PATH`, so child processes also find tools in
 /// `~/.local/bin` or Homebrew when the login-shell probe fails.
 fn with_fallback_path(vars: &mut Vec<(OsString, OsString)>) {
@@ -127,6 +136,8 @@ enum EnvCache {
 	Unset,
 	Ready(Vars),
 	Fallback { vars: Vars, failed_at: i64 },
+	#[cfg(any(test, feature = "fake"))]
+	Fixed(Vars),
 }
 
 /// The environment every agent program starts with. The login shell is asked on first use; a
@@ -150,6 +161,8 @@ impl AgentEnv {
 		let mut cache = self.cache.lock().await;
 		match &*cache {
 			EnvCache::Ready(vars) => return vars.clone(),
+			#[cfg(any(test, feature = "fake"))]
+			EnvCache::Fixed(vars) => return vars.clone(),
 			EnvCache::Fallback { vars, failed_at } if now().saturating_sub(*failed_at) < RETRY_PROBE_MS => return vars.clone(),
 			EnvCache::Unset | EnvCache::Fallback { .. } => {}
 		}
@@ -179,9 +192,21 @@ impl AgentEnv {
 		}
 	}
 
-	/// A program on the agent's PATH, then in `~/.local/bin` and Homebrew's folders on Unix. On
-	/// Windows an npm install is a `.cmd` shim, which only cmd can run, so the program it runs is
-	/// returned instead.
+	/// Clears a cached login-shell environment probe so newly installed tools (and any PATH
+	/// additions written to shell profiles during install) are discovered without restarting.
+	/// Fixed test environments stay untouched.
+	pub(crate) async fn refresh(&self) {
+		let mut cache = self.cache.lock().await;
+		#[cfg(any(test, feature = "fake"))]
+		if matches!(*cache, EnvCache::Fixed(_)) {
+			return;
+		}
+		*cache = EnvCache::Unset;
+	}
+
+	/// A program on the agent's PATH, then in `~/.local/bin` and Homebrew's folders on Unix, or
+	/// `%USERPROFILE%\.local\bin` on Windows. On Windows an npm install is a `.cmd` shim, which
+	/// only cmd can run, so the program it runs is returned instead.
 	pub async fn find(&self, name: &str) -> Option<PathBuf> {
 		let vars = self.vars().await;
 		let path = env_value(&vars, "PATH");
@@ -190,9 +215,11 @@ impl AgentEnv {
 			let refs: Vec<&str> = extras.iter().map(String::as_str).collect();
 			return find_in(name, path.as_deref(), &refs, &|_| true);
 		}
+		let extras = win_extra_bin_dirs(&vars);
+		let refs: Vec<&str> = extras.iter().map(String::as_str).collect();
 		// npm also writes an extensionless shell script beside its shims, which Windows cannot run.
 		let exe = |file: &Path| file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
-		find_in(name, path.as_deref(), &[], &exe).or_else(|| find_in(&format!("{name}.cmd"), path.as_deref(), &[], &|_| true).and_then(|shim| shim_program(&shim)))
+		find_in(name, path.as_deref(), &refs, &exe).or_else(|| find_in(&format!("{name}.cmd"), path.as_deref(), &refs, &|_| true).and_then(|shim| shim_program(&shim)))
 	}
 
 	/// The agent's own program, or the words that say it is not on this computer.
@@ -409,7 +436,7 @@ fn hold(child: &mut Child, job: win32job::Job) -> Result<Option<win32job::Job>, 
 impl AgentEnv {
 	/// An environment that is not read from the app's, for tests with stand-in programs.
 	pub fn fixed(vars: Vec<(OsString, OsString)>) -> AgentEnv {
-		AgentEnv { cache: Mutex::new(EnvCache::Ready(Arc::from(vars))) }
+		AgentEnv { cache: Mutex::new(EnvCache::Fixed(Arc::from(vars))) }
 	}
 }
 
@@ -588,5 +615,29 @@ mod tests {
 			}
 		});
 		assert!(gone.await.is_some(), "grandchild {pid} should be killed on probe timeout");
+	}
+
+	#[tokio::test]
+	async fn refresh_clears_probed_cache_and_windows_fallback_includes_local_bin() {
+		use std::sync::atomic::{AtomicUsize, Ordering};
+		assert_eq!(win_extra_bin_dirs(&vars(&[("USERPROFILE", r"C:\Users\ada\")])), vec![r"C:\Users\ada\.local\bin"]);
+		let probes = AtomicUsize::new(0);
+		let env = AgentEnv::default();
+		let base = || vars(&[("PATH", "/usr/bin"), ("HOME", "/Users/ada")]);
+		let _ = env.resolve_with("macos", || 0, base, |_, _| {
+			probes.fetch_add(1, Ordering::SeqCst);
+			async { Ok("/first/bin".to_owned()) }
+		}).await;
+		env.refresh().await;
+		let after = env.resolve_with("macos", || 0, base, |_, _| {
+			probes.fetch_add(1, Ordering::SeqCst);
+			async { Ok("/second/bin".to_owned()) }
+		}).await;
+		assert_eq!(probes.load(Ordering::SeqCst), 2, "refresh triggers a fresh PATH probe");
+		assert!(env_value(&after, "PATH").unwrap().starts_with("/second/bin"));
+
+		let fixed = AgentEnv::fixed(vars(&[("PATH", "/fixed")]));
+		fixed.refresh().await;
+		assert_eq!(env_value(&fixed.vars().await, "PATH").as_deref(), Some("/fixed"), "fixed test env stays untouched");
 	}
 }

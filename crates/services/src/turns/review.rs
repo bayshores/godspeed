@@ -72,6 +72,26 @@ pub(crate) fn askable(app: &App, chat_id: &str, record: &Json, of: &Json) -> Res
 	Ok(sitting_picks(app, chat_id, record)?.into_iter().find(|q| item_key(&q["of"]) == item_key(of)))
 }
 
+/// Namespaces a No-space lesson's node id by its chat id so generic plan slugs (`n1`, `n2`) from
+/// unrelated unspaced lessons never collide in review scheduling.
+fn scoped_node(chat_id: &str, node_id: &str) -> String {
+	format!("{chat_id}\u{0}{node_id}")
+}
+
+fn raw_node(scoped: &str) -> &str {
+	scoped.split_once('\u{0}').map_or(scoped, |(_, raw)| raw)
+}
+
+fn with_scoped_node(item: &Json, chat_id: &str) -> Json {
+	let mut copy = item.clone();
+	if let Some(node) = item["nodeId"].as_str().filter(|id| !id.is_empty())
+		&& let Some(obj) = copy.as_obj_mut()
+	{
+		obj.insert("nodeId", scoped_node(chat_id, node));
+	}
+	copy
+}
+
 /// The questions from earlier this sitting may ask, the next one first. Works for grouped graph
 /// topics, Path topics (`pth_...`), and "No space" Study lessons alike.
 fn sitting_picks(app: &App, chat_id: &str, record: &Json) -> Result<Vec<Json>, String> {
@@ -93,21 +113,47 @@ fn sitting_picks(app: &App, chat_id: &str, record: &Json) -> Result<Vec<Json>, S
 		}
 	}
 	let reviews = space_reviews(app, scope);
+	let skipped = skipped(app, chat_id, record, clock::now_ms());
 	if scope.is_none() {
+		let items: Vec<Json> = reviews.items.iter().map(|i| with_scoped_node(i, i["of"]["chatId"].str_or_empty())).collect();
+		let answers: Vec<Json> = reviews.answers.iter().map(|a| with_scoped_node(a, a["chatId"].str_or_empty())).collect();
+		let outcomes: Vec<Json> = reviews.outcomes.iter().map(|o| with_scoped_node(o, o["chatId"].str_or_empty())).collect();
+		let teaching: HashSet<String> = teaching_topics(record).into_iter().map(|n| scoped_node(chat_id, &n)).collect();
 		for item in &reviews.items {
 			let Some(node_id) = item["nodeId"].as_str().filter(|id| !id.is_empty()) else { continue };
-			if !seen.insert(node_id.to_owned()) {
+			let cid = item["of"]["chatId"].str_or_empty();
+			let key = scoped_node(cid, node_id);
+			if !seen.insert(key.clone()) {
 				continue;
 			}
-			let title = item["of"]["chatId"]
-				.as_str()
-				.and_then(|cid| app.stores.chats.get_chat(cid))
+			let title = app
+				.stores
+				.chats
+				.get_chat(cid)
 				.and_then(|c| c["tree"]["nodes"].items().iter().find(|n| n["id"].as_str() == Some(node_id)).and_then(|n| n["title"].as_str().map(str::to_owned)))
 				.unwrap_or_else(|| node_id.to_owned());
-			topics.push(json!({ "id": node_id, "name": title }));
+			topics.push(json!({ "id": key, "name": title }));
 		}
+		let space = ReviewSpace {
+			today: progress["today"].str_or_empty(),
+			topics: &topics,
+			links: progress["topicLinks"].items(),
+			deadlines: progress["deadlines"].items(),
+			answers: &answers,
+			outcomes: &outcomes,
+			items: &items,
+		};
+		let mut picks = pick_reviews(&space, &ReviewSitting { teaching: &teaching, deadline_id: record["deadlineId"].as_str(), skipped: &skipped });
+		for pick in &mut picks {
+			if let Some(node) = pick["nodeId"].as_str().map(|s| raw_node(s).to_owned())
+				&& let Some(obj) = pick.as_obj_mut()
+			{
+				obj.insert("nodeId", node);
+			}
+		}
+		return Ok(picks);
 	}
-	let (teaching, skipped) = (teaching_topics(record), skipped(app, chat_id, record, clock::now_ms()));
+	let teaching = teaching_topics(record);
 	let space = ReviewSpace {
 		today: progress["today"].str_or_empty(),
 		topics: &topics,

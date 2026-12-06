@@ -33,13 +33,9 @@ const LEAD_MAX: usize = 700;
 /// The refusal when no topic awaits its topic_done.
 const NOTHING_FINISHED: &str = "No topic is finished since the last topic_done: `conclude` on a problem, a right `quiz`, or a `grade_answer` with outcome `right` tagged with its node ends one. Don't pose a question only to close it: go on with the plan.";
 
-/// The free-recall description is these two sentences alone.
 const DESCRIPTION_START: &str = "Study only. Call after the conclude that finishes a topic, once you have read what the next topic needs.";
 
-fn description(multiple_choice: bool) -> String {
-	if !multiple_choice {
-		return DESCRIPTION_START.to_owned();
-	}
+fn description() -> String {
 	let example = stringify(&example());
 	format!("{DESCRIPTION_START} Ends your turn. review and opener.quiz take the same fields as quiz; godspeed checks them now.\nExample arguments:\n```json\n{example}\n```")
 }
@@ -88,18 +84,19 @@ fn checked_quiz(description: &str) -> Json {
 }
 
 /// The schema the agent sees, or with `checked` the one prepare checks against (the full nested
-/// quizzes, and a lead with no cap, since the cap has its own line). Free recall has no quiz, so
-/// only the topic.
-fn parameters(multiple_choice: bool, checked: bool) -> Json {
-	let mut fields = vec![("nodeId", string("the topic just finished (concluded, or ended by a right quiz)"))];
-	if multiple_choice {
-		let quiz = if checked { checked_quiz } else { shown_quiz };
-		let lead = if checked { json!({ "type": "string" }) } else { json!({ "type": "string", "maxLength": LEAD_MAX, "description": "Its first words; source marks go here." }) };
-		fields.push(("review", quiz("One standalone check on this topic, stored and asked weeks later, never shown now.")));
-		let opener = object(&["lead", "quiz"], vec![("lead", lead), ("quiz", quiz("Its first prediction."))]);
-		fields.push(("opener", described(opener, "The next topic's start, shown when they go on, before you reply.")));
-	}
-	object(&["nodeId"], fields)
+/// quizzes, and a lead with no cap, since the cap has its own line).
+fn parameters(checked: bool) -> Json {
+	let quiz = if checked { checked_quiz } else { shown_quiz };
+	let lead = if checked { json!({ "type": "string" }) } else { json!({ "type": "string", "maxLength": LEAD_MAX, "description": "Its first words; source marks go here." }) };
+	let opener = object(&["lead", "quiz"], vec![("lead", lead), ("quiz", quiz("Its first prediction."))]);
+	object(
+		&["nodeId"],
+		vec![
+			("nodeId", string("the topic just finished (concluded, or ended by a right quiz or grade_answer)")),
+			("review", quiz("One standalone check on this topic, stored and asked weeks later, never shown now.")),
+			("opener", described(opener, "The next topic's start, shown when they go on, before you reply.")),
+		],
+	)
 }
 
 /// The shipped quiz lines under a path: `review.correctAnswer ...`, or `review: Two options ...`
@@ -129,7 +126,6 @@ struct TopicDone {
 	description: String,
 	parameters: Json,
 	check_schema: Json,
-	multiple_choice: bool,
 	record: PlanContext,
 	gate: Arc<TurnGate>,
 	check_marks: CheckMarks,
@@ -141,12 +137,10 @@ impl TopicDone {
 	/// The nested quizzes' heal (the registry heals the top level), then every field check; all
 	/// problems in one refusal.
 	fn prepare(&self, mut args: Json) -> Result<Json, String> {
-		if self.multiple_choice {
-			let quiz = quiz_input_object();
-			heal_at(&mut args, "review", &quiz);
-			if let Some(opener) = args.as_obj_mut().and_then(|a| a.get_mut("opener")) {
-				heal_at(opener, "quiz", &quiz);
-			}
+		let quiz = quiz_input_object();
+		heal_at(&mut args, "review", &quiz);
+		if let Some(opener) = args.as_obj_mut().and_then(|a| a.get_mut("opener")) {
+			heal_at(opener, "quiz", &quiz);
 		}
 		let known = (self.plan_nodes)();
 		let mut problems = argument_problems(&self.check_schema, &args);
@@ -187,7 +181,7 @@ impl TopicDone {
 		if let Some(turn) = self.gate.topic_ended() {
 			waiting.retain(|(done, _)| *done != turn.node_id);
 			if !turn.stored {
-				waiting.push((turn.node_id, false));
+				waiting.push((turn.node_id, turn.needs_stop));
 			}
 		}
 		let mut problems = Vec::new();
@@ -206,16 +200,17 @@ impl TopicDone {
 			}));
 			checked.text
 		});
-		let Some((done, by_quiz)) = finished.filter(|_| problems.is_empty()) else { return Err(problems.join("\n")) };
-		self.gate.set_topic_ended(&done, true);
+		let Some((done, needs_stop)) = finished.filter(|_| problems.is_empty()) else { return Err(problems.join("\n")) };
+		self.gate.set_topic_ended(&done, true, false);
 		let mut details = Obj::new();
 		details.insert("part", TOPIC_DONE_TOOL);
 		details.insert("v", 1);
 		if let Some(lead) = lead {
 			details.insert("lead", lead);
 		}
-		// A topic a conclude finished has its stop on that conclude.
-		if by_quiz {
+		// A topic a conclude finished has its stop on that conclude; a quiz or grade_answer needs
+		// its stop written here.
+		if needs_stop {
 			details.insert("stop", topic_stop(&messages, &done, clock::now_ms()));
 		}
 		let text = if args["opener"].as_obj().is_some() { TOPIC_DONE_STORED_TEXT } else { TOPIC_DONE_NO_OPENER_TEXT };
@@ -249,10 +244,10 @@ impl Tool for TopicDone {
 	}
 }
 
-/// The tool for one Study turn, under the gate the study problem and conclude share.
-pub(crate) fn topic_done_tool(record: PlanContext, gate: &Arc<TurnGate>, check_marks: CheckMarks, plan_nodes: PlanNodes, multiple_choice: bool) -> FnTool {
-	let (parameters, check_schema) = (parameters(multiple_choice, false), parameters(multiple_choice, true));
-	FnTool::from_tool(Arc::new(TopicDone { description: description(multiple_choice), parameters, check_schema, multiple_choice, record, gate: gate.clone(), check_marks, plan_nodes }))
+/// The tool for one Study turn, under the gate the study problem, conclude and grade_answer share.
+pub(crate) fn topic_done_tool(record: PlanContext, gate: &Arc<TurnGate>, check_marks: CheckMarks, plan_nodes: PlanNodes) -> FnTool {
+	let (parameters, check_schema) = (parameters(false), parameters(true));
+	FnTool::from_tool(Arc::new(TopicDone { description: description(), parameters, check_schema, record, gate: gate.clone(), check_marks, plan_nodes }))
 }
 
 #[cfg(test)]
@@ -291,9 +286,9 @@ mod tests {
 		Arc::new(|| ["n3", "n4", "n5"].map(str::to_owned).to_vec())
 	}
 
-	fn tool_on(messages: Vec<Json>, multiple_choice: bool) -> (FnTool, Arc<TurnGate>) {
+	fn tool_on(messages: Vec<Json>) -> (FnTool, Arc<TurnGate>) {
 		let gate = TurnGate::new(false);
-		(topic_done_tool(record(messages), &gate, check_marks(), plan_nodes(), multiple_choice), gate)
+		(topic_done_tool(record(messages), &gate, check_marks(), plan_nodes()), gate)
 	}
 
 	async fn call(tool: &FnTool, args: Json) -> Result<Json, String> {
@@ -328,12 +323,12 @@ mod tests {
 	}
 
 	fn concluded_now(gate: &TurnGate) {
-		gate.set_topic_ended("n3", false);
+		gate.set_topic_ended("n3", false, false);
 	}
 
 	#[tokio::test]
 	async fn the_described_example_passes_every_check() {
-		let (tool, gate) = tool_on(Vec::new(), true);
+		let (tool, gate) = tool_on(Vec::new());
 		concluded_now(&gate);
 		assert!(tool.description().ends_with(&format!("```json\n{}\n```", stringify(&example()))));
 		let stored = call(&tool, example()).await.unwrap();
@@ -342,7 +337,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn every_field_problem_comes_back_at_once_without_the_call() {
-		let (tool, gate) = tool_on(Vec::new(), true);
+		let (tool, gate) = tool_on(Vec::new());
 		concluded_now(&gate);
 		let args = with(with(with(with(sent(), &["review", "type"], json!("predict")), &["review", "correctAnswer"], json!("b")), &["opener", "lead"], Json::from("x".repeat(812))), &["opener", "quiz"], quiz("check", "n3"));
 		let refused = call(&tool, args).await.unwrap_err();
@@ -361,7 +356,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn nested_quiz_problems_name_their_path() {
-		let (tool, gate) = tool_on(Vec::new(), true);
+		let (tool, gate) = tool_on(Vec::new());
 		concluded_now(&gate);
 		let mut opener_quiz = quiz("predict", "n4");
 		opener_quiz.as_obj_mut().unwrap().remove("question");
@@ -376,7 +371,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn a_nested_quiz_names_a_plan_node_as_quiz_does() {
-		let (tool, gate) = tool_on(Vec::new(), true);
+		let (tool, gate) = tool_on(Vec::new());
 		concluded_now(&gate);
 		let args = with(with(sent(), &["review", "nodeId"], json!("n9")), &["opener", "quiz", "nodeId"], json!("cross-val"));
 		assert_eq!(
@@ -390,7 +385,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn a_quote_in_the_lead_that_does_not_hold_refuses_the_call() {
-		let (tool, gate) = tool_on(Vec::new(), true);
+		let (tool, gate) = tool_on(Vec::new());
 		concluded_now(&gate);
 		let lead = |text: &str| with(sent(), &["opener", "lead"], Json::from(text));
 		assert_eq!(
@@ -403,10 +398,10 @@ mod tests {
 
 	#[tokio::test]
 	async fn the_gate_wants_the_topic_just_finished_once() {
-		let (tool, _) = tool_on(Vec::new(), true);
+		let (tool, _) = tool_on(Vec::new());
 		assert_eq!(call(&tool, sent()).await.unwrap_err(), NOTHING_FINISHED);
 
-		let (tool, gate) = tool_on(Vec::new(), true);
+		let (tool, gate) = tool_on(Vec::new());
 		concluded_now(&gate);
 		let bad_mark = with(with(sent(), &["nodeId"], json!("n4")), &["opener", "quiz", "nodeId"], json!("n5"));
 		let bad_mark = with(bad_mark, &["opener", "lead"], json!("See [[f_bad:9]]."));
@@ -421,7 +416,7 @@ mod tests {
 			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "t0", "name": "topic_done", "arguments": { "nodeId": "n3" } }], "timestamp": 3_000 }),
 			json!({ "role": "toolResult", "toolCallId": "t0", "toolName": "topic_done", "details": { "part": "topic_done", "v": 1 }, "isError": false, "timestamp": 3_000 }),
 		]].concat();
-		let (tool, _) = tool_on(stored, true);
+		let (tool, _) = tool_on(stored);
 		assert_eq!(call(&tool, sent()).await.unwrap_err(), NOTHING_FINISHED);
 		let next = with(with(sent(), &["nodeId"], json!("n4")), &["opener", "quiz", "nodeId"], json!("n5"));
 		assert_eq!(call(&tool, next).await.unwrap_err(), NOTHING_FINISHED, "a stored topic is not named as the one just finished");
@@ -436,25 +431,25 @@ mod tests {
 			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "t0", "name": "topic_done", "arguments": { "nodeId": "n4" } }], "timestamp": 5_000 }),
 			json!({ "role": "toolResult", "toolCallId": "t0", "toolName": "topic_done", "details": { "part": "topic_done", "v": 1 }, "isError": false, "timestamp": 5_000 }),
 		]].concat();
-		let (tool, _) = tool_on(record.clone(), true);
+		let (tool, _) = tool_on(record.clone());
 		let later = with(with(sent(), &["nodeId"], json!("n5")), &["opener", "quiz", "nodeId"], json!("n4"));
 		assert_eq!(call(&tool, later).await.unwrap_err(), "nodeId: \"n5\" is not the topic you just finished (\"n3\").", "n5 never finished");
 		let done = call(&tool, sent()).await.unwrap();
 		assert_eq!(done["details"]["stop"]["nodeId"], json!("n3"), "n3 finished by a quiz before n4 did, and its stop comes now");
 
-		let (tool, gate) = tool_on(record, true);
-		gate.set_topic_ended("n5", false);
+		let (tool, gate) = tool_on(record);
+		gate.set_topic_ended("n5", false, false);
 		assert!(call(&tool, sent()).await.is_ok(), "this turn's conclude on n5 leaves n3 waiting too");
 	}
 
 	#[tokio::test]
 	async fn a_stored_topic_ends_the_turn_and_a_quiz_ended_one_carries_its_stop() {
-		let (tool, gate) = tool_on(Vec::new(), true);
+		let (tool, gate) = tool_on(Vec::new());
 		concluded_now(&gate);
 		let done = call(&tool, sent()).await.unwrap();
 		assert_eq!(done, json!({ "content": [{ "type": "text", "text": TOPIC_DONE_STORED_TEXT }], "details": { "part": "topic_done", "v": 1, "lead": "Now split the data [[f_1/p. 3/Notes.pdf]]." }, "terminate": true }));
 
-		let (tool, _) = tool_on(quiz_ended(), true);
+		let (tool, _) = tool_on(quiz_ended());
 		let done = call(&tool, sent()).await.unwrap();
 		let stop = &done["details"]["stop"];
 		assert_eq!((stop["kind"].as_str(), stop["nodeId"].as_str(), stop["activeMinutes"].as_f64()), (Some("topic"), Some("n3"), Some(0.0)));
@@ -463,7 +458,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn with_no_opener_the_result_names_none() {
-		let (tool, gate) = tool_on(Vec::new(), true);
+		let (tool, gate) = tool_on(Vec::new());
 		concluded_now(&gate);
 		let last = json!({ "nodeId": "n3", "review": quiz("check", "n3") });
 		assert_eq!(call(&tool, last).await.unwrap()["content"], json!([{ "type": "text", "text": TOPIC_DONE_NO_OPENER_TEXT }]));
@@ -471,7 +466,7 @@ mod tests {
 
 	#[test]
 	fn the_nested_quizzes_are_shown_by_name_and_not_spelled_out() {
-		let (tool, _) = tool_on(Vec::new(), true);
+		let (tool, _) = tool_on(Vec::new());
 		let shown = tool.parameters()["properties"].clone();
 		assert_eq!(shown["review"], json!({ "type": "object", "additionalProperties": true, "description": "One standalone check on this topic, stored and asked weeks later, never shown now." }));
 		assert_eq!(shown["opener"]["properties"]["quiz"], json!({ "type": "object", "additionalProperties": true, "description": "Its first prediction." }));
@@ -479,18 +474,26 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn free_recall_takes_the_topic_alone() {
-		let (tool, gate) = tool_on(Vec::new(), false);
-		assert_eq!(tool.description(), "Study only. Call after the conclude that finishes a topic, once you have read what the next topic needs.");
-		assert_eq!(stringify(tool.parameters()), stringify(&json!({ "type": "object", "required": ["nodeId"], "properties": { "nodeId": { "type": "string", "description": "the topic just finished (concluded, or ended by a right quiz)" } } })));
-		assert_eq!(call(&tool, json!({})).await.unwrap_err(), "nodeId: must have required properties nodeId");
-		concluded_now(&gate);
-		assert_eq!(call(&tool, json!({ "nodeId": "n3" })).await.unwrap()["details"], json!({ "part": "topic_done", "v": 1 }));
+	async fn grade_answer_and_topic_done_in_the_same_turn_writes_stop() {
+		let messages = vec![
+			json!({ "role": "assistant", "id": "m1", "content": [{ "type": "toolCall", "id": "e1", "name": "explain", "arguments": { "type": "check", "nodeId": "n3", "question": "Why?", "correctAnswer": "Because." } }], "timestamp": 1_000 }),
+			json!({ "role": "toolResult", "toolCallId": "e1", "toolName": "explain", "details": { "kind": "explain", "answer": "Because.", "confidence": 80, "answeredAt": "2026-11-11T12:00:00Z" }, "isError": false, "timestamp": 2_000 }),
+		];
+		let plan = record(messages);
+		let gate = TurnGate::new(false);
+		let grade = crate::tools::grade::grade_answer_tool(&plan, Some(gate.clone())).into_arc();
+		let done_tool = topic_done_tool(plan, &gate, check_marks(), plan_nodes());
+		let graded = grade.execute(json!({ "outcome": "right", "note": "Accurate." }), ToolContext { tool_call_id: "g1".into(), abort: Abort::new() }).await.unwrap();
+		assert!(!graded["isError"].truthy());
+		let done = call(&done_tool, sent()).await.unwrap();
+		assert_eq!(done["details"]["stop"]["kind"], json!("topic"));
+		assert_eq!(done["details"]["stop"]["nodeId"], json!("n3"));
+		assert_eq!(done["terminate"], Json::Bool(true));
 	}
 
 	#[tokio::test]
 	async fn options_sent_as_text_are_taken_and_end_the_turn() {
-		let (tool, gate) = tool_on(Vec::new(), true);
+		let (tool, gate) = tool_on(Vec::new());
 		concluded_now(&gate);
 		let sent_args = with(sent(), &["review", "options"], Json::from(stringify(&quiz("check", "n3")["options"])));
 		let host = ToolHost::new(vec![tool.into_arc()], None, Default::default());

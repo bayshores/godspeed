@@ -89,7 +89,7 @@ pub(crate) fn deadline_study_for(app: &App, space_id: &str, deadline_id: &str) -
 	let today = progress["today"].str_or_empty();
 	let studied = studied_on(app, space_id, today);
 	let reviews = space_reviews(app, space_id);
-	let reviewed = reviewable_topics(&reviews.answers, &reviews.items);
+	let reviewed = reviewable_topics(&reviews.items);
 	let topic_ids = deadline_study_topic_ids(today, deadline, progress["topics"].items(), &reviewed);
 	let study = topic_study_in(app, Some(space_id), &progress, &topic_ids, Some(&studied));
 	Ok(Some(DeadlineStudy { name: deadline["name"].str_or_empty().to_owned(), topics: study.topics, picks: study.picks }))

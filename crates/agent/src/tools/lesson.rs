@@ -154,6 +154,6 @@ pub fn study_tools(ctx: &StudyToolContext, enabled: Option<&Json>, parts: &Arc<L
 	if !recall {
 		tools.push(plot_tool(parts));
 	}
-	tools.push(topic_done_tool(record, &gate, ctx.check_marks.clone(), plan_nodes, true));
+	tools.push(topic_done_tool(record, &gate, ctx.check_marks.clone(), plan_nodes));
 	heal_tool_record(tools)
 }

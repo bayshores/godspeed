@@ -9,6 +9,7 @@ use gs_base::{text, time};
 use gs_core::contracts::chat::GRADE_ANSWER_TOOL;
 use gs_core::messages::pending::is_open_graded_tool;
 use gs_core::messages::role::{Role, is_ok_tool_result};
+use gs_core::session::question_core::normalize_quiz_type;
 use gs_core::session::schema::{object, one_of_literals, string};
 use gs_engine::turn::messages::text_block;
 use gs_engine::turn::tool_execute::invalid_input_result;
@@ -71,7 +72,7 @@ fn find_target(messages: &[Json], already_graded: &HashSet<String>, wanted: Opti
 			call_id: id.to_owned(),
 			tool: tool.to_owned(),
 			node_id: args["nodeId"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
-			is_predict: args["type"].as_str().map(|s| text::trim(s).trim_matches('"')) == Some("predict"),
+			is_predict: normalize_quiz_type(if details["questionType"].is_null() { &args["type"] } else { &details["questionType"] }) == Some("predict"),
 		});
 	}
 	match wanted.map(text::trim).filter(|s| !s.is_empty()) {
@@ -110,7 +111,7 @@ pub(crate) fn grade_answer_tool(plan: &PlanContext, gate: Option<Arc<TurnGate>>)
 			&& !target.is_predict
 			&& let Some(node_id) = target.node_id.as_deref()
 		{
-			gate.set_topic_ended(node_id, false);
+			gate.set_topic_ended(node_id, false, true);
 		}
 		let mut details = gs_json::Obj::new();
 		details.insert("part", GRADE_ANSWER_TOOL);
@@ -152,7 +153,8 @@ mod tests {
 		assert!(!res["isError"].truthy());
 		assert_eq!(res["details"]["targetCallId"], json!("e1"));
 		assert_eq!(res["details"]["nodeId"], json!("tpc_1"));
-		assert_eq!(gate.topic_ended().unwrap().node_id, "tpc_1");
+		let ended = gate.topic_ended().unwrap();
+		assert_eq!((ended.node_id.as_str(), ended.stored, ended.needs_stop), ("tpc_1", false, true));
 		// Grading the same answer twice in one turn is refused.
 		let again = tool.execute(json!({ "outcome": "right", "note": "Again." }), ToolContext { tool_call_id: "g2".into(), abort: Abort::new() }).await.unwrap();
 		assert!(again["isError"].truthy());

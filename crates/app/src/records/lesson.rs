@@ -8,6 +8,7 @@ use std::sync::Arc;
 use gpui_kit::SharedString;
 use gs_core::contracts::chat::{ChatKind, GRADE_ANSWER_TOOL};
 use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, failed_output_call_ids, user_facing_text_of};
+use gs_core::messages::pending::is_open_graded_tool;
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::plan::derive_plan_statuses_lh;
 use gs_core::session::plan_step_bar::{ordered_plan_ids, step_bar};
@@ -294,7 +295,9 @@ fn step_answers(messages: &[Json]) -> HashMap<String, Vec<(SharedString, Option<
 		match Role::of(msg) {
 			Some(Role::Assistant) => {
 				for call in msg["content"].items().iter().filter(|b| b["type"].as_str() == Some("toolCall")) {
-					if let (Some(tool @ ("quiz" | "explain")), Some(node)) = (call["name"].as_str(), call["arguments"]["nodeId"].as_str()) {
+					if let (Some(tool), Some(node)) = (call["name"].as_str(), call["arguments"]["nodeId"].as_str())
+						&& (tool == "quiz" || is_open_graded_tool(tool))
+					{
 						asked.insert(call["id"].str_or_empty(), (tool, node));
 					}
 				}
@@ -305,10 +308,10 @@ fn step_answers(messages: &[Json]) -> HashMap<String, Vec<(SharedString, Option<
 				if details["dismissed"].truthy() {
 					continue;
 				}
-				let outcome = match (details["dontKnow"].truthy(), *tool) {
+				let outcome = match (details["dontKnow"].truthy(), is_open_graded_tool(tool)) {
 					(true, _) => Some(false),
-					(false, "explain") => grades.get(call_id).copied(),
-					(false, _) => match details["correct"].as_bool() {
+					(false, true) => grades.get(call_id).copied(),
+					(false, false) => match details["correct"].as_bool() {
 						Some(right) => Some(right),
 						None => continue,
 					},

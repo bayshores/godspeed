@@ -62,15 +62,18 @@ pub(crate) fn problem_is_active(chat_store: &Arc<dyn ChatPort>, chat_id: &str) -
 	active_problem_of(&record_messages(chat_store, chat_id)).is_some()
 }
 
-/// A topic finished this turn, and whether its topic_done is stored yet.
+/// A topic finished this turn, whether its topic_done is stored yet, and whether topic_done must
+/// attach the stop card (false when conclude already wrote its own stop, true after grade_answer).
 #[derive(Clone)]
 pub(super) struct TopicEnd {
 	pub node_id: String,
 	pub stored: bool,
+	pub needs_stop: bool,
 }
 
-/// One turn's gate, shared by problem, conclude and topic_done. It starts from the record, which
-/// only updates when the turn ends, so the tools keep their own copy for the rest of the turn.
+/// One turn's gate, shared by problem, conclude, grade_answer and topic_done. It starts from the
+/// record, which only updates when the turn ends, so the tools keep their own copy for the rest
+/// of the turn.
 pub(crate) struct TurnGate {
 	problem_active: Mutex<bool>,
 	topic_ended: Mutex<Option<TopicEnd>>,
@@ -85,8 +88,8 @@ impl TurnGate {
 		self.topic_ended.lock().clone()
 	}
 
-	pub(super) fn set_topic_ended(&self, node_id: &str, stored: bool) {
-		*self.topic_ended.lock() = Some(TopicEnd { node_id: node_id.to_owned(), stored });
+	pub(super) fn set_topic_ended(&self, node_id: &str, stored: bool, needs_stop: bool) {
+		*self.topic_ended.lock() = Some(TopicEnd { node_id: node_id.to_owned(), stored, needs_stop });
 	}
 }
 
@@ -340,7 +343,7 @@ fn study_conclude_tool(gate: &Arc<TurnGate>, record: PlanContext, list: Option<A
 		}
 		let stop = match ends_topic(args, active.as_ref()) {
 			Some(node_id) => {
-				ended.set_topic_ended(&node_id, false);
+				ended.set_topic_ended(&node_id, false, false);
 				Some(topic_stop(messages, &node_id, now))
 			}
 			None => long_problem_stop(messages, now),

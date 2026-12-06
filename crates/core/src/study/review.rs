@@ -248,7 +248,7 @@ fn missed_last(answers: &[Json]) -> HashMap<&str, String> {
 
 /// The topics that can come back as questions from earlier: any topic with at least one stored
 /// review item (missing a topic's sole question never disables spaced repetition for that topic).
-pub fn reviewable_topics(_answers: &[Json], items: &[Json]) -> HashSet<String> {
+pub fn reviewable_topics(items: &[Json]) -> HashSet<String> {
 	items.iter().filter_map(|item| item["nodeId"].as_str()).map(str::to_owned).collect()
 }
 
@@ -513,10 +513,9 @@ mod tests {
 	}
 
 	#[test]
-	fn a_topic_whose_only_question_was_missed_last_stays_reviewable() {
+	fn every_topic_with_a_stored_item_stays_reviewable() {
 		let items = [item("bayes", "b1"), item("gd", "g1"), item("gd", "g2")];
-		let answers = [from_earlier(&items[0], "2026-11-11", "wrong"), from_earlier(&items[1], "2026-11-11", "wrong")];
-		assert_eq!(reviewable_topics(&answers, &items), ["bayes".to_owned(), "gd".to_owned()].into(), "missing a sole question no longer removes a topic from spaced repetition");
+		assert_eq!(reviewable_topics(&items), ["bayes".to_owned(), "gd".to_owned()].into());
 	}
 
 	#[test]
