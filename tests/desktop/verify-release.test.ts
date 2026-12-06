@@ -401,10 +401,13 @@ describe("release gate: workflow wiring", () => {
 		assert.ok(ci.includes(`--key "${key}"`), `ci.yml should look for the cache key ${key}`);
 	});
 
-	it("is not the first run to test the app on Windows: CI's desktop job tests it there too", () => {
+	it("is not the first run to test the app on Windows or Linux: CI's desktop job tests it on both", () => {
 		const ci: any = yaml.load(fs.readFileSync(path.join(repoRoot, ".github", "workflows", "ci.yml"), "utf8"));
-		const tests = ci.jobs.desktop.steps.find((step: any) => /cargo test -p gs-app/.test(step.run ?? ""));
-		assert.equal(tests?.if, "runner.os == 'Windows'");
+		const steps = ci.jobs.desktop.steps as any[];
+		const winTests = steps.find((step) => step.if === "runner.os == 'Windows'" && /cargo test -p gs-app/.test(step.run ?? ""));
+		const linuxTests = steps.find((step) => step.if === "runner.os == 'Linux'" && /xvfb-run -a cargo test -p gs-app/.test(step.run ?? ""));
+		assert.ok(winTests, "ci.yml desktop job should run cargo test -p gs-app on Windows");
+		assert.ok(linuxTests, "ci.yml desktop job should run xvfb-run -a cargo test -p gs-app on Linux");
 	});
 
 	it("lets CI skip cargo for a change to the docs alone: no Rust file in crates/ reads docs/ or README.md", () => {

@@ -161,6 +161,47 @@ pub struct Search {
 	batches: Mutex<HashMap<PathBuf, BatchState>>,
 }
 
+/// RAII guard for a passage indexing batch. Decrements the batch depth on drop if the caller is
+/// cancelled or panics before calling `flush()`, so future single-file updates never stay deferred.
+pub struct PassageBatchGuard<'a> {
+	search: &'a Search,
+	base: PathBuf,
+	active: bool,
+}
+
+impl PassageBatchGuard<'_> {
+	/// Ends the batch and persists any coalesced table updates to disk.
+	pub async fn flush(mut self) -> Result<(), String> {
+		self.active = false;
+		self.search.flush_batch_at(&self.base).await
+	}
+}
+
+impl Drop for PassageBatchGuard<'_> {
+	fn drop(&mut self) {
+		if !self.active {
+			return;
+		}
+		let dirty = {
+			let mut map = self.search.batches.lock();
+			let Some(state) = map.get_mut(&self.base) else { return };
+			state.depth = state.depth.saturating_sub(1);
+			if state.depth > 0 {
+				return;
+			}
+			let dirty = state.dirty.take();
+			map.remove(&self.base);
+			dirty
+		};
+		if let Some(table) = dirty
+			&& let Err(err) = table::save(&self.base, &table)
+		{
+			eprintln!("[search] could not flush dropped passage batch: {err}");
+			self.search.drop_cached(&self.base);
+		}
+	}
+}
+
 impl Search {
 	pub fn new(paths: &Paths) -> Search {
 		Search {
@@ -175,36 +216,36 @@ impl Search {
 	}
 
 	/// Defers per-file disk rewrites for `space_id`'s passage table until `BATCH_FLUSH_EVERY` files
-	/// accumulate or `flush_passage_batch` runs. In-memory searches still see every update at once.
-	pub fn begin_passage_batch(&self, space_id: &str) {
+	/// accumulate or the returned guard is flushed (or dropped). In-memory searches still see every
+	/// update at once.
+	pub fn begin_passage_batch(&self, space_id: &str) -> PassageBatchGuard<'_> {
 		let base = self.passages_file(space_id);
-		self.batches.lock().entry(base).or_default().depth += 1;
+		self.batches.lock().entry(base.clone()).or_default().depth += 1;
+		PassageBatchGuard { search: self, base, active: true }
 	}
 
-	/// Ends a passage indexing batch for `space_id` and persists any coalesced table changes.
-	pub async fn flush_passage_batch(&self, space_id: &str) -> Result<(), String> {
-		let base = self.passages_file(space_id);
-		let writer = self.writer(&base);
+	async fn flush_batch_at(&self, base: &Path) -> Result<(), String> {
+		let writer = self.writer(base);
 		let _turn = writer.lock().await;
 		let dirty = {
 			let mut map = self.batches.lock();
-			let Some(state) = map.get_mut(&base) else { return Ok(()) };
+			let Some(state) = map.get_mut(base) else { return Ok(()) };
 			state.depth = state.depth.saturating_sub(1);
 			if state.depth > 0 {
 				return Ok(());
 			}
 			let dirty = state.dirty.take();
-			map.remove(&base);
+			map.remove(base);
 			dirty
 		};
 		let Some(table) = dirty else { return Ok(()) };
-		let base_owned = base.clone();
+		let base_owned = base.to_path_buf();
 		let saved = gs_base::tasks::spawn_blocking("search", move || table::save(&base_owned, &table)).await.map_err(|e| {
-			self.drop_cached(&base);
+			self.drop_cached(base);
 			e.to_string()
 		})?;
 		saved.map_err(|e| {
-			self.drop_cached(&base);
+			self.drop_cached(base);
 			e.to_string()
 		})
 	}
@@ -237,10 +278,19 @@ impl Search {
 		gs_base::tasks::spawn_blocking("search", move || load_table_dedup(&tables, &loading, &base)).await.map_err(|e| e.to_string())
 	}
 
-	/// Forget a cached table (its files stay).
+	/// Forget a cached table (its files stay). Preserves any active batch depth so a failed save
+	/// mid-batch never leaks or drops the outer batch state.
 	pub(crate) fn drop_cached(&self, base: &Path) {
 		self.tables.lock().remove(base);
-		self.batches.lock().remove(base);
+		let mut map = self.batches.lock();
+		if let Some(state) = map.get_mut(base) {
+			if state.depth > 0 {
+				state.pending = 0;
+				state.dirty = None;
+			} else {
+				map.remove(base);
+			}
+		}
 	}
 
 	/// A writer's kept rows and vectors. The cached table is taken apart in place when no search
@@ -458,11 +508,11 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn passage_batch_coalesces_writes_until_flush() {
+	async fn passage_batch_coalesces_writes_until_flush_and_cleans_up_on_drop() {
 		let dir = std::env::temp_dir().join(format!("gs-search-batch-{}", gs_base::ids::uuid()));
 		let s = Search::new(&Paths::new(dir.clone(), dir.clone(), dir.clone(), dir.clone()));
 		let base = s.passages_file("spc_1");
-		s.begin_passage_batch("spc_1");
+		let batch = s.begin_passage_batch("spc_1");
 		for i in 0..3 {
 			let row = Arc::new(gs_json::json!({ "id": format!("p{i}"), "text": "hello" }));
 			s.write_table(&base, Table::new(vec![row], vec![0.1; DIMS], gs_json::Obj::new())).unwrap();
@@ -470,8 +520,22 @@ mod tests {
 		// Deferred in memory while inside the batch (< BATCH_FLUSH_EVERY writes).
 		assert!(!base.with_extension("json").exists(), "disk write deferred during batch");
 		assert_eq!(s.read_table(&base).rows.len(), 1);
-		s.flush_passage_batch("spc_1").await.unwrap();
+		batch.flush().await.unwrap();
 		assert!(base.with_extension("json").exists(), "flush persists coalesced table");
+
+		// Dropping a batch without flushing decrements depth so future single writes persist immediately.
+		let base2 = s.passages_file("spc_2");
+		{
+			let _dropped = s.begin_passage_batch("spc_2");
+			let row = Arc::new(gs_json::json!({ "id": "p0", "text": "hello" }));
+			s.write_table(&base2, Table::new(vec![row], vec![0.1; DIMS], gs_json::Obj::new())).unwrap();
+			assert!(!base2.with_extension("json").exists());
+		}
+		assert!(base2.with_extension("json").exists(), "drop persists dirty batch");
+		let _ = std::fs::remove_file(base2.with_extension("json"));
+		let row = Arc::new(gs_json::json!({ "id": "p1", "text": "after" }));
+		s.write_table(&base2, Table::new(vec![row], vec![0.1; DIMS], gs_json::Obj::new())).unwrap();
+		assert!(base2.with_extension("json").exists(), "writes after dropped batch are not stuck deferred");
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

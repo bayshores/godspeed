@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { claudeHelperBinaryName } from "../../scripts/build-claude-helper.mjs";
 import { LESSON_CHECKS } from "../../scripts/gpui-smoke.mjs";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf-8");
@@ -50,5 +51,17 @@ describe("the packaged gpui app's smoke test", () => {
 	it("names the self-test's lesson checks as the app does", () => {
 		const selfTest = read("crates/app/src/self_test/mod.rs");
 		assert.deepEqual(LESSON_CHECKS, [...strings(selfTest, "LESSON"), ...strings(selfTest, "LESSON_UI")]);
+	});
+});
+
+describe("the packaged Claude helper binary", () => {
+	it("shares its executable names between Rust runtime/startup and the packaging scripts", () => {
+		const session = read("crates/runtime/src/session.rs");
+		const start = read("crates/app/src/start.rs");
+		const expected = [claudeHelperBinaryName("windows"), claudeHelperBinaryName("linux")];
+		assert.deepEqual(strings(session, "HELPER_BINARY"), expected);
+		for (const name of expected) {
+			assert.ok(start.includes(`agent/${name}`), `start.rs should check agent/${name}`);
+		}
 	});
 });

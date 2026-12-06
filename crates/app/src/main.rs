@@ -247,13 +247,23 @@ fn boot_inside_app(
 	}
 	if needs_backup {
 		let progress = Arc::new(BackupProgress::default());
-		let progress_window = older_apps_ui::open_backup_window(progress.clone(), cx).ok();
+		let progress_window = match older_apps_ui::open_backup_window(progress.clone(), cx) {
+			Ok(handle) => Some(handle),
+			Err(err) => {
+				eprintln!("[older-apps] {err}");
+				None
+			}
+		};
 		let backup_dir = paths.data.clone();
+		let backup_progress = progress.clone();
 		let done = gs_base::tasks::spawn_blocking("older-apps-backup", move || {
-			older_apps::back_up_with_progress(&backup_dir, &progress);
+			older_apps::back_up_with_progress(&backup_dir, &backup_progress);
 		});
 		cx.spawn(async move |cx| {
-			let _ = done.await;
+			if let Err(err) = done.await {
+				eprintln!("[older-apps] backup task stopped: {err}");
+			}
+			progress.mark_finished();
 			cx.update(|cx| {
 				finish_boot(boot, paths, &updater, &locks, &live_app, cx);
 				if let Some(handle) = progress_window {

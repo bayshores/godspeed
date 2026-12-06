@@ -170,7 +170,8 @@ pub(crate) fn scrolling(handle: &ScrollHandle, page: &Entity<LessonPage>, items:
 		}
 	}
 	// The room at its top and foot sits in the first and last items, not on the scroller, so a very
-	// short room can shrink the scroller to nothing while each item keeps its index for Find.
+	// short room can shrink the scroller to nothing while unculled frames (Find and answer reveals)
+	// keep each block's exact index.
 	let last = items.len().saturating_sub(1);
 	let room = column_room(cx);
 	let items = items.into_iter().enumerate().map(|(at, item)| div().w_full().when(at == 0, |item| item.pt(room.top)).when(at == last, |item| item.pb(room.bottom)).child(item).into_any_element());
@@ -305,15 +306,15 @@ pub(crate) fn reading_column(model: &LessonModel, seen: &LessonSeen, (space_colo
 		.map(|(at, _)| at)
 		.collect();
 
-	let (chat_id, find_open) = {
+	let (chat_id, find_open, reveal_target) = {
 		let page = model.page.read(cx);
-		(page.chat_id.clone(), page.find.is_some())
+		(page.chat_id.clone(), page.find.is_some(), page.take_reveal_scroll())
 	};
 	let width_bucket = (f32::from(seen.column.bounds().size.width) / 16.0).round() as i32;
 	let height_cache: Rc<RefCell<BlockHeightCache>> = window.use_keyed_state("lesson:block-heights", cx, |_, _| Rc::new(RefCell::new(BlockHeightCache::default()))).read(cx).clone();
 	height_cache.borrow_mut().sync(chat_id.as_ref(), width_bucket);
 
-	let cull_band = (!find_open && visible_indices.len() > CULL_BLOCKS_OVER)
+	let cull_band = (!find_open && reveal_target.is_none() && visible_indices.len() > CULL_BLOCKS_OVER)
 		.then(|| ViewportBand::from_scroll(&seen.column, BLOCK_CULL_OVERSCAN))
 		.flatten();
 	let mut items = Vec::new();
@@ -343,6 +344,9 @@ pub(crate) fn reading_column(model: &LessonModel, seen: &LessonSeen, (space_colo
 		for (pos, &at) in visible_indices.iter().enumerate() {
 			let built = render_lesson_block(model, seen, &seen.blocks[at], (at, pos == 0, show_step_heads), (space_color, color), window, cx);
 			items.push(wrap_measured_block(built, at, height_cache.clone()));
+		}
+		if let Some(target) = reveal_target {
+			seen.column.scroll_to_top_of_item(target);
 		}
 	}
 	let wait_label = seen.work.as_ref().and_then(|work| work.number.map(|n| SharedString::from(n.to_string())));

@@ -73,7 +73,13 @@ pub(crate) fn open_backup_window(progress: Arc<BackupProgress>, cx: &mut App) ->
 		show: true,
 		..Default::default()
 	};
-	gpui_kit::open_window(options, cx, |_, cx| cx.new(|cx| BackupView::new(progress, cx)))
+	gpui_kit::open_window(options, cx, |window, cx| {
+		// Prevent closing the progress window mid-copy (which on QuitMode::LastWindowClosed would
+		// exit the app and drop the data lock while files are still copying).
+		let guard = progress.clone();
+		window.on_window_should_close(cx, move |_, _| guard.is_finished());
+		cx.new(|cx| BackupView::new(progress, cx))
+	})
 		.map(|(handle, _)| handle)
 		.map_err(|err| format!("cannot open backup progress window: {err}"))
 }

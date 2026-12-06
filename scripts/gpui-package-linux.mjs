@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
+import { claudeHelperBinaryName } from "./build-claude-helper.mjs";
 import {
 	APP_NAME,
 	REPO_ROOT,
@@ -200,7 +201,12 @@ async function main(argv) {
 	fs.copyFileSync(ICON_PNG, path.join(icons, `${APP_NAME}.png`));
 
 	if (!flags.skipGlibcCheck && !flags.dryRun) {
-		verifyBinarySymbols([installedBin, path.join(usrLib, "libpdfium.so"), path.join(usrLib, "libonnxruntime.so")]);
+		verifyBinarySymbols([
+			installedBin,
+			path.join(usrLib, "agent", claudeHelperBinaryName("linux")),
+			path.join(usrLib, "libpdfium.so"),
+			path.join(usrLib, "libonnxruntime.so"),
+		]);
 	}
 
 	if (!flags.skipDeb && !flags.dryRun && debName) {

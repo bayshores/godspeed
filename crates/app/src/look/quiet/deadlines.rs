@@ -230,7 +230,7 @@ fn culled_card_grid(
 		for slot in plan {
 			match slot {
 				ViewportSlot::Gap(h) => rows.push(div().w_full().h(px(h)).flex_none().into_any_element()),
-				ViewportSlot::Item(r) => rows.push(div().w_full().pb(px(24.)).child(render_row(r, &mut render_item, window, cx)).into_any_element()),
+				ViewportSlot::Item(r) => rows.push(div().w_full().when(r + 1 < row_count, |d| d.pb(px(24.))).child(render_row(r, &mut render_item, window, cx)).into_any_element()),
 			}
 		}
 		return v_flex().id(reg(name)).w_full().children(rows).test_support().into_any_element();

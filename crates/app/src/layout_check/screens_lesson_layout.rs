@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{HeadlessAppContext, SharedString, px, size};
+use gpui_kit::{AppContext as _, HeadlessAppContext, SharedString, px, size};
 use gs_base::clock;
 
 use super::lesson_fixture::{self, CHAT_ID, PAGE_BYTES};
@@ -21,9 +21,11 @@ use crate::headless;
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::compose::Width;
 use crate::pages::Place;
-use crate::pages::lesson::{Block, Waits};
+use crate::pages::lesson::{AnsweredBlock, Block, Waits};
 use crate::pages::lesson_next::NextKey;
 use crate::pages::lesson_state::BoxAction;
+use crate::reading::TeacherText;
+use crate::derive::lesson::Verdict;
 use crate::records::lesson_items::RecordItem;
 use crate::records::lesson_sheets::{EndNotesData, NoteKind, OpenProblem, ProblemChoices, ProblemPiece, VaultNoteCard, VisualFigure};
 
@@ -421,4 +423,59 @@ fn check_end_notes_lifecycle_and_motion() {
 			"sending a message must hide the end-notes strip"
 		);
 	}
+}
+
+#[test]
+fn reveal_answer_on_culled_long_lesson_scrolls_to_target() {
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page = load_arrival(&mut cx, &frame);
+	// Build 32 blocks (16 passage + 16 answered pairs) so reading_column culls off-screen blocks (>24).
+	cx.update(|cx| {
+		let blocks: Vec<Block> = (0..16)
+			.flat_map(|i| {
+				let passage = cx.new(|cx| {
+					TeacherText::new(
+						&format!("Section {i}: A thorough worked derivation explaining why conditional probability shifts under new evidence across repeated observations."),
+						None,
+						cx,
+					)
+				});
+				[
+					Block::Passage { label: None, text: passage },
+					Block::Answered(AnsweredBlock {
+						tool_call_id: SharedString::from(format!("tc_{i}")),
+						question: SharedString::from(format!("Check question {i}?")),
+						options: vec!["Yes".into(), "No".into()],
+						answer_text: Some("Yes".into()),
+						typed_answer: None,
+						dont_know: false,
+						verdict: Some(Verdict::Right),
+						right_text: Some("Yes".into()),
+						typed_right: None,
+						thinking: None,
+					}),
+				]
+			})
+			.collect();
+		page.update(cx, |page, cx| {
+			page.blocks = std::rc::Rc::new(blocks);
+			page.following = true;
+			cx.notify();
+		});
+	});
+	settle(&mut cx, window);
+	settle(&mut cx, window);
+	// Resting at the bottom of a 32-block lesson, early answered block 7 (tc_3) is culled.
+	assert!(
+		cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "answered-toggle-7")).is_none()).unwrap(),
+		"expected early block 7 to be culled while scrolled to the bottom of a 32-block lesson"
+	);
+	let bottom_offset = cx.update(|cx| -f32::from(page.read(cx).column.offset().y));
+	cx.update(|cx| page.update(cx, |page, cx| page.reveal_answer(SharedString::from("tc_3"), cx)));
+	settle(&mut cx, window);
+	settle(&mut cx, window);
+	let target = cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "answered-toggle-7"))).unwrap();
+	let after_offset = cx.update(|cx| -f32::from(page.read(cx).column.offset().y));
+	assert!(target.is_some(), "reveal_answer must scroll to and mount answered block 7 on a culled >24-block lesson");
+	assert!(after_offset < bottom_offset - 200.0, "expected column to scroll up from {bottom_offset} toward block 7, got {after_offset}");
 }

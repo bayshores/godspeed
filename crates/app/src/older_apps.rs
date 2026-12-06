@@ -6,8 +6,8 @@
 //! same data. Neither app's own single-instance check sees the other.
 
 use std::io;
-use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 use gs_base::config::VERSION;
@@ -29,11 +29,20 @@ const NOT_DATA: [&str; 4] = ["models", data_lock::LOCK_FILE, single_instance::SO
 pub(crate) struct BackupProgress {
 	pub(crate) copied: AtomicU64,
 	pub(crate) total: AtomicU64,
+	finished: AtomicBool,
 }
 
 impl BackupProgress {
 	pub(crate) fn counts(&self) -> (u64, u64) {
 		(self.copied.load(Ordering::Relaxed), self.total.load(Ordering::Relaxed))
+	}
+
+	pub(crate) fn mark_finished(&self) {
+		self.finished.store(true, Ordering::Release);
+	}
+
+	pub(crate) fn is_finished(&self) -> bool {
+		self.finished.load(Ordering::Acquire)
 	}
 }
 
@@ -57,17 +66,29 @@ fn electron_holds(user_data: &Path) -> bool {
 	lockfile.exists() && std::fs::OpenOptions::new().write(true).open(&lockfile).is_err_and(|err| err.raw_os_error() == Some(SHARING_VIOLATION))
 }
 
-/// Whether `data` was written by an older app and still needs its one-time pre-upgrade backup.
-pub(crate) fn needs_backup(data: &Path) -> bool {
-	needs_backup_for(data, VERSION)
+/// Destination backup folder when `data` was written by an older app and has not been backed up
+/// for `version` yet; `Ok(None)` when no backup is needed.
+fn backup_target(data: &Path, version: &str) -> io::Result<Option<PathBuf>> {
+	let Some(parent) = data.parent() else { return Ok(None) };
+	if ViewStateStore::path_in(data).exists() || !has_learner_data(data)? {
+		return Ok(None);
+	}
+	let backup = parent.join(format!("data-backup-{version}"));
+	if backup.symlink_metadata().is_ok() {
+		return Ok(None);
+	}
+	Ok(Some(backup))
 }
 
-fn needs_backup_for(data: &Path, version: &str) -> bool {
-	let Some(parent) = data.parent() else { return false };
-	if ViewStateStore::path_in(data).exists() || !has_learner_data(data).unwrap_or(false) {
-		return false;
+/// Whether `data` was written by an older app and still needs its one-time pre-upgrade backup.
+pub(crate) fn needs_backup(data: &Path) -> bool {
+	match backup_target(data, VERSION) {
+		Ok(target) => target.is_some(),
+		Err(err) => {
+			eprintln!("[older-apps] could not check {} for pre-upgrade backup: {err}", data.display());
+			false
+		}
 	}
-	parent.join(format!("data-backup-{version}")).symlink_metadata().is_err()
 }
 
 /// Backs `data` up once when no run of this app has used it, updating `progress` as files copy.
@@ -81,14 +102,8 @@ pub(crate) fn back_up_with_progress(data: &Path, progress: &BackupProgress) {
 }
 
 fn back_up(data: &Path, version: &str, progress: Option<&BackupProgress>) -> io::Result<Option<String>> {
+	let Some(backup) = backup_target(data, version)? else { return Ok(None) };
 	let Some(parent) = data.parent() else { return Ok(None) };
-	if ViewStateStore::path_in(data).exists() || !has_learner_data(data)? {
-		return Ok(None);
-	}
-	let backup = parent.join(format!("data-backup-{version}"));
-	if backup.symlink_metadata().is_ok() {
-		return Ok(None);
-	}
 	let partial = parent.join(format!("data-backup-{version}.partial"));
 	fsx::remove_leftover(&partial);
 	if let Some(progress) = progress {
@@ -205,10 +220,10 @@ mod tests {
 		fsx::write_text_atomic(&data.join("models/model.onnx"), "big").unwrap();
 
 		let progress = BackupProgress::default();
-		assert!(needs_backup_for(&data, "9.9.9"));
+		assert!(backup_target(&data, "9.9.9").unwrap().is_some());
 		assert!(back_up(&data, "9.9.9", Some(&progress)).unwrap().is_some());
 		assert_eq!(progress.counts(), (2, 2));
-		assert!(!needs_backup_for(&data, "9.9.9"));
+		assert!(backup_target(&data, "9.9.9").unwrap().is_none());
 		let backup = root.join("data-backup-9.9.9");
 		assert_eq!(std::fs::read_to_string(backup.join("chats/lesson.json")).unwrap(), "{\"id\":1}");
 		assert!(backup.join("settings.json").is_file());

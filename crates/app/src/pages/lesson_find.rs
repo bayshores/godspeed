@@ -1,5 +1,7 @@
 //! Find-in-lesson state and passage highlighting for `LessonPage`.
 
+use std::cell::Cell;
+
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AppContext as _, Context, Entity, SharedString, Subscription, Window};
 
@@ -15,24 +17,49 @@ pub(crate) struct Find {
 	_watch: Subscription,
 }
 
+/// Pending jump to an answered question: either waiting for the lesson to load (`id`) or waiting
+/// for one unculled render frame (`scroll_to`) so `scroll_to_top_of_item` hits the exact child.
+pub(super) struct Reveal {
+	id: Option<SharedString>,
+	scroll_to: Cell<Option<usize>>,
+}
+
+impl Reveal {
+	pub(super) fn new() -> Self {
+		Self { id: None, scroll_to: Cell::new(None) }
+	}
+
+	pub(super) fn clear(&mut self) {
+		self.id = None;
+		self.scroll_to.set(None);
+	}
+}
+
 impl LessonPage {
 	/// Scrolls the reading column to the card of answer `tool_call_id`, now or once the lesson
 	/// holds it: a done plan step and "Sure but wrong" on Progress go back to an answer this way.
 	pub(crate) fn reveal_answer(&mut self, tool_call_id: SharedString, cx: &mut Context<Self>) {
-		self.reveal = Some(tool_call_id);
+		self.reveal.id = Some(tool_call_id);
 		self.show_revealed(cx);
 	}
 
+	/// Takes the pending visible-block index for an unculled reveal frame.
+	pub(crate) fn take_reveal_scroll(&self) -> Option<usize> {
+		self.reveal.scroll_to.take()
+	}
+
 	pub(super) fn show_revealed(&mut self, cx: &mut Context<Self>) {
-		let Some(id) = &self.reveal else { return };
-		// The column has one child per block, less the answer still held in Your turn.
+		let Some(id) = &self.reveal.id else { return };
+		// The unculled column has one child per block, less the answer still held in Your turn.
+		// Defer the scroll to `reading_column` so culled >24-block lessons render unculled on that
+		// frame and `scroll_to_top_of_item(at)` always matches `visible_indices` 1:1.
 		let in_turn = self.in_turn_id();
 		let mut shown = self.blocks.iter().filter(|block| !matches!(block, Block::Answered(done) if Some(&done.tool_call_id) == in_turn));
 		let Some(at) = shown.position(|block| matches!(block, Block::Answered(done) if &done.tool_call_id == id)) else { return };
-		self.reveal = None;
+		self.reveal.id = None;
 		self.following = false;
 		self.homework.scrolled_up = true;
-		self.column.scroll_to_top_of_item(at);
+		self.reveal.scroll_to.set(Some(at));
 		cx.notify();
 	}
 

@@ -249,7 +249,7 @@ fn culled_session_list(model: &AskModel, shown: &[SessionRow], picked: Option<us
 			ViewportSlot::Gap(h) => children.push(div().w_full().h(px(h)).flex_none().into_any_element()),
 			ViewportSlot::Item(at) => {
 				let row = session_row(model, &shown[at], at, Some(at) == picked, true, window, cx);
-				children.push(div().w_full().pb(px(6.)).child(row).into_any_element());
+				children.push(div().w_full().when(at + 1 < shown.len(), |d| d.pb(px(6.))).child(row).into_any_element());
 			}
 		}
 	}
@@ -315,7 +315,7 @@ fn session_row(model: &AskModel, session: &SessionRow, at: usize, is_picked: boo
 	let row_el = Key::new(ctl(PAGE, &format!("session-{at}")), KeyKind::Flat)
 		.row_accent(tokens.active_spot)
 		.slid(is_picked && !direct_highlight)
-		.when(is_picked && direct_highlight, |key| key.selected(true))
+		.when(is_picked && direct_highlight, |key| key.selected(true).fill(tokens.surface.highlight))
 		.when(!is_picked, |key| key.fill(tokens.surface.hover))
 		.w_full()
 		.h(px(40.))

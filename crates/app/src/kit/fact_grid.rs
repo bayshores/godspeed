@@ -204,14 +204,21 @@ struct RenderedCellsCache {
 	cells: Rc<Vec<RenderedCell>>,
 }
 
+fn hash_hsla(color: Hsla, hasher: &mut impl Hasher) {
+	color.h.to_bits().hash(hasher);
+	color.s.to_bits().hash(hasher);
+	color.l.to_bits().hash(hasher);
+	color.a.to_bits().hash(hasher);
+}
+
 fn cells_fingerprint(cells: &[FactCell], cx: &App) -> (u64, usize) {
 	let mut hasher = DefaultHasher::new();
 	let tokens = &cx.look().tokens;
-	tokens.surface.track.h.to_bits().hash(&mut hasher);
-	tokens.surface.track.l.to_bits().hash(&mut hasher);
-	tokens.text.four.l.to_bits().hash(&mut hasher);
-	tokens.status.ramp[0].h.to_bits().hash(&mut hasher);
-	tokens.status.ramp[4].l.to_bits().hash(&mut hasher);
+	hash_hsla(tokens.surface.track, &mut hasher);
+	hash_hsla(tokens.text.four, &mut hasher);
+	for tone in tokens.status.ramp {
+		hash_hsla(tone, &mut hasher);
+	}
 	for cell in cells {
 		match cell.cell {
 			Cell::Answered(step) => (0u8, step).hash(&mut hasher),

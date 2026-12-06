@@ -14,7 +14,7 @@ use gs_core::session::turn_cause::{DONT_KNOW, TurnCause};
 
 use super::activity::Doing;
 use super::lesson_approvals::ApprovalUi;
-use super::lesson_find::Find;
+use super::lesson_find::{Find, Reveal};
 use super::lesson_homework::LessonHomework;
 use super::lesson_next::{NextKey, derive_waits};
 use super::lesson_panels::LessonPanels;
@@ -210,8 +210,7 @@ pub(crate) struct LessonPage {
 	/// The last draw asked the column to rest at its end, so an offset above it now was moved.
 	pub(crate) rested_at_end: Cell<bool>,
 	pub(crate) find: Option<Find>,
-	/// The answer to show once the lesson holds it.
-	pub(super) reveal: Option<SharedString>,
+	pub(super) reveal: Reveal,
 	pub(super) saved_draft: Option<LessonDraft>,
 	pub(crate) homework: LessonHomework,
 	pub(crate) panels: LessonPanels,
@@ -293,7 +292,7 @@ impl LessonPage {
 			following: true,
 			rested_at_end: Cell::new(false),
 			find: None,
-			reveal: None,
+			reveal: Reveal::new(),
 			saved_draft: None,
 			homework: LessonHomework::new(),
 			panels: LessonPanels::new(),
@@ -419,7 +418,7 @@ impl LessonPage {
 		self.plan_jumps.clear();
 		self.plan_visited.clear();
 		self.plan_links.clear();
-		self.reveal = None;
+		self.reveal.clear();
 		self.done = 0;
 		self.current = None;
 		self.lit = None;
