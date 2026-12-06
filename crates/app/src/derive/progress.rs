@@ -23,8 +23,13 @@ const PATH_ROWS_AHEAD: usize = 3;
 /// What the path keys ask the teacher, as today's starter rows ask it.
 pub(crate) const PATH_LINE: &str = "Build me a path to a goal";
 pub(crate) const CHANGE_PATH_LINE: &str = "I want to change my path";
-/// The lines beside a new space's ways to start: files, a deadline, a path, something new.
-pub(crate) const START_LINES: [&str; 4] = ["Notes, readings, recordings or a syllabus.", "An exam, homework, quiz, project or interview.", "No syllabus? The topics toward your goal, in order.", "One lesson on any topic, right now."];
+/// The lines beside a new space's ways to start: study now, build a path, add files, add a deadline.
+pub(crate) const START_LINES: [&str; 4] = [
+	"One lesson on any topic, right now.",
+	"Turn a goal into an ordered list of topics, no files needed.",
+	"Notes, readings, recordings, or a syllabus.",
+	"An exam, homework, quiz, project, or interview.",
+];
 /// The path's line once every topic on it is strong.
 pub(crate) const ALL_STRONG: &str = "Every topic is strong. Study them to keep it that way.";
 

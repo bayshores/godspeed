@@ -5,6 +5,7 @@ pub(crate) mod ask;
 pub(crate) mod ask_actions;
 pub(crate) mod ask_facts;
 pub(crate) mod ask_model;
+pub(crate) mod ask_quick_check;
 mod ask_stream;
 pub(crate) mod cheat_sheet;
 mod cheat_sheet_actions;

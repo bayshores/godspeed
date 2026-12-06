@@ -4,6 +4,7 @@
 
 pub(crate) mod approval;
 pub(crate) mod facts_picker;
+pub(crate) mod quick_check;
 pub(crate) mod writing;
 
 /// Test-id page prefix shared by all Study hub widgets and views.

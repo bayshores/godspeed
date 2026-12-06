@@ -418,7 +418,7 @@ pub(super) mod tests {
 		let app = test_app(&root);
 		let space_id = app.stores.spaces.create_space(&json!({ "name": "Larkspur onsite" })).unwrap()["id"].str_or_empty().to_owned();
 		let deadline = app.stores.spaces.add_deadline(&space_id, &json!({ "name": "Onsite", "kind": "interview", "date": "2099-01-15" })).unwrap();
-		let mock = gs_core::mocks::mock::new_mock("mock_0000abcd", deadline["id"].str_or_empty(), 1.0, &json!({ "questions": 2 }), "2026-11-11T10:00:00.000Z");
+		let mock = gs_core::mocks::mock::new_mock("mock_0000abcd", Some(deadline["id"].str_or_empty()), 1.0, &json!({ "questions": 2 }), "2026-11-11T10:00:00.000Z");
 		app.stores.mocks.write_mock(&space_id, &mock).unwrap();
 		let chat_id = app.stores.chats.create_chat("Strings", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
 		// A review answer holds the lesson and reads progress while a space delete holds the space

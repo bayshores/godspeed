@@ -259,12 +259,21 @@ pub(crate) async fn save_teacher_name(app: Arc<gs_services::App>, name: Option<S
 
 // ─── Teaching settings, prompt segments, remembered notes, web search ────────
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SpaceRulesRecord {
+	pub(crate) space_id: String,
+	pub(crate) name: String,
+	pub(crate) color_index: usize,
+	pub(crate) rules: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TeachingSettingsView {
 	pub(crate) teacher_name: String,
 	pub(crate) agent_raw: Json,
 	pub(crate) graph_enabled: bool,
 	pub(crate) saved_rule_times: HashMap<(String, String), String>,
+	pub(crate) space_rules: Vec<SpaceRulesRecord>,
 }
 
 impl TeachingSettingsView {
@@ -320,15 +329,39 @@ pub(crate) async fn read_teaching_settings(app: Arc<gs_services::App>) -> Result
 				Vec::new()
 			}
 		};
+		let space_rules: Vec<SpaceRulesRecord> = app
+			.stores
+			.spaces
+			.list_space_records()
+			.into_iter()
+			.filter(|r| !r["closed"].truthy())
+			.map(|r| SpaceRulesRecord {
+				space_id: r["id"].str_or_empty().to_owned(),
+				name: r["name"].str_or_empty().to_owned(),
+				color_index: r["color"].as_f64().map_or(0, |n| n.max(0.0) as usize),
+				rules: r["rules"].items().iter().filter_map(|v| v.as_str().map(str::to_owned)).collect(),
+			})
+			.collect();
 		Ok(TeachingSettingsView {
 			teacher_name: teacher_name(&app),
 			agent_raw,
 			graph_enabled: effective["graph"]["enabled"].as_bool().unwrap_or(true),
 			saved_rule_times: saved_rule_times_map(&saved),
+			space_rules,
 		})
 	})
 	.await
 	.map_err(|e| e.to_string())?
+}
+
+/// Replaces one space's custom rules list via `gs_services::spaces::update_space`.
+pub(crate) async fn save_space_rules(app: Arc<gs_services::App>, space_id: String, rules: Vec<String>) -> Result<TeachingSettingsView, String> {
+	let patch = json!({ "rules": rules });
+	let app_for_write = app.clone();
+	tasks::spawn_blocking("save space rules", move || gs_services::spaces::update_space(&app_for_write, &space_id, &patch).map_err(|f| f.error))
+		.await
+		.map_err(|e| e.to_string())??;
+	read_teaching_settings(app).await
 }
 
 /// Saves only the Teaching fields `patch` names; the services merge it under their lock.

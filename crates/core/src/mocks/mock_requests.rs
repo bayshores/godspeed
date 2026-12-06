@@ -23,9 +23,15 @@ fn number(n: &Json) -> String {
 	js_number(n.as_f64().unwrap_or(f64::NAN))
 }
 
-/// What the mock is for: the deadline's name and kind.
+/// What the mock is for: the deadline's name and kind, or the space's name when untied to a deadline.
 fn for_line(deadline: &Json) -> String {
-	format!("They are preparing for: {} ({}).", deadline["name"].str_or_empty(), deadline["kind"].str_or_empty())
+	let name = deadline["name"].str_or_empty();
+	let kind = deadline["kind"].str_or_empty();
+	if kind.is_empty() {
+		format!("They are practicing: {name}.")
+	} else {
+		format!("They are preparing for: {name} ({kind}).")
+	}
 }
 
 /// The mock's size and time limit.
@@ -49,10 +55,20 @@ pub fn mock_request_text(deadline: &Json, about: Option<&str>, format: &Json, to
 	if topics.is_empty() {
 		lines.extend([String::new(), "It has no study facts yet: write from what it is like, and leave fact_ids out.".to_owned()]);
 	} else {
-		lines.extend([String::new(), "Its topics, the ones that most need work first, with their facts (fact_id: statement). Give each question the fact_ids it tests:".to_owned()]);
+		let has_facts = topics.iter().any(|t| !t["facts"].items().is_empty());
+		if has_facts {
+			lines.extend([String::new(), "Its topics, the ones that most need work first, with their facts (fact_id: statement). Give each question the fact_ids it tests:".to_owned()]);
+		} else {
+			lines.extend([String::new(), "Its topics, the ones that most need work first. Leave fact_ids out:".to_owned()]);
+		}
 		for t in topics {
 			lines.push(format!("## {} ({})", t["name"].str_or_empty(), status_note(t["status"].str_or_empty())));
-			lines.extend(t["facts"].items().iter().map(|f| format!("- {}: {}", f["id"].str_or_empty(), f["statement"].str_or_empty())));
+			let facts = t["facts"].items();
+			if !facts.is_empty() {
+				lines.extend(facts.iter().map(|f| format!("- {}: {}", f["id"].str_or_empty(), f["statement"].str_or_empty())));
+			} else if let Some(covers) = t["covers"].as_str().filter(|c| !c.trim().is_empty()) {
+				lines.push(format!("- Covers: {}", covers.trim()));
+			}
 		}
 	}
 	if !asked.is_empty() {
@@ -203,7 +219,7 @@ mod tests {
 			json!({ "title": "Event loop", "statement": "Explain the event loop.", "kind": "text" }),
 		];
 		let questions = take_questions(&written, &format(), &HashSet::from(["f_runs".to_owned()])).unwrap();
-		let mut fresh = new_mock("mock_0a1b2c3d", "ddl_a", 2.0, &format(), "2026-11-11T09:00:00.000Z");
+		let mut fresh = new_mock("mock_0a1b2c3d", Some("ddl_a"), 2.0, &format(), "2026-11-11T09:00:00.000Z");
 		fresh.as_obj_mut().unwrap().insert("questions", questions);
 		let mut mock = start_mock(&fresh, at("2026-11-11T10:00:00.000Z"));
 		let code = "function longestRun(nums) { return 2; }";
@@ -242,7 +258,7 @@ mod tests {
 
 	#[test]
 	fn the_grades_request_names_the_pauses_and_leaves_time_out_without_a_limit() {
-		let mut fresh = new_mock("mock_0a1b2c3d", "ddl_a", 1.0, &format(), "2026-11-11T09:00:00.000Z");
+		let mut fresh = new_mock("mock_0a1b2c3d", Some("ddl_a"), 1.0, &format(), "2026-11-11T09:00:00.000Z");
 		fresh.as_obj_mut().unwrap().insert("questions", json!([{ "id": "q1", "title": "Event loop", "statement": "Explain it.", "kind": "text" }]));
 		let mut mock = start_mock(&fresh, at("2026-11-11T10:00:00.000Z"));
 		mock = pause_mock(&mock, at("2026-11-11T10:05:00.000Z"));

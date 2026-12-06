@@ -29,7 +29,7 @@ To add a row:
 | Switch between spaces | Top bar | `ctl:nav:space-<id>` | `reach.rs` | learner |  |
 | Edit a space's name and description | Space head, Edit space | `ctl:head:edit-space` | `screens_space_dialogs.rs` | learner | `update_space` |
 | A space's signature, icon and color | Edit space | `ctl:space-dialog:icon-<id>` | `screens_space_dialogs.rs` | learner |  |
-| Rules for one space | Edit space | `ctl:space-dialog:rule-add` | `screens_space_dialogs.rs` | learner |  |
+| Rules for one space | Edit space; Settings, Teaching | `ctl:settings-teaching:area-space-rules` | `screens_settings_agent.rs` | learner |  |
 | Close a space | Edit space | `ctl:space-dialog:close-space` | `screens_space_dialogs.rs` | learner | `update_space` |
 | Reopen a closed space | Top bar, plus list | `ctl:menu:reopen-<id>` | `screens_space_dialogs.rs` | learner | `update_space` |
 | Delete a space | Edit space | `ctl:space-dialog:delete-space` | `screens_popups.rs` | learner |  |
@@ -87,9 +87,9 @@ To add a row:
 | Homework problems | Deadline, a lesson | `ctl:deadline:work` | `screens_deadlines.rs` | learner |  |
 | Study guide for an interview | Deadline | `ctl:deadline:ask-guide` |  | teacher |  |
 | What it's like file | Deadline | none: drawn only after the teacher linked the file |  | teacher |  |
-| Mock exams | Deadline, a mock | `ctl:deadline:mock-take` | `screens_deadlines.rs` | learner | `Place::Mock` |
+| Mock exams (for a deadline or a whole space) | Deadline; Progress; a mock | `ctl:progress:take-mock` | `progress_keys.rs` | learner | `Place::Mock` |
 | Make a cheat sheet | Cheat sheet | `reg:cheat-sheet:empty` | `screens_cheat_sheet.rs` | teacher |  |
-| Open a cheat sheet | Deadline, a lesson | `ctl:deadlines:sheet-<id>` | `screens_deadlines.rs` | learner | `Place::CheatSheet` |
+| Open a cheat sheet (for a deadline or a whole space) | Deadline; Progress; a lesson | `ctl:progress:cheat-sheet` | `progress_keys.rs` | learner | `Place::CheatSheet` |
 | Cheat sheet beside a lesson | Lesson | `reg:lesson:sheet-panel` | `screens_lesson_panels.rs` | learner |  |
 | Write to the teacher in a lesson, in the writing row at the lesson sheet's foot: a question, or while it writes, what to focus on, with Stop at the row's end | Lesson | `ctl:lesson:writing` | `lesson_keys.rs` | learner |  |
 | A lesson's model and effort, in the writing row | Lesson | `ctl:lesson:model` | `lesson_keys.rs` | learner |  |
@@ -116,6 +116,7 @@ To add a row:
 | A session's model and effort in Study | Study | `ctl:study:model` | `screens_ask.rs` | learner |  |
 | A new session's space (always offering "No space"): picked in Study's composer, shown as a square on each session row, and named under each Try asking idea | Study | `ctl:study:space` | `screens_study.rs` | learner |  |
 | Start a lesson from picked graph facts | Study | `ctl:study:facts-chip` | `screens_study.rs` | learner |  |
+| Inline Quick check for due spaced-repetition questions | Study; Progress | `ctl:study:quick-check` | `screens_study.rs` | learner |  |
 | The teacher's panel: Activity on every page (with Waiting for you at the top for locally detected file and space updates), with the teacher's name or Working and the Follow key above it, never a chat or a box | Teacher's panel, opened from the strip | `reg:activity:list` | `screens_activity.rs` | learner |  |
 | You asked: the lines a page key handed the teacher, each with its steps while it works, a Stop, and Answer or Read once it needs you or has replied | Teacher's panel, Activity | `reg:activity:asked` | `screens_activity.rs` | learner |  |
 | Sessions list (lessons and quick chats), with space filter, New, and row More menu (Rename, Move, Delete) | Study | `ctl:study:new` | `screens_ask.rs` | learner |  |

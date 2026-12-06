@@ -18,6 +18,7 @@ use super::ask_facts::AskFacts;
 #[cfg(all(test, target_os = "macos"))]
 use super::ask_facts::FactPick;
 pub(crate) use super::ask_model::{AskModel, AskThreadItem, SessionRow, new_chat_space};
+use super::ask_quick_check::AskQuickCheck;
 use crate::bridge;
 use crate::derive::settings_agent::agent_health_summary;
 #[cfg(all(test, target_os = "macos"))]
@@ -80,6 +81,7 @@ pub(crate) struct AskPage {
 	pub(super) all_ideas_open: bool,
 	pub(crate) approvals: ApprovalUi,
 	pub(crate) facts: AskFacts,
+	pub(crate) quick_check: AskQuickCheck,
 	pub(crate) actions: AskActions,
 	pub(super) thread_scroll: ScrollHandle,
 	pub(super) chats_scroll: ScrollHandle,
@@ -160,6 +162,7 @@ impl AskPage {
 			all_ideas_open: false,
 			approvals: ApprovalUi::new(),
 			facts,
+			quick_check: AskQuickCheck::default(),
 			actions: AskActions::default(),
 			thread_scroll: ScrollHandle::new(),
 			chats_scroll: ScrollHandle::new(),
@@ -211,9 +214,11 @@ impl AskPage {
 			self.sync_writing_box(cx);
 		}
 		if next_id.is_none() {
-			self.reload_facts(resolved_space, cx);
+			self.reload_facts(resolved_space.clone(), cx);
+			self.reload_quick_check(resolved_space, cx);
 		} else {
 			self.facts.picker = None;
+			self.quick_check.open = false;
 		}
 		if self.app.is_some() {
 			self.sync_event_watch(cx);
@@ -290,10 +295,11 @@ impl AskPage {
 		}
 	}
 
-	/// Picks the space a new session is about and reloads that space's graph facts.
+	/// Picks the space a new session is about and reloads that space's graph facts and due reviews.
 	pub(crate) fn choose_space(&mut self, space: Option<SharedString>, cx: &mut Context<Self>) {
 		self.space = Some(space.clone());
-		self.reload_facts(space, cx);
+		self.reload_facts(space.clone(), cx);
+		self.reload_quick_check(space, cx);
 		cx.notify();
 	}
 

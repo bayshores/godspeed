@@ -155,8 +155,14 @@ pub fn cheat_sheet_request_text(r: &Json) -> String {
 	let info_files: Vec<&str> = r["infoFiles"].items().iter().filter_map(Json::as_str).collect();
 	let space_notes = r["spaceNotes"].as_str().filter(|n| !n.is_empty());
 
+	let date = r["date"].str_or_empty();
+	let title_line = if date.is_empty() {
+		format!("Cheat sheet for: {}", r["title"].str_or_empty())
+	} else {
+		format!("Cheat sheet for: {} on {date}", r["title"].str_or_empty())
+	};
 	let header = [
-		format!("Cheat sheet for: {} on {}", r["title"].str_or_empty(), r["date"].str_or_empty()),
+		title_line,
 		space_notes.map(|n| format!("About the space: {}", one_line(n, 300))).unwrap_or_default(),
 		if info_files.is_empty() { "The space has no space info files; search all its files for the rules.".to_owned() } else { format!("Space info files (the rules are likely here): {}", info_file_list(&info_files)) },
 	]
@@ -174,8 +180,9 @@ pub fn cheat_sheet_request_text(r: &Json) -> String {
 		if topics.is_empty() {
 			String::new()
 		} else {
+			let scope_words = if date.is_empty() { "Topics in this space" } else { "Topics on this exam" };
 			format!(
-				"Topics on this exam (name | how the learner does){}:\n{}",
+				"{scope_words} (name | how the learner does){}:\n{}",
 				if current.is_some() { "" } else { ", with some of the space's facts" },
 				topics.iter().map(|t| topic_lines(t, current.is_none())).collect::<Vec<_>>().join("\n")
 			)

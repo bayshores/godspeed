@@ -45,7 +45,7 @@ fn written() -> Vec<Json> {
 
 fn running() -> Json {
 	let questions = take_questions(&written(), &format(), &facts()).unwrap();
-	let fresh = with(&new_mock("mock_0a1b2c3d", "ddl_a", 1.0, &format(), "2026-11-11T09:00:00.000Z"), "questions", Json::from(questions));
+	let fresh = with(&new_mock("mock_0a1b2c3d", Some("ddl_a"), 1.0, &format(), "2026-11-11T09:00:00.000Z"), "questions", Json::from(questions));
 	start_mock(&fresh, at("2026-11-11T10:00:00.000Z"))
 }
 
@@ -91,7 +91,7 @@ fn questions_are_refused_with_a_reason_the_teacher_can_act_on() {
 
 #[test]
 fn a_mock_moves_from_writing_to_ready_running_grading_and_graded() {
-	let fresh = new_mock("mock_0a1b2c3d", "ddl_a", 1.0, &format(), "2026-11-11T09:00:00.000Z");
+	let fresh = new_mock("mock_0a1b2c3d", Some("ddl_a"), 1.0, &format(), "2026-11-11T09:00:00.000Z");
 	assert_eq!(stringify(&fresh), r#"{"id":"mock_0a1b2c3d","deadlineId":"ddl_a","n":1,"format":{"questions":3,"minutes":70},"createdAt":"2026-11-11T09:00:00.000Z","questions":[],"answers":{},"pauses":[]}"#);
 	assert_eq!(mock_state(&fresh), MockState::Writing);
 	assert_eq!(start_mock(&fresh, 0), fresh, "nothing to start before the questions");
@@ -111,7 +111,7 @@ fn a_mock_moves_from_writing_to_ready_running_grading_and_graded() {
 fn a_mock_with_no_time_limit_has_no_clock() {
 	let untimed = with(&running(), "format", json!({ "questions": 3 }));
 	assert_eq!(seconds_left(&untimed, 0.0), None);
-	let fresh = with(&new_mock("mock_0a1b2c3d", "ddl_a", 1.0, &json!({ "questions": 3 }), "t"), "questions", running()["questions"].clone());
+	let fresh = with(&new_mock("mock_0a1b2c3d", Some("ddl_a"), 1.0, &json!({ "questions": 3 }), "t"), "questions", running()["questions"].clone());
 	let live = start_mock(&fresh, at("2026-11-11T10:00:00.000Z"));
 	assert!(live.get("endsAt").is_none());
 	assert_eq!(pause_mock(&live, at("2026-11-11T10:05:00.000Z")), live, "nothing to pause");

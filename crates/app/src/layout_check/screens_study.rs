@@ -551,3 +551,37 @@ fn deleting_background_talk_chat_keeps_active_lesson_and_syncs_chat_state() {
 		"Deleting an inactive Talk chat from Sessions must not navigate away from the active Lesson"
 	);
 }
+
+#[test]
+fn quick_check_chip_opens_inline_and_grades_in_study() {
+	let (mut cx, window, frame) = open_study_on_full(1440., true);
+	let item = crate::records::lesson_questions::review_pending_question(&json!({
+		"of": { "chatId": "chat_1", "messageId": "m1", "toolCallId": "q1" },
+		"nodeId": "tpc_bayes",
+		"topic": "Bayes' rule",
+		"quiz": {
+			"question": "If a disease affects 1% of people and a test has 5% false positives, what dominates a positive result?",
+			"options": [
+				{ "label": "False positives from the 99% healthy base rate" },
+				{ "label": "True positives because sensitivity is high" },
+				{ "label": "Equal odds of true and false positives" }
+			],
+			"correctAnswer": "False positives from the 99% healthy base rate",
+			"explanation": "With a 1% prior, 99% * 5% = 4.95% false positives outweigh ~1% true positives."
+		}
+	}))
+	.expect("valid review question");
+	cx.update(|cx| {
+		let ask = frame.read(cx).ask_page().clone();
+		ask.update(cx, |ask, cx| ask.set_quick_check_fixture(vec![item], false, cx));
+	});
+	settle(&mut cx, window);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "quick-check")).is_some()).unwrap(), "Quick check chip should show when reviews are due");
+	click_and_settle(&mut cx, window, ctl("study", "quick-check"));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("study:quick-check")).is_some()).unwrap(), "Clicking Quick check opens inline card");
+	let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide, false);
+	assert!(breaches.is_empty(), "Study inline quick check breaches:\n{}", breaches.join("\n"));
+	headless::picture(&mut cx, window, "w1b-study-quick-check-1440");
+	click_and_settle(&mut cx, window, ctl("study", "quick-choice-0"));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "quick-next")).is_some()).unwrap(), "Picking a choice grades inline and shows Done/Next");
+}

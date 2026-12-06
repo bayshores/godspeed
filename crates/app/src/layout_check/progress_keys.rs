@@ -354,3 +354,43 @@ fn a_tall_side_column_stays_pinned_while_the_record_scrolls_and_scrolls_independ
 	assert!(side.top() - side_after.top() > px(100.), "the tall side column scrolls independently when hovered");
 	assert!(f32::from(record_before_side - record_after.top()).abs() < 0.5, "scrolling the side column must not move the record");
 }
+
+#[test]
+fn progress_exposes_space_level_mock_cheat_sheet_and_quick_check_and_captures_wave1b_screens() {
+	let now = clock::now_ms();
+	// 1. Home with no deadlines: leads with Continue/Work on next + Your spaces + quiet Add a deadline.
+	let (mut cx, window, _) = open(1440., move |_| views::no_deadlines(now), Place::Home);
+	settle(&mut cx, window);
+	headless::picture(&mut cx, window, "w1b-home-no-deadlines-1440");
+
+	// 2. New space Progress: 4 balanced ways to start for all learner types.
+	let (mut cx, window, _) = open(1440., move |_| new_space(now), progress(SPARSE));
+	settle(&mut cx, window);
+	headless::picture(&mut cx, window, "w1b-new-space-1440");
+
+	// 3. Space Progress with studied topics + due reviews (Quick check, Take a mock, Cheat sheet).
+	let (mut cx, window, frame) = open(1440., move |_| progress_full(now), progress(FULL));
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, ctl("progress", "quick-check")), "Quick check chip should appear when reviews are due");
+	assert!(shows(&mut cx, window, ctl("progress", "take-mock")), "Take a mock key should appear once the space has studied topics");
+	assert!(shows(&mut cx, window, ctl("progress", "cheat-sheet")), "Cheat sheet key should appear once the space has studied topics");
+	headless::picture(&mut cx, window, "w1b-progress-practice-1440");
+
+	// Clicking Cheat sheet goes straight to the space-level cheat sheet.
+	press(&mut cx, window, "cheat-sheet");
+	assert_eq!(place(&mut cx, &frame), Place::CheatSheet(gs_core::study::cheat_sheet::space_sheet_key(FULL).into()));
+
+	// Clicking Take a mock opens the format dialog, and confirming opens a space-level mock.
+	let (mut cx, window, frame) = open(1440., move |_| progress_full(now), progress(FULL));
+	settle(&mut cx, window);
+	press(&mut cx, window, "take-mock");
+	assert!(shows(&mut cx, window, reg("dialog:new-mock")), "Take a mock should open the space mock picker dialog");
+	press(&mut cx, window, "mock-start");
+	assert!(matches!(place(&mut cx, &frame), Place::Mock { space, .. } if space.as_ref() == FULL));
+
+	// Clicking Quick check opens Study scoped to this space.
+	let (mut cx, window, frame) = open(1440., move |_| progress_full(now), progress(FULL));
+	settle(&mut cx, window);
+	press(&mut cx, window, "quick-check");
+	assert_eq!(place(&mut cx, &frame), Place::Study(None));
+}

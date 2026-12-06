@@ -551,7 +551,7 @@ mod tests {
 
 		// Since the check: the learner renamed the quiz again, and HW 6 got a mock.
 		app.stores.spaces.update_deadline(&space_id, &quiz_id, &json!({ "name": "Quiz 1b" })).unwrap();
-		app.stores.mocks.write_mock(&space_id, &gs_core::mocks::mock::new_mock("mock_00000001", &hw6, 1.0, &json!({ "questions": 1 }), "t")).unwrap();
+		app.stores.mocks.write_mock(&space_id, &gs_core::mocks::mock::new_mock("mock_00000001", Some(&hw6), 1.0, &json!({ "questions": 1 }), "t")).unwrap();
 		assert_eq!(undo_check(&app, &space_id, "chk_nope"), Err(Stop::Refuse(GONE.to_owned())));
 		let undone = undo_check(&app, &space_id, &run).unwrap();
 		assert_eq!(undone, json!({ "undone": 2, "changedSince": ["Quiz one"], "inUse": ["HW 6"] }));

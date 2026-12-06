@@ -9,6 +9,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::progress::PAGE;
+use crate::kit::choice::{ChoiceOption, segmented};
+use crate::kit::deadlines::model::{MINUTES_RANGE, QUESTIONS_RANGE};
 use crate::kit::delete_session::{DeleteSession, DeleteSessionActions, delete_session_dialog};
 use crate::kit::dialog::{self, Card};
 use crate::kit::files_tab::model::file_browser_name;
@@ -57,7 +59,93 @@ pub(super) fn progress_dialog(model: &ProgressModel, window: &mut Window, cx: &m
 			let view = NoteView { open: &open, name: name.clone(), body: body.clone(), loading: *loading, error: note_err.clone(), scroll: scroll.clone() };
 			Some(draw_note_dialog(&model.page, view, move |window, cx| on_close(window, cx), window, cx))
 		}
+		ProgressDialogKind::NewMock { questions, limited, minutes } => {
+			Some(draw_new_mock_dialog(&model.page, &open, (*questions, *limited, *minutes), (busy, error), move |window, cx| on_close(window, cx), window, cx))
+		}
 	}
+}
+
+fn draw_new_mock_dialog(
+	page: &Entity<ProgressPage>,
+	open: &dialog::Open,
+	(questions, limited, minutes): (i64, bool, i64),
+	(busy, error): (bool, Option<SharedString>),
+	on_close: impl Fn(&mut Window, &mut App) + 'static,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let (p_qm, p_qp, p_lim, p_mm, p_mp, p_cancel, p_start) = (page.clone(), page.clone(), page.clone(), page.clone(), page.clone(), page.clone(), page.clone());
+	let time_pick = segmented(
+		"mock-time",
+		PAGE,
+		vec![
+			ChoiceOption { id: "mock-untimed".into(), label: "No limit".into() },
+			ChoiceOption { id: "mock-timed".into(), label: "Timed".into() },
+		],
+		usize::from(limited),
+		Rc::new(move |idx, _, cx| p_lim.update(cx, |p, cx| p.set_mock_limited(idx == 1, cx))),
+		window,
+		cx,
+	);
+	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
+	let q_row = h_flex()
+		.w_full()
+		.items_center()
+		.justify_between()
+		.gap(px(12.))
+		.child(Words::new("Questions", Role::Body, bar.ink).named(PAGE, "mock-q-lbl"))
+		.child(
+			h_flex()
+				.items_center()
+				.gap(px(8.))
+				.child(dialog::quiet_key(PAGE, "mock-q-dec", "−", cx).disabled(busy || questions <= QUESTIONS_RANGE.min).on_click(move |_, _, cx| p_qm.update(cx, |p, cx| p.step_mock_questions(-1, cx))))
+				.child(Words::new(questions.to_string(), Role::Count, bar.ink).named(PAGE, "mock-q-val"))
+				.child(dialog::quiet_key(PAGE, "mock-q-inc", "+", cx).disabled(busy || questions >= QUESTIONS_RANGE.max).on_click(move |_, _, cx| p_qp.update(cx, |p, cx| p.step_mock_questions(1, cx)))),
+		);
+	let time_row = h_flex()
+		.w_full()
+		.items_center()
+		.justify_between()
+		.gap(px(12.))
+		.child(Words::new("Time limit", Role::Body, bar.ink).named(PAGE, "mock-time-lbl"))
+		.child(time_pick);
+	let min_row = limited.then(|| {
+		h_flex()
+			.w_full()
+			.items_center()
+			.justify_between()
+			.gap(px(12.))
+			.child(Words::new("Minutes", Role::Body, bar.ink).named(PAGE, "mock-m-lbl"))
+			.child(
+				h_flex()
+					.items_center()
+					.gap(px(8.))
+					.child(dialog::quiet_key(PAGE, "mock-m-dec", "−", cx).disabled(busy || minutes <= MINUTES_RANGE.min).on_click(move |_, _, cx| p_mm.update(cx, |p, cx| p.step_mock_minutes(-1, cx))))
+					.child(Words::new(format!("{minutes} min"), Role::Count, bar.ink).named(PAGE, "mock-m-val"))
+					.child(dialog::quiet_key(PAGE, "mock-m-inc", "+", cx).disabled(busy || minutes >= MINUTES_RANGE.max).on_click(move |_, _, cx| p_mp.update(cx, |p, cx| p.step_mock_minutes(1, cx)))),
+			)
+	});
+	let err_el = error.map(|msg| Words::new(msg, Role::Ui, bar.wrong).named(PAGE, "mock-err").wraps());
+	let foot = h_flex()
+		.w_full()
+		.items_center()
+		.justify_end()
+		.gap(px(8.))
+		.child(dialog::quiet_key(PAGE, "mock-cancel", "Cancel", cx).disabled(busy).on_click(move |_, window, cx| p_cancel.update(cx, |p, cx| p.close_dialog(window, cx))))
+		.child(dialog::main_key(PAGE, "mock-start", if busy { "Writing…" } else { "Write the mock" }, cx).disabled(busy).on_click(move |_, window, cx| p_start.update(cx, |p, cx| p.confirm_dialog(window, cx))));
+	let content = v_flex()
+		.w_full()
+		.gap(px(14.))
+		.child(Words::new("Write a practice mock from your weakest topics in this space.", Role::Ui, bar.muted).named(PAGE, "mock-desc").wraps())
+		.child(q_row)
+		.child(time_row)
+		.children(min_row)
+		.children(err_el)
+		.child(foot)
+		.into_any_element();
+	let card = Card { name: "new-mock", title: "Take a mock".into(), width: dialog::width(px(440.), window, cx), body: content };
+	dialog::draw(open, card, on_close, window, cx)
 }
 
 struct NoteView<'a> {

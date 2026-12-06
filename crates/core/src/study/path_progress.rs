@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use gs_base::locale;
 use gs_json::{Json, Obj};
 
 use super::answers::{HINTED_WEIGHT, Tally};
@@ -11,10 +12,16 @@ use super::memory::{mastery_status, recency_rate, topic_memory};
 use super::progress::status_color;
 use super::study::study_tier;
 
-/// `{goal, topics: [{id, name, covers, answered, right[, hinted], wrong, dontKnow, rate, status,
-/// color}], nextId}` for a saved path, over every graded answer of the space and the plan nodes
-/// of today's Study sessions.
-pub(crate) fn path_progress(path: &Json, answers: &[&Json], studied_today: &HashSet<String>, today: &str) -> Json {
+/// Key used to deduplicate answers shared between a Path node and its matching Graph topic.
+fn answer_identity(a: &Json) -> (&str, &str, &str) {
+	(a["chatId"].str_or_empty(), a["toolCallId"].str_or_empty(), a["answeredAt"].str_or_empty())
+}
+
+/// `{goal, topics: [{id, name, covers[, material], answered, right[, hinted], wrong, dontKnow,
+/// rate, status, color}], nextId}` for a saved path, over every graded answer of the space
+/// (reconciled with matching Graph topic answers without double-counting) and the plan nodes of
+/// today's Study sessions.
+pub(crate) fn path_progress(path: &Json, answers: &[&Json], graph_answers: &HashMap<&str, Vec<&Json>>, studied_today: &HashSet<String>, today: &str) -> Json {
 	let mut by_node: HashMap<&str, Vec<&Json>> = HashMap::new();
 	for a in answers {
 		if let Some(node) = a["nodeId"].as_str() {
@@ -25,7 +32,28 @@ pub(crate) fn path_progress(path: &Json, answers: &[&Json], studied_today: &Hash
 		.items()
 		.iter()
 		.map(|t| {
-			let list = by_node.get(t["id"].str_or_empty()).map_or(&[][..], Vec::as_slice);
+			let id = t["id"].str_or_empty();
+			let direct = by_node.get(id).map_or(&[][..], Vec::as_slice);
+			let extra = graph_answers.get(id).map_or(&[][..], Vec::as_slice);
+			let combined: Vec<&Json> = if extra.is_empty() {
+				direct.to_vec()
+			} else {
+				let mut merged = direct.to_vec();
+				let mut seen: HashSet<(&str, &str, &str)> = direct
+					.iter()
+					.filter(|a| !a["chatId"].str_or_empty().is_empty() || !a["toolCallId"].str_or_empty().is_empty())
+					.map(|a| answer_identity(a))
+					.collect();
+				for a in extra {
+					let key = answer_identity(a);
+					if (key.0.is_empty() && key.1.is_empty()) || seen.insert(key) {
+						merged.push(a);
+					}
+				}
+				merged.sort_by(|a, b| locale::compare(a["answeredAt"].str_or_empty(), b["answeredAt"].str_or_empty()));
+				merged
+			};
+			let list = combined.as_slice();
 			let mut tally = Tally::of(list.iter().copied());
 			tally.rate = recency_rate(list, HINTED_WEIGHT);
 			let ret = topic_memory(list, today).map(|(_, r)| r);
@@ -34,6 +62,7 @@ pub(crate) fn path_progress(path: &Json, answers: &[&Json], studied_today: &Hash
 			for key in ["id", "name", "covers"] {
 				o.insert(key, t[key].clone());
 			}
+			o.insert_present("material", t.get("material"));
 			tally.insert_into(&mut o);
 			o.insert("status", status.as_str());
 			o.insert("color", status_color(tally.rate, status));
@@ -68,7 +97,7 @@ mod tests {
 
 	fn next(answers: &[Json], today: &[&str]) -> Json {
 		let today_set: HashSet<String> = today.iter().map(|s| (*s).to_owned()).collect();
-		path_progress(&path(), &answers.iter().collect::<Vec<_>>(), &today_set, "2026-11-16")["nextId"].clone()
+		path_progress(&path(), &answers.iter().collect::<Vec<_>>(), &HashMap::new(), &today_set, "2026-11-16")["nextId"].clone()
 	}
 
 	#[test]
@@ -79,7 +108,7 @@ mod tests {
 			answer("pth_http", "right"),
 			answer("tpc_other", "wrong"),
 		];
-		let got = path_progress(&path(), &answers.iter().collect::<Vec<_>>(), &HashSet::new(), "2026-11-16");
+		let got = path_progress(&path(), &answers.iter().collect::<Vec<_>>(), &HashMap::new(), &HashSet::new(), "2026-11-16");
 		assert_eq!(
 			stringify(&got["topics"][0]),
 			r#"{"id":"pth_git","name":"Git","covers":"Commits.","answered":1,"right":1,"wrong":0,"dontKnow":0,"rate":1,"status":"shaky","color":"var(--lh-ramp-4)"}"#,
@@ -87,7 +116,7 @@ mod tests {
 		);
 		assert_eq!((got["topics"][1]["status"].clone(), got["topics"][2]["status"].clone()), (json!("weak"), json!("untested")));
 		let two_rights = [answer("pth_git", "right"), answer("pth_git", "right")];
-		let got2 = path_progress(&path(), &two_rights.iter().collect::<Vec<_>>(), &HashSet::new(), "2026-11-16");
+		let got2 = path_progress(&path(), &two_rights.iter().collect::<Vec<_>>(), &HashMap::new(), &HashSet::new(), "2026-11-16");
 		assert_eq!(got2["topics"][0]["status"], json!("strong"), "two right answers reach strong");
 		assert_eq!(got["goal"], json!("backend developer"));
 	}

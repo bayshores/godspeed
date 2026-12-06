@@ -447,6 +447,13 @@ impl Frame {
 	pub(crate) fn study_in(&mut self, space: SharedString, cx: &mut Context<Self>) {
 		self.open_study_for_space(space, false, cx);
 	}
+
+	/// Opens Study pre-selected on `space` with the inline Quick check card open immediately.
+	pub(crate) fn open_quick_check(&mut self, space: SharedString, cx: &mut Context<Self>) {
+		self.set_active_space(Some(space.clone()), cx);
+		self.ask_page.update(cx, |ask, cx| ask.open_quick_check_for_space(space, cx));
+		self.go(Place::Study(None), cx);
+	}
 }
 
 /// The window's place as the services are told it. Saved lessons report `/chat/<id>` so leaving a

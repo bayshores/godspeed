@@ -136,6 +136,9 @@ fn check_onboarding_flow(cx: &mut HeadlessAppContext, window: AnyWindowHandle, f
 
 	cx.update_window(window, |_, window, cx| window.click(ctl("onboarding", "agent-continue"), cx)).unwrap();
 	settle(cx, window);
+	if (width - 1500.).abs() < 1. {
+		headless::picture(cx, window, "w1b-onboarding-space-1500");
+	}
 	// A folder dropped with files is linked; files alone are added.
 	let folder = std::env::temp_dir();
 	for (dropped, picked) in [

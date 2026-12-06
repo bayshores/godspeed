@@ -8,17 +8,18 @@
 //! its grades are in `mock_end`. One unfinished mock per deadline. Every change goes out as
 //! "mocks-changed", except a saved answer: its page already has it.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gs_agent::subagents::mock_writer::{MockRequest, write_mock_questions};
 use gs_base::locks::LockKey;
-use gs_base::{clock, ids, text, time};
+use gs_base::{clock, ids, locale, text, time};
 use gs_core::mocks::mock::{MockLanguage, MockState, MockView, is_timed, mock_format, mock_state, mock_summary, new_mock, pause_mock, resume_mock, start_mock, takes_mocks, with_answer};
 use gs_core::mocks::mock_requests::mock_request_text;
 use gs_json::{Json, js_number, json};
 
-use super::mock_end::{ask_grades, current_mocks, deadline_of, end_if_over, finish, is_over, mock_label};
+use super::mock_end::{ask_grades, current_mocks, deadline_of, end_if_over, finish, is_over, mock_label, mock_target};
 use super::mock_runner::run_examples;
 use super::mock_runs::{cancel_run, changed, is_running, mock_run_key, run_error, start_run};
 use crate::App;
@@ -45,9 +46,10 @@ fn mock_of(app: &App, space_id: &str, mock_id: &str) -> Outcome<Json> {
 	}
 }
 
-/// The deadline's mocks by number, each ended first when its time ran out.
-fn deadline_mocks(app: &Arc<App>, space_id: &str, deadline_id: &str) -> Vec<Json> {
-	current_mocks(app, space_id).into_iter().filter(|m| m["deadlineId"].as_str() == Some(deadline_id)).collect()
+/// Mocks in one scope (a deadline's mocks, or the space-level mocks with no deadline) by number,
+/// each ended first when its time ran out.
+fn scope_mocks(app: &Arc<App>, space_id: &str, deadline_id: Option<&str>) -> Vec<Json> {
+	current_mocks(app, space_id).into_iter().filter(|m| m["deadlineId"].as_str() == deadline_id).collect()
 }
 
 fn summary(app: &App, space_id: &str, mock: &Json) -> Json {
@@ -92,29 +94,103 @@ fn deadline_topics(app: &App, space_id: &str, deadline_id: &str) -> Result<Vec<J
 	Ok(out)
 }
 
-/// Makes the deadline's next mock (`questions` 1 to 10, `minutes` 5 to 240 or None for no time
-/// limit) and asks the teacher for its questions; the new mock's id.
-pub fn create_mock(app: &Arc<App>, space_id: &str, deadline_id: &str, questions: &Json, minutes: Option<&Json>) -> Outcome<String> {
+/// What a space-level mock is written from: the space's weakest or studied Graph topics with
+/// facts, plus Path topics (weakest first) when no grouped facts cover them.
+fn space_topics(app: &App, space_id: &str) -> Result<Vec<Json>, String> {
+	let Some(progress) = progress_for(app, space_id, None)? else { return Ok(Vec::new()) };
+	let statements: HashMap<&str, &Json> = progress["facts"].items().iter().map(|f| (f["id"].str_or_empty(), &f["statement"])).collect();
+	let mut grouped: Vec<&Json> = progress["topics"].items().iter().filter(|t| !t["ungrouped"].truthy()).collect();
+	grouped.sort_by(|a, b| {
+		a["rate"]
+			.as_f64()
+			.unwrap_or(0.0)
+			.partial_cmp(&b["rate"].as_f64().unwrap_or(0.0))
+			.unwrap_or(Ordering::Equal)
+			.then_with(|| locale::compare(a["name"].str_or_empty(), b["name"].str_or_empty()))
+	});
+	let mut left = FACTS_MAX;
+	let mut out = Vec::new();
+	let mut seen_names: HashSet<String> = HashSet::new();
+	for topic in grouped {
+		let facts: Vec<Json> = topic["members"]
+			.items()
+			.iter()
+			.filter_map(|id| Some(json!({ "id": id, "statement": statements.get(id.as_str()?)? })))
+			.take(FACTS_PER_TOPIC.min(left))
+			.collect();
+		if facts.is_empty() {
+			continue;
+		}
+		left -= facts.len();
+		seen_names.insert(topic["name"].str_or_empty().trim().to_lowercase());
+		out.push(json!({ "name": topic["name"], "status": topic["status"], "facts": facts }));
+	}
+	if out.is_empty() && left > 0 {
+		let ungrouped: Vec<Json> = progress["facts"]
+			.items()
+			.iter()
+			.filter(|f| f["inLessons"].truthy() || !f["answers"].items().is_empty())
+			.take(FACTS_PER_TOPIC.min(left))
+			.map(|f| json!({ "id": f["id"], "statement": f["statement"] }))
+			.collect();
+		if !ungrouped.is_empty() {
+			out.push(json!({ "name": "Studied topics", "status": "shaky", "facts": ungrouped }));
+		}
+	}
+	let mut path_topics: Vec<&Json> = progress["path"]["topics"]
+		.items()
+		.iter()
+		.filter(|t| !seen_names.contains(&t["name"].str_or_empty().trim().to_lowercase()))
+		.collect();
+	path_topics.sort_by(|a, b| {
+		a["rate"]
+			.as_f64()
+			.unwrap_or(0.0)
+			.partial_cmp(&b["rate"].as_f64().unwrap_or(0.0))
+			.unwrap_or(Ordering::Equal)
+			.then_with(|| locale::compare(a["name"].str_or_empty(), b["name"].str_or_empty()))
+	});
+	for topic in path_topics.into_iter().take(12) {
+		out.push(json!({ "name": topic["name"], "status": topic["status"], "covers": topic["covers"], "facts": [] }));
+	}
+	Ok(out)
+}
+
+/// Makes the next mock for a deadline (`Some(id)`) or for the whole space (`None`), with
+/// `questions` 1 to 10 and `minutes` 5 to 240 or None for no time limit, and asks the teacher for
+/// its questions; returns the new mock's id.
+pub fn create_mock(app: &Arc<App>, space_id: &str, deadline_id: Option<&str>, questions: &Json, minutes: Option<&Json>) -> Outcome<String> {
 	let _guard = app.locks.lock(LockKey::Space(space_id));
 	let Some(record) = app.stores.spaces.get_space(space_id) else { return refuse("No such space") };
-	let Some(deadline) = record["deadlines"].items().iter().find(|d| d["id"].as_str() == Some(deadline_id)) else { return refuse("No such deadline") };
-	if !takes_mocks(&deadline["kind"]) {
-		return refuse("Mocks are for exams, quizzes and interviews.");
-	}
-	// The window offers none on a deadline marked done.
-	if deadline["done"].truthy() {
-		return refuse("This deadline is done.");
+	if let Some(dl_id) = deadline_id {
+		let Some(deadline) = record["deadlines"].items().iter().find(|d| d["id"].as_str() == Some(dl_id)) else { return refuse("No such deadline") };
+		if !takes_mocks(&deadline["kind"]) {
+			return refuse("Mocks are for exams, quizzes and interviews.");
+		}
+		// The window offers none on a deadline marked done.
+		if deadline["done"].truthy() {
+			return refuse("This deadline is done.");
+		}
 	}
 	let format = match mock_format(questions, minutes) {
 		Ok(format) => format,
 		Err(problem) => return refuse(problem),
 	};
-	let mocks = deadline_mocks(app, space_id, deadline_id);
+	let mocks = scope_mocks(app, space_id, deadline_id);
 	if let Some(open) = mocks.iter().find(|m| mock_state(m) != MockState::Graded) {
 		return refuse(format!("Finish Mock {} first.", js_number(open["n"].as_f64().unwrap_or(f64::NAN))));
 	}
-	if deadline_about(app, space_id, deadline_id).is_none() && deadline_topics(app, space_id, deadline_id)?.is_empty() {
-		return refuse("This deadline has no study facts and no \"What it's like\" yet.");
+	match deadline_id {
+		Some(dl_id) => {
+			if deadline_about(app, space_id, dl_id).is_none() && deadline_topics(app, space_id, dl_id)?.is_empty() {
+				return refuse("This deadline has no study facts and no \"What it's like\" yet.");
+			}
+		}
+		None => {
+			if space_topics(app, space_id)?.is_empty() {
+				return refuse("Study a topic or build a path before taking a mock.");
+			}
+		}
 	}
 	let n = mocks.iter().filter_map(|m| m["n"].as_f64()).fold(0.0, f64::max) + 1.0;
 	let mock = new_mock(&ids::uuid_hex("mock", 8), deadline_id, n, &format, &time::iso_now());
@@ -124,12 +200,22 @@ pub fn create_mock(app: &Arc<App>, space_id: &str, deadline_id: &str, questions:
 }
 
 fn ask_questions(app: &Arc<App>, space_id: &str, mock: &Json) -> Result<(), String> {
-	let deadline_id = mock["deadlineId"].str_or_empty();
-	let Some(deadline) = deadline_of(app, space_id, mock) else { return Ok(()) };
-	let topics = deadline_topics(app, space_id, deadline_id)?;
-	let about = deadline_about(app, space_id, deadline_id).map(|a| text::slice16(a["text"].str_or_empty(), 0, Some(ABOUT_MAX)));
-	let asked: Vec<String> = app.stores.mocks.list_mocks(space_id)?.iter().filter(|m| m["deadlineId"].as_str() == Some(deadline_id)).flat_map(|m| m["questions"].items().iter().map(|q| q["title"].str_or_empty().to_owned()).collect::<Vec<_>>()).collect();
-	let prompt = mock_request_text(&deadline, about.as_deref(), &mock["format"], &topics, &asked);
+	let deadline_id = mock["deadlineId"].as_str();
+	let Some(target) = mock_target(app, space_id, mock) else { return Ok(()) };
+	let topics = match deadline_id {
+		Some(dl_id) => deadline_topics(app, space_id, dl_id)?,
+		None => space_topics(app, space_id)?,
+	};
+	let about = deadline_id.and_then(|dl_id| deadline_about(app, space_id, dl_id)).map(|a| text::slice16(a["text"].str_or_empty(), 0, Some(ABOUT_MAX)));
+	let asked: Vec<String> = app
+		.stores
+		.mocks
+		.list_mocks(space_id)?
+		.iter()
+		.filter(|m| m["deadlineId"].as_str() == deadline_id)
+		.flat_map(|m| m["questions"].items().iter().map(|q| q["title"].str_or_empty().to_owned()).collect::<Vec<_>>())
+		.collect();
+	let prompt = mock_request_text(&target, about.as_deref(), &mock["format"], &topics, &asked);
 	let fact_ids: HashSet<String> = topics.iter().flat_map(|t| t["facts"].items().iter().filter_map(|f| f["id"].as_str().map(str::to_owned))).collect();
 	let (task_app, id, mock) = (app.clone(), space_id.to_owned(), mock.clone());
 	start_run(app, space_id, &mock_run_key(space_id, mock["id"].str_or_empty()), move |signal| async move {

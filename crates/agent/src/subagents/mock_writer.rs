@@ -209,7 +209,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn grades_must_cover_every_answered_question() {
-		let mut mock = new_mock("mock_0a1b2c3d", "ddl_a", 1.0, &format(), "2026-11-11T09:00:00.000Z");
+		let mut mock = new_mock("mock_0a1b2c3d", Some("ddl_a"), 1.0, &format(), "2026-11-11T09:00:00.000Z");
 		mock.as_obj_mut().unwrap().insert("questions", take_questions(&[question()], &format(), &HashSet::new()).unwrap());
 		let live = start_mock(&mock, 1_000);
 		let ended = end_mock(&with_answer(&live, "q1", &json!({ "text": "", "language": "javascript", "code": { "javascript": "x" }, "seconds": 5, "submitted": true })), 2_000);

@@ -15,10 +15,13 @@ use gs_services::turns::chats::delete_chat_session;
 use super::progress::ProgressPage;
 use crate::later::update_later;
 use crate::bridge;
+use crate::kit::deadlines::model::{MINUTES_RANGE, QUESTIONS_RANGE, clamp_step};
 use crate::kit::dialog::{Modal, Open};
 use crate::kit::files_out::save_as;
 use crate::kit::notice::NoticeSpec;
+use crate::pages::Place;
 use crate::reading::TeacherText;
+use crate::records::deadlines_page::{create_space_mock_now, open_space_mock_id};
 use crate::records::files_ops::reveal_or_open_path;
 
 /// Which modal dialog Progress currently holds open.
@@ -26,6 +29,7 @@ pub(crate) enum ProgressDialogKind {
 	MoveLesson { chat_id: SharedString, title: SharedString, from: Option<SharedString>, target: Option<SharedString> },
 	DeleteLesson { chat_id: SharedString, title: SharedString, remove_traces: bool },
 	NotePreview { name: SharedString, path: SharedString, body: Option<Entity<TeacherText>>, loading: bool, error: Option<SharedString>, scroll: ScrollHandle },
+	NewMock { questions: i64, limited: bool, minutes: i64 },
 }
 
 /// Inline rename, optimistic lesson edits/deletes, and dialog state held by `ProgressPage`.
@@ -248,6 +252,58 @@ impl ProgressPage {
 		}
 	}
 
+	/// Opens a space-level mock: jumps to an unfinished space mock if one exists, otherwise opens
+	/// the format picker dialog.
+	pub(crate) fn open_take_mock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let Some(space_id) = self.space.clone() else { return };
+		if let Some(app) = self.app.as_ref()
+			&& let Some(mock_id) = open_space_mock_id(app, space_id.as_ref())
+		{
+			if let Some(frame) = self.frame.upgrade() {
+				let place = Place::Mock { space: space_id, mock: SharedString::from(mock_id) };
+				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(place, cx)));
+			}
+			return;
+		}
+		let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
+		let kind = ProgressDialogKind::NewMock { questions: 5, limited: false, minutes: 30 };
+		self.actions.dialog = Some(Modal::new(Open::new(back_to, window, cx), kind, Task::ready(())));
+		cx.notify();
+	}
+
+	pub(crate) fn step_mock_questions(&mut self, delta: i64, cx: &mut Context<Self>) {
+		if let Some(modal) = &mut self.actions.dialog
+			&& !modal.busy
+			&& let ProgressDialogKind::NewMock { questions, .. } = &mut modal.kind
+		{
+			*questions = clamp_step(QUESTIONS_RANGE, *questions + delta * QUESTIONS_RANGE.step);
+			modal.error = None;
+			cx.notify();
+		}
+	}
+
+	pub(crate) fn set_mock_limited(&mut self, limited: bool, cx: &mut Context<Self>) {
+		if let Some(modal) = &mut self.actions.dialog
+			&& !modal.busy
+			&& let ProgressDialogKind::NewMock { limited: flag, .. } = &mut modal.kind
+		{
+			*flag = limited;
+			modal.error = None;
+			cx.notify();
+		}
+	}
+
+	pub(crate) fn step_mock_minutes(&mut self, delta: i64, cx: &mut Context<Self>) {
+		if let Some(modal) = &mut self.actions.dialog
+			&& !modal.busy
+			&& let ProgressDialogKind::NewMock { minutes, .. } = &mut modal.kind
+		{
+			*minutes = clamp_step(MINUTES_RANGE, *minutes + delta * MINUTES_RANGE.step);
+			modal.error = None;
+			cx.notify();
+		}
+	}
+
 	pub(crate) fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if Modal::close_slot(&mut self.actions.dialog, window, cx) {
 			cx.notify();
@@ -274,8 +330,63 @@ impl ProgressPage {
 				let (chat_id, remove_traces) = (chat_id.clone(), *remove_traces);
 				self.run_delete_lesson(chat_id, remove_traces, window, cx);
 			}
+			ProgressDialogKind::NewMock { questions, limited, minutes } => {
+				let (questions, minutes) = (*questions, limited.then_some(*minutes));
+				self.run_create_space_mock(questions, minutes, window, cx);
+			}
 			ProgressDialogKind::NotePreview { .. } => {}
 		}
+	}
+
+	fn run_create_space_mock(&mut self, questions: i64, minutes: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
+		let Some(space_id) = self.space.clone() else { return };
+		let Some(app) = self.app.clone() else {
+			if let Some(modal) = &mut self.actions.dialog {
+				modal.open.close(window, cx);
+			}
+			if let Some(frame) = self.frame.upgrade() {
+				let place = Place::Mock { space: space_id, mock: SharedString::from("mock_space") };
+				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(place, cx)));
+			}
+			cx.notify();
+			return;
+		};
+		let Some(modal) = &mut self.actions.dialog else { return };
+		modal.busy = true;
+		modal.error = None;
+		let (sp, win) = (space_id.to_string(), window.window_handle());
+		let task = bridge::read(
+			cx,
+			"progress-create-space-mock",
+			move || create_space_mock_now(&app, &sp, questions, minutes),
+			move |page, result, cx| match result.and_then(|r| r) {
+				Ok(mock_id) => {
+					let entity = cx.entity();
+					update_later(win, entity, cx, move |p, window, cx| {
+						if let Some(modal) = &mut p.actions.dialog {
+							modal.busy = false;
+							modal.open.close(window, cx);
+						}
+						if let Some(frame) = p.frame.upgrade() {
+							let place = Place::Mock { space: space_id.clone(), mock: SharedString::from(mock_id.clone()) };
+							cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(place, cx)));
+						}
+						cx.notify();
+					});
+				}
+				Err(why) => {
+					if let Some(modal) = &mut page.actions.dialog {
+						modal.busy = false;
+						modal.error = Some(SharedString::from(why));
+					}
+					cx.notify();
+				}
+			},
+		);
+		if let Some(modal) = &mut self.actions.dialog {
+			modal._task = task;
+		}
+		cx.notify();
 	}
 
 	fn run_move_lesson(&mut self, chat_id: SharedString, target: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) {

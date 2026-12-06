@@ -6,22 +6,40 @@
 use std::collections::HashSet;
 
 use gs_base::text;
-use gs_json::{Json, json};
+use gs_json::{Json, Obj, json};
 
+use crate::contracts::graph::TOPIC_MATERIALS;
 use crate::contracts::space::{MAX_PATH_TOPICS, PATH_GOAL_MAX};
 use crate::graph::topics::{clean_topic_name, topic_name_problem};
 
 /// Longest "covers" line, in characters.
 pub const PATH_COVERS_MAX: usize = 200;
 
-/// A saved path, field by field: `{goal, topics: [{id, name, covers}]}`, or None with no goal or
-/// no topic.
+/// One of `TOPIC_MATERIALS`, or None when omitted or unknown.
+fn clean_material(v: &Json) -> Option<&'static str> {
+	let raw = v.as_str()?;
+	TOPIC_MATERIALS.iter().copied().find(|known| *known == raw)
+}
+
+fn path_topic_json(id: &str, name: &str, covers: &str, material: Option<&str>) -> Json {
+	let mut o = Obj::new();
+	o.insert("id", id);
+	o.insert("name", name);
+	o.insert("covers", covers);
+	if let Some(m) = material {
+		o.insert("material", m);
+	}
+	Json::Obj(o)
+}
+
+/// A saved path, field by field: `{goal, topics: [{id, name, covers[, material]}]}`, or None with
+/// no goal or no topic.
 pub(crate) fn read_path(v: &Json) -> Option<Json> {
 	let goal = v["goal"].as_str().filter(|g| !g.is_empty())?;
 	let topics: Vec<Json> = v["topics"]
 		.items()
 		.iter()
-		.filter_map(|t| Some(json!({ "id": t["id"].as_str()?, "name": t["name"].as_str()?, "covers": t["covers"].as_str()? })))
+		.filter_map(|t| Some(path_topic_json(t["id"].as_str()?, t["name"].as_str()?, t["covers"].as_str()?, clean_material(&t["material"]))))
 		.collect();
 	(!topics.is_empty()).then(|| json!({ "goal": goal, "topics": topics }))
 }
@@ -71,7 +89,8 @@ pub fn clean_path(raw: &Json, old: Option<&Json>, mut new_id: impl FnMut() -> St
 				}
 			},
 		};
-		topics.push(json!({ "id": id, "name": name, "covers": text::slice16(&covers, 0, Some(PATH_COVERS_MAX as i64)) }));
+		let covers = text::slice16(&covers, 0, Some(PATH_COVERS_MAX as i64));
+		topics.push(path_topic_json(&id, &name, &covers, clean_material(&t["material"])));
 	}
 	let removed = old_topics.iter().map(|t| t["name"].str_or_empty()).filter(|n| !names.contains(&n.to_lowercase())).map(str::to_owned).collect();
 	Ok(CleanPath { path: json!({ "goal": goal, "topics": topics }), removed })
@@ -127,6 +146,24 @@ mod tests {
 		assert_eq!(refused(json!({ "goal": "x", "topics": [topic, { "name": " GIT ", "covers": "Again." }] })), "\"GIT\" is on the path twice.");
 		assert!(refused(json!({ "goal": "x", "topics": [{ "name": "one two three four five", "covers": "c" }] })).contains("has 5 words"));
 		assert_eq!(refused(json!({ "goal": "x", "topics": [{ "name": "Git", "covers": " \n" }] })), "Say in one line what \"Git\" covers.");
+	}
+
+	#[test]
+	fn a_path_topic_keeps_a_known_material_and_drops_unknown_values() {
+		let built = clean_path(
+			&json!({ "goal": "systems", "topics": [
+				{ "name": "TCP handshake", "covers": "SYN, SYN-ACK, ACK.", "material": "procedure" },
+				{ "name": "Idempotency", "covers": "Safe retries.", "material": "unknown" },
+			] }),
+			None,
+			ids(),
+		)
+		.unwrap();
+		assert_eq!(built.path["topics"][0]["material"], json!("procedure"));
+		assert_eq!(built.path["topics"][1].get("material"), None);
+		let read = read_path(&built.path).unwrap();
+		assert_eq!(read["topics"][0]["material"], json!("procedure"));
+		assert_eq!(read["topics"][1].get("material"), None);
 	}
 
 	#[test]

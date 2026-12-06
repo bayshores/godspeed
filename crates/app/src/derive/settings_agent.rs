@@ -580,12 +580,14 @@ pub(crate) fn comma_number(n: u64) -> String {
 	out
 }
 
-/// Extracts saved-by-agent rule timestamps indexed by `(area_id, rule_text)`.
+/// Extracts saved-by-agent rule timestamps indexed by `(area_or_space_id, rule_text)`.
 pub(crate) fn saved_rule_times_map(raw: &[Json]) -> HashMap<(String, String), String> {
 	let mut map = HashMap::new();
 	for item in raw {
 		if let (Some(area), Some(text), Some(at)) = (item["where"]["area"].as_str(), item["text"].as_str(), item["at"].as_str()) {
 			map.insert((area.to_owned(), text.to_owned()), at.to_owned());
+		} else if let (Some(space_id), Some(text), Some(at)) = (item["where"]["spaceId"].as_str(), item["text"].as_str(), item["at"].as_str()) {
+			map.insert((space_id.to_owned(), text.to_owned()), at.to_owned());
 		}
 	}
 	map

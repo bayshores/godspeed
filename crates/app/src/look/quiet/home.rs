@@ -18,7 +18,7 @@ use super::home_next_outline::next_outline_sheet;
 use super::home_sparse::new_learner_row;
 use crate::frame::{Frame, go_to};
 use crate::kit::corner_room;
-use crate::kit::deadline_keys::{add_deadline, no_deadlines};
+use crate::kit::deadline_keys::add_deadline;
 use crate::kit::home_continue::continue_card;
 use crate::kit::home_spaces::{chip_words, files_chip, files_chip_width, space_meter};
 use crate::kit::keys::{self, Key, KeyKind};
@@ -85,25 +85,14 @@ pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut 
 			v_flex().w_full().gap(px(24.)).child(new_learner_row(&model.frame, page_w, window, cx)).children(cont).into_any_element()
 		}
 		HomeForm::NoDeadlines => {
-			let deadlines_card = sheet(None, cx)
-				.w_full()
-				.flex()
-				.flex_col()
-				.pt(px(20.))
-				.px(px(24.))
-				.pb(px(24.))
-				.gap(px(12.))
-				.child(card_head("Deadlines", "this-week", Some(add_deadline(model, window, cx)), cx))
-				.child(no_deadlines(model, cx));
-			let spaces_el = spaces_card(model, page_w, if narrow { 1 } else { 2 }, false, window, cx);
 			let lower = lower_cards(model, room.width, true, window, cx);
+			let spaces_el = spaces_card(model, page_w, if narrow { 1 } else { 2 }, false, Some(add_deadline(model, "Add a deadline", window, cx)), window, cx);
 			v_flex()
 				.id(reg("home:band"))
 				.w_full()
 				.gap(px(24.))
-				.child(deadlines_card)
-				.children(spaces_el)
 				.children(lower)
+				.children(spaces_el)
 				.test_support()
 				.into_any_element()
 		}
@@ -271,7 +260,7 @@ fn with_data_body(model: &HomeModel, width: Width, page_w: Pixels, window: &mut 
 		(false, Width::Medium) => 2,
 		(false, _) => 3,
 	};
-	let spaces_el = spaces_card(model, spaces_w, per_row, beside, window, cx);
+	let spaces_el = spaces_card(model, spaces_w, per_row, beside, None, window, cx);
 	let top_band: AnyElement = if beside {
 		h_flex().w_full().items_stretch().gap(px(24.)).child(left).children(spaces_el).into_any_element()
 	} else {
@@ -306,7 +295,7 @@ fn featured_deadline(model: &HomeModel, column: Pixels, window: &mut Window, cx:
 fn deadlines_sheet(model: &HomeModel, width: Width, card_w: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
 	// The week fills the card less its 24 px sides; from 1000 px it sets names larger (`@min-[1000px]`).
 	let form = if width == Width::Narrow { WeekForm::Agenda } else { WeekForm::Band { wide: card_w - px(48.) >= px(1000.) } };
-	let head = card_head("Deadlines", "this-week", Some(add_deadline(model, window, cx)), cx);
+	let head = card_head("Deadlines", "this-week", Some(add_deadline(model, "Add", window, cx)), cx);
 	let blocks = |cx: &App| v_flex().w_full().gap(px(8.)).child(block(px(96.), px(20.), cx)).child(block(px(240.), cx.look().tokens.size.block, cx));
 	let shown = part(("home", "week"), &model.week, blocks, |shown, window, cx| Some(week(model, shown, form, window, cx)), ("Couldn't load your deadlines.", &model.frame), window, cx);
 	sheet(None, cx)
@@ -422,7 +411,7 @@ fn card_head(title: &'static str, thing: &'static str, action: Option<AnyElement
 		.into_any_element()
 }
 
-fn spaces_card(model: &HomeModel, width: Pixels, per_row: usize, fill_height: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+fn spaces_card(model: &HomeModel, width: Pixels, per_row: usize, fill_height: bool, head_action: Option<AnyElement>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let inner_w = (width - px(48.)).max(px(180.));
 	let item_w = (inner_w - px(6.) * (per_row - 1) as f32) / per_row as f32;
 	let blocks = |cx: &App| {
@@ -432,12 +421,13 @@ fn spaces_card(model: &HomeModel, width: Pixels, per_row: usize, fill_height: bo
 			.child(block(px(120.), px(34.), cx))
 			.child(h_flex().gap(px(6.)).children((0..per_row).map(|_| block(item_w, px(72.), cx))))
 	};
+	let mut head_action = head_action;
 	let content = |rows: &Vec<SpaceRow>, window: &mut Window, cx: &mut App| {
 		let lines: Vec<AnyElement> = rows
 			.chunks(per_row)
 			.map(|chunk| h_flex().gap(px(6.)).w_full().children(chunk.iter().map(|space| space_item(space, item_w, &model.frame, window, cx))).into_any_element())
 			.collect();
-		Some(v_flex().gap(px(12.)).w_full().child(card_head("Your spaces", "spaces", None, cx)).child(v_flex().w_full().gap(px(6.)).children(lines)).into_any_element())
+		Some(v_flex().gap(px(12.)).w_full().child(card_head("Your spaces", "spaces", head_action.take(), cx)).child(v_flex().w_full().gap(px(6.)).children(lines)).into_any_element())
 	};
 	let part = part(("home", "spaces"), &model.spaces, blocks, content, ("Couldn't load your spaces.", &model.frame), window, cx)?;
 	let mut card = sheet(None, cx)

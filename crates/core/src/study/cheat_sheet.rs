@@ -23,10 +23,28 @@ pub use super::sheet_request::{cheat_sheet_request_text, mistake_counts, sheet_m
 /// The record format this build writes, stamped as "version" (3 kept the learner's asks without
 /// replies, 2 was the HTML sheet, 1 the fixed-option block sheet).
 pub const CHEAT_SHEET_FORMAT: u32 = 4;
+/// Saved id for a space-level cheat sheet (`spaces/<id>/cheat-sheets/space.json`).
+pub const SPACE_SHEET_ID: &str = "space";
 /// Most pages a sheet has.
 pub const MAX_PAGES: usize = 4;
 /// Longest message to the agent, in characters.
 pub const PROMPT_MAX: usize = 2000;
+
+/// Route and event key for a space-level cheat sheet (`"space:<space_id>"`).
+pub fn space_sheet_key(space_id: &str) -> String {
+	format!("{SPACE_SHEET_ID}:{space_id}")
+}
+
+/// Extracts the space id from a space-level cheat sheet key, or None for a deadline id.
+pub fn space_id_from_sheet_key(key: &str) -> Option<&str> {
+	key.strip_prefix("space:").filter(|id| !id.is_empty())
+}
+
+/// Unique key for live cheat sheet runs, failures, approvals and change events: deadline id for a
+/// deadline sheet, or `"space:<space_id>"` for a space-level sheet.
+pub fn sheet_run_key(space_id: &str, deadline_id: &str) -> String {
+	if deadline_id == SPACE_SHEET_ID { space_sheet_key(space_id) } else { deadline_id.to_owned() }
+}
 
 /// Smallest and largest page side, in inches.
 const PAGE_MIN_IN: f64 = 2.0;

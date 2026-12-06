@@ -31,6 +31,8 @@ pub(crate) struct SpaceProgress {
 	pub(crate) description: Option<SharedString>,
 	pub(crate) note: Option<Note>,
 	pub(crate) notes: Vec<NotePage>,
+	/// Number of spaced-repetition review questions currently due in this space (0-3).
+	pub(crate) due_reviews: usize,
 }
 
 /// Earliest unstudied study file in the space (`payload["nextUp"]`).
@@ -189,14 +191,15 @@ impl SpaceProgress {
 			description: None,
 			note: None,
 			notes: Vec::new(),
+			due_reviews: payload["dueReviews"].as_f64().map_or(0, |n| n.max(0.) as usize),
 		}
 	}
 
 	/// With the description and note of `record`, the space's line in the space list, and the pages
 	/// of its `notes` folder listing.
-	pub(crate) fn with_record(self, record: Option<&Json>, notes: Option<&Json>) -> SpaceProgress {
+	pub(crate) fn with_record(self, record: Option<&Json>, notes: Option<&Json>, due_reviews: usize) -> SpaceProgress {
 		let description = record.and_then(|record| record["description"].as_str()).filter(|words| !words.trim().is_empty()).map(|words| words.to_owned().into());
-		SpaceProgress { description, note: record.and_then(Note::of), notes: notes.map(NotePage::list).unwrap_or_default(), ..self }
+		SpaceProgress { description, note: record.and_then(Note::of), notes: notes.map(NotePage::list).unwrap_or_default(), due_reviews, ..self }
 	}
 }
 

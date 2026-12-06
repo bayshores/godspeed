@@ -142,6 +142,10 @@ pub(crate) struct ProgressModel {
 /// The page once the space's progress and the deadlines are read.
 pub(crate) struct Shown {
 	pub(crate) form: ProgressForm,
+	/// True once the space has studied topics, studied facts, or a path (unlocks space-level mocks and cheat sheets).
+	pub(crate) can_practice: bool,
+	/// Due spaced-repetition questions for this space (0-3).
+	pub(crate) due_reviews: usize,
 	/// The new space's line under "Start this space".
 	pub(crate) description: Option<SharedString>,
 	pub(crate) now: Now,
@@ -358,8 +362,13 @@ fn shown_space(
 	};
 	let holds_deadline = matches!(now, Now::Deadline(_));
 	let (continue_card, lessons) = lessons_and_continue(&edited_lessons, kept, now_ms);
+	let can_practice = !progress.work_on_next.is_empty()
+		|| progress.facts.iter().any(|f| f.in_lessons || f.tally.answered > 0)
+		|| progress.path.as_ref().is_some_and(|p| !p.topics.is_empty());
 	Shown {
 		form,
+		can_practice,
+		due_reviews: progress.due_reviews,
 		description: progress.description.clone(),
 		continue_card,
 		lessons,

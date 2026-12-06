@@ -494,12 +494,12 @@ fn draw_space_step(page: &Entity<OnboardingPage>, waiting: bool, window: &mut Wi
 			.disabled(busy)
 			.on_click(move |_, _, cx| p_clear.update(cx, OnboardingPage::clear_picked))
 	});
-	let hint_text = summary.unwrap_or_else(|| "A linked folder keeps adding new notes by itself.".to_owned());
+	let hint_text = summary.unwrap_or_else(|| "Add files or link a folder, or start from a goal with no files.".to_owned());
 	let p_drop = page.clone();
 	let notes_well = v_flex()
 		.w_full()
 		.gap(px(6.))
-		.child(Words::new("Notes and slides (optional)", Role::Ui, tokens.text.two).named(PAGE, "notes-lbl"))
+		.child(Words::new("Files or folder (optional)", Role::Ui, tokens.text.two).named(PAGE, "notes-lbl"))
 		.child(drop_zone(
 			DropSpec { id: reg("onboarding:notes-drop"), page: PAGE, thing: "notes".into(), label: "Drop files or a folder here".into() },
 			v_flex()
@@ -545,7 +545,7 @@ fn draw_space_step(page: &Entity<OnboardingPage>, waiting: bool, window: &mut Wi
 	step_sheet(
 		2,
 		"Add your first space",
-		"Each space gets its own lessons and knowledge graph. You can add more later.",
+		"Each space gets its own lessons and graph. Add files now or start from a goal.",
 		body,
 		cx,
 	)

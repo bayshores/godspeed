@@ -74,6 +74,7 @@ pub(crate) mod settings_plugins;
 mod settings_plugins_sheets;
 pub(crate) mod settings_teacher;
 pub(crate) mod settings_teaching;
+mod settings_space_rules;
 mod settings_teaching_panels;
 pub(crate) mod sheet;
 pub(crate) mod shortcuts;

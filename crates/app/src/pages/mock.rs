@@ -482,7 +482,7 @@ impl MockPage {
 		if let Some(id) = self.view.ready().and_then(|v| v.deadline_id.clone()) {
 			return Place::Deadline(id);
 		}
-		Place::Space { id: self.space_id.clone(), page: SpacePage::Deadlines }
+		Place::Space { id: self.space_id.clone(), page: SpacePage::Progress }
 	}
 
 	/// Drops the End mock dialog once its leave animation finishes, and returns whether it is drawn.

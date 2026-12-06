@@ -43,7 +43,8 @@ pub(super) fn space_progress(app: &gs_services::App, id: &str) -> Result<Option<
 		None
 	});
 	let line = app.stores.spaces.get_space(id).map(|record| summarize(&record, clock::now_ms()));
-	Ok(Some(SpaceProgress::from_payload(&payload).with_record(line.as_ref(), notes.as_ref())))
+	let due_reviews = gs_services::turns::review::due_reviews_for(app, Some(id)).map_or(0, |items| items.len());
+	Ok(Some(SpaceProgress::from_payload(&payload).with_record(line.as_ref(), notes.as_ref(), due_reviews)))
 }
 
 pub(super) fn progress_read(what: &str, read: Result<Result<Option<SpaceProgress>, String>, String>) -> Read<SpaceProgress> {

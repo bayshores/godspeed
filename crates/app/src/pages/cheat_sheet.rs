@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use gpui_kit::{App, AppContext as _, Context, Entity, ScrollHandle, SharedString, Subscription, Task, Window};
 use gs_base::events::EventKind;
+use gs_core::study::cheat_sheet::space_id_from_sheet_key;
 
 use super::lesson_approvals::ApprovalUi;
 use crate::bridge;
@@ -146,15 +147,22 @@ impl CheatSheetPage {
 		}
 	}
 
-	/// Header metadata read by `Frame::head` (`<deadline> › Cheat sheet`, Show in Finder, Print).
+	/// Header metadata read by `Frame::head` (`<deadline or space> › Cheat sheet`, Show in Finder, Print).
 	pub(crate) fn head_info(&self) -> (SharedString, SharedString, bool, bool) {
 		let id = self.deadline_id.clone().unwrap_or_default();
+		let is_space = space_id_from_sheet_key(&id).is_some();
 		match &self.view {
 			Read::Ready(view) => {
-				let name = if view.deadline_name.is_empty() { SharedString::from("Deadline") } else { view.deadline_name.clone() };
+				let name = if is_space {
+					if view.space_name.is_empty() { SharedString::from("Progress") } else { view.space_name.clone() }
+				} else if view.deadline_name.is_empty() {
+					SharedString::from("Deadline")
+				} else {
+					view.deadline_name.clone()
+				};
 				(id, name, view.current().is_some(), self.printing)
 			}
-			_ => (id, SharedString::from("Deadline"), false, false),
+			_ => (id, SharedString::from(if is_space { "Progress" } else { "Deadline" }), false, false),
 		}
 	}
 

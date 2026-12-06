@@ -143,8 +143,8 @@ mod tests {
 		let (store, spaces) = store("list");
 		let format = json!({ "questions": 4 });
 		assert_eq!(store.list_mocks(SPACE).unwrap(), Vec::<Json>::new());
-		let second = new_mock("mock_00000002", "ddl_a", 2.0, &format, "2026-11-12T09:00:00.000Z");
-		let first = new_mock("mock_00000001", "ddl_a", 1.0, &format, "2026-11-11T09:00:00.000Z");
+		let second = new_mock("mock_00000002", Some("ddl_a"), 2.0, &format, "2026-11-12T09:00:00.000Z");
+		let first = new_mock("mock_00000001", Some("ddl_a"), 1.0, &format, "2026-11-11T09:00:00.000Z");
 		store.write_mock(SPACE, &second).unwrap();
 		store.write_mock(SPACE, &first).unwrap();
 		let text = std::fs::read_to_string(spaces.join(SPACE).join("mocks/mock_00000001.json")).unwrap();
@@ -177,14 +177,14 @@ mod tests {
 	#[test]
 	fn unlocked_reads_leave_corrupt_files_for_locked_reads_and_cache_valid_ones() {
 		let (store, spaces) = store("cache-unlocked");
-		let mock = new_mock("mock_00000001", "ddl_a", 1.0, &json!({ "questions": 2 }), "2026-11-11T09:00:00.000Z");
+		let mock = new_mock("mock_00000001", Some("ddl_a"), 1.0, &json!({ "questions": 2 }), "2026-11-11T09:00:00.000Z");
 		store.write_mock(SPACE, &mock).unwrap();
 		let broken = spaces.join(SPACE).join("mocks/mock_0000000b.json");
 		fsx::write_text_atomic(&broken, "{ broken").unwrap();
 		assert_eq!(store.list_mocks_unlocked(SPACE).unwrap().len(), 1);
 		assert!(broken.exists(), "unlocked read must not rename corrupt mock");
 		// Same-size write updates cache immediately.
-		let updated = new_mock("mock_00000001", "ddl_b", 1.0, &json!({ "questions": 2 }), "2026-11-11T09:00:00.000Z");
+		let updated = new_mock("mock_00000001", Some("ddl_b"), 1.0, &json!({ "questions": 2 }), "2026-11-11T09:00:00.000Z");
 		store.write_mock(SPACE, &updated).unwrap();
 		assert_eq!(store.list_mocks_unlocked(SPACE).unwrap()[0]["deadlineId"], json!("ddl_b"));
 		// Locked read now sets the corrupt file aside.

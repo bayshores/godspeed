@@ -11,7 +11,7 @@ use gs_base::fsx;
 use gs_base::locks::{LockKey, Locks};
 use gs_base::re::Re;
 use gs_core::contracts::space::is_space_id;
-use gs_core::study::cheat_sheet::{CHEAT_SHEET_FORMAT, ParsedSheet, parse_cheat_sheet};
+use gs_core::study::cheat_sheet::{CHEAT_SHEET_FORMAT, ParsedSheet, SPACE_SHEET_ID, parse_cheat_sheet};
 use gs_json::{Json, Obj};
 
 /// Built once by `Stores::new`; keep this constructor's signature.
@@ -27,7 +27,7 @@ impl CheatSheetStore {
 
 	fn sheet_file(&self, space_id: &str, deadline_id: &str) -> Result<PathBuf, String> {
 		static DEADLINE_ID: LazyLock<Re> = LazyLock::new(|| Re::new(r"^[a-z]+_[A-Za-z0-9_]+$", ""));
-		if !is_space_id(space_id) || !DEADLINE_ID.test(deadline_id) {
+		if !is_space_id(space_id) || (deadline_id != SPACE_SHEET_ID && !DEADLINE_ID.test(deadline_id)) {
 			return Err(format!("Invalid cheat sheet id: {space_id}/{deadline_id}"));
 		}
 		Ok(self.spaces.join(space_id).join("cheat-sheets").join(format!("{deadline_id}.json")))

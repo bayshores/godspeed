@@ -15,6 +15,7 @@ use crate::derive::talk::SKIP_LINE;
 use crate::frame::go_to;
 use crate::kit::ask::PAGE;
 use crate::kit::ask::approval::desk_block;
+use crate::kit::ask::quick_check::quick_check_card;
 use crate::kit::ask::writing::writing_row;
 use crate::kit::corner_room;
 use crate::kit::ideas_card::ideas_card;
@@ -142,7 +143,8 @@ fn new_chat_column(model: &AskModel, two_col_ideas: bool, window: &mut Window, c
 		.w_full()
 		.on_children_prepainted(measure_from(&glide))
 		.child(writing_row(model, space_key(model, window, cx), window, cx));
-	let facts_row = facts_strip(model, cx);
+	let facts_row = composer_chips(model, cx);
+	let quick_card = quick_check_card(model, cx);
 	let ideas = try_asking(model, two_col_ideas, window, cx);
 	let title = Words::new("What do you want to study?", Role::Display, cx.look().tokens.text.one).named(PAGE, "new-chat-title");
 
@@ -159,6 +161,7 @@ fn new_chat_column(model: &AskModel, two_col_ideas: bool, window: &mut Window, c
 		.child(div().flex_none().child(title))
 		.child(box_el.flex_none())
 		.children(facts_row.map(|row| div().flex_none().child(row)))
+		.children(quick_card.map(|card| div().flex_none().child(card)))
 		.child(div().pt(px(12.)).min_h_0().flex().flex_col().child(ideas));
 
 	let padded = v_flex().w_full().h_full().pt(px(20.)).pb(px(20.) + corner_room::height(cx)).child(group);
@@ -175,24 +178,35 @@ fn new_chat_column(model: &AskModel, two_col_ideas: bool, window: &mut Window, c
 	v_flex().flex_1().min_w_0().min_h_0().h_full().child(scroll).into_any_element()
 }
 
-/// `"Start from facts"` chip and `"Clear"` key shown when the selected space's graph has facts.
-fn facts_strip(model: &AskModel, cx: &App) -> Option<AnyElement> {
-	if !model.has_facts {
+/// Quiet chips under the Study composer: `"Start from facts"` (when the space has facts) and
+/// `"Quick check (N due)"` (when spaced-repetition review questions are due).
+fn composer_chips(model: &AskModel, cx: &App) -> Option<AnyElement> {
+	let show_quick = model.quick_check_due > 0 && !model.quick_check_open;
+	if !model.has_facts && !show_quick {
 		return None;
 	}
-	let pick_count = model.pick_count;
-	let label: SharedString = match pick_count {
-		0 => "Start from facts".into(),
-		1 => "1 fact picked".into(),
-		n => format!("{n} facts picked").into(),
-	};
-	let ask_open = model.ask.clone();
-	let chip = keys::quiet(PAGE, "facts-chip", label, cx).small().ml(px(-10.)).on_click(move |_, window, cx| ask_open.update(cx, |p, cx| p.open_picker(window, cx)));
-	let clear = (pick_count > 0).then(|| {
-		let ask_clear = model.ask.clone();
-		keys::quiet(PAGE, "facts-clear", "Clear", cx).small().on_click(move |_, _, cx| ask_clear.update(cx, crate::pages::ask::AskPage::clear_picks))
-	});
-	Some(h_flex().w_full().flex_wrap().items_center().gap(px(8.)).child(chip).children(clear).into_any_element())
+	let mut row = h_flex().w_full().flex_wrap().items_center().gap(px(8.)).ml(px(-10.));
+	if model.has_facts {
+		let pick_count = model.pick_count;
+		let label: SharedString = match pick_count {
+			0 => "Start from facts".into(),
+			1 => "1 fact picked".into(),
+			n => format!("{n} facts picked").into(),
+		};
+		let ask_open = model.ask.clone();
+		let chip = keys::quiet(PAGE, "facts-chip", label, cx).small().on_click(move |_, window, cx| ask_open.update(cx, |p, cx| p.open_picker(window, cx)));
+		row = row.child(chip);
+		if pick_count > 0 {
+			let ask_clear = model.ask.clone();
+			row = row.child(keys::quiet(PAGE, "facts-clear", "Clear", cx).small().on_click(move |_, _, cx| ask_clear.update(cx, crate::pages::ask::AskPage::clear_picks)));
+		}
+	}
+	if show_quick {
+		let label = format!("Quick check ({} due)", model.quick_check_due);
+		let ask_qc = model.ask.clone();
+		row = row.child(keys::quiet(PAGE, "quick-check", label, cx).small().on_click(move |_, _, cx| ask_qc.update(cx, crate::pages::ask::AskPage::open_quick_check)));
+	}
+	Some(row.into_any_element())
 }
 
 /// The region that scrolls a new session's ideas under its writing row.

@@ -24,6 +24,24 @@ use crate::graph::topics::{MIN_FACTS_FOR_TOPICS, resolve_topics};
 use crate::records::newer_first;
 use crate::spaces::problem_list::{ListOwner, lesson_list_owner};
 
+/// Maps each Path topic id to the matching grouped Graph topic id by normalized name.
+fn path_to_graph_map<'a>(path: &'a Json, resolved: &'a [Json]) -> HashMap<&'a str, &'a str> {
+	let graph_id_by_name: HashMap<String, &str> = resolved
+		.iter()
+		.filter(|t| !t["ungrouped"].truthy())
+		.filter_map(|t| Some((t["name"].as_str()?.trim().to_lowercase(), t["id"].as_str()?)))
+		.collect();
+	path["topics"]
+		.items()
+		.iter()
+		.filter_map(|pt| {
+			let pid = pt["id"].as_str()?;
+			let gid = graph_id_by_name.get(&pt["name"].as_str()?.trim().to_lowercase())?;
+			Some((pid, *gid))
+		})
+		.collect()
+}
+
 /// The progress payload of one space, built from `input`.
 ///
 /// `input` is `{ spaceId, today, facts, chains, topics, files, deadlines, lessons[,
@@ -69,9 +87,10 @@ pub fn derive_progress(input: &Json) -> Json {
 
 	// Answer to facts to topics. An answer whose facts are in no topic yet (a study answer before
 	// its lesson's facts are extracted, or while they wait in Ungrouped) counts for its plan node
-	// when that is a topic, once.
+	// when that is a topic (or a Path topic matching a grouped Graph topic by name), once.
 	let index = facts_by_message(facts);
 	let topic_ids_known: HashSet<&str> = resolved.iter().filter(|t| !t["ungrouped"].truthy()).filter_map(|t| t["id"].as_str()).collect();
+	let path_to_graph = path_to_graph_map(&input["path"], &resolved);
 	let mut fact_answers: HashMap<String, Vec<&Json>> = HashMap::new();
 	let mut topic_answers: HashMap<&str, Vec<&Json>> = HashMap::new();
 	for answer in &all_answers {
@@ -85,9 +104,13 @@ pub fn derive_progress(input: &Json) -> Json {
 			fact_answers.entry(id).or_default().push(answer);
 		}
 		if !topics_hit.iter().any(|t| topic_ids_known.contains(t))
-			&& let Some(node) = answer["nodeId"].as_str().filter(|id| topic_ids_known.contains(id))
+			&& let Some(node) = answer["nodeId"].as_str()
 		{
-			topics_hit = vec![node];
+			if topic_ids_known.contains(node) {
+				topics_hit = vec![node];
+			} else if let Some(&graph_id) = path_to_graph.get(node) {
+				topics_hit = vec![graph_id];
+			}
 		}
 		for topic in topics_hit {
 			topic_answers.entry(topic).or_default().push(answer);
@@ -136,7 +159,11 @@ pub fn derive_progress(input: &Json) -> Json {
 	out.insert("totals", Tally::of(all_answers.iter().copied()).to_json());
 	if input["path"].as_obj().is_some() {
 		let studied_today: HashSet<String> = input["studiedToday"].items().iter().filter_map(|id| id.as_str().map(str::to_owned)).collect();
-		out.insert("path", path_progress(&input["path"], &all_answers, &studied_today, today));
+		let graph_answers_for_path: HashMap<&str, Vec<&Json>> = path_to_graph
+			.iter()
+			.filter_map(|(&pid, &gid)| topic_answers.get(gid).map(|list| (pid, list.clone())))
+			.collect();
+		out.insert("path", path_progress(&input["path"], &all_answers, &graph_answers_for_path, &studied_today, today));
 	}
 	Json::Obj(out)
 }
@@ -594,5 +621,31 @@ mod tests {
 		only_new.as_obj_mut().unwrap().insert("facts", json!([input["facts"][0].clone(), extracted["facts"][1].clone()]));
 		let progress = derive_progress(&only_new);
 		assert_eq!((progress["topics"][0]["answered"].clone(), progress["topics"][1]["answered"].clone()), (json!(1), json!(0)), "its new fact waits in Ungrouped: it counts for its plan node");
+	}
+
+	#[test]
+	fn path_and_graph_mastery_reconcile_without_double_counting() {
+		let input = json!({
+			"spaceId": "spc_a", "today": "2026-11-16",
+			"facts": [{ "id": "f_http", "name": "HTTP methods", "statement": "GET is safe and idempotent.", "provenance": [{ "chatId": "chat_path", "messageId": "m1" }] }],
+			"chains": [],
+			"topics": { "topics": [{ "id": "tpc_http", "name": "HTTP", "members": ["f_http"], "material": "concept" }] },
+			"path": { "goal": "backend", "topics": [{ "id": "pth_http", "name": "http", "covers": "Methods and status codes.", "material": "concept" }] },
+			"files": [], "deadlines": [],
+			"lessons": [
+				{ "id": "chat_path", "title": "Study: HTTP", "kind": "study", "answers": [
+					{ "chatId": "chat_path", "messageId": "m1", "contextMessageIds": [], "toolCallId": "q1", "tool": "quiz", "nodeId": "pth_http", "outcome": "right", "answeredAt": "2026-11-14T10:00:00.000Z" },
+					{ "chatId": "chat_path", "messageId": "m2", "contextMessageIds": [], "toolCallId": "q2", "tool": "quiz", "nodeId": "pth_http", "outcome": "wrong", "answeredAt": "2026-11-15T10:00:00.000Z" },
+				] },
+			],
+			"mockAnswers": [
+				{ "chatId": "mock_11223344", "toolCallId": "mq1", "tool": "mock", "factIds": ["f_http"], "outcome": "right", "answeredAt": "2026-11-16T10:00:00.000Z" },
+			],
+		});
+		let progress = derive_progress(&input);
+		// q1 hit both pth_http and f_http (tpc_http), q2 hit only pth_http (reconciled to tpc_http), mq1 hit f_http (reconciled to pth_http): 3 answers total on both, never double-counted.
+		assert_eq!((progress["topics"][0]["answered"].clone(), progress["topics"][0]["right"].clone()), (json!(3), json!(2)));
+		assert_eq!((progress["path"]["topics"][0]["answered"].clone(), progress["path"]["topics"][0]["right"].clone()), (json!(3), json!(2)));
+		assert_eq!(progress["path"]["topics"][0]["material"], json!("concept"));
 	}
 }

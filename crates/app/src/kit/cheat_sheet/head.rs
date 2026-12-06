@@ -4,6 +4,7 @@
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, SharedString, Window, div, px};
+use gs_core::study::cheat_sheet::space_id_from_sheet_key;
 
 use super::PAGE;
 use crate::frame::{Frame, go_to};
@@ -11,7 +12,7 @@ use crate::kit::ctl;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
-use crate::pages::Place;
+use crate::pages::{Place, SpacePage};
 use crate::pages::cheat_sheet::CheatSheetPage;
 use crate::records::cheat_sheet::file_browser_label;
 
@@ -32,6 +33,10 @@ pub(crate) fn cheat_sheet_bar_crumb(
 	window: &Window,
 	cx: &App,
 ) -> AnyElement {
+	let back_place = match space_id_from_sheet_key(deadline_id) {
+		Some(space_id) => Place::Space { id: SharedString::from(space_id.to_owned()), page: SpacePage::Progress },
+		None => Place::Deadline(deadline_id.clone()),
+	};
 	let crumb_back = Key::new(ctl(PAGE, "deadline-crumb"), KeyKind::Bar)
 		.fill(block_bg)
 		.h(cx.look().tokens.size.bar_word_h())
@@ -41,7 +46,7 @@ pub(crate) fn cheat_sheet_bar_crumb(
 		.flex_shrink(1.)
 		.max_w(px(if narrow { 90. } else { 180. }))
 		.child(div().min_w_0().flex_shrink(1.).flex().child(Words::new(deadline_name.clone(), Role::Ui, ink).fixed().named(PAGE, "deadline-name").cut()))
-		.on_click(go_to(frame, Place::Deadline(deadline_id.clone()), window));
+		.on_click(go_to(frame, back_place, window));
 	let sep = Words::new("›", Role::Ui, ink).fixed().named(PAGE, "crumb-sep");
 	let here = div().flex_none().child(Words::new("Cheat sheet", Role::Ui, ink).fixed().named("head", "where").medium());
 	h_flex().min_w_0().items_center().gap(px(4.)).child(crumb_back).child(sep).child(here).into_any_element()

@@ -111,12 +111,15 @@ fn an_outlines_answer_takes_it_off_the_week() {
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("week", &outline)).is_none()).unwrap(), "the outline is still drawn");
 }
 
-/// "Ask Quigley" on the no-deadline Home: Activity opens by itself, the teacher's rows land one by
-/// one, and "Read" goes to the reply.
+/// Without deadlines, Home leads with Your spaces + quiet Add a deadline (no empty Deadlines hero
+/// card); asking the teacher from a space's Progress opens Activity and Read goes to Study.
 #[test]
 fn stay_and_watch_opens_activity_and_the_reply_is_read_on_ask() {
 	let (mut cx, window, frame) = open(1500., |_| views::no_deadlines(clock::now_ms()), Place::Home);
-	click_and_settle(&mut cx, window, ctl("home", "ask"));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("home:no-deadlines")).is_none()).unwrap(), "no-deadline Home should not show an empty Deadlines hero card");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("home", "add-deadline")).is_some()).unwrap(), "quiet Add a deadline key should still be reachable on Home");
+	click_and_settle(&mut cx, window, ctl("home", "space-spc_span"));
+	click_and_settle(&mut cx, window, ctl("progress", "now-change-path"));
 	assert!(cx.update(|cx| frame.read(cx).activity().is_open()), "Ask did not open Activity");
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("activity", "read")).is_none()).unwrap(), "the reply came at once");
 	cx.background_executor.advance_clock(Duration::from_millis(2500));

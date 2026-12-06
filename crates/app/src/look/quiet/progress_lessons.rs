@@ -23,6 +23,7 @@ use crate::look::ActiveLook as _;
 use crate::pages::Place;
 use crate::pages::progress::{Lessons, ProgressModel, Row};
 use crate::records::space_study::Outcome;
+use gs_core::study::cheat_sheet::space_sheet_key;
 
 const ROW: f32 = 40.;
 /// A row's sides, which reach this far past the card's inset.
@@ -36,12 +37,27 @@ const ANSWER_GAP: f32 = 3.;
 /// (`.lh-btn-flush`).
 pub(super) const KEY_SIDE: f32 = 10.;
 
-pub(super) fn lessons(model: &ProgressModel, lessons: &Lessons, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(super) fn lessons(model: &ProgressModel, lessons: &Lessons, (can_practice, due_reviews): (bool, usize), window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let frame = model.frame.clone();
 	let space = model.space.id.clone();
+	let quick_check = (due_reviews > 0).then(|| {
+		let frame = model.frame.clone();
+		let space = model.space.id.clone();
+		keys::quiet(PAGE, "quick-check", format!("Quick check ({due_reviews} due)"), cx)
+			.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.open_quick_check(space.clone(), cx)))
+	});
+	let take_mock = can_practice.then(|| {
+		let page = model.page.clone();
+		keys::quiet(PAGE, "take-mock", "Take a mock", cx).on_click(move |_, window, cx| page.update(cx, |p, cx| p.open_take_mock(window, cx)))
+	});
+	let cheat_sheet = can_practice.then(|| {
+		let target: SharedString = space_sheet_key(&model.space.id).into();
+		keys::quiet(PAGE, "cheat-sheet", "Cheat sheet", cx).on_click(go_to(&model.frame, Place::CheatSheet(target), window))
+	});
 	let see_all = keys::plain(PAGE, "see-all-study", "See all in Study", cx)
 		.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.open_study_for_space(space.clone(), true, cx)));
+	let actions = h_flex().flex_wrap().items_center().gap(px(6.)).children(quick_check).children(take_mock).children(cheat_sheet).child(see_all);
 	let head = h_flex()
 		.w_full()
 		.min_h(px(48.))
@@ -51,7 +67,7 @@ pub(super) fn lessons(model: &ProgressModel, lessons: &Lessons, window: &mut Win
 		.gap_x(px(16.))
 		.gap_y(px(8.))
 		.child(Words::new("Lessons", Role::Display, tokens.text.one).named(PAGE, "lessons"))
-		.child(see_all);
+		.child(actions);
 	let none = (lessons.total_count == 0).then(|| Words::new("No lessons yet.", Role::Ui, tokens.text.two).named(PAGE, "no-lessons"));
 	// The columns every row takes, so titles start at one edge and answers end at one.
 	let day_w = lessons.rows.iter().filter_map(|row| row.day.as_deref()).map(|day| width_of(day, Role::Count, window, cx)).fold(px(0.), Pixels::max).ceil();

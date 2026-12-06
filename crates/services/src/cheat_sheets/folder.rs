@@ -11,7 +11,7 @@ use gs_base::locks::LockKey;
 use gs_base::time::iso_now;
 use gs_core::spaces::space_shortcuts::unique_name;
 use gs_base::text::cmp16;
-use gs_core::study::cheat_sheet::{current_version, newer_folder_pdf, sheet_folder_name, with_version};
+use gs_core::study::cheat_sheet::{current_version, newer_folder_pdf, sheet_folder_name, sheet_run_key, with_version};
 use gs_json::{Json, js_number, json};
 
 use super::cheat_sheet_pdf::take_sheet_pdf;
@@ -62,7 +62,8 @@ pub(super) fn working_folder(app: &App, ctx: &Context, sheet: &Json) -> Result<F
 pub(super) async fn take_folder_pdf(app: &App, ctx: &Context) -> Outcome<bool> {
 	let Saved::Sheet(sheet) = &ctx.saved else { return Ok(false) };
 	let Some(folder) = ctx.saved.folder() else { return Ok(false) };
-	if app.cheat_sheets.runs.lock().contains_key(&ctx.deadline.id) {
+	let run_key = sheet_run_key(&ctx.space_id, &ctx.deadline.id);
+	if app.cheat_sheets.runs.lock().contains_key(&run_key) {
 		return Ok(false);
 	}
 	let dir = cheat_sheets_dir(app).join(folder);

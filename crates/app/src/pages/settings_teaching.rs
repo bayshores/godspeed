@@ -17,7 +17,7 @@ use crate::derive::settings_agent::{add_rule_line, graph_tools_patch, quiz_style
 use crate::records::Read;
 use crate::records::settings_agent::{
 	PromptSegmentRecord, RememberedNoteRecord, TeachingSettingsView, WebSearchRecord, delete_remembered_note, read_prompt_segments, read_remembered_notes,
-	read_teaching_settings, read_web_search, remove_tavily_key, save_agent_patch, save_graph_enabled, save_tavily_key,
+	read_teaching_settings, read_web_search, remove_tavily_key, save_agent_patch, save_graph_enabled, save_space_rules, save_tavily_key,
 };
 
 /// What to clear once a `commit_agent` save succeeds.
@@ -31,6 +31,8 @@ enum CommitAfter {
 pub(crate) struct SettingsTeachingPage {
 	pub(super) app: Option<Arc<gs_services::App>>,
 	pub(crate) pick: String,
+	/// Space filter inside `"space-rules"` (`None` = All spaces, `Some(id)` = one space).
+	pub(crate) space_filter: Option<String>,
 	pub(crate) settings: Read<TeachingSettingsView>,
 	pub(crate) segments: Read<Vec<PromptSegmentRecord>>,
 	pub(crate) notes: Read<Vec<RememberedNoteRecord>>,
@@ -68,9 +70,15 @@ impl SettingsTeachingPage {
 		let tavily_input = cx.new(|cx| InputState::new(window, cx).placeholder("tvly-..."));
 		let instructions_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Instructions..."));
 		let rule_sub = cx.subscribe_in(&rule_input, window, |this, _, event: &InputEvent, window, cx| {
-			if matches!(event, InputEvent::PressEnter { .. }) && this.pick != "remembered" {
-				let area = this.pick.clone();
-				this.add_rule(&area, window, cx);
+			if matches!(event, InputEvent::PressEnter { .. }) {
+				if this.pick == "space-rules" {
+					if let Some(space_id) = this.active_space_rule_target() {
+						this.add_space_rule(&space_id, window, cx);
+					}
+				} else if this.pick != "remembered" {
+					let area = this.pick.clone();
+					this.add_rule(&area, window, cx);
+				}
 			}
 		});
 		let tavily_sub = cx.subscribe_in(&tavily_input, window, |this, _, event: &InputEvent, window, cx| {
@@ -87,6 +95,7 @@ impl SettingsTeachingPage {
 		Self {
 			app,
 			pick: "voice".to_owned(),
+			space_filter: None,
 			settings: Read::Waiting { since: now },
 			segments: Read::Waiting { since: now },
 			notes: Read::Waiting { since: now },
@@ -204,6 +213,103 @@ impl SettingsTeachingPage {
 		self.asking_note_delete = None;
 		self.error = None;
 		cx.notify();
+	}
+
+	pub(crate) fn select_space_filter(&mut self, space_id: Option<String>, cx: &mut Context<Self>) {
+		self.space_filter = space_id;
+		self.error = None;
+		cx.notify();
+	}
+
+	/// The single space id that `"Add a rule"` targets inside `"Space rules"`, when one space is
+	/// filtered (or the learner has only one open space).
+	pub(crate) fn active_space_rule_target(&self) -> Option<String> {
+		let view = self.settings.ready()?;
+		if let Some(id) = &self.space_filter
+			&& view.space_rules.iter().any(|s| &s.space_id == id)
+		{
+			return Some(id.clone());
+		}
+		if view.space_rules.len() == 1 {
+			return Some(view.space_rules[0].space_id.clone());
+		}
+		None
+	}
+
+	pub(crate) fn add_space_rule(&mut self, space_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+		if self.busy {
+			return;
+		}
+		let raw = self.rule_input.read(cx).value().to_string();
+		let Some(view) = self.settings.ready() else { return };
+		let Some(space) = view.space_rules.iter().find(|s| s.space_id == space_id) else { return };
+		match add_rule_line(&space.rules, &raw) {
+			Ok(next_rules) => self.commit_space_rules(space_id.to_owned(), next_rules, Some(window.window_handle()), cx),
+			Err(msg) => {
+				self.error = Some(msg.into());
+				cx.notify();
+			}
+		}
+	}
+
+	pub(crate) fn remove_space_rule(&mut self, space_id: &str, rule: &str, cx: &mut Context<Self>) {
+		if self.busy {
+			return;
+		}
+		let Some(view) = self.settings.ready() else { return };
+		let Some(space) = view.space_rules.iter().find(|s| s.space_id == space_id) else { return };
+		let next_rules: Vec<String> = space.rules.iter().filter(|r| r.as_str() != rule).cloned().collect();
+		self.commit_space_rules(space_id.to_owned(), next_rules, None, cx);
+	}
+
+	fn commit_space_rules(&mut self, space_id: String, next_rules: Vec<String>, clear_input: Option<AnyWindowHandle>, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else {
+			if let Read::Ready(view) = &mut self.settings
+				&& let Some(space) = view.space_rules.iter_mut().find(|s| s.space_id == space_id)
+			{
+				space.rules = next_rules;
+			}
+			if let Some(win) = clear_input {
+				let _ = win.update(cx, |_, window, cx| {
+					self.rule_input.update(cx, |input, cx| input.set_value("", window, cx));
+				});
+			}
+			cx.notify();
+			return;
+		};
+		let prev = self.settings.ready().map(|v| v.space_rules.clone());
+		self.begin_save();
+		if let Read::Ready(view) = &mut self.settings
+			&& let Some(space) = view.space_rules.iter_mut().find(|s| s.space_id == space_id)
+		{
+			space.rules = next_rules.clone();
+		}
+		cx.notify();
+		self._action = Some(bridge::run(
+			cx,
+			"save space rules",
+			async move { save_space_rules(app, space_id, next_rules).await },
+			move |this, res, cx| {
+				this.busy = false;
+				match res {
+					Ok(Ok(view)) => {
+						this.settings = Read::Ready(view);
+						if let Some(win) = clear_input {
+							let _ = win.update(cx, |_, window, cx| {
+								this.rule_input.update(cx, |input, cx| input.set_value("", window, cx));
+							});
+						}
+					}
+					Ok(Err(err)) | Err(err) => {
+						if let (Read::Ready(view), Some(prev_spaces)) = (&mut this.settings, prev) {
+							view.space_rules = prev_spaces;
+						}
+						this.error = Some(err.into());
+					}
+				}
+				cx.notify();
+			},
+		));
 	}
 
 	/// Marks a save as started: no second one until it lands, and reads begun before it leave the

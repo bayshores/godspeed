@@ -11,7 +11,7 @@ use gs_core::spaces::sync_overview::{ManualReminder, SpaceSyncStatus, SyncItemKi
 use gs_core::study::progress::TopicStatus;
 
 use super::home_next::{Starter, continue_lessons, starters};
-use crate::derive::home::{CardWords, home_lists, next_card, no_deadlines_line};
+use crate::derive::home::{CardWords, home_lists, next_card};
 use crate::derive::spaces::{new_files_line, space_line, status_segments};
 use crate::derive::studied::studied_line;
 use crate::derive::time_left;
@@ -144,8 +144,6 @@ pub(crate) struct HomeModel {
 	pub(crate) shown_outline: Option<SharedString>,
 	pub(crate) week: Read<Week>,
 	pub(crate) spaces: Read<Vec<SpaceRow>>,
-	/// "No deadlines yet. Quigley can add them from your files."
-	pub(crate) no_deadlines: String,
 	pub(crate) teacher: SharedString,
 	/// Unfinished lessons shown in the Continue card under deadlines.
 	pub(crate) continue_lessons: Vec<ContinueLesson>,
@@ -262,7 +260,6 @@ impl HomeModel {
 			shown_outline,
 			week,
 			spaces: data.spaces.map(|_| space_rows(data, &open, view, now_ms)),
-			no_deadlines: no_deadlines_line(&teacher),
 			teacher,
 			continue_lessons: continued,
 			lit_deadline: state.lit_deadline.clone(),

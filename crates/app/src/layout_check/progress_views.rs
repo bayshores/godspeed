@@ -106,7 +106,7 @@ fn full(now: i64) -> SpaceProgress {
 		{ "name": "Bayes' rule" }, { "name": "Probability trees" }, { "name": "Independence" }, { "name": "Variance" },
 		{ "name": "Counting" }, { "name": "Sample spaces" }, { "name": "Random variables" }, { "name": "Expectation" },
 	] });
-	SpaceProgress::from_payload(&payload).with_record(Some(&record), Some(&notes))
+	SpaceProgress::from_payload(&payload).with_record(Some(&record), Some(&notes), 2)
 }
 
 /// Home's feed with the probability space's full record, and a quiz after its midterm, so "Next"
@@ -154,7 +154,7 @@ pub(super) fn no_topics(now: i64) -> Snapshot {
 /// A space made a moment ago, with only its description.
 pub(super) fn new_space(now: i64) -> Snapshot {
 	let record = json!({ "description": "Vectors, matrices and the spaces they span, for the spring course." });
-	sparse(now, SpaceProgress::default().with_record(Some(&record), None))
+	sparse(now, SpaceProgress::default().with_record(Some(&record), None, 0))
 }
 
 /// A space whose deadlines are all past, with no path.

@@ -78,7 +78,7 @@ pub(crate) struct OnboardingPage {
 impl OnboardingPage {
 	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let agent_setup = cx.new(|cx| AgentSetupState::new(app.clone(), window, cx));
-		let space_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example, CSE 21: Discrete Math"));
+		let space_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example, Python, System Design, or Organic Chemistry"));
 		let sub_agent = cx.observe(&agent_setup, |this, _, cx| {
 			let ready = this.is_agent_ready(cx);
 			if ready

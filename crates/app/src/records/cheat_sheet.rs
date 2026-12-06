@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use gs_core::messages::attachments::ChatAttachment;
+use gs_core::study::cheat_sheet::{SPACE_SHEET_ID, sheet_run_key, space_id_from_sheet_key};
 use gs_json::Json;
 use gs_services::cheat_sheets::{AskInput, ask, cheat_sheet_file, cheat_sheet_view, remove_rule, render_sheet_page, retry, sheet_pdf_file, stop};
 use gs_services::jobs::asks::{AskedOn, answer_job_ask};
@@ -188,16 +189,21 @@ pub(crate) fn parse_studio_view(space_id: &str, deadline_id: &str, raw: &Json) -
 	}
 }
 
-/// Resolves `deadline_id` to its space and loads the cheat sheet view through `gs_services`.
-pub(crate) async fn load_studio(app: &Arc<gs_services::App>, deadline_id: &str) -> Result<SheetStudioView, String> {
-	let Some(found) = deadline_with_space(app, deadline_id) else {
+/// Resolves `target_id` (a deadline id or `"space:<space_id>"`) to its space and loads the cheat
+/// sheet view through `gs_services`.
+pub(crate) async fn load_studio(app: &Arc<gs_services::App>, target_id: &str) -> Result<SheetStudioView, String> {
+	if let Some(space_id) = space_id_from_sheet_key(target_id) {
+		let raw = cheat_sheet_view(app, space_id, SPACE_SHEET_ID).await.map_err(stop_text)?;
+		return Ok(parse_studio_view(space_id, SPACE_SHEET_ID, &raw));
+	}
+	let Some(found) = deadline_with_space(app, target_id) else {
 		return Err("Couldn't find this deadline.".to_owned());
 	};
 	let Some(space_id) = found["spaceId"].non_empty() else {
 		return Err("Couldn't find this deadline's space.".to_owned());
 	};
-	let raw = cheat_sheet_view(app, space_id, deadline_id).await.map_err(stop_text)?;
-	Ok(parse_studio_view(space_id, deadline_id, &raw))
+	let raw = cheat_sheet_view(app, space_id, target_id).await.map_err(stop_text)?;
+	Ok(parse_studio_view(space_id, target_id, &raw))
 }
 
 /// Renders one whole page (`crop == None`) or normalized crop (`[left, top, right, bottom]`) of
@@ -249,8 +255,8 @@ pub(crate) fn retry_sheet(app: &Arc<gs_services::App>, space_id: &str, deadline_
 }
 
 /// Stops the running cheat sheet request.
-pub(crate) fn stop_sheet(app: &Arc<gs_services::App>, deadline_id: &str) {
-	stop(app, deadline_id);
+pub(crate) fn stop_sheet(app: &Arc<gs_services::App>, space_id: &str, deadline_id: &str) {
+	stop(app, &sheet_run_key(space_id, deadline_id));
 }
 
 /// Removes one saved rule from the cheat sheet.
@@ -259,8 +265,8 @@ pub(crate) fn remove_sheet_rule(app: &Arc<gs_services::App>, space_id: &str, dea
 }
 
 /// Answers a waiting Permission or Plan approval card on the cheat sheet.
-pub(crate) fn answer_sheet_approval(app: &Arc<gs_services::App>, deadline_id: &str, approval_id: &str, allow: bool, message: Option<String>) -> bool {
-	answer_job_ask(app, &AskedOn::Sheet(deadline_id.to_owned()), approval_id, allow, message)
+pub(crate) fn answer_sheet_approval(app: &Arc<gs_services::App>, space_id: &str, deadline_id: &str, approval_id: &str, allow: bool, message: Option<String>) -> bool {
+	answer_job_ask(app, &AskedOn::Sheet(sheet_run_key(space_id, deadline_id)), approval_id, allow, message)
 }
 
 /// Reveals version `n`'s PDF in the OS file browser via `sheet_pdf_file`.

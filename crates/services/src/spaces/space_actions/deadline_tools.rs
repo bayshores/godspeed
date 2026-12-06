@@ -305,7 +305,7 @@ mod tests {
 		let (onsite, screen) = (add("Onsite"), add("Phone screen"));
 		let format = json!({ "questions": 1 });
 		for (id, deadline) in [("mock_00000001", &onsite), ("mock_00000002", &onsite), ("mock_00000003", &screen)] {
-			app.stores.mocks.write_mock(&space_id, &gs_core::mocks::mock::new_mock(id, deadline, 1.0, &format, "t")).unwrap();
+			app.stores.mocks.write_mock(&space_id, &gs_core::mocks::mock::new_mock(id, Some(deadline), 1.0, &format, "t")).unwrap();
 		}
 		let (removed, _) = value(actions(&app).remove_space_deadline(&json!({ "space_id": space_id, "deadline_id": onsite })));
 		assert_eq!(removed["note"], json!("Its 2 mocks are removed too."));

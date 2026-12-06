@@ -144,6 +144,7 @@ pub(crate) fn path_study_for(app: &App, space_id: &str, topic_id: &str) -> Resul
 	for key in ["id", "name", "status"] {
 		topic.insert(key, t[key].clone());
 	}
+	topic.insert_present("material", t.get("material"));
 	topic.insert("factIds", picks.iter().map(|p| p["id"].clone()).collect::<Json>());
 	let note = path_lesson_note(path["goal"].str_or_empty(), at + 1, topics.len(), t["covers"].str_or_empty());
 	Ok(Some(PathStudy { topic: Json::Obj(topic), picks, note }))

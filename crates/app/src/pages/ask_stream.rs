@@ -92,6 +92,9 @@ impl AskPage {
 				EventKind::RecordChanged => {
 					if matches_active && !page.running && !page.sending && let Some(id) = page.chat_id.clone() {
 						page.reload_chat(id, cx);
+					} else if page.active && page.chat_id.is_none() {
+						let space = page.quick_check.loaded_space.clone();
+						page.reload_quick_check(space, cx);
 					}
 				}
 				EventKind::AgentHealth => {

@@ -12,7 +12,7 @@ use gs_base::tasks::detach;
 use gs_base::text::{len16, trim};
 use gs_base::time::iso_now;
 use gs_core::messages::attachments::{ChatAttachment, is_pdf_type};
-use gs_core::study::cheat_sheet::{PROMPT_MAX, cheat_sheet_request_text, current_version, new_cheat_sheet, region_problem, with_message, with_rules, with_version, without_rule};
+use gs_core::study::cheat_sheet::{PROMPT_MAX, cheat_sheet_request_text, current_version, new_cheat_sheet, region_problem, sheet_run_key, with_message, with_rules, with_version, without_rule};
 use gs_engine::turn::abort::Abort;
 use gs_json::{Json, json};
 
@@ -56,7 +56,8 @@ pub fn ask(app: &Arc<App>, space_id: &str, deadline_id: &str, input: AskInput) -
 	if matches!(ctx.saved, Saved::Newer) {
 		return refuse(NEWER);
 	}
-	if app.cheat_sheets.runs.lock().contains_key(deadline_id) {
+	let run_key = sheet_run_key(space_id, deadline_id);
+	if app.cheat_sheets.runs.lock().contains_key(&run_key) {
 		return refuse(BUSY);
 	}
 	let sheet = sheet_now(app, &ctx)?;
@@ -84,15 +85,16 @@ pub fn ask(app: &Arc<App>, space_id: &str, deadline_id: &str, input: AskInput) -
 /// Try again: the message the last request failed on, sent again.
 pub fn retry(app: &Arc<App>, space_id: &str, deadline_id: &str) -> Outcome<()> {
 	let _guard = app.locks.lock(LockKey::Space(space_id));
-	let failed = app.cheat_sheets.failed.lock().get(deadline_id).map(|f| f.message_id.clone());
+	let run_key = sheet_run_key(space_id, deadline_id);
+	let failed = app.cheat_sheets.failed.lock().get(&run_key).map(|f| f.message_id.clone());
 	let Some(message_id) = failed else { return refuse("Nothing to try again.") };
 	let ctx = context_for(app, space_id, deadline_id)?;
 	start_run(app, &ctx, &message_id)
 }
 
 /// Stop the request the agent is working on.
-pub fn stop(app: &App, deadline_id: &str) {
-	if let Some(run) = app.cheat_sheets.runs.lock().get(deadline_id) {
+pub fn stop(app: &App, run_key: &str) {
+	if let Some(run) = app.cheat_sheets.runs.lock().get(run_key) {
 		run.abort.abort();
 	}
 }
@@ -106,20 +108,20 @@ pub fn remove_rule(app: &App, space_id: &str, deadline_id: &str, text: &str) -> 
 	}
 	let sheet = sheet_now(app, &ctx)?;
 	app.stores.cheat_sheets.write_cheat_sheet(space_id, &without_rule(&sheet, text))?;
-	changed(app, deadline_id);
+	changed(app, &sheet_run_key(space_id, deadline_id));
 	Ok(())
 }
 
 /// Ends a run when its task does, however it ends: the run is forgotten and the change announced.
 struct RunEnd {
 	app: Arc<App>,
-	deadline_id: String,
+	run_key: String,
 }
 
 impl Drop for RunEnd {
 	fn drop(&mut self) {
-		self.app.cheat_sheets.runs.lock().remove(&self.deadline_id);
-		changed(&self.app, &self.deadline_id);
+		self.app.cheat_sheets.runs.lock().remove(&self.run_key);
+		changed(&self.app, &self.run_key);
 	}
 }
 
@@ -127,7 +129,8 @@ impl Drop for RunEnd {
 /// announced. The caller holds the space lock.
 fn start_run(app: &Arc<App>, ctx: &Context, message_id: &str) -> Outcome<()> {
 	let id = ctx.deadline.id.clone();
-	if app.cheat_sheets.runs.lock().contains_key(&id) {
+	let run_key = sheet_run_key(&ctx.space_id, &id);
+	if app.cheat_sheets.runs.lock().contains_key(&run_key) {
 		return refuse(BUSY);
 	}
 	if matches!(ctx.saved, Saved::Newer) {
@@ -142,9 +145,9 @@ fn start_run(app: &Arc<App>, ctx: &Context, message_id: &str) -> Outcome<()> {
 	let index = messages.iter().position(|m| m["id"].as_str() == Some(message_id));
 	let Some((index, message)) = index.map(|i| (i, &messages[i])).filter(|(_, m)| m["role"].as_str() == Some("you")) else { return refuse("That message is gone.") };
 	let abort = Abort::new();
-	app.cheat_sheets.runs.lock().insert(id.clone(), Running { message_id: message_id.to_owned(), abort: abort.clone() });
-	app.cheat_sheets.failed.lock().remove(&id);
-	changed(app, &id);
+	app.cheat_sheets.runs.lock().insert(run_key.clone(), Running { message_id: message_id.to_owned(), abort: abort.clone() });
+	app.cheat_sheets.failed.lock().remove(&run_key);
+	changed(app, &run_key);
 
 	let title = format!("{} {}", ctx.space_name, ctx.deadline.name);
 	let text = cheat_sheet_request_text(&json!({
@@ -180,12 +183,12 @@ fn start_run(app: &Arc<App>, ctx: &Context, message_id: &str) -> Outcome<()> {
 			Box::pin(async move { take_sheet_pdf(&app, &folder, &path).await })
 		}),
 		folder: folder.path.clone(),
-		approve: approve_sheet(app, id.clone(), folder.path.clone()),
+		approve: approve_sheet(app, run_key.clone(), folder.path.clone()),
 		signal: abort.clone(),
 	};
-	let answer = Answer { app: app.clone(), space_id: ctx.space_id.clone(), deadline_id: id, message_id: message_id.to_owned(), asked: message["text"].str_or_empty().to_owned() };
+	let answer = Answer { app: app.clone(), space_id: ctx.space_id.clone(), deadline_id: id, run_key: run_key.clone(), message_id: message_id.to_owned(), asked: message["text"].str_or_empty().to_owned() };
 	detach("cheat-sheet", async move {
-		let _end = RunEnd { app: answer.app.clone(), deadline_id: answer.deadline_id.clone() };
+		let _end = RunEnd { app: answer.app.clone(), run_key: answer.run_key.clone() };
 		let done = match reply_on_sheet(job_agent(&answer.app).as_ref(), request).await {
 			Ok(reply) => keep_reply(&answer, reply),
 			Err(err) => Err(err.to_string()),
@@ -194,8 +197,8 @@ fn start_run(app: &Arc<App>, ctx: &Context, message_id: &str) -> Outcome<()> {
 			if abort.is_aborted() {
 				return;
 			}
-			eprintln!("[cheat-sheet {}] request failed: {error}", answer.deadline_id);
-			answer.app.cheat_sheets.failed.lock().insert(answer.deadline_id.clone(), Failed { message_id: answer.message_id.clone(), error });
+			eprintln!("[cheat-sheet {}] request failed: {error}", answer.run_key);
+			answer.app.cheat_sheets.failed.lock().insert(answer.run_key.clone(), Failed { message_id: answer.message_id.clone(), error });
 		}
 	});
 	Ok(())
@@ -206,6 +209,7 @@ struct Answer {
 	app: Arc<App>,
 	space_id: String,
 	deadline_id: String,
+	run_key: String,
 	message_id: String,
 	/// The message the agent answers.
 	asked: String,

@@ -4,7 +4,7 @@ use gs_base::clock::now_ms;
 use gs_base::fsx::{node_error_message, write_atomic};
 use gs_base::time::iso_now;
 use gs_core::spaces::today_note::local_day;
-use gs_core::study::cheat_sheet::{new_cheat_sheet, sheet_cards};
+use gs_core::study::cheat_sheet::{SPACE_SHEET_ID, new_cheat_sheet, sheet_cards, sheet_run_key};
 use gs_json::{Json, js_number, json};
 use gs_pdf::PageCrop;
 
@@ -25,8 +25,9 @@ pub async fn cheat_sheet_view(app: &App, space_id: &str, deadline_id: &str) -> O
 	if take_folder_pdf(app, &ctx).await? {
 		ctx = context_for(app, space_id, deadline_id)?;
 	}
-	let run = app.cheat_sheets.runs.lock().get(deadline_id).map(|r| r.message_id.clone());
-	let failed = app.cheat_sheets.failed.lock().get(deadline_id).map(|f| (f.message_id.clone(), f.error.clone()));
+	let run_key = sheet_run_key(space_id, deadline_id);
+	let run = app.cheat_sheets.runs.lock().get(&run_key).map(|r| r.message_id.clone());
+	let failed = app.cheat_sheets.failed.lock().get(&run_key).map(|f| (f.message_id.clone(), f.error.clone()));
 	let (sheet, newer) = match ctx.saved {
 		Saved::Sheet(sheet) => (sheet, false),
 		Saved::Newer => (new_cheat_sheet(deadline_id, &iso_now()), true),
@@ -39,7 +40,7 @@ pub async fn cheat_sheet_view(app: &App, space_id: &str, deadline_id: &str) -> O
 		"sheet": sheet,
 		"running": run.map(|message_id| json!({ "messageId": message_id })),
 		"error": failed.map(|(message_id, text)| json!({ "messageId": message_id, "text": text })),
-		"approvals": asks_on(app, &AskedOn::Sheet(deadline_id.to_owned())),
+		"approvals": asks_on(app, &AskedOn::Sheet(run_key)),
 	});
 	if newer && let Some(o) = view.as_obj_mut() {
 		o.insert("newer", true);
@@ -58,19 +59,19 @@ pub fn space_sheets_view(app: &App, space_id: &str) -> Outcome<Json> {
 	Ok(json!({ "spaceName": record["name"], "cards": cards }))
 }
 
-fn has_deadline(app: &App, space_id: &str, deadline_id: &str) -> bool {
-	let record = app.stores.spaces.get_space(space_id);
-	record.is_some_and(|r| r["deadlines"].as_arr().is_some_and(|all| all.iter().any(|d| d["id"].as_str() == Some(deadline_id))))
+fn has_sheet_target(app: &App, space_id: &str, deadline_id: &str) -> bool {
+	let Some(record) = app.stores.spaces.get_space(space_id) else { return false };
+	deadline_id == SPACE_SHEET_ID || record["deadlines"].as_arr().is_some_and(|all| all.iter().any(|d| d["id"].as_str() == Some(deadline_id)))
 }
 
 /// A version's PDF, as the agent made it; None when there is none.
 pub(crate) fn cheat_sheet_pdf(app: &App, space_id: &str, deadline_id: &str, n: f64) -> Option<Vec<u8>> {
-	has_deadline(app, space_id, deadline_id).then(|| app.stores.cheat_sheets.read_sheet_pdf(space_id, deadline_id, n)).flatten()
+	has_sheet_target(app, space_id, deadline_id).then(|| app.stores.cheat_sheets.read_sheet_pdf(space_id, deadline_id, n)).flatten()
 }
 
 /// A picture or PDF sent in the sheet's chat, with its type; None when there is none.
 pub fn cheat_sheet_file(app: &App, space_id: &str, deadline_id: &str, file: &str) -> Option<(Vec<u8>, &'static str)> {
-	let (_, bytes) = app.stores.cheat_sheets.read_cheat_sheet_file(space_id, deadline_id, file).filter(|_| has_deadline(app, space_id, deadline_id))?;
+	let (_, bytes) = app.stores.cheat_sheets.read_cheat_sheet_file(space_id, deadline_id, file).filter(|_| has_sheet_target(app, space_id, deadline_id))?;
 	let kind = if is_pdf_name(file) { "application/pdf" } else { picture_type(extension(file)).unwrap_or("application/octet-stream") };
 	Some((bytes, kind))
 }
@@ -106,7 +107,7 @@ pub fn sheet_pdf_file(app: &App, space_id: &str, deadline_id: &str, n: f64) -> O
 /// Renders one whole page or normalized crop (`[left, top, right, bottom]`) of a stored cheat
 /// sheet version PDF as PNG bytes via `app.pdf`.
 pub async fn render_sheet_page(app: &App, space_id: &str, deadline_id: &str, n: f64, page: u32, crop: Option<[f64; 4]>, width: u32) -> Outcome<Vec<u8>> {
-	if !has_deadline(app, space_id, deadline_id) {
+	if !has_sheet_target(app, space_id, deadline_id) {
 		return refuse("No such cheat sheet");
 	}
 	let Some(path) = app.stores.cheat_sheets.sheet_pdf_path(space_id, deadline_id, n) else {
@@ -156,5 +157,29 @@ mod tests {
 		let given = std::path::PathBuf::from(sheet_pdf_file(&app, &space, &deadline, 1.0).unwrap());
 		assert_eq!(given, cheat_sheets_dir(&app).join("quiz").join("cheat sheet v1.pdf"));
 		assert_eq!(std::fs::read(&given).unwrap(), b"%PDF-1.7 earlier");
+	}
+
+	#[tokio::test]
+	async fn a_space_level_cheat_sheet_loads_and_saves_without_any_deadline() {
+		let root = scratch_dir("sheet-space-level");
+		let app = test_app(&root);
+		let space = app
+			.stores
+			.spaces
+			.create_space(&json!({
+				"name": "Python",
+				"path": { "goal": "backend dev", "topics": [{ "id": "pth_async", "name": "Async IO", "covers": "Event loop and coroutines." }] }
+			}))
+			.unwrap()["id"]
+			.str_or_empty()
+			.to_owned();
+		let view = cheat_sheet_view(&app, &space, SPACE_SHEET_ID).await.unwrap();
+		assert_eq!(view["spaceName"], json!("Python"));
+		assert_eq!(view["deadlineName"], json!("Cheat sheet"));
+		assert_eq!(view["date"], json!(""));
+		assert_eq!(view["sheet"]["deadlineId"], json!(SPACE_SHEET_ID));
+		app.stores.cheat_sheets.write_cheat_sheet(&space, &view["sheet"]).unwrap();
+		let path = root.join("data").join("spaces").join(&space).join("cheat-sheets").join("space.json");
+		assert!(path.is_file(), "space-level sheet should be stored at spaces/<id>/cheat-sheets/space.json");
 	}
 }

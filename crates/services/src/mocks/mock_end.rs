@@ -11,7 +11,7 @@ use gs_base::locks::LockKey;
 use gs_base::{clock, time};
 use gs_core::mocks::mock::{MockLanguage, MockState, end_mock, is_answered, mock_state, seconds_left};
 use gs_core::mocks::mock_requests::grade_request_text;
-use gs_json::{Json, Obj, js_number};
+use gs_json::{Json, Obj, js_number, json};
 
 use super::mock_runner::run_examples;
 use super::mock_runs::{changed, mock_run_key, start_run};
@@ -33,10 +33,22 @@ fn with_grades_field(mock: &Json, grades: Json) -> Json {
 	Json::Obj(out)
 }
 
-/// The deadline a mock belongs to (`{name, kind}` as the requests name it); None once it is gone.
+/// The deadline a mock belongs to (`{name, kind}` as the requests name it); None once it is gone
+/// or when the mock belongs to the whole space rather than a deadline.
 pub(crate) fn deadline_of(app: &App, space_id: &str, mock: &Json) -> Option<Json> {
+	let deadline_id = mock["deadlineId"].as_str()?;
 	let record = app.stores.spaces.get_space(space_id)?;
-	record["deadlines"].as_arr()?.iter().find(|d| d["id"] == mock["deadlineId"]).cloned()
+	record["deadlines"].as_arr()?.iter().find(|d| d["id"].as_str() == Some(deadline_id)).cloned()
+}
+
+/// What the mock tests for prompt context: its deadline when tied to one, or the space itself
+/// (`{name, kind: ""}`) for a space-level mock.
+pub(crate) fn mock_target(app: &App, space_id: &str, mock: &Json) -> Option<Json> {
+	if mock["deadlineId"].as_str().is_some() {
+		return deadline_of(app, space_id, mock);
+	}
+	let record = app.stores.spaces.get_space(space_id)?;
+	Some(json!({ "name": record["name"], "kind": "" }))
 }
 
 /// Every fact statement of the space's graph, by id.
@@ -47,7 +59,7 @@ fn fact_statements(app: &App, space_id: &str) -> Result<HashMap<String, String>,
 
 /// Asks the teacher for an ended mock's grades. With nothing answered there is nothing to ask.
 pub(crate) fn ask_grades(app: &Arc<App>, space_id: &str, mock: &Json) -> Result<(), String> {
-	let Some(deadline) = deadline_of(app, space_id, mock) else { return Ok(()) };
+	let Some(target) = mock_target(app, space_id, mock) else { return Ok(()) };
 	let answered: Vec<Json> = mock["questions"].items().iter().filter(|q| is_answered(&mock["answers"][q["id"].str_or_empty()])).cloned().collect();
 	if answered.is_empty() {
 		app.stores.mocks.write_mock(space_id, &with_grades_field(mock, Json::Obj(Obj::new())))?;
@@ -69,7 +81,7 @@ pub(crate) fn ask_grades(app: &Arc<App>, space_id: &str, mock: &Json) -> Result<
 				runs.insert(q["id"].str_or_empty(), run);
 			}
 		}
-		let prompt = grade_request_text(&deadline, &mock, &Json::Obj(runs), &facts);
+		let prompt = grade_request_text(&target, &mock, &Json::Obj(runs), &facts);
 		let request = MockRequest { label: mock_label(&mock), prompt, signal };
 		let graded = grade_mock(job_agent(&task_app).as_ref(), request, &mock).await.map_err(|e| e.to_string())?;
 		let _guard = task_app.locks.lock(LockKey::Space(&id));

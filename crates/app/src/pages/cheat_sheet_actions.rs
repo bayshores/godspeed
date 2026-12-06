@@ -49,7 +49,7 @@ impl CheatSheetPage {
 		};
 		attachments.extend(drafts.iter().map(|d| d.attachment.clone()));
 
-		let (sp, dl, expected_dl) = (view.space_id.to_string(), view.deadline_id.to_string(), view.deadline_id.clone());
+		let (sp, dl, expected_dl) = (view.space_id.to_string(), view.deadline_id.to_string(), self.deadline_id.clone());
 		let restore_text = typed;
 		self.busy_send = true;
 		cx.notify();
@@ -58,7 +58,7 @@ impl CheatSheetPage {
 			"cheat-sheet-ask",
 			move || ask_sheet(&app, &sp, &dl, trimmed, attachments, region),
 			move |page, result, cx| {
-				if page.deadline_id.as_ref() != Some(&expected_dl) {
+				if page.deadline_id != expected_dl {
 					return;
 				}
 				page.busy_send = false;
@@ -110,7 +110,7 @@ impl CheatSheetPage {
 			self.apply_local_ask(view, REMAKE_PROMPT.to_owned(), None, cx);
 			return;
 		};
-		let (sp, dl, expected_dl) = (view.space_id.to_string(), view.deadline_id.to_string(), view.deadline_id.clone());
+		let (sp, dl, expected_dl) = (view.space_id.to_string(), view.deadline_id.to_string(), self.deadline_id.clone());
 		self.busy_send = true;
 		cx.notify();
 		self._action = bridge::read(
@@ -118,7 +118,7 @@ impl CheatSheetPage {
 			"cheat-sheet-remake",
 			move || ask_sheet(&app, &sp, &dl, REMAKE_PROMPT.to_owned(), Vec::new(), None),
 			move |page, result, cx| {
-				if page.deadline_id.as_ref() != Some(&expected_dl) {
+				if page.deadline_id != expected_dl {
 					return;
 				}
 				page.busy_send = false;
@@ -149,7 +149,7 @@ impl CheatSheetPage {
 			cx.notify();
 			return;
 		};
-		let (sp, dl, expected_dl) = (view.space_id.to_string(), view.deadline_id.to_string(), view.deadline_id.clone());
+		let (sp, dl, expected_dl) = (view.space_id.to_string(), view.deadline_id.to_string(), self.deadline_id.clone());
 		self.busy_send = true;
 		cx.notify();
 		self._action = bridge::read(
@@ -157,7 +157,7 @@ impl CheatSheetPage {
 			"cheat-sheet-retry",
 			move || retry_sheet(&app, &sp, &dl),
 			move |page, result, cx| {
-				if page.deadline_id.as_ref() != Some(&expected_dl) {
+				if page.deadline_id != expected_dl {
 					return;
 				}
 				page.busy_send = false;
@@ -184,16 +184,16 @@ impl CheatSheetPage {
 			cx.notify();
 			return;
 		};
-		let (dl, expected_dl) = (view.deadline_id.to_string(), view.deadline_id.clone());
+		let (sp, dl, expected_dl) = (view.space_id.to_string(), view.deadline_id.to_string(), self.deadline_id.clone());
 		bridge::read(
 			cx,
 			"cheat-sheet-stop",
-			move || stop_sheet(&app, &dl),
+			move || stop_sheet(&app, &sp, &dl),
 			move |page, result, cx| {
 				if let Err(why) = result {
 					eprintln!("[cheat-sheet] stop failed: {why}");
 				}
-				if page.deadline_id.as_ref() == Some(&expected_dl) {
+				if page.deadline_id == expected_dl {
 					page.reload(cx);
 				}
 			},
@@ -212,13 +212,13 @@ impl CheatSheetPage {
 			cx.notify();
 			return;
 		};
-		let (sp, dl, expected_dl, text) = (view.space_id.to_string(), view.deadline_id.to_string(), view.deadline_id.clone(), rule_text.to_string());
+		let (sp, dl, expected_dl, text) = (view.space_id.to_string(), view.deadline_id.to_string(), self.deadline_id.clone(), rule_text.to_string());
 		bridge::read(
 			cx,
 			"cheat-sheet-remove-rule",
 			move || remove_sheet_rule(&app, &sp, &dl, &text),
 			move |page, result, cx| {
-				if page.deadline_id.as_ref() != Some(&expected_dl) {
+				if page.deadline_id != expected_dl {
 					return;
 				}
 				match result.and_then(|r| r) {
@@ -239,14 +239,14 @@ impl CheatSheetPage {
 		let Some(view) = self.view.ready() else { return };
 		let Some(current) = view.current() else { return };
 		let Some(app) = self.app.clone() else { return };
-		let (sp, dl, expected_dl, n) = (view.space_id.to_string(), view.deadline_id.to_string(), view.deadline_id.clone(), current.n);
+		let (sp, dl, expected_dl, n) = (view.space_id.to_string(), view.deadline_id.to_string(), self.deadline_id.clone(), current.n);
 		self.action_error = None;
 		bridge::read(
 			cx,
 			"cheat-sheet-reveal",
 			move || reveal_sheet_pdf(&app, &sp, &dl, n),
 			move |page, result, cx| {
-				if page.deadline_id.as_ref() != Some(&expected_dl) {
+				if page.deadline_id != expected_dl {
 					return;
 				}
 				if let Err(why) = result.and_then(|r| r) {
@@ -268,7 +268,7 @@ impl CheatSheetPage {
 		let Some(view) = self.view.ready() else { return };
 		let Some(current) = view.current() else { return };
 		let Some(app) = self.app.clone() else { return };
-		let (sp, dl, expected_dl, n) = (view.space_id.to_string(), view.deadline_id.to_string(), view.deadline_id.clone(), current.n);
+		let (sp, dl, expected_dl, n) = (view.space_id.to_string(), view.deadline_id.to_string(), self.deadline_id.clone(), current.n);
 		let window_handle = window.window_handle();
 		self.printing = true;
 		self.action_error = None;
@@ -279,7 +279,7 @@ impl CheatSheetPage {
 			"cheat-sheet-print",
 			move || sheet_pdf_path(&app, &sp, &dl, n).and_then(|path| crate::os::print::printable(&app, &path)),
 			move |page, result, cx| {
-				if page.deadline_id.as_ref() != Some(&expected_dl) {
+				if page.deadline_id != expected_dl {
 					return;
 				}
 				let started = result.and_then(|r| r).and_then(|pdf| {
@@ -350,18 +350,17 @@ impl CheatSheetPage {
 	fn send_approval(&mut self, approval_id: SharedString, allow: bool, message: Option<String>, cx: &mut Context<Self>) {
 		let Some(mut view) = self.view.ready().cloned() else { return };
 		view.approvals.retain(|a| a.id != approval_id);
-		let deadline_id = view.deadline_id.clone();
+		let (sp, dl, expected_dl, id) = (view.space_id.to_string(), view.deadline_id.to_string(), self.deadline_id.clone(), approval_id.to_string());
 		self.view = crate::records::Read::Ready(view);
 		cx.notify();
 
 		let Some(app) = self.app.clone() else { return };
-		let (dl, expected_dl, id) = (deadline_id.to_string(), deadline_id, approval_id.to_string());
 		bridge::read(
 			cx,
 			"cheat-sheet-approval",
-			move || answer_sheet_approval(&app, &dl, &id, allow, message),
+			move || answer_sheet_approval(&app, &sp, &dl, &id, allow, message),
 			move |page, result, cx| {
-				if page.deadline_id.as_ref() != Some(&expected_dl) {
+				if page.deadline_id != expected_dl {
 					return;
 				}
 				match result {

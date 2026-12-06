@@ -99,7 +99,7 @@ fn two(minutes: Option<i64>) -> (Json, Option<Json>) {
 async fn ready_mock(app: &Arc<App>, agent: &FakeAgent, space_id: &str, deadline_id: &str, minutes: Option<i64>) -> String {
 	let (questions, minutes) = two(minutes);
 	will(agent, Some(("write_mock_questions", self::questions())));
-	let mock_id = create_mock(app, space_id, deadline_id, &questions, minutes.as_ref()).unwrap();
+	let mock_id = create_mock(app, space_id, Some(deadline_id), &questions, minutes.as_ref()).unwrap();
 	settled(app, space_id, &mock_id).await;
 	mock_id
 }
@@ -137,15 +137,15 @@ async fn a_mock_is_written_from_its_deadline_taken_with_no_agent_and_graded() {
 	let (space_id, onsite, homework) = interview_space(&app);
 	let agent = stand_in(&app);
 	let (questions, minutes) = two(Some(30));
-	assert_eq!(refusal(create_mock(&app, &space_id, &homework, &questions, None)), "Mocks are for exams, quizzes and interviews.");
-	assert!(!refusal(create_mock(&app, &space_id, &onsite, &json!(11), None)).is_empty());
-	assert_eq!(refusal(create_mock(&app, &space_id, "ddl_gone", &questions, None)), "No such deadline");
+	assert_eq!(refusal(create_mock(&app, &space_id, Some(&homework), &questions, None)), "Mocks are for exams, quizzes and interviews.");
+	assert!(!refusal(create_mock(&app, &space_id, Some(&onsite), &json!(11), None)).is_empty());
+	assert_eq!(refusal(create_mock(&app, &space_id, Some("ddl_gone"), &questions, None)), "No such deadline");
 	app.stores.spaces.update_deadline(&space_id, &onsite, &json!({ "done": true })).unwrap();
-	assert_eq!(refusal(create_mock(&app, &space_id, &onsite, &questions, None)), "This deadline is done.");
+	assert_eq!(refusal(create_mock(&app, &space_id, Some(&onsite), &questions, None)), "This deadline is done.");
 	app.stores.spaces.update_deadline(&space_id, &onsite, &json!({ "done": false })).unwrap();
 	will(&agent, Some(("write_mock_questions", self::questions())));
-	let mock_id = create_mock(&app, &space_id, &onsite, &questions, minutes.as_ref()).unwrap();
-	assert_eq!(refusal(create_mock(&app, &space_id, &onsite, &questions, None)), "Finish Mock 1 first.");
+	let mock_id = create_mock(&app, &space_id, Some(&onsite), &questions, minutes.as_ref()).unwrap();
+	assert_eq!(refusal(create_mock(&app, &space_id, Some(&onsite), &questions, None)), "Finish Mock 1 first.");
 	settled(&app, &space_id, &mock_id).await;
 	let asked = last_asked(&agent);
 	assert!(asked.starts_with("They are preparing for: Onsite (interview).\n\nWhat it is like:\nTwo coding rounds.\n\nWrite a mock of exactly 2 questions for 30 minutes."), "{asked}");
@@ -176,7 +176,7 @@ async fn a_mock_is_written_from_its_deadline_taken_with_no_agent_and_graded() {
 	assert_eq!(state(&app, &space_id, &mock_id), "graded");
 
 	will(&agent, Some(("write_mock_questions", json!({ "questions": [questions_one()] }))));
-	let next = create_mock(&app, &space_id, &onsite, &json!(1), None).unwrap();
+	let next = create_mock(&app, &space_id, Some(&onsite), &json!(1), None).unwrap();
 	settled(&app, &space_id, &next).await;
 	let asked = last_asked(&agent);
 	assert!(asked.contains("exactly 1 question, with no time limit.") && asked.contains("Earlier mocks asked these. Don't ask them again:\n- Count the vowels\n- Explain closures"));
@@ -264,7 +264,7 @@ async fn a_failed_write_says_why_and_retry_asks_again() {
 	let (space_id, onsite, _) = interview_space(&app);
 	let agent = stand_in(&app);
 	will(&agent, None);
-	let mock_id = create_mock(&app, &space_id, &onsite, &json!(2), None).unwrap();
+	let mock_id = create_mock(&app, &space_id, Some(&onsite), &json!(2), None).unwrap();
 	settled(&app, &space_id, &mock_id).await;
 	assert_eq!(view(&app, &space_id, &mock_id)["error"], Json::from("the agent never sent the questions"));
 	assert_eq!(list_mocks(&app, &space_id, None).unwrap()[0]["error"], Json::from("the agent never sent the questions"));
@@ -281,9 +281,9 @@ async fn a_deadline_with_nothing_to_write_from_takes_no_mock_and_a_removed_one_t
 	let app = test_app(&root);
 	let (space_id, onsite, _) = interview_space(&app);
 	let bare = app.stores.spaces.add_deadline(&space_id, &json!({ "kind": "exam", "name": "Final", "date": "2026-12-10" })).unwrap()["id"].str_or_empty().to_owned();
-	assert_eq!(refusal(create_mock(&app, &space_id, &bare, &json!(3), None)), "This deadline has no study facts and no \"What it's like\" yet.");
+	assert_eq!(refusal(create_mock(&app, &space_id, Some(&bare), &json!(3), None)), "This deadline has no study facts and no \"What it's like\" yet.");
 	stand_in(&app).push(vec![FakeStep::Silence]);
-	let mock_id = create_mock(&app, &space_id, &onsite, &json!(2), None).unwrap();
+	let mock_id = create_mock(&app, &space_id, Some(&onsite), &json!(2), None).unwrap();
 	let key = mock_run_key(&space_id, &mock_id);
 	until("the questions request is out", || is_running(&app, &key)).await;
 	assert_eq!(crate::spaces::remove_space_deadline(&app, &space_id, &onsite).unwrap(), 1);
@@ -327,7 +327,7 @@ fn a_what_its_like_that_is_empty_or_not_text_is_nothing_to_write_from() {
 	for bytes in [&b" \n"[..], &b"%PDF-1.7\n\xff\xfe\x00"[..]] {
 		fsx::write_atomic(&file, bytes, None).unwrap();
 		assert_eq!(crate::spaces::deadline_about(&app, &space_id, &onsite), None, "the window shows no What it's like");
-		assert_eq!(refusal(create_mock(&app, &space_id, &onsite, &json!(2), None)), nothing);
+		assert_eq!(refusal(create_mock(&app, &space_id, Some(&onsite), &json!(2), None)), nothing);
 	}
 }
 
@@ -376,7 +376,7 @@ async fn a_mock_left_waiting_for_its_questions_by_a_restart_asks_for_them_once_a
 	let root = scratch_dir("mocks-restart-writing");
 	let before = test_app(&root);
 	let (space_id, onsite, _) = interview_space(&before);
-	let mock_id = create_mock(&before, &space_id, &onsite, &json!(2), None).unwrap();
+	let mock_id = create_mock(&before, &space_id, Some(&onsite), &json!(2), None).unwrap();
 
 	let app = test_app(&root);
 	let stopped = view(&app, &space_id, &mock_id);
@@ -390,4 +390,46 @@ async fn a_mock_left_waiting_for_its_questions_by_a_restart_asks_for_them_once_a
 	assert_eq!(state(&app, &space_id, &mock_id), "ready");
 	ask_waiting_mocks(&app);
 	assert_eq!(asked(&agent).len(), 1, "asked once, and a written mock is never asked again");
+}
+
+#[tokio::test]
+async fn a_space_level_mock_runs_without_any_deadline_from_path_topics() {
+	let root = scratch_dir("mocks-space-level");
+	let app = test_app(&root);
+	let empty_space = app.stores.spaces.create_space(&json!({ "name": "Empty" })).unwrap()["id"].str_or_empty().to_owned();
+	assert_eq!(refusal(create_mock(&app, &empty_space, None, &json!(2), None)), "Study a topic or build a path before taking a mock.");
+
+	let space_id = app
+		.stores
+		.spaces
+		.create_space(&json!({
+			"name": "System Design",
+			"path": {
+				"goal": "staff engineer",
+				"topics": [{ "id": "pth_cache", "name": "Caching", "covers": "LRU, write-through, cache invalidation." }]
+			}
+		}))
+		.unwrap()["id"]
+		.str_or_empty()
+		.to_owned();
+	let agent = stand_in(&app);
+	will(&agent, Some(("write_mock_questions", questions())));
+	let mock_id = create_mock(&app, &space_id, None, &json!(2), None).unwrap();
+	settled(&app, &space_id, &mock_id).await;
+	let prompt = last_asked(&agent);
+	assert!(prompt.starts_with("They are practicing: System Design."), "{prompt}");
+	assert!(prompt.contains("## Caching (not tested yet)"), "{prompt}");
+	assert!(prompt.contains("Covers: LRU, write-through, cache invalidation."), "{prompt}");
+
+	let ready = view(&app, &space_id, &mock_id);
+	assert!(ready["deadlineId"].is_null());
+	assert!(ready["deadlineName"].is_null());
+	assert_eq!(state(&app, &space_id, &mock_id), "ready");
+
+	change_mock(&app, &space_id, &mock_id, MockAction::Start).unwrap();
+	change_mock(&app, &space_id, &mock_id, MockAction::Answer { question_id: "q2".to_owned(), answer: json!({ "text": "Closures capture scope.", "seconds": 25, "submitted": true }) }).unwrap();
+	will(&agent, Some(("grade_mock", json!({ "grades": [{ "question": "q2", "verdict": "right", "feedback": "Clear." }] }))));
+	change_mock(&app, &space_id, &mock_id, MockAction::End).unwrap();
+	settled(&app, &space_id, &mock_id).await;
+	assert_eq!(state(&app, &space_id, &mock_id), "graded");
 }

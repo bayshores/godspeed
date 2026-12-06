@@ -180,7 +180,7 @@ fn record_column(model: &ProgressModel, shown: &Shown, width: Pixels, window: &m
 		.flex_none()
 		.gap(px(SECTIONS))
 		.children(record_head(model, shown, width, cx))
-		.child(lessons(model, &shown.lessons, window, cx))
+		.child(lessons(model, &shown.lessons, (shown.can_practice, shown.due_reviews), window, cx))
 		.children(record_foot(model, shown, width, window, cx))
 }
 
@@ -211,20 +211,14 @@ fn side_column(model: &ProgressModel, shown: &Shown, layout: &Layout, window: &m
 		.into_any_element()
 }
 
-/// A new space: "Start this space" and its description, "Add files" as the main key with its line
-/// beside it, and the other ways to start as rows under it. The group's top sits at the look's
-/// share of the height left over.
+/// A new space: "Start this space" and its description, with four balanced ways to start for any
+/// learner (start studying, build a path to a goal, add files, or add a deadline). The group's top
+/// sits at the look's share of the height left over.
 fn new_space(model: &ProgressModel, shown: &Shown, room: Room, inner: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let width = if room.width == Width::Narrow { (inner - px(START_NARROW_SIDES)).min(px(COLUMN)) } else { px(COLUMN) };
 	let files = Place::Space { id: model.space.id.clone(), page: SpacePage::Files };
 	let description = shown.description.clone().map(|said| div().pt(px(4.)).child(Words::new(said, Role::Body, tokens.text.two).named(PAGE, "start-description").wraps()));
-	let add_files = h_flex()
-		.w_full()
-		.pt(px(24.))
-		.gap(px(12.))
-		.child(keys::main(PAGE, "start-files", "Add files", cx).on_click(go_to(&model.frame, files, window)))
-		.child(div().flex_1().min_w_0().child(Words::new(START_LINES[0], Role::Body, tokens.text.two).named(PAGE, "start-files-line").wraps()));
 	let frame = model.frame.clone();
 	let ask = move |_: &ClickEvent, _: &mut Window, cx: &mut App| frame.update(cx, |frame, cx| frame.ask_teacher(PATH_LINE.into(), cx));
 	let space = model.space.id.clone();
@@ -235,9 +229,10 @@ fn new_space(model: &ProgressModel, shown: &Shown, room: Room, inner: Pixels, wi
 	let rows = v_flex()
 		.w_full()
 		.pt(px(16.))
-		.child(start_row(model, ("start-deadline", IconName::CalendarClock, "Add a deadline".into(), START_LINES[1]), rows_width, cx).on_click(go_to(&model.frame, deadlines, window)))
-		.child(start_row(model, ("start-path", IconName::Route, ask_words(PATH_LINE, &model.teacher).into(), START_LINES[2]), rows_width, cx).on_click(ask))
-		.child(start_row(model, ("start-study", IconName::Pencil, "Start studying".into(), START_LINES[3]), rows_width, cx).on_click(study));
+		.child(start_row(model, ("start-study", IconName::Pencil, "Start studying".into(), START_LINES[0]), rows_width, cx).on_click(study))
+		.child(start_row(model, ("start-path", IconName::Route, ask_words(PATH_LINE, &model.teacher).into(), START_LINES[1]), rows_width, cx).on_click(ask))
+		.child(start_row(model, ("start-files", IconName::File, "Add files".into(), START_LINES[2]), rows_width, cx).on_click(go_to(&model.frame, files, window)))
+		.child(start_row(model, ("start-deadline", IconName::CalendarClock, "Add a deadline".into(), START_LINES[3]), rows_width, cx).on_click(go_to(&model.frame, deadlines, window)));
 	let group = sheet(Some(model.space.color_index), cx)
 		.id(reg("progress:start"))
 		.flex()
@@ -248,7 +243,6 @@ fn new_space(model: &ProgressModel, shown: &Shown, room: Room, inner: Pixels, wi
 		.pb(px(24.))
 		.child(Words::new("Start this space", Role::Display, tokens.text.one).named(PAGE, "start-title").wraps())
 		.children(description)
-		.child(add_files)
 		.child(rows)
 		.test_support();
 	// The column fills the page's room inside its padding, so the group is placed in that height.

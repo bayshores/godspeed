@@ -130,8 +130,19 @@ pub fn is_mock_id(id: &str) -> bool {
 	ID.test(id)
 }
 
-pub fn new_mock(id: &str, deadline_id: &str, n: f64, format: &Json, now: &str) -> Json {
-	json!({ "id": id, "deadlineId": deadline_id, "n": n, "format": format, "createdAt": now, "questions": [], "answers": {}, "pauses": [] })
+pub fn new_mock(id: &str, deadline_id: Option<&str>, n: f64, format: &Json, now: &str) -> Json {
+	let mut out = Obj::new();
+	out.insert("id", id);
+	if let Some(deadline_id) = deadline_id {
+		out.insert("deadlineId", deadline_id);
+	}
+	out.insert("n", n);
+	out.insert("format", format.clone());
+	out.insert("createdAt", now);
+	out.insert("questions", Json::Arr(Vec::new()));
+	out.insert("answers", Json::Obj(Obj::new()));
+	out.insert("pauses", Json::Arr(Vec::new()));
+	Json::Obj(out)
 }
 
 /// The mock with one field set (a field it has keeps its place, like `{ ...mock, key }`).

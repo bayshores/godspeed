@@ -46,12 +46,6 @@ pub(crate) fn home_lists(lists: &Deadlines, now_ms: i64) -> HomeLists<'_> {
 	HomeLists { today, done: lists.done_on(now_ms), later }
 }
 
-/// What Home says in the week's place when no open space has a deadline or an outline: today's
-/// sentence, with "Deadlines" said, since no heading above it does.
-pub(crate) fn no_deadlines_line(teacher: &str) -> String {
-	format!("No deadlines yet. {teacher} can add them from your files.")
-}
-
 /// The local weekday of `ms`, "Friday".
 pub(crate) fn weekday(ms: i64) -> &'static str {
 	DAY_NAMES[usize::try_from(time::local(ms).weekday().to_sunday_zero_offset()).unwrap_or(0)]
@@ -387,6 +381,5 @@ mod tests {
 		let home = home_lists(&lists, now());
 		let ids = |list: &[&Deadline]| list.iter().map(|d| d.id.to_string()).collect::<Vec<_>>();
 		assert_eq!((ids(&home.today), ids(&home.done), ids(&home.later)), (vec!["soon".to_owned()], vec!["ticked".to_owned()], vec!["far".to_owned(), "someday".to_owned()]));
-		assert_eq!(no_deadlines_line("Halley"), "No deadlines yet. Halley can add them from your files.");
 	}
 }

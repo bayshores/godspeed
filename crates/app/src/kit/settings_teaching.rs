@@ -19,6 +19,7 @@ use crate::kit::field::field;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::settings::settings_row;
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::settings_space_rules::draw_space_rules;
 use crate::kit::settings_teaching_panels::{draw_instructions, draw_remembered, draw_web_search};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
@@ -77,6 +78,8 @@ pub(crate) fn draw_section(page: &Entity<SettingsTeachingPage>, wide: bool, wind
 	let nav = draw_area_list(page, &areas, &pick, cx);
 	let detail = if pick == "remembered" {
 		draw_remembered(page, &view.teacher_name, cx)
+	} else if pick == "space-rules" {
+		draw_space_rules(page, &view, window, cx)
 	} else {
 		let area = areas.iter().find(|a| a.id == pick).unwrap_or(&areas[0]);
 		draw_area_sheet(page, area, &view, &segs, window, cx)
@@ -104,9 +107,13 @@ pub(crate) fn draw_section(page: &Entity<SettingsTeachingPage>, wide: bool, wind
 }
 
 fn draw_area_list(page: &Entity<SettingsTeachingPage>, areas: &[TeachingAreaMeta], pick: &str, cx: &App) -> AnyElement {
-	// One row per area, then Remembered, each a word in ink, the picked one medium on the
-	// highlighter.
-	let rows = areas.iter().map(|area| (area.id, area.label)).chain([("remembered", "Remembered")]).map(|(id, label)| {
+	// One row per area, then Space rules and Remembered, each a word in ink, the picked one
+	// medium on the highlighter.
+	let rows = areas
+		.iter()
+		.map(|area| (area.id, area.label))
+		.chain([("space-rules", "Space rules"), ("remembered", "Remembered")])
+		.map(|(id, label)| {
 		let tokens = &cx.look().tokens;
 		let active = pick == id;
 		let click_page = page.clone();

@@ -34,7 +34,7 @@ use crate::pages::settings_teaching::SettingsTeachingPage;
 use crate::records::feed::tests::RUNTIME;
 use crate::records::settings_agent::{
 	AgentCheckRow, AgentFailure, AgentFolderView, AgentHealthView, AgentLoginState, AgentUpdateState, PromptSegmentRecord, RememberedNoteRecord,
-	TeachingSettingsView, WebSearchRecord,
+	SpaceRulesRecord, TeachingSettingsView, WebSearchRecord,
 };
 use crate::records::settings_plugins::{InstalledPluginRecord, InstalledPluginState, ListedPluginRecord, LoadedPlugin, PluginSettingKind, PluginSettingSpec, PluginSourceRecord};
 
@@ -185,10 +185,33 @@ pub(super) fn sample_teaching_fixture() -> (TeachingSettingsView, Vec<PromptSegm
 			}
 		}),
 		graph_enabled: true,
-		saved_rule_times: HashMap::from([(
-			("facts".to_owned(), "Show exact counterexamples before stating the general condition.".to_owned()),
-			"2026-11-24T15:30:00Z".to_owned(),
-		)]),
+		saved_rule_times: HashMap::from([
+			(
+				("facts".to_owned(), "Show exact counterexamples before stating the general condition.".to_owned()),
+				"2026-11-24T15:30:00Z".to_owned(),
+			),
+			(
+				("spc_sys".to_owned(), "Use realistic latency and throughput numbers.".to_owned()),
+				"2026-11-25T10:15:00Z".to_owned(),
+			),
+		]),
+		space_rules: vec![
+			SpaceRulesRecord {
+				space_id: "spc_sys".to_owned(),
+				name: "System Design".to_owned(),
+				color_index: 1,
+				rules: vec![
+					"Use realistic latency and throughput numbers.".to_owned(),
+					"Ask me to sketch bottlenecks before naming a pattern.".to_owned(),
+				],
+			},
+			SpaceRulesRecord {
+				space_id: "spc_py".to_owned(),
+				name: "Python".to_owned(),
+				color_index: 2,
+				rules: vec!["Prefer standard-library examples over third-party packages.".to_owned()],
+			},
+		],
 	};
 	let segments = vec![
 		PromptSegmentRecord {
@@ -408,6 +431,29 @@ fn check_teaching_and_plugins(cx: &mut HeadlessAppContext, window: AnyWindowHand
 	if width == 1500. {
 		headless::picture(cx, window, "settings-teaching-1500");
 	}
+
+	cx.update_window(window, |_, _, cx| {
+		harness.update(cx, |h, cx| {
+			h.teaching.update(cx, |p, cx| {
+				p.select_item("space-rules", cx);
+				cx.notify();
+			});
+		});
+	})
+	.unwrap();
+	check_harness_rules(cx, window, "settings-teaching-space-rules", width);
+	if width == 1500. {
+		headless::picture(cx, window, "w1b-settings-space-rules-1500");
+	}
+	cx.update_window(window, |_, _, cx| {
+		harness.update(cx, |h, cx| {
+			h.teaching.update(cx, |p, cx| {
+				p.select_space_filter(Some("spc_sys".to_owned()), cx);
+			});
+		});
+	})
+	.unwrap();
+	check_harness_rules(cx, window, "settings-teaching-space-rules-filtered", width);
 
 	cx.update_window(window, |_, _, cx| {
 		harness.update(cx, |h, cx| {

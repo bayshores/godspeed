@@ -150,15 +150,19 @@ impl Frame {
 			},
 			Place::CheatSheet(_) => {
 				let (deadline_id, deadline_name, can_export, printing) = self.cheat_sheet.read(cx).head_info();
-				let space = self.feed.read(cx).data().deadlines.ready().and_then(|lists| {
-					lists
-						.open
-						.iter()
-						.chain(&lists.done_today)
-						.find(|d| d.id == deadline_id)
-						.and_then(|d| spaces.iter().find(|s| s.id == d.space_id))
-						.cloned()
-				});
+				let space = gs_core::study::cheat_sheet::space_id_from_sheet_key(&deadline_id)
+					.and_then(|sid| spaces.iter().find(|s| s.id.as_ref() == sid).cloned())
+					.or_else(|| {
+						self.feed.read(cx).data().deadlines.ready().and_then(|lists| {
+							lists
+								.open
+								.iter()
+								.chain(&lists.done_today)
+								.find(|d| d.id == deadline_id)
+								.and_then(|d| spaces.iter().find(|s| s.id == d.space_id))
+								.cloned()
+						})
+					});
 				Head::CheatSheet { space, deadline_id, deadline_name, can_export, printing, page: self.cheat_sheet.clone() }
 			}
 			_ => Head::Named,
