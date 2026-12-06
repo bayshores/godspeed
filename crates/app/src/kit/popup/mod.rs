@@ -22,7 +22,7 @@ use crate::look::ActiveLook as _;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
 use place::{Placed, placed};
-pub(crate) use place::{Bar, bar_span};
+pub(crate) use place::{Bar, bar_edge, bar_span};
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use place::POPUP_EDGE;
 pub(crate) use surface::{Size, Surface, surface};

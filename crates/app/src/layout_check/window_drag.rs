@@ -267,3 +267,34 @@ fn a_dialog_keeps_a_full_bar_drag_strip_that_moves_on_mouse_down_and_blocks_clic
 		assert!(!shortcuts_open(&mut cx, window), "{width}: clicking the dimmed area below the strip must close the dialog");
 	}
 }
+
+#[test]
+fn clicking_files_button_on_label_keycap_or_edges_toggles_drawer_without_window_drag() {
+	let (mut cx, window, frame) = open(1440., |_| views::with_data(clock::now_ms()), Place::Home);
+	settle(&mut cx, window);
+
+	let (btn, label_pos, keycap_pos) = cx
+		.update_window(window, |_, window, _| {
+			let btn = window.find(ctl("head", "file-tree")).bounds();
+			let label = window.find(ElementId::Name("txt:head:file-tree".into())).bounds().center();
+			let keycap = window.find(ElementId::Name("txt:head:file-tree-key".into())).bounds().center();
+			(btn, label, keycap)
+		})
+		.unwrap();
+	let is_open = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).file_tree().read(cx).open);
+	assert!(!is_open(&mut cx));
+	let mut click_check = |at: Point<Pixels>, expected_open: bool, desc: &str| {
+		let _ = take_window_moves();
+		press_at(&mut cx, window, at, 1, Modifiers::default());
+		assert_eq!(take_window_moves(), 0, "{desc}: pressing Files button started a window move");
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		release_at(&mut cx, window, at);
+		settle(&mut cx, window);
+		assert_eq!(is_open(&mut cx), expected_open, "{desc}: drawer open state mismatch");
+	};
+
+	click_check(label_pos, true, "label click to open");
+	click_check(keycap_pos, false, "keycap click to close");
+	click_check(point(btn.center().x, btn.top() + px(1.)), true, "top-edge click to open");
+	click_check(point(btn.center().x, btn.bottom() - px(1.)), false, "bottom-edge click to close");
+}

@@ -16,7 +16,7 @@ use super::menu_row::menu_row;
 use super::strip::strip;
 use super::top_bar::top_bar;
 use crate::frame::{Frame, go_to};
-use crate::kit::files_tab::drawer::{DRAWER_BOUNDS, DrawerSpec, quick_file_tree_drawer};
+use crate::kit::files_tab::drawer::{DRAWER_BOUNDS, DrawerSpec, attach_drawer_resize, quick_file_tree_drawer};
 use crate::kit::keys;
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
 use crate::kit::pan_zoom::Through;
@@ -205,7 +205,11 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		.children(slip)
 		.test_support();
 
-	let body = h_flex().flex_1().min_h_0().w_full().children(dock_left).child(main_canvas).children(column).child(right_strip);
+	let mut body = h_flex().relative().flex_1().min_h_0().w_full().children(dock_left).child(main_canvas).children(column).child(right_strip);
+	if !drawer_takes && drawer_open && (drawer_shown - 1.).abs() < 0.01 {
+		let full_w = parts.file_tree_width.unwrap_or(DRAWER_BOUNDS.initial).clamp(DRAWER_BOUNDS.min, DRAWER_BOUNDS.max);
+		body = attach_drawer_resize(body, full_w, &parts.frame, window, cx);
+	}
 	v_flex().relative().size_full().bg(bar_bg).children(row).child(bar).child(body).into_any_element()
 }
 
@@ -251,7 +255,6 @@ fn activity_content(parts: &FrameParts, room: ActivityRoom, (open, shown): (bool
 fn build_left_drawer(parts: &FrameParts, open: bool, takes_page: bool, shown: f32, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let drawer = quick_file_tree_drawer(
 		DrawerSpec {
-			frame: &parts.frame,
 			drawer: &parts.file_tree,
 			spaces: &parts.spaces,
 			place: &parts.place,

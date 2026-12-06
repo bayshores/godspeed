@@ -109,7 +109,11 @@ fn file_tree_inner(
 ) -> AnyElement {
 	let cb = Rc::new(cb);
 	let (linked_rows, copied_rows) = all_rows.split_at(linked_len);
-	let root_bar = spec.tree.linked_root.as_deref().map(|root| tree_root_bar(spec.page, &folder_name(root), has_dirs, any_expanded, &cb, cx));
+	let root_bar = spec.tree.linked_root.as_deref().map(|root| {
+		let parsed = folder_name(root);
+		let label = if parsed.trim().is_empty() { root.trim() } else { parsed.as_str() };
+		tree_root_bar(spec.page, label, has_dirs, any_expanded, &cb, cx)
+	});
 	let err_el = spec.error.map(|msg| Words::new(msg.clone(), Role::Ui, cx.look().tokens.status.wrong).named(spec.page, "tree-error").wraps());
 	let env = TreeRowEnv { page: spec.page, linked_root: spec.tree.linked_root.as_ref(), busy: spec.busy, cb: &cb };
 
@@ -163,11 +167,12 @@ fn file_tree_inner(
 
 fn tree_root_bar(page: &'static str, name: &str, has_dirs: bool, any_expanded: bool, cb: &TreeCallbacks, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	let row_h = (tokens.type_.key.line + px(6.)).max(tokens.size.bar_key);
 	let (on_sel, on_new, on_all) = (cb.on_select.clone(), cb.on_start_new_folder.clone(), cb.on_toggle_all.clone());
 	let new_btn = keys::icon(page, "tree-new-folder", PixelGlyph::FolderPlus, "New folder", cx).on_click(move |_, window, cx| on_new("".into(), window, cx));
 	let fold_btn = has_dirs.then(|| {
 		let label = if any_expanded { "Fold" } else { "Open" };
-		keys::quiet(page, "tree-toggle-all", label, cx).h(tokens.size.bar_key).on_click(move |_, window, cx| on_all(window, cx))
+		keys::quiet(page, "tree-toggle-all", label, cx).h(row_h).on_click(move |_, window, cx| on_all(window, cx))
 	});
 	let bar = h_flex()
 		.id(ElementId::Name(format!("{page}-tree-root-line").into()))
@@ -180,9 +185,17 @@ fn tree_root_bar(page: &'static str, name: &str, has_dirs: bool, any_expanded: b
 			Key::new(ctl(page, "tree-root"), KeyKind::Flat)
 				.flex_1()
 				.min_w_0()
-				.h(tokens.size.bar_key)
+				.overflow_hidden()
+				.h(row_h)
 				.px(px(6.))
-				.child(Words::new(name.to_owned(), Role::Key, tokens.text.one).named(page, "tree-root").cut().tip_place(TipPlace::AboveWithin))
+				.child(
+					div()
+						.flex_1()
+						.min_w_0()
+						.flex()
+						.overflow_hidden()
+						.child(Words::new(name.to_owned(), Role::Key, tokens.text.one).named(page, "tree-root").cut().tip_place(TipPlace::AboveWithin)),
+				)
 				.on_click(move |_, window, cx| on_sel(None, window, cx)),
 		)
 		.child(new_btn)
@@ -305,18 +318,27 @@ fn tree_row(env: TreeRowEnv<'_>, row: &FlatTreeRow, selected: bool, window: &mut
 			TreeNode::File(f) if f.supported => tokens.text.one,
 			TreeNode::File(_) => tokens.text.three,
 		};
+		let row_h = (tokens.type_.ui.line + px(6.)).max(px(30.));
 		let (on_sel, on_tog, node_click) = (cb.on_select.clone(), cb.on_toggle_dir.clone(), row.node.clone());
 		Key::new(ctl(page, &format!("tree-row-{safe_id}")), KeyKind::Flat)
 			.flex_1()
 			.min_w_0()
-			.h(px(30.))
+			.overflow_hidden()
+			.h(row_h)
 			.pl(indent)
 			.pr(px(6.))
 			.gap(px(6.))
 			.corner(tokens.radius.key)
 			.selected(selected)
 			.child(lead_icon)
-			.child(div().flex_1().min_w_0().child(Words::new(row.node.name().to_owned(), Role::Ui, text_color).named(page, &format!("tree-lbl-{safe_id}")).cut().tip_place(TipPlace::AboveWithin)))
+			.child(
+				div()
+					.flex_1()
+					.min_w_0()
+					.flex()
+					.overflow_hidden()
+					.child(Words::new(row.node.name().to_owned(), Role::Ui, text_color).named(page, &format!("tree-lbl-{safe_id}")).cut().tip_place(TipPlace::AboveWithin)),
+			)
 			.on_click(move |_, window, cx| {
 				if let TreeNode::Dir(dir) = &node_click {
 					on_tog(dir.rel_path.clone(), window, cx);
@@ -325,7 +347,7 @@ fn tree_row(env: TreeRowEnv<'_>, row: &FlatTreeRow, selected: bool, window: &mut
 			})
 	};
 
-	let menu_el = tree_row_menu(env, &safe_id, &row.node, window, cx);
+	let menu_el = div().flex_none().child(tree_row_menu(env, &safe_id, &row.node, window, cx));
 	let line = h_flex().id(ElementId::Name(format!("{page}-tree-line-{safe_id}").into())).w_full().min_w_0().items_center().gap(px(2.)).child(main_key).child(menu_el);
 	let line = dragged_and_dropped(line, row, page, cb, window, cx);
 	if let TreeNode::Dir(dir) = &row.node

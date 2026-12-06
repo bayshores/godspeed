@@ -71,7 +71,7 @@ pub(crate) fn bar_span(bar: Bar, window: &mut Window, cx: &mut App) -> BarSpan {
 /// The lower edge of the bar that holds a key drawn at `key`, when one does. A line of a two-line
 /// bar sits inside the whole bar, so the smallest bar around the key is the one that holds it, as
 /// in rule 13.
-fn bar_edge(key: Bounds<Pixels>, window: &Window, cx: &App) -> Option<Pixels> {
+pub(crate) fn bar_edge(key: Bounds<Pixels>, window: &Window, cx: &App) -> Option<Pixels> {
 	let id = window.window_handle().window_id();
 	let middle = key.center().y;
 	cx.try_global::<Bars>()?

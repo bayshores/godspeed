@@ -104,8 +104,11 @@ pub(super) fn next_deadline_sheet(model: &HomeModel, starter: &Starter, column: 
 	// The box sits on the name's first line, however many lines the name wraps to.
 	let title_el = h_flex().w_full().min_w_0().items_start().gap(px(8.)).children(done_check(model, starter, deadline_id.clone(), cx).map(|check| div().pt(px(7.)).child(check))).child(div().flex_1().min_w_0().child(title_el));
 	// The line runs on with its chip beside it, as words in a paragraph do; where the two would not
-	// fit beside the key, the line wraps and the chip drops under it.
-	let line_room = column - px(COUNT_BLOCK_W + 48. + 24. + 56.) - width_of(key_words, Role::Section, window, cx);
+	// fit beside the keys, the line wraps and the chip drops under it.
+	let text_two = tokens.text.two;
+	let date_key = card_words.as_ref().filter(|_| !starter.done).and_then(|(id, _)| change_date_key(model, id, color_index, narrow, window, cx));
+	let date_w = if date_key.is_some() { width_of("Change date", Role::Key, window, cx) + px(44.) } else { px(0.) };
+	let line_room = column - px(COUNT_BLOCK_W + 48. + 24. + 56.) - width_of(key_words, Role::Section, window, cx) - date_w;
 	let chip_w = card_words.as_ref().and_then(|(_, w)| w.ready.as_ref()).map_or(px(0.), |ready| width_of(ready, Role::Small, window, cx) + px(28.));
 	let line_fits = line_text.as_ref().is_none_or(|line| narrow || width_of(line, Role::Section, window, cx) + chip_w <= line_room);
 	let sub_el = (line_text.is_some() || ready_chip.is_some()).then(|| {
@@ -115,14 +118,13 @@ pub(super) fn next_deadline_sheet(model: &HomeModel, starter: &Starter, column: 
 			.items_center()
 			.gap(px(12.))
 			.children(line_text.map(|l| {
-				let line = Words::new(l, Role::Section, tokens.text.two).named("home", "starter-deadline-line");
+				let line = Words::new(l, Role::Section, text_two).named("home", "starter-deadline-line");
 				if line_fits { line } else { line.wraps() }
 			}))
 			.children(ready_chip)
 	});
 
 	let main_key = (!starter.done).then(|| keys::big(KeyKind::Main, "home", "starter-deadline", key_words, cx).on_click(run_starter(starter.action.clone(), model.frame.clone())));
-	let date_key = card_words.as_ref().filter(|_| !starter.done).and_then(|(id, _)| change_date_key(model, id, color_index, narrow, window, cx));
 
 	let body = if narrow {
 		v_flex().w_full().px(px(20.)).py(px(16.)).gap(px(12.)).child(title_el).children(sub_el).children(date_key).children(main_key.map(|key| key.w_full().justify_center())).into_any_element()

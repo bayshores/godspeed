@@ -3,14 +3,15 @@
 //! wash, plus `Flat` rows/tabs and dark `Bar` words.
 //! Every hover and press transition runs in 110 ms ease-out with zero bounce or layout shift.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::Selectable;
+use gpui_kit::base::{ElementExt as _, Selectable};
 use gpui_kit::component::Icon;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, Hsla, KeyBinding, Keystroke, MouseButton, Pixels, Role as A11yRole, SharedString, StyleRefinement, TestSupportExt as _, Toggled, Window, div, point, px};
+use gpui_kit::{AnyElement, App, Bounds, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, Hsla, KeyBinding, Keystroke, MouseButton, Pixels, Role as A11yRole, SharedString, StyleRefinement, TestSupportExt as _, Toggled, Window, div, point, px};
 
 use super::key_ranks::{RankInput, animate_key, rank_backdrops};
 use super::pixel;
@@ -313,7 +314,7 @@ impl RenderOnce for Key {
 		// Stretch `content` across `self.base` so fixed-height / `.items_start()` / `.h_full()`
 		// children see the key's full inner box while `content` applies the caller's alignment.
 		self.base = self.base.items_stretch();
-		let mut content = div().relative().flex().flex_grow(1.).min_w_0().min_h_0().top(px(dy));
+		let mut content = div().relative().flex().flex_grow(1.).flex_shrink(1.).min_w_0().min_h_0().top(px(dy));
 		{
 			let cs = content.style();
 			cs.flex_direction = flex_dir;
@@ -353,7 +354,20 @@ impl RenderOnce for Key {
 			key = key.on_click(move |event, window, cx| handler(event, window, cx));
 		}
 		if let Some(tip) = self.tip {
-			key = key.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
+			if self.kind == KeyKind::Bar {
+				let anchor = window.with_element_namespace(id.clone(), |window| window.use_keyed_state("bar-tip", cx, |_, _| Rc::new(Cell::new(None::<Bounds<Pixels>>))).read(cx).clone());
+				let seen = anchor.clone();
+				key = key.on_prepaint(move |bounds, _, _| seen.set(Some(bounds))).tooltip(move |window, cx| {
+					if let Some(bounds) = anchor.get()
+						&& let Some(bar_bottom) = super::popup::bar_edge(bounds, window, cx)
+					{
+						return super::words::bar_tooltip(tip.clone(), bounds, bar_bottom, cx);
+					}
+					Tooltip::new(tip.clone()).build(window, cx)
+				});
+			} else {
+				key = key.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
+			}
 		}
 		focus::take_with(key.test_support(), &id, &keys, radius, window, cx).into_any_element()
 	}

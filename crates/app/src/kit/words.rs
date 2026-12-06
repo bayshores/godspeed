@@ -127,6 +127,8 @@ pub(crate) enum TipPlace {
 	AboveWithin,
 	/// To the left of a right-docked panel row (falling back to `AboveWithin` when narrow).
 	LeftOfRow,
+	/// Strictly below a top bar's lower edge, centered on the button and clamped inside the viewport.
+	BelowBar(Pixels),
 }
 
 #[derive(IntoElement)]
@@ -394,7 +396,7 @@ impl RenderOnce for Words {
 			.text_color(color);
 		let line = match self.fit {
 			Fit::Own => line.whitespace_nowrap().flex_none(),
-			Fit::Cut => line.whitespace_nowrap().min_w_0().overflow_hidden().text_ellipsis(),
+			Fit::Cut => line.whitespace_nowrap().min_w_0().max_w_full().overflow_hidden().text_ellipsis(),
 			Fit::Wraps => line.whitespace_normal().w_full(),
 			Fit::Clamped(lines) => line.whitespace_normal().w_full().line_clamp(lines).text_ellipsis(),
 		};
@@ -444,9 +446,15 @@ fn full_on_hover(
 		};
 		match place {
 			TipPlace::Default => Tooltip::new(tip.clone()).build(window, cx),
-			TipPlace::AboveWithin | TipPlace::LeftOfRow => AnyView::from(cx.new(|_| PlacedTip { text: tip.clone(), anchor, place })),
+			TipPlace::AboveWithin | TipPlace::LeftOfRow | TipPlace::BelowBar(_) => AnyView::from(cx.new(|_| PlacedTip { text: tip.clone(), anchor, place })),
 		}
 	})
+}
+
+/// Anchored bar-button tooltip positioned cleanly below `bar_bottom` so it never covers any
+/// top-bar button (such as `118%`, `Sync`, `Files`, or space tabs).
+pub(crate) fn bar_tooltip(text: SharedString, anchor: Bounds<Pixels>, bar_bottom: Pixels, cx: &mut App) -> AnyView {
+	AnyView::from(cx.new(|_| PlacedTip { text, anchor, place: TipPlace::BelowBar(bar_bottom) }))
 }
 
 /// Anchored cut-text tooltip positioned relative to the truncated label's bounds so it never
@@ -470,10 +478,11 @@ impl Render for PlacedTip {
 		let edge_pad = px(8.);
 		let pad_x = px(10.);
 
-		let card = |max_w: Pixels| {
-			let w = (text_w + pad_x * 2. + px(6.)).min(max_w).max(px(40.));
+		let card_id = if matches!(self.place, TipPlace::BelowBar(_)) { "bar-tip:card" } else { "cut-tip:card" };
+		let card_width = |max_w: Pixels| (text_w + pad_x * 2. + px(6.)).min(max_w).max(px(40.));
+		let card = |w: Pixels| {
 			div()
-				.id("cut-tip:card")
+				.id(card_id)
 				.w(w)
 				.px(pad_x)
 				.py(px(6.))
@@ -492,20 +501,32 @@ impl Render for PlacedTip {
 		};
 
 		let left_room = self.anchor.left() - px(12.) - edge_pad;
-		let placed = if self.place == TipPlace::LeftOfRow && left_room >= px(180.) {
-			let max_w = left_room.min(px(320.));
-			let top = self.anchor.top().clamp(edge_pad, (viewport.height - px(48.)).max(edge_pad));
-			let right_edge = self.anchor.left() - px(12.);
-			div().absolute().right(origin.x - right_edge).top(top - origin.y).child(card(max_w))
-		} else {
-			let max_w = self.anchor.size.width.max(px(120.)).min((viewport.width - self.anchor.left() - edge_pad).max(px(120.)));
-			let dx = self.anchor.left() - origin.x;
-			if self.anchor.top() >= px(64.) {
-				let bottom_edge = self.anchor.top() - gap;
-				div().absolute().left(dx).bottom(origin.y - bottom_edge).child(card(max_w))
-			} else {
-				let top_edge = self.anchor.bottom() + gap;
-				div().absolute().left(dx).top(top_edge - origin.y).child(card(max_w))
+		let placed = match self.place {
+			TipPlace::BelowBar(bar_bottom) => {
+				let max_w = (viewport.width - edge_pad * 2.).min(px(320.)).max(px(80.));
+				let w = card_width(max_w);
+				let ideal_left = self.anchor.center().x - w * 0.5;
+				let left = ideal_left.clamp(edge_pad, (viewport.width - edge_pad - w).max(edge_pad));
+				let top_edge = bar_bottom.max(self.anchor.bottom()) + gap;
+				div().absolute().left(left - origin.x).top(top_edge - origin.y).child(card(w))
+			}
+			TipPlace::LeftOfRow if left_room >= px(180.) => {
+				let max_w = left_room.min(px(320.));
+				let top = self.anchor.top().clamp(edge_pad, (viewport.height - px(48.)).max(edge_pad));
+				let right_edge = self.anchor.left() - px(12.);
+				div().absolute().right(origin.x - right_edge).top(top - origin.y).child(card(card_width(max_w)))
+			}
+			_ => {
+				let max_w = self.anchor.size.width.max(px(120.)).min((viewport.width - self.anchor.left() - edge_pad).max(px(120.)));
+				let dx = self.anchor.left() - origin.x;
+				let w = card_width(max_w);
+				if self.anchor.top() >= px(64.) {
+					let bottom_edge = self.anchor.top() - gap;
+					div().absolute().left(dx).bottom(origin.y - bottom_edge).child(card(w))
+				} else {
+					let top_edge = self.anchor.bottom() + gap;
+					div().absolute().left(dx).top(top_edge - origin.y).child(card(w))
+				}
 			}
 		};
 		div().size(px(0.)).child(placed)

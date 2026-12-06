@@ -4,10 +4,10 @@
 
 use std::rc::Rc;
 
-use gpui_kit::base::{HandleEdge, InteractiveElementExt as _, ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState, resize_handle};
+use gpui_kit::base::{InteractiveElementExt as _, ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState, resize_handle};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Axis, Context, DragMoveEvent, ElementId, Empty, Entity, KeyDownEvent, Render, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Axis, Context, Div, DragMoveEvent, ElementId, Empty, Entity, KeyDownEvent, MouseButton, Render, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::model::{DRAWER_WIDTH_KEY, confirm_copy};
 use super::tree::{TreeCallbacks, TreeViewSpec, file_tree};
@@ -34,7 +34,6 @@ pub(crate) const DRAWER_BOUNDS: PaneBounds = PaneBounds { initial: 320., min: 26
 
 /// Rendering inputs for the global Quick File Tree drawer.
 pub(crate) struct DrawerSpec<'a> {
-	pub(crate) frame: &'a Entity<Frame>,
 	pub(crate) drawer: &'a Entity<FileTreeDrawerPage>,
 	pub(crate) spaces: &'a [Space],
 	pub(crate) place: &'a Place,
@@ -92,11 +91,10 @@ pub(crate) fn quick_file_tree_drawer(spec: DrawerSpec<'_>, window: &mut Window, 
 		return Some(inner.into_any_element());
 	}
 	let width = spec.saved_width.unwrap_or(DRAWER_BOUNDS.initial).clamp(DRAWER_BOUNDS.min, DRAWER_BOUNDS.max);
-	let f = spec.frame.clone();
-	Some(left_resizable_pane(width, inner, Rc::new(move |next, _, cx| f.update(cx, |frame, cx| frame.set_pane_width(DRAWER_WIDTH_KEY, next, cx))), window, cx))
+	Some(div().relative().w(px(width)).h_full().flex_none().child(inner).into_any_element())
 }
 
-fn trailing_appearance(id: ElementId) -> ResizeHandleRenderer {
+fn seam_appearance(id: ElementId) -> ResizeHandleRenderer {
 	Rc::new(move |ctx: &ResizeHandleContext, window: &mut Window, cx: &mut App| {
 		let active = !matches!(ctx.state(), ResizeHandleState::Idle);
 		let (hover_moves, grab, rest, hover) = {
@@ -105,41 +103,45 @@ fn trailing_appearance(id: ElementId) -> ResizeHandleRenderer {
 		};
 		let mv = if active { hover_moves.enter } else { hover_moves.leave };
 		let tone = window.with_element_namespace(id.clone(), |window| motion::to("edge-tone", if active { hover } else { rest }, mv, Travel::Tone, window, cx));
-		Some(div().flex_none().h_full().w((grab / 3.).max(px(2.))).bg(tone).into_any_element())
+		let line_w = (grab / 3.).max(px(2.));
+		Some(div().relative().left(px(-0.5)).flex_none().h_full().w(line_w).rounded(px(1.)).bg(tone).into_any_element())
 	})
 }
 
-/// Resizable container with its drag/keyboard handle on the RIGHT (trailing) edge of the left dock.
-fn left_resizable_pane(
-	width: f32,
-	content: impl IntoElement,
-	on_resize: OnResize,
-	window: &mut Window,
-	cx: &mut App,
-) -> AnyElement {
+/// Attaches the drawer's straddling right-edge resize handle (`ctl:file-drawer:resize`) and
+/// window-wide drag listeners to the enclosing frame `body`, so hovering either side of the seam
+/// shows the horizontal resize cursor and dragging left or right resizes smoothly without ever
+/// colliding with row `...` menus or clipping at the drawer's previous width.
+pub(crate) fn attach_drawer_resize(body: Div, width: f32, frame: &Entity<Frame>, window: &mut Window, cx: &mut App) -> Div {
 	let id = ctl(DRAWER_PAGE, "resize");
 	let drag_id: SharedString = format!("{DRAWER_PAGE}:resize").into();
-	let grab = cx.look().tokens.pane_edge.grab;
+	let on_resize: OnResize = {
+		let f = frame.clone();
+		Rc::new(move |next, _, cx| f.update(cx, |frame, cx| frame.set_pane_width(DRAWER_WIDTH_KEY, next, cx)))
+	};
 	let drag_start = window.use_keyed_state(ElementId::Name("pane-drag:file-drawer:resize".into()), cx, |_, _| None::<(f32, f32)>);
-	let (drag_start_on, drag_start_move) = (drag_start.clone(), drag_start.clone());
+	let (drag_start_on, drag_start_move, drag_start_up) = (drag_start.clone(), drag_start.clone(), drag_start);
 	let (reset, on_key, on_drag) = (on_resize.clone(), on_resize.clone(), on_resize);
 	let handle = resize_handle(ElementId::Name("pane-handle:file-drawer:resize".into()), Axis::Horizontal)
-		.inside(HandleEdge::Trailing)
-		.with_appearance(trailing_appearance(id.clone()))
-		.on_drag(PaneDrag { id: drag_id.clone(), start_width: width }, move |drag, position, _, cx| {
-			drag_start_on.update(cx, |slot, _| *slot = Some((drag.start_width, f32::from(position.x))));
+		.with_appearance(seam_appearance(id.clone()))
+		.on_drag(PaneDrag { id: drag_id.clone(), start_width: width }, move |drag, _, window, cx| {
+			drag_start_on.update(cx, |slot, _| *slot = Some((drag.start_width, f32::from(window.mouse_position().x))));
 			cx.new(|_| DrawerDragGhost)
 		})
 		.on_double_click(move |_, window, cx| reset(DRAWER_BOUNDS.initial, window, cx));
 	let keys = focus::handle(&id, window, cx);
 	let ring = focus::ring(keys.is_focused(window) && window.last_input_was_keyboard(), &id, px(2.), window, cx);
+	// `resize_handle` without `.inside(...)` spans `-4..+5` (9 px) around its parent's left edge;
+	// placing an anchor at `left(4)` inside a 9 px box at `width - 4` aligns both hit boxes on
+	// `width - 4 .. width + 5`, centered directly on the drawer/page seam.
 	let edge_box = div()
 		.id(id)
 		.absolute()
 		.top(px(2.))
-		.right_0()
 		.bottom(px(2.))
-		.w(grab)
+		.left(px(width - 4.))
+		.w(px(9.))
+		.cursor_col_resize()
 		.test_support()
 		.track_focus(&keys)
 		.on_key_down(move |event: &KeyDownEvent, window, cx| {
@@ -159,40 +161,38 @@ fn left_resizable_pane(
 				on_key(next, window, cx);
 			}
 		})
-		.child(handle)
+		.child(div().relative().left(px(4.)).h_full().child(handle))
 		.children(ring);
-	div()
-		.relative()
-		.w(px(width))
-		.h_full()
-		.flex_none()
-		.on_drag_move(move |event: &DragMoveEvent<PaneDrag>, window, cx| {
-			if event.drag(cx).id != drag_id {
-				return;
+	body.on_drag_move(move |event: &DragMoveEvent<PaneDrag>, window, cx| {
+		if event.drag(cx).id != drag_id {
+			return;
+		}
+		let x = f32::from(event.event.position.x);
+		let (start_width, start_x) = match *drag_start_move.read(cx) {
+			Some(pair) => pair,
+			None => {
+				let pair = (event.drag(cx).start_width, x);
+				drag_start_move.update(cx, |slot, _| *slot = Some(pair));
+				pair
 			}
-			let x = f32::from(event.event.position.x);
-			let (start_width, start_x) = match *drag_start_move.read(cx) {
-				Some(pair) => pair,
-				None => {
-					let pair = (event.drag(cx).start_width, x);
-					drag_start_move.update(cx, |slot, _| *slot = Some(pair));
-					pair
-				}
-			};
-			on_drag(clamp_width(start_width + x - start_x, DRAWER_BOUNDS), window, cx);
-		})
-		.on_drop(move |_: &PaneDrag, _, cx| drag_start.update(cx, |slot, _| *slot = None))
-		.child(content)
-		.child(edge_box)
-		.into_any_element()
+		};
+		on_drag(clamp_width(start_width + x - start_x, DRAWER_BOUNDS), window, cx);
+	})
+	.capture_any_mouse_up(move |event, _, cx| {
+		if event.button == MouseButton::Left && drag_start_up.read(cx).is_some() {
+			drag_start_up.update(cx, |slot, _| *slot = None);
+		}
+	})
+	.child(edge_box)
 }
 
 fn drawer_header(drawer: &Entity<FileTreeDrawerPage>, has_space: bool, place: &Place, cx: &App) -> AnyElement {
 	let on_files_tab = matches!(place, Place::Space { page: SpacePage::Files, .. });
+	let full_view_h = (cx.look().tokens.type_.key.line + px(6.)).max(cx.look().tokens.size.bar_key);
 	let full_view_btn = (has_space && !on_files_tab).then(|| {
 		let d = drawer.clone();
 		dialog::quiet_key(DRAWER_PAGE, "full-view", "Full view", cx)
-			.h(cx.look().tokens.size.bar_key)
+			.h(full_view_h)
 			.on_click(move |_, _, cx| d.update(cx, FileTreeDrawerPage::open_full_files_tab))
 	});
 	let d_close = drawer.clone();
@@ -224,7 +224,8 @@ fn drawer_space_picker(drawer: &Entity<FileTreeDrawerPage>, spaces: &[Space], sp
 		div()
 			.w_full()
 			.flex_none()
-			.px(px(12.))
+			.pl(px(12.))
+			.pr(px(14.))
 			.pb(px(8.))
 			.child(select(
 				SelectSpec { id: "drawer-space".into(), page: DRAWER_PAGE, thing: "space".into(), placeholder: "Choose space".into(), options, picked },
@@ -248,7 +249,8 @@ fn drawer_filter_row(drawer: &Entity<FileTreeDrawerPage>, filter_input: &Entity<
 	h_flex()
 		.w_full()
 		.flex_none()
-		.px(px(12.))
+		.pl(px(12.))
+		.pr(px(14.))
 		.pb(px(8.))
 		.gap(px(6.))
 		.items_center()
@@ -288,12 +290,15 @@ fn drawer_body(drawer: &Entity<FileTreeDrawerPage>, has_space: bool, selected: O
 			let cb = drawer_tree_callbacks(drawer);
 			let is_light = cx.look().tokens.is_light;
 			let light_well = cx.look().tokens.surface.page;
+			let block_radius = cx.look().tokens.radius.block;
 			// On Paper light, shared `file_tree` renders dark ink; set it on a paper well inside the bar-dark drawer.
+			// Keep 14 px right clearance so row `...` buttons stay well clear of the seam resize handle.
 			div()
 				.flex_1()
 				.min_h_0()
-				.px(px(8.))
-				.when(is_light, |el| el.mx(px(8.)).mb(px(8.)).py(px(6.)).bg(light_well))
+				.pl(px(8.))
+				.pr(px(14.))
+				.when(is_light, |el| el.ml(px(8.)).mr(px(14.)).mb(px(8.)).px(px(6.)).py(px(6.)).rounded(block_radius).bg(light_well))
 				.flex()
 				.flex_col()
 				.child(file_tree(
@@ -334,7 +339,9 @@ fn drawer_quick_bar(drawer: &Entity<FileTreeDrawerPage>, node: &crate::records::
 		.id(reg("file-drawer:quick-bar"))
 		.w_full()
 		.flex_none()
-		.p(px(12.))
+		.pl(px(12.))
+		.pr(px(14.))
+		.py(px(12.))
 		.gap(px(8.))
 		.bg(bar.card)
 		.child(Words::new(rel_display, Role::Ui, bar.ink).named(DRAWER_PAGE, "sel-path").cut().tip_place(TipPlace::AboveWithin))

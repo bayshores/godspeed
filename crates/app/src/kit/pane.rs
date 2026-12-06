@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui_kit::base::{HandleEdge, InteractiveElementExt as _, ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState, resize_handle};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Axis, Context, DragMoveEvent, ElementId, Empty, KeyDownEvent, Render, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Axis, Context, DragMoveEvent, ElementId, Empty, KeyDownEvent, MouseButton, Render, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::{ctl, focus};
 use crate::look::ActiveLook as _;
@@ -107,14 +107,15 @@ pub(crate) fn resizable_pane(
 	let drag_start = window.use_keyed_state(ElementId::Name(format!("pane-drag:{}:{}", spec.page, spec.thing).into()), cx, |_, _| None::<(f32, f32)>);
 	let drag_start_on = drag_start.clone();
 	let drag_start_move = drag_start.clone();
+	let drag_start_up = drag_start.clone();
 	let reset = on_resize.clone();
 	let on_key = on_resize.clone();
 	let on_drag = on_resize;
 	let handle = resize_handle(ElementId::Name(format!("pane-handle:{}:{}", spec.page, spec.thing).into()), Axis::Horizontal)
 		.inside(HandleEdge::Leading)
 		.with_appearance(quiet_appearance(id.clone()))
-		.on_drag(PaneDrag { id: drag_id.clone(), start_width: width }, move |drag, position, _, cx| {
-			drag_start_on.update(cx, |slot, _| *slot = Some((drag.start_width, f32::from(position.x))));
+		.on_drag(PaneDrag { id: drag_id.clone(), start_width: width }, move |drag, _, window, cx| {
+			drag_start_on.update(cx, |slot, _| *slot = Some((drag.start_width, f32::from(window.mouse_position().x))));
 			cx.new(|_| DragGhost)
 		})
 		.on_double_click(move |_, window, cx| reset(bounds.initial, window, cx));
@@ -166,6 +167,11 @@ pub(crate) fn resizable_pane(
 		})
 		.on_drop(move |_: &PaneDrag, _, cx| {
 			drag_start.update(cx, |slot, _| *slot = None);
+		})
+		.capture_any_mouse_up(move |event, _, cx| {
+			if event.button == MouseButton::Left && drag_start_up.read(cx).is_some() {
+				drag_start_up.update(cx, |slot, _| *slot = None);
+			}
 		})
 		.child(content)
 		.child(edge_box)
