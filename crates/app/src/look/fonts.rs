@@ -22,7 +22,11 @@ pub(crate) const MONO_REGULAR: &[u8] = include_bytes!("../../fonts/monaspace-neo
 pub(crate) const FIGURE_SIGNS: &[u8] = include_bytes!("../../fonts/figure-signs/FigureSigns-Regular.ttf");
 
 /// Every bundled face, also loaded into the figure renderer's font list so figures share the page's faces.
-pub(crate) const FILES: [&[u8]; 12] = [
+pub(crate) const FILES: [&[u8]; 15] = [
+	include_bytes!("../../fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf"),
+	include_bytes!("../../fonts/ibm-plex-sans/IBMPlexSans-Medium.ttf"),
+	include_bytes!("../../fonts/ibm-plex-sans/IBMPlexSans-SemiBold.ttf"),
+	include_bytes!("../../fonts/ibm-plex-sans/IBMPlexSans-Italic.ttf"),
 	include_bytes!("../../fonts/literata/Literata-Light.ttf"),
 	include_bytes!("../../fonts/literata/Literata-Regular.ttf"),
 	include_bytes!("../../fonts/literata/Literata-Medium.ttf"),
@@ -32,7 +36,6 @@ pub(crate) const FILES: [&[u8]; 12] = [
 	include_bytes!("../../fonts/literata/Literata34-Light.ttf"),
 	include_bytes!("../../fonts/literata/Literata44-Light.ttf"),
 	include_bytes!("../../fonts/literata/Literata64-Light.ttf"),
-	include_bytes!("../../fonts/dotgothic16/DotGothic16-Regular.ttf"),
 	MONO_REGULAR,
 	include_bytes!("../../fonts/monaspace-neon/MonaspaceNeon-Medium.otf"),
 ];
@@ -58,7 +61,7 @@ mod tests {
 	fn every_family_the_look_names_is_bundled() {
 		let mut cx = headless::context();
 		let names = cx.update(|cx| cx.text_system().all_font_names());
-		for family in ["Literata", "Literata 22", "Literata 28", "Literata 34", "Literata 44", "Literata 64", "DotGothic16", "Monaspace Neon"] {
+		for family in ["IBM Plex Sans", "Literata", "Literata 22", "Literata 28", "Literata 34", "Literata 44", "Literata 64", "Monaspace Neon"] {
 			assert!(names.iter().any(|name| name == family), "{family} is not registered: {names:?}");
 		}
 	}

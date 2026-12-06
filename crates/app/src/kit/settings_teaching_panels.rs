@@ -74,10 +74,8 @@ fn draw_tavily_key_card(
 			.min_w_0()
 			.p(px(14.))
 			.gap(px(8.))
-			.rounded(tokens.radius.row)
-			.border_1()
-			.border_color(tokens.surface.border)
-			.bg(tokens.surface.page)
+			.rounded(tokens.radius.block)
+			.bg(tokens.surface.well)
 			.child(Words::new("Tavily key", Role::Ui, tokens.text.three).named(PAGE, "tavily-key-title"))
 			.child(Words::new(format!("tvly-...{end}"), Role::Code, tokens.text.one).named(PAGE, "tavily-key-end"))
 			.child(h_flex().gap(px(8.)).child(change_btn).child(rm_btn))
@@ -110,10 +108,8 @@ fn draw_tavily_key_card(
 		.min_w_0()
 		.p(px(14.))
 		.gap(px(8.))
-		.rounded(tokens.radius.row)
-		.border_1()
-		.border_color(tokens.surface.border)
-		.bg(tokens.surface.page)
+		.rounded(tokens.radius.block)
+		.bg(tokens.surface.well)
 		.child(
 			h_flex()
 				.items_center()
@@ -134,10 +130,8 @@ fn draw_tavily_usage_card(record: &crate::records::settings_agent::WebSearchReco
 			.min_w_0()
 			.p(px(14.))
 			.gap(px(4.))
-			.rounded(tokens.radius.row)
-			.border_1()
-			.border_color(tokens.surface.border)
-			.bg(tokens.surface.page)
+			.rounded(tokens.radius.block)
+			.bg(tokens.surface.well)
 			.child(Words::new("Monthly usage", Role::Ui, tokens.text.three).named(PAGE, "tavily-usage-title"))
 			.child(Words::new(comma_number(used), Role::Count, tokens.text.one).named(PAGE, "tavily-used"))
 			.child(Words::new(tavily_usage_line(record.limit), Role::Ui, tokens.text.two).named(PAGE, "tavily-usage-line").wraps())
@@ -155,10 +149,8 @@ fn draw_tavily_usage_card(record: &crate::records::settings_agent::WebSearchReco
 		.min_w_0()
 		.p(px(14.))
 		.gap(px(4.))
-		.rounded(tokens.radius.row)
-		.border_1()
-		.border_color(tokens.surface.border)
-		.bg(tokens.surface.page)
+		.rounded(tokens.radius.block)
+		.bg(tokens.surface.well)
 		.child(Words::new("Monthly usage", Role::Ui, tokens.text.three).named(PAGE, "tavily-usage-title"))
 		.child(Words::new(note, Role::Ui, tokens.text.two).named(PAGE, "tavily-usage-note").wraps())
 		.into_any_element()
@@ -217,10 +209,11 @@ fn draw_remembered_row(
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let day = saved_day_label(&note.created_at);
-	let meta = match &note.space_name {
-		Some(space) => format!("{space} · {day}"),
-		None => day,
-	};
+	let meta_row = h_flex()
+		.items_center()
+		.gap(px(10.))
+		.children(note.space_name.map(|space| Words::new(space, Role::Ui, tokens.text.three).named(PAGE, &format!("note-space-{i}"))))
+		.child(Words::new(day, Role::Ui, tokens.text.three).named(PAGE, &format!("note-meta-{i}")));
 	let controls: AnyElement = if asking == Some(note.id.as_str()) {
 		let confirm_page = page.clone();
 		let cancel_page = page.clone();
@@ -263,17 +256,15 @@ fn draw_remembered_row(
 		.justify_between()
 		.gap(px(12.))
 		.p(px(12.))
-		.rounded(tokens.radius.row)
-		.border_1()
-		.border_color(tokens.surface.border)
-		.bg(tokens.surface.page)
+		.rounded(tokens.radius.block)
+		.bg(tokens.surface.well)
 		.child(
 			v_flex()
 				.flex_1()
 				.min_w_0()
 				.gap(px(4.))
 				.child(Words::new(note.text, Role::Body, tokens.text.one).named(PAGE, &format!("note-text-{i}")).wraps())
-				.child(Words::new(meta, Role::Ui, tokens.text.three).named(PAGE, &format!("note-meta-{i}"))),
+				.child(meta_row),
 		)
 		.child(controls)
 		.into_any_element()
@@ -327,9 +318,9 @@ pub(crate) fn draw_instructions(page: &Entity<SettingsTeachingPage>, area_id: &'
 		.h(px(360.))
 		.p(px(12.))
 		.rounded(tokens.radius.field)
-		.border_1()
-		.border_color(if focused { tokens.text.one } else { tokens.surface.edge })
-		.bg(if focused { tokens.field.focused } else { tokens.surface.page })
+		.border_2()
+		.border_color(if focused { tokens.ring.color } else { tokens.surface.well })
+		.bg(if focused { tokens.field.focused } else { tokens.surface.well })
 		.child(
 			Textarea::new(&input)
 				.appearance(false)

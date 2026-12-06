@@ -380,7 +380,7 @@ mod tests {
 	fn a_sign_the_page_face_lacks_leaves_the_rest_of_its_label_alone() {
 		let fontdb = super::shared_svg_fonts().0.clone();
 		let opts = usvg::Options { font_family: String::new(), fontdb, ..usvg::Options::default() };
-		let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="40"><text x="4" y="24" font-size="16">step, each k ≥ 4</text></svg>"#;
+		let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="40"><text x="4" y="24" font-size="16">step, each k ∈ S</text></svg>"#;
 		let tree = usvg::Tree::from_str(svg, &opts).expect("the figure parses");
 		let Some(usvg::Node::Text(text)) = tree.root().children().first() else { panic!("the label is text") };
 		let face_of = |wanted: &str| {
@@ -388,6 +388,6 @@ mod tests {
 			tree.fontdb().face(glyph.font).map(|face| face.families[0].0.clone()).unwrap_or_default()
 		};
 		let ui = crate::look::quiet::tokens().fonts.ui;
-		assert_eq!([face_of("k"), face_of("≥")], [ui.to_owned(), "Figure Signs".to_owned()]);
+		assert_eq!([face_of("k"), face_of("∈")], [ui.to_owned(), "Figure Signs".to_owned()]);
 	}
 }

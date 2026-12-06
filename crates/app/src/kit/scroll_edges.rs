@@ -1,6 +1,5 @@
-//! A scrolling region whose clipped edges dissolve in a crisp 2 px ordered 4×4 Bayer dither into
-//! the surface behind it. A vertical one keeps a gutter beside it for its thin 8 px scrollbar, so
-//! the bar never lies on what it scrolls.
+//! A scrolling region whose clipped edges fade smoothly into the surface behind it. A vertical
+//! one keeps a gutter beside it for its thin 8 px scrollbar, so the bar never lies on what it scrolls.
 
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;

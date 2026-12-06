@@ -16,8 +16,10 @@ use crate::look::ActiveLook as _;
 use crate::look::tokens::{Tokens, TypeRole, TypeScale};
 use crate::look::fonts::display_face;
 
-/// Old-style proportional figures for running prose and interface text.
+/// Old-style proportional figures for editorial reading prose.
 static PROSE_NUMERALS: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(vec![("onum".into(), 1), ("pnum".into(), 1)])));
+/// Lining proportional figures for crisp sans-serif interface text.
+static UI_NUMERALS: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(vec![("lnum".into(), 1), ("pnum".into(), 1)])));
 /// Lining tabular figures for counts, dates, timers and code so digits align in columns.
 static TABULAR_NUMERALS: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(vec![("lnum".into(), 1), ("tnum".into(), 1)])));
 
@@ -37,7 +39,7 @@ pub(crate) enum Role {
 	Ask,
 	/// Card & section titles (`.lh-card-title`, 28 px light Literata).
 	Display,
-	/// Dates, clocks and counts (`font-count`, 16 px DotGothic16).
+	/// Dates, clocks and counts (`font-count`, 14 px tabular Monaspace Neon).
 	Count,
 	/// The teacher's note, in italic.
 	Note,
@@ -103,20 +105,21 @@ impl Role {
 	}
 
 	/// OpenType numeral features for this role: tabular lining figures for counts and code,
-	/// old-style proportional figures for prose and interface words.
+	/// old-style proportional figures for reading prose, and lining proportional figures for UI.
 	pub(crate) fn features(self) -> FontFeatures {
-		if self.is_tabular() { TABULAR_NUMERALS.clone() } else { PROSE_NUMERALS.clone() }
+		if self.is_tabular() {
+			TABULAR_NUMERALS.clone()
+		} else if matches!(self, Role::Note | Role::Reading | Role::Question | Role::Talk) {
+			PROSE_NUMERALS.clone()
+		} else {
+			UI_NUMERALS.clone()
+		}
 	}
 
-	/// Whether a non-interactive line in this role colored `color` takes book quiet italic by default.
-	pub(crate) fn is_quiet_italic(self, color: Hsla, tokens: &Tokens) -> bool {
-		if matches!(self, Role::Note) {
-			return true;
-		}
-		if matches!(self, Role::Ui | Role::Body | Role::Small | Role::Section) {
-			return color == tokens.text.two || color == tokens.text.three;
-		}
-		false
+	/// Whether a line in this role takes italic by default: teacher notes in the reading serif do;
+	/// sans-serif interface text stays upright unless `.italic()` is requested explicitly.
+	pub(crate) fn is_quiet_italic(self, _color: Hsla, _tokens: &Tokens) -> bool {
+		matches!(self, Role::Note)
 	}
 }
 
@@ -531,15 +534,15 @@ mod tests {
 	use crate::look::quiet;
 
 	#[test]
-	fn quiet_prose_and_labels_italicize_while_keys_counts_code_and_upright_stay_normal() {
+	fn notes_and_explicit_italics_slant_while_ui_keys_counts_and_code_stay_upright() {
 		let tokens = quiet::tokens();
-		assert!(Words::new("Hint", Role::Ui, tokens.text.two).should_italicize(&tokens));
-		assert!(Words::new("Caption", Role::Body, tokens.text.three).should_italicize(&tokens));
-		assert!(Words::new("Tag", Role::Small, tokens.text.two).should_italicize(&tokens));
 		assert!(Words::new("Note", Role::Note, tokens.text.one).should_italicize(&tokens));
+		assert!(Words::new("Title", Role::Body, tokens.text.one).italic().should_italicize(&tokens));
+		assert!(!Words::new("Hint", Role::Ui, tokens.text.two).should_italicize(&tokens));
+		assert!(!Words::new("Caption", Role::Body, tokens.text.three).should_italicize(&tokens));
+		assert!(!Words::new("Tag", Role::Small, tokens.text.two).should_italicize(&tokens));
 		assert!(!Words::new("Primary", Role::Body, tokens.text.one).should_italicize(&tokens));
 		assert!(!Words::new("Tab", Role::Section, tokens.text.two).upright().should_italicize(&tokens));
-		assert!(Words::new("Title", Role::Body, tokens.text.one).italic().should_italicize(&tokens));
 		assert!(!Words::new("Press", Role::Key, tokens.text.two).should_italicize(&tokens));
 		assert!(!Words::new("12:30", Role::Count, tokens.text.two).should_italicize(&tokens));
 		assert!(!Words::new("x + 1", Role::Code, tokens.text.two).should_italicize(&tokens));
@@ -552,8 +555,9 @@ mod tests {
 		assert_eq!(Role::Question.face(&tokens).as_ref(), "Georgia");
 		assert_eq!(Role::Talk.face(&tokens).as_ref(), "Georgia");
 		assert_eq!(Role::Reading.face(&tokens).as_ref(), "Georgia");
-		assert_eq!(Role::Ui.face(&tokens).as_ref(), "Literata");
-		assert_eq!(Role::Body.features().tag_value_list(), &[("onum".into(), 1), ("pnum".into(), 1)]);
+		assert_eq!(Role::Ui.face(&tokens).as_ref(), "IBM Plex Sans");
+		assert_eq!(Role::Reading.features().tag_value_list(), &[("onum".into(), 1), ("pnum".into(), 1)]);
+		assert_eq!(Role::Body.features().tag_value_list(), &[("lnum".into(), 1), ("pnum".into(), 1)]);
 		assert_eq!(Role::Count.features().tag_value_list(), &[("lnum".into(), 1), ("tnum".into(), 1)]);
 		assert_eq!(Role::Code.features().tag_value_list(), &[("lnum".into(), 1), ("tnum".into(), 1)]);
 	}

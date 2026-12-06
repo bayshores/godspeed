@@ -1,7 +1,7 @@
-//! Keys in three tactile ranks: `Main`/`Danger` tiles (2 px edge + 1 px checkerboard shadow),
-//! `Plain`/`OnRaised` plates (3 px stepped corners + bottom lip), and `Quiet` word keys
-//! (left-to-right spot-ink highlighter sweep), plus `Flat` rows/tabs and dark `Bar` words.
-//! Every hover lift and press slide runs in 110 ms ease-out with zero bounce or overshoot.
+//! Keys in three clean ranks: solid high-contrast `Main`/`Danger` primary keys, tonal rounded
+//! `Plain`/`OnRaised`/`OnPopup` secondary keys, and subtle `Quiet` word keys with a soft hover
+//! wash, plus `Flat` rows/tabs and dark `Bar` words.
+//! Every hover and press transition runs in 110 ms ease-out with zero bounce or layout shift.
 
 use std::rc::Rc;
 
@@ -12,7 +12,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, Hsla, KeyBinding, Keystroke, MouseButton, Pixels, Role as A11yRole, SharedString, StyleRefinement, TestSupportExt as _, Toggled, Window, div, point, px};
 
-use super::key_ranks::{RankInput, animate_key, px_pad, rank_backdrops};
+use super::key_ranks::{RankInput, animate_key, rank_backdrops};
 use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
@@ -26,23 +26,21 @@ pub(crate) enum KeyKind {
 	Flat,
 	/// A flat word or tab on the dark bar/strip/popup, hovering in `tokens.bar.hover`.
 	Bar,
-	/// A plain word key: transparent at rest, spot highlighter sweep on hover, +1 px press.
+	/// A plain word key: transparent at rest, subtle rounded hover wash, gentle press.
 	Quiet,
-	/// A plate key: translucent face, 3 px stepped corners, bottom lip, no outer outline.
+	/// A tonal secondary key: translucent rounded surface, no outer outline.
 	Plain,
-	/// A plate key on a raised sheet.
+	/// A tonal secondary key on a raised sheet.
 	OnRaised,
-	/// A plate key in a dialog or pop-up: the plate drawn in the bar's ink, as `.lh-btn` is inside
-	/// `.lh-popup`.
+	/// A tonal secondary key in a dialog or pop-up, drawn in the bar's ink.
 	OnPopup,
-	/// The view's one main tile key: 2 px active-spot border and 1 px checkerboard shadow.
+	/// The view's one primary action key: high-contrast solid rounded tile.
 	Main,
-	/// A red confirmation tile key: 2 px wrong border and 1 px checkerboard shadow.
+	/// A red confirmation key for destructive actions.
 	Danger,
-	/// The main tile key in a dialog or pop-up: face and edge in the bar's ink, as `.lh-btn-main`
-	/// is inside `.lh-popup`.
+	/// The primary action key in a dialog or pop-up, drawn in the bar's ink.
 	MainOnPopup,
-	/// A red confirmation tile key in a dialog or pop-up.
+	/// A red confirmation key in a dialog or pop-up.
 	DangerOnPopup,
 }
 
@@ -52,7 +50,7 @@ impl KeyKind {
 		if self.is_tile() { Role::MainKey } else { Role::Key }
 	}
 
-	/// Whether this kind is a tile: a solid face, a 2 px edge and a checkerboard shadow.
+	/// Whether this kind is a solid primary or danger key.
 	pub(crate) fn is_tile(self) -> bool {
 		matches!(self, KeyKind::Main | KeyKind::Danger | KeyKind::MainOnPopup | KeyKind::DangerOnPopup)
 	}
@@ -285,23 +283,19 @@ impl super::popup::Trigger for Key {
 
 impl RenderOnce for Key {
 	fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-		let radius = if self.kind.is_tile() || self.kind == KeyKind::Quiet { px(0.) } else { self.corner.unwrap_or(cx.look().tokens.radius.key) };
+		let default_radius = if self.small { px(5.) } else { cx.look().tokens.radius.key };
+		let radius = self.corner.unwrap_or(default_radius);
 		let pointer = window.use_keyed_state(self.id.clone(), cx, |_, _| Pointer::default());
 		let Pointer { over, held } = if self.disabled { Pointer::default() } else { *pointer.read(cx) };
 		let pressed_down = !self.disabled && (held || self.pending);
 		let keys = self.focus.clone().unwrap_or_else(|| focus::handle(&self.id, window, cx));
 		let shows_own = !self.disabled && (over || focus::within(&keys, window, cx));
-		let input = RankInput { id: &self.id, kind: self.kind, picked: self.picked, slid: self.slid, small: self.small, fill_share: self.fill_share, custom_fill: self.custom_fill };
+		let input = RankInput { id: &self.id, kind: self.kind, picked: self.picked, slid: self.slid, fill_share: self.fill_share, custom_fill: self.custom_fill };
 		let frame = animate_key(&input, over, pressed_down, window, cx);
 		let backdrops = rank_backdrops(&input, &frame, cx);
-		let (gt, gb, gl, gr, flex_dir, align_items, justify_content, gap, flex_wrap) = {
+		let (flex_dir, align_items, justify_content, gap, flex_wrap) = {
 			let style = self.base.style();
-			let pad = &style.padding;
 			(
-				px_pad(pad.top),
-				px_pad(pad.bottom),
-				px_pad(pad.left),
-				px_pad(pad.right),
 				style.flex_direction,
 				std::mem::take(&mut style.align_items),
 				std::mem::take(&mut style.justify_content),
@@ -314,27 +308,12 @@ impl RenderOnce for Key {
 		let id = self.id.clone();
 		let plate = self.kind.plate(&cx.look().tokens.keys).is_some();
 		// Keep outer padding constant across hover/press frames (no Taffy re-layout); shift only
-		// the foreground content layer via relative offset so the hit box stays anchored.
-		let (dx, dy) = match self.kind {
-			kind if kind.is_tile() => {
-				let drop = if self.small { 3. } else { 4. };
-				self.base = self.base.pt(px(gt)).pb(px(gb + drop)).pl(px((gl - drop * 0.5).max(0.))).pr(px(gr + drop * 0.5));
-				let d = drop * frame.sink - 2. * frame.lift;
-				(d, d)
-			}
-			_ if plate => {
-				let base_lip = if self.small { 2. } else { 3. };
-				self.base = self.base.pt(px(gt)).pb(px(gb + base_lip));
-				let top_y = (base_lip - 1.) * frame.sink - frame.lift;
-				(0., top_y)
-			}
-			KeyKind::Quiet => (0., frame.sink),
-			_ => (0., frame.sink),
-		};
+		// the foreground content layer 1 px downward on press so the hit box stays anchored.
+		let dy = frame.sink;
 		// Stretch `content` across `self.base` so fixed-height / `.items_start()` / `.h_full()`
 		// children see the key's full inner box while `content` applies the caller's alignment.
 		self.base = self.base.items_stretch();
-		let mut content = div().relative().flex().flex_grow(1.).min_w_0().min_h_0().left(px(dx)).top(px(dy));
+		let mut content = div().relative().flex().flex_grow(1.).min_w_0().min_h_0().top(px(dy));
 		{
 			let cs = content.style();
 			cs.flex_direction = flex_dir;
@@ -350,14 +329,14 @@ impl RenderOnce for Key {
 			kind if kind.is_tile() => {}
 			_ if plate => {}
 			KeyKind::Quiet => {
-				key = key.opacity(if self.disabled { 0.5 } else { 0.86 + 0.14 * frame.hover_t });
+				key = key.opacity(if self.disabled { 0.5 } else { 0.88 + 0.12 * frame.hover_t });
 			}
 			_ => {
 				key = key.bg(frame.fill).rounded(radius);
 				if let Some(accent) = self.row_accent
 					&& frame.hover_t > 0.01
 				{
-					let bar = BoxShadow { color: accent.opacity(frame.hover_t), offset: point(px(4.), px(0.)), blur_radius: px(0.), spread_radius: px(0.), inset: true };
+					let bar = BoxShadow { color: accent.opacity(frame.hover_t), offset: point(px(3.), px(0.)), blur_radius: px(0.), spread_radius: px(0.), inset: true };
 					key = key.shadow(vec![bar]);
 				}
 			}

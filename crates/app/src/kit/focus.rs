@@ -29,12 +29,23 @@ pub(crate) fn ring(shown: bool, id: &ElementId, corner: Pixels, window: &mut Win
 	})
 }
 
-/// A square ring in `color`, `gap` off the part, as Tauri rings a drawn check box with its ink
-/// (`outline-offset`).
+/// A rounded ring in `color`, `gap` off the part, matching small check and mark controls.
 pub(crate) fn ring_off(color: Hsla, gap: Pixels, shown: bool, id: &ElementId, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let share = ring_share(shown, id, window, cx);
-	let out = gap + cx.look().tokens.ring.width;
-	(share > 0.).then(|| div().absolute().top(-out).left(-out).right(-out).bottom(-out).border(cx.look().tokens.ring.width).border_color(color.opacity(share)).into_any_element())
+	let tokens = &cx.look().tokens;
+	let out = gap + tokens.ring.width;
+	(share > 0.).then(|| {
+		div()
+			.absolute()
+			.top(-out)
+			.left(-out)
+			.right(-out)
+			.bottom(-out)
+			.rounded(tokens.radius.mark_key + out)
+			.border(tokens.ring.width)
+			.border_color(color.opacity(share))
+			.into_any_element()
+	})
 }
 
 /// How far a ring has faded in, under the part `id`.

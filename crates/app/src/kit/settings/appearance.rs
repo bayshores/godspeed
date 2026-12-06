@@ -17,7 +17,7 @@ use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup::{self, HostSpec};
 use crate::kit::slider::{self, DiscreteSliderSpec};
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::derive_theme::{BACKGROUND_PRESETS, DEFAULT_READING_FONT, GRAPHITE_HEX, ICON_CHOICES, preset_swatch};
@@ -378,7 +378,12 @@ fn icon_tile(name: &str, slug: &str, picture: &Arc<Image>, active: bool, on_pick
 }
 
 fn live_preview_card(page: &Entity<SettingsPage>, cx: &App) -> AnyElement {
-	let body = div().id(reg("settings:preview-prose")).w_full().child(page.read(cx).preview.clone()).test_support().into_any_element();
+	let body = in_role(Role::Reading, cx.look().tokens.text.body, cx)
+		.id(reg("settings:preview-prose"))
+		.w_full()
+		.child(page.read(cx).preview.clone())
+		.test_support()
+		.into_any_element();
 	settings_group("preview", "Preview", vec![body], cx)
 }
 

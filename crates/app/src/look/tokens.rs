@@ -225,7 +225,7 @@ pub(crate) struct Fonts {
 	pub(crate) ui: &'static str,
 	pub(crate) reading: SharedString,
 	pub(crate) mono: &'static str,
-	/// Pixel face for dates, clocks and counts (`DotGothic16`).
+	/// Tabular lining face for dates, clocks and counts (`Monaspace Neon`).
 	pub(crate) pixel: &'static str,
 }
 
@@ -262,7 +262,7 @@ pub(crate) struct TypeScale {
 	pub(crate) page_title: TypeRole,
 	/// Page title narrow under 900 px (44 px light).
 	pub(crate) page_title_narrow: TypeRole,
-	/// Dates, clocks and counts (16 px DotGothic16).
+	/// Dates, clocks and counts (14 px Monaspace Neon, tabular lining figures).
 	pub(crate) count: TypeRole,
 	/// The teacher's note, in the reading face's italic.
 	pub(crate) note: TypeRole,
@@ -329,21 +329,21 @@ impl Sizes {
 }
 
 pub(crate) struct Radii {
-	/// Sharp 2 px geometry throughout (0 px for squares).
+	/// Standard control corners (6 px).
 	pub(crate) key: Pixels,
-	/// A space's color square (sharp 0 px).
+	/// A space's color marker (3 px).
 	pub(crate) square: Pixels,
-	/// Menus and popovers (2 px).
+	/// Menus and popovers (8 px).
 	pub(crate) menu: Pixels,
-	/// Fields and wells (2 px).
+	/// Fields and wells (6 px).
 	pub(crate) field: Pixels,
-	/// A block in the week, a chip (2 px).
+	/// A block in the week, a chip (6 px).
 	pub(crate) block: Pixels,
-	/// Check/mark square (2 px).
+	/// Check/mark square (4 px).
 	pub(crate) mark_key: Pixels,
-	/// Sheets and cards (2 px).
+	/// Sheets and cards (8 px).
 	pub(crate) raised: Pixels,
-	/// A row of a list (2 px).
+	/// A row of a list (6 px).
 	pub(crate) row: Pixels,
 }
 
@@ -363,10 +363,10 @@ pub(crate) struct Plate {
 }
 
 impl Plate {
-	/// The plate drawn in `ink`: a face of it at 15 %, 26 % under the pointer and held, and a lip
-	/// of it at 14 %.
+	/// The tonal secondary key drawn in `ink`: a subtle elevated fill at 12 %, rising to 20 %
+	/// under the pointer and 25 % when held.
 	pub(crate) fn of(ink: Hsla) -> Plate {
-		Plate { face: KeyTones { rest: ink.opacity(0.15), hover: ink.opacity(0.26), pressed: ink.opacity(0.26) }, lip: ink.opacity(0.14) }
+		Plate { face: KeyTones { rest: ink.opacity(0.12), hover: ink.opacity(0.20), pressed: ink.opacity(0.25) }, lip: ink.opacity(0.12) }
 	}
 }
 

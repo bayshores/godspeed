@@ -570,7 +570,7 @@ mod tests {
 		assert_eq!(tokens.fonts.reading.as_ref(), "Georgia");
 		assert_eq!(tokens.type_.body.size, px(19.));
 		assert_eq!(tokens.base_type.ui.size, px(15.), "unscaled type ladder stays at 100%");
-		assert_eq!(tokens.base_type.count.size, px(16.), "unscaled count stays at 100%");
+		assert_eq!(tokens.base_type.count.size, px(14.), "unscaled count stays at 100%");
 		assert!(tokens.surface.page.l > 0.7, "Paper page should be light, got l={}", tokens.surface.page.l);
 		assert!(tokens.text.one.l < 0.25, "Paper ink should be dark, got l={}", tokens.text.one.l);
 		assert!(tokens.bar.fill.l < 0.2, "Paper top bar should stay ink dark");
@@ -592,8 +592,8 @@ mod tests {
 		assert_eq!(derived.surface.frame, default_tokens.surface.frame);
 		assert_eq!(derived.text.one, default_tokens.text.one);
 		assert_eq!(derived.fonts.reading, default_tokens.fonts.reading);
-		assert_eq!(derived.fonts.ui, "Literata");
-		assert_eq!(derived.fonts.pixel, "DotGothic16");
+		assert_eq!(derived.fonts.ui, "IBM Plex Sans");
+		assert_eq!(derived.fonts.pixel, "Monaspace Neon");
 	}
 
 	#[test]

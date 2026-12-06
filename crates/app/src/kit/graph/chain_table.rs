@@ -185,12 +185,10 @@ fn cluster_block(
 	let lesson_tag = (group.kind == GroupKind::Chat).then(|| {
 		div()
 			.flex_none()
-			.px(px(6.))
+			.px(px(8.))
 			.py(px(2.))
 			.rounded(tokens.radius.key)
-			.border_1()
-			.border_color(tokens.surface.border)
-			.bg(tokens.surface.page)
+			.bg(tokens.surface.well)
 			.child(Words::new("Lesson", Role::Ui, tokens.text.two).named(PAGE, &format!("cluster-tag-{gi}")))
 	});
 
@@ -232,7 +230,7 @@ fn picked_selection_bar(model: &GraphModel, pad_x: Pixels, cx: &App) -> AnyEleme
 		.px(pad_x)
 		.py(px(10.))
 		.bg(tokens.bar.fill)
-		.border_t_1()
+		.border_t_2()
 		.border_color(tokens.bar.rim)
 		.items_center()
 		.justify_between()
@@ -280,9 +278,7 @@ fn chain_block(
 				.px(px(8.))
 				.py(px(2.))
 				.rounded(tokens.radius.key)
-				.border_1()
-				.border_color(tokens.surface.border)
-				.bg(tokens.surface.page)
+				.bg(tokens.surface.well)
 				.child(Words::new(name, Role::Ui, tokens.text.one).named(PAGE, &format!("chain-chip-{gi}-{ci}-{i}")).wraps()),
 		);
 	}
@@ -352,13 +348,14 @@ fn tick_box(slug: &str, mark: TickMark, on_click: impl Fn(&mut Window, &mut App)
 		TickMark::Mixed => gpui_kit::Toggled::Mixed,
 		TickMark::Checked => gpui_kit::Toggled::True,
 	};
+	let border_color = if mark == TickMark::Empty { tokens.surface.edge } else { bg };
 	Key::new(ctl(PAGE, slug), KeyKind::Flat)
 		.role(gpui_kit::Role::CheckBox)
 		.aria_label("Select")
 		.aria_toggled(toggled)
 		.size(px(24.))
 		.justify_center()
-		.child(div().size(px(16.)).rounded(tokens.radius.key).border_1().border_color(tokens.surface.border).bg(bg).flex().items_center().justify_center().children(inner))
+		.child(div().size(px(16.)).rounded(tokens.radius.mark_key).border_2().border_color(border_color).bg(bg).flex().items_center().justify_center().children(inner))
 		.on_click(move |_, window, cx| on_click(window, cx))
 		.into_any_element()
 }

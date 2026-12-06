@@ -5,8 +5,8 @@
  * 2. High-count list row renderers, loops and iterator closures (`.map`, `.for_each`, `.flat_map`,
  *    `.filter_map`) use `menu::menu_lazy` instead of eager `menu::menu`, so
  *    closed rows allocate no menu items or closures.
- * 3. Nested loops that call `paint_quad` or `paint_rect` have their outermost loop wrapped in
- *    `paint_layer`, apart from the bounded tiny bitmaps listed in
+ * 3. Nested loops that call `paint_quad` (or a quad-painting helper) have their outermost loop
+ *    wrapped in `paint_layer`, apart from the bounded tiny bitmaps listed in
  *    `tests/repo/exceptions/gpui-scroll-perf.json`.
  * 4. `crates/app/src/kit/placeholder.rs` and the stepped widgets in `crates/app/src/kit/pencil.rs`
  *    (`PencilLine`, `BrailleSpinner`) wake on timers instead of calling `request_animation_frame`.

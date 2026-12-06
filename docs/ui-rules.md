@@ -187,8 +187,8 @@ The app moves in one register, quick and quiet, like an e-ink page redrawing. Th
 - A new page takes its place in `crates/app/src/motion/travel.rs` (its depth and its column). A page never animates its own arrival.
 - A page that has to be read before it shows keeps the old page until it is read, so the click is answered at once, and a key that starts or reopens a lesson stays busy until the page shows.
 - The lit one of a row of tabs is marked by one box that slides to it (`crates/app/src/motion/fill.rs`): the block under the lit tab of the top bar (the page's paper under Home and Study, the space's color under a space's tab, whose words and work tag change ink as it slides), the underline of a space's tabs and of Settings, the fill of the picked one of a segmented pick, whose words change color as it slides. A tab never draws its own lit background or underline.
-- A press sinks and comes back up in 110 ms: a key onto its lip or into its shadow, anything else that presses by 1 point. Nothing shrinks under the pointer.
-- Under the pointer a thing answers before it is pressed, in 110 ms: a plate rises 1 point off its lip, a main key 2 points off its shadow, a word key is swept by a highlighter in the second ink, a row that presses takes a 4-point bar of the second ink on its left (in a pop-up list instead, one notched highlight glides to the row under the pointer or the keys), and an answer choice rises 3 points. What rises still answers to the pointer on the foot it left (its lip, its shadow, the strip under a choice), so a pointer there does not drop it and lift it again.
+- A press sinks gently and comes back up in 110 ms: primary keys shift 1 point down with a deeper pressed tone, secondary and quiet keys shift subtly down while transitioning smoothly to their pressed fill. Nothing shrinks under the pointer.
+- Under the pointer a thing answers before it is pressed, in 110 ms: primary keys brighten smoothly, secondary tonal keys lift in opacity, word keys show a soft rounded wash in the second ink, a row that presses takes a 3-point bar of the second ink on its left (in a pop-up list instead, one rounded highlight glides to the row under the pointer or the keys), and an answer choice rises smoothly. What responds keeps its hit box anchored with no layout shift.
 - A check box's mark set after the box first drew is drawn in left to right in four steps, in 160 ms; taken away, it goes at once.
 - A page's own words in the top bar fade in with the page.
 - The lesson's book opens or shuts only when a reply has landed whole, at most once per reply, never while the learner reads a reply that is still arriving and never on a stopped or failed one. The page takes its new layout and its rest in one step, and the pages are moved there with transforms and clips: no line wraps anew, the writing row keeps the keyboard and a line being typed, and the page does not scroll by itself during the move or after it. Between two tasks nothing slides. With reduced motion nothing slides and the page is placed at once.
@@ -207,34 +207,35 @@ The app moves in one register, quick and quiet, like an e-ink page redrawing. Th
 
 ## Shape
 
-Every corner is cut in pixel steps. Nothing is round, and nothing is outlined with a thin line.
+Surfaces use clean tonal elevation and smooth rounded corners. Nothing is outlined with a thin 1 px line.
 
 | Thing | Drawn by | Corner |
 |---|---|---|
-| A box on the page | The sheet (`crates/app/src/kit/sheet.rs`) | Two 4 px steps, on a lip |
-| A pop-up, a menu, a dialog | The popup host (`crates/app/src/kit/popup/`) | Two 4 px steps, cut, so what it holds ends at the same steps |
-| A field, a chip, a tile, a row of a menu | `field.rs`, `chips.rs`, `menu.rs` in `crates/app/src/kit/` | One 2 px step |
-| A key | `keys.rs` in `crates/app/src/kit/` | One 3 px step |
+| A box on the page | The sheet (`crates/app/src/kit/sheet.rs`) | Smooth 8 px corners on an elevated tonal fill, with an optional 2 px space accent bar on dark themes |
+| A pop-up, a menu, a dialog | The popup host (`crates/app/src/kit/popup/`) | Smooth 8 px corners with subtle elevation shadow (square on flush hanging edges) |
+| A field, a chip, a well, a row of a menu | `field.rs`, `chips.rs`, `menu.rs` in `crates/app/src/kit/` | Smooth 6 px corners |
+| A key | `keys.rs` in `crates/app/src/kit/` | Smooth 6 px corners (5 px on compact keys) |
 
-- A pop-up that meets the top bar, the strip or the window's edge is square there, and the dark edge steps into it at the corner at the corner.
-- On a dark background a floating pop-up has a 2 px rim, since the page is close to its color.
-- A pop-up opened from a key in a bar hangs from it (`menu::hanging` and `popup::hanging_card`): it starts at the lower edge of the bar, or of the bar's line, that holds the key, one side lined up with the key, square on top with stepped lower corners and no rim. The layout gate's rule 13 checks the edge and the side.
+- A pop-up that meets the top bar, the strip or the window's edge is flush and square on that edge.
+- On a dark background a floating pop-up has a 2 px tonal rim and soft drop shadow, since the page is close to its color.
+- A pop-up opened from a key in a bar hangs from it (`menu::hanging` and `popup::hanging_card`): it starts at the lower edge of the bar, or of the bar's line, that holds the key, one side lined up with the key, square on top with rounded lower corners and no rim. The layout gate's rule 13 checks the edge and the side.
 - A floating pop-up never covers the key that opened it: with no room under the key it opens 4 points above it, and only where neither side has room does it keep its own side. The layout gate's rule 14 checks it.
-- A menu row is words only, 40 points tall with 12-point sides (`MENU_ITEM`): a space's color square before the words where the row names a space, and at most one thing after them (the shortcut on a key cap, a quiet word, or the picked row's check). No row is lit when a menu opens, apart from the picked row, which keeps the lit tone and a check; the pointer or an arrow key lights one.
+- A menu row is words only, 40 points tall with 12-point sides (`MENU_ITEM`): a space's color marker before the words where the row names a space, and at most one thing after them (the shortcut on a key cap, a quiet word, or the picked row's check). No row is lit when a menu opens, apart from the picked row, which keeps the lit tone and a check; the pointer or an arrow key lights one.
 - A shortcut is drawn on key caps: in a menu row as one cap (`KeyHint`), in the Keyboard shortcuts list as one cap per key.
-- A line is 2 px or it is not there: no 1 px or 1.5 px edge. What a line would hold apart is held apart by a fill or by room.
-- An end that cuts content off (a scrolling box, a row of tabs) dissolves in the dither (hard 2 px cells that thin toward the edge), never in a soft fade. An end that hides only the box's own room at its top or foot shows no dither, since nothing there is left to read (`EndRoom` in `crates/app/src/kit/scroll_edges.rs`).
-- A cut box cuts what sticks out of it. The cut lifts while keyboard focus is inside, so the focus ring shows whole. A box that holds something that hangs past its edge (the code editor's hints) stays square.
-- A field wears no ring. While it holds the keyboard, clicked or reached by Tab, it wears a 2 px edge in the ring's ink inside its box, arriving in 110 ms, so it keeps its size and its cut corner cuts the edge in the same steps.
+- A line is 2 px or it is not there: no 1 px or 1.5 px edge. What a line would hold apart is held apart by tonal surface contrast or by room.
+- Every icon across the interface renders through one smooth vector icon set (`crates/app/src/kit/icons.rs` and `crates/app/src/kit/pixel_icon.rs`) at uniform stroke weight and optical scale.
+- An end that cuts content off (a scrolling box, a row of tabs) fades smoothly into the surface behind it (`crates/app/src/kit/scroll_edges.rs`). An end that hides only the box's own room at its top or foot shows no fade, since nothing there is left to read (`EndRoom` in `crates/app/src/kit/scroll_edges.rs`).
+- A clipped box cuts what sticks out of it. The clip lifts while keyboard focus is inside, so the focus ring shows whole. A box that holds something that hangs past its edge (the code editor's hints) stays square.
+- A field wears no outer ring. While it holds the keyboard, clicked or reached by Tab, it wears a 2 px edge in the ring's ink inside its box, arriving in 110 ms, so it keeps its size and matches its 6 px corners.
 
 ## Type
 
-Interface and lesson text are one face, Literata, so they stay apart by size, weight and color, as a book sets its running text apart from its headings and notes.
+Interface controls use a crisp bundled sans-serif face (IBM Plex Sans), editorial headings and lesson reading prose use Literata, and code, counts, dates and clocks use tabular Monaspace Neon.
 
-- Lesson text is the reading size (17 px at 100%) in the body ink. Interface words are 15 px or smaller, the name of a thing and the one sentence a dialog says are 17, and large interface text is light (a page's title, a card's title, `text-ask`), labels medium. A lesson's own question is reading text and keeps its sizes (Page layout). Nothing in the interface is heavier than medium, except the legend of a main or danger key.
-- Text is set as a book sets it: old-style figures in running words, lining figures where numbers line up (a count, code, math), a 1.6 line, and no word alone on a paragraph's last line.
+- Lesson text is the reading size (17 px at 100%) in the body ink. Interface words are 15 px or smaller, the name of a thing and the one sentence a dialog says are 17, and large display text is light Literata (a page's title, a card's title, `text-ask`), with primary action labels medium. A lesson's own question is reading text and keeps its sizes (Page layout). Nothing in the interface is heavier than medium, except the legend of a main or danger key.
+- Numerals match their role: lining proportional figures in sans-serif interface controls, old-style proportional figures in Literata reading prose, and tabular lining figures in counts, dates, timers and code so digits align in columns.
 - Ink is never pure white. Every ink is a soft paper color, half warm and half the background's own hue (`crates/app/src/look/derive_theme.rs`), so it is warm on a gray page and close to gray on a blue one, and each still reaches its contrast: 7 to 1 for words, 4.5 for quiet words and for a space's second ink, 3 for an edge. Words on a space's color are in one dark ink (`ON_SPACE`) that reaches 4.5 on all eight.
-- No small grey label: a line the learner needs is the `ui` role even when it is quiet, and one that says what is already clear is cut. Only code may be small and quiet.
+- No small grey label: a line the learner needs is the `ui` role even when it is quiet, and one that says what is already clear is cut. Only code and compact key caps may be small.
 - Every text size is a rung of the ladder in `TypeScale` (`crates/app/src/look/tokens.rs`). A component never sets a size, a line height, a corner or a timing of its own. Text from 30 px up that is not asked text is a display size (a count block's numeral, the wordmark) and is set where it is drawn: 32, 48 or 64.
 
 | Role | Size | For |
@@ -247,17 +248,17 @@ Interface and lesson text are one face, Literata, so they stay apart by size, we
 | `ask` | 34 | What is asked, set light |
 
 - The sizes are `TypeScale` roles, so a size is a role and never a number: `ui` and `section` leave the line height to their box, and a key takes `key`. A role added to the ladder is added in `crates/app/src/look/tokens.rs` and `crates/app/src/look/quiet/tokens.rs` together.
-- Settings, Appearance, Reading font changes lesson text only; the interface stays Literata.
-- Dates and counts are DotGothic16, which is drawn on a 16-point grid: it is 16 points by itself, or a display size of 32, 48 or 64 in a count block, and never a size of the ladder. Code and the agent's screen are the system monospace.
-- Italic is the voice of a quiet line: words in the second or third ink and a field's placeholder are set in Literata's italic. What presses never is (a key, a link, a tab, and every word of a row that is a button or a link), nor a count or code, also when it stands inside a quiet line. Elsewhere italic is only where a book would set it (a work's title, a term as it is defined).
-- A space has a second ink, its own color made bright enough to read on the background (`spot_ink` in `crates/app/src/look/derive_theme.rs`; outside a space it is the text ink). It goes on small things only: the line under a space's tabs, quiet counts and dates, a main key's shadow, a source mark's number, a link's underline, the caret of a typing box, the bar on a row under the pointer, and as a wash the text selected on the page and the sweep under a word key. On a dark background a sheet of a space stands on a lip of the space's color, and so does Home's card of the next deadline; on Paper both keep the plain lip. On Paper the top bar's own words and a pop-up, and on any background a slip of paper, take their own ink for it. A space's color is never a tint over the page.
+- Settings, Appearance, Reading font changes lesson text only; the interface stays IBM Plex Sans.
+- Dates, clocks and counts use tabular Monaspace Neon (14 px at 100%, or display sizes in a count block) so numbers stay sharp and aligned. Code and the agent's screen also use Monaspace Neon.
+- Teacher notes (`Role::Note`) use Literata italic. Sans-serif interface lines stay upright unless italic is set explicitly, so secondary labels read cleanly without slant clutter.
+- A space has a second ink, its own color made bright enough to read on the background (`spot_ink` in `crates/app/src/look/derive_theme.rs`; outside a space it is the text ink). It goes on small things only: the line under a space's tabs, quiet counts and dates, a source mark's number, a link's underline, the caret of a typing box, the bar on a row under the pointer, and as a subtle wash on selected text and quiet word keys. On a dark background a sheet belonging to a space carries a subtle 2 px bottom accent bar in that space's muted color; on Paper sheets stay plain. A space's color is never a tint over the page.
 - Keys come in three ranks, so a view's one main action is the only heavy thing on it:
 
 | Rank | Key kind | Look | For |
 |---|---|---|---|
-| Main | `KeyKind::Main` | A tile like the g in the logo: a face inside a 2-point ink edge, on a dithered ink shadow down and to the right. Pressing slides it into its shadow. `KeyKind::Danger` is the same tile in red. | A view's one main action; the key that deletes |
-| Plate | `KeyKind::Plain` | A small sheet: a soft face with one step cut from each corner, on a lip. Pressing sinks it onto the lip. | A view's other actions |
-| Word | `KeyKind::Quiet` | A plain word. The pointer sweeps a highlighter in the second ink under it. | A lesser action, and one that repeats on every row or card (a deadline's "Mark done") |
+| Main | `KeyKind::Main` | High-contrast solid rounded tile with subtle elevation shadow that presses smoothly in 110 ms. `KeyKind::Danger` is the same tile in red. | A view's one main action; the key that deletes |
+| Secondary | `KeyKind::Plain` | Translucent rounded tonal surface (12% ink at rest, stepping up on hover and press) with no border or lip. | A view's other actions |
+| Word | `KeyKind::Quiet` | Transparent at rest with a soft rounded tonal wash on hover. | A lesser action, and one that repeats on every row or card (a deadline's "Mark done") |
 
 - A word key that starts a column of text stands with its word on the column's edge.
 - A key's own color comes from its kind, never from a fill, edge or corner set at the key. On a dark bar a button is a bar word (`KeyKind::Bar`).

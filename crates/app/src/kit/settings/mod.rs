@@ -168,7 +168,7 @@ pub(crate) fn vault_head(status: &VaultStatusRecord) -> &'static str {
 
 pub(crate) fn pick_line(status: &VaultStatusRecord) -> &'static str {
 	if !status.vaults.is_empty() {
-		"Pick the vault godspeed writes notes in."
+		"Pick the Obsidian folder godspeed writes notes in."
 	} else {
 		"Pick the folder godspeed writes notes in."
 	}
@@ -192,7 +192,7 @@ pub(crate) fn folder_line(status: &VaultStatusRecord, browser: &str) -> String {
 		let parent = status.folder.as_ref().map_or("", |f| f.parent.as_ref());
 		format!("In {parent}, {notes}.{capped} Each space gets a folder in it.")
 	} else {
-		format!("{notes}.{capped} It is not an Obsidian vault, so notes open in {browser}.")
+		format!("{notes}.{capped} It is not an Obsidian folder, so notes open in {browser}.")
 	}
 }
 
