@@ -20,6 +20,7 @@ use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
 use super::{ctl, reg, title_strip};
 use crate::look::ActiveLook as _;
+use crate::look::tokens::BAR_TWO_LINE_AT;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
 
@@ -48,7 +49,7 @@ pub(crate) fn bar_height(window: &Window, cx: &App) -> Pixels {
 	let size = &cx.look().tokens.size;
 	if !has_top_bar(cx) {
 		px(0.)
-	} else if window.viewport_size().width < px(1100.) {
+	} else if window.viewport_size().width < px(BAR_TWO_LINE_AT) {
 		size.bar_h_narrow
 	} else {
 		size.bar_h
@@ -194,7 +195,7 @@ pub(crate) const CANCEL: &str = "Cancel";
 pub(crate) const CLOSE_SPACE_ACTION: &str = "Close space";
 pub(crate) const DELETE_SPACE_ACTION: &str = "Delete space";
 pub(crate) const DELETE_SPACE_BODY: &str = "This permanently removes the space, all its lessons, its copied files, and its knowledge graph. A linked folder on your computer is not touched. This cannot be undone.";
-pub(crate) const CLOSE_SPACE_BODY: &str = "Closing hides the space from your sidebar without deleting anything. You can reopen it later from Add a space.";
+pub(crate) const CLOSE_SPACE_BODY: &str = "Closing hides the space from your top bar without deleting anything. You can reopen it later from Add a space.";
 
 /// A dialog foot that asks before something is lost, as Tauri's `FootQuestion` does: the question
 /// with an optional note, the way back, and the red way on. `quiet` draws the way on as a red word

@@ -30,10 +30,11 @@ pub(crate) fn cheat_sheet_bar_crumb(
 	(ink, block_bg): (Hsla, Hsla),
 	narrow: bool,
 	window: &Window,
+	cx: &App,
 ) -> AnyElement {
 	let crumb_back = Key::new(ctl(PAGE, "deadline-crumb"), KeyKind::Bar)
 		.fill(block_bg)
-		.h(px(44.))
+		.h(cx.look().tokens.size.bar_word_h())
 		.px(px(4.))
 		.corner(px(0.))
 		.min_w_0()
@@ -51,20 +52,22 @@ pub(crate) fn cheat_sheet_bar_actions(props: SheetHeadProps<'_>, cx: &App) -> Op
 	if !props.can_export {
 		return None;
 	}
-	let bar = cx.look().tokens.bar;
+	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
+	let word_h = tokens.size.bar_word_h();
 	let reveal_page = props.page.clone();
 	let show_btn = Key::new(ctl(PAGE, "show-file"), KeyKind::Bar)
-		.h(px(44.))
+		.h(word_h)
 		.px(px(10.))
 		.corner(px(0.))
 		.child(Words::new(file_browser_label(), Role::Ui, bar.ink).fixed().named(PAGE, "show-file"))
 		.on_click(move |_, _, cx| reveal_page.update(cx, |p, cx| p.reveal_current(cx)));
 	let print_page = props.page.clone();
 	let print_btn = Key::new(ctl(PAGE, "print"), KeyKind::Bar)
-		.h(px(44.))
+		.h(word_h)
 		.px(px(10.))
 		.corner(px(0.))
-		.when(props.printing, |k| k.opacity(0.5))
+		.disabled(props.printing)
 		.child(Words::new("Print", Role::Ui, bar.ink).fixed().named(PAGE, "print"))
 		.on_click(move |_, window, cx| print_page.update(cx, |p, cx| p.print_current(window, cx)));
 	Some(h_flex().flex_none().items_center().child(show_btn).child(print_btn).into_any_element())

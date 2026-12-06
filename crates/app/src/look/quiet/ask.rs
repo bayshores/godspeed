@@ -1,4 +1,4 @@
-//! Unified Study hub (`max_w 1460`, `pt 24`, `pb 18`) with Sessions sheet card beside centered
+//! Unified Study hub (`max_w 1460`, `pt 40`, `gap 32`) with Sessions sheet card beside centered
 //! `820 px` column: centered New Session composer (Space picker always offering No space, Start
 //! from facts, attachments, model/effort picker, plain `Ask` + primary bright `Study` keys, and
 //! Try asking / All ideas below) or active quick Talk chat thread with pinned `WritingRow`.
@@ -29,11 +29,11 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
+use crate::look::tokens::TWO_COL_AT;
 use crate::motion::row_glide::{measure_from, measure_rest, offset, row_glide};
 use crate::pages::Place;
 use crate::pages::ask::{AskModel, AskThreadItem};
 
-const SPLIT_AT: f32 = 762.;
 pub(super) const WIDE_SIDE_AT: f32 = 1200.;
 pub(super) const SIDE_STANDARD: f32 = 280.;
 pub(super) const SIDE_WIDE: f32 = 340.;
@@ -50,7 +50,7 @@ const GLIDE: &str = "study:writing-glide";
 pub(crate) fn ask(model: &AskModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	row_glide(GLIDE, model.chat_id.is_none(), window, cx);
 	let tokens = &cx.look().tokens;
-	let narrow = room.size.width < px(SPLIT_AT);
+	let narrow = room.size.width < px(TWO_COL_AT);
 	let side_w = if room.size.width >= px(WIDE_SIDE_AT) { px(SIDE_WIDE) } else { px(SIDE_STANDARD) };
 	let side_pad = tokens.space.page_side.at(room.width);
 	let page_max_w = tokens.size.page_max_w + side_pad * 2.;
@@ -80,7 +80,7 @@ pub(crate) fn ask(model: &AskModel, room: Room, window: &mut Window, cx: &mut Ap
 			.child(room_sheet(right, cx))
 			.into_any_element()
 	};
-	let body = v_flex().size_full().gap(px(20.)).child(page_head(model, narrow, cx)).child(div().flex_1().min_h_0().w_full().child(inner));
+	let body = v_flex().size_full().gap(px(32.)).child(page_head(model, narrow, cx)).child(div().flex_1().min_h_0().w_full().child(inner));
 
 	let page = div()
 		.id(reg_fills(&format!("study:{}", room.width.name()), "pins the Study writing row at the foot"))
@@ -88,7 +88,7 @@ pub(crate) fn ask(model: &AskModel, room: Room, window: &mut Window, cx: &mut Ap
 		.max_w(page_max_w)
 		.mx_auto()
 		.px(side_pad)
-		.pt(px(24.))
+		.pt(px(40.))
 		.pb(px(18.))
 		.child(body)
 		.test_support();
@@ -254,12 +254,10 @@ fn chat_column(model: &AskModel, narrow: bool, window: &mut Window, cx: &mut App
 			Key::new(ctl(PAGE, "skip-date"), KeyKind::Plain)
 				.h(tokens.size.key)
 				.px(tokens.space.key_side)
-				.when(!askable, |k| k.opacity(0.45))
+				.disabled(!askable)
 				.child(Words::new(SKIP_LINE, Role::Key, tokens.text.one).named(PAGE, "skip-date"))
 				.on_click(move |_, _, cx| {
-					if askable {
-						ask.update(cx, |page, cx| page.skip_date_question(cx));
-					}
+					ask.update(cx, |page, cx| page.skip_date_question(cx));
 				}),
 		)
 	});

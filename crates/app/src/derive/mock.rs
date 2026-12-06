@@ -116,12 +116,12 @@ pub(crate) fn spent_text(seconds: f64) -> String {
 	if mins <= 1 { "1 minute".to_owned() } else { format!("{mins} minutes") }
 }
 
-/// A mock's format in plain words ("5 questions · 45 minutes" or "5 questions · no time limit").
+/// A mock's format in plain words ("5 questions, 45 minutes" or "5 questions, no time limit").
 pub(crate) fn format_line(questions: usize, minutes: Option<u64>) -> String {
 	let qs = if questions == 1 { "1 question".to_owned() } else { format!("{questions} questions") };
 	match minutes {
-		Some(m) => format!("{qs} · {m} minutes"),
-		None => format!("{qs} · no time limit"),
+		Some(m) => format!("{qs}, {m} minutes"),
+		None => format!("{qs}, no time limit"),
 	}
 }
 
@@ -281,8 +281,8 @@ mod tests {
 
 	#[test]
 	fn format_used_pause_and_submitted_lines_match_plain_words() {
-		assert_eq!(format_line(1, None), "1 question · no time limit");
-		assert_eq!(format_line(4, Some(45)), "4 questions · 45 minutes");
+		assert_eq!(format_line(1, None), "1 question, no time limit");
+		assert_eq!(format_line(4, Some(45)), "4 questions, 45 minutes");
 		assert_eq!(used_line(34, Some(45)), "34 of 45 minutes");
 		assert_eq!(used_line(1, None), "1 minute");
 		assert_eq!(used_line(12, None), "12 minutes");

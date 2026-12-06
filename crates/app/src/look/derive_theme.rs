@@ -343,7 +343,6 @@ fn apply_palette(tokens: &mut Tokens, background: &str) {
 	tokens.surface = Surfaces {
 		frame: bar_hsla,
 		bar: bar_hsla,
-		bar_ink: fg_hsla,
 		page: rgb_to_hsla(bg),
 		sheet: rgb_to_hsla(card),
 		sheet_lip: rgb_to_hsla(sheet_lip),
@@ -430,7 +429,6 @@ fn apply_paper_palette(tokens: &mut Tokens) {
 	tokens.surface = Surfaces {
 		frame: bar_hsla,
 		bar: bar_hsla,
-		bar_ink: bar_ink_hsla,
 		page: rgb_to_hsla(bg),
 		sheet: rgb_to_hsla(card),
 		sheet_lip: rgb_to_hsla(sheet_lip),
@@ -536,7 +534,12 @@ pub(crate) fn derive_quiet_tokens(spec: &AppearanceSpec) -> Tokens {
 		tokens.fonts.reading = SharedString::from(font.to_owned());
 	}
 	let factor = snap_text_size(spec.text_size);
+	let bar_factor = factor.clamp(1.0, 1.25);
 	tokens.type_ = scale_type(tokens.base_type, factor);
+	tokens.bar_type = scale_type(tokens.base_type, bar_factor);
+	let bar_h = gpui_kit::px((f32::from(tokens.size.bar_h) * bar_factor).round().min(56.));
+	tokens.size.bar_h = bar_h;
+	tokens.size.bar_h_narrow = bar_h * 2.;
 	tokens
 }
 

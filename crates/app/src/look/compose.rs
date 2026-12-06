@@ -88,7 +88,7 @@ pub(crate) struct DeadlineHead {
 
 /// What the top bar and page sub-head show about where you are.
 pub(crate) enum Head {
-	/// Home: date and clock live in the Top Bar on every page.
+	/// Home page.
 	Home,
 	/// A space's pages: its built-in tabs and any enabled Space plugin tabs, plus Edit space.
 	Space { space: Space, page: Option<SpacePage>, active_plugin: Option<SharedString>, plugins: Vec<ShownPlugin>, counts: TabCounts },
@@ -154,8 +154,8 @@ pub(crate) struct FrameParts {
 	/// The frame itself, for the keys that go somewhere.
 	pub(crate) frame: Entity<Frame>,
 	pub(crate) place: Place,
-	/// Current epoch ms (frozen in tests) for the Top Bar's DotGothic16 date and clock.
-	pub(crate) now: i64,
+	/// Saved text-size zoom factor (`1.0` at rest) for the Top Bar's zoom chip.
+	pub(crate) text_size: f32,
 	/// The open spaces, for the navigation.
 	pub(crate) spaces: Rc<[Space]>,
 	/// How many files are new in each open space, by its id, for its tab's "N new".
@@ -187,7 +187,7 @@ pub(crate) struct FrameParts {
 	pub(crate) magnifier: Camera,
 	/// Updated during prepaint with the page area's window bounds for pinch and scroll gestures.
 	pub(crate) page_bounds: Rc<Cell<Bounds<Pixels>>>,
-	/// Whether Settings -> General's Sounds switch is on (controls the Top Bar Noise word).
+	/// Whether Settings -> General's Sounds switch is on (controls Noise in Menu and the Top Bar chip).
 	pub(crate) sounds_on: bool,
 	/// Whether procedural brown Noise is currently playing.
 	pub(crate) noise_playing: bool,

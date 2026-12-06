@@ -187,9 +187,7 @@ fn not_included_box(page: &Entity<DeadlineDetailPage>, days: &[MaterialDay], bef
 		.p(px(12.))
 		.gap(px(8.))
 		.rounded(tokens.radius.field)
-		.bg(tokens.surface.page)
-		.border_1()
-		.border_color(tokens.surface.border)
+		.bg(tokens.surface.well)
 		.child(
 			h_flex()
 				.w_full()

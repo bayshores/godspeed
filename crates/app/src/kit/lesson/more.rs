@@ -56,10 +56,11 @@ impl RenderOnce for StatsAnchor {
 pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let stats = lesson.read(cx).panels.stats.clone();
 	let items = lesson_more_items(lesson, cx);
-	let bar = cx.look().tokens.bar;
+	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	let open = popup::is_shown(LESSON_MORE_POPUP, cx);
 	let mut trigger = keys::Key::new(crate::kit::ctl("head", "more"), keys::KeyKind::Bar)
-		.h(px(44.))
+		.h(tokens.size.bar_word_h())
 		.px(px(10.))
 		.corner(px(0.))
 		.selected(open)

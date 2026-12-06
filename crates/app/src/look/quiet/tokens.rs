@@ -28,7 +28,6 @@ pub(crate) fn tokens() -> Tokens {
 		surface: Surfaces {
 			frame: bar_fill,
 			bar: bar_fill,
-			bar_ink,
 			page: hex(0x0c0c0c),
 			sheet,
 			sheet_lip: hex(0x3a3a3a),
@@ -80,6 +79,7 @@ pub(crate) fn tokens() -> Tokens {
 		fonts: Fonts { ui: "Literata", reading: "Literata".into(), mono: "Monaspace Neon", pixel: "DotGothic16" },
 		type_: base_type,
 		base_type,
+		bar_type: base_type,
 		space: spacing(),
 		size: sizes(),
 		radius: Radii { key: px(2.), square: px(0.), menu: px(2.), field: px(2.), block: px(2.), mark_key: px(0.), raised: px(2.), row: px(2.) },

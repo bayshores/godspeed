@@ -128,9 +128,10 @@ fn assert_band_drag_coverage(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 
 #[test]
 fn every_non_control_point_of_the_top_bar_drags_the_window_across_screens_and_widths() {
-	let cases: [(&str, f32, Place); 7] = [
+	let cases: [(&str, f32, Place); 8] = [
 		("home-wide", 1440., Place::Home),
-		("home-narrow-two-lines", 900., Place::Home),
+		("home-900-one-line", 900., Place::Home),
+		("home-narrow-two-lines", 800., Place::Home),
 		("space-crowded", 1100., Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }),
 		("deadline-crumb", 1440., Place::Deadline("dl_mid".into())),
 		("study-hub", 1440., Place::Study(None)),
@@ -227,7 +228,7 @@ fn the_first_run_screen_keeps_a_strip_that_moves_the_window_with_nothing_under_i
 
 #[test]
 fn a_dialog_keeps_a_full_bar_drag_strip_that_moves_on_mouse_down_and_blocks_clicks_behind_it() {
-	for (width, expected_h) in [(1500., 48.), (900., 96.)] {
+	for (width, expected_h) in [(1500., 48.), (900., 48.), (800., 96.)] {
 		let (mut cx, window, frame) = open(width, |_| views::with_data(clock::now_ms()), Place::Home);
 		settle(&mut cx, window);
 		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();

@@ -38,6 +38,7 @@ pub(super) fn mock_bar_crumb(
 		let ready = state.view.ready();
 		(state.back_place(), ready.and_then(|v| v.deadline_name.clone()), ready.map(|v| v.mock.n))
 	};
+	let word_h = cx.look().tokens.size.bar_word_h();
 	let crumb = deadline_name.map(|name| {
 		let label = Words::new(name, Role::Ui, ink).fixed().named("head", "mock-deadline").cut();
 		let link = Key::new(ctl("head", "mock-deadline"), KeyKind::Bar)
@@ -45,7 +46,7 @@ pub(super) fn mock_bar_crumb(
 			.flex_shrink(1.)
 			.min_w_0()
 			.max_w(px(if narrow { 110. } else { 180. }))
-			.h(px(44.))
+			.h(word_h)
 			.px(px(4.))
 			.corner(px(0.))
 			.child(label)
@@ -73,12 +74,13 @@ pub(super) fn mock_bar_clock(page: &Entity<MockPage>, cx: &App) -> Option<AnyEle
 		(state.clock_left, state.view.ready().is_some_and(|v| v.mock.state == MockState::Running))
 	};
 	let secs = clock_left?;
-	let bar = cx.look().tokens.bar;
+	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	let color = if is_running && secs < 300 { bar.soon } else { bar.ink };
 	Some(
 		div()
 			.flex_none()
-			.h(px(44.))
+			.h(tokens.size.bar_word_h())
 			.px(px(10.))
 			.flex()
 			.items_center()

@@ -114,7 +114,7 @@ impl Render for CodeEditorBox {
 			.w_full()
 			.rounded(tokens.radius.field)
 			.bg(tokens.surface.well)
-			.border_1()
+			.border_2()
 			.border_color(tokens.surface.edge)
 			.overflow_hidden()
 			.child(
@@ -122,8 +122,8 @@ impl Render for CodeEditorBox {
 					.w_full()
 					.px(px(12.))
 					.py(px(6.))
-					.border_b_1()
-					.border_color(tokens.surface.border)
+					.border_b_2()
+					.border_color(tokens.surface.edge)
 					.child(Words::new(lang_badge, Role::Count, tokens.text.two).named("lesson", "code-language")),
 			)
 			.child(
@@ -158,9 +158,7 @@ pub(crate) fn draw(page: &Entity<LessonPage>, asking: &Asking, _busy: bool, cx: 
 			.w_full()
 			.p(px(12.))
 			.rounded(tokens.radius.field)
-			.bg(tokens.surface.sheet)
-			.border_1()
-			.border_color(tokens.surface.border)
+			.bg(tokens.surface.well)
 			.child(div().w_full().font_family(tokens.fonts.mono).text_size(px(13.)).text_color(tokens.text.one).child(code.clone()))
 			.test_support()
 			.into_any_element(),

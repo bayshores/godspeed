@@ -9,7 +9,6 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, MouseButton, TestSupportExt as _, Window, div, px};
 
-use super::top_bar::WORD_H;
 use crate::kit::field;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
@@ -39,11 +38,12 @@ pub(super) struct BarFind<'a> {
 }
 
 pub(super) fn bar_find(find: BarFind<'_>, cx: &App) -> AnyElement {
-	let bar = cx.look().tokens.bar;
+	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	let Some(field) = find.field else {
 		let open = find.on_open;
 		return Key::new(ctl("head", "find"), KeyKind::Bar)
-			.h(px(WORD_H))
+			.h(tokens.size.bar_word_h())
 			.px(px(10.))
 			.corner(px(0.))
 			.gap(px(8.))

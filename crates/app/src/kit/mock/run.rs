@@ -183,8 +183,6 @@ fn exam_bar(page: &Entity<MockPage>, view: &MockViewRecord, side: Pixels, cx: &A
 		.px(side)
 		.py(px(8.))
 		.bg(bar.fill)
-		.border_b_1()
-		.border_color(bar.border)
 		.child(h_flex().flex_wrap().items_center().gap(px(6.)).children(pills))
 		.child(h_flex().flex_none().items_center().gap(px(4.)).children(pause_key).child(end_key))
 		.test_support()
@@ -253,9 +251,7 @@ fn example_well(fn_spec: &CodeFn, ex: &MockExample, idx: usize, cx: &App) -> Any
 				.px(px(12.))
 				.py(px(8.))
 				.rounded(tokens.radius.block)
-				.bg(tokens.surface.page)
-				.border_1()
-				.border_color(tokens.surface.border)
+				.bg(tokens.surface.well)
 				.child(Words::new(call, Role::Code, tokens.text.one).named("mock", &format!("example-{}", idx + 1)).wraps()),
 		)
 		.into_any_element()
@@ -312,7 +308,7 @@ fn text_answer(page: &Entity<MockPage>, split: bool, window: &mut Window, cx: &A
 				.p(px(12.))
 				.rounded(tokens.radius.field)
 				.bg(tokens.surface.page)
-				.border_1()
+				.border_2()
 				.border_color(border)
 				.child(textarea)
 				.test_support(),
@@ -349,7 +345,7 @@ fn code_answer(
 				.w_full()
 				.rounded(tokens.radius.field)
 				.bg(tokens.surface.page)
-				.border_1()
+				.border_2()
 				.border_color(tokens.surface.edge)
 				.p(px(6.))
 				.child(
@@ -460,9 +456,7 @@ fn examples_panel(
 			.px(px(12.))
 			.py(px(8.))
 			.rounded(tokens.radius.block)
-			.bg(tokens.surface.page)
-			.border_1()
-			.border_color(tokens.surface.border)
+			.bg(tokens.surface.well)
 			.child(Words::new(msg.clone(), Role::Code, tokens.status.wrong).named("mock", "run-error").wraps())
 	});
 	let rows: Vec<AnyElement> = outcome
@@ -500,9 +494,7 @@ fn examples_panel(
 					.px(px(12.))
 					.py(px(8.))
 					.rounded(tokens.radius.block)
-					.bg(tokens.surface.page)
-					.border_1()
-					.border_color(tokens.surface.border)
+					.bg(tokens.surface.well)
 					.child(Words::new(text.clone(), Role::Code, tokens.text.one).named("mock", "run-printed").wraps()),
 			)
 	});
@@ -512,8 +504,8 @@ fn examples_panel(
 		.px(px(14.))
 		.py(px(12.))
 		.gap(px(10.))
-		.border_t_1()
-		.border_color(tokens.surface.border)
+		.border_t_2()
+		.border_color(tokens.surface.edge)
 		.bg(tokens.surface.sheet)
 		.child(header)
 		.children(err)

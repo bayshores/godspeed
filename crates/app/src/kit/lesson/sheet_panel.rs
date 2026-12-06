@@ -61,8 +61,6 @@ pub(crate) fn sheet_panel(view: SheetPanelView<'_>, window: &mut Window, cx: &mu
 		.size_full()
 		.min_h_0()
 		.bg(tokens.surface.sheet)
-		.border_1()
-		.border_color(tokens.surface.border)
 		.rounded(tokens.radius.raised)
 		.overflow_hidden()
 		.child(header)
@@ -178,7 +176,7 @@ fn sheet_body(view: Option<&SheetViewData>, scroll: &ScrollHandle, (width, page)
 		);
 	}
 	let meta = match (&sheet.date, sheet.version_count) {
-		(Some(date), n) if n > 0 => format!("Due {date} · Version {n}"),
+		(Some(date), n) if n > 0 => format!("Due {date}, version {n}"),
 		(Some(date), _) => format!("Due {date}"),
 		(None, n) if n > 0 => format!("Version {n}"),
 		(None, _) => "No PDF version yet".to_owned(),

@@ -163,9 +163,8 @@ fn the_page_draws_magnified_while_the_bar_strip_and_activity_stay() {
 	let (bar, strip, activity) = (region(&mut cx, window, "reg:top-bar"), region(&mut cx, window, "reg:strip"), region(&mut cx, window, "reg:activity"));
 	let mark = bounds_of(&mut cx, window, ElementId::Name("txt:home:wordmark".into()));
 	let plain = headless::picture(&mut cx, window, "magnified-1x");
-	// The bar changes only where it shows the page's size, and where its date and clock tick on. A
-	// tick can change the clock's width between two pictures, so its box in either one may change.
-	let moving = [ctl("head", "zoom"), ElementId::Name("txt:top-bar:date".into()), ElementId::Name("txt:top-bar:clock".into())];
+	// The bar changes only where it shows the page's size word.
+	let moving = [ctl("head", "zoom")];
 	let shown_boxes = |cx: &mut HeadlessAppContext| -> Vec<Bounds<Pixels>> {
 		cx.update_window(window, |_, window, _| moving.iter().filter_map(|id| window.try_find(id.clone()).map(|found| found.bounds())).collect()).unwrap()
 	};
@@ -184,10 +183,10 @@ fn the_page_draws_magnified_while_the_bar_strip_and_activity_stay() {
 		}
 		let mut skip = plain_moving.clone();
 		let now_moving = shown_boxes(&mut cx);
-		assert_eq!(now_moving.len(), moving.len(), "the bar does not show its size word, date and clock at {zoom}x");
+		assert_eq!(now_moving.len(), moving.len(), "the bar does not show its size word at {zoom}x");
 		skip.extend(now_moving);
 		let changes = changed_outside(&plain, &shown, bar, &skip);
-		assert!(changes.is_empty(), "the top bar changed outside its size word, date and clock at {zoom}x: {}", where_changed(&mut cx, window, &changes));
+		assert!(changes.is_empty(), "the top bar changed outside its size word at {zoom}x: {}", where_changed(&mut cx, window, &changes));
 		let drawn = magnifier::transform(cam, page.origin).apply_bounds(mark);
 		assert!(page.contains(&drawn.origin) && page.contains(&drawn.bottom_right()), "the wordmark is outside the page at {zoom}x: {drawn:?}");
 		let ink = headless::ink_in(&shown, drawn) as f32;

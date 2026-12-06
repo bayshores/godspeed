@@ -179,9 +179,9 @@ fn question_card(
 			_ => SharedString::from("What you wrote"),
 		};
 		let is_code = matches!(q.body, QuestionBody::Code { .. });
-		let (block_radius, well_bg, border, text_one) = {
+		let (block_radius, well_bg, text_one) = {
 			let tokens = &cx.look().tokens;
-			(tokens.radius.block, tokens.surface.page, tokens.surface.border, tokens.text.one)
+			(tokens.radius.block, tokens.surface.well, tokens.text.one)
 		};
 		let body = div()
 			.w_full()
@@ -190,8 +190,6 @@ fn question_card(
 			.py(px(10.))
 			.rounded(block_radius)
 			.bg(well_bg)
-			.border_1()
-			.border_color(border)
 			.child(Words::new(a.text.clone(), if is_code { Role::Code } else { Role::Body }, text_one).named("mock", &format!("wrote-body-{}", q.id)).wraps());
 		let toggle_page = page.clone();
 		let qid = q.id.clone();

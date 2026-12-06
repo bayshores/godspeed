@@ -2,10 +2,17 @@
 //! fills one `Tokens` for the default Graphite theme, and `derive_theme` adapts it to Paper light
 //! or any custom background color.
 
-use gpui_kit::{FontWeight, Hsla, Pixels, SharedString, rgb};
+use gpui_kit::{FontWeight, Hsla, Pixels, SharedString, px, rgb};
 
 use super::compose::Width;
 use super::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuLook, NoticeLook, PaneEdgeLook, SelectLook, SwitchLook};
+
+/// Viewport width below which the top bar wraps onto two lines (`48..=56 px` single line at
+/// `>= 860`, two lines below `860`).
+pub(crate) const BAR_TWO_LINE_AT: f32 = 860.;
+
+/// Page room width from which side-by-side two-column layouts (Study, Progress) split.
+pub(crate) const TWO_COL_AT: f32 = 762.;
 
 pub(crate) struct Tokens {
 	pub(crate) is_light: bool,
@@ -20,8 +27,11 @@ pub(crate) struct Tokens {
 	pub(crate) active_spot: Hsla,
 	pub(crate) fonts: Fonts,
 	pub(crate) type_: TypeScale,
-	/// The unscaled 100% type ladder kept for fixed chrome (top bar, menu row) that does not zoom.
+	/// The unscaled 100% type ladder kept as the base for deriving `type_` and `bar_type`.
 	pub(crate) base_type: TypeScale,
+	/// The gently scaled type ladder for top bars (`1.0×..=1.25×` so bars stay readable without
+	/// blowing past their row height at high page zoom).
+	pub(crate) bar_type: TypeScale,
 	pub(crate) space: Spacing,
 	pub(crate) size: Sizes,
 	pub(crate) radius: Radii,
@@ -136,8 +146,6 @@ pub(crate) struct Surfaces {
 	pub(crate) frame: Hsla,
 	/// The top bar and right strip fill (`--lh-bar`).
 	pub(crate) bar: Hsla,
-	/// Words on the top bar and strip (`--lh-bar-ink`).
-	pub(crate) bar_ink: Hsla,
 	/// Where the page sits (`--background`).
 	pub(crate) page: Hsla,
 	/// A sheet or card fill (`--lh-sheet` / `--card`).
@@ -283,7 +291,7 @@ pub(crate) struct Spacing {
 }
 
 pub(crate) struct Sizes {
-	/// Top bar height at wide (`>= 1100`, 48 px) and narrow (`< 1100`, 96 px).
+	/// Top bar height at wide (`>= 860`, `48..=56 px`) and narrow (`< 860`, two lines).
 	pub(crate) bar_h: Pixels,
 	pub(crate) bar_h_narrow: Pixels,
 	/// Right-edge teacher strip width (28 px).
@@ -310,6 +318,14 @@ pub(crate) struct Sizes {
 	pub(crate) chip: Pixels,
 	/// A meter's height.
 	pub(crate) meter: Pixels,
+}
+
+impl Sizes {
+	/// Inner height of flat top-bar words and navigation tabs inside one bar row (`bar_h - 4 px`),
+	/// leaving 2 px top and bottom so keyboard focus rings stay inside the window.
+	pub(crate) fn bar_word_h(&self) -> Pixels {
+		self.bar_h - px(4.)
+	}
 }
 
 pub(crate) struct Radii {

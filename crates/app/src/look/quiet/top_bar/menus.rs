@@ -1,17 +1,17 @@
-//! Top-bar hanging menus (`+`, `Menu`, right-click space menu) and right-side bar controls
-//! (page actions, Zoom, `Files ⌘B`, `Noise`).
+//! Top-bar hanging menus (`+`, `Menu`, space options menu) and right-side bar controls
+//! (page actions, Zoom, Sync, `Files ⌘B`, active `Noise` chip).
 
 use std::rc::Rc;
 
 use gpui_kit::base::Selectable;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Entity, SharedString, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, SharedString, Window, div, px};
 
 use super::super::bar_find::{BarFind, bar_find};
 use super::super::lesson_head::{lesson_bar_actions, talk_bar_actions};
 use super::super::mock::mock_bar_clock;
-use super::{TAB_H, WORD_H, bar_word, fade_on_change};
+use super::{bar_word, fade_on_change};
 use crate::frame::{Frame, act, go_to};
 use crate::kit::cheat_sheet::head::{SheetHeadProps, cheat_sheet_bar_actions};
 use crate::kit::files_tab::cards::linked_folder_button;
@@ -40,7 +40,14 @@ const APP_MENU: [(&str, Option<&str>); 6] = [
 	("Open godspeed Folder", None),
 ];
 
-pub(super) fn space_more_anchor(frame: &Entity<Frame>, space: &Space, menu_id: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(super) fn space_more_control(
+	frame: &Entity<Frame>,
+	space: &Space,
+	menu_id: &str,
+	(visible, lit, has_marker, ink, fill): (bool, bool, bool, Hsla, Hsla),
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
 	#[derive(IntoElement)]
 	struct AnchorTrigger(bool);
 	impl Selectable for AnchorTrigger {
@@ -78,16 +85,39 @@ pub(super) fn space_more_anchor(frame: &Entity<Frame>, space: &Space, menu_id: &
 			on_pick: Rc::new(move |window, cx| del_frame.update(cx, |frame, cx| frame.ask_delete_space(del_id.clone(), del_name.clone(), window, cx))),
 		},
 	];
-	menu::hanging(SharedString::from(menu_id.to_owned()), AnchorTrigger(false), Anchor::TopRight, items, window, cx)
+	let id = SharedString::from(menu_id.to_owned());
+	if !visible {
+		return menu::hanging(id, AnchorTrigger(false), Anchor::TopRight, items, window, cx);
+	}
+	let tokens = &cx.look().tokens;
+	let open = popup::is_shown(menu_id, cx);
+	let icon_color = if open && !lit { tokens.bar.fill } else { ink };
+	let mut trigger = Key::new(ctl("nav", &format!("space-more-{}", space.id)), KeyKind::Bar)
+		.flex_none()
+		.w(px(28.))
+		.h(tokens.size.bar_word_h())
+		.justify_center()
+		.corner(px(0.))
+		.tip("Space options")
+		.child(PixelIcon::new(PixelGlyph::More).color(icon_color));
+	if lit && has_marker {
+		trigger = trigger.slid(true);
+	} else if lit {
+		trigger = trigger.selected(open).fill(fill);
+	} else if open {
+		trigger = trigger.selected(true).fill(tokens.bar.ink);
+	}
+	menu::hanging(id, trigger, Anchor::TopRight, items, window, cx)
 }
 
 /// The `+` tab (`ctl:nav:add-space`): opens Add a space directly when no closed spaces exist, or
 /// opens the hanging `add-space-menu` offering Add a space and any closed spaces to reopen.
 pub(super) fn plus_tab(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
-	let fg = cx.look().tokens.bar.ink;
+	let tokens = &cx.look().tokens;
+	let fg = tokens.bar.ink;
 	let tip = if parts.closed_spaces.is_empty() { "Add a space" } else { "Add a space or reopen a closed one" };
 	let trigger = Key::new(ctl("nav", "add-space"), KeyKind::Bar)
-		.h(px(TAB_H))
+		.h(tokens.size.bar_word_h())
 		.px(px(10.))
 		.corner(px(0.))
 		.tip(tip)
@@ -170,7 +200,8 @@ pub(super) fn sync_word(parts: &FrameParts, compact: bool, _window: &Window, cx:
 	if parts.spaces.is_empty() {
 		return None;
 	}
-	let bar = cx.look().tokens.bar;
+	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	let open = parts.sync_open;
 	let count = parts.sync_attention;
 	let fg = if open { bar.fill } else { bar.ink };
@@ -183,7 +214,7 @@ pub(super) fn sync_word(parts: &FrameParts, compact: bool, _window: &Window, cx:
 	};
 	let frame = parts.frame.clone();
 	let mut key = Key::new(ctl("head", "sync-files"), KeyKind::Bar)
-		.h(px(WORD_H))
+		.h(tokens.size.bar_word_h())
 		.px(if compact { px(7.) } else { px(10.) })
 		.gap(px(6.))
 		.corner(px(0.))
@@ -211,11 +242,12 @@ pub(super) fn file_tree_word(parts: &FrameParts, compact: bool, window: &Window,
 		return None;
 	}
 	let open = parts.file_tree.read(cx).open;
-	let bar = cx.look().tokens.bar;
+	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	let fg = if open { bar.fill } else { bar.ink };
 	let hint = keys::bar_keycap("toggle-file-tree", fg, "head", "file-tree-key");
 	let mut key = Key::new(ctl("head", "file-tree"), KeyKind::Bar)
-		.h(px(WORD_H))
+		.h(tokens.size.bar_word_h())
 		.px(if compact { px(7.) } else { px(10.) })
 		.gap(px(6.))
 		.corner(px(0.))
@@ -231,30 +263,34 @@ pub(super) fn file_tree_word(parts: &FrameParts, compact: bool, window: &Window,
 }
 
 pub(super) fn zoom_word(parts: &FrameParts, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	if parts.magnifier.zoom <= 1. {
+	let text_zoomed = (parts.text_size - 1.).abs() > 0.01;
+	let pinch_zoomed = parts.magnifier.zoom > 1. + 0.001;
+	if !text_zoomed && !pinch_zoomed {
 		return None;
 	}
-	let label = magnifier::zoom_label(parts.magnifier.zoom);
+	let label = magnifier::zoom_label(parts.magnifier.zoom * parts.text_size);
 	let op = fade_on_change("zoom", "on".into(), window, cx);
-	let bar = cx.look().tokens.bar;
+	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	Some(
 		Key::new(ctl("head", "zoom"), KeyKind::Bar)
-			.h(px(WORD_H))
+			.h(tokens.size.bar_word_h())
 			.px(px(10.))
 			.corner(px(0.))
 			.opacity(op)
 			.tip("Back to 100%")
 			.child(Words::new(label, Role::Count, bar.ink).fixed().named("head", "zoom"))
-			.on_click(act(&parts.frame, window, Frame::reset_magnifier))
+			.on_click(act(&parts.frame, window, Frame::reset_text_size))
 			.into_any_element(),
 	)
 }
 
 pub(super) fn noise_word(parts: &FrameParts, compact: bool, window: &Window, cx: &App) -> Option<AnyElement> {
-	if !parts.sounds_on {
+	if !parts.sounds_on || !parts.noise_playing {
 		return None;
 	}
-	let mut key = bar_word("nav", "noise", "Noise", parts.noise_playing, cx)
+	let mut key = bar_word("nav", "noise", "Noise", true, cx)
+		.tip("Stop brown noise")
 		.on_click(act(&parts.frame, window, Frame::toggle_noise));
 	if compact {
 		key = key.px(px(7.));
@@ -268,7 +304,7 @@ pub(super) fn app_menu(parts: &FrameParts, compact: bool, window: &mut Window, c
 	if compact {
 		trigger = trigger.px(px(7.));
 	}
-	let items = APP_MENU
+	let mut items: Vec<MenuItem> = APP_MENU
 		.into_iter()
 		.map(|(name, id)| {
 			let thing = menu::slug(name);
@@ -294,6 +330,21 @@ pub(super) fn app_menu(parts: &FrameParts, compact: bool, window: &mut Window, c
 			}
 		})
 		.collect();
+	if parts.sounds_on {
+		let frame = parts.frame.clone();
+		let status = if parts.noise_playing { "On" } else { "Off" };
+		items.insert(
+			3,
+			MenuItem {
+				id: "noise".into(),
+				square: None,
+				label: "Noise".into(),
+				end: Some(MenuEnd::Word(status.into())),
+				danger: false,
+				on_pick: Rc::new(move |_, cx| frame.update(cx, Frame::toggle_noise)),
+			},
+		);
+	}
 	menu::hanging("app-menu", trigger, Anchor::TopRight, items, window, cx)
 }
 

@@ -12,7 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, MouseButton, SharedString, Window, div, px};
 
 use super::bar_find::{BarFind, Found, OnBar, bar_find};
-use super::top_bar::{WORD_H, bar_word};
+use super::top_bar::bar_word;
 use crate::derive::lesson_dock::DockPanelKind;
 use crate::frame::Frame;
 use crate::kit::ctl;
@@ -74,7 +74,7 @@ fn session_bar_crumb(
 		.min_w_0()
 		.flex_shrink(1.)
 		.max_w(max_w)
-		.h(px(WORD_H))
+		.h(cx.look().tokens.size.bar_word_h())
 		.px(px(6.))
 		.corner(px(0.))
 		.tip(tip_title)

@@ -1,9 +1,9 @@
 /**
- * The top bar and menu row stay at 100% text scale when the learner zooms with ⌘+ / ⌘− or changes
- * Text size. Every text widget in top-bar files and top-bar functions must use `Words::fixed()`,
- * bar keycaps must use `keys::bar_keycap`, bar inputs must go through `field::in_bar` or
- * `field::bar_input` (never raw `Input::new` or page fields), and bar code must read `base_type`
- * rather than the zoomed `type_` ladder.
+ * The top bar and menu row use the capped bar type ladder (`1.0×..=1.25×` via `Words::fixed()` and
+ * `tokens.bar_type`) instead of the page's full zoom ladder (`tokens.type_`). Every text widget in
+ * top-bar files and top-bar functions must use `Words::fixed()`, bar keycaps must use
+ * `keys::bar_keycap`, bar inputs must go through `field::in_bar` or `field::bar_input` (never raw
+ * `Input::new` or page fields), and bar code must never read the unbounded `type_` ladder.
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

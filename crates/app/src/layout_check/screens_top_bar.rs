@@ -23,7 +23,7 @@ use crate::pages::{Place, SpacePage};
 #[test]
 fn the_lit_tab_with_a_long_lesson_title_stays_inside_the_space_strip() {
 	let mut breaches = Vec::new();
-	for width in (1100..=1600).step_by(20) {
+	for width in (860..=1600).step_by(20) {
 		let (mut cx, window, frame) = open_in(size(px(width as f32), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 		let page = cx.update(|cx| frame.read(cx).lesson().clone());
 		let mut record = lesson_fixture::arrival_record();
@@ -142,22 +142,44 @@ fn assert_bar_invariant_across_zoom(cx: &mut HeadlessAppContext, window: AnyWind
 	let (bar_bounds, base_boxes) = bar_boxes(cx, window);
 	assert!(base_boxes.len() > 4, "{label}: expected multiple elements in reg:top-bar");
 	let base_pic = headless::picture(cx, window, &format!("{label}-100"));
-	let bar_px_h = (f32::from(bar_bounds.bottom()) * base_pic.scale).floor() as u32;
-	let img_h = base_pic.image.height();
+	let two_lines = f32::from(bar_bounds.size.height) > 70.;
+	let expected_h = |factor: f32| -> f32 {
+		let row = (48. * factor.clamp(1.0, 1.25)).round().min(56.);
+		if two_lines { row * 2. } else { row }
+	};
 
 	// Step along TEXT_SIZES = [0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0] without ZoomReset so
 	// an active page magnifier stays visible in the bar during the check.
+	let mut capped_boxes: Option<BTreeMap<String, Bounds<Pixels>>> = None;
 	for (delta, factor, tag) in [(-2, 0.75_f32, "75"), (5, 1.5, "150"), (2, 2.0, "200")] {
 		step_zoom(cx, window, delta);
-		let (got_body, got_base) = cx.update(|cx| {
+		let (got_body, got_base, got_bar_body) = cx.update(|cx| {
 			let tokens = &cx.look().tokens;
-			(tokens.type_.body.size, tokens.base_type.body.size)
+			(tokens.type_.body.size, tokens.base_type.body.size, tokens.bar_type.body.size)
 		});
 		assert_eq!(got_base, base_body, "{label} at {tag}%: base_type.body must stay fixed");
 		assert_eq!(got_body, px((f32::from(base_body) * factor).round()), "{label} at {tag}%: ZoomIn/ZoomOut did not reach Frame");
+		assert_eq!(
+			got_bar_body,
+			px((f32::from(base_body) * factor.clamp(1.0, 1.25)).round()),
+			"{label} at {tag}%: bar_type.body must stay clamped to 1.0x..=1.25x"
+		);
 
-		let (_, got_boxes) = bar_boxes(cx, window);
-		assert_boxes_match(&format!("{label} at {tag}%"), &base_boxes, &got_boxes);
+		let (got_bar, got_boxes) = bar_boxes(cx, window);
+		let want_h = expected_h(factor);
+		assert!(
+			(f32::from(got_bar.size.height) - want_h).abs() <= 0.5,
+			"{label} at {tag}%: bar height was {:?}, expected {want_h}",
+			got_bar.size.height
+		);
+		assert!(got_boxes.contains_key("ctl:head:zoom"), "{label} at {tag}%: text-size zoom must show zoom chip in top bar");
+		if factor >= 1.25 {
+			if let Some(prev) = &capped_boxes {
+				assert_boxes_match(&format!("{label} capped bar at {tag}%"), prev, &got_boxes);
+			} else {
+				capped_boxes = Some(got_boxes);
+			}
+		}
 
 		let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
 		let bar_items = rules::within(found, "reg:top-bar");
@@ -171,16 +193,16 @@ fn assert_bar_invariant_across_zoom(cx: &mut HeadlessAppContext, window: AnyWind
 		assert!(breaches.is_empty(), "{label} at {tag}%:\n{}", breaches.join("\n"));
 
 		let zoomed_pic = headless::picture(cx, window, &format!("{label}-{tag}"));
-		let bar_diff = diff_pixels_in_rows(&base_pic, &zoomed_pic, 0, bar_px_h);
-		assert_eq!(bar_diff, 0, "{label} at {tag}%: top bar pixels changed ({bar_diff} px differ)");
+		let bar_px_h = (f32::from(got_bar.bottom()) * zoomed_pic.scale).floor() as u32;
+		let img_h = zoomed_pic.image.height();
 		let page_diff = diff_pixels_in_rows(&base_pic, &zoomed_pic, bar_px_h + 2, img_h);
 		assert!(page_diff > 500, "{label} at {tag}%: expected page content to scale ({page_diff} px differ)");
 	}
 	step_zoom(cx, window, -5);
 }
 
-/// Stepping `ZoomIn` / `ZoomOut` (`⌘+` / `⌘−`) scales page content while keeping every top-bar
-/// element, control, input and pixel identical at 100% scale across single-line and two-line bars.
+/// Stepping `ZoomIn` / `ZoomOut` (`⌘+` / `⌘−`) scales page content while keeping top-bar text
+/// gently capped at `1.0×..=1.25×` (`48..=56 px` per row) and showing the `zoom` chip cleanly.
 #[test]
 fn top_bar_stays_at_one_scale_across_zoom_steps() {
 	let now = clock::now_ms();
@@ -260,4 +282,48 @@ fn top_bar_stays_at_one_scale_across_zoom_steps() {
 	});
 	settle(&mut cx, window);
 	assert_bar_invariant_across_zoom(&mut cx, window, "top-bar-zoom-study-talk-1440");
+}
+
+/// Clicking the active space tab's visible `More` button opens Close/Delete space, and clicking
+/// `zoom_word` resets both text-size zoom and page magnifier back to 100%.
+#[test]
+fn space_tab_more_and_zoom_chip_work_from_the_top_bar() {
+	let now = clock::now_ms();
+	for (width, expected_h, pic) in [(1440., 48., "shell-top-bar-1440"), (900., 48., "shell-top-bar-900"), (640., 96., "shell-top-bar-640")] {
+		let (mut cx, window, _) = open(width, move |_| two_full(now), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+		settle(&mut cx, window);
+		let (bar_bounds, _) = bar_boxes(&mut cx, window);
+		assert!((f32::from(bar_bounds.size.height) - expected_h).abs() <= 0.5, "{width} px top bar height was {:?}, expected {expected_h}", bar_bounds.size.height);
+		let _ = headless::picture(&mut cx, window, pic);
+	}
+
+	let (mut cx, window, frame) = open(1100., move |_| two_full(now), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	settle(&mut cx, window);
+
+	// 1100 px is now a single-line 48 px top bar with a visible space-more trigger on the active space.
+	let (bar_bounds, _) = bar_boxes(&mut cx, window);
+	assert!((f32::from(bar_bounds.size.height) - 48.).abs() <= 0.5, "1100 px top bar must be single-line 48 px");
+	let more_id = ctl("nav", &format!("space-more-{FULL}"));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(more_id.clone()).is_some()).unwrap(), "active space tab must show visible More button");
+	cx.update_window(window, |_, window, cx| window.click(more_id, cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(
+		cx.update_window(window, |_, window, _| window.try_find(reg(&format!("menu:space-more:{FULL}"))).is_some()).unwrap(),
+		"clicking space More must open Close/Delete space menu"
+	);
+	let _ = headless::picture(&mut cx, window, "shell-top-bar-1100-more");
+
+	// Zooming text size + magnifier shows zoom_word, and clicking it resets both to 100%.
+	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+	settle(&mut cx, window);
+	step_zoom(&mut cx, window, 2);
+	let _ = headless::picture(&mut cx, window, "shell-top-bar-zoom-125");
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_magnifier(Camera { x: 0., y: 0., zoom: 1.5 }, cx)));
+	settle(&mut cx, window);
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "zoom")).is_some()).unwrap(), "zoom chip must appear when zoomed");
+	cx.update_window(window, |_, window, cx| window.click(ctl("head", "zoom"), cx)).unwrap();
+	settle(&mut cx, window);
+	assert!((cx.update(|cx| frame.read(cx).view_state().text_size) - 1.0).abs() < 0.01, "clicking zoom chip must reset text_size to 100%");
+	assert!((cx.update(|cx| frame.read(cx).magnifier().zoom) - 1.0).abs() < 0.01, "clicking zoom chip must reset magnifier to 100%");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "zoom")).is_none()).unwrap(), "zoom chip must hide once back at 100%");
 }

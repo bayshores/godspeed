@@ -148,9 +148,7 @@ pub(super) fn draw_add_sheet(
 				.gap(px(14.))
 				.p(px(12.))
 				.rounded(tokens.radius.row)
-				.border_1()
-				.border_color(tokens.surface.border)
-				.bg(tokens.surface.page)
+				.bg(tokens.surface.well)
 				.child(
 					v_flex()
 						.flex_1()

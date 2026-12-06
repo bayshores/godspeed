@@ -26,6 +26,7 @@ use super::{ctl, reg};
 use crate::motion::fill;
 use crate::frame::Frame;
 use crate::look::ActiveLook as _;
+use crate::look::tokens::BAR_TWO_LINE_AT;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
 use crate::pages::Place;
@@ -336,7 +337,7 @@ fn peek_overlay(
 	let (enter_mv, leave_mv, bar_h, strip_w, bar_t) = {
 		let look = cx.look();
 		let room = window.viewport_size();
-		let bh = if room.width < px(1100.) { look.tokens.size.bar_h_narrow } else { look.tokens.size.bar_h };
+		let bh = if room.width < px(BAR_TWO_LINE_AT) { look.tokens.size.bar_h_narrow } else { look.tokens.size.bar_h };
 		(look.moves.dialog.enter, look.moves.pop.leave, bh, look.tokens.size.strip_w, look.tokens.bar)
 	};
 	let reveal = if is_open {

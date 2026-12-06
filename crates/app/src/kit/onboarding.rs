@@ -367,10 +367,10 @@ fn draw_step_bar(at: u8, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let mark = |num: u8, label: &'static str| {
 		let here = at == num;
-		let (badge_bg, badge_fg, badge_border) = if here {
-			(tokens.text.one, tokens.text.on_main, tokens.text.one)
+		let (badge_bg, badge_fg) = if here {
+			(tokens.text.one, tokens.text.on_main)
 		} else {
-			(tokens.surface.sheet, tokens.text.one, tokens.surface.border)
+			(tokens.surface.sheet, tokens.text.one)
 		};
 		let label_fg = if here { tokens.text.one } else { tokens.text.two };
 		h_flex()
@@ -384,8 +384,6 @@ fn draw_step_bar(at: u8, cx: &App) -> AnyElement {
 					.justify_center()
 					.rounded(tokens.radius.block)
 					.bg(badge_bg)
-					.border_1()
-					.border_color(badge_border)
 					.child(Words::new(num.to_string(), Role::Count, badge_fg).named(PAGE, &format!("step-num-{num}"))),
 			)
 			.child(Words::new(label, Role::Ui, label_fg).named(PAGE, &format!("step-lbl-{num}")))
@@ -490,23 +488,16 @@ fn draw_space_step(page: &Entity<OnboardingPage>, waiting: bool, window: &mut Wi
 	let p_folder = page.clone();
 	let p_files = page.clone();
 	let p_clear = page.clone();
-	let mut folder_btn = keys::plain(PAGE, "pick-folder", "Choose folder", cx);
-	let mut files_btn = keys::plain(PAGE, "pick-files", "Choose files", cx);
-	if busy {
-		folder_btn = folder_btn.opacity(0.5);
-		files_btn = files_btn.opacity(0.5);
-	} else {
-		folder_btn = folder_btn.on_click(move |_, _, cx| p_folder.update(cx, OnboardingPage::pick_folder));
-		files_btn = files_btn.on_click(move |_, _, cx| p_files.update(cx, OnboardingPage::pick_files));
-	}
+	let folder_btn = keys::plain(PAGE, "pick-folder", "Choose folder", cx)
+		.disabled(busy)
+		.on_click(move |_, _, cx| p_folder.update(cx, OnboardingPage::pick_folder));
+	let files_btn = keys::plain(PAGE, "pick-files", "Choose files", cx)
+		.disabled(busy)
+		.on_click(move |_, _, cx| p_files.update(cx, OnboardingPage::pick_files));
 	let clear_btn = summary.is_some().then(|| {
-		let mut btn = keys::quiet(PAGE, "clear-picked", "Clear", cx);
-		if busy {
-			btn = btn.opacity(0.5);
-		} else {
-			btn = btn.on_click(move |_, _, cx| p_clear.update(cx, OnboardingPage::clear_picked));
-		}
-		btn
+		keys::quiet(PAGE, "clear-picked", "Clear", cx)
+			.disabled(busy)
+			.on_click(move |_, _, cx| p_clear.update(cx, OnboardingPage::clear_picked))
 	});
 	let hint_text = summary.unwrap_or_else(|| "A linked folder keeps adding new notes by itself.".to_owned());
 	let p_drop = page.clone();
@@ -522,9 +513,7 @@ fn draw_space_step(page: &Entity<OnboardingPage>, waiting: bool, window: &mut Wi
 				.p(px(16.))
 				.gap(px(10.))
 				.rounded(tokens.radius.field)
-				.bg(tokens.surface.page)
-				.border_1()
-				.border_color(tokens.surface.border)
+				.bg(tokens.surface.well)
 				.child(Words::new(hint_text, Role::Ui, tokens.text.two).named(PAGE, "notes-hint").wraps())
 				.child(h_flex().flex_wrap().items_center().gap(px(8.)).child(folder_btn).child(files_btn).children(clear_btn))
 				.test_support(),
@@ -536,21 +525,14 @@ fn draw_space_step(page: &Entity<OnboardingPage>, waiting: bool, window: &mut Wi
 
 	let skip_btn = made_id.is_none().then(|| {
 		let p_skip = page.clone();
-		let mut btn = keys::quiet(PAGE, "skip", "Skip", cx);
-		if busy {
-			btn = btn.opacity(0.5);
-		} else {
-			btn = btn.on_click(move |_, _, cx| p_skip.update(cx, OnboardingPage::skip_space));
-		}
-		btn
+		keys::quiet(PAGE, "skip", "Skip", cx)
+			.disabled(busy)
+			.on_click(move |_, _, cx| p_skip.update(cx, OnboardingPage::skip_space))
 	});
 	let p_save = page.clone();
-	let mut cont_btn = keys::main(PAGE, "space-continue", if busy { "Adding…" } else { "Continue" }, cx);
-	if !can_submit {
-		cont_btn = cont_btn.opacity(0.45);
-	} else {
-		cont_btn = cont_btn.on_click(move |_, _, cx| p_save.update(cx, OnboardingPage::submit_space));
-	}
+	let cont_btn = keys::main(PAGE, "space-continue", if busy { "Adding…" } else { "Continue" }, cx)
+		.disabled(!can_submit)
+		.on_click(move |_, _, cx| p_save.update(cx, OnboardingPage::submit_space));
 	let pulse = waiting.then(|| breathing_dot(cx));
 	let footer = h_flex()
 		.w_full()
@@ -590,12 +572,11 @@ fn draw_done_step(page: &Entity<OnboardingPage>, teacher: &SharedString, ready: 
 	let err_el = save_failed.then(|| Words::new("Couldn't save your setup.", Role::Ui, tokens.status.wrong).named(PAGE, "save-error").wraps());
 
 	let p_finish = page.clone();
-	let mut finish_btn = keys::main(PAGE, "finish", if save_failed { "Try again" } else { "Start learning" }, cx).h(px(48.)).px(px(20.));
-	if busy {
-		finish_btn = finish_btn.opacity(0.5);
-	} else {
-		finish_btn = finish_btn.on_click(move |_, _, cx| p_finish.update(cx, OnboardingPage::finish));
-	}
+	let finish_btn = keys::main(PAGE, "finish", if save_failed { "Try again" } else { "Start learning" }, cx)
+		.h(px(48.))
+		.px(px(20.))
+		.disabled(busy)
+		.on_click(move |_, _, cx| p_finish.update(cx, OnboardingPage::finish));
 
 	let wait_row = waiting.then(|| h_flex().items_center().gap(px(8.)).child(breathing_dot(cx)).child(Words::new("Finishing setup…", Role::Ui, tokens.text.two).named(PAGE, "done-waiting")));
 	sheet(None, cx)

@@ -65,7 +65,7 @@ pub(super) struct TreeDrag {
 impl Render for TreeDrag {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let tokens = &cx.look().tokens;
-		div().px(px(8.)).py(px(4.)).rounded(tokens.radius.key).bg(tokens.surface.raised).border_1().border_color(tokens.surface.border).child(Words::new(self.name.clone(), Role::Ui, tokens.text.one))
+		div().px(px(8.)).py(px(4.)).rounded(tokens.radius.key).bg(tokens.surface.raised).border_2().border_color(tokens.surface.edge).child(Words::new(self.name.clone(), Role::Ui, tokens.text.one))
 	}
 }
 

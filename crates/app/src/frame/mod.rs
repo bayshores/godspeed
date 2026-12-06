@@ -650,7 +650,7 @@ impl Render for Frame {
 		let parts = FrameParts {
 			frame: frame.clone(),
 			place: self.place.shown().clone(),
-			now: self.now,
+			text_size: self.view_state.state().text_size,
 			new_files: spaces.iter().map(|space| (space.id.clone(), self.new_file_count(space))).collect(),
 			spaces,
 			closed_spaces,

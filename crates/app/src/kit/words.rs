@@ -78,9 +78,9 @@ impl Role {
 		self.in_scale(&tokens.type_)
 	}
 
-	/// This role at 100% scale, ignoring the app's text-size zoom (for fixed bars).
+	/// This role on the top bar's gently capped scale (`1.0×..=1.25×` of base size).
 	pub(crate) fn fixed(self, tokens: &Tokens) -> TypeRole {
-		self.in_scale(&tokens.base_type)
+		self.in_scale(&tokens.bar_type)
 	}
 
 	fn face_for(self, role: TypeRole, tokens: &Tokens) -> SharedString {

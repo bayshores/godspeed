@@ -96,11 +96,7 @@ pub(crate) fn settings(model: &SettingsModel, room: Room, window: &mut Window, c
 			let section_body = match section {
 				SettingsSection::General => general_section(&model.page, snap, model.update_snapshot.as_ref(), room_w, window, cx),
 				SettingsSection::Appearance => appearance_section(&model.page, snap, model.text_size, wide_appearance, window, cx),
-				// Wide, the card takes the first of two columns.
-				SettingsSection::Teacher => {
-					let card = settings_teacher::draw_section(&teacher, window, cx);
-					if room_w >= 1000. { h_flex().w_full().items_start().gap(px(24.)).child(div().flex_1().min_w_0().child(card)).child(div().flex_1()).into_any_element() } else { card }
-				}
+				SettingsSection::Teacher => settings_teacher::draw_section(&teacher, room_w >= 1000., window, cx),
 				SettingsSection::Teaching => settings_teaching::draw_section(&teaching, wide_two_col, window, cx),
 				SettingsSection::Plugins => settings_plugins::draw_section(&plugins, wide_two_col, window, cx),
 			};
@@ -108,10 +104,10 @@ pub(crate) fn settings(model: &SettingsModel, room: Room, window: &mut Window, c
 			let err_el = error.map(|msg| {
 				div()
 					.w_full()
-					.p(px(10.))
+					.p(px(12.))
 					.rounded(tokens.radius.row)
-					.border_1()
-					.border_color(tokens.surface.border)
+					.border_l_2()
+					.border_color(tokens.status.wrong)
 					.bg(tokens.surface.sheet)
 					.child(Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "save-error").wraps())
 			});

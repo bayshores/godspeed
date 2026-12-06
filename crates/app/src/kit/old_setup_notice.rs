@@ -113,7 +113,7 @@ pub(crate) fn old_setup_notice(model: OldSetupNoticeModel, max_w: Pixels, cx: &A
 			.py(px(16.))
 			.gap(px(8.))
 			.bg(bar.fill)
-			.border_1()
+			.border_2()
 			.border_color(bar.rim)
 			.rounded(tokens.card.radius)
 			.occlude()

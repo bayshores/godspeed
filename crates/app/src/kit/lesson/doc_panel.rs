@@ -63,8 +63,6 @@ pub(crate) fn doc_panel(view: DocPanelView<'_>, window: &mut Window, cx: &mut Ap
 		.size_full()
 		.min_h_0()
 		.bg(tokens.surface.sheet)
-		.border_1()
-		.border_color(tokens.surface.border)
 		.rounded(tokens.radius.raised)
 		.overflow_hidden()
 		.child(header)

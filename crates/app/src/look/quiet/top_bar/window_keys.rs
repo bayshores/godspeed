@@ -8,7 +8,6 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{Action, AnyElement, App, ClickEvent, Window, WindowControlArea, div, px};
 
-use super::WORD_H;
 use crate::frame::window::has_server_titlebar;
 use crate::kit::ctl;
 use crate::kit::keys::{Key, KeyKind};
@@ -34,10 +33,12 @@ pub(super) fn window_keys(window: &Window, cx: &App) -> Option<AnyElement> {
 		("maximize", maximize, glyph, WindowControlArea::Max, Box::new(ZoomWindow)),
 		("close", "Close", PixelGlyph::Close, WindowControlArea::Close, Box::new(CloseWindow)),
 	];
-	let ink = cx.look().tokens.bar.ink;
+	let tokens = &cx.look().tokens;
+	let ink = tokens.bar.ink;
+	let word_h = tokens.size.bar_word_h();
 	let keys = keys.map(|(thing, tip, glyph, area, action)| {
 		let mut key = Key::new(ctl("top-bar", thing), KeyKind::Bar)
-			.h(px(WORD_H))
+			.h(word_h)
 			.w(px(KEY_W))
 			.corner(px(0.))
 			.justify_center()

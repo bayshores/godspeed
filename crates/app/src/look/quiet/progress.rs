@@ -29,6 +29,7 @@ use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
+use crate::look::tokens::TWO_COL_AT;
 use crate::pages::progress::{ProgressForm, ProgressModel, Shown};
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
@@ -39,10 +40,7 @@ pub(super) const PAGE: &str = "progress";
 /// `@[1200px]`).
 const SIDE: f32 = 280.;
 const SIDE_ON_WIDE: f32 = 340.;
-const TWO_COLUMNS: f32 = 762.;
 const WIDE_FROM: f32 = 1200.;
-/// The page's widest content (`--lh-page-w`).
-const PAGE_MOST: f32 = 1460.;
 /// Between the columns, and under the space tab bar before the first card (`--lh-gap`).
 const APART: f32 = 24.;
 const TOP: f32 = 24.;
@@ -61,9 +59,9 @@ struct Layout {
 }
 
 impl Layout {
-	fn of(inner: Pixels) -> Layout {
-		let page = inner.min(px(PAGE_MOST));
-		let beside = page >= px(TWO_COLUMNS);
+	fn of(inner: Pixels, page_max_w: Pixels) -> Layout {
+		let page = inner.min(page_max_w);
+		let beside = page >= px(TWO_COL_AT);
 		let (side, record) = if beside {
 			let side = px(if page >= px(WIDE_FROM) { SIDE_ON_WIDE } else { SIDE });
 			(side, page - side - px(APART))
@@ -80,9 +78,9 @@ fn has_two_columns(shown: &Shown) -> bool {
 
 pub(crate) fn progress(model: &ProgressModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let (side, page_end, surface) = (tokens.space.page_side.at(room.width), px(PAGE_END), tokens.surface.page);
+	let (side, page_end, surface, page_max_w) = (tokens.space.page_side.at(room.width), px(PAGE_END), tokens.surface.page, tokens.size.page_max_w);
 	let inner = room.size.width - side * 2.;
-	let layout = Layout::of(inner);
+	let layout = Layout::of(inner, page_max_w);
 	let modal = progress_dialog(model, window, cx);
 	let scroll = model.scroll.clone();
 	let single_scroll = |inner_el: AnyElement, cx: &App| {

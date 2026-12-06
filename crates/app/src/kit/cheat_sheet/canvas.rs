@@ -71,8 +71,8 @@ pub(crate) fn sheet_canvas(model: &CheatSheetModel, view: &SheetStudioView, cx: 
 				.p(px(6.))
 				.rounded(tokens.radius.row)
 				.bg(tokens.surface.sheet)
-				.border_1()
-				.border_color(tokens.surface.border)
+				.border_2()
+				.border_color(tokens.surface.edge)
 				.child(bar)
 				.test_support(),
 		)
@@ -86,8 +86,8 @@ pub(crate) fn sheet_canvas(model: &CheatSheetModel, view: &SheetStudioView, cx: 
 		.min_h_0()
 		.rounded(tokens.radius.raised)
 		.bg(tokens.surface.page)
-		.border_1()
-		.border_color(tokens.surface.border)
+		.border_2()
+		.border_color(tokens.surface.edge)
 		.overflow_hidden()
 		.child(area.child(dots).child(through).children(labels).children(drawn_box).children(banner).children(floating).test_support())
 		.children(below)
@@ -241,8 +241,6 @@ fn pointing_banner(model: &CheatSheetModel, cx: &App) -> AnyElement {
 			.py(px(8.))
 			.rounded(tokens.radius.row)
 			.bg(tokens.surface.selected)
-			.border_1()
-			.border_color(tokens.surface.border)
 			.child(div().min_w_0().child(Words::new(words, Role::Ui, tokens.text.one).named(PAGE, "pointing-hint").cut()))
 			.child(cancel)
 			.test_support(),
@@ -303,8 +301,8 @@ pub(crate) fn empty_canvas(model: &CheatSheetModel, view: &SheetStudioView, wide
 			.flex_none()
 			.rounded(tokens.radius.block)
 			.bg(rgb(0xfaf8f5))
-			.border_1()
-			.border_color(tokens.surface.border)
+			.border_2()
+			.border_color(tokens.surface.edge)
 			.test_support()
 	});
 

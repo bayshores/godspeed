@@ -15,27 +15,35 @@ fn sidebar_noise_key_tracks_sounds_setting_and_playing_state() {
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
 
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "noise")).is_some()).unwrap(), "Noise icon shows while Sounds is on");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "noise")).is_none()).unwrap(), "Noise chip stays hidden while Noise is off");
 	assert!(!cx.update(|cx| frame.read(cx).noise_playing()), "Noise starts off at launch");
 
-	// Clicking Noise starts it and keeps it playing across page moves.
-	click_and_settle(&mut cx, window, ctl("nav", "noise"));
-	assert!(cx.update(|cx| frame.read(cx).noise_playing()), "clicking Noise starts it");
+	// Opening Menu exposes Noise while Sounds is on; clicking it starts Noise and reveals the top-bar chip.
+	click_and_settle(&mut cx, window, ctl("nav", "app"));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "noise")).is_some()).unwrap(), "Menu shows Noise while Sounds is on");
+	click_and_settle(&mut cx, window, ctl("menu", "noise"));
+	assert!(cx.update(|cx| frame.read(cx).noise_playing()), "clicking Noise in Menu starts it");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "noise")).is_some()).unwrap(), "active Noise chip shows in top bar while playing");
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Settings, cx)));
 	settle(&mut cx, window);
 	assert!(cx.update(|cx| frame.read(cx).noise_playing()), "Noise keeps playing across page changes");
 
-	// Turning Sounds off stops Noise and hides the sidebar key.
+	// Turning Sounds off stops Noise and hides both the top-bar chip and the Menu item.
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_sound_settings(SoundSettings { sounds: false, startup_sound: true }, cx)));
 	settle(&mut cx, window);
 	assert!(!cx.update(|cx| frame.read(cx).noise_playing()), "turning Sounds off stops Noise");
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "noise")).is_none()).unwrap(), "Noise icon hides while Sounds is off");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "noise")).is_none()).unwrap(), "Noise chip hides while Sounds is off");
+	click_and_settle(&mut cx, window, ctl("nav", "app"));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "noise")).is_none()).unwrap(), "Menu hides Noise while Sounds is off");
+	click_and_settle(&mut cx, window, ctl("nav", "app"));
 
-	// Turning Sounds back on shows the key again without auto-resuming Noise.
+	// Turning Sounds back on restores the Menu item without auto-resuming Noise or showing the top-bar chip.
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.set_sound_settings(SoundSettings { sounds: true, startup_sound: true }, cx)));
 	settle(&mut cx, window);
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "noise")).is_some()).unwrap(), "Noise icon returns when Sounds turns back on");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "noise")).is_none()).unwrap(), "Noise chip stays hidden until Noise plays");
 	assert!(!cx.update(|cx| frame.read(cx).noise_playing()), "Noise does not auto-resume when Sounds returns");
+	click_and_settle(&mut cx, window, ctl("nav", "app"));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "noise")).is_some()).unwrap(), "Noise returns in Menu when Sounds turns back on");
 }
 
 /// Checks the sidebar with Noise stopped, Noise playing, and Sounds off at all four widths.

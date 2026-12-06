@@ -1,8 +1,8 @@
-//! Top Bar (`reg:top-bar`): full-width bar-dark surface (`48 px` single line at `>= 1100`, `96 px`
-//! two lines at `< 1100`) with `92 px` macOS traffic-lights gutter, flush `48 px` tabs and words,
-//! sliding active tab marker (220 ms color & bounds glide with 110 ms ink flip), scrollable space
-//! strip with 24 px Bayer dither masks, `160 ms` fade-in on page-specific actions/zoom/crumb,
-//! `Files ⌘B`, `Noise`, `Menu`, and `DotGothic16` date & clock.
+//! Top Bar (`reg:top-bar`): full-width bar-dark surface (`48..=56 px` single line at `>= 860`,
+//! two lines at `< 860`) with `92 px` macOS traffic-lights gutter, flush tabs and words, sliding
+//! active tab marker (220 ms color & bounds glide with 110 ms ink flip), scrollable space strip
+//! with 24 px Bayer dither masks, `160 ms` fade-in on page-specific actions/zoom/crumb, active
+//! space `More` trigger, `Sync`, `Files ⌘B`, active `Noise` chip, and `Menu`.
 
 mod menus;
 mod window_keys;
@@ -32,13 +32,14 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{DeadlineHead, FrameParts, Head};
+use crate::look::tokens::BAR_TWO_LINE_AT;
 use crate::motion::Travel;
 use crate::motion::fill::{MarkerGeometry, lit_marker_element};
 use crate::motion::moment::Moment;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
 use window_keys::window_keys;
-use menus::{app_menu, file_tree_word, noise_word, page_actions, plus_tab, space_more_anchor, sync_word, zoom_word};
+use menus::{app_menu, file_tree_word, noise_word, page_actions, plus_tab, space_more_control, sync_word, zoom_word};
 
 /// Left gutter reserved for macOS traffic lights inside the 48 px top bar (`--lh-lights: 92px`).
 #[cfg(target_os = "macos")]
@@ -46,11 +47,6 @@ const TRAFFIC_GUTTER: f32 = 92.;
 #[cfg(not(target_os = "macos"))]
 const TRAFFIC_GUTTER: f32 = 8.;
 
-/// Inner height of flat bar words and navigation tabs inside each 48 px bar row (`y = 2..46`),
-/// keeping keyboard focus rings (`-2 px`) strictly inside the window while the sliding
-/// `.lh-lit-marker` spans the full 48 px row flush with the page edge.
-pub(super) const WORD_H: f32 = 44.;
-const TAB_H: f32 = 44.;
 /// Delay before a newly lit tab flips its ink so text switches as the sliding block arrives.
 const INK_FLIP_DELAY: Duration = Duration::from_millis(110);
 
@@ -77,10 +73,11 @@ fn fade_on_change(slot_id: &str, key: SharedString, window: &mut Window, cx: &mu
 /// A flat word as tall as the top bar: `on` renders as a solid block of bar ink with
 /// bar-dark text; off renders bar ink with subtle hover.
 pub(super) fn bar_word(page: &str, thing: &str, label: impl Into<SharedString>, on: bool, cx: &App) -> Key {
-	let bar = cx.look().tokens.bar;
+	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
 	let fg = if on { bar.fill } else { bar.ink };
 	let mut key = Key::new(ctl(page, thing), KeyKind::Bar)
-		.h(px(WORD_H))
+		.h(tokens.size.bar_word_h())
 		.px(px(10.))
 		.corner(px(0.))
 		.selected(on)
@@ -89,13 +86,6 @@ pub(super) fn bar_word(page: &str, thing: &str, label: impl Into<SharedString>, 
 		key = key.fill(bar.ink);
 	}
 	key
-}
-
-fn bar_datetime(now_ms: i64) -> (SharedString, SharedString) {
-	let dt = gs_base::time::local(now_ms);
-	let date = format!("{:02}/{:02}/{:04}", dt.month(), dt.day(), dt.year());
-	let clock = format!("{:02}:{:02}", dt.hour(), dt.minute());
-	(date.into(), clock.into())
 }
 
 fn active_space_id(parts: &FrameParts) -> Option<&str> {
@@ -128,20 +118,15 @@ fn place_fade_key(parts: &FrameParts) -> SharedString {
 	}
 }
 
-/// Draws the Top Bar (`48 px` single line at `>= 1100`, `96 px` two lines at `< 1100`).
+/// Draws the Top Bar (`48..=56 px` single line at `>= 860`, two lines at `< 860`).
 pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let viewport = window.viewport_size().width;
-	let two_lines = viewport < px(1100.);
-	let compact = !two_lines && viewport < px(1280.);
-	let (bar_bg, bar_ink, row_h, narrow_h) = {
+	let two_lines = viewport < px(BAR_TWO_LINE_AT);
+	let compact = !two_lines && viewport < px(1080.);
+	let (bar_bg, row_h, narrow_h) = {
 		let tokens = &cx.look().tokens;
-		(tokens.surface.bar, tokens.surface.bar_ink, tokens.size.bar_h, tokens.size.bar_h_narrow)
+		(tokens.surface.bar, tokens.size.bar_h, tokens.size.bar_h_narrow)
 	};
-
-	let (date_str, clock_str) = bar_datetime(parts.now);
-	let date_px = if compact { px(8.) } else { px(12.) };
-	let bar_label = |thing, text| div().flex_none().h_full().px(date_px).flex().items_center().child(Words::new(text, Role::Count, bar_ink).fixed().named("top-bar", thing));
-	let (date_el, clock_el) = (bar_label("date", date_str), bar_label("clock", clock_str));
 
 	let fade_key = place_fade_key(parts);
 	let action_op = fade_on_change("actions", fade_key, window, cx);
@@ -156,19 +141,18 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 
 	if two_lines {
 		// Each line is a bar of its own to the pop-ups, so a page word's menu hangs from its line
-		// and covers the tabs while it is open, as `.lh-bar-actions` does. Keep `window_buttons`
-		// outside the drag band so Windows hit-testing sees their Min/Max/Close areas first.
+		// and covers the tabs while it is open. Keep `window_buttons` outside the drag band so
+		// Windows hit-testing sees their Min/Max/Close areas first.
 		let (upper, lower) = (popup::bar_span(Bar::TopUpper, window, cx), popup::bar_span(Bar::TopLower, window, cx));
 		let upper_band = drags(h_flex())
 			.flex_1()
 			.min_w_0()
 			.h_full()
+			.when(window_buttons.is_none(), |el| el.pr(px(4.)))
 			.items_center()
 			.child(traffic_gutter())
-			.child(date_el)
 			.child(drag_spacer())
-			.children(actions)
-			.child(clock_el);
+			.children(actions);
 		let line_one = h_flex()
 			.id(reg(Bar::TopUpper.name()))
 			.w_full()
@@ -209,17 +193,16 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 		.flex_1()
 		.min_w_0()
 		.h_full()
+		.when(window_buttons.is_none(), |el| el.pr(px(4.)))
 		.items_center()
 		.child(traffic_gutter())
-		.child(date_el)
 		.child(nav_strip)
 		.children(actions)
 		.children(zoom)
 		.children(sync)
 		.children(files)
 		.children(noise)
-		.child(menu)
-		.child(clock_el);
+		.child(menu);
 	h_flex()
 		.id(reg(Bar::Top.name()))
 		.w_full()
@@ -344,14 +327,18 @@ fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Windo
 
 	let room = window.use_keyed_state(ElementId::Name("top-bar:strip-room".into()), cx, |_, _| Rc::new(Cell::new(StripRoom::default()))).read(cx).clone();
 	let lit_max = room.get().lit_max();
-	let max_tab_w = if compact { px(96.) } else { px(240.) };
 	let spaces: Vec<AnyElement> = parts
 		.spaces
 		.iter()
 		.map(|space| {
 			let lit = lit_space == Some(space.id.as_ref());
 			let ink = if lit { lit_ink } else { cx.look().tokens.bar.ink };
-			let cfg = SpaceTabCfg { lit, has_marker, ink, crumb_op, max_w: max_tab_w, lit_max, compact, quiet_tags: study_has_crumb };
+			let max_w = if compact {
+				if lit { px(180.) } else { px(108.) }
+			} else {
+				px(240.)
+			};
+			let cfg = SpaceTabCfg { lit, has_marker, ink, crumb_op, max_w, lit_max, compact, quiet_tags: study_has_crumb };
 			wrap_lit_measure(lit, !lit, None, &geom, space_tab_render(parts, space, cfg, window, cx))
 		})
 		.collect();
@@ -464,7 +451,7 @@ fn top_tab(
 	let words = Words::new(label, Role::Ui, fg).fixed().named("nav", thing);
 	let mut key = Key::new(ctl("nav", thing), KeyKind::Bar)
 		.flex_none()
-		.h(px(TAB_H))
+		.h(tokens.size.bar_word_h())
 		.px(pad_x)
 		.corner(px(0.))
 		.child(if lit { words.medium() } else { words })
@@ -500,7 +487,7 @@ fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window:
 	let name = Words::new(space.name.clone(), Role::Ui, cfg.ink).fixed().named("nav", &thing).cut();
 	let name = if cfg.lit { name.medium() } else { name };
 	let fresh = parts.new_files.get(&space.id).copied().unwrap_or_default();
-	let work_tag = (fresh > 0 && (!cfg.compact || cfg.lit) && (!cfg.quiet_tags || cfg.lit)).then(|| {
+	let work_tag = (fresh > 0 && !cfg.compact && (!cfg.quiet_tags || cfg.lit)).then(|| {
 		let count = format!("{fresh} new");
 		let (tag_bg, tag_fg) = if cfg.lit { (cfg.ink, fill) } else { (tokens.bar.highlight, tokens.bar.ink) };
 		div()
@@ -520,8 +507,9 @@ fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window:
 	} else {
 		px(16.)
 	};
+	let word_h = tokens.size.bar_word_h();
 	let mut tab = Key::new(ctl("nav", &thing), KeyKind::Bar)
-		.h(px(TAB_H))
+		.h(word_h)
 		.px(pad_x)
 		.gap(px(8.))
 		.corner(px(0.))
@@ -538,9 +526,11 @@ fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window:
 		tab = tab.selected(true).fill(fill);
 	}
 	let crumb = cfg.lit.then(|| active_crumb(parts, (cfg.ink, fill), cfg.crumb_op, cfg.compact, window, cx)).flatten();
-	let more = space_more_anchor(&parts.frame, space, &menu_id, window, cx);
+	let show_more = cfg.lit || popup::is_shown(&menu_id, cx);
+	let more = space_more_control(&parts.frame, space, &menu_id, (show_more, cfg.lit, cfg.has_marker, cfg.ink, fill), window, cx);
 	let right_id = menu_id.clone();
 	h_flex()
+		.id(ElementId::Name(format!("space-tab:{}", space.id).into()))
 		.h_full()
 		.items_center()
 		.when(cfg.lit && !cfg.has_marker, |el| el.bg(fill))
@@ -588,7 +578,7 @@ fn active_crumb(parts: &FrameParts, (ink, block_bg): (Hsla, Hsla), opacity: f32,
 				.into_any_element(),
 		),
 		Head::Deadline(info) => Some(deadline_crumb(info, ink, narrow)),
-		Head::CheatSheet { deadline_id, deadline_name, .. } => Some(cheat_sheet_bar_crumb(&parts.frame, deadline_id, deadline_name, (ink, block_bg), narrow, window)),
+		Head::CheatSheet { deadline_id, deadline_name, .. } => Some(cheat_sheet_bar_crumb(&parts.frame, deadline_id, deadline_name, (ink, block_bg), narrow, window, cx)),
 		Head::Mock { mock, .. } => Some(mock_bar_crumb(&parts.frame, mock, (ink, block_bg), narrow, window, cx)),
 		_ => None,
 	}?;
