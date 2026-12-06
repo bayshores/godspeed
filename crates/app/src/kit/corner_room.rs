@@ -19,7 +19,7 @@ pub(crate) fn measure(margin: Pixels) -> AnyElement {
 			let room = bounds.size.height + margin;
 			if cx.try_global::<CornerRoom>().is_none_or(|kept| kept.0 != room) {
 				cx.set_global(CornerRoom(room));
-				redraw(window);
+				crate::motion::redraw_next_frame(window);
 			}
 		},
 		|_, (), _, _| {},
@@ -33,13 +33,8 @@ pub(crate) fn measure(margin: Pixels) -> AnyElement {
 pub(crate) fn clear(window: &Window, cx: &mut App) {
 	if cx.try_global::<CornerRoom>().is_some_and(|kept| kept.0 > px(0.)) {
 		cx.set_global(CornerRoom::default());
-		redraw(window);
+		crate::motion::redraw_next_frame(window);
 	}
-}
-
-/// A refresh asked for while a frame is drawing is dropped, so it waits for the next frame.
-fn redraw(window: &Window) {
-	crate::motion::redraw_next_frame(window);
 }
 
 /// How tall the corner cards stand, with the room under them; nothing with no card up.

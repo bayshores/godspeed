@@ -172,7 +172,7 @@ impl Element for Through {
 		if let Lens::Picture { bounds: kept, .. } = &self.lens
 			&& kept.replace(bounds).size != bounds.size
 		{
-			window.refresh();
+			crate::motion::redraw_next_frame(window);
 		}
 		let hitbox = self.is_view(self.camera(bounds)).then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
 		self.through_camera(bounds, window, |child, window| {
