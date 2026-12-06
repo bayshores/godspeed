@@ -34,7 +34,7 @@ fn verdict_cue(verdict: Verdict) -> Option<Sound> {
 	match verdict {
 		Verdict::Right => Some(Sound::Right),
 		Verdict::Wrong => Some(Sound::Wrong),
-		Verdict::DidntKnow => None,
+		Verdict::Partial | Verdict::DidntKnow => None,
 	}
 }
 
