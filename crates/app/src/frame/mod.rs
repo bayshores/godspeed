@@ -627,7 +627,10 @@ impl Render for Frame {
 			sounds_on: self.audio.sounds_on(),
 			noise_playing: self.audio.noise_playing(),
 			file_tree: self.file_tree.clone(),
-			space_files_open: self.progress.read(cx).files_col_open,
+			space_files_open: {
+				let page_w = crate::kit::one_window::effective_page_width(window.viewport_size().width, self.activity.is_open(), activity_width, cx);
+				(crate::kit::one_window::fits_three_columns(page_w) && self.progress.read(cx).files_col_open) || self.file_tree.read(cx).open
+			},
 			space_has_files: self.active_space_has_files(cx),
 			file_tree_width,
 			bar_page: match self.place.shown() {

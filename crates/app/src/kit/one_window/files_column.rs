@@ -93,12 +93,14 @@ pub(crate) fn files_column(spec: FilesColumnSpec<'_>, window: &mut Window, cx: &
 	let list_body = v_flex().w_full().gap(px(3.)).pb(px(24.)).children(rows).children(empty_msg);
 	let list: AnyElement = if spec.scrollable {
 		let page_bg = cx.look().tokens.surface.page;
-		let scroller = list_body
+		let scroller = div()
 			.id(reg("scroll:ow-files"))
 			.flex_1()
 			.min_h_0()
+			.w_full()
 			.overflow_y_scroll()
 			.track_scroll(spec.scroll)
+			.child(list_body)
 			.test_support();
 		with_edge_fades(scroller, spec.scroll, page_bg).flex_1().min_h_0().into_any_element()
 	} else {

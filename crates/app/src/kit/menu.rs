@@ -71,12 +71,12 @@ pub(crate) fn cursor_key(id: &str) -> ElementId {
 
 /// A menu named `id` floating off `trigger` with `items`.
 pub(crate) fn menu<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
-	menu_with_lazy(id.into(), trigger, anchor, None, move || items, MenuKind::Plain, window, cx)
+	menu_with_lazy(id.into(), trigger, (anchor, None), move || items, MenuKind::Plain, window, cx)
 }
 
 /// A menu named `id` floating off `trigger` with `items` at a custom width `width`.
 pub(crate) fn menu_sized<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, width: gpui_kit::Pixels, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
-	menu_with_lazy(id.into(), trigger, anchor, Some(width), move || items, MenuKind::Plain, window, cx)
+	menu_with_lazy(id.into(), trigger, (anchor, Some(width)), move || items, MenuKind::Plain, window, cx)
 }
 
 /// A menu named `id` floating off `trigger` whose items are built only while the menu is open or
@@ -89,12 +89,12 @@ pub(crate) fn menu_lazy<T: Trigger>(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	menu_with_lazy(id.into(), trigger, anchor, None, build_items, MenuKind::Plain, window, cx)
+	menu_with_lazy(id.into(), trigger, (anchor, None), build_items, MenuKind::Plain, window, cx)
 }
 
 /// A menu hanging from a key in a bar, its rows arriving after it, top first.
 pub(crate) fn hanging<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
-	menu_with_lazy(id.into(), trigger, anchor, None, move || items, MenuKind::Hanging, window, cx)
+	menu_with_lazy(id.into(), trigger, (anchor, None), move || items, MenuKind::Hanging, window, cx)
 }
 
 /// What the arrow keys do to the lit row of `count` rows: down from none lights the first, up from
@@ -112,8 +112,7 @@ pub(crate) fn walked(lit: Option<usize>, key: &str, count: usize) -> Option<usiz
 fn menu_with_lazy<T: Trigger>(
 	id: SharedString,
 	trigger: T,
-	anchor: Anchor,
-	custom_w: Option<gpui_kit::Pixels>,
+	(anchor, custom_w): (Anchor, Option<gpui_kit::Pixels>),
 	build_items: impl FnOnce() -> Vec<MenuItem>,
 	kind: MenuKind,
 	window: &mut Window,

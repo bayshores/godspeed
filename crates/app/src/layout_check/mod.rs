@@ -74,10 +74,11 @@ use gpui_kit::{AnyWindowHandle, App, AppContext as _, ElementId, Entity, Headles
 
 use self::rules::Found;
 use crate::frame::Frame;
-use crate::headless;
+use crate::headless::{self, Picture};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Width;
+use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
 use crate::pages::Place;
 use crate::pages::activity::ActivityRoom;
 use crate::records::Read;
@@ -236,4 +237,29 @@ fn placeholders_show_only_once_a_read_has_waited_150_ms() {
 	// solid placeholder blocks fill a much larger area.
 	assert!(unseen < 5_000, "unexpected placeholder blocks drawn before 150 ms ({unseen} pixels differ)");
 	assert!(shown > unseen + 20_000, "placeholder blocks were not drawn after 150 ms (unseen={unseen}, shown={shown})");
+}
+
+/// Largest per-channel RGB difference between two RGBA pixels.
+pub(super) fn max_channel_diff(a: image::Rgba<u8>, b: image::Rgba<u8>) -> u8 {
+	a.0.iter().zip(b.0).take(3).map(|(x, y)| x.abs_diff(y)).max().unwrap_or(0)
+}
+
+/// Samples a rendered headless `Picture` at logical point `(x, y)`.
+pub(super) fn sample_pixel(picture: &Picture, x: Pixels, y: Pixels) -> image::Rgba<u8> {
+	let px_x = (f32::from(x) * picture.scale).round().clamp(0., (picture.image.width().saturating_sub(1)) as f32) as u32;
+	let px_y = (f32::from(y) * picture.scale).round().clamp(0., (picture.image.height().saturating_sub(1)) as f32) as u32;
+	*picture.image.get_pixel(px_x, px_y)
+}
+
+/// Switches the active look to Paper light theme and settles the window.
+pub(super) fn apply_paper(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	cx.update(|cx| {
+		crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx);
+	});
+	cx.update_window(window, |_, window, cx| {
+		window.refresh();
+		window.render_frame(cx);
+	})
+	.unwrap();
+	settle(cx, window);
 }

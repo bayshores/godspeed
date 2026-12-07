@@ -365,6 +365,9 @@ fn earlier_row(
 		None => div().size(px(10.)).flex_none().rounded(tokens.radius.square).bg(tokens.surface.border).into_any_element(),
 	});
 
+	// Scale the tabular date column with `Role::Count` size so "Yesterday" keeps clean breathing
+	// room beside the answer squares at 100%, 125%, and 150% text zoom.
+	let date_w = px((f32::from(tokens.type_.count.size) * 7.2).round().max(84.));
 	let suffix: AnyElement = match &row.kind {
 		EarlierKind::InProgress { done, total } => h_flex()
 			.flex_none()
@@ -373,7 +376,7 @@ fn earlier_row(
 			.child(step_squares(*done, *total, cx))
 			.child(
 				div()
-					.w(px(84.))
+					.w(date_w)
 					.flex_none()
 					.flex()
 					.justify_end()
@@ -387,7 +390,7 @@ fn earlier_row(
 			.children((!answers.is_empty()).then(|| answer_squares(answers, cx)))
 			.child(
 				div()
-					.w(px(84.))
+					.w(date_w)
 					.flex_none()
 					.flex()
 					.justify_end()
@@ -396,7 +399,7 @@ fn earlier_row(
 			.into_any_element(),
 		EarlierKind::QuickChat { day } => div()
 			.flex_none()
-			.w(px(84.))
+			.w(date_w)
 			.flex()
 			.justify_end()
 			.child(Words::new(day.clone(), Role::Count, tokens.text.two).named(page, &format!("er-meta-{}", row.id)))

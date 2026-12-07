@@ -1,12 +1,13 @@
 //! Headless Mac checks of code in the teacher's text, read from the drawn picture: a fenced block
-//! numbers each of its lines in a column before the code, its long lines scroll sideways with
-//! their numbers while its Copy key stays, and pseudocode that numbers its own lines gets neither
-//! numbers nor their room; inline code keeps 6 points of room on either side and cut corners.
+//! numbers each logical line in a column before the code, soft-wraps long lines cleanly inside the
+//! block while keeping subsequent line numbers aligned, and pseudocode that numbers its own lines
+//! gets neither numbers nor their room; inline code keeps 6 points of room on either side and cut
+//! corners.
 
 use gpui_kit::base::Theme as BaseTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Bounds, Context, ElementId, Entity, HeadlessAppContext, Pixels, ScrollDelta, TestSupportExt as _, TextRun, Window, div, font, point, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, Context, ElementId, Entity, HeadlessAppContext, Pixels, TestSupportExt as _, TextRun, Window, div, font, point, px, size};
 
 use super::{HEIGHT, settle};
 use crate::headless::{self, Picture};
@@ -97,21 +98,22 @@ fn a_code_block_numbers_each_line_in_a_column_before_the_code() {
 }
 
 #[test]
-fn a_long_line_scrolls_sideways_with_its_numbers_while_the_copy_key_stays() {
+fn a_long_line_soft_wraps_and_keeps_subsequent_line_numbers_aligned() {
 	let (mut cx, window) = open_passage(
 		"```\nshort\n// words that run on and on, words that run on and on, words that run on and on, words that run on and on\nend\n```",
 		520.,
 	);
-	let (block, copy) = block_of(&mut cx, window);
+	let (block, _) = block_of(&mut cx, window);
 	let picture = headless::picture(&mut cx, window, "reading-code-long-line");
-	assert_eq!(rows_of(block), 3, "a long line should keep to one row and not wrap");
-	assert_eq!(inked_rows(&picture, block, COLUMN), vec![0, 1, 2], "each line gets its number");
-	cx.update_window(window, |_, window, cx| window.scroll("code-passage", ScrollDelta::Pixels(point(px(-120.), px(0.))), cx)).unwrap();
-	settle(&mut cx, window);
-	let (_, copy_after) = block_of(&mut cx, window);
-	let picture = headless::picture(&mut cx, window, "reading-code-long-line-scrolled");
-	assert_eq!(inked_rows(&picture, block, COLUMN), vec![1], "scrolled, the numbers and the short lines leave together and only the long line passes the column");
-	assert_eq!(copy_after, copy, "the Copy key stays in the block's corner while the code scrolls");
+	let rows = rows_of(block);
+	assert!(rows > 3, "a long line at 520 px must soft-wrap onto multiple visual rows, got {rows}");
+	let last_row = rows - 1;
+	assert_eq!(
+		inked_rows(&picture, block, COLUMN),
+		vec![0, 1, last_row],
+		"each logical line gets its number on its starting visual row with wrapped continuation rows blank",
+	);
+	assert_eq!(inked_rows(&picture, block, (56., 120.)), (0..rows).collect::<Vec<_>>(), "code wraps onto every visual row without clipping");
 }
 
 #[test]

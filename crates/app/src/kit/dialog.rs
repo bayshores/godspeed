@@ -29,27 +29,42 @@ const LAYER: usize = 10;
 /// Tracks whether the active screen renders the app's top bar (false on Onboarding and standalone
 /// windows without a frame, where dialogs fall back to centered placement).
 #[derive(Default)]
-struct HasTopBar(bool);
+struct TopBarState {
+	has_bar: bool,
+	two_lines: bool,
+}
 
-impl Global for HasTopBar {}
+impl Global for TopBarState {}
 
 /// Sets whether dialogs should hang flush below the top bar (`true` in normal shell, `false` on Onboarding).
 pub(crate) fn set_has_top_bar(has_bar: bool, cx: &mut App) {
-	if cx.try_global::<HasTopBar>().is_none_or(|state| state.0 != has_bar) {
-		cx.set_global(HasTopBar(has_bar));
+	if cx.try_global::<TopBarState>().is_none_or(|state| state.has_bar != has_bar) {
+		let two_lines = has_bar && cx.try_global::<TopBarState>().is_some_and(|s| s.two_lines);
+		cx.set_global(TopBarState { has_bar, two_lines });
+	}
+}
+
+/// Records whether the current route rendered a two-line top bar on a narrow window.
+pub(crate) fn set_top_bar_two_lines(two_lines: bool, cx: &mut App) {
+	let has_bar = has_top_bar(cx);
+	if cx.try_global::<TopBarState>().is_none_or(|state| state.two_lines != two_lines) {
+		cx.set_global(TopBarState { has_bar, two_lines });
 	}
 }
 
 fn has_top_bar(cx: &App) -> bool {
-	cx.try_global::<HasTopBar>().is_some_and(|state| state.0)
+	cx.try_global::<TopBarState>().is_some_and(|state| state.has_bar)
 }
 
 /// The height of the top bar a layer over the whole window hangs below: zero with no bar.
 pub(crate) fn bar_height(window: &Window, cx: &App) -> Pixels {
 	let size = &cx.look().tokens.size;
-	if !has_top_bar(cx) {
+	let Some(state) = cx.try_global::<TopBarState>() else {
+		return px(0.);
+	};
+	if !state.has_bar {
 		px(0.)
-	} else if window.viewport_size().width < px(BAR_TWO_LINE_AT) {
+	} else if state.two_lines && window.viewport_size().width < px(BAR_TWO_LINE_AT) {
 		size.bar_h_narrow
 	} else {
 		size.bar_h

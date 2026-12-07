@@ -9,31 +9,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Bounds, HeadlessAppContext, Pixels, px, size};
+use gpui_kit::{Bounds, Pixels, px, size};
 use gs_base::clock;
 use gs_core::session::turn_cause::TurnCause;
 
-use super::{HEIGHT, click_and_settle, lesson_fixture, lesson_views, open_in, settle, views};
+use super::{HEIGHT, apply_paper, click_and_settle, lesson_fixture, lesson_views, max_channel_diff, open_in, sample_pixel, views};
 use crate::headless::{self, Picture};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
 use crate::motion::moment::Moment;
 use crate::pages::lesson::Work;
 use crate::pages::{Place, SpacePage};
 
 /// Max per-channel delta allowed against the surrounding surface (tolerates the subtle dot grid).
 const BG_TOLERANCE: u8 = 22;
-
-fn max_channel_diff(a: image::Rgba<u8>, b: image::Rgba<u8>) -> u8 {
-	a.0.iter().zip(b.0).take(3).map(|(x, y)| x.abs_diff(y)).max().unwrap_or(0)
-}
-
-fn sample_pixel(picture: &Picture, x: Pixels, y: Pixels) -> image::Rgba<u8> {
-	let px_x = (f32::from(x) * picture.scale).round().clamp(0., (picture.image.width().saturating_sub(1)) as f32) as u32;
-	let px_y = (f32::from(y) * picture.scale).round().clamp(0., (picture.image.height().saturating_sub(1)) as f32) as u32;
-	*picture.image.get_pixel(px_x, px_y)
-}
 
 /// Samples pixels strictly outside all four rounded corners of `bounds` (at `1.0 pt` inside the
 /// bounding box corner, which is outside both `6 px` and `8 px` circular arcs) and asserts every
@@ -59,14 +48,18 @@ fn assert_corners_clean(picture: &Picture, bounds: Bounds<Pixels>, bg: image::Rg
 	}
 }
 
-/// Asserts that no pixel along the bottom `1 pt` of `bounds` carries `accent` (used on muted
-/// completed/overdue cards so a space accent strip never leaks under a grey `Done` tile).
-fn assert_no_accent_along_bottom(picture: &Picture, bounds: Bounds<Pixels>, accent: image::Rgba<u8>, label: &str) {
+/// Asserts that no exposed pixel along the straight bottom edge of `bounds` (inset past the 8 px
+/// rounded corner arcs, and skipping any floating bottom toast's shadow band) carries `accent`.
+fn assert_no_accent_along_bottom(picture: &Picture, bounds: Bounds<Pixels>, accent: image::Rgba<u8>, skip_x: Option<(f32, f32)>, label: &str) {
 	let y = bounds.bottom() - px(1.);
-	let left = f32::from(bounds.left()) + 2.;
-	let right = f32::from(bounds.right()) - 2.;
+	let left = f32::from(bounds.left()) + 10.;
+	let right = f32::from(bounds.right()) - 10.;
 	let mut x = left;
 	while x <= right {
+		if skip_x.is_some_and(|(lo, hi)| x >= lo && x <= hi) {
+			x += 8.;
+			continue;
+		}
 		let got = sample_pixel(picture, px(x), y);
 		let diff = max_channel_diff(got, accent);
 		assert!(
@@ -79,29 +72,28 @@ fn assert_no_accent_along_bottom(picture: &Picture, bounds: Bounds<Pixels>, acce
 	}
 }
 
-fn switch_to_paper(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-	cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx));
-	settle(cx, window);
-}
-
 #[test]
 fn space_sheets_have_crisp_rounded_corners_in_dark_and_paper() {
 	let now_ms = clock::now_ms();
 	for (paper, tag) in [(false, "corners-space-graphite-1500"), (true, "corners-space-paper-1500")] {
 		let (mut cx, window, _frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		if paper {
-			switch_to_paper(&mut cx, window);
+			apply_paper(&mut cx, window);
 		}
 		let picture = headless::picture(&mut cx, window, tag);
-		let (page_bg, accent, sheet_bounds, featured_bounds) = cx
+		let (page_bg, accent, sheet_bounds, featured_bounds, toast_band) = cx
 			.update_window(window, |_, window, cx| {
 				let tokens = &cx.look().tokens;
 				let accent = headless::pixel_of(tokens.sheet_lip_for(Some(2)));
+				let toast_band = window
+					.try_find(reg("overdue-notice"))
+					.map(|el| (f32::from(el.bounds().left()) - 28., f32::from(el.bounds().right()) + 28.));
 				(
 					headless::pixel_of(tokens.surface.page),
 					accent,
 					window.find(reg("progress:sheet")).bounds(),
 					window.try_find(ctl("progress", "featured-deadline")).map(|el| el.bounds()),
+					toast_band,
 				)
 			})
 			.unwrap();
@@ -119,8 +111,8 @@ fn space_sheets_have_crisp_rounded_corners_in_dark_and_paper() {
 					accent.0,
 				);
 			} else {
-				assert_no_accent_along_bottom(&picture, featured, accent, &format!("{tag} Paper featured card"));
-				assert_no_accent_along_bottom(&picture, sheet_bounds, accent, &format!("{tag} Paper middle sheet"));
+				assert_no_accent_along_bottom(&picture, featured, accent, None, &format!("{tag} Paper featured card"));
+				assert_no_accent_along_bottom(&picture, sheet_bounds, accent, toast_band, &format!("{tag} Paper middle sheet"));
 			}
 		}
 	}
@@ -136,7 +128,7 @@ fn home_cards_and_ticked_done_card_have_crisp_rounded_corners_in_dark_and_paper(
 	] {
 		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Home);
 		if paper {
-			switch_to_paper(&mut cx, window);
+			apply_paper(&mut cx, window);
 		}
 		let picture = headless::picture(&mut cx, window, tag);
 		let (page_bg, viewport_h, sheet_card, featured_card, gap_card) = cx

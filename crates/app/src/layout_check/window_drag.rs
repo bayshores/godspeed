@@ -228,7 +228,7 @@ fn the_first_run_screen_keeps_a_strip_that_moves_the_window_with_nothing_under_i
 
 #[test]
 fn a_dialog_keeps_a_full_bar_drag_strip_that_moves_on_mouse_down_and_blocks_clicks_behind_it() {
-	for (width, expected_h) in [(1500., 48.), (900., 48.), (800., 96.)] {
+	for (width, expected_h) in [(1500., 48.), (900., 48.), (800., 48.)] {
 		let (mut cx, window, frame) = open(width, |_| views::with_data(clock::now_ms()), Place::Home);
 		settle(&mut cx, window);
 		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();

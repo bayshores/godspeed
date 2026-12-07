@@ -22,7 +22,7 @@ use crate::look::compose::is_short;
 use crate::motion::Travel;
 use crate::pages::lesson::{Answer, Asking, LessonPage, Waits};
 use crate::pages::lesson_state::BoxView;
-use crate::reading::{math_line, prompt_code_style};
+use crate::reading::math_line;
 use crate::writing::{TypedMath, WritingBox};
 use crate::look::fonts::display_face;
 
@@ -38,8 +38,8 @@ pub(crate) struct TurnParts<'a> {
 	pub(crate) space_color: Option<usize>,
 	pub(crate) view: BoxView,
 	pub(crate) writing: &'a Entity<WritingBox>,
-	/// Docked at the reading sheet's foot (`Some(folded)`), or `None` on its own full-height sheet.
-	pub(crate) docked: Option<bool>,
+	/// Whether the waiting question is currently folded into its compact disclosure bar.
+	pub(crate) folded: bool,
 	/// When what waits last changed.
 	pub(crate) changed: Option<crate::motion::moment::Moment>,
 	/// The width its content has.
@@ -51,7 +51,7 @@ pub(crate) struct TurnParts<'a> {
 }
 
 fn is_collapsed(parts: &TurnParts, asking: &Asking) -> bool {
-	parts.docked == Some(true) || (parts.view.busy && asking.sent.is_none())
+	parts.folded || (parts.view.busy && asking.sent.is_none())
 }
 
 /// What waits above the writing row, coming in as it changes: a question with its answer control.
@@ -61,11 +61,9 @@ pub(crate) fn above(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Opt
 	if is_collapsed(parts, asking) {
 		return Some(collapsed_question_bar(parts, asking, cx));
 	}
-	let fold = parts.docked.map(|_| {
-		let page = parts.page.clone();
-		let icon = PixelIcon::new(PixelGlyph::Chevron).rotate(90);
-		keys::icon("lesson", "fold", icon, "Fold the question", cx).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_fold))
-	});
+	let page = parts.page.clone();
+	let icon = PixelIcon::new(PixelGlyph::Chevron).rotate(90);
+	let fold = keys::icon("lesson", "fold", icon, "Fold the question", cx).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_fold));
 	let body = asking_parts(parts, asking, fold, window, cx);
 	if body.is_empty() {
 		return None;
@@ -111,9 +109,9 @@ fn collapsed_question_bar(parts: &TurnParts, asking: &Asking, cx: &App) -> AnyEl
 
 /// A waiting question: large `28px` Literata Light prompt + `.lh-kind`
 /// kind tag under it, its choices or drawn answer, and the `"Stuck?"` row.
-fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Option<Key>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Key, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
 	let tokens = &cx.look().tokens;
-	let big = asking.question.question.len() <= 140 && !asking.question.question.contains('\n') && !is_short(window);
+	let big = asking.question.question.len() <= 140 && !is_short(window);
 	let (q_size, q_line) = if big { (px(28.), px(36.)) } else { (px(22.), px(31.)) };
 	let q_ink = if asking.sent.is_some() { tokens.text.two } else { tokens.text.one };
 	let prompt = in_role(Role::Question, q_ink, cx)
@@ -124,11 +122,7 @@ fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Option<Key>, window: &
 		.text_size(q_size)
 		.line_height(q_line)
 		.font_weight(FontWeight::LIGHT)
-		.child(
-			math_line("lesson-question", asking.question.question.clone())
-				.style(prompt_code_style(cx))
-				.code_block_actions(|_, _, _| gpui_kit::div().into_any_element()),
-		)
+		.child(math_line("lesson-question", asking.question.question.clone()))
 		.test_support();
 	let kind_tag = asking.question.tag().map(|tag| Words::new(tag, Role::Count, tokens.text.two).named("lesson", "question-kind"));
 	let head_gap = if is_short(window) { px(6.) } else { px(10.) };
@@ -136,7 +130,7 @@ fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Option<Key>, window: &
 		.w_full()
 		.items_start()
 		.gap(head_gap)
-		.child(h_flex().w_full().items_start().gap(px(8.)).child(prompt).children(fold))
+		.child(h_flex().w_full().items_start().gap(px(8.)).child(prompt).child(fold))
 		.children(kind_tag)
 		.into_any_element();
 	let control = if asking.question.is_choice() {

@@ -1,14 +1,13 @@
-//! Code in the teacher's text as the Tauri app draws it. A fenced block numbers its lines: numbers
-//! at the code's size in the muted ink at half strength, right-aligned in a 24 px column that ends 16 px
-//! before the code, and its long lines scroll sideways, numbers and all. Inline code lies on the
-//! tone with 6 px of room on either side and one 2 px step cut from each corner.
+//! Code in the teacher's text: fenced blocks number each logical line in a 24 px right-aligned
+//! column ending 16 px before the code, and soft-wrap long lines cleanly inside the block while
+//! keeping every subsequent line number aligned with its logical line. Inline code lies on the tone
+//! with 6 px of room on either side and one 2 px step cut from each corner.
 //!
 //! GPUI Kit's code block has no gutter, so the block keeps the column's room in its left padding,
-//! and a canvas in the block's corner (where the Copy key sits) paints the numbers. The block
-//! scrolls in the Kit's scroll mode, which keeps that corner still; the canvas reads the block's
-//! box and its scroll from the scroll handle the Kit keeps for the block. The Kit takes one style
-//! for every block of a passage, so the room is there while any block of the passage shows
-//! numbers.
+//! and a canvas in the block's corner (where the Copy key sits) paints the numbers. Keeping
+//! `overflow.y = Scroll` keeps the Kit's scroll wrapper active so the canvas reads the block's
+//! exact painted bounds from `codeblock-scroll` and shapes each logical line at the same wrap
+//! width GPUI's `StyledText` uses.
 
 use gpui_kit::base::Theme as BaseTheme;
 use gpui_kit::base::text::CodeBlock;
@@ -40,14 +39,13 @@ fn code_size(cx: &App) -> Pixels {
 	cx.look().tokens.type_.small.size
 }
 
-/// The code block's look on top of `block`: unwrapped lines that scroll sideways, its type at
-/// the code size, and the numbers' room when `numbered`.
+/// The code block's look on top of `block`: soft-wrapped lines inside the reading column, its type
+/// at the code size, and the numbers' room when `numbered`.
 pub(super) fn block_style(block: StyleRefinement, numbered: bool, cx: &App) -> StyleRefinement {
 	let left = if numbered { SIDE + COLUMN + GAP } else { SIDE };
-	// A row lets the code be as wide as its longest line, so the block has that much to scroll.
-	let mut block = block.flex().whitespace_nowrap().pt(px(TOP)).pl(px(left)).pr(px(SIDE)).text_size(code_size(cx)).line_height(relative(LEADING));
-	// Scrolling on both axes puts the block in the Kit's scroll mode; it is never taller than its code.
-	block.overflow.x = Some(Overflow::Scroll);
+	let mut block = block.pt(px(TOP)).pl(px(left)).pr(px(SIDE)).text_size(code_size(cx)).line_height(relative(LEADING));
+	// Vertical scroll mode keeps the Kit's `codeblock-scroll` wrapper active (exposing block bounds
+	// for line numbers and pinning the Copy key) while allowing long lines to wrap within `w_full`.
 	block.overflow.y = Some(Overflow::Scroll);
 	block
 }
@@ -94,16 +92,24 @@ pub(super) fn numbers(block: &CodeBlock, window: &mut Window, cx: &mut App) -> O
 	let face = font(BaseTheme::global(cx).tokens.typography.mono.clone());
 	let paint = move |_, (), window: &mut Window, cx: &mut App| {
 		let (bounds, offset) = (scroll.bounds(), scroll.offset());
-		let leading = size * LEADING;
+		if bounds.size.width <= px(0.) {
+			return;
+		}
+		let leading = window.pixel_snap(size * LEADING);
+		let wrap_width = (bounds.size.width - px(SIDE + COLUMN + GAP + SIDE)).max(px(1.));
+		let code_run = TextRun { len: code.len(), font: face.clone(), color: ink, background_color: None, underline: None, strikethrough: None };
+		let wrapped = window.text_system().shape_text(code.clone(), size, &[code_run], Some(wrap_width), None).ok();
 		window.with_content_mask(Some(ContentMask { bounds }), |window| {
+			let mut y = px(TOP);
 			for at in 0..code.split('\n').count() {
 				let number: SharedString = (first + at).to_string().into();
 				let run = TextRun { len: number.len(), font: face.clone(), color: ink, background_color: None, underline: None, strikethrough: None };
 				let shaped = window.text_system().shape_line(number, size, &[run], None);
-				let origin = bounds.origin + offset + point(px(SIDE), px(TOP) + leading * at as f32);
+				let origin = bounds.origin + offset + point(px(SIDE), y);
 				if let Err(err) = shaped.paint(origin, leading, TextAlign::Right, Some(px(COLUMN)), window, cx) {
 					eprintln!("[reading] a code line's number could not be drawn: {err:?}");
 				}
+				y += wrapped.as_ref().and_then(|lines| lines.get(at)).map_or(leading, |line| line.size(leading).height);
 			}
 		});
 	};

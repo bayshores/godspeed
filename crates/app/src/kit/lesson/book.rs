@@ -1,9 +1,7 @@
-//! The lesson's sheets: their widths, the motion between layouts (`240ms` slide, `220ms` rise), the
-//! reading column's one scroll, and the turn panel over the writing row.
+//! The lesson's reading column scroll, block rendering, and turn panel over the writing row.
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
@@ -16,18 +14,14 @@ use super::record::{answered, aside, concluded, filed_card, plate, step_block, t
 use super::seen::LessonSeen;
 use super::turn::{TurnParts, above, stuck};
 use super::wait::{WaitShow, wait_block};
-use crate::derive::lesson_layout::{SHEETS_GAP, problem_card_w};
 use crate::kit::corner_room;
 use crate::kit::cull::{BlockHeightCache, ViewportBand, ViewportSlot, plan_viewport};
 use crate::kit::demo_card::demo_block;
-use crate::kit::{reg, reg_fills};
+use crate::kit::reg;
 use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades, with_edge_fades_past};
 use crate::kit::words::{Role, in_role};
 use crate::look::ActiveLook as _;
 use crate::look::compose::is_short;
-use crate::look::moves::{Curve, Move};
-use crate::motion::Travel;
-use crate::motion::moment::Moment;
 use crate::pages::lesson::{Block, LessonModel, LessonPage};
 
 pub(crate) const MEASURE: f32 = 760.;
@@ -35,120 +29,6 @@ const STEPS_APART: f32 = 40.;
 pub(super) const BLOCKS_APART: f32 = 20.;
 /// What waits over the writing row keeps at least this much of itself in sight.
 const ASKED_MIN_H: f32 = 120.;
-
-/// Widest the lesson's sheets run together (`--lh-page-w`).
-pub(crate) const PAIR_MAX_W: f32 = 1460.;
-/// The turn's sheet beside the reading sheet, at its narrowest and widest.
-const TURN_MIN_W: f32 = 420.;
-const TURN_MAX_W: f32 = 640.;
-/// Horizontal slide duration for opening/shutting the book and sliding a problem in.
-pub(crate) const SLIDE_MS: u64 = 240;
-/// The turn's sheet rises after the slide, or sinks before it.
-pub(crate) const RISE_MS: u64 = 220;
-
-/// The side sheets' widths for the lesson's room.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct BookGeometry {
-	/// The width the sheets share, gaps included.
-	pub(crate) pair_w: f32,
-	/// The turn's sheet beside the reading sheet while an unfolded question waits.
-	pub(crate) turn_w: f32,
-	/// The problem card left of the conversation sheet.
-	pub(crate) card_w: f32,
-}
-
-/// The sheets' widths for a room `room_w` wide with `side` empty on each side; a printed problem
-/// page takes the widest card.
-pub(crate) fn book_geometry(room_w: f32, side: f32, printed_page: bool) -> BookGeometry {
-	let pair_w = (room_w - 2. * side).clamp(320., PAIR_MAX_W);
-	let avail = (pair_w - SHEETS_GAP).max(320.);
-	let turn_w = (avail * 0.45).round().clamp(TURN_MIN_W, TURN_MAX_W).min(avail);
-	BookGeometry { pair_w, turn_w, card_w: problem_card_w(pair_w, printed_page) }
-}
-
-/// Which wide layout the lesson is currently in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BookMode {
-	/// Single-column / shut book: centered reading column with writing row pinned beneath.
-	Shut,
-	/// Wide open book: reading left sheet + full-height Your turn right sheet.
-	OpenBook,
-	/// Wide homework split: open problem card on the left, conversation sheet on the right.
-	LeftSplit,
-}
-
-/// Persisted transition anchor across renders of one lesson window.
-#[derive(Clone, Copy, Debug)]
-struct LayoutTrack {
-	mode: BookMode,
-	prev_mode: BookMode,
-	room_bucket: i32,
-	changed: Option<Moment>,
-}
-
-/// Sampled progress (`0.0..=1.0`) for open-book / shut-book and left-split motion this frame.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct BookMotion {
-	/// Horizontal slide progress (`240ms` ease-out).
-	pub(crate) slide: f32,
-	/// Right-page vertical rise progress (`220ms` ease-out after `240ms` slide).
-	pub(crate) rise: f32,
-	/// The problem card's slide-in progress (`240ms` ease-out).
-	pub(crate) left_slide: f32,
-	/// Previous layout before the active transition (equals current mode once settled).
-	pub(crate) from: BookMode,
-}
-
-impl BookMotion {
-	pub(crate) const SETTLED: BookMotion = BookMotion { slide: 1., rise: 1., left_slide: 1., from: BookMode::Shut };
-}
-
-/// Tracks layout mode transitions for the lesson room and returns eased motion factors.
-/// Resizing the window snaps immediately (no slide), and `cx.reduce_motion()` completes at once.
-pub(crate) fn book_motion(mode: BookMode, room_w: f32, window: &mut Window, cx: &mut App) -> BookMotion {
-	let bucket = room_w.round() as i32;
-	let track = window.use_keyed_state("lesson:book-transition", cx, |_, _| LayoutTrack { mode, prev_mode: mode, room_bucket: bucket, changed: None });
-	let current = *track.read(cx);
-	let updated = if current.room_bucket != bucket {
-		// Window resize lays out immediately with no slide.
-		LayoutTrack { mode, prev_mode: mode, room_bucket: bucket, changed: None }
-	} else if current.mode != mode {
-		LayoutTrack { mode, prev_mode: current.mode, room_bucket: bucket, changed: Some(Moment::now(cx)) }
-	} else {
-		current
-	};
-	if updated.mode != current.mode || updated.room_bucket != current.room_bucket {
-		track.update(cx, |slot, _| *slot = updated);
-	}
-	let Some(moment) = updated.changed else {
-		return BookMotion { from: mode, ..BookMotion::SETTLED };
-	};
-	if cx.reduce_motion() {
-		return BookMotion { from: mode, ..BookMotion::SETTLED };
-	}
-	let slide_mv = Move::ms(SLIDE_MS, Curve::EASE_OUT);
-	let rise_mv = Move::ms(RISE_MS, Curve::EASE_OUT);
-	match (updated.prev_mode, mode) {
-		(BookMode::Shut, BookMode::OpenBook) => {
-			let slide = moment.at(slide_mv, Duration::ZERO, Travel::Place, window, cx);
-			let rise = moment.at(rise_mv, Duration::from_millis(SLIDE_MS), Travel::Place, window, cx);
-			BookMotion { slide, rise, left_slide: 1., from: updated.prev_mode }
-		}
-		(BookMode::OpenBook, BookMode::Shut) => {
-			let rise = moment.at(rise_mv, Duration::ZERO, Travel::Place, window, cx);
-			let slide = moment.at(slide_mv, Duration::from_millis(RISE_MS), Travel::Place, window, cx);
-			BookMotion { slide, rise, left_slide: 1., from: updated.prev_mode }
-		}
-		(_, BookMode::LeftSplit) => {
-			let left_slide = moment.at(slide_mv, Duration::ZERO, Travel::Place, window, cx);
-			BookMotion { slide: left_slide, rise: 1., left_slide, from: updated.prev_mode }
-		}
-		_ => {
-			let slide = moment.at(slide_mv, Duration::ZERO, Travel::Place, window, cx);
-			BookMotion { slide, rise: 1., left_slide: 1., from: updated.prev_mode }
-		}
-	}
-}
 
 /// The reading column's scroll, the conversation's one, on a sheet: its scrollbar lies in the
 /// sheet's right padding. Scrolling up from the end marks the page `scrolled_up`. While the page
@@ -217,56 +97,19 @@ pub(crate) fn asked_floor(scroll: &ScrollHandle) -> Pixels {
 }
 
 /// Your turn on its sheet: what waits over the writing row, scrolling there (a waiting question,
-/// with its "Stuck?" row pinned under it), then the row. When `fill_sheet` is true (dedicated
-/// right sheet in wide 2-column mode), the question starts cleanly near the top aligned with the
-/// left reading column while `Stuck?` and the writing row anchor at the sheet's foot; when false
-/// (docked in single-column mode), what waits shrinks to fit inside its cap.
-pub(crate) fn turn_panel(parts: &TurnParts, fill_sheet: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+/// with its "Stuck?" row pinned under it), then the row. What waits gives way first when the sheet
+/// is short; the row keeps its height.
+pub(crate) fn turn_panel(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let above = above(parts, window, cx);
 	let stuck = stuck(parts, cx);
 	let foot = foot(parts, window, cx);
 	let sheet = cx.look().tokens.surface.sheet;
-	let centered = |content: AnyElement| {
-		if fill_sheet { content } else { div().w_full().max_w(px(MEASURE)).mx_auto().child(content).into_any_element() }
-	};
 	let above = above.map(|above| {
-		let inner = if fill_sheet { div().w_full().pt(px(12.)).child(above).into_any_element() } else { centered(above) };
-		let region = div()
-			.id(reg("scroll:lesson:turn"))
-			.w_full()
-			.min_h_0()
-			.when(fill_sheet, |el| el.flex_1())
-			.when(!fill_sheet, |el| el.flex_shrink(1.))
-			.overflow_y_scroll()
-			.track_scroll(parts.scroll)
-			.child(inner)
-			.test_support();
-		let faded = with_edge_fades(region, parts.scroll, sheet).mr(px(-SCROLL_GUTTER));
-		if fill_sheet {
-			faded.flex_1().min_h_0()
-		} else {
-			faded.flex_shrink(1.).min_h(asked_floor(parts.scroll))
-		}
+		let region = div().id(reg("scroll:lesson:turn")).w_full().min_h_0().flex_shrink(1.).overflow_y_scroll().track_scroll(parts.scroll).child(above).test_support();
+		with_edge_fades(region, parts.scroll, sheet).flex_shrink(1.).min_h(asked_floor(parts.scroll)).mr(px(-SCROLL_GUTTER))
 	});
-	let stuck = stuck.map(&centered);
-	let foot = centered(foot);
-	let gap = if !fill_sheet || is_short(window) { px(12.) } else { px(20.) };
-	let turn_id = if fill_sheet {
-		reg_fills("lesson:turn", "pins Stuck and the writing row at the turn sheet's foot below the waiting question")
-	} else {
-		reg("lesson:turn")
-	};
-	v_flex()
-		.id(turn_id)
-		.w_full()
-		.when(fill_sheet, |el| el.h_full())
-		.min_h_0()
-		.gap(gap)
-		.children(above)
-		.children(stuck)
-		.child(foot)
-		.test_support()
-		.into_any_element()
+	let gap = if is_short(window) { px(12.) } else { px(20.) };
+	v_flex().id(reg("lesson:turn")).w_full().min_h_0().gap(gap).children(above).children(stuck).child(foot).test_support().into_any_element()
 }
 
 /// Culling threshold for long lesson reading columns; short lessons render all blocks directly.
@@ -334,7 +177,7 @@ fn wrap_measured_block(built: AnyElement, at: usize, cache: Rc<RefCell<BlockHeig
 }
 
 /// The blocks of the lesson, then the wait while the teacher works.
-pub(crate) fn reading_column(model: &LessonModel, seen: &LessonSeen, (_space_color, color): (Option<usize>, Hsla), show_reading_paper: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+pub(crate) fn reading_column(model: &LessonModel, seen: &LessonSeen, color: Hsla, show_reading_paper: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
 	let labeled_steps = seen.blocks.iter().filter(|b| matches!(b, Block::Passage { label: Some(_), .. })).count() + usize::from(seen.work.as_ref().and_then(|w| w.number).is_some());
 	let show_step_heads = labeled_steps > 1;
 	let visible_indices: Vec<usize> = seen
@@ -396,19 +239,4 @@ pub(crate) fn reading_column(model: &LessonModel, seen: &LessonSeen, (_space_col
 	let notes_strip = end_notes_block(&model.page, seen.end_notes.as_ref(), seen.end_notes_arrived, color, window, cx);
 	items.push(div().w_full().max_w(px(MEASURE)).child(notes_strip).into_any_element());
 	items
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn book_geometry_sizes_the_turn_and_problem_sheets() {
-		let mid = book_geometry(1072., 12., false);
-		assert_eq!((mid.pair_w, mid.turn_w, mid.card_w), (1048., 464., 377.));
-		let wide = book_geometry(1412., 12., false);
-		assert_eq!((wide.pair_w, wide.turn_w, wide.card_w), (1388., 617., 500.));
-		let vwide = book_geometry(2172., 12., true);
-		assert_eq!((vwide.pair_w, vwide.turn_w, vwide.card_w), (1460., 640., 520.));
-	}
 }

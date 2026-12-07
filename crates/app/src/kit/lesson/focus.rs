@@ -41,9 +41,9 @@ pub(crate) fn focus_over(
 	};
 	let close = Rc::new(close);
 	let on_key = close.clone();
-	let close_key = Key::new(ctl(shows.name, "close"), KeyKind::Quiet)
+	let close_key = Key::new(ctl(shows.name, "close"), KeyKind::Plain)
 		.h(small_key)
-		.px(px(10.))
+		.px(px(12.))
 		.gap(px(6.))
 		.child(PixelIcon::new(PixelGlyph::Close).color(muted))
 		.child(Words::new("Close", Role::Key, ink))
@@ -57,7 +57,7 @@ pub(crate) fn focus_over(
 		.flex_col()
 		.p(px(PAD))
 		.gap(px(HEAD_GAP))
-		.bg(fill.opacity(0.95))
+		.bg(fill)
 		.opacity(shown)
 		.occlude()
 		.track_focus(&open.keys())

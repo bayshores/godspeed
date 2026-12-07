@@ -44,7 +44,8 @@ pub(super) struct Found {
 
 fn clips_region(id: &ElementId) -> bool {
 	let ElementId::Name(name) = id else { return false };
-	["reg:scroll:", "reg:pan:", "reg:sideways:", "reg:clip:", "glide:"].iter().any(|kind| name.starts_with(kind)) || region_base(name) == "reg:activity"
+	["reg:scroll:", "reg:pan:", "reg:sideways:", "reg:clip:", "glide:"].iter().any(|kind| name.starts_with(kind))
+		|| matches!(region_base(name), "reg:activity" | "reg:space-strip")
 }
 
 impl Found {
@@ -62,9 +63,11 @@ impl Found {
 				let path = element.path().to_vec();
 				let shown = clipping.iter().filter(|region| path.len() > region.path().len() && path.starts_with(region.path())).fold(element.bounds(), |shown, region| shown.intersect(&region.bounds()));
 				// A pan surface or horizontal scroll strip moves what it holds, so only its shown part counts.
-				let clipped_move = around
-					.iter()
-					.any(|id| matches!(id, ElementId::Name(name) if name.starts_with("glide:") || name.starts_with("reg:pan:") || name.starts_with("reg:sideways:")) || is_region(id, "reg:activity"));
+				let clipped_move = around.iter().any(|id| {
+					matches!(id, ElementId::Name(name) if name.starts_with("glide:") || name.starts_with("reg:pan:") || name.starts_with("reg:sideways:"))
+						|| is_region(id, "reg:activity")
+						|| is_region(id, "reg:space-strip")
+				});
 				let disabled = element.disabled() == Some(true);
 				let has_a11y_role = element.role().is_some() || a11y_paths.iter().any(|p| p.len() > path.len() && p.starts_with(&path));
 				let in_slider = slider_paths.iter().any(|slider| path.len() > slider.len() && path.starts_with(slider));

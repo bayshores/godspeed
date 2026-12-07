@@ -19,6 +19,7 @@ use crate::kit::corner_room;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::meters::status_color;
+use crate::kit::scroll_edges::with_edge_fades;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::OnPress;
@@ -130,14 +131,15 @@ pub(crate) fn right_column(spec: RightColumnSpec<'_>, window: &mut Window, cx: &
 		.child(corner_room::foot(cx));
 
 	if spec.scrollable {
-		div()
+		let page_bg = cx.look().tokens.surface.page;
+		let scroller = div()
 			.id(reg(&format!("scroll:ow-{}-right", spec.page)))
 			.size_full()
 			.overflow_y_scroll()
 			.track_scroll(spec.scroll)
 			.child(body)
-			.test_support()
-			.into_any_element()
+			.test_support();
+		with_edge_fades(scroller, spec.scroll, page_bg).size_full().into_any_element()
 	} else {
 		body.into_any_element()
 	}

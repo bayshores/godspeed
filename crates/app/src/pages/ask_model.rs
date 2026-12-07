@@ -74,7 +74,11 @@ impl AskModel {
 		let spaces = data.spaces.ready().map(Vec::as_slice).unwrap_or(&[]);
 		let deadlines = data.deadlines.ready().map(|d| d.open.as_slice()).unwrap_or(&[]);
 		let open = open_refs(data);
-		let space = new_chat_space(page.space.as_ref(), active_space, &open).cloned();
+		let space = if page.chat_id.is_some() {
+			page.active_chat_space_id().and_then(|id| open.iter().find(|s| s.id == id)).cloned()
+		} else {
+			new_chat_space(page.space.as_ref(), active_space, &open).cloned()
+		};
 		let space_id = space.as_ref().map(|space| &space.id);
 		let space_files = space_id.and_then(|id| data.progress.get(id)).and_then(|r| r.ready()).map_or(0, |p| p.files);
 		let facts = IdeaFacts::from_feed(spaces, space_id, space_files, deadlines, page.notes_folder);

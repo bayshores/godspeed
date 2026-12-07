@@ -300,29 +300,28 @@ fn steps_row(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mu
 		}
 		return div().w_full().min_w_0().px(px(8.)).py(px(4.)).child(box_el).into_any_element();
 	}
-	// Folded, the steps run across the row from the left edge as clear rounded segments, followed
-	// by the current step's name and step count.
+	// Folded, the steps run across the row as blocks, the current step's name and the count after them.
 	let tokens = &cx.look().tokens;
 	let segments = at.steps.iter().enumerate().map(|(step, name)| {
 		let tip = name.to_string();
-		div().id(("plan-segment", step)).flex_1().min_w(px(4.)).h(px(7.)).rounded(px(3.)).bg(step_tone(at, step, color, tokens)).tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+		div().id(("plan-segment", step)).flex_1().min_w_0().h(px(6.)).rounded(px(3.)).bg(step_tone(at, step, color, tokens)).tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 	});
 	// With every step done, the last one keeps its name in the row.
 	let active_index = at.current.or(at.done.checked_sub(1)).unwrap_or(0);
-	let name = at.steps.get(active_index).map(|name| div().max_w(relative(0.38)).min_w_0().flex().child(Words::new(name.clone(), Role::Ui, muted).upright().named("lesson", "plan-current").cut()));
+	let name = at.steps.get(active_index).map(|name| div().max_w(relative(0.45)).min_w_0().flex().child(Words::new(name.clone(), Role::Ui, muted).upright().named("lesson", "plan-current").cut()));
 	let count = Words::new(format!("Step {} of {}", active_index + 1, at.steps.len()), Role::Count, muted).named("lesson", "plan-count");
 	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(muted);
 	let content = h_flex()
 		.w_full()
 		.min_w_0()
-		.gap(px(14.))
+		.gap(px(16.))
 		.items_center()
-		.child(h_flex().flex_1().min_w(px(64.)).gap(px(5.)).children(segments))
+		.child(h_flex().flex_1().min_w_0().gap(px(4.)).children(segments))
 		.children(name)
 		.child(div().flex_none().child(count))
 		.when(at.folds, |row| row.child(chevron));
 	let fill = lit.map_or(gpui_kit::transparent_black(), |(_, share)| selected.opacity(share));
-	div().w_full().min_w_0().px(px(4.)).py(px(4.)).rounded(radius_row).bg(fill).child(content).into_any_element()
+	div().w_full().min_w_0().px(px(8.)).py(px(4.)).rounded(radius_row).bg(fill).child(content).into_any_element()
 }
 
 /// A problem list's row: folded, one segment per problem
@@ -385,7 +384,7 @@ fn problem_row(page: &Entity<LessonPage>, problems: ProblemsAt<'_>, at: PlanAt<'
 	}
 	let segments = problems.list.iter().enumerate().map(|(at, p)| {
 		let tip = p.title.to_string();
-		div().id(("problem-segment", at)).py(px(6.)).child(div().w(px(24.)).h(px(7.)).rounded(px(3.)).bg(tone(p))).tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+		div().id(("problem-segment", at)).py(px(6.)).child(div().w(px(24.)).h(px(8.)).bg(tone(p))).tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 	});
 	// The problem being worked on, else the next one to do; with all done, the count.
 	let line: AnyElement = match problems.list.iter().find(|p| current(p)).or_else(|| next_problem(problems.list)) {
@@ -411,5 +410,5 @@ fn problem_row(page: &Entity<LessonPage>, problems: ProblemsAt<'_>, at: PlanAt<'
 		.child(line)
 		.child(div().flex_1())
 		.when(at.folds, |row| row.child(chevron));
-	Some(div().w_full().min_w_0().px(px(4.)).py(px(4.)).child(content).into_any_element())
+	Some(div().w_full().min_w_0().px(px(8.)).py(px(4.)).child(content).into_any_element())
 }

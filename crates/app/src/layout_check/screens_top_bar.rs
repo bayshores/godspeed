@@ -327,7 +327,7 @@ fn top_bar_stays_at_one_scale_across_zoom_steps() {
 #[test]
 fn space_tab_more_and_zoom_chip_work_from_the_top_bar() {
 	let now = clock::now_ms();
-	for (width, expected_h, pic) in [(1440., 48., "shell-top-bar-1440"), (900., 48., "shell-top-bar-900"), (640., 96., "shell-top-bar-640")] {
+	for (width, expected_h, pic) in [(1440., 48., "shell-top-bar-1440"), (900., 48., "shell-top-bar-900"), (640., 48., "shell-top-bar-640")] {
 		let (mut cx, window, _) = open(width, move |_| two_full(now), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 		settle(&mut cx, window);
 		let (bar_bounds, _) = bar_boxes(&mut cx, window);

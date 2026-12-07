@@ -14,11 +14,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::base::ElementExt as _;
-use gpui_kit::base::Interpolate as _;
 use gpui_kit::base::Selectable;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, ElementId, Hsla, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Bounds, ElementId, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::frame::go_to;
 use crate::frame::window::drags;
@@ -35,7 +34,7 @@ use crate::motion::fill::{MarkerGeometry, lit_marker_element};
 use crate::motion::moment::Moment;
 use crate::pages::{Place, SpacePage};
 use menus::{app_menu, file_tree_word, noise_word, page_actions, plus_tab, space_files_word, zoom_word};
-use tabs::{SpaceTabCfg, active_crumb, space_tab_render, top_tab};
+use tabs::{SpaceTabCfg, TabInkTransition, active_crumb, space_tab_render, top_tab};
 use window_keys::window_keys;
 
 /// Left gutter reserved for macOS traffic lights inside the 48 px top bar (`--lh-lights: 92px`).
@@ -44,10 +43,7 @@ const TRAFFIC_GUTTER: f32 = 92.;
 #[cfg(not(target_os = "macos"))]
 const TRAFFIC_GUTTER: f32 = 8.;
 
-/// Delay before a newly lit tab flips its ink so text switches as the sliding block arrives.
-const INK_FLIP_DELAY: Duration = Duration::from_millis(110);
-
-/// Tracks the last seen key and when it changed so bar actions, zoom, crumb and tab ink animate.
+/// Tracks the last seen key and when it changed so bar actions and crumb animate.
 struct KeyClock {
 	key: SharedString,
 	changed: Option<Moment>,
@@ -158,6 +154,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 	let viewport = window.viewport_size().width;
 	let narrow = viewport < px(BAR_TWO_LINE_AT);
 	let two_lines = narrow && has_wide_bar_actions(parts, cx);
+	crate::kit::dialog::set_top_bar_two_lines(two_lines, cx);
 	let compact = !two_lines && viewport < px(1080.);
 	let (bar_bg, row_h, narrow_h) = {
 		let tokens = &cx.look().tokens;
@@ -300,26 +297,6 @@ fn traffic_gutter() -> AnyElement {
 	div().flex_none().w(px(TRAFFIC_GUTTER)).h_full().into_any_element()
 }
 
-/// Computes the delayed ink flip color (`110 ms` delay) for the currently lit tab so text flips
-/// cleanly as the sliding `.lh-lit-marker` arrives.
-fn lit_ink_color(lit_key: SharedString, target_ink: Hsla, window: &mut Window, cx: &mut App) -> Hsla {
-	let bar_ink = cx.look().tokens.bar.ink;
-	let clock = window.use_keyed_state(ElementId::Name("bar-lit-ink".into()), cx, |_, _| KeyClock { key: lit_key.clone(), changed: None });
-	if clock.read(cx).key != lit_key {
-		clock.update(cx, |state, cx| {
-			state.key = lit_key;
-			state.changed = Some(Moment::now(cx));
-		});
-	}
-	match clock.read(cx).changed {
-		Some(at) => {
-			let t = at.at(cx.look().moves.hover.enter, INK_FLIP_DELAY, Travel::Tone, window, cx);
-			bar_ink.interpolate(&target_ink, t)
-		}
-		None => target_ink,
-	}
-}
-
 /// `[Home] [Space tabs…] [+] [drag spacer]` with one sliding `.lh-lit-marker` behind all tabs
 /// and 24 px Bayer dither masks on clipped ends of the scrollable space strip.
 fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f32, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -340,7 +317,7 @@ fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f3
 			(tokens.surface.bar, SharedString::from("none"), tokens.bar.ink)
 		}
 	};
-	let lit_ink = lit_ink_color(lit_key.clone(), lit_target_ink, window, cx);
+	let tab_ink = TabInkTransition::compute(lit_key.clone(), lit_target_ink, window, cx);
 
 	// Track every tab's painted bounds by key so frame 0 of any tab switch immediately targets the
 	// incoming tab's exact rectangle and slides bounds + color in lockstep (never painting the old
@@ -367,9 +344,10 @@ fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f3
 	let space_has_crumb = lit_space.is_some() && matches!(parts.head, Head::Lesson { .. } | Head::Talk { .. });
 	let has_session_crumb = home_has_crumb || space_has_crumb;
 	let home_min_w = home_has_crumb.then(|| if compact { px(116.) } else { px(180.) });
+	let (home_ink, _) = tab_ink.for_tab("home");
 	let home_el = if home_has_crumb {
 		let page_bg = cx.look().tokens.surface.page;
-		let tab = top_tab(("home", "Home"), (true, has_marker), (lit_ink, tab_px), go_to(&parts.frame, Place::Home, window), cx);
+		let tab = top_tab(("home", "Home"), (true, has_marker), (home_ink, tab_px), go_to(&parts.frame, Place::Home, window), cx);
 		let crumb = active_crumb(parts, (lit_target_ink, page_bg), crumb_op, compact, window, cx);
 		h_flex()
 			.h_full()
@@ -382,28 +360,31 @@ fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f3
 			.children(crumb)
 			.into_any_element()
 	} else {
-		top_tab(("home", "Home"), (home_lit, has_marker), (lit_ink, tab_px), go_to(&parts.frame, Place::Home, window), cx)
+		top_tab(("home", "Home"), (home_lit, has_marker), (home_ink, tab_px), go_to(&parts.frame, Place::Home, window), cx)
 	};
 	let home = wrap_lit_measure(SharedString::from("home"), home_lit || home_has_crumb, home_has_crumb, home_min_w, (&geom, &tab_bounds), home_el);
 
 	let room = window.use_keyed_state(ElementId::Name("top-bar:strip-room".into()), cx, |_, _| Rc::new(Cell::new(StripRoom::default()))).read(cx).clone();
 	let lit_max = room.get().lit_max();
+	let viewport = window.viewport_size().width;
 	let spaces: Vec<AnyElement> = parts
 		.spaces
 		.iter()
 		.map(|space| {
+			let tab_key = SharedString::from(format!("space:{}", space.id));
 			let lit = lit_space == Some(space.id.as_ref());
-			let ink = if lit { lit_ink } else { cx.look().tokens.bar.ink };
+			let (ink, covered) = tab_ink.for_tab(tab_key.as_ref());
 			let max_w = if compact && has_session_crumb {
 				if lit { px(180.) } else { px(132.) }
 			} else if compact {
 				if lit { px(200.) } else { px(160.) }
 			} else {
-				px(320.)
+				px(460.)
 			};
-			let square_only = two_lines && !lit && parts.spaces.len() > 3;
-			let cfg = SpaceTabCfg { lit, has_marker, ink, crumb_op, max_w, lit_max, compact, square_only, quiet_tags: has_session_crumb };
-			wrap_lit_measure(SharedString::from(format!("space:{}", space.id)), lit, !lit, None, (&geom, &tab_bounds), space_tab_render(parts, space, cfg, window, cx))
+			let square_only = !lit && ((two_lines && parts.spaces.len() > 3) || (viewport < px(720.) && parts.spaces.len() >= 3));
+			let unlit_min = (!lit && !square_only).then(|| px(if compact { 72. } else { 96. }));
+			let cfg = SpaceTabCfg { lit, has_marker, ink, covered, crumb_op, max_w, min_w: unlit_min, lit_max, compact, square_only, quiet_tags: has_session_crumb };
+			wrap_lit_measure(tab_key, lit, !lit, unlit_min, (&geom, &tab_bounds), space_tab_render(parts, space, cfg, window, cx))
 		})
 		.collect();
 
@@ -429,6 +410,8 @@ fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f3
 		.into_any_element()
 }
 
+type TabBoundsMap = Rc<RefCell<HashMap<SharedString, Bounds<Pixels>>>>;
+
 /// Keeps every tab's ancestor element-ID path identical across lit/unlit switches so switching
 /// tabs never resets the tab Key's pointer state, keyboard focus, or hover fill transition, and
 /// records every tab's bounds so frame 0 of any switch targets the incoming tab immediately.
@@ -437,7 +420,7 @@ fn wrap_lit_measure(
 	lit: bool,
 	shrinkable: bool,
 	min_w: Option<Pixels>,
-	(geom, tab_bounds): (&Rc<Cell<MarkerGeometry>>, &Rc<RefCell<HashMap<SharedString, Bounds<Pixels>>>>),
+	(geom, tab_bounds): (&Rc<Cell<MarkerGeometry>>, &TabBoundsMap),
 	child: AnyElement,
 ) -> AnyElement {
 	let mut holder = div().relative().h_full().flex().items_center().child(child);

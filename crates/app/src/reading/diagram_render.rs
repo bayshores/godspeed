@@ -48,7 +48,7 @@ impl DiagramPalette {
 			text_one: to_rgb(tokens.text.one),
 			text_two: to_rgb(tokens.text.two),
 			text_three: to_rgb(tokens.text.three),
-			accent: to_rgb(tokens.spaces[0].fill),
+			accent: to_rgb(crate::look::derive_theme::readable_on(tokens.spaces[0].spot, tokens.surface.well)),
 			is_dark: luma < 0.5,
 		}
 	}

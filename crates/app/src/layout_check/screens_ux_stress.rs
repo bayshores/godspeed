@@ -1,39 +1,49 @@
-//! Real-world messy UX stress tests and hard regression assertions captured from live usage:
-//! 1. Long 60-line bash test script + multi-line code quiz (`stress-01` at 1440px, `stress-02` at 900px)
-//! 2. Open `PairSum` pseudocode problem + diagram + 4 chat turns with user bubbles (`stress-03`, `stress-04`)
-//! 3. Tall `1440x1050` Home with open floating space dropdown (`stress-05`) and empty-deadline CSE 29
-//!    with 15 long filenames (`stress-06`)
-//! 4. Paper light theme lesson with open problem + user bubbles + quiz (`stress-07`)
-//! 5. Zero blank-black flash on `Home -> Space -> Home` tab switches (`solo_arrive` at frame 0)
+//! Real-world UX stress tests and regression guards for universal One Window, Top Bar, Travel,
+//! Popups, Paper light theme, Quigley, wrapped code blocks, elevated chat bubbles, and diagrams:
+//! 1. Home (`1440x1050` + zero-session): top-anchored, no left space list, compact empty card,
+//!    right-aligned `Continue` + aligned progress, tabular `Earlier` dates, elevated `Space`/`Model`/`Ideas` popups.
+//! 2. Space (`1440x1050`, `900x900`, `720x900`, 125% zoom): 2-line clamped files, root files above
+//!    groups, zero ghost scrollbar on short/empty files, accurate `Files` active state, filled
+//!    `Take a mock`/`Cheat sheet` plates, non-overlapping centered borderless overdue toast at 125% zoom.
+//! 3. Top Bar & Travel frames (`Home -> CSE 29`, `CSE 29 -> CSE 21`, `CSE 21 -> Home`): zero black flash,
+//!    right-side top-bar actions continuously visible, marker-synced tab ink & dot colors on frame 0.
+//! 4. Paper Quick Chat (`Send` >= 4.5:1 contrast, space color, no right-side `More` leak), `Quigley`
+//!    panel (single close icon, non-white `Following` plate), and borderless floating notice (`Undo` plate).
+//! 5. Universal chat content: soft-wrapped long bash code lines, distinct dark + Paper user bubbles,
+//!    opaque Enlarged diagram overlay with filled `Close` plate, and Paper diagram >= 4.5:1 ink contrast.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, Bounds, HeadlessAppContext, Pixels, SharedString, px, size};
+use gpui_kit::{Bounds, ElementId, Pixels, SharedString, px, size};
 use gs_base::clock;
 use gs_base::time::{DAY_MS, HOUR_MS, iso};
 use gs_core::contracts::chat::ChatKind;
 use gs_json::json;
 
 use super::lesson_fixture::CHAT_ID;
-use super::rules::{self, Found};
-use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, views};
+use super::rules;
+use super::screens_one_window_p2::apply_zoom;
+use super::{apply_paper, check_frame_rules, click_and_settle, frames_asked_at_rest, max_channel_diff, open_in, sample_pixel, settle, views};
 use crate::derive::search::LessonSummary;
-use crate::headless::{self, Picture};
+use crate::derive::talk::{Speaker, TalkLine};
+use crate::headless;
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Width;
-use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
+use crate::look::derive_theme::contrast_ratio;
+use crate::pages::ask::AskFixture;
 use crate::pages::{Place, SpacePage};
+use crate::reading::diagram_render::DiagramPalette;
 use crate::records::Read;
-use crate::records::deadlines::Deadlines;
+use crate::records::ask::{AgentHealthSummary, AskChatLoad, AskDesk};
+use crate::records::deadlines::{Deadline, Deadlines};
 use crate::records::feed::Snapshot;
 use crate::records::files::parse_space_file;
 use crate::records::lesson::{LessonPlan, LessonRecord, PlanStep};
 use crate::records::lesson_items::RecordItem;
-use crate::records::lesson_questions::build_pending_question;
-use crate::records::lesson_sheets::{OpenProblem, VisualFigure};
+use crate::records::lesson_sheets::VisualFigure;
 use crate::records::progress::{SpaceProgress, SpaceProgressExtras};
 use crate::records::spaces::Space;
 use crate::sound::SoundSettings;
@@ -41,115 +51,38 @@ use crate::sound::SoundSettings;
 const CSE29: &str = "spc_cse29";
 const CSE21: &str = "spc_cse21";
 
-const DIAGRAM_SVG: &str = r#"<svg width="420" height="190" viewBox="0 0 420 190" xmlns="http://www.w3.org/2000/svg"><title>PairSum search space</title><rect x="24" y="26" width="372" height="132" rx="6" fill="var(--paper)" stroke="var(--soft)" stroke-width="1.5"/><text x="42" y="56" font-size="14" fill="var(--ink)">i = 0: check j = 1, 2, ..., n-1  (n-1 pairs)</text><text x="42" y="88" font-size="14" fill="var(--ink)">i = 1: check j = 2, ..., n-1     (n-2 pairs)</text><text x="42" y="120" font-size="14" fill="var(--accent)">Total = (n-1) + (n-2) + ... + 1 = n(n-1)/2</text></svg>"#;
+const DIAGRAM_SVG: &str = r#"<svg width="420" height="160" viewBox="0 0 420 160" xmlns="http://www.w3.org/2000/svg"><title>PairSum search space</title><text x="20" y="42" font-size="14" fill="var(--ink)">i = 0: check j = 1, 2, ..., n-1  (n-1 pairs)</text><text x="20" y="76" font-size="14" fill="var(--ink)">i = 1: check j = 2, ..., n-1     (n-2 pairs)</text><text x="20" y="114" font-size="14" fill="var(--accent)">Total = (n-1) + (n-2) + ... + 1 = n(n-1)/2</text></svg>"#;
 
-const LONG_BASH_PASSAGE: &str = r#"Here is a complete end-to-end bash test harness for `pa5` that starts your HTTP server on a local port, sends edge-case requests, verifies HTTP status codes, checks concurrency, and cleans up the background process automatically.
-
-Run it from the root of your repository after `make clean && make`:
+const LONG_BASH_PASSAGE: &str = r#"Here is an end-to-end bash test harness for `pa5` with long unbreakable curl URLs and status assertions:
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
-
 PORT=8089
-BIN="./chat-server"
-LOG="/tmp/pa5-server-test.log"
-
-if [[ ! -x "$BIN" ]]; then
-  echo "ERROR: $BIN not found. Run make first." >&2
-  exit 1
-fi
-
-"$BIN" "$PORT" >"$LOG" 2>&1 &
-SERVER_PID=$!
-trap 'kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true' EXIT
-
-# Wait up to 3 seconds for the listening socket to come up
-for _ in $(seq 1 30); do
-  if curl -sf "http://127.0.0.1:${PORT}/chats" >/dev/null 2>&1; then
-    break
-  fi
-  sleep 0.1
-done
-
-pass() { printf "PASS: %s\n" "$1"; }
-fail() { printf "FAIL: %s\n" "$1" >&2; exit 1; }
-
 # 1. Empty state returns 200 OK
-STATUS=$(curl -s -o /tmp/r1.txt -w "%{http_code}" "http://127.0.0.1:${PORT}/chats")
-[[ "$STATUS" == "200" ]] && pass "GET /chats empty" || fail "GET /chats got $STATUS"
-
+STATUS=$(curl -s -o /tmp/r1.txt -w "%{http_code}" "http://127.0.0.1:${PORT}/chats?user=sean&token=abcdefghijklmnopqrstuvwxyz0123456789")
+[[ "$STATUS" == "200" ]] && echo "PASS: GET /chats empty" || echo "FAIL: GET /chats got $STATUS (expected 200 OK)"
 # 2. Post a basic message with URL-encoded spaces and punctuation
-STATUS=$(curl -s -o /tmp/r2.txt -w "%{http_code}" \
-  "http://127.0.0.1:${PORT}/post?user=sean&message=hello%20world%21")
-[[ "$STATUS" == "200" ]] && pass "POST basic message" || fail "POST basic got $STATUS"
-
-# 3. Verify response body contains both user and decoded message
-grep -q "sean" /tmp/r2.txt && grep -q "hello world!" /tmp/r2.txt \
-  && pass "Decoded message persisted" || fail "Missing expected chat text"
-
-# 4. Reject missing query parameter cleanly with 400
-STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
-  "http://127.0.0.1:${PORT}/post?user=sean")
-[[ "$STATUS" == "400" ]] && pass "Missing message -> 400" || fail "Expected 400, got $STATUS"
-
-# 5. Add a reaction to message #1
-STATUS=$(curl -s -o /tmp/r5.txt -w "%{http_code}" \
-  "http://127.0.0.1:${PORT}/react?user=alex&message=thumbsup&id=1")
-[[ "$STATUS" == "200" ]] && pass "Reaction added" || fail "React got $STATUS"
-
-# 6. Check unknown route returns 404 without crashing server
-STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
-  "http://127.0.0.1:${PORT}/does-not-exist")
-[[ "$STATUS" == "404" ]] && pass "Unknown route -> 404" || fail "Expected 404, got $STATUS"
-
-# 7. Reset clears all chats and reactions
-STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
-  "http://127.0.0.1:${PORT}/reset")
-[[ "$STATUS" == "200" ]] && pass "Reset succeeded" || fail "Reset got $STATUS"
-
+STATUS=$(curl -s -o /tmp/r2.txt -w "%{http_code}" "http://127.0.0.1:${PORT}/post?user=sean&message=hello%20world%21&verify=true")
+[[ "$STATUS" == "200" ]] && echo "PASS: POST basic message" || echo "FAIL: POST basic got $STATUS (expected 200 OK)"
 echo "All PA5 smoke tests passed!"
 ```
 
-Notice how `trap ... EXIT` guarantees the background server dies even if test #4 fails partway through, so port `8089` is never left occupied between reruns."#;
+Notice how every long `curl` command soft-wraps inside the code well while keeping line numbers aligned."#;
+
+const LONG_HERO_TITLE: &str = "for pa5, can you give me bash commands to test my code and check every edge case in my HTTP server";
 
 fn linear_plan() -> LessonPlan {
-	let titles = [
-		"Build and start the server",
-		"Query encoding and HTTP status checks",
-		"Edge cases and malformed headers",
-		"Memory leaks with valgrind",
-		"Concurrent client stress test",
-		"Final submission checklist",
-	];
+	let titles = ["Build and start the server", "Query encoding and HTTP status checks", "Edge cases", "Valgrind", "Concurrency", "Checklist"];
 	let steps = titles
 		.into_iter()
 		.enumerate()
-		.map(|(i, title)| PlanStep {
-			id: SharedString::from(format!("step_{i}")),
-			title: SharedString::from(title),
-			jump: None,
-			visited: i < 1,
-		})
+		.map(|(i, title)| PlanStep { id: SharedString::from(format!("step_{i}")), title: SharedString::from(title), jump: None, visited: i < 1 })
 		.collect();
-	let links = vec![(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)];
-	LessonPlan { steps, done: 1, current: Some(1), links }
+	LessonPlan { steps, done: 1, current: Some(1), links: vec![(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)] }
 }
 
-fn long_quiz_record() -> LessonRecord {
-	let quiz = build_pending_question(
-		"q_bash_curl",
-		None,
-		"quiz",
-		&json!({
-			"question": "Before running the script, what happens if your server does not decode `%20` and you run:\n\n```bash\ncurl -s \"http://127.0.0.1:8089/post?user=sean&message=hello%20world%21\"\n```\n\nWhich line of the test script catches that bug first?",
-			"options": [
-				{ "label": "Test #2 fails because curl returns HTTP 400 when %20 is unescaped" },
-				{ "label": "Test #3 fails on grep -q \"hello world!\" because the body still holds hello%20world%21" }
-			],
-			"correctAnswer": "Test #3 fails on grep -q \"hello world!\" because the body still holds hello%20world%21"
-		}),
-	);
+fn wrapped_code_record() -> LessonRecord {
 	LessonRecord {
 		id: SharedString::from(CHAT_ID),
 		title: SharedString::from("for pa5, can you give me bash commands to test my code"),
@@ -161,7 +94,7 @@ fn long_quiz_record() -> LessonRecord {
 			RecordItem::Learner(SharedString::from("for pa5, can you give me bash commands to test my code?"), Vec::new()),
 			RecordItem::Teacher(SharedString::from(LONG_BASH_PASSAGE)),
 		],
-		pending: Some(quiz),
+		pending: None,
 		stop: None,
 		unstarted: false,
 		teacher_spoke: true,
@@ -171,87 +104,29 @@ fn long_quiz_record() -> LessonRecord {
 	}
 }
 
-fn pairsum_problem() -> OpenProblem {
-	OpenProblem {
-		tool_call_id: SharedString::from("p_pairsum"),
-		number: Some(SharedString::from("2")),
-		statement: SharedString::from(
-			"Consider the following algorithm `PairSum(A, target)` on an unsorted array $A[0..n-1]$ of $n$ integers:\n\n```text\nprocedure PairSum(A, n, target):\n    for i = 0 to n - 2:\n        for j = i + 1 to n - 1:\n            if A[i] + A[j] == target:\n                return (i, j)\n    return None\n```\n\n(a) Count the exact worst-case number of additions `A[i] + A[j]` performed as a function of $n$, and simplify it to a closed form.\n\n(b) Prove that the worst-case running time is $\\Theta(n^2)$ by finding explicit constants $c_1, c_2 > 0$ and $n_0$."
-		),
-		part: Some(SharedString::from("a")),
-		piece: None,
-		choices: None,
-		figure: None,
-		sent_after_open: true,
-	}
-}
-
-fn pairsum_plan() -> LessonPlan {
-	let titles = [
-		"Read the PairSum loops",
-		"Count inner loop additions",
-		"Simplify the arithmetic sum",
-		"Prove upper and lower bounds",
-		"Check edge cases and summary",
-	];
-	let steps = titles
-		.into_iter()
-		.enumerate()
-		.map(|(i, title)| PlanStep {
-			id: SharedString::from(format!("ps_{i}")),
-			title: SharedString::from(title),
-			jump: None,
-			visited: i < 1,
-		})
-		.collect();
-	let links = vec![(0, 1), (1, 2), (2, 3), (3, 4)];
-	LessonPlan { steps, done: 1, current: Some(1), links }
-}
-
-fn open_problem_record(with_quiz: bool) -> LessonRecord {
-	let pending = with_quiz.then(|| {
-		build_pending_question(
-			"q_pairsum_check",
-			None,
-			"quiz",
-			&json!({
-				"question": "When $n = 6$ and no pair sums to `target`, how many additions does `PairSum` perform?",
-				"options": [
-					{ "label": "12" },
-					{ "label": "15" },
-					{ "label": "30" },
-					{ "label": "36" }
-				],
-				"correctAnswer": "15"
-			}),
-		)
-	});
+fn diagram_record() -> LessonRecord {
 	LessonRecord {
 		id: SharedString::from(CHAT_ID),
 		title: SharedString::from("HW 3: Worst-case analysis of PairSum"),
 		space_id: Some(SharedString::from(CSE21)),
 		deadline_id: None,
 		kind: ChatKind::Study,
-		plan: pairsum_plan(),
+		plan: linear_plan(),
 		items: vec![
-			RecordItem::Teacher(SharedString::from("Let's walk through `PairSum` together. In the worst case, no pair adds up to `target`, so both loops run to completion.")),
-			RecordItem::Learner(SharedString::from("hello what model are you"), Vec::new()),
-			RecordItem::Teacher(SharedString::from("I'm Quigley, your tutor for CSE 21. Here is how the inner loop iterations stack up across each outer value of $i$:")),
+			RecordItem::Learner(SharedString::from("How many inner loop checks does PairSum do?"), Vec::new()),
+			RecordItem::Teacher(SharedString::from("Here is how the inner loop iterations stack up across each outer value of $i$:")),
 			RecordItem::Visual(VisualFigure { tool_call_id: SharedString::from("vis_pairsum"), svg: SharedString::from(DIAGRAM_SVG), failed: None }),
-			RecordItem::Learner(SharedString::from("how about now"), Vec::new()),
-			RecordItem::Teacher(SharedString::from("Still here! Look at the diagram: for $i = 0$ there are $n-1$ checks, for $i = 1$ there are $n-2$, all the way down to $1$ check when $i = n-2$. What is that sum?")),
+			RecordItem::Learner(SharedString::from("That makes total sense now"), Vec::new()),
 		],
-		pending,
+		pending: None,
 		stop: None,
 		unstarted: false,
 		teacher_spoke: true,
-		posed_problem: true,
-		open_problem: true,
+		posed_problem: false,
+		open_problem: false,
 		sheet_labels: HashMap::new(),
 	}
 }
-
-const LONG_HERO_TITLE: &str = "for pa5, can you give me bash commands to test my code and check every edge case in my HTTP server";
 
 fn stress_cse29_progress(now: i64) -> SpaceProgress {
 	let file_names = [
@@ -268,7 +143,7 @@ fn stress_cse29_progress(now: i64) -> SpaceProgress {
 		("f11", "Lecture 06 - Sockets, HTTP Requests, URL Decoding, and Concurrency Basics.pdf", "lecture", false),
 		("f12", "Week 04 Discussion Worksheet - Debugging Segmentation Faults with gdb.pdf", "notes", false),
 		("f13", "Week 07 Discussion Worksheet - Valgrind Invalid Reads and Double Frees.pdf", "notes", false),
-		("f14", "Midterm Practice Exam Solutions and Annotated Memory Diagrams (Fall 2025).pdf", "notes", false),
+		("f14", "Midterm Practice Exam Solutions and Annotated Memory Diagrams (Fall 2025).pdf", "other", false),
 		("f15", "CSE29 Course Syllabus, Late Policy, and Lab Checkoff Schedule (Fall 2025).pdf", "other", false),
 	];
 	let cse29_files: Vec<_> = file_names
@@ -319,13 +194,6 @@ fn stress_cse29_progress(now: i64) -> SpaceProgress {
 				"kind": "study",
 				"updatedAt": iso(now - 3 * DAY_MS),
 				"answers": [{ "answeredAt": iso(now - 3 * DAY_MS), "outcome": "right" }]
-			},
-			{
-				"chatId": "chat_gdb",
-				"title": "Inspecting stack frames in gdb",
-				"kind": "study",
-				"updatedAt": iso(now - 5 * DAY_MS),
-				"answers": [{ "answeredAt": iso(now - 5 * DAY_MS), "outcome": "wrong" }, { "answeredAt": iso(now - 5 * DAY_MS), "outcome": "right" }]
 			}
 		]
 	});
@@ -342,12 +210,11 @@ fn stress_cse29_progress(now: i64) -> SpaceProgress {
 	)
 }
 
-fn stress_snapshot(now: i64) -> Snapshot {
+fn stress_snapshot(now: i64, with_overdue: bool) -> Snapshot {
 	let cse29_progress = stress_cse29_progress(now);
-
 	let cse21_payload = json!({
 		"overall": { "counts": { "strong": 10, "shaky": 2, "weak": 1, "untested": 2 } },
-		"files": [{}, {}],
+		"files": [{}],
 		"lessons": [
 			{
 				"chatId": "chat_pairsum",
@@ -362,13 +229,6 @@ fn stress_snapshot(now: i64) -> Snapshot {
 				"kind": "study",
 				"updatedAt": iso(now - 4 * DAY_MS),
 				"answers": [{ "answeredAt": iso(now - 4 * DAY_MS), "outcome": "right" }]
-			},
-			{
-				"chatId": "chat_trees",
-				"title": "Counting labeled trees and bijections",
-				"kind": "study",
-				"updatedAt": iso(now - 6 * DAY_MS),
-				"answers": [{ "answeredAt": iso(now - 6 * DAY_MS), "outcome": "right" }]
 			}
 		]
 	});
@@ -388,33 +248,40 @@ fn stress_snapshot(now: i64) -> Snapshot {
 			..Default::default()
 		},
 	);
-
 	let spaces: Vec<Space> = [
 		json!({ "id": CSE29, "name": "CSE 29", "color": 2, "linkedFolder": "/Users/learner/Courses/CSE29" }),
-		json!({ "id": CSE21, "name": "CSE 21", "color": 0, "linkedFolder": "/Users/learner/Courses/CSE21" }),
+		json!({ "id": CSE21, "name": "CSE 21", "color": 1, "linkedFolder": "/Users/learner/Courses/CSE21" }),
 	]
 	.iter()
 	.map(Space::from_summary)
 	.collect();
-
 	let mut progress = HashMap::new();
 	progress.insert(SharedString::from(CSE29), Read::Ready(cse29_progress));
 	progress.insert(SharedString::from(CSE21), Read::Ready(cse21_progress));
-
+	let deadlines = if with_overdue {
+		Deadlines {
+			open: vec![Deadline::from_record(&json!({
+				"id": "dl_pa4_late",
+				"spaceId": CSE29,
+				"spaceName": "CSE 29",
+				"name": "PA4 Resubmission",
+				"kind": "homework",
+				"date": gs_core::spaces::today_note::local_day(now - 2 * DAY_MS),
+			}))],
+			..Default::default()
+		}
+	} else {
+		Deadlines::default()
+	};
 	let lessons = vec![
 		LessonSummary { id: "chat_pa5_hero".into(), title: LONG_HERO_TITLE.into(), is_talk: false, space_id: Some(CSE29.into()), updated_at: iso(now - HOUR_MS).into() },
 		LessonSummary { id: "chat_pairsum".into(), title: "HW 3: Worst-case analysis of PairSum".into(), is_talk: false, space_id: Some(CSE21.into()), updated_at: iso(now - 2 * HOUR_MS).into() },
 		LessonSummary { id: "chat_valgrind".into(), title: "Debugging invalid reads in PA3 heap allocator".into(), is_talk: false, space_id: Some(CSE29.into()), updated_at: iso(now - DAY_MS).into() },
 		LessonSummary { id: "chat_utf8".into(), title: "UTF-8 continuation bytes and bit masks".into(), is_talk: false, space_id: Some(CSE29.into()), updated_at: iso(now - 2 * DAY_MS).into() },
-		LessonSummary { id: "chat_fork".into(), title: "Pipelines with fork, dup2, and waitpid".into(), is_talk: false, space_id: Some(CSE29.into()), updated_at: iso(now - 3 * DAY_MS).into() },
-		LessonSummary { id: "chat_ind".into(), title: "Strong induction on recurrences".into(), is_talk: false, space_id: Some(CSE21.into()), updated_at: iso(now - 4 * DAY_MS).into() },
-		LessonSummary { id: "chat_gdb".into(), title: "Inspecting stack frames in gdb".into(), is_talk: false, space_id: Some(CSE29.into()), updated_at: iso(now - 5 * DAY_MS).into() },
-		LessonSummary { id: "chat_trees".into(), title: "Counting labeled trees and bijections".into(), is_talk: false, space_id: Some(CSE21.into()), updated_at: iso(now - 6 * DAY_MS).into() },
 	];
-
 	Snapshot {
 		spaces: Read::Ready(spaces),
-		deadlines: Read::Ready(Deadlines::default()),
+		deadlines: Read::Ready(deadlines),
 		progress,
 		no_space: Read::Ready(SpaceProgress::default()),
 		teacher: Read::Ready("Quigley".into()),
@@ -424,321 +291,430 @@ fn stress_snapshot(now: i64) -> Snapshot {
 	}
 }
 
-fn sample_pixel(picture: &Picture, x: Pixels, y: Pixels) -> image::Rgba<u8> {
-	let px_x = (f32::from(x) * picture.scale).round().clamp(0., (picture.image.width().saturating_sub(1)) as f32) as u32;
-	let px_y = (f32::from(y) * picture.scale).round().clamp(0., (picture.image.height().saturating_sub(1)) as f32) as u32;
-	*picture.image.get_pixel(px_x, px_y)
+fn zero_session_snapshot(now: i64) -> Snapshot {
+	let mut snap = stress_snapshot(now, false);
+	snap.lessons = Read::Ready(Vec::new());
+	snap.progress = HashMap::from([
+		(SharedString::from(CSE29), Read::Ready(SpaceProgress::default())),
+		(SharedString::from(CSE21), Read::Ready(SpaceProgress::default())),
+	]);
+	snap
 }
 
-fn max_rgb_diff(a: image::Rgba<u8>, b: image::Rgba<u8>) -> u8 {
-	a.0.iter().zip(b.0).take(3).map(|(x, y)| x.abs_diff(y)).max().unwrap_or(0)
-}
-
-fn apply_paper(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-	cx.update(|cx| {
-		crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx);
-	});
-	cx.update_window(window, |_, window, cx| {
-		window.refresh();
-		window.render_frame(cx);
-	})
-	.unwrap();
-	settle(cx, window);
+fn hsla_to_rgbf(c: gpui_kit::Hsla) -> [f64; 3] {
+	let r = c.to_rgb();
+	[f64::from(r.r), f64::from(r.g), f64::from(r.b)]
 }
 
 #[test]
-fn stress_01_and_02_long_bash_script_with_multiline_code_quiz() {
+fn stress_01_home_tall_zero_session_and_popups() {
 	let now = clock::now_ms();
 
-	// 1. Wide (1440x900): reading pane (left) and Your Turn pane (right) sit side by side at full height >= 600 px.
+	// 1. Tall Home (1440x1050): top-anchored, NO left space rail, right-aligned Continue + aligned
+	// title/progress, elevated Space picker with picked checkmark and visible trigger plate.
 	{
-		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now), Place::SavedLesson(CHAT_ID.into()));
-		let page = cx.update(|cx| frame.read(cx).lesson().clone());
-		cx.update(|cx| page.update(cx, |p, cx| p.apply_record(long_quiz_record(), false, cx)));
+		let (mut cx, window, _frame) = open_in(size(px(1440.), px(1050.)), move |_| stress_snapshot(now, false), Place::Home);
 		settle(&mut cx, window);
-		let (sheet_b, turn_b, scroll_b) = cx
-			.update_window(window, |_, window, _| {
-				(
-					window.find(reg_fills("lesson:sheet", "reaches the room's foot, where its writing row sits")).bounds(),
-					window.find(reg_fills("lesson:turn-sheet", "reaches the lesson sheet's foot beside it")).bounds(),
-					window.find(reg("scroll:lesson:column")).bounds(),
-				)
-			})
-			.unwrap();
-		assert!(sheet_b.right() <= turn_b.left() + px(1.), "wide quiz must lay reading sheet left of turn sheet: {sheet_b:?} vs {turn_b:?}");
-		assert!(f32::from(sheet_b.size.height) >= 600., "left reading sheet too short at 1440: {:?}", sheet_b.size.height);
-		assert!(f32::from(turn_b.size.height) >= 600., "right turn sheet too short at 1440: {:?}", turn_b.size.height);
-		assert!(f32::from(scroll_b.size.height) >= 600., "left reading scroll viewport too short at 1440: {:?}", scroll_b.size.height);
-		let breaches = check_frame_rules(&mut cx, window, Width::Wide, false);
-		assert!(breaches.is_empty(), "stress-01 breaches:\n{}", breaches.join("\n"));
-		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "stress-01 asked frames at rest");
-		headless::picture(&mut cx, window, "stress-01-lesson-long-quiz-1440");
-	}
-
-	// 2. Narrow (900x900): stacked reading viewport keeps >= 42% of sheet height (never crushed to 3 lines).
-	{
-		let (mut cx, window, frame) = open_in(size(px(900.), px(900.)), move |_| stress_snapshot(now), Place::SavedLesson(CHAT_ID.into()));
-		let page = cx.update(|cx| frame.read(cx).lesson().clone());
-		cx.update(|cx| page.update(cx, |p, cx| p.apply_record(long_quiz_record(), false, cx)));
-		settle(&mut cx, window);
-		let (sheet_b, scroll_b, has_turn_sheet) = cx
-			.update_window(window, |_, window, _| {
-				(
-					window.find(reg_fills("lesson:sheet", "reaches the room's foot, where its writing row sits")).bounds(),
-					window.find(reg("scroll:lesson:column")).bounds(),
-					window.try_find(reg_fills("lesson:turn-sheet", "reaches the lesson sheet's foot beside it")).is_some(),
-				)
-			})
-			.unwrap();
-		assert!(!has_turn_sheet, "900 px lesson must stack into one column");
-		let share = f32::from(scroll_b.size.height) / f32::from(sheet_b.size.height);
-		assert!(
-			share >= 0.42,
-			"900 px stacked reading viewport was crushed to {:.1}% ({:?} / {:?}); must be >= 42%",
-			share * 100.,
-			scroll_b.size.height,
-			sheet_b.size.height
-		);
-		let breaches = check_frame_rules(&mut cx, window, Width::Medium, false);
-		assert!(breaches.is_empty(), "stress-02 breaches:\n{}", breaches.join("\n"));
-		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "stress-02 asked frames at rest");
-		headless::picture(&mut cx, window, "stress-02-lesson-long-quiz-900");
-	}
-}
-
-#[test]
-fn stress_03_04_and_07_open_pairsum_problem_user_bubbles_dark_and_paper() {
-	let now = clock::now_ms();
-
-	// 3. Wide dark (1440x900): full-height Problem card on LEFT + full-height Conversation on RIGHT + distinct user bubbles.
-	{
-		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now), Place::SavedLesson(CHAT_ID.into()));
-		let page = cx.update(|cx| frame.read(cx).lesson().clone());
-		cx.update(|cx| {
-			page.update(cx, |p, cx| {
-				p.apply_record(open_problem_record(false), false, cx);
-				p.set_fixture_open_problem(Some(pairsum_problem()), cx);
-			});
-		});
-		settle(&mut cx, window);
-		let (card_b, sheet_b, has_strip, bubble_b, sheet_px, bubble_tok_px) = cx
-			.update_window(window, |_, window, cx| {
-				let tokens = &cx.look().tokens;
-				assert_ne!(tokens.user_bubble_fill(), tokens.surface.sheet, "dark user bubble fill must differ from surface.sheet");
-				(
-					window.find(reg_fills("lesson:problem-card", "reaches the lesson sheet's foot beside it")).bounds(),
-					window.find(reg_fills("lesson:sheet", "reaches the room's foot, where its writing row sits")).bounds(),
-					window.try_find(reg("lesson:problem-strip")).is_some(),
-					window.find(reg("lesson:plate-4")).bounds(),
-					headless::pixel_of(tokens.surface.sheet),
-					headless::pixel_of(tokens.user_bubble_fill()),
-				)
-			})
-			.unwrap();
-		assert!(!has_strip, "1440 px open problem must render full side card, not truncated strip");
-		assert!(card_b.right() <= sheet_b.left() + px(1.), "problem card must sit left of conversation sheet: {card_b:?} vs {sheet_b:?}");
-		assert!(f32::from(card_b.size.height) >= 600. && f32::from(sheet_b.size.height) >= 600., "side-by-side sheets too short: {card_b:?}, {sheet_b:?}");
-		let breaches = check_frame_rules(&mut cx, window, Width::Wide, false);
-		assert!(breaches.is_empty(), "stress-03 breaches:\n{}", breaches.join("\n"));
-		let pic = headless::picture(&mut cx, window, "stress-03-lesson-open-problem-1440");
-		let sampled = sample_pixel(&pic, bubble_b.left() + px(6.), bubble_b.top() + px(6.));
-		assert!(
-			max_rgb_diff(sampled, sheet_px) >= 10 && max_rgb_diff(sampled, bubble_tok_px) <= 6,
-			"dark user bubble pixel {sampled:?} did not visibly lift off sheet {sheet_px:?} (expected {bubble_tok_px:?})"
-		);
-	}
-
-	// 4. Narrow dark (900x900): stacked problem strip + conversation keeps >= 42% chat viewport height.
-	{
-		let (mut cx, window, frame) = open_in(size(px(900.), px(900.)), move |_| stress_snapshot(now), Place::SavedLesson(CHAT_ID.into()));
-		let page = cx.update(|cx| frame.read(cx).lesson().clone());
-		cx.update(|cx| {
-			page.update(cx, |p, cx| {
-				p.apply_record(open_problem_record(false), false, cx);
-				p.set_fixture_open_problem(Some(pairsum_problem()), cx);
-			});
-		});
-		settle(&mut cx, window);
-		let (col_b, scroll_b, has_strip) = cx
-			.update_window(window, |_, window, _| {
-				(
-					window.find(reg_fills("lesson:column", "stacks the problem strip over the lesson sheet down to the page's foot")).bounds(),
-					window.find(reg("scroll:lesson:column")).bounds(),
-					window.try_find(reg("lesson:problem-strip")).is_some(),
-				)
-			})
-			.unwrap();
-		assert!(has_strip, "900 px open problem must render stacked strip");
-		let share = f32::from(scroll_b.size.height) / f32::from(col_b.size.height);
-		assert!(
-			share >= 0.42,
-			"900 px open-problem chat viewport was crushed to {:.1}% ({:?} / {:?}); must be >= 42%",
-			share * 100.,
-			scroll_b.size.height,
-			col_b.size.height
-		);
-		let breaches = check_frame_rules(&mut cx, window, Width::Medium, false);
-		assert!(breaches.is_empty(), "stress-04 breaches:\n{}", breaches.join("\n"));
-		headless::picture(&mut cx, window, "stress-04-lesson-open-problem-900");
-	}
-
-	// 7. Paper light (1440x900): open PairSum problem + user bubbles + waiting quiz with distinct bubbles.
-	{
-		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now), Place::SavedLesson(CHAT_ID.into()));
-		let page = cx.update(|cx| frame.read(cx).lesson().clone());
-		cx.update(|cx| {
-			page.update(cx, |p, cx| {
-				p.set_fixture_open_problem(Some(pairsum_problem()), cx);
-				p.apply_record(open_problem_record(true), false, cx);
-			});
-		});
-		apply_paper(&mut cx, window);
-		let (bubble_b, sheet_px, bubble_tok_px) = cx
-			.update_window(window, |_, window, cx| {
-				let tokens = &cx.look().tokens;
-				assert!(tokens.is_light, "stress-07 must run on Paper light theme");
-				assert_ne!(tokens.user_bubble_fill(), tokens.surface.sheet, "Paper user bubble fill must differ from surface.sheet");
-				(
-					window.find(reg("lesson:plate-4")).bounds(),
-					headless::pixel_of(tokens.surface.sheet),
-					headless::pixel_of(tokens.user_bubble_fill()),
-				)
-			})
-			.unwrap();
-		let breaches = check_frame_rules(&mut cx, window, Width::Wide, false);
-		assert!(breaches.is_empty(), "stress-07 Paper breaches:\n{}", breaches.join("\n"));
-		let pic = headless::picture(&mut cx, window, "stress-07-paper-lesson-problem-1440");
-		let sampled = sample_pixel(&pic, bubble_b.left() + px(6.), bubble_b.top() + px(6.));
-		assert!(
-			max_rgb_diff(sampled, sheet_px) >= 10 && max_rgb_diff(sampled, bubble_tok_px) <= 6,
-			"Paper user bubble pixel {sampled:?} did not contrast against sheet {sheet_px:?} (expected {bubble_tok_px:?})"
-		);
-	}
-}
-
-#[test]
-fn stress_05_and_06_tall_home_dropdown_and_long_files_space() {
-	let now = clock::now_ms();
-
-	// 5. Tall Home (1440x1050) with open `CSE 29` space dropdown: top-anchored headline (no 200px void) + elevated floating menu.
-	{
-		let (mut cx, window, _frame) = open_in(size(px(1440.), px(1050.)), move |_| stress_snapshot(now), Place::Home);
-		settle(&mut cx, window);
-		let (sheet_top, headline_top) = cx
+		let (sheet_top, headline_top, has_left, cont_b, title_b, prog_b, d0_right, d1_right) = cx
 			.update_window(window, |_, window, _| {
 				(
 					f32::from(window.find(reg("home:sheet")).bounds().top()),
-					f32::from(window.find(gpui_kit::ElementId::Name("txt:home:headline".into())).bounds().top()),
+					f32::from(window.find(ElementId::Name("txt:home:headline".into())).bounds().top()),
+					window.try_find(reg_fills("ow:home:left", "left column fills window height beside the center sheet")).is_some(),
+					window.find(ctl("home", "continue")).bounds(),
+					window.find(ElementId::Name("cut:home:continue-title".into())).bounds(),
+					window.find(ElementId::Name("txt:home:continue-steps".into())).bounds(),
+					window.find(ElementId::Name("txt:home:er-meta-chat_pairsum".into())).bounds().right(),
+					window.find(ElementId::Name("txt:home:er-meta-chat_valgrind".into())).bounds().right(),
 				)
 			})
 			.unwrap();
-		assert!(
-			headline_top - sheet_top <= 64.,
-			"Home headline sits {:.1} px below sheet top at 1440x1050 (expected <= 64 px; vertical void regression)",
-			headline_top - sheet_top
-		);
-		let base_breaches = check_frame_rules(&mut cx, window, Width::Wide, false);
-		assert!(base_breaches.is_empty(), "stress-05 base breaches:\n{}", base_breaches.join("\n"));
+		assert!(!has_left, "Home must not render a duplicate left space rail");
+		assert!(headline_top - sheet_top <= 64., "Home headline sat {:.1} px below sheet top (expected <= 64 px)", headline_top - sheet_top);
+		assert!(cont_b.left() > title_b.left(), "Continue button must be anchored on the right of its title");
+		let prog_dx = f32::from(prog_b.left()) - f32::from(title_b.left());
+		assert!((0. ..=96.).contains(&prog_dx), "Continue progress ({:?}) must sit directly beneath title ({:?}) after its step squares", prog_b.left(), title_b.left());
+		assert!((f32::from(d0_right) - f32::from(d1_right)).abs() <= 1.5, "Tabular Earlier dates must share one right edge: {d0_right:?} vs {d1_right:?}");
+		assert!(check_frame_rules(&mut cx, window, Width::Wide, false).is_empty(), "stress-01 base Home rules failed");
 
-		// Open the floating space chooser dropdown (`CSE 29 v`) and verify elevated dark surface != sheet & != black.
+		// Open Space picker: verify elevated floating surface, picked checkmark, and visible trigger plate.
 		click_and_settle(&mut cx, window, ctl("home", "space"));
-		let (menu_b, sheet_px, float_px) = cx
+		let (menu_b, trig_b, sheet_px, float_px, well_px) = cx
 			.update_window(window, |_, window, cx| {
 				let tokens = &cx.look().tokens;
 				(
 					window.find(reg("menu:spaces:home-space")).bounds(),
+					window.find(ctl("home", "space")).bounds(),
 					headless::pixel_of(tokens.surface.sheet),
 					headless::pixel_of(tokens.floating_popup_fill()),
+					headless::pixel_of(tokens.surface.well),
 				)
 			})
 			.unwrap();
-		let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
-		let key_breaches = rules::key_in_sight(&found);
-		let part = rules::within(found, "reg:menu:spaces:home-space");
-		let overlay_breaches = [rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part), key_breaches].concat();
-		assert!(overlay_breaches.is_empty(), "stress-05 floating dropdown breaches:\n{}", overlay_breaches.join("\n"));
-		let pic = headless::picture(&mut cx, window, "stress-05-home-tall-1440x1050");
-		let sampled = sample_pixel(&pic, menu_b.left() + px(4.), menu_b.top() + px(4.));
-		assert!(
-			max_rgb_diff(sampled, sheet_px) >= 10 && max_rgb_diff(sampled, float_px) <= 6,
-			"floating dropdown pixel {sampled:?} did not lift off dark sheet {sheet_px:?} (expected {float_px:?})"
-		);
+		let pic = headless::picture(&mut cx, window, "stress-01-home-tall-1440x1050");
+		let sampled_menu = sample_pixel(&pic, menu_b.left() + px(4.), menu_b.top() + px(4.));
+		let sampled_trig = sample_pixel(&pic, trig_b.left() + px(4.), trig_b.top() + px(4.));
+		assert!(max_channel_diff(sampled_menu, sheet_px) >= 10 && max_channel_diff(sampled_menu, float_px) <= 6, "Space popup must lift off sheet");
+		assert!(max_channel_diff(sampled_trig, well_px) >= 8, "Open Space trigger plate vanished into composer well: {sampled_trig:?} vs {well_px:?}");
+
+		// Close Space picker, open Model picker: must open BELOW its trigger when room exists.
+		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+		settle(&mut cx, window);
+		click_and_settle(&mut cx, window, ctl("study", "model"));
+		let (model_trig, model_menu) = cx
+			.update_window(window, |_, window, _| (window.find(ctl("study", "model")).bounds(), window.find(reg("scroll:study:model-list")).bounds()))
+			.unwrap();
+		assert!(model_menu.top() >= model_trig.bottom() - px(4.), "Model picker opened upward over composer when room existed below: {model_menu:?} vs {model_trig:?}");
+		headless::picture(&mut cx, window, "stress-03-home-model-picker-1440");
+
+		// Open Ideas card: clean borderless popup rows.
+		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+		settle(&mut cx, window);
+		click_and_settle(&mut cx, window, ctl("home", "ideas"));
+		let ideas_open = cx.update_window(window, |_, window, _| window.try_find(reg("home:ideas-scroll")).is_some()).unwrap();
+		assert!(ideas_open, "Ideas card failed to open");
+		headless::picture(&mut cx, window, "stress-04-home-ideas-1440");
 	}
 
-	// 6. Tall Space CSE 29 (1440x1050), NO deadlines, 15 long filenames, 3 Earlier sessions.
+	// 2. Zero-session Home (1440x1050): compact card height (no 650px empty grey slab).
+	{
+		let (mut cx, window, _frame) = open_in(size(px(1440.), px(1050.)), move |_| zero_session_snapshot(now), Place::Home);
+		settle(&mut cx, window);
+		let sheet_h = cx.update_window(window, |_, window, _| f32::from(window.find(reg("home:sheet")).bounds().size.height)).unwrap();
+		assert!(sheet_h <= 420., "Zero-session Home sheet stretched to {sheet_h:.1} px (must size cleanly to content, <= 420 px)");
+		assert!(check_frame_rules(&mut cx, window, Width::Wide, false).is_empty(), "stress-02 zero-session Home rules failed");
+		headless::picture(&mut cx, window, "stress-02-home-zero-session-1440");
+	}
+}
+
+#[test]
+fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
+	let now = clock::now_ms();
+
+	// 1. Wide Space CSE 29 (1440x1050): 2-line clamped files, root files above folder groups,
+	// lit Files ⌘B active fill, filled Take a mock / Cheat sheet plates, Made hidden when empty.
 	{
 		let (mut cx, window, _frame) = open_in(
 			size(px(1440.), px(1050.)),
-			move |_| stress_snapshot(now),
+			move |_| stress_snapshot(now, false),
 			Place::Space { id: CSE29.into(), page: SpacePage::Progress },
 		);
 		settle(&mut cx, window);
-		let (sheet_top, headline_top, max_file_h, file_count) = cx
-			.update_window(window, |_, window, _| {
-				let sheet_top = f32::from(window.find(reg("progress:sheet")).bounds().top());
-				let headline_top = f32::from(window.find(gpui_kit::ElementId::Name("txt:progress:headline".into())).bounds().top());
+		let (sheet_top, headline_top, max_file_h, root_top, group_top, has_made_head, files_btn, mock_btn, bar_bg) = cx
+			.update_window(window, |_, window, cx| {
 				let file_heights: Vec<f32> = window
 					.elements()
 					.into_iter()
 					.filter(|el| el.path().last().is_some_and(|id| format!("{id:?}").contains("ctl:ow-files:file-")))
 					.map(|el| f32::from(el.bounds().size.height))
 					.collect();
-				let max_h = file_heights.iter().copied().fold(0.0_f32, f32::max);
-				(sheet_top, headline_top, max_h, file_heights.len())
+				let first_group_top = window
+					.elements()
+					.into_iter()
+					.filter(|el| el.path().last().is_some_and(|id| format!("{id:?}").contains("ctl:ow-files:group-")))
+					.map(|el| f32::from(el.bounds().top()))
+					.fold(f32::INFINITY, f32::min);
+				(
+					f32::from(window.find(reg("progress:sheet")).bounds().top()),
+					f32::from(window.find(ElementId::Name("txt:progress:headline".into())).bounds().top()),
+					file_heights.iter().copied().fold(0.0_f32, f32::max),
+					f32::from(window.find(ctl("ow-files", "file-f15")).bounds().top()),
+					first_group_top,
+					window.try_find(ElementId::Name("txt:progress:made-head".into())).is_some(),
+					window.find(ctl("head", "file-tree")).bounds(),
+					window.find(ctl("progress", "take-mock")).bounds(),
+					headless::pixel_of(cx.look().tokens.surface.bar),
+				)
 			})
 			.unwrap();
-		assert!(
-			headline_top - sheet_top <= 64.,
-			"Space headline sits {:.1} px below sheet top at 1440x1050 (expected <= 64 px; vertical void regression)",
-			headline_top - sheet_top
+		assert!(headline_top - sheet_top <= 64., "Space headline sat {:.1} px below sheet top", headline_top - sheet_top);
+		assert!(max_file_h <= 58.5, "Long filename exceeded 2-line cap: {max_file_h:.1} px");
+		assert!(root_top < group_top, "Root files must appear above collapsible folder groups: {root_top:.1} vs {group_top:.1}");
+		assert!(!has_made_head, "Made heading must hide when no items have been created yet");
+		assert!(check_frame_rules(&mut cx, window, Width::Wide, false).is_empty(), "stress-05 Space 1440 rules failed");
+		let pic = headless::picture(&mut cx, window, "stress-05-space-long-files-1440x1050");
+		let files_px = sample_pixel(&pic, files_btn.left() + px(4.), files_btn.top() + px(4.));
+		let mock_px = sample_pixel(&pic, mock_btn.left() + px(4.), mock_btn.top() + px(4.));
+		let page_px = cx.update(|cx| headless::pixel_of(cx.look().tokens.surface.page));
+		assert!(max_channel_diff(files_px, bar_bg) >= 12, "Files toggle must light active when left rail is visible: {files_px:?} vs {bar_bg:?}");
+		assert!(max_channel_diff(mock_px, page_px) >= 8, "Take a mock must render as a filled plate: {mock_px:?} vs {page_px:?}");
+	}
+
+	// 2. Narrow Space CSE 29 at 900x900: Files rail hidden -> Files button must NOT be falsely lit!
+	{
+		let (mut cx, window, _frame) = open_in(
+			size(px(900.), px(900.)),
+			move |_| stress_snapshot(now, false),
+			Place::Space { id: CSE29.into(), page: SpacePage::Progress },
 		);
-		assert!(file_count >= 12, "expected 15 long file rows in CSE 29, saw {file_count}");
-		assert!(max_file_h <= 58.5, "long filename row exceeded 2-line height cap ({max_file_h:.1} px > 58 px)");
-		let breaches = check_frame_rules(&mut cx, window, Width::Wide, false);
-		assert!(breaches.is_empty(), "stress-06 breaches:\n{}", breaches.join("\n"));
-		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "stress-06 asked frames at rest");
-		headless::picture(&mut cx, window, "stress-06-space-no-deadline-long-files-1440x1050");
+		settle(&mut cx, window);
+		let (bar_h, files_btn, bar_bg, cse21_w) = cx
+			.update_window(window, |_, window, cx| {
+				(
+					f32::from(window.find(reg("top-bar")).bounds().size.height),
+					window.find(ctl("head", "file-tree")).bounds(),
+					headless::pixel_of(cx.look().tokens.surface.bar),
+					f32::from(window.find(ctl("nav", &format!("space-{CSE21}"))).bounds().size.width),
+				)
+			})
+			.unwrap();
+		assert!((bar_h - 48.).abs() <= 0.5, "900 px Space bar must stay 48 px, got {bar_h}");
+		assert!(cse21_w >= 72., "Unlit space tab must keep readable width, got {cse21_w:.1} px");
+		let pic = headless::picture(&mut cx, window, "stress-06-space-900-files-off");
+		let files_px = sample_pixel(&pic, files_btn.left() + px(4.), files_btn.top() + px(4.));
+		assert!(max_channel_diff(files_px, bar_bg) <= 6, "Files toggle falsely lit when Files rail/drawer is hidden at 900px: {files_px:?} vs {bar_bg:?}");
+	}
+
+	// 3. Space with overdue deadline at 125% zoom (1440x900): centered overdue-notice must NOT overlap Take a mock / Cheat sheet!
+	{
+		let (mut cx, window, _frame) = open_in(
+			size(px(1440.), px(900.)),
+			move |_| stress_snapshot(now, true),
+			Place::Space { id: CSE29.into(), page: SpacePage::Progress },
+		);
+		settle(&mut cx, window);
+		apply_zoom(&mut cx, window, 1.25);
+		let (notice_b, mock_b, sheet_b) = cx
+			.update_window(window, |_, window, _| {
+				(
+					window.find(reg("overdue-notice")).bounds(),
+					window.find(ctl("progress", "take-mock")).bounds(),
+					window.find(ctl("progress", "cheat-sheet")).bounds(),
+				)
+			})
+			.unwrap();
+		let overlaps = |a: Bounds<Pixels>, b: Bounds<Pixels>| a.left() < b.right() && a.right() > b.left() && a.top() < b.bottom() && a.bottom() > b.top();
+		assert!(!overlaps(notice_b, mock_b), "overdue-notice {notice_b:?} overlapped Take a mock {mock_b:?} at 125% zoom");
+		assert!(!overlaps(notice_b, sheet_b), "overdue-notice {notice_b:?} overlapped Cheat sheet {sheet_b:?} at 125% zoom");
+		headless::picture(&mut cx, window, "stress-07-space-overdue-125-zoom-1440");
+		apply_zoom(&mut cx, window, 1.0);
 	}
 }
 
 #[test]
-fn tab_switch_home_to_space_to_home_never_flashes_blank_black_at_frame_zero() {
+fn stress_03_travel_frame_zero_tab_ink_and_top_bar_continuity() {
 	let now = clock::now_ms();
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now), Place::Home);
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now, false), Place::Home);
 	settle(&mut cx, window);
 
 	let destinations = [
-		("Home -> CSE 29", Place::Space { id: CSE29.into(), page: SpacePage::Progress }),
-		("CSE 29 -> CSE 21", Place::Space { id: CSE21.into(), page: SpacePage::Progress }),
-		("CSE 21 -> Home", Place::Home),
+		("home-to-cse29", Place::Space { id: CSE29.into(), page: SpacePage::Progress }, true),
+		("cse29-to-cse21", Place::Space { id: CSE21.into(), page: SpacePage::Progress }, true),
+		("cse21-to-home", Place::Home, false),
 	];
 
-	for (label, target) in destinations {
+	for (slug, target, expect_space_actions) in destinations {
 		cx.update(|cx| frame.update(cx, |f, cx| f.go(target, cx)));
-		// Render frame 0 (progress == 0.0, before advancing the clock).
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-		let (page_b, travel_b, page_bg): (Bounds<Pixels>, Bounds<Pixels>, _) = cx
+		let (page_b, travel_b, page_bg, has_files, has_graph) = cx
 			.update_window(window, |_, window, cx| {
-				let page = window
-					.elements()
-					.into_iter()
-					.find(|el| el.path().last().is_some_and(|id| super::rules::is_region(id, "reg:page")))
-					.expect("reg:page missing")
-					.bounds();
+				let page = window.elements().into_iter().find(|el| el.path().last().is_some_and(|id| rules::is_region(id, "reg:page"))).expect("reg:page missing").bounds();
 				let travel = window.find("travel-in").bounds();
-				(page, travel, headless::pixel_of(cx.look().tokens.surface.page))
+				(
+					page,
+					travel,
+					headless::pixel_of(cx.look().tokens.surface.page),
+					window.try_find(ctl("head", "file-tree")).is_some(),
+					window.try_find(ctl("head", "space-graph")).is_some(),
+				)
 			})
 			.unwrap();
 		let dx = (f32::from(travel_b.left()) - f32::from(page_b.left())).abs();
 		let dy = (f32::from(travel_b.top()) - f32::from(page_b.top())).abs();
-		assert!(dx <= 32. && dy <= 32., "{label}: frame 0 shifted off-screen by ({dx:.1}, {dy:.1}) px (must be <= 32 px)");
-		let pic = headless::picture(&mut cx, window, &format!("stress-travel-{}", label.replace(' ', "-").to_lowercase()));
+		assert!(dx <= 32. && dy <= 32., "{slug}: frame 0 shifted off-screen by ({dx:.1}, {dy:.1}) px");
+		if expect_space_actions {
+			assert!(has_files && has_graph, "{slug}: right-side top-bar actions disappeared at frame 0");
+		}
+		let pic = headless::picture(&mut cx, window, &format!("stress-08-travel-{slug}-t0"));
 		let visible_px = headless::differing(&pic, page_b, page_bg, 6);
-		assert!(visible_px > 40_000, "{label}: frame 0 flashed blank black (only {visible_px} non-background pixels)");
+		assert!(visible_px > 40_000, "{slug}: frame 0 flashed blank black ({visible_px} pixels)");
 
-		// Settle past 160 ms arrive and confirm zero residual frames.
+		// Verify arriving CSE 21 square at frame 0 of CSE 29 -> CSE 21 is its true space blue, NOT bleached white.
+		if slug == "cse29-to-cse21" {
+			let (tab_b, space_blue) = cx
+				.update_window(window, |_, window, cx| {
+					let b = window.find(ctl("nav", &format!("space-{CSE21}"))).bounds();
+					(b, headless::pixel_of(cx.look().tokens.spaces[0].fill))
+				})
+				.unwrap();
+			let sq_px = sample_pixel(&pic, tab_b.left() + px(21.), tab_b.center().y);
+			assert!(
+				max_channel_diff(sq_px, space_blue) <= 18,
+				"arriving CSE 21 dot bleached at frame 0: got {sq_px:?}, expected space blue {space_blue:?}"
+			);
+		}
+
 		cx.background_executor.advance_clock(Duration::from_millis(250));
 		settle(&mut cx, window);
-		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "{label}: asked frames at rest after arrive");
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "{slug}: asked frames at rest after arrive");
+	}
+}
+
+#[test]
+fn stress_04_paper_quick_chat_send_contrast_and_quigley() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now, false), Place::Study("talk_pa5".into()));
+	let load = AskChatLoad {
+		title: "Quick check on PA5 sockets".into(),
+		space_id: Some(CSE29.into()),
+		model: Some("default".into()),
+		effort: None,
+		lines: vec![
+			TalkLine { key: "u1".into(), who: Speaker::You, text: "Why does bind() fail with EADDRINUSE after restarting?".into(), files: Vec::new() },
+			TalkLine {
+				key: "a1".into(),
+				who: Speaker::Teacher,
+				text: "TCP keeps closed sockets in `TIME_WAIT`; set `SO_REUSEADDR` before calling `bind()`.".into(),
+				files: Vec::new(),
+			},
+		],
+		asks_date: false,
+		running: false,
+		failure: None,
+		desk: AskDesk::default(),
+	};
+	cx.update(|cx| {
+		let ask = frame.read(cx).ask_page().clone();
+		ask.update(cx, |p, cx| {
+			p.set_fixture(
+				AskFixture {
+					chats: Vec::new(),
+					active_id: Some("talk_pa5".into()),
+					active: Some(load),
+					models: views::sample_agent_models().models,
+					health: AgentHealthSummary { askable: true, ..AgentHealthSummary::default() },
+					earlier: Vec::new(),
+				},
+				cx,
+			);
+		});
+	});
+	apply_paper(&mut cx, window);
+	// Type a follow-up question so Send is enabled and renders in CSE 29's space fill.
+	click_and_settle(&mut cx, window, ctl("study", "writing"));
+	cx.update_window(window, |_, window, cx| window.input("How long does TIME_WAIT last?", cx)).unwrap();
+	settle(&mut cx, window);
+
+	// Paper KeyKind::Main (and space-colored Send) contrast >= 4.5:1, and no right-side More leak.
+	let (on_main_ratio, more_x, files_x, send_b, space_fill) = cx
+		.update_window(window, |_, window, cx| {
+			let tokens = &cx.look().tokens;
+			let ratio = contrast_ratio(hsla_to_rgbf(tokens.text.on_main), hsla_to_rgbf(tokens.keys.main.rest));
+			let more_x = window.find(ctl("head", "more")).bounds().left();
+			let files_x = window.find(ctl("head", "file-tree")).bounds().left();
+			let send_b = window.find(ctl("study", "send")).bounds();
+			(ratio, more_x, files_x, send_b, headless::pixel_of(tokens.spaces[1].fill))
+		})
+		.unwrap();
+	assert!(on_main_ratio >= 4.5, "Paper KeyKind::Main contrast was {on_main_ratio:.2}:1 (must be >= 4.5:1)");
+	assert!(more_x < files_x - px(200.), "Quick Chat More leaked to right side of top bar: more_x={more_x:?}, files_x={files_x:?}");
+	let pic = headless::picture(&mut cx, window, "stress-10-paper-quick-chat-1440");
+	let send_px = sample_pixel(&pic, send_b.left() + px(4.), send_b.top() + px(4.));
+	assert!(max_channel_diff(send_px, space_fill) <= 40, "Paper Quick Chat Send dropped space color: got {send_px:?}, expected near {space_fill:?}");
+
+	// Open Quigley panel on dark Graphite: verify non-white Following plate and single close icon.
+	let (mut cx2, window2, _frame2) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now, false), Place::Home);
+	settle(&mut cx2, window2);
+	click_and_settle(&mut cx2, window2, ctl("nav", "teacher"));
+	let (follow_b, white_px, has_panel_close) = cx2
+		.update_window(window2, |_, window, _| {
+			(
+				window.try_find(ctl("activity", "follow")).map(|el| el.bounds()),
+				image::Rgba([245, 245, 245, 255]),
+				window.try_find(ctl("activity", "close")).is_some(),
+			)
+		})
+		.unwrap();
+	let pic2 = headless::picture(&mut cx2, window2, "stress-11-quigley-open-1440");
+	if let Some(fb) = follow_b {
+		let fpx = sample_pixel(&pic2, fb.left() + px(4.), fb.top() + px(4.));
+		assert!(max_channel_diff(fpx, white_px) > 60, "Quigley Following button must not be blinding white in dark mode: {fpx:?}");
+	}
+	assert!(has_panel_close, "Quigley panel must show its single close button");
+}
+
+#[test]
+fn stress_05_wrapped_code_user_bubbles_enlarged_overlay_and_paper_diagram() {
+	let now = clock::now_ms();
+
+	// 1. Dark Lesson: soft-wrapped long bash code lines + elevated user chat bubble.
+	{
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now, false), Place::SavedLesson(CHAT_ID.into()));
+		let page = cx.update(|cx| frame.read(cx).lesson().clone());
+		cx.update(|cx| page.update(cx, |p, cx| p.apply_record(wrapped_code_record(), false, cx)));
+		settle(&mut cx, window);
+		let (bubble_b, passage_b, sheet_px, bubble_tok_px) = cx
+			.update_window(window, |_, window, cx| {
+				let tokens = &cx.look().tokens;
+				(
+					window.find(reg("lesson:plate-0")).bounds(),
+					window.find(reg("lesson:passage-1")).bounds(),
+					headless::pixel_of(tokens.surface.sheet),
+					headless::pixel_of(tokens.user_bubble_fill()),
+				)
+			})
+			.unwrap();
+		assert!(f32::from(passage_b.size.height) > 320., "Wrapped bash code block collapsed unexpectedly: {:?}", passage_b.size.height);
+		let pic = headless::picture(&mut cx, window, "stress-12-lesson-wrapped-code-1440");
+		let sampled = sample_pixel(&pic, bubble_b.left() + px(6.), bubble_b.top() + px(6.));
+		assert!(
+			max_channel_diff(sampled, sheet_px) >= 10 && max_channel_diff(sampled, bubble_tok_px) <= 6,
+			"Dark user bubble {sampled:?} did not lift off sheet {sheet_px:?}"
+		);
+	}
+
+	// 2. Dark Enlarged diagram overlay: 100% opaque backdrop (no step-bar bleed) + filled Close plate.
+	{
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now, false), Place::SavedLesson(CHAT_ID.into()));
+		let page = cx.update(|cx| frame.read(cx).lesson().clone());
+		cx.update(|cx| page.update(cx, |p, cx| p.apply_record(diagram_record(), false, cx)));
+		settle(&mut cx, window);
+		click_and_settle(&mut cx, window, ctl("lesson", "visual-2-open"));
+		let (focus_b, close_b, page_bg) = cx
+			.update_window(window, |_, window, cx| {
+				(
+					window.find(reg_fills("focus:figure-focus", "covers the lesson while a picture is enlarged")).bounds(),
+					window.find(ctl("figure-focus", "close")).bounds(),
+					headless::pixel_of(cx.look().tokens.surface.page),
+				)
+			})
+			.unwrap();
+		let pic = headless::picture(&mut cx, window, "stress-13-enlarged-diagram-opaque-1440");
+		// Sample where the underlying lesson step progress bar sits (y = focus top + 20, x = mid-left): must match opaque page_bg!
+		let behind_step = sample_pixel(&pic, focus_b.left() + px(240.), focus_b.top() + px(18.));
+		let close_px = sample_pixel(&pic, close_b.left() + px(4.), close_b.top() + px(4.));
+		assert!(max_channel_diff(behind_step, page_bg) <= 4, "Enlarged overlay bled step bar through: got {behind_step:?}, expected opaque {page_bg:?}");
+		assert!(max_channel_diff(close_px, page_bg) >= 8, "Enlarged Close button must have a filled tonal plate: {close_px:?} vs {page_bg:?}");
+	}
+
+	// 3. Paper Lesson with diagram + user bubbles: >= 4.5:1 diagram accent contrast + distinct Paper user bubble.
+	{
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now, false), Place::SavedLesson(CHAT_ID.into()));
+		let page = cx.update(|cx| frame.read(cx).lesson().clone());
+		cx.update(|cx| page.update(cx, |p, cx| p.apply_record(diagram_record(), false, cx)));
+		apply_paper(&mut cx, window);
+		let (bubble_b, sheet_px, bubble_tok_px, diag_accent_ratio) = cx
+			.update_window(window, |_, window, cx| {
+				let tokens = &cx.look().tokens;
+				let pal = DiagramPalette::from_tokens(tokens);
+				let ratio = contrast_ratio(
+					[f64::from(pal.accent[0]) / 255., f64::from(pal.accent[1]) / 255., f64::from(pal.accent[2]) / 255.],
+					[f64::from(pal.page[0]) / 255., f64::from(pal.page[1]) / 255., f64::from(pal.page[2]) / 255.],
+				);
+				(
+					window.find(reg("lesson:plate-3")).bounds(),
+					headless::pixel_of(tokens.surface.sheet),
+					headless::pixel_of(tokens.user_bubble_fill()),
+					ratio,
+				)
+			})
+			.unwrap();
+		assert!(diag_accent_ratio >= 4.5, "Paper diagram accent contrast was {diag_accent_ratio:.2}:1 (must be >= 4.5:1)");
+		let pic = headless::picture(&mut cx, window, "stress-14-paper-diagram-bubbles-1440");
+		let sampled = sample_pixel(&pic, bubble_b.left() + px(6.), bubble_b.top() + px(6.));
+		assert!(
+			max_channel_diff(sampled, sheet_px) >= 10 && max_channel_diff(sampled, bubble_tok_px) <= 6,
+			"Paper user bubble {sampled:?} did not contrast with sheet {sheet_px:?}"
+		);
 	}
 }

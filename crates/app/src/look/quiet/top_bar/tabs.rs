@@ -1,9 +1,12 @@
-//! Top-bar navigation tabs (`Home`, space tabs, and active sub-page crumbs).
+//! Top-bar navigation tabs (`Home`, space tabs, active sub-page crumbs, and marker-synced tab ink).
 
+use std::time::Duration;
+
+use gpui_kit::base::Interpolate as _;
 use gpui_kit::base::Selectable;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Hsla, MouseButton, Pixels, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Hsla, MouseButton, Pixels, SharedString, Window, div, px};
 
 use super::menus::space_more_control;
 use super::super::lesson_head::{lesson_bar_crumb, talk_bar_crumb};
@@ -17,18 +20,86 @@ use crate::kit::popup;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{DeadlineHead, FrameParts, Head};
+use crate::motion::Travel;
+use crate::motion::moment::Moment;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
+
+/// Delay before a newly lit tab flips its ink so text switches as the sliding block arrives.
+const INK_FLIP_DELAY: Duration = Duration::from_millis(110);
+
+struct TabInkClock {
+	key: SharedString,
+	target_ink: Hsla,
+	prev_key: Option<SharedString>,
+	prev_ink: Hsla,
+	changed: Option<Moment>,
+}
+
+/// Synchronizes incoming and outgoing tab ink and space squares with the sliding `.lh-lit-marker`
+/// so departing pills keep readable dark ink and arriving tabs keep their real space color.
+pub(super) struct TabInkTransition {
+	lit_key: SharedString,
+	lit_target_ink: Hsla,
+	prev_key: Option<SharedString>,
+	prev_ink: Hsla,
+	bar_ink: Hsla,
+	arrive: f32,
+	depart_cover: f32,
+}
+
+impl TabInkTransition {
+	pub(super) fn compute(lit_key: SharedString, lit_target_ink: Hsla, window: &mut Window, cx: &mut App) -> Self {
+		let bar_ink = cx.look().tokens.bar.ink;
+		let clock = window.use_keyed_state(ElementId::Name("bar-lit-ink".into()), cx, |_, _| TabInkClock {
+			key: lit_key.clone(),
+			target_ink: lit_target_ink,
+			prev_key: None,
+			prev_ink: bar_ink,
+			changed: None,
+		});
+		if clock.read(cx).key != lit_key {
+			clock.update(cx, |state, cx| {
+				state.prev_key = Some(state.key.clone());
+				state.prev_ink = state.target_ink;
+				state.key = lit_key.clone();
+				state.target_ink = lit_target_ink;
+				state.changed = Some(Moment::now(cx));
+			});
+		}
+		let state = clock.read(cx);
+		let (prev_key, prev_ink, changed) = (state.prev_key.clone(), state.prev_ink, state.changed);
+		let (arrive, depart_cover) = match changed {
+			Some(at) => {
+				let enter = cx.look().moves.hover.enter;
+				let arrive = at.at(enter, INK_FLIP_DELAY, Travel::Tone, window, cx);
+				let depart = at.at(enter, Duration::ZERO, Travel::Tone, window, cx);
+				(arrive, 1. - depart)
+			}
+			None => (1., 0.),
+		};
+		Self { lit_key, lit_target_ink, prev_key, prev_ink, bar_ink, arrive, depart_cover }
+	}
+
+	pub(super) fn for_tab(&self, tab_key: &str) -> (Hsla, f32) {
+		if tab_key == self.lit_key.as_ref() {
+			(self.bar_ink.interpolate(&self.lit_target_ink, self.arrive), self.arrive)
+		} else if self.prev_key.as_deref() == Some(tab_key) && self.depart_cover > 0.001 {
+			(self.bar_ink.interpolate(&self.prev_ink, self.depart_cover), self.depart_cover)
+		} else {
+			(self.bar_ink, 0.)
+		}
+	}
+}
 
 pub(super) fn top_tab(
 	(thing, label): (&str, &'static str),
 	(lit, has_marker): (bool, bool),
-	(lit_ink, pad_x): (Hsla, Pixels),
+	(fg, pad_x): (Hsla, Pixels),
 	on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
 	cx: &App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let fg = if lit { lit_ink } else { tokens.bar.ink };
 	let words = Words::new(label, Role::Ui, fg).fixed().named("nav", thing);
 	let mut key = Key::new(ctl("nav", thing), KeyKind::Bar)
 		.flex_none()
@@ -49,8 +120,12 @@ pub(super) struct SpaceTabCfg {
 	pub(super) lit: bool,
 	pub(super) has_marker: bool,
 	pub(super) ink: Hsla,
+	/// How covered by the sliding marker this tab currently is (`0.0..=1.0`).
+	pub(super) covered: f32,
 	pub(super) crumb_op: f32,
 	pub(super) max_w: Pixels,
+	/// Minimum readable width for an unlit labeled tab so narrow bars scroll instead of crushing to `■ ...`.
+	pub(super) min_w: Option<Pixels>,
 	/// The room the strip has, which the lit tab and its crumb never pass.
 	pub(super) lit_max: Option<Pixels>,
 	pub(super) compact: bool,
@@ -70,13 +145,15 @@ pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabC
 	};
 	let crumb = cfg.lit.then(|| active_crumb(parts, (cfg.ink, fill), cfg.crumb_op, cfg.compact, window, cx)).flatten();
 	let tokens = &cx.look().tokens;
-	let sq = if cfg.lit { square(space.color_index, cx).bg(cfg.ink) } else { square(space.color_index, cx) };
+	// Drive the colored square from actual marker coverage (`fill -> on_space`) so arriving tabs keep
+	// their true space color instead of bleaching white, and departing tabs stay dark on the pill.
+	let sq = square(space.color_index, cx).bg(fill.interpolate(&tokens.text.on_space, cfg.covered));
 	let name = Words::new(space.name.clone(), Role::Ui, cfg.ink).fixed().named("nav", &thing).cut();
 	let name = if cfg.lit { name.medium() } else { name };
 	let fresh = parts.new_files.get(&space.id).copied().unwrap_or_default();
 	let work_tag = (fresh > 0 && !cfg.compact && crumb.is_none() && (!cfg.quiet_tags || cfg.lit)).then(|| {
 		let count = format!("{fresh} New");
-		let (tag_bg, tag_fg) = if cfg.lit { (cfg.ink, fill) } else { (tokens.bar.highlight, tokens.bar.ink) };
+		let (tag_bg, tag_fg) = if cfg.covered > 0.5 { (cfg.ink, fill) } else { (tokens.bar.highlight, tokens.bar.ink) };
 		let tag_h = (tokens.bar_type.small.line + px(2.)).max(px(22.));
 		div()
 			.relative()
@@ -149,7 +226,7 @@ pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabC
 		.when(cfg.lit && !cfg.has_marker, |el| el.bg(fill))
 		// Never wider than the strip, so one lit tab and its crumb never make the strip scroll.
 		.when(cfg.lit, |el| el.flex_none().when_some(cfg.lit_max, |el, max| el.max_w(max)))
-		.when(!cfg.lit, |el| el.min_w_0().flex_shrink(1.).max_w(cfg.max_w))
+		.when(!cfg.lit, |el| el.when_some(cfg.min_w, |el, min| el.min_w(min)).when(cfg.min_w.is_none(), |el| el.min_w_0()).flex_shrink(1.).max_w(cfg.max_w))
 		.on_mouse_down(MouseButton::Right, move |_, window, cx| {
 			cx.stop_propagation();
 			let _ = popup::open(&right_id, window, cx);

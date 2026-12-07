@@ -12,8 +12,9 @@ pub(crate) mod right_column;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Pixels, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Pixels, ScrollHandle, TestSupportExt as _, Window, div, px};
 
+use crate::kit::scroll_edges::with_edge_fades;
 use crate::kit::{reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
@@ -90,30 +91,39 @@ pub(crate) struct ThreeColSpec {
 	pub(crate) right: Option<AnyElement>,
 }
 
+fn stacked_shell(spec: ThreeColSpec, window: &mut Window, cx: &mut App) -> AnyElement {
+	let scroll = window
+		.use_keyed_state(ElementId::Name(format!("ow-stack-scroll:{}", spec.id).into()), cx, |_, _| ScrollHandle::new())
+		.read(cx)
+		.clone();
+	let page_bg = cx.look().tokens.surface.page;
+	let side_pad = px(SHELL_PAD_X / 2.);
+	let stack = v_flex()
+		.w_full()
+		.px(side_pad)
+		.pt(px(12.))
+		.pb(px(48.))
+		.gap(px(16.))
+		.child(spec.middle)
+		.children(spec.right);
+	let scroller = div()
+		.id(reg(&format!("scroll:{}:{}", spec.id, spec.room.width.name())))
+		.size_full()
+		.overflow_y_scroll()
+		.track_scroll(&scroll)
+		.child(stack)
+		.test_support();
+	with_edge_fades(scroller, &scroll, page_bg).size_full().into_any_element()
+}
+
 /// Renders the One Window workspace shell:
 /// - `>= 1120 px`: 3 columns (`left` gliding in `220 ms`, `middle`, `right` `336 px`)
 /// - `760..1120 px`: 2 columns (`left` auto-folded, `middle`, `right` `300 px`)
 /// - `< 760 px`: single stacked vertical scroll (`middle` above `right`)
 pub(crate) fn three_column_shell(spec: ThreeColSpec, window: &mut Window, cx: &mut App) -> AnyElement {
 	let three_col = fits_three_columns(spec.room.size.width);
-	let two_col = spec.room.size.width >= px(TWO_COL_AT);
-	if !two_col {
-		let side_pad = px(SHELL_PAD_X / 2.);
-		let stack = v_flex()
-			.w_full()
-			.px(side_pad)
-			.pt(px(12.))
-			.pb(px(48.))
-			.gap(px(16.))
-			.child(spec.middle)
-			.children(spec.right);
-		return div()
-			.id(reg(&format!("scroll:{}:{}", spec.id, spec.room.width.name())))
-			.size_full()
-			.overflow_y_scroll()
-			.child(stack)
-			.test_support()
-			.into_any_element();
+	if spec.room.size.width < px(TWO_COL_AT) {
+		return stacked_shell(spec, window, cx);
 	}
 
 	let left_slot = if three_col {

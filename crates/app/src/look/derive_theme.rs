@@ -223,6 +223,15 @@ fn readable_accent(color: RgbF, surfaces: &[RgbF]) -> RgbF {
 	reach(color, surfaces, 4.5)
 }
 
+/// Adjusts `color`'s OKLCH lightness so it reaches at least 4.5:1 WCAG contrast against `surface`.
+pub(crate) fn readable_on(color: Hsla, surface: Hsla) -> Hsla {
+	let to_rgbf = |c: Hsla| {
+		let r = c.to_rgb();
+		[f64::from(r.r), f64::from(r.g), f64::from(r.b)]
+	};
+	rgb_to_hsla(readable_accent(to_rgbf(color), &[to_rgbf(surface)]))
+}
+
 /// Ensures any non-Paper picked color is dark enough for light text on all derived surfaces.
 pub(crate) fn readable_background(hex: &str) -> String {
 	if hex.eq_ignore_ascii_case(PAPER_HEX) {

@@ -161,7 +161,7 @@ fn every_place_is_reachable_at_narrow_width() {
 
 #[test]
 fn top_bar_and_right_strip_hold_exact_geometry_across_widths() {
-	for (width, expected_bar_h) in [(720., 96.), (900., 48.), (1100., 48.), (1500., 48.), (2200., 48.)] {
+	for (width, expected_bar_h) in [(720., 48.), (900., 48.), (1100., 48.), (1500., 48.), (2200., 48.)] {
 		let (mut cx, window, _frame) = open(width, |_| views::with_data(clock::now_ms()), Place::Home);
 		settle(&mut cx, window);
 		let (bar_h, strip_w) = cx

@@ -4,8 +4,8 @@
 
 use std::time::Duration;
 
-use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, HeadlessAppContext, px, size};
+use gpui_kit::test::TestQueryExt as _;
+use gpui_kit::{px, size};
 use gs_base::clock;
 use gs_core::session::turn_cause::TurnCause;
 
@@ -15,26 +15,13 @@ use super::rules::{self, Found};
 use super::screens_deadlines::prepare_deadline_detail;
 use super::screens_one_window::{PROB, one_window_snapshot, shows};
 use super::screens_one_window_p2::{apply_zoom, assert_clean};
-use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order};
+use super::{apply_paper, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order};
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::compose::Width;
-use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
 use crate::motion::moment::Moment;
 use crate::pages::lesson::Work;
 use crate::pages::{Place, SpacePage};
-
-fn apply_paper(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-	cx.update(|cx| {
-		crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx);
-	});
-	cx.update_window(window, |_, window, cx| {
-		window.refresh();
-		window.render_frame(cx);
-	})
-	.unwrap();
-	settle(cx, window);
-}
 
 #[test]
 fn one_window_lesson_single_column_working_and_zoom_pass() {

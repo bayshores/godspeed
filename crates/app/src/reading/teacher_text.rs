@@ -353,23 +353,6 @@ fn prose_view_style(numbered: bool, cx: &App) -> TextViewStyle {
 	TextViewStyle::default().code_block(code_block).table(table).table_head(table_head)
 }
 
-/// Borderless `--lh-well` code block styling for short prompts and problem statements where long
-/// lines should wrap cleanly inside the card instead of clipping behind a corner badge.
-pub(crate) fn prompt_code_style(cx: &App) -> TextViewStyle {
-	let tokens = &cx.look().tokens;
-	let code_block = StyleRefinement::default()
-		.border_0()
-		.bg(tokens.surface.well)
-		.rounded(tokens.radius.block)
-		.px(px(14.))
-		.py(px(10.))
-		.text_size(tokens.type_.small.size)
-		.line_height(gpui_kit::relative(1.5));
-	let table = StyleRefinement::default().border_0();
-	let table_head = StyleRefinement::default().border_b_2().border_color(tokens.surface.edge);
-	TextViewStyle::default().code_block(code_block).table(table).table_head(table_head)
-}
-
 impl Render for TeacherText {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let (owner, numbered) = (cx.entity_id().as_u64(), self.numbered);

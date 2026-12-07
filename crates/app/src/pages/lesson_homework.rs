@@ -95,11 +95,6 @@ impl LessonHomework {
 		self.open_problem.is_some() && !matches!(waits, Waits::Asking(_))
 	}
 
-	/// Whether the open problem carries a cropped printed PDF page (takes the widest side card).
-	pub(crate) fn has_printed_problem(&self) -> bool {
-		self.open_problem.as_ref().is_some_and(|p| p.piece.is_some())
-	}
-
 	/// Whether the pinned problem is currently folded on single-column rooms.
 	pub(crate) fn is_problem_folded(&self) -> bool {
 		let Some(problem) = &self.open_problem else { return false };
