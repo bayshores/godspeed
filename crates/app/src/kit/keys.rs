@@ -72,7 +72,7 @@ struct Pointer {
 }
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
-type WashContent = Box<dyn FnOnce(f32, &App) -> AnyElement>;
+type WashContent = Box<dyn FnOnce(f32) -> AnyElement>;
 
 #[derive(IntoElement)]
 pub(crate) struct Key {
@@ -200,7 +200,7 @@ impl Key {
 	/// Renders custom card/tab children that paint their own backdrop using the smoothed
 	/// hover/press intensity (`0.0` rest, `1.0` hover, up to `1.4` pressed), keeping highlights
 	/// strictly behind text and inside any rounded or stepped silhouette.
-	pub(crate) fn content_with_wash(mut self, build: impl FnOnce(f32, &App) -> AnyElement + 'static) -> Key {
+	pub(crate) fn content_with_wash(mut self, build: impl FnOnce(f32) -> AnyElement + 'static) -> Key {
 		self.wash_content = Some(Box::new(build));
 		self
 	}
@@ -347,7 +347,7 @@ impl RenderOnce for Key {
 		}
 		let wash_t = if self.disabled { 0. } else { (frame.hover_t + 0.5 * frame.sink).min(1.4) };
 		let has_wash = self.wash_content.is_some();
-		let wash_child = self.wash_content.map(|build| build(wash_t, cx));
+		let wash_child = self.wash_content.map(|build| build(wash_t));
 		let content = content.children(lead).children(self.children).children(wash_child);
 		let mut key = self.base.relative().children(backdrops).child(content).id(self.id);
 		let a11y_fallback = self.tip.clone().or_else(|| self.cut_tip.as_ref().map(|(t, _, _)| t.clone()));
@@ -395,7 +395,7 @@ impl RenderOnce for Key {
 					if let Some(bounds) = anchor.get()
 						&& let Some(bar_bottom) = super::popup::bar_edge(bounds, window, cx)
 					{
-						return super::words::bar_tooltip(tip.clone(), bounds, bar_bottom, cx);
+						return super::words::placed_tooltip(tip.clone(), bounds, TipPlace::BelowBar(bar_bottom), window, cx);
 					}
 					Tooltip::new(tip.clone()).build(window, cx)
 				});

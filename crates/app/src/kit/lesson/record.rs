@@ -300,14 +300,16 @@ pub(crate) fn thinking_row(
 	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 90 } else { 0 }).color(tokens.text.three);
 	let toggle_page = page.clone();
 	let toggle_key = key.clone();
-	let trigger = Key::new(ctl("lesson", thing), KeyKind::Flat)
-		.on_well()
+	let mut trigger = Key::new(ctl("lesson", thing), KeyKind::Flat)
 		.h(px(28.))
 		.px(px(6.))
 		.gap(px(6.))
 		.child(chevron)
 		.child(Words::new("Your thinking", Role::Ui, tokens.text.two).named("lesson", &format!("{thing}-label")))
 		.on_click(move |_, _, cx| toggle_page.update(cx, |p, cx| p.toggle_thinking_row(toggle_key.clone(), default_open, cx)));
+	if in_card || tokens.is_light {
+		trigger = trigger.on_well();
+	}
 
 	let body = open.then(|| {
 		let words: AnyElement = if has_math(text) {

@@ -527,6 +527,7 @@ fn sync_control_looks(tokens: &mut Tokens) {
 	tokens.pane_edge.hover = tokens.surface.border;
 	tokens.drop.fill = tokens.surface.selected;
 	tokens.drop.words = tokens.text.two;
+	tokens.sync_floating_popup_inks();
 }
 
 /// Builds `Tokens` for `spec`, keeping the exact Graphite default when `background` is `None` or

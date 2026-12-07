@@ -49,7 +49,7 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 		.size(px(24.))
 		.justify_center()
 		.tip("Close")
-		.child(PixelIcon::new(PixelGlyph::Close).color(bar.muted))
+		.child(PixelIcon::new(PixelGlyph::Close).color(tokens.floating_popup_muted()))
 		.on_click(move |_, window, cx| on_close(window, cx));
 
 	if let SpaceCheckMode::Undone { title, left } = view.mode {

@@ -270,7 +270,7 @@ fn featured_deadline_card(page: &'static str, dl: &FeaturedDeadline, horizontal:
 		.w_full()
 		.corner(raised_radius)
 		.p(px(0.))
-		.content_with_wash(move |wash, _| {
+		.content_with_wash(move |wash| {
 			let banner_bg = space_fill.blend(white().opacity(0.16 * wash));
 			let card_bg = sheet_fill.blend(white().opacity((if is_light { 0.24 } else { 0.06 }) * wash));
 			let base = div().relative().w_full().overflow_hidden().child(pixel::sheet_backdrop(card_bg, accent));

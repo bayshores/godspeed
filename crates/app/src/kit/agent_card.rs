@@ -77,7 +77,7 @@ pub(crate) fn draw_agent_compact(state: &Entity<AgentSetupState>, window: &mut W
 	let switch_state = state.clone();
 	let mut switch_btn = keys::quiet(PAGE, "compact-switch", format!("Use {}", agent_label(other)), cx);
 	if busy {
-		switch_btn = switch_btn.opacity(0.6);
+		switch_btn = switch_btn.disabled(true);
 	} else {
 		switch_btn = switch_btn.on_click(move |_, _, cx| switch_state.update(cx, |s, cx| s.pick_agent(other, cx)));
 	}
@@ -191,7 +191,7 @@ fn draw_action_key(state: &Entity<AgentSetupState>, thing: &str, key: RowKey, pr
 	let label = key.label();
 	let mut btn = if matches!(key, RowKey::Cancel) || !primary { keys::quiet(PAGE, thing, label, cx) } else { keys::plain(PAGE, thing, label, cx) };
 	if busy {
-		return btn.opacity(0.6).into_any_element();
+		return btn.disabled(true).into_any_element();
 	}
 	let state = state.clone();
 	btn = btn.on_click(move |_, _, cx| match &key {
@@ -210,7 +210,7 @@ fn draw_signing_panel(state: &Entity<AgentSetupState>, prefix: &str, panel: Sign
 		let send_state = state.clone();
 		let mut send_btn = keys::main(PAGE, &format!("{prefix}-send-code"), "Send", cx);
 		if busy {
-			send_btn = send_btn.opacity(0.6);
+			send_btn = send_btn.disabled(true);
 		} else {
 			send_btn = send_btn.on_click(move |_, window, cx| send_state.update(cx, |s, cx| s.send_code(window, cx)));
 		}

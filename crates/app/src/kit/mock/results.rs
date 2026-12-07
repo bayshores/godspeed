@@ -210,7 +210,7 @@ fn question_card(
 	let qid = q.id.clone();
 	let mut go_key = keys::plain("mock", &format!("go-over-{}", q.id), go_label, cx);
 	if any_busy {
-		go_key = go_key.opacity(0.6);
+		go_key = go_key.disabled(true);
 	} else {
 		go_key = go_key.on_click(move |_, _, cx| go_page.update(cx, |m, cx| m.go_over(qid.clone(), cx)));
 	}

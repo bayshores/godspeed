@@ -29,7 +29,7 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-	AnyWindowHandle, Bounds, Context, ElementId, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Render, SharedString, div, point, px, size,
+	Anchor, AnyWindowHandle, Bounds, Context, ElementId, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Render, SharedString, div, point, px, size,
 };
 use gs_base::clock;
 use gs_base::time::DAY_MS;
@@ -49,6 +49,7 @@ use crate::derive::lesson::Verdict;
 use crate::derive::space_dialog::SpaceCheckOffer;
 use crate::headless::{self, Picture};
 use crate::kit::keys;
+use crate::kit::menu::{MenuItem, menu as floating_menu};
 use crate::kit::notice::NoticeSpec;
 use crate::kit::writing_row::{RowKey, space_row_key};
 use crate::kit::{ctl, reg};
@@ -386,17 +387,44 @@ fn check_coral_lesson_bar(bg: Option<&str>, theme: &str) {
 		save_shot(&more_open_pic, &format!("04-coral-lesson-more-open-{theme}"), Some(top_bar_crop(860., 360.)));
 	}
 
-	// Hover floating menu danger row ("Delete") and verify rendered danger ink >= 4.5:1.
+	// Hover hanging menu danger row ("Delete") and verify rendered danger ink >= 4.5:1.
 	let del_b = bounds_of(&mut cx, window, ctl("menu", "lesson-delete"));
 	hover_at(&mut cx, window, del_b.center());
 	let del_pic = headless::picture(&mut cx, window, &format!("hover-lesson-menu-danger-{theme}"));
 	let del_bg = bg_pixel(&del_pic, del_b);
-	assert_rendered_fg(&del_pic, del_b, del_bg, 4.5, &format!("{theme} floating menu Delete row hover"));
+	assert_rendered_fg(&del_pic, del_b, del_bg, 4.5, &format!("{theme} hanging menu Delete row hover"));
 
-	// Close menu and check coral rename-field error pill.
+	// Close menu, check active Files bar word (`bar.active`) hover/press, and check rename error pill.
 	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 	settle(&mut cx, window);
+	check_active_files_bar_word(&mut cx, window, theme);
 	check_rename_error_pill(&mut cx, window, &page, bar_b, theme);
+}
+
+fn check_active_files_bar_word(cx: &mut HeadlessAppContext, window: AnyWindowHandle, theme: &str) {
+	let files_id = ctl("head", "file-tree");
+	click_and_settle(cx, window, files_id.clone());
+	unhover(cx, window);
+	let bar_ink = cx.update(|cx| headless::pixel_of(cx.look().tokens.bar.ink));
+	let files_b = bounds_of(cx, window, files_id.clone());
+	let rest_pic = headless::picture(cx, window, &format!("active-files-bar-rest-{theme}"));
+	let rest_bg = bg_pixel(&rest_pic, files_b);
+	assert!(pixel_contrast(bar_ink, rest_bg) >= 4.5, "{theme}: active Files bar word rest contrast < 4.5:1");
+	assert_rendered_fg(&rest_pic, files_b, rest_bg, 4.5, &format!("{theme} active Files bar word rest fg"));
+
+	hover_at(cx, window, files_b.center());
+	let hover_pic = headless::picture(cx, window, &format!("active-files-bar-hover-{theme}"));
+	let hover_bg = bg_pixel(&hover_pic, files_b);
+	assert!(pixel_contrast(bar_ink, hover_bg) >= 4.5, "{theme}: active Files bar word hover contrast < 4.5:1");
+	assert_rendered_fg(&hover_pic, files_b, hover_bg, 4.5, &format!("{theme} active Files bar word hover fg"));
+
+	press_at(cx, window, files_b.center());
+	let press_pic = headless::picture(cx, window, &format!("active-files-bar-press-{theme}"));
+	let press_bg = bg_pixel(&press_pic, files_b);
+	assert!(pixel_contrast(bar_ink, press_bg) >= 4.5, "{theme}: active Files bar word press contrast < 4.5:1");
+	assert_rendered_fg(&press_pic, files_b, press_bg, 4.5, &format!("{theme} active Files bar word press fg"));
+	release_at(cx, window, point(px(2.), px(HEIGHT - 4.)));
+	click_and_settle(cx, window, files_id);
 }
 
 fn check_coral_talk_and_narrow_tip(bg: Option<&str>, theme: &str) {
@@ -838,10 +866,47 @@ fn check_filter_clear(bg: Option<&str>, theme: &str) {
 	}
 }
 
+fn check_floating_menu_danger_row(bg: Option<&str>, theme: &str) {
+	struct FloatingMenuProbe;
+	impl Render for FloatingMenuProbe {
+		fn render(&mut self, window: &mut gpui_kit::Window, cx: &mut Context<Self>) -> impl IntoElement {
+			let page_bg = cx.look().tokens.surface.page;
+			let items = vec![
+				MenuItem { id: "probe-normal".into(), square: None, label: "Rename".into(), end: None, danger: false, on_pick: Rc::new(|_, _| {}) },
+				MenuItem { id: "probe-danger".into(), square: None, label: "Delete file".into(), end: None, danger: true, on_pick: Rc::new(|_, _| {}) },
+			];
+			let trigger = keys::plain("probe", "open-float", "More", cx);
+			div().size_full().bg(page_bg).p(px(24.)).child(floating_menu("probe-float-menu", trigger, Anchor::TopLeft, items, window, cx))
+		}
+	}
+	let mut cx = headless::context();
+	let (window, _) = headless::open(&mut cx, size(px(480.), px(280.)), |_, cx| cx.new(|_| FloatingMenuProbe));
+	apply_theme(&mut cx, window, bg);
+	click_and_settle(&mut cx, window, ctl("probe", "open-float"));
+	unhover(&mut cx, window);
+
+	let card_px = cx.update(|cx| headless::pixel_of(cx.look().tokens.floating_popup_fill()));
+	let row_b = bounds_of(&mut cx, window, ctl("menu", "probe-danger"));
+	let rest_pic = headless::picture(&mut cx, window, &format!("hover-floating-menu-danger-rest-{theme}"));
+	assert_rendered_fg(&rest_pic, row_b, card_px, 4.5, &format!("{theme} floating menu danger row rest"));
+
+	hover_at(&mut cx, window, row_b.center());
+	let hover_pic = headless::picture(&mut cx, window, &format!("hover-floating-menu-danger-hover-{theme}"));
+	let hover_bg = bg_pixel(&hover_pic, row_b);
+	assert!(pixel_luminance(hover_bg) > pixel_luminance(card_px), "{theme}: floating menu danger row hover did not lift above card");
+	assert_rendered_fg(&hover_pic, row_b, hover_bg, 4.5, &format!("{theme} floating menu danger row hover"));
+
+	press_at(&mut cx, window, row_b.center());
+	let press_pic = headless::picture(&mut cx, window, &format!("hover-floating-menu-danger-press-{theme}"));
+	assert_rendered_fg(&press_pic, row_b, bg_pixel(&press_pic, row_b), 4.5, &format!("{theme} floating menu danger row press"));
+	release_at(&mut cx, window, point(px(2.), px(2.)));
+}
+
 #[test]
 fn floating_popups_filter_clear_and_disabled_controls_behave_cleanly() {
 	for (bg, theme) in THREE_THEMES {
 		check_floating_popups(bg, theme);
+		check_floating_menu_danger_row(bg, theme);
 		check_space_check_offer_buttons(bg, theme);
 		check_filter_clear(bg, theme);
 	}

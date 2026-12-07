@@ -111,7 +111,7 @@ fn draw_space_filter_row(page: &Entity<SettingsTeachingPage>, spaces: &[SpaceRul
 		return None;
 	}
 	let tokens = &cx.look().tokens;
-	let active_ink = if tokens.is_light { tokens.text.one } else { tokens.text.max };
+	let active_ink = tokens.on_highlight();
 	let all_active = filter.is_none_or(|id| !spaces.iter().any(|s| s.space_id == id));
 	let all_page = page.clone();
 	let all_chip = Key::new(ctl(PAGE, "space-filter-all"), KeyKind::Flat)

@@ -153,7 +153,7 @@ fn kind_tones(kind: KeyKind, cx: &App) -> KeyTones {
 	}
 }
 
-fn custom_fill_states(solid: Hsla, is_tile: bool, is_light: bool) -> (Hsla, Hsla) {
+fn custom_fill_states(solid: Hsla, is_tile: bool) -> (Hsla, Hsla) {
 	if is_tile {
 		if solid.l >= 0.35 {
 			// Space-colored primary tiles carry dark `on_space` ink: brighten on hover and stay
@@ -166,25 +166,26 @@ fn custom_fill_states(solid: Hsla, is_tile: bool, is_light: bool) -> (Hsla, Hsla
 		(solid, solid)
 	} else if solid.a < 0.5 {
 		(solid.opacity((solid.a + 0.08).min(1.)), solid.opacity((solid.a + 0.14).min(1.)))
-	} else if is_light {
-		if solid.l <= 0.72 {
-			(solid.blend(white().opacity(0.16)), solid.blend(white().opacity(0.24)))
-		} else {
-			(solid.blend(hsla(0., 0., 0., 0.06)), solid.blend(hsla(0., 0., 0., 0.10)))
-		}
-	} else if solid.l >= 0.18 {
-		// Mid-tone dark surfaces (e.g. `surface.highlight` `#5a5332`): darken on hover/press so
-		// light ink contrast rises instead of dropping below 4.5:1.
-		(solid.blend(hsla(0., 0., 0., 0.14)), solid.blend(hsla(0., 0., 0., 0.22)))
-	} else {
+	} else if solid.l < 0.18 {
+		// Deep dark fills (e.g. Graphite `bar.active`, Paper selected problem choice): lift gently.
 		(solid.blend(white().opacity(0.07)), solid.blend(white().opacity(0.11)))
+	} else if solid.l < 0.50 {
+		// Mid-dark fills carrying light ink (e.g. Dark `surface.highlight`, Paper dark `bar.active` /
+		// `bar.hover` / `bar.card`): darken on hover/press so light-ink contrast rises >= 4.5:1.
+		(solid.blend(hsla(0., 0., 0., 0.14)), solid.blend(hsla(0., 0., 0., 0.22)))
+	} else if solid.l <= 0.72 {
+		// Mid-light fills carrying dark ink (e.g. Paper `surface.highlight`): brighten cleanly.
+		(solid.blend(white().opacity(0.16)), solid.blend(white().opacity(0.24)))
+	} else {
+		// Very light fills carrying dark ink (e.g. Paper `quick_check`, Dark selected problem choice).
+		(solid.blend(hsla(0., 0., 0., 0.06)), solid.blend(hsla(0., 0., 0., 0.10)))
 	}
 }
 
 pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool, window: &mut Window, cx: &mut App) -> KeyFrame {
-	let (hover, press, is_light) = {
+	let (hover, press) = {
 		let look = cx.look();
-		(look.moves.hover, look.moves.press, look.tokens.is_light)
+		(look.moves.hover, look.moves.press)
 	};
 	let (tones, picked) = resolve_tones(input, cx);
 	let share = input.fill_share;
@@ -194,7 +195,7 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 		let mv = if over { hover.enter } else { hover.leave };
 		let hover_t = motion::to("hover", if over { 1. } else { 0. }, mv, Travel::Tone, window, cx).clamp(0., 1.);
 		let fill = if let Some(solid) = custom_fill {
-			let (hovered, pressed_fill) = custom_fill_states(solid, input.kind.is_tile(), is_light);
+			let (hovered, pressed_fill) = custom_fill_states(solid, input.kind.is_tile());
 			let target = if over { hovered } else { solid };
 			let base_fill = motion::to("fill", target, mv, Travel::Tone, window, cx);
 			base_fill.interpolate(&pressed_fill, sink).opacity(share)
@@ -487,7 +488,7 @@ mod tests {
 			}
 
 			// Active highlight rows (`surface.highlight`) must hold >= 4.5:1 with active row ink.
-			let hi_ink = rgb_f(if tokens.is_light { tokens.text.one } else { tokens.text.max });
+			let hi_ink = rgb_f(tokens.on_highlight());
 			let hi_hover = sample_fill_in(bg, KeyKind::Flat, (true, false, true, false), Some(tokens.surface.highlight), None);
 			let hi_press = sample_fill_in(bg, KeyKind::Flat, (true, false, true, true), Some(tokens.surface.highlight), None);
 			for (state, fill) in [("rest", tokens.surface.highlight), ("hover", hi_hover), ("pressed", hi_press)] {
@@ -502,6 +503,37 @@ mod tests {
 			for (state, overlay) in [("hover", well_hover), ("pressed", well_press)] {
 				let ratio = contrast_ratio(rgb_f(tokens.text.two), rgb_f(card_base.blend(overlay)));
 				assert!(ratio >= 4.5, "{label} OnWell text.two {state} contrast {ratio:.2}:1 < 4.5:1");
+			}
+		}
+	}
+
+	#[test]
+	fn custom_filled_bar_highlight_and_problem_choice_keep_contrast_across_all_themes() {
+		let presets = [
+			(None, "Graphite"),
+			(Some(PAPER_HEX), "Paper"),
+			(Some(NIGHT_HEX), "Night"),
+			(Some("#000000"), "Black"),
+			(Some("#0d1320"), "Midnight"),
+			(Some("#0e1712"), "Forest"),
+			(Some("#777777"), "ClampedMid"),
+		];
+		for (bg, label) in presets {
+			let tokens = derive_quiet_tokens(&AppearanceSpec { background: bg.map(str::to_owned), ..Default::default() });
+			let cases = [
+				("bar.active", KeyKind::Bar, tokens.bar.active, tokens.bar.ink),
+				("bar.hover", KeyKind::Bar, tokens.bar.hover, tokens.bar.ink),
+				("bar.card", KeyKind::Bar, tokens.bar.card, tokens.bar.ink),
+				("surface.highlight", KeyKind::Flat, tokens.surface.highlight, tokens.on_highlight()),
+				("problem-choice", KeyKind::Flat, tokens.text.one, tokens.surface.page),
+			];
+			for (name, kind, solid, ink) in cases {
+				let hover = sample_fill_in(bg, kind, (true, false, true, false), Some(solid), None);
+				let press = sample_fill_in(bg, kind, (true, false, true, true), Some(solid), None);
+				for (state, fill) in [("rest", solid), ("hover", hover), ("pressed", press)] {
+					let ratio = contrast_ratio(rgb_f(ink), rgb_f(fill));
+					assert!(ratio >= 4.5, "{label} {name} {state} contrast {ratio:.2}:1 < 4.5:1 (fill={fill:?}, ink={ink:?})");
+				}
 			}
 		}
 	}

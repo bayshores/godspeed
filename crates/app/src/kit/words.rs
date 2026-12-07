@@ -459,9 +459,9 @@ pub(crate) fn empty_tooltip(cx: &mut App) -> AnyView {
 	AnyView::from(cx.new(|_| NoTip))
 }
 
-/// Measures a cut/clamped `Words` against its painted room (always publishing `cut_anchor` so an
-/// enclosing `Key::cut_tip` can show a full-hitbox tooltip) and attaches an inner tooltip when
-/// `attach_tip` is true.
+/// Measures a cut/clamped `Words` against its painted room (publishing `cut_anchor` once on init
+/// when `attach_tip` is false so an enclosing `Key::cut_tip` can show a full-hitbox tooltip) and
+/// attaches an inner tooltip when `attach_tip` is true.
 fn track_cut_and_tip(
 	line: gpui_kit::Stateful<Div>,
 	(full, role, medium, fixed, lines, place, attach_tip): (SharedString, Role, bool, bool, usize, TipPlace, bool),
@@ -469,8 +469,16 @@ fn track_cut_and_tip(
 	window: &mut Window,
 	cx: &mut App,
 ) -> gpui_kit::Stateful<Div> {
-	let cut_bounds = window.use_keyed_state(ElementId::Name(format!("cut-seen:{name}").into()), cx, |_, _| Rc::new(Cell::new(None::<Bounds<Pixels>>))).read(cx).clone();
-	register_cut_anchor(name, &cut_bounds, window, cx);
+	let cut_bounds = window
+		.use_keyed_state(ElementId::Name(format!("cut-seen:{name}").into()), cx, |window, cx| {
+			let cell = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+			if !attach_tip {
+				register_cut_anchor(name, &cell, window, cx);
+			}
+			cell
+		})
+		.read(cx)
+		.clone();
 	// Cached O(1) text width measured once here so `on_prepaint` only compares two floats.
 	let text_w = line_width(&full, role, medium, fixed, window, cx);
 	let seen = cut_bounds.clone();
@@ -483,12 +491,6 @@ fn track_cut_and_tip(
 		Some(anchor) => placed_tooltip(tip.clone(), anchor, place, window, cx),
 		None => empty_tooltip(cx),
 	})
-}
-
-/// Anchored bar-button tooltip positioned cleanly below `bar_bottom` so it never covers any
-/// top-bar button (such as `118%`, `Sync`, `Files`, or space tabs).
-pub(crate) fn bar_tooltip(text: SharedString, anchor: Bounds<Pixels>, bar_bottom: Pixels, cx: &mut App) -> AnyView {
-	AnyView::from(cx.new(|_| PlacedTip { text, anchor, place: TipPlace::BelowBar(bar_bottom) }))
 }
 
 /// Anchored cut-text tooltip positioned relative to the truncated label's bounds so it never

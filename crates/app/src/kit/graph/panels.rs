@@ -321,7 +321,7 @@ fn fact_topic_tab(model: &GraphModel, topic: &GraphTopicRecord, cx: &App) -> Any
 			Key::new(ctl(PAGE, "topic-tab"), KeyKind::Flat)
 				.p(px(0.))
 				.corner(px(0.))
-				.content_with_wash(move |wash, _| {
+				.content_with_wash(move |wash| {
 					let lift = if is_light { 0.24 } else { 0.06 };
 					let fill = tab_fill.blend(white().opacity(lift * wash));
 					h_flex()

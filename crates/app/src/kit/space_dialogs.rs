@@ -184,7 +184,7 @@ fn color_field(dialog_entity: &Entity<SpaceDialogState>, picked: usize, busy: bo
 			.justify_center()
 			.selected(is_picked)
 			.disabled(busy)
-			.when(is_picked, |el| el.border_2().border_color(bar.ink).child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.text.on_space)))
+			.when(is_picked, |el| el.rounded(tokens.radius.block).border_2().border_color(bar.ink).child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.text.on_space)))
 			.on_click(move |_, _, cx| entity.update(cx, |s, cx| s.set_color(num, cx)));
 		swatch.into_any_element()
 	});

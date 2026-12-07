@@ -36,7 +36,7 @@ const REQUIRED_ON_LIT = new Map<string, readonly string[]>([
 	["crates/app/src/look/quiet/top_bar/tabs.rs", ["top_tab", "space_tab_render"]],
 ]);
 
-const SOLID_STATUS_FIELDS = new Set(["right", "partial", "wrong", "warn", "info"]);
+const SOLID_STATUS_FIELDS = new Set(["right", "soon", "wrong"]);
 
 type TokenRole = "text_one" | "status" | "on_main";
 
@@ -308,6 +308,7 @@ describe("lit-tab top-bar keys and contrast pairings", () => {
 			"fn bad_tuple() { let _ = (tokens.text.one, tokens.text.on_main); }",
 			"fn bad_check() { let _ = (tokens.text.one, Some(Icon::new(Check).text_color(tokens.text.on_main))); }",
 			"fn bad_status_tuple() { let _ = (tokens.status.right, tokens.text.on_main); }",
+			"fn bad_status_soon() { let bg = tokens.status.soon; let fg = tokens.text.on_main; let _ = div().bg(bg).child(Words::new(\"Part\", Role::Small, fg)); }",
 			"fn bad_let_text_one() { let bg = tokens.text.one; let fg = tokens.text.on_main; let _ = div().bg(bg).child(Words::new(\"1\", Role::Small, fg)); }",
 			"fn bad_let_status() { let bg = tokens.status.wrong; let fg = tokens.text.on_main; let _ = div().bg(bg).child(Words::new(\"No\", Role::Small, fg)); }",
 			"fn bad_destructure_paired() { let (bg, fg) = (tokens.text.one, tokens.text.on_main); let _ = div().bg(bg).text_color(fg); }",
@@ -316,7 +317,7 @@ describe("lit-tab top-bar keys and contrast pairings", () => {
 			"fn ok_match(m: M) { let _ = match m { M::A => tokens.text.one, M::B => tokens.text.on_main }; }",
 			"fn ok_fixed() { let _ = (tokens.text.one, tokens.surface.page); let _ = (tokens.status.right, tokens.on_status()); }",
 		].join("\n");
-		assert.deepEqual(badOnMainPairingLines(pairSample), [1, 2, 3, 4, 5, 6]);
+		assert.deepEqual(badOnMainPairingLines(pairSample), [1, 2, 3, 4, 5, 6, 7]);
 
 		assert.equal(hasHoverContrastMod("mod home_keys;\nmod hover_contrast;\nmod rules;"), true);
 		assert.equal(hasHoverContrastMod("// mod hover_contrast;\nmod rules;"), false);

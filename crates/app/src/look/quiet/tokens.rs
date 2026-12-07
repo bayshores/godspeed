@@ -23,7 +23,7 @@ pub(crate) fn tokens() -> Tokens {
 	let (dialog, menu, card, notice, field, switch, choice, select, fold, pane_edge, drop) = control_looks(bar, accent, border, edge, wrong);
 	let base_type = type_scale();
 
-	Tokens {
+	let mut tokens = Tokens {
 		is_light: false,
 		surface: Surfaces {
 			bar: bar_fill,
@@ -54,6 +54,8 @@ pub(crate) fn tokens() -> Tokens {
 			on_space: hex(0x0c0c0c),
 		},
 		bar,
+		floating_popup_muted: bar.muted,
+		floating_popup_wrong: bar.wrong,
 		status: Status {
 			right,
 			wrong,
@@ -100,7 +102,9 @@ pub(crate) fn tokens() -> Tokens {
 		fold,
 		pane_edge,
 		drop,
-	}
+	};
+	tokens.sync_floating_popup_inks();
+	tokens
 }
 
 fn spacing() -> Spacing {

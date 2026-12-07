@@ -118,7 +118,7 @@ fn draw_plugin_list(page: &Entity<SettingsPluginsPage>, installed: &[InstalledPl
 		.enumerate()
 		.map(|(i, plugin)| {
 			let active = !show_add && picked_id == Some(plugin.id.as_str());
-			let active_ink = if tokens.is_light { tokens.text.one } else { tokens.text.max };
+			let active_ink = tokens.on_highlight();
 			let click_page = page.clone();
 			let id = plugin.id.clone();
 			let badge = if matches!(plugin.state, InstalledPluginState::Broken { .. }) {
@@ -149,7 +149,7 @@ fn draw_plugin_list(page: &Entity<SettingsPluginsPage>, installed: &[InstalledPl
 		.collect();
 
 	let add_page = page.clone();
-	let add_ink = if show_add && !tokens.is_light { tokens.text.max } else { tokens.text.one };
+	let add_ink = if show_add { tokens.on_highlight() } else { tokens.text.one };
 	let add_words = Words::new("Add", Role::Ui, add_ink).upright().named(PAGE, "add-tab-label");
 	let mut add_row = Key::new(ctl(PAGE, "add-tab"), KeyKind::Flat)
 		.selected(show_add)

@@ -127,7 +127,7 @@ fn well_with(spec: WellSpec<'_>, rest_fill: gpui_kit::Hsla, fixed: bool, inner: 
 		});
 		return div().when(spec.full_width, |el| el.w_full()).flex().items_center().child(box_el).children(floating).into_any_element();
 	}
-	let error_line = field_error(spec.page, spec.thing, spec.error, error_color, fixed, window, cx);
+	let error_line = field_error(spec.page, spec.thing, spec.error, error_color, window, cx);
 	v_flex().when(spec.full_width, |el| el.w_full()).gap(error_gap).child(box_el).children(error_line).into_any_element()
 }
 

@@ -151,21 +151,26 @@ fn choice_rows(
 				let ask_pick = model.ask.clone();
 				let picked_ring = is_picked.then(|| pixel::notched_backdrop(bg.opacity(0.), Some(tokens.text.one)));
 				let picked_mark = is_picked.then(|| PixelIcon::new(PixelGlyph::Check).size(px(12.)).color(tokens.text.one));
-				Key::new(id, KeyKind::Flat)
-					.selected(is_picked)
-					.aria_toggled(if is_picked { Toggled::True } else { Toggled::False })
-					.fill(bg)
+				let body = h_flex()
 					.w_full()
 					.min_h(px(40.))
 					.px(px(12.))
 					.py(px(8.))
 					.gap(px(10.))
+					.items_center()
+					.child(letter_el)
+					.child(label_el)
+					.children(picked_mark);
+				Key::new(id, KeyKind::Flat)
+					.selected(is_picked)
+					.aria_toggled(if is_picked { Toggled::True } else { Toggled::False })
+					.fill(bg)
+					.w_full()
+					.p(px(0.))
 					.corner(tokens.radius.row)
 					.disabled(busy)
 					.children(picked_ring)
-					.child(letter_el)
-					.child(label_el)
-					.children(picked_mark)
+					.child(body)
 					.on_click(move |_, _, cx| ask_pick.update(cx, |p, cx| p.pick_quick_choice(at, cx)))
 					.into_any_element()
 			}

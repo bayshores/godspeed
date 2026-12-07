@@ -19,6 +19,8 @@ pub(crate) struct Tokens {
 	pub(crate) surface: Surfaces,
 	pub(crate) text: TextTiers,
 	pub(crate) bar: BarTones,
+	pub(super) floating_popup_muted: Hsla,
+	pub(super) floating_popup_wrong: Hsla,
 	pub(crate) status: Status,
 	/// The eight space colors (and their readable second-ink spot colors), in stored order
 	/// (Blue, Plum, Green, Red, Yellow, Teal, Olive, Clay).
@@ -79,6 +81,12 @@ impl Tokens {
 		if self.is_light { self.text.on_main } else { self.text.on_space }
 	}
 
+	/// Text ink paired with `surface.highlight` active rows (`text.one` on Paper light, `text.max`
+	/// on dark themes).
+	pub(crate) fn on_highlight(&self) -> Hsla {
+		if self.is_light { self.text.one } else { self.text.max }
+	}
+
 	/// Elevated tonal fill for floating pop-ups (`CSE 29`, model picker, `Ideas`) so they lift
 	/// cleanly above `#141414` dark sheets while staying bar-dark on Paper light.
 	pub(crate) fn floating_popup_fill(&self) -> Hsla {
@@ -99,24 +107,21 @@ impl Tokens {
 		}
 	}
 
-	/// Secondary ink inside a floating pop-up, lifted where needed to hold >= 4.5:1 contrast over
-	/// `floating_popup_fill()`, `floating_popup_hover()`, and `floating_popup_pressed()`.
-	pub(crate) fn floating_popup_muted(&self) -> Hsla {
-		super::derive_theme::ensure_contrast(
-			self.bar.muted,
-			&[self.floating_popup_fill(), self.floating_popup_hover(), self.floating_popup_pressed()],
-			4.6,
-		)
+	/// Precomputes contrast-checked muted and wrong inks for floating pop-ups once on theme build.
+	pub(super) fn sync_floating_popup_inks(&mut self) {
+		let surfaces = [self.floating_popup_fill(), self.floating_popup_hover(), self.floating_popup_pressed()];
+		self.floating_popup_muted = super::derive_theme::ensure_contrast(self.bar.muted, &surfaces, 4.6);
+		self.floating_popup_wrong = super::derive_theme::ensure_contrast(self.bar.wrong, &surfaces, 4.6);
 	}
 
-	/// Danger/error ink inside a floating pop-up, lifted where needed to hold >= 4.5:1 contrast
-	/// over `floating_popup_fill()`, `floating_popup_hover()`, and `floating_popup_pressed()`.
+	/// Precomputed secondary ink inside a floating pop-up (>= 4.6:1 over rest, hover, and pressed).
+	pub(crate) fn floating_popup_muted(&self) -> Hsla {
+		self.floating_popup_muted
+	}
+
+	/// Precomputed danger/error ink inside a floating pop-up (>= 4.6:1 over rest, hover, and pressed).
 	pub(crate) fn floating_popup_wrong(&self) -> Hsla {
-		super::derive_theme::ensure_contrast(
-			self.bar.wrong,
-			&[self.floating_popup_fill(), self.floating_popup_hover(), self.floating_popup_pressed()],
-			4.6,
-		)
+		self.floating_popup_wrong
 	}
 }
 
