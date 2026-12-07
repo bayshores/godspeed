@@ -14,7 +14,7 @@ use gpui_kit::{AnyElement, App, Entity, ScrollHandle, SharedString, TestSupportE
 
 use crate::derive::one_window::{LeftFileGroup, LeftFileRow, LeftFilesView};
 use crate::kit::cull::{ViewportBand, ViewportSlot, plan_viewport};
-use crate::kit::keys::{Key, KeyKind};
+use crate::kit::keys::{HoverTones, Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
@@ -182,7 +182,14 @@ fn build_file_rows(spec: &FilesColumnSpec<'_>, spot: gpui_kit::Hsla, filtering: 
 
 fn filter_well(input: &Entity<InputState>, on_clear: OnPress, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
+	let clear_tones = HoverTones {
+		rest: tokens.text.one.opacity(0.),
+		hover: tokens.text.one.opacity(0.12),
+		picked: tokens.text.one.opacity(0.16),
+		pressed: tokens.text.one.opacity(0.18),
+	};
 	let clear_btn = Key::new(ctl(PAGE, "filter-clear"), KeyKind::Flat)
+		.tones(clear_tones)
 		.size(px(24.))
 		.justify_center()
 		.tip("Clear filter")

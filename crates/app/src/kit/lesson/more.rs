@@ -60,7 +60,8 @@ pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, ink: gpui_kit::Hsla, wind
 	let items = lesson_more_items(lesson, cx);
 	let tokens = &cx.look().tokens;
 	let open = popup::is_shown(LESSON_MORE_POPUP, cx);
-	let trigger = keys::Key::new(crate::kit::ctl("head", "more"), keys::KeyKind::Flat)
+	let trigger = keys::Key::new(crate::kit::ctl("head", "more"), keys::KeyKind::Bar)
+		.on_lit(ink)
 		.h(tokens.size.bar_word_h())
 		.px(px(6.))
 		.corner(px(0.))

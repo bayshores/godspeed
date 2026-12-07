@@ -11,7 +11,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, Hsla, KeyBinding, Keystroke, MouseButton, Pixels, Role as A11yRole, SharedString, StyleRefinement, TestSupportExt as _, Toggled, Window, div, point, px};
 
-use super::key_ranks::{RankInput, animate_key, rank_backdrops};
+pub(crate) use super::key_ranks::HoverTones;
+use super::key_ranks::{KeySurface, RankInput, animate_key, rank_backdrops};
 use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
@@ -89,6 +90,7 @@ pub(crate) struct Key {
 	fill_share: f32,
 	corner: Option<Pixels>,
 	custom_fill: Option<Hsla>,
+	surface: Option<KeySurface>,
 	row_accent: Option<Hsla>,
 	on_click: Option<OnClick>,
 	/// True on Windows' native Min/Max/Close keys, which let the OS handle mouse presses.
@@ -118,6 +120,7 @@ impl Key {
 			fill_share: 1.,
 			corner: None,
 			custom_fill: None,
+			surface: None,
 			row_accent: None,
 			on_click: None,
 			system_mouse: false,
@@ -169,6 +172,25 @@ impl Key {
 	/// Uses `color` as this key's solid surface fill instead of the default kind tones.
 	pub(crate) fn fill(mut self, color: Hsla) -> Key {
 		self.custom_fill = Some(color);
+		self
+	}
+
+	/// Uses translucent hover/open/pressed highlights tuned for a lit top-bar tab whose foreground
+	/// text uses `ink` (white lift over dark `on_space`/Paper ink, soft ink wash over Graphite Home).
+	pub(crate) fn on_lit(mut self, ink: Hsla) -> Key {
+		self.surface = Some(KeySurface::LitTab(ink));
+		self
+	}
+
+	/// Uses elevated hover/open/pressed highlights tuned for a floating dark pop-up (`floating_popup_fill`).
+	pub(crate) fn on_floating_popup(mut self) -> Key {
+		self.surface = Some(KeySurface::FloatingPopup);
+		self
+	}
+
+	/// Uses explicit rest/hover/picked/pressed fill tones (for controls inside filled tonal wells).
+	pub(crate) fn tones(mut self, tones: HoverTones) -> Key {
+		self.surface = Some(KeySurface::Tones(tones));
 		self
 	}
 
@@ -273,7 +295,7 @@ impl RenderOnce for Key {
 		let pressed_down = !self.disabled && (held || self.pending);
 		let keys = self.focus.clone().unwrap_or_else(|| focus::handle(&self.id, window, cx));
 		let shows_own = !self.disabled && (over || focus::within(&keys, window, cx));
-		let input = RankInput { id: &self.id, kind: self.kind, picked: self.picked, slid: self.slid, fill_share: self.fill_share, radius, custom_fill: self.custom_fill };
+		let input = RankInput { id: &self.id, kind: self.kind, picked: self.picked, slid: self.slid, fill_share: self.fill_share, radius, custom_fill: self.custom_fill, surface: self.surface };
 		let frame = animate_key(&input, over, pressed_down, window, cx);
 		let backdrops = rank_backdrops(&input, &frame, cx);
 		let (flex_dir, align_items, justify_content, gap, flex_wrap) = {
@@ -620,16 +642,22 @@ pub(crate) fn big(kind: KeyKind, page: &str, thing: &str, words: impl Into<Share
 	let tokens = &cx.look().tokens;
 	// A page's tile; the pop-up tiles take their words from the bar (`dialog::main_key`).
 	let tile = matches!(kind, KeyKind::Main | KeyKind::Danger);
+	let ink = match kind {
+		KeyKind::Danger if !tokens.is_light => tokens.text.on_space,
+		KeyKind::Main | KeyKind::Danger => tokens.text.on_main,
+		_ => tokens.text.one,
+	};
 	let words: SharedString = words.into();
-	let label = Words::new(words.clone(), Role::Section, if tile { tokens.text.on_main } else { tokens.text.one }).named(page, thing);
+	let label = Words::new(words.clone(), Role::Section, ink).named(page, thing);
 	Key::new(ctl(page, thing), kind).aria_label(words).h(px(48.)).px(px(28.)).child(if tile { label.medium() } else { label })
 }
 
 /// A red tile key for a destructive confirmation, such as Delete space.
 pub(crate) fn danger(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
+	let ink = if tokens.is_light { tokens.text.on_main } else { tokens.text.on_space };
 	let words: SharedString = words.into();
-	Key::new(ctl(page, thing), KeyKind::Danger).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.text.on_main).named(page, thing))
+	Key::new(ctl(page, thing), KeyKind::Danger).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, ink).named(page, thing))
 }
 
 /// A square key with a crisp pixel-art glyph, which its tooltip names.

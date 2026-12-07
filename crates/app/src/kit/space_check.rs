@@ -45,6 +45,7 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 	let fill = tokens.floating_popup_fill();
 	let on_close = view.on_close.clone();
 	let close_btn = Key::new(ctl("space-notice", "close"), KeyKind::Bar)
+		.on_floating_popup()
 		.size(px(24.))
 		.justify_center()
 		.tip("Close")
@@ -90,6 +91,7 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 	let said_el = view.check.said.as_ref().map(|said| Words::new(said.clone(), Role::Ui, bar.muted).named("space-notice", "said").clamped(2));
 	let on_open = view.on_open.clone();
 	let open_body = Key::new(ctl("space-notice", "open"), KeyKind::Bar)
+		.on_floating_popup()
 		.w_full()
 		.p(px(4.))
 		.items_start()

@@ -340,8 +340,8 @@ fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f3
 	let (home_ink, _) = tab_ink.for_tab("home");
 	let home_el = if home_has_crumb {
 		let page_bg = cx.look().tokens.surface.page;
-		let tab = top_tab(("home", "Home"), (true, has_marker), (home_ink, tab_px), go_to(&parts.frame, Place::Home, window), cx);
-		let crumb = active_crumb(parts, (home_ink, page_bg), crumb_op, compact, window, cx);
+		let tab = top_tab(("home", "Home"), (true, has_marker, true), (home_ink, tab_px), go_to(&parts.frame, Place::Home, window), cx);
+		let crumb = active_crumb(parts, home_ink, crumb_op, compact, window, cx);
 		h_flex()
 			.h_full()
 			.items_center()
@@ -353,7 +353,7 @@ fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f3
 			.children(crumb)
 			.into_any_element()
 	} else {
-		top_tab(("home", "Home"), (home_lit, has_marker), (home_ink, tab_px), go_to(&parts.frame, Place::Home, window), cx)
+		top_tab(("home", "Home"), (home_lit, has_marker, false), (home_ink, tab_px), go_to(&parts.frame, Place::Home, window), cx)
 	};
 	let home = wrap_lit_measure(SharedString::from("home"), (home_lit || home_has_crumb, false), home_has_crumb, home_min_w, (&geom, &tab_bounds), home_el);
 

@@ -126,6 +126,7 @@ fn check_row(frame: &Entity<Frame>, deadline: &Deadline, color_index: usize, che
 	let name_words = Words::new(deadline.name.clone(), Role::Body, main_ink).named("overdue-notice", &format!("name-{}", deadline.id)).cut();
 	let space_words = Words::new(deadline.space_name.clone(), Role::Ui, quiet_ink).named("overdue-notice", &format!("space-{}", deadline.id)).cut();
 	let mut row = Key::new(ctl("overdue-notice", &thing), KeyKind::Bar)
+		.on_floating_popup()
 		.w_full()
 		.min_w_0()
 		.px(px(8.))

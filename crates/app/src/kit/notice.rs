@@ -159,6 +159,7 @@ fn draw_entry(entry: &Entry, max_w: gpui_kit::Pixels, dismiss: &OnDismiss, windo
 		let dismiss = dismiss.clone();
 		let leaving = entry.leaving.is_some();
 		let mut key = keys::Key::new(super::ctl("notice", &format!("close-{id}")), keys::KeyKind::Bar)
+			.on_floating_popup()
 			.size(tokens.size.small_key)
 			.justify_center()
 			.tip("Close")

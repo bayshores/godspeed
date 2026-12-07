@@ -76,8 +76,9 @@ fn session_bar_crumb(
 	}
 	let tip_title = title.clone();
 	let max_w = if narrow { px(180.) } else { px(320.) };
-	let words = Words::new(title, Role::Ui, ink).fixed().named("head", "where").medium().cut();
-	let key = Key::new(ctl("head", "title"), KeyKind::Flat)
+	let words = Words::new(title, Role::Ui, ink).fixed().named("head", "where").medium().cut().no_tip();
+	Key::new(ctl("head", "title"), KeyKind::Bar)
+		.on_lit(ink)
 		.min_w_0()
 		.flex_shrink(1.)
 		.max_w(max_w)
@@ -86,9 +87,8 @@ fn session_bar_crumb(
 		.corner(px(0.))
 		.tip(tip_title)
 		.child(words)
-		.on_click(move |_, window, cx| on_rename(window, cx));
-	// Stop mouse-down propagation so clicking the title to rename never starts a top-bar window drag.
-	div().min_w_0().flex_shrink(1.).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(key).into_any_element()
+		.on_click(move |_, window, cx| on_rename(window, cx))
+		.into_any_element()
 }
 
 /// Draws the quick chat's compact inline menu trigger (`Rename`, optional `Move to another space`,
@@ -96,7 +96,8 @@ fn session_bar_crumb(
 fn talk_more(ask: &Entity<AskPage>, has_open_spaces: bool, ink: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
 	let menu_id = "study-chat-more";
 	let open = popup::is_shown(menu_id, cx);
-	let trigger = Key::new(ctl("head", "more"), KeyKind::Flat)
+	let trigger = Key::new(ctl("head", "more"), KeyKind::Bar)
+		.on_lit(ink)
 		.h(cx.look().tokens.size.bar_word_h())
 		.px(px(6.))
 		.corner(px(0.))

@@ -189,7 +189,7 @@ impl TabInkTransition {
 
 pub(super) fn top_tab(
 	(thing, label): (&str, &'static str),
-	(lit, has_marker): (bool, bool),
+	(lit, has_marker, has_crumb): (bool, bool, bool),
 	(fg, pad_x): (Hsla, Pixels),
 	on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
 	cx: &App,
@@ -203,7 +203,9 @@ pub(super) fn top_tab(
 		.corner(px(0.))
 		.child(if lit { words.medium() } else { words })
 		.on_click(on_click);
-	if lit && has_marker {
+	if lit && has_crumb {
+		key = key.on_lit(fg);
+	} else if lit && has_marker {
 		key = key.slid(true);
 	} else if lit {
 		key = key.selected(true).fill(tokens.surface.page);
@@ -240,7 +242,7 @@ pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabC
 		let spaces = &cx.look().tokens.spaces;
 		spaces[space.color_index % spaces.len()].fill
 	};
-	let crumb = cfg.lit.then(|| active_crumb(parts, (cfg.ink, fill), cfg.crumb_op, cfg.compact, window, cx)).flatten();
+	let crumb = cfg.lit.then(|| active_crumb(parts, cfg.ink, cfg.crumb_op, cfg.compact, window, cx)).flatten();
 	let tokens = &cx.look().tokens;
 	// Drive the colored square from actual marker coverage (`fill -> on_space`) so arriving tabs keep
 	// their true space color instead of bleaching white, and departing tabs stay dark on the pill.
@@ -308,13 +310,15 @@ pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabC
 			.children(work_tag)
 			.on_click(on_space_click)
 	};
-	if cfg.lit && cfg.has_marker {
+	if cfg.lit && crumb.is_some() {
+		tab = tab.on_lit(cfg.ink);
+	} else if cfg.lit && cfg.has_marker {
 		tab = tab.slid(true);
 	} else if cfg.lit {
 		tab = tab.selected(true).fill(fill);
 	}
 	let show_more = (cfg.lit && crumb.is_none()) || popup::is_shown(&menu_id, cx);
-	let more = space_more_control(&parts.frame, space, &menu_id, (show_more, cfg.lit, cfg.has_marker, cfg.ink, fill, cfg.more_op), window, cx);
+	let more = space_more_control(&parts.frame, space, &menu_id, (show_more, cfg.lit, cfg.has_marker, cfg.ink, cfg.more_op), window, cx);
 	let right_id = menu_id.clone();
 	h_flex()
 		.id(ElementId::Name(format!("space-tab:{}", space.id).into()))
@@ -335,13 +339,13 @@ pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabC
 		.into_any_element()
 }
 
-pub(super) fn active_crumb(parts: &FrameParts, (ink, block_bg): (Hsla, Hsla), opacity: f32, narrow: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+pub(super) fn active_crumb(parts: &FrameParts, ink: Hsla, opacity: f32, narrow: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let inner = match &parts.head {
 		Head::Lesson { lesson, .. } => Some(lesson_bar_crumb(lesson, ink, narrow, window, cx)),
 		Head::Talk { ask, .. } => Some(talk_bar_crumb(ask, !parts.spaces.is_empty(), ink, narrow, window, cx)),
 		Head::Deadline(info) => Some(deadline_crumb(info, ink, narrow)),
-		Head::CheatSheet { deadline_id, deadline_name, .. } => Some(cheat_sheet_bar_crumb(&parts.frame, deadline_id, deadline_name, (ink, block_bg), narrow, window, cx)),
-		Head::Mock { mock, .. } => Some(mock_bar_crumb(&parts.frame, mock, (ink, block_bg), narrow, window, cx)),
+		Head::CheatSheet { deadline_id, deadline_name, .. } => Some(cheat_sheet_bar_crumb(&parts.frame, deadline_id, deadline_name, ink, narrow, window, cx)),
+		Head::Mock { mock, .. } => Some(mock_bar_crumb(&parts.frame, mock, ink, narrow, window, cx)),
 		_ => None,
 	}?;
 	Some(

@@ -15,8 +15,9 @@ use super::PAGE;
 use crate::derive::graph_chain::{
 	ChainSort, ChainSortCol, ClusterGroup, GroupKind, ReasoningChain, TickMark, chains_for_propositions, count_line, fact_count, group_chains, group_display_name, matching_chains, tick_state,
 };
+use crate::kit::dialog;
 use crate::kit::field::on_page;
-use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::keys::{Key, KeyKind};
 use crate::kit::settings::page_title;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
@@ -241,7 +242,7 @@ fn picked_selection_bar(model: &GraphModel, pad_x: Pixels, cx: &App) -> AnyEleme
 				.items_center()
 				.gap(px(8.))
 				.child(clear_key)
-				.child(keys::danger(PAGE, "chains-delete", "Delete", cx).on_click(move |_, window, cx| del_page.update(cx, |g, cx| g.ask_delete_selected(window, cx)))),
+				.child(dialog::danger_key(PAGE, "chains-delete", "Delete", cx).on_click(move |_, window, cx| del_page.update(cx, |g, cx| g.ask_delete_selected(window, cx)))),
 		)
 		.test_support()
 		.into_any_element()

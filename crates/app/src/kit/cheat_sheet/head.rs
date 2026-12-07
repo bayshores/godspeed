@@ -28,7 +28,7 @@ pub(crate) fn cheat_sheet_bar_crumb(
 	frame: &Entity<Frame>,
 	deadline_id: &SharedString,
 	deadline_name: &SharedString,
-	(ink, block_bg): (Hsla, Hsla),
+	ink: Hsla,
 	narrow: bool,
 	window: &Window,
 	cx: &App,
@@ -38,14 +38,15 @@ pub(crate) fn cheat_sheet_bar_crumb(
 		None => Place::Deadline(deadline_id.clone()),
 	};
 	let crumb_back = Key::new(ctl(PAGE, "deadline-crumb"), KeyKind::Bar)
-		.fill(block_bg)
+		.on_lit(ink)
 		.h(cx.look().tokens.size.bar_word_h())
 		.px(px(4.))
 		.corner(px(0.))
 		.min_w_0()
 		.flex_shrink(1.)
 		.max_w(px(if narrow { 90. } else { 180. }))
-		.child(div().min_w_0().flex_shrink(1.).flex().child(Words::new(deadline_name.clone(), Role::Ui, ink).fixed().named(PAGE, "deadline-name").cut()))
+		.tip(deadline_name.clone())
+		.child(div().min_w_0().flex_shrink(1.).flex().child(Words::new(deadline_name.clone(), Role::Ui, ink).fixed().named(PAGE, "deadline-name").cut().no_tip()))
 		.on_click(go_to(frame, back_place, window));
 	let sep = Words::new("›", Role::Ui, ink).fixed().named(PAGE, "crumb-sep");
 	let here = div().flex_none().child(Words::new("Cheat sheet", Role::Ui, ink).fixed().named("head", "where").medium());

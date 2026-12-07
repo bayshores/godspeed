@@ -55,10 +55,10 @@ pub(crate) fn ideas_card(page: &'static str, groups: Vec<IdeaGroup>, on_pick: On
 pub(crate) fn idea_rows(page: &str, (group, g_idx): (&IdeaGroup, usize), (control, prefix): (Option<PopupControl>, &str), on_pick: &OnIdea, cx: &App) -> Vec<AnyElement> {
 	let tokens = &cx.look().tokens;
 	let in_popup = control.is_some();
-	let (fg, muted, kind, hover_bg) = if in_popup {
-		(tokens.bar.ink, tokens.bar.muted, KeyKind::Bar, Some(tokens.floating_popup_hover()))
+	let (fg, muted, kind) = if in_popup {
+		(tokens.bar.ink, tokens.bar.muted, KeyKind::Bar)
 	} else {
-		(tokens.text.one, tokens.text.two, KeyKind::Flat, None)
+		(tokens.text.one, tokens.text.two, KeyKind::Flat)
 	};
 	group
 		.ideas
@@ -91,12 +91,10 @@ pub(crate) fn idea_rows(page: &str, (group, g_idx): (&IdeaGroup, usize), (contro
 					}
 					on_pick(line.clone(), window, cx);
 				});
-			if let Some(hover) = hover_bg {
-				row = row.fill_share(0.);
-				div().w_full().rounded(tokens.radius.row).hover(move |s| s.bg(hover)).child(row).into_any_element()
-			} else {
-				row.into_any_element()
+			if in_popup {
+				row = row.on_floating_popup();
 			}
+			row.into_any_element()
 		})
 		.collect()
 }

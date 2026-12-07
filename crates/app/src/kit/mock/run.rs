@@ -128,7 +128,8 @@ fn question_pills(page: &Entity<MockPage>, view: &MockViewRecord, space_color: O
 		let done = submitted_flags.get(i).copied().unwrap_or(false);
 		let nav_page = page.clone();
 		let (kind, fg, check_color) = if picked {
-			(KeyKind::Main, tokens.text.on_space, tokens.text.on_space)
+			let fg = if space_fill.is_some() { tokens.text.on_space } else { tokens.text.on_main };
+			(KeyKind::Main, fg, fg)
 		} else {
 			(KeyKind::Plain, tokens.text.one, tokens.status.right)
 		};

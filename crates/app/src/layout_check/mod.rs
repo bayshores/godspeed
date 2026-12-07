@@ -8,6 +8,7 @@
 //! `reduced_motion` walks every screen and interactive flow with Reduce motion on.
 
 mod home_keys;
+mod hover_contrast;
 mod lesson_fixture;
 mod lesson_keys;
 mod lesson_views;

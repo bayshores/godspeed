@@ -28,7 +28,7 @@ use crate::records::Read;
 pub(super) fn mock_bar_crumb(
 	frame: &Entity<Frame>,
 	page: &Entity<MockPage>,
-	(ink, block_bg): (Hsla, Hsla),
+	ink: Hsla,
 	narrow: bool,
 	window: &Window,
 	cx: &App,
@@ -40,15 +40,17 @@ pub(super) fn mock_bar_crumb(
 	};
 	let word_h = cx.look().tokens.size.bar_word_h();
 	let crumb = deadline_name.map(|name| {
-		let label = Words::new(name, Role::Ui, ink).fixed().named("head", "mock-deadline").cut();
+		let tip_name = name.clone();
+		let label = Words::new(name, Role::Ui, ink).fixed().named("head", "mock-deadline").cut().no_tip();
 		let link = Key::new(ctl("head", "mock-deadline"), KeyKind::Bar)
-			.fill(block_bg)
+			.on_lit(ink)
 			.flex_shrink(1.)
 			.min_w_0()
 			.max_w(px(if narrow { 110. } else { 180. }))
 			.h(word_h)
 			.px(px(4.))
 			.corner(px(0.))
+			.tip(tip_name)
 			.child(label)
 			.on_click(go_to(frame, back_place, window));
 		h_flex()
