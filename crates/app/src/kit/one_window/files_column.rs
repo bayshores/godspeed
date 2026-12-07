@@ -13,7 +13,7 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::chats_rail::{ChatsRailSpec, chats_section, space_overview_row};
+use super::chats_rail::{ChatsRailSpec, SPACE_LISTS, chats_section, space_overview_row};
 use crate::derive::one_window::{LeftChatRow, LeftFileGroup, LeftFileRow, LeftFilesView};
 use crate::kit::cull::{ViewportBand, ViewportSlot, plan_viewport};
 use crate::kit::keys::{Key, KeyKind};
@@ -83,7 +83,7 @@ pub(crate) fn space_left_column(spec: SpaceLeftColumnSpec<'_>, window: &mut Wind
 	let overview = space_overview_row(spec.space_color, spec.active_chat_id.is_none(), spec.on_overview.clone(), cx);
 	let chats = chats_section(
 		ChatsRailSpec {
-			page: PAGE,
+			page: SPACE_LISTS,
 			spot: cx.look().tokens.spaces[spec.space_color % cx.look().tokens.spaces.len()].spot,
 			active_chat_id: spec.active_chat_id,
 			chats: spec.chats,
