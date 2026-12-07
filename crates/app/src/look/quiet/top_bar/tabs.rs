@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, ElementId, Hsla, MouseButton, Pixels, SharedString, Window, div, px};
 
 use super::menus::space_more_control;
-use super::super::lesson_head::{lesson_bar_crumb, talk_bar_crumb};
+use super::super::lesson_head::lesson_bar_crumb;
 use super::super::mock::mock_bar_crumb;
 use crate::kit::cheat_sheet::head::cheat_sheet_bar_crumb;
 use crate::kit::ctl;
@@ -344,10 +344,9 @@ pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabC
 }
 
 pub(super) fn active_crumb(parts: &FrameParts, (ink, bg): (Hsla, Hsla), opacity: f32, narrow: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let has_more = matches!(parts.head, Head::Lesson { .. } | Head::Talk { .. });
+	let has_more = matches!(parts.head, Head::Lesson { .. });
 	let inner = match &parts.head {
 		Head::Lesson { lesson, .. } => Some(lesson_bar_crumb(lesson, (ink, bg), narrow, window, cx)),
-		Head::Talk { ask, .. } => Some(talk_bar_crumb(ask, !parts.spaces.is_empty(), (ink, bg), narrow, window, cx)),
 		Head::Deadline(info) => Some(deadline_crumb(info, ink, narrow)),
 		Head::CheatSheet { deadline_id, deadline_name, .. } => Some(cheat_sheet_bar_crumb(&parts.frame, deadline_id, deadline_name, (ink, bg), narrow, window, cx)),
 		Head::Mock { mock, .. } => Some(mock_bar_crumb(&parts.frame, mock, (ink, bg), narrow, window, cx)),

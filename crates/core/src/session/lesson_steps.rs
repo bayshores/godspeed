@@ -60,6 +60,29 @@ const QUIET_TOOLS: [&str; 22] = [
 	"remove_space_deadline",
 ];
 
+/// Workspace tools whose omitted, null, or blank `space_id` defaults to the active chat's space,
+/// shared between the tool handler wrapper and the desk step formatter. Tools whose omitted
+/// `space_id` means all spaces or general scope (`list_lessons`, `remember`, `save_rule`,
+/// `search_vault`) stay out of this list.
+pub const SPACE_DEFAULT_TOOLS: &[&str] = &[
+	"read_space",
+	"search_space_files",
+	"read_passage",
+	"update_space",
+	"set_space_note",
+	"add_space_file",
+	"set_space_file_kind",
+	"add_space_deadline",
+	"update_space_deadline",
+	"remove_space_deadline",
+	"link_space_folder",
+	"unlink_space_folder",
+	"search_graph",
+	"import_notes",
+	"write_vault_note",
+	"open_page",
+];
+
 /// What a call of the lesson tool `tool` is for the desk. `space_id` is the lesson's space, which
 /// its space tools take without naming it. None for a tool not decided here; a test in the
 /// services holds every lesson tool to a decision.
@@ -84,29 +107,21 @@ pub fn lesson_call(tool: &str, args: &Json, space_id: Option<&str>, names: &dyn 
 		"pdf" => step(path.map_or_else(|| "Reading a PDF".to_owned(), |name| format!("Reading {name}"))),
 		"research" => step("Checking the web".to_owned()),
 		"demo" => step("Building a demo".to_owned()),
-		"list_spaces" | "read_space" | "search_space_files" | "read_passage" | "search_graph" => {
+		_ if QUIET_TOOLS.contains(&tool) => Some(LessonCall::Quiet),
+		_ => {
 			let mut args = args.clone();
-			if let (Some(space_id), Some(obj)) = (space_id, args.as_obj_mut()) {
+			if SPACE_DEFAULT_TOOLS.contains(&tool)
+				&& let (Some(space_id), Some(obj)) = (space_id.filter(|id| !id.is_empty()), args.as_obj_mut())
+				&& obj.get("space_id").is_none_or(|v| v.is_null() || v.as_str().is_some_and(|s| text::trim(s).is_empty()))
+			{
 				obj.insert("space_id", space_id);
 			}
-			match round_call(tool, &args, names) {
-				Some(RoundCall::Step(step)) => Some(LessonCall::Step(TeacherStep { link: None, ..step })),
-				_ => Some(LessonCall::Quiet),
+			match round_call(tool, &args, names)? {
+				RoundCall::Step(step) => Some(LessonCall::Step(step)),
+				RoundCall::Logged => Some(LessonCall::Quiet),
 			}
 		}
-		_ if QUIET_TOOLS.contains(&tool) => Some(LessonCall::Quiet),
-		_ => None,
 	}
-}
-
-/// What one data-tool call in a talk chat is for its desk and the teacher's round: a read is a
-/// step in Follow's words, with the file link Follow's slip opens; a change is quiet, since the
-/// activity log names it. None for a tool not decided here.
-pub fn talk_call(tool: &str, args: &Json, _space_id: Option<&str>, names: &dyn StepNames) -> Option<LessonCall> {
-	Some(match round_call(tool, args, names)? {
-		RoundCall::Step(step) => LessonCall::Step(step),
-		RoundCall::Logged => LessonCall::Quiet,
-	})
 }
 
 /// The file a call of `tool` reads, when it reads one: the read tool's (at its lines), the pdf
@@ -193,13 +208,17 @@ mod tests {
 
 	impl StepNames for Names {
 		fn space(&self, id: &str) -> Option<String> {
-			(id == "spc_1").then(|| "CSE 29".to_owned())
+			match id {
+				"spc_1" => Some("CSE 29".to_owned()),
+				"spc_2" => Some("MATH 20C".to_owned()),
+				_ => None,
+			}
 		}
 		fn file(&self, space_id: &str, file_id: &str) -> Option<String> {
 			(space_id == "spc_1" && file_id == "f_0123456789ab").then(|| "PA4.pdf".to_owned())
 		}
-		fn lesson(&self, _: &str) -> Option<String> {
-			None
+		fn lesson(&self, id: &str) -> Option<String> {
+			(id == "chat_1").then(|| "Limits".to_owned())
 		}
 		fn obsidian(&self) -> bool {
 			false
@@ -245,13 +264,26 @@ mod tests {
 	#[test]
 	fn the_lesson_s_space_tools_say_what_follow_s_slip_says_in_its_space() {
 		assert_eq!(words("read_space", json!({})), "Looking at CSE 29");
+		assert_eq!(words("read_space", json!({ "space_id": null })), "Looking at CSE 29");
+		assert_eq!(words("read_space", json!({ "space_id": "  " })), "Looking at CSE 29");
+		assert_eq!(words("read_space", json!({ "space_id": "spc_2" })), "Looking at MATH 20C", "an explicit cross-space id is kept");
 		assert_eq!(words("search_space_files", json!({ "query": "pointers" })), "Searching CSE 29 for “pointers”");
 		assert_eq!(words("read_passage", json!({ "file_id": "f_0123456789ab", "range": "p. 2" })), "Reading PA4.pdf, page 2");
 		assert_eq!(words("search_graph", json!({ "query": "pointers" })), "Searching your graph for “pointers”");
 		assert_eq!(words("list_spaces", json!({})), "Looking at your spaces");
+		assert_eq!(words("list_lessons", json!({})), "Looking at your lessons");
+		assert_eq!(words("list_lessons", json!({ "space_id": null })), "Looking at your lessons");
+		assert_eq!(words("list_lessons", json!({ "space_id": "spc_2" })), "Looking at lessons in MATH 20C");
+		assert_eq!(words("read_lesson", json!({ "lesson_id": "chat_1" })), "Reading the lesson “Limits”");
+		assert_eq!(words("search_vault", json!({ "query": "stacks" })), "Searching your notes folder for “stacks”");
+		assert_eq!(words("remember", json!({ "text": "Likes C" })), "Remembering a note");
+		assert_eq!(words("forget", json!({ "note_id": "n1" })), "Forgetting a note");
 		let Some(LessonCall::Step(step)) = call("read_passage", json!({ "passage_id": "f_0123456789ab:3" })) else { panic!() };
-		assert_eq!(step.link, None, "the desk opens no source pop-up");
+		assert_eq!(step.link, Some(json!({ "spaceId": "spc_1", "fileId": "f_0123456789ab", "name": "PA4.pdf", "passage": 3 })));
 		assert_eq!(lesson_call("read_space", &json!({}), None, &Names).map(|c| matches!(c, LessonCall::Step(..))), Some(true));
+		for logged in ["import_notes", "create_space", "update_space", "add_space_file", "set_space_file_kind", "link_space_folder", "unlink_space_folder", "propose_plan"] {
+			assert_eq!(call(logged, json!({})), Some(LessonCall::Quiet), "{logged}");
+		}
 	}
 
 	#[test]

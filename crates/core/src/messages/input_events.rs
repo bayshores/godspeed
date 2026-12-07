@@ -10,7 +10,7 @@ use gs_json::{Json, json};
 use super::attachments::ChatAttachment;
 use super::native_messages::{
 	concluded_by_dismissal_pair, dangling_question_of, active_problem_of, new_answer_result, new_next_message, new_problem_dismissed_marker, new_open_problem_message, new_side_question,
-	new_user_message, pending_problem_dismissal_of,
+	new_user_message, pending_problem_dismissal_of, question_ignorable,
 };
 use super::app_notes::opener_answer_text;
 use super::lesson_markers::new_opener_answer_marker;
@@ -99,10 +99,20 @@ pub fn input_appends(record: &Json, input: &ChatInput, attachments: &[Json]) -> 
 			if let Some(About::Opener(opener)) = about {
 				open_opener(messages, opener)?;
 			}
-			// Ask Teacher on a question from earlier while the teacher's own question waits behind
-			// it: a side question, so that one stays open and is posed again.
-			if matches!(about, Some(About::Review { .. })) && dangling_question_of(messages).is_some() {
-				return Ok(vec![new_side_question(text, attachments)]);
+			if let Some(pending) = dangling_question_of(messages) {
+				if matches!(about, Some(About::Review { .. })) || !question_ignorable(record) {
+					return Ok(vec![new_side_question(text, attachments)]);
+				}
+				let dismissed = json!({
+					"kind": if pending.tool == "ask_user_question" { "ask" } else { "quiz" },
+					"questionText": pending.input["question"].str_or_empty(),
+					"dismissed": true,
+					"dontKnow": false,
+					"answers": [],
+				});
+				let mut appends = vec![new_answer_result(&pending.tool_call_id, &pending.tool, &dismissed, Some(&pending.input), &[])];
+				appends.extend(with_dismissal_conclusion(messages, new_user_message(text, attachments)));
+				return Ok(appends);
 			}
 			Ok(with_dismissal_conclusion(messages, new_user_message(text, attachments)))
 		}
@@ -121,7 +131,7 @@ pub fn input_appends(record: &Json, input: &ChatInput, attachments: &[Json]) -> 
 			Ok(vec![new_side_question(text, attachments)])
 		}
 		ChatInput::Next => {
-			if !matches!(ChatKind::of(record), ChatKind::Practice | ChatKind::Study | ChatKind::Homework) {
+			if !matches!(ChatKind::of(record), ChatKind::Practice | ChatKind::Chat | ChatKind::Homework) {
 				return refuse("next input is a practice, study or homework session affordance");
 			}
 			if active_problem_of(messages).is_some() {
@@ -358,5 +368,97 @@ mod tests {
 		assert!(note.contains(r#"Learner picked: "About 50%"."#), "{note}");
 		assert!(note.contains(r#"Expected: "About 9%"."#), "{note}");
 		assert!(note.contains("Required first sentence"), "{note}");
+	}
+
+	#[test]
+	fn text_auto_skips_ignorable_chat_checks_and_routes_plan_questions_as_side() {
+		let plain_text = |text: &str| ChatInput::Text { text: text.into(), attachments: None, about: None };
+		let file = json!({ "type": "image", "data": "x", "mimeType": "image/png" });
+
+		// Plain chat with a dangling quiz: typing auto-skips it without grading and sends the user message.
+		let chat_quiz = json!({
+			"kind": "study",
+			"messages": [{
+				"role": "assistant",
+				"content": [{
+					"type": "toolCall",
+					"id": "q1",
+					"name": "quiz",
+					"arguments": {
+						"question": "Which holds?",
+						"options": [{ "label": "A", "value": "a" }, { "label": "B", "value": "b" }],
+						"correctAnswer": "a",
+					},
+				}],
+			}],
+		});
+		let appends = input_appends(&chat_quiz, &plain_text("Actually, let's talk about eigenvalues."), std::slice::from_ref(&file)).unwrap();
+		assert_eq!(appends.len(), 2);
+		assert_eq!(appends[0]["role"], json!("toolResult"));
+		assert_eq!(appends[0]["toolCallId"], json!("q1"));
+		assert_eq!(appends[0]["toolName"], json!("quiz"));
+		assert_eq!(appends[0]["details"], json!({ "kind": "quiz", "questionText": "Which holds?", "dismissed": true, "dontKnow": false, "answers": [] }));
+		assert_eq!(appends[0]["details"].get("correct"), None, "plain text never grades an answer");
+		assert_eq!(appends[0]["content"].items().len(), 1, "attachments ride on the user message, not the skipped check");
+		assert_eq!(appends[1]["role"], json!("user"));
+		assert!(appends[1].get("side").is_none());
+		assert_eq!(appends[1]["content"].items().len(), 2);
+
+		// Plain chat with a dangling ask_user_question: dismissed kind is "ask".
+		let chat_ask = json!({
+			"kind": "study",
+			"messages": [{
+				"role": "assistant",
+				"content": [{ "type": "toolCall", "id": "a1", "name": "ask_user_question", "arguments": { "question": "Which level?" } }],
+			}],
+		});
+		let ask_appends = input_appends(&chat_ask, &plain_text("Just show the formula."), &[]).unwrap();
+		assert_eq!(ask_appends.len(), 2);
+		assert_eq!(ask_appends[0]["toolName"], json!("ask_user_question"));
+		assert_eq!(ask_appends[0]["details"], json!({ "kind": "ask", "questionText": "Which level?", "dismissed": true, "dontKnow": false, "answers": [] }));
+		assert_eq!(ask_appends[1]["content"], json!("Just show the formula."));
+
+		// Ask Teacher about a review question still routes as a side question even when the dangling check is ignorable.
+		let about_review = ChatInput::Text { text: "Why?".into(), attachments: None, about: Some(About::Review { of: json!({ "chatId": "c", "toolCallId": "t" }), picked: vec![] }) };
+		let review_appends = input_appends(&chat_quiz, &about_review, &[]).unwrap();
+		assert_eq!(review_appends.len(), 1);
+		assert_eq!(review_appends[0]["side"], json!(true));
+
+		// Running plan with a dangling quiz: plain text routes to a side question so the quiz stays open and ungraded.
+		let planned_quiz = json!({
+			"kind": "study",
+			"tree": { "nodes": [{ "id": "n1", "title": "Sets" }], "edges": [] },
+			"messages": chat_quiz["messages"].clone(),
+		});
+		let side_appends = input_appends(&planned_quiz, &plain_text("A"), &[]).unwrap();
+		assert_eq!(side_appends.len(), 1);
+		assert_eq!(side_appends[0]["role"], json!("user"));
+		assert_eq!(side_appends[0]["side"], json!(true));
+		assert_eq!(side_appends[0]["content"], json!("A"));
+
+		// Non-chat kinds (teach, practice) and non-ignorable tools (explain) also route plain text as a side question.
+		let teach_quiz = json!({ "kind": "teach", "messages": chat_quiz["messages"].clone() });
+		let teach_appends = input_appends(&teach_quiz, &plain_text("A"), &[]).unwrap();
+		assert_eq!((teach_appends.len(), teach_appends[0]["side"].as_bool()), (1, Some(true)));
+		let chat_explain = json!({
+			"kind": "study",
+			"messages": [{ "role": "assistant", "content": [{ "type": "toolCall", "id": "e1", "name": "explain", "arguments": { "question": "Why?" } }] }],
+		});
+		let explain_appends = input_appends(&chat_explain, &plain_text("Because."), &[]).unwrap();
+		assert_eq!((explain_appends.len(), explain_appends[0]["side"].as_bool()), (1, Some(true)));
+
+		// After plan-ended, a later quiz in the same chat is ignorable again.
+		let after_end = json!({
+			"kind": "study",
+			"tree": { "nodes": [{ "id": "n1", "title": "Sets" }], "edges": [] },
+			"messages": [
+				{ "role": "custom", "customType": "plan-ended", "content": "[Plan ended]" },
+				chat_quiz["messages"][0].clone(),
+			],
+		});
+		let after_end_appends = input_appends(&after_end, &plain_text("Next question."), &[]).unwrap();
+		assert_eq!(after_end_appends.len(), 2);
+		assert_eq!(after_end_appends[0]["details"]["dismissed"], json!(true));
+		assert_eq!(after_end_appends[1]["content"], json!("Next question."));
 	}
 }

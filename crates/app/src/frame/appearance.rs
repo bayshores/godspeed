@@ -114,7 +114,6 @@ impl Frame {
 		);
 		[
 			self.space_dialog_drawn(teacher, window, cx),
-			matches!(shown, Place::Study(_)).then(|| crate::look::quiet::study_modals(&self.ask_page, all_spaces, window, cx)).flatten(),
 			matches!(shown, Place::SavedLesson(_)).then(|| lesson_dialog(&self.lesson, all_spaces, teacher, window, cx)).flatten(),
 			matches!(shown, Place::SavedLesson(_)).then(|| {
 				let color = self.lesson.read(cx).space.as_deref().and_then(|id| all_spaces.iter().find(|s| s.id.as_ref() == id)).map(|s| s.color_index);

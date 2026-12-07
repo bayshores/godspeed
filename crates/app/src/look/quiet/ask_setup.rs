@@ -5,7 +5,9 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
 
-use crate::derive::talk::{agent_label, other_agent};
+use gs_core::spaces::agent_folder::FolderAgent;
+
+use crate::derive::settings_agent::{SetupFix, agent_label};
 use crate::kit::ask::PAGE;
 use crate::kit::field::field;
 use crate::kit::keys::{Key, KeyKind};
@@ -14,11 +16,17 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::pages::ask::AskModel;
-use crate::records::ask::SetupFix;
+
+fn other_agent(agent: FolderAgent) -> (&'static str, &'static str) {
+	match agent {
+		FolderAgent::Claude => ("codex", agent_label(FolderAgent::Codex)),
+		FolderAgent::Codex => ("claude", agent_label(FolderAgent::Claude)),
+	}
+}
 
 /// Renders the setup card when the picked agent is unhealthy or running sign-in/update; `None` when
 /// ready and quiet.
-pub(super) fn setup_foot(model: &AskModel, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+pub(crate) fn setup_foot(model: &AskModel, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let health = &model.health;
 	let show = !health.askable
 		|| health.login_url.is_some()
@@ -30,8 +38,9 @@ pub(super) fn setup_foot(model: &AskModel, window: &mut Window, cx: &mut App) ->
 		return None;
 	}
 
-	let label = agent_label(&health.agent);
-	let (other_id, other_label) = other_agent(&health.agent);
+	let agent = FolderAgent::from_name(&health.agent).unwrap_or(FolderAgent::Claude);
+	let label = agent_label(agent);
+	let (other_id, other_label) = other_agent(agent);
 	let title: SharedString = if health.updating {
 		let verb = if matches!(health.fix, Some(SetupFix::RunInstall)) { "Installing" } else { "Updating" };
 		format!("{verb} {label}...").into()

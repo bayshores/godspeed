@@ -8,7 +8,7 @@ use gs_core::session::argument_heal::heal_encoded_arguments;
 use gs_core::session::code_question::{write_code_input_problems, write_code_input_schema};
 use gs_core::session::plan_step_bar::skipped_node;
 use gs_core::session::question_core::{
-	ask_input_schema, ask_option_problems, explain_input_base, explain_input_object, explain_input_problems, parse_options_if_string, probe_quiz_input_schema, quiz_input_object, quiz_input_problems,
+	ask_input_schema, ask_option_problems, explain_input_base, explain_input_object, explain_input_problems, normalize_quiz_type, parse_options_if_string, probe_quiz_input_schema, quiz_input_object, quiz_input_problems,
 	study_quiz_input_object, without_broken_keep,
 };
 use gs_engine::turn::tool_execute::{invalid_input_result, question_result};
@@ -16,7 +16,7 @@ use gs_json::{Json, json, stringify_pretty};
 use parking_lot::Mutex;
 
 use super::fn_tool::FnTool;
-use super::plan::PlanContext;
+use super::plan::{PlanContext, plan_is_running};
 
 /// Models sometimes send `options` as a JSON-encoded string; this runs before validation so a
 /// double-encoded call lands instead of costing a retry. Anything unparseable passes through.
@@ -100,6 +100,26 @@ fn quiz_description(name: &str, with_node: bool) -> String {
 	text
 }
 
+/// The Chat quiz description: requires type and nodeId while a plan runs, omits nodeId in a plain chat.
+fn chat_quiz_description() -> String {
+	let mut example = gs_json::Obj::new();
+	example.insert("type", "check");
+	example.insert("nodeId", "chain-rule");
+	for (key, value) in quiz_example_body() {
+		example.insert(key, value);
+	}
+	format!(
+		"Ask one GRADED multiple-choice question with a known correct answer, instantly graded. Options-only (single or multi-select) plus automatic 'I don't know' and optional learner thinking. \
+		While a plan runs, declare `type` and `nodeId` (validated against the plan map; when no node fits directly, use the nearest node); in a plain chat with no plan, omit `nodeId`. \
+		ONE question per turn: call quiz once, then end your turn.\n\
+		Example (escape LaTeX backslashes as \\\\ and newlines as \\n):\n```json\n{}\n``` \
+		While a plan runs, copy an exact nodeId from the plan map ([Study plan] or plan_init); in a plain chat with no plan, omit `nodeId`.",
+		stringify_pretty(&Json::Obj(example), "  ")
+	)
+}
+
+const PLAN_REQUIRED_FOR_OPEN_QUESTION: &str = "Start a plan with plan_init to ask a written or code question; in a plain chat use quiz.";
+
 const NODE_ID_RULE: &str = "Set `nodeId` (required) to a node id from this session's plan map. ";
 
 /// The explain mechanics (free-recall quizzing): the commitment rule is the grading contract.
@@ -169,9 +189,21 @@ impl PlanOrder {
 	}
 }
 
-/// A question's authoring problems with its plan-node check, then in Study, once nothing else is
-/// wrong, its plan-order check.
+/// The refusal for a missing or invalid `type` while a plan is running.
+fn quiz_type_problem(raw: &Json) -> Option<String> {
+	if normalize_quiz_type(raw).is_some() {
+		return None;
+	}
+	match raw.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+		Some(bad) => Some(format!("type \"{bad}\" is not valid while a plan is running: pass \"predict\" or \"check\".")),
+		None => Some("type is required while a plan is running: pass \"predict\" or \"check\".".to_owned()),
+	}
+}
+
+/// A question's authoring problems with its `type` and plan-node checks, then in Chat, once
+/// nothing else is wrong, its plan-order check.
 fn with_plan_checks(mut problems: Vec<String>, known: &[String], args: &Json, order: Option<&PlanOrder>) -> Vec<String> {
+	problems.extend(quiz_type_problem(&args["type"]));
 	problems.extend(node_id_problem(known, args["nodeId"].str_or_empty()));
 	if let Some(order) = order.filter(|_| problems.is_empty()) {
 		problems.extend(order.refusal(args["nodeId"].str_or_empty()));
@@ -181,49 +213,188 @@ fn with_plan_checks(mut problems: Vec<String>, known: &[String], args: &Json, or
 
 /// The teach quiz: the shared authoring rules plus the plan-node check.
 pub(crate) fn teach_quiz_tool(ctx: &PlanContext) -> FnTool {
-	node_quiz_tool(ctx, quiz_input_object(), None)
+	let ctx = ctx.clone();
+	FnTool::immediate("quiz", quiz_description("quiz", true), quiz_input_object(), move |args| verdict("quiz", &with_plan_checks(quiz_input_problems(&args), &plan_node_ids(&ctx), &args, None)))
+		.sequential()
+		.prepared(prepare_question_arguments)
 }
 
-/// The Study quiz: the teach quiz whose schema adds `standalone`, which marks a quiz godspeed may
-/// ask again weeks later, and `keep`, with the plan-order check.
-pub(crate) fn study_quiz_tool(ctx: &PlanContext, order: &Arc<PlanOrder>) -> FnTool {
-	node_quiz_tool(ctx, study_quiz_input_object(), Some(order.clone())).prepared(prepare_study_quiz)
+/// The Chat quiz: when a plan runs, checks `type`, `nodeId`, and plan order (plus `standalone`
+/// and `keep`); in a plain chat with no plan, checks only the core quiz authoring rules.
+pub(crate) fn chat_quiz_tool(ctx: &PlanContext, order: &Arc<PlanOrder>) -> FnTool {
+	let (ctx, order) = (ctx.clone(), order.clone());
+	FnTool::immediate("quiz", chat_quiz_description(), study_quiz_input_object(), move |args| {
+		let problems = quiz_input_problems(&args);
+		let problems = if plan_is_running(&ctx) { with_plan_checks(problems, &plan_node_ids(&ctx), &args, Some(order.as_ref())) } else { problems };
+		verdict("quiz", &problems)
+	})
+	.sequential()
+	.prepared(prepare_study_quiz)
 }
 
-/// The Study quiz's preparation: a keep that breaks its own rules leaves the prepared copy, so the
+/// The Chat quiz's preparation: a keep that breaks its own rules leaves the prepared copy, so the
 /// quiz is never refused for it; then `options` sent as a string, then any field sent JSON-encoded.
 fn prepare_study_quiz(args: Json) -> Result<Json, String> {
 	Ok(heal_encoded_arguments(&prepare_question_arguments(without_broken_keep(args))?, &study_quiz_input_object()))
 }
 
-fn node_quiz_tool(ctx: &PlanContext, schema: Json, order: Option<Arc<PlanOrder>>) -> FnTool {
-	let ctx = ctx.clone();
-	FnTool::immediate("quiz", quiz_description("quiz", true), schema, move |args| verdict("quiz", &with_plan_checks(quiz_input_problems(&args), &plan_node_ids(&ctx), &args, order.as_deref())))
-		.sequential()
-		.prepared(prepare_question_arguments)
-}
-
 /// The teach free-recall tool, with the same plan-node check.
 pub(crate) fn teach_explain_tool(ctx: &PlanContext) -> FnTool {
-	node_explain_tool(ctx, None)
-}
-
-/// The Study free-recall tool: the teach one with the plan-order check.
-pub(crate) fn study_explain_tool(ctx: &PlanContext, order: &Arc<PlanOrder>) -> FnTool {
-	node_explain_tool(ctx, Some(order.clone()))
-}
-
-fn node_explain_tool(ctx: &PlanContext, order: Option<Arc<PlanOrder>>) -> FnTool {
 	let ctx = ctx.clone();
 	FnTool::immediate("explain", explain_description("explain", true), explain_input_object(), move |args| {
-		verdict("explain", &with_plan_checks(explain_input_problems(&args), &plan_node_ids(&ctx), &args, order.as_deref()))
+		verdict("explain", &with_plan_checks(explain_input_problems(&args), &plan_node_ids(&ctx), &args, None))
 	})
 	.sequential()
 	.prepared(prepare_question_arguments)
+}
+
+/// The Chat free-recall tool: requires a running plan, then runs the authoring, plan-node and
+/// plan-order checks.
+pub(crate) fn chat_explain_tool(ctx: &PlanContext, order: &Arc<PlanOrder>) -> FnTool {
+	let (ctx, order) = (ctx.clone(), order.clone());
+	let description = format!("{} Requires a running plan; in a plain chat use quiz.", explain_description("explain", true));
+	FnTool::immediate("explain", description, explain_input_object(), move |args| {
+		if !plan_is_running(&ctx) {
+			return invalid_input_result("explain", &[PLAN_REQUIRED_FOR_OPEN_QUESTION.to_owned()]);
+		}
+		verdict("explain", &with_plan_checks(explain_input_problems(&args), &plan_node_ids(&ctx), &args, Some(order.as_ref())))
+	})
+	.sequential()
+	.prepared(prepare_question_arguments)
+}
+
+/// The Chat code-writing tool: requires a running plan, then runs the code question checks.
+pub(crate) fn chat_write_code_tool(ctx: &PlanContext) -> FnTool {
+	let ctx = ctx.clone();
+	let description = "Ask the learner to WRITE CODE in an editor starting with `starter` (plus 'I don't know' and optional thinking). Returns {\"kind\":\"code\",\"code\":...,\"language\":...}; on return, call `grade_answer` before writing feedback. Requires a running plan; in a plain chat use quiz. ONE question per turn: call once, then end your turn.";
+	FnTool::immediate("write_code", description, write_code_input_schema(), move |args| {
+		if !plan_is_running(&ctx) {
+			return invalid_input_result("write_code", &[PLAN_REQUIRED_FOR_OPEN_QUESTION.to_owned()]);
+		}
+		verdict("write_code", &write_code_input_problems(&args))
+	})
+	.sequential()
 }
 
 /// The teach questions without a record to read: quiz with no node check, plus ask.
 pub fn bare_question_tools() -> Vec<FnTool> {
 	let quiz = FnTool::immediate("quiz", "Ask the learner a graded question.", quiz_input_object(), |args| verdict("quiz", &quiz_input_problems(&args))).sequential();
 	vec![quiz.healed(), ask_user_question_tool().healed()]
+}
+
+#[cfg(test)]
+mod tests {
+	use gs_engine::turn::abort::Abort;
+	use gs_engine::turn::tool::{Tool, ToolContext};
+
+	use super::*;
+	use crate::tools::plan::plan_init_tool;
+	use crate::tools::test_record::{planned_record, record};
+
+	async fn run(tool: &FnTool, args: Json) -> Json {
+		let prepared = tool.prepare_arguments(args).unwrap();
+		tool.execute(prepared, ToolContext { tool_call_id: "q1".to_owned(), abort: Abort::new() }).await.unwrap()
+	}
+
+	fn bare_quiz_args() -> Json {
+		json!({
+			"question": "What is $2+2$?",
+			"options": [{ "label": "$4$", "value": "a" }, { "label": "$5$", "value": "b" }],
+			"explanation": "Add two and two.",
+			"correctAnswer": "a",
+		})
+	}
+
+	fn explain_args(node_id: &str) -> Json {
+		json!({ "type": "check", "nodeId": node_id, "question": "Why?", "correctAnswer": "Because." })
+	}
+
+	fn code_args() -> Json {
+		json!({ "question": "Write f", "starter": "def f():", "language": "python" })
+	}
+
+	#[tokio::test]
+	async fn plain_chat_allows_node_free_quiz_and_refuses_open_questions() {
+		let ctx = record(Vec::new());
+		let order = PlanOrder::new(&ctx);
+		let quiz = chat_quiz_tool(&ctx, &order);
+		let explain = chat_explain_tool(&ctx, &order);
+		let code = chat_write_code_tool(&ctx);
+
+		let ok = run(&quiz, bare_quiz_args()).await;
+		assert_eq!(ok["terminate"], json!(true), "{ok:?}");
+		assert_ne!(ok["isError"], json!(true));
+
+		let refused_explain = run(&explain, explain_args("alpha")).await;
+		assert_eq!(refused_explain["isError"], json!(true));
+		assert_eq!(refused_explain["details"]["problems"][0].as_str(), Some(PLAN_REQUIRED_FOR_OPEN_QUESTION));
+
+		let refused_code = run(&code, code_args()).await;
+		assert_eq!(refused_code["isError"], json!(true));
+		assert_eq!(refused_code["details"]["problems"][0].as_str(), Some(PLAN_REQUIRED_FOR_OPEN_QUESTION));
+	}
+
+	#[tokio::test]
+	async fn same_turn_plan_init_activates_plan_checks_and_open_questions_after_plan_ended() {
+		let old_tree = json!({ "nodes": [{ "id": "old" }], "edges": [] });
+		let ended = json!({ "role": "custom", "customType": "plan-ended", "content": "[Plan ended] The learner ended the plan. Continue as a plain chat unless they ask for a new plan.", "display": false, "timestamp": 1 });
+		let ctx = planned_record(old_tree, vec![ended]);
+		let order = PlanOrder::new(&ctx);
+		let init = plan_init_tool(&ctx);
+		let quiz = chat_quiz_tool(&ctx, &order);
+		let explain = chat_explain_tool(&ctx, &order);
+		let code = chat_write_code_tool(&ctx);
+
+		assert!(!plan_is_running(&ctx));
+		assert_eq!(run(&quiz, bare_quiz_args()).await["terminate"], json!(true));
+		assert_eq!(run(&explain, explain_args("old")).await["isError"], json!(true));
+		assert_eq!(run(&code, code_args()).await["isError"], json!(true));
+
+		let wrote = run(&init, json!({ "mermaid": "graph TD\n  fresh[Fresh]" })).await;
+		assert_eq!(wrote["details"]["ok"], json!(true), "{wrote:?}");
+		assert!(plan_is_running(&ctx));
+
+		let missing_node = run(&quiz, bare_quiz_args()).await;
+		assert_eq!(missing_node["isError"], json!(true), "plan now requires a valid nodeId");
+		let mut with_node = bare_quiz_args();
+		with_node.as_obj_mut().unwrap().insert("type", "check");
+		with_node.as_obj_mut().unwrap().insert("nodeId", "fresh");
+		assert_eq!(run(&quiz, with_node).await["terminate"], json!(true));
+		assert_eq!(run(&explain, explain_args("fresh")).await["terminate"], json!(true));
+		assert_eq!(run(&code, code_args()).await["terminate"], json!(true));
+	}
+
+	#[tokio::test]
+	async fn planned_quiz_requires_valid_type_while_plain_chat_allows_omitting_it() {
+		let plain = record(Vec::new());
+		let plain_quiz = chat_quiz_tool(&plain, &PlanOrder::new(&plain));
+		let ok = run(&plain_quiz, bare_quiz_args()).await;
+		assert_eq!(ok["terminate"], json!(true), "plain chat allows omitting type and nodeId: {ok:?}");
+
+		let tree = json!({ "nodes": [{ "id": "alpha" }], "edges": [] });
+		let planned = planned_record(tree, Vec::new());
+		let planned_quiz = chat_quiz_tool(&planned, &PlanOrder::new(&planned));
+
+		let mut missing_type = bare_quiz_args();
+		missing_type.as_obj_mut().unwrap().insert("nodeId", "alpha");
+		let refused_missing = run(&planned_quiz, missing_type).await;
+		assert_eq!(refused_missing["isError"], json!(true), "{refused_missing:?}");
+		assert!(refused_missing["details"]["problems"][0].str_or_empty().contains("type is required"), "{refused_missing:?}");
+
+		let mut invalid_type = bare_quiz_args();
+		invalid_type.as_obj_mut().unwrap().insert("nodeId", "alpha");
+		invalid_type.as_obj_mut().unwrap().insert("type", "warm-up");
+		let refused_invalid = run(&planned_quiz, invalid_type).await;
+		assert_eq!(refused_invalid["isError"], json!(true), "{refused_invalid:?}");
+		assert!(refused_invalid["details"]["problems"][0].str_or_empty().contains("not valid"), "{refused_invalid:?}");
+
+		for valid in ["check", "predict"] {
+			let mut good = bare_quiz_args();
+			good.as_obj_mut().unwrap().insert("nodeId", "alpha");
+			good.as_obj_mut().unwrap().insert("type", valid);
+			let posed = run(&planned_quiz, good).await;
+			assert_eq!(posed["terminate"], json!(true), "{valid}: {posed:?}");
+			assert_ne!(posed["isError"], json!(true));
+		}
+	}
 }

@@ -172,7 +172,7 @@ fn an_open_problem_keeps_its_card_while_a_question_waits_at_the_sheets_foot() {
 }
 
 #[test]
-fn an_unstarted_lesson_holds_its_plan_and_start_in_the_middle_and_the_row_glides_down_on_start() {
+fn an_empty_lesson_keeps_its_writing_row_at_the_sheets_foot_and_rests_cleanly() {
 	for (width, class) in WIDTHS {
 		for reduce_motion in [false, true] {
 			let (mut cx, window, frame) = open_in(size(px(width), px(900.)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
@@ -180,41 +180,26 @@ fn an_unstarted_lesson_holds_its_plan_and_start_in_the_middle_and_the_row_glides
 			let page = cx.update(|cx| frame.read(cx).lesson().clone());
 			cx.update(|cx| page.update(cx, |page, cx| page.apply_record(lesson_fixture::unstarted_record(), false, cx)));
 			settle(&mut cx, window);
-			assert!(cx.update(|cx| matches!(page.read(cx).waits, Waits::Nothing(Some(NextKey::Start)))), "a true unstarted lesson waits on Start");
+			assert!(cx.update(|cx| matches!(page.read(cx).waits, Waits::Nothing(None))), "an empty lesson waits for composer input");
+			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "empty lesson asks frames at rest at {width}");
 			if !reduce_motion {
-				headless::picture(&mut cx, window, &format!("unstarted-{width}"));
+				headless::picture(&mut cx, window, &format!("empty-lesson-{width}"));
 			}
 			let breaches = check_frame_rules(&mut cx, window, class, false);
-			assert!(breaches.is_empty(), "unstarted lesson at {width}:\n{}", breaches.join("\n"));
-			let (sheet, row, plan_key, map) = cx
+			assert!(breaches.is_empty(), "empty lesson at {width}:\n{}", breaches.join("\n"));
+			let (sheet, row, plan_key, start_key) = cx
 				.update_window(window, |_, window, _| {
 					(
 						window.find(reg_fills("lesson:sheet", "reaches the room's foot, where its writing row sits")).bounds(),
 						window.find(reg("lesson:writing")).bounds(),
 						window.try_find(ctl("lesson", "plan")).is_some(),
-						window.try_find(ctl("lesson", "plan-map-open")).is_some(),
+						window.try_find(ctl("lesson", "next")).is_some(),
 					)
 				})
 				.unwrap();
-			assert!(!plan_key && !map, "an unstarted lesson's plan is plain, with no key or map, at {width}");
-			let room_mid = f32::from(sheet.origin.y + sheet.size.height / 2.);
-			assert!(f32::from(row.bottom()) < f32::from(sheet.bottom()) - 60. && f32::from(row.top()) > room_mid - 260., "Start's row stands in the sheet's middle at {width}");
-			let before = f32::from(row.top());
-
-			cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_waits(Waits::Nothing(None), cx)));
-			play_for(&mut cx, window, 60);
-			let moving = f32::from(cx.update_window(window, |_, window, _| window.find(reg("lesson:writing")).bounds().top()).unwrap());
-			settle(&mut cx, window);
-			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the row still moves after Start at {width}");
-			let rest = f32::from(cx.update_window(window, |_, window, _| window.find(reg("lesson:writing")).bounds().top()).unwrap());
-			assert!(rest > before + 20., "the row goes down to the sheet's foot on Start at {width}");
-			if reduce_motion {
-				assert!((moving - rest).abs() < 1., "under reduced motion the row is at the foot at once ({moving} against {rest}) at {width}");
-			} else {
-				assert!(moving < rest - 1., "the row glides to the foot on Start ({moving} against {rest}) at {width}");
-			}
-			let after = check_frame_rules(&mut cx, window, class, false);
-			assert!(after.is_empty(), "started lesson at {width}:\n{}", after.join("\n"));
+			assert!(plan_key, "an empty planned lesson keeps its foldable plan bar at {width}");
+			assert!(!start_key, "an empty lesson must not render a Start key at {width}");
+			assert!(f32::from(row.bottom()) >= f32::from(sheet.bottom()) - 60., "the writing row sits at the sheet's foot at {width}");
 		}
 	}
 }

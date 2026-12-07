@@ -1,13 +1,10 @@
 //! Parity with Node for the space rules (tests/golden/spaces.json, first recorded from the Node
 //! server). Every case lists the inputs beside the output, so each test feeds the Rust function the
-//! same inputs and prints its answer as JSON. `GS_RECORD_GOLDEN=1 cargo test -p gs-core --test
-//! spaces_golden briefings` writes the briefings as they are now.
+//! same inputs and prints its answer as JSON.
 
 use std::collections::{HashMap, HashSet};
 
 use gs_base::time;
-use gs_core::spaces::agent_briefing::{BriefingSpace, BriefingInput, BriefingLesson, agent_briefing};
-use gs_core::spaces::space_setup::{SETUP_HOW, missing_setup};
 use gs_core::spaces::space_shortcuts::{space_dirs, readme_text, safe_entry_name, shortcut_layout, unique_name};
 use gs_core::spaces::space_tools::{SPACE_ARG_TEXT, SPACE_TOOL_TEXT, DEADLINE_KINDS, FILE_KINDS};
 use gs_core::spaces::deadline_requests::{RequestedDeadline, asked_deadline_ids, unlinked_deadlines};
@@ -18,7 +15,7 @@ use gs_core::spaces::linked_folder::{folder_name, folder_source, is_google_drive
 use gs_core::spaces::new_files::{is_recent, is_recent_change, kinds_for_new_files};
 use gs_core::spaces::old_setup::{without_json_entry, without_old_codex_server};
 use gs_core::spaces::today_note::{clock_label, day_label, deadline_part_of, local_day, time_zone_label, today_note_text, today_note_to_append, wall_clock, when_label};
-use gs_json::{Json, json, parse, stringify, stringify_pretty};
+use gs_json::{Json, json, parse, stringify};
 
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/spaces.json");
 
@@ -158,15 +155,6 @@ fn linked_folders_match_node() {
 }
 
 #[test]
-fn missing_setup_matches_node() {
-	let c = one("missing setup");
-	assert_eq!(SETUP_HOW, s(&c["how"]));
-	for case in list(&c["cases"]) {
-		assert_eq!(missing_setup(case), strings(&case["missing"]), "{case:?}");
-	}
-}
-
-#[test]
 fn space_tool_text_matches_node() {
 	let c = one("space tool text");
 	let tools: Vec<(String, String)> = c["tools"].as_obj().unwrap().iter().map(|(k, v)| (k.clone(), s(v).to_owned())).collect();
@@ -204,11 +192,6 @@ fn space_tool_text_matches_node() {
 		("aboutFile", a.about_file),
 		("aboutFileChange", a.about_file_change),
 		("newTime", a.new_time),
-		("topic", a.topic),
-		("lessonSpace", a.lesson_space),
-		("lessonDeadline", a.lesson_deadline),
-		("lessonFiles", a.lesson_files),
-		("homework", a.homework),
 		("page", a.page),
 		("pageSpace", a.page_space),
 		("pageDeadline", a.page_deadline),
@@ -325,50 +308,6 @@ fn today_note_append_matches_node() {
 		let want = (!c["output"].is_null()).then(|| stringify(&c["output"]));
 		assert_eq!(got.as_ref().map(stringify), want, "{:?}", c["messages"]);
 		assert_eq!(deadline_part_of(s(&c["text"])), s(&c["deadlinePart"]));
-	}
-}
-
-#[test]
-fn briefings_match_node() {
-	let recording = std::env::var_os("GS_RECORD_GOLDEN").is_some();
-	let mut written = Vec::new();
-	for mut c in case("briefing") {
-		let spaces = list(&c["spaces"])
-			.iter()
-			.map(|k| BriefingSpace {
-				id: s(&k["id"]).to_owned(),
-				name: s(&k["name"]).to_owned(),
-				closed: k["closed"].as_bool().unwrap(),
-				deadlines: list(&k["deadlines"]).to_vec(),
-				missing_setup: strings(&k["missingSetup"]),
-				out_of_date: None,
-			})
-			.collect();
-		let lessons = list(&c["lessons"])
-			.iter()
-			.map(|l| BriefingLesson {
-				id: s(&l["id"]).to_owned(),
-				title: s(&l["title"]).to_owned(),
-				space_id: l["spaceId"].as_str().map(str::to_owned),
-				updated_at: s(&l["updatedAt"]).to_owned(),
-				waiting: l["waiting"].as_bool().unwrap(),
-				files: Vec::new(),
-			})
-			.collect();
-		let input = BriefingInput { now_ms: ms(s(&c["now"])), spaces, lessons, notes: list(&c["notes"]).to_vec(), max_chars: c["maxChars"].as_i64().unwrap() as usize };
-		let got = agent_briefing(&input).unwrap_or_else(|err| format!("error: {err}"));
-		if recording {
-			c.as_obj_mut().unwrap().insert("output", got);
-			written.push(c);
-			continue;
-		}
-		assert_eq!(got, s(&c["output"]), "now {} max {:?}", s(&c["now"]), c["maxChars"]);
-	}
-	if recording {
-		let mut all = parse(&std::fs::read_to_string(GOLDEN).unwrap()).unwrap();
-		let briefing = all.as_arr_mut().unwrap().iter_mut().find(|c| c["name"] == Json::from("briefing")).unwrap();
-		briefing.as_obj_mut().unwrap().insert("output", Json::Arr(written));
-		gs_base::fsx::write_text_atomic(std::path::Path::new(GOLDEN), &format!("{}\n", stringify_pretty(&all, "\t"))).unwrap();
 	}
 }
 

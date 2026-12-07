@@ -1,9 +1,10 @@
-//! What the teacher does in a chat's running turn, for the desk of the lesson or of the Ask
-//! page's chat (`lesson_work`): why the turn runs, whether the agent took it, its plan, its steps and
-//! the permission questions waiting for the learner. A step comes from a godspeed tool call, one
-//! of the agent's own tools, or the PDF reader's progress. Made when the turn begins and dropped
-//! when it ends, so a restart loses it with the turn. Every change goes out as "lesson-work". A
-//! Ask page chat's turn is also the teacher's round of work, which Follow's slip shows (`teacher_work`): its beginning, each step and its end also go out as "teacher-work".
+//! What the teacher does in a chat's running turn, for the desk (`lesson_work`): why the turn
+//! runs, whether the agent took it, its plan, its steps and the permission questions waiting for
+//! the learner. A step comes from a godspeed tool call, one of the agent's own tools, or the PDF
+//! reader's progress. Made when the turn begins and dropped when it ends, so a restart loses it
+//! with the turn. Every change goes out as "lesson-work". Every turn is also the teacher's round
+//! of work, which Follow's slip shows (`teacher_work`): its beginning, each step and its end also
+//! go out as "teacher-work".
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -14,8 +15,8 @@ use gs_base::{clock, ids, time};
 use gs_core::contracts::space::base_name;
 use gs_core::session::approval_card::approval_card;
 use gs_core::session::jobs::{JobKind, job_status_line};
-use gs_core::session::lesson_steps::{LessonCall, pdf_progress};
-use gs_core::session::teacher_steps::{StepNames, TeacherStep, keep_step, own_tool_input_step, step_head};
+use gs_core::session::lesson_steps::{LessonCall, lesson_call, pdf_progress};
+use gs_core::session::teacher_steps::{TeacherStep, keep_step, own_tool_input_step, step_head};
 use gs_core::session::turn_cause::TurnCause;
 use gs_engine::turn::events::{AgentEvent, Listener};
 use gs_engine::turn::session_turn::{DeskEvent, DeskListener};
@@ -92,18 +93,16 @@ pub(super) fn begin(app: &App, chat_id: &str, cause: TurnCause) {
 		TurnWork { cause, since: clock::now_ms(), writing: false, plan: None, steps: VecDeque::new(), approvals: Vec::new(), plan_approvals: Vec::new() },
 	);
 	lesson_work_changed(app, chat_id);
-	if cause == TurnCause::Talk {
-		round_changed(app);
-	}
+	round_changed(app);
 }
 
 /// The turn ended, however it ended.
 pub(super) fn end(app: &App, chat_id: &str) {
-	let Some(work) = app.turns.work.lock().remove(chat_id) else { return };
-	lesson_work_changed(app, chat_id);
-	if work.cause == TurnCause::Talk {
-		round_changed(app);
+	if app.turns.work.lock().remove(chat_id).is_none() {
+		return;
 	}
+	lesson_work_changed(app, chat_id);
+	round_changed(app);
 }
 
 /// Tells the window the teacher's round of work changed.
@@ -116,14 +115,14 @@ fn note_step(app: &App, chat_id: &str, step: TeacherStep, call: Option<&str>, re
 	let mut desk = step_head(step.text, clock::now_ms());
 	desk.insert("call", call);
 	desk.insert("reads", reads);
-	let mut talk = false;
+	let mut noted = false;
 	update(app, chat_id, |work| {
 		work.writing = false;
 		keep_step(&mut work.steps, Step { desk: Json::Obj(desk), link: step.link });
-		talk = work.cause == TurnCause::Talk;
+		noted = true;
 		true
 	});
-	if talk {
+	if noted {
 		round_changed(app);
 	}
 }
@@ -137,10 +136,10 @@ fn writing_reply_text(msg: &Json) -> Option<bool> {
 	Some(last["type"].as_str() == Some("text") && !last["text"].str_or_empty().trim().is_empty())
 }
 
-/// Switches `writing` for a talk round and tells the window only when it changes.
+/// Switches `writing` for a running turn and tells the window only when it changes.
 fn set_writing(app: &App, chat_id: &str, writing: bool) {
 	let changed = app.turns.work.lock().get_mut(chat_id).is_some_and(|work| {
-		if work.cause != TurnCause::Talk || work.writing == writing {
+		if work.writing == writing {
 			return false;
 		}
 		work.writing = writing;
@@ -151,12 +150,9 @@ fn set_writing(app: &App, chat_id: &str, writing: bool) {
 	}
 }
 
-/// What a tool call is for the desk: `lesson_call` in a lesson, `talk_call` in a talk chat.
-pub(super) type DeskCalls = fn(&str, &Json, Option<&str>, &dyn StepNames) -> Option<LessonCall>;
-
 /// Hears the turn run godspeed's tools: a step per tool call (its call id with it, so the lesson
 /// text leaves out that call's card), or the plan.
-pub(super) fn listener(app: &Arc<App>, chat_id: &str, space_id: Option<&str>, calls: DeskCalls) -> Listener {
+pub(super) fn listener(app: &Arc<App>, chat_id: &str, space_id: Option<&str>) -> Listener {
 	let (app, chat_id, space_id) = (Arc::downgrade(app), chat_id.to_owned(), space_id.map(str::to_owned));
 	Arc::new(move |event: &AgentEvent| {
 		let Some(app) = app.upgrade() else { return };
@@ -166,7 +162,7 @@ pub(super) fn listener(app: &Arc<App>, chat_id: &str, space_id: Option<&str>, ca
 					set_writing(&app, &chat_id, writing);
 				}
 			}
-			AgentEvent::ToolExecutionStart { tool_call_id, tool_name, args } => match calls(tool_name, args, space_id.as_deref(), &AppStepNames(&app)) {
+			AgentEvent::ToolExecutionStart { tool_call_id, tool_name, args } => match lesson_call(tool_name, args, space_id.as_deref(), &AppStepNames(&app)) {
 				Some(LessonCall::Plan(plan)) => {
 					set_writing(&app, &chat_id, false);
 					update(&app, &chat_id, |work| {
@@ -361,10 +357,10 @@ fn round_step(step: &Step) -> Json {
 }
 
 /// The teacher's round of work: `{live, since, chatId, writing, steps: [{id, at,
-/// text, link?}]}`, the running turn of an Ask page chat, the newest begun when several run.
+/// text, link?}]}`, the newest running turn across all active turns.
 pub fn teacher_work(app: &App) -> Json {
 	let turns = app.turns.work.lock();
-	match turns.iter().filter(|(_, work)| work.cause == TurnCause::Talk).max_by_key(|(chat_id, work)| (work.since, chat_id.as_str())) {
+	match turns.iter().max_by_key(|(chat_id, work)| (work.since, chat_id.as_str())) {
 		Some((chat_id, work)) => json!({ "live": true, "since": time::iso(work.since), "chatId": chat_id.as_str(), "writing": work.writing, "steps": work.steps.iter().map(round_step).collect::<Vec<_>>() }),
 		None => json!({ "live": false, "since": null, "writing": false, "steps": [] }),
 	}
@@ -426,18 +422,15 @@ mod tests {
 	}
 
 	#[test]
-	fn a_talk_turn_is_the_teacher_s_round_with_the_desk_s_steps_until_it_ends() {
+	fn a_turn_is_the_teacher_s_round_with_the_desk_s_steps_until_it_ends() {
 		let root = scratch_dir("turn-work-round");
 		let app = test_app(&root);
 		let mut events = app.events.subscribe();
 		let none = json!({ "live": false, "since": null, "writing": false, "steps": [] });
-		begin(&app, "chat_lesson", TurnCause::First);
-		note_step(&app, "chat_lesson", step("Looking at CSE 29"), None, None);
-		assert_eq!(teacher_work(&app), none, "a lesson's turn is no round");
-		assert_eq!(round_told(&mut events), 0);
+		assert_eq!(teacher_work(&app), none);
 
 		let began = clock::now_ms();
-		begin(&app, "chat_talk", TurnCause::Talk);
+		begin(&app, "chat_talk", TurnCause::First);
 		let link = json!({ "spaceId": "spc_1", "fileId": "f_1", "name": "HW7.pdf", "range": "p. 1" });
 		note_step(&app, "chat_talk", TeacherStep { text: "Reading HW7.pdf, page 1".to_owned(), link: Some(link.clone()) }, Some("agent_1"), None);
 		let round = teacher_work(&app);
@@ -453,7 +446,7 @@ mod tests {
 		let kept = teacher_work(&app)["steps"].clone();
 		assert_eq!((kept.items().len(), kept[0]["text"].as_str(), kept[0].get("link")), (STEPS_MAX, Some("Step 4"), None), "the last forty");
 
-		let listen = listener(&app, "chat_talk", None, gs_core::session::lesson_steps::talk_call);
+		let listen = listener(&app, "chat_talk", None);
 		listen(&AgentEvent::MessageStart(json!({ "role": "assistant", "content": [{ "type": "text", "text": "   " }] })));
 		assert_eq!(teacher_work(&app)["writing"], json!(false), "blank text does not mark writing");
 		listen(&AgentEvent::MessageStart(json!({ "role": "assistant", "content": [{ "type": "text", "text": "Here is what changed." }] })));
@@ -468,18 +461,16 @@ mod tests {
 		end(&app, "chat_talk");
 		assert_eq!(teacher_work(&app), none);
 		assert_eq!(round_told(&mut events), STEPS_MAX + 4 + 3 + 4, "began, each step, writing on, trailing toolCall off, writing on, next step (clears writing), ended");
-		end(&app, "chat_lesson");
-		assert_eq!(round_told(&mut events), 0, "a lesson's end is no news of the round");
 	}
 
 	#[test]
-	fn the_round_is_the_newest_talk_turn_that_still_runs() {
+	fn the_round_is_the_newest_turn_that_still_runs() {
 		let root = scratch_dir("turn-work-rounds");
 		let app = test_app(&root);
-		begin(&app, "chat_a", TurnCause::Talk);
+		begin(&app, "chat_a", TurnCause::First);
 		note_step(&app, "chat_a", step("Looking at your spaces"), None, None);
 		clock::advance(5);
-		begin(&app, "chat_b", TurnCause::Talk);
+		begin(&app, "chat_b", TurnCause::Message);
 		let round = teacher_work(&app);
 		assert_eq!((&round["chatId"], &round["steps"]), (&json!("chat_b"), &json!([])), "a new turn begins a new round");
 		end(&app, "chat_b");

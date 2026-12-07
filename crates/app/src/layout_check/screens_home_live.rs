@@ -13,6 +13,7 @@ use gs_base::clock;
 use gs_base::config::Paths;
 use gs_base::ids;
 use gs_base::time::{DAY_MS, HOUR_MS, iso};
+use gs_core::contracts::chat::ChatKind;
 use gs_core::spaces::space_gaps::Gap;
 use gs_core::spaces::today_note::local_day;
 use gs_json::json;
@@ -21,7 +22,7 @@ use gs_services::app::agent_folder::set_folder_agent;
 use gs_services::app::agents::use_runtime;
 use gs_services::spaces::deadline_requests::overdue_asked;
 use gs_services::spaces::deadlines_snapshot;
-use gs_services::talk::talk_chats;
+use gs_services::workspace::all_sessions;
 
 use super::reach::{click_in_sight, every_key_clears_the_corner};
 use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_order, views};
@@ -285,7 +286,7 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 		vec![FakeStep::Text("I checked CSE 29 for new deadlines.".to_owned())],
 	];
 
-	let mut ids_out = (String::new(), String::new(), String::new(), String::new());
+	let mut ids_out = (String::new(), String::new(), String::new(), String::new(), String::new());
 	let mut h = LiveHomeHarness::open(turns, |app| {
 		let prob = app.stores.spaces.create_space(&json!({ "name": "Probability" })).unwrap()["id"].str_or_empty().to_owned();
 		let ps4 = app.stores.spaces.add_deadline(&prob, &json!({ "name": "PS4", "kind": "homework", "date": day(-2) })).unwrap()["id"].str_or_empty().to_owned();
@@ -299,20 +300,25 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 		let hist = app.stores.spaces.create_space(&json!({ "name": "History" })).unwrap()["id"].str_or_empty().to_owned();
 		app.stores.spaces.add_deadline(&hist, &json!({ "name": "Essay 1", "kind": "homework", "date": day(-30), "done": true })).unwrap();
 		app.stores.spaces.add_deadline(&hist, &json!({ "name": "Final", "kind": "exam", "date": day(-20), "done": true })).unwrap();
-		ids_out = (prob, ps4, lab2, hist);
+		ids_out = (prob, ps4, lab2, cse29, hist);
 	});
-	let (prob_id, ps4_id, lab2_id, hist_id) = ids_out;
+	let (prob_id, ps4_id, lab2_id, cse29_id, hist_id) = ids_out;
 
 	// On Home the teacher question card lives in the right column (never floating in the corner).
 	h.until("Home feed and right-column teacher question card to load", |cx, window, _| shows(cx, window, reg("home:teacher-gap")));
 	assert!(!shows(&mut h.cx, h.window, reg("overdue-notice")), "Home showed the overdue notice");
 	assert!(!shows(&mut h.cx, h.window, reg("gap-notice")), "Home showed the floating corner gap card");
 
+	// Seed a different active space (`Probability`) so the CSE 29 gap card proves it scopes to its own space.
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.set_active_space(Some(prob_id.clone().into()), cx)));
+	settle(&mut h.cx, h.window);
+
 	let app = h.app.clone();
 	// 1. Handle both Gap cards in whichever order `deadlines_snapshot` returns them:
 	//    - "Is History over?" (`close: true`): wave off via `answer_gap` ("Still going")
-	//    - "Nothing coming up in CSE 29": click "Ask Teacher" -> creates talk chat & opens Activity
+	//    - "Nothing coming up in CSE 29": click "Ask Teacher" -> creates a plain chat & opens Activity
 	let live_gaps = |app: &Arc<gs_services::App>| deadlines_snapshot(app, clock::now_ms()).gaps;
+	let has_plain_chat = |app: &Arc<gs_services::App>| all_sessions(app).iter().any(|c| !c["hasPlan"].truthy() && ChatKind::of(c) == ChatKind::Chat);
 	for _ in 0..2 {
 		if live_gaps(&app).first().is_some_and(|g| g.space_id == hist_id) {
 			click_in_sight(&mut h.cx, h.window, ctl("home", "gap-wave"));
@@ -321,15 +327,19 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 			});
 		} else {
 			click_in_sight(&mut h.cx, h.window, ctl("home", "gap-primary"));
-			h.until("talk chat created and Activity opened", |cx, _, frame| {
-				cx.update(|cx| frame.read(cx).activity().is_open()) && !talk_chats(&app).is_empty()
+			h.until("plain chat created and Activity opened", |cx, _, frame| {
+				cx.update(|cx| frame.read(cx).activity().is_open()) && has_plain_chat(&app)
 			});
 		}
 		settle(&mut h.cx, h.window);
 	}
 	h.until("both gap cards handled", |cx, window, _| !shows(cx, window, reg("home:teacher-gap")));
 	assert!(!live_gaps(&app).iter().any(|g| g.space_id == hist_id));
-	assert!(!talk_chats(&app).is_empty());
+	let cse_chat = all_sessions(&app)
+		.into_iter()
+		.find(|c| !c["hasPlan"].truthy() && ChatKind::of(c) == ChatKind::Chat)
+		.expect("gap card should create a plain chat");
+	assert_eq!(cse_chat["spaceId"].as_str(), Some(cse29_id.as_str()), "gap card chat must stay scoped to the gap's space");
 
 	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(Place::Space { id: prob_id.clone().into(), page: SpacePage::Progress }, cx)));
 	h.until("the multi-overdue notice on the space's page", |cx, window, _| shows(cx, window, reg("overdue-notice-list")));

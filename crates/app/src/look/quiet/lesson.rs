@@ -7,7 +7,6 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Entity, Hsla, Pixels, TestSupportExt as _, Window, div, px};
 
-use super::ask::{SHEET_FOOT, SHEET_SIDE, SHEET_TOP};
 use crate::derive::lesson::is_warm_up;
 use crate::derive::lesson_dock::{DOCK_DEFAULT_W, DOCUMENT_DEFAULT_W, DockPanelKind, dock_max_width, dock_width};
 use crate::derive::lesson_layout::{TurnPlace, excerpt_lines, strip_open_cap, turn_place};
@@ -26,13 +25,13 @@ use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, is_short};
 use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
-use crate::motion::row_glide::{measure_from, measure_rest, offset, row_glide};
 use crate::pages::lesson::{LessonModel, Waits};
 use crate::records::lesson::QuestionKind;
 use crate::records::lesson_sheets::OpenProblem;
 
-/// The writing row's glide from an unstarted lesson's middle to the sheet's foot.
-const START_GLIDE: &str = "lesson:start-glide";
+const SHEET_SIDE: f32 = 32.;
+const SHEET_TOP: f32 = 8.;
+const SHEET_FOOT: f32 = 24.;
 /// The room between the problem strip and the reading column under it.
 const STRIP_APART: f32 = 16.;
 /// Outer margin around the full-window lesson sheet.
@@ -133,14 +132,10 @@ fn lesson_body(
 	let room_w = f32::from(room.size.width);
 	let column_w = px((room_w - 2. * outer - 2. * SHEET_SIDE).clamp(280., MEASURE));
 	let place = turn_place(seen.open_problem.is_some());
-	let unstarted = seen.unstarted();
-	// On Start the writing row glides from the sheet's middle to its foot.
-	row_glide(START_GLIDE, unstarted, window, cx);
 	let plan_el = plan(&model.page, seen.plan_at(), accent, window, cx);
-	let (step_plan, middle_plan) = if unstarted { (None, plan_el) } else { (plan_el, None) };
 	let step_line = glide(
 		"lesson:step-line",
-		match step_plan {
+		match plan_el {
 			Some(plan) => div().w_full().max_w(px(MEASURE)).mx_auto().pb(px(16.)).child(plan),
 			None => div().w_full().h(px(0.)),
 		},
@@ -150,11 +145,7 @@ fn lesson_body(
 	let measured = window.use_keyed_state("lesson:sheets-room", cx, |_, _| SheetsRoom::default());
 	let area_measure = measured.clone();
 	let parts = Parts { model, seen, changed, space_color, accent, place, column_w, measured };
-	let content = if unstarted {
-		unstarted_sheet(&parts, middle_plan, window, cx)
-	} else {
-		one_column(&parts, step_line, window, cx)
-	};
+	let content = one_column(&parts, step_line, window, cx);
 	let suffix = if tag_outer { room.width.name() } else { "inner" };
 	v_flex()
 		.id(reg_fills(&format!("lesson:{suffix}"), "holds the lesson's full-window sheet down to the page's foot"))
@@ -205,8 +196,6 @@ fn reading_sheet(parts: &Parts<'_>, step_line: AnyElement, strip: AnyElement, wi
 	let talk_min = if alone { 0. } else { TALK_MIN_H };
 	let cap = (room.area - SHEET_EDGES - talk_min).max(floor);
 	let panel_el = turn_panel(&seen.turn(&parts.model.page, parts.changed, parts.space_color, parts.column_w), window, cx);
-	let glide_state = row_glide(START_GLIDE, false, window, cx);
-	let row_offset = offset(&glide_state, window, cx);
 	let panel = v_flex()
 		.w_full()
 		.max_w(px(MEASURE))
@@ -214,9 +203,6 @@ fn reading_sheet(parts: &Parts<'_>, step_line: AnyElement, strip: AnyElement, wi
 		.min_h_0()
 		.when(!alone, |el| el.pt(px(10.)))
 		.when(room.area > 0., |el| el.max_h(px(cap)))
-		.relative()
-		.top(row_offset)
-		.on_children_prepainted(measure_rest(&glide_state, row_offset, <[_]>::first))
 		.child(panel_el);
 	let reading = v_flex().w_full().flex_1().min_h_0().child(scrolling(&seen.column, &parts.model.page, items, cx));
 	let bg_jobs = seen.work.as_ref().filter(|work| !work.jobs.is_empty()).map(|work| {
@@ -245,25 +231,6 @@ fn reading_sheet(parts: &Parts<'_>, step_line: AnyElement, strip: AnyElement, wi
 		.children(jump)
 		.child(bg_jobs)
 		.child(panel)
-}
-
-/// A lesson not started yet: in one full-window sheet, the open plan and the writing row with
-/// Start together in the middle of the room.
-fn unstarted_sheet(parts: &Parts<'_>, plan: Option<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let panel = turn_panel(&parts.seen.turn(&parts.model.page, parts.changed, parts.space_color, parts.column_w), window, cx);
-	let glide_state = row_glide(START_GLIDE, true, window, cx);
-	let row = div().w_full().on_children_prepainted(measure_from(&glide_state)).child(panel);
-	let group = v_flex().w_full().max_w(px(MEASURE)).mx_auto().gap(px(24.)).children(plan).child(row);
-	let centered = v_flex().w_full().min_h_full().justify_center().pt(px(20.)).pb(px(20.)).child(group);
-	let scroll = div()
-		.id(reg_fills("scroll:lesson:start", "holds an unstarted lesson's plan and writing row in the middle of its sheet"))
-		.flex_1()
-		.min_h_0()
-		.w_full()
-		.overflow_y_scroll()
-		.child(centered)
-		.test_support();
-	lesson_sheet(parts.space_color, cx).id(sheet_id()).size_full().child(scroll).test_support().into_any_element()
 }
 
 /// How much of the column a waiting question takes in a short window.

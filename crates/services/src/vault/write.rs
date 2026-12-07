@@ -23,7 +23,7 @@ use super::source::source_for;
 use super::topic_data::{TopicFacts, space_topics};
 use super::{NO_VAULT, VaultError, notes_changed, reread, rescan, with_reader};
 use crate::App;
-use crate::spaces::space_actions::{CLOSED_SPACE, no_space_text};
+use crate::spaces::space_actions::{CLOSED_SPACE, MISSING_SPACE_ID, no_space_text};
 
 const REMOVED: &str = "The learner removed this note, so it is not written again unless they ask with Note this.";
 
@@ -70,7 +70,7 @@ impl Request {
 			return Err(format!("Link at most {LINKS_MAX} notes."));
 		}
 		let request = Request {
-			space_id: required(args, "space_id")?,
+			space_id: args["space_id"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).ok_or_else(|| MISSING_SPACE_ID.to_owned())?,
 			topic_id: required(args, "topic_id")?,
 			title: limited(args, "title", TITLE_MAX)?,
 			text: limited(args, "text", TEXT_MAX)?,
@@ -623,7 +623,7 @@ mod tests {
 		assert!(refused(json!({ "covered_by": "Missing.md" })).contains("learner's notes"));
 		let unknown = write_vault_note(&fx.app, &fx.request("nope", json!({ "text": "x" }))).unwrap_err();
 		assert!(unknown.contains("No topic"), "{unknown}");
-		assert_eq!(write_vault_note(&fx.app, &json!({ "topic_id": "t1" })).unwrap_err(), "space_id is needed.");
+		assert_eq!(write_vault_note(&fx.app, &json!({ "topic_id": "t1" })).unwrap_err(), MISSING_SPACE_ID);
 		fx.app.stores.spaces.update_space(&fx.space_id, &json!({ "closed": true })).unwrap();
 		assert_eq!(write_vault_note(&fx.app, &fx.request("t1", json!({ "text": "x" }))).unwrap_err(), CLOSED_SPACE);
 	}

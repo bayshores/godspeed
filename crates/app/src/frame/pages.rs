@@ -56,7 +56,7 @@ impl Frame {
 			Self::observe_page(
 				&self.ask_page,
 				|c| c.ask += 1,
-				|p| matches!(p, Place::Home | Place::Space { page: Sp::Progress, .. } | Place::Study(_)),
+				|p| matches!(p, Place::Home | Place::Space { page: Sp::Progress, .. }),
 				cx,
 			),
 			Self::observe_page(&self.files, |c| c.files += 1, |p| matches!(p, Place::Space { page: Sp::Progress, .. }), cx),
@@ -113,11 +113,6 @@ impl Frame {
 				let all_spaces = feed_data.spaces.ready().map(Vec::as_slice).unwrap_or(spaces);
 				Head::Lesson { space: all_spaces.iter().find(|s| Some(&s.id) == space_id).cloned(), lesson: self.lesson.clone(), plugins: self.bar.clone() }
 			}
-			Place::Study(_) => {
-				let space_id = self.ask_page.read(cx).active_chat_space_id();
-				let all_spaces = self.feed.read(cx).data().spaces.ready().map(Vec::as_slice).unwrap_or(spaces);
-				Head::Talk { space: space_id.as_ref().and_then(|id| all_spaces.iter().find(|s| &s.id == id).cloned()), ask: self.ask_page.clone() }
-			}
 			Place::Mock { space, .. } => {
 				Head::Mock { space: spaces.iter().find(|open| &open.id == space).cloned(), mock: self.mock.clone() }
 			}
@@ -150,14 +145,14 @@ impl Frame {
 		}
 	}
 
-	pub(super) fn cached_ask_model(&mut self, chat_id: Option<SharedString>, space: Option<SharedString>, cx: &App) -> Rc<AskModel> {
+	pub(super) fn cached_ask_model(&mut self, space: Option<SharedString>, cx: &App) -> Rc<AskModel> {
 		let (feed, changes) = (self.feed.read(cx), self.changes);
 		let fv = changes.feed;
 		let overview = (fv.spaces, fv.deadlines, fv.progress, fv.teacher);
 		let ask = self.ask_page.clone();
 		let start_state = &self.lesson_start;
 		let space_ref = space.clone();
-		self.models.ask.of((overview, fv.models, changes.ask, chat_id, space, start_state.version), || {
+		self.models.ask.of((overview, fv.models, changes.ask, space, start_state.version), || {
 			AskModel::new(feed, ask, space_ref.as_ref(), start_state, cx)
 		})
 	}
@@ -170,10 +165,6 @@ impl Frame {
 		let space_teacher = (fv.spaces, fv.teacher);
 		match place {
 			Place::Home => self.home_page(frame, cx),
-			Place::Study(chat_id) => {
-				let model = self.cached_ask_model(Some(chat_id.clone()), self.last_space.clone(), cx);
-				Rc::new(move |room, window, cx| quiet::ask(&model, room, window, cx))
-			}
 			Place::SavedLesson(_) => {
 				let (lesson, open) = (self.lesson.clone(), self.activity.is_open());
 				let space = self.lesson.read(cx).space().or(self.lesson_space_hint.as_ref()).cloned();
@@ -290,7 +281,7 @@ type ProgressExtraKey = (u64, u64, u64, u64, u64, u64, u64);
 type HomeKey = (OverviewFeed, u64, i64, u64, HomeExtraKey);
 type ProgressKey = (OverviewFeed, u64, i64, SharedString, ProgressExtraKey);
 type LessonKey = (SpaceTeacherFeed, u64, u64, Option<SharedString>, bool, Option<i32>);
-type AskKey = (OverviewFeed, u64, u64, Option<SharedString>, Option<SharedString>, u64);
+type AskKey = (OverviewFeed, u64, u64, Option<SharedString>, u64);
 type DeadlineDetailKey = (SpaceTeacherFeed, u64, i64, SharedString);
 type CheatSheetKey = (u64, u64, SharedString);
 type GraphKey = (SpaceTeacherFeed, u64, Option<SharedString>);

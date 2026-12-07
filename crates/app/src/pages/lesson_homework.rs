@@ -8,6 +8,7 @@ use gs_core::messages::input_events::ChatInput;
 use gs_core::session::turn_cause::TurnCause;
 
 use super::lesson::{LessonPage, Waits};
+use super::lesson_turns::TurnRollback;
 use super::lesson_next::NextKey;
 use crate::bridge;
 use crate::derive::lesson_layout::problem_folded;
@@ -244,7 +245,7 @@ impl LessonPage {
 		if self.problem_blocked().is_some() {
 			return;
 		}
-		self.dispatch_turn_input(ChatInput::Open { number: number.to_string() }, Vec::new(), TurnCause::OpenProblem, cx);
+		self.dispatch_turn_input(ChatInput::Open { number: number.to_string() }, TurnRollback::default(), TurnCause::OpenProblem, cx);
 	}
 
 	/// Toggles "Whole problem" / "Less" for a pinned problem on narrow windows.

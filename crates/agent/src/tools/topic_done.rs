@@ -16,11 +16,12 @@ use gs_core::session::schema::{described, object, string};
 use gs_core::study::topic_end::{finished_topics, topic_done_stored, topic_stop};
 use gs_engine::turn::messages::text_block;
 use gs_engine::turn::tool::{ExecutionMode, Tool, ToolContext};
+use gs_engine::turn::tool_execute::invalid_input_result;
 use gs_engine::turn::validate::argument_problems;
 use gs_json::{Json, Obj, json, stringify};
 
 use super::fn_tool::FnTool;
-use super::plan::PlanContext;
+use super::plan::{PlanContext, plan_is_running};
 use super::questions::node_id_problem;
 use super::practice::{PlanNodes, TurnGate, record_messages};
 
@@ -173,6 +174,9 @@ impl TopicDone {
 
 	/// The turn gate and the lead's marks, then the stored result that ends the turn.
 	fn run(&self, args: &Json) -> Result<Json, String> {
+		if !plan_is_running(&self.record) {
+			return Ok(invalid_input_result(TOPIC_DONE_TOOL, &["No plan is running in this chat. Start a plan with plan_init before calling topic_done.".to_owned()]));
+		}
 		let messages = record_messages(&self.record.chat_store, &self.record.chat_id);
 		let node_id = args["nodeId"].str_or_empty();
 		// Every finished topic whose topic_done is not stored, the newest last: the record's, then
@@ -258,7 +262,7 @@ mod tests {
 	use gs_core::messages::citations::DroppedQuote;
 
 	use super::*;
-	use crate::tools::test_record::record;
+	use crate::tools::test_record::{planned_record, record};
 
 	/// Keeps every mark but `[[f_bad:9]]`, which points at nothing. On f_1:3, "degree 12" is found
 	/// once, "p + 1" twice and nothing else at all.
@@ -286,9 +290,13 @@ mod tests {
 		Arc::new(|| ["n3", "n4", "n5"].map(str::to_owned).to_vec())
 	}
 
+	fn plan_tree() -> Json {
+		json!({ "nodes": [{ "id": "n3" }, { "id": "n4" }, { "id": "n5" }], "edges": [] })
+	}
+
 	fn tool_on(messages: Vec<Json>) -> (FnTool, Arc<TurnGate>) {
 		let gate = TurnGate::new(false);
-		(topic_done_tool(record(messages), &gate, check_marks(), plan_nodes()), gate)
+		(topic_done_tool(planned_record(plan_tree(), messages), &gate, check_marks(), plan_nodes()), gate)
 	}
 
 	async fn call(tool: &FnTool, args: Json) -> Result<Json, String> {
@@ -479,7 +487,7 @@ mod tests {
 			json!({ "role": "assistant", "id": "m1", "content": [{ "type": "toolCall", "id": "e1", "name": "explain", "arguments": { "type": "check", "nodeId": "n3", "question": "Why?", "correctAnswer": "Because." } }], "timestamp": 1_000 }),
 			json!({ "role": "toolResult", "toolCallId": "e1", "toolName": "explain", "details": { "kind": "explain", "answer": "Because.", "confidence": 80, "answeredAt": "2026-11-11T12:00:00Z" }, "isError": false, "timestamp": 2_000 }),
 		];
-		let plan = record(messages);
+		let plan = planned_record(plan_tree(), messages);
 		let gate = TurnGate::new(false);
 		let grade = crate::tools::grade::grade_answer_tool(&plan, Some(gate.clone())).into_arc();
 		let done_tool = topic_done_tool(plan, &gate, check_marks(), plan_nodes());
@@ -501,5 +509,21 @@ mod tests {
 		let reply = host.call(&call, &Abort::new()).await;
 		assert_eq!((reply.is_error, reply.result["content"][0]["text"].as_str()), (false, Some(TOPIC_DONE_STORED_TEXT)));
 		assert!(reply.ends_turn, "its result ends the turn");
+	}
+
+	#[tokio::test]
+	async fn plain_chat_and_ended_plan_refuse_topic_done_without_ending_turn() {
+		let ended = json!({ "role": "custom", "customType": "plan-ended", "content": "[Plan ended] The learner ended the plan. Continue as a plain chat unless they ask for a new plan.", "display": false, "timestamp": 1 });
+		for ctx in [record(Vec::new()), planned_record(plan_tree(), vec![ended])] {
+			let gate = TurnGate::new(false);
+			concluded_now(&gate);
+			let tool = topic_done_tool(ctx, &gate, check_marks(), plan_nodes());
+			let stops = std::collections::HashSet::from([TOPIC_DONE_TOOL.to_owned()]);
+			let host = ToolHost::new(vec![tool.into_arc()], stops);
+			let req = json!({ "type": "toolCall", "id": "t1", "name": "topic_done", "arguments": { "nodeId": "n3" } });
+			let reply = host.call(&req, &Abort::new()).await;
+			assert!(reply.is_error, "refused cleanly when no plan runs: {reply:?}");
+			assert!(!reply.ends_turn, "refused topic_done must never end the turn");
+		}
 	}
 }

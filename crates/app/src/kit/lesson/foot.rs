@@ -29,7 +29,7 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 		Waits::Nothing(next) => next.as_ref(),
 		Waits::Asking(_) => None,
 	};
-	let ideas = (!parts.view.busy && next != Some(&NextKey::Start)).then(|| {
+	let ideas = (!parts.view.busy).then(|| {
 		let page = parts.page.clone();
 		let group = IdeaGroup { name: "Try asking".into(), ideas: TRY_ASKING.iter().map(|line| Idea { line: (*line).into(), needs: None }).collect() };
 		let pick = Rc::new(move |line: SharedString, _: &mut Window, cx: &mut App| {

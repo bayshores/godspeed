@@ -4,16 +4,17 @@
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
+use gs_core::contracts::chat::ChatKind;
 use gs_json::Json;
 use gs_services::app::agent_actions::recent_agent_actions;
 use gs_services::graph::extraction_runs::abort_extraction;
 use gs_services::graph::graph::graph_costs;
 use gs_services::jobs::observability::activity_feed;
 use gs_services::jobs::{AbortRefusal, abort_job};
-use gs_services::talk::talk_chats;
 use gs_services::turns::is_turn_running;
 use gs_services::turns::turn_runs::abort_turn;
 use gs_services::turns::turn_work::{lesson_work, teacher_work};
+use gs_services::workspace::all_sessions;
 
 use super::JsonExt as _;
 use crate::derive::activity::{
@@ -40,8 +41,7 @@ pub(crate) fn read_activity_snapshot(app: &Arc<gs_services::App>, scope: Option<
 	let feed = read_activity_feed(app);
 	let round = read_teacher_work(app);
 	let recent = read_recent_actions(app);
-	let talks = read_talk_summaries(app);
-	let lessons = read_lesson_summaries(app);
+	let (talks, lessons) = read_session_summaries(app);
 	let (waiting_talks, waiting_lessons) = read_waiting_approvals(app, &talks, &lessons, &feed);
 	let graph_costs = include_costs.then(|| read_graph_costs(app, scope, space_name)).flatten();
 	ActivitySnapshot { feed, round, recent, talks, lessons, waiting_talks, waiting_lessons, graph_costs }
@@ -173,37 +173,35 @@ pub(crate) fn read_recent_actions(app: &gs_services::App) -> Vec<AgentActionReco
 	recent_agent_actions(app).iter().map(parse_action).collect()
 }
 
-/// Reads talk chat summaries newest first for Activity's "You asked" section.
-pub(crate) fn read_talk_summaries(app: &gs_services::App) -> Vec<TalkSummary> {
-	talk_chats(app)
-		.into_iter()
-		.map(|chat| TalkSummary { id: chat["id"].shared(), title: chat["title"].shared(), running: chat["running"].truthy(), answered: chat["answered"].truthy() })
-		.collect()
+fn is_plain_chat(chat: &Json) -> bool {
+	!chat["hasPlan"].truthy() && ChatKind::of(chat) == ChatKind::Chat
 }
 
-/// Reads open non-talk lesson ids and titles for tracking ready lessons (`your turn`).
-fn read_lesson_summaries(app: &gs_services::App) -> Vec<ReadyLesson> {
-	app.stores
-		.chats
-		.list_chats()
-		.into_iter()
-		.filter(|c| c["kind"].as_str() != Some("talk"))
-		.map(|c| {
-			let id = c["id"].shared();
-			let title = c["title"].opt_shared().unwrap_or_else(|| id.clone());
-			ReadyLesson { id, title }
-		})
-		.collect()
+/// Reads every session once and splits plain chats ("You asked") from structured lessons (`your turn`).
+fn read_session_summaries(app: &gs_services::App) -> (Vec<TalkSummary>, Vec<ReadyLesson>) {
+	let mut talks = Vec::new();
+	let mut lessons = Vec::new();
+	for chat in all_sessions(app) {
+		let id = chat["id"].shared();
+		if is_plain_chat(&chat) {
+			talks.push(TalkSummary { id, title: chat["title"].shared(), running: chat["running"].truthy(), answered: chat["answered"].truthy() });
+		} else {
+			let title = chat["title"].opt_shared().unwrap_or_else(|| id.clone());
+			lessons.push(ReadyLesson { id, title });
+		}
+	}
+	(talks, lessons)
 }
 
-/// Finds running talk chats and active lessons (running turn or active background job) whose desk
+/// Finds active plain chats and lessons (running turn or active background job) whose desk
 /// currently holds at least one waiting approval card, avoiding O(N) reads across idle history.
 fn read_waiting_approvals(app: &gs_services::App, talks: &[TalkSummary], lessons: &[ReadyLesson], feed: &ActivityFeedData) -> (Vec<SharedString>, Vec<SharedString>) {
 	let has_approval = |id: &str| lesson_work(app, id).is_some_and(|w| !w["approvals"].items().is_empty());
-	let waiting_talks = talks.iter().filter(|t| t.running && has_approval(&t.id)).map(|t| t.id.clone()).collect();
+	let has_job = |id: &SharedString| feed.blobs.iter().any(|b| b.chat_id == *id);
+	let waiting_talks = talks.iter().filter(|t| (t.running || has_job(&t.id)) && has_approval(&t.id)).map(|t| t.id.clone()).collect();
 	let waiting_lessons = lessons
 		.iter()
-		.filter(|l| (is_turn_running(app, &l.id) || feed.blobs.iter().any(|b| b.chat_id == l.id)) && has_approval(&l.id))
+		.filter(|l| (is_turn_running(app, &l.id) || has_job(&l.id)) && has_approval(&l.id))
 		.map(|l| l.id.clone())
 		.collect();
 	(waiting_talks, waiting_lessons)

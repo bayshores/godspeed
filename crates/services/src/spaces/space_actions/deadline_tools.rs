@@ -64,7 +64,7 @@ impl SpaceActions {
 		let Some(lesson_id) = args["lesson_id"].as_str() else { return Ok(None) };
 		let kind = self.app.stores.chats.get_chat(lesson_id).filter(|lesson| lesson["spaceId"].as_str() == Some(space_id)).map(|lesson| ChatKind::of(&lesson));
 		match kind {
-			None | Some(ChatKind::Talk) => Err(format!("No lesson \"{lesson_id}\" in this space. Use list_lessons.")),
+			None => Err(format!("No lesson \"{lesson_id}\" in this space. Use list_lessons.")),
 			Some(ChatKind::Homework) => Err("A homework lesson already belongs to its deadline. Leave lesson_id out.".to_owned()),
 			Some(_) => Ok(Some(lesson_id)),
 		}
@@ -254,7 +254,7 @@ mod tests {
 		let make = |name: &str| app.stores.spaces.create_space(&json!({ "name": name })).unwrap()["id"].as_str().unwrap().to_owned();
 		let (space_id, elsewhere) = (make("CSE 29"), make("CSE 21"));
 		let chat = |kind: ChatKind, space: &str| app.stores.chats.create_chat("Prepare for Exam 3", Some(kind.name()), Some(space), None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
-		let (study, homework, other) = (chat(ChatKind::Study, &space_id), chat(ChatKind::Homework, &space_id), chat(ChatKind::Study, &elsewhere));
+		let (study, homework, other) = (chat(ChatKind::Chat, &space_id), chat(ChatKind::Homework, &space_id), chat(ChatKind::Chat, &elsewhere));
 		let tied_to = |id: &str| app.stores.chats.get_chat(id).unwrap()["deadlineId"].as_str().map(str::to_owned);
 		let exam = json!({ "kind": "exam", "name": "Exam 3", "date": "2099-12-04" });
 		let refusal = |args: Json, added: bool| {
@@ -277,7 +277,7 @@ mod tests {
 		let deadline_id = added["deadlines"][0]["id"].as_str().unwrap().to_owned();
 		assert_eq!((added["tiedLesson"].clone(), tied_to(&study)), (json!("Prepare for Exam 3"), Some(deadline_id.clone())));
 
-		let second = chat(ChatKind::Study, &space_id);
+		let second = chat(ChatKind::Chat, &space_id);
 		let (changed, changes) = value(actions(&app).update_space_deadline(&json!({ "space_id": space_id, "deadline_id": deadline_id, "lesson_id": second })));
 		assert_eq!((changed["tiedLesson"].clone(), tied_to(&second)), (json!("Prepare for Exam 3"), Some(deadline_id.clone())));
 		assert_eq!(changes[0].label, "Changing Exam 3's lesson");

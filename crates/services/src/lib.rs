@@ -10,7 +10,7 @@ pub mod app;
 pub mod mocks;
 pub mod plugins;
 pub mod outcome;
-pub mod talk;
+pub mod workspace;
 
 use std::sync::Arc;
 

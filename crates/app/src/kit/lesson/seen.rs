@@ -11,7 +11,6 @@ use super::plan::{PlanAt, ProblemsAt};
 use super::turn::TurnParts;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{Block, LessonModel, LessonPage, Waits, Work};
-use crate::pages::lesson_next::NextKey;
 use crate::pages::lesson_state::BoxView;
 use crate::records::lesson::StepJump;
 use crate::records::lesson_sheets::{EndNotesData, OpenProblem, ProblemListItem};
@@ -97,15 +96,8 @@ impl LessonSeen {
 		}
 	}
 
-	/// A lesson not started yet, waiting on Start, with no turn running.
-	pub(crate) fn unstarted(&self) -> bool {
-		!self.work.as_ref().is_some_and(|w| w.turn_live) && matches!(self.waits, Waits::Nothing(Some(NextKey::Start)))
-	}
-
-	/// The plan as the step line draws it. Before the lesson starts it lies open with nothing to fold,
-	/// so the learner sees the steps ahead, while the saved `plan_open` stays as it was.
+	/// The plan as the step line draws it.
 	pub(crate) fn plan_at(&self) -> PlanAt<'_> {
-		let unstarted = self.unstarted();
 		PlanAt {
 			steps: &self.plan_steps,
 			jumps: &self.plan_jumps,
@@ -114,8 +106,7 @@ impl LessonSeen {
 			done: self.plan_done,
 			current: self.plan_current,
 			lit: self.plan_lit,
-			open: self.plan_open || unstarted,
-			folds: !unstarted,
+			open: self.plan_open,
 			problems: self.problem_list.as_deref().map(|list| ProblemsAt { list, open: self.open_problem.as_ref().and_then(|p| p.number.as_deref()), blocked: self.problem_blocked }),
 		}
 	}

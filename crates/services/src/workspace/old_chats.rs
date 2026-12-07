@@ -13,7 +13,7 @@ use gs_core::spaces::agent_folder::FolderAgent;
 use gs_core::contracts::chat::ChatKind;
 use gs_json::{Json, json};
 
-use super::name::{UNNAMED, chat_name, holds_wrapper, unwrapped};
+use super::name::{UNNAMED, chat_name, holds_wrapper};
 use crate::App;
 use crate::app::agent_folder::agent_folder;
 
@@ -29,7 +29,7 @@ pub(super) fn carry_over(app: &App) {
 	let _carrying = app.turns.carrying_talk.lock();
 	let Some(saved) = fsx::read_json_or_set_aside(&file) else { return };
 	let folder = agent_folder(app);
-	let carried: Vec<String> = app.stores.chats.list_talk_chats().iter().filter_map(|chat| chat["terminalChat"].as_str().map(str::to_owned)).collect();
+	let carried: Vec<String> = app.stores.chats.list_chats().iter().filter_map(|chat| chat["terminalChat"].as_str().map(str::to_owned)).collect();
 	let mut chats = parse_teacher_chats(&saved);
 	chats.retain(|chat| chat.agent == FolderAgent::Claude && chat.used && chat.folder == folder && !carried.contains(&chat.id));
 	chats.sort_by_key(|chat| chat.at);
@@ -52,12 +52,12 @@ pub(super) fn carry_over(app: &App) {
 /// file gone, by what the old name still holds. A session file that cannot be read leaves the name
 /// for a later read. Under the carry-over's lock, so two reads of the list never both rename.
 pub(super) fn rename_wrapped(app: &App, chats: &mut [Json]) {
-	if !chats.iter().any(|chat| ChatKind::of(chat) == ChatKind::Talk && holds_wrapper(chat["title"].str_or_empty())) {
+	if !chats.iter().any(|chat| ChatKind::of(chat) == ChatKind::Chat && holds_wrapper(chat["title"].str_or_empty())) {
 		return;
 	}
 	let _carrying = app.turns.carrying_talk.lock();
 	for chat in chats.iter_mut() {
-		if ChatKind::of(chat) != ChatKind::Talk {
+		if ChatKind::of(chat) != ChatKind::Chat {
 			continue;
 		}
 		let id = chat["id"].str_or_empty().to_owned();
@@ -105,24 +105,6 @@ fn session_file(app: &App, session: &str) -> PathBuf {
 fn sessions_dir(home: &Path, folder: &str) -> PathBuf {
 	let name: String = folder.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
 	home.join(".claude").join("projects").join(name)
-}
-
-/// The words of a chat carried over from the terminal, from Claude Code's own session file, as
-/// `[{role, text}]`: what the learner typed and what the agent wrote, older than `before` (the
-/// chat's first message in godspeed, since a send writes to the same file), a paste without its
-/// wrapper. Empty when the file is gone.
-pub(super) fn earlier_words(app: &App, session: &str, before: Option<&str>) -> Vec<Json> {
-	let Ok(raw) = fsx::read_text(&session_file(app, session)) else { return Vec::new() };
-	let mut words = words_of(&raw, before);
-	for word in words.iter_mut().filter(|word| word["role"].as_str() == Some("user")) {
-		let text = unwrapped(word["text"].str_or_empty());
-		if let Some(fields) = word.as_obj_mut() {
-			fields.insert("text", gs_base::text::trim(&text));
-		}
-	}
-	// A paste with nothing in it leaves no words.
-	words.retain(|word| !word["text"].str_or_empty().is_empty());
-	words
 }
 
 fn words_of(raw: &str, before: Option<&str>) -> Vec<Json> {
@@ -223,9 +205,9 @@ mod tests {
 		let file = app.paths.data.join(FILE);
 		fsx::write_json_atomic(&file, &old).unwrap();
 		carry_over(&app);
-		let talk = app.stores.chats.list_talk_chats();
+		let talk = app.stores.chats.list_chats();
 		assert_eq!(talk.len(), 1);
-		assert_eq!((talk[0]["title"].as_str(), talk[0]["agent"].as_str(), talk[0]["updatedAt"].as_str()), (Some("Limits proof"), Some("claude"), Some(time::iso(1_793_000_000_000).as_str())));
+		assert_eq!((talk[0]["title"].as_str(), talk[0]["agentSession"]["agent"].as_str(), talk[0]["updatedAt"].as_str()), (Some("Limits proof"), Some("claude"), Some(time::iso(1_793_000_000_000).as_str())));
 		let record = app.stores.chats.get_chat(talk[0]["id"].str_or_empty()).unwrap();
 		assert_eq!(record["agentSession"], json!({ "agent": "claude", "id": A, "promptHash": null, "seen": null }));
 		assert_eq!(record["terminalChat"], json!(A));
@@ -234,7 +216,7 @@ mod tests {
 		assert_eq!(aside.len(), 1);
 		assert_eq!(fsx::read_json(&aside[0].path()).unwrap(), old, "kept as it was");
 		carry_over(&app);
-		assert_eq!(app.stores.chats.list_talk_chats().len(), 1, "once");
+		assert_eq!(app.stores.chats.list_chats().len(), 1, "once");
 	}
 
 	#[test]
@@ -256,7 +238,7 @@ mod tests {
 		app.stores.chats.import_talk_chat("<pasted_content id=\"9\"> Week 3 notes…", &at, &json!({ "terminalChat": B })).unwrap();
 		app.stores.chats.import_talk_chat("Study for Test 2", &at, &json!({})).unwrap();
 		let mut events = app.events.subscribe();
-		let mut chats = app.stores.chats.list_talk_chats();
+		let mut chats = app.stores.chats.list_chats();
 		rename_wrapped(&app, &mut chats);
 		let names = |chats: &[Json]| {
 			let mut names: Vec<String> = chats.iter().map(|chat| chat["title"].str_or_empty().to_owned()).collect();
@@ -265,16 +247,13 @@ mod tests {
 		};
 		let expected = ["Study for Test 2", "Week 3 notes…", "can u check my proof"];
 		assert_eq!(names(&chats), expected, "the list read answers with the new names; a session file that is gone leaves the old name's words");
-		assert_eq!(names(&app.stores.chats.list_talk_chats()), expected);
-		assert!(app.stores.chats.list_talk_chats().iter().all(|chat| chat["updatedAt"].as_str() == Some(at.as_str())), "naming is not activity");
+		assert_eq!(names(&app.stores.chats.list_chats()), expected);
+		assert!(app.stores.chats.list_chats().iter().all(|chat| chat["updatedAt"].as_str() == Some(at.as_str())), "naming is not activity");
 		let renamed = std::iter::from_fn(|| events.try_recv().ok()).filter(|event| event.kind == EventKind::ChatsChanged).count();
 		assert_eq!(renamed, 2);
-		let mut again = app.stores.chats.list_talk_chats();
+		let mut again = app.stores.chats.list_chats();
 		rename_wrapped(&app, &mut again);
 		assert!(events.try_recv().is_err(), "once: a second read names nothing");
-		let words = earlier_words(&app, A, None);
-		assert_eq!(words.len(), 2, "the empty paste leaves no words");
-		assert_eq!(words[1], json!({ "role": "user", "text": "\\documentclass{article}\n\n\ncan u check my proof" }));
 	}
 
 	#[test]
@@ -285,9 +264,9 @@ mod tests {
 		std::fs::create_dir_all(session_file(&app, A)).unwrap();
 		let old = "<pasted_content id=\"7208\"> \\documentcla…";
 		app.stores.chats.import_talk_chat(old, &time::iso(1), &json!({ "terminalChat": A })).unwrap();
-		let mut chats = app.stores.chats.list_talk_chats();
+		let mut chats = app.stores.chats.list_chats();
 		rename_wrapped(&app, &mut chats);
-		assert_eq!(app.stores.chats.list_talk_chats()[0]["title"], json!(old));
+		assert_eq!(app.stores.chats.list_chats()[0]["title"], json!(old));
 	}
 
 	#[test]
@@ -297,7 +276,7 @@ mod tests {
 		let file = app.paths.data.join(FILE);
 		fsx::write_text_atomic(&file, "{ not json").unwrap();
 		carry_over(&app);
-		assert!(app.stores.chats.list_talk_chats().is_empty());
+		assert!(app.stores.chats.list_chats().is_empty());
 		assert!(!file.exists());
 		let kept: Vec<String> = std::fs::read_dir(&app.paths.data).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("teacher-chats.json.corrupt-")).collect();
 		assert_eq!(kept.len(), 1);

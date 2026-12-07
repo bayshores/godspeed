@@ -189,7 +189,8 @@ mod tests {
 		assert_eq!(parse_shell_page("/graph?space=none"), Place::Graph);
 		assert_eq!(parse_shell_page("/ask"), Place::Home);
 		assert_eq!(parse_shell_page("/study"), Place::Home);
-		assert_eq!(parse_shell_page("/study/chat_1"), Place::Study("chat_1".into()));
+		assert_eq!(parse_shell_page("/study/chat_1"), Place::SavedLesson("chat_1".into()));
+		assert_eq!(parse_shell_page("/ask/chat_1"), Place::SavedLesson("chat_1".into()));
 	}
 
 	#[test]

@@ -1,4 +1,4 @@
-//! Each chat's agent session, a lesson's or a talk chat's: the one it goes on with, a new one when
+//! Each chat's agent session: the one it goes on with, a new one when
 //! it rolls over, and what each turn sends it. The record keeps `agentSession {agent, id,
 //! promptHash, seen}`: the agent and its session that hold the chat, the hash of the instructions
 //! and tools it opened with, and the last message it saw. A changed agent or hash, a cut
@@ -60,10 +60,8 @@ pub(super) struct SessionPlan {
 	pub fresh: bool,
 	/// The notes on the teacher's last reply, sent first.
 	pub notes: Option<String>,
-	/// Sent first to a new session only: a talk chat's "Where you left off".
-	pub opening: Option<String>,
 	/// A lesson's rules, sent last to a session that read them only when it opened.
-	pub rules: Option<String>,
+	pub rules: String,
 	/// The time now and the time due, for a homework lesson on the day it is due: no stored
 	/// message keeps it current, so every turn ends with it.
 	pub due_today: Option<String>,
@@ -136,14 +134,13 @@ impl SessionPlan {
 		}
 	}
 
-	/// The notes, the opening for a new session, what the session has not seen, the rules for a
-	/// session that goes on, and the clock on the day a homework lesson is due.
-	fn input(&self, seen: Option<&str>, new_session: bool) -> Vec<Part> {
+	/// The notes, what the session has not seen, the rules for a session that goes on, and the
+	/// clock on the day a homework lesson is due.
+	fn input(&self, seen: Option<&str>) -> Vec<Part> {
 		let notes = self.notes.iter().map(|notes| Part::Text(notes.clone()));
-		let opening = self.opening.iter().filter(|_| new_session).map(|opening| Part::Text(opening.clone()));
-		let rules = self.rules.iter().filter(|_| seen.is_some()).map(|rules| Part::Text(rules.clone()));
+		let rules = seen.is_some().then(|| Part::Text(self.rules.clone())).into_iter();
 		let due_today = self.due_today.iter().map(|line| Part::Text(line.clone()));
-		notes.chain(opening).chain(input_of(&self.messages, seen)).chain(rules).chain(due_today).collect()
+		notes.chain(input_of(&self.messages, seen)).chain(rules).chain(due_today).collect()
 	}
 }
 
@@ -231,21 +228,20 @@ async fn open(app: &App, plan: &SessionPlan, opening: Opening) -> Result<Opened,
 	let effort = effort.as_deref();
 	if let Some((id, seen)) = plan.goes_on().filter(|_| opening == Opening::GoOn) {
 		// A kept session holds what it took: a change it refused is tried again next turn.
-		let (session, resumed) = match kept(app, chat_id, id, wanted, default_model_id, effort) {
-			Some(session) => (Ok(session), false),
-			None => (plan.runtime.open(plan.spec(effort, Some(id))).await.map(Arc::new).inspect(|session| keep(app, plan, effort, session)), true),
+		let session = match kept(app, chat_id, id, wanted, default_model_id, effort) {
+			Some(session) => Ok(session),
+			None => plan.runtime.open(plan.spec(effort, Some(id))).await.map(Arc::new).inspect(|session| keep(app, plan, effort, session)),
 		};
 		match session {
 			Ok(session) => {
-				// A terminal chat resumed here hears where the learner is now, like a new session.
-				return Ok(Opened { session, input: plan.input(seen, resumed && seen.is_none()), knew: true });
+				return Ok(Opened { session, input: plan.input(seen), knew: true });
 			}
 			Err(err) => eprintln!("[chat {chat_id}] the chat's session could not go on ({err}); a new one starts"),
 		}
 	}
 	let session = Arc::new(plan.runtime.open(plan.spec(effort, None)).await?);
 	keep(app, plan, effort, &session);
-	Ok(Opened { session, input: plan.input(None, true), knew: false })
+	Ok(Opened { session, input: plan.input(None), knew: false })
 }
 
 /// Whether an error came from the session itself (prompt too long, unresumable or missing

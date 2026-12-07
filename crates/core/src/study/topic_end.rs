@@ -16,7 +16,7 @@ use super::progress::answer_outcome;
 use crate::contracts::chat::{GRADE_ANSWER_TOOL, TOPIC_DONE_TOOL};
 use crate::messages::native_messages::{ActiveProblem, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL};
 use crate::messages::tool_calls;
-use crate::session::plan::{TAGGING_TOOLS, derive_plan_statuses_lh};
+use crate::session::plan::{TAGGING_TOOLS, active_plan_start, derive_plan_statuses_in_plan};
 use crate::session::plan_step_bar::ordered_plan_ids;
 use crate::session::question_core::{QUIZ_TOOL, normalize_quiz_type};
 
@@ -109,6 +109,13 @@ pub fn ends_topic(conclude_args: &Json, open_problem: Option<&ActiveProblem>) ->
 /// lesson's plan; `homework` is a homework lesson's problems (`{number, done}`), and with none
 /// left undone there is no stop (the done bar shows instead).
 pub fn lesson_stop(messages: &[Json], tree: Option<&Json>, homework: Option<&[Json]>) -> Option<Json> {
+	let messages = if homework.is_none() { &messages[active_plan_start(messages, tree)..] } else { messages };
+	lesson_stop_in_plan(messages, tree, homework)
+}
+
+/// Stop derivation over an already-sliced active plan transcript (used by `plan_state_at` so plan
+/// boundary detection never recurses into `active_plan_start`).
+pub(crate) fn lesson_stop_in_plan(messages: &[Json], tree: Option<&Json>, homework: Option<&[Json]>) -> Option<Json> {
 	let stops = record_stops(messages);
 	let last = stops.last()?;
 	let mut kind = last.stop["kind"].str_or_empty();
@@ -117,7 +124,7 @@ pub fn lesson_stop(messages: &[Json], tree: Option<&Json>, homework: Option<&[Js
 		let open = homework.iter().find(|p| !p["done"].truthy())?;
 		next = Json::from(format!("problem {}", js_string(open.get("number"))));
 	} else if let Some(tree) = tree.filter(|t| !t["nodes"].items().is_empty()) {
-		let statuses = derive_plan_statuses_lh(tree, messages, &opener_nodes(messages));
+		let statuses = derive_plan_statuses_in_plan(tree, messages, &opener_nodes(messages));
 		let current = statuses.current.as_deref();
 		let node_id = last.stop["nodeId"].as_str();
 		if let (Some(node_id), "topic") = (node_id, kind) {
@@ -178,6 +185,7 @@ fn next_topic(tree: &Json, node_id: &str, ended: &HashSet<&str>) -> Option<Json>
 /// stop, or a right answer to a quiz tagged with it (a prediction never counts). A newer problem
 /// on it, or a newer quiz answer on it that is not right, means it is not finished.
 pub fn finished_topics(messages: &[Json]) -> Vec<(String, bool)> {
+	let messages = &messages[active_plan_start(messages, None)..];
 	let calls = call_args(messages);
 	let mut finished: Vec<(String, bool)> = Vec::new();
 	let mut set = |node: Option<&str>, by_quiz: Option<bool>| {
@@ -227,6 +235,7 @@ pub fn finished_topics(messages: &[Json]) -> Vec<(String, bool)> {
 
 /// Whether a clean topic_done for `node_id` is in the record.
 pub fn topic_done_stored(messages: &[Json], node_id: &str) -> bool {
+	let messages = &messages[active_plan_start(messages, None)..];
 	let calls = call_args(messages);
 	messages.iter().any(|m| {
 		is_ok_tool_result(m) && m["toolName"].as_str() == Some(TOPIC_DONE_TOOL) && calls.get(m["toolCallId"].str_or_empty()).is_some_and(|args| args["nodeId"].as_str() == Some(node_id))
@@ -597,5 +606,94 @@ mod tests {
 		assert_eq!(finished_topics(&right), vec![("cv".to_owned(), true)]);
 		let partial = [right.clone(), explain_graded("e2", "cv", "partial", 12.0)].concat();
 		assert!(finished_topics(&partial).is_empty(), "a newer partial clears finished");
+	}
+
+	#[test]
+	fn plan_ended_and_new_plan_init_clear_prior_stops_except_homework() {
+		use crate::messages::lesson_markers::PLAN_ENDED;
+
+		let tree = json!({ "nodes": [{ "id": "reg", "title": "Regularization" }], "edges": [] });
+		let stopped = regularization_ends();
+		assert_eq!(lesson_stop(&stopped, Some(&tree), None).as_ref().and_then(|s| s["kind"].as_str()), Some("end"));
+		let mut after_end = stopped.clone();
+		after_end.push(marker(PLAN_ENDED, 50.0));
+		assert_eq!(lesson_stop(&after_end, Some(&tree), None), None, "plan-ended clears the prior stop");
+		let hw = [json!({ "number": "1", "done": false })];
+		assert!(lesson_stop(&after_end, None, Some(&hw)).is_some(), "homework stops are unaffected by plan-ended");
+		after_end.push(json!({
+			"role": "toolResult",
+			"toolCallId": "c2",
+			"toolName": "conclude",
+			"details": { "stop": { "kind": "topic", "nodeId": "cv", "activeMinutes": 10, "at": iso(60.0) } },
+			"isError": false,
+			"timestamp": at(60.0),
+		}));
+		assert!(lesson_stop(&after_end, Some(&tree), None).is_some(), "a stop after plan-ended still shows");
+
+		// A second plan_init after an end stop (even without plan-ended and reusing slug "reg") clears Plan 1's stop.
+		let two_nodes = json!({ "nodes": [{ "id": "reg", "title": "Regularization" }, { "id": "cv", "title": "Cross-validation" }], "edges": [] });
+		let mut second_plan = vec![json!({
+			"role": "custom",
+			"customType": "study-context",
+			"content": crate::study::study::study_context_text(&[json!({ "id": "reg", "name": "Regularization", "status": "untested", "factIds": [] })]),
+			"timestamp": at(0.0),
+		})];
+		second_plan.extend(stopped);
+		second_plan.push(json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "p2", "name": "plan_init", "arguments": {} }], "timestamp": at(55.0) }));
+		second_plan.push(json!({ "role": "toolResult", "toolCallId": "p2", "toolName": "plan_init", "details": { "ok": true, "tree": two_nodes.clone() }, "isError": false, "timestamp": at(55.0) }));
+		assert_eq!(lesson_stop(&second_plan, Some(&two_nodes), None), None, "a newer succeeded plan_init clears Plan 1 stops");
+		second_plan.push(json!({
+			"role": "toolResult",
+			"toolCallId": "t2",
+			"toolName": "topic_done",
+			"details": { "part": "topic_done", "v": 1, "stop": { "kind": "topic", "nodeId": "cv", "activeMinutes": 5, "at": iso(60.0) } },
+			"isError": false,
+			"timestamp": at(60.0),
+		}));
+		let stop = lesson_stop(&second_plan, Some(&two_nodes), None).unwrap();
+		assert_eq!((stop["kind"].as_str(), stop["next"].as_str()), (Some("topic"), Some("Regularization")), "Plan 2 does not treat Plan 1's reg as ended");
+	}
+
+	#[test]
+	fn finished_topics_and_topic_done_stored_isolate_plan_two_and_preserve_mid_plan_rewrite() {
+		use crate::messages::lesson_markers::PLAN_ENDED;
+
+		let one_node = json!({ "nodes": [{ "id": "a", "title": "Sets" }], "edges": [] });
+		let two_nodes = json!({ "nodes": [{ "id": "a", "title": "Sets" }, { "id": "b", "title": "Maps" }], "edges": [] });
+		let three_nodes = json!({ "nodes": [{ "id": "a", "title": "Sets" }, { "id": "b", "title": "Maps" }, { "id": "c", "title": "Groups" }], "edges": [] });
+		let plan_init = |id: &str, tree: &Json, minutes: f64| {
+			vec![
+				json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": id, "name": "plan_init", "arguments": {} }], "timestamp": at(minutes) }),
+				json!({ "role": "toolResult", "toolCallId": id, "toolName": "plan_init", "details": { "ok": true, "tree": tree.clone() }, "isError": false, "timestamp": at(minutes) }),
+			]
+		};
+		let right_quiz = |id: &str, node: &str, minutes: f64| {
+			vec![
+				json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": id, "name": "quiz", "arguments": { "type": "check", "nodeId": node } }], "timestamp": at(minutes) }),
+				json!({ "role": "toolResult", "toolCallId": id, "toolName": "quiz", "details": { "kind": "quiz", "correct": true }, "isError": false, "timestamp": at(minutes) }),
+			]
+		};
+		let store_done = |id: &str, node: &str, minutes: f64| {
+			vec![
+				json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": id, "name": "topic_done", "arguments": { "nodeId": node } }], "timestamp": at(minutes) }),
+				json!({ "role": "toolResult", "toolCallId": id, "toolName": "topic_done", "details": { "part": "topic_done", "v": 1, "stop": { "kind": "topic", "nodeId": node, "activeMinutes": 5, "at": iso(minutes) } }, "isError": false, "timestamp": at(minutes) }),
+			]
+		};
+
+		// Plan 2 after StopKind::End (without plan-ended) reusing slug "a" allows topic_done("a").
+		let after_end_stop = [plan_init("p1", &one_node, 1.0), right_quiz("q1", "a", 2.0), store_done("t1", "a", 3.0), plan_init("p2", &two_nodes, 4.0), right_quiz("q2", "a", 5.0)].concat();
+		assert_eq!(finished_topics(&after_end_stop), vec![("a".to_owned(), true)]);
+		assert!(!topic_done_stored(&after_end_stop, "a"), "Plan 2 does not treat Plan 1's topic_done(a) as stored");
+
+		// Plan 2 after plan-ended reusing slug "a" also allows topic_done("a").
+		let after_plan_ended = [plan_init("p1", &two_nodes, 1.0), right_quiz("q1", "a", 2.0), store_done("t1", "a", 3.0), vec![marker(PLAN_ENDED, 4.0)], plan_init("p2", &two_nodes, 5.0), right_quiz("q2", "a", 6.0)].concat();
+		assert_eq!(finished_topics(&after_plan_ended), vec![("a".to_owned(), true)]);
+		assert!(!topic_done_stored(&after_plan_ended, "a"));
+
+		// Mid-plan rewrite keeps Plan 1's finished and stored topic_done("a").
+		let kept = json!({ "role": "custom", "customType": "keep-going", "content": "", "details": { "stopOf": "t1", "at": iso(4.0) }, "timestamp": at(4.0) });
+		let mid_rewrite = [plan_init("p1", &two_nodes, 1.0), right_quiz("q1", "a", 2.0), store_done("t1", "a", 3.0), vec![kept], plan_init("p2", &three_nodes, 5.0)].concat();
+		assert_eq!(finished_topics(&mid_rewrite), vec![("a".to_owned(), true)]);
+		assert!(topic_done_stored(&mid_rewrite, "a"), "mid-plan rewrite preserves already-stored topic_done(a)");
 	}
 }

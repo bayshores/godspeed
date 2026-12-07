@@ -1,16 +1,12 @@
-//! The space tools' work (space-actions.ts), shared by the Ask page's chat, lessons
+//! The space tools' work (space-actions.ts), shared by chats, lessons
 //! and deadline requests: each checks its arguments, changes the space, records what it changed for the
-//! teacher's panel, and returns what the agent sees. `caller` names the agent in the panel's rows;
-//! `send` gives a new lesson its first message (the chat handler's input, passed in by the
-//! caller).
+//! teacher's panel, and returns what the agent sees. `caller` names the agent in the panel's rows.
 
 mod deadline_tools;
 mod file_tools;
 mod space_tools;
 mod space_view;
 
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 
 use gs_base::{clock, time};
@@ -22,33 +18,25 @@ use gs_json::{Json, json};
 use crate::App;
 use crate::app::agent_actions::note_agent_action;
 
-/// Sends a lesson's first message (chat id, text); Err holds the refusal's body text.
-pub type SendFirstMessage = Arc<dyn Fn(String, String) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync>;
-
 /// How the window shows a caller's changes, by who asked for them.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
-	/// The learner, in a lesson or in the Ask page's chat: the window opens the lesson or
-	/// space it starts even with Follow off.
+	/// The learner, in a chat or lesson: the window opens the space it starts even with Follow off.
 	Started,
 	/// A page's request (a deadline's): Follow shows each change.
 	Asked,
 	/// godspeed's own check: each change is listed, marked `background`, and Follow stays put.
 	Background,
-	/// A study lesson's own deadline: listed, marked `stay`, and Follow keeps the lesson on
-	/// screen.
-	Stay,
 }
 
 /// The space tools for one caller.
-pub fn space_actions(app: &Arc<App>, caller: Option<&str>, send: SendFirstMessage, mark: Mark) -> SpaceActions {
-	SpaceActions { app: app.clone(), caller: caller.map(str::to_owned), send, mark }
+pub fn space_actions(app: &Arc<App>, caller: Option<&str>, mark: Mark) -> SpaceActions {
+	SpaceActions { app: app.clone(), caller: caller.map(str::to_owned), mark }
 }
 
 pub struct SpaceActions {
 	pub(super) app: Arc<App>,
 	pub(super) caller: Option<String>,
-	pub(super) send: SendFirstMessage,
 	pub(super) mark: Mark,
 }
 
@@ -68,8 +56,15 @@ fn local_now() -> String {
 /// What an agent hears when it asks for something in a closed space.
 pub(crate) const CLOSED_SPACE: &str = "This space is closed. Ask the learner to reopen it first.";
 
+/// Refusal when a space-scoped tool is called without a space_id in a No-space chat.
+pub(crate) const MISSING_SPACE_ID: &str = "Give space_id (this chat is in No space; use list_spaces).";
+
 pub(crate) fn no_space_text(space_id: &str) -> String {
-	format!("No space \"{space_id}\". Use list_spaces.")
+	if space_id.is_empty() {
+		MISSING_SPACE_ID.to_owned()
+	} else {
+		format!("No space \"{space_id}\". Use list_spaces.")
+	}
 }
 
 fn no_space(space_id: &str) -> ToolOutcome {
@@ -118,7 +113,6 @@ impl SpaceActions {
 	pub(super) fn done(&self, value: Json, mut changes: Vec<Json>) -> ToolOutcome {
 		let mark = match self.mark {
 			Mark::Background => Some("background"),
-			Mark::Stay => Some("stay"),
 			Mark::Started | Mark::Asked => None,
 		};
 		for change in &mut changes {
@@ -146,7 +140,6 @@ impl SpaceActions {
 			"update_space_deadline" => self.update_space_deadline(args),
 			"remove_space_deadline" => self.remove_space_deadline(args),
 			"link_space_folder" => self.link_space_folder(args),
-			"start_lesson" => self.start_lesson(args).await,
 			_ => return None,
 		})
 	}
@@ -157,8 +150,7 @@ mod tests {
 	use super::*;
 
 	pub(super) fn actions(app: &Arc<App>) -> SpaceActions {
-		let send: SendFirstMessage = Arc::new(|_, _| Box::pin(async { Ok(()) }));
-		space_actions(app, Some("Teacher"), send, Mark::Started)
+		space_actions(app, Some("Teacher"), Mark::Started)
 	}
 
 	pub(super) fn value(outcome: ToolOutcome) -> (Json, Vec<SpaceChange>) {

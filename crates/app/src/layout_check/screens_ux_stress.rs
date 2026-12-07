@@ -30,17 +30,14 @@ use super::rules;
 use super::screens_one_window_p2::apply_zoom;
 use super::{apply_paper, check_frame_rules, click_and_settle, frames_asked_at_rest, max_channel_diff, open_in, sample_pixel, settle, views};
 use crate::derive::search::LessonSummary;
-use crate::derive::talk::{Speaker, TalkLine};
 use crate::headless;
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Width;
 use crate::look::derive_theme::contrast_ratio;
-use crate::pages::ask::AskFixture;
 use crate::pages::{Place, SpacePage};
 use crate::reading::diagram_render::DiagramPalette;
 use crate::records::Read;
-use crate::records::ask::{AgentHealthSummary, AskChatLoad, AskDesk};
 use crate::records::deadlines::{Deadline, Deadlines};
 use crate::records::feed::Snapshot;
 use crate::records::files::parse_space_file;
@@ -91,7 +88,8 @@ fn wrapped_code_record() -> LessonRecord {
 		title: SharedString::from("for pa5, can you give me bash commands to test my code"),
 		space_id: Some(SharedString::from(CSE29)),
 		deadline_id: None,
-		kind: ChatKind::Study,
+		kind: ChatKind::Chat,
+		plan_running: true,
 		plan: linear_plan(),
 		items: vec![
 			RecordItem::Learner(SharedString::from("for pa5, can you give me bash commands to test my code?"), Vec::new()),
@@ -113,7 +111,8 @@ fn diagram_record() -> LessonRecord {
 		title: SharedString::from("HW 3: Worst-case analysis of PairSum"),
 		space_id: Some(SharedString::from(CSE21)),
 		deadline_id: None,
-		kind: ChatKind::Study,
+		kind: ChatKind::Chat,
+		plan_running: true,
 		plan: linear_plan(),
 		items: vec![
 			RecordItem::Learner(SharedString::from("How many inner loop checks does PairSum do?"), Vec::new()),
@@ -277,10 +276,10 @@ fn stress_snapshot(now: i64, with_overdue: bool) -> Snapshot {
 		Deadlines::default()
 	};
 	let lessons = vec![
-		LessonSummary { id: "chat_pa5_hero".into(), title: LONG_HERO_TITLE.into(), is_talk: false, space_id: Some(CSE29.into()), updated_at: iso(now - HOUR_MS).into() },
-		LessonSummary { id: "chat_pairsum".into(), title: "HW 3: Worst-case analysis of PairSum".into(), is_talk: false, space_id: Some(CSE21.into()), updated_at: iso(now - 2 * HOUR_MS).into() },
-		LessonSummary { id: "chat_valgrind".into(), title: "Debugging invalid reads in PA3 heap allocator".into(), is_talk: false, space_id: Some(CSE29.into()), updated_at: iso(now - DAY_MS).into() },
-		LessonSummary { id: "chat_utf8".into(), title: "UTF-8 continuation bytes and bit masks".into(), is_talk: false, space_id: Some(CSE29.into()), updated_at: iso(now - 2 * DAY_MS).into() },
+		LessonSummary { id: "chat_pa5_hero".into(), title: LONG_HERO_TITLE.into(), space_id: Some(CSE29.into()), updated_at: iso(now - HOUR_MS).into() },
+		LessonSummary { id: "chat_pairsum".into(), title: "HW 3: Worst-case analysis of PairSum".into(), space_id: Some(CSE21.into()), updated_at: iso(now - 2 * HOUR_MS).into() },
+		LessonSummary { id: "chat_valgrind".into(), title: "Debugging invalid reads in PA3 heap allocator".into(), space_id: Some(CSE29.into()), updated_at: iso(now - DAY_MS).into() },
+		LessonSummary { id: "chat_utf8".into(), title: "UTF-8 continuation bytes and bit masks".into(), space_id: Some(CSE29.into()), updated_at: iso(now - 2 * DAY_MS).into() },
 	];
 	Snapshot {
 		spaces: Read::Ready(spaces),
@@ -648,64 +647,53 @@ fn stress_03_travel_frame_zero_tab_ink_and_top_bar_continuity() {
 #[test]
 fn stress_04_paper_quick_chat_send_contrast_and_quigley() {
 	let now = clock::now_ms();
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now, false), Place::Study("talk_pa5".into()));
-	let load = AskChatLoad {
-		title: "Quick check on PA5 sockets".into(),
-		space_id: Some(CSE29.into()),
-		model: Some("default".into()),
-		effort: None,
-		lines: vec![
-			TalkLine { key: "u1".into(), who: Speaker::You, text: "Why does bind() fail with EADDRINUSE after restarting?".into(), files: Vec::new() },
-			TalkLine {
-				key: "a1".into(),
-				who: Speaker::Teacher,
-				text: "TCP keeps closed sockets in `TIME_WAIT`; set `SO_REUSEADDR` before calling `bind()`.".into(),
-				files: Vec::new(),
-			},
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now, false), Place::SavedLesson("talk_pa5".into()));
+	let record = LessonRecord {
+		id: SharedString::from("talk_pa5"),
+		title: SharedString::from("Quick check on PA5 sockets"),
+		space_id: Some(SharedString::from(CSE29)),
+		deadline_id: None,
+		kind: ChatKind::Chat,
+		plan_running: false,
+		plan: LessonPlan::default(),
+		items: vec![
+			RecordItem::Learner(SharedString::from("Why does bind() fail with EADDRINUSE after restarting?"), Vec::new()),
+			RecordItem::Teacher(SharedString::from("TCP keeps closed sockets in `TIME_WAIT`; set `SO_REUSEADDR` before calling `bind()`.")),
 		],
-		asks_date: false,
-		running: false,
-		failure: None,
-		desk: AskDesk::default(),
+		pending: None,
+		stop: None,
+		unstarted: false,
+		teacher_spoke: true,
+		posed_problem: false,
+		open_problem: false,
+		sheet_labels: HashMap::new(),
 	};
 	cx.update(|cx| {
-		let ask = frame.read(cx).ask_page().clone();
-		ask.update(cx, |p, cx| {
-			p.set_fixture(
-				AskFixture {
-					chats: Vec::new(),
-					active_id: Some("talk_pa5".into()),
-					active: Some(load),
-					models: views::sample_agent_models().models,
-					health: AgentHealthSummary { askable: true, ..AgentHealthSummary::default() },
-					earlier: Vec::new(),
-				},
-				cx,
-			);
-		});
+		let page = frame.read(cx).lesson().clone();
+		page.update(cx, |p, cx| p.apply_record(record, false, cx));
 	});
 	apply_paper(&mut cx, window);
-	// Type a follow-up question so Send is enabled and renders in CSE 29's space fill.
-	click_and_settle(&mut cx, window, ctl("study", "writing"));
+	// Type a follow-up question so Ask is enabled and renders in CSE 29's space fill.
+	click_and_settle(&mut cx, window, ctl("lesson", "writing"));
 	cx.update_window(window, |_, window, cx| window.input("How long does TIME_WAIT last?", cx)).unwrap();
 	settle(&mut cx, window);
 
-	// Paper KeyKind::Main (and space-colored Send) contrast >= 4.5:1, and no right-side More leak.
+	// Paper KeyKind::Main (and space-colored Ask) contrast >= 4.5:1, and no right-side More leak.
 	let (on_main_ratio, more_x, files_x, send_b, space_fill) = cx
 		.update_window(window, |_, window, cx| {
 			let tokens = &cx.look().tokens;
 			let ratio = contrast_ratio(hsla_to_rgbf(tokens.text.on_main), hsla_to_rgbf(tokens.keys.main.rest));
 			let more_x = window.find(ctl("head", "more")).bounds().left();
 			let files_x = window.find(ctl("head", "file-tree")).bounds().left();
-			let send_b = window.find(ctl("study", "send")).bounds();
+			let send_b = window.find(ctl("lesson", "ask")).bounds();
 			(ratio, more_x, files_x, send_b, headless::pixel_of(tokens.spaces[1].fill))
 		})
 		.unwrap();
 	assert!(on_main_ratio >= 4.5, "Paper KeyKind::Main contrast was {on_main_ratio:.2}:1 (must be >= 4.5:1)");
-	assert!(more_x < files_x - px(200.), "Quick Chat More leaked to right side of top bar: more_x={more_x:?}, files_x={files_x:?}");
+	assert!(more_x < files_x - px(200.), "Plain chat More leaked to right side of top bar: more_x={more_x:?}, files_x={files_x:?}");
 	let pic = headless::picture(&mut cx, window, "stress-10-paper-quick-chat-1440");
 	let send_px = sample_pixel(&pic, send_b.left() + px(4.), send_b.top() + px(4.));
-	assert!(max_channel_diff(send_px, space_fill) <= 40, "Paper Quick Chat Send dropped space color: got {send_px:?}, expected near {space_fill:?}");
+	assert!(max_channel_diff(send_px, space_fill) <= 40, "Paper plain chat Ask dropped space color: got {send_px:?}, expected near {space_fill:?}");
 
 	// Open Quigley panel on dark Graphite: verify non-white Following plate, single close icon,
 	// and no stray strip tooltip over the open panel.

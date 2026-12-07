@@ -1,6 +1,6 @@
 # The two questions — predict, then check (the teaching cycle)
 
-Every teaching unit = **predict → teach → check** cycle. Two questions, entirely different jobs. Wrong `type` mislabels their answer (a prediction is never marked right or wrong; a check is). Roles not interchangeable.
+When a plan is running, every teaching unit follows the **predict -> teach -> check** cycle. Predictions and checks have two different jobs. A wrong `type` mislabels their answer because a prediction is never marked right or wrong, while a check is, so the two roles are not interchangeable.
 
 ## The prediction (`type: "predict"`) — motivation
 
@@ -18,6 +18,6 @@ Every teaching unit = **predict → teach → check** cycle. Two questions, enti
 
 ## The cycle
 
-**predict → their prediction → teaching (resolving it) → check → their answer → your reaction → the next predict.**
+When a plan is running, the cycle runs in this order: **predict -> their prediction -> teaching (resolving it) -> check -> their answer -> your reaction -> the next predict.**
 
-One question per turn, every turn, in that order.
+Ask one question per turn while a plan is running, in that order. In a plain chat with no running plan, follow the plain-chat rules instead of this cycle.

@@ -303,11 +303,23 @@ pub(crate) fn asked_rows(chats: &[TalkSummary], waiting: &[SharedString], replie
 		.collect()
 }
 
-/// Tracks talk chats that finished with a whole reply while off screen.
-pub(crate) fn keep_replied(replied: &[SharedString], before: &[TalkSummary], now: &[TalkSummary], shown: Option<&str>) -> Vec<SharedString> {
+/// Tracks plain chats that finished with a whole reply while off screen, including fast turns
+/// whose `TurnSettled` arrived before an intermediate snapshot saw `running: true`.
+pub(crate) fn keep_replied(
+	replied: &[SharedString],
+	before: &[TalkSummary],
+	now: &[TalkSummary],
+	settled: &[SharedString],
+	shown: Option<&str>,
+) -> Vec<SharedString> {
 	let ran: HashSet<&str> = before.iter().filter(|c| c.running).map(|c| c.id.as_ref()).collect();
+	let just_settled: HashSet<&str> = settled.iter().map(SharedString::as_ref).collect();
 	now.iter()
-		.filter(|c| !c.running && shown != Some(c.id.as_ref()) && (replied.iter().any(|id| id == &c.id) || (ran.contains(c.id.as_ref()) && c.answered)))
+		.filter(|c| {
+			!c.running
+				&& shown != Some(c.id.as_ref())
+				&& (replied.iter().any(|id| id == &c.id) || ((ran.contains(c.id.as_ref()) || just_settled.contains(c.id.as_ref())) && c.answered))
+		})
 		.map(|c| c.id.clone())
 		.collect()
 }
@@ -525,8 +537,17 @@ mod tests {
 			TalkSummary { id: "t1".into(), title: "Update Prob".into(), running: false, answered: true },
 			TalkSummary { id: "t2".into(), title: "Check quiz".into(), running: true, answered: false },
 		];
-		let replied = keep_replied(&[], &before, &now, None);
+		let replied = keep_replied(&[], &before, &now, &[], None);
 		assert_eq!(replied, vec![SharedString::from("t1")]);
+		let fast_now = vec![
+			TalkSummary { id: "t_fast".into(), title: "Quick ask".into(), running: false, answered: true },
+			TalkSummary { id: "t_aborted".into(), title: "Stopped ask".into(), running: false, answered: false },
+		];
+		assert_eq!(
+			keep_replied(&[], &[], &fast_now, &[SharedString::from("t_fast"), SharedString::from("t_aborted")], None),
+			vec![SharedString::from("t_fast")],
+			"fast plain chat that settled before any running snapshot should still appear under replied"
+		);
 		let rows = asked_rows(&now, &[SharedString::from("t2")], &replied, None);
 		assert_eq!(rows.len(), 2);
 		assert_eq!(rows[0].state, AskedState::Replied);

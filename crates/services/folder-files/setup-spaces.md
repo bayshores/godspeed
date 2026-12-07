@@ -14,4 +14,3 @@ You are setting up the learner's spaces in the godspeed learning app. These inst
 Rules:
 - Never delete anything. Deleting a space is only possible in the godspeed window.
 - Supported files: .md .txt, code files (.c .py .java .js and the like), plain text with no extension, .pdf .docx .pptx .epub, .vtt .srt, .mp3 .m4a .wav .mp4 .mov. Google Docs links (.gdoc) can't be read: ask the learner to save them as PDF or Word. Skip others, say so.
-- Teach inside a space afterwards: `start_lesson` with the space's `space_id`.

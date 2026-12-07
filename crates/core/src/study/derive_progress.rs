@@ -305,8 +305,9 @@ fn file_work(input: &Json, rows: &[Json]) -> Vec<Json> {
 
 /// Whether a lesson is left to go back to. A homework lesson, only its deadline's latest, while
 /// the deadline is not done and not every problem is (`problems`). A lesson on files with listed
-/// problems while one is not done. Any other lesson with a plan until the plan is finished; one
-/// with none while something waits for the learner or nothing is answered yet.
+/// problems while one is not done. Any other lesson with a plan until the plan is ended or
+/// finished; a plain chat only while a non-ignorable question or a problem waits; other kinds with
+/// no plan while something waits or nothing is answered yet.
 fn is_unfinished(lesson: &Json, tally: &Tally, input: &Json, deadlines: &HashMap<&str, &Json>, problems: Option<&Json>) -> bool {
 	let all_done = problems.is_some_and(|p| p["done"] == p["total"]);
 	if let Some(deadline_id) = lesson["deadlineId"].as_str()
@@ -321,7 +322,7 @@ fn is_unfinished(lesson: &Json, tally: &Tally, input: &Json, deadlines: &HashMap
 	}
 	match lesson.get("plan") {
 		Some(plan) => !plan_finished(plan),
-		None => lesson["pendingQuestion"].truthy() || lesson["pendingProblem"].truthy() || tally.answered == 0,
+		None => lesson["pendingQuestion"].truthy() || lesson["pendingProblem"].truthy() || (ChatKind::of(lesson) != ChatKind::Chat && tally.answered == 0),
 	}
 }
 
@@ -576,6 +577,30 @@ mod tests {
 		assert_eq!(r["done"].get("unfinished"), None, "answered, nothing waits");
 		assert_eq!(r["done"].get("step"), None, "no plan, no step");
 		assert_eq!(r["homework"]["unfinished"], json!(true), "homework with no deadline follows the no-plan rule");
+	}
+
+	#[test]
+	fn plain_chats_and_ended_plans_are_not_unfinished_unless_a_real_wait_remains() {
+		let r = rows(
+			json!([
+				lesson("plain_chat", "study", json!({})),
+				lesson("legacy_talk", "talk", json!({})),
+				lesson("ignorable_check", "study", json!({ "pendingQuestion": false })),
+				lesson("waiting_chat", "study", json!({ "pendingQuestion": true })),
+				lesson("problem_chat", "study", json!({ "pendingProblem": true })),
+				lesson("ended_plan", "study", json!({ "plan": { "done": 1, "total": 3, "ended": true, "inTopic": "Limits" } })),
+				lesson("running_plan", "study", json!({ "plan": { "done": 1, "total": 3, "inTopic": "Limits" } })),
+			]),
+			json!([]), json!([]), json!([]),
+		);
+		assert_eq!(r["plain_chat"].get("unfinished"), None, "planless chat with nothing waiting is not unfinished");
+		assert_eq!(r["legacy_talk"].get("unfinished"), None, "legacy talk chat follows Chat kind");
+		assert_eq!(r["ignorable_check"].get("unfinished"), None, "ignorable check leaves pendingQuestion false");
+		assert_eq!(r["waiting_chat"]["unfinished"], json!(true), "non-ignorable waiting question keeps chat unfinished");
+		assert_eq!(r["problem_chat"]["unfinished"], json!(true), "open problem keeps chat unfinished");
+		assert_eq!(r["ended_plan"].get("unfinished"), None, "ended plan clears unfinished");
+		assert_eq!(r["ended_plan"].get("inTopic"), None, "ended plan reports no stopping place");
+		assert_eq!(r["running_plan"]["unfinished"], json!(true), "running plan stays unfinished");
 	}
 
 	#[test]

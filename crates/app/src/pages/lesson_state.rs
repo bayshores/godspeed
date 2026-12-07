@@ -23,7 +23,7 @@ pub(crate) enum BoxAction {
 	Send,
 	/// Sends the answer.
 	Submit,
-	/// Moves the lesson on: Continue, Next problem, Start, Start again or Done for today.
+	/// Moves the lesson on: Continue, Next problem, Start again or Done for today.
 	Next,
 }
 

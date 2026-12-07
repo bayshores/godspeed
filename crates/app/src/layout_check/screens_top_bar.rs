@@ -294,32 +294,16 @@ fn top_bar_stays_at_one_scale_across_zoom_steps() {
 	settle(&mut cx, window);
 	assert_bar_invariant_across_zoom(&mut cx, window, "top-bar-zoom-lesson-rename-1440");
 
-	// 5. Active Talk chat in Study with Study › ■ <Title> crumb and top-bar More word.
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Study("talk_zoom".into()));
+	// 5. Plain chat on LessonPage with space crumb and top-bar More menu.
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::SavedLesson("talk_zoom".into()));
 	cx.update(|cx| {
-		let ask = frame.read(cx).ask_page().clone();
-		let models = frame.read(cx).feed().read(cx).data().models.models.clone();
-		let load = crate::records::ask::AskChatLoad {
-			title: "Prepare me for the Probability midterm".into(),
-			space_id: Some(FULL.into()),
-			model: Some("opus".into()),
-			effort: None,
-			lines: vec![crate::derive::talk::TalkLine { key: "t1".into(), who: crate::derive::talk::Speaker::Teacher, text: "When is your midterm?".into(), files: Vec::new() }],
-			asks_date: true,
-			running: false,
-			failure: None,
-			desk: crate::records::ask::AskDesk::default(),
-		};
-		ask.update(cx, |p, cx| {
-			p.set_fixture(
-				crate::pages::ask::AskFixture { chats: Vec::new(), active_id: Some("talk_zoom".into()), active: Some(load), models, health: crate::records::ask::AgentHealthSummary::default(), earlier: Vec::new() },
-				cx,
-			);
-		});
+		let page = frame.read(cx).lesson().clone();
+		let record = lesson_fixture::plain_chat_record("talk_zoom", "Prepare me for the Probability midterm", Some(FULL), false);
+		page.update(cx, |p, cx| p.apply_record(record, false, cx));
 		frame.update(cx, |frame, cx| frame.freeze_clock(now, cx));
 	});
 	settle(&mut cx, window);
-	assert_bar_invariant_across_zoom(&mut cx, window, "top-bar-zoom-study-talk-1440");
+	assert_bar_invariant_across_zoom(&mut cx, window, "top-bar-zoom-plain-chat-1440");
 }
 
 /// Clicking the active space tab's visible `More` button opens Close/Delete space, and clicking

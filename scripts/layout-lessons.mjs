@@ -18,15 +18,13 @@ export const PLAN_ORDER_SENT_BACK = "comes first and nothing in this lesson aske
 
 const WEB_SOURCE = "[[https://example.com/lab-algebra/linear-equations]]";
 
-/** An Ask page chat's message with these words holds its turn in the stand-in helper. */
+/** A chat message with these words holds its turn in the stand-in helper. */
 export const TALK_HOLDS = "run my slope checker";
 /** A lesson line with these words holds its turn in the stand-in helper, in whichever session it comes. */
 export const PRINTED_HOLDS = "The loop ends because i grows each time.";
-/** An Ask page chat message with these words is the teacher's round of work that Follow's slip shows (layout-helper.mjs). */
+/** A chat message with these words is the teacher's round of work that Follow's slip shows (layout-helper.mjs). */
 export const TALK_ROUND = "Update Lab Algebra";
-/** An Ask page chat message with these words is answered with a question about a date, under which the Skip key shows. */
-export const TALK_ASKS_DATE = "help me prepare for the spring final";
-/** An Ask page chat message that starts with these words is one of the seed's tool calls, as JSON
+/** A chat message that starts with these words is one of the seed's tool calls, as JSON
  *  after them; the stand-in helper calls the tool and replies with its answer. */
 export const SEED_CALL = "Layout seed call: ";
 

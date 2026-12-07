@@ -10,6 +10,7 @@ use gs_core::contracts::chat::ChatKind;
 use gs_core::spaces::problem_list::with_problem_lists;
 use gs_core::spaces::today_note::local_day;
 use gs_core::graph::graph::get_graph;
+use gs_core::session::plan::plan_running_now;
 use gs_core::session::plan_step_bar::step_bar;
 use gs_core::session::practice_outcomes::practice_outcomes_with_skipped;
 use gs_core::study::kept::{KeptSentence, kept_comebacks, kept_sentences};
@@ -62,6 +63,13 @@ fn lesson_readout(app: &App, chat_id: &str) -> Option<Arc<Readout>> {
 		eprintln!("[progress] skipped {skipped} practice results with no time in {chat_id}");
 	}
 	let tree_node_ids = record["tree"]["nodes"].items().iter().map(|node| node["id"].str_or_empty().to_owned()).collect();
+	let plan = has_plan.then(|| {
+		let mut plan = plan_state(&record["tree"], messages);
+		if !plan_running_now(&record) {
+			plan.insert("ended", true);
+		}
+		plan
+	});
 	let readout = Arc::new(Readout {
 		version,
 		answers: collect_answers(chat_id, messages),
@@ -69,7 +77,7 @@ fn lesson_readout(app: &App, chat_id: &str) -> Option<Arc<Readout>> {
 		reviews: review_items(chat_id, messages),
 		kept: kept_sentences(chat_id, messages),
 		comebacks: kept_comebacks(messages),
-		plan: has_plan.then(|| plan_state(&record["tree"], messages)),
+		plan,
 		tree_node_ids,
 		topic_stops: topic_stop_times(messages),
 	});
@@ -315,7 +323,7 @@ pub fn progress_for<'a>(app: &App, scope: impl Into<Option<&'a str>>, today: Opt
 			lesson.insert("plan", plan.clone());
 		}
 		lessons.push(Json::Obj(lesson));
-		if ChatKind::of(c) == ChatKind::Study {
+		if ChatKind::of(c) == ChatKind::Chat {
 			let today_stops = readout.topic_stops.iter().filter(|(_, at)| time::parse_date(at).map(local_day).as_deref() == Some(today.as_str()));
 			finished_today.extend(today_stops.map(|(node, _)| node.clone()));
 			if collect_studied && time::parse_date(c["createdAt"].str_or_empty()).map(local_day).as_deref() == Some(today.as_str()) {
@@ -360,7 +368,7 @@ pub(super) fn studied_on(app: &App, space_id: &str, day: &str) -> HashSet<String
 	let mut ids = HashSet::new();
 	for c in app.stores.chats.list_space_chats(space_id) {
 		let created_day = time::parse_date(c["createdAt"].str_or_empty()).map(local_day);
-		if ChatKind::of(&c) != ChatKind::Study || created_day.as_deref() != Some(day) {
+		if ChatKind::of(&c) != ChatKind::Chat || created_day.as_deref() != Some(day) {
 			continue;
 		}
 		if let Some(readout) = lesson_readout(app, c["id"].str_or_empty()) {
@@ -549,7 +557,9 @@ pub(super) mod tests {
 		let lesson = |title: &str| {
 			// Each lesson's time is its own clock tick.
 			clock::advance(5);
-			app.stores.chats.create_chat(title, Some("study"), Some(&space_id), Some(&deadline_id), &[]).unwrap()["id"].str_or_empty().to_owned()
+			let id = app.stores.chats.create_chat(title, Some("study"), Some(&space_id), Some(&deadline_id), &[]).unwrap()["id"].str_or_empty().to_owned();
+			app.stores.chats.save_tree(&id, &tree()).unwrap();
+			id
 		};
 		let (study, practice) = (lesson("Study for Midterm"), lesson("Practice test"));
 		assert_eq!(midterm(&app, &space_id, &deadline_id)["continueStudy"]["chatId"], json!(practice), "the practice test, made and worked in last");
@@ -571,6 +581,20 @@ pub(super) mod tests {
 		app.stores.chats.save_messages(&chat_id, &hinted("1", "rec", "n_rec")).unwrap();
 		let r = row(&app);
 		assert_eq!((r["answered"].clone(), r.get("unfinished")), (json!(1), None), "a problem solved with hints counts as answered");
+	}
+
+	#[test]
+	fn a_plan_ended_marker_closes_unfinished_status() {
+		let root = scratch_dir("progress-plan-ended");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Machine Learning Foundations" })).unwrap()["id"].str_or_empty().to_owned();
+		let chat_id = app.stores.chats.create_chat("Regularization", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		app.stores.chats.save_tree(&chat_id, &tree()).unwrap();
+		let row = |app: &App| progress_for(app, space_id.as_str(), None).unwrap().unwrap()["lessons"].items().iter().find(|l| l["chatId"].as_str() == Some(chat_id.as_str())).unwrap().clone();
+		assert_eq!(row(&app)["unfinished"], json!(true));
+		let ended = json!({ "role": "custom", "customType": "plan-ended", "content": "[Plan ended]", "display": false, "details": {} });
+		app.stores.chats.save_messages(&chat_id, &[ended]).unwrap();
+		assert_eq!(row(&app).get("unfinished"), None, "ending the plan clears unfinished");
 	}
 
 	/// A problem on `node` the learner solved with hints, ending the topic now.

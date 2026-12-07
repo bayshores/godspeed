@@ -48,13 +48,14 @@ pub(crate) fn gap_card(model: GapCardModel, max_w: Pixels, cx: &App) -> AnyEleme
 		}
 		key
 	} else {
-		let (frame, key_id, space_name) = (model.frame.clone(), SharedString::from(model.gap.key.clone()), model.space_name.clone());
+		let (frame, key_id, space_id, space_name) =
+			(model.frame.clone(), SharedString::from(model.gap.key.clone()), SharedString::from(model.gap.space_id.clone()), model.space_name.clone());
 		let label = format!("Ask {}", model.teacher);
 		let mut key = dialog::plain_key("gap-notice", "update", label, cx);
 		if busy {
 			key = key.disabled(true);
 		} else {
-			key = key.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.ask_gap_update(key_id.clone(), space_name.clone(), cx)));
+			key = key.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.ask_gap_update(key_id.clone(), space_id.clone(), space_name.clone(), cx)));
 		}
 		key
 	};

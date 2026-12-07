@@ -1,5 +1,5 @@
 /**
- * layout-helper.mjs — the stand-in for godspeed's Claude helper that the gpui
+ * layout-helper.mjs: the stand-in for godspeed's Claude helper that the gpui
  * app's `--self-test` starts instead (LH_CLAUDE_HELPER, a debug build only). It speaks the helper's JSON lines
  * (crates/runtime/src/claude/protocol.rs) and plays the made-up lessons of layout-lessons.mjs
  * through godspeed's real lesson tools, so no agent runs and every word is fixed.
@@ -21,13 +21,12 @@
  * A session that is not kept is one of godspeed's background jobs: its one turn plays the fixed
  * answer layout-jobs.mjs gives for the job's tools and request.
  *
- * A session opened with the Ask page's prompt is one of its chats: a message that
+ * A session opened with the chat prompt is one of its chats: a message that
  * asks for the slope checker holds its turn like a holding lesson (the desk's screens); one that
  * asks to update Lab Algebra is the teacher's round of work that Follow's slip shows (it reads the
  * space, searches the web and holds, and the desk file's `change` adds a homework in that round,
  * `done` takes it away and ends the turn); one the seed sends (SEED_CALL) calls the tool it names
- * and replies with the tool's answer as base64url JSON; one that asks to prepare for something
- * dated (TALK_ASKS_DATE) calls ask_deadline_date and asks for the date; any other is answered at
+ * and replies with the tool's answer as base64url JSON; any other is answered at
  * once with TALK_REPLY.
  */
 import * as fs from "node:fs";
@@ -35,7 +34,7 @@ import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { inDays, jobAnswer, PASSAGE, sleep } from "./layout-jobs.mjs";
-import { LESSONS, PLAN_ORDER_SENT_BACK, PRINTED_HOLDS, SEED_CALL, TALK_ASKS_DATE, TALK_HOLDS, TALK_ROUND } from "./layout-lessons.mjs";
+import { LESSONS, PLAN_ORDER_SENT_BACK, PRINTED_HOLDS, SEED_CALL, TALK_HOLDS, TALK_ROUND } from "./layout-lessons.mjs";
 
 const DIR = process.env.LAYOUT_HELPER_DIR;
 const STATE = DIR && path.join(DIR, "state.json");
@@ -53,11 +52,10 @@ const log = (line) => process.stderr.write(`[layout helper] ${line}\n`);
 const sdk = (session, message) => write({ type: "sdk", session, message: { ...message, parent_tool_use_id: null } });
 const textDelta = (session, word) => sdk(session.key, { type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: word } } });
 
-/** Words only the Ask page's prompt holds, which mark a session as one of its chats. */
-const TALK_KEY = "godspeed's Study page";
+/** Words the chat workspace prompt holds, which mark a session as a chat with workspace tools. */
+const TALK_KEY = "godspeed's workspace tools";
 const TALK_REPLY =
 	"One thing this week: **Pop quiz: graphing**, Friday at 10:00 AM. You haven't tested either of its two topics yet, so start with *slope from a graph* tonight and *intercepts of a line* tomorrow.\n\nAfter that comes **Homework 3: graphing lines** on December 4.";
-const DATE_QUESTION = "Your files put the spring final in the last week of classes. Which day and time is yours?";
 
 const sessions = new Map();
 /** Calls waiting for godspeed's answer, by id. */
@@ -301,20 +299,8 @@ async function playSeedCall(session, { name, arguments: args }) {
 	return finish(session, false);
 }
 
-/** The teacher asks for a date before preparing: the tool that draws the Skip key, then its
- *  question as the reply's last words. */
-async function playDateQuestion(session) {
-	const call = newCall("ask_deadline_date", { name: "Spring final" });
-	assistant(session, "", [call]);
-	const answer = await callTool(session, call);
-	if (answer.stopped) return finish(session, true);
-	assistant(session, DATE_QUESTION, []);
-	return finish(session, false);
-}
-
-/** An Ask page chat's turn: one of the seed's tool calls, held while the learner asks for the slope
- *  checker, the teacher's round when they ask to update Lab Algebra, its question about a date, else
- *  one fixed reply. */
+/** A chat's turn: one of the seed's tool calls, held while the learner asks for the slope
+ *  checker, the teacher's round when they ask to update Lab Algebra, else one fixed reply. */
 async function playTalk(session, texts) {
 	const seed = texts.find((text) => text.startsWith(SEED_CALL));
 	if (seed) return playSeedCall(session, JSON.parse(seed.slice(SEED_CALL.length)));
@@ -323,31 +309,41 @@ async function playTalk(session, texts) {
 		return finish(session, true);
 	}
 	if (texts.some((text) => text.includes(TALK_ROUND))) return playRound(session);
-	if (texts.some((text) => text.includes(TALK_ASKS_DATE))) return playDateQuestion(session);
 	assistant(session, TALK_REPLY, []);
 	return finish(session, false);
 }
 
-/** The turn a message starts: the lesson's next replies. */
+/** The turn a message starts: the lesson's next replies, or a plain chat reply when no scripted lesson matches. */
 async function playTurn(session, texts) {
 	session.stopped = false;
 	session.finished = false;
 	sdk(session.key, { type: "system", subtype: "init" });
 	if (session.job) return playJob(session, texts);
-	if (session.talk) return playTalk(session, texts);
 	if (AGENT_STATE && fs.existsSync(AGENT_STATE) && fs.readFileSync(AGENT_STATE, "utf8").trim() === "signed-out") {
 		return sdk(session.key, { type: "result", subtype: "success", is_error: true, result: "Not logged in · Please run /login" });
+	}
+	if (session.talk && texts.some((text) => text.startsWith(SEED_CALL) || text.includes(TALK_HOLDS) || text.includes(TALK_ROUND))) {
+		session.plainChat = true;
+		stands[session.native] = { plainChat: true };
+		save();
+		return playTalk(session, texts);
 	}
 	// The printed homework's line holds its turn by its words, whichever session it comes in.
 	if (texts.some((text) => text.includes(PRINTED_HOLDS))) {
 		await hold(session);
 		return finish(session, !session.finished);
 	}
+	if (session.plainChat) return playTalk(session, texts);
 	session.passage = readCited();
 	if (!session.lesson) {
 		const at = LESSONS.findIndex((lesson) => lesson.is(texts));
-		if (at < 0) log(`no lesson starts with ${JSON.stringify(texts.map((text) => text.slice(0, 60)))}`);
-		else session.lesson = { at, next: 0 };
+		if (at >= 0) session.lesson = { at, next: 0 };
+		else if (session.talk) {
+			session.plainChat = true;
+			stands[session.native] = { plainChat: true };
+			save();
+			return playTalk(session, texts);
+		} else log(`no lesson starts with ${JSON.stringify(texts.map((text) => text.slice(0, 60)))}`);
 	}
 	const lesson = session.lesson && LESSONS[session.lesson.at];
 	if (lesson?.holds) {
@@ -370,7 +366,10 @@ function open(message) {
 	const native = resume ?? randomUUID();
 	const job = message.persist === false ? { tools: (message.tools ?? []).map((tool) => tool.name), cwd: message.cwd } : null;
 	const talk = (message.systemPrompt ?? "").includes(TALK_KEY);
-	const session = { key, native, job, talk, lesson: stands[native] ? { ...stands[native] } : null, passage: null, cancel: null, stopped: false, closed: false, turns: Promise.resolve() };
+	const saved = stands[native];
+	const lesson = saved && saved.at !== undefined ? { ...saved } : null;
+	const plainChat = Boolean(saved?.plainChat);
+	const session = { key, native, job, talk, plainChat, lesson, passage: null, cancel: null, stopped: false, closed: false, turns: Promise.resolve() };
 	sessions.set(key, session);
 	write({ type: "opened", session: key, nativeId: native });
 }

@@ -4322,7 +4322,7 @@
 			},
 			{
 				"kind": "talk",
-				"phase": "probe"
+				"phase": "teach"
 			},
 			{
 				"kind": "",
@@ -5504,7 +5504,8 @@
 							"id": "<id>",
 							"role": "user",
 							"content": "hi",
-							"timestamp": 0
+							"timestamp": 0,
+							"side": true
 						}
 					]
 				},
@@ -5537,7 +5538,8 @@
 									"text": "stored a.png"
 								}
 							],
-							"timestamp": 0
+							"timestamp": 0,
+							"side": true
 						}
 					]
 				},
@@ -5767,7 +5769,8 @@
 							"id": "<id>",
 							"role": "user",
 							"content": "hi",
-							"timestamp": 0
+							"timestamp": 0,
+							"side": true
 						}
 					]
 				},
@@ -5800,7 +5803,8 @@
 									"text": "stored a.png"
 								}
 							],
-							"timestamp": 0
+							"timestamp": 0,
+							"side": true
 						}
 					]
 				},
@@ -6052,7 +6056,8 @@
 							"id": "<id>",
 							"role": "user",
 							"content": "hi",
-							"timestamp": 0
+							"timestamp": 0,
+							"side": true
 						}
 					]
 				},
@@ -6085,7 +6090,8 @@
 									"text": "stored a.png"
 								}
 							],
-							"timestamp": 0
+							"timestamp": 0,
+							"side": true
 						}
 					]
 				},

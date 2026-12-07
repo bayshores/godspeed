@@ -9,7 +9,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createInterface } from "node:readline";
 import { describe, it } from "node:test";
-import { PLAN_ORDER_SENT_BACK, SEED_CALL, WAITING_TOPIC, WRITTEN_TOPIC } from "../../scripts/layout-lessons.mjs";
+import { PLAN_ORDER_SENT_BACK, SEED_CALL, TALK_HOLDS, TALK_ROUND, WAITING_TOPIC, WRITTEN_TOPIC } from "../../scripts/layout-lessons.mjs";
 import { SPRING_EXAM } from "../../scripts/layout-jobs.mjs";
 
 describe("the stand-in agent", () => {
@@ -111,7 +111,7 @@ describe("the stand-in helper", () => {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
 	});
-	it("calls the tool a seed message in a Study quick chat names, and replies with the tool's answer word for word", async () => {
+	it("calls the tool a seed message in a chat names, and replies with the tool's answer word for word", async () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "layout-helper-"));
 		const helper = spawn(process.execPath, [path.join(import.meta.dirname, "../../scripts/layout-helper.mjs")], { env: { ...process.env, LAYOUT_HELPER_DIR: dir }, stdio: ["pipe", "pipe", "inherit"] });
 		const lines = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
@@ -124,7 +124,7 @@ describe("the stand-in helper", () => {
 			return message;
 		};
 		try {
-			say({ type: "open", session: "s1", systemPrompt: "The learner talks to you on godspeed's Study page." });
+			say({ type: "open", session: "s1", systemPrompt: "Use godspeed's workspace tools to read and update the learner's spaces." });
 			assert.equal((await next()).type, "opened");
 			say({ type: "send", session: "s1", content: [{ type: "text", text: `${SEED_CALL}${JSON.stringify({ name: "read_space", arguments: { space_id: "spc_1" } })}` }] });
 			const call = await past((message) => message.type === "tool_call");
@@ -134,6 +134,70 @@ describe("the stand-in helper", () => {
 			const text = reply.message?.message?.content[0]?.text ?? "";
 			assert.deepEqual(JSON.parse(Buffer.from(text, "base64url").toString("utf8")), { isError: false, texts: ['{"name":"Lab \\(x\\)"}'] });
 			assert.equal((await past((message) => message.message?.type === "result")).message?.subtype, "success");
+		} finally {
+			helper.kill();
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+	it("fails immediately when signed out, even on TALK_HOLDS or TALK_ROUND in a chat", async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "layout-helper-"));
+		const stateFile = path.join(dir, "agent-state");
+		fs.writeFileSync(stateFile, "signed-out");
+		const helper = spawn(process.execPath, [path.join(import.meta.dirname, "../../scripts/layout-helper.mjs")], {
+			env: { ...process.env, LAYOUT_HELPER_DIR: dir, LAYOUT_AGENT_STATE: stateFile },
+			stdio: ["pipe", "pipe", "inherit"],
+		});
+		const lines = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
+		const say = (message: object) => helper.stdin.write(`${JSON.stringify(message)}\n`);
+		type Out = { type: string; message?: { type: string; is_error?: boolean; result?: string } };
+		const next = async () => JSON.parse((await lines.next()).value as string) as Out;
+		const past = async (match: (message: Out) => boolean) => {
+			let message = await next();
+			while (!match(message)) message = await next();
+			return message;
+		};
+		try {
+			say({ type: "open", session: "s1", systemPrompt: "Use godspeed's workspace tools to read and update the learner's spaces." });
+			assert.equal((await next()).type, "opened");
+			for (const prompt of [TALK_HOLDS, TALK_ROUND]) {
+				say({ type: "send", session: "s1", content: [{ type: "text", text: prompt }] });
+				const result = await past((message) => message.message?.type === "result");
+				assert.equal(result.message?.is_error, true);
+				assert.match(result.message?.result ?? "", /Not logged in/);
+			}
+		} finally {
+			helper.kill();
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+	it("keeps a plain chat on plain-chat replies on Turn 2 instead of hijacking into a scripted lesson", async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "layout-helper-"));
+		const helper = spawn(process.execPath, [path.join(import.meta.dirname, "../../scripts/layout-helper.mjs")], { env: { ...process.env, LAYOUT_HELPER_DIR: dir }, stdio: ["pipe", "pipe", "inherit"] });
+		const lines = createInterface({ input: helper.stdout })[Symbol.asyncIterator]();
+		const say = (message: object) => helper.stdin.write(`${JSON.stringify(message)}\n`);
+		type Out = { type: string; message?: { type: string; subtype?: string; message?: { content: { type: string; text?: string }[] } } };
+		const next = async () => JSON.parse((await lines.next()).value as string) as Out;
+		const turnEvents = async () => {
+			const seen: Out[] = [];
+			for (;;) {
+				const message = await next();
+				seen.push(message);
+				if (message.type === "sdk" && message.message?.type === "result") return seen;
+			}
+		};
+		try {
+			say({ type: "open", session: "s1", systemPrompt: "Use godspeed's workspace tools to read and update the learner's spaces." });
+			assert.equal((await next()).type, "opened");
+			say({ type: "send", session: "s1", content: [{ type: "text", text: "What is due this week?" }] });
+			const turn1 = await turnEvents();
+			assert.equal(turn1.some((m) => m.type === "tool_call"), false);
+			assert.match(turn1.find((m) => m.message?.type === "assistant")?.message?.message?.content[0]?.text ?? "", /Pop quiz: graphing/);
+
+			// Sending a scripted lesson title on Turn 2 of a plain chat must stay in plain-chat mode.
+			say({ type: "send", session: "s1", content: [{ type: "text", text: "Slope" }] });
+			const turn2 = await turnEvents();
+			assert.equal(turn2.some((m) => m.type === "tool_call"), false);
+			assert.match(turn2.find((m) => m.message?.type === "assistant")?.message?.message?.content[0]?.text ?? "", /Pop quiz: graphing/);
 		} finally {
 			helper.kill();
 			fs.rmSync(dir, { recursive: true, force: true });

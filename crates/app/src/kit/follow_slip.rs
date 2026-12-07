@@ -158,7 +158,7 @@ fn slip_controls(frame: &Entity<Frame>, model: &FollowSlipModel, window: &Window
 		.on_click(move |_, _, cx| toggle_frame.update(cx, |f, cx| f.set_follow(next_follow, cx)));
 	let end_btn = model.chat_id.clone().map(|cid| {
 		if model.view.mark == SlipMark::Done {
-			slip_plate("read", "Read", false, cx).on_click(go_to(frame, Place::Study(cid), window))
+			slip_plate("read", "Read", false, cx).on_click(go_to(frame, Place::SavedLesson(cid), window))
 		} else {
 			let stop_frame = frame.clone();
 			let mut key = slip_plate("stop", "Stop", false, cx);

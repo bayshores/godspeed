@@ -130,7 +130,7 @@ pub(super) fn project_items(messages: &[Json], failed: &HashSet<String>) -> (Vec
 				let call_id = msg["toolCallId"].str_or_empty();
 				let (tool_name, args) = calls.get(call_id).copied().unwrap_or(("", &Json::Null));
 				if is_question_tool(tool_name) {
-					items.extend(project_answered(call_id, tool_name, args, &msg["details"], grades.get(call_id).copied()).map(RecordItem::Answered));
+					items.push(RecordItem::Answered(project_answered(call_id, tool_name, args, &msg["details"], grades.get(call_id).copied())));
 				} else if tool_name == PRACTICE_CONCLUDE_TOOL {
 					items.extend(project_concluded(messages, call_id, args).map(RecordItem::Concluded));
 				} else if tool_name == TOPIC_DONE_TOOL {
@@ -149,7 +149,7 @@ pub(super) fn project_items(messages: &[Json], failed: &HashSet<String>) -> (Vec
 				if let Some(opener) = openers.get(topic_done)
 					&& !msg["details"]["answer"].is_null()
 				{
-					items.extend(project_answered(topic_done, "quiz", &opener["quiz"], &msg["details"]["answer"], None).map(RecordItem::Answered));
+					items.push(RecordItem::Answered(project_answered(topic_done, "quiz", &opener["quiz"], &msg["details"]["answer"], None)));
 				}
 			}
 			_ => {
@@ -176,14 +176,25 @@ fn project_concluded(messages: &[Json], call_id: &str, args: &Json) -> Option<Co
 	Some(ConcludedRecord { tool_call_id: SharedString::from(call_id.to_owned()), outcome: ended.outcome, verdict: ended.verdict.map(SharedString::from), solution: ended.solution.map(SharedString::from) })
 }
 
-fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json, teacher_verdict: Option<Verdict>) -> Option<AnsweredRecord> {
-	if details["dismissed"].truthy() {
-		return None;
-	}
+fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json, teacher_verdict: Option<Verdict>) -> AnsweredRecord {
 	let question = args["question"].shared();
-	let dont_know = details["dontKnow"].truthy();
 	let (choices, _, right) = choice_options_descriptions_and_right(args, None);
 	let is_choice = matches!(tool_name, "quiz" | "probe") || (tool_name == "ask_user_question" && !choices.is_empty());
+	let options: Vec<SharedString> = choices.iter().map(|c| c.label.clone()).collect();
+	if details["dismissed"].truthy() {
+		return AnsweredRecord {
+			tool_call_id: SharedString::from(call_id.to_owned()),
+			question,
+			options,
+			is_choice,
+			given_text: None,
+			dont_know: false,
+			verdict: Some(Verdict::Skipped),
+			right_text: None,
+			thinking: None,
+		};
+	}
+	let dont_know = details["dontKnow"].truthy();
 	let given_text = if dont_know {
 		None
 	} else if let Some(answers) = details["answers"].as_arr().filter(|a| !a.is_empty()) {
@@ -201,7 +212,6 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json,
 	} else {
 		details["correct"].as_bool().map(|right| if right { Verdict::Right } else { Verdict::Wrong }).or(teacher_verdict)
 	};
-	let options: Vec<SharedString> = choices.iter().map(|c| c.label.clone()).collect();
 	let right_text = if is_choice {
 		let labels: Vec<&str> = right.into_iter().filter_map(|i| choices.get(i).map(|c| c.label.as_ref())).collect();
 		(!labels.is_empty()).then(|| SharedString::from(labels.join(" and ")))
@@ -209,7 +219,7 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json,
 		args["correctAnswer"].as_str().filter(|t| !t.trim().is_empty()).map(|t| SharedString::from(t.to_owned()))
 	};
 	let thinking = details["thinking"].trimmed_shared().or_else(|| details["note"].trimmed_shared());
-	Some(AnsweredRecord { tool_call_id: SharedString::from(call_id.to_owned()), question, options, is_choice, given_text, dont_know, verdict, right_text, thinking })
+	AnsweredRecord { tool_call_id: SharedString::from(call_id.to_owned()), question, options, is_choice, given_text, dont_know, verdict, right_text, thinking }
 }
 
 #[cfg(test)]
@@ -306,5 +316,25 @@ mod tests {
 		assert!(matches!(&record.items[0], RecordItem::Answered(a) if a.thinking.as_deref() == Some("Checked base rate.")));
 		assert!(matches!(&record.items[1], RecordItem::Answered(a) if a.thinking.as_deref() == Some("Legacy note field.")));
 		assert!(matches!(&record.items[2], RecordItem::Thinking { id, text } if id.as_ref() == "pt_1" && text.as_ref() == "Try splitting by cases."));
+	}
+
+	#[test]
+	fn dismissed_question_projects_as_skipped_card() {
+		let chat = json!({
+			"id": "chat_skip",
+			"kind": "study",
+			"messages": [
+				{ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "question": "Quick check?", "options": [{ "label": "Yes", "value": "y" }, { "label": "No", "value": "n" }], "correctAnswer": "y" } }], "timestamp": 1 },
+				{ "role": "toolResult", "toolCallId": "q1", "isError": false, "details": { "dismissed": true }, "timestamp": 2 }
+			]
+		});
+		let record = project_chat(&chat);
+		let [RecordItem::Answered(answered)] = record.items.as_slice() else { panic!("expected one skipped answered card: {:?}", record.items) };
+		assert_eq!(answered.tool_call_id.as_ref(), "q1");
+		assert_eq!(answered.question.as_ref(), "Quick check?");
+		assert_eq!(answered.verdict, Some(Verdict::Skipped));
+		assert_eq!(answered.given_text, None);
+		assert_eq!(answered.right_text, None);
+		assert!(!answered.dont_know);
 	}
 }

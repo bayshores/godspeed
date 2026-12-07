@@ -42,7 +42,6 @@ use tokio::sync::Notify;
 
 pub use agent_catch_up::catch_up;
 pub use chat_handler::handle_chat_input;
-pub(crate) use chat_handler::send_first_message;
 pub use lesson_setup::every_turn_rules_for;
 pub use lessons::create_lesson;
 pub use turn_liveness::is_turn_running;
@@ -77,9 +76,6 @@ pub struct TurnsState {
 	review_skips: Mutex<HashMap<String, review::Skips>>,
 	/// The reply nudges each Study lesson was given, by chat and topic (reply-nudges).
 	nudged: Mutex<HashSet<(String, String, Nudge)>>,
-	/// The new topic lessons sent back once for a near deadline's unfinished lesson, by deadline
-	/// and topic (start_lesson).
-	pub(crate) near_deadline_asked: Mutex<HashSet<(String, String)>>,
 	/// Each Study lesson's latest wall note, by chat (reply-nudges).
 	walls: Mutex<HashMap<String, reply_nudges::Wall>>,
 	/// What the teacher reads before its next reply in each lesson (reply-nudges).

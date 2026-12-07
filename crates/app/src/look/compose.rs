@@ -12,7 +12,6 @@ use crate::lesson_bar::LessonBar;
 use crate::magnifier::Camera;
 use crate::motion::moment::Moment;
 use crate::pages::activity::{ActivityPanelModel, ActivityRow, ActivityState, Doing, FollowSlipModel, TeacherPopoverModel};
-use crate::pages::ask::AskPage;
 use crate::pages::cheat_sheet::CheatSheetPage;
 use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::pages::file_tree::FileTreeDrawerPage;
@@ -89,10 +88,8 @@ pub(crate) enum Head {
 	Home,
 	/// A space's pages: Progress, Graph, or an enabled Space plugin tab.
 	Space { space: Space, page: Option<SpacePage>, active_plugin: Option<SharedString>, plugins: Vec<ShownPlugin> },
-	/// An active lesson: the space it belongs to, its own title and tools, and lesson plugins.
+	/// An active session: the space it belongs to, its own title and tools, and lesson plugins.
 	Lesson { space: Option<Space>, lesson: Entity<LessonPage>, plugins: Option<Entity<LessonBar>> },
-	/// An open quick chat inside Study: its space, live title/rename crumb, and More menu.
-	Talk { space: Option<Space>, ask: Entity<AskPage> },
 	/// A mock exam: its space, deadline link, mock number, and live countdown clock.
 	Mock { space: Option<Space>, mock: Entity<MockPage> },
 	/// A deadline detail page: its space, deadline title, Cheat sheet link (unless interview),
@@ -109,7 +106,7 @@ impl Head {
 	pub(crate) fn space_color(&self) -> Option<usize> {
 		match self {
 			Head::Space { space, .. } => Some(space.color_index),
-			Head::Lesson { space, .. } | Head::Talk { space, .. } | Head::Mock { space, .. } | Head::CheatSheet { space, .. } => space.as_ref().map(|s| s.color_index),
+			Head::Lesson { space, .. } | Head::Mock { space, .. } | Head::CheatSheet { space, .. } => space.as_ref().map(|s| s.color_index),
 			Head::Deadline(head) => head.space.as_ref().map(|s| s.color_index),
 			Head::Home | Head::Named => None,
 		}

@@ -1,10 +1,9 @@
-//! One chat turn over the server-owned record (chat-handler.ts), a lesson's or a talk chat's. A
-//! chat turn takes one input event (text, answer, side, next, continue, opener-answer), never a
-//! client transcript; the wake pipeline's steers come through here too. The event becomes record
-//! appends (written ahead, before the turn runs), the turn's instructions and tools are built from
-//! the record (a talk chat's are `talk_setup`), and the turn runs on the chat's agent session as a
-//! background object that views attach to through `turn_runs`. Sending the event only
-//! acknowledges.
+//! One chat turn over the server-owned record (chat-handler.ts). A chat turn takes one input
+//! event (text, answer, side, next, continue, opener-answer), never a client transcript; the wake
+//! pipeline's steers come through here too. The event becomes record appends (written ahead,
+//! before the turn runs), the turn's instructions and tools are built from the record, and the
+//! turn runs on the chat's agent session as a background object that views attach to through
+//! `turn_runs`. Sending the event only acknowledges.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -21,7 +20,6 @@ use gs_core::messages::input_events::{About, ChatInput, ChatInputError, TurnInpu
 use gs_core::messages::native_messages::{dangling_question_of, has_probe_done, is_side_turn, open_question_held, retry_context};
 use gs_core::messages::role::Role;
 use gs_core::session::jobs::steer_delivered;
-use gs_core::session::lesson_steps::{lesson_call, talk_call};
 use gs_core::session::prices::CallUsage;
 use gs_core::session::turn_cause::{TurnCause, turn_cause};
 use gs_core::spaces::agent_folder::FolderAgent;
@@ -56,8 +54,6 @@ use crate::app::agents;
 use crate::app::today_note::today_note_for;
 use crate::graph::progress::lesson_ended;
 use crate::spaces::citations::{check_cites, mark_notes};
-use crate::spaces::space_actions::SendFirstMessage;
-use crate::talk::{talk_opening, talk_setup};
 use crate::jobs::{note_steers_durable, reconcile_user_steers, register_live_agent, settle_steers, unregister_live_agent};
 
 /// The live update window of a turn's stream.
@@ -67,25 +63,11 @@ const NOT_SAVED: &str = "Your input could not be saved. Please try again.";
 pub const REVIEW_NOT_OPEN: &str = "That question from earlier is not open";
 
 /// What a message to the old Talk chat answers.
-const TALK_REPLACED: &str = "Talk was replaced by the Ask page's chats";
-/// What a talk chat answers an input that is not a message or Try again.
-const TALK_TAKES_TEXT: &str = "A talk chat takes a message or Try again";
+const TALK_REPLACED: &str = "Talk was replaced by chats.";
 /// Refusal returned immediately when a job-woken turn asks the learner for permission.
 const JOB_ASK_REFUSAL: &str = "The learner did not start this turn; say in your reply what you want to run.";
 
 type ReplyFuture = Pin<Box<dyn Future<Output = ChatReply> + Send>>;
-
-/// A new lesson's first message, sent as the learner's text; Err holds the refusal's body text.
-pub(crate) fn send_first_message(app: &Arc<App>) -> SendFirstMessage {
-	let app = app.clone();
-	Arc::new(move |chat_id, text| {
-		let sent = handle_chat_input(&app, &chat_id, TurnInput::Chat(ChatInput::Text { text, attachments: None, about: None }));
-		Box::pin(async move {
-			let reply = sent.await;
-			if reply.ok() { Ok(()) } else { Err(reply.text()) }
-		})
-	})
-}
 
 /// The turn composition: one input event, its record appends, one agent turn in the background.
 /// Also the wake pipeline's entry (`TurnInput::Steers`). Runs on its own task once polled: a
@@ -108,10 +90,8 @@ async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput) -> ChatReply {
 	if chat_id == TALK_CHAT_ID {
 		return ChatReply::error(404, TALK_REPLACED);
 	}
-	let Some(record) = app.stores.chats.get_chat(chat_id) else { return ChatReply::error(404, "Unknown chat") };
-	let talks = matches!(input, TurnInput::Steers(_) | TurnInput::Chat(ChatInput::Text { about: None, .. } | ChatInput::Continue));
-	if ChatKind::of(&record) == ChatKind::Talk && !talks {
-		return ChatReply::error(400, TALK_TAKES_TEXT);
+	if app.stores.chats.get_chat(chat_id).is_none() {
+		return ChatReply::error(404, "Unknown chat");
 	}
 
 	// The learner's files first: nothing may run between the record read below and the
@@ -119,9 +99,7 @@ async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput) -> ChatReply {
 	let mut attachments = Vec::new();
 	if let Some(files) = input_files(&input) {
 		let mut save = |name: &str, bytes: &[u8]| app.stores.chats.save_attachment(chat_id, name, bytes).map(|p| p.to_string_lossy().into_owned());
-		// The Ask page's chat has no pdf tool of godspeed's.
-		let reader = if ChatKind::of(&record) == ChatKind::Talk { PdfReader::OwnTools } else { PdfReader::PdfTool };
-		match store_attachments(files, reader, &mut save) {
+		match store_attachments(files, PdfReader::PdfTool, &mut save) {
 			Ok(parts) => attachments = parts,
 			Err(AttachmentError::Input(err)) => return ChatReply::refusal(400, &err.0),
 			Err(AttachmentError::Save(err)) => return ChatReply::thrown(err),
@@ -231,7 +209,7 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 		eprintln!("[chat {chat_id}] turn already in flight — request rejected");
 		return Err(ChatReply::error(409, "A turn is already running for this session"));
 	}
-	let cause = if ChatKind::of(&record) == ChatKind::Talk { TurnCause::Talk } else { turn_cause(input, &messages) };
+	let cause = turn_cause(input, &messages);
 	turn_work::begin(app, chat_id, cause);
 	if let Err(err) = app.stores.chats.save_messages(chat_id, &merged) {
 		eprintln!("[chat {chat_id}] write-ahead persist failed: {err}");
@@ -248,16 +226,13 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 	Ok(Accepted { record, appends, merged, cause })
 }
 
-/// Each finished text has its source marks checked. A lesson notes what the text lost for its
-/// next reply; an Ask page chat (`noted` false) is sent no notes, so it keeps none.
-fn cites_check(app: &Arc<App>, chat_id: &str, noted: bool) -> TextCheck {
+/// Each finished text has its source marks checked, noting what was removed for the next reply.
+fn cites_check(app: &Arc<App>, chat_id: &str) -> TextCheck {
 	let (app, chat_id) = (Arc::downgrade(app), chat_id.to_owned());
 	Box::new(move |text: &str| {
 		let Some(app) = app.upgrade() else { return text.to_owned() };
 		let checked = check_cites(&app, text);
-		if noted {
-			add_notes(&app, &chat_id, [mark_notes(&checked)]);
-		}
+		add_notes(&app, &chat_id, [mark_notes(&checked)]);
 		checked.text
 	})
 }
@@ -266,8 +241,6 @@ fn cites_check(app: &Arc<App>, chat_id: &str, noted: bool) -> TextCheck {
 fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json, accepted: Accepted) -> Result<(), String> {
 	let Accepted { record, appends, merged, cause } = accepted;
 	let kind = ChatKind::of(&record);
-	let talk = kind == ChatKind::Talk;
-	let study = kind == ChatKind::Study;
 	// Try again runs again from before a failed or stopped reply, on a new session.
 	let fresh = matches!(input, TurnInput::Chat(ChatInput::Continue));
 	let context: Vec<Json> = if fresh { retry_context(&merged).to_vec() } else { merged.clone() };
@@ -277,12 +250,8 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 	let model_id = agent_model_id();
 	let runtime = agents::runtime(app);
 	let agent = runtime.agent();
-	let setup = if talk {
-		talk_setup(app, agent, chat_id)
-	} else {
-		let teaching = has_probe_done(&merged);
-		lesson_setup(app, &record, effective, LessonTurn { chat_id: chat_id.to_owned(), teaching, side_turn })
-	};
+	let teaching = has_probe_done(&merged);
+	let setup = lesson_setup(app, &record, effective, LessonTurn { chat_id: chat_id.to_owned(), teaching, side_turn });
 	let figures = draws_figures(&setup);
 	let plan = SessionPlan {
 		chat_id: chat_id.to_owned(),
@@ -296,25 +265,24 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		stored: record["agentSession"].clone(),
 		messages: context,
 		fresh,
-		notes: if talk { None } else { take_notes(app, chat_id) },
-		opening: talk.then(|| talk_opening(app, record["spaceId"].as_str())),
-		rules: (!talk).then(|| every_turn_rules_for(app, &record, effective, figures)),
-		due_today: if talk { None } else { due_today_line_for(app, &record) },
+		notes: take_notes(app, chat_id),
+		rules: every_turn_rules_for(app, &record, effective, figures),
+		due_today: due_today_line_for(app, &record),
 		use_own_tools: agent_use_own_tools(app),
 	};
 	let facts = plan.facts();
 	let turn = SessionTurn::new(SessionTurnSpec {
 		open: opener(app, plan),
 		host: setup.host,
-		check_text: cites_check(app, chat_id, !talk),
+		check_text: cites_check(app, chat_id),
 		model,
 		folds_steers: agent == FolderAgent::Codex,
 		refuse_asks: (cause == TurnCause::Job).then(|| JOB_ASK_REFUSAL.to_owned()),
 	});
 
-	turn.subscribe(turn_work::listener(app, chat_id, record["spaceId"].as_str(), if talk { talk_call } else { lesson_call }));
+	turn.subscribe(turn_work::listener(app, chat_id, record["spaceId"].as_str()));
 	turn.on_desk(turn_work::desk_listener(app, chat_id));
-	let steps = collect_usage_and_notes(app, chat_id, study, &turn);
+	let steps = collect_usage_and_notes(app, chat_id, kind == ChatKind::Chat, &turn);
 
 	// Registered before the turn starts, so markers pending for the chat ride its first call. A
 	// side turn around a held open question can also take job results while keeping the question open.
@@ -327,9 +295,8 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 	let settle = Settle { app: Arc::downgrade(app), chat_id: chat_id.to_owned(), turn: Arc::downgrade(&turn), session: Arc::new(facts), session_settled: Arc::new(AtomicBool::new(false)) };
 	let failure = settle.clone();
 	let finish = settle.clone();
-	let kind = record["kind"].as_str().map(str::to_owned);
 	let scope = record["spaceId"].as_str().map(str::to_owned);
-	let extracts = extracts_facts(kind.as_deref()) && effective["graph"]["enabled"].truthy();
+	let graph_enabled = effective["graph"]["enabled"].truthy();
 	let chunk_tokens = effective["graph"]["extractionChunkTokens"].as_f64().unwrap_or_default();
 	let turn_usage_id = ids::uuid();
 	let handle = run_pi_turn(TurnSpec {
@@ -353,7 +320,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 			let Some(app) = finish.app.upgrade() else { return Ok(()) };
 			let steps = steps.lock().clone();
 			let usage = Usage { id: &turn_usage_id, model: &model_id, steps: &steps };
-			finish.finished(&app, &turn_messages, usage, extracts.then_some((scope.as_deref(), chunk_tokens)))
+			finish.finished(&app, &turn_messages, usage, graph_enabled.then_some((scope.as_deref(), chunk_tokens)))
 		}),
 		used_tool_call_ids: collect_tool_call_ids(&merged),
 		update_flush_ms: UPDATE_FLUSH_MS,
@@ -363,8 +330,8 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 	Ok(())
 }
 
-/// Collects finished assistant step usage and queues Study reply notes for the next turn.
-fn collect_usage_and_notes(app: &Arc<App>, chat_id: &str, study: bool, turn: &SessionTurn) -> Arc<Mutex<Vec<Json>>> {
+/// Collects finished assistant step usage and queues Chat reply notes for the next turn.
+fn collect_usage_and_notes(app: &Arc<App>, chat_id: &str, chat: bool, turn: &SessionTurn) -> Arc<Mutex<Vec<Json>>> {
 	let steps: Arc<Mutex<Vec<Json>>> = Arc::default();
 	let sink = steps.clone();
 	let (notes_app, notes_chat) = (Arc::downgrade(app), chat_id.to_owned());
@@ -377,8 +344,8 @@ fn collect_usage_and_notes(app: &Arc<App>, chat_id: &str, study: bool, turn: &Se
 			sink.lock().push(CallUsage::from_model_usage(&message["usage"]).to_json());
 		}
 		let text: String = message["content"].items().iter().filter(|b| b["type"].as_str() == Some("text")).map(|b| b["text"].str_or_empty()).collect();
-		// The prose checks are a Study lesson's.
-		if let Some(app) = notes_app.upgrade().filter(|_| study && !text.trim().is_empty()) {
+		// The prose checks apply to Chat sessions.
+		if let Some(app) = notes_app.upgrade().filter(|_| chat && !text.trim().is_empty()) {
 			add_notes(&app, &notes_chat, reply_notes(&app, &notes_chat, message, &text));
 		}
 	}));
@@ -421,7 +388,8 @@ impl Settle {
 		let seen = stamped.last().and_then(|m| m["id"].as_str());
 		settle_turn_session(app, chat_id, &self.session, turn.as_deref(), seen, None);
 		self.session_settled.store(true, Ordering::SeqCst);
-		let durable = app.stores.chats.get_chat(chat_id).and_then(|r| r["messages"].as_arr().cloned());
+		let saved_record = app.stores.chats.get_chat(chat_id);
+		let durable = saved_record.as_ref().and_then(|r| r["messages"].as_arr().cloned());
 		note_steers_durable(app, chat_id, durable.as_deref().unwrap_or(&stamped));
 		// The provenance message is the turn's first new assistant message.
 		if let Some(response) = stamped.iter().find(|m| Role::Assistant.is(m))
@@ -430,7 +398,9 @@ impl Settle {
 			let entry = json!({ "id": usage.id, "messageId": response["id"], "at": time::iso_now(), "model": usage.model, "steps": usage.steps.to_vec() });
 			app.stores.chats.append_turn_usage(chat_id, &entry)?;
 		}
-		if let Some((scope, chunk_tokens)) = extraction {
+		if let Some((scope, chunk_tokens)) = extraction
+			&& saved_record.as_ref().is_some_and(extracts_facts)
+		{
 			trigger_extraction(app, chat_id, scope, chunk_tokens);
 		}
 		apply_parked_dismissal(app, chat_id)?;

@@ -79,7 +79,7 @@ fn place(route: Route, parts: &[SharedString], space: Option<SharedString>) -> O
 	let part = |at: usize| parts.get(at).cloned();
 	match route {
 		Route::Home => Some(Place::Home),
-		Route::Study | Route::AskAlias => Some(part(0).map_or(Place::Home, Place::Study)),
+		Route::Study | Route::AskAlias => Some(part(0).map_or(Place::Home, Place::SavedLesson)),
 		Route::NewAlias => Some(Place::Home),
 		Route::Settings => Some(Place::Settings),
 		Route::Graph => Some(space.map_or(Place::Graph, |id| Place::Space { id, page: SpacePage::Graph })),
@@ -101,7 +101,6 @@ pub(crate) fn path_of(place: &Place) -> (String, Option<SharedString>) {
 	};
 	match place {
 		Place::Home => (fill(Route::Home, &[]), None),
-		Place::Study(id) => (fill(Route::Study, &[id]), None),
 		Place::Settings => (fill(Route::Settings, &[]), None),
 		Place::Space { id, page: tab } => (fill(page(*tab), &[]), Some(id.clone())),
 		Place::Graph => (fill(Route::Graph, &[]), None),
@@ -143,7 +142,6 @@ mod tests {
 		let id = |text: &str| SharedString::from(text.to_owned());
 		let places = [
 			Place::Home,
-			Place::Study(id("chat_1")),
 			Place::Settings,
 			Place::Space { id: id("s1"), page: SpacePage::Progress },
 			Place::Space { id: id("s1"), page: SpacePage::Graph },
@@ -161,11 +159,11 @@ mod tests {
 		}
 		assert_eq!(path_of(&Place::Mock { space: id("s1"), mock: id("m1") }).0, "/space/mock/s1/m1");
 		assert_eq!(path_of(&Place::CheatSheet(id("dl1"))).0, "/space/deadline/dl1/cheat-sheet");
-		assert_eq!(path_of(&Place::Study(id("chat_1"))).0, "/study/chat_1");
-		assert_eq!(place_of("/study/chat_1", None), Place::Study(id("chat_1")));
+		assert_eq!(path_of(&Place::SavedLesson(id("chat_1"))).0, "/chat/chat_1");
+		assert_eq!(place_of("/study/chat_1", None), Place::SavedLesson(id("chat_1")));
 		assert_eq!(place_of("/study", None), Place::Home);
 		assert_eq!(place_of("/ask", None), Place::Home);
-		assert_eq!(place_of("/ask/chat_1", None), Place::Study(id("chat_1")));
+		assert_eq!(place_of("/ask/chat_1", None), Place::SavedLesson(id("chat_1")));
 	}
 
 	#[test]

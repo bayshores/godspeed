@@ -33,4 +33,4 @@ export function rows(): Row[] {
 }
 
 /** The teacher's tools, by name. */
-export const tools = (JSON.parse(read("crates/services/src/talk/tools.json")) as { name: string }[]).map((tool) => tool.name);
+export const tools = (JSON.parse(read("crates/services/src/workspace/tools.json")) as { name: string }[]).map((tool) => tool.name);

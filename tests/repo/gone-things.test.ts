@@ -17,8 +17,8 @@ const SELF = "tests/repo/gone-things.test.ts";
 
 /** The words for each removed thing, and what a line that reaches for them says now. */
 const GONE: { words: RegExp; say: string }[] = [
-	{ words: /(?<![a-z])panel(?:'s |[ _])chats?(?![a-z])/i, say: "the Ask page's chat (the teacher's panel is Activity only)" },
-	{ words: /\bpanel's (?:writing row|list)\b/i, say: "the Ask page's writing row or the chats' list (the teacher's panel is Activity only)" },
+	{ words: /(?<![a-z])panel(?:'s |[ _])chats?(?![a-z])/i, say: "a chat (the teacher's panel is Activity only)" },
+	{ words: /\bpanel's (?:writing row|list)\b/i, say: "the overview composer or the sessions list (the teacher's panel is Activity only)" },
 	{ words: /\beither window\b/i, say: "the window (the app has one window)" },
 	{ words: /\bchat(?:'s own)? window\b|\bpop(?:ped)? out\b/i, say: "nothing (a chat has no window of its own)" },
 	{ words: /\b(?:src|tests)\/(?:frontend|shared)\b|\bcrates\/(?:shell|server)(?![\w-])|\bgs-(?:shell|server)(?![\w-])/, say: "the gpui app's own file (the React screens, the Tauri shell and the HTTP server are deleted)" },
@@ -26,6 +26,7 @@ const GONE: { words: RegExp; say: string }[] = [
 	{ words: /\b(?:GET|POST|PUT|PATCH|DELETE) \/api\//, say: "the service function (the app calls the services directly; no route exists)" },
 	{ words: /\bIntel (?:chip|Macs?(?! OS X))\b|\bmac-intel\b|\bmacos-\d+-intel\b|darwin-x86_64|x86_64-apple-darwin|\bosx-x64\b|\bmac-x64\b/i, say: "nothing (godspeed has no Intel Mac build)" },
 	{ words: /\b(?:no_plot_yet|plot_tool|plot_expr|lesson_parts|07\.3-plots|onPlot|on_plot|BeforeToolCall|BeforeToolCallFn|PartsVerdict|reply_parts_problems|CurveTable|curve_refusal|study_call_check|study_quiz_call)\b/i, say: "visual or demo (Study's plot tool and pair-holding hook are deleted)" },
+	{ words: /\b(?:start_lesson|ask_deadline_date|talk_setup|talk_opening|talk_prompt|talk_call|TurnCause::Talk|SKIP_LINE|DATE_ASKED|agent_writes_plan|create_talk_chat|list_talk_chats|Place::Study)\b/i, say: "unified chat_setup, create_chat, plan_running_now or Place::SavedLesson (the separate Talk pipeline, start_lesson and ask_deadline_date are deleted)" },
 ];
 
 /** The lines of `text` that name a removed thing, each as "<line number>: say <what>". */
@@ -76,6 +77,20 @@ describe("a removed thing", () => {
 			"Wire study_call_check into setup.",
 			"Dispatch through study_quiz_call.",
 			"Draw a figure with visual or mention a plot in prose.",
+			"Call start_lesson with topic and space_id.",
+			"Call ask_deadline_date before adding the deadline.",
+			"Build the turn with talk_setup.",
+			"Prepend talk_opening to a fresh session.",
+			"Load talk_prompt for the workspace chat.",
+			"Route desk steps through talk_call.",
+			"Start the work with TurnCause::Talk.",
+			"Send SKIP_LINE when the learner presses Skip.",
+			"Check DATE_ASKED in the transcript.",
+			"Only register plan_init when agent_writes_plan is true.",
+			"Call create_talk_chat on first send.",
+			"Read chats through list_talk_chats.",
+			"Open Place::Study(id) for a plain chat.",
+			"Create chats with create_chat, setup via chat_setup, track plan_running_now, and open Place::SavedLesson(id).",
 		];
 		assert.deepEqual(goneIn(lines.join("\n")), [
 			`1: say ${GONE[0]!.say}`,
@@ -105,6 +120,19 @@ describe("a removed thing", () => {
 			`29: say ${GONE[8]!.say}`,
 			`30: say ${GONE[8]!.say}`,
 			`31: say ${GONE[8]!.say}`,
+			`33: say ${GONE[9]!.say}`,
+			`34: say ${GONE[9]!.say}`,
+			`35: say ${GONE[9]!.say}`,
+			`36: say ${GONE[9]!.say}`,
+			`37: say ${GONE[9]!.say}`,
+			`38: say ${GONE[9]!.say}`,
+			`39: say ${GONE[9]!.say}`,
+			`40: say ${GONE[9]!.say}`,
+			`41: say ${GONE[9]!.say}`,
+			`42: say ${GONE[9]!.say}`,
+			`43: say ${GONE[9]!.say}`,
+			`44: say ${GONE[9]!.say}`,
+			`45: say ${GONE[9]!.say}`,
 		]);
 	});
 });

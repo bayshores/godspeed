@@ -10,6 +10,7 @@ use super::Place;
 use super::lesson::{LessonPage, Waits};
 use super::lesson_next::NextKey;
 use super::lesson_state::{BoxAction, BoxTurn, BoxView, lesson_box};
+use super::lesson_turns::TurnRollback;
 use crate::derive::lesson_layout::problem_message;
 use crate::kit::lesson::choices::{ChoiceKeyEffect, ChoiceKeyInput, ChoiceKeyState, step_choice_keys};
 use crate::motion::moment::Moment;
@@ -279,7 +280,6 @@ impl LessonPage {
 					});
 				}
 			}
-			NextKey::Start => self.start_initial_turn(self.title.to_string(), None, cx),
 			NextKey::StartAgain => self.send_retry(cx),
 			NextKey::Continue { stop_of, .. } => self.send_continue(stop_of, cx),
 		}
@@ -306,30 +306,32 @@ impl LessonPage {
 		if self.busy() {
 			self.send_stop(cx);
 		}
-		self.waits = Waits::Nothing(None);
+		let prev = std::mem::replace(&mut self.waits, Waits::Nothing(None));
 		self.waits_changed = Some(Moment::now(cx));
-		self.dispatch_turn_input(input, Vec::new(), TurnCause::Answer, cx);
+		self.dispatch_turn_input(input, TurnRollback { dismissed_waits: Some(prev), ..Default::default() }, TurnCause::Answer, cx);
 	}
 }
 
-/// Routes an Ask-teacher message according to what currently waits in Your turn:
-/// - open From earlier review -> `ChatInput::Text` with `About::Review { of, picked }`
-/// - open next-topic opener -> `ChatInput::Text` with `About::Opener(topic_done_call_id)`
-/// - pending teacher question tool call -> `ChatInput::Side`
-/// - nothing waiting -> plain `ChatInput::Text` (`about: None`)
-pub(super) fn learner_message_input(waits: &Waits, text: String, attachments: Option<Vec<ChatAttachment>>) -> ChatInput {
+/// Routes a learner message according to what currently waits in Your turn. Always sends
+/// `ChatInput::Text`:
+/// - open next-topic opener -> `About::Opener(topic_done_call_id)`
+/// - open From earlier review while a study plan runs -> `About::Review { of, picked }`
+/// - anything else (including an ignorable check, a waiting plan question that the server turns
+///   into a side question, or an idle plain-chat review) -> `about: None`
+pub(super) fn learner_message_input(waits: &Waits, plan_running: bool, text: String, attachments: Option<Vec<ChatAttachment>>) -> ChatInput {
 	if let Waits::Asking(asking) = waits
 		&& asking.sent.is_none()
 	{
-		if let Some(of) = asking.question.review_of() {
+		if let Some(opener_id) = &asking.question.opener_call_id {
+			return ChatInput::Text { text, attachments, about: Some(About::Opener(opener_id.to_string())) };
+		}
+		if plan_running
+			&& let Some(of) = asking.question.review_of()
+		{
 			let choices = asking.question.choices();
 			let picked = asking.picked_all.iter().filter_map(|&at| choices.get(at).map(|c| c.label.to_string())).collect();
 			return ChatInput::Text { text, attachments, about: Some(About::Review { of: of.clone(), picked }) };
 		}
-		if let Some(opener_id) = &asking.question.opener_call_id {
-			return ChatInput::Text { text, attachments, about: Some(About::Opener(opener_id.to_string())) };
-		}
-		return ChatInput::Side { text, attachments };
 	}
 	ChatInput::Text { text, attachments, about: None }
 }
@@ -343,7 +345,7 @@ mod tests {
 	use crate::records::lesson_questions::{build_pending_question, review_pending_question};
 
 	#[test]
-	fn learner_message_input_routes_opener_review_side_and_plain_text() {
+	fn learner_message_input_always_returns_text_across_every_wait_state() {
 		let quiz_args = json!({
 			"question": "What is P(D|+)?",
 			"options": [{ "label": "About 9%", "value": "9" }, { "label": "About 50%", "value": "50" }],
@@ -352,7 +354,7 @@ mod tests {
 		let opener = build_pending_question("td_1", Some("td_1"), "quiz", &quiz_args);
 		let opener_waits = Waits::Asking(Box::new(Asking::new(opener)));
 		assert_eq!(
-			learner_message_input(&opener_waits, "Explain priors".to_owned(), None),
+			learner_message_input(&opener_waits, true, "Explain priors".to_owned(), None),
 			ChatInput::Text { text: "Explain priors".to_owned(), attachments: None, about: Some(About::Opener("td_1".to_owned())) }
 		);
 
@@ -366,24 +368,87 @@ mod tests {
 		let first_label = review_asking.question.choices()[0].label.to_string();
 		let review_waits = Waits::Asking(Box::new(review_asking));
 		assert_eq!(
-			learner_message_input(&review_waits, "Why?".to_owned(), None),
+			learner_message_input(&review_waits, true, "Why?".to_owned(), None),
 			ChatInput::Text {
 				text: "Why?".to_owned(),
 				attachments: None,
 				about: Some(About::Review { of: json!({ "chatId": "c1", "toolCallId": "q1" }), picked: vec![first_label] }),
 			}
 		);
+		assert_eq!(
+			learner_message_input(&review_waits, false, "Different topic".to_owned(), None),
+			ChatInput::Text { text: "Different topic".to_owned(), attachments: None, about: None },
+			"plain chat idle review sends plain text so the chat is not hijacked"
+		);
 
 		let regular = build_pending_question("q2", None, "quiz", &quiz_args);
-		let side_waits = Waits::Asking(Box::new(Asking::new(regular)));
+		let question_waits = Waits::Asking(Box::new(Asking::new(regular)));
 		assert_eq!(
-			learner_message_input(&side_waits, "Hint?".to_owned(), None),
-			ChatInput::Side { text: "Hint?".to_owned(), attachments: None }
+			learner_message_input(&question_waits, true, "Hint?".to_owned(), None),
+			ChatInput::Text { text: "Hint?".to_owned(), attachments: None, about: None },
+			"server handles side-question routing for plan questions"
+		);
+		assert_eq!(
+			learner_message_input(&question_waits, false, "Actually explain X".to_owned(), None),
+			ChatInput::Text { text: "Actually explain X".to_owned(), attachments: None, about: None },
+			"ignorable plain-chat checks send plain text"
 		);
 
 		assert_eq!(
-			learner_message_input(&Waits::Nothing(None), "Next topic?".to_owned(), None),
+			learner_message_input(&Waits::Nothing(None), false, "Next topic?".to_owned(), None),
 			ChatInput::Text { text: "Next topic?".to_owned(), attachments: None, about: None }
+		);
+		let continue_waits = Waits::Nothing(Some(NextKey::Continue { stop_of: None, words: "Continue".into(), line: None }));
+		assert_eq!(
+			learner_message_input(&continue_waits, true, "Wait, clarify that".to_owned(), None),
+			ChatInput::Text { text: "Wait, clarify that".to_owned(), attachments: None, about: None }
+		);
+
+		let written = build_pending_question("w1", None, "explain", &json!({ "question": "Why does Bayes hold?" }));
+		let written_waits = Waits::Asking(Box::new(Asking::new(written)));
+		assert_eq!(
+			learner_message_input(&written_waits, true, "Give an intuition".to_owned(), None),
+			ChatInput::Text { text: "Give an intuition".to_owned(), attachments: None, about: None },
+			"written question still sends plain text"
+		);
+		assert_eq!(
+			learner_message_input(&written_waits, false, "Switch topics".to_owned(), None),
+			ChatInput::Text { text: "Switch topics".to_owned(), attachments: None, about: None }
+		);
+
+		let code = build_pending_question("c1", None, "write_code", &json!({ "question": "Implement fib.", "language": "python" }));
+		let code_waits = Waits::Asking(Box::new(Asking::new(code)));
+		assert_eq!(
+			learner_message_input(&code_waits, true, "Can I use recursion?".to_owned(), None),
+			ChatInput::Text { text: "Can I use recursion?".to_owned(), attachments: None, about: None },
+			"code question still sends plain text"
+		);
+
+		let mut sent_opener = Asking::new(build_pending_question("td_2", Some("td_2"), "quiz", &quiz_args));
+		sent_opener.sent = Some((crate::pages::lesson::Answer::Picked(0), crate::derive::lesson::Verdict::Right));
+		let sent_waits = Waits::Asking(Box::new(sent_opener));
+		assert_eq!(
+			learner_message_input(&sent_waits, true, "Follow-up".to_owned(), None),
+			ChatInput::Text { text: "Follow-up".to_owned(), attachments: None, about: None },
+			"already-sent question drops opener/review routing and sends plain text"
+		);
+
+		assert_eq!(
+			learner_message_input(&Waits::Nothing(Some(NextKey::StartAgain)), true, "Try another angle".to_owned(), None),
+			ChatInput::Text { text: "Try another angle".to_owned(), attachments: None, about: None },
+			"stopped/failed state sends plain text"
+		);
+		assert_eq!(
+			learner_message_input(&Waits::Nothing(Some(NextKey::DoneForToday)), true, "One more question".to_owned(), None),
+			ChatInput::Text { text: "One more question".to_owned(), attachments: None, about: None },
+			"done state sends plain text"
+		);
+
+		let file = vec![ChatAttachment { name: "notes.png".to_owned(), mime_type: "image/png".to_owned(), data: "AA==".to_owned() }];
+		assert_eq!(
+			learner_message_input(&question_waits, false, "Look at this".to_owned(), Some(file.clone())),
+			ChatInput::Text { text: "Look at this".to_owned(), attachments: Some(file), about: None },
+			"attachments stay on ChatInput::Text"
 		);
 	}
 }

@@ -160,12 +160,12 @@ fn typed_answer(answer: &Answer, verdict: Option<Verdict>, typed_right: Option<&
 			Verdict::Right => tokens.status.right,
 			Verdict::Partial => tokens.status.soon,
 			Verdict::Wrong => tokens.status.wrong,
-			Verdict::DidntKnow => tokens.text.two,
+			Verdict::DidntKnow | Verdict::Skipped => tokens.text.two,
 		};
 		Words::new(verdict.word(), Role::Key, color).named("lesson", "typed-verdict")
 	});
 	let right = verdict
-		.filter(|verdict| *verdict != Verdict::Right)
+		.filter(|verdict| !matches!(*verdict, Verdict::Right | Verdict::Skipped))
 		.and(typed_right)
 		.map(|right| h_flex().gap(px(8.)).child(PixelIcon::new(PixelGlyph::Check).color(tokens.status.right)).child(drawn(right, tokens.text.one)));
 	v_flex()

@@ -1,5 +1,5 @@
-//! Why a lesson's turn runs, which the desk's head sentence words: decided from the turn's input
-//! and the record it lands on. Every turn of a talk chat is `Talk`.
+//! Why a session's turn runs, which the desk's head sentence words: decided from the turn's input
+//! and the record it lands on.
 
 use gs_json::Json;
 
@@ -8,7 +8,7 @@ use crate::messages::native_messages::active_problem_of;
 use crate::messages::role::Role;
 
 /// The causes by name, in `TurnCause` order (the window's `TURN_CAUSES`).
-const TURN_CAUSES: [&str; 10] = ["first", "answer", "message", "hint", "simpler", "next", "retry", "open_problem", "job", "talk"];
+const TURN_CAUSES: [&str; 9] = ["first", "answer", "message", "hint", "simpler", "next", "retry", "open_problem", "job"];
 
 /// The line the hint key sends.
 pub const HINT_LINE: &str = "Give me a hint";
@@ -41,8 +41,6 @@ pub enum TurnCause {
 	OpenProblem,
 	/// A finished job woke the lesson.
 	Job,
-	/// The learner's message in a talk chat.
-	Talk,
 }
 
 impl TurnCause {
@@ -62,7 +60,6 @@ impl TurnCause {
 			TurnCause::Retry,
 			TurnCause::OpenProblem,
 			TurnCause::Job,
-			TurnCause::Talk,
 		];
 		TURN_CAUSES.iter().position(|&name| name == raw).map(|index| all[index])
 	}
@@ -115,11 +112,12 @@ mod tests {
 
 	#[test]
 	fn each_name_is_its_cause_s() {
-		let all = [TurnCause::First, TurnCause::Answer, TurnCause::Message, TurnCause::Hint, TurnCause::Simpler, TurnCause::Next, TurnCause::Retry, TurnCause::OpenProblem, TurnCause::Job, TurnCause::Talk];
+		let all = [TurnCause::First, TurnCause::Answer, TurnCause::Message, TurnCause::Hint, TurnCause::Simpler, TurnCause::Next, TurnCause::Retry, TurnCause::OpenProblem, TurnCause::Job];
 		assert_eq!(all.map(TurnCause::name), TURN_CAUSES);
 		for cause in all {
 			assert_eq!(TurnCause::parse(cause.name()), Some(cause));
 		}
+		assert_eq!(TurnCause::parse("talk"), None);
 		assert_eq!(TurnCause::parse("open-problem"), None);
 		assert_eq!(TurnCause::parse("unknown"), None);
 	}

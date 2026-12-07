@@ -11,7 +11,7 @@ use gs_services::outcome::Stop;
 use gs_services::spaces::deadline_requests::not_yet;
 use gs_services::spaces::gaps::answer_gap as save_answer_gap;
 use gs_services::spaces::space_checks::undo_check;
-use gs_services::talk::create_talk_chat;
+use gs_services::turns::lessons::create_chat;
 
 use super::Frame;
 use super::check_offer::OfferAnswer;
@@ -87,12 +87,14 @@ impl Default for CornerState {
 
 impl Frame {
 	/// Hands `line` to the teacher: opens Activity to watch immediately, and when live services
-	/// are attached creates a real talk chat and dispatches the turn.
-	pub(crate) fn ask_teacher(&mut self, line: SharedString, cx: &mut Context<Self>) {
+	/// are attached creates a real chat (scoped to `space_id` when given, otherwise the current
+	/// default space) and dispatches the turn.
+	pub(crate) fn ask_teacher(&mut self, line: SharedString, space_id: Option<SharedString>, cx: &mut Context<Self>) {
 		self.stay_and_watch(line.clone(), cx);
 		let Some(app) = self.app.clone() else { return };
 		let prompt = line.to_string();
-		let space = self.new_chat_space_id(None, cx);
+		let space = space_id.filter(|id| !id.is_empty()).map(|id| id.to_string()).or_else(|| self.new_chat_space_id(None, cx));
+		let failed_space = space.clone().map(SharedString::from);
 		let failed_line = line;
 		self.corner.next_ask = self.corner.next_ask.wrapping_add(1);
 		let ask_id = self.corner.next_ask;
@@ -102,7 +104,7 @@ impl Frame {
 			async move {
 				let app_create = app.clone();
 				let prompt_create = prompt.clone();
-				let chat = gs_base::tasks::spawn_blocking("create talk chat", move || create_talk_chat(&app_create, &prompt_create, space.as_deref()))
+				let chat = gs_base::tasks::spawn_blocking("create chat", move || create_chat(&app_create, &prompt_create, space.as_deref()))
 					.await
 					.map_err(|err| err.to_string())??;
 				let chat_id = chat["id"].str_or_empty().to_owned();
@@ -114,7 +116,7 @@ impl Frame {
 					Ok(Ok(_chat_id)) => frame.reload_activity(cx),
 					Ok(Err(why)) | Err(why) => {
 						eprintln!("[ask] couldn't ask the teacher: {why}");
-						frame.note_unsent_ask(failed_line, cx);
+						frame.note_unsent_ask(failed_line, failed_space, cx);
 						frame.notify_notice(NoticeSpec { space_color: None, words: "Couldn't reach the teacher. Try again.".into(), error: true, undo: None }, cx);
 					}
 				}
@@ -123,13 +125,13 @@ impl Frame {
 		self.corner.asks.insert(ask_id, task);
 	}
 
-	/// Hands a space's missing-deadline gap to the teacher as `Update <space>` and hides its card
-	/// for this run of the window.
-	pub(crate) fn ask_gap_update(&mut self, key: SharedString, space_name: SharedString, cx: &mut Context<Self>) {
+	/// Hands a space's missing-deadline gap to the teacher as `Update <space>` scoped to `space_id`
+	/// and hides its card for this run of the window.
+	pub(crate) fn ask_gap_update(&mut self, key: SharedString, space_id: SharedString, space_name: SharedString, cx: &mut Context<Self>) {
 		self.corner.gap_updated.insert(key);
 		self.corner.gap_error = None;
 		self.corner.version += 1;
-		self.ask_teacher(update_line(&space_name).into(), cx);
+		self.ask_teacher(update_line(&space_name).into(), Some(space_id), cx);
 		cx.notify();
 	}
 

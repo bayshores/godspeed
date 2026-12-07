@@ -206,19 +206,17 @@ impl SpaceActions {
 mod tests {
 	use super::*;
 	use super::super::tests::{actions, value};
-	use super::super::{Mark, SendFirstMessage, space_actions};
+	use super::super::{Mark, space_actions};
 	use crate::app::agent_actions::recent_agent_actions;
 	use crate::app::test_support::{scratch_dir, test_app};
 	use crate::spaces::space_card::space_file_path;
-	use std::sync::Arc;
 
 	#[test]
 	fn a_space_the_learner_asked_for_opens_one_made_by_the_agent_alone_does_not_and_a_check_s_is_marked_background() {
 		let root = scratch_dir("space-actions-open");
 		let app = test_app(&root);
-		let send: SendFirstMessage = Arc::new(|_, _| Box::pin(async { Ok(()) }));
 		for (name, mark, open, background) in [("Algebra", Mark::Started, Some(true), None), ("Biology", Mark::Asked, None, None), ("Chemistry", Mark::Background, None, Some(true))] {
-			let made = space_actions(&app, Some("Teacher"), send.clone(), mark).create_space(&json!({ "name": name }));
+			let made = space_actions(&app, Some("Teacher"), mark).create_space(&json!({ "name": name }));
 			assert!(matches!(made, ToolOutcome::Ok { .. }));
 			let action = recent_agent_actions(&app).into_iter().find(|a| a["label"].as_str() == Some(&format!("Creating {name}"))).unwrap();
 			assert_eq!((action["open"].as_bool(), action["background"].as_bool()), (open, background), "{name}");

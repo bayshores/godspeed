@@ -16,7 +16,6 @@ pub(crate) enum NextKey {
 	/// in the lesson's own words ("Continue", "Next problem", "Start problem 3").
 	Continue { stop_of: Option<SharedString>, words: SharedString, line: Option<SharedString> },
 	DoneForToday,
-	Start,
 	StartAgain,
 }
 
@@ -25,7 +24,6 @@ impl NextKey {
 		match self {
 			NextKey::Continue { words, .. } => words.clone(),
 			NextKey::DoneForToday => DONE_FOR_TODAY.into(),
-			NextKey::Start => "Start".into(),
 			NextKey::StartAgain => "Start again".into(),
 		}
 	}
@@ -34,7 +32,7 @@ impl NextKey {
 		match self {
 			NextKey::Continue { line, .. } => line.clone(),
 			NextKey::DoneForToday => Some(LAST_TOPIC.into()),
-			NextKey::Start | NextKey::StartAgain => None,
+			NextKey::StartAgain => None,
 		}
 	}
 }
@@ -50,7 +48,7 @@ impl LessonPage {
 	pub(super) fn refresh_go(&mut self) {
 		let problem_list = self.has_problem_list();
 		let next_problem = next_problem(&self.homework.problem_list).map(|p| p.number.as_str());
-		let go = go_ahead(self.kind, (problem_list, next_problem), self.teacher_spoke, (self.posed_problem, self.homework.open_problem.is_some())).map(SharedString::from);
+		let go = go_ahead(self.kind, self.plan_running, (problem_list, next_problem), self.teacher_spoke, (self.posed_problem, self.homework.open_problem.is_some())).map(SharedString::from);
 		let free = self.teacher_spoke && !self.busy() && self.failure.is_none();
 		match &mut self.waits {
 			Waits::Nothing(Some(NextKey::Continue { stop_of: Some(_), words, line })) => {
@@ -85,7 +83,7 @@ pub(super) fn derive_waits(pending: Option<PendingQuestion>, stop: Option<Lesson
 		return Waits::Nothing(None);
 	}
 	if unstarted {
-		return Waits::Nothing(Some(NextKey::Start));
+		return Waits::Nothing(None);
 	}
 	if !teacher_spoke {
 		return Waits::Nothing(Some(NextKey::StartAgain));

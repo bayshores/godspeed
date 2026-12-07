@@ -20,7 +20,6 @@ pub(crate) mod cull;
 pub(crate) mod date;
 pub(crate) mod deadline_keys;
 pub(crate) mod deadlines;
-pub(crate) mod delete_session;
 pub(crate) mod demo_card;
 pub(crate) mod dialog;
 pub(crate) mod error_line;

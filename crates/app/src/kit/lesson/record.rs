@@ -102,7 +102,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 			Verdict::Right => (status_right, status_ink),
 			Verdict::Partial => (status_soon, status_ink),
 			Verdict::Wrong => (status_wrong, status_ink),
-			Verdict::DidntKnow => (selected, text_two),
+			Verdict::DidntKnow | Verdict::Skipped => (selected, text_two),
 		};
 		let chip = div()
 			.relative()
@@ -114,7 +114,11 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 			.child(pixel::notched_backdrop(bg, None))
 			.child(Words::new(verdict.word(), Role::Small, fg).named("lesson", &format!("answered-{at}-verdict")).medium())
 			.into_any_element();
-		print_reveal(&format!("answered-verdict-{at}"), released, 0, chip, window, cx)
+		if verdict == Verdict::Skipped {
+			chip
+		} else {
+			print_reveal(&format!("answered-verdict-{at}"), released, 0, chip, window, cx)
+		}
 	});
 
 	let role = if open { Role::Talk } else { Role::Ui };
@@ -240,7 +244,7 @@ pub(crate) fn aside(line: &SharedString, at: usize, cx: &App) -> AnyElement {
 
 fn answered_details(block: &AnsweredBlock, (at, show_given): (usize, bool), (a_ink, status_right): (Hsla, Hsla), page: &Entity<LessonPage>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let given = show_given.then(|| shown_answer(block, at, a_ink, page, window, cx)).flatten();
-	let right = block.verdict.filter(|verdict| *verdict != Verdict::Right).and_then(|_| {
+	let right = block.verdict.filter(|verdict| !matches!(*verdict, Verdict::Right | Verdict::Skipped)).and_then(|_| {
 		let right_el = if let Some(text) = &block.right_text {
 			tool_text(&format!("answered-{at}-right"), text, (Role::Talk, a_ink, false), page, window, cx)
 		} else if let Some(typed) = &block.typed_right {

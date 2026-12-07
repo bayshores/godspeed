@@ -86,7 +86,7 @@ fn relative_to_folder<'a>(path: &'a str, linked_folder: Option<&str>) -> &'a str
 	path
 }
 
-/// Formats a space's file list for both the lesson and Ask-page `read_space` tools: optional
+/// Formats a space's file list for both the lesson and workspace `read_space` tools: optional
 /// case-insensitive substring `name_filter`, every file's `id` printed on its line, and the
 /// `linked_folder` printed once at the top with paths inside it shown relative to that folder.
 pub fn format_space_files(files: &[Json], linked_folder: Option<&str>, name_filter: Option<&str>) -> String {

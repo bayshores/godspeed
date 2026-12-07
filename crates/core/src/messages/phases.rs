@@ -33,10 +33,10 @@ pub(super) fn refused_probe(details: &Json) -> bool {
 	details["ok"] == Json::Bool(false)
 }
 
-/// Where a session's phase fold starts: study and homework sessions have no probe and no plan to
-/// write, so they teach from their first message.
+/// Where a session's phase fold starts: study, legacy talk, and homework sessions have no probe
+/// and no plan to write, so they teach from their first message.
 pub fn first_phase(kind: Option<&str>) -> Phase3 {
-	if matches!(kind, Some("study" | "homework")) { Phase3::Teach } else { Phase3::Probe }
+	if matches!(kind, Some("study" | "talk" | "homework")) { Phase3::Teach } else { Phase3::Probe }
 }
 
 /// The current phase of a record. Probe becomes plan at the probe_done call's clean result, plan
@@ -90,6 +90,7 @@ mod tests {
 	#[test]
 	fn study_and_homework_start_in_teach() {
 		assert_eq!(first_phase(Some("study")), Phase3::Teach);
+		assert_eq!(first_phase(Some("talk")), Phase3::Teach);
 		assert_eq!(first_phase(Some("homework")), Phase3::Teach);
 		assert_eq!(first_phase(Some("practice")), Phase3::Probe);
 		assert_eq!(first_phase(None), Phase3::Probe);

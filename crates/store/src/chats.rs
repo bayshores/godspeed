@@ -5,9 +5,8 @@
 //! list's shape. The content writers stay silent, because every list-visible change they cause
 //! is already announced by turn-started and turn-settled.
 //!
-//! A record of kind "talk" is a quick chat from Study, not a lesson: the lesson
-//! list leaves it out. The Talk chat an older build kept (`chat_talk.json` and its folder) is the
-//! learner's: it is only read here, never written, made or deleted.
+//! The archived Talk chat an older build kept (`chat_talk.json` and its folder) is the learner's:
+//! it is only read here, never written, made, listed or deleted.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -19,10 +18,12 @@ use gs_base::locks::{LockKey, Locks};
 use gs_base::{fsx, ids, text, time};
 use gs_core::contracts::chat::{CURRENT_CHAT_VERSION, ChatKind, TALK_CHAT_ID};
 use gs_core::graph::ports::ChatListing;
+use gs_core::messages::lesson_markers::is_ui_only;
 use gs_core::records::newer_first;
-use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, is_cut_reply, summary_folds_throw};
+use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, is_cut_reply, question_ignorable, summary_folds_throw};
 use gs_core::messages::phases::{first_phase, phase_at3_lh};
-use gs_core::messages::role::Role;
+use gs_core::messages::role::{Role, is_custom};
+use gs_core::session::plan::has_plan;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_json::{Json, Obj, js_number, json, parse};
 use parking_lot::Mutex;
@@ -30,7 +31,6 @@ use parking_lot::Mutex;
 use crate::app_file::write_stamped;
 
 const UNTITLED: &str = "Untitled lesson";
-const UNTITLED_CHAT: &str = "Untitled chat";
 
 /// What a write to the old Talk chat answers.
 const TALK_KEPT: &str = "The Talk chat is kept as it was and can't be changed";
@@ -66,9 +66,9 @@ impl ChatStore {
 		Ok(self.chat_dir(id)?.with_extension("json"))
 	}
 
-	/// Starts a lesson, or with kind "talk" a free-talk chat. `kind` is absent for a teach lesson,
-	/// and `space_id` for "No space"; `file_ids` are the files a lesson on files works from, its
-	/// first file first. Returns the record as it landed on disk.
+	/// Starts a chat or lesson. `kind` is absent for a teach lesson, and `space_id` for "No
+	/// space"; `file_ids` are the files a lesson on files works from, its first file first.
+	/// Returns the record as it landed on disk.
 	pub fn create_chat(&self, title: &str, kind: Option<&str>, space_id: Option<&str>, deadline_id: Option<&str>, file_ids: &[String]) -> Result<Json, String> {
 		let title = text::trim(title);
 		let mut record = new_record(if title.is_empty() { UNTITLED } else { title }, &time::iso_now());
@@ -79,16 +79,6 @@ impl ChatStore {
 		}
 		if !file_ids.is_empty() {
 			record.insert("fileIds", file_ids.iter().map(String::as_str).map(Json::from).collect::<Vec<_>>());
-		}
-		self.write_new(record)
-	}
-
-	/// Starts a talk chat named `title` about `space_id` when the learner picked a space, in one write.
-	pub fn create_talk_chat(&self, title: &str, space_id: Option<&str>) -> Result<Json, String> {
-		let mut record = new_record(title, &time::iso_now());
-		record.insert("kind", ChatKind::Talk.name());
-		if let Some(space_id) = space_id.filter(|id| !id.is_empty()) {
-			record.insert("spaceId", space_id);
 		}
 		self.write_new(record)
 	}
@@ -149,26 +139,14 @@ impl ChatStore {
 		Some(format!("{}:{}", js_number(fsx::modified_ms(&meta)), meta.len()))
 	}
 
-	/// Every lesson's summary, newest activity first. A talk chat is not a lesson and never shows.
+	/// Every chat's summary, newest activity first. The archived read-only Talk chat is excluded.
 	pub fn list_chats(&self) -> Vec<Json> {
-		self.summaries_where(|summary| ChatKind::of(summary) != ChatKind::Talk)
-	}
-
-	/// The summaries of a space's lessons, newest activity first.
-	pub fn list_space_chats(&self, space_id: &str) -> Vec<Json> {
-		self.summaries_where(|summary| ChatKind::of(summary) != ChatKind::Talk && summary["spaceId"].as_str() == Some(space_id))
-	}
-
-	/// Every talk chat's summary (`{id, title, createdAt, updatedAt, kind, agent, model, answered}`), newest
-	/// activity first. The old Talk chat is not one.
-	pub fn list_talk_chats(&self) -> Vec<Json> {
-		self.summaries_where(|summary| ChatKind::of(summary) == ChatKind::Talk && !is_old_talk(summary["id"].str_or_empty()))
-	}
-
-	/// Every session's summary (lessons and talk chats together), newest activity first. The old
-	/// read-only Talk chat is excluded.
-	pub fn list_all_sessions(&self) -> Vec<Json> {
 		self.summaries_where(|summary| !is_old_talk(summary["id"].str_or_empty()))
+	}
+
+	/// The summaries of a space's chats, newest activity first.
+	pub fn list_space_chats(&self, space_id: &str) -> Vec<Json> {
+		self.summaries_where(|summary| !is_old_talk(summary["id"].str_or_empty()) && summary["spaceId"].as_str() == Some(space_id))
 	}
 
 	fn summaries_where(&self, keep: impl Fn(&Json) -> bool) -> Vec<Json> {
@@ -226,11 +204,11 @@ impl ChatStore {
 		self.update(id, |record| set_field(record, "tree", tree.clone())).map(drop)
 	}
 
-	/// A chat from the teacher's terminal in an older build, carried over as a talk chat: named
+	/// A chat from the teacher's terminal in an older build, carried over as a chat: named
 	/// `title`, last used `at`, with `fields` (`agentSession`, `terminalChat`) set on it.
 	pub fn import_talk_chat(&self, title: &str, at: &str, fields: &Json) -> Result<Json, String> {
 		let mut record = new_record(title, at);
-		record.insert("kind", ChatKind::Talk.name());
+		record.insert("kind", ChatKind::Chat.name());
 		for (key, value) in fields.as_obj().into_iter().flatten() {
 			record.insert(key.as_str(), value.clone());
 		}
@@ -287,13 +265,12 @@ impl ChatStore {
 		self.update(id, |record| append_once(record, "extractions", entry, "startedAt")).map(drop)
 	}
 
-	/// Renames a lesson or talk chat. Not conversation activity: `updatedAt` stays put. A blank
-	/// title becomes "Untitled lesson" (or "Untitled chat" for a talk chat).
+	/// Renames a chat. Not conversation activity: `updatedAt` stays put. A blank title becomes
+	/// "Untitled lesson".
 	pub fn rename_chat(&self, id: &str, title: &str) -> Result<Json, String> {
 		let title = text::trim(title);
 		let record = self.update(id, |record| {
-			let fallback = if ChatKind::of(record) == ChatKind::Talk { UNTITLED_CHAT } else { UNTITLED };
-			set_field(record, "title", if title.is_empty() { fallback } else { title });
+			set_field(record, "title", if title.is_empty() { UNTITLED } else { title });
 		})?;
 		self.events.emit(EventKind::ChatsChanged, json!({}));
 		Ok(record)
@@ -374,13 +351,10 @@ impl ChatStore {
 }
 
 /// The record's list summary: everything but the bulky parts, with the kind normalized and what
-/// the session picker shows folded from the messages; a talk chat's own (`talk_summary`).
+/// the session picker shows folded from the messages.
 /// Liveness is not here; the route adds it. None for a record whose messages the folds cannot
 /// read (Node's folds throw there, and the lesson stays out of the list rather than blanking it).
 fn summarize(id: &str, record: &Json) -> Option<Json> {
-	if ChatKind::of(record) == ChatKind::Talk {
-		return Some(talk_summary(record));
-	}
 	let messages = record["messages"].items();
 	let start = first_phase(record["kind"].as_str());
 	if summary_folds_throw(messages, start) {
@@ -391,25 +365,25 @@ fn summarize(id: &str, record: &Json) -> Option<Json> {
 	if summary.get("kind").is_none_or(Json::is_null) {
 		summary.insert("kind", ChatKind::Teach.name());
 	}
+	let answered = messages
+		.iter()
+		.rev()
+		.find(|m| !is_ui_only(m["customType"].as_str()))
+		.is_some_and(|m| Role::Assistant.is(m) && !is_cut_reply(m));
+	let has_plan = has_plan(record) || has_study_context(record) || record["deadlineId"].as_str().is_some_and(|s| !s.is_empty());
 	summary.insert("messageCount", messages.len());
 	summary.insert("phase", phase_at3_lh(messages, start).as_str());
-	summary.insert("pendingQuestion", dangling_question_of(messages).is_some());
+	summary.insert("pendingQuestion", dangling_question_of(messages).is_some() && !question_ignorable(record));
 	summary.insert("pendingProblem", active_problem_of(messages).is_some());
+	summary.insert("answered", answered);
+	summary.insert("hasPlan", has_plan);
 	Some(Json::Obj(summary))
 }
 
-/// A talk chat's list summary: its name, times, model and the agent it was picked on, space, the
-/// agent whose session holds it, and
-/// whether its newest reply ended whole, neither stopped nor failed (`answered`).
-fn talk_summary(record: &Json) -> Json {
-	let mut summary = Obj::new();
-	for key in ["id", "title", "createdAt", "updatedAt", "kind", "model", PICKED_ON, "spaceId"] {
-		summary.insert_present(key, record.get(key));
-	}
-	summary.insert("agent", record["agentSession"]["agent"].clone());
-	let reply = record["messages"].items().iter().rev().find(|message| Role::Assistant.is(message));
-	summary.insert("answered", reply.is_some_and(|reply| !is_cut_reply(reply)));
-	Json::Obj(summary)
+/// Whether `record` carries a `study-context` card (written by structured Study, Files, and
+/// deadline lesson flows, and absent from plain chats).
+fn has_study_context(record: &Json) -> bool {
+	record["messages"].items().iter().any(|m| is_custom(m, "study-context"))
 }
 
 /// Sets `key` on a record, keeping its place when it already has one.
@@ -615,34 +589,94 @@ mod tests {
 	}
 
 	#[test]
-	fn a_talk_chat_is_written_like_a_lesson_and_left_out_of_the_list() {
+	fn legacy_talk_chats_are_included_in_chat_lists_and_space_lists() {
 		let fx = Fixture::new();
-		let talk = fx.store.create_chat("What is due this week?", Some("talk"), None, None, &[]).unwrap();
+		let talk = fx.store.create_chat("What is due this week?", Some("talk"), Some("sp_1"), None, &[]).unwrap();
 		let id = talk["id"].as_str().unwrap();
 		assert_eq!(talk["kind"], json!("talk"));
 		fx.store.save_messages(id, &[json!({ "role": "user", "content": "What is due this week?" })]).unwrap();
 		assert_eq!(fx.store.get_chat(id).unwrap()["messages"].as_arr().map(Vec::len), Some(1));
-		assert!(fx.store.list_chats().is_empty(), "not a lesson");
+		assert_eq!(fx.store.list_chats().len(), 1);
+		assert_eq!(fx.store.list_space_chats("sp_1").len(), 1);
+		assert_eq!(fx.store.list_space_chats("sp_1")[0]["id"], json!(id));
 		assert!(fx.store.delete_chat(id));
 	}
 
 	#[test]
-	fn a_talk_chat_keeps_its_space_and_stays_out_of_that_spaces_lessons() {
+	fn summary_tracks_ignorable_questions_and_plan_presence() {
 		let fx = Fixture::new();
-		let talk = fx.store.create_talk_chat("What is due?", Some("sp_1")).unwrap();
-		assert_eq!(talk["spaceId"], json!("sp_1"));
-		assert_eq!(fx.store.list_talk_chats()[0]["spaceId"], json!("sp_1"));
-		assert!(fx.store.list_space_chats("sp_1").is_empty(), "a chat is not one of the space's lessons");
-		let none = fx.store.create_talk_chat("Hi", Some("")).unwrap();
-		assert!(none["spaceId"].is_null(), "an empty id is No space");
+		let chat = fx.store.create_chat("Bayes", Some(ChatKind::Chat.name()), Some("sp_1"), None, &[]).unwrap();
+		let id = chat["id"].as_str().unwrap();
+		let quiz = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "question": "?" } }] });
+
+		// Plain chat with a dangling quiz: ignorable, so pendingQuestion is false and hasPlan is false.
+		fx.store.save_messages(id, std::slice::from_ref(&quiz)).unwrap();
+		let s = fx.store.chat_summary(id).unwrap();
+		assert_eq!((s["pendingQuestion"].as_bool(), s["hasPlan"].as_bool()), (Some(false), Some(false)));
+
+		// Adding a plan tree makes the quiz non-ignorable and sets hasPlan true.
+		fx.store.save_tree(id, &json!({ "nodes": [{ "id": "n1", "title": "Bayes" }], "edges": [] })).unwrap();
+		let s = fx.store.chat_summary(id).unwrap();
+		assert_eq!((s["pendingQuestion"].as_bool(), s["hasPlan"].as_bool()), (Some(true), Some(true)));
+
+		// Succeeded plan_init also sets hasPlan true even with an empty tree field.
+		let by_init = fx.store.create_chat("Limits", Some(ChatKind::Chat.name()), Some(""), None, &[]).unwrap();
+		assert!(by_init["spaceId"].is_null(), "an empty id is No space");
+		let init_id = by_init["id"].as_str().unwrap();
+		fx.store
+			.save_messages(
+				init_id,
+				&[json!({ "role": "toolResult", "toolCallId": "p1", "toolName": "plan_init", "details": { "ok": true } })],
+			)
+			.unwrap();
+		assert_eq!(fx.store.chat_summary(init_id).unwrap()["hasPlan"], json!(true));
 	}
 
 	#[test]
-	fn a_talk_chat_is_answered_when_its_newest_reply_ended_whole() {
+	fn summary_marks_structured_lessons_with_has_plan_from_turn_one() {
 		let fx = Fixture::new();
-		let talk = fx.store.create_talk_chat("What is due?", None).unwrap();
-		let id = talk["id"].as_str().unwrap();
-		let answered = || fx.store.list_talk_chats()[0]["answered"].clone();
+		// A plain chat with only a space-context card stays hasPlan: false.
+		let plain = fx.store.create_chat("Quick question", Some(ChatKind::Chat.name()), Some("sp_1"), None, &[]).unwrap();
+		let plain_id = plain["id"].as_str().unwrap();
+		fx.store
+			.save_messages(
+				plain_id,
+				&[
+					json!({ "role": "custom", "customType": "space-context", "content": "[Space]", "display": false }),
+					json!({ "role": "user", "content": "What is due?" }),
+				],
+			)
+			.unwrap();
+		assert_eq!(fx.store.chat_summary(plain_id).unwrap()["hasPlan"], json!(false));
+
+		// A topicless Study lesson carries study-context before plan_init runs and has hasPlan: true.
+		let topicless = fx.store.create_chat("Sets", Some(ChatKind::Chat.name()), Some("sp_1"), None, &[]).unwrap();
+		let topicless_id = topicless["id"].as_str().unwrap();
+		fx.store
+			.save_messages(
+				topicless_id,
+				&[json!({
+					"role": "custom",
+					"customType": "study-context",
+					"content": gs_core::study::study::no_topics_text("Sets", &[]),
+					"display": false
+				})],
+			)
+			.unwrap();
+		assert_eq!(fx.store.chat_summary(topicless_id).unwrap()["hasPlan"], json!(true));
+
+		// A deadline-linked Study lesson has hasPlan: true even with no messages yet.
+		let deadline = fx.store.create_chat("Midterm", Some(ChatKind::Chat.name()), Some("sp_1"), Some("ddl_1"), &[]).unwrap();
+		let deadline_id = deadline["id"].as_str().unwrap();
+		assert_eq!(fx.store.chat_summary(deadline_id).unwrap()["hasPlan"], json!(true));
+	}
+
+	#[test]
+	fn a_chat_is_answered_when_its_newest_non_ui_only_message_is_a_whole_reply() {
+		let fx = Fixture::new();
+		let chat = fx.store.create_chat("What is due?", Some(ChatKind::Chat.name()), None, None, &[]).unwrap();
+		let id = chat["id"].as_str().unwrap();
+		let answered = || fx.store.list_chats()[0]["answered"].clone();
 		let asked = json!({ "role": "user", "content": "What is due?" });
 		fx.store.save_messages(id, std::slice::from_ref(&asked)).unwrap();
 		assert_eq!(answered(), json!(false), "nothing is answered yet");
@@ -650,6 +684,18 @@ mod tests {
 			fx.store.save_messages(id, &[asked.clone(), json!({ "role": "assistant", "content": [], "stopReason": stop })]).unwrap();
 			assert_eq!(answered(), json!(whole), "{stop}");
 		}
+		// Trailing UI-only markers (such as review) do not clear answered.
+		fx.store
+			.save_messages(
+				id,
+				&[
+					asked,
+					json!({ "role": "assistant", "content": [], "stopReason": "stop" }),
+					json!({ "role": "custom", "customType": "review", "content": "", "details": {} }),
+				],
+			)
+			.unwrap();
+		assert_eq!(answered(), json!(true));
 	}
 
 	#[test]
@@ -712,7 +758,7 @@ mod tests {
 		fsx::write_text_atomic(&fx.file("not valid"), "x").unwrap();
 		let list = fx.store.list_chats();
 		assert_eq!(list.iter().map(|s| s["id"].as_str().unwrap()).collect::<Vec<_>>(), ["chat_b", "chat_a"]);
-		let tail = ["messageCount", "phase", "pendingQuestion", "pendingProblem"];
+		let tail = ["messageCount", "phase", "pendingQuestion", "pendingProblem", "answered", "hasPlan"];
 		assert_eq!(keys(&list[1]), ["id", "title", "createdAt", "updatedAt", "version", "kind"].into_iter().chain(tail).collect::<Vec<_>>());
 		assert_eq!(keys(&list[0]), ["id", "title", "createdAt", "updatedAt", "version", "kind"].into_iter().chain(tail).collect::<Vec<_>>());
 		assert_eq!((list[0]["kind"].as_str(), list[0]["messageCount"].as_i64(), list[0]["pendingQuestion"].as_bool(), list[0]["pendingProblem"].as_bool()), (Some("teach"), Some(1), Some(false), Some(false)));
@@ -770,30 +816,30 @@ mod tests {
 	}
 
 	#[test]
-	fn list_all_sessions_combines_lessons_and_talk_chats_and_excludes_archived_talk() {
+	fn list_chats_combines_lessons_and_chats_and_excludes_archived_talk() {
 		let fx = Fixture::new();
 		fx.seed(old("chat_lesson", "2026-01-02T00:00:00.000Z"));
-		let talk = fx.store.create_talk_chat("Quick question", Some("sp_1")).unwrap();
-		let talk_id = talk["id"].as_str().unwrap().to_owned();
+		let chat = fx.store.create_chat("Quick question", Some("talk"), Some("sp_1"), None, &[]).unwrap();
+		let chat_id = chat["id"].as_str().unwrap().to_owned();
 		fsx::write_text_atomic(&fx.file("chat_talk"), r#"{"id":"chat_talk","title":"Talk","createdAt":"x","updatedAt":"2099-02-01T00:00:00.000Z","kind":"talk","messages":[]}"#).unwrap();
 
-		let all = fx.store.list_all_sessions();
+		let all = fx.store.list_chats();
 		let ids: Vec<&str> = all.iter().filter_map(|s| s["id"].as_str()).collect();
-		assert_eq!(ids, [talk_id.as_str(), "chat_lesson"]);
+		assert_eq!(ids, [chat_id.as_str(), "chat_lesson"]);
 		assert_eq!(all[0]["kind"], json!("talk"));
+		assert_eq!(all[0]["phase"], json!("teach"));
 		assert_eq!(all[0]["spaceId"], json!("sp_1"));
 		assert_eq!(all[1]["kind"], json!("teach"));
 
-		// Talk chats support rename (with "Untitled chat" fallback), space move, and delete,
-		// while archived chat_talk stays protected.
-		fx.store.rename_chat(&talk_id, "Renamed talk").unwrap();
-		assert_eq!(fx.store.get_chat(&talk_id).unwrap()["title"], json!("Renamed talk"));
-		fx.store.rename_chat(&talk_id, "   ").unwrap();
-		assert_eq!(fx.store.get_chat(&talk_id).unwrap()["title"], json!("Untitled chat"));
-		fx.store.set_chat_space(&talk_id, None).unwrap();
-		assert!(fx.store.get_chat(&talk_id).unwrap()["spaceId"].is_null());
-		assert!(fx.store.delete_chat(&talk_id));
-		assert!(fx.store.get_chat(&talk_id).is_none());
+		// Chats support rename, space move, and delete, while archived chat_talk stays protected.
+		fx.store.rename_chat(&chat_id, "Renamed chat").unwrap();
+		assert_eq!(fx.store.get_chat(&chat_id).unwrap()["title"], json!("Renamed chat"));
+		fx.store.rename_chat(&chat_id, "   ").unwrap();
+		assert_eq!(fx.store.get_chat(&chat_id).unwrap()["title"], json!("Untitled lesson"));
+		fx.store.set_chat_space(&chat_id, None).unwrap();
+		assert!(fx.store.get_chat(&chat_id).unwrap()["spaceId"].is_null());
+		assert!(fx.store.delete_chat(&chat_id));
+		assert!(fx.store.get_chat(&chat_id).is_none());
 		assert!(fx.store.rename_chat("chat_talk", "No").is_err());
 		assert!(!fx.store.delete_chat("chat_talk"));
 	}

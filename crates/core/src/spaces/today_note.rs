@@ -51,11 +51,6 @@ pub fn wall_clock(ms: i64) -> WallClock {
 	WallClock { day: format!("{}-{:02}-{:02}", z.year(), z.month(), z.day()), time: format!("{:02}:{:02}:{:02}", z.hour(), z.minute(), z.second()) }
 }
 
-/// `wall_clock` of an ISO time, or `new Date(iso)`'s "Invalid time value" when it isn't one.
-pub(crate) fn wall_clock_of_iso(iso: &str) -> Result<WallClock, String> {
-	time::parse_date(iso).map(wall_clock).ok_or_else(|| "Invalid time value".to_owned())
-}
-
 /// "Pacific Time" for America/Los_Angeles; the IANA name when Intl has none.
 pub fn time_zone_label() -> String {
 	let zone = time::tz_name();
@@ -169,9 +164,10 @@ fn covers_line(deadline: &Json, names: &HashMap<&str, &str>) -> Option<String> {
 	Some(format!("  Covers: {}, and {} more", shown.join(", "), files.len() - shown.len()))
 }
 
-/// The note's full text. `space` is the lesson's space as `{ deadlines, files, hinted? }` (None =
-/// no space): files have `id`, `name`, `addedAt?` and `kind?`; hinted problems `statement` and
-/// `at`.
+/// The note's full text. `space` is the lesson's space as `{ deadlines, files, hinted?,
+/// nearUnfinished? }` (None = no space): files have `id`, `name`, `addedAt?` and `kind?`; hinted
+/// problems `statement` and `at`; near unfinished entries `deadlineName`, `when` and
+/// `lessonTitle`.
 pub fn today_note_text(now_ms: i64, space: Option<&Json>) -> String {
 	let clock = wall_clock(now_ms);
 	let year = clock.day.split('-').next().unwrap_or("");
@@ -182,8 +178,9 @@ pub fn today_note_text(now_ms: i64, space: Option<&Json>) -> String {
 	open.sort_by(|a, b| compare_deadlines(a, b));
 	let fresh = new_files_part(list("files"), now_ms);
 	let hinted = hinted_part(list("hinted"), now_ms);
+	let near = near_unfinished_part(list("nearUnfinished"));
 	if open.is_empty() {
-		return [Some(head), fresh, hinted].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+		return [Some(head), fresh, hinted, near].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
 	}
 
 	let now_stamp = format!("{}T{}", clock.day, clock.time);
@@ -219,7 +216,28 @@ pub fn today_note_text(now_ms: i64, space: Option<&Json>) -> String {
 		lines.push(String::new());
 		lines.push(hinted);
 	}
+	if let Some(near) = near {
+		lines.push(String::new());
+		lines.push(near);
+	}
 	lines.join("\n")
+}
+
+/// Near deadlines that already have an unfinished study or homework session; None when none.
+fn near_unfinished_part(items: &[Json]) -> Option<String> {
+	let lines: Vec<String> = items
+		.iter()
+		.filter_map(|item| {
+			let deadline = text::trim(item["deadlineName"].str_or_empty());
+			let when = text::trim(item["when"].str_or_empty());
+			let lesson = text::trim(item["lessonTitle"].str_or_empty());
+			if deadline.is_empty() || when.is_empty() || lesson.is_empty() {
+				return None;
+			}
+			Some(format!("Near deadline with an unfinished session: {deadline} (due {when}) has unfinished session \"{lesson}\"."))
+		})
+		.collect();
+	(!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// The practice problems the learner needed hints on lately, newest first; None when none.
@@ -349,6 +367,33 @@ mod tests {
 	fn the_wall_clock_follows_the_time_zone() {
 		let clock = wall_clock(NOON);
 		assert_eq!(local_day(NOON), clock.day);
-		assert_eq!(wall_clock_of_iso("nope"), Err("Invalid time value".to_owned()));
+	}
+
+	#[test]
+	fn near_unfinished_renders_one_plain_line_per_item() {
+		let now = time::parse_date("2026-10-30T12:00:00-07:00").unwrap();
+		let space = json!({
+			"deadlines": [{ "id": "d1", "name": "Midterm 1", "kind": "exam", "date": "2026-11-01", "fileIds": [] }],
+			"files": [],
+			"nearUnfinished": [
+				{ "deadlineName": "Midterm 1", "when": "Sun Nov 1", "lessonTitle": "Study: Eigenvalues" },
+				{ "deadlineName": "HW 4", "when": "Sat Oct 31 11:59 PM", "lessonTitle": "HW 4" },
+			],
+		});
+		let note = today_note_text(now, Some(&space));
+		assert!(note.ends_with(
+			"\n\nNear deadline with an unfinished session: Midterm 1 (due Sun Nov 1) has unfinished session \"Study: Eigenvalues\".\nNear deadline with an unfinished session: HW 4 (due Sat Oct 31 11:59 PM) has unfinished session \"HW 4\"."
+		), "{note}");
+
+		let no_open = json!({
+			"deadlines": [],
+			"files": [],
+			"nearUnfinished": [{ "deadlineName": "Quiz 2", "when": "Sat Oct 31", "lessonTitle": "Quiz 2 prep" }],
+		});
+		let head = today_note_text(now, None);
+		assert_eq!(
+			today_note_text(now, Some(&no_open)),
+			format!("{head}\n\nNear deadline with an unfinished session: Quiz 2 (due Sat Oct 31) has unfinished session \"Quiz 2 prep\".")
+		);
 	}
 }

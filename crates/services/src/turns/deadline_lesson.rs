@@ -1,6 +1,6 @@
 //! A deadline's lesson as its keys start it (use-lesson-start.ts): Study continues its unfinished
 //! Study session, else starts one on its topics; Work on continues its latest homework session,
-//! else starts one. start_lesson runs it for the agent.
+//! else starts one.
 
 use std::sync::Arc;
 
@@ -74,7 +74,7 @@ pub(super) fn keep_going_at_stop(app: &App, chat_id: &str) {
 	let Some(record) = app.stores.chats.get_chat(chat_id) else { return };
 	let Some(stop) = lesson_stop(record["messages"].items(), None, None).filter(|s| !s["keptGoing"].truthy()) else { return };
 	if let Err(err) = keep_going(app, chat_id, stop["stopOf"].str_or_empty()) {
-		eprintln!("[start_lesson] keep going at {chat_id}'s stop failed: {err}");
+		eprintln!("[deadline_lesson] keep going at {chat_id}'s stop failed: {err}");
 	}
 }
 

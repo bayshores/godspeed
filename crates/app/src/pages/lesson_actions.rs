@@ -397,7 +397,7 @@ impl LessonPage {
 				correct: a.verdict.and_then(|v| match v {
 					Verdict::Right => Some(true),
 					Verdict::Partial | Verdict::Wrong => Some(false),
-					Verdict::DidntKnow => None,
+					Verdict::DidntKnow | Verdict::Skipped => None,
 				}),
 			}),
 			_ => None,

@@ -1,8 +1,6 @@
 //! Quiet: a near-black window with one rounded panel inset in it, a sidebar on the window's own
 //! tone, no lines anywhere.
 
-mod ask;
-mod ask_dialogs;
 mod ask_setup;
 mod cheat_sheet;
 mod deadline_detail;
@@ -28,8 +26,7 @@ use crate::look::ActiveLook as _;
 
 #[cfg(target_os = "macos")]
 pub(crate) use self::frame::traffic_lights;
-pub(crate) use self::ask::ask;
-pub(crate) use self::ask_dialogs::study_modals;
+pub(crate) use self::ask_setup::setup_foot;
 pub(crate) use self::cheat_sheet::cheat_sheet;
 pub(crate) use self::deadline_detail::{DeadlineDetailModel, deadline_detail};
 pub(crate) use self::frame::frame;

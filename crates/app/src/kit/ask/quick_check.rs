@@ -189,7 +189,7 @@ fn quick_check_foot(model: &AskModel, pos: usize, total: usize, multi: bool, cx:
 			Verdict::Right => (tokens.status.right, tokens.status.right_wash),
 			Verdict::Partial => (tokens.status.soon, tokens.surface.page),
 			Verdict::Wrong => (tokens.status.wrong, tokens.status.wrong_wash),
-			Verdict::DidntKnow => (tokens.text.two, tokens.surface.page),
+			Verdict::DidntKnow | Verdict::Skipped => (tokens.text.two, tokens.surface.page),
 		};
 		let badge = div()
 			.h(tokens.size.chip)

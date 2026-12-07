@@ -74,7 +74,7 @@
 					"maximum": 200
 				},
 				"space_id": {
-					"description": "The space id from list_spaces, or \"none\" for lessons without a space (the default).",
+					"description": "Defaults to this chat's space when omitted, or \"none\" for No space; pass space_id for another space.",
 					"type": "string"
 				}
 			}
@@ -104,7 +104,7 @@
 					"description": "The notes."
 				},
 				"space_id": {
-					"description": "The space id from list_spaces, or \"none\" for lessons without a space (the default).",
+					"description": "Defaults to this chat's space when omitted, or \"none\" for No space; pass space_id for another space.",
 					"type": "string"
 				}
 			},
@@ -123,7 +123,7 @@
 	{
 		"name": "remember",
 		"title": "Remember a note",
-		"description": "Save a short note about the learner. Every agent connecting to godspeed later sees it under \"Where you left off\", in any folder. Save what the learner tells you outside lessons that matters next time: an exam that's over, what they plan to study next, how they like to learn. One fact per note, max 200 characters. Never passwords or private details. Learner can see and delete notes in Settings → Connection.",
+		"description": "Save a short note about the learner so later sessions remember it. Save facts the learner shares that matter next time: an exam that is over, what they plan to study next, or how they like to learn. One fact per note, max 200 characters. Never passwords or private details. The learner can see and delete notes in Settings → Connection.",
 		"inputSchema": {
 			"type": "object",
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -153,7 +153,7 @@
 	{
 		"name": "forget",
 		"title": "Forget a note",
-		"description": "Delete a saved note by note_id (from \"Where you left off\" or remember). Use when a note is out of date or the learner asks.",
+		"description": "Delete a saved note by note_id (from remember or saved notes). Use when a note is out of date or the learner asks.",
 		"inputSchema": {
 			"type": "object",
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -240,7 +240,8 @@
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
 			"properties": {
 				"space_id": {
-					"type": "string"
+					"type": "string",
+					"description": "Defaults to this chat's space when omitted; pass space_id for another space or in No space."
 				},
 				"files": {
 					"description": "List every file with its id (needed for file_ids). Pass name to filter a large space. Default false.",
@@ -250,10 +251,7 @@
 					"description": "Filter listed files to those whose name contains this text (case ignored). Implies files: true.",
 					"type": "string"
 				}
-			},
-			"required": [
-				"space_id"
-			]
+			}
 		},
 		"annotations": {
 			"readOnlyHint": true,
@@ -271,7 +269,8 @@
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
 			"properties": {
 				"space_id": {
-					"type": "string"
+					"type": "string",
+					"description": "Defaults to this chat's space when omitted; pass space_id for another space or in No space."
 				},
 				"query": {
 					"type": "string",
@@ -286,7 +285,6 @@
 				}
 			},
 			"required": [
-				"space_id",
 				"query"
 			]
 		},
@@ -306,7 +304,8 @@
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
 			"properties": {
 				"space_id": {
-					"type": "string"
+					"type": "string",
+					"description": "Defaults to this chat's space when omitted; pass space_id for another space or in No space."
 				},
 				"passage_id": {
 					"description": "A passage id from search_space_files (or a previous/next id).",
@@ -320,10 +319,7 @@
 					"description": "With file_id: the place, e.g. \"p. 12\", \"slide 4\", \"section 3\", \"12:30\" or \"lines 40\".",
 					"type": "string"
 				}
-			},
-			"required": [
-				"space_id"
-			]
+			}
 		},
 		"annotations": {
 			"readOnlyHint": true,
@@ -466,7 +462,8 @@
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
 			"properties": {
 				"space_id": {
-					"type": "string"
+					"type": "string",
+					"description": "Defaults to this chat's space when omitted; pass space_id for another space or in No space."
 				},
 				"name": {
 					"type": "string",
@@ -573,9 +570,36 @@
 				"closed": {
 					"type": "boolean"
 				}
+			}
+		},
+		"annotations": {
+			"readOnlyHint": false,
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "set_space_note",
+		"title": "Set a space's cover note",
+		"description": "Replace the note on a space's cover page: two short sentences to the learner about where they stand in this space and what's next. At most 280 characters. Write it when you finish a topic or the learner wraps up; skip it when nothing changed.",
+		"inputSchema": {
+			"type": "object",
+			"$schema": "https://json-schema.org/draft/2020-12/schema",
+			"properties": {
+				"space_id": {
+					"type": "string",
+					"description": "Defaults to this chat's space when omitted; pass space_id for another space or in No space."
+				},
+				"text": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 280,
+					"description": "Two short sentences in plain words, to the learner."
+				}
 			},
 			"required": [
-				"space_id"
+				"text"
 			]
 		},
 		"annotations": {
@@ -594,7 +618,8 @@
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
 			"properties": {
 				"space_id": {
-					"type": "string"
+					"type": "string",
+					"description": "Defaults to this chat's space when omitted; pass space_id for another space or in No space."
 				},
 				"path": {
 					"type": "string",
@@ -622,7 +647,6 @@
 				}
 			},
 			"required": [
-				"space_id",
 				"kind"
 			]
 		},
@@ -642,7 +666,8 @@
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
 			"properties": {
 				"space_id": {
-					"type": "string"
+					"type": "string",
+					"description": "Defaults to this chat's space when omitted; pass space_id for another space or in No space."
 				},
 				"file_ids": {
 					"minItems": 1,
@@ -662,7 +687,6 @@
 				}
 			},
 			"required": [
-				"space_id",
 				"file_ids",
 				"kind"
 			]
@@ -683,7 +707,8 @@
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
 			"properties": {
 				"space_id": {
-					"type": "string"
+					"type": "string",
+					"description": "Defaults to this chat's space when omitted; pass space_id for another space or in No space."
 				},
 				"deadlines": {
 					"minItems": 1,
@@ -755,7 +780,6 @@
 				}
 			},
 			"required": [
-				"space_id",
 				"deadlines"
 			]
 		},
@@ -775,7 +799,8 @@
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
 			"properties": {
 				"space_id": {
-					"type": "string"
+					"type": "string",
+					"description": "Defaults to this chat's space when omitted; pass space_id for another space or in No space."
 				},
 				"deadline_id": {
 					"type": "string"
@@ -850,7 +875,6 @@
 				}
 			},
 			"required": [
-				"space_id",
 				"deadline_id"
 			]
 		},
@@ -870,14 +894,14 @@
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
 			"properties": {
 				"space_id": {
-					"type": "string"
+					"type": "string",
+					"description": "Defaults to this chat's space when omitted; pass space_id for another space or in No space."
 				},
 				"deadline_id": {
 					"type": "string"
 				}
 			},
 			"required": [
-				"space_id",
 				"deadline_id"
 			]
 		},
@@ -897,7 +921,8 @@
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
 			"properties": {
 				"space_id": {
-					"type": "string"
+					"type": "string",
+					"description": "Defaults to this chat's space when omitted; pass space_id for another space or in No space."
 				},
 				"path": {
 					"type": "string",
@@ -905,7 +930,6 @@
 				}
 			},
 			"required": [
-				"space_id",
 				"path"
 			]
 		},
@@ -913,74 +937,6 @@
 			"readOnlyHint": false,
 			"destructiveHint": false,
 			"idempotentHint": true,
-			"openWorldHint": false
-		}
-	},
-	{
-		"name": "ask_deadline_date",
-		"title": "Ask for a deadline's date",
-		"description": "Before a lesson for something dated with no deadline yet. godspeed shows a key under your reply that sends \"Skip, start the lesson\". Write your one question as your last words and end your turn.",
-		"inputSchema": {
-			"type": "object",
-			"$schema": "https://json-schema.org/draft/2020-12/schema",
-			"properties": {
-				"name": {
-					"type": "string",
-					"minLength": 1,
-					"description": "What is dated, as the space names it, e.g. \"Exam 3\"."
-				}
-			},
-			"required": [
-				"name"
-			]
-		},
-		"annotations": {
-			"readOnlyHint": true,
-			"destructiveHint": false,
-			"idempotentHint": true,
-			"openWorldHint": false
-		}
-	},
-	{
-		"name": "start_lesson",
-		"title": "Start or continue a lesson",
-		"description": "Start or continue a study session in godspeed taught by you. topic: a new session; it becomes the learner's first message and the lesson's title in their top bar, so plain words, never file ids, paths or quoted file names; a path topic's name studies that topic. deadline_id alone: what the deadline's Study key does (continues the unfinished session for it the learner last worked in, else starts one on its topics); with homework: true, its Work on key (continues its latest homework session, else starts one). topic with deadline_id: a new session for that deadline that is not its Study session. topic alone, while a deadline of its space due within 2 days has an unfinished session: sent back once, naming it. file_ids: a lesson on these files (a test with its key, a chapter); with topic, topic names a new lesson, else the first file names it; ids from read_space with name or files: true. With space_id the lesson belongs to that space: opens with the space's card, its facts go to that space's graph. The learner follows it in the godspeed window. A topic for something dated with no deadline yet: ask_deadline_date first.",
-		"inputSchema": {
-			"type": "object",
-			"$schema": "https://json-schema.org/draft/2020-12/schema",
-			"properties": {
-				"topic": {
-					"type": "string",
-					"minLength": 1,
-					"description": "What the learner wants to study, in their words."
-				},
-				"space_id": {
-					"description": "The space id from list_spaces, or \"none\" for lessons without a space (the default).",
-					"type": "string"
-				},
-				"deadline_id": {
-					"type": "string",
-					"description": "A deadline's id from read_space. Alone: its Study key. With topic or file_ids: the new session is for that deadline."
-				},
-				"file_ids": {
-					"minItems": 1,
-					"maxItems": 8,
-					"type": "array",
-					"items": {
-						"type": "string"
-					},
-					"description": "Space file ids, first file first (it holds the problem list, and names a new lesson unless topic is given). 1 to 8."
-				},
-				"homework": {
-					"type": "boolean",
-					"description": "With deadline_id: true only when the learner asks to do its problems (\"work on HW6\"). Studying, learning or reviewing it (\"continue my HW6 study\") leaves it out."
-				}
-			}
-		},
-		"annotations": {
-			"readOnlyHint": false,
-			"destructiveHint": false,
-			"idempotentHint": false,
 			"openWorldHint": false
 		}
 	},
@@ -1008,7 +964,7 @@
 				},
 				"space_id": {
 					"type": "string",
-					"description": "With progress, files, deadlines or graph: the space id from list_spaces, or \"none\" for no space (not for files or deadlines)."
+					"description": "With progress, files, deadlines or graph: defaults to this chat's space when omitted; pass a space_id from list_spaces or \"none\" for no space (not for files or deadlines)."
 				},
 				"deadline_id": {
 					"type": "string",
@@ -1039,12 +995,10 @@
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
 			"properties": {
 				"space_id": {
-					"type": "string"
+					"type": "string",
+					"description": "Defaults to this chat's space when omitted; pass space_id for another space or in No space."
 				}
-			},
-			"required": [
-				"space_id"
-			]
+			}
 		},
 		"annotations": {
 			"readOnlyHint": false,
@@ -1100,7 +1054,8 @@
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
 			"properties": {
 				"space_id": {
-					"type": "string"
+					"type": "string",
+					"description": "Defaults to this chat's space when omitted; pass space_id for another space or in No space."
 				},
 				"topic_id": {
 					"type": "string",
@@ -1180,7 +1135,6 @@
 				}
 			},
 			"required": [
-				"space_id",
 				"topic_id"
 			]
 		},
@@ -1194,7 +1148,7 @@
 	{
 		"name": "propose_plan",
 		"title": "Propose a workspace plan",
-		"description": "Pause and show the learner an interactive Plan Card before running a multi-step workspace update, batch change, or token-heavy task. Lists checkable items and honest weight/scope. Learner can approve all or selected items, ask to do it differently with a note, or cancel. Read lightly first (read_space) so the plan names real files and deadlines. Skip for read-only lookups or a single explicit edit the learner directly asked for.",
+		"description": "Pause and show the learner an interactive Plan Card before running a multi-step workspace update, batch change, or token-heavy task. Lists checkable items and honest weight/scope. The learner can approve all or selected items, ask to do it differently with a note, or cancel. After your opening words to the learner, read lightly (read_space) so the plan names real files and deadlines. Skip for read-only lookups or a single explicit edit the learner directly asked for.",
 		"inputSchema": {
 			"type": "object",
 			"$schema": "https://json-schema.org/draft/2020-12/schema",

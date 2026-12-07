@@ -311,7 +311,7 @@ mod tests {
 		let posed = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "h1", "name": "problem", "arguments": { "number": "1", "statement": "s" } }], "timestamp": clock::now_ms() - 26 * 60_000 });
 		let result = json!({ "role": "toolResult", "toolCallId": "h1", "toolName": "problem", "details": null, "isError": false, "timestamp": clock::now_ms() - 26 * 60_000 });
 		let worked: Vec<Json> = (0..6).map(|i| learner_at(22 - 4 * i)).collect();
-		let PlanContext { chat_id, chat_store } = record([vec![posed, result], worked, then.into_iter().collect()].concat());
+		let PlanContext { chat_id, chat_store, .. } = record([vec![posed, result], worked, then.into_iter().collect()].concat());
 		let homework = Arc::new(Deadline(Mutex::new(problems.as_arr().unwrap().clone())));
 		let ctx = HomeworkToolContext { chat_id, chat_store, homework, jobs: None, side: LessonSide::default(), pages: FakePages::new(Err(String::new())) };
 		let tool = homework_tools(&ctx, None).into_iter().find(|t| t.name() == "conclude").unwrap();

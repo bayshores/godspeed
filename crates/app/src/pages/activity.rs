@@ -67,12 +67,19 @@ pub(crate) enum ActivityRow {
 	Replied,
 }
 
+/// A failed `ask_teacher` prompt remembered with its target space so Try again preserves scope.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct UnsentAsk {
+	pub(crate) line: SharedString,
+	pub(crate) space_id: Option<SharedString>,
+}
+
 /// Live 4-section data drawn inside Activity (`You asked`, `Running in the background`, `Recent`,
 /// `Graph costs`).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ActivityPanelModel {
 	pub(crate) asked_rows: Vec<AskedRow>,
-	pub(crate) asked_unsent: Vec<SharedString>,
+	pub(crate) asked_unsent: Vec<UnsentAsk>,
 	pub(crate) round_chat_id: Option<SharedString>,
 	pub(crate) round_rows: Vec<TimelineRow>,
 	pub(crate) stopping_talks: HashSet<SharedString>,

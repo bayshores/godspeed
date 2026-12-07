@@ -4,30 +4,27 @@
 use std::ops::Range;
 
 use gpui_kit::SharedString;
-use gs_core::contracts::chat::ChatKind;
 use gs_json::Json;
 
 use crate::derive::progress::day_word;
 use crate::records::spaces::Space;
 
-/// One session's summary (lesson or quick talk chat) as `list_all_sessions()` sends it.
+/// One session's summary as `list_chats()` sends it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LessonSummary {
 	pub(crate) id: SharedString,
 	pub(crate) title: SharedString,
 	pub(crate) space_id: Option<SharedString>,
 	pub(crate) updated_at: SharedString,
-	pub(crate) is_talk: bool,
 }
 
 impl LessonSummary {
 	pub(crate) fn from_summary(summary: &Json) -> Option<LessonSummary> {
 		let id = summary["id"].as_str().filter(|id| !id.is_empty())?;
-		let is_talk = ChatKind::of(summary) == ChatKind::Talk;
 		let title = summary["title"].as_str().unwrap_or("Untitled");
 		let space_id = summary["spaceId"].as_str().filter(|id| !id.is_empty()).map(SharedString::from);
 		let updated_at = summary["updatedAt"].as_str().or_else(|| summary["createdAt"].as_str()).unwrap_or_default();
-		Some(LessonSummary { id: id.to_owned().into(), title: title.to_owned().into(), space_id, updated_at: updated_at.to_owned().into(), is_talk })
+		Some(LessonSummary { id: id.to_owned().into(), title: title.to_owned().into(), space_id, updated_at: updated_at.to_owned().into() })
 	}
 }
 
@@ -39,7 +36,6 @@ pub(crate) struct MatchedLesson {
 	pub(crate) title: SharedString,
 	pub(crate) highlights: Vec<Range<usize>>,
 	pub(crate) day_tip: SharedString,
-	pub(crate) is_talk: bool,
 }
 
 /// Matching lessons grouped under their space's head (color square and name, or "No space").
@@ -140,7 +136,6 @@ pub(crate) fn search_groups(lessons: &[LessonSummary], spaces: &[Space], query: 
 			title: lesson.title.clone(),
 			highlights: match_ranges(query, &lesson.title),
 			day_tip: day_word(&lesson.updated_at, now_ms).into(),
-			is_talk: lesson.is_talk,
 		};
 		if let Some(group) = groups.iter_mut().find(|group| group.space_id == lesson.space_id) {
 			group.lessons.push(matched);
@@ -165,7 +160,7 @@ mod tests {
 	use super::*;
 
 	fn sample(id: &str, title: &str, space: Option<&str>) -> LessonSummary {
-		LessonSummary { id: id.to_owned().into(), title: title.to_owned().into(), space_id: space.map(|s| s.to_owned().into()), updated_at: "2026-11-28T12:00:00Z".into(), is_talk: false }
+		LessonSummary { id: id.to_owned().into(), title: title.to_owned().into(), space_id: space.map(|s| s.to_owned().into()), updated_at: "2026-11-28T12:00:00Z".into() }
 	}
 
 	#[test]

@@ -22,7 +22,7 @@ const TOP_BAR_EXACT = new Set<string>([
 
 /** Every lit-tab crumb/trigger function that must style its key with `.on_lit(...)` and never `.fill(...)`. */
 const REQUIRED_ON_LIT = new Map<string, readonly string[]>([
-	["crates/app/src/look/quiet/lesson_head.rs", ["session_bar_crumb", "talk_more"]],
+	["crates/app/src/look/quiet/lesson_head.rs", ["session_bar_crumb"]],
 	["crates/app/src/kit/lesson/more.rs", ["lesson_more"]],
 	["crates/app/src/look/quiet/top_bar/menus.rs", ["space_more_control"]],
 	["crates/app/src/kit/cheat_sheet/head.rs", ["cheat_sheet_bar_crumb"]],

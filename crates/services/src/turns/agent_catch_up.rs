@@ -23,7 +23,7 @@ fn catch_up_lessons(app: &Arc<App>, now: i64) -> Result<(), String> {
 		let Some(id) = summary["id"].as_str() else { continue };
 		let Some(record) = app.stores.chats.get_chat(id) else { continue };
 		let space_id = record["spaceId"].as_str().filter(|c| !c.is_empty());
-		if !extracts_facts(record["kind"].as_str()) || space_id.is_some_and(|c| closed.contains(c)) || is_turn_running(app, id) {
+		if !extracts_facts(&record) || space_id.is_some_and(|c| closed.contains(c)) || is_turn_running(app, id) {
 			continue;
 		}
 		let scope = record["spaceId"].as_str();

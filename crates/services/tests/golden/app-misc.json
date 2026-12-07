@@ -530,12 +530,12 @@
 				{
 					"path": "teacher/20-teaching.md",
 					"shared": false,
-					"sourceSha": "e58ff8203ec29e39802e4690c553c3e6d1f7fed56da940e60e26e8449aff521b"
+					"sourceSha": "82b9e83207131d6a0b377d3d20951b821dc8679ec83fa5ddbd8d76a78d778987"
 				},
 				{
 					"path": "teacher/28-predictions.md",
 					"shared": false,
-					"sourceSha": "2912a9b035d85c43aa43f47f1534bbd853616e55568c0a2aeaf94459084bdaa1"
+					"sourceSha": "2202b5a0b73da4e7a1b7a502a0c5f3cda5b7f00253e1d3b1264b3b5ed750935c"
 				},
 				{
 					"path": "teacher/30-question-principles.md",
@@ -555,7 +555,7 @@
 				{
 					"path": "shared/10-voice.md",
 					"shared": true,
-					"sourceSha": "d07bbd2e2ce2c39d0f14e832ba68cd1493158d1c4434db7676d3610e26e0ceac"
+					"sourceSha": "041658e86377302d207967aa87f470a55ff3f05e76e840d4ddfb161003e29ce2"
 				},
 				{
 					"path": "shared/11-learner-first.md",
@@ -565,7 +565,7 @@
 				{
 					"path": "shared/12-space-context.md",
 					"shared": true,
-					"sourceSha": "c31d48d028d3468d264cb45f4db9df1da3c2adccd060a2aa762be0a442fcc2b0"
+					"sourceSha": "76955e2bc6104c172d91f096ab652edb31ce888569ab687c8534596e29e11281"
 				},
 				{
 					"path": "shared/13-source-marks.md",
@@ -619,6 +619,8 @@
 				}
 			],
 			"supported": [
+				"chat/10-chat.md",
+				"chat/20-workspace.md",
 				"homework/00-base.md",
 				"practice/00-base.md",
 				"practice/10-doctrine.md",

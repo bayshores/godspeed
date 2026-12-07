@@ -14,7 +14,7 @@ To add a row:
 | Home | The gpui id of the control a learner can click or see before the feature exists, as `ctl:<page>:<thing>` or `reg:<name>`. A block drawn only after the teacher made the thing is not a home. |
 | Shown by | The file name in `crates/app/src/layout_check/` whose check draws or presses the Home control. |
 | Made by | `learner` when a control of the app makes the thing, `teacher` when only the teacher's tool call can. |
-| Covers | Teacher tools (`crates/services/src/talk/tools.json`), key actions (`crates/app/src/kit/keymap.rs`) and pages (the `Place` and `SpacePage` values in `crates/app/src/pages/mod.rs`). |
+| Covers | Teacher tools (`crates/services/src/workspace/tools.json`), key actions (`crates/app/src/kit/keymap.rs`) and pages (the `Place` and `SpacePage` values in `crates/app/src/pages/mod.rs`). |
 
 ## Features
 
@@ -22,8 +22,8 @@ To add a row:
 |---|---|---|---|---|---|
 | Home | Home | `ctl:nav:home` | `reach.rs` | learner |  |
 | Featured next deadline and later deadlines | Home; Space | `ctl:home:featured-deadline` | `screens_one_window.rs` | learner |  |
-| Study quick chats and embedded Home/Space composer | Home; Space; Study | `ctl:study:ask` | `screens_one_window.rs` | learner | `Place::Study`, `new-session` |
-| Start a lesson from a typed topic, before the first space too | Home; Space | `ctl:study:start` | `screens_study.rs` | learner | `start_lesson` |
+| Plain chats and embedded Home/Space composer (opens on `Place::SavedLesson`) | Home; Space | `ctl:study:ask` | `screens_one_window.rs` | learner | `new-session` |
+| Start a lesson from a typed topic, before the first space too | Home; Space | `ctl:study:start` | `screens_study.rs` | learner |  |
 | Add a space | Top bar, plus list; a new learner's Home | `ctl:nav:add-space` | `screens_space_dialogs.rs` | learner | `create_space` |
 | Switch between spaces | Top bar | `ctl:nav:space-<id>` | `reach.rs` | learner |  |
 | Edit a space's name and description | Space tab menu | `ctl:menu:edit-space` | `screens_space_dialogs.rs` | learner | `update_space` |
@@ -37,7 +37,7 @@ To add a row:
 | Make or open a cheat sheet for a whole space | Space, Made | `ctl:progress:cheat-sheet` | `screens_one_window.rs` | learner |  |
 | Earlier sessions preview with "All N sessions" | Space; Home | `ctl:progress:all-sessions` | `screens_one_window.rs` | learner | `Place::SavedLesson` |
 | Continue your newest unfinished lesson in the space's color, with step blocks and Quick check when reviews are due | Space; Home | `ctl:progress:continue` | `screens_one_window.rs` | learner |  |
-| Teacher's headline note | Space | none: drawn once the teacher wrote a note | `screens_one_window.rs` | teacher |  |
+| Teacher's headline note | Space | none: drawn once the teacher wrote a note | `screens_one_window.rs` | teacher | `set_space_note` |
 | Path to a goal | Space (no folder) | `ctl:progress:change-path` | `screens_one_window.rs` | teacher |  |
 | Inline Files column with collapsible groups, Add files (+), and inline filter (⌘F) | Space | `ctl:ow-files:add` | `screens_one_window.rs` | learner | `add_space_file` |
 | File opened inline in Space's middle sheet (PDF stepper, Show in Finder, pinned composer) | Space | `reg:ow-file:view` | `screens_one_window_p2.rs` | learner |  |
@@ -81,31 +81,30 @@ To add a row:
 | Write to the teacher in a lesson, in the writing row at the lesson sheet's foot: a question, or while it writes, what to focus on, with Stop at the row's end | Lesson | `ctl:lesson:writing` | `lesson_keys.rs` | learner |  |
 | A lesson's model and effort, in the writing row | Lesson | `ctl:lesson:model` | `lesson_keys.rs` | learner |  |
 | The desk: while the teacher works on a reply, in the lesson text with no box, one sentence on what it does, its steps (its own web searches and file reads too) and the page of the file it reads as a sheet of paper, with no paper of its own while the open problem's sheet is on the page; its steps stay until the reply is finished, and in a wide window the page lies under the words at the left while the steps rest on the writing row at the right | Lesson | `reg:lesson:desk-paper` | `screens_live_lesson.rs` | learner |  |
-| The teacher's reply, written into the lesson as it comes (and a Start key on a never-started lesson) | Lesson | `ctl:lesson:next` | `screens_approvals.rs` | learner |  |
-| Allow, Deny or steer what the teacher wants to run (a command, a file change, a web page, or a proposed workspace plan), on a card on the desk, or under a cheat sheet's working line while the teacher works on it | Lesson; Cheat sheet; Study | `ctl:lesson:allow` | `lesson_keys.rs` | teacher | `propose_plan` |
+| The teacher's reply, written into the chat or lesson as it comes | Lesson | `ctl:lesson:next` | `screens_approvals.rs` | learner |  |
+| Allow, Deny or steer what the teacher wants to run (a command, a file change, a web page, or a proposed workspace plan), on a card on the desk, or under a cheat sheet's working line while the teacher works on it | Lesson; Cheat sheet | `ctl:lesson:allow` | `lesson_keys.rs` | teacher | `propose_plan` |
 | Stuck keys, over the writing row while a question or problem waits | Lesson | `ctl:lesson:hint` | `lesson_keys.rs` | learner |  |
 | How a problem ended: under the learner's answer, the outcome and the teacher's verdict, with Show solution folding out the model solution; a discarded problem leaves one line | Lesson | none: drawn only after the teacher concluded a problem | `screens_lesson_close.rs` | teacher |  |
 | As printed: a problem shown as its PDF page turns into the page's own white paper, in the problem card's head, with Enlarge beside it to fill the window with the page | Lesson | `ctl:lesson:piece-printed` | `screens_lesson_layout.rs` | learner |  |
 | Whole problem: in a room under 1000 points wide a long problem is a strip over the lesson sheet folded to a few still lines of the part the learner is on, and one key in its head opens it and folds it again | Lesson | `ctl:lesson:turn-whole` | `screens_lesson_layout.rs` | learner |  |
 | A figure the teacher draws under its reply, or under a problem's text in the problem card while the learner works on it, in the theme's colors ("Draw it" in the writing row's Ideas asks for one) | Lesson | `ctl:lesson:ideas` | `lesson_keys.rs` | teacher |  |
 | Answer a question with the keyboard | Lesson | `ctl:lesson:choice-<n>` | `screens_questions.rs` | learner | `question-focus`, `question-next-row`, `question-prev-row`, `question-pick-row`, `question-submit`, `question-pick-number` |
-| Rename a lesson or quick chat | Lesson; Study | `ctl:head:title` | `screens_lesson_panels.rs` | learner | `rename-session` |
-| Lesson menu: skip the waiting question or discard the open problem (its first line, in an open lesson), export, move, stats, delete | Lesson, Progress | `ctl:head:more` | `screens_lesson_panels.rs` | learner |  |
+| Rename a chat or lesson | Lesson | `ctl:head:title` | `screens_lesson_panels.rs` | learner | `rename-session` |
+| Session menu (`reg:menu:lesson-more`): skip the waiting question or discard the open problem (its first line, in an open session), export, move, stats, delete | Lesson | `ctl:head:more` | `screens_lesson_panels.rs` | learner |  |
 | Find in a lesson | Lesson | `ctl:head:find` | `lesson_keys.rs` | learner | `find` |
 | Document panel | Lesson | `ctl:head:document` | `screens_lesson_panels.rs` | learner |  |
-| Attach pictures or PDFs | Lesson; Study | `ctl:lesson:attach` | `screens_questions.rs` | learner |  |
+| Attach pictures or PDFs | Lesson; Home; Space | `ctl:lesson:attach` | `screens_questions.rs` | learner |  |
 | Your thinking in a lesson | Lesson | none: ⌘T shows or hides all of it; a single row's own key shows only on that row | `screens_questions.rs` | learner | `toggle-user-thinking` |
-| Search sessions (lessons and quick chats) | Menu | `ctl:menu:search-sessions` | `screens_popups.rs` | learner | `sessions-search` |
+| Search sessions (chats and lessons, all opening on `Place::SavedLesson`) | Menu | `ctl:menu:search-sessions` | `screens_popups.rs` | learner | `sessions-search` |
 | Calculator | Any writing box | `ctl:menu:keyboard-shortcuts` | `shortcuts.rs` | learner | `calculator-keep` |
 | A plugin's lesson word and space tab | Lesson, space tabs | `ctl:settings-plugins:add-tab` | `screens_settings_agent.rs` | learner | `Place::Plugin` |
 | Teacher's strip, which opens and closes the teacher's panel and says when the teacher needs you | Right edge | `ctl:nav:teacher` | `reach.rs` | learner |  |
-| Quick chat with the teacher: its reply written as it comes, its steps and Allow cards in the chat, Stop by Send | Study | `ctl:study:ask` | `screens_ask.rs` | learner |  |
-| A session's model and effort in Study | Study | `ctl:study:model` | `screens_ask.rs` | learner |  |
+| Chat with the teacher on `LessonPage`: started from the overview composer, reply written as it comes, steps and Allow cards on the desk, Stop by Send | Home; Space; Lesson | `ctl:study:ask` | `screens_ask.rs` | learner |  |
+| A session's model and effort in the overview composer | Home; Space | `ctl:study:model` | `screens_ask.rs` | learner |  |
 | Inline Quick check for due spaced-repetition questions | Home; Space | `ctl:progress:quick-check` | `screens_study.rs` | learner |  |
 | The teacher's panel: Activity on every page (with Waiting for you at the top for locally detected file and space updates), with the teacher's name or Working and the Follow key above it, never a chat or a box | Teacher's panel, opened from the strip | `reg:activity:list` | `screens_activity.rs` | learner |  |
 | You asked: the lines a page key handed the teacher, each with its steps while it works, a Stop, and Answer or Read once it needs you or has replied | Teacher's panel, Activity | `reg:activity:asked` | `screens_activity.rs` | learner |  |
-| Follow: while the panel is shut, Follow's slip at the page's foot saying what the teacher does and listing its steps (whether Follow is on or off), with inline Follow, Back, Stop and Read controls, full-border highlights cleared on click/focus, grouped multi-deadline visits, clickable Recent rows in Activity, and Follow holding automatic moves on lessons, mocks, cheat sheets and Study | Teacher's panel; the slip on every page but a lesson, a mock, a cheat sheet and Study | `ctl:activity:follow` | `screens_activity.rs` | learner | `open_page` |
-| Preparing for something dated with no deadline: the teacher asks for the date first, and a Skip key under its question starts the lesson without one | Study | `ctl:study:skip-date` | `screens_ask.rs` | learner | `ask_deadline_date` |
+| Follow: while the panel is shut, Follow's slip at the page's foot saying what the teacher does and listing its steps (whether Follow is on or off), with inline Follow, Back, Stop and Read controls, full-border highlights cleared on click/focus, grouped multi-deadline visits, clickable Recent rows in Activity, and Follow holding automatic moves on lessons, mocks and cheat sheets | Teacher's panel; the slip on every page but a lesson, a mock and a cheat sheet | `ctl:activity:follow` | `screens_activity.rs` | learner | `open_page` |
 | Activity and graph costs | Teacher's panel, Activity | `reg:activity:costs` | `screens_activity.rs` | learner |  |
 | Saved rules | Settings, Teaching | `ctl:settings-teaching:area-<id>` | `screens_settings_agent.rs` | learner | `save_rule` |
 | Delete a remembered note | Settings, Teaching | `ctl:settings-teaching:area-remembered` | `screens_settings_agent.rs` | learner | `forget` |
@@ -113,7 +112,7 @@ To add a row:
 | Add a remembered note | Settings, Teaching | none: only the teacher adds one; you can only delete | `screens_settings_agent.rs` | teacher | `remember` |
 | Settings | Menu | `ctl:menu:settings` | `reach.rs` | learner | `Place::Settings`, `open-settings` |
 | Pick the teacher's agent, and see whether it can teach | Settings, Teacher; onboarding | `reg:agent:card` | `screens_settings_agent.rs` | learner |  |
-| While the agent can't run, Study's writing row says why, with the key that fixes it and the other agent | Study | `reg:study:setup-foot` | `screens_ask.rs` | learner |  |
+| While the agent can't run, the overview composer shows why above its writing row, with the key that fixes it and the other agent | Home; Space | `reg:study:setup-foot` | `screens_ask.rs` | learner |  |
 | Log in to the agent | Settings, Teacher, and the card wherever it shows | `ctl:agent:account-key-0` | `screens_settings_agent.rs` | learner |  |
 | Update the agent | Settings, Teacher, and the card wherever it shows | `ctl:agent:version-key-0` | `screens_settings_agent.rs` | learner |  |
 | Teacher name | Settings, Teacher | `ctl:settings-teacher:name` | `screens_settings_agent.rs` | learner |  |

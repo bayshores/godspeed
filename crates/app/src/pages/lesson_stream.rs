@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use gpui_kit::{Context, Entity, EntityId, SharedString, Task};
 use gs_base::events::EventKind;
-use gs_services::talk::{chat_effort_view, chat_model_view};
 use gs_services::turns::turn_liveness::is_turn_running;
+use gs_services::workspace::{chat_effort_view, chat_model_view};
 
 use super::lesson::{AnsweredBlock, Block, LessonPage};
 use super::live_stream::{LiveTurnHooks, LiveTurnStream, PassageStep, finish_passage, push_passage_delta};

@@ -1,9 +1,8 @@
-//! Layout, interaction, and live-service checks for the unified Study hub (`/study` and
-//! `/study/:id`): New Session composer (`Study` + `Ask` keys, `Try asking`, `"All ideas"` fold),
-//! unified Sessions sidebar (Lessons + Talk chats, space filter, row hover More menu with Rename,
-//! Move, Delete), active Talk chat with `ask_deadline_date` Skip key, model/effort picker,
-//! interactive `propose_plan` approval steering, unhealthy setup card, narrow `< Sessions` back
-//! navigation, and real `gs_services` talk chat + unified sessions round-trip.
+//! Layout, interaction, and live-service checks for the unified plain-chat flow (`Place::SavedLesson`
+//! without a running plan) and the Home overview composer (`Ask` + `Study` keys, model/effort
+//! picker with Effort slider, unhealthy setup card, skipped ignorable check card, active tools +
+//! background helpers, and real `gs_services` `create_chat` + `all_sessions` + `set_chat_model`
+//! round-trip).
 
 use std::time::Duration;
 
@@ -13,14 +12,14 @@ use gs_base::clock;
 use gs_base::config::Paths;
 use gs_core::contracts::chat::ChatKind;
 use gs_core::session::turn_cause::TurnCause;
-use gs_core::spaces::work_weight::WeightTier;
 use gs_services::app::agent_models::Model;
-use gs_services::talk::{create_talk_chat, set_chat_model};
+use gs_services::turns::lessons::create_chat;
+use gs_services::workspace::{all_sessions, set_chat_model};
 
+use super::lesson_fixture;
 use super::rules::{self, Found};
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order, views};
-use crate::derive::learner_files::LearnerFile;
-use crate::derive::talk::{EarlierWord, SKIP_LINE, Speaker, TalkLine};
+use crate::derive::settings_agent::{AgentHealthSummary, SetupFix};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
@@ -28,58 +27,9 @@ use crate::look::compose::Width;
 use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
 use crate::pages::Place;
 use crate::pages::ask::AskFixture;
-use crate::records::ask::{AgentHealthSummary, AskChatLoad, AskDesk, OpenChatLoad, SessionSummary, SetupFix, read_all_sessions, read_talk_chat};
-use crate::records::lesson::BackgroundJob;
-use crate::records::lesson_approvals::{ApprovalItem, ApprovalKind, PlanApprovalItem};
-
-fn sample_sessions(now: i64) -> Vec<SessionSummary> {
-	vec![
-		SessionSummary {
-			id: "talk_midterm".into(),
-			title: "Prepare me for the Probability midterm".into(),
-			kind: ChatKind::Talk,
-			updated_at: now - 4 * 60_000,
-			agent: Some("claude".into()),
-			model: Some("default".into()),
-			space_id: Some("spc_prob".into()),
-			running: false,
-			asking: false,
-		},
-		SessionSummary {
-			id: "chat_bayes".into(),
-			title: "Bayes' rule with a medical test".into(),
-			kind: ChatKind::Study,
-			updated_at: now - 25 * 60_000,
-			agent: Some("claude".into()),
-			model: Some("default".into()),
-			space_id: Some("spc_prob".into()),
-			running: false,
-			asking: false,
-		},
-		SessionSummary {
-			id: "talk_hw".into(),
-			title: "Update CSE 21 deadlines from the syllabus".into(),
-			kind: ChatKind::Talk,
-			updated_at: now - 55 * 60_000,
-			agent: Some("claude".into()),
-			model: Some("opus".into()),
-			space_id: None,
-			running: true,
-			asking: true,
-		},
-		SessionSummary {
-			id: "talk_notes".into(),
-			title: "Summarize Eigenvalues lecture notes".into(),
-			kind: ChatKind::Talk,
-			updated_at: now - 2 * 86_400_000,
-			agent: Some("codex".into()),
-			model: None,
-			space_id: None,
-			running: false,
-			asking: false,
-		},
-	]
-}
+use crate::pages::lesson::Waits;
+use crate::pages::lesson_state::BoxAction;
+use crate::records::lesson::{BackgroundJob, LessonRecord, LiveWork, WorkStep, read_lesson};
 
 fn sample_models() -> Vec<Model> {
 	vec![
@@ -108,74 +58,9 @@ fn unhealthy_setup() -> AgentHealthSummary {
 	}
 }
 
-fn active_date_chat() -> AskChatLoad {
-	AskChatLoad {
-		title: "Prepare me for the Probability midterm".into(),
-		space_id: Some("spc_prob".into()),
-		model: Some("default".into()),
-		effort: None,
-		lines: vec![
-			TalkLine {
-				key: "u1".into(),
-				who: Speaker::You,
-				text: "Help me get ready for my Probability midterm on conditional expectation and Bayes' rule.".into(),
-				files: vec![LearnerFile::Pdf { name: "midterm-review.pdf".into(), path: "/godspeed/files/midterm-review.pdf".into() }],
-			},
-			TalkLine {
-				key: "a1".into(),
-				who: Speaker::Teacher,
-				text: "I can start a focused study lesson on **conditional expectation** and **Bayes' rule** ($P(A \\mid B) = \\frac{P(B \\mid A)P(A)}{P(B)}$).\n\nWhen is your midterm? Give me a date so I can add it to your schedule, or skip straight into the lesson.".into(),
-				files: Vec::new(),
-			},
-		],
-		asks_date: true,
-		running: false,
-		failure: None,
-		desk: AskDesk::default(),
-	}
-}
-
-fn active_plan_chat() -> AskChatLoad {
-	AskChatLoad {
-		title: "Update CSE 21 deadlines from the syllabus".into(),
-		space_id: None,
-		model: Some("opus".into()),
-		effort: None,
-		lines: vec![TalkLine {
-			key: "u1".into(),
-			who: Speaker::You,
-			text: "Check my syllabus and add the upcoming homework deadlines to Probability.".into(),
-			files: Vec::new(),
-		}],
-		asks_date: false,
-		running: true,
-		failure: None,
-		desk: AskDesk {
-			live: true,
-			cause: Some(TurnCause::Talk),
-			steps: vec!["Read Syllabus.pdf".into(), "Checked existing deadlines in Probability".into()],
-			jobs: Vec::new(),
-			approvals: vec![ApprovalItem {
-				id: "plan_1".into(),
-				text: "Update Probability deadlines".into(),
-				kind: ApprovalKind::Plan {
-					title: "Update Probability deadlines".into(),
-					summary: Some("Add two homework deadlines and link the syllabus reading for Week 6.".into()),
-					weight_tier: WeightTier::Medium,
-					weight_label: Some("2 files, ~8k tokens".into()),
-					items: vec![
-						PlanApprovalItem { id: "hw7".into(), label: "Add Homework 7".into(), detail: Some("Due Friday at 11:59 PM".into()) },
-						PlanApprovalItem { id: "syl".into(), label: "Link Week 6 Syllabus notes".into(), detail: Some("Covers Bayes' rule and total probability".into()) },
-					],
-				},
-			}],
-		},
-	}
-}
-
-fn open_study(width: f32, place: Place, fixture: AskFixture) -> (HeadlessAppContext, AnyWindowHandle, gpui_kit::Entity<Frame>) {
+fn open_home_with_fixture(width: f32, fixture: AskFixture) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
 	let now = clock::now_ms();
-	let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now), place);
+	let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
 	cx.update(|cx| {
 		let ask = frame.read(cx).ask_page().clone();
 		ask.update(cx, |page, cx| page.set_fixture(fixture, cx));
@@ -185,63 +70,78 @@ fn open_study(width: f32, place: Place, fixture: AskFixture) -> (HeadlessAppCont
 	(cx, window, frame)
 }
 
-fn check_state_across_widths(label: &str, place: Place, make_fixture: impl Fn(i64) -> AskFixture, animating: bool) {
+fn open_plain_chat(width: f32, record: LessonRecord) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
 	let now = clock::now_ms();
+	let chat_id = record.id.clone();
+	let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now), Place::SavedLesson(chat_id));
+	cx.update(|cx| {
+		let lesson = frame.read(cx).lesson().clone();
+		lesson.update(cx, |page, cx| page.apply_record(record, false, cx));
+	});
+	settle(&mut cx, window);
+	settle(&mut cx, window);
+	(cx, window, frame)
+}
+
+fn check_home_fixture_across_widths(label: &str, make_fixture: impl Fn() -> AskFixture) {
 	for (width, class) in WIDTHS {
-		let (mut cx, window, frame) = open_study(width, place.clone(), make_fixture(now));
+		let (mut cx, window, frame) = open_home_with_fixture(width, make_fixture());
 		let mut breaches = check_frame_rules(&mut cx, window, class, false);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
-		if !animating {
-			cx.background_executor.advance_clock(Duration::from_secs(4));
-			cx.run_until_parked();
-			settle(&mut cx, window);
-			let asked = frames_asked_at_rest(&mut cx, window);
-			if asked > 0 {
-				breaches.push(format!("motion at rest: asked for {asked} frames after settling"));
-			}
+		cx.background_executor.advance_clock(Duration::from_secs(4));
+		cx.run_until_parked();
+		settle(&mut cx, window);
+		let asked = frames_asked_at_rest(&mut cx, window);
+		if asked > 0 {
+			breaches.push(format!("motion at rest: asked for {asked} frames after settling"));
 		}
 		assert!(breaches.is_empty(), "{label} in {width}x{HEIGHT}:\n{}", breaches.join("\n"));
 	}
 }
 
-/// A chat after a failed turn: the error well with "Try again" over the writing row.
+/// A plain chat after a failed turn: the error well with "Try again" over the writing row.
 #[test]
 fn a_failed_turn_shows_in_the_error_well_at_all_four_widths() {
-	check_state_across_widths(
-		"study-error",
-		Place::Study("talk_midterm".into()),
-		|now| AskFixture {
-			chats: sample_sessions(now),
-			active_id: Some("talk_midterm".into()),
-			active: Some(AskChatLoad { failure: Some("model error".into()), ..active_date_chat() }),
-			models: sample_models(),
-			health: AgentHealthSummary::default(),
-			earlier: Vec::new(),
-		},
-		false,
-	);
+	for (width, class) in WIDTHS {
+		let record = lesson_fixture::plain_chat_record("chat_plain_err", "Prepare me for the Probability midterm", Some("spc_prob"), false);
+		let (mut cx, window, frame) = open_plain_chat(width, record);
+		cx.update(|cx| {
+			let lesson = frame.read(cx).lesson().clone();
+			lesson.update(cx, |page, cx| page.set_fixture_failure(Some("model error".into()), cx));
+		});
+		settle(&mut cx, window);
+		let mut breaches = check_frame_rules(&mut cx, window, class, false);
+		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
+		cx.background_executor.advance_clock(Duration::from_secs(4));
+		cx.run_until_parked();
+		settle(&mut cx, window);
+		let asked = frames_asked_at_rest(&mut cx, window);
+		if asked > 0 {
+			breaches.push(format!("motion at rest: asked for {asked} frames after settling"));
+		}
+		assert!(breaches.is_empty(), "plain-chat-error in {width}x{HEIGHT}:\n{}", breaches.join("\n"));
+	}
 }
 
-/// Study's model key shows the model list above an inset Effort slider, updates effort live
-/// without closing the popover, and hides Effort when the active model takes none.
+/// Overview composer's model key shows the model list above an inset Effort slider, updates effort
+/// live without closing the popover, and hides Effort when the active model takes none.
 fn check_effort_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
 	click_and_settle(cx, window, ctl("study", "model"));
-	let item = |cx: &mut gpui_kit::HeadlessAppContext, id: &str| cx.update_window(window, |_, window, _| window.try_find(ctl("menu", id)).is_some()).unwrap();
-	let open = |cx: &mut gpui_kit::HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(reg("menu:study-model")).is_some()).unwrap();
+	let item = |cx: &mut HeadlessAppContext, id: &str| cx.update_window(window, |_, window, _| window.try_find(ctl("menu", id)).is_some()).unwrap();
+	let open = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(reg("menu:study-model")).is_some()).unwrap();
 	assert!(item(cx, "study-effort-0") && item(cx, "study-effort-3") && !item(cx, "study-effort-4"), "Default, Low, Medium, High");
 	assert!(item(cx, "study-model-2") && !item(cx, "study-model-3"), "Claude Code's own default row is the one Default row");
-	let heading = |cx: &mut gpui_kit::HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(gpui_kit::ElementId::Name("txt:menu:study-effort-heading".into())).map(|found| found.bounds().top())).unwrap();
+	let heading = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:menu:study-effort-heading".into())).map(|found| found.bounds().top())).unwrap();
 	let effort_top = cx.update_window(window, |_, window, _| window.find(ctl("menu", "study-effort-0")).bounds().top()).unwrap();
 	let model_top = cx.update_window(window, |_, window, _| window.find(ctl("menu", "study-model-2")).bounds().top()).unwrap();
 	assert!(heading(cx).is_some_and(|top| top > model_top && top < effort_top), "the Effort label sits between the models and the slider");
 	headless::picture(cx, window, "study-model-menu-1500");
 	click_and_settle(cx, window, ctl("menu", "study-effort-3"));
 	assert!(open(cx), "picking effort on the slider keeps the popover open");
-	assert_eq!(cx.update(|cx| frame.read(cx).ask_page().read(cx).effort_pick()), Some("high".into()), "the chat's own effort");
 	assert_eq!(
 		cx.update(|cx| frame.read(cx).feed().read(cx).data().models.default_effort.clone()),
 		Some("high".into()),
-		"picking effort on a chat also updates the sticky default"
+		"picking effort updates the sticky default"
 	);
 	// Switch to Opus, which takes no effort: closes popover, and reopening lists no Effort section.
 	click_and_settle(cx, window, ctl("menu", "study-model-1"));
@@ -249,7 +149,7 @@ fn check_effort_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame
 	assert_eq!(
 		cx.update(|cx| frame.read(cx).feed().read(cx).data().models.default_model.clone()),
 		Some("opus".into()),
-		"picking a model on a chat also updates the sticky default"
+		"picking a model updates the sticky default"
 	);
 	click_and_settle(cx, window, ctl("study", "model"));
 	assert!(!item(cx, "study-effort-0") && heading(cx).is_none(), "a model that takes no effort lists none, nor its slider");
@@ -258,8 +158,6 @@ fn check_effort_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame
 
 #[test]
 fn study_model_popover_renders_compact_with_effort_slider_on_dark_and_paper_themes() {
-	use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
-	let now = clock::now_ms();
 	let five_claude_models = || {
 		let all_efforts: Vec<String> = ["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec();
 		let std_efforts: Vec<String> = ["low", "medium", "high"].map(str::to_owned).to_vec();
@@ -272,15 +170,13 @@ fn study_model_popover_renders_compact_with_effort_slider_on_dark_and_paper_them
 		]
 	};
 	for (tag, paper) in [("study-model-popover-dark-1440", false), ("study-model-popover-paper-1440", true)] {
-		let fixture = AskFixture {
-			chats: sample_sessions(now),
-			active_id: Some("talk_midterm".into()),
-			active: Some(AskChatLoad { effort: Some("high".into()), ..active_date_chat() }),
-			models: five_claude_models(),
-			health: AgentHealthSummary::default(),
-			earlier: Vec::new(),
-		};
-		let (mut cx, window, frame) = open_study(1440., Place::Study("talk_midterm".into()), fixture);
+		let fixture = AskFixture { models: five_claude_models(), health: AgentHealthSummary::default() };
+		let (mut cx, window, frame) = open_home_with_fixture(1440., fixture);
+		cx.update(|cx| {
+			let ask = frame.read(cx).ask_page().clone();
+			ask.update(cx, |page, cx| page.pick_effort(Some("high".into()), cx));
+		});
+		settle(&mut cx, window);
 		if paper {
 			cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx));
 			settle(&mut cx, window);
@@ -305,7 +201,7 @@ fn study_model_popover_renders_compact_with_effort_slider_on_dark_and_paper_them
 
 		// Click Extra high on the slider -> updates live without closing.
 		click_and_settle(&mut cx, window, ctl("menu", "study-effort-4"));
-		assert_eq!(cx.update(|cx| frame.read(cx).ask_page().read(cx).effort_pick()), Some("xhigh".into()));
+		assert_eq!(cx.update(|cx| frame.read(cx).feed().read(cx).data().models.default_effort.clone()), Some("xhigh".into()));
 		let still_open = cx.update_window(window, |_, window, _| window.try_find(reg("menu:study-model")).is_some()).unwrap();
 		assert!(still_open, "{tag}: Effort slider click must not close the popover");
 	}
@@ -334,7 +230,6 @@ fn slider_thumb_center_x(picture: &headless::Picture, track: gpui_kit::Bounds<gp
 fn study_effort_slider_glides_monotonically_snaps_under_reduced_motion_and_never_double_jumps() {
 	use gpui_kit::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point};
 
-	let now = clock::now_ms();
 	let all_efforts: Vec<String> = ["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec();
 	let std_efforts: Vec<String> = ["low", "medium", "high"].map(str::to_owned).to_vec();
 	let models = vec![
@@ -344,15 +239,8 @@ fn study_effort_slider_glides_monotonically_snaps_under_reduced_motion_and_never
 		Model { id: "sonnet".into(), name: "Sonnet 5.5".into(), default: false, efforts: std_efforts, default_effort: None },
 		Model { id: "haiku".into(), name: "Haiku 5.5".into(), default: false, efforts: Vec::new(), default_effort: None },
 	];
-	let fixture = AskFixture {
-		chats: sample_sessions(now),
-		active_id: Some("talk_midterm".into()),
-		active: Some(AskChatLoad { effort: None, ..active_date_chat() }),
-		models,
-		health: AgentHealthSummary::default(),
-		earlier: Vec::new(),
-	};
-	let (mut cx, window, _frame) = open_study(1440., Place::Study("talk_midterm".into()), fixture);
+	let fixture = AskFixture { models, health: AgentHealthSummary::default() };
+	let (mut cx, window, _frame) = open_home_with_fixture(1440., fixture);
 	click_and_settle(&mut cx, window, ctl("study", "model"));
 	let track = cx.update_window(window, |_, window, _| window.find(reg("study:effort-slider")).bounds()).unwrap();
 
@@ -416,15 +304,8 @@ fn study_effort_slider_glides_monotonically_snaps_under_reduced_motion_and_never
 	assert!(tick_luma(4) > tick_luma(3) + 20, "hovered stop tick should brighten over unhovered empty tick ({} vs {})", tick_luma(4), tick_luma(3));
 
 	// 5. Boundary click near the inner edge of stop 0 on a 4-stop slider never double-jumps.
-	let fixture4 = AskFixture {
-		chats: sample_sessions(now),
-		active_id: Some("talk_midterm".into()),
-		active: Some(AskChatLoad { effort: None, ..active_date_chat() }),
-		models: sample_models(),
-		health: AgentHealthSummary::default(),
-		earlier: Vec::new(),
-	};
-	let (mut cx4, window4, frame4) = open_study(1440., Place::Study("talk_midterm".into()), fixture4);
+	let fixture4 = AskFixture { models: sample_models(), health: AgentHealthSummary::default() };
+	let (mut cx4, window4, frame4) = open_home_with_fixture(1440., fixture4);
 	click_and_settle(&mut cx4, window4, ctl("study", "model"));
 	let track4 = cx4.update_window(window4, |_, window, _| window.find(reg("study:effort-slider")).bounds()).unwrap();
 	let boundary_pt = point(track4.left() + px(48.), track4.center().y);
@@ -434,96 +315,67 @@ fn study_effort_slider_glides_monotonically_snaps_under_reduced_motion_and_never
 	})
 	.unwrap();
 	settle(&mut cx4, window4);
-	assert_eq!(cx4.update(|cx| frame4.read(cx).ask_page().read(cx).effort_pick()), Some("low".into()), "boundary click at x=+48 must stay on Low without snapping back to Default");
+	assert_eq!(
+		cx4.update(|cx| frame4.read(cx).feed().read(cx).data().models.default_effort.clone()),
+		Some("low".into()),
+		"boundary click at x=+48 must stay on Low without snapping back to Default"
+	);
 }
 
 #[test]
 pub(super) fn ask_screens_and_interactions_pass_at_all_four_widths() {
-	// 1. Active quick chat with earlier words, TeacherText, and ask_deadline_date Skip key across all four widths.
-	check_state_across_widths(
-		"study-active-date",
-		Place::Study("talk_midterm".into()),
-		|now| AskFixture {
-			chats: sample_sessions(now),
-			active_id: Some("talk_midterm".into()),
-			active: Some(active_date_chat()),
-			models: sample_models(),
-			health: AgentHealthSummary::default(),
-			earlier: vec![EarlierWord { who: Speaker::You, text: "Can we plan my review for next week?".into() }],
-		},
-		false,
-	);
+	// 1. Plain chat on LessonPage with a skipped ignorable check across all four widths:
+	//    verifies Skipped badge renders cleanly and Continue never appears without a running plan.
+	for (width, class) in WIDTHS {
+		let record = lesson_fixture::plain_chat_record("chat_plain_skip", "Prepare me for the Probability midterm", Some("spc_prob"), true);
+		let (mut cx, window, frame) = open_plain_chat(width, record);
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "next")).is_none()).unwrap(), "plain chat must never show Continue at {width}");
+		assert!(
+			cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:lesson:answered-2-verdict".into())).is_some()).unwrap(),
+			"skipped ignorable check should show its quiet Skipped badge at {width}"
+		);
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "more")).is_some()).unwrap(), "plain chat should show More in top bar at {width}");
+		let mut breaches = check_frame_rules(&mut cx, window, class, false);
+		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
+		cx.background_executor.advance_clock(Duration::from_secs(4));
+		cx.run_until_parked();
+		settle(&mut cx, window);
+		let asked = frames_asked_at_rest(&mut cx, window);
+		if asked > 0 {
+			breaches.push(format!("motion at rest: asked for {asked} frames after settling"));
+		}
+		assert!(breaches.is_empty(), "plain-chat-skipped in {width}x{HEIGHT}:\n{}", breaches.join("\n"));
+		if (width - 1500.).abs() < 1. {
+			headless::picture(&mut cx, window, "plain-chat-skipped-1500");
+		}
+	}
 
-	// 2. Active quick chat with interactive Plan Card approval + unhealthy SetupFoot across all four widths.
-	check_state_across_widths(
-		"study-plan-setup",
-		Place::Study("talk_hw".into()),
-		|now| AskFixture {
-			chats: sample_sessions(now),
-			active_id: Some("talk_hw".into()),
-			active: Some(active_plan_chat()),
-			models: sample_models(),
-			health: unhealthy_setup(),
-			earlier: Vec::new(),
-		},
-		true,
-	);
+	// 2. Home overview composer with unhealthy setup card across all four widths.
+	check_home_fixture_across_widths("home-unhealthy-setup", || AskFixture { models: sample_models(), health: unhealthy_setup() });
+	let (mut cx, window, _) = open_home_with_fixture(1440., AskFixture { models: sample_models(), health: unhealthy_setup() });
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("study:setup-foot")).is_some()).unwrap(), "setup card missing on Home when agent is unhealthy");
 
-	// 3. Interactive checks: Skip, Model/Effort menu, Plan steering, deferred quick-chat navigation.
-	let now = clock::now_ms();
-	check_study_chat_interactions(now);
+	// 3. Interactive checks: Model/Effort menu, typing + clicking Ask, and starter send_line navigation.
+	check_composer_interactions();
 }
 
-fn check_study_chat_interactions(now: i64) {
-	// Active quick chat: Skip key, Model/Effort menu, and top-bar More menu.
-	let (mut cx, window, frame) = open_study(
-		1440.,
-		Place::Study("talk_midterm".into()),
-		AskFixture {
-			chats: sample_sessions(now),
-			active_id: Some("talk_midterm".into()),
-			active: Some(active_date_chat()),
-			models: sample_models(),
-			health: AgentHealthSummary::default(),
-			earlier: vec![EarlierWord { who: Speaker::You, text: "Can we plan my review for next week?".into() }],
-		},
-	);
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "skip-date")).is_some()).unwrap(), "Skip key should render for ask_deadline_date");
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "more")).is_some()).unwrap(), "active Talk chat should show More in top bar");
-	headless::picture(&mut cx, window, "study-active-talk-1440");
-
+fn check_composer_interactions() {
+	let (mut cx, window, frame) = open_home_with_fixture(1440., AskFixture { models: sample_models(), health: AgentHealthSummary::default() });
 	check_effort_menu(&mut cx, window, &frame);
-	click_and_settle(&mut cx, window, ctl("study", "skip-date"));
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "skip-date")).is_none()).unwrap(), "Skip key hides after sending");
-	let sent_skip = cx.update(|cx| {
-		let ask = frame.read(cx).ask_page().read(cx);
-		ask.thread_items().iter().any(|item| matches!(item, crate::pages::ask::AskThreadItem::You { text, .. } if text.as_ref() == SKIP_LINE))
-	});
-	assert!(sent_skip, "Skip key did not send SKIP_LINE");
 
-	// Plan Card approval + SetupFoot unhealthy notice (Stop sits beside Send while running).
-	let (mut cx, window, frame) = open_study(
-		1440.,
-		Place::Study("talk_hw".into()),
-		AskFixture {
-			chats: sample_sessions(now),
-			active_id: Some("talk_hw".into()),
-			active: Some(active_plan_chat()),
-			models: sample_models(),
-			health: unhealthy_setup(),
-			earlier: Vec::new(),
-		},
-	);
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "stop")).is_some() && window.try_find(ctl("study", "send")).is_some()).unwrap(), "Stop should appear beside Send while running");
+	// Typing in the Home composer and clicking Ask opens a plain chat on Place::SavedLesson.
+	cx.update_window(window, |_, window, cx| {
+		let ask = frame.read(cx).ask_page().clone();
+		ask.update(cx, |page, cx| page.focus_writing(window, cx));
+		window.input("Explain Bayes' rule simply", cx);
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	click_and_settle(&mut cx, window, ctl("study", "ask"));
+	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(_)), "Ask button should navigate cleanly to Place::SavedLesson");
 
-	// Toggle one plan item off -> checked count drops from 2 to 1, then open inline steering.
-	click_and_settle(&mut cx, window, ctl("study", "plan-item-hw7"));
-	let checked = cx.update(|cx| frame.read(cx).ask_page().read(cx).plan_checked_count("plan_1"));
-	assert_eq!(checked, 1, "unchecking a plan item did not update selection");
-	click_and_settle(&mut cx, window, ctl("study", "instead"));
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "instead-input")).is_some()).unwrap(), "steering box did not open");
-
-	// Sending a quick chat via `send_line` defers navigation cleanly (no re-entrant Entity<AskPage> borrow panic).
+	// Sending a starter line via `send_line` defers navigation cleanly to Place::SavedLesson.
+	let now = clock::now_ms();
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
 	settle(&mut cx, window);
 	cx.update(|cx| {
@@ -531,12 +383,55 @@ fn check_study_chat_interactions(now: i64) {
 		ask.update(cx, |page, cx| page.send_line("What should I study?".into(), cx));
 	});
 	settle(&mut cx, window);
-	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::Study(_)), "new Ask send should navigate cleanly via deferred frame.go");
+	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(_)), "send_line should navigate cleanly to Place::SavedLesson");
+
+	// Sending a message in a plain chat with an ignorable quiz clears `waits` immediately;
+	// in a running plan, sending a message keeps the waiting question card active as a side question.
+	let mut plain = lesson_fixture::plain_chat_record("chat_plain_ignore", "Ignore waiting quiz", Some("spc_prob"), false);
+	plain.pending = Some(lesson_fixture::choice_question());
+	let (mut cx, window, frame) = open_plain_chat(1440., plain);
+	assert!(cx.update(|cx| matches!(frame.read(cx).lesson().read(cx).waits, Waits::Asking(_))), "plain chat should show waiting quiz before send");
+	cx.update_window(window, |_, window, cx| {
+		let lesson = frame.read(cx).lesson().clone();
+		lesson.update(cx, |page, cx| page.writing.update(cx, |box_, cx| box_.focus(window, cx)));
+		window.input("Skip that and explain conditional expectation instead", cx);
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	cx.update(|cx| {
+		let lesson = frame.read(cx).lesson().clone();
+		lesson.update(cx, |page, cx| page.press(BoxAction::Send, cx));
+	});
+	settle(&mut cx, window);
+	assert!(
+		cx.update(|cx| matches!(frame.read(cx).lesson().read(cx).waits, Waits::Nothing(None))),
+		"sending a message in a plain chat must clear an ignorable check card immediately"
+	);
+
+	let planned = lesson_fixture::arrival_record();
+	let (mut cx, window, frame) = open_plain_chat(1440., planned);
+	assert!(cx.update(|cx| matches!(frame.read(cx).lesson().read(cx).waits, Waits::Asking(_))));
+	cx.update_window(window, |_, window, cx| {
+		let lesson = frame.read(cx).lesson().clone();
+		lesson.update(cx, |page, cx| page.writing.update(cx, |box_, cx| box_.focus(window, cx)));
+		window.input("What does the false positive rate mean?", cx);
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	cx.update(|cx| {
+		let lesson = frame.read(cx).lesson().clone();
+		lesson.update(cx, |page, cx| page.press(BoxAction::Send, cx));
+	});
+	settle(&mut cx, window);
+	assert!(
+		cx.update(|cx| matches!(frame.read(cx).lesson().read(cx).waits, Waits::Asking(_))),
+		"sending a side question in a running plan must keep the waiting check card active"
+	);
 }
 
 #[test]
-fn talk_chat_service_round_trips_create_model_and_unified_sessions_read() {
-	let dir = std::env::temp_dir().join(format!("gs-study-svc-{}", gs_base::ids::uuid()));
+fn plain_chat_service_round_trips_create_model_and_unified_sessions_read() {
+	let dir = std::env::temp_dir().join(format!("gs-chat-svc-{}", gs_base::ids::uuid()));
 	for folder in ["data", "home", "tmp"] {
 		std::fs::create_dir_all(dir.join(folder)).unwrap();
 	}
@@ -544,89 +439,90 @@ fn talk_chat_service_round_trips_create_model_and_unified_sessions_read() {
 	let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
 	let lesson = app.stores.chats.create_chat("Bayes lesson", Some("study"), None, None, &[]).expect("create lesson");
 	let lesson_id = lesson["id"].str_or_empty().to_owned();
+	app.stores
+		.chats
+		.save_tree(&lesson_id, &gs_json::json!({ "nodes": [{ "id": "n1", "title": "Base rates" }], "edges": [] }))
+		.expect("save lesson plan tree");
 	app.stores.chats.set_agent_session(&lesson_id, &gs_json::json!({ "agent": "codex", "id": "t_codex" })).expect("set codex agent session");
-	let created = create_talk_chat(&app, "Help me review Bayes' rule", None).expect("create talk chat");
+
+	let created = create_chat(&app, "Help me review Bayes' rule", None).expect("create plain chat");
 	let id = created["id"].str_or_empty().to_owned();
 	assert!(!id.is_empty());
 
 	set_chat_model(&app, &id, Some("claude-opus-4-5")).expect("set chat model");
-	let list = read_all_sessions(&app);
-	assert_eq!(list.len(), 2, "read_all_sessions should return both the Talk chat and the Lesson");
-	let talk_row = list.iter().find(|s| s.id.as_ref() == id).expect("talk chat present");
-	assert_eq!(talk_row.kind, ChatKind::Talk);
-	assert_eq!(talk_row.agent, None, "unstarted talk chat should have no agent yet");
-	assert_eq!(talk_row.model.as_deref(), Some("claude-opus-4-5"));
-	assert!(talk_row.updated_at > 0, "updatedAt ISO string should parse to epoch ms");
-	let lesson_row = list.iter().find(|s| s.id.as_ref() == lesson_id).expect("lesson present");
-	assert_eq!(lesson_row.kind, ChatKind::Study);
-	assert_eq!(lesson_row.agent.as_deref(), Some("codex"), "Codex lesson should report codex, not default to claude");
+	let list = all_sessions(&app);
+	assert_eq!(list.len(), 2, "all_sessions should return both the plain chat and the planned lesson");
+	let plain_row = list.iter().find(|s| s["id"].as_str() == Some(id.as_str())).expect("plain chat present");
+	assert_eq!(ChatKind::of(plain_row), ChatKind::Chat);
+	assert!(!plain_row["hasPlan"].truthy(), "plain chat should not report hasPlan");
+	assert!(plain_row["agent"].is_null(), "unstarted plain chat should have no agent yet");
+	assert_eq!(plain_row["model"].as_str(), Some("claude-opus-4-5"));
 
-	let OpenChatLoad::Talk(loaded) = read_talk_chat(&app, &id).expect("read talk chat") else { panic!("expected Talk load") };
+	let lesson_row = list.iter().find(|s| s["id"].as_str() == Some(lesson_id.as_str())).expect("lesson present");
+	assert_eq!(ChatKind::of(lesson_row), ChatKind::Chat);
+	assert!(lesson_row["hasPlan"].truthy(), "planned lesson should report hasPlan");
+	assert_eq!(lesson_row["agent"].as_str(), Some("codex"), "Codex lesson should report codex");
+
+	let loaded = read_lesson(&app, &id);
 	assert_eq!(loaded.model.as_deref(), Some("claude-opus-4-5"));
-	assert!(matches!(read_talk_chat(&app, &lesson_id).expect("read lesson id"), OpenChatLoad::IsLesson));
+	assert!(!loaded.record.expect("plain chat record").plan_running);
+	assert!(read_lesson(&app, &lesson_id).record.expect("lesson record").plan_running);
 
 	set_chat_model(&app, &id, None).expect("reset chat model to default");
-	let OpenChatLoad::Talk(reset) = read_talk_chat(&app, &id).expect("read reset talk chat") else { panic!("expected Talk load") };
+	let reset = read_lesson(&app, &id);
 	assert_eq!(reset.model, None);
 
 	let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Study quick chat shows active tool steps and running background helper jobs cleanly across
-/// 1440, 1100, and 640 widths (and both Graphite dark and Paper light themes) without repeating
-/// duplicate status lines or breaking layout rules.
+/// Plain chat on LessonPage shows active tool steps and running background helper jobs cleanly
+/// across 1440, 1100, and 640 widths (and both Graphite dark and Paper light themes) without
+/// repeating duplicate status lines or breaking layout rules.
 #[test]
-fn study_chat_shows_active_tools_and_background_helpers_at_all_widths() {
-	let now = clock::now_ms();
+fn plain_chat_shows_active_tools_and_background_helpers_at_all_widths() {
 	let pdf_line = "Looking closely at page 29 of CSE29 Problem Sets Study Guide.pdf";
 	for (width, class) in [(1440., Width::Wide), (1100., Width::Medium), (640., Width::Narrow)] {
-		let fixture = AskFixture {
-			chats: sample_sessions(now),
-			active_id: Some("talk_hw".into()),
-			active: Some(AskChatLoad {
-				title: "PA5 bash commands".into(),
-				space_id: Some("spc_prob".into()),
-				model: Some("opus".into()),
-				effort: None,
-				lines: vec![TalkLine {
-					key: "u1".into(),
-					who: Speaker::You,
-					text: "For PA5, can you check the study guide and give me the bash test commands?".into(),
-					files: Vec::new(),
-				}],
-				asks_date: false,
-				running: true,
-				failure: None,
-				desk: AskDesk {
-					live: true,
-					cause: Some(TurnCause::Talk),
-					steps: vec!["Running a command".into(), "Running helper “Read PA5 guide”".into(), pdf_line.into()],
-					approvals: Vec::new(),
-					jobs: vec![BackgroundJob { id: "job_study_pdf".into(), line: pdf_line.into() }],
-				},
-			}),
-			models: sample_models(),
-			health: AgentHealthSummary::default(),
-			earlier: Vec::new(),
-		};
-		let (mut cx, window, _frame) = open_study(width, Place::Study("talk_hw".into()), fixture);
-		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("study:bg-jobs")).is_some()).unwrap(), "Study background helper row missing at {width}");
+		let record = lesson_fixture::plain_chat_record("chat_plain_hw", "PA5 bash commands", Some("spc_prob"), false);
+		let (mut cx, window, frame) = open_plain_chat(width, record);
+		cx.update(|cx| {
+			let lesson = frame.read(cx).lesson().clone();
+			lesson.update(cx, |page, cx| {
+				page.apply_work(
+					LiveWork {
+						live: true,
+						cause: Some(TurnCause::Message),
+						steps: vec![
+							WorkStep { id: "s1".into(), text: "Running a command".into(), reads: false },
+							WorkStep { id: "s2".into(), text: "Running helper “Read PA5 guide”".into(), reads: false },
+							WorkStep { id: "s3".into(), text: pdf_line.into(), reads: false },
+						],
+						approvals: Vec::new(),
+						jobs: vec![BackgroundJob { id: "job_plain_pdf".into(), line: pdf_line.into() }],
+					},
+					true,
+					cx,
+				);
+				cx.notify();
+			});
+		});
+		settle(&mut cx, window);
+		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:bg-jobs")).is_some()).unwrap(), "background helper row missing at {width}");
 		// Duplicate step matching job.line must be filtered out ("Say it once").
-		assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:study:desk-step-1".into())).is_some()).unwrap(), "helper step missing at {width}");
-		assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:study:desk-step-2".into())).is_none()).unwrap(), "duplicate job status must not repeat in Study steps at {width}");
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:lesson:step-1".into())).is_some()).unwrap(), "helper step missing at {width}");
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:lesson:step-2".into())).is_none()).unwrap(), "duplicate job status must not repeat in steps at {width}");
 		let breaches = check_frame_rules(&mut cx, window, class, false);
-		assert!(breaches.is_empty(), "Study active tools + bg helper breaches at {width}:\n{}", breaches.join("\n"));
+		assert!(breaches.is_empty(), "plain chat active tools + bg helper breaches at {width}:\n{}", breaches.join("\n"));
 		if (width - 1440.).abs() < 1. {
-			headless::picture(&mut cx, window, "study-bg-helper-dark-1440");
+			headless::picture(&mut cx, window, "plain-chat-bg-helper-dark-1440");
 			cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx));
 			settle(&mut cx, window);
 			let paper_breaches = check_frame_rules(&mut cx, window, class, false);
-			assert!(paper_breaches.is_empty(), "Study active tools + bg helper Paper breaches at 1440:\n{}", paper_breaches.join("\n"));
-			headless::picture(&mut cx, window, "study-bg-helper-paper-1440");
+			assert!(paper_breaches.is_empty(), "plain chat active tools + bg helper Paper breaches at 1440:\n{}", paper_breaches.join("\n"));
+			headless::picture(&mut cx, window, "plain-chat-bg-helper-paper-1440");
 			cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec::default(), cx));
 			settle(&mut cx, window);
 		}
-		click_and_settle(&mut cx, window, ctl("study", "stop-job-job_study_pdf"));
-		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("study:bg-jobs")).is_none()).unwrap(), "Stop did not clear Study background helper at {width}");
+		click_and_settle(&mut cx, window, ctl("lesson", "stop-job-job_plain_pdf"));
+		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:bg-jobs")).is_none()).unwrap(), "Stop did not clear background helper at {width}");
 	}
 }

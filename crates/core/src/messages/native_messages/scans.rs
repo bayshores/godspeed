@@ -5,12 +5,14 @@ use std::collections::HashSet;
 
 use gs_json::Json;
 
+use crate::contracts::chat::ChatKind;
 use crate::messages::role::{Role, is_custom, is_ok_tool_result};
 use super::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL};
-use crate::messages::lesson_markers::is_ui_only;
+use crate::messages::lesson_markers::{PLAN_ENDED, is_ui_only};
 use crate::messages::tool_calls;
 use crate::messages::pending::is_question_tool;
 use crate::messages::phases::refused_probe;
+use crate::session::plan::{plan_running_at, plan_running_now};
 
 /// The question the learner is being asked: the call's id, tool and arguments.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,12 +38,12 @@ pub(super) fn is_plain_learner_message(m: &Json) -> bool {
 	Role::User.is(m) && m["side"] != Json::Bool(true)
 }
 
-/// A compaction marker or a UI-only marker (a plan block, a problem dismissal, Keep going):
-/// bookkeeping that lands between a question and the next learner message without being part of
-/// either.
+/// A compaction marker, a plan-ended marker, or a UI-only marker (a plan block, a problem
+/// dismissal, Keep going): bookkeeping that lands between a question and the next learner message
+/// without being part of either.
 pub(super) fn is_bookkeeping(m: &Json) -> bool {
 	let custom_type = m["customType"].as_str();
-	Role::Custom.is(m) && (custom_type == Some("compaction") || is_ui_only(custom_type))
+	Role::Custom.is(m) && (matches!(custom_type, Some("compaction" | PLAN_ENDED)) || is_ui_only(custom_type))
 }
 
 /// A hidden note for the agent that rides right ahead of the learner's message it came with: the
@@ -129,10 +131,11 @@ pub(super) fn replies_to_side_question(messages: &[Json], i: usize) -> bool {
 		.is_some_and(is_side_question)
 }
 
-/// The question the learner is being asked: the newest assistant message's first question call
-/// with no result after it. A reply to a side question looks past that question, so the one it
-/// was asked around stays open. A plain learner message closes it.
-pub fn dangling_question_of(messages: &[Json]) -> Option<DanglingQuestion> {
+/// The question the learner is being asked, paired with the index of the assistant message that
+/// posed it: the newest assistant message's first question call with no result after it. A reply
+/// to a side question looks past that question, so the one it was asked around stays open. A plain
+/// learner message closes it.
+fn dangling_question_at(messages: &[Json]) -> Option<(usize, DanglingQuestion)> {
 	for mi in (0..messages.len()).rev() {
 		let m = &messages[mi];
 		if is_plain_learner_message(m) {
@@ -144,13 +147,33 @@ pub fn dangling_question_of(messages: &[Json]) -> Option<DanglingQuestion> {
 		let answered = result_ids_from(&messages[mi + 1..]);
 		let open = tool_calls(m).find(|b| b["name"].as_str().is_some_and(is_question_tool) && !b["id"].as_str().is_some_and(|id| answered.contains(id)));
 		if let Some(call) = open {
-			return Some(DanglingQuestion { tool_call_id: call["id"].str_or_empty().to_owned(), tool: call["name"].str_or_empty().to_owned(), input: call["arguments"].clone() });
+			return Some((mi, DanglingQuestion { tool_call_id: call["id"].str_or_empty().to_owned(), tool: call["name"].str_or_empty().to_owned(), input: call["arguments"].clone() }));
 		}
 		if !replies_to_side_question(messages, mi) {
 			return None;
 		}
 	}
 	None
+}
+
+/// The question the learner is being asked: the newest assistant message's first question call
+/// with no result after it. A reply to a side question looks past that question, so the one it
+/// was asked around stays open. A plain learner message closes it.
+pub fn dangling_question_of(messages: &[Json]) -> Option<DanglingQuestion> {
+	dangling_question_at(messages).map(|(_, q)| q)
+}
+
+/// Whether the waiting question may be skipped automatically when the learner types past it: a
+/// `quiz` or `ask_user_question` posed in a chat while no plan is running, or left open after the
+/// learner ended the plan.
+pub fn question_ignorable(record: &Json) -> bool {
+	if ChatKind::of(record) != ChatKind::Chat {
+		return false;
+	}
+	let Some((mi, q)) = dangling_question_at(record["messages"].items()) else {
+		return false;
+	};
+	matches!(q.tool.as_str(), "quiz" | "ask_user_question") && (!plan_running_at(record, mi) || !plan_running_now(record))
 }
 
 /// The probe-to-teach seam: a probe_done result that is neither an error nor a refusal means the
@@ -247,5 +270,60 @@ mod tests {
 		let messages = [user(false), stopped.clone(), stopped];
 		assert_eq!(retry_context(&messages), &messages[..1]);
 		assert!(retry_context(&messages[1..]).is_empty());
+	}
+
+	#[test]
+	fn plain_chat_quiz_and_ask_are_ignorable_but_plan_and_other_kinds_are_not() {
+		let quiz = assistant(vec![call("q1", "quiz", json!({ "question": "?" }))]);
+		let ask = assistant(vec![call("a1", "ask_user_question", json!({ "question": "?" }))]);
+		let explain = assistant(vec![call("e1", "explain", json!({ "question": "?" }))]);
+		let tree = json!({ "nodes": [{ "id": "a", "title": "Sets" }], "edges": [] });
+
+		assert!(question_ignorable(&json!({ "kind": "study", "messages": [user(false), quiz.clone()] })));
+		assert!(question_ignorable(&json!({ "kind": "talk", "messages": [user(false), quiz.clone()] })));
+		assert!(question_ignorable(&json!({ "kind": "study", "messages": [user(false), ask] })));
+		assert!(!question_ignorable(&json!({ "kind": "study", "messages": [user(false), explain.clone()] })));
+		assert!(!question_ignorable(&json!({ "kind": "study", "tree": tree.clone(), "messages": [user(false), quiz.clone()] })));
+		assert!(!question_ignorable(&json!({ "kind": "teach", "messages": [user(false), quiz.clone()] })));
+		assert!(!question_ignorable(&json!({ "kind": "practice", "messages": [user(false), quiz.clone()] })));
+		assert!(!question_ignorable(&json!({ "kind": "homework", "messages": [user(false), quiz.clone()] })));
+
+		// Same-message plan_init + quiz is not ignorable once plan_init succeeds.
+		let same_msg = json!({
+			"kind": "study",
+			"tree": tree.clone(),
+			"messages": [
+				user(false),
+				assistant(vec![call("p1", "plan_init", json!({})), call("q1", "quiz", json!({ "nodeId": "a" }))]),
+				json!({ "role": "toolResult", "toolCallId": "p1", "toolName": "plan_init", "details": { "ok": true } }),
+			],
+		});
+		assert_eq!(dangling_question_at(same_msg["messages"].items()).map(|(i, q)| (i, q.tool_call_id)), Some((1, "q1".to_owned())));
+		assert!(!question_ignorable(&same_msg));
+
+		// After plan-ended, a later quiz is ignorable again and plan-ended counts as bookkeeping.
+		let ended = json!({ "role": "custom", "customType": PLAN_ENDED, "content": "[Plan ended]" });
+		assert!(is_bookkeeping(&ended));
+		let after_end = json!({
+			"kind": "study",
+			"tree": tree.clone(),
+			"messages": [user(false), ended.clone(), quiz.clone()],
+		});
+		assert!(question_ignorable(&after_end));
+
+		// A plan quiz posed before plan-ended also becomes ignorable once the plan ends, while an
+		// open explain prompt stays non-ignorable.
+		let quiz_before_end = json!({
+			"kind": "study",
+			"tree": tree.clone(),
+			"messages": [user(false), quiz, ended.clone()],
+		});
+		assert!(question_ignorable(&quiz_before_end));
+		let explain_before_end = json!({
+			"kind": "study",
+			"tree": tree,
+			"messages": [user(false), explain, ended],
+		});
+		assert!(!question_ignorable(&explain_before_end));
 	}
 }

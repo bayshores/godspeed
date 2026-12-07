@@ -20,7 +20,7 @@ use crate::derive::follow::go_label;
 use crate::derive::lesson::wait_sentence;
 use crate::derive::time_left;
 use crate::motion::moment::Moment;
-use crate::pages::activity::{ActivityPanelModel, ActivityRow, BackgroundPeekItem, Doing, DueSoonCard, TeacherPopoverModel};
+use crate::pages::activity::{ActivityPanelModel, ActivityRow, BackgroundPeekItem, Doing, DueSoonCard, TeacherPopoverModel, UnsentAsk};
 use crate::pages::{Place, SpacePage};
 use crate::records::activity::{ActivitySnapshot, abort_background, abort_talk_turn, parse_action, read_activity_snapshot};
 use crate::route;
@@ -30,11 +30,11 @@ pub(super) struct ActivityLive {
 	pub(super) snapshot: ActivitySnapshot,
 	pub(super) replied_talks: Vec<SharedString>,
 	pub(super) ready_lessons: Vec<ReadyLesson>,
-	/// Lessons that settled before the next snapshot refresh, resolved once `next.lessons` lands.
+	/// Chats and lessons that settled before the next snapshot refresh, resolved once `next` lands.
 	pending_settled: Vec<SharedString>,
 	/// Chats reported as waiting on an approval via `EventKind::LessonWork` (`asking: true`).
 	asking_chats: HashSet<SharedString>,
-	pub(super) unsent_asks: Vec<SharedString>,
+	pub(super) unsent_asks: Vec<UnsentAsk>,
 	pub(super) open_blob: Option<SharedString>,
 	pub(super) abort_pending: HashSet<SharedString>,
 	pub(super) abort_failed: HashSet<SharedString>,
@@ -151,7 +151,7 @@ impl Frame {
 
 	fn open_ask_id(&self) -> Option<&str> {
 		match self.place.shown() {
-			Place::Study(id) => Some(id.as_ref()),
+			Place::SavedLesson(id) => Some(id.as_ref()),
 			_ => None,
 		}
 	}
@@ -167,16 +167,20 @@ impl Frame {
 				snap.waiting_lessons.push(id.clone());
 			}
 		}
-		snap.waiting_talks.retain(|id| self.activity_live.asking_chats.contains(id) || snap.talks.iter().any(|t| &t.id == id && t.running));
+		snap.waiting_talks.retain(|id| {
+			self.activity_live.asking_chats.contains(id)
+				|| snap.talks.iter().any(|t| &t.id == id && t.running)
+				|| snap.feed.blobs.iter().any(|b| &b.chat_id == id)
+		});
 		snap.waiting_lessons.retain(|id| self.activity_live.asking_chats.contains(id) || snap.lessons.iter().any(|l| &l.id == id));
 	}
 
 	fn apply_activity_snapshot(&mut self, next: ActivitySnapshot, cx: &mut Context<Self>) {
 		let prev_live = self.activity_live.snapshot.round.live;
 		let before_talks = std::mem::replace(&mut self.activity_live.snapshot.talks, next.talks.clone());
-		let open_ask = self.open_ask_id();
-		self.activity_live.replied_talks = keep_replied(&self.activity_live.replied_talks, &before_talks, &next.talks, open_ask);
 		let pending = std::mem::take(&mut self.activity_live.pending_settled);
+		let replied = keep_replied(&self.activity_live.replied_talks, &before_talks, &next.talks, &pending, self.open_ask_id());
+		self.activity_live.replied_talks = replied;
 		let mut ready = keep_ready(&self.activity_live.ready_lessons, &next.lessons, None);
 		for cid in pending {
 			let is_talk = next.talks.iter().any(|t| t.id == cid);
@@ -218,17 +222,17 @@ impl Frame {
 	}
 
 	/// Records a failed `ask_teacher` send under "You asked" so the learner can press Try again.
-	pub(super) fn note_unsent_ask(&mut self, line: SharedString, cx: &mut Context<Self>) {
-		if !self.activity_live.unsent_asks.contains(&line) {
-			self.activity_live.unsent_asks.insert(0, line);
+	pub(super) fn note_unsent_ask(&mut self, line: SharedString, space_id: Option<SharedString>, cx: &mut Context<Self>) {
+		if !self.activity_live.unsent_asks.iter().any(|existing| existing.line == line && existing.space_id == space_id) {
+			self.activity_live.unsent_asks.insert(0, UnsentAsk { line, space_id });
 			cx.notify();
 		}
 	}
 
-	/// Retries an unsent ask line from Activity's "You asked" section.
-	pub(crate) fn retry_unsent_ask(&mut self, line: SharedString, cx: &mut Context<Self>) {
-		self.activity_live.unsent_asks.retain(|existing| existing != &line);
-		self.ask_teacher(line, cx);
+	/// Retries an unsent ask line from Activity's "You asked" section, preserving its target space.
+	pub(crate) fn retry_unsent_ask(&mut self, line: SharedString, space_id: Option<SharedString>, cx: &mut Context<Self>) {
+		let _ = take_unsent_ask(&mut self.activity_live.unsent_asks, &line, space_id.as_deref());
+		self.ask_teacher(line, space_id, cx);
 	}
 
 	/// Expands or collapses one background job's inline detail fold in Activity.
@@ -375,11 +379,11 @@ impl Frame {
 	/// Builds the compact bottom-left sidebar teacher popover model.
 	pub(super) fn teacher_popover_model(&self, teacher: SharedString, cx: &Context<Self>) -> TeacherPopoverModel {
 		let snap = &self.activity_live.snapshot;
-		let waits_at = if let Some(id) = snap.waiting_talks.first() {
-			Some(Place::Study(id.clone()))
-		} else {
-			snap.waiting_lessons.first().map(|id| Place::SavedLesson(id.clone()))
-		};
+		let waits_at = snap
+			.waiting_talks
+			.first()
+			.or_else(|| snap.waiting_lessons.first())
+			.map(|id| Place::SavedLesson(id.clone()));
 		let (offer, is_held) = self.active_go_offer();
 		let go_offer = offer.and_then(|act| {
 			let label = go_label(self.view_state.state().follow, Some(&act), is_held)?;
@@ -509,9 +513,42 @@ impl Frame {
 		self.activity_live.snapshot = snapshot;
 		self.activity_live.replied_talks = replied;
 		self.activity_live.ready_lessons = ready;
-		self.activity_live.unsent_asks = unsent;
+		self.activity_live.unsent_asks = unsent.into_iter().map(|line| UnsentAsk { line, space_id: None }).collect();
 		self.activity_live.elapsed_now = self.now;
 		self.sync_round_lifecycle(prev_live, cx);
 		cx.notify();
+	}
+}
+
+/// Removes and returns the unsent ask matching `(line, space_id)` exactly.
+fn take_unsent_ask(unsent: &mut Vec<UnsentAsk>, line: &str, space_id: Option<&str>) -> Option<UnsentAsk> {
+	let idx = unsent.iter().position(|existing| existing.line.as_ref() == line && existing.space_id.as_deref() == space_id)?;
+	Some(unsent.remove(idx))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn take_unsent_ask_matches_both_line_and_space_id() {
+		let mut unsent = vec![
+			UnsentAsk { line: "Change the path".into(), space_id: Some("spc_b".into()) },
+			UnsentAsk { line: "Change the path".into(), space_id: Some("spc_a".into()) },
+			UnsentAsk { line: "Change the path".into(), space_id: None },
+		];
+		let picked = take_unsent_ask(&mut unsent, "Change the path", Some("spc_a"));
+		assert_eq!(picked, Some(UnsentAsk { line: "Change the path".into(), space_id: Some("spc_a".into()) }));
+		assert_eq!(
+			unsent,
+			vec![
+				UnsentAsk { line: "Change the path".into(), space_id: Some("spc_b".into()) },
+				UnsentAsk { line: "Change the path".into(), space_id: None },
+			]
+		);
+		assert_eq!(take_unsent_ask(&mut unsent, "Change the path", Some("spc_missing")), None);
+		assert_eq!(take_unsent_ask(&mut unsent, "Change the path", None), Some(UnsentAsk { line: "Change the path".into(), space_id: None }));
+		assert_eq!(unsent.len(), 1);
+		assert_eq!(unsent[0].space_id.as_deref(), Some("spc_b"));
 	}
 }

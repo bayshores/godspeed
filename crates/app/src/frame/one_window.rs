@@ -35,7 +35,7 @@ impl Default for OneWindowTasks {
 
 impl Frame {
 	pub(super) fn home_page(&mut self, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
-		let ask_model = self.cached_ask_model(None, self.last_space.clone(), cx);
+		let ask_model = self.cached_ask_model(self.last_space.clone(), cx);
 		let (feed, corner, changes, now) = (self.feed.read(cx), &self.corner, self.changes, self.now);
 		let fv = changes.feed;
 		let overview = (fv.spaces, fv.deadlines, fv.progress, fv.teacher);
@@ -49,7 +49,7 @@ impl Frame {
 	}
 
 	pub(super) fn progress_page(&mut self, id: &SharedString, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
-		let ask_model = self.cached_ask_model(None, Some(id.clone()), cx);
+		let ask_model = self.cached_ask_model(Some(id.clone()), cx);
 		let (feed, corner, changes, now) = (self.feed.read(cx), &self.corner, self.changes, self.now);
 		let fv = changes.feed;
 		let overview = (fv.spaces, fv.deadlines, fv.progress, fv.teacher);

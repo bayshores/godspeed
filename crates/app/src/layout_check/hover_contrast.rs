@@ -33,7 +33,6 @@ use gpui_kit::{
 };
 use gs_base::clock;
 use gs_base::time::DAY_MS;
-use gs_core::contracts::chat::ChatKind;
 use gs_core::session::practice_outcomes::Outcome;
 use gs_core::session::turn_cause::TurnCause;
 use gs_core::spaces::today_note::local_day;
@@ -56,12 +55,10 @@ use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::derive_theme::{AppearanceSpec, NIGHT_HEX, PAPER_HEX, contrast_ratio, luminance};
 use crate::motion::moment::Moment;
-use crate::pages::ask::AskFixture;
 use crate::pages::lesson::{LessonPage, Work};
 use crate::pages::settings::SettingsSection;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
-use crate::records::ask::{AgentHealthSummary, AskChatLoad, AskDesk, SessionSummary};
 use crate::records::deadlines::Deadlines;
 use crate::records::feed::Snapshot;
 use crate::records::lesson_items::{AnsweredRecord, ConcludedRecord, RecordItem};
@@ -246,37 +243,6 @@ fn coral_files_snapshot(now: i64) -> Snapshot {
 	snap
 }
 
-fn talk_fixture(id: &str, title: &str, space_id: Option<&str>, now: i64) -> AskFixture {
-	AskFixture {
-		chats: vec![SessionSummary {
-			id: id.into(),
-			title: title.into(),
-			kind: ChatKind::Talk,
-			updated_at: now - 60_000,
-			agent: Some("claude".into()),
-			model: Some("default".into()),
-			space_id: space_id.map(Into::into),
-			running: false,
-			asking: false,
-		}],
-		active_id: Some(id.into()),
-		active: Some(AskChatLoad {
-			title: title.into(),
-			space_id: space_id.map(Into::into),
-			model: Some("default".into()),
-			effort: None,
-			lines: Vec::new(),
-			asks_date: false,
-			running: false,
-			failure: None,
-			desk: AskDesk::default(),
-		}),
-		models: views::sample_agent_models().models,
-		health: AgentHealthSummary::default(),
-		earlier: Vec::new(),
-	}
-}
-
 /// Asserts that `active_px` visibly lifts brighter than `rest_px` and meets >= 4.5:1 WCAG contrast.
 fn assert_lit_contrast(rest_px: Rgba<u8>, active_px: Rgba<u8>, ink_px: Rgba<u8>, min_delta: u8, label: &str) {
 	let (rest_lum, active_lum) = (pixel_luminance(rest_px), pixel_luminance(active_px));
@@ -432,35 +398,36 @@ fn check_active_files_bar_word(cx: &mut HeadlessAppContext, window: AnyWindowHan
 	click_and_settle(cx, window, files_id);
 }
 
-fn check_coral_talk_and_narrow_tip(bg: Option<&str>, theme: &str) {
+fn check_coral_plain_chat_and_narrow_tip(bg: Option<&str>, theme: &str) {
 	let now = clock::now_ms();
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::Study("talk_cse29".into()));
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::SavedLesson("talk_cse29".into()));
 	apply_theme(&mut cx, window, bg);
-	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
-	cx.update(|cx| ask.update(cx, |p, cx| p.set_fixture(talk_fixture("talk_cse29", "Explain malloc coalescing", Some("spc_prob"), now), cx)));
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	let record = lesson_fixture::plain_chat_record("talk_cse29", "Explain malloc coalescing", Some("spc_prob"), false);
+	cx.update(|cx| lesson.update(cx, |p, cx| p.apply_record(record, false, cx)));
 	settle(&mut cx, window);
 	unhover(&mut cx, window);
 
 	let ink_px = cx.update(|cx| headless::pixel_of(cx.look().tokens.text.on_space));
-	let rest_pic = headless::picture(&mut cx, window, &format!("hover-coral-talk-rest-{theme}"));
+	let rest_pic = headless::picture(&mut cx, window, &format!("hover-coral-chat-rest-{theme}"));
 	let (title_b, more_b) = (bounds_of(&mut cx, window, ctl("head", "title")), bounds_of(&mut cx, window, ctl("head", "more")));
 	let (title_rest, more_rest) = (bg_pixel(&rest_pic, title_b), bg_pixel(&rest_pic, more_b));
 
 	hover_at(&mut cx, window, title_b.center());
-	let title_pic = headless::picture(&mut cx, window, &format!("hover-coral-talk-title-{theme}"));
-	assert_lit_contrast(title_rest, bg_pixel(&title_pic, title_b), ink_px, 10, &format!("{theme} coral talk title hover"));
+	let title_pic = headless::picture(&mut cx, window, &format!("hover-coral-chat-title-{theme}"));
+	assert_lit_contrast(title_rest, bg_pixel(&title_pic, title_b), ink_px, 10, &format!("{theme} coral chat title hover"));
 
 	hover_at(&mut cx, window, more_b.center());
-	let more_hover_pic = headless::picture(&mut cx, window, &format!("hover-coral-talk-more-hover-{theme}"));
-	assert_lit_contrast(more_rest, bg_pixel(&more_hover_pic, more_b), ink_px, 10, &format!("{theme} coral talk more hover"));
+	let more_hover_pic = headless::picture(&mut cx, window, &format!("hover-coral-chat-more-hover-{theme}"));
+	assert_lit_contrast(more_rest, bg_pixel(&more_hover_pic, more_b), ink_px, 10, &format!("{theme} coral chat more hover"));
 
 	click_and_settle(&mut cx, window, ctl("head", "more"));
 	unhover(&mut cx, window);
-	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("menu:study-chat-more")).is_some()).unwrap(), "{theme}: talk-more menu did not open");
-	let more_open_pic = headless::picture(&mut cx, window, &format!("hover-coral-talk-more-open-{theme}"));
-	assert_lit_contrast(more_rest, bg_pixel(&more_open_pic, more_b), ink_px, 14, &format!("{theme} coral talk more open"));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("menu:lesson-more")).is_some()).unwrap(), "{theme}: lesson-more menu did not open");
+	let more_open_pic = headless::picture(&mut cx, window, &format!("hover-coral-chat-more-open-{theme}"));
+	assert_lit_contrast(more_rest, bg_pixel(&more_open_pic, more_b), ink_px, 14, &format!("{theme} coral chat more open"));
 	if matches!(theme, "dark" | "paper") {
-		save_shot(&more_open_pic, &format!("05-coral-talk-more-open-{theme}"), Some(top_bar_crop(760., 240.)));
+		save_shot(&more_open_pic, &format!("05-coral-chat-more-open-{theme}"), Some(top_bar_crop(760., 240.)));
 	}
 
 	if theme == "dark" {
@@ -478,10 +445,10 @@ fn check_coral_talk_and_narrow_tip(bg: Option<&str>, theme: &str) {
 }
 
 #[test]
-fn lit_coral_space_lesson_and_talk_crumbs_keep_contrast_and_clamped_tooltip() {
+fn lit_coral_space_lesson_and_chat_crumbs_keep_contrast_and_clamped_tooltip() {
 	for (bg, theme) in THREE_THEMES {
 		check_coral_lesson_bar(bg, theme);
-		check_coral_talk_and_narrow_tip(bg, theme);
+		check_coral_plain_chat_and_narrow_tip(bg, theme);
 	}
 }
 
@@ -559,10 +526,11 @@ fn all_eight_space_colors_in_top_bar_lift_cleanly_at_hover_and_open() {
 
 fn check_home_unspaced_crumb(bg: Option<&str>, theme: &str) {
 	let now = clock::now_ms();
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::Study("talk_loose".into()));
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::SavedLesson("talk_loose".into()));
 	apply_theme(&mut cx, window, bg);
-	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
-	cx.update(|cx| ask.update(cx, |p, cx| p.set_fixture(talk_fixture("talk_loose", "Plan my finals week", None, now), cx)));
+	let lesson = cx.update(|cx| frame.read(cx).lesson().clone());
+	let record = lesson_fixture::plain_chat_record("talk_loose", "Plan my finals week", None, false);
+	cx.update(|cx| lesson.update(cx, |p, cx| p.apply_record(record, false, cx)));
 	settle(&mut cx, window);
 	unhover(&mut cx, window);
 

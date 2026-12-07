@@ -1,19 +1,18 @@
 ## 7. Study sessions
 
-Every new lesson is a study session (`kind: "study"` on the chat record). No prober; the tool list is the same every turn.
+Every new chat and study session is one unified record kind: `ChatKind::Chat`, saved as `kind: "study"` on disk (legacy `"talk"` records also map to `ChatKind::Chat`). No prober runs, and every turn uses the same unified `chat_setup` pipeline (`agent::teacher::teacher_agent::chat_setup`) with both workspace tools and teaching tools.
 
 Started from:
 
-- The Study hub (`Study` tab in the top bar, `⌘N`): type a topic in the composer and press **Study** (or Enter), with an optional space pick (always offering "No space") and optional attachments or picked graph facts
-- "See all in Study" on the Lessons preview card of a space's Progress page, or "Start studying" on the "Start this space" card of a space with nothing in it
+- The overview composer on Home and Space landing (`crates/app/src/kit/one_window/middle_sheet.rs`): press **Ask** (or Enter) to create a plain chat (`create_chat`) that opens on `LessonPage`, or press **Study** to create a structured study session (`create_lesson`) with an optional space pick (always offering "No space") and optional attachments or picked graph facts
+- "All N sessions" on Home or Space landing, or "Start studying" on a new space
 - Study or Continue on Home's card, a topic row in Home's Work on next block, Study on a new learner's Home, or Study on a deadline page
-- Study in a topic's or a fact's panel on Graph tab, or Study on Progress tab
+- Study in a topic's or a fact's panel on the Graph tab, or Study on a Space page
 - "Go over it with {teacher}" on a mock's results
 - Study on a space's path (§6.3)
 - Study from an opened inline file in Space (a lesson on files, [7.2](07.2-lessons-on-files-and-homework.md))
-- a quick chat's `start_lesson` tool
 
-Older `teach` and `practice` lessons on disk keep working with their own agents. Practice lessons are never extracted into the graph.
+Older `teach` and `practice` lessons on disk keep working with their own agents. Practice lessons are never extracted into the graph. Plain `ChatKind::Chat` sessions skip graph extraction until a plan exists or a `quiz` or `explain` check is posed (`extracts_facts`).
 
 ### How a session starts
 
@@ -24,7 +23,7 @@ Older `teach` and `practice` lessons on disk keep working with their own agents.
 3. These go into a `study-context` marker. The move for each material and standing pair is a table in `crates/agent/prompts/study/10-study.md`, so a prompt override can change it.
 4. App saves matching plan tree, so plan row lists topics from start.
 
-A typed subject (also the Ask page chat's `start_lesson`) or a deadline with no space topics for it starts differently:
+A typed subject or a deadline with no space topics for it starts differently:
 
 1. The `study-context` marker holds the no-topics note (`no_topics_text`) instead of a topic list. It tells the agent to write 1 to 2 opening sentences to the learner first before any tool call, then use `search_graph` if needed (where a fact with `asked: never` is not held), call `plan_init` silently with a plan of at most 8 nodes in that same reply, and start the first node. For a typed subject in a space with no picked facts, the note ends with the nearest space topics and where the learner stands on each (`LessonStart::typed`, `nearest_topics_for`): the topics of the best 8 fact-search hits for the subject, 3 at most. A deadline with no topics gets no such lines. When the search cannot run, the lesson starts without them and the error is logged.
 2. The app saves no tree, so the plan row stays hidden until that `plan_init` call.
@@ -39,8 +38,8 @@ Each lesson row in the progress read carries `step` (`{ done, total }`, the step
 
 1. It is a homework lesson, it is its deadline's latest homework lesson, the deadline is not done and not every problem is done. A deadline with no problems posted counts as not every problem done.
 2. It is a lesson on files with problems listed, and one is not done.
-3. It has a plan that has not reached its end, and either it is not at its last step in learning order or a stop is left to go on from.
-4. It has no plan and a question or problem waits for the learner, or nothing has been answered yet.
+3. It has a plan that has not reached its end, is not ended by a `plan-ended` marker (`plan["ended"]`), and either is not at its last step in learning order or has a stop left to go on from.
+4. It is a non-chat legacy lesson (`teach` or `practice`) with no plan and a waiting question, open problem, or zero answers. A planless `ChatKind::Chat` session is unfinished only while a question or open problem is waiting; plain chats without a plan or waiting work are not unfinished.
 
 ### The Continue hero
 
@@ -53,17 +52,18 @@ The top action row of the One Window middle sheet (`crates/app/src/kit/one_windo
 | Bright keys | On Progress the card's key is the column's only one: the next deadline's keys, the path's key and an interview's Add the date are then plain, and a deadline key that would open the same lesson is left out. On Home the card's key is bright only when Home's next card has no bright key of its own |
 | Motion | It is at rest when the page loads. It folds open with the first unfinished lesson and folds away with the last. Another lesson at the top redraws that block, and rows slide to a new order. Reduced motion changes it at once |
 
-### The study agent
+### The chat and study agent
 
-The teacher's prompt and tools, without the planning part (`teacher/10-planning.md`). Of the deadline tools it has `add_space_deadline` alone, for the deadline this lesson prepares for ([8.1.3](08.1.3-agent-tools-and-notes.md#deadlines-in-a-lesson)); other deadline changes are made on the Ask page or by the learner. `plan_init` is in the list only when `agent_writes_plan` is true (`core::session::plan`): the app made no tree, or the agent already wrote one. That is fixed for the whole lesson, so the tool list stays the same every turn. It adds:
+`chat_setup` (`agent::teacher::teacher_agent`) composes `system-prompt.md`, `prompts/chat/*`, `prompts/teacher/*` (without `teacher/10-planning.md`), `prompts/practice/20-hints.md`, `prompts/study/10-study.md` (plus `prompts/study/20-files.md` for `AgentKind::ChatFiles`), and `prompts/shared/*` (without `shared/14-deadline-changes.md` and `shared/35-work-plan.md`). Every `ChatKind::Chat` session receives the full set of workspace tools (`workspace_fn_tools` in `crates/services/src/workspace/tools.rs`: spaces, deadlines, files, `set_space_note`, graph search, memory, vault when configured, `open_page`, `propose_plan`), plus `plan_init` and the teaching tools (`chat_tools` in `agent::tools::lesson`):
 
-- `problem` and `conclude` (`agent::tools::practice`; `problem` carries topic's `nodeId`)
-- `topic_done`, taken for any finished topic whose `topic_done` is not stored, so one the agent left out can still come later (a topic is finished while its own newest graded event finished it: a conclude with its topic stop or a right quiz tagged with it, `core::study::topic_end::finished_topics`); refused with none waiting ("No topic is finished since the last topic_done: ...")
-- practice hint rules (`prompts/practice/20-hints.md`) and `prompts/study/`
+- `quiz` (`chat_quiz_tool`): available in both plain chats and planned sessions; `nodeId` and plan-order checks run only while `plan_running_now` is true (including right after a same-turn `plan_init`).
+- `explain` (`chat_explain_tool`, when free recall is enabled) and `write_code` (`chat_write_code_tool`): refuse with an invalid-input result when no plan is running.
+- `problem` and `conclude` (`agent::tools::practice`): `problem` refuses when no plan is running and the session has no file problem list.
+- `topic_done`: refuses when no plan is running so it never ends a plain-chat turn; while a plan runs, it accepts any finished topic whose `topic_done` is not stored (`core::study::topic_end::finished_topics`).
 
-Topics go in plan order. A `quiz`, `explain` or `problem` that is the first call on its node is refused when an earlier node in learning order (`ordered_plan_ids`: prerequisites first, then authored order) has no tagged call in the lesson (`skipped_node`, `core::session::plan_step_bar`; a shown opener's question counts). The refusal reads `nodeId "<this>": "<earlier>" comes first and nothing in this lesson asked it. Ask it first. His answers in this lesson justify skipping it: send the same call again.` It is sent once a node: the turn's question and problem share one check (`PlanOrder`, `agent::tools::questions`), so the same call sent again goes through, and once a call on that node is in the record it never blocks again.
+Topics go in plan order while a plan runs. A `quiz`, `explain` or `problem` that is the first call on its node is refused when an earlier node in learning order (`ordered_plan_ids`: prerequisites first, then authored order) has no tagged call in the lesson (`skipped_node`, `core::session::plan_step_bar`; a shown opener's question counts). The refusal reads `nodeId "<this>": "<earlier>" comes first and nothing in this lesson asked it. Ask it first. His answers in this lesson justify skipping it: send the same call again.` It is sent once a node: the turn's question and problem share one check (`PlanOrder`, `agent::tools::questions`), so the same call sent again goes through, and once a call on that node is in the record it never blocks again.
 
-With no question or open problem, the turn shows its next state (`crates/app/src/pages/lesson_next.rs`): one line saying what is next when that is known, and one main key at the end of the writing row. Its label is the go-ahead key's (`go_ahead` in `crates/app/src/derive/lesson.rs`): "Continue" in a Study session once the teacher has spoken, "Next problem" in practice once a problem was posed, "Start problem N" in homework. With no stop it shows once the teacher is idle and no error line is up, and sends the `next` input; in homework it sends the `open` input for problem N (§7.2). At a stop the learner has not kept going from, the line is "X is next." for a topic stop or "Next is X." for a problem stop (none in practice, and none in homework, whose key names the problem), and the key does what Keep going does (`keep_going`, `services::turns::lesson_events`); it shows even while the teacher reads ahead, with Stop beside it while the teacher works. X is the first topic after this one in learning order that neither ended nor is ticked on the step bar, else the first such topic before it (`lesson_stop`, `core::study::topic_end`). With none left, the topic was the last: the line is "That was the last topic." and the key "Done for today" goes back to Home, with the deadline's card lit when the lesson has one. While the teacher writes with nothing waiting, the question just answered or skipped stays on the right page of a wide window, quiet, with the learner's pick and its verdict (§7.1); after any other move, the last next state's line stays, dimmed, with no key. A first reply stopped before the teacher wrote anything shows "Start again" there instead (the `continue` input). A lesson that has never started (no user or assistant message and idle) shows "New lesson" in the empty pane with a bright "Start" key that sends its title, hiding "Try asking" while it waits. When the state changes, the old contents fade out (110 ms) and the new rise in, in place while the writing row stays still; with reduced motion they swap at once.
+With no question or open problem, the turn shows its next state (`crates/app/src/pages/lesson_next.rs`): one line saying what is next when that is known, and one main key at the end of the writing row. Its label comes from `go_ahead` (`crates/app/src/derive/lesson.rs`): "Continue" in a `ChatKind::Chat` session only while `plan_running` is true and the teacher has spoken (plain chats never show "Continue"), "Next problem" in practice once a problem was posed, and "Start problem N" in homework. With no stop it shows once the teacher is idle and no error line is up, and sends the `next` input; in homework it sends the `open` input for problem N (§7.2). At a stop the learner has not kept going from, the line is "X is next." for a topic stop or "Next is X." for a problem stop (none in practice, and none in homework, whose key names the problem), and the key does what Keep going does (`keep_going`, `services::turns::lesson_events`); it shows even while the teacher reads ahead, with Stop beside it while the teacher works. X is the first topic after this one in learning order that neither ended nor is ticked on the step bar, else the first such topic before it (`lesson_stop`, `core::study::topic_end`; a `plan-ended` marker after the last stop clears the stop). With none left, the topic was the last: the line is "That was the last topic." and the key "Done for today" goes back to Home, with the deadline's card lit when the lesson has one. While the teacher writes with nothing waiting, the question just answered or skipped stays on the right page of a wide window, quiet, with the learner's pick and its verdict (§7.1); after any other move, the last next state's line stays, dimmed, with no key. A first reply stopped before the teacher wrote anything shows "Start again" there instead (the `continue` input). When the state changes, the old contents fade out (110 ms) and the new rise in, in place while the writing row stays still; with reduced motion they swap at once.
 
 A posed problem ends the turn. `practice-next` and `problem-dismissed` mark moving on or skipping. The lesson text draws nothing for `practice-next`: its row is an empty mark, and the page rests the reply at it. In homework and a lesson on files, a `practice-next` with a `number` is a pick from the problem list. Lessons from 0.6.74 may hold `teach-me` markers; they still count as the learner's input and read as his line "Teach me this". A study session is extracted into the graph. A problem solved with hints counts as an answer worth 0.6 of a right one (`HINTED_WEIGHT`), so alone it reads shaky, and counts print it apart: "1 of 2 right, 1 solved with hints". An answer whose facts are in no topic (none extracted yet, or new ones still in Ungrouped) counts once for its question's `nodeId` when that is one of the space's topics (`core::study::derive_progress`), so a topic studied today is not untested while its facts are being saved.
 
@@ -81,11 +81,11 @@ godspeed asks some earlier topics again by itself; the app grades them, so no ag
 
 A question is a stored `topic_done.review`, or a Study `quiz` with `standalone: true` and no `keep` that the learner answered right.
 
-They show only in a Study lesson of a space, during a sitting's first wait, with no question, problem, opener or stop open. That wait is the lesson's start, or after the learner's first input on a return, until the teacher's reply lands.
+They show in a `ChatKind::Chat` session of a space when `review_window_open` holds (`core::study::review`): while a plan runs, during a sitting's first wait with no question, problem, opener or stop open; in a plain chat with no plan, while idle after the first non-cut assistant reply when no review has been answered yet. In a plain chat, skipping once closes the review window for that sitting (`services::turns::review`), and sending a chat message dismisses any open idle review card (`dismiss_idle_review`) as plain `ChatInput::Text` without `About::Review`.
 
 An answer is a UI-only `review` marker: `{of: {chatId, messageId, toolCallId}, nodeId, topic, quiz, answer, sitting, kept?}`. The learner's next input carries one hidden `[From earlier]` line for the answers since the last one. Progress counts each answer for the quiz it came from.
 
-Ask Teacher on one sends `text` with `about: {reviewOf: {chatId, toolCallId}, picked?: [label]}`. A note before the message carries the question, options, pick and explanation, and the question stays open. While the teacher's own question waits behind it, the message is written as a side question.
+While a plan runs, asking the teacher about an open review card sends `text` with `about: {reviewOf: {chatId, toolCallId}, picked?: [label]}`. A note before the message carries the question, options, pick and explanation, and the question stays open. While the teacher's own question waits behind it, the message is written as a side question.
 
 ### Kept sentences
 

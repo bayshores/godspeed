@@ -220,7 +220,11 @@ pub(crate) fn one_window_composer(
 		(Some(only), None) | (None, Some(only)) => Some(only),
 		(None, None) => None,
 	};
-	writing_row(ask_model, leading, window, cx)
+	let row = writing_row(ask_model, leading, window, cx);
+	match crate::look::quiet::setup_foot(ask_model, window, cx) {
+		Some(setup) => v_flex().w_full().gap(px(10.)).child(setup).child(row).into_any_element(),
+		None => row,
+	}
 }
 
 fn continue_hero_group(page: &'static str, hero: &ContinueHero, frame: &Entity<Frame>, spot: Hsla, cx: &App) -> AnyElement {
@@ -361,7 +365,7 @@ fn earlier_row(
 	let row_spot = row
 		.color_index
 		.map_or(spot, |idx| tokens.spaces[idx % tokens.spaces.len()].spot);
-	let target = if row.is_talk { Place::Study(row.id.clone()) } else { Place::SavedLesson(row.id.clone()) };
+	let target = Place::SavedLesson(row.id.clone());
 	let sq = show_space_square.then(|| match row.color_index {
 		Some(idx) => square(idx, cx).into_any_element(),
 		None => div().size(px(10.)).flex_none().rounded(tokens.radius.square).bg(tokens.surface.border).into_any_element(),
@@ -398,13 +402,6 @@ fn earlier_row(
 					.justify_end()
 					.child(Words::new(day.clone(), Role::Count, tokens.text.two).named(page, &format!("er-meta-{}", row.id))),
 			)
-			.into_any_element(),
-		EarlierKind::QuickChat { day } => div()
-			.flex_none()
-			.w(date_w)
-			.flex()
-			.justify_end()
-			.child(Words::new(day.clone(), Role::Count, tokens.text.two).named(page, &format!("er-meta-{}", row.id)))
 			.into_any_element(),
 	};
 

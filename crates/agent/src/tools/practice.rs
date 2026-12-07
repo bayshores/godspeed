@@ -21,7 +21,7 @@ use super::fn_tool::FnTool;
 use super::heal::heal_tool_record;
 use super::homework::{ProblemList, post_problems_tool};
 use super::jobs::{JobToolContext, pdf_tool, research_tool};
-use super::plan::PlanContext;
+use super::plan::{PlanContext, plan_is_running};
 use super::questions::{PlanOrder, node_id_problem};
 use super::ports::{ChatPort, ProblemPages};
 use super::problem_piece::{NO_STATEMENT, source_field, typed, with_piece};
@@ -207,11 +207,18 @@ fn pose_refusal(args: &Json, gate: &TurnGate, graph_nodes: Option<&GraphNodes>, 
 	order.and_then(|order| order.refusal(args["nodeId"].str_or_empty())).map(|skip| invalid_input_result("problem", &[skip]))
 }
 
-/// The pose, with its extra checks for a study session (`plan_nodes`) and, in a lesson with a
+#[derive(Clone)]
+struct StudyPlan {
+	record: PlanContext,
+	nodes: PlanNodes,
+	order: Arc<PlanOrder>,
+}
+
+/// The pose, with its extra checks for a study plan (`plan`) and, in a session with a
 /// problem list, its listed problems by number. A `source` is looked up before the problem becomes
 /// active; the calls run one at a time, so nothing poses in between. With `figures` the pose may
 /// carry a figure, drawn before the problem becomes active.
-fn problem_tool(gate: &Arc<TurnGate>, graph_nodes: Option<GraphNodes>, parameters: Json, plan: Option<(PlanNodes, Arc<PlanOrder>)>, pages: &Arc<dyn ProblemPages>, list: Option<Arc<dyn ProblemList>>, figures: Option<Arc<dyn HeadlessApi>>) -> FnTool {
+fn problem_tool(gate: &Arc<TurnGate>, graph_nodes: Option<GraphNodes>, parameters: Json, plan: Option<StudyPlan>, pages: &Arc<dyn ProblemPages>, list: Option<Arc<dyn ProblemList>>, figures: Option<Arc<dyn HeadlessApi>>) -> FnTool {
 	let description = "Pose one practice problem. Ends the turn \u{2014} the problem stays in view beside the lesson, and the \
 		learner's work and questions on it arrive back as their messages. The modelSolution rides this call's \
 		arguments and stays hidden from the learner until you conclude (conclude shows it verbatim \u{2014} the \
@@ -221,6 +228,12 @@ fn problem_tool(gate: &Arc<TurnGate>, graph_nodes: Option<GraphNodes>, parameter
 	FnTool::immediate_async("problem", description, parameters, move |args| {
 		let (gate, run_nodes, plan, pages, list, figures) = (gate.clone(), run_nodes.clone(), plan.clone(), pages.clone(), list.clone(), figures.clone());
 		async move {
+			if let Some(plan) = &plan
+				&& list.is_none()
+				&& !plan_is_running(&plan.record)
+			{
+				return invalid_input_result("problem", &["Start a plan with plan_init before posing a problem.".to_owned()]);
+			}
 			let listed = match (&list, args["number"].as_str()) {
 				(Some(list), Some(number)) => match listed_problem(list, number) {
 					Ok(listed) => Some(listed),
@@ -229,7 +242,7 @@ fn problem_tool(gate: &Arc<TurnGate>, graph_nodes: Option<GraphNodes>, parameter
 				_ => None,
 			};
 			let piece = listed.as_ref().map(|p| &p["piece"]).filter(|piece| !piece.is_null());
-			let (plan_nodes, order) = plan.as_ref().map(|(nodes, order)| (nodes, order.as_ref())).unzip();
+			let (plan_nodes, order) = plan.as_ref().map(|p| (&p.nodes, p.order.as_ref())).unzip();
 			if let Some(refusal) = pose_refusal(&args, &gate, run_nodes.as_ref(), plan_nodes, order, piece.is_some()) {
 				return refusal;
 			}
@@ -364,7 +377,8 @@ pub(crate) fn study_problem_tools(gate: &Arc<TurnGate>, record: PlanContext, gra
 	if let Some(list) = list {
 		tools.push(post_problems_tool(list.clone(), pages.clone()));
 	}
-	tools.push(problem_tool(gate, graph_nodes, study_problem_parameters(list.is_some()), Some(plan), pages, list.cloned(), figures));
+	let study_plan = StudyPlan { record: record.clone(), nodes: plan.0, order: plan.1 };
+	tools.push(problem_tool(gate, graph_nodes, study_problem_parameters(list.is_some()), Some(study_plan), pages, list.cloned(), figures));
 	tools.push(study_conclude_tool(gate, record, list.cloned()));
 	tools
 }
@@ -373,7 +387,7 @@ pub(crate) fn study_problem_tools(gate: &Arc<TurnGate>, record: PlanContext, gra
 /// problem and conclude are the session, so they never are.
 pub fn practice_tools(ctx: &PracticeToolContext, enabled: Option<&Json>) -> Vec<FnTool> {
 	let gate = TurnGate::new(problem_is_active(&ctx.chat_store, &ctx.chat_id));
-	let record = PlanContext { chat_id: ctx.chat_id.clone(), chat_store: ctx.chat_store.clone() };
+	let record = PlanContext::new(ctx.chat_id.clone(), ctx.chat_store.clone());
 	let mut tools = vec![problem_tool(&gate, ctx.graph_nodes.clone(), problem_parameters(), None, &ctx.pages, None, ctx.side.figures(enabled)), conclude_tool(&gate, record)];
 	tools.extend(practice_side_tools(ctx.jobs.as_ref(), &ctx.side, enabled));
 	heal_tool_record(tools)
@@ -398,7 +412,7 @@ mod tests {
 	use gs_engine::turn::tool::{Tool, ToolContext};
 
 	use super::*;
-	use crate::tools::questions::study_quiz_tool;
+	use crate::tools::questions::chat_quiz_tool;
 	use crate::tools::test_record::{FakePages, learner_at, planned_record, record};
 
 	/// The plan's node ids, and its order check on a record with no plan, which never refuses.
@@ -413,7 +427,7 @@ mod tests {
 		let lesson = planned_record(tree, vec![asked_reg]);
 		let order = PlanOrder::new(&lesson);
 		let nodes: PlanNodes = Arc::new(|| ["reg", "cv", "bias"].map(str::to_owned).to_vec());
-		let quiz = study_quiz_tool(&lesson, &order);
+		let quiz = chat_quiz_tool(&lesson, &order);
 		let mut tools = study_problem_tools(&TurnGate::new(false), lesson, None, (nodes, order), &no_pages(), None, None);
 		tools.push(quiz);
 		let ask = |node: &str| json!({ "type": "check", "nodeId": node, "question": "Q?", "options": [{ "label": "A" }, { "label": "B" }], "explanation": "E.", "correctAnswer": "A" });
@@ -466,7 +480,7 @@ mod tests {
 		assert!(gate.topic_ended().is_none());
 
 		let practice = |minutes| {
-			let PlanContext { chat_id, chat_store } = record(worked(minutes));
+			let PlanContext { chat_id, chat_store, .. } = record(worked(minutes));
 			let ctx = PracticeToolContext { chat_id, chat_store, graph_nodes: None, jobs: None, side: LessonSide::default(), pages: no_pages() };
 			practice_tools(&ctx, None).into_iter().find(|t| t.name() == "conclude").unwrap()
 		};
@@ -477,7 +491,7 @@ mod tests {
 
 	/// Practice's problem tool with figures drawn (unless `enabled` switches them off).
 	fn drawing_problem(enabled: Option<&Json>) -> FnTool {
-		let PlanContext { chat_id, chat_store } = record(vec![]);
+		let PlanContext { chat_id, chat_store, .. } = record(vec![]);
 		let side = LessonSide { visual: Some(crate::subagents::test_support::FakeHeadless::new(Err("no demo".to_owned()))), ..LessonSide::default() };
 		let ctx = PracticeToolContext { chat_id, chat_store, graph_nodes: None, jobs: None, side, pages: no_pages() };
 		practice_tools(&ctx, enabled).into_iter().find(|t| t.name() == "problem").unwrap()
@@ -507,7 +521,8 @@ mod tests {
 
 	async fn pose_with(input: Json, pages: Arc<dyn ProblemPages>) -> (Json, Arc<TurnGate>) {
 		let gate = TurnGate::new(false);
-		let tools = study_problem_tools(&gate, record(vec![]), None, plan(), &pages, None, None);
+		let tree = json!({ "nodes": [{ "id": "reg" }], "edges": [] });
+		let tools = study_problem_tools(&gate, planned_record(tree, vec![]), None, plan(), &pages, None, None);
 		let tool = tools.into_iter().find(|t| t.name() == "problem").unwrap();
 		(tool.execute(input, ToolContext { tool_call_id: "p1".to_owned(), abort: Abort::new() }).await.unwrap(), gate)
 	}
@@ -659,6 +674,18 @@ mod tests {
 			assert_eq!(parameters["properties"]["multiSelect"]["type"].as_str(), Some("boolean"));
 			let required: Vec<&str> = parameters["required"].as_arr().unwrap().iter().filter_map(Json::as_str).collect();
 			assert!(!required.contains(&"options") && !required.contains(&"multiSelect"));
+		}
+	}
+
+	#[tokio::test]
+	async fn problem_refuses_in_plain_chat_and_after_plan_ended_without_a_list() {
+		let tree = json!({ "nodes": [{ "id": "reg" }], "edges": [] });
+		let ended = json!({ "role": "custom", "customType": "plan-ended", "content": "[Plan ended] The learner ended the plan. Continue as a plain chat unless they ask for a new plan.", "display": false, "timestamp": 1 });
+		for ctx in [record(vec![]), planned_record(tree, vec![ended])] {
+			let tools = study_problem_tools(&TurnGate::new(false), ctx, None, plan(), &no_pages(), None, None);
+			let out = run(&tools, "problem", json!({ "statement": "s", "mode": "recall", "modelSolution": "m", "nodeId": "reg" })).await;
+			assert_eq!(out["isError"], json!(true), "{out:?}");
+			assert_eq!(out["details"]["problems"][0].as_str(), Some("Start a plan with plan_init before posing a problem."));
 		}
 	}
 }

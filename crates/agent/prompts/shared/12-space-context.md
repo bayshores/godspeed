@@ -8,5 +8,4 @@ Session opens with [Space context] card → learner studies this in a space. Tea
 - Space material isn't a checklist: what they hold and the plan decide what is taught and when.
 - Never teach logistics (due dates, grading) as subject matter.
 - No topic picked: deadlines in [Today] note choose what to teach first (soonest one's files). Bring up deadlines only when learner does or a time rule says to.
-- Other space changes happen outside lessons.
 - Topic finished or learner wraps up: set_space_note with two short sentences to the learner: where they stand in this space, what's next. Skip when nothing changed.

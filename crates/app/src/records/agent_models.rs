@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui_kit::{Context, SharedString, Task};
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_services::app::agent_models::Model;
-use gs_services::talk::{chat_effort_view, chat_model_view};
+use gs_services::workspace::{chat_effort_view, chat_model_view};
 
 use super::feed::Feed;
 use crate::bridge;

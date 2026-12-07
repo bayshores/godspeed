@@ -9,6 +9,7 @@ use gs_engine::turn::tool::Tool;
 use gs_json::Json;
 
 use crate::fs_tools::find::find_tool;
+use crate::fs_tools::fs_shared::SpaceFileLookup;
 use crate::fs_tools::grep::grep_tool;
 use crate::fs_tools::ls::ls_tool;
 use crate::fs_tools::read::read_tool;
@@ -73,12 +74,18 @@ impl LessonSide {
 	}
 }
 
+/// The read-only tools over the learner's own files, optionally redirecting space PDFs in `read`
+/// and `grep` directly to `read_passage`.
+pub(crate) fn file_tools_with_lookup(lookup: Option<SpaceFileLookup>) -> Vec<FnTool> {
+	[read_tool(lookup.clone()), ls_tool(), find_tool(), grep_tool(lookup)].into_iter().map(FnTool::from_tool).collect()
+}
+
 /// The read-only tools over the learner's own files, in every agent's registry. When the lesson
 /// belongs to a space with search tools (`read_passage`), `read` and `grep` steer space PDFs
 /// directly to `read_passage`.
 pub(crate) fn file_tools(side: &LessonSide) -> Vec<FnTool> {
 	let lookup = side.space.as_ref().filter(|space| space.search.is_some()).and_then(|space| space.lookup_file.clone());
-	[read_tool(lookup.clone()), ls_tool(), find_tool(), grep_tool(lookup)].into_iter().map(FnTool::from_tool).collect()
+	file_tools_with_lookup(lookup)
 }
 
 /// Drops every tool the resolved settings switch off, keeping the order of the rest.

@@ -69,7 +69,6 @@ impl Frame {
 			|| self.whats_new.is_some()
 			|| self.first_run.onboarding.is_some()
 			|| self.first_run.restart_ask.is_some()
-			|| self.ask_page.read(cx).has_open_modal()
 			|| self.progress.read(cx).has_open_modal()
 			|| self.lesson.read(cx).panels.dialog.is_some()
 			|| self.file_tree.read(cx).browse.confirm.is_some()
@@ -279,8 +278,6 @@ impl Frame {
 		}
 		if let Place::SavedLesson(id) = self.place.shown() {
 			self.activity_live.ready_lessons.retain(|l| &l.id != id);
-		}
-		if let Place::Study(id) = self.place.shown() {
 			self.activity_live.replied_talks.retain(|r| r != id);
 		}
 	}

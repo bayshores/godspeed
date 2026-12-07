@@ -143,7 +143,7 @@ fn every_non_control_point_of_the_top_bar_drags_the_window_across_screens_and_wi
 		("home-narrow-two-lines", 800., Place::Home),
 		("space-crowded", 1100., Place::Space { id: "spc_prob".into(), page: SpacePage::Progress }),
 		("deadline-crumb", 1440., Place::Deadline("dl_mid".into())),
-		("study-talk", 1440., Place::Study("talk_1".into())),
+		("plain-chat", 1440., Place::SavedLesson("talk_1".into())),
 		("cheat-sheet-crumb", 1440., Place::CheatSheet("dl_mid".into())),
 		("mock-crumb", 1440., Place::Mock { space: "spc_prob".into(), mock: "mock_1".into() }),
 	];

@@ -315,12 +315,13 @@ fn no_folder_head(model: &ProgressModel, shown: &Shown, room: Room, cx: &mut App
 		});
 
 		let change_frame = model.frame.clone();
+		let change_space = model.space.id.clone();
 		let change_label = format!("Ask {} to change the path", model.teacher);
 		let change_btn = Key::new(ctl(PAGE, "change-path"), KeyKind::Plain)
 			.h(px(48.))
 			.px(px(18.))
 			.child(Words::new(change_label, Role::Key, tokens.text.one).named(PAGE, "change-path"))
-			.on_click(move |_, _, cx| change_frame.update(cx, |f, cx| f.ask_teacher("Change the path".into(), cx)));
+			.on_click(move |_, _, cx| change_frame.update(cx, |f, cx| f.ask_teacher("Change the path".into(), Some(change_space.clone()), cx)));
 
 		let actions = h_flex()
 			.w_full()
@@ -337,12 +338,13 @@ fn no_folder_head(model: &ProgressModel, shown: &Shown, room: Room, cx: &mut App
 	let title = Words::new(model.space.name.clone(), Role::Mark { narrow }, tokens.text.one).named(PAGE, "space-title").wraps();
 	let subtitle = Words::new(shown.headline.clone(), Role::Note, tokens.text.two).italic().named(PAGE, "space-note").wraps();
 	let plan_frame = model.frame.clone();
+	let plan_space = model.space.id.clone();
 	let plan_label = format!("Ask {} to plan a path", model.teacher);
 	let plan_btn = Key::new(ctl(PAGE, "plan-path"), KeyKind::Plain)
 		.h(px(48.))
 		.px(px(18.))
 		.child(Words::new(plan_label, Role::Key, tokens.text.one).named(PAGE, "plan-path"))
-		.on_click(move |_, _, cx| plan_frame.update(cx, |f, cx| f.ask_teacher("Plan a path for this space".into(), cx)));
+		.on_click(move |_, _, cx| plan_frame.update(cx, |f, cx| f.ask_teacher("Plan a path for this space".into(), Some(plan_space.clone()), cx)));
 
 	let actions = h_flex()
 		.w_full()

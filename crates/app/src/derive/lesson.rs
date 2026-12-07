@@ -4,8 +4,7 @@
 use gs_core::contracts::chat::ChatKind;
 use gs_core::session::turn_cause::TurnCause;
 
-/// "Quigley is reading your answer.": the wait's one sentence, for why the teacher works. A talk
-/// chat's turn has no lesson wait, and reads as a lesson's default.
+/// "Quigley is reading your answer.": the wait's one sentence, for why the teacher works.
 pub(crate) fn wait_sentence(teacher: &str, cause: TurnCause, has_steps: bool) -> String {
 	let doing = match cause {
 		TurnCause::First => "is getting your first step ready.",
@@ -16,7 +15,7 @@ pub(crate) fn wait_sentence(teacher: &str, cause: TurnCause, has_steps: bool) ->
 		TurnCause::Simpler => "is explaining it more simply.",
 		TurnCause::Retry => "is trying again.",
 		TurnCause::OpenProblem => "is getting the problem ready.",
-		TurnCause::Next | TurnCause::Job | TurnCause::Talk => "is writing the next step.",
+		TurnCause::Next | TurnCause::Job => "is writing the next step.",
 	};
 	format!("{teacher} {doing}")
 }
@@ -29,6 +28,8 @@ pub(crate) enum Verdict {
 	Wrong,
 	/// "I don't know" answered it.
 	DidntKnow,
+	/// The learner moved past an ignorable check without answering.
+	Skipped,
 }
 
 impl Verdict {
@@ -38,6 +39,7 @@ impl Verdict {
 			Verdict::Partial => "Partly right",
 			Verdict::Wrong => "Wrong",
 			Verdict::DidntKnow => "Didn't know",
+			Verdict::Skipped => "Skipped",
 		}
 	}
 }
@@ -114,18 +116,25 @@ pub(crate) const LAST_TOPIC: &str = "That was the last topic.";
 pub(crate) const DONE_FOR_TODAY: &str = "Done for today";
 
 /// The go-ahead key's words in Your turn, or None. Once the
-/// teacher has spoken, a lesson with a problem list starts its first problem not done and Study
-/// continues; the other kinds ask for the next problem once one was posed. An open problem has
-/// none: the server refuses to move on until it is answered or discarded.
-pub(crate) fn go_ahead(kind: ChatKind, (problem_list, next_problem): (bool, Option<&str>), teacher_spoke: bool, (posed_problem, problem_open): (bool, bool)) -> Option<String> {
+/// teacher has spoken, a lesson with a problem list starts its first problem not done, a running
+/// plan continues, and practice asks for the next problem once one was posed. A plain chat has no
+/// Continue key. An open problem has none: the server refuses to move on until it is answered or
+/// discarded.
+pub(crate) fn go_ahead(
+	kind: ChatKind,
+	plan_running: bool,
+	(problem_list, next_problem): (bool, Option<&str>),
+	teacher_spoke: bool,
+	(posed_problem, problem_open): (bool, bool),
+) -> Option<String> {
 	if problem_open {
 		return None;
 	}
 	if problem_list {
 		return next_problem.filter(|_| teacher_spoke).map(start_problem);
 	}
-	if kind == ChatKind::Study {
-		return teacher_spoke.then(|| "Continue".to_owned());
+	if kind == ChatKind::Chat {
+		return (plan_running && teacher_spoke).then(|| "Continue".to_owned());
 	}
 	posed_problem.then(|| "Next problem".to_owned())
 }
@@ -201,22 +210,24 @@ mod tests {
 
 	#[test]
 	fn verdicts_and_stops_use_todays_words() {
-		assert_eq!([Verdict::Right.word(), Verdict::Wrong.word(), Verdict::DidntKnow.word()], ["Right", "Wrong", "Didn't know"]);
+		assert_eq!([Verdict::Right.word(), Verdict::Wrong.word(), Verdict::DidntKnow.word(), Verdict::Skipped.word()], ["Right", "Wrong", "Didn't know", "Skipped"]);
 		assert_eq!(stop_line("Base rates"), "Base rates is next.");
 	}
 
 	#[test]
-	fn the_go_ahead_starts_the_next_problem_continues_a_study_or_asks_for_the_next_problem() {
-		assert_eq!(go_ahead(ChatKind::Homework, (true, Some("3")), true, (false, false)).as_deref(), Some("Start problem 3"));
-		assert_eq!(go_ahead(ChatKind::Homework, (true, Some("Ex. 4")), true, (false, false)).as_deref(), Some("Start Ex. 4"));
-		assert_eq!(go_ahead(ChatKind::Homework, (true, None), true, (true, false)), None, "every problem done");
-		assert_eq!(go_ahead(ChatKind::Homework, (true, Some("1")), false, (false, false)), None, "before the teacher spoke");
-		assert_eq!(go_ahead(ChatKind::Study, (false, None), true, (false, false)).as_deref(), Some("Continue"));
-		assert_eq!(go_ahead(ChatKind::Practice, (false, None), true, (true, false)).as_deref(), Some("Next problem"));
-		assert_eq!(go_ahead(ChatKind::Practice, (false, None), true, (false, false)), None);
-		assert_eq!(go_ahead(ChatKind::Homework, (true, Some("1")), true, (true, true)), None, "problem 1 is open");
-		assert_eq!(go_ahead(ChatKind::Study, (false, None), true, (true, true)), None, "a study's problem is open");
-		assert_eq!(go_ahead(ChatKind::Practice, (false, None), true, (true, true)), None, "a practice problem is open");
+	fn the_go_ahead_starts_the_next_problem_continues_a_running_plan_or_asks_for_the_next_problem() {
+		assert_eq!(go_ahead(ChatKind::Homework, false, (true, Some("3")), true, (false, false)).as_deref(), Some("Start problem 3"));
+		assert_eq!(go_ahead(ChatKind::Homework, false, (true, Some("Ex. 4")), true, (false, false)).as_deref(), Some("Start Ex. 4"));
+		assert_eq!(go_ahead(ChatKind::Homework, false, (true, None), true, (true, false)), None, "every problem done");
+		assert_eq!(go_ahead(ChatKind::Homework, false, (true, Some("1")), false, (false, false)), None, "before the teacher spoke");
+		assert_eq!(go_ahead(ChatKind::Chat, true, (false, None), true, (false, false)).as_deref(), Some("Continue"));
+		assert_eq!(go_ahead(ChatKind::Chat, false, (false, None), true, (false, false)), None, "plain chat never shows Continue");
+		assert_eq!(go_ahead(ChatKind::Chat, false, (false, None), true, (true, false)), None, "plain chat never shows Next problem");
+		assert_eq!(go_ahead(ChatKind::Practice, false, (false, None), true, (true, false)).as_deref(), Some("Next problem"));
+		assert_eq!(go_ahead(ChatKind::Practice, false, (false, None), true, (false, false)), None);
+		assert_eq!(go_ahead(ChatKind::Homework, false, (true, Some("1")), true, (true, true)), None, "problem 1 is open");
+		assert_eq!(go_ahead(ChatKind::Chat, true, (false, None), true, (true, true)), None, "a lesson's problem is open");
+		assert_eq!(go_ahead(ChatKind::Practice, false, (false, None), true, (true, true)), None, "a practice problem is open");
 	}
 
 	#[test]

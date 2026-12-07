@@ -398,15 +398,15 @@ fn search_lessons_matches_in_order_groups_by_space_and_enter_opens_place() {
 	settle(&mut cx, window);
 	assert!(!shows(&mut cx, window, reg("dialog:search")), "Esc did not close Search sessions");
 	assert_eq!(focused_handle(&mut cx, window), before, "Esc did not restore focus after Search sessions");
-	// Open via shortcut, search for a quick Talk chat and press Enter to open it in Study.
+	// Open via shortcut, search for a saved chat and press Enter to open it.
 	press(&mut cx, window, "secondary-shift-f");
 	settle(&mut cx, window);
 	cx.update_window(window, |_, window, cx| window.input("syllabus", cx)).unwrap();
 	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, ctl("search", "lesson-talk_syllabus")), "matching Talk chat not shown");
+	assert!(shows(&mut cx, window, ctl("search", "lesson-talk_syllabus")), "matching session not shown");
 	press(&mut cx, window, "enter");
 	settle(&mut cx, window);
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Study("talk_syllabus".into()), "Enter on a Talk chat did not open it");
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("talk_syllabus".into()), "Enter on a saved chat did not open it");
 	// Open via shortcut, navigate with Down and press Enter to open the second lesson.
 	press(&mut cx, window, "secondary-shift-f");
 	settle(&mut cx, window);

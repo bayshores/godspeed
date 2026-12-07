@@ -1,6 +1,6 @@
 //! Headless layout and live-service checks for the embedded Home and Space composer:
 //! - Blank composer with both `Study` and `Ask` keys, attachments (PNG accept, HEIC refusal),
-//!   Paper light theme across Home, active Talk chat, and active Lesson
+//!   Paper light theme across Home, plain chat, and active Lesson
 //! - Inline Quick check card inside Space and live due-review persistence.
 
 use std::path::PathBuf;
@@ -123,9 +123,6 @@ impl LiveEnv {
 fn study_composer_typed_and_paper_light_theme_pass_layout() {
 	use crate::look::compose::Width;
 	use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
-	use crate::pages::ask::AskFixture;
-	use crate::records::ask::{AgentHealthSummary, AskChatLoad, AskDesk, SessionSummary};
-	use gs_core::contracts::chat::ChatKind;
 
 	let (mut cx, window, frame) = open_space_composer(1440., false);
 	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
@@ -138,45 +135,20 @@ fn study_composer_typed_and_paper_light_theme_pass_layout() {
 	assert!(check_frame_rules(&mut cx, window, Width::Wide, false).is_empty(), "typed Space composer at 1440");
 
 	let now = clock::now_ms();
-	let sessions = vec![
-		SessionSummary {
-			id: "talk_paper".into(),
-			title: "Prepare me for the Probability midterm".into(),
-			kind: ChatKind::Talk,
-			updated_at: now - 240_000,
-			agent: Some("claude".into()),
-			model: Some("opus".into()),
-			space_id: Some(FULL.into()),
-			running: false,
-			asking: true,
-		},
-	];
 	let to_paper = |cx: &mut gpui_kit::HeadlessAppContext, window| {
 		cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx));
 		settle(cx, window);
 	};
 	for (w, class) in [(1440., Width::Wide), (640., Width::Narrow)] {
-		let (mut cx, window, frame) = open_in(size(px(w), px(HEIGHT)), |_| views::with_data(now), Place::Study("talk_paper".into()));
-		let s = sessions.clone();
+		let (mut cx, window, frame) = open_in(size(px(w), px(HEIGHT)), |_| views::with_data(now), Place::SavedLesson("chat_plain_paper".into()));
 		cx.update(|cx| {
-			let ask = frame.read(cx).ask_page().clone();
-			let models = frame.read(cx).feed().read(cx).data().models.models.clone();
-			let active = AskChatLoad {
-				title: "Prepare me for the Probability midterm".into(),
-				space_id: Some(FULL.into()),
-				model: Some("opus".into()),
-				effort: None,
-				lines: vec![crate::derive::talk::TalkLine { key: "t1".into(), who: crate::derive::talk::Speaker::Teacher, text: "When is your midterm? I can add it to your schedule or start the lesson now.".into(), files: Vec::new() }],
-				asks_date: true,
-				running: false,
-				failure: None,
-				desk: AskDesk::default(),
-			};
-			ask.update(cx, |p, cx| p.set_fixture(AskFixture { chats: s, active_id: Some("talk_paper".into()), active: Some(active), models, health: AgentHealthSummary::default(), earlier: Vec::new() }, cx));
+			let lesson = frame.read(cx).lesson().clone();
+			let record = super::lesson_fixture::plain_chat_record("chat_plain_paper", "Prepare me for the Probability midterm", Some(FULL), true);
+			lesson.update(cx, |p, cx| p.apply_record(record, false, cx));
 		});
 		to_paper(&mut cx, window);
 		let b = check_frame_rules(&mut cx, window, class, false);
-		assert!(b.is_empty(), "Paper Active Talk breaches at {w}:\n{}", b.join("\n"));
+		assert!(b.is_empty(), "Paper plain chat breaches at {w}:\n{}", b.join("\n"));
 
 		let (mut cx, window, frame) = open_in(size(px(w), px(HEIGHT)), |_| views::with_data(now), Place::SavedLesson("chat_bayes".into()));
 		cx.update(|cx| {

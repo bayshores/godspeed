@@ -30,7 +30,7 @@ pub(crate) fn cap_reply(mut reply: Json) -> Json {
 }
 
 /// A space action's outcome as a tool result.
-pub fn outcome(outcome: ToolOutcome) -> Json {
+pub(crate) fn outcome(outcome: ToolOutcome) -> Json {
 	match outcome {
 		ToolOutcome::Ok { value, .. } => result(&value),
 		ToolOutcome::Err(error) => failure(&error),

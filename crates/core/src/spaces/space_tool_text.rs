@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use crate::contracts::space::{SPACE_ICONS, SIGNATURE_MAX};
 
 /// Each tool's description, by tool name, in source order.
-pub const SPACE_TOOL_TEXT: [(&str, &str); 16] = [
+pub const SPACE_TOOL_TEXT: [(&str, &str); 15] = [
 	("list_spaces", "List learner's spaces, closed ones included, with file and lesson counts."),
 	("read_space", "Read one space: description, file counts per status (pending, extracting, ready, failed, needs-whisper) and files that couldn't be read, knowledge-graph topics with fact counts, deadlines (open deadlines with kind, date, time, covered files; done deadlines with id, name, date, done and file counts), outOfDate when one looks missing, path (each topic's status, what the next covers), lessons, today's local date and time. files: true (or name to filter by substring, case ignored) lists matching files with their ids, kinds, sizes, and paths relative to the linked folder. To find something inside files: search_space_files."),
 	("search_space_files", "Search all of a space's files (readings, slides, transcripts, syllabus, assignments) by meaning and keywords. Returns best passages, each with id, file, place (page, slide, time or lines) and short snippet. Open needed ones with read_passage, not whole files."),
@@ -19,7 +19,6 @@ pub const SPACE_TOOL_TEXT: [(&str, &str); 16] = [
 	("update_space_deadline", "Change a deadline's kind, name, date, time, covered files, left-out files, source, assignment file or about file, or tick done (done: true) / not done (done: false). file_ids and left_out_ids each replace the whole list (a file is never in both); time: null, source: null, assignment_file_id: null and about_file_id: null remove them. Work out coverage from space's own files as add_space_deadline says; ask the learner when files don't settle it."),
 	("remove_space_deadline", "Remove one deadline from a space (its files and facts untouched)."),
 	("link_space_folder", "Link a folder on this computer to a space. Supported files are added; from then on new files dropped there are added automatically and edited ones rebuilt (checked every minute while godspeed is open). godspeed sorts them into study material and space info itself while reading, never changes the folder. set_space_file_kind only to correct a kind."),
-	("start_lesson", "Start or continue a study session in godspeed taught by you. topic: a new session; it becomes the learner's first message and the lesson's title in their top bar, so plain words, never file ids, paths or quoted file names; a path topic's name studies that topic. deadline_id alone: what the deadline's Study key does (continues the unfinished session for it the learner last worked in, else starts one on its topics); with homework: true, its Work on key (continues its latest homework session, else starts one). topic with deadline_id: a new session for that deadline that is not its Study session. topic alone, while a deadline of its space due within 2 days has an unfinished session: sent back once, naming it. file_ids: a lesson on these files (a test with its key, a chapter); with topic, topic names a new lesson, else the first file names it; ids from read_space with name or files: true. With space_id the lesson belongs to that space: opens with the space's card, its facts go to that space's graph. The learner follows it in the godspeed window. A topic for something dated with no deadline yet: ask_deadline_date first."),
 	("open_page", "Open a page in the learner's godspeed window when they ask to see something (\"open my cheat sheet\"), even with Follow off; brings the window forward. Never jumps away from unsent lesson text, a running mock or an open dialog: then the window offers Go to instead."),
 	("search_vault", "Search the learner's Obsidian vault, their own notes and godspeed's, by words. Returns each note's name, path, owner (you or godspeed), class, confidence and a short snippet. With path instead of query: that whole note, cut at 20,000 characters. The vault is read only with this tool, never with file tools, and is never added to a graph. Look here before writing a note, so a note the learner already has is linked, not repeated."),
 	("write_vault_note", "Write what the learner answered about one idea into their Obsidian vault: a new note, or an update of godspeed's note for that topic (one note per topic). godspeed writes the file and its properties; you send the words. A note the learner changed is kept as they left it, and kept in the answer names what was left alone. If the learner already has a note on the idea, send covered_by (its path from search_vault) and nothing else: no note is written and the two are linked. waiting: the vault cannot be reached now, and the note is written once it can."),
@@ -57,11 +56,6 @@ pub struct SpaceArgText {
 	pub about_file: &'static str,
 	pub about_file_change: &'static str,
 	pub new_time: &'static str,
-	pub topic: &'static str,
-	pub lesson_space: &'static str,
-	pub lesson_deadline: &'static str,
-	pub lesson_files: &'static str,
-	pub homework: &'static str,
 	pub page: &'static str,
 	pub page_space: &'static str,
 	pub page_deadline: &'static str,
@@ -118,11 +112,6 @@ pub static SPACE_ARG_TEXT: LazyLock<SpaceArgText> = LazyLock::new(|| SpaceArgTex
 	about_file: "Exams, quizzes, interviews: id of a space info file on what it's like (\"What it's like.md\", written with add_space_file). Search space files and the web first; under 200 words; name only sources you read.",
 	about_file_change: "Id of the space info file on what it's like (see add_space_deadline), or null to remove it.",
 	new_time: "24-hour \"HH:MM\", or null to remove the time.",
-	topic: "What the learner wants to study, in their words.",
-	lesson_space: "The space id from list_spaces, or \"none\" for lessons without a space (the default).",
-	lesson_deadline: "A deadline's id from read_space. Alone: its Study key. With topic or file_ids: the new session is for that deadline.",
-	lesson_files: "Space file ids, first file first (it holds the problem list, and names a new lesson unless topic is given). 1 to 8.",
-	homework: "With deadline_id: true only when the learner asks to do its problems (\"work on HW6\"). Studying, learning or reviewing it (\"continue my HW6 study\") leaves it out.",
 	page: "home, a space's progress, files, deadlines or graph, a deadline, its cheat_sheet, or a lesson.",
 	page_space: "With progress, files, deadlines or graph: the space id from list_spaces, or \"none\" for no space (not for files or deadlines).",
 	page_deadline: "With deadline or cheat_sheet: the deadline's id from read_space.",

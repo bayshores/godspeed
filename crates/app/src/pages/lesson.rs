@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use gpui_kit::{App, AppContext as _, Context, Entity, EntityId, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
 use gs_core::contracts::chat::ChatKind;
-use gs_core::session::turn_cause::{DONT_KNOW, TurnCause};
+use gs_core::session::turn_cause::TurnCause;
 
 use super::activity::Doing;
 use super::lesson_approvals::ApprovalUi;
@@ -184,6 +184,7 @@ pub(crate) struct LessonPage {
 	pub(crate) chat_effort: Option<SharedString>,
 	/// What the go-ahead key says depends on these, from the record.
 	pub(crate) kind: ChatKind,
+	pub(crate) plan_running: bool,
 	pub(super) teacher_spoke: bool,
 	pub(super) posed_problem: bool,
 	pub(crate) plan_steps: Vec<SharedString>,
@@ -268,7 +269,8 @@ impl LessonPage {
 			deadline_id: None,
 			chat_model: None,
 			chat_effort: None,
-			kind: ChatKind::Study,
+			kind: ChatKind::Chat,
+			plan_running: false,
 			teacher_spoke: false,
 			posed_problem: false,
 			plan_steps: Vec::new(),
@@ -369,7 +371,7 @@ impl LessonPage {
 		chat_id: SharedString,
 		space_hint: Option<SharedString>,
 		initial_prompt: Option<String>,
-		initial_attachments: Option<Vec<gs_core::messages::attachments::ChatAttachment>>,
+		initial_drafts: Vec<crate::writing::attachments::DraftAttachment>,
 		view: &ViewState,
 		cx: &mut Context<Self>,
 	) {
@@ -383,9 +385,11 @@ impl LessonPage {
 		if self.app.is_some() {
 			self.watch_chat(chat_id.clone(), cx);
 			self.reload_panels(chat_id.clone(), cx);
-			if let Some(prompt) = initial_prompt.filter(|p| !p.trim().is_empty()) {
+			let has_prompt = initial_prompt.as_deref().is_some_and(|p| !p.trim().is_empty());
+			let has_files = !initial_drafts.is_empty();
+			if has_prompt || has_files {
 				self.read_title(chat_id.clone(), cx);
-				self.start_initial_turn(prompt, initial_attachments, cx);
+				self.start_initial_turn(initial_prompt.unwrap_or_default(), initial_drafts, cx);
 			} else {
 				self.reload_chat(chat_id.clone(), cx);
 				self.refresh_review(chat_id, cx);
@@ -424,6 +428,10 @@ impl LessonPage {
 		let defaults = self.feed.read(cx).data().models.clone();
 		self.chat_model = defaults.default_model;
 		self.chat_effort = defaults.default_effort;
+		self.kind = ChatKind::Chat;
+		self.plan_running = false;
+		self.teacher_spoke = false;
+		self.posed_problem = false;
 		self.plan_steps.clear();
 		self.plan_jumps.clear();
 		self.plan_visited.clear();
@@ -498,7 +506,7 @@ impl LessonPage {
 			self.reset_space_panels(cx);
 		}
 		self.deadline_id = record.deadline_id;
-		(self.kind, self.teacher_spoke, self.posed_problem) = (record.kind, record.teacher_spoke, record.posed_problem);
+		(self.kind, self.plan_running, self.teacher_spoke, self.posed_problem) = (record.kind, record.plan_running, record.teacher_spoke, record.posed_problem);
 		self.plan_visited = record.plan.steps.iter().map(|s| s.visited).collect();
 		self.plan_links = record.plan.links;
 		(self.plan_steps, self.plan_jumps) = record.plan.steps.into_iter().map(|s| (s.title, s.jump)).unzip();
@@ -597,11 +605,6 @@ impl LessonPage {
 				frame.update(cx, |_, cx| cx.notify());
 			});
 		}
-	}
-
-	/// Suppresses unused-constant warning for `DONT_KNOW` re-export clarity when checking answers.
-	pub(super) fn dont_know_words() -> &'static str {
-		DONT_KNOW
 	}
 }
 

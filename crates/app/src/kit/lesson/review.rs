@@ -160,7 +160,7 @@ pub(crate) fn answered_card(page: &Entity<LessonPage>, row: &FromEarlierRow, why
 		Verdict::Right => (tokens.status.right, tokens.status.right_wash),
 		Verdict::Partial => (tokens.status.soon, tokens.surface.page),
 		Verdict::Wrong => (tokens.status.wrong, tokens.status.wrong_wash),
-		Verdict::DidntKnow => (tokens.text.two, tokens.surface.page),
+		Verdict::DidntKnow | Verdict::Skipped => (tokens.text.two, tokens.surface.page),
 	};
 	let sure = row.sure.map(|level| Words::new(format!("Sure {level} of 5"), Role::Count, tokens.text.two).named("lesson", "review-sure"));
 	let has_why = row.explanation.is_some();

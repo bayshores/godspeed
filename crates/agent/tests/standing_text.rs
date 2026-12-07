@@ -1,19 +1,19 @@
 //! Where each teaching line of the guess, keep, stop and come-back work lands in the composed
-//! instructions: a line naming a Study-only tool, field, stop or note only in Study; the case-first,
-//! analogy, prediction and teach-first lines in Study and ordinary lessons; the marks line in every
+//! instructions: a line naming a Chat-only tool, field, stop or note only in Chat; the case-first,
+//! analogy, prediction and teach-first lines in Chat and ordinary lessons; the marks line in every
 //! lesson agent; the broken formulas line beside the work plan; the voice, terms, deadline claims
-//! and structure lines in every agent; the deadline tools sentence in every lesson agent but
-//! Study; how to work from files only in a lesson on files. Each line is said once, and the sentences it replaced are gone. No size is
-//! pinned, so later prompt edits do not trip it.
+//! and structure lines in every agent; the mid-lesson deadline tools sentence in every lesson
+//! agent except Chat; how to work from files only in a session on files. Each line is said once,
+//! and the sentences it replaced are gone. No size is pinned, so later prompt edits do not trip it.
 
 use gs_agent::teacher::prompt_segments::AgentKind;
 use gs_agent::teacher::teacher_agent::compose_instructions;
 use gs_base::config::Paths;
 use gs_store::prompt_overrides::PromptOverrides;
 
-use AgentKind::{Homework, Practice, Prober, Study, StudyFiles, Teacher};
+use AgentKind::{Chat, ChatFiles, Homework, Practice, Prober, Teacher};
 
-const EVERY: [AgentKind; 6] = [Prober, Teacher, Practice, Study, StudyFiles, Homework];
+const EVERY: [AgentKind; 6] = [Prober, Teacher, Practice, Chat, ChatFiles, Homework];
 
 /// S, the place to stop.
 const S: &str = "godspeed offers a stop at the end of each topic and long problem; stopping there costs them nothing.";
@@ -25,8 +25,8 @@ const F_VERDICT: &str = "At a topic end, the verdict says what is now solid, in 
 const F_RESUMED: &str = "[Resumed] line: they came back to a stopped session. No recap. Their answer to the opener is next step.";
 /// Decision 3, the strong topic's extra question.
 const EXTRA_QUESTION: &str = "Strong topic's extra question = `quiz` before `conclude`; they may skip it. Skip it yourself when a deadline is 2 days away or less.";
-/// Decision 1, the line about the one deadline tool Study gets.
-const OWN_DEADLINE: &str = "Learner gives the date of what this lesson prepares for, and the space has no deadline for it: add_space_deadline with it; godspeed ties this lesson to it. Say so in one line, back to the lesson. Other deadline changes happen on the Study page: say so in one line, back to the lesson.";
+/// Chat handles deadline changes directly through its workspace deadline tools.
+const CHAT_DEADLINE: &str = "Deadline changes use `add_space_deadline`, `update_space_deadline` and `remove_space_deadline` directly (pass `lesson_id` only when tying this chat to the deadline it prepares for); say what changed in one line, then continue.";
 const F3: &str = "[From earlier] line lists earlier questions godspeed just re-asked. Don't reteach a miss now unless it's on current topic; godspeed brings it back.";
 const G: &str = "`standalone: true` on a quiz that makes sense with no lesson around it: name the setting, never \"above\" or \"the slide\". godspeed may ask it again weeks later.";
 const I: &str = "Point at exact words: a few words copied from the passage in quotes after the id: `[[f_1a2b3c4d5e6f:7 \"degree 12\"]]`. godspeed marks them on their page. Once per topic, in the message opening it or in topic_done's opener.lead. Quote = 2+ words (on code: exact expression from the line), found once in the passage, max 80 characters, no [ ] backtick or $.";
@@ -62,12 +62,13 @@ const TERMS: &str = "- Any term, symbol, abbreviation or number, the first time:
 const EXAM_CLAIMS: &str = "What a real deadline asks, allows or grades (format, reference sheet, kinds of questions): only from their words or a space file, with its mark. A practice test you made is not it. Neither: say you don't know.";
 const STRUCTURE: &str = "Structure only what it makes easier to read: code blocks for anything literal, a list for steps, a table only to compare 3+ things on 2+ properties, headings only in a long message with real sections. In doubt, shorter.";
 const WRONG_CHECK_FIRST: &str = "Your VERY FIRST sentence after a wrong check MUST explicitly name what the learner's chosen answer got wrong (the specific slip or misconception in their pick vs. what holds) \u{2014} never skip straight to the right answer or open with a bare \"not quite\".";
-const NO_SETUP_NARRATION: &str = "Emit zero narration about tool calls (`plan_init`, `search_graph`, `read`, `work_plan`); every sentence teaches or answers.";
+const NO_SETUP_NARRATION: &str = "Emit zero narration about tool calls (`plan_init`, `search_graph`, `read`); every sentence teaches or answers.";
 const STUDY_SILENT_PLAN: &str = "Note says space has no topics for this: write your opening sentences to the learner first, then call `plan_init` silently with zero setup narration to start the first node in that same reply.";
 
 /// Sentences the lines above replaced or removed: no agent reads them any more.
-const GONE: [&str; 24] = [
+const GONE: [&str; 25] = [
 	"Deadline changes happen outside lessons, on the Ask page. He asks for one: say so in one line, back to the lesson.",
+	"Learner gives the date of what this lesson prepares for, and the space has no deadline for it: add_space_deadline with it; godspeed ties this lesson to it. Say so in one line, back to the lesson. Other deadline changes happen on the Study page: say so in one line, back to the lesson.",
 	"After `conclude`, say your closing words and end your turn.",
 	"After the last topic, wrap up in a few sentences",
 	"goes in your closing words as plain chat",
@@ -108,16 +109,16 @@ fn lands_in(line: &str, readers: &[AgentKind]) {
 }
 
 #[test]
-fn the_study_only_lines_reach_study_alone() {
-	for line in [S, F, F_VERDICT, F_RESUMED, EXTRA_QUESTION, OWN_DEADLINE, F3, G, I, K, PROBLEMS, PHRASE, PLAN_ORDER, NEVER_LEARNED, FIRST_OPENER, NO_MATERIAL, TYPED, ONE_THING, SHOW_ME, MISJUDGED, STUDY_SILENT_PLAN] {
-		lands_in(line, &[Study, StudyFiles]);
+fn the_chat_only_lines_reach_chat_alone() {
+	for line in [S, F, F_VERDICT, F_RESUMED, EXTRA_QUESTION, CHAT_DEADLINE, F3, G, I, K, PROBLEMS, PHRASE, PLAN_ORDER, NEVER_LEARNED, FIRST_OPENER, NO_MATERIAL, TYPED, ONE_THING, SHOW_ME, MISJUDGED, STUDY_SILENT_PLAN] {
+		lands_in(line, &[Chat, ChatFiles]);
 	}
 }
 
 #[test]
-fn the_case_analogy_and_prediction_lines_reach_study_and_ordinary_lessons() {
+fn the_case_analogy_and_prediction_lines_reach_chat_and_ordinary_lessons() {
 	for line in [B, C, D, P2, TEACH_FIRST, WRONG_CHECK_FIRST] {
-		lands_in(line, &[Study, StudyFiles, Teacher]);
+		lands_in(line, &[Chat, ChatFiles, Teacher]);
 	}
 }
 
@@ -137,18 +138,18 @@ fn the_terms_exam_claims_and_structure_lines_reach_every_agent() {
 
 #[test]
 fn the_broken_formulas_line_reaches_the_agents_that_plan_their_reads() {
-	lands_in(FORMULAS, &[Prober, Teacher, Study, StudyFiles]);
+	lands_in(FORMULAS, &[Prober, Teacher]);
 }
 
 #[test]
-fn the_deadline_tools_sentence_reaches_every_lesson_agent_but_study() {
+fn the_deadline_tools_sentence_reaches_every_lesson_agent_but_chat() {
 	lands_in(DEADLINE_TOOLS, &[Prober, Teacher, Practice, Homework]);
 }
 
 #[test]
 fn the_files_lines_reach_a_lesson_on_files_alone() {
-	lands_in(FILES, &[StudyFiles]);
-	lands_in(PASTE, &[StudyFiles]);
+	lands_in(FILES, &[ChatFiles]);
+	lands_in(PASTE, &[ChatFiles]);
 }
 
 #[test]

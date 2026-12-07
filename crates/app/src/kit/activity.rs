@@ -125,9 +125,10 @@ fn asked_section(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityP
 		.asked_unsent
 		.iter()
 		.enumerate()
-		.map(|(i, line)| {
+		.map(|(i, ask)| {
 			let f = frame.clone();
-			let retry_line = line.clone();
+			let retry_line = ask.line.clone();
+			let retry_space = ask.space_id.clone();
 			h_flex()
 				.w_full()
 				.px(px(12.))
@@ -141,10 +142,14 @@ fn asked_section(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityP
 						.flex_1()
 						.min_w_0()
 						.gap(px(2.))
-						.child(div().w_full().min_w_0().flex().child(Words::new(line.clone(), Role::Ui, bar.ink).named("activity", &format!("unsent-{i}")).cut().tip_place(TipPlace::LeftOfRow)))
+						.child(div().w_full().min_w_0().flex().child(Words::new(ask.line.clone(), Role::Ui, bar.ink).named("activity", &format!("unsent-{i}")).cut().tip_place(TipPlace::LeftOfRow)))
 						.child(Words::new("It didn't go through.", Role::Small, bar.wrong).named("activity", &format!("unsent-err-{i}"))),
 				)
-				.child(dialog::main_key("activity", &format!("retry-{i}"), "Try again", cx).small().on_click(move |_, _, cx| f.update(cx, |f, cx| f.retry_unsent_ask(retry_line.clone(), cx))))
+				.child(
+					dialog::main_key("activity", &format!("retry-{i}"), "Try again", cx)
+						.small()
+						.on_click(move |_, _, cx| f.update(cx, |f, cx| f.retry_unsent_ask(retry_line.clone(), retry_space.clone(), cx))),
+				)
 				.into_any_element()
 		})
 		.collect();
@@ -182,8 +187,8 @@ fn asked_row(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityPanel
 			}
 			key
 		}
-		AskedState::NeedsYou => dialog::main_key("activity", &format!("open-{}", row.id), "Answer", cx).small().on_click(go_to(frame, Place::Study(row.id.clone()), window)),
-		AskedState::Replied => dialog::plain_key("activity", &format!("open-{}", row.id), "Read", cx).small().on_click(go_to(frame, Place::Study(row.id.clone()), window)),
+		AskedState::NeedsYou => dialog::main_key("activity", &format!("open-{}", row.id), "Answer", cx).small().on_click(go_to(frame, Place::SavedLesson(row.id.clone()), window)),
+		AskedState::Replied => dialog::plain_key("activity", &format!("open-{}", row.id), "Read", cx).small().on_click(go_to(frame, Place::SavedLesson(row.id.clone()), window)),
 	};
 	let steps: Vec<AnyElement> = if row.state == AskedState::Working && live.round_chat_id.as_ref() == Some(&row.id) {
 		let last_idx = live.round_rows.len().saturating_sub(1);

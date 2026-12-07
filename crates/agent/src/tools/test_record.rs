@@ -9,29 +9,30 @@ use parking_lot::Mutex;
 use super::ports::{ChatPort, ProblemPages};
 use super::plan::PlanContext;
 
-struct Record(Mutex<Vec<Json>>, Option<Json>);
+struct Record(Mutex<Vec<Json>>, Mutex<Option<Json>>);
 
 impl ChatPort for Record {
 	fn get_chat(&self, _id: &str) -> Option<Json> {
 		let mut chat = json!({ "id": "c", "messages": Json::Arr(self.0.lock().clone()) });
-		if let (Some(o), Some(tree)) = (chat.as_obj_mut(), &self.1) {
-			o.insert("tree", tree.clone());
+		if let (Some(o), Some(tree)) = (chat.as_obj_mut(), self.1.lock().clone()) {
+			o.insert("tree", tree);
 		}
 		Some(chat)
 	}
-	fn save_tree(&self, _id: &str, _tree: &Json) -> Result<(), String> {
+	fn save_tree(&self, _id: &str, tree: &Json) -> Result<(), String> {
+		*self.1.lock() = Some(tree.clone());
 		Ok(())
 	}
 }
 
 /// The lesson "c" holding `messages`.
 pub fn record(messages: Vec<Json>) -> PlanContext {
-	PlanContext { chat_id: "c".to_owned(), chat_store: Arc::new(Record(Mutex::new(messages), None)) }
+	PlanContext::new("c".to_owned(), Arc::new(Record(Mutex::new(messages), Mutex::new(None))))
 }
 
 /// The lesson "c" with the plan `tree`, holding `messages`.
 pub fn planned_record(tree: Json, messages: Vec<Json>) -> PlanContext {
-	PlanContext { chat_id: "c".to_owned(), chat_store: Arc::new(Record(Mutex::new(messages), Some(tree))) }
+	PlanContext::new("c".to_owned(), Arc::new(Record(Mutex::new(messages), Mutex::new(Some(tree)))))
 }
 
 /// A learner message `minutes_ago` minutes before the app clock's now.

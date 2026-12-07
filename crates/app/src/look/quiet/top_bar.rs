@@ -93,7 +93,6 @@ fn active_space_id(parts: &FrameParts) -> Option<&str> {
 		Place::Space { id, .. } | Place::Plugin { space: id, .. } | Place::Mock { space: id, .. } => Some(id.as_ref()),
 		_ => match &parts.head {
 			Head::Lesson { space: Some(s), .. } => Some(s.id.as_ref()),
-			Head::Talk { space: Some(s), .. } => Some(s.id.as_ref()),
 			Head::Mock { space: Some(s), .. } => Some(s.id.as_ref()),
 			Head::Deadline(info) => info.space.as_ref().map(|s| s.id.as_ref()),
 			Head::CheatSheet { space: Some(s), .. } => Some(s.id.as_ref()),
@@ -111,7 +110,6 @@ fn action_fade_key(parts: &FrameParts) -> SharedString {
 		Head::Space { page: Some(SpacePage::Graph), .. } => "space-graph".into(),
 		Head::Space { .. } => "space-other".into(),
 		Head::Lesson { .. } => "lesson".into(),
-		Head::Talk { .. } => "talk".into(),
 		Head::Mock { .. } => "mock".into(),
 		Head::Deadline(_) => "deadline".into(),
 		Head::CheatSheet { .. } => "sheet".into(),
@@ -122,7 +120,6 @@ fn action_fade_key(parts: &FrameParts) -> SharedString {
 fn crumb_fade_key(parts: &FrameParts) -> SharedString {
 	match &parts.place {
 		Place::SavedLesson(id) => format!("lesson:{id}").into(),
-		Place::Study(id) => format!("study:{id}").into(),
 		Place::Deadline(id) => format!("deadline:{id}").into(),
 		Place::CheatSheet(id) => format!("sheet:{id}").into(),
 		Place::Mock { space, mock } => format!("mock:{space}:{mock}").into(),
@@ -306,7 +303,7 @@ fn traffic_gutter() -> AnyElement {
 fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f32, window: &mut Window, cx: &mut App) -> AnyElement {
 	let lit_space = active_space_id(parts);
 	let home_lit = parts.place == Place::Home;
-	let unspaced_crumb = lit_space.is_none() && matches!(parts.place, Place::Study(_) | Place::SavedLesson(_));
+	let unspaced_crumb = lit_space.is_none() && matches!(parts.place, Place::SavedLesson(_));
 	let any_lit = home_lit || unspaced_crumb || lit_space.is_some();
 
 	let (marker_tone, lit_key, lit_target_ink) = {
@@ -321,8 +318,8 @@ fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f3
 			(tokens.surface.bar, SharedString::from("none"), tokens.bar.ink)
 		}
 	};
-	let home_has_crumb = unspaced_crumb && matches!(parts.head, Head::Lesson { .. } | Head::Talk { .. });
-	let space_has_crumb = lit_space.is_some() && matches!(parts.head, Head::Lesson { .. } | Head::Talk { .. });
+	let home_has_crumb = unspaced_crumb && matches!(parts.head, Head::Lesson { .. });
+	let space_has_crumb = lit_space.is_some() && matches!(parts.head, Head::Lesson { .. });
 	let has_session_crumb = home_has_crumb || space_has_crumb;
 	let lit_will_have_more = lit_space.is_some() && !space_has_crumb;
 

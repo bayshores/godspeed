@@ -15,7 +15,7 @@ const OPEN: &str = "<pasted_content id=\"";
 
 /// The name of a chat made for `text`: the first line the learner wrote outside a paste, or, when
 /// there is none, the paste's own first line.
-pub(super) fn chat_name(text: &str) -> String {
+pub(crate) fn chat_name(text: &str) -> String {
 	first_line(&bare(own_words(text))).or_else(|| first_line(&bare(unwrapped(text)))).unwrap_or_else(|| UNNAMED.to_owned())
 }
 
@@ -35,7 +35,7 @@ pub(super) fn holds_wrapper(text: &str) -> bool {
 
 /// `text` with each paste's two tags taken out, the paste standing as it was typed. A paste left
 /// open runs to the end; anything that is not a whole tag stays as it was written.
-pub(super) fn unwrapped(text: &str) -> String {
+fn unwrapped(text: &str) -> String {
 	let mut out = String::with_capacity(text.len());
 	let mut rest = text;
 	while let Some((start, end, close)) = next_paste(rest) {

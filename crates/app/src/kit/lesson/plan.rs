@@ -51,8 +51,6 @@ pub(crate) struct PlanAt<'a> {
 	pub(crate) current: Option<usize>,
 	pub(crate) lit: Option<(usize, Moment)>,
 	pub(crate) open: bool,
-	/// The row is a key that folds and unfolds the plan; before the lesson starts it only shows it.
-	pub(crate) folds: bool,
 	/// A lesson with a problem list shows its problems in place of steps.
 	pub(crate) problems: Option<ProblemsAt<'a>>,
 }
@@ -103,7 +101,7 @@ pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, windo
 		None if at.steps.is_empty() => return None,
 		None => steps_row(page, at, color, window, cx),
 	};
-	let row: AnyElement = if at.folds && !at.open {
+	let row: AnyElement = if !at.open {
 		let plan_page = page.clone();
 		let toggle = Key::new(ctl("lesson", "plan"), KeyKind::Flat)
 			.flex_1()
@@ -148,7 +146,7 @@ fn step_tone(at: PlanAt<'_>, step: usize, color: Hsla, tokens: &Tokens) -> Hsla 
 }
 
 /// Builds one equal-height step cell for the unfolded plan.
-fn step_cell(page: &Entity<LessonPage>, at: PlanAt<'_>, (step, name): (usize, &SharedString), color: Hsla, lit: Option<(usize, f32)>, horizontal: bool, cx: &App) -> AnyElement {
+fn step_cell(page: &Entity<LessonPage>, at: PlanAt<'_>, (step, name): (usize, &SharedString), color: Hsla, lit: Option<(usize, f32)>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let is_current = Some(step) == at.current;
 	let done = at.is_done(step);
@@ -184,28 +182,23 @@ fn step_cell(page: &Entity<LessonPage>, at: PlanAt<'_>, (step, name): (usize, &S
 		.child(title)
 		.child(div().mt_auto().h(px(6.)).w_full().rounded(px(2.)).bg(step_tone(at, step, color, tokens)));
 	let Some(jump) = jump else {
-		let sized = if horizontal {
-			cell.min_w(px(STEP_MIN_W)).max_w(px(STEP_MAX_W)).flex_1().flex_shrink(0.)
-		} else {
-			cell.min_w(px(150.)).max_w(px(STEP_MAX_W)).flex_1()
-		};
-		return sized.test_support().into_any_element();
+		return cell.min_w(px(STEP_MIN_W)).max_w(px(STEP_MAX_W)).flex_1().flex_shrink(0.).test_support().into_any_element();
 	};
 	let tip = match jump.right {
 		Some((right, graded)) => format!("{name}, {right} of {graded} right"),
 		None => name.to_string(),
 	};
 	let jump_page = page.clone();
-	let key = Key::new(ctl("lesson", &format!("plan-{step}-jump")), KeyKind::Flat)
+	Key::new(ctl("lesson", &format!("plan-{step}-jump")), KeyKind::Flat)
 		.items_stretch()
 		.tip(tip)
 		.child(cell.w_full().h_full().test_support())
-		.on_click(move |_, _, cx| jump_page.update(cx, |page, cx| page.reveal_answer(jump.to.clone(), cx)));
-	if horizontal {
-		key.min_w(px(STEP_MIN_W)).max_w(px(STEP_MAX_W)).flex_1().flex_shrink(0.).into_any_element()
-	} else {
-		key.min_w(px(150.)).max_w(px(STEP_MAX_W)).flex_1().into_any_element()
-	}
+		.on_click(move |_, _, cx| jump_page.update(cx, |page, cx| page.reveal_answer(jump.to.clone(), cx)))
+		.min_w(px(STEP_MIN_W))
+		.max_w(px(STEP_MAX_W))
+		.flex_1()
+		.flex_shrink(0.)
+		.into_any_element()
 }
 
 /// Horizontally scrolling single-row strip with dither fades and flanking scroll arrows when clipped.
@@ -280,25 +273,28 @@ fn horizontal_steps(cells: Vec<AnyElement>, current: Option<usize>, surface: Hsl
 /// A plan lesson's row, folded or open.
 fn steps_row(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
 	let lit = lit_share(at.lit, window, cx);
-	let map = if at.open && at.folds { plan_map_key(page, at, cx) } else { None };
+	let map = if at.open { plan_map_key(page, at, cx) } else { None };
 	let (surface_sheet, radius_raised, radius_row, selected, muted) = {
 		let tokens = &cx.look().tokens;
 		(tokens.surface.sheet, tokens.radius.raised, tokens.radius.row, tokens.surface.selected, tokens.text.two)
 	};
 	if at.open {
-		let horizontal = at.folds;
-		let cells: Vec<AnyElement> = at.steps.iter().enumerate().map(|(step, name)| step_cell(page, at, (step, name), color, lit, horizontal, cx)).collect();
-		let header = at.folds.then(|| open_header(page, "Hide plan", "Hide the lesson plan", map, cx));
-		let body: AnyElement = if horizontal {
-			horizontal_steps(cells, at.current, surface_sheet, window, cx)
-		} else {
-			div().flex().flex_row().items_stretch().w_full().min_w_0().flex_wrap().gap(px(12.)).children(cells).into_any_element()
-		};
-		let box_el = v_flex().w_full().min_w_0().gap(px(8.)).children(header).child(body);
-		if at.folds {
-			return box_el.id(reg("lesson:plan-strip")).px(px(12.)).py(px(10.)).rounded(radius_raised).bg(surface_sheet).test_support().into_any_element();
-		}
-		return div().w_full().min_w_0().px(px(8.)).py(px(4.)).child(box_el).into_any_element();
+		let cells: Vec<AnyElement> = at.steps.iter().enumerate().map(|(step, name)| step_cell(page, at, (step, name), color, lit, cx)).collect();
+		let header = open_header(page, "Hide plan", "Hide the lesson plan", map, cx);
+		let body = horizontal_steps(cells, at.current, surface_sheet, window, cx);
+		return v_flex()
+			.id(reg("lesson:plan-strip"))
+			.w_full()
+			.min_w_0()
+			.gap(px(8.))
+			.px(px(12.))
+			.py(px(10.))
+			.rounded(radius_raised)
+			.bg(surface_sheet)
+			.child(header)
+			.child(body)
+			.test_support()
+			.into_any_element();
 	}
 	// Folded, the steps run across the row as blocks, the current step's name and the count after them.
 	let tokens = &cx.look().tokens;
@@ -319,7 +315,7 @@ fn steps_row(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mu
 		.child(h_flex().flex_1().min_w_0().gap(px(4.)).children(segments))
 		.children(name)
 		.child(div().flex_none().child(count))
-		.when(at.folds, |row| row.child(chevron));
+		.child(chevron);
 	let fill = lit.map_or(gpui_kit::transparent_black(), |(_, share)| selected.opacity(share));
 	div().w_full().min_w_0().px(px(8.)).py(px(4.)).rounded(radius_row).bg(fill).child(content).into_any_element()
 }
@@ -374,13 +370,10 @@ fn problem_row(page: &Entity<LessonPage>, problems: ProblemsAt<'_>, at: PlanAt<'
 					.into_any_element()
 			})
 			.collect();
-		let header = at.folds.then(|| open_header(page, "Hide problems", "Hide the problem list", None, cx));
+		let header = open_header(page, "Hide problems", "Hide the problem list", None, cx);
 		let cells = div().flex().flex_row().items_stretch().w_full().min_w_0().flex_wrap().gap(px(12.)).children(cells);
-		let body = v_flex().w_full().min_w_0().gap(px(8.)).children(header).child(cells);
-		if at.folds {
-			return Some(div().w_full().min_w_0().px(px(12.)).py(px(10.)).rounded(tokens.radius.raised).bg(tokens.surface.sheet).child(body).into_any_element());
-		}
-		return Some(div().w_full().min_w_0().px(px(8.)).py(px(4.)).child(body).into_any_element());
+		let body = v_flex().w_full().min_w_0().gap(px(8.)).child(header).child(cells);
+		return Some(div().w_full().min_w_0().px(px(12.)).py(px(10.)).rounded(tokens.radius.raised).bg(tokens.surface.sheet).child(body).into_any_element());
 	}
 	let segments = problems.list.iter().enumerate().map(|(at, p)| {
 		let tip = p.title.to_string();
@@ -409,6 +402,6 @@ fn problem_row(page: &Entity<LessonPage>, problems: ProblemsAt<'_>, at: PlanAt<'
 		.child(h_flex().flex_none().gap(px(4.)).children(segments))
 		.child(line)
 		.child(div().flex_1())
-		.when(at.folds, |row| row.child(chevron));
+		.child(chevron);
 	Some(div().w_full().min_w_0().px(px(8.)).py(px(4.)).child(content).into_any_element())
 }

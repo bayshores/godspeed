@@ -140,7 +140,29 @@ impl LessonPage {
 		self.waits_changed = Some(Moment::now(cx));
 		self.sync_writing_box(cx);
 		cx.notify();
+		self.send_skip_review(of, true, cx);
+	}
 
+	/// Closes an idle plain-chat review when the learner sends a chat message instead of answering it.
+	pub(super) fn dismiss_idle_review(&mut self, cx: &mut Context<Self>) {
+		let (is_review, unanswered_of) = match &self.waits {
+			Waits::Asking(asking) if asking.question.is_review() => {
+				(true, asking.sent.is_none().then(|| asking.question.review_of().cloned()).flatten())
+			}
+			_ => (false, None),
+		};
+		if !is_review {
+			return;
+		}
+		self.waits = Waits::Nothing(None);
+		self.waits_changed = Some(Moment::now(cx));
+		self.sync_writing_box(cx);
+		if let Some(of) = unanswered_of {
+			self.send_skip_review(of, false, cx);
+		}
+	}
+
+	fn send_skip_review(&mut self, of: Json, refresh_after: bool, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		let Some(chat_id) = self.chat_id.clone() else { return };
 		let id = chat_id.to_string();
@@ -157,7 +179,9 @@ impl LessonPage {
 					eprintln!("[lesson] skip_review failed: {why}");
 					return;
 				}
-				page.refresh_review(next_id, cx);
+				if refresh_after {
+					page.refresh_review(next_id, cx);
+				}
 			},
 		);
 		task.detach();

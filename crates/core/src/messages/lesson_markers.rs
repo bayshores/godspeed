@@ -16,6 +16,9 @@ use super::native_messages::marker;
 /// a keep's verdict as its note after his answer; a dropped analogy as one [Analogy dropped] line.
 pub const UI_ONLY_MARKERS: [&str; 7] = ["plan-block", "problem-dismissed", "keep-going", "review", KEEP_CHECK, ANALOGY_DROP, PHRASE_DROP];
 
+/// The learner ended the running plan and switched back to a plain chat.
+pub(crate) const PLAN_ENDED: &str = "plan-ended";
+
 /// A Study quiz's kept sentence as checked when the turn was saved.
 pub(crate) const KEEP_CHECK: &str = "keep-check";
 /// He dropped a kept sentence's analogy lines, or brought them back.
@@ -63,6 +66,22 @@ pub(crate) fn new_app_note_marker(lines: &[String], details: Json) -> Json {
 	Json::Obj(marker(new_message_id(), "app-note", lines.join("\n"), false, details))
 }
 
+/// The learner ended the running plan. Visible to the agent on the next turn so the chat
+/// continues as a plain chat unless the learner asks for a new plan.
+#[cfg(test)]
+pub(crate) fn new_plan_ended_marker() -> Json {
+	let now = clock::now_ms();
+	let mut m = marker(
+		new_message_id(),
+		PLAN_ENDED,
+		"[Plan ended] The learner ended the plan. Continue as a plain chat unless they ask for a new plan.",
+		false,
+		json!({ "at": time::iso(now) }),
+	);
+	m.insert("timestamp", now);
+	Json::Obj(m)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -108,5 +127,16 @@ mod tests {
 		let note = new_app_note_marker(&["[Resumed] a".into(), "[Opener] b".into()], json!({}));
 		assert_eq!((note["customType"].as_str(), note["display"].as_bool()), (Some("app-note"), Some(false)));
 		assert_eq!(note["content"], json!("[Resumed] a\n[Opener] b"));
+	}
+
+	#[test]
+	fn plan_ended_marker_reaches_the_agent() {
+		let m = new_plan_ended_marker();
+		assert_eq!(keys(&m), ["id", "role", "customType", "content", "display", "details", "timestamp"]);
+		assert_eq!(m["customType"].as_str(), Some(PLAN_ENDED));
+		assert_eq!(m["content"].as_str(), Some("[Plan ended] The learner ended the plan. Continue as a plain chat unless they ask for a new plan."));
+		assert_eq!(m["display"].as_bool(), Some(false));
+		assert_eq!(m["details"]["at"].as_str(), Some(time::iso(m["timestamp"].as_i64().unwrap()).as_str()));
+		assert!(!is_ui_only(Some(PLAN_ENDED)));
 	}
 }

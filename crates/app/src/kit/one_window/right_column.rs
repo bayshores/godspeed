@@ -173,7 +173,7 @@ fn teacher_question_card(page: &'static str, data: &RightGapData, frame: &Entity
 		}
 		k
 	} else {
-		let (f, key, sp_name) = (frame.clone(), SharedString::from(data.gap.key.clone()), data.space_name.clone());
+		let (f, key, sp_id, sp_name) = (frame.clone(), SharedString::from(data.gap.key.clone()), SharedString::from(data.gap.space_id.clone()), data.space_name.clone());
 		let label = format!("Ask {}", data.teacher);
 		let mut k = Key::new(ctl(page, "gap-primary"), KeyKind::OnRaised)
 			.h(tokens.size.key)
@@ -181,7 +181,7 @@ fn teacher_question_card(page: &'static str, data: &RightGapData, frame: &Entity
 			.disabled(data.busy)
 			.child(Words::new(label, Role::Key, tokens.text.one).named(page, "gap-primary"));
 		if !data.busy {
-			k = k.on_click(move |_, _, cx| f.update(cx, |frame, cx| frame.ask_gap_update(key.clone(), sp_name.clone(), cx)));
+			k = k.on_click(move |_, _, cx| f.update(cx, |frame, cx| frame.ask_gap_update(key.clone(), sp_id.clone(), sp_name.clone(), cx)));
 		}
 		k
 	};

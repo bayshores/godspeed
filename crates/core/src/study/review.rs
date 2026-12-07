@@ -10,14 +10,16 @@ use std::collections::{HashMap, HashSet};
 use gs_base::time;
 use gs_json::{Json, Obj, json};
 
-use crate::messages::role::Role;
+use crate::messages::role::{Role, is_custom};
 use super::memory::{MemoryOutcome, local_day_of, memory_state, review_interval};
 use super::progress::{answer_outcome, days_between};
 use super::topic_end::{ended_topics, lesson_stop, shown_openers, sitting_start};
 use crate::contracts::chat::{ChatKind, TOPIC_DONE_TOOL};
-use crate::messages::native_messages::{active_problem_of, dangling_question_of};
+use crate::messages::lesson_markers::PLAN_ENDED;
+use crate::messages::native_messages::{active_problem_of, dangling_question_of, is_cut_reply};
 use crate::messages::pending::is_question_tool;
 use crate::messages::tool_calls;
+use crate::session::plan::plan_running_now;
 use crate::session::question_core::normalize_quiz_type;
 use crate::spaces::today_note::local_day;
 
@@ -278,25 +280,43 @@ fn usable_item<'a>(items: &'a [Json], node: &str, today: &str, shown: &HashMap<S
 	})
 }
 
-/// Whether godspeed may ask a question from earlier in this lesson now. `busy`: a turn is running.
-/// Only in a Study lesson, in its sitting's first wait (at the sitting's
-/// start, or after his first input on a return, until the teacher's reply to it lands), with no
-/// question, problem, opener or stop open.
+/// An assistant message that finished a reply (not cut by error/abort and not an intermediate
+/// tool-use step).
+fn is_final_reply(m: &Json) -> bool {
+	Role::Assistant.is(m) && !is_cut_reply(m) && m["stopReason"].as_str() != Some("toolUse")
+}
+
+/// Whether godspeed may ask a question from earlier in this session now. `busy`: a turn is
+/// running. Only in a Chat session, with no waiting question or open problem.
+///
+/// While a plan is running, opens during the sitting's first wait (at the sitting's start, or
+/// after the learner's first input on a return, until the teacher's reply lands), with no opener
+/// or stop open. In a plain chat with no running plan, opens once idle after the first completed
+/// assistant reply if no review has been answered and no plan was ended in this chat.
 pub fn review_window_open(record: &Json, now_ms: i64, busy: bool) -> bool {
 	let messages = record["messages"].items();
-	if !busy || ChatKind::of(record) != ChatKind::Study || dangling_question_of(messages).is_some() || active_problem_of(messages).is_some() {
+	if ChatKind::of(record) != ChatKind::Chat || dangling_question_of(messages).is_some() || active_problem_of(messages).is_some() {
 		return false;
 	}
-	if shown_openers(messages).values().any(|o| o.get("answer").is_none()) || lesson_stop(messages, Some(&record["tree"]), None).is_some_and(|s| !s["keptGoing"].truthy()) {
-		return false;
+	if plan_running_now(record) {
+		if !busy {
+			return false;
+		}
+		if shown_openers(messages).values().any(|o| o.get("answer").is_none()) || lesson_stop(messages, Some(&record["tree"]), None).is_some_and(|s| !s["keptGoing"].truthy()) {
+			return false;
+		}
+		let times: Vec<f64> = messages.iter().filter_map(|m| m["timestamp"].as_f64()).collect();
+		let start = sitting_start(&times, now_ms as f64);
+		let sitting: Vec<&Json> = messages.iter().filter(|m| m["timestamp"].as_f64().is_some_and(|t| t >= start)).collect();
+		return match sitting.iter().position(|m| is_input(m)) {
+			Some(first) => !sitting[first + 1..].iter().any(|m| Role::Assistant.is(m)),
+			None => true,
+		};
 	}
-	let times: Vec<f64> = messages.iter().filter_map(|m| m["timestamp"].as_f64()).collect();
-	let start = sitting_start(&times, now_ms as f64);
-	let sitting: Vec<&Json> = messages.iter().filter(|m| m["timestamp"].as_f64().is_some_and(|t| t >= start)).collect();
-	match sitting.iter().position(|m| is_input(m)) {
-		Some(first) => !sitting[first + 1..].iter().any(|m| Role::Assistant.is(m)),
-		None => true,
-	}
+	!busy
+		&& !messages.iter().any(|m| is_custom(m, "review") || is_custom(m, PLAN_ENDED))
+		&& messages.iter().filter(|m| is_final_reply(m)).count() == 1
+		&& messages.last().is_some_and(is_final_reply)
 }
 
 /// A message that carries his input: his words, an answer, the go-ahead or an opener answer.
@@ -628,5 +648,63 @@ mod tests {
 		// A topic with no right answer yet, or no answers at all, has no day.
 		assert_eq!(next_review_day(&[quiz_answer("reg", "2026-11-01", "wrong")], &[], "reg", None), None);
 		assert_eq!(next_review_day(&[], &[], "reg", None), None);
+	}
+
+	#[test]
+	fn plain_chat_opens_review_only_when_idle_after_first_whole_reply() {
+		let plain = |messages: Vec<Json>| json!({ "kind": "study", "messages": messages });
+		let aborted = json!({ "role": "assistant", "content": [], "stopReason": "aborted" });
+		let errored = json!({ "role": "assistant", "content": [], "stopReason": "error" });
+		let reviewed = json!({ "role": "custom", "customType": "review", "content": "", "details": {} });
+
+		assert!(!review_window_open(&plain(vec![at(user("What is Bayes?"), 1)]), NOW, true), "plain chat never opens while turn 1 runs");
+		assert!(!review_window_open(&plain(vec![at(user("What is Bayes?"), 1)]), NOW, false), "no reply yet");
+
+		let one_reply = plain(vec![at(user("What is Bayes?"), 2), at(says("Bayes updates priors."), 1)]);
+		assert!(review_window_open(&one_reply, NOW, false), "idle right after the first reply");
+		assert!(!review_window_open(&one_reply, NOW, true), "busy on a follow-up turn");
+
+		let legacy_talk = json!({ "kind": "talk", "messages": [at(user("Hi"), 2), at(says("Hello."), 1)] });
+		assert!(review_window_open(&legacy_talk, NOW, false), "legacy talk chat uses the plain-chat rule");
+
+		let recovered = plain(vec![at(user("What is Bayes?"), 3), at(aborted.clone(), 2), at(says("Bayes updates priors."), 1)]);
+		assert!(review_window_open(&recovered, NOW, false), "a cut retry before the first whole reply does not count");
+		assert!(!review_window_open(&plain(vec![at(user("What is Bayes?"), 2), at(aborted, 1)]), NOW, false), "only a cut reply");
+
+		let cut_second = plain(vec![at(user("Q1"), 4), at(says("A1"), 3), at(user("Q2"), 2), at(errored, 1)]);
+		assert!(!review_window_open(&cut_second, NOW, false), "trailing cut reply keeps the window shut");
+
+		let two_replies = plain(vec![at(user("Q1"), 4), at(says("A1"), 3), at(user("Q2"), 2), at(says("A2"), 1)]);
+		assert!(!review_window_open(&two_replies, NOW, false), "past the first reply");
+
+		let already_reviewed = plain(vec![at(user("Q1"), 3), at(reviewed, 2), at(says("A1"), 1)]);
+		assert!(!review_window_open(&already_reviewed, NOW, false), "already reviewed in this chat");
+
+		let with_quiz = plain(vec![at(user("Q1"), 2), at(json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": {} }] }), 1)]);
+		assert!(!review_window_open(&with_quiz, NOW, false), "dangling question blocks review");
+
+		// Turn 1 calling a tool before its final reply still opens plain-chat review.
+		let tool_call = json!({
+			"role": "assistant",
+			"stopReason": "toolUse",
+			"content": [{ "type": "toolCall", "id": "r1", "name": "read_space", "arguments": {} }],
+		});
+		let tool_res = json!({ "role": "toolResult", "toolCallId": "r1", "toolName": "read_space", "isError": false });
+		let final_reply = json!({ "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "Your midterm is Monday." }] });
+		let after_tool = plain(vec![at(user("When is the midterm?"), 3), at(tool_call.clone(), 2), at(tool_res, 2), at(final_reply.clone(), 1)]);
+		assert!(review_window_open(&after_tool, NOW, false), "toolUse steps do not consume the first-reply slot");
+		assert!(!review_window_open(&plain(vec![at(user("Hi"), 2), at(tool_call, 1)]), NOW, false), "trailing toolUse is not a finished reply");
+
+		// Ending a plan never opens plain-chat Turn-1 review.
+		let after_plan_ended = json!({
+			"kind": "study",
+			"tree": tree(),
+			"messages": [
+				at(user("Teach me"), 4),
+				at(crate::messages::lesson_markers::new_plan_ended_marker(), 2),
+				at(final_reply, 1),
+			],
+		});
+		assert!(!review_window_open(&after_plan_ended, NOW, false), "plan-ended blocks plain-chat Turn-1 review");
 	}
 }

@@ -13,7 +13,7 @@ use gs_base::time::{HOUR_MS, MINUTE_MS, iso};
 use gs_base::{clock, ids};
 use gs_base::config::Paths;
 use gs_json::json;
-use gs_services::talk::create_talk_chat;
+use gs_services::turns::lessons::create_chat;
 
 use super::reach::click_in_sight;
 use super::rules::{self, Found};
@@ -314,10 +314,10 @@ impl LiveActivityHarness {
 fn live_activity_reads_services_and_follow_handles_visits_and_back() {
 	let mut h = LiveActivityHarness::open();
 	let space_id = h.app.stores.spaces.create_space(&json!({ "name": "Probability" })).unwrap()["id"].str_or_empty().to_owned();
-	let _ = create_talk_chat(&h.app, "Update Probability deadlines", None).unwrap();
+	let _ = create_chat(&h.app, "Update Probability deadlines", None).unwrap();
 
 	let live = read_activity_snapshot(&h.app, Some(&space_id), Some("Probability".into()), true);
-	assert_eq!(live.talks.len(), 1, "read_activity_snapshot should read real talk_chats");
+	assert_eq!(live.talks.len(), 1, "read_activity_snapshot should read plain chats from all_sessions");
 
 	// Emit an AgentAction with Follow ON -> window follows to Files and remembers Back -> Home.
 	let now = clock::now_ms();

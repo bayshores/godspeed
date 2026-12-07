@@ -1,7 +1,7 @@
-//! The prober's, teacher's and study session's registries. The prober
+//! The prober's, teacher's and chat session's registries. The prober
 //! and the teacher are different agents with different tools. Their question tools share a name
 //! family but are different tools: the prober's quiz has no nodeId at all, the teacher's carries
-//! the validated one.
+//! the validated one, and the chat quiz checks nodeId only while a plan is running.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -20,10 +20,11 @@ use super::plan::{PlanContext, plan_init_tool};
 use super::ports::ProblemPages;
 use super::practice::{GraphNodes, PlanNodes, TurnGate, problem_is_active, study_problem_tools};
 use super::probe::{ProbeDoneContext, ProbeGate, probe_done_tool};
-use super::questions::{PlanOrder, ask_user_question_tool, plan_node_ids, probe_explain_tool, probe_quiz_tool, study_explain_tool, study_quiz_tool, teach_explain_tool, teach_quiz_tool, write_code_tool};
-use super::side::{LessonSide, file_tools, filter_enabled};
+use super::questions::{PlanOrder, ask_user_question_tool, chat_explain_tool, chat_quiz_tool, chat_write_code_tool, plan_node_ids, probe_explain_tool, probe_quiz_tool, teach_explain_tool, teach_quiz_tool, write_code_tool};
+use super::side::{LessonSide, file_tools, file_tools_with_lookup, filter_enabled};
 use super::topic_done::{CheckMarks, topic_done_tool};
 use super::work_plan::work_plan_tool;
+use crate::fs_tools::fs_shared::SpaceFileLookup;
 
 /// What the prober's registry closes over: probe_done's needs and the job dispatch, since
 /// research and pdf are in the probe phase too.
@@ -41,18 +42,22 @@ pub struct TeacherToolContext {
 	pub side: LessonSide,
 }
 
-/// A study session's tools close over the teacher's context plus the graph its problem targets
-/// are checked against, and the source mark check of topic_done's lead.
+/// A chat session's tools close over the teacher's context, the graph its problem targets
+/// are checked against, the source mark check of topic_done's lead, optional file problems, and
+/// the workspace tools supplied by services.
 #[derive(Clone)]
-pub struct StudyToolContext {
+pub struct ChatToolContext {
 	pub teacher: TeacherToolContext,
 	pub graph_nodes: Option<GraphNodes>,
 	pub check_marks: CheckMarks,
 	pub pages: Arc<dyn ProblemPages>,
-	/// The app made no plan for this lesson, so the agent writes it with plan_init.
-	pub writes_plan: bool,
-	/// A lesson on files: its first file's problem list.
+	/// A session on files: its first file's problem list.
 	pub problems: Option<Arc<dyn ProblemList>>,
+	/// Space, lesson, memory, vault and approval tools supplied by services.
+	pub workspace_tools: Vec<FnTool>,
+	/// Maps a path on disk to its space file so `read` and `grep` steer space PDFs to
+	/// `read_passage` whenever `read_passage` is registered.
+	pub lookup_file: Option<SpaceFileLookup>,
 }
 
 /// `explain: true` in the resolved settings arms free-recall checks (explain or recall, quiz or
@@ -117,37 +122,129 @@ pub fn prober_tools(ctx: &ProberToolContext, enabled: Option<&Json>) -> Vec<FnTo
 /// files. `enabled` drops any tool explicitly off.
 pub fn teacher_tools(ctx: &TeacherToolContext, enabled: Option<&Json>) -> Vec<FnTool> {
 	let question = if free_recall(enabled) { teach_explain_tool(&ctx.plan) } else { teach_quiz_tool(&ctx.plan) };
-	heal_tool_record(teacher_tools_asking(ctx, enabled, question, true, None))
-}
-
-/// The teacher's tools with `question` as the graded question tool, not yet healed; plan_init
-/// only when `writes_plan`.
-fn teacher_tools_asking(ctx: &TeacherToolContext, enabled: Option<&Json>, question: FnTool, writes_plan: bool, gate: Option<Arc<TurnGate>>) -> Vec<FnTool> {
-	let mut tools = vec![question, ask_user_question_tool(), write_code_tool(), grade_answer_tool(&ctx.plan, gate)];
+	let mut tools = vec![question, ask_user_question_tool(), write_code_tool(), grade_answer_tool(&ctx.plan, None)];
 	tools.extend(file_tools(&ctx.side));
-	if writes_plan {
-		tools.push(plan_init_tool(&ctx.plan));
-	}
+	tools.push(plan_init_tool(&ctx.plan));
 	tools.push(work_plan_tool());
 	tools.extend([research_tool(&ctx.jobs), demo_tool(&ctx.jobs), pdf_tool(&ctx.jobs)]);
 	tools.extend(ctx.side.tools());
-	filter_enabled(tools, without_mechanics(enabled).as_ref())
+	heal_tool_record(filter_enabled(tools, without_mechanics(enabled).as_ref()))
 }
 
-/// A study session's tools: the teacher's (its quiz takes `standalone` and `keep`; plan_init
-/// only when the agent writes the plan) plus practice's problem and conclude, the problem naming
-/// its plan node like a quiz, the question and the problem sharing one plan-order check, and
-/// topic_done after a finished topic (with review and opener enabled for both multiple-choice and
-/// free-recall).
-pub fn study_tools(ctx: &StudyToolContext, enabled: Option<&Json>) -> Vec<FnTool> {
+/// A chat session's tools: quiz (always available; validated against the plan while one runs),
+/// explain when free recall is on, ask_user_question, write_code, grade_answer, file tools,
+/// plan_init (always available), jobs, side tools, problem and conclude, topic_done, and the
+/// workspace tools supplied by services. Never includes work_plan.
+pub fn chat_tools(ctx: &ChatToolContext, enabled: Option<&Json>) -> Vec<FnTool> {
 	let plan = ctx.teacher.plan.clone();
 	let plan_nodes: PlanNodes = Arc::new(move || plan_node_ids(&plan));
 	let record = ctx.teacher.plan.clone();
 	let gate = TurnGate::new(problem_is_active(&record.chat_store, &record.chat_id));
 	let order = PlanOrder::new(&record);
-	let question = if free_recall(enabled) { study_explain_tool(&ctx.teacher.plan, &order) } else { study_quiz_tool(&ctx.teacher.plan, &order) };
-	let mut tools = teacher_tools_asking(&ctx.teacher, enabled, question, ctx.writes_plan, Some(gate.clone()));
+	let mut tools = vec![chat_quiz_tool(&ctx.teacher.plan, &order)];
+	if free_recall(enabled) {
+		tools.push(chat_explain_tool(&ctx.teacher.plan, &order));
+	}
+	tools.extend([ask_user_question_tool(), chat_write_code_tool(&ctx.teacher.plan), grade_answer_tool(&ctx.teacher.plan, Some(gate.clone()))]);
+	let lookup = ctx.lookup_file.clone().filter(|_| ctx.workspace_tools.iter().any(|t| t.name() == "read_passage"));
+	tools.extend(file_tools_with_lookup(lookup));
+	tools.push(plan_init_tool(&ctx.teacher.plan));
+	tools.extend([research_tool(&ctx.teacher.jobs), demo_tool(&ctx.teacher.jobs), pdf_tool(&ctx.teacher.jobs)]);
+	tools.extend(ctx.teacher.side.tools());
+	let mut tools = filter_enabled(tools, without_mechanics(enabled).as_ref());
 	tools.extend(study_problem_tools(&gate, record.clone(), ctx.graph_nodes.clone(), (plan_nodes.clone(), order), &ctx.pages, ctx.problems.as_ref(), ctx.teacher.side.figures(enabled)));
 	tools.push(topic_done_tool(record, &gate, ctx.check_marks.clone(), plan_nodes));
+	tools.extend(ctx.workspace_tools.clone());
 	heal_tool_record(tools)
+}
+
+#[cfg(test)]
+mod tests {
+	use gs_core::messages::citations::CheckedMarks;
+	use gs_json::json;
+
+	use super::*;
+	use crate::tools::ports::JobPort;
+	use crate::tools::test_record::{FakePages, record};
+
+	struct NoJobs;
+
+	impl JobPort for NoJobs {
+		fn find_job_by_tool_call_id(&self, _chat_id: &str, _tool_call_id: &str) -> Option<Json> {
+			None
+		}
+		fn create_job(&self, _kind: &str, _chat_id: &str, _tool_call_id: &str, _input: &Json) -> Result<Json, String> {
+			Err("stub".to_owned())
+		}
+	}
+
+	fn chat_ctx() -> ChatToolContext {
+		let plan = record(Vec::new());
+		let jobs = JobToolContext { chat_id: "c".to_owned(), job_store: Arc::new(NoJobs), spawn: Arc::new(|_, _| {}) };
+		let workspace = FnTool::immediate("read_space", "Read a space.", json!({ "type": "object", "properties": {} }), |_| json!({ "content": [] }));
+		ChatToolContext {
+			teacher: TeacherToolContext { plan, jobs, side: LessonSide::default() },
+			graph_nodes: None,
+			check_marks: Arc::new(|text: &str| CheckedMarks { text: text.to_owned(), ..CheckedMarks::default() }),
+			pages: FakePages::new(Err("no pages".to_owned())),
+			problems: None,
+			workspace_tools: vec![workspace],
+			lookup_file: None,
+		}
+	}
+
+	#[test]
+	fn chat_tools_always_carry_quiz_plan_init_and_workspace_without_work_plan() {
+		let ctx = chat_ctx();
+		let names = |enabled: Option<&Json>| chat_tools(&ctx, enabled).into_iter().map(|t| t.name().to_owned()).collect::<Vec<_>>();
+
+		let default = names(None);
+		for wanted in ["quiz", "plan_init", "write_code", "topic_done", "problem", "conclude", "read_space"] {
+			assert!(default.contains(&wanted.to_owned()), "missing {wanted} in {default:?}");
+		}
+		assert!(!default.contains(&"explain".to_owned()));
+		assert!(!default.contains(&"work_plan".to_owned()));
+
+		let free = names(Some(&json!({ "explain": true, "demo": false, "quiz": false })));
+		for wanted in ["quiz", "explain", "plan_init", "read_space"] {
+			assert!(free.contains(&wanted.to_owned()), "missing {wanted} in {free:?}");
+		}
+		assert!(!free.contains(&"demo".to_owned()));
+		assert!(!free.contains(&"work_plan".to_owned()));
+
+		let teacher_names: Vec<String> = teacher_tools(&ctx.teacher, None).into_iter().map(|t| t.name().to_owned()).collect();
+		assert!(teacher_names.contains(&"work_plan".to_owned()));
+	}
+
+	#[tokio::test]
+	async fn chat_tools_redirect_space_pdfs_only_when_read_passage_is_registered() {
+		use gs_engine::turn::abort::Abort;
+		use gs_engine::turn::tool::ToolContext;
+
+		use crate::fs_tools::fs_shared::SpaceFileMatch;
+		use crate::fs_tools::tests::TempDir;
+
+		let dir = TempDir::new("chat-pdf-gate");
+		dir.put("HW7.pdf", "%PDF-1.4\nbody");
+		let lookup: SpaceFileLookup = Arc::new(|_: &std::path::Path| Some(SpaceFileMatch { id: "f_hw7".to_owned(), name: "HW7.pdf".to_owned() }));
+
+		let mut without = chat_ctx();
+		without.lookup_file = Some(lookup.clone());
+		let tools_without = chat_tools(&without, None);
+		let read_without = tools_without.iter().find(|t| t.name() == "read").unwrap();
+		let res = read_without.execute(json!({ "path": dir.text("HW7.pdf") }), ToolContext { tool_call_id: "c1".to_owned(), abort: Abort::new() }).await.unwrap();
+		assert!(res["content"][0]["text"].str_or_empty().contains("dispatch a pdf job"), "{res:?}");
+
+		let mut with = chat_ctx();
+		with.lookup_file = Some(lookup);
+		with.workspace_tools.push(FnTool::immediate("read_passage", "Read a passage.", json!({ "type": "object", "properties": {} }), |_| json!({ "content": [] })));
+		let tools_with = chat_tools(&with, None);
+		let read_with = tools_with.iter().find(|t| t.name() == "read").unwrap();
+		let res = read_with.execute(json!({ "path": dir.text("HW7.pdf") }), ToolContext { tool_call_id: "c2".to_owned(), abort: Abort::new() }).await.unwrap();
+		assert!(res["content"][0]["text"].str_or_empty().contains("read_passage(file_id: \"f_hw7\", range: \"p. 1\")"), "{res:?}");
+		let grep_with = tools_with.iter().find(|t| t.name() == "grep").unwrap();
+		let res = grep_with.execute(json!({ "pattern": "body", "path": dir.text("HW7.pdf") }), ToolContext { tool_call_id: "c3".to_owned(), abort: Abort::new() }).await.unwrap();
+		let text = res["content"][0]["text"].str_or_empty();
+		assert!(text.contains("read_passage(file_id: \"f_hw7\", range: \"p. 1\")") && text.contains("search_space_files"), "{res:?}");
+	}
 }

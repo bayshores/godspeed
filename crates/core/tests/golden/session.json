@@ -12981,7 +12981,7 @@
 						},
 						"nodeId": {
 							"type": "string",
-							"description": "REQUIRED plan-tree node id this question is about — must EXACTLY match one of the plan map's node ids ([Study plan] lists them as \"node <id>\", or from plan_init; validated at call time, so a mismatched id is rejected back to you). The lesson's position on the map derives from these tags (the node the latest tagged question is about is where the map stands; earlier ones count as visited). A node takes as many questions as it deserves: stay on one node for as many turns as the understanding needs — one reasoning step at a time, never rush forward. When no node fits directly, use the nearest node."
+							"description": "Required while a plan is running: a node id from this session's plan map ([Study plan] or plan_init). Leave out in a plain chat with no plan."
 						},
 						"question": {
 							"type": "string",
@@ -13143,7 +13143,7 @@
 						},
 						"nodeId": {
 							"type": "string",
-							"description": "REQUIRED plan-tree node id this question is about — must EXACTLY match one of the plan map's node ids ([Study plan] lists them as \"node <id>\", or from plan_init; validated at call time, so a mismatched id is rejected back to you). The lesson's position on the map derives from these tags (the node the latest tagged question is about is where the map stands; earlier ones count as visited). A node takes as many questions as it deserves: stay on one node for as many turns as the understanding needs — one reasoning step at a time, never rush forward. When no node fits directly, use the nearest node."
+							"description": "Required while a plan is running: a node id from this session's plan map ([Study plan] or plan_init). Leave out in a plain chat with no plan."
 						},
 						"question": {
 							"type": "string",

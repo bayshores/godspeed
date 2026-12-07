@@ -11,7 +11,7 @@ use super::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuL
 /// actions stay on one `48..=56 px` line across all window widths).
 pub(crate) const BAR_TWO_LINE_AT: f32 = 860.;
 
-/// Width of the top bar's inline `⋮` actions trigger inside a lit tab (`space-more`, `lesson_more`, `talk_more`).
+/// Width of the top bar's inline `⋮` actions trigger inside a lit tab (`space-more`, `lesson_more`).
 pub(crate) const BAR_MORE_W: f32 = 28.;
 
 pub(crate) struct Tokens {

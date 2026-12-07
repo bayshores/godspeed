@@ -2,14 +2,14 @@
 
 `handle_chat_input` (`services::turns::chat_handler`) is plain Rust over `App`. Tests run lessons on gs-runtime's `FakeAgent` (`services::app::agents::use_runtime`, the `stand-in` feature).
 
-1. The lesson page or the Ask page sends `{chatId, input}` to `handle_chat_input` (`send_input`, `crates/app/src/records/send.rs`). Input is one event: `text`, `answer`, `continue`, `side`, `next` (practice, study or homework), `open` (a homework problem picked by number) or `opener-answer` (`core::messages::input_events`). `dismiss-problem` is the only dismissal: it discards an open problem and never starts a turn.
+1. The lesson page sends `{chatId, input}` to `handle_chat_input` (`send_input`, `crates/app/src/records/send.rs`). Input is one event: `text`, `answer`, `continue`, `next` (practice, study or homework), `open` (a homework problem picked by number) or `opener-answer` (`core::messages::input_events`). `dismiss-problem` is the only dismissal: it discards an open problem and never starts a turn.
 2. Handler turns input, or queued steers, into record appends.
 3. `begin_turn(chatId)` registers turn in `turn_liveness` (in memory). A turn already running is refused (a 409 reply); a line the learner sends while a reply is being written steers that reply instead (`steer_live_chat`). An input the app sends on its own (a continuation, or the go-ahead a Keep going owes) is dropped when a turn runs, and the running turn's end decides again what is owed.
 4. `save_messages` writes input before anything streams (write-ahead).
 5. Handler builds the turn's instructions and tools from the record (`lesson_setup`) and runs the turn on the lesson's agent session (`SessionTurn`, see below).
 6. The turn's events stream to the page that watches it (`ui_stream`, `attach_turn`): each piece of the reply as it is written, at most every 100 ms.
 7. At turn end, `persist_turn` saves reply and `append_turn_usage` logs usage.
-8. `trigger_extraction` checks coverage and starts background extraction if enough teacher prose is uncovered (§6).
+8. `trigger_extraction` runs only when `extracts_facts` holds on the saved record (every non-chat lesson kind except practice, and any `ChatKind::Chat` session with a plan or a posed `quiz` or `explain` check), then checks coverage and starts background extraction if enough teacher prose is uncovered (§6).
 9. `end_turn` runs last, on every path, so registry never stays locked.
 
 ### The agent session
@@ -27,7 +27,7 @@ Each lesson runs on its own session of the learner's agent: §5.3, [05.3-the-age
 
 Skip question sends the same `answer` with `dismissed: true`, after stopping a running reply; the teacher moves on without asking it again.
 
-In the lesson text an answered question is one line on a plate (`crates/app/src/kit/lesson/record.rs`): the verdict tag (`Verdict` in `crates/app/src/derive/lesson.rs`: Right, Wrong, Didn't know; none on a prediction or an ask), the question cut to one line, what the learner picked or wrote, and a chevron. Under the line a prediction names the right answer when he missed. A click on the line opens the rest: the question whole, its kind ("Quiz, sure 4 of 5"), his written answer or code, and on a quiz the options with the right one marked, its explanation and his thinking. A skipped question is one quiet line, "Skipped:" and the question. The card is drawn where the learner answered, under anything said since the question was asked (`crates/app/src/records/lesson_items.rs`), so the teacher's reply to the answer has it right above; a step's first question, which godspeed asks from `topic_done`'s opener, leaves its lead-in where the step began and draws its card at the `opener-answer` marker. An older saved answer may carry `readingThinking`, thoughts noted while reading; it is not drawn and not sent to the teacher.
+In the lesson text an answered question is one line on a plate (`crates/app/src/kit/lesson/record.rs`): the verdict tag (`Verdict` in `crates/app/src/derive/lesson.rs`: Right, Wrong, Didn't know, Skipped; none on a prediction or an ask), the question cut to one line, what the learner picked or wrote, and a chevron. Under the line a prediction names the right answer when he missed. A click on the line opens the rest: the question whole, its kind ("Quiz, sure 4 of 5"), his written answer or code, and on a quiz the options with the right one marked, its explanation and his thinking. A dismissed or auto-ignored check renders with the quiet Skipped tag, without verdict flash or print reveal. The card is drawn where the learner answered, under anything said since the question was asked (`crates/app/src/records/lesson_items.rs`), so the teacher's reply to the answer has it right above; a step's first question, which godspeed asks from `topic_done`'s opener, leaves its lead-in where the step began and draws its card at the `opener-answer` marker. An older saved answer may carry `readingThinking`, thoughts noted while reading; it is not drawn and not sent to the teacher.
 
 A question waiting in the saved record lets a lesson resume mid-question. Options are shuffled with a seed (the tool call id), so the order is the same each time the question is drawn.
 
@@ -46,9 +46,10 @@ The lesson page (the step line, the lesson text, the turn, the writing row and w
 
 One key is bright, the one Enter presses: Submit answer, or the ask key under choices while nothing is picked, or the ask or Send key when it is the only one and no next key ends the row, or Save once the words can be saved. The field is one line tall and grows with its text to five lines. The line steers a reply being written (a steer carries no files, so files wait), is a side question while a question waits, or is the next message. The "Give me a hint" and "Explain it simpler" keys send those words the same way. "I don't know" answers the question: `dontKnow: true`, or for `ask_user_question` the words as its answer.
 
-- A side question is the field's words sent with its ask key while a question waits. Enter asks only under a question with choices while nothing is picked; with a pick Enter submits and the words are the reasoning.
-- It posts a `side` input event, refused unless a question waits. It is saved as a user message with `side: true` (`new_side_question`, `core::messages::native_messages`). Pictures and PDFs are stored like any message's.
-- Question stays open: `dangling_question_of` looks past side questions and their replies.
+- Sending from the composer (`learner_message_input` in `crates/app/src/pages/lesson_input.rs`) always sends `ChatInput::Text` and never grades a waiting question (`tests/repo/send-never-grades.test.ts`). Enter asks under a question with choices while nothing is picked; with a pick Enter submits the choice answer and sends any typed words as reasoning.
+- When a `text` input arrives while an ignorable plain-chat check waits (`question_ignorable` in `core::messages::native_messages`: a `quiz` or `ask_user_question` posed with no running plan), `input_appends` auto-dismisses the check (`dismissed: true`, no graded miss) and appends the learner's text as a normal user message.
+- When a `text` input arrives while a non-ignorable question waits (a question posed under a running plan, or in a teach, practice or homework session), `input_appends` writes it as a side question (`side: true`, `new_side_question`). Pictures and PDFs are stored like any message's.
+- A non-ignorable question stays open while side questions run: `dangling_question_of` looks past side questions and their replies.
 - `is_side_turn` marks reply turn. A job result arriving after side question ends it.
 - A side turn keeps same tool list, so the agent's session keeps its tools. Question tools, `problem` and `conclude` refuse (`ToolHost::refuse`, set in `agent::teacher::teacher_agent`).
 - A side turn gets no `today-context` note and no job results (`services::turns::chat_handler`).
@@ -73,13 +74,14 @@ Earlier lessons hold the learner's work as `practice-thinking` markers, which st
 
 The agent writes a plan tree with `plan_init`: a mermaid-subset graph, parsed with line-numbered errors (`agent::tools::mermaid_plan`) and checked to be a DAG. A later `plan_init` call replaces the tree. Who writes it depends on the lesson:
 
-| Lesson | Who writes the plan tree |
+| Session | Who writes the plan tree |
 |---|---|
+| Plain chat (`ChatKind::Chat` with no plan) | none at start (`plan_running_now` is false); the teacher can call `plan_init` in any turn when the learner asks for a study plan |
+| Study session on space topics | the app, when the session starts (§7) |
+| Study session with no space topics | the teacher, with `plan_init` in its first reply (§7) |
 | Older teach lesson | the teacher, with `plan_init` after the probe |
-| Study session on space topics | the app, when the lesson starts (§7) |
-| Study session with no space topics | the agent, with `plan_init` in its first reply (§7) |
 
-Progress is never written into the tree. Statuses (`current`, `visited`, upcoming) derive from tagged `quiz`, `explain` and `problem` calls in the transcript. The plan row (`crates/app/src/kit/lesson/plan.rs`) and the plan map (`crates/app/src/kit/lesson/plan_map.rs`, layout in `crates/app/src/derive/plan_map.rs`) draw that. The lesson text holds no copy of the plan: a `plan-block` marker in an old lesson is skipped by the view, the model view and compaction. The row is one folded line, a thin block per step across the page, then the current step's name and the count ("Step 2 of 5"), that unfolds into every step by name; a branching plan also gets a small map there that opens the plan map. Whether it is unfolded is kept for every lesson; it starts folded. It also unfolds once, without saving, when a plan lesson's plan arrives or its steps change; a lesson that opens with its plan already there stays as kept.
+`plan_running_now` (`core::session::plan`) determines whether a plan is currently active: it starts true for app-born topic plans, turns on when `plan_init` succeeds (including for calls in the same assistant message), turns off on a `plan-ended` marker or an un-continued `end` stop, and can turn on again if a later `plan_init` succeeds. Progress is never written into the tree. Statuses (`current`, `visited`, upcoming) derive from tagged `quiz`, `explain` and `problem` calls in the transcript. The plan row (`crates/app/src/kit/lesson/plan.rs`) and the plan map (`crates/app/src/kit/lesson/plan_map.rs`, layout in `crates/app/src/derive/plan_map.rs`) draw that. The lesson text holds no copy of the plan: a `plan-block` marker in an old lesson is skipped by the view, the model view and compaction. The row is one folded line, a thin block per step across the page, then the current step's name and the count ("Step 2 of 5"), that unfolds into every step by name; a branching plan also gets a small map there that opens the plan map. Whether it is unfolded is kept for every lesson; it starts folded. It also unfolds once, without saving, when a plan lesson's plan arrives or its steps change; a lesson that opens with its plan already there stays as kept.
 
 Older teach lessons start with a prober: `probe_done` files the assessment and queues a handoff steer; every later turn builds the teacher. Phases (`core::messages::phases`): probe, plan, teach.
 

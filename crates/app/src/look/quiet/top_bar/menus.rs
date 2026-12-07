@@ -192,7 +192,6 @@ pub(super) fn page_actions(parts: &FrameParts, (narrow, two_lines): (bool, bool)
 			Some(edit.into_any_element())
 		}
 		Head::Lesson { lesson, plugins, .. } => Some(lesson_bar_actions(lesson, plugins.as_ref(), narrow, cx)),
-		Head::Talk { .. } => None,
 		Head::Mock { mock, .. } => mock_bar_actions(mock, cx),
 		Head::Deadline(info) => {
 			let d_edit = info.detail.clone();

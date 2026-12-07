@@ -150,7 +150,8 @@ pub(super) fn arrival_record() -> LessonRecord {
 		title: SharedString::from("Bayes' rule and false positives"),
 		space_id: Some(SharedString::from(SPACE)),
 		deadline_id: None,
-		kind: ChatKind::Study,
+		kind: ChatKind::Chat,
+		plan_running: true,
 		plan: plan(1, Some(1)),
 		items: vec![RecordItem::Teacher(SharedString::from(STEP_ONE)), RecordItem::Teacher(SharedString::from(STEP_TWO)), RecordItem::Figure(figure_data())],
 		pending: Some(choice_question()),
@@ -187,7 +188,8 @@ pub(super) fn empty_record() -> LessonRecord {
 		title: SharedString::from("Bayes' rule and false positives"),
 		space_id: Some(SharedString::from(SPACE)),
 		deadline_id: None,
-		kind: ChatKind::Study,
+		kind: ChatKind::Chat,
+		plan_running: true,
 		plan: plan(0, Some(0)),
 		items: Vec::new(),
 		pending: None,
@@ -202,4 +204,44 @@ pub(super) fn empty_record() -> LessonRecord {
 
 pub(super) fn unstarted_record() -> LessonRecord {
 	LessonRecord { unstarted: true, ..empty_record() }
+}
+
+/// A plain chat (no running study plan) with an optional space and an optional skipped check.
+pub(super) fn plain_chat_record(id: &str, title: &str, space_id: Option<&str>, with_skipped_check: bool) -> LessonRecord {
+	let mut items = vec![
+		RecordItem::Learner(SharedString::from("Why does a positive test for a rare disease still have so many false positives?"), Vec::new()),
+		RecordItem::Teacher(SharedString::from(
+			"With a $1\\%$ base rate and a $99\\%$ accurate test, out of $10{,}000$ people about $99$ sick people and $99$ healthy people test positive, so $P(D \\mid +) \\approx 50\\%$.",
+		)),
+	];
+	if with_skipped_check {
+		items.push(RecordItem::Answered(AnsweredRecord {
+			tool_call_id: SharedString::from("q_skipped_check"),
+			question: SharedString::from("If the base rate drops to 0.1%, does P(D | +) go up or down?"),
+			options: vec![SharedString::from("Up"), SharedString::from("Down")],
+			is_choice: true,
+			given_text: None,
+			dont_know: false,
+			verdict: Some(Verdict::Skipped),
+			right_text: None,
+			thinking: None,
+		}));
+	}
+	LessonRecord {
+		id: SharedString::from(id.to_owned()),
+		title: SharedString::from(title.to_owned()),
+		space_id: space_id.map(|s| SharedString::from(s.to_owned())),
+		deadline_id: None,
+		kind: ChatKind::Chat,
+		plan_running: false,
+		plan: LessonPlan::default(),
+		items,
+		pending: None,
+		stop: None,
+		unstarted: false,
+		teacher_spoke: true,
+		posed_problem: false,
+		open_problem: false,
+		sheet_labels: HashMap::new(),
+	}
 }

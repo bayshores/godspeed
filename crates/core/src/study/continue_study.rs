@@ -46,14 +46,14 @@ fn last_worked<'a>(deadline_id: &str, sessions: &'a [Json]) -> Option<&'a Json> 
 	latest_session(deadline_id, sessions, "updatedAt")
 }
 
-/// Whether a lesson's plan state (`{ step?, total?, stop?, endedAt? }`) is finished: it reached
-/// its end, or it is at its last step with no stop left to go on from (a lesson from before stops
-/// ends no other way).
+/// Whether a lesson's plan state (`{ step?, total?, stop?, endedAt?, ended? }`) is finished: it
+/// reached its end, the learner ended the plan, or it is at its last step with no stop left to go
+/// on from (a lesson from before stops ends no other way).
 pub(crate) fn plan_finished(state: &Json) -> bool {
 	let (step, total) = (state["step"].as_f64(), state["total"].as_f64());
 	// `step >= total` is false when either is missing, so a lesson with no count stays open.
 	let at_last = matches!((step, total), (Some(s), Some(t)) if s >= t) && !state["stop"].truthy();
-	at_last || state["endedAt"].truthy()
+	at_last || state["endedAt"].truthy() || state["ended"].truthy()
 }
 
 /// Whether the deadline's session last worked in reached its end on `today` (the learner's day,
@@ -116,6 +116,10 @@ mod tests {
 		assert!(!plan_finished(&json!({ "done": 3, "step": 3, "total": 3, "stop": stop })), "a skipped topic is left");
 		assert!(!plan_finished(&json!({ "done": 3, "step": 2, "total": 3 })), "the step number decides, not the ticks");
 		assert!(plan_finished(&json!({ "done": 1, "step": 1, "total": 3, "endedAt": "2026-11-18T22:40:00.000Z" })), "reached its end");
+		assert!(plan_finished(&json!({ "done": 1, "step": 1, "total": 3, "ended": true })), "learner ended the plan");
+		assert!(!plan_finished(&json!({ "done": 1, "step": 1, "total": 3, "ended": false })));
+		let ended_plan = json!({ "chatId": "a", "deadlineId": "d1", "updatedAt": "1", "done": 1, "total": 3, "ended": true });
+		assert_eq!(continue_study_for("d1", &[ended_plan]), None, "ended plan does not reopen on Study");
 	}
 
 	#[test]

@@ -1,9 +1,9 @@
-//! Headless layout and live-service checks for lesson approvals and never-started lessons:
+//! Headless layout and live-service checks for lesson approvals and empty chats:
 //! - Interactive Plan Cards (`propose_plan` shape): weight tier chip, scope, summary, checkable
 //!   steps (`Approve` -> `Approve 2 of 3`, disabled at 0 selected), `Cancel`, `Do it differently`.
 //! - Permission approval steering (`Instead…`): inline field, `Esc` cancels back, `Send` dispatches
 //!   `{ allow: false, message }` through `gs_services::turns::turn_runs::answer_approval`.
-//! - Never-started lesson `"Start"` key (hides `"Try asking"`, clicking `"Start"` launches Turn 1).
+//! - Empty chat ready for composer input (no `"Start"` key; typing and sending launches Turn 1).
 
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
@@ -34,7 +34,6 @@ use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
 use crate::motion::moment::Moment;
 use crate::pages::Place;
 use crate::pages::lesson::{Waits, Work};
-use crate::pages::lesson_next::NextKey;
 use crate::records::activity::ActivitySnapshot;
 use crate::records::Read;
 use crate::records::feed::tests::RUNTIME;
@@ -45,8 +44,8 @@ use gs_core::session::turn_cause::TurnCause;
 pub(super) fn approval_and_start_screens_pass_at_all_four_widths() {
 	check_plan_card_layout_and_toggles();
 	check_permission_steering_and_escape();
-	check_unstarted_start_key();
-	check_live_start_and_approval_steering();
+	check_empty_chat_composer_ready();
+	check_live_send_and_approval_steering();
 }
 
 fn check_plan_card_layout_and_toggles() {
@@ -141,25 +140,25 @@ fn check_permission_steering_and_escape() {
 	}
 }
 
-fn check_unstarted_start_key() {
+fn check_empty_chat_composer_ready() {
 	for (width, class) in WIDTHS {
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 		let page = load_arrival(&mut cx, &frame);
 		cx.update(|cx| page.update(cx, |page, cx| page.apply_record(lesson_fixture::unstarted_record(), false, cx)));
 		play_for(&mut cx, window, QUIET);
 
-		assert!(cx.update(|cx| matches!(page.read(cx).waits, Waits::Nothing(Some(NextKey::Start)))), "unstarted record should offer NextKey::Start");
-		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "next")).is_some()).unwrap(), "Start button missing");
-		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "ideas")).is_none()).unwrap(), "Ideas should be hidden before Start");
+		assert!(cx.update(|cx| matches!(page.read(cx).waits, Waits::Nothing(None))), "empty record should wait for composer input");
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "next")).is_none()).unwrap(), "Start button should not render");
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "ideas")).is_some()).unwrap(), "Ideas should be available on an empty chat");
 		let mut breaches = check_frame_rules(&mut cx, window, class, false);
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
-		assert!(breaches.is_empty(), "unstarted lesson breaches at {width}:\n{}", breaches.join("\n"));
+		assert!(breaches.is_empty(), "empty chat breaches at {width}:\n{}", breaches.join("\n"));
 		cx.background_executor.advance_clock(Duration::from_secs(4));
 		cx.run_until_parked();
 		settle(&mut cx, window);
-		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "unstarted lesson asks frames at rest ({width})");
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "empty chat asks frames at rest ({width})");
 		if width == 1500. {
-			headless::picture(&mut cx, window, "lesson-start-key-1500");
+			headless::picture(&mut cx, window, "lesson-empty-composer-1500");
 		}
 	}
 }
@@ -194,7 +193,7 @@ impl LiveEnv {
 	}
 }
 
-fn check_live_start_and_approval_steering() {
+fn check_live_send_and_approval_steering() {
 	let made = std::env::temp_dir().join(format!("gs-live-approval-{}", ids::uuid()));
 	for folder in ["data", "home", "tmp"] {
 		std::fs::create_dir_all(made.join(folder)).unwrap();
@@ -210,7 +209,7 @@ fn check_live_start_and_approval_steering() {
 	set_folder_agent(&app, runtime.agent()).unwrap();
 	use_runtime(&app, runtime);
 
-	// Create a never-started chat (zero user/assistant messages) and open it in Frame.
+	// Create an empty chat (zero user/assistant messages) and open it in Frame.
 	let chat = app.stores.chats.create_chat("Bayes review", Some("study"), None, None, &[]).unwrap();
 	let chat_id = SharedString::from(chat["id"].str_or_empty().to_owned());
 
@@ -223,13 +222,24 @@ fn check_live_start_and_approval_steering() {
 	let mut env = LiveEnv { root, app, cx, window, frame };
 	let place = Place::SavedLesson(chat_id.clone());
 	env.cx.update(|cx| env.frame.update(cx, |frame, cx| frame.open_at(place, cx)));
-	env.until("unstarted lesson to show Start key", |cx, frame| {
-		cx.update(|cx| matches!(frame.read(cx).lesson().read(cx).waits, Waits::Nothing(Some(NextKey::Start))))
+	env.until("empty chat to load ready for composer input", |cx, frame| {
+		cx.update(|cx| {
+			let lesson = frame.read(cx).lesson().read(cx);
+			lesson.title.as_ref() == "Bayes review" && matches!(lesson.waits, Waits::Nothing(None))
+		})
 	});
-	assert!(env.cx.update_window(env.window, |_, window, _| window.try_find(ctl("lesson", "ideas")).is_none()).unwrap());
+	assert!(env.cx.update_window(env.window, |_, window, _| window.try_find(ctl("lesson", "next")).is_none()).unwrap());
 
-	// Click Start -> live Turn 1 starts and pauses on Bash approval -> steer via Instead… -> settles cleanly.
-	click_in_sight(&mut env.cx, env.window, ctl("lesson", "next"));
+	// Send from the composer -> live Turn 1 starts and pauses on Bash approval -> steer via Instead… -> settles cleanly.
+	env.cx
+		.update_window(env.window, |_, window, cx| {
+			let writing = env.frame.read(cx).lesson().read(cx).writing.clone();
+			writing.update(cx, |box_, cx| box_.focus(window, cx));
+			window.input("Help me review Bayes' rule", cx);
+		})
+		.unwrap();
+	settle(&mut env.cx, env.window);
+	click_in_sight(&mut env.cx, env.window, ctl("lesson", "ask"));
 	env.until("live Bash approval card to appear", |cx, frame| cx.update(|cx| frame.read(cx).lesson().read(cx).has_approval()));
 	assert!(env.cx.update_window(env.window, |_, window, _| window.try_find(reg("lesson:allow")).is_some()).unwrap());
 

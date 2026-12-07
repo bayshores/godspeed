@@ -7,9 +7,9 @@ use std::sync::Arc;
 use gs_agent::subagents::aborts::is_job_live;
 use gs_base::clock;
 use gs_base::locks::LockKey;
-use gs_core::contracts::chat::{ChatKind, TALK_CHAT_ID};
+use gs_core::contracts::chat::TALK_CHAT_ID;
 use gs_core::graph::coverage::coverage_of;
-use gs_core::graph::graph_deletion::{ChatDeleteMode, ChatDeletionStats};
+use gs_core::graph::graph_deletion::ChatDeleteMode;
 use gs_json::{Json, json};
 use gs_store::graph::Ledger;
 
@@ -54,14 +54,13 @@ pub struct Deleted {
 
 /// The 409 when a turn or a live background job runs in this session.
 pub(crate) fn running_work_blocker(app: &Arc<App>, chat_id: &str) -> Option<Refusal> {
-	let is_talk = app.stores.chats.get_chat(chat_id).is_some_and(|chat| ChatKind::of(&chat) == ChatKind::Talk);
 	if is_turn_running(app, chat_id) {
-		let error = if is_talk {
-			"A turn is running in this chat. Try again when it finishes."
-		} else {
-			"A turn is running in this lesson. Try again when it finishes."
-		};
-		return Some(Refusal { status: 409, code: "turn_in_flight", error, job_ids: Some(Vec::new()) });
+		return Some(Refusal {
+			status: 409,
+			code: "turn_in_flight",
+			error: "A turn is running in this chat. Try again when it finishes.",
+			job_ids: Some(Vec::new()),
+		});
 	}
 	// A saved result without a live loop is pending data, not running work.
 	let running: Vec<String> = app
@@ -76,12 +75,12 @@ pub(crate) fn running_work_blocker(app: &Arc<App>, chat_id: &str) -> Option<Refu
 	if running.is_empty() {
 		return None;
 	}
-	let error = if is_talk {
-		"Background jobs are still running in this chat. Try again when they finish."
-	} else {
-		"Background jobs are still running in this lesson. Try again when they finish."
-	};
-	Some(Refusal { status: 409, code: "jobs_running", error, job_ids: Some(running) })
+	Some(Refusal {
+		status: 409,
+		code: "jobs_running",
+		error: "Background jobs are still running in this chat. Try again when they finish.",
+		job_ids: Some(running),
+	})
 }
 
 fn job_live(app: &Arc<App>, job: &Json) -> bool {
@@ -155,8 +154,7 @@ async fn run_delete(app: &Arc<App>, chat_id: &str, mode: ChatDeleteMode) -> Resu
 	}
 	let Some(record) = app.stores.chats.get_chat(chat_id) else { return Ok(Err(no_lesson())) };
 	let scope = record["spaceId"].as_str();
-	let is_talk = ChatKind::of(&record) == ChatKind::Talk;
-	let stats = if is_talk { ChatDeletionStats::default() } else { delete_chat_from_graph(app, scope, chat_id, mode)? };
+	let stats = delete_chat_from_graph(app, scope, chat_id, mode)?;
 	let jobs_removed = app.stores.jobs.delete_jobs_for_chat(chat_id);
 	if app.stores.chats.delete_chat(chat_id) {
 		discard_chat_deliveries(app, chat_id);
@@ -287,7 +285,7 @@ mod tests {
 	async fn talk_chat_can_be_deleted_and_archived_talk_is_refused() {
 		let root = scratch_dir("delete-talk");
 		let app = test_app(&root);
-		let talk = app.stores.chats.create_talk_chat("Quick check", None).unwrap();
+		let talk = app.stores.chats.create_chat("Quick check", Some("talk"), None, None, &[]).unwrap();
 		let talk_id = talk["id"].as_str().unwrap().to_owned();
 		let res = delete_chat_session(&app, &talk_id, ChatDeleteMode::DeleteNodes).await.unwrap();
 		assert!(res.is_ok());

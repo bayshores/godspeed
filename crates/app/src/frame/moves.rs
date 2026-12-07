@@ -134,7 +134,7 @@ impl Frame {
 			Place::CheatSheet(_) => self.cheat_sheet.update(cx, |sheet, _| sheet.leave_sheet()),
 			Place::Space { page: SpacePage::Graph, .. } | Place::Graph => self.graph.update(cx, |graph, _| graph.leave_graph()),
 			Place::Deadline(_) => self.deadline_detail.update(cx, |detail, _| detail.leave_detail()),
-			Place::Study(_) | Place::Home | Place::Space { page: SpacePage::Progress, .. } => {
+			Place::Home | Place::Space { page: SpacePage::Progress, .. } => {
 				if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
 					self.ask_page.update(cx, |ask, cx| ask.set_inline_file(None, cx));
 					if matches!(self.progress.read(cx).inline_shown(), crate::pages::progress::MiddleInline::File { .. }) {
@@ -147,7 +147,7 @@ impl Frame {
 					}
 					self.progress.update(cx, crate::pages::progress::ProgressPage::clear_inline_now);
 				}
-				if !matches!(next, Place::Study(_) | Place::Home | Place::Space { page: SpacePage::Progress, .. }) {
+				if !matches!(next, Place::Home | Place::Space { page: SpacePage::Progress, .. }) {
 					self.ask_page.update(cx, crate::pages::ask::AskPage::leave_ask);
 				}
 			}
@@ -169,20 +169,20 @@ impl Frame {
 		match place {
 			Place::Home => {
 				self.feed.update(cx, |feed, cx| feed.ensure_agent_models(cx));
-				let saved = self.lesson_draft(&ask_draft_key(None));
+				let saved = self.lesson_draft(&ask_draft_key());
 				let picked = self.ask_page.read(cx).space.clone();
 				let space = self.new_chat_space_id(picked.as_ref(), cx).map(SharedString::from);
-				self.ask_page.update(cx, |ask, cx| ask.open_place(None, saved, space, cx));
+				self.ask_page.update(cx, |ask, cx| ask.open_place(saved, space, cx));
 			}
 			Place::Space { id, page } => {
 				self.set_active_space(Some(id.clone()), cx);
 				self.progress.update(cx, |progress, _| progress.open(id));
 				if *page == SpacePage::Progress {
 					self.feed.update(cx, |feed, cx| feed.ensure_agent_models(cx));
-					let saved = self.lesson_draft(&ask_draft_key(None));
+					let saved = self.lesson_draft(&ask_draft_key());
 					self.ask_page.update(cx, |ask, cx| {
 						ask.scope_to_space(Some(id.clone()), cx);
-						ask.open_place(None, saved, Some(id.clone()), cx);
+						ask.open_place(saved, Some(id.clone()), cx);
 					});
 				} else if *page == SpacePage::Graph {
 					self.graph.update(cx, |graph, cx| graph.open_scope(Some(id.clone()), cx));
@@ -191,13 +191,6 @@ impl Frame {
 			}
 			Place::Graph => {
 				self.graph.update(cx, |graph, cx| graph.open_scope(None, cx));
-			}
-			Place::Study(chat_id) => {
-				self.feed.update(cx, |feed, cx| feed.ensure_agent_models(cx));
-				let saved = self.lesson_draft(&ask_draft_key(Some(chat_id)));
-				let picked = self.ask_page.read(cx).space.clone();
-				let space = self.new_chat_space_id(picked.as_ref(), cx).map(SharedString::from);
-				self.ask_page.update(cx, |ask, cx| ask.open_place(Some(chat_id.clone()), saved, space, cx));
 			}
 			Place::Mock { space, mock } => {
 				self.set_active_space(Some(space.clone()), cx);
@@ -235,9 +228,9 @@ impl Frame {
 				self.feed.update(cx, |feed, cx| feed.ensure_agent_models(cx));
 				let hint = self.lesson_space_hint.take();
 				let prompt = self.lesson_initial_prompt.take();
-				let attachments = self.lesson_initial_attachments.take();
+				let drafts = std::mem::take(&mut self.lesson_initial_drafts);
 				let view = self.view_state.state();
-				self.lesson.update(cx, |lesson, cx| lesson.open_chat(chat_id.clone(), hint, prompt, attachments, view, cx));
+				self.lesson.update(cx, |lesson, cx| lesson.open_chat(chat_id.clone(), hint, prompt, drafts, view, cx));
 			}
 			_ => {}
 		}
@@ -276,7 +269,7 @@ impl Frame {
 			return;
 		}
 		let req = LessonStartRequest::Typed { space_id: space, title: topic, picks: Vec::new() };
-		self.dispatch_lesson_start(req, None, cx);
+		self.dispatch_lesson_start(req, Vec::new(), cx);
 	}
 
 	/// A topic typed on Study with optional picked graph facts and attached files.
@@ -285,20 +278,19 @@ impl Frame {
 		space: Option<SharedString>,
 		topic: String,
 		picks: Vec<Json>,
-		attachments: Vec<gs_core::messages::attachments::ChatAttachment>,
+		drafts: Vec<crate::writing::attachments::DraftAttachment>,
 		cx: &mut Context<Self>,
 	) {
-		if topic.trim().is_empty() && picks.is_empty() {
+		if topic.trim().is_empty() && picks.is_empty() && drafts.is_empty() {
 			return;
 		}
-		let attachments = (!attachments.is_empty()).then_some(attachments);
 		let req = LessonStartRequest::Typed { space_id: space, title: topic, picks };
-		self.dispatch_lesson_start(req, attachments, cx);
+		self.dispatch_lesson_start(req, drafts, cx);
 	}
 
 	/// Starts a real lesson on one or more topic ids in `space`.
 	pub(crate) fn start_topics_lesson(&mut self, space: Option<SharedString>, topics: Vec<String>, cx: &mut Context<Self>) {
-		self.dispatch_lesson_start(LessonStartRequest::Topics { space_id: space, topic_ids: topics }, None, cx);
+		self.dispatch_lesson_start(LessonStartRequest::Topics { space_id: space, topic_ids: topics }, Vec::new(), cx);
 	}
 
 	/// Starts a real lesson focused on a single picked fact (`id`, `name`, `statement`).
@@ -306,27 +298,27 @@ impl Frame {
 		let (id, name, statement) = fact;
 		let pick = json!({ "id": id, "name": name, "statement": statement });
 		let req = LessonStartRequest::Typed { space_id: space, title: String::new(), picks: vec![pick] };
-		self.dispatch_lesson_start(req, None, cx);
+		self.dispatch_lesson_start(req, Vec::new(), cx);
 	}
 
 	/// Starts a real lesson on a path topic in `space`.
 	pub(crate) fn start_path_lesson(&mut self, space: SharedString, topic_id: String, cx: &mut Context<Self>) {
-		self.dispatch_lesson_start(LessonStartRequest::PathTopic { space_id: space, topic_id }, None, cx);
+		self.dispatch_lesson_start(LessonStartRequest::PathTopic { space_id: space, topic_id }, Vec::new(), cx);
 	}
 
 	/// Starts or continues a deadline's Study or Work on lesson in `space`.
 	pub(crate) fn start_deadline_lesson(&mut self, space: SharedString, deadline_id: SharedString, homework: bool, cx: &mut Context<Self>) {
-		self.dispatch_lesson_start(LessonStartRequest::Deadline { space_id: space, deadline_id, homework }, None, cx);
+		self.dispatch_lesson_start(LessonStartRequest::Deadline { space_id: space, deadline_id, homework }, Vec::new(), cx);
 	}
 
 	/// Starts or continues a lesson on files in `space`.
 	pub(crate) fn start_files_lesson(&mut self, space: Option<SharedString>, file_ids: Vec<String>, deadline_id: Option<String>, cx: &mut Context<Self>) {
-		self.dispatch_lesson_start(LessonStartRequest::Files { space_id: space, file_ids, deadline_id }, None, cx);
+		self.dispatch_lesson_start(LessonStartRequest::Files { space_id: space, file_ids, deadline_id }, Vec::new(), cx);
 	}
 
 	/// Starts a review lesson on one question of a graded mock in `space`.
 	pub(crate) fn start_mock_review_lesson(&mut self, space: SharedString, mock_id: String, question_id: String, cx: &mut Context<Self>) {
-		self.dispatch_lesson_start(LessonStartRequest::MockQuestion { space_id: space, mock_id, question_id }, None, cx);
+		self.dispatch_lesson_start(LessonStartRequest::MockQuestion { space_id: space, mock_id, question_id }, Vec::new(), cx);
 	}
 
 	/// Returns Home when finishing a lesson's Done for today.
@@ -337,7 +329,7 @@ impl Frame {
 	fn dispatch_lesson_start(
 		&mut self,
 		request: LessonStartRequest,
-		attachments: Option<Vec<gs_core::messages::attachments::ChatAttachment>>,
+		drafts: Vec<crate::writing::attachments::DraftAttachment>,
 		cx: &mut Context<Self>,
 	) {
 		let key = request.busy_key();
@@ -365,7 +357,7 @@ impl Frame {
 			move |frame, result, cx| match result {
 				Ok(Ok(started)) => {
 					frame.lesson_start.finish_ok();
-					frame.lesson_initial_attachments = attachments;
+					frame.lesson_initial_drafts = drafts;
 					if from_study {
 						frame.ask_page.update(cx, |ask, cx| ask.clear_after_lesson_start(cx));
 					}
@@ -377,6 +369,22 @@ impl Frame {
 				}
 			},
 		);
+	}
+
+	/// Navigates to a newly created chat on `LessonPage` and hands it its Turn 1 prompt and files.
+	pub(crate) fn open_started_chat(
+		&mut self,
+		space: Option<SharedString>,
+		chat_id: String,
+		initial_prompt: Option<String>,
+		drafts: Vec<crate::writing::attachments::DraftAttachment>,
+		cx: &mut Context<Self>,
+	) {
+		if chat_id.is_empty() {
+			return;
+		}
+		self.lesson_initial_drafts = drafts;
+		self.open_started_lesson(space, chat_id, initial_prompt, cx);
 	}
 
 	fn open_started_lesson(&mut self, space: Option<SharedString>, chat_id: String, initial_prompt: Option<String>, cx: &mut Context<Self>) {
@@ -397,8 +405,8 @@ impl Frame {
 		eprintln!("[frame] couldn't start lesson: {why}");
 		let words: SharedString = why.into();
 		self.ask_page.update(cx, |ask, cx| ask.restore_pending_lesson_drafts(cx));
-		// On Study and Mock Results, the page already renders the lesson-start error inline; avoid saying it twice.
-		if matches!(*self.place.shown(), Place::Study(_) | Place::Mock { .. }) {
+		// On Home, Space landing, and Mock Results, the page already renders the lesson-start error inline; avoid saying it twice.
+		if matches!(*self.place.shown(), Place::Home | Place::Space { page: SpacePage::Progress, .. } | Place::Mock { .. }) {
 			cx.notify();
 			return;
 		}

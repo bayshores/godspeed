@@ -19,7 +19,7 @@ pub(super) struct Wall {
 }
 
 fn study_lesson(app: &App, chat_id: &str) -> Option<Json> {
-	app.stores.chats.get_chat(chat_id).filter(|c| ChatKind::of(c) == ChatKind::Study)
+	app.stores.chats.get_chat(chat_id).filter(|c| ChatKind::of(c) == ChatKind::Chat)
 }
 
 /// Raised once per lesson, topic and nudge: true the first time.

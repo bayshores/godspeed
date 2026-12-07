@@ -42,7 +42,7 @@ pub(crate) fn set_chat_model<V: 'static>(
 ) -> Task<()> {
 	let id = chat_id.to_string();
 	let picked = model.map(String::from);
-	read(cx, "set-chat-model", move || gs_services::talk::set_chat_model(&app, &id, picked.as_deref()), |view, result, cx| {
+	read(cx, "set-chat-model", move || gs_services::workspace::set_chat_model(&app, &id, picked.as_deref()), |view, result, cx| {
 		show(view, result.and_then(|saved| saved), cx);
 	})
 }
@@ -58,7 +58,7 @@ pub(crate) fn set_chat_effort<V: 'static>(
 ) -> Task<()> {
 	let id = chat_id.to_string();
 	let picked = effort.map(String::from);
-	read(cx, "set-chat-effort", move || gs_services::talk::set_chat_effort(&app, &id, picked.as_deref()), |view, result, cx| {
+	read(cx, "set-chat-effort", move || gs_services::workspace::set_chat_effort(&app, &id, picked.as_deref()), |view, result, cx| {
 		show(view, result.and_then(|saved| saved), cx);
 	})
 }

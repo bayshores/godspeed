@@ -53,8 +53,6 @@ impl Frame {
 			.on_action(cx.listener(|frame, _: &RenameLesson, window, cx| {
 				if frame.in_lesson() {
 					frame.lesson.update(cx, |lesson, cx| lesson.start_rename(window, cx));
-				} else if matches!(frame.place.shown(), Place::Study(_)) {
-					frame.ask_page.update(cx, |ask, cx| ask.start_active_rename(window, cx));
 				}
 			}))
 			.on_action(cx.listener(|frame, _: &ToggleThinking, _, cx| {
@@ -265,20 +263,6 @@ impl Frame {
 			if self.progress.read(cx).files_filter_open {
 				self.progress.update(cx, |p, cx| p.clear_files_filter(window, cx));
 				window.focus(&self.focus, cx);
-				return;
-			}
-		}
-		if matches!(self.place.shown(), Place::Study(_)) {
-			if self.ask_page.read(cx).has_open_modal() {
-				self.ask_page.update(cx, |ask, cx| {
-					if crate::kit::dialog::Modal::close_slot(&mut ask.actions.dialog, window, cx) {
-						cx.notify();
-					}
-				});
-				return;
-			}
-			if self.ask_page.read(cx).is_renaming() {
-				self.ask_page.update(cx, |ask, cx| ask.cancel_rename(cx));
 				return;
 			}
 		}

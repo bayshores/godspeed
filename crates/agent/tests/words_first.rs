@@ -12,7 +12,7 @@ use gs_agent::teacher::prompt_segments::AgentKind;
 use gs_agent::teacher::teacher_agent::compose_instructions;
 use gs_agent::tools::homework::{HomeworkToolContext, ProblemList, homework_tools};
 use gs_agent::tools::jobs::JobToolContext;
-use gs_agent::tools::lesson::{ProberToolContext, StudyToolContext, TeacherToolContext, prober_tools, study_tools, teacher_tools};
+use gs_agent::tools::lesson::{ChatToolContext, ProberToolContext, TeacherToolContext, chat_tools, prober_tools, teacher_tools};
 use gs_agent::tools::plan::PlanContext;
 use gs_agent::tools::ports::{ChatPort, JobPort, ProblemPages};
 use gs_agent::tools::practice::{PracticeToolContext, practice_tools};
@@ -30,13 +30,13 @@ use gs_engine::turn::tool::Tool;
 use gs_json::{Json, json, stringify};
 use gs_store::prompt_overrides::PromptOverrides;
 
-use AgentKind::{Homework, Practice, Prober, Study, StudyFiles, Teacher};
+use AgentKind::{Chat, ChatFiles, Homework, Practice, Prober, Teacher};
 
-const ALL_KINDS: [AgentKind; 6] = [Prober, Teacher, Practice, Study, StudyFiles, Homework];
+const ALL_KINDS: [AgentKind; 6] = [Prober, Teacher, Practice, Chat, ChatFiles, Homework];
 
 /// Lowercase banned phrases matched case-insensitively across prompts, cards, tool descriptions
 /// and serialized tool schemas.
-const BANNED: [&str; 14] = [
+const BANNED: [&str; 18] = [
 	"before writing any prose",
 	"call `work_plan` first",
 	"open with `plot`",
@@ -51,11 +51,24 @@ const BANNED: [&str; 14] = [
 	"call once before teaching",
 	"emit no preamble text about setting up",
 	"a space file, a page whose formulas read broken",
+	"where you left off",
+	"skip, start the lesson",
+	"send other deadline changes to the ask page",
+	"other deadline changes happen on the study page",
 ];
+
+/// Lowercase banned phrases specific to Chat and ChatFiles (which run workspace tools directly
+/// and do not carry work_plan).
+const CHAT_BANNED: [&str; 2] = ["outside lessons", "work_plan"];
 
 fn banned_in(text: &str) -> Vec<&'static str> {
 	let lower = text.to_ascii_lowercase();
 	BANNED.iter().copied().filter(|phrase| lower.contains(phrase)).collect()
+}
+
+fn chat_banned_in(text: &str) -> Vec<&'static str> {
+	let lower = text.to_ascii_lowercase();
+	CHAT_BANNED.iter().copied().filter(|phrase| lower.contains(phrase)).collect()
 }
 
 fn has_conclude_topic_done_contradiction(description: &str) -> bool {
@@ -134,6 +147,13 @@ fn shipped_prompts_cards_and_quiz_schema_stay_words_first() {
 		let text = shipped_instructions(kind);
 		let found = banned_in(&text);
 		assert!(found.is_empty(), "{kind:?} instructions contain banned phrase(s): {found:?}");
+		let is_chat = matches!(kind, Chat | ChatFiles);
+		assert_eq!(text.contains("# Chat"), is_chat, "{kind:?} chat/10-chat.md inclusion");
+		assert_eq!(text.contains("# Workspace, memory and spaces"), is_chat, "{kind:?} chat/20-workspace.md inclusion");
+		if is_chat {
+			let chat_found = chat_banned_in(&text);
+			assert!(chat_found.is_empty(), "{kind:?} instructions contain chat-banned phrase(s): {chat_found:?}");
+		}
 	}
 
 	let no_topics = no_topics_text("Bayes' rule", &[]);
@@ -161,7 +181,7 @@ fn shipped_prompts_cards_and_quiz_schema_stay_words_first() {
 fn every_lesson_tool_description_and_schema_stays_words_first_and_consistent() {
 	let stub = Arc::new(StubPort);
 	let side = full_side();
-	let plan = PlanContext { chat_id: "lesson".to_owned(), chat_store: stub.clone() };
+	let plan = PlanContext::new("lesson".to_owned(), stub.clone());
 	let jobs = JobToolContext { chat_id: "lesson".to_owned(), job_store: stub.clone(), spawn: Arc::new(|_, _| {}) };
 	let teacher = TeacherToolContext { plan: plan.clone(), jobs: jobs.clone(), side: side.clone() };
 	let prober = ProberToolContext {
@@ -169,15 +189,16 @@ fn every_lesson_tool_description_and_schema_stays_words_first_and_consistent() {
 		jobs: jobs.clone(),
 		side: side.clone(),
 	};
-	let study_planned = StudyToolContext {
+	let chat_plain = ChatToolContext {
 		teacher: teacher.clone(),
 		graph_nodes: None,
 		check_marks: Arc::new(|text: &str| CheckedMarks { text: text.to_owned(), ..CheckedMarks::default() }),
 		pages: stub.clone(),
-		writes_plan: false,
 		problems: None,
+		workspace_tools: Vec::new(),
+		lookup_file: None,
 	};
-	let study_writing = StudyToolContext { writes_plan: true, problems: Some(stub.clone()), ..study_planned.clone() };
+	let chat_files = ChatToolContext { problems: Some(stub.clone()), ..chat_plain.clone() };
 	let practice = PracticeToolContext { chat_id: "lesson".to_owned(), chat_store: stub.clone(), graph_nodes: None, jobs: Some(jobs.clone()), side: side.clone(), pages: stub.clone() };
 	let homework = HomeworkToolContext { chat_id: "lesson".to_owned(), chat_store: stub.clone(), homework: stub.clone(), jobs: Some(jobs), side, pages: stub };
 	let explain = json!({ "explain": true });
@@ -187,10 +208,10 @@ fn every_lesson_tool_description_and_schema_stays_words_first_and_consistent() {
 		("prober recall", prober_tools(&prober, Some(&explain))),
 		("teacher", teacher_tools(&teacher, None)),
 		("teacher explain", teacher_tools(&teacher, Some(&explain))),
-		("study planned", study_tools(&study_planned, None)),
-		("study planned explain", study_tools(&study_planned, Some(&explain))),
-		("study writing plan", study_tools(&study_writing, None)),
-		("study writing plan explain", study_tools(&study_writing, Some(&explain))),
+		("chat plain", chat_tools(&chat_plain, None)),
+		("chat plain explain", chat_tools(&chat_plain, Some(&explain))),
+		("chat files", chat_tools(&chat_files, None)),
+		("chat files explain", chat_tools(&chat_files, Some(&explain))),
 		("practice", practice_tools(&practice, None)),
 		("homework", homework_tools(&homework, None)),
 	];
@@ -204,6 +225,12 @@ fn every_lesson_tool_description_and_schema_stays_words_first_and_consistent() {
 			assert!(desc_hits.is_empty(), "{registry} tool `{}` description contains banned phrase(s): {desc_hits:?}\n{desc}", tool.name());
 			let schema_hits = banned_in(&schema);
 			assert!(schema_hits.is_empty(), "{registry} tool `{}` parameters contain banned phrase(s): {schema_hits:?}\n{schema}", tool.name());
+			if registry.starts_with("chat ") {
+				let chat_desc_hits = chat_banned_in(desc);
+				assert!(chat_desc_hits.is_empty(), "{registry} tool `{}` description contains chat-banned phrase(s): {chat_desc_hits:?}\n{desc}", tool.name());
+				let chat_schema_hits = chat_banned_in(&schema);
+				assert!(chat_schema_hits.is_empty(), "{registry} tool `{}` parameters contain chat-banned phrase(s): {chat_schema_hits:?}\n{schema}", tool.name());
+			}
 			assert!(
 				!has_conclude_topic_done_contradiction(desc),
 				"{registry} tool `{}` contains both \"no further tool calls\" and \"topic_done\": {desc}",
@@ -218,7 +245,7 @@ fn every_lesson_tool_description_and_schema_stays_words_first_and_consistent() {
 
 #[test]
 fn the_words_first_checker_catches_reverted_regressions_and_passes_clean_text() {
-	let regressions: [(&str, &str); 14] = [
+	let regressions: [(&str, &str); 18] = [
 		("Call `plan_init` silently BEFORE WRITING ANY PROSE, then begin with the first node.", "before writing any prose"),
 		("Reply needs more than one step: Call `work_plan` first with 3 to 6 short items.", "call `work_plan` first"),
 		("No plot yet in this topic. If its idea is a curve, Open with `plot`.", "open with `plot`"),
@@ -233,6 +260,10 @@ fn the_words_first_checker_catches_reverted_regressions_and_passes_clean_text() 
 		("Call once before teaching to establish the plan map.", "call once before teaching"),
 		("Call silently: emit no preamble text about setting up or creating the plan.", "emit no preamble text about setting up"),
 		("Use it when you need a PDF's content: a space file, a page whose formulas read broken, or a PDF they give you.", "a space file, a page whose formulas read broken"),
+		("Find spaces under \"Where you left off\" in the first message.", "where you left off"),
+		("When they send \"Skip, start the lesson\", carry on.", "skip, start the lesson"),
+		("Send other deadline changes to the Ask page.", "send other deadline changes to the ask page"),
+		("Other deadline changes happen on the Study page.", "other deadline changes happen on the study page"),
 	];
 	let mut covered = HashSet::new();
 	for (sample, want) in regressions {
@@ -244,6 +275,9 @@ fn the_words_first_checker_catches_reverted_regressions_and_passes_clean_text() 
 		assert!(covered.contains(phrase), "missing regression sample for BANNED phrase: {phrase}");
 	}
 	assert!(banned_in("Write your opening sentences to the learner first, then search space files with search_space_files or read_passage when a step needs them.").is_empty());
+	assert_eq!(chat_banned_in("Other space changes happen outside lessons."), vec!["outside lessons"]);
+	assert_eq!(chat_banned_in("Emit zero narration about tool calls (`plan_init`, `work_plan`)."), vec!["work_plan"]);
+	assert!(chat_banned_in("Use workspace tools directly when a learner asks to update a space.").is_empty());
 	assert!(has_conclude_topic_done_contradiction("END YOUR TURN, with No Further Tool Calls. Then call topic_done in its own reply."));
 	assert!(!has_conclude_topic_done_contradiction("END YOUR TURN, with no further tool calls."));
 	assert!(!has_conclude_topic_done_contradiction("When the result says a topic finished, call topic_done."));

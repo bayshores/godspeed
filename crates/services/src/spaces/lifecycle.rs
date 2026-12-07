@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gs_base::locks::LockKey;
 use gs_base::clock;
 use gs_base::tasks::detach;
-use gs_core::contracts::chat::{ChatKind, TALK_CHAT_ID, extracts_facts};
+use gs_core::contracts::chat::{TALK_CHAT_ID, extracts_facts};
 use gs_core::graph::graph_deletion::ChatDeleteMode;
 use gs_json::Json;
 
@@ -96,14 +96,6 @@ async fn run_delete_space(app: &Arc<App>, id: &str) -> SpaceOutcome<Vec<String>>
 				lesson_ids.push(lesson_id.to_owned());
 			}
 		}
-		for talk in app.stores.chats.list_talk_chats() {
-			if talk["spaceId"].as_str() == Some(id) {
-				let talk_id = talk["id"].str_or_empty();
-				if let Err(err) = app.stores.chats.set_chat_space(talk_id, None) {
-					eprintln!("[spaces] couldn't clear space on talk chat {talk_id}: {err}");
-				}
-			}
-		}
 		app.stores.spaces.delete_space(id).map_err(SpaceFailure::thrown)?;
 	}
 	app.stores.graphs.forget_graph_store(id);
@@ -164,22 +156,17 @@ async fn run_move(app: &Arc<App>, chat_id: &str, target: Option<&str>) -> SpaceO
 	if from == target {
 		return Ok(target.map(str::to_owned));
 	}
-	let is_talk = ChatKind::of(&record) == ChatKind::Talk;
-	if !is_talk {
-		delete_chat_from_graph(app, from, chat_id, ChatDeleteMode::DeleteNodes).map_err(SpaceFailure::thrown)?;
-	}
+	delete_chat_from_graph(app, from, chat_id, ChatDeleteMode::DeleteNodes).map_err(SpaceFailure::thrown)?;
 	app.stores.chats.set_chat_space(chat_id, target).map_err(SpaceFailure::thrown)?;
-	if !is_talk {
-		apply_space_card(app, chat_id, target_space.as_ref()).map_err(SpaceFailure::thrown)?;
-		// Settings only for a lesson that extracts facts, as in Node: a read can save an old file anew.
-		if extracts_facts(record["kind"].as_str()) && app.stores.settings.effective_settings().is_ok_and(|s| s["graph"]["enabled"].truthy()) {
-			let (app, chat_id) = (app.clone(), chat_id.to_owned());
-			detach("spaces", async move {
-				if let Err(err) = extraction(&app).run_extraction(&chat_id).await {
-					eprintln!("[spaces] rebuild after move skipped for {chat_id}: {err}");
-				}
-			});
-		}
+	apply_space_card(app, chat_id, target_space.as_ref()).map_err(SpaceFailure::thrown)?;
+	// Settings only for a chat that extracts facts, as in Node: a read can save an old file anew.
+	if extracts_facts(&record) && app.stores.settings.effective_settings().is_ok_and(|s| s["graph"]["enabled"].truthy()) {
+		let (app, chat_id) = (app.clone(), chat_id.to_owned());
+		detach("spaces", async move {
+			if let Err(err) = extraction(&app).run_extraction(&chat_id).await {
+				eprintln!("[spaces] rebuild after move skipped for {chat_id}: {err}");
+			}
+		});
 	}
 	Ok(target.map(str::to_owned))
 }
@@ -232,22 +219,24 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn talk_chat_moves_between_spaces_and_no_space_without_injecting_space_card() {
+	async fn chat_moves_between_spaces_and_no_space_with_its_space_card() {
 		let root = scratch_dir("move-talk");
 		let app = test_app(&root);
 		let space_id = app.stores.spaces.create_space(&gs_json::json!({ "name": "Algebra" })).unwrap()["id"].as_str().unwrap().to_owned();
-		let talk = app.stores.chats.create_talk_chat("Quick check", None).unwrap();
+		let talk = app.stores.chats.create_chat("Quick check", Some("talk"), None, None, &[]).unwrap();
 		let talk_id = talk["id"].as_str().unwrap().to_owned();
 
 		let moved = move_chat_to_space(&app, &talk_id, Some(&space_id)).await.unwrap();
 		assert_eq!(moved.as_deref(), Some(space_id.as_str()));
 		let record = app.stores.chats.get_chat(&talk_id).unwrap();
 		assert_eq!(record["spaceId"].as_str(), Some(space_id.as_str()));
-		assert!(record["messages"].items().is_empty(), "moving a talk chat must not inject a lesson space-context message");
+		assert!(record["messages"].items().iter().any(|m| m["customType"].as_str() == Some("space-context")), "moving into a space adds its space card");
 
 		let unspaced = move_chat_to_space(&app, &talk_id, None).await.unwrap();
 		assert!(unspaced.is_none());
-		assert!(app.stores.chats.get_chat(&talk_id).unwrap()["spaceId"].is_null());
+		let record = app.stores.chats.get_chat(&talk_id).unwrap();
+		assert!(record["spaceId"].is_null());
+		assert!(record["messages"].items().is_empty(), "moving to No space removes the space card");
 
 		// Archived chat_talk is never moved.
 		let err = move_chat_to_space(&app, TALK_CHAT_ID, Some(&space_id)).await.unwrap_err();

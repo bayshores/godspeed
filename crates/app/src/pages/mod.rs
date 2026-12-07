@@ -5,7 +5,6 @@ pub(crate) mod ask;
 pub(crate) mod ask_actions;
 pub(crate) mod ask_model;
 pub(crate) mod ask_quick_check;
-mod ask_stream;
 pub(crate) mod cheat_sheet;
 mod cheat_sheet_actions;
 pub(crate) mod cheat_sheet_canvas;
@@ -53,8 +52,6 @@ use gpui_kit::SharedString;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
 	Home,
-	/// An open quick chat with the teacher, by its chat id.
-	Study(SharedString),
 	Settings,
 	/// One of a space's pages.
 	Space { id: SharedString, page: SpacePage },

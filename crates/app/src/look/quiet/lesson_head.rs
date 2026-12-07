@@ -6,11 +6,10 @@
 
 use std::rc::Rc;
 
-use gpui_kit::base::Selectable as _;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, MouseButton, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Hsla, MouseButton, SharedString, Window, div, px};
 
 use super::bar_find::{BarFind, Found, OnBar, bar_find};
 use super::top_bar::bar_word;
@@ -19,14 +18,9 @@ use crate::kit::ctl;
 use crate::kit::field;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::lesson::more::lesson_more;
-use crate::kit::menu::{self, MenuItem};
-use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::popup;
 use crate::kit::words::{Role, TipPlace, Words};
 use crate::lesson_bar::LessonBar;
 use crate::look::ActiveLook as _;
-use crate::look::tokens::BAR_MORE_W;
-use crate::pages::ask::AskPage;
 use crate::pages::lesson::LessonPage;
 
 /// Draws the lesson's live title (or inline rename field) plus its compact vertical actions
@@ -39,19 +33,6 @@ pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, (ink, bg): (Hsla, Hs
 	let rename_page = lesson.clone();
 	let crumb = session_bar_crumb(title, renaming.clone(), (ink, bg), narrow, move |window, cx| rename_page.update(cx, |p, cx| p.start_rename(window, cx)), window, cx);
 	let more = renaming.is_none().then(|| lesson_more(lesson, (ink, bg), window, cx));
-	h_flex().min_w_0().flex_shrink(1.).items_center().child(crumb).children(more).into_any_element()
-}
-
-/// Draws an active quick chat's live title (or inline rename field) plus its compact vertical
-/// actions trigger over the lit tab.
-pub(super) fn talk_bar_crumb(ask: &Entity<AskPage>, has_open_spaces: bool, (ink, bg): (Hsla, Hsla), narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (title, renaming) = {
-		let state = ask.read(cx);
-		(state.active_chat_title(), state.top_bar_rename().map(|field| (field, None)))
-	};
-	let rename_page = ask.clone();
-	let crumb = session_bar_crumb(title, renaming.clone(), (ink, bg), narrow, move |window, cx| rename_page.update(cx, |p, cx| p.start_active_rename(window, cx)), window, cx);
-	let more = renaming.is_none().then(|| talk_more(ask, has_open_spaces, (ink, bg), window, cx));
 	h_flex().min_w_0().flex_shrink(1.).items_center().child(crumb).children(more).into_any_element()
 }
 
@@ -93,57 +74,6 @@ fn session_bar_crumb(
 		.cut_tip(title, "head:where", TipPlace::BelowBarAuto)
 		.child(words)
 		.on_click(move |_, window, cx| on_rename(window, cx))
-		.into_any_element()
-}
-
-/// Draws the quick chat's compact inline menu trigger (`Rename`, optional `Move to another space`,
-/// `Delete`) beside the quick chat title inside the active tab.
-fn talk_more(ask: &Entity<AskPage>, has_open_spaces: bool, (ink, bg): (Hsla, Hsla), window: &mut Window, cx: &mut App) -> AnyElement {
-	let menu_id = "study-chat-more";
-	let open = popup::is_shown(menu_id, cx);
-	let trigger = Key::new(ctl("head", "more"), KeyKind::Bar)
-		.on_lit(ink, bg)
-		.flex_none()
-		.w(px(BAR_MORE_W))
-		.h(cx.look().tokens.size.bar_word_h())
-		.justify_center()
-		.corner(px(0.))
-		.selected(open)
-		.tip("Chat actions")
-		.child(PixelIcon::new(PixelGlyph::More).rotate(90).color(ink));
-	let can_move = has_open_spaces || ask.read(cx).active_chat_space_id().is_some();
-	let (ren, mov, del) = (ask.clone(), ask.clone(), ask.clone());
-	let mut items = vec![MenuItem {
-		id: "chat-rename".into(),
-		square: None,
-		label: "Rename".into(),
-		end: None,
-		danger: false,
-		on_pick: Rc::new(move |window, cx| ren.update(cx, |p, cx| p.start_active_rename(window, cx))),
-	}];
-	if can_move {
-		items.push(MenuItem {
-			id: "chat-move".into(),
-			square: None,
-			label: "Move to another space".into(),
-			end: None,
-			danger: false,
-			on_pick: Rc::new(move |window, cx| mov.update(cx, |p, cx| p.open_active_move(window, cx))),
-		});
-	}
-	items.push(MenuItem {
-		id: "chat-delete".into(),
-		square: None,
-		label: "Delete".into(),
-		end: None,
-		danger: true,
-		on_pick: Rc::new(move |window, cx| del.update(cx, |p, cx| p.open_active_delete(window, cx))),
-	});
-	h_flex()
-		.flex_none()
-		.items_center()
-		.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-		.child(menu::hanging(menu_id, trigger, Anchor::TopRight, items, window, cx))
 		.into_any_element()
 }
 

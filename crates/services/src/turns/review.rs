@@ -14,6 +14,7 @@ use gs_core::contracts::chat::ChatKind;
 use gs_core::messages::role::is_custom;
 use gs_core::messages::input_events::stamped_quiz_answer;
 use gs_core::messages::lesson_markers::new_review_marker;
+use gs_core::session::plan::plan_running_now;
 use gs_core::study::kept::kept_for;
 use gs_core::study::review::{ReviewSitting, ReviewSpace, item_key, pick_reviews, review_window_open, teaching_topics};
 use gs_core::study::topic_end::{SITTING_GAP_MS, sitting_start};
@@ -95,7 +96,7 @@ fn with_scoped_node(item: &Json, chat_id: &str) -> Json {
 /// The questions from earlier this sitting may ask, the next one first. Works for grouped graph
 /// topics, Path topics (`pth_...`), and "No space" Study lessons alike.
 fn sitting_picks(app: &App, chat_id: &str, record: &Json) -> Result<Vec<Json>, String> {
-	if ChatKind::of(record) != ChatKind::Study {
+	if ChatKind::of(record) != ChatKind::Chat {
 		return Ok(Vec::new());
 	}
 	let scope = record["spaceId"].as_str();
@@ -250,6 +251,9 @@ pub fn answer_quick_review(app: &App, scope: Option<&str>, of: &Json, answer: &J
 pub fn next_review(app: &App, chat_id: &str) -> Result<ReviewReply, String> {
 	let Some(record) = app.stores.chats.get_chat(chat_id) else { return Ok(ReviewReply::UnknownLesson) };
 	let now = clock::now_ms();
+	if !plan_running_now(&record) && !skipped(app, chat_id, &record, now).is_empty() {
+		return Ok(ReviewReply::Next(None));
+	}
 	if let Some(of) = asked_this_sitting(&record, now)
 		&& let Some(question) = askable(app, chat_id, &record, of)?
 	{

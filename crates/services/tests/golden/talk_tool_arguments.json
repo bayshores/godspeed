@@ -222,27 +222,18 @@
 		"refusal": "Input validation error: Invalid arguments for tool read_passage: passage_id: Invalid input: expected string, received number, file_id: Invalid input: expected string, received number, range: Invalid input: expected string, received number"
 	},
 	{
-		"name": "ask_deadline_date empty name",
-		"tool": "ask_deadline_date",
+		"name": "set_space_note empty text",
+		"tool": "set_space_note",
 		"arguments": {
-			"name": ""
+			"text": ""
 		},
-		"refusal": "Input validation error: Invalid arguments for tool ask_deadline_date: name: Too small: expected string to have >=1 characters"
-	},
-	{
-		"name": "start_lesson object topic",
-		"tool": "start_lesson",
-		"arguments": {
-			"topic": {},
-			"space_id": null
-		},
-		"refusal": "Input validation error: Invalid arguments for tool start_lesson: topic: Invalid input: expected string, received object, space_id: Invalid input: expected string, received null"
+		"refusal": "Input validation error: Invalid arguments for tool set_space_note: text: Too small: expected string to have >=1 characters"
 	},
 	{
 		"name": "link_space_folder nothing",
 		"tool": "link_space_folder",
 		"arguments": {},
-		"refusal": "Input validation error: Invalid arguments for tool link_space_folder: space_id: Invalid input: expected string, received undefined, path: Invalid input: expected string, received undefined"
+		"refusal": "Input validation error: Invalid arguments for tool link_space_folder: path: Invalid input: expected string, received undefined"
 	},
 	{
 		"name": "unlink_space_folder number",

@@ -513,13 +513,13 @@ impl Feed {
 		});
 	}
 
-	/// Reads every session's summary (lessons and talk chats) from `list_all_sessions()`.
+	/// Reads every session's summary from `list_chats()`.
 	pub(crate) fn read_lessons(&mut self, cx: &mut Context<Self>) {
 		let Some(app) = self.app.clone() else { return };
 		self.reading_lessons = bridge::read(
 			cx,
 			"lessons",
-			move || app.stores.chats.list_all_sessions().iter().filter_map(LessonSummary::from_summary).collect::<Vec<_>>(),
+			move || app.stores.chats.list_chats().iter().filter_map(LessonSummary::from_summary).collect::<Vec<_>>(),
 			|feed, read, cx| {
 				let changed = match (&feed.data.lessons, &read) {
 					(Read::Ready(prev), Ok(next)) => prev != next,

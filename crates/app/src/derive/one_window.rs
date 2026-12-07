@@ -61,10 +61,8 @@ impl ContinueHero {
 pub(crate) enum EarlierKind {
 	/// Unfinished lesson showing step/problem squares and `done of total` in spot ink.
 	InProgress { done: u32, total: u32 },
-	/// Finished lesson showing colored answer squares and a date word (`Yesterday`, `Dec 3`).
+	/// Settled session showing optional colored answer squares and a date word (`Yesterday`, `Dec 3`).
 	Finished { answers: Vec<Outcome>, day: SharedString },
-	/// Quick Talk chat showing only a date word (`Dec 2`).
-	QuickChat { day: SharedString },
 }
 
 /// One row in the `Earlier` sessions list on Space or Home.
@@ -72,7 +70,6 @@ pub(crate) enum EarlierKind {
 pub(crate) struct EarlierRow {
 	pub(crate) id: SharedString,
 	pub(crate) title: SharedString,
-	pub(crate) is_talk: bool,
 	pub(crate) space_id: Option<SharedString>,
 	pub(crate) color_index: Option<usize>,
 	pub(crate) kind: EarlierKind,
@@ -296,7 +293,7 @@ pub(crate) fn earlier_rows(
 	let mut all: Vec<(SharedString, EarlierRow)> = Vec::new();
 	let mut seen: HashSet<&str> = HashSet::new();
 
-	// Start from `sessions` (which includes both lessons and quick Talk chats), sorted newest first.
+	// Start from `sessions` (all saved sessions), sorted newest first.
 	for item in sessions {
 		if exclude_chat_id == Some(item.id.as_ref()) {
 			continue;
@@ -307,9 +304,7 @@ pub(crate) fn earlier_rows(
 			continue;
 		}
 		seen.insert(item.id.as_ref());
-		let kind = if item.is_talk {
-			EarlierKind::QuickChat { day: day_word(&item.updated_at, now_ms).into() }
-		} else if let Some(row) = by_chat.get(item.id.as_ref()) {
+		let kind = if let Some(row) = by_chat.get(item.id.as_ref()) {
 			row_earlier_kind(row, now_ms)
 		} else {
 			EarlierKind::Finished { answers: Vec::new(), day: day_word(&item.updated_at, now_ms).into() }
@@ -320,7 +315,6 @@ pub(crate) fn earlier_rows(
 			EarlierRow {
 				id: item.id.clone(),
 				title,
-				is_talk: item.is_talk,
 				space_id: item.space_id.clone(),
 				color_index: color_of(&item.space_id),
 				kind,
@@ -341,7 +335,6 @@ pub(crate) fn earlier_rows(
 			EarlierRow {
 				id: row.chat_id.clone(),
 				title: row.title.clone(),
-				is_talk: false,
 				space_id: sp_id,
 				color_index: color,
 				kind: row_earlier_kind(row, now_ms),
@@ -652,11 +645,11 @@ mod tests {
 		let now = parse_date("2026-12-05T15:00:00.000Z").unwrap();
 		let spaces = vec![space_ref("spc_1", "Probability", 2)];
 		let sessions = vec![
-			LessonSummary { id: "c_hero".into(), title: "Bayes' rule".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-05T14:00:00.000Z".into(), is_talk: false },
-			LessonSummary { id: "c_ps4".into(), title: "Problem set 4".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-05T12:00:00.000Z".into(), is_talk: false },
-			LessonSummary { id: "c_rec".into(), title: "Recursion trees".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-04T12:00:00.000Z".into(), is_talk: false },
-			LessonSummary { id: "c_talk".into(), title: "Why does P(A|B) differ?".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-03T12:00:00.000Z".into(), is_talk: true },
-			LessonSummary { id: "c_old".into(), title: "Counting".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-01T12:00:00.000Z".into(), is_talk: false },
+			LessonSummary { id: "c_hero".into(), title: "Bayes' rule".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-05T14:00:00.000Z".into() },
+			LessonSummary { id: "c_ps4".into(), title: "Problem set 4".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-05T12:00:00.000Z".into() },
+			LessonSummary { id: "c_rec".into(), title: "Recursion trees".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-04T12:00:00.000Z".into() },
+			LessonSummary { id: "c_talk".into(), title: "Why does P(A|B) differ?".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-03T12:00:00.000Z".into() },
+			LessonSummary { id: "c_old".into(), title: "Counting".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-01T12:00:00.000Z".into() },
 		];
 		let row_ps4 = LessonRow {
 			chat_id: "c_ps4".into(),
@@ -689,7 +682,7 @@ mod tests {
 		assert_eq!(capped.len(), 3);
 		assert_eq!(capped[0].kind, EarlierKind::InProgress { done: 1, total: 4 });
 		assert!(matches!(capped[1].kind, EarlierKind::Finished { ref answers, .. } if answers == &[Outcome::Right]));
-		assert!(matches!(capped[2].kind, EarlierKind::QuickChat { .. }));
+		assert!(matches!(capped[2].kind, EarlierKind::Finished { ref answers, .. } if answers.is_empty()));
 
 		let (expanded, total_all) = earlier_rows(&sessions, &[&row_ps4, &row_rec], &spaces, Some("spc_1"), Some("c_hero"), None, now);
 		assert_eq!((expanded.len(), total_all), (4, 4));

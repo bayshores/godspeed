@@ -10,15 +10,15 @@ use gs_core::contracts::chat::{ChatKind, GRADE_ANSWER_TOOL};
 use gs_core::messages::native_messages::{active_problem_of, dangling_question_of, failed_output_call_ids, user_facing_text_of};
 use gs_core::messages::pending::is_open_graded_tool;
 use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
-use gs_core::session::plan::derive_plan_statuses_lh;
+use gs_core::session::plan::{derive_plan_statuses_lh, plan_running_now};
 use gs_core::session::plan_step_bar::{ordered_plan_ids, step_bar};
 use gs_core::session::turn_cause::TurnCause;
 use gs_core::study::topic_end::{lesson_stop, shown_openers};
 use gs_json::{Json, parse};
-use gs_services::talk::{chat_effort_view, chat_model_view};
 use gs_services::turns::turn_liveness::is_turn_running;
 use gs_services::turns::turn_runs::turn_failure;
 use gs_services::turns::turn_work::lesson_work;
+use gs_services::workspace::{chat_effort_view, chat_model_view};
 
 use super::JsonExt;
 pub(crate) use super::lesson_approvals::ApprovalItem;
@@ -105,6 +105,8 @@ pub(crate) struct LessonRecord {
 	pub(crate) space_id: Option<SharedString>,
 	pub(crate) deadline_id: Option<SharedString>,
 	pub(crate) kind: ChatKind,
+	/// True while a study plan is actively running in this session.
+	pub(crate) plan_running: bool,
 	pub(crate) plan: LessonPlan,
 	pub(crate) items: Vec<RecordItem>,
 	pub(crate) pending: Option<PendingQuestion>,
@@ -243,6 +245,7 @@ pub(crate) fn project_chat(raw: &Json) -> LessonRecord {
 	let space_id = raw["spaceId"].opt_shared();
 	let deadline_id = raw["deadlineId"].opt_shared();
 	let kind = ChatKind::of(raw);
+	let plan_running = plan_running_now(raw);
 	let messages = raw["messages"].items();
 	let tree = raw.get("tree").filter(|t| !t.is_null());
 	let stop_json = lesson_stop(messages, tree, None);
@@ -258,7 +261,7 @@ pub(crate) fn project_chat(raw: &Json) -> LessonRecord {
 	let teacher_spoke = wrote || open_problem;
 	let posed_problem = messages.iter().filter(|m| Role::Assistant.is(m)).any(|m| m["content"].items().iter().any(|b| b["type"].as_str() == Some("toolCall") && b["name"].as_str() == Some("problem")));
 	let sheet_labels = derive_sheet_labels(messages, &plan, &failed);
-	LessonRecord { id, title, space_id, deadline_id, kind, plan, items, pending, stop, unstarted, teacher_spoke, posed_problem, open_problem, sheet_labels }
+	LessonRecord { id, title, space_id, deadline_id, kind, plan_running, plan, items, pending, stop, unstarted, teacher_spoke, posed_problem, open_problem, sheet_labels }
 }
 
 fn project_plan(tree: Option<&Json>, messages: &[Json], finished_node: Option<&str>) -> LessonPlan {

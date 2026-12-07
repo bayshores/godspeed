@@ -1,4 +1,4 @@
-//! A lesson on files (a chat started with fileIds, start_lesson with file_ids). The first file
+//! A lesson on files (a chat started with fileIds). The first file
 //! names the lesson and owns its problem list. Its deadline's assignment sheet is that deadline's
 //! homework; else an unfinished lesson on the same first file goes on; else a new one starts, tied
 //! to the one open deadline that covers every file.
@@ -19,7 +19,7 @@ use crate::graph::progress::progress_for;
 use crate::spaces::space_actions::{CLOSED_SPACE, no_space_text};
 
 /// Most files one lesson works from.
-pub(crate) const MAX_LESSON_FILES: usize = 8;
+const MAX_LESSON_FILES: usize = 8;
 
 /// The lesson on `file_ids` (first file first) in `space_id`, or in the space that holds them;
 /// `deadline_id` ties a new one to that deadline, and `title` names a new lesson instead of the
@@ -108,20 +108,28 @@ fn covers(deadline: &Json, file_id: &str) -> bool {
 
 /// The newest unfinished study lesson whose first file is `file_id`.
 fn unfinished_on(app: &App, space_id: &str, file_id: &str) -> Result<Option<String>, String> {
-	let on_file: HashSet<String> = app
-		.stores
-		.chats
-		.list_chats()
-		.into_iter()
-		.filter(|c| c["spaceId"].as_str() == Some(space_id) && ChatKind::of(c) == ChatKind::Study && c["fileIds"][0].as_str() == Some(file_id))
-		.filter_map(|c| c["id"].as_str().map(str::to_owned))
-		.collect();
+	let mut on_file = HashSet::new();
+	let mut unstarted = HashSet::new();
+	for c in app.stores.chats.list_chats() {
+		if c["spaceId"].as_str() == Some(space_id) && ChatKind::of(&c) == ChatKind::Chat && c["fileIds"][0].as_str() == Some(file_id) {
+			let Some(id) = c["id"].as_str() else { continue };
+			on_file.insert(id.to_owned());
+			if !c["answered"].truthy() {
+				unstarted.insert(id.to_owned());
+			}
+		}
+	}
 	if on_file.is_empty() {
 		return Ok(None);
 	}
 	let progress = progress_for(app, space_id, None)?.unwrap_or(Json::Null);
 	// Progress lists lessons newest first.
-	Ok(progress["lessons"].items().iter().filter(|l| l["unfinished"].truthy()).filter_map(|l| l["chatId"].as_str()).find(|id| on_file.contains(*id)).map(str::to_owned))
+	Ok(progress["lessons"]
+		.items()
+		.iter()
+		.filter_map(|l| l["chatId"].as_str().map(|id| (id, l["unfinished"].truthy())))
+		.find(|(id, unfinished)| on_file.contains(*id) && (*unfinished || unstarted.contains(*id)))
+		.map(|(id, _)| id.to_owned()))
 }
 
 #[cfg(test)]

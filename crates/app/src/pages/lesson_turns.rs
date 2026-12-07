@@ -9,7 +9,7 @@ use gpui_kit::{Context, SharedString};
 use gs_base::ids;
 use gs_core::messages::input_events::ChatInput;
 use gs_core::messages::native_messages::new_user_steer;
-use gs_core::session::turn_cause::TurnCause;
+use gs_core::session::turn_cause::{DONT_KNOW, TurnCause};
 use gs_services::jobs::steer_live_chat;
 use gs_services::turns::lesson_events::{KeepGoing, keep_going};
 use gs_services::turns::turn_runs::clear_turn_failure;
@@ -19,6 +19,7 @@ use super::lesson::AnsweredBlock;
 use super::lesson::{Answer, Block, LessonPage, Waits, Work};
 use super::lesson_input::learner_message_input;
 use super::lesson_next::NextKey;
+use super::lesson_state::BoxAction;
 use super::live_stream::{abort_chat_turn, attachments_of};
 use crate::bridge;
 use crate::derive::learner_files::draft_files;
@@ -27,16 +28,25 @@ use crate::motion::moment::Moment;
 use crate::records::lesson::LiveWork;
 use crate::records::lesson_questions::{build_choice_answer, build_code_answer, build_written_answer};
 use crate::records::lesson_sheets::next_problem;
-use crate::records::send::send_input;
+use crate::records::send::{NOT_SENT, send_input};
 use crate::sound::Sound;
 use crate::writing::TypedMath;
 use crate::writing::attachments::DraftAttachment;
+
+/// Local optimistic UI state rolled back if `send_input` fails before write-ahead.
+#[derive(Default)]
+pub(super) struct TurnRollback {
+	pub(super) text: Option<String>,
+	pub(super) drafts: Vec<DraftAttachment>,
+	pub(super) pushed_plate: bool,
+	pub(super) dismissed_waits: Option<Waits>,
+}
 
 fn verdict_cue(verdict: Verdict) -> Option<Sound> {
 	match verdict {
 		Verdict::Right => Some(Sound::Right),
 		Verdict::Wrong => Some(Sound::Wrong),
-		Verdict::Partial | Verdict::DidntKnow => None,
+		Verdict::Partial | Verdict::DidntKnow | Verdict::Skipped => None,
 	}
 }
 
@@ -107,7 +117,7 @@ impl LessonPage {
 			}
 			self.clear_question_draft(&call_id, cx);
 			let input = ChatInput::Answer { tool_call_id: call_id.to_string(), answer: payload, attachments: None };
-			self.dispatch_turn_input(input, Vec::new(), TurnCause::Answer, cx);
+			self.dispatch_turn_input(input, TurnRollback::default(), TurnCause::Answer, cx);
 			return;
 		}
 
@@ -150,7 +160,7 @@ impl LessonPage {
 				Some(id) => ChatInput::OpenerAnswer { topic_done_call_id: id.to_string(), answer: Some(payload) },
 				None => ChatInput::Answer { tool_call_id: call_id.to_string(), answer: payload, attachments },
 			};
-			self.dispatch_turn_input(input, drafts, TurnCause::Answer, cx);
+			self.dispatch_turn_input(input, TurnRollback { drafts, ..Default::default() }, TurnCause::Answer, cx);
 			return;
 		}
 
@@ -173,7 +183,7 @@ impl LessonPage {
 		self.clear_question_draft(&call_id, cx);
 		let attachments = attachments_of(&drafts);
 		let input = ChatInput::Answer { tool_call_id: call_id.to_string(), answer: payload, attachments };
-		self.dispatch_turn_input(input, drafts, TurnCause::Answer, cx);
+		self.dispatch_turn_input(input, TurnRollback { drafts, ..Default::default() }, TurnCause::Answer, cx);
 	}
 
 	pub(super) fn send_dont_know(&mut self, cx: &mut Context<Self>) {
@@ -191,7 +201,7 @@ impl LessonPage {
 		} else if asking.question.is_choice() {
 			build_choice_answer(&asking.question, &[], true, None, &box_text, None).0
 		} else {
-			build_written_answer(&asking.question, Self::dont_know_words(), true)
+			build_written_answer(&asking.question, DONT_KNOW, true)
 		};
 		if !box_text.is_empty() {
 			self.writing.update(cx, |box_, cx| box_.clear(cx));
@@ -209,7 +219,7 @@ impl LessonPage {
 			Some(id) => ChatInput::OpenerAnswer { topic_done_call_id: id.to_string(), answer: Some(payload) },
 			None => ChatInput::Answer { tool_call_id: call_id.to_string(), answer: payload, attachments: None },
 		};
-		self.dispatch_turn_input(input, Vec::new(), TurnCause::Answer, cx);
+		self.dispatch_turn_input(input, TurnRollback::default(), TurnCause::Answer, cx);
 	}
 
 	pub(super) fn send_learner_text(&mut self, words: SharedString, cause: TurnCause, cx: &mut Context<Self>) {
@@ -219,11 +229,22 @@ impl LessonPage {
 	pub(super) fn send_learner_message(&mut self, words: SharedString, drafts: Vec<DraftAttachment>, cause: TurnCause, cx: &mut Context<Self>) {
 		let attachments = attachments_of(&drafts);
 		let files = draft_files(attachments.as_deref().unwrap_or_default());
-		if !words.is_empty() || !files.is_empty() {
+		let pushed_plate = !words.is_empty() || !files.is_empty();
+		if pushed_plate {
 			Rc::make_mut(&mut self.blocks).push(Block::Plate(words.clone(), files));
 		}
-		let input = learner_message_input(&self.waits, words.to_string(), attachments);
-		self.dispatch_turn_input(input, drafts, cause, cx);
+		let input = learner_message_input(&self.waits, self.plan_running, words.to_string(), attachments);
+		let mut dismissed_waits = None;
+		if !self.plan_running {
+			self.dismiss_idle_review(cx);
+			if matches!(&self.waits, Waits::Asking(asking) if asking.sent.is_none() && asking.question.is_ignorable_check()) {
+				dismissed_waits = Some(std::mem::replace(&mut self.waits, Waits::Nothing(None)));
+				self.waits_changed = Some(Moment::now(cx));
+				self.sync_writing_box(cx);
+			}
+		}
+		let rollback = TurnRollback { text: (!words.is_empty()).then(|| words.to_string()), drafts, pushed_plate, dismissed_waits };
+		self.dispatch_turn_input(input, rollback, cause, cx);
 	}
 
 	pub(super) fn send_steer(&mut self, words: SharedString, cx: &mut Context<Self>) {
@@ -260,7 +281,7 @@ impl LessonPage {
 					}
 					Err(why) => {
 						eprintln!("[lesson] steer failed: {why}");
-						page.failure = Some(SharedString::from(crate::derive::talk::NOT_SENT));
+						page.failure = Some(SharedString::from(NOT_SENT));
 						cx.notify();
 					}
 				}
@@ -345,16 +366,23 @@ impl LessonPage {
 	/// problem ("Start problem 3"), never a warm-up in its place; otherwise it asks for the next step.
 	fn send_go_ahead(&mut self, cx: &mut Context<Self>) {
 		match next_problem(&self.homework.problem_list).map(|problem| problem.number.to_string()) {
-			Some(number) => self.dispatch_turn_input(ChatInput::Open { number }, Vec::new(), TurnCause::OpenProblem, cx),
-			None => self.dispatch_turn_input(ChatInput::Next, Vec::new(), TurnCause::Next, cx),
+			Some(number) => self.dispatch_turn_input(ChatInput::Open { number }, TurnRollback::default(), TurnCause::OpenProblem, cx),
+			None => self.dispatch_turn_input(ChatInput::Next, TurnRollback::default(), TurnCause::Next, cx),
 		}
 	}
 
-	/// Sends the opening prompt (and any attachments added on the Study page) owed by a newly
-	/// created lesson so Turn 1 starts immediately.
-	pub(super) fn start_initial_turn(&mut self, prompt: String, attachments: Option<Vec<gs_core::messages::attachments::ChatAttachment>>, cx: &mut Context<Self>) {
-		let attachments = attachments.filter(|files| !files.is_empty());
-		self.dispatch_turn_input(ChatInput::Text { text: prompt, attachments, about: None }, Vec::new(), TurnCause::First, cx);
+	/// Sends the opening prompt (and any draft attachments added on Home or Space) owed by a newly
+	/// created session so Turn 1 starts immediately, showing the learner's opening plate at once.
+	pub(super) fn start_initial_turn(&mut self, prompt: String, drafts: Vec<DraftAttachment>, cx: &mut Context<Self>) {
+		let attachments = attachments_of(&drafts);
+		let files = draft_files(attachments.as_deref().unwrap_or_default());
+		let trimmed = prompt.trim();
+		let pushed_plate = !trimmed.is_empty() || !files.is_empty();
+		if pushed_plate {
+			Rc::make_mut(&mut self.blocks).push(Block::Plate(SharedString::from(trimmed.to_owned()), files));
+		}
+		let rollback = TurnRollback { text: (!trimmed.is_empty()).then(|| trimmed.to_owned()), drafts, pushed_plate, dismissed_waits: None };
+		self.dispatch_turn_input(ChatInput::Text { text: prompt, attachments, about: None }, rollback, TurnCause::First, cx);
 	}
 
 	pub(super) fn send_retry(&mut self, cx: &mut Context<Self>) {
@@ -364,10 +392,18 @@ impl LessonPage {
 		{
 			clear_turn_failure(&app, &chat_id);
 		}
-		self.dispatch_turn_input(ChatInput::Continue, Vec::new(), TurnCause::Retry, cx);
+		let has_draft = {
+			let writing = self.writing.read(cx);
+			writing.has_text(cx) || writing.has_files()
+		};
+		if self.blocks.is_empty() && has_draft {
+			self.press(BoxAction::Send, cx);
+			return;
+		}
+		self.dispatch_turn_input(ChatInput::Continue, TurnRollback::default(), TurnCause::Retry, cx);
 	}
 
-	pub(super) fn dispatch_turn_input(&mut self, input: ChatInput, drafts: Vec<DraftAttachment>, cause: TurnCause, cx: &mut Context<Self>) {
+	pub(super) fn dispatch_turn_input(&mut self, input: ChatInput, rollback: TurnRollback, cause: TurnCause, cx: &mut Context<Self>) {
 		self.homework.dismiss_notes_on_send();
 		let Some(app) = self.app.clone() else {
 			self.begin_local_work(cause, cx);
@@ -393,8 +429,20 @@ impl LessonPage {
 					}
 					Ok(Err(why)) | Err(why) => {
 						page.clear_turn_work();
-						if !drafts.is_empty() {
-							page.writing.update(cx, |box_, cx| box_.restore_drafts(drafts, cx));
+						if rollback.pushed_plate && matches!(page.blocks.last(), Some(Block::Plate(..))) {
+							Rc::make_mut(&mut page.blocks).pop();
+						}
+						if let Some(waits) = rollback.dismissed_waits {
+							page.waits = waits;
+							page.waits_changed = Some(Moment::now(cx));
+						}
+						if let Some(text) = rollback.text
+							&& page.writing.read(cx).text(cx).trim().is_empty()
+						{
+							page.writing.update(cx, |box_, cx| box_.set_text(text, cx));
+						}
+						if !rollback.drafts.is_empty() {
+							page.writing.update(cx, |box_, cx| box_.restore_drafts(rollback.drafts, cx));
 						}
 						if let Waits::Asking(asking) = &mut page.waits
 							&& asking.judged.is_none()

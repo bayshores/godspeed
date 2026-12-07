@@ -1,5 +1,5 @@
-//! Lesson creation (lessons.ts): the one place a new lesson record is born (a chat started from the app and
-//! MCP start_lesson), so a lesson in a space always opens with its space card. Every new lesson
+//! Lesson and chat creation (lessons.ts): the one place a new lesson or plain chat record is
+//! born, so a chat in a space always opens with its space card. Every new lesson
 //! is a study session: on a typed topic, picked facts, some of the space's topics, one question
 //! of a graded mock, a deadline, one topic of the space's path, or some of its files. With no
 //! space topics for it, the agent writes the plan.
@@ -96,6 +96,27 @@ struct Start {
 	note: Option<String>,
 }
 
+/// Creates a new plain chat named by the first line of `text`, inside `space_id` when given.
+/// In-space chats open with their space card (no `study-context`, no `tree`).
+pub fn create_chat(app: &App, text: &str, space_id: Option<&str>) -> Result<Json, String> {
+	let space_id = space_id.filter(|id| !id.is_empty());
+	let _space = space_id.map(|id| app.locks.lock(LockKey::Space(id)));
+	let cls = match space_id {
+		Some(id) => match app.stores.spaces.get_space(id) {
+			Some(space) if !space["closed"].truthy() => Some(space),
+			_ => return Err(format!("no open space {id}")),
+		},
+		None => None,
+	};
+	let chat = app.stores.chats.create_chat(&crate::workspace::name::chat_name(text), Some(ChatKind::Chat.name()), space_id, None, &[])?;
+	if let Some(cls) = cls {
+		let chat_id = chat["id"].str_or_empty().to_owned();
+		app.stores.chats.save_messages(&chat_id, &[new_space_context_message(&space_card_for(app, &cls)?)])?;
+		return Ok(app.stores.chats.get_chat(&chat_id).unwrap_or(chat));
+	}
+	Ok(chat)
+}
+
 pub fn create_lesson(app: &Arc<App>, input: CreateLessonInput) -> Result<Result<Created, NotFound>, String> {
 	let scope = input.space_id.as_deref();
 	// Held from the space check to the finished lesson: a space delete takes this lock too, so it
@@ -126,7 +147,7 @@ pub fn create_lesson(app: &Arc<App>, input: CreateLessonInput) -> Result<Result<
 		LessonStart::Files { file_ids, .. } => file_ids.as_slice(),
 		_ => &[],
 	};
-	let chat = app.stores.chats.create_chat(&title_from_prompt(&start.title), Some(ChatKind::Study.name()), space_id, deadline_id, file_ids)?;
+	let chat = app.stores.chats.create_chat(&title_from_prompt(&start.title), Some(ChatKind::Chat.name()), space_id, deadline_id, file_ids)?;
 	let chat_id = chat["id"].str_or_empty().to_owned();
 	let mut messages = Vec::new();
 	if let Some(cls) = &cls {
@@ -377,12 +398,11 @@ mod tests {
 
 	#[tokio::test]
 	async fn a_goal_space_studies_its_path_one_topic_at_a_time() {
-		use crate::spaces::space_actions::{Mark, SendFirstMessage, space_actions};
+		use crate::spaces::space_actions::{Mark, space_actions};
 		use gs_core::spaces::space_tools::ToolOutcome;
 		let root = scratch_dir("lesson-path");
 		let app = test_app(&root);
-		let send: SendFirstMessage = Arc::new(|_, _| Box::pin(async { Ok(()) }));
-		let actions = space_actions(&app, Some("Teacher"), send, Mark::Started);
+		let actions = space_actions(&app, Some("Teacher"), Mark::Started);
 		let value = |outcome: ToolOutcome| match outcome {
 			ToolOutcome::Ok { value, .. } => value,
 			ToolOutcome::Err(error) => panic!("{error}"),
@@ -423,12 +443,29 @@ mod tests {
 		assert_eq!(path_ids(&app, &space_id), [ids[2].clone(), ids[1].clone()]);
 		let refused = actions.update_space(&gs_json::json!({ "space_id": space_id, "path": { "goal": "backend developer", "topics": [topics[0], topics[0]] } }));
 		assert!(matches!(refused, ToolOutcome::Err(e) if e == "\"Git\" is on the path twice."));
+	}
 
-		// The agent starting a lesson on a path topic's name studies that topic.
-		let started = value(actions.start_lesson(&gs_json::json!({ "space_id": space_id, "topic": "sql" })).await);
-		let chat = app.stores.chats.get_chat(started["lessonId"].as_str().unwrap()).unwrap();
-		assert_eq!(chat["tree"]["nodes"][0]["id"], gs_json::json!(ids[2]));
-		assert!(study_plan(&chat).ends_with("[Path] Topic 1 of 2 on their path to backend developer. It covers: Joins."));
+	#[test]
+	fn create_chat_opens_with_space_card_when_in_a_space_and_rejects_closed_or_missing_space() {
+		let root = scratch_dir("create-chat");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&gs_json::json!({ "name": "Algebra" })).unwrap()["id"].str_or_empty().to_owned();
+
+		let loose = create_chat(&app, "What is a group?", Some("")).unwrap();
+		assert_eq!((loose["kind"].as_str(), loose["title"].as_str()), (Some("study"), Some("What is a group?")));
+		assert!(loose["spaceId"].is_null());
+		assert!(loose["tree"].is_null());
+		assert!(loose["messages"].items().is_empty());
+
+		let in_space = create_chat(&app, "What is a ring?", Some(&space_id)).unwrap();
+		assert_eq!((in_space["kind"].as_str(), in_space["spaceId"].as_str()), (Some("study"), Some(space_id.as_str())));
+		assert!(in_space["tree"].is_null());
+		assert_eq!(in_space["messages"].items().len(), 1);
+		assert!(is_custom(&in_space["messages"][0], "space-context"));
+
+		assert!(create_chat(&app, "Hi", Some("spc_missing")).is_err());
+		app.stores.spaces.update_space(&space_id, &gs_json::json!({ "closed": true })).unwrap();
+		assert!(create_chat(&app, "Hi", Some(&space_id)).is_err());
 	}
 
 	#[test]

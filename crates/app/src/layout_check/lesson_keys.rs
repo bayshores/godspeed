@@ -484,7 +484,7 @@ fn the_plan_row_and_a_lessons_panel_are_there_when_a_lesson_opens_again() {
 	view.kept.insert(dock_key("chat_other"), dock);
 	let shown = lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
-			page.open_chat("chat_other".into(), None, None, None, &view, cx);
+			page.open_chat("chat_other".into(), None, None, Vec::new(), &view, cx);
 			(page.plan_open, page.panels.asked_dock)
 		})
 	});

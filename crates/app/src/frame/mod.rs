@@ -101,8 +101,8 @@ pub(crate) struct Frame {
 	lesson_space_hint: Option<SharedString>,
 	/// First prompt owed by a newly created lesson so opening it starts Turn 1 immediately.
 	lesson_initial_prompt: Option<String>,
-	/// Attachments added on Study that ride with the first message of a newly created lesson.
-	lesson_initial_attachments: Option<Vec<gs_core::messages::attachments::ChatAttachment>>,
+	/// Draft attachments added on Study that ride with the first message of a newly created session.
+	lesson_initial_drafts: Vec<crate::writing::attachments::DraftAttachment>,
 	/// The window the frame fills, which Home's field is focused in.
 	window: AnyWindowHandle,
 	/// Takes the keys on a page with no field of its own, so the keys of the list reach the frame
@@ -298,7 +298,7 @@ impl Frame {
 			last_space: None,
 			lesson_space_hint: None,
 			lesson_initial_prompt: None,
-			lesson_initial_attachments: None,
+			lesson_initial_drafts: Vec::new(),
 			window: window.window_handle(),
 			focus: cx.focus_handle(),
 			shortcuts: None,

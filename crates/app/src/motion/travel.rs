@@ -62,7 +62,7 @@ pub(crate) struct PageTravel {
 /// Whether two `Place`s share a singleton page entity/scroll handle in `Frame` (so both cannot be
 /// painted simultaneously in the same GPUI frame without colliding on inline elements).
 fn shares_page_entity(a: &Place, b: &Place) -> bool {
-	let uses_ask = |p: &Place| matches!(p, Place::Home | Place::Study(_) | Place::Space { page: SpacePage::Progress, .. });
+	let uses_ask = |p: &Place| matches!(p, Place::Home | Place::Space { page: SpacePage::Progress, .. });
 	if uses_ask(a) && uses_ask(b) {
 		return true;
 	}
@@ -191,10 +191,10 @@ fn space_tab_offset(page: SpacePage) -> usize {
 }
 
 /// Depth of `place` in the sheet stack (0 for top-bar pages, 1 for whole-window sheets Graph and
-/// Deadline, 2 for Lesson/Talk/Mock/CheatSheet).
+/// Deadline, 2 for Lesson/Mock/CheatSheet).
 pub(crate) fn place_depth(place: &Place) -> u8 {
 	match place {
-		Place::SavedLesson(_) | Place::Study(_) | Place::Mock { .. } | Place::CheatSheet(_) => 2,
+		Place::SavedLesson(_) | Place::Mock { .. } | Place::CheatSheet(_) => 2,
 		Place::Deadline(_) | Place::Space { page: SpacePage::Graph, .. } | Place::Graph => 1,
 		_ => 0,
 	}
@@ -212,11 +212,6 @@ pub(crate) fn place_coord(place: &Place, open_spaces: &[Space], active_space: Op
 	};
 	match place {
 		Place::Home => TravelCoord { key: "home".into(), depth, column: 0 },
-		Place::Study(_) => TravelCoord {
-			key: "study".into(),
-			depth,
-			column: active_space.map_or(SPACE_STRIDE, space_col),
-		},
 		Place::Space { id, page } => TravelCoord {
 			key: format!("space:{id}:{}", page.name()).into(),
 			depth,
@@ -396,8 +391,6 @@ mod tests {
 		let coord = |p: &Place, active: Option<&str>| place_coord(p, &spaces, active);
 
 		let home = coord(&Place::Home, None);
-		let study_a = coord(&Place::Study("c1".into()), None);
-		let study_b = coord(&Place::Study("c2".into()), None);
 		let spc_a_prog = coord(&Place::Space { id: "spc_a".into(), page: SpacePage::Progress }, Some("spc_a"));
 		let spc_b_prog = coord(&Place::Space { id: "spc_b".into(), page: SpacePage::Progress }, Some("spc_b"));
 		let settings = coord(&Place::Settings, None);
@@ -406,7 +399,6 @@ mod tests {
 		let lesson = coord(&Place::SavedLesson("chat_1".into()), Some("spc_a"));
 
 		assert_eq!(way_between(&home, &home), None);
-		assert_eq!(way_between(&study_a, &study_b), None, "switching quick chats stays on the same page");
 		assert_eq!(way_between(&home, &spc_a_prog), Some(TravelWay::Right));
 		assert_eq!(way_between(&spc_a_prog, &home), Some(TravelWay::Left));
 		assert_eq!(way_between(&spc_a_prog, &spc_b_prog), Some(TravelWay::Right));
@@ -415,8 +407,8 @@ mod tests {
 		assert_eq!(way_between(&spc_a_prog, &graph), Some(TravelWay::Up));
 		assert_eq!(way_between(&graph, &spc_a_prog), Some(TravelWay::Down));
 		assert_eq!(way_between(&spc_a_prog, &deadline), Some(TravelWay::Up));
-		assert_eq!(way_between(&home, &study_a), Some(TravelWay::Up));
-		assert_eq!(way_between(&study_a, &home), Some(TravelWay::Down));
+		assert_eq!(way_between(&home, &lesson), Some(TravelWay::Up));
+		assert_eq!(way_between(&lesson, &home), Some(TravelWay::Down));
 		assert_eq!(way_between(&deadline, &lesson), Some(TravelWay::Up));
 		assert_eq!(way_between(&lesson, &spc_a_prog), Some(TravelWay::Down));
 		assert_eq!(way_between(&deadline, &home), Some(TravelWay::Down));

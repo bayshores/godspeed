@@ -462,3 +462,15 @@ fn path_topics_and_no_space_study_lessons_surface_spaced_reviews() {
 	assert_eq!((solo_pick["nodeId"].as_str(), solo_pick["topic"].as_str()), (Some("n1"), Some("Pointers")));
 	assert_eq!(answer_review(&fx.app, &next_solo, &solo_pick["of"], &graded()).unwrap(), ReviewReply::Done);
 }
+
+#[test]
+fn plain_chat_review_opens_after_first_reply_and_closes_on_first_skip() {
+	let fx = Fixture::new();
+	let now = clock::now_ms();
+	let plain = fx.app.stores.chats.create_chat("Quick question", Some("study"), Some(&fx.space_id), None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+	fx.app.stores.chats.save_messages(&plain, &[user("What is Bayes rule?", now - 10_000), reply("It updates prior beliefs.", now)]).unwrap();
+	let first = fx.next(&plain).expect("plain chat offers one review after first reply");
+	assert_eq!(first["nodeId"], json!("bayes"));
+	assert_eq!(skip_review(&fx.app, &plain, &first["of"]).unwrap(), ReviewReply::Done);
+	assert_eq!(fx.next(&plain), None, "skipping once closes plain-chat review for that chat");
+}

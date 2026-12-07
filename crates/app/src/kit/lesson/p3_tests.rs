@@ -91,7 +91,8 @@ fn sample_record_with_choice() -> LessonRecord {
 		title: "Bayes' rule".into(),
 		space_id: Some(SPACE_ID.into()),
 		deadline_id: None,
-		kind: ChatKind::Study,
+		kind: ChatKind::Chat,
+		plan_running: true,
 		plan: sample_plan(),
 		items: vec![
 			RecordItem::Teacher(SharedString::from(

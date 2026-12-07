@@ -140,7 +140,7 @@ fn save(app: &App, text: &str, place: &Json, agent: Option<&str>) -> Result<Json
 	Ok(saved)
 }
 
-/// Save a rule for the learner. With `agent` (the agent's name, from the Ask page's chat)
+/// Save a rule for the learner. With `agent` (the agent's name, from a chat)
 /// the window shows a notice; a lesson shows it in the chat. Ok has `rule`, `for` and `where`; Err
 /// is the message for the agent.
 pub fn save_rule_by_agent(app: &App, text: &str, place: &Json, agent: Option<&str>) -> Result<Json, String> {

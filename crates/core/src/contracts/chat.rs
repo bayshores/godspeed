@@ -1,6 +1,12 @@
 //! Lesson record constants and model-facing marker texts.
 
+use std::collections::HashSet;
+
 use gs_json::Json;
+
+use crate::messages::role::Role;
+use crate::messages::tool_calls;
+use crate::session::plan::has_plan;
 
 /// The fixed id of the Talk chat older builds kept (only read now).
 pub const TALK_CHAT_ID: &str = "chat_talk";
@@ -13,20 +19,18 @@ pub const CURRENT_CHAT_VERSION: i64 = 3;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChatKind {
 	Teach,
-	Study,
+	Chat,
 	Practice,
 	Homework,
-	Talk,
 }
 
 impl ChatKind {
 	/// The kind a record or a list summary carries.
 	pub fn of(record: &Json) -> ChatKind {
 		match record["kind"].as_str() {
-			Some("study") => ChatKind::Study,
+			Some("study" | "talk") => ChatKind::Chat,
 			Some("practice") => ChatKind::Practice,
 			Some("homework") => ChatKind::Homework,
-			Some("talk") => ChatKind::Talk,
 			_ => ChatKind::Teach,
 		}
 	}
@@ -35,17 +39,34 @@ impl ChatKind {
 	pub const fn name(self) -> &'static str {
 		match self {
 			ChatKind::Teach => "teach",
-			ChatKind::Study => "study",
+			ChatKind::Chat => "study",
 			ChatKind::Practice => "practice",
 			ChatKind::Homework => "homework",
-			ChatKind::Talk => "talk",
 		}
 	}
 }
 
-/// Whether a session's teaching is saved to the graph: teach (absent kind) and study lessons.
-pub fn extracts_facts(kind: Option<&str>) -> bool {
-	matches!(kind, None | Some("teach" | "study"))
+/// Whether a session's teaching is saved to the graph: every teach lesson, and any chat that holds
+/// a plan or posed at least one non-errored check.
+pub fn extracts_facts(record: &Json) -> bool {
+	match ChatKind::of(record) {
+		ChatKind::Teach => true,
+		ChatKind::Practice | ChatKind::Homework => false,
+		ChatKind::Chat => {
+			if has_plan(record) {
+				return true;
+			}
+			let messages = record["messages"].items();
+			let errored: HashSet<&str> = messages
+				.iter()
+				.filter(|m| Role::ToolResult.is(m) && m["isError"] == Json::Bool(true))
+				.filter_map(|m| m["toolCallId"].as_str())
+				.collect();
+			messages.iter().filter(|m| Role::Assistant.is(m)).flat_map(tool_calls).any(|call| {
+				matches!(call["name"].as_str(), Some("quiz" | "explain")) && !call["id"].as_str().is_some_and(|id| errored.contains(id))
+			})
+		}
+	}
 }
 
 pub(crate) const HANDOFF_TEXT: &str = concat!(
@@ -88,3 +109,69 @@ pub(crate) fn open_problem_text(number: &str) -> String {
 }
 
 pub const COMPACTED_HISTORY_HEADER: &str = "[SESSION HISTORY COMPACTED] The transcript before this point was summarized to fit the context window; the summary below replaces it. Everything after this message is the verbatim recent transcript.";
+
+#[cfg(test)]
+mod tests {
+	use gs_json::json;
+
+	use super::*;
+
+	#[test]
+	fn chat_kind_maps_saved_names_and_legacy_talk() {
+		assert_eq!(ChatKind::of(&json!({})), ChatKind::Teach);
+		assert_eq!(ChatKind::of(&json!({ "kind": "teach" })), ChatKind::Teach);
+		assert_eq!(ChatKind::of(&json!({ "kind": "study" })), ChatKind::Chat);
+		assert_eq!(ChatKind::of(&json!({ "kind": "talk" })), ChatKind::Chat);
+		assert_eq!(ChatKind::of(&json!({ "kind": "practice" })), ChatKind::Practice);
+		assert_eq!(ChatKind::of(&json!({ "kind": "homework" })), ChatKind::Homework);
+		assert_eq!(ChatKind::Teach.name(), "teach");
+		assert_eq!(ChatKind::Chat.name(), "study");
+		assert_eq!(ChatKind::Practice.name(), "practice");
+		assert_eq!(ChatKind::Homework.name(), "homework");
+	}
+
+	#[test]
+	fn extracts_facts_requires_a_plan_or_non_errored_check_for_chats() {
+		assert!(extracts_facts(&json!({ "messages": [] })));
+		assert!(extracts_facts(&json!({ "kind": "teach", "messages": [] })));
+		assert!(!extracts_facts(&json!({ "kind": "practice", "messages": [] })));
+		assert!(!extracts_facts(&json!({ "kind": "homework", "messages": [] })));
+
+		// Plain chat with no plan and no checks does not extract facts.
+		assert!(!extracts_facts(&json!({ "kind": "study", "messages": [{ "role": "user", "content": "Hi" }] })));
+		assert!(!extracts_facts(&json!({ "kind": "talk", "messages": [{ "role": "user", "content": "Hi" }] })));
+
+		// Chat with a plan tree or a succeeded plan_init extracts facts.
+		assert!(extracts_facts(&json!({ "kind": "study", "tree": { "nodes": [{ "id": "n1" }] }, "messages": [] })));
+		assert!(extracts_facts(&json!({
+			"kind": "study",
+			"messages": [{ "role": "toolResult", "toolCallId": "p1", "toolName": "plan_init", "details": { "ok": true } }],
+		})));
+		assert!(!extracts_facts(&json!({
+			"kind": "study",
+			"messages": [{ "role": "toolResult", "toolCallId": "p1", "toolName": "plan_init", "details": { "ok": false } }],
+		})));
+
+		// Chat with a posed quiz or explain extracts facts unless its toolResult errored.
+		let quiz_call = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": {} }] });
+		let explain_call = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "e1", "name": "explain", "arguments": {} }] });
+		let ask_call = json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "a1", "name": "ask_user_question", "arguments": {} }] });
+		assert!(extracts_facts(&json!({ "kind": "study", "messages": [quiz_call.clone()] })));
+		assert!(extracts_facts(&json!({ "kind": "talk", "messages": [explain_call] })));
+		assert!(!extracts_facts(&json!({ "kind": "study", "messages": [ask_call] })));
+		assert!(!extracts_facts(&json!({
+			"kind": "study",
+			"messages": [
+				quiz_call.clone(),
+				{ "role": "toolResult", "toolCallId": "q1", "toolName": "quiz", "isError": true },
+			],
+		})));
+		assert!(extracts_facts(&json!({
+			"kind": "study",
+			"messages": [
+				quiz_call,
+				{ "role": "toolResult", "toolCallId": "q1", "toolName": "quiz", "isError": false },
+			],
+		})));
+	}
+}

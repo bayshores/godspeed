@@ -1,27 +1,27 @@
-//! Talk chats on a stand-in agent (gs-runtime's FakeAgent): whole turns through the chat handler,
-//! as Study sends them.
+//! Chats on a stand-in agent (gs-runtime's FakeAgent): whole turns through the chat handler,
+//! workspace tools, model and effort picks, plan cards, approvals, and session listing.
 
 use gs_base::{clock, fsx};
 use gs_core::messages::input_events::{ChatInput, TurnInput};
 use gs_core::spaces::agent_folder::FolderAgent;
-use gs_json::{Json, json};
+use gs_engine::turn::tool::Tool;
+use gs_json::{Json, json, stringify};
 use gs_runtime::fake::FakeStep;
 
-use super::{all_sessions, chat_effort_view, chat_model_view, create_talk_chat, earlier_words, set_chat_effort, set_chat_model, talk_chats};
+use super::{all_sessions, chat_effort_view, chat_model_view, set_chat_effort, set_chat_model, workspace_fn_tools};
 use crate::app::agent_folder::{agent_folder, agent_folder_view, set_agent_efforts, set_agent_models};
+use crate::app::test_support::{scratch_dir, test_app};
 use crate::turns::chat_handler::handle_chat_input;
+use crate::turns::lessons::create_chat;
 use crate::turns::stand_in::{Lesson, bash, lesson, text, tool};
 use crate::turns::turn_liveness::is_turn_running;
 use crate::turns::turn_runs::{abort_turn, answer_approval};
 use crate::turns::turn_work::{lesson_work, teacher_work};
 
-/// Words only talk sessions are told, which key their own script.
-const TALK_KEY: &str = "godspeed's Study page";
-
 const A: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
-fn talk(label: &str, turns: Vec<Vec<FakeStep>>) -> Lesson {
-	lesson(label, Some("talk"), turns)
+fn chat(label: &str, turns: Vec<Vec<FakeStep>>) -> Lesson {
+	lesson(label, Some("study"), turns)
 }
 
 /// What the agent was sent to open each session.
@@ -30,49 +30,37 @@ fn opens(fx: &Lesson) -> Vec<Json> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_talk_chat_opens_on_where_you_left_off_and_answers_with_godspeed_s_tools() {
-	let fx = talk("talk-tools", vec![vec![tool("create_space", json!({ "name": "Botany", "icon": "dna" })), text("I made Botany.")], vec![text("Glad to help.")]]);
+async fn a_chat_answers_with_workspace_tools_and_omits_vault_tools_without_a_vault() {
+	let fx = chat("chat-workspace-tools", vec![vec![tool("create_space", json!({ "name": "Botany", "icon": "dna" })), text("I made Botany.")], vec![text("Glad to help.")]]);
 	fx.say("Make a space for botany").await;
 	fx.settled().await;
 	assert_eq!(fx.replies(), ["I made Botany."]);
 	assert!(fx.app.stores.spaces.list_space_records().iter().any(|s| s["name"] == json!("Botany")), "the tool ran");
-	assert!(opens(&fx)[0]["systemPrompt"].str_or_empty().contains(TALK_KEY));
 	let opened = opens(&fx);
 	let tools: Vec<&str> = opened[0]["tools"].items().iter().filter_map(|t| t["name"].as_str()).collect();
-	assert_eq!(tools.len(), 24, "godspeed's data tools without a vault: {tools:?}");
+	assert!(tools.contains(&"create_space") && tools.contains(&"read_space") && tools.contains(&"set_space_note") && tools.contains(&"plan_init"), "{tools:?}");
 	assert!(!tools.contains(&"search_vault") && !tools.contains(&"write_vault_note"), "vault tools omitted when no vault is configured");
-	let sends = fx.sends();
-	assert!(sends[0].starts_with("## Where you left off"), "{}", sends[0]);
-	assert!(sends[0].contains("Make a space for botany"));
+	assert!(!tools.contains(&"work_plan"), "{tools:?}");
 
 	fx.say("Thanks").await;
 	fx.settled().await;
 	assert_eq!(opens(&fx).len(), 1, "the chat goes on in its session");
-	assert!(!fx.sends()[1].contains("Where you left off"), "only a new session hears it");
-	assert!(talk_chats(&fx.app).iter().all(|chat| chat["id"] != json!(fx.chat_id) || chat["agent"] == json!("claude")));
-	assert!(fx.app.stores.chats.list_chats().is_empty(), "a talk chat is not a lesson");
+	assert!(all_sessions(&fx.app).iter().any(|chat| chat["id"] == json!(fx.chat_id) && chat["agent"] == json!("claude")));
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_talk_chat_is_named_by_its_first_line() {
-	let fx = talk("talk-name", Vec::new());
-	let made = create_talk_chat(&fx.app, &format!("\n  What is due {}?\nand more", "this week ".repeat(8)), None).unwrap();
+async fn a_chat_is_named_by_its_first_line() {
+	let fx = chat("chat-name", Vec::new());
+	let made = create_chat(&fx.app, &format!("\n  What is due {}?\nand more", "this week ".repeat(8)), None).unwrap();
 	let title = made["title"].str_or_empty();
 	assert_eq!(title.chars().count(), 60);
 	assert!(title.starts_with("What is due this week this week"));
-	assert_eq!(create_talk_chat(&fx.app, "", None).unwrap()["title"], json!("A chat"), "a picture alone");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_talk_chat_takes_only_messages() {
-	let fx = talk("talk-input", Vec::new());
-	let next = handle_chat_input(&fx.app, &fx.chat_id, TurnInput::Chat(ChatInput::Next)).await;
-	assert_eq!((next.status, next.text()), (400, r#"{"error":"A talk chat takes a message or Try again"}"#.to_owned()));
+	assert_eq!(create_chat(&fx.app, "", None).unwrap()["title"], json!("A chat"), "a picture alone");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_chat_s_model_opens_its_session_and_a_new_pick_applies_from_the_next_reply() {
-	let fx = talk("talk-model", vec![vec![text("One.")], vec![text("Two.")], vec![text("Three.")]]);
+	let fx = chat("chat-model", vec![vec![text("One.")], vec![text("Two.")], vec![text("Three.")]]);
 	set_chat_model(&fx.app, &fx.chat_id, Some("claude-sonnet-5-5")).unwrap();
 	assert_eq!(agent_folder_view(&fx.app)["model"]["claude"], json!("claude-sonnet-5-5"), "sticky default follows the pick");
 	fx.say("Hi").await;
@@ -126,12 +114,12 @@ async fn lessons_keep_their_own_model_and_effort_while_old_talk_is_refused() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_chat_lists_the_model_its_next_reply_runs_on() {
-	let fx = talk("talk-model-listed", Vec::new());
-	let listed = |id: &str| talk_chats(&fx.app).into_iter().find(|chat| chat["id"] == json!(id)).unwrap()["model"].clone();
+	let fx = chat("chat-model-listed", Vec::new());
+	let listed = |id: &str| all_sessions(&fx.app).into_iter().find(|chat| chat["id"] == json!(id)).unwrap()["model"].clone();
 	assert_eq!(listed(&fx.chat_id), Json::Null, "the agent's own default");
 	set_agent_models(&fx.app, &json!({ "claude": "claude-sonnet-5-5" })).unwrap();
 	assert_eq!(listed(&fx.chat_id), json!("claude-sonnet-5-5"), "the setup card's model");
-	let picked = create_talk_chat(&fx.app, "Hi", None).unwrap()["id"].str_or_empty().to_owned();
+	let picked = create_chat(&fx.app, "Hi", None).unwrap()["id"].str_or_empty().to_owned();
 	set_chat_model(&fx.app, &picked, Some("claude-opus-5-5")).unwrap();
 	assert_eq!(listed(&picked), json!("claude-opus-5-5"), "the chat's own model pick");
 	assert!(set_chat_model(&fx.app, &picked, Some("two\nlines")).is_err());
@@ -142,8 +130,8 @@ async fn a_chat_lists_the_model_its_next_reply_runs_on() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_talk_chat_sends_an_effort_only_its_model_offers_and_its_own_pick_holds_for_it() {
-	let fx = talk("talk-effort", vec![vec![text("One.")], vec![text("Two.")], vec![text("Three.")], vec![text("Four.")]]);
+async fn a_chat_sends_an_effort_only_its_model_offers_and_its_own_pick_holds_for_it() {
+	let fx = chat("chat-effort", vec![vec![text("One.")], vec![text("Two.")], vec![text("Three.")], vec![text("Four.")]]);
 	set_agent_efforts(&fx.app, &json!({ "claude": "high" })).unwrap();
 	fx.say("Hi").await;
 	fx.settled().await;
@@ -165,7 +153,7 @@ async fn a_talk_chat_sends_an_effort_only_its_model_offers_and_its_own_pick_hold
 	assert_eq!(opens(&fx).len(), 1, "every change went to the open session");
 	assert!(set_chat_effort(&fx.app, &fx.chat_id, Some("two words")).is_err());
 
-	let inherited = create_talk_chat(&fx.app, "Hi", None).unwrap();
+	let inherited = create_chat(&fx.app, "Hi", None).unwrap();
 	assert_eq!(chat_effort_view(&fx.app, &inherited).as_deref(), Some("max"), "a new chat inherits the sticky effort");
 	let own_id = inherited["id"].str_or_empty().to_owned();
 	set_chat_effort(&fx.app, &own_id, Some("low")).unwrap();
@@ -178,7 +166,7 @@ async fn a_talk_chat_sends_an_effort_only_its_model_offers_and_its_own_pick_hold
 /// an effort: the first reply on Claude runs at it, and the Codex model pick is gone.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pick_made_after_an_agent_switch_holds_for_the_first_reply_on_the_new_agent() {
-	let fx = talk("talk-switch-pick", vec![vec![text("On Claude now.")]]);
+	let fx = chat("chat-switch-pick", vec![vec![text("On Claude now.")]]);
 	set_agent_efforts(&fx.app, &json!({ "claude": "high" })).unwrap();
 	let chats = &fx.app.stores.chats;
 	chats.set_chat_model(&fx.chat_id, "gpt-6-luna", FolderAgent::Codex).unwrap();
@@ -195,34 +183,34 @@ async fn a_pick_made_after_an_agent_switch_holds_for_the_first_reply_on_the_new_
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_talk_chat_runs_beside_a_lesson_turn() {
-	let fx = lesson("talk-beside-lesson", None, vec![vec![FakeStep::Silence]]);
-	fx.agent.push_for(TALK_KEY, vec![text("Here is your week.")]);
+async fn a_chat_runs_beside_a_lesson_turn() {
+	let fx = lesson("chat-beside-lesson", None, vec![vec![FakeStep::Silence]]);
+	fx.agent.push_for("propose_plan", vec![text("Here is your week.")]);
 	fx.say("Teach me sets").await;
-	let talk_id = fx.app.stores.chats.create_chat("Week", Some("talk"), None, None, &[]).unwrap()["id"].str_or_empty().to_owned();
-	let sent = handle_chat_input(&fx.app, &talk_id, TurnInput::Chat(ChatInput::Text { text: "What is due?".to_owned(), attachments: None, about: None })).await;
+	let chat_id = create_chat(&fx.app, "Week", None).unwrap()["id"].str_or_empty().to_owned();
+	let sent = handle_chat_input(&fx.app, &chat_id, TurnInput::Chat(ChatInput::Text { text: "What is due?".to_owned(), attachments: None, about: None })).await;
 	assert!(sent.ok(), "{}", sent.text());
 	for _ in 0..500 {
-		if !is_turn_running(&fx.app, &talk_id) {
+		if !is_turn_running(&fx.app, &chat_id) {
 			break;
 		}
 		clock::sleep(10).await;
 	}
-	assert!(!is_turn_running(&fx.app, &talk_id), "the talk turn ended");
+	assert!(!is_turn_running(&fx.app, &chat_id), "the chat turn ended");
 	assert!(is_turn_running(&fx.app, &fx.chat_id), "the lesson's turn still runs");
-	let talk_record = fx.app.stores.chats.get_chat(&talk_id).unwrap();
-	assert!(gs_json::stringify(&talk_record["messages"]).contains("Here is your week."));
+	let record = fx.app.stores.chats.get_chat(&chat_id).unwrap();
+	assert!(gs_json::stringify(&record["messages"]).contains("Here is your week."));
 	assert!(abort_turn(&fx.app, &fx.chat_id));
 	fx.settled().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_allowed_card_in_a_talk_chat_lets_the_turn_go_on_on_the_talk_desk() {
-	let fx = talk("talk-allow", vec![vec![bash(), text("Your folder has two files.")]]);
+async fn an_allowed_card_in_a_chat_lets_the_turn_go_on_on_the_desk() {
+	let fx = chat("chat-allow", vec![vec![bash(), text("Your folder has two files.")]]);
 	fx.say("What is in my folder?").await;
 	let id = fx.approval().await;
 	let work = lesson_work(&fx.app, &fx.chat_id).unwrap();
-	assert_eq!(work["cause"], json!("talk"));
+	assert_eq!(work["cause"], json!("first"));
 	assert_eq!(work["approvals"][0]["subject"], json!({ "kind": "command", "text": "ls" }));
 	assert!(answer_approval(&fx.app, &fx.chat_id, &id, true, None, None));
 	fx.settled().await;
@@ -244,7 +232,7 @@ async fn a_proposed_plan_waits_on_the_desk_and_returns_selected_items_or_alterna
 			]
 		}),
 	);
-	let fx = talk("talk-plan", vec![vec![plan_call, text("Done with HW 7.")]]);
+	let fx = chat("chat-plan", vec![vec![plan_call, text("Done with HW 7.")]]);
 	fx.say("Update CSE 21").await;
 	let id = fx.approval().await;
 	let work = lesson_work(&fx.app, &fx.chat_id).unwrap();
@@ -269,7 +257,7 @@ async fn a_plan_alternative_returns_the_learner_s_note_to_the_agent() {
 			"items": [{ "id": "all", "label": "Scan every file" }]
 		}),
 	);
-	let fx = talk("talk-plan-alt", vec![vec![plan_call, text("Got it, only checking the syllabus.")]]);
+	let fx = chat("chat-plan-alt", vec![vec![plan_call, text("Got it, only checking the syllabus.")]]);
 	fx.say("Update CSE 21").await;
 	let id = fx.approval().await;
 	assert!(answer_approval(&fx.app, &fx.chat_id, &id, false, Some("Only read the syllabus.".to_owned()), None));
@@ -279,9 +267,9 @@ async fn a_plan_alternative_returns_the_learner_s_note_to_the_agent() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_talk_turn_is_the_teacher_s_round_for_follow_with_the_desk_s_steps_until_it_ends() {
+async fn a_chat_turn_is_the_teacher_s_round_for_follow_with_the_desk_s_steps_until_it_ends() {
 	let web = FakeStep::OwnTool { name: "WebSearch".to_owned(), input: json!({ "query": "slope" }) };
-	let fx = talk("talk-round", vec![vec![tool("list_spaces", json!({})), web, bash(), text("Both spaces are up to date.")]]);
+	let fx = chat("chat-round", vec![vec![tool("list_spaces", json!({})), web, bash(), text("Both spaces are up to date.")]]);
 	fx.say("Update my spaces").await;
 	let id = fx.approval().await;
 	let round = teacher_work(&fx.app);
@@ -295,8 +283,8 @@ async fn a_talk_turn_is_the_teacher_s_round_for_follow_with_the_desk_s_steps_unt
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn stop_ends_a_talk_turn_and_denies_its_card() {
-	let fx = talk("talk-stop", vec![vec![text("Let me look."), bash()]]);
+async fn stop_ends_a_chat_turn_and_denies_its_card() {
+	let fx = chat("chat-stop", vec![vec![text("Let me look."), bash()]]);
 	fx.say("What is in my folder?").await;
 	let id = fx.approval().await;
 	assert!(abort_turn(&fx.app, &fx.chat_id));
@@ -314,8 +302,8 @@ async fn stop_ends_a_talk_turn_and_denies_its_card() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_chat_from_the_terminal_goes_on_with_its_session_and_shows_its_earlier_words() {
-	let fx = talk("talk-terminal", vec![vec![text("Welcome back.")]]);
+async fn a_chat_from_the_terminal_goes_on_with_its_session() {
+	let fx = chat("chat-terminal", vec![vec![text("Welcome back.")]]);
 	let fields = json!({ "agentSession": { "agent": "claude", "id": A, "promptHash": null, "seen": null }, "terminalChat": A });
 	let old = fx.app.stores.chats.import_talk_chat("Limits proof", "2026-11-01T10:00:00.000Z", &fields).unwrap();
 	let old_id = old["id"].str_or_empty().to_owned();
@@ -326,7 +314,6 @@ async fn a_chat_from_the_terminal_goes_on_with_its_session_and_shows_its_earlier
 		json!({ "type": "assistant", "message": { "role": "assistant", "content": [{ "type": "text", "text": "Take epsilon." }] }, "timestamp": "2026-11-01T10:00:05.000Z" }),
 	];
 	fsx::write_text_atomic(&session_file, &said.iter().map(gs_json::stringify).collect::<Vec<_>>().join("\n")).unwrap();
-	assert_eq!(earlier_words(&fx.app, &fx.app.stores.chats.get_chat(&old_id).unwrap()), Some(json!([{ "role": "user", "text": "Prove the limit." }, { "role": "assistant", "text": "Take epsilon." }])));
 
 	let sent = handle_chat_input(&fx.app, &old_id, TurnInput::Chat(ChatInput::Text { text: "Where were we?".to_owned(), attachments: None, about: None })).await;
 	assert!(sent.ok(), "{}", sent.text());
@@ -337,36 +324,30 @@ async fn a_chat_from_the_terminal_goes_on_with_its_session_and_shows_its_earlier
 		clock::sleep(10).await;
 	}
 	assert_eq!(opens(&fx)[0]["resume"], json!(A), "it goes on with the terminal's session");
-	assert!(fx.sends()[0].starts_with("## Where you left off"), "and hears where the learner is now");
 	let record = fx.app.stores.chats.get_chat(&old_id).unwrap();
 	assert_eq!(record["agentSession"]["id"], json!(A));
-	assert!(record["agentSession"]["promptHash"].as_str().is_some(), "from now on like any talk chat");
-	// A line the session wrote after the chat came here is the record's, not the earlier words'.
-	let later = json!({ "type": "user", "message": { "role": "user", "content": "Where were we?" }, "timestamp": "2099-01-01T00:00:00.000Z" });
-	let raw = std::fs::read_to_string(&session_file).unwrap() + "\n" + &gs_json::stringify(&later);
-	fsx::write_text_atomic(&session_file, &raw).unwrap();
-	assert_eq!(earlier_words(&fx.app, &record).unwrap().as_arr().unwrap().len(), 2);
-	assert_eq!(earlier_words(&fx.app, &fx.record()), None, "a chat made here has none");
+	assert!(record["agentSession"]["promptHash"].as_str().is_some(), "from then on like any chat");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_talk_chat_is_about_the_open_space_the_learner_picked() {
-	let fx = talk("talk-space", Vec::new());
+async fn a_chat_is_about_the_open_space_the_learner_picked() {
+	let fx = chat("chat-space", Vec::new());
 	let space = fx.app.stores.spaces.create_space(&json!({ "name": "Botany" })).unwrap();
 	let id = space["id"].str_or_empty().to_owned();
-	let made = create_talk_chat(&fx.app, "Hi", Some(&id)).unwrap();
+	let made = create_chat(&fx.app, "Hi", Some(&id)).unwrap();
 	assert_eq!(made["spaceId"], json!(id));
-	assert!(talk_chats(&fx.app).iter().any(|chat| chat["id"] == made["id"] && chat["spaceId"] == json!(id)), "the list says its space");
-	let opening = super::talk_opening(&fx.app, Some(&id));
-	assert!(opening.ends_with(&format!("in the space \"Botany\" (space_id {id}).")), "{opening}");
-	assert!(create_talk_chat(&fx.app, "Hi", Some("sp_missing")).is_err(), "no such space");
+	assert!(made["tree"].is_null());
+	assert_eq!(made["messages"].items().len(), 1);
+	assert_eq!(made["messages"][0]["customType"], json!("space-context"));
+	assert!(all_sessions(&fx.app).iter().any(|chat| chat["id"] == made["id"] && chat["spaceId"] == json!(id)), "the list says its space");
+	assert!(create_chat(&fx.app, "Hi", Some("sp_missing")).is_err(), "no such space");
 	fx.app.stores.spaces.update_space(&id, &json!({ "closed": true })).unwrap();
-	assert!(create_talk_chat(&fx.app, "Hi", Some(&id)).is_err(), "a closed space takes no new chat");
+	assert!(create_chat(&fx.app, "Hi", Some(&id)).is_err(), "a closed space takes no new chat");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn all_sessions_lists_lessons_and_talk_chats_newest_first() {
-	let fx = talk("all-sessions", Vec::new());
+async fn all_sessions_lists_lessons_and_legacy_talk_chats_newest_first() {
+	let fx = lesson("all-sessions", Some("talk"), Vec::new());
 	let lesson = fx.app.stores.chats.create_chat("Bayes rule", Some("study"), None, None, &[]).unwrap();
 	let lesson_id = lesson["id"].str_or_empty().to_owned();
 	let codex_lesson = fx.app.stores.chats.create_chat("Codex eigenvalues", Some("study"), None, None, &[]).unwrap();
@@ -376,7 +357,7 @@ async fn all_sessions_lists_lessons_and_talk_chats_newest_first() {
 	let ids: Vec<&str> = list.iter().filter_map(|s| s["id"].as_str()).collect();
 	assert!(ids.contains(&lesson_id.as_str()), "missing lesson: {ids:?}");
 	assert!(ids.contains(&codex_id.as_str()), "missing codex lesson: {ids:?}");
-	assert!(ids.contains(&fx.chat_id.as_str()), "missing talk chat: {ids:?}");
+	assert!(ids.contains(&fx.chat_id.as_str()), "missing legacy talk chat: {ids:?}");
 	let found_lesson = list.iter().find(|s| s["id"] == json!(&lesson_id)).unwrap();
 	assert_eq!(found_lesson["kind"], json!("study"));
 	assert_eq!(found_lesson["running"], json!(false));
@@ -385,4 +366,32 @@ async fn all_sessions_lists_lessons_and_talk_chats_newest_first() {
 	assert_eq!(found_codex["agent"], json!("codex"), "Codex lesson carries top-level agent from agentSession");
 	let found_talk = list.iter().find(|s| s["id"] == json!(&fx.chat_id)).unwrap();
 	assert_eq!(found_talk["kind"], json!("talk"));
+}
+
+#[test]
+fn workspace_tool_descriptions_and_schemas_carry_no_stale_or_tool_first_phrases() {
+	let root = scratch_dir("workspace-tools-words-first");
+	let app = test_app(&root);
+	let chat_id = app.stores.chats.create_chat("Check", Some("study"), None, None, &[]).unwrap()["id"].str_or_empty().to_owned();
+	let mut effective = app.stores.settings.effective_settings().unwrap();
+	effective.as_obj_mut().unwrap().insert("vault", json!({ "path": root.join("vault").to_string_lossy().into_owned() }));
+	let tools = workspace_fn_tools(&app, FolderAgent::Claude, &chat_id, &effective);
+	assert_eq!(tools.len(), 25, "inspect every workspace tool including vault and graph");
+	const BANNED: [&str; 7] = [
+		"where you left off",
+		"outside lessons",
+		"before writing any prose",
+		"lookups first",
+		"read lightly first",
+		"work_plan",
+		"plot",
+	];
+	for tool in &tools {
+		let desc = tool.description().to_ascii_lowercase();
+		let schema = stringify(tool.parameters()).to_ascii_lowercase();
+		for phrase in BANNED {
+			assert!(!desc.contains(phrase), "workspace tool `{}` description contains banned phrase `{phrase}`:\n{}", tool.name(), tool.description());
+			assert!(!schema.contains(phrase), "workspace tool `{}` schema contains banned phrase `{phrase}`:\n{schema}", tool.name());
+		}
+	}
 }

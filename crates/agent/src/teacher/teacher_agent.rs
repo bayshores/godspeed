@@ -1,4 +1,4 @@
-//! The lesson agents: study (every new session), the prober and the teacher (older teach
+//! The lesson agents: chat (every new conversation), the prober and the teacher (older teach
 //! lessons), practice (older practice sessions) and homework. A prober and a teacher share one
 //! record with different prompts and tools. Each turn builds its agent's instructions and tools
 //! fresh from the record.
@@ -19,7 +19,7 @@ use gs_store::prompt_overrides::PromptOverrides;
 
 use crate::tools::fn_tool::FnTool;
 use crate::tools::homework::{HomeworkToolContext, homework_tools};
-use crate::tools::lesson::{ProberToolContext, StudyToolContext, TeacherToolContext, prober_tools, study_tools, teacher_tools};
+use crate::tools::lesson::{ChatToolContext, ProberToolContext, TeacherToolContext, chat_tools, prober_tools, teacher_tools};
 use crate::tools::practice::{PracticeToolContext, practice_tools};
 use crate::tools::questions::bare_question_tools;
 
@@ -38,7 +38,7 @@ fn switches(kind: AgentKind) -> &'static [&'static str] {
 	match kind {
 		AgentKind::Prober => &PROBER_SWITCHES,
 		AgentKind::Practice | AgentKind::Homework => &PRACTICE_SWITCHES,
-		AgentKind::Teacher | AgentKind::Study | AgentKind::StudyFiles => &TOGGLEABLE_TOOLS,
+		AgentKind::Teacher | AgentKind::Chat | AgentKind::ChatFiles => &TOGGLEABLE_TOOLS,
 	}
 }
 
@@ -77,11 +77,11 @@ pub struct LessonSetup {
 }
 
 /// The tools whose clean result ends the turn, so the learner's answer starts the next one: a
-/// question, for practice-like agents a pose, and for Study a stored topic_done. A call that
+/// question, for practice-like agents a pose, and for Chat a stored topic_done. A call that
 /// failed its authoring checks does not, so the agent can try again.
 fn stop_tools(kind: AgentKind, tools: &[FnTool]) -> HashSet<String> {
-	let poses_problems = matches!(kind, AgentKind::Practice | AgentKind::Study | AgentKind::StudyFiles | AgentKind::Homework);
-	let ends_topics = matches!(kind, AgentKind::Study | AgentKind::StudyFiles);
+	let poses_problems = matches!(kind, AgentKind::Practice | AgentKind::Chat | AgentKind::ChatFiles | AgentKind::Homework);
+	let ends_topics = matches!(kind, AgentKind::Chat | AgentKind::ChatFiles);
 	let stops = |name: &str| is_question_tool(name) || (poses_problems && name == PRACTICE_PROBLEM_TOOL) || (ends_topics && name == TOPIC_DONE_TOOL);
 	tools.iter().map(|t| t.name()).filter(|name| stops(name)).map(str::to_owned).collect()
 }
@@ -134,11 +134,12 @@ pub fn practice_setup(ctx: &PracticeToolContext, mut opts: AgentBuildOptions) ->
 	build_setup(AgentKind::Practice, opts, tools)
 }
 
-/// Study (every new session): the teacher from turn 1, with no prober, plus practice's problem and
-/// conclude. The tool list is the same every turn, so the agent's session keeps its tools.
-pub fn study_setup(ctx: &StudyToolContext, mut opts: AgentBuildOptions) -> LessonSetup {
-	let tools = registry(&mut opts, |enabled| study_tools(ctx, enabled));
-	let kind = if ctx.problems.is_some() { AgentKind::StudyFiles } else { AgentKind::Study };
+/// Chat (every new conversation): starts as a plain chat with workspace tools and a quiz check,
+/// and steps into teaching with a plan once a study plan or plan_init is running. The tool list
+/// stays the same every turn, so the agent's session keeps its tools.
+pub fn chat_setup(ctx: &ChatToolContext, mut opts: AgentBuildOptions) -> LessonSetup {
+	let tools = registry(&mut opts, |enabled| chat_tools(ctx, enabled));
+	let kind = if ctx.problems.is_some() { AgentKind::ChatFiles } else { AgentKind::Chat };
 	build_setup(kind, opts, tools)
 }
 

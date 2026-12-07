@@ -60,9 +60,9 @@ impl Frame {
 			InputEvent::PressEnter { .. } => {
 				let picked = frame.search.as_ref().map(|modal| (modal.field.read(cx).value().to_string(), modal.picked));
 				if let Some((query, picked)) = picked
-					&& let Some((session_id, is_talk)) = search::picked_id(&frame.feed, &query, picked, frame.now, cx)
+					&& let Some(session_id) = search::picked_id(&frame.feed, &query, picked, frame.now, cx)
 				{
-					frame.open_search_session(session_id, is_talk, window, cx);
+					frame.open_search_session(session_id, window, cx);
 				}
 			}
 			_ => {}
@@ -71,12 +71,11 @@ impl Frame {
 		cx.notify();
 	}
 
-	fn open_search_session(&mut self, session_id: SharedString, is_talk: bool, window: &mut Window, cx: &mut Context<Self>) {
+	fn open_search_session(&mut self, session_id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
 		if let Some(modal) = &mut self.search {
 			modal.open.close(window, cx);
 		}
-		let target = if is_talk { Place::Study(session_id) } else { Place::SavedLesson(session_id) };
-		self.go(target, cx);
+		self.go(Place::SavedLesson(session_id), cx);
 	}
 
 	/// Draws the Search sessions palette while open or leaving.
@@ -88,8 +87,8 @@ impl Frame {
 		let frame = cx.entity();
 		let on_pick: OnPick = Rc::new({
 			let frame = frame.clone();
-			move |session_id, is_talk, window, cx| {
-				frame.update(cx, |frame, cx| frame.open_search_session(session_id, is_talk, window, cx));
+			move |session_id, window, cx| {
+				frame.update(cx, |frame, cx| frame.open_search_session(session_id, window, cx));
 			}
 		});
 		let on_move: OnMove = Rc::new({

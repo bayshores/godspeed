@@ -243,12 +243,35 @@ pub fn study_context_text(topics: &[Json]) -> String {
 	lines.join("\n")
 }
 
+/// Leading text of `no_topics_text`, shared with `session::plan` so a topicless study-context card
+/// is never mistaken for an app-born plan tree.
+pub(crate) const NO_TOPICS_PREFIX: &str = "[Study plan] \u{2014} no space topics for this:";
+
+/// Reconstructs the app-born plan tree from a `study_context_text` card so plan-boundary replay
+/// still knows the original node list even after a later `plan_init` replaces `record["tree"]` or
+/// when a fold only sees `messages`.
+pub(crate) fn study_context_tree(content: &str) -> Option<Json> {
+	if content.starts_with(NO_TOPICS_PREFIX) {
+		return None;
+	}
+	let mut nodes = Vec::new();
+	for line in content.lines().skip(1) {
+		let Some((_, rest)) = line.split_once(". ") else { continue };
+		let Some((title, tail)) = rest.rsplit_once(" \u{2014} node ") else { continue };
+		let id = tail.split(',').next().unwrap_or_default().trim();
+		if !id.is_empty() {
+			nodes.push(json!({ "id": id, "title": title }));
+		}
+	}
+	(!nodes.is_empty()).then(|| json!({ "nodes": nodes, "edges": [] }))
+}
+
 /// The study context of a session with no space topics: the agent writes the plan for `subject`.
 /// `nearest` are the space topics its fact search found (see `nearest_topics`), listed with where
 /// he stands on each.
 pub fn no_topics_text(subject: &str, nearest: &[Json]) -> String {
 	let mut text = format!(
-		"[Study plan] \u{2014} no space topics for this: {subject}. You write the plan. Write 1 to 2 opening sentences to the learner first before any tool call (emit zero narration about tool calls or plan creation: never say \"Setting up the plan map...\" or announce the plan). Then use `search_graph` if you have it and need what their files and lessons cover (a fact with `asked: never` is not held, so ask a question on it before building on it), and call `plan_init` silently in that same reply to start the first node. \
+		"{NO_TOPICS_PREFIX} {subject}. You write the plan. Write 1 to 2 opening sentences to the learner first before any tool call (emit zero narration about tool calls or plan creation: never say \"Setting up the plan map...\" or announce the plan). Then use `search_graph` if you have it and need what their files and lessons cover (a fact with `asked: never` is not held, so ask a question on it before building on it), and call `plan_init` silently in that same reply to start the first node. \
 		Map from what they hold to their goal, max 8 nodes, `-->` = must come first. Every node untested, no material named. \
 		Answers show map wrong, or they ask to change it: `plan_init` again, same slugs for nodes already worked on."
 	);
@@ -348,6 +371,11 @@ mod tests {
 			study_context_text(&got),
 			"[Study plan] \u{2014} this session's topics, in the order the space covered them, each with its plan node, its material and where the learner stands from their track record:\n1. Sums \u{2014} node t1, procedure, weak (latest wrong), facts a, b\n2. Free \u{2014} node topic, weak, no facts picked"
 		);
+		assert_eq!(
+			study_context_tree(&study_context_text(&got)),
+			Some(json!({ "nodes": [{ "id": "t1", "title": "Sums" }, { "id": "topic", "title": "Free" }], "edges": [] }))
+		);
+		assert_eq!(study_context_tree(&no_topics_text("Sums", &[])), None);
 	}
 
 	#[test]

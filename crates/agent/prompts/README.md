@@ -12,9 +12,9 @@ System prompts are composed per agent when the agent is built (`compose_instruct
 
 **The homework agent** (working on one assignment's problems, hints only) has no base either: `homework/*.md`, then practice's `20-hints.md`, then the same shared files as practice.
 
-**The study agent** is the teacher's parts except `10-planning.md`, then practice's `20-hints.md`, then `study/*.md` (`study/20-files.md` only in a lesson on files, `FILES_PART`), then every shared file except `14-deadline-changes.md` (both in `STUDY_SKIPPED`). Study plans from its [Study plan] note, or writes its own plan with `plan_init` when the space has no topics for the lesson, and of the deadline tools has only `add_space_deadline`, for the deadline the lesson prepares for; `study/10-study.md` says so and sends the other deadline changes to the Ask page.
+**The chat agent** composes `system-prompt.md`, then `chat/*.md`, then `teacher/*.md` except `10-planning.md`, then practice's `20-hints.md`, then `study/10-study.md` (`study/20-files.md` only in a session on files, `FILES_PART`), then every shared file except `14-deadline-changes.md` and `35-work-plan.md` (all three in `CHAT_SKIPPED`). Every new conversation starts in plain chat with workspace tools and can switch into a plan via `[Study plan]` or `plan_init`; deadline changes run directly through the workspace deadline tools.
 
-**The shared files** hold the doctrine every agent shares: the voice (`10-voice.md`), the learner's question first (`11-learner-first.md`), source marks (`13-source-marks.md`, also in `PRACTICE_SHARED`), deadline changes mid-lesson (`14-deadline-changes.md`, read by the teacher, the prober, practice and homework, not by Study), accuracy (`15-accuracy.md`), the mental model and space context, plus tool, file and format mechanics. See the folder for the full list.
+**The shared files** hold the doctrine every agent shares: the voice (`10-voice.md`), the learner's question first (`11-learner-first.md`), source marks (`13-source-marks.md`, also in `PRACTICE_SHARED`), deadline changes mid-lesson (`14-deadline-changes.md`, read by the teacher, the prober, practice and homework, not by Chat), accuracy (`15-accuracy.md`), the mental model and space context, plus tool, file and format mechanics. See the folder for the full list.
 
 **The teaching method** (Principle i / Principle ii, the click, the arc, the hedge) lives in `teacher/05-method.md`, teacher-only since the prober never teaches.
 
@@ -25,7 +25,7 @@ System prompts are composed per agent when the agent is built (`compose_instruct
 
 Only numeric-prefix files load (`\d+-*.md`), so other files like this README never enter the model's prompt.
 
-**Learner overrides** mirror this layout under the `prompts` folder of the data folder (`system-prompt.md` at the root, then `shared/<file>`, `teacher/<file>`, `prober/<file>`, `practice/<file>`, `homework/<file>`, `study/<file>`). A saved file is used in place of the source.
+**Learner overrides** mirror this layout under the `prompts` folder of the data folder (`system-prompt.md` at the root, then `chat/<file>`, `shared/<file>`, `teacher/<file>`, `prober/<file>`, `practice/<file>`, `homework/<file>`, `study/<file>`). A saved file is used in place of the source.
 
 Rules for adding a fragment:
 

@@ -35,22 +35,10 @@ describe("the agent isolation environment variable", () => {
 	});
 });
 
-describe("the teacher's question for a date", () => {
-	it("is asked by a tool the Ask page has, which says what the Skip key sends", () => {
-		const talk = read("crates/app/src/derive/talk.rs");
-		const tools = JSON.parse(read("crates/services/src/talk/tools.json")) as { name: string; description: string }[];
-		const [dateTool, lessonTool, skip] = ["DATE_TOOL", "LESSON_TOOL", "SKIP_LINE"].map((name) => strings(talk, name)[0]!);
-		const said = `"${skip}"`;
-		assert.ok(tools.some((tool) => tool.name === lessonTool), lessonTool);
-		assert.ok(tools.find((tool) => tool.name === dateTool)?.description.includes(said), "tools.json");
-		assert.ok(read("crates/services/src/talk/prompt.rs").includes(said), "prompt.rs");
-	});
-});
-
 describe("the self-test's stand-in teacher", () => {
-	it("tells a Study quick chat by words the chat's prompt and helper test both hold", () => {
+	it("tells a chat session by words the chat prompt and helper test both hold", () => {
 		const [key] = strings(read("scripts/layout-helper.mjs"), "TALK_KEY");
-		assert.ok(read("crates/services/src/talk/prompt.rs").includes(key!), `the prompt no longer says "${key}"`);
+		assert.ok(read("crates/agent/prompts/chat/20-workspace.md").includes(key!), `the prompt no longer says "${key}"`);
 		assert.ok(read("tests/desktop/layout-helper.test.ts").includes(key!), `layout-helper.test.ts no longer says "${key}"`);
 	});
 });

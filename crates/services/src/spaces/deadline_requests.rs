@@ -29,7 +29,6 @@ use crate::App;
 use crate::app::settings_record::teacher_name;
 use crate::jobs::job_agent::job_agent;
 use crate::outcome::{Outcome, refuse};
-use crate::turns::chat_handler::send_first_message;
 
 /// Why a request changed nothing: the agent's own last line, or why its run stopped.
 #[derive(Clone)]
@@ -198,7 +197,7 @@ pub(super) struct RunWrites {
 
 /// The space tools, as the learner's agent; `writes` learns of each change that goes through.
 pub(super) fn writing_actions(app: &Arc<App>, writes: Arc<RunWrites>, mark: Mark) -> SpaceActions {
-	let actions = Arc::new(space_actions(app, Some(&teacher_name(app)), send_first_message(app), mark));
+	let actions = Arc::new(space_actions(app, Some(&teacher_name(app)), mark));
 	let app = app.clone();
 	Arc::new(move |name: &str, args: Json| {
 		let (app, actions, name, writes) = (app.clone(), actions.clone(), name.to_owned(), writes.clone());

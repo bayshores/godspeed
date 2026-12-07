@@ -57,8 +57,8 @@ fn save_turn(app: &App, chat_id: &str, base_count: usize, turn_messages: &[Json]
 	let messages = record["messages"].items();
 	let transcript: Vec<Json> = messages.iter().chain(&stamped).cloned().collect();
 	let tree = record.get("tree").filter(|t| !t.is_null());
-	// Only a Study quiz takes a keep; one sent to another lesson's quiz is ignored.
-	let study = ChatKind::of(&record) == ChatKind::Study;
+	// Only a Chat quiz takes a keep; one sent to another lesson's quiz is ignored.
+	let study = ChatKind::of(&record) == ChatKind::Chat;
 	let verdicts: Vec<Json> = if study { keep_verdicts(&transcript, first_topic(tree), &|source| passage_mark(app, source)) } else { Vec::new() };
 	let verdicts = verdicts.into_iter().map(new_keep_check_marker);
 	let all: Vec<Json> = transcript.into_iter().chain(verdicts).collect();

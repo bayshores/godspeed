@@ -200,7 +200,6 @@ mod tests {
 
 	use super::super::tests::{actions, value};
 	use super::*;
-	use crate::app::agent_memory::current_agent_briefing;
 	use crate::app::test_support::{scratch_dir, test_app};
 	use crate::spaces::gaps::answer_gap;
 
@@ -215,10 +214,8 @@ mod tests {
 		let line = format!("No deadline on record after Test 2 ({}).", gs_core::spaces::today_note::day_label(&add_days(&today, -2)));
 		let read = || value(actions(&app).read_space(&json!({ "space_id": space_id }))).0;
 		assert_eq!(read()["outOfDate"], json!(line));
-		assert!(current_agent_briefing(&app, 4000).contains(&format!("- CSE 29 (space_id \"{space_id}\"): {line}\n")));
 		answer_gap(&app, &space_id, &format!("{space_id}:{}:recent", read()["deadlines"][1]["id"].str_or_empty())).unwrap();
 		assert!(read().get("outOfDate").is_none());
-		assert!(!current_agent_briefing(&app, 4000).contains(&line));
 	}
 
 	#[test]
@@ -306,7 +303,7 @@ mod tests {
 		let (view, _) = value(actions(&app).read_space(&json!({ "space_id": space_id, "files": true })));
 		let raw = gs_json::stringify(&view);
 		assert!(raw.chars().count() <= TOOL_RESULT_MAX_CHARS, "got {} chars", raw.chars().count());
-		let reparsed = gs_json::parse(&raw).expect("Ask-page read_space must remain valid JSON");
+		let reparsed = gs_json::parse(&raw).expect("workspace read_space must remain valid JSON");
 		assert!(reparsed["today"].truthy() && reparsed["topics"].as_arr().is_some() && reparsed["lessons"].as_arr().is_some());
 		let deadlines = reparsed["deadlines"].as_arr().unwrap();
 		assert_eq!(deadlines.len(), 22);

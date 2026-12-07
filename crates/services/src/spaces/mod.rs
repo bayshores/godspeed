@@ -19,7 +19,6 @@ pub mod space_checks;
 pub mod space_search;
 pub mod space_shortcuts;
 pub mod sync_all;
-mod start_lesson;
 mod deadlines;
 mod files;
 mod folder;

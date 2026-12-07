@@ -191,7 +191,7 @@ static QUESTION_ROLE: LazyLock<Json> = LazyLock::new(|| {
 
 static PLAN_NODE_ID: LazyLock<Json> = LazyLock::new(|| {
 	string(
-		"REQUIRED plan-tree node id this question is about \u{2014} must EXACTLY match one of the plan map's node ids ([Study plan] lists them as \"node <id>\", or from plan_init; validated at call time, so a mismatched id is rejected back to you). The lesson's position on the map derives from these tags (the node the latest tagged question is about is where the map stands; earlier ones count as visited). A node takes as many questions as it deserves: stay on one node for as many turns as the understanding needs \u{2014} one reasoning step at a time, never rush forward. When no node fits directly, use the nearest node.",
+		"Required while a plan is running: a node id from this session's plan map ([Study plan] or plan_init). Leave out in a plain chat with no plan.",
 	)
 });
 
@@ -242,16 +242,16 @@ pub fn quiz_input_object() -> Json {
 	object(&required, fields)
 }
 
-/// The Study quiz input: the teach quiz plus `standalone`, which marks a quiz godspeed may ask
-/// again weeks later as a question from earlier, and `keep`, the sentence he keeps when he answers
-/// it right.
+/// The chat quiz input: the shared fields led by `type` and `nodeId` (optional in schema because
+/// plain chats have no plan, enforced when a plan runs), plus `standalone`, which marks a quiz
+/// godspeed may ask again weeks later as a question from earlier, and `keep`, the sentence he
+/// keeps when he answers it right.
 pub fn study_quiz_input_object() -> Json {
-	let mut schema = quiz_input_object();
-	if let Some(properties) = schema.get_mut("properties").and_then(Json::as_obj_mut) {
-		properties.insert("standalone", boolean("True when it makes sense weeks later with no lesson around it."));
-		properties.insert("keep", keep_schema());
-	}
-	schema
+	let mut fields = vec![("type", QUESTION_ROLE.clone()), ("nodeId", PLAN_NODE_ID.clone())];
+	fields.extend(quiz_fields());
+	fields.push(("standalone", boolean("True when it makes sense weeks later with no lesson around it.")));
+	fields.push(("keep", keep_schema()));
+	object(&QUIZ_REQUIRED, fields)
 }
 
 /// The longest kept sentence, analogy line and memory phrase, in UTF-16 units.
@@ -533,7 +533,12 @@ mod tests {
 		assert_eq!(stringify(&ask_input_schema()["required"]), r#"["question"]"#);
 		assert_eq!(stringify(&explain_input_object()["required"]), r#"["type","nodeId","question","correctAnswer"]"#);
 		let study = study_quiz_input_object();
-		assert_eq!(study["required"], quiz["required"], "standalone is optional");
+		assert_eq!(stringify(&study["required"]), r#"["question","options","explanation","correctAnswer"]"#, "type and nodeId are optional in plain chats");
+		assert_eq!(study["properties"].as_obj().unwrap().keys().take(2).map(String::as_str).collect::<Vec<_>>(), ["type", "nodeId"]);
+		assert_eq!(
+			study["properties"]["nodeId"]["description"].as_str(),
+			Some("Required while a plan is running: a node id from this session's plan map ([Study plan] or plan_init). Leave out in a plain chat with no plan."),
+		);
 		assert_eq!(study["properties"].as_obj().unwrap().keys().rev().take(2).map(String::as_str).collect::<Vec<_>>(), ["keep", "standalone"]);
 		assert_eq!(stringify(&study["properties"]["standalone"]), r#"{"type":"boolean","description":"True when it makes sense weeks later with no lesson around it."}"#);
 		assert_eq!(study["properties"]["keep"]["required"], json!(["text"]));

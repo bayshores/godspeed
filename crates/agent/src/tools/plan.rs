@@ -3,7 +3,9 @@
 //! tags, never declared.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use gs_core::session::plan::plan_running_now;
 use gs_core::session::plan_tree::create_tree;
 use gs_json::{Json, json, stringify};
 
@@ -12,11 +14,23 @@ use super::mermaid_plan::parse_mermaid_plan;
 use super::ports::ChatPort;
 use gs_core::session::schema::{object, string_min};
 
-/// What the plan-reading tools close over: the lesson and its storage.
+/// What the plan-reading tools close over: the chat, its storage, and whether this turn wrote a plan.
 #[derive(Clone)]
 pub struct PlanContext {
 	pub chat_id: String,
 	pub chat_store: Arc<dyn ChatPort>,
+	pub wrote_plan: Arc<AtomicBool>,
+}
+
+impl PlanContext {
+	pub fn new(chat_id: String, chat_store: Arc<dyn ChatPort>) -> Self {
+		Self { chat_id, chat_store, wrote_plan: Arc::new(AtomicBool::new(false)) }
+	}
+}
+
+/// Whether a study plan is currently active in this chat (written in this turn or stored on the record).
+pub(crate) fn plan_is_running(ctx: &PlanContext) -> bool {
+	ctx.wrote_plan.load(Ordering::SeqCst) || ctx.chat_store.get_chat(&ctx.chat_id).is_some_and(|r| plan_running_now(&r))
 }
 
 /// Rides plan_init's slim result: the moment the ids become load-bearing.
@@ -58,6 +72,7 @@ pub(crate) fn plan_init_tool(ctx: &PlanContext) -> FnTool {
 				Err(message) => return Ok(json!({ "ok": false, "error": message })),
 			};
 			ctx.chat_store.save_tree(&ctx.chat_id, &tree)?;
+			ctx.wrote_plan.store(true, Ordering::SeqCst);
 			let node_ids: Vec<Json> = tree["nodes"].items().iter().map(|n| n["id"].clone()).collect();
 			let text = stringify(&json!({ "ok": true, "nodeIds": node_ids, "reminder": PLAN_NODE_IDS_REMINDER }));
 			Ok(json!({ "text": text, "details": { "ok": true, "tree": tree } }))
