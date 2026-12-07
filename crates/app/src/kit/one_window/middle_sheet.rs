@@ -8,6 +8,8 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
+use super::chats_rail::all_chats_key;
+use super::files_column::PAGE as FILES_PAGE;
 use crate::derive::one_window::{ContinueHero, ContinueTarget, EarlierKind, EarlierRow};
 use crate::frame::{Frame, go_to};
 use crate::kit::ask::quick_check::quick_check_card;
@@ -328,7 +330,7 @@ pub(crate) struct EarlierSectionSpec<'a> {
 	pub(crate) frame: &'a Entity<Frame>,
 }
 
-/// Renders the `Earlier` sessions header + `"All N sessions"` plate button + session rows with
+/// Renders the `Earlier` sessions header + the shared `"All N chats"` button + session rows with
 /// `stepped_list` reveal when expanding and `glide` container height smoothing.
 pub(crate) fn earlier_section(spec: EarlierSectionSpec<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	if spec.rows.is_empty() && spec.total_sessions == 0 {
@@ -336,19 +338,7 @@ pub(crate) fn earlier_section(spec: EarlierSectionSpec<'_>, window: &mut Window,
 	}
 	let tokens = &cx.look().tokens;
 	let show_toggle = spec.total_sessions > spec.rows.len() || spec.expanded;
-	let toggle_btn = show_toggle.then(|| {
-		let label: SharedString = if spec.expanded {
-			"Show fewer".into()
-		} else {
-			format!("All {} sessions", spec.total_sessions).into()
-		};
-		let on_toggle = spec.on_toggle.clone();
-		Key::new(ctl(spec.page, "all-sessions"), KeyKind::OnRaised)
-			.small()
-			.px(px(12.))
-			.child(Words::new(label, Role::Key, tokens.text.one).named(spec.page, "all-sessions"))
-			.on_click(move |_, window, cx| on_toggle(window, cx))
-	});
+	let toggle_btn = show_toggle.then(|| all_chats_key(FILES_PAGE, (spec.total_sessions, spec.expanded), KeyKind::OnRaised, spec.on_toggle.clone(), cx));
 
 	let head = h_flex()
 		.w_full()

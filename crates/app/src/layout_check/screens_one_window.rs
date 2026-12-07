@@ -363,8 +363,7 @@ fn check_space_screens(now: i64) {
 			|cx, window, _| {
 				assert!(!shows(cx, window, ctl("progress", "quick-check")), "Quick check must hide when due_reviews == 0");
 				if dims.0 >= crate::kit::one_window::THREE_COL_AT || dims.0 < crate::kit::one_window::TWO_COL_AT {
-					let page = if dims.0 >= crate::kit::one_window::THREE_COL_AT { "ow-files" } else { "progress" };
-					assert!(shows(cx, window, ctl(page, "all-sessions")), "All N chats button must show");
+					assert!(shows(cx, window, ctl("ow-files", "all-sessions")), "All N chats button must show");
 				}
 				if dims.0 >= crate::kit::one_window::TWO_COL_AT {
 					assert!(shows(cx, window, ctl("head", "right-col")), "Right column toggle must show at >= 960 pt");

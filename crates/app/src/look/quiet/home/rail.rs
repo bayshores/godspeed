@@ -8,8 +8,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::PAGE;
-use crate::pages::Place;
+use super::{PAGE, open_chat, toggle_all_chats};
 use crate::kit::corner_room;
 use crate::kit::one_window::chats_rail::{ChatsRailSpec, chats_section, clear_chat_filter};
 use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
@@ -34,16 +33,6 @@ pub(crate) fn home_left_column(
 			cx.notify();
 		});
 	});
-	let frame = model.frame.clone();
-	let on_open_chat = Rc::new(move |chat_id: SharedString, _: &mut Window, cx: &mut App| frame.update(cx, |f, cx| f.go(Place::SavedLesson(chat_id), cx)));
-	let page_toggle = model.page.clone();
-	let on_toggle_all_chats = Rc::new(move |_: &mut Window, cx: &mut App| {
-		page_toggle.update(cx, |p, cx| {
-			p.earlier.toggle(cx);
-			cx.notify();
-		});
-	});
-
 	let chats = chats_section(
 		ChatsRailSpec {
 			page: PAGE,
@@ -57,8 +46,8 @@ pub(crate) fn home_left_column(
 			chat_filter_query: &model.chat_filter_query,
 			on_new_chat,
 			on_clear_chat_filter,
-			on_open_chat,
-			on_toggle_all_chats,
+			on_open_chat: open_chat(&model.frame),
+			on_toggle_all_chats: toggle_all_chats(&model.page),
 		},
 		window,
 		cx,

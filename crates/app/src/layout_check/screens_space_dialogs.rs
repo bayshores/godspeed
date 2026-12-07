@@ -69,8 +69,7 @@ fn check_progress_continue_and_more_menu() {
 			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "continue")).is_some()).unwrap(), "Continue button missing at {width}");
 			let has_inline_chats = width >= crate::kit::one_window::THREE_COL_AT || width < crate::kit::one_window::TWO_COL_AT;
 			if has_inline_chats {
-				let page = if width >= crate::kit::one_window::THREE_COL_AT { "ow-files" } else { "progress" };
-				assert!(cx.update_window(window, |_, window, _| window.try_find(ctl(page, "all-sessions")).is_some()).unwrap(), "All sessions button missing at {width}");
+				assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("ow-files", "all-sessions")).is_some()).unwrap(), "All chats button missing at {width}");
 			}
 			if !reduce_motion && width == 1500. {
 				headless::picture(&mut cx, window, "progress-continue-1500");
@@ -320,27 +319,10 @@ fn check_live_space_and_lesson_services() {
 	// A chat of a closed space is on no list: Home does not show it.
 	env.cx.update_window(env.window, |_, window, _| assert!(window.try_find(ctl("home", &format!("chat-{kept_id}"))).is_none(), "Home listed the chat of a closed space")).unwrap();
 
-	// Search sessions finds a chat of a closed space and opening it reopens its space: the space's
-	// tab is in the bar again and its rail lists the chat.
+	// Follow moving the learner to a chat of a closed space must not reopen it: only the learner's
+	// own actions do. That is checked below, once a reopen the learner asked for has gone through
+	// the same path and landed.
 	let window = env.window;
-	env.cx.update_window(window, |_, window, cx| window.press("secondary-shift-f", cx)).unwrap();
-	settle(&mut env.cx, window);
-	env.cx.update_window(window, |_, window, cx| window.input("rome", cx)).unwrap();
-	settle(&mut env.cx, window);
-	env.cx.update_window(window, |_, window, cx| window.press("enter", cx)).unwrap();
-	let opened = rome_chat_id.clone();
-	env.until("the closed space's chat to load", |cx, frame| {
-		cx.update(|cx| frame.read(cx).place() == Place::SavedLesson(opened.clone().into()) && frame.read(cx).lesson().read(cx).is_record_loaded())
-	});
-	let (tab, row) = (ctl("nav", &format!("space-{rome_id}")), ctl("ow-files", &format!("chat-{rome_chat_id}")));
-	env.until("the chat's space to reopen with its tab and rail", |cx, _| {
-		cx.update_window(window, |_, window, _| window.try_find(tab.clone()).is_some() && window.try_find(row.clone()).is_some()).unwrap()
-	});
-	assert_eq!(env.app.stores.spaces.get_space(rome_id.as_ref()).unwrap()["closed"].as_bool(), Some(false));
-	headless::picture(&mut env.cx, window, "closed-space-chat-from-search-1440");
-
-	// Follow moving the learner to a chat of a closed space leaves the space closed: only the
-	// learner's own actions reopen one.
 	let action = AgentActionRecord {
 		id: "act_latin".into(),
 		at: "2026-12-07T12:00:00Z".into(),
@@ -358,10 +340,29 @@ fn check_live_space_and_lesson_services() {
 	env.cx.update(|cx| env.frame.update(cx, |frame, cx| frame.follow_go(action, cx)));
 	let followed = latin_chat_id.clone();
 	env.until("Follow to open the chat of a closed space", |cx, frame| cx.update(|cx| frame.read(cx).place() == Place::SavedLesson(followed.clone().into())));
-	std::thread::sleep(Duration::from_millis(300));
+
+	// Search sessions finds a chat of a closed space and opening it reopens its space: the space's
+	// tab is in the bar again and its rail lists the chat.
+	env.cx.update_window(window, |_, window, cx| window.press("secondary-shift-f", cx)).unwrap();
 	settle(&mut env.cx, window);
+	env.cx.update_window(window, |_, window, cx| window.input("rome", cx)).unwrap();
+	settle(&mut env.cx, window);
+	env.cx.update_window(window, |_, window, cx| window.press("enter", cx)).unwrap();
+	let opened = rome_chat_id.clone();
+	env.until("the closed space's chat to load", |cx, frame| {
+		cx.update(|cx| frame.read(cx).place() == Place::SavedLesson(opened.clone().into()) && frame.read(cx).lesson().read(cx).is_record_loaded())
+	});
+	let (tab, row) = (ctl("nav", &format!("space-{rome_id}")), ctl("ow-files", &format!("chat-{rome_chat_id}")));
+	env.until("the chat's space to reopen with its tab and rail", |cx, _| {
+		cx.update_window(window, |_, window, _| window.try_find(tab.clone()).is_some() && window.try_find(row.clone()).is_some()).unwrap()
+	});
+	assert_eq!(env.app.stores.spaces.get_space(rome_id.as_ref()).unwrap()["closed"].as_bool(), Some(false));
+	headless::picture(&mut env.cx, window, "closed-space-chat-from-search-1440");
+	// The reopen the learner asked for has landed in the app's list; the one Follow did not ask for
+	// is still closed there and in the store.
 	assert_eq!(env.app.stores.spaces.get_space(latin_id.as_ref()).unwrap()["closed"].as_bool(), Some(true), "Follow reopened a space the learner had closed");
-	env.cx.update(|cx| env.frame.update(cx, |frame, cx| frame.go(Place::Home, cx)));
+	let still_closed = env.cx.update(|cx| env.frame.read(cx).feed().read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|space| space.id == latin_id && space.closed)));
+	assert!(still_closed, "the app's list shows the space Follow went to as open");
 
 	// Reopen closed space from "+ Add a space" menu -> navigates straight to its Progress.
 	click_in_sight(&mut env.cx, env.window, ctl("nav", "add-space"));

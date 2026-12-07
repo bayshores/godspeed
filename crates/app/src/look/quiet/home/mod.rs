@@ -9,18 +9,24 @@ mod middle;
 mod rail;
 mod right;
 
+use std::rc::Rc;
+
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
 pub(crate) use self::rail::home_left_column;
 pub(crate) use self::right::home_right_deadlines_body;
 use crate::kit::one_window::{ThreeColSpec, fits_three_columns, fits_two_columns, three_column_shell};
 use crate::kit::placeholder::{block, part};
+use crate::frame::Frame;
+use crate::kit::one_window::files_column::KeyCallback;
+use crate::kit::writing_row::OnPress;
 use crate::kit::{reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
-use crate::pages::home::HomeModel;
+use crate::pages::Place;
+use crate::pages::home::{HomeModel, HomePage};
 use crate::records::Read;
 
 pub(super) const PAGE: &str = "home";
@@ -93,4 +99,21 @@ pub(super) fn space_dot(color_index: Option<usize>, cx: &App) -> AnyElement {
 			.into_any_element(),
 		None => div().size(px(8.)).flex_none().rounded(px(4.)).bg(tokens.text.three).into_any_element(),
 	}
+}
+
+/// Opens a saved chat from either of Home's chat lists.
+pub(super) fn open_chat(frame: &Entity<Frame>) -> KeyCallback {
+	let frame = frame.clone();
+	Rc::new(move |chat_id: SharedString, _: &mut Window, cx: &mut App| frame.update(cx, |f, cx| f.go(Place::SavedLesson(chat_id), cx)))
+}
+
+/// Shows all of Home's chats, or fewer, from either of its chat lists.
+pub(super) fn toggle_all_chats(page: &Entity<HomePage>) -> OnPress {
+	let page = page.clone();
+	Rc::new(move |_: &mut Window, cx: &mut App| {
+		page.update(cx, |p, cx| {
+			p.earlier.toggle(cx);
+			cx.notify();
+		});
+	})
 }
