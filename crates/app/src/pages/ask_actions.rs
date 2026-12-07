@@ -160,17 +160,27 @@ impl AskPage {
 		let typed = self.writing.read(cx).text(cx).trim().to_owned();
 		let picks: Vec<Json> = self.facts.picks.iter().map(FactPick::to_json).collect();
 		let drafts = self.writing.update(cx, |box_, cx| box_.take_drafts(cx));
+		let space = self.new_chat_space_id(cx).map(SharedString::from);
 		if typed.is_empty() && picks.is_empty() && drafts.is_empty() {
+			if let Some((file_id, _)) = self.inline_file.clone()
+				&& let Some(frame) = self.frame.upgrade()
+			{
+				cx.defer(move |cx| {
+					frame.update(cx, |frame, cx| frame.start_files_lesson(space, vec![file_id.to_string()], None, cx));
+				});
+				cx.notify();
+			}
 			return;
 		}
 		let title = if typed.is_empty() && picks.is_empty() {
 			drafts.first().map(|d| d.attachment.name.clone()).unwrap_or_else(|| "Study session".to_owned())
+		} else if let Some((_, ref file_name)) = self.inline_file {
+			format!("{typed} (about {file_name})")
 		} else {
 			typed
 		};
 		let attachments = drafts.iter().map(|d| d.attachment.clone()).collect();
 		self.actions.pending_lesson_drafts = drafts;
-		let space = self.new_chat_space_id(cx).map(SharedString::from);
 		if let Some(frame) = self.frame.upgrade() {
 			cx.defer(move |cx| {
 				frame.update(cx, |frame, cx| frame.study_topic_with(space, title, picks, attachments, cx));

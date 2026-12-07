@@ -9,9 +9,11 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
+use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, point, px};
 
 use super::ask::AskModel;
+use super::cheat_sheet::CheatSheetModel;
+use super::files::FilesPage;
 use super::home::SpaceRef;
 use super::progress_parts::{note, now_of};
 use super::{EarlierState, Place};
@@ -25,7 +27,9 @@ use crate::frame::Frame;
 use crate::kit::deadlines::model::{MINUTES_RANGE, QUESTIONS_RANGE, clamp_step};
 use crate::kit::dialog::{Modal, Open};
 use crate::kit::one_window::right_column::RightGapData;
+use crate::look::moves::SwapMoves;
 use crate::motion::moment::Moment;
+use crate::motion::swap::{Drawn, Swap};
 use crate::records::Read;
 use crate::records::deadlines::{Deadline, Deadlines};
 use crate::records::deadlines_page::{create_space_mock_now, open_space_mock_id};
@@ -47,6 +51,21 @@ pub(crate) struct NewMockDialogView {
 	pub(crate) error: Option<SharedString>,
 }
 
+/// What is currently opened inline inside a Space's middle sheet (at most one at a time).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum MiddleInline {
+	#[default]
+	None,
+	File {
+		file_id: SharedString,
+		name: SharedString,
+	},
+	CheatSheet {
+		deadline_id: SharedString,
+		title: SharedString,
+	},
+}
+
 /// What the Space landing page keeps between frames, for the space it was last opened on.
 pub(crate) struct ProgressPage {
 	frame: WeakEntity<Frame>,
@@ -54,6 +73,9 @@ pub(crate) struct ProgressPage {
 	space: Option<SharedString>,
 	scroll: ScrollHandle,
 	side_scroll: ScrollHandle,
+	/// Active inline item inside the middle sheet (file or cheat sheet) with 110ms/160ms swap.
+	inline: Swap<MiddleInline>,
+	inline_scroll: ScrollHandle,
 	/// One Window left `Files` column open/collapsed (`Files ⌘B`).
 	pub(crate) files_col_open: bool,
 	/// One Window inline files filter bar (`⌘F`).
@@ -85,6 +107,8 @@ impl ProgressPage {
 			space: None,
 			scroll: ScrollHandle::new(),
 			side_scroll: ScrollHandle::new(),
+			inline: Swap::new(MiddleInline::None),
+			inline_scroll: ScrollHandle::new(),
 			files_col_open: true,
 			files_filter_open: false,
 			files_filter_input,
@@ -106,9 +130,40 @@ impl ProgressPage {
 			self.files_filter_query.clear();
 			self.files_collapsed.clear();
 			self.earlier.reset();
+			self.inline = Swap::new(MiddleInline::None);
+			self.inline_scroll.set_offset(point(px(0.), px(0.)));
 			self.mock_modal = None;
 			self._mock_check = Task::ready(());
 		}
+	}
+
+	/// Current inline item shown in Space's middle sheet (`None`, `File`, or `CheatSheet`).
+	pub(crate) fn inline_shown(&self) -> &MiddleInline {
+		self.inline.shown()
+	}
+
+	/// True when a file or cheat sheet is currently open inline in Space's middle sheet.
+	pub(crate) fn inline_open(&self) -> bool {
+		!matches!(self.inline.shown(), MiddleInline::None)
+	}
+
+	/// Swaps Space's middle sheet interior to `next` with the 110ms leave / 160ms arrive swap.
+	pub(crate) fn open_inline(&mut self, next: MiddleInline, cx: &mut Context<Self>) {
+		if self.inline.shown() != &next {
+			self.inline.swap_to(next, cx);
+			self.inline_scroll.set_offset(point(px(0.), px(0.)));
+			cx.notify();
+		}
+	}
+
+	/// Closes any inline file or cheat sheet, swapping Space's middle sheet back to its teacher view.
+	pub(crate) fn close_inline(&mut self, cx: &mut Context<Self>) {
+		self.open_inline(MiddleInline::None, cx);
+	}
+
+	/// Advances and samples the middle-sheet swap animation for this frame.
+	pub(crate) fn draw_inline_swap(&mut self, moves: SwapMoves, window: &mut Window, cx: &App) -> Drawn<MiddleInline> {
+		self.inline.drawn(moves, window, cx)
 	}
 
 	/// Toggles the Space left `Files` column (`Files ⌘B`).
@@ -317,6 +372,13 @@ pub(crate) struct ProgressModel {
 	pub(crate) has_folder_or_files: bool,
 	/// Shared composer model reused inside the middle sheet.
 	pub(crate) ask_model: Rc<AskModel>,
+	/// Shared `FilesPage` entity powering inline file previews inside the middle sheet.
+	pub(crate) files_page: Entity<FilesPage>,
+	/// Snapshot of `CheatSheetModel` when a cheat sheet is open (or swapping out) inline.
+	pub(crate) cheat_sheet_model: Option<Rc<CheatSheetModel>>,
+	/// Active inline item inside the middle sheet (used for left/right column highlights).
+	pub(crate) inline_shown: MiddleInline,
+	pub(crate) inline_scroll: ScrollHandle,
 	/// Teacher question card at the top of the right column when a gap exists for this space.
 	pub(crate) right_gap: Option<RightGapData>,
 	pub(crate) files_col_open: bool,
@@ -384,8 +446,8 @@ impl ProgressModel {
 		feed: &Feed,
 		id: &SharedString,
 		now_ms: i64,
-		(frame, page): (Entity<Frame>, Entity<ProgressPage>),
-		ask_model: Rc<AskModel>,
+		(frame, page, files_page): (Entity<Frame>, Entity<ProgressPage>, Entity<FilesPage>),
+		(ask_model, cheat_sheet_model): (Rc<AskModel>, Option<Rc<CheatSheetModel>>),
 		right_gap: Option<RightGapData>,
 		cx: &App,
 	) -> ProgressModel {
@@ -422,6 +484,8 @@ impl ProgressModel {
 			error: m.error.clone(),
 		});
 		let (scroll, side_scroll) = (state.scroll.clone(), state.side_scroll.clone());
+		let inline_shown = state.inline.shown().clone();
+		let inline_scroll = state.inline_scroll.clone();
 		ProgressModel {
 			frame,
 			page,
@@ -432,6 +496,10 @@ impl ProgressModel {
 			shown,
 			has_folder_or_files,
 			ask_model,
+			files_page,
+			cheat_sheet_model,
+			inline_shown,
+			inline_scroll,
 			right_gap,
 			files_col_open: state.files_col_open,
 			files_filter_open: state.files_filter_open,

@@ -499,6 +499,19 @@ fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window:
 		px(16.)
 	};
 	let word_h = tokens.size.bar_word_h();
+	let on_space_click = {
+		let frame = parts.frame.clone();
+		let target = progress;
+		move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
+			frame.update(cx, |f, cx| {
+				if f.place() == target {
+					f.close_space_inline(cx);
+				} else {
+					f.go(target.clone(), cx);
+				}
+			});
+		}
+	};
 	let mut tab = Key::new(ctl("nav", &thing), KeyKind::Bar)
 		.h(word_h)
 		.px(pad_x)
@@ -510,7 +523,7 @@ fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window:
 		.child(sq)
 		.child(div().min_w_0().flex_shrink(1.).flex().child(name))
 		.children(work_tag)
-		.on_click(go_to(&parts.frame, progress, window));
+		.on_click(on_space_click);
 	if cfg.lit && cfg.has_marker {
 		tab = tab.slid(true);
 	} else if cfg.lit {

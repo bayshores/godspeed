@@ -204,6 +204,14 @@ impl AskPage {
 		if text.is_empty() && drafts.is_empty() {
 			return;
 		}
+		let text = if self.chat_id.is_none()
+			&& let Some((_, file_name)) = &self.inline_file
+			&& !text.is_empty()
+		{
+			format!("About {file_name}: {text}")
+		} else {
+			text
+		};
 		self.writing.update(cx, |box_, cx| box_.clear(cx));
 		self.persist_draft(cx);
 		self.send_message(text, drafts, cx);

@@ -165,7 +165,7 @@ fn prepare_ready(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &E
 	settle(cx, window);
 }
 
-fn prepare_running_text(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+pub(super) fn prepare_running_text(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
 	set_mock_fixture(cx, frame, base_view(MockState::Running), 0, Vec::new(), true);
 	settle(cx, window);
 }

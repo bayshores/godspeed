@@ -20,17 +20,6 @@ pub(crate) enum DayState {
 	Info,
 }
 
-impl DayState {
-	pub(crate) fn word(self) -> &'static str {
-		match self {
-			DayState::Ready => "read",
-			DayState::Reading => "being read",
-			DayState::Failed => "couldn't be read",
-			DayState::Info => "space info, no facts",
-		}
-	}
-}
-
 /// One space day (all files dated that day) or one undated file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MaterialDay {
@@ -265,7 +254,8 @@ pub(crate) fn deadline_material(
 }
 
 /// "3 days, 5 files, 1 still being read".
-pub(crate) fn material_summary(m: &DeadlineMaterial) -> String {
+#[cfg(test)]
+fn material_summary(m: &DeadlineMaterial) -> String {
 	let plural = |n: usize, one: &str| if n == 1 { format!("{n} {one}") } else { format!("{n} {one}s") };
 	let mut parts = Vec::new();
 	if m.day_count > 0 {

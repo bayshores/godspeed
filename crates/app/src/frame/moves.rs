@@ -136,10 +136,18 @@ impl Frame {
 			Place::Space { page: SpacePage::Files, .. } => self.files.update(cx, |files, _| files.leave()),
 			Place::Space { page: SpacePage::Deadlines, .. } => self.deadlines.update(cx, |deadlines, _| deadlines.leave()),
 			Place::Deadline(_) => self.deadline_detail.update(cx, |detail, _| detail.leave_detail()),
-			Place::Study(_) | Place::Home | Place::Space { page: SpacePage::Progress, .. }
-				if !matches!(next, Place::Study(_) | Place::Home | Place::Space { page: SpacePage::Progress, .. }) =>
-			{
-				self.ask_page.update(cx, crate::pages::ask::AskPage::leave_ask);
+			Place::Study(_) | Place::Home | Place::Space { page: SpacePage::Progress, .. } => {
+				if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
+					self.ask_page.update(cx, |ask, cx| ask.set_inline_file(None, cx));
+					if matches!(self.progress.read(cx).inline_shown(), crate::pages::progress::MiddleInline::CheatSheet { .. })
+						&& !matches!(next, Place::CheatSheet(_))
+					{
+						self.cheat_sheet.update(cx, |sheet, _| sheet.leave_sheet());
+					}
+				}
+				if !matches!(next, Place::Study(_) | Place::Home | Place::Space { page: SpacePage::Progress, .. }) {
+					self.ask_page.update(cx, crate::pages::ask::AskPage::leave_ask);
+				}
 			}
 			Place::Settings => self.settings.update(cx, crate::pages::settings::SettingsPage::leave_settings),
 			_ => {}
@@ -272,10 +280,9 @@ impl Frame {
 		self.graph.update(cx, |graph, cx| graph.pick_topic_when_ready(topic_id, cx));
 	}
 
-	/// Opens `space_id`'s Files tab and jumps straight to `file_id` once its files load.
+	/// Opens `file_id` inline inside `space_id`'s middle sheet (from left `Files`, Graph file chips, etc.).
 	pub(crate) fn open_space_file(&mut self, space_id: SharedString, file_id: SharedString, cx: &mut Context<Self>) {
-		self.go(Place::Space { id: space_id, page: SpacePage::Files }, cx);
-		self.files.update(cx, |files, cx| files.jump_to_file_when_ready(file_id, cx));
+		self.open_inline_file(space_id, file_id, cx);
 	}
 
 	/// A topic typed on Study (or tests): creates a real lesson through `gs_services` and opens it.

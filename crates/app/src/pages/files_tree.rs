@@ -60,6 +60,60 @@ impl FilesPage {
 		cx.notify();
 	}
 
+	/// Opens inline preview for a space file directly from One Window's left `Files` column or a
+	/// Graph file chip, reusing `FilesPage`'s preview loader and PDF page cache.
+	pub(crate) fn preview_space_file(&mut self, space_id: &SharedString, file_id: SharedString, cx: &mut Context<Self>) {
+		if self.space_id.as_ref() != Some(space_id) {
+			self.space_id = Some(space_id.clone());
+			self.preview_pdf_pages.clear();
+			self.preview_pdf_order.clear();
+		}
+		let target = PreviewTarget::FileId(file_id);
+		if self.preview_target.as_ref() == Some(&target) && self.preview.is_some() {
+			cx.notify();
+			return;
+		}
+		self.preview_md_raw = false;
+		self.preview_pdf_page = 1;
+		self.preview_pdf_error = None;
+		self._read_pdf_page = Task::ready(());
+		self.load_preview(target, cx);
+		cx.notify();
+	}
+
+	/// Retries the active file preview after a load error.
+	pub(crate) fn retry_preview(&mut self, cx: &mut Context<Self>) {
+		if let Some(target) = self.preview_target.clone() {
+			self.preview_pdf_error = None;
+			self.load_preview(target, cx);
+			cx.notify();
+		}
+	}
+
+	/// Seeds deterministic inline preview state for One Window Mac layout checks and screenshots.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn set_preview_fixture(
+		&mut self,
+		space_id: SharedString,
+		file_id: SharedString,
+		data: FilePreviewData,
+		pdf_page: usize,
+		pdf_pages: HashMap<(PreviewTarget, usize), Arc<[u8]>>,
+		cx: &mut Context<Self>,
+	) {
+		self.space_id = Some(space_id);
+		self.preview_md_view = match &data {
+			FilePreviewData::Markdown { text, .. } => Some(cx.new(|cx| TeacherText::new(text, None, cx))),
+			_ => None,
+		};
+		self.preview_target = Some(PreviewTarget::FileId(file_id));
+		self.preview = Some(Read::Ready(data));
+		self.preview_pdf_page = pdf_page.max(1);
+		self.preview_pdf_pages = pdf_pages;
+		self.preview_pdf_error = None;
+		cx.notify();
+	}
+
 	/// Restarts any preview or PDF page load that `FilesPage::leave` cancelled when returning to the same space.
 	pub(super) fn resume_preview(&mut self, cx: &mut Context<Self>) {
 		let Some(target) = self.preview_target.clone() else { return };

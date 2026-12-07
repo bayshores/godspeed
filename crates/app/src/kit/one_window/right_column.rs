@@ -7,6 +7,7 @@
 //! 4. `Made` section (cheat sheets, mocks, Obsidian/Notes — hidden when empty).
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, FontWeight, Hsla, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
@@ -42,6 +43,7 @@ pub(crate) struct MadeFooterAction {
 	pub(crate) thing: &'static str,
 	pub(crate) icon: IconName,
 	pub(crate) label: &'static str,
+	pub(crate) selected: bool,
 	pub(crate) on_click: OnPress,
 }
 
@@ -56,6 +58,8 @@ pub(crate) struct RightColumnSpec<'a> {
 	/// Pre-built `+ Add a deadline` tonal plate key (space-direct or multi-space menu).
 	pub(crate) add_deadline_btn: Option<AnyElement>,
 	pub(crate) made: &'a [MadeItem],
+	/// Currently opened inline cheat sheet's deadline key (lights its row in `Made`).
+	pub(crate) selected_sheet_id: Option<&'a str>,
 	/// Action rows placed at the foot of `Made` (whole-space `Take a mock` and `Cheat sheet`).
 	pub(crate) made_actions: Vec<MadeFooterAction>,
 	pub(crate) frame: &'a Entity<Frame>,
@@ -103,7 +107,7 @@ pub(crate) fn right_column(spec: RightColumnSpec<'_>, window: &mut Window, cx: &
 	let add_row = spec.add_deadline_btn.map(|btn| h_flex().w_full().child(btn));
 
 	let made_el = (!spec.made.is_empty() || !spec.made_actions.is_empty())
-		.then(|| made_section(spec.page, spec.made, spec.made_actions, spot, spec.frame, window, cx));
+		.then(|| made_section(spec.page, (spec.made, spec.selected_sheet_id, spec.made_actions), spot, spec.frame, window, cx));
 
 	let rest = has_below.then(|| {
 		v_flex()
@@ -331,15 +335,14 @@ fn later_deadline_row(
 
 fn made_section(
 	page: &'static str,
-	items: &[MadeItem],
-	actions: Vec<MadeFooterAction>,
+	(items, selected_sheet_id, actions): (&[MadeItem], Option<&str>, Vec<MadeFooterAction>),
 	spot: Hsla,
 	frame: &Entity<Frame>,
 	window: &mut Window,
 	cx: &App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let mut rows: Vec<AnyElement> = items.iter().map(|item| made_row(page, item, spot, frame, window, cx)).collect();
+	let mut rows: Vec<AnyElement> = items.iter().map(|item| made_row(page, item, selected_sheet_id, spot, frame, window, cx)).collect();
 	rows.extend(actions.into_iter().map(|action| made_footer_row(page, action, spot, cx)));
 	v_flex()
 		.id(reg(&format!("{page}:made")))
@@ -356,6 +359,7 @@ fn made_footer_row(page: &'static str, action: MadeFooterAction, spot: Hsla, cx:
 	let tokens = &cx.look().tokens;
 	let on_click = action.on_click;
 	Key::new(ctl(page, action.thing), KeyKind::Flat)
+		.selected(action.selected)
 		.row_accent(spot)
 		.w_full()
 		.min_w_0()
@@ -370,14 +374,24 @@ fn made_footer_row(page: &'static str, action: MadeFooterAction, spot: Hsla, cx:
 		.into_any_element()
 }
 
-fn made_row(page: &'static str, item: &MadeItem, spot: Hsla, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> AnyElement {
+fn made_row(
+	page: &'static str,
+	item: &MadeItem,
+	selected_sheet_id: Option<&str>,
+	spot: Hsla,
+	frame: &Entity<Frame>,
+	window: &mut Window,
+	cx: &App,
+) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let icon_name = match &item.kind {
 		MadeKind::CheatSheet { .. } => IconName::FileText,
 		MadeKind::Mock { .. } => IconName::CalendarClock,
 		MadeKind::Note { .. } => IconName::Pencil,
 	};
+	let selected = matches!(&item.kind, MadeKind::CheatSheet { deadline_id } if selected_sheet_id == Some(deadline_id.as_ref()));
 	let mut key = Key::new(ctl(page, &format!("made-{}", item.id)), KeyKind::Flat)
+		.selected(selected)
 		.row_accent(spot)
 		.w_full()
 		.min_w_0()
@@ -400,7 +414,10 @@ fn made_row(page: &'static str, item: &MadeItem, spot: Hsla, frame: &Entity<Fram
 
 	match &item.kind {
 		MadeKind::CheatSheet { deadline_id } => {
-			key = key.on_click(go_to(frame, Place::CheatSheet(deadline_id.clone()), window));
+			let f = frame.clone();
+			let dl = deadline_id.clone();
+			let title = item.title.clone();
+			key = key.on_click(move |_, _, cx| f.update(cx, |frame, cx| frame.open_cheat_sheet_inline(dl.clone(), Some(title.clone()), cx)));
 		}
 		MadeKind::Mock { space_id, mock_id } => {
 			key = key.on_click(go_to(frame, Place::Mock { space: space_id.clone(), mock: mock_id.clone() }, window));

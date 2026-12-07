@@ -29,7 +29,13 @@ impl Frame {
 			.on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|frame, _, _, cx| frame.back(cx)))
 			.on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|frame, _, _, cx| frame.forward(cx)))
 			.on_action(cx.listener(|frame, _: &OpenSettings, _, cx| frame.go(Place::Settings, cx)))
-			.on_action(cx.listener(|frame, _: &GoToGraph, _, cx| frame.go_space_page(SpacePage::Graph, cx)))
+			.on_action(cx.listener(|frame, _: &GoToGraph, _, cx| {
+				match frame.place.shown().clone() {
+					Place::Space { id, page: SpacePage::Graph } => frame.go(Place::Space { id, page: SpacePage::Progress }, cx),
+					Place::Graph => frame.go(Place::Home, cx),
+					_ => frame.go_space_page(SpacePage::Graph, cx),
+				}
+			}))
 			.on_action(cx.listener(|frame, _: &Study, _, cx| frame.go_study(cx)))
 			.on_action(cx.listener(|frame, _: &ToggleFileTree, _, cx| frame.toggle_file_tree(cx)))
 			.on_action(cx.listener(|frame, _: &SearchLessons, window, cx| frame.show_search(window, cx)))
@@ -81,48 +87,50 @@ impl Frame {
 			.on_action(cx.listener(|frame, _: &Back, _, cx| frame.back(cx)))
 			.on_action(cx.listener(|frame, _: &Forward, _, cx| frame.forward(cx)))
 			.on_action(cx.listener(|frame, _: &Dismiss, window, cx| frame.dismiss(window, cx)))
-			.on_key_down(cx.listener(|frame, event: &gpui_kit::KeyDownEvent, window, cx| {
-				if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
-					return;
-				}
-				if frame.in_lesson() && !frame.has_modal_other_than_enlarged(cx) && frame.lesson.update(cx, |page, cx| page.enlarged_key_down(event, cx)) {
-					cx.stop_propagation();
-					return;
-				}
-				if frame.has_open_modal(cx) {
-					return;
-				}
-				if frame.in_graph() {
-					let measured = frame.page_bounds.get().size;
-					let room = if f32::from(measured.width) > 0. && f32::from(measured.height) > 0. {
-						(f32::from(measured.width), f32::from(measured.height))
-					} else {
-						let size = window.viewport_size();
-						(f32::from(size.width), f32::from(size.height))
-					};
-					if frame.graph.update(cx, |graph, cx| graph.zoom_key_down(event, room, cx)) {
-						cx.stop_propagation();
-					}
-					return;
-				}
-				if !frame.in_lesson() {
-					return;
-				}
-				let Some(input) = crate::kit::lesson::choices::parse_choice_key(event) else {
-					return;
-				};
-				if !matches!(input, crate::kit::lesson::choices::ChoiceKeyInput::Tab)
-					&& frame.lesson.update(cx, |page, cx| page.handle_choice_key(input, false, window, cx))
-				{
-					cx.stop_propagation();
-					return;
-				}
-				// Enter on the page itself, not on a focused key, presses the writing row's next key.
-				let on_page = window.focused(cx).is_none_or(|focused| focused == frame.focus);
-				if on_page && matches!(input, crate::kit::lesson::choices::ChoiceKeyInput::Enter) && frame.lesson.update(cx, crate::pages::lesson::LessonPage::enter_away) {
-					cx.stop_propagation();
-				}
-			}))
+			.on_key_down(cx.listener(Self::on_frame_key_down))
+	}
+
+	fn on_frame_key_down(&mut self, event: &gpui_kit::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+		if window.context_stack().iter().any(|context| context.contains("Input") || context.contains("TimeField")) {
+			return;
+		}
+		if self.in_lesson() && !self.has_modal_other_than_enlarged(cx) && self.lesson.update(cx, |page, cx| page.enlarged_key_down(event, cx)) {
+			cx.stop_propagation();
+			return;
+		}
+		if self.has_open_modal(cx) {
+			return;
+		}
+		if self.in_graph() {
+			let measured = self.page_bounds.get().size;
+			let room = if f32::from(measured.width) > 0. && f32::from(measured.height) > 0. {
+				(f32::from(measured.width), f32::from(measured.height))
+			} else {
+				let size = window.viewport_size();
+				(f32::from(size.width), f32::from(size.height))
+			};
+			if self.graph.update(cx, |graph, cx| graph.zoom_key_down(event, room, cx)) {
+				cx.stop_propagation();
+			}
+			return;
+		}
+		if !self.in_lesson() {
+			return;
+		}
+		let Some(input) = crate::kit::lesson::choices::parse_choice_key(event) else {
+			return;
+		};
+		if !matches!(input, crate::kit::lesson::choices::ChoiceKeyInput::Tab)
+			&& self.lesson.update(cx, |page, cx| page.handle_choice_key(input, false, window, cx))
+		{
+			cx.stop_propagation();
+			return;
+		}
+		// Enter on the page itself, not on a focused key, presses the writing row's next key.
+		let on_page = window.focused(cx).is_none_or(|focused| focused == self.focus);
+		if on_page && matches!(input, crate::kit::lesson::choices::ChoiceKeyInput::Enter) && self.lesson.update(cx, crate::pages::lesson::LessonPage::enter_away) {
+			cx.stop_propagation();
+		}
 	}
 
 	/// The space whose page is open, or else the one open last, as today's active space.
@@ -280,7 +288,9 @@ impl Frame {
 			self.lesson.update(cx, |lesson, cx| lesson.close_approval_steer(window, cx));
 			return;
 		}
-		if matches!(self.place.shown(), Place::CheatSheet(_)) && self.cheat_sheet.read(cx).is_steering_approval() {
+		let inline_sheet = matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. })
+			&& matches!(self.progress.read(cx).inline_shown(), crate::pages::progress::MiddleInline::CheatSheet { .. });
+		if (matches!(self.place.shown(), Place::CheatSheet(_)) || inline_sheet) && self.cheat_sheet.read(cx).is_steering_approval() {
 			self.cheat_sheet.update(cx, |sheet, cx| {
 				if sheet.approvals.close_steer(window, cx) {
 					cx.notify();
@@ -307,8 +317,12 @@ impl Frame {
 			});
 			return;
 		}
-		if matches!(self.place.shown(), Place::CheatSheet(_)) && self.cheat_sheet.read(cx).pointing {
+		if (matches!(self.place.shown(), Place::CheatSheet(_)) || inline_sheet) && self.cheat_sheet.read(cx).pointing {
 			self.cheat_sheet.update(cx, |sheet, cx| sheet.cancel_pointing(cx));
+			return;
+		}
+		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) && self.progress.read(cx).inline_open() {
+			self.close_space_inline(cx);
 			return;
 		}
 		self.dismiss_active_place(window, cx);

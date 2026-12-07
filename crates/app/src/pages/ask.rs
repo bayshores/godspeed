@@ -89,6 +89,8 @@ pub(crate) struct AskPage {
 	/// The space picked for a new session, `Some(None)` for "No space"; None follows the space
 	/// whose page was open last.
 	pub(crate) space: Option<Option<SharedString>>,
+	/// Space file currently open inline in Space's middle sheet (`(file_id, file_name)`), if any.
+	pub(super) inline_file: Option<(SharedString, SharedString)>,
 	pub(super) following: bool,
 	pub(super) _writing_sub: Subscription,
 	pub(super) _setup_sub: Subscription,
@@ -169,6 +171,7 @@ impl AskPage {
 			thread_scroll: ScrollHandle::new(),
 			chats_scroll: ScrollHandle::new(),
 			space: None,
+			inline_file: None,
 			following: true,
 			_writing_sub,
 			_setup_sub,
@@ -220,6 +223,7 @@ impl AskPage {
 			self.reload_facts(resolved_space.clone(), cx);
 			self.reload_quick_check(resolved_space, cx);
 		} else {
+			self.inline_file = None;
 			self.facts.picker = None;
 			self.quick_check.open = false;
 		}
@@ -273,6 +277,7 @@ impl AskPage {
 	/// Sessions rail stays open, in which case `ChatsChanged`/turn events keep updating the list).
 	pub(crate) fn leave_ask(&mut self, cx: &mut Context<Self>) {
 		self.active = false;
+		self.inline_file = None;
 		self.facts.picker = None;
 		self.setup.update(cx, |s, cx| s.set_active(false, cx));
 		self.sync_event_watch(cx);
@@ -421,9 +426,23 @@ impl AskPage {
 		cx.notify();
 	}
 
+	/// Sets or clears the space file currently open inline in Space's middle sheet so the pinned
+	/// composer prompts `"A question about this file"` and attaches the file on Ask / Study.
+	pub(crate) fn set_inline_file(&mut self, file: Option<(SharedString, SharedString)>, cx: &mut Context<Self>) {
+		if self.inline_file != file {
+			self.inline_file = file;
+			self.sync_writing_box(cx);
+			cx.notify();
+		}
+	}
+
 	pub(super) fn sync_writing_box(&self, cx: &mut Context<Self>) {
 		let attach_allowed = !(self.running && self.chat_id.is_some());
-		let placeholder = if self.chat_id.is_none() { "A topic to study, or a quick question" } else { "Ask anything" };
+		let placeholder = if self.chat_id.is_none() {
+			if self.inline_file.is_some() { "A question about this file" } else { "A topic to study, or a quick question" }
+		} else {
+			"Ask anything"
+		};
 		self.writing.update(cx, |box_, cx| box_.set_state(placeholder.into(), false, attach_allowed, cx));
 	}
 

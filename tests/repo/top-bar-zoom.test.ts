@@ -21,7 +21,7 @@ const BAR_FILES = new Set([
 
 /** Mixed files that also draw non-bar dialogs/cards: only these named functions draw in the top bar. */
 const BAR_FUNCTIONS = new Map<string, readonly string[]>([
-	["crates/app/src/look/quiet/mock.rs", ["mock_bar_crumb", "mock_bar_clock"]],
+	["crates/app/src/look/quiet/mock.rs", ["mock_bar_crumb", "mock_bar_actions"]],
 	["crates/app/src/kit/lesson/more.rs", ["lesson_more"]],
 ]);
 

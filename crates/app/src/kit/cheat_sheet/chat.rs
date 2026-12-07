@@ -58,7 +58,7 @@ pub(crate) fn panel_id() -> gpui_kit::ElementId {
 	reg_fills("cheat-sheet:panel", "a chat log fills its column")
 }
 
-const NEWER_NOTICE: &str = "A newer godspeed saved this cheat sheet. Update godspeed to change it.";
+pub(crate) const NEWER_NOTICE: &str = "A newer godspeed saved this cheat sheet. Update godspeed to change it.";
 
 /// Bare writing box shown inline inside the centered empty studio before anything is asked.
 pub(crate) fn bare_sheet_box(model: &CheatSheetModel, view: &SheetStudioView, cx: &mut App) -> AnyElement {

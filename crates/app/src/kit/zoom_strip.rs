@@ -25,23 +25,26 @@ pub(crate) struct ZoomStrip {
 	pub(crate) on_in: ZoomClick,
 }
 
-/// Renders a flat-bar `−`, `%`, `+` control group matching the look's `bar_key` height.
+/// Renders a `−`, `%`, `+` control group with tonal plate steppers matching the look's `bar_key` height.
 pub(crate) fn zoom_strip(spec: ZoomStrip, cx: &App) -> Div {
 	let tokens = &cx.look().tokens;
-	let key = |thing: &str, tip: &'static str| Key::new(ctl(spec.page, thing), KeyKind::Flat).h(tokens.size.bar_key).px(px(8.)).tip(tip);
-	let zoom_out = key("zoom-out", "Zoom out")
+	let plate = |thing: &str, tip: &'static str| Key::new(ctl(spec.page, thing), KeyKind::Plain).size(tokens.size.bar_key).justify_center().tip(tip);
+	let zoom_out = plate("zoom-out", "Zoom out")
 		.disabled(spec.disable_out)
-		.child(PixelIcon::new(PixelGlyph::Minus).color(tokens.text.two))
+		.child(PixelIcon::new(PixelGlyph::Minus).color(tokens.text.one))
 		.on_click(move |ev, w, cx| (spec.on_out)(ev, w, cx));
-	let zoom_pct = key("zoom-reset", "Zoom to 100%")
+	let zoom_pct = Key::new(ctl(spec.page, "zoom-reset"), KeyKind::Flat)
+		.h(tokens.size.bar_key)
+		.px(px(8.))
+		.tip("Zoom to 100%")
 		.disabled(spec.disable_reset)
 		.min_w(px(60.))
 		.justify_center()
 		.child(Words::new(zoom_label(spec.zoom), Role::Count, tokens.text.one).named(spec.page, "zoom-label"))
 		.on_click(move |ev, w, cx| (spec.on_reset)(ev, w, cx));
-	let zoom_in = key("zoom-in", "Zoom in")
+	let zoom_in = plate("zoom-in", "Zoom in")
 		.disabled(spec.disable_in)
-		.child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.two))
+		.child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.one))
 		.on_click(move |ev, w, cx| (spec.on_in)(ev, w, cx));
-	h_flex().items_center().gap(px(2.)).child(zoom_out).child(zoom_pct).child(zoom_in)
+	h_flex().items_center().gap(px(4.)).child(zoom_out).child(zoom_pct).child(zoom_in)
 }

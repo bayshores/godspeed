@@ -19,7 +19,7 @@ use super::reveal::{CHIP_GAP_MS, MOON_GAP_MS, PanelMotion, step_chip_opacity};
 use super::{PAGE, moon_element, moon_element_revealed, topic_mark};
 use crate::derive::graph::{answer_line, same_words, share_links, sure_miss_note, topic_count_line};
 use crate::kit::pencil::{PRINT_DURATION_MS, print_reveal_share};
-use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel::{self, SHEET_STEP};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::sheet::sheet;
@@ -111,71 +111,100 @@ pub(crate) fn topic_pane(
 	let files_shown = if model.links_expanded { linked_files.len() } else { linked_files.len().min(4) };
 	let files_chips = topic_files_group(linked_files, files_shown, (motion, started, needs_shown + leads_shown), model, window, cx);
 	let buildable_ids: Vec<SharedString> = linked_files.iter().filter(|f| f.can_build_facts).map(|f| f.file_id.clone()).collect();
+	let (close_key, action_row, note_err) = topic_pane_actions(model, data, topic, &buildable_ids, cx);
 	let tokens = &cx.look().tokens;
-
-	let close_page = model.page.clone();
-	let close_key = keys::icon(PAGE, "topic-close", PixelGlyph::Close, "Close", cx).on_click(move |_, _, cx| close_page.update(cx, |g, cx| g.close_panel(cx)));
-	let note_key = data.topic_notes.get(&topic.id).cloned().map(|path| {
-		let note_page = model.page.clone();
-		let obsidian = data.vault_obsidian;
-		let label = crate::kit::settings::open_label(obsidian, crate::kit::files_tab::model::file_browser_name());
-		keys::plain(PAGE, "topic-note-open", label, cx).on_click(move |_, _, cx| note_page.update(cx, |g, cx| g.open_topic_note(path.clone(), obsidian, cx)))
-	});
-	let note_err = model.source_error.clone().map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named(PAGE, "topic-note-err").wraps());
-	let build_key = (!buildable_ids.is_empty()).then(|| {
-		let build_page = model.page.clone();
-		let n = buildable_ids.len();
-		let label = if n == 1 { "Build facts".to_owned() } else { format!("Build facts ({n})") };
-		keys::quiet(PAGE, "topic-build-facts", label, cx).on_click(move |_, _, cx| build_page.update(cx, |g, cx| g.build_topic_files(buildable_ids.clone(), cx)))
-	});
-	let study_page = model.page.clone();
-	let tid = topic.id.to_string();
-	let study_key = keys::main(PAGE, "study-topic", "Study", cx).on_click(move |_, _, cx| study_page.update(cx, |g, cx| g.study_topic(tid.clone(), cx)));
-
-	let mut mid = v_flex()
+	let head_left = v_flex()
 		.flex_1()
 		.min_w_0()
-		.gap(px(10.))
+		.gap(px(6.))
 		.child(Words::new(topic.name.clone(), Role::Display, tokens.text.one).named(PAGE, "topic-name").wraps())
 		.child(Words::new(topic_count_line(facts.len(), topic), Role::Count, tokens.text.two).named(PAGE, "topic-score"));
 
+	let mut details = v_flex().w_full().min_w_0().gap(px(10.));
 	if !moons.is_empty() {
-		mid = mid.child(h_flex().ml(px(-6.)).flex_wrap().gap(px(6.)).children(moons));
+		details = details.child(h_flex().ml(px(-6.)).flex_wrap().gap(px(6.)).children(moons));
 	}
 	if let Some(note) = sure_miss_note(topic) {
-		mid = mid.child(Words::new(note, Role::Ui, tokens.text.two).named(PAGE, "topic-sure-miss").wraps());
+		details = details.child(Words::new(note, Role::Ui, tokens.text.two).named(PAGE, "topic-sure-miss").wraps());
 	}
 	if needs_chips.is_some() || leads_chips.is_some() {
-		mid = mid.child(h_flex().flex_wrap().gap_x(px(20.)).gap_y(px(8.)).children(needs_chips).children(leads_chips));
+		details = details.child(h_flex().flex_wrap().gap_x(px(20.)).gap_y(px(8.)).children(needs_chips).children(leads_chips));
 	}
 	if let Some(files_row) = files_chips {
-		mid = mid.child(files_row);
+		details = details.child(files_row);
 	}
-
-	let actions = v_flex()
-		.items_end()
-		.gap(px(8.))
-		.children(note_err)
-		.child(h_flex().flex_wrap().items_center().gap(px(8.)).children(note_key).children(build_key).child(study_key));
 
 	let inner = if stacked {
 		v_flex()
 			.w_full()
 			.gap(px(12.))
-			.child(h_flex().w_full().items_start().gap(px(8.)).child(mid).child(close_key))
-			.child(h_flex().w_full().justify_end().child(actions))
+			.child(h_flex().w_full().items_start().gap(px(8.)).child(head_left).child(close_key))
+			.child(details)
+			.child(v_flex().w_full().items_end().gap(px(8.)).children(note_err).child(action_row))
 			.into_any_element()
 	} else {
-		h_flex()
+		v_flex()
 			.w_full()
-			.items_stretch()
-			.gap(px(24.))
-			.child(mid)
-			.child(v_flex().flex_none().items_end().justify_between().gap(px(12.)).child(close_key).child(actions))
+			.gap(px(10.))
+			.child(
+				h_flex()
+					.w_full()
+					.items_start()
+					.justify_between()
+					.gap(px(16.))
+					.child(head_left)
+					.child(v_flex().flex_none().items_end().gap(px(6.)).child(h_flex().items_center().gap(px(8.)).child(action_row).child(close_key)).children(note_err)),
+			)
+			.child(details)
 			.into_any_element()
 	};
 
 	panel_card("topic-pane", alone, inner, cx)
+}
+
+fn topic_pane_actions(
+	model: &GraphModel,
+	data: &GraphData,
+	topic: &GraphTopicRecord,
+	buildable_ids: &[SharedString],
+	cx: &App,
+) -> (Key, gpui_kit::Div, Option<Words>) {
+	let tokens = &cx.look().tokens;
+	let close_page = model.page.clone();
+	let close_key = Key::new(ctl(PAGE, "topic-close"), KeyKind::OnRaised)
+		.size(tokens.size.key)
+		.justify_center()
+		.tip("Close")
+		.child(PixelIcon::new(PixelGlyph::Close).size(px(12.)).color(tokens.text.one))
+		.on_click(move |_, _, cx| close_page.update(cx, |g, cx| g.close_panel(cx)));
+	let note_key = data.topic_notes.get(&topic.id).cloned().map(|path| {
+		let note_page = model.page.clone();
+		let obsidian = data.vault_obsidian;
+		let label = crate::kit::settings::open_label(obsidian, crate::kit::files_tab::model::file_browser_name());
+		Key::new(ctl(PAGE, "topic-note-open"), KeyKind::OnRaised)
+			.h(tokens.size.key)
+			.px(px(14.))
+			.child(Words::new(label, Role::Key, tokens.text.one).named(PAGE, "topic-note-open"))
+			.on_click(move |_, _, cx| note_page.update(cx, |g, cx| g.open_topic_note(path.clone(), obsidian, cx)))
+	});
+	let note_err = model.source_error.clone().map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named(PAGE, "topic-note-err").wraps());
+	let build_key = (!buildable_ids.is_empty()).then(|| {
+		let build_page = model.page.clone();
+		let ids = buildable_ids.to_vec();
+		let n = ids.len();
+		let label = if n == 1 { "Build facts".to_owned() } else { format!("Build facts ({n})") };
+		Key::new(ctl(PAGE, "topic-build-facts"), KeyKind::OnRaised)
+			.h(tokens.size.key)
+			.px(px(14.))
+			.child(Words::new(label, Role::Key, tokens.text.one).named(PAGE, "topic-build-facts"))
+			.on_click(move |_, _, cx| build_page.update(cx, |g, cx| g.build_topic_files(ids.clone(), cx)))
+	});
+	let study_page = model.page.clone();
+	let tid = topic.id.to_string();
+	let study_key = graph_study_key("study-topic", model.space_color, cx)
+		.on_click(move |_, _, cx| study_page.update(cx, |g, cx| g.study_topic(tid.clone(), cx)));
+	let action_row = h_flex().flex_none().flex_wrap().items_center().gap(px(8.)).children(note_key).children(build_key).child(study_key);
+	(close_key, action_row, note_err)
 }
 
 /// Renders the docked Fact detail slip for `fact`, with optional `.lh-folder-tab` back to `topic`.
@@ -225,21 +254,27 @@ pub(crate) fn fact_pane(
 
 	let del_page = model.page.clone();
 	let del_node = (fact.id.to_string(), fact.name.to_string());
-	let delete_key = Key::new(ctl(PAGE, "delete-fact"), KeyKind::Flat)
-		.h(tokens.size.bar_key)
-		.px(px(10.))
+	let delete_key = Key::new(ctl(PAGE, "delete-fact"), KeyKind::OnRaised)
+		.h(tokens.size.key)
+		.px(px(12.))
 		.gap(px(6.))
 		.tip("Delete fact")
 		.child(Icon::new(IconName::Trash).size(px(13.)).text_color(tokens.text.two))
-		.child(Words::new("Delete", Role::Ui, tokens.text.two).named(PAGE, "delete-fact-label"))
+		.child(Words::new("Delete", Role::Key, tokens.text.one).named(PAGE, "delete-fact-label"))
 		.on_click(move |_, window, cx| del_page.update(cx, |g, cx| g.ask_delete_nodes(vec![del_node.clone()], window, cx)));
 
 	let study_page = model.page.clone();
 	let (fid, fname, fstmt) = (fact.id.to_string(), fact.name.to_string(), fact.statement.to_string());
-	let study_key = keys::main(PAGE, "study-fact", "Study", cx).on_click(move |_, _, cx| study_page.update(cx, |g, cx| g.study_fact(fid.clone(), fname.clone(), fstmt.clone(), cx)));
+	let study_key = graph_study_key("study-fact", model.space_color, cx)
+		.on_click(move |_, _, cx| study_page.update(cx, |g, cx| g.study_fact(fid.clone(), fname.clone(), fstmt.clone(), cx)));
 
 	let close_page = model.page.clone();
-	let close_key = keys::icon(PAGE, "close-fact", PixelGlyph::Close, "Close", cx).on_click(move |_, _, cx| close_page.update(cx, |g, cx| g.close_panel(cx)));
+	let close_key = Key::new(ctl(PAGE, "close-fact"), KeyKind::OnRaised)
+		.size(tokens.size.key)
+		.justify_center()
+		.tip("Close")
+		.child(PixelIcon::new(PixelGlyph::Close).size(px(12.)).color(tokens.text.one))
+		.on_click(move |_, _, cx| close_page.update(cx, |g, cx| g.close_panel(cx)));
 
 	let actions = v_flex().items_end().gap(px(8.)).children(source_key).children(source_err).child(h_flex().items_center().gap(px(8.)).child(delete_key).child(study_key));
 
@@ -291,6 +326,25 @@ pub(crate) fn fact_pane(
 	});
 
 	v_flex().w_full().children(tab).child(panel_card("fact-pane", alone, inner, cx)).into_any_element()
+}
+
+fn graph_study_key(thing: &str, space_color: Option<usize>, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	if let Some(idx) = space_color {
+		let fill = tokens.spaces[idx % tokens.spaces.len()].fill;
+		Key::new(ctl(PAGE, thing), KeyKind::Main)
+			.fill(fill)
+			.aria_label("Study")
+			.h(tokens.size.key)
+			.px(px(20.))
+			.child(Words::new("Study", Role::MainKey, tokens.text.on_space).named(PAGE, thing))
+	} else {
+		Key::new(ctl(PAGE, thing), KeyKind::OnRaised)
+			.aria_label("Study")
+			.h(tokens.size.key)
+			.px(px(20.))
+			.child(Words::new("Study", Role::Key, tokens.text.one).named(PAGE, thing))
+	}
 }
 
 fn panel_card(name: &str, alone: bool, inner: AnyElement, cx: &App) -> AnyElement {

@@ -188,11 +188,12 @@ fn space_tab_offset(page: SpacePage) -> usize {
 	}
 }
 
-/// Depth of `place` in the sheet stack (0 for top-bar pages, 1 for Deadline, 2 for Lesson/Mock/CheatSheet).
+/// Depth of `place` in the sheet stack (0 for top-bar pages, 1 for whole-window sheets Graph and
+/// Deadline, 2 for Lesson/Mock/CheatSheet).
 pub(crate) fn place_depth(place: &Place) -> u8 {
 	match place {
 		Place::SavedLesson(_) | Place::Mock { .. } | Place::CheatSheet(_) => 2,
-		Place::Deadline(_) => 1,
+		Place::Deadline(_) | Place::Space { page: SpacePage::Graph, .. } | Place::Graph => 1,
 		_ => 0,
 	}
 }
@@ -364,6 +365,7 @@ mod tests {
 		let spc_a_files = coord(&Place::Space { id: "spc_a".into(), page: SpacePage::Files }, Some("spc_a"));
 		let spc_b_prog = coord(&Place::Space { id: "spc_b".into(), page: SpacePage::Progress }, Some("spc_b"));
 		let settings = coord(&Place::Settings, None);
+		let graph = coord(&Place::Space { id: "spc_a".into(), page: SpacePage::Graph }, Some("spc_a"));
 		let deadline = coord(&Place::Deadline("dl_1".into()), Some("spc_a"));
 		let lesson = coord(&Place::SavedLesson("chat_1".into()), Some("spc_a"));
 
@@ -377,6 +379,8 @@ mod tests {
 		assert_eq!(way_between(&spc_a_files, &spc_b_prog), Some(TravelWay::Right));
 		assert_eq!(way_between(&spc_b_prog, &settings), Some(TravelWay::Right));
 		assert_eq!(way_between(&settings, &home), Some(TravelWay::Left));
+		assert_eq!(way_between(&spc_a_prog, &graph), Some(TravelWay::Up));
+		assert_eq!(way_between(&graph, &spc_a_prog), Some(TravelWay::Down));
 		assert_eq!(way_between(&spc_a_prog, &deadline), Some(TravelWay::Up));
 		assert_eq!(way_between(&study_new, &lesson), Some(TravelWay::Up));
 		assert_eq!(way_between(&deadline, &lesson), Some(TravelWay::Up));

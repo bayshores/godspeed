@@ -237,7 +237,7 @@ impl CheatSheetPage {
 	/// Reveals the current sheet PDF in the OS file manager (`Show in Finder`).
 	pub(crate) fn reveal_current(&mut self, cx: &mut Context<Self>) {
 		let Some(view) = self.view.ready() else { return };
-		let Some(current) = view.current() else { return };
+		let Some(current) = self.active_version() else { return };
 		let Some(app) = self.app.clone() else { return };
 		let (sp, dl, expected_dl, n) = (view.space_id.to_string(), view.deadline_id.to_string(), self.deadline_id.clone(), current.n);
 		self.action_error = None;
@@ -266,7 +266,7 @@ impl CheatSheetPage {
 			return;
 		}
 		let Some(view) = self.view.ready() else { return };
-		let Some(current) = view.current() else { return };
+		let Some(current) = self.active_version() else { return };
 		let Some(app) = self.app.clone() else { return };
 		let (sp, dl, expected_dl, n) = (view.space_id.to_string(), view.deadline_id.to_string(), self.deadline_id.clone(), current.n);
 		let window_handle = window.window_handle();

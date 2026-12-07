@@ -17,7 +17,6 @@ use crate::kit::deadlines::material::{DeadlineMaterial, deadline_material};
 use crate::kit::deadlines::model::{MINUTES_RANGE, QUESTIONS_RANGE, clamp_step};
 use crate::pages::deadline_dialog_state::{DeadlineDialogInit, DeadlineDialogState};
 use crate::pages::{Place, SpacePage};
-use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::deadlines_page::{
 	DeadlineDetailData, create_mock_now, delete_mock_now, read_deadline_detail, request_deadline_now, update_deadline_now,
@@ -42,7 +41,6 @@ pub(crate) struct DeadlineDetailPage {
 	pub(crate) record: Read<Option<Rc<DeadlineDetailData>>>,
 	data_version: u64,
 	material_cache: RefCell<Option<(u64, Rc<DeadlineMaterial>)>>,
-	pub(crate) about_md_view: Option<Entity<TeacherText>>,
 	pub(crate) show_left_out: bool,
 	pub(crate) saving: bool,
 	pub(crate) save_error: Option<SharedString>,
@@ -84,7 +82,6 @@ impl DeadlineDetailPage {
 			record: Read::Waiting { since: cx.background_executor().now() },
 			data_version: 0,
 			material_cache: RefCell::new(None),
-			about_md_view: None,
 			show_left_out: false,
 			saving: false,
 			save_error: None,
@@ -118,7 +115,6 @@ impl DeadlineDetailPage {
 			return;
 		}
 		self.deadline_id = Some(deadline_id.clone());
-		self.about_md_view = None;
 		self.show_left_out = false;
 		self.saving = false;
 		self.save_error = None;
@@ -155,7 +151,6 @@ impl DeadlineDetailPage {
 			}
 			match result.and_then(|r| r) {
 				Ok(data) => {
-					page.about_md_view = data.as_ref().and_then(|d| d.about.as_ref()).map(|about| cx.new(|cx| TeacherText::new(&about.text, None, cx)));
 					page.record = Read::Ready(data.map(Rc::new));
 				}
 				Err(why) => {
@@ -455,7 +450,6 @@ impl DeadlineDetailPage {
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn set_fixture(&mut self, data: DeadlineDetailData, cx: &mut Context<Self>) {
 		self.deadline_id = Some(data.deadline.id.clone());
-		self.about_md_view = data.about.as_ref().map(|about| cx.new(|cx| TeacherText::new(&about.text, None, cx)));
 		self.record = Read::Ready(Some(Rc::new(data)));
 		self.data_version = self.data_version.wrapping_add(1);
 		self.show_left_out = false;

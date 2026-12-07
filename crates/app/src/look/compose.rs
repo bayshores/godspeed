@@ -81,8 +81,6 @@ impl Room {
 pub(crate) struct DeadlineHead {
 	pub(crate) space: Option<Space>,
 	pub(crate) title: SharedString,
-	pub(crate) is_interview: bool,
-	pub(crate) deadline_id: SharedString,
 	pub(crate) detail: Entity<DeadlineDetailPage>,
 }
 

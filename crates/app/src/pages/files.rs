@@ -67,7 +67,6 @@ pub(crate) struct FilesPage {
 	pub(crate) show_all_new: bool,
 	pub(crate) show_all_recent: bool,
 	pub(crate) highlighted_file: Option<SharedString>,
-	pub(super) pending_jump_file: Option<SharedString>,
 	pub(crate) picking: bool,
 	pub(crate) picked: Vec<SharedString>,
 	pub(crate) study_error: Option<SharedString>,
@@ -142,7 +141,6 @@ impl FilesPage {
 			show_all_new: false,
 			show_all_recent: false,
 			highlighted_file: None,
-			pending_jump_file: None,
 			picking: false,
 			picked: Vec::new(),
 			study_error: None,
@@ -200,7 +198,6 @@ impl FilesPage {
 		self.show_all_new = false;
 		self.highlighted_file = None;
 		self._highlight = Task::ready(());
-		self.pending_jump_file = None;
 		self.picking = false;
 		self.picked.clear();
 		self.study_error = None;
@@ -249,25 +246,18 @@ impl FilesPage {
 			if page.space_id.as_ref() != Some(&space_id) {
 				return;
 			}
-			let ready = match result.and_then(|r| r) {
+			match result.and_then(|r| r) {
 				Ok(data) => {
 					page.read_kept(&space_id, cx);
 					page.prune_picks(&data.files);
 					page.record = Read::Ready(Rc::new(data));
-					true
 				}
 				Err(why) => {
 					eprintln!("[files] couldn't load space files for {space_id}: {why}");
 					page.record = Read::Failed(why);
-					false
 				}
-			};
-			page.record_version = page.record_version.wrapping_add(1);
-			if ready && (page.view_mode != FilesViewMode::Folders || page.tree.ready().is_some())
-				&& let Some(target_id) = page.pending_jump_file.take()
-			{
-				page.jump_to_file(target_id, cx);
 			}
+			page.record_version = page.record_version.wrapping_add(1);
 			cx.notify();
 		});
 	}
@@ -279,24 +269,17 @@ impl FilesPage {
 			if page.space_id.as_ref() != Some(&space_id) {
 				return;
 			}
-			let ready = match result.and_then(|r| r) {
+			match result.and_then(|r| r) {
 				Ok(tree) => {
 					page.browse.read_kept(&page.frame, &space_id, cx);
 					page.tree = Read::Ready(Rc::new(tree));
-					true
 				}
 				Err(why) => {
 					eprintln!("[files] couldn't load folder tree for {space_id}: {why}");
 					page.tree = Read::Failed(why);
-					false
 				}
-			};
-			page.tree_version = page.tree_version.wrapping_add(1);
-			if ready && page.view_mode == FilesViewMode::Folders
-				&& let Some(target_id) = page.pending_jump_file.take()
-			{
-				page.jump_to_file(target_id, cx);
 			}
+			page.tree_version = page.tree_version.wrapping_add(1);
 			cx.notify();
 		});
 	}

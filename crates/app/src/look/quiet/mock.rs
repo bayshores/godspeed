@@ -67,26 +67,67 @@ pub(super) fn mock_bar_crumb(
 	h_flex().min_w_0().items_center().gap(px(4.)).children(crumb).child(div().min_w_0().child(title)).into_any_element()
 }
 
-/// Mock exam countdown clock shown in the Top Bar's right-side actions slot while timed mock runs.
-pub(super) fn mock_bar_clock(page: &Entity<MockPage>, cx: &App) -> Option<AnyElement> {
-	let (clock_left, is_running) = {
-		let state = page.read(cx);
-		(state.clock_left, state.view.ready().is_some_and(|v| v.mock.state == MockState::Running))
+/// Mock exam Top Bar actions: live `<MM:SS> left` clock (when timed), flat bar `Pause`/`Resume`,
+/// and flat bar `End mock` while running or paused.
+pub(super) fn mock_bar_actions(page: &Entity<MockPage>, cx: &App) -> Option<AnyElement> {
+	let (clock_left, state, timed, busy) = {
+		let s = page.read(cx);
+		let ready = s.view.ready();
+		(s.clock_left, ready.map(|v| v.mock.state), ready.is_some_and(|v| v.mock.format_minutes.is_some()), s.action_busy)
 	};
-	let secs = clock_left?;
+	let is_running = state == Some(MockState::Running);
+	let is_paused = state == Some(MockState::Paused);
+	if clock_left.is_none() && !is_running && !is_paused {
+		return None;
+	}
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
-	let color = if is_running && secs < 300 { bar.soon } else { bar.ink };
-	Some(
+	let word_h = tokens.size.bar_word_h();
+
+	let clock_el = clock_left.map(|secs| {
+		let color = if is_running && secs < 300 { bar.soon } else { bar.ink };
 		div()
 			.flex_none()
-			.h(tokens.size.bar_word_h())
+			.h(word_h)
 			.px(px(10.))
 			.flex()
 			.items_center()
 			.child(Words::new(format!("{} left", clock_text(secs)), Role::Count, color).fixed().named("head", "mock-clock"))
-			.into_any_element(),
-	)
+	});
+
+	let pause_el = (timed && (is_running || is_paused)).then(|| {
+		let pause_page = page.clone();
+		let thing = if is_paused { "resume-bar" } else { "pause" };
+		let label = if is_paused { "Resume" } else { "Pause" };
+		let mut key = Key::new(ctl("mock", thing), KeyKind::Bar)
+			.h(word_h)
+			.px(px(10.))
+			.corner(px(0.))
+			.child(Words::new(label, Role::Ui, bar.ink).fixed().named("mock", thing));
+		if busy {
+			key = key.disabled(true);
+		} else {
+			key = key.on_click(move |_, _, cx| pause_page.update(cx, MockPage::toggle_pause));
+		}
+		key
+	});
+
+	let end_el = (is_running || is_paused).then(|| {
+		let end_page = page.clone();
+		let mut key = Key::new(ctl("mock", "end"), KeyKind::Bar)
+			.h(word_h)
+			.px(px(10.))
+			.corner(px(0.))
+			.child(Words::new("End mock", Role::Ui, bar.ink).fixed().named("mock", "end"));
+		if busy {
+			key = key.disabled(true);
+		} else {
+			key = key.on_click(move |_, window, cx| end_page.update(cx, |m, cx| m.open_end_confirm(window, cx)));
+		}
+		key
+	});
+
+	Some(h_flex().flex_none().items_center().children(clock_el).children(pause_el).children(end_el).into_any_element())
 }
 
 /// Composes the Mock Exam page for `room`.

@@ -487,11 +487,11 @@ fn the_files_tab_is_marked_new_until_its_page_is_seen() {
 		}
 		data
 	};
-	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), with_found, Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph });
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), with_found, Place::Space { id: SPACE_ID.into(), page: SpacePage::Deadlines });
 	settle(&mut cx, window);
 	let new_mark = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:head:tab-files-new".into())).is_some()).unwrap();
 	assert!(new_mark(&mut cx), "the Files tab is not marked new for a file a scan just found");
-	for page in [SpacePage::Files, SpacePage::Graph] {
+	for page in [SpacePage::Files, SpacePage::Deadlines] {
 		cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: SPACE_ID.into(), page }, cx)));
 		settle(&mut cx, window);
 		assert!(!new_mark(&mut cx), "the Files tab is still marked new on {} after its page was seen", page.name());

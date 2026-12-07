@@ -65,8 +65,19 @@ fn every_key_of_the_full_space_page_goes_where_it_says() {
 			("deadline-dl_quiz4", Place::Deadline("dl_quiz4".into())),
 			("add-deadline", space(SpacePage::Deadlines)),
 			("quick-check", Place::Study(None)),
-			("cheat-sheet", Place::CheatSheet(gs_core::study::cheat_sheet::space_sheet_key(FULL).into())),
 		],
+	);
+	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
+	settle(&mut cx, window);
+	press(&mut cx, window, "cheat-sheet");
+	assert_eq!(place(&mut cx, &frame), space(SpacePage::Progress), "cheat-sheet on {FULL}'s Space landing must stay on Space");
+	assert!(
+		matches!(
+			cx.update(|cx| frame.read(cx).progress().read(cx).inline_shown().clone()),
+			crate::pages::progress::MiddleInline::CheatSheet { ref deadline_id, .. }
+				if deadline_id.as_ref() == gs_core::study::cheat_sheet::space_sheet_key(FULL)
+		),
+		"cheat-sheet on {FULL}'s Space landing did not open inline in the middle sheet"
 	);
 }
 

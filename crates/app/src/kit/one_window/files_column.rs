@@ -28,6 +28,7 @@ pub(crate) type KeyCallback = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 pub(crate) struct FilesColumnSpec<'a> {
 	pub(crate) space_color: usize,
 	pub(crate) view: &'a LeftFilesView,
+	pub(crate) selected_file_id: Option<&'a str>,
 	pub(crate) collapsed: &'a HashSet<SharedString>,
 	pub(crate) filter_open: bool,
 	pub(crate) filter_query: &'a str,
@@ -81,10 +82,11 @@ pub(crate) fn files_column(spec: FilesColumnSpec<'_>, window: &mut Window, cx: &
 	let mut rows: Vec<AnyElement> = Vec::new();
 	for group in &spec.view.groups {
 		let expanded = filtering || !spec.collapsed.contains(&group.key);
-		rows.push(group_section(group, expanded, spot, &spec.on_toggle_group, &spec.on_open_file, cx));
+		rows.push(group_section(group, expanded, spot, spec.selected_file_id, &spec.on_toggle_group, &spec.on_open_file, cx));
 	}
 	for file in &spec.view.root_files {
-		rows.push(file_row(file, spot, false, &spec.on_open_file, cx));
+		let selected = spec.selected_file_id == Some(file.id.as_ref());
+		rows.push(file_row(file, spot, false, selected, &spec.on_open_file, cx));
 	}
 
 	let empty_msg = (spec.view.is_empty() && filtering).then(|| {
@@ -161,6 +163,7 @@ fn group_section(
 	group: &LeftFileGroup,
 	expanded: bool,
 	spot: gpui_kit::Hsla,
+	selected_file_id: Option<&str>,
 	on_toggle: &KeyCallback,
 	on_open_file: &KeyCallback,
 	cx: &App,
@@ -181,7 +184,11 @@ fn group_section(
 		.on_click(move |_, window, cx| toggle(key.clone(), window, cx));
 
 	let children: Vec<AnyElement> = if expanded {
-		group.files.iter().map(|f| file_row(f, spot, true, on_open_file, cx)).collect()
+		group
+			.files
+			.iter()
+			.map(|f| file_row(f, spot, true, selected_file_id == Some(f.id.as_ref()), on_open_file, cx))
+			.collect()
 	} else {
 		Vec::new()
 	};
@@ -193,9 +200,12 @@ fn file_row(
 	file: &LeftFileRow,
 	spot: gpui_kit::Hsla,
 	indented: bool,
+	selected: bool,
 	on_open_file: &KeyCallback,
 	cx: &App,
 ) -> AnyElement {
+	use gpui_kit::base::Selectable as _;
+
 	let tokens = &cx.look().tokens;
 	let file_id = file.id.clone();
 	let open = on_open_file.clone();
@@ -212,6 +222,7 @@ fn file_row(
 	});
 
 	Key::new(ctl(PAGE, &format!("file-{}", file.id)), KeyKind::Flat)
+		.selected(selected)
 		.row_accent(spot)
 		.w_full()
 		.min_w_0()

@@ -1,7 +1,9 @@
-//! Quiet "Path" sheet and "Mocks" box on the Deadline detail page:
-//! day-by-day `plan_days` topic ramp, interview study-guide request, `Take a mock` / `Continue
-//! Mock N`, inline `MockBox` (Questions stepper, Time limit toggle, Minutes stepper, Write the
-//! mock), and mock list rows with inline `Remove it?` confirmation.
+//! One Window Deadline sections:
+//! - `what_to_study_section`: `"What to study, weakest first"` serif heading + clean topic rows
+//!   (mono planned day in spot ink, 8 px status square, topic title, muted right stats), plus
+//!   interview study-guide button when needed.
+//! - `mocks_panel`: inline `MockBox` (Questions stepper, Time limit toggle, Minutes stepper,
+//!   Pick A space-colored `Write the mock`) and taken mocks list with inline `Remove it?`.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -11,7 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::mocks::mock::MockState;
 use gs_core::spaces::deadline_requests::RequestKind;
-use gs_core::spaces::today_note::{clock_label, day_label};
+use gs_core::spaces::today_note::day_label;
 use gs_core::study::Tally;
 use gs_core::study::deadline_plan::plan_days;
 use gs_core::study::progress::{TopicStatus, topic_status};
@@ -19,16 +21,15 @@ use gs_json::Json;
 
 use super::material::DeadlineMaterial;
 use super::model::{
-	DETAIL_PAGE, MINUTES_RANGE, QUESTIONS_RANGE, StepRange, can_write_mock, kind_takes_mocks, mock_day_label, mock_row_line, open_mock, open_mock_label,
+	DETAIL_PAGE, MINUTES_RANGE, QUESTIONS_RANGE, StepRange, kind_takes_mocks, mock_day_label, mock_row_line, open_mock,
 };
 use crate::derive::progress::right_words;
 use crate::frame::{Frame, go_to};
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::marks::step_blocks;
 use crate::kit::meters::status_color;
-use crate::kit::sheet::sheet;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -37,7 +38,7 @@ use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::records::deadlines_page::{MockSummaryRecord, SpaceDeadlineRecord, TopicTallyRecord};
 use crate::records::progress::DeadlineProgress;
 
-/// Rendering inputs for `path_sheet`.
+/// Rendering inputs for `what_to_study_section` and `mocks_panel`.
 pub(crate) struct PathSpec<'a> {
 	pub(crate) frame: &'a Entity<Frame>,
 	pub(crate) page: &'a Entity<DeadlineDetailPage>,
@@ -52,54 +53,64 @@ pub(crate) struct PathSpec<'a> {
 	pub(crate) teacher_name: &'a str,
 	pub(crate) requesting: bool,
 	pub(crate) guide_line: Option<String>,
-	pub(crate) has_about: bool,
 	pub(crate) mocks: &'a [MockSummaryRecord],
 }
 
-/// Draws the Path card (day-by-day ramp + interview study guide + Mocks section).
-pub(crate) fn path_sheet(spec: PathSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Draws the `"What to study, weakest first"` section directly in the centered Deadline column.
+pub(crate) fn what_to_study_section(spec: &PathSpec<'_>, cx: &App) -> Option<AnyElement> {
 	let ahead = !spec.deadline.done && !spec.past;
 	let plan = plan_days(spec.today, &spec.deadline.date, &spec.progress.topics);
 	let all_strong = plan.is_empty() && !spec.progress.topics.is_empty() && spec.progress.topics.iter().all(|t| topic_status(t["rate"].as_f64()) == TopicStatus::Strong);
 	let needs_guide = ahead && spec.deadline.kind.as_ref() == "interview" && spec.progress.topics.is_empty() && spec.material.reading == 0;
 
-	let note_text = if needs_guide {
-		format!("Nothing is planned yet. A plan needs study files, and the posting only tells {} about the interview.", spec.teacher_name)
+	let rows_el = if !plan.is_empty() {
+		Some(weakest_first_rows(&plan, spec.color_index, spec.tallies, cx))
+	} else if !spec.progress.topics.is_empty() {
+		Some(flat_topic_rows(&spec.progress.topics, spec.tallies, cx))
 	} else {
-		path_note(spec.progress, !plan.is_empty(), all_strong, spec.material).to_owned()
+		None
 	};
+
+	let note_text = if needs_guide {
+		Some(format!("Nothing is planned yet. A plan needs study files, and the posting only tells {} about the interview.", spec.teacher_name))
+	} else if rows_el.is_none() && ahead {
+		Some(path_note(spec.progress, false, all_strong, spec.material).to_owned())
+	} else if all_strong {
+		Some("Every topic is strong. Study them to keep it that way.".to_owned())
+	} else {
+		None
+	};
+
+	if rows_el.is_none() && note_text.is_none() && !needs_guide {
+		return None;
+	}
+
+	let tokens = &cx.look().tokens;
 	let guide_btn = needs_guide.then(|| {
 		let p = spec.page.clone();
 		let mut btn = keys::plain(DETAIL_PAGE, "ask-guide", format!("Ask {} for a study guide", spec.teacher_name), cx);
 		if !spec.requesting {
 			btn = btn.on_click(move |_, _, cx| p.update(cx, |p, cx| p.request(RequestKind::Guide, cx)));
 		}
-		h_flex().w_full().justify_end().child(btn)
+		h_flex().w_full().child(btn)
 	});
 	let guide_err = (needs_guide && spec.guide_line.is_some()).then(|| {
-		Words::new(spec.guide_line.clone().unwrap_or_default(), Role::Ui, cx.look().tokens.text.two).named(DETAIL_PAGE, "guide-line").wraps()
+		Words::new(spec.guide_line.clone().unwrap_or_default(), Role::Ui, tokens.text.two).named(DETAIL_PAGE, "guide-line").wraps()
 	});
-	let ramp_el = (ahead && !plan.is_empty()).then(|| plan_ramp(&plan, spec.deadline, spec.tallies, cx));
-	let mocks_el = kind_takes_mocks(&spec.deadline.kind).then(|| mocks_section(&spec, window, cx));
 
-	let tokens = &cx.look().tokens;
-	sheet(Some(spec.color_index), cx)
-		.id(reg("deadline:path"))
-		.flex()
-		.flex_col()
-		.w_full()
-		.px(px(24.))
-		.pt(px(20.))
-		.pb(px(24.))
-		.gap(px(14.))
-		.child(Words::new("Path", Role::Display, tokens.text.one).named(DETAIL_PAGE, "path-title"))
-		.children(ahead.then(|| Words::new(note_text, Role::Ui, tokens.text.two).named(DETAIL_PAGE, "path-note").wraps()))
-		.children(guide_btn)
-		.children(guide_err)
-		.children(ramp_el)
-		.children(mocks_el)
-		.test_support()
-		.into_any_element()
+	Some(
+		v_flex()
+			.id(reg("deadline:path"))
+			.w_full()
+			.gap(px(14.))
+			.child(Words::new("What to study, weakest first", Role::Display, tokens.text.one).named(DETAIL_PAGE, "path-title").wraps())
+			.children(note_text.map(|line| Words::new(line, Role::Ui, tokens.text.two).named(DETAIL_PAGE, "path-note").wraps()))
+			.children(guide_btn)
+			.children(guide_err)
+			.children(rows_el)
+			.test_support()
+			.into_any_element(),
+	)
 }
 
 fn path_note(progress: &DeadlineProgress, has_plan: bool, all_strong: bool, material: &DeadlineMaterial) -> &'static str {
@@ -122,110 +133,112 @@ fn path_note(progress: &DeadlineProgress, has_plan: bool, all_strong: bool, mate
 	"Its files have no facts yet, so there is nothing to plan. Space info files never make facts."
 }
 
-fn plan_ramp(plan: &[Json], deadline: &SpaceDeadlineRecord, tallies: &HashMap<SharedString, TopicTallyRecord>, cx: &App) -> AnyElement {
+fn weakest_first_rows(plan: &[Json], color_index: usize, tallies: &HashMap<SharedString, TopicTallyRecord>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let mut day_blocks: Vec<AnyElement> = Vec::with_capacity(plan.len() + 1);
+	let spot = tokens.spaces[color_index % tokens.spaces.len()].spot;
+	let mut rows: Vec<AnyElement> = Vec::new();
 	for (idx, day) in plan.iter().enumerate() {
 		let day_str = day["day"].str_or_empty();
 		let day_head = if idx == 0 { "Today".to_owned() } else { day_label(day_str) };
-		let topics = day["topics"].items();
-		let rows: Vec<AnyElement> = if topics.is_empty() {
-			vec![Words::new("Nothing more planned for today.", Role::Ui, tokens.text.two).named(DETAIL_PAGE, &format!("plan-empty-{idx}")).into_any_element()]
-		} else {
-			topics
-				.iter()
-				.map(|t| {
-					let tid = t["id"].str_or_empty();
-					let tname = t["name"].str_or_empty().to_owned();
-					let status = topic_status(t["rate"].as_f64());
-					let dot_color = status_color(status, cx);
-					let tally_text = tallies
-						.get(tid)
-						.filter(|t| t.answered > 0)
-						.map(|t| right_words(Tally { answered: t.answered as usize, right: t.right as usize, hinted: t.hinted as usize, wrong: 0, dont_know: 0, rate: None }))
-						.unwrap_or_else(|| "not tested".to_owned());
-					h_flex()
-						.w_full()
-						.min_w_0()
-						.items_center()
-						.gap(px(8.))
-						.child(div().size(px(8.)).flex_none().rounded(px(2.)).bg(dot_color))
-						.child(div().flex_1().min_w_0().child(Words::new(tname, Role::Ui, tokens.text.one).named(DETAIL_PAGE, &format!("ramp-t-{tid}")).cut()))
-						.child(Words::new(tally_text, Role::Ui, tokens.text.three).named(DETAIL_PAGE, &format!("ramp-r-{tid}")))
-						.into_any_element()
-				})
-				.collect()
-		};
-		day_blocks.push(
-			v_flex()
-				.w_full()
-				.gap(px(4.))
-				.child(Words::new(day_head, Role::Key, tokens.text.two).named(DETAIL_PAGE, &format!("plan-day-{idx}")))
-				.children(rows)
-				.into_any_element(),
-		);
+		for (t_idx, t) in day["topics"].items().iter().enumerate() {
+			let tid = t["id"].str_or_empty();
+			let tname = t["name"].str_or_empty().to_owned();
+			let status = topic_status(t["rate"].as_f64());
+			let dot_color = status_color(status, cx);
+			let tally_text = tallies
+				.get(tid)
+				.filter(|t| t.answered > 0)
+				.map(|t| right_words(Tally { answered: t.answered as usize, right: t.right as usize, hinted: t.hinted as usize, wrong: 0, dont_know: 0, rate: None }))
+				.unwrap_or_else(|| "not tested".to_owned());
+			let day_cell = if t_idx == 0 { day_head.clone() } else { String::new() };
+			let day_w = px(7.4 * f32::from(tokens.type_.count.size)).max(px(96.));
+			rows.push(
+				h_flex()
+					.w_full()
+					.min_w_0()
+					.min_h(px(34.))
+					.py(px(4.))
+					.items_center()
+					.gap(px(12.))
+					.child(
+						div()
+							.w(day_w)
+							.flex_none()
+							.children((!day_cell.is_empty()).then(|| Words::new(day_cell, Role::Count, spot).named(DETAIL_PAGE, &format!("plan-day-{idx}-{t_idx}")))),
+					)
+					.child(div().size(px(8.)).flex_none().rounded(px(2.)).bg(dot_color))
+					.child(div().flex_1().min_w_0().child(Words::new(tname, Role::Ui, tokens.text.one).named(DETAIL_PAGE, &format!("ramp-t-{tid}")).wraps()))
+					.child(div().flex_none().child(Words::new(tally_text, Role::Ui, tokens.text.two).named(DETAIL_PAGE, &format!("ramp-r-{tid}"))))
+					.into_any_element(),
+			);
+		}
 	}
-	let due_name = match deadline.time.as_deref() {
-		Some(t) if !t.is_empty() => format!("{}, {}", deadline.name, clock_label(t)),
-		_ => deadline.name.to_string(),
-	};
-	day_blocks.push(
-		h_flex()
-			.w_full()
-			.pt(px(6.))
-			.gap(px(8.))
-			.child(Words::new(day_label(&deadline.date), Role::Key, tokens.text.one).named(DETAIL_PAGE, "plan-due-day"))
-			.child(div().flex_1().min_w_0().child(Words::new(due_name, Role::Key, tokens.text.one).named(DETAIL_PAGE, "plan-due-name").cut()))
-			.into_any_element(),
-	);
-	v_flex().w_full().gap(px(10.)).children(day_blocks).into_any_element()
+	v_flex().w_full().gap(px(2.)).children(rows).into_any_element()
 }
 
-fn mocks_section(spec: &PathSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn flat_topic_rows(topics: &[Json], tallies: &HashMap<SharedString, TopicTallyRecord>, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let rows: Vec<AnyElement> = topics
+		.iter()
+		.map(|t| {
+			let tid = t["id"].str_or_empty();
+			let tname = t["name"].str_or_empty().to_owned();
+			let status = topic_status(t["rate"].as_f64());
+			let dot_color = status_color(status, cx);
+			let tally_text = tallies
+				.get(tid)
+				.filter(|t| t.answered > 0)
+				.map(|t| right_words(Tally { answered: t.answered as usize, right: t.right as usize, hinted: t.hinted as usize, wrong: 0, dont_know: 0, rate: None }))
+				.unwrap_or_else(|| "not tested".to_owned());
+			h_flex()
+				.w_full()
+				.min_w_0()
+				.min_h(px(34.))
+				.py(px(4.))
+				.items_center()
+				.gap(px(12.))
+				.child(div().size(px(8.)).flex_none().rounded(px(2.)).bg(dot_color))
+				.child(div().flex_1().min_w_0().child(Words::new(tname, Role::Ui, tokens.text.one).named(DETAIL_PAGE, &format!("ramp-t-{tid}")).wraps()))
+				.child(div().flex_none().child(Words::new(tally_text, Role::Ui, tokens.text.two).named(DETAIL_PAGE, &format!("ramp-r-{tid}"))))
+				.into_any_element()
+		})
+		.collect();
+	v_flex().w_full().gap(px(2.)).children(rows).into_any_element()
+}
+
+/// Draws the inline `MockBox` (when open) and taken mocks list directly under the Deadline actions.
+pub(crate) fn mocks_panel(spec: &PathSpec<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	if !kind_takes_mocks(&spec.deadline.kind) {
+		return None;
+	}
 	let (box_open, questions, limited, minutes, busy, error, removing) = {
 		let s = spec.page.read(cx);
 		(s.mock_box_open, s.mock_questions, s.mock_limited, s.mock_minutes, s.mock_busy, s.mock_error.clone(), s.removing_mock.clone())
 	};
 	let open = open_mock(spec.mocks);
-	let can_take = can_write_mock(!spec.progress.topics.is_empty(), spec.has_about);
-
-	let top_key: Option<AnyElement> = if let Some(m) = open {
-		Some(
-			h_flex()
-				.w_full()
-				.justify_end()
-				.child(keys::plain(DETAIL_PAGE, "mock-continue", open_mock_label(m), cx).on_click(go_to(spec.frame, Place::Mock { space: spec.space_id.clone(), mock: m.id.clone() }, window)))
-				.into_any_element(),
-		)
-	} else if !spec.deadline.done && can_take {
-		let p = spec.page.clone();
-		Some(
-			h_flex()
-				.w_full()
-				.justify_end()
-				.child(keys::plain(DETAIL_PAGE, "mock-take", "Take a mock", cx).on_click(move |_, _, cx| p.update(cx, DeadlineDetailPage::toggle_mock_box)))
-				.into_any_element(),
-		)
-	} else {
-		None
-	};
-
 	let box_el = (box_open && open.is_none()).then(|| {
-		mock_box_card(spec.page, MockBoxState { questions, limited, minutes, busy, error: error.as_ref() }, window, cx)
+		mock_box_card(spec.page, spec.color_index, MockBoxState { questions, limited, minutes, busy, error: error.as_ref() }, window, cx)
 	});
 	let rows: Vec<AnyElement> = spec.mocks.iter().map(|m| mock_row(spec, m, removing.as_ref() == Some(&m.id), busy, window, cx)).collect();
-	let err_el = (!box_open).then(|| error.map(|msg| Words::new(msg, Role::Ui, cx.look().tokens.status.wrong).named(DETAIL_PAGE, "mocks-error").wraps())).flatten();
+	let err_el = (!box_open)
+		.then(|| error.map(|msg| Words::new(msg, Role::Ui, cx.look().tokens.status.wrong).named(DETAIL_PAGE, "mocks-error").wraps()))
+		.flatten();
 
-	v_flex()
-		.id(reg("deadline:mocks"))
-		.w_full()
-		.gap(px(10.))
-		.children(top_key)
-		.children(box_el)
-		.children(rows)
-		.children(err_el)
-		.test_support()
-		.into_any_element()
+	if box_el.is_none() && rows.is_empty() && err_el.is_none() {
+		return None;
+	}
+
+	Some(
+		v_flex()
+			.id(reg("deadline:mocks"))
+			.w_full()
+			.gap(px(10.))
+			.children(box_el)
+			.children(rows)
+			.children(err_el)
+			.test_support()
+			.into_any_element(),
+	)
 }
 
 struct MockBoxState<'a> {
@@ -236,7 +249,7 @@ struct MockBoxState<'a> {
 	error: Option<&'a SharedString>,
 }
 
-fn mock_box_card(page: &Entity<DeadlineDetailPage>, state: MockBoxState<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn mock_box_card(page: &Entity<DeadlineDetailPage>, color_index: usize, state: MockBoxState<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let MockBoxState { questions, limited, minutes, busy, error } = state;
 	let p_mode = page.clone();
 	let time_seg = segmented(
@@ -274,43 +287,63 @@ fn mock_box_card(page: &Entity<DeadlineDetailPage>, state: MockBoxState<'_>, win
 			cx,
 		)
 	});
+	let tokens = &cx.look().tokens;
 	let p_write = page.clone();
-	let mut write_btn = keys::main(DETAIL_PAGE, "mock-write", "Write the mock", cx);
+	let space_fill = tokens.spaces[color_index % tokens.spaces.len()].fill;
+	let mut write_btn = Key::new(ctl(DETAIL_PAGE, "mock-write"), KeyKind::Main)
+		.fill(space_fill)
+		.h(tokens.size.key)
+		.px(px(20.))
+		.child(Words::new("Write the mock", Role::MainKey, tokens.text.on_space).named(DETAIL_PAGE, "mock-write"));
 	if !busy {
 		write_btn = write_btn.on_click(move |_, _, cx| p_write.update(cx, DeadlineDetailPage::write_mock));
+	} else {
+		write_btn = write_btn.disabled(true);
 	}
-	let tokens = &cx.look().tokens;
+	let p_cancel = page.clone();
+	let cancel_btn = Key::new(ctl(DETAIL_PAGE, "mock-cancel"), KeyKind::OnRaised)
+		.h(tokens.size.key)
+		.px(px(14.))
+		.child(Words::new("Cancel", Role::Key, tokens.text.one).named(DETAIL_PAGE, "mock-cancel"))
+		.on_click(move |_, _, cx| p_cancel.update(cx, DeadlineDetailPage::close_mock_box));
+
 	let err_el = error.map(|msg| Words::new(msg.clone(), Role::Ui, tokens.status.wrong).named(DETAIL_PAGE, "mock-box-err").wraps());
 	v_flex()
 		.id(reg("deadline:mock-box"))
 		.w_full()
-		.p(px(14.))
+		.p(px(18.))
 		.gap(px(12.))
-		.rounded(tokens.radius.field)
-		.bg(tokens.surface.well)
+		.rounded(tokens.radius.raised)
+		.bg(tokens.surface.sheet)
 		.child(q_stepper)
-		.child(v_flex().w_full().gap(px(6.)).child(Words::new("Time", Role::Ui, tokens.text.two).named(DETAIL_PAGE, "mock-time-lbl")).child(time_seg))
+		.child(h_flex().w_full().flex_wrap().items_center().justify_between().gap(px(8.)).child(Words::new("Time", Role::Ui, tokens.text.two).named(DETAIL_PAGE, "mock-time-lbl")).child(time_seg))
 		.children(m_stepper)
 		.children(err_el)
-		.child(h_flex().w_full().justify_end().child(write_btn))
+		.child(h_flex().w_full().justify_end().gap(px(8.)).child(cancel_btn).child(write_btn))
 		.test_support()
 		.into_any_element()
 }
 
 fn stepper_row(label: &'static str, thing: &'static str, range: StepRange, value: i64, busy: bool, on_step: impl Fn(i64, &mut App) + Clone + 'static, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let mut less = keys::plain(DETAIL_PAGE, &format!("{thing}-less"), "−", cx).h(px(30.)).px(px(10.));
-	let mut more = keys::plain(DETAIL_PAGE, &format!("{thing}-more"), "+", cx).h(px(30.)).px(px(10.));
+	let mut less = Key::new(ctl(DETAIL_PAGE, &format!("{thing}-less")), KeyKind::OnRaised)
+		.h(px(30.))
+		.px(px(10.))
+		.child(Words::new("−", Role::Key, tokens.text.one).named(DETAIL_PAGE, &format!("{thing}-less")));
+	let mut more = Key::new(ctl(DETAIL_PAGE, &format!("{thing}-more")), KeyKind::OnRaised)
+		.h(px(30.))
+		.px(px(10.))
+		.child(Words::new("+", Role::Key, tokens.text.one).named(DETAIL_PAGE, &format!("{thing}-more")));
 	let on_less = on_step.clone();
 	if !busy && value > range.min {
 		less = less.on_click(move |_, _, cx| on_less(-range.step, cx));
 	} else {
-		less = less.opacity(0.45);
+		less = less.disabled(true);
 	}
 	if !busy && value < range.max {
 		more = more.on_click(move |_, _, cx| on_step(range.step, cx));
 	} else {
-		more = more.opacity(0.45);
+		more = more.disabled(true);
 	}
 	h_flex()
 		.w_full()
@@ -323,7 +356,7 @@ fn stepper_row(label: &'static str, thing: &'static str, range: StepRange, value
 				.items_center()
 				.gap(px(8.))
 				.child(less)
-				.child(div().min_w(px(36.)).flex().justify_center().child(Words::new(value.to_string(), Role::Key, tokens.text.one).named(DETAIL_PAGE, &format!("{thing}-val"))))
+				.child(div().min_w(px(36.)).flex().justify_center().child(Words::new(value.to_string(), Role::Count, tokens.text.one).named(DETAIL_PAGE, &format!("{thing}-val"))))
 				.child(more),
 		)
 		.into_any_element()
@@ -332,8 +365,8 @@ fn stepper_row(label: &'static str, thing: &'static str, range: StepRange, value
 fn mock_row(spec: &PathSpec<'_>, mock: &MockSummaryRecord, asking: bool, busy: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	if asking {
 		let (p_go, p_keep, mid) = (spec.page.clone(), spec.page.clone(), mock.id.clone());
-		let mut go = keys::danger(DETAIL_PAGE, &format!("mock-rm-go-{}", mock.id), "Remove", cx).h(px(26.));
-		let mut keep = keys::plain(DETAIL_PAGE, &format!("mock-rm-keep-{}", mock.id), "Keep", cx).h(px(26.));
+		let mut go = keys::danger(DETAIL_PAGE, &format!("mock-rm-go-{}", mock.id), "Remove", cx).h(px(28.));
+		let mut keep = keys::plain(DETAIL_PAGE, &format!("mock-rm-keep-{}", mock.id), "Keep", cx).h(px(28.));
 		if !busy {
 			go = go.on_click(move |_, _, cx| p_go.update(cx, |p, cx| p.confirm_remove_mock(mid.clone(), cx)));
 			keep = keep.on_click(move |_, _, cx| p_keep.update(cx, |p, cx| p.ask_remove_mock(None, cx)));
@@ -350,27 +383,27 @@ fn mock_row(spec: &PathSpec<'_>, mock: &MockSummaryRecord, asking: bool, busy: b
 			.child(keep)
 			.into_any_element();
 	}
-	let score_meter = (mock.state == MockState::Graded).then(|| {
-		step_blocks(mock.solved.unwrap_or(0), mock.questions, cx)
-	});
+	let score_meter = (mock.state == MockState::Graded).then(|| step_blocks(mock.solved.unwrap_or(0), mock.questions, cx));
 	let day = mock_day_label(mock.ended_at.as_deref().unwrap_or(&mock.created_at));
 	let tokens = &cx.look().tokens;
 	let open_key = Key::new(ctl(DETAIL_PAGE, &format!("mock-{}", mock.id)), KeyKind::Flat)
 		.flex_1()
 		.min_w_0()
-		.h(px(34.))
+		.h(px(36.))
 		.px(px(8.))
-		.gap(px(8.))
+		.gap(px(10.))
 		.child(Words::new(format!("Mock {}", mock.n), Role::Ui, tokens.text.one).named(DETAIL_PAGE, &format!("mock-n-{}", mock.id)))
-		.child(div().flex_1().min_w_0().child(Words::new(day, Role::Ui, tokens.text.two).named(DETAIL_PAGE, &format!("mock-d-{}", mock.id)).cut()))
+		.child(div().flex_1().min_w_0().child(Words::new(day, Role::Count, tokens.text.two).named(DETAIL_PAGE, &format!("mock-d-{}", mock.id)).cut()))
 		.children(score_meter)
-		.child(Words::new(mock_row_line(mock), Role::Ui, tokens.text.one).named(DETAIL_PAGE, &format!("mock-s-{}", mock.id)))
+		.child(Words::new(mock_row_line(mock), Role::Count, tokens.text.one).named(DETAIL_PAGE, &format!("mock-s-{}", mock.id)))
 		.child(PixelIcon::new(PixelGlyph::Chevron).color(tokens.text.three))
 		.on_click(go_to(spec.frame, Place::Mock { space: spec.space_id.clone(), mock: mock.id.clone() }, window));
 	let (p_rm, mid) = (spec.page.clone(), mock.id.clone());
-	let rm_btn = keys::icon(DETAIL_PAGE, &format!("mock-rm-{}", mock.id), PixelGlyph::Close, "Remove mock", cx)
-		.tip(format!("Remove Mock {}", mock.n))
+	let rm_btn = Key::new(ctl(DETAIL_PAGE, &format!("mock-rm-{}", mock.id)), KeyKind::Plain)
 		.size(px(28.))
+		.justify_center()
+		.tip(format!("Remove Mock {}", mock.n))
+		.child(PixelIcon::new(PixelGlyph::Close).size(px(12.)).color(tokens.text.two))
 		.on_click(move |_, _, cx| p_rm.update(cx, |p, cx| p.ask_remove_mock(Some(mid.clone()), cx)));
-	h_flex().w_full().min_w_0().items_center().gap(px(4.)).child(open_key).child(rm_btn).into_any_element()
+	h_flex().w_full().min_w_0().items_center().gap(px(6.)).child(open_key).child(rm_btn).into_any_element()
 }

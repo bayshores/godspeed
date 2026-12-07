@@ -11,7 +11,7 @@ use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, SharedString, Window, div,
 
 use super::super::bar_find::{BarFind, bar_find};
 use super::super::lesson_head::{lesson_bar_actions, talk_bar_actions};
-use super::super::mock::mock_bar_clock;
+use super::super::mock::mock_bar_actions;
 use super::{bar_word, fade_on_change};
 use crate::frame::{Frame, act, go_to};
 use crate::kit::cheat_sheet::head::{SheetHeadProps, cheat_sheet_bar_actions};
@@ -183,42 +183,8 @@ pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window
 		None => None,
 	};
 	match &parts.head {
-		Head::Space { space, page: Some(SpacePage::Progress), .. } => {
-			let tokens = &cx.look().tokens;
-			let bar = tokens.bar;
-			let pad_x = if narrow { px(7.) } else { px(10.) };
-			let left_word = if parts.space_has_files {
-				let hint = (!narrow).then(|| keys::bar_keycap("toggle-file-tree", bar.ink, "head", "file-tree-key")).flatten();
-				Key::new(ctl("head", "file-tree"), KeyKind::Bar)
-					.h(tokens.size.bar_word_h())
-					.px(pad_x)
-					.gap(px(6.))
-					.corner(px(0.))
-					.aria_expanded(parts.space_files_open)
-					.tip("Files")
-					.child(Words::new("Files", Role::Ui, bar.ink).fixed().named("head", "file-tree"))
-					.children(hint)
-					.on_click(act(&parts.frame, window, Frame::toggle_file_tree))
-			} else {
-				let link_frame = parts.frame.clone();
-				let link_id = space.id.clone();
-				bar_word("head", "add-folder", "Add a folder", false, cx)
-					.px(pad_x)
-					.on_click(move |_, _, cx| link_frame.update(cx, |frame, cx| frame.link_folder_to_space(link_id.clone(), cx)))
-			};
-			let graph_hint = (!narrow).then(|| keys::bar_keycap("jump-graph", bar.ink, "head", "graph-key")).flatten();
-			let graph_word = Key::new(ctl("head", "space-graph"), KeyKind::Bar)
-				.h(tokens.size.bar_word_h())
-				.px(pad_x)
-				.gap(px(6.))
-				.corner(px(0.))
-				.tip("Graph")
-				.child(Words::new("Graph", Role::Ui, bar.ink).fixed().named("head", "space-graph"))
-				.children(graph_hint)
-				.on_click(go_to(&parts.frame, Place::Space { id: space.id.clone(), page: SpacePage::Graph }, window));
-			let find_word = one_window_find_word(&parts.frame, narrow, cx);
-			Some(h_flex().flex_none().items_center().child(left_word).child(graph_word).child(find_word).into_any_element())
-		}
+		Head::Space { space, page: Some(SpacePage::Progress), .. } => Some(space_progress_bar_actions(parts, &space.id, narrow, window, cx)),
+		Head::Space { space, page: Some(SpacePage::Graph), .. } => Some(space_graph_bar_actions(parts, &space.id, page_words, narrow, window, cx)),
 		Head::Space { space, .. } => {
 			let edit_frame = parts.frame.clone();
 			let edit_id = space.id.clone();
@@ -232,16 +198,12 @@ pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window
 		}
 		Head::Lesson { lesson, plugins, sessions_open, .. } => Some(lesson_bar_actions(&parts.frame, lesson, plugins.as_ref(), *sessions_open, narrow, window, cx)),
 		Head::Talk { ask, .. } => Some(talk_bar_actions(ask, !parts.spaces.is_empty(), window, cx)),
-		Head::Mock { mock, .. } => mock_bar_clock(mock, cx),
+		Head::Mock { mock, .. } => mock_bar_actions(mock, cx),
 		Head::Deadline(info) => {
-			let sheet_btn = (!info.is_interview).then(|| {
-				bar_word("head", "deadline-sheet", "Cheat sheet", false, cx)
-					.on_click(go_to(&parts.frame, Place::CheatSheet(info.deadline_id.clone()), window))
-			});
 			let d_edit = info.detail.clone();
 			let edit_btn = bar_word("head", "edit-deadline", "Edit deadline", false, cx)
 				.on_click(move |_, window, cx| d_edit.update(cx, |d, cx| d.open_edit(window, cx)));
-			Some(h_flex().flex_none().items_center().children(sheet_btn).child(edit_btn).into_any_element())
+			Some(edit_btn.into_any_element())
 		}
 		Head::CheatSheet { can_export, printing, page, .. } => cheat_sheet_bar_actions(
 			SheetHeadProps { can_export: *can_export, printing: *printing, page },
@@ -250,6 +212,92 @@ pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window
 		Head::Named => page_words.map(|(words, _)| words),
 		Head::Home => (!parts.spaces.is_empty()).then(|| one_window_find_word(&parts.frame, narrow, cx)),
 	}
+}
+
+fn space_progress_bar_actions(parts: &FrameParts, space_id: &SharedString, narrow: bool, window: &mut Window, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
+	let pad_x = if narrow { px(7.) } else { px(10.) };
+	let left_word = if parts.space_has_files {
+		let hint = (!narrow).then(|| keys::bar_keycap("toggle-file-tree", bar.ink, "head", "file-tree-key")).flatten();
+		Key::new(ctl("head", "file-tree"), KeyKind::Bar)
+			.h(tokens.size.bar_word_h())
+			.px(pad_x)
+			.gap(px(6.))
+			.corner(px(0.))
+			.aria_expanded(parts.space_files_open)
+			.tip("Files")
+			.child(Words::new("Files", Role::Ui, bar.ink).fixed().named("head", "file-tree"))
+			.children(hint)
+			.on_click(act(&parts.frame, window, Frame::toggle_file_tree))
+	} else {
+		let link_frame = parts.frame.clone();
+		let link_id = space_id.clone();
+		bar_word("head", "add-folder", "Add a folder", false, cx)
+			.px(pad_x)
+			.on_click(move |_, _, cx| link_frame.update(cx, |frame, cx| frame.link_folder_to_space(link_id.clone(), cx)))
+	};
+	let graph_hint = (!narrow).then(|| keys::bar_keycap("jump-graph", bar.ink, "head", "graph-key")).flatten();
+	let graph_word = Key::new(ctl("head", "space-graph"), KeyKind::Bar)
+		.h(tokens.size.bar_word_h())
+		.px(pad_x)
+		.gap(px(6.))
+		.corner(px(0.))
+		.tip("Graph")
+		.child(Words::new("Graph", Role::Ui, bar.ink).fixed().named("head", "space-graph"))
+		.children(graph_hint)
+		.on_click(go_to(&parts.frame, Place::Space { id: space_id.clone(), page: SpacePage::Graph }, window));
+	let find_word = one_window_find_word(&parts.frame, narrow, cx);
+	h_flex().flex_none().items_center().child(left_word).child(graph_word).child(find_word).into_any_element()
+}
+
+fn space_graph_bar_actions(
+	parts: &FrameParts,
+	space_id: &SharedString,
+	page_words: Option<(AnyElement, bool)>,
+	narrow: bool,
+	window: &mut Window,
+	cx: &App,
+) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
+	let pad_x = if narrow { px(7.) } else { px(10.) };
+	let drawer_open = parts.file_tree.read(cx).open;
+	let files_fg = if drawer_open { bar.fill } else { bar.ink };
+	let files_hint = (!narrow).then(|| keys::bar_keycap("toggle-file-tree", files_fg, "head", "file-tree-key")).flatten();
+	let mut files_word = Key::new(ctl("head", "file-tree"), KeyKind::Bar)
+		.h(tokens.size.bar_word_h())
+		.px(pad_x)
+		.gap(px(6.))
+		.corner(px(0.))
+		.selected(drawer_open)
+		.tip("File Tree")
+		.child(Words::new("Files", Role::Ui, files_fg).fixed().named("head", "file-tree"))
+		.children(files_hint)
+		.on_click(act(&parts.frame, window, Frame::toggle_file_tree));
+	if drawer_open {
+		files_word = files_word.fill(bar.ink);
+	}
+	let graph_hint = (!narrow).then(|| keys::bar_keycap("jump-graph", bar.fill, "head", "graph-key")).flatten();
+	let graph_word = Key::new(ctl("head", "space-graph"), KeyKind::Bar)
+		.h(tokens.size.bar_word_h())
+		.px(pad_x)
+		.gap(px(6.))
+		.corner(px(0.))
+		.selected(true)
+		.fill(bar.ink)
+		.tip("Back to space")
+		.child(Words::new("Graph", Role::Ui, bar.fill).fixed().named("head", "space-graph"))
+		.children(graph_hint)
+		.on_click(go_to(&parts.frame, Place::Space { id: space_id.clone(), page: SpacePage::Progress }, window));
+	let (find_el, finding) = match page_words {
+		Some((words, finding)) => (Some(words), finding),
+		None => (None, false),
+	};
+	if finding {
+		return h_flex().flex_none().items_center().children(find_el).into_any_element();
+	}
+	h_flex().flex_none().items_center().child(files_word).child(graph_word).children(find_el).into_any_element()
 }
 
 /// Magnifying glass + `⌘F` bar word for One Window Space (opens Files filter) and Home (opens Search).
@@ -274,7 +322,7 @@ fn one_window_find_word(frame: &Entity<Frame>, narrow: bool, cx: &App) -> AnyEle
 pub(super) fn file_tree_word(parts: &FrameParts, compact: bool, window: &Window, cx: &App) -> Option<AnyElement> {
 	if parts.spaces.is_empty()
 		|| parts.place == Place::Home
-		|| matches!(parts.place, Place::Space { page: SpacePage::Progress, .. })
+		|| matches!(parts.place, Place::Space { page: SpacePage::Progress | SpacePage::Graph, .. } | Place::Mock { .. })
 	{
 		return None;
 	}

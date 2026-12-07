@@ -58,6 +58,46 @@ pub(crate) struct MiddleSheetSpec<'a> {
 /// Renders the elevated middle sheet with headline, `Continue` + optional `Quick check N due`,
 /// unified `AskPage` composer (no `Start from facts`), and `Earlier` sessions.
 pub(crate) fn middle_sheet(spec: MiddleSheetSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let page = spec.page;
+	let space_color = spec.space_color;
+	let fill_height = spec.fill_height;
+	let contents = middle_sheet_default_contents(spec, window, cx);
+	middle_sheet_frame(page, space_color, fill_height, contents, 1., cx)
+}
+
+/// Renders the stationary elevated middle sheet shell around `contents` (opacity animated during
+/// the 110ms leave / 160ms arrive inline swap while the sheet itself stays still).
+pub(crate) fn middle_sheet_frame(
+	page: &'static str,
+	space_color: Option<usize>,
+	fill_height: bool,
+	contents: AnyElement,
+	opacity: f32,
+	cx: &App,
+) -> AnyElement {
+	let base = sheet(space_color, cx)
+		.id(reg(&format!("{page}:sheet")))
+		.w_full()
+		.flex()
+		.flex_col()
+		.overflow_hidden()
+		.test_support();
+	let wrapped = div()
+		.w_full()
+		.when(fill_height, |d| d.flex_1().min_h_0())
+		.flex()
+		.flex_col()
+		.opacity(opacity)
+		.child(contents);
+	if fill_height {
+		base.h_full().child(wrapped).into_any_element()
+	} else {
+		base.child(wrapped).into_any_element()
+	}
+}
+
+/// Renders the default teacher/composer/Earlier interior of the elevated middle sheet.
+pub(crate) fn middle_sheet_default_contents(spec: MiddleSheetSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let spot = spec.space_color.map_or(tokens.text.two, |idx| tokens.spaces[idx % tokens.spaces.len()].spot);
 
@@ -135,15 +175,8 @@ pub(crate) fn middle_sheet(spec: MiddleSheetSpec<'_>, window: &mut Window, cx: &
 		inner.into_any_element()
 	};
 
-	let base = sheet(spec.space_color, cx)
-		.id(reg(&format!("{}:sheet", spec.page)))
-		.w_full()
-		.flex()
-		.flex_col()
-		.overflow_hidden()
-		.test_support();
 	if spec.fill_height {
-		let scroll_el = div()
+		div()
 			.id(reg(&format!("scroll:ow-{}-middle", spec.page)))
 			.flex_1()
 			.min_h_0()
@@ -151,10 +184,10 @@ pub(crate) fn middle_sheet(spec: MiddleSheetSpec<'_>, window: &mut Window, cx: &
 			.overflow_y_scroll()
 			.track_scroll(spec.scroll)
 			.child(wrapped_inner)
-			.test_support();
-		base.h_full().child(scroll_el).into_any_element()
+			.test_support()
+			.into_any_element()
 	} else {
-		base.child(wrapped_inner).into_any_element()
+		wrapped_inner
 	}
 }
 

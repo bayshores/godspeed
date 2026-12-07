@@ -62,12 +62,12 @@ impl Frame {
 				|p| matches!(p, Place::Home | Place::Space { page: Sp::Progress, .. } | Place::Study(_) | Place::SavedLesson(_)),
 				cx,
 			),
-			Self::observe_page(&self.files, |c| c.files += 1, |p| matches!(p, Place::Space { page: Sp::Files, .. }), cx),
+			Self::observe_page(&self.files, |c| c.files += 1, |p| matches!(p, Place::Space { page: Sp::Files | Sp::Progress, .. }), cx),
 			cx.observe(&self.file_tree, |_, _, cx| cx.notify()),
 			Self::observe_page(&self.mock, |_| {}, |p| matches!(p, Place::Mock { .. }), cx),
 			Self::observe_page(&self.deadlines, |c| c.deadlines += 1, |p| matches!(p, Place::Space { page: Sp::Deadlines, .. }), cx),
 			Self::observe_page(&self.deadline_detail, |c| c.deadline_detail += 1, |p| matches!(p, Place::Deadline(_)), cx),
-			Self::observe_page(&self.cheat_sheet, |c| c.cheat_sheet += 1, |p| matches!(p, Place::CheatSheet(_)), cx),
+			Self::observe_page(&self.cheat_sheet, |c| c.cheat_sheet += 1, |p| matches!(p, Place::CheatSheet(_) | Place::Space { page: Sp::Progress, .. }), cx),
 			Self::observe_page(&self.graph, |c| c.graph += 1, |p| matches!(p, Place::Space { page: Sp::Graph, .. } | Place::Graph), cx),
 			Self::observe_page(&self.settings, |c| c.settings += 1, |p| matches!(p, Place::Settings), cx),
 		]
@@ -143,12 +143,10 @@ impl Frame {
 			Place::Mock { space, .. } => {
 				Head::Mock { space: spaces.iter().find(|open| &open.id == space).cloned(), mock: self.mock.clone() }
 			}
-			Place::Deadline(id) => match self.deadline_detail.read(cx).detail() {
+			Place::Deadline(_) => match self.deadline_detail.read(cx).detail() {
 				Some(detail) => Head::Deadline(DeadlineHead {
 					space: spaces.iter().find(|open| open.id == detail.space_id).cloned(),
 					title: detail.deadline.name.clone(),
-					is_interview: detail.deadline.kind.as_ref() == "interview",
-					deadline_id: id.clone(),
 					detail: self.deadline_detail.clone(),
 				}),
 				None => Head::Named,
@@ -174,7 +172,7 @@ impl Frame {
 		}
 	}
 
-	fn cached_ask_model(&mut self, frame: &Entity<Frame>, chat_id: Option<SharedString>, space: Option<SharedString>, cx: &App) -> Rc<AskModel> {
+	pub(super) fn cached_ask_model(&mut self, frame: &Entity<Frame>, chat_id: Option<SharedString>, space: Option<SharedString>, cx: &App) -> Rc<AskModel> {
 		let (feed, changes, now) = (self.feed.read(cx), self.changes, self.now);
 		let fv = changes.feed;
 		let overview = (fv.spaces, fv.deadlines, fv.progress, fv.teacher);
@@ -254,35 +252,6 @@ impl Frame {
 				Rc::new(move |_, _, _| gone::gone(&frame_ref))
 			}
 		}
-	}
-
-	fn home_page(&mut self, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
-		let ask_model = self.cached_ask_model(frame, None, self.last_space.clone(), cx);
-		let (feed, corner, changes, now) = (self.feed.read(cx), &self.corner, self.changes, self.now);
-		let fv = changes.feed;
-		let overview = (fv.spaces, fv.deadlines, fv.progress, fv.teacher);
-		let entities = (frame.clone(), self.home.clone());
-		let extra = (fv.lessons, fv.models, changes.ask, self.lesson_start.version, self.last_space.clone());
-		let model = self.models.home.of((overview, changes.home, now, corner.version, extra), || {
-			let right_gap = super::corner::right_column_gap(feed, corner, None);
-			HomeModel::new(feed, now, entities, ask_model, right_gap, cx)
-		});
-		Rc::new(move |room, window, cx| quiet::home(&model, room, window, cx))
-	}
-
-	fn progress_page(&mut self, id: &SharedString, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
-		let ask_model = self.cached_ask_model(frame, None, Some(id.clone()), cx);
-		let (feed, corner, changes, now) = (self.feed.read(cx), &self.corner, self.changes, self.now);
-		let fv = changes.feed;
-		let overview = (fv.spaces, fv.deadlines, fv.progress, fv.teacher);
-		let entities = (frame.clone(), self.progress.clone());
-		let extra = (fv.lessons, fv.models, changes.ask, corner.version, self.lesson_start.version);
-		let model = self.models.progress.of((overview, changes.progress, now, id.clone(), extra), || {
-			let right_gap = super::corner::right_column_gap(feed, corner, Some(id.as_ref()));
-			ProgressModel::new(feed, id, now, entities, ask_model, right_gap, cx)
-		});
-		let space = ElementId::Name(format!("space:{id}").into());
-		Rc::new(move |room, window, cx| window.with_element_namespace(space.clone(), |window| quiet::progress(&model, room, window, cx)))
 	}
 
 	fn files_page(&mut self, id: &SharedString, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
@@ -385,7 +354,7 @@ pub(super) struct Changes {
 type OverviewFeed = (u64, u64, u64, u64);
 type SpaceTeacherFeed = (u64, u64);
 type HomeExtraKey = (u64, u64, u64, u64, Option<SharedString>);
-type ProgressExtraKey = (u64, u64, u64, u64, u64);
+type ProgressExtraKey = (u64, u64, u64, u64, u64, u64, u64);
 type HomeKey = (OverviewFeed, u64, i64, u64, HomeExtraKey);
 type ProgressKey = (OverviewFeed, u64, i64, SharedString, ProgressExtraKey);
 type LessonKey = (SpaceTeacherFeed, u64, u64, Option<SharedString>, bool, Option<i32>);
@@ -403,21 +372,21 @@ type TabCountsKey = (u64, u64, i64, SharedString, usize, bool);
 pub(super) struct Models {
 	spaces: CachedSpaces,
 	tab_counts: Kept<TabCountsKey, TabCounts>,
-	home: Kept<HomeKey, HomeModel>,
-	progress: Kept<ProgressKey, ProgressModel>,
+	pub(super) home: Kept<HomeKey, HomeModel>,
+	pub(super) progress: Kept<ProgressKey, ProgressModel>,
 	lesson: Kept<LessonKey, LessonModel>,
 	ask: Kept<AskKey, AskModel>,
 	files: Kept<FilesKey, FilesModel>,
 	deadlines: Kept<DeadlinesKey, DeadlinesModel>,
 	deadline_detail: Kept<DeadlineDetailKey, DeadlineDetailModel>,
-	cheat_sheet: Kept<CheatSheetKey, CheatSheetModel>,
+	pub(super) cheat_sheet: Kept<CheatSheetKey, CheatSheetModel>,
 	graph: Kept<GraphKey, GraphModel>,
 	settings: Kept<(u64, i32), SettingsModel>,
 }
 
 /// A model kept between frames with what it was built from, and built again only once that
 /// changed.
-struct Kept<K, M>(Option<(K, Rc<M>)>);
+pub(super) struct Kept<K, M>(Option<(K, Rc<M>)>);
 
 impl<K, M> Default for Kept<K, M> {
 	fn default() -> Self {
@@ -426,7 +395,7 @@ impl<K, M> Default for Kept<K, M> {
 }
 
 impl<K: PartialEq, M> Kept<K, M> {
-	fn of(&mut self, key: K, build: impl FnOnce() -> M) -> Rc<M> {
+	pub(super) fn of(&mut self, key: K, build: impl FnOnce() -> M) -> Rc<M> {
 		if let Some((built, model)) = &self.0
 			&& *built == key
 		{

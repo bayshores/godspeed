@@ -41,6 +41,8 @@ To add a row:
 | Teacher's headline note | Space | none: drawn once the teacher wrote a note | `screens_one_window.rs` | teacher |  |
 | Path to a goal | Space (no folder) | `ctl:progress:change-path` | `screens_one_window.rs` | teacher |  |
 | Inline Files column with collapsible groups, Add files (+), and inline filter (⌘F) | Space | `ctl:ow-files:add` | `screens_one_window.rs` | learner | `SpacePage::Files` |
+| File opened inline in Space's middle sheet (PDF stepper, Show in Finder, pinned composer) | Space | `reg:ow-file:view` | `screens_one_window_p2.rs` | learner |  |
+| Cheat sheet opened inline in Space's middle sheet (version stepper, Print, zoom, rules, Point at the sheet) | Space; Deadline | `reg:ow-sheet:view` | `screens_one_window_p2.rs` | learner |  |
 | Add a folder to a folderless space or new learner Home | Top bar; New learner Home | `ctl:head:add-folder` | `screens_one_window.rs` | learner |  |
 | Add or drop files | Files | `ctl:files:add-files` | `screens_files.rs` | learner | `add_space_file` |
 | Link a folder | Files | `ctl:files:link-folder` | `screens_files.rs` | learner | `link_space_folder` |

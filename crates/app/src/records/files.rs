@@ -1,6 +1,7 @@
 //! Typed views and JSON parsers for a space's Files tab and Quick File Tree drawer.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use gs_core::spaces::file_state::{FileKind, FileStatus};
@@ -227,6 +228,7 @@ pub(crate) enum FilePreviewData {
 	Markdown { name: SharedString, text: String },
 	Text { name: SharedString, text: String },
 	Pdf { name: SharedString, page_count: usize, aspect: f32 },
+	Image { name: SharedString, bytes: Arc<[u8]> },
 	Binary { name: SharedString, reason: SharedString },
 }
 
@@ -380,6 +382,14 @@ pub(crate) fn parse_file_preview(json: &Json) -> FilePreviewData {
 			page_count: json["pageCount"].as_f64().unwrap_or(1.0).max(1.0) as usize,
 			aspect: (json["aspect"].as_f64().unwrap_or(0.77) as f32).clamp(0.4, 2.5),
 		},
+		"image" => {
+			let bytes = gs_base::base64::decode(json["data"].str_or_empty());
+			if !bytes.is_empty() {
+				FilePreviewData::Image { name, bytes: Arc::from(bytes.as_slice()) }
+			} else {
+				FilePreviewData::Binary { name, reason: "This image could not be decoded for preview.".into() }
+			}
+		}
 		_ => FilePreviewData::Binary { name, reason: json["reason"].as_str().unwrap_or("Preview is unavailable for this file.").to_owned().into() },
 	}
 }

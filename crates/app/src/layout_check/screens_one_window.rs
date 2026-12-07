@@ -28,11 +28,11 @@ use crate::records::progress::{MadeMock, MadeSheet, SpaceProgress, SpaceProgress
 use crate::records::spaces::Space;
 use crate::sound::SoundSettings;
 
-const PROB: &str = "spc_prob";
+pub(super) const PROB: &str = "spc_prob";
 const SPAN: &str = "spc_span";
 const OS: &str = "spc_os";
 
-fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> bool {
+pub(super) fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> bool {
 	cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap()
 }
 
@@ -212,7 +212,7 @@ fn os_and_span_progress_fixtures(now: i64) -> (SpaceProgress, SpaceProgress) {
 
 /// Rich One Window fixture covering Space at rest, Home, folderless Path, Quick check due, and
 /// right-column teacher questions.
-fn one_window_snapshot(now: i64, due_reviews: usize, include_gap: bool, overdue_os: bool) -> Snapshot {
+pub(super) fn one_window_snapshot(now: i64, due_reviews: usize, include_gap: bool, overdue_os: bool) -> Snapshot {
 	let day = |offset: i64| local_day(now + offset * DAY_MS);
 
 	let mut spaces: Vec<Space> = [
@@ -617,15 +617,20 @@ fn check_empty_made_space_and_actions(now: i64) {
 		);
 	}
 
-	// Pressing Cheat sheet opens the whole-space Cheat Sheet Studio.
+	// Pressing Cheat sheet opens the whole-space cheat sheet inline in Space's middle sheet.
 	{
-		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| empty_made_snap(), prob_place);
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| empty_made_snap(), prob_place.clone());
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, ctl("progress", "cheat-sheet"));
-		assert_eq!(
-			cx.update(|cx| frame.read(cx).place()),
-			Place::CheatSheet(gs_core::study::cheat_sheet::space_sheet_key(PROB).into()),
-			"Cheat sheet footer row did not open the space cheat sheet"
+		assert_eq!(cx.update(|cx| frame.read(cx).place()), prob_place, "Cheat sheet footer row must stay on Space");
+		assert!(
+			matches!(
+				cx.update(|cx| frame.read(cx).progress().read(cx).inline_shown().clone()),
+				crate::pages::progress::MiddleInline::CheatSheet { ref deadline_id, .. }
+					if deadline_id.as_ref() == gs_core::study::cheat_sheet::space_sheet_key(PROB)
+			),
+			"Cheat sheet footer row did not open the space cheat sheet inline"
 		);
+		assert!(shows(&mut cx, window, reg("ow-sheet:view")), "Inline cheat sheet view did not render");
 	}
 }

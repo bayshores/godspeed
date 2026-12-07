@@ -66,19 +66,6 @@ impl FilesPage {
 		}
 	}
 
-	/// Jumps to `file_id` once the space's files (and folder tree in Folders mode) are loaded.
-	pub(crate) fn jump_to_file_when_ready(&mut self, file_id: SharedString, cx: &mut Context<Self>) {
-		let ready = match self.view_mode {
-			FilesViewMode::Folders => self.tree.ready().is_some(),
-			FilesViewMode::Groups => self.record.ready().is_some(),
-		};
-		if ready {
-			self.jump_to_file(file_id, cx);
-		} else {
-			self.pending_jump_file = Some(file_id);
-		}
-	}
-
 	/// Jumps straight to `file_id` in Groups (uncollapsing its group, scrolling to it, and pulsing a
 	/// highlight) or selects and previews it when in Folders mode.
 	pub(crate) fn jump_to_file(&mut self, file_id: SharedString, cx: &mut Context<Self>) {

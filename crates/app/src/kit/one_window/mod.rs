@@ -4,6 +4,9 @@
 //! when the room is narrower than `THREE_COL_AT`.
 
 pub(crate) mod files_column;
+pub(crate) mod inline_file;
+pub(crate) mod inline_sheet;
+mod inline_sheet_foot;
 pub(crate) mod middle_sheet;
 pub(crate) mod right_column;
 pub(crate) mod spaces_column;

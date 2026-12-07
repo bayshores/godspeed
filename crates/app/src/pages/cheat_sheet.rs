@@ -35,6 +35,10 @@ pub(crate) struct CheatSheetPage {
 	pub(crate) point_error: Option<SharedString>,
 	pub(crate) pointed: Option<PointedRegion>,
 	pub(crate) rules_open: bool,
+	/// Currently stepped version number in the inline middle-sheet view (`None` = newest version).
+	pub(crate) viewing_version: Option<usize>,
+	/// Explicit zoom scale in the inline middle-sheet view (`None` = fit to sheet width).
+	pub(crate) inline_zoom: Option<f32>,
 	pub(crate) writing: Entity<WritingBox>,
 	pub(crate) action_error: Option<SharedString>,
 	pub(crate) busy_send: bool,
@@ -65,6 +69,8 @@ pub(crate) struct CheatSheetModel {
 	pub(crate) point_error: Option<SharedString>,
 	pub(crate) pointed: Option<PointedRegion>,
 	pub(crate) rules_open: bool,
+	pub(crate) viewing_version: Option<usize>,
+	pub(crate) inline_zoom: Option<f32>,
 	pub(crate) action_error: Option<SharedString>,
 	pub(crate) can_send: bool,
 	pub(crate) busy_send: bool,
@@ -95,6 +101,8 @@ impl CheatSheetModel {
 			point_error: state.point_error.clone(),
 			pointed: state.pointed.clone(),
 			rules_open: state.rules_open,
+			viewing_version: state.viewing_version,
+			inline_zoom: state.inline_zoom,
 			action_error: state.action_error.clone(),
 			can_send,
 			busy_send: state.busy_send,
@@ -125,6 +133,8 @@ impl CheatSheetPage {
 			point_error: None,
 			pointed: None,
 			rules_open: false,
+			viewing_version: None,
+			inline_zoom: None,
 			writing,
 			action_error: None,
 			busy_send: false,
@@ -177,6 +187,8 @@ impl CheatSheetPage {
 			self.pointing = false;
 			self.point_error = None;
 			self.pointed = None;
+			self.viewing_version = None;
+			self.inline_zoom = None;
 			self.action_error = None;
 			self.busy_send = false;
 			self.printing = false;
@@ -215,6 +227,8 @@ impl CheatSheetPage {
 			self.teacher_texts.clear();
 		}
 		self.pointing = false;
+		self.viewing_version = None;
+		self.inline_zoom = None;
 		self.canvas.drawn = None;
 	}
 
@@ -262,6 +276,10 @@ impl CheatSheetPage {
 		let live_ids: Vec<SharedString> = view.approvals.iter().map(|a| a.id.clone()).collect();
 		self.approvals.prune(&live_ids);
 		self.fold_rules_when_the_turn_moves(&view);
+		let prev_len = self.view.ready().map_or(0, |v| v.versions.len());
+		if view.versions.len() > prev_len {
+			self.viewing_version = None;
+		}
 		self.sync_teacher_texts(&view, cx);
 		self.view = Read::Ready(view);
 		self.sync_writing_box(cx);
@@ -422,6 +440,42 @@ impl CheatSheetPage {
 		cx.notify();
 	}
 
+	/// The version currently displayed in the inline sheet view (falls back to newest).
+	pub(crate) fn active_version(&self) -> Option<&SheetVersionRecord> {
+		let view = self.view.ready()?;
+		self.viewing_version.and_then(|n| view.version(n)).or_else(|| view.current())
+	}
+
+	/// Steps to an older (`-1`) or newer (`+1`) kept version in the inline sheet view.
+	pub(crate) fn step_version(&mut self, delta: isize, cx: &mut Context<Self>) {
+		let Some(view) = self.view.ready() else { return };
+		if view.versions.len() <= 1 {
+			return;
+		}
+		let current_n = self.viewing_version.or_else(|| view.current().map(|v| v.n));
+		let idx = current_n.and_then(|n| view.versions.iter().position(|v| v.n == n)).unwrap_or(view.versions.len() - 1);
+		let next_idx = idx.saturating_add_signed(delta).min(view.versions.len() - 1);
+		if let Some(next) = view.versions.get(next_idx) {
+			let n = next.n;
+			self.viewing_version = Some(n);
+			self.show_version(n, cx);
+		}
+	}
+
+	/// Steps inline zoom out (`-1`) or in (`+1`) from the current effective zoom.
+	pub(crate) fn step_inline_zoom(&mut self, dir: i8, base_fit: f32, cx: &mut Context<Self>) {
+		let current = self.inline_zoom.unwrap_or(base_fit);
+		let next = crate::derive::sheet_canvas::zoom_step(current, dir).clamp(0.25, 2.0);
+		self.inline_zoom = Some(next);
+		cx.notify();
+	}
+
+	/// Resets inline zoom to fit the sheet width cleanly.
+	pub(crate) fn fit_inline_zoom(&mut self, cx: &mut Context<Self>) {
+		self.inline_zoom = None;
+		cx.notify();
+	}
+
 	pub(crate) fn toggle_pointing(&mut self, cx: &mut Context<Self>) {
 		self.pointing = !self.pointing;
 		self.canvas.drawn = None;
@@ -457,11 +511,17 @@ impl CheatSheetPage {
 		self.pages_png = pages;
 		self.pointed = pointed;
 		self.pointing = false;
+		self.viewing_version = None;
+		self.inline_zoom = None;
 		self.canvas.drawn = None;
 		self.point_error = None;
 		self.action_error = None;
 		self.busy_send = false;
 		self.fold_rules_when_the_turn_moves(&view);
+		let prev_len = self.view.ready().map_or(0, |v| v.versions.len());
+		if view.versions.len() > prev_len {
+			self.viewing_version = None;
+		}
 		self.sync_teacher_texts(&view, cx);
 		self.view = Read::Ready(view);
 		self.sync_writing_box(cx);

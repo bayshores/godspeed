@@ -109,6 +109,7 @@ pub(crate) struct GraphModel {
 	pub(crate) page: Entity<GraphPage>,
 	pub(crate) scope: Option<SharedString>,
 	pub(crate) space_name: Option<SharedString>,
+	pub(crate) space_color: Option<usize>,
 	pub(crate) teacher: SharedString,
 	pub(crate) data: Read<GraphData>,
 	pub(crate) matches: Option<FindMatches>,
@@ -133,13 +134,16 @@ pub(crate) struct GraphModel {
 impl GraphModel {
 	pub(crate) fn new(feed: &Feed, frame: Entity<Frame>, page: Entity<GraphPage>, cx: &App) -> GraphModel {
 		let g = page.read(cx);
-		let space_name = g.scope.as_ref().and_then(|id| feed.data().spaces.ready()?.iter().find(|s| &s.id == id).map(|s| s.name.clone()));
+		let space_rec = g.scope.as_ref().and_then(|id| feed.data().spaces.ready()?.iter().find(|s| &s.id == id));
+		let space_name = space_rec.map(|s| s.name.clone());
+		let space_color = space_rec.map(|s| s.color_index);
 		let matches = g.data.ready().and_then(|d| find_matches(&g.find_query, &d.topics, &d.facts));
 		GraphModel {
 			frame,
 			page: page.clone(),
 			scope: g.scope.clone(),
 			space_name,
+			space_color,
 			teacher: feed.data().teacher_name(),
 			data: g.data.clone(),
 			matches,

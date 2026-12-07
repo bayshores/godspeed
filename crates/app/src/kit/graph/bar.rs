@@ -45,34 +45,39 @@ pub(crate) fn foot_bar(model: &GraphModel, info: FootInfo<'_>, pad_x: gpui_kit::
 	let has_facts = info.fact_count > 0;
 	let whole_key = || {
 		let page = model.page.clone();
-		Key::new(ctl(PAGE, "whole-space"), KeyKind::Flat)
+		Key::new(ctl(PAGE, "whole-space"), KeyKind::Plain)
 			.h(tokens.size.bar_key)
-			.px(px(10.))
-			.child(Words::new("Whole space", Role::Ui, tokens.text.two).named(PAGE, "whole-space-label"))
+			.px(px(12.))
+			.child(Words::new("Whole space", Role::Key, tokens.text.one).named(PAGE, "whole-space-label"))
 			.on_click(move |_, _, cx| page.update(cx, |g, cx| g.fly_whole(cx)))
 	};
 
-	let mut left = h_flex().flex_wrap().items_center().gap_x(px(20.)).gap_y(px(4.));
+	let all_facts_plate = || {
+		let open_page = model.page.clone();
+		Key::new(ctl(PAGE, "all-facts"), KeyKind::Plain)
+			.h(tokens.size.bar_key)
+			.px(px(12.))
+			.tip("View all facts")
+			.child(Words::new("All facts", Role::Key, tokens.text.one).named(PAGE, "all-facts-label"))
+			.on_click(move |_, window, cx| open_page.update(cx, |g, cx| g.open_chains(window, cx)))
+	};
+
+	let mut left = h_flex().flex_wrap().items_center().gap_x(px(12.)).gap_y(px(6.));
 
 	if let Some(matches) = &model.matches {
 		left = left.child(find_status(matches, info.topic_count, cx));
 	} else if has_facts && let Some(iv) = info.in_view && info.topic_count > 0 {
 		left = left.child(in_view_counts(iv, cx)).child(whole_key());
+		if info.can_open_chains {
+			left = left.child(all_facts_plate());
+		}
 	} else if has_facts {
 		if info.topic_count > 0 {
 			left = left.child(count_pair(info.topic_count, "topic", "topics-count", cx));
 		}
+		left = left.child(count_pair(info.fact_count, "fact", "facts-count", cx));
 		if info.can_open_chains {
-			let open_page = model.page.clone();
-			let facts_key = Key::new(ctl(PAGE, "all-facts"), KeyKind::Flat)
-				.h(tokens.size.bar_key)
-				.px(px(8.))
-				.tip("View all facts")
-				.child(count_pair(info.fact_count, "fact", "facts-count", cx))
-				.on_click(move |_, window, cx| open_page.update(cx, |g, cx| g.open_chains(window, cx)));
-			left = left.child(facts_key);
-		} else {
-			left = left.child(count_pair(info.fact_count, "fact", "facts-count", cx));
+			left = left.child(all_facts_plate());
 		}
 		if info.in_view.is_some() {
 			left = left.child(whole_key());
@@ -81,10 +86,10 @@ pub(crate) fn foot_bar(model: &GraphModel, info: FootInfo<'_>, pad_x: gpui_kit::
 
 	if has_facts && model.matches.is_none() && model.has_custom_layout {
 		let reset_page = model.page.clone();
-		let reset_key = Key::new(ctl(PAGE, "reset-layout"), KeyKind::Flat)
+		let reset_key = Key::new(ctl(PAGE, "reset-layout"), KeyKind::Plain)
 			.h(tokens.size.bar_key)
-			.px(px(10.))
-			.child(Words::new("Reset layout", Role::Ui, tokens.text.two).named(PAGE, "reset-layout-label"))
+			.px(px(12.))
+			.child(Words::new("Reset layout", Role::Key, tokens.text.one).named(PAGE, "reset-layout-label"))
 			.on_click(move |_, _, cx| reset_page.update(cx, |g, cx| g.reset_layout(cx)));
 		left = left.child(reset_key);
 	}

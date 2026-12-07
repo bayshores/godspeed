@@ -1,7 +1,6 @@
 //! Shared cards for the Space Deadlines tab and Deadline detail page:
 //! - `deadline_block`: Quiet countdown / `Done` / `was due` tile in the space's color.
 //! - `homework_card`: Problems list with numbered status chips, Mark done, and Assignment file picker.
-//! - `about_sheet`: "What it's like" rendered Markdown (`TeacherText`) + Ask teacher to rewrite.
 //! - `deadline_lessons_card`: Lessons linked to a deadline (shown once there are 2+).
 
 use std::collections::HashMap;
@@ -25,14 +24,13 @@ use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::pixel::{self, SheetEdge};
 use crate::kit::popup;
 use crate::kit::sheet::sheet;
-use crate::kit::words::{Role, Words, in_role};
+use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::moment::Moment;
 use crate::pages::Place;
 use crate::pages::deadline_detail::DeadlineDetailPage;
-use crate::reading::TeacherText;
-use crate::records::deadlines_page::{DeadlineAboutData, FileProblemRecord, SpaceDeadlineRecord};
+use crate::records::deadlines_page::{FileProblemRecord, SpaceDeadlineRecord};
 use crate::records::files::SpaceFile;
 use crate::records::progress::LessonRow;
 
@@ -145,7 +143,6 @@ pub(crate) enum BlockSize {
 	Card,
 	/// Compact horizontal countdown strip across the top of a side-column deadline card.
 	TopBand,
-	Head,
 }
 
 impl BlockSize {
@@ -154,7 +151,6 @@ impl BlockSize {
 			BlockSize::List => (px(96.), px(84.), px(32.), px(36.)),
 			BlockSize::Card => (px(112.), px(96.), px(48.), px(52.)),
 			BlockSize::TopBand => (px(116.), px(56.), px(32.), px(36.)),
-			BlockSize::Head => (px(120.), px(120.), px(64.), px(68.)),
 		}
 	}
 
@@ -465,45 +461,6 @@ fn problem_row(problem: &FileProblemRecord, is_next: bool, cx: &App) -> AnyEleme
 		)
 		.child(div().flex_1().min_w_0().child(Words::new(problem.title.clone(), Role::Section, title_fg).named(DETAIL_PAGE, &format!("hw-prob-{}", problem.number)).cut()))
 		.children(check)
-		.into_any_element()
-}
-
-/// "What it's like" card rendering the teacher's Markdown note and "Ask <teacher> to rewrite".
-pub(crate) fn about_sheet(
-	page: &Entity<DeadlineDetailPage>,
-	about: &DeadlineAboutData,
-	md_view: Option<Entity<TeacherText>>,
-	color_index: usize,
-	teacher_name: &str,
-	(requesting, request_line): (bool, Option<String>),
-	cx: &App,
-) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let body: AnyElement = if let Some(view) = md_view {
-		in_role(Role::Reading, tokens.text.body, cx).w_full().child(view).into_any_element()
-	} else {
-		Words::new(about.text.clone(), Role::Body, tokens.text.one).named(DETAIL_PAGE, "about-text").wraps().into_any_element()
-	};
-	let p_ask = page.clone();
-	let mut ask_btn = keys::quiet(DETAIL_PAGE, "about-ask", format!("Ask {teacher_name} to rewrite"), cx);
-	if !requesting {
-		ask_btn = ask_btn.on_click(move |_, _, cx| p_ask.update(cx, |p, cx| p.request(gs_core::spaces::deadline_requests::RequestKind::About, cx)));
-	}
-	let line_el = request_line.map(|l| Words::new(l, Role::Ui, tokens.text.two).named(DETAIL_PAGE, "about-req-line").wraps());
-	sheet(Some(color_index), cx)
-		.id(reg("deadline:about"))
-		.flex()
-		.flex_col()
-		.w_full()
-		.px(px(24.))
-		.pt(px(20.))
-		.pb(px(24.))
-		.gap(px(12.))
-		.child(Words::new("What it's like", Role::Display, tokens.text.one).named(DETAIL_PAGE, "about-title"))
-		.child(body)
-		.child(h_flex().child(ask_btn))
-		.children(line_el)
-		.test_support()
 		.into_any_element()
 }
 

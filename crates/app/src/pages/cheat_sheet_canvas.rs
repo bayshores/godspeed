@@ -214,9 +214,15 @@ impl CheatSheetPage {
 			return;
 		};
 		let (n, page) = (drawn.board.n, drawn.board.page + 1);
-		let region = SheetRegion { n, page, x: part.x, y: part.y, w: part.w, h: part.h };
+		self.point_normalized_region(SheetRegion { n, page, x: part.x, y: part.y, w: part.w, h: part.h }, window, cx);
+	}
+
+	/// Crops a normalized region `(0..1)` on `(region.n, region.page)` for both the full canvas
+	/// and the inline middle-sheet cheat sheet preview.
+	pub(crate) fn point_normalized_region(&mut self, region: SheetRegion, window: &mut Window, cx: &mut Context<Self>) {
+		let (n, page) = (region.n, region.page);
 		let Some(view) = self.view.ready() else { return };
-		let caption = page_caption(drawn.board.page, view.pages_of(n));
+		let caption = page_caption(page.saturating_sub(1), view.pages_of(n));
 		let file_name = SharedString::from(format!("Version {n}, {caption}.png"));
 		let Some(app) = self.app.clone() else {
 			// The fixture's pages stand in for the part drawn.
@@ -228,7 +234,7 @@ impl CheatSheetPage {
 			return;
 		};
 		let (sp, dl, expected_dl) = (view.space_id.to_string(), view.deadline_id.to_string(), view.deadline_id.clone());
-		let crop = [f64::from(part.x), f64::from(part.y), f64::from((part.x + part.w).min(1.)), f64::from((part.y + part.h).min(1.))];
+		let crop = [f64::from(region.x), f64::from(region.y), f64::from((region.x + region.w).min(1.)), f64::from((region.y + region.h).min(1.))];
 		let win = window.window_handle();
 		self._point = bridge::run(
 			cx,

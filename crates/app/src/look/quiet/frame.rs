@@ -151,7 +151,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 	let bar = top_bar(&parts, window, cx);
 	let right_strip = strip(&parts, window, cx);
 	let space_tabs = match &parts.head {
-		Head::Space { space, page, active_plugin, plugins, counts } if *page != Some(SpacePage::Progress) => {
+		Head::Space { space, page, active_plugin, plugins, counts } if !matches!(*page, Some(SpacePage::Progress | SpacePage::Graph)) => {
 			Some(space_tabs_bar(&parts.frame, (space, *page, active_plugin.as_ref(), plugins), *counts, Width::of(page_room), window, cx))
 		}
 		_ => None,

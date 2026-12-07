@@ -42,9 +42,30 @@ pub(super) fn inline_preview(page: &Entity<FilesPage>, window: &mut Window, cx: 
 		Some(Read::Ready(FilePreviewData::Pdf { name, page_count, aspect })) => {
 			pdf_preview_block(page, &PdfPreviewMeta { name: &name, page_count, aspect, pdf_page, pdf_bytes: pdf_bytes.as_ref(), pdf_error: pdf_error.as_deref() }, cx)
 		}
+		Some(Read::Ready(FilePreviewData::Image { bytes, .. })) => image_preview_block(&bytes, cx),
 		Some(Read::Ready(FilePreviewData::Markdown { text, .. })) => markdown_preview_block(page, text, md_raw, md_view, window, cx),
 		Some(Read::Ready(FilePreviewData::Text { text, .. })) => text_preview_block(page, text, cx),
 	}
+}
+
+fn image_preview_block(bytes: &Arc<[u8]>, cx: &mut App) -> AnyElement {
+	let picture = inked_image(bytes, true, cx);
+	let tokens = &cx.look().tokens;
+	let body: AnyElement = match picture {
+		Some(picture) => img(ImageSource::Render(picture)).max_w(px(560.)).max_h(px(460.)).rounded(tokens.radius.row).into_any_element(),
+		None => Words::new("Couldn't decode this image.", Role::Ui, tokens.text.two).named(PAGE, "prev-img-err").into_any_element(),
+	};
+	div()
+		.id(reg("files:preview-image"))
+		.w_full()
+		.flex()
+		.justify_center()
+		.p(px(14.))
+		.rounded(tokens.radius.row)
+		.bg(tokens.surface.page)
+		.child(body)
+		.test_support()
+		.into_any_element()
 }
 
 struct PdfPreviewMeta<'a> {

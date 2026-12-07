@@ -155,7 +155,7 @@ impl AskModel {
 		let lesson_busy = start.busy_on.is_some();
 		let lesson_error = start.error.clone();
 		let can_ask = !loading_files && page.health.askable && !page.sending && !lesson_busy && !has_picks && (has_text || has_files);
-		let can_study = !loading_files && page.health.askable && !page.sending && !lesson_busy && (has_text || has_files || has_picks);
+		let can_study = !loading_files && page.health.askable && !page.sending && !lesson_busy && (has_text || has_files || has_picks || page.inline_file.is_some());
 		let can_send = if loading_files {
 			false
 		} else if page.running && page.chat_id.is_some() {

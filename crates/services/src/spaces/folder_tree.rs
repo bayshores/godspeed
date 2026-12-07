@@ -141,6 +141,29 @@ fn is_markdown(path: &Path) -> bool {
 	path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
 }
 
+fn is_image(path: &Path) -> bool {
+	path.extension().is_some_and(|e| {
+		e.eq_ignore_ascii_case("png")
+			|| e.eq_ignore_ascii_case("jpg")
+			|| e.eq_ignore_ascii_case("jpeg")
+			|| e.eq_ignore_ascii_case("gif")
+			|| e.eq_ignore_ascii_case("webp")
+	})
+}
+
+fn is_audio(path: &Path) -> bool {
+	path.extension().is_some_and(|e| {
+		e.eq_ignore_ascii_case("mp3")
+			|| e.eq_ignore_ascii_case("m4a")
+			|| e.eq_ignore_ascii_case("wav")
+			|| e.eq_ignore_ascii_case("ogg")
+			|| e.eq_ignore_ascii_case("aac")
+			|| e.eq_ignore_ascii_case("flac")
+	})
+}
+
+const IMAGE_MAX_BYTES: u64 = 12 * 1024 * 1024;
+
 /// Inline preview metadata & content for a space file or linked-folder file.
 pub async fn tree_file_preview(app: &Arc<App>, space_id: &str, rel_path: Option<&str>, file_id: Option<&str>) -> SpaceOutcome<Json> {
 	let (abs, name) = resolve_preview_target(app, space_id, rel_path, file_id)?;
@@ -164,9 +187,36 @@ pub async fn tree_file_preview(app: &Arc<App>, space_id: &str, rel_path: Option<
 				"kind": "binary",
 				"name": name,
 				"modifiedAt": modified_at,
-				"reason": "This PDF could not be previewed here. Use Open to view it.",
+				"reason": "This PDF could not be previewed here. Use Show in Finder to open it.",
 			})),
 		};
+	}
+
+	if is_image(&abs) {
+		if size > IMAGE_MAX_BYTES {
+			return Ok(json!({
+				"kind": "binary",
+				"name": name,
+				"modifiedAt": modified_at,
+				"reason": "This image is too large to preview here.",
+			}));
+		}
+		let bytes = tokio::fs::read(&abs).await.map_err(|err| SpaceFailure::thrown(fsx::node_error_message(&err, "open", &abs)))?;
+		return Ok(json!({
+			"kind": "image",
+			"name": name,
+			"modifiedAt": modified_at,
+			"data": gs_base::base64::encode(&bytes),
+		}));
+	}
+
+	if is_audio(&abs) {
+		return Ok(json!({
+			"kind": "binary",
+			"name": name,
+			"modifiedAt": modified_at,
+			"reason": "Audio recording. Open it in your file browser to play it, or ask a question about it below.",
+		}));
 	}
 
 	if size > TEXT_MAX_BYTES {
