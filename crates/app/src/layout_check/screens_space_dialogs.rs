@@ -320,8 +320,7 @@ fn check_live_space_and_lesson_services() {
 	env.cx.update_window(env.window, |_, window, _| assert!(window.try_find(ctl("home", &format!("chat-{kept_id}"))).is_none(), "Home listed the chat of a closed space")).unwrap();
 
 	// Follow moving the learner to a chat of a closed space must not reopen it: only the learner's
-	// own actions do. That is checked below, once a reopen the learner asked for has gone through
-	// the same path and landed.
+	// own actions do. Checked right after the move settles, and again after the learner's own reopen.
 	let window = env.window;
 	let action = AgentActionRecord {
 		id: "act_latin".into(),
@@ -340,6 +339,14 @@ fn check_live_space_and_lesson_services() {
 	env.cx.update(|cx| env.frame.update(cx, |frame, cx| frame.follow_go(action, cx)));
 	let followed = latin_chat_id.clone();
 	env.until("Follow to open the chat of a closed space", |cx, frame| cx.update(|cx| frame.read(cx).place() == Place::SavedLesson(followed.clone().into())));
+	settle(&mut env.cx, window);
+	let latin = latin_id.clone();
+	let latin_is_closed = |env: &mut LiveScratch| {
+		let in_store = env.app.stores.spaces.get_space(latin.as_ref()).unwrap()["closed"].as_bool() == Some(true);
+		let in_list = env.cx.update(|cx| env.frame.read(cx).feed().read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|space| space.id == latin && space.closed)));
+		in_store && in_list
+	};
+	assert!(latin_is_closed(&mut env), "Follow reopened a space the learner had closed");
 
 	// Search sessions finds a chat of a closed space and opening it reopens its space: the space's
 	// tab is in the bar again and its rail lists the chat.
@@ -358,11 +365,8 @@ fn check_live_space_and_lesson_services() {
 	});
 	assert_eq!(env.app.stores.spaces.get_space(rome_id.as_ref()).unwrap()["closed"].as_bool(), Some(false));
 	headless::picture(&mut env.cx, window, "closed-space-chat-from-search-1440");
-	// The reopen the learner asked for has landed in the app's list; the one Follow did not ask for
-	// is still closed there and in the store.
-	assert_eq!(env.app.stores.spaces.get_space(latin_id.as_ref()).unwrap()["closed"].as_bool(), Some(true), "Follow reopened a space the learner had closed");
-	let still_closed = env.cx.update(|cx| env.frame.read(cx).feed().read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|space| space.id == latin_id && space.closed)));
-	assert!(still_closed, "the app's list shows the space Follow went to as open");
+	// Checked again once the reopen the learner asked for has landed.
+	assert!(latin_is_closed(&mut env), "Follow's space was reopened once the learner's own reopen had landed");
 
 	// Reopen closed space from "+ Add a space" menu -> navigates straight to its Progress.
 	click_in_sight(&mut env.cx, env.window, ctl("nav", "add-space"));

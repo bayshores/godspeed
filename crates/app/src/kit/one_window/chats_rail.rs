@@ -1,6 +1,8 @@
 //! Reusable `Space overview` row and `Chats` rail section inside a Space's left `296 px` column
 //! (shared by Space overview and active Space chats).
 
+use std::rc::Rc;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -9,6 +11,7 @@ use gpui_kit::{AnyElement, App, Entity, Hsla, Role as A11yRole, SharedString, Te
 
 use super::files_column::{KeyCallback, PAGE};
 use crate::derive::one_window::LeftChatRow;
+use crate::frame::Frame;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::pixel;
@@ -20,6 +23,7 @@ use crate::look::ActiveLook as _;
 use crate::motion::fill::sliding;
 use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
+use crate::pages::{EarlierState, Place};
 use crate::kit::pencil::stepped_list;
 
 /// Inputs for a left `Chats` rail section (`Chats` header + `+ New chat` + `Find chats` +
@@ -147,6 +151,27 @@ pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &m
 		.children(toggle_row)
 		.test_support()
 		.into_any_element()
+}
+
+/// Page name of the ids of a space's chat lists, the wide rail and the narrow `Earlier` section.
+pub(crate) const SPACE_LISTS: &str = PAGE;
+
+/// Opens a saved chat from a chat list, a space's or Home's.
+pub(crate) fn open_chat(frame: &Entity<Frame>) -> KeyCallback {
+	let frame = frame.clone();
+	Rc::new(move |chat_id: SharedString, _: &mut Window, cx: &mut App| frame.update(cx, |f, cx| f.go(Place::SavedLesson(chat_id), cx)))
+}
+
+/// Shows all of a page's chats, or fewer, from any of its chat lists. `earlier` finds the page's
+/// `EarlierState`.
+pub(crate) fn toggle_all_chats<P: 'static>(page: &Entity<P>, earlier: fn(&mut P) -> &mut EarlierState) -> OnPress {
+	let page = page.clone();
+	Rc::new(move |_: &mut Window, cx: &mut App| {
+		page.update(cx, |p, cx| {
+			earlier(p).toggle(cx);
+			cx.notify();
+		});
+	})
 }
 
 /// The `All N chats` / `Show fewer` key at the foot of a chat list, shown by both rails and by

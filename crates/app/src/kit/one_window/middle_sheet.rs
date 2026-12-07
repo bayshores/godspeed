@@ -8,8 +8,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::chats_rail::all_chats_key;
-use super::files_column::PAGE as FILES_PAGE;
+use super::chats_rail::{SPACE_LISTS, all_chats_key};
 use crate::derive::one_window::{ContinueHero, ContinueTarget, EarlierKind, EarlierRow};
 use crate::frame::{Frame, go_to};
 use crate::kit::ask::quick_check::quick_check_card;
@@ -338,7 +337,7 @@ pub(crate) fn earlier_section(spec: EarlierSectionSpec<'_>, window: &mut Window,
 	}
 	let tokens = &cx.look().tokens;
 	let show_toggle = spec.total_sessions > spec.rows.len() || spec.expanded;
-	let toggle_btn = show_toggle.then(|| all_chats_key(FILES_PAGE, (spec.total_sessions, spec.expanded), KeyKind::OnRaised, spec.on_toggle.clone(), cx));
+	let toggle_btn = show_toggle.then(|| all_chats_key(SPACE_LISTS, (spec.total_sessions, spec.expanded), KeyKind::OnRaised, spec.on_toggle.clone(), cx));
 
 	let head = h_flex()
 		.w_full()

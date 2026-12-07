@@ -7,12 +7,12 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
 
-use super::{PAGE, open_chat, space_dot, toggle_all_chats};
+use super::{PAGE, space_dot};
 use crate::frame::{Frame, go_to};
 use crate::kit::ask::quick_check::quick_check_card;
 use crate::kit::corner_room;
 use crate::kit::keys::KeyKind;
-use crate::kit::one_window::chats_rail::{all_chats_key, chat_row};
+use crate::kit::one_window::chats_rail::{all_chats_key, chat_row, open_chat, toggle_all_chats};
 use crate::kit::one_window::middle_sheet::{MIDDLE_MAX_W, continue_action_key, one_window_composer};
 use crate::kit::pixel;
 use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
@@ -144,7 +144,7 @@ fn narrow_chats_section(model: &HomeModel, cx: &mut App) -> AnyElement {
 	let spot = cx.look().tokens.text.two;
 	let rows: Vec<AnyElement> = model.chats.iter().map(|row| chat_row(PAGE, row, false, spot, &on_open, cx)).collect();
 	let shows_toggle = model.total_chats > model.chats.len() || model.earlier_expanded;
-	let toggle = shows_toggle.then(|| all_chats_key(PAGE, (model.total_chats, model.earlier_expanded), KeyKind::OnRaised, toggle_all_chats(&model.page), cx));
+	let toggle = shows_toggle.then(|| all_chats_key(PAGE, (model.total_chats, model.earlier_expanded), KeyKind::OnRaised, toggle_all_chats(&model.page, |p| &mut p.earlier), cx));
 	let tokens = &cx.look().tokens;
 	let head = h_flex()
 		.w_full()

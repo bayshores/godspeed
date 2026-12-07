@@ -8,9 +8,9 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::{PAGE, open_chat, toggle_all_chats};
+use super::PAGE;
 use crate::kit::corner_room;
-use crate::kit::one_window::chats_rail::{ChatsRailSpec, chats_section, clear_chat_filter};
+use crate::kit::one_window::chats_rail::{ChatsRailSpec, chats_section, clear_chat_filter, open_chat, toggle_all_chats};
 use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
 use crate::kit::{reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -47,7 +47,7 @@ pub(crate) fn home_left_column(
 			on_new_chat,
 			on_clear_chat_filter,
 			on_open_chat: open_chat(&model.frame),
-			on_toggle_all_chats: toggle_all_chats(&model.page),
+			on_toggle_all_chats: toggle_all_chats(&model.page, |p| &mut p.earlier),
 		},
 		window,
 		cx,

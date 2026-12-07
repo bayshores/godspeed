@@ -17,7 +17,7 @@ use gs_core::study::cheat_sheet::space_sheet_key;
 use self::folderless::{draw_new_mock_dialog, folderless_middle_contents};
 use crate::derive::one_window::MadeKind;
 use crate::kit::keys;
-use crate::kit::one_window::chats_rail::clear_chat_filter;
+use crate::kit::one_window::chats_rail::{clear_chat_filter, open_chat, toggle_all_chats};
 use crate::kit::one_window::files_column::{SpaceLeftColumnSpec, space_left_column};
 use crate::kit::one_window::inline_sheet::{InlineSheetSpec, inline_sheet_contents};
 use crate::kit::one_window::middle_sheet::{MiddleSheetSpec, middle_sheet_default_contents, middle_sheet_frame};
@@ -115,18 +115,8 @@ pub(crate) fn space_left_from_progress(
 		});
 	});
 
-	let chat_frame = model.frame.clone();
-	let on_open_chat = Rc::new(move |chat_id: SharedString, _: &mut Window, cx: &mut App| {
-		chat_frame.update(cx, |f, cx| f.go(Place::SavedLesson(chat_id), cx));
-	});
-
-	let page_all_chats = model.page.clone();
-	let on_toggle_all_chats = Rc::new(move |_: &mut Window, cx: &mut App| {
-		page_all_chats.update(cx, |p, cx| {
-			p.earlier.toggle(cx);
-			cx.notify();
-		});
-	});
+	let on_open_chat = open_chat(&model.frame);
+	let on_toggle_all_chats = toggle_all_chats(&model.page, |p| &mut p.earlier);
 
 	let add_frame = model.frame.clone();
 	let add_space = sp_id.clone();
@@ -347,13 +337,7 @@ fn space_workspace(model: &ProgressModel, shown: &Shown, room: Room, window: &mu
 
 fn space_middle_sheet(model: &ProgressModel, shown: &Shown, room: Room, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let inner_w = middle_inner_width(room, model.left_open, model.right_open);
-	let page_toggle = model.page.clone();
-	let on_toggle_earlier = Rc::new(move |_: &mut Window, cx: &mut App| {
-		page_toggle.update(cx, |p, cx| {
-			p.earlier.toggle(cx);
-			cx.notify();
-		});
-	});
+	let on_toggle_earlier = toggle_all_chats(&model.page, |p| &mut p.earlier);
 	let qc_frame = model.frame.clone();
 	let qc_space = model.space.id.clone();
 	let on_quick_check = Some(Rc::new(move |_: &mut Window, cx: &mut App| {
