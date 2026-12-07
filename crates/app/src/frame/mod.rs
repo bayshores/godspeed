@@ -518,15 +518,15 @@ impl Frame {
 		self.last_space.as_ref()
 	}
 
-	/// The id of the open space a new chat is about: `picked` (set by Quick check), `None` on
-	/// Home, or else the open space's page / last space.
-	pub(crate) fn new_chat_space_id(&self, picked: Option<&SharedString>, cx: &App) -> Option<String> {
+	/// The id of the open space a new chat is about: `None` on Home, or else the open space's
+	/// page / last space.
+	pub(crate) fn new_chat_space_id(&self, cx: &App) -> Option<String> {
 		let open = open_refs(self.feed().read(cx).data());
 		let default_space = match self.place.shown() {
 			Place::Home => None,
 			place => place.space().or_else(|| self.last_space()),
 		};
-		new_chat_space(picked, default_space, &open).map(|space| space.id.to_string())
+		new_chat_space(default_space, &open).map(|space| space.id.to_string())
 	}
 
 	pub(crate) fn place(&self) -> Place {

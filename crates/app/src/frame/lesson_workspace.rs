@@ -539,9 +539,7 @@ mod tests {
 		// Navigate Home after visiting a Space: the composer space must reset to No space.
 		cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::Home, cx)));
 		settle(&mut cx, window);
-		let ask_space = cx.update(|cx| frame.read(cx).ask_page().read(cx).space.clone());
-		assert_eq!(ask_space, None, "Home arrival clears prior Space scope");
-		assert_eq!(cx.update(|cx| frame.read(cx).new_chat_space_id(None, cx)), None, "Home defaults to No space");
+		assert_eq!(cx.update(|cx| frame.read(cx).new_chat_space_id(cx)), None, "Home defaults to No space");
 
 		// Cmd+F on Home opens left column and focuses Home's inline Find chats input.
 		cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.open_home_find(window, cx))).unwrap();

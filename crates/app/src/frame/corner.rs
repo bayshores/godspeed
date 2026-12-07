@@ -93,7 +93,7 @@ impl Frame {
 		self.stay_and_watch(line.clone(), cx);
 		let Some(app) = self.app.clone() else { return };
 		let prompt = line.to_string();
-		let space = space_id.filter(|id| !id.is_empty()).map(|id| id.to_string()).or_else(|| self.new_chat_space_id(None, cx));
+		let space = space_id.filter(|id| !id.is_empty()).map(|id| id.to_string()).or_else(|| self.new_chat_space_id(cx));
 		let failed_space = space.clone().map(SharedString::from);
 		let failed_line = line;
 		self.corner.next_ask = self.corner.next_ask.wrapping_add(1);

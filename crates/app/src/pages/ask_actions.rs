@@ -10,12 +10,6 @@ use crate::records::send::NOT_SENT;
 use crate::writing::attachments::DraftAttachment;
 
 impl AskPage {
-	/// Pre-selects a space in the composer.
-	pub(crate) fn scope_to_space(&mut self, space: SharedString, cx: &mut Context<Self>) {
-		self.space = Some(space);
-		cx.notify();
-	}
-
 	/// Creates a unified chat from the overview composer (`Send` / `Study file` key, Enter, or
 	/// Cmd+Enter), clears the composer, opens the chat on `LessonPage`, and starts Turn 1 with the
 	/// typed text, attachments, and any open file context.

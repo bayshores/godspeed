@@ -183,7 +183,6 @@ impl Frame {
 				self.feed.update(cx, |feed, cx| feed.ensure_agent_models(cx));
 				let saved = self.lesson_draft(&ask_draft_key());
 				self.ask_page.update(cx, |ask, cx| {
-					ask.space = None;
 					ask.open_place(saved, None, cx);
 				});
 			}
@@ -199,7 +198,6 @@ impl Frame {
 						self.files.update(cx, |files, cx| files.preview_space_file_at(id, open.file_id, open.page, cx));
 					}
 					self.ask_page.update(cx, |ask, cx| {
-						ask.scope_to_space(id.clone(), cx);
 						ask.set_inline_file(inline_file, cx);
 						ask.open_place(saved, Some(id.clone()), cx);
 					});

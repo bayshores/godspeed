@@ -48,7 +48,7 @@ impl AskModel {
 		let spaces = data.spaces.ready().map(Vec::as_slice).unwrap_or(&[]);
 		let deadlines = data.deadlines.ready().map(|d| d.open.as_slice()).unwrap_or(&[]);
 		let open = open_refs(data);
-		let space = new_chat_space(page.space.as_ref(), active_space, &open).cloned();
+		let space = new_chat_space(active_space, &open).cloned();
 		let space_id = space.as_ref().map(|space| &space.id);
 		let space_files = space_id.and_then(|id| data.progress.get(id)).and_then(|r| r.ready()).map_or(0, |p| p.files);
 		let facts = IdeaFacts::from_feed(spaces, space_id, space_files, deadlines, page.notes_folder);
@@ -90,10 +90,9 @@ impl AskModel {
 	}
 }
 
-/// The space a new chat is about: the one Quick check scoped it to, `active_space` when on a
-/// Space, or `None` ("No space") on Home.
-pub(crate) fn new_chat_space<'a>(picked: Option<&SharedString>, active_space: Option<&SharedString>, open: &'a [SpaceRef]) -> Option<&'a SpaceRef> {
-	picked.or(active_space).and_then(|id| open.iter().find(|space| &space.id == id))
+/// The space a new chat is about: `active_space` when on a Space, or `None` ("No space") on Home.
+pub(crate) fn new_chat_space<'a>(active_space: Option<&SharedString>, open: &'a [SpaceRef]) -> Option<&'a SpaceRef> {
+	active_space.and_then(|id| open.iter().find(|space| &space.id == id))
 }
 
 #[cfg(test)]
@@ -107,13 +106,10 @@ mod tests {
 	#[test]
 	fn a_new_chat_defaults_to_no_space_on_home_and_to_active_space_in_a_space() {
 		let open = [space("a"), space("b")];
-		let (a, b, gone) = (SharedString::from("a"), SharedString::from("b"), SharedString::from("gone"));
+		let (a, gone) = (SharedString::from("a"), SharedString::from("gone"));
 		let id = |found: Option<&SpaceRef>| found.map(|space| space.id.to_string());
-		assert_eq!(id(new_chat_space(None, None, &open)), None, "Home defaults to No space");
-		assert_eq!(id(new_chat_space(None, Some(&a), &open)), Some("a".to_owned()), "Space defaults to itself");
-		assert_eq!(id(new_chat_space(None, Some(&gone), &open)), None);
-		assert_eq!(id(new_chat_space(Some(&b), None, &open)), Some("b".to_owned()), "A scoped space wins on Home");
-		assert_eq!(id(new_chat_space(Some(&b), Some(&a), &open)), Some("b".to_owned()));
-		assert_eq!(id(new_chat_space(Some(&gone), Some(&a), &open)), None);
+		assert_eq!(id(new_chat_space(None, &open)), None, "Home defaults to No space");
+		assert_eq!(id(new_chat_space(Some(&a), &open)), Some("a".to_owned()), "Space defaults to itself");
+		assert_eq!(id(new_chat_space(Some(&gone), &open)), None);
 	}
 }

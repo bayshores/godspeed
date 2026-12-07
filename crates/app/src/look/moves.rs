@@ -11,7 +11,7 @@ pub(crate) struct Moves {
 	pub(crate) press: Press,
 	/// The page area when the place changes.
 	pub(crate) page: SwapMoves,
-	/// The next thing, as Home's starter rows, when it becomes another one.
+	/// The next thing, as the lesson foot's go-ahead line, when it becomes another one.
 	pub(crate) next: SwapMoves,
 	pub(crate) placeholder: Pulse,
 	/// The picked row's or tab's fill, sliding to the next pick.

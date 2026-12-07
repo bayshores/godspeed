@@ -41,9 +41,6 @@ pub(crate) struct AskPage {
 	pub(super) setup: Entity<AgentSetupState>,
 	pub(super) notes_folder: bool,
 	pub(crate) quick_check: AskQuickCheck,
-	/// The space a new chat is scoped to by Quick check; None follows the open Space page (or "No
-	/// space" on Home).
-	pub(crate) space: Option<SharedString>,
 	/// Space file currently open inline in Space's middle sheet (`(file_id, file_name)`), if any.
 	pub(super) inline_file: Option<(SharedString, SharedString)>,
 	pub(super) _writing_sub: Subscription,
@@ -97,7 +94,6 @@ impl AskPage {
 			setup,
 			notes_folder: false,
 			quick_check: AskQuickCheck::default(),
-			space: None,
 			inline_file: None,
 			_writing_sub,
 			_setup_sub,
@@ -150,7 +146,6 @@ impl AskPage {
 	pub(crate) fn leave_ask(&mut self, cx: &mut Context<Self>) {
 		self.active = false;
 		self.inline_file = None;
-		self.space = None;
 		self.setup.update(cx, |s, cx| s.set_active(false, cx));
 		self.sync_event_watch(cx);
 		self._notes_load = Task::ready(());
@@ -281,7 +276,7 @@ impl AskPage {
 	/// The id of the open space a new chat made now is about, as `AskModel::space` shows it.
 	pub(super) fn new_chat_space_id(&self, cx: &App) -> Option<String> {
 		let frame = self.frame.upgrade()?;
-		frame.read(cx).new_chat_space_id(self.space.as_ref(), cx)
+		frame.read(cx).new_chat_space_id(cx)
 	}
 }
 

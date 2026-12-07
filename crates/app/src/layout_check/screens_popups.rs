@@ -18,6 +18,7 @@ use gs_json::json;
 
 use super::rules::{self, Found};
 use super::{HEIGHT, WIDTHS, click_and_settle, open, open_in, settle, views};
+use crate::derive::search::LessonSummary;
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::dialog::{self, Card, Open};
@@ -29,7 +30,9 @@ use crate::kit::popup;
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::pages::Place;
+use crate::records::Read;
 use crate::records::feed::tests::RUNTIME;
+use crate::records::spaces::Space;
 
 fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
 	cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
@@ -409,6 +412,39 @@ fn search_lessons_matches_in_order_groups_by_space_and_enter_opens_place() {
 	settle(&mut cx, window);
 	assert!(!shows(&mut cx, window, reg("dialog:search")), "Enter did not close Search sessions");
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("chat_bayes".into()), "Down + Enter did not open the second lesson");
+}
+
+/// A chat of a closed space is on no rail, but Search sessions still finds it under its space's
+/// name, and opening it shows the chat.
+#[test]
+fn search_sessions_finds_a_chat_of_a_closed_space_and_opens_it() {
+	let (mut cx, window, frame) = open(
+		1500.,
+		|_| {
+			let mut snap = views::with_data(clock::now_ms());
+			if let Read::Ready(spaces) = &mut snap.spaces {
+				spaces.push(Space { id: "spc_hist".into(), name: "World history".into(), color_index: 4, closed: true, found: Vec::new(), file_count: 0, linked_folder: None });
+			}
+			if let Read::Ready(lessons) = &mut snap.lessons {
+				lessons.push(LessonSummary { id: "chat_rome".into(), title: "Why Rome fell".into(), space_id: Some("spc_hist".into()), updated_at: "2026-12-01T12:00:00Z".into() });
+			}
+			snap
+		},
+		Place::Home,
+	);
+	settle(&mut cx, window);
+	assert!(!shows(&mut cx, window, ctl("home", "chat-chat_rome")), "a chat of a closed space must not be listed on Home");
+	press(&mut cx, window, "secondary-shift-f");
+	settle(&mut cx, window);
+	cx.update_window(window, |_, window, cx| window.input("rome", cx)).unwrap();
+	settle(&mut cx, window);
+	assert!(shows(&mut cx, window, ctl("search", "lesson-chat_rome")), "Search sessions did not find the chat of a closed space");
+	press(&mut cx, window, "enter");
+	settle(&mut cx, window);
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("chat_rome".into()), "Enter did not open the chat of a closed space");
+	assert!(!shows(&mut cx, window, ctl("page", "go-home")), "the chat of a closed space opened as a page that is gone");
+	assert!(shows(&mut cx, window, ctl("lesson", "send")), "the chat of a closed space did not draw its foot");
+	headless::picture(&mut cx, window, "popups-closed-space-chat-1500");
 }
 
 #[test]

@@ -290,6 +290,8 @@ fn check_live_space_and_lesson_services() {
 	let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
 	let closed = app.stores.spaces.create_space(&json!({ "name": "Archived Physics" })).unwrap();
 	let closed_id = SharedString::from(closed["id"].str_or_empty().to_owned());
+	let kept = app.stores.chats.create_chat("Why Rome fell", Some("study"), Some(closed_id.as_ref()), None, &[]).unwrap();
+	let kept_id = kept["id"].str_or_empty().to_owned();
 	update_space(&app, closed_id.as_ref(), &json!({ "closed": true })).unwrap();
 
 	let mut cx = headless::context();
@@ -303,6 +305,9 @@ fn check_live_space_and_lesson_services() {
 		cx.update(|cx| frame.read(cx).feed().read(cx).data().spaces.ready().is_some_and(|s| s.iter().any(|sp| sp.id == closed_id && sp.closed)))
 	});
 
+	// A chat of a closed space is on no list: Home does not show it.
+	env.cx.update_window(env.window, |_, window, _| assert!(window.try_find(ctl("home", &format!("chat-{kept_id}"))).is_none(), "Home listed the chat of a closed space")).unwrap();
+
 	// Reopen closed space from "+ Add a space" menu -> navigates straight to its Progress.
 	click_in_sight(&mut env.cx, env.window, ctl("nav", "add-space"));
 	settle(&mut env.cx, env.window);
@@ -312,6 +317,10 @@ fn check_live_space_and_lesson_services() {
 		cx.update(|cx| frame.read(cx).place() == Place::Space { id: target_id.clone(), page: SpacePage::Progress })
 	});
 	assert_eq!(env.app.stores.spaces.get_space(closed_id.as_ref()).unwrap()["closed"].as_bool(), Some(false));
+	// Once reopened, the space's own rail lists the chat it kept while closed.
+	let row = ctl("ow-files", &format!("chat-{kept_id}"));
+	let window = env.window;
+	env.until("the reopened space's rail to list its chat", |cx, _| cx.update_window(window, |_, window, _| window.try_find(row.clone()).is_some()).unwrap());
 
 	// Edit space fills its fields from the record, and Save closes it: both land in a callback
 	// that already holds the dialog.

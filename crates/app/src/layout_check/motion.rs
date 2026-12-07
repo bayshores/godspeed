@@ -24,6 +24,8 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::moves::Moves;
+use crate::pages::lesson::Waits;
+use crate::pages::lesson_next::NextKey;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 
@@ -120,7 +122,7 @@ fn hover_press_and_focus_break_no_rule_and_rest_quietly() {
 	check_stages(&mut cx, window, 60, 200, "focus ring", check_drawn);
 }
 
-/// Covers `page`, `fill`, `next` (Home starter swap), `slide`, `activity` and `arrive`.
+/// Covers `page`, `fill`, `slide`, `activity` and `arrive`.
 #[test]
 fn frame_page_fill_slide_next_activity_and_arrive_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
@@ -216,7 +218,7 @@ fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
 	check_stages(&mut cx, window, 60, 260, "sync checkbox done", |cx, w, label| check_overlay(cx, w, Some("reg:dialog:sync-files"), label));
 }
 
-/// Covers `lesson` (`wait`, `rise`, `sentence`, `verdict`, `lit_in`, `lit_held`, `lit_out`, `turn`),
+/// Covers `lesson` (`wait`, `rise`, `sentence`, `verdict`, `lit_in`, `lit_held`, `lit_out`, `turn`), `next`,
 /// plus right-column glide, switcher swap, and check-card `Answer` / `Skip` collapse.
 #[test]
 fn lesson_moves_break_no_rule_and_rest_quietly() {
@@ -284,6 +286,21 @@ fn lesson_moves_break_no_rule_and_rest_quietly() {
 	check_drawn(&mut cx_s, win_s, "lesson check skip (end)");
 	let asked = frames_asked_at_rest(&mut cx_s, win_s);
 	assert_eq!(asked, 0, "lesson check skip at rest still asked for {asked} frames");
+
+	// The foot's go-ahead key and its line swap their words (`next`) when Continue becomes Next problem.
+	let (mut cx_n, win_n, frame_n) = open(1500., |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let lesson_n = load_arrival(&mut cx_n, &frame_n);
+	let go_ahead = |words: &str, line: &str| NextKey::Continue { stop_of: None, words: words.to_owned().into(), line: Some(line.to_owned().into()) };
+	cx_n.update(|cx| lesson_n.update(cx, |page, cx| page.set_fixture_waits(Waits::Nothing(Some(go_ahead("Continue", "Base rates is next."))), cx)));
+	play_for(&mut cx_n, win_n, 400);
+	cx_n.update(|cx| lesson_n.update(cx, |page, cx| page.set_fixture_waits(Waits::Nothing(Some(go_ahead("Next problem", "Problem 3 is next."))), cx)));
+	// While the old line leaves and the new one arrives they share the foot's row, so the full rules
+	// run once the swap has settled.
+	check_stages(&mut cx_n, win_n, 80, 300, "lesson go-ahead next", |cx, w, label| {
+		if label.ends_with("(end)") {
+			check_drawn(cx, w, label);
+		}
+	});
 }
 
 /// Covers `pop` (app menu enter, travel and leave) and `dialog` (shortcuts card enter and leave).

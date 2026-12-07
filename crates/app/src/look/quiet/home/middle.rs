@@ -1,5 +1,5 @@
-//! Home middle sheet (`668 pt` reading measure): plain elevated sheet (no `2 px` bottom accent
-//! while `No space` is picked, or on Paper) centering the single-chat `40 pt` `Resume Strip`
+//! Home middle sheet (`668 pt` reading measure): plain elevated sheet (no `2 px` bottom accent)
+//! centering the single-chat `40 pt` `Resume Strip`
 //! directly above the `Ask anything` composer. Narrow (`< 960 pt`) Home appends compact access to
 //! recent chats below the composer.
 
@@ -23,8 +23,6 @@ use crate::pages::home::{HomeForm, HomeModel, HomeResume};
 
 /// Renders Home's elevated middle sheet centering `Resume Strip` and `Ask anything`.
 pub(super) fn home_middle_sheet(model: &HomeModel, two_col: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let space_color = model.ask_model.space.as_ref().map(|s| s.color_index);
-
 	let welcome = (model.form == HomeForm::NewLearner).then(|| {
 		let ink = cx.look().tokens.text.two;
 		Words::new("Ask anything, or add a course folder with + above.", Role::Section, ink)
@@ -51,7 +49,7 @@ pub(super) fn home_middle_sheet(model: &HomeModel, two_col: bool, window: &mut W
 		.child(composer)
 		.children(narrow_chats);
 
-	let base = sheet(space_color, cx)
+	let base = sheet(None, cx)
 		.id(reg_fills("home:sheet", "centers Home chat composer to the foot"))
 		.w_full()
 		.flex()
