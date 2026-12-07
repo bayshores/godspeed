@@ -168,7 +168,7 @@ fn file_checklist_row(spec: &CoversSpec<'_>, file: &SpaceFile, cx: &App) -> AnyE
 		.justify_between()
 		.child(div().flex_1().min_w_0().child(Words::new(file.name.clone(), Role::Ui, tokens.text.one).named(DETAIL_PAGE, &format!("cov-name-{}", file.id)).wraps()))
 		.children(meta_text.map(|m| div().flex_none().child(Words::new(m, Role::Ui, tokens.text.two).named(DETAIL_PAGE, &format!("cov-meta-{}", file.id)))))
-		.on_click(move |_, _, cx| open_frame.update(cx, |f, cx| f.open_inline_file(open_space.clone(), open_fid.clone(), cx)));
+		.on_click(move |_, _, cx| open_frame.update(cx, |f, cx| f.open_space_file(open_space.clone(), open_fid.clone(), cx)));
 
 	h_flex()
 		.w_full()

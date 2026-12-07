@@ -96,7 +96,8 @@ fn a_question_mark_in_studys_box_types_and_opens_nothing() {
 
 #[test]
 fn esc_closes_a_dialog_then_a_menu_then_the_file_drawer_one_per_press() {
-	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::SavedLesson(super::lesson_fixture::CHAT_ID.into()));
+	// At 1100 pt (2-column mode, < 1340 pt), ⌘B opens the overlay File drawer on a lesson.
+	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::SavedLesson(super::lesson_fixture::CHAT_ID.into()));
 	let _ = super::lesson_views::load_arrival(&mut cx, &frame);
 	settle(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl("head", "file-tree"));

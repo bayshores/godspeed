@@ -25,7 +25,6 @@ use gpui_kit::{AnyWindowHandle, App, AsyncApp, Entity, SharedString};
 use super::browser::until;
 use crate::frame::Frame;
 use crate::pages::lesson::{LessonPage, Waits};
-use crate::pages::lesson_state::BoxAction;
 use crate::pages::{Place, SpacePage};
 
 /// The run draws, or once idle looks at the window, this long after the last time: the display's
@@ -87,7 +86,7 @@ async fn steps(walk: &Walk, cx: &mut AsyncApp) -> Result<(), String> {
 		cx.update(|cx| {
 			lesson.update(cx, |page, cx| {
 				page.pick(0, cx);
-				page.press(BoxAction::Submit, cx);
+				page.submit_answer(cx);
 			});
 		});
 		until(cx, "end of the reply to the answer", TURN, |cx| (!lesson.read(cx).busy()).then_some(())).await?;

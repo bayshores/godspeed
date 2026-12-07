@@ -2,7 +2,6 @@
 //! code, written, review, "I don't know"), sending learner messages and steers, stopping,
 //! continuing, retrying, and macOS headless fixture helpers.
 
-use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui_kit::{Context, SharedString};
@@ -14,9 +13,7 @@ use gs_services::jobs::steer_live_chat;
 use gs_services::turns::lesson_events::{KeepGoing, keep_going};
 use gs_services::turns::turn_runs::clear_turn_failure;
 
-#[cfg(all(test, target_os = "macos"))]
-use super::lesson::AnsweredBlock;
-use super::lesson::{Answer, Block, LessonPage, Waits, Work};
+use super::lesson::{Answer, AnsweredBlock, Asking, Block, LessonPage, Waits};
 use super::lesson_input::learner_message_input;
 use super::lesson_next::NextKey;
 use super::lesson_state::BoxAction;
@@ -25,7 +22,6 @@ use crate::bridge;
 use crate::derive::learner_files::draft_files;
 use crate::derive::lesson::Verdict;
 use crate::motion::moment::Moment;
-use crate::records::lesson::LiveWork;
 use crate::records::lesson_questions::{build_choice_answer, build_code_answer, build_written_answer};
 use crate::records::lesson_sheets::next_problem;
 use crate::records::send::{NOT_SENT, send_input};
@@ -37,9 +33,11 @@ use crate::writing::attachments::DraftAttachment;
 #[derive(Default)]
 pub(super) struct TurnRollback {
 	pub(super) text: Option<String>,
+	pub(super) written_text: Option<String>,
 	pub(super) drafts: Vec<DraftAttachment>,
 	pub(super) pushed_plate: bool,
 	pub(super) dismissed_waits: Option<Waits>,
+	pub(super) pushed_skipped: Option<SharedString>,
 }
 
 fn verdict_cue(verdict: Verdict) -> Option<Sound> {
@@ -90,13 +88,14 @@ impl LessonPage {
 		}
 	}
 
-	/// Submits the current waiting question's answer (choices, code, review, or written text/files).
-	pub(super) fn submit_answer(&mut self, cx: &mut Context<Self>) {
+	/// Submits the current waiting question's answer (choices, code, review, or card-owned written
+	/// text). Never reads from or clears the foot chat composer (`self.writing`).
+	pub(crate) fn submit_answer(&mut self, cx: &mut Context<Self>) {
 		let Waits::Asking(asking) = &self.waits else { return };
 		if asking.sent.is_some() {
 			return;
 		}
-		let box_text = self.writing.read(cx).text(cx).trim().to_owned();
+		let written_text = self.written_text(cx).trim().to_owned();
 		let call_id = asking.question.tool_call_id.clone();
 		let opener_call_id = asking.question.opener_call_id.clone();
 		let review_of = asking.question.review_of().cloned();
@@ -107,12 +106,8 @@ impl LessonPage {
 			if code.trim().is_empty() {
 				return;
 			}
-			let payload = build_code_answer(&asking.question, &code, false, &box_text);
-			if !box_text.is_empty() {
-				self.writing.update(cx, |box_, cx| box_.clear(cx));
-			}
+			let payload = build_code_answer(&asking.question, &code, false, "");
 			if let Waits::Asking(asking) = &mut self.waits {
-				asking.thinking_sent = (!box_text.is_empty()).then(|| SharedString::from(box_text.clone()));
 				asking.sent = Some((Answer::Code(SharedString::from(code.trim_end().to_owned())), Verdict::Right));
 			}
 			self.clear_question_draft(&call_id, cx);
@@ -124,27 +119,21 @@ impl LessonPage {
 		if asking.question.is_choice() {
 			let picked = asking.picked_all.clone();
 			let allow_other = asking.question.allow_other();
-			if picked.is_empty() && !(allow_other && !box_text.is_empty()) {
+			if picked.is_empty() && !(allow_other && !written_text.is_empty()) {
 				return;
 			}
-			let other = (picked.is_empty() && allow_other).then_some(box_text.as_str());
-			let (payload, maybe_verdict) = build_choice_answer(&asking.question, &picked, false, asking.sure, &box_text, other);
+			let other = (picked.is_empty() && allow_other).then_some(written_text.as_str());
+			let (payload, maybe_verdict) = build_choice_answer(&asking.question, &picked, false, asking.sure, "", other);
 			let verdict = maybe_verdict.unwrap_or(Verdict::Right);
-			let drafts = if asking.question.takes_files() {
-				self.writing.update(cx, |box_, cx| box_.take_drafts(cx))
-			} else {
-				Vec::new()
-			};
-			if !box_text.is_empty() {
-				self.writing.update(cx, |box_, cx| box_.clear(cx));
+			if other.is_some() {
+				self.set_written_text(String::new());
 			}
 			let answer = match picked.as_slice() {
 				[only] => Answer::Picked(*only),
 				many if !many.is_empty() => Answer::PickedMany(many.to_vec()),
-				_ => Answer::Typed(TypedMath::new(SharedString::from(box_text.clone()))),
+				_ => Answer::Typed(TypedMath::new(SharedString::from(written_text.clone()))),
 			};
 			if let Waits::Asking(asking) = &mut self.waits {
-				asking.thinking_sent = (!box_text.is_empty() && other.is_none()).then(|| SharedString::from(box_text.clone()));
 				asking.sent = Some((answer, verdict));
 			}
 			self.clear_question_draft(&call_id, cx);
@@ -155,35 +144,28 @@ impl LessonPage {
 			if let Some(verdict) = maybe_verdict {
 				self.play_verdict_sound(call_id.clone(), verdict, cx);
 			}
-			let attachments = attachments_of(&drafts);
 			let input = match opener_call_id {
 				Some(id) => ChatInput::OpenerAnswer { topic_done_call_id: id.to_string(), answer: Some(payload) },
-				None => ChatInput::Answer { tool_call_id: call_id.to_string(), answer: payload, attachments },
+				None => ChatInput::Answer { tool_call_id: call_id.to_string(), answer: payload, attachments: None },
 			};
-			self.dispatch_turn_input(input, TurnRollback { drafts, ..Default::default() }, TurnCause::Answer, cx);
+			let rollback = TurnRollback { written_text: other.map(str::to_owned), ..Default::default() };
+			self.dispatch_turn_input(input, rollback, TurnCause::Answer, cx);
 			return;
 		}
 
-		let takes_files = asking.question.takes_files();
-		let has_files = takes_files && self.writing.read(cx).has_files();
-		if box_text.is_empty() && !has_files {
+		if written_text.is_empty() {
 			return;
 		}
-		let drafts = if takes_files {
-			self.writing.update(cx, |box_, cx| box_.take_drafts(cx))
-		} else {
-			Vec::new()
-		};
-		self.writing.update(cx, |box_, cx| box_.clear(cx));
-		let payload = build_written_answer(&asking.question, &box_text, false);
-		let typed = TypedMath::new(SharedString::from(box_text));
+		let payload = build_written_answer(&asking.question, &written_text, false);
+		self.set_written_text(String::new());
+		let typed = TypedMath::new(SharedString::from(written_text.clone()));
 		if let Waits::Asking(asking) = &mut self.waits {
 			asking.sent = Some((Answer::Typed(typed), Verdict::Wrong));
 		}
 		self.clear_question_draft(&call_id, cx);
-		let attachments = attachments_of(&drafts);
-		let input = ChatInput::Answer { tool_call_id: call_id.to_string(), answer: payload, attachments };
-		self.dispatch_turn_input(input, TurnRollback { drafts, ..Default::default() }, TurnCause::Answer, cx);
+		let input = ChatInput::Answer { tool_call_id: call_id.to_string(), answer: payload, attachments: None };
+		let rollback = TurnRollback { written_text: Some(written_text), ..Default::default() };
+		self.dispatch_turn_input(input, rollback, TurnCause::Answer, cx);
 	}
 
 	pub(super) fn send_dont_know(&mut self, cx: &mut Context<Self>) {
@@ -191,23 +173,19 @@ impl LessonPage {
 		if asking.sent.is_some() {
 			return;
 		}
-		let box_text = self.writing.read(cx).text(cx).trim().to_owned();
 		let call_id = asking.question.tool_call_id.clone();
 		let opener_call_id = asking.question.opener_call_id.clone();
 		let review_of = asking.question.review_of().cloned();
 		let review_raw = asking.question.review_raw().cloned();
 		let payload = if asking.question.is_code() {
-			build_code_answer(&asking.question, "", true, &box_text)
+			build_code_answer(&asking.question, "", true, "")
 		} else if asking.question.is_choice() {
-			build_choice_answer(&asking.question, &[], true, None, &box_text, None).0
+			build_choice_answer(&asking.question, &[], true, None, "", None).0
 		} else {
 			build_written_answer(&asking.question, DONT_KNOW, true)
 		};
-		if !box_text.is_empty() {
-			self.writing.update(cx, |box_, cx| box_.clear(cx));
-		}
+		self.set_written_text(String::new());
 		if let Waits::Asking(asking) = &mut self.waits {
-			asking.thinking_sent = (!box_text.is_empty()).then(|| SharedString::from(box_text));
 			asking.sent = Some((Answer::DontKnow, Verdict::DidntKnow));
 		}
 		self.clear_question_draft(&call_id, cx);
@@ -226,24 +204,68 @@ impl LessonPage {
 		self.send_learner_message(words, Vec::new(), cause, cx);
 	}
 
+	/// Pushes an optimistic `Block::Answered(Skipped)` when a check is skipped or typed past so
+	/// `glide("check:{tool_call_id}")` stays continuously mounted across IPC and folds smoothly.
+	pub(super) fn push_optimistic_skipped(&mut self, asking: &Asking) -> bool {
+		let call_id = &asking.question.tool_call_id;
+		if self.blocks.iter().any(|b| matches!(b, Block::Answered(done) if &done.tool_call_id == call_id)) {
+			return false;
+		}
+		let options: Vec<SharedString> = asking.question.choices().iter().map(|c| c.label.clone()).collect();
+		Rc::make_mut(&mut self.blocks).push(Block::Answered(AnsweredBlock {
+			tool_call_id: call_id.clone(),
+			question: asking.question.question.clone(),
+			options,
+			answer_text: None,
+			typed_answer: None,
+			dont_know: false,
+			verdict: Some(Verdict::Skipped),
+			right_text: None,
+			typed_right: None,
+			thinking: None,
+		}));
+		true
+	}
+
 	pub(super) fn send_learner_message(&mut self, words: SharedString, drafts: Vec<DraftAttachment>, cause: TurnCause, cx: &mut Context<Self>) {
 		let attachments = attachments_of(&drafts);
 		let files = draft_files(attachments.as_deref().unwrap_or_default());
+		let input = learner_message_input(&self.waits, self.plan_running, words.to_string(), attachments);
+		let mut dismissed_waits = None;
+		let mut pushed_skipped = None;
+		if !self.plan_running {
+			self.dismiss_idle_review(cx);
+			if let Waits::Asking(asking) = &self.waits
+				&& asking.sent.is_none()
+				&& asking.question.is_ignorable_check()
+			{
+				let call_id = asking.question.tool_call_id.clone();
+				self.set_written_text(String::new());
+				let prev = std::mem::replace(&mut self.waits, Waits::Nothing(None));
+				if let Waits::Asking(prev_asking) = &prev
+					&& self.push_optimistic_skipped(prev_asking)
+				{
+					pushed_skipped = Some(call_id.clone());
+				}
+				dismissed_waits = Some(prev);
+				self.note_released_task(Some(call_id), None, cx);
+				self.waits_changed = Some(Moment::now(cx));
+				self.rested_at_end.set(false);
+				self.sync_writing_box(cx);
+			}
+		}
 		let pushed_plate = !words.is_empty() || !files.is_empty();
 		if pushed_plate {
 			Rc::make_mut(&mut self.blocks).push(Block::Plate(words.clone(), files));
 		}
-		let input = learner_message_input(&self.waits, self.plan_running, words.to_string(), attachments);
-		let mut dismissed_waits = None;
-		if !self.plan_running {
-			self.dismiss_idle_review(cx);
-			if matches!(&self.waits, Waits::Asking(asking) if asking.sent.is_none() && asking.question.is_ignorable_check()) {
-				dismissed_waits = Some(std::mem::replace(&mut self.waits, Waits::Nothing(None)));
-				self.waits_changed = Some(Moment::now(cx));
-				self.sync_writing_box(cx);
-			}
-		}
-		let rollback = TurnRollback { text: (!words.is_empty()).then(|| words.to_string()), drafts, pushed_plate, dismissed_waits };
+		let rollback = TurnRollback {
+			text: (!words.is_empty()).then(|| words.to_string()),
+			written_text: None,
+			drafts,
+			pushed_plate,
+			dismissed_waits,
+			pushed_skipped,
+		};
 		self.dispatch_turn_input(input, rollback, cause, cx);
 	}
 
@@ -319,7 +341,7 @@ impl LessonPage {
 		cx.notify();
 	}
 
-	pub(super) fn send_continue(&mut self, stop_of: Option<SharedString>, cx: &mut Context<Self>) {
+	pub(crate) fn send_continue(&mut self, stop_of: Option<SharedString>, cx: &mut Context<Self>) {
 		self.homework.dismiss_notes_on_send();
 		let Some(app) = self.app.clone() else {
 			self.begin_local_work(TurnCause::Next, cx);
@@ -381,7 +403,7 @@ impl LessonPage {
 		if pushed_plate {
 			Rc::make_mut(&mut self.blocks).push(Block::Plate(SharedString::from(trimmed.to_owned()), files));
 		}
-		let rollback = TurnRollback { text: (!trimmed.is_empty()).then(|| trimmed.to_owned()), drafts, pushed_plate, dismissed_waits: None };
+		let rollback = TurnRollback { text: (!trimmed.is_empty()).then(|| trimmed.to_owned()), written_text: None, drafts, pushed_plate, dismissed_waits: None, pushed_skipped: None };
 		self.dispatch_turn_input(ChatInput::Text { text: prompt, attachments, about: None }, rollback, TurnCause::First, cx);
 	}
 
@@ -432,6 +454,9 @@ impl LessonPage {
 						if rollback.pushed_plate && matches!(page.blocks.last(), Some(Block::Plate(..))) {
 							Rc::make_mut(&mut page.blocks).pop();
 						}
+						if let Some(call_id) = rollback.pushed_skipped {
+							Rc::make_mut(&mut page.blocks).retain(|b| !matches!(b, Block::Answered(a) if a.tool_call_id == call_id));
+						}
 						if let Some(waits) = rollback.dismissed_waits {
 							page.waits = waits;
 							page.waits_changed = Some(Moment::now(cx));
@@ -440,6 +465,11 @@ impl LessonPage {
 							&& page.writing.read(cx).text(cx).trim().is_empty()
 						{
 							page.writing.update(cx, |box_, cx| box_.set_text(text, cx));
+						}
+						if let Some(written) = rollback.written_text
+							&& page.written_text(cx).trim().is_empty()
+						{
+							page.set_written_text(written);
 						}
 						if !rollback.drafts.is_empty() {
 							page.writing.update(cx, |box_, cx| box_.restore_drafts(rollback.drafts, cx));
@@ -458,99 +488,12 @@ impl LessonPage {
 			},
 		);
 	}
-
-	pub(crate) fn apply_work(&mut self, work: LiveWork, running: bool, cx: &mut Context<Self>) {
-		let turn_live = running || work.live;
-		let live_job_ids: HashSet<&SharedString> = work.jobs.iter().map(|job| &job.id).collect();
-		self.stopping_jobs.retain(|id| live_job_ids.contains(id));
-		if !turn_live && work.approvals.is_empty() && work.jobs.is_empty() {
-			self.work = None;
-			self.approvals.reset();
-			if !work.steps.is_empty() {
-				self.steps = work.steps.into_iter().map(|s| s.text).collect();
-			}
-			self.tell_frame_work(cx);
-			return;
-		}
-		let live_ids: Vec<SharedString> = work.approvals.iter().map(|a| a.id.clone()).collect();
-		self.approvals.prune(&live_ids);
-		let cause = work.cause.unwrap_or_else(|| self.work.as_ref().map_or(TurnCause::Message, |w| w.cause));
-		let number = if turn_live { self.work.as_ref().and_then(|w| w.number) } else { None };
-		let opened = self.work.as_ref().map_or_else(|| Moment::now(cx), |w| w.opened);
-		let writing = if turn_live { self.work.as_ref().and_then(|w| w.writing) } else { None };
-		let reading = if turn_live { self.work.as_ref().and_then(|w| w.reading.clone()) } else { None };
-		self.steps = if turn_live { work.steps.into_iter().map(|s| s.text).collect() } else { Vec::new() };
-		self.work = Some(Work { turn_live, cause, number, opened, writing, approvals: work.approvals, reading, jobs: work.jobs });
-		self.sync_writing_box(cx);
-		self.tell_frame_work(cx);
-	}
-
-	/// Clears the main turn's live state while keeping any running background helpers or idle
-	/// background approvals intact.
-	fn clear_turn_work(&mut self) {
-		let keep = self.work.as_mut().is_some_and(|work| {
-			work.turn_live = false;
-			work.number = None;
-			work.writing = None;
-			work.reading = None;
-			!work.approvals.is_empty() || !work.jobs.is_empty()
-		});
-		if !keep {
-			self.work = None;
-		}
-	}
-
-	fn begin_local_work(&mut self, cause: TurnCause, cx: &mut Context<Self>) {
-		self.following = true;
-		self.steps.clear();
-		let number = (cause == TurnCause::First).then_some(1);
-		let (approvals, jobs) = self.work.as_ref().map_or_else(|| (Vec::new(), Vec::new()), |w| (w.approvals.clone(), w.jobs.clone()));
-		self.work = Some(Work { turn_live: true, cause, number, opened: Moment::now(cx), writing: None, approvals, reading: None, jobs });
-		self.sync_writing_box(cx);
-		self.tell_frame_work(cx);
-		cx.notify();
-	}
-
-	/// Stops a background helper job running for this lesson from the inline status row.
-	pub(crate) fn stop_background_job(&mut self, job_id: SharedString, cx: &mut Context<Self>) {
-		if self.stopping_jobs.contains(&job_id) {
-			return;
-		}
-		let Some(app) = self.app.clone() else {
-			if let Some(work) = &mut self.work {
-				work.jobs.retain(|job| job.id != job_id);
-				if !work.turn_live && work.approvals.is_empty() && work.jobs.is_empty() {
-					self.work = None;
-				}
-			}
-			self.tell_frame_work(cx);
-			cx.notify();
-			return;
-		};
-		let Some(chat_id) = self.chat_id.clone() else { return };
-		self.stopping_jobs.insert(job_id.clone());
-		cx.notify();
-		let id = job_id.to_string();
-		crate::bridge::read(
-			cx,
-			"stop background job",
-			move || gs_services::jobs::abort_job(&app, &id),
-			move |page, result, cx| {
-				page.stopping_jobs.remove(&job_id);
-				if let Err(why) = result {
-					eprintln!("[lesson] couldn't stop background job {job_id}: {why}");
-				}
-				page.reload_work(chat_id, cx);
-				cx.notify();
-			},
-		)
-		.detach();
-	}
 }
 
 #[cfg(all(test, target_os = "macos"))]
 mod mac_fixtures {
 	use super::*;
+	use crate::pages::lesson::Work;
 
 	impl LessonPage {
 		/// Test-only helper for fixed-snapshot layout checks: records a verdict on the waiting
@@ -587,7 +530,7 @@ mod mac_fixtures {
 						verdict: Some(verdict),
 						right_text,
 						typed_right: asking.typed_right.clone(),
-						thinking: asking.thinking_sent.clone(),
+						thinking: None,
 					}));
 				}
 				asking.judged = Some(Moment::now(cx));
@@ -624,8 +567,13 @@ mod mac_fixtures {
 
 		/// Test-only helper for fixed-snapshot layout checks: replaces `waits` directly.
 		pub(crate) fn set_fixture_waits(&mut self, waits: Waits, cx: &mut Context<Self>) {
+			let asking_arrived = matches!(&waits, Waits::Asking(_));
 			self.waits = waits;
 			self.waits_changed = Some(Moment::now(cx));
+			if asking_arrived {
+				self.pending_check_scroll.set(true);
+				self.rested_at_end.set(false);
+			}
 			self.sync_writing_box(cx);
 			cx.notify();
 		}

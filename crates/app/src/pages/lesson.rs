@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
+use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::{App, AppContext as _, Context, Entity, EntityId, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
 use gs_core::contracts::chat::ChatKind;
 use gs_core::session::turn_cause::TurnCause;
@@ -17,8 +18,8 @@ use super::lesson_approvals::ApprovalUi;
 use super::lesson_find::{Find, Reveal};
 use super::lesson_homework::LessonHomework;
 use super::lesson_next::{NextKey, derive_waits};
-use super::lesson_panels::LessonPanels;
-use super::{Place, SpacePage};
+pub(crate) use super::lesson_panels::LessonPanels;
+pub(crate) use super::lesson_state::{Answer, AnsweredBlock, CitationOpened, HoveredCitation, LessonPlanSnapshot};
 use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
 use crate::frame::Frame;
@@ -29,66 +30,13 @@ use crate::kit::pan_zoom::FitView;
 use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
 use crate::records::agent_models::AgentModels;
-use crate::records::feed::{Feed, Snapshot};
-use crate::records::lesson::{ApprovalItem, BackgroundJob, LessonLoad, LessonRecord, PendingQuestion, StepJump};
-use crate::records::lesson_items::{AnsweredRecord, ConcludedRecord, FigureData};
+use crate::records::feed::Feed;
+use crate::records::lesson::{ApprovalItem, BackgroundJob, KeptItem, LessonLoad, LessonRecord, PendingQuestion, StepJump, StopKind};
+use crate::records::lesson_items::{ConcludedRecord, FigureData};
 use crate::records::lesson_sheets::VisualFigure;
 use crate::records::plugins_runtime::DemoArtifact;
-use crate::view_state::{LessonDraft, PLAN_OPEN_KEY, ViewState, dock_key};
-use gs_json::Json;
+use crate::view_state::{LessonDraft, ViewState, dock_key};
 use crate::writing::{BoxEvent, TypedMath, WritingBox};
-
-/// The answer the learner sent to a waiting question, kept until the next record reload lands.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Answer {
-	Picked(usize),
-	PickedMany(Vec<usize>),
-	Typed(TypedMath),
-	Code(SharedString),
-	DontKnow,
-}
-
-/// An answered question drawn in the reading column.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AnsweredBlock {
-	pub(crate) tool_call_id: SharedString,
-	pub(crate) question: SharedString,
-	pub(crate) options: Vec<SharedString>,
-	pub(crate) answer_text: Option<SharedString>,
-	pub(crate) typed_answer: Option<TypedMath>,
-	pub(crate) dont_know: bool,
-	pub(crate) verdict: Option<Verdict>,
-	pub(crate) right_text: Option<SharedString>,
-	pub(crate) typed_right: Option<TypedMath>,
-	pub(crate) thinking: Option<SharedString>,
-}
-
-impl AnsweredBlock {
-	pub(crate) fn from_record(record: AnsweredRecord) -> Self {
-		let (answer_text, typed_answer) = if record.is_choice || record.dont_know {
-			(record.given_text, None)
-		} else {
-			(None, record.given_text.map(TypedMath::new))
-		};
-		let (right_text, typed_right) = if record.is_choice {
-			(record.right_text, None)
-		} else {
-			(None, record.right_text.map(TypedMath::new))
-		};
-		Self {
-			tool_call_id: record.tool_call_id,
-			question: record.question,
-			options: record.options,
-			answer_text,
-			typed_answer,
-			dont_know: record.dont_know,
-			verdict: record.verdict,
-			right_text,
-			typed_right,
-			thinking: record.thinking,
-		}
-	}
-}
 
 /// What sits in the reading column, in order.
 #[derive(Clone)]
@@ -104,6 +52,8 @@ pub(crate) enum Block {
 	/// A quiet line of what happened to the lesson itself: "Problem 3 discarded", "Stopped".
 	Aside(SharedString),
 	Thinking { id: SharedString, text: SharedString },
+	/// In-stream topic checkpoint card with one `Continue` key.
+	Checkpoint { stop_of: SharedString, next_title: Option<SharedString> },
 }
 
 /// A waiting question in Your turn: its question and options, the learner's pick(s), how sure they
@@ -121,7 +71,6 @@ pub(crate) struct Asking {
 	pub(crate) typed_right: Option<TypedMath>,
 	pub(crate) review_row: Option<Box<FromEarlierRow>>,
 	pub(crate) why_open: bool,
-	pub(crate) thinking_sent: Option<SharedString>,
 }
 
 impl Asking {
@@ -139,7 +88,6 @@ impl Asking {
 			typed_right,
 			review_row: None,
 			why_open: false,
-			thinking_sent: None,
 		}
 	}
 
@@ -195,24 +143,34 @@ pub(crate) struct LessonPage {
 	pub(crate) done: usize,
 	pub(crate) current: Option<usize>,
 	pub(crate) lit: Option<(usize, Moment)>,
-	pub(crate) plan_open: bool,
 	pub(crate) printed: bool,
-	pub(crate) folded: bool,
 	pub(crate) blocks: Rc<Vec<Block>>,
+	pub(crate) kept: Vec<KeptItem>,
+	pub(crate) reading_file_id: Option<SharedString>,
+	pub(crate) hovered_citation: Option<HoveredCitation>,
 	pub(crate) steps: Vec<SharedString>,
 	pub(crate) work: Option<Work>,
 	pub(crate) waits: Waits,
 	pub(crate) waits_changed: Option<Moment>,
 	pub(crate) failure: Option<SharedString>,
 	pub(crate) sending: bool,
+	pub(super) ending_plan: bool,
 	pub(crate) show_thinking: bool,
 	pub(crate) writing: Entity<WritingBox>,
+	pub(crate) written_input: Entity<TextareaState>,
+	pub(super) written_pending: Option<String>,
+	pub(super) hydrating_written: bool,
 	pub(crate) code_editor: Entity<CodeEditorBox>,
 	pub(crate) column: ScrollHandle,
-	pub(crate) turn_scroll: ScrollHandle,
 	pub(crate) following: bool,
 	/// The last draw asked the column to rest at its end, so an offset above it now was moved.
 	pub(crate) rested_at_end: Cell<bool>,
+	/// Set when a fresh check arrives live so short windows scroll its prompt into view at the top.
+	pub(crate) pending_check_scroll: Cell<bool>,
+	/// True when the lesson is currently drawn inside the wide (`>= 960 pt`) workspace shell
+	/// rather than the standalone narrow lesson sheet (which also activates when Activity shrinks
+	/// the page room below `960 pt`).
+	pub(crate) in_wide_workspace: Cell<bool>,
 	pub(crate) find: Option<Find>,
 	pub(super) reveal: Reveal,
 	pub(super) saved_draft: Option<LessonDraft>,
@@ -235,8 +193,9 @@ pub(crate) struct LessonPage {
 	pub(super) _stream: Task<()>,
 	pub(super) _send: Task<()>,
 	pub(super) _writing: Subscription,
+	pub(super) _written_input: Subscription,
 	pub(super) _code_editor: Subscription,
-	pub(super) _opened: HashMap<EntityId, [Subscription; 3]>,
+	pub(super) _opened: HashMap<EntityId, [Subscription; 4]>,
 }
 
 impl LessonPage {
@@ -249,6 +208,13 @@ impl LessonPage {
 				cx.notify();
 			}
 			BoxEvent::Enter => page.enter(cx),
+		});
+		let written_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Your answer").auto_grow(3, 8).submit_on_enter(false));
+		let _written_input = cx.subscribe(&written_input, |page, _, event: &InputEvent, cx| {
+			if matches!(event, InputEvent::Change) && !page.hydrating_written {
+				page.persist_draft(cx);
+				cx.notify();
+			}
 		});
 		let code_editor = cx.new(|cx| CodeEditorBox::new(window, cx));
 		let _code_editor = cx.subscribe(&code_editor, |page, _, event: &CodeEvent, cx| match event {
@@ -280,23 +246,29 @@ impl LessonPage {
 			done: 0,
 			current: None,
 			lit: None,
-			plan_open: false,
 			printed: false,
-			folded: false,
 			blocks: Rc::new(Vec::new()),
+			kept: Vec::new(),
+			reading_file_id: None,
+			hovered_citation: None,
 			steps: Vec::new(),
 			work: None,
 			waits: Waits::Nothing(None),
 			waits_changed: None,
 			failure: None,
 			sending: false,
+			ending_plan: false,
 			show_thinking: false,
 			writing,
+			written_input,
+			written_pending: None,
+			hydrating_written: false,
 			code_editor,
 			column: ScrollHandle::new(),
-			turn_scroll: ScrollHandle::new(),
 			following: true,
 			rested_at_end: Cell::new(false),
+			pending_check_scroll: Cell::new(false),
+			in_wide_workspace: Cell::new(false),
 			find: None,
 			reveal: Reveal::new(),
 			saved_draft: None,
@@ -318,6 +290,7 @@ impl LessonPage {
 			_stream: Task::ready(()),
 			_send: Task::ready(()),
 			_writing,
+			_written_input,
 			_code_editor,
 			_opened: HashMap::new(),
 		}
@@ -333,6 +306,14 @@ impl LessonPage {
 
 	pub(crate) fn space(&self) -> Option<&SharedString> {
 		self.space.as_ref()
+	}
+
+	pub(crate) fn is_record_loaded(&self) -> bool {
+		self.record_loaded
+	}
+
+	pub(crate) fn has_active_plan(&self) -> bool {
+		self.has_problem_list() || (self.plan_running && !self.plan_steps.is_empty())
 	}
 
 	/// Readout of any teacher passage in the reading column that carries laid-out math, for the self-test.
@@ -365,6 +346,10 @@ impl LessonPage {
 		}
 	}
 
+	pub(crate) fn has_checkpoint(&self) -> bool {
+		self.blocks.iter().any(|b| matches!(b, Block::Checkpoint { .. }))
+	}
+
 	/// Opens a real saved lesson `chat_id` (or resets in fixed-snapshot mode when `app` is None).
 	pub(crate) fn open_chat(
 		&mut self,
@@ -380,7 +365,6 @@ impl LessonPage {
 		}
 		self.reset_view(Some(chat_id.clone()), space_hint, cx);
 		self.apply_saved_draft(view.drafts.get(chat_id.as_ref()).cloned(), cx);
-		self.plan_open = view.kept(PLAN_OPEN_KEY).and_then(Json::as_bool).unwrap_or(false);
 		self.panels.restore_dock(view.kept(&dock_key(&chat_id)));
 		if self.app.is_some() {
 			self.watch_chat(chat_id.clone(), cx);
@@ -398,8 +382,10 @@ impl LessonPage {
 		cx.notify();
 	}
 
-	/// Detaches live listeners when leaving the lesson page.
-	pub(crate) fn leave_chat(&mut self, cx: &mut Context<Self>) {
+	/// Detaches live listeners when leaving the lesson page and returns the departing chat's
+	/// snapshot draft so `Frame` persists it synchronously before switching `chat_id`.
+	pub(crate) fn leave_chat(&mut self, cx: &mut Context<Self>) -> Option<(String, LessonDraft)> {
+		let outgoing = self.take_current_draft(cx);
 		self._events = Task::ready(());
 		self._load = Task::ready(());
 		self._extras = Task::ready(());
@@ -411,9 +397,12 @@ impl LessonPage {
 		self.stream_flush_pending = false;
 		self.stream_passage = None;
 		self.stream_chat = None;
+		self.reading_file_id = None;
+		self.hovered_citation = None;
 		self.enlarged = None;
 		self.panels.cancel_doc_loads();
 		self.tell_frame_work(cx);
+		outgoing
 	}
 
 	pub(super) fn reset_view(&mut self, chat_id: Option<SharedString>, space: Option<SharedString>, cx: &mut Context<Self>) {
@@ -440,18 +429,21 @@ impl LessonPage {
 		self.done = 0;
 		self.current = None;
 		self.lit = None;
-		self.plan_open = false;
 		self.printed = false;
-		self.folded = false;
 		Rc::make_mut(&mut self.blocks).clear();
+		self.kept.clear();
+		self.reading_file_id = None;
+		self.hovered_citation = None;
 		self.steps.clear();
 		self.work = None;
 		self.waits = Waits::Nothing(None);
 		self.waits_changed = None;
 		self.failure = None;
 		self.sending = false;
+		self.ending_plan = false;
 		self.show_thinking = false;
 		self.following = true;
+		self.pending_check_scroll.set(false);
 		self.find = None;
 		self.saved_draft = None;
 		self.homework.reset();
@@ -472,6 +464,7 @@ impl LessonPage {
 		self._send = Task::ready(());
 		self._opened.clear();
 		self.writing.update(cx, |box_, cx| box_.clear(cx));
+		self.set_written_text(String::new());
 		self.code_editor.update(cx, |ed, cx| ed.clear(cx));
 		self.tell_frame_work(cx);
 	}
@@ -515,7 +508,16 @@ impl LessonPage {
 		if self.done > prev_done && prev_done > 0 {
 			self.lit = Some((self.done - 1, Moment::now(cx)));
 		}
+		self.kept = record.kept;
+		let checkpoint = record
+			.stop
+			.as_ref()
+			.filter(|s| s.kind == StopKind::Topic && !s.kept_going && record.pending.is_none() && !running)
+			.map(|s| (s.stop_of.clone(), s.next_title.clone()));
 		self.rebuild_blocks(record.items, &record.sheet_labels, running, cx);
+		if let Some((stop_of, next_title)) = checkpoint {
+			Rc::make_mut(&mut self.blocks).push(Block::Checkpoint { stop_of, next_title });
+		}
 		self.record_loaded = true;
 		let mut next_waits = derive_waits(record.pending, record.stop, record.unstarted, record.teacher_spoke, running, self.failure.is_some());
 		let same_question = match (&self.waits, &next_waits) {
@@ -530,11 +532,17 @@ impl LessonPage {
 			};
 			self.note_released_task(prev_turn, next_turn.as_ref(), cx);
 			if let Waits::Asking(asking) = &mut next_waits {
-				asking.opened = Some(Moment::now(cx));
+				asking.opened = (!first_load).then(|| Moment::now(cx));
+				self.pending_check_scroll.set(true);
 				self.restore_asking_draft(asking, cx);
+			} else {
+				self.set_written_text(String::new());
 			}
 			self.waits = next_waits;
-			self.waits_changed = Some(Moment::now(cx));
+			self.waits_changed = (!first_load).then(|| Moment::now(cx));
+			if !first_load {
+				self.rested_at_end.set(false);
+			}
 		}
 		self.refresh_go();
 		let is_end = matches!(&self.waits, Waits::Nothing(Some(NextKey::DoneForToday)));
@@ -558,35 +566,12 @@ impl LessonPage {
 	}
 
 	pub(super) fn sync_writing_box(&self, cx: &mut Context<Self>) {
-		let teacher = self.feed.read(cx).data().teacher_name();
-		let view = self.box_view(&teacher, cx);
-		let math = matches!(&self.waits, Waits::Asking(asking) if !asking.question.is_choice() && asking.sent.is_none());
-		self.writing.update(cx, |box_, cx| box_.set_state(view.placeholder.into(), math, view.attach, cx));
-	}
-
-	pub(super) fn open_source(&mut self, source: &str, cx: &mut Context<Self>) {
-		if self.open_source_in_document(source, cx) {
-			return;
-		}
-		match self.space.clone() {
-			Some(space) => {
-				if let Some(frame) = self.frame.upgrade() {
-					cx.defer(move |cx| {
-						frame.update(cx, |frame, cx| frame.go(Place::Space { id: space, page: SpacePage::Progress }, cx));
-					});
-				}
-			}
-			None => eprintln!("[lesson] {source} was pressed in a lesson with no space, whose files have no page"),
-		}
+		let attach = !self.busy() && !self.sending;
+		self.writing.update(cx, |box_, cx| box_.set_state(super::lesson_state::COMPOSER_PLACEHOLDER.into(), false, attach, cx));
 	}
 
 	pub(crate) fn toggle_printed(&mut self, cx: &mut Context<Self>) {
 		self.printed = !self.printed;
-		cx.notify();
-	}
-
-	pub(crate) fn toggle_fold(&mut self, cx: &mut Context<Self>) {
-		self.folded = !self.folded;
 		cx.notify();
 	}
 
@@ -629,11 +614,4 @@ pub(crate) struct LessonModel {
 	pub(crate) activity_open: bool,
 	pub(crate) dock_width: Option<f32>,
 	pub(crate) agent_models: AgentModels,
-}
-
-impl LessonModel {
-	pub(crate) fn new(data: &Snapshot, space: Option<&SharedString>, frame: Entity<Frame>, page: Entity<LessonPage>, activity_open: bool, dock_width: Option<f32>) -> LessonModel {
-		let space = space.and_then(|id| data.spaces.ready()?.iter().find(|each| &each.id == id)).map(crate::pages::home::SpaceRef::of);
-		LessonModel { frame, page, teacher: data.teacher_name(), space, activity_open, dock_width, agent_models: data.models.clone() }
-	}
 }

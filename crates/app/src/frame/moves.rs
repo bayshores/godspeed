@@ -4,7 +4,7 @@
 
 use gpui_kit::{App, Context, SharedString, Task};
 use gs_base::tasks;
-use gs_json::{Json, json};
+use gs_json::json;
 use gs_services::app::window_page::{WindowPage, set_window_page};
 
 use super::Frame;
@@ -27,6 +27,7 @@ impl Frame {
 		self.arrive(&place, cx);
 		self.history.replace_current(place.clone());
 		self.place.set_instant(place);
+		self.sync_lesson_plan_right_column(cx);
 		self.tell(cx);
 	}
 
@@ -76,7 +77,7 @@ impl Frame {
 		// Any move, Back and Forward too, drops a space still waiting to open.
 		self.pending_space = None;
 		let changing = place != *self.place.shown();
-		let from_space = self.place.shown().space().cloned().or_else(|| self.last_space.clone());
+		let from_space = self.travel_space_for(self.place.shown(), cx);
 		if changing {
 			self.lesson_start.clear_error();
 		}
@@ -88,12 +89,15 @@ impl Frame {
 			self.unlisted = self.feed.update(cx, |feed, cx| feed.reread_spaces(cx));
 		}
 		if changing {
-			let to_space = place.space().cloned().or_else(|| self.last_space.clone());
+			let to_space = self.travel_space_for(&place, cx);
 			let open_spaces: Vec<crate::records::spaces::Space> = self.feed.read(cx).data().spaces.ready().into_iter().flatten().filter(|s| !s.closed).cloned().collect();
 			self.place.travel_to(place, &open_spaces, from_space.as_deref(), to_space.as_deref(), cx);
+			self.sync_lesson_plan_right_column(cx);
 			self.follow_on_navigate();
 			self.reload_activity(cx);
 			self.tell(cx);
+		} else {
+			self.sync_lesson_plan_right_column(cx);
 		}
 		cx.notify();
 	}
@@ -120,7 +124,13 @@ impl Frame {
 		}
 		match self.place.shown() {
 			Place::SavedLesson(_) => {
-				self.lesson.update(cx, LessonPage::leave_chat);
+				self.lesson_plan_active = (None, None, false);
+				if let Some((id, draft)) = self.lesson.update(cx, LessonPage::leave_chat) {
+					self.save_lesson_draft(id, draft);
+				}
+				if !matches!(next, Place::SavedLesson(_) | Place::Space { page: SpacePage::Progress, .. }) {
+					self.files.update(cx, |files, _| files.leave());
+				}
 				if let Some(bar) = &self.bar {
 					bar.update(cx, crate::lesson_bar::LessonBar::close_lesson_windows);
 				}
@@ -137,7 +147,7 @@ impl Frame {
 			Place::Home | Place::Space { page: SpacePage::Progress, .. } => {
 				if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
 					self.ask_page.update(cx, |ask, cx| ask.set_inline_file(None, cx));
-					if matches!(self.progress.read(cx).inline_shown(), crate::pages::progress::MiddleInline::File { .. }) {
+					if !matches!(next, Place::SavedLesson(_)) {
 						self.files.update(cx, |files, _| files.leave());
 					}
 					if matches!(self.progress.read(cx).inline_shown(), crate::pages::progress::MiddleInline::CheatSheet { .. })
@@ -160,19 +170,22 @@ impl Frame {
 	/// Home its field's keys once Home is drawn, and a lesson its record load and live stream.
 	fn arrive(&mut self, place: &Place, cx: &mut Context<Self>) {
 		self.magnifier = crate::magnifier::UNMAGNIFIED;
-		let (focus, window) = (self.focus.clone(), self.window);
-		cx.defer(move |cx| {
-			// An error means the window has closed, and nothing is left to focus.
-			window.update(cx, |_, window, cx| window.focus(&focus, cx)).unwrap_or_default();
-		});
+		if !std::mem::take(&mut self.skip_arrive_focus) {
+			let (focus, window) = (self.focus.clone(), self.window);
+			cx.defer(move |cx| {
+				// An error means the window has closed, and nothing is left to focus.
+				window.update(cx, |_, window, cx| window.focus(&focus, cx)).unwrap_or_default();
+			});
+		}
 		self.leave_previous(place, cx);
 		match place {
 			Place::Home => {
 				self.feed.update(cx, |feed, cx| feed.ensure_agent_models(cx));
 				let saved = self.lesson_draft(&ask_draft_key());
-				let picked = self.ask_page.read(cx).space.clone();
-				let space = self.new_chat_space_id(picked.as_ref(), cx).map(SharedString::from);
-				self.ask_page.update(cx, |ask, cx| ask.open_place(saved, space, cx));
+				self.ask_page.update(cx, |ask, cx| {
+					ask.space = None;
+					ask.open_place(saved, None, cx);
+				});
 			}
 			Place::Space { id, page } => {
 				self.set_active_space(Some(id.clone()), cx);
@@ -180,8 +193,14 @@ impl Frame {
 				if *page == SpacePage::Progress {
 					self.feed.update(cx, |feed, cx| feed.ensure_agent_models(cx));
 					let saved = self.lesson_draft(&ask_draft_key());
+					let open_file = self.view_state.state().open_right_file(id).cloned();
+					let inline_file = open_file.as_ref().map(|open| (open.file_id.clone(), self.space_file_name(id, &open.file_id, cx)));
+					if let Some(open) = open_file {
+						self.files.update(cx, |files, cx| files.preview_space_file_at(id, open.file_id, open.page, cx));
+					}
 					self.ask_page.update(cx, |ask, cx| {
 						ask.scope_to_space(Some(id.clone()), cx);
+						ask.set_inline_file(inline_file, cx);
 						ask.open_place(saved, Some(id.clone()), cx);
 					});
 				} else if *page == SpacePage::Graph {
@@ -226,11 +245,22 @@ impl Frame {
 			}
 			Place::SavedLesson(chat_id) => {
 				self.feed.update(cx, |feed, cx| feed.ensure_agent_models(cx));
+				if self.lesson.read(cx).chat_id.as_ref().is_some_and(|prev| prev != chat_id)
+					&& let Some((prev_id, prev_draft)) = self.lesson.update(cx, |lesson, cx| lesson.take_current_draft(cx))
+				{
+					self.save_lesson_draft(prev_id, prev_draft);
+				}
 				let hint = self.lesson_space_hint.take();
 				let prompt = self.lesson_initial_prompt.take();
 				let drafts = std::mem::take(&mut self.lesson_initial_drafts);
 				let view = self.view_state.state();
 				self.lesson.update(cx, |lesson, cx| lesson.open_chat(chat_id.clone(), hint, prompt, drafts, view, cx));
+				if let Some(sp_id) = self.lesson_space_id(chat_id, cx) {
+					self.progress.update(cx, |progress, _| progress.open(&sp_id));
+					if let Some(open) = self.view_state.state().open_right_file(&sp_id).cloned() {
+						self.files.update(cx, |files, cx| files.preview_space_file_at(&sp_id, open.file_id, open.page, cx));
+					}
+				}
 			}
 			_ => {}
 		}
@@ -270,22 +300,6 @@ impl Frame {
 		}
 		let req = LessonStartRequest::Typed { space_id: space, title: topic, picks: Vec::new() };
 		self.dispatch_lesson_start(req, Vec::new(), cx);
-	}
-
-	/// A topic typed on Study with optional picked graph facts and attached files.
-	pub(crate) fn study_topic_with(
-		&mut self,
-		space: Option<SharedString>,
-		topic: String,
-		picks: Vec<Json>,
-		drafts: Vec<crate::writing::attachments::DraftAttachment>,
-		cx: &mut Context<Self>,
-	) {
-		if topic.trim().is_empty() && picks.is_empty() && drafts.is_empty() {
-			return;
-		}
-		let req = LessonStartRequest::Typed { space_id: space, title: topic, picks };
-		self.dispatch_lesson_start(req, drafts, cx);
 	}
 
 	/// Starts a real lesson on one or more topic ids in `space`.
@@ -334,18 +348,11 @@ impl Frame {
 	) {
 		let key = request.busy_key();
 		let space = request.space_id();
-		let from_study = matches!(self.place.shown(), Place::Home | Place::Space { page: SpacePage::Progress, .. });
 		if !self.lesson_start.begin(key) {
-			if from_study {
-				self.ask_page.update(cx, |ask, cx| ask.restore_pending_lesson_drafts(cx));
-			}
 			return;
 		}
 		let Some(app) = self.app.clone() else {
 			self.lesson_start.finish_ok();
-			if from_study {
-				self.ask_page.update(cx, |ask, cx| ask.clear_after_lesson_start(cx));
-			}
 			self.open_fixed_lesson(space, cx);
 			return;
 		};
@@ -358,9 +365,6 @@ impl Frame {
 				Ok(Ok(started)) => {
 					frame.lesson_start.finish_ok();
 					frame.lesson_initial_drafts = drafts;
-					if from_study {
-						frame.ask_page.update(cx, |ask, cx| ask.clear_after_lesson_start(cx));
-					}
 					frame.open_started_lesson(started.space_id, started.chat_id.to_string(), started.initial_prompt, cx);
 				}
 				Ok(Err(why)) | Err(why) => {
@@ -404,7 +408,6 @@ impl Frame {
 	fn lesson_start_failed(&mut self, space: Option<&SharedString>, why: String, cx: &mut Context<Self>) {
 		eprintln!("[frame] couldn't start lesson: {why}");
 		let words: SharedString = why.into();
-		self.ask_page.update(cx, |ask, cx| ask.restore_pending_lesson_drafts(cx));
 		// On Home, Space landing, and Mock Results, the page already renders the lesson-start error inline; avoid saying it twice.
 		if matches!(*self.place.shown(), Place::Home | Place::Space { page: SpacePage::Progress, .. } | Place::Mock { .. }) {
 			cx.notify();

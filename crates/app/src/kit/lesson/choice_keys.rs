@@ -12,11 +12,10 @@ use crate::kit::pixel;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::motion::{self, Travel, glide::glide};
+use crate::motion::{self, Travel};
 use crate::pages::lesson::{Asking, LessonPage};
 
-const SURE_ONE_ROW: f32 = 372.;
-const SURE_WORD: f32 = 116.;
+const SURE_ONE_ROW: f32 = 240.;
 
 /// Pure keyboard walking state for a choice list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -140,7 +139,7 @@ pub(crate) fn parse_choice_key(event: &KeyDownEvent) -> Option<ChoiceKeyInput> {
 	}
 }
 
-/// Confidence 1-5 picker shown below a picked choice, gliding smoothly into place.
+/// Confidence 1-5 picker shown in `Stuck?`'s slot once a choice is picked.
 pub(super) fn how_sure(page: &Entity<LessonPage>, asking: &Asking, width: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
 	let shown = !asking.picked_all.is_empty();
 	let target = if shown { 1. } else { 0. };
@@ -149,13 +148,19 @@ pub(super) fn how_sure(page: &Entity<LessonPage>, asking: &Asking, width: Pixels
 	let blocks: Vec<AnyElement> = if shown { (1..=5).map(|level| sure_block(page, asking, level, window, cx)).collect() } else { Vec::new() };
 	let tokens = &cx.look().tokens;
 	let content = shown.then(|| {
-		let word = asking.sure.map(|sure| Words::new(CONFIDENCE_WORDS[sure - 1], Role::Body, tokens.text.two).named("lesson", "sure-word"));
-		let label = Words::new("How sure?", Role::Body, tokens.text.two).named("lesson", "how-sure");
-		let rating = h_flex().gap(px(12.)).child(h_flex().flex_none().gap(px(4.)).children(blocks)).child(div().w(px(SURE_WORD)).flex_none().children(word));
-		let rows = if width >= px(SURE_ONE_ROW) { h_flex().gap(px(12.)).child(label).child(rating) } else { v_flex().gap(px(8.)).child(label).child(rating) };
-		rows.pt(px(4. + 4. * (1. - risen))).opacity(share)
+		let word = asking.sure.map(|sure| Words::new(CONFIDENCE_WORDS[sure - 1], Role::Ui, tokens.text.two).named("lesson", "sure-word"));
+		let label = Words::new("How sure?", Role::Ui, tokens.text.two).named("lesson", "how-sure");
+		let rating = h_flex().items_center().gap(px(8.)).child(h_flex().flex_none().gap(px(4.)).children(blocks)).children(word);
+		let rows = if width >= px(SURE_ONE_ROW) {
+			h_flex().flex_wrap().items_center().gap(px(10.)).child(label).child(rating)
+		} else {
+			v_flex().gap(px(6.)).child(label).child(rating)
+		};
+		rows.pt(px(2. * (1. - risen))).opacity(share)
 	});
-	glide("lesson:how-sure", div().w_full().children(content), window, cx)
+	// The enclosing in-stream check card owns the shared `glide("check:{tool_call_id}")` box, so
+	// `how_sure` avoids a nested glider that would fight the card's height transition.
+	div().flex_none().children(content).into_any_element()
 }
 
 fn sure_block(page: &Entity<LessonPage>, asking: &Asking, level: usize, window: &mut Window, cx: &mut App) -> AnyElement {

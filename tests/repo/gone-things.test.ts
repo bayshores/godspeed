@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 
@@ -27,6 +27,7 @@ const GONE: { words: RegExp; say: string }[] = [
 	{ words: /\bIntel (?:chip|Macs?(?! OS X))\b|\bmac-intel\b|\bmacos-\d+-intel\b|darwin-x86_64|x86_64-apple-darwin|\bosx-x64\b|\bmac-x64\b/i, say: "nothing (godspeed has no Intel Mac build)" },
 	{ words: /\b(?:no_plot_yet|plot_tool|plot_expr|lesson_parts|07\.3-plots|onPlot|on_plot|BeforeToolCall|BeforeToolCallFn|PartsVerdict|reply_parts_problems|CurveTable|curve_refusal|study_call_check|study_quiz_call)\b/i, say: "visual or demo (Study's plot tool and pair-holding hook are deleted)" },
 	{ words: /\b(?:start_lesson|ask_deadline_date|talk_setup|talk_opening|talk_prompt|talk_call|TurnCause::Talk|SKIP_LINE|DATE_ASKED|agent_writes_plan|create_talk_chat|list_talk_chats|Place::Study)\b/i, say: "unified chat_setup, create_chat, plan_running_now or Place::SavedLesson (the separate Talk pipeline, start_lesson and ask_deadline_date are deleted)" },
+	{ words: /\b(?:start_lesson_from_box|BoxAction::Submit|MiddleInline::File|inline_file_contents|InlineFileSpec|one_window(?:::|\/)inline_file|inline_file\.rs)\b/, say: "unified composer ask, check-card submit_answer, or right-column File tab (start_lesson_from_box, BoxAction::Submit, MiddleInline::File and inline_file.rs are deleted)" },
 ];
 
 /** The lines of `text` that name a removed thing, each as "<line number>: say <what>". */
@@ -38,7 +39,7 @@ describe("a removed thing", () => {
 	it("is named in no tracked file", () => {
 		const files = execFileSync("git", ["ls-files"], { cwd: root, encoding: "utf-8" })
 			.split("\n")
-			.filter((file) => TEXT.test(file) && !HISTORY.test(file) && file !== SELF);
+			.filter((file) => TEXT.test(file) && !HISTORY.test(file) && file !== SELF && existsSync(path.join(root, file)));
 		const found = files.flatMap((file) => goneIn(readFileSync(path.join(root, file), "utf-8")).map((line) => `${file}:${line}`));
 		assert.deepEqual(found, []);
 	});
@@ -91,6 +92,14 @@ describe("a removed thing", () => {
 			"Read chats through list_talk_chats.",
 			"Open Place::Study(id) for a plain chat.",
 			"Create chats with create_chat, setup via chat_setup, track plan_running_now, and open Place::SavedLesson(id).",
+			"Call start_lesson_from_box on the overview composer.",
+			"Dispatch BoxAction::Submit from the foot writing row.",
+			"Open MiddleInline::File in the middle sheet.",
+			"Render inline_file_contents in the middle column.",
+			"Build InlineFileSpec for Space landing.",
+			"Import crate::kit::one_window::inline_file.",
+			"See crates/app/src/kit/one_window/inline_file.rs.",
+			"Use BoxAction::Send, MiddleInline::CheatSheet, open_right_file, and right_file.rs.",
 		];
 		assert.deepEqual(goneIn(lines.join("\n")), [
 			`1: say ${GONE[0]!.say}`,
@@ -133,6 +142,13 @@ describe("a removed thing", () => {
 			`43: say ${GONE[9]!.say}`,
 			`44: say ${GONE[9]!.say}`,
 			`45: say ${GONE[9]!.say}`,
+			`47: say ${GONE[10]!.say}`,
+			`48: say ${GONE[10]!.say}`,
+			`49: say ${GONE[10]!.say}`,
+			`50: say ${GONE[10]!.say}`,
+			`51: say ${GONE[10]!.say}`,
+			`52: say ${GONE[10]!.say}`,
+			`53: say ${GONE[10]!.say}`,
 		]);
 	});
 });

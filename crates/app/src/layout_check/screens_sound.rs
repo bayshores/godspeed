@@ -5,6 +5,7 @@
 use gpui_kit::test::TestWindowExt as _;
 use gs_base::clock;
 
+use super::reach::click_in_sight;
 use super::{WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, lesson_fixture, lesson_views, open, screens_settings_agent, settle, tab_order, views};
 use crate::kit::ctl;
 use crate::pages::Place;
@@ -99,8 +100,10 @@ fn lesson_verdict_cues_play_once_for_right_and_wrong_and_respect_sounds_setting(
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::SavedLesson(lesson_fixture::CHAT_ID.into()));
 	lesson_views::prepare(lesson_views::LessonShows::Arrival, &mut cx, window, &frame);
 	cx.update(|cx| frame.update(cx, |frame, _| frame.clear_played_cues()));
-	click_and_settle(&mut cx, window, ctl("lesson", &format!("choice-{right_idx}")));
-	click_and_settle(&mut cx, window, ctl("lesson", "submit"));
+	click_in_sight(&mut cx, window, ctl("lesson", &format!("choice-{right_idx}")));
+	settle(&mut cx, window);
+	click_in_sight(&mut cx, window, ctl("lesson", "answer"));
+	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).played_cues().to_vec()), vec![Sound::Right], "a right choice answer should play Sound::Right");
 
 	// Reloading the lesson with that answered verdict must not replay Sound::Right.
@@ -115,8 +118,10 @@ fn lesson_verdict_cues_play_once_for_right_and_wrong_and_respect_sounds_setting(
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::SavedLesson(lesson_fixture::CHAT_ID.into()));
 	lesson_views::prepare(lesson_views::LessonShows::Arrival, &mut cx, window, &frame);
 	cx.update(|cx| frame.update(cx, |frame, _| frame.clear_played_cues()));
-	click_and_settle(&mut cx, window, ctl("lesson", &format!("choice-{wrong_idx}")));
-	click_and_settle(&mut cx, window, ctl("lesson", "submit"));
+	click_in_sight(&mut cx, window, ctl("lesson", &format!("choice-{wrong_idx}")));
+	settle(&mut cx, window);
+	click_in_sight(&mut cx, window, ctl("lesson", "answer"));
+	settle(&mut cx, window);
 	assert_eq!(cx.update(|cx| frame.read(cx).played_cues().to_vec()), vec![Sound::Wrong], "a wrong choice answer should play Sound::Wrong");
 
 	// With Sounds off, neither verdict cue plays.
@@ -128,8 +133,10 @@ fn lesson_verdict_cues_play_once_for_right_and_wrong_and_respect_sounds_setting(
 			frame.clear_played_cues();
 		});
 	});
-	click_and_settle(&mut cx, window, ctl("lesson", &format!("choice-{right_idx}")));
-	click_and_settle(&mut cx, window, ctl("lesson", "submit"));
+	click_in_sight(&mut cx, window, ctl("lesson", &format!("choice-{right_idx}")));
+	settle(&mut cx, window);
+	click_in_sight(&mut cx, window, ctl("lesson", "answer"));
+	settle(&mut cx, window);
 	assert!(cx.update(|cx| frame.read(cx).played_cues().is_empty()), "verdict cues must stay silent when Sounds is off");
 }
 

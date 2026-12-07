@@ -4,7 +4,6 @@
 
 use gpui_kit::SharedString;
 use gs_base::{clock, time};
-use gs_core::messages::pending::answer_takes_files;
 use gs_core::session::question_core::{coerce_correct_answer, level_percent, parse_options_if_string};
 use gs_core::session::turn_cause::DONT_KNOW;
 use gs_json::{Json, json};
@@ -44,7 +43,6 @@ pub(crate) struct WrittenSpec {
 	pub(crate) kind_name: &'static str,
 	pub(crate) tool: &'static str,
 	pub(crate) tag: &'static str,
-	pub(crate) takes_files: bool,
 	pub(crate) details: Option<SharedString>,
 }
 
@@ -124,14 +122,6 @@ impl PendingQuestion {
 		match &self.kind {
 			QuestionKind::MultiChoice(spec) => spec.review_raw.as_ref(),
 			_ => None,
-		}
-	}
-
-	pub(crate) fn takes_files(&self) -> bool {
-		match &self.kind {
-			QuestionKind::Written(spec) => spec.takes_files,
-			QuestionKind::MultiChoice(spec) => spec.allow_other && spec.review_of.is_none(),
-			QuestionKind::Code(_) => false,
 		}
 	}
 
@@ -253,7 +243,6 @@ pub(crate) fn build_pending_question(tool_call_id: &str, opener_call_id: Option<
 
 	let correct_answer = args["correctAnswer"].trimmed_shared();
 	let kind_name = if matches!(tool_static, "explain" | "recall") { "explain" } else { "ask" };
-	let takes_files = answer_takes_files(tool_static) && opener_call_id.is_none();
 	PendingQuestion {
 		tool_call_id: SharedString::from(tool_call_id.to_owned()),
 		opener_call_id: opener_call_id.map(|id| SharedString::from(id.to_owned())),
@@ -263,7 +252,6 @@ pub(crate) fn build_pending_question(tool_call_id: &str, opener_call_id: Option<
 			kind_name,
 			tool: tool_static,
 			tag: question_tag(tool_static, quiz_type.as_deref()),
-			takes_files,
 			details,
 		})),
 	}
@@ -622,7 +610,6 @@ mod tests {
 
 		let ask_text = build_pending_question("call_a2", None, "ask_user_question", &json!({ "question": "What topic?" }));
 		assert!(!ask_text.is_choice());
-		assert!(ask_text.takes_files());
 
 		let recall = build_pending_question(
 			"call_r1",

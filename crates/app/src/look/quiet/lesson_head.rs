@@ -77,21 +77,25 @@ fn session_bar_crumb(
 		.into_any_element()
 }
 
-/// Draws the lesson's right-side Top Bar words (`Find`, plus optional plugins, `Document`, and
-/// `Cheat sheet` docks when the lesson has them). When Find is open, its field replaces the rest.
+/// Draws the lesson's right-side Top Bar words (optional Space `Graph`, plugins, `Document` when
+/// not in a wide Space workspace where `File` lives in the right switcher, `Cheat sheet`, and
+/// `Find`). When Find is open, its field replaces the rest.
 pub(super) fn lesson_bar_actions(
 	lesson: &Entity<LessonPage>,
 	plugins: Option<&Entity<LessonBar>>,
+	graph_word: Option<AnyElement>,
+	wide_workspace: bool,
 	narrow: bool,
 	cx: &mut App,
 ) -> AnyElement {
-	let (finding, has_docs, has_sheets, active_dock) = {
+	let (finding, has_docs, has_sheets, active_dock, has_space) = {
 		let state = lesson.read(cx);
 		(
 			state.find.as_ref().map(|find| (find.field.clone(), find.places.len(), find.at)),
 			state.panels.has_documents(),
 			state.panels.has_sheets(),
 			state.panels.active_dock(),
+			state.space.is_some(),
 		)
 	};
 	let find = lesson_find(lesson, finding.as_ref().map(|(field, count, at)| (field, *count, *at)), narrow, cx);
@@ -99,7 +103,8 @@ pub(super) fn lesson_bar_actions(
 		return find;
 	}
 	let pad = if narrow { px(7.) } else { px(10.) };
-	let doc_key = has_docs.then(|| {
+	let show_doc = has_docs && !(wide_workspace && has_space);
+	let doc_key = show_doc.then(|| {
 		let page = lesson.clone();
 		bar_word("head", "document", "Document", active_dock == Some(DockPanelKind::Document), cx)
 			.px(pad)
@@ -115,6 +120,7 @@ pub(super) fn lesson_bar_actions(
 	h_flex()
 		.flex_none()
 		.items_center()
+		.children(graph_word)
 		.children(plugin_el)
 		.children(doc_key)
 		.children(sheet_key)

@@ -23,7 +23,7 @@ use gs_engine::turn::session_turn::{DeskEvent, DeskListener};
 use gs_json::{Json, Obj, json};
 use tokio::sync::oneshot;
 
-use super::desk_files::{desk_files, path_reading, step_reading};
+use super::desk_files::{desk_files, path_reading_in_space, step_reading};
 use super::step_names::AppStepNames;
 use crate::App;
 use crate::app::settings_record::teacher_name;
@@ -49,6 +49,8 @@ pub(super) struct TurnWork {
 	since: i64,
 	/// The assistant has started streaming text after its latest step.
 	writing: bool,
+	/// The space file id the teacher is actively reading right now, if any.
+	reading_file_id: Option<String>,
 	plan: Option<Json>,
 	/// Oldest first.
 	steps: VecDeque<Step>,
@@ -90,7 +92,7 @@ fn update(app: &App, chat_id: &str, change: impl FnOnce(&mut TurnWork) -> bool) 
 pub(super) fn begin(app: &App, chat_id: &str, cause: TurnCause) {
 	app.turns.work.lock().insert(
 		chat_id.to_owned(),
-		TurnWork { cause, since: clock::now_ms(), writing: false, plan: None, steps: VecDeque::new(), approvals: Vec::new(), plan_approvals: Vec::new() },
+		TurnWork { cause, since: clock::now_ms(), writing: false, reading_file_id: None, plan: None, steps: VecDeque::new(), approvals: Vec::new(), plan_approvals: Vec::new() },
 	);
 	lesson_work_changed(app, chat_id);
 	round_changed(app);
@@ -110,14 +112,26 @@ fn round_changed(app: &App) {
 	app.events.emit(EventKind::TeacherWork, json!({}));
 }
 
+/// Clears `reading_file_id` when set, notifying the lesson view so the file-read pulse stops.
+fn clear_reading(app: &App, chat_id: &str) {
+	update(app, chat_id, |work| work.reading_file_id.take().is_some());
+}
+
 /// One step: its words, the reply's tool call it stands for, the file and place it reads.
 fn note_step(app: &App, chat_id: &str, step: TeacherStep, call: Option<&str>, reads: Option<Json>) {
+	let reading_file_id = reads
+		.as_ref()
+		.and_then(|r| r["fileId"].as_str())
+		.or_else(|| step.link.as_ref().and_then(|l| l["fileId"].as_str()))
+		.filter(|id| !id.is_empty())
+		.map(str::to_owned);
 	let mut desk = step_head(step.text, clock::now_ms());
 	desk.insert("call", call);
 	desk.insert("reads", reads);
 	let mut noted = false;
 	update(app, chat_id, |work| {
 		work.writing = false;
+		work.reading_file_id = reading_file_id;
 		keep_step(&mut work.steps, Step { desk: Json::Obj(desk), link: step.link });
 		noted = true;
 		true
@@ -137,15 +151,18 @@ fn writing_reply_text(msg: &Json) -> Option<bool> {
 }
 
 /// Switches `writing` for a running turn and tells the window only when it changes.
+/// When text streaming starts (`writing == true`), clears `reading_file_id` immediately.
 fn set_writing(app: &App, chat_id: &str, writing: bool) {
-	let changed = app.turns.work.lock().get_mut(chat_id).is_some_and(|work| {
-		if work.writing == writing {
-			return false;
-		}
+	let (writing_changed, reading_changed) = app.turns.work.lock().get_mut(chat_id).map_or((false, false), |work| {
+		let reading_changed = writing && work.reading_file_id.take().is_some();
+		let writing_changed = work.writing != writing;
 		work.writing = writing;
-		true
+		(writing_changed, reading_changed)
 	});
-	if changed {
+	if reading_changed {
+		lesson_work_changed(app, chat_id);
+	}
+	if writing_changed {
 		round_changed(app);
 	}
 }
@@ -167,6 +184,7 @@ pub(super) fn listener(app: &Arc<App>, chat_id: &str, space_id: Option<&str>) ->
 					set_writing(&app, &chat_id, false);
 					update(&app, &chat_id, |work| {
 						work.plan = Some(plan);
+						work.reading_file_id = None;
 						true
 					});
 				}
@@ -174,8 +192,20 @@ pub(super) fn listener(app: &Arc<App>, chat_id: &str, space_id: Option<&str>) ->
 					let reads = step_reading(&app, tool_name, args, space_id.as_deref());
 					note_step(&app, &chat_id, step, Some(tool_call_id), reads);
 				}
-				Some(LessonCall::Quiet) | None => set_writing(&app, &chat_id, false),
+				Some(LessonCall::Quiet) | None => {
+					set_writing(&app, &chat_id, false);
+					clear_reading(&app, &chat_id);
+				}
 			},
+			AgentEvent::ToolExecutionEnd { tool_name, is_error, .. } => {
+				clear_reading(&app, &chat_id);
+				if !*is_error && matches!(tool_name.as_str(), "plan_init" | "plan_update" | "post_problems" | "topic_done") {
+					app.events.emit(EventKind::RecordChanged, json!({ "chatId": &chat_id }));
+				}
+			}
+			AgentEvent::TurnEnd { .. } | AgentEvent::AgentEnd { .. } => {
+				clear_reading(&app, &chat_id);
+			}
 			_ => {}
 		}
 	})
@@ -283,7 +313,12 @@ pub(super) fn desk_listener(app: &Arc<App>, chat_id: &str) -> DeskListener {
 				let Some(step) = own_tool_input_step(name, input) else { return };
 				let read = input["file_path"].as_str().filter(|_| name == "Read");
 				// Only a file that is there lays its page on the desk: a read that fails leaves the page it had.
-				let reads = read.and_then(|path| path_reading(path, None, None, None)).filter(|reads| Path::new(reads["path"].str_or_empty()).is_file());
+				let reads = read
+					.and_then(|path| {
+						let space_id = app.stores.chats.chat_summary(&chat_id).and_then(|chat| chat["spaceId"].as_str().map(str::to_owned));
+						path_reading_in_space(&app, space_id.as_deref(), path, None, None, None)
+					})
+					.filter(|reads| Path::new(reads["path"].str_or_empty()).is_file());
 				note_step(&app, &chat_id, step, None, reads);
 			}
 			DeskEvent::Approval { id, ask } => {
@@ -315,7 +350,8 @@ pub(super) fn job_activity(app: &App, job_id: &str, line: &str) {
 		&& let Some((step, page)) = pdf_progress(line, base_name(path))
 		&& app.turns.work.lock().contains_key(chat_id)
 	{
-		note_step(app, chat_id, step, None, path_reading(path, None, None, page));
+		let space_id = app.stores.chats.chat_summary(chat_id).and_then(|chat| chat["spaceId"].as_str().map(str::to_owned));
+		note_step(app, chat_id, step, None, path_reading_in_space(app, space_id.as_deref(), path, None, None, page));
 		return;
 	}
 	lesson_work_changed(app, chat_id);
@@ -328,8 +364,8 @@ fn running_jobs(app: &App, chat_id: &str) -> Vec<Json> {
 	jobs.into_iter().map(|job| json!({ "id": job["id"].clone(), "line": job_status_line(&job) })).collect()
 }
 
-/// The work of a chat's running turn: `{live, cause, plan, steps, approvals, files, jobs}`; the
-/// files, running background jobs and their permission questions go out with no turn too. None for
+/// The work of a chat's running turn: `{live, cause, plan, steps, approvals, files, jobs, readingFileId}`;
+/// the files, running background jobs and their permission questions go out with no turn too. None for
 /// an unknown lesson.
 pub fn lesson_work(app: &App, chat_id: &str) -> Option<Json> {
 	let lesson = app.stores.chats.chat_summary(chat_id)?;
@@ -341,9 +377,9 @@ pub fn lesson_work(app: &App, chat_id: &str) -> Option<Json> {
 		Some(work) => {
 			let plan_cards: Vec<Json> = work.plan_approvals.iter().map(|p| p.card.clone()).collect();
 			let approvals = [work.approvals.clone(), plan_cards, job_asks].concat();
-			json!({ "live": true, "cause": work.cause.name(), "plan": work.plan.clone(), "steps": work.steps.iter().map(|step| step.desk.clone()).collect::<Vec<_>>(), "approvals": approvals, "files": files, "jobs": jobs })
+			json!({ "live": true, "cause": work.cause.name(), "plan": work.plan.clone(), "steps": work.steps.iter().map(|step| step.desk.clone()).collect::<Vec<_>>(), "approvals": approvals, "files": files, "jobs": jobs, "readingFileId": work.reading_file_id.clone() })
 		}
-		None => json!({ "live": false, "cause": null, "plan": null, "steps": [], "approvals": job_asks, "files": files, "jobs": jobs }),
+		None => json!({ "live": false, "cause": null, "plan": null, "steps": [], "approvals": job_asks, "files": files, "jobs": jobs, "readingFileId": null }),
 	})
 }
 
@@ -396,7 +432,7 @@ mod tests {
 		let lesson = |title: &str| app.stores.chats.create_chat(title, Some("study"), None, None, &[]).unwrap()["id"].str_or_empty().to_owned();
 		let (a, b) = (lesson("Pointers"), lesson("Sets"));
 		let mut events = app.events.subscribe();
-		assert_eq!(lesson_work(&app, &a), Some(json!({ "live": false, "cause": null, "plan": null, "steps": [], "approvals": [], "files": [], "jobs": [] })));
+		assert_eq!(lesson_work(&app, &a), Some(json!({ "live": false, "cause": null, "plan": null, "steps": [], "approvals": [], "files": [], "jobs": [], "readingFileId": null })));
 		assert_eq!(lesson_work(&app, "chat_gone"), None);
 
 		for chat in [&a, &b] {
@@ -543,5 +579,75 @@ mod tests {
 		assert_eq!(idle["jobs"][0]["id"], json!(job));
 		assert_eq!(idle["jobs"][0]["line"], json!("Looking closely at page 29 of HW7.pdf"));
 		assert!(!told(&mut events).is_empty(), "idle pdf job activity still notifies the lesson");
+	}
+
+	#[test]
+	fn reading_file_id_tracks_space_file_reads_and_clears_on_tool_end_writing_and_turn_end() {
+		let root = scratch_dir("turn-work-reading-id");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].str_or_empty().to_owned();
+		let added_md = crate::spaces::add_copied_file(&app, &space_id, "Week 7.md", b"# Pointers").unwrap();
+		let md_id = added_md["id"].str_or_empty().to_owned();
+		let added_pdf = crate::spaces::add_copied_file(&app, &space_id, "HW7.pdf", b"%PDF-1.4").unwrap();
+		let pdf_id = added_pdf["id"].str_or_empty().to_owned();
+		let space = app.stores.spaces.get_space(&space_id).unwrap();
+		let md_path = crate::spaces::space_card::readable_path(&app, &space, &added_md).unwrap();
+		let pdf_path = crate::spaces::space_card::readable_path(&app, &space, &added_pdf).unwrap();
+
+		let chat = app.stores.chats.create_chat("Pointers", Some("study"), Some(&space_id), None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		assert!(begin_turn(&app, &chat));
+		begin(&app, &chat, TurnCause::Message);
+		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], Json::Null);
+
+		// 1. Space file read via godspeed `read` sets readingFileId; ToolExecutionEnd clears it.
+		let listen = listener(&app, &chat, Some(&space_id));
+		listen(&AgentEvent::ToolExecutionStart { tool_call_id: "c_read".to_owned(), tool_name: "read".to_owned(), args: json!({ "path": md_path }) });
+		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], json!(md_id));
+		listen(&AgentEvent::ToolExecutionEnd { tool_call_id: "c_read".to_owned(), tool_name: "read".to_owned(), result: json!({}), is_error: false, duration_ms: Some(12.0) });
+		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], Json::Null);
+
+		// 2. Space file read via `read_passage` sets readingFileId; first text delta clears it.
+		listen(&AgentEvent::ToolExecutionStart { tool_call_id: "c_pass".to_owned(), tool_name: "read_passage".to_owned(), args: json!({ "file_id": pdf_id, "range": "p. 2" }) });
+		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], json!(pdf_id));
+		listen(&AgentEvent::MessageUpdate(json!({ "role": "assistant", "content": [{ "type": "text", "text": "Look at page 2." }] })));
+		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], Json::Null);
+
+		// 3. Agent's own Read on a space file sets readingFileId; set_writing(true) clears it.
+		let desk = desk_listener(&app, &chat);
+		desk(&DeskEvent::OwnTool { name: "Read".to_owned(), input: json!({ "file_path": md_path }) });
+		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], json!(md_id));
+		set_writing(&app, &chat, true);
+		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], Json::Null);
+
+		// 4. PDF job progress on a space PDF sets readingFileId; turn end clears it.
+		let init = gs_store::jobs::CreateJobInit { kind: "pdf", chat_id: &chat, tool_call_id: "c_pdf", activity: None, input: Some(json!({ "path": pdf_path, "question": "q" })) };
+		let job = app.stores.jobs.create_job(&init).unwrap()["id"].str_or_empty().to_owned();
+		job_activity(&app, &job, "pdf_render: 2 @150dpi");
+		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], json!(pdf_id));
+		end_turn(&app, &chat);
+		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], Json::Null);
+	}
+
+	#[test]
+	fn plan_tools_emit_record_changed_mid_turn_on_success_only() {
+		let root = scratch_dir("turn-work-plan-record-changed");
+		let app = test_app(&root);
+		let chat = app.stores.chats.create_chat("Bayes", Some("study"), None, None, &[]).unwrap()["id"].str_or_empty().to_owned();
+		assert!(begin_turn(&app, &chat));
+		begin(&app, &chat, TurnCause::First);
+		let mut events = app.events.subscribe();
+		let listen = listener(&app, &chat, None);
+
+		for tool in ["plan_init", "plan_update", "post_problems", "topic_done"] {
+			listen(&AgentEvent::ToolExecutionEnd { tool_call_id: "c1".to_owned(), tool_name: tool.to_owned(), result: json!({}), is_error: false, duration_ms: Some(4.0) });
+		}
+		// Failed plan calls and unrelated tools emit no RecordChanged.
+		listen(&AgentEvent::ToolExecutionEnd { tool_call_id: "c2".to_owned(), tool_name: "plan_init".to_owned(), result: json!({}), is_error: true, duration_ms: Some(2.0) });
+		listen(&AgentEvent::ToolExecutionEnd { tool_call_id: "c3".to_owned(), tool_name: "read".to_owned(), result: json!({}), is_error: false, duration_ms: Some(2.0) });
+
+		let record_events: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).filter(|e| e.kind == EventKind::RecordChanged).collect();
+		assert_eq!(record_events.len(), 4);
+		assert!(record_events.iter().all(|e| e.payload["chatId"] == json!(chat)));
+		end_turn(&app, &chat);
 	}
 }

@@ -59,10 +59,14 @@ impl FilesPage {
 	pub(crate) fn leave(&mut self) {
 		self._read_preview = Task::ready(());
 		self._read_pdf_page = Task::ready(());
+		if matches!(self.preview, Some(Read::Waiting { .. })) {
+			self.preview = None;
+		}
 	}
 
-	/// Opens inline preview for a space file from Space's left `Files` column or a Graph file chip.
-	pub(crate) fn preview_space_file(&mut self, space_id: &SharedString, file_id: SharedString, cx: &mut Context<Self>) {
+	/// Opens inline preview for a space file at `page` (1-based) in the right-column `File` tab.
+	pub(crate) fn preview_space_file_at(&mut self, space_id: &SharedString, file_id: SharedString, page: usize, cx: &mut Context<Self>) {
+		let target_page = page.max(1);
 		if self.space_id.as_ref() != Some(space_id) {
 			self.space_id = Some(space_id.clone());
 			self.preview_pdf_pages.clear();
@@ -73,11 +77,15 @@ impl FilesPage {
 		}
 		self.error = None;
 		if self.preview_target.as_ref() == Some(&file_id) && matches!(self.preview, Some(Read::Ready(_))) {
-			cx.notify();
+			if matches!(self.preview, Some(Read::Ready(FilePreviewData::Pdf { .. }))) {
+				self.set_preview_pdf_page(target_page, cx);
+			} else {
+				cx.notify();
+			}
 			return;
 		}
 		self.preview_md_raw = false;
-		self.preview_pdf_page = 1;
+		self.preview_pdf_page = target_page;
 		self.preview_pdf_error = None;
 		self._read_pdf_page = Task::ready(());
 		self.load_preview(file_id, cx);
@@ -155,14 +163,16 @@ impl FilesPage {
 	}
 
 	pub(crate) fn set_preview_pdf_page(&mut self, next: usize, cx: &mut Context<Self>) {
-		let max = match self.preview.as_ref().and_then(Read::ready) {
-			Some(FilePreviewData::Pdf { page_count, .. }) => (*page_count).max(1),
+		let clamped = match self.preview.as_ref() {
+			Some(Read::Ready(FilePreviewData::Pdf { page_count, .. })) => next.clamp(1, (*page_count).max(1)),
+			Some(Read::Waiting { .. }) => next.max(1),
 			_ => 1,
 		};
-		let clamped = next.clamp(1, max);
 		self.preview_pdf_page = clamped;
 		self.preview_pdf_error = None;
-		if let Some(target) = self.preview_target.clone() {
+		if matches!(self.preview, Some(Read::Ready(FilePreviewData::Pdf { .. })))
+			&& let Some(target) = self.preview_target.clone()
+		{
 			self.load_pdf_page(target, clamped, cx);
 		}
 		cx.notify();

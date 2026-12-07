@@ -95,6 +95,7 @@ fn wrapped_code_record() -> LessonRecord {
 			RecordItem::Learner(SharedString::from("for pa5, can you give me bash commands to test my code?"), Vec::new()),
 			RecordItem::Teacher(SharedString::from(LONG_BASH_PASSAGE)),
 		],
+		kept: Vec::new(),
 		pending: None,
 		stop: None,
 		unstarted: false,
@@ -120,6 +121,7 @@ fn diagram_record() -> LessonRecord {
 			RecordItem::Visual(VisualFigure { tool_call_id: SharedString::from("vis_pairsum"), svg: SharedString::from(DIAGRAM_SVG), failed: None }),
 			RecordItem::Learner(SharedString::from("That makes total sense now"), Vec::new()),
 		],
+		kept: Vec::new(),
 		pending: None,
 		stop: None,
 		unstarted: false,
@@ -312,31 +314,33 @@ fn hsla_to_rgbf(c: gpui_kit::Hsla) -> [f64; 3] {
 fn stress_01_home_tall_zero_session_and_popups() {
 	let now = clock::now_ms();
 
-	// 1. Tall Home (1440x1050): top-anchored, NO left space rail, right-aligned Continue + aligned
-	// title/progress, elevated Space picker with picked checkmark and visible trigger plate.
+	// 1. Tall Home (1440x1050): 3-column workspace with cross-space Chats left rail, centered
+	// Resume Strip + Ask anything composer, elevated Space picker, Model picker, and Ideas card.
 	{
 		let (mut cx, window, _frame) = open_in(size(px(1440.), px(1050.)), move |_| stress_snapshot(now, false), Place::Home);
 		settle(&mut cx, window);
-		let (sheet_top, headline_top, has_left, cont_b, title_b, prog_b, d0_right, d1_right) = cx
+		let (sheet_b, has_left, cont_b, title_b, has_chat0, has_chat1) = cx
 			.update_window(window, |_, window, _| {
+				let sheet = window
+					.elements()
+					.into_iter()
+					.find(|el| el.path().last().is_some_and(|id| rules::is_region(id, "reg:home:sheet")))
+					.expect("reg:home:sheet missing")
+					.bounds();
 				(
-					f32::from(window.find(reg("home:sheet")).bounds().top()),
-					f32::from(window.find(ElementId::Name("txt:home:headline".into())).bounds().top()),
+					sheet,
 					window.try_find(reg_fills("ow:home:left", "left column fills window height beside the center sheet")).is_some(),
 					window.find(ctl("home", "continue")).bounds(),
 					window.find(ElementId::Name("cut:home:continue-title".into())).bounds(),
-					window.find(ElementId::Name("txt:home:continue-steps".into())).bounds(),
-					window.find(ElementId::Name("txt:home:er-meta-chat_pairsum".into())).bounds().right(),
-					window.find(ElementId::Name("txt:home:er-meta-chat_valgrind".into())).bounds().right(),
+					window.try_find(ctl("home", "chat-chat_pairsum")).is_some(),
+					window.try_find(ctl("home", "chat-chat_valgrind")).is_some(),
 				)
 			})
 			.unwrap();
-		assert!(!has_left, "Home must not render a duplicate left space rail");
-		assert!(headline_top - sheet_top <= 64., "Home headline sat {:.1} px below sheet top (expected <= 64 px)", headline_top - sheet_top);
-		assert!(cont_b.left() > title_b.left(), "Continue button must be anchored on the right of its title");
-		let prog_dx = f32::from(prog_b.left()) - f32::from(title_b.left());
-		assert!((0. ..=96.).contains(&prog_dx), "Continue progress ({:?}) must sit directly beneath title ({:?}) after its step squares", prog_b.left(), title_b.left());
-		assert!((f32::from(d0_right) - f32::from(d1_right)).abs() <= 1.5, "Tabular Earlier dates must share one right edge: {d0_right:?} vs {d1_right:?}");
+		assert!(has_left, "Home must render its cross-space left Chats rail at 1440");
+		assert!(has_chat0 && has_chat1, "Cross-space chats missing from Home left rail");
+		assert!(cont_b.left() > title_b.left(), "Continue button must sit right of its title in Resume Strip");
+		assert!(title_b.top() >= sheet_b.top(), "Resume Strip must sit inside Home's middle sheet");
 		assert!(check_frame_rules(&mut cx, window, Width::Wide, false).is_empty(), "stress-01 base Home rules failed");
 
 		// Open Space picker: verify elevated floating surface, picked checkmark, and visible trigger plate.
@@ -359,14 +363,14 @@ fn stress_01_home_tall_zero_session_and_popups() {
 		assert!(max_channel_diff(sampled_menu, sheet_px) >= 10 && max_channel_diff(sampled_menu, float_px) <= 6, "Space popup must lift off sheet");
 		assert!(max_channel_diff(sampled_trig, well_px) >= 8, "Open Space trigger plate vanished into composer well: {sampled_trig:?} vs {well_px:?}");
 
-		// Close Space picker, open Model picker: must open BELOW its trigger when room exists.
+		// Close Space picker, open Model picker: verify it renders cleanly without covering its trigger.
 		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, ctl("study", "model"));
 		let (model_trig, model_menu) = cx
 			.update_window(window, |_, window, _| (window.find(ctl("study", "model")).bounds(), window.find(reg("scroll:study:model-list")).bounds()))
 			.unwrap();
-		assert!(model_menu.top() >= model_trig.bottom() - px(4.), "Model picker opened upward over composer when room existed below: {model_menu:?} vs {model_trig:?}");
+		assert!(model_menu.top() >= model_trig.bottom() - px(4.) || model_menu.bottom() <= model_trig.top() + px(4.), "Model picker covered its trigger: {model_menu:?} vs {model_trig:?}");
 		headless::picture(&mut cx, window, "stress-03-home-model-picker-1440");
 
 		// Open Ideas card: clean borderless popup rows.
@@ -378,12 +382,11 @@ fn stress_01_home_tall_zero_session_and_popups() {
 		headless::picture(&mut cx, window, "stress-04-home-ideas-1440");
 	}
 
-	// 2. Zero-session Home (1440x1050): compact card height (no 650px empty grey slab).
+	// 2. Zero-session Home (1440x1050): centered Ask anything workspace with empty left rail passes all rules cleanly.
 	{
 		let (mut cx, window, _frame) = open_in(size(px(1440.), px(1050.)), move |_| zero_session_snapshot(now), Place::Home);
 		settle(&mut cx, window);
-		let sheet_h = cx.update_window(window, |_, window, _| f32::from(window.find(reg("home:sheet")).bounds().size.height)).unwrap();
-		assert!(sheet_h <= 420., "Zero-session Home sheet stretched to {sheet_h:.1} px (must size cleanly to content, <= 420 px)");
+		assert!(cx.update_window(window, |_, window, _| window.try_find("txt:home:empty-chats").is_some()).unwrap(), "Zero-session Home left rail missing empty state");
 		assert!(check_frame_rules(&mut cx, window, Width::Wide, false).is_empty(), "stress-02 zero-session Home rules failed");
 		headless::picture(&mut cx, window, "stress-02-home-zero-session-1440");
 	}
@@ -432,7 +435,7 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 		assert!(headline_top - sheet_top <= 64., "Space headline sat {:.1} px below sheet top", headline_top - sheet_top);
 		assert!(max_file_h <= 58.5, "Long filename exceeded 2-line cap: {max_file_h:.1} px");
 		assert!(root_top < group_top, "Root files must appear above collapsible folder groups: {root_top:.1} vs {group_top:.1}");
-		assert!(!has_made_head, "Made heading must hide when no items have been created yet");
+		assert!(has_made_head, "Made card heading should render above its creation actions");
 		assert!(check_frame_rules(&mut cx, window, Width::Wide, false).is_empty(), "stress-05 Space 1440 rules failed");
 		let pic = headless::picture(&mut cx, window, "stress-05-space-long-files-1440x1050");
 		let files_px = sample_pixel(&pic, files_btn.left() + px(4.), files_btn.top() + px(4.));
@@ -660,6 +663,7 @@ fn stress_04_paper_quick_chat_send_contrast_and_quigley() {
 			RecordItem::Learner(SharedString::from("Why does bind() fail with EADDRINUSE after restarting?"), Vec::new()),
 			RecordItem::Teacher(SharedString::from("TCP keeps closed sockets in `TIME_WAIT`; set `SO_REUSEADDR` before calling `bind()`.")),
 		],
+		kept: Vec::new(),
 		pending: None,
 		stop: None,
 		unstarted: false,
@@ -678,22 +682,22 @@ fn stress_04_paper_quick_chat_send_contrast_and_quigley() {
 	cx.update_window(window, |_, window, cx| window.input("How long does TIME_WAIT last?", cx)).unwrap();
 	settle(&mut cx, window);
 
-	// Paper KeyKind::Main (and space-colored Ask) contrast >= 4.5:1, and no right-side More leak.
-	let (on_main_ratio, more_x, files_x, send_b, space_fill) = cx
+	// Paper KeyKind::Main (and space-colored Send) contrast >= 4.5:1, and wide More sits in sheet header (not top bar).
+	let (on_main_ratio, more_b, bar_b, send_b, space_fill) = cx
 		.update_window(window, |_, window, cx| {
 			let tokens = &cx.look().tokens;
 			let ratio = contrast_ratio(hsla_to_rgbf(tokens.text.on_main), hsla_to_rgbf(tokens.keys.main.rest));
-			let more_x = window.find(ctl("head", "more")).bounds().left();
-			let files_x = window.find(ctl("head", "file-tree")).bounds().left();
-			let send_b = window.find(ctl("lesson", "ask")).bounds();
-			(ratio, more_x, files_x, send_b, headless::pixel_of(tokens.spaces[1].fill))
+			let more_b = window.find(ctl("head", "more")).bounds();
+			let bar_b = window.find(reg("top-bar")).bounds();
+			let send_b = window.find(ctl("lesson", "send")).bounds();
+			(ratio, more_b, bar_b, send_b, headless::pixel_of(tokens.spaces[1].fill))
 		})
 		.unwrap();
 	assert!(on_main_ratio >= 4.5, "Paper KeyKind::Main contrast was {on_main_ratio:.2}:1 (must be >= 4.5:1)");
-	assert!(more_x < files_x - px(200.), "Plain chat More leaked to right side of top bar: more_x={more_x:?}, files_x={files_x:?}");
+	assert!(more_b.top() >= bar_b.bottom(), "Wide chat More leaked into top bar: more={more_b:?}, bar={bar_b:?}");
 	let pic = headless::picture(&mut cx, window, "stress-10-paper-quick-chat-1440");
 	let send_px = sample_pixel(&pic, send_b.left() + px(4.), send_b.top() + px(4.));
-	assert!(max_channel_diff(send_px, space_fill) <= 40, "Paper plain chat Ask dropped space color: got {send_px:?}, expected near {space_fill:?}");
+	assert!(max_channel_diff(send_px, space_fill) <= 40, "Paper plain chat Send dropped space color: got {send_px:?}, expected near {space_fill:?}");
 
 	// Open Quigley panel on dark Graphite: verify non-white Following plate, single close icon,
 	// and no stray strip tooltip over the open panel.

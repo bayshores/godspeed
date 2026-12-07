@@ -33,9 +33,11 @@ fn one_window_lesson_single_column_working_and_zoom_pass() {
 	cx.run_until_parked();
 	settle(&mut cx, window);
 
-	// Lesson top bar has compact `...` and `Files ⌘B`, and no legacy Sessions toggle.
-	assert!(shows(&mut cx, window, ctl("head", "more")), "lesson crumb should show compact More button");
-	assert!(shows(&mut cx, window, ctl("head", "file-tree")), "lesson top bar should show Files ⌘B");
+	// Wide 3-column chat shows sheet-header More, top-bar Files & Panels toggles, right switcher, and no legacy Sessions.
+	assert!(shows(&mut cx, window, ctl("head", "more")), "wide lesson sheet header should show compact More button");
+	assert!(shows(&mut cx, window, ctl("head", "file-tree")), "lesson top bar should show left-column toggle");
+	assert!(shows(&mut cx, window, ctl("head", "right-col")), "lesson top bar should show right-column toggle");
+	assert!(shows(&mut cx, window, reg("ow-right:plan")), "wide planned lesson should show right-column Plan card");
 	assert!(!shows(&mut cx, window, ctl("head", "sessions")), "legacy Sessions button must be removed");
 	assert_clean(&mut cx, window, &frame, "ow3-01 lesson 1440");
 	headless::picture(&mut cx, window, "ow3-01-lesson-1440");
@@ -46,7 +48,7 @@ fn one_window_lesson_single_column_working_and_zoom_pass() {
 	headless::picture(&mut cx, window, "ow3-03-lesson-118");
 	apply_zoom(&mut cx, window, 1.0);
 
-	// Teacher working state: question collapses to one disclosure bar, live steps show, Stop appears.
+	// Teacher working state: in-stream check card stays in stream (locked), live steps show, Stop appears.
 	cx.update(|cx| {
 		lesson.update(cx, |p, cx| {
 			let work = Work {
@@ -70,7 +72,7 @@ fn one_window_lesson_single_column_working_and_zoom_pass() {
 		});
 	});
 	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, ctl("lesson", "fold")), "collapsed question disclosure missing while working");
+	assert!(shows(&mut cx, window, reg("lesson:check-card")), "in-stream check card missing while working");
 	assert!(shows(&mut cx, window, ctl("lesson", "stop")), "Stop key missing while teacher is working");
 	let breaches = check_frame_rules(&mut cx, window, Width::Wide, false);
 	assert!(breaches.is_empty(), "ow3-02 lesson working 1440:\n{}", breaches.join("\n"));

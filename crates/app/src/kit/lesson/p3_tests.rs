@@ -110,6 +110,7 @@ fn sample_record_with_choice() -> LessonRecord {
 				thinking: Some("1% of 10,000 is 100 people.".into()),
 			}),
 		],
+		kept: Vec::new(),
 		sheet_labels: std::collections::HashMap::from([(0, SharedString::from("1"))]),
 		pending: Some(sample_question()),
 		stop: None,

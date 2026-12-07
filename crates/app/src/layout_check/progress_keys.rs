@@ -14,7 +14,7 @@ use gs_json::json;
 
 use super::progress_views::{FULL, ON_A_PATH, SPARSE, new_space, no_facts_studied, no_topics, progress_full};
 use super::reach::click_in_sight;
-use super::{HEIGHT, click_and_settle, open, settle, views};
+use super::{HEIGHT, open, settle, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::ctl;
@@ -106,13 +106,14 @@ fn asking_the_teacher_on_no_folder_space_opens_activity() {
 fn earlier_sessions_preview_shows_three_and_all_sessions_expands_and_opens_lesson() {
 	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
 	settle(&mut cx, window);
-	// At rest, Earlier caps at 3 sessions and offers "All N sessions".
-	assert!(shows(&mut cx, window, ctl("progress", "all-sessions")), "All N sessions button missing");
-	assert!(!shows(&mut cx, window, ctl("progress", "session-chat_old10")), "older session should be collapsed at rest");
+	// At rest, Space's left Chats rail caps at 5 chats and offers "All N chats".
+	assert!(shows(&mut cx, window, ctl("progress", "all-sessions")), "All N chats button missing");
+	assert!(!shows(&mut cx, window, ctl("ow-files", "chat-chat_old10")), "older chat should be collapsed at rest");
 	press(&mut cx, window, "all-sessions");
-	assert!(shows(&mut cx, window, ctl("progress", "session-chat_old10")), "All N sessions did not expand earlier sessions");
-	click_and_settle(&mut cx, window, ctl("progress", "session-chat_a"));
-	assert_eq!(place(&mut cx, &frame), Place::SavedLesson("chat_a".into()), "clicking an earlier session did not open it");
+	assert!(shows(&mut cx, window, ctl("ow-files", "chat-chat_old10")), "All N chats did not expand left rail chats");
+	click_in_sight(&mut cx, window, ctl("ow-files", "chat-chat_a"));
+	settle(&mut cx, window);
+	assert_eq!(place(&mut cx, &frame), Place::SavedLesson("chat_a".into()), "clicking a left-rail chat did not open it");
 }
 
 #[test]

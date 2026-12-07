@@ -6,16 +6,17 @@ use std::rc::Rc;
 
 use gpui_kit::{Context, Entity, EntityId, SharedString, Task};
 use gs_base::events::EventKind;
+use gs_core::session::turn_cause::TurnCause;
 use gs_services::turns::turn_liveness::is_turn_running;
 use gs_services::workspace::{chat_effort_view, chat_model_view};
 
-use super::lesson::{AnsweredBlock, Block, LessonPage};
+use super::lesson::{AnsweredBlock, Block, LessonPage, Work};
 use super::live_stream::{LiveTurnHooks, LiveTurnStream, PassageStep, finish_passage, push_passage_delta};
 use crate::bridge;
 use crate::motion::moment::Moment;
 use crate::reading::TeacherText;
 use crate::records::agent_models::read_chat_picks;
-use crate::records::lesson::{StreamEvent, read_lesson, read_work, saved_title};
+use crate::records::lesson::{LiveWork, StreamEvent, read_lesson, read_work, saved_title};
 use crate::records::lesson_items::RecordItem;
 
 impl LessonPage {
@@ -355,6 +356,9 @@ impl LessonPage {
 				true
 			}
 			StreamEvent::Error(why) => {
+				if self.reading_file_id.take().is_some() {
+					self.refresh_frame(cx);
+				}
 				self.failure = Some(SharedString::from(why));
 				self.finish_stream_passage(cx);
 				cx.notify();
@@ -412,6 +416,10 @@ impl LessonPage {
 	/// Appends the newly arrived suffix of `full` to the active streaming `TeacherText`.
 	fn apply_stream_text(&mut self, full: &str, cx: &mut Context<Self>) {
 		let mut layout_changed = false;
+		if !full.trim().is_empty() && self.reading_file_id.take().is_some() {
+			layout_changed = true;
+			self.refresh_frame(cx);
+		}
 		if let Some(work) = &mut self.work
 			&& work.writing.is_none()
 		{
@@ -447,5 +455,102 @@ impl LessonPage {
 		self.flush_stream_buffer(cx);
 		self.stream_last_flush = None;
 		finish_passage(&mut self.stream_passage, cx);
+	}
+
+	pub(crate) fn apply_work(&mut self, work: LiveWork, running: bool, cx: &mut Context<Self>) {
+		let turn_live = running || work.live;
+		let prev_reading = self.reading_file_id.clone();
+		self.reading_file_id = if turn_live { work.reading_file_id.clone() } else { None };
+		let live_job_ids: HashSet<&SharedString> = work.jobs.iter().map(|job| &job.id).collect();
+		self.stopping_jobs.retain(|id| live_job_ids.contains(id));
+		if !turn_live && work.approvals.is_empty() && work.jobs.is_empty() {
+			self.work = None;
+			self.approvals.reset();
+			if !work.steps.is_empty() {
+				self.steps = work.steps.into_iter().map(|s| s.text).collect();
+			}
+			self.tell_frame_work(cx);
+			if self.reading_file_id != prev_reading {
+				self.refresh_frame(cx);
+			}
+			return;
+		}
+		let live_ids: Vec<SharedString> = work.approvals.iter().map(|a| a.id.clone()).collect();
+		self.approvals.prune(&live_ids);
+		let cause = work.cause.unwrap_or_else(|| self.work.as_ref().map_or(TurnCause::Message, |w| w.cause));
+		let number = if turn_live { self.work.as_ref().and_then(|w| w.number) } else { None };
+		let opened = self.work.as_ref().map_or_else(|| Moment::now(cx), |w| w.opened);
+		let writing = if turn_live { self.work.as_ref().and_then(|w| w.writing) } else { None };
+		let reading = if turn_live { self.work.as_ref().and_then(|w| w.reading.clone()) } else { None };
+		self.steps = if turn_live { work.steps.into_iter().map(|s| s.text).collect() } else { Vec::new() };
+		self.work = Some(Work { turn_live, cause, number, opened, writing, approvals: work.approvals, reading, jobs: work.jobs });
+		self.sync_writing_box(cx);
+		self.tell_frame_work(cx);
+		if self.reading_file_id != prev_reading {
+			self.refresh_frame(cx);
+		}
+	}
+
+	/// Clears the main turn's live state while keeping any running background helpers or idle
+	/// background approvals intact.
+	pub(super) fn clear_turn_work(&mut self) {
+		self.reading_file_id = None;
+		let keep = self.work.as_mut().is_some_and(|work| {
+			work.turn_live = false;
+			work.number = None;
+			work.writing = None;
+			work.reading = None;
+			!work.approvals.is_empty() || !work.jobs.is_empty()
+		});
+		if !keep {
+			self.work = None;
+		}
+	}
+
+	pub(super) fn begin_local_work(&mut self, cause: TurnCause, cx: &mut Context<Self>) {
+		self.following = true;
+		self.steps.clear();
+		let number = (cause == TurnCause::First).then_some(1);
+		let (approvals, jobs) = self.work.as_ref().map_or_else(|| (Vec::new(), Vec::new()), |w| (w.approvals.clone(), w.jobs.clone()));
+		self.work = Some(Work { turn_live: true, cause, number, opened: Moment::now(cx), writing: None, approvals, reading: None, jobs });
+		self.sync_writing_box(cx);
+		self.tell_frame_work(cx);
+		cx.notify();
+	}
+
+	/// Stops a background helper job running for this lesson from the inline status row.
+	pub(crate) fn stop_background_job(&mut self, job_id: SharedString, cx: &mut Context<Self>) {
+		if self.stopping_jobs.contains(&job_id) {
+			return;
+		}
+		let Some(app) = self.app.clone() else {
+			if let Some(work) = &mut self.work {
+				work.jobs.retain(|job| job.id != job_id);
+				if !work.turn_live && work.approvals.is_empty() && work.jobs.is_empty() {
+					self.work = None;
+				}
+			}
+			self.tell_frame_work(cx);
+			cx.notify();
+			return;
+		};
+		let Some(chat_id) = self.chat_id.clone() else { return };
+		self.stopping_jobs.insert(job_id.clone());
+		cx.notify();
+		let id = job_id.to_string();
+		crate::bridge::read(
+			cx,
+			"stop background job",
+			move || gs_services::jobs::abort_job(&app, &id),
+			move |page, result, cx| {
+				page.stopping_jobs.remove(&job_id);
+				if let Err(why) = result {
+					eprintln!("[lesson] couldn't stop background job {job_id}: {why}");
+				}
+				page.reload_work(chat_id, cx);
+				cx.notify();
+			},
+		)
+		.detach();
 	}
 }

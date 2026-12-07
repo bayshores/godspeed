@@ -16,7 +16,6 @@ use crate::motion::moment::Moment;
 use crate::pages::Place;
 use crate::pages::lesson::{LessonPage, Waits, Work};
 use crate::pages::lesson_next::NextKey;
-use crate::pages::lesson_state::BoxAction;
 
 pub(super) const LESSON_ARMS: usize = 16;
 
@@ -172,7 +171,7 @@ fn answer(cx: &mut HeadlessAppContext, page: &Entity<LessonPage>, at: usize) {
 		page.update(cx, |page, cx| {
 			page.pick(at, cx);
 			page.rate(4, cx);
-			page.press(BoxAction::Submit, cx);
+			page.submit_answer(cx);
 		});
 	});
 }
@@ -280,7 +279,7 @@ fn prepare_typed(shows: LessonShows, cx: &mut HeadlessAppContext, window: AnyWin
 		play_for(cx, window, QUIET);
 		return;
 	}
-	cx.update(|cx| page.update(cx, |page, cx| page.press(BoxAction::Submit, cx)));
+	cx.update(|cx| page.update(cx, |page, cx| page.submit_answer(cx)));
 	if matches!(shows, LessonShows::Allow) {
 		cx.update(|cx| {
 			page.update(cx, |page, cx| {

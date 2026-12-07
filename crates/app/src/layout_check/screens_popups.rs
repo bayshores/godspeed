@@ -24,6 +24,7 @@ use crate::kit::dialog::{self, Card, Open};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::menu::{self, MenuItem};
 use crate::kit::notice::{NOTICE_FOR, NoticeSpec};
+use crate::kit::one_window::TWO_COL_AT;
 use crate::kit::popup;
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
@@ -387,7 +388,7 @@ fn search_lessons_matches_in_order_groups_by_space_and_enter_opens_place() {
 	click_and_settle(&mut cx, window, ctl("nav", "app"));
 	click_and_settle(&mut cx, window, ctl("menu", "search-sessions"));
 	assert!(shows(&mut cx, window, reg("dialog:search")), "Menu -> Search sessions did not open Search sessions");
-	// Type "bayes" — matches lesson in Probability.
+	// Type "bayes" to match the lesson in Probability.
 	cx.update_window(window, |_, window, cx| window.input("bayes", cx)).unwrap();
 	settle(&mut cx, window);
 	headless::picture(&mut cx, window, "popups-search-1500");
@@ -453,10 +454,17 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, ctl("head", "more"));
 		check_overlay(&mut cx, window, "reg:menu:lesson-more", &format!("the lesson's More at {width}"));
-		// Without wide dock/plugin actions, the lesson's top bar stays a single 48 px line even at 720 px.
-		let bar_bottom = cx.update_window(window, |_, window, _| window.find(reg("top-bar")).bounds().bottom()).unwrap();
-		let top = cx.update_window(window, |_, window, _| window.find(reg("menu:lesson-more")).bounds().top()).unwrap();
-		assert!((f32::from(top) - f32::from(bar_bottom)).abs() < 0.5, "the lesson's More starts at {top:?} at {width}, not under the bar ({bar_bottom:?})");
+		// Narrow (< 960 pt): More sits in the top bar and hangs flush at bar_bottom.
+		// Wide (>= 960 pt): More sits in the sheet header (`reg:lesson:sheet-head`) as a floating menu.
+		if width < TWO_COL_AT {
+			let bar_bottom = cx.update_window(window, |_, window, _| window.find(reg("top-bar")).bounds().bottom()).unwrap();
+			let top = cx.update_window(window, |_, window, _| window.find(reg("menu:lesson-more")).bounds().top()).unwrap();
+			assert!((f32::from(top) - f32::from(bar_bottom)).abs() < 0.5, "the narrow lesson's More starts at {top:?} at {width}, not under the bar ({bar_bottom:?})");
+		} else {
+			let trigger = cx.update_window(window, |_, window, _| window.find(ctl("head", "more")).bounds()).unwrap();
+			let menu = cx.update_window(window, |_, window, _| window.find(reg("menu:lesson-more")).bounds()).unwrap();
+			assert!(menu.top() >= trigger.bottom() - px(0.5), "the wide sheet-header More starts at {:?}, overlapping trigger bottom {:?} at {width}", menu.top(), trigger.bottom());
+		}
 		press(&mut cx, window, "escape");
 		settle(&mut cx, window);
 		assert!(cx.update_window(window, |_, window, cx| popup::open(crate::kit::lesson::more::LESSON_STATS_POPUP, window, cx)).unwrap());

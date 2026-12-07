@@ -23,8 +23,8 @@ use crate::records::space_study::Outcome;
 
 /// Default number of earlier sessions shown on Space at rest before clicking "All N sessions".
 pub(crate) const SPACE_EARLIER_LIMIT: usize = 3;
-/// Default number of earlier sessions shown on Home at rest before clicking "All N sessions".
-pub(crate) const HOME_EARLIER_LIMIT: usize = 5;
+/// Default number of chats shown in Space's left `Chats` rail before clicking "All N chats".
+pub(crate) const SPACE_LEFT_CHATS_LIMIT: usize = 5;
 
 /// What pressing the hero `Continue` button opens or starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,7 +109,19 @@ pub(crate) struct FeaturedDeadline {
 	pub(crate) statuses: Vec<TopicStatus>,
 	/// Readiness text beside the squares (e.g. `"65% ready"`, `"2 of 7 done"`).
 	pub(crate) ready_label: Option<SharedString>,
+	/// Short relative due phrase (e.g. `"in 3 days"`, `"today"`, `"1 day late"`).
+	pub(crate) relative_due: SharedString,
+	pub(crate) homework: bool,
 	pub(crate) late: bool,
+}
+
+/// One chat row in a Space's left `Chats` rail.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LeftChatRow {
+	pub(crate) id: SharedString,
+	pub(crate) title: SharedString,
+	pub(crate) steps_done: u32,
+	pub(crate) steps_total: u32,
 }
 
 /// One compact row in the later deadlines list below the featured deadline card.
@@ -228,49 +240,6 @@ pub(crate) fn space_continue_hero(
 		blocks: None,
 		target: ContinueTarget::Topic { space_id: space.id.clone(), topic_id: topic.topic_id.to_string() },
 	})
-}
-
-/// Picks the featured Continue row for Home across all open spaces.
-pub(crate) fn home_continue_hero(
-	open: &[SpaceRef],
-	progress_by_space: &HashMap<SharedString, &SpaceProgress>,
-	open_deadlines: &[Deadline],
-) -> Option<ContinueHero> {
-	let mut newest: Option<(&LessonRow, usize)> = None;
-	for space in open {
-		let Some(prog) = progress_by_space.get(&space.id) else { continue };
-		for lesson in prog.lessons.iter().filter(|l| l.unfinished) {
-			if newest.is_none_or(|(best, _)| lesson.updated_at > best.updated_at) {
-				newest = Some((lesson, space.color_index));
-			}
-		}
-	}
-	if let Some((lesson, color_index)) = newest {
-		return Some(ContinueHero {
-			button_label: "Continue",
-			title: lesson.title.clone(),
-			space_color: color_index,
-			show_space_square: true,
-			blocks: lesson.blocks(),
-			target: ContinueTarget::Lesson { chat_id: lesson.chat_id.clone() },
-		});
-	}
-	if let Some(dl) = open_deadlines.first() {
-		let color_index = open.iter().find(|s| s.id == dl.space_id).map_or(0, |s| s.color_index);
-		return Some(ContinueHero {
-			button_label: "Study",
-			title: dl.name.clone(),
-			space_color: color_index,
-			show_space_square: true,
-			blocks: None,
-			target: ContinueTarget::Deadline {
-				space_id: dl.space_id.clone(),
-				deadline_id: dl.id.clone(),
-				homework: has_problems(&dl.kind),
-			},
-		});
-	}
-	None
 }
 
 /// Merges lessons and quick Talk chats into `Earlier` rows, excluding `exclude_chat_id` (the
@@ -507,6 +476,10 @@ fn build_featured_deadline(
 		(_, Some(ready)) => Some(format!("{}% ready", (ready * 100.).round()).into()),
 		_ => None,
 	});
+	let relative_due: SharedString = match dl.due_ms {
+		Some(due) => time_left::long(due, now_ms).into(),
+		None => month_day(&dl.date).into(),
+	};
 	FeaturedDeadline {
 		id: dl.id.clone(),
 		space_id: dl.space_id.clone(),
@@ -517,8 +490,84 @@ fn build_featured_deadline(
 		day_label,
 		statuses,
 		ready_label,
+		relative_due,
+		homework: has_problems(&dl.kind),
 		late,
 	}
+}
+
+/// Compact badge for the right switcher's `Deadlines` tab when a deadline is overdue or due within
+/// 7 days (`"today"`, `"3d"`, `"late"`), or `None` when none are urgent.
+pub(crate) fn urgent_deadline_badge(open_deadlines: &[&Deadline], now_ms: i64) -> Option<SharedString> {
+	let mut soonest_upcoming: Option<i64> = None;
+	let mut has_late = false;
+	for dl in open_deadlines {
+		let Some(due) = dl.due_ms else { continue };
+		let days = calendar_days(now_ms, due);
+		if days < 0 {
+			has_late = true;
+		} else if days <= 7 {
+			soonest_upcoming = Some(soonest_upcoming.map_or(days, |best| best.min(days)));
+		}
+	}
+	if let Some(days) = soonest_upcoming {
+		return Some(if days == 0 { "today".into() } else { format!("{days}d").into() });
+	}
+	has_late.then(|| SharedString::from("late"))
+}
+
+/// Merges a space's saved sessions and progress lesson rows for the Space left `Chats` rail,
+/// sorted newest-first, live-filtered by `filter`, and capped to `limit` when not filtering.
+pub(crate) fn space_left_chats(
+	sessions: &[LessonSummary],
+	progress_lessons: &[&LessonRow],
+	space_id: &str,
+	filter: &str,
+	limit: Option<usize>,
+) -> (Vec<LeftChatRow>, usize) {
+	let needle = filter.trim().to_lowercase();
+	let by_chat: HashMap<&str, &LessonRow> = progress_lessons.iter().map(|row| (row.chat_id.as_ref(), *row)).collect();
+	let mut all: Vec<(SharedString, LeftChatRow)> = Vec::new();
+	let mut seen: HashSet<&str> = HashSet::new();
+
+	let steps_of = |row: Option<&&LessonRow>| -> (u32, u32) {
+		row.filter(|r| r.unfinished)
+			.and_then(|r| r.blocks())
+			.map_or((0, 0), |b| (b.done, b.total))
+	};
+
+	for item in sessions {
+		if item.space_id.as_deref() != Some(space_id) {
+			continue;
+		}
+		seen.insert(item.id.as_ref());
+		let matched = by_chat.get(item.id.as_ref());
+		let title = matched.map_or_else(|| item.title.clone(), |r| r.title.clone());
+		if !needle.is_empty() && !title.to_lowercase().contains(&needle) {
+			continue;
+		}
+		let (steps_done, steps_total) = steps_of(matched);
+		all.push((item.updated_at.clone(), LeftChatRow { id: item.id.clone(), title, steps_done, steps_total }));
+	}
+	for row in progress_lessons {
+		if seen.contains(row.chat_id.as_ref()) {
+			continue;
+		}
+		if !needle.is_empty() && !row.title.to_lowercase().contains(&needle) {
+			continue;
+		}
+		let (steps_done, steps_total) = steps_of(Some(row));
+		all.push((SharedString::from(row.updated_at.clone()), LeftChatRow { id: row.chat_id.clone(), title: row.title.clone(), steps_done, steps_total }));
+	}
+	all.sort_by(|a, b| b.0.cmp(&a.0));
+	let mut rows: Vec<LeftChatRow> = all.into_iter().map(|(_, r)| r).collect();
+	let total = rows.len();
+	if needle.is_empty()
+		&& let Some(cap) = limit
+	{
+		rows.truncate(cap);
+	}
+	(rows, total)
 }
 
 /// Compact right-aligned date for later deadlines: `"Wed 9"` within a week or late, `"Dec 15"` further out.
@@ -752,5 +801,39 @@ mod tests {
 		assert_eq!(later.len(), 2);
 		assert_eq!((later[0].id.as_ref(), later[0].late), ("dl_hw", true));
 		assert_eq!((later[1].id.as_ref(), later[1].late), ("dl_fin", false));
+
+		assert_eq!(urgent_deadline_badge(&[&late_dl, &next_dl, &far_dl], now).as_deref(), Some("3d"));
+		assert_eq!(urgent_deadline_badge(&[&far_dl], now), None);
+		assert_eq!(urgent_deadline_badge(&[&late_dl], now).as_deref(), Some("late"));
+		assert_eq!(urgent_deadline_badge(&[], now), None);
+	}
+
+	#[test]
+	fn space_left_chats_filters_live_and_reports_active_plan_steps() {
+		let sessions = vec![
+			LessonSummary { id: "c1".into(), title: "Bayes rule".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-05T14:00:00Z".into() },
+			LessonSummary { id: "c2".into(), title: "Other space".into(), space_id: Some("spc_2".into()), updated_at: "2026-12-05T13:00:00Z".into() },
+			LessonSummary { id: "c3".into(), title: "Counting".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-05T12:00:00Z".into() },
+		];
+		let active = LessonRow {
+			chat_id: "c1".into(),
+			title: "Bayes rule".into(),
+			kind: "study".into(),
+			updated_at: "2026-12-05T14:00:00Z".into(),
+			unfinished: true,
+			step: Some(Count { done: 2, total: 5 }),
+			problems: None,
+			stop_next: None,
+			in_topic: None,
+			answers: Vec::new(),
+			deadline_id: None,
+		};
+		let (all, total) = space_left_chats(&sessions, &[&active], "spc_1", "", Some(1));
+		assert_eq!((all.len(), total), (1, 2));
+		assert_eq!((all[0].id.as_ref(), all[0].steps_done, all[0].steps_total), ("c1", 2, 5));
+
+		let (filtered, f_total) = space_left_chats(&sessions, &[&active], "spc_1", "count", Some(1));
+		assert_eq!((filtered.len(), f_total), (1, 1));
+		assert_eq!(filtered[0].id.as_ref(), "c3");
 	}
 }

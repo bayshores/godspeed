@@ -10,7 +10,6 @@ use gs_core::spaces::agent_folder::FolderAgent;
 #[cfg(all(test, target_os = "macos"))]
 use gs_services::app::agent_models::Model;
 
-use super::ask_actions::AskActions;
 pub(crate) use super::ask_model::{AskModel, new_chat_space};
 use super::ask_quick_check::AskQuickCheck;
 use crate::bridge;
@@ -42,9 +41,8 @@ pub(crate) struct AskPage {
 	pub(super) setup: Entity<AgentSetupState>,
 	pub(super) notes_folder: bool,
 	pub(crate) quick_check: AskQuickCheck,
-	pub(crate) actions: AskActions,
-	/// The space picked for a new session, `Some(None)` for "No space"; None follows the space
-	/// whose page was open last.
+	/// The space picked for a new chat, `Some(None)` for "No space"; None follows the open Space
+	/// page (or "No space" on Home).
 	pub(crate) space: Option<Option<SharedString>>,
 	/// Space file currently open inline in Space's middle sheet (`(file_id, file_name)`), if any.
 	pub(super) inline_file: Option<(SharedString, SharedString)>,
@@ -59,7 +57,7 @@ impl AskPage {
 	pub(crate) fn new(frame: WeakEntity<Frame>, feed: Entity<Feed>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let writing = cx.new(|cx| {
 			let mut box_ = WritingBox::new(window, cx);
-			box_.set_state("A topic to study, or a quick question".into(), false, true, cx);
+			box_.set_state("Ask anything".into(), false, true, cx);
 			box_
 		});
 		let _writing_sub = cx.subscribe(&writing, |page, _, event: &BoxEvent, cx| match event {
@@ -99,7 +97,6 @@ impl AskPage {
 			setup,
 			notes_folder: false,
 			quick_check: AskQuickCheck::default(),
-			actions: AskActions::default(),
 			space: None,
 			inline_file: None,
 			_writing_sub,
@@ -140,9 +137,20 @@ impl AskPage {
 		self.writing.update(cx, |box_, cx| box_.focus(window, cx));
 	}
 
+	/// Clears the overview composer (when starting a fresh chat on the same overview) and focuses it.
+	pub(crate) fn clear_and_focus_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.writing.update(cx, |box_, cx| {
+			box_.clear(cx);
+			box_.focus(window, cx);
+		});
+		self.persist_draft(cx);
+		cx.notify();
+	}
+
 	pub(crate) fn leave_ask(&mut self, cx: &mut Context<Self>) {
 		self.active = false;
 		self.inline_file = None;
+		self.space = None;
 		self.setup.update(cx, |s, cx| s.set_active(false, cx));
 		self.sync_event_watch(cx);
 		self._notes_load = Task::ready(());
@@ -251,9 +259,8 @@ impl AskPage {
 		);
 	}
 
-	/// Sets or clears the space file currently open inline in Space's middle sheet so the pinned
-	/// composer prompts `"A question about this file"`, enables `Study` on the file directly, and
-	/// appends the opened filename to `Ask` prompts.
+	/// Sets or clears the space file currently open in the right column so the composer can start a
+	/// chat about it directly and include its filename in the opening prompt.
 	pub(crate) fn set_inline_file(&mut self, file: Option<(SharedString, SharedString)>, cx: &mut Context<Self>) {
 		if self.inline_file != file {
 			self.inline_file = file;
@@ -263,7 +270,7 @@ impl AskPage {
 	}
 
 	fn sync_writing_box(&self, cx: &mut Context<Self>) {
-		let placeholder = if self.inline_file.is_some() { "A question about this file" } else { "A topic to study, or a quick question" };
+		let placeholder = if self.inline_file.is_some() { "A question about this file" } else { "Ask anything" };
 		self.writing.update(cx, |box_, cx| box_.set_state(placeholder.into(), false, true, cx));
 	}
 

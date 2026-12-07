@@ -166,7 +166,7 @@ pub(super) fn live_lesson_turn_stream_approvals_stop_and_exit_work_end_to_end() 
 
 	// 2. Answer the quiz -> wait for real Bash approval card -> click Allow -> turn settles.
 	h.press("lesson", "choice-0");
-	h.press("lesson", "submit");
+	h.press("lesson", "answer");
 	h.until("real approval card to appear", |cx, frame| cx.update(|cx| frame.read(cx).lesson().read(cx).has_approval()));
 	let subject = h.cx.update(|cx| h.frame.read(cx).lesson().read(cx).work.as_ref().and_then(|w| w.approvals.first()).map(|a| a.subject_text().to_owned()));
 	assert_eq!(subject.as_deref(), Some("ls notes"), "live Bash approval should keep its subject");
@@ -184,7 +184,7 @@ pub(super) fn live_lesson_turn_stream_approvals_stop_and_exit_work_end_to_end() 
 	let app = h.app.clone();
 	let lesson_entity = h.cx.update(|cx| h.frame.read(cx).lesson().clone());
 	type_in(&mut h.cx, h.window, &lesson_entity, "Can you check another example?");
-	h.press("lesson", "ask");
+	h.press("lesson", "send");
 	h.until("silent turn to be running", |_, _| is_turn_running(&app, &chat_id));
 	type_in(&mut h.cx, h.window, &lesson_entity, "Focus on fractions");
 	h.press("lesson", "send");
@@ -194,7 +194,7 @@ pub(super) fn live_lesson_turn_stream_approvals_stop_and_exit_work_end_to_end() 
 
 	// 4. Send a message into the failing turn -> error banner shows -> click Try again -> recovers.
 	type_in(&mut h.cx, h.window, &lesson_entity, "Try the next step");
-	h.press("lesson", "ask");
+	h.press("lesson", "send");
 	h.until("turn failure banner to appear", |cx, frame| cx.update(|cx| frame.read(cx).lesson().read(cx).failure.is_some() && !frame.read(cx).lesson().read(cx).busy()));
 	h.press("lesson", "retry");
 	h.until("retry turn to settle cleanly", |cx, frame| {

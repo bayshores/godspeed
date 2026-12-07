@@ -1,6 +1,6 @@
 //! Directional 420 ms Page Travel (`.lh-travel`).
-//! Pages at depth 0 sit side by side in top-bar order (Home, Study, open spaces with their sub-tabs,
-//! Graph, Settings); deeper sheets (Deadline at depth 1; Lesson, Mock, CheatSheet at depth 2) slide
+//! Pages at depth 0 sit side by side in top-bar order (Home, open spaces with their chats,
+//! Settings); deeper sheets (Graph and Deadline at depth 1; Mock and CheatSheet at depth 2) slide
 //! up over the stationary lower page and back down when leaving.
 
 use std::rc::Rc;
@@ -62,8 +62,8 @@ pub(crate) struct PageTravel {
 /// Whether two `Place`s share a singleton page entity/scroll handle in `Frame` (so both cannot be
 /// painted simultaneously in the same GPUI frame without colliding on inline elements).
 fn shares_page_entity(a: &Place, b: &Place) -> bool {
-	let uses_ask = |p: &Place| matches!(p, Place::Home | Place::Space { page: SpacePage::Progress, .. });
-	if uses_ask(a) && uses_ask(b) {
+	let uses_workspace = |p: &Place| matches!(p, Place::Home | Place::Space { page: SpacePage::Progress, .. } | Place::SavedLesson(_));
+	if uses_workspace(a) && uses_workspace(b) {
 		return true;
 	}
 	matches!(
@@ -190,11 +190,11 @@ fn space_tab_offset(page: SpacePage) -> usize {
 	}
 }
 
-/// Depth of `place` in the sheet stack (0 for top-bar pages, 1 for whole-window sheets Graph and
-/// Deadline, 2 for Lesson/Mock/CheatSheet).
+/// Depth of `place` in the sheet stack (0 for top-bar workspaces and in-workspace chats, 1 for
+/// whole-window sheets Graph and Deadline, 2 for Mock and CheatSheet).
 pub(crate) fn place_depth(place: &Place) -> u8 {
 	match place {
-		Place::SavedLesson(_) | Place::Mock { .. } | Place::CheatSheet(_) => 2,
+		Place::Mock { .. } | Place::CheatSheet(_) => 2,
 		Place::Deadline(_) | Place::Space { page: SpacePage::Graph, .. } | Place::Graph => 1,
 		_ => 0,
 	}
@@ -236,7 +236,7 @@ pub(crate) fn place_coord(place: &Place, open_spaces: &[Space], active_space: Op
 		Place::SavedLesson(id) => TravelCoord {
 			key: format!("lesson:{id}").into(),
 			depth,
-			column: SPACE_STRIDE,
+			column: active_space.map_or(0, space_col),
 		},
 		Place::Mock { space, mock } => TravelCoord {
 			key: format!("mock:{space}:{mock}").into(),
@@ -256,13 +256,18 @@ pub(crate) fn place_coord(place: &Place, open_spaces: &[Space], active_space: Op
 	}
 }
 
-/// Direction to travel from `from` to `to`, or `None` when both coordinates name the same page.
+/// Direction to travel from `from` to `to`, or `None` when both coordinates sit in the same
+/// workspace column at the same depth (so switching between a workspace overview and its chats
+/// uses the fast middle-sheet swap instead of a 420 ms full-window slide).
 pub(crate) fn way_between(from: &TravelCoord, to: &TravelCoord) -> Option<TravelWay> {
 	if from.key == to.key {
 		return None;
 	}
 	if from.depth != to.depth {
 		return Some(if to.depth > from.depth { TravelWay::Up } else { TravelWay::Down });
+	}
+	if from.column == to.column {
+		return None;
 	}
 	Some(if to.column < from.column { TravelWay::Left } else { TravelWay::Right })
 }
@@ -396,22 +401,53 @@ mod tests {
 		let settings = coord(&Place::Settings, None);
 		let graph = coord(&Place::Space { id: "spc_a".into(), page: SpacePage::Graph }, Some("spc_a"));
 		let deadline = coord(&Place::Deadline("dl_1".into()), Some("spc_a"));
-		let lesson = coord(&Place::SavedLesson("chat_1".into()), Some("spc_a"));
+		let home_chat_1 = coord(&Place::SavedLesson("talk_1".into()), None);
+		let home_chat_2 = coord(&Place::SavedLesson("talk_2".into()), None);
+		let lesson_a1 = coord(&Place::SavedLesson("chat_a1".into()), Some("spc_a"));
+		let lesson_a2 = coord(&Place::SavedLesson("chat_a2".into()), Some("spc_a"));
+		let lesson_b = coord(&Place::SavedLesson("chat_b".into()), Some("spc_b"));
+		let mock = coord(&Place::Mock { space: "spc_a".into(), mock: "mock_1".into() }, Some("spc_a"));
+		let sheet = coord(&Place::CheatSheet("dl_1".into()), Some("spc_a"));
 
+		assert_eq!(lesson_a1.depth, 0);
+		assert_eq!(home_chat_1.depth, 0);
+		assert_eq!(home_chat_1.column, home.column);
+		assert_eq!(lesson_a1.column, spc_a_prog.column);
+		assert_eq!(mock.depth, 2);
+		assert_eq!(sheet.depth, 2);
+
+		// Same-workspace transitions return None so zero 420 ms PageTravel fires.
 		assert_eq!(way_between(&home, &home), None);
+		assert_eq!(way_between(&home, &home_chat_1), None);
+		assert_eq!(way_between(&home_chat_1, &home), None);
+		assert_eq!(way_between(&home_chat_1, &home_chat_2), None);
+		assert_eq!(way_between(&spc_a_prog, &lesson_a1), None);
+		assert_eq!(way_between(&lesson_a1, &spc_a_prog), None);
+		assert_eq!(way_between(&lesson_a1, &lesson_a2), None);
+
+		// Cross-workspace transitions slide horizontally in top-bar order.
 		assert_eq!(way_between(&home, &spc_a_prog), Some(TravelWay::Right));
 		assert_eq!(way_between(&spc_a_prog, &home), Some(TravelWay::Left));
+		assert_eq!(way_between(&home, &lesson_a1), Some(TravelWay::Right));
+		assert_eq!(way_between(&lesson_a1, &home), Some(TravelWay::Left));
+		assert_eq!(way_between(&lesson_a1, &lesson_b), Some(TravelWay::Right));
+		assert_eq!(way_between(&lesson_b, &lesson_a1), Some(TravelWay::Left));
 		assert_eq!(way_between(&spc_a_prog, &spc_b_prog), Some(TravelWay::Right));
 		assert_eq!(way_between(&spc_b_prog, &settings), Some(TravelWay::Right));
 		assert_eq!(way_between(&settings, &home), Some(TravelWay::Left));
+
+		// Deeper sheets (depth 1 Graph/Deadline, depth 2 Mock/CheatSheet) slide Up and Down.
 		assert_eq!(way_between(&spc_a_prog, &graph), Some(TravelWay::Up));
 		assert_eq!(way_between(&graph, &spc_a_prog), Some(TravelWay::Down));
 		assert_eq!(way_between(&spc_a_prog, &deadline), Some(TravelWay::Up));
-		assert_eq!(way_between(&home, &lesson), Some(TravelWay::Up));
-		assert_eq!(way_between(&lesson, &home), Some(TravelWay::Down));
-		assert_eq!(way_between(&deadline, &lesson), Some(TravelWay::Up));
-		assert_eq!(way_between(&lesson, &spc_a_prog), Some(TravelWay::Down));
+		assert_eq!(way_between(&lesson_a1, &deadline), Some(TravelWay::Up));
+		assert_eq!(way_between(&deadline, &lesson_a1), Some(TravelWay::Down));
+		assert_eq!(way_between(&deadline, &mock), Some(TravelWay::Up));
+		assert_eq!(way_between(&lesson_a1, &mock), Some(TravelWay::Up));
+		assert_eq!(way_between(&mock, &lesson_a1), Some(TravelWay::Down));
 		assert_eq!(way_between(&deadline, &home), Some(TravelWay::Down));
+		assert!(shares_page_entity(&Place::Home, &Place::SavedLesson("chat_a1".into())));
+		assert!(shares_page_entity(&Place::Space { id: "spc_a".into(), page: SpacePage::Progress }, &Place::SavedLesson("chat_a1".into())));
 	}
 
 	#[test]

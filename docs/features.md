@@ -22,8 +22,8 @@ To add a row:
 |---|---|---|---|---|---|
 | Home | Home | `ctl:nav:home` | `reach.rs` | learner |  |
 | Featured next deadline and later deadlines | Home; Space | `ctl:home:featured-deadline` | `screens_one_window.rs` | learner |  |
-| Plain chats and embedded Home/Space composer (opens on `Place::SavedLesson`) | Home; Space | `ctl:study:ask` | `screens_one_window.rs` | learner | `new-session` |
-| Start a lesson from a typed topic, before the first space too | Home; Space | `ctl:study:start` | `screens_study.rs` | learner |  |
+| Unified Home and Space chat composer ("Ask anything", one Send key, opens in place on `Place::SavedLesson`) | Home; Space | `ctl:study:ask` | `screens_one_window.rs` | learner | `new-session` |
+| Start a guided study plan from any chat ("Teach me this" in Ideas or typing a topic in "Ask anything", before the first space too) | Home; Space; Lesson | `ctl:study:ask` | `screens_study.rs` | learner |  |
 | Add a space | Top bar, plus list; a new learner's Home | `ctl:nav:add-space` | `screens_space_dialogs.rs` | learner | `create_space` |
 | Switch between spaces | Top bar | `ctl:nav:space-<id>` | `reach.rs` | learner |  |
 | Edit a space's name and description | Space tab menu | `ctl:menu:edit-space` | `screens_space_dialogs.rs` | learner | `update_space` |
@@ -32,18 +32,21 @@ To add a row:
 | Close a space | Edit space | `ctl:space-dialog:close-space` | `screens_space_dialogs.rs` | learner | `update_space` |
 | Reopen a closed space | Top bar, plus list | `ctl:menu:reopen-<id>` | `screens_space_dialogs.rs` | learner | `update_space` |
 | Delete a space | Space tab menu | `ctl:menu:delete-space` | `screens_popups.rs` | learner |  |
-| Space overview (Files column, unified composer, Continue, Earlier, Deadlines, and Made) | Space | `ctl:nav:space-<id>` | `screens_one_window.rs` | learner | `SpacePage::Progress` |
+| Space workspace (left Chats and Files rail, middle unified composer or active chat in place, right Plan, File and Deadlines column, and Made) | Space | `ctl:nav:space-<id>` | `screens_one_window.rs` | learner | `SpacePage::Progress` |
 | Take a mock for a whole space | Space, Made | `ctl:progress:take-mock` | `screens_one_window.rs` | learner |  |
 | Make or open a cheat sheet for a whole space | Space, Made | `ctl:progress:cheat-sheet` | `screens_one_window.rs` | learner |  |
-| Earlier sessions preview with "All N sessions" | Space; Home | `ctl:progress:all-sessions` | `screens_one_window.rs` | learner | `Place::SavedLesson` |
+| Chats rail with inline filter and "All N sessions" | Space; Home | `ctl:progress:all-sessions` | `screens_one_window.rs` | learner | `Place::SavedLesson` |
 | Continue your newest unfinished lesson in the space's color, with step blocks and Quick check when reviews are due | Space; Home | `ctl:progress:continue` | `screens_one_window.rs` | learner |  |
 | Teacher's headline note | Space | none: drawn once the teacher wrote a note | `screens_one_window.rs` | teacher | `set_space_note` |
 | Path to a goal | Space (no folder) | `ctl:progress:change-path` | `screens_one_window.rs` | teacher |  |
 | Inline Files column with collapsible groups, Add files (+), and inline filter (⌘F) | Space | `ctl:ow-files:add` | `screens_one_window.rs` | learner | `add_space_file` |
-| File opened inline in Space's middle sheet (PDF stepper, Show in Finder, pinned composer) | Space | `reg:ow-file:view` | `screens_one_window_p2.rs` | learner |  |
+| File opened in the right-column File tab (warm-paper PDF preview, page stepper, Enlarge, Show in Finder, citation hover tether, and close key) | Space; Lesson | `reg:ow-file:view` | `screens_one_window_p2.rs` | learner |  |
 | Cheat sheet opened inline in Space's middle sheet (version stepper, Print, zoom, rules, Point at the sheet) | Space; Deadline | `reg:ow-sheet:view` | `screens_one_window_p2.rs` | learner |  |
 | Add or link a folder to a folderless space or new learner Home | Top bar; New learner Home | `ctl:head:add-folder` | `screens_one_window.rs` | learner | `link_space_folder` |
 | Quick File Tree drawer (browse, copy paths and mention files from any page) | Top bar | `ctl:head:file-tree` | `screens_files.rs` | learner | `toggle-file-tree` |
+| Show or hide right column | Top bar | `ctl:head:right-col` | `screens_one_window.rs` | learner | `toggle-right-column` |
+| Right column Plan, File and Deadlines switcher | Space; Home; Lesson | `reg:ow-right:switcher` | `screens_chat_first_shots.rs` | learner |  |
+| End plan | Lesson | `ctl:lesson:end-plan` | `screens_chat_first_shots.rs` | learner |  |
 | Sync files across all spaces (pick spaces and files to keep searchable at 0 tokens or build facts, retry timed-out reads, rescan linked folders, or add, snooze or mute manual spaces) | Space tab menu | `ctl:menu:sync-space-files` | `screens_sync.rs` | learner |  |
 | Local topic and related-file links (linked searchable files with Build facts in Graph topic panels) | Graph | `ctl:graph:topic-build-facts` | `screens_graph.rs` | learner |  |
 | Find a file by name | Space | `ctl:head:find` | `screens_one_window.rs` | learner |  |
@@ -89,17 +92,17 @@ To add a row:
 | Whole problem: in a room under 1000 points wide a long problem is a strip over the lesson sheet folded to a few still lines of the part the learner is on, and one key in its head opens it and folds it again | Lesson | `ctl:lesson:turn-whole` | `screens_lesson_layout.rs` | learner |  |
 | A figure the teacher draws under its reply, or under a problem's text in the problem card while the learner works on it, in the theme's colors ("Draw it" in the writing row's Ideas asks for one) | Lesson | `ctl:lesson:ideas` | `lesson_keys.rs` | teacher |  |
 | Answer a question with the keyboard | Lesson | `ctl:lesson:choice-<n>` | `screens_questions.rs` | learner | `question-focus`, `question-next-row`, `question-prev-row`, `question-pick-row`, `question-submit`, `question-pick-number` |
-| Rename a chat or lesson | Lesson | `ctl:head:title` | `screens_lesson_panels.rs` | learner | `rename-session` |
-| Session menu (`reg:menu:lesson-more`): skip the waiting question or discard the open problem (its first line, in an open session), export, move, stats, delete | Lesson | `ctl:head:more` | `screens_lesson_panels.rs` | learner |  |
+| Rename a chat or lesson (middle chat header when wide, top-bar crumb below 960 pt) | Lesson | `ctl:head:title` | `screens_lesson_panels.rs` | learner | `rename-session` |
+| Session menu (`reg:menu:lesson-more`): discard the open problem, export, move, stats, delete (skip sits directly on the in-stream check card) | Lesson | `ctl:head:more` | `screens_lesson_panels.rs` | learner |  |
 | Find in a lesson | Lesson | `ctl:head:find` | `lesson_keys.rs` | learner | `find` |
-| Document panel | Lesson | `ctl:head:document` | `screens_lesson_panels.rs` | learner |  |
+| Document panel (narrow chat overlay; wide chats open PDFs in the right-column File tab) | Lesson | `ctl:head:document` | `screens_lesson_panels.rs` | learner |  |
 | Attach pictures or PDFs | Lesson; Home; Space | `ctl:lesson:attach` | `screens_questions.rs` | learner |  |
 | Your thinking in a lesson | Lesson | none: ⌘T shows or hides all of it; a single row's own key shows only on that row | `screens_questions.rs` | learner | `toggle-user-thinking` |
 | Search sessions (chats and lessons, all opening on `Place::SavedLesson`) | Menu | `ctl:menu:search-sessions` | `screens_popups.rs` | learner | `sessions-search` |
 | Calculator | Any writing box | `ctl:menu:keyboard-shortcuts` | `shortcuts.rs` | learner | `calculator-keep` |
 | A plugin's lesson word and space tab | Lesson, space tabs | `ctl:settings-plugins:add-tab` | `screens_settings_agent.rs` | learner | `Place::Plugin` |
 | Teacher's strip, which opens and closes the teacher's panel and says when the teacher needs you | Right edge | `ctl:nav:teacher` | `reach.rs` | learner |  |
-| Chat with the teacher on `LessonPage`: started from the overview composer, reply written as it comes, steps and Allow cards on the desk, Stop by Send | Home; Space; Lesson | `ctl:study:ask` | `screens_ask.rs` | learner |  |
+| Chat with the teacher on `LessonPage` inside the Space or Home workspace: in-stream check cards (Answer, Skip, Stuck?), always-chat foot composer, steps and Allow cards on the desk, Stop by Send | Home; Space; Lesson | `ctl:study:ask` | `screens_ask.rs` | learner |  |
 | A session's model and effort in the overview composer | Home; Space | `ctl:study:model` | `screens_ask.rs` | learner |  |
 | Inline Quick check for due spaced-repetition questions | Home; Space | `ctl:progress:quick-check` | `screens_study.rs` | learner |  |
 | The teacher's panel: Activity on every page (with Waiting for you at the top for locally detected file and space updates), with the teacher's name or Working and the Follow key above it, never a chat or a box | Teacher's panel, opened from the strip | `reg:activity:list` | `screens_activity.rs` | learner |  |

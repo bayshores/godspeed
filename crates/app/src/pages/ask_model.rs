@@ -19,8 +19,8 @@ pub(crate) struct AskModel {
 	pub(crate) send_error: Option<SharedString>,
 	pub(crate) lesson_error: Option<SharedString>,
 	pub(crate) writing: Entity<WritingBox>,
-	pub(crate) can_study: bool,
-	pub(crate) can_ask: bool,
+	pub(crate) can_send: bool,
+	pub(crate) study_file_only: bool,
 	pub(crate) models: Vec<Model>,
 	pub(crate) current_model_id: Option<SharedString>,
 	pub(crate) current_effort: Option<SharedString>,
@@ -32,7 +32,7 @@ pub(crate) struct AskModel {
 	pub(crate) login_code_input: Entity<InputState>,
 	/// Open spaces, for the Home composer space picker.
 	pub(crate) open: Vec<SpaceRef>,
-	/// The space a new session is about: the picked one, or else the one whose page was open last.
+	/// The space a new chat is about: the picked one, the open Space page, or None ("No space") on Home.
 	pub(crate) space: Option<SpaceRef>,
 }
 
@@ -66,8 +66,9 @@ impl AskModel {
 		let loading_files = writing.is_loading_files();
 		let lesson_busy = start.busy_on.is_some();
 		let lesson_error = start.error.clone();
-		let can_ask = !loading_files && page.health.askable && !page.sending && !lesson_busy && (has_text || has_files);
-		let can_study = !loading_files && page.health.askable && !page.sending && !lesson_busy && (has_text || has_files || page.inline_file.is_some());
+		let has_file_target = has_files || page.inline_file.is_some();
+		let can_send = !loading_files && page.health.askable && !page.sending && !lesson_busy && (has_text || has_file_target);
+		let study_file_only = !has_text && has_file_target;
 
 		let setup = page.setup.read(cx);
 		AskModel {
@@ -75,8 +76,8 @@ impl AskModel {
 			send_error: page.send_error.clone(),
 			lesson_error,
 			writing: page.writing.clone(),
-			can_study,
-			can_ask,
+			can_send,
+			study_file_only,
 			models: agent_models.models.clone(),
 			current_model_id,
 			current_effort,
@@ -92,13 +93,13 @@ impl AskModel {
 	}
 }
 
-/// The space a new session is about: the one picked on the page (`Some(None)` is "No space"), or
-/// else `last` (the space whose page was open last), while it is open.
-pub(crate) fn new_chat_space<'a>(picked: Option<&Option<SharedString>>, last: Option<&SharedString>, open: &'a [SpaceRef]) -> Option<&'a SpaceRef> {
+/// The space a new chat is about: the one picked by the learner (`Some(None)` is "No space"),
+/// `active_space` when on a Space (`Some(id)`), or `None` ("No space") on Home (`None`).
+pub(crate) fn new_chat_space<'a>(picked: Option<&Option<SharedString>>, active_space: Option<&SharedString>, open: &'a [SpaceRef]) -> Option<&'a SpaceRef> {
 	let named = |id: &SharedString| open.iter().find(|space| &space.id == id);
 	match picked {
 		Some(picked) => picked.as_ref().and_then(named),
-		None => last.and_then(named),
+		None => active_space.and_then(named),
 	}
 }
 
@@ -111,15 +112,16 @@ mod tests {
 	}
 
 	#[test]
-	fn a_new_chat_follows_the_last_space_until_the_learner_picks_one_or_no_space() {
+	fn a_new_chat_defaults_to_no_space_on_home_and_to_active_space_in_a_space() {
 		let open = [space("a"), space("b")];
 		let (a, b, gone) = (SharedString::from("a"), SharedString::from("b"), SharedString::from("gone"));
 		let id = |found: Option<&SpaceRef>| found.map(|space| space.id.to_string());
-		assert_eq!(id(new_chat_space(None, Some(&a), &open)), Some("a".to_owned()));
-		assert_eq!(id(new_chat_space(None, None, &open)), None);
+		assert_eq!(id(new_chat_space(None, None, &open)), None, "Home defaults to No space");
+		assert_eq!(id(new_chat_space(None, Some(&a), &open)), Some("a".to_owned()), "Space defaults to itself");
 		assert_eq!(id(new_chat_space(None, Some(&gone), &open)), None);
+		assert_eq!(id(new_chat_space(Some(&Some(b.clone())), None, &open)), Some("b".to_owned()), "Home honors explicit space pick");
 		assert_eq!(id(new_chat_space(Some(&Some(b.clone())), Some(&a), &open)), Some("b".to_owned()));
-		assert_eq!(id(new_chat_space(Some(&None), Some(&a), &open)), None);
+		assert_eq!(id(new_chat_space(Some(&None), Some(&a), &open)), None, "Explicit No space overrides active space");
 		assert_eq!(id(new_chat_space(Some(&Some(gone)), Some(&a), &open)), None);
 	}
 }

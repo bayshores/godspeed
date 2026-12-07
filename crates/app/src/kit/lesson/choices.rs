@@ -122,9 +122,10 @@ pub(crate) fn choices(page: &Entity<LessonPage>, asking: &Asking, busy: bool, wi
 	let tokens = &cx.look().tokens;
 	let details = asking.question.details().map(|d| Words::new(d.clone(), Role::Body, tokens.text.two).named("lesson", "question-details").wraps());
 	let multi_hint = (multi && asking.sent.is_none()).then(|| Words::new("Select all that apply", Role::Ui, tokens.text.three).named("lesson", "multi-hint"));
-	let sure = asking.question.show_confidence().then(|| how_sure(page, asking, width, window, cx));
+	// While open, `How sure?` takes `Stuck?`'s left slot inside `check_card`'s footer; keep the
+	// settled confidence blocks visible here only after submission.
+	let sure = (asking.sent.is_some() && asking.question.show_confidence() && asking.sure.is_some()).then(|| how_sure(page, asking, width, window, cx));
 	let after = judged.and_then(|((answer, verdict), _)| after_line(asking, answer, *verdict, cx));
-	let thinking = thinking_note(page, asking, window, cx);
 
 	let page_keys = page.clone();
 	v_flex()
@@ -145,14 +146,8 @@ pub(crate) fn choices(page: &Entity<LessonPage>, asking: &Asking, busy: bool, wi
 		.children(lines)
 		.children(sure)
 		.children(after)
-		.children(thinking)
 		.test_support()
 		.into_any_element()
-}
-
-fn thinking_note(page: &Entity<LessonPage>, asking: &Asking, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let note = asking.thinking_sent.as_ref()?;
-	Some(super::record::thinking_row(page, &asking.question.tool_call_id, "thinking-note", note, (false, true), window, cx))
 }
 
 #[expect(clippy::too_many_arguments, reason = "a row's place, words and state are all it is drawn from")]

@@ -14,7 +14,7 @@ pub fn is_open_graded_tool(name: &str) -> bool {
 }
 
 /// The question kind a tool asks: "quiz", "explain", "code" or "ask".
-fn tool_question_kind(tool: &str) -> &'static str {
+pub fn tool_question_kind(tool: &str) -> &'static str {
 	match tool {
 		"quiz" | "probe" => "quiz",
 		"explain" | "recall" => "explain",
@@ -24,6 +24,6 @@ fn tool_question_kind(tool: &str) -> &'static str {
 }
 
 /// Whether an answer to this tool may carry pictures and files.
-pub fn answer_takes_files(tool: &str) -> bool {
+pub(crate) fn answer_takes_files(tool: &str) -> bool {
 	matches!(tool_question_kind(tool), "explain" | "ask")
 }

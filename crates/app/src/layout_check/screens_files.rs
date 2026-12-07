@@ -245,7 +245,8 @@ fn files_drawer_and_tab_truncate_long_names_and_show_root_folder_across_zooms() 
 		ZoomCase { label: "dark-125", bg: None, text_size: 1.25, pic: None },
 	];
 	for case in cases {
-		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(now_ms), Place::Home);
+		// Open on Graph where the left column is not inline, so the Quick File Tree drawer mounts at 1440.
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(now_ms), Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph });
 		cx.update(|cx| {
 			apply_zoom_view(&frame, case.bg, case.text_size, cx);
 			let drawer = frame.read(cx).file_tree().clone();
@@ -318,7 +319,7 @@ fn files_drawer_resize_handle_drags_smoothly_both_ways_and_resets_on_double_clic
 	use gpui_kit::MouseUpEvent;
 
 	let now_ms = clock::now_ms();
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(now_ms), Place::Home);
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(now_ms), Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph });
 	cx.update(|cx| {
 		let drawer = frame.read(cx).file_tree().clone();
 		drawer.update(cx, |d, cx| {

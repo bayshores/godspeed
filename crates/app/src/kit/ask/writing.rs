@@ -1,6 +1,6 @@
 //! Overview composer's part of the shared writing row: upward model/effort picker
-//! (`ctl:study:model`), plain `Ask` key (`ctl:study:ask`, creates a plain chat and opens it),
-//! and primary bright `Study` key (`ctl:study:start`, starts an interactive lesson).
+//! (`ctl:study:model`) and one unified send key (`ctl:study:ask`, labeled `"Study file"` when only
+//! files are staged and `"Send"` otherwise).
 
 use std::rc::Rc;
 
@@ -20,7 +20,7 @@ fn row_failure(model: &AskModel) -> Option<Failure> {
 }
 
 /// Overview writing row with `leading` at its left (Ideas and optional space picker), then the
-/// model picker, `Ask`, and `Study`.
+/// model picker and the unified `Send` / `Study file` key.
 pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let failure = row_failure(model);
 	let ask_model = model.ask.clone();
@@ -40,28 +40,15 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 	let mut trailing: Vec<AnyElement> = picker.into_iter().collect();
 	let space_color = model.space.as_ref().map(|s| s.color_index);
 	let ask_btn = model.ask.clone();
+	let words = if model.study_file_only { "Study file" } else { "Send" };
 	trailing.push(space_row_key(
 		PAGE,
 		RowKey {
 			thing: "ask",
-			words: "Ask".into(),
-			bright: false,
-			off: !model.can_ask,
+			words: words.into(),
+			bright: model.can_send && !model.quick_check_open,
+			off: !model.can_send,
 			on_press: Rc::new(move |_, cx| ask_btn.update(cx, |page, cx| page.submit_box(cx))),
-		},
-		None,
-		window,
-		cx,
-	));
-	let study_btn = model.ask.clone();
-	trailing.push(space_row_key(
-		PAGE,
-		RowKey {
-			thing: "start",
-			words: "Study".into(),
-			bright: model.can_study,
-			off: !model.can_study,
-			on_press: Rc::new(move |_, cx| study_btn.update(cx, |page, cx| page.start_lesson_from_box(cx))),
 		},
 		space_color,
 		window,

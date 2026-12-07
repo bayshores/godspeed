@@ -126,11 +126,11 @@ fn check_problem_choices_send_formatted_picks() {
 	});
 	cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_open_problem(Some(problem), cx)));
 	settle(&mut cx, window);
-	assert_eq!(cx.update(|cx| page.read(cx).box_view("Quigley", cx).enter), None, "Send should stay disabled before picking");
+	assert_eq!(cx.update(|cx| page.read(cx).box_view(cx).enter), None, "Send should stay disabled before picking");
 	click_in_sight(&mut cx, window, ctl("lesson", "problem-choice-2"));
 	click_in_sight(&mut cx, window, ctl("lesson", "problem-choice-0"));
 	settle(&mut cx, window);
-	assert_eq!(cx.update(|cx| page.read(cx).box_view("Quigley", cx).enter), Some(BoxAction::Send), "picking problem choices should enable Send");
+	assert_eq!(cx.update(|cx| page.read(cx).box_view(cx).enter), Some(BoxAction::Send), "picking problem choices should enable Send");
 	cx.update(|cx| page.update(cx, |page, cx| page.press(BoxAction::Send, cx)));
 	settle(&mut cx, window);
 	let (picked_empty, sent_plate) = cx.update(|cx| {

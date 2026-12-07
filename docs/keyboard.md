@@ -32,7 +32,7 @@ An entry with no action (`listed` in the registry) is a key one surface owns, li
 - Tab moves focus as usual, through buttons and links too. An open question claims Tab from its rows (see below).
 - In a text field only shortcuts with a modifier fire, like ⌘B. Bare keys, `?` included, type normally.
 - One Esc does one thing. The top open layer handles it first: a dialog, a menu or pop-up, the focused field's own action, then the page's own.
-- With nothing open, Esc stops the running reply at once (`esc_target`, `crates/app/src/derive/lesson.rs`), like the Stop button, and what it wrote stays. On a waiting question or an open problem it asks first (Skip question, Discard problem).
+- With nothing open, Esc stops the running reply at once (`esc_target`, `crates/app/src/derive/lesson.rs`), like the Stop button, and what it wrote stays. On a waiting question or an open problem, Esc asks first (Skip question or Discard problem); an active in-stream check card also has its own Skip key directly on the card.
 - The focus ring shows after Tab and never after a click (`crates/app/src/kit/focus.rs`).
 
 ## Key map
@@ -42,11 +42,12 @@ An entry with no action (`listed` in the registry) is a key one surface owns, li
 | Open Settings | ⌘, | `frame/keys.rs`, goes to Settings |
 | Search sessions | ⌘⇧F | `frame/keys.rs` opens the dialog (`crates/app/src/kit/search.rs`) |
 | Go to Graph | ⌘G | `frame/keys.rs`, goes to the Graph page |
-| Study | ⌘N | `frame/keys.rs`, goes to the Study hub |
-| Show or hide File Tree | ⌘B | `frame/keys.rs` (`toggle_file_tree`) |
-| Rename session | F2 | `frame/keys.rs`, the open lesson or quick chat (`start_rename`) |
+| New chat | ⌘N | `frame/keys.rs`, focuses the Home or Space "Ask anything" composer |
+| Show or hide left column or File Tree | ⌘B | `frame/keys.rs` (`toggle_file_tree`): toggles the inline left rail at 1340 pt and up, or opens the File Tree drawer on narrower windows and other pages |
+| Show or hide right column | ⌥⌘B | `frame/keys.rs` (`toggle_right_column`): smoothly glides the 368 pt right Plan, File and Deadlines column open or closed at 960 pt and up |
+| Rename session | F2 | `frame/keys.rs`, the open lesson or chat (`start_rename`) |
 | Show or hide all your thinking | ⌘T | `frame/keys.rs`, the open lesson (`toggle_thinking`) |
-| Find | ⌘F | the open page: Find in the top bar of the Graph or of the Files page (`crates/app/src/look/quiet/bar_find.rs`) or text Find in a lesson (`crates/app/src/pages/lesson_find.rs`) |
+| Find | ⌘F | the open page: inline Chats and Files filter on Home or Space, Find in the top bar of Graph or Files (`crates/app/src/look/quiet/bar_find.rs`), or text Find in a lesson (`crates/app/src/pages/lesson_find.rs`) |
 | Show keyboard shortcuts | ? | `frame/keys.rs` opens the list, which the top bar's Menu line and the Help menu open too |
 
 On the Mac the menu bar owns ⌘, (godspeed, Settings…), ⌘N (File, Study), ⌘⇧F (File, Search Sessions), ⌘G (Go, Graph), ⌘[ (Go, Back) and ⌘] (Go, Forward) (`crates/app/src/os/menus.rs`). Help, Keyboard Shortcuts has no key: a bare `?` would take it from the field being typed in. It opens the same list as the `?` key, on every system.
@@ -86,11 +87,11 @@ While a question is open, the lesson's question card owns these keys (`crates/ap
 | ↑/↓ | Walk the options. Stops at the ends. |
 | ←/→ | Change the "How sure?" level on a quiz, once an answer is picked. |
 | Space | Acts on the walked row like a click. |
-| Enter | Submits, once a row is walked and there is an answer. |
-| Tab | From the rows, moves focus to the field in the lesson's writing row. With nothing focused, moves focus into the rows. |
+| Enter | Submits the walked choice on the in-stream check card (`Answer`), once there is a pick. In a written check's "Your answer" field, ⌘Enter (Ctrl+Enter on Windows and Linux) submits the answer. |
+| Tab | From the rows, moves focus out of the choices to the check card controls and foot composer. With nothing focused, moves focus into the rows. |
 
-From the field, Tab moves on as usual, so it reaches Submit answer.
+From the written check field, Tab moves on as usual to Stuck?, Skip, and Answer.
 
-## The next key in the writing row
+## The writing row and next keys
 
-With no question or problem open, Enter away from a text field presses the next key at the end of the writing row ("Continue", "Next problem", "Start problem N", "Done for today" or "Start again"), also at a stop. Enter in the field submits, asks, sends or saves as the lesson's writing row says (`crates/app/src/kit/lesson/foot.rs`), and makes a new line while it has nothing to do.
+With no question or problem open, Enter away from a text field presses the next key ("Continue" on a checkpoint card or in the foot row, "Next problem", "Start problem N", "Done for today", or "Start again"). Enter in the foot "Ask anything" box always sends a chat message (or steers a running reply) via `Send` (`crates/app/src/kit/lesson/foot.rs`) and never grades an open check card; Shift+Enter makes a new line.

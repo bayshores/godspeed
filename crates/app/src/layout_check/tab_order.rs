@@ -37,17 +37,22 @@ fn kit_control(id: &ElementId) -> Option<String> {
 	}
 }
 
-/// One control the page draws that takes the keys: its id, its bounds and whether it sits inside a
-/// scrolling region.
+/// One control the page draws that takes the keys: its id, its bounds, whether it sits inside a
+/// scrolling region, and the innermost scroll container's id and visible viewport bounds.
 struct Control {
 	name: String,
 	bounds: Bounds<Pixels>,
 	scrolls: bool,
+	scroll_box: Option<(ElementId, Bounds<Pixels>)>,
 	inset_ring: bool,
 }
 
-fn in_scroll(path: &[ElementId]) -> bool {
-	path.iter().any(|id| matches!(id, ElementId::Name(name) if name.starts_with("reg:scroll:")))
+fn innermost_scroll(path: &[ElementId], scroll_regions: &[(Vec<ElementId>, ElementId, Bounds<Pixels>)]) -> Option<(ElementId, Bounds<Pixels>)> {
+	scroll_regions
+		.iter()
+		.filter(|(scroll_path, _, _)| path.len() > scroll_path.len() && path.starts_with(scroll_path))
+		.max_by_key(|(scroll_path, _, _)| scroll_path.len())
+		.map(|(_, id, bounds)| (id.clone(), *bounds))
 }
 
 /// Every non-disabled control the page draws that takes the keys, in the order of the elements,
@@ -67,6 +72,13 @@ fn controls_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle, within: Opt
 		let sliders: Vec<&[ElementId]> = elements.iter().filter(|element| element.role() == Some(gpui_kit::Role::Slider)).map(|element| element.path()).collect();
 		let radios: Vec<(&[ElementId], bool)> =
 			elements.iter().filter(|element| element.role() == Some(gpui_kit::Role::RadioButton)).map(|element| (element.path(), element.checked() == Some(true))).collect();
+		let scroll_regions: Vec<(Vec<ElementId>, ElementId, Bounds<Pixels>)> = elements
+			.iter()
+			.filter_map(|element| {
+				let last = element.path().last()?;
+				matches!(last, ElementId::Name(name) if name.starts_with("reg:scroll:")).then(|| (element.path().to_vec(), last.clone(), element.bounds()))
+			})
+			.collect();
 		let mut found: Vec<Control> = Vec::new();
 		for element in &elements {
 			if let Some(prefix) = &region
@@ -92,7 +104,8 @@ fn controls_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle, within: Opt
 			let Some(name) = element.path().last().and_then(kit_control) else { continue };
 			if !TAKE_NO_KEYS.iter().any(|part| name.contains(part)) && !found.iter().any(|seen| seen.name == name) {
 				let inset_ring = inset_rings.contains(name.as_str());
-				found.push(Control { name, bounds: element.bounds(), scrolls: in_scroll(element.path()), inset_ring });
+				let scroll_box = innermost_scroll(element.path(), &scroll_regions);
+				found.push(Control { name, bounds: element.bounds(), scrolls: scroll_box.is_some(), scroll_box, inset_ring });
 			}
 		}
 		found
@@ -213,8 +226,8 @@ fn walk_controls(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: Op
 			&& around.contains(&round.stops[at - 1].0)
 			&& let Some(row) = controls.iter().find(|seen| seen.name == round.stops[at - 1].0)
 		{
-			let (bounds, scrolls, inset_ring) = (row.bounds, row.scrolls, row.inset_ring);
-			controls.push(Control { name: name.clone(), bounds, scrolls, inset_ring });
+			let (bounds, scrolls, scroll_box, inset_ring) = (row.bounds, row.scrolls, row.scroll_box.clone(), row.inset_ring);
+			controls.push(Control { name: name.clone(), bounds, scrolls, scroll_box, inset_ring });
 			own_keys.push(name.clone());
 		}
 	}
@@ -258,8 +271,8 @@ fn reach_of(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: Option<
 }
 
 /// Tab from the top on `place` reaches every control once in reading order, and Shift+Tab from the
-/// last walks the same controls back.
-fn walks(width: f32, data: fn(i64) -> crate::records::feed::Snapshot, place: Place, prepare: impl FnOnce(&mut HeadlessAppContext, AnyWindowHandle, &gpui_kit::Entity<Frame>)) {
+/// last walks the same controls back. Returns the reached control ids in order.
+fn walks(width: f32, data: fn(i64) -> crate::records::feed::Snapshot, place: Place, prepare: impl FnOnce(&mut HeadlessAppContext, AnyWindowHandle, &gpui_kit::Entity<Frame>)) -> Vec<String> {
 	let (mut cx, window, frame) = open(width, |_| data(clock::now_ms()), place.clone());
 	prepare(&mut cx, window, &frame);
 	settle(&mut cx, window);
@@ -267,10 +280,19 @@ fn walks(width: f32, data: fn(i64) -> crate::records::feed::Snapshot, place: Pla
 	assert!(walk.breaches.is_empty(), "{place:?}: {}", walk.breaches.join("; "));
 	// Up and to the left at once is out of reading order, inside the sidebar, the head, the page and
 	// Activity alike, and the four come in that order since each is drawn whole before the next.
-	let bounds = |name: &String| walk.controls.iter().find(|seen| seen.name == *name).map(|control| control.bounds).unwrap();
+	// When leaving a scroll viewport for a sibling outside it (such as an in-stream check card
+	// scrolled below the viewport to the pinned foot composer beneath it), clamp the scrolled
+	// control's vertical edge to its viewport so scroll-overflow coordinates never masquerade as
+	// an upward jump.
+	let control_of = |name: &String| walk.controls.iter().find(|seen| seen.name == *name).unwrap();
 	for pair in walk.reached.windows(2) {
-		let (from, to) = (bounds(&pair[0]), bounds(&pair[1]));
-		let back = to.top() < from.top() - px(SLACK) && to.left() < from.left() - px(SLACK);
+		let (from_c, to_c) = (control_of(&pair[0]), control_of(&pair[1]));
+		let same_scroll = from_c.scroll_box.as_ref().map(|(id, _)| id) == to_c.scroll_box.as_ref().map(|(id, _)| id);
+		let clamp_top = |c: &Control| match &c.scroll_box {
+			Some((_, sb)) if !same_scroll => c.bounds.top().max(sb.top()).min(sb.bottom()),
+			_ => c.bounds.top(),
+		};
+		let back = clamp_top(to_c) < clamp_top(from_c) - px(SLACK) && to_c.bounds.left() < from_c.bounds.left() - px(SLACK);
 		let new_region = region(&pair[0]) != region(&pair[1]);
 		assert!(!back || new_region, "{place:?}: Tab went back up from {} to {}", pair[0], pair[1]);
 	}
@@ -290,6 +312,7 @@ fn walks(width: f32, data: fn(i64) -> crate::records::feed::Snapshot, place: Pla
 	}
 	back.reverse();
 	assert_eq!(back, ahead, "{place:?}: Shift+Tab did not walk the same way back");
+	walk.reached
 }
 
 #[test]
@@ -335,7 +358,21 @@ pub(super) fn tab_reaches_every_control_of_progress_once_in_order() {
 
 #[test]
 pub(super) fn tab_reaches_every_control_of_a_lesson_once_in_order() {
-	walks(1500., views::with_data, Place::SavedLesson(super::lesson_fixture::CHAT_ID.into()), |cx, window, frame| lesson_views::prepare(LessonShows::Picked, cx, window, frame));
+	let reached = walks(1500., views::with_data, Place::SavedLesson(super::lesson_fixture::CHAT_ID.into()), |cx, window, frame| {
+		lesson_views::prepare(LessonShows::Picked, cx, window, frame);
+	});
+	for expected in [
+		"ctl:lesson:choice-0",
+		"ctl:lesson:sure-1",
+		"ctl:lesson:skip",
+		"ctl:lesson:answer",
+		"ctl:lesson:writing",
+		"ctl:ow-right:tab-plan",
+		"ctl:ow-right:tab-deadlines",
+		"ctl:lesson:end-plan",
+	] {
+		assert!(reached.iter().any(|id| id == expected), "Tab on lesson skipped {expected}; reached {reached:?}");
+	}
 }
 
 #[test]

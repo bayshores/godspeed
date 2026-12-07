@@ -16,12 +16,14 @@ use super::rules::{self, Found};
 use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, tab_order, tab_to, views};
 use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY, DockPanelKind, LessonDocument};
 use crate::headless;
+use crate::kit::one_window::TWO_COL_AT;
 use crate::kit::{ctl, reg};
 use crate::pages::Place;
 use crate::pages::lesson::{Block, Waits};
 use crate::reading::SourceOpened;
 use crate::records::lesson_panels::{LessonStatsData, SheetDeadline, SheetSection, SheetViewData};
 use crate::records::lesson_sheets::{OpenProblem, ProblemPiece};
+use crate::view_state::RightTab;
 
 fn sample_documents() -> Vec<LessonDocument> {
 	vec![
@@ -180,11 +182,12 @@ fn check_inline_rename_and_more_dialogs() {
 	assert!(!cx.update(|cx| page.read(cx).is_renaming()), "Esc did not cancel inline rename");
 	assert_eq!(cx.update(|cx| page.read(cx).title().as_ref().to_owned()), "Bayes and screening", "Esc modified title");
 
-	// 3. Lesson More menu: Skip question first when a question waits + arrow walk + screenshot.
+	// 3. Lesson More menu: Skip lives on the in-stream check card (not More) + arrow walk + screenshot.
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "skip")).is_some()).unwrap(), "in-stream check card Skip button missing");
 	click_in_sight(&mut cx, window, ctl("head", "more"));
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("menu:lesson-more")).is_some()).unwrap(), "More menu missing");
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "lesson-skip")).is_some()).unwrap(), "Skip question missing");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "lesson-skip")).is_none()).unwrap(), "Skip question should not duplicate in More menu");
 	cx.update_window(window, |_, window, cx| {
 		window.press("down", cx);
 		window.press("up", cx);
@@ -263,55 +266,98 @@ fn check_inline_rename_and_more_dialogs() {
 }
 
 fn check_docks_citation_jump_and_resize_across_widths() {
-	for (window_width, expected_width) in WIDTHS {
+	let cases = [
+		(WIDTHS[0].0, WIDTHS[0].1),
+		(880., crate::look::compose::Width::of(px(880.))),
+		(WIDTHS[1].0, WIDTHS[1].1),
+		(WIDTHS[2].0, WIDTHS[2].1),
+		(WIDTHS[3].0, WIDTHS[3].1),
+	];
+	for (window_width, expected_width) in cases {
 		let (mut cx, window, frame) = open_in(size(px(window_width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 		let page = seed_panels(&mut cx, &frame);
 		settle(&mut cx, window);
 
-		// Open Document panel via head toggle key.
-		click_in_sight(&mut cx, window, ctl("head", "document"));
-		settle(&mut cx, window);
-		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("doc-panel", "close")).is_some()).unwrap(), "Document panel missing at {window_width}");
-		let breaches = check_frame_rules(&mut cx, window, expected_width, false);
-		assert!(breaches.is_empty(), "Document panel breaches at {window_width}:\n{}", breaches.join("\n"));
-		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Document panel asks frames at rest ({window_width})");
-		if window_width == 1500. {
-			headless::picture(&mut cx, window, "lesson-document-dock-1500");
-			// Tab to the pane handle and narrow it with Right arrow; verify persistence in view_state.
-			cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.take_keys(window, cx))).unwrap();
-			tab_to(&mut cx, window, &ctl("doc-panel", "resize"));
-			cx.update_window(window, |_, window, cx| window.press("right", cx)).unwrap();
+		if window_width < TWO_COL_AT {
+			// Narrow (< 960 pt): Document and Cheat sheet open in the docked lesson panel.
+			click_in_sight(&mut cx, window, ctl("head", "document"));
 			settle(&mut cx, window);
-			let saved = cx.update(|cx| frame.read(cx).view_state().pane_width(DOCK_WIDTH_KEY, DOCK_MIN_W, 960.));
-			assert!(saved.is_some(), "resizing lesson dock did not persist width in view_state");
-		}
-
-		// Swap directly to Cheat sheet panel (closes Document).
-		click_in_sight(&mut cx, window, ctl("head", "cheat-sheet"));
-		settle(&mut cx, window);
-		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("sheet-panel", "close")).is_some()).unwrap(), "Cheat sheet panel missing at {window_width}");
-		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("doc-panel", "close")).is_none()).unwrap(), "Document panel stayed open after swapping to Cheat sheet");
-		let sheet_breaches = check_frame_rules(&mut cx, window, expected_width, false);
-		assert!(sheet_breaches.is_empty(), "Cheat sheet panel breaches at {window_width}:\n{}", sheet_breaches.join("\n"));
-		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Cheat sheet panel asks frames at rest ({window_width})");
-		if window_width == 1500. {
-			headless::picture(&mut cx, window, "lesson-cheat-sheet-dock-1500");
-		}
-
-		// Emitting SourceOpened from a TeacherText passage opens Document panel on the cited page.
-		cx.update(|cx| {
-			let passage = page.read(cx).blocks.iter().find_map(|b| if let Block::Passage { text, .. } = b { Some(text.clone()) } else { None });
-			if let Some(passage) = passage {
-				passage.update(cx, |_, cx| cx.emit(SourceOpened("Week 6 slides.pdf, p. 2".to_owned())));
+			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("doc-panel", "close")).is_some()).unwrap(), "Document panel missing at {window_width}");
+			let breaches = check_frame_rules(&mut cx, window, expected_width, false);
+			assert!(breaches.is_empty(), "Document panel breaches at {window_width}:\n{}", breaches.join("\n"));
+			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Document panel asks frames at rest ({window_width})");
+			if (window_width - 880.).abs() < 1. {
+				headless::picture(&mut cx, window, "lesson-document-dock-880");
+				// Tab to the pane handle and narrow it with Right arrow; verify persistence in view_state.
+				cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.take_keys(window, cx))).unwrap();
+				tab_to(&mut cx, window, &ctl("doc-panel", "resize"));
+				cx.update_window(window, |_, window, cx| window.press("right", cx)).unwrap();
+				settle(&mut cx, window);
+				let saved = cx.update(|cx| frame.read(cx).view_state().pane_width(DOCK_WIDTH_KEY, DOCK_MIN_W, 960.));
+				assert!(saved.is_some(), "resizing lesson dock did not persist width in view_state");
 			}
-		});
-		settle(&mut cx, window);
-		let (active_dock, doc_page) = cx.update(|cx| {
-			let p = page.read(cx);
-			(p.panels.active_dock(), p.panels.doc_page)
-		});
-		assert_eq!(active_dock, Some(DockPanelKind::Document), "citation click did not open Document panel at {window_width}");
-		assert_eq!(doc_page, 2, "citation click did not jump to cited page 2 at {window_width}");
+
+			// Swap directly to Cheat sheet panel (closes Document).
+			click_in_sight(&mut cx, window, ctl("head", "cheat-sheet"));
+			settle(&mut cx, window);
+			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("sheet-panel", "close")).is_some()).unwrap(), "Cheat sheet panel missing at {window_width}");
+			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("doc-panel", "close")).is_none()).unwrap(), "Document panel stayed open after swapping to Cheat sheet");
+			let sheet_breaches = check_frame_rules(&mut cx, window, expected_width, false);
+			assert!(sheet_breaches.is_empty(), "Cheat sheet panel breaches at {window_width}:\n{}", sheet_breaches.join("\n"));
+			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Cheat sheet panel asks frames at rest ({window_width})");
+			if (window_width - 880.).abs() < 1. {
+				headless::picture(&mut cx, window, "lesson-cheat-sheet-dock-880");
+			}
+
+			// Emitting SourceOpened from a TeacherText passage opens Document panel on the cited page.
+			cx.update(|cx| {
+				let passage = page.read(cx).blocks.iter().find_map(|b| if let Block::Passage { text, .. } = b { Some(text.clone()) } else { None });
+				if let Some(passage) = passage {
+					passage.update(cx, |_, cx| cx.emit(SourceOpened("Week 6 slides.pdf, p. 2".to_owned())));
+				}
+			});
+			settle(&mut cx, window);
+			let (active_dock, doc_page) = cx.update(|cx| {
+				let p = page.read(cx);
+				(p.panels.active_dock(), p.panels.doc_page)
+			});
+			assert_eq!(active_dock, Some(DockPanelKind::Document), "citation click did not open Document panel at {window_width}");
+			assert_eq!(doc_page, 2, "citation click did not jump to cited page 2 at {window_width}");
+		} else {
+			// Wide (>= 960 pt) Space chat: top-bar Document word is omitted because File lives in
+			// the right switcher; clicking a citation opens the right File tab directly.
+			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "document")).is_none()).unwrap(), "wide Space chat should omit top-bar Document word at {window_width}");
+			cx.update(|cx| {
+				let passage = page.read(cx).blocks.iter().find_map(|b| if let Block::Passage { text, .. } = b { Some(text.clone()) } else { None });
+				if let Some(passage) = passage {
+					passage.update(cx, |_, cx| cx.emit(SourceOpened("Week 6 slides.pdf, p. 1".to_owned())));
+				}
+			});
+			settle(&mut cx, window);
+			assert_eq!(cx.update(|cx| frame.read(cx).view_state().right_tab("spc_prob")), RightTab::File, "citation did not open right File tab at {window_width}");
+			assert!(cx.update_window(window, |_, window, _| window.try_find(reg("ow-file:view")).is_some()).unwrap(), "right File viewer missing at {window_width}");
+			let breaches = check_frame_rules(&mut cx, window, expected_width, false);
+			assert!(breaches.is_empty(), "right File tab breaches at {window_width}:\n{}", breaches.join("\n"));
+			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "right File tab asks frames at rest ({window_width})");
+			if (window_width - 1500.).abs() < 1. {
+				headless::picture(&mut cx, window, "lesson-right-file-1500");
+			}
+
+			// Emitting SourceOpened from a TeacherText passage jumps the right-column File tab to page 2.
+			cx.update(|cx| {
+				let passage = page.read(cx).blocks.iter().find_map(|b| if let Block::Passage { text, .. } = b { Some(text.clone()) } else { None });
+				if let Some(passage) = passage {
+					passage.update(cx, |_, cx| cx.emit(SourceOpened("Week 6 slides.pdf, p. 2".to_owned())));
+				}
+			});
+			settle(&mut cx, window);
+			let (tab, open_page) = cx.update(|cx| {
+				let vs = frame.read(cx).view_state();
+				(vs.right_tab("spc_prob"), vs.open_right_file("spc_prob").map(|f| f.page))
+			});
+			assert_eq!(tab, RightTab::File, "citation click did not select right File tab at {window_width}");
+			assert_eq!(open_page, Some(2), "citation click did not jump right File tab to page 2 at {window_width}");
+		}
 	}
 }
 
@@ -345,8 +391,7 @@ fn whole_problem_shows_when_the_drawn_part_is_taller_than_the_folded_excerpt() {
 	}
 }
 
-#[test]
-fn homework_pdf_problem_doc_panel_and_folded_strip_render_cleanly() {
+fn portrait_hw_fixture() -> (Arc<[u8]>, Arc<[u8]>) {
 	use std::io::Cursor;
 	use image::{ImageFormat, Rgba, RgbaImage};
 
@@ -363,12 +408,15 @@ fn homework_pdf_problem_doc_panel_and_folded_strip_render_cleanly() {
 	}
 	let mut full_bytes = Vec::new();
 	full_page.write_to(&mut Cursor::new(&mut full_bytes), ImageFormat::Png).unwrap();
-	let full_arc: Arc<[u8]> = Arc::from(full_bytes);
-
 	let crop_img = image::imageops::crop_imm(&full_page, 49, 222, 514, 158).to_image();
 	let mut crop_bytes = Vec::new();
 	crop_img.write_to(&mut Cursor::new(&mut crop_bytes), ImageFormat::Png).unwrap();
-	let crop_arc: Arc<[u8]> = Arc::from(crop_bytes);
+	(Arc::from(full_bytes), Arc::from(crop_bytes))
+}
+
+#[test]
+fn homework_pdf_problem_doc_panel_and_folded_strip_render_cleanly() {
+	let (full_arc, crop_arc) = portrait_hw_fixture();
 
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 	let page = load_arrival(&mut cx, &frame);
@@ -382,7 +430,7 @@ fn homework_pdf_problem_doc_panel_and_folded_strip_render_cleanly() {
 	}];
 	let pages = HashMap::from([
 		((SharedString::from("f_hw_portrait"), 1), full_arc.clone()),
-		((SharedString::from("f_hw_portrait"), 2), full_arc),
+		((SharedString::from("f_hw_portrait"), 2), full_arc.clone()),
 	]);
 	let make_problem = |sent_after_open: bool| OpenProblem {
 		tool_call_id: SharedString::from("p_crop"),
@@ -410,33 +458,62 @@ fn homework_pdf_problem_doc_panel_and_folded_strip_render_cleanly() {
 	});
 	settle(&mut cx, window);
 
-	// 1. Wide mode (Document panel closed): cropped image uses its natural ~3.25 ratio, not page 0.77.
+	// 1. Wide mode (1500): cropped image uses its natural ~3.25 ratio, top bar omits Document,
+	// and opening the source opens the right File tab cleanly beside the problem.
 	let wide_img = cx.update_window(window, |_, window, _| window.find(reg("lesson:problem-piece-image")).bounds()).unwrap();
 	let wide_pic = headless::picture(&mut cx, window, "hw-wide-card-1500");
 	assert!(wide_img.size.width > wide_img.size.height * 2.5, "wide problem piece kept page aspect: {wide_img:?}");
 	assert!(headless::ink_in(&wide_pic, wide_img) > 500, "wide problem piece rendered blank");
-
-	// 2. Open Document panel -> narrows lesson under 1000px into open strip + shows portrait page 1.
-	click_in_sight(&mut cx, window, ctl("head", "document"));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "document")).is_none()).unwrap(), "wide Space chat should omit top-bar Document word");
+	cx.update(|cx| page.update(cx, |page, cx| page.open_source("HW 3 Portrait, p. 1", cx)));
 	settle(&mut cx, window);
-	let (strip_img, doc_page1) = cx
-		.update_window(window, |_, window, _| (window.find(reg("lesson:problem-piece-image")).bounds(), window.find(reg("doc-panel:page-1")).bounds()))
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("ow-file:view")).is_some()).unwrap(), "wide source open did not open right File tab");
+	let wide_open_breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide, false);
+	assert!(wide_open_breaches.is_empty(), "wide open problem + right File tab breaches:\n{}", wide_open_breaches.join("\n"));
+
+	// 2. Narrow side-by-side doc_panel mode (880 < TWO_COL_AT): open strip + portrait doc-panel:page-1.
+	let (mut cx_d, win_d, frame_d) = open_in(size(px(880.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let page_d = load_arrival(&mut cx_d, &frame_d);
+	let docs_d = vec![LessonDocument {
+		id: SharedString::from("f_hw_portrait"),
+		name: SharedString::from("HW 3 Portrait"),
+		path: Some(SharedString::from("HW 3.pdf")),
+		pdf: true,
+		pages: Some(2),
+		aspect: Some(612.0 / 792.0),
+	}];
+	let pages_d = HashMap::from([
+		((SharedString::from("f_hw_portrait"), 1), full_arc.clone()),
+		((SharedString::from("f_hw_portrait"), 2), full_arc),
+	]);
+	cx_d.update(|cx| {
+		page_d.update(cx, |page, cx| {
+			page.set_fixture_panels(docs_d, pages_d, sample_sheet_deadlines(), Some(sample_sheet_view()), sample_stats(), cx);
+			page.set_fixture_waits(Waits::Nothing(None), cx);
+			page.set_fixture_open_problem(Some(make_problem(false)), cx);
+		});
+	});
+	settle(&mut cx_d, win_d);
+	click_in_sight(&mut cx_d, win_d, ctl("head", "document"));
+	settle(&mut cx_d, win_d);
+	let (strip_img, doc_page1) = cx_d
+		.update_window(win_d, |_, window, _| (window.find(reg("lesson:problem-piece-image")).bounds(), window.find(reg("doc-panel:page-1")).bounds()))
 		.unwrap();
-	let open_pic = headless::picture(&mut cx, window, "hw-doc-strip-open-1500");
+	let open_pic = headless::picture(&mut cx_d, win_d, "hw-doc-strip-open-880");
 	assert!(strip_img.size.width > strip_img.size.height * 2.5, "strip problem piece stretched vertically: {strip_img:?}");
 	assert!(headless::ink_in(&open_pic, strip_img) > 500, "strip problem piece rendered blank when Document panel opened");
 	let page_ratio = f32::from(doc_page1.size.height) / f32::from(doc_page1.size.width).max(1.0);
 	assert!((page_ratio - 792.0 / 612.0).abs() < 0.08, "doc-panel:page-1 shrank out of portrait aspect (ratio {page_ratio:.2}, bounds {doc_page1:?})");
-	let open_breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide, false);
+	let open_breaches = check_frame_rules(&mut cx_d, win_d, crate::look::compose::Width::of(px(880.)), false);
 	assert!(open_breaches.is_empty(), "open strip + doc panel breaches:\n{}", open_breaches.join("\n"));
 
 	// 3. Folded strip mode (`sent_after_open = true`) beside Document panel still draws crisp ink.
-	cx.update(|cx| page.update(cx, |p, cx| p.set_fixture_open_problem(Some(make_problem(true)), cx)));
-	settle(&mut cx, window);
-	let folded_strip = cx.update_window(window, |_, window, _| window.find(reg("lesson:problem-strip")).bounds()).unwrap();
-	let folded_img = cx.update_window(window, |_, window, _| window.find(reg("lesson:problem-piece-image")).bounds()).unwrap();
+	cx_d.update(|cx| page_d.update(cx, |p, cx| p.set_fixture_open_problem(Some(make_problem(true)), cx)));
+	settle(&mut cx_d, win_d);
+	let folded_strip = cx_d.update_window(win_d, |_, window, _| window.find(reg("lesson:problem-strip")).bounds()).unwrap();
+	let folded_img = cx_d.update_window(win_d, |_, window, _| window.find(reg("lesson:problem-piece-image")).bounds()).unwrap();
 	let visible_crop = folded_img.intersect(&folded_strip);
-	let folded_pic = headless::picture(&mut cx, window, "hw-doc-strip-folded-1500");
+	let folded_pic = headless::picture(&mut cx_d, win_d, "hw-doc-strip-folded-880");
 	assert!(visible_crop.size.height >= px(40.), "folded strip hid the cropped problem image: {visible_crop:?}");
 	assert!(headless::ink_in(&folded_pic, visible_crop) > 500, "folded strip problem piece rendered blank");
 }

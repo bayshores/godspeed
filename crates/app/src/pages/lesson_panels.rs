@@ -6,18 +6,22 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::{AppContext as _, Context, Entity, FocusHandle, ScrollHandle, SharedString, Subscription, Task, Window, point, px};
+use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, ScrollHandle, SharedString, Subscription, Task, Window, point, px};
 use gs_core::contracts::space::display_name;
 use gs_services::cheat_sheets::cheat_sheet_view;
 
 use super::lesson::LessonPage;
+pub(crate) use super::lesson_state::{CitationOpened, HoveredCitation, LessonDialogKind};
+use super::{Place, SpacePage};
 use crate::bridge;
 use crate::derive::lesson_dock::{DockPanelKind, LessonDocument, PieceBox, ProblemPlace, document_choices, open_panel, parse_source_citation, problem_place, scroll_target, shown_document};
 use crate::frame::keep_later;
 use crate::kit::dialog::Open;
-use crate::view_state::{PLAN_OPEN_KEY, dock_key};
+use crate::view_state::{OpenRightFile, dock_key, workspace_key};
 use gs_json::{Json, Obj};
 use crate::records::lesson_panels::{LessonStatsData, SheetDeadline, SheetViewData, fetch_doc_page_png, parse_sheet_view, read_panels_snapshot};
+
+impl EventEmitter<CitationOpened> for LessonPage {}
 
 /// Active inline title rename state in the lesson head.
 pub(crate) struct RenameState {
@@ -27,14 +31,6 @@ pub(crate) struct RenameState {
 	pub(crate) error: Option<SharedString>,
 	_sub: Subscription,
 	_save: Task<()>,
-}
-
-/// Modal dialogs opened from the Lesson More menu.
-pub(crate) enum LessonDialogKind {
-	SkipQuestion,
-	DiscardProblem,
-	MoveSpace { picked: Option<SharedString> },
-	DeleteLesson,
 }
 
 /// Open or leaving lesson modal dialog with single-send busy guard.
@@ -385,13 +381,6 @@ impl LessonPage {
 		);
 	}
 
-	/// Folds or unfolds the plan row; the choice holds for every lesson.
-	pub(crate) fn toggle_plan(&mut self, cx: &mut Context<Self>) {
-		self.plan_open = !self.plan_open;
-		keep_later(&self.frame, PLAN_OPEN_KEY.to_owned(), Some(Json::from(self.plan_open)), cx);
-		cx.notify();
-	}
-
 	/// Keeps which panel this lesson shows, so it is there when the lesson opens again.
 	fn keep_dock(&self, cx: &mut Context<Self>) {
 		if let Some(chat_id) = &self.chat_id {
@@ -399,8 +388,23 @@ impl LessonPage {
 		}
 	}
 
-	/// Toggles the Document or Cheat sheet docked panel (opening one closes the other).
+	/// Toggles the Document or Cheat sheet docked panel (opening one closes the other). On wide
+	/// workspace Space chats, `Document` opens the shown PDF in the right-column `File` tab.
 	pub(crate) fn toggle_dock(&mut self, kind: DockPanelKind, cx: &mut Context<Self>) {
+		if self.in_wide_workspace.get()
+			&& self.space.is_some()
+			&& kind == DockPanelKind::Document
+			&& let Some(doc) = self.panels.shown_doc().cloned()
+		{
+			let key = SharedString::from(workspace_key(self.space.as_deref()).to_owned());
+			let page = self.panels.doc_page.max(1);
+			cx.emit(CitationOpened {
+				workspace_key: key,
+				file: OpenRightFile { file_id: doc.id, page, opened_from_chat: true },
+			});
+			cx.notify();
+			return;
+		}
 		self.panels.asked_dock = if self.panels.asked_dock == Some(kind) { None } else { Some(kind) };
 		match self.panels.active_dock() {
 			Some(DockPanelKind::Document) => self.ensure_document_pages_loaded(cx),
@@ -446,18 +450,98 @@ impl LessonPage {
 		cx.notify();
 	}
 
+	/// Matches a citation file name against `self.panels.documents` (optionally PDFs only).
+	fn find_lesson_document(&self, file_name: &str, pdf_only: bool) -> Option<&LessonDocument> {
+		let (want_display, want_raw) = (display_name(file_name).to_ascii_lowercase(), file_name.to_ascii_lowercase());
+		let matches_name = |name: &str| {
+			let lower = name.to_ascii_lowercase();
+			let disp = display_name(name).to_ascii_lowercase();
+			lower == want_display || lower == want_raw || disp == want_display || disp == want_raw
+		};
+		if pdf_only {
+			document_choices(&self.panels.documents).into_iter().find(|doc| matches_name(&doc.name))
+		} else {
+			self.panels.documents.iter().find(|doc| matches_name(&doc.name))
+		}
+	}
+
+	/// Resolves a citation label (`"Week 6 slides.pdf, p. 12"`) against the lesson's documents
+	/// and space files into `(file_id, clamped_page)`.
+	pub(crate) fn resolve_citation_file(&self, source: &str, cx: &App) -> Option<(SharedString, usize)> {
+		let (file_name, page_num) = parse_source_citation(source)?;
+		if let Some(doc) = self.find_lesson_document(&file_name, false) {
+			let clamped = doc.pages.map_or(page_num.max(1), |max| page_num.min(max).max(1));
+			return Some((doc.id.clone(), clamped));
+		}
+		let space_id = self.space.as_ref()?;
+		let progress = self.feed.read(cx).data().progress.get(space_id)?.ready()?;
+		let (want_display, want_raw) = (display_name(&file_name).to_ascii_lowercase(), file_name.to_ascii_lowercase());
+		let file = progress.space_files.iter().find(|f| {
+			let lower = f.name.to_ascii_lowercase();
+			let disp = display_name(&f.name).to_ascii_lowercase();
+			lower == want_display || lower == want_raw || disp == want_display || disp == want_raw
+		})?;
+		Some((file.id.clone(), page_num.max(1)))
+	}
+
+	/// Updates the hovered citation chip for the right-column warm-paper File viewer tether, only
+	/// notifying when the hovered citation actually changes.
+	pub(crate) fn hover_source(&mut self, source: Option<&str>, cx: &mut Context<Self>) {
+		let next = source.map(|label| {
+			let resolved = self.resolve_citation_file(label, cx);
+			let page = resolved.as_ref().map(|(_, p)| *p).or_else(|| parse_source_citation(label).map(|(_, p)| p));
+			let file_id = resolved.map(|(id, _)| id);
+			HoveredCitation { file_id, label: SharedString::from(label.to_owned()), page }
+		});
+		if self.hovered_citation != next {
+			self.hovered_citation = next;
+			self.refresh_frame(cx);
+			cx.notify();
+		}
+	}
+
+	/// Routes a clicked file/slide citation chip: on wide workspace Space chats emits
+	/// `CitationOpened` to open the right-column `File` tab at page `N`; on narrow windows or
+	/// unspaced Home chats opens the chat's Document dock at page `N`, falling back to the owning
+	/// space page if unresolved.
+	pub(crate) fn open_source(&mut self, source: &str, cx: &mut Context<Self>) {
+		if self.in_wide_workspace.get()
+			&& self.space.is_some()
+			&& let Some((file_id, page_num)) = self.resolve_citation_file(source, cx)
+		{
+			self.panels.picked_doc_id = Some(file_id.clone());
+			self.panels.doc_page = page_num;
+			let key = SharedString::from(workspace_key(self.space.as_deref()).to_owned());
+			cx.emit(CitationOpened {
+				workspace_key: key,
+				file: OpenRightFile { file_id, page: page_num, opened_from_chat: true },
+			});
+			cx.notify();
+			return;
+		}
+		if self.open_source_in_document(source, cx) {
+			return;
+		}
+		match self.space.clone() {
+			Some(space) => {
+				if let Some(frame) = self.frame.upgrade() {
+					cx.defer(move |cx| {
+						frame.update(cx, |frame, cx| frame.go(Place::Space { id: space, page: SpacePage::Progress }, cx));
+					});
+				}
+			}
+			None => eprintln!("[lesson] {source} was pressed in a lesson with no space, whose files have no page"),
+		}
+	}
+
 	/// Opens a clicked `[[...]]` source mark in the Document panel when a matching PDF exists.
 	pub(crate) fn open_source_in_document(&mut self, source: &str, cx: &mut Context<Self>) -> bool {
 		let Some((file_name, page_num)) = parse_source_citation(source) else { return false };
-		let (want_display, want_raw) = (display_name(&file_name).to_ascii_lowercase(), file_name.to_ascii_lowercase());
-		let Some(doc) = document_choices(&self.panels.documents).into_iter().find(|doc| {
-			let lower = doc.name.to_ascii_lowercase();
-			lower == want_display || lower == want_raw
-		}) else {
+		let Some(doc) = self.find_lesson_document(&file_name, true) else {
 			return false;
 		};
 		let (doc_id, aspect) = (doc.id.clone(), doc.aspect.unwrap_or(0.77).clamp(0.4, 2.5));
-		let clamped = doc.pages.map_or(page_num, |max| page_num.min(max).max(1));
+		let clamped = doc.pages.map_or(page_num.max(1), |max| page_num.min(max).max(1));
 		self.panels.asked_dock = Some(DockPanelKind::Document);
 		self.panels.picked_doc_id = Some(doc_id);
 		self.panels.doc_page = clamped;

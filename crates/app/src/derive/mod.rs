@@ -28,7 +28,6 @@ pub(crate) mod settings_plugins;
 pub(crate) mod sheet_canvas;
 pub(crate) mod space_dialog;
 pub(crate) mod spaces;
-pub(crate) mod studied;
 pub(crate) mod talk_floor;
 pub(crate) mod time_left;
 

@@ -359,7 +359,7 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(Place::Home, cx)));
 	settle(&mut h.cx, h.window);
 
-	// 3. Typing a topic on Home and pressing Study creates a real lesson and opens Place::SavedLesson(id).
+	// 3. Typing a topic on Home and pressing Send creates a real chat and opens Place::SavedLesson(id).
 	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(Place::Home, cx)));
 	settle(&mut h.cx, h.window);
 	h.cx.update_window(h.window, |_, window, cx| {
@@ -369,8 +369,8 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 	})
 	.unwrap();
 	settle(&mut h.cx, h.window);
-	click_in_sight(&mut h.cx, h.window, ctl("study", "start"));
-	h.until("typed Study topic to open a real SavedLesson", |cx, _, frame| {
+	click_in_sight(&mut h.cx, h.window, ctl("study", "ask"));
+	h.until("typed Home message to open a real SavedLesson", |cx, _, frame| {
 		cx.update(|cx| matches!(frame.read(cx).place(), Place::SavedLesson(_)))
 	});
 

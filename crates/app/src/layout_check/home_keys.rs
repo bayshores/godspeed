@@ -17,14 +17,16 @@ fn home_with_spaces_uses_unified_composer_and_new_learner_opens_add_space() {
 	let (mut cx, window, frame) = open(1440., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "writing")).is_some()).unwrap(), "Home must embed the unified AskPage composer");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "ask")).is_some() && window.try_find(ctl("study", "start")).is_none()).unwrap(), "Home composer must use the single Send key");
 	click_and_settle(&mut cx, window, ctl("home", "continue"));
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("chat_trees".into()), "Home Continue did not open the unfinished lesson");
 
 	let (mut cx, window, _frame) = open(1440., |_| views::new_learner(), Place::Home);
 	settle(&mut cx, window);
-	click_and_settle(&mut cx, window, ctl("home", "add-folder"));
+	assert!(cx.update_window(window, |_, window, _| window.try_find("txt:home:new-welcome").is_some()).unwrap(), "New learner Home welcome line missing");
+	click_and_settle(&mut cx, window, ctl("nav", "add-space"));
 	let shown = cx.update_window(window, |_, window, _| window.try_find(reg("dialog:space-dialog")).is_some()).unwrap();
-	assert!(shown, "Add a folder on the new learner's Home did not open the Add a space dialog");
+	assert!(shown, "Top-bar + on the new learner's Home did not open the Add a space dialog");
 }
 
 #[test]

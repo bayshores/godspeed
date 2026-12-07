@@ -12,7 +12,7 @@ use gs_base::events::EventKind;
 use gs_base::ids;
 use gs_core::session::turn_cause::TurnCause;
 use gs_core::spaces::agent_folder::FolderAgent;
-use gs_json::{Json, json};
+use gs_json::json;
 use gs_runtime::fake::FakeAgent;
 use gs_services::app::agent_folder::{agent_folder_view, set_folder_agent};
 use gs_services::app::agents::use_runtime;
@@ -27,9 +27,9 @@ use crate::derive::lesson::Verdict;
 use crate::derive::lesson_dock::DockPanelKind;
 use crate::frame::Frame;
 use crate::headless;
+use crate::kit::one_window::RIGHT_COL_W;
 use crate::kit::pan_zoom::view_id;
-use crate::kit::{ctl, reg};
-use crate::look::ActiveLook as _;
+use crate::kit::{ctl, reg, reg_fills};
 use crate::look::compose::Width;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{Answer, Asking, Block, Enlarged, LessonPage, Waits, Work};
@@ -40,7 +40,7 @@ use crate::pages::{Place, SpacePage};
 use crate::records::feed::tests::RUNTIME;
 use crate::records::lesson::StepJump;
 use crate::records::lesson_sheets::{OpenProblem, ProblemChoices, ProblemListItem, VisualFigure};
-use crate::view_state::{PLAN_OPEN_KEY, dock_key};
+use crate::view_state::{RightTab, dock_key};
 
 const WIDE: f32 = 1500.;
 
@@ -67,6 +67,11 @@ impl Opened {
 
 	fn press(&mut self, thing: &str) {
 		self.press_on("lesson", thing);
+	}
+
+	fn stuck(&mut self, menu_item: &str) {
+		self.press("hint");
+		self.press_on("menu", menu_item);
 	}
 
 	fn place(&mut self) -> Place {
@@ -154,23 +159,31 @@ fn the_heads_keys_go_where_they_say_and_find_steps_through_the_text() {
 #[test]
 fn the_plan_unfolds_and_the_page_shows_as_printed_and_back() {
 	let mut lesson = Opened::at(WIDE);
-	lesson.press("plan");
-	assert!(lesson.shows(ElementId::Name("txt:lesson:plan-3".into())), "the plan did not unfold to name every step");
+	assert!(lesson.shows(reg("ow-right:plan")), "wide lesson did not show its right-column Plan card");
+	assert!(lesson.shows(ElementId::Name("txt:lesson:plan-3".into())), "the right-column plan did not name every step");
 	let ink = lesson.paper("c-lesson-keys-ink");
 	lesson.press("as-printed");
 	let printed = lesson.paper("c-lesson-keys-plan-printed");
 	assert!(ink < 0.1 && printed > 0.6, "near white: {ink} in the look's ink, {printed} as printed");
 	lesson.press("as-printed");
-	lesson.press("plan");
 	assert!(lesson.paper("c-lesson-keys-ink-again") < 0.1, "the page went back to the look's ink");
-	assert!(!lesson.shows(ElementId::Name("txt:lesson:plan-3".into())) && lesson.shows(ElementId::Name("cut:lesson:plan-current".into())), "the plan folded back to its row");
+	lesson.press_on("head", "right-col");
+	assert!(!lesson.shows(ElementId::Name("txt:lesson:plan-3".into())), "hiding the right column did not hide the plan");
+	lesson.press_on("head", "right-col");
+	assert!(lesson.shows(ElementId::Name("txt:lesson:plan-3".into())), "reopening the right column did not restore the plan");
+	// Narrow (< 960 pt) pins the compact 1-line plan bar above the chat stream.
+	let mut narrow = Opened::at(720.);
+	assert!(narrow.shows(reg("lesson:narrow-plan-bar")), "narrow planned lesson did not show its 1-line plan bar");
+	assert!(narrow.shows(ElementId::Name("cut:lesson:plan-current".into())), "narrow plan bar did not show current step");
+	assert!(narrow.shows(ctl("lesson", "end-plan")), "narrow plan bar did not show End plan");
 }
 
 #[test]
 fn plan_toggle_wakes_next_frame_and_glides_without_extra_input() {
 	let mut lesson = Opened::at(WIDE);
-	let glide_id = ElementId::Name("glide:lesson:step-line".into());
-	let folded_h = f32::from(lesson.bounds(glide_id.clone()).size.height);
+	let right_id = reg_fills("ow:lesson:right", "right column fills window height beside the center sheet");
+	let open_w = f32::from(lesson.bounds(right_id.clone()).size.width);
+	assert!((open_w - RIGHT_COL_W).abs() <= 2., "right column started at {open_w}, expected {RIGHT_COL_W}");
 
 	// Step ONLY frames actually requested by the app (no manual `window.refresh()`).
 	let drive_requested = |lesson: &mut Opened| -> usize {
@@ -187,34 +200,25 @@ fn plan_toggle_wakes_next_frame_and_glides_without_extra_input() {
 		frames
 	};
 
-	// Click once to open the plan; do NOT call `settle` or move the mouse.
-	click_in_sight(&mut lesson.cx, lesson.window, ctl("lesson", "plan"));
-	lesson.cx.update_window(lesson.window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
-	let open_frames = drive_requested(&mut lesson);
-	assert!(open_frames > 0, "clicking the folded plan bar must wake next frames on its own");
-	let open_glide = lesson.bounds(glide_id.clone());
-	let open_strip = lesson.bounds(reg("lesson:plan-strip"));
-	assert!(
-		open_glide.bottom() >= open_strip.bottom() - px(1.),
-		"unfolded plan strip was clipped by its glide box: glide bottom {:?} < strip bottom {:?}",
-		open_glide.bottom(),
-		open_strip.bottom()
-	);
-	headless::picture(&mut lesson.cx, lesson.window, "c-plan-unfolded-wakeup");
-	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "unfolded plan must rest at 0 frames");
-
-	// Click Hide plan once; glide must collapse back to the folded height with zero leftover void.
-	click_in_sight(&mut lesson.cx, lesson.window, ctl("lesson", "plan"));
+	// Click once to hide the right column; do NOT call `settle` or move the mouse.
+	click_in_sight(&mut lesson.cx, lesson.window, ctl("head", "right-col"));
 	lesson.cx.update_window(lesson.window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
 	let close_frames = drive_requested(&mut lesson);
-	assert!(close_frames > 0, "clicking Hide plan must wake next frames on its own");
-	let closed_h = f32::from(lesson.bounds(glide_id).size.height);
-	assert!(
-		(closed_h - folded_h).abs() <= 2.,
-		"closing the plan left a height void: folded was {folded_h}, after close is {closed_h}"
-	);
+	assert!(close_frames > 0, "hiding the right column must wake next frames on its own");
+	assert!(!lesson.shows(reg("ow-right:plan")), "right column Plan stayed visible after gliding closed");
 	headless::picture(&mut lesson.cx, lesson.window, "c-plan-folded-wakeup");
-	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "folded plan must rest at 0 frames");
+	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "hidden right column must rest at 0 frames");
+
+	// Click again to reopen; right column must glide back to full 368 pt width with zero leftover frames.
+	click_in_sight(&mut lesson.cx, lesson.window, ctl("head", "right-col"));
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+	let open_frames = drive_requested(&mut lesson);
+	assert!(open_frames > 0, "reopening the right column must wake next frames on its own");
+	let reopened_w = f32::from(lesson.bounds(right_id).size.width);
+	assert!((reopened_w - RIGHT_COL_W).abs() <= 2., "reopened right column width was {reopened_w}, expected {RIGHT_COL_W}");
+	assert!(lesson.shows(reg("ow-right:plan")), "reopened right column did not show Plan card");
+	headless::picture(&mut lesson.cx, lesson.window, "c-plan-unfolded-wakeup");
+	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "reopened right column must rest at 0 frames");
 }
 
 #[test]
@@ -228,27 +232,20 @@ fn a_choice_is_picked_rated_and_sent_and_its_verdict_marks_the_record_and_lights
 		Waits::Nothing(_) => (None, None),
 	});
 	assert_eq!(picked, (Some(wrong), Some(3)));
-	lesson.press("plan");
-	let name = lesson.bounds(ElementId::Name("txt:lesson:plan-1".into()));
-	let strip = Bounds::new(point(name.left() - px(6.), name.top()), size(px(4.), name.size.height));
-	let lit_tone = lesson.cx.update(|cx| headless::pixel_of(cx.look().tokens.surface.selected));
-	let unlit = lesson.cx.update(|cx| headless::pixel_of(cx.look().tokens.surface.page));
-	let at_rest = headless::picture(&mut lesson.cx, lesson.window, "c-lesson-keys-plan-unlit");
-	assert_eq!(headless::differing(&at_rest, strip, unlit, 12), 0, "the cell has no fill before its step is done");
-	lesson.press("submit");
+	assert!(lesson.shows(ElementId::Name("txt:lesson:plan-1".into())), "right-column plan step 1 is not shown");
+	lesson.press("answer");
 	assert_eq!(lesson.sent(), Some(Answer::Picked(wrong)));
 	assert!(lesson.busy(), "the teacher did not start on the answer");
 	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.apply_fixture_verdict(Verdict::Wrong, Some(1), cx)));
 	lesson.play(300);
-	let lit = headless::picture(&mut lesson.cx, lesson.window, "c-lesson-keys-plan-lit");
-	assert_eq!(headless::differing(&lit, strip, lit_tone, 12), 0, "the done step's cell has its fill");
 	let (record, lit, done) = lesson.read(|page| (page.blocks.iter().find_map(|block| if let Block::Answered(a) = block { a.verdict } else { None }), page.lit.map(|(step, _)| step), page.done));
 	assert_eq!((record, lit, done), (Some(Verdict::Wrong), Some(1), 2), "the verdict, the lit step and the steps done");
-	// The done step now goes back to its answer.
+	// Once step 1 completes and the plan moves on, clicking step 1 in the right Plan card jumps back to its answer.
 	let answer = lesson.read(|page| page.blocks.iter().find_map(|block| if let Block::Answered(a) = block { Some(a.tool_call_id.clone()) } else { None })).unwrap();
 	lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
 			page.set_fixture_waits(Waits::Nothing(None), cx);
+			page.current = Some(2);
 			page.plan_jumps = vec![None, Some(StepJump { to: answer, right: Some((0, 1)) })];
 			page.following = true;
 		})
@@ -261,7 +258,7 @@ fn a_choice_is_picked_rated_and_sent_and_its_verdict_marks_the_record_and_lights
 #[test]
 fn a_drag_selects_the_learners_own_line_and_cmd_c_copies_it() {
 	let mut lesson = Opened::at(WIDE);
-	lesson.press("hint");
+	lesson.stuck("lesson-hint");
 	lesson.press("stop");
 	lesson.play(300);
 	let at = lesson.read(|page| page.blocks.iter().rposition(|block| matches!(block, Block::Plate(..)))).expect("the hint was sent");
@@ -288,27 +285,37 @@ fn a_drag_selects_the_learners_own_line_and_cmd_c_copies_it() {
 #[test]
 fn the_stuck_keys_send_their_lines_and_stop_ends_the_turn() {
 	let mut lesson = Opened::at(WIDE);
-	lesson.press("hint");
+	lesson.stuck("lesson-hint");
 	assert_eq!(lesson.plates(), ["Give me a hint"]);
 	assert!(lesson.busy(), "the hint was not sent");
 	lesson.press("stop");
 	assert!(!lesson.busy(), "Stop did not end the turn");
-	lesson.press("simpler");
+	lesson.stuck("lesson-simpler");
 	assert_eq!(lesson.plates(), ["Give me a hint", "Explain it simpler"]);
 	lesson.press("stop");
-	lesson.press("dont-know");
+	lesson.stuck("lesson-dont-know");
 	assert_eq!(lesson.sent(), Some(Answer::DontKnow));
+	lesson.press("stop");
+	lesson.press("skip");
+	assert!(lesson.read(|page| matches!(page.waits, Waits::Nothing(_))), "Skip on the check card did not dismiss the active check");
 }
 
 #[test]
 fn esc_on_the_page_stops_the_reply_then_asks_before_skipping_the_question() {
 	let mut lesson = Opened::at(WIDE);
-	lesson.press("hint");
-	assert!(lesson.busy(), "the hint was not sent");
 	let escape = |lesson: &mut Opened| {
 		lesson.cx.update_window(lesson.window, |_, window, cx| window.press("escape", cx)).unwrap();
 		settle(&mut lesson.cx, lesson.window);
 	};
+	// First Esc while Stuck? menu is open closes only the menu.
+	lesson.press("hint");
+	assert!(lesson.shows(reg("menu:lesson-stuck")), "Stuck? menu did not open");
+	escape(&mut lesson);
+	assert!(!lesson.shows(reg("menu:lesson-stuck")), "Esc did not close Stuck? menu");
+	assert!(lesson.read(|page| page.panels.dialog.is_none()), "Esc closing Stuck? menu should not open skip dialog");
+	// Send a hint -> Esc stops the running reply without opening the skip dialog -> second Esc asks to skip.
+	lesson.stuck("lesson-hint");
+	assert!(lesson.busy(), "the hint was not sent");
 	escape(&mut lesson);
 	assert!(!lesson.busy(), "Esc did not stop the reply");
 	assert!(lesson.read(|page| page.panels.dialog.is_none()), "Esc stopped the reply and asked too");
@@ -369,7 +376,7 @@ fn a_figure_enlarges_and_esc_closes_it() {
 fn words_sent_while_the_teacher_works_steer_it_and_stop_takes_the_answer_back() {
 	let mut lesson = Opened::at(WIDE);
 	lesson.press(&format!("choice-{}", choice_right()));
-	lesson.press("submit");
+	lesson.press("answer");
 	type_in(&mut lesson.cx, lesson.window, &lesson.page, "Use the table");
 	lesson.press("send");
 	assert!(lesson.read(|page| page.steps.iter().any(|step| step.as_ref() == "Read your note")), "the note did not steer the teacher");
@@ -429,15 +436,18 @@ fn a_homework_lesson_offers_its_next_problem_and_its_row_opens_any_problem() {
 		_ => None,
 	});
 	assert_eq!(words.as_deref(), Some("Start problem 2"), "the go-ahead does not start the first problem not done");
-	assert!(lesson.shows(ElementId::Name("cut:lesson:plan-current".into())), "the folded plan row does not name the next problem");
-	lesson.press("plan");
-	lesson.play(300);
-	assert!(lesson.shows(ctl("lesson", "problem-3")), "the open row does not show each problem");
+	assert!(lesson.shows(reg("ow-right:plan")), "wide homework lesson does not show its right-column Plan card");
+	assert!(lesson.shows(ctl("lesson", "problem-3")), "the right-column plan does not show each problem");
 	lesson.press("problem-3");
 	assert!(lesson.busy(), "picking a problem did not open it");
 	lesson.press("stop");
 	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_problems(homework(&[("1", true), ("2", true)]), cx)));
 	assert!(lesson.read(|page| matches!(page.waits, Waits::Nothing(None))), "a go-ahead shows with every problem done");
+	// Narrow (< 960 pt) names the next problem inside the compact 1-line plan bar.
+	let mut narrow = Opened::at(720.);
+	narrow.cx.update(|cx| narrow.page.update(cx, |page, cx| page.set_fixture_problems(homework(&[("1", true), ("2", false), ("3", false)]), cx)));
+	narrow.play(300);
+	assert!(narrow.shows(ElementId::Name("cut:lesson:plan-current".into())), "narrow plan bar does not name the next problem");
 }
 
 #[test]
@@ -474,21 +484,21 @@ fn number_keys_pick_a_problems_choice_and_enter_sends_it() {
 #[test]
 fn the_plan_row_and_a_lessons_panel_are_there_when_a_lesson_opens_again() {
 	let mut lesson = Opened::at(WIDE);
-	lesson.press("plan");
+	lesson.press_on("head", "right-col");
 	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.toggle_dock(DockPanelKind::Sheet, cx)));
 	lesson.cx.run_until_parked();
 	let mut view = lesson.cx.update(|cx| lesson.frame.read(cx).view_state().clone());
-	assert_eq!(view.kept(PLAN_OPEN_KEY), Some(&Json::from(true)), "the open plan row was not kept");
+	assert!(!view.right_open(SPACE), "the right-column visibility was not kept in view_state");
 	let dock = view.kept(&dock_key(CHAT_ID)).cloned().expect("the lesson's panel was not kept");
 	assert_eq!(dock["panel"].as_str(), Some("sheet"));
 	view.kept.insert(dock_key("chat_other"), dock);
 	let shown = lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
 			page.open_chat("chat_other".into(), None, None, Vec::new(), &view, cx);
-			(page.plan_open, page.panels.asked_dock)
+			(!view.right_open(SPACE), page.panels.asked_dock)
 		})
 	});
-	assert_eq!(shown, (true, Some(DockPanelKind::Sheet)), "the kept plan row and panel did not come back");
+	assert_eq!(shown, (true, Some(DockPanelKind::Sheet)), "the kept right-column state and panel did not come back");
 }
 
 #[test]
@@ -513,29 +523,35 @@ fn continue_ideas_and_done_for_today_work_as_labeled() {
 		lesson.press("stop");
 	}
 	type_in(&mut lesson.cx, lesson.window, &lesson.page, "Why does the base rate matter?");
-	lesson.press("ask");
+	lesson.press("send");
 	assert_eq!(lesson.plates().last().map(String::as_str), Some("Why does the base rate matter?"));
 	lesson.press("stop");
-	// With a problem open, an Idea names it, so "Draw it" draws that problem.
+	// With a problem open, an Idea names it, so "Draw it" (index 1, after "Teach me this") draws that problem.
 	let problem = OpenProblem { tool_call_id: "p1".into(), number: Some("2".into()), statement: "Which is larger?".into(), part: None, piece: None, choices: None, figure: None, sent_after_open: true };
 	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_fixture_open_problem(Some(problem), cx)));
 	lesson.play(300);
 	lesson.press("ideas");
-	lesson.press("pop-idea-0-0");
+	lesson.press("pop-idea-0-1");
 	assert_eq!(lesson.plates().last().map(String::as_str), Some("Draw it for problem 2"));
 	lesson.press("stop");
+	// In-stream Block::Checkpoint card renders ONE Continue key (`ctl:lesson:next`) and advances cleanly.
 	lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
 			page.set_fixture_open_problem(None, cx);
-			page.set_fixture_waits(Waits::Nothing(Some(NextKey::Continue { stop_of: Some("c1".into()), words: "Continue".into(), line: Some("Base rates is next.".into()) })), cx);
+			page.set_fixture_waits(Waits::Nothing(None), cx);
+			std::rc::Rc::make_mut(&mut page.blocks).push(Block::Checkpoint { stop_of: "c1".into(), next_title: Some("Base rates".into()) });
+			page.following = true;
+			cx.notify();
 		});
 	});
 	lesson.play(300);
+	assert!(lesson.shows(reg("lesson:checkpoint")), "in-stream checkpoint card did not render");
 	lesson.press("next");
-	assert!(lesson.busy(), "Continue did not start the next turn");
+	assert!(lesson.busy(), "checkpoint Continue did not start the next turn");
 	lesson.press("stop");
 	lesson.cx.update(|cx| {
 		lesson.page.update(cx, |page, cx| {
+			std::rc::Rc::make_mut(&mut page.blocks).retain(|b| !matches!(b, Block::Checkpoint { .. }));
 			page.done = 4;
 			page.set_fixture_waits(Waits::Nothing(Some(NextKey::DoneForToday)), cx);
 		});
@@ -578,13 +594,73 @@ fn retry_clears_failure_and_restarts_turn() {
 #[test]
 fn the_docked_turn_folds_to_its_well_and_opens_again() {
 	let mut lesson = Opened::at(720.);
-	assert!(lesson.shows(ctl("lesson", "choice-0")), "the open card shows the question's choices");
-	lesson.press("fold");
-	assert!(!lesson.shows(ctl("lesson", "choice-0")), "the folded card still draws the question");
-	assert!(lesson.shows(ctl("lesson", "fold")), "the folded card has its well and key");
+	// Scroll to the bottom where the in-stream check card rests cleanly above the pinned foot composer.
+	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.set_scrolled_up(false, cx)));
+	settle(&mut lesson.cx, lesson.window);
+	assert!(lesson.shows(ctl("lesson", "choice-0")), "the in-stream check card shows the question's choices");
+	assert!(lesson.shows(ctl("lesson", "writing")), "the foot composer stays pinned at 720");
+	// Scrolling up hides the check card naturally while keeping the foot composer pinned and offering Latest.
+	lesson.cx.update_window(lesson.window, |_, window, cx| window.scroll(reg("scroll:lesson:column"), ScrollDelta::Pixels(point(px(0.), px(900.))), cx)).unwrap();
+	settle(&mut lesson.cx, lesson.window);
+	assert!(lesson.shows(ctl("lesson", "jump-end")), "scrolling past the in-stream check did not offer Latest");
+	assert!(lesson.shows(ctl("lesson", "writing")), "scrolling up hid the pinned foot composer");
 	headless::picture(&mut lesson.cx, lesson.window, "c-lesson-keys-folded-720");
-	lesson.press("fold");
-	assert!(lesson.shows(ctl("lesson", "choice-0")), "the card opened again");
+	lesson.press("jump-end");
+	assert!(lesson.shows(ctl("lesson", "choice-0")), "Latest did not return to the in-stream check card");
+}
+
+#[test]
+fn end_plan_ends_active_plan_cleanly_and_disables_while_busy() {
+	// 1. Wide (1440): End plan lives in the right Plan card, disables while busy, and ends plan + checkpoint cleanly.
+	let mut lesson = Opened::at(1440.);
+	lesson.cx.update(|cx| {
+		lesson.page.update(cx, |page, cx| {
+			page.set_fixture_waits(Waits::Nothing(None), cx);
+			std::rc::Rc::make_mut(&mut page.blocks).push(Block::Checkpoint { stop_of: "c1".into(), next_title: Some("Base rates".into()) });
+			cx.notify();
+		});
+	});
+	settle(&mut lesson.cx, lesson.window);
+	assert!(lesson.shows(reg("ow-right:plan")), "active plan must show right-column Plan card");
+	assert!(lesson.shows(ctl("lesson", "end-plan")), "End plan key missing in right-column Plan card");
+	let disabled_idle = lesson.cx.update_window(lesson.window, |_, window, _| window.find(ctl("lesson", "end-plan")).disabled()).unwrap();
+	assert_ne!(disabled_idle, Some(true), "End plan must be enabled while idle");
+
+	// Start a turn -> End plan disables and clicking it must not end the plan.
+	lesson.press("next");
+	assert!(lesson.busy(), "checkpoint Continue did not start turn");
+	let disabled_busy = lesson.cx.update_window(lesson.window, |_, window, _| window.find(ctl("lesson", "end-plan")).disabled()).unwrap();
+	assert_eq!(disabled_busy, Some(true), "End plan must disable while teacher is busy");
+	lesson.cx.update(|cx| lesson.page.update(cx, LessonPage::end_plan));
+	settle(&mut lesson.cx, lesson.window);
+	assert!(lesson.read(|p| p.plan_running), "calling end_plan while busy must not end the plan");
+
+	// Stop turn -> End plan re-enables and clicking it ends the plan, clears checkpoints, and switches right tab.
+	lesson.press("stop");
+	assert!(!lesson.busy());
+	lesson.press("end-plan");
+	lesson.play(350);
+	settle(&mut lesson.cx, lesson.window);
+	assert!(lesson.read(|p| !p.plan_running && p.plan_steps.is_empty() && !p.has_checkpoint()), "End plan did not clear plan state and checkpoints");
+	assert_eq!(lesson.cx.update(|cx| lesson.frame.read(cx).view_state().right_tab(SPACE)), RightTab::Deadlines, "End plan did not fall back to Deadlines");
+	let breaches = check_frame_rules(&mut lesson.cx, lesson.window, Width::Wide, false);
+	assert!(breaches.is_empty(), "after End plan breaches at 1440:\n{}", breaches.join("\n"));
+	assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "after End plan asked frames at rest");
+
+	// 2. Narrow (720): End plan lives in narrow_plan_bar, disables while busy, and removes the bar cleanly.
+	let mut narrow = Opened::at(720.);
+	assert!(narrow.shows(reg("lesson:narrow-plan-bar")));
+	assert!(narrow.shows(ctl("lesson", "end-plan")));
+	narrow.stuck("lesson-hint");
+	assert!(narrow.busy());
+	let narrow_disabled = narrow.cx.update_window(narrow.window, |_, window, _| window.find(ctl("lesson", "end-plan")).disabled()).unwrap();
+	assert_eq!(narrow_disabled, Some(true), "narrow End plan must disable while busy");
+	narrow.press("stop");
+	narrow.press("end-plan");
+	settle(&mut narrow.cx, narrow.window);
+	assert!(!narrow.shows(reg("lesson:narrow-plan-bar")), "narrow End plan did not clear the plan bar");
+	let narrow_breaches = check_frame_rules(&mut narrow.cx, narrow.window, Width::Narrow, false);
+	assert!(narrow_breaches.is_empty(), "after narrow End plan breaches at 720:\n{}", narrow_breaches.join("\n"));
 }
 
 impl Opened {
@@ -616,10 +692,8 @@ fn a_branching_plans_map_opens_the_plan_which_pans_zooms_and_fits() {
 	let mut lesson = Opened::at(WIDE);
 	lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.apply_record(lesson_fixture::eight_step_record(), false, cx)));
 	settle(&mut lesson.cx, lesson.window);
-	// A branching plan offers direct 1-click Plan map access while folded too.
-	assert!(lesson.shows(ctl("lesson", "plan-map-open")), "the folded row of a branching plan has no direct Plan map key");
-	lesson.press("plan");
-	assert!(lesson.shows(ctl("lesson", "plan-map-open")), "the unfolded row of a branching plan has no map");
+	assert!(lesson.shows(reg("ow-right:plan")), "branching plan did not render in right Plan card");
+	assert!(lesson.shows(ctl("lesson", "plan-map-open")), "the right-column branching plan has no direct Plan map key");
 	lesson.press("plan-map-open");
 	lesson.play(400);
 	assert!(lesson.read(|page| matches!(page.enlarged, Some((Enlarged::Plan, _, _)))), "the map did not open the plan");
@@ -666,11 +740,14 @@ fn unfolded_eight_step_branching_plan_aligns_scrolls_and_renders_cleanly() {
 		lesson.cx.update(|cx| lesson.page.update(cx, |page, cx| page.apply_record(lesson_fixture::eight_step_record(), false, cx)));
 		lesson.play(3500);
 		settle(&mut lesson.cx, lesson.window);
-		lesson.press("plan");
-		settle(&mut lesson.cx, lesson.window);
+		if width >= 960. {
+			assert!(lesson.shows(reg("ow-right:plan")), "8-step plan missing right Plan card at {width}");
+		} else {
+			assert!(lesson.shows(reg("lesson:narrow-plan-bar")), "8-step plan missing narrow plan bar at {width}");
+		}
 		let breaches = check_frame_rules(&mut lesson.cx, lesson.window, class, false);
-		assert!(breaches.is_empty(), "unfolded 8-step plan at {width} failed layout rules:\n{}", breaches.join("\n"));
-		assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "unfolded 8-step plan at {width} asked for frames at rest");
+		assert!(breaches.is_empty(), "8-step plan at {width} failed layout rules:\n{}", breaches.join("\n"));
+		assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "8-step plan at {width} asked for frames at rest");
 		headless::picture(&mut lesson.cx, lesson.window, &format!("plan-strip-8step-{}", width as u32));
 	}
 	// Verify 125% text zoom renders the plan modal cleanly without clipped text.
@@ -780,9 +857,9 @@ fn open_book_your_turn_and_done_for_today_and_short_windows_fit_with_model_key()
 		assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "Your Turn idle asked for frames at {width}");
 		headless::picture(&mut lesson.cx, lesson.window, &format!("lesson-your-turn-idle-{}", width as u32));
 
-		lesson.press("hint");
+		lesson.stuck("lesson-hint");
 		lesson.play(100);
-		assert!(lesson.shows(ctl("lesson", "stop")) && !lesson.shows(ctl("lesson", "model")), "Your Turn asking-busy shows Stop without overflowing model key at {width}");
+		assert!(lesson.shows(ctl("lesson", "stop")) && lesson.shows(ctl("lesson", "model")), "Busy foot composer shows Stop and model key cleanly at {width}");
 		let busy = check_frame_rules(&mut lesson.cx, lesson.window, class, false);
 		assert!(busy.is_empty(), "Your Turn busy breaches at {width}:\n{}", busy.join("\n"));
 		headless::picture(&mut lesson.cx, lesson.window, &format!("lesson-your-turn-busy-{}", width as u32));

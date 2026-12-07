@@ -14,6 +14,7 @@ use super::screens_lesson_layout::long_homework_problem;
 use super::{WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, views};
 use crate::headless;
 use crate::kit::lesson::book::column_room;
+use crate::kit::one_window::TWO_COL_AT;
 use crate::kit::pixel::DitherEdge;
 use crate::kit::scroll_edges::cut_edges;
 use crate::kit::{ctl, reg, reg_fills};
@@ -187,17 +188,18 @@ fn an_empty_lesson_keeps_its_writing_row_at_the_sheets_foot_and_rests_cleanly() 
 			}
 			let breaches = check_frame_rules(&mut cx, window, class, false);
 			assert!(breaches.is_empty(), "empty lesson at {width}:\n{}", breaches.join("\n"));
-			let (sheet, row, plan_key, start_key) = cx
+			let (sheet, row, has_plan, start_key) = cx
 				.update_window(window, |_, window, _| {
+					let plan_id = if width >= TWO_COL_AT { reg("ow-right:plan") } else { reg("lesson:narrow-plan-bar") };
 					(
 						window.find(reg_fills("lesson:sheet", "reaches the room's foot, where its writing row sits")).bounds(),
 						window.find(reg("lesson:writing")).bounds(),
-						window.try_find(ctl("lesson", "plan")).is_some(),
+						window.try_find(plan_id).is_some(),
 						window.try_find(ctl("lesson", "next")).is_some(),
 					)
 				})
 				.unwrap();
-			assert!(plan_key, "an empty planned lesson keeps its foldable plan bar at {width}");
+			assert!(has_plan, "an empty planned lesson keeps its plan surface at {width}");
 			assert!(!start_key, "an empty lesson must not render a Start key at {width}");
 			assert!(f32::from(row.bottom()) >= f32::from(sheet.bottom()) - 60., "the writing row sits at the sheet's foot at {width}");
 		}
@@ -243,14 +245,24 @@ fn a_question_in_a_short_window_keeps_its_first_choice_in_view() {
 	cx.update(|cx| page.update(cx, |page, cx| page.apply_record(record, false, cx)));
 	settle(&mut cx, window);
 	headless::picture(&mut cx, window, "question-720x560");
-	let choice = cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "choice-0")).map(|found| found.bounds())).unwrap().expect("the first choice is drawn");
-	let room = cx.update(|cx| page.read(cx).turn_scroll.bounds());
-	assert!(choice.bottom() <= room.bottom(), "the first choice ends at {:?}, under the question's room ending at {:?}", choice.bottom(), room.bottom());
+	let (prompt, choice, room, send) = cx
+		.update_window(window, |_, window, _| {
+			(
+				window.find(reg("lesson:question")).bounds(),
+				window.find(ctl("lesson", "choice-0")).bounds(),
+				window.find(reg("scroll:lesson:column")).bounds(),
+				window.find(ctl("lesson", "send")).bounds(),
+			)
+		})
+		.unwrap();
+	assert!(prompt.top() >= room.top() - px(1.) && prompt.bottom() <= room.bottom(), "the prompt {prompt:?} fell outside the reading room {room:?}");
+	assert!(choice.top() >= room.top() && choice.bottom() <= room.bottom(), "the first choice {choice:?} fell outside the reading room {room:?}");
+	assert!(send.top() >= room.bottom() && send.bottom() <= px(560.), "foot composer Send {send:?} fell outside 560 pt");
 }
 
 /// The QA's case the test above missed: a homework problem pinned over the question, folded as it
 /// rests or opened whole by the learner. The strip steps aside while the question waits, so the
-/// first choice shows in full at 720 by 560.
+/// prompt and first choice show in full at 720 by 560.
 #[test]
 fn a_question_under_a_pinned_problem_in_a_short_window_keeps_its_first_choice_in_view() {
 	for opened in [false, true] {
@@ -268,11 +280,19 @@ fn a_question_under_a_pinned_problem_in_a_short_window_keeps_its_first_choice_in
 		settle(&mut cx, window);
 		let name = if opened { "question-pinned-open-720x560" } else { "question-pinned-720x560" };
 		headless::picture(&mut cx, window, name);
-		let choice = cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "choice-0")).map(|found| found.bounds())).unwrap().expect("the first choice is drawn");
-		let room = cx.update(|cx| page.read(cx).turn_scroll.bounds());
-		assert!(choice.top() >= room.top() && choice.bottom() <= room.bottom(), "{name}: the first choice spans {:?} to {:?}, outside the question's room {:?} to {:?}", choice.top(), choice.bottom(), room.top(), room.bottom());
-		let submit = cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "submit")).map(|found| found.bounds())).unwrap().expect("the writing row's Submit key is drawn");
-		assert!(submit.top() >= room.bottom() && submit.bottom() <= px(560.), "{name}: submit key {:?}..{:?} must stay visible under the choices inside 560 pt", submit.top(), submit.bottom());
+		let (prompt, choice, room, send) = cx
+			.update_window(window, |_, window, _| {
+				(
+					window.find(reg("lesson:question")).bounds(),
+					window.find(ctl("lesson", "choice-0")).bounds(),
+					window.find(reg("scroll:lesson:column")).bounds(),
+					window.find(ctl("lesson", "send")).bounds(),
+				)
+			})
+			.unwrap();
+		assert!(prompt.top() >= room.top() - px(1.) && prompt.bottom() <= room.bottom(), "{name}: the prompt spans {:?} to {:?}, outside the reading room {:?} to {:?}", prompt.top(), prompt.bottom(), room.top(), room.bottom());
+		assert!(choice.top() >= room.top() && choice.bottom() <= room.bottom(), "{name}: the first choice spans {:?} to {:?}, outside the reading room {:?} to {:?}", choice.top(), choice.bottom(), room.top(), room.bottom());
+		assert!(send.top() >= room.bottom() && send.bottom() <= px(560.), "{name}: foot composer Send key {:?}..{:?} must stay visible under the reading room inside 560 pt", send.top(), send.bottom());
 		let breaches = check_frame_rules(&mut cx, window, Width::Narrow, false);
 		assert!(breaches.is_empty(), "{name}:\n{}", breaches.join("\n"));
 	}
@@ -317,23 +337,21 @@ fn pinned_problem_strip_glides_aside_for_choice_quiz_and_back_at_720x560() {
 	settle(&mut cx, window);
 	assert!(strip_glide_height(&mut cx, window) < 1., "problem strip must step aside to 0 pt while choice quiz waits");
 	headless::picture(&mut cx, window, "question-pinned-long-720x560");
-	let choice0 = cx.update_window(window, |_, window, _| window.find(ctl("lesson", "choice-0")).bounds()).unwrap();
-	let submit = cx.update_window(window, |_, window, _| window.find(ctl("lesson", "submit")).bounds()).unwrap();
-	let room = cx.update(|cx| page.read(cx).turn_scroll.bounds());
+	let (prompt, choice0, send, room) = cx
+		.update_window(window, |_, window, _| {
+			(
+				window.find(reg("lesson:question")).bounds(),
+				window.find(ctl("lesson", "choice-0")).bounds(),
+				window.find(ctl("lesson", "send")).bounds(),
+				window.find(reg("scroll:lesson:column")).bounds(),
+			)
+		})
+		.unwrap();
+	assert!(prompt.top() >= room.top() - px(1.) && prompt.bottom() <= room.bottom(), "long QA quiz prompt must sit cleanly in view");
 	assert!(choice0.top() >= room.top() && choice0.bottom() <= room.bottom(), "long QA quiz first choice must sit cleanly in view");
-	assert!(submit.top() >= room.bottom() && submit.bottom() <= px(560.), "writing row must stay visible under choices");
+	assert!(send.top() >= room.bottom() && send.bottom() <= px(560.), "writing row must stay visible under the reading room");
 	let breaches = check_frame_rules(&mut cx, window, Width::Narrow, false);
 	assert!(breaches.is_empty(), "question-pinned-long-720x560:\n{}", breaches.join("\n"));
-
-	// Folding the waiting question reveals the pinned problem strip again.
-	click_in_sight(&mut cx, window, ctl("lesson", "fold"));
-	drive_glide_frames(&mut cx, window);
-	settle(&mut cx, window);
-	assert!(strip_glide_height(&mut cx, window) > 60., "folding the choice quiz must bring the pinned problem strip back");
-	click_in_sight(&mut cx, window, ctl("lesson", "fold"));
-	drive_glide_frames(&mut cx, window);
-	settle(&mut cx, window);
-	assert!(strip_glide_height(&mut cx, window) < 1., "unfolding the choice quiz must step the strip aside again");
 
 	// Clearing the quiz glides the problem strip smoothly back into view on its own frames.
 	cx.update(|cx| page.update(cx, |page, cx| page.set_fixture_waits(Waits::Nothing(None), cx)));

@@ -190,7 +190,7 @@ pub(super) fn question_screens_pass_layout_at_the_four_widths() {
 				};
 				page.pick(right, cx);
 				page.rate(5, cx);
-				page.press(crate::pages::lesson_state::BoxAction::Submit, cx);
+				page.submit_answer(cx);
 				page.toggle_review_why(cx);
 				page.writing.update(cx, |box_, cx| box_.attach_paths(&[png_path.clone(), pdf_path.clone()], cx));
 			});

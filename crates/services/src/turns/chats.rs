@@ -6,10 +6,17 @@ use std::sync::Arc;
 
 use gs_agent::subagents::aborts::is_job_live;
 use gs_base::clock;
+use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
 use gs_core::contracts::chat::TALK_CHAT_ID;
 use gs_core::graph::coverage::coverage_of;
 use gs_core::graph::graph_deletion::ChatDeleteMode;
+use gs_core::messages::input_events::{ChatInput, input_appends};
+use gs_core::messages::lesson_markers::new_plan_ended_marker;
+use gs_core::messages::native_messages::{dangling_question_of, new_answer_result};
+use gs_core::messages::pending::tool_question_kind;
+use gs_core::session::plan::plan_running_now;
+use gs_core::study::topic_end::shown_openers;
 use gs_json::{Json, json};
 use gs_store::graph::Ledger;
 
@@ -163,6 +170,57 @@ async fn run_delete(app: &Arc<App>, chat_id: &str, mode: ChatDeleteMode) -> Resu
 	Ok(Ok(Deleted { mode, stats: stats.to_json(), jobs_removed, graph_revision: graph_revision(app, scope) }))
 }
 
+/// Ends the active study plan in `chat_id` without starting a turn: dismisses any waiting check
+/// question and skips any shown next-topic opener before appending `plan-ended`, then notifies
+/// views. Idempotent when no plan is running; refuses while a turn is running.
+pub fn end_chat_plan(app: &Arc<App>, chat_id: &str) -> Result<(), String> {
+	let changed = {
+		let _held = app.locks.lock(LockKey::Chat(chat_id));
+		if is_turn_running(app, chat_id) {
+			return Err("Wait for the current reply to finish before ending the plan.".to_owned());
+		}
+		let Some(mut record) = app.stores.chats.get_chat(chat_id) else {
+			return Err("Chat not found.".to_owned());
+		};
+		if !plan_running_now(&record) {
+			return Ok(());
+		}
+		let mut messages = record["messages"].as_arr().cloned().unwrap_or_default();
+		while let Some(pending) = dangling_question_of(&messages) {
+			if pending.tool_call_id.is_empty() {
+				break;
+			}
+			let dismissed = json!({
+				"kind": tool_question_kind(&pending.tool),
+				"questionText": pending.input["question"].str_or_empty(),
+				"dismissed": true,
+				"dontKnow": false,
+				"answers": [],
+			});
+			messages.push(new_answer_result(&pending.tool_call_id, &pending.tool, &dismissed, Some(&pending.input), &[]));
+		}
+		let pending_openers: Vec<String> = shown_openers(&messages)
+			.iter()
+			.filter(|(_, opener)| opener.get("answer").is_none())
+			.map(|(id, _)| id.clone())
+			.collect();
+		for topic_done_call_id in pending_openers {
+			if let Some(obj) = record.as_obj_mut() {
+				obj.insert("messages", messages.clone());
+			}
+			let appends = input_appends(&record, &ChatInput::OpenerAnswer { topic_done_call_id, answer: None }, &[]).map_err(|e| e.0)?;
+			messages.extend(appends);
+		}
+		messages.push(new_plan_ended_marker());
+		app.stores.chats.save_messages(chat_id, &messages)?;
+		true
+	};
+	if changed {
+		app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
+	}
+	Ok(())
+}
+
 /// The sidebar menu's coverage block for one lesson, derived per request.
 pub fn session_coverage(app: &Arc<App>, record: &Json) -> Result<Json, String> {
 	let chat_id = record["id"].str_or_empty();
@@ -293,5 +351,155 @@ mod tests {
 
 		let refused = delete_chat_session(&app, TALK_CHAT_ID, ChatDeleteMode::DeleteNodes).await.unwrap().err().unwrap();
 		assert_eq!(refused.code, "talk_kept");
+	}
+
+	#[test]
+	fn end_chat_plan_clears_active_plan_and_stop_at_checkpoint() {
+		use gs_core::messages::role::is_custom;
+		use gs_core::study::topic_end::lesson_stop;
+
+		let plan_ended = new_plan_ended_marker()["customType"].str_or_empty().to_owned();
+		let root = scratch_dir("end-plan-stop");
+		let app = test_app(&root);
+		let chat_id = app.stores.chats.create_chat("Bayes", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		let tree = json!({ "nodes": [{ "id": "reg", "title": "Regularization" }, { "id": "cv", "title": "Cross-validation" }], "edges": [] });
+		app.stores.chats.save_tree(&chat_id, &tree).unwrap();
+		app.stores.chats
+			.save_messages(
+				&chat_id,
+				&[
+					json!({ "role": "user", "content": "Teach me regularization", "timestamp": 1 }),
+					json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "t1", "name": "topic_done", "arguments": { "nodeId": "reg" } }], "timestamp": 2 }),
+					json!({ "role": "toolResult", "toolCallId": "t1", "toolName": "topic_done", "details": { "part": "topic_done", "v": 1, "stop": { "kind": "topic", "nodeId": "reg", "activeMinutes": 10, "at": "2026-12-01T10:00:00.000Z" } }, "isError": false, "timestamp": 2 }),
+				],
+			)
+			.unwrap();
+
+		let before = app.stores.chats.get_chat(&chat_id).unwrap();
+		assert!(plan_running_now(&before));
+		assert!(lesson_stop(before["messages"].items(), Some(&tree), None).is_some());
+
+		let mut events = app.events.subscribe();
+		end_chat_plan(&app, &chat_id).unwrap();
+		let emitted: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+		assert!(emitted.iter().any(|e| e.kind == EventKind::RecordChanged && e.payload["chatId"] == json!(chat_id)));
+
+		let after = app.stores.chats.get_chat(&chat_id).unwrap();
+		assert!(!plan_running_now(&after));
+		assert_eq!(lesson_stop(after["messages"].items(), Some(&tree), None), None);
+		assert!(is_custom(after["messages"].items().last().unwrap(), &plan_ended));
+	}
+
+	#[test]
+	fn end_chat_plan_dismisses_open_check_and_skips_shown_opener_before_plan_ended() {
+		use gs_core::messages::role::{Role, is_custom};
+
+		let plan_ended = new_plan_ended_marker()["customType"].str_or_empty().to_owned();
+		let root = scratch_dir("end-plan-pending");
+		let app = test_app(&root);
+		let tree = json!({ "nodes": [{ "id": "reg", "title": "Regularization" }, { "id": "cv", "title": "Cross-validation" }], "edges": [] });
+
+		// 1. Open plan quiz check is dismissed before plan-ended.
+		let quiz_chat = app.stores.chats.create_chat("Quiz", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		app.stores.chats.save_tree(&quiz_chat, &tree).unwrap();
+		app.stores.chats
+			.save_messages(
+				&quiz_chat,
+				&[
+					json!({ "role": "user", "content": "Start", "timestamp": 1 }),
+					json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "nodeId": "reg", "type": "check", "question": "What does lambda control?" } }], "timestamp": 2 }),
+				],
+			)
+			.unwrap();
+		end_chat_plan(&app, &quiz_chat).unwrap();
+		let saved_quiz = app.stores.chats.get_chat(&quiz_chat).unwrap();
+		let msgs = saved_quiz["messages"].items();
+		assert!(!plan_running_now(&saved_quiz));
+		assert_eq!(dangling_question_of(msgs), None, "zero dangling tool calls remain");
+		let dismissed_idx = msgs.iter().position(|m| Role::ToolResult.is(m) && m["toolCallId"].as_str() == Some("q1")).unwrap();
+		let ended_idx = msgs.iter().position(|m| is_custom(m, &plan_ended)).unwrap();
+		assert!(dismissed_idx < ended_idx, "dismissed tool result lands before plan-ended");
+		assert_eq!(msgs[dismissed_idx]["details"]["dismissed"], json!(true));
+		assert_eq!(msgs[dismissed_idx]["details"]["kind"], json!("quiz"));
+		assert_eq!(msgs[dismissed_idx]["isError"], json!(false));
+
+		// 2. Shown unanswered opener is skipped before plan-ended.
+		let opener_chat = app.stores.chats.create_chat("Opener", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		app.stores.chats.save_tree(&opener_chat, &tree).unwrap();
+		app.stores.chats
+			.save_messages(
+				&opener_chat,
+				&[
+					json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "c1", "name": "conclude", "arguments": { "outcome": "solved" } }], "timestamp": 1 }),
+					json!({ "role": "toolResult", "toolCallId": "c1", "toolName": "conclude", "details": { "stop": { "kind": "topic", "nodeId": "reg", "activeMinutes": 15, "at": "2026-12-01T10:00:00.000Z" } }, "isError": false, "timestamp": 1 }),
+					json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "t1", "name": "topic_done", "arguments": { "nodeId": "reg", "opener": { "lead": "Next, splits.", "quiz": { "question": "?", "type": "predict", "nodeId": "cv" } } } }], "timestamp": 2 }),
+					json!({ "role": "toolResult", "toolCallId": "t1", "toolName": "topic_done", "details": { "part": "topic_done", "v": 1, "lead": "Next, splits." }, "isError": false, "timestamp": 2 }),
+					json!({ "role": "custom", "customType": "keep-going", "content": "", "details": { "stopOf": "c1", "at": "2026-12-01T10:01:00.000Z" }, "timestamp": 3 }),
+				],
+			)
+			.unwrap();
+		end_chat_plan(&app, &opener_chat).unwrap();
+		let saved_opener = app.stores.chats.get_chat(&opener_chat).unwrap();
+		let o_msgs = saved_opener["messages"].items();
+		assert!(!plan_running_now(&saved_opener));
+		assert!(shown_openers(o_msgs).iter().all(|(_, opener)| opener.get("answer").is_some()), "no unanswered opener waits");
+		let skip_idx = o_msgs.iter().position(|m| is_custom(m, "opener-answer")).unwrap();
+		let o_end_idx = o_msgs.iter().position(|m| is_custom(m, &plan_ended)).unwrap();
+		assert!(skip_idx < o_end_idx, "opener skip lands before plan-ended");
+		assert_eq!(o_msgs[skip_idx]["details"]["topicDoneCallId"], json!("t1"));
+		assert!(o_msgs[skip_idx]["details"]["answer"].is_null());
+	}
+
+	#[test]
+	fn end_chat_plan_refuses_while_running_is_noop_without_plan_and_preserves_kept_sentences() {
+		use gs_core::study::kept::kept_sentences;
+		use crate::turns::turn_liveness::end_turn;
+
+		let root = scratch_dir("end-plan-guards");
+		let app = test_app(&root);
+		let tree = json!({ "nodes": [{ "id": "reg", "title": "Regularization" }], "edges": [] });
+
+		// 1. No running plan: clean idempotent no-op.
+		let plain_id = app.stores.chats.create_chat("Plain", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		app.stores.chats.save_messages(&plain_id, &[json!({ "role": "user", "content": "Hello", "timestamp": 1 })]).unwrap();
+		let mut events = app.events.subscribe();
+		assert_eq!(end_chat_plan(&app, &plain_id), Ok(()));
+		assert_eq!(app.stores.chats.get_chat(&plain_id).unwrap()["messages"].items().len(), 1);
+		assert!(events.try_recv().is_err(), "no-op emits no RecordChanged");
+
+		// 2. Active turn refuses and leaves messages unchanged.
+		let plan_id = app.stores.chats.create_chat("Planned", Some("study"), None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		app.stores.chats.save_tree(&plan_id, &tree).unwrap();
+		let keep = json!({ "text": "Lambda prices large weights; it does not cap them.", "phrase": "Price, not cap" });
+		app.stores.chats
+			.save_messages(
+				&plan_id,
+				&[
+					json!({ "id": "m1", "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "quiz", "arguments": { "type": "check", "nodeId": "reg", "question": "Q?", "keep": keep } }], "timestamp": 1 }),
+					json!({ "id": "kc1", "role": "custom", "customType": "keep-check", "content": "", "display": false, "details": { "quizCallId": "q1", "keep": "shown", "fits": false, "phrase": true }, "timestamp": 2 }),
+					json!({ "id": "r1", "role": "toolResult", "toolCallId": "q1", "toolName": "quiz", "isError": false, "details": { "kind": "quiz", "correct": true, "answers": [] }, "timestamp": 3 }),
+				],
+			)
+			.unwrap();
+		assert!(begin_turn(&app, &plan_id));
+		let err = end_chat_plan(&app, &plan_id).unwrap_err();
+		assert!(err.contains("Wait for the current reply"), "{err}");
+		assert_eq!(app.stores.chats.get_chat(&plan_id).unwrap()["messages"].items().len(), 3);
+		end_turn(&app, &plan_id);
+
+		// 3. Ending the plan preserves all kept takeaways from before plan-ended.
+		end_chat_plan(&app, &plan_id).unwrap();
+		let ended = app.stores.chats.get_chat(&plan_id).unwrap();
+		assert!(!plan_running_now(&ended));
+		let kept = kept_sentences(&plan_id, ended["messages"].items());
+		assert_eq!(kept.len(), 1);
+		assert_eq!(kept[0].node_id, "reg");
+		assert_eq!(kept[0].sentence["text"], json!("Lambda prices large weights; it does not cap them."));
+		assert_eq!(kept[0].sentence["phrase"], json!("Price, not cap"));
+
+		// Calling end_chat_plan a second time is idempotent.
+		let count = ended["messages"].items().len();
+		assert_eq!(end_chat_plan(&app, &plan_id), Ok(()));
+		assert_eq!(app.stores.chats.get_chat(&plan_id).unwrap()["messages"].items().len(), count);
 	}
 }

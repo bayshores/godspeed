@@ -1,7 +1,6 @@
 //! What the reading column keeps of the learner's side: their own words as a plate at the right,
-//! collapsible 1-line `.lh-well` answered cards with inverse green/red flash (`.lh-flash-right`/
-//! `.lh-flash-wrong`), solid verdict chips revealed with 9-step `print_reveal`, and smooth
-//! height-glide thinking rows with rotating `PixelIcon::Chevron`.
+//! collapsible 1-line `.lh-well` answered cards with subtle wash flash on submit, solid verdict
+//! chips, and smooth height-glide thinking rows with rotating `PixelIcon::Chevron`.
 
 use std::time::Duration;
 
@@ -14,7 +13,6 @@ use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
 use crate::kit::message_files::message_files;
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::pencil::print_reveal;
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words, in_role};
@@ -69,16 +67,17 @@ pub(crate) fn plate(words: &SharedString, files: &[LearnerFile], at: usize, wind
 	h_flex().w_full().justify_end().child(plate).into_any_element()
 }
 
-/// Collapsible 1-line `.lh-well` answered question card: solid high-contrast verdict chip revealed
-/// with 9-step `print_reveal`, inverse green/red flash on fresh submit, 1-line summary that expands
-/// smoothly via `glide`, and saved learner thinking behind a collapsible toggle.
-pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usize, released: Option<Moment>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Collapsible 1-line `.lh-well` answered question card: high-contrast verdict chip that stays
+/// legible from frame 0, soft wash flash on fresh submit, 1-line summary that expands smoothly via
+/// `glide`, and saved learner thinking behind a collapsible toggle. Returns `(card_bg, element)`
+/// so the caller's `glide_card` paints the notched card backdrop once across the gliding height.
+pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usize, released: Option<Moment>, window: &mut Window, cx: &mut App) -> (Hsla, AnyElement) {
 	let open_state = window.use_keyed_state(ElementId::Name(format!("answered-open:{}", block.tool_call_id).into()), cx, |_, _| false);
 	let open = *open_state.read(cx);
 
 	let flash_tone = match block.verdict {
-		Some(Verdict::Right) => Some(cx.look().tokens.status.right),
-		Some(Verdict::Wrong) => Some(cx.look().tokens.status.wrong),
+		Some(Verdict::Right) => Some(cx.look().tokens.status.right_wash),
+		Some(Verdict::Wrong) => Some(cx.look().tokens.status.wrong_wash),
 		_ => None,
 	};
 	let flash = match (released, flash_tone) {
@@ -89,13 +88,13 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 		_ => 0.,
 	};
 
-	let (plate_fill, surface_page, text_one, text_two, status_right, status_soon, status_wrong, selected, status_ink, chip_h) = {
+	let (plate_fill, text_one, text_two, status_right, status_soon, status_wrong, selected, status_ink, chip_h) = {
 		let t = &cx.look().tokens;
-		(t.keys.on_raised.face.rest, t.surface.page, t.text.one, t.text.two, t.status.right, t.status.soon, t.status.wrong, t.surface.selected, t.on_status(), t.size.chip)
+		(t.keys.on_raised.face.rest, t.text.one, t.text.two, t.status.right, t.status.soon, t.status.wrong, t.surface.selected, t.on_status(), t.size.chip)
 	};
 	let card_bg = flash_tone.map_or(plate_fill, |tone| plate_fill.interpolate(&tone, flash));
-	let q_ink = text_two.interpolate(&surface_page, flash);
-	let a_ink = text_one.interpolate(&surface_page, flash);
+	let q_ink = text_two;
+	let a_ink = text_one;
 
 	let verdict_chip = block.verdict.map(|verdict| {
 		let (bg, fg) = match verdict {
@@ -104,21 +103,24 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 			Verdict::Wrong => (status_wrong, status_ink),
 			Verdict::DidntKnow | Verdict::Skipped => (selected, text_two),
 		};
-		let chip = div()
+		let opacity = match (released, verdict == Verdict::Skipped) {
+			(Some(moment), false) => {
+				let t = moment.at(cx.look().moves.hover.enter, Duration::ZERO, Travel::Tone, window, cx);
+				0.72 + 0.28 * t
+			}
+			_ => 1.,
+		};
+		div()
 			.relative()
 			.flex_none()
 			.h(chip_h)
 			.px(px(8.))
+			.opacity(opacity)
 			.flex()
 			.items_center()
 			.child(pixel::notched_backdrop(bg, None))
 			.child(Words::new(verdict.word(), Role::Small, fg).named("lesson", &format!("answered-{at}-verdict")).medium())
-			.into_any_element();
-		if verdict == Verdict::Skipped {
-			chip
-		} else {
-			print_reveal(&format!("answered-verdict-{at}"), released, 0, chip, window, cx)
-		}
+			.into_any_element()
 	});
 
 	let role = if open { Role::Talk } else { Role::Ui };
@@ -153,25 +155,26 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 		.child(toggle_btn);
 
 	let details = open.then(|| answered_details(block, (at, show_given), (a_ink, status_right), page, window, cx));
-	let details_glided = glide(&format!("lesson:answered-details-{at}"), div().w_full().children(details), window, cx);
 	let thinking = block
 		.thinking
 		.as_ref()
 		.map(|text| thinking_row(page, &block.tool_call_id, &format!("answered-thinking-{at}"), text, (false, true), window, cx));
 
-	v_flex()
+	let card = v_flex()
 		.id(reg(&format!("lesson:answered-{at}")))
 		.relative()
 		.w_full()
+		.min_h(px(44.))
+		.justify_center()
 		.px(px(16.))
 		.py(px(10.))
 		.gap(px(4.))
-		.child(pixel::notched_backdrop(card_bg, None))
 		.child(head)
-		.child(details_glided)
+		.children(details)
 		.children(thinking)
 		.test_support()
-		.into_any_element()
+		.into_any_element();
+	(card_bg, card)
 }
 
 /// How the teacher closed a problem, under the learner's answer, in the answered card's well: the
@@ -269,6 +272,46 @@ fn summary_answer(block: &AnsweredBlock, at: usize, ink: Hsla, page: &Entity<Les
 	block.answer_text.as_ref().map(|text| tool_text(&format!("answered-{at}"), text, (Role::Ui, ink, true), page, window, cx))
 }
 
+/// Converts simple inline TeX (percentages, conditional bars, basic operators/Greek letters) into
+/// a readable single-line string so folded check summaries truncate cleanly with an ellipsis (`…`).
+/// Returns `None` for structural TeX (`\begin{...}`, `\frac`, `\sqrt`, etc.) so matrices and tall
+/// formulas still render with real math layout.
+fn simple_inline_math_text(text: &str) -> Option<String> {
+	const COMPLEX: [&str; 12] = ["\\begin{", "\\frac", "\\sqrt", "\\sum", "\\int", "\\prod", "\\lim", "\\matrix", "\\cases", "\\overline", "\\hat", "\\vec"];
+	if COMPLEX.iter().any(|cmd| text.contains(cmd)) {
+		return None;
+	}
+	let stripped = text
+		.replace("$$", "")
+		.replace('$', "")
+		.replace("\\%", "%")
+		.replace("\\mid", "|")
+		.replace("\\cdot", "·")
+		.replace("\\times", "×")
+		.replace("\\approx", "≈")
+		.replace("\\leq", "≤")
+		.replace("\\le", "≤")
+		.replace("\\geq", "≥")
+		.replace("\\ge", "≥")
+		.replace("\\neq", "≠")
+		.replace("\\ne", "≠")
+		.replace("\\neg", "¬")
+		.replace("\\rightarrow", "→")
+		.replace("\\to", "→")
+		.replace("\\pm", "±")
+		.replace("\\alpha", "α")
+		.replace("\\beta", "β")
+		.replace("\\lambda", "λ")
+		.replace("\\theta", "θ")
+		.replace("\\pi", "π")
+		.replace("\\sigma", "σ")
+		.replace("\\mu", "μ");
+	if stripped.contains('\\') {
+		return None;
+	}
+	Some(stripped.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 /// Words a tool wrote, with any math in them drawn: on one line cut to its room, or wrapping with
 /// the math fitted to the card.
 fn tool_text(name: &str, text: &SharedString, (role, ink, one_line): (Role, Hsla, bool), page: &Entity<LessonPage>, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -280,10 +323,12 @@ fn tool_text(name: &str, text: &SharedString, (role, ink, one_line): (Role, Hsla
 		let line = fitted_math(&format!("lesson-{name}"), text.clone(), page.downgrade(), window, cx);
 		return in_role(role, ink, cx).w_full().min_w_0().child(line).into_any_element();
 	}
+	if let Some(plain) = simple_inline_math_text(text) {
+		return Words::new(plain, role, ink).named("lesson", name).cut().into_any_element();
+	}
 	let type_role = role.of(&cx.look().tokens);
 	let (line, min_h) = one_line_math(SharedString::from(format!("lesson-{name}")), text.clone(), type_role.size, type_role.line);
-	// Math has no ellipsis: the line shows its first row, tall enough for matrices and fractions,
-	// and clips horizontal overflow cleanly.
+	// Complex math (such as matrices) keeps real math layout tall enough for its first row.
 	clipping(in_role(role, ink, cx).line_height(min_h), &format!("lesson:{name}")).w_full().min_w_0().min_h(min_h).child(line).test_support().into_any_element()
 }
 
@@ -334,9 +379,14 @@ pub(crate) fn thinking_row(
 			.child(words)
 			.test_support()
 	});
-	let body_glided = glide(&format!("lesson:thinking-glide-{thing}"), div().w_full().children(body), window, cx);
+	let body_el = if in_card {
+		// Cards live inside the shared `glide("check:{tool_call_id}")` box; avoid nested gliders.
+		div().w_full().children(body).into_any_element()
+	} else {
+		glide(&format!("lesson:thinking-glide-{thing}"), div().w_full().children(body), window, cx)
+	};
 	let box_el = if in_card {
-		v_flex().id(reg(&format!("lesson:{thing}"))).relative().w_full().gap(px(4.)).child(h_flex().w_full().child(trigger)).child(body_glided)
+		v_flex().id(reg(&format!("lesson:{thing}"))).relative().w_full().gap(px(4.)).child(h_flex().w_full().child(trigger)).child(body_el)
 	} else {
 		let well_bg = cx.look().tokens.surface.well;
 		v_flex()
@@ -348,7 +398,7 @@ pub(crate) fn thinking_row(
 			.gap(px(4.))
 			.child(pixel::notched_backdrop(well_bg, None))
 			.child(h_flex().w_full().child(trigger))
-			.child(body_glided)
+			.child(body_el)
 	};
 	box_el.test_support().into_any_element()
 }
@@ -362,18 +412,6 @@ fn shown_answer(block: &AnsweredBlock, at: usize, ink: Hsla, page: &Entity<Lesso
 		return Some(drawn(typed, ink));
 	}
 	block.answer_text.as_ref().map(|text| tool_text(&format!("answered-{at}"), text, (Role::Talk, ink, false), page, window, cx))
-}
-
-/// Wraps a task card released from Your turn into the reading column: glides in over 220 ms
-/// (or appears immediately under reduced motion or when it was already filed on open).
-pub(crate) fn filed_card(id: &SharedString, released: Option<Moment>, content: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
-	let Some(moment) = released else {
-		return content;
-	};
-	let moves = cx.look().moves.lesson;
-	let opacity = moment.at(moves.turn, Duration::ZERO, Travel::Tone, window, cx);
-	let wrapped = div().w_full().opacity(opacity).child(content);
-	glide(&format!("lesson:filed-{id}"), wrapped, window, cx)
 }
 
 /// Math typed as an answer, drawn as the writing box's band drew it, on a line of its own; source

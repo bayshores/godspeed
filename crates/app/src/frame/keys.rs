@@ -12,7 +12,7 @@ use gs_base::config::VERSION;
 
 use super::Frame;
 use crate::kit::dialog::{self, Card, Open};
-use crate::kit::keymap::{self, Back, Dismiss, Find, Forward, GoToGraph, OpenSettings, RenameLesson, SearchLessons, ShowShortcuts, Study, ToggleFileTree, ToggleThinking};
+use crate::kit::keymap::{self, Back, Dismiss, Find, Forward, GoToGraph, OpenSettings, RenameLesson, SearchLessons, ShowShortcuts, Study, ToggleFileTree, ToggleRightColumn, ToggleThinking};
 use crate::kit::shortcuts;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
@@ -38,6 +38,7 @@ impl Frame {
 			}))
 			.on_action(cx.listener(|frame, _: &Study, window, cx| frame.go_study(window, cx)))
 			.on_action(cx.listener(|frame, _: &ToggleFileTree, window, cx| frame.toggle_file_tree(window, cx)))
+			.on_action(cx.listener(|frame, _: &ToggleRightColumn, window, cx| frame.toggle_right_column(window, cx)))
 			.on_action(cx.listener(|frame, _: &SearchLessons, window, cx| frame.show_search(window, cx)))
 			.on_action(cx.listener(|frame, _: &Find, window, cx| {
 				if frame.in_lesson() {
@@ -45,7 +46,7 @@ impl Frame {
 				} else if matches!(frame.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
 					frame.open_one_window_find(window, cx);
 				} else if *frame.place.shown() == Place::Home {
-					frame.show_search(window, cx);
+					frame.open_home_find(window, cx);
 				} else if frame.in_graph() {
 					frame.graph.update(cx, |graph, cx| graph.toggle_find(window, cx));
 				}
@@ -132,6 +133,11 @@ impl Frame {
 		if let Some(space) = self.place.shown().space() {
 			return (!self.shown_gone(cx)).then(|| space.clone());
 		}
+		if let Place::SavedLesson(lesson_id) = self.place.shown() {
+			return self
+				.lesson_space_id(lesson_id, cx)
+				.filter(|space| !self.gone(&Place::Space { id: space.clone(), page: SpacePage::Progress }, cx));
+		}
 		let space = self.last_space.as_ref()?;
 		(!self.gone(&Place::Space { id: space.clone(), page: SpacePage::Progress }, cx)).then(|| space.clone())
 	}
@@ -149,17 +155,37 @@ impl Frame {
 		self.go(place, cx);
 	}
 
+	/// Opens the target overview (`Home` or `Space`) for a new chat, closing any inline Space
+	/// overlay and focusing the composer without letting `arrive()` steal focus back. When
+	/// `clear_if_already_there` is true and the learner is already on that overview, clears any
+	/// draft text before focusing.
+	pub(crate) fn go_new_chat(&mut self, space: Option<SharedString>, clear_if_already_there: bool, window: &mut Window, cx: &mut Context<Self>) {
+		let target = match space {
+			Some(id) => Place::Space { id, page: SpacePage::Progress },
+			None => Place::Home,
+		};
+		let already_there = *self.place.shown() == target;
+		if !already_there {
+			self.skip_arrive_focus = true;
+			self.go(target, cx);
+		}
+		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
+			self.close_space_inline(cx);
+		}
+		self.ask_page.update(cx, |ask, cx| {
+			if already_there && clear_if_already_there {
+				ask.clear_and_focus_field(window, cx);
+			} else {
+				ask.focus_field(window, cx);
+			}
+		});
+	}
+
 	/// Focuses the composer in the active space (or Home when no space is active), closing any
 	/// inline file/cheat sheet first.
 	pub(crate) fn go_study(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		match self.active_space(cx) {
-			Some(id) => {
-				self.go(Place::Space { id, page: SpacePage::Progress }, cx);
-				self.close_space_inline(cx);
-			}
-			None => self.go(Place::Home, cx),
-		}
-		self.ask_page.update(cx, |ask, cx| ask.focus_field(window, cx));
+		let space = self.active_space(cx);
+		self.go_new_chat(space, false, window, cx);
 	}
 
 	fn in_lesson(&self) -> bool {
@@ -255,16 +281,21 @@ impl Frame {
 		if self.hide_menu_row(cx) {
 			return;
 		}
-		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
-			if self.progress.read(cx).has_open_modal() {
-				self.progress.update(cx, |p, cx| p.close_mock_dialog(window, cx));
-				return;
-			}
-			if self.progress.read(cx).files_filter_open {
-				self.progress.update(cx, |p, cx| p.clear_files_filter(window, cx));
-				window.focus(&self.focus, cx);
-				return;
-			}
+		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. } | Place::SavedLesson(_))
+			&& self.progress.read(cx).has_open_modal()
+		{
+			self.progress.update(cx, |p, cx| {
+				p.close_enlarged_file(window, cx);
+				p.close_mock_dialog(window, cx);
+			});
+			return;
+		}
+		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. })
+			&& self.progress.read(cx).files_filter_open
+		{
+			self.progress.update(cx, |p, cx| p.clear_files_filter(window, cx));
+			window.focus(&self.focus, cx);
+			return;
 		}
 		if self.in_lesson() && self.lesson.read(cx).is_renaming() {
 			self.lesson.update(cx, |lesson, cx| lesson.cancel_rename(window, cx));

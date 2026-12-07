@@ -1,18 +1,29 @@
-//! Per-lesson draft persistence (`view_state::LessonDraft`) for `LessonPage`.
+//! Per-lesson draft persistence (`view_state::LessonDraft`), card-owned written input helpers,
+//! and `LessonModel` workspace accessors for `LessonPage`.
 
-use gpui_kit::Context;
+use gpui_kit::{App, Context, Entity, SharedString, Window};
 
-use super::lesson::{Asking, LessonPage, Waits};
+use super::lesson::{Asking, Block, LessonModel, LessonPage, LessonPlanSnapshot, Waits};
+use crate::frame::Frame;
+use crate::records::feed::Snapshot;
+use crate::records::lesson::KeptItem;
 use crate::view_state::{LessonDraft, QuestionDraft};
 
-/// Builds a `LessonDraft` from the current composer text, active question picks/confidence, and
-/// non-starter code buffer, merging over any previously saved drafts for other questions in this
-/// lesson.
+/// Whether `asking` uses the check card's own written input (`explain`, `recall`, free-text
+/// `ask_user_question`, or choice `ask_user_question` with `allow_other`).
+pub(crate) fn uses_written_input(asking: &Asking) -> bool {
+	!asking.question.is_code() && (!asking.question.is_choice() || asking.question.allow_other())
+}
+
+/// Builds a `LessonDraft` from the current composer text, active question picks/confidence,
+/// non-starter code buffer, and card-owned written draft, merging over any previously saved drafts
+/// for other questions in this lesson.
 pub(crate) fn merge_draft(
 	existing: Option<&LessonDraft>,
 	composer: String,
 	asking: Option<&Asking>,
 	code_draft: Option<String>,
+	written_draft: Option<String>,
 ) -> LessonDraft {
 	let mut questions = existing.map(|d| d.questions.clone()).unwrap_or_default();
 	if let Some(asking) = asking
@@ -24,6 +35,11 @@ pub(crate) fn merge_draft(
 			selected: asking.picked_all.clone(),
 			confidence_index: asking.sure.map(|level| level.saturating_sub(1)),
 			code: if asking.question.is_code() { code_draft } else { None },
+			written: if uses_written_input(asking) {
+				written_draft.filter(|text| !text.trim().is_empty())
+			} else {
+				None
+			},
 		};
 		if q_draft.is_empty() {
 			questions.remove(&call_id);
@@ -51,6 +67,35 @@ pub(crate) fn apply_question_draft(asking: &mut Asking, draft: &QuestionDraft) {
 }
 
 impl LessonPage {
+	/// Current text inside the active check card's written input, including any pending hydration.
+	pub(crate) fn written_text(&self, cx: &App) -> String {
+		match &self.written_pending {
+			Some(pending) => pending.clone(),
+			None => self.written_input.read(cx).value().to_string(),
+		}
+	}
+
+	/// Schedules a programmatic update to the card-owned written input, applied on next render with
+	/// `hydrating_written = true` so `InputEvent::Change` never fires spuriously.
+	pub(crate) fn set_written_text(&mut self, text: String) {
+		self.written_pending = Some(text);
+	}
+
+	/// True when a programmatic written-input hydration is queued for the next render.
+	pub(crate) fn has_pending_written(&self) -> bool {
+		self.written_pending.is_some()
+	}
+
+	/// Applies any pending programmatic text into `self.written_input` inside render where a
+	/// `Window` is available, guarded by `hydrating_written`.
+	pub(crate) fn flush_pending_written(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if let Some(text) = self.written_pending.take() {
+			self.hydrating_written = true;
+			self.written_input.update(cx, |input, cx| input.set_value(text, window, cx));
+			self.hydrating_written = false;
+		}
+	}
+
 	/// Applies any saved draft handed down by `Frame` when opening a lesson and restores composer
 	/// text immediately.
 	pub(super) fn apply_saved_draft(&mut self, saved: Option<LessonDraft>, cx: &mut Context<Self>) {
@@ -62,8 +107,8 @@ impl LessonPage {
 		}
 	}
 
-	/// Restores saved question picks, confidence, or code for `asking` when a draft exists.
-	pub(super) fn restore_asking_draft(&self, asking: &mut Asking, cx: &mut Context<Self>) {
+	/// Restores saved question picks, confidence, written answer, or code for `asking` when a draft exists.
+	pub(super) fn restore_asking_draft(&mut self, asking: &mut Asking, cx: &mut Context<Self>) {
 		let call_id = asking.question.tool_call_id.as_ref();
 		let draft = self.saved_draft.as_ref().and_then(|d| d.questions.get(call_id));
 		if let Some(draft) = draft {
@@ -75,23 +120,37 @@ impl LessonPage {
 			let lang = spec.language.clone();
 			let starter = spec.starter.clone();
 			self.code_editor.update(cx, |ed, cx| ed.load(call, lang, starter, initial, cx));
+			self.set_written_text(String::new());
+		} else if uses_written_input(asking) {
+			let initial = draft.and_then(|d| d.written.clone()).unwrap_or_default();
+			self.set_written_text(initial);
+		} else {
+			self.set_written_text(String::new());
 		}
 	}
 
-	/// Persists the current composer text, question selection/confidence, and modified code to
-	/// `view-state.json` via `Frame`.
-	pub(crate) fn persist_draft(&mut self, cx: &mut Context<Self>) {
-		let Some(chat_id) = self.chat_id.clone() else { return };
+	/// Computes the current chat's `(chat_id, LessonDraft)` synchronously and updates
+	/// `self.saved_draft`, without scheduling a deferred `Frame` save.
+	pub(crate) fn take_current_draft(&mut self, cx: &App) -> Option<(String, LessonDraft)> {
+		let chat_id = self.chat_id.as_ref()?;
 		let composer = self.writing.read(cx).text(cx).to_string();
 		let code_draft = self.code_editor.read(cx).draft_code(cx);
+		let written_raw = self.written_text(cx);
+		let written_draft = (!written_raw.trim().is_empty()).then_some(written_raw);
 		let asking = match &self.waits {
 			Waits::Asking(asking) => Some(asking.as_ref()),
 			Waits::Nothing(_) => None,
 		};
-		let draft = merge_draft(self.saved_draft.as_ref(), composer, asking, code_draft);
+		let draft = merge_draft(self.saved_draft.as_ref(), composer, asking, code_draft, written_draft);
 		self.saved_draft = (!draft.is_empty()).then(|| draft.clone());
+		Some((chat_id.to_string(), draft))
+	}
+
+	/// Persists the current composer text, question selection/confidence, written answer, and
+	/// modified code to `view-state.json` via `Frame`.
+	pub(crate) fn persist_draft(&mut self, cx: &mut Context<Self>) {
+		let Some((id, draft)) = self.take_current_draft(cx) else { return };
 		if let Some(frame) = self.frame.upgrade() {
-			let id = chat_id.to_string();
 			cx.defer(move |cx| {
 				frame.update(cx, |frame, _| frame.save_lesson_draft(id, draft));
 			});
@@ -107,6 +166,66 @@ impl LessonPage {
 	}
 }
 
+impl LessonModel {
+	pub(crate) fn new(data: &Snapshot, space: Option<&SharedString>, frame: Entity<Frame>, page: Entity<LessonPage>, activity_open: bool, dock_width: Option<f32>) -> LessonModel {
+		let space = space.and_then(|id| data.spaces.ready()?.iter().find(|each| &each.id == id)).map(crate::pages::home::SpaceRef::of);
+		LessonModel { frame, page, teacher: data.teacher_name(), space, activity_open, dock_width, agent_models: data.models.clone() }
+	}
+
+	/// Active study plan or homework problem-list snapshot for the right workspace column.
+	pub(crate) fn plan_for_right(&self, cx: &App) -> Option<LessonPlanSnapshot> {
+		let page = self.page.read(cx);
+		let is_homework = page.has_problem_list();
+		if !is_homework && (!page.plan_running || page.plan_steps.is_empty()) {
+			return None;
+		}
+		let next_title = page.blocks.iter().rev().find_map(|block| match block {
+			Block::Checkpoint { next_title, .. } => Some(next_title.clone()),
+			_ => None,
+		});
+		Some(LessonPlanSnapshot {
+			steps: page.plan_steps.clone(),
+			jumps: page.plan_jumps.clone(),
+			links: page.plan_links.clone(),
+			visited: page.plan_visited.clone(),
+			done: page.done,
+			current: page.current,
+			checkpoint: next_title.is_some(),
+			next_title: next_title.flatten(),
+			is_homework,
+			problems: if is_homework { page.homework.problem_list.clone() } else { Vec::new() },
+			open_problem_number: page.homework.open_problem.as_ref().and_then(|p| p.number.clone()),
+			busy: page.busy() || page.sending,
+		})
+	}
+
+	/// Per-lesson kept takeaway sentences (persist even after a plan ends).
+	pub(crate) fn kept_items(&self, cx: &App) -> Vec<KeptItem> {
+		self.page.read(cx).kept.clone()
+	}
+
+	/// Space file id currently being read by the live teacher turn, for the left-rail stepped pulse.
+	pub(crate) fn reading_file_id(&self, cx: &App) -> Option<SharedString> {
+		self.page.read(cx).reading_file_id.clone()
+	}
+
+	/// Page number of the citation chip currently hovered in chat when it matches `open_file_id`
+	/// (or has no resolved file id), for the right-column File viewer hover tether.
+	pub(crate) fn hovered_citation_page(&self, open_file_id: Option<&SharedString>, cx: &App) -> Option<usize> {
+		let cite = self.page.read(cx).hovered_citation.as_ref()?;
+		if cite.file_id.is_none() || cite.file_id.as_ref() == open_file_id {
+			cite.page
+		} else {
+			None
+		}
+	}
+
+	/// Active chat id currently open on `LessonPage`.
+	pub(crate) fn chat_id(&self, cx: &App) -> Option<SharedString> {
+		self.page.read(cx).chat_id.clone()
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use std::collections::BTreeMap;
@@ -117,7 +236,7 @@ mod tests {
 	use crate::records::lesson_questions::build_pending_question;
 
 	#[test]
-	fn merge_draft_persists_picks_confidence_and_modified_code_and_prunes_empty() {
+	fn merge_draft_persists_picks_confidence_written_and_code_and_prunes_empty() {
 		let q = build_pending_question(
 			"call_m1",
 			None,
@@ -134,9 +253,9 @@ mod tests {
 		asking.picked = Some(0);
 		asking.sure = Some(4);
 
-		let saved = merge_draft(None, "my reasoning".to_owned(), Some(&asking), None);
-		assert_eq!(saved.composer, "my reasoning");
-		assert_eq!(saved.questions.get("call_m1"), Some(&QuestionDraft { selected: vec![0, 2], confidence_index: Some(3), code: None }));
+		let saved = merge_draft(None, "my side question".to_owned(), Some(&asking), None, None);
+		assert_eq!(saved.composer, "my side question");
+		assert_eq!(saved.questions.get("call_m1"), Some(&QuestionDraft { selected: vec![0, 2], confidence_index: Some(3), code: None, written: None }));
 
 		let mut restored = Asking::new(asking.question.clone());
 		apply_question_draft(&mut restored, saved.questions.get("call_m1").unwrap());
@@ -144,7 +263,19 @@ mod tests {
 		assert_eq!(restored.picked, Some(0));
 		assert_eq!(restored.sure, Some(4));
 
-		let cleared = merge_draft(Some(&saved), String::new(), Some(&Asking::new(asking.question)), None);
+		let written_q = build_pending_question("call_w1", None, "explain", &json!({ "question": "Explain Bayes' rule." }));
+		let written_asking = Asking::new(written_q);
+		let with_written = merge_draft(Some(&saved), String::new(), Some(&written_asking), None, Some("Prior times likelihood".to_owned()));
+		assert_eq!(
+			with_written.questions.get("call_w1"),
+			Some(&QuestionDraft { selected: Vec::new(), confidence_index: None, code: None, written: Some("Prior times likelihood".to_owned()) })
+		);
+		assert!(with_written.questions.contains_key("call_m1"), "other question drafts survive merge");
+
+		let blank_written = merge_draft(Some(&with_written), String::new(), Some(&written_asking), None, Some("   \n ".to_owned()));
+		assert!(!blank_written.questions.contains_key("call_w1"), "blank written draft is pruned");
+
+		let cleared = merge_draft(Some(&saved), String::new(), Some(&Asking::new(asking.question)), None, None);
 		assert!(cleared.is_empty());
 		assert_eq!(cleared.questions, BTreeMap::new());
 	}

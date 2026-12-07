@@ -4,13 +4,24 @@
 //! takes the content's own height.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Pixels, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Hsla, Pixels, TestSupportExt as _, Window, div, px};
 
 use super::{Travel, inert, redraw_next_frame, to};
+use crate::kit::pixel;
 use crate::look::ActiveLook as _;
 
 /// `content` in a box named `id` that glides to its height.
 pub(crate) fn glide(id: &str, content: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
+	glide_inner(id, None, content, window, cx)
+}
+
+/// `content` in a box named `id` that glides to its height while filling the collapsing/expanding
+/// wrapper with `backdrop` so a card folds smoothly instead of leaving dead empty space below it.
+pub(crate) fn glide_card(id: &str, backdrop: Hsla, content: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
+	glide_inner(id, Some(backdrop), content, window, cx)
+}
+
+fn glide_inner(id: &str, backdrop: Option<Hsla>, content: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
 	let id = ElementId::Name(format!("glide:{id}").into());
 	let mv = cx.look().moves.glide;
 	let (height, measured) = window.with_element_namespace(id.clone(), |window| {
@@ -28,8 +39,13 @@ pub(crate) fn glide(id: &str, content: impl IntoElement, window: &mut Window, cx
 			redraw_next_frame(window);
 		}
 	});
-	let outer = div().id(id).overflow_hidden();
-	outer.when_some(height, |outer, height| outer.h(height)).child(inner.child(div().flex_none().child(content))).test_support().into_any_element()
+	let outer = div().id(id).relative().overflow_hidden();
+	outer
+		.when_some(height, |outer, height| outer.h(height))
+		.children(backdrop.map(|bg| pixel::notched_backdrop(bg, None)))
+		.child(inner.child(div().flex_none().child(content)))
+		.test_support()
+		.into_any_element()
 }
 
 /// `content` in a collapsible box named `id` that glides open to its content height and glides

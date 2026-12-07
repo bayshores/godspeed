@@ -215,7 +215,7 @@ fn graph_pick_topic_frames_cluster_in_view_above_bottom_drawer() {
 #[test]
 fn homework_pdf_problem_renders_visible_image_when_document_panel_narrows_to_strip() {
 	let seeded = seed_backend();
-	let (mut cx, window, frame) = open_live(seeded.app.clone(), 1200., Place::SavedLesson(seeded.chat_id.clone().into()));
+	let (mut cx, window, frame) = open_live(seeded.app.clone(), 880., Place::SavedLesson(seeded.chat_id.clone().into()));
 	wait_until(&mut cx, window, "homework lesson and panels loaded", |cx| {
 		cx.update(|cx| {
 			let lesson = frame.read(cx).lesson().read(cx);

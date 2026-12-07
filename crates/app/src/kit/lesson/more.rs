@@ -82,23 +82,37 @@ pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, (ink, bg): (gpui_kit::Hsl
 		.into_any_element()
 }
 
+/// The compact actions menu trigger (`ctl:head:more`) inside the wide middle chat sheet header,
+/// plus the floating Lesson stats pop-up card that anchors beside it.
+pub(crate) fn lesson_sheet_more(lesson: &Entity<LessonPage>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let stats = lesson.read(cx).panels.stats.clone();
+	let items = lesson_more_items(lesson, cx);
+	let tokens = &cx.look().tokens;
+	let open = popup::is_shown(LESSON_MORE_POPUP, cx);
+	let trigger = keys::Key::new(crate::kit::ctl("head", "more"), keys::KeyKind::Plain)
+		.flex_none()
+		.size(px(32.))
+		.justify_center()
+		.selected(open)
+		.tip("Lesson actions")
+		.child(PixelIcon::new(PixelGlyph::More).rotate(90).color(tokens.text.two));
+	let more_menu = menu::menu(LESSON_MORE_POPUP, trigger, Anchor::TopRight, items, window, cx);
+	let stats_card = popup::card(LESSON_STATS_POPUP, StatsAnchor { open: false }, Anchor::TopRight, move |_, _, cx| stats_body(&stats, cx), window, cx);
+	h_flex()
+		.flex_none()
+		.items_center()
+		.on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+		.child(more_menu)
+		.child(stats_card)
+		.into_any_element()
+}
+
 pub(crate) fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {
 	let (waiting_question, has_open_problem) = {
 		let state = lesson.read(cx);
 		(state.waiting_question(), state.homework.open_problem.is_some())
 	};
 	let mut items = Vec::new();
-	if waiting_question {
-		let page = lesson.clone();
-		items.push(MenuItem {
-			id: "lesson-skip".into(),
-			square: None,
-			label: "Skip question".into(),
-			end: None,
-			danger: false,
-			on_pick: Rc::new(move |window, cx| page.update(cx, |p, cx| p.open_dialog(LessonDialogKind::SkipQuestion, window, cx))),
-		});
-	}
 	items.push(MenuItem {
 		id: "lesson-rename".into(),
 		square: None,

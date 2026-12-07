@@ -61,13 +61,42 @@ pub(crate) struct QuestionDraft {
 	pub(crate) selected: Vec<usize>,
 	pub(crate) confidence_index: Option<usize>,
 	pub(crate) code: Option<String>,
+	pub(crate) written: Option<String>,
 }
 
 impl QuestionDraft {
-	/// True when the question draft holds no choices, no confidence pick and no non-blank code.
+	/// True when the question draft holds no choices, no confidence pick, no non-blank code and no non-blank written answer.
 	pub(crate) fn is_empty(&self) -> bool {
-		self.selected.is_empty() && self.confidence_index.is_none() && self.code.as_deref().is_none_or(|code| code.trim().is_empty())
+		self.selected.is_empty()
+			&& self.confidence_index.is_none()
+			&& self.code.as_deref().is_none_or(|code| code.trim().is_empty())
+			&& self.written.as_deref().is_none_or(|text| text.trim().is_empty())
 	}
+}
+
+/// Workspace key used in `ViewState` for Home and unspaced chats.
+pub(crate) const HOME_WORKSPACE_KEY: &str = "home";
+
+/// Returns `space_id` for a space workspace or `"home"` for Home and unspaced chats.
+pub(crate) fn workspace_key(space_id: Option<&str>) -> &str {
+	space_id.unwrap_or(HOME_WORKSPACE_KEY)
+}
+
+/// Active tab inside a workspace's right column (`Plan`, `File`, or `Deadlines`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum RightTab {
+	Plan,
+	File,
+	#[default]
+	Deadlines,
+}
+
+/// Open file currently inspected inside a workspace's right-column `File` tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OpenRightFile {
+	pub(crate) file_id: SharedString,
+	pub(crate) page: usize,
+	pub(crate) opened_from_chat: bool,
 }
 
 /// Unsent composer text and waiting question picks for one lesson.
@@ -95,11 +124,24 @@ pub(crate) struct ViewState {
 	/// Views the learner picked, under the keys below: a space's Files view and open folders, a
 	/// lesson's panel, the plan row open, and the mock code language.
 	pub(crate) kept: BTreeMap<String, Json>,
+	/// Active right-column tab per workspace key (`"home"` or space id).
+	right_tabs: BTreeMap<String, RightTab>,
+	/// File currently open in the right-column `File` tab per workspace key.
+	open_right_files: BTreeMap<String, OpenRightFile>,
 }
 
 impl Default for ViewState {
 	fn default() -> Self {
-		ViewState { window: None, panes: BTreeMap::new(), drafts: BTreeMap::new(), follow: true, text_size: DEFAULT_TEXT_SIZE, kept: BTreeMap::new() }
+		ViewState {
+			window: None,
+			panes: BTreeMap::new(),
+			drafts: BTreeMap::new(),
+			follow: true,
+			text_size: DEFAULT_TEXT_SIZE,
+			kept: BTreeMap::new(),
+			right_tabs: BTreeMap::new(),
+			open_right_files: BTreeMap::new(),
+		}
 	}
 }
 
@@ -112,6 +154,47 @@ impl ViewState {
 	/// A view the learner picked under `key`, if any.
 	pub(crate) fn kept(&self, key: &str) -> Option<&Json> {
 		self.kept.get(key)
+	}
+
+	/// Whether the workspace's left `Chats & files` column is open (defaults to `true`).
+	pub(crate) fn left_open(&self, key: &str) -> bool {
+		self.kept(&left_open_key(key)).and_then(Json::as_bool).unwrap_or(true)
+	}
+
+	/// Whether the workspace's right column is open (defaults to `true`).
+	pub(crate) fn right_open(&self, key: &str) -> bool {
+		self.kept(&right_open_key(key)).and_then(Json::as_bool).unwrap_or(true)
+	}
+
+	/// Active right-column tab for `key` (defaults to `RightTab::Deadlines`).
+	pub(crate) fn right_tab(&self, key: &str) -> RightTab {
+		self.right_tabs.get(key).copied().unwrap_or_default()
+	}
+
+	/// Sets the active right-column tab for `key`.
+	pub(crate) fn set_right_tab(&mut self, key: &str, tab: RightTab) {
+		if tab == RightTab::default() {
+			self.right_tabs.remove(key);
+		} else {
+			self.right_tabs.insert(key.to_owned(), tab);
+		}
+	}
+
+	/// File currently open in the right-column `File` tab for `key`, if any.
+	pub(crate) fn open_right_file(&self, key: &str) -> Option<&OpenRightFile> {
+		self.open_right_files.get(key)
+	}
+
+	/// Sets or clears the file open in the right-column `File` tab for `key`.
+	pub(crate) fn set_open_right_file(&mut self, key: &str, file: Option<OpenRightFile>) {
+		match file {
+			Some(file) => {
+				self.open_right_files.insert(key.to_owned(), file);
+			}
+			None => {
+				self.open_right_files.remove(key);
+			}
+		}
 	}
 
 	/// Stores a finite, positive pane width under `key`.
@@ -297,6 +380,40 @@ impl ViewStateStore {
 		self.save();
 	}
 
+	/// Persists whether the workspace's left column is open.
+	pub(crate) fn set_left_open(&mut self, key: &str, open: bool) {
+		self.set_kept(left_open_key(key), Some(Json::from(open)));
+	}
+
+	/// Toggles and persists whether the workspace's left column is open, returning the new state.
+	pub(crate) fn toggle_left_open(&mut self, key: &str) -> bool {
+		let next = !self.state.left_open(key);
+		self.set_left_open(key, next);
+		next
+	}
+
+	/// Persists whether the workspace's right column is open.
+	pub(crate) fn set_right_open(&mut self, key: &str, open: bool) {
+		self.set_kept(right_open_key(key), Some(Json::from(open)));
+	}
+
+	/// Toggles and persists whether the workspace's right column is open, returning the new state.
+	pub(crate) fn toggle_right_open(&mut self, key: &str) -> bool {
+		let next = !self.state.right_open(key);
+		self.set_right_open(key, next);
+		next
+	}
+
+	/// Updates the active right-column tab for `key`.
+	pub(crate) fn set_right_tab(&mut self, key: &str, tab: RightTab) {
+		self.state.set_right_tab(key, tab);
+	}
+
+	/// Updates the file open in the right-column `File` tab for `key`.
+	pub(crate) fn set_open_right_file(&mut self, key: &str, file: Option<OpenRightFile>) {
+		self.state.set_open_right_file(key, file);
+	}
+
 	/// Updates one lesson's saved draft and writes the file immediately when changed.
 	pub(crate) fn set_draft(&mut self, chat_id: String, draft: LessonDraft) {
 		let prev = self.state.drafts.get(&chat_id).cloned();
@@ -330,7 +447,6 @@ impl ViewStateStore {
 }
 
 /// The keys of the views kept in `ViewState::kept`.
-pub(crate) const PLAN_OPEN_KEY: &str = "plan-open";
 pub(crate) const MOCK_LANGUAGE_KEY: &str = "mock-language";
 
 pub(crate) fn files_view_key(space_id: &str) -> String {
@@ -357,6 +473,14 @@ pub(crate) fn files_new_dismissed_key(space_id: &str) -> String {
 
 pub(crate) fn dock_key(chat_id: &str) -> String {
 	format!("dock:{chat_id}")
+}
+
+pub(crate) fn left_open_key(key: &str) -> String {
+	format!("left-open:{key}")
+}
+
+pub(crate) fn right_open_key(key: &str) -> String {
+	format!("right-open:{key}")
 }
 
 /// A kept list of names, such as a space's open folders; anything else reads as none.
@@ -428,7 +552,8 @@ fn parse_question_draft(value: &Json) -> Option<QuestionDraft> {
 	let selected = obj.get("selected").map(|items| items.items().iter().filter_map(as_usize).collect()).unwrap_or_default();
 	let confidence_index = obj.get("confidence_index").and_then(as_usize);
 	let code = obj.get("code").and_then(Json::as_str).filter(|code| !code.trim().is_empty()).map(str::to_owned);
-	Some(QuestionDraft { selected, confidence_index, code })
+	let written = obj.get("written").and_then(Json::as_str).filter(|text| !text.trim().is_empty()).map(str::to_owned);
+	Some(QuestionDraft { selected, confidence_index, code, written })
 }
 
 fn encode_draft(draft: &LessonDraft) -> Option<Json> {
@@ -444,6 +569,9 @@ fn encode_draft(draft: &LessonDraft) -> Option<Json> {
 		}
 		if let Some(code) = question.code.as_deref().filter(|code| !code.trim().is_empty()) {
 			q.insert("code", code);
+		}
+		if let Some(written) = question.written.as_deref().filter(|text| !text.trim().is_empty()) {
+			q.insert("written", written);
 		}
 		questions.insert(id.as_str(), Json::Obj(q));
 	}
@@ -495,8 +623,9 @@ mod tests {
 			LessonDraft {
 				composer: "Checking Bayes' rule".to_owned(),
 				questions: BTreeMap::from([
-					("q_1".to_owned(), QuestionDraft { selected: vec![1, 3], confidence_index: Some(2), code: Some("return x * 2;".to_owned()) }),
-					("q_empty".to_owned(), QuestionDraft { selected: Vec::new(), confidence_index: None, code: Some("   ".to_owned()) }),
+					("q_1".to_owned(), QuestionDraft { selected: vec![1, 3], confidence_index: Some(2), code: Some("return x * 2;".to_owned()), written: None }),
+					("q_written".to_owned(), QuestionDraft { selected: Vec::new(), confidence_index: None, code: None, written: Some("P(A|B) = P(B|A)P(A)/P(B)".to_owned()) }),
+					("q_empty".to_owned(), QuestionDraft { selected: Vec::new(), confidence_index: None, code: Some("   ".to_owned()), written: Some("  \n ".to_owned()) }),
 				]),
 			},
 		);
@@ -504,8 +633,8 @@ mod tests {
 		store.state.follow = false;
 		store.state.text_size = 1.25;
 		store.set_kept(tree_open_key("spc_prob"), names_kept(&[SharedString::from("week 2"), SharedString::from("notes")]));
-		store.set_kept(PLAN_OPEN_KEY.to_owned(), Some(Json::from(true)));
-		store.set_kept(PLAN_OPEN_KEY.to_owned(), None);
+		store.set_kept(MOCK_LANGUAGE_KEY.to_owned(), Some(Json::from("python")));
+		store.set_kept(MOCK_LANGUAGE_KEY.to_owned(), None);
 		store.save();
 
 		let raw = fsx::read_json(&path).expect("saved JSON is readable");
@@ -520,12 +649,70 @@ mod tests {
 		assert!(!got.follow);
 		assert_eq!(got.text_size, 1.25);
 		assert_eq!(kept_names(got, &tree_open_key("spc_prob")), ["notes", "week 2"], "kept names come back sorted");
-		assert_eq!(got.kept(PLAN_OPEN_KEY), None, "a forgotten view stays forgotten");
+		assert_eq!(got.kept(MOCK_LANGUAGE_KEY), None, "a forgotten view stays forgotten");
 		assert_eq!(got.drafts.len(), 1, "blank draft was pruned on save");
 		let draft = got.drafts.get("chat_active").expect("active draft survives");
 		assert_eq!(draft.composer, "Checking Bayes' rule");
-		assert_eq!(draft.questions.len(), 1, "empty question draft was pruned");
-		assert_eq!(draft.questions.get("q_1"), Some(&QuestionDraft { selected: vec![1, 3], confidence_index: Some(2), code: Some("return x * 2;".to_owned()) }));
+		assert_eq!(draft.questions.len(), 2, "empty question draft was pruned while written draft survived");
+		assert_eq!(
+			draft.questions.get("q_1"),
+			Some(&QuestionDraft { selected: vec![1, 3], confidence_index: Some(2), code: Some("return x * 2;".to_owned()), written: None })
+		);
+		assert_eq!(
+			draft.questions.get("q_written"),
+			Some(&QuestionDraft { selected: Vec::new(), confidence_index: None, code: None, written: Some("P(A|B) = P(B|A)P(A)/P(B)".to_owned()) })
+		);
+	}
+
+	#[test]
+	fn legacy_question_draft_without_written_loads_and_workspace_panels_round_trip() {
+		let dir = TempDir::new("legacy-and-panels");
+		let path = ViewStateStore::path_in(&dir.0);
+		let legacy = r#"{
+			"version": 1,
+			"drafts": {
+				"chat_legacy": {
+					"composer": "",
+					"questions": {
+						"q_old": { "selected": [0], "confidence_index": 1 }
+					}
+				}
+			}
+		}"#;
+		fsx::write_text_atomic(&path, legacy).unwrap();
+
+		let mut store = ViewStateStore::load(path.clone());
+		let q_old = store.state().drafts.get("chat_legacy").and_then(|d| d.questions.get("q_old"));
+		assert_eq!(q_old, Some(&QuestionDraft { selected: vec![0], confidence_index: Some(1), code: None, written: None }));
+
+		// Workspace defaults: left and right open, Deadlines tab, no open right file.
+		let home_key = workspace_key(None);
+		let space_key = workspace_key(Some("spc_prob"));
+		assert_eq!(home_key, "home");
+		assert!(store.state().left_open(home_key));
+		assert!(store.state().right_open(home_key));
+		assert!(store.state().right_open(space_key));
+		assert_eq!(store.state().right_tab(space_key), RightTab::Deadlines);
+		assert_eq!(store.state().open_right_file(space_key), None);
+
+		assert!(!store.toggle_left_open(home_key));
+		assert!(!store.toggle_right_open(space_key));
+		store.set_right_tab(space_key, RightTab::Plan);
+		assert_eq!(store.state().right_tab(space_key), RightTab::Plan);
+		store.set_right_tab(space_key, RightTab::File);
+		assert_eq!(store.state().right_tab(space_key), RightTab::File);
+		let file = OpenRightFile { file_id: "f_l1".into(), page: 4, opened_from_chat: true };
+		store.set_open_right_file(space_key, Some(file.clone()));
+		assert_eq!(store.state().open_right_file(space_key), Some(&file));
+		store.set_open_right_file(space_key, None);
+		assert_eq!(store.state().open_right_file(space_key), None);
+
+		// Reload from disk and verify left/right open flags persisted.
+		let reloaded = ViewStateStore::load(path);
+		assert!(!reloaded.state().left_open(home_key));
+		assert!(reloaded.state().right_open(home_key));
+		assert!(!reloaded.state().right_open(space_key));
+		assert!(reloaded.state().left_open(space_key));
 	}
 
 	#[test]

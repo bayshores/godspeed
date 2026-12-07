@@ -197,6 +197,12 @@ impl Key {
 		self
 	}
 
+	/// Uses crisp hover/press lift for controls sitting inside a recessed `page_well`.
+	pub(crate) fn on_page_well(mut self) -> Key {
+		self.surface = Some(KeySurface::OnPageWell);
+		self
+	}
+
 	/// Renders custom card/tab children that paint their own backdrop using the smoothed
 	/// hover/press intensity (`0.0` rest, `1.0` hover, up to `1.4` pressed), keeping highlights
 	/// strictly behind text and inside any rounded or stepped silhouette.

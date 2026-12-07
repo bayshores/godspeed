@@ -1,8 +1,9 @@
 //! One Window Space landing (`SpacePage::Progress`) page state and model, with no look in it.
-//! `ProgressPage` keeps what lasts between frames (Files column open/collapsed, inline filter,
-//! collapsed file groups, `Earlier` expansion, scroll handles); `ProgressModel` is derived from
-//! the feed on each frame.
+//! `ProgressPage` keeps ephemeral per-space UI state (`Find chats`, files filter, collapsed file
+//! groups, `Chats` expansion, scroll handles, inline cheat sheet swap, mock dialog, enlarged
+//! document view) while reading persistent column and right-tab state from `ViewState`.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -11,55 +12,36 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, point, px};
 
+use super::EarlierState;
 use super::ask::AskModel;
 use super::cheat_sheet::CheatSheetModel;
 use super::files::FilesPage;
 use super::home::SpaceRef;
-use super::progress_parts::{note, now_of};
-use super::{EarlierState, Place};
-use crate::bridge;
-use crate::later::update_later;
+use super::progress_parts::{EnlargedRightFile, NewMockModal, note, now_of};
+pub(crate) use super::progress_parts::NewMockDialogView;
 use crate::derive::one_window::{
-	ContinueHero, EarlierRow, FeaturedDeadline, LaterDeadline, LeftFilesView, MadeItem, SPACE_EARLIER_LIMIT, earlier_rows, made_rows, right_deadlines, space_continue_hero, space_file_groups,
-	teacher_headline,
+	ContinueHero, EarlierRow, FeaturedDeadline, LaterDeadline, LeftChatRow, LeftFilesView, MadeItem, SPACE_EARLIER_LIMIT,
+	SPACE_LEFT_CHATS_LIMIT, earlier_rows, made_rows, right_deadlines, space_continue_hero, space_file_groups,
+	space_left_chats, teacher_headline, urgent_deadline_badge,
 };
 use crate::frame::Frame;
-use crate::kit::deadlines::model::{MINUTES_RANGE, QUESTIONS_RANGE, clamp_step};
-use crate::kit::dialog::{Modal, Open};
+use crate::kit::dialog::Modal;
 use crate::kit::one_window::right_column::RightGapData;
 use crate::look::moves::SwapMoves;
 use crate::motion::moment::Moment;
 use crate::motion::swap::{Drawn, Swap};
 use crate::records::Read;
 use crate::records::deadlines::{Deadline, Deadlines};
-use crate::records::deadlines_page::{create_space_mock_now, open_space_mock_id};
 use crate::records::feed::Feed;
 use crate::records::progress::{DeadlineProgress, LessonRow, SpaceProgress};
+use crate::view_state::{OpenRightFile, RightTab, ViewState};
 
-struct NewMockModal {
-	questions: i64,
-	limited: bool,
-	minutes: i64,
-}
-
-pub(crate) struct NewMockDialogView {
-	pub(crate) open: Open,
-	pub(crate) questions: i64,
-	pub(crate) limited: bool,
-	pub(crate) minutes: i64,
-	pub(crate) busy: bool,
-	pub(crate) error: Option<SharedString>,
-}
-
-/// What is currently opened inline inside a Space's middle sheet (at most one at a time).
+/// What is currently opened inline inside a Space's middle sheet (cheat sheet only; files open in
+/// the right column `File` tab).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum MiddleInline {
 	#[default]
 	None,
-	File {
-		file_id: SharedString,
-		name: SharedString,
-	},
 	CheatSheet {
 		deadline_id: SharedString,
 		title: SharedString,
@@ -68,32 +50,46 @@ pub(crate) enum MiddleInline {
 
 /// What the Space landing page keeps between frames, for the space it was last opened on.
 pub(crate) struct ProgressPage {
-	frame: WeakEntity<Frame>,
-	app: Option<Arc<gs_services::App>>,
-	space: Option<SharedString>,
+	pub(super) frame: WeakEntity<Frame>,
+	pub(super) app: Option<Arc<gs_services::App>>,
+	pub(super) space: Option<SharedString>,
 	scroll: ScrollHandle,
 	side_scroll: ScrollHandle,
-	/// Active inline item inside the middle sheet (file or cheat sheet) with 110ms/160ms swap.
+	file_body_scroll: ScrollHandle,
+	/// Active inline cheat sheet inside the middle sheet with `110 ms` leave / `160 ms` arrive swap.
 	inline: Swap<MiddleInline>,
 	inline_scroll: ScrollHandle,
-	/// One Window left `Files` column open/collapsed (`Files ⌘B`).
-	pub(crate) files_col_open: bool,
-	/// One Window inline files filter bar (`⌘F`).
+	/// Rail-aligned `Find chats` filter input in the Space left column.
+	pub(crate) chat_filter: Entity<InputState>,
+	pub(crate) chat_filter_query: String,
+	/// Collapsible inline files filter bar in the Space left column.
 	pub(crate) files_filter_open: bool,
 	pub(crate) files_filter_input: Entity<InputState>,
 	pub(crate) files_filter_query: String,
-	/// Collapsed file groups in the One Window left `Files` column.
+	/// Set when `open()` switches to a different space so stale `InputState` values clear on the
+	/// next render that has a `Window`.
+	pending_clear_filters: Cell<bool>,
+	/// Collapsed file groups in the Space left `Files` section.
 	pub(crate) files_collapsed: HashSet<SharedString>,
 	pub(crate) files_scroll: ScrollHandle,
-	/// Whether `Earlier` sessions are expanded past the initial 3 rows.
+	/// Whether `Chats` / narrow `Earlier` rows are expanded past the initial cap.
 	pub(crate) earlier: EarlierState,
-	mock_modal: Option<Modal<NewMockModal>>,
-	_mock_check: Task<()>,
+	pub(super) mock_modal: Option<Modal<NewMockModal>>,
+	pub(super) enlarged_file: Option<EnlargedRightFile>,
+	pub(super) _mock_check: Task<()>,
+	_chat_filter_sub: Subscription,
 	_files_filter_sub: Subscription,
 }
 
 impl ProgressPage {
 	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> ProgressPage {
+		let chat_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Find chats"));
+		let _chat_filter_sub = cx.subscribe_in(&chat_filter, window, |page, input, event, _, cx| {
+			if matches!(event, InputEvent::Change) {
+				page.chat_filter_query = input.read(cx).value().to_string();
+				cx.notify();
+			}
+		});
 		let files_filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter files"));
 		let _files_filter_sub = cx.subscribe_in(&files_filter_input, window, |page, input, event, _, cx| {
 			if matches!(event, InputEvent::Change) {
@@ -107,17 +103,22 @@ impl ProgressPage {
 			space: None,
 			scroll: ScrollHandle::new(),
 			side_scroll: ScrollHandle::new(),
+			file_body_scroll: ScrollHandle::new(),
 			inline: Swap::new(MiddleInline::None),
 			inline_scroll: ScrollHandle::new(),
-			files_col_open: true,
+			chat_filter,
+			chat_filter_query: String::new(),
 			files_filter_open: false,
 			files_filter_input,
 			files_filter_query: String::new(),
+			pending_clear_filters: Cell::new(false),
 			files_collapsed: HashSet::new(),
 			files_scroll: ScrollHandle::new(),
 			earlier: EarlierState::default(),
 			mock_modal: None,
+			enlarged_file: None,
 			_mock_check: Task::ready(()),
+			_chat_filter_sub,
 			_files_filter_sub,
 		}
 	}
@@ -126,28 +127,46 @@ impl ProgressPage {
 	pub(crate) fn open(&mut self, space: &SharedString) {
 		if self.space.as_ref() != Some(space) {
 			self.space = Some(space.clone());
+			self.chat_filter_query.clear();
 			self.files_filter_open = false;
 			self.files_filter_query.clear();
+			self.pending_clear_filters.set(true);
 			self.files_collapsed.clear();
 			self.earlier.reset();
 			self.inline = Swap::new(MiddleInline::None);
 			self.inline_scroll.set_offset(point(px(0.), px(0.)));
+			self.file_body_scroll.set_offset(point(px(0.), px(0.)));
 			self.mock_modal = None;
+			self.enlarged_file = None;
 			self._mock_check = Task::ready(());
 		}
 	}
 
-	/// Current inline item shown in Space's middle sheet (`None`, `File`, or `CheatSheet`).
+	/// Flushes deferred `InputState` clears after switching spaces so stale filter text never
+	/// stays visible in `Find chats` or `Filter files`.
+	pub(crate) fn flush_pending_filter_clears(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if self.pending_clear_filters.replace(false) {
+			self.chat_filter.update(cx, |input, cx| {
+				if !input.value().is_empty() {
+					input.set_value("", window, cx);
+				}
+			});
+			self.files_filter_input.update(cx, |input, cx| {
+				if !input.value().is_empty() {
+					input.set_value("", window, cx);
+				}
+			});
+		}
+	}
+
 	pub(crate) fn inline_shown(&self) -> &MiddleInline {
 		self.inline.shown()
 	}
 
-	/// True when a file or cheat sheet is currently open inline in Space's middle sheet.
 	pub(crate) fn inline_open(&self) -> bool {
 		!matches!(self.inline.shown(), MiddleInline::None)
 	}
 
-	/// Swaps Space's middle sheet interior to `next` with the 110ms leave / 160ms arrive swap.
 	pub(crate) fn open_inline(&mut self, next: MiddleInline, cx: &mut Context<Self>) {
 		if self.inline.shown() != &next {
 			self.inline.swap_to(next, cx);
@@ -156,12 +175,10 @@ impl ProgressPage {
 		}
 	}
 
-	/// Closes any inline file or cheat sheet, swapping Space's middle sheet back to its teacher view.
 	pub(crate) fn close_inline(&mut self, cx: &mut Context<Self>) {
 		self.open_inline(MiddleInline::None, cx);
 	}
 
-	/// Resets any open inline view immediately without animating when leaving Space for another place.
 	pub(crate) fn clear_inline_now(&mut self, cx: &mut Context<Self>) {
 		if self.inline_open() {
 			self.inline = Swap::new(MiddleInline::None);
@@ -170,23 +187,19 @@ impl ProgressPage {
 		}
 	}
 
-	/// Advances and samples the middle-sheet swap animation for this frame.
 	pub(crate) fn draw_inline_swap(&mut self, moves: SwapMoves, window: &mut Window, cx: &App) -> Drawn<MiddleInline> {
 		self.inline.drawn(moves, window, cx)
 	}
 
-	/// Toggles the Space left `Files` column (`Files ⌘B`).
-	pub(crate) fn toggle_files_col(&mut self, cx: &mut Context<Self>) {
-		self.files_col_open = !self.files_col_open;
-		if !self.files_col_open {
-			self.files_filter_open = false;
-		}
+	/// Focuses the rail-aligned `Find chats` input in the Space left column.
+	pub(crate) fn focus_chat_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self.flush_pending_filter_clears(window, cx);
+		self.chat_filter.update(cx, |input, cx| input.focus(window, cx));
 		cx.notify();
 	}
 
-	/// Opens and focuses the inline `Files` filter field (`⌘F` on Space).
+	/// Opens and focuses the inline `Files` filter field.
 	pub(crate) fn open_files_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		self.files_col_open = true;
 		self.files_filter_open = true;
 		let reset_value = self.files_filter_query.is_empty();
 		self.files_filter_input.update(cx, |input, cx| {
@@ -206,7 +219,7 @@ impl ProgressPage {
 		cx.notify();
 	}
 
-	/// Toggles collapse state of one group in the left `Files` column.
+	/// Toggles collapse state of one group in the left `Files` section.
 	pub(crate) fn toggle_file_group(&mut self, key: SharedString, cx: &mut Context<Self>) {
 		if !self.files_collapsed.remove(&key) {
 			self.files_collapsed.insert(key);
@@ -214,149 +227,50 @@ impl ProgressPage {
 		cx.notify();
 	}
 
+	/// Opens `file_id` at `page` in the right column `File` tab via `ViewState` (auto-opening the
+	/// right column and switching to `RightTab::File` without replacing the middle sheet).
+	pub(crate) fn open_right_file(
+		&mut self,
+		space_id: SharedString,
+		file_id: SharedString,
+		page: usize,
+		opened_from_chat: bool,
+		cx: &mut Context<Self>,
+	) {
+		self.file_body_scroll.set_offset(point(px(0.), px(0.)));
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.open_right_file(space_id, file_id, page, opened_from_chat, cx)));
+		}
+	}
+
+	/// Closes the right-column `File` tab via `ViewState`, returning to `Plan` if active else `Deadlines`.
+	pub(crate) fn close_right_file(&mut self, space_id: SharedString, has_active_plan: bool, cx: &mut Context<Self>) {
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.close_right_file(space_id, has_active_plan, cx)));
+		}
+	}
+
+	/// Switches the active right-column mode (`Plan` / `File` / `Deadlines`) via `ViewState`.
+	pub(crate) fn select_right_tab(&mut self, space_id: SharedString, tab: RightTab, cx: &mut Context<Self>) {
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.select_right_tab(space_id, tab, cx)));
+		}
+	}
+
+	/// Updates the open right-column PDF page via `ViewState` and `FilesPage`.
+	pub(crate) fn set_right_file_page(&mut self, space_id: SharedString, page: usize, cx: &mut Context<Self>) {
+		if let Some(frame) = self.frame.upgrade() {
+			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.set_right_file_page(space_id, page, cx)));
+		}
+	}
+
 	pub(crate) fn has_open_modal(&self) -> bool {
 		self.mock_modal.as_ref().is_some_and(|m| !m.open.closing())
+			|| self.enlarged_file.as_ref().is_some_and(|e| !e.open.closing())
 	}
 
 	pub(crate) fn prune_mock_dialog(&mut self, window: &mut Window, cx: &App) {
 		Modal::prune_slot(&mut self.mock_modal, window, cx);
-	}
-
-	/// Opens a space-level mock: checks off the UI thread for an unfinished space mock to resume,
-	/// otherwise opens the format picker dialog.
-	pub(crate) fn open_take_mock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let Some(space_id) = self.space.clone() else { return };
-		let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
-		let Some(app) = self.app.clone() else {
-			self.open_new_mock_dialog(back_to, window, cx);
-			return;
-		};
-		let (sp, win) = (space_id.to_string(), window.window_handle());
-		self._mock_check = bridge::read(
-			cx,
-			"progress-check-space-mock",
-			move || open_space_mock_id(&app, &sp),
-			move |page, result, cx| {
-				if page.space.as_ref() != Some(&space_id) {
-					return;
-				}
-				match result {
-					Ok(Some(mock_id)) => {
-						if let Some(frame) = page.frame.upgrade() {
-							let place = Place::Mock { space: space_id.clone(), mock: SharedString::from(mock_id) };
-							cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(place, cx)));
-						}
-					}
-					Ok(None) => {
-						let entity = cx.entity();
-						let focus = back_to.clone();
-						update_later(win, entity, cx, move |p, window, cx| p.open_new_mock_dialog(focus, window, cx));
-					}
-					Err(why) => {
-						eprintln!("[progress] couldn't check space mocks for {space_id}: {why}");
-						let entity = cx.entity();
-						let focus = back_to.clone();
-						update_later(win, entity, cx, move |p, window, cx| p.open_new_mock_dialog(focus, window, cx));
-					}
-				}
-			},
-		);
-	}
-
-	fn open_new_mock_dialog(&mut self, back_to: gpui_kit::FocusHandle, window: &mut Window, cx: &mut Context<Self>) {
-		let kind = NewMockModal { questions: 5, limited: false, minutes: 30 };
-		self.mock_modal = Some(Modal::new(Open::new(back_to, window, cx), kind, Task::ready(())));
-		cx.notify();
-	}
-
-	pub(crate) fn step_mock_questions(&mut self, delta: i64, cx: &mut Context<Self>) {
-		if let Some(modal) = &mut self.mock_modal
-			&& !modal.busy
-		{
-			modal.kind.questions = clamp_step(QUESTIONS_RANGE, modal.kind.questions + delta * QUESTIONS_RANGE.step);
-			modal.error = None;
-			cx.notify();
-		}
-	}
-
-	pub(crate) fn set_mock_limited(&mut self, limited: bool, cx: &mut Context<Self>) {
-		if let Some(modal) = &mut self.mock_modal
-			&& !modal.busy
-		{
-			modal.kind.limited = limited;
-			modal.error = None;
-			cx.notify();
-		}
-	}
-
-	pub(crate) fn step_mock_minutes(&mut self, delta: i64, cx: &mut Context<Self>) {
-		if let Some(modal) = &mut self.mock_modal
-			&& !modal.busy
-		{
-			modal.kind.minutes = clamp_step(MINUTES_RANGE, modal.kind.minutes + delta * MINUTES_RANGE.step);
-			modal.error = None;
-			cx.notify();
-		}
-	}
-
-	pub(crate) fn close_mock_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if Modal::close_slot(&mut self.mock_modal, window, cx) {
-			cx.notify();
-		}
-	}
-
-	pub(crate) fn confirm_mock_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		let Some(space_id) = self.space.clone() else { return };
-		let Some(modal) = &mut self.mock_modal else { return };
-		if modal.busy || modal.open.closing() {
-			return;
-		}
-		let questions = modal.kind.questions;
-		let minutes = modal.kind.limited.then_some(modal.kind.minutes);
-		let Some(app) = self.app.clone() else {
-			modal.open.close(window, cx);
-			if let Some(frame) = self.frame.upgrade() {
-				let place = Place::Mock { space: space_id, mock: SharedString::from("mock_space") };
-				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(place, cx)));
-			}
-			cx.notify();
-			return;
-		};
-		modal.busy = true;
-		modal.error = None;
-		let (sp, win) = (space_id.to_string(), window.window_handle());
-		let task = bridge::read(
-			cx,
-			"progress-create-space-mock",
-			move || create_space_mock_now(&app, &sp, questions, minutes),
-			move |page, result, cx| match result.and_then(|r| r) {
-				Ok(mock_id) => {
-					let entity = cx.entity();
-					update_later(win, entity, cx, move |p, window, cx| {
-						if let Some(modal) = &mut p.mock_modal {
-							modal.busy = false;
-							modal.open.close(window, cx);
-						}
-						if let Some(frame) = p.frame.upgrade() {
-							let place = Place::Mock { space: space_id.clone(), mock: SharedString::from(mock_id.clone()) };
-							cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(place, cx)));
-						}
-						cx.notify();
-					});
-				}
-				Err(why) => {
-					if let Some(modal) = &mut page.mock_modal {
-						modal.busy = false;
-						modal.error = Some(SharedString::from(why));
-					}
-					cx.notify();
-				}
-			},
-		);
-		if let Some(modal) = &mut self.mock_modal {
-			modal._task = task;
-		}
-		cx.notify();
 	}
 }
 
@@ -376,21 +290,28 @@ pub(crate) struct ProgressModel {
 	pub(crate) teacher: SharedString,
 	pub(crate) scroll: ScrollHandle,
 	pub(crate) side_scroll: ScrollHandle,
+	pub(crate) file_body_scroll: ScrollHandle,
 	pub(crate) shown: Read<Shown>,
-	/// True when this space has a linked folder or study files (renders 3-column workspace instead of centered Path).
+	/// True when this space has a linked folder or study files.
 	pub(crate) has_folder_or_files: bool,
 	/// Shared composer model reused inside the middle sheet.
 	pub(crate) ask_model: Rc<AskModel>,
-	/// Shared `FilesPage` entity powering inline file previews inside the middle sheet.
+	/// Shared `FilesPage` entity powering the right-column `File` viewer.
 	pub(crate) files_page: Entity<FilesPage>,
 	/// Snapshot of `CheatSheetModel` when a cheat sheet is open (or swapping out) inline.
 	pub(crate) cheat_sheet_model: Option<Rc<CheatSheetModel>>,
-	/// Active inline item inside the middle sheet (used for left/right column highlights).
+	/// Active inline cheat sheet inside the middle sheet.
 	pub(crate) inline_shown: MiddleInline,
 	pub(crate) inline_scroll: ScrollHandle,
 	/// Teacher question card at the top of the right column when a gap exists for this space.
 	pub(crate) right_gap: Option<RightGapData>,
-	pub(crate) files_col_open: bool,
+	/// Persistent left/right column open flags, active right tab, and open right file from `ViewState`.
+	pub(crate) left_open: bool,
+	pub(crate) right_open: bool,
+	pub(crate) right_tab: RightTab,
+	pub(crate) open_right_file: Option<OpenRightFile>,
+	pub(crate) chat_filter_input: Entity<InputState>,
+	pub(crate) chat_filter_query: String,
 	pub(crate) files_filter_open: bool,
 	pub(crate) files_filter_query: String,
 	pub(crate) files_filter_input: Entity<InputState>,
@@ -402,24 +323,25 @@ pub(crate) struct ProgressModel {
 }
 
 pub(crate) struct Shown {
-	/// Number of spaced-repetition questions currently due for this space.
 	pub(crate) due_reviews: usize,
 	pub(crate) now: Now,
 	pub(crate) note: Option<TeacherNote>,
-	/// One Window teacher headline for the middle sheet.
 	pub(crate) headline: SharedString,
-	/// One Window featured Continue hero for this space.
 	pub(crate) continue_hero: Option<ContinueHero>,
-	/// One Window Earlier sessions (3 at rest, or all when expanded) + total count.
+	/// Space left-column `Chats` rail rows (5 at rest, or all when expanded/filtering).
+	pub(crate) left_chats: Vec<LeftChatRow>,
+	pub(crate) total_space_chats: usize,
+	/// Narrow (`< 960 px`) fallback `Earlier` sessions + total count.
 	pub(crate) earlier: Vec<EarlierRow>,
 	pub(crate) total_sessions: usize,
-	/// One Window right-column featured next deadline + later deadlines.
 	pub(crate) featured_deadline: Option<FeaturedDeadline>,
 	pub(crate) later_deadlines: Vec<LaterDeadline>,
-	/// One Window right-column Made items (cheat sheets, mocks, Obsidian/Notes).
+	/// Urgent deadline badge (`"3d"`, `"today"`, `"late"`) when a deadline is due within 7 days.
+	pub(crate) urgent_deadline_badge: Option<SharedString>,
 	pub(crate) made: Vec<MadeItem>,
-	/// One Window left-column grouped + filtered files.
 	pub(crate) left_files: LeftFilesView,
+	/// Resolved `(name, optional path)` for `open_right_file`, when one is open.
+	pub(crate) open_file_meta: Option<(SharedString, Option<SharedString>)>,
 }
 
 pub(crate) enum Now {
@@ -440,7 +362,6 @@ pub(crate) enum PathMark {
 pub(crate) struct PathNow {
 	pub(crate) id: SharedString,
 	pub(crate) name: SharedString,
-	/// "4 of 7".
 	pub(crate) count: String,
 	pub(crate) covers: SharedString,
 	pub(crate) marks: Vec<PathMark>,
@@ -452,7 +373,7 @@ pub(crate) struct TeacherNote {
 
 impl ProgressModel {
 	pub(crate) fn new(
-		feed: &Feed,
+		(feed, view): (&Feed, &ViewState),
 		id: &SharedString,
 		now_ms: i64,
 		(frame, page, files_page): (Entity<Frame>, Entity<ProgressPage>, Entity<FilesPage>),
@@ -465,11 +386,18 @@ impl ProgressModel {
 		let space = space_rec.map_or_else(|| SpaceRef { id: id.clone(), name: SharedString::default(), color_index: 0 }, SpaceRef::of);
 		let known_refs: Vec<SpaceRef> = data.spaces.ready().into_iter().flatten().map(SpaceRef::of).collect();
 		let teacher = data.teacher_name();
+		let left_open = view.left_open(id);
+		let right_open = view.right_open(id);
+		let right_tab = view.right_tab(id);
+		let open_right_file = view.open_right_file(id).cloned();
+
 		let state = page.read(cx);
 		let sessions = data.lessons.ready().map(Vec::as_slice).unwrap_or(&[]);
+		let chat_q = state.chat_filter_query.clone();
 		let filter_q = state.files_filter_query.clone();
 		let earlier_exp = state.earlier.expanded;
 		let has_folder_or_files = data.space_has_folder_or_files(id);
+		let open_file_id = open_right_file.as_ref().map(|f| f.file_id.as_ref());
 		let shown = match (&data.spaces, data.progress.get(id), &data.deadlines) {
 			(Read::Failed(why), _, _) | (_, Some(Read::Failed(why)), _) | (_, _, Read::Failed(why)) => Read::Failed(why.clone()),
 			(_, Some(Read::Ready(progress)), Read::Ready(deadlines)) => Read::Ready(shown_space(
@@ -477,11 +405,10 @@ impl ProgressModel {
 				deadlines,
 				(&space, &known_refs),
 				sessions,
-				(&filter_q, earlier_exp),
+				(&chat_q, &filter_q, earlier_exp, open_file_id),
 				now_ms,
 			)),
 			(_, Some(Read::Waiting { since }), _) | (Read::Waiting { since }, _, _) | (_, _, Read::Waiting { since }) => Read::Waiting { since: *since },
-			// The spaces are read and this one is not among them: the frame goes Home.
 			(Read::Ready(_), None, Read::Ready(_)) => Read::Failed("the space is gone".to_owned()),
 		};
 		let mock_dialog = state.mock_modal.as_ref().map(|m| NewMockDialogView {
@@ -492,25 +419,28 @@ impl ProgressModel {
 			busy: m.busy,
 			error: m.error.clone(),
 		});
-		let (scroll, side_scroll) = (state.scroll.clone(), state.side_scroll.clone());
-		let inline_shown = state.inline.shown().clone();
-		let inline_scroll = state.inline_scroll.clone();
 		ProgressModel {
 			frame,
 			page,
 			space,
 			teacher,
-			scroll,
-			side_scroll,
+			scroll: state.scroll.clone(),
+			side_scroll: state.side_scroll.clone(),
+			file_body_scroll: state.file_body_scroll.clone(),
 			shown,
 			has_folder_or_files,
 			ask_model,
 			files_page,
 			cheat_sheet_model,
-			inline_shown,
-			inline_scroll,
+			inline_shown: state.inline.shown().clone(),
+			inline_scroll: state.inline_scroll.clone(),
 			right_gap,
-			files_col_open: state.files_col_open,
+			left_open,
+			right_open,
+			right_tab,
+			open_right_file,
+			chat_filter_input: state.chat_filter.clone(),
+			chat_filter_query: chat_q,
 			files_filter_open: state.files_filter_open,
 			files_filter_query: filter_q,
 			files_filter_input: state.files_filter_input.clone(),
@@ -523,13 +453,12 @@ impl ProgressModel {
 	}
 }
 
-/// Every part of a space's One Window landing page, derived from the space's progress and deadlines.
 fn shown_space(
 	progress: &SpaceProgress,
 	deadlines: &Deadlines,
 	(space, known_refs): (&SpaceRef, &[SpaceRef]),
 	sessions: &[crate::derive::search::LessonSummary],
-	(filter_query, earlier_expanded): (&str, bool),
+	(chat_query, filter_query, earlier_expanded, open_file_id): (&str, &str, bool, Option<&str>),
 	now_ms: i64,
 ) -> Shown {
 	let id = &space.id;
@@ -541,19 +470,22 @@ fn shown_space(
 	let headline = teacher_headline(progress, &open);
 	let continue_hero = space_continue_hero(space, progress, &open);
 	let lesson_refs: Vec<&LessonRow> = progress.lessons.iter().collect();
-	let limit = (!earlier_expanded).then_some(SPACE_EARLIER_LIMIT);
+	let left_limit = (!earlier_expanded).then_some(SPACE_LEFT_CHATS_LIMIT);
+	let (left_chats, total_space_chats) = space_left_chats(sessions, &lesson_refs, id.as_ref(), chat_query, left_limit);
+	let narrow_limit = (!earlier_expanded).then_some(SPACE_EARLIER_LIMIT);
 	let (earlier, total_sessions) = earlier_rows(
 		sessions,
 		&lesson_refs,
 		known_refs,
 		Some(id.as_ref()),
 		continue_hero.as_ref().and_then(ContinueHero::chat_id),
-		limit,
+		narrow_limit,
 		now_ms,
 	);
 	let dl_prog: HashMap<&str, &DeadlineProgress> = progress.deadlines.iter().map(|d| (d.id.as_ref(), d)).collect();
 	let space_slice = [space.clone()];
 	let (featured_deadline, later_deadlines) = right_deadlines(&open, &space_slice, &dl_prog, now_ms);
+	let urgent_deadline_badge = urgent_deadline_badge(&open, now_ms);
 	let mut prog_map = HashMap::new();
 	prog_map.insert(id.clone(), progress);
 	let made = made_rows(&space_slice, &prog_map, Some(id.as_ref()));
@@ -564,6 +496,14 @@ fn shown_space(
 		.map(|f| f.id.as_ref())
 		.collect();
 	let left_files = space_file_groups(&progress.space_files, filter_query, &new_ids);
+	let open_file_meta = open_file_id.map(|fid| {
+		progress
+			.space_files
+			.iter()
+			.find(|f| f.id.as_ref() == fid)
+			.map(|f| (f.name.clone(), (!f.path.is_empty()).then(|| f.path.clone())))
+			.unwrap_or_else(|| (SharedString::from(fid.to_owned()), None))
+	});
 
 	Shown {
 		due_reviews: progress.due_reviews,
@@ -571,11 +511,15 @@ fn shown_space(
 		note: note(progress),
 		headline,
 		continue_hero,
+		left_chats,
+		total_space_chats,
 		earlier,
 		total_sessions,
 		featured_deadline,
 		later_deadlines,
+		urgent_deadline_badge,
 		made,
 		left_files,
+		open_file_meta,
 	}
 }

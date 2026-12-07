@@ -66,7 +66,10 @@ fn check_progress_continue_and_more_menu() {
 			settle(&mut cx, window);
 
 			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "continue")).is_some()).unwrap(), "Continue button missing at {width}");
-			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "all-sessions")).is_some()).unwrap(), "All sessions button missing at {width}");
+			let has_inline_chats = width >= crate::kit::one_window::THREE_COL_AT || width < crate::kit::one_window::TWO_COL_AT;
+			if has_inline_chats {
+				assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "all-sessions")).is_some()).unwrap(), "All sessions button missing at {width}");
+			}
 			if !reduce_motion && width == 1500. {
 				headless::picture(&mut cx, window, "progress-continue-1500");
 			}

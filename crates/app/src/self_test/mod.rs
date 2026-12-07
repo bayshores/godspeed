@@ -23,7 +23,6 @@ use crate::frame::Frame;
 use crate::kit::lesson::more::{LESSON_MORE_POPUP, LESSON_STATS_POPUP};
 use crate::kit::{keymap, popup};
 use crate::pages::lesson::Waits;
-use crate::pages::lesson_state::BoxAction;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 
@@ -211,9 +210,8 @@ fn check_lesson_ui(window: AnyWindowHandle, frame: &Entity<Frame>, cx: &mut App)
 		return Err("waiting choice question was not ready on the lesson".to_owned());
 	}
 	lesson.update(cx, |page, cx| page.pick(0, cx));
-	let teacher = frame.read(cx).feed().read(cx).data().teacher_name();
-	if lesson.read(cx).box_view(&teacher, cx).enter != Some(BoxAction::Submit) {
-		return Err("picking choice 0 did not enable Submit".to_owned());
+	if !lesson.read(cx).box_view(cx).answer_ready {
+		return Err("picking choice 0 did not enable Answer".to_owned());
 	}
 	let pick_took = draw_now(window, cx)?;
 	Ok(format!("More in {}, stats in {}, pick in {}", ms(more_took), ms(stats_took), ms(pick_took)))

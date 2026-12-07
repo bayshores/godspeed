@@ -63,6 +63,20 @@ pub(crate) fn set_chat_effort<V: 'static>(
 	})
 }
 
+/// Ends the active study plan on `chat_id` without starting a turn, dismissing any open check or
+/// unanswered opener so the chat continues as a plain chat.
+pub(crate) fn end_chat_plan<V: 'static>(
+	cx: &mut Context<V>,
+	app: Arc<gs_services::App>,
+	chat_id: SharedString,
+	show: impl FnOnce(&mut V, Result<(), String>, &mut Context<V>) + 'static,
+) -> Task<()> {
+	let id = chat_id.to_string();
+	read(cx, "end-chat-plan", move || gs_services::turns::chats::end_chat_plan(&app, &id), |view, result, cx| {
+		show(view, result.and_then(|ended| ended), cx);
+	})
+}
+
 /// Runs an async tokio task `work` and hands its result to `show` on the view's thread.
 pub(crate) fn run<V, F, T>(
 	cx: &mut Context<V>,

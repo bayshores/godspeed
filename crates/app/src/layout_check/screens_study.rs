@@ -46,8 +46,8 @@ fn check_composer_layout() {
 		for (width, class) in WIDTHS {
 			let (mut cx, window, frame) = open_space_composer(width, reduce_motion);
 			assert!(
-				cx.update_window(window, |_, window, _| window.try_find(ctl("study", "start")).is_some() && window.try_find(ctl("study", "ask")).is_some()).unwrap(),
-				"Space composer must show both Study and Ask keys at {width}"
+				cx.update_window(window, |_, window, _| window.try_find(ctl("study", "ask")).is_some() && window.try_find(ctl("study", "start")).is_none()).unwrap(),
+				"Space composer must show the single Send key (and no separate Study key) at {width}"
 			);
 			let mut breaches = check_frame_rules(&mut cx, window, class, false);
 			breaches.extend(tab_order::check_reach(&mut cx, window, &frame));

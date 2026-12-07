@@ -162,9 +162,17 @@ pub(crate) struct FrameParts {
 	pub(crate) noise_playing: bool,
 	/// Global Quick File Tree drawer entity (`⌘B`).
 	pub(crate) file_tree: Entity<FileTreeDrawerPage>,
-	/// Whether the One Window Space left `Files` column is open (`Files ⌘B`).
-	pub(crate) space_files_open: bool,
-	/// Whether the active Space has a linked folder or files (determines `Files ⌘B` vs `Add a folder`).
+	/// Whether the leading left-column / `Chats & files` toggle reads as open (`⌘B`).
+	pub(crate) left_col_open: bool,
+	/// Whether the active workspace mounts an inline left column (`>= THREE_COL_AT`).
+	pub(crate) has_inline_left: bool,
+	/// Whether Home has a left `Chats` rail (open spaces, saved chats, or active chat filter).
+	pub(crate) home_has_left: bool,
+	/// Whether the active screen shows a collapsible right column (`>= TWO_COL_AT` workspace).
+	pub(crate) has_right_column: bool,
+	/// Whether the active workspace's right column is open (`⌘⌥B`).
+	pub(crate) right_col_open: bool,
+	/// Whether the active Space has a linked folder or files (determines `Add a folder` in the bar).
 	pub(crate) space_has_files: bool,
 	/// The page that puts words in the top bar (Find and its keys), when one is shown.
 	pub(crate) bar_page: Option<BarPage>,

@@ -30,6 +30,8 @@ pub(super) enum KeySurface {
 	FloatingPopup,
 	/// Translucent ink wash for controls inside a filled tonal well or fold header.
 	OnWell,
+	/// Translucent lift for controls inside a recessed `page_well` (near-black on dark themes).
+	OnPageWell,
 }
 
 /// Visual state computed for one frame of a key.
@@ -89,6 +91,19 @@ fn on_well_tones(tokens: &Tokens) -> HoverTones {
 	}
 }
 
+fn on_page_well_tones(tokens: &Tokens) -> HoverTones {
+	if tokens.is_light {
+		on_well_tones(tokens)
+	} else {
+		HoverTones {
+			rest: white().opacity(0.),
+			hover: white().opacity(0.10),
+			picked: white().opacity(0.13),
+			pressed: white().opacity(0.16),
+		}
+	}
+}
+
 fn resolve_tones(input: &RankInput<'_>, cx: &App) -> (KeyTones, Hsla) {
 	let tokens = &cx.look().tokens;
 	if let Some(surface) = input.surface {
@@ -96,6 +111,7 @@ fn resolve_tones(input: &RankInput<'_>, cx: &App) -> (KeyTones, Hsla) {
 			KeySurface::LitTab { ink, bg } => lit_tab_tones(ink, bg),
 			KeySurface::FloatingPopup => floating_popup_tones(tokens),
 			KeySurface::OnWell => on_well_tones(tokens),
+			KeySurface::OnPageWell => on_page_well_tones(tokens),
 		};
 		return (KeyTones { rest: ht.rest, hover: ht.hover, pressed: ht.pressed }, ht.picked);
 	}

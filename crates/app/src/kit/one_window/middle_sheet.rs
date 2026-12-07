@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use gpui_kit::base::Interpolate as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
@@ -13,7 +14,7 @@ use crate::kit::ask::quick_check::quick_check_card;
 use crate::kit::ask::writing::writing_row;
 use crate::kit::corner_room;
 use crate::kit::ideas_card::ideas_card;
-use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::pencil::stepped_list;
 use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
@@ -25,12 +26,13 @@ use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
+use crate::motion::{self, Travel};
 use crate::pages::Place;
 use crate::pages::ask::AskModel;
 use crate::records::space_study::Outcome;
 
-/// Maximum readable inner column width inside the elevated middle sheet.
-pub(crate) const MIDDLE_MAX_W: f32 = 680.;
+/// Maximum readable inner column width inside the elevated middle sheet (matches chat `MEASURE`).
+pub(crate) const MIDDLE_MAX_W: f32 = 668.;
 
 /// Parameters for rendering the elevated One Window middle sheet.
 pub(crate) struct MiddleSheetSpec<'a> {
@@ -45,6 +47,8 @@ pub(crate) struct MiddleSheetSpec<'a> {
 	pub(crate) ask_model: &'a AskModel,
 	/// True on Home (renders the space picker beside `Ideas`); false on Space.
 	pub(crate) show_space_picker: bool,
+	/// True on narrow (`< 960 px`) overview so learners can reach chats without the left rail.
+	pub(crate) show_earlier: bool,
 	pub(crate) earlier: &'a [EarlierRow],
 	pub(crate) total_sessions: usize,
 	pub(crate) earlier_expanded: bool,
@@ -55,16 +59,6 @@ pub(crate) struct MiddleSheetSpec<'a> {
 	pub(crate) scroll: &'a ScrollHandle,
 	/// True when in the full 3-column wide layout so the sheet fills window height seamlessly.
 	pub(crate) fill_height: bool,
-}
-
-/// Renders the elevated middle sheet with headline, `Continue` + optional `Quick check N due`,
-/// unified `AskPage` composer (no `Start from facts`), and `Earlier` sessions.
-pub(crate) fn middle_sheet(spec: MiddleSheetSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let page = spec.page;
-	let space_color = spec.space_color;
-	let fill_height = spec.fill_height;
-	let contents = middle_sheet_default_contents(spec, window, cx);
-	middle_sheet_frame(page, space_color, fill_height, contents, 1., cx)
 }
 
 /// Renders the stationary elevated middle sheet shell around `contents` (opacity animated during
@@ -109,8 +103,12 @@ pub(crate) fn middle_sheet_default_contents(spec: MiddleSheetSpec<'_>, window: &
 
 	let quick_open = spec.ask_model.quick_check_open;
 	let show_quick_btn = spec.due_reviews > 0 && !quick_open && spec.on_quick_check.is_some();
+	let hero_quiet = spec.ask_model.can_send || quick_open;
 	let hero_row = (spec.continue_hero.is_some() || show_quick_btn).then(|| {
-		let left = spec.continue_hero.map(|hero| continue_hero_group(spec.page, hero, spec.frame, spot, cx));
+		let left = spec
+			.continue_hero
+			.map(|hero| continue_hero_group(spec.page, hero, hero_quiet, spec.frame, spot, window, cx));
+		let tokens = &cx.look().tokens;
 		let right = if show_quick_btn
 			&& let Some(on_qc) = &spec.on_quick_check
 		{
@@ -139,21 +137,23 @@ pub(crate) fn middle_sheet_default_contents(spec: MiddleSheetSpec<'_>, window: &
 
 	let quick_card = quick_check_card(spec.ask_model, cx);
 	let composer = one_window_composer(spec.page, spec.ask_model, spec.show_space_picker, true, window, cx);
-	let earlier = earlier_section(
-		EarlierSectionSpec {
-			page: spec.page,
-			rows: spec.earlier,
-			total_sessions: spec.total_sessions,
-			expanded: spec.earlier_expanded,
-			expanded_at: spec.earlier_expanded_at,
-			show_space_square: spec.show_row_space_square,
-			spot,
-			on_toggle: spec.on_toggle_earlier,
-			frame: spec.frame,
-		},
-		window,
-		cx,
-	);
+	let earlier = spec.show_earlier.then(|| {
+		earlier_section(
+			EarlierSectionSpec {
+				page: spec.page,
+				rows: spec.earlier,
+				total_sessions: spec.total_sessions,
+				expanded: spec.earlier_expanded,
+				expanded_at: spec.earlier_expanded_at,
+				show_space_square: spec.show_row_space_square,
+				spot,
+				on_toggle: spec.on_toggle_earlier,
+				frame: spec.frame,
+			},
+			window,
+			cx,
+		)
+	}).flatten();
 
 	// Anchor cleanly near the top to match the left Files and right Deadline columns at every
 	// window height (no vertical centering void). Tighten vertical rhythm slightly while the inline
@@ -193,8 +193,8 @@ pub(crate) fn middle_sheet_default_contents(spec: MiddleSheetSpec<'_>, window: &
 }
 
 /// Renders the shared unified `AskPage` composer for One Window:
-/// optional `Ideas` plate + optional space picker plate on bottom-left; Model picker + `Ask` +
-/// space-colored `Study` on bottom-right; no `Start from facts`.
+/// optional `Ideas` plate + optional space picker plate on bottom-left; Model picker + single
+/// `Send` key on bottom-right.
 pub(crate) fn one_window_composer(
 	page: &'static str,
 	ask_model: &AskModel,
@@ -227,13 +227,64 @@ pub(crate) fn one_window_composer(
 	}
 }
 
-fn continue_hero_group(page: &'static str, hero: &ContinueHero, frame: &Entity<Frame>, spot: Hsla, cx: &App) -> AnyElement {
+/// Primary `Continue` / `Study` key shared by Space (`48 px` hero) and Home (`small` resume strip).
+/// Quiets smoothly in `110 ms` from bright space (or neutral main) fill to `KeyKind::OnRaised` while
+/// `quiet` is true so `Send` or inline `Quick check` remains the sole bright key.
+pub(crate) fn continue_action_key(
+	(page, thing, label): (&'static str, &'static str, &'static str),
+	space_color: Option<usize>,
+	quiet: bool,
+	compact: bool,
+	window: &mut Window,
+	cx: &mut App,
+) -> Key {
+	let mv = cx.look().moves.hover.enter;
+	let quiet_t = window.with_element_namespace(ctl(page, thing), |window| {
+		motion::to("quiet", if quiet { 1. } else { 0. }, mv, Travel::Tone, window, cx)
+	});
 	let tokens = &cx.look().tokens;
+	let size_key = |key: Key| if compact { key.small().px(px(12.)) } else { key.h(px(48.)).px(px(28.)) };
+	if quiet && quiet_t >= 0.99 {
+		let role = if compact { Role::Key } else { Role::Section };
+		return size_key(Key::new(ctl(page, thing), KeyKind::OnRaised))
+			.aria_label(label)
+			.child(Words::new(label, role, tokens.text.one).named(page, thing));
+	}
+	let (bright_fill, bright_ink) = match space_color {
+		Some(idx) => (tokens.spaces[idx % tokens.spaces.len()].fill, tokens.text.on_space),
+		None => (tokens.keys.main.rest, tokens.text.on_main),
+	};
+	let quiet_fill = tokens.surface.sheet.blend(tokens.keys.on_raised.face.rest);
+	let fill = bright_fill.interpolate(&quiet_fill, quiet_t);
+	let ink = bright_ink.interpolate(&tokens.text.one, quiet_t);
+	let role = if compact {
+		if quiet_t < 0.5 { Role::MainKey } else { Role::Key }
+	} else {
+		Role::Section
+	};
+	let words = Words::new(label, role, ink).named(page, thing);
+	let words = if compact { words } else { words.medium() };
+	size_key(Key::new(ctl(page, thing), KeyKind::Main))
+		.fill(fill)
+		.aria_label(label)
+		.child(words)
+}
+
+fn continue_hero_group(
+	page: &'static str,
+	hero: &ContinueHero,
+	quiet: bool,
+	frame: &Entity<Frame>,
+	spot: Hsla,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
 	let f = frame.clone();
 	let target = hero.target.clone();
-	let btn = keys::big_space_main(page, "continue", hero.button_label, hero.space_color, cx).on_click(move |_, _, cx| {
+	let btn = continue_action_key((page, "continue", hero.button_label), Some(hero.space_color), quiet, false, window, cx).on_click(move |_, _, cx| {
 		run_continue_target(&f, &target, cx);
 	});
+	let tokens = &cx.look().tokens;
 
 	let title_el = Words::new(hero.title.clone(), Role::Ui, tokens.text.one).named(page, "continue-title").clamped(2);
 	let progress_line = hero.blocks.filter(|b| b.total > 0).map(|blocks| {

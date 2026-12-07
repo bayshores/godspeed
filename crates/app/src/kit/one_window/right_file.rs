@@ -1,0 +1,523 @@
+//! Warm-paper Document Preview Sheet inside the right column `File` tab (`368 px` wide):
+//! truncated filename + `28x28` close key, `< cur / total >` pager + `Enlarge` + `Show in Finder`,
+//! multi-page warm-paper PDF cards with `110 ms` citation hover-tether header illumination, plus
+//! Markdown, text/code, image, and binary fallbacks.
+
+use std::collections::BTreeSet;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Entity, ImageSource, ScrollHandle, SharedString, TestSupportExt as _, Window, div, img, px};
+
+use crate::kit::choice::{ChoiceOption, segmented};
+use crate::kit::files_tab::model::file_browser_name;
+use crate::kit::keys::{Key, KeyKind};
+use crate::kit::lesson::figure_image::inked_image;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::kit::scroll_edges::with_edge_fades;
+use crate::kit::sheet::sheet;
+use crate::kit::words::{Role, TipPlace, Words};
+use crate::kit::writing_row::OnPress;
+use crate::kit::{ctl, reg, reg_fills};
+use crate::look::ActiveLook as _;
+use crate::look::tokens::hex;
+use crate::motion::{self, Travel};
+use crate::pages::files::FilesPage;
+use crate::pages::files_state::copy_with_notice;
+use crate::reading::TeacherText;
+use crate::records::Read;
+use crate::records::files::FilePreviewData;
+
+pub(crate) const PAGE: &str = "ow-file";
+
+/// Callback invoked when the learner picks a 1-based PDF page in the right `File` viewer.
+pub(crate) type OnPageChange = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// Inputs for rendering the warm-paper right-column `File` viewer.
+pub(crate) struct RightFileData<'a> {
+	pub(crate) file_id: SharedString,
+	pub(crate) name: SharedString,
+	pub(crate) page: usize,
+	pub(crate) files_page: &'a Entity<FilesPage>,
+	/// Cited page currently hovered in the chat stream (`110 ms` header bar tether illumination).
+	pub(crate) hovered_citation_page: Option<usize>,
+	pub(crate) body_scroll: &'a ScrollHandle,
+	pub(crate) on_close: OnPress,
+	pub(crate) on_page: OnPageChange,
+	pub(crate) on_enlarge: Option<OnPress>,
+	pub(crate) on_reveal: OnPress,
+}
+
+struct FileSnapshot {
+	preview: Option<Read<FilePreviewData>>,
+	md_raw: bool,
+	md_view: Option<Entity<TeacherText>>,
+	pdf_pages: Vec<(usize, Arc<[u8]>)>,
+	pdf_error: Option<SharedString>,
+	action_error: Option<SharedString>,
+}
+
+/// Renders the warm-paper right-column `File` sheet (`reg("ow-file:view")`).
+pub(crate) fn right_file_view(
+	file: &RightFileData<'_>,
+	space_color: Option<usize>,
+	scrollable: bool,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let snap = read_snapshot(file.files_page, &file.file_id, cx);
+	let pdf_info = match &snap.preview {
+		Some(Read::Ready(FilePreviewData::Pdf { page_count, .. })) => {
+			let total = (*page_count).max(1);
+			Some((file.page.clamp(1, total), total))
+		}
+		_ => None,
+	};
+	let can_enlarge = matches!(
+		snap.preview,
+		Some(Read::Ready(FilePreviewData::Pdf { .. } | FilePreviewData::Image { .. }))
+	);
+
+	let header = document_head(file, pdf_info, can_enlarge, cx);
+	let err_banner = snap.action_error.clone().map(|msg| {
+		div()
+			.w_full()
+			.px(px(14.))
+			.pb(px(6.))
+			.child(Words::new(msg, Role::Ui, cx.look().tokens.status.wrong).named(PAGE, "action-error").wraps())
+	});
+
+	let content = preview_body(file, &snap, space_color, window, cx);
+	let sheet_bg = cx.look().tokens.surface.sheet;
+	let body: AnyElement = if scrollable {
+		let scroller = div()
+			.id(reg_fills("scroll:ow-file:body", "scrolls document pages to the foot"))
+			.flex_1()
+			.min_h_0()
+			.w_full()
+			.overflow_y_scroll()
+			.track_scroll(file.body_scroll)
+			.px(px(12.))
+			.pb(px(16.))
+			.child(content)
+			.test_support();
+		with_edge_fades(scroller, file.body_scroll, sheet_bg).flex_1().min_h_0().into_any_element()
+	} else {
+		div()
+			.id(reg_fills("ow-file:body", "scrolls document pages to the foot"))
+			.w_full()
+			.px(px(12.))
+			.pb(px(16.))
+			.child(content)
+			.test_support()
+			.into_any_element()
+	};
+
+	let view = sheet(space_color, cx)
+		.id(reg("ow-file:view"))
+		.w_full()
+		.min_w_0()
+		.flex()
+		.flex_col()
+		.overflow_hidden()
+		.child(header)
+		.children(err_banner)
+		.child(body)
+		.test_support();
+
+	if scrollable {
+		view.size_full().min_h_0().into_any_element()
+	} else {
+		view.into_any_element()
+	}
+}
+
+fn read_snapshot(files_page: &Entity<FilesPage>, file_id: &SharedString, cx: &App) -> FileSnapshot {
+	let state = files_page.read(cx);
+	let matches_target = state.preview_target.as_ref() == Some(file_id);
+	let mut pdf_pages: Vec<(usize, Arc<[u8]>)> = state
+		.preview_pdf_pages
+		.iter()
+		.filter(|((id, _), _)| id == file_id)
+		.map(|((_, p), bytes)| (*p, bytes.clone()))
+		.collect();
+	pdf_pages.sort_by_key(|(p, _)| *p);
+	FileSnapshot {
+		preview: if matches_target { state.preview.clone() } else { None },
+		md_raw: state.preview_md_raw,
+		md_view: if matches_target { state.preview_md_view.clone() } else { None },
+		pdf_pages,
+		pdf_error: if matches_target { state.preview_pdf_error.clone() } else { None },
+		action_error: state.error.clone(),
+	}
+}
+
+fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, can_enlarge: bool, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+
+	let on_close = file.on_close.clone();
+	let close_btn = Key::new(ctl("ow-right", "file-close"), KeyKind::OnRaised)
+		.size(px(28.))
+		.justify_center()
+		.tip("Close file")
+		.child(PixelIcon::new(PixelGlyph::Close).size(px(12.)).color(tokens.text.one))
+		.on_click(move |_, window, cx| on_close(window, cx));
+
+	let title_row = h_flex()
+		.w_full()
+		.items_center()
+		.justify_between()
+		.gap(px(8.))
+		.child(
+			div()
+				.id(reg("ow-file:name"))
+				.flex_1()
+				.min_w_0()
+				.flex()
+				.child(Words::new(file.name.clone(), Role::Ui, tokens.text.one).medium().named(PAGE, "title").cut().tip_place(TipPlace::AboveWithin))
+				.test_support(),
+		)
+		.child(close_btn);
+
+	let pager = pdf_info.map(|(cur, total)| {
+		let on_prev = file.on_page.clone();
+		let on_next = file.on_page.clone();
+		let prev = Key::new(ctl(PAGE, "prev-page"), KeyKind::OnRaised)
+			.size(px(28.))
+			.justify_center()
+			.disabled(cur <= 1)
+			.tip("Previous page")
+			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(180).size(px(12.)).color(tokens.text.one))
+			.on_click(move |_, window, cx| on_prev(cur.saturating_sub(1), window, cx));
+		let next = Key::new(ctl(PAGE, "next-page"), KeyKind::OnRaised)
+			.size(px(28.))
+			.justify_center()
+			.disabled(cur >= total)
+			.tip("Next page")
+			.child(PixelIcon::new(PixelGlyph::Chevron).size(px(12.)).color(tokens.text.one))
+			.on_click(move |_, window, cx| on_next(cur + 1, window, cx));
+		h_flex()
+			.flex_none()
+			.items_center()
+			.gap(px(4.))
+			.child(prev)
+			.child(Words::new(format!("{cur} / {total}"), Role::Count, tokens.text.two).named(PAGE, "page-count"))
+			.child(next)
+	});
+
+	let enlarge_btn = file.on_enlarge.as_ref().filter(|_| can_enlarge).map(|cb| {
+		let on_enlarge = cb.clone();
+		Key::new(ctl(PAGE, "enlarge"), KeyKind::OnRaised)
+			.small()
+			.px(px(8.))
+			.gap(px(4.))
+			.child(Icon::new(IconName::Maximize).size(px(12.)).text_color(tokens.text.two))
+			.child(Words::new("Enlarge", Role::Key, tokens.text.one).named(PAGE, "enlarge"))
+			.on_click(move |_, window, cx| on_enlarge(window, cx))
+	});
+
+	let on_reveal = file.on_reveal.clone();
+	let browser = file_browser_name();
+	let reveal_btn = Key::new(ctl(PAGE, "reveal"), KeyKind::OnRaised)
+		.small()
+		.px(px(8.))
+		.child(Words::new(format!("Show in {browser}"), Role::Key, tokens.text.one).named(PAGE, "reveal"))
+		.on_click(move |_, window, cx| on_reveal(window, cx));
+
+	let controls = h_flex()
+		.w_full()
+		.flex_wrap()
+		.items_center()
+		.justify_between()
+		.gap(px(6.))
+		.children(pager)
+		.child(h_flex().flex_none().flex_wrap().items_center().gap(px(6.)).children(enlarge_btn).child(reveal_btn));
+
+	v_flex()
+		.id(reg("ow-file:header"))
+		.w_full()
+		.flex_none()
+		.px(px(12.))
+		.pt(px(12.))
+		.pb(px(10.))
+		.gap(px(8.))
+		.child(title_row)
+		.child(controls)
+		.test_support()
+		.into_any_element()
+}
+
+fn preview_body(
+	file: &RightFileData<'_>,
+	snap: &FileSnapshot,
+	space_color: Option<usize>,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	match &snap.preview {
+		None | Some(Read::Waiting { .. }) => div()
+			.w_full()
+			.py(px(36.))
+			.flex()
+			.justify_center()
+			.child(Words::new("Loading preview...", Role::Ui, cx.look().tokens.text.two).named(PAGE, "loading"))
+			.into_any_element(),
+		Some(Read::Failed(why)) => {
+			let retry_page = file.files_page.clone();
+			let tokens = &cx.look().tokens;
+			let retry = Key::new(ctl(PAGE, "retry"), KeyKind::OnRaised)
+				.small()
+				.px(px(12.))
+				.child(Words::new("Try again", Role::Key, tokens.text.one).named(PAGE, "retry"))
+				.on_click(move |_, _, cx| retry_page.update(cx, FilesPage::retry_preview));
+			well_box(cx)
+				.flex()
+				.flex_col()
+				.gap(px(10.))
+				.child(Words::new(why.clone(), Role::Ui, tokens.status.wrong).named(PAGE, "error").wraps())
+				.child(h_flex().child(retry))
+				.into_any_element()
+		}
+		Some(Read::Ready(FilePreviewData::Pdf { name, page_count, aspect })) => {
+			pdf_pages_stack(file, snap, (name.as_ref(), *page_count, *aspect), space_color, window, cx)
+		}
+		Some(Read::Ready(FilePreviewData::Markdown { text, .. })) => {
+			markdown_card(file.files_page, text.clone(), snap.md_raw, snap.md_view.clone(), window, cx)
+		}
+		Some(Read::Ready(FilePreviewData::Text { text, .. })) => text_card(file.files_page, text.clone(), cx),
+		Some(Read::Ready(FilePreviewData::Image { bytes, .. })) => image_card(bytes, cx),
+		Some(Read::Ready(FilePreviewData::Binary { reason, .. })) => well_box(cx)
+			.id(reg("ow-file:binary"))
+			.child(Words::new(reason.clone(), Role::Body, cx.look().tokens.text.two).named(PAGE, "binary").wraps())
+			.test_support()
+			.into_any_element(),
+	}
+}
+
+fn pdf_pages_stack(
+	file: &RightFileData<'_>,
+	snap: &FileSnapshot,
+	(name, page_count, aspect): (&str, usize, f32),
+	space_color: Option<usize>,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let total = page_count.max(1);
+	let cur = file.page.clamp(1, total);
+	let mut shown: BTreeSet<usize> = BTreeSet::new();
+	shown.insert(cur);
+	for &(p, _) in &snap.pdf_pages {
+		if p >= 1 && p <= total {
+			shown.insert(p);
+		}
+	}
+	if let Some(hovered) = file.hovered_citation_page
+		&& hovered >= 1
+		&& hovered <= total
+	{
+		shown.insert(hovered);
+	}
+
+	let is_slides = aspect > 1.05;
+	let cards: Vec<AnyElement> = shown
+		.into_iter()
+		.map(|page_num| {
+			let bytes = snap.pdf_pages.iter().find(|(p, _)| *p == page_num).map(|(_, b)| b);
+			let err = (page_num == cur).then_some(snap.pdf_error.as_deref()).flatten();
+			let tethered = file.hovered_citation_page == Some(page_num);
+			warm_paper_page_card(
+				(name, page_num, is_slides, aspect),
+				(bytes, err, page_num == cur, tethered),
+				space_color,
+				&file.on_page,
+				window,
+				cx,
+			)
+		})
+		.collect();
+
+	v_flex().id(reg("ow-file:pdf")).w_full().gap(px(10.)).children(cards).test_support().into_any_element()
+}
+
+fn warm_paper_page_card(
+	(name, page_num, is_slides, aspect): (&str, usize, bool, f32),
+	(bytes, pdf_error, is_current, tethered): (Option<&Arc<[u8]>>, Option<&str>, bool, bool),
+	space_color: Option<usize>,
+	on_page: &OnPageChange,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let hover_mv = cx.look().moves.hover.enter;
+	let tether_t = window.with_element_namespace(format!("ow-file-tether:{page_num}"), |window| {
+		motion::to("tether", if tethered { 1. } else { 0. }, hover_mv, Travel::Tone, window, cx)
+	});
+	let picture = bytes.and_then(|raw| inked_image(raw, true, cx));
+	let tokens = &cx.look().tokens;
+	let (paper_bg, strip_bg, paper_ink, paper_muted) = if tokens.is_light {
+		(hex(0xf3f1ea), hex(0xe6e3d8), hex(0x24231f), hex(0x525048))
+	} else {
+		(hex(0xe8e4da), hex(0xdcd7cb), hex(0x1e1d1a), hex(0x4c4a43))
+	};
+	let accent = space_color.map_or(tokens.surface.highlight, |i| tokens.spaces[i % tokens.spaces.len()].fill);
+	let head_bg = strip_bg.blend(accent.opacity(0.32 * tether_t));
+	let label = if is_slides { format!("Slide {page_num}") } else { format!("Page {page_num}") };
+	let radius = tokens.radius.row;
+
+	let head_bar = h_flex()
+		.id(reg(&format!("ow-file:page-head-{page_num}")))
+		.w_full()
+		.h(px(28.))
+		.px(px(10.))
+		.rounded_t(radius)
+		.bg(head_bg)
+		.items_center()
+		.justify_between()
+		.child(Words::new(label, Role::Count, paper_ink).named(PAGE, &format!("page-label-{page_num}")))
+		.test_support();
+
+	let body: AnyElement = if let Some(picture) = picture {
+		let natural = picture.size(0);
+		let page_aspect = if natural.width.0 > 0 && natural.height.0 > 0 {
+			(natural.width.0 as f32 / natural.height.0 as f32).clamp(0.4, 2.5)
+		} else {
+			aspect.clamp(0.4, 2.5)
+		};
+		div()
+			.id(reg(&format!("ow-file:pdf-page-{page_num}")))
+			.w_full()
+			.aspect_ratio(page_aspect)
+			.overflow_hidden()
+			.rounded_b(radius)
+			.child(img(ImageSource::Render(picture)).size_full())
+			.test_support()
+			.into_any_element()
+	} else if let Some(err) = pdf_error {
+		div()
+			.w_full()
+			.p(px(14.))
+			.child(Words::new(err.to_owned(), Role::Ui, tokens.status.wrong).named(PAGE, "pdf-error").wraps())
+			.into_any_element()
+	} else {
+		div()
+			.w_full()
+			.px(px(14.))
+			.py(px(20.))
+			.flex()
+			.justify_center()
+			.child(Words::new(format!("{name}, page {page_num}"), Role::Ui, paper_muted).named(PAGE, &format!("pdf-wait-{page_num}")).wraps())
+			.into_any_element()
+	};
+
+	let card = v_flex()
+		.w_full()
+		.rounded(radius)
+		.bg(paper_bg)
+		.overflow_hidden()
+		.child(head_bar)
+		.child(body);
+
+	if !is_current {
+		let pick = on_page.clone();
+		Key::new(ctl(PAGE, &format!("jump-page-{page_num}")), KeyKind::Flat)
+			.w_full()
+			.p(px(0.))
+			.corner(radius)
+			.aria_label(format!("Open page {page_num}"))
+			.child(card)
+			.on_click(move |_, window, cx| pick(page_num, window, cx))
+			.into_any_element()
+	} else {
+		card.into_any_element()
+	}
+}
+
+fn image_card(bytes: &Arc<[u8]>, cx: &mut App) -> AnyElement {
+	let picture = inked_image(bytes, true, cx);
+	let tokens = &cx.look().tokens;
+	let content: AnyElement = match picture {
+		Some(picture) => img(ImageSource::Render(picture)).max_w(px(320.)).max_h(px(440.)).rounded(tokens.radius.row).into_any_element(),
+		None => Words::new("Couldn't decode this image.", Role::Ui, tokens.text.two).named(PAGE, "img-err").into_any_element(),
+	};
+	div()
+		.id(reg("ow-file:image"))
+		.w_full()
+		.flex()
+		.justify_center()
+		.p(px(12.))
+		.rounded(tokens.radius.raised)
+		.bg(tokens.surface.well)
+		.child(content)
+		.test_support()
+		.into_any_element()
+}
+
+fn well_box(cx: &App) -> gpui_kit::Div {
+	let tokens = &cx.look().tokens;
+	div().w_full().p(px(14.)).rounded(tokens.radius.raised).bg(tokens.surface.well)
+}
+
+fn copy_text_button(files_page: &Entity<FilesPage>, copy_src: SharedString, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	let p_copy = files_page.clone();
+	Key::new(ctl(PAGE, "copy-text"), KeyKind::OnRaised)
+		.small()
+		.px(px(10.))
+		.child(Words::new("Copy text", Role::Key, tokens.text.one).named(PAGE, "copy-text"))
+		.on_click(move |_, _, cx| {
+			let frame = p_copy.read(cx).frame.clone();
+			copy_with_notice(&frame, copy_src.to_string(), "Copied text", cx);
+		})
+}
+
+fn markdown_card(
+	files_page: &Entity<FilesPage>,
+	text: SharedString,
+	md_raw: bool,
+	md_view: Option<Entity<TeacherText>>,
+	window: &mut Window,
+	cx: &mut App,
+) -> AnyElement {
+	let p_mode = files_page.clone();
+	let toggle = segmented(
+		"ow-file-md-mode",
+		PAGE,
+		vec![ChoiceOption { id: "md-rendered".into(), label: "Preview".into() }, ChoiceOption { id: "md-raw".into(), label: "Raw".into() }],
+		usize::from(md_raw),
+		Rc::new(move |idx, _, cx| p_mode.update(cx, |p, cx| p.set_preview_md_raw(idx == 1, cx))),
+		window,
+		cx,
+	);
+	let copy_btn = copy_text_button(files_page, text.clone(), cx);
+	let body: AnyElement = if !md_raw
+		&& let Some(view) = md_view
+	{
+		well_box(cx).child(view).into_any_element()
+	} else {
+		well_box(cx)
+			.child(Words::new(text, Role::Code, cx.look().tokens.text.one).named(PAGE, "raw-text").wraps())
+			.into_any_element()
+	};
+	v_flex()
+		.id(reg("ow-file:markdown"))
+		.w_full()
+		.gap(px(10.))
+		.child(h_flex().w_full().flex_wrap().items_center().justify_between().gap(px(8.)).child(toggle).child(copy_btn))
+		.child(body)
+		.test_support()
+		.into_any_element()
+}
+
+fn text_card(files_page: &Entity<FilesPage>, text: SharedString, cx: &App) -> AnyElement {
+	let copy_btn = copy_text_button(files_page, text.clone(), cx);
+	v_flex()
+		.id(reg("ow-file:text"))
+		.w_full()
+		.gap(px(10.))
+		.child(h_flex().w_full().justify_end().child(copy_btn))
+		.child(well_box(cx).child(Words::new(text, Role::Code, cx.look().tokens.text.one).named(PAGE, "text-body").wraps()))
+		.test_support()
+		.into_any_element()
+}

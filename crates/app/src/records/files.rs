@@ -124,8 +124,8 @@ pub(crate) struct SpaceTreeData {
 /// Inline preview data returned by `tree_file_preview`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum FilePreviewData {
-	Markdown { name: SharedString, text: String },
-	Text { name: SharedString, text: String },
+	Markdown { name: SharedString, text: SharedString },
+	Text { name: SharedString, text: SharedString },
 	Pdf { name: SharedString, page_count: usize, aspect: f32 },
 	Image { name: SharedString, bytes: Arc<[u8]> },
 	Binary { name: SharedString, reason: SharedString },
@@ -211,8 +211,8 @@ fn parse_tree_node(json: &Json) -> Option<TreeNode> {
 pub(crate) fn parse_file_preview(json: &Json) -> FilePreviewData {
 	let name = json["name"].shared();
 	match json["kind"].as_str().unwrap_or("binary") {
-		"markdown" => FilePreviewData::Markdown { name, text: json["text"].str_or_empty().to_owned() },
-		"text" => FilePreviewData::Text { name, text: json["text"].str_or_empty().to_owned() },
+		"markdown" => FilePreviewData::Markdown { name, text: json["text"].shared() },
+		"text" => FilePreviewData::Text { name, text: json["text"].shared() },
 		"pdf" => FilePreviewData::Pdf {
 			name,
 			page_count: json["pageCount"].as_f64().unwrap_or(1.0).max(1.0) as usize,

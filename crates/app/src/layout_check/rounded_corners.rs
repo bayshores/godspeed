@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{Bounds, Pixels, px, size};
 use gs_base::clock;
 use gs_core::session::turn_cause::TurnCause;
@@ -81,7 +81,7 @@ fn space_sheets_have_crisp_rounded_corners_in_dark_and_paper() {
 			apply_paper(&mut cx, window);
 		}
 		let picture = headless::picture(&mut cx, window, tag);
-		let (page_bg, accent, sheet_bounds, featured_bounds, toast_band) = cx
+		let (page_bg, accent, sheet_bounds, deadlines_bounds, made_bounds, toast_band) = cx
 			.update_window(window, |_, window, cx| {
 				let tokens = &cx.look().tokens;
 				let accent = headless::pixel_of(tokens.sheet_lip_for(Some(2)));
@@ -92,28 +92,34 @@ fn space_sheets_have_crisp_rounded_corners_in_dark_and_paper() {
 					headless::pixel_of(tokens.surface.page),
 					accent,
 					window.find(reg("progress:sheet")).bounds(),
-					window.try_find(ctl("progress", "featured-deadline")).map(|el| el.bounds()),
+					window.try_find(reg("progress:deadlines-card")).map(|el| el.bounds()),
+					window.try_find(reg("progress:made")).map(|el| el.bounds()),
 					toast_band,
 				)
 			})
 			.unwrap();
 
 		assert_corners_clean(&picture, sheet_bounds, page_bg, &format!("{tag} middle sheet"));
-		if let Some(featured) = featured_bounds {
-			assert_corners_clean(&picture, featured, page_bg, &format!("{tag} featured deadline card"));
-			if !paper {
-				let mid_x = featured.left() + featured.size.width * 0.65;
-				let strip_px = sample_pixel(&picture, mid_x, featured.bottom() - px(1.));
-				assert!(
-					max_channel_diff(strip_px, accent) <= 18,
-					"{tag} featured card lost its inset bottom accent bar: got={:?}, expected={:?}",
-					strip_px.0,
-					accent.0,
-				);
-			} else {
-				assert_no_accent_along_bottom(&picture, featured, accent, None, &format!("{tag} Paper featured card"));
-				assert_no_accent_along_bottom(&picture, sheet_bounds, accent, toast_band, &format!("{tag} Paper middle sheet"));
+		if !paper {
+			let mid_x = sheet_bounds.left() + sheet_bounds.size.width * 0.25;
+			let strip_px = sample_pixel(&picture, mid_x, sheet_bounds.bottom() - px(1.));
+			assert!(
+				max_channel_diff(strip_px, accent) <= 18,
+				"{tag} middle sheet lost its inset bottom accent bar: got={:?}, expected={:?}",
+				strip_px.0,
+				accent.0,
+			);
+		} else {
+			assert_no_accent_along_bottom(&picture, sheet_bounds, accent, toast_band, &format!("{tag} Paper middle sheet"));
+		}
+		if let Some(deadlines) = deadlines_bounds {
+			assert_corners_clean(&picture, deadlines, page_bg, &format!("{tag} Deadlines card"));
+			if paper {
+				assert_no_accent_along_bottom(&picture, deadlines, accent, None, &format!("{tag} Paper Deadlines card"));
 			}
+		}
+		if let Some(made) = made_bounds {
+			assert_corners_clean(&picture, made, page_bg, &format!("{tag} Made card"));
 		}
 	}
 }
@@ -131,24 +137,29 @@ fn home_cards_and_ticked_done_card_have_crisp_rounded_corners_in_dark_and_paper(
 			apply_paper(&mut cx, window);
 		}
 		let picture = headless::picture(&mut cx, window, tag);
-		let (page_bg, viewport_h, sheet_card, featured_card, gap_card) = cx
+		let (page_bg, viewport_h, sheet_card, deadlines_card, gap_card) = cx
 			.update_window(window, |_, window, cx| {
 				let bg = headless::pixel_of(cx.look().tokens.surface.page);
 				let vh = window.viewport_size().height;
-				let sheet = window.find(reg("home:sheet")).bounds();
-				let featured = window.try_find(ctl("home", "featured-deadline")).map(|el| el.bounds());
+				let sheet = window
+					.elements()
+					.into_iter()
+					.find(|el| el.path().last().is_some_and(|id| super::rules::is_region(id, "reg:home:sheet")))
+					.expect("reg:home:sheet missing")
+					.bounds();
+				let deadlines = window.try_find(reg("home:deadlines")).map(|el| el.bounds());
 				let gap = window.try_find(reg("home:teacher-gap")).map(|el| el.bounds());
-				(bg, vh, sheet, featured, gap)
+				(bg, vh, sheet, deadlines, gap)
 			})
 			.unwrap();
 		if sheet_card.top() >= px(0.) && sheet_card.bottom() <= viewport_h {
 			assert_corners_clean(&picture, sheet_card, page_bg, &format!("{tag} middle sheet"));
 		}
-		if let Some(featured) = featured_card
-			&& featured.top() >= px(0.)
-			&& featured.bottom() <= viewport_h
+		if let Some(deadlines) = deadlines_card
+			&& deadlines.top() >= px(0.)
+			&& deadlines.bottom() <= viewport_h
 		{
-			assert_corners_clean(&picture, featured, page_bg, &format!("{tag} featured deadline card"));
+			assert_corners_clean(&picture, deadlines, page_bg, &format!("{tag} Deadlines card"));
 		}
 		if let Some(gap) = gap_card
 			&& gap.top() >= px(0.)
@@ -164,8 +175,21 @@ fn lesson_figure_and_desk_slip_have_crisp_rounded_corners() {
 	let now_ms = clock::now_ms();
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::SavedLesson(lesson_fixture::CHAT_ID.into()));
 	lesson_views::prepare(lesson_views::LessonShows::Arrival, &mut cx, window, &frame);
-	// Toggle "As printed" so the figure renders white paper inside the dark Graphite well.
+	// Toggle "As printed" so the figure renders white paper inside the dark Graphite well,
+	// then scroll the reading column so the entire figure sits clear of the bottom composer & fades.
 	click_and_settle(&mut cx, window, ctl("lesson", "as-printed"));
+	cx.update_window(window, |_, window, cx| {
+		let scroll_b = window.find(reg("scroll:lesson:column")).bounds();
+		let fig_b = window.find(reg("lesson:figure-image")).bounds();
+		let page = frame.read(cx).lesson().clone();
+		let scroll = page.read(cx).column.clone();
+		let cur_y = f32::from(scroll.offset().y);
+		let desired_y = cur_y - (f32::from(fig_b.bottom()) - (f32::from(scroll_b.bottom()) - 40.)).max(0.);
+		scroll.set_offset(gpui_kit::point(px(0.), px(desired_y)));
+		window.render_frame(cx);
+		window.render_frame(cx);
+	})
+	.unwrap();
 	let printed_pic = headless::picture(&mut cx, window, "corners-lesson-printed-figure-1500");
 	let (well_bg, figure_bounds) = cx
 		.update_window(window, |_, window, cx| {

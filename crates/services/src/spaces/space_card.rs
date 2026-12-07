@@ -56,15 +56,14 @@ fn normalized_path(path: &Path) -> PathBuf {
 	std::fs::canonicalize(path).map(fsx::without_long_prefix).unwrap_or_else(|_| resolve(path))
 }
 
-/// Returns the space file that `path` points to, checking lexical paths first (zero syscalls) and
-/// only canonicalizing candidates whose file name matches `target_real.file_name()` so unrelated
-/// files in a linked Google Drive folder are never touched on disk.
-pub(crate) fn space_file_for_path(app: &App, space_id: &str, path: &Path) -> Option<SpaceFileMatch> {
-	let record = app.stores.spaces.get_space(space_id)?;
+/// Matches `path` against each file's derived path in `record`, checking lexical paths first
+/// (zero syscalls) and only canonicalizing candidates whose file name matches `target_real` so
+/// unrelated files in a linked Google Drive folder are never touched on disk.
+fn match_file_paths(record: &Json, path: &Path, path_of: impl Fn(&Json) -> Option<String>) -> Option<SpaceFileMatch> {
 	let target_resolved = resolve(path);
 	let mut candidates: Vec<(&Json, PathBuf)> = Vec::new();
 	for file in record["files"].items() {
-		let Some(candidate) = space_file_path(app, &record, file) else { continue };
+		let Some(candidate) = path_of(file) else { continue };
 		let candidate_path = PathBuf::from(candidate);
 		if resolve(&candidate_path) == target_resolved {
 			return Some(SpaceFileMatch { id: file["id"].str_or_empty().to_owned(), name: file["name"].str_or_empty().to_owned() });
@@ -83,6 +82,14 @@ pub(crate) fn space_file_for_path(app: &App, space_id: &str, path: &Path) -> Opt
 		}
 	}
 	None
+}
+
+/// Returns the space file that `path` points to, checking direct file paths first and then
+/// readable paths (such as generated recording transcripts).
+pub(crate) fn space_file_for_path(app: &App, space_id: &str, path: &Path) -> Option<SpaceFileMatch> {
+	let record = app.stores.spaces.get_space(space_id)?;
+	match_file_paths(&record, path, |file| space_file_path(app, &record, file))
+		.or_else(|| match_file_paths(&record, path, |file| readable_path(app, &record, file)))
 }
 
 /// The card's data for a space as it stands now. A recording is listed by its transcript

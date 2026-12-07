@@ -4,7 +4,7 @@
 
 use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate};
 
-gpui_kit::actions!(godspeed, [OpenSettings, SearchLessons, GoToGraph, Study, ToggleFileTree, RenameLesson, ToggleThinking, Find, ShowShortcuts, Back, Forward, Dismiss]);
+gpui_kit::actions!(godspeed, [OpenSettings, SearchLessons, GoToGraph, Study, ToggleFileTree, ToggleRightColumn, RenameLesson, ToggleThinking, Find, ShowShortcuts, Back, Forward, Dismiss]);
 
 /// The frame's key context, where every key of the list is bound.
 pub(crate) const FRAME: &str = "Frame";
@@ -72,12 +72,13 @@ const fn mac_menu(id: &'static str, label: &'static str, key: &'static str, acti
 	KeyAction { id, label, scope: Scope::Global, key, fires: Some(action), mac_only: true }
 }
 
-pub(crate) static ACTIONS: [KeyAction; 19] = [
+pub(crate) static ACTIONS: [KeyAction; 20] = [
 	fires("open-settings", "Open Settings", Scope::Global, "mod+,", || Box::new(OpenSettings)),
 	fires("sessions-search", "Search sessions", Scope::Global, "mod+shift+f", || Box::new(SearchLessons)),
 	fires("jump-graph", "Go to Graph", Scope::Global, "mod+g", || Box::new(GoToGraph)),
 	fires("new-session", "Study", Scope::Global, "mod+n", || Box::new(Study)),
 	fires("toggle-file-tree", "Show or hide File Tree", Scope::Global, "mod+b", || Box::new(ToggleFileTree)),
+	fires("toggle-right-column", "Show or hide right column", Scope::Global, "mod+alt+b", || Box::new(ToggleRightColumn)),
 	fires("rename-session", "Rename lesson", Scope::Chat, "f2", || Box::new(RenameLesson)),
 	fires("toggle-user-thinking", "Show or hide all your thinking", Scope::Chat, "mod+t", || Box::new(ToggleThinking)),
 	fires("find", "Find", Scope::Global, "mod+f", || Box::new(Find)),
@@ -128,6 +129,7 @@ mod tests {
 		assert_eq!(ids.len(), ACTIONS.len());
 		let keys = |id| action(id).map(KeyAction::gpui_keys);
 		assert_eq!(keys("sessions-search").as_deref(), Some("secondary-shift-f"));
+		assert_eq!(keys("toggle-right-column").as_deref(), Some("secondary-alt-b"));
 		assert_eq!(keys("shortcuts").as_deref(), Some("?"));
 	}
 }

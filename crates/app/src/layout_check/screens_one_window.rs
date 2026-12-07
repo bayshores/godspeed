@@ -30,7 +30,7 @@ use crate::sound::SoundSettings;
 
 pub(super) const PROB: &str = "spc_prob";
 const SPAN: &str = "spc_span";
-const OS: &str = "spc_os";
+pub(super) const OS: &str = "spc_os";
 
 pub(super) fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: ElementId) -> bool {
 	cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap()
@@ -68,7 +68,7 @@ fn lesson_json(id: &str, title: &str, now: i64, days: &[i64], outcomes: &[&str],
 		fields.insert("step", json!({ "done": done, "total": total }));
 	}
 	if let (Some(next), Some(fields)) = (stop_next, obj.as_obj_mut()) {
-		fields.insert("stopNext", next);
+		fields.insert("stop", json!({ "next": next }));
 	}
 	obj
 }
@@ -126,7 +126,8 @@ fn prob_progress_fixture(now: i64, due_reviews: usize) -> SpaceProgress {
 			lesson_json("chat_cond", "Conditional probability and trees", now, &[1, 1, 1, 1], &["right", "right", "hinted", "right"], None, None),
 			lesson_json("chat_ind", "Independence vs disjoint events", now, &[2, 2, 2, 2], &["right", "right", "wrong", "right"], None, None),
 			lesson_json("chat_var", "Variance of sums of random variables", now, &[4, 4, 4], &["right", "hinted", "right"], None, None),
-			lesson_json("chat_count", "Counting and binomial coefficients", now, &[6, 6, 6, 6], &["right", "right", "right", "hinted"], None, None)
+			lesson_json("chat_count", "Counting and binomial coefficients", now, &[6, 6, 6, 6], &["right", "right", "right", "hinted"], None, None),
+			lesson_json("chat_expect", "Expectation and linearity", now, &[8, 8, 8], &["right", "right", "wrong"], None, None)
 		]
 	});
 	let prob_record = json!({
@@ -145,7 +146,7 @@ fn prob_progress_fixture(now: i64, due_reviews: usize) -> SpaceProgress {
 	let prob_files = vec![
 		parse_space_file(&file_json("f_l1", "Lecture 04: Conditional Probability and Bayes' Rule.pdf", "lecture", true, now)),
 		parse_space_file(&file_json("f_l2", "Lecture 03: Independence and Counting.pdf", "lecture", false, now)),
-		parse_space_file(&file_json("f_a1", "Problem Set 5: Random Variables.pdf", "assignment", true, now)),
+		parse_space_file(&file_json("f_a1", "Problem Set 5: Random Variables.pdf", "assignment", false, now)),
 		parse_space_file(&file_json("f_a2", "Problem Set 4: Bayes and Trees.pdf", "assignment", false, now)),
 		parse_space_file(&file_json("f_n1", "Midterm 2 Study Notes.md", "notes", false, now)),
 		parse_space_file(&file_json("f_r1", "Syllabus Spring 2026.pdf", "other", false, now)),
@@ -264,6 +265,7 @@ pub(super) fn one_window_snapshot(now: i64, due_reviews: usize, include_gap: boo
 		LessonSummary { id: "chat_vm".into(), title: "Virtual memory and multi-level page tables".into(), space_id: Some(OS.into()), updated_at: iso(now - 2 * DAY_MS - HOUR_MS).into() },
 		LessonSummary { id: "chat_var".into(), title: "Variance of sums of random variables".into(), space_id: Some(PROB.into()), updated_at: iso(now - 4 * DAY_MS).into() },
 		LessonSummary { id: "chat_count".into(), title: "Counting and binomial coefficients".into(), space_id: Some(PROB.into()), updated_at: iso(now - 6 * DAY_MS).into() },
+		LessonSummary { id: "chat_expect".into(), title: "Expectation and linearity".into(), space_id: Some(PROB.into()), updated_at: iso(now - 8 * DAY_MS).into() },
 		LessonSummary { id: "chat_pret1".into(), title: "Regular preterite endings".into(), space_id: Some(SPAN.into()), updated_at: iso(now - DAY_MS - HOUR_MS).into() },
 		LessonSummary { id: "chat_ser".into(), title: "Ser and estar in conversation".into(), space_id: Some(SPAN.into()), updated_at: iso(now - 3 * DAY_MS).into() },
 		LessonSummary { id: "chat_pres".into(), title: "Present tense stem changers".into(), space_id: Some(SPAN.into()), updated_at: iso(now - 5 * DAY_MS).into() },
@@ -336,12 +338,12 @@ pub(super) fn one_window_phase_1_screens_zoom_and_motion_pass_and_capture_shots(
 fn assert_deadline_top_aligns_with_sheet(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
 	let (sheet_top, dl_top) = cx
 		.update_window(window, |_, window, _| {
-			(f32::from(window.find(reg("progress:sheet")).bounds().top()), f32::from(window.find(ctl("progress", "featured-deadline")).bounds().top()))
+			(f32::from(window.find(reg("progress:sheet")).bounds().top()), f32::from(window.find(reg("progress:deadlines-card")).bounds().top()))
 		})
 		.unwrap();
 	assert!(
 		(sheet_top - dl_top).abs() <= 1.0,
-		"{label}: with no teacher question, featured deadline top ({dl_top}) must align with middle sheet top ({sheet_top})"
+		"{label}: with no teacher question, Deadlines card top ({dl_top}) must align with middle sheet top ({sheet_top})"
 	);
 }
 
@@ -359,7 +361,14 @@ fn check_space_screens(now: i64) {
 			prob_place.clone(),
 			|cx, window, _| {
 				assert!(!shows(cx, window, ctl("progress", "quick-check")), "Quick check must hide when due_reviews == 0");
-				assert!(shows(cx, window, ctl("progress", "all-sessions")), "All N sessions button must show");
+				if dims.0 >= crate::kit::one_window::THREE_COL_AT || dims.0 < crate::kit::one_window::TWO_COL_AT {
+					assert!(shows(cx, window, ctl("progress", "all-sessions")), "All N chats button must show");
+				}
+				if dims.0 >= crate::kit::one_window::TWO_COL_AT {
+					assert!(shows(cx, window, ctl("head", "right-col")), "Right column toggle must show at >= 960 pt");
+				} else {
+					assert!(!shows(cx, window, ctl("head", "right-col")), "Right column toggle must hide below 960 pt");
+				}
 				assert!(!shows(cx, window, reg("gap-notice")), "Floating corner gap card must not render on Space");
 				if dims.0 >= crate::kit::one_window::THREE_COL_AT {
 					assert_deadline_top_aligns_with_sheet(cx, window, "space-rest");
@@ -389,7 +398,7 @@ fn check_space_screens(now: i64) {
 		Some("ow-02-space-quick-check-1440"),
 	);
 
-	// 3. Space with Files filter open (⌘F) + live filtering.
+	// 3. Space with Find chats focused (⌘F) + live filtering.
 	check_and_capture(
 		"space-files-filter",
 		(1440., 900.),
@@ -398,7 +407,7 @@ fn check_space_screens(now: i64) {
 		prob_place.clone(),
 		|cx, window, _| {
 			click_and_settle(cx, window, ctl("head", "find"));
-			assert!(shows(cx, window, reg("ow-files:filter")), "Files inline filter did not open on Find");
+			assert!(shows(cx, window, reg("ow-files:chat-filter")), "Chats inline filter missing on Find");
 			cx.update_window(window, |_, window, cx| {
 				window.input("Bayes", cx);
 				window.render_frame(cx);
@@ -422,7 +431,7 @@ fn check_space_screens(now: i64) {
 		Some("ow-04-space-teacher-asks-1440"),
 	);
 
-	// 5. Space with no folder (Path centered, Add a folder in top bar, no Files ⌘B).
+	// 5. Space with no folder (full 3-col workspace with Chats + Add files, Add a folder in top bar).
 	for (dims, zoom, shot) in [
 		((1440., 900.), None, Some("ow-05-space-no-folder-1440")),
 		((1440., 900.), Some(1.18), Some("ow-05-space-no-folder-118zoom")),
@@ -436,7 +445,7 @@ fn check_space_screens(now: i64) {
 			span_place.clone(),
 			|cx, window, _| {
 				assert!(shows(cx, window, ctl("head", "add-folder")), "Top bar must show Add a folder when space has no folder");
-				assert!(!shows(cx, window, ctl("head", "file-tree")), "Files toggle must hide when space has no folder");
+				assert!(shows(cx, window, ctl("head", "file-tree")), "Left column toggle stays visible on folderless spaces");
 			},
 			shot,
 		);
@@ -502,10 +511,10 @@ fn check_space_menu_and_home_screens(now: i64) {
 			Place::Home,
 		);
 		settle(&mut cx, window);
-		assert!(shows(&mut cx, window, ctl("home", "all-sessions")), "Home All N sessions button missing when > 10 earlier sessions exist");
-		assert!(!shows(&mut cx, window, ctl("home", "session-chat_extra_2")), "12th session should start hidden on Home");
+		assert!(shows(&mut cx, window, ctl("home", "all-sessions")), "Home All N chats button missing when > 10 earlier chats exist");
+		assert!(!shows(&mut cx, window, ctl("home", "chat-chat_extra_2")), "12th chat should start hidden on Home");
 		click_and_settle(&mut cx, window, ctl("home", "all-sessions"));
-		assert!(shows(&mut cx, window, ctl("home", "session-chat_extra_2")), "Clicking Home All N sessions must redraw and reveal all sessions");
+		assert!(shows(&mut cx, window, ctl("home", "chat-chat_extra_2")), "Clicking Home All N chats must redraw and reveal all chats");
 	}
 
 	// 8. New learner (0 spaces) at 1440x900, 118% zoom, and 640x800.
@@ -525,10 +534,11 @@ fn check_space_menu_and_home_screens(now: i64) {
 			},
 			Place::Home,
 			|cx, window, _| {
-				assert!(shows(cx, window, ctl("home", "add-folder")), "Add a folder plate missing on New Learner");
+				assert!(shows(cx, window, "txt:home:new-welcome".into()), "Welcome line missing on New Learner");
+				assert!(shows(cx, window, ctl("nav", "add-space")), "Top-bar + missing on New Learner");
 				assert!(shows(cx, window, ctl("study", "model")), "Model picker missing on New Learner composer");
+				assert!(shows(cx, window, ctl("study", "ask")), "Unified Send key missing on New Learner composer");
 				assert!(!shows(cx, window, ctl("home", "space")), "Space picker must hide on New Learner");
-				assert!(!shows(cx, window, ctl("home", "ideas")), "Ideas button must hide on New Learner");
 			},
 			shot,
 		);
@@ -572,6 +582,18 @@ fn check_files_collapse_motion(now: i64) {
 		assert!((w_reopen - 296.).abs() < 2., "reopened Files column width was {w_reopen}, expected 296");
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "reopened Files column asked for frames at rest");
 		headless::picture(&mut cx, window, "ow-09-files-collapse-05-reopened");
+
+		// Right column toggle (ctl:head:right-col) glides smoothly to 0 and back to 368 pt.
+		let right_name = "reg:ow:progress:right";
+		let rw_open = region_w(&mut cx, window, right_name).expect("right column starts open");
+		assert!((rw_open - 368.).abs() < 2., "right column width at rest was {rw_open}, expected 368");
+		click_and_settle(&mut cx, window, ctl("head", "right-col"));
+		assert!(region_w(&mut cx, window, right_name).is_none(), "right column did not close on ctl:head:right-col");
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "closed right column asked for frames at rest");
+		click_and_settle(&mut cx, window, ctl("head", "right-col"));
+		let rw_reopen = region_w(&mut cx, window, right_name).expect("right column did not reopen");
+		assert!((rw_reopen - 368.).abs() < 2., "reopened right column width was {rw_reopen}, expected 368");
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "reopened right column asked for frames at rest");
 	}
 }
 

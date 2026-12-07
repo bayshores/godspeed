@@ -185,10 +185,15 @@ fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
 	check_stages(&mut cx, window, 110, 350, "files collapse", check_files_glide);
 	click(&mut cx, window, ctl("head", "file-tree"));
 	check_stages(&mut cx, window, 110, 350, "files reopen", check_files_glide);
+	click(&mut cx, window, ctl("head", "right-col"));
+	check_stages(&mut cx, window, 110, 350, "right column collapse", check_files_glide);
+	click(&mut cx, window, ctl("head", "right-col"));
+	check_stages(&mut cx, window, 110, 350, "right column reopen", check_files_glide);
 	click(&mut cx, window, ctl("head", "find"));
-	check_stages(&mut cx, window, 80, 350, "files filter open", check_drawn);
-	click(&mut cx, window, ctl("ow-files", "filter-clear"));
-	check_stages(&mut cx, window, 80, 350, "files filter close", check_drawn);
+	cx.update_window(window, |_, window, cx| window.input("Bayes", cx)).unwrap();
+	check_stages(&mut cx, window, 80, 350, "chats filter type", check_drawn);
+	click(&mut cx, window, ctl("ow-files", "chat-filter-clear"));
+	check_stages(&mut cx, window, 80, 350, "chats filter clear", check_drawn);
 	click_in_sight(&mut cx, window, ctl("progress", "all-sessions"));
 	check_stages(&mut cx, window, 100, 350, "earlier sessions expand", check_drawn);
 	// Sync files dialog checkbox exercises `moves.done.check`.
@@ -221,12 +226,32 @@ fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
 	check_stages(&mut cx, window, 60, 260, "sync checkbox done", |cx, w, label| check_overlay(cx, w, Some("reg:dialog:sync-files"), label));
 }
 
-/// Covers `lesson` (`wait`, `rise`, `sentence`, `verdict`, `lit_in`, `lit_held`, `lit_out`, `turn`).
+/// Covers `lesson` (`wait`, `rise`, `sentence`, `verdict`, `lit_in`, `lit_held`, `lit_out`, `turn`),
+/// plus right-column glide, switcher swap, and check-card `Answer` / `Skip` collapse.
 #[test]
 fn lesson_moves_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 	let lesson = load_arrival(&mut cx, &frame);
 	play_for(&mut cx, window, 400);
+	// Right-column collapse/reopen glide and Plan <-> Deadlines tab swap rest at 0 frames.
+	let check_col_glide = |cx: &mut HeadlessAppContext, w: AnyWindowHandle, label: &str| {
+		if label.ends_with("(end)") {
+			check_drawn(cx, w, label);
+			return;
+		}
+		let (found, viewport) = cx.update_window(w, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+		let breaches = [rules::inside_the_window(&found, viewport), rules::hollow_boxes(&found)].concat();
+		assert!(breaches.is_empty(), "{label}:\n{}", breaches.join("\n"));
+	};
+	click(&mut cx, window, ctl("head", "right-col"));
+	check_stages(&mut cx, window, 110, 350, "lesson right column collapse", check_col_glide);
+	click(&mut cx, window, ctl("head", "right-col"));
+	check_stages(&mut cx, window, 110, 350, "lesson right column reopen", check_col_glide);
+	click(&mut cx, window, ctl("ow-right", "tab-deadlines"));
+	check_stages(&mut cx, window, 110, 350, "lesson right tab deadlines", check_drawn);
+	click(&mut cx, window, ctl("ow-right", "tab-plan"));
+	check_stages(&mut cx, window, 110, 350, "lesson right tab plan", check_drawn);
+
 	let wrong = (choice_right() + 2) % 4;
 	cx.update(|cx| {
 		lesson.update(cx, |page, cx| {
@@ -235,7 +260,7 @@ fn lesson_moves_break_no_rule_and_rest_quietly() {
 		});
 	});
 	check_stages(&mut cx, window, 80, 300, "lesson pick turn", check_drawn);
-	click(&mut cx, window, ctl("lesson", "submit"));
+	click_in_sight(&mut cx, window, ctl("lesson", "answer"));
 	draw(&mut cx, window);
 	check_drawn(&mut cx, window, "lesson wait (start)");
 	play_for(&mut cx, window, 90);
@@ -253,6 +278,22 @@ fn lesson_moves_break_no_rule_and_rest_quietly() {
 	check_drawn(&mut cx, window, "lesson moves (end)");
 	let asked = frames_asked_at_rest(&mut cx, window);
 	assert_eq!(asked, 0, "lesson at rest after verdict and lit_out asked for {asked} frames");
+
+	// Skipping an active in-stream check glides cleanly and rests at 0 frames once the turn finishes.
+	let (mut cx_s, win_s, frame_s) = open(1500., |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
+	let lesson_s = load_arrival(&mut cx_s, &frame_s);
+	play_for(&mut cx_s, win_s, 400);
+	click_in_sight(&mut cx_s, win_s, ctl("lesson", "skip"));
+	draw(&mut cx_s, win_s);
+	check_drawn(&mut cx_s, win_s, "lesson check skip (start)");
+	step_draw(&mut cx_s, win_s, 110);
+	check_drawn(&mut cx_s, win_s, "lesson check skip (middle)");
+	cx_s.update(|cx| lesson_s.update(cx, |page, cx| page.set_fixture_work(None, Vec::new(), cx)));
+	step_draw(&mut cx_s, win_s, 300);
+	settle(&mut cx_s, win_s);
+	check_drawn(&mut cx_s, win_s, "lesson check skip (end)");
+	let asked = frames_asked_at_rest(&mut cx_s, win_s);
+	assert_eq!(asked, 0, "lesson check skip at rest still asked for {asked} frames");
 }
 
 /// Covers `pop` (app menu enter, travel and leave) and `dialog` (shortcuts card enter and leave).

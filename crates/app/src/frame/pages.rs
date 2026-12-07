@@ -7,7 +7,6 @@ use std::rc::Rc;
 use gpui_kit::{AnyElement, App, Context, ElementId, Entity, SharedString, Subscription, Window};
 
 use super::Frame;
-use crate::derive::lesson_dock::{DOCK_MIN_W, DOCK_WIDTH_KEY};
 use crate::kit::gone;
 use crate::look::compose::{DeadlineHead, Head};
 use crate::look::quiet::{self, DeadlineDetailModel, PluginTabModel, SettingsModel};
@@ -16,7 +15,7 @@ use crate::pages::ask::AskModel;
 use crate::pages::cheat_sheet::CheatSheetModel;
 use crate::pages::graph::GraphModel;
 use crate::pages::home::HomeModel;
-use crate::pages::lesson::LessonModel;
+use crate::pages::lesson::{CitationOpened, LessonModel};
 use crate::pages::progress::ProgressModel;
 use crate::pages::{Place, SpacePage};
 use crate::records::feed::FeedVersions;
@@ -50,16 +49,25 @@ impl Frame {
 	pub(super) fn observe_pages(&self, cx: &mut Context<Self>) -> Vec<Subscription> {
 		use crate::pages::SpacePage as Sp;
 		vec![
-			Self::observe_page(&self.home, |c| c.home += 1, |p| *p == Place::Home, cx),
-			Self::observe_page(&self.progress, |c| c.progress += 1, |p| matches!(p, Place::Space { page: Sp::Progress, .. }), cx),
-			Self::observe_page(&self.lesson, |c| c.lesson += 1, |p| matches!(p, Place::SavedLesson(_)), cx),
+			Self::observe_page(&self.home, |c| c.home += 1, |p| matches!(p, Place::Home | Place::SavedLesson(_)), cx),
+			Self::observe_page(&self.progress, |c| c.progress += 1, |p| matches!(p, Place::Space { page: Sp::Progress, .. } | Place::SavedLesson(_)), cx),
+			cx.observe(&self.lesson, |frame, _, cx| {
+				frame.changes.lesson += 1;
+				frame.sync_lesson_plan_right_column(cx);
+				if matches!(frame.place.shown(), Place::SavedLesson(_)) {
+					cx.notify();
+				}
+			}),
+			cx.subscribe(&self.lesson, |frame, _, event: &CitationOpened, cx| {
+				frame.open_right_file(event.workspace_key.clone(), event.file.file_id.clone(), event.file.page, event.file.opened_from_chat, cx);
+			}),
 			Self::observe_page(
 				&self.ask_page,
 				|c| c.ask += 1,
 				|p| matches!(p, Place::Home | Place::Space { page: Sp::Progress, .. }),
 				cx,
 			),
-			Self::observe_page(&self.files, |c| c.files += 1, |p| matches!(p, Place::Space { page: Sp::Progress, .. }), cx),
+			Self::observe_page(&self.files, |c| c.files += 1, |p| matches!(p, Place::Space { page: Sp::Progress, .. } | Place::SavedLesson(_)), cx),
 			cx.observe(&self.file_tree, |_, _, cx| cx.notify()),
 			Self::observe_page(&self.mock, |_| {}, |p| matches!(p, Place::Mock { .. }), cx),
 			Self::observe_page(&self.deadline_detail, |c| c.deadline_detail += 1, |p| matches!(p, Place::Deadline(_)), cx),
@@ -162,18 +170,9 @@ impl Frame {
 	fn page_renderer(&mut self, place: &Place, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
 		let (feed, changes) = (self.feed.read(cx), self.changes);
 		let fv = changes.feed;
-		let space_teacher = (fv.spaces, fv.teacher);
 		match place {
 			Place::Home => self.home_page(frame, cx),
-			Place::SavedLesson(_) => {
-				let (lesson, open) = (self.lesson.clone(), self.activity.is_open());
-				let space = self.lesson.read(cx).space().or(self.lesson_space_hint.as_ref()).cloned();
-				let dock_width = self.view_state.state().pane_width(DOCK_WIDTH_KEY, DOCK_MIN_W, 1200.);
-				let dock_key = dock_width.map(|w| w.round() as i32);
-				let frame_ref = frame.clone();
-				let model = self.models.lesson.of((space_teacher, fv.models, changes.lesson, space.clone(), open, dock_key), || LessonModel::new(feed.data(), space.as_ref(), frame_ref, lesson, open, dock_width));
-				Rc::new(move |room, window, cx| quiet::lesson(&model, room, window, cx))
-			}
+			Place::SavedLesson(id) => self.lesson_page(id, frame, cx),
 			Place::Mock { .. } => {
 				let (mock, frame_ref) = (self.mock.clone(), frame.clone());
 				Rc::new(move |room, window, cx| quiet::mock(&mock, &frame_ref, room, window, cx))
@@ -276,7 +275,7 @@ pub(super) struct Changes {
 
 type OverviewFeed = (u64, u64, u64, u64);
 type SpaceTeacherFeed = (u64, u64);
-type HomeExtraKey = (u64, u64, u64, u64, Option<SharedString>);
+type HomeExtraKey = (u64, u64, u64, u64, bool, bool);
 type ProgressExtraKey = (u64, u64, u64, u64, u64, u64, u64);
 type HomeKey = (OverviewFeed, u64, i64, u64, HomeExtraKey);
 type ProgressKey = (OverviewFeed, u64, i64, SharedString, ProgressExtraKey);
@@ -293,7 +292,7 @@ pub(super) struct Models {
 	spaces: CachedSpaces,
 	pub(super) home: Kept<HomeKey, HomeModel>,
 	pub(super) progress: Kept<ProgressKey, ProgressModel>,
-	lesson: Kept<LessonKey, LessonModel>,
+	pub(super) lesson: Kept<LessonKey, LessonModel>,
 	ask: Kept<AskKey, AskModel>,
 	deadline_detail: Kept<DeadlineDetailKey, DeadlineDetailModel>,
 	pub(super) cheat_sheet: Kept<CheatSheetKey, CheatSheetModel>,

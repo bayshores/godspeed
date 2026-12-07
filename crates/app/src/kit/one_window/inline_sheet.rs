@@ -103,13 +103,13 @@ pub(crate) fn inline_sheet_contents(spec: InlineSheetSpec<'_>, window: &mut Wind
 			.w_full()
 			.overflow_y_scroll()
 			.track_scroll(spec.scroll)
-			.px(px(28.))
-			.py(px(12.))
+			.px(px(24.))
+			.py(px(8.))
 			.child(body_el)
 			.test_support()
 			.into_any_element()
 	} else {
-		div().w_full().px(px(28.)).py(px(12.)).child(body_el).into_any_element()
+		div().w_full().px(px(24.)).py(px(8.)).child(body_el).into_any_element()
 	};
 
 	let col = v_flex()
@@ -197,11 +197,11 @@ fn sheet_header(
 		.flex_wrap()
 		.items_center()
 		.justify_between()
-		.gap(px(12.))
-		.px(px(28.))
-		.pt(px(22.))
-		.pb(px(10.))
-		.child(div().flex_1().min_w(px(160.)).child(Words::new(title.clone(), Role::Title, tokens.text.one).named(PAGE, "title").wraps()))
+		.gap(px(8.))
+		.px(px(24.))
+		.pt(px(14.))
+		.pb(px(6.))
+		.child(div().flex_1().min_w(px(140.)).child(Words::new(title.clone(), Role::Title, tokens.text.one).named(PAGE, "title").wraps()))
 		.child(
 			h_flex()
 				.flex_none()
@@ -255,7 +255,7 @@ fn ready_body(
 		sections.push(rules_disclosure(spec.model, &view.rules, window, cx));
 	}
 
-	v_flex().w_full().gap(px(16.)).children(sections).into_any_element()
+	v_flex().w_full().gap(px(12.)).children(sections).into_any_element()
 }
 
 /// Computes the fit zoom scale for a sheet version so 1 or 2 pages fit comfortably inside `inner_w`.

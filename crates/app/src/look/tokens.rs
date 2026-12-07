@@ -75,6 +75,13 @@ impl Tokens {
 		if self.is_light { self.surface.well } else { self.surface.selected }
 	}
 
+	/// Distinct elevated card surface nested inside a `surface.sheet` reading column (active check
+	/// cards and checkpoint cards), lifting cleanly off `#141414` on dark themes and `#d7d5cb` on
+	/// Paper light while keeping `surface.well` textareas recessed and `keys.on_raised` plates crisp.
+	pub(crate) fn in_sheet_card_fill(&self) -> Hsla {
+		if self.is_light { hex(0xe1dfd6) } else { mix_oklab(self.surface.selected, self.surface.sheet, 0.65) }
+	}
+
 	/// Text ink paired with solid status/danger fills (`status.right`, `status.soon`, `status.wrong`):
 	/// light `on_main` on Paper's darkened status tones, dark `on_space` on dark themes' bright ones.
 	pub(crate) fn on_status(&self) -> Hsla {

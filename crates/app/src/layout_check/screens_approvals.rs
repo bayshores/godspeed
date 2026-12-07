@@ -239,7 +239,7 @@ fn check_live_send_and_approval_steering() {
 		})
 		.unwrap();
 	settle(&mut env.cx, env.window);
-	click_in_sight(&mut env.cx, env.window, ctl("lesson", "ask"));
+	click_in_sight(&mut env.cx, env.window, ctl("lesson", "send"));
 	env.until("live Bash approval card to appear", |cx, frame| cx.update(|cx| frame.read(cx).lesson().read(cx).has_approval()));
 	assert!(env.cx.update_window(env.window, |_, window, _| window.try_find(reg("lesson:allow")).is_some()).unwrap());
 
@@ -328,6 +328,7 @@ fn check_live_turn_with_bg_helper(
 					],
 					approvals: Vec::new(),
 					jobs: vec![BackgroundJob { id: "job_pdf_1".into(), line: pdf_line.clone() }],
+					reading_file_id: None,
 				},
 				true,
 				cx,
@@ -368,7 +369,7 @@ fn check_idle_bg_helper_and_peek(
 			page.following = false;
 			page.column.scroll_to_top_of_item(1);
 			page.apply_work(
-				LiveWork { live: false, cause: None, steps: Vec::new(), approvals: Vec::new(), jobs: vec![BackgroundJob { id: "job_pdf_1".into(), line: pdf_line.clone() }] },
+				LiveWork { live: false, cause: None, steps: Vec::new(), approvals: Vec::new(), jobs: vec![BackgroundJob { id: "job_pdf_1".into(), line: pdf_line.clone() }], reading_file_id: None },
 				false,
 				cx,
 			);
@@ -413,7 +414,7 @@ fn check_idle_bg_approval(
 ) {
 	cx.update(|cx| {
 		page.update(cx, |page, cx| {
-			page.apply_work(LiveWork { live: false, cause: None, steps: Vec::new(), approvals: vec![lesson_fixture::approval_item()], jobs: Vec::new() }, false, cx);
+			page.apply_work(LiveWork { live: false, cause: None, steps: Vec::new(), approvals: vec![lesson_fixture::approval_item()], jobs: Vec::new(), reading_file_id: None }, false, cx);
 			cx.notify();
 		});
 	});

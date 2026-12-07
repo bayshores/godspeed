@@ -371,7 +371,8 @@ fn every_screen_in_the_list_is_named_once_and_covers_its_states() {
 			let space_id = gpui_kit::SharedString::from(space);
 			let start = crate::records::lesson_start::LessonStartState::default();
 			let ask_model = std::rc::Rc::new(crate::pages::ask::AskModel::new(feed, frame.read(cx).ask_page().clone(), Some(&space_id), &start, cx));
-			let model = crate::pages::progress::ProgressModel::new(feed, &space_id, now_ms, (frame.clone(), progress, files), (ask_model, None), None, cx);
+			let view = frame.read(cx).view_state();
+			let model = crate::pages::progress::ProgressModel::new((feed, view), &space_id, now_ms, (frame.clone(), progress, files), (ask_model, None), None, cx);
 			model.shown.ready().map(|shown| now_screen_name(&shown.now))
 		});
 		assert_eq!(got, Some(wanted), "Progress screen {wanted} produced {got:?}");

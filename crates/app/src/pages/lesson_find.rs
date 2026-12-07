@@ -52,7 +52,7 @@ impl LessonPage {
 		let Some(id) = &self.reveal.id else { return };
 		// The unculled column has one child per block, less the answer still held in Your turn.
 		// Defer the scroll to `reading_column` so culled >24-block lessons render unculled on that
-		// frame and `scroll_to_top_of_item(at)` always matches `visible_indices` 1:1.
+		// frame and `scroll_to_top_of_item(at)` always matches the rendered block order 1:1.
 		let in_turn = self.in_turn_id();
 		let mut shown = self.blocks.iter().filter(|block| !matches!(block, Block::Answered(done) if Some(&done.tool_call_id) == in_turn));
 		let Some(at) = shown.position(|block| matches!(block, Block::Answered(done) if &done.tool_call_id == id)) else { return };

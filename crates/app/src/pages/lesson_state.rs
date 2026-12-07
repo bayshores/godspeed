@@ -1,151 +1,205 @@
-//! Your turn's writing row in each state of the lesson: its placeholder, its keys and which one is
-//! bright, what Enter presses, whether files can be attached, and whether the stuck keys can be
-//! pressed. Pure.
+//! Chat-first lesson composer state, single-bright-key derivation (`BrightKey`), and right-column
+//! plan snapshot types. Pure.
 
-/// What waits in Your turn, as the box sees it.
+use gpui_kit::SharedString;
+
+use crate::derive::lesson::Verdict;
+use crate::records::lesson::StepJump;
+use crate::records::lesson_items::AnsweredRecord;
+use crate::records::lesson_sheets::ProblemListItem;
+use crate::view_state::OpenRightFile;
+use crate::writing::TypedMath;
+
+/// The answer the learner sent to a waiting question, kept until the next record reload lands.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum BoxTurn {
-	/// Answer control above the box (choices, code editor, or From earlier review).
-	/// `picked`: a choice or code is ready. `own_answer`: `ask_user_question` whose box text
-	/// submits as `other` when nothing is picked. `review`: app-posed From earlier question that
-	/// grades locally without waking the teacher.
-	Choice { picked: bool, own_answer: bool, review: bool },
-	/// The box's words (and optional files) are the answer.
-	Written { takes_files: bool },
-	/// Nothing waits: the box asks the teacher something. `next`: a key moves the lesson on.
-	/// `problem`: a homework problem is open, so the box sends an answer.
-	Ask { next: bool, problem: bool },
+pub(crate) enum Answer {
+	Picked(usize),
+	PickedMany(Vec<usize>),
+	Typed(TypedMath),
+	Code(SharedString),
+	DontKnow,
 }
 
+/// An answered question drawn in the reading column.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AnsweredBlock {
+	pub(crate) tool_call_id: SharedString,
+	pub(crate) question: SharedString,
+	pub(crate) options: Vec<SharedString>,
+	pub(crate) answer_text: Option<SharedString>,
+	pub(crate) typed_answer: Option<TypedMath>,
+	pub(crate) dont_know: bool,
+	pub(crate) verdict: Option<Verdict>,
+	pub(crate) right_text: Option<SharedString>,
+	pub(crate) typed_right: Option<TypedMath>,
+	pub(crate) thinking: Option<SharedString>,
+}
+
+impl AnsweredBlock {
+	pub(crate) fn from_record(record: AnsweredRecord) -> Self {
+		let (answer_text, typed_answer) = if record.is_choice || record.dont_know {
+			(record.given_text, None)
+		} else {
+			(None, record.given_text.map(TypedMath::new))
+		};
+		let (right_text, typed_right) = if record.is_choice {
+			(record.right_text, None)
+		} else {
+			(None, record.right_text.map(TypedMath::new))
+		};
+		Self {
+			tool_call_id: record.tool_call_id,
+			question: record.question,
+			options: record.options,
+			answer_text,
+			typed_answer,
+			dont_know: record.dont_know,
+			verdict: record.verdict,
+			right_text,
+			typed_right,
+			thinking: record.thinking,
+		}
+	}
+}
+
+/// Citation chip currently under the pointer in a teacher passage, for the right-column
+/// warm-paper File viewer hover tether (`110 ms`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HoveredCitation {
+	pub(crate) file_id: Option<SharedString>,
+	pub(crate) label: SharedString,
+	pub(crate) page: Option<usize>,
+}
+
+/// Emitted when a file/slide citation chip is clicked on a wide (`>= 960 pt`) chat so `Frame`
+/// opens the file in the right-column `File` tab (`set_open_right_file`, `RightTab::File`,
+/// `set_right_open(true)`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CitationOpened {
+	pub(crate) workspace_key: SharedString,
+	pub(crate) file: OpenRightFile,
+}
+
+/// Modal dialogs opened from the Lesson More menu.
+pub(crate) enum LessonDialogKind {
+	SkipQuestion,
+	DiscardProblem,
+	MoveSpace { picked: Option<SharedString> },
+	DeleteLesson,
+}
+
+/// The lines of the lesson's Ideas card while idle, each sent as if typed in the box.
+pub(crate) const TRY_ASKING: [&str; 5] = ["Teach me this", "Draw it", "Show a demo", "Look it up", "Quiz me"];
+
+/// Placeholder for the lesson foot composer in every state.
+pub(crate) const COMPOSER_PLACEHOLDER: &str = "Ask anything";
+
+/// Which single control in a chat view carries the bright primary fill at any instant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BrightKey {
+	None,
+	Allow,
+	Send,
+	Answer,
+	Continue,
+	Retry,
+}
+
+/// Strict single-bright-key priority across the entire chat workspace:
+/// 1. `approval_waiting` -> `Allow`
+/// 2. `composer_can_send` -> `Send` (including mid-turn steering while `busy`)
+/// 3. `answer_ready && !busy` -> `Answer`
+/// 4. `checkpoint_waiting && !busy` -> `Continue`
+/// 5. `failed && !busy` -> `Retry`
+/// 6. otherwise -> `None`
+pub(crate) fn derive_bright_key(
+	approval_waiting: bool,
+	composer_can_send: bool,
+	answer_ready: bool,
+	checkpoint_waiting: bool,
+	failed: bool,
+	busy: bool,
+) -> BrightKey {
+	if approval_waiting {
+		BrightKey::Allow
+	} else if composer_can_send {
+		BrightKey::Send
+	} else if answer_ready && !busy {
+		BrightKey::Answer
+	} else if checkpoint_waiting && !busy {
+		BrightKey::Continue
+	} else if failed && !busy {
+		BrightKey::Retry
+	} else {
+		BrightKey::None
+	}
+}
+
+/// Actions triggered from the foot writing row (never grades or submits a check card).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BoxAction {
-	/// Sends the box's words: a question, or a note that steers the reply.
+	/// Sends the box's words or attachments as a chat message, or steers a running reply.
 	Send,
-	/// Sends the answer.
-	Submit,
-	/// Moves the lesson on: Continue, Next problem, Start again or Done for today.
+	/// Moves a non-checkpoint lesson on (`Next problem`, `Start problem N`, `Done for today`, `Start again`).
 	Next,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct BoxKey {
-	pub(crate) action: BoxAction,
-	/// None for the next key, which shows the words of the lesson's next key as they swap.
-	pub(crate) label: Option<String>,
-	/// The view's one bright key.
-	pub(crate) bright: bool,
-	/// Shown, and not pressable.
-	pub(crate) off: bool,
-}
-
-/// Whether the stuck keys can be pressed: "I don't know", and the two that send a line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct StuckKeys {
-	pub(crate) dont_know_off: bool,
-	pub(crate) lines_off: bool,
-}
-
+/// Derived state of the lesson foot composer and check-card primary key for one frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BoxView {
 	pub(crate) placeholder: String,
-	/// The row's keys left to right. At most one is bright.
-	pub(crate) keys: Vec<BoxKey>,
-	/// What Enter in the box presses; none makes a new line. Never the next key.
+	/// Whether the foot Send key is pressable (`ChatInput::Text` or mid-turn steer).
+	pub(crate) can_send: bool,
+	/// The one bright primary key across the chat view.
+	pub(crate) bright: BrightKey,
+	/// What Enter in the foot box presses (`Some(BoxAction::Send)` when `can_send`, else `None`).
 	pub(crate) enter: Option<BoxAction>,
 	/// Whether the Attach button shows for this turn state.
 	pub(crate) attach: bool,
-	/// None with nothing waiting.
-	pub(crate) stuck: Option<StuckKeys>,
 	/// The teacher works or a send is on its way: the row steers, and Stop shows.
 	pub(crate) busy: bool,
-	/// A failed turn's "Try again" is the bright key: no key of the row is, and no Allow card
-	/// holds the bright key.
-	pub(crate) retry_bright: bool,
+	/// Whether the active in-stream check card has a ready answer.
+	pub(crate) answer_ready: bool,
 }
 
-/// The lines of the lesson's Ideas card while nothing waits, each sent as if typed in the box.
-pub(crate) const TRY_ASKING: [&str; 4] = ["Draw it", "Show a demo", "Look it up", "Quiz me"];
-
-const SUBMIT: &str = "Submit answer";
-const SEND: &str = "Send";
-const WRITTEN: &str = "An answer or a question";
-const REASONING: &str = "Your reasoning or a question";
-const QUESTION: &str = "Your question";
-
-/// The box for `turn`, with the teacher `busy`, an Allow card waiting (`allow`, which takes the
-/// bright key from the row), words `typed`, and waiting attachments `has_files`.
-pub(crate) fn lesson_box(teacher: &str, busy: bool, allow: bool, typed: bool, has_files: bool, turn: BoxTurn) -> BoxView {
-	let mut view = box_for_turn(teacher, busy, typed, has_files, turn);
-	view.busy = busy;
-	if allow {
-		view.keys.iter_mut().for_each(|key| key.bright = false);
-	}
-	view.retry_bright = !allow && !view.keys.iter().any(|key| key.bright);
-	view
+/// Active study plan or homework problem-list snapshot handed to the right workspace column.
+#[derive(Clone, Debug)]
+pub(crate) struct LessonPlanSnapshot {
+	pub(crate) steps: Vec<SharedString>,
+	pub(crate) jumps: Vec<Option<StepJump>>,
+	pub(crate) links: Vec<(usize, usize)>,
+	pub(crate) visited: Vec<bool>,
+	pub(crate) done: usize,
+	pub(crate) current: Option<usize>,
+	pub(crate) checkpoint: bool,
+	pub(crate) next_title: Option<SharedString>,
+	pub(crate) is_homework: bool,
+	pub(crate) problems: Vec<ProblemListItem>,
+	pub(crate) open_problem_number: Option<SharedString>,
+	pub(crate) busy: bool,
 }
 
-fn box_for_turn(teacher: &str, busy: bool, typed: bool, has_files: bool, turn: BoxTurn) -> BoxView {
-	let ask = |can: bool, bright: bool| BoxKey { action: BoxAction::Send, label: Some(format!("Ask {teacher}")), bright, off: !can };
+/// Computes the foot composer view and single `BrightKey` from the current turn state.
+pub(crate) fn lesson_box(
+	busy: bool,
+	approval_waiting: bool,
+	typed: bool,
+	has_files: bool,
+	answer_ready: bool,
+	checkpoint_waiting: bool,
+	failed: bool,
+) -> BoxView {
 	// A line sent while the teacher writes steers the reply, and a steer carries no files.
-	let steers = !(busy && has_files);
-	match turn {
-		// The next key hides while the teacher works.
-		BoxTurn::Ask { .. } if busy => {
-			let can_send = typed && steers;
-			BoxView {
-				placeholder: format!("Tell {teacher} what to focus on"),
-				keys: vec![BoxKey { action: BoxAction::Send, label: Some(SEND.to_owned()), bright: can_send, off: !can_send }],
-				enter: can_send.then_some(BoxAction::Send),
-				attach: false,
-				stuck: None,
-				busy,
-				retry_bright: false,
-			}
-		}
-		BoxTurn::Ask { next, problem } => {
-			let can_ask = typed || has_files;
-			// An open problem waits for the learner's answer, so the box sends rather than asks.
-			let (placeholder, label) = if problem { (WRITTEN.to_owned(), SEND.to_owned()) } else { (QUESTION.to_owned(), format!("Ask {teacher}")) };
-			let mut keys = vec![BoxKey { action: BoxAction::Send, label: Some(label), bright: can_ask, off: !can_ask }];
-			keys.extend(next.then_some(BoxKey { action: BoxAction::Next, label: None, bright: !can_ask, off: false }));
-			BoxView { placeholder, keys, enter: can_ask.then_some(BoxAction::Send), attach: true, stuck: None, busy, retry_bright: false }
-		}
-		BoxTurn::Choice { picked, own_answer, review } => {
-			let ready = picked || (own_answer && typed);
-			// An answer to a question from earlier wakes nobody, so it goes in while the teacher writes.
-			let can_answer = !busy || review;
-			let can_submit = ready && can_answer;
-			let can_ask = typed && !busy;
-			let asks_on_enter = !own_answer && !picked && can_ask;
-			let enter = if can_submit {
-				Some(BoxAction::Submit)
-			} else {
-				asks_on_enter.then_some(BoxAction::Send)
-			};
-			BoxView {
-				placeholder: if own_answer && !picked { WRITTEN } else { REASONING }.to_owned(),
-				keys: vec![ask(can_ask, asks_on_enter), BoxKey { action: BoxAction::Submit, label: Some(SUBMIT.to_owned()), bright: !asks_on_enter, off: !can_submit }],
-				enter,
-				attach: own_answer && !review,
-				stuck: Some(StuckKeys { dont_know_off: !can_answer, lines_off: busy }),
-				busy,
-				retry_bright: false,
-			}
-		}
-		BoxTurn::Written { takes_files } => {
-			let ready = typed || (takes_files && has_files);
-			let can_submit = ready && !busy;
-			let can_ask = typed && !busy;
-			BoxView {
-				placeholder: WRITTEN.to_owned(),
-				keys: vec![ask(can_ask, false), BoxKey { action: BoxAction::Submit, label: Some(SUBMIT.to_owned()), bright: true, off: !can_submit }],
-				enter: can_submit.then_some(BoxAction::Submit),
-				attach: takes_files,
-				stuck: Some(StuckKeys { dont_know_off: busy, lines_off: busy }),
-				busy,
-				retry_bright: false,
-			}
-		}
+	let can_send = if busy { typed && !has_files } else { typed || has_files };
+	let bright = derive_bright_key(approval_waiting, can_send, answer_ready, checkpoint_waiting, failed, busy);
+	BoxView {
+		placeholder: COMPOSER_PLACEHOLDER.to_owned(),
+		can_send,
+		bright,
+		enter: can_send.then_some(BoxAction::Send),
+		attach: !busy,
+		busy,
+		answer_ready,
 	}
 }
 
@@ -153,118 +207,86 @@ fn box_for_turn(teacher: &str, busy: bool, typed: bool, has_files: bool, turn: B
 mod tests {
 	use super::*;
 
-	fn label(key: &BoxKey) -> &str {
-		key.label.as_deref().unwrap_or("next")
-	}
-
-	fn bright(view: &BoxView) -> Vec<&str> {
-		view.keys.iter().filter(|key| key.bright).map(label).collect()
-	}
-
 	#[test]
-	fn a_choice_question_submits_once_picked_and_asks_when_words_are_typed_under_no_pick() {
-		let choice = |picked| BoxTurn::Choice { picked, own_answer: false, review: false };
-		let none = lesson_box("Quigley", false, false, false, false, choice(false));
-		assert_eq!(none.placeholder, "Your reasoning or a question");
-		assert_eq!(bright(&none), ["Submit answer"]);
-		assert!(none.keys.iter().all(|key| key.off), "nothing can be sent yet");
-		assert_eq!(none.enter, None);
-		assert!(!none.attach);
-		let words = lesson_box("Quigley", false, false, true, false, choice(false));
-		assert_eq!((bright(&words), words.enter), (vec!["Ask Quigley"], Some(BoxAction::Send)));
-		let picked = lesson_box("Quigley", false, false, true, false, choice(true));
-		assert_eq!((bright(&picked), picked.enter), (vec!["Submit answer"], Some(BoxAction::Submit)));
-		assert!(!picked.keys[0].off, "the ask key sends the words beside a pick");
-	}
+	fn derive_bright_key_obeys_strict_priority_over_all_64_combinations() {
+		let mut count = 0usize;
+		for bits in 0u8..64 {
+			let approval = (bits & 1) != 0;
+			let composer = (bits & 2) != 0;
+			let answer = (bits & 4) != 0;
+			let checkpoint = (bits & 8) != 0;
+			let failed = (bits & 16) != 0;
+			let busy = (bits & 32) != 0;
+			let got = derive_bright_key(approval, composer, answer, checkpoint, failed, busy);
 
-	#[test]
-	fn ask_with_own_answer_and_review_while_busy_follow_today_rules() {
-		let own = lesson_box("Quigley", false, false, true, false, BoxTurn::Choice { picked: false, own_answer: true, review: false });
-		assert_eq!(own.placeholder, "An answer or a question");
-		assert_eq!(own.enter, Some(BoxAction::Submit));
-		assert!(own.attach);
+			let expected = if approval {
+				BrightKey::Allow
+			} else if composer {
+				BrightKey::Send
+			} else if answer && !busy {
+				BrightKey::Answer
+			} else if checkpoint && !busy {
+				BrightKey::Continue
+			} else if failed && !busy {
+				BrightKey::Retry
+			} else {
+				BrightKey::None
+			};
+			assert_eq!(got, expected, "mismatch for bits={bits:06b}");
 
-		let review_busy = lesson_box("Quigley", true, false, false, false, BoxTurn::Choice { picked: true, own_answer: false, review: true });
-		assert_eq!(review_busy.enter, Some(BoxAction::Submit), "review answers go in while the teacher writes");
-		assert_eq!(review_busy.stuck, Some(StuckKeys { dont_know_off: false, lines_off: true }));
-	}
-
-	#[test]
-	fn a_written_answer_is_the_boxs_words_or_attached_files() {
-		let empty = lesson_box("Quigley", false, false, false, false, BoxTurn::Written { takes_files: true });
-		assert_eq!((empty.placeholder.as_str(), empty.enter, empty.attach), ("An answer or a question", None, true));
-		let typed = lesson_box("Quigley", false, false, true, false, BoxTurn::Written { takes_files: true });
-		assert_eq!((bright(&typed), typed.enter), (vec!["Submit answer"], Some(BoxAction::Submit)));
-		let file_only = lesson_box("Quigley", false, false, false, true, BoxTurn::Written { takes_files: true });
-		assert_eq!(file_only.enter, Some(BoxAction::Submit));
-	}
-
-	#[test]
-	fn while_the_teacher_works_the_box_steers_without_files() {
-		let ask = |next| BoxTurn::Ask { next, problem: false };
-		let working = lesson_box("Quigley", true, false, false, false, ask(true));
-		assert_eq!(working.placeholder, "Tell Quigley what to focus on");
-		assert_eq!(working.keys.len(), 1, "the next key hides while the teacher works");
-		assert_eq!((label(&working.keys[0]), working.keys[0].off, working.attach), ("Send", true, false));
-		let steer = lesson_box("Quigley", true, false, true, false, ask(false));
-		assert_eq!((bright(&steer), steer.enter), (vec!["Send"], Some(BoxAction::Send)));
-		let steer_with_file = lesson_box("Quigley", true, false, true, true, ask(false));
-		assert_eq!(steer_with_file.enter, None, "steers carry no files");
-		let waiting = lesson_box("Quigley", true, false, true, false, BoxTurn::Choice { picked: true, own_answer: false, review: false });
-		assert_eq!(waiting.enter, None);
-		assert_eq!(waiting.stuck, Some(StuckKeys { dont_know_off: true, lines_off: true }));
-	}
-
-	#[test]
-	fn with_nothing_waiting_the_next_key_is_bright_until_words_or_files_are_in_the_box() {
-		let ask = BoxTurn::Ask { next: true, problem: false };
-		let empty = lesson_box("Quigley", false, false, false, false, ask.clone());
-		assert_eq!((empty.placeholder.as_str(), empty.attach, empty.stuck), ("Your question", true, None));
-		let labels: Vec<_> = empty.keys.iter().map(|key| (label(key), key.action)).collect();
-		assert_eq!(labels, [("Ask Quigley", BoxAction::Send), ("next", BoxAction::Next)], "the ask key, then the next key");
-		assert_eq!((bright(&empty), empty.enter), (vec!["next"], None), "Enter never presses the next key");
-		assert!(empty.keys[0].off && !empty.keys[1].off);
-		let typed = lesson_box("Quigley", false, false, true, false, ask.clone());
-		assert_eq!((bright(&typed), typed.enter), (vec!["Ask Quigley"], Some(BoxAction::Send)));
-		assert!(!typed.keys[1].off, "the plain next key still moves the lesson on");
-		let file_only = lesson_box("Quigley", false, false, false, true, ask);
-		assert_eq!((bright(&file_only), file_only.enter), (vec!["Ask Quigley"], Some(BoxAction::Send)));
-		let no_next = lesson_box("Quigley", false, false, false, false, BoxTurn::Ask { next: false, problem: false });
-		assert_eq!((no_next.keys.len(), bright(&no_next).len()), (1, 0));
-	}
-
-	#[test]
-	fn with_a_problem_open_the_box_sends_an_answer() {
-		let problem = |next| BoxTurn::Ask { next, problem: true };
-		let empty = lesson_box("Quigley", false, false, false, false, problem(true));
-		assert_eq!((empty.placeholder.as_str(), label(&empty.keys[0])), ("An answer or a question", "Send"));
-		assert_eq!(bright(&empty), ["next"]);
-		let picked = lesson_box("Quigley", false, false, true, false, problem(true));
-		assert_eq!(bright(&picked), ["Send"]);
-	}
-
-	#[test]
-	fn exactly_one_key_is_bright_and_try_again_takes_the_bright_fill_only_when_none_is() {
-		let turns = [
-			BoxTurn::Ask { next: true, problem: false },
-			BoxTurn::Ask { next: false, problem: true },
-			BoxTurn::Choice { picked: false, own_answer: true, review: false },
-			BoxTurn::Written { takes_files: true },
-		];
-		for turn in turns {
-			for (busy, typed, files) in [(false, false, false), (false, true, false), (false, false, true), (true, true, false)] {
-				let view = lesson_box("Quigley", busy, false, typed, files, turn.clone());
-				let lit = bright(&view).len();
-				assert!(lit <= 1, "two bright keys in {turn:?} {busy} {typed} {files}");
-				assert_eq!(view.retry_bright, lit == 0, "Try again and a bright key in {turn:?}");
-				let allow = lesson_box("Quigley", busy, true, typed, files, turn.clone());
-				assert!(bright(&allow).is_empty() && !allow.retry_bright, "an Allow card holds the bright key in {turn:?}");
-				assert_eq!(view.busy, busy, "the row's busy is the one it was drawn with");
-			}
+			let active_keys = [
+				got == BrightKey::Allow,
+				got == BrightKey::Send,
+				got == BrightKey::Answer,
+				got == BrightKey::Continue,
+				got == BrightKey::Retry,
+			]
+			.into_iter()
+			.filter(|&on| on)
+			.count();
+			assert!(active_keys <= 1, "more than one bright key active for bits={bits:06b}: {got:?}");
+			count += 1;
 		}
-		let empty = lesson_box("Quigley", false, false, false, false, BoxTurn::Ask { next: false, problem: false });
-		assert!(empty.retry_bright, "with nothing typed Try again is bright");
-		let typed = lesson_box("Quigley", false, false, true, false, BoxTurn::Ask { next: false, problem: false });
-		assert!(!typed.retry_bright, "once words are typed the ask key is bright");
+		assert_eq!(count, 64);
+	}
+
+	#[test]
+	fn foot_composer_always_prompts_ask_anything_and_only_sends_or_steers() {
+		let idle = lesson_box(false, false, false, false, false, false, false);
+		assert_eq!(idle.placeholder, "Ask anything");
+		assert!(!idle.can_send);
+		assert_eq!(idle.enter, None);
+		assert_eq!(idle.bright, BrightKey::None);
+		assert!(idle.attach);
+
+		let answer_ready = lesson_box(false, false, false, false, true, false, false);
+		assert_eq!(answer_ready.placeholder, "Ask anything");
+		assert_eq!(answer_ready.bright, BrightKey::Answer);
+		assert_eq!(answer_ready.enter, None);
+
+		let typing_over_check = lesson_box(false, false, true, false, true, false, false);
+		assert_eq!(typing_over_check.bright, BrightKey::Send);
+		assert_eq!(typing_over_check.enter, Some(BoxAction::Send));
+
+		let steering = lesson_box(true, false, true, false, true, true, true);
+		assert_eq!(steering.placeholder, "Ask anything");
+		assert!(steering.can_send);
+		assert_eq!(steering.bright, BrightKey::Send);
+		assert_eq!(steering.enter, Some(BoxAction::Send));
+		assert!(!steering.attach);
+
+		let steer_with_files = lesson_box(true, false, true, true, false, false, false);
+		assert!(!steer_with_files.can_send, "steers carry no files");
+		assert_eq!(steer_with_files.enter, None);
+
+		let checkpoint = lesson_box(false, false, false, false, false, true, false);
+		assert_eq!(checkpoint.bright, BrightKey::Continue);
+		assert_eq!(checkpoint.enter, None);
+
+		let failed = lesson_box(false, false, false, false, false, false, true);
+		assert_eq!(failed.bright, BrightKey::Retry);
+
+		let approval = lesson_box(true, true, true, false, true, true, true);
+		assert_eq!(approval.bright, BrightKey::Allow);
 	}
 }

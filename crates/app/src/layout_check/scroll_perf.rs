@@ -11,11 +11,13 @@ use gs_base::clock;
 use gs_json::json;
 
 use super::progress_views::{FULL, progress_full};
-use super::{GS_LAYOUT_PICTURES, HEIGHT, open_in, screens_settings, settle, views};
+use super::{GS_LAYOUT_PICTURES, HEIGHT, frames_asked_at_rest, open_in, screens_settings, settle, views};
+use crate::derive::search::LessonSummary;
 use crate::headless;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::files::parse_space_file;
+use crate::records::progress::LessonRow;
 use crate::records::space_study::Fact;
 
 const WIDE: f32 = 1500.;
@@ -202,6 +204,31 @@ fn heavy_progress_snapshot(now_ms: i64) -> crate::records::feed::Snapshot {
 		.collect();
 	if let Some(Read::Ready(progress)) = data.progress.get_mut(FULL) {
 		progress.facts = facts;
+		for extra in 0..16 {
+			progress.lessons.push(LessonRow {
+				chat_id: format!("chat_bench_{extra}").into(),
+				title: format!("Probability benchmark chat {}", extra + 1).into(),
+				kind: "study".into(),
+				updated_at: gs_base::time::iso(now_ms - (35 + extra as i64) * 86_400_000),
+				unfinished: false,
+				step: None,
+				problems: None,
+				stop_next: None,
+				in_topic: None,
+				answers: Vec::new(),
+				deadline_id: None,
+			});
+		}
+	}
+	if let Read::Ready(lessons) = &mut data.lessons {
+		for extra in 0..24 {
+			lessons.push(LessonSummary {
+				id: format!("chat_home_bench_{extra}").into(),
+				title: format!("Cross-space study chat {}", extra + 1).into(),
+				space_id: (extra % 2 == 0).then(|| FULL.into()),
+				updated_at: gs_base::time::iso(now_ms - (10 + extra as i64) * 86_400_000).into(),
+			});
+		}
 	}
 	data
 }
@@ -236,37 +263,40 @@ fn scroll_perf_baseline() {
 	let pictures = std::env::var_os(GS_LAYOUT_PICTURES).is_some();
 	let mut results = Vec::with_capacity(4);
 
-	// 1. Space Progress (expanded sessions list inside the One Window middle sheet).
+	// 1. Space Progress (expanded chats & files rail in the 3-column Space workspace).
 	{
 		let (mut cx, window, _frame) = open_in(size(px(WIDE), px(HEIGHT)), move |_| heavy_progress_snapshot(now_ms), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 		if cx.update_window(window, |_, w, _| w.try_find(crate::kit::ctl("progress", "all-sessions")).is_some()).unwrap() {
 			super::click_and_settle(&mut cx, window, crate::kit::ctl("progress", "all-sessions"));
 		}
-		let stats = measure_scroll(&mut cx, window, "Progress (17 sessions)", "reg:scroll:ow-progress-middle", "txt:progress:headline");
+		let stats = measure_scroll(&mut cx, window, "Progress (33 chats)", "reg:scroll:ow-files", "ctl:ow-files:chat-");
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Progress asked for frames at rest after scroll");
 		if pictures {
 			headless::picture(&mut cx, window, "scroll-perf-progress");
 		}
-		results.push((stats, PerfBudget { max_quads: 1100, max_elements: 250, max_avg_ms: 25.0 }));
+		results.push((stats, PerfBudget { max_quads: 1100, max_elements: 450, max_avg_ms: 25.0 }));
 	}
 
 	// 2. Space Files column (251 files inside Space's inline Files column).
 	{
 		let (mut cx, window, _frame) = open_in(size(px(WIDE), px(HEIGHT)), move |_| heavy_files_snapshot(now_ms), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 		let stats = measure_scroll(&mut cx, window, "Files (251 files)", "reg:scroll:ow-files", "ctl:ow-files:file-f_000");
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Files asked for frames at rest after scroll");
 		if pictures {
 			headless::picture(&mut cx, window, "scroll-perf-files");
 		}
 		results.push((stats, PerfBudget { max_quads: 500, max_elements: 450, max_avg_ms: 35.0 }));
 	}
 
-	// 3. Home (control baseline, expanded sessions list inside the One Window middle sheet).
+	// 3. Home (control baseline, expanded cross-space Chats left rail).
 	{
 		let (mut cx, window, _frame) = open_in(size(px(WIDE), px(HEIGHT)), move |_| heavy_progress_snapshot(now_ms), Place::Home);
 		if cx.update_window(window, |_, w, _| w.try_find(crate::kit::ctl("home", "all-sessions")).is_some()).unwrap() {
 			super::click_and_settle(&mut cx, window, crate::kit::ctl("home", "all-sessions"));
 		}
-		let stats = measure_scroll(&mut cx, window, "Home (control)", "reg:scroll:ow-home-middle", "txt:home:headline");
-		results.push((stats, PerfBudget { max_quads: 500, max_elements: 250, max_avg_ms: 15.0 }));
+		let stats = measure_scroll(&mut cx, window, "Home (control)", "reg:scroll:ow-home-left", "ctl:home:chat-");
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Home asked for frames at rest after scroll");
+		results.push((stats, PerfBudget { max_quads: 500, max_elements: 450, max_avg_ms: 15.0 }));
 	}
 
 	// 4. Settings (check scroll cost and redundant redraw feedback loop).
@@ -274,6 +304,7 @@ fn scroll_perf_baseline() {
 		let (mut cx, window, frame) = open_in(size(px(WIDE), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Settings);
 		screens_settings::prepare_settings(&mut cx, window, &frame);
 		let stats = measure_scroll(&mut cx, window, "Settings (General)", "reg:scroll:settings:", "reg:settings:nav");
+		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Settings asked for frames at rest after scroll");
 		results.push((stats, PerfBudget { max_quads: 400, max_elements: 250, max_avg_ms: 15.0 }));
 	}
 

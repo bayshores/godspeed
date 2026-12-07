@@ -90,12 +90,19 @@ fn under_reduce_motion_each_frame_after_a_cause_is_at_rest() {
 	let lesson = load_arrival(&mut cx, &frame);
 	at_rest(&mut cx, window, "lesson loaded");
 	let wrong = (choice_right() + 2) % 4;
-	for (page, thing) in [("lesson", "plan".to_owned()), ("lesson", format!("choice-{wrong}")), ("lesson", "sure-3".to_owned())] {
+	for (page, thing) in [
+		("head", "right-col".to_owned()),
+		("head", "right-col".to_owned()),
+		("ow-right", "tab-deadlines".to_owned()),
+		("ow-right", "tab-plan".to_owned()),
+		("lesson", format!("choice-{wrong}")),
+		("lesson", "sure-3".to_owned()),
+	] {
 		press(&mut cx, window, page, &thing);
 		at_rest(&mut cx, window, &format!("{page}'s {thing}"));
 	}
-	press(&mut cx, window, "lesson", "submit");
-	still(&mut cx, window, false, "Submit answer");
+	press(&mut cx, window, "lesson", "answer");
+	still(&mut cx, window, false, "Answer");
 	cx.update(|cx| lesson.update(cx, |page, cx| page.push_fixture_text(REPLY_STREAM, cx)));
 	still(&mut cx, window, false, "streamed reply");
 	cx.update(|cx| lesson.update(cx, |page, cx| page.apply_fixture_verdict(Verdict::Wrong, Some(1), cx)));

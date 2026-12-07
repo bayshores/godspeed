@@ -56,6 +56,9 @@ pub(crate) fn reveal_in(column: ScrollHandle) -> Reveal {
 /// A source mark was clicked: its source as it reads in a line.
 pub(crate) struct SourceOpened(pub(crate) String);
 
+/// A source citation chip was hovered or unhovered: its source label, or `None` when pointer left.
+pub(crate) struct SourceHovered(pub(crate) Option<String>);
+
 /// The text grew while Find looked for a word, and its places were found again.
 pub(crate) struct FoundAgain;
 
@@ -82,9 +85,13 @@ pub(crate) struct TeacherText {
 	math: Arc<MathTally>,
 	/// Last measured column width in logical pixels (f32 bits) for fitting wide inline math.
 	width: Arc<AtomicU32>,
-	sources: Vec<Source>,
+	sources: Arc<Vec<Source>>,
 	/// Where a clicked source mark sends its number.
 	marks: UnboundedSender<usize>,
+	/// Where a hovered source mark sends `Some(number)` on enter or `None` on leave.
+	hover_marks: UnboundedSender<Option<usize>>,
+	/// Last emitted hovered source label, to suppress duplicate hover events.
+	hovered_source: Option<String>,
 	/// What Find looks for, empty while it is closed; the places it shows in the rendered text,
 	/// found in the text this long; and the one marked strongly.
 	word: String,
@@ -99,11 +106,13 @@ pub(crate) struct TeacherText {
 	reveal: Option<Reveal>,
 	_cursor_blink: Task<()>,
 	_opening: Task<()>,
+	_hovering: Task<()>,
 	_changes: Subscription,
 	_look: Subscription,
 }
 
 impl EventEmitter<SourceOpened> for TeacherText {}
+impl EventEmitter<SourceHovered> for TeacherText {}
 impl EventEmitter<FoundAgain> for TeacherText {}
 impl EventEmitter<DiagramOpened> for TeacherText {}
 
@@ -130,6 +139,14 @@ impl TeacherText {
 				}
 			}
 		});
+		let (hover_marks, mut hovers) = unbounded_channel();
+		let _hovering = cx.spawn(async move |this, cx| {
+			while let Some(number) = hovers.recv().await {
+				if this.update(cx, |this, cx| this.hover(number, cx)).is_err() {
+					break;
+				}
+			}
+		});
 		// A parse that lands changes what the counts, bold marks and find see.
 		let _changes = cx.observe(&state, |text, _, cx| {
 			text.find_again(cx);
@@ -147,8 +164,10 @@ impl TeacherText {
 			cursor_blinking: false,
 			math: Arc::default(),
 			width: Arc::new(AtomicU32::new(0)),
-			sources,
+			sources: Arc::new(sources),
 			marks: opened,
+			hover_marks,
+			hovered_source: None,
 			word: String::new(),
 			found: Vec::new(),
 			searched: 0,
@@ -158,6 +177,7 @@ impl TeacherText {
 			reveal,
 			_cursor_blink: Task::ready(()),
 			_opening,
+			_hovering,
 			_changes,
 			_look,
 		};
@@ -219,6 +239,14 @@ impl TeacherText {
 		}
 	}
 
+	fn hover(&mut self, number: Option<usize>, cx: &mut Context<Self>) {
+		let next = number.and_then(|n| n.checked_sub(1)).and_then(|at| self.sources.get(at)).map(Source::label);
+		if self.hovered_source != next {
+			self.hovered_source = next.clone();
+			cx.emit(SourceHovered(next));
+		}
+	}
+
 	/// A streamed piece of a reply, at the text's end. The marks are numbered over the whole text
 	/// each time, and a mark still being written waits until it is whole.
 	pub(crate) fn push(&mut self, piece: &str, cx: &mut Context<Self>) {
@@ -254,7 +282,7 @@ impl TeacherText {
 		let shown = transform_math_delimiters(&marked);
 		self.state.update(cx, |state, cx| state.set_text(&shown, cx));
 		self.numbered = code_lines::wants_room(&shown);
-		(self.shown, self.sources) = (shown, sources);
+		(self.shown, self.sources) = (shown, Arc::new(sources));
 	}
 
 	/// Once the whole text is parsed with its math: how many formulas it holds, or how many of them
@@ -373,7 +401,7 @@ impl Render for TeacherText {
 			owner,
 		);
 		let view = view
-			.plugin(SourceMarks { opened: self.marks.clone(), bands: self.bands.clone() })
+			.plugin(SourceMarks { opened: self.marks.clone(), hovered: self.hover_marks.clone(), sources: self.sources.clone(), bands: self.bands.clone() })
 			.plugin(MermaidDiagram::new(owner, cx.weak_entity(), self.width.clone(), self.finished));
 		let view = match self.reveal.clone() {
 			Some(reveal) => view.on_reveal(move |bounds, window, cx| reveal(bounds, window, cx)),

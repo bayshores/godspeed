@@ -68,8 +68,7 @@ pub(crate) fn new_app_note_marker(lines: &[String], details: Json) -> Json {
 
 /// The learner ended the running plan. Visible to the agent on the next turn so the chat
 /// continues as a plain chat unless the learner asks for a new plan.
-#[cfg(test)]
-pub(crate) fn new_plan_ended_marker() -> Json {
+pub fn new_plan_ended_marker() -> Json {
 	let now = clock::now_ms();
 	let mut m = marker(
 		new_message_id(),

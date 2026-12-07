@@ -498,6 +498,7 @@ fn plain_chat_shows_active_tools_and_background_helpers_at_all_widths() {
 						],
 						approvals: Vec::new(),
 						jobs: vec![BackgroundJob { id: "job_plain_pdf".into(), line: pdf_line.into() }],
+						reading_file_id: None,
 					},
 					true,
 					cx,

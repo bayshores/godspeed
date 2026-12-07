@@ -10,6 +10,7 @@ mod corner;
 mod first_run;
 mod follow;
 mod keys;
+mod lesson_workspace;
 mod magnify;
 mod menu_row;
 mod moves;
@@ -99,6 +100,13 @@ pub(crate) struct Frame {
 	last_space: Option<SharedString>,
 	/// The space of the lesson currently opening, before its record load finishes.
 	lesson_space_hint: Option<SharedString>,
+	/// Tracks `(chat_id, ws_key, had_active_plan)` so plan auto-reveal fires on inactive -> active
+	/// transitions and on moving an open planned chat across workspaces, and `End plan` switches
+	/// cleanly back to `File` or `Deadlines`.
+	lesson_plan_active: (Option<SharedString>, Option<SharedString>, bool),
+	/// Set by `go_new_chat` so `arrive()` does not schedule a deferred `frame.focus` that steals
+	/// focus away from the overview composer.
+	skip_arrive_focus: bool,
 	/// First prompt owed by a newly created lesson so opening it starts Turn 1 immediately.
 	lesson_initial_prompt: Option<String>,
 	/// Draft attachments added on Study that ride with the first message of a newly created session.
@@ -271,7 +279,7 @@ impl Frame {
 		let _feed = Frame::watch(&feed, cx);
 		let _activation = cx.observe_window_activation(window, Frame::window_switched);
 		let this = cx.weak_entity();
-		let home = cx.new(|_| HomePage::new());
+		let home = cx.new(|cx| HomePage::new(window, cx));
 		let progress = cx.new(|cx| ProgressPage::new(this.clone(), app.clone(), window, cx));
 		let lesson = cx.new(|cx| LessonPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
 		let ask_page = cx.new(|cx| AskPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
@@ -297,6 +305,8 @@ impl Frame {
 			rows_added: 0,
 			last_space: None,
 			lesson_space_hint: None,
+			lesson_plan_active: (None, None, false),
+			skip_arrive_focus: false,
 			lesson_initial_prompt: None,
 			lesson_initial_drafts: Vec::new(),
 			window: window.window_handle(),
@@ -358,14 +368,18 @@ impl Frame {
 			_space_checked: Task::ready(()),
 			menu_row: menu_row::MenuRow::default(),
 		};
-		frame._pages = frame.observe_pages(cx);
-		frame._bounds = frame.watch_window_state(window, cx);
-		window.focus(&frame.focus, cx);
-		if (frame.view_state.state().text_size - crate::view_state::DEFAULT_TEXT_SIZE).abs() > 0.001 {
-			frame.apply_appearance(AppearanceSettingsRecord::default(), cx);
-		}
-		frame.tick(cx);
+		frame.finish_holding(window, cx);
 		frame
+	}
+
+	fn finish_holding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		self._pages = self.observe_pages(cx);
+		self._bounds = self.watch_window_state(window, cx);
+		window.focus(&self.focus, cx);
+		if (self.view_state.state().text_size - crate::view_state::DEFAULT_TEXT_SIZE).abs() > 0.001 {
+			self.apply_appearance(AppearanceSettingsRecord::default(), cx);
+		}
+		self.tick(cx);
 	}
 
 	/// Draws again when the feed changes. A page in a space that is no longer open goes Home, and
@@ -490,6 +504,7 @@ impl Frame {
 		if let Some(bar) = &self.bar {
 			bar.update(cx, |bar, cx| bar.set_lesson_context(context, cx));
 		}
+		self.sync_lesson_plan_right_column(cx);
 	}
 
 	#[cfg(all(test, target_os = "macos"))]
@@ -503,11 +518,15 @@ impl Frame {
 		self.last_space.as_ref()
 	}
 
-	/// The id of the open space a new talk chat is about: `picked` on the Ask page, or else the
-	/// space whose page was open last.
+	/// The id of the open space a new talk chat is about: `picked` on the Ask page, `None` on
+	/// Home, or else the open space's page / last space.
 	pub(crate) fn new_chat_space_id(&self, picked: Option<&Option<SharedString>>, cx: &App) -> Option<String> {
 		let open = open_refs(self.feed().read(cx).data());
-		new_chat_space(picked, self.last_space(), &open).map(|space| space.id.to_string())
+		let default_space = match self.place.shown() {
+			Place::Home => None,
+			place => place.space().or_else(|| self.last_space()),
+		};
+		new_chat_space(picked, default_space, &open).map(|space| space.id.to_string())
 	}
 
 	pub(crate) fn place(&self) -> Place {
@@ -632,14 +651,11 @@ impl Render for Frame {
 			sounds_on: self.audio.sounds_on(),
 			noise_playing: self.audio.noise_playing(),
 			file_tree: self.file_tree.clone(),
-			space_files_open: {
-				let page_w = crate::kit::one_window::effective_page_width(window.viewport_size().width, self.activity.is_open(), activity_width, cx);
-				if crate::kit::one_window::fits_three_columns(page_w) {
-					self.progress.read(cx).files_col_open
-				} else {
-					self.file_tree.read(cx).open
-				}
-			},
+			left_col_open: self.left_column_open(window, cx),
+			has_inline_left: self.inline_left_workspace(window, cx).is_some(),
+			home_has_left: self.home_has_left(cx),
+			has_right_column: self.has_right_column(window, cx),
+			right_col_open: self.right_column_open(cx),
 			space_has_files: self.active_space_has_files(cx),
 			file_tree_width,
 			bar_page,

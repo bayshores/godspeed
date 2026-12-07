@@ -102,25 +102,27 @@ fn check_inline_file_screen_and_flows(now: i64) {
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| one_window_snapshot(now, 4, true, false), prob_place.clone());
 	settle(&mut cx, window);
 
-	// Clicking a file in the left Files column opens it inline in Space's middle sheet.
+	// Clicking a file in the left Files column opens it in the right column File tab.
 	click_and_settle(&mut cx, window, ctl("ow-files", "file-f_l1"));
+	cx.update(|cx| frame.update(cx, |f, cx| f.set_right_file_page(PROB.into(), 12, cx)));
 	seed_pdf_preview(&mut cx, &frame, "f_l1", "Lecture 04: Conditional Probability and Bayes' Rule.pdf", 12, 31);
 	settle(&mut cx, window);
 
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), prob_place, "Opening a file must stay on Space");
-	assert!(shows(&mut cx, window, reg("ow-file:view")), "Inline file view missing");
-	assert!(shows(&mut cx, window, ctl("ow-file", "pdf-prev")), "PDF prev stepper missing");
-	assert!(shows(&mut cx, window, ctl("ow-file", "pdf-next")), "PDF next stepper missing");
-	assert!(shows(&mut cx, window, ctl("ow-file", "show-in-finder")), "Show in Finder button missing");
-	assert!(shows(&mut cx, window, ctl("ow-file", "close")), "Close button missing");
-	assert!(shows(&mut cx, window, ctl("study", "start")), "Pinned file composer Study button missing");
+	assert!(shows(&mut cx, window, reg("ow-right:switcher")), "Right mode switcher missing when File is open");
+	assert!(shows(&mut cx, window, reg("ow-file:view")), "Right-column File view missing");
+	assert!(shows(&mut cx, window, ctl("ow-file", "prev-page")), "PDF prev stepper missing");
+	assert!(shows(&mut cx, window, ctl("ow-file", "next-page")), "PDF next stepper missing");
+	assert!(shows(&mut cx, window, ctl("ow-file", "reveal")), "Show in Finder button missing");
+	assert!(shows(&mut cx, window, ctl("ow-right", "file-close")), "Close button missing");
+	assert!(shows(&mut cx, window, ctl("study", "ask")), "Unified composer Study file key missing");
 	assert_clean(&mut cx, window, &frame, "ow2-file-opened-1440");
 	headless::picture(&mut cx, window, "ow2-01-file-opened-1440");
 
 	// Step PDF page forward and back.
-	click_and_settle(&mut cx, window, ctl("ow-file", "pdf-next"));
+	click_and_settle(&mut cx, window, ctl("ow-file", "next-page"));
 	assert_eq!(cx.update(|cx| frame.read(cx).files().read(cx).preview_pdf_page), 13, "PDF next page did not advance");
-	click_and_settle(&mut cx, window, ctl("ow-file", "pdf-prev"));
+	click_and_settle(&mut cx, window, ctl("ow-file", "prev-page"));
 	assert_eq!(cx.update(|cx| frame.read(cx).files().read(cx).preview_pdf_page), 12, "PDF prev page did not step back");
 
 	// Check 118% text zoom.
@@ -129,23 +131,12 @@ fn check_inline_file_screen_and_flows(now: i64) {
 	headless::picture(&mut cx, window, "ow2-01-file-opened-118");
 	apply_zoom(&mut cx, window, 1.0);
 
-	// Closing via × swaps back to the default middle sheet.
-	click_and_settle(&mut cx, window, ctl("ow-file", "close"));
-	assert_eq!(cx.update(|cx| frame.read(cx).progress().read(cx).inline_shown().clone()), MiddleInline::None, "× did not close inline file");
-	assert!(shows(&mut cx, window, ctl("progress", "continue")), "Space default middle sheet did not return after closing file");
-
-	// Re-open and close via Escape.
-	click_and_settle(&mut cx, window, ctl("ow-files", "file-f_l1"));
-	assert!(shows(&mut cx, window, reg("ow-file:view")), "Re-opening inline file failed");
-	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
-	settle(&mut cx, window);
-	assert_eq!(cx.update(|cx| frame.read(cx).progress().read(cx).inline_shown().clone()), MiddleInline::None, "Escape did not close inline file");
-
-	// Re-open and close by clicking the active Space tab.
-	click_and_settle(&mut cx, window, ctl("ow-files", "file-f_l1"));
-	assert!(shows(&mut cx, window, reg("ow-file:view")));
-	click_and_settle(&mut cx, window, ctl("nav", "space-spc_prob"));
-	assert_eq!(cx.update(|cx| frame.read(cx).progress().read(cx).inline_shown().clone()), MiddleInline::None, "Clicking active Space tab did not close inline file");
+	// Closing via × returns the right column to Deadlines while keeping the Space overview in the middle.
+	click_and_settle(&mut cx, window, ctl("ow-right", "file-close"));
+	assert!(cx.update(|cx| frame.read(cx).view_state().open_right_file(PROB).is_none()), "× did not close right File tab");
+	assert!(!shows(&mut cx, window, reg("ow-file:view")), "File view stayed visible after closing");
+	assert!(shows(&mut cx, window, reg("progress:deadlines-card")), "Deadlines card did not return after closing file");
+	assert!(shows(&mut cx, window, ctl("progress", "continue")), "Space middle sheet must stay open");
 }
 
 fn check_inline_cheat_sheet_screen_and_flows(now: i64) {
@@ -200,10 +191,12 @@ fn check_inline_cheat_sheet_screen_and_flows(now: i64) {
 	headless::picture(&mut cx, window, "ow2-02-cheat-sheet-opened-118");
 	apply_zoom(&mut cx, window, 1.0);
 
-	// Switching from cheat sheet to a file swaps cleanly (only one inline item open at a time).
+	// Opening a file while the inline cheat sheet is open shows the file in the right column beside it.
 	click_and_settle(&mut cx, window, ctl("ow-files", "file-f_l1"));
-	assert!(shows(&mut cx, window, reg("ow-file:view")), "Switching from sheet to file failed");
-	assert!(!shows(&mut cx, window, reg("ow-sheet:view")), "Sheet stayed visible after switching to file");
+	assert!(shows(&mut cx, window, reg("ow-file:view")), "Opening file in right column failed");
+	assert!(shows(&mut cx, window, reg("ow-sheet:view")), "Cheat sheet should remain open in middle sheet beside right File");
+	click_and_settle(&mut cx, window, ctl("ow-right", "file-close"));
+	click_and_settle(&mut cx, window, ctl("ow-sheet", "close"));
 
 	// Opening a cheat sheet from Home's Made column navigates to Space and opens it inline.
 	click_and_settle(&mut cx, window, ctl("nav", "home"));
@@ -310,27 +303,28 @@ fn check_middle_sheet_swap_motion(now: i64) {
 	settle(&mut cx, window);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Space landing asked for frames at rest before swap");
 
-	// Trigger swap from Space landing -> Inline file.
-	cx.update_window(window, |_, window, cx| window.click(ctl("ow-files", "file-f_l1"), cx)).unwrap();
+	// Trigger middle-sheet swap from Space landing -> Inline cheat sheet.
+	cx.update_window(window, |_, window, cx| window.click(ctl("progress", "made-sheet:spc_prob:dl_mid"), cx)).unwrap();
+	seed_sheet_fixture(&mut cx, &frame);
 
 	// At 55 ms (midway through 110 ms leave): old content (Space landing) is still fading out.
 	cx.background_executor.advance_clock(Duration::from_millis(55));
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 	assert!(shows(&mut cx, window, ctl("progress", "continue")), "Old middle-sheet content disappeared before 110 ms leave finished");
 
-	// At 180 ms (past 110 ms leave, midway through 160 ms arrive): new inline file is arriving.
+	// At 180 ms (past 110 ms leave, midway through 160 ms arrive): new inline cheat sheet is arriving.
 	cx.background_executor.advance_clock(Duration::from_millis(125));
 	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-	assert!(shows(&mut cx, window, reg("ow-file:view")), "New inline file content did not start arriving after 110 ms leave");
+	assert!(shows(&mut cx, window, reg("ow-sheet:view")), "New inline cheat sheet content did not start arriving after 110 ms leave");
 
 	// After settling: swap is finished and 0 frames are requested at rest.
 	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, reg("ow-file:view")));
+	assert!(shows(&mut cx, window, reg("ow-sheet:view")));
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Middle sheet swap asked for frames at rest after settling");
 
 	// Under Reduce motion: swapping back settles cleanly with 0 frames at rest.
 	cx.update(|cx| cx.set_reduce_motion(true));
-	click_and_settle(&mut cx, window, ctl("ow-file", "close"));
+	click_and_settle(&mut cx, window, ctl("ow-sheet", "close"));
 	assert!(shows(&mut cx, window, ctl("progress", "continue")));
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Reduced-motion middle sheet swap asked for frames at rest");
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), prob_place);
@@ -341,26 +335,15 @@ fn check_1280_inline_fit_and_leave_reset(now: i64) {
 	let (mut cx, window, frame) = open_in(size(px(1280.), px(900.)), |_| one_window_snapshot(now, 4, true, false), prob_place.clone());
 	settle(&mut cx, window);
 
-	// 1280px 3-column window: inline PDF must fit inside the narrower middle sheet without horizontal clipping.
-	click_and_settle(&mut cx, window, ctl("ow-files", "file-f_l1"));
+	// 1280px 2-column window (< 1340 pt): right-column PDF fits cleanly at fixed 368 pt without horizontal clipping.
+	cx.update(|cx| frame.update(cx, |f, cx| f.open_right_file(PROB.into(), "f_l1".into(), 12, false, cx)));
 	seed_pdf_preview(&mut cx, &frame, "f_l1", "Lecture 04: Conditional Probability and Bayes' Rule.pdf", 12, 31);
 	settle(&mut cx, window);
 	assert_clean(&mut cx, window, &frame, "ow2-file-opened-1280");
 	headless::picture(&mut cx, window, "ow2-06-file-opened-1280");
+	click_and_settle(&mut cx, window, ctl("ow-right", "file-close"));
 
-	// Leaving Space to Graph and returning to the same Space clears stale inline state cleanly.
-	click_and_settle(&mut cx, window, ctl("head", "space-graph"));
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Space { id: PROB.into(), page: SpacePage::Graph });
-	click_and_settle(&mut cx, window, ctl("head", "space-graph"));
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), prob_place);
-	assert_eq!(
-		cx.update(|cx| frame.read(cx).progress().read(cx).inline_shown().clone()),
-		MiddleInline::None,
-		"Returning to Space after leaving with an inline file open must reset inline state"
-	);
-	assert!(shows(&mut cx, window, ctl("progress", "continue")), "Space default middle sheet did not show after returning from Graph");
-
-	// 1280px 3-column window: inline cheat sheet must fit cleanly at fit zoom and stay unclipped when zoomed in.
+	// Open inline cheat sheet, then leave Space to Graph and return -> clears stale inline state cleanly.
 	click_and_settle(&mut cx, window, ctl("progress", "made-sheet:spc_prob:dl_mid"));
 	seed_sheet_fixture(&mut cx, &frame);
 	settle(&mut cx, window);
@@ -378,4 +361,15 @@ fn check_1280_inline_fit_and_leave_reset(now: i64) {
 		})
 		.unwrap();
 	assert!(page_left >= container_left - px(1.), "Zoomed inline cheat sheet pushed Front left of scroll start: page={page_left:?} container={container_left:?}");
+
+	click_and_settle(&mut cx, window, ctl("head", "space-graph"));
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Space { id: PROB.into(), page: SpacePage::Graph });
+	click_and_settle(&mut cx, window, ctl("head", "space-graph"));
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), prob_place);
+	assert_eq!(
+		cx.update(|cx| frame.read(cx).progress().read(cx).inline_shown().clone()),
+		MiddleInline::None,
+		"Returning to Space after leaving with an inline cheat sheet open must reset inline state"
+	);
+	assert!(shows(&mut cx, window, ctl("progress", "continue")), "Space default middle sheet did not show after returning from Graph");
 }

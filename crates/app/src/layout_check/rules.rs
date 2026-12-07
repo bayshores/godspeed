@@ -253,9 +253,10 @@ pub(super) fn choice_tiles_level(found: &[Found]) -> Vec<String> {
 	breaches
 }
 
-/// Rule 15: unfolded plan and problem cells sharing a row align top and bottom, their step/problem
-/// numbers share one top line, and the unfolded Hide plan and Plan map controls stay grouped close
-/// to the cells.
+/// Rule 15: plan and problem cells sharing a horizontal band with non-overlapping X ranges align
+/// top and bottom, vertically stacked right-column `Plan` and problem rows share one left edge,
+/// step/problem numbers sharing a horizontal row share one top line, and any unfolded Hide plan
+/// and Plan map controls stay grouped close to the cells.
 pub(super) fn plan_cells_level(found: &[Found]) -> Vec<String> {
 	let mut breaches = Vec::new();
 	let plan_cells: Vec<&Found> = found
@@ -274,13 +275,16 @@ pub(super) fn plan_cells_level(found: &[Found]) -> Vec<String> {
 		for (at, one) in group.iter().enumerate() {
 			for other in &group[at + 1..] {
 				let same_band = f32::from(one.bounds.top()) < f32::from(other.bounds.bottom()) - SLACK && f32::from(other.bounds.top()) < f32::from(one.bounds.bottom()) - SLACK;
-				if !same_band {
-					continue;
-				}
-				if (f32::from(one.bounds.top()) - f32::from(other.bounds.top())).abs() >= SLACK
-					|| (f32::from(one.bounds.bottom()) - f32::from(other.bounds.bottom())).abs() >= SLACK
-				{
-					breaches.push(format!("rule 15, {kind} cells of one row are not level: {} and {}", one.shows(), other.shows()));
+				let x_disjoint = f32::from(one.bounds.right()) <= f32::from(other.bounds.left()) + SLACK
+					|| f32::from(other.bounds.right()) <= f32::from(one.bounds.left()) + SLACK;
+				if same_band && x_disjoint {
+					if (f32::from(one.bounds.top()) - f32::from(other.bounds.top())).abs() >= SLACK
+						|| (f32::from(one.bounds.bottom()) - f32::from(other.bounds.bottom())).abs() >= SLACK
+					{
+						breaches.push(format!("rule 15, {kind} cells of one row are not level: {} and {}", one.shows(), other.shows()));
+					}
+				} else if !same_band && !x_disjoint && (f32::from(one.bounds.left()) - f32::from(other.bounds.left())).abs() >= SLACK {
+					breaches.push(format!("rule 15, vertical {kind} rows do not share one left edge: {} and {}", one.shows(), other.shows()));
 				}
 			}
 		}
@@ -291,7 +295,9 @@ pub(super) fn plan_cells_level(found: &[Found]) -> Vec<String> {
 		.collect();
 	for (at, one) in numbers.iter().enumerate() {
 		for other in &numbers[at + 1..] {
-			let same_band = (f32::from(one.bounds.top()) - f32::from(other.bounds.top())).abs() < 40.;
+			let x_disjoint = f32::from(one.bounds.right()) <= f32::from(other.bounds.left()) + SLACK
+				|| f32::from(other.bounds.right()) <= f32::from(one.bounds.left()) + SLACK;
+			let same_band = x_disjoint && (f32::from(one.bounds.top()) - f32::from(other.bounds.top())).abs() < 40.;
 			if same_band && (f32::from(one.bounds.top()) - f32::from(other.bounds.top())).abs() > 2.5 {
 				breaches.push(format!("rule 15, plan numbers of one row jump vertically: {} and {}", one.shows(), other.shows()));
 			}
@@ -814,6 +820,18 @@ mod tests {
 			found_item("reg:lesson:plan-0-cell", &["reg:lesson:plan-0-cell"], (12., 80., 180., 96.)),
 		];
 		assert_eq!(plan_cells_level(&orphaned).len(), 2, "wide gap and vertical float both fail");
+		let vertical_ok = vec![
+			found_item("reg:lesson:plan-0-cell", &["reg:ow-right:plan", "reg:lesson:plan-0-cell"], (1080., 120., 320., 36.)),
+			found_item("reg:lesson:plan-1-cell", &["reg:ow-right:plan", "reg:lesson:plan-1-cell"], (1080., 160., 320., 54.)),
+			found_item("txt:lesson:problem-1-number", &["reg:ow-right:plan", "txt:lesson:problem-1-number"], (1106., 126., 12., 20.)),
+			found_item("txt:lesson:problem-2-number", &["reg:ow-right:plan", "txt:lesson:problem-2-number"], (1106., 162., 12., 20.)),
+		];
+		assert!(plan_cells_level(&vertical_ok).is_empty(), "aligned vertical right-column Plan rows and numbers pass");
+		let vertical_drifted = vec![
+			found_item("reg:lesson:plan-0-cell", &["reg:ow-right:plan", "reg:lesson:plan-0-cell"], (1080., 120., 320., 36.)),
+			found_item("reg:lesson:plan-1-cell", &["reg:ow-right:plan", "reg:lesson:plan-1-cell"], (1088., 160., 312., 36.)),
+		];
+		assert_eq!(plan_cells_level(&vertical_drifted).len(), 1, "misaligned vertical right-column Plan rows fail");
 	}
 
 	#[test]

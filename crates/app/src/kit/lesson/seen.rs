@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::{App, Entity, Pixels, ScrollHandle, SharedString};
 use gs_services::app::agent_models::Model;
 
@@ -12,7 +13,6 @@ use super::turn::TurnParts;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{Block, LessonModel, LessonPage, Waits, Work};
 use crate::pages::lesson_state::BoxView;
-use crate::records::lesson::StepJump;
 use crate::records::lesson_sheets::{EndNotesData, OpenProblem, ProblemListItem};
 use crate::writing::WritingBox;
 
@@ -20,21 +20,20 @@ use crate::writing::WritingBox;
 pub(crate) struct LessonSeen {
 	pub(crate) blocks: Rc<Vec<Block>>,
 	pub(crate) waits: Waits,
+	pub(crate) waits_changed: Option<Moment>,
 	pub(crate) work: Option<Work>,
 	pub(crate) steps: Vec<SharedString>,
+	pub(crate) plan_running: bool,
 	pub(crate) plan_steps: Vec<SharedString>,
-	pub(crate) plan_jumps: Vec<Option<StepJump>>,
 	pub(crate) plan_links: Vec<(usize, usize)>,
-	pub(crate) plan_visited: Vec<bool>,
 	pub(crate) plan_done: usize,
 	pub(crate) plan_current: Option<usize>,
 	pub(crate) plan_lit: Option<(usize, Moment)>,
-	pub(crate) plan_open: bool,
-	/// The problem list, when the lesson works through one, and why no problem can open yet.
+	/// Whether an in-stream `Block::Checkpoint` card currently holds the `Continue` action.
+	pub(crate) has_checkpoint: bool,
+	/// The problem list, when the lesson works through one.
 	pub(crate) problem_list: Option<Vec<ProblemListItem>>,
-	pub(crate) problem_blocked: Option<&'static str>,
 	pub(crate) failure: Option<SharedString>,
-	pub(crate) folded: bool,
 	pub(crate) printed: bool,
 	pub(crate) open_problem: Option<OpenProblem>,
 	pub(crate) problem_folded: bool,
@@ -47,34 +46,35 @@ pub(crate) struct LessonSeen {
 	pub(crate) filed_moments: HashMap<SharedString, Moment>,
 	pub(crate) scrolled_up: bool,
 	pub(crate) column: ScrollHandle,
-	pub(crate) turn_scroll: ScrollHandle,
 	pub(crate) writing: Entity<WritingBox>,
+	pub(crate) written_input: Entity<TextareaState>,
 	pub(crate) view: BoxView,
 	pub(crate) models: Vec<Model>,
 	pub(crate) chat_model: Option<SharedString>,
 	pub(crate) chat_effort: Option<SharedString>,
+	pub(crate) title: SharedString,
+	pub(crate) renaming: Option<(Entity<InputState>, Option<SharedString>)>,
 }
 
 impl LessonSeen {
 	pub(crate) fn of(model: &LessonModel, cx: &App) -> Self {
 		let page = model.page.read(cx);
+		let has_checkpoint = page.blocks.iter().any(|block| matches!(block, Block::Checkpoint { .. }));
 		Self {
 			blocks: Rc::clone(&page.blocks),
 			waits: page.waits.clone(),
+			waits_changed: page.waits_changed,
 			work: page.work.clone(),
 			steps: page.steps.clone(),
+			plan_running: page.plan_running,
 			plan_steps: page.plan_steps.clone(),
-			plan_jumps: page.plan_jumps.clone(),
 			plan_links: page.plan_links.clone(),
-			plan_visited: page.plan_visited.clone(),
 			plan_done: page.done,
 			plan_current: page.current,
 			plan_lit: page.lit,
-			plan_open: page.plan_open,
+			has_checkpoint,
 			problem_list: page.has_problem_list().then(|| page.homework.problem_list.clone()),
-			problem_blocked: page.problem_blocked(),
 			failure: page.failure.clone(),
-			folded: page.folded,
 			printed: page.printed,
 			open_problem: page.homework.open_problem.clone(),
 			problem_folded: page.homework.is_problem_folded(),
@@ -87,40 +87,41 @@ impl LessonSeen {
 			filed_moments: page.homework.filed_moments.clone(),
 			scrolled_up: page.homework.scrolled_up,
 			column: page.column.clone(),
-			turn_scroll: page.turn_scroll.clone(),
 			writing: page.writing.clone(),
-			view: page.box_view(&model.teacher, cx),
+			written_input: page.written_input.clone(),
+			view: page.box_view(cx),
 			models: model.agent_models.models.clone(),
 			chat_model: page.chat_model.clone(),
 			chat_effort: page.chat_effort.clone(),
+			title: page.title().clone(),
+			renaming: page.panels.rename.as_ref().map(|r| (r.field.clone(), r.error.clone())),
 		}
 	}
 
-	/// The plan as the step line draws it.
+	/// The plan as the narrow bar and map button read it.
 	pub(crate) fn plan_at(&self) -> PlanAt<'_> {
 		PlanAt {
 			steps: &self.plan_steps,
-			jumps: &self.plan_jumps,
 			links: &self.plan_links,
-			visited: &self.plan_visited,
 			done: self.plan_done,
 			current: self.plan_current,
 			lit: self.plan_lit,
-			open: self.plan_open,
-			problems: self.problem_list.as_deref().map(|list| ProblemsAt { list, open: self.open_problem.as_ref().and_then(|p| p.number.as_deref()), blocked: self.problem_blocked }),
+			problems: self.problem_list.as_deref().map(|list| ProblemsAt {
+				list,
+				open: self.open_problem.as_ref().and_then(|p| p.number.as_deref()),
+			}),
 		}
 	}
 
 	pub(crate) fn turn<'a>(&'a self, page: &'a Entity<LessonPage>, changed: Option<Moment>, space_color: Option<usize>, width: Pixels) -> TurnParts<'a> {
 		TurnParts {
 			page,
-			scroll: &self.turn_scroll,
 			waits: &self.waits,
 			failure: self.failure.as_ref(),
 			space_color,
 			view: self.view.clone(),
 			writing: &self.writing,
-			folded: self.folded,
+			has_checkpoint: self.has_checkpoint,
 			changed,
 			width,
 			models: &self.models,

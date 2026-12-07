@@ -4,6 +4,8 @@
 
 pub(crate) mod approvals;
 pub(crate) mod book;
+pub(crate) mod check_card;
+pub(crate) mod checkpoint;
 mod choice_keys;
 pub(crate) mod choices;
 pub(crate) mod code_question;

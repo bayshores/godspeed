@@ -12,7 +12,7 @@ use super::lesson_views::play_for;
 use super::reach::click_in_sight;
 use super::{WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, views};
 use crate::headless;
-use crate::kit::{ctl, reg};
+use crate::kit::{ctl, reg, reg_fills};
 use crate::pages::Place;
 use crate::records::lesson_items::{ConcludedRecord, RecordItem};
 
@@ -40,15 +40,18 @@ fn a_problem_closes_with_its_verdict_card_and_a_discard_with_its_line_at_all_fou
 		settle(&mut cx, window);
 		headless::picture(&mut cx, window, &format!("concluded-folded-{width}"));
 		let folded = check_frame_rules(&mut cx, window, class, false);
-		// The lesson's 760 px column stands centered in a window much wider than the column.
-		let (body, room) = cx
-			.update_window(window, |_, window, _| (window.find(reg("lesson:writing")).bounds(), window.viewport_size()))
+		// The lesson's 668 pt reading column stands centered inside the middle chat sheet.
+		let (body, sheet) = cx
+			.update_window(window, |_, window, _| {
+				(
+					window.find(reg("lesson:writing")).bounds(),
+					window.find(reg_fills("lesson:sheet", "reaches the room's foot, where its writing row sits")).bounds(),
+				)
+			})
 			.unwrap();
-		let (left, right) = (f32::from(body.left()), f32::from(room.width - body.right()));
-		// Only a room wider than the page leaves room either side; the right side also holds the
-		// Activity rail.
+		let (left, right) = (f32::from(body.left() - sheet.left()), f32::from(sheet.right() - body.right()));
 		if width >= 2200. {
-			assert!(left > 100. && (left - right).abs() <= 40., "the lesson is {left} pt from the left and {right} pt from the right at {width}");
+			assert!(left > 100. && (left - right).abs() <= 2., "the lesson column is {left} pt from sheet left and {right} pt from sheet right at {width}");
 		}
 		assert!(folded.is_empty(), "verdict card folded at {width}:\n{}", folded.join("\n"));
 		click_in_sight(&mut cx, window, ctl("lesson", &format!("solution-{at}")));

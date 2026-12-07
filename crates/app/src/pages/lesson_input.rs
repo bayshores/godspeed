@@ -1,16 +1,19 @@
 //! Choice picking, confidence rating, keyboard walking, writing-box actions, and message input
 //! routing for `LessonPage`.
 
+use std::rc::Rc;
+
 use gpui_kit::{App, Context, SharedString, Window};
 use gs_core::messages::attachments::ChatAttachment;
 use gs_core::messages::input_events::{About, ChatInput};
 use gs_core::session::turn_cause::{HINT_LINE, SIMPLER_LINE, TurnCause};
 
 use super::Place;
-use super::lesson::{LessonPage, Waits};
+use super::lesson::{Block, LessonPage, Waits};
 use super::lesson_next::NextKey;
-use super::lesson_state::{BoxAction, BoxTurn, BoxView, lesson_box};
+use super::lesson_state::{BoxAction, BoxView, lesson_box};
 use super::lesson_turns::TurnRollback;
+use crate::bridge;
 use crate::derive::lesson_layout::problem_message;
 use crate::kit::lesson::choices::{ChoiceKeyEffect, ChoiceKeyInput, ChoiceKeyState, step_choice_keys};
 use crate::motion::moment::Moment;
@@ -146,45 +149,50 @@ impl LessonPage {
 		}
 	}
 
-	/// Computes the writing box's placeholder, keys, Enter action, and Attach state for this turn.
-	pub(crate) fn box_view(&self, teacher: &str, cx: &App) -> BoxView {
-		let turn = match &self.waits {
+	/// Computes the foot composer's state and the single `BrightKey` across the chat view.
+	pub(crate) fn box_view(&self, cx: &App) -> BoxView {
+		let answer_ready = match &self.waits {
 			Waits::Asking(asking) if asking.sent.is_none() => {
 				if asking.question.is_code() {
-					BoxTurn::Choice { picked: self.code_editor.read(cx).has_code(cx), own_answer: false, review: false }
+					self.code_editor.read(cx).has_code(cx)
 				} else if asking.question.is_choice() {
-					BoxTurn::Choice { picked: !asking.picked_all.is_empty(), own_answer: asking.question.allow_other(), review: asking.question.is_review() }
+					!asking.picked_all.is_empty() || (asking.question.allow_other() && !self.written_text(cx).trim().is_empty())
 				} else {
-					BoxTurn::Written { takes_files: asking.question.takes_files() }
+					!self.written_text(cx).trim().is_empty()
 				}
 			}
-			Waits::Asking(_) => BoxTurn::Ask { next: false, problem: false },
-			Waits::Nothing(next) => BoxTurn::Ask { next: next.is_some(), problem: self.homework.has_pinned_problem(&self.waits) },
+			_ => false,
 		};
+		let checkpoint_waiting = self.has_checkpoint() || matches!(&self.waits, Waits::Nothing(Some(_)));
 		let writing = self.writing.read(cx);
 		let has_problem_picks = self.homework.has_pinned_problem(&self.waits) && !self.homework.problem_picked.is_empty();
 		let typed = writing.has_text(cx) || has_problem_picks;
 		let has_files = writing.has_files();
 		let loading_files = writing.is_loading_files();
-		lesson_box(teacher, self.busy() || self.sending || loading_files, self.has_approval(), typed, has_files, turn)
+		lesson_box(
+			self.busy() || self.sending || loading_files,
+			self.has_approval(),
+			typed,
+			has_files,
+			answer_ready,
+			checkpoint_waiting,
+			self.failure.is_some(),
+		)
 	}
 
 	pub(super) fn enter(&mut self, cx: &mut Context<Self>) {
-		let teacher = self.feed.read(cx).data().teacher_name();
-		if let Some(action) = self.box_view(&teacher, cx).enter {
+		if let Some(action) = self.box_view(cx).enter {
 			self.press(action, cx);
 		}
 	}
 
-	/// Presses a key of the writing box: Submit sends the waiting question's answer; Send sends
-	/// a question, side question, picked homework problem choices, or mid-turn steer; Next moves
-	/// the lesson on.
+	/// Presses a key of the foot writing row: Send always emits `ChatInput::Text` (or mid-turn
+	/// steer); Next moves a non-checkpoint lesson on.
 	pub(crate) fn press(&mut self, action: BoxAction, cx: &mut Context<Self>) {
 		if self.sending || self.writing.read(cx).is_loading_files() {
 			return;
 		}
 		match action {
-			BoxAction::Submit => self.submit_answer(cx),
 			BoxAction::Next => self.press_next(cx),
 			BoxAction::Send => {
 				let raw = self.writing.read(cx).text(cx);
@@ -292,6 +300,54 @@ impl LessonPage {
 		self.send_retry(cx);
 	}
 
+	/// Skips the active in-stream check directly without recording a graded miss.
+	pub(crate) fn skip_question(&mut self, cx: &mut Context<Self>) {
+		self.send_skip_question(cx);
+	}
+
+	/// Ends the active study plan silently without starting an agent turn.
+	pub(crate) fn end_plan(&mut self, cx: &mut Context<Self>) {
+		if self.busy() || self.sending || self.ending_plan || !self.plan_running {
+			return;
+		}
+		let Some(app) = self.app.clone() else {
+			self.plan_running = false;
+			self.plan_steps.clear();
+			self.plan_jumps.clear();
+			self.plan_visited.clear();
+			self.plan_links.clear();
+			self.done = 0;
+			self.current = None;
+			Rc::make_mut(&mut self.blocks).retain(|block| !matches!(block, Block::Checkpoint { .. }));
+			if matches!(&self.waits, Waits::Asking(_) | Waits::Nothing(Some(NextKey::Continue { .. }))) {
+				let prev = std::mem::replace(&mut self.waits, Waits::Nothing(None));
+				if let Waits::Asking(asking) = prev {
+					self.push_optimistic_skipped(&asking);
+				}
+			}
+			self.sync_writing_box(cx);
+			cx.notify();
+			return;
+		};
+		let Some(chat_id) = self.chat_id.clone() else { return };
+		self.ending_plan = true;
+		let expected = chat_id.clone();
+		bridge::end_chat_plan(cx, app, chat_id, move |page, result, cx| {
+			page.ending_plan = false;
+			if page.chat_id.as_ref() != Some(&expected) {
+				return;
+			}
+			match result {
+				Ok(()) => page.reload_chat(expected, cx),
+				Err(why) => {
+					eprintln!("[lesson] couldn't end plan: {why}");
+					page.push_notice(why, true, cx);
+				}
+			}
+		})
+		.detach();
+	}
+
 	/// Skips the waiting question without recording a graded miss (`dismissed: true`,
 	/// `OpenerAnswer { answer: None }`, or `skip_review`), stopping any in-flight reply first.
 	pub(super) fn send_skip_question(&mut self, cx: &mut Context<Self>) {
@@ -299,16 +355,30 @@ impl LessonPage {
 			self.skip_review(cx);
 			return;
 		}
-		let input = match &self.waits {
-			Waits::Asking(asking) if asking.sent.is_none() => build_skip_input(&asking.question),
+		let (call_id, input) = match &self.waits {
+			Waits::Asking(asking) if asking.sent.is_none() => (asking.question.tool_call_id.clone(), build_skip_input(&asking.question)),
 			_ => return,
 		};
 		if self.busy() {
 			self.send_stop(cx);
 		}
+		self.set_written_text(String::new());
+		self.clear_question_draft(&call_id, cx);
 		let prev = std::mem::replace(&mut self.waits, Waits::Nothing(None));
+		let pushed_skipped = if let Waits::Asking(asking) = &prev {
+			self.push_optimistic_skipped(asking).then(|| call_id.clone())
+		} else {
+			None
+		};
+		self.note_released_task(Some(call_id), None, cx);
 		self.waits_changed = Some(Moment::now(cx));
-		self.dispatch_turn_input(input, TurnRollback { dismissed_waits: Some(prev), ..Default::default() }, TurnCause::Answer, cx);
+		self.rested_at_end.set(false);
+		self.dispatch_turn_input(
+			input,
+			TurnRollback { dismissed_waits: Some(prev), pushed_skipped, ..Default::default() },
+			TurnCause::Answer,
+			cx,
+		);
 	}
 }
 

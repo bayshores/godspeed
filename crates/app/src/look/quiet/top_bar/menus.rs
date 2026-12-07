@@ -1,5 +1,5 @@
-//! Top-bar hanging menus (`+`, `Menu`, space options menu) and right-side bar controls
-//! (page actions, Zoom, `Files ⌘B`, active `Noise` chip).
+//! Top-bar hanging menus (`+`, `Menu`, space options menu), leading left-column toggle,
+//! trailing right-column toggle, and right-side bar controls (page actions, Zoom, active `Noise`).
 
 use std::rc::Rc;
 
@@ -7,7 +7,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable;
 use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, SharedString, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, ElementId, Entity, Hsla, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::super::bar_find::{BarFind, bar_find};
 use super::super::lesson_head::lesson_bar_actions;
@@ -172,13 +172,13 @@ pub(super) fn plus_tab(parts: &FrameParts, window: &mut Window, cx: &mut App) ->
 	h_flex().flex_none().h_full().items_center().child(plus_el).into_any_element()
 }
 
-pub(super) fn page_actions(parts: &FrameParts, (narrow, two_lines): (bool, bool), window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let page_words = match &parts.bar_page {
 		Some(BarPage::Graph(graph)) => graph_bar_words(graph, narrow, cx),
 		None => None,
 	};
 	match &parts.head {
-		Head::Space { space, page: Some(SpacePage::Progress), .. } => Some(space_progress_bar_actions(parts, &space.id, (narrow, two_lines), window, cx)),
+		Head::Space { space, page: Some(SpacePage::Progress), .. } => Some(space_progress_bar_actions(parts, &space.id, narrow, window, cx)),
 		Head::Space { space, page: Some(SpacePage::Graph), .. } => Some(space_graph_bar_actions(parts, &space.id, page_words, narrow, window, cx)),
 		Head::Space { space, .. } => {
 			let edit_frame = parts.frame.clone();
@@ -191,7 +191,10 @@ pub(super) fn page_actions(parts: &FrameParts, (narrow, two_lines): (bool, bool)
 			}
 			Some(edit.into_any_element())
 		}
-		Head::Lesson { lesson, plugins, .. } => Some(lesson_bar_actions(lesson, plugins.as_ref(), narrow, cx)),
+		Head::Lesson { space, lesson, plugins } => {
+			let graph = space.as_ref().map(|sp| space_graph_word(&parts.frame, &sp.id, narrow, window, cx));
+			Some(lesson_bar_actions(lesson, plugins.as_ref(), graph, parts.has_right_column, narrow, cx))
+		}
 		Head::Mock { mock, .. } => mock_bar_actions(mock, cx),
 		Head::Deadline(info) => {
 			let d_edit = info.detail.clone();
@@ -204,58 +207,93 @@ pub(super) fn page_actions(parts: &FrameParts, (narrow, two_lines): (bool, bool)
 			cx,
 		),
 		Head::Named => page_words.map(|(words, _)| words),
-		Head::Home => (!parts.spaces.is_empty()).then(|| one_window_find_word(&parts.frame, narrow, cx)),
+		Head::Home => parts.home_has_left.then(|| one_window_find_word(&parts.frame, narrow, cx)),
 	}
 }
 
-/// Space landing `Files ⌘B` / `Add a folder` word, moved to the lower bar line on narrow two-line windows.
-pub(super) fn space_files_word(parts: &FrameParts, narrow: bool, cx: &App) -> Option<AnyElement> {
-	let Head::Space { space, page: Some(SpacePage::Progress), .. } = &parts.head else {
+/// Leading left-column / `Chats & files` toggle (`ctl:head:file-tree`), placed right after the
+/// traffic lights gutter on every screen except Mock exams and the empty New Learner screen.
+pub(super) fn left_column_toggle(parts: &FrameParts, compact: bool, show_label: bool, cx: &App) -> Option<AnyElement> {
+	if matches!(parts.place, Place::Mock { .. }) || (parts.place == Place::Home && !parts.home_has_left) {
 		return None;
-	};
-	Some(build_space_files_word(parts, &space.id, narrow, cx))
-}
-
-fn build_space_files_word(parts: &FrameParts, space_id: &SharedString, narrow: bool, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let bar = tokens.bar;
-	let pad_x = if narrow { px(7.) } else { px(10.) };
-	if parts.space_has_files {
-		let open = parts.space_files_open;
-		let hint = (!narrow).then(|| keys::bar_keycap("toggle-file-tree", bar.ink, "head", "file-tree-key")).flatten();
-		let toggle_frame = parts.frame.clone();
-		let mut key = Key::new(ctl("head", "file-tree"), KeyKind::Bar)
-			.h(tokens.size.bar_word_h())
-			.px(pad_x)
-			.gap(px(6.))
-			.corner(px(0.))
-			.selected(open)
-			.aria_expanded(open)
-			.tip("Files")
-			.child(Words::new("Files", Role::Ui, bar.ink).fixed().named("head", "file-tree"))
-			.children(hint)
-			.on_click(move |_, window, cx| toggle_frame.update(cx, |frame, cx| frame.toggle_file_tree(window, cx)));
-		if open {
-			key = key.fill(bar.active);
-		}
-		key.into_any_element()
-	} else {
-		let link_frame = parts.frame.clone();
-		let link_id = space_id.clone();
-		bar_word("head", "add-folder", "Add a folder", false, cx)
-			.px(pad_x)
-			.on_click(move |_, _, cx| link_frame.update(cx, |frame, cx| frame.link_folder_to_space(link_id.clone(), cx)))
-			.into_any_element()
 	}
+	let open = parts.left_col_open;
+	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
+	let pad_x = if compact && !show_label { px(7.) } else { px(10.) };
+	let hint = (!compact && !show_label).then(|| keys::bar_keycap("toggle-file-tree", bar.ink, "head", "file-tree-key")).flatten();
+	let label_text = if parts.spaces.is_empty() { "Chats" } else { "Chats & files" };
+	let label = show_label.then(|| Words::new(label_text, Role::Ui, bar.ink).fixed().named("head", "file-tree-label"));
+	let toggle_frame = parts.frame.clone();
+	let icon = div()
+		.id(ElementId::Name("txt:head:file-tree".into()))
+		.flex_none()
+		.flex()
+		.items_center()
+		.child(Icon::new(IconName::PanelLeft).size(px(15.)).text_color(bar.ink))
+		.test_support();
+	let mut key = Key::new(ctl("head", "file-tree"), KeyKind::Bar)
+		.h(tokens.size.bar_word_h())
+		.px(pad_x)
+		.gap(px(6.))
+		.corner(px(0.))
+		.selected(open)
+		.aria_expanded(open)
+		.child(icon)
+		.children(label)
+		.children(hint)
+		.on_click(move |_, window, cx| toggle_frame.update(cx, |frame, cx| frame.toggle_file_tree(window, cx)));
+	if !show_label {
+		key = key.tip(label_text);
+	}
+	if open {
+		key = key.fill(bar.active);
+	}
+	Some(key.into_any_element())
 }
 
-fn space_progress_bar_actions(parts: &FrameParts, space_id: &SharedString, (narrow, two_lines): (bool, bool), window: &mut Window, cx: &App) -> AnyElement {
+/// Trailing right-column toggle (`ctl:head:right-col`), placed between Find and Menu on workspaces
+/// with a right column (`>= TWO_COL_AT`).
+pub(super) fn right_column_toggle(parts: &FrameParts, compact: bool, cx: &App) -> Option<AnyElement> {
+	if !parts.has_right_column {
+		return None;
+	}
+	let open = parts.right_col_open;
+	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
+	let pad_x = if compact { px(7.) } else { px(10.) };
+	let hint = (!compact).then(|| keys::bar_keycap("toggle-right-column", bar.ink, "head", "right-col-key")).flatten();
+	let toggle_frame = parts.frame.clone();
+	let icon = div()
+		.id(ElementId::Name("txt:head:right-col".into()))
+		.flex_none()
+		.flex()
+		.items_center()
+		.child(Icon::new(IconName::PanelRight).size(px(15.)).text_color(bar.ink))
+		.test_support();
+	let mut key = Key::new(ctl("head", "right-col"), KeyKind::Bar)
+		.h(tokens.size.bar_word_h())
+		.px(pad_x)
+		.gap(px(6.))
+		.corner(px(0.))
+		.selected(open)
+		.aria_expanded(open)
+		.tip("Panels")
+		.child(icon)
+		.children(hint)
+		.on_click(move |_, window, cx| toggle_frame.update(cx, |frame, cx| frame.toggle_right_column(window, cx)));
+	if open {
+		key = key.fill(bar.active);
+	}
+	Some(key.into_any_element())
+}
+
+fn space_graph_word(frame: &Entity<Frame>, space_id: &SharedString, narrow: bool, window: &mut Window, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
 	let pad_x = if narrow { px(7.) } else { px(10.) };
-	let left_word = (!two_lines).then(|| build_space_files_word(parts, space_id, narrow, cx));
 	let graph_hint = (!narrow).then(|| keys::bar_keycap("jump-graph", bar.ink, "head", "graph-key")).flatten();
-	let graph_word = Key::new(ctl("head", "space-graph"), KeyKind::Bar)
+	Key::new(ctl("head", "space-graph"), KeyKind::Bar)
 		.h(tokens.size.bar_word_h())
 		.px(pad_x)
 		.gap(px(6.))
@@ -263,9 +301,23 @@ fn space_progress_bar_actions(parts: &FrameParts, space_id: &SharedString, (narr
 		.tip("Graph")
 		.child(Words::new("Graph", Role::Ui, bar.ink).fixed().named("head", "space-graph"))
 		.children(graph_hint)
-		.on_click(go_to(&parts.frame, Place::Space { id: space_id.clone(), page: SpacePage::Graph }, window));
+		.on_click(go_to(frame, Place::Space { id: space_id.clone(), page: SpacePage::Graph }, window))
+		.into_any_element()
+}
+
+fn space_progress_bar_actions(parts: &FrameParts, space_id: &SharedString, narrow: bool, window: &mut Window, cx: &App) -> AnyElement {
+	let pad_x = if narrow { px(7.) } else { px(10.) };
+	let add_folder = (!parts.space_has_files).then(|| {
+		let link_frame = parts.frame.clone();
+		let link_id = space_id.clone();
+		bar_word("head", "add-folder", "Add a folder", false, cx)
+			.px(pad_x)
+			.on_click(move |_, _, cx| link_frame.update(cx, |frame, cx| frame.link_folder_to_space(link_id.clone(), cx)))
+			.into_any_element()
+	});
+	let graph_word = space_graph_word(&parts.frame, space_id, narrow, window, cx);
 	let find_word = one_window_find_word(&parts.frame, narrow, cx);
-	h_flex().flex_none().items_center().children(left_word).child(graph_word).child(find_word).into_any_element()
+	h_flex().flex_none().items_center().children(add_folder).child(graph_word).child(find_word).into_any_element()
 }
 
 fn space_graph_bar_actions(
@@ -279,22 +331,6 @@ fn space_graph_bar_actions(
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
 	let pad_x = if narrow { px(7.) } else { px(10.) };
-	let drawer_open = parts.file_tree.read(cx).open;
-	let files_hint = (!narrow).then(|| keys::bar_keycap("toggle-file-tree", bar.ink, "head", "file-tree-key")).flatten();
-	let toggle_frame = parts.frame.clone();
-	let mut files_word = Key::new(ctl("head", "file-tree"), KeyKind::Bar)
-		.h(tokens.size.bar_word_h())
-		.px(pad_x)
-		.gap(px(6.))
-		.corner(px(0.))
-		.selected(drawer_open)
-		.tip("File Tree")
-		.child(Words::new("Files", Role::Ui, bar.ink).fixed().named("head", "file-tree"))
-		.children(files_hint)
-		.on_click(move |_, window, cx| toggle_frame.update(cx, |frame, cx| frame.toggle_file_tree(window, cx)));
-	if drawer_open {
-		files_word = files_word.fill(bar.active);
-	}
 	let graph_hint = (!narrow).then(|| keys::bar_keycap("jump-graph", bar.ink, "head", "graph-key")).flatten();
 	let graph_word = Key::new(ctl("head", "space-graph"), KeyKind::Bar)
 		.h(tokens.size.bar_word_h())
@@ -314,10 +350,10 @@ fn space_graph_bar_actions(
 	if finding {
 		return h_flex().flex_none().items_center().children(find_el).into_any_element();
 	}
-	h_flex().flex_none().items_center().child(files_word).child(graph_word).children(find_el).into_any_element()
+	h_flex().flex_none().items_center().child(graph_word).children(find_el).into_any_element()
 }
 
-/// Magnifying glass + `⌘F` bar word for One Window Space (opens Files filter) and Home (opens Search).
+/// Magnifying glass + `⌘F` bar word for One Window Space (opens Files filter) and Home (opens Find chats).
 fn one_window_find_word(frame: &Entity<Frame>, narrow: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
@@ -333,36 +369,6 @@ fn one_window_find_word(frame: &Entity<Frame>, narrow: bool, cx: &App) -> AnyEle
 		.children(hint)
 		.on_click(move |_, window, cx| f.update(cx, |frame, cx| frame.open_one_window_find(window, cx)))
 		.into_any_element()
-}
-
-/// Quick File Tree (`Files ⌘B`) toggle word (`ctl:head:file-tree`) on non-One-Window pages.
-pub(super) fn file_tree_word(parts: &FrameParts, compact: bool, cx: &App) -> Option<AnyElement> {
-	if parts.spaces.is_empty()
-		|| parts.place == Place::Home
-		|| matches!(parts.place, Place::Space { page: SpacePage::Progress | SpacePage::Graph, .. } | Place::Mock { .. })
-	{
-		return None;
-	}
-	let open = parts.file_tree.read(cx).open;
-	let tokens = &cx.look().tokens;
-	let bar = tokens.bar;
-	let hint = (!compact).then(|| keys::bar_keycap("toggle-file-tree", bar.ink, "head", "file-tree-key")).flatten();
-	let toggle_frame = parts.frame.clone();
-	let mut key = Key::new(ctl("head", "file-tree"), KeyKind::Bar)
-		.h(tokens.size.bar_word_h())
-		.px(if compact { px(7.) } else { px(10.) })
-		.gap(px(6.))
-		.corner(px(0.))
-		.selected(open)
-		.aria_expanded(open)
-		.tip("File Tree")
-		.child(Words::new("Files", Role::Ui, bar.ink).fixed().named("head", "file-tree"))
-		.children(hint)
-		.on_click(move |_, window, cx| toggle_frame.update(cx, |frame, cx| frame.toggle_file_tree(window, cx)));
-	if open {
-		key = key.fill(bar.active);
-	}
-	Some(key.into_any_element())
 }
 
 pub(super) fn zoom_word(parts: &FrameParts, window: &mut Window, cx: &mut App) -> Option<AnyElement> {

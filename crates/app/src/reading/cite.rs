@@ -1,13 +1,14 @@
 //! Source marks in the teacher's text. The teacher writes `[[<file id>/<place>/<file name>]]` or a
-//! web address in double brackets after a sentence (gs-core reads the marks). Each source renders as
-//! a borderless superscript `font-ui` number (`0.7em`) in `tokens.active_spot` with `110ms` subtle
-//! hover tint.
+//! web address in double brackets after a sentence (gs-core reads the marks). File citations render
+//! as clickable inline chips (`Slide 12`, `Chapter 4 notes, p. 12`) with `110 ms` hover lift/tint
+//! and hover tether notifications; web citations stay compact superscript numbers.
 
 use std::sync::Arc;
 
+use gpui_kit::base::Interpolate as _;
 use gpui_kit::component::text::{InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, TestSupportExt as _, Window, div, px, relative};
+use gpui_kit::{App, Role as A11yRole, TestSupportExt as _, Window, div, px, relative};
 use gs_core::messages::citations::{CiteMark, replace_cite_marks};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -18,8 +19,10 @@ use crate::motion::{self, Travel};
 /// The inline HTML a mark becomes on its way into the Markdown view, which parses it as one node.
 const TAG: &str = "<lh-cite n=\"";
 const TAG_END: &str = "\"/>";
-/// Relative font size of superscript citation numbers (`0.7em`, `globals.css:881`).
+/// Relative font size of superscript web citation numbers (`0.7em`).
 pub(crate) const CITE_FONT_SCALE: f32 = 0.7;
+/// Maximum character length of a file's short name inside an inline citation chip.
+const SHORT_NAME_MAX_CHARS: usize = 22;
 
 /// A source a mark points at.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +50,93 @@ impl Source {
 	}
 }
 
+/// Formats a compact inline chip label for file sources (`Slide 12`, `Slides 12-14`, or
+/// `<short name>, p. 12`), returning `None` for web citations which stay superscript numbers.
+pub(crate) fn chip_label(source: &Source) -> Option<String> {
+	let Source::File { name, range, .. } = source else {
+		return None;
+	};
+	let clean_range = range.trim();
+	let lower = name.to_ascii_lowercase();
+	let is_slides = lower.contains("slide") || lower.contains("deck") || lower.ends_with(".pptx") || lower.ends_with(".ppt") || lower.ends_with(".key");
+	if is_slides && !clean_range.is_empty() {
+		let lowered_range = clean_range.to_ascii_lowercase();
+		let stripped = lowered_range
+			.strip_prefix("pp.")
+			.or_else(|| lowered_range.strip_prefix("p."))
+			.or_else(|| lowered_range.strip_prefix("slides"))
+			.or_else(|| lowered_range.strip_prefix("slide"))
+			.map(str::trim)
+			.unwrap_or(clean_range);
+		let normalized = stripped.replace('\u{2013}', "-");
+		let plural = lowered_range.starts_with("pp.") || lowered_range.starts_with("slides") || normalized.contains('-') || normalized.contains(',');
+		if !normalized.is_empty() {
+			return Some(if plural { format!("Slides {normalized}") } else { format!("Slide {normalized}") });
+		}
+	}
+	let short = short_file_name(name);
+	if clean_range.is_empty() {
+		Some(short)
+	} else {
+		Some(format!("{short}, {clean_range}"))
+	}
+}
+
+fn short_file_name(name: &str) -> String {
+	let base = name.rsplit('/').next().unwrap_or(name).trim();
+	let stem = base
+		.rsplit_once('.')
+		.filter(|(head, ext)| !head.is_empty() && ["pdf", "pptx", "ppt", "key", "docx", "doc", "md", "txt"].iter().any(|known| ext.eq_ignore_ascii_case(known)))
+		.map_or(base, |(head, _)| head)
+		.trim();
+	let chars: Vec<char> = stem.chars().collect();
+	if chars.len() <= SHORT_NAME_MAX_CHARS {
+		stem.to_owned()
+	} else {
+		let mut cut: String = chars[..SHORT_NAME_MAX_CHARS.saturating_sub(1)].iter().collect();
+		cut.push('…');
+		cut
+	}
+}
+
+fn is_trailing_cite_punct(ch: char) -> bool {
+	matches!(ch, '.' | ',' | ';' | ':' | '?' | '!')
+}
+
+/// Tightens a single space before a file citation tag (and any stray space right before trailing
+/// punctuation) when the citation sits directly ahead of `.`, `,`, `;`, `:`, `?`, or `!`, so the
+/// chip hugs its clause without an orphan floating period or line break.
+fn tighten_file_cite_punctuation(shown: &str, sources: &[Source]) -> String {
+	let mut out = String::with_capacity(shown.len());
+	let mut cursor = 0;
+	while let Some(rel) = shown[cursor..].find(TAG) {
+		let start = cursor + rel;
+		let after_tag = start + TAG.len();
+		let Some(end_rel) = shown[after_tag..].find(TAG_END) else {
+			break;
+		};
+		let num_str = &shown[after_tag..after_tag + end_rel];
+		let tag_end = after_tag + end_rel + TAG_END.len();
+		let is_file = num_str.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|i| sources.get(i)).is_some_and(|s| matches!(s, Source::File { .. }));
+		let rest = &shown[tag_end..];
+		let rest_after_space = rest.strip_prefix(' ').unwrap_or(rest);
+		let followed_by_punct = rest_after_space.chars().next().is_some_and(is_trailing_cite_punct);
+		let before = &shown[cursor..start];
+		if is_file && followed_by_punct {
+			let trimmed_before = before.strip_suffix(' ').filter(|head| !head.is_empty() && !head.ends_with('\n')).unwrap_or(before);
+			out.push_str(trimmed_before);
+			out.push_str(&shown[start..tag_end]);
+			cursor = if rest.starts_with(' ') { tag_end + 1 } else { tag_end };
+		} else {
+			out.push_str(before);
+			out.push_str(&shown[start..tag_end]);
+			cursor = tag_end;
+		}
+	}
+	out.push_str(&shown[cursor..]);
+	out
+}
+
 /// The text with each mark swapped for a numbered tag, and the sources by number (tag n is
 /// `sources[n - 1]`). A passage id the server never checked shows nothing.
 pub(crate) fn number_marks(text: &str) -> (String, Vec<Source>) {
@@ -66,7 +156,8 @@ pub(crate) fn number_marks(text: &str) -> (String, Vec<Source>) {
 		};
 		format!("{TAG}{number}{TAG_END}")
 	});
-	(shown, sources)
+	let tightened = tighten_file_cite_punctuation(&shown, &sources);
+	(tightened, sources)
 }
 
 /// The part of a streamed `text` whose marks are whole: all but a mark still being written at its
@@ -79,11 +170,13 @@ pub(crate) fn whole_marks(text: &str) -> &str {
 	}
 }
 
-/// Draws each numbered tag as a borderless superscript `font-ui` number (`0.7em`) in `active_spot`,
-/// on the band `bands` holds for it. A clicked one sends its number
-/// to `opened`.
+/// Draws each numbered source tag on the band `bands` holds for it: file sources render as inline
+/// clickable chips (`Slide 12`, `Notes, p. 4`) with hover tether notifications; web citations stay
+/// compact superscript numbers.
 pub(crate) struct SourceMarks {
 	pub(crate) opened: UnboundedSender<usize>,
+	pub(crate) hovered: UnboundedSender<Option<usize>>,
+	pub(crate) sources: Arc<Vec<Source>>,
 	pub(crate) bands: Arc<Bands>,
 }
 
@@ -101,9 +194,98 @@ impl MarkdownPlugin for SourceMarks {
 
 	fn render_inline(&self, node: &MarkdownNode, context: &InlineRenderContext, window: &mut Window, cx: &mut App) -> Option<InlineElement> {
 		let number = *node.data::<usize>()?;
-		let opened = self.opened.clone();
 		let hovered_state = window.use_keyed_state(("source-mark-hover", number), cx, |_, _| false);
+		let source = number.checked_sub(1).and_then(|at| self.sources.get(at));
+		if let Some(chip_text) = source.and_then(chip_label) {
+			return Some(self.render_chip(node, number, chip_text, hovered_state, context, window, cx));
+		}
+		Some(self.render_superscript(node, number, hovered_state, context, window, cx))
+	}
+}
+
+impl SourceMarks {
+	#[expect(clippy::too_many_arguments, reason = "internal helper split out of render_inline")]
+	fn render_chip(
+		&self,
+		node: &MarkdownNode,
+		number: usize,
+		chip_text: String,
+		hovered_state: gpui_kit::Entity<bool>,
+		context: &InlineRenderContext,
+		window: &mut Window,
+		cx: &mut App,
+	) -> InlineElement {
+		let opened = self.opened.clone();
+		let hovered_tx = self.hovered.clone();
 		let hovered = *hovered_state.read(cx);
+		let hover_write = hovered_state;
+		let (ui_font, rest_bg, hover_bg, rest_ink, hover_ink, hover_mv) = {
+			let look = cx.look();
+			let t = &look.tokens;
+			(t.fonts.ui, t.keys.on_raised.face.rest, t.keys.on_raised.face.hover, t.text.one, t.text.max, look.moves.hover)
+		};
+		let mv = if hovered { hover_mv.enter } else { hover_mv.leave };
+		let (t_hover, lift) = window.with_element_namespace(("source-mark", number), |window| {
+			let tone = motion::to("chip-tone", if hovered { 1. } else { 0. }, mv, Travel::Tone, window, cx).clamp(0., 1.);
+			let lift = motion::to("chip-lift", if hovered { 1. } else { 0. }, mv, Travel::Place, window, cx).clamp(0., 1.);
+			(tone, lift)
+		});
+		let bg = rest_bg.interpolate(&hover_bg, t_hover);
+		let ink = rest_ink.interpolate(&hover_ink, t_hover);
+		let body_px = f32::from(context.font_size());
+		let chip_font = px((body_px * 0.78).clamp(11.5, 16.));
+		let chip_h = (body_px * 1.32).ceil().max(20.);
+		let outer_h = chip_h + 1.;
+		let baseline = (outer_h - 3.).max(12.);
+		let chip = div()
+			.id(("source-mark", number))
+			.role(A11yRole::Button)
+			.aria_label(chip_text.clone())
+			.test_support()
+			.h(px(chip_h))
+			.px(px(7.))
+			.rounded(px(6.))
+			.bg(bg)
+			.flex()
+			.items_center()
+			.font_family(ui_font)
+			.text_color(ink)
+			.text_size(chip_font)
+			.line_height(px(chip_h))
+			.whitespace_nowrap()
+			.cursor_pointer()
+			.on_hover(move |over, _, cx| {
+				if *hover_write.read(cx) != *over {
+					hover_write.update(cx, |h, cx| {
+						*h = *over;
+						cx.notify();
+					});
+					let _ = hovered_tx.send(if *over { Some(number) } else { None });
+				}
+			})
+			.on_click(move |_, _, _| {
+				if opened.send(number).is_err() {
+					eprintln!("[reading] source mark {number} was clicked after its text closed");
+				}
+			})
+			.child(chip_text);
+		let outer = div().ml(px(2.)).mr(px(0.)).h(px(outer_h)).pt(px(1. - lift)).pb(px(lift)).flex().items_center().child(chip);
+		on_band(outer, px(outer_h), px(baseline), self.bands.band(node), context, window, cx)
+	}
+
+	fn render_superscript(
+		&self,
+		node: &MarkdownNode,
+		number: usize,
+		hovered_state: gpui_kit::Entity<bool>,
+		context: &InlineRenderContext,
+		window: &mut Window,
+		cx: &mut App,
+	) -> InlineElement {
+		let opened = self.opened.clone();
+		let hovered_tx = self.hovered.clone();
+		let hovered = *hovered_state.read(cx);
+		let hover_write = hovered_state;
 		let (ui_font, spot, fg, hover_mv) = {
 			let look = cx.look();
 			(look.tokens.fonts.ui, look.tokens.active_spot, look.tokens.text.one, look.moves.hover)
@@ -114,13 +296,14 @@ impl MarkdownPlugin for SourceMarks {
 			let ink = motion::to("cite-ink", if hovered { fg } else { spot }, mv, Travel::Tone, window, cx);
 			(bg, ink)
 		});
-		let hover_write = hovered_state.clone();
 		let super_size = context.font_size() * CITE_FONT_SCALE;
 		// Keep the baseline strictly below the integer outer height so layout rounding never drops
 		// the inline object, lifting the mark cleanly above the text baseline as a superscript.
 		let outer_h = (f32::from(context.font_size()) * 1.15).ceil().max(16.);
 		let mark = div()
 			.id(("source-mark", number))
+			.role(A11yRole::Button)
+			.aria_label(format!("Source {number}"))
 			.test_support()
 			.px(px(2.))
 			.bg(bg)
@@ -135,6 +318,7 @@ impl MarkdownPlugin for SourceMarks {
 						*h = *over;
 						cx.notify();
 					});
+					let _ = hovered_tx.send(if *over { Some(number) } else { None });
 				}
 			})
 			.child(number.to_string())
@@ -144,7 +328,7 @@ impl MarkdownPlugin for SourceMarks {
 				}
 			});
 		let outer = div().ml(px(1.)).h(px(outer_h)).flex().items_start().child(mark);
-		Some(on_band(outer, px(outer_h), px(outer_h - 1.), self.bands.band(node), context, window, cx))
+		on_band(outer, px(outer_h), px(outer_h - 1.), self.bands.band(node), context, window, cx)
 	}
 }
 
@@ -154,10 +338,34 @@ mod tests {
 
 	#[test]
 	fn marks_of_one_place_share_a_number_and_unchecked_passages_show_nothing() {
-		let text = "One [[f_0123456789ab/p. 2/a.pdf]]. Two [[https://example.com/x]]. Again [[f_0123456789ab/p. 2/a copy.pdf]]. Raw [[f_0123456789ab:7]].";
+		let text = "One [[f_0123456789ab/p. 2/a.pdf]]. Two [[https://example.com/x]]. Again [[f_0123456789ab/p. 2/a copy.pdf]] . Raw [[f_0123456789ab:7]].";
 		let (shown, sources) = number_marks(text);
-		assert_eq!(shown, format!("One {TAG}1{TAG_END}. Two {TAG}2{TAG_END}. Again {TAG}1{TAG_END}. Raw ."));
+		assert_eq!(shown, format!("One{TAG}1{TAG_END}. Two {TAG}2{TAG_END}. Again{TAG}1{TAG_END}. Raw ."));
 		assert_eq!(sources.iter().map(Source::label).collect::<Vec<_>>(), ["a.pdf, p. 2", "https://example.com/x"]);
+	}
+
+	#[test]
+	fn short_file_name_handles_multibyte_utf8_without_panicking() {
+		assert_eq!(short_file_name("café-b.md"), "café-b");
+		assert_eq!(short_file_name("ノート.docx"), "ノート");
+		assert_eq!(short_file_name("αβγ"), "αβγ");
+		assert_eq!(short_file_name("ノート"), "ノート");
+		assert_eq!(short_file_name("folder/講義ノート.PDF"), "講義ノート");
+	}
+
+	#[test]
+	fn chip_label_formats_slides_and_files_and_skips_web_urls() {
+		let slide = Source::File { file_id: "f1".into(), range: "p. 12".into(), name: "Week 6 slides.pdf".into() };
+		assert_eq!(chip_label(&slide).as_deref(), Some("Slide 12"));
+
+		let slide_range = Source::File { file_id: "f1".into(), range: "pp. 12-14".into(), name: "Lecture deck.pptx".into() };
+		assert_eq!(chip_label(&slide_range).as_deref(), Some("Slides 12-14"));
+
+		let notes = Source::File { file_id: "f2".into(), range: "p. 5".into(), name: "Chapter 4 notes.pdf".into() };
+		assert_eq!(chip_label(&notes).as_deref(), Some("Chapter 4 notes, p. 5"));
+
+		let web = Source::Web { url: "https://example.com".into() };
+		assert_eq!(chip_label(&web), None);
 	}
 
 	#[test]

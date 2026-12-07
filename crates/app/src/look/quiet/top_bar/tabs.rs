@@ -235,6 +235,8 @@ pub(super) struct SpaceTabCfg {
 	pub(super) square_only: bool,
 	/// Hides `"N New"` badges on unlit space tabs while a Study session crumb occupies the bar.
 	pub(super) quiet_tags: bool,
+	/// Shows the `› <chat title> ⋮` crumb inside the lit tab for `SavedLesson` (narrow `< TWO_COL_AT` only).
+	pub(super) show_lesson_crumb: bool,
 }
 
 pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -245,7 +247,7 @@ pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabC
 		let spaces = &cx.look().tokens.spaces;
 		spaces[space.color_index % spaces.len()].fill
 	};
-	let crumb = cfg.lit.then(|| active_crumb(parts, (cfg.ink, fill), cfg.crumb_op, cfg.compact, window, cx)).flatten();
+	let crumb = cfg.lit.then(|| active_crumb(parts, (cfg.ink, fill), cfg.crumb_op, (cfg.compact, cfg.show_lesson_crumb), window, cx)).flatten();
 	let tokens = &cx.look().tokens;
 	// Drive the colored square from actual marker coverage (`fill -> on_space`) so arriving tabs keep
 	// their true space color instead of bleaching white, and departing tabs stay dark on the pill.
@@ -343,10 +345,17 @@ pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabC
 		.into_any_element()
 }
 
-pub(super) fn active_crumb(parts: &FrameParts, (ink, bg): (Hsla, Hsla), opacity: f32, narrow: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let has_more = matches!(parts.head, Head::Lesson { .. });
+pub(super) fn active_crumb(
+	parts: &FrameParts,
+	(ink, bg): (Hsla, Hsla),
+	opacity: f32,
+	(narrow, show_lesson_crumb): (bool, bool),
+	window: &mut Window,
+	cx: &mut App,
+) -> Option<AnyElement> {
+	let has_more = show_lesson_crumb && matches!(parts.head, Head::Lesson { .. });
 	let inner = match &parts.head {
-		Head::Lesson { lesson, .. } => Some(lesson_bar_crumb(lesson, (ink, bg), narrow, window, cx)),
+		Head::Lesson { lesson, .. } if show_lesson_crumb => Some(lesson_bar_crumb(lesson, (ink, bg), narrow, window, cx)),
 		Head::Deadline(info) => Some(deadline_crumb(info, ink, narrow)),
 		Head::CheatSheet { deadline_id, deadline_name, .. } => Some(cheat_sheet_bar_crumb(&parts.frame, deadline_id, deadline_name, (ink, bg), narrow, window, cx)),
 		Head::Mock { mock, .. } => Some(mock_bar_crumb(&parts.frame, mock, (ink, bg), narrow, window, cx)),

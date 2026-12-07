@@ -1,0 +1,238 @@
+//! Reusable `Space overview` row and `Chats` rail section inside a Space's left `296 px` column
+//! (shared by Space overview and active Space chats).
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Entity, Hsla, Role as A11yRole, SharedString, TestSupportExt as _, Window, div, px};
+
+use super::files_column::{KeyCallback, PAGE};
+use crate::derive::one_window::LeftChatRow;
+use crate::kit::keys::{Key, KeyKind};
+use crate::kit::marks::square;
+use crate::kit::pixel;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::kit::words::{Role, TipPlace, Words};
+use crate::kit::writing_row::OnPress;
+use crate::kit::{ctl, reg};
+use crate::look::ActiveLook as _;
+use crate::motion::fill::sliding;
+use crate::motion::glide::glide;
+use crate::motion::moment::Moment;
+use crate::kit::pencil::stepped_list;
+
+/// Inputs for the Space left `Chats` rail section (`Chats` header + `+ New chat` + `Find chats` +
+/// filtered recent space chats + `All N chats` toggle).
+pub(crate) struct ChatsRailSpec<'a> {
+	pub(crate) space_color: usize,
+	pub(crate) active_chat_id: Option<&'a SharedString>,
+	pub(crate) chats: &'a [LeftChatRow],
+	pub(crate) total_chats: usize,
+	pub(crate) chats_expanded: bool,
+	pub(crate) chats_expanded_at: Option<Moment>,
+	pub(crate) chat_filter_input: &'a Entity<InputState>,
+	pub(crate) chat_filter_query: &'a str,
+	pub(crate) on_new_chat: OnPress,
+	pub(crate) on_clear_chat_filter: OnPress,
+	pub(crate) on_open_chat: KeyCallback,
+	pub(crate) on_toggle_all_chats: OnPress,
+}
+
+/// Top `Space overview` navigation row (`36 px` tall, `surface.raised` active pill when on Space
+/// overview with no active chat open).
+pub(crate) fn space_overview_row(space_color: usize, active: bool, on_overview: OnPress, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let spot = tokens.spaces[space_color % tokens.spaces.len()].spot;
+	let ink = if active { tokens.text.one } else { tokens.text.two };
+	let label = Words::new("Space overview", Role::Ui, ink).named(PAGE, "overview");
+	let label = if active { label.medium() } else { label };
+	let key = Key::new(ctl(PAGE, "overview"), KeyKind::Flat)
+		.role(A11yRole::Tab)
+		.aria_label("Space overview")
+		.slid(active)
+		.row_accent(spot)
+		.w_full()
+		.h(px(36.))
+		.px(px(10.))
+		.gap(px(10.))
+		.corner(tokens.radius.row)
+		.child(square(space_color, cx))
+		.child(div().flex_1().min_w_0().child(label))
+		.on_click(move |_, window, cx| on_overview(window, cx));
+	div()
+		.id(reg("ow-files:overview"))
+		.w_full()
+		.flex_none()
+		.rounded(tokens.radius.row)
+		.when(active, |d| d.bg(tokens.surface.raised))
+		.child(key)
+		.test_support()
+		.into_any_element()
+}
+
+/// Renders the Space `Chats` section: header + `+ New chat` key, rail-aligned `34 px` `Find chats`
+/// well, recent space chats with a `220 ms` sliding `surface.raised` active pill, and `All N chats`.
+pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let spot = tokens.spaces[spec.space_color % tokens.spaces.len()].spot;
+
+	let on_new = spec.on_new_chat.clone();
+	let new_btn = Key::new(ctl(PAGE, "new-chat"), KeyKind::Plain)
+		.small()
+		.px(px(10.))
+		.gap(px(6.))
+		.aria_label("New chat")
+		.child(PixelIcon::new(PixelGlyph::Plus).size(px(12.)).color(tokens.text.two))
+		.child(Words::new("New chat", Role::Key, tokens.text.one).named(PAGE, "new-chat"))
+		.on_click(move |_, window, cx| on_new(window, cx));
+
+	let header = h_flex()
+		.w_full()
+		.flex_none()
+		.h(px(34.))
+		.items_center()
+		.justify_between()
+		.gap(px(8.))
+		.child(Words::new("Chats", Role::Body, tokens.text.one).named(PAGE, "chats-head"))
+		.child(new_btn);
+
+	let filtering = !spec.chat_filter_query.trim().is_empty();
+	let filter = chat_filter_well(PAGE, "ow-files:chat-filter", spec.chat_filter_input, !spec.chat_filter_query.is_empty(), spec.on_clear_chat_filter.clone(), cx);
+
+	let active_idx = spec
+		.active_chat_id
+		.and_then(|active_id| spec.chats.iter().position(|row| &row.id == active_id));
+	let rows: Vec<AnyElement> = spec
+		.chats
+		.iter()
+		.enumerate()
+		.map(|(idx, row)| chat_row(row, active_idx == Some(idx), spot, &spec.on_open_chat, cx))
+		.collect();
+
+	let body: AnyElement = if spec.chats.is_empty() && filtering {
+		div()
+			.w_full()
+			.px(px(10.))
+			.py(px(8.))
+			.child(Words::new("No matching chats.", Role::Ui, tokens.text.three).named(PAGE, "empty-chats-filter"))
+			.into_any_element()
+	} else if spec.chats.is_empty() {
+		div().w_full().into_any_element()
+	} else {
+		let displayed = if !filtering && spec.chats_expanded && spec.chats_expanded_at.is_some() {
+			stepped_list(spec.chats_expanded_at, rows, window, cx)
+		} else {
+			rows
+		};
+		let list = v_flex().w_full().gap(px(2.)).children(displayed);
+		let slid = sliding("ow-space-chats", list, active_idx, cx.look().tokens.surface.raised, cx.look().tokens.radius.row, window, cx);
+		// Suppress list height glide while filtering so each keystroke responds immediately.
+		if filtering {
+			slid
+		} else {
+			glide("ow-space-chats-list", div().w_full().child(slid), window, cx)
+		}
+	};
+
+	let show_toggle = !filtering && (spec.total_chats > spec.chats.len() || spec.chats_expanded);
+	let toggle_row = show_toggle.then(|| {
+		let tokens = &cx.look().tokens;
+		let label: SharedString = if spec.chats_expanded {
+			"Show fewer".into()
+		} else {
+			format!("All {} chats", spec.total_chats).into()
+		};
+		let on_toggle = spec.on_toggle_all_chats.clone();
+		let btn = Key::new(ctl("progress", "all-sessions"), KeyKind::Plain)
+			.small()
+			.px(px(10.))
+			.child(Words::new(label, Role::Key, tokens.text.one).named("progress", "all-sessions"))
+			.on_click(move |_, window, cx| on_toggle(window, cx));
+		h_flex().w_full().pt(px(2.)).child(btn)
+	});
+
+	v_flex()
+		.id(reg("ow-files:chats"))
+		.w_full()
+		.flex_none()
+		.gap(px(6.))
+		.child(header)
+		.child(filter)
+		.child(body)
+		.children(toggle_row)
+		.test_support()
+		.into_any_element()
+}
+
+/// Clears a rail `Find chats` query string and resets its `InputState` value.
+pub(crate) fn clear_chat_filter(query: &mut String, input: &Entity<InputState>, window: &mut Window, cx: &mut App) {
+	query.clear();
+	input.update(cx, |state, cx| state.set_value("", window, cx));
+}
+
+/// Shared rail-aligned `34 px` `Find chats` filter well used by both Space and Home left rails.
+pub(crate) fn chat_filter_well(page: &str, region_name: &str, input: &Entity<InputState>, has_query: bool, on_clear: OnPress, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let clear_btn = has_query.then(|| {
+		Key::new(ctl(page, "chat-filter-clear"), KeyKind::Flat)
+			.on_page_well()
+			.size(px(24.))
+			.justify_center()
+			.tip("Clear filter")
+			.child(PixelIcon::new(PixelGlyph::Close).size(px(12.)).color(tokens.text.two))
+			.on_click(move |_, window, cx| on_clear(window, cx))
+	});
+
+	h_flex()
+		.id(reg(region_name))
+		.relative()
+		.w_full()
+		.flex_none()
+		.h(px(34.))
+		.px(px(10.))
+		.gap(px(8.))
+		.items_center()
+		.child(pixel::notched_backdrop(tokens.surface.page_well, None))
+		.child(Icon::new(IconName::Search).size(px(14.)).flex_none().text_color(tokens.text.three))
+		.child(
+			div().id(ctl(page, "chat-filter")).flex_1().min_w_0().min_h(px(24.)).flex().items_center().test_support().child(
+				Input::new(input)
+					.appearance(false)
+					.text_size(tokens.type_.ui.size)
+					.line_height(tokens.type_.ui.line)
+					.text_color(tokens.text.one),
+			),
+		)
+		.children(clear_btn)
+		.test_support()
+		.into_any_element()
+}
+
+fn chat_row(row: &LeftChatRow, active: bool, spot: Hsla, on_open: &KeyCallback, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let chat_id = row.id.clone();
+	let open = on_open.clone();
+	let title_ink = if active { tokens.text.one } else { tokens.text.two };
+	let title = Words::new(row.title.clone(), Role::Ui, title_ink).named(PAGE, &format!("chat-{}", row.id)).cut().publish_cut();
+	let title = if active { title.medium() } else { title };
+	let steps = (row.steps_total > 0).then(|| {
+		Words::new(format!("{} of {}", row.steps_done, row.steps_total), Role::Count, spot).named(PAGE, &format!("chat-steps-{}", row.id))
+	});
+	Key::new(ctl(PAGE, &format!("chat-{}", row.id)), KeyKind::Flat)
+		.slid(active)
+		.row_accent(spot)
+		.cut_tip(row.title.clone(), format!("{PAGE}:chat-{}", row.id), TipPlace::AboveWithin)
+		.w_full()
+		.min_w_0()
+		.min_h(px(34.))
+		.px(px(10.))
+		.py(px(5.))
+		.gap(px(8.))
+		.justify_between()
+		.corner(tokens.radius.row)
+		.child(div().flex_1().min_w_0().flex().child(title))
+		.children(steps)
+		.on_click(move |_, window, cx| open(chat_id.clone(), window, cx))
+		.into_any_element()
+}

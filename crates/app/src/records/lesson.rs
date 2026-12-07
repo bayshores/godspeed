@@ -13,6 +13,7 @@ use gs_core::messages::role::{Role, is_custom, is_ok_tool_result};
 use gs_core::session::plan::{derive_plan_statuses_lh, plan_running_now};
 use gs_core::session::plan_step_bar::{ordered_plan_ids, step_bar};
 use gs_core::session::turn_cause::TurnCause;
+use gs_core::study::kept::kept_sentences;
 use gs_core::study::topic_end::{lesson_stop, shown_openers};
 use gs_json::{Json, parse};
 use gs_services::turns::turn_liveness::is_turn_running;
@@ -97,6 +98,16 @@ pub(crate) struct LessonStop {
 	pub(crate) kept_going: bool,
 }
 
+/// One kept takeaway sentence earned from a right Study quiz answer in this lesson.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct KeptItem {
+	pub(crate) tool_call_id: SharedString,
+	pub(crate) node_id: SharedString,
+	pub(crate) text: SharedString,
+	pub(crate) phrase: Option<SharedString>,
+	pub(crate) source: Option<SharedString>,
+}
+
 /// The persisted lesson as the page draws it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LessonRecord {
@@ -109,6 +120,7 @@ pub(crate) struct LessonRecord {
 	pub(crate) plan_running: bool,
 	pub(crate) plan: LessonPlan,
 	pub(crate) items: Vec<RecordItem>,
+	pub(crate) kept: Vec<KeptItem>,
 	pub(crate) pending: Option<PendingQuestion>,
 	pub(crate) stop: Option<LessonStop>,
 	/// True when no user or assistant message has landed yet (only hidden context markers, if any).
@@ -145,6 +157,7 @@ pub(crate) struct LiveWork {
 	pub(crate) steps: Vec<WorkStep>,
 	pub(crate) approvals: Vec<ApprovalItem>,
 	pub(crate) jobs: Vec<BackgroundJob>,
+	pub(crate) reading_file_id: Option<SharedString>,
 }
 
 /// Everything the lesson page loads for one chat.
@@ -229,7 +242,8 @@ pub(crate) fn parse_work(raw: &Json) -> LiveWork {
 		.collect();
 	let approvals = raw["approvals"].items().iter().filter_map(parse_approval).collect();
 	let jobs = parse_background_jobs(&raw["jobs"]);
-	LiveWork { live, cause, steps, approvals, jobs }
+	let reading_file_id = raw["readingFileId"].opt_shared();
+	LiveWork { live, cause, steps, approvals, jobs, reading_file_id }
 }
 
 /// The lesson's saved title, when it has one that is not blank.
@@ -255,13 +269,23 @@ pub(crate) fn project_chat(raw: &Json) -> LessonRecord {
 	let failed = failed_output_call_ids(messages);
 	let unstarted = !messages.iter().any(|m| Role::User.is(m) || Role::Assistant.is(m));
 	let (items, wrote) = project_items(messages, &failed);
+	let kept = kept_sentences(&id, messages)
+		.into_iter()
+		.map(|entry| KeptItem {
+			tool_call_id: entry.sentence["of"]["toolCallId"].shared(),
+			node_id: SharedString::from(entry.node_id),
+			text: entry.sentence["text"].shared(),
+			phrase: entry.sentence["phrase"].opt_shared(),
+			source: entry.sentence["source"].opt_shared(),
+		})
+		.collect();
 	let pending = project_pending(messages);
 	let open_problem = active_problem_of(messages).is_some();
 	// A turn that only poses a problem has spoken: the problem is on the page.
 	let teacher_spoke = wrote || open_problem;
 	let posed_problem = messages.iter().filter(|m| Role::Assistant.is(m)).any(|m| m["content"].items().iter().any(|b| b["type"].as_str() == Some("toolCall") && b["name"].as_str() == Some("problem")));
 	let sheet_labels = derive_sheet_labels(messages, &plan, &failed);
-	LessonRecord { id, title, space_id, deadline_id, kind, plan_running, plan, items, pending, stop, unstarted, teacher_spoke, posed_problem, open_problem, sheet_labels }
+	LessonRecord { id, title, space_id, deadline_id, kind, plan_running, plan, items, kept, pending, stop, unstarted, teacher_spoke, posed_problem, open_problem, sheet_labels }
 }
 
 fn project_plan(tree: Option<&Json>, messages: &[Json], finished_node: Option<&str>) -> LessonPlan {
@@ -470,13 +494,16 @@ mod tests {
 				"id": "appr_1",
 				"text": "Run a command?",
 				"subject": { "kind": "command", "text": "ls notes" }
-			}]
+			}],
+			"readingFileId": "f_0123456789ab"
 		});
 		let work = parse_work(&raw);
 		assert!(work.live);
 		assert_eq!(work.cause, Some(TurnCause::Answer));
 		assert_eq!(work.steps.len(), 1);
 		assert_eq!(work.approvals.len(), 1);
+		assert_eq!(work.reading_file_id.as_deref(), Some("f_0123456789ab"));
+		assert_eq!(parse_work(&json!({ "live": true, "readingFileId": "" })).reading_file_id, None);
 		assert_eq!(work.approvals[0].id.as_ref(), "appr_1");
 		assert_eq!(work.approvals[0].text.as_ref(), "Run a command?");
 		assert_eq!(
@@ -566,5 +593,89 @@ mod tests {
 			assert!(record.items.iter().any(|item| matches!(item, RecordItem::Teacher(t) if t.contains("Multiply both sides"))));
 		});
 		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn project_chat_populates_kept_items_and_preserves_them_after_plan_ended() {
+		let source_mark = "[[f_1a2b3c4d5e6f/p. 14/Lecture 6.pdf]]";
+		let keep = json!({
+			"text": "Lambda prices large weights; it does not cap them.",
+			"phrase": "Price, not cap",
+			"source": "[[f_1a2b3c4d5e6f:7]]"
+		});
+		let mut messages = vec![
+			json!({
+				"id": "m1",
+				"role": "assistant",
+				"content": [{
+					"type": "toolCall",
+					"id": "q1",
+					"name": "quiz",
+					"arguments": {
+						"type": "check",
+						"nodeId": "reg",
+						"question": "What does lambda do?",
+						"options": [{ "label": "Prices weights", "value": "a" }],
+						"correctAnswer": "a",
+						"keep": keep
+					}
+				}],
+				"timestamp": 1
+			}),
+			json!({
+				"id": "kc1",
+				"role": "custom",
+				"customType": "keep-check",
+				"content": "",
+				"display": false,
+				"details": {
+					"quizCallId": "q1",
+					"keep": "shown",
+					"fits": false,
+					"phrase": true,
+					"source": "ok",
+					"sourceMark": source_mark
+				},
+				"timestamp": 2
+			}),
+			json!({
+				"id": "r1",
+				"role": "toolResult",
+				"toolCallId": "q1",
+				"toolName": "quiz",
+				"isError": false,
+				"details": { "kind": "quiz", "correct": true, "answers": [] },
+				"timestamp": 3
+			}),
+		];
+		let chat = json!({
+			"id": "chat_kept",
+			"title": "Regularization",
+			"kind": "study",
+			"tree": { "nodes": [{ "id": "reg", "title": "Regularization" }], "edges": [] },
+			"messages": messages.clone()
+		});
+		let expected = vec![KeptItem {
+			tool_call_id: SharedString::from("q1"),
+			node_id: SharedString::from("reg"),
+			text: SharedString::from("Lambda prices large weights; it does not cap them."),
+			phrase: Some(SharedString::from("Price, not cap")),
+			source: Some(SharedString::from(source_mark)),
+		}];
+		let before = project_chat(&chat);
+		assert!(before.plan_running);
+		assert_eq!(before.kept, expected);
+
+		messages.push(gs_core::messages::lesson_markers::new_plan_ended_marker());
+		let after_chat = json!({
+			"id": "chat_kept",
+			"title": "Regularization",
+			"kind": "study",
+			"tree": { "nodes": [{ "id": "reg", "title": "Regularization" }], "edges": [] },
+			"messages": messages
+		});
+		let after = project_chat(&after_chat);
+		assert!(!after.plan_running);
+		assert_eq!(after.kept, expected, "kept takeaways survive plan-ended");
 	}
 }

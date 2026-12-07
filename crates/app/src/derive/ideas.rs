@@ -1,6 +1,4 @@
-//! What the teacher can be asked on the Ask page: up to four contextual "Try asking" starter chips
-//! and the full four-group idea list, without "Teach me a new topic" (Home's
-//! study box starts a new topic). Pure.
+//! What the teacher can be asked in the overview composer: the full four-group idea list. Pure.
 
 use gpui_kit::SharedString;
 use gs_base::locale;
@@ -119,6 +117,7 @@ pub(crate) fn everything(facts: &IdeaFacts) -> Vec<IdeaGroup> {
 		IdeaGroup {
 			name: "Learn".into(),
 			ideas: vec![
+				can("Teach me this"),
 				can("Quiz me on what I've learned"),
 				can(PATH_LINE),
 				if facts.notes_folder { can(NOTE) } else { needs(NOTE, "needs Obsidian or a notes folder") },
@@ -181,7 +180,8 @@ mod tests {
 		let groups = everything(&facts);
 		assert_eq!(groups.len(), 4);
 		assert_eq!(groups[0].name.as_ref(), "Learn");
-		assert_eq!(groups[0].ideas[2].needs.as_deref(), Some("needs Obsidian or a notes folder"));
+		assert_eq!(groups[0].ideas[0], can("Teach me this"));
+		assert_eq!(groups[0].ideas[3].needs.as_deref(), Some("needs Obsidian or a notes folder"));
 		assert_eq!(groups[1].ideas[2], can("Get me ready for Midterm"));
 		assert_eq!(groups[1].ideas[3], can("Help me with HW 4"));
 		assert_eq!(groups[1].ideas[4], can("Make a cheat sheet for Midterm"));

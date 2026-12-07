@@ -144,7 +144,7 @@ struct Wakes(HashMap<WindowId, Instant>);
 impl Global for Wakes {}
 
 /// Refreshes `window` once at `when` unless an earlier wake is already pending for it.
-pub(super) fn wake_at(when: Instant, window: &Window, cx: &mut App) {
+pub(crate) fn wake_at(when: Instant, window: &Window, cx: &mut App) {
 	let (id, now) = (window.window_handle().window_id(), cx.background_executor().now());
 	let wakes = &mut cx.default_global::<Wakes>().0;
 	if wakes.get(&id).is_some_and(|at| *at > now && *at <= when) {

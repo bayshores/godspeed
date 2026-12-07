@@ -167,7 +167,12 @@ fn permission_body(
 	let instead = keys::plain(page_name, &format!("instead{suffix}"), "Instead…", cx)
 		.on_click(move |_, window, cx| on_steer(instead_id.clone(), SharedString::from(PERMISSION_STEER_HINT), window, cx));
 	let (on_allow, allow_id) = (actions.on_allow.clone(), item.id.clone());
-	let allow = keys::main(page_name, &format!("allow{suffix}"), "Allow", cx).on_click(move |_, _, cx| on_allow(allow_id.clone(), true, cx));
+	let allow = if suffix.is_empty() {
+		keys::main(page_name, &format!("allow{suffix}"), "Allow", cx)
+	} else {
+		keys::plain(page_name, &format!("allow{suffix}"), "Allow", cx)
+	}
+	.on_click(move |_, _, cx| on_allow(allow_id.clone(), true, cx));
 	out.push(h_flex().w_full().flex_wrap().gap(px(8.)).justify_end().child(deny).child(instead).child(allow).into_any_element());
 	out
 }
@@ -225,7 +230,11 @@ fn plan_body(
 		.on_click(move |_, window, cx| on_diff(diff_id.clone(), SharedString::from(PLAN_STEER_HINT), window, cx));
 	let label = approve_label(total, chosen);
 	let disabled = total > 0 && chosen == 0;
-	let approve = keys::main(page_name, &format!("allow{suffix}"), label, cx);
+	let approve = if suffix.is_empty() {
+		keys::main(page_name, &format!("allow{suffix}"), label, cx)
+	} else {
+		keys::plain(page_name, &format!("allow{suffix}"), label, cx)
+	};
 	let approve_el: AnyElement = if disabled {
 		approve.disabled(true).into_any_element()
 	} else {
@@ -304,7 +313,11 @@ fn instead_box(page_name: &'static str, actions: &ApprovalActions, input: &Entit
 	let field_el = field(page_name, &format!("instead-input{suffix}"), input, None, window, cx);
 	let on_close = actions.on_close_steer.clone();
 	let back = keys::quiet(page_name, &format!("instead-cancel{suffix}"), "Back", cx).on_click(move |_, window, cx| on_close(window, cx));
-	let send_key = keys::main(page_name, &format!("instead-send{suffix}"), "Send", cx);
+	let send_key = if suffix.is_empty() {
+		keys::main(page_name, &format!("instead-send{suffix}"), "Send", cx)
+	} else {
+		keys::plain(page_name, &format!("instead-send{suffix}"), "Send", cx)
+	};
 	let send_el: AnyElement = if can_send {
 		let on_submit = actions.on_submit_steer.clone();
 		send_key.on_click(move |_, window, cx| on_submit(window, cx)).into_any_element()

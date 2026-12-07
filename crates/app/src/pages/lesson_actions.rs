@@ -23,7 +23,7 @@ use crate::kit::lesson::plan_map::{PlanSteps, plan_dialog};
 use crate::kit::notice::NoticeSpec;
 use crate::kit::pan_zoom::FitView;
 use crate::look::ActiveLook as _;
-use crate::reading::{DiagramOpened, FoundAgain, SourceOpened, TeacherText, enlarged_diagram, reveal_in};
+use crate::reading::{DiagramOpened, FoundAgain, SourceHovered, SourceOpened, TeacherText, enlarged_diagram, reveal_in};
 use crate::records::lesson::QuestionKind;
 use crate::records::lesson_panels::{delete_lesson_now, dismiss_problem_now};
 use crate::records::plugins_runtime::{PluginAnsweredInfo, PluginQuestionInfo, build_lesson_context};
@@ -62,12 +62,13 @@ impl LessonPage {
 
 	fn wire_passage(&mut self, passage: &Entity<TeacherText>, cx: &mut Context<Self>) {
 		let opened = cx.subscribe(passage, |page, _, opened: &SourceOpened, cx| page.open_source(&opened.0, cx));
+		let hovered = cx.subscribe(passage, |page, _, hovered: &SourceHovered, cx| page.hover_source(hovered.0.as_deref(), cx));
 		let found = cx.subscribe(passage, |page, _, _: &FoundAgain, cx| page.refresh_find(cx));
 		let diagram = cx.subscribe(passage, |_, _, opened: &DiagramOpened, cx| {
 			let source = opened.source.clone();
 			update_later(opened.window, cx.entity(), cx, move |page, window, cx| page.enlarge(Enlarged::Diagram(source), window, cx));
 		});
-		self._opened.insert(passage.entity_id(), [opened, found, diagram]);
+		self._opened.insert(passage.entity_id(), [opened, hovered, found, diagram]);
 	}
 
 	/// True while either a Lesson More dialog or the enlarged view is open.
