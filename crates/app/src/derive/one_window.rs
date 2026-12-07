@@ -24,7 +24,7 @@ use crate::records::space_study::Outcome;
 /// Default number of earlier sessions shown on Space at rest before clicking "All N sessions".
 pub(crate) const SPACE_EARLIER_LIMIT: usize = 3;
 /// Default number of earlier sessions shown on Home at rest before clicking "All N sessions".
-pub(crate) const HOME_EARLIER_LIMIT: usize = 10;
+pub(crate) const HOME_EARLIER_LIMIT: usize = 5;
 
 /// What pressing the hero `Continue` button opens or starts.
 #[derive(Clone, Debug, PartialEq, Eq)]

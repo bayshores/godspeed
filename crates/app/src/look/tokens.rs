@@ -62,6 +62,24 @@ impl Tokens {
 			_ => self.surface.sheet_lip,
 		}
 	}
+
+	/// Distinct tonal fill for a user message bubble inside a sheet (`surface.selected` on dark
+	/// themes, `surface.well` on Paper light) so bubbles read unmistakably against `surface.sheet`
+	/// without any 1 px hairline outline.
+	pub(crate) fn user_bubble_fill(&self) -> Hsla {
+		if self.is_light { self.surface.well } else { self.surface.selected }
+	}
+
+	/// Elevated tonal fill for floating pop-ups (`CSE 29`, model picker, `Ideas`) so they lift
+	/// cleanly above `#141414` dark sheets while staying bar-dark on Paper light.
+	pub(crate) fn floating_popup_fill(&self) -> Hsla {
+		if self.is_light { self.bar.fill } else { self.surface.hover }
+	}
+
+	/// Row hover/selected highlight inside a floating pop-up menu.
+	pub(crate) fn floating_popup_hover(&self) -> Hsla {
+		if self.is_light { self.menu.row_hover } else { self.surface.hover.blend(self.bar.ink.opacity(0.14)) }
+	}
 }
 
 /// Mixes `a` and `b` in Oklab space (`share_a` in `0.0..=1.0`, matching CSS `color-mix(in oklab, ...)`).
@@ -110,13 +128,6 @@ pub(crate) struct BarTones {
 	pub(crate) right: Hsla,
 	pub(crate) wrong: Hsla,
 	pub(crate) soon: Hsla,
-}
-
-impl BarTones {
-	/// The rim of a floating menu or card: on dark themes, the bar's border tone; on Paper, none.
-	pub(crate) fn pop_rim(&self) -> Hsla {
-		if self.rim == self.fill { self.fill } else { self.border }
-	}
 }
 
 /// A ring of `width` in `color`, `outside` the thing it rings, for keyboard focus only.

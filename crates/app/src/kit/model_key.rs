@@ -145,7 +145,7 @@ fn open_popover(page: &'static str, menu_id: SharedString, trigger: Key, spec: M
 			if cursor.read(cx).open_gen != phase.open_gen {
 				cursor.update(cx, |cursor, _| *cursor = MenuCursor { lit: None, keyed: false, open_gen: phase.open_gen });
 			}
-			let host = RowHost { cursor: &cursor, control: &control, parent, stagger: None };
+			let host = RowHost { cursor: &cursor, control: &control, parent, stagger: None, floating: true };
 			let rows = menu::render_rows(&name, &host, items, window, cx);
 			let model_list = v_flex().id(reg(&format!("scroll:{page}:model-list"))).w_full().max_h(px(MODEL_LIST_MAX_H)).overflow_y_scroll().child(rows).test_support();
 			let effort_well = active_effort_label.map(|active_label| {
@@ -153,7 +153,7 @@ fn open_popover(page: &'static str, menu_id: SharedString, trigger: Key, spec: M
 			});
 			let (look, section_gap) = {
 				let m = &cx.look().tokens.menu;
-				(Surface { fill: m.fill, rim: m.rim, size: popup::Size::even(m.width, m.padding) }, m.padding)
+				(Surface { fill: m.fill, size: popup::Size::even(m.width, m.padding) }, m.padding)
 			};
 			let body = v_flex().w_full().gap(section_gap).child(model_list).children(effort_well).into_any_element();
 			popup::surface(&name, look, None, body, window, cx)

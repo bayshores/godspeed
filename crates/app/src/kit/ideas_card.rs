@@ -54,7 +54,8 @@ pub(crate) fn ideas_card(page: &'static str, groups: Vec<IdeaGroup>, on_pick: On
 pub(crate) fn idea_rows(page: &str, (group, g_idx): (&IdeaGroup, usize), (control, prefix): (Option<PopupControl>, &str), on_pick: &OnIdea, cx: &App) -> Vec<AnyElement> {
 	let tokens = &cx.look().tokens;
 	let (fg, muted, tile_bg, kind) = if control.is_some() {
-		(tokens.bar.ink, tokens.bar.muted, tokens.bar.card, KeyKind::Bar)
+		let card_row = if tokens.is_light { tokens.bar.card } else { tokens.floating_popup_fill().blend(tokens.bar.ink.opacity(0.08)) };
+		(tokens.bar.ink, tokens.bar.muted, card_row, KeyKind::Bar)
 	} else {
 		(tokens.text.one, tokens.text.two, tokens.surface.hover, KeyKind::Flat)
 	};

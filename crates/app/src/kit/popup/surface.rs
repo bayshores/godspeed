@@ -17,10 +17,9 @@ use crate::look::ActiveLook as _;
 use crate::look::moves::Move;
 use crate::motion::Travel;
 
-/// How a pop-up's surface is drawn: its fill, the rim it has while floating, and its size.
+/// How a pop-up's surface is drawn: its fill and its size.
 pub(crate) struct Surface {
 	pub(crate) fill: Hsla,
-	pub(crate) rim: Hsla,
 	pub(crate) size: Size,
 }
 
@@ -39,17 +38,24 @@ impl Size {
 	}
 }
 
-/// `body` on a pop-up's surface, the region `reg:<name>`. Floating, it has four smooth `8 px`
-/// rounded corners, subtle elevation, and its rim. Hanging (`phase` given), it is flush and square
-/// on top, rounded on the bottom, and grows down cleanly out of the top bar.
+/// `body` on a pop-up's surface, the region `reg:<name>`. Floating (`hang` is `None`), it lifts
+/// with an elevated tonal fill (`floating_popup_fill` on dark themes, bar-dark on Paper) and a
+/// borderless multi-layer ambient shadow. Hanging (`phase` given), it stays flush with the top bar
+/// and grows down cleanly out of it.
 pub(crate) fn surface(name: &str, look: Surface, hang: Option<PopupPhase>, body: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
 	let reg_id = reg(name);
 	// The Kit keeps a pop-up `POPUP_EDGE` from the window's edge on both sides.
 	let max_w = (window.viewport_size().width - POPUP_EDGE * 2.).max(px(140.));
 	let width = look.size.width.min(max_w);
 	let corners = if hang.is_some() { [0., 0., SHEET_STEP, SHEET_STEP] } else { [SHEET_STEP; 4] };
-	let rim = (hang.is_none() && look.rim != look.fill).then_some(look.rim);
-	let box_ = div().relative().w(width).px(look.size.across).py(look.size.down).child(pixel::stepped_popup_backdrop(look.fill, rim, corners)).child(body);
+	let backdrop = if hang.is_none() {
+		let tokens = &cx.look().tokens;
+		let fill = if !tokens.is_light && look.fill == tokens.bar.fill { tokens.floating_popup_fill() } else { look.fill };
+		pixel::floating_popup_backdrop(fill, corners)
+	} else {
+		pixel::stepped_popup_backdrop(look.fill, None, corners)
+	};
+	let box_ = div().relative().w(width).px(look.size.across).py(look.size.down).child(backdrop).child(body);
 	let Some(phase) = hang else {
 		return box_.id(reg_id).test_support().into_any_element();
 	};

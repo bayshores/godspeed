@@ -60,6 +60,7 @@ mod screens_state;
 mod screens_study;
 mod screens_sync;
 mod screens_top_bar;
+mod screens_ux_stress;
 mod scroll_perf;
 mod shortcuts;
 mod tab_order;

@@ -17,7 +17,6 @@ use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pencil::print_reveal;
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{clipping, ctl, reg};
 use crate::look::ActiveLook as _;
@@ -48,15 +47,17 @@ pub(crate) fn flash_share(linear: f32, reduced: bool) -> f32 {
 	(1. - easing(Curve::Bezier(0.2, 0., 0., 1.)).sample(settle)).clamp(0., 1.)
 }
 
-/// The learner's words and files, `at` in the column, as wide as they need up to 82 % of it, on a
-/// `.lh-sheet` plate.
-pub(crate) fn plate(words: &SharedString, files: &[LearnerFile], at: usize, space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// The learner's words and files, `at` in the column, as wide as they need up to 82 % of it, on an
+/// elevated tonal chat bubble distinct from `surface.sheet` on both dark and Paper light themes.
+pub(crate) fn plate(words: &SharedString, files: &[LearnerFile], at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
 	let files = message_files("lesson", at, files, window, cx);
 	let tokens = &cx.look().tokens;
 	let words = (!words.is_empty()).then(|| Words::new(words.clone(), Role::Reading, tokens.text.one).named("lesson", &format!("plate-{at}")).wraps().selectable());
-	let plate = sheet(space_color, cx)
+	let plate = div()
 		.id(reg(&format!("lesson:plate-{at}")))
 		.max_w(relative(0.82))
+		.rounded(tokens.radius.raised)
+		.bg(tokens.user_bubble_fill())
 		.flex()
 		.flex_col()
 		.gap(px(8.))

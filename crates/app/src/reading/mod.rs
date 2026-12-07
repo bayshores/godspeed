@@ -20,4 +20,4 @@ mod tex_scan;
 pub(crate) use diagram::enlarged_diagram;
 pub(crate) use highlight::install_cpp_highlights;
 pub(crate) use math_nodes::{column_width, fitted_math, has_math, math_line, math_line_within, one_line_math, width_sensor};
-pub(crate) use teacher_text::{DiagramOpened, FoundAgain, SourceOpened, TeacherText, reveal_in};
+pub(crate) use teacher_text::{DiagramOpened, FoundAgain, SourceOpened, TeacherText, prompt_code_style, reveal_in};

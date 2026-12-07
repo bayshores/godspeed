@@ -163,7 +163,12 @@ fn an_open_problem_keeps_its_card_while_a_question_waits_at_the_sheets_foot() {
 		settle(&mut cx, window);
 		assert!(cx.update(|cx| matches!(page.read(cx).waits, Waits::Asking(_))), "the question waits at {width}");
 		let shows = |cx: &mut HeadlessAppContext, id: gpui_kit::ElementId| cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap();
-		assert!(shows(&mut cx, reg("lesson:problem-strip")), "the problem left the page when a question came at {width}");
+		let problem_id = if width >= 1080. {
+			reg_fills("lesson:problem-card", "reaches the lesson sheet's foot beside it")
+		} else {
+			reg("lesson:problem-strip")
+		};
+		assert!(shows(&mut cx, problem_id), "the problem left the page when a question came at {width}");
 		assert!(shows(&mut cx, ctl("lesson", "choice-0")), "the question's choices are not drawn at {width}");
 		headless::picture(&mut cx, window, &format!("problem-and-question-{width}"));
 		let breaches = check_frame_rules(&mut cx, window, class, false);

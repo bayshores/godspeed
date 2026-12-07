@@ -156,19 +156,31 @@ fn check_open_homework_split_and_pin() {
 
 			let card_id = || reg_fills("lesson:problem-card", "reaches the lesson sheet's foot beside it");
 			let is_card = cx.update_window(window, |_, window, _| window.try_find(card_id()).is_some()).unwrap();
-			assert!(!is_card, "single-column lesson at {window_width} should pin the problem as a strip");
-			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "turn-whole")).is_some()).unwrap(), "folded strip at {window_width} should show Whole problem key");
-			// Whole problem, then Less, each gliding to rest with no frames asked after.
-			click_in_sight(&mut cx, window, ctl("lesson", "turn-whole"));
-			play_for(&mut cx, window, 400);
-			settle(&mut cx, window);
-			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "strip still animating after unfolding at {window_width}");
-			let after_open = check_frame_rules(&mut cx, window, expected_width, false);
-			assert!(after_open.is_empty(), "unfolded strip breaches at {window_width}:\n{}", after_open.join("\n"));
-			click_in_sight(&mut cx, window, ctl("lesson", "turn-whole"));
-			play_for(&mut cx, window, 400);
-			settle(&mut cx, window);
-			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "strip still animating after refolding at {window_width}");
+			let wide = window_width >= 1080.;
+			assert_eq!(is_card, wide, "expected problem card={wide} at {window_width}");
+			if wide {
+				let (card_b, sheet_b) = cx
+					.update_window(window, |_, window, _| {
+						(window.find(card_id()).bounds(), window.find(reg_fills("lesson:sheet", "reaches the room's foot, where its writing row sits")).bounds())
+					})
+					.unwrap();
+				assert!(f32::from(card_b.size.width) >= 359. && f32::from(card_b.size.width) <= 521., "problem card width {:?} out of 360..=520 at {window_width}", card_b.size.width);
+				assert!((f32::from(card_b.bottom()) - f32::from(sheet_b.bottom())).abs() <= 1.5, "problem card and lesson sheet bottoms differ at {window_width}");
+				assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "turn-whole")).is_none()).unwrap(), "wide problem card at {window_width} should not truncate behind Whole problem");
+			} else {
+				assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("lesson", "turn-whole")).is_some()).unwrap(), "folded strip at {window_width} should show Whole problem key");
+				// Whole problem, then Less, each gliding to rest with no frames asked after.
+				click_in_sight(&mut cx, window, ctl("lesson", "turn-whole"));
+				play_for(&mut cx, window, 400);
+				settle(&mut cx, window);
+				assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "strip still animating after unfolding at {window_width}");
+				let after_open = check_frame_rules(&mut cx, window, expected_width, false);
+				assert!(after_open.is_empty(), "unfolded strip breaches at {window_width}:\n{}", after_open.join("\n"));
+				click_in_sight(&mut cx, window, ctl("lesson", "turn-whole"));
+				play_for(&mut cx, window, 400);
+				settle(&mut cx, window);
+				assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "strip still animating after refolding at {window_width}");
+			}
 			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "homework screen asks frames at rest ({window_width})");
 		}
 	}

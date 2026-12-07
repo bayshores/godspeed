@@ -153,27 +153,21 @@ pub(crate) fn middle_sheet_default_contents(spec: MiddleSheetSpec<'_>, window: &
 		cx,
 	);
 
-	// At rest with 3 sessions, center comfortably; once expanded or tall, start near the top.
-	// top padding keeps the headline cleanly anchored while scrolling smoothly.
-	let center_vertically = spec.fill_height && !spec.earlier_expanded && spec.earlier.len() <= 4 && quick_card.is_none();
+	// Anchor cleanly near the top to match the left Files/Spaces and right Deadline columns at
+	// every window height (no vertical centering void).
 	let inner = v_flex()
 		.w_full()
 		.max_w(px(MIDDLE_MAX_W))
 		.mx_auto()
 		.px(px(28.))
-		.py(px(36.))
+		.pt(px(28.))
+		.pb(px(36.))
 		.gap(px(22.))
 		.child(headline_el)
 		.children(hero_row)
 		.children(quick_card)
 		.child(composer)
 		.children(earlier);
-
-	let wrapped_inner = if center_vertically {
-		v_flex().w_full().min_h_full().justify_center().child(inner).into_any_element()
-	} else {
-		inner.into_any_element()
-	};
 
 	if spec.fill_height {
 		div()
@@ -183,11 +177,11 @@ pub(crate) fn middle_sheet_default_contents(spec: MiddleSheetSpec<'_>, window: &
 			.w_full()
 			.overflow_y_scroll()
 			.track_scroll(spec.scroll)
-			.child(wrapped_inner)
+			.child(inner)
 			.test_support()
 			.into_any_element()
 	} else {
-		wrapped_inner
+		inner.into_any_element()
 	}
 }
 
@@ -232,10 +226,12 @@ fn continue_hero_group(page: &'static str, hero: &ContinueHero, frame: &Entity<F
 	});
 
 	let title_line = h_flex()
-		.items_center()
+		.w_full()
+		.min_w_0()
+		.items_start()
 		.gap(px(8.))
-		.children(hero.show_space_square.then(|| square(hero.space_color, cx)))
-		.child(div().min_w_0().child(Words::new(hero.title.clone(), Role::Ui, tokens.text.one).named(page, "continue-title").wraps()));
+		.children(hero.show_space_square.then(|| div().pt(px(7.)).flex_none().child(square(hero.space_color, cx))))
+		.child(div().flex_1().min_w_0().child(Words::new(hero.title.clone(), Role::Ui, tokens.text.one).named(page, "continue-title").clamped(2)));
 
 	let progress_line = hero.blocks.filter(|b| b.total > 0).map(|blocks| {
 		let label = format!("{} of {}", blocks.done, blocks.total);
@@ -246,8 +242,8 @@ fn continue_hero_group(page: &'static str, hero: &ContinueHero, frame: &Entity<F
 			.child(Words::new(label, Role::Count, spot).named(page, "continue-steps"))
 	});
 
-	let meta = v_flex().min_w_0().gap(px(4.)).child(title_line).children(progress_line);
-	h_flex().min_w_0().items_center().gap(px(16.)).child(btn).child(meta).into_any_element()
+	let meta = v_flex().flex_1().min_w_0().gap(px(6.)).child(title_line).children(progress_line);
+	h_flex().flex_1().min_w(px(260.)).items_center().gap(px(16.)).child(btn).child(meta).into_any_element()
 }
 
 fn run_continue_target(frame: &Entity<Frame>, target: &ContinueTarget, cx: &mut App) {

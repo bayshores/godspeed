@@ -1,5 +1,8 @@
-//! Pure layout and projection models for the single-column lesson page:
-//! - `turn_place`: whether an open problem pins a strip (`Pinned`) or sits under (`Under`)
+//! Pure layout and projection models for the adaptive lesson page:
+//! - `turn_place`: wide 2-column (`Left` problem card, `Beside` turn sheet) vs single column
+//!   (`Pinned` strip, `Under`) when narrow or beside a docked panel
+//! - `problem_card_w`: the problem card's width beside the lesson sheet
+//! - `reading_floor` & `strip_open_cap`: keep the scrollable reading/chat viewport usable on narrow
 //! - `problem_folded`: whether the pinned strip is folded
 //! - `step_sheets`: grouping chat messages into step and problem sheets with hanging labels
 //! - `problem_message`: formatting picked problem choices and optional work text for Send
@@ -11,46 +14,91 @@ use gpui_kit::SharedString;
 use gs_json::Json;
 
 use crate::derive::lesson::letter;
-use crate::derive::talk_floor::{TALK_MIN_H, piece_cap};
+use crate::derive::talk_floor::TALK_MIN_H;
 
+/// Room width from which the lesson lays its sheets side by side (1080 px window minus 28 px strip).
+pub(crate) const WIDE_ROOM: f32 = 1050.0;
 /// The most lines of the current part a folded strip shows.
 const FOLD_LINES: usize = 4;
 /// The least height the open strip's problem gets.
 pub(crate) const OPEN_MIN: f32 = 96.0;
-/// The strip, open, takes at most this share of the sheet's height.
-const STRIP_SHARE: f32 = 0.6;
+/// Gap between sheets side by side, matching One Window's column gap.
+pub(crate) const SHEETS_GAP: f32 = 16.0;
+/// The problem card's share of the sheets' width, and its narrowest and widest.
+const CARD_SHARE: f32 = 0.36;
+const CARD_MIN_W: f32 = 360.0;
+const CARD_MAX_W: f32 = 520.0;
+/// On narrow single-column rooms, an unfolded open problem body takes at most this share of the
+/// sheet area height so the conversation below never collapses into a narrow peephole.
+const STRIP_SHARE: f32 = 0.34;
+/// Minimum share of the sheet area height reserved for the scrollable reading/chat viewport on
+/// normal-height narrow windows (keeps reading comfortably above 45%).
+pub(crate) const NARROW_READING_SHARE: f32 = 0.46;
 
-/// Where the turn's task stands on the single-column lesson page.
+/// Where the turn's task stands on the lesson page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TurnPlace {
-	/// An open homework problem pins as a strip over the reading column.
+	/// Wide room with an unfolded waiting question: full-height turn sheet beside the reading sheet.
+	Beside,
+	/// Wide room with an open problem: full-height problem card left of the conversation sheet.
+	Left,
+	/// Narrow room (or beside a side dock) with an open problem: problem strip pinned over reading.
 	Pinned,
-	/// One centered column, with the writing row and any waiting question docked at its foot.
+	/// Single centered column, with the writing row (and any docked question) at its foot.
 	Under,
 }
 
-/// Decides where the turn's task stands: an open homework problem pins as a strip over the
-/// reading column; otherwise the lesson stays in one column with the turn docked at its foot.
-pub(crate) fn turn_place(problem_open: bool) -> TurnPlace {
-	if problem_open { TurnPlace::Pinned } else { TurnPlace::Under }
+/// Decides where the turn's task stands from the room's width, whether a side dock is open, whether
+/// a problem is open, and whether an unfolded question waits. An open problem keeps its card or
+/// strip while a question waits.
+pub(crate) fn turn_place(room_width: f32, dock_open: bool, problem_open: bool, asking_open: bool) -> TurnPlace {
+	let wide = !dock_open && room_width >= WIDE_ROOM;
+	match (problem_open, wide) {
+		(true, true) => TurnPlace::Left,
+		(true, false) => TurnPlace::Pinned,
+		(false, true) if asking_open => TurnPlace::Beside,
+		_ => TurnPlace::Under,
+	}
 }
 
-/// How tall the open strip's problem may be: a share of the sheets' height `area_h`, and never so
-/// tall that the conversation under it keeps less than `TALK_MIN_H` above its foot `foot_h` (with
-/// `chrome` for the paddings and gap around them). Never below `OPEN_MIN`.
-pub(crate) fn strip_open_cap(area_h: f32, foot_h: f32, chrome: f32) -> f32 {
-	piece_cap(area_h, STRIP_SHARE, area_h - foot_h - chrome).max(OPEN_MIN)
+/// The problem card's width for sheets `pair_w` wide: ~36%, or the widest for a printed page,
+/// which reads too small in a narrower card.
+pub(crate) fn problem_card_w(pair_w: f32, printed_page: bool) -> f32 {
+	if printed_page { CARD_MAX_W } else { (pair_w * CARD_SHARE).round().clamp(CARD_MIN_W, CARD_MAX_W) }
+}
+
+/// Minimum height reserved for the scrollable reading/chat viewport inside a stacked column.
+/// Normal-height narrow windows keep at least `NARROW_READING_SHARE` of `area_h`; short windows
+/// (`< 700 px`) keep `TALK_MIN_H` (or `0` when a question needs the whole column to show choices).
+pub(crate) fn reading_floor(area_h: f32, short_window: bool, alone: bool) -> f32 {
+	if alone {
+		0.
+	} else if short_window || area_h <= 0. {
+		TALK_MIN_H
+	} else {
+		(area_h * NARROW_READING_SHARE).max(TALK_MIN_H)
+	}
+}
+
+/// How tall the open strip's scrollable problem body may be: at most `STRIP_SHARE` of `area_h`,
+/// and never so tall that the conversation under it keeps less than `min_reading` above its foot
+/// `foot_h` (with `chrome` for the strip's head, paddings, gap, and sheet edges). Never below
+/// `OPEN_MIN`.
+pub(crate) fn strip_open_cap(area_h: f32, foot_h: f32, chrome: f32, min_reading: f32) -> f32 {
+	let share_cap = area_h * STRIP_SHARE;
+	let room_cap = area_h - foot_h - chrome - min_reading;
+	share_cap.min(room_cap).max(OPEN_MIN)
 }
 
 /// How many whole lines `line_h` tall the folded strip shows: up to `FOLD_LINES`, fewer as the room
-/// shrinks so the conversation keeps `TALK_MIN_H`, but never fewer than `EXCERPT_MIN`: in a short
+/// shrinks so the conversation keeps `min_reading`, but never fewer than `EXCERPT_MIN`: in a short
 /// window the conversation gives way before the problem leaves the page. Before the room is
 /// measured (`area_h` 0) it shows them all.
-pub(crate) fn excerpt_lines(area_h: f32, foot_h: f32, chrome: f32, line_h: f32) -> usize {
+pub(crate) fn excerpt_lines(area_h: f32, foot_h: f32, chrome: f32, line_h: f32, min_reading: f32) -> usize {
 	if area_h <= 0. {
 		return FOLD_LINES;
 	}
-	let room = area_h - foot_h - TALK_MIN_H - chrome;
+	let room = area_h - foot_h - min_reading - chrome;
 	((room / line_h).floor().max(0.) as usize).clamp(EXCERPT_MIN, FOLD_LINES)
 }
 
@@ -285,28 +333,46 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn turn_place_uses_one_column_at_every_width() {
-		assert_eq!(turn_place(false), TurnPlace::Under);
-		assert_eq!(turn_place(true), TurnPlace::Pinned);
+	fn turn_place_adapts_by_width_dock_problem_and_question() {
+		assert_eq!(turn_place(1412., false, false, true), TurnPlace::Beside);
+		assert_eq!(turn_place(1052., false, true, true), TurnPlace::Left);
+		assert_eq!(turn_place(1052., false, true, false), TurnPlace::Left);
+		assert_eq!(turn_place(1412., false, false, false), TurnPlace::Under);
+		// Narrow rooms (< 1050) or any open side dock stack into one column.
+		assert_eq!(turn_place(1412., true, true, false), TurnPlace::Pinned);
+		assert_eq!(turn_place(1412., true, false, true), TurnPlace::Under);
+		assert_eq!(turn_place(872., false, true, true), TurnPlace::Pinned);
+		assert_eq!(turn_place(872., false, false, true), TurnPlace::Under);
 	}
 
 	#[test]
-	fn problem_folded_and_strip_cap_follow_the_fold_model() {
+	fn problem_card_takes_clamped_share_and_max_for_printed_page() {
+		assert_eq!(problem_card_w(1000., false), 360.);
+		assert_eq!(problem_card_w(1388., false), 500.);
+		assert_eq!(problem_card_w(1460., false), 520.);
+		assert_eq!(problem_card_w(1000., true), 520.);
+	}
+
+	#[test]
+	fn problem_folded_and_strip_cap_protect_reading_floor() {
 		assert!(!problem_folded(false, None), "new problem starts whole");
 		assert!(problem_folded(true, None), "folds after learner sends");
 		assert!(!problem_folded(true, Some(true)), "Whole problem overrides fold");
 		assert!(problem_folded(false, Some(false)), "Less overrides initial whole");
-		assert_eq!(strip_open_cap(1000., 120., 80.), 600.);
-		assert_eq!(strip_open_cap(600., 120., 80.), 240.);
-		assert_eq!(strip_open_cap(300., 120., 80.), OPEN_MIN);
+		// On 800 px sheet area, reading keeps >= 46% (368 px) and open strip stays <= 34% (272 px).
+		let floor = reading_floor(800., false, false);
+		assert_eq!(floor, 368.);
+		assert_eq!(strip_open_cap(800., 120., 126., floor), 186.);
+		assert_eq!(strip_open_cap(1000., 120., 80., reading_floor(1000., false, false)), 340.);
+		assert_eq!(strip_open_cap(300., 120., 80., TALK_MIN_H), OPEN_MIN);
 	}
 
 	#[test]
-	fn the_folded_excerpt_gives_way_in_a_short_room_down_to_no_lines() {
-		assert_eq!(excerpt_lines(0., 120., 200., 28.), 4, "unmeasured shows all four");
-		assert_eq!(excerpt_lines(900., 120., 200., 28.), 4);
-		assert_eq!(excerpt_lines(540., 120., 200., 28.), 2);
-		assert_eq!(excerpt_lines(400., 120., 200., 28.), 2, "a short room keeps two lines of the problem");
+	fn the_folded_excerpt_gives_way_in_a_short_room_down_to_two_lines() {
+		assert_eq!(excerpt_lines(0., 120., 200., 28., TALK_MIN_H), 4, "unmeasured shows all four");
+		assert_eq!(excerpt_lines(900., 120., 200., 28., TALK_MIN_H), 4);
+		assert_eq!(excerpt_lines(540., 120., 200., 28., TALK_MIN_H), 2);
+		assert_eq!(excerpt_lines(400., 120., 200., 28., TALK_MIN_H), 2, "a short room keeps two lines of the problem");
 	}
 
 	#[test]

@@ -6,10 +6,9 @@ use gpui_kit::{Hsla, Pixels};
 
 use super::moves::Move;
 
-/// A menu: bar-dark surface with pixel-stepped corners and optional 2 px rim.
+/// A menu: bar-dark surface when hanging, elevated borderless tonal surface when floating.
 pub(crate) struct MenuLook {
 	pub(crate) fill: Hsla,
-	pub(crate) rim: Hsla,
 	/// Between its edge and its rows.
 	pub(crate) padding: Pixels,
 	pub(crate) row: Pixels,
@@ -23,7 +22,6 @@ pub(crate) struct MenuLook {
 /// A card that pops up from a thing on the page.
 pub(crate) struct CardLook {
 	pub(crate) fill: Hsla,
-	pub(crate) rim: Hsla,
 	pub(crate) radius: Pixels,
 	pub(crate) padding: Pixels,
 	pub(crate) width: Pixels,

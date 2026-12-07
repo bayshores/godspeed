@@ -363,15 +363,26 @@ fn made_section(
 	cx: &App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let mut rows: Vec<AnyElement> = items.iter().map(|item| made_row(page, item, selected_sheet_id, spot, frame, window, cx)).collect();
-	rows.extend(actions.into_iter().map(|action| made_footer_row(page, action, spot, cx)));
+	let has_items = !items.is_empty();
+	let item_rows: Vec<AnyElement> = items.iter().map(|item| made_row(page, item, selected_sheet_id, spot, frame, window, cx)).collect();
+	let action_rows: Vec<AnyElement> = actions.into_iter().map(|action| made_footer_row(page, action, spot, cx)).collect();
+	let items_group = has_items.then(|| v_flex().w_full().gap(px(2.)).children(item_rows));
+	// Keep a clean breathing gap between existing artifacts and creation actions without a hairline divider.
+	let actions_group = (!action_rows.is_empty()).then(|| {
+		v_flex()
+			.w_full()
+			.when(has_items, |d| d.pt(px(8.)))
+			.gap(px(2.))
+			.children(action_rows)
+	});
 	v_flex()
 		.id(reg(&format!("{page}:made")))
 		.w_full()
 		.pt(px(8.))
 		.gap(px(8.))
 		.child(Words::new("Made", Role::Ui, tokens.text.two).named(page, "made-head"))
-		.child(v_flex().w_full().gap(px(2.)).children(rows))
+		.children(items_group)
+		.children(actions_group)
 		.test_support()
 		.into_any_element()
 }

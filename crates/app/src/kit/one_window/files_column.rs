@@ -89,7 +89,7 @@ pub(crate) fn files_column(spec: FilesColumnSpec<'_>, window: &mut Window, cx: &
 			.child(Words::new("No matching files.", Role::Ui, tokens.text.three).named(PAGE, "empty-filter"))
 	});
 
-	let list_body = v_flex().w_full().gap(px(2.)).pb(px(24.)).children(rows).children(empty_msg);
+	let list_body = v_flex().w_full().gap(px(3.)).pb(px(24.)).children(rows).children(empty_msg);
 	let list: AnyElement = if spec.scrollable {
 		list_body
 			.id(reg("scroll:ow-files"))
@@ -253,9 +253,9 @@ fn file_row(
 		.items_start()
 		.pl(if indented { px(24.) } else { px(10.) })
 		.pr(px(8.))
-		.py(px(6.))
+		.py(px(4.))
 		.gap(px(8.))
-		.child(div().flex_1().min_w_0().child(Words::new(file.name.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("file-{}", file.id)).wraps()))
+		.child(div().flex_1().min_w_0().child(Words::new(file.name.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("file-{}", file.id)).clamped(2)))
 		.children(new_badge)
 		.on_click(move |_, window, cx| open(file_id.clone(), window, cx))
 		.into_any_element()

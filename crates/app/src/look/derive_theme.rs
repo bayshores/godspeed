@@ -489,12 +489,9 @@ fn sync_control_looks(tokens: &mut Tokens) {
 	// (including Paper light: `#24231f` fill / `#d7d5cb` ink).
 	tokens.dialog.fill = tokens.bar.fill;
 	tokens.dialog.rim = tokens.bar.rim;
-	let pop_rim = tokens.bar.pop_rim();
 	tokens.menu.fill = tokens.bar.fill;
-	tokens.menu.rim = pop_rim;
 	tokens.menu.row_hover = tokens.bar.hover;
 	tokens.card.fill = tokens.bar.fill;
-	tokens.card.rim = pop_rim;
 	tokens.notice.fill = tokens.bar.fill;
 	tokens.notice.rim = tokens.bar.rim;
 	tokens.field.fill = tokens.surface.well;

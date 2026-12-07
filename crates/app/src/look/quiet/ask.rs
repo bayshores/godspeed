@@ -146,13 +146,16 @@ pub(crate) fn ask(model: &AskModel, room: Room, window: &mut Window, cx: &mut Ap
 		.into_any_element()
 }
 
-/// Learner message sheet plate aligned to the right edge (`<= 82%` of the column).
+/// Learner message bubble aligned to the right edge (`<= 82%` of the column), using a distinct
+/// elevated tonal fill against `surface.sheet` on both dark and Paper light themes.
 fn learner_plate(text: &SharedString, files: &[LearnerFile], at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
 	let files_row = message_files(PAGE, at, files, window, cx);
 	let tokens = &cx.look().tokens;
-	let plate = sheet(None, cx)
+	let plate = div()
 		.id(reg(&format!("study:you-{at}")))
 		.max_w(relative(0.82))
+		.rounded(tokens.radius.raised)
+		.bg(tokens.user_bubble_fill())
 		.flex()
 		.flex_col()
 		.px(px(16.))

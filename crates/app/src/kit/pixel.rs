@@ -74,6 +74,39 @@ pub(crate) fn stepped_popup_backdrop(fill_color: Hsla, rim: Option<Hsla>, corner
 	box_.into_any_element()
 }
 
+/// Borderless elevated floating pop-up backdrop (`8 px` corners, lighter tonal fill on dark themes,
+/// and a two-layer ambient drop shadow so menus and cards lift unmistakably off dark sheets with
+/// zero harsh outline).
+pub(crate) fn floating_popup_backdrop(fill_color: Hsla, corners: [f32; 4]) -> AnyElement {
+	let [tl, tr, br, bl] = corners.map(|c| if c > 0. { px(c.max(SHEET_STEP)) } else { px(0.) });
+	let shadows = vec![
+		BoxShadow {
+			color: hsla(0., 0., 0., 0.50),
+			offset: point(px(0.), px(2.)),
+			blur_radius: px(6.),
+			spread_radius: px(0.),
+			inset: false,
+		},
+		BoxShadow {
+			color: hsla(0., 0., 0., 0.58),
+			offset: point(px(0.), px(12.)),
+			blur_radius: px(32.),
+			spread_radius: px(2.),
+			inset: false,
+		},
+	];
+	div()
+		.absolute()
+		.inset_0()
+		.rounded_tl(tl)
+		.rounded_tr(tr)
+		.rounded_br(br)
+		.rounded_bl(bl)
+		.bg(fill_color)
+		.shadow(shadows)
+		.into_any_element()
+}
+
 /// Smooth `6 px` rounded container backdrop with an optional `2 px` border (fields, wells,
 /// keycaps, chips, and space tiles).
 pub(crate) fn notched_backdrop(fill_color: Hsla, inset_border: Option<Hsla>) -> AnyElement {

@@ -372,7 +372,7 @@ fn card_with<T: Trigger>(spec: HostSpec, trigger: T, size: Size, body: impl FnOn
 		trigger,
 		move |control, phase, window, cx| {
 			let look = &cx.look().tokens.card;
-			let look = Surface { fill: look.fill, rim: look.rim, size };
+			let look = Surface { fill: look.fill, size };
 			let body = body(control, window, cx);
 			surface(&name, look, hang.then_some(phase), body, window, cx)
 		},

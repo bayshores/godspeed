@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, Size, Pixels, Window, container_query, div, px};
+use gpui_kit::{AnyElement, App, SharedString, Size, Pixels, TestSupportExt as _, Window, container_query, div, px};
 
 use super::moment::Moment;
 use super::Travel;
@@ -19,6 +19,13 @@ use crate::records::spaces::Space;
 
 /// The one large page-change move: 420 ms ease-out (`--lh-dur-page`, `--lh-ease-out`).
 pub(crate) const PAGE_TRAVEL: Move = Move::ms(420, Curve::Bezier(0.2, 0., 0., 1.));
+/// Crisp directional arrive when two places share one singleton page entity (no frozen outgoing
+/// snapshot can be painted alongside incoming, e.g. `Home <-> Space` or `Space <-> Space`).
+pub(crate) const ARRIVE_TRAVEL: Move = Move::ms(160, Curve::Bezier(0.2, 0., 0., 1.));
+/// Maximum directional nudge for `solo_arrive` so incoming covers the viewport from frame 0.
+pub(crate) const SOLO_ARRIVE_OFFSET: f32 = 24.;
+/// Starting opacity for `solo_arrive` (never fades from blank black).
+pub(crate) const SOLO_ARRIVE_MIN_OPACITY: f32 = 0.85;
 /// Bare dotted-ground gap between two pages sliding horizontally side by side.
 pub(crate) const TRAVEL_GAP: f32 = 40.;
 /// Stride separating top-bar columns so sub-tabs within a space sit between adjacent spaces.
@@ -162,7 +169,8 @@ impl PageTravel {
 	) -> AnyElement {
 		let state = active.as_ref().and_then(|travel| {
 			let curve = cx.look().moves.page.enter.curve;
-			let mv = Move { length: PAGE_TRAVEL.length, curve };
+			let length = if travel.outgoing.is_some() { PAGE_TRAVEL.length } else { ARRIVE_TRAVEL.length };
+			let mv = Move { length, curve };
 			let progress = travel.began.at(mv, Duration::ZERO, Travel::Place, window, cx);
 			(progress < 1.).then(|| (travel.way, progress, travel.outgoing.clone()))
 		});
@@ -272,7 +280,22 @@ pub(crate) fn way_between(from: &TravelCoord, to: &TravelCoord) -> Option<Travel
 /// travel so keyed `RenderOnce` states (keys, spinners, meters) do not reset at `progress >= 1.0`.
 fn at_rest(size: Size<Pixels>, incoming: PageRenderer, window: &mut Window, cx: &mut App) -> AnyElement {
 	let in_el = incoming(Room::of(size), window, cx);
-	div().relative().size_full().overflow_hidden().child(div().id("travel-in").size_full().child(in_el)).into_any_element()
+	div().relative().size_full().overflow_hidden().child(div().id("travel-in").size_full().child(in_el).test_support()).into_any_element()
+}
+
+/// Subtle directional arrive `(dx, dy, opacity)` when `outgoing` is `None`. Keeps `incoming`
+/// visible and within `<= 24 px` of origin from frame 0 (`opacity >= 0.85`), eliminating blank
+/// black frames when switching between tabs that share one singleton page entity.
+pub(crate) fn solo_arrive(way: TravelWay, progress: f32) -> (f32, f32, f32) {
+	let t = progress.clamp(0., 1.);
+	let rem = 1. - t;
+	let opacity = SOLO_ARRIVE_MIN_OPACITY + (1. - SOLO_ARRIVE_MIN_OPACITY) * t;
+	match way {
+		TravelWay::Right => (SOLO_ARRIVE_OFFSET * rem, 0., opacity),
+		TravelWay::Left => (-SOLO_ARRIVE_OFFSET * rem, 0., opacity),
+		TravelWay::Up => (0., SOLO_ARRIVE_OFFSET * rem, opacity),
+		TravelWay::Down => (0., -16. * rem, opacity),
+	}
 }
 
 fn compose_travel(
@@ -293,19 +316,36 @@ fn compose_travel(
 	let in_el = incoming(room, window, cx);
 	let page_bg = cx.look().tokens.surface.page;
 	let host = div().relative().size_full().overflow_hidden();
+	let Some(out_el) = out_el else {
+		let (dx, dy, opacity) = solo_arrive(way, progress);
+		return host
+			.child(
+				div()
+					.id("travel-in")
+					.absolute()
+					.left(px(dx))
+					.top(px(dy))
+					.w(size.width)
+					.h(size.height)
+					.opacity(opacity)
+					.child(in_el)
+					.test_support(),
+			)
+			.into_any_element();
+	};
 	match way {
 		TravelWay::Right => {
 			let span = w + TRAVEL_GAP;
 			host
-				.children(out_el.map(|el| div().absolute().top_0().left(px(-span * progress)).w(size.width).h(size.height).child(el)))
-				.child(div().id("travel-in").absolute().top_0().left(px(span * (1. - progress))).w(size.width).h(size.height).child(in_el))
+				.child(div().absolute().top_0().left(px(-span * progress)).w(size.width).h(size.height).child(out_el))
+				.child(div().id("travel-in").absolute().top_0().left(px(span * (1. - progress))).w(size.width).h(size.height).child(in_el).test_support())
 				.into_any_element()
 		}
 		TravelWay::Left => {
 			let span = w + TRAVEL_GAP;
 			host
-				.children(out_el.map(|el| div().absolute().top_0().left(px(span * progress)).w(size.width).h(size.height).child(el)))
-				.child(div().id("travel-in").absolute().top_0().left(px(-span * (1. - progress))).w(size.width).h(size.height).child(in_el))
+				.child(div().absolute().top_0().left(px(span * progress)).w(size.width).h(size.height).child(out_el))
+				.child(div().id("travel-in").absolute().top_0().left(px(-span * (1. - progress))).w(size.width).h(size.height).child(in_el).test_support())
 				.into_any_element()
 		}
 		TravelWay::Up => {
@@ -317,26 +357,25 @@ fn compose_travel(
 				.w(size.width)
 				.h(size.height)
 				.bg(page_bg)
-				.child(in_el);
+				.child(in_el)
+				.test_support();
 			host
-				.children(out_el.map(|el| div().absolute().inset_0().child(el)))
+				.child(div().absolute().inset_0().child(out_el))
 				.child(sheet)
 				.into_any_element()
 		}
 		TravelWay::Down => {
-			let sheet = out_el.map(|el| {
-				div()
-					.absolute()
-					.top(px(h * progress))
-					.left_0()
-					.w(size.width)
-					.h(size.height)
-					.bg(page_bg)
-					.child(div().relative().size_full().child(el))
-			});
+			let sheet = div()
+				.absolute()
+				.top(px(h * progress))
+				.left_0()
+				.w(size.width)
+				.h(size.height)
+				.bg(page_bg)
+				.child(div().relative().size_full().child(out_el));
 			host
-				.child(div().id("travel-in").absolute().inset_0().child(in_el))
-				.children(sheet)
+				.child(div().id("travel-in").absolute().inset_0().child(in_el).test_support())
+				.child(sheet)
 				.into_any_element()
 		}
 	}
@@ -385,6 +424,17 @@ mod tests {
 		assert_eq!(way_between(&deadline, &lesson), Some(TravelWay::Up));
 		assert_eq!(way_between(&lesson, &spc_a_prog), Some(TravelWay::Down));
 		assert_eq!(way_between(&deadline, &home), Some(TravelWay::Down));
+	}
+
+	#[test]
+	fn solo_arrive_never_starts_off_screen_or_blank_black() {
+		for way in [TravelWay::Left, TravelWay::Right, TravelWay::Up, TravelWay::Down] {
+			let (dx0, dy0, op0) = solo_arrive(way, 0.0);
+			assert!(dx0.abs() <= 32. && dy0.abs() <= 32., "{way:?} frame 0 shifted too far: ({dx0}, {dy0})");
+			assert!(op0 >= 0.8, "{way:?} frame 0 opacity too low: {op0}");
+			let (dx1, dy1, op1) = solo_arrive(way, 1.0);
+			assert!(dx1.abs() < 0.01 && dy1.abs() < 0.01 && (op1 - 1.0).abs() < 0.01, "{way:?} did not settle at origin: ({dx1}, {dy1}, {op1})");
+		}
 	}
 
 	#[gpui_kit::test]

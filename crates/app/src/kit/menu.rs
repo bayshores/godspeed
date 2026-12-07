@@ -163,11 +163,11 @@ fn menu_with_lazy<T: Trigger>(
 			if cursor.read(cx).open_gen != phase.open_gen {
 				cursor.update(cx, |cursor, _| *cursor = MenuCursor { lit: None, keyed: false, open_gen: phase.open_gen });
 			}
-			let host = RowHost { cursor: &cursor, control: &control, parent, stagger: hang.then_some(phase) };
+			let host = RowHost { cursor: &cursor, control: &control, parent, stagger: hang.then_some(phase), floating: !hang };
 			let rows = render_rows(&name, &host, items, window, cx);
 			let look = {
 				let m = &cx.look().tokens.menu;
-				Surface { fill: m.fill, rim: m.rim, size: popup::Size::even(m.width, m.padding) }
+				Surface { fill: m.fill, size: popup::Size::even(m.width, m.padding) }
 			};
 			popup::surface(&name, look, hang.then_some(phase), rows, window, cx)
 		},
@@ -181,7 +181,8 @@ fn menu_with_lazy<T: Trigger>(
 pub(crate) fn render_rows(name: &str, host: &RowHost<'_>, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let lit = host.cursor.read(cx).lit;
 	let rows: Vec<AnyElement> = items.into_iter().enumerate().map(|(index, item)| menu_row(host, index, item, window, cx)).collect();
-	let row_hover = cx.look().tokens.menu.row_hover;
+	let tokens = &cx.look().tokens;
+	let row_hover = if host.floating { tokens.floating_popup_hover() } else { tokens.menu.row_hover };
 	let list = fill::sliding_hover(name, v_flex().w_full().children(rows), lit, row_hover, window, cx);
 	div().id(ElementId::Name(format!("a11y:{name}").into())).role(A11yRole::Menu).w_full().child(list).into_any_element()
 }
@@ -202,6 +203,7 @@ pub(crate) struct RowHost<'a> {
 	pub(crate) control: &'a PopupControl,
 	pub(crate) parent: gpui_kit::EntityId,
 	pub(crate) stagger: Option<PopupPhase>,
+	pub(crate) floating: bool,
 }
 
 fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -209,7 +211,8 @@ fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, window: &mut Windo
 	let (word_color, muted, row_hover) = {
 		let tokens = &cx.look().tokens;
 		let ink = if item.danger { tokens.bar.wrong } else { tokens.bar.ink };
-		(ink, tokens.bar.muted, tokens.menu.row_hover)
+		let hover = if host.floating { tokens.floating_popup_hover() } else { tokens.menu.row_hover };
+		(ink, tokens.bar.muted, hover)
 	};
 	let square = item.square.map(|color_index| square(color_index, cx));
 	let picked = matches!(item.end, Some(MenuEnd::Picked));

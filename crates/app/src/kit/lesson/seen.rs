@@ -38,6 +38,8 @@ pub(crate) struct LessonSeen {
 	pub(crate) folded: bool,
 	pub(crate) printed: bool,
 	pub(crate) open_problem: Option<OpenProblem>,
+	/// The open problem is a printed page, which takes the widest side card.
+	pub(crate) has_printed_problem: bool,
 	pub(crate) problem_folded: bool,
 	pub(crate) problem_picked: Vec<usize>,
 	pub(crate) problem_walked: Option<usize>,
@@ -78,6 +80,7 @@ impl LessonSeen {
 			folded: page.folded,
 			printed: page.printed,
 			open_problem: page.homework.open_problem.clone(),
+			has_printed_problem: page.homework.has_printed_problem(),
 			problem_folded: page.homework.is_problem_folded(),
 			problem_picked: page.homework.problem_picked.clone(),
 			problem_walked: page.homework.problem_walked,
@@ -120,7 +123,13 @@ impl LessonSeen {
 		}
 	}
 
-	pub(crate) fn turn<'a>(&'a self, page: &'a Entity<LessonPage>, changed: Option<Moment>, space_color: Option<usize>, width: Pixels) -> TurnParts<'a> {
+	/// A waiting question that is currently unfolded and active (not folded by the learner and not
+	/// collapsed into a disclosure bar while the teacher answers a side question).
+	pub(crate) fn asking_unfolded(&self) -> bool {
+		matches!(&self.waits, Waits::Asking(asking) if !self.folded && !(self.view.busy && asking.sent.is_none()))
+	}
+
+	pub(crate) fn turn<'a>(&'a self, page: &'a Entity<LessonPage>, docked: bool, changed: Option<Moment>, space_color: Option<usize>, width: Pixels) -> TurnParts<'a> {
 		TurnParts {
 			page,
 			scroll: &self.turn_scroll,
@@ -129,7 +138,7 @@ impl LessonSeen {
 			space_color,
 			view: self.view.clone(),
 			writing: &self.writing,
-			folded: self.folded,
+			docked: docked.then_some(self.folded),
 			changed,
 			width,
 			models: &self.models,
