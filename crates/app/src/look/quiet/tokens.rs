@@ -26,7 +26,6 @@ pub(crate) fn tokens() -> Tokens {
 	Tokens {
 		is_light: false,
 		surface: Surfaces {
-			frame: bar_fill,
 			bar: bar_fill,
 			page: hex(0x0c0c0c),
 			sheet,

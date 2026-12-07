@@ -259,6 +259,8 @@ fn plan_node(at: usize, b: &StepBox, draw: &NodeDraw<'_>, cx: &App) -> AnyElemen
 	let to = jump.to;
 	let jump_cb = draw.on_jump.clone();
 	let key = Key::new(ctl("plan-popup", &format!("step-{at}")), KeyKind::Bar)
+		.hover_overlay()
+		.corner(tokens.radius.row)
 		.size_full()
 		.items_start()
 		.tip(tip)

@@ -129,6 +129,8 @@ pub(crate) enum TipPlace {
 	LeftOfRow,
 	/// Strictly below a top bar's lower edge, centered on the button and clamped inside the viewport.
 	BelowBar(Pixels),
+	/// Strictly below the enclosing top bar's lower edge, resolved dynamically from `popup::bar_edge`.
+	BelowBarAuto,
 }
 
 #[derive(IntoElement)]
@@ -230,6 +232,12 @@ impl Words {
 	/// Places a cut label's hover tooltip cleanly away from adjacent buttons.
 	pub(crate) fn tip_place(mut self, place: TipPlace) -> Words {
 		self.tip_place = place;
+		self
+	}
+
+	/// Places a cut top-bar label's tooltip strictly below the enclosing bar (clamped inside the viewport).
+	pub(crate) fn in_bar(mut self) -> Words {
+		self.tip_place = TipPlace::BelowBarAuto;
 		self
 	}
 
@@ -422,6 +430,10 @@ fn full_on_hover(
 		};
 		match place {
 			TipPlace::Default => Tooltip::new(tip.clone()).build(window, cx),
+			TipPlace::BelowBarAuto => {
+				let bar_bottom = super::popup::bar_edge(anchor, window, cx).unwrap_or(anchor.bottom());
+				AnyView::from(cx.new(|_| PlacedTip { text: tip.clone(), anchor, place: TipPlace::BelowBar(bar_bottom) }))
+			}
 			TipPlace::AboveWithin | TipPlace::LeftOfRow | TipPlace::BelowBar(_) => AnyView::from(cx.new(|_| PlacedTip { text: tip.clone(), anchor, place })),
 		}
 	})
@@ -443,9 +455,11 @@ struct PlacedTip {
 
 impl Render for PlacedTip {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let text_w = line_width(&self.text, Role::Ui, false, false, window, cx);
+		let text_w = line_width(&self.text, Role::Small, false, true, window, cx);
 		let tokens = &cx.look().tokens;
 		let bar = &tokens.bar;
+		let tip_role = Role::Small.fixed(tokens);
+		let popup_fill = tokens.floating_popup_fill();
 		let mouse = window.mouse_position();
 		// `window.rs::prepaint_tooltip` anchors a zero-sized tooltip root at `mouse + (1, 1)`.
 		let origin = point(mouse.x + px(1.), mouse.y + px(1.));
@@ -455,21 +469,19 @@ impl Render for PlacedTip {
 		let pad_x = px(10.);
 
 		let card_id = if matches!(self.place, TipPlace::BelowBar(_)) { "bar-tip:card" } else { "cut-tip:card" };
-		let card_width = |max_w: Pixels| (text_w + pad_x * 2. + px(6.)).min(max_w).max(px(40.));
+		let card_width = |max_w: Pixels| (text_w + pad_x * 2. + px(2.)).min(max_w).max(px(40.));
 		let card = |w: Pixels| {
 			div()
 				.id(card_id)
+				.relative()
 				.w(w)
 				.px(pad_x)
 				.py(px(6.))
-				.rounded(tokens.radius.block)
-				.bg(bar.fill)
-				.border_2()
-				.border_color(bar.border)
-				.font_family(Role::Ui.face(tokens))
-				.font_features(Role::Ui.features())
-				.text_size(tokens.type_.ui.size)
-				.line_height(tokens.type_.ui.line)
+				.child(super::pixel::floating_popup_backdrop(popup_fill))
+				.font_family(Role::Small.face_for(tip_role, tokens))
+				.font_features(Role::Small.features())
+				.text_size(tip_role.size)
+				.line_height(tip_role.line)
 				.text_color(bar.ink)
 				.whitespace_normal()
 				.child(self.text.clone())

@@ -363,7 +363,7 @@ fn draw_step_bar(at: u8, cx: &App) -> AnyElement {
 	let mark = |num: u8, label: &'static str| {
 		let here = at == num;
 		let (badge_bg, badge_fg) = if here {
-			(tokens.text.one, tokens.text.on_main)
+			(tokens.text.one, tokens.surface.page)
 		} else {
 			(tokens.surface.sheet, tokens.text.one)
 		};

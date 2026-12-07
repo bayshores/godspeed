@@ -43,10 +43,20 @@ struct Control {
 	name: String,
 	bounds: Bounds<Pixels>,
 	scrolls: bool,
+	inset_ring: bool,
 }
 
 fn in_scroll(path: &[ElementId]) -> bool {
 	path.iter().any(|id| matches!(id, ElementId::Name(name) if name.starts_with("reg:scroll:")))
+}
+
+fn in_bar_region(path: &[ElementId]) -> bool {
+	path.iter().any(|id| {
+		rules::is_region(id, "reg:top-bar")
+			|| rules::is_region(id, "reg:top-bar:upper")
+			|| rules::is_region(id, "reg:top-bar:lower")
+			|| rules::is_region(id, "reg:menu-row")
+	})
 }
 
 /// Every non-disabled control the page draws that takes the keys, in the order of the elements,
@@ -83,7 +93,7 @@ fn controls_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle, within: Opt
 			}
 			let Some(name) = element.path().last().and_then(kit_control) else { continue };
 			if !TAKE_NO_KEYS.iter().any(|part| name.contains(part)) && !found.iter().any(|seen| seen.name == name) {
-				found.push(Control { name, bounds: element.bounds(), scrolls: in_scroll(element.path()) });
+				found.push(Control { name, bounds: element.bounds(), scrolls: in_scroll(element.path()), inset_ring: in_bar_region(element.path()) });
 			}
 		}
 		found
@@ -204,8 +214,8 @@ fn walk_controls(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: Op
 			&& around.contains(&round.stops[at - 1].0)
 			&& let Some(row) = controls.iter().find(|seen| seen.name == round.stops[at - 1].0)
 		{
-			let (bounds, scrolls) = (row.bounds, row.scrolls);
-			controls.push(Control { name: name.clone(), bounds, scrolls });
+			let (bounds, scrolls, inset_ring) = (row.bounds, row.scrolls, row.inset_ring);
+			controls.push(Control { name: name.clone(), bounds, scrolls, inset_ring });
 			own_keys.push(name.clone());
 		}
 	}
@@ -240,7 +250,8 @@ fn reach_of(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: Option<
 	let mut walk = walk_controls(cx, window, frame, within);
 	let (outside, viewport) = cx.update_window(window, |_, window, cx| (cx.look().tokens.ring.outside, window.viewport_size())).unwrap();
 	for control in &walk.controls {
-		if let Some(breach) = rules::ring_inside_the_window(&control.name, control.bounds, control.scrolls, outside, viewport) {
+		let margin = if control.inset_ring { px(0.) } else { outside };
+		if let Some(breach) = rules::ring_inside_the_window(&control.name, control.bounds, control.scrolls, margin, viewport) {
 			walk.breaches.push(breach);
 		}
 	}
@@ -333,10 +344,10 @@ pub(super) fn tab_reaches_every_control_of_settings_once_in_order() {
 	walks(720., views::with_data, Place::Settings, |_, _, _| {});
 }
 
-/// How many pixels in the band `outside` the key's top edge, across its middle, are the ring's tone.
+/// How many pixels in the inset ring band along the key's top edge are the ring's tone.
 fn ring_pixels(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &ElementId, name: &str) -> usize {
 	let (bounds, ring) = cx.update_window(window, |_, window, cx| (window.find(key.clone()).bounds(), cx.look().tokens.ring)).unwrap();
-	let band = Bounds::from_corners(gpui_kit::point(bounds.left() + px(6.), bounds.top() - ring.outside), gpui_kit::point(bounds.right() - px(6.), bounds.top()));
+	let band = Bounds::from_corners(gpui_kit::point(bounds.left() + px(6.), bounds.top()), gpui_kit::point(bounds.right() - px(6.), bounds.top() + ring.width));
 	let picture = headless::picture(cx, window, name);
 	let total = (f32::from(band.size.width) * f32::from(band.size.height) * picture.scale * picture.scale) as usize;
 	total - headless::differing(&picture, band, headless::pixel_of(ring.color), 40)

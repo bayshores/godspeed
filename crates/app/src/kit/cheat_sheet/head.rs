@@ -28,7 +28,7 @@ pub(crate) fn cheat_sheet_bar_crumb(
 	frame: &Entity<Frame>,
 	deadline_id: &SharedString,
 	deadline_name: &SharedString,
-	ink: Hsla,
+	(ink, bg): (Hsla, Hsla),
 	narrow: bool,
 	window: &Window,
 	cx: &App,
@@ -38,19 +38,19 @@ pub(crate) fn cheat_sheet_bar_crumb(
 		None => Place::Deadline(deadline_id.clone()),
 	};
 	let crumb_back = Key::new(ctl(PAGE, "deadline-crumb"), KeyKind::Bar)
-		.on_lit(ink)
+		.on_lit(ink, bg)
 		.h(cx.look().tokens.size.bar_word_h())
-		.px(px(4.))
+		.px(px(8.))
 		.corner(px(0.))
 		.min_w_0()
 		.flex_shrink(1.)
 		.max_w(px(if narrow { 90. } else { 180. }))
-		.tip(deadline_name.clone())
-		.child(div().min_w_0().flex_shrink(1.).flex().child(Words::new(deadline_name.clone(), Role::Ui, ink).fixed().named(PAGE, "deadline-name").cut().no_tip()))
+		.aria_label(deadline_name.clone())
+		.child(div().min_w_0().flex_shrink(1.).flex().child(Words::new(deadline_name.clone(), Role::Ui, ink).fixed().named(PAGE, "deadline-name").cut().in_bar()))
 		.on_click(go_to(frame, back_place, window));
 	let sep = Words::new("›", Role::Ui, ink).fixed().named(PAGE, "crumb-sep");
 	let here = div().flex_none().child(Words::new("Cheat sheet", Role::Ui, ink).fixed().named("head", "where").medium());
-	h_flex().min_w_0().items_center().gap(px(4.)).child(crumb_back).child(sep).child(here).into_any_element()
+	h_flex().min_w_0().items_center().gap(px(6.)).child(crumb_back).child(sep).child(here).into_any_element()
 }
 
 /// Draws `Show in Finder` and `Print` flat words in the Top Bar once a PDF exists.

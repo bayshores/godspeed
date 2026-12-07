@@ -114,7 +114,8 @@ pub(crate) fn segmented(
 	segmented_with((id, page), options, picked, fill, on_pick, window, cx)
 }
 
-/// A segmented choice sitting directly on the bare page (well uses `tokens.surface.page_well`).
+/// A segmented choice sitting directly on the bare page (well uses `tokens.surface.page_well`,
+/// or a recessed page tint on Paper light where `page_well` equals `choice.picked`).
 pub(crate) fn segmented_on_page(
 	id: &str,
 	page: &'static str,
@@ -124,7 +125,12 @@ pub(crate) fn segmented_on_page(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let fill = cx.look().tokens.surface.page_well;
+	let tokens = &cx.look().tokens;
+	let fill = if tokens.is_light {
+		tokens.surface.page.blend(tokens.text.one.opacity(0.10))
+	} else {
+		tokens.surface.page_well
+	};
 	segmented_with((id, page), options, picked, fill, on_pick, window, cx)
 }
 

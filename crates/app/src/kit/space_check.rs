@@ -106,7 +106,7 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 	let on_undo = view.on_undo.clone();
 	let mut undo_btn = dialog::plain_key("space-notice", "undo", "Undo", cx);
 	if busy {
-		undo_btn = undo_btn.opacity(0.5);
+		undo_btn = undo_btn.disabled(true);
 	} else {
 		undo_btn = undo_btn.on_click(move |_, window, cx| on_undo(window, cx));
 	}
@@ -158,8 +158,8 @@ pub(crate) fn space_check_offer_card(view: SpaceCheckOfferView, cx: &App) -> Any
 	let mut skip = dialog::plain_key("space-notice", "skip", "Skip", cx);
 	let mut run = dialog::main_key("space-notice", "run", "Run check", cx);
 	if view.busy {
-		skip = skip.opacity(0.5);
-		run = run.opacity(0.5);
+		skip = skip.disabled(true);
+		run = run.disabled(true);
 	} else {
 		let (on_skip, on_run) = (view.on_skip, view.on_run);
 		skip = skip.on_click(move |_, window, cx| on_skip(window, cx));

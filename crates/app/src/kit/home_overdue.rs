@@ -100,7 +100,7 @@ fn overdue_actions(
 				frame.update(cx, |frame, cx| frame.clear_overdue_ticks(&ids, cx));
 			});
 		} else {
-			key = key.opacity(0.45);
+			key = key.disabled(true);
 		}
 		key
 	};
@@ -111,7 +111,7 @@ fn overdue_actions(
 			let targets = if multi { unticked.to_vec() } else { vec![(first.0.space_id.clone(), first.0.id.clone())] };
 			key = key.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.overdue_not_yet(targets.clone(), cx)));
 		} else {
-			key = key.opacity(0.45);
+			key = key.disabled(true);
 		}
 		key
 	};
@@ -120,7 +120,8 @@ fn overdue_actions(
 
 fn check_row(frame: &Entity<Frame>, deadline: &Deadline, color_index: usize, checked: bool, busy: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let (main_ink, quiet_ink, unchecked_bg, check_fg) = (tokens.bar.ink, tokens.bar.muted, tokens.bar.border, tokens.text.on_space);
+	// Translucent bar ink keeps the unchecked box visible over both rest and hovered popup rows.
+	let (main_ink, quiet_ink, unchecked_bg, check_fg) = (tokens.bar.ink, tokens.bar.muted, tokens.bar.ink.opacity(0.22), tokens.text.on_space);
 	let check_box = check_box(checked, (tokens.spaces[color_index].fill, unchecked_bg, check_fg), cx);
 	let thing = format!("check-{}", deadline.id);
 	let name_words = Words::new(deadline.name.clone(), Role::Body, main_ink).named("overdue-notice", &format!("name-{}", deadline.id)).cut();
@@ -136,7 +137,7 @@ fn check_row(frame: &Entity<Frame>, deadline: &Deadline, color_index: usize, che
 		.py(px(4.))
 		.child(v_flex().flex_1().min_w_0().child(div().w_full().min_w_0().flex().child(name_words)).child(div().w_full().min_w_0().flex().child(space_words)));
 	if busy {
-		row = row.opacity(0.5);
+		row = row.disabled(true);
 	} else {
 		let (frame, id) = (frame.clone(), deadline.id.clone());
 		row = row.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.toggle_overdue_tick(id.clone(), cx)));

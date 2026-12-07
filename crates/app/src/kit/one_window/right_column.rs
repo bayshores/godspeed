@@ -296,6 +296,7 @@ fn featured_deadline_card(page: &'static str, dl: &FeaturedDeadline, horizontal:
 	};
 
 	Key::new(ctl(page, "featured-deadline"), KeyKind::Flat)
+		.hover_overlay()
 		.w_full()
 		.corner(tokens.radius.raised)
 		.p(px(0.))

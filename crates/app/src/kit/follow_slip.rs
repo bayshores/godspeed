@@ -163,7 +163,7 @@ fn slip_controls(frame: &Entity<Frame>, model: &FollowSlipModel, window: &Window
 			let stop_frame = frame.clone();
 			let mut key = slip_plate("stop", "Stop", false, cx);
 			if model.stopping {
-				key = key.opacity(0.45);
+				key = key.disabled(true);
 			} else {
 				key = key.on_click(move |_, _, cx| stop_frame.update(cx, |f, cx| f.stop_talk_turn(cid.clone(), cx)));
 			}

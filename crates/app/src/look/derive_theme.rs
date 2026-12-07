@@ -162,7 +162,7 @@ fn from_oklch(ok: Oklch) -> RgbF {
 	]
 }
 
-fn luminance(c: RgbF) -> f64 {
+pub(crate) fn luminance(c: RgbF) -> f64 {
 	0.2126 * to_linear(c[0]) + 0.7152 * to_linear(c[1]) + 0.0722 * to_linear(c[2])
 }
 
@@ -341,7 +341,6 @@ fn apply_palette(tokens: &mut Tokens, background: &str) {
 
 	tokens.is_light = false;
 	tokens.surface = Surfaces {
-		frame: bar_hsla,
 		bar: bar_hsla,
 		page: rgb_to_hsla(bg),
 		sheet: rgb_to_hsla(card),
@@ -426,7 +425,6 @@ fn apply_paper_palette(tokens: &mut Tokens) {
 
 	tokens.is_light = true;
 	tokens.surface = Surfaces {
-		frame: bar_hsla,
 		bar: bar_hsla,
 		page: rgb_to_hsla(bg),
 		sheet: rgb_to_hsla(card),
@@ -583,7 +581,7 @@ mod tests {
 		let default_tokens = quiet::tokens();
 		let derived = derive_quiet_tokens(&AppearanceSpec::default());
 		assert_eq!(derived.surface.page, default_tokens.surface.page);
-		assert_eq!(derived.surface.frame, default_tokens.surface.frame);
+		assert_eq!(derived.surface.bar, default_tokens.surface.bar);
 		assert_eq!(derived.text.one, default_tokens.text.one);
 		assert_eq!(derived.fonts.reading, default_tokens.fonts.reading);
 		assert_eq!(derived.fonts.ui, "IBM Plex Sans");

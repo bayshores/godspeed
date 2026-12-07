@@ -341,7 +341,7 @@ fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f3
 	let home_el = if home_has_crumb {
 		let page_bg = cx.look().tokens.surface.page;
 		let tab = top_tab(("home", "Home"), (true, has_marker, true), (home_ink, tab_px), go_to(&parts.frame, Place::Home, window), cx);
-		let crumb = active_crumb(parts, home_ink, crumb_op, compact, window, cx);
+		let crumb = active_crumb(parts, (home_ink, page_bg), crumb_op, compact, window, cx);
 		h_flex()
 			.h_full()
 			.items_center()

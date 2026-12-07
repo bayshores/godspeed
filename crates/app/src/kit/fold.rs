@@ -65,6 +65,7 @@ pub(crate) fn fold(
 	let count = spec.count.map(|count| Words::new(count, Role::Ui, tokens.text.three).upright().named(spec.page, &format!("{}-count", spec.thing)));
 	let chevron = chevron.child(PixelIcon::new(PixelGlyph::Chevron).rotate(degrees.round() as i32).color(tokens.text.three));
 	let head = Key::new(ctl(spec.page, &spec.thing), KeyKind::Flat)
+		.on_well()
 		.w_full()
 		.h(look.head)
 		.px(px(HEAD_SIDE))

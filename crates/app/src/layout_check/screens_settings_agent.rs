@@ -108,7 +108,7 @@ impl Render for SettingsHarness {
 
 		h_flex()
 			.size_full()
-			.bg(tokens.surface.frame)
+			.bg(tokens.surface.bar)
 			.child(div().flex_1().min_w_0().h_full().child(page_box))
 			.child(div().w(strip_w).h_full().flex_none().bg(tokens.surface.bar))
 	}

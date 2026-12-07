@@ -269,7 +269,7 @@ fn plan_item_row(
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (box_fill, box_mark) = if checked {
-		(tokens.text.one, Some(Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.on_main)))
+		(tokens.text.one, Some(Icon::new(IconName::Check).size(px(12.)).text_color(tokens.surface.page)))
 	} else {
 		(tokens.surface.track, None)
 	};

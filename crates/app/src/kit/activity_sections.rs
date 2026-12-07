@@ -100,7 +100,7 @@ fn job_row(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityPanelMo
 		let (process, id, chat_id, started) = (blob.process, blob.id.clone(), blob.chat_id.clone(), blob.started_at);
 		let mut key = dialog::plain_key("activity", &format!("abort-{}", blob.id), "Stop", cx).small();
 		if pending {
-			key = key.opacity(0.45);
+			key = key.disabled(true);
 		} else {
 			key = key.on_click(move |_, _, cx| f.update(cx, |f, cx| f.abort_activity_blob(process, id.clone(), chat_id.clone(), started, cx)));
 		}

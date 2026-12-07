@@ -17,6 +17,7 @@ use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
+use crate::look::tokens::BAR_MORE_W;
 use crate::pages::lesson::LessonPage;
 use crate::pages::lesson_panels::LessonDialogKind;
 use crate::records::lesson_panels::LessonStatsData;
@@ -55,21 +56,23 @@ impl RenderOnce for StatsAnchor {
 
 /// The compact vertical actions menu trigger sitting beside the lesson title in the lit Space tab,
 /// plus the Lesson stats pop-up card that hangs beside it.
-pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, ink: gpui_kit::Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, (ink, bg): (gpui_kit::Hsla, gpui_kit::Hsla), window: &mut Window, cx: &mut App) -> AnyElement {
 	let stats = lesson.read(cx).panels.stats.clone();
 	let items = lesson_more_items(lesson, cx);
 	let tokens = &cx.look().tokens;
 	let open = popup::is_shown(LESSON_MORE_POPUP, cx);
 	let trigger = keys::Key::new(crate::kit::ctl("head", "more"), keys::KeyKind::Bar)
-		.on_lit(ink)
+		.on_lit(ink, bg)
+		.flex_none()
+		.w(px(BAR_MORE_W))
 		.h(tokens.size.bar_word_h())
-		.px(px(6.))
+		.justify_center()
 		.corner(px(0.))
 		.selected(open)
 		.tip("Lesson actions")
 		.child(PixelIcon::new(PixelGlyph::More).rotate(90).color(ink));
-	let more_menu = menu::hanging(LESSON_MORE_POPUP, trigger, Anchor::TopLeft, items, window, cx);
-	let stats_card = popup::hanging_card(LESSON_STATS_POPUP, StatsAnchor { open: false }, Anchor::TopLeft, STATS_SIZE, move |_, _, cx| stats_body(&stats, cx), window, cx);
+	let more_menu = menu::hanging(LESSON_MORE_POPUP, trigger, Anchor::TopRight, items, window, cx);
+	let stats_card = popup::hanging_card(LESSON_STATS_POPUP, StatsAnchor { open: false }, Anchor::TopRight, STATS_SIZE, move |_, _, cx| stats_body(&stats, cx), window, cx);
 	h_flex()
 		.flex_none()
 		.items_center()

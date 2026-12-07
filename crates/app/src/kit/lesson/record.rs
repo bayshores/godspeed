@@ -89,9 +89,10 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 		_ => 0.,
 	};
 
-	let (plate_fill, surface_page, text_one, text_two, status_right, status_soon, status_wrong, selected, on_main, chip_h) = {
+	let (plate_fill, surface_page, text_one, text_two, status_right, status_soon, status_wrong, selected, status_ink, chip_h) = {
 		let t = &cx.look().tokens;
-		(t.keys.on_raised.face.rest, t.surface.page, t.text.one, t.text.two, t.status.right, t.status.soon, t.status.wrong, t.surface.selected, t.text.on_main, t.size.chip)
+		let status_ink = if t.is_light { t.text.on_main } else { t.text.on_space };
+		(t.keys.on_raised.face.rest, t.surface.page, t.text.one, t.text.two, t.status.right, t.status.soon, t.status.wrong, t.surface.selected, status_ink, t.size.chip)
 	};
 	let card_bg = flash_tone.map_or(plate_fill, |tone| plate_fill.interpolate(&tone, flash));
 	let q_ink = text_two.interpolate(&surface_page, flash);
@@ -99,9 +100,9 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 
 	let verdict_chip = block.verdict.map(|verdict| {
 		let (bg, fg) = match verdict {
-			Verdict::Right => (status_right, on_main),
-			Verdict::Partial => (status_soon, on_main),
-			Verdict::Wrong => (status_wrong, on_main),
+			Verdict::Right => (status_right, status_ink),
+			Verdict::Partial => (status_soon, status_ink),
+			Verdict::Wrong => (status_wrong, status_ink),
 			Verdict::DidntKnow => (selected, text_two),
 		};
 		let chip = div()
@@ -126,6 +127,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 270 } else { 90 }).color(q_ink);
 	let toggle_state = open_state.clone();
 	let toggle_btn = Key::new(ctl("lesson", &format!("answered-toggle-{at}")), KeyKind::Flat)
+		.on_well()
 		.size(px(26.))
 		.justify_center()
 		.tip(if open { "Hide details" } else { "Show details" })
@@ -174,12 +176,13 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 pub(crate) fn concluded(page: &Entity<LessonPage>, block: &ConcludedRecord, at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
 	let open_state = window.use_keyed_state(ElementId::Name(format!("solution-open:{}", block.tool_call_id).into()), cx, |_, _| false);
 	let open = *open_state.read(cx);
-	let (plate_fill, text_one, text_two, status_right, selected, on_main, chip_h) = {
+	let (plate_fill, text_one, text_two, status_right, selected, status_ink, chip_h) = {
 		let t = &cx.look().tokens;
-		(t.keys.on_raised.face.rest, t.text.one, t.text.two, t.status.right, t.surface.selected, t.text.on_main, t.size.chip)
+		let status_ink = if t.is_light { t.text.on_main } else { t.text.on_space };
+		(t.keys.on_raised.face.rest, t.text.one, t.text.two, t.status.right, t.surface.selected, status_ink, t.size.chip)
 	};
 	let chip = block.outcome.map(|outcome| {
-		let (bg, fg) = if outcome.solved() { (status_right, on_main) } else { (selected, text_two) };
+		let (bg, fg) = if outcome.solved() { (status_right, status_ink) } else { (selected, text_two) };
 		div()
 			.relative()
 			.flex_none()
@@ -198,6 +201,7 @@ pub(crate) fn concluded(page: &Entity<LessonPage>, block: &ConcludedRecord, at: 
 		let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 270 } else { 90 }).color(text_two);
 		let words = if open { "Hide solution" } else { "Show solution" };
 		Key::new(ctl("lesson", &format!("solution-{at}")), KeyKind::Flat)
+			.on_well()
 			.items_center()
 			.gap(px(6.))
 			.px(px(8.))
@@ -299,6 +303,7 @@ pub(crate) fn thinking_row(
 	let toggle_page = page.clone();
 	let toggle_key = key.clone();
 	let trigger = Key::new(ctl("lesson", thing), KeyKind::Flat)
+		.on_well()
 		.h(px(28.))
 		.px(px(6.))
 		.gap(px(6.))

@@ -63,7 +63,7 @@ impl Render for ReadingHarness {
 	fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let tokens = &cx.look().tokens;
 		let (frame_bg, page_bg, raised, text_one, text_two, card_radius) = (
-			tokens.surface.frame,
+			tokens.surface.bar,
 			tokens.surface.page,
 			tokens.surface.raised,
 			tokens.text.one,

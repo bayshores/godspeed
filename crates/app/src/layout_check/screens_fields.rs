@@ -168,7 +168,7 @@ impl Render for FieldsHarness {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let entity = cx.entity();
 		let tokens = &cx.look().tokens;
-		let (frame_bg, page_bg, text_one, text_three) = (tokens.surface.frame, tokens.surface.page, tokens.text.one, tokens.text.three);
+		let (frame_bg, page_bg, text_one, text_three) = (tokens.surface.bar, tokens.surface.page, tokens.text.one, tokens.text.three);
 		let plain_input = field(PAGE, "name", &self.name_field, None, window, cx);
 		let errored_input = field(PAGE, "code", &self.error_field, self.field_error.clone(), window, cx);
 		let date_input = date_field(PAGE, "due-date", &self.date_picker, "Pick a date", None, window, cx);

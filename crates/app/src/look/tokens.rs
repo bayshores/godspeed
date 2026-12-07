@@ -2,7 +2,7 @@
 //! fills one `Tokens` for the default Graphite theme, and `derive_theme` adapts it to Paper light
 //! or any custom background color.
 
-use gpui_kit::{FontWeight, Hsla, Pixels, SharedString, px, rgb};
+use gpui_kit::{FontWeight, Hsla, Pixels, SharedString, rgb};
 
 use super::compose::Width;
 use super::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuLook, NoticeLook, PaneEdgeLook, SelectLook, SwitchLook};
@@ -10,6 +10,9 @@ use super::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuL
 /// Viewport width below which crowded pages wrap the top bar onto two lines (pages with compact
 /// actions stay on one `48..=56 px` line across all window widths).
 pub(crate) const BAR_TWO_LINE_AT: f32 = 860.;
+
+/// Width of the top bar's inline `⋮` actions trigger inside a lit tab (`space-more`, `lesson_more`, `talk_more`).
+pub(crate) const BAR_MORE_W: f32 = 28.;
 
 pub(crate) struct Tokens {
 	pub(crate) is_light: bool,
@@ -152,8 +155,6 @@ pub(crate) struct DialogLook {
 }
 
 pub(crate) struct Surfaces {
-	/// Behind everything: the dark top bar and right strip (`--lh-bar`).
-	pub(crate) frame: Hsla,
 	/// The top bar and right strip fill (`--lh-bar`).
 	pub(crate) bar: Hsla,
 	/// Where the page sits (`--background`).
@@ -317,10 +318,11 @@ pub(crate) struct Sizes {
 }
 
 impl Sizes {
-	/// Inner height of flat top-bar words and navigation tabs inside one bar row (`bar_h - 4 px`),
-	/// leaving 2 px top and bottom so keyboard focus rings stay inside the window.
+	/// Full height of flat top-bar words and navigation tabs inside one bar row (`bar_h`).
+	/// Full-height `0 px`-corner bar keys draw an inset `2 px` keyboard focus ring so hover and
+	/// open-menu fills bleed flush top-to-bottom with no top/bottom sliver.
 	pub(crate) fn bar_word_h(&self) -> Pixels {
-		self.bar_h - px(4.)
+		self.bar_h
 	}
 }
 

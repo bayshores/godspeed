@@ -3,14 +3,19 @@
 //! it wears a 2 px inset ring transitioning over 110 ms, keeping identical layout metrics with zero
 //! 1 px jump.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Focusable as _, Hsla, Pixels, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Bounds, ElementId, Entity, Focusable as _, Hsla, Pixels, SharedString, TestSupportExt as _, Window, anchored, deferred, div, point, px};
 
 use super::ctl;
 use super::error_line::field_error;
 use super::pixel;
+use super::popup;
 use super::words::Role;
 use crate::look::ActiveLook as _;
 use crate::motion::{self, Travel};
@@ -30,11 +35,57 @@ pub(crate) fn well(spec: WellSpec<'_>, inner: impl IntoElement, window: &mut Win
 	well_with(spec, cx.look().tokens.field.fill, false, inner, window, cx)
 }
 
+fn bar_field_height(bar_h: Pixels) -> Pixels {
+	(bar_h - px(12.)).clamp(px(34.), px(40.))
+}
+
+fn bar_error_pill(
+	spec: &WellSpec<'_>,
+	anchor: &Rc<Cell<Option<Bounds<Pixels>>>>,
+	window: &mut Window,
+	cx: &mut App,
+) -> Option<AnyElement> {
+	let (bar_wrong, popup_fill, bar_h, leave_move) = {
+		let look = cx.look();
+		(look.tokens.bar.wrong, look.tokens.floating_popup_fill(), look.tokens.size.bar_h, look.moves.pop.leave)
+	};
+	let err_el = field_error(spec.page, spec.thing, spec.error.clone(), bar_wrong, true, window, cx)?;
+	let alpha = window.with_element_namespace(ElementId::Name(format!("bar-err-bg:{}:{}", spec.page, spec.thing).into()), |window| {
+		motion::to("bg", if spec.error.is_some() { 1. } else { 0. }, leave_move, Travel::Tone, window, cx).clamp(0., 1.)
+	});
+	let bounds = anchor.get();
+	let viewport = window.viewport_size();
+	let edge_pad = px(8.);
+	let max_w = (viewport.width - edge_pad * 2.).min(px(320.)).max(px(120.));
+	let top = bounds
+		.and_then(|b| popup::bar_edge(b, window, cx).map(|edge| edge.max(b.bottom())))
+		.unwrap_or(bar_h)
+		+ px(6.);
+	let left = bounds
+		.map(|b| b.left())
+		.unwrap_or(edge_pad)
+		.clamp(edge_pad, (viewport.width - edge_pad - max_w).max(edge_pad));
+	let pill = div()
+		.id(ElementId::Name(format!("bar-field-error:{}:{}", spec.page, spec.thing).into()))
+		.relative()
+		.max_w(max_w)
+		.px(px(10.))
+		.py(px(6.))
+		.opacity(alpha)
+		.child(pixel::floating_popup_backdrop(popup_fill))
+		.child(err_el)
+		.test_support();
+	Some(deferred(anchored().position(point(left, top)).child(pill)).with_priority(105).into_any_element())
+}
+
 fn well_with(spec: WellSpec<'_>, rest_fill: gpui_kit::Hsla, fixed: bool, inner: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
 	let id = ctl(spec.page, spec.thing);
-	let move_focus = cx.look().moves.focus;
-	let look = &cx.look().tokens.field;
-	let (ring, height, side, error_color, error_gap) = (look.focus_border, look.height, look.side, look.error, look.error_gap);
+	let (move_focus, ring, height, side, error_color, error_gap) = {
+		let look = cx.look();
+		let f = &look.tokens.field;
+		let height = if fixed { bar_field_height(look.tokens.size.bar_h) } else { f.height };
+		(look.moves.focus, f.focus_border, height, f.side, f.error, f.error_gap)
+	};
 	let ring_alpha = window.with_element_namespace(id.clone(), |window| {
 		motion::to("ring", if spec.focused { 1. } else { 0. }, move_focus, Travel::Tone, window, cx).clamp(0., 1.)
 	});
@@ -50,6 +101,21 @@ fn well_with(spec: WellSpec<'_>, rest_fill: gpui_kit::Hsla, fixed: bool, inner: 
 		.child(pixel::notched_backdrop(rest_fill, inset_border))
 		.child(inner)
 		.test_support();
+	if fixed {
+		let anchor = window
+			.use_keyed_state(ElementId::Name(format!("bar-field-bounds:{}:{}", spec.page, spec.thing).into()), cx, |_, _| Rc::new(Cell::new(None::<Bounds<Pixels>>)))
+			.read(cx)
+			.clone();
+		let floating = bar_error_pill(&spec, &anchor, window, cx);
+		let track = anchor;
+		let box_el = box_el.on_prepaint(move |bounds, window, _| {
+			let prev = track.replace(Some(bounds));
+			if prev.is_none() {
+				motion::redraw_next_frame(window);
+			}
+		});
+		return div().when(spec.full_width, |el| el.w_full()).flex().items_center().child(box_el).children(floating).into_any_element();
+	}
 	let error_line = field_error(spec.page, spec.thing, spec.error, error_color, fixed, window, cx);
 	v_flex().when(spec.full_width, |el| el.w_full()).gap(error_gap).child(box_el).children(error_line).into_any_element()
 }
@@ -102,7 +168,8 @@ fn field_with(page: &str, thing: &str, state: &Entity<InputState>, error: Option
 		FieldPlace::Page | FieldPlace::Bar => tokens.surface.page_well,
 	};
 	let input = if fixed {
-		bar_input(state, Role::Body, tokens.text.one, tokens.field.height, px(6.), cx).px(px(0.))
+		let height = bar_field_height(tokens.size.bar_h);
+		bar_input(state, Role::Body, tokens.text.one, height, px(4.), cx).px(px(0.))
 	} else {
 		Input::new(state)
 			.appearance(false)

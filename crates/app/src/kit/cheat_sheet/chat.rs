@@ -503,13 +503,9 @@ fn writing_card(model: &CheatSheetModel, view: &SheetStudioView, cx: &App) -> An
 	let ask_btn = Key::new(ctl(PAGE, "ask"), key_kind)
 		.h(tokens.size.key)
 		.px(tokens.space.key_side)
-		.when(!enabled, |k| k.opacity(0.5))
+		.disabled(!enabled)
 		.child(Words::new(ask_label, key_kind.words_role(), text_tone).named(PAGE, "ask"))
-		.on_click(move |_, _, cx| {
-			if enabled {
-				send_page.update(cx, |p, cx| p.submit_box(cx));
-			}
-		});
+		.on_click(move |_, _, cx| send_page.update(cx, |p, cx| p.submit_box(cx)));
 
 	let blocked = view.running.is_some() || view.newer || model.busy_send;
 	v_flex()

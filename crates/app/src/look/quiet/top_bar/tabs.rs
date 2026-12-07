@@ -10,7 +10,7 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, ElementId, Hsla, MouseButton, Pixels, SharedString, Window, div, px};
 
-use super::menus::{SPACE_MORE_W, space_more_control};
+use super::menus::space_more_control;
 use super::super::lesson_head::{lesson_bar_crumb, talk_bar_crumb};
 use super::super::mock::mock_bar_crumb;
 use crate::kit::cheat_sheet::head::cheat_sheet_bar_crumb;
@@ -22,6 +22,7 @@ use crate::kit::popup;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{DeadlineHead, FrameParts, Head};
+use crate::look::tokens::BAR_MORE_W;
 use crate::motion::fill::MarkerGeometry;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
@@ -86,20 +87,20 @@ pub(super) fn predict_transition_bounds(
 	let target_bounds = target.map(|t| {
 		let mut b = t.bounds;
 		if target_gains_more {
-			b.size.width += px(SPACE_MORE_W);
+			b.size.width += px(BAR_MORE_W);
 		}
 		if prev_drops_more && prev.is_some_and(|p| p.bounds.origin.x < t.bounds.origin.x) {
-			b.origin.x -= px(SPACE_MORE_W);
+			b.origin.x -= px(BAR_MORE_W);
 		}
 		b
 	});
 	let depart_bounds = prev.map(|p| {
 		let mut b = p.bounds;
 		if prev_drops_more {
-			b.size.width = (b.size.width - px(SPACE_MORE_W)).max(px(0.));
+			b.size.width = (b.size.width - px(BAR_MORE_W)).max(px(0.));
 		}
 		if target_gains_more && target.is_some_and(|t| t.bounds.origin.x < p.bounds.origin.x) {
-			b.origin.x += px(SPACE_MORE_W);
+			b.origin.x += px(BAR_MORE_W);
 		}
 		b
 	});
@@ -199,12 +200,13 @@ pub(super) fn top_tab(
 	let mut key = Key::new(ctl("nav", thing), KeyKind::Bar)
 		.flex_none()
 		.h(tokens.size.bar_word_h())
-		.px(pad_x)
+		.pl(pad_x)
+		.pr(if lit && has_crumb { px(8.) } else { pad_x })
 		.corner(px(0.))
 		.child(if lit { words.medium() } else { words })
 		.on_click(on_click);
 	if lit && has_crumb {
-		key = key.on_lit(fg);
+		key = key.on_lit(fg, tokens.surface.page);
 	} else if lit && has_marker {
 		key = key.slid(true);
 	} else if lit {
@@ -242,12 +244,12 @@ pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabC
 		let spaces = &cx.look().tokens.spaces;
 		spaces[space.color_index % spaces.len()].fill
 	};
-	let crumb = cfg.lit.then(|| active_crumb(parts, cfg.ink, cfg.crumb_op, cfg.compact, window, cx)).flatten();
+	let crumb = cfg.lit.then(|| active_crumb(parts, (cfg.ink, fill), cfg.crumb_op, cfg.compact, window, cx)).flatten();
 	let tokens = &cx.look().tokens;
 	// Drive the colored square from actual marker coverage (`fill -> on_space`) so arriving tabs keep
 	// their true space color instead of bleaching white, and departing tabs stay dark on the pill.
 	let sq = square(space.color_index, cx).bg(fill.interpolate(&tokens.text.on_space, cfg.covered));
-	let name = Words::new(space.name.clone(), Role::Ui, cfg.ink).fixed().named("nav", &thing).cut();
+	let name = Words::new(space.name.clone(), Role::Ui, cfg.ink).fixed().named("nav", &thing).cut().in_bar();
 	let name = if cfg.lit { name.medium() } else { name };
 	let fresh = parts.new_files.get(&space.id).copied().unwrap_or_default();
 	let work_tag = (fresh > 0 && !cfg.compact && crumb.is_none() && (!cfg.quiet_tags || cfg.lit)).then(|| {
@@ -299,7 +301,8 @@ pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabC
 	} else {
 		Key::new(ctl("nav", &thing), KeyKind::Bar)
 			.h(word_h)
-			.px(pad_x)
+			.pl(pad_x)
+			.pr(if cfg.lit && crumb.is_some() { px(8.) } else { pad_x })
 			.gap(px(8.))
 			.corner(px(0.))
 			.min_w_0()
@@ -311,14 +314,14 @@ pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabC
 			.on_click(on_space_click)
 	};
 	if cfg.lit && crumb.is_some() {
-		tab = tab.on_lit(cfg.ink);
+		tab = tab.on_lit(cfg.ink, fill);
 	} else if cfg.lit && cfg.has_marker {
 		tab = tab.slid(true);
 	} else if cfg.lit {
 		tab = tab.selected(true).fill(fill);
 	}
 	let show_more = (cfg.lit && crumb.is_none()) || popup::is_shown(&menu_id, cx);
-	let more = space_more_control(&parts.frame, space, &menu_id, (show_more, cfg.lit, cfg.has_marker, cfg.ink, cfg.more_op), window, cx);
+	let more = space_more_control(&parts.frame, space, &menu_id, (show_more, cfg.lit, cfg.has_marker, cfg.ink, fill, cfg.more_op), window, cx);
 	let right_id = menu_id.clone();
 	h_flex()
 		.id(ElementId::Name(format!("space-tab:{}", space.id).into()))
@@ -339,13 +342,14 @@ pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabC
 		.into_any_element()
 }
 
-pub(super) fn active_crumb(parts: &FrameParts, ink: Hsla, opacity: f32, narrow: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+pub(super) fn active_crumb(parts: &FrameParts, (ink, bg): (Hsla, Hsla), opacity: f32, narrow: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let has_more = matches!(parts.head, Head::Lesson { .. } | Head::Talk { .. });
 	let inner = match &parts.head {
-		Head::Lesson { lesson, .. } => Some(lesson_bar_crumb(lesson, ink, narrow, window, cx)),
-		Head::Talk { ask, .. } => Some(talk_bar_crumb(ask, !parts.spaces.is_empty(), ink, narrow, window, cx)),
+		Head::Lesson { lesson, .. } => Some(lesson_bar_crumb(lesson, (ink, bg), narrow, window, cx)),
+		Head::Talk { ask, .. } => Some(talk_bar_crumb(ask, !parts.spaces.is_empty(), (ink, bg), narrow, window, cx)),
 		Head::Deadline(info) => Some(deadline_crumb(info, ink, narrow)),
-		Head::CheatSheet { deadline_id, deadline_name, .. } => Some(cheat_sheet_bar_crumb(&parts.frame, deadline_id, deadline_name, ink, narrow, window, cx)),
-		Head::Mock { mock, .. } => Some(mock_bar_crumb(&parts.frame, mock, ink, narrow, window, cx)),
+		Head::CheatSheet { deadline_id, deadline_name, .. } => Some(cheat_sheet_bar_crumb(&parts.frame, deadline_id, deadline_name, (ink, bg), narrow, window, cx)),
+		Head::Mock { mock, .. } => Some(mock_bar_crumb(&parts.frame, mock, (ink, bg), narrow, window, cx)),
 		_ => None,
 	}?;
 	Some(
@@ -354,8 +358,9 @@ pub(super) fn active_crumb(parts: &FrameParts, ink: Hsla, opacity: f32, narrow: 
 			// The crumb gives way before the space's own name does.
 			.flex_shrink(9999.)
 			.items_center()
-			.gap(px(if narrow { 8. } else { 10. }))
-			.pr(px(if narrow { 8. } else { 14. }))
+			.pl(px(6.))
+			.gap(px(6.))
+			.when(!has_more, |el| el.pr(px(if narrow { 8. } else { 14. })))
 			.opacity(opacity)
 			.child(div().flex_none().child(Words::new("›", Role::Ui, ink).fixed().named("top-bar", "crumb-sep")))
 			.child(inner)
@@ -367,6 +372,6 @@ fn deadline_crumb(info: &DeadlineHead, ink: Hsla, narrow: bool) -> AnyElement {
 	div()
 		.max_w(px(if narrow { 130. } else { 480. }))
 		.min_w_0()
-		.child(Words::new(info.title.clone(), Role::Ui, ink).fixed().named("head", "where").medium().cut())
+		.child(Words::new(info.title.clone(), Role::Ui, ink).fixed().named("head", "where").medium().cut().in_bar())
 		.into_any_element()
 }

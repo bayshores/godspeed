@@ -147,8 +147,7 @@ fn faded_key(page: &str, key: RowKey, small: bool, pick_a: Option<Option<usize>>
 	let tile = lit > 0.;
 	let (target_ink, custom_fill) = match pick_a {
 		Some(Some(idx)) => (tokens.text.on_space, Some(tokens.spaces[idx % tokens.spaces.len()].fill)),
-		Some(None) => (tokens.text.one, Some(tokens.surface.hover.blend(tokens.text.one.opacity(0.22)))),
-		None => (tokens.text.on_main, None),
+		Some(None) | None => (tokens.text.on_main, None),
 	};
 	let ink = tokens.text.one.interpolate(&target_ink, lit);
 	let role = if lit >= 0.5 { Role::MainKey } else { Role::Key };

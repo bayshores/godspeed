@@ -24,6 +24,7 @@ use crate::kit::words::{Role, Words};
 use crate::kit::ctl;
 use crate::look::ActiveLook as _;
 use crate::look::compose::{BarPage, FrameParts, Head};
+use crate::look::tokens::BAR_MORE_W;
 use crate::magnifier;
 use crate::pages::graph::GraphPage;
 use crate::pages::{Place, SpacePage};
@@ -38,14 +39,11 @@ const APP_MENU: [(&str, Option<&str>); 6] = [
 	("Open godspeed Folder", None),
 ];
 
-/// Width of the active space tab's `⋮` options button (`ctl:nav:space-more-<id>`).
-pub(super) const SPACE_MORE_W: f32 = 28.;
-
 pub(super) fn space_more_control(
 	frame: &Entity<Frame>,
 	space: &Space,
 	menu_id: &str,
-	(visible, lit, has_marker, ink, more_op): (bool, bool, bool, Hsla, f32),
+	(visible, lit, has_marker, ink, fill, more_op): (bool, bool, bool, Hsla, Hsla, f32),
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -115,14 +113,14 @@ pub(super) fn space_more_control(
 	let icon_op = if lit && has_marker { more_op } else { 1. };
 	let mut trigger = Key::new(ctl("nav", &format!("space-more-{}", space.id)), KeyKind::Bar)
 		.flex_none()
-		.w(px(SPACE_MORE_W))
+		.w(px(BAR_MORE_W))
 		.h(tokens.size.bar_word_h())
 		.justify_center()
 		.corner(px(0.))
 		.tip("Space options")
 		.child(div().opacity(icon_op).child(PixelIcon::new(PixelGlyph::More).rotate(90).color(ink)));
 	if lit {
-		trigger = trigger.on_lit(ink).selected(open);
+		trigger = trigger.on_lit(ink, fill).selected(open);
 	} else if open {
 		trigger = trigger.selected(true).fill(tokens.bar.active);
 	}

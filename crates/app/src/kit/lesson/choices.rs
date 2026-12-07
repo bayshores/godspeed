@@ -306,10 +306,11 @@ fn open_choice_plate(
 /// High-contrast solid verdict chip (`Right` / `Wrong`) revealed with 9-step `print_reveal`.
 fn choice_verdict(thing: &str, mark: Mark, judged: Option<Moment>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let (said, bg, fg) = if mark == Mark::Right {
-		(Verdict::Right.word(), tokens.status.right, tokens.text.on_main)
+	let fg = if tokens.is_light { tokens.text.on_main } else { tokens.text.on_space };
+	let (said, bg) = if mark == Mark::Right {
+		(Verdict::Right.word(), tokens.status.right)
 	} else {
-		(Verdict::Wrong.word(), tokens.status.wrong, tokens.text.on_main)
+		(Verdict::Wrong.word(), tokens.status.wrong)
 	};
 	let chip = div()
 		.relative()

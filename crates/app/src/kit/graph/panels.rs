@@ -312,6 +312,7 @@ pub(crate) fn fact_pane(
 			.pl(px(8.))
 			.child(
 				Key::new(ctl(PAGE, "topic-tab"), KeyKind::Flat)
+					.hover_overlay()
 					.relative()
 					.h(px(38.))
 					.pl(px(14.))

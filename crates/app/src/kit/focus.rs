@@ -53,10 +53,26 @@ fn ring_share(shown: bool, id: &ElementId, window: &mut Window, cx: &mut App) ->
 	window.with_element_namespace(id.clone(), |window| motion::to("ring", if shown { 1. } else { 0. }, cx.look().moves.focus, Travel::Tone, window, cx))
 }
 
+/// Quiet's keyboard focus ring inset inside `corner` (used by full-height `0 px`-corner bar keys
+/// so hover/open fills stay flush with the bar edges while the ring stays inside the window).
+pub(crate) fn ring_inset(shown: bool, id: &ElementId, corner: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+	let share = ring_share(shown, id, window, cx);
+	let ring = cx.look().tokens.ring;
+	(share > 0.).then(|| {
+		div().absolute().inset_0().rounded(corner).border(ring.width).border_color(ring.color.opacity(share)).into_any_element()
+	})
+}
+
 /// The control `control`, named `id`, taking the keys with `keys`, and showing Quiet's ring round
 /// its `corner` while it has them from the keyboard.
 pub(crate) fn take_with<E: InteractiveElement + ParentElement + Styled>(control: E, id: &ElementId, keys: &FocusHandle, corner: Pixels, window: &mut Window, cx: &mut App) -> E {
 	let drawn = ring(keys.is_focused(window) && window.last_input_was_keyboard(), id, corner, window, cx);
+	control.relative().track_focus(keys).on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()).children(drawn)
+}
+
+/// As `take_with`, drawing an inset 2 px keyboard focus ring inside the control's own bounds.
+pub(crate) fn take_inset_with<E: InteractiveElement + ParentElement + Styled>(control: E, id: &ElementId, keys: &FocusHandle, corner: Pixels, window: &mut Window, cx: &mut App) -> E {
+	let drawn = ring_inset(keys.is_focused(window) && window.last_input_was_keyboard(), id, corner, window, cx);
 	control.relative().track_focus(keys).on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()).children(drawn)
 }
 

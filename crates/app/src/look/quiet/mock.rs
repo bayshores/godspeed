@@ -28,7 +28,7 @@ use crate::records::Read;
 pub(super) fn mock_bar_crumb(
 	frame: &Entity<Frame>,
 	page: &Entity<MockPage>,
-	ink: Hsla,
+	(ink, bg): (Hsla, Hsla),
 	narrow: bool,
 	window: &Window,
 	cx: &App,
@@ -40,24 +40,23 @@ pub(super) fn mock_bar_crumb(
 	};
 	let word_h = cx.look().tokens.size.bar_word_h();
 	let crumb = deadline_name.map(|name| {
-		let tip_name = name.clone();
-		let label = Words::new(name, Role::Ui, ink).fixed().named("head", "mock-deadline").cut().no_tip();
+		let label = Words::new(name.clone(), Role::Ui, ink).fixed().named("head", "mock-deadline").cut().in_bar();
 		let link = Key::new(ctl("head", "mock-deadline"), KeyKind::Bar)
-			.on_lit(ink)
+			.on_lit(ink, bg)
 			.flex_shrink(1.)
 			.min_w_0()
 			.max_w(px(if narrow { 110. } else { 180. }))
 			.h(word_h)
-			.px(px(4.))
+			.px(px(8.))
 			.corner(px(0.))
-			.tip(tip_name)
+			.aria_label(name)
 			.child(label)
 			.on_click(go_to(frame, back_place, window));
 		h_flex()
 			.min_w_0()
 			.flex_shrink(1.)
 			.items_center()
-			.gap(px(4.))
+			.gap(px(6.))
 			.child(link)
 			.child(Words::new("›", Role::Ui, ink).fixed().named("head", "mock-slash"))
 	});
@@ -65,8 +64,8 @@ pub(super) fn mock_bar_crumb(
 		Some(n) => format!("Mock {n}"),
 		None => "Mock".to_owned(),
 	};
-	let title = Words::new(title_text, Role::Ui, ink).fixed().named("head", "where").medium().cut();
-	h_flex().min_w_0().items_center().gap(px(4.)).children(crumb).child(div().min_w_0().child(title)).into_any_element()
+	let title = Words::new(title_text, Role::Ui, ink).fixed().named("head", "where").medium().cut().in_bar();
+	h_flex().min_w_0().items_center().gap(px(6.)).children(crumb).child(div().min_w_0().child(title)).into_any_element()
 }
 
 /// Mock exam Top Bar actions: live `<MM:SS> left` clock (when timed), flat bar `Pause`/`Resume`,

@@ -170,7 +170,7 @@ pub(super) fn prepare_running_text(cx: &mut HeadlessAppContext, window: AnyWindo
 	settle(cx, window);
 }
 
-fn prepare_running_code(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
+pub(super) fn prepare_running_code(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
 	let outcomes = vec![(("q2".to_owned(), MockLanguage::Javascript), sample_run_outcome())];
 	set_mock_fixture(cx, frame, base_view(MockState::Running), 1, outcomes, true);
 	settle(cx, window);

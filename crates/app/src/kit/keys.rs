@@ -9,10 +9,9 @@ use std::rc::Rc;
 use gpui_kit::base::{ElementExt as _, Selectable};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, Hsla, KeyBinding, Keystroke, MouseButton, Pixels, Role as A11yRole, SharedString, StyleRefinement, TestSupportExt as _, Toggled, Window, div, point, px};
+use gpui_kit::{AnyElement, App, Bounds, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, Hsla, KeyBinding, Keystroke, MouseButton, Pixels, Role as A11yRole, SharedString, StyleRefinement, TestSupportExt as _, Toggled, Window, div, hsla, point, px, white};
 
-pub(crate) use super::key_ranks::HoverTones;
-use super::key_ranks::{KeySurface, RankInput, animate_key, rank_backdrops};
+use super::key_ranks::{KeySurface, RankInput, animate_key, danger_ink, rank_backdrops};
 use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
@@ -91,6 +90,7 @@ pub(crate) struct Key {
 	corner: Option<Pixels>,
 	custom_fill: Option<Hsla>,
 	surface: Option<KeySurface>,
+	hover_overlay: bool,
 	row_accent: Option<Hsla>,
 	on_click: Option<OnClick>,
 	/// True on Windows' native Min/Max/Close keys, which let the OS handle mouse presses.
@@ -121,6 +121,7 @@ impl Key {
 			corner: None,
 			custom_fill: None,
 			surface: None,
+			hover_overlay: false,
 			row_accent: None,
 			on_click: None,
 			system_mouse: false,
@@ -175,10 +176,10 @@ impl Key {
 		self
 	}
 
-	/// Uses translucent hover/open/pressed highlights tuned for a lit top-bar tab whose foreground
-	/// text uses `ink` (white lift over dark `on_space`/Paper ink, soft ink wash over Graphite Home).
-	pub(crate) fn on_lit(mut self, ink: Hsla) -> Key {
-		self.surface = Some(KeySurface::LitTab(ink));
+	/// Uses translucent hover/open/pressed highlights tuned for a lit top-bar tab (`ink` = text
+	/// color, `bg` = tab fill: white lift on colored spaces, ink wash on Dark/Paper Home).
+	pub(crate) fn on_lit(mut self, ink: Hsla, bg: Hsla) -> Key {
+		self.surface = Some(KeySurface::LitTab { ink, bg });
 		self
 	}
 
@@ -188,9 +189,16 @@ impl Key {
 		self
 	}
 
-	/// Uses explicit rest/hover/picked/pressed fill tones (for controls inside filled tonal wells).
-	pub(crate) fn tones(mut self, tones: HoverTones) -> Key {
-		self.surface = Some(KeySurface::Tones(tones));
+	/// Uses translucent ink-wash hover/press tones for controls sitting inside a filled tonal well.
+	pub(crate) fn on_well(mut self) -> Key {
+		self.surface = Some(KeySurface::OnWell);
+		self
+	}
+
+	/// Draws a subtle translucent hover/press wash above opaque card children strictly inside the
+	/// key's rounded corners so card-wrapping keys visibly answer the pointer.
+	pub(crate) fn hover_overlay(mut self) -> Key {
+		self.hover_overlay = true;
 		self
 	}
 
@@ -327,7 +335,13 @@ impl RenderOnce for Key {
 			cs.flex_wrap = flex_wrap;
 		}
 		let content = content.children(lead).children(self.children);
-		let mut key = self.base.relative().children(backdrops).child(content).id(self.id);
+		let overlay = (self.hover_overlay && !self.disabled && frame.hover_t > 0.004).then(|| {
+			let is_light = cx.look().tokens.is_light;
+			let wash = if is_light && self.kind != KeyKind::Bar { hsla(0., 0., 0., 0.05 * frame.hover_t) } else { white().opacity(0.06 * frame.hover_t) };
+			let layer = div().absolute().inset_0().bg(wash);
+			if radius > px(0.) { layer.rounded(radius) } else { layer.rounded_t(px(pixel::SHEET_STEP)) }
+		});
+		let mut key = self.base.relative().children(backdrops).child(content).children(overlay).id(self.id);
 		key = apply_a11y(key, self.a11y_role, self.a11y_label.or_else(|| self.tip.clone()), self.picked, self.a11y_expanded, self.a11y_toggled);
 		match self.kind {
 			kind if kind.is_tile() => {}
@@ -373,7 +387,11 @@ impl RenderOnce for Key {
 				key = key.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
 			}
 		}
-		focus::take_with(key.test_support(), &id, &keys, radius, window, cx).into_any_element()
+		if self.kind == KeyKind::Bar && radius == px(0.) {
+			focus::take_inset_with(key.test_support(), &id, &keys, radius, window, cx).into_any_element()
+		} else {
+			focus::take_with(key.test_support(), &id, &keys, radius, window, cx).into_any_element()
+		}
 	}
 }
 
@@ -643,8 +661,8 @@ pub(crate) fn big(kind: KeyKind, page: &str, thing: &str, words: impl Into<Share
 	// A page's tile; the pop-up tiles take their words from the bar (`dialog::main_key`).
 	let tile = matches!(kind, KeyKind::Main | KeyKind::Danger);
 	let ink = match kind {
-		KeyKind::Danger if !tokens.is_light => tokens.text.on_space,
-		KeyKind::Main | KeyKind::Danger => tokens.text.on_main,
+		KeyKind::Danger => danger_ink(tokens),
+		KeyKind::Main => tokens.text.on_main,
 		_ => tokens.text.one,
 	};
 	let words: SharedString = words.into();
@@ -655,9 +673,8 @@ pub(crate) fn big(kind: KeyKind, page: &str, thing: &str, words: impl Into<Share
 /// A red tile key for a destructive confirmation, such as Delete space.
 pub(crate) fn danger(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	let ink = if tokens.is_light { tokens.text.on_main } else { tokens.text.on_space };
 	let words: SharedString = words.into();
-	Key::new(ctl(page, thing), KeyKind::Danger).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, ink).named(page, thing))
+	Key::new(ctl(page, thing), KeyKind::Danger).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, danger_ink(tokens)).named(page, thing))
 }
 
 /// A square key with a crisp pixel-art glyph, which its tooltip names.

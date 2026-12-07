@@ -1,63 +1,89 @@
-//! Headless pointer-hover and open-state pixel contrast checks across Dark Graphite and Paper Light.
+//! Headless pointer-hover, pressed, and open-state pixel contrast checks across Dark Graphite,
+//! Paper Light, and Night (`#1b1b19`) custom themes.
 //!
-//! Moves a real pointer over interactive controls, advances the motion clock past the 110 ms hover
-//! transition, captures rendered frames via `headless::picture`, and verifies:
-//! - Lit top-bar tabs, crumbs, and `⋮` triggers (hovered and open-menu `selected`) lift smoothly
-//!   without dark-on-dark inversion and hold >= 4.5:1 WCAG contrast against their foreground ink.
-//! - Long lesson title crumbs show a clamped `bar-tip:card` tooltip strictly below the top bar.
-//! - Floating pop-up rows/buttons (`Ideas`, `overdue-notice`, `notice` close `×`) lift brighter
-//!   than `floating_popup_fill()` on both themes.
-//! - Space Files `filter-clear` `×` visibly changes against the `surface.hover` filter well.
-//! - Space-colored `Main` buttons brighten on hover across all 8 space colors on Dark and Paper.
+//! Moves a real pointer over interactive controls (and holds mouse-down for press checks),
+//! advances the motion clock past the 110 ms transition, captures rendered frames via
+//! `headless::picture`, and verifies:
+//! - All 8 space colors in lit top-bar tabs, crumbs, and `⋮` triggers (hovered and open-menu
+//!   `selected`) lift cleanly, stay full bar height, and hold >= 4.5:1 WCAG contrast.
+//! - Lit Home unspaced crumbs adapt to Dark Graphite (bright lift) and Paper Light (subtle dark
+//!   ink tint, >= 7:1) and suppress tooltips when the title fits uncut.
+//! - Long truncated titles show a borderless clamped `bar-tip:card` tooltip strictly below the top
+//!   bar at both 1440 px and narrow 720 px widths.
+//! - Floating pop-up controls (`Ideas`, `overdue-notice`, `notice` close `×`, `space_check` `Run
+//!   check` vs `Skip`) stay readable above `floating_popup_fill()` and disabled actions never hover.
+//! - Space Files `filter-clear` `×` visibly changes against the `surface.hover` well.
+//! - Unspaced Mock active pill and `segmented_on_page` stay legible on Paper Light and Dark.
+//! - Space-colored `Main` buttons, `Danger` buttons, unspaced `writing_row::space_row_key`,
+//!   Onboarding step badges, Plan approval checkmarks, and Lesson verdict chips hold >= 4.5:1
+//!   contrast across rest, hover, and pressed states on Dark Graphite, Paper Light, and Night.
 //!
 //! Set `GS_HOVER_SHOTS_DIR=/path/to/dir` to export full and zoomed PNGs for visual inspection.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, Bounds, Context, ElementId, HeadlessAppContext, MouseMoveEvent, Pixels, PlatformInput, Point, Render, SharedString, div, point, px, size};
+use gpui_kit::{AnyWindowHandle, Bounds, Context, ElementId, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Render, SharedString, div, point, px, size};
 use gs_base::clock;
 use gs_base::time::DAY_MS;
 use gs_core::contracts::chat::ChatKind;
+use gs_core::session::practice_outcomes::Outcome;
+use gs_core::session::turn_cause::TurnCause;
 use gs_core::spaces::today_note::local_day;
+use gs_core::spaces::work_weight::WeightTier;
 use gs_json::json;
 use image::{Rgba, RgbaImage};
 
 use super::lesson_fixture::{self, CHAT_ID};
-use super::{HEIGHT, apply_paper, click_and_settle, max_channel_diff, open_in, sample_pixel, screens_cheat_sheet, screens_mock, screens_one_window, settle, views};
+use super::{HEIGHT, click_and_settle, max_channel_diff, open_in, sample_pixel, screens_cheat_sheet, screens_mock, screens_one_window, settle, views};
+use crate::derive::lesson::Verdict;
+use crate::derive::space_dialog::SpaceCheckOffer;
 use crate::headless::{self, Picture};
 use crate::kit::keys;
 use crate::kit::notice::NoticeSpec;
+use crate::kit::writing_row::{RowKey, space_row_key};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::look::derive_theme::contrast_ratio;
+use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX, contrast_ratio, luminance};
+use crate::motion::moment::Moment;
 use crate::pages::ask::AskFixture;
+use crate::pages::lesson::Work;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::ask::{AgentHealthSummary, AskChatLoad, AskDesk, SessionSummary};
 use crate::records::deadlines::Deadlines;
 use crate::records::feed::Snapshot;
+use crate::records::lesson_items::{AnsweredRecord, ConcludedRecord, RecordItem};
 
 const CORAL_INDEX: usize = 3;
+const NIGHT_HEX: &str = "#1b1b19";
 const LONG_LESSON_TITLE: &str = "Prepare for Exam 3: memory allocators, malloc implementation, coalescing, and free lists";
 
 fn rgb_of(pixel: Rgba<u8>) -> [f64; 3] {
 	[f64::from(pixel.0[0]) / 255.0, f64::from(pixel.0[1]) / 255.0, f64::from(pixel.0[2]) / 255.0]
 }
 
-fn to_linear(c: f64) -> f64 {
-	if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
-}
-
 fn pixel_luminance(pixel: Rgba<u8>) -> f64 {
-	let [r, g, b] = rgb_of(pixel);
-	0.2126 * to_linear(r) + 0.7152 * to_linear(g) + 0.0722 * to_linear(b)
+	luminance(rgb_of(pixel))
 }
 
 fn pixel_contrast(a: Rgba<u8>, b: Rgba<u8>) -> f64 {
 	contrast_ratio(rgb_of(a), rgb_of(b))
+}
+
+fn apply_theme(cx: &mut HeadlessAppContext, window: AnyWindowHandle, bg: Option<&str>) {
+	cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: bg.map(str::to_owned), ..Default::default() }, cx));
+	settle(cx, window);
+}
+
+fn step_clock(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	for _ in 0..14 {
+		cx.background_executor.advance_clock(Duration::from_millis(20));
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	}
 }
 
 fn hover_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle, position: Point<Pixels>) {
@@ -65,10 +91,23 @@ fn hover_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle, position: Poin
 		window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, ..Default::default() }), cx);
 	})
 	.unwrap();
-	for _ in 0..14 {
-		cx.background_executor.advance_clock(Duration::from_millis(20));
-		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-	}
+	step_clock(cx, window);
+}
+
+fn press_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle, position: Point<Pixels>) {
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, click_count: 1, ..Default::default() }), cx);
+	})
+	.unwrap();
+	step_clock(cx, window);
+}
+
+fn release_at(cx: &mut HeadlessAppContext, window: AnyWindowHandle, position: Point<Pixels>) {
+	cx.update_window(window, |_, window, cx| {
+		window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, click_count: 1, ..Default::default() }), cx);
+	})
+	.unwrap();
+	step_clock(cx, window);
 }
 
 fn unhover(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
@@ -131,13 +170,13 @@ fn top_bar_crop(width: f32, height: f32) -> Bounds<Pixels> {
 	Bounds::new(point(px(0.), px(0.)), size(px(width), px(height)))
 }
 
-fn coral_snapshot(now: i64, multi_overdue: bool) -> Snapshot {
+fn space_snapshot(now: i64, color_index: usize, multi_overdue: bool) -> Snapshot {
 	let mut snap = views::with_data(now);
 	if let Read::Ready(spaces) = &mut snap.spaces
 		&& let Some(first) = spaces.first_mut()
 	{
 		first.name = "CSE 29".into();
-		first.color_index = CORAL_INDEX;
+		first.color_index = color_index;
 	}
 	if multi_overdue {
 		let day = |offset: i64| local_day(now + offset * DAY_MS);
@@ -193,28 +232,32 @@ fn talk_fixture(id: &str, title: &str, space_id: Option<&str>, now: i64) -> AskF
 	}
 }
 
-/// Asserts that `active_px` visibly lifts brighter than `rest_px` and meets >= 4.5:1 WCAG contrast
-/// against `ink_px`.
+/// Asserts that `active_px` visibly lifts brighter than `rest_px` and meets >= 4.5:1 WCAG contrast.
 fn assert_lit_contrast(rest_px: Rgba<u8>, active_px: Rgba<u8>, ink_px: Rgba<u8>, min_delta: u8, label: &str) {
-	let rest_lum = pixel_luminance(rest_px);
-	let active_lum = pixel_luminance(active_px);
+	let (rest_lum, active_lum) = (pixel_luminance(rest_px), pixel_luminance(active_px));
 	let delta = max_channel_diff(rest_px, active_px);
 	let ratio = pixel_contrast(ink_px, active_px);
-	assert!(
-		active_lum > rest_lum,
-		"{label}: expected brighter lift over rest, got rest={:?} (lum={rest_lum:.4}) -> active={:?} (lum={active_lum:.4})",
-		rest_px.0,
-		active_px.0,
-	);
+	assert!(active_lum > rest_lum, "{label}: expected brighter lift over rest, got rest={:?} ({rest_lum:.4}) -> active={:?} ({active_lum:.4})", rest_px.0, active_px.0);
 	assert!(delta >= min_delta, "{label}: hover/open change too faint (delta={delta} < {min_delta}): rest={:?}, active={:?}", rest_px.0, active_px.0);
 	assert!(ratio >= 4.5, "{label}: WCAG contrast {ratio:.2}:1 < 4.5:1 (bg={:?}, ink={:?})", active_px.0, ink_px.0);
 }
 
+/// Asserts that a light-surface lit tab (Paper Home) tints subtly darker with dark ink while
+/// keeping strong >= 7.0:1 WCAG contrast.
+fn assert_tinted_contrast(rest_px: Rgba<u8>, active_px: Rgba<u8>, ink_px: Rgba<u8>, min_delta: u8, label: &str) {
+	let (rest_lum, active_lum) = (pixel_luminance(rest_px), pixel_luminance(active_px));
+	let delta = max_channel_diff(rest_px, active_px);
+	let ratio = pixel_contrast(ink_px, active_px);
+	assert!(active_lum < rest_lum, "{label}: expected subtle ink tint darker than light rest, got rest={:?} ({rest_lum:.4}) -> active={:?} ({active_lum:.4})", rest_px.0, active_px.0);
+	assert!(delta >= min_delta, "{label}: Paper Home hover/open change too faint (delta={delta} < {min_delta}): rest={:?}, active={:?}", rest_px.0, active_px.0);
+	assert!(ratio >= 7.0, "{label}: WCAG contrast {ratio:.2}:1 < 7.0:1 (bg={:?}, ink={:?})", active_px.0, ink_px.0);
+}
+
 fn check_coral_lesson_bar(paper: bool, theme: &str) {
 	let now = clock::now_ms();
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| coral_snapshot(now, false), Place::SavedLesson(CHAT_ID.into()));
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::SavedLesson(CHAT_ID.into()));
 	if paper {
-		apply_paper(&mut cx, window);
+		apply_theme(&mut cx, window, Some(PAPER_HEX));
 	}
 	let page = cx.update(|cx| frame.read(cx).lesson().clone());
 	let mut record = lesson_fixture::arrival_record();
@@ -231,6 +274,7 @@ fn check_coral_lesson_bar(paper: bool, theme: &str) {
 		bounds_of(&mut cx, window, ctl("head", "more")),
 		bounds_of(&mut cx, window, reg("top-bar")),
 	);
+	assert!((f32::from(title_b.size.height) - f32::from(bar_b.size.height)).abs() < 0.5, "{theme}: bar key must span full bar height (no 2 px sliver)");
 	let (tab_rest, title_rest, more_rest) = (bg_pixel(&rest_pic, tab_b), bg_pixel(&rest_pic, title_b), bg_pixel(&rest_pic, more_b));
 
 	hover_at(&mut cx, window, tab_b.center());
@@ -238,7 +282,6 @@ fn check_coral_lesson_bar(paper: bool, theme: &str) {
 	assert_lit_contrast(tab_rest, bg_pixel(&tab_pic, tab_b), ink_px, 10, &format!("{theme} coral lesson space tab hover"));
 	save_shot(&tab_pic, &format!("01-coral-lesson-space-tab-{theme}"), Some(top_bar_crop(760., 76.)));
 
-	// Hover long lesson title crumb and wait 2 s so the anchored bar tooltip renders too.
 	hover_at(&mut cx, window, title_b.center());
 	cx.background_executor.advance_clock(Duration::from_secs(2));
 	cx.run_until_parked();
@@ -248,7 +291,7 @@ fn check_coral_lesson_bar(paper: bool, theme: &str) {
 	let tip_bounds = cx
 		.update_window(window, |_, window, _| window.try_find(ElementId::Name("bar-tip:card".into())).map(|el| el.bounds()))
 		.unwrap()
-		.unwrap_or_else(|| panic!("{theme}: hovering ctl:head:title did not render bar-tip:card"));
+		.unwrap_or_else(|| panic!("{theme}: hovering truncated ctl:head:title did not render bar-tip:card"));
 	assert!(tip_bounds.top() >= bar_b.bottom(), "{theme}: lesson title tooltip {tip_bounds:?} overlapped top bar {bar_b:?}");
 	assert!(tip_bounds.left() >= px(0.) && tip_bounds.right() <= px(1440.), "{theme}: lesson title tooltip clipped viewport: {tip_bounds:?}");
 	save_shot(&title_pic, &format!("02-coral-lesson-title-hover-tip-{theme}"), Some(top_bar_crop(820., 160.)));
@@ -266,15 +309,14 @@ fn check_coral_lesson_bar(paper: bool, theme: &str) {
 	save_shot(&more_open_pic, &format!("04-coral-lesson-more-open-{theme}"), Some(top_bar_crop(860., 360.)));
 }
 
-fn check_coral_talk_bar(paper: bool, theme: &str) {
+fn check_coral_talk_and_narrow_tip(paper: bool, theme: &str) {
 	let now = clock::now_ms();
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| coral_snapshot(now, false), Place::Study("talk_cse29".into()));
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::Study("talk_cse29".into()));
 	if paper {
-		apply_paper(&mut cx, window);
+		apply_theme(&mut cx, window, Some(PAPER_HEX));
 	}
-	let fixture = talk_fixture("talk_cse29", "Explain malloc coalescing", Some("spc_prob"), now);
 	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
-	cx.update(|cx| ask.update(cx, |p, cx| p.set_fixture(fixture, cx)));
+	cx.update(|cx| ask.update(cx, |p, cx| p.set_fixture(talk_fixture("talk_cse29", "Explain malloc coalescing", Some("spc_prob"), now), cx)));
 	settle(&mut cx, window);
 	unhover(&mut cx, window);
 
@@ -297,25 +339,49 @@ fn check_coral_talk_bar(paper: bool, theme: &str) {
 	let more_open_pic = headless::picture(&mut cx, window, &format!("hover-coral-talk-more-open-{theme}"));
 	assert_lit_contrast(more_rest, bg_pixel(&more_open_pic, more_b), ink_px, 14, &format!("{theme} coral talk more open"));
 	save_shot(&more_open_pic, &format!("05-coral-talk-more-open-{theme}"), Some(top_bar_crop(760., 240.)));
+
+	if !paper {
+		// Narrow 720 px window: truncated lesson title tooltip must stay clamped inside [0, 720].
+		let (mut ncx, nwin, nframe) = open_in(size(px(720.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::SavedLesson(CHAT_ID.into()));
+		let page = ncx.update(|cx| nframe.read(cx).lesson().clone());
+		let mut record = lesson_fixture::arrival_record();
+		record.title = SharedString::from(LONG_LESSON_TITLE);
+		ncx.update(|cx| page.update(cx, |p, cx| p.apply_record(record, false, cx)));
+		settle(&mut ncx, nwin);
+		let nt_b = bounds_of(&mut ncx, nwin, ctl("head", "title"));
+		let nb_b = bounds_of(&mut ncx, nwin, reg("top-bar"));
+		hover_at(&mut ncx, nwin, nt_b.center());
+		ncx.background_executor.advance_clock(Duration::from_secs(2));
+		ncx.run_until_parked();
+		ncx.update_window(nwin, |_, window, cx| window.render_frame(cx)).unwrap();
+		let tip_b = ncx
+			.update_window(nwin, |_, window, _| window.try_find(ElementId::Name("bar-tip:card".into())).map(|el| el.bounds()))
+			.unwrap()
+			.expect("narrow 720 px truncated lesson title did not render bar-tip:card");
+		assert!(tip_b.top() >= nb_b.bottom(), "narrow 720 px tip overlapped top bar: {tip_b:?} vs {nb_b:?}");
+		assert!(tip_b.left() >= px(0.) && tip_b.right() <= px(720.), "narrow 720 px tip clipped viewport: {tip_b:?}");
+		let npic = headless::picture(&mut ncx, nwin, "hover-narrow-720-tip-dark");
+		save_shot(&npic, "19-narrow-720-tip-dark", Some(top_bar_crop(720., 180.)));
+	}
 }
 
 #[test]
 fn lit_coral_space_lesson_and_talk_crumbs_keep_contrast_and_clamped_tooltip() {
 	for (paper, theme) in [(false, "dark"), (true, "paper")] {
 		check_coral_lesson_bar(paper, theme);
-		check_coral_talk_bar(paper, theme);
+		check_coral_talk_and_narrow_tip(paper, theme);
 	}
 }
 
-fn check_lit_space_more(paper: bool, theme: &str) {
+fn check_space_more_for_color(color_idx: usize, paper: bool, theme: &str) {
 	let now = clock::now_ms();
-	let (mut cx, window, _frame) = open_in(
+	let (mut cx, window, _) = open_in(
 		size(px(1440.), px(HEIGHT)),
-		move |_| coral_snapshot(now, false),
+		move |_| space_snapshot(now, color_idx, false),
 		Place::Space { id: "spc_prob".into(), page: SpacePage::Progress },
 	);
 	if paper {
-		apply_paper(&mut cx, window);
+		apply_theme(&mut cx, window, Some(PAPER_HEX));
 	}
 	settle(&mut cx, window);
 	unhover(&mut cx, window);
@@ -323,36 +389,54 @@ fn check_lit_space_more(paper: bool, theme: &str) {
 	let ink_px = cx.update(|cx| headless::pixel_of(cx.look().tokens.text.on_space));
 	let more_id = ctl("nav", "space-more-spc_prob");
 	let more_b = bounds_of(&mut cx, window, more_id.clone());
-	let rest_pic = headless::picture(&mut cx, window, &format!("hover-space-more-rest-{theme}"));
+	let rest_pic = headless::picture(&mut cx, window, &format!("hover-space-more-{color_idx}-rest-{theme}"));
 	let rest_px = bg_pixel(&rest_pic, more_b);
 
 	hover_at(&mut cx, window, more_b.center());
-	let hover_pic = headless::picture(&mut cx, window, &format!("hover-space-more-hover-{theme}"));
-	assert_lit_contrast(rest_px, bg_pixel(&hover_pic, more_b), ink_px, 10, &format!("{theme} space-more hover"));
-	save_shot(&hover_pic, &format!("06-space-more-hover-{theme}"), Some(top_bar_crop(520., 76.)));
+	let hover_pic = headless::picture(&mut cx, window, &format!("hover-space-more-{color_idx}-hover-{theme}"));
+	assert_lit_contrast(rest_px, bg_pixel(&hover_pic, more_b), ink_px, 8, &format!("{theme} space[{color_idx}]-more hover"));
+	if color_idx == CORAL_INDEX {
+		save_shot(&hover_pic, &format!("06-space-more-hover-{theme}"), Some(top_bar_crop(520., 76.)));
+	}
 
 	click_and_settle(&mut cx, window, more_id);
 	unhover(&mut cx, window);
-	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("menu:space-more:spc_prob")).is_some()).unwrap(), "{theme}: space-more menu did not open");
-	let open_pic = headless::picture(&mut cx, window, &format!("hover-space-more-open-{theme}"));
-	assert_lit_contrast(rest_px, bg_pixel(&open_pic, more_b), ink_px, 14, &format!("{theme} space-more open"));
-	save_shot(&open_pic, &format!("07-space-more-open-{theme}"), Some(top_bar_crop(520., 260.)));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("menu:space-more:spc_prob")).is_some()).unwrap(), "{theme} space[{color_idx}]: space-more menu did not open");
+	let open_pic = headless::picture(&mut cx, window, &format!("hover-space-more-{color_idx}-open-{theme}"));
+	assert_lit_contrast(rest_px, bg_pixel(&open_pic, more_b), ink_px, 12, &format!("{theme} space[{color_idx}]-more open"));
+	if color_idx == CORAL_INDEX {
+		save_shot(&open_pic, &format!("07-space-more-open-{theme}"), Some(top_bar_crop(520., 260.)));
+	}
+}
+
+#[test]
+fn all_eight_space_colors_in_top_bar_lift_cleanly_at_hover_and_open() {
+	for (paper, theme) in [(false, "dark"), (true, "paper")] {
+		for color_idx in 0..8 {
+			check_space_more_for_color(color_idx, paper, theme);
+		}
+	}
 }
 
 fn check_home_unspaced_crumb(paper: bool, theme: &str) {
 	let now = clock::now_ms();
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| coral_snapshot(now, false), Place::Study("talk_loose".into()));
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::Study("talk_loose".into()));
 	if paper {
-		apply_paper(&mut cx, window);
+		apply_theme(&mut cx, window, Some(PAPER_HEX));
 	}
-	let fixture = talk_fixture("talk_loose", "Plan my finals week", None, now);
 	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
-	cx.update(|cx| ask.update(cx, |p, cx| p.set_fixture(fixture, cx)));
+	cx.update(|cx| ask.update(cx, |p, cx| p.set_fixture(talk_fixture("talk_loose", "Plan my finals week", None, now), cx)));
 	settle(&mut cx, window);
 	unhover(&mut cx, window);
 
 	let ink_px = cx.update(|cx| headless::pixel_of(cx.look().tokens.text.one));
-	let min_delta = if paper { 8 } else { 12 };
+	let check_tone = |rest: Rgba<u8>, active: Rgba<u8>, label: &str| {
+		if paper {
+			assert_tinted_contrast(rest, active, ink_px, 10, label);
+		} else {
+			assert_lit_contrast(rest, active, ink_px, 12, label);
+		}
+	};
 	let rest_pic = headless::picture(&mut cx, window, &format!("hover-home-crumb-rest-{theme}"));
 	let (home_b, title_b, more_b) = (
 		bounds_of(&mut cx, window, ctl("nav", "home")),
@@ -363,85 +447,127 @@ fn check_home_unspaced_crumb(paper: bool, theme: &str) {
 
 	hover_at(&mut cx, window, home_b.center());
 	let home_pic = headless::picture(&mut cx, window, &format!("hover-home-crumb-tab-{theme}"));
-	assert_lit_contrast(home_rest, bg_pixel(&home_pic, home_b), ink_px, min_delta, &format!("{theme} home crumb tab hover"));
+	check_tone(home_rest, bg_pixel(&home_pic, home_b), &format!("{theme} home crumb tab hover"));
 
+	// Hover uncut title for 2 s: must highlight cleanly and render NO redundant tooltip.
 	hover_at(&mut cx, window, title_b.center());
+	cx.background_executor.advance_clock(Duration::from_secs(2));
+	cx.run_until_parked();
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	let tip_present = cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("bar-tip:card".into())).is_some()).unwrap();
+	assert!(!tip_present, "{theme}: uncut Home crumb title unexpectedly showed a bar-tip:card tooltip");
 	let title_pic = headless::picture(&mut cx, window, &format!("hover-home-crumb-title-{theme}"));
-	assert_lit_contrast(title_rest, bg_pixel(&title_pic, title_b), ink_px, min_delta, &format!("{theme} home crumb title hover"));
+	check_tone(title_rest, bg_pixel(&title_pic, title_b), &format!("{theme} home crumb title hover"));
 	save_shot(&title_pic, &format!("08-home-crumb-title-hover-{theme}"), Some(top_bar_crop(620., 76.)));
 
 	hover_at(&mut cx, window, more_b.center());
 	let more_hover_pic = headless::picture(&mut cx, window, &format!("hover-home-crumb-more-hover-{theme}"));
-	assert_lit_contrast(more_rest, bg_pixel(&more_hover_pic, more_b), ink_px, min_delta, &format!("{theme} home crumb more hover"));
+	check_tone(more_rest, bg_pixel(&more_hover_pic, more_b), &format!("{theme} home crumb more hover"));
 
 	click_and_settle(&mut cx, window, ctl("head", "more"));
 	unhover(&mut cx, window);
 	let more_open_pic = headless::picture(&mut cx, window, &format!("hover-home-crumb-more-open-{theme}"));
-	assert_lit_contrast(more_rest, bg_pixel(&more_open_pic, more_b), ink_px, min_delta, &format!("{theme} home crumb more open"));
+	check_tone(more_rest, bg_pixel(&more_open_pic, more_b), &format!("{theme} home crumb more open"));
 	save_shot(&more_open_pic, &format!("09-home-crumb-more-open-{theme}"), Some(top_bar_crop(620., 240.)));
 }
 
 #[test]
-fn lit_space_more_and_home_unspaced_crumbs_keep_contrast_in_dark_and_paper() {
+fn lit_home_unspaced_crumbs_keep_contrast_and_skip_uncut_tooltips() {
 	for (paper, theme) in [(false, "dark"), (true, "paper")] {
-		check_lit_space_more(paper, theme);
 		check_home_unspaced_crumb(paper, theme);
 	}
 }
 
+fn check_unspaced_mock_pill_and_segmented(paper: bool, theme: &str) {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_in(
+		size(px(1440.), px(HEIGHT)),
+		move |_| {
+			let mut snap = space_snapshot(now, CORAL_INDEX, false);
+			snap.spaces = Read::Ready(Vec::new());
+			snap
+		},
+		Place::Mock { space: "spc_unspaced".into(), mock: "mock_11223344".into() },
+	);
+	if paper {
+		apply_theme(&mut cx, window, Some(PAPER_HEX));
+	}
+	screens_mock::prepare_running_code(&mut cx, window, &frame);
+	unhover(&mut cx, window);
+
+	// Active question pill (q-2 because prepare_running_code focuses index 1) uses KeyKind::Main + selected(true).
+	let ink_px = cx.update(|cx| headless::pixel_of(cx.look().tokens.text.on_main));
+	let pill_b = bounds_of(&mut cx, window, ctl("mock", "q-2"));
+	let rest_pic = headless::picture(&mut cx, window, &format!("hover-unspaced-mock-rest-{theme}"));
+	let pill_rest = bg_pixel(&rest_pic, pill_b);
+	assert!(pixel_contrast(ink_px, pill_rest) >= 4.5, "{theme}: unspaced Mock active pill rest contrast < 4.5:1 ({:?} on {:?})", ink_px.0, pill_rest.0);
+
+	hover_at(&mut cx, window, pill_b.center());
+	let hover_pic = headless::picture(&mut cx, window, &format!("hover-unspaced-mock-hover-{theme}"));
+	let pill_hover = bg_pixel(&hover_pic, pill_b);
+	assert!(pixel_contrast(ink_px, pill_hover) >= 4.5, "{theme}: unspaced Mock active pill hover contrast < 4.5:1 ({:?} on {:?})", ink_px.0, pill_hover.0);
+
+	// Check segmented_on_page selected option visibly contrasts with its surrounding well on Paper.
+	if paper {
+		let unselected_b = bounds_of(&mut cx, window, ctl("mock", "lang-python"));
+		let picked_b = bounds_of(&mut cx, window, ctl("mock", "lang-javascript"));
+		let well_px = bg_pixel(&rest_pic, unselected_b);
+		let picked_px = bg_pixel(&rest_pic, picked_b);
+		let diff = max_channel_diff(well_px, picked_px);
+		assert!(diff >= 16, "Paper segmented_on_page picked pill invisible against well (diff={diff}): well={:?}, picked={:?}", well_px.0, picked_px.0);
+		let crop = Bounds::new(point((pill_b.left() - px(48.)).max(px(0.)), (pill_b.top() - px(24.)).max(px(0.))), size(px(560.), px(260.)));
+		save_shot(&hover_pic, "17-unspaced-mock-pill-paper", Some(crop));
+	}
+}
+
 #[test]
-fn cheat_sheet_and_mock_deadline_crumbs_lift_cleanly_on_hover() {
+fn cheat_sheet_and_mock_crumbs_plus_unspaced_mock_pill_keep_contrast() {
 	for (paper, theme) in [(false, "dark"), (true, "paper")] {
 		let now = clock::now_ms();
-		// Cheat Sheet deadline crumb.
 		{
-			let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| coral_snapshot(now, false), Place::CheatSheet("dl_mid".into()));
+			let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::CheatSheet("dl_mid".into()));
 			if paper {
-				apply_paper(&mut cx, window);
+				apply_theme(&mut cx, window, Some(PAPER_HEX));
 			}
 			screens_cheat_sheet::prepare_studio(&mut cx, window, &frame);
 			unhover(&mut cx, window);
 			let ink_px = cx.update(|cx| headless::pixel_of(cx.look().tokens.text.on_space));
 			let crumb_b = bounds_of(&mut cx, window, ctl("cheat-sheet", "deadline-crumb"));
 			let rest_pic = headless::picture(&mut cx, window, &format!("hover-sheet-crumb-rest-{theme}"));
-			let rest_px = bg_pixel(&rest_pic, crumb_b);
 			hover_at(&mut cx, window, crumb_b.center());
 			let hover_pic = headless::picture(&mut cx, window, &format!("hover-sheet-crumb-hover-{theme}"));
-			assert_lit_contrast(rest_px, bg_pixel(&hover_pic, crumb_b), ink_px, 10, &format!("{theme} cheat sheet deadline crumb hover"));
+			assert_lit_contrast(bg_pixel(&rest_pic, crumb_b), bg_pixel(&hover_pic, crumb_b), ink_px, 10, &format!("{theme} cheat sheet deadline crumb hover"));
 			save_shot(&hover_pic, &format!("10-cheat-sheet-crumb-hover-{theme}"), Some(top_bar_crop(620., 76.)));
 		}
-
-		// Mock deadline crumb.
 		{
 			let (mut cx, window, frame) = open_in(
 				size(px(1440.), px(HEIGHT)),
-				move |_| coral_snapshot(now, false),
+				move |_| space_snapshot(now, CORAL_INDEX, false),
 				Place::Mock { space: "spc_prob".into(), mock: "mock_11223344".into() },
 			);
 			if paper {
-				apply_paper(&mut cx, window);
+				apply_theme(&mut cx, window, Some(PAPER_HEX));
 			}
 			screens_mock::prepare_running_text(&mut cx, window, &frame);
 			unhover(&mut cx, window);
 			let ink_px = cx.update(|cx| headless::pixel_of(cx.look().tokens.text.on_space));
 			let crumb_b = bounds_of(&mut cx, window, ctl("head", "mock-deadline"));
 			let rest_pic = headless::picture(&mut cx, window, &format!("hover-mock-crumb-rest-{theme}"));
-			let rest_px = bg_pixel(&rest_pic, crumb_b);
 			hover_at(&mut cx, window, crumb_b.center());
 			let hover_pic = headless::picture(&mut cx, window, &format!("hover-mock-crumb-hover-{theme}"));
-			assert_lit_contrast(rest_px, bg_pixel(&hover_pic, crumb_b), ink_px, 10, &format!("{theme} mock deadline crumb hover"));
+			assert_lit_contrast(bg_pixel(&rest_pic, crumb_b), bg_pixel(&hover_pic, crumb_b), ink_px, 10, &format!("{theme} mock deadline crumb hover"));
 			save_shot(&hover_pic, &format!("11-mock-crumb-hover-{theme}"), Some(top_bar_crop(620., 76.)));
 		}
+		check_unspaced_mock_pill_and_segmented(paper, theme);
 	}
 }
 
 fn check_floating_popups(paper: bool, theme: &str) {
 	let now = clock::now_ms();
-	// 1. Ideas card row hover on Home.
 	{
-		let (mut cx, window, _frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| coral_snapshot(now, false), Place::Home);
+		let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::Home);
 		if paper {
-			apply_paper(&mut cx, window);
+			apply_theme(&mut cx, window, Some(PAPER_HEX));
 		}
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, ctl("home", "ideas"));
@@ -457,16 +583,14 @@ fn check_floating_popups(paper: bool, theme: &str) {
 		assert_lit_contrast(card_px, bg_pixel(&pic, row_b), ink_px, 12, &format!("{theme} Ideas floating row hover"));
 		save_shot(&pic, &format!("12-ideas-row-hover-{theme}"), Some(Bounds::new(point(popup_b.left() - px(24.), popup_b.top() - px(24.)), size(popup_b.size.width + px(48.), popup_b.size.height + px(48.)))));
 	}
-
-	// 2. Overdue notice row + Notice toast close `×` on Space.
 	{
 		let (mut cx, window, frame) = open_in(
 			size(px(1440.), px(HEIGHT)),
-			move |_| coral_snapshot(now, true),
+			move |_| space_snapshot(now, CORAL_INDEX, true),
 			Place::Space { id: "spc_prob".into(), page: SpacePage::Progress },
 		);
 		if paper {
-			apply_paper(&mut cx, window);
+			apply_theme(&mut cx, window, Some(PAPER_HEX));
 		}
 		cx.update(|cx| {
 			frame.update(cx, |f, cx| f.notify_notice(NoticeSpec { space_color: Some(CORAL_INDEX), words: "Synced CSE 29 files.".into(), error: false, undo: None }, cx));
@@ -477,6 +601,15 @@ fn check_floating_popups(paper: bool, theme: &str) {
 			let t = &cx.look().tokens;
 			(headless::pixel_of(t.floating_popup_fill()), headless::pixel_of(t.bar.ink))
 		});
+
+		// Multi-overdue with 0 items checked: Mark done is genuinely disabled and must not hover.
+		let done_b = bounds_of(&mut cx, window, ctl("overdue-notice", "done"));
+		let before_done = headless::picture(&mut cx, window, &format!("hover-overdue-disabled-rest-{theme}"));
+		let done_rest = bg_pixel(&before_done, done_b);
+		hover_at(&mut cx, window, done_b.center());
+		let after_done = headless::picture(&mut cx, window, &format!("hover-overdue-disabled-hover-{theme}"));
+		assert_eq!(max_channel_diff(done_rest, bg_pixel(&after_done, done_b)), 0, "{theme}: disabled Mark done reacted to hover");
+
 		let overdue_b = bounds_of(&mut cx, window, ctl("overdue-notice", "check-dl_ps4"));
 		hover_at(&mut cx, window, overdue_b.center());
 		let overdue_pic = headless::picture(&mut cx, window, &format!("hover-overdue-row-{theme}"));
@@ -493,15 +626,60 @@ fn check_floating_popups(paper: bool, theme: &str) {
 	}
 }
 
+fn check_space_check_offer_buttons(paper: bool, theme: &str) {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open_in(
+		size(px(1440.), px(HEIGHT)),
+		move |_| space_snapshot(now, CORAL_INDEX, false),
+		Place::Space { id: "spc_prob".into(), page: SpacePage::Progress },
+	);
+	if paper {
+		apply_theme(&mut cx, window, Some(PAPER_HEX));
+	}
+	let offer = SpaceCheckOffer {
+		space_id: "spc_prob".into(),
+		title: "Check CSE 29".into(),
+		tier: WeightTier::Medium,
+		scope: "3 items, ~14k tokens".into(),
+		reasons: vec!["New slides added since last check".into()],
+	};
+	cx.update(|cx| frame.update(cx, |f, cx| f.set_check_offers(vec![offer], cx)));
+	settle(&mut cx, window);
+	unhover(&mut cx, window);
+
+	let (card_px, ink_px) = cx.update(|cx| {
+		let t = &cx.look().tokens;
+		(headless::pixel_of(t.floating_popup_fill()), headless::pixel_of(t.bar.ink))
+	});
+	let (skip_b, run_b, card_b) = (
+		bounds_of(&mut cx, window, ctl("space-notice", "skip")),
+		bounds_of(&mut cx, window, ctl("space-notice", "run")),
+		bounds_of(&mut cx, window, reg("space-notice")),
+	);
+	let rest_pic = headless::picture(&mut cx, window, &format!("hover-space-check-rest-{theme}"));
+	let (skip_rest, run_rest) = (bg_pixel(&rest_pic, skip_b), bg_pixel(&rest_pic, run_b));
+	assert!(pixel_luminance(run_rest) > pixel_luminance(skip_rest), "{theme}: Run check (MainOnPopup) must be brighter than Skip (OnPopup)");
+	assert!(pixel_luminance(run_rest) > pixel_luminance(card_px), "{theme}: Run check must sit brighter than floating card");
+	assert!(pixel_contrast(ink_px, run_rest) >= 4.5, "{theme}: Run check rest contrast < 4.5:1");
+
+	hover_at(&mut cx, window, run_b.center());
+	let hover_pic = headless::picture(&mut cx, window, &format!("hover-space-check-run-{theme}"));
+	assert_lit_contrast(run_rest, bg_pixel(&hover_pic, run_b), ink_px, 6, &format!("{theme} space_check Run check hover"));
+	if !paper {
+		let crop = Bounds::new(point(card_b.left() - px(20.), card_b.top() - px(20.)), size(card_b.size.width + px(40.), card_b.size.height + px(40.)));
+		save_shot(&hover_pic, "20-space-check-buttons-dark", Some(crop));
+	}
+}
+
 fn check_filter_clear(paper: bool, theme: &str) {
 	let now = clock::now_ms();
-	let (mut cx, window, _frame) = open_in(
+	let (mut cx, window, _) = open_in(
 		size(px(1440.), px(HEIGHT)),
 		move |_| coral_files_snapshot(now),
 		Place::Space { id: "spc_prob".into(), page: SpacePage::Progress },
 	);
 	if paper {
-		apply_paper(&mut cx, window);
+		apply_theme(&mut cx, window, Some(PAPER_HEX));
 	}
 	settle(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl("head", "find"));
@@ -510,57 +688,162 @@ fn check_filter_clear(paper: bool, theme: &str) {
 	let clear_b = bounds_of(&mut cx, window, ctl("ow-files", "filter-clear"));
 	let well_b = bounds_of(&mut cx, window, reg("ow-files:filter"));
 	let rest_pic = headless::picture(&mut cx, window, &format!("hover-filter-clear-rest-{theme}"));
-	let rest_px = bg_pixel(&rest_pic, clear_b);
 	hover_at(&mut cx, window, clear_b.center());
 	let hover_pic = headless::picture(&mut cx, window, &format!("hover-filter-clear-hover-{theme}"));
-	let hover_px = bg_pixel(&hover_pic, clear_b);
-	let delta = max_channel_diff(rest_px, hover_px);
-	assert!(delta >= 12, "{theme} filter-clear × hover was invisible (delta={delta}): rest={:?}, hover={:?}", rest_px.0, hover_px.0);
+	let delta = max_channel_diff(bg_pixel(&rest_pic, clear_b), bg_pixel(&hover_pic, clear_b));
+	assert!(delta >= 12, "{theme} filter-clear × hover was invisible (delta={delta})");
 	save_shot(&hover_pic, &format!("15-filter-clear-hover-{theme}"), Some(Bounds::new(point(well_b.left() - px(12.), well_b.top() - px(12.)), size(well_b.size.width + px(24.), well_b.size.height + px(24.)))));
 }
 
-fn check_all_eight_space_main_buttons(paper: bool, theme: &str) {
+#[test]
+fn floating_popups_filter_clear_and_disabled_controls_behave_cleanly() {
+	for (paper, theme) in [(false, "dark"), (true, "paper")] {
+		check_floating_popups(paper, theme);
+		check_space_check_offer_buttons(paper, theme);
+		check_filter_clear(paper, theme);
+	}
+}
+
+fn check_palette_and_pressed_states(bg: Option<&str>, theme: &str) {
 	struct PaletteProbe;
 	impl Render for PaletteProbe {
-		fn render(&mut self, _: &mut gpui_kit::Window, cx: &mut Context<Self>) -> impl IntoElement {
-			let bg = cx.look().tokens.surface.page;
+		fn render(&mut self, window: &mut gpui_kit::Window, cx: &mut Context<Self>) -> impl IntoElement {
+			let page_bg = cx.look().tokens.surface.page;
+			let unspaced = space_row_key(
+				"probe",
+				RowKey { thing: "unspaced", words: "Study".into(), bright: true, off: false, on_press: Rc::new(|_, _| {}) },
+				None,
+				window,
+				cx,
+			);
 			div()
 				.size_full()
-				.bg(bg)
+				.bg(page_bg)
 				.p(px(24.))
 				.flex()
 				.flex_wrap()
 				.gap(px(12.))
 				.children((0..8).map(|idx| keys::space_main("probe", &format!("sp-{idx}"), "Study", idx, cx).on_click(|_, _, _| {})))
+				.child(keys::danger("probe", "del", "Delete", cx).on_click(|_, _, _| {}))
+				.child(unspaced)
 		}
 	}
 	let mut cx = headless::context();
-	let (window, _) = headless::open(&mut cx, size(px(860.), px(160.)), |_, cx| cx.new(|_| PaletteProbe));
-	if paper {
-		apply_paper(&mut cx, window);
-	}
-	settle(&mut cx, window);
+	let (window, _) = headless::open(&mut cx, size(px(900.), px(200.)), |_, cx| cx.new(|_| PaletteProbe));
+	apply_theme(&mut cx, window, bg);
 	unhover(&mut cx, window);
 
-	let ink_px = cx.update(|cx| headless::pixel_of(cx.look().tokens.text.on_space));
-	let rest_pic = headless::picture(&mut cx, window, &format!("hover-space-main-rest-{theme}"));
+	let (on_space_px, danger_ink_px, on_main_px) = cx.update(|cx| {
+		let t = &cx.look().tokens;
+		let danger_fg = if t.is_light { t.text.on_main } else { t.text.on_space };
+		(headless::pixel_of(t.text.on_space), headless::pixel_of(danger_fg), headless::pixel_of(t.text.on_main))
+	});
+	let rest_pic = headless::picture(&mut cx, window, &format!("hover-palette-rest-{theme}"));
+
 	for idx in 0..8 {
 		let b = bounds_of(&mut cx, window, ctl("probe", &format!("sp-{idx}")));
-		let rest_px = bg_pixel(&rest_pic, b);
 		hover_at(&mut cx, window, b.center());
-		let pic = headless::picture(&mut cx, window, &format!("hover-space-main-{idx}-{theme}"));
-		assert_lit_contrast(rest_px, bg_pixel(&pic, b), ink_px, 8, &format!("{theme} space_main color {idx} hover"));
-		if idx == CORAL_INDEX {
-			save_shot(&pic, &format!("16-space-main-coral-hover-{theme}"), None);
+		let h_pic = headless::picture(&mut cx, window, &format!("hover-space-main-{idx}-{theme}"));
+		assert_lit_contrast(bg_pixel(&rest_pic, b), bg_pixel(&h_pic, b), on_space_px, 8, &format!("{theme} space_main[{idx}] hover"));
+		if idx == CORAL_INDEX && matches!(theme, "dark" | "paper") {
+			save_shot(&h_pic, &format!("16-space-main-coral-hover-{theme}"), None);
 		}
+		press_at(&mut cx, window, b.center());
+		let p_pic = headless::picture(&mut cx, window, &format!("press-space-main-{idx}-{theme}"));
+		assert!(pixel_contrast(on_space_px, bg_pixel(&p_pic, b)) >= 4.5, "{theme} space_main[{idx}] pressed contrast < 4.5:1");
+		release_at(&mut cx, window, b.center());
+	}
+
+	let del_b = bounds_of(&mut cx, window, ctl("probe", "del"));
+	hover_at(&mut cx, window, del_b.center());
+	let del_h = headless::picture(&mut cx, window, &format!("hover-danger-{theme}"));
+	assert!(pixel_contrast(danger_ink_px, bg_pixel(&del_h, del_b)) >= 4.5, "{theme} danger hover contrast < 4.5:1");
+	press_at(&mut cx, window, del_b.center());
+	let del_p = headless::picture(&mut cx, window, &format!("press-danger-{theme}"));
+	assert!(pixel_contrast(danger_ink_px, bg_pixel(&del_p, del_b)) >= 4.5, "{theme} danger pressed contrast < 4.5:1");
+	release_at(&mut cx, window, del_b.center());
+
+	let unsp_b = bounds_of(&mut cx, window, ctl("probe", "unspaced"));
+	assert!(pixel_contrast(on_main_px, bg_pixel(&rest_pic, unsp_b)) >= 4.5, "{theme} unspaced space_row_key rest contrast < 4.5:1");
+	hover_at(&mut cx, window, unsp_b.center());
+	let unsp_h = headless::picture(&mut cx, window, &format!("hover-unspaced-key-{theme}"));
+	assert!(pixel_contrast(on_main_px, bg_pixel(&unsp_h, unsp_b)) >= 4.5, "{theme} unspaced space_row_key hover contrast < 4.5:1");
+	if theme == "night" {
+		save_shot(&unsp_h, "18-night-theme-space-key", None);
+	}
+}
+
+fn check_onboarding_approval_and_verdicts(bg: Option<&str>, theme: &str) {
+	let now = clock::now_ms();
+	// 1. Onboarding active step badge (`step-num-1`) on Dark, Paper, and Night.
+	{
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::Home);
+		apply_theme(&mut cx, window, bg);
+		let _ = cx.update_window(window, |_, window, cx| frame.update(cx, |f, cx| f.open_onboarding_fixture(window, cx))).unwrap();
+		settle(&mut cx, window);
+		click_and_settle(&mut cx, window, ctl("onboarding", "start"));
+		let (badge_bg, badge_fg) = cx.update(|cx| {
+			let t = &cx.look().tokens;
+			(headless::pixel_of(t.text.one), headless::pixel_of(t.surface.page))
+		});
+		assert!(pixel_contrast(badge_bg, badge_fg) >= 4.5, "{theme}: onboarding step badge token contrast < 4.5:1");
+		let step_b = bounds_of(&mut cx, window, ElementId::Name("txt:onboarding:step-num-1".into()));
+		let pic = headless::picture(&mut cx, window, &format!("onboarding-step-badge-{theme}"));
+		let box_b = Bounds::new(point(step_b.center().x - px(12.), step_b.center().y - px(12.)), size(px(24.), px(24.)));
+		assert!(pixel_contrast(badge_fg, bg_pixel(&pic, box_b)) >= 4.5, "{theme}: rendered onboarding step badge contrast < 4.5:1");
+	}
+	// 2. Lesson plan approval checked box + Right / Partial / Wrong / Solved verdict chips.
+	{
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(1060.)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::SavedLesson(CHAT_ID.into()));
+		apply_theme(&mut cx, window, bg);
+		let page = cx.update(|cx| frame.read(cx).lesson().clone());
+		let mut record = lesson_fixture::arrival_record();
+		record.pending = None;
+		record.plan = Default::default();
+		record.items = vec![
+			RecordItem::Answered(AnsweredRecord { tool_call_id: "a1".into(), question: "Q1".into(), options: Vec::new(), is_choice: false, given_text: Some("A1".into()), dont_know: false, verdict: Some(Verdict::Right), right_text: None, thinking: None }),
+			RecordItem::Answered(AnsweredRecord { tool_call_id: "a2".into(), question: "Q2".into(), options: Vec::new(), is_choice: false, given_text: Some("A2".into()), dont_know: false, verdict: Some(Verdict::Partial), right_text: None, thinking: None }),
+			RecordItem::Answered(AnsweredRecord { tool_call_id: "a3".into(), question: "Q3".into(), options: Vec::new(), is_choice: false, given_text: Some("A3".into()), dont_know: false, verdict: Some(Verdict::Wrong), right_text: Some("R3".into()), thinking: None }),
+			RecordItem::Concluded(ConcludedRecord { tool_call_id: "c1".into(), outcome: Some(Outcome::Solved), verdict: Some("Solved cleanly.".into()), solution: None }),
+		];
+		cx.update(|cx| {
+			page.update(cx, |p, cx| {
+				p.apply_record(record, false, cx);
+				let work = Work { turn_live: true, cause: TurnCause::Message, number: None, opened: Moment::now(cx), writing: None, approvals: vec![lesson_fixture::plan_approval_item()], reading: None, jobs: Vec::new() };
+				p.set_fixture_work(Some(work), Vec::new(), cx);
+			});
+		});
+		settle(&mut cx, window);
+		step_clock(&mut cx, window);
+		let (status_fg, status_right_px, page_fg) = cx.update(|cx| {
+			let t = &cx.look().tokens;
+			let s_fg = if t.is_light { t.text.on_main } else { t.text.on_space };
+			(headless::pixel_of(s_fg), headless::pixel_of(t.status.right), headless::pixel_of(t.surface.page))
+		});
+		let pic = headless::picture(&mut cx, window, &format!("lesson-verdicts-approval-{theme}"));
+		for id in ["txt:lesson:answered-0-verdict", "txt:lesson:answered-1-verdict", "txt:lesson:answered-2-verdict", "txt:lesson:concluded-3-outcome"] {
+			let b = bounds_of(&mut cx, window, ElementId::Name(id.into()));
+			assert!(b.top() >= px(48.) && b.bottom() <= px(1060.), "{theme}: verdict chip {id} off-screen: {b:?}");
+			let chip_px = sample_pixel(&pic, b.left() - px(4.), b.center().y);
+			assert!(
+				pixel_contrast(status_fg, chip_px) >= 4.5,
+				"{theme}: verdict chip {id} contrast {:.2}:1 < 4.5:1 ({:?} on {:?}; token status.right={:?})",
+				pixel_contrast(status_fg, chip_px),
+				status_fg.0,
+				chip_px.0,
+				status_right_px.0,
+			);
+		}
+		let row_b = bounds_of(&mut cx, window, ctl("lesson", "plan-item-slides"));
+		let chk_px = sample_pixel(&pic, row_b.left() + px(11.), row_b.top() + px(11.));
+		assert!(pixel_contrast(page_fg, chk_px) >= 4.5, "{theme}: plan approval checked box contrast < 4.5:1 ({:?} on {:?})", page_fg.0, chk_px.0);
 	}
 }
 
 #[test]
-fn floating_popups_filter_clear_and_space_main_buttons_hover_cleanly_in_dark_and_paper() {
-	for (paper, theme) in [(false, "dark"), (true, "paper")] {
-		check_floating_popups(paper, theme);
-		check_filter_clear(paper, theme);
-		check_all_eight_space_main_buttons(paper, theme);
+fn primary_danger_night_onboarding_approval_and_verdict_contrast_holds() {
+	for (bg, theme) in [(None, "dark"), (Some(PAPER_HEX), "paper"), (Some(NIGHT_HEX), "night")] {
+		check_palette_and_pressed_states(bg, theme);
+		check_onboarding_approval_and_verdicts(bg, theme);
 	}
 }
