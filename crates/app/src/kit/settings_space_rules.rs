@@ -111,13 +111,14 @@ fn draw_space_filter_row(page: &Entity<SettingsTeachingPage>, spaces: &[SpaceRul
 		return None;
 	}
 	let tokens = &cx.look().tokens;
+	let active_ink = if tokens.is_light { tokens.text.one } else { tokens.text.max };
 	let all_active = filter.is_none_or(|id| !spaces.iter().any(|s| s.space_id == id));
 	let all_page = page.clone();
 	let all_chip = Key::new(ctl(PAGE, "space-filter-all"), KeyKind::Flat)
 		.selected(all_active)
 		.h(tokens.size.small_key)
 		.px(px(10.))
-		.child(Words::new("All spaces", Role::Key, if all_active { tokens.text.one } else { tokens.text.two }).named(PAGE, "space-filter-all"))
+		.child(Words::new("All spaces", Role::Key, if all_active { active_ink } else { tokens.text.two }).named(PAGE, "space-filter-all"))
 		.on_click(move |_, _, cx| all_page.update(cx, |p, cx| p.select_space_filter(None, cx)));
 	let all_chip = if all_active { all_chip.fill(tokens.surface.highlight) } else { all_chip };
 	let space_chips = spaces.iter().map(|space| {
@@ -130,7 +131,7 @@ fn draw_space_filter_row(page: &Entity<SettingsTeachingPage>, spaces: &[SpaceRul
 			.px(px(10.))
 			.gap(px(6.))
 			.child(square(space.color_index, cx).size(px(8.)))
-			.child(Words::new(space.name.clone(), Role::Key, if active { tokens.text.one } else { tokens.text.two }).named(PAGE, &format!("space-filter-lbl-{}", space.space_id)))
+			.child(Words::new(space.name.clone(), Role::Key, if active { active_ink } else { tokens.text.two }).named(PAGE, &format!("space-filter-lbl-{}", space.space_id)))
 			.on_click(move |_, _, cx| sp_page.update(cx, |p, cx| p.select_space_filter(Some(sp_id.clone()), cx)));
 		if active { chip.fill(tokens.surface.highlight) } else { chip }
 	});

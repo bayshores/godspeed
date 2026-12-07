@@ -394,9 +394,11 @@ impl Frame {
 		if let Some(offer) = self.corner.check_offers.first() {
 			let (skip_frame, run_frame, space) = (cx.entity(), cx.entity(), offer.space_id.clone());
 			let skip_space = space.clone();
+			let space_color = data.spaces.ready().and_then(|spaces| spaces.iter().find(|s| s.id == offer.space_id).map(|s| s.color_index));
 			return vec![space_check_offer_card(
 				SpaceCheckOfferView {
 					offer: offer.clone(),
+					space_color,
 					busy: self.corner.offer_busy,
 					error: self.corner.offer_error.as_ref().filter(|(of, _)| of == &offer.space_id).map(|(_, why)| why.clone()),
 					on_skip: Rc::new(move |_, cx| skip_frame.update(cx, |frame, cx| frame.answer_check_offer(skip_space.clone(), OfferAnswer::Skip, cx))),

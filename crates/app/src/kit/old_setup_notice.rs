@@ -98,7 +98,7 @@ pub(crate) fn old_setup_notice(model: OldSetupNoticeModel, max_w: Pixels, cx: &A
 		let dismiss = dialog::plain_key(PAGE, "dismiss", "Dismiss", cx).on_click(move |_, window, cx| on_dismiss(window, cx));
 		let mut remove = dialog::plain_key(PAGE, "remove", if model.busy { "Removing…" } else { "Remove old setup" }, cx);
 		if model.busy {
-			remove = remove.opacity(0.5);
+			remove = remove.disabled(true);
 		} else {
 			remove = remove.on_click(move |_, window, cx| on_remove(window, cx));
 		}

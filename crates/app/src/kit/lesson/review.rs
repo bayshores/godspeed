@@ -136,7 +136,7 @@ pub(crate) fn banner(page: &Entity<LessonPage>, topic: &SharedString, busy: bool
 	let tokens = &cx.look().tokens;
 	let skip = keys::quiet("lesson", "review-skip", "Skip", cx).h(tokens.size.bar_key);
 	let skip_el = if busy {
-		div().opacity(0.5).child(skip).into_any_element()
+		skip.disabled(true).into_any_element()
 	} else {
 		let page = page.clone();
 		skip.on_click(move |_, _, cx| page.update(cx, LessonPage::skip_review)).into_any_element()

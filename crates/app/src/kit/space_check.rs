@@ -60,7 +60,7 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 			.gap(px(8.))
 			.child(div().flex_1().min_w_0().child(Words::new(title, Role::Key, bar.ink).named("space-notice", "title").wraps()))
 			.child(close_btn);
-		let body = left.map(|words| Words::new(words, Role::Ui, bar.muted).named("space-notice", "left").wraps());
+		let body = left.map(|words| Words::new(words, Role::Ui, tokens.floating_popup_muted()).named("space-notice", "left").wraps());
 		return v_flex()
 			.id(reg("space-notice"))
 			.relative()
@@ -86,9 +86,11 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 		.child(close_btn);
 
 	let (shown, more) = card_lines(&view.check.lines);
-	let line_els = shown.iter().enumerate().map(|(at, line)| Words::new(line.clone(), Role::Ui, bar.muted).named("space-notice", &format!("line-{at}")).wraps());
-	let more_el = (more > 0).then(|| Words::new(format!("and {more} more"), Role::Ui, bar.muted).named("space-notice", "more"));
-	let said_el = view.check.said.as_ref().map(|said| Words::new(said.clone(), Role::Ui, bar.muted).named("space-notice", "said").clamped(2));
+	let muted = tokens.floating_popup_muted();
+	let wrong = tokens.floating_popup_wrong();
+	let line_els = shown.iter().enumerate().map(|(at, line)| Words::new(line.clone(), Role::Ui, muted).named("space-notice", &format!("line-{at}")).wraps());
+	let more_el = (more > 0).then(|| Words::new(format!("and {more} more"), Role::Ui, muted).named("space-notice", "more"));
+	let said_el = view.check.said.as_ref().map(|said| Words::new(said.clone(), Role::Ui, muted).named("space-notice", "said").clamped(2));
 	let on_open = view.on_open.clone();
 	let open_body = Key::new(ctl("space-notice", "open"), KeyKind::Bar)
 		.on_floating_popup()
@@ -100,7 +102,7 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 
 	let busy = matches!(view.mode, SpaceCheckMode::Busy);
 	let err = match &view.mode {
-		SpaceCheckMode::Error(msg) => Some(Words::new(msg.clone(), Role::Ui, bar.wrong).named("space-notice", "error").wraps()),
+		SpaceCheckMode::Error(msg) => Some(Words::new(msg.clone(), Role::Ui, wrong).named("space-notice", "error").wraps()),
 		_ => None,
 	};
 	let on_undo = view.on_undo.clone();
@@ -130,6 +132,8 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 /// Everything the corner card needs to offer one space check.
 pub(crate) struct SpaceCheckOfferView {
 	pub(crate) offer: SpaceCheckOffer,
+	/// Color index of the offered space so `Run check` wears the space's color when known.
+	pub(crate) space_color: Option<usize>,
 	/// Run check or Skip is on its way to the services.
 	pub(crate) busy: bool,
 	pub(crate) error: Option<SharedString>,
@@ -141,7 +145,8 @@ pub(crate) struct SpaceCheckOfferView {
 pub(crate) fn space_check_offer_card(view: SpaceCheckOfferView, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
-	let tier_ink = if view.offer.tier == WeightTier::Heavy { bar.wrong } else { bar.muted };
+	let (muted, wrong) = (tokens.floating_popup_muted(), tokens.floating_popup_wrong());
+	let tier_ink = if view.offer.tier == WeightTier::Heavy { wrong } else { muted };
 	let head = h_flex()
 		.w_full()
 		.items_start()
@@ -149,14 +154,17 @@ pub(crate) fn space_check_offer_card(view: SpaceCheckOfferView, cx: &App) -> Any
 		.gap(px(8.))
 		.child(div().flex_1().min_w_0().child(Words::new(view.offer.title.clone(), Role::Key, bar.ink).named("space-notice", "title").wraps()))
 		.child(Words::new(weight_title(view.offer.tier), Role::Key, tier_ink).named("space-notice", "weight"));
-	let scope = (!view.offer.scope.is_empty()).then(|| Words::new(view.offer.scope.clone(), Role::Ui, bar.muted).named("space-notice", "scope").wraps());
+	let scope = (!view.offer.scope.is_empty()).then(|| Words::new(view.offer.scope.clone(), Role::Ui, muted).named("space-notice", "scope").wraps());
 	let (shown, more) = card_lines(&view.offer.reasons);
 	let reasons = shown.iter().enumerate().map(|(at, line)| Words::new(line.clone(), Role::Ui, bar.ink).named("space-notice", &format!("reason-{at}")).wraps());
-	let more_el = (more > 0).then(|| Words::new(format!("and {more} more"), Role::Ui, bar.muted).named("space-notice", "more"));
-	let err = view.error.map(|msg| Words::new(msg, Role::Ui, bar.wrong).named("space-notice", "error").wraps());
+	let more_el = (more > 0).then(|| Words::new(format!("and {more} more"), Role::Ui, muted).named("space-notice", "more"));
+	let err = view.error.map(|msg| Words::new(msg, Role::Ui, wrong).named("space-notice", "error").wraps());
 
 	let mut skip = dialog::plain_key("space-notice", "skip", "Skip", cx);
-	let mut run = dialog::main_key("space-notice", "run", "Run check", cx);
+	let mut run = match view.space_color {
+		Some(idx) => super::keys::space_main("space-notice", "run", "Run check", idx, cx),
+		None => dialog::main_key("space-notice", "run", "Run check", cx),
+	};
 	if view.busy {
 		skip = skip.disabled(true);
 		run = run.disabled(true);

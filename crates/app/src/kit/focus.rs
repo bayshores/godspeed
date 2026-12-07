@@ -4,7 +4,7 @@
 //! has the keys from the keyboard, so after Tab and never after a click, and fades in and out with
 //! the look's focus move.
 
-use gpui_kit::{AnyElement, App, ElementId, FocusHandle, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Styled, Window, div};
+use gpui_kit::{AnyElement, App, ElementId, FocusHandle, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Styled, TestSupportExt as _, Window, div, px};
 
 use crate::look::ActiveLook as _;
 use crate::motion::{self, Travel};
@@ -53,27 +53,42 @@ fn ring_share(shown: bool, id: &ElementId, window: &mut Window, cx: &mut App) ->
 	window.with_element_namespace(id.clone(), |window| motion::to("ring", if shown { 1. } else { 0. }, cx.look().moves.focus, Travel::Tone, window, cx))
 }
 
-/// Quiet's keyboard focus ring inset inside `corner` (used by full-height `0 px`-corner bar keys
-/// so hover/open fills stay flush with the bar edges while the ring stays inside the window).
-pub(crate) fn ring_inset(shown: bool, id: &ElementId, corner: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+/// Quiet's keyboard focus ring inset inside a `0 px`-corner bar key's own bounds, optionally
+/// tinted to `ring_color` so lit space tabs keep high contrast (`#0c0c0c` on colored tabs).
+fn ring_inset(shown: bool, id: &ElementId, ring_color: Option<Hsla>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let share = ring_share(shown, id, window, cx);
 	let ring = cx.look().tokens.ring;
-	(share > 0.).then(|| {
-		div().absolute().inset_0().rounded(corner).border(ring.width).border_color(ring.color.opacity(share)).into_any_element()
-	})
+	let color = ring_color.unwrap_or(ring.color);
+	(share > 0.).then(|| div().absolute().inset_0().border(ring.width).border_color(color.opacity(share)).into_any_element())
+}
+
+fn attach_focus<E: InteractiveElement + ParentElement + Styled>(control: E, keys: &FocusHandle, drawn: Option<AnyElement>) -> E {
+	control.relative().track_focus(keys).on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()).children(drawn)
 }
 
 /// The control `control`, named `id`, taking the keys with `keys`, and showing Quiet's ring round
 /// its `corner` while it has them from the keyboard.
 pub(crate) fn take_with<E: InteractiveElement + ParentElement + Styled>(control: E, id: &ElementId, keys: &FocusHandle, corner: Pixels, window: &mut Window, cx: &mut App) -> E {
 	let drawn = ring(keys.is_focused(window) && window.last_input_was_keyboard(), id, corner, window, cx);
-	control.relative().track_focus(keys).on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()).children(drawn)
+	attach_focus(control, keys, drawn)
 }
 
-/// As `take_with`, drawing an inset 2 px keyboard focus ring inside the control's own bounds.
-pub(crate) fn take_inset_with<E: InteractiveElement + ParentElement + Styled>(control: E, id: &ElementId, keys: &FocusHandle, corner: Pixels, window: &mut Window, cx: &mut App) -> E {
-	let drawn = ring_inset(keys.is_focused(window) && window.last_input_was_keyboard(), id, corner, window, cx);
-	control.relative().track_focus(keys).on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()).children(drawn)
+/// As `take_with`, drawing an inset 2 px keyboard focus ring inside the control's own bounds and
+/// attaching a zero-size `inset-ring:<id>` marker for `tab_order` ring-bound checks.
+pub(crate) fn take_inset_with<E: InteractiveElement + ParentElement + Styled>(
+	control: E,
+	id: &ElementId,
+	keys: &FocusHandle,
+	ring_color: Option<Hsla>,
+	window: &mut Window,
+	cx: &mut App,
+) -> E {
+	let drawn = ring_inset(keys.is_focused(window) && window.last_input_was_keyboard(), id, ring_color, window, cx);
+	let marker = match id {
+		ElementId::Name(name) => Some(div().id(ElementId::Name(format!("inset-ring:{name}").into())).absolute().top_0().left_0().size(px(0.)).test_support()),
+		_ => None,
+	};
+	attach_focus(control, keys, drawn).children(marker)
 }
 
 /// The control `control`, named `id`, taking the keys, with the ring round its `corner` while it

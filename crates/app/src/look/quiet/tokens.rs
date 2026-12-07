@@ -176,7 +176,7 @@ fn control_looks(
 			knob_on: hex(0x0c0c0c),
 			slide: Move::ms(160, Curve::Bezier(0.2, 0., 0., 1.)),
 		},
-		ChoiceLook { height: px(38.), fill: hex(0x0c0c0c), picked: hex(0x2c2c2a), gap: px(0.) },
+		ChoiceLook { height: px(38.), fill: hex(0x0c0c0c), picked: hex(0x2c2c2a), gap: px(3.) },
 		SelectLook { height: px(40.), fill: hex(0x0c0c0c), open: accent, radius: px(6.) },
 		FoldLook { head: px(34.), fill: accent, radius: px(6.) },
 		PaneEdgeLook { grab: px(6.), rest: clear(0x3b3b3b), hover: border },

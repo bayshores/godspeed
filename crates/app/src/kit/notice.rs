@@ -137,7 +137,7 @@ fn draw_entry(entry: &Entry, max_w: gpui_kit::Pixels, dismiss: &OnDismiss, windo
 	let tokens = &cx.look().tokens;
 	let look = &tokens.notice;
 	let id = entry.id;
-	let word_color = if entry.error { tokens.bar.wrong } else { tokens.bar.ink };
+	let word_color = if entry.error { tokens.floating_popup_wrong() } else { tokens.bar.ink };
 	let mark = entry.space_color.map(|color| square(color, cx).size(look.square));
 	let words = div().flex_shrink_1().min_w_0().child(Words::new(entry.words.clone(), Role::Body, word_color).named("notice", &format!("words-{id}")).wraps());
 	let undo = entry.undo.clone().map(|act| {
@@ -163,7 +163,7 @@ fn draw_entry(entry: &Entry, max_w: gpui_kit::Pixels, dismiss: &OnDismiss, windo
 			.size(tokens.size.small_key)
 			.justify_center()
 			.tip("Close")
-			.child(PixelIcon::new(PixelGlyph::Close).color(tokens.bar.muted));
+			.child(PixelIcon::new(PixelGlyph::Close).color(tokens.floating_popup_muted()));
 		if !leaving {
 			key = key.on_click(move |_, _, cx| dismiss(id, cx));
 		}

@@ -51,12 +51,6 @@ pub(super) struct RankInput<'a> {
 	pub(super) surface: Option<KeySurface>,
 }
 
-/// Text ink paired with `KeyKind::Danger`: dark `on_space` over bright status red on dark themes,
-/// light `on_main` over darkened red on Paper light.
-pub(super) fn danger_ink(tokens: &Tokens) -> Hsla {
-	if tokens.is_light { tokens.text.on_main } else { tokens.text.on_space }
-}
-
 fn lit_tab_tones(ink: Hsla, bg: Hsla) -> HoverTones {
 	if ink.l >= 0.5 {
 		// Light ink on a dark lit tab (Graphite's Home tab): soft translucent wash of the ink itself.
@@ -74,12 +68,25 @@ fn lit_tab_tones(ink: Hsla, bg: Hsla) -> HoverTones {
 
 fn floating_popup_tones(tokens: &Tokens) -> HoverTones {
 	let hover = tokens.floating_popup_hover();
-	HoverTones { rest: hover.opacity(0.), hover, picked: hover, pressed: hover.blend(tokens.bar.ink.opacity(0.08)) }
+	HoverTones { rest: hover.opacity(0.), hover, picked: hover, pressed: tokens.floating_popup_pressed() }
 }
 
 fn on_well_tones(tokens: &Tokens) -> HoverTones {
-	let ink = tokens.text.one;
-	HoverTones { rest: ink.opacity(0.), hover: ink.opacity(0.10), picked: ink.opacity(0.15), pressed: ink.opacity(0.18) }
+	if tokens.is_light {
+		HoverTones {
+			rest: white().opacity(0.),
+			hover: white().opacity(0.32),
+			picked: white().opacity(0.38),
+			pressed: white().opacity(0.45),
+		}
+	} else {
+		HoverTones {
+			rest: hsla(0., 0., 0., 0.),
+			hover: hsla(0., 0., 0., 0.40),
+			picked: hsla(0., 0., 0., 0.48),
+			pressed: hsla(0., 0., 0., 0.55),
+		}
+	}
 }
 
 fn resolve_tones(input: &RankInput<'_>, cx: &App) -> (KeyTones, Hsla) {
@@ -146,7 +153,7 @@ fn kind_tones(kind: KeyKind, cx: &App) -> KeyTones {
 	}
 }
 
-fn custom_fill_states(solid: Hsla, is_tile: bool) -> (Hsla, Hsla) {
+fn custom_fill_states(solid: Hsla, is_tile: bool, is_light: bool) -> (Hsla, Hsla) {
 	if is_tile {
 		if solid.l >= 0.35 {
 			// Space-colored primary tiles carry dark `on_space` ink: brighten on hover and stay
@@ -159,16 +166,26 @@ fn custom_fill_states(solid: Hsla, is_tile: bool) -> (Hsla, Hsla) {
 		(solid, solid)
 	} else if solid.a < 0.5 {
 		(solid.opacity((solid.a + 0.08).min(1.)), solid.opacity((solid.a + 0.14).min(1.)))
-	} else if solid.l < 0.5 {
-		(solid.blend(white().opacity(0.08)), solid.blend(white().opacity(0.14)))
+	} else if is_light {
+		if solid.l <= 0.72 {
+			(solid.blend(white().opacity(0.16)), solid.blend(white().opacity(0.24)))
+		} else {
+			(solid.blend(hsla(0., 0., 0., 0.06)), solid.blend(hsla(0., 0., 0., 0.10)))
+		}
+	} else if solid.l >= 0.18 {
+		// Mid-tone dark surfaces (e.g. `surface.highlight` `#5a5332`): darken on hover/press so
+		// light ink contrast rises instead of dropping below 4.5:1.
+		(solid.blend(hsla(0., 0., 0., 0.14)), solid.blend(hsla(0., 0., 0., 0.22)))
 	} else {
-		(solid.blend(hsla(0., 0., 0., 0.08)), solid.blend(hsla(0., 0., 0., 0.14)))
+		(solid.blend(white().opacity(0.07)), solid.blend(white().opacity(0.11)))
 	}
 }
 
 pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool, window: &mut Window, cx: &mut App) -> KeyFrame {
-	let look = cx.look();
-	let (hover, press) = (look.moves.hover, look.moves.press);
+	let (hover, press, is_light) = {
+		let look = cx.look();
+		(look.moves.hover, look.moves.press, look.tokens.is_light)
+	};
 	let (tones, picked) = resolve_tones(input, cx);
 	let share = input.fill_share;
 	let custom_fill = input.custom_fill;
@@ -177,22 +194,23 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 		let mv = if over { hover.enter } else { hover.leave };
 		let hover_t = motion::to("hover", if over { 1. } else { 0. }, mv, Travel::Tone, window, cx).clamp(0., 1.);
 		let fill = if let Some(solid) = custom_fill {
-			let (hovered, pressed_fill) = custom_fill_states(solid, input.kind.is_tile());
+			let (hovered, pressed_fill) = custom_fill_states(solid, input.kind.is_tile(), is_light);
 			let target = if over { hovered } else { solid };
 			let base_fill = motion::to("fill", target, mv, Travel::Tone, window, cx);
 			base_fill.interpolate(&pressed_fill, sink).opacity(share)
 		} else {
+			let slid_picked = input.picked && input.slid;
 			let target = match (input.picked, over) {
-				(true, _) if input.slid => tones.rest,
+				(true, _) if slid_picked => tones.rest,
 				(true, true) if input.kind.is_tile() => tones.hover,
 				(true, _) => picked,
 				(false, true) => tones.hover,
 				(false, false) => tones.rest,
 			};
 			let base_fill = motion::to("fill", target, mv, Travel::Tone, window, cx);
-			// A picked key whose fill is drawn by a sliding surface behind it must stay
-			// transparent while pressed, or opaque `tones.pressed` covers the sliding fill.
-			let mixed = if input.picked && input.slid {
+			// A picked sliding key stays transparent while pressed so opaque or translucent fills
+			// never paint over its sliding pill (e.g. active space tabs and segmented picks).
+			let mixed = if slid_picked {
 				base_fill
 			} else {
 				base_fill.interpolate(&tones.pressed, sink)
@@ -201,6 +219,18 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 		};
 		KeyFrame { fill, sink, hover_t }
 	})
+}
+
+pub(super) fn inset_ring_color(surface: Option<KeySurface>, cx: &App) -> Option<Hsla> {
+	let Some(KeySurface::LitTab { ink, bg }) = surface else {
+		return None;
+	};
+	let to_rgb = |c: Hsla| {
+		let r = c.to_rgb();
+		[f64::from(r.r), f64::from(r.g), f64::from(r.b)]
+	};
+	let ratio = crate::look::derive_theme::contrast_ratio(to_rgb(cx.look().tokens.ring.color), to_rgb(bg));
+	(ratio < 4.5).then_some(ink)
 }
 
 pub(super) fn rank_backdrops(input: &RankInput<'_>, frame: &KeyFrame, cx: &App) -> Vec<AnyElement> {
@@ -311,7 +341,7 @@ mod tests {
 		[f64::from(rg.r), f64::from(rg.g), f64::from(rg.b)]
 	}
 
-	const NIGHT_HEX: &str = "#1b1b19";
+	use crate::look::derive_theme::{AppearanceSpec, NIGHT_HEX, PAPER_HEX, contrast_ratio, derive_quiet_tokens};
 
 	#[test]
 	fn pressing_a_picked_sliding_key_keeps_its_fill_transparent() {
@@ -327,8 +357,6 @@ mod tests {
 
 	#[test]
 	fn custom_filled_space_primary_key_keeps_wcag_contrast_across_rest_hover_and_press() {
-		use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX, contrast_ratio, derive_quiet_tokens};
-
 		for (bg, label) in [(None, "Graphite"), (Some(PAPER_HEX), "Paper"), (Some(NIGHT_HEX), "Night")] {
 			let tokens = derive_quiet_tokens(&AppearanceSpec { background: bg.map(str::to_owned), ..Default::default() });
 			let ink = rgb_f(tokens.text.on_space);
@@ -350,8 +378,6 @@ mod tests {
 
 	#[test]
 	fn selected_main_key_keeps_main_fill_and_hover_across_themes() {
-		use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX, contrast_ratio, derive_quiet_tokens};
-
 		for (bg, label) in [(None, "Graphite"), (Some(PAPER_HEX), "Paper"), (Some(NIGHT_HEX), "Night")] {
 			let tokens = derive_quiet_tokens(&AppearanceSpec { background: bg.map(str::to_owned), ..Default::default() });
 			let ink = rgb_f(tokens.text.on_main);
@@ -367,8 +393,6 @@ mod tests {
 
 	#[test]
 	fn lit_tab_surface_adapts_to_space_colors_graphite_home_and_paper_home() {
-		use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX, contrast_ratio, derive_quiet_tokens};
-
 		let dark_tokens = derive_quiet_tokens(&AppearanceSpec::default());
 		let dark_ink = dark_tokens.text.on_space;
 		let coral = dark_tokens.spaces[3].fill;
@@ -386,6 +410,11 @@ mod tests {
 				assert!(ratio >= 4.5, "space {idx} {state} contrast dropped to {ratio:.2}:1");
 			}
 		}
+
+		// Picked sliding lit tab (already active, no crumb) stays calm transparent on hover/press.
+		let slid_rest = sample_fill_in(None, KeyKind::Bar, (true, true, false, false), None, Some(KeySurface::LitTab { ink: dark_ink, bg: coral }));
+		let slid_press = sample_fill_in(None, KeyKind::Bar, (true, true, true, true), None, Some(KeySurface::LitTab { ink: dark_ink, bg: coral }));
+		assert!(slid_rest.a < 0.01 && slid_press.a < 0.01);
 
 		// Graphite Home tab carries light ink (`l >= 0.5`) over `#0c0c0c`.
 		let light_ink = dark_tokens.text.one;
@@ -407,14 +436,27 @@ mod tests {
 	}
 
 	#[test]
-	fn floating_popup_main_and_row_surfaces_stay_bright_and_readable_across_themes() {
-		use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX, contrast_ratio, derive_quiet_tokens};
-
-		for (bg, label) in [(None, "Graphite"), (Some(PAPER_HEX), "Paper"), (Some(NIGHT_HEX), "Night")] {
+	fn floating_popup_main_row_and_secondary_inks_stay_readable_across_all_themes() {
+		let presets = [
+			(None, "Graphite"),
+			(Some(NIGHT_HEX), "Night"),
+			(Some("#000000"), "Black"),
+			(Some("#0d1320"), "Midnight"),
+			(Some("#0e1712"), "Forest"),
+			(Some("#777777"), "ClampedMid"),
+			(Some(PAPER_HEX), "Paper"),
+		];
+		for (bg, label) in presets {
 			let tokens = derive_quiet_tokens(&AppearanceSpec { background: bg.map(str::to_owned), ..Default::default() });
-			let card_bg = tokens.floating_popup_fill();
-			let row_hover = sample_fill_in(bg, KeyKind::Bar, (false, false, true, false), None, Some(KeySurface::FloatingPopup));
-			assert!(row_hover.l > card_bg.l + 0.04, "{label}: floating row hover must lift above card");
+			let (card_bg, row_hover, row_press) = (tokens.floating_popup_fill(), tokens.floating_popup_hover(), tokens.floating_popup_pressed());
+			assert!(row_hover.l > card_bg.l + 0.02, "{label}: floating row hover must lift above card");
+
+			for (ink_name, ink) in [("ink", tokens.bar.ink), ("muted", tokens.floating_popup_muted()), ("wrong", tokens.floating_popup_wrong())] {
+				for (state, surface) in [("rest", card_bg), ("hover", row_hover), ("pressed", row_press)] {
+					let ratio = contrast_ratio(rgb_f(ink), rgb_f(surface));
+					assert!(ratio >= 4.5, "{label} floating popup {ink_name} on {state} contrast {ratio:.2}:1 < 4.5:1");
+				}
+			}
 
 			let skip_rest = card_bg.blend(tokens.keys.on_popup.face.rest);
 			let main_rest = sample_fill_in(bg, KeyKind::MainOnPopup, (false, false, false, false), None, None);
@@ -430,23 +472,37 @@ mod tests {
 	}
 
 	#[test]
-	fn danger_key_and_custom_non_tile_fills_keep_contrast_and_visible_hover() {
-		use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX, contrast_ratio, derive_quiet_tokens};
-
-		for (bg, label) in [(None, "Graphite"), (Some(PAPER_HEX), "Paper"), (Some(NIGHT_HEX), "Night")] {
+	fn danger_highlight_and_on_well_surfaces_keep_contrast_across_themes() {
+		let presets = [(None, "Graphite"), (Some(PAPER_HEX), "Paper"), (Some(NIGHT_HEX), "Night"), (Some("#777777"), "ClampedMid")];
+		for (bg, label) in presets {
 			let tokens = derive_quiet_tokens(&AppearanceSpec { background: bg.map(str::to_owned), ..Default::default() });
-			let ink = rgb_f(danger_ink(&tokens));
-			let rest = sample_fill_in(bg, KeyKind::Danger, (false, false, false, false), None, None);
-			let hover = sample_fill_in(bg, KeyKind::Danger, (false, false, true, false), None, None);
-			let pressed = sample_fill_in(bg, KeyKind::Danger, (false, false, true, true), None, None);
-			for (state, fill) in [("rest", rest), ("hover", hover), ("pressed", pressed)] {
+			let ink = rgb_f(tokens.on_status());
+			for (state, fill) in [
+				("rest", sample_fill_in(bg, KeyKind::Danger, (false, false, false, false), None, None)),
+				("hover", sample_fill_in(bg, KeyKind::Danger, (false, false, true, false), None, None)),
+				("pressed", sample_fill_in(bg, KeyKind::Danger, (false, false, true, true), None, None)),
+			] {
 				let ratio = contrast_ratio(ink, rgb_f(fill));
 				assert!(ratio >= 4.5, "{label} Danger {state} contrast {ratio:.2}:1 < 4.5:1");
 			}
-			// Non-tile `.fill(...)` must hover visibly instead of freezing at rest.
-			let active_rest = sample_fill_in(bg, KeyKind::Bar, (true, false, false, false), Some(tokens.bar.active), None);
-			let active_hover = sample_fill_in(bg, KeyKind::Bar, (true, false, true, false), Some(tokens.bar.active), None);
-			assert!(active_hover.l > active_rest.l + 0.02, "{label}: filled bar word must visibly hover");
+
+			// Active highlight rows (`surface.highlight`) must hold >= 4.5:1 with active row ink.
+			let hi_ink = rgb_f(if tokens.is_light { tokens.text.one } else { tokens.text.max });
+			let hi_hover = sample_fill_in(bg, KeyKind::Flat, (true, false, true, false), Some(tokens.surface.highlight), None);
+			let hi_press = sample_fill_in(bg, KeyKind::Flat, (true, false, true, true), Some(tokens.surface.highlight), None);
+			for (state, fill) in [("rest", tokens.surface.highlight), ("hover", hi_hover), ("pressed", hi_press)] {
+				let ratio = contrast_ratio(hi_ink, rgb_f(fill));
+				assert!(ratio >= 4.5, "{label} highlight {state} contrast {ratio:.2}:1 < 4.5:1");
+			}
+
+			// `.on_well()` over raised cards / fold wells raises secondary ink contrast >= 4.5:1.
+			let card_base = tokens.surface.sheet.blend(tokens.keys.on_raised.face.rest);
+			let well_hover = sample_fill_in(bg, KeyKind::Flat, (false, false, true, false), None, Some(KeySurface::OnWell));
+			let well_press = sample_fill_in(bg, KeyKind::Flat, (false, false, true, true), None, Some(KeySurface::OnWell));
+			for (state, overlay) in [("hover", well_hover), ("pressed", well_press)] {
+				let ratio = contrast_ratio(rgb_f(tokens.text.two), rgb_f(card_base.blend(overlay)));
+				assert!(ratio >= 4.5, "{label} OnWell text.two {state} contrast {ratio:.2}:1 < 4.5:1");
+			}
 		}
 	}
 }

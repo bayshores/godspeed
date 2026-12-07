@@ -122,7 +122,7 @@ pub(super) fn space_more_control(
 	if lit {
 		trigger = trigger.on_lit(ink, fill).selected(open);
 	} else if open {
-		trigger = trigger.selected(true).fill(tokens.bar.active);
+		trigger = trigger.selected(true);
 	}
 	menu::hanging(id, trigger, Anchor::TopRight, items, window, cx)
 }

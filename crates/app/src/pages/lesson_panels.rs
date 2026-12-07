@@ -215,7 +215,21 @@ impl LessonPage {
 			input.select_all(window, cx);
 		});
 		let _sub = cx.subscribe_in(&field, window, |page, _, event: &InputEvent, window, cx| match event {
-			InputEvent::PressEnter { .. } | InputEvent::Blur => page.commit_rename(window, cx),
+			InputEvent::PressEnter { .. } => page.commit_rename(window, cx),
+			InputEvent::Blur => {
+				if page.panels.rename.as_ref().is_some_and(|st| st.error.is_some()) {
+					page.cancel_rename(window, cx);
+				} else {
+					page.commit_rename(window, cx);
+				}
+			}
+			InputEvent::Change => {
+				if let Some(st) = &mut page.panels.rename
+					&& st.error.take().is_some()
+				{
+					cx.notify();
+				}
+			}
 			_ => {}
 		});
 		self.panels.rename = Some(RenameState { field, back_to, busy: false, error: None, _sub, _save: Task::ready(()) });
@@ -531,6 +545,15 @@ impl LessonPage {
 		self.panels.sheet_view = sheet_view;
 		self.panels.stats = stats;
 		cx.notify();
+	}
+
+	/// Test-only setter for inspecting the floating `rename-field` error pill state.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn set_fixture_rename_error(&mut self, error: &'static str, cx: &mut Context<Self>) {
+		if let Some(state) = &mut self.panels.rename {
+			state.error = Some(SharedString::from(error));
+			cx.notify();
+		}
 	}
 }
 

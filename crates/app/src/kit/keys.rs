@@ -9,12 +9,11 @@ use std::rc::Rc;
 use gpui_kit::base::{ElementExt as _, Selectable};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, Hsla, KeyBinding, Keystroke, MouseButton, Pixels, Role as A11yRole, SharedString, StyleRefinement, TestSupportExt as _, Toggled, Window, div, hsla, point, px, white};
+use gpui_kit::{AnyElement, App, Bounds, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, Hsla, KeyBinding, Keystroke, MouseButton, Pixels, Role as A11yRole, SharedString, StyleRefinement, TestSupportExt as _, Toggled, Window, div, point, px};
 
-use super::key_ranks::{KeySurface, RankInput, animate_key, danger_ink, rank_backdrops};
-use super::pixel;
+use super::key_ranks::{KeySurface, RankInput, animate_key, inset_ring_color, rank_backdrops};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
-use super::words::{Role, Words};
+use super::words::{Role, TipPlace, Words};
 use super::{ctl, focus, keymap};
 use crate::look::ActiveLook as _;
 use crate::look::tokens::{Keys, Plate};
@@ -73,6 +72,7 @@ struct Pointer {
 }
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type WashContent = Box<dyn FnOnce(f32, &App) -> AnyElement>;
 
 #[derive(IntoElement)]
 pub(crate) struct Key {
@@ -90,12 +90,13 @@ pub(crate) struct Key {
 	corner: Option<Pixels>,
 	custom_fill: Option<Hsla>,
 	surface: Option<KeySurface>,
-	hover_overlay: bool,
+	wash_content: Option<WashContent>,
 	row_accent: Option<Hsla>,
 	on_click: Option<OnClick>,
 	/// True on Windows' native Min/Max/Close keys, which let the OS handle mouse presses.
 	system_mouse: bool,
 	tip: Option<SharedString>,
+	cut_tip: Option<(SharedString, SharedString, TipPlace)>,
 	focus: Option<FocusHandle>,
 	a11y_role: A11yRole,
 	a11y_label: Option<SharedString>,
@@ -121,11 +122,12 @@ impl Key {
 			corner: None,
 			custom_fill: None,
 			surface: None,
-			hover_overlay: false,
+			wash_content: None,
 			row_accent: None,
 			on_click: None,
 			system_mouse: false,
 			tip: None,
+			cut_tip: None,
 			focus: None,
 			a11y_role: A11yRole::Button,
 			a11y_label: None,
@@ -195,10 +197,18 @@ impl Key {
 		self
 	}
 
-	/// Draws a subtle translucent hover/press wash above opaque card children strictly inside the
-	/// key's rounded corners so card-wrapping keys visibly answer the pointer.
-	pub(crate) fn hover_overlay(mut self) -> Key {
-		self.hover_overlay = true;
+	/// Renders custom card/tab children that paint their own backdrop using the smoothed
+	/// hover/press intensity (`0.0` rest, `1.0` hover, up to `1.4` pressed), keeping highlights
+	/// strictly behind text and inside any rounded or stepped silhouette.
+	pub(crate) fn content_with_wash(mut self, build: impl FnOnce(f32, &App) -> AnyElement + 'static) -> Key {
+		self.wash_content = Some(Box::new(build));
+		self
+	}
+
+	/// Shows a clamped tooltip from any pixel of this key only while the named cut `Words`
+	/// (`cut_name`, `<page>:<thing>`) is actually truncated.
+	pub(crate) fn cut_tip(mut self, tip: impl Into<SharedString>, cut_name: impl Into<SharedString>, place: TipPlace) -> Key {
+		self.cut_tip = Some((tip.into(), cut_name.into(), place));
 		self
 	}
 
@@ -290,6 +300,7 @@ impl Selectable for Key {
 impl super::popup::Trigger for Key {
 	fn opened(mut self) -> Key {
 		self.tip = None;
+		self.cut_tip = None;
 		self
 	}
 }
@@ -334,23 +345,23 @@ impl RenderOnce for Key {
 			cs.gap = gap;
 			cs.flex_wrap = flex_wrap;
 		}
-		let content = content.children(lead).children(self.children);
-		let overlay = (self.hover_overlay && !self.disabled && frame.hover_t > 0.004).then(|| {
-			let is_light = cx.look().tokens.is_light;
-			let wash = if is_light && self.kind != KeyKind::Bar { hsla(0., 0., 0., 0.05 * frame.hover_t) } else { white().opacity(0.06 * frame.hover_t) };
-			let layer = div().absolute().inset_0().bg(wash);
-			if radius > px(0.) { layer.rounded(radius) } else { layer.rounded_t(px(pixel::SHEET_STEP)) }
-		});
-		let mut key = self.base.relative().children(backdrops).child(content).children(overlay).id(self.id);
-		key = apply_a11y(key, self.a11y_role, self.a11y_label.or_else(|| self.tip.clone()), self.picked, self.a11y_expanded, self.a11y_toggled);
+		let wash_t = if self.disabled { 0. } else { (frame.hover_t + 0.5 * frame.sink).min(1.4) };
+		let has_wash = self.wash_content.is_some();
+		let wash_child = self.wash_content.map(|build| build(wash_t, cx));
+		let content = content.children(lead).children(self.children).children(wash_child);
+		let mut key = self.base.relative().children(backdrops).child(content).id(self.id);
+		let a11y_fallback = self.tip.clone().or_else(|| self.cut_tip.as_ref().map(|(t, _, _)| t.clone()));
+		key = apply_a11y(key, self.a11y_role, self.a11y_label.or(a11y_fallback), self.picked, self.a11y_expanded, self.a11y_toggled);
 		match self.kind {
 			kind if kind.is_tile() => {}
 			_ if plate => {}
 			KeyKind::Quiet => {
-				key = key.opacity(if self.disabled { 0.5 } else { 0.88 + 0.12 * frame.hover_t });
+				key = key.opacity(if self.disabled { 0.45 } else { 0.88 + 0.12 * frame.hover_t });
 			}
 			_ => {
-				key = key.bg(frame.fill).rounded(radius);
+				if !has_wash {
+					key = key.bg(frame.fill).rounded(radius);
+				}
 				if let Some(accent) = self.row_accent
 					&& frame.hover_t > 0.01
 				{
@@ -363,7 +374,7 @@ impl RenderOnce for Key {
 		let mut key = wire_pointer(key, &pointer, self.disabled, stop_drag, cx);
 		if self.disabled {
 			if self.kind != KeyKind::Quiet {
-				let alpha = if self.kind.is_tile() { 0.68 } else { 0.62 };
+				let alpha = if self.kind.is_tile() { 0.48 } else { 0.45 };
 				key = key.opacity(alpha);
 			}
 			return key.aria_disabled(true).test_support().into_any_element();
@@ -371,7 +382,12 @@ impl RenderOnce for Key {
 		if let Some(handler) = self.on_click {
 			key = key.on_click(move |event, window, cx| handler(event, window, cx));
 		}
-		if let Some(tip) = self.tip {
+		if let Some((tip, cut_name, place)) = self.cut_tip {
+			key = key.tooltip(move |window, cx| match super::words::cut_anchor(&cut_name, window, cx) {
+				Some(anchor) => super::words::placed_tooltip(tip.clone(), anchor, place, window, cx),
+				None => super::words::empty_tooltip(cx),
+			});
+		} else if let Some(tip) = self.tip {
 			if self.kind == KeyKind::Bar {
 				let anchor = window.with_element_namespace(id.clone(), |window| window.use_keyed_state("bar-tip", cx, |_, _| Rc::new(Cell::new(None::<Bounds<Pixels>>))).read(cx).clone());
 				let seen = anchor.clone();
@@ -388,7 +404,7 @@ impl RenderOnce for Key {
 			}
 		}
 		if self.kind == KeyKind::Bar && radius == px(0.) {
-			focus::take_inset_with(key.test_support(), &id, &keys, radius, window, cx).into_any_element()
+			focus::take_inset_with(key.test_support(), &id, &keys, inset_ring_color(self.surface, cx), window, cx).into_any_element()
 		} else {
 			focus::take_with(key.test_support(), &id, &keys, radius, window, cx).into_any_element()
 		}
@@ -503,7 +519,7 @@ fn cap_with(words: impl Into<SharedString>, ink: Hsla, fixed: bool, page: &str, 
 		.flex()
 		.items_center()
 		.px(px(5.))
-		.child(pixel::notched_backdrop(ink.opacity(0.14), None))
+		.child(super::pixel::notched_backdrop(ink.opacity(0.14), None))
 		.child(label)
 		.into_any_element()
 }
@@ -661,7 +677,7 @@ pub(crate) fn big(kind: KeyKind, page: &str, thing: &str, words: impl Into<Share
 	// A page's tile; the pop-up tiles take their words from the bar (`dialog::main_key`).
 	let tile = matches!(kind, KeyKind::Main | KeyKind::Danger);
 	let ink = match kind {
-		KeyKind::Danger => danger_ink(tokens),
+		KeyKind::Danger => tokens.on_status(),
 		KeyKind::Main => tokens.text.on_main,
 		_ => tokens.text.one,
 	};
@@ -674,7 +690,7 @@ pub(crate) fn big(kind: KeyKind, page: &str, thing: &str, words: impl Into<Share
 pub(crate) fn danger(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	let words: SharedString = words.into();
-	Key::new(ctl(page, thing), KeyKind::Danger).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, danger_ink(tokens)).named(page, thing))
+	Key::new(ctl(page, thing), KeyKind::Danger).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.on_status()).named(page, thing))
 }
 
 /// A square key with a crisp pixel-art glyph, which its tooltip names.

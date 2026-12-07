@@ -18,7 +18,7 @@ use crate::kit::mock::run::{mock_paused, mock_run};
 use crate::kit::mock::waiting::mock_waiting;
 use crate::kit::placeholder::block;
 use crate::kit::{reg, reg_fills};
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, TipPlace, Words};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
 use crate::pages::mock::MockPage;
@@ -40,7 +40,7 @@ pub(super) fn mock_bar_crumb(
 	};
 	let word_h = cx.look().tokens.size.bar_word_h();
 	let crumb = deadline_name.map(|name| {
-		let label = Words::new(name.clone(), Role::Ui, ink).fixed().named("head", "mock-deadline").cut().in_bar();
+		let label = Words::new(name.clone(), Role::Ui, ink).fixed().named("head", "mock-deadline").cut().no_tip();
 		let link = Key::new(ctl("head", "mock-deadline"), KeyKind::Bar)
 			.on_lit(ink, bg)
 			.flex_shrink(1.)
@@ -49,7 +49,8 @@ pub(super) fn mock_bar_crumb(
 			.h(word_h)
 			.px(px(8.))
 			.corner(px(0.))
-			.aria_label(name)
+			.aria_label(name.clone())
+			.cut_tip(name, "head:mock-deadline", TipPlace::BelowBarAuto)
 			.child(label)
 			.on_click(go_to(frame, back_place, window));
 		h_flex()
@@ -65,7 +66,7 @@ pub(super) fn mock_bar_crumb(
 		None => "Mock".to_owned(),
 	};
 	let title = Words::new(title_text, Role::Ui, ink).fixed().named("head", "where").medium().cut().in_bar();
-	h_flex().min_w_0().items_center().gap(px(6.)).children(crumb).child(div().min_w_0().child(title)).into_any_element()
+	h_flex().min_w_0().items_center().gap(px(6.)).children(crumb).child(div().min_w_0().pl(px(8.)).child(title)).into_any_element()
 }
 
 /// Mock exam Top Bar actions: live `<MM:SS> left` clock (when timed), flat bar `Pause`/`Resume`,

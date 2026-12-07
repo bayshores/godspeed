@@ -64,7 +64,7 @@ fn draw_tavily_key_card(
 		});
 		let mut rm_btn = keys::quiet(PAGE, "tavily-remove", "Remove", cx);
 		if busy {
-			rm_btn = rm_btn.opacity(0.5);
+			rm_btn = rm_btn.disabled(true);
 		} else {
 			rm_btn = rm_btn.on_click(move |_, _, cx| rm_page.update(cx, SettingsTeachingPage::remove_tavily));
 		}
@@ -85,7 +85,7 @@ fn draw_tavily_key_card(
 	let save_page = page.clone();
 	let mut save_btn = keys::main(PAGE, "tavily-save", "Save key", cx);
 	if busy {
-		save_btn = save_btn.opacity(0.5);
+		save_btn = save_btn.disabled(true);
 	} else {
 		save_btn = save_btn.on_click(move |_, window, cx| save_page.update(cx, |p, cx| p.save_tavily(window, cx)));
 	}
@@ -220,7 +220,7 @@ fn draw_remembered_row(
 		let id = note.id.clone();
 		let mut del = keys::danger(PAGE, &format!("note-confirm-{i}"), "Delete", cx);
 		if busy {
-			del = del.opacity(0.5);
+			del = del.disabled(true);
 		} else {
 			del = del.on_click(move |_, _, cx| confirm_page.update(cx, |p, cx| p.confirm_delete_note(id.clone(), cx)));
 		}
@@ -447,7 +447,7 @@ fn draw_instructions_footer(page: &Entity<SettingsTeachingPage>, has_override: b
 	let save_page = page.clone();
 	let mut save_btn = keys::main(PAGE, "instructions-save", if busy { "Saving..." } else { "Save" }, cx);
 	if busy || !dirty {
-		save_btn = save_btn.opacity(0.5);
+		save_btn = save_btn.disabled(true);
 	} else {
 		save_btn = save_btn.on_click(move |_, _, cx| save_page.update(cx, SettingsTeachingPage::save_active_part));
 	}

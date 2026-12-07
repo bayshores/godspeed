@@ -48,12 +48,21 @@ fn bar_controls(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region_id:
 			.unwrap_or_else(|| panic!("missing region {region_id}"));
 		let region_bounds = region.bounds();
 		let region_path = region.path().to_vec();
+		let strip_clip = elements
+			.iter()
+			.find(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if name.as_ref() == "reg:space-strip"))
+			.map(|el| (el.path().to_vec(), el.bounds()));
 		let controls = elements
 			.iter()
 			.filter(|el| el.path().len() > region_path.len() && el.path().starts_with(&region_path))
 			.filter_map(|el| match el.path().last() {
 				Some(ElementId::Name(name)) if name.starts_with("ctl:") => {
-					let b = el.bounds();
+					let mut b = el.bounds();
+					if let Some((strip_path, strip_bounds)) = &strip_clip
+						&& el.path().starts_with(strip_path)
+					{
+						b = b.intersect(strip_bounds);
+					}
 					(b.size.width > px(0.) && b.size.height > px(0.)).then(|| (name.to_string(), b))
 				}
 				_ => None,

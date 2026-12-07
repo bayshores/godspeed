@@ -173,25 +173,20 @@ fn color_field(dialog_entity: &Entity<SpaceDialogState>, picked: usize, busy: bo
 		let is_picked = num == picked;
 		let fill = tokens.spaces[idx].fill;
 		let entity = dialog_entity.clone();
-		let swatch = div()
-			.id(ctl(PAGE, &format!("color-{num}")))
+		let swatch = Key::new(ctl(PAGE, &format!("color-{num}")), KeyKind::Main)
+			.fill(fill)
 			.role(gpui_kit::Role::RadioButton)
 			.aria_label(format!("Color {num}"))
 			.aria_toggled(if is_picked { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False })
+			.corner(tokens.radius.block)
 			.size(px(28.))
-			.rounded(tokens.radius.block)
-			.bg(fill)
-			.flex()
-			.items_center()
+			.p(px(0.))
 			.justify_center()
-			.cursor_pointer()
+			.selected(is_picked)
+			.disabled(busy)
 			.when(is_picked, |el| el.border_2().border_color(bar.ink).child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.text.on_space)))
-			.test_support();
-		if busy {
-			swatch.opacity(0.5).into_any_element()
-		} else {
-			swatch.on_click(move |_, _, cx| entity.update(cx, |s, cx| s.set_color(num, cx))).into_any_element()
-		}
+			.on_click(move |_, _, cx| entity.update(cx, |s, cx| s.set_color(num, cx)));
+		swatch.into_any_element()
 	});
 	v_flex()
 		.w_full()

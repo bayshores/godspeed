@@ -91,8 +91,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 
 	let (plate_fill, surface_page, text_one, text_two, status_right, status_soon, status_wrong, selected, status_ink, chip_h) = {
 		let t = &cx.look().tokens;
-		let status_ink = if t.is_light { t.text.on_main } else { t.text.on_space };
-		(t.keys.on_raised.face.rest, t.surface.page, t.text.one, t.text.two, t.status.right, t.status.soon, t.status.wrong, t.surface.selected, status_ink, t.size.chip)
+		(t.keys.on_raised.face.rest, t.surface.page, t.text.one, t.text.two, t.status.right, t.status.soon, t.status.wrong, t.surface.selected, t.on_status(), t.size.chip)
 	};
 	let card_bg = flash_tone.map_or(plate_fill, |tone| plate_fill.interpolate(&tone, flash));
 	let q_ink = text_two.interpolate(&surface_page, flash);
@@ -178,8 +177,7 @@ pub(crate) fn concluded(page: &Entity<LessonPage>, block: &ConcludedRecord, at: 
 	let open = *open_state.read(cx);
 	let (plate_fill, text_one, text_two, status_right, selected, status_ink, chip_h) = {
 		let t = &cx.look().tokens;
-		let status_ink = if t.is_light { t.text.on_main } else { t.text.on_space };
-		(t.keys.on_raised.face.rest, t.text.one, t.text.two, t.status.right, t.surface.selected, status_ink, t.size.chip)
+		(t.keys.on_raised.face.rest, t.text.one, t.text.two, t.status.right, t.surface.selected, t.on_status(), t.size.chip)
 	};
 	let chip = block.outcome.map(|outcome| {
 		let (bg, fg) = if outcome.solved() { (status_right, status_ink) } else { (selected, text_two) };

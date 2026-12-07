@@ -118,16 +118,18 @@ fn draw_plugin_list(page: &Entity<SettingsPluginsPage>, installed: &[InstalledPl
 		.enumerate()
 		.map(|(i, plugin)| {
 			let active = !show_add && picked_id == Some(plugin.id.as_str());
+			let active_ink = if tokens.is_light { tokens.text.one } else { tokens.text.max };
 			let click_page = page.clone();
 			let id = plugin.id.clone();
 			let badge = if matches!(plugin.state, InstalledPluginState::Broken { .. }) {
-				Some(("Broken", if active { tokens.text.one } else { tokens.status.wrong }))
+				Some(("Broken", if active { active_ink } else { tokens.status.wrong }))
 			} else if plugin.is_disabled() {
-				Some(("Off", if active { tokens.text.one } else { tokens.text.two }))
+				Some(("Off", if active { active_ink } else { tokens.text.two }))
 			} else {
 				None
 			};
-			let name = Words::new(plugin.display_name().to_owned(), Role::Ui, tokens.text.one).upright().named(PAGE, &format!("plugin-name-{i}"));
+			let row_ink = if active { active_ink } else { tokens.text.one };
+			let name = Words::new(plugin.display_name().to_owned(), Role::Ui, row_ink).upright().named(PAGE, &format!("plugin-name-{i}"));
 			let mut row = Key::new(ctl(PAGE, &format!("plugin-row-{i}")), KeyKind::Flat)
 				.selected(active)
 				.w_full()
@@ -147,7 +149,8 @@ fn draw_plugin_list(page: &Entity<SettingsPluginsPage>, installed: &[InstalledPl
 		.collect();
 
 	let add_page = page.clone();
-	let add_words = Words::new("Add", Role::Ui, tokens.text.one).upright().named(PAGE, "add-tab-label");
+	let add_ink = if show_add && !tokens.is_light { tokens.text.max } else { tokens.text.one };
+	let add_words = Words::new("Add", Role::Ui, add_ink).upright().named(PAGE, "add-tab-label");
 	let mut add_row = Key::new(ctl(PAGE, "add-tab"), KeyKind::Flat)
 		.selected(show_add)
 		.w_full()
@@ -155,7 +158,7 @@ fn draw_plugin_list(page: &Entity<SettingsPluginsPage>, installed: &[InstalledPl
 		.px(px(14.))
 		.py(px(12.))
 		.gap(px(8.))
-		.child(PixelIcon::new(PixelGlyph::Plus).size(px(10.)).color(tokens.text.one))
+		.child(PixelIcon::new(PixelGlyph::Plus).size(px(10.)).color(add_ink))
 		.child(if show_add { add_words.medium() } else { add_words })
 		.on_click(move |_, _, cx| add_page.update(cx, SettingsPluginsPage::open_add));
 	if show_add {
@@ -357,7 +360,7 @@ fn draw_plugin_footer(
 		let id = plugin.id.clone();
 		let mut btn = keys::plain(PAGE, "update-plugin", if busy == Some(plugin.id.as_str()) { "Updating..." } else { "Update" }, cx);
 		if busy.is_some() {
-			btn = btn.opacity(0.5);
+			btn = btn.disabled(true);
 		} else {
 			btn = btn.on_click(move |_, _, cx| p.update(cx, |s, cx| s.install_from_catalog(id.clone(), cx)));
 		}

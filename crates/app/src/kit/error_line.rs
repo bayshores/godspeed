@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Hsla, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Hsla, Pixels, SharedString, Window, div, px};
 
 use super::keys;
 use super::words::{Role, Words};
@@ -46,18 +46,13 @@ struct FieldErrorState {
 	leaving: Option<(SharedString, Moment)>,
 }
 
-/// An inline error line under a form field or control: opens at rest if already present on initial
-/// render, rises in (`moves.rise`) whenever it appears or its words change, and holds its last
-/// words while fading out (`moves.pop.leave`) when cleared.
-pub(crate) fn field_error(
+fn track_field_error(
 	page: &str,
 	thing: &str,
 	error: Option<SharedString>,
-	color: Hsla,
-	fixed: bool,
 	window: &mut Window,
 	cx: &mut App,
-) -> Option<AnyElement> {
+) -> Option<(SharedString, Pixels, f32)> {
 	let state_id = ElementId::Name(format!("field-error:{page}:{thing}").into());
 	let state = window.use_keyed_state(state_id, cx, |_, _| FieldErrorState {
 		current: error.clone(),
@@ -89,7 +84,7 @@ pub(crate) fn field_error(
 		let st = state.read(cx);
 		(st.current.clone(), st.entered, st.leaving.clone())
 	};
-	let (text, offset, opacity) = if let Some(words) = current {
+	if let Some(words) = current {
 		let (off, op) = match entered {
 			Some(at) => (
 				rise.by * (1. - at.at(rise.enter, Duration::ZERO, Travel::Place, window, cx)),
@@ -97,18 +92,49 @@ pub(crate) fn field_error(
 			),
 			None => (px(0.), 1.),
 		};
-		(words, off, op)
+		Some((words, off, op))
 	} else if let Some((words, at)) = leaving {
 		let out = at.at(leave, Duration::ZERO, Travel::Tone, window, cx);
 		if out >= 1. {
 			state.update(cx, |st, _| st.leaving = None);
 			return None;
 		}
-		(words, px(0.), 1. - out)
+		Some((words, px(0.), 1. - out))
 	} else {
-		return None;
-	};
+		None
+	}
+}
+
+/// An inline error line under a form field or control: opens at rest if already present on initial
+/// render, rises in (`moves.rise`) whenever it appears or its words change, and holds its last
+/// words while fading out (`moves.pop.leave`) when cleared.
+pub(crate) fn field_error(
+	page: &str,
+	thing: &str,
+	error: Option<SharedString>,
+	color: Hsla,
+	fixed: bool,
+	window: &mut Window,
+	cx: &mut App,
+) -> Option<AnyElement> {
+	let (text, offset, opacity) = track_field_error(page, thing, error, window, cx)?;
 	let line = Words::new(text, Role::Ui, color).named(page, &format!("{thing}-error"));
 	let line = if fixed { line.fixed() } else { line };
 	Some(div().relative().top(offset).opacity(opacity).child(line).into_any_element())
+}
+
+/// Shared single-state motion for a floating bar-field error pill: wraps on the capped bar scale
+/// and returns `(words_element, rise_offset, opacity)` so the entire dark pill rises and fades as
+/// one unit.
+pub(crate) fn bar_field_error(
+	page: &str,
+	thing: &str,
+	error: Option<SharedString>,
+	color: Hsla,
+	window: &mut Window,
+	cx: &mut App,
+) -> Option<(AnyElement, Pixels, f32)> {
+	let (text, offset, opacity) = track_field_error(page, thing, error, window, cx)?;
+	let line = Words::new(text, Role::Ui, color).fixed().wraps().named(page, &format!("{thing}-error"));
+	Some((line.into_any_element(), offset, opacity))
 }

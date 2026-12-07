@@ -2,13 +2,16 @@
 //! `"Quick check (N due)"`: lets the learner answer 1-3 due spaced-repetition questions inline
 //! with instant grading, without leaving Study or opening a separate Review page.
 
+use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div, px};
+use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Toggled, div, px, white};
 
 use super::PAGE;
 use crate::derive::lesson::{Verdict, letter};
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::pixel;
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::reg;
 use crate::kit::sheet::inset;
 use crate::kit::words::{Role, Words, in_role};
@@ -108,7 +111,10 @@ fn choice_rows(
 			let (bg, ink) = match (graded, is_right, is_picked) {
 				(true, true, _) => (tokens.status.right_wash, tokens.status.right),
 				(true, false, true) => (tokens.status.wrong_wash, tokens.status.wrong),
-				(false, _, true) => (tokens.surface.hover, tokens.text.one),
+				(false, _, true) => (
+					if tokens.is_light { tokens.surface.sheet.blend(white().opacity(0.38)) } else { tokens.surface.selected },
+					tokens.text.one,
+				),
 				_ => (tokens.keys.on_raised.face.rest, tokens.text.one),
 			};
 			let label_el: AnyElement = if has_math(&opt.label) {
@@ -125,7 +131,8 @@ fn choice_rows(
 					.into_any_element()
 			};
 			let id = crate::kit::ctl(PAGE, &format!("quick-choice-{at}"));
-			let letter_el = Words::new(letter(at).to_string(), Role::Count, tokens.text.two).named(PAGE, &format!("quick-letter-{at}"));
+			let letter_color = if !graded && is_picked { tokens.text.one } else { tokens.text.two };
+			let letter_el = Words::new(letter(at).to_string(), Role::Count, letter_color).named(PAGE, &format!("quick-letter-{at}"));
 			if graded {
 				h_flex()
 					.id(id)
@@ -142,7 +149,11 @@ fn choice_rows(
 					.into_any_element()
 			} else {
 				let ask_pick = model.ask.clone();
+				let picked_ring = is_picked.then(|| pixel::notched_backdrop(bg.opacity(0.), Some(tokens.text.one)));
+				let picked_mark = is_picked.then(|| PixelIcon::new(PixelGlyph::Check).size(px(12.)).color(tokens.text.one));
 				Key::new(id, KeyKind::Flat)
+					.selected(is_picked)
+					.aria_toggled(if is_picked { Toggled::True } else { Toggled::False })
 					.fill(bg)
 					.w_full()
 					.min_h(px(40.))
@@ -151,8 +162,10 @@ fn choice_rows(
 					.gap(px(10.))
 					.corner(tokens.radius.row)
 					.disabled(busy)
+					.children(picked_ring)
 					.child(letter_el)
 					.child(label_el)
+					.children(picked_mark)
 					.on_click(move |_, _, cx| ask_pick.update(cx, |p, cx| p.pick_quick_choice(at, cx)))
 					.into_any_element()
 			}

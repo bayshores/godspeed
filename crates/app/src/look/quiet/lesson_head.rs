@@ -22,7 +22,7 @@ use crate::kit::lesson::more::lesson_more;
 use crate::kit::menu::{self, MenuItem};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup;
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, TipPlace, Words};
 use crate::lesson_bar::LessonBar;
 use crate::look::ActiveLook as _;
 use crate::look::tokens::BAR_MORE_W;
@@ -39,7 +39,7 @@ pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, (ink, bg): (Hsla, Hs
 	let rename_page = lesson.clone();
 	let crumb = session_bar_crumb(title, renaming.clone(), (ink, bg), narrow, move |window, cx| rename_page.update(cx, |p, cx| p.start_rename(window, cx)), window, cx);
 	let more = renaming.is_none().then(|| lesson_more(lesson, (ink, bg), window, cx));
-	h_flex().min_w_0().flex_shrink(1.).items_center().gap(px(4.)).child(crumb).children(more).into_any_element()
+	h_flex().min_w_0().flex_shrink(1.).items_center().child(crumb).children(more).into_any_element()
 }
 
 /// Draws an active quick chat's live title (or inline rename field) plus its compact vertical
@@ -52,7 +52,7 @@ pub(super) fn talk_bar_crumb(ask: &Entity<AskPage>, has_open_spaces: bool, (ink,
 	let rename_page = ask.clone();
 	let crumb = session_bar_crumb(title, renaming.clone(), (ink, bg), narrow, move |window, cx| rename_page.update(cx, |p, cx| p.start_active_rename(window, cx)), window, cx);
 	let more = renaming.is_none().then(|| talk_more(ask, has_open_spaces, (ink, bg), window, cx));
-	h_flex().min_w_0().flex_shrink(1.).items_center().gap(px(4.)).child(crumb).children(more).into_any_element()
+	h_flex().min_w_0().flex_shrink(1.).items_center().child(crumb).children(more).into_any_element()
 }
 
 fn session_bar_crumb(
@@ -80,7 +80,7 @@ fn session_bar_crumb(
 			.into_any_element();
 	}
 	let max_w = if narrow { px(180.) } else { px(320.) };
-	let words = Words::new(title.clone(), Role::Ui, ink).fixed().named("head", "where").medium().cut().in_bar();
+	let words = Words::new(title.clone(), Role::Ui, ink).fixed().named("head", "where").medium().cut().no_tip();
 	Key::new(ctl("head", "title"), KeyKind::Bar)
 		.on_lit(ink, bg)
 		.min_w_0()
@@ -89,7 +89,8 @@ fn session_bar_crumb(
 		.h(cx.look().tokens.size.bar_word_h())
 		.px(px(8.))
 		.corner(px(0.))
-		.aria_label(title)
+		.aria_label(title.clone())
+		.cut_tip(title, "head:where", TipPlace::BelowBarAuto)
 		.child(words)
 		.on_click(move |_, window, cx| on_rename(window, cx))
 		.into_any_element()

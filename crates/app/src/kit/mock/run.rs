@@ -18,7 +18,7 @@ use gs_core::mocks::mock::MockLanguage;
 use gs_core::mocks::mock_run::run_file;
 
 use crate::derive::mock::{CodeFn, MockExample, example_call, example_line};
-use crate::kit::choice::{ChoiceOption, segmented_on_page};
+use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::corner_room;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::sheet::sheet;
@@ -288,7 +288,7 @@ fn code_tools(page: &Entity<MockPage>, language: MockLanguage, confirm_start_ove
 		.iter()
 		.map(|l| ChoiceOption { id: format!("lang-{}", l.as_str()).into(), label: l.label().into() })
 		.collect();
-	let switcher = segmented_on_page(
+	let switcher = segmented(
 		"mock-language",
 		"mock",
 		options,

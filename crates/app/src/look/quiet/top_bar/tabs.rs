@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::base::Interpolate as _;
-use gpui_kit::base::Selectable;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, ElementId, Hsla, MouseButton, Pixels, SharedString, Window, div, px};
@@ -19,7 +18,7 @@ use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::pixel;
 use crate::kit::popup;
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, TipPlace, Words};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{DeadlineHead, FrameParts, Head};
 use crate::look::tokens::BAR_MORE_W;
@@ -205,12 +204,14 @@ pub(super) fn top_tab(
 		.corner(px(0.))
 		.child(if lit { words.medium() } else { words })
 		.on_click(on_click);
-	if lit && has_crumb {
+	if lit {
 		key = key.on_lit(fg, tokens.surface.page);
-	} else if lit && has_marker {
-		key = key.slid(true);
-	} else if lit {
-		key = key.selected(true).fill(tokens.surface.page);
+		if !has_crumb {
+			key = key.slid(true);
+		}
+	}
+	if lit && !has_marker && !has_crumb {
+		return div().flex_none().h_full().bg(tokens.surface.page).flex().items_center().child(key).into_any_element();
 	}
 	key.into_any_element()
 }
@@ -249,7 +250,7 @@ pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabC
 	// Drive the colored square from actual marker coverage (`fill -> on_space`) so arriving tabs keep
 	// their true space color instead of bleaching white, and departing tabs stay dark on the pill.
 	let sq = square(space.color_index, cx).bg(fill.interpolate(&tokens.text.on_space, cfg.covered));
-	let name = Words::new(space.name.clone(), Role::Ui, cfg.ink).fixed().named("nav", &thing).cut().in_bar();
+	let name = Words::new(space.name.clone(), Role::Ui, cfg.ink).fixed().named("nav", &thing).cut().no_tip();
 	let name = if cfg.lit { name.medium() } else { name };
 	let fresh = parts.new_files.get(&space.id).copied().unwrap_or_default();
 	let work_tag = (fresh > 0 && !cfg.compact && crumb.is_none() && (!cfg.quiet_tags || cfg.lit)).then(|| {
@@ -308,17 +309,17 @@ pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabC
 			.min_w_0()
 			.flex_shrink(1.)
 			.max_w(cfg.max_w)
+			.cut_tip(space.name.clone(), format!("nav:{thing}"), TipPlace::BelowBarAuto)
 			.child(sq)
 			.child(div().min_w_0().flex_shrink(1.).flex().child(name))
 			.children(work_tag)
 			.on_click(on_space_click)
 	};
-	if cfg.lit && crumb.is_some() {
+	if cfg.lit {
 		tab = tab.on_lit(cfg.ink, fill);
-	} else if cfg.lit && cfg.has_marker {
-		tab = tab.slid(true);
-	} else if cfg.lit {
-		tab = tab.selected(true).fill(fill);
+		if crumb.is_none() {
+			tab = tab.slid(true);
+		}
 	}
 	let show_more = (cfg.lit && crumb.is_none()) || popup::is_shown(&menu_id, cx);
 	let more = space_more_control(&parts.frame, space, &menu_id, (show_more, cfg.lit, cfg.has_marker, cfg.ink, fill, cfg.more_op), window, cx);
@@ -372,6 +373,7 @@ fn deadline_crumb(info: &DeadlineHead, ink: Hsla, narrow: bool) -> AnyElement {
 	div()
 		.max_w(px(if narrow { 130. } else { 480. }))
 		.min_w_0()
+		.pl(px(8.))
 		.child(Words::new(info.title.clone(), Role::Ui, ink).fixed().named("head", "where").medium().cut().in_bar())
 		.into_any_element()
 }

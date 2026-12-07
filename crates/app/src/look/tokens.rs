@@ -73,6 +73,12 @@ impl Tokens {
 		if self.is_light { self.surface.well } else { self.surface.selected }
 	}
 
+	/// Text ink paired with solid status/danger fills (`status.right`, `status.soon`, `status.wrong`):
+	/// light `on_main` on Paper's darkened status tones, dark `on_space` on dark themes' bright ones.
+	pub(crate) fn on_status(&self) -> Hsla {
+		if self.is_light { self.text.on_main } else { self.text.on_space }
+	}
+
 	/// Elevated tonal fill for floating pop-ups (`CSE 29`, model picker, `Ideas`) so they lift
 	/// cleanly above `#141414` dark sheets while staying bar-dark on Paper light.
 	pub(crate) fn floating_popup_fill(&self) -> Hsla {
@@ -81,7 +87,36 @@ impl Tokens {
 
 	/// Row hover/selected highlight inside a floating pop-up menu.
 	pub(crate) fn floating_popup_hover(&self) -> Hsla {
-		if self.is_light { self.menu.row_hover } else { self.surface.hover.blend(self.bar.ink.opacity(0.14)) }
+		if self.is_light { self.menu.row_hover } else { self.surface.hover.blend(self.bar.ink.opacity(0.08)) }
+	}
+
+	/// Row pressed highlight inside a floating pop-up menu.
+	pub(crate) fn floating_popup_pressed(&self) -> Hsla {
+		if self.is_light {
+			self.menu.row_hover.blend(self.bar.ink.opacity(0.08))
+		} else {
+			self.surface.hover.blend(self.bar.ink.opacity(0.13))
+		}
+	}
+
+	/// Secondary ink inside a floating pop-up, lifted where needed to hold >= 4.5:1 contrast over
+	/// `floating_popup_fill()`, `floating_popup_hover()`, and `floating_popup_pressed()`.
+	pub(crate) fn floating_popup_muted(&self) -> Hsla {
+		super::derive_theme::ensure_contrast(
+			self.bar.muted,
+			&[self.floating_popup_fill(), self.floating_popup_hover(), self.floating_popup_pressed()],
+			4.6,
+		)
+	}
+
+	/// Danger/error ink inside a floating pop-up, lifted where needed to hold >= 4.5:1 contrast
+	/// over `floating_popup_fill()`, `floating_popup_hover()`, and `floating_popup_pressed()`.
+	pub(crate) fn floating_popup_wrong(&self) -> Hsla {
+		super::derive_theme::ensure_contrast(
+			self.bar.wrong,
+			&[self.floating_popup_fill(), self.floating_popup_hover(), self.floating_popup_pressed()],
+			4.6,
+		)
 	}
 }
 

@@ -319,7 +319,7 @@ fn updates_group(page: &Entity<SettingsPage>, snap: &SettingsSnapshot, update: O
 		};
 		let mut btn = keys::plain(PAGE, "update-check", label, cx);
 		if busy_or_disabled {
-			btn = btn.opacity(0.5);
+			btn = btn.disabled(true);
 		} else {
 			let p_check = page.clone();
 			btn = btn.on_click(move |_, _, cx| p_check.update(cx, SettingsPage::check_updates));

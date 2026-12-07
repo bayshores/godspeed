@@ -10,7 +10,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, FontWeight, Hsla, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Entity, FontWeight, Hsla, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px, white};
 use gs_core::spaces::space_gaps::Gap;
 
 use crate::derive::one_window::{FeaturedDeadline, LaterDeadline, MadeItem, MadeKind};
@@ -19,8 +19,8 @@ use crate::kit::corner_room;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::meters::status_color;
+use crate::kit::pixel;
 use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
-use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, reg};
@@ -260,47 +260,55 @@ fn featured_deadline_card(page: &'static str, dl: &FeaturedDeadline, horizontal:
 		.children(squares)
 		.children(ready);
 
-	let card = if horizontal {
-		let tile = v_flex()
-			.flex_none()
-			.w(px(96.))
-			.min_h(px(92.))
-			.px(px(10.))
-			.py(px(14.))
-			.rounded_tl(tokens.radius.raised)
-			.rounded_bl(tokens.radius.raised)
-			.bg(space_fill)
-			.items_center()
-			.justify_center()
-			.gap(px(2.))
-			.child(num_el)
-			.children(unit_el);
-		let body = v_flex().flex_1().min_w_0().px(px(20.)).py(px(16.)).justify_center().gap(px(8.)).child(title).child(support);
-		sheet(Some(dl.color_index), cx).w_full().overflow_hidden().flex().flex_row().items_stretch().child(tile).child(body)
-	} else {
-		let banner = h_flex()
-			.w_full()
-			.min_h(px(48.))
-			.px(px(16.))
-			.py(px(8.))
-			.rounded_tl(tokens.radius.raised)
-			.rounded_tr(tokens.radius.raised)
-			.bg(space_fill)
-			.items_baseline()
-			.justify_center()
-			.gap(px(6.))
-			.child(num_el)
-			.children(unit_el);
-		let body = v_flex().w_full().px(px(20.)).pt(px(16.)).pb(px(18.)).gap(px(8.)).child(title).child(support);
-		sheet(Some(dl.color_index), cx).w_full().overflow_hidden().flex().flex_col().child(banner).child(body)
-	};
-
+	let (sheet_fill, accent, raised_radius, is_light) = (
+		tokens.surface.sheet,
+		(!tokens.is_light).then(|| tokens.sheet_lip_for(Some(dl.color_index))),
+		tokens.radius.raised,
+		tokens.is_light,
+	);
 	Key::new(ctl(page, "featured-deadline"), KeyKind::Flat)
-		.hover_overlay()
 		.w_full()
-		.corner(tokens.radius.raised)
+		.corner(raised_radius)
 		.p(px(0.))
-		.child(card)
+		.content_with_wash(move |wash, _| {
+			let banner_bg = space_fill.blend(white().opacity(0.16 * wash));
+			let card_bg = sheet_fill.blend(white().opacity((if is_light { 0.24 } else { 0.06 }) * wash));
+			let base = div().relative().w_full().overflow_hidden().child(pixel::sheet_backdrop(card_bg, accent));
+			if horizontal {
+				let tile = v_flex()
+					.flex_none()
+					.w(px(96.))
+					.min_h(px(92.))
+					.px(px(10.))
+					.py(px(14.))
+					.rounded_tl(raised_radius)
+					.rounded_bl(raised_radius)
+					.bg(banner_bg)
+					.items_center()
+					.justify_center()
+					.gap(px(2.))
+					.child(num_el)
+					.children(unit_el);
+				let body = v_flex().flex_1().min_w_0().px(px(20.)).py(px(16.)).justify_center().gap(px(8.)).child(title).child(support);
+				base.flex().flex_row().items_stretch().child(tile).child(body).into_any_element()
+			} else {
+				let banner = h_flex()
+					.w_full()
+					.min_h(px(48.))
+					.px(px(16.))
+					.py(px(8.))
+					.rounded_tl(raised_radius)
+					.rounded_tr(raised_radius)
+					.bg(banner_bg)
+					.items_baseline()
+					.justify_center()
+					.gap(px(6.))
+					.child(num_el)
+					.children(unit_el);
+				let body = v_flex().w_full().px(px(20.)).pt(px(16.)).pb(px(18.)).gap(px(8.)).child(title).child(support);
+				base.flex().flex_col().child(banner).child(body).into_any_element()
+			}
+		})
 		.on_click(go_to(frame, Place::Deadline(dl.id.clone()), window))
 		.into_any_element()
 }

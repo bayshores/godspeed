@@ -47,7 +47,7 @@ pub(super) fn draw_remove_confirm(page: &Entity<SettingsPluginsPage>, plugin: &I
 	});
 	let mut rm = keys::danger(PAGE, "remove-confirm", if is_busy { "Removing..." } else { "Remove" }, cx);
 	if is_busy {
-		rm = rm.opacity(0.5);
+		rm = rm.disabled(true);
 	} else {
 		rm = rm.on_click(move |_, _, cx| confirm_page.update(cx, |s, cx| s.confirm_remove(id.clone(), cx)));
 	}
@@ -135,7 +135,7 @@ pub(super) fn draw_add_sheet(
 			let adding = busy == Some(entry.id.as_str());
 			let mut add_btn = keys::plain(PAGE, &format!("catalog-add-{i}"), if adding { "Adding..." } else { "Add" }, cx);
 			if busy.is_some() {
-				add_btn = add_btn.opacity(0.5);
+				add_btn = add_btn.disabled(true);
 			} else {
 				add_btn = add_btn.on_click(move |_, _, cx| p.update(cx, |s, cx| s.install_from_catalog(id.clone(), cx)));
 			}
@@ -170,7 +170,7 @@ pub(super) fn draw_add_sheet(
 	let folder_page = page.clone();
 	let mut choose_btn = keys::plain(PAGE, "folder-choose", if busy == Some("folder") { "Adding..." } else { "Choose" }, cx);
 	if busy.is_some() {
-		choose_btn = choose_btn.opacity(0.5);
+		choose_btn = choose_btn.disabled(true);
 	} else {
 		choose_btn = choose_btn.on_click(move |_, _, cx| folder_page.update(cx, SettingsPluginsPage::pick_folder_dialog));
 	}

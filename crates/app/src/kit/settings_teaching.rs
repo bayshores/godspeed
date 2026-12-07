@@ -117,7 +117,8 @@ fn draw_area_list(page: &Entity<SettingsTeachingPage>, areas: &[TeachingAreaMeta
 		let tokens = &cx.look().tokens;
 		let active = pick == id;
 		let click_page = page.clone();
-		let words = Words::new(label, Role::Ui, tokens.text.one).upright().named(PAGE, &format!("area-label-{id}"));
+		let row_ink = if active && !tokens.is_light { tokens.text.max } else { tokens.text.one };
+		let words = Words::new(label, Role::Ui, row_ink).upright().named(PAGE, &format!("area-label-{id}"));
 		let row = Key::new(ctl(PAGE, &format!("area-{id}")), KeyKind::Flat)
 			.selected(active)
 			.w_full()

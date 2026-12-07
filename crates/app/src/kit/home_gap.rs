@@ -34,15 +34,15 @@ pub(crate) fn gap_card(model: GapCardModel, max_w: Pixels, cx: &App) -> AnyEleme
 	let bar = &tokens.bar;
 	let width = max_w.min(px(CORNER_WIDTH));
 	let head = Words::new(model.gap.title.clone(), Role::Section, bar.ink).named("gap-notice", "title").wraps();
-	let line = Words::new(model.gap.line.clone(), Role::Ui, bar.muted).named("gap-notice", "line").wraps();
-	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, bar.wrong).named("gap-notice", "error").wraps());
+	let line = Words::new(model.gap.line.clone(), Role::Ui, tokens.floating_popup_muted()).named("gap-notice", "line").wraps();
+	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, tokens.floating_popup_wrong()).named("gap-notice", "error").wraps());
 	let busy = model.busy;
 	let main_key = if model.gap.close {
 		let (frame, gap_key, space_id, space_name, color) =
 			(model.frame.clone(), SharedString::from(model.gap.key.clone()), SharedString::from(model.gap.space_id.clone()), model.space_name.clone(), model.space_color);
 		let mut key = dialog::plain_key("gap-notice", "close-space", "Close space", cx);
 		if busy {
-			key = key.opacity(0.45);
+			key = key.disabled(true);
 		} else {
 			key = key.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.close_space_from_gap(gap_key.clone(), space_id.clone(), space_name.clone(), color, cx)));
 		}
@@ -52,7 +52,7 @@ pub(crate) fn gap_card(model: GapCardModel, max_w: Pixels, cx: &App) -> AnyEleme
 		let label = format!("Ask {}", model.teacher);
 		let mut key = dialog::plain_key("gap-notice", "update", label, cx);
 		if busy {
-			key = key.opacity(0.45);
+			key = key.disabled(true);
 		} else {
 			key = key.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.ask_gap_update(key_id.clone(), space_name.clone(), cx)));
 		}
@@ -62,7 +62,7 @@ pub(crate) fn gap_card(model: GapCardModel, max_w: Pixels, cx: &App) -> AnyEleme
 		let (frame, space_id, key_id) = (model.frame.clone(), SharedString::from(model.gap.space_id.clone()), SharedString::from(model.gap.key.clone()));
 		let mut key = dialog::plain_key("gap-notice", "answer", model.gap.answer.clone(), cx);
 		if busy {
-			key = key.opacity(0.45);
+			key = key.disabled(true);
 		} else {
 			key = key.on_click(move |_, _, cx| frame.update(cx, |frame, cx| frame.answer_gap(space_id.clone(), key_id.clone(), cx)));
 		}

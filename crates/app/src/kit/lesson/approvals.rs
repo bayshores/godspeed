@@ -233,7 +233,7 @@ fn plan_body(
 	let disabled = total > 0 && chosen == 0;
 	let approve = keys::main(page_name, &format!("allow{suffix}"), label, cx);
 	let approve_el: AnyElement = if disabled {
-		div().opacity(0.5).child(approve).into_any_element()
+		approve.disabled(true).into_any_element()
 	} else {
 		let (on_ok, ok_id) = (actions.on_approve_plan.clone(), item.id.clone());
 		approve.on_click(move |_, _, cx| on_ok(ok_id.clone(), cx)).into_any_element()
@@ -315,7 +315,7 @@ fn instead_box(page_name: &'static str, actions: &ApprovalActions, input: &Entit
 		let on_submit = actions.on_submit_steer.clone();
 		send_key.on_click(move |_, window, cx| on_submit(window, cx)).into_any_element()
 	} else {
-		div().opacity(0.5).child(send_key).into_any_element()
+		send_key.disabled(true).into_any_element()
 	};
 	h_flex()
 		.id(reg(&format!("{page_name}:instead{suffix}")))

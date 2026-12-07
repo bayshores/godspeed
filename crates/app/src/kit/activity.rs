@@ -176,7 +176,7 @@ fn asked_row(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityPanel
 			let cid = row.id.clone();
 			let mut key = dialog::plain_key("activity", &format!("stop-{}", row.id), "Stop", cx).small();
 			if stopping {
-				key = key.opacity(0.45);
+				key = key.disabled(true);
 			} else {
 				key = key.on_click(move |_, _, cx| f.update(cx, |f, cx| f.stop_talk_turn(cid.clone(), cx)));
 			}

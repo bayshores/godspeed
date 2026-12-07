@@ -10,13 +10,15 @@ use crate::view_state::{DEFAULT_TEXT_SIZE, snap_text_size};
 
 /// Graphite: default background (stored as `None` in settings).
 pub(crate) const GRAPHITE_HEX: &str = "#0c0c0c";
+/// Night: warm charcoal dark preset.
+pub(crate) const NIGHT_HEX: &str = "#1b1b19";
 /// Paper: the one light background preset, hand-picked for warm book contrast.
 pub(crate) const PAPER_HEX: &str = "#c9c7bd";
 
 /// All six Background presets in stored order.
 pub(crate) const BACKGROUND_PRESETS: [(&str, Option<&str>); 6] = [
 	("Graphite", None),
-	("Night", Some("#1b1b19")),
+	("Night", Some(NIGHT_HEX)),
 	("Black", Some("#000000")),
 	("Midnight", Some("#0d1320")),
 	("Forest", Some("#0e1712")),
@@ -217,6 +219,16 @@ fn ink_for(bg: RgbF, level: InkLevel, panels: &[RgbF]) -> RgbF {
 	surfaces.push(bg);
 	surfaces.extend_from_slice(panels);
 	reach(soft_ink(to_oklch(bg), start_l), &surfaces, min_c)
+}
+
+/// Lifts or darkens `color` in OKLCH until it reaches `min_contrast` against every surface in `surfaces`.
+pub(crate) fn ensure_contrast(color: Hsla, surfaces: &[Hsla], min_contrast: f64) -> Hsla {
+	let to_rgb = |c: Hsla| {
+		let rg = c.to_rgb();
+		[f64::from(rg.r), f64::from(rg.g), f64::from(rg.b)]
+	};
+	let bg: Vec<RgbF> = surfaces.iter().copied().map(to_rgb).collect();
+	rgb_to_hsla(reach(to_rgb(color), &bg, min_contrast))
 }
 
 fn readable_accent(color: RgbF, surfaces: &[RgbF]) -> RgbF {
@@ -503,7 +515,11 @@ fn sync_control_looks(tokens: &mut Tokens) {
 		tokens.bar.highlight = tokens.surface.highlight;
 	}
 	tokens.choice.fill = tokens.surface.well;
-	tokens.choice.picked = if tokens.is_light { tokens.surface.sheet } else { tokens.surface.hover };
+	tokens.choice.picked = if tokens.is_light {
+		tokens.surface.sheet.blend(gpui_kit::white().opacity(0.38))
+	} else {
+		tokens.surface.hover
+	};
 	tokens.select.fill = tokens.surface.well;
 	tokens.select.open = tokens.surface.selected;
 	tokens.fold.fill = tokens.surface.hover;

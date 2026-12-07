@@ -50,21 +50,19 @@ fn in_scroll(path: &[ElementId]) -> bool {
 	path.iter().any(|id| matches!(id, ElementId::Name(name) if name.starts_with("reg:scroll:")))
 }
 
-fn in_bar_region(path: &[ElementId]) -> bool {
-	path.iter().any(|id| {
-		rules::is_region(id, "reg:top-bar")
-			|| rules::is_region(id, "reg:top-bar:upper")
-			|| rules::is_region(id, "reg:top-bar:lower")
-			|| rules::is_region(id, "reg:menu-row")
-	})
-}
-
 /// Every non-disabled control the page draws that takes the keys, in the order of the elements,
 /// each once. When `within` is given, only controls inside that region are read.
 fn controls_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle, within: Option<&str>) -> Vec<Control> {
 	cx.update_window(window, |_, window, _| {
 		let elements = window.elements();
 		let region = within.and_then(|name| elements.iter().find(|element| element.path().last().is_some_and(|id| rules::is_region(id, name))).map(|element| element.path().to_vec()));
+		let inset_rings: std::collections::HashSet<&str> = elements
+			.iter()
+			.filter_map(|el| match el.path().last() {
+				Some(ElementId::Name(name)) => name.strip_prefix("inset-ring:"),
+				_ => None,
+			})
+			.collect();
 		let groups: Vec<&[ElementId]> = elements.iter().filter(|element| element.role() == Some(gpui_kit::Role::RadioGroup)).map(|element| element.path()).collect();
 		let sliders: Vec<&[ElementId]> = elements.iter().filter(|element| element.role() == Some(gpui_kit::Role::Slider)).map(|element| element.path()).collect();
 		let radios: Vec<(&[ElementId], bool)> =
@@ -93,7 +91,8 @@ fn controls_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle, within: Opt
 			}
 			let Some(name) = element.path().last().and_then(kit_control) else { continue };
 			if !TAKE_NO_KEYS.iter().any(|part| name.contains(part)) && !found.iter().any(|seen| seen.name == name) {
-				found.push(Control { name, bounds: element.bounds(), scrolls: in_scroll(element.path()), inset_ring: in_bar_region(element.path()) });
+				let inset_ring = inset_rings.contains(name.as_str());
+				found.push(Control { name, bounds: element.bounds(), scrolls: in_scroll(element.path()), inset_ring });
 			}
 		}
 		found

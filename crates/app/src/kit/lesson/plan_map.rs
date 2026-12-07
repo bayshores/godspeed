@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, FontWeight, Global, Hsla, PathBuilder, Pixels, Point, SharedString, TestSupportExt as _, Window, canvas, div, point, px};
+use gpui_kit::{AnyElement, App, Entity, FontWeight, Global, Hsla, PathBuilder, Pixels, Point, SharedString, TestSupportExt as _, Window, canvas, div, point, px, white};
 
 use super::plan::PlanAt;
 use crate::derive::P;
@@ -259,12 +259,11 @@ fn plan_node(at: usize, b: &StepBox, draw: &NodeDraw<'_>, cx: &App) -> AnyElemen
 	let to = jump.to;
 	let jump_cb = draw.on_jump.clone();
 	let key = Key::new(ctl("plan-popup", &format!("step-{at}")), KeyKind::Bar)
-		.hover_overlay()
 		.corner(tokens.radius.row)
 		.size_full()
 		.items_start()
 		.tip(tip)
-		.child(body)
+		.content_with_wash(move |wash, _| body.bg(bg.blend(white().opacity(0.08 * wash))).into_any_element())
 		.on_click(move |_, window, cx| jump_cb(to.clone(), window, cx));
 	holder.child(key).into_any_element()
 }

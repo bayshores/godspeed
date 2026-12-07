@@ -4,13 +4,13 @@
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::{Arc, LazyLock};
 
 use gpui_kit::base::{ElementExt as _, SelectableText};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyView, App, Bounds, Context, Div, ElementId, Font, FontFeatures, FontStyle, Hsla, Pixels, ShapedLine, SharedString, TestSupportExt as _, TextRun, Window, div, font, point, px};
+use gpui_kit::{AnyElement, AnyView, App, Bounds, Context, Div, ElementId, Font, FontFeatures, FontStyle, Global, Hsla, Pixels, ShapedLine, SharedString, TestSupportExt as _, TextRun, Window, WindowId, div, font, point, px};
 
 use crate::look::ActiveLook as _;
 use crate::look::tokens::{Tokens, TypeRole, TypeScale};
@@ -401,8 +401,8 @@ impl RenderOnce for Words {
 					Fit::Own | Fit::Wraps => None,
 				};
 				match lines {
-					Some(lines) if !self.no_tip => full_on_hover(line, (full, self.role, self.medium, self.fixed, lines, self.tip_place), &name, window, cx).test_support().into_any_element(),
-					_ => line.test_support().into_any_element(),
+					Some(lines) => track_cut_and_tip(line, (full, self.role, self.medium, self.fixed, lines, self.tip_place, !self.no_tip), &name, window, cx).test_support().into_any_element(),
+					None => line.test_support().into_any_element(),
 				}
 			}
 			None => line.child(text).into_any_element(),
@@ -411,31 +411,77 @@ impl RenderOnce for Words {
 	}
 }
 
-/// Shows the whole of words cut to `lines` lines in a tooltip, as the Tauri app's hover titles
-/// do, but only when they are cut: the words are measured against the room they were given.
-fn full_on_hover(
+type CutCell = Cell<Option<Bounds<Pixels>>>;
+
+#[derive(Default)]
+struct CutAnchors(HashMap<(WindowId, SharedString), Weak<CutCell>>);
+
+impl Global for CutAnchors {}
+
+const CUT_ANCHOR_PRUNE_AT: usize = 64;
+
+fn register_cut_anchor(name: &str, cell: &Rc<CutCell>, window: &Window, cx: &mut App) {
+	if !cx.has_global::<CutAnchors>() {
+		cx.set_global(CutAnchors::default());
+	}
+	let key = (window.window_handle().window_id(), SharedString::from(name.to_owned()));
+	let map = &mut cx.global_mut::<CutAnchors>().0;
+	if let Some(slot) = map.get_mut(&key) {
+		*slot = Rc::downgrade(cell);
+		return;
+	}
+	if map.len() >= CUT_ANCHOR_PRUNE_AT {
+		map.retain(|_, weak| weak.strong_count() > 0);
+	}
+	map.insert(key, Rc::downgrade(cell));
+}
+
+/// Returns the last painted bounds of a named cut `Words` (`<page>:<thing>`) if it was truncated.
+pub(crate) fn cut_anchor(name: &str, window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
+	let key = (window.window_handle().window_id(), SharedString::from(name.to_owned()));
+	cx.try_global::<CutAnchors>()?.0.get(&key)?.upgrade()?.get()
+}
+
+/// Builds a tooltip for `text` anchored at `anchor` using `place` (resolving `BelowBarAuto` dynamically).
+pub(crate) fn placed_tooltip(text: SharedString, anchor: Bounds<Pixels>, place: TipPlace, window: &mut Window, cx: &mut App) -> AnyView {
+	match place {
+		TipPlace::Default => Tooltip::new(text).build(window, cx),
+		TipPlace::BelowBarAuto => {
+			let bar_bottom = super::popup::bar_edge(anchor, window, cx).unwrap_or(anchor.bottom());
+			AnyView::from(cx.new(|_| PlacedTip { text, anchor, place: TipPlace::BelowBar(bar_bottom) }))
+		}
+		TipPlace::AboveWithin | TipPlace::LeftOfRow | TipPlace::BelowBar(_) => AnyView::from(cx.new(|_| PlacedTip { text, anchor, place })),
+	}
+}
+
+/// Empty tooltip returned when a label fits without truncation.
+pub(crate) fn empty_tooltip(cx: &mut App) -> AnyView {
+	AnyView::from(cx.new(|_| NoTip))
+}
+
+/// Measures a cut/clamped `Words` against its painted room (always publishing `cut_anchor` so an
+/// enclosing `Key::cut_tip` can show a full-hitbox tooltip) and attaches an inner tooltip when
+/// `attach_tip` is true.
+fn track_cut_and_tip(
 	line: gpui_kit::Stateful<Div>,
-	(full, role, medium, fixed, lines, place): (SharedString, Role, bool, bool, usize, TipPlace),
+	(full, role, medium, fixed, lines, place, attach_tip): (SharedString, Role, bool, bool, usize, TipPlace, bool),
 	name: &str,
 	window: &mut Window,
 	cx: &mut App,
 ) -> gpui_kit::Stateful<Div> {
 	let cut_bounds = window.use_keyed_state(ElementId::Name(format!("cut-seen:{name}").into()), cx, |_, _| Rc::new(Cell::new(None::<Bounds<Pixels>>))).read(cx).clone();
+	register_cut_anchor(name, &cut_bounds, window, cx);
 	// Cached O(1) text width measured once here so `on_prepaint` only compares two floats.
 	let text_w = line_width(&full, role, medium, fixed, window, cx);
-	let (seen, tip) = (cut_bounds.clone(), full);
-	line.on_prepaint(move |bounds, _, _| seen.set((text_w > bounds.size.width * lines as f32 + px(0.5)).then_some(bounds))).tooltip(move |window, cx| {
-		let Some(anchor) = cut_bounds.get() else {
-			return AnyView::from(cx.new(|_| NoTip));
-		};
-		match place {
-			TipPlace::Default => Tooltip::new(tip.clone()).build(window, cx),
-			TipPlace::BelowBarAuto => {
-				let bar_bottom = super::popup::bar_edge(anchor, window, cx).unwrap_or(anchor.bottom());
-				AnyView::from(cx.new(|_| PlacedTip { text: tip.clone(), anchor, place: TipPlace::BelowBar(bar_bottom) }))
-			}
-			TipPlace::AboveWithin | TipPlace::LeftOfRow | TipPlace::BelowBar(_) => AnyView::from(cx.new(|_| PlacedTip { text: tip.clone(), anchor, place })),
-		}
+	let seen = cut_bounds.clone();
+	let line = line.on_prepaint(move |bounds, _, _| seen.set((text_w > bounds.size.width * lines as f32 + px(0.5)).then_some(bounds)));
+	if !attach_tip {
+		return line;
+	}
+	let tip = full;
+	line.tooltip(move |window, cx| match cut_bounds.get() {
+		Some(anchor) => placed_tooltip(tip.clone(), anchor, place, window, cx),
+		None => empty_tooltip(cx),
 	})
 }
 

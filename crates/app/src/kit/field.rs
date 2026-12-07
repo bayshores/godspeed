@@ -13,7 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, ElementId, Entity, Focusable as _, Hsla, Pixels, SharedString, TestSupportExt as _, Window, anchored, deferred, div, point, px};
 
 use super::ctl;
-use super::error_line::field_error;
+use super::error_line::{bar_field_error, field_error};
 use super::pixel;
 use super::popup;
 use super::words::Role;
@@ -45,14 +45,15 @@ fn bar_error_pill(
 	window: &mut Window,
 	cx: &mut App,
 ) -> Option<AnyElement> {
-	let (bar_wrong, popup_fill, bar_h, leave_move) = {
-		let look = cx.look();
-		(look.tokens.bar.wrong, look.tokens.floating_popup_fill(), look.tokens.size.bar_h, look.moves.pop.leave)
+	let (wrong_ink, popup_fill, bar_h) = {
+		let t = &cx.look().tokens;
+		(t.floating_popup_wrong(), t.floating_popup_fill(), t.size.bar_h)
 	};
-	let err_el = field_error(spec.page, spec.thing, spec.error.clone(), bar_wrong, true, window, cx)?;
-	let alpha = window.with_element_namespace(ElementId::Name(format!("bar-err-bg:{}:{}", spec.page, spec.thing).into()), |window| {
-		motion::to("bg", if spec.error.is_some() { 1. } else { 0. }, leave_move, Travel::Tone, window, cx).clamp(0., 1.)
-	});
+	let (err_el, offset, opacity) = bar_field_error(spec.page, spec.thing, spec.error.clone(), wrong_ink, window, cx)?;
+	let pill_w = window
+		.use_keyed_state(ElementId::Name(format!("bar-err-w:{}:{}", spec.page, spec.thing).into()), cx, |_, _| Rc::new(Cell::new(None::<Pixels>)))
+		.read(cx)
+		.clone();
 	let bounds = anchor.get();
 	let viewport = window.viewport_size();
 	let edge_pad = px(8.);
@@ -61,19 +62,28 @@ fn bar_error_pill(
 		.and_then(|b| popup::bar_edge(b, window, cx).map(|edge| edge.max(b.bottom())))
 		.unwrap_or(bar_h)
 		+ px(6.);
+	let known_w = pill_w.get().unwrap_or(max_w).min(max_w);
 	let left = bounds
 		.map(|b| b.left())
 		.unwrap_or(edge_pad)
-		.clamp(edge_pad, (viewport.width - edge_pad - max_w).max(edge_pad));
+		.clamp(edge_pad, (viewport.width - edge_pad - known_w).max(edge_pad));
+	let track_w = pill_w;
 	let pill = div()
 		.id(ElementId::Name(format!("bar-field-error:{}:{}", spec.page, spec.thing).into()))
 		.relative()
 		.max_w(max_w)
 		.px(px(10.))
 		.py(px(6.))
-		.opacity(alpha)
+		.top(offset)
+		.opacity(opacity)
 		.child(pixel::floating_popup_backdrop(popup_fill))
 		.child(err_el)
+		.on_prepaint(move |painted, window, _| {
+			let next = Some(painted.size.width);
+			if track_w.replace(next) != next {
+				motion::redraw_next_frame(window);
+			}
+		})
 		.test_support();
 	Some(deferred(anchored().position(point(left, top)).child(pill)).with_priority(105).into_any_element())
 }
@@ -107,10 +117,11 @@ fn well_with(spec: WellSpec<'_>, rest_fill: gpui_kit::Hsla, fixed: bool, inner: 
 			.read(cx)
 			.clone();
 		let floating = bar_error_pill(&spec, &anchor, window, cx);
+		let showing_error = floating.is_some();
 		let track = anchor;
 		let box_el = box_el.on_prepaint(move |bounds, window, _| {
 			let prev = track.replace(Some(bounds));
-			if prev.is_none() {
+			if prev.is_none() || (showing_error && prev != Some(bounds)) {
 				motion::redraw_next_frame(window);
 			}
 		});

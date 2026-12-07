@@ -19,8 +19,8 @@ use crate::look::moves::Move;
 /// `list` with a fill in `tone` behind its child `picked`. The list's first child must sit at its
 /// top left, since the others are measured from it.
 pub(crate) fn sliding(id: &str, list: Div, picked: Option<usize>, tone: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (radius, mv) = (cx.look().tokens.radius.key, cx.look().moves.fill);
-	slide(id, list, picked, mv, move |at| div().rounded(radius).bg(tone).w(at.size.width).h(at.size.height), window, cx)
+	let mv = cx.look().moves.fill;
+	slide(id, list, picked, mv, move |at| div().rounded(px(4.)).bg(tone).w(at.size.width).h(at.size.height), window, cx)
 }
 
 /// A menu's highlight: a notched fill in `tone` behind the row under the pointer or the keys,

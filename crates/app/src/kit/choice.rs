@@ -99,8 +99,9 @@ pub(crate) fn switch(
 		.into_any_element()
 }
 
-/// A segmented choice nested inside a `.lh-sheet` (well uses `tokens.surface.well`), with a
-/// high-contrast sliding `--lh-tint` fill (220 ms) and inverted `--background` ink on the pick.
+/// A segmented choice nested inside a `.lh-sheet` (well uses `tokens.choice.fill`), with a
+/// 3 px recessed frame around a 4 px rounded sliding active pill and `.on_well()` hover/press
+/// states on unpicked options.
 pub(crate) fn segmented(
 	id: &str,
 	page: &'static str,
@@ -110,42 +111,9 @@ pub(crate) fn segmented(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let fill = cx.look().tokens.choice.fill;
-	segmented_with((id, page), options, picked, fill, on_pick, window, cx)
-}
-
-/// A segmented choice sitting directly on the bare page (well uses `tokens.surface.page_well`,
-/// or a recessed page tint on Paper light where `page_well` equals `choice.picked`).
-pub(crate) fn segmented_on_page(
-	id: &str,
-	page: &'static str,
-	options: Vec<ChoiceOption>,
-	picked: usize,
-	on_pick: OnPickIndex,
-	window: &mut Window,
-	cx: &mut App,
-) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let fill = if tokens.is_light {
-		tokens.surface.page.blend(tokens.text.one.opacity(0.10))
-	} else {
-		tokens.surface.page_well
-	};
-	segmented_with((id, page), options, picked, fill, on_pick, window, cx)
-}
-
-fn segmented_with(
-	(id, page): (&str, &'static str),
-	options: Vec<ChoiceOption>,
-	picked: usize,
-	fill: gpui_kit::Hsla,
-	on_pick: OnPickIndex,
-	window: &mut Window,
-	cx: &mut App,
-) -> AnyElement {
-	let (height, picked_tone, gap) = {
+	let (fill, height, picked_tone, gap) = {
 		let look = &cx.look().tokens.choice;
-		(look.height, look.picked, look.gap)
+		(look.fill, look.height, look.picked, look.gap)
 	};
 	let count = options.len();
 	let active = picked.min(count.saturating_sub(1));
@@ -163,7 +131,7 @@ fn segmented_with(
 			let tokens = &cx.look().tokens;
 			let color = if is_picked { tokens.text.one } else { tokens.text.two };
 			let on_pick = on_pick.clone();
-			Key::new(ctl(page, &opt.id), KeyKind::Flat)
+			let mut key = Key::new(ctl(page, &opt.id), KeyKind::Flat)
 				.role(A11yRole::RadioButton)
 				.aria_label(opt.label.clone())
 				.aria_toggled(if is_picked { Toggled::True } else { Toggled::False })
@@ -171,10 +139,13 @@ fn segmented_with(
 				.slid(is_picked)
 				.h(inner_h)
 				.px(px(14.))
-				.corner(px(0.))
+				.corner(px(4.))
 				.child(Words::new(opt.label, Role::Key, color).named(page, &opt.id))
-				.on_click(move |_, window, cx| on_pick(index, window, cx))
-				.into_any_element()
+				.on_click(move |_, window, cx| on_pick(index, window, cx));
+			if !is_picked && tokens.is_light {
+				key = key.on_well();
+			}
+			key.into_any_element()
 		})
 		.collect();
 	let list = h_flex().gap(gap).items_center().children(items);
@@ -251,11 +222,27 @@ impl super::popup::Trigger for SelectTrigger {}
 
 impl RenderOnce for SelectTrigger {
 	fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-		let (height, fill_open, radius, ring_color, move_hover) = {
+		let hovered = window.with_element_namespace(self.id.clone(), |window| window.use_keyed_state("select-hover", cx, |_, _| false));
+		let over = *hovered.read(cx);
+		let (height, fill_open, fill_hover, radius, ring_color, hover_mv) = {
 			let look = cx.look();
-			(look.tokens.select.height, look.tokens.select.open, look.tokens.select.radius, look.tokens.ring.color, look.moves.hover.enter)
+			let t = &look.tokens;
+			let fill_hover = if t.is_light && self.fill_rest == t.surface.page_well {
+				self.fill_rest.blend(gpui_kit::white().opacity(0.32))
+			} else {
+				t.keys.flat.hover
+			};
+			(t.select.height, t.select.open, fill_hover, t.select.radius, t.ring.color, look.moves.hover)
 		};
-		let fill = window.with_element_namespace(self.id.clone(), |window| motion::to("fill", if self.open { fill_open } else { self.fill_rest }, move_hover, Travel::Tone, window, cx));
+		let target_fill = if self.open {
+			fill_open
+		} else if over {
+			fill_hover
+		} else {
+			self.fill_rest
+		};
+		let mv = if self.open || over { hover_mv.enter } else { hover_mv.leave };
+		let fill = window.with_element_namespace(self.id.clone(), |window| motion::to("fill", target_fill, mv, Travel::Tone, window, cx));
 		let tokens = &cx.look().tokens;
 		let body = div()
 			.id(self.id.clone())
@@ -271,6 +258,14 @@ impl RenderOnce for SelectTrigger {
 			.items_center()
 			.justify_between()
 			.cursor_pointer()
+			.on_hover(move |entered, _, cx| {
+				hovered.update(cx, |h, cx| {
+					if *h != *entered {
+						*h = *entered;
+						cx.notify();
+					}
+				});
+			})
 			.child(pixel::notched_backdrop(fill, self.open.then_some(ring_color)))
 			.child(div().flex_1().min_w_0().flex().child(Words::new(self.label, Role::Ui, tokens.text.one).named(self.page, &self.thing).cut()))
 			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.three))

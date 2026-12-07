@@ -10,7 +10,7 @@ use super::PAGE;
 use crate::frame::{Frame, go_to};
 use crate::kit::ctl;
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, TipPlace, Words};
 use crate::look::ActiveLook as _;
 use crate::pages::{Place, SpacePage};
 use crate::pages::cheat_sheet::CheatSheetPage;
@@ -46,10 +46,11 @@ pub(crate) fn cheat_sheet_bar_crumb(
 		.flex_shrink(1.)
 		.max_w(px(if narrow { 90. } else { 180. }))
 		.aria_label(deadline_name.clone())
-		.child(div().min_w_0().flex_shrink(1.).flex().child(Words::new(deadline_name.clone(), Role::Ui, ink).fixed().named(PAGE, "deadline-name").cut().in_bar()))
+		.cut_tip(deadline_name.clone(), format!("{PAGE}:deadline-name"), TipPlace::BelowBarAuto)
+		.child(div().min_w_0().flex_shrink(1.).flex().child(Words::new(deadline_name.clone(), Role::Ui, ink).fixed().named(PAGE, "deadline-name").cut().no_tip()))
 		.on_click(go_to(frame, back_place, window));
 	let sep = Words::new("›", Role::Ui, ink).fixed().named(PAGE, "crumb-sep");
-	let here = div().flex_none().child(Words::new("Cheat sheet", Role::Ui, ink).fixed().named("head", "where").medium());
+	let here = div().flex_none().pl(px(8.)).child(Words::new("Cheat sheet", Role::Ui, ink).fixed().named("head", "where").medium());
 	h_flex().min_w_0().items_center().gap(px(6.)).child(crumb_back).child(sep).child(here).into_any_element()
 }
 

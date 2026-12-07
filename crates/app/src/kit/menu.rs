@@ -216,9 +216,14 @@ fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, window: &mut Windo
 	let (stagger, cursor, control, parent) = (host.stagger, host.cursor, host.control, host.parent);
 	let (word_color, muted, row_hover) = {
 		let tokens = &cx.look().tokens;
-		let ink = if item.danger { tokens.bar.wrong } else { tokens.bar.ink };
+		let ink = if item.danger {
+			if host.floating { tokens.floating_popup_wrong() } else { tokens.bar.wrong }
+		} else {
+			tokens.bar.ink
+		};
+		let muted = if host.floating { tokens.floating_popup_muted() } else { tokens.bar.muted };
 		let hover = if host.floating { tokens.floating_popup_hover() } else { tokens.menu.row_hover };
-		(ink, tokens.bar.muted, hover)
+		(ink, muted, hover)
 	};
 	let square = item.square.map(|color_index| square(color_index, cx));
 	let picked = matches!(item.end, Some(MenuEnd::Picked));

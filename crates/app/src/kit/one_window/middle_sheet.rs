@@ -19,7 +19,7 @@ use crate::kit::pencil::stepped_list;
 use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
 use crate::kit::sheet::sheet;
 use crate::kit::space_pick::space_pick;
-use crate::kit::words::{Role, Words};
+use crate::kit::words::{Role, TipPlace, Words};
 use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -410,7 +410,7 @@ fn earlier_row(
 
 	Key::new(ctl(page, &format!("session-{}", row.id)), KeyKind::Flat)
 		.row_accent(row_spot)
-		.tip(row.title.clone())
+		.cut_tip(row.title.clone(), format!("{page}:er-{}", row.id), TipPlace::AboveWithin)
 		.w_full()
 		.min_w_0()
 		.min_h(px(36.))

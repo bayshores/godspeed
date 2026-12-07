@@ -56,9 +56,9 @@ pub(crate) fn idea_rows(page: &str, (group, g_idx): (&IdeaGroup, usize), (contro
 	let tokens = &cx.look().tokens;
 	let in_popup = control.is_some();
 	let (fg, muted, kind) = if in_popup {
-		(tokens.bar.ink, tokens.bar.muted, KeyKind::Bar)
+		(tokens.bar.ink, tokens.floating_popup_muted(), KeyKind::Bar)
 	} else {
-		(tokens.text.one, tokens.text.two, KeyKind::Flat)
+		(tokens.text.one, tokens.text.three, KeyKind::Flat)
 	};
 	group
 		.ideas
@@ -72,7 +72,6 @@ pub(crate) fn idea_rows(page: &str, (group, g_idx): (&IdeaGroup, usize), (contro
 					.px(px(12.))
 					.py(px(7.))
 					.gap(px(2.))
-					.opacity(0.60)
 					.child(Words::new(idea.line.clone(), Role::Ui, muted).named(page, &tag).wraps())
 					.child(Words::new(needs.clone(), Role::Small, muted).named(page, &format!("{tag}-needs")).wraps())
 					.into_any_element();

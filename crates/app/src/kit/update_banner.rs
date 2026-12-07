@@ -76,7 +76,7 @@ pub(crate) fn update_banner(model: UpdateBannerModel, max_w: Pixels, cx: &App) -
 			.gap(px(4.))
 			.pt(px(2.))
 			.child(div().w(track_w).h(px(6.)).bg(bar.border).child(div().w(fill_w).h(px(6.)).bg(bar.ink)))
-			.child(Words::new(pct_label, Role::Count, bar.muted).named(PAGE, "percent"))
+			.child(Words::new(pct_label, Role::Count, tokens.floating_popup_muted()).named(PAGE, "percent"))
 	});
 
 	let actions = ready.then(|| {
@@ -98,7 +98,7 @@ pub(crate) fn update_banner(model: UpdateBannerModel, max_w: Pixels, cx: &App) -
 			.occlude()
 			.child(pixel::floating_popup_backdrop(tokens.floating_popup_fill()))
 			.child(Words::new(title, Role::Section, bar.ink).named(PAGE, "title").wraps())
-			.child(Words::new(body, Role::Ui, bar.muted).named(PAGE, "body").wraps())
+			.child(Words::new(body, Role::Ui, tokens.floating_popup_muted()).named(PAGE, "body").wraps())
 			.children(progress)
 			.children(actions)
 			.test_support()

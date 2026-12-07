@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px, white};
 
 use super::panel_cache::{cached_fact_links, cached_topic_links};
 use super::panel_links::{fact_link_group, topic_files_group};
@@ -304,29 +304,41 @@ pub(crate) fn fact_pane(
 			.into_any_element()
 	};
 
-	let tab = topic.map(|t| {
-		let back_page = model.page.clone();
-		let tab_fill = tokens.surface.sheet;
-		h_flex()
-			.w_full()
-			.pl(px(8.))
-			.child(
-				Key::new(ctl(PAGE, "topic-tab"), KeyKind::Flat)
-					.hover_overlay()
-					.relative()
-					.h(px(38.))
-					.pl(px(14.))
-					.pr(px(18.))
-					.gap(px(8.))
-					.corner(px(0.))
-					.child(pixel::stepped_popup_backdrop(tab_fill, None, [SHEET_STEP, SHEET_STEP, 0., 0.]))
-					.child(topic_mark(t, cx))
-					.child(Words::new(t.name.clone(), Role::Ui, tokens.text.one).named(PAGE, "topic-tab-name"))
-					.on_click(move |_, _, cx| back_page.update(cx, |g, cx| g.back_to_topic(cx))),
-			)
-	});
-
+	let tab = topic.map(|t| fact_topic_tab(model, t, cx));
 	v_flex().w_full().children(tab).child(panel_card("fact-pane", alone, inner, cx)).into_any_element()
+}
+
+fn fact_topic_tab(model: &GraphModel, topic: &GraphTopicRecord, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let back_page = model.page.clone();
+	let (tab_fill, is_light) = (tokens.surface.sheet, tokens.is_light);
+	let mark = topic_mark(topic, cx);
+	let label = Words::new(topic.name.clone(), Role::Ui, tokens.text.one).named(PAGE, "topic-tab-name");
+	h_flex()
+		.w_full()
+		.pl(px(8.))
+		.child(
+			Key::new(ctl(PAGE, "topic-tab"), KeyKind::Flat)
+				.p(px(0.))
+				.corner(px(0.))
+				.content_with_wash(move |wash, _| {
+					let lift = if is_light { 0.24 } else { 0.06 };
+					let fill = tab_fill.blend(white().opacity(lift * wash));
+					h_flex()
+						.relative()
+						.h(px(38.))
+						.pl(px(14.))
+						.pr(px(18.))
+						.items_center()
+						.gap(px(8.))
+						.child(pixel::stepped_popup_backdrop(fill, None, [SHEET_STEP, SHEET_STEP, 0., 0.]))
+						.child(mark)
+						.child(label)
+						.into_any_element()
+				})
+				.on_click(move |_, _, cx| back_page.update(cx, |g, cx| g.back_to_topic(cx))),
+		)
+		.into_any_element()
 }
 
 fn graph_study_key(thing: &str, space_color: Option<usize>, cx: &App) -> Key {
