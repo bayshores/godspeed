@@ -27,7 +27,7 @@ export function tsComments(source: ts.SourceFile): { line: number; text: string 
 	for (const token of [...tsTokens(source, source), source.endOfFileToken]) {
 		const at = token.getFullStart();
 		for (const range of [...(ts.getTrailingCommentRanges(text, at) ?? []), ...(ts.getLeadingCommentRanges(text, at) ?? [])]) {
-			// Only the gap before a token holds comments: JSX text such as `// text` has none.
+			// Only the gap before a token holds comments, never the token's own text.
 			if (starts.has(range.pos) || range.end > token.getStart(source)) continue;
 			starts.add(range.pos);
 			comments.push({ line: source.getLineAndCharacterOfPosition(range.pos).line + 1, text: text.slice(range.pos, range.end) });
