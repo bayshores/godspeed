@@ -186,6 +186,18 @@ impl MockState {
 			MockState::Graded => "graded",
 		}
 	}
+
+	pub fn parse(raw: &str) -> Option<Self> {
+		match raw {
+			"writing" => Some(MockState::Writing),
+			"ready" => Some(MockState::Ready),
+			"running" => Some(MockState::Running),
+			"paused" => Some(MockState::Paused),
+			"grading" => Some(MockState::Grading),
+			"graded" => Some(MockState::Graded),
+			_ => None,
+		}
+	}
 }
 
 pub fn mock_state(mock: &Json) -> MockState {

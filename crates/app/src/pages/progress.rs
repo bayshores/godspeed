@@ -124,7 +124,13 @@ impl ProgressPage {
 	pub(crate) fn open_files_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		self.files_col_open = true;
 		self.files_filter_open = true;
-		self.files_filter_input.update(cx, |input, cx| input.focus(window, cx));
+		let reset_value = self.files_filter_query.is_empty();
+		self.files_filter_input.update(cx, |input, cx| {
+			if reset_value && !input.value().is_empty() {
+				input.set_value("", window, cx);
+			}
+			input.focus(window, cx);
+		});
 		cx.notify();
 	}
 
@@ -477,7 +483,7 @@ fn shown_space(
 	let new_ids: HashSet<&str> = progress
 		.space_files
 		.iter()
-		.filter(|f| f.found_by_scan && gs_core::spaces::new_files::is_recent(Some(&f.added_at), now_ms))
+		.filter(|f| crate::kit::files_tab::model::is_new_folder_file(f, now_ms))
 		.map(|f| f.id.as_ref())
 		.collect();
 	let left_files = space_file_groups(&progress.space_files, filter_query, &new_ids);

@@ -18,6 +18,7 @@ use crate::kit::pencil::stepped_list;
 use crate::kit::sheet::sheet;
 use crate::kit::space_pick::space_pick;
 use crate::kit::words::{Role, Words};
+use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide;
@@ -29,9 +30,6 @@ use crate::records::space_study::Outcome;
 /// Maximum readable inner column width inside the elevated middle sheet.
 pub(crate) const MIDDLE_MAX_W: f32 = 680.;
 
-/// Callback invoked from a middle-sheet action button.
-pub(crate) type SheetAction = Rc<dyn Fn(&mut Window, &mut App)>;
-
 /// Parameters for rendering the elevated One Window middle sheet.
 pub(crate) struct MiddleSheetSpec<'a> {
 	pub(crate) page: &'static str,
@@ -41,7 +39,7 @@ pub(crate) struct MiddleSheetSpec<'a> {
 	pub(crate) continue_hero: Option<&'a ContinueHero>,
 	/// Due spaced-repetition count; renders the right-aligned `Quick check N due` plate only when > 0.
 	pub(crate) due_reviews: usize,
-	pub(crate) on_quick_check: Option<SheetAction>,
+	pub(crate) on_quick_check: Option<OnPress>,
 	pub(crate) ask_model: &'a AskModel,
 	/// True on Home (renders the space picker beside `Ideas`); false on Space.
 	pub(crate) show_space_picker: bool,
@@ -50,7 +48,7 @@ pub(crate) struct MiddleSheetSpec<'a> {
 	pub(crate) earlier_expanded: bool,
 	pub(crate) earlier_expanded_at: Option<Moment>,
 	pub(crate) show_row_space_square: bool,
-	pub(crate) on_toggle_earlier: SheetAction,
+	pub(crate) on_toggle_earlier: OnPress,
 	pub(crate) frame: &'a Entity<Frame>,
 	pub(crate) scroll: &'a ScrollHandle,
 	/// True when in the full 3-column wide layout so the sheet fills window height seamlessly.
@@ -249,7 +247,7 @@ pub(crate) struct EarlierSectionSpec<'a> {
 	pub(crate) expanded_at: Option<Moment>,
 	pub(crate) show_space_square: bool,
 	pub(crate) spot: Hsla,
-	pub(crate) on_toggle: SheetAction,
+	pub(crate) on_toggle: OnPress,
 	pub(crate) frame: &'a Entity<Frame>,
 }
 

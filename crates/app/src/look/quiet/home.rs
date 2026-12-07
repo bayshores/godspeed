@@ -122,8 +122,7 @@ fn home_middle_sheet(model: &HomeModel, fill_height: bool, window: &mut Window, 
 	});
 
 	let qc_frame = model.frame.clone();
-	let qc_space = model.ask_model.space.as_ref().map(|s| s.id.clone()).or_else(|| model.open.first().map(|s| s.id.clone()));
-	let on_quick_check = qc_space.map(|sp| {
+	let on_quick_check = model.quick_check_space.clone().map(|sp| {
 		Rc::new(move |_: &mut Window, cx: &mut App| {
 			qc_frame.update(cx, |f, cx| f.open_quick_check(sp.clone(), cx));
 		}) as Rc<dyn Fn(&mut Window, &mut App)>

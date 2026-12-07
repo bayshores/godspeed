@@ -295,3 +295,11 @@ fn mock_ids_are_mock_and_eight_hex() {
 		assert!(!is_mock_id(id), "{id}");
 	}
 }
+
+#[test]
+fn mock_state_round_trips_every_variant() {
+	for state in [MockState::Writing, MockState::Ready, MockState::Running, MockState::Paused, MockState::Grading, MockState::Graded] {
+		assert_eq!(MockState::parse(state.as_str()), Some(state));
+	}
+	assert_eq!(MockState::parse("unknown"), None);
+}

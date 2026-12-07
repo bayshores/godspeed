@@ -445,7 +445,7 @@ pub(crate) fn right_deadlines(
 	let color_of = |space_id: &str| spaces.iter().find(|s| s.id.as_ref() == space_id).map_or(0, |s| s.color_index);
 
 	// Prefer the soonest upcoming deadline (due_ms > now_ms) for the featured top card so overdue
-	// items appear with their red `late` pill in the list below, matching the Home board.
+	// items appear with their red `late` pill in the list below.
 	let featured_idx = open_deadlines
 		.iter()
 		.position(|d| d.due_ms.is_some_and(|ms| ms > now_ms))

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use gpui_kit::SharedString;
 use gs_core::mocks::mock::MockState;
-use gs_core::study::cheat_sheet::{SPACE_SHEET_ID, current_version, space_sheet_key};
+use gs_core::study::cheat_sheet::{current_version, space_sheet_key};
 use gs_core::study::progress::{TopicStatus, topic_status};
 use gs_json::Json;
 
@@ -59,19 +59,17 @@ pub(crate) struct MadeSheet {
 }
 
 impl MadeSheet {
-	pub(crate) fn from_views(space_id: &str, space_name: &str, cards: &[Json], space_sheet: Option<(&Json, bool)>) -> Vec<Self> {
+	pub(crate) fn from_views(space_id: &str, space_name: &str, cards: &[Json], (space_sheet, space_running): (Option<&Json>, bool)) -> Vec<Self> {
 		let mut out = Vec::new();
-		if let Some((sheet, running)) = space_sheet {
-			let pages = current_version(sheet).map(|v| v["pages"].items().len()).unwrap_or(0);
-			if pages > 0 || running {
-				let title = if space_name.is_empty() { "Cheat sheet".to_owned() } else { format!("{space_name} cheat sheet") };
-				out.push(Self {
-					deadline_id: SharedString::from(space_sheet_key(space_id)),
-					title: SharedString::from(title),
-					pages,
-					running,
-				});
-			}
+		let pages = space_sheet.and_then(current_version).map(|v| v["pages"].items().len()).unwrap_or(0);
+		if pages > 0 || space_running {
+			let title = if space_name.is_empty() { "Cheat sheet".to_owned() } else { format!("{space_name} cheat sheet") };
+			out.push(Self {
+				deadline_id: SharedString::from(space_sheet_key(space_id)),
+				title: SharedString::from(title),
+				pages,
+				running: space_running,
+			});
 		}
 		for card in cards {
 			let status = card["status"].str_or_empty();
@@ -111,7 +109,7 @@ impl MadeMock {
 				let n = item["n"].as_f64().map_or(1, |v| v.max(1.) as u32);
 				let total = item["format"]["questions"].as_f64().map_or(0, |v| v.max(0.) as usize);
 				let solved = item["solved"].as_f64().map_or(0, |v| v.max(0.) as usize);
-				let state = parse_mock_state(item["state"].str_or_empty());
+				let state = MockState::parse(item["state"].str_or_empty()).unwrap_or(MockState::Ready);
 				let base = deadline_id
 					.as_deref()
 					.and_then(|did| deadline_names.get(did).copied())
@@ -121,18 +119,6 @@ impl MadeMock {
 				Some(Self { id, deadline_id, n, title, solved, total, state })
 			})
 			.collect()
-	}
-}
-
-fn parse_mock_state(raw: &str) -> MockState {
-	match raw {
-		"writing" => MockState::Writing,
-		"ready" => MockState::Ready,
-		"running" => MockState::Running,
-		"paused" => MockState::Paused,
-		"grading" => MockState::Grading,
-		"graded" => MockState::Graded,
-		_ => MockState::Ready,
 	}
 }
 
@@ -146,9 +132,6 @@ pub(crate) struct SpaceProgressExtras {
 	pub(crate) vault_root: Option<String>,
 	pub(crate) space_files: Vec<SpaceFile>,
 }
-
-/// Parses `SPACE_SHEET_ID` helper re-export so `feed_read` uses one source of truth.
-pub(crate) const SPACE_LEVEL_SHEET_ID: &str = SPACE_SHEET_ID;
 
 /// Earliest unstudied study file in the space (`payload["nextUp"]`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -432,13 +415,16 @@ mod tests {
 
 	#[test]
 	fn made_sheets_and_mocks_parse_empty_and_populated_views() {
-		assert!(MadeSheet::from_views("spc_1", "Prob", &[], None).is_empty());
+		assert!(MadeSheet::from_views("spc_1", "Prob", &[], (None, false)).is_empty());
+		let making_space = MadeSheet::from_views("spc_1", "Prob", &[], (None, true));
+		assert_eq!(making_space.len(), 1);
+		assert_eq!((making_space[0].title.as_ref(), making_space[0].pages, making_space[0].running), ("Prob cheat sheet", 0, true));
 		let cards = vec![
 			json!({ "deadlineId": "dl_mid", "name": "Midterm 2", "status": "made", "version": { "n": 2, "pages": [{ "widthPt": 612, "heightPt": 792 }, { "widthPt": 612, "heightPt": 792 }] } }),
 			json!({ "deadlineId": "dl_none", "name": "Quiz 4", "status": "none", "version": null }),
 			json!({ "deadlineId": "dl_run", "name": "Final", "status": "making", "version": null }),
 		];
-		let sheets = MadeSheet::from_views("spc_1", "Probability", &cards, None);
+		let sheets = MadeSheet::from_views("spc_1", "Probability", &cards, (None, false));
 		assert_eq!(sheets.len(), 2);
 		assert_eq!((sheets[0].deadline_id.as_ref(), sheets[0].title.as_ref(), sheets[0].pages, sheets[0].running), ("dl_mid", "Midterm 2 cheat sheet", 2, false));
 		assert_eq!((sheets[1].deadline_id.as_ref(), sheets[1].title.as_ref(), sheets[1].pages, sheets[1].running), ("dl_run", "Final cheat sheet", 0, true));

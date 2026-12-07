@@ -1,11 +1,30 @@
 //! One Window frame actions: integrated Space Files column toggle (`Files ⌘B`), inline Files
 //! filter (`⌘F`), Finder reveal, vault note launch, and native file/folder pickers.
 
-use gpui_kit::{App, Context, SharedString, Window};
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gpui_kit::{App, Context, SharedString, Task, Window};
 
 use super::Frame;
+use crate::bridge;
+use crate::kit::files_in::{PickOptions, pick_paths};
+use crate::kit::notice::NoticeSpec;
 use crate::pages::progress::ProgressPage;
 use crate::pages::{Place, SpacePage};
+use crate::records::files_ops::{copy_paths_into_space, link_folder_now};
+
+/// Background native picker and file/folder I/O tasks owned by `Frame`.
+pub(super) struct OneWindowTasks {
+	picker: Task<()>,
+	io: Task<()>,
+}
+
+impl Default for OneWindowTasks {
+	fn default() -> Self {
+		Self { picker: Task::ready(()), io: Task::ready(()) }
+	}
+}
 
 impl Frame {
 	/// True when `place` is a Space landing view whose space has a linked folder or study files.
@@ -67,17 +86,61 @@ impl Frame {
 
 	/// Opens the native file picker and copies selected files into `space_id`.
 	pub(crate) fn add_files_to_space(&mut self, space_id: SharedString, cx: &mut Context<Self>) {
-		self.files.update(cx, |files, cx| {
-			files.open_space(&space_id, self.window, cx);
-			files.pick_files_to_add(cx);
-		});
+		let entity = cx.entity();
+		self.one_window.picker = pick_paths(
+			PickOptions { files: true, directories: false, multiple: true, prompt: Some("Add files".into()) },
+			Rc::new(move |paths, cx| entity.update(cx, |frame, cx| frame.run_add_files(space_id.clone(), paths, cx))),
+			cx,
+		);
 	}
 
 	/// Opens the native folder picker and links the chosen folder to `space_id`.
 	pub(crate) fn link_folder_to_space(&mut self, space_id: SharedString, cx: &mut Context<Self>) {
-		self.files.update(cx, |files, cx| {
-			files.open_space(&space_id, self.window, cx);
-			files.pick_folder_to_link(cx);
-		});
+		let entity = cx.entity();
+		self.one_window.picker = pick_paths(
+			PickOptions { files: false, directories: true, multiple: false, prompt: Some("Link a folder".into()) },
+			Rc::new(move |paths, cx| {
+				if let Some(path) = paths.into_iter().next() {
+					let folder = path.to_string_lossy().into_owned();
+					entity.update(cx, |frame, cx| frame.run_link_folder(space_id.clone(), folder, cx));
+				}
+			}),
+			cx,
+		);
+	}
+
+	fn run_add_files(&mut self, space_id: SharedString, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+		if paths.is_empty() {
+			return;
+		}
+		let Some(app) = self.app.clone() else { return };
+		let space = space_id.to_string();
+		self.one_window.io = bridge::read(
+			cx,
+			"one-window-add-files",
+			move || copy_paths_into_space(&app, &space, &paths).map(|_| ()),
+			move |frame, result, cx| {
+				if let Err(why) = result.and_then(|r| r) {
+					eprintln!("[frame] couldn't add files to space {space_id}: {why}");
+					frame.notify_notice(NoticeSpec { space_color: None, words: why.into(), error: true, undo: None }, cx);
+				}
+			},
+		);
+	}
+
+	fn run_link_folder(&mut self, space_id: SharedString, folder: String, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		let space = space_id.to_string();
+		self.one_window.io = bridge::read(
+			cx,
+			"one-window-link-folder",
+			move || link_folder_now(&app, &space, &folder),
+			move |frame, result, cx| {
+				if let Err(why) = result.and_then(|r| r) {
+					eprintln!("[frame] couldn't link folder to space {space_id}: {why}");
+					frame.notify_notice(NoticeSpec { space_color: None, words: why.into(), error: true, undo: None }, cx);
+				}
+			},
+		);
 	}
 }

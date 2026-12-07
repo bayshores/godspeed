@@ -148,10 +148,27 @@ fn frame_page_fill_slide_next_activity_and_arrive_break_no_rule_and_rest_quietly
 	check_stages(&mut cx, window, 60, 3500, "activity arrive", check_drawn);
 }
 
-/// Covers One Window Space `Files ⌘B` collapse glide, inline filter glide, and `Earlier` expansion.
+/// Covers Home strength-ramp `meter`, Study ideas `next`, Space `column_close` (`Files ⌘B`),
+/// inline files filter `glide` (`⌘F`), `Earlier` expansion, and Sync checkbox `done.check`.
 #[test]
 fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
-	let (mut cx, window, _frame) = open(1500., |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	// Home spaces strength-ramp meters animate cleanly on first draw.
+	{
+		let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
+		check_stages(&mut cx, window, 150, 500, "home spaces meter", check_drawn);
+	}
+	// Study starter ideas swap cleanly via `moves.next`.
+	{
+		let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Study(None));
+		settle(&mut cx, window);
+		cx.update(|cx| {
+			let ask = frame.read(cx).ask_page().clone();
+			ask.update(cx, |ask, cx| ask.choose_space(Some("spc_span".into()), cx));
+		});
+		check_stages(&mut cx, window, 120, 400, "study ideas next", check_drawn);
+	}
+	// Space landing Files ⌘B collapse/reopen, ⌘F inline filter glide, and Earlier expansion.
+	let (mut cx, window, frame) = open(1500., |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	// While the left Files column width-glides in its `overflow_hidden` clip, inner file rows are
 	// clipped by the animating width; verify full layout rules once settled.
@@ -168,8 +185,40 @@ fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
 	check_stages(&mut cx, window, 110, 350, "files collapse", check_files_glide);
 	click(&mut cx, window, ctl("head", "file-tree"));
 	check_stages(&mut cx, window, 110, 350, "files reopen", check_files_glide);
+	click(&mut cx, window, ctl("head", "find"));
+	check_stages(&mut cx, window, 80, 350, "files filter open", check_drawn);
+	click(&mut cx, window, ctl("ow-files", "filter-clear"));
+	check_stages(&mut cx, window, 80, 350, "files filter close", check_drawn);
 	click_in_sight(&mut cx, window, ctl("progress", "all-sessions"));
 	check_stages(&mut cx, window, 100, 350, "earlier sessions expand", check_drawn);
+	// Sync files dialog checkbox exercises `moves.done.check`.
+	let sample = vec![gs_core::spaces::sync_overview::SpaceSyncStatus {
+		space_id: FULL.into(),
+		space_name: "Probability".into(),
+		color_index: 2,
+		mode: gs_core::spaces::sync_overview::SpaceSyncMode::LinkedFolder,
+		linked_folder: Some("/tmp/prob".into()),
+		folder_problem: None,
+		items: vec![gs_core::spaces::sync_overview::SyncFileItem {
+			file_id: "f_lec1".into(),
+			name: "Lecture 1.pdf".into(),
+			kind: gs_core::spaces::sync_overview::SyncItemKind::WaitingApproval,
+			error: None,
+			estimated_tokens: 1200,
+			size_label: "4 pages (~1.2k)".into(),
+		}],
+		manual_reminder: None,
+		muted: false,
+		snoozed: false,
+	}];
+	cx.update(|cx| {
+		let feed = frame.read(cx).feed().clone();
+		feed.update(cx, |feed, cx| feed.set_sync_overview(sample, cx));
+	});
+	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.show_sync_dialog(window, cx))).unwrap();
+	settle(&mut cx, window);
+	click(&mut cx, window, ctl("sync-dialog", &format!("file-cb-{FULL}-f_lec1")));
+	check_stages(&mut cx, window, 60, 260, "sync checkbox done", |cx, w, label| check_overlay(cx, w, Some("reg:dialog:sync-files"), label));
 }
 
 /// Covers `lesson` (`wait`, `rise`, `sentence`, `verdict`, `lit_in`, `lit_held`, `lit_out`, `turn`).

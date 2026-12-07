@@ -8,12 +8,12 @@ use gs_base::clock;
 use gs_core::spaces::new_files::is_recent;
 use gs_core::spaces::space_record::summarize;
 use gs_core::spaces::sync_overview::SpaceSyncStatus;
-use gs_core::study::cheat_sheet::ParsedSheet;
+use gs_core::study::cheat_sheet::{ParsedSheet, SPACE_SHEET_ID};
 
 use super::Read;
 use super::feed::Feed;
 use super::files::parse_space_file;
-use super::progress::{MadeMock, MadeSheet, SPACE_LEVEL_SHEET_ID, SpaceProgress, SpaceProgressExtras};
+use super::progress::{MadeMock, MadeSheet, SpaceProgress, SpaceProgressExtras};
 use super::spaces::Space;
 use crate::bridge;
 use crate::sound::SoundSettings;
@@ -68,12 +68,20 @@ pub(super) fn space_progress(app: &Arc<gs_services::App>, id: &str) -> Result<Op
 		.unwrap_or_default();
 	let made_sheets = match gs_services::cheat_sheets::space_sheets_view(app, id) {
 		Ok(view) => {
-			let space_sheet_parsed = app.stores.cheat_sheets.read_cheat_sheet(id, SPACE_LEVEL_SHEET_ID).ok().flatten();
-			let space_sheet_ref = match &space_sheet_parsed {
-				Some(ParsedSheet::Sheet(s)) => Some((s, false)),
-				_ => None,
+			let space_running = gs_services::cheat_sheets::is_sheet_running(app, id, SPACE_SHEET_ID);
+			let space_sheet = match app.stores.cheat_sheets.read_cheat_sheet(id, SPACE_SHEET_ID) {
+				Ok(Some(ParsedSheet::Sheet(s))) => Some(s),
+				Ok(Some(ParsedSheet::Newer)) => {
+					eprintln!("[feed] space cheat sheet for {id} was written by a newer build");
+					None
+				}
+				Ok(None) => None,
+				Err(why) => {
+					eprintln!("[feed] couldn't read space cheat sheet for {id}: {why}");
+					None
+				}
 			};
-			MadeSheet::from_views(id, space_name, view["cards"].items(), space_sheet_ref)
+			MadeSheet::from_views(id, space_name, view["cards"].items(), (space_sheet.as_ref(), space_running))
 		}
 		Err(why) => {
 			eprintln!("[feed] couldn't read cheat sheets for space {id}: {why:?}");
@@ -129,7 +137,6 @@ impl Feed {
 		&self.sync_overview
 	}
 
-	#[cfg(test)]
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn sync_attention(&self) -> usize {
 		self.sync_overview.iter().map(SpaceSyncStatus::attention_count).sum()

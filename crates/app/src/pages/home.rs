@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString};
+use gpui_kit::{App, Entity, ScrollHandle, SharedString};
 use gs_core::study::progress::TopicStatus;
 
 use super::EarlierState;
@@ -39,11 +39,6 @@ impl HomePage {
 			right_scroll: ScrollHandle::new(),
 		}
 	}
-
-	/// Keeps returning from a lesson or Follow visit triggering a fresh Home frame.
-	pub(crate) fn light_deadline(&mut self, _deadline_id: SharedString, cx: &mut Context<Self>) {
-		cx.notify();
-	}
 }
 
 /// Which composition Home takes.
@@ -75,6 +70,9 @@ pub(crate) struct HomeModel {
 	pub(crate) continue_hero: Option<ContinueHero>,
 	/// Due spaced-repetition review questions across open spaces.
 	pub(crate) due_reviews: usize,
+	/// Space to open when pressing `Quick check N due` on Home (prefers composer space if it has
+	/// due reviews, otherwise the first open space with due reviews).
+	pub(crate) quick_check_space: Option<SharedString>,
 	/// Earlier sessions across spaces (compact or expanded) + total count.
 	pub(crate) earlier: Vec<EarlierRow>,
 	pub(crate) total_sessions: usize,
@@ -145,6 +143,8 @@ impl HomeModel {
 
 		let continue_hero = home_continue_hero(&refs, &progress_by_space, open_deadlines_slice);
 		let due_reviews: usize = progress_by_space.values().map(|p| p.due_reviews).sum();
+		let preferred_qc = ask_model.space.as_ref().map(|s| &s.id);
+		let quick_check_space = pick_quick_check_space(preferred_qc, &refs, &progress_by_space);
 		let all_progress_lessons: Vec<&LessonRow> = progress_by_space
 			.values()
 			.flat_map(|p| p.lessons.iter())
@@ -174,6 +174,7 @@ impl HomeModel {
 			right_gap,
 			continue_hero,
 			due_reviews,
+			quick_check_space,
 			earlier,
 			total_sessions,
 			earlier_expanded: state.earlier.expanded,
@@ -223,4 +224,51 @@ fn space_rows(data: &Snapshot, open: &[&Space]) -> Vec<SpaceRow> {
 			}
 		})
 		.collect()
+}
+
+fn pick_quick_check_space(preferred: Option<&SharedString>, open: &[SpaceRef], progress_by_space: &HashMap<SharedString, &SpaceProgress>) -> Option<SharedString> {
+	if let Some(id) = preferred
+		&& progress_by_space.get(id).is_some_and(|p| p.due_reviews > 0)
+	{
+		return Some(id.clone());
+	}
+	open.iter()
+		.find(|sp| progress_by_space.get(&sp.id).is_some_and(|p| p.due_reviews > 0))
+		.map(|sp| sp.id.clone())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn sp(id: &str) -> SpaceRef {
+		SpaceRef { id: id.to_owned().into(), name: id.to_owned().into(), color_index: 0 }
+	}
+
+	#[test]
+	fn pick_quick_check_space_skips_spaces_with_zero_due_reviews() {
+		let open = vec![sp("spc_1"), sp("spc_2")];
+		let p1 = SpaceProgress { due_reviews: 0, ..Default::default() };
+		let p2 = SpaceProgress { due_reviews: 3, ..Default::default() };
+		let mut by_space = HashMap::new();
+		by_space.insert(SharedString::from("spc_1"), &p1);
+		by_space.insert(SharedString::from("spc_2"), &p2);
+
+		assert_eq!(pick_quick_check_space(None, &open, &by_space), Some(SharedString::from("spc_2")));
+		assert_eq!(pick_quick_check_space(Some(&SharedString::from("spc_1")), &open, &by_space), Some(SharedString::from("spc_2")));
+		assert_eq!(pick_quick_check_space(Some(&SharedString::from("spc_2")), &open, &by_space), Some(SharedString::from("spc_2")));
+	}
+
+	#[test]
+	fn pick_quick_check_space_prefers_composer_space_when_it_has_due_reviews() {
+		let open = vec![sp("spc_1"), sp("spc_2")];
+		let p1 = SpaceProgress { due_reviews: 2, ..Default::default() };
+		let p2 = SpaceProgress { due_reviews: 1, ..Default::default() };
+		let mut by_space = HashMap::new();
+		by_space.insert(SharedString::from("spc_1"), &p1);
+		by_space.insert(SharedString::from("spc_2"), &p2);
+
+		assert_eq!(pick_quick_check_space(Some(&SharedString::from("spc_2")), &open, &by_space), Some(SharedString::from("spc_2")));
+		assert_eq!(pick_quick_check_space(None, &open, &by_space), Some(SharedString::from("spc_1")));
+	}
 }

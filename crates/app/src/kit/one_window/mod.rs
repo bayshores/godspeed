@@ -17,7 +17,7 @@ use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
 use crate::motion::{self, Travel};
 
-/// Left column width (`Files` on Space, `Spaces` on Home) matching the approved boards.
+/// Left column width (`Files` on Space, `Spaces` on Home).
 pub(crate) const LEFT_COL_W: f32 = 296.;
 /// Right column width (teacher question + featured deadline + later deadlines + Made).
 pub(crate) const RIGHT_COL_W: f32 = 336.;

@@ -337,9 +337,8 @@ impl Frame {
 		self.dispatch_lesson_start(LessonStartRequest::MockQuestion { space_id: space, mock_id, question_id }, None, cx);
 	}
 
-	/// Highlights `deadline_id` once on Home when returning from a lesson's Done for today.
-	pub(crate) fn light_home_deadline(&mut self, deadline_id: SharedString, cx: &mut Context<Self>) {
-		self.home.update(cx, |home, cx| home.light_deadline(deadline_id, cx));
+	/// Returns Home when finishing a lesson's Done for today.
+	pub(crate) fn light_home_deadline(&mut self, _deadline_id: SharedString, cx: &mut Context<Self>) {
 		self.go(Place::Home, cx);
 	}
 

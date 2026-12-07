@@ -70,6 +70,7 @@ impl Frame {
 			|| self.first_run.onboarding.is_some()
 			|| self.first_run.restart_ask.is_some()
 			|| self.ask_page.read(cx).has_open_modal()
+			|| self.progress.read(cx).has_open_modal()
 			|| self.lesson.read(cx).panels.dialog.is_some()
 			|| self.files.read(cx).browse.confirm.is_some()
 			|| self.file_tree.read(cx).browse.confirm.is_some()
@@ -216,12 +217,6 @@ impl Frame {
 		}
 		if !target_keys.is_empty() {
 			self.follow.lit.light(target_keys.iter().cloned(), SharedString::from(safe.to_owned()));
-			if safe == "/"
-				&& let Some(dl_id) = target_keys.iter().find_map(|k| k.strip_prefix("deadline:"))
-			{
-				let id: SharedString = dl_id.to_owned().into();
-				self.home.update(cx, |home, cx| home.light_deadline(id, cx));
-			}
 		}
 		cx.notify();
 	}

@@ -18,11 +18,11 @@ use crate::kit::marks::square;
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words};
+use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide_open;
 
-pub(crate) type ClickCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) type KeyCallback = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 
 pub(crate) struct FilesColumnSpec<'a> {
@@ -34,8 +34,8 @@ pub(crate) struct FilesColumnSpec<'a> {
 	pub(crate) filter_input: &'a Entity<InputState>,
 	pub(crate) scroll: &'a ScrollHandle,
 	pub(crate) scrollable: bool,
-	pub(crate) on_add_files: ClickCallback,
-	pub(crate) on_clear_filter: ClickCallback,
+	pub(crate) on_add_files: OnPress,
+	pub(crate) on_clear_filter: OnPress,
 	pub(crate) on_toggle_group: KeyCallback,
 	pub(crate) on_open_file: KeyCallback,
 }
@@ -124,7 +124,7 @@ pub(crate) fn files_column(spec: FilesColumnSpec<'_>, window: &mut Window, cx: &
 	}
 }
 
-fn filter_well(input: &Entity<InputState>, on_clear: ClickCallback, cx: &App) -> AnyElement {
+fn filter_well(input: &Entity<InputState>, on_clear: OnPress, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let clear_btn = Key::new(ctl(PAGE, "filter-clear"), KeyKind::Flat)
 		.size(px(24.))

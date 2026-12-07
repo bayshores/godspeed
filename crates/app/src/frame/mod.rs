@@ -177,6 +177,8 @@ pub(crate) struct Frame {
 	_watching: Task<()>,
 	/// In-flight lesson creation or deadline/files start task.
 	_starting: Task<()>,
+	/// Native file/folder picker and copy/link work triggered from Space landing.
+	one_window: one_window::OneWindowTasks,
 	/// Background Activity event listener for live jobs and lesson work.
 	_activity_events: Task<()>,
 	/// The window's place as last told to the services, each telling after the one before.
@@ -343,6 +345,7 @@ impl Frame {
 			_active_space_save: Task::ready(()),
 			_watching: Task::ready(()),
 			_starting: Task::ready(()),
+			one_window: one_window::OneWindowTasks::default(),
 			_activity_events: Task::ready(()),
 			_telling: Task::ready(()),
 			_activation,

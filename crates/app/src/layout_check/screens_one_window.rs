@@ -1,5 +1,5 @@
 //! One Window layout gate, interaction checks, 118% text zoom checks, Files ⌘B motion
-//! filmstrip, and visual verification screenshots for every approved board state.
+//! filmstrip, and visual verification screenshots for every Space and Home state.
 
 use std::collections::HashMap;
 use std::time::Duration;

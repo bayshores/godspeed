@@ -48,6 +48,11 @@ pub async fn cheat_sheet_view(app: &App, space_id: &str, deadline_id: &str) -> O
 	Ok(view)
 }
 
+/// True when a cheat sheet build for `(space_id, deadline_id)` is currently running.
+pub fn is_sheet_running(app: &App, space_id: &str, deadline_id: &str) -> bool {
+	app.cheat_sheets.runs.lock().contains_key(&sheet_run_key(space_id, deadline_id))
+}
+
 /// The space's Cheat sheets page: each deadline and where its sheet is.
 pub fn space_sheets_view(app: &App, space_id: &str) -> Outcome<Json> {
 	let Some(record) = app.stores.spaces.get_space(space_id) else { return refuse("No such space") };

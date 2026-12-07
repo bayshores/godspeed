@@ -210,15 +210,7 @@ pub(crate) fn parse_request_view(raw: &Json) -> DeadlineRequestView {
 }
 
 pub(crate) fn parse_mock_summary(raw: &Json) -> MockSummaryRecord {
-	let state = match raw["state"].str_or_empty() {
-		"writing" => MockState::Writing,
-		"ready" => MockState::Ready,
-		"running" => MockState::Running,
-		"paused" => MockState::Paused,
-		"grading" => MockState::Grading,
-		"graded" => MockState::Graded,
-		_ => MockState::Writing,
-	};
+	let state = MockState::parse(raw["state"].str_or_empty()).unwrap_or(MockState::Writing);
 	MockSummaryRecord {
 		id: raw["id"].shared(),
 		deadline_id: raw["deadlineId"].shared(),

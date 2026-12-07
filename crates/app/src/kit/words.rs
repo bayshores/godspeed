@@ -276,7 +276,6 @@ pub(crate) fn shape_single_line(text: &str, font_size: Pixels, font: Font, color
 }
 
 /// How wide `text` is on one line in `role`, for a layout that must know before it places it.
-#[cfg(test)]
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) fn width_of(text: &str, role: Role, window: &Window, cx: &App) -> Pixels {
 	line_width(text, role, false, false, window, cx)

@@ -92,7 +92,7 @@ pub(super) fn space_more_control(
 		items.push(MenuItem {
 			id: "show-in-finder".into(),
 			square: None,
-			label: "Show in Finder".into(),
+			label: format!("Show in {}", crate::kit::files_tab::model::file_browser_name()).into(),
 			end: None,
 			danger: false,
 			on_pick: Rc::new(move |_, cx| finder_frame.read(cx).show_space_in_finder(&finder_id, cx)),

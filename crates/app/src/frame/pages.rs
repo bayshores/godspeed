@@ -258,13 +258,13 @@ impl Frame {
 
 	fn home_page(&mut self, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
 		let ask_model = self.cached_ask_model(frame, None, self.last_space.clone(), cx);
-		let right_gap = self.right_column_gap(None, cx);
-		let (feed, changes, now) = (self.feed.read(cx), self.changes, self.now);
+		let (feed, corner, changes, now) = (self.feed.read(cx), &self.corner, self.changes, self.now);
 		let fv = changes.feed;
 		let overview = (fv.spaces, fv.deadlines, fv.progress, fv.teacher);
 		let entities = (frame.clone(), self.home.clone());
 		let extra = (fv.lessons, fv.models, changes.ask, self.lesson_start.version, self.last_space.clone());
-		let model = self.models.home.of((overview, changes.home, now, self.corner.version, extra), || {
+		let model = self.models.home.of((overview, changes.home, now, corner.version, extra), || {
+			let right_gap = super::corner::right_column_gap(feed, corner, None);
 			HomeModel::new(feed, now, entities, ask_model, right_gap, cx)
 		});
 		Rc::new(move |room, window, cx| quiet::home(&model, room, window, cx))
@@ -272,13 +272,13 @@ impl Frame {
 
 	fn progress_page(&mut self, id: &SharedString, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
 		let ask_model = self.cached_ask_model(frame, None, Some(id.clone()), cx);
-		let right_gap = self.right_column_gap(Some(id.as_ref()), cx);
-		let (feed, changes, now) = (self.feed.read(cx), self.changes, self.now);
+		let (feed, corner, changes, now) = (self.feed.read(cx), &self.corner, self.changes, self.now);
 		let fv = changes.feed;
 		let overview = (fv.spaces, fv.deadlines, fv.progress, fv.teacher);
 		let entities = (frame.clone(), self.progress.clone());
-		let extra = (fv.lessons, fv.models, changes.ask, self.corner.version, self.lesson_start.version);
+		let extra = (fv.lessons, fv.models, changes.ask, corner.version, self.lesson_start.version);
 		let model = self.models.progress.of((overview, changes.progress, now, id.clone(), extra), || {
+			let right_gap = super::corner::right_column_gap(feed, corner, Some(id.as_ref()));
 			ProgressModel::new(feed, id, now, entities, ask_model, right_gap, cx)
 		});
 		let space = ElementId::Name(format!("space:{id}").into());
