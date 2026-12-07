@@ -1,5 +1,5 @@
 //! Overview composer state shared by Home and Space landing: `WritingBox` with draft persistence,
-//! space picker, model/effort selection, inline file context, inline Quick check, and agent setup
+//! model/effort selection, inline file context, inline Quick check, and agent setup
 //! health.
 
 use std::sync::Arc;
@@ -27,7 +27,7 @@ pub(crate) fn ask_draft_key() -> String {
 	"study:new".to_owned()
 }
 
-/// Live entity owning the overview composer, space picker, inline Quick check, and setup controls.
+/// Live entity owning the overview composer, inline Quick check, and setup controls.
 pub(crate) struct AskPage {
 	pub(super) frame: WeakEntity<Frame>,
 	pub(super) feed: Entity<Feed>,
@@ -41,9 +41,9 @@ pub(crate) struct AskPage {
 	pub(super) setup: Entity<AgentSetupState>,
 	pub(super) notes_folder: bool,
 	pub(crate) quick_check: AskQuickCheck,
-	/// The space picked for a new chat, `Some(None)` for "No space"; None follows the open Space
-	/// page (or "No space" on Home).
-	pub(crate) space: Option<Option<SharedString>>,
+	/// The space a new chat is scoped to by Quick check; None follows the open Space page (or "No
+	/// space" on Home).
+	pub(crate) space: Option<SharedString>,
 	/// Space file currently open inline in Space's middle sheet (`(file_id, file_name)`), if any.
 	pub(super) inline_file: Option<(SharedString, SharedString)>,
 	pub(super) _writing_sub: Subscription,
@@ -175,13 +175,6 @@ impl AskPage {
 				page.reload_quick_check(scope, cx);
 			}
 		});
-	}
-
-	/// Picks the space a new session is about and reloads that space's due reviews.
-	pub(crate) fn choose_space(&mut self, space: Option<SharedString>, cx: &mut Context<Self>) {
-		self.space = Some(space.clone());
-		self.reload_quick_check(space, cx);
-		cx.notify();
 	}
 
 	/// None is the agent's own default model.

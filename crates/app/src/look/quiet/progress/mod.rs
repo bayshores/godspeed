@@ -387,7 +387,6 @@ fn space_middle_sheet(model: &ProgressModel, shown: &Shown, room: Room, wide: bo
 				due_reviews: shown.due_reviews,
 				on_quick_check,
 				ask_model: &model.ask_model,
-				show_space_picker: false,
 				show_earlier: !wide,
 				earlier: &shown.earlier,
 				total_sessions: shown.total_sessions,

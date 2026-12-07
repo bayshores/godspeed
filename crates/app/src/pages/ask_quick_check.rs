@@ -120,7 +120,7 @@ impl AskPage {
 		self.quick_check.picked.clear();
 		self.quick_check.result = None;
 		self.quick_check.error = None;
-		self.scope_to_space(Some(space.clone()), cx);
+		self.scope_to_space(space.clone(), cx);
 		self.reload_quick_check(Some(space), cx);
 	}
 

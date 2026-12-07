@@ -30,8 +30,6 @@ pub(crate) struct AskModel {
 	pub(crate) setup_busy: bool,
 	pub(crate) setup_error: Option<SharedString>,
 	pub(crate) login_code_input: Entity<InputState>,
-	/// Open spaces, for the Home composer space picker.
-	pub(crate) open: Vec<SpaceRef>,
 	/// The space a new chat is about: the picked one, the open Space page, or None ("No space") on Home.
 	pub(crate) space: Option<SpaceRef>,
 }
@@ -87,20 +85,15 @@ impl AskModel {
 			setup_busy: setup.busy,
 			setup_error: setup.error.clone(),
 			login_code_input: setup.code_input.clone(),
-			open,
 			space,
 		}
 	}
 }
 
-/// The space a new chat is about: the one picked by the learner (`Some(None)` is "No space"),
-/// `active_space` when on a Space (`Some(id)`), or `None` ("No space") on Home (`None`).
-pub(crate) fn new_chat_space<'a>(picked: Option<&Option<SharedString>>, active_space: Option<&SharedString>, open: &'a [SpaceRef]) -> Option<&'a SpaceRef> {
-	let named = |id: &SharedString| open.iter().find(|space| &space.id == id);
-	match picked {
-		Some(picked) => picked.as_ref().and_then(named),
-		None => active_space.and_then(named),
-	}
+/// The space a new chat is about: the one Quick check scoped it to, `active_space` when on a
+/// Space, or `None` ("No space") on Home.
+pub(crate) fn new_chat_space<'a>(picked: Option<&SharedString>, active_space: Option<&SharedString>, open: &'a [SpaceRef]) -> Option<&'a SpaceRef> {
+	picked.or(active_space).and_then(|id| open.iter().find(|space| &space.id == id))
 }
 
 #[cfg(test)]
@@ -119,9 +112,8 @@ mod tests {
 		assert_eq!(id(new_chat_space(None, None, &open)), None, "Home defaults to No space");
 		assert_eq!(id(new_chat_space(None, Some(&a), &open)), Some("a".to_owned()), "Space defaults to itself");
 		assert_eq!(id(new_chat_space(None, Some(&gone), &open)), None);
-		assert_eq!(id(new_chat_space(Some(&Some(b.clone())), None, &open)), Some("b".to_owned()), "Home honors explicit space pick");
-		assert_eq!(id(new_chat_space(Some(&Some(b.clone())), Some(&a), &open)), Some("b".to_owned()));
-		assert_eq!(id(new_chat_space(Some(&None), Some(&a), &open)), None, "Explicit No space overrides active space");
-		assert_eq!(id(new_chat_space(Some(&Some(gone)), Some(&a), &open)), None);
+		assert_eq!(id(new_chat_space(Some(&b), None, &open)), Some("b".to_owned()), "A scoped space wins on Home");
+		assert_eq!(id(new_chat_space(Some(&b), Some(&a), &open)), Some("b".to_owned()));
+		assert_eq!(id(new_chat_space(Some(&gone), Some(&a), &open)), None);
 	}
 }

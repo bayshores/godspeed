@@ -11,7 +11,7 @@ use crate::writing::attachments::DraftAttachment;
 
 impl AskPage {
 	/// Pre-selects a space in the composer.
-	pub(crate) fn scope_to_space(&mut self, space: Option<SharedString>, cx: &mut Context<Self>) {
+	pub(crate) fn scope_to_space(&mut self, space: SharedString, cx: &mut Context<Self>) {
 		self.space = Some(space);
 		cx.notify();
 	}

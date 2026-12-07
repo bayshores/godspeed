@@ -536,7 +536,7 @@ mod tests {
 		assert!((lw - LEFT_COL_W).abs() < 1.5);
 		assert!((rw - RIGHT_COL_W).abs() < 1.5);
 
-		// Navigate Home after visiting a Space: space_pick must reset to No space.
+		// Navigate Home after visiting a Space: the composer space must reset to No space.
 		cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::Home, cx)));
 		settle(&mut cx, window);
 		let ask_space = cx.update(|cx| frame.read(cx).ask_page().read(cx).space.clone());

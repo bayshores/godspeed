@@ -40,7 +40,7 @@ pub(super) fn folderless_middle_contents(
 	let narrow = matches!(room.width, crate::look::compose::Width::Narrow);
 	let head_block = folderless_head_block(model, shown, narrow, window, cx);
 	let quick_card = quick_check_card(&model.ask_model, cx);
-	let composer = one_window_composer(PAGE, &model.ask_model, false, true, window, cx);
+	let composer = one_window_composer(PAGE, &model.ask_model, true, window, cx);
 	let spot = cx.look().tokens.spaces[color_idx % cx.look().tokens.spaces.len()].spot;
 	let earlier = (!wide)
 		.then(|| {

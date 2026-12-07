@@ -518,9 +518,9 @@ impl Frame {
 		self.last_space.as_ref()
 	}
 
-	/// The id of the open space a new talk chat is about: `picked` on the Ask page, `None` on
+	/// The id of the open space a new chat is about: `picked` (set by Quick check), `None` on
 	/// Home, or else the open space's page / last space.
-	pub(crate) fn new_chat_space_id(&self, picked: Option<&Option<SharedString>>, cx: &App) -> Option<String> {
+	pub(crate) fn new_chat_space_id(&self, picked: Option<&SharedString>, cx: &App) -> Option<String> {
 		let open = open_refs(self.feed().read(cx).data());
 		let default_space = match self.place.shown() {
 			Place::Home => None,

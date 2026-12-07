@@ -19,7 +19,6 @@ use crate::kit::marks::square;
 use crate::kit::pencil::stepped_list;
 use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
 use crate::kit::sheet::sheet;
-use crate::kit::space_pick::space_pick;
 use crate::kit::words::{Role, TipPlace, Words};
 use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, reg};
@@ -45,8 +44,6 @@ pub(crate) struct MiddleSheetSpec<'a> {
 	pub(crate) due_reviews: usize,
 	pub(crate) on_quick_check: Option<OnPress>,
 	pub(crate) ask_model: &'a AskModel,
-	/// True on Home (renders the space picker beside `Ideas`); false on Space.
-	pub(crate) show_space_picker: bool,
 	/// True on narrow (`< 960 px`) overview so learners can reach chats without the left rail.
 	pub(crate) show_earlier: bool,
 	pub(crate) earlier: &'a [EarlierRow],
@@ -136,7 +133,7 @@ pub(crate) fn middle_sheet_default_contents(spec: MiddleSheetSpec<'_>, window: &
 	});
 
 	let quick_card = quick_check_card(spec.ask_model, cx);
-	let composer = one_window_composer(spec.page, spec.ask_model, spec.show_space_picker, true, window, cx);
+	let composer = one_window_composer(spec.page, spec.ask_model, true, window, cx);
 	let earlier = spec.show_earlier.then(|| {
 		earlier_section(
 			EarlierSectionSpec {
@@ -193,12 +190,11 @@ pub(crate) fn middle_sheet_default_contents(spec: MiddleSheetSpec<'_>, window: &
 }
 
 /// Renders the shared unified `AskPage` composer for One Window:
-/// optional `Ideas` plate + optional space picker plate on bottom-left; Model picker + single
+/// optional `Ideas` plate on bottom-left; Model picker + single
 /// `Send` key on bottom-right.
 pub(crate) fn one_window_composer(
 	page: &'static str,
 	ask_model: &AskModel,
-	show_space_picker: bool,
 	show_ideas: bool,
 	window: &mut Window,
 	cx: &mut App,
@@ -211,16 +207,7 @@ pub(crate) fn one_window_composer(
 		}
 	});
 	let ideas = show_ideas.then(|| ideas_card(page, ask_model.all_ideas.clone(), on_idea, window, cx));
-	let picker = (show_space_picker && !ask_model.open.is_empty()).then(|| {
-		let ask = ask_model.ask.clone();
-		space_pick(page, ask_model.space.as_ref(), &ask_model.open, move |sp, _, cx| ask.update(cx, |p, cx| p.choose_space(sp, cx)), window, cx)
-	});
-	let leading = match (ideas, picker) {
-		(Some(a), Some(b)) => Some(h_flex().items_center().gap(px(8.)).child(a).child(b).into_any_element()),
-		(Some(only), None) | (None, Some(only)) => Some(only),
-		(None, None) => None,
-	};
-	let row = writing_row(ask_model, leading, window, cx);
+	let row = writing_row(ask_model, ideas, window, cx);
 	match crate::look::quiet::setup_foot(ask_model, window, cx) {
 		Some(setup) => v_flex().w_full().gap(px(10.)).child(setup).child(row).into_any_element(),
 		None => row,

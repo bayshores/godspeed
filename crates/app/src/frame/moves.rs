@@ -199,7 +199,7 @@ impl Frame {
 						self.files.update(cx, |files, cx| files.preview_space_file_at(id, open.file_id, open.page, cx));
 					}
 					self.ask_page.update(cx, |ask, cx| {
-						ask.scope_to_space(Some(id.clone()), cx);
+						ask.scope_to_space(id.clone(), cx);
 						ask.set_inline_file(inline_file, cx);
 						ask.open_place(saved, Some(id.clone()), cx);
 					});
