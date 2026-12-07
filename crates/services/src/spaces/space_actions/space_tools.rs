@@ -10,7 +10,7 @@ use crate::spaces::{link_folder, update_space};
 use crate::spaces::space_search::read_space_passage;
 use crate::app::agent_folder::shortcut_path_problem;
 use crate::graph::study_start::path_for;
-use super::space_view::path_view;
+use super::space_view::{fit_files_in_view, path_view};
 use super::{SpaceActions, bad_signature, change, folder_name, given, no_space};
 
 /// The signature argument cleaned: Ok(None) when not given, Err when given but not valid.
@@ -69,7 +69,7 @@ impl SpaceActions {
 	pub fn read_space(&self, args: &Json) -> ToolOutcome {
 		let space_id = args["space_id"].str_or_empty();
 		let name = args["name"].as_str().map(str::trim).filter(|s| !s.is_empty());
-		let with_files = args["files"].as_bool().unwrap_or(name.is_some());
+		let with_files = name.is_some() || args["files"].as_bool().unwrap_or(false);
 		let (mut view, path) = match (self.space_view(space_id, with_files, name), path_for(&self.app, space_id)) {
 			(Ok(Some(view)), Ok(path)) => (view, path),
 			(Ok(None), _) => return no_space(space_id),
@@ -77,6 +77,9 @@ impl SpaceActions {
 		};
 		if let (Some(path), Some(obj)) = (path, view.as_obj_mut()) {
 			obj.insert("path", path_view(&path));
+		}
+		if with_files {
+			fit_files_in_view(&mut view);
 		}
 		self.done(view, Vec::new())
 	}

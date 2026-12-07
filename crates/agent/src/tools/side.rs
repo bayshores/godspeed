@@ -74,13 +74,57 @@ impl LessonSide {
 }
 
 /// The read-only tools over the learner's own files, in every agent's registry. When the lesson
-/// belongs to a space, `read` and `grep` steer space PDFs directly to `read_passage`.
+/// belongs to a space with search tools (`read_passage`), `read` and `grep` steer space PDFs
+/// directly to `read_passage`.
 pub(crate) fn file_tools(side: &LessonSide) -> Vec<FnTool> {
-	let lookup = side.space.as_ref().and_then(|space| space.lookup_file.clone());
+	let lookup = side.space.as_ref().filter(|space| space.search.is_some()).and_then(|space| space.lookup_file.clone());
 	[read_tool(lookup.clone()), ls_tool(), find_tool(), grep_tool(lookup)].into_iter().map(FnTool::from_tool).collect()
 }
 
 /// Drops every tool the resolved settings switch off, keeping the order of the rest.
 pub(crate) fn filter_enabled(tools: Vec<FnTool>, enabled: Option<&Json>) -> Vec<FnTool> {
 	filter_enabled_tools(tools.into_iter().map(|t| (t.name().to_owned(), t)).collect(), enabled).into_iter().map(|(_, tool)| tool).collect()
+}
+
+#[cfg(test)]
+mod tests {
+	use std::sync::Arc;
+
+	use gs_engine::turn::abort::Abort;
+	use gs_engine::turn::tool::{Tool, ToolContext};
+	use gs_json::json;
+
+	use super::*;
+	use crate::fs_tools::fs_shared::SpaceFileMatch;
+	use crate::fs_tools::tests::TempDir;
+	use crate::tools::space::SpaceSearch;
+
+	#[tokio::test]
+	async fn file_tools_only_redirect_space_pdfs_when_read_passage_is_registered() {
+		let dir = TempDir::new("side-pdf-gate");
+		dir.put("HW7.pdf", "%PDF-1.4\nbody");
+		let lookup = Arc::new(|_: &std::path::Path| Some(SpaceFileMatch { id: "f_hw7".to_owned(), name: "HW7.pdf".to_owned() }));
+		let base_space = |with_search: bool| SpaceToolContext {
+			space_card: Arc::new(|| Ok(None)),
+			today_note: None,
+			search: with_search.then(|| {
+				Arc::new(SpaceSearch {
+					search_files: Box::new(|_, _| Box::pin(async { Ok(String::new()) })),
+					read_passage: Box::new(|_| String::new()),
+				})
+			}),
+			set_note: None,
+			lookup_file: Some(lookup.clone()),
+		};
+
+		let without_search = file_tools(&LessonSide { space: Some(base_space(false)), ..LessonSide::default() });
+		let read_no_search = without_search.iter().find(|t| t.name() == "read").unwrap();
+		let res = read_no_search.execute(json!({ "path": dir.text("HW7.pdf") }), ToolContext { tool_call_id: "c1".to_owned(), abort: Abort::new() }).await.unwrap();
+		assert!(res["content"][0]["text"].str_or_empty().contains("dispatch a pdf job"));
+
+		let with_search = file_tools(&LessonSide { space: Some(base_space(true)), ..LessonSide::default() });
+		let read_with_search = with_search.iter().find(|t| t.name() == "read").unwrap();
+		let res = read_with_search.execute(json!({ "path": dir.text("HW7.pdf") }), ToolContext { tool_call_id: "c2".to_owned(), abort: Abort::new() }).await.unwrap();
+		assert!(res["content"][0]["text"].str_or_empty().contains("read_passage(file_id: \"f_hw7\", range: \"p. 1\")"));
+	}
 }

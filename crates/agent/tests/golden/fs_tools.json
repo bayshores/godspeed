@@ -1240,10 +1240,10 @@
 				"content": [
 					{
 						"type": "text",
-						"text": "No files found matching pattern in <ROOT>/tree"
+						"text": "No files found matching pattern in <ROOT>/tree (Library, including Google Drive and iCloud, is skipped unless named explicitly.)"
 					}
 				],
-				"details": "No files found matching pattern in <ROOT>/tree"
+				"details": "No files found matching pattern in <ROOT>/tree (Library, including Google Drive and iCloud, is skipped unless named explicitly.)"
 			}
 		}
 	},

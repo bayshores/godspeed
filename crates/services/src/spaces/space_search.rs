@@ -20,16 +20,24 @@ fn space_files(app: &App, space_id: &str) -> Vec<Json> {
 	app.stores.spaces.get_space(space_id).and_then(|record| record["files"].as_arr().cloned()).unwrap_or_default()
 }
 
-/// Reads one passage or place from a space's search index, answering cleanly when the requested
-/// file id is no longer in the space.
-pub(crate) fn read_space_passage(app: &App, space_id: &str, files: &[Json], at: &PassageRef) -> String {
-	let requested_file = match at {
+/// The space file id that `at` refers to, when present.
+fn requested_file_id(at: &PassageRef) -> Option<&str> {
+	match at {
 		PassageRef::Place { file_id, .. } => Some(file_id.as_str()),
 		PassageRef::Passage(id) => id.split_once(':').map(|(file_id, _)| file_id),
-	};
-	if let Some(file_id) = requested_file
+	}
+}
+
+/// Reads one passage or place from a space's search index. When the requested `file_id` is not in
+/// the space, distinguishes a mistaken file name (returning its real file id) from a file that was
+/// removed from the space.
+pub(crate) fn read_space_passage(app: &App, space_id: &str, files: &[Json], at: &PassageRef) -> String {
+	if let Some(file_id) = requested_file_id(at)
 		&& !files.iter().any(|f| f["id"].as_str() == Some(file_id))
 	{
+		if let Some(by_name) = files.iter().find(|f| f["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(file_id))) {
+			return format!("\"{file_id}\" is a file name, not a file id. Call read_passage with file_id \"{}\" instead.", by_name["id"].str_or_empty());
+		}
 		return "That file was removed from the space.".to_owned();
 	}
 	app.search.read_passage(space_id, files, at)
@@ -50,8 +58,9 @@ pub(crate) fn space_search(app: &Arc<App>, space_id: &str, formula_notes: bool) 
 		}),
 		read_passage: Box::new(move |at| {
 			let files = space_files(&read_app, &read_space);
+			let in_space = requested_file_id(&at).is_none_or(|id| files.iter().any(|f| f["id"].as_str() == Some(id)));
 			let text = read_space_passage(&read_app, &read_space, &files, &at);
-			if formula_notes { with_formula_notes(&read_app, &read_space, text, &read_app.search.passages_at(&read_space, &at)) } else { text }
+			if formula_notes && in_space { with_formula_notes(&read_app, &read_space, text, &read_app.search.passages_at(&read_space, &at)) } else { text }
 		}),
 	}
 }
@@ -99,6 +108,11 @@ mod tests {
 		let files = vec![json!({ "id": "f_live", "name": "Live.pdf" })];
 		assert_eq!(read_space_passage(&app, &space_id, &files, &PassageRef::Place { file_id: "f_gone".into(), range: "p. 1".into() }), "That file was removed from the space.");
 		assert_eq!(read_space_passage(&app, &space_id, &files, &PassageRef::Passage("f_gone:3".into())), "That file was removed from the space.");
+		// Passing a file's name instead of its id steers to the real id rather than claiming deletion.
+		assert_eq!(
+			read_space_passage(&app, &space_id, &files, &PassageRef::Place { file_id: "live.pdf".into(), range: "p. 1".into() }),
+			"\"live.pdf\" is a file name, not a file id. Call read_passage with file_id \"f_live\" instead."
+		);
 		let unindexed = read_space_passage(&app, &space_id, &files, &PassageRef::Place { file_id: "f_live".into(), range: "p. 1".into() });
 		assert!(unindexed.contains("it is not indexed"), "{unindexed}");
 	}

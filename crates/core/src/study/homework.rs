@@ -2,6 +2,7 @@
 
 use gs_json::{Json, Obj, json};
 
+use crate::contracts::space::{display_name, extension_of, is_recording_file};
 use crate::messages::role::{Role, is_custom};
 use crate::spaces::today_note::{clock_label, wall_clock};
 use super::latest_session;
@@ -124,8 +125,19 @@ fn word_matches_tokens(word: &str, file_tokens: &[String]) -> bool {
 		.any(|group| group.contains(&word) && file_tokens.iter().any(|tok| group.contains(&tok.as_str())))
 }
 
-/// Returns up to 5 space files `(name, id)` whose names look like `deadline_name`, so an unlinked
-/// homework lesson can attach the right file immediately without searching.
+/// Ranks likely assignment document formats ahead of source or caption files so a PDF is not
+/// crowded past the 5-candidate cap by `.tex` or `.vtt` companions.
+fn assignment_format_rank(name: &str) -> u8 {
+	match extension_of(name).as_str() {
+		".pdf" => 0,
+		".docx" | ".doc" | ".md" | ".txt" | ".rtf" | ".html" | ".pptx" => 1,
+		_ => 2,
+	}
+}
+
+/// Returns up to 5 non-recording space files `(name, id)` whose names look like `deadline_name`,
+/// preferring PDFs and readable documents ahead of companion files so an unlinked homework lesson
+/// can attach the right file immediately without searching.
 fn matching_assignment_files<'a>(deadline_name: &str, space_files: &'a [Json]) -> Vec<(&'a str, &'a str)> {
 	let tokens = name_tokens(deadline_name);
 	let nums: Vec<&str> = tokens.iter().filter(|t| t.chars().all(|c| c.is_ascii_digit())).map(String::as_str).collect();
@@ -133,25 +145,27 @@ fn matching_assignment_files<'a>(deadline_name: &str, space_files: &'a [Json]) -
 	if nums.is_empty() && words.is_empty() {
 		return Vec::new();
 	}
-	let mut out = Vec::new();
+	let mut ranked: Vec<(u8, &'a str, &'a str)> = Vec::new();
 	for file in space_files {
 		let Some(name) = file["name"].as_str().filter(|n| !n.is_empty()) else { continue };
 		let Some(id) = file["id"].as_str().filter(|i| !i.is_empty()) else { continue };
-		let stem = name.rsplit_once('.').map_or(name, |(base, _)| base);
-		let file_tokens = name_tokens(stem);
+		if is_recording_file(name) {
+			continue;
+		}
+		let stem = display_name(name);
+		let file_tokens = name_tokens(&stem);
 		let matched = if !nums.is_empty() {
 			nums.iter().all(|num| file_tokens.iter().any(|tok| tok == num)) && (words.is_empty() || words.iter().any(|w| word_matches_tokens(w, &file_tokens)))
 		} else {
 			words.iter().all(|w| word_matches_tokens(w, &file_tokens))
 		};
 		if matched {
-			out.push((name, id));
-			if out.len() == 5 {
-				break;
-			}
+			ranked.push((assignment_format_rank(name), name, id));
 		}
 	}
-	out
+	ranked.sort_by_key(|(rank, _, _)| *rank);
+	ranked.truncate(5);
+	ranked.into_iter().map(|(_, name, id)| (name, id)).collect()
 }
 
 /// What the teacher knows when a homework session starts (a hidden message at its top).
@@ -297,6 +311,23 @@ mod tests {
 		assert!(bare.contains("Space files whose names look like it: none."), "{bare}");
 		assert!(bare.contains("ask the learner in one short line to attach the assignment PDF in this chat or paste its problems; look nowhere else."), "{bare}");
 		assert!(!bare.to_lowercase().contains("find") && !bare.contains("search_space_files"), "{bare}");
+
+		// 3 matching non-recording files (skipping mp4 walkthrough), then 12 matching files capped at 5
+		// with PDFs prioritized ahead of .tex/.vtt companions.
+		let three = [
+			json!({ "id": "f_vid", "name": "HW4_walkthrough.mp4" }),
+			json!({ "id": "f_tex", "name": "HW4.tex" }),
+			json!({ "id": "f_md", "name": "HW4_notes.md" }),
+			json!({ "id": "f_pdf", "name": "HW4_sheet.pdf" }),
+		];
+		assert_eq!(matching_assignment_files("HW 4", &three), vec![("HW4_sheet.pdf", "f_pdf"), ("HW4_notes.md", "f_md"), ("HW4.tex", "f_tex")]);
+
+		let mut twelve: Vec<Json> = (0..10).map(|i| json!({ "id": format!("f_tex_{i}"), "name": format!("HW4_part_{i}.tex") })).collect();
+		twelve.push(json!({ "id": "f_vtt", "name": "HW4_captions.vtt" }));
+		twelve.push(json!({ "id": "f_real_pdf", "name": "HW4_F26.pdf" }));
+		let capped = matching_assignment_files("HW 4", &twelve);
+		assert_eq!(capped.len(), 5, "should cap candidates at 5: {capped:?}");
+		assert_eq!(capped[0], ("HW4_F26.pdf", "f_real_pdf"), "PDF should rank first before .tex/.vtt");
 	}
 
 	fn topic(name: &str, status: &str, outcomes: &[&str]) -> Json {

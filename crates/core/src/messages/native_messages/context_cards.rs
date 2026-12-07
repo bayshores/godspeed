@@ -49,7 +49,10 @@ pub fn space_card_text(card: &Json) -> String {
 	if !readable.is_empty() {
 		let study = readable.iter().filter(|f| FileKind::of(f) == Some(FileKind::Study)).count();
 		lines.push(String::new());
-		lines.push(format!("Space files: {study} study material, {} space info. Open them only when a question or step needs their contents: search_space_files finds passages; read_space with files: true lists them with their paths.", readable.len() - study));
+		lines.push(format!(
+			"Space files: {study} study material, {} space info. Open them only when a question or step needs their contents: search_space_files finds passages; read_space with name (or files: true) lists them with their ids and paths.",
+			readable.len() - study
+		));
 	}
 	let topics = card["topics"].as_arr().filter(|t| !t.is_empty());
 	if let Some(topics) = topics {
@@ -65,16 +68,22 @@ fn readable_files(card: &Json) -> Vec<&Json> {
 	card["files"].items().iter().filter(|f| !matches!(f.get("path"), Some(Json::Null))).collect()
 }
 
-/// Strips `linked_folder` from `path` when `path` sits directly inside it, keeping paths outside
-/// the linked folder untouched.
+/// Strips `linked_folder` from `path` when `path` sits directly inside it, treating `/` and `\`
+/// separators equivalently so mixed Windows paths still become relative, while keeping paths
+/// outside the linked folder untouched.
 fn relative_to_folder<'a>(path: &'a str, linked_folder: Option<&str>) -> &'a str {
 	let Some(folder) = linked_folder.map(|f| f.trim_end_matches(['/', '\\'])).filter(|f| !f.is_empty()) else {
 		return path;
 	};
-	match path.strip_prefix(folder) {
-		Some(rest) if rest.starts_with('/') || rest.starts_with('\\') => rest.trim_start_matches(['/', '\\']),
-		_ => path,
+	let (pb, fb) = (path.as_bytes(), folder.as_bytes());
+	if pb.len() <= fb.len() {
+		return path;
 	}
+	let same_byte = |a: u8, b: u8| a == b || (matches!(a, b'/' | b'\\') && matches!(b, b'/' | b'\\'));
+	if pb[..fb.len()].iter().zip(fb.iter()).all(|(&a, &b)| same_byte(a, b)) && matches!(pb[fb.len()], b'/' | b'\\') {
+		return path[fb.len()..].trim_start_matches(['/', '\\']);
+	}
+	path
 }
 
 /// Formats a space's file list for both the lesson and Ask-page `read_space` tools: optional
@@ -182,7 +191,7 @@ mod tests {
 		});
 		assert_eq!(
 			space_card_text(&card),
-			"[Space context] — this lesson belongs to one of the learner's spaces:\n\nSpace: Algebra 1\n\nAbout the space (the learner's own words):\nmy words\n\nSpace files: 1 study material, 1 space info. Open them only when a question or step needs their contents: search_space_files finds passages; read_space with files: true lists them with their paths.\n\nTopics in the space's knowledge graph (facts in each):\nSums (4), Logs (2)"
+			"[Space context] — this lesson belongs to one of the learner's spaces:\n\nSpace: Algebra 1\n\nAbout the space (the learner's own words):\nmy words\n\nSpace files: 1 study material, 1 space info. Open them only when a question or step needs their contents: search_space_files finds passages; read_space with name (or files: true) lists them with their ids and paths.\n\nTopics in the space's knowledge graph (facts in each):\nSums (4), Logs (2)"
 		);
 		assert_eq!(
 			space_files_text(&card, None),
@@ -206,5 +215,8 @@ mod tests {
 		assert_eq!(relative_to_folder("/a/notes.pdf", Some("/a/")), "notes.pdf");
 		assert_eq!(relative_to_folder("/a-other/notes.pdf", Some("/a")), "/a-other/notes.pdf");
 		assert_eq!(relative_to_folder("C:\\Course\\HW7.pdf", Some("C:\\Course")), "HW7.pdf");
+		assert_eq!(relative_to_folder("C:\\Course\\HW7.pdf", Some("C:/Course")), "HW7.pdf");
+		assert_eq!(relative_to_folder("C:/Course/sub/HW7.pdf", Some("C:\\Course\\")), "sub/HW7.pdf");
+		assert_eq!(relative_to_folder("/Users/café/HW7.pdf", Some("/Users/café")), "HW7.pdf");
 	}
 }

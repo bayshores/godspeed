@@ -12,7 +12,8 @@ use gs_engine::turn::tool::Tool;
 use gs_json::Json;
 
 use super::fs_shared::{
-	GREP_MAX_LINE_LENGTH, SpaceFileLookup, WALK_TIMEOUT_MS, format_size, fs_body_limit, is_binary_file, off_thread, output_limit, resolve_source_path, space_pdf_redirect, truncate_grep_line,
+	GREP_MAX_LINE_LENGTH, SpaceFileLookup, WALK_TIMEOUT_MS, format_size, fs_body_limit, is_binary_file, join_with_notices, off_thread, output_limit, resolve_source_path, space_pdf_redirect,
+	truncate_grep_line,
 };
 use super::glob::GlobMatcher;
 use super::protected::Protected;
@@ -91,9 +92,9 @@ fn grep(req: &Request, lookup: Option<&SpaceFileLookup>, abort: &Abort) -> Resul
 	let meta = std::fs::metadata(&req.path).map_err(|_| format!("Path not found: {shown}"))?;
 	let is_directory = meta.is_dir();
 
-	// Accept a leading `(?i)` modifier on regex patterns as case-insensitive matching.
+	// Accept a leading `(?i)` modifier on non-empty regex patterns as case-insensitive matching.
 	let (raw_pattern, inline_ci) = match req.pattern.strip_prefix("(?i)") {
-		Some(rest) if !req.literal => (rest, true),
+		Some(rest) if !req.literal && !rest.is_empty() => (rest, true),
 		_ => (req.pattern.as_str(), false),
 	};
 	let source = if req.literal { re::escape(raw_pattern) } else { raw_pattern.to_owned() };
@@ -116,7 +117,7 @@ fn grep(req: &Request, lookup: Option<&SpaceFileLookup>, abort: &Abort) -> Resul
 		if ext == ".pdf"
 			&& let Some(found) = lookup.and_then(|find| find(&req.path))
 		{
-			return Ok(Json::Str(space_pdf_redirect(&found)));
+			return Ok(Json::Str(space_pdf_redirect(&found, true)));
 		}
 		// A file the model named gets a reason, not a false "No matches found" (the silent
 		// skips below are for walks).
@@ -203,13 +204,14 @@ impl Scan<'_> {
 		}
 	}
 
-	fn finish(&self, aborted: bool, timed_out: bool, unreached_dirs: &[String]) -> String {
+	fn finish(self, aborted: bool, timed_out: bool, unreached_dirs: &[String]) -> String {
 		if aborted {
 			return if self.out.is_empty() { "Search aborted before any results.".to_owned() } else { format!("{}\n\n[search aborted \u{2014} partial results]", self.out.join("\n")) };
 		}
 		if self.out.is_empty() {
 			return if timed_out { timeout_notice(&self.req.path, unreached_dirs, false) } else { "No matches found".to_owned() };
 		}
+		let limit_notice = format!("{} limit reached", output_limit());
 		let mut notices = Vec::new();
 		if self.limit_reached || self.match_count >= self.req.limit {
 			notices.push(format!("{} matches limit reached", self.req.limit));
@@ -218,13 +220,12 @@ impl Scan<'_> {
 			notices.push(format!("Some lines truncated to {GREP_MAX_LINE_LENGTH} chars. Use read tool to see full lines"));
 		}
 		if self.output_capped {
-			notices.push(format!("{} limit reached", output_limit()));
+			notices.push(limit_notice.clone());
 		}
 		if timed_out {
 			notices.push(timeout_notice(&self.req.path, unreached_dirs, true));
 		}
-		let content = self.out.join("\n");
-		if notices.is_empty() { content } else { format!("{content}\n\n[{}]", notices.join(". ")) }
+		join_with_notices(self.out, notices, &limit_notice)
 	}
 }
 

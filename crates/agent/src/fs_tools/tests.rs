@@ -52,7 +52,7 @@ impl TempDir {
 	}
 
 	/// A text path in this folder, as the tools take it.
-	fn text(&self, rel: &str) -> String {
+	pub(crate) fn text(&self, rel: &str) -> String {
 		self.root.join(rel).to_str().unwrap().to_owned()
 	}
 
@@ -232,14 +232,18 @@ async fn read_and_grep_redirect_space_pdfs_to_read_passage() {
 	assert!(!read_out.contains("dispatch a pdf job"), "{read_out}");
 
 	let grep_out = ok(&grepper, json!({ "pattern": "body", "path": dir.text("course/HW7_F26.pdf") })).await;
-	assert_eq!(grep_out, read_out);
+	assert!(grep_out.contains("HW7_F26.pdf"), "{grep_out}");
+	assert!(grep_out.contains("f_hw7"), "{grep_out}");
+	assert!(grep_out.contains("search_space_files"), "{grep_out}");
+	assert!(grep_out.contains("read_passage(file_id: \"f_hw7\", range: \"p. 1\")"), "{grep_out}");
+	assert!(!grep_out.contains("dispatch a pdf job"), "{grep_out}");
 
 	#[cfg(unix)]
 	{
 		let via_link = ok(&reader, json!({ "path": dir.text("shortcut-hw7.pdf") })).await;
 		assert_eq!(via_link, read_out);
 		let grep_via_link = ok(&grepper, json!({ "pattern": "body", "path": dir.text("shortcut-hw7.pdf") })).await;
-		assert_eq!(grep_via_link, read_out);
+		assert_eq!(grep_via_link, grep_out);
 	}
 
 	// A PDF that does not belong to the space keeps the ordinary binary/PDF answer.
@@ -352,7 +356,10 @@ async fn find_matches_globs_and_skips_noise() {
 		assert!(hw.contains("HW7_link.pdf"), "symlink to regular file should be found: {hw}");
 		assert!(!find("*.ts").await.contains("linked/"), "symlink to directory must not be entered");
 	}
-	assert_eq!(find("*.zzz").await, format!("No files found matching pattern in {}", dir.path().display()));
+	assert_eq!(
+		find("*.zzz").await,
+		format!("No files found matching pattern in {} (Library, including Google Drive and iCloud, is skipped unless named explicitly.)", dir.path().display())
+	);
 	assert_eq!(ok(&tool, json!({ "pattern": "*", "path": dir.text("node_modules") })).await, "p.ts");
 }
 
@@ -395,6 +402,9 @@ async fn grep_finds_lines_with_context() {
 	assert_eq!(ok(&tool, inline_ci).await, "exam.txt:1: Midterm 1\nexam.txt:2: Final EXAM");
 	let literal_ci = json!({ "pattern": "(?i)midterm", "path": dir.text("exam.txt"), "literal": true });
 	assert_eq!(ok(&tool, literal_ci).await, "No matches found");
+	// Bare `(?i)` must fail as an invalid regex instead of compiling an empty pattern matching every line.
+	assert!(err(&tool, json!({ "pattern": "(?i)", "path": dir.text("exam.txt") })).await.starts_with("Invalid regular expression:"));
+	assert!(err(&tool, json!({ "pattern": "(?i)(", "path": dir.text("exam.txt") })).await.starts_with("Invalid regular expression:"));
 }
 
 #[tokio::test]

@@ -56,16 +56,29 @@ fn normalized_path(path: &Path) -> PathBuf {
 	std::fs::canonicalize(path).map(fsx::without_long_prefix).unwrap_or_else(|_| resolve(path))
 }
 
-/// Returns the space file that `path` points to (matching either its resolved path or its
-/// canonical target on disk), or `None` when `path` is not a file in `space_id`.
+/// Returns the space file that `path` points to, checking lexical paths first (zero syscalls) and
+/// only canonicalizing candidates whose file name matches `target_real.file_name()` so unrelated
+/// files in a linked Google Drive folder are never touched on disk.
 pub(crate) fn space_file_for_path(app: &App, space_id: &str, path: &Path) -> Option<SpaceFileMatch> {
 	let record = app.stores.spaces.get_space(space_id)?;
-	let target_real = normalized_path(path);
 	let target_resolved = resolve(path);
+	let mut candidates: Vec<(&Json, PathBuf)> = Vec::new();
 	for file in record["files"].items() {
 		let Some(candidate) = space_file_path(app, &record, file) else { continue };
-		let candidate_path = Path::new(&candidate);
-		if normalized_path(candidate_path) == target_real || resolve(candidate_path) == target_resolved {
+		let candidate_path = PathBuf::from(candidate);
+		if resolve(&candidate_path) == target_resolved {
+			return Some(SpaceFileMatch { id: file["id"].str_or_empty().to_owned(), name: file["name"].str_or_empty().to_owned() });
+		}
+		candidates.push((file, candidate_path));
+	}
+	let target_real = normalized_path(path);
+	let target_name = target_real.file_name().map(|n| n.to_string_lossy().to_lowercase());
+	for (file, candidate_path) in candidates {
+		let cand_name = candidate_path.file_name().map(|n| n.to_string_lossy().to_lowercase());
+		if target_name.is_some() && cand_name != target_name {
+			continue;
+		}
+		if normalized_path(&candidate_path) == target_real {
 			return Some(SpaceFileMatch { id: file["id"].str_or_empty().to_owned(), name: file["name"].str_or_empty().to_owned() });
 		}
 	}
@@ -165,5 +178,32 @@ mod tests {
 			assert_eq!(space_file_for_path(&app, &space_id, &shortcut), Some(expected));
 		}
 		assert_eq!(space_file_for_path(&app, &space_id, &root.join("other.pdf")), None);
+
+		// A PDF inside a linkedFolder also resolves via both its linked path and a separate symlink.
+		let drive = root.join("GoogleDrive/CSE21");
+		std::fs::create_dir_all(drive.join("Homework")).unwrap();
+		let linked_pdf = drive.join("Homework/HW8.pdf");
+		fsx::write_atomic(&linked_pdf, b"%PDF-1.4", None).unwrap();
+		app.stores.spaces
+			.rewrite_space(&space_id, |r| {
+				let mut next = r.clone();
+				let obj = next.as_obj_mut().unwrap();
+				obj.insert("linkedFolder", drive.to_string_lossy().into_owned());
+				let mut files = obj.get("files").and_then(Json::as_arr).cloned().unwrap_or_default();
+				files.push(json!({ "id": "f_linked_hw8", "origin": "linked", "name": "HW8.pdf", "path": "Homework/HW8.pdf", "kind": "study", "contentFp": "", "status": "ready", "addedAt": "t" }));
+				obj.insert("files", files);
+				next
+			})
+			.unwrap();
+		let expected_linked = SpaceFileMatch { id: "f_linked_hw8".to_owned(), name: "HW8.pdf".to_owned() };
+		assert_eq!(space_file_for_path(&app, &space_id, &linked_pdf), Some(expected_linked.clone()));
+		#[cfg(unix)]
+		{
+			let spaces_shortcut_dir = root.join("godspeed/spaces/CSE21");
+			std::fs::create_dir_all(&spaces_shortcut_dir).unwrap();
+			let shortcut = spaces_shortcut_dir.join("HW8_alias.pdf");
+			std::os::unix::fs::symlink(&linked_pdf, &shortcut).unwrap();
+			assert_eq!(space_file_for_path(&app, &space_id, &shortcut), Some(expected_linked));
+		}
 	}
 }

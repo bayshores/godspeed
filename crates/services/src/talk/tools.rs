@@ -62,9 +62,10 @@ pub fn checked_arguments(name: &str, args: &Json) -> Result<Json, String> {
 	check_arguments(name, schema, args)
 }
 
-/// Runs a listed tool on arguments `checked_arguments` passed.
+/// Runs a listed tool on arguments `checked_arguments` passed, enforcing the single central
+/// character limit across every returned MCP content block.
 pub async fn run_tool(call: &ToolCall<'_>, name: &str, args: &Json) -> Json {
-	match name {
+	let out = match name {
 		"list_lessons" => run_blocking_tool(call, args, lessons::list_lessons).await,
 		"read_lesson" => run_blocking_tool(call, args, lessons::read_lesson).await,
 		"search_graph" => graph::search_graph(call, args).await,
@@ -78,7 +79,8 @@ pub async fn run_tool(call: &ToolCall<'_>, name: &str, args: &Json) -> Json {
 		"write_vault_note" => run_blocking_tool(call, args, vault::write_vault_note).await,
 		"propose_plan" => propose_plan(call, args).await,
 		other => spaces::space_tool(call, other, args).await.unwrap_or_else(|| failure(&format!("Tool {other} not found"))),
-	}
+	};
+	reply::cap_reply(out)
 }
 
 /// Runs a synchronous disk- or vault-heavy tool off the Tokio executor.
@@ -221,5 +223,48 @@ mod tests {
 		}
 		let files = &input_schema("start_lesson").unwrap()["properties"]["file_ids"];
 		assert_eq!((files["description"].as_str(), files["maxItems"].as_f64()), (Some(SPACE_ARG_TEXT.lesson_files), Some(MAX_LESSON_FILES as f64)));
+	}
+
+	#[tokio::test]
+	async fn run_tool_caps_oversized_read_lesson_list_lessons_and_search_graph() {
+		use gs_engine::turn::tool_execute::TOOL_RESULT_MAX_CHARS;
+		use crate::app::test_support::{scratch_dir, test_app};
+
+		let root = scratch_dir("talk-tools-cap");
+		let app = test_app(&root);
+		let call = ToolCall { app: &app, caller: Some("Claude Code"), chat_id: None };
+		let total_chars = |reply: &Json| -> usize {
+			reply["content"].items().iter().filter(|b| b["type"].as_str() == Some("text")).map(|b| b["text"].str_or_empty().chars().count()).sum()
+		};
+
+		// Multi-page `read_lesson` must stay <= 30,000 chars even with a huge message.
+		let chat = app.stores.chats.create_chat("Huge lesson", Some("teach"), None, None, &[]).unwrap();
+		let chat_id = chat["id"].str_or_empty().to_owned();
+		let huge_msg = "a".repeat(35_000);
+		app.stores.chats.save_messages(&chat_id, &[json!({ "role": "user", "content": huge_msg }), json!({ "role": "assistant", "content": [{ "type": "text", "text": "b".repeat(35_000) }] })]).unwrap();
+		let lesson_reply = run_tool(&call, "read_lesson", &json!({ "lesson_id": chat_id, "page": 1 })).await;
+		assert!(total_chars(&lesson_reply) <= TOOL_RESULT_MAX_CHARS, "read_lesson exceeded cap: {}", total_chars(&lesson_reply));
+
+		// `list_lessons` with limit: 200 and long titles must stay <= 30,000 chars.
+		for i in 0..200 {
+			app.stores.chats.create_chat(&format!("Lesson {i:03} {}", "title".repeat(35)), Some("teach"), None, None, &[]).unwrap();
+		}
+		let list_reply = run_tool(&call, "list_lessons", &json!({ "limit": 200 })).await;
+		assert!(total_chars(&list_reply) <= TOOL_RESULT_MAX_CHARS, "list_lessons exceeded cap: {}", total_chars(&list_reply));
+
+		// `search_graph` with limit: 200 and 200 long facts must stay <= 30,000 chars.
+		for i in 0..200 {
+			let node = json!({
+				"id": format!("p_{i}"),
+				"name": format!("Topic {i}"),
+				"statement": format!("Statement {i}: {}", "detail ".repeat(40)),
+				"aliases": [],
+				"createdAt": "2026-11-01T00:00:00Z",
+				"provenance": [{ "chatId": "c", "messageId": "" }],
+			});
+			app.stores.graphs.append(None, gs_store::graph::Ledger::Nodes, &node).unwrap();
+		}
+		let graph_reply = run_tool(&call, "search_graph", &json!({ "limit": 200 })).await;
+		assert!(total_chars(&graph_reply) <= TOOL_RESULT_MAX_CHARS, "search_graph exceeded cap: {}", total_chars(&graph_reply));
 	}
 }

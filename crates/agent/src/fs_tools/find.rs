@@ -8,7 +8,7 @@ use gs_engine::turn::abort::Abort;
 use gs_engine::turn::tool::Tool;
 use gs_json::Json;
 
-use super::fs_shared::{WALK_TIMEOUT_MS, cap_output, existing_dir, off_thread, output_limit, resolve_source_path};
+use super::fs_shared::{WALK_TIMEOUT_MS, cap_lines, existing_dir, join_with_notices, off_thread, output_limit, resolve_source_path};
 use super::glob::GlobMatcher;
 use super::protected::Protected;
 use crate::tools::fn_tool::FnTool;
@@ -77,22 +77,25 @@ fn find_within(dir: &Path, pattern: &str, limit: usize, guard: &Protected, abort
 	if matches.is_empty() && !limit_reached {
 		return Ok(Json::Str(if walked.timed_out {
 			timeout_notice(dir, &walked.unreached_dirs, false)
+		} else if walked.skipped_library {
+			format!("No files found matching pattern in {} (Library, including Google Drive and iCloud, is skipped unless named explicitly.)", resolve(dir).display())
 		} else {
 			format!("No files found matching pattern in {}", resolve(dir).display())
 		}));
 	}
-	let (content, truncated) = cap_output(&matches);
+	let (kept, truncated) = cap_lines(&matches);
+	let limit_notice = format!("{} limit reached", output_limit());
 	let mut notices = Vec::new();
 	if limit_reached || matches.len() >= limit {
 		notices.push(format!("{limit} results limit reached"));
 	}
 	if truncated {
-		notices.push(format!("{} limit reached", output_limit()));
+		notices.push(limit_notice.clone());
 	}
 	if walked.timed_out {
 		notices.push(timeout_notice(dir, &walked.unreached_dirs, true));
 	}
-	Ok(Json::Str(if notices.is_empty() { content } else { format!("{content}\n\n[{}]", notices.join(". ")) }))
+	Ok(Json::Str(join_with_notices(kept, notices, &limit_notice)))
 }
 
 #[cfg(test)]
@@ -109,10 +112,18 @@ mod tests {
 		let empty = find_within(dir.path(), "*.zzz", DEFAULT_LIMIT, &guard, &Abort::new(), WALK_TIMEOUT_MS).unwrap();
 		assert_eq!(empty.as_str().unwrap(), format!("No files found matching pattern in {}", dir.path().display()));
 
+		// When a skipped `Library` directory is present, empty searches warn about cloud drives too.
+		dir.put("Library/CloudStorage/hw7.pdf", "");
+		let empty_with_library = find_within(dir.path(), "*.zzz", DEFAULT_LIMIT, &guard, &Abort::new(), WALK_TIMEOUT_MS).unwrap();
+		assert_eq!(
+			empty_with_library.as_str().unwrap(),
+			format!("No files found matching pattern in {} (Library, including Google Drive and iCloud, is skipped unless named explicitly.)", dir.path().display())
+		);
+
 		let timed = find_within(dir.path(), "*.txt", DEFAULT_LIMIT, &guard, &Abort::new(), -1).unwrap();
 		let text = timed.as_str().unwrap();
 		assert!(text.contains(&dir.path().display().to_string()), "{text}");
 		assert!(text.contains("Top folders not reached: Alpha, Beta."), "{text}");
-		assert!(text.contains("Library is skipped unless named explicitly."), "{text}");
+		assert!(text.contains("Library (Google Drive, iCloud) is skipped unless named explicitly."), "{text}");
 	}
 }

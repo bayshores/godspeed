@@ -173,12 +173,20 @@ mod tests {
 		assert!(hit("file[^0-9].pdf", "fileA.pdf"));
 		assert!(!hit("file[^0-9].pdf", "file5.pdf"));
 		assert!(!hit("a[!x]b", "a/b"), "negated class does not cross /");
-		// Unclosed brackets, empty brackets, and reversed ranges never panic and fall back cleanly.
+		// Unclosed brackets, empty brackets, nested brackets, and reversed ranges never panic and fall back cleanly.
+		assert!(hit("[", "["));
+		assert!(hit("[!", "[!"));
+		assert!(hit("[[a]]", "[]"));
+		assert!(hit("[[a]]", "a]"));
 		assert!(hit("a[b", "a[b"));
 		assert!(!hit("a[b", "ab"));
 		assert!(hit("a[]b", "a[]b"));
 		assert!(hit("a[]b]", "a]"));
 		assert!(hit("a[]b]", "ab"));
 		assert!(hit("a[z-a]b", "a[z-a]b"));
+		// Regex metacharacters in file names are matched literally, and Unicode letters fold case.
+		assert!(hit("notes (1)+$2^3.pdf", "notes (1)+$2^3.pdf"));
+		assert!(!hit("notes (1)+$2^3.pdf", "notes 1+$2^3.pdf"));
+		assert!(hit("*ü*", "Übung_7.pdf"));
 	}
 }

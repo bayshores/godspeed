@@ -87,6 +87,41 @@ pub(crate) fn cap_tool_parts(parts: Vec<Part>) -> Vec<Part> {
 	out
 }
 
+/// Applies `TOOL_RESULT_MAX_CHARS` across all text blocks in a JSON MCP `content` array while
+/// preserving any non-text blocks.
+pub fn cap_content_blocks(blocks: Vec<Json>) -> Vec<Json> {
+	let total_text: usize = blocks
+		.iter()
+		.map(|block| if block["type"].as_str() == Some("text") { block["text"].str_or_empty().chars().count() } else { 0 })
+		.sum();
+	if total_text <= TOOL_RESULT_MAX_CHARS {
+		return blocks;
+	}
+	let notice = truncation_notice(total_text);
+	let mut budget = TOOL_RESULT_MAX_CHARS.saturating_sub(notice.chars().count());
+	let mut truncated = false;
+	let mut out = Vec::with_capacity(blocks.len());
+	for block in blocks {
+		if block["type"].as_str() != Some("text") {
+			out.push(block);
+			continue;
+		}
+		if truncated {
+			continue;
+		}
+		let text = block["text"].str_or_empty();
+		let len = text.chars().count();
+		if len < budget {
+			budget -= len;
+			out.push(block);
+		} else {
+			out.push(text_block(&format!("{}{notice}", slice_to_char_budget(text, budget))));
+			truncated = true;
+		}
+	}
+	out
+}
+
 /// A call that runs longer is aborted: the run's abort only lands between steps, so a stuck
 /// local tool would otherwise hold the turn.
 const TOOL_TIMEOUT_MS: i64 = 30_000;
@@ -227,13 +262,35 @@ mod tests {
 		let exact = "a".repeat(TOOL_RESULT_MAX_CHARS);
 		assert_eq!(cap_tool_text(&exact), exact);
 
-		// Multi-byte UTF-8 (accented characters and 4-byte emoji) must never panic or split a char.
+		// Multi-byte UTF-8 (accented characters and 4-byte emoji) must never panic or split a char,
+		// including when a 4-byte emoji lands directly across byte 29,999..30,002 or char 29,999..30,002.
 		let multibyte = "é🎉".repeat(TOOL_RESULT_MAX_CHARS);
 		let capped = cap_tool_text(&multibyte);
 		assert!(capped.chars().count() <= TOOL_RESULT_MAX_CHARS, "got {} chars", capped.chars().count());
 		assert!(capped.contains("[Truncated at 30000 characters"), "{capped}");
 		assert!(capped.contains("Narrow the call"), "{capped}");
 		assert_eq!(cap_tool_text(&capped), capped, "capping is idempotent");
+
+		let emoji_at_byte_edge = format!("{}🎉{}", "a".repeat(29_999), "b".repeat(500));
+		let capped_byte_edge = cap_tool_text(&emoji_at_byte_edge);
+		assert!(capped_byte_edge.chars().count() <= TOOL_RESULT_MAX_CHARS);
+		assert!(capped_byte_edge.contains("[Truncated at 30000 characters"));
+
+		let emoji_at_char_edge = format!("{}🎉🎉🎉", "a".repeat(29_998));
+		let capped_char_edge = cap_tool_text(&emoji_at_char_edge);
+		assert!(capped_char_edge.chars().count() <= TOOL_RESULT_MAX_CHARS);
+		assert!(capped_char_edge.contains("[Truncated at 30000 characters"));
+	}
+
+	#[test]
+	fn cap_content_blocks_caps_combined_json_blocks_and_preserves_images() {
+		let image = json!({ "type": "image", "data": "AAAA", "mimeType": "image/png" });
+		let blocks = vec![text_block(&"x".repeat(29_950)), text_block(&"y".repeat(500)), image.clone()];
+		let capped = cap_content_blocks(blocks);
+		let text_chars: usize = capped.iter().filter(|b| b["type"].as_str() == Some("text")).map(|b| b["text"].str_or_empty().chars().count()).sum();
+		assert!(text_chars <= TOOL_RESULT_MAX_CHARS, "{text_chars}");
+		assert!(capped.iter().any(|b| b["text"].str_or_empty().contains("[Truncated at 30000 characters")));
+		assert!(capped.contains(&image));
 	}
 
 	#[test]

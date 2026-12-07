@@ -63,7 +63,7 @@ fn read(file: &Path, offset: Option<i64>, limit: Option<i64>, lookup: Option<&Sp
 		if ext == ".pdf"
 			&& let Some(found) = lookup.and_then(|find| find(file))
 		{
-			return Ok(Json::Str(space_pdf_redirect(&found)));
+			return Ok(Json::Str(space_pdf_redirect(&found, false)));
 		}
 		let pdf_hint = if ext == ".pdf" { " For a PDF, dispatch a pdf job if you have that tool." } else { "" };
 		return Ok(Json::Str(format!("{name} is a binary file ({}), not readable as text.{pdf_hint}", format_size(size))));
@@ -104,13 +104,18 @@ fn read_text_slice(content: &str, offset: Option<i64>, limit: Option<i64>) -> Re
 		truncated_by = Some("lines");
 	}
 	let char_limit = fs_body_limit();
-	// Then the character ceiling: the most lines whose join fits inside the single central limit.
-	let joined_chars = |lines: &[&str]| lines.iter().map(|l| l.chars().count()).sum::<usize>() + lines.len().saturating_sub(1);
-	if joined_chars(selected) > char_limit {
-		let mut keep = selected.len();
-		while keep > 0 && joined_chars(&selected[..keep]) > char_limit {
-			keep -= 1;
+	// Single forward pass for the character ceiling so huge files stay O(char_limit) instead of O(N^2).
+	let mut keep = 0;
+	let mut used = 0;
+	for line in selected {
+		let add = line.chars().count() + usize::from(keep > 0);
+		if used + add > char_limit {
+			break;
 		}
+		used += add;
+		keep += 1;
+	}
+	if keep < selected.len() {
 		selected = &selected[..keep];
 		truncated_by = Some("chars");
 	}
@@ -173,6 +178,13 @@ mod tests {
 		let content = vec!["x".repeat(999); 100].join("\n");
 		let out = read_text_slice(&content, None, None).unwrap();
 		assert!(out.ends_with("\n\n[Showing lines 1-29 of 100 (30,000 characters limit). Use offset=30 to continue.]"), "{out}");
+		assert!(out.chars().count() <= gs_engine::turn::tool_execute::TOOL_RESULT_MAX_CHARS);
+
+		// 2,000 wide lines must complete linearly without stalling.
+		let huge = vec!["é".repeat(5_000); 2_000].join("\n");
+		let capped = read_text_slice(&huge, None, None).unwrap();
+		assert!(capped.chars().count() <= gs_engine::turn::tool_execute::TOOL_RESULT_MAX_CHARS);
+		assert!(capped.ends_with("\n\n[Showing lines 1-5 of 2000 (30,000 characters limit). Use offset=6 to continue.]"), "{capped}");
 	}
 
 	#[test]

@@ -12,8 +12,9 @@ use gs_base::{fsx, num, posix, text};
 use gs_engine::turn::tool_execute::TOOL_RESULT_MAX_CHARS;
 use gs_json::Json;
 
-/// Space kept inside `TOOL_RESULT_MAX_CHARS` for a file tool's own pagination notice so its whole
-/// answer fits within the single central limit without being truncated a second time.
+/// Initial reserve inside `TOOL_RESULT_MAX_CHARS` for short file-tool pagination notices; tools
+/// with variable-length notices (`find` and `grep`) also call `join_with_notices` to fit the
+/// exact formatted notice inside `TOOL_RESULT_MAX_CHARS`.
 const FS_NOTICE_RESERVE: usize = 250;
 pub(crate) const GREP_MAX_LINE_LENGTH: usize = 500;
 /// Wall-clock budget for tree walks (find and grep over a whole home folder).
@@ -30,11 +31,18 @@ pub struct SpaceFileMatch {
 pub type SpaceFileLookup = Arc<dyn Fn(&Path) -> Option<SpaceFileMatch> + Send + Sync>;
 
 /// The answer `read` and `grep` give when asked to open a PDF that belongs to the lesson's space.
-pub(crate) fn space_pdf_redirect(file: &SpaceFileMatch) -> String {
-	format!(
-		"This is space file {} (file_id \"{}\"). Read its pages directly with read_passage(file_id: \"{}\", range: \"p. 1\") instead of starting a pdf job.",
-		file.name, file.id, file.id
-	)
+pub(crate) fn space_pdf_redirect(file: &SpaceFileMatch, for_grep: bool) -> String {
+	if for_grep {
+		format!(
+			"This is space file {} (file_id \"{}\"). Use search_space_files to search its text, or read_passage(file_id: \"{}\", range: \"p. 1\") to read pages directly instead of starting a pdf job.",
+			file.name, file.id, file.id
+		)
+	} else {
+		format!(
+			"This is space file {} (file_id \"{}\"). Read its pages directly with read_passage(file_id: \"{}\", range: \"p. 1\") instead of starting a pdf job.",
+			file.name, file.id, file.id
+		)
+	}
 }
 
 /// The character budget for file-tool body lines so the body plus its notice stays inside
@@ -97,20 +105,53 @@ pub(crate) fn existing_dir(dir: &Path) -> Result<(), String> {
 	if meta.is_dir() { Ok(()) } else { Err(format!("Not a directory: {shown}")) }
 }
 
-/// Caps output to the single central limit on whole lines.
-pub(crate) fn cap_output(lines: &[String]) -> (String, bool) {
+/// Keeps the leading whole lines that fit inside `fs_body_limit()`.
+pub(crate) fn cap_lines(lines: &[String]) -> (Vec<String>, bool) {
 	let limit = fs_body_limit();
-	let mut out: Vec<&str> = Vec::new();
+	let mut out: Vec<String> = Vec::new();
 	let mut chars = 0;
 	for line in lines {
 		let add = line.chars().count() + usize::from(!out.is_empty());
 		if chars + add > limit {
-			return (out.join("\n"), true);
+			return (out, true);
 		}
 		chars += add;
-		out.push(line);
+		out.push(line.clone());
 	}
-	(out.join("\n"), false)
+	(out, false)
+}
+
+/// Caps output to the single central limit on whole lines.
+pub(crate) fn cap_output(lines: &[String]) -> (String, bool) {
+	let (kept, truncated) = cap_lines(lines);
+	(kept.join("\n"), truncated)
+}
+
+/// Joins `lines` with any `[...]` notices so the combined answer always stays within
+/// `TOOL_RESULT_MAX_CHARS` and long notices (such as unreached folders on timeout) are never
+/// clipped off by the central cap.
+pub(crate) fn join_with_notices(mut lines: Vec<String>, mut notices: Vec<String>, limit_notice: &str) -> String {
+	if notices.is_empty() {
+		return lines.join("\n");
+	}
+	let format_suffix = |notes: &[String]| format!("\n\n[{}]", notes.join(". "));
+	let mut suffix = format_suffix(&notices);
+	let mut body_chars: usize = lines.iter().map(|l| l.chars().count()).sum::<usize>() + lines.len().saturating_sub(1);
+	if body_chars + suffix.chars().count() > TOOL_RESULT_MAX_CHARS {
+		if !notices.iter().any(|n| n == limit_notice) {
+			notices.insert(0, limit_notice.to_owned());
+			suffix = format_suffix(&notices);
+		}
+		let budget = TOOL_RESULT_MAX_CHARS.saturating_sub(suffix.chars().count());
+		while let Some(last) = lines.pop() {
+			let drop = last.chars().count() + usize::from(!lines.is_empty());
+			body_chars = body_chars.saturating_sub(drop);
+			if body_chars <= budget {
+				break;
+			}
+		}
+	}
+	if lines.is_empty() { suffix.trim_start().to_owned() } else { format!("{}{suffix}", lines.join("\n")) }
 }
 
 /// True if the first 8 KB hold a NUL byte (a binary file). Err is Node's message.
@@ -201,6 +242,20 @@ mod tests {
 		let (all, truncated) = cap_output(&lines[..1]);
 		assert!(!truncated);
 		assert_eq!(all, lines[0]);
+
+		// A long timeout notice (>250 chars) trims trailing body lines so the notice stays intact
+		// inside TOOL_RESULT_MAX_CHARS without double truncation.
+		let many: Vec<String> = (0..400).map(|i| format!("folder_{i:03}/{}", "a".repeat(80))).collect();
+		let (kept, _) = cap_lines(&many);
+		let long_notice = format!(
+			"search timed out after 10s in /Users/learner. Top folders not reached: {}. Library (Google Drive, iCloud) is skipped unless named explicitly; narrow the directory",
+			(0..20).map(|i| format!("LongFolderNameNumber{i:02}")).collect::<Vec<_>>().join(", ")
+		);
+		assert!(long_notice.chars().count() > FS_NOTICE_RESERVE);
+		let limit_notice = format!("{} limit reached", output_limit());
+		let joined = join_with_notices(kept, vec![limit_notice.clone(), long_notice.clone()], &limit_notice);
+		assert!(joined.chars().count() <= TOOL_RESULT_MAX_CHARS, "got {} chars", joined.chars().count());
+		assert!(joined.ends_with(&format!("{long_notice}]")), "notice was clipped: {}", &joined[joined.len().saturating_sub(200)..]);
 	}
 
 	#[test]

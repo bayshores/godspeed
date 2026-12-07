@@ -66,9 +66,11 @@ fn read_space_tool(ctx: &SpaceToolContext) -> FnTool {
 				return Ok(Json::from("This lesson's space no longer exists."));
 			};
 			let filter = args["name"].as_str().map(str::trim).filter(|s| !s.is_empty());
-			let list_files = args["files"].as_bool().unwrap_or(filter.is_some());
+			let list_files = filter.is_some() || args["files"].as_bool().unwrap_or(false);
 			let files = if list_files { space_files_text(&card, filter) } else { String::new() };
-			let parts = [space_card_text(&card), files, today_note.map(|note| note()).unwrap_or_default()];
+			// Keep today's date and open deadlines ahead of a potentially long file list so capping
+			// a huge space at the 30,000-character limit never clips away the [Today] note.
+			let parts = [space_card_text(&card), today_note.map(|note| note()).unwrap_or_default(), files];
 			Ok(Json::from(parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n")))
 		}
 	})
@@ -165,5 +167,30 @@ mod tests {
 		let filtered = read(json!({ "name": "hw7" })).await;
 		assert!(filtered.chars().count() <= gs_engine::turn::tool_execute::TOOL_RESULT_MAX_CHARS);
 		assert!(filtered.contains("f_hw7") && filtered.contains("HW7_F26.pdf") && !filtered.contains("Lecture 0.pdf"), "{filtered}");
+
+		// Explicit `files: false` with `name` still lists matching files because `name` implies `files: true`.
+		let explicit_false = read(json!({ "files": false, "name": "hw7" })).await;
+		assert_eq!(explicit_false, filtered);
+
+		// A 500-file space with 200-character paths caps cleanly at 30,000 chars while preserving [Today].
+		let folder = "/Users/learner/Library/CloudStorage/GoogleDrive/My Drive/Courses/CSE 21";
+		let deep = "nested/".repeat(25);
+		let huge_files: Vec<Json> = (0..500)
+			.map(|i| json!({ "id": format!("f_{i}"), "name": format!("Lecture_{i:03}.pdf"), "kind": "study", "status": "ready", "path": format!("{folder}/{deep}Lecture_{i:03}.pdf") }))
+			.collect();
+		let huge_card = json!({ "spaceId": "spc_huge", "name": "CSE 21", "description": "", "linkedFolder": folder, "files": huge_files });
+		let huge_ctx = SpaceToolContext {
+			space_card: Arc::new(move || Ok(Some(huge_card.clone()))),
+			today_note: Some(Arc::new(|| "[Today] 2026-11-18 09:00. Open deadlines: HW 7 (due 2026-11-20).".to_owned())),
+			search: None,
+			set_note: None,
+			lookup_file: None,
+		};
+		let huge_tool = read_space_tool(&huge_ctx);
+		let huge_out = huge_tool.execute(json!({ "files": true }), ToolContext { tool_call_id: "c2".to_owned(), abort: Abort::new() }).await.unwrap();
+		let huge_text = huge_out["content"][0]["text"].as_str().unwrap();
+		assert!(huge_text.chars().count() <= gs_engine::turn::tool_execute::TOOL_RESULT_MAX_CHARS, "got {}", huge_text.chars().count());
+		assert!(huge_text.contains("[Today] 2026-11-18 09:00. Open deadlines: HW 7"), "today note must survive capping: {huge_text}");
+		assert!(huge_text.contains("[Truncated at 30000 characters"), "{huge_text}");
 	}
 }

@@ -3,6 +3,7 @@
 use gs_base::clock;
 use gs_core::messages::native_messages::format_space_files;
 use gs_core::spaces::file_state::FileStatus;
+use gs_engine::turn::tool_execute::TOOL_RESULT_MAX_CHARS;
 use gs_json::{Json, Obj, json};
 
 use crate::App;
@@ -33,7 +34,7 @@ fn file_fields(f: &Json, keys: &[&str]) -> Obj {
 
 /// One file of the full list.
 fn file_entry(app: &App, record: &Json, sizes: &Obj, f: &Json) -> Json {
-	let mut entry = file_fields(f, &["id", "name", "kind", "origin", "status"]);
+	let mut entry = file_fields(f, &["id", "name", "kind", "status"]);
 	// A .tex names the PDF built from it, so the teacher finds the source to edit.
 	entry.insert_present("pdfId", f.get("pdfId"));
 	// Where the agent built the file, and the lesson it was for.
@@ -132,10 +133,7 @@ impl SpaceActions {
 		if let Some(gap) = open_gap_of(app, &record, clock::now_ms()) {
 			view.insert("outOfDate", gap.agent_line);
 		}
-		if with_files {
-			let listed: Vec<Json> = files.iter().map(|f| file_entry(app, &record, &sizes, f)).collect();
-			view.insert("files", format_space_files(&listed, record["linkedFolder"].as_str(), name_filter));
-		} else {
+		if !with_files {
 			let failed = files.iter().filter(|f| matches!(FileStatus::of(f), Some(FileStatus::Failed | FileStatus::NeedsWhisper)));
 			view.insert("failedFiles", failed.map(|f| Json::Obj(file_fields(f, &["id", "name", "status"]))).collect::<Vec<Json>>());
 		}
@@ -156,8 +154,43 @@ impl SpaceActions {
 			})
 			.collect();
 		view.insert("lessons", lessons);
+		if with_files {
+			let listed: Vec<Json> = files.iter().map(|f| file_entry(app, &record, &sizes, f)).collect();
+			view.insert("files", format_space_files(&listed, record["linkedFolder"].as_str(), name_filter));
+		}
 		Ok(Some(Json::Obj(view)))
 	}
+}
+
+/// Keeps `view`'s serialized JSON within `TOOL_RESULT_MAX_CHARS` by trimming only trailing lines
+/// of `view["files"]` when present, so `topics`, `today`, `deadlines`, `lessons`, and `path`
+/// stay intact and the returned JSON remains valid.
+pub(super) fn fit_files_in_view(view: &mut Json) {
+	if gs_json::stringify(view).chars().count() <= TOOL_RESULT_MAX_CHARS {
+		return;
+	}
+	let Some(files) = view["files"].as_str().map(str::to_owned) else { return };
+	let Some(obj) = view.as_obj_mut() else { return };
+	obj.insert("files", "");
+	let base_chars = gs_json::stringify(&Json::Obj(obj.clone())).chars().count();
+	let json_inner_len = |s: &str| gs_json::stringify(&Json::Str(s.to_owned())).chars().count().saturating_sub(2);
+	let lines: Vec<&str> = files.split('\n').collect();
+	let total = lines.len();
+	let notice = format!("\n\n[Showing part of {total} lines to fit {TOOL_RESULT_MAX_CHARS} characters. Pass name to filter space files.]");
+	let notice_encoded = json_inner_len(&notice);
+	let budget = TOOL_RESULT_MAX_CHARS.saturating_sub(base_chars + notice_encoded);
+	let mut kept: Vec<&str> = Vec::new();
+	let mut used = 0;
+	for line in &lines {
+		let add = json_inner_len(line) + if kept.is_empty() { 0 } else { 2 };
+		if used + add > budget {
+			break;
+		}
+		used += add;
+		kept.push(line);
+	}
+	let trimmed = if kept.is_empty() { notice.trim_start().to_owned() } else { format!("{}{notice}", kept.join("\n")) };
+	obj.insert("files", trimmed);
 }
 
 #[cfg(test)]
@@ -231,6 +264,54 @@ mod tests {
 		let text = filtered["files"].str_or_empty();
 		assert!(text.contains("f_hw7") && text.contains("HW7_F26.pdf") && text.contains("Homework/HW7_F26.pdf"), "{text}");
 		assert!(!text.contains("Lecture 0.pdf"), "{text}");
-		assert!(gs_json::stringify(&filtered).chars().count() < gs_engine::turn::tool_execute::TOOL_RESULT_MAX_CHARS);
+		assert!(gs_json::stringify(&filtered).chars().count() < TOOL_RESULT_MAX_CHARS);
+
+		// Explicit `files: false` with `name` still lists matching files because `name` implies `files: true`.
+		let (explicit_false, _) = value(actions(&app).read_space(&json!({ "space_id": space_id, "files": false, "name": "hw7" })));
+		assert_eq!(explicit_false["files"], filtered["files"]);
+	}
+
+	#[test]
+	fn oversized_files_list_and_twenty_done_deadlines_keep_valid_json_and_metadata() {
+		let root = scratch_dir("space-view-500");
+		let app = test_app(&root);
+		let folder = root.join("course");
+		std::fs::create_dir_all(&folder).unwrap();
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].str_or_empty().to_owned();
+		let deep = "nested/".repeat(25);
+		let files: Vec<Json> = (0..500)
+			.map(|i| json!({ "id": format!("f_{i}"), "origin": "linked", "name": format!("Lecture_{i:03}.pdf"), "path": format!("{deep}Lecture_{i:03}.pdf"), "kind": "study", "contentFp": "", "status": "ready", "addedAt": "t" }))
+			.collect();
+		app.stores.spaces
+			.rewrite_space(&space_id, |r| {
+				let mut next = r.clone();
+				let obj = next.as_obj_mut().unwrap();
+				obj.insert("linkedFolder", folder.to_string_lossy().into_owned());
+				obj.insert("files", files.clone());
+				next
+			})
+			.unwrap();
+		let covered: Vec<String> = (0..40).map(|i| format!("f_{i}")).collect();
+		for i in 0..20 {
+			app.stores.spaces
+				.add_deadline(&space_id, &json!({ "kind": "homework", "name": format!("Old HW {i}"), "date": "2026-09-01", "done": true, "fileIds": covered }))
+				.unwrap();
+		}
+		for i in 1..=2 {
+			app.stores.spaces
+				.add_deadline(&space_id, &json!({ "kind": "exam", "name": format!("Active Exam {i}"), "date": "2099-12-01", "done": false, "fileIds": ["f_0"] }))
+				.unwrap();
+		}
+
+		let (view, _) = value(actions(&app).read_space(&json!({ "space_id": space_id, "files": true })));
+		let raw = gs_json::stringify(&view);
+		assert!(raw.chars().count() <= TOOL_RESULT_MAX_CHARS, "got {} chars", raw.chars().count());
+		let reparsed = gs_json::parse(&raw).expect("Ask-page read_space must remain valid JSON");
+		assert!(reparsed["today"].truthy() && reparsed["topics"].as_arr().is_some() && reparsed["lessons"].as_arr().is_some());
+		let deadlines = reparsed["deadlines"].as_arr().unwrap();
+		assert_eq!(deadlines.len(), 22);
+		assert!(deadlines[..20].iter().all(|d| d["done"] == json!(true) && d["files"] == json!(40)));
+		assert!(deadlines[20..].iter().all(|d| d["done"] == json!(false) && d["files"].as_arr().is_some()));
+		assert!(reparsed["files"].str_or_empty().contains("Pass name to filter space files."));
 	}
 }

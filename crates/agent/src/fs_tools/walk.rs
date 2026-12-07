@@ -15,12 +15,13 @@ use super::protected::{Protected, real_path};
 const EXCLUDED_DIR_NAMES: [&str; 4] = ["node_modules", ".git", "Library", ".Trash"];
 const MAX_LISTED_UNREACHED: usize = 20;
 
-/// Why a walk ended early, and which top-level folders under the search root were never entered
-/// when it timed out.
+/// Why a walk ended early, which top-level folders under the search root were never entered
+/// when it timed out, and whether a `Library` directory was skipped during the walk.
 pub(super) struct Walked {
 	pub timed_out: bool,
 	pub aborted: bool,
 	pub unreached_dirs: Vec<String>,
+	pub skipped_library: bool,
 }
 
 struct Walk<'a, F> {
@@ -49,7 +50,7 @@ pub(super) fn walk_files_within(root: &Path, abort: &Abort, guard: &Protected, t
 		real_root: real_path(root),
 		deadline: clock::now_ms() + timeout_ms,
 		visit,
-		out: Walked { timed_out: false, aborted: false, unreached_dirs: Vec::new() },
+		out: Walked { timed_out: false, aborted: false, unreached_dirs: Vec::new(), skipped_library: false },
 	};
 	if abort.is_aborted() {
 		walk.out.aborted = true;
@@ -73,9 +74,9 @@ pub(super) fn timeout_notice(dir: &Path, unreached: &[String], partial: bool) ->
 	};
 	let shown = resolve(dir);
 	if partial {
-		format!("search timed out after 10s in {} (partial results).{skipped} Library is skipped unless named explicitly; narrow the directory", shown.display())
+		format!("search timed out after 10s in {} (partial results).{skipped} Library (Google Drive, iCloud) is skipped unless named explicitly; narrow the directory", shown.display())
 	} else {
-		format!("Search timed out after 10s in {} with no matches yet.{skipped} Library is skipped unless named explicitly. Narrow the search to a subdirectory.", shown.display())
+		format!("Search timed out after 10s in {} with no matches yet.{skipped} Library (Google Drive, iCloud) is skipped unless named explicitly. Narrow the search to a subdirectory.", shown.display())
 	}
 }
 
@@ -129,6 +130,9 @@ impl<F: FnMut(&str, &str) -> bool> Walk<'_, F> {
 			}
 			if kind.is_dir() {
 				if EXCLUDED_DIR_NAMES.contains(&item.name.as_str()) {
+					if item.name == "Library" {
+						self.out.skipped_library = true;
+					}
 					continue;
 				}
 				if self.dir(Path::new(&full), &full, &below) {
@@ -178,6 +182,7 @@ mod tests {
 		let dir = TempDir::new("walk");
 		dir.put("b.txt", "");
 		dir.put("a/z.txt", "");
+		dir.put("HW 7 [final] (1).pdf", "");
 		dir.put("a/node_modules/skip.txt", "");
 		dir.put(".git/config", "");
 		dir.put("Library/skip.txt", "");
@@ -186,16 +191,19 @@ mod tests {
 		#[cfg(unix)]
 		{
 			dir.link("b.txt", "link.txt");
+			dir.link("HW 7 [final] (1).pdf", "HW 7 [link] (1).pdf");
 			dir.link("a", "linked-dir");
+			dir.link("..", "a/loop-parent");
+			dir.link(".", "self-loop");
 			dir.link("nowhere", "broken.txt");
 			dir.link(".ssh/id_rsa", "secret-link.txt");
 		}
 		let (seen, out) = collect(dir.path(), &Abort::new());
 		#[cfg(unix)]
-		assert_eq!(seen, ["a/z.txt", "b.txt", "link.txt"]);
+		assert_eq!(seen, ["HW 7 [final] (1).pdf", "HW 7 [link] (1).pdf", "a/z.txt", "b.txt", "link.txt"]);
 		#[cfg(not(unix))]
-		assert_eq!(seen, ["a/z.txt", "b.txt"]);
-		assert!(!out.timed_out && !out.aborted && out.unreached_dirs.is_empty());
+		assert_eq!(seen, ["HW 7 [final] (1).pdf", "a/z.txt", "b.txt"]);
+		assert!(!out.timed_out && !out.aborted && out.unreached_dirs.is_empty() && out.skipped_library);
 	}
 
 	#[test]
@@ -211,7 +219,7 @@ mod tests {
 		assert_eq!(walked.unreached_dirs, ["Code", "Documents", "Downloads"]);
 		let notice = timeout_notice(dir.path(), &walked.unreached_dirs, false);
 		assert!(notice.contains("Code, Documents, Downloads"), "{notice}");
-		assert!(notice.contains("Library is skipped unless named explicitly"), "{notice}");
+		assert!(notice.contains("Library (Google Drive, iCloud) is skipped unless named explicitly"), "{notice}");
 	}
 
 	#[test]
