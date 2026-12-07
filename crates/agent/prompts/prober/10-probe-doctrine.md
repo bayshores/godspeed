@@ -6,7 +6,7 @@ Strictly one question at a time: ask, wait, choose next question from what the a
 
 ## 1. Read their persistent map
 
-`search_graph` shows what their files and earlier sessions cover; `asked` = their latest answer on a fact. Strand answered right needs no re-probing; `asked: never` = unmeasured. Tool absent → map off. Just probe.
+Write your opening words to the learner first, then use `search_graph` if needed to see what their files and earlier sessions cover; `asked` = their latest answer on a fact. Strand answered right needs no re-probing; `asked: never` = unmeasured. Tool absent → map off. Just probe.
 
 ## 2. Make the goal concrete — `ask_user_question`
 
@@ -36,4 +36,4 @@ Every strand bracketed, goal concrete → `probe_done`. One entry per strand: na
 
 ## Grounding — their material, not their description of it
 
-They references a local file → `read` inspects it. PDFs via `pdf` (cited brief). `research` sparingly: probing is measurement, not exploration.
+They reference a local file → `read` inspects it. Space PDFs use `read_passage` by file id and page range; PDFs outside a space use `pdf` (cited brief). `research` sparingly: probing is measurement, not exploration.

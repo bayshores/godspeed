@@ -27,7 +27,6 @@ use gs_core::graph::ports::GraphStore;
 use gs_core::records::settings_resolution::graph_tools_enabled;
 use gs_core::records::teaching_areas::{every_turn_rules, learner_rules_section};
 use gs_core::session::tool_switches::{VISUAL_TOOL, switched_off};
-use gs_engine::turn::tool_host::BeforeToolCallFn;
 use gs_json::{Json, json};
 
 use super::chat_handler::send_first_message;
@@ -54,8 +53,6 @@ pub(super) struct LessonTurn {
 	/// A successful probe_done is in the transcript: the teacher, not the prober.
 	pub teaching: bool,
 	pub side_turn: bool,
-	/// The turn's own check of each call, after the agent's.
-	pub call_check: Option<BeforeToolCallFn>,
 }
 
 /// The lesson's space name and rules, for the learner's-rules section.
@@ -173,7 +170,7 @@ fn own_deadline_args(app: &App, chat_id: &str, mut args: Json) -> Result<Json, &
 
 /// This turn's instructions and tools, from the record.
 pub(super) fn lesson_setup(app: &Arc<App>, record: &Json, effective: &Json, turn: LessonTurn) -> LessonSetup {
-	let LessonTurn { chat_id, teaching, side_turn, call_check } = turn;
+	let LessonTurn { chat_id, teaching, side_turn } = turn;
 	let lesson_scope = record["spaceId"].as_str();
 	let toggles = Some(&effective["agent"]["tools"]).filter(|t| !t.is_null()).cloned();
 	let pdf_on = !switched_off(toggles.as_ref(), "pdf");
@@ -181,7 +178,6 @@ pub(super) fn lesson_setup(app: &Arc<App>, record: &Json, effective: &Json, turn
 		tool_toggles: toggles,
 		learner_rules: Some(with_lesson_rules(app, effective, lesson_scope, learner_rules_section)),
 		side_turn,
-		call_check,
 		..AgentBuildOptions::new(&app.stores.prompt_overrides)
 	};
 
@@ -245,7 +241,7 @@ mod tests {
 	}
 
 	fn setup_of(app: &Arc<App>, record: &Json, effective: &Json, teaching: bool) -> LessonSetup {
-		let turn = LessonTurn { chat_id: "chat_a".to_owned(), teaching, side_turn: false, call_check: None };
+		let turn = LessonTurn { chat_id: "chat_a".to_owned(), teaching, side_turn: false };
 		lesson_setup(app, record, effective, turn)
 	}
 
@@ -369,7 +365,7 @@ mod tests {
 		let effective = app.stores.settings.effective_settings().unwrap();
 		let named = |kind: &str, teaching: bool, effective: &Json| {
 			let record = json!({ "id": "chat_a", "kind": kind, "messages": [] });
-			let turn = LessonTurn { chat_id: "chat_a".to_owned(), teaching, side_turn: false, call_check: None };
+			let turn = LessonTurn { chat_id: "chat_a".to_owned(), teaching, side_turn: false };
 			let figures = draws_figures(&lesson_setup(&app, &record, effective, turn));
 			every_turn_rules_for(&app, &record, effective, figures).contains("`visual`")
 		};

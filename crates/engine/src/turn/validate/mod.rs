@@ -9,7 +9,7 @@ mod to_number;
 use gs_json::{Json, stringify_pretty};
 
 /// The arguments as the tool receives them, or pi's "Validation failed …" text.
-pub fn validate_tool_arguments(tool_name: &str, schema: &Json, arguments: &Json) -> Result<Json, String> {
+pub(crate) fn validate_tool_arguments(tool_name: &str, schema: &Json, arguments: &Json) -> Result<Json, String> {
 	let failures = match checked(schema, arguments) {
 		Ok(args) => return Ok(args),
 		Err(failures) => failures,

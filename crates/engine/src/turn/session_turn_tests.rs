@@ -47,9 +47,8 @@ async fn a_call_of_a_tool_that_runs_alone_never_runs_beside_another_call() {
 	let tool = |name| -> Arc<dyn Tool> { Arc::new(Logged { name, schema: json!({ "type": "object", "properties": {} }), log: log.clone(), go: go.clone() }) };
 	let turn = SessionTurn::new(SessionTurnSpec {
 		open: Box::new(|_| Box::pin(async { Err("not opened".to_owned()) })),
-		host: ToolHost::new(vec![tool("look"), tool("quiz")], None, HashSet::new()),
+		host: ToolHost::new(vec![tool("look"), tool("quiz")], HashSet::new()),
 		check_text: Box::new(str::to_owned),
-		before: Vec::new(),
 		model: agent_model(),
 		folds_steers: false,
 	});
@@ -110,9 +109,8 @@ async fn stop_while_codex_turn_is_starting_still_interrupts_it() {
 	);
 	let turn = SessionTurn::new(SessionTurnSpec {
 		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
-		host: ToolHost::new(Vec::new(), None, HashSet::new()),
+		host: ToolHost::new(Vec::new(), HashSet::new()),
 		check_text: Box::new(str::to_owned),
-		before: Vec::new(),
 		model: agent_model(),
 		folds_steers: true,
 	});

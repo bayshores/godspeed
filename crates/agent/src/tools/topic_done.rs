@@ -33,7 +33,7 @@ const LEAD_MAX: usize = 700;
 /// The refusal when no topic awaits its topic_done.
 const NOTHING_FINISHED: &str = "No topic is finished since the last topic_done: `conclude` on a problem, a right `quiz`, or a `grade_answer` with outcome `right` tagged with its node ends one. Don't pose a question only to close it: go on with the plan.";
 
-const DESCRIPTION_START: &str = "Study only. Call after the conclude that finishes a topic, once you have read what the next topic needs.";
+const DESCRIPTION_START: &str = "Call after a conclude, right quiz, or right grade_answer that finishes a topic.";
 
 fn description() -> String {
 	let example = stringify(&example());
@@ -253,7 +253,7 @@ pub(crate) fn topic_done_tool(record: PlanContext, gate: &Arc<TurnGate>, check_m
 #[cfg(test)]
 mod tests {
 	use gs_engine::turn::abort::Abort;
-	use gs_engine::turn::tool_host::{Reply, ToolHost};
+	use gs_engine::turn::tool_host::ToolHost;
 	use gs_base::re::Re;
 	use gs_core::messages::citations::DroppedQuote;
 
@@ -496,9 +496,9 @@ mod tests {
 		let (tool, gate) = tool_on(Vec::new());
 		concluded_now(&gate);
 		let sent_args = with(sent(), &["review", "options"], Json::from(stringify(&quiz("check", "n3")["options"])));
-		let host = ToolHost::new(vec![tool.into_arc()], None, Default::default());
+		let host = ToolHost::new(vec![tool.into_arc()], Default::default());
 		let call = json!({ "type": "toolCall", "id": "t1", "name": "topic_done", "arguments": sent_args });
-		let reply = host.call(&call, Reply { before: &[], message: &Json::Null }, &Abort::new()).await;
+		let reply = host.call(&call, &Abort::new()).await;
 		assert_eq!((reply.is_error, reply.result["content"][0]["text"].as_str()), (false, Some(TOPIC_DONE_STORED_TEXT)));
 		assert!(reply.ends_turn, "its result ends the turn");
 	}

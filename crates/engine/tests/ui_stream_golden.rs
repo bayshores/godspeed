@@ -102,9 +102,8 @@ async fn play(case: &Case) -> Json {
 				Ok(Opened { session: Arc::new(runtime.open(spec).await?), input: vec![Part::Text("again".to_owned())], knew: false })
 			})
 		}),
-		host: ToolHost::new(vec![Arc::new(Echo(schema))], None, HashSet::new()),
+		host: ToolHost::new(vec![Arc::new(Echo(schema))], HashSet::new()),
 		check_text: Box::new(str::to_owned),
-		before: Vec::new(),
 		model: agent_model(),
 		folds_steers: false,
 	});

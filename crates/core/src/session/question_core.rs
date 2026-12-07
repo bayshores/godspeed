@@ -15,7 +15,7 @@ use super::schema::{array, boolean, described, object, one_of_literals, string};
 use crate::messages::value_debris::strip_model_value_debris;
 
 /// The multiple-choice and free-recall question tool.
-pub const QUIZ_TOOL: &str = "quiz";
+pub(crate) const QUIZ_TOOL: &str = "quiz";
 
 /// The answer record as the model sees it: only what is new information, in this key order.
 pub fn compact_answer_for_model(ad: &Json) -> Json {
@@ -191,7 +191,7 @@ static QUESTION_ROLE: LazyLock<Json> = LazyLock::new(|| {
 
 static PLAN_NODE_ID: LazyLock<Json> = LazyLock::new(|| {
 	string(
-		"REQUIRED plan-tree node id this question is about \u{2014} must EXACTLY match one of this session's plan_init node slugs (validated at call time; a mismatched id is rejected back to you). The lesson's position on the map derives from these tags (the node the latest tagged question is about is where the map stands; earlier ones count as visited). A node takes as many questions as it deserves: stay on one node for as many turns as the understanding needs \u{2014} one reasoning step at a time, never rush forward. For off-map checks use ask_user_question.",
+		"REQUIRED plan-tree node id this question is about \u{2014} must EXACTLY match one of the plan map's node ids ([Study plan] lists them as \"node <id>\", or from plan_init; validated at call time, so a mismatched id is rejected back to you). The lesson's position on the map derives from these tags (the node the latest tagged question is about is where the map stands; earlier ones count as visited). A node takes as many questions as it deserves: stay on one node for as many turns as the understanding needs \u{2014} one reasoning step at a time, never rush forward. When no node fits directly, use the nearest node.",
 	)
 });
 
@@ -243,15 +243,12 @@ pub fn quiz_input_object() -> Json {
 }
 
 /// The Study quiz input: the teach quiz plus `standalone`, which marks a quiz godspeed may ask
-/// again weeks later as a question from earlier, `onPlot`, which makes it the guess on the plot
-/// sent in the same turn, and `keep`, the sentence he keeps when he answers it right.
+/// again weeks later as a question from earlier, and `keep`, the sentence he keeps when he answers
+/// it right.
 pub fn study_quiz_input_object() -> Json {
 	let mut schema = quiz_input_object();
 	if let Some(properties) = schema.get_mut("properties").and_then(Json::as_obj_mut) {
 		properties.insert("standalone", boolean("True when it makes sense weeks later with no lesson around it."));
-		let number = |description: &str| json!({ "type": "number", "description": description });
-		let on_plot = object(&["line", "x"], vec![("line", string("A line's label.")), ("x", number("The x the guess asks about.")), ("slider", number("The slider value; start if left out."))]);
-		properties.insert("onPlot", described(on_plot, "For the plot in this turn: the right option must name this line's value there."));
 		properties.insert("keep", keep_schema());
 	}
 	schema
@@ -537,11 +534,7 @@ mod tests {
 		assert_eq!(stringify(&explain_input_object()["required"]), r#"["type","nodeId","question","correctAnswer"]"#);
 		let study = study_quiz_input_object();
 		assert_eq!(study["required"], quiz["required"], "standalone is optional");
-		assert_eq!(study["properties"].as_obj().unwrap().keys().rev().take(3).map(String::as_str).collect::<Vec<_>>(), ["keep", "onPlot", "standalone"]);
-		assert_eq!(
-			stringify(&study["properties"]["onPlot"]),
-			r#"{"type":"object","required":["line","x"],"properties":{"line":{"type":"string","description":"A line's label."},"x":{"type":"number","description":"The x the guess asks about."},"slider":{"type":"number","description":"The slider value; start if left out."}},"description":"For the plot in this turn: the right option must name this line's value there."}"#
-		);
+		assert_eq!(study["properties"].as_obj().unwrap().keys().rev().take(2).map(String::as_str).collect::<Vec<_>>(), ["keep", "standalone"]);
 		assert_eq!(stringify(&study["properties"]["standalone"]), r#"{"type":"boolean","description":"True when it makes sense weeks later with no lesson around it."}"#);
 		assert_eq!(study["properties"]["keep"]["required"], json!(["text"]));
 		assert_eq!(study["properties"]["keep"]["properties"].as_obj().unwrap().keys().map(String::as_str).collect::<Vec<_>>(), ["text", "source", "fits", "stops", "phrase"]);

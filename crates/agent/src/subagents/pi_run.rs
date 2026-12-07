@@ -109,7 +109,7 @@ fn prompt_parts(prompt: &Json) -> Vec<Part> {
 
 /// Runs `tools` under `opts` on `agent` to the end: the agent's last text.
 pub async fn run_subagent(agent: &dyn JobAgent, tools: Vec<Arc<dyn Tool>>, opts: SubagentRunOptions) -> Result<Finished, RunError> {
-	let host = ToolHost::new(tools, None, Default::default());
+	let host = ToolHost::new(tools, Default::default());
 	let mut job = OneOff::new(opts.system_prompt, prompt_parts(&opts.prompt), host, opts.max_calls, opts.abort_signal.unwrap_or_default());
 	job.cwd = opts.cwd;
 	job.on_tool_start = opts.on_tool_start;

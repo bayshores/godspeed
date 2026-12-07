@@ -12,7 +12,6 @@ use gs_core::session::question_core::{
 	study_quiz_input_object, without_broken_keep,
 };
 use gs_engine::turn::tool_execute::{invalid_input_result, question_result};
-use gs_engine::turn::validate::validate_tool_arguments;
 use gs_json::{Json, json, stringify_pretty};
 use parking_lot::Mutex;
 
@@ -80,7 +79,7 @@ fn quiz_example_body() -> Vec<(&'static str, Json)> {
 fn quiz_description(name: &str, with_node: bool) -> String {
 	let mut text = "Ask one GRADED multiple-choice question with a known correct answer, instantly graded. Options-only (single or multi-select) plus automatic 'I don't know' and optional learner thinking. ".to_owned();
 	if with_node {
-		text.push_str("Declare `type` and `nodeId` (validated against the plan map; off-map checks use ask_user_question). ");
+		text.push_str("Declare `type` and `nodeId` (validated against the plan map; when no node fits directly, use the nearest node). ");
 	}
 	text.push_str(&format!("ONE question per turn: call {name} once, then end your turn."));
 	// The teach example leads with the required pair models drop most; the probe one carries none.
@@ -96,7 +95,7 @@ fn quiz_description(name: &str, with_node: bool) -> String {
 	text.push_str(&stringify_pretty(&Json::Obj(example), "  "));
 	text.push_str("\n```");
 	if with_node {
-		text.push_str(" Copy an exact nodeId from this session's plan_init.");
+		text.push_str(" Copy an exact nodeId from the plan map ([Study plan] or plan_init).");
 	}
 	text
 }
@@ -127,14 +126,10 @@ pub(crate) fn write_code_tool() -> FnTool {
 	FnTool::immediate("write_code", description, write_code_input_schema(), |args| verdict("write_code", &write_code_input_problems(&args))).sequential()
 }
 
-/// The plan's node ids in a chat record.
-pub(crate) fn node_ids_in(record: Option<&Json>) -> Vec<String> {
-	record.iter().flat_map(|r| r["tree"]["nodes"].items().iter()).filter_map(|n| n["id"].as_str().map(str::to_owned)).collect()
-}
-
 /// The plan's node ids, read from the live chat record so mid-turn rewrites count.
 pub(crate) fn plan_node_ids(ctx: &PlanContext) -> Vec<String> {
-	node_ids_in(ctx.chat_store.get_chat(&ctx.chat_id).as_ref())
+	let Some(record) = ctx.chat_store.get_chat(&ctx.chat_id) else { return Vec::new() };
+	record["tree"]["nodes"].items().iter().filter_map(|n| n["id"].as_str().map(str::to_owned)).collect()
 }
 
 /// The refusal for a nodeId that is in none of the plan's `known` ids.
@@ -176,8 +171,8 @@ impl PlanOrder {
 
 /// A question's authoring problems with its plan-node check, then in Study, once nothing else is
 /// wrong, its plan-order check.
-fn with_plan_checks(problems: Vec<String>, known: &[String], args: &Json, order: Option<&PlanOrder>) -> Vec<String> {
-	let mut problems = with_node_check(problems, known, args);
+fn with_plan_checks(mut problems: Vec<String>, known: &[String], args: &Json, order: Option<&PlanOrder>) -> Vec<String> {
+	problems.extend(node_id_problem(known, args["nodeId"].str_or_empty()));
 	if let Some(order) = order.filter(|_| problems.is_empty()) {
 		problems.extend(order.refusal(args["nodeId"].str_or_empty()));
 	}
@@ -190,7 +185,7 @@ pub(crate) fn teach_quiz_tool(ctx: &PlanContext) -> FnTool {
 }
 
 /// The Study quiz: the teach quiz whose schema adds `standalone`, which marks a quiz godspeed may
-/// ask again weeks later, `onPlot` and `keep`, with the plan-order check.
+/// ask again weeks later, and `keep`, with the plan-order check.
 pub(crate) fn study_quiz_tool(ctx: &PlanContext, order: &Arc<PlanOrder>) -> FnTool {
 	node_quiz_tool(ctx, study_quiz_input_object(), Some(order.clone())).prepared(prepare_study_quiz)
 }
@@ -199,26 +194,6 @@ pub(crate) fn study_quiz_tool(ctx: &PlanContext, order: &Arc<PlanOrder>) -> FnTo
 /// quiz is never refused for it; then `options` sent as a string, then any field sent JSON-encoded.
 fn prepare_study_quiz(args: Json) -> Result<Json, String> {
 	Ok(heal_encoded_arguments(&prepare_question_arguments(without_broken_keep(args))?, &study_quiz_input_object()))
-}
-
-/// A Study quiz call as its tool takes it: the arguments after its preparation (and validation,
-/// when they pass it), and whether they pass every check. The lesson-parts hook reads a plot's
-/// guess this way.
-pub(crate) fn study_quiz_call(known: &[String], sent: &Json) -> (Json, bool) {
-	let Ok(prepared) = prepare_study_quiz(sent.clone()) else { return (sent.clone(), false) };
-	match validate_tool_arguments("quiz", &study_quiz_input_object(), &prepared) {
-		Ok(args) => {
-			let passes = with_node_check(quiz_input_problems(&args), known, &args).is_empty();
-			(args, passes)
-		}
-		Err(_) => (prepared, false),
-	}
-}
-
-/// A question's authoring problems with its plan-node check added.
-fn with_node_check(mut problems: Vec<String>, known: &[String], args: &Json) -> Vec<String> {
-	problems.extend(node_id_problem(known, args["nodeId"].str_or_empty()));
-	problems
 }
 
 fn node_quiz_tool(ctx: &PlanContext, schema: Json, order: Option<Arc<PlanOrder>>) -> FnTool {

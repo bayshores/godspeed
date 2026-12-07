@@ -25,6 +25,7 @@ const GONE: { words: RegExp; say: string }[] = [
 	{ words: /\bnpm run (?:layout|lint|dev|build|desktop:\w+)\b/, say: "a command that exists (the old app's npm commands are deleted)" },
 	{ words: /\b(?:GET|POST|PUT|PATCH|DELETE) \/api\//, say: "the service function (the app calls the services directly; no route exists)" },
 	{ words: /\bIntel (?:chip|Macs?(?! OS X))\b|\bmac-intel\b|\bmacos-\d+-intel\b|darwin-x86_64|x86_64-apple-darwin|\bosx-x64\b|\bmac-x64\b/i, say: "nothing (godspeed has no Intel Mac build)" },
+	{ words: /\b(?:no_plot_yet|plot_tool|plot_expr|lesson_parts|07\.3-plots|onPlot|on_plot|BeforeToolCall|BeforeToolCallFn|PartsVerdict|reply_parts_problems|CurveTable|curve_refusal|study_call_check|study_quiz_call)\b/i, say: "visual or demo (Study's plot tool and pair-holding hook are deleted)" },
 ];
 
 /** The lines of `text` that name a removed thing, each as "<line number>: say <what>". */
@@ -58,6 +59,23 @@ describe("a removed thing", () => {
 			'const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)";',
 			"- os: macos-26-intel",
 			'archive: "pdfium-mac-x64.tgz",',
+			"// Check NO_PLOT_YET before sending.",
+			"let no_plot_yet = true;",
+			"const name = PLOT_TOOL;",
+			"Use plot_expr to parse the curve.",
+			"See agent::tools::lesson_parts.",
+			"See docs/architecture/07.3-plots for details.",
+			"Set onPlot on the quiz.",
+			"Set on_plot on the quiz.",
+			"Register a BeforeToolCall hook.",
+			"Accept a BeforeToolCallFn callback.",
+			"Match on PartsVerdict.",
+			"Call reply_parts_problems on the reply.",
+			"Return Nudge::CurveTable.",
+			"Format with curve_refusal.",
+			"Wire study_call_check into setup.",
+			"Dispatch through study_quiz_call.",
+			"Draw a figure with visual or mention a plot in prose.",
 		];
 		assert.deepEqual(goneIn(lines.join("\n")), [
 			`1: say ${GONE[0]!.say}`,
@@ -71,6 +89,22 @@ describe("a removed thing", () => {
 			`12: say ${GONE[7]!.say}`,
 			`14: say ${GONE[7]!.say}`,
 			`15: say ${GONE[7]!.say}`,
+			`16: say ${GONE[8]!.say}`,
+			`17: say ${GONE[8]!.say}`,
+			`18: say ${GONE[8]!.say}`,
+			`19: say ${GONE[8]!.say}`,
+			`20: say ${GONE[8]!.say}`,
+			`21: say ${GONE[8]!.say}`,
+			`22: say ${GONE[8]!.say}`,
+			`23: say ${GONE[8]!.say}`,
+			`24: say ${GONE[8]!.say}`,
+			`25: say ${GONE[8]!.say}`,
+			`26: say ${GONE[8]!.say}`,
+			`27: say ${GONE[8]!.say}`,
+			`28: say ${GONE[8]!.say}`,
+			`29: say ${GONE[8]!.say}`,
+			`30: say ${GONE[8]!.say}`,
+			`31: say ${GONE[8]!.say}`,
 		]);
 	});
 });

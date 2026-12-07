@@ -248,7 +248,7 @@ pub fn study_context_text(topics: &[Json]) -> String {
 /// he stands on each.
 pub fn no_topics_text(subject: &str, nearest: &[Json]) -> String {
 	let mut text = format!(
-		"[Study plan] \u{2014} no space topics for this: {subject}. You write the plan. `search_graph` if you have it: what their files and lessons cover; `asked: never` = not held, check before building on it. Call `plan_init` silently before writing any prose (emit zero preamble text before or about tool calls or plan creation — never say \"Setting up the plan map...\" or announce the plan), then begin directly with the first node's lesson content. \
+		"[Study plan] \u{2014} no space topics for this: {subject}. You write the plan. Write 1 to 2 opening sentences to the learner first before any tool call (emit zero narration about tool calls or plan creation: never say \"Setting up the plan map...\" or announce the plan). Then use `search_graph` if you have it and need what their files and lessons cover (a fact with `asked: never` is not held, so ask a question on it before building on it), and call `plan_init` silently in that same reply to start the first node. \
 		Map from what they hold to their goal, max 8 nodes, `-->` = must come first. Every node untested, no material named. \
 		Answers show map wrong, or they ask to change it: `plan_init` again, same slugs for nodes already worked on."
 	);
@@ -355,10 +355,11 @@ mod tests {
 		let text = no_topics_text("Bayes' rule", &[]);
 		assert!(text.starts_with("[Study plan] \u{2014} no space topics for this: Bayes' rule. You write the plan."), "{text}");
 		assert!(
-			text.contains("`asked: never` = not held")
-				&& text.contains("Call `plan_init` silently before writing any prose")
-				&& text.contains("emit zero preamble text before or about tool calls or plan creation")
-				&& text.contains("begin directly with the first node's lesson content")
+			text.contains("Write 1 to 2 opening sentences to the learner first before any tool call")
+				&& text.contains("emit zero narration about tool calls or plan creation")
+				&& text.contains("a fact with `asked: never` is not held, so ask a question on it before building on it")
+				&& text.contains("call `plan_init` silently in that same reply to start the first node")
+				&& !text.contains("before writing any prose")
 				&& text.contains("max 8 nodes")
 				&& text.ends_with("same slugs for nodes already worked on."),
 			"{text}"

@@ -26,7 +26,7 @@ Older `teach` and `practice` lessons on disk keep working with their own agents.
 
 A typed subject (also the Ask page chat's `start_lesson`) or a deadline with no space topics for it starts differently:
 
-1. The `study-context` marker holds the no-topics note (`no_topics_text`) instead of a topic list. It tells the agent to look up what the files and lessons cover with `search_graph`, where a fact with `asked: never` is not held, then write a plan of at most 8 nodes with `plan_init` in its first reply and start the first node. For a typed subject in a space with no picked facts, the note ends with the nearest space topics and where the learner stands on each (`LessonStart::typed`, `nearest_topics_for`): the topics of the best 8 fact-search hits for the subject, 3 at most. A deadline with no topics gets no such lines. When the search cannot run, the lesson starts without them and the error is logged.
+1. The `study-context` marker holds the no-topics note (`no_topics_text`) instead of a topic list. It tells the agent to write 1 to 2 opening sentences to the learner first before any tool call, then use `search_graph` if needed (where a fact with `asked: never` is not held), call `plan_init` silently with a plan of at most 8 nodes in that same reply, and start the first node. For a typed subject in a space with no picked facts, the note ends with the nearest space topics and where the learner stands on each (`LessonStart::typed`, `nearest_topics_for`): the topics of the best 8 fact-search hits for the subject, 3 at most. A deadline with no topics gets no such lines. When the search cannot run, the lesson starts without them and the error is logged.
 2. The app saves no tree, so the plan row stays hidden until that `plan_init` call.
 3. The agent calls `plan_init` again, with the same slugs for nodes already worked on, when answers show the map is wrong or the learner asks for a change.
 4. The note tells the agent to leave `review` out of `topic_done`, since questions from earlier come only from space topics.
@@ -59,7 +59,6 @@ The teacher's prompt and tools, without the planning part (`teacher/10-planning.
 
 - `problem` and `conclude` (`agent::tools::practice`; `problem` carries topic's `nodeId`)
 - `topic_done`, taken for any finished topic whose `topic_done` is not stored, so one the agent left out can still come later (a topic is finished while its own newest graded event finished it: a conclude with its topic stop or a right quiz tagged with it, `core::study::topic_end::finished_topics`); refused with none waiting ("No topic is finished since the last topic_done: ...")
-- `plot`, in multiple-choice lessons
 - practice hint rules (`prompts/practice/20-hints.md`) and `prompts/study/`
 
 Topics go in plan order. A `quiz`, `explain` or `problem` that is the first call on its node is refused when an earlier node in learning order (`ordered_plan_ids`: prerequisites first, then authored order) has no tagged call in the lesson (`skipped_node`, `core::session::plan_step_bar`; a shown opener's question counts). The refusal reads `nodeId "<this>": "<earlier>" comes first and nothing in this lesson asked it. Ask it first. His answers in this lesson justify skipping it: send the same call again.` It is sent once a node: the turn's question and problem share one check (`PlanOrder`, `agent::tools::questions`), so the same call sent again goes through, and once a call on that node is in the record it never blocks again.
@@ -88,8 +87,6 @@ An answer is a UI-only `review` marker: `{of: {chatId, messageId, toolCallId}, n
 
 Ask Teacher on one sends `text` with `about: {reviewOf: {chatId, toolCallId}, picked?: [label]}`. A note before the message carries the question, options, pick and explanation, and the question stays open. While the teacher's own question waits behind it, the message is written as a side question.
 
-Plots are in [7.3](07.3-plots.md).
-
 ### Kept sentences
 
 A multiple-choice Study `quiz` may carry `keep: {text (160), source?, fits? (120), stops? (120, required with fits), phrase? (60)}`: one sentence the learner keeps on a right answer, with optional analogy lines and a memory phrase. A keep never refuses its quiz: a keep that breaks the rules is left out of what the checks read, and the stored call keeps it as sent.
@@ -97,8 +94,8 @@ A multiple-choice Study `quiz` may carry `keep: {text (160), source?, fits? (120
 When a Study turn is saved (`save_turn`), each new keep gets a UI-only `keep-check` marker from `core::study::kept::keep_verdicts`: `{quizCallId, keep: "shown" | "dropped", fits, phrase, source?: "ok" | "dropped", sourceMark?, note?}`. A keep is not shown when:
 
 - its quiz is a prediction, or its fields break rules
-- its reply carries a plot or another keep it stores
-- topic's previous reply carries a plot or a kept sentence learner saw
+- its reply carries another keep it stores
+- topic's previous reply carries a kept sentence learner saw
 - topic already kept 2 learner answered right
 
 Analogy lines show on one keep per topic. A keep's `source` must be one mark pointing at a passage, checked like a reply's marks. `note` reaches the teacher in the hidden note after the learner's answer to that quiz.

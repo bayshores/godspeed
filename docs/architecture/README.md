@@ -26,7 +26,6 @@ Read only the files your task touches. A "§N" in any doc is the file that start
 | [07-study-sessions.md](07-study-sessions.md) | You change how a lesson starts, runs or ends, kept sentences or the chain table. |
 | [07.1-while-the-teacher-works.md](07.1-while-the-teacher-works.md) | You change what the lesson shows while the teacher works or how its reply lands. |
 | [07.2-lessons-on-files-and-homework.md](07.2-lessons-on-files-and-homework.md) | You change a lesson on files, the Document panel or homework sessions. |
-| [07.3-plots.md](07.3-plots.md) | You change the plot the teacher draws in a multiple-choice lesson. |
 | [08-process-boundaries.md](08-process-boundaries.md) | You need the app's process, its single-instance and data lock, and its web views before reading 8.1 to 8.2. |
 | [08.1-the-outside-agent-boundary.md](08.1-the-outside-agent-boundary.md) | You change how godspeed runs the agent, the agent's status, or its setup card. |
 | [08.1.1-the-godspeed-folder.md](08.1.1-the-godspeed-folder.md) | You change the godspeed folder, the spaces folder or the agent start script. |

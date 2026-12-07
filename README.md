@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/lesson.gif" alt="One topic of a godspeed lesson: a deadline is picked on Home, the teacher reads the lecture notes, quotes them and draws a plot, a guess on the plot is checked, a question is answered right, and the lesson stops at the end of the topic and goes back to Home" width="1000">
+  <img src="docs/assets/lesson.gif" alt="One topic of a godspeed lesson: a deadline is picked on Home, the teacher reads and quotes the lecture notes, checks a prediction and a follow-up question, and the lesson stops at the end of the topic and goes back to Home" width="1000">
 </p>
 
 <p align="center"><sub>A made-up machine learning class. The teacher's replies are scripted here, a real agent is a bit slower.</sub></p>

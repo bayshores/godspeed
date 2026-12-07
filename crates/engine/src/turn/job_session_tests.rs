@@ -41,7 +41,7 @@ impl Tool for JobTool {
 
 fn host() -> ToolHost {
 	let tool = |name| -> Arc<dyn Tool> { Arc::new(JobTool { name, schema: json!({ "type": "object", "properties": {} }) }) };
-	ToolHost::new(vec![tool("note"), tool("submit"), tool("wait")], None, HashSet::new())
+	ToolHost::new(vec![tool("note"), tool("submit"), tool("wait")], HashSet::new())
 }
 
 fn job(max_calls: usize) -> OneOff {

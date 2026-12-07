@@ -15,7 +15,7 @@ use gs_json::{Json, json};
 use gs_runtime::{Ask, End, Part, Runtime, Session, SessionEvent, SessionSpec, ToolCall, ToolReply, Usage, Verdict};
 
 use super::abort::Abort;
-use super::tool_host::{Reply, ToolHost};
+use super::tool_host::ToolHost;
 
 /// How long the agent may say nothing before the job fails.
 const IDLE_MS: i64 = 10 * 60_000;
@@ -238,7 +238,7 @@ impl Run {
 		}
 		let block = json!({ "type": "toolCall", "id": call.id, "name": call.name, "arguments": call.args });
 		let abort = self.job.abort.clone();
-		let out = unless_aborted(&abort, session, self.job.host.call(&block, Reply { before: &[], message: &Json::Null }, &abort)).await?;
+		let out = unless_aborted(&abort, session, self.job.host.call(&block, &abort)).await?;
 		Ok(out.agent_reply())
 	}
 }

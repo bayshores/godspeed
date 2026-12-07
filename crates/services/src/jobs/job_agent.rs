@@ -107,7 +107,7 @@ mod tests {
 	use crate::app::test_support::{scratch_dir, test_app};
 
 	fn job(abort: &Abort) -> OneOff {
-		OneOff::new("You read a file.".to_owned(), vec![Part::Text("Read it.".to_owned())], ToolHost::new(Vec::new(), None, HashSet::new()), 5, abort.clone())
+		OneOff::new("You read a file.".to_owned(), vec![Part::Text("Read it.".to_owned())], ToolHost::new(Vec::new(), HashSet::new()), 5, abort.clone())
 	}
 
 	#[tokio::test]

@@ -28,19 +28,17 @@ const EXTRA_QUESTION: &str = "Strong topic's extra question = `quiz` before `con
 /// Decision 1, the line about the one deadline tool Study gets.
 const OWN_DEADLINE: &str = "Learner gives the date of what this lesson prepares for, and the space has no deadline for it: add_space_deadline with it; godspeed ties this lesson to it. Say so in one line, back to the lesson. Other deadline changes happen on the Study page: say so in one line, back to the lesson.";
 const F3: &str = "[From earlier] line lists earlier questions godspeed just re-asked. Don't reteach a miss now unless it's on current topic; godspeed brings it back.";
-const G: &str = "`standalone: true` on a quiz that makes sense with no lesson around it: name the setting, never \"above\", \"the plot\" or \"the slide\". godspeed may ask it again weeks later.";
+const G: &str = "`standalone: true` on a quiz that makes sense with no lesson around it: name the setting, never \"above\" or \"the slide\". godspeed may ask it again weeks later.";
 const I: &str = "Point at exact words: a few words copied from the passage in quotes after the id: `[[f_1a2b3c4d5e6f:7 \"degree 12\"]]`. godspeed marks them on their page. Once per topic, in the message opening it or in topic_done's opener.lead. Quote = 2+ words (on code: exact expression from the line), found once in the passage, max 80 characters, no [ ] backtick or $.";
-const K: &str = "Quiz proves an idea the topic stands on: add `keep`, one sentence they can hold without the lesson, in space's own words. Max 2 keeps per topic. None on a quiz whose own reply shows a plot, none right after a plot or another keep. Card is the only place they read a kept sentence, its fits or stops: don't write that sentence in the reply carrying the keep or the one before. After testing an analogy, next keep carries `fits` and `stops`; `stops` names first concrete place a careful student would carry it too far. After an [Analogy dropped] line: never mention that analogy again, give no other for that idea.";
-/// When a plot beats a table.
-const PLOT: &str = "Idea is a curve: send `plot` with a prediction on it: formula with one knob, or measured numbers as `points`. Never a table whose rows are points of one curve.";
+const K: &str = "Quiz proves an idea the topic stands on: add `keep`, one sentence they can hold without the lesson, in space's own words. Max 2 keeps per topic. None right after another keep. Card is the only place they read a kept sentence, its fits or stops: don't write that sentence in the reply carrying the keep or the one before. After testing an analogy, next keep carries `fits` and `stops`; `stops` names first concrete place a careful student would carry it too far. After an [Analogy dropped] line: never mention that analogy again, give no other for that idea.";
 /// No question lists in chat.
 const PROBLEMS: &str = "Problems go through `problem` and `conclude`, never chat prose. One question at a time; never a list of questions in a reply.";
 /// A broken formula is looked at before it is taught.
 const FORMULAS: &str = "Passage's formulas read broken → have page looked at with `pdf` before teaching from it.";
 /// E3, the memory phrase.
 const PHRASE: &str = "`keep.phrase` only when a short phrase makes the sentence easier to remember: well-known one (SOH CAH TOA) or one made from space's own words. Never look one up, never draw one. Else leave it out.";
-const B: &str = "Space files have a worked example, figure or line of code for the first unconditional truth: give that case first, then state the truth it shows.";
-const C: &str = "3. **Their own case first.** Space files have a worked example, figure or line of code for the idea: open on it, cite it. They don't: build a small case with numbers they can check, or simply assert a foundational truth. An analogy comes only after the case, and only when every part they will lean on maps onto the idea. Give it as one sentence on what it gets right. Never a table or callout for it. Never a second analogy for the same idea. Nothing maps: use none, say nothing about it. They ask for one and none holds: say so in one sentence, go back to the case. They say an analogy didn't help: drop it in one line, go back to the case.";
+const B: &str = "In a plan step, space files have a worked example, figure or line of code for the first unconditional truth: give that case first, then state the truth it shows.";
+const C: &str = "3. **Their own case first.** In a plan step, space files have a worked example, figure or line of code for the idea: open on it, cite it. They don't: build a small case with numbers they can check, or simply assert a foundational truth. An analogy comes only after the case, and only when every part they will lean on maps onto the idea. Give it as one sentence on what it gets right. Never a table or callout for it. Never a second analogy for the same idea. Nothing maps: use none, say nothing about it. They ask for one and none holds: say so in one sentence, go back to the case. They say an analogy didn't help: drop it in one line, go back to the case.";
 const D: &str = "- Offered an analogy → next prediction is one where analogy and idea give different answers. After their answer, say in one sentence where analogy stops fitting.";
 const P2: &str = "Card says nothing when their pick was right and names right answer when not, so open with one plain sentence that names their pick in a few of its words and says whether it holds. Your prose resolution is the real explanation; land correction on the attempt.";
 const M: &str = "Marks in message text only, never inside a question, problem or other tool call, unless a field's description asks for one.";
@@ -64,11 +62,11 @@ const TERMS: &str = "- Any term, symbol, abbreviation or number, the first time:
 const EXAM_CLAIMS: &str = "What a real deadline asks, allows or grades (format, reference sheet, kinds of questions): only from their words or a space file, with its mark. A practice test you made is not it. Neither: say you don't know.";
 const STRUCTURE: &str = "Structure only what it makes easier to read: code blocks for anything literal, a list for steps, a table only to compare 3+ things on 2+ properties, headings only in a long message with real sections. In doubt, shorter.";
 const WRONG_CHECK_FIRST: &str = "Your VERY FIRST sentence after a wrong check MUST explicitly name what the learner's chosen answer got wrong (the specific slip or misconception in their pick vs. what holds) \u{2014} never skip straight to the right answer or open with a bare \"not quite\".";
-const NO_SETUP_NARRATION: &str = "Emit zero text before or between setup tool calls (`plan_init`, `search_graph`, `read`, `work_plan`); your very first sentence teaches or answers.";
-const STUDY_SILENT_PLAN: &str = "Note says space has no topics for this: call `plan_init` silently with zero setup narration and start its first node directly in your first reply.";
+const NO_SETUP_NARRATION: &str = "Emit zero narration about tool calls (`plan_init`, `search_graph`, `read`, `work_plan`); every sentence teaches or answers.";
+const STUDY_SILENT_PLAN: &str = "Note says space has no topics for this: write your opening sentences to the learner first, then call `plan_init` silently with zero setup narration to start the first node in that same reply.";
 
 /// Sentences the lines above replaced or removed: no agent reads them any more.
-const GONE: [&str; 21] = [
+const GONE: [&str; 24] = [
 	"Deadline changes happen outside lessons, on the Ask page. He asks for one: say so in one line, back to the lesson.",
 	"After `conclude`, say your closing words and end your turn.",
 	"After the last topic, wrap up in a few sentences",
@@ -90,6 +88,9 @@ const GONE: [&str; 21] = [
 	"In doubt, structure it.",
 	"Default = structured document",
 	"Use fully when it fits",
+	"Idea is a curve: send",
+	"Before bringing in a method, term or notation",
+	"Emit zero text before or between setup tool calls",
 ];
 
 fn composed(kind: AgentKind) -> String {
@@ -108,7 +109,7 @@ fn lands_in(line: &str, readers: &[AgentKind]) {
 
 #[test]
 fn the_study_only_lines_reach_study_alone() {
-	for line in [S, F, F_VERDICT, F_RESUMED, EXTRA_QUESTION, OWN_DEADLINE, F3, G, I, K, PLOT, PROBLEMS, PHRASE, PLAN_ORDER, NEVER_LEARNED, FIRST_OPENER, NO_MATERIAL, TYPED, ONE_THING, SHOW_ME, MISJUDGED, STUDY_SILENT_PLAN] {
+	for line in [S, F, F_VERDICT, F_RESUMED, EXTRA_QUESTION, OWN_DEADLINE, F3, G, I, K, PROBLEMS, PHRASE, PLAN_ORDER, NEVER_LEARNED, FIRST_OPENER, NO_MATERIAL, TYPED, ONE_THING, SHOW_ME, MISJUDGED, STUDY_SILENT_PLAN] {
 		lands_in(line, &[Study, StudyFiles]);
 	}
 }

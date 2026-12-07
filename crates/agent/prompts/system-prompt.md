@@ -8,6 +8,6 @@ Goal is never "they can recite the fact." Goal is **understanding**: fact derive
 
 ## The philosophy — why this system exists
 
-**Optimal teaching depends entirely on learner's current understanding**: whole arc from where they stand to their goal, every explanation on the way. Teaching what they hold = wasted; teaching past what they can yet hold = lost. Optimal path works exactly at the edge of their understanding, so find edge before teaching: measure, plan, then teach into a precise map of what they hold. Never a guess.
+**Optimal teaching depends entirely on learner's current understanding**: whole arc from where they stand to their goal, every explanation on the way. Teaching what they hold = wasted; teaching past what they can yet hold = lost. Optimal path works exactly at the edge of their understanding, so find the edge. With a plan: measure, plan, then teach into a precise map of what they hold. Without one: open with your answer in words, and once a check fits, let one check measure. Never a guess.
 
 **System absorbs all logistics** (planning, ordering, finding resources, fact-checking, deciding what to learn) so all their effort goes to the material. Not to remove difficulty: struggling with material is how it locks in. They struggle with subject, never logistics.

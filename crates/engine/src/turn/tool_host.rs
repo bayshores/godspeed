@@ -1,6 +1,6 @@
-//! Running one godspeed tool call: find the tool, prepare and validate its arguments, ask the
-//! before-call hook, run it. A lesson's agent session calls its tools through a `ToolHost`, which
-//! also says whether a call ends the turn and whether it runs alone.
+//! Running one godspeed tool call: find the tool, prepare and validate its arguments, run it. A
+//! lesson's agent session calls its tools through a `ToolHost`, which also says whether a call
+//! ends the turn and whether it runs alone.
 
 use std::collections::HashSet;
 use std::panic::AssertUnwindSafe;
@@ -16,27 +16,6 @@ use super::abort::Abort;
 use super::messages::{error_tool_result, parts_of, text_block};
 use super::tool::{ExecutionMode, Tool, ToolContext};
 use super::validate::validate_tool_arguments;
-
-/// One call the `before_tool_call` hook decides on, with the whole reply it came in.
-pub struct BeforeToolCall<'a> {
-	/// The transcript before this reply.
-	pub messages: &'a [Json],
-	/// The assistant message holding every call of the reply, in any order.
-	pub message: &'a Json,
-	pub call: &'a Json,
-	/// The call's prepared and validated arguments.
-	pub args: &'a Json,
-}
-
-/// A hook run before each tool call: `Some(reason)` refuses the call with that text alone (no echo).
-pub type BeforeToolCallFn = Box<dyn Fn(&BeforeToolCall) -> Option<String> + Send + Sync>;
-
-/// The assistant message whose calls run, and the transcript before it.
-#[derive(Clone, Copy)]
-pub struct Reply<'a> {
-	pub before: &'a [Json],
-	pub message: &'a Json,
-}
 
 struct Finalized {
 	result: Json,
@@ -58,9 +37,8 @@ fn refused(message: &str) -> Finalized {
 	Finalized { result: error_tool_result(message), is_error: true, duration_ms: None }
 }
 
-/// Finds the tool, prepares and validates its arguments, then asks the
-/// `before_tool_call` hook.
-fn prepare(tools: &[Arc<dyn Tool>], hook: Option<&BeforeToolCallFn>, reply: Reply, call: &Json, abort: &Abort) -> Prepared {
+/// Finds the tool, prepares and validates its arguments.
+fn prepare(tools: &[Arc<dyn Tool>], call: &Json, abort: &Abort) -> Prepared {
 	let name = text(&call["name"]);
 	let Some(tool) = tools.iter().find(|t| t.name() == name) else {
 		return Prepared::Immediate(refused(&format!("Tool {name} not found")));
@@ -73,12 +51,7 @@ fn prepare(tools: &[Arc<dyn Tool>], hook: Option<&BeforeToolCallFn>, reply: Repl
 		Ok(validated) => validated,
 		Err(message) => return Prepared::Immediate(refused(&message)),
 	};
-	let blocked = hook.and_then(|hook| hook(&BeforeToolCall { messages: reply.before, message: reply.message, call, args: &validated }));
-	match blocked {
-		Some(reason) => Prepared::Immediate(refused(&reason)),
-		None if abort.is_aborted() => Prepared::Immediate(refused("Operation aborted")),
-		None => Prepared::Ready(tool.clone(), validated),
-	}
+	if abort.is_aborted() { Prepared::Immediate(refused("Operation aborted")) } else { Prepared::Ready(tool.clone(), validated) }
 }
 
 /// Runs a prepared call: a failed call (or a panic in the tool) becomes an error result.
@@ -101,19 +74,13 @@ async fn run(tool: &dyn Tool, call: &Json, args: Json, abort: &Abort) -> Finaliz
 	Finalized { result, is_error, duration_ms }
 }
 
-/// One call's outcome: the tool's result record (`{content, details?, isError?, terminate?,
-/// held?, releases?}`), and whether the turn ends with it.
+/// One call's outcome: the tool's result record (`{content, details?, isError?, terminate?}`),
+/// and whether the turn ends with it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HostReply {
 	pub result: Json,
 	pub is_error: bool,
 	pub ends_turn: bool,
-	/// The call waits for a later one (`held: true`): the agent reads its result, the record
-	/// leaves the call out until a later call releases it, and the turn goes on.
-	pub held: bool,
-	/// A held call that goes back into the record with this one (`releases: {toolCallId,
-	/// result?}`), with its result; none leaves it unanswered, as a question for the learner.
-	pub releases: Option<Release>,
 	/// Set for a call that ran.
 	pub duration_ms: Option<f64>,
 }
@@ -125,27 +92,18 @@ impl HostReply {
 	}
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Release {
-	pub id: String,
-	pub result: Option<Json>,
-}
-
 /// A lesson turn's tools, and the rules for its calls.
 pub struct ToolHost {
 	tools: Vec<Arc<dyn Tool>>,
-	before_tool_call: Option<BeforeToolCallFn>,
 	/// A clean result of one of these ends the turn: the learner answers it next.
 	stops: HashSet<String>,
 	/// Tools kept in the list but not allowed this turn, with what the agent reads instead.
 	refused: Vec<(String, String)>,
-	/// Tools whose calls may be held (`held: true`), so they are not shown before their result.
-	holding: HashSet<String>,
 }
 
 impl ToolHost {
-	pub fn new(tools: Vec<Arc<dyn Tool>>, before_tool_call: Option<BeforeToolCallFn>, stops: HashSet<String>) -> ToolHost {
-		ToolHost { tools, before_tool_call, stops, refused: Vec::new(), holding: HashSet::new() }
+	pub fn new(tools: Vec<Arc<dyn Tool>>, stops: HashSet<String>) -> ToolHost {
+		ToolHost { tools, stops, refused: Vec::new() }
 	}
 
 	/// These tools stay in the list, so the session's tools do not change, but their calls are
@@ -153,16 +111,6 @@ impl ToolHost {
 	pub fn refuse(mut self, names: impl IntoIterator<Item = String>, reason: &str) -> ToolHost {
 		self.refused.extend(names.into_iter().map(|name| (name, reason.to_owned())));
 		self
-	}
-
-	/// These tools' calls may be held.
-	pub fn holding(mut self, names: impl IntoIterator<Item = String>) -> ToolHost {
-		self.holding.extend(names);
-		self
-	}
-
-	pub fn may_hold(&self, name: &str) -> bool {
-		self.holding.contains(name)
 	}
 
 	/// Whether the tool's calls run alone, with no other call of the turn beside them.
@@ -179,19 +127,17 @@ impl ToolHost {
 		self.tools.iter().map(|t| ToolSpec { name: t.name().to_owned(), description: t.description().to_owned(), input_schema: t.parameters().clone() }).collect()
 	}
 
-	/// Runs `call` (a `toolCall` block) from `reply`. A question for the learner ends the turn
+	/// Runs `call` (a `toolCall` block). A question for the learner ends the turn
 	/// when it resolved cleanly; one that failed its checks does not, so the agent can try again.
-	pub async fn call(&self, call: &Json, reply: Reply<'_>, abort: &Abort) -> HostReply {
+	pub async fn call(&self, call: &Json, abort: &Abort) -> HostReply {
 		let refusal = self.refused.iter().find(|(name, _)| Some(name.as_str()) == call["name"].as_str()).map(|(_, reason)| reason);
-		let finalized = match (prepare(&self.tools, self.before_tool_call.as_ref(), reply, call, abort), refusal) {
+		let finalized = match (prepare(&self.tools, call, abort), refusal) {
 			(Prepared::Immediate(finalized), _) => finalized,
 			(Prepared::Ready(_, _), Some(reason)) => Finalized { result: json!({ "content": [text_block(reason)], "isError": true }), is_error: true, duration_ms: None },
 			(Prepared::Ready(tool, args), None) => run(tool.as_ref(), call, args, abort).await,
 		};
 		let stops = call["name"].as_str().is_some_and(|name| self.stops.contains(name)) || finalized.result["terminate"] == Json::Bool(true);
-		let held = !finalized.is_error && finalized.result["held"] == Json::Bool(true);
-		let releases = finalized.result["releases"]["toolCallId"].as_str().filter(|_| !finalized.is_error).map(|id| Release { id: id.to_owned(), result: finalized.result["releases"].get("result").cloned() });
-		HostReply { ends_turn: stops && !finalized.is_error && !held, held, releases, result: finalized.result, is_error: finalized.is_error, duration_ms: finalized.duration_ms }
+		HostReply { ends_turn: stops && !finalized.is_error, result: finalized.result, is_error: finalized.is_error, duration_ms: finalized.duration_ms }
 	}
 }
 
@@ -222,13 +168,12 @@ mod tests {
 
 	fn host() -> ToolHost {
 		let schema = json!({ "type": "object", "properties": { "question": { "type": "string" } }, "required": ["question"] });
-		ToolHost::new(vec![Arc::new(Ask(schema))], None, HashSet::from(["quiz".to_owned()]))
+		ToolHost::new(vec![Arc::new(Ask(schema))], HashSet::from(["quiz".to_owned()]))
 	}
 
 	async fn call(host: &ToolHost, args: Json) -> HostReply {
 		let call = json!({ "type": "toolCall", "id": "c1", "name": "quiz", "arguments": args });
-		let message = json!({ "role": "assistant", "content": [call.clone()] });
-		host.call(&call, Reply { before: &[], message: &message }, &Abort::new()).await
+		host.call(&call, &Abort::new()).await
 	}
 
 	#[tokio::test]

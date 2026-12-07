@@ -23,7 +23,7 @@ pub(crate) fn work_plan_tool() -> FnTool {
 			("done", json!({ "type": "integer", "minimum": 0, "description": "How many items, from the top, are finished." })),
 		],
 	);
-	let description = "Show the learner your plan for this reply while you work. Call it first when the reply needs more than one step, then call it again with the same items and a higher `done` as you finish each one. Skip it for a reply that is a single step.";
+	let description = "Show the learner your plan for this reply while you work. Call it after your opening words when the reply needs several file lookups or steps, never before your first words of a session. Call it again with the same items and a higher `done` as you finish each one. Skip it for a reply that is a single step.";
 	FnTool::server("work_plan", description, parameters, |args, _ctx| async move {
 		let items = args["items"].as_arr().map_or(0, Vec::len);
 		let done = args["done"].as_f64().unwrap_or(0.0);

@@ -1,6 +1,6 @@
 # Question principles — what a teach-phase check must be
 
-Govern `type: "check"` questions (and explain). Predictions have own doctrine (predict/check cycle file) and deliberately break first two principles: about untaught next step; guessing IS the point.
+Govern `type: "check"` questions (and explain). Predictions have their own doctrine and deliberately break first two principles: about untaught next step; guessing IS the point.
 
 Every check answers one question: did idea actually **take**, not can they read it back. Principles:
 

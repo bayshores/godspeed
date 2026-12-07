@@ -49,7 +49,7 @@ pub fn space_card_text(card: &Json) -> String {
 	if !readable.is_empty() {
 		let study = readable.iter().filter(|f| FileKind::of(f) == Some(FileKind::Study)).count();
 		lines.push(String::new());
-		lines.push(format!("Space files: {study} study material, {} space info. Find what's in them with search_space_files; read_space with files: true lists them with their paths.", readable.len() - study));
+		lines.push(format!("Space files: {study} study material, {} space info. Open them only when a question or step needs their contents: search_space_files finds passages; read_space with files: true lists them with their paths.", readable.len() - study));
 	}
 	let topics = card["topics"].as_arr().filter(|t| !t.is_empty());
 	if let Some(topics) = topics {
@@ -119,7 +119,7 @@ mod tests {
 		});
 		assert_eq!(
 			space_card_text(&card),
-			"[Space context] — this lesson belongs to one of the learner's spaces:\n\nSpace: Algebra 1\n\nAbout the space (the learner's own words):\nmy words\n\nSpace files: 1 study material, 1 space info. Find what's in them with search_space_files; read_space with files: true lists them with their paths.\n\nTopics in the space's knowledge graph (facts in each):\nSums (4), Logs (2)"
+			"[Space context] — this lesson belongs to one of the learner's spaces:\n\nSpace: Algebra 1\n\nAbout the space (the learner's own words):\nmy words\n\nSpace files: 1 study material, 1 space info. Open them only when a question or step needs their contents: search_space_files finds passages; read_space with files: true lists them with their paths.\n\nTopics in the space's knowledge graph (facts in each):\nSums (4), Logs (2)"
 		);
 		assert_eq!(
 			space_files_text(&card),

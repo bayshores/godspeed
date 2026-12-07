@@ -515,22 +515,22 @@
 				{
 					"path": "system-prompt.md",
 					"shared": true,
-					"sourceSha": "68930924d2d843a561c1b5fa3b4b66704d3283c9939f16114c939362bd47a1c4"
+					"sourceSha": "208724f152928e8cb6119475dd7303a223cc7336e272db122c30bd52524a6873"
 				},
 				{
 					"path": "teacher/05-method.md",
 					"shared": false,
-					"sourceSha": "9e601f1fbe91883f69253c664799e3f4b7191a7c2aeed94a0ebf06519a7796bb"
+					"sourceSha": "4b529d2e2fe144edb1796153ccf771ce30288cd668efe5b4b8fbaa1f601aaed6"
 				},
 				{
 					"path": "teacher/10-planning.md",
 					"shared": false,
-					"sourceSha": "5e726c58011dce6842cf5f8c9796374bc319618d79a96dc1ae75567bbf902b8e"
+					"sourceSha": "f6222f7ee31579fc48540a6e69be1418f9b8dede820f3f78a3b847ca0df6c5bc"
 				},
 				{
 					"path": "teacher/20-teaching.md",
 					"shared": false,
-					"sourceSha": "377dc7b91c24f65749cdbaac7050a04ed3876cfeef4398ca73b8c3dcf002ac3c"
+					"sourceSha": "e58ff8203ec29e39802e4690c553c3e6d1f7fed56da940e60e26e8449aff521b"
 				},
 				{
 					"path": "teacher/28-predictions.md",
@@ -540,22 +540,22 @@
 				{
 					"path": "teacher/30-question-principles.md",
 					"shared": false,
-					"sourceSha": "5292124a28a4927da5b48c9f22ecaeffe8815290473cf03778fd83704a173573"
+					"sourceSha": "cce1fb6213af2102dffef8c271dc3ede1deaf1e42b9ae0dbd1ba9bf61fc87403"
 				},
 				{
 					"path": "teacher/40-jobs.md",
 					"shared": false,
-					"sourceSha": "57cd7fec4ff836b708cf69afeb04c2501564cc99648061e03bdff242e35d7e55"
+					"sourceSha": "b4970b25aec219c179a9686cd7cf78eaa8fbf3e903710355efcda3dcece47483"
 				},
 				{
 					"path": "teacher/50-demos.md",
 					"shared": false,
-					"sourceSha": "3daa74b27a8a4477f72a58bc59c4e51fb8e6f89b4e740b9b992ad8b6afd99fad"
+					"sourceSha": "53894517e28638f3c04c8c9f6045656ec804775e3daec78832cb96a04f2c377c"
 				},
 				{
 					"path": "shared/10-voice.md",
 					"shared": true,
-					"sourceSha": "0a7241d1466c9a44aea8d1fd54d53475788b1e289a432d6356b21577b841a0a6"
+					"sourceSha": "d07bbd2e2ce2c39d0f14e832ba68cd1493158d1c4434db7676d3610e26e0ceac"
 				},
 				{
 					"path": "shared/11-learner-first.md",
@@ -565,7 +565,7 @@
 				{
 					"path": "shared/12-space-context.md",
 					"shared": true,
-					"sourceSha": "e5ebc9b17cff5803c4ae5a85c5ced448878b27c487db86a50df70217e337d9db"
+					"sourceSha": "c31d48d028d3468d264cb45f4db9df1da3c2adccd060a2aa762be0a442fcc2b0"
 				},
 				{
 					"path": "shared/13-source-marks.md",
@@ -600,12 +600,12 @@
 				{
 					"path": "shared/30-learner-files.md",
 					"shared": true,
-					"sourceSha": "65247ef8b5d8611f275e1403d706b69e4e5a26ddad2b14e657cf95b3c8cb5858"
+					"sourceSha": "6fc0d79f288823d59754696e796eea128bf8178ca490ffa6562d2f721fbec65b"
 				},
 				{
 					"path": "shared/35-work-plan.md",
 					"shared": true,
-					"sourceSha": "4bb799045ce2a32b78215a659572746f4daa661e68538f8be18e32de727115da"
+					"sourceSha": "24ed830c9f1f72a81c76358d3c2f379c1c4871e406f4a00aa8180a70ed6cc606"
 				},
 				{
 					"path": "shared/40-formatting.md",
@@ -615,7 +615,7 @@
 				{
 					"path": "prober/10-probe-doctrine.md",
 					"shared": false,
-					"sourceSha": "a35d60ce3d048c8d75a90d85bd90d3b72fbe32e2f1b12af6beb778e34d90ff2a"
+					"sourceSha": "91f16c0339df636f9a677db9302c7e62415c7921d726938ff157a1d67857dcea"
 				}
 			],
 			"supported": [

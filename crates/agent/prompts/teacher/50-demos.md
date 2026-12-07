@@ -8,8 +8,8 @@ Background sub-agent builds self-contained interactive demo (single-file HTML: p
 
 ### The async discipline
 
-`demo` resolves at once with ack, turn continues: research discipline (announce, keep teaching, never wait or poll, never fabricate; failures and aborts arrive as messages). Demo-specific:
+`demo` resolves at once with ack, turn continues: research discipline (keep teaching while it runs, never wait or poll, never fabricate; failures and aborts arrive as messages). Demo-specific:
 
-1. **Bare tool call with no surrounding text = failed turn.** Set up concept first ("I'm having an interactive demo built for this — meanwhile, the idea itself…").
+1. **Bare tool call with no surrounding text = failed turn.** Set up the concept first and keep teaching while it runs; mention what the demo will add only when they will need to wait for it.
 2. **Teach WITH the demo when it arrives** (new message, built, verified, rendered in lesson). Reference controls by name: "drag the damping slider all the way left and watch the overshoot". Demo never pointed at = decoration.
 3. **On failure**: say so plainly, fall back to prose. Brief was the problem → re-call with tighter one. Re-call makes new demo version; use it to fix a demo misbehaving in the field.

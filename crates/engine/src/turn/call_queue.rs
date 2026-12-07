@@ -64,16 +64,16 @@ mod tests {
 	#[test]
 	fn a_call_that_runs_alone_waits_for_the_earlier_ones_and_holds_back_the_later_ones() {
 		let mut queue = CallQueue::new();
-		for (call, alone) in [("search", false), ("quiz", true), ("read", false), ("plot", true)] {
+		for (call, alone) in [("search", false), ("quiz", true), ("read", false), ("topic_done", true)] {
 			queue.push(call, alone);
 		}
 		assert_eq!(started(&mut queue), ["search"]);
 		queue.done();
 		assert_eq!(started(&mut queue), ["quiz"], "read came after quiz, so it waits");
 		queue.done();
-		assert_eq!(started(&mut queue), ["read"], "plot waits for read");
+		assert_eq!(started(&mut queue), ["read"], "topic_done waits for read");
 		queue.done();
-		assert_eq!(started(&mut queue), ["plot"]);
+		assert_eq!(started(&mut queue), ["topic_done"]);
 		queue.done();
 		assert_eq!((started(&mut queue), queue.running()), (Vec::new(), 0));
 	}

@@ -44,7 +44,7 @@ pub(crate) fn talk_setup(app: &Arc<App>, agent: FolderAgent, chat_id: &str) -> L
 			.into_arc()
 		})
 		.collect();
-	LessonSetup { prompt: talk_prompt(), host: ToolHost::new(tools, None, HashSet::new()), parts: None }
+	LessonSetup { prompt: talk_prompt(), host: ToolHost::new(tools, HashSet::new()) }
 }
 
 /// The first message of a new talk session: where the learner is now, and the space the learner

@@ -21,7 +21,7 @@ use super::call_queue::CallQueue;
 use super::events::{AgentEvent, Listener};
 use super::messages::{parts_of, tool_result_message};
 use super::record::{TranscriptBuilder, wrote_anything};
-use super::tool_host::{HostReply, Reply, ToolHost};
+use super::tool_host::{HostReply, ToolHost};
 
 /// Which session a turn asks for: the lesson's own, or a new one that starts from the record.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,8 +60,6 @@ pub struct SessionTurnSpec {
 	pub open: OpenFn,
 	pub host: ToolHost,
 	pub check_text: TextCheck,
-	/// The record before the turn: the before-call hook reads it with the reply.
-	pub before: Vec<Json>,
 	/// The model record the assistant messages carry.
 	pub model: Json,
 	/// Codex folds a steer into the running turn; Claude Code gets it as the next turn.
@@ -88,7 +86,6 @@ pub struct SessionTurn {
 	open: OpenFn,
 	host: Arc<ToolHost>,
 	check_text: TextCheck,
-	before: Vec<Json>,
 	folds_steers: bool,
 	builder: Mutex<TranscriptBuilder>,
 	state: Mutex<State>,
@@ -117,11 +114,9 @@ pub fn ask_json(ask: &Ask) -> Json {
 	}
 }
 
-/// A tool call that came in, with the reply it is part of, until it starts.
+/// A tool call that came in, waiting to start.
 struct Call {
 	block: Json,
-	before: Vec<Json>,
-	message: Json,
 	answer: oneshot::Sender<ToolReply>,
 }
 
@@ -138,7 +133,6 @@ impl SessionTurn {
 			open: spec.open,
 			host: Arc::new(spec.host),
 			check_text: spec.check_text,
-			before: spec.before,
 			folds_steers: spec.folds_steers,
 			builder: Mutex::new(TranscriptBuilder::new(spec.model)),
 			state: Mutex::default(),
@@ -378,10 +372,10 @@ impl SessionTurn {
 
 	/// Starts every waiting call that may run now, each on its own task.
 	fn start_calls(self: &Arc<Self>, calls: &mut CallQueue<Call>, ran: &mpsc::UnboundedSender<Ran>) {
-		while let Some(Call { block, before, message, answer }) = calls.start() {
+		while let Some(Call { block, answer }) = calls.start() {
 			let (host, abort, ran) = (self.host.clone(), self.abort.clone(), ran.clone());
 			tasks::detach("lesson tool", async move {
-				let reply = host.call(&block, Reply { before: &before, message: &message }, &abort).await;
+				let reply = host.call(&block, &abort).await;
 				let _ = ran.send(Ran { block, reply, answer });
 			});
 		}
@@ -398,21 +392,20 @@ impl SessionTurn {
 			}
 			SessionEvent::OwnTool { name, input, done: false, .. } => self.tell_desk(DeskEvent::OwnTool { name, input }),
 			SessionEvent::OwnTool { .. } => {}
-			// The step's calls go in first, so each call's check sees the whole step.
+			// The step's calls go in first, so they share one message.
 			SessionEvent::Calls(calls) => self.build(|b, emit| {
 				for call in &calls {
-					b.tool_call(&call.id, &call.name, &call.args, self.host.may_hold(&call.name), emit);
+					b.tool_call(&call.id, &call.name, &call.args, emit);
 				}
 			}),
 			SessionEvent::ToolCall { call, reply } => {
-				let (block, message, earlier) = self.build(|b, emit| {
-					let block = b.tool_call(&call.id, &call.name, &call.args, self.host.may_hold(&call.name), emit);
+				let block = self.build(|b, emit| {
+					let block = b.tool_call(&call.id, &call.name, &call.args, emit);
 					emit(AgentEvent::ToolExecutionStart { tool_call_id: call.id.clone(), tool_name: call.name.clone(), args: call.args.clone() });
-					(block, b.reply().cloned().unwrap_or_default(), b.before_reply().to_vec())
+					block
 				});
-				let before: Vec<Json> = self.before.iter().cloned().chain(earlier).collect();
 				let alone = self.host.runs_alone(&call.name);
-				calls.push(Call { block, before, message, answer: reply }, alone);
+				calls.push(Call { block, answer: reply }, alone);
 			}
 			SessionEvent::Approval { ask, reply } => {
 				let id = ids::uuid_hex("approval", 12);
@@ -429,8 +422,7 @@ impl SessionTurn {
 		}
 	}
 
-	/// A call's result: recorded (a held call set aside instead, a call it releases put back with
-	/// its own result first), shown, and answered to the agent.
+	/// A call's result: recorded, shown, and answered to the agent.
 	fn ran(&self, ran: Ran) {
 		let Ran { block, reply, answer } = ran;
 		let id = block["id"].str_or_empty().to_owned();
@@ -442,20 +434,6 @@ impl SessionTurn {
 				is_error: reply.is_error,
 				duration_ms: reply.duration_ms,
 			});
-			if reply.held {
-				b.set_aside(&id, emit);
-				return;
-			}
-			b.decide(&id);
-			if reply.ends_turn {
-				b.decide_all();
-			}
-			if let Some(release) = &reply.releases
-				&& let Some(held) = b.release(&release.id, &id, emit)
-				&& let Some(result) = &release.result
-			{
-				b.tool_result(tool_result_message(&held, result, false, None), emit);
-			}
 			b.tool_result(tool_result_message(&block, &reply.result, reply.is_error, reply.duration_ms), emit);
 		});
 		if reply.ends_turn {

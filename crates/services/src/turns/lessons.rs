@@ -23,7 +23,6 @@ use gs_core::mocks::mock_requests::go_over_text;
 use gs_core::spaces::problem_list::{ListOwner, problems_of};
 use gs_core::study::homework::files_context_text;
 use gs_core::study::study::{FREE_TOPIC_ID, MAX_STUDY_FACTS, no_topics_text, study_context_text, study_plan_tree, study_title};
-use gs_core::study::topic_parts::NO_PLOT_YET;
 use gs_json::{Json, Obj, json};
 
 use crate::App;
@@ -148,10 +147,8 @@ pub fn create_lesson(app: &Arc<App>, input: CreateLessonInput) -> Result<Result<
 			.collect();
 		messages.push(new_graph_context_message(&start.picks, &lines));
 	}
-	// The first topic starts here, with no plot yet. With no topics the agent's plan_init writes
-	// the tree.
-	let topics = if start.topics.is_empty() { no_topics_text(&start.title, &start.nearest) } else { study_context_text(&start.topics) };
-	let plan = format!("{topics}\n\n{NO_PLOT_YET}");
+	// With no topics, the agent's plan_init writes the tree.
+	let plan = if start.topics.is_empty() { no_topics_text(&start.title, &start.nearest) } else { study_context_text(&start.topics) };
 	let context = match &start.note {
 		Some(note) => format!("{plan}\n\n{note}"),
 		None => plan,
@@ -316,7 +313,7 @@ mod tests {
 		let (lesson, title) = start(&app, &space_id, go_over("q1")).unwrap();
 		assert_eq!(title, "Go over: Count the vowels");
 		let plan = study_plan(&lesson);
-		assert!(plan.contains(&format!("\n\n{NO_PLOT_YET}\n\n[Mock question] The learner wants to go over this question from Mock 1.")), "the plot reminder, then the note: {plan}");
+		assert!(plan.contains("\n\n[Mock question] The learner wants to go over this question from Mock 1."), "the note follows the plan: {plan}");
 		assert!(plan.contains("Your grade then: right. Your feedback then:\nCorrect."));
 		assert_eq!(start(&app, &space_id, go_over("q9")).unwrap_err(), NotFound { code: "topics_not_found", error: "No such question" });
 		let (free, _) = start(&app, &space_id, go_over("q3")).unwrap();
@@ -331,7 +328,7 @@ mod tests {
 		let (typed, title) = start(&app, &space_id, LessonStart::Typed { title: "Bayes' rule".to_owned(), picks: Vec::new(), nearest: Vec::new() }).unwrap();
 		assert_eq!(title, "Bayes' rule");
 		assert!(typed["tree"].is_null(), "no tree until the agent's plan_init: {:?}", typed["tree"]);
-		assert_eq!(study_plan(&typed), format!("{}\n\n{NO_PLOT_YET}", no_topics_text("Bayes' rule", &[])));
+		assert_eq!(study_plan(&typed), no_topics_text("Bayes' rule", &[]));
 
 		let deadline_id = app.stores.spaces.get_space(&space_id).unwrap()["deadlines"][0]["id"].as_str().unwrap().to_owned();
 		let (by_deadline, title) = start(&app, &space_id, LessonStart::Deadline(deadline_id.clone())).unwrap();
@@ -353,8 +350,8 @@ mod tests {
 		let space_id = graded_mock(&app);
 		let near = gs_json::json!({ "id": "tpc_1", "name": "Processes", "material": "concept", "status": "untested", "factIds": [] });
 		let (typed, _) = start(&app, &space_id, LessonStart::Typed { title: "Fork a child".to_owned(), picks: Vec::new(), nearest: vec![near.clone()] }).unwrap();
-		assert_eq!(study_plan(&typed), format!("{}\n\n{NO_PLOT_YET}", no_topics_text("Fork a child", &[near])));
-		assert!(study_plan(&typed).contains("\n- Processes: concept, untested\n\n"), "{}", study_plan(&typed));
+		assert_eq!(study_plan(&typed), no_topics_text("Fork a child", &[near]));
+		assert!(study_plan(&typed).contains("\n- Processes: concept, untested"), "{}", study_plan(&typed));
 
 		// The test app has no search model: the search fails, and the lesson starts all the same.
 		let fact = gs_json::json!({ "id": "n_fork", "name": "fork", "statement": "fork returns twice.", "aliases": [], "createdAt": "t", "provenance": [] });
@@ -399,7 +396,7 @@ mod tests {
 		// Study takes the topic it is on, with its place and what it covers under the plan.
 		let (lesson, title) = start(&app, &space_id, LessonStart::PathTopic(ids[0].clone())).unwrap();
 		assert_eq!(title, "Study: Git");
-		assert_eq!(study_plan(&lesson), format!("{}\n\n{NO_PLOT_YET}\n\n[Path] Topic 1 of 3 on their path to backend developer. It covers: Commits and branches.", study_context_text(&[gs_json::json!({ "id": ids[0], "name": "Git", "status": "untested", "factIds": [] })])));
+		assert_eq!(study_plan(&lesson), format!("{}\n\n[Path] Topic 1 of 3 on their path to backend developer. It covers: Commits and branches.", study_context_text(&[gs_json::json!({ "id": ids[0], "name": "Git", "status": "untested", "factIds": [] })])));
 		assert_eq!(start(&app, &space_id, LessonStart::PathTopic("pth_nope".to_owned())).unwrap_err(), NotFound { code: "topics_not_found", error: "No such path topic" });
 
 		// Studied today and not strong yet: the path moves on. One right answer stays shaky until reinforced; two make it strong.

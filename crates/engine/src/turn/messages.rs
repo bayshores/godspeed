@@ -33,7 +33,7 @@ pub(crate) fn error_tool_result(text: &str) -> Json {
 
 /// pi's `toolResult` message for one finished call. `result` is the tool's result record;
 /// a missing `details` stays missing.
-pub fn tool_result_message(call: &Json, result: &Json, is_error: bool, duration_ms: Option<f64>) -> Json {
+pub(crate) fn tool_result_message(call: &Json, result: &Json, is_error: bool, duration_ms: Option<f64>) -> Json {
 	let mut m = gs_json::Obj::new();
 	m.insert("role", Role::ToolResult.as_str());
 	m.insert("toolCallId", call["id"].clone());
@@ -56,7 +56,7 @@ pub fn tool_result_message(call: &Json, result: &Json, is_error: bool, duration_
 }
 
 /// The assistant message's tool-call blocks, in order.
-pub fn tool_calls(message: &Json) -> Vec<Json> {
+pub(crate) fn tool_calls(message: &Json) -> Vec<Json> {
 	message["content"].as_arr().map_or_else(Vec::new, |blocks| blocks.iter().filter(|b| b["type"] == Json::from("toolCall")).cloned().collect())
 }
 

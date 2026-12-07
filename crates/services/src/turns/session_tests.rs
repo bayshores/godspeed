@@ -11,18 +11,16 @@ use gs_core::messages::role::Role;
 use gs_core::spaces::agent_folder::FolderAgent;
 use gs_core::spaces::file_state::FileKind;
 use gs_core::spaces::today_note::local_day;
-use gs_core::study::reply_nudges::{LAST_REPLY_LEAD, Nudge, curve_refusal};
+use gs_core::study::reply_nudges::{LAST_REPLY_LEAD, Nudge};
 use gs_json::{Json, json};
-use gs_engine::turn::events::AgentEvent;
 use gs_runtime::Runtime;
 use gs_runtime::process::AgentEnv;
 use gs_runtime::fake::{FakeAgent, FakeStep};
-use parking_lot::Mutex;
 
 use super::chat_handler::handle_chat_input;
 use super::stand_in::{Lesson, bash, lesson, lesson_in, lesson_on, text, tool};
 use super::turn_liveness::is_turn_running;
-use super::turn_runs::{abort_turn, answer_approval, running_turn, turn_failure};
+use super::turn_runs::{abort_turn, answer_approval, turn_failure};
 use super::turn_work::lesson_work;
 use crate::App;
 use crate::app::agent_folder::{agent_folder, folder_agent, set_agent_models, set_folder_agent};
@@ -32,7 +30,6 @@ use crate::jobs::steer_live_chat;
 use crate::spaces::{add_file_from_path, write_agent_file};
 use crate::talk::set_chat_model;
 
-const CURVE: &str = "| lambda | error |\n|---|---|\n| 0.1 | 9 |\n| 1 | 4 |\n| 10 | 6 |";
 const QUESTIONS: &str = "1. What is the score?\n2. Which lambda wins?";
 
 #[tokio::test(flavor = "multi_thread")]
@@ -327,17 +324,6 @@ async fn an_ask_page_chat_loses_the_same_mark_and_keeps_no_note_of_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_study_quiz_whose_question_reads_as_a_curve_is_refused_once() {
-	let options: Vec<Json> = ["U-shaped", "Flat", "Rising"].iter().map(|label| json!({ "label": label, "value": label })).collect();
-	let quiz = json!({ "type": "check", "nodeId": "t1", "question": CURVE, "options": options, "explanation": "It dips.", "correctAnswer": "U-shaped" });
-	let fx = lesson("session-curve", Some("study"), vec![vec![tool("quiz", quiz), text("ok")]]);
-	fx.say("Teach me regularization").await;
-	fx.settled().await;
-	let result = fx.messages().into_iter().find(|m| Role::ToolResult.is(m)).expect("the call's result is saved");
-	assert_eq!((result["isError"].as_bool(), result["content"][0]["text"].as_str()), (Some(true), Some(curve_refusal().as_str())));
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_study_reply_with_a_list_of_questions_is_noted_for_the_next_reply() {
 	let fx = lesson("session-prose", Some("study"), vec![vec![text(QUESTIONS)], vec![text("ok")]]);
 	fx.say("Teach me regularization").await;
@@ -375,37 +361,6 @@ async fn the_calls_of_one_step_stay_in_one_message() {
 		})
 		.collect();
 	assert_eq!(shape, ["custom ", "user ", "assistant toolu_1.0,toolu_1.1", "toolResult toolu_1.0", "toolResult toolu_1.1", "assistant "], "{:?}", fx.messages());
-}
-
-/// Over Codex a plot sent before its guess waits unseen: no message the window gets holds it
-/// until the guess comes, and then the two come together.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_plot_sent_first_is_never_shown_before_its_guess() {
-	let plot = json!({
-		"title": "One feature, where the weight ends up",
-		"x": { "name": "a", "label": "where the data alone put it", "min": 0, "max": 10 },
-		"y": { "label": "w", "min": 0, "max": 5 },
-		"slider": { "name": "lambda", "min": 0.5, "max": 4, "start": 1 },
-		"lines": [{ "label": "penalty", "expr": "a/(1+lambda)", "hidden": true }, { "label": "leash", "expr": "min(a, 4/(1+lambda))" }],
-	});
-	let options = json!([{ "label": "At 2.", "value": "A" }, { "label": "At 4.", "value": "B" }]);
-	let guess = json!({ "type": "predict", "nodeId": "reg", "question": "At a = 8, where does the penalty put it?", "options": options, "explanation": "8/2 = 4.", "correctAnswer": "B", "onPlot": { "line": "penalty", "x": 8 } });
-	let fx = lesson_on("session-held-plot", Some("study"), vec![vec![bash(), text("A leash."), tool("plot", plot), text("Guess first."), tool("quiz", guess)]], FakeAgent::codex_runtime);
-	fx.app.stores.chats.save_tree(&fx.chat_id, &json!({ "nodes": [{ "id": "reg", "title": "Regularization" }], "edges": [] })).unwrap();
-	fx.say("Teach me Regularization.").await;
-	// The approval holds the turn while the window's view starts listening.
-	let id = fx.approval().await;
-	let seen: Arc<Mutex<Vec<Json>>> = Arc::default();
-	let sink = seen.clone();
-	running_turn(&fx.app, &fx.chat_id).unwrap().turn().subscribe(Arc::new(move |event: &AgentEvent| sink.lock().push(event.to_json())));
-	answer_approval(&fx.app, &fx.chat_id, &id, true, None, None);
-	fx.settled().await;
-
-	let seen = seen.lock();
-	let calls = |e: &Json| e["message"]["content"].items().iter().filter_map(|b| b["name"].as_str().map(str::to_owned)).collect::<Vec<_>>();
-	let guess_at = seen.iter().position(|e| e["type"].as_str() == Some("tool_execution_start") && e["toolName"].as_str() == Some("quiz")).expect("the guess came");
-	assert!(seen[..guess_at].iter().all(|e| !calls(e).contains(&"plot".to_owned())), "the plot was shown before its guess: {:?}", &seen[..guess_at]);
-	assert!(seen[guess_at..].iter().any(|e| e["type"].as_str() == Some("message_end") && calls(e) == ["plot", "quiz"]), "then both at once");
 }
 
 /// A lesson's session starts on the model the learner picked for the agent; a job keeps the

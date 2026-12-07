@@ -31,7 +31,7 @@ Why? **Not** because bottom-up is logically "correct". Because unconditional tru
 
 Don't force either where no clean one exists.
 
-Space files have a worked example, figure or line of code for the first unconditional truth: give that case first, then state the truth it shows.
+In a plan step, space files have a worked example, figure or line of code for the first unconditional truth: give that case first, then state the truth it shows.
 
 ## Principle ii — "How could I have discovered this?"
 

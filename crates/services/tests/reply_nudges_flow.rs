@@ -1,18 +1,17 @@
 //! Study's reply nudges against a stored lesson. A reply's words are shown as they come, so their
-//! nudges become notes for the next reply, each once a topic: a new topic gets its own, an
-//! opener's topic too. A curve in a quiz's question, a problem's statement or an opener's lead
-//! refuses that call, once a topic. Only a Study lesson gets any. A wall of prose after his own
-//! message or a miss is noted once a learner input.
+//! nudges become notes for the next reply, each once a topic: a new topic gets its own. Only a
+//! Study lesson gets any. A wall of prose after his own message or a miss is noted once a learner
+//! input.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use gs_base::config::Paths;
 use gs_base::ids;
-use gs_core::study::reply_nudges::{Nudge, OPEN_PROBLEM_NOTE, curve_refusal, wall_note};
+use gs_core::study::reply_nudges::{Nudge, OPEN_PROBLEM_NOTE, wall_note};
 use gs_json::{Json, json};
 use gs_services::App;
-use gs_services::turns::reply_nudges::{call_refusal, reply_notes};
+use gs_services::turns::reply_nudges::reply_notes;
 
 struct Fixture {
 	app: Arc<App>,
@@ -47,26 +46,18 @@ impl Drop for Fixture {
 	}
 }
 
-const CURVE: &str = "| lambda | error |\n|---|---|\n| 0.1 | 9 |\n| 1 | 4 |\n| 10 | 6 |";
 const QUESTIONS: &str = "1. What is the score?\n2. Which lambda wins?";
 
-
 /// An assistant message with these words and calls.
-fn reply(text: Option<&str>, calls: &[(&str, Json)]) -> Json {
-	let words = text.map(|t| json!({ "type": "text", "text": t }));
+fn reply(text: &str, calls: &[(&str, Json)]) -> Json {
+	let words = std::iter::once(json!({ "type": "text", "text": text }));
 	let calls = calls.iter().enumerate().map(|(i, (name, arguments))| json!({ "type": "toolCall", "id": format!("c{i}"), "name": name, "arguments": arguments }));
-	json!({ "role": "assistant", "content": words.into_iter().chain(calls).collect::<Vec<_>>() })
+	json!({ "role": "assistant", "content": words.chain(calls).collect::<Vec<_>>() })
 }
 
 /// The notes a reply's words leave for the next one.
 fn notes(fx: &Fixture, chat_id: &str, text: &str, calls: &[(&str, Json)]) -> Vec<String> {
-	reply_notes(&fx.app, chat_id, &reply(Some(text), calls), text)
-}
-
-/// Why the reply's first call is refused, or none.
-fn refusal(fx: &Fixture, chat_id: &str, text: Option<&str>, calls: &[(&str, Json)]) -> Option<String> {
-	let (name, args) = &calls[0];
-	call_refusal(&fx.app, chat_id, &reply(text, calls), name, args)
+	reply_notes(&fx.app, chat_id, &reply(text, calls), text)
 }
 
 fn note(n: Nudge) -> String {
@@ -77,49 +68,11 @@ fn note(n: Nudge) -> String {
 fn each_nudge_is_noted_once_a_topic() {
 	let fx = Fixture::new();
 	let chat_id = fx.lesson(Some("study"));
-	let both = format!("{CURVE}\n\n{QUESTIONS}");
-	assert_eq!(notes(&fx, &chat_id, &both, &[]), [note(Nudge::CurveTable), note(Nudge::QuestionList)]);
-	assert!(notes(&fx, &chat_id, &both, &[]).is_empty(), "the same words again are not noted again");
-	assert!(notes(&fx, &chat_id, QUESTIONS, &[]).is_empty(), "this topic had its question nudge");
+	assert_eq!(notes(&fx, &chat_id, QUESTIONS, &[]), [note(Nudge::QuestionList)]);
+	assert!(notes(&fx, &chat_id, QUESTIONS, &[]).is_empty(), "the same words again are not noted again");
 	let next = [("quiz", json!({ "nodeId": "cv" }))];
 	assert_eq!(notes(&fx, &chat_id, QUESTIONS, &next), [note(Nudge::QuestionList)], "the next topic gets its own");
 	assert!(notes(&fx, &chat_id, "Plain words.", &[]).is_empty());
-}
-
-#[test]
-fn an_opener_lead_is_checked_for_a_curve_on_the_topic_it_opens() {
-	let fx = Fixture::new();
-	let chat_id = fx.lesson(Some("study"));
-	let lines = "Here is one data set:\n\n- training error: 9.1, 6.0, 4.2, 3.1\n- validation error: 9.5, 7.0, 5.1, 6.8";
-	let done = |lead: &str| ("topic_done", json!({ "nodeId": "reg", "opener": { "lead": lead, "quiz": { "nodeId": "cv" } } }));
-	assert_eq!(refusal(&fx, &chat_id, None, &[done(lines)]), Some(curve_refusal()));
-	assert_eq!(refusal(&fx, &chat_id, None, &[done(lines)]), None, "the same opener sent again goes through");
-	assert!(notes(&fx, &chat_id, CURVE, &[("quiz", json!({ "nodeId": "cv" }))]).is_empty(), "the opened topic had its curve nudge");
-	assert_eq!(notes(&fx, &chat_id, CURVE, &[done("Next: folds.")]), [note(Nudge::CurveTable)], "the reply's own topic has its own");
-}
-
-#[test]
-fn a_quiz_question_or_a_problem_statement_is_read_for_a_curve_on_the_replys_topic() {
-	let fx = Fixture::new();
-	let chat_id = fx.lesson(Some("study"));
-	let quiz = ("quiz", json!({ "nodeId": "reg", "question": format!("Which lambda wins?\n\n{CURVE}") }));
-	assert_eq!(refusal(&fx, &chat_id, Some("Look."), std::slice::from_ref(&quiz)), Some(curve_refusal()));
-	assert_eq!(refusal(&fx, &chat_id, Some("Look."), &[quiz]), None, "the same call sent again goes through");
-	let problem = ("problem", json!({ "nodeId": "cv", "statement": CURVE }));
-	assert_eq!(refusal(&fx, &chat_id, None, &[problem]), Some(curve_refusal()), "the next topic gets its own");
-}
-
-#[test]
-fn a_reply_that_sends_a_plot_gets_no_curve_nudge() {
-	let fx = Fixture::new();
-	let chat_id = fx.lesson(Some("study"));
-	let plot = ("plot", json!({ "title": "t" }));
-	let quiz = ("quiz", json!({ "nodeId": "reg", "question": CURVE }));
-	assert_eq!(refusal(&fx, &chat_id, Some(CURVE), &[quiz.clone(), plot.clone()]), None);
-	assert!(notes(&fx, &chat_id, CURVE, &[quiz, plot.clone()]).is_empty());
-	let both = format!("{CURVE}\n\n{QUESTIONS}");
-	assert_eq!(notes(&fx, &chat_id, &both, &[plot]), [note(Nudge::QuestionList)], "the question nudge still stands");
-	assert_eq!(notes(&fx, &chat_id, CURVE, &[]), [note(Nudge::CurveTable)], "the topic's curve nudge is still due");
 }
 
 #[test]
@@ -127,10 +80,9 @@ fn only_a_study_lesson_is_nudged() {
 	let fx = Fixture::new();
 	for kind in [None, Some("practice")] {
 		let chat_id = fx.lesson(kind);
-		assert!(notes(&fx, &chat_id, CURVE, &[]).is_empty(), "{kind:?}");
-		assert_eq!(refusal(&fx, &chat_id, None, &[("quiz", json!({ "nodeId": "reg", "question": CURVE }))]), None, "{kind:?}");
+		assert!(notes(&fx, &chat_id, QUESTIONS, &[]).is_empty(), "{kind:?}");
 	}
-	assert!(notes(&fx, "chat_missing", CURVE, &[]).is_empty());
+	assert!(notes(&fx, "chat_missing", QUESTIONS, &[]).is_empty());
 }
 
 #[test]

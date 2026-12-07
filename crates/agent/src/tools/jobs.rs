@@ -92,15 +92,16 @@ pub(crate) fn pdf_tool(ctx: &JobToolContext) -> FnTool {
 	job_tool(
 		ctx,
 		JobKind::Pdf,
-		"Dispatch a background sub-agent that READS a PDF on your behalf (triage, targeted extraction, visual page reading for \
-		equations and diagrams) and returns a brief with page citations. Use it when you need a PDF's CONTENT for the lesson: a space \
-		file, a page whose formulas read broken, or a PDF the learner gives you. The call is ASYNC and fire-and-forget \u{2014} it resolves immediately and your turn \
-		continues; the brief arrives later as a new message. For quick looks at plain text or image files, use the read tool \
-		directly instead of dispatching.",
+		"Dispatch a background sub-agent that READS a PDF visually on your behalf (triage, targeted extraction, equations, \
+		figures, and diagrams) and returns a brief with page citations. For space PDFs, use read_passage (by file_id and page \
+		range, or passage_id). Reserve pdf for PDFs outside the space, or specific pages whose formulas, figures, or diagrams \
+		need visual inspection. The call is ASYNC and fire-and-forget: it resolves immediately and your turn continues; the \
+		brief arrives later as a new message. For quick looks at plain text or image files, use the read tool directly instead \
+		of dispatching.",
 		object(
 			&["path", "question"],
 			vec![
-				("path", string("Path to the PDF (relative or absolute): a space file's path, or the learner's exactly as they gave it.")),
+				("path", string("Path to the PDF (relative or absolute): the learner's path as given, or a space file's full path from read_space when a specific page needs visual inspection.")),
 				(
 					"question",
 					string(

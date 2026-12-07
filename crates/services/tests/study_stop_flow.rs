@@ -1,9 +1,9 @@
 //! Places to stop, end to end against a stand-in agent (gs-runtime's FakeAgent): a Study topic
 //! ends on a conclude, the agent reads and stores the next topic's opener in the same turn, Keep
 //! going lands before or after that, the learner's answer, skip or question about the opener
-//! reaches the agent as one [Opener] line ([Resumed] first on a later day, the plot reminder after
-//! it), and a practice or homework problem of 25 active minutes ends on a problem stop. The app
-//! clock is moved, so this file's tests run one at a time and no other file shares their process.
+//! reaches the agent as one [Opener] line ([Resumed] first on a later day), and a practice or
+//! homework problem of 25 active minutes ends on a problem stop. The app clock is moved, so this
+//! file's tests run one at a time and no other file shares their process.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -15,7 +15,6 @@ use gs_core::messages::input_events::{About, ChatInput, TurnInput};
 use gs_core::messages::role::is_custom;
 use gs_core::spaces::problem_list::ListOwner;
 use gs_core::study::topic_end::{lesson_stop, shown_openers};
-use gs_core::study::topic_parts::NO_PLOT_YET;
 use gs_json::{Json, json};
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_services::App;
@@ -230,7 +229,7 @@ async fn keep_going_after_the_opener_landed_shows_it_and_his_pick_reaches_the_ag
 	fx.agent.push(vec![says("Yes: each split sees different points.")]);
 	fx.send(&chat_id, ChatInput::OpenerAnswer { topic_done_call_id: done_id, answer: Some(answer_data) }).await;
 	fx.settled(&chat_id).await;
-	assert_eq!(fx.input(&chat_id), [format!("[Opener] Cross-validation: he picked A, It can move a lot, sure 3 of 5.\n{NO_PLOT_YET}")]);
+	assert_eq!(fx.input(&chat_id), ["[Opener] Cross-validation: he picked A, It can move a lot, sure 3 of 5."]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -250,7 +249,7 @@ async fn asking_about_the_opener_keeps_it_open_and_skipping_it_says_so() {
 	fx.agent.push(vec![says("Fine, let's look at it together.")]);
 	fx.send(&chat_id, ChatInput::OpenerAnswer { topic_done_call_id: done_id, answer: None }).await;
 	fx.settled(&chat_id).await;
-	assert_eq!(fx.input(&chat_id), [format!("[Opener] Cross-validation: he skipped it.\n{NO_PLOT_YET}")]);
+	assert_eq!(fx.input(&chat_id), ["[Opener] Cross-validation: he skipped it."]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -265,7 +264,7 @@ async fn coming_back_the_next_day_tells_the_agent_he_resumed() {
 	fx.agent.push(vec![says("Let's start with the split.")]);
 	fx.send(&chat_id, ChatInput::OpenerAnswer { topic_done_call_id: done_id, answer: None }).await;
 	fx.settled(&chat_id).await;
-	assert_eq!(fx.input(&chat_id), [format!("[Resumed] He came back to this session after a stop.\n[Opener] Cross-validation: he skipped it.\n{NO_PLOT_YET}")]);
+	assert_eq!(fx.input(&chat_id), ["[Resumed] He came back to this session after a stop.\n[Opener] Cross-validation: he skipped it."]);
 }
 
 /// Five learner messages five minutes apart, each answered: with his answer next, 25 active minutes.

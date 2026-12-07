@@ -290,12 +290,11 @@ fn conclude_parameters() -> Json {
 	)
 }
 
-/// The conclude description around how the turn ends after it.
-fn conclude_description(turn_end: &str) -> String {
+/// The conclude description around what the agent does after the result.
+fn conclude_description(after_result: &str) -> String {
 	format!(
 		"Conclude the active problem: records the outcome + verdict, reveals the committed solution, and frees \
-		the learner's composer. After the result, say your closing words about the learner's work if useful, then \
-		END YOUR TURN{turn_end} The next problem waits for the learner's explicit go-ahead (a \
+		the learner's composer. {after_result} The next problem waits for the learner's explicit go-ahead (a \
 		*Next problem* message, or their own words asking for the next one). The one exception: when the learner \
 		asked for a different problem or part, that ask is the go-ahead, so pose it right after this result. \
 		Between problems, answer their questions about the concluded one. Never conclude while parts you will still \
@@ -323,14 +322,19 @@ fn gated_conclude(description: String, gate: &Arc<TurnGate>, record: PlanContext
 
 /// Practice's conclude: a problem that took long ends on a stop; the text is unchanged.
 fn conclude_tool(gate: &Arc<TurnGate>, record: PlanContext) -> FnTool {
-	gated_conclude(conclude_description(" \u{2014} no further tool calls."), gate, record, |_, messages| conclude_result(long_problem_stop(messages, clock::now_ms())))
+	gated_conclude(
+		conclude_description("After the result, say your closing words about the learner's work if useful, then END YOUR TURN \u{2014} no further tool calls."),
+		gate,
+		record,
+		|_, messages| conclude_result(long_problem_stop(messages, clock::now_ms())),
+	)
 }
 
 /// Study's conclude: one that finishes its problem's topic ends on that topic's stop and tells the
 /// agent to call topic_done; otherwise it is practice's. A listed problem solved is marked done.
 fn study_conclude_tool(gate: &Arc<TurnGate>, record: PlanContext, list: Option<Arc<dyn ProblemList>>) -> FnTool {
 	let description = conclude_description(
-		", with no further tool calls. When this conclude finishes a topic, the verdict is your closing words: write no other prose, then read what the next topic needs and call topic_done in its own reply.",
+		"Follow the tool result: if the topic continues, say your closing words if useful and end your turn; if the topic is finished, write no prose and call topic_done as the result instructs.",
 	);
 	let ended = gate.clone();
 	gated_conclude(description, gate, record, move |args, messages| {

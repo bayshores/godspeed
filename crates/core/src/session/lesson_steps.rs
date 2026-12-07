@@ -12,7 +12,6 @@ use crate::contracts::space::{base_name, extension_of, is_recording_file};
 use crate::contracts::chat::{GRADE_ANSWER_TOOL, TOPIC_DONE_TOOL};
 use crate::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL};
 use crate::records::agent_actions::LABEL_MAX;
-use super::plot::PLOT_TOOL;
 use super::question_core::QUIZ_TOOL;
 use super::tool_switches::VISUAL_TOOL;
 
@@ -36,7 +35,7 @@ pub enum StepFile {
 }
 
 /// The tools a lesson reply sends that the lesson text shows by itself.
-const QUIET_TOOLS: [&str; 23] = [
+const QUIET_TOOLS: [&str; 22] = [
 	QUIZ_TOOL,
 	"probe",
 	"ask_user_question",
@@ -48,7 +47,6 @@ const QUIET_TOOLS: [&str; 23] = [
 	PRACTICE_CONCLUDE_TOOL,
 	"part",
 	"post_problems",
-	PLOT_TOOL,
 	VISUAL_TOOL,
 	TOPIC_DONE_TOOL,
 	"plan_init",

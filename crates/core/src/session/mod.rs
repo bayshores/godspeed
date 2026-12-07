@@ -18,8 +18,6 @@ pub mod approval_card;
 pub mod practice_outcomes;
 pub mod session_markdown;
 pub mod question_core;
-pub mod plot_expr;
-pub mod plot;
 pub mod code_question;
 pub mod argument_heal;
 pub mod prices;

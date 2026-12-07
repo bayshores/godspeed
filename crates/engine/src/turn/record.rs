@@ -25,8 +25,6 @@ struct Step {
 	results: Vec<Json>,
 	/// The last text block still grows with deltas; its whole, checked text comes at its end.
 	open_text: bool,
-	/// Where its message goes in the turn's messages.
-	from: usize,
 }
 
 pub(crate) struct TranscriptBuilder {
@@ -38,22 +36,6 @@ pub(crate) struct TranscriptBuilder {
 	usage: Option<Usage>,
 	/// Markers steered in, placed at the next step's start.
 	steered: Vec<Json>,
-	/// Calls held out of the record until a later call releases them.
-	aside: Vec<Json>,
-	/// Calls that may be held, kept out of what is shown until their result says they are not.
-	undecided: Vec<String>,
-}
-
-/// `message` as the window may see it: without the calls not yet decided.
-fn shown(undecided: &[String], message: &Json) -> Json {
-	if undecided.is_empty() {
-		return message.clone();
-	}
-	let mut message = message.clone();
-	if let Some(blocks) = message.get_mut("content").and_then(Json::as_arr_mut) {
-		blocks.retain(|b| !b["id"].as_str().is_some_and(|id| undecided.iter().any(|u| u == id)));
-	}
-	message
 }
 
 /// pi's usage record: fresh input, cached reads and output; godspeed's agents bill a plan, so
@@ -72,23 +54,12 @@ pub fn usage_json(usage: Usage) -> Json {
 
 impl TranscriptBuilder {
 	pub fn new(model: Json) -> TranscriptBuilder {
-		TranscriptBuilder { model, messages: Vec::new(), step: None, usage: None, steered: Vec::new(), aside: Vec::new(), undecided: Vec::new() }
+		TranscriptBuilder { model, messages: Vec::new(), step: None, usage: None, steered: Vec::new() }
 	}
 
 	/// The turn's messages so far.
 	pub fn messages(&self) -> &[Json] {
 		&self.messages
-	}
-
-	/// The assistant message being written, if any.
-	pub fn reply(&self) -> Option<&Json> {
-		self.step.as_ref().map(|step| &step.message)
-	}
-
-	/// The turn's messages before the one being written. A later call of a step reads these, not
-	/// its own message and the results of the calls before it.
-	pub fn before_reply(&self) -> &[Json] {
-		&self.messages[..self.step.as_ref().map_or(self.messages.len(), |step| step.from)]
 	}
 
 	pub fn start(&self, emit: &mut dyn FnMut(AgentEvent)) {
@@ -118,7 +89,7 @@ impl TranscriptBuilder {
 			Some(step) => step,
 			None => {
 				self.flush_steered(emit);
-				Step { message: self.new_message(), shown: false, closed: false, ended: false, results: Vec::new(), open_text: false, from: self.messages.len() }
+				Step { message: self.new_message(), shown: false, closed: false, ended: false, results: Vec::new(), open_text: false }
 			}
 		};
 		self.step.insert(step)
@@ -135,7 +106,7 @@ impl TranscriptBuilder {
 
 	fn show(&mut self, emit: &mut dyn FnMut(AgentEvent)) {
 		let Some(step) = self.step.as_mut() else { return };
-		let message = shown(&self.undecided, &step.message);
+		let message = step.message.clone();
 		let event = if step.shown { AgentEvent::MessageUpdate(message) } else { AgentEvent::MessageStart(message) };
 		step.shown = true;
 		emit(event);
@@ -176,20 +147,16 @@ impl TranscriptBuilder {
 	}
 
 	/// A godspeed call in the reply being written, as a `toolCall` block. A call the step already
-	/// holds (its calls come first, then each runs) is not added twice. One that `may_hold` is not
-	/// shown until `decide` says it is not held. A problem or a part it opens stands before the
-	/// lesson text in reading order, so the step's text right before that call, past any
-	/// `conclude` of the problem before it, ends in a period, not a colon (`end_lead_in`).
-	pub fn tool_call(&mut self, id: &str, name: &str, args: &Json, may_hold: bool, emit: &mut dyn FnMut(AgentEvent)) -> Json {
+	/// holds (its calls come first, then each runs) is not added twice. A problem or a part it opens
+	/// stands before the lesson text in reading order, so the step's text right before that call,
+	/// past any `conclude` of the problem before it, ends in a period, not a colon (`end_lead_in`).
+	pub fn tool_call(&mut self, id: &str, name: &str, args: &Json, emit: &mut dyn FnMut(AgentEvent)) -> Json {
 		// The step may be closed already by an earlier call's result; its calls are still its own.
 		let held = self.step.as_mut().and_then(|step| Self::blocks(step).iter().find(|b| b["type"].as_str() == Some("toolCall") && b["id"].as_str() == Some(id)).cloned());
 		if let Some(block) = held {
 			return block;
 		}
 		let block = json!({ "type": "toolCall", "id": id, "name": name, "arguments": args.clone() });
-		if may_hold {
-			self.undecided.push(id.to_owned());
-		}
 		let step = self.writing(emit);
 		step.open_text = false;
 		let blocks = Self::blocks(step);
@@ -203,58 +170,6 @@ impl TranscriptBuilder {
 		blocks.push(block.clone());
 		self.show(emit);
 		block
-	}
-
-	/// A call that may be held is not: it is shown from now on.
-	pub fn decide(&mut self, id: &str) {
-		self.undecided.retain(|u| u != id);
-	}
-
-	/// The turn ends, so the calls not yet decided never run: they are shown as they are.
-	pub fn decide_all(&mut self) {
-		self.undecided.clear();
-	}
-
-	/// Takes a held call out of the reply being written. It comes back with `release`, or never.
-	pub fn set_aside(&mut self, id: &str, emit: &mut dyn FnMut(AgentEvent)) {
-		self.decide(id);
-		if let Some(Some(block)) = self.edit_reply(|blocks| blocks.iter().position(|b| b["id"].as_str() == Some(id)).map(|at| blocks.remove(at))) {
-			self.aside.push(block);
-			self.show_open(emit);
-		}
-		self.end_when_whole(emit);
-	}
-
-	/// Puts a call set aside back into the reply being written, right before its call `before`,
-	/// and returns it.
-	pub fn release(&mut self, id: &str, before: &str, emit: &mut dyn FnMut(AgentEvent)) -> Option<Json> {
-		let block = self.aside.remove(self.aside.iter().position(|b| b["id"].as_str() == Some(id))?);
-		self.edit_reply(|blocks| {
-			let at = blocks.iter().position(|b| b["id"].as_str() == Some(before)).unwrap_or(blocks.len());
-			blocks.insert(at, block.clone());
-		})?;
-		self.show_open(emit);
-		Some(block)
-	}
-
-	/// Changes the reply being written's blocks, and its copy in the turn's messages once it is
-	/// whole.
-	fn edit_reply<T>(&mut self, mut change: impl FnMut(&mut Vec<Json>) -> T) -> Option<T> {
-		let step = self.step.as_mut()?;
-		let out = change(Self::blocks(step));
-		if step.closed
-			&& let Some(blocks) = self.messages.get_mut(step.from).and_then(|m| m.get_mut("content")).and_then(Json::as_arr_mut)
-		{
-			change(blocks);
-		}
-		Some(out)
-	}
-
-	/// Shows the reply being written again, while it is still open.
-	fn show_open(&mut self, emit: &mut dyn FnMut(AgentEvent)) {
-		if self.step.as_ref().is_some_and(|step| !step.closed) {
-			self.show(emit);
-		}
 	}
 
 	pub fn usage(&mut self, usage: Usage) {
@@ -279,7 +194,7 @@ impl TranscriptBuilder {
 		}
 		step.closed = true;
 		step.open_text = false;
-		let message = shown(&self.undecided, &step.message);
+		let message = step.message.clone();
 		if !step.shown {
 			emit(AgentEvent::MessageStart(message.clone()));
 		}
@@ -305,7 +220,7 @@ impl TranscriptBuilder {
 		let Some(step) = self.step.as_mut().filter(|step| step.closed && !step.ended) else { return };
 		if tool_calls(&step.message).iter().all(|call| step.results.iter().any(|r| r["toolCallId"] == call["id"])) {
 			step.ended = true;
-			emit(AgentEvent::TurnEnd { message: shown(&self.undecided, &step.message), tool_results: step.results.clone() });
+			emit(AgentEvent::TurnEnd { message: step.message.clone(), tool_results: step.results.clone() });
 		}
 	}
 
@@ -324,14 +239,13 @@ impl TranscriptBuilder {
 		if let Some(step) = self.step.take()
 			&& !step.ended
 		{
-			emit(AgentEvent::TurnEnd { message: shown(&self.undecided, &step.message), tool_results: step.results });
+			emit(AgentEvent::TurnEnd { message: step.message, tool_results: step.results });
 		}
 	}
 
 	/// The turn ended: the reply being written ends as `end` says (a stopped one keeps what was
 	/// written), markers steered in go last, and every message of the turn goes out once more.
 	pub fn finish(&mut self, end: &End, emit: &mut dyn FnMut(AgentEvent)) {
-		self.decide_all();
 		let open = self.step.as_ref().is_some_and(|step| !step.closed);
 		let (stop, error) = match end {
 			End::Completed => ("stop", None),
@@ -374,7 +288,7 @@ mod tests {
 			b.delta("plus two", emit);
 			b.text_done("Two plus two.".to_owned(), emit);
 			b.usage(Usage { input: 100, cached: 60, output: 10 });
-			b.tool_call("c1", "quiz", &json!({ "question": "?" }), false, emit);
+			b.tool_call("c1", "quiz", &json!({ "question": "?" }), emit);
 			b.tool_result(json!({ "role": "toolResult", "toolCallId": "c1", "toolName": "quiz", "content": [], "isError": false }), emit);
 			b.delta("More.", emit);
 			b.finish(&End::Completed, emit)
@@ -405,7 +319,7 @@ mod tests {
 		builder.start(&mut emit);
 		builder.text_done("Now the same format, run in the other direction:".to_owned(), &mut emit);
 		for (id, name) in calls {
-			builder.tool_call(id, name, &json!({}), false, &mut emit);
+			builder.tool_call(id, name, &json!({}), &mut emit);
 		}
 		builder.finish(&End::Completed, &mut emit);
 		let saved = builder.messages()[0]["content"][0]["text"].str_or_empty().to_owned();
@@ -434,8 +348,8 @@ mod tests {
 		let turn_ends = || events.borrow().iter().filter(|e| e["type"].as_str() == Some("turn_end")).cloned().collect::<Vec<_>>();
 		let mut b = TranscriptBuilder::new(json!({}));
 		b.start(&mut emit);
-		b.tool_call("c1", "conclude", &json!({}), false, &mut emit);
-		b.tool_call("c2", "set_space_note", &json!({}), false, &mut emit);
+		b.tool_call("c1", "conclude", &json!({}), &mut emit);
+		b.tool_call("c2", "set_space_note", &json!({}), &mut emit);
 		b.tool_result(json!({ "role": "toolResult", "toolCallId": "c1" }), &mut emit);
 		assert!(turn_ends().is_empty(), "c2 still runs");
 		b.tool_result(json!({ "role": "toolResult", "toolCallId": "c2" }), &mut emit);
@@ -451,7 +365,7 @@ mod tests {
 	fn a_turn_ended_by_its_question_leaves_no_empty_reply_and_a_stopped_one_does() {
 		let (_, asked) = played(|b, emit| {
 			b.start(emit);
-			b.tool_call("q1", "quiz", &json!({}), false, emit);
+			b.tool_call("q1", "quiz", &json!({}), emit);
 			b.tool_result(json!({ "role": "toolResult", "toolCallId": "q1" }), emit);
 			b.finish(&End::Completed, emit)
 		});
@@ -474,7 +388,7 @@ mod tests {
 	fn a_marker_steered_in_goes_where_the_next_step_starts() {
 		let (_, messages) = played(|b, emit| {
 			b.start(emit);
-			b.tool_call("c1", "read_space", &json!({}), false, emit);
+			b.tool_call("c1", "read_space", &json!({}), emit);
 			b.steer(json!({ "id": "steer_1", "role": "user", "content": "also this" }));
 			b.tool_result(json!({ "role": "toolResult", "toolCallId": "c1" }), emit);
 			b.text_done("Done.".to_owned(), emit);
@@ -485,61 +399,19 @@ mod tests {
 	}
 
 	#[test]
-	fn the_later_calls_of_a_step_stay_in_its_message_and_read_only_what_came_before_it() {
+	fn the_later_calls_of_a_step_stay_in_its_message() {
 		let (_, messages) = played(|b, emit| {
 			b.start(emit);
 			b.text_done("Two looks.".to_owned(), emit);
-			b.tool_call("c1", "read_space", &json!({}), false, emit);
-			b.tool_call("c2", "read_space", &json!({}), false, emit);
+			b.tool_call("c1", "read_space", &json!({}), emit);
+			b.tool_call("c2", "read_space", &json!({}), emit);
 			b.tool_result(json!({ "role": "toolResult", "toolCallId": "c1" }), emit);
-			b.tool_call("c2", "read_space", &json!({}), false, emit);
-			assert!(b.before_reply().is_empty(), "c2's check reads no copy of its own step");
-			assert_eq!(b.reply().unwrap()["content"].items().len(), 3);
+			b.tool_call("c2", "read_space", &json!({}), emit);
 			b.tool_result(json!({ "role": "toolResult", "toolCallId": "c2" }), emit);
 			b.finish(&End::Completed, emit)
 		});
 		let roles: Vec<&str> = messages.iter().map(|m| m["role"].str_or_empty()).collect();
 		assert_eq!(roles, ["assistant", "toolResult", "toolResult"]);
-	}
-
-	#[test]
-	fn a_call_that_may_be_held_is_shown_only_once_decided() {
-		let mut builder = TranscriptBuilder::new(json!({}));
-		let mut shown_calls: Vec<Vec<String>> = Vec::new();
-		let mut emit = |event: AgentEvent| {
-			if let AgentEvent::MessageStart(m) | AgentEvent::MessageUpdate(m) | AgentEvent::MessageEnd(m) = event
-				&& Role::Assistant.is(&m)
-			{
-				shown_calls.push(m["content"].items().iter().filter_map(|b| b["id"].as_str().map(str::to_owned)).collect());
-			}
-		};
-		builder.start(&mut emit);
-		builder.tool_call("p1", "plot", &json!({}), true, &mut emit);
-		builder.tool_call("q1", "quiz", &json!({}), true, &mut emit);
-		builder.decide("p1");
-		builder.decide_all();
-		builder.tool_result(json!({ "role": "toolResult", "toolCallId": "p1" }), &mut emit);
-		assert_eq!(shown_calls, [Vec::<String>::new(), Vec::new(), vec!["p1".to_owned(), "q1".to_owned()]]);
-		assert_eq!(builder.messages()[0]["content"].items().len(), 2, "the record always holds both");
-	}
-
-	#[test]
-	fn a_call_set_aside_leaves_the_record_until_a_later_call_puts_it_back_before_itself() {
-		let ids = |m: &Json| m["content"].items().iter().map(|b| b["id"].as_str().or(b["text"].as_str()).unwrap_or_default().to_owned()).collect::<Vec<_>>();
-		let (_, messages) = played(|b, emit| {
-			b.start(emit);
-			b.tool_call("p1", "plot", &json!({}), false, emit);
-			b.set_aside("p1", emit);
-			assert!(b.reply().unwrap()["content"].items().is_empty(), "held out of the record");
-			b.text_done("Guess first.".to_owned(), emit);
-			b.tool_call("q1", "quiz", &json!({}), false, emit);
-			assert_eq!(b.release("p1", "q1", emit).unwrap()["id"], json!("p1"));
-			b.tool_result(json!({ "role": "toolResult", "toolCallId": "p1" }), emit);
-			b.tool_call("p2", "plot", &json!({}), false, emit);
-			b.set_aside("p2", emit);
-			b.finish(&End::Completed, emit)
-		});
-		assert_eq!(ids(&messages[0]), ["Guess first.", "p1", "q1"]);
-		assert!(messages.iter().all(|m| !ids(m).contains(&"p2".to_owned())), "one never put back stays out");
+		assert_eq!(messages[0]["content"].items().len(), 3);
 	}
 }

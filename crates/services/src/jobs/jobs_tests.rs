@@ -48,9 +48,8 @@ fn finished_job(app: &App, id: &str) {
 fn agent(_app: &App) -> Arc<SessionTurn> {
 	SessionTurn::new(SessionTurnSpec {
 		open: Box::new(|_| Box::pin(async { Err("no agent in this test".to_owned()) })),
-		host: ToolHost::new(Vec::new(), None, Default::default()),
+		host: ToolHost::new(Vec::new(), Default::default()),
 		check_text: Box::new(str::to_owned),
-		before: Vec::new(),
 		model: Json::Null,
 		folds_steers: false,
 	})

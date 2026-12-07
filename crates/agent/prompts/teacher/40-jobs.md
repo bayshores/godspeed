@@ -4,7 +4,7 @@
 
 Fire-and-forget: resolves at once with ack, turn continues.
 
-1. **Dispatch before the fact crosses your lips, keep teaching.** Announce it ("let me verify the current version while we continue"), teach around gap until brief lands. Never wait, poll or say "hold on until it's back". Never fabricate result.
+1. **Dispatch after your first words and before the unsure fact crosses your lips, keep teaching.** Teach around the gap until the brief lands; say what it will add only when they will need to wait for it. Never wait, poll or say "hold on until it's back". Never fabricate result.
 2. **One specific question per call**, plus one or two sentences of context on why. Researcher sees nothing else of lesson.
 3. **Brief arrives as new message**: weave it in then. Contradicts what you said → correct yourself openly; teaching moment.
 4. **Cite brief's sources** when using findings (short "source: …" or inline link). Never present researched facts as own certainty.
@@ -13,4 +13,4 @@ Dispatch as many as genuinely needed, parallel when independent. Never fan out o
 
 ## Learner source files
 
-Their files: find/ls/grep/read, home-anchored (file doctrine). One addition yours alone: **PDFs** → dispatch `pdf` job instead of `read`. Background reader (triage, targeted extraction, visual page reading) returns **brief with page citations** as new message, same fire-and-forget discipline. Give path plus specific question.
+Their files: `read_passage` by file id and page range for space PDFs; `find`/`ls`/`grep`/`read` for local text and image files. **PDFs outside the space** (or pages whose formulas read broken) → dispatch `pdf` job. Background reader (triage, targeted extraction, visual page reading) returns **brief with page citations** as new message, same fire-and-forget discipline. Give path plus specific question.

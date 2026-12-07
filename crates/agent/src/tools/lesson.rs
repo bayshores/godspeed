@@ -16,9 +16,7 @@ use super::grade::grade_answer_tool;
 use super::heal::heal_tool_record;
 use super::homework::ProblemList;
 use super::jobs::{JobToolContext, demo_tool, pdf_tool, research_tool};
-use super::lesson_parts::LessonParts;
 use super::plan::{PlanContext, plan_init_tool};
-use super::plot::plot_tool;
 use super::ports::ProblemPages;
 use super::practice::{GraphNodes, PlanNodes, TurnGate, problem_is_active, study_problem_tools};
 use super::probe::{ProbeDoneContext, ProbeGate, probe_done_tool};
@@ -136,24 +134,20 @@ fn teacher_tools_asking(ctx: &TeacherToolContext, enabled: Option<&Json>, questi
 	filter_enabled(tools, without_mechanics(enabled).as_ref())
 }
 
-/// A study session's tools: the teacher's (its quiz takes `standalone` and `onPlot`; plan_init
+/// A study session's tools: the teacher's (its quiz takes `standalone` and `keep`; plan_init
 /// only when the agent writes the plan) plus practice's problem and conclude, the problem naming
-/// its plan node like a quiz, the question and the problem sharing one plan-order check, the plot
-/// in multiple-choice lessons (its guess checked by `parts`' hook), and topic_done after a
-/// finished topic (with review and opener enabled for both multiple-choice and free-recall).
-pub fn study_tools(ctx: &StudyToolContext, enabled: Option<&Json>, parts: &Arc<LessonParts>) -> Vec<FnTool> {
+/// its plan node like a quiz, the question and the problem sharing one plan-order check, and
+/// topic_done after a finished topic (with review and opener enabled for both multiple-choice and
+/// free-recall).
+pub fn study_tools(ctx: &StudyToolContext, enabled: Option<&Json>) -> Vec<FnTool> {
 	let plan = ctx.teacher.plan.clone();
 	let plan_nodes: PlanNodes = Arc::new(move || plan_node_ids(&plan));
 	let record = ctx.teacher.plan.clone();
 	let gate = TurnGate::new(problem_is_active(&record.chat_store, &record.chat_id));
 	let order = PlanOrder::new(&record);
-	let recall = free_recall(enabled);
-	let question = if recall { study_explain_tool(&ctx.teacher.plan, &order) } else { parts.guessing(study_quiz_tool(&ctx.teacher.plan, &order)) };
+	let question = if free_recall(enabled) { study_explain_tool(&ctx.teacher.plan, &order) } else { study_quiz_tool(&ctx.teacher.plan, &order) };
 	let mut tools = teacher_tools_asking(&ctx.teacher, enabled, question, ctx.writes_plan, Some(gate.clone()));
 	tools.extend(study_problem_tools(&gate, record.clone(), ctx.graph_nodes.clone(), (plan_nodes.clone(), order), &ctx.pages, ctx.problems.as_ref(), ctx.teacher.side.figures(enabled)));
-	if !recall {
-		tools.push(plot_tool(parts));
-	}
 	tools.push(topic_done_tool(record, &gate, ctx.check_marks.clone(), plan_nodes));
 	heal_tool_record(tools)
 }

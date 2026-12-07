@@ -1,6 +1,6 @@
 //! The two-day story of a Study session, end to end against a stand-in agent (gs-runtime's
 //! FakeAgent) and the app clock. Wednesday evening: three questions from earlier while the first
-//! reply is written, a reply opening on his lecture page with quoted words, the plot and his guess,
+//! reply is written, a reply opening on his lecture page with quoted words, his prediction quiz,
 //! a kept sentence with its analogy and memory phrase, Drop this analogy, a problem with one hint,
 //! the topic's stop and Stop here. Saturday: Continue shows the stored opener with no agent, three
 //! questions from earlier (one bringing back his sentence), the [Resumed], [Opener] and [From
@@ -20,7 +20,7 @@ use gs_core::messages::input_events::{ChatInput, TurnInput};
 use gs_core::messages::role::is_custom;
 use gs_core::spaces::today_note::local_day;
 use gs_core::study::topic_end::{lesson_stop, shown_openers};
-use gs_core::study::topic_parts::{NO_PLOT_YET, first_topic, topic_parts};
+use gs_core::study::topic_parts::{first_topic, topic_parts};
 use gs_json::{Json, json, stringify};
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_services::App;
@@ -261,19 +261,9 @@ fn from_earlier(app: &App, chat_id: &str, topic: &str, answer: Json) -> Json {
 	question
 }
 
-fn plot() -> Json {
-	json!({
-		"title": "One feature, where the weight ends up",
-		"x": { "name": "a", "label": "where the data alone put it", "min": 0, "max": 10 },
-		"y": { "label": "w", "min": 0, "max": 5 },
-		"slider": { "name": "lambda", "min": 0.5, "max": 4, "start": 1 },
-		"lines": [{ "label": "penalty", "expr": "a/(1+lambda)", "hidden": true }, { "label": "leash", "expr": "min(a, 4/(1+lambda))" }],
-	})
-}
-
 fn guess() -> Json {
 	let options = json!([{ "label": "At 2, the leash's length.", "value": "A" }, { "label": "At 4.", "value": "B" }, { "label": "At 3.", "value": "C" }, { "label": "At 8.", "value": "D" }]);
-	json!({ "type": "predict", "nodeId": "reg", "question": "Now the data pull twice as hard, a = 8, still at lambda = 1. Where does the penalty put it?", "options": options, "explanation": "a/(1+lambda) is 8/2 = 4.", "correctAnswer": "B", "onPlot": { "line": "penalty", "x": 8 } })
+	json!({ "type": "predict", "nodeId": "reg", "question": "Now the data pull twice as hard, a = 8, still at lambda = 1. Where does the penalty put it?", "options": options, "explanation": "a/(1+lambda) is 8/2 = 4.", "correctAnswer": "B" })
 }
 
 fn kept_quiz() -> Json {
@@ -337,7 +327,7 @@ async fn two_days_of_study_for_the_midterm() {
 	fx.writes(chat).await;
 	assert_eq!(fx.input_lines(chat).iter().filter(|l| l.starts_with("[From earlier]")).collect::<Vec<_>>(), ["[From earlier] Bayes' rule wrong, sure 3 of 5, picked Wrong. Eigenvalues right, sure 4 of 5. Gradient descent right, sure 4 of 5."]);
 
-	plot_and_guess(&fx, chat).await;
+	predict_quiz(&fx, chat).await;
 
 	let keep_id = kept_quiz_and_drop(&fx, chat, &stored_page).await;
 
@@ -406,7 +396,7 @@ async fn two_days_of_study_for_the_midterm() {
 	let row = marker(&record, "review", "nodeId", "reg");
 	assert_eq!(row["details"]["kept"], json!({ "of": { "chatId": chat, "messageId": keep_call_message(&record, &keep_id), "toolCallId": keep_id }, "text": "Lambda prices large weights; it does not cap them.", "source": stored_page, "phrase": "Price, not cap" }), "his sentence comes back, never the analogy");
 	fx.writes(chat).await;
-	assert_eq!(fx.input(chat), [format!("[Resumed] He came back to this session after a stop.\n[Opener] Cross-validation: he picked A, It can move a lot, sure 3 of 5.\n{NO_PLOT_YET}")]);
+	assert_eq!(fx.input(chat), ["[Resumed] He came back to this session after a stop.\n[Opener] Cross-validation: he picked A, It can move a lot, sure 3 of 5."]);
 
 	cross_validation_to_the_end(&fx, chat, &plan).await;
 	let today = midterm(app, &space_id, &deadline_id);
@@ -418,18 +408,14 @@ fn thinks() {
 	clock::advance(15 * MINUTE_MS / 4);
 }
 
-/// The plot and its guess in one message, the plot first: the guess ends the turn. His guess at A
-/// opens it.
-async fn plot_and_guess(fx: &Fixture, chat: &str) {
+/// A prediction quiz ends the turn; his guess at A opens the explanation.
+async fn predict_quiz(fx: &Fixture, chat: &str) {
 	thinks();
-	fx.send(chat, text("How much does it shrink them?"), vec![FakeStep::Calls(vec![("plot".to_owned(), plot()), ("quiz".to_owned(), guess())])]).await;
+	fx.send(chat, text("How much does it shrink them?"), vec![call("quiz", guess())]).await;
 	fx.writes(chat).await;
 	let record = fx.messages(chat);
-	let (plot_call, guess_call) = (last_call(&record, "plot"), last_call(&record, "quiz"));
-	assert_eq!((&plot_call["arguments"], &guess_call["arguments"]), (&plot(), &guess()), "both stored as sent");
-	let drawn = result_of(&record, &id_of(&plot_call));
-	assert_eq!(drawn["details"], json!({ "part": "plot", "v": 1, "id": "p1", "onPlot": { "toolCallId": guess_call["id"], "value": 4.0 }, "y": { "min": 0, "max": 5 } }));
-	assert!(fx.results().iter().any(|r| r == "p1 drawn. At lambda 1, a = 0, 5, 10: penalty 0, 2.5, 5. leash 0, 2, 2."), "the agent reads what was drawn");
+	let guess_call = last_call(&record, "quiz");
+	assert_eq!(guess_call["arguments"], guess(), "stored as sent");
 	thinks();
 	fx.send(chat, answered(&id_of(&guess_call), picked(1, "At 2, the leash's length.", "A", false, 60)), vec![says("Not quite: the penalty puts it at 4. The leash is a picture, and here it breaks.")]).await;
 	fx.writes(chat).await;
@@ -498,7 +484,7 @@ async fn cross_validation_to_the_end(fx: &Fixture, chat: &str, plan: &Json) {
 	fx.send(chat, ChatInput::OpenerAnswer { topic_done_call_id: done_cv, answer: Some(picked(1, "The one that wins on average", "The one that wins on average", true, 80)) }, vec![call("quiz", ms_check)]).await;
 	assert_eq!(next_review(app, chat).unwrap(), ReviewReply::Next(None), "three today already");
 	fx.writes(chat).await;
-	assert_eq!(fx.input(chat), [format!("[Opener] Model selection: he picked A, The one that wins on average, sure 4 of 5.\n{NO_PLOT_YET}")], "no [Resumed] in the same sitting");
+	assert_eq!(fx.input(chat), ["[Opener] Model selection: he picked A, The one that wins on average, sure 4 of 5."], "no [Resumed] in the same sitting");
 
 	// Model selection ends on a right quiz: the stop comes with topic_done, after the teacher's turn.
 	let ms_quiz = id_of(&last_call(&fx.messages(chat), "quiz"));

@@ -41,7 +41,7 @@ use super::lesson_problems::problems_view;
 use super::job_host::run_job;
 use super::lesson_session::{SessionPlan, SessionPlanFacts, opener, settle_session};
 use super::lesson_setup::{LessonTurn, draws_figures, every_turn_rules_for, lesson_setup};
-use super::reply_nudges::{add_notes, reply_notes, study_call_check, take_notes};
+use super::reply_nudges::{add_notes, reply_notes, take_notes};
 use super::review::askable;
 use super::turn_liveness::{begin_turn, end_turn, turn_started};
 use super::turn_runs::{Unstarted, register_turn, remember_turn_failure, unregister_turn};
@@ -276,7 +276,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		talk_setup(app, agent, chat_id)
 	} else {
 		let teaching = has_probe_done(&merged);
-		lesson_setup(app, &record, effective, LessonTurn { chat_id: chat_id.to_owned(), teaching, side_turn, call_check: study.then(|| study_call_check(app, chat_id)) })
+		lesson_setup(app, &record, effective, LessonTurn { chat_id: chat_id.to_owned(), teaching, side_turn })
 	};
 	let figures = draws_figures(&setup);
 	let plan = SessionPlan {
@@ -289,7 +289,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		tools: setup.host.specs(),
 		prompt: setup.prompt,
 		stored: record["agentSession"].clone(),
-		messages: context.clone(),
+		messages: context,
 		fresh,
 		notes: if talk { None } else { take_notes(app, chat_id) },
 		opening: talk.then(|| talk_opening(app, record["spaceId"].as_str())),
@@ -298,8 +298,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		use_own_tools: agent_use_own_tools(app),
 	};
 	let facts = plan.facts();
-	let parts = setup.parts;
-	let turn = SessionTurn::new(SessionTurnSpec { open: opener(app, plan), host: setup.host, check_text: cites_check(app, chat_id, !talk), before: context, model, folds_steers: agent == FolderAgent::Codex });
+	let turn = SessionTurn::new(SessionTurnSpec { open: opener(app, plan), host: setup.host, check_text: cites_check(app, chat_id, !talk), model, folds_steers: agent == FolderAgent::Codex });
 
 	turn.subscribe(turn_work::listener(app, chat_id, record["spaceId"].as_str(), if talk { talk_call } else { lesson_call }));
 	turn.on_desk(turn_work::desk_listener(app, chat_id));
@@ -359,8 +358,6 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		on_settle_failure: Box::new(move |err, reported| failure.failed(err, reported)),
 		on_finish: Box::new(move |turn_messages| {
 			let Some(app) = finish.app.upgrade() else { return Ok(()) };
-			// A plot or guess still held for its other half is dropped; the next reply hears so.
-			add_notes(&app, &finish.chat_id, parts.as_ref().and_then(|parts| parts.dropped_note()));
 			let steps = steps.lock().clone();
 			let usage = Usage { id: &turn_usage_id, model: &model_id, steps: &steps };
 			finish.finished(&app, &turn_messages, usage, extracts.then_some((scope.as_deref(), chunk_tokens)))

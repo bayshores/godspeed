@@ -1,20 +1,12 @@
-//! Study's reply nudges (`core::study::reply_nudges`). A quiz's question, a problem's statement
-//! and topic_done's opener lead that read as a curve are refused, on the reply's topic (the
-//! opener's on the topic it opens). A reply's own words were already shown, so their nudges and
-//! the wall of prose become notes the teacher reads before its next reply. A reply that sends a
-//! plot gets no curve nudge. Each nudge is raised once a topic, so the same call sent again goes
-//! through; the wall once a learner input, logged with what came next. What was raised lives in
-//! memory; after a restart a topic or input may get one more.
-
-use std::sync::Arc;
+//! Study's reply nudges (`core::study::reply_nudges`). A reply's own words were already shown, so
+//! their nudges and the wall of prose become notes the teacher reads before its next reply. Each
+//! nudge is raised once a topic; the wall once a learner input, logged with what came next. What
+//! was raised lives in memory; after a restart a topic or input may get one more.
 
 use gs_core::contracts::chat::ChatKind;
 use gs_core::messages::native_messages::active_problem_of;
-use gs_core::session::plot::PLOT_TOOL;
-use gs_core::study::reply_nudges::{LAST_REPLY_LEAD, Nudge, OPEN_PROBLEM_NOTE, WALL_WORDS, curve_refusal, prose_words, reply_nudges, short_reply_input, wall_note};
+use gs_core::study::reply_nudges::{LAST_REPLY_LEAD, Nudge, OPEN_PROBLEM_NOTE, WALL_WORDS, prose_words, reply_nudges, short_reply_input, wall_note};
 use gs_core::study::topic_parts::{first_topic, reply_topic};
-use gs_engine::turn::messages::tool_calls;
-use gs_engine::turn::tool_host::{BeforeToolCall, BeforeToolCallFn};
 use gs_json::Json;
 
 use crate::App;
@@ -30,33 +22,9 @@ fn study_lesson(app: &App, chat_id: &str) -> Option<Json> {
 	app.stores.chats.get_chat(chat_id).filter(|c| ChatKind::of(c) == ChatKind::Study)
 }
 
-fn plots(reply: &Json) -> bool {
-	tool_calls(reply).iter().any(|c| c["name"].as_str() == Some(PLOT_TOOL))
-}
-
 /// Raised once per lesson, topic and nudge: true the first time.
 fn first_time(app: &App, chat_id: &str, topic: String, nudge: Nudge) -> bool {
 	app.turns.nudged.lock().insert((chat_id.to_owned(), topic, nudge))
-}
-
-/// Why a Study call in `reply` (the assistant message so far) is refused, or none.
-pub fn call_refusal(app: &App, chat_id: &str, reply: &Json, name: &str, args: &Json) -> Option<String> {
-	let curve = |words: Option<&str>| words.is_some_and(|w| reply_nudges(w).contains(&Nudge::CurveTable));
-	let posed = match name {
-		"quiz" => curve(args["question"].as_str()),
-		"problem" => curve(args["statement"].as_str()),
-		"topic_done" => curve(args["opener"]["lead"].as_str()),
-		_ => false,
-	};
-	if !posed || plots(reply) {
-		return None;
-	}
-	let lesson = study_lesson(app, chat_id)?;
-	let topic = match name {
-		"topic_done" => args["opener"]["quiz"]["nodeId"].as_str()?.to_owned(),
-		_ => reply_topic(lesson["messages"].items(), first_topic(lesson.get("tree").filter(|t| !t.is_null())), reply).unwrap_or_default(),
-	};
-	first_time(app, chat_id, topic, Nudge::CurveTable).then(curve_refusal)
 }
 
 /// The notes a Study reply's words call for (`reply` is one finished assistant message with
@@ -64,11 +32,10 @@ pub fn call_refusal(app: &App, chat_id: &str, reply: &Json, name: &str, args: &J
 pub fn reply_notes(app: &App, chat_id: &str, reply: &Json, text: &str) -> Vec<String> {
 	let Some(lesson) = study_lesson(app, chat_id) else { return Vec::new() };
 	let messages = lesson["messages"].items();
-	let mut nudges = reply_nudges(text);
-	nudges.retain(|n| !(*n == Nudge::CurveTable && plots(reply)));
+	let nudges = reply_nudges(text);
 	let topic = (!nudges.is_empty()).then(|| reply_topic(messages, first_topic(lesson.get("tree").filter(|t| !t.is_null())), reply).unwrap_or_default());
 	let problem_open = active_problem_of(messages).is_some();
-	let note = |n: Nudge| if n == Nudge::QuestionList && problem_open { format!("{} {OPEN_PROBLEM_NOTE}", n.note()) } else { n.note().to_owned() };
+	let note = |n: Nudge| if problem_open { format!("{} {OPEN_PROBLEM_NOTE}", n.note()) } else { n.note().to_owned() };
 	let mut lines: Vec<String> = nudges.into_iter().filter(|n| first_time(app, chat_id, topic.clone().unwrap_or_default(), *n)).map(note).collect();
 	lines.extend(wall_line(app, chat_id, messages, text));
 	lines
@@ -108,13 +75,4 @@ fn wall_line(app: &App, chat_id: &str, messages: &[Json], text: &str) -> Option<
 	eprintln!("[reply wall] lesson {chat_id}: noted a reply of {words} words");
 	walls.insert(chat_id.to_owned(), Wall { input, noted: Some(text.to_owned()) });
 	Some(wall_note(words))
-}
-
-/// A Study call whose words read as a curve is refused once a topic.
-pub(super) fn study_call_check(app: &Arc<App>, chat_id: &str) -> BeforeToolCallFn {
-	let (app, chat_id) = (Arc::downgrade(app), chat_id.to_owned());
-	Box::new(move |ctx: &BeforeToolCall| -> Option<String> {
-		let app = app.upgrade()?;
-		call_refusal(&app, &chat_id, ctx.message, ctx.call["name"].str_or_empty(), ctx.args)
-	})
 }
