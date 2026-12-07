@@ -9,7 +9,6 @@ pub(crate) mod inline_sheet;
 mod inline_sheet_foot;
 pub(crate) mod middle_sheet;
 pub(crate) mod right_column;
-pub(crate) mod spaces_column;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -20,7 +19,7 @@ use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
 use crate::motion::{self, Travel};
 
-/// Left column width (`Files` on Space, `Spaces` on Home).
+/// Left column width (`Files` on Space).
 pub(crate) const LEFT_COL_W: f32 = 296.;
 /// Right column width on 3-column rooms (`>= 1120 px`).
 pub(crate) const RIGHT_COL_W: f32 = 336.;
@@ -82,6 +81,8 @@ pub(crate) struct ThreeColSpec {
 	/// Namespace key for animating the collapsible left column (`"space"` or `"home"`).
 	pub(crate) id: &'static str,
 	pub(crate) room: Room,
+	/// Optional outer max width when centered without a left column (e.g. Home's 2-column view).
+	pub(crate) max_w: Option<Pixels>,
 	/// Whether the left column is currently open (slides smoothly to 0 in `220 ms` when false).
 	pub(crate) left_open: bool,
 	pub(crate) left: Option<AnyElement>,
@@ -188,8 +189,9 @@ pub(crate) fn three_column_shell(spec: ThreeColSpec, window: &mut Window, cx: &m
 		.test_support();
 
 	h_flex()
-		.id(reg_fills(&format!("ow:{}:{}", spec.id, spec.room.width.name()), "three-column One Window workspace fills canvas under top bar"))
+		.id(reg_fills(&format!("ow:{}:{}", spec.id, spec.room.width.name()), "One Window workspace fills canvas under top bar"))
 		.size_full()
+		.when_some(spec.max_w, |d, w| d.max_w(w).mx_auto())
 		.p(px(12.))
 		.items_stretch()
 		.children(left_slot)

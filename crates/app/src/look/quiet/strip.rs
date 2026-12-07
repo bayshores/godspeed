@@ -187,7 +187,9 @@ fn strip_toggle(parts: &FrameParts, (open, on_press): (bool, OnAction), sq_color
 		toggle = toggle.child(mark).child(name);
 	}
 	toggle
-		.child(div().relative().left(arrow_dx).flex().items_center().justify_center().child(PixelIcon::new(PixelGlyph::Chevron).rotate(arrow_deg).color(bar.ink)))
+		.when(!open, |key| {
+			key.child(div().relative().left(arrow_dx).flex().items_center().justify_center().child(PixelIcon::new(PixelGlyph::Chevron).rotate(arrow_deg).color(bar.ink)))
+		})
 		.children(flag.map(|(glyph, bg, fg)| {
 			div().w(px(20.)).py(px(4.)).flex().justify_center().bg(bg).child(Words::new(glyph, Role::Small, fg).named("strip", "flag"))
 		}))

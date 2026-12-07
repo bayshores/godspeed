@@ -62,7 +62,13 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 	let look = cx.look();
 	let (hover, press) = (look.moves.hover, look.moves.press);
 	let tones = kind_tones(input.kind, cx);
-	let picked = if input.kind == KeyKind::Bar { look.tokens.bar.hover } else { look.tokens.surface.selected };
+	let picked = if input.kind == KeyKind::Bar {
+		look.tokens.bar.hover
+	} else if input.kind.plate(&look.tokens.keys).is_some() {
+		tones.pressed
+	} else {
+		look.tokens.surface.selected
+	};
 	let press_tint = look.tokens.surface.frame.opacity(0.12);
 	let hover_lift = look.tokens.text.max.opacity(0.16);
 	let share = input.fill_share;

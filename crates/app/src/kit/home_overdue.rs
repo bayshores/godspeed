@@ -11,7 +11,7 @@ use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, TestSupportExt as 
 use super::dialog;
 use super::keys::{Key, KeyKind};
 use super::marks::check_box;
-use super::pixel::{self, SHEET_STEP};
+use super::pixel;
 use super::words::{Role, Words};
 use super::{ctl, reg};
 use crate::frame::{Frame, mark_done};
@@ -60,7 +60,6 @@ pub(crate) fn overdue_notice(model: OverdueModel, max_w: Pixels, cx: &App) -> Op
 	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, bar.wrong).named("overdue-notice", "error").wraps());
 	let actions = overdue_actions(&model, first, multi, &active_ticked, &unticked, cx);
 	let width = max_w.min(px(312.));
-	let rim = (bar.rim != bar.fill).then_some(bar.rim);
 	let card = v_flex()
 			.id(reg("overdue-notice"))
 			.relative()
@@ -70,7 +69,7 @@ pub(crate) fn overdue_notice(model: OverdueModel, max_w: Pixels, cx: &App) -> Op
 			.py(px(14.))
 			.gap(px(8.))
 			.occlude()
-			.child(pixel::stepped_popup_backdrop(bar.fill, rim, [SHEET_STEP; 4]))
+			.child(pixel::floating_popup_backdrop(tokens.floating_popup_fill()))
 			.child(head)
 			.children(list)
 			.children(error)

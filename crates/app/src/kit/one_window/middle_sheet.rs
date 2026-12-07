@@ -11,10 +11,12 @@ use crate::derive::one_window::{ContinueHero, ContinueTarget, EarlierKind, Earli
 use crate::frame::{Frame, go_to};
 use crate::kit::ask::quick_check::quick_check_card;
 use crate::kit::ask::writing::writing_row;
+use crate::kit::corner_room;
 use crate::kit::ideas_card::ideas_card;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::{hollow_square, square};
 use crate::kit::pencil::stepped_list;
+use crate::kit::scroll_edges::with_edge_fades;
 use crate::kit::sheet::sheet;
 use crate::kit::space_pick::space_pick;
 use crate::kit::words::{Role, Words};
@@ -170,7 +172,8 @@ pub(crate) fn middle_sheet_default_contents(spec: MiddleSheetSpec<'_>, window: &
 		.children(earlier);
 
 	if spec.fill_height {
-		div()
+		let sheet_bg = cx.look().tokens.surface.sheet;
+		let scroller = div()
 			.id(reg(&format!("scroll:ow-{}-middle", spec.page)))
 			.flex_1()
 			.min_h_0()
@@ -178,8 +181,9 @@ pub(crate) fn middle_sheet_default_contents(spec: MiddleSheetSpec<'_>, window: &
 			.overflow_y_scroll()
 			.track_scroll(spec.scroll)
 			.child(inner)
-			.test_support()
-			.into_any_element()
+			.child(corner_room::foot(cx))
+			.test_support();
+		with_edge_fades(scroller, spec.scroll, sheet_bg).flex_1().min_h_0().into_any_element()
 	} else {
 		inner.into_any_element()
 	}
@@ -236,6 +240,7 @@ fn continue_hero_group(page: &'static str, hero: &ContinueHero, frame: &Entity<F
 	let progress_line = hero.blocks.filter(|b| b.total > 0).map(|blocks| {
 		let label = format!("{} of {}", blocks.done, blocks.total);
 		h_flex()
+			.when(hero.show_space_square, |row| row.pl(px(16.)))
 			.items_center()
 			.gap(px(8.))
 			.child(step_squares(blocks.done, blocks.total, cx))
@@ -243,7 +248,7 @@ fn continue_hero_group(page: &'static str, hero: &ContinueHero, frame: &Entity<F
 	});
 
 	let meta = v_flex().flex_1().min_w_0().gap(px(6.)).child(title_line).children(progress_line);
-	h_flex().flex_1().min_w(px(260.)).items_center().gap(px(16.)).child(btn).child(meta).into_any_element()
+	h_flex().flex_1().min_w(px(260.)).items_center().justify_between().gap(px(16.)).child(meta).child(btn).into_any_element()
 }
 
 fn run_continue_target(frame: &Entity<Frame>, target: &ContinueTarget, cx: &mut App) {
@@ -365,11 +370,12 @@ fn earlier_row(
 		EarlierKind::InProgress { done, total } => h_flex()
 			.flex_none()
 			.items_center()
-			.gap(px(14.))
+			.gap(px(12.))
 			.child(step_squares(*done, *total, cx))
 			.child(
 				div()
-					.min_w(px(74.))
+					.w(px(84.))
+					.flex_none()
 					.flex()
 					.justify_end()
 					.child(Words::new(format!("{done} of {total}"), Role::Count, if show_space_square { tokens.text.two } else { row_spot }).named(page, &format!("er-meta-{}", row.id))),
@@ -378,11 +384,12 @@ fn earlier_row(
 		EarlierKind::Finished { answers, day } => h_flex()
 			.flex_none()
 			.items_center()
-			.gap(px(14.))
+			.gap(px(12.))
 			.children((!answers.is_empty()).then(|| answer_squares(answers, cx)))
 			.child(
 				div()
-					.min_w(px(74.))
+					.w(px(84.))
+					.flex_none()
 					.flex()
 					.justify_end()
 					.child(Words::new(day.clone(), Role::Count, tokens.text.two).named(page, &format!("er-meta-{}", row.id))),
@@ -390,7 +397,7 @@ fn earlier_row(
 			.into_any_element(),
 		EarlierKind::QuickChat { day } => div()
 			.flex_none()
-			.min_w(px(74.))
+			.w(px(84.))
 			.flex()
 			.justify_end()
 			.child(Words::new(day.clone(), Role::Count, tokens.text.two).named(page, &format!("er-meta-{}", row.id)))

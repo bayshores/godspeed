@@ -19,9 +19,9 @@ use crate::look::ActiveLook as _;
 use crate::look::moves::Move;
 use crate::motion::{self, Travel};
 
-/// Thumb side length (`14×14 px`), track thickness (`2 px`), and tick square (`4×4 px`).
+/// Thumb side length (`14×14 px`), track thickness (`3 px`), and tick square (`4×4 px`).
 pub(crate) const THUMB_SIZE: f32 = 14.;
-const TRACK_HEIGHT: f32 = 2.;
+const TRACK_HEIGHT: f32 = 3.;
 const TICK_SIZE: f32 = 4.;
 /// Pointer movement beyond this many points turns a press into a continuous drag.
 const DRAG_THRESHOLD: f32 = 3.;

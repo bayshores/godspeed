@@ -275,13 +275,7 @@ pub(crate) fn shape_single_line(text: &str, font_size: Pixels, font: Font, color
 	window.text_system().shape_line(SharedString::from(clean), font_size, &[run], None)
 }
 
-/// How wide `text` is on one line in `role`, for a layout that must know before it places it.
-#[cfg(all(test, target_os = "macos"))]
-pub(crate) fn width_of(text: &str, role: Role, window: &Window, cx: &App) -> Pixels {
-	line_width(text, role, false, false, window, cx)
-}
-
-/// `width_of` in the role's medium weight, as `Words::medium` draws it.
+/// How wide `text` is on one line in `role` at medium weight, as `Words::medium` draws it.
 pub(crate) fn medium_width_of(text: &str, role: Role, window: &Window, cx: &App) -> Pixels {
 	line_width(text, role, true, false, window, cx)
 }

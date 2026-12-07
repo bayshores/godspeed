@@ -244,9 +244,7 @@ fn draw_run_command(state: &Entity<AgentSetupState>, prefix: &str, command: Stri
 				.px(px(10.))
 				.py(px(6.))
 				.rounded(tokens.radius.field)
-				.border_1()
-				.border_color(tokens.surface.border)
-				.bg(tokens.surface.page)
+				.bg(tokens.surface.well)
 				.child(div().flex_1().min_w_0().child(Words::new(command, Role::Code, tokens.text.one).named(PAGE, &format!("{prefix}-cmd")).cut()))
 				.child(copy_btn),
 		)

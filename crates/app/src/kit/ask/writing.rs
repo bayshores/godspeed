@@ -97,7 +97,8 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 			));
 		}
 		let ask = model.ask.clone();
-		trailing.push(row_key(
+		let space_color = model.space.as_ref().map(|s| s.color_index);
+		trailing.push(space_row_key(
 			PAGE,
 			RowKey {
 				thing: "send",
@@ -106,6 +107,7 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 				off: !model.can_send,
 				on_press: Rc::new(move |_, cx| ask.update(cx, |page, cx| page.submit_box(cx))),
 			},
+			space_color,
 			window,
 			cx,
 		));

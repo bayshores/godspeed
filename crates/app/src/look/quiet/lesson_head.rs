@@ -6,6 +6,7 @@
 
 use std::rc::Rc;
 
+use gpui_kit::base::Selectable as _;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
@@ -19,6 +20,7 @@ use crate::kit::field;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::lesson::more::lesson_more;
 use crate::kit::menu::{self, MenuItem};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup;
 use crate::kit::words::{Role, Words};
 use crate::lesson_bar::LessonBar;
@@ -39,14 +41,17 @@ pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, ink: Hsla, narrow: b
 	h_flex().min_w_0().flex_shrink(1.).items_center().child(crumb).children(more).into_any_element()
 }
 
-/// Draws an active quick chat's live title (or inline rename field) over the lit Study tab.
-pub(super) fn talk_bar_crumb(ask: &Entity<AskPage>, ink: Hsla, narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Draws an active quick chat's live title (or inline rename field) plus its compact vertical
+/// actions trigger over the lit tab.
+pub(super) fn talk_bar_crumb(ask: &Entity<AskPage>, has_open_spaces: bool, ink: Hsla, narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (title, renaming) = {
 		let state = ask.read(cx);
 		(state.active_chat_title(), state.top_bar_rename().map(|field| (field, None)))
 	};
 	let rename_page = ask.clone();
-	session_bar_crumb(title, renaming, ink, narrow, move |window, cx| rename_page.update(cx, |p, cx| p.start_active_rename(window, cx)), window, cx)
+	let crumb = session_bar_crumb(title, renaming.clone(), ink, narrow, move |window, cx| rename_page.update(cx, |p, cx| p.start_active_rename(window, cx)), window, cx);
+	let more = renaming.is_none().then(|| talk_more(ask, has_open_spaces, ink, window, cx));
+	h_flex().min_w_0().flex_shrink(1.).items_center().child(crumb).children(more).into_any_element()
 }
 
 fn session_bar_crumb(
@@ -86,11 +91,18 @@ fn session_bar_crumb(
 	div().min_w_0().flex_shrink(1.).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(key).into_any_element()
 }
 
-/// Draws the quick chat's right-side Top Bar `More` menu (`Rename`, optional `Move to another space`, `Delete`).
-pub(super) fn talk_bar_actions(ask: &Entity<AskPage>, has_open_spaces: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+/// Draws the quick chat's compact inline menu trigger (`Rename`, optional `Move to another space`,
+/// `Delete`) beside the quick chat title inside the active tab.
+fn talk_more(ask: &Entity<AskPage>, has_open_spaces: bool, ink: Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
 	let menu_id = "study-chat-more";
-	let lit = popup::is_shown(menu_id, cx);
-	let trigger = bar_word("head", "more", "More", lit, cx);
+	let open = popup::is_shown(menu_id, cx);
+	let trigger = Key::new(ctl("head", "more"), KeyKind::Flat)
+		.h(cx.look().tokens.size.bar_word_h())
+		.px(px(6.))
+		.corner(px(0.))
+		.selected(open)
+		.tip("Chat actions")
+		.child(PixelIcon::new(PixelGlyph::More).rotate(90).color(ink));
 	let can_move = has_open_spaces || ask.read(cx).active_chat_space_id().is_some();
 	let (ren, mov, del) = (ask.clone(), ask.clone(), ask.clone());
 	let mut items = vec![MenuItem {
@@ -119,7 +131,12 @@ pub(super) fn talk_bar_actions(ask: &Entity<AskPage>, has_open_spaces: bool, win
 		danger: true,
 		on_pick: Rc::new(move |window, cx| del.update(cx, |p, cx| p.open_active_delete(window, cx))),
 	});
-	menu::hanging(menu_id, trigger, Anchor::TopRight, items, window, cx)
+	h_flex()
+		.flex_none()
+		.items_center()
+		.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+		.child(menu::hanging(menu_id, trigger, Anchor::TopLeft, items, window, cx))
+		.into_any_element()
 }
 
 /// Draws the lesson's right-side Top Bar words (`Find`, plus optional plugins, `Document`, and

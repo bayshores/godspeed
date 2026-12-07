@@ -365,43 +365,40 @@ fn made_section(
 	let tokens = &cx.look().tokens;
 	let has_items = !items.is_empty();
 	let item_rows: Vec<AnyElement> = items.iter().map(|item| made_row(page, item, selected_sheet_id, spot, frame, window, cx)).collect();
-	let action_rows: Vec<AnyElement> = actions.into_iter().map(|action| made_footer_row(page, action, spot, cx)).collect();
+	let action_plates: Vec<AnyElement> = actions.into_iter().map(|action| made_footer_plate(page, action, cx)).collect();
 	let items_group = has_items.then(|| v_flex().w_full().gap(px(2.)).children(item_rows));
-	// Keep a clean breathing gap between existing artifacts and creation actions without a hairline divider.
-	let actions_group = (!action_rows.is_empty()).then(|| {
-		v_flex()
+	// Filled tonal plates for creation actions, separated cleanly beneath any created items.
+	let actions_group = (!action_plates.is_empty()).then(|| {
+		h_flex()
 			.w_full()
+			.flex_wrap()
+			.items_center()
 			.when(has_items, |d| d.pt(px(8.)))
-			.gap(px(2.))
-			.children(action_rows)
+			.gap(px(8.))
+			.children(action_plates)
 	});
 	v_flex()
 		.id(reg(&format!("{page}:made")))
 		.w_full()
-		.pt(px(8.))
+		.when(has_items, |d| d.pt(px(8.)))
 		.gap(px(8.))
-		.child(Words::new("Made", Role::Ui, tokens.text.two).named(page, "made-head"))
+		.children(has_items.then(|| Words::new("Made", Role::Ui, tokens.text.two).named(page, "made-head")))
 		.children(items_group)
 		.children(actions_group)
 		.test_support()
 		.into_any_element()
 }
 
-fn made_footer_row(page: &'static str, action: MadeFooterAction, spot: Hsla, cx: &App) -> AnyElement {
+fn made_footer_plate(page: &'static str, action: MadeFooterAction, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let on_click = action.on_click;
-	Key::new(ctl(page, action.thing), KeyKind::Flat)
+	Key::new(ctl(page, action.thing), KeyKind::Plain)
 		.selected(action.selected)
-		.row_accent(spot)
-		.w_full()
-		.min_w_0()
-		.min_h(px(34.))
-		.px(px(6.))
-		.py(px(5.))
-		.gap(px(10.))
-		.items_start()
-		.child(div().pt(px(5.)).flex_none().child(Icon::new(action.icon).size(px(14.)).text_color(tokens.text.three)))
-		.child(div().flex_1().min_w_0().child(Words::new(action.label, Role::Ui, tokens.text.one).named(page, action.thing).wraps()))
+		.h(tokens.size.key)
+		.px(px(12.))
+		.gap(px(8.))
+		.child(Icon::new(action.icon).size(px(14.)).text_color(tokens.text.two))
+		.child(Words::new(action.label, Role::Key, tokens.text.one).named(page, action.thing))
 		.on_click(move |_, window, cx| on_click(window, cx))
 		.into_any_element()
 }

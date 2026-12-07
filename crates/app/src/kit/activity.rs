@@ -50,14 +50,14 @@ pub(crate) fn content(
 			.child(PixelIcon::new(PixelGlyph::Close).color(bar.muted))
 	};
 	let follow_frame = frame.clone();
-	let mut follow = Key::new(ctl("activity", "follow"), KeyKind::Bar)
+	let mut follow = Key::new(ctl("activity", "follow"), KeyKind::OnPopup)
 		.selected(follow_on)
 		.h(tokens.size.small_key)
 		.px(px(10.))
-		.child(Words::new(if follow_on { "Following" } else { "Follow" }, Role::Key, if follow_on { bar.fill } else { bar.ink }).named("activity", "follow"))
+		.child(Words::new(if follow_on { "Following" } else { "Follow" }, Role::Key, bar.ink).named("activity", "follow"))
 		.on_click(move |_, _, cx| follow_frame.update(cx, |frame, cx| frame.set_follow(!follow_on, cx)));
 	if follow_on {
-		follow = follow.fill(bar.ink);
+		follow = follow.fill(bar.hover);
 	}
 	let working = live.asked_rows.iter().any(|r| r.state == AskedState::Working);
 	let head_words = if working { SharedString::from("Working") } else { teacher.clone() };

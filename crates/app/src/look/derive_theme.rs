@@ -451,7 +451,7 @@ fn apply_paper_palette(tokens: &mut Tokens) {
 		three: rgb_to_hsla(quiet),
 		four: rgb_to_hsla(edge),
 		max: rgb_to_hsla(max),
-		on_main: fg_hsla,
+		on_main: rgb_to_hsla(card),
 		on_space: hex(ON_SPACE),
 	};
 	// On Paper, floating pop-ups use a dark bar fill with readable status inks.
@@ -485,8 +485,9 @@ fn apply_paper_palette(tokens: &mut Tokens) {
 fn sync_control_looks(tokens: &mut Tokens) {
 	tokens.active_spot = tokens.text.one;
 	tokens.ring.color = tokens.text.two;
-	// Every pop-up, menu, dialog, card, and notice stays bar-dark on every theme
-	// (including Paper light: `#24231f` fill / `#d7d5cb` ink).
+	// Hanging top-bar menus, dialogs, and notices stay bar-dark on every theme
+	// (including Paper light: `#24231f` fill / `#d7d5cb` ink); floating dark pop-ups lift via
+	// `Tokens::floating_popup_fill()`.
 	tokens.dialog.fill = tokens.bar.fill;
 	tokens.dialog.rim = tokens.bar.rim;
 	tokens.menu.fill = tokens.bar.fill;

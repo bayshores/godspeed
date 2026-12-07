@@ -103,17 +103,25 @@ impl NoticeStack {
 		let max_w = (room.width - px(MARGIN * 2.)).max(px(200.)).min(px(560.));
 		let rows: Vec<AnyElement> = self.entries.iter().map(|entry| draw_entry(entry, max_w, &dismiss, window, cx)).collect();
 		let has_corner = !above.is_empty();
-		let mut slot = v_flex().id(reg("corner-slot")).gap(px(8.)).children(above);
-		slot = if has_corner { slot.items_end().relative().child(corner_room::measure(px(MARGIN))) } else { slot.items_center() };
+		let mut slot = v_flex().id(reg("corner-slot")).items_center().gap(px(8.)).children(above);
+		if has_corner {
+			slot = slot.relative().child(corner_room::measure(px(MARGIN)));
+		}
 		if !rows.is_empty() {
-			let mut stack = v_flex().id(reg("notices")).gap(px(8.)).children(rows);
-			stack = if has_corner { stack.items_end() } else { stack.items_center() };
+			let stack = v_flex().id(reg("notices")).items_center().gap(px(8.)).children(rows);
 			slot = slot.child(stack.test_support());
 		}
 		let strip_w = cx.look().tokens.size.strip_w;
-		let mut host = div().w(room.width).h(room.height).flex().flex_col().justify_end().pb(px(MARGIN));
-		host = if has_corner { host.items_end().pr(px(MARGIN) + strip_w) } else { host.items_center().pr(strip_w) };
-		let host = host.child(slot.test_support());
+		let host = div()
+			.w(room.width)
+			.h(room.height)
+			.flex()
+			.flex_col()
+			.justify_end()
+			.items_center()
+			.pb(px(MARGIN))
+			.pr(strip_w)
+			.child(slot.test_support());
 		Some(deferred(anchored().position(point(px(0.), px(0.))).child(host)).with_priority(LAYER).into_any_element())
 	}
 }

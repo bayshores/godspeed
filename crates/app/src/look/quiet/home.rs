@@ -1,9 +1,8 @@
 //! One Window Home (`/`):
-//! - With spaces: 3-column workspace (`296 px` open spaces with strength ramp bars,
-//!   elevated middle sheet with 7-day studied line, space-colored `Continue` in that lesson's color,
-//!   unified `AskPage` composer with space picker, `Earlier` across spaces + `All N sessions`, and
-//!   `336 px` right column with teacher question card, featured deadline, later deadlines +
-//!   `+ Add a deadline`, and `Made` across spaces).
+//! - With spaces: centered 2-column workspace (elevated middle sheet with 7-day studied line,
+//!   space-colored `Continue` in that lesson's color, unified `AskPage` composer with space picker,
+//!   `Earlier` across spaces + `All N sessions`, and `336 px` right column with teacher question
+//!   card, featured deadline, later deadlines + `+ Add a deadline`, and `Made` across spaces).
 //! - New learner (0 spaces): centered `"What do you want to study?"`,
 //!   composer without space picker or `Ideas`, `"Try asking"` suggestion chips, and `"Add a folder"`
 //!   plate + `"Your notes, slides or code stay where they are."`.
@@ -19,8 +18,7 @@ use crate::kit::deadline_keys::to_deadlines;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::one_window::middle_sheet::{MIDDLE_MAX_W, MiddleSheetSpec, middle_sheet, one_window_composer};
 use crate::kit::one_window::right_column::{RightColumnSpec, right_column};
-use crate::kit::one_window::spaces_column::spaces_column;
-use crate::kit::one_window::{TWO_COL_AT, ThreeColSpec, fits_three_columns, three_column_shell};
+use crate::kit::one_window::{TWO_COL_AT, ThreeColSpec, three_column_shell};
 use crate::kit::placeholder::{block, part};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -66,10 +64,9 @@ pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut 
 			.into_any_element();
 	}
 
-	let three_col = fits_three_columns(room.size.width);
 	let two_col = room.size.width >= px(TWO_COL_AT);
-	let left = model.spaces.ready().map(|rows| spaces_column(rows, three_col, &model.frame, window, cx));
-	let middle = home_middle_sheet(model, two_col, window, cx);
+	let has_sessions = !model.earlier.is_empty() || model.continue_hero.is_some() || model.due_reviews > 0;
+	let middle = home_middle_sheet(model, two_col && has_sessions, window, cx);
 
 	let add_btn = (!model.open.is_empty()).then(|| {
 		let key = keys::plain_plus(PAGE, "add-deadline", "Add a deadline", cx);
@@ -100,8 +97,9 @@ pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut 
 		ThreeColSpec {
 			id: PAGE,
 			room,
-			left_open: true,
-			left,
+			max_w: Some(px(1120.)),
+			left_open: false,
+			left: None,
 			middle,
 			right: Some(right),
 		},

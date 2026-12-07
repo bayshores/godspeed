@@ -1,5 +1,6 @@
 //! Menus: the app menu, `+` menu, each space's menu, the lesson's More and open-spaces choosers.
-//! Built on `popup`, in bar-dark tones on every theme (including Paper light). A row holds its
+//! Built on `popup`: hanging top-bar menus stay bar-dark while floating menus lift with
+//! `Tokens::floating_popup_fill()` and an ambient drop shadow on dark themes. A row holds its
 //! words (12 pt sides, 40 pt tall), a space's color square before them where it names
 //! a space, and at most one thing after them. One notched highlight glides to the row under the
 //! pointer or the arrow keys; none is lit when the menu opens, apart from
@@ -70,7 +71,12 @@ pub(crate) fn cursor_key(id: &str) -> ElementId {
 
 /// A menu named `id` floating off `trigger` with `items`.
 pub(crate) fn menu<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
-	menu_with_lazy(id.into(), trigger, anchor, move || items, MenuKind::Plain, window, cx)
+	menu_with_lazy(id.into(), trigger, anchor, None, move || items, MenuKind::Plain, window, cx)
+}
+
+/// A menu named `id` floating off `trigger` with `items` at a custom width `width`.
+pub(crate) fn menu_sized<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, width: gpui_kit::Pixels, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
+	menu_with_lazy(id.into(), trigger, anchor, Some(width), move || items, MenuKind::Plain, window, cx)
 }
 
 /// A menu named `id` floating off `trigger` whose items are built only while the menu is open or
@@ -83,12 +89,12 @@ pub(crate) fn menu_lazy<T: Trigger>(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	menu_with_lazy(id.into(), trigger, anchor, build_items, MenuKind::Plain, window, cx)
+	menu_with_lazy(id.into(), trigger, anchor, None, build_items, MenuKind::Plain, window, cx)
 }
 
 /// A menu hanging from a key in a bar, its rows arriving after it, top first.
 pub(crate) fn hanging<T: Trigger>(id: impl Into<SharedString>, trigger: T, anchor: Anchor, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
-	menu_with_lazy(id.into(), trigger, anchor, move || items, MenuKind::Hanging, window, cx)
+	menu_with_lazy(id.into(), trigger, anchor, None, move || items, MenuKind::Hanging, window, cx)
 }
 
 /// What the arrow keys do to the lit row of `count` rows: down from none lights the first, up from
@@ -107,6 +113,7 @@ fn menu_with_lazy<T: Trigger>(
 	id: SharedString,
 	trigger: T,
 	anchor: Anchor,
+	custom_w: Option<gpui_kit::Pixels>,
 	build_items: impl FnOnce() -> Vec<MenuItem>,
 	kind: MenuKind,
 	window: &mut Window,
@@ -167,7 +174,7 @@ fn menu_with_lazy<T: Trigger>(
 			let rows = render_rows(&name, &host, items, window, cx);
 			let look = {
 				let m = &cx.look().tokens.menu;
-				Surface { fill: m.fill, size: popup::Size::even(m.width, m.padding) }
+				Surface { fill: m.fill, size: popup::Size::even(custom_w.unwrap_or(m.width), m.padding) }
 			};
 			popup::surface(&name, look, hang.then_some(phase), rows, window, cx)
 		},

@@ -3,7 +3,7 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, div, px};
+use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, px};
 
 use super::settings_plugins::PAGE;
 use crate::derive::settings_plugins::{addable_plugins, plugin_line};
@@ -53,9 +53,8 @@ pub(super) fn draw_remove_confirm(page: &Entity<SettingsPluginsPage>, plugin: &I
 	}
 	v_flex()
 		.w_full()
-		.pt(px(12.))
+		.pt(px(16.))
 		.gap(px(10.))
-		.child(div().w_full().h(px(1.)).bg(tokens.surface.track))
 		.child(
 			h_flex()
 				.w_full()
@@ -198,9 +197,8 @@ pub(super) fn draw_add_sheet(
 		.child(
 			v_flex()
 				.w_full()
-				.pt(px(12.))
+				.pt(px(16.))
 				.gap(px(10.))
-				.child(div().w_full().h(px(1.)).bg(tokens.surface.border))
 				.child(
 					h_flex()
 						.w_full()

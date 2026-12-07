@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, SharedString, Window, div, px};
 
 use super::super::bar_find::{BarFind, bar_find};
-use super::super::lesson_head::{lesson_bar_actions, talk_bar_actions};
+use super::super::lesson_head::lesson_bar_actions;
 use super::super::mock::mock_bar_actions;
 use super::{bar_word, fade_on_change};
 use crate::frame::{Frame, act, go_to};
@@ -193,7 +193,7 @@ pub(super) fn page_actions(parts: &FrameParts, (narrow, two_lines): (bool, bool)
 			Some(edit.into_any_element())
 		}
 		Head::Lesson { lesson, plugins, .. } => Some(lesson_bar_actions(lesson, plugins.as_ref(), narrow, cx)),
-		Head::Talk { ask, .. } => Some(talk_bar_actions(ask, !parts.spaces.is_empty(), window, cx)),
+		Head::Talk { .. } => None,
 		Head::Mock { mock, .. } => mock_bar_actions(mock, cx),
 		Head::Deadline(info) => {
 			let d_edit = info.detail.clone();

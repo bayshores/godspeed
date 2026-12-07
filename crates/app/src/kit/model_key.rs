@@ -1,7 +1,9 @@
-//! Shared upward Model and Effort picker (`Anchor::BottomRight`) used in Study and Lesson writing
-//! rows. Opens as one compact bar-dark popover with a capped scrollable model list on top and,
-//! when the active model supports reasoning effort, a discrete square-thumb Effort slider in a
-//! shaded inset well below. Builds popover items lazily so closed keys allocate nothing per frame.
+//! Shared Model and Effort picker (`Anchor::TopRight`, flipping above when near the window foot)
+//! used in Study and Lesson writing rows. Opens as one compact borderless floating popover
+//! (`floating_popup_fill()` on dark themes, bar-dark on Paper) with a capped scrollable model list
+//! on top and, when the active model supports reasoning effort, a discrete square-thumb Effort
+//! slider in a shaded inset well below. Builds popover items lazily so closed keys allocate nothing
+//! per frame.
 
 use std::rc::Rc;
 
@@ -60,10 +62,10 @@ pub(crate) fn model_key(spec: ModelKeySpec<'_>, window: &mut Window, cx: &mut Ap
 		.min_w(px(56.))
 		.flex_shrink(1.)
 		.child(div().min_w_0().flex_shrink(1.).flex().child(words))
-		.child(div().flex_none().child(PixelIcon::new(PixelGlyph::Chevron).rotate(270).color(tokens.text.two)));
+		.child(div().flex_none().child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.two)));
 
 	let pop = if !menu_open {
-		popup::host(HostSpec { id: menu_id, anchor: Anchor::BottomRight, hang: false, on_open: None, on_key: None }, trigger, |_, _, _, _| div().into_any_element(), window, cx)
+		popup::host(HostSpec { id: menu_id, anchor: Anchor::TopRight, hang: false, on_open: None, on_key: None }, trigger, |_, _, _, _| div().into_any_element(), window, cx)
 	} else {
 		open_popover(page, menu_id, trigger, spec, window, cx)
 	};
@@ -139,7 +141,7 @@ fn open_popover(page: &'static str, menu_id: SharedString, trigger: Key, spec: M
 
 	let name = format!("menu:{menu_id}");
 	popup::host(
-		HostSpec { id: menu_id, anchor: Anchor::BottomRight, hang: false, on_open: None, on_key: Some(on_key) },
+		HostSpec { id: menu_id, anchor: Anchor::TopRight, hang: false, on_open: None, on_key: Some(on_key) },
 		trigger,
 		move |control, phase, window, cx| {
 			if cursor.read(cx).open_gen != phase.open_gen {

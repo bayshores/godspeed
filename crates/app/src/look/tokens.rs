@@ -80,6 +80,11 @@ impl Tokens {
 	pub(crate) fn floating_popup_hover(&self) -> Hsla {
 		if self.is_light { self.menu.row_hover } else { self.surface.hover.blend(self.bar.ink.opacity(0.14)) }
 	}
+
+	/// Quiet recessed fill for unavailable items inside a floating pop-up card.
+	pub(crate) fn floating_popup_card(&self) -> Hsla {
+		if self.is_light { self.bar.card } else { self.floating_popup_fill().blend(self.bar.ink.opacity(0.06)) }
+	}
 }
 
 /// Mixes `a` and `b` in Oklab space (`share_a` in `0.0..=1.0`, matching CSS `color-mix(in oklab, ...)`).

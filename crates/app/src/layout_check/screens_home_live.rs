@@ -376,26 +376,3 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 	let empty = Deadlines::default();
 	assert!(empty.gaps.is_empty() && empty.overdue_asked.is_empty());
 }
-
-#[test]
-fn a_short_space_name_is_never_cut_for_its_new_files_chip() {
-	for width in [1200., 1440.] {
-		let (mut cx, window, _frame) = open_in(
-			size(px(width), px(HEIGHT)),
-			|_| {
-				let now = clock::now_ms();
-				let mut snapshot = views::with_data(now);
-				if let crate::records::Read::Ready(spaces) = &mut snapshot.spaces {
-					spaces[1].name = "CSE 29".into();
-					spaces[1].found = vec![iso(now - HOUR_MS)];
-				}
-				snapshot
-			},
-			crate::pages::Place::Home,
-		);
-		settle(&mut cx, window);
-		let drawn = cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:home:space-spc_span".into())).map(|found| found.bounds().size.width)).unwrap().expect("the space's name is drawn");
-		let needs = cx.update_window(window, |_, window, cx| crate::kit::words::width_of("CSE 29", crate::kit::words::Role::Ui, window, cx)).unwrap();
-		assert!(drawn >= needs - px(0.5), "at {width} the name gets {drawn:?} of the {needs:?} it needs");
-	}
-}

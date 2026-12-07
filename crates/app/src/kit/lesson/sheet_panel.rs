@@ -109,10 +109,10 @@ fn sheet_header(
 	};
 	let open_full = picked_id.map(|id| {
 		let tokens = &cx.look().tokens;
-		Key::new(ctl("sheet-panel", "open-full"), KeyKind::Flat)
-			.h(tokens.size.bar_key)
-			.px(px(8.))
-			.child(Words::new("Open full page", Role::Ui, tokens.text.two).upright().named("sheet-panel", "open-full"))
+		Key::new(ctl("sheet-panel", "open-full"), KeyKind::OnRaised)
+			.h(tokens.size.small_key)
+			.px(px(10.))
+			.child(Words::new("Open full page", Role::Key, tokens.text.one).upright().named("sheet-panel", "open-full"))
 			.on_click(go_to(frame, Place::CheatSheet(id.clone()), window))
 	});
 	let close_page = page.clone();

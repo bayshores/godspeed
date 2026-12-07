@@ -327,7 +327,8 @@ impl RenderOnce for Key {
 		let mut key = wire_pointer(key, &pointer, self.disabled, stop_drag, cx);
 		if self.disabled {
 			if self.kind != KeyKind::Quiet {
-				key = key.opacity(0.5);
+				let alpha = if self.kind.is_tile() { 0.68 } else { 0.62 };
+				key = key.opacity(alpha);
 			}
 			return key.aria_disabled(true).test_support().into_any_element();
 		}

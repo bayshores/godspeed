@@ -49,15 +49,16 @@ pub(crate) fn ideas_card(page: &'static str, groups: Vec<IdeaGroup>, on_pick: On
 	)
 }
 
-/// The rows of `group`, named `<prefix>-idea-<group>-<line>`: in the card when `control` closes
-/// one, otherwise flat rows on the page. A line that needs something first is shown, not pressable.
+/// The rows of `group`, named `<prefix>-idea-<group>-<line>`: borderless menu-style rows inside
+/// the floating card when `control` is present, or flat rows on the page. Unavailable ideas sit in
+/// a dimmed recessed tone so pressable prompts stand out cleanly without boxed row piles.
 pub(crate) fn idea_rows(page: &str, (group, g_idx): (&IdeaGroup, usize), (control, prefix): (Option<PopupControl>, &str), on_pick: &OnIdea, cx: &App) -> Vec<AnyElement> {
 	let tokens = &cx.look().tokens;
-	let (fg, muted, tile_bg, kind) = if control.is_some() {
-		let card_row = if tokens.is_light { tokens.bar.card } else { tokens.floating_popup_fill().blend(tokens.bar.ink.opacity(0.08)) };
-		(tokens.bar.ink, tokens.bar.muted, card_row, KeyKind::Bar)
+	let in_popup = control.is_some();
+	let (fg, muted, unavailable_bg, kind, hover_bg) = if in_popup {
+		(tokens.bar.ink, tokens.bar.muted, tokens.floating_popup_card(), KeyKind::Bar, Some(tokens.floating_popup_hover()))
 	} else {
-		(tokens.text.one, tokens.text.two, tokens.surface.hover, KeyKind::Flat)
+		(tokens.text.one, tokens.text.two, tokens.surface.hover, KeyKind::Flat, None)
 	};
 	group
 		.ideas
@@ -69,17 +70,17 @@ pub(crate) fn idea_rows(page: &str, (group, g_idx): (&IdeaGroup, usize), (contro
 				return v_flex()
 					.w_full()
 					.px(px(12.))
-					.py(px(8.))
+					.py(px(7.))
 					.gap(px(2.))
 					.rounded(tokens.radius.row)
-					.bg(tile_bg)
+					.bg(unavailable_bg)
+					.opacity(0.72)
 					.child(Words::new(idea.line.clone(), Role::Ui, muted).named(page, &tag).wraps())
 					.child(Words::new(needs.clone(), Role::Small, muted).named(page, &format!("{tag}-needs")).wraps())
 					.into_any_element();
 			}
 			let (line, control, on_pick) = (idea.line.clone(), control.clone(), on_pick.clone());
-			Key::new(ctl(page, &tag), kind)
-				.fill(tile_bg)
+			let row = Key::new(ctl(page, &tag), kind)
 				.w_full()
 				.min_h(px(36.))
 				.px(px(12.))
@@ -91,8 +92,12 @@ pub(crate) fn idea_rows(page: &str, (group, g_idx): (&IdeaGroup, usize), (contro
 						control.close(window, cx);
 					}
 					on_pick(line.clone(), window, cx);
-				})
-				.into_any_element()
+				});
+			if let Some(hover) = hover_bg {
+				div().w_full().rounded(tokens.radius.row).hover(move |s| s.bg(hover)).child(row).into_any_element()
+			} else {
+				row.into_any_element()
+			}
 		})
 		.collect()
 }

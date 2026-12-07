@@ -172,6 +172,7 @@ fn space_three_columns(model: &ProgressModel, shown: &Shown, room: Room, window:
 		ThreeColSpec {
 			id: PAGE,
 			room,
+			max_w: None,
 			left_open: model.files_col_open,
 			left: Some(left),
 			middle,

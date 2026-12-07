@@ -1,5 +1,5 @@
-//! How a pop-up looks: its fill, its rim while floating, its corners, and the way a hanging one
-//! grows down out of its bar.
+//! How a pop-up looks: its tonal fill, its corners, and the way a hanging one grows down out of
+//! its bar while a floating one lifts off the sheet with a soft ambient shadow.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -47,13 +47,12 @@ pub(crate) fn surface(name: &str, look: Surface, hang: Option<PopupPhase>, body:
 	// The Kit keeps a pop-up `POPUP_EDGE` from the window's edge on both sides.
 	let max_w = (window.viewport_size().width - POPUP_EDGE * 2.).max(px(140.));
 	let width = look.size.width.min(max_w);
-	let corners = if hang.is_some() { [0., 0., SHEET_STEP, SHEET_STEP] } else { [SHEET_STEP; 4] };
 	let backdrop = if hang.is_none() {
 		let tokens = &cx.look().tokens;
-		let fill = if !tokens.is_light && look.fill == tokens.bar.fill { tokens.floating_popup_fill() } else { look.fill };
-		pixel::floating_popup_backdrop(fill, corners)
+		let fill = if look.fill == tokens.bar.fill { tokens.floating_popup_fill() } else { look.fill };
+		pixel::floating_popup_backdrop(fill)
 	} else {
-		pixel::stepped_popup_backdrop(look.fill, None, corners)
+		pixel::stepped_popup_backdrop(look.fill, None, [0., 0., SHEET_STEP, SHEET_STEP])
 	};
 	let box_ = div().relative().w(width).px(look.size.across).py(look.size.down).child(backdrop).child(body);
 	let Some(phase) = hang else {

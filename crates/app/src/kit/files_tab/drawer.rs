@@ -191,7 +191,7 @@ fn drawer_header(drawer: &Entity<FileTreeDrawerPage>, has_space: bool, place: &P
 	let full_view_h = (cx.look().tokens.type_.key.line + px(6.)).max(cx.look().tokens.size.bar_key);
 	let full_view_btn = (has_space && !on_space).then(|| {
 		let d = drawer.clone();
-		dialog::quiet_key(DRAWER_PAGE, "full-view", "Open space", cx)
+		dialog::plain_key(DRAWER_PAGE, "full-view", "Open space", cx)
 			.h(full_view_h)
 			.on_click(move |_, _, cx| d.update(cx, FileTreeDrawerPage::open_full_files_tab))
 	});

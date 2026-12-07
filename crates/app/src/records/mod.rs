@@ -93,15 +93,6 @@ impl<T> Read<T> {
 			Read::Waiting { .. } | Read::Failed(_) => None,
 		}
 	}
-
-	/// The same state with `change` made to an answer.
-	pub(crate) fn map<U>(&self, change: impl FnOnce(&T) -> U) -> Read<U> {
-		match self {
-			Read::Waiting { since } => Read::Waiting { since: *since },
-			Read::Ready(value) => Read::Ready(change(value)),
-			Read::Failed(why) => Read::Failed(why.clone()),
-		}
-	}
 }
 
 #[cfg(test)]

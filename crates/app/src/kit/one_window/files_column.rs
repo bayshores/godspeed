@@ -18,6 +18,7 @@ use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::kit::scroll_edges::with_edge_fades;
 use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, reg};
@@ -91,14 +92,15 @@ pub(crate) fn files_column(spec: FilesColumnSpec<'_>, window: &mut Window, cx: &
 
 	let list_body = v_flex().w_full().gap(px(3.)).pb(px(24.)).children(rows).children(empty_msg);
 	let list: AnyElement = if spec.scrollable {
-		list_body
+		let page_bg = cx.look().tokens.surface.page;
+		let scroller = list_body
 			.id(reg("scroll:ow-files"))
 			.flex_1()
 			.min_h_0()
 			.overflow_y_scroll()
 			.track_scroll(spec.scroll)
-			.test_support()
-			.into_any_element()
+			.test_support();
+		with_edge_fades(scroller, spec.scroll, page_bg).flex_1().min_h_0().into_any_element()
 	} else {
 		list_body.into_any_element()
 	};
@@ -127,7 +129,7 @@ fn build_file_rows(spec: &FilesColumnSpec<'_>, spot: gpui_kit::Hsla, filtering: 
 
 	enum FlatItem<'a> {
 		Group(&'a LeftFileGroup, bool),
-		File(&'a LeftFileRow, bool),
+		File(&'a LeftFileRow, bool, bool),
 	}
 	let mut flat: Vec<FlatItem<'_>> = Vec::new();
 	for group in &spec.view.groups {
@@ -135,19 +137,21 @@ fn build_file_rows(spec: &FilesColumnSpec<'_>, spot: gpui_kit::Hsla, filtering: 
 		flat.push(FlatItem::Group(group, expanded));
 		if expanded {
 			for file in &group.files {
-				flat.push(FlatItem::File(file, true));
+				flat.push(FlatItem::File(file, true, false));
 			}
 		}
 	}
-	for file in &spec.view.root_files {
-		flat.push(FlatItem::File(file, false));
+	let has_groups = !spec.view.groups.is_empty();
+	for (idx, file) in spec.view.root_files.iter().enumerate() {
+		flat.push(FlatItem::File(file, has_groups, idx == 0 && has_groups));
 	}
 
 	let render_flat = |item: &FlatItem<'_>| match item {
 		FlatItem::Group(group, expanded) => group_header(group, *expanded, &spec.on_toggle_group, cx),
-		FlatItem::File(file, indented) => {
+		FlatItem::File(file, indented, extra_top) => {
 			let selected = spec.selected_file_id == Some(file.id.as_ref());
-			file_row(file, spot, *indented, selected, &spec.on_open_file, cx)
+			let row = file_row(file, spot, *indented, selected, &spec.on_open_file, cx);
+			if *extra_top { div().w_full().pt(px(8.)).child(row).into_any_element() } else { row }
 		}
 	};
 
@@ -155,7 +159,7 @@ fn build_file_rows(spec: &FilesColumnSpec<'_>, spot: gpui_kit::Hsla, filtering: 
 		let band = ViewportBand::from_scroll(spec.scroll, OVERSCAN_PX).unwrap_or(ViewportBand { top: 0., bottom: 1000. });
 		let slots = plan_viewport(flat.len(), 2., band, |idx| match &flat[idx] {
 			FlatItem::Group(_, _) => (GROUP_ROW_H, idx == 0),
-			FlatItem::File(file, _) => (FILE_ROW_H, idx <= 1 || spec.selected_file_id == Some(file.id.as_ref())),
+			FlatItem::File(file, _, _) => (FILE_ROW_H, idx <= 1 || spec.selected_file_id == Some(file.id.as_ref())),
 		});
 		slots
 			.into_iter()
@@ -242,7 +246,7 @@ fn file_row(
 			.bg(tokens.surface.highlight)
 			.flex()
 			.items_center()
-			.child(Words::new("new", Role::Small, tokens.text.one).named(PAGE, &format!("new-{}", file.id)))
+			.child(Words::new("New", Role::Small, tokens.text.one).named(PAGE, &format!("new-{}", file.id)))
 	});
 
 	Key::new(ctl(PAGE, &format!("file-{}", file.id)), KeyKind::Flat)

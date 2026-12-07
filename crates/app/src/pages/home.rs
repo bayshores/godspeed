@@ -6,14 +6,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::{App, Entity, ScrollHandle, SharedString};
-use gs_core::study::progress::TopicStatus;
 
 use super::EarlierState;
 use super::ask::AskModel;
 use crate::derive::one_window::{
 	ContinueHero, EarlierRow, FeaturedDeadline, HOME_EARLIER_LIMIT, LaterDeadline, MadeItem, earlier_rows, home_continue_hero, made_rows, right_deadlines,
 };
-use crate::derive::spaces::status_segments;
 use crate::derive::studied::studied_line;
 use crate::frame::Frame;
 use crate::kit::one_window::right_column::RightGapData;
@@ -59,7 +57,6 @@ pub(crate) struct HomeModel {
 	pub(crate) ready: Read<()>,
 	/// The open spaces, for "Add a deadline" and Quick check.
 	pub(crate) open: Vec<SpaceRef>,
-	pub(crate) spaces: Read<Vec<SpaceRow>>,
 	/// "You studied 4 of the last 7 days and answered 31 questions.", once every open space has loaded.
 	pub(crate) studied: Option<SharedString>,
 	/// Shared composer model reused inside Home's One Window middle sheet.
@@ -98,14 +95,6 @@ impl SpaceRef {
 	pub(crate) fn of(space: &Space) -> SpaceRef {
 		SpaceRef { id: space.id.clone(), name: space.name.clone(), color_index: space.color_index }
 	}
-}
-
-pub(crate) struct SpaceRow {
-	pub(crate) id: SharedString,
-	pub(crate) name: SharedString,
-	pub(crate) color_index: usize,
-	/// Its topics by status, strongest first; empty with none.
-	pub(crate) segments: Vec<(TopicStatus, u32)>,
 }
 
 impl HomeModel {
@@ -167,7 +156,6 @@ impl HomeModel {
 		HomeModel {
 			form,
 			ready,
-			spaces: data.spaces.map(|_| space_rows(data, &open)),
 			studied: studied_of(data, &open, now_ms),
 			open: refs,
 			ask_model,
@@ -210,20 +198,6 @@ fn studied_of(data: &Snapshot, open: &[&Space], now_ms: i64) -> Option<SharedStr
 /// Every open space's deadline progress, by deadline id.
 fn deadline_progress(data: &Snapshot) -> HashMap<&str, &DeadlineProgress> {
 	data.progress.values().filter_map(Read::ready).flat_map(|space| &space.deadlines).map(|d| (&*d.id, d)).collect()
-}
-
-fn space_rows(data: &Snapshot, open: &[&Space]) -> Vec<SpaceRow> {
-	open.iter()
-		.map(|space| {
-			let progress = data.progress.get(&space.id).and_then(Read::ready);
-			SpaceRow {
-				id: space.id.clone(),
-				name: space.name.clone(),
-				color_index: space.color_index,
-				segments: progress.map(status_segments).unwrap_or_default(),
-			}
-		})
-		.collect()
 }
 
 fn pick_quick_check_space(preferred: Option<&SharedString>, open: &[SpaceRef], progress_by_space: &HashMap<SharedString, &SpaceProgress>) -> Option<SharedString> {
