@@ -107,9 +107,10 @@ fn earlier_sessions_preview_shows_three_and_all_sessions_expands_and_opens_lesso
 	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
 	settle(&mut cx, window);
 	// At rest, Space's left Chats rail caps at 5 chats and offers "All N chats".
-	assert!(shows(&mut cx, window, ctl("progress", "all-sessions")), "All N chats button missing");
+	assert!(shows(&mut cx, window, ctl("ow-files", "all-sessions")), "All N chats button missing");
 	assert!(!shows(&mut cx, window, ctl("ow-files", "chat-chat_old10")), "older chat should be collapsed at rest");
-	press(&mut cx, window, "all-sessions");
+	click_in_sight(&mut cx, window, ctl("ow-files", "all-sessions"));
+	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, ctl("ow-files", "chat-chat_old10")), "All N chats did not expand left rail chats");
 	click_in_sight(&mut cx, window, ctl("ow-files", "chat-chat_a"));
 	settle(&mut cx, window);

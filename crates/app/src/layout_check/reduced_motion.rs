@@ -79,7 +79,7 @@ fn under_reduce_motion_each_frame_after_a_cause_is_at_rest() {
 		("nav", format!("space-{FULL}")),
 		("head", "file-tree".into()),
 		("head", "file-tree".into()),
-		("progress", "all-sessions".into()),
+		("ow-files", "all-sessions".into()),
 		("progress", "continue".into()),
 	];
 	for (page, thing) in &walk {

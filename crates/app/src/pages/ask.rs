@@ -273,7 +273,7 @@ impl AskPage {
 		}
 	}
 
-	/// The id of the open space a new chat made now is about, as `AskModel::space` shows it.
+	/// The id of the open space a new chat made now is about.
 	pub(super) fn new_chat_space_id(&self, cx: &App) -> Option<String> {
 		let frame = self.frame.upgrade()?;
 		frame.read(cx).new_chat_space_id(cx)

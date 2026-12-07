@@ -363,7 +363,8 @@ fn check_space_screens(now: i64) {
 			|cx, window, _| {
 				assert!(!shows(cx, window, ctl("progress", "quick-check")), "Quick check must hide when due_reviews == 0");
 				if dims.0 >= crate::kit::one_window::THREE_COL_AT || dims.0 < crate::kit::one_window::TWO_COL_AT {
-					assert!(shows(cx, window, ctl("progress", "all-sessions")), "All N chats button must show");
+					let page = if dims.0 >= crate::kit::one_window::THREE_COL_AT { "ow-files" } else { "progress" };
+					assert!(shows(cx, window, ctl(page, "all-sessions")), "All N chats button must show");
 				}
 				if dims.0 >= crate::kit::one_window::TWO_COL_AT {
 					assert!(shows(cx, window, ctl("head", "right-col")), "Right column toggle must show at >= 960 pt");
@@ -542,6 +543,7 @@ fn check_home_chat_list(now: i64) {
 			Place::Home,
 		);
 		settle(&mut cx, window);
+		headless::picture(&mut cx, window, "ow-07b-home-chats-1440");
 		assert!(shows(&mut cx, window, ctl("home", "all-sessions")), "Home All N chats button missing when more chats than the preview exist");
 		assert!(!shows(&mut cx, window, ctl("home", "chat-chat_extra_8")), "9th chat should start hidden on Home");
 		assert!(!shows(&mut cx, window, ctl("home", "chat-chat_bayes")), "a chat of a space must not be listed on Home");

@@ -22,10 +22,12 @@ use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
 use crate::kit::pencil::stepped_list;
 
-/// Inputs for the Space left `Chats` rail section (`Chats` header + `+ New chat` + `Find chats` +
-/// filtered recent space chats + `All N chats` toggle).
+/// Inputs for a left `Chats` rail section (`Chats` header + `+ New chat` + `Find chats` +
+/// filtered recent chats + `All N chats` toggle), a space's or Home's. `page` names the ids and
+/// `spot` is the space's color, or a neutral one for Home.
 pub(crate) struct ChatsRailSpec<'a> {
-	pub(crate) space_color: usize,
+	pub(crate) page: &'static str,
+	pub(crate) spot: Hsla,
 	pub(crate) active_chat_id: Option<&'a SharedString>,
 	pub(crate) chats: &'a [LeftChatRow],
 	pub(crate) total_chats: usize,
@@ -71,20 +73,20 @@ pub(crate) fn space_overview_row(space_color: usize, active: bool, on_overview: 
 		.into_any_element()
 }
 
-/// Renders the Space `Chats` section: header + `+ New chat` key, rail-aligned `34 px` `Find chats`
-/// well, recent space chats with a `220 ms` sliding `surface.raised` active pill, and `All N chats`.
+/// Renders the `Chats` section: header + `+ New chat` key, rail-aligned `34 px` `Find chats`
+/// well, recent chats with a `220 ms` sliding `surface.raised` active pill, and `All N chats`.
 pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let spot = tokens.spaces[spec.space_color % tokens.spaces.len()].spot;
+	let (page, spot) = (spec.page, spec.spot);
 
 	let on_new = spec.on_new_chat.clone();
-	let new_btn = Key::new(ctl(PAGE, "new-chat"), KeyKind::Plain)
+	let new_btn = Key::new(ctl(page, "new-chat"), KeyKind::Plain)
 		.small()
 		.px(px(10.))
 		.gap(px(6.))
 		.aria_label("New chat")
 		.child(PixelIcon::new(PixelGlyph::Plus).size(px(12.)).color(tokens.text.two))
-		.child(Words::new("New chat", Role::Key, tokens.text.one).named(PAGE, "new-chat"))
+		.child(Words::new("New chat", Role::Key, tokens.text.one).named(page, "new-chat"))
 		.on_click(move |_, window, cx| on_new(window, cx));
 
 	let header = h_flex()
@@ -94,11 +96,11 @@ pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &m
 		.items_center()
 		.justify_between()
 		.gap(px(8.))
-		.child(Words::new("Chats", Role::Body, tokens.text.one).named(PAGE, "chats-head"))
+		.child(Words::new("Chats", Role::Body, tokens.text.one).named(page, "chats-head"))
 		.child(new_btn);
 
 	let filtering = !spec.chat_filter_query.trim().is_empty();
-	let filter = chat_filter_well(PAGE, "ow-files:chat-filter", spec.chat_filter_input, !spec.chat_filter_query.is_empty(), spec.on_clear_chat_filter.clone(), cx);
+	let filter = chat_filter_well(page, &format!("{page}:chat-filter"), spec.chat_filter_input, !spec.chat_filter_query.is_empty(), spec.on_clear_chat_filter.clone(), cx);
 
 	let active_idx = spec
 		.active_chat_id
@@ -107,12 +109,12 @@ pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &m
 		.chats
 		.iter()
 		.enumerate()
-		.map(|(idx, row)| chat_row(row, active_idx == Some(idx), spot, &spec.on_open_chat, cx))
+		.map(|(idx, row)| chat_row(page, row, active_idx == Some(idx), spot, &spec.on_open_chat, cx))
 		.collect();
 
 	let body: AnyElement = if spec.chats.is_empty() {
 		let (tag, words) = if filtering { ("empty-chats-filter", "No matching chats.") } else { ("empty-chats", "No chats yet.") };
-		div().w_full().px(px(10.)).py(px(8.)).child(Words::new(words, Role::Ui, tokens.text.three).named(PAGE, tag)).into_any_element()
+		div().w_full().px(px(10.)).py(px(8.)).child(Words::new(words, Role::Ui, tokens.text.three).named(page, tag)).into_any_element()
 	} else {
 		let displayed = if !filtering && spec.chats_expanded && spec.chats_expanded_at.is_some() {
 			stepped_list(spec.chats_expanded_at, rows, window, cx)
@@ -120,34 +122,22 @@ pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &m
 			rows
 		};
 		let list = v_flex().w_full().gap(px(2.)).children(displayed);
-		let slid = sliding("ow-space-chats", list, active_idx, cx.look().tokens.surface.raised, cx.look().tokens.radius.row, window, cx);
+		let slid = sliding(&format!("{page}-chats"), list, active_idx, cx.look().tokens.surface.raised, cx.look().tokens.radius.row, window, cx);
 		// Suppress list height glide while filtering so each keystroke responds immediately.
 		if filtering {
 			slid
 		} else {
-			glide("ow-space-chats-list", div().w_full().child(slid), window, cx)
+			glide(&format!("{page}-chats-list"), div().w_full().child(slid), window, cx)
 		}
 	};
 
 	let show_toggle = !filtering && (spec.total_chats > spec.chats.len() || spec.chats_expanded);
 	let toggle_row = show_toggle.then(|| {
-		let tokens = &cx.look().tokens;
-		let label: SharedString = if spec.chats_expanded {
-			"Show fewer".into()
-		} else {
-			format!("All {} chats", spec.total_chats).into()
-		};
-		let on_toggle = spec.on_toggle_all_chats.clone();
-		let btn = Key::new(ctl("progress", "all-sessions"), KeyKind::Plain)
-			.small()
-			.px(px(10.))
-			.child(Words::new(label, Role::Key, tokens.text.one).named("progress", "all-sessions"))
-			.on_click(move |_, window, cx| on_toggle(window, cx));
-		h_flex().w_full().pt(px(2.)).child(btn)
+		h_flex().w_full().pt(px(2.)).child(all_chats_key(page, (spec.total_chats, spec.chats_expanded), KeyKind::Plain, spec.on_toggle_all_chats.clone(), cx))
 	});
 
 	v_flex()
-		.id(reg("ow-files:chats"))
+		.id(reg(&format!("{page}:chats")))
 		.w_full()
 		.flex_none()
 		.gap(px(6.))
@@ -157,6 +147,18 @@ pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &m
 		.children(toggle_row)
 		.test_support()
 		.into_any_element()
+}
+
+/// The `All N chats` / `Show fewer` key at the foot of a chat list, shown by both rails and by
+/// Home's short list under its composer.
+pub(crate) fn all_chats_key(page: &'static str, (total, expanded): (usize, bool), kind: KeyKind, on_toggle: OnPress, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	let label: SharedString = if expanded { "Show fewer".into() } else { format!("All {total} chats").into() };
+	Key::new(ctl(page, "all-sessions"), kind)
+		.small()
+		.px(px(10.))
+		.child(Words::new(label, Role::Key, tokens.text.one).named(page, "all-sessions"))
+		.on_click(move |_, window, cx| on_toggle(window, cx))
 }
 
 /// Clears a rail `Find chats` query string and resets its `InputState` value.
@@ -203,20 +205,21 @@ pub(crate) fn chat_filter_well(page: &str, region_name: &str, input: &Entity<Inp
 		.into_any_element()
 }
 
-fn chat_row(row: &LeftChatRow, active: bool, spot: Hsla, on_open: &KeyCallback, cx: &App) -> AnyElement {
+/// One chat row of a rail or of Home's short list.
+pub(crate) fn chat_row(page: &'static str, row: &LeftChatRow, active: bool, spot: Hsla, on_open: &KeyCallback, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let chat_id = row.id.clone();
 	let open = on_open.clone();
 	let title_ink = if active { tokens.text.one } else { tokens.text.two };
-	let title = Words::new(row.title.clone(), Role::Ui, title_ink).named(PAGE, &format!("chat-{}", row.id)).cut().publish_cut();
+	let title = Words::new(row.title.clone(), Role::Ui, title_ink).named(page, &format!("chat-{}", row.id)).cut().publish_cut();
 	let title = if active { title.medium() } else { title };
 	let steps = (row.steps_total > 0).then(|| {
-		Words::new(format!("{} of {}", row.steps_done, row.steps_total), Role::Count, spot).named(PAGE, &format!("chat-steps-{}", row.id))
+		Words::new(format!("{} of {}", row.steps_done, row.steps_total), Role::Count, spot).named(page, &format!("chat-steps-{}", row.id))
 	});
-	Key::new(ctl(PAGE, &format!("chat-{}", row.id)), KeyKind::Flat)
+	Key::new(ctl(page, &format!("chat-{}", row.id)), KeyKind::Flat)
 		.slid(active)
 		.row_accent(spot)
-		.cut_tip(row.title.clone(), format!("{PAGE}:chat-{}", row.id), TipPlace::AboveWithin)
+		.cut_tip(row.title.clone(), format!("{page}:chat-{}", row.id), TipPlace::AboveWithin)
 		.w_full()
 		.min_w_0()
 		.min_h(px(34.))

@@ -30,7 +30,7 @@ pub(crate) struct AskModel {
 	pub(crate) setup_busy: bool,
 	pub(crate) setup_error: Option<SharedString>,
 	pub(crate) login_code_input: Entity<InputState>,
-	/// The space a new chat is about: the picked one, the open Space page, or None ("No space") on Home.
+	/// The space a new chat is about: the open Space page's, or None ("No space") on Home.
 	pub(crate) space: Option<SpaceRef>,
 }
 

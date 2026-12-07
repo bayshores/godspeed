@@ -83,7 +83,8 @@ pub(crate) fn space_left_column(spec: SpaceLeftColumnSpec<'_>, window: &mut Wind
 	let overview = space_overview_row(spec.space_color, spec.active_chat_id.is_none(), spec.on_overview.clone(), cx);
 	let chats = chats_section(
 		ChatsRailSpec {
-			space_color: spec.space_color,
+			page: PAGE,
+			spot: cx.look().tokens.spaces[spec.space_color % cx.look().tokens.spaces.len()].spot,
 			active_chat_id: spec.active_chat_id,
 			chats: spec.chats,
 			total_chats: spec.total_chats,

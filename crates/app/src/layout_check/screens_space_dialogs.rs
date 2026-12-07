@@ -21,6 +21,7 @@ use super::progress_views::{FULL, progress_full};
 use super::reach::click_in_sight;
 use super::rules::{self, Found};
 use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order};
+use crate::derive::activity::AgentActionRecord;
 use crate::derive::space_dialog::{SignatureKind, SpaceCheckCard, SpaceCheckOffer, SpaceFields, SpaceSignatureDraft};
 use crate::frame::Frame;
 use crate::headless;
@@ -68,7 +69,8 @@ fn check_progress_continue_and_more_menu() {
 			assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "continue")).is_some()).unwrap(), "Continue button missing at {width}");
 			let has_inline_chats = width >= crate::kit::one_window::THREE_COL_AT || width < crate::kit::one_window::TWO_COL_AT;
 			if has_inline_chats {
-				assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("progress", "all-sessions")).is_some()).unwrap(), "All sessions button missing at {width}");
+				let page = if width >= crate::kit::one_window::THREE_COL_AT { "ow-files" } else { "progress" };
+				assert!(cx.update_window(window, |_, window, _| window.try_find(ctl(page, "all-sessions")).is_some()).unwrap(), "All sessions button missing at {width}");
 			}
 			if !reduce_motion && width == 1500. {
 				headless::picture(&mut cx, window, "progress-continue-1500");
@@ -298,6 +300,11 @@ fn check_live_space_and_lesson_services() {
 	let rome_chat = app.stores.chats.create_chat("Why Rome fell", Some("study"), Some(rome_id.as_ref()), None, &[]).unwrap();
 	let rome_chat_id = rome_chat["id"].str_or_empty().to_owned();
 	update_space(&app, rome_id.as_ref(), &json!({ "closed": true })).unwrap();
+	let latin = app.stores.spaces.create_space(&json!({ "name": "Old Latin" })).unwrap();
+	let latin_id = SharedString::from(latin["id"].str_or_empty().to_owned());
+	let latin_chat = app.stores.chats.create_chat("Declensions", Some("study"), Some(latin_id.as_ref()), None, &[]).unwrap();
+	let latin_chat_id = latin_chat["id"].str_or_empty().to_owned();
+	update_space(&app, latin_id.as_ref(), &json!({ "closed": true })).unwrap();
 
 	let mut cx = headless::context();
 	cx.allow_parking();
@@ -331,6 +338,30 @@ fn check_live_space_and_lesson_services() {
 	});
 	assert_eq!(env.app.stores.spaces.get_space(rome_id.as_ref()).unwrap()["closed"].as_bool(), Some(false));
 	headless::picture(&mut env.cx, window, "closed-space-chat-from-search-1440");
+
+	// Follow moving the learner to a chat of a closed space leaves the space closed: only the
+	// learner's own actions reopen one.
+	let action = AgentActionRecord {
+		id: "act_latin".into(),
+		at: "2026-12-07T12:00:00Z".into(),
+		at_ms: clock::now_ms(),
+		agent: "claude".into(),
+		label: "Opened Declensions".into(),
+		space_id: None,
+		target: None,
+		page: format!("/chat/{latin_chat_id}").into(),
+		removed: false,
+		open: true,
+		background: false,
+		stay: false,
+	};
+	env.cx.update(|cx| env.frame.update(cx, |frame, cx| frame.follow_go(action, cx)));
+	let followed = latin_chat_id.clone();
+	env.until("Follow to open the chat of a closed space", |cx, frame| cx.update(|cx| frame.read(cx).place() == Place::SavedLesson(followed.clone().into())));
+	std::thread::sleep(Duration::from_millis(300));
+	settle(&mut env.cx, window);
+	assert_eq!(env.app.stores.spaces.get_space(latin_id.as_ref()).unwrap()["closed"].as_bool(), Some(true), "Follow reopened a space the learner had closed");
+	env.cx.update(|cx| env.frame.update(cx, |frame, cx| frame.go(Place::Home, cx)));
 
 	// Reopen closed space from "+ Add a space" menu -> navigates straight to its Progress.
 	click_in_sight(&mut env.cx, env.window, ctl("nav", "add-space"));

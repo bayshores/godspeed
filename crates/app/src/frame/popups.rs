@@ -75,7 +75,7 @@ impl Frame {
 		if let Some(modal) = &mut self.search {
 			modal.open.close(window, cx);
 		}
-		self.go(Place::SavedLesson(session_id), cx);
+		self.open_saved_chat(session_id, cx);
 	}
 
 	/// Draws the Search sessions palette while open or leaving.

@@ -31,15 +31,8 @@ impl Frame {
 		self.tell(cx);
 	}
 
-	/// Goes to `place`: the page there comes in with the look's page change. A saved chat of a
-	/// closed space reopens that space, so its tab and rails come back with the chat.
+	/// Goes to `place`: the page there comes in with the look's page change.
 	pub(crate) fn go(&mut self, place: Place, cx: &mut Context<Self>) {
-		if let Place::SavedLesson(chat_id) = &place
-			&& let Some(space_id) = self.lesson_space_id(chat_id, cx)
-			&& self.space_is_closed(&space_id, cx)
-		{
-			self.reopen_space(space_id, cx);
-		}
 		if self.history.current() != Some(&place) {
 			self.history.push(place.clone());
 		}
@@ -62,9 +55,16 @@ impl Frame {
 		self.feed.read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|space| &space.id == id && !space.closed))
 	}
 
-	/// Whether `Feed` lists `id` as a closed space.
-	fn space_is_closed(&self, id: &SharedString, cx: &App) -> bool {
-		self.feed.read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|space| &space.id == id && space.closed))
+	/// Opens the saved chat `chat_id` for the learner, reopening its space first when it is closed so
+	/// the space's tab and rails come back with the chat. Only the learner's own actions use this:
+	/// Follow, Back and Forward never reopen a space.
+	pub(crate) fn open_saved_chat(&mut self, chat_id: SharedString, cx: &mut Context<Self>) {
+		if let Some(space_id) = self.lesson_space_id(&chat_id, cx)
+			&& self.feed.read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|space| space.id == space_id && space.closed))
+		{
+			self.reopen_space(space_id, cx);
+		}
+		self.go(Place::SavedLesson(chat_id), cx);
 	}
 
 	/// The place before this one that is still there.

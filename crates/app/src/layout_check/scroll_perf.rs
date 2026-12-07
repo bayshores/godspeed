@@ -267,8 +267,8 @@ fn scroll_perf_baseline() {
 	// 1. Space Progress (expanded chats & files rail in the 3-column Space workspace).
 	{
 		let (mut cx, window, _frame) = open_in(size(px(WIDE), px(HEIGHT)), move |_| heavy_progress_snapshot(now_ms), Place::Space { id: FULL.into(), page: SpacePage::Progress });
-		if cx.update_window(window, |_, w, _| w.try_find(crate::kit::ctl("progress", "all-sessions")).is_some()).unwrap() {
-			super::click_and_settle(&mut cx, window, crate::kit::ctl("progress", "all-sessions"));
+		if cx.update_window(window, |_, w, _| w.try_find(crate::kit::ctl("ow-files", "all-sessions")).is_some()).unwrap() {
+			super::click_and_settle(&mut cx, window, crate::kit::ctl("ow-files", "all-sessions"));
 		}
 		let stats = measure_scroll(&mut cx, window, "Progress (33 chats)", "reg:scroll:ow-files", "ctl:ow-files:chat-");
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Progress asked for frames at rest after scroll");

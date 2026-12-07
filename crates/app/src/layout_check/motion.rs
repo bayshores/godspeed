@@ -124,7 +124,7 @@ fn hover_press_and_focus_break_no_rule_and_rest_quietly() {
 
 /// Covers `page`, `fill`, `slide`, `activity` and `arrive`.
 #[test]
-fn frame_page_fill_slide_next_activity_and_arrive_break_no_rule_and_rest_quietly() {
+fn frame_page_fill_slide_activity_and_arrive_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: "spc_span".into(), page: SpacePage::Progress }, cx)));
@@ -186,7 +186,7 @@ fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
 	check_stages(&mut cx, window, 80, 350, "chats filter type", check_drawn);
 	click(&mut cx, window, ctl("ow-files", "chat-filter-clear"));
 	check_stages(&mut cx, window, 80, 350, "chats filter clear", check_drawn);
-	click_in_sight(&mut cx, window, ctl("progress", "all-sessions"));
+	click_in_sight(&mut cx, window, ctl("ow-files", "all-sessions"));
 	check_stages(&mut cx, window, 100, 350, "earlier sessions expand", check_drawn);
 	// Sync files dialog checkbox exercises `moves.done.check`.
 	let sample = vec![gs_core::spaces::sync_overview::SpaceSyncStatus {

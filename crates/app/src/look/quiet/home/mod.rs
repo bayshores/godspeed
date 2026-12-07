@@ -11,20 +11,15 @@ mod right;
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, TestSupportExt as _, Window, div, px};
 
 pub(crate) use self::rail::home_left_column;
 pub(crate) use self::right::home_right_deadlines_body;
-use crate::derive::one_window::LeftChatRow;
-use crate::frame::{Frame, go_to};
-use crate::kit::keys::{Key, KeyKind};
 use crate::kit::one_window::{ThreeColSpec, fits_three_columns, fits_two_columns, three_column_shell};
 use crate::kit::placeholder::{block, part};
-use crate::kit::words::{Role, TipPlace, Words};
-use crate::kit::{ctl, reg, reg_fills};
+use crate::kit::{reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
-use crate::pages::Place;
 use crate::pages::home::HomeModel;
 use crate::records::Read;
 
@@ -98,63 +93,4 @@ pub(super) fn space_dot(color_index: Option<usize>, cx: &App) -> AnyElement {
 			.into_any_element(),
 		None => div().size(px(8.)).flex_none().rounded(px(4.)).bg(tokens.text.three).into_any_element(),
 	}
-}
-
-/// One chat row shared by Home's left rail and narrow overview fallback.
-pub(super) fn chat_row(row: &LeftChatRow, active: bool, compact: bool, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let progress = (row.steps_total > 0).then(|| {
-		Words::new(format!("{} of {}", row.steps_done, row.steps_total), Role::Count, tokens.text.two)
-			.named(PAGE, &format!("chat-steps-{}", row.id))
-	});
-
-	Key::new(ctl(PAGE, &format!("chat-{}", row.id)), KeyKind::Flat)
-		.slid(active)
-		.row_accent(tokens.text.two)
-		.cut_tip(row.title.clone(), format!("{PAGE}:chat-{}", row.id), TipPlace::AboveWithin)
-		.w_full()
-		.min_w_0()
-		.min_h(if compact { px(28.) } else { px(34.) })
-		.px(px(8.))
-		.py(if compact { px(3.) } else { px(5.) })
-		.gap(px(8.))
-		.justify_between()
-		.child(
-			div()
-				.flex_1()
-				.min_w_0()
-				.flex()
-				.child(Words::new(row.title.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("chat-{}", row.id)).cut().publish_cut()),
-		)
-		.children(progress)
-		.on_click(go_to(frame, Place::SavedLesson(row.id.clone()), window))
-		.into_any_element()
-}
-
-/// Compact `All N chats` / `Show fewer` plate aligned to the rail when more chats exist than shown.
-pub(super) fn all_chats_toggle(model: &HomeModel, on_raised: bool, cx: &App) -> Option<AnyElement> {
-	if model.total_chats <= model.chats.len() && !model.earlier_expanded {
-		return None;
-	}
-	let tokens = &cx.look().tokens;
-	let label: SharedString = if model.earlier_expanded {
-		SharedString::from("Show fewer")
-	} else {
-		format!("All {} chats", model.total_chats).into()
-	};
-	let page = model.page.clone();
-	let kind = if on_raised { KeyKind::OnRaised } else { KeyKind::Plain };
-	Some(
-		Key::new(ctl(PAGE, "all-sessions"), kind)
-			.small()
-			.px(px(12.))
-			.child(Words::new(label, Role::Key, tokens.text.one).named(PAGE, "all-sessions"))
-			.on_click(move |_, _, cx| {
-				page.update(cx, |p, cx| {
-					p.earlier.toggle(cx);
-					cx.notify();
-				});
-			})
-			.into_any_element(),
-	)
 }
