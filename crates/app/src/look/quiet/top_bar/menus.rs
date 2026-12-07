@@ -109,7 +109,7 @@ pub(super) fn space_more_control(
 	}
 	let tokens = &cx.look().tokens;
 	let open = popup::is_shown(menu_id, cx);
-	let icon_color = if open && !lit { tokens.bar.fill } else { ink };
+	let active_fill = tokens.bar.fill.blend(tokens.bar.ink.opacity(0.20));
 	let mut trigger = Key::new(ctl("nav", &format!("space-more-{}", space.id)), KeyKind::Bar)
 		.flex_none()
 		.w(px(28.))
@@ -117,13 +117,13 @@ pub(super) fn space_more_control(
 		.justify_center()
 		.corner(px(0.))
 		.tip("Space options")
-		.child(PixelIcon::new(PixelGlyph::More).color(icon_color));
+		.child(PixelIcon::new(PixelGlyph::More).rotate(90).color(ink));
 	if lit && has_marker {
 		trigger = trigger.slid(true);
 	} else if lit {
 		trigger = trigger.selected(open).fill(fill);
 	} else if open {
-		trigger = trigger.selected(true).fill(tokens.bar.ink);
+		trigger = trigger.selected(true).fill(active_fill);
 	}
 	menu::hanging(id, trigger, Anchor::TopRight, items, window, cx)
 }
@@ -223,19 +223,25 @@ fn build_space_files_word(parts: &FrameParts, space_id: &SharedString, narrow: b
 	let bar = tokens.bar;
 	let pad_x = if narrow { px(7.) } else { px(10.) };
 	if parts.space_has_files {
-		let hint = keys::bar_keycap("toggle-file-tree", bar.ink, "head", "file-tree-key");
+		let open = parts.space_files_open;
+		let hint = (!narrow).then(|| keys::bar_keycap("toggle-file-tree", bar.ink, "head", "file-tree-key")).flatten();
 		let toggle_frame = parts.frame.clone();
-		Key::new(ctl("head", "file-tree"), KeyKind::Bar)
+		let active_fill = bar.fill.blend(bar.ink.opacity(0.20));
+		let mut key = Key::new(ctl("head", "file-tree"), KeyKind::Bar)
 			.h(tokens.size.bar_word_h())
 			.px(pad_x)
 			.gap(px(6.))
 			.corner(px(0.))
-			.aria_expanded(parts.space_files_open)
+			.selected(open)
+			.aria_expanded(open)
 			.tip("Files")
 			.child(Words::new("Files", Role::Ui, bar.ink).fixed().named("head", "file-tree"))
 			.children(hint)
-			.on_click(move |_, window, cx| toggle_frame.update(cx, |frame, cx| frame.toggle_file_tree(window, cx)))
-			.into_any_element()
+			.on_click(move |_, window, cx| toggle_frame.update(cx, |frame, cx| frame.toggle_file_tree(window, cx)));
+		if open {
+			key = key.fill(active_fill);
+		}
+		key.into_any_element()
 	} else {
 		let link_frame = parts.frame.clone();
 		let link_id = space_id.clone();
@@ -251,7 +257,7 @@ fn space_progress_bar_actions(parts: &FrameParts, space_id: &SharedString, (narr
 	let bar = tokens.bar;
 	let pad_x = if narrow { px(7.) } else { px(10.) };
 	let left_word = (!two_lines).then(|| build_space_files_word(parts, space_id, narrow, cx));
-	let graph_hint = keys::bar_keycap("jump-graph", bar.ink, "head", "graph-key");
+	let graph_hint = (!narrow).then(|| keys::bar_keycap("jump-graph", bar.ink, "head", "graph-key")).flatten();
 	let graph_word = Key::new(ctl("head", "space-graph"), KeyKind::Bar)
 		.h(tokens.size.bar_word_h())
 		.px(pad_x)
@@ -276,9 +282,9 @@ fn space_graph_bar_actions(
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
 	let pad_x = if narrow { px(7.) } else { px(10.) };
+	let active_fill = bar.fill.blend(bar.ink.opacity(0.20));
 	let drawer_open = parts.file_tree.read(cx).open;
-	let files_fg = if drawer_open { bar.fill } else { bar.ink };
-	let files_hint = (!narrow).then(|| keys::bar_keycap("toggle-file-tree", files_fg, "head", "file-tree-key")).flatten();
+	let files_hint = (!narrow).then(|| keys::bar_keycap("toggle-file-tree", bar.ink, "head", "file-tree-key")).flatten();
 	let toggle_frame = parts.frame.clone();
 	let mut files_word = Key::new(ctl("head", "file-tree"), KeyKind::Bar)
 		.h(tokens.size.bar_word_h())
@@ -287,22 +293,22 @@ fn space_graph_bar_actions(
 		.corner(px(0.))
 		.selected(drawer_open)
 		.tip("File Tree")
-		.child(Words::new("Files", Role::Ui, files_fg).fixed().named("head", "file-tree"))
+		.child(Words::new("Files", Role::Ui, bar.ink).fixed().named("head", "file-tree"))
 		.children(files_hint)
 		.on_click(move |_, window, cx| toggle_frame.update(cx, |frame, cx| frame.toggle_file_tree(window, cx)));
 	if drawer_open {
-		files_word = files_word.fill(bar.ink);
+		files_word = files_word.fill(active_fill);
 	}
-	let graph_hint = (!narrow).then(|| keys::bar_keycap("jump-graph", bar.fill, "head", "graph-key")).flatten();
+	let graph_hint = (!narrow).then(|| keys::bar_keycap("jump-graph", bar.ink, "head", "graph-key")).flatten();
 	let graph_word = Key::new(ctl("head", "space-graph"), KeyKind::Bar)
 		.h(tokens.size.bar_word_h())
 		.px(pad_x)
 		.gap(px(6.))
 		.corner(px(0.))
 		.selected(true)
-		.fill(bar.ink)
+		.fill(active_fill)
 		.tip("Back to space")
-		.child(Words::new("Graph", Role::Ui, bar.fill).fixed().named("head", "space-graph"))
+		.child(Words::new("Graph", Role::Ui, bar.ink).fixed().named("head", "space-graph"))
 		.children(graph_hint)
 		.on_click(go_to(&parts.frame, Place::Space { id: space_id.clone(), page: SpacePage::Progress }, window));
 	let (find_el, finding) = match page_words {
@@ -344,8 +350,8 @@ pub(super) fn file_tree_word(parts: &FrameParts, compact: bool, cx: &App) -> Opt
 	let open = parts.file_tree.read(cx).open;
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
-	let fg = if open { bar.fill } else { bar.ink };
-	let hint = keys::bar_keycap("toggle-file-tree", fg, "head", "file-tree-key");
+	let active_fill = bar.fill.blend(bar.ink.opacity(0.20));
+	let hint = (!compact).then(|| keys::bar_keycap("toggle-file-tree", bar.ink, "head", "file-tree-key")).flatten();
 	let toggle_frame = parts.frame.clone();
 	let mut key = Key::new(ctl("head", "file-tree"), KeyKind::Bar)
 		.h(tokens.size.bar_word_h())
@@ -353,12 +359,13 @@ pub(super) fn file_tree_word(parts: &FrameParts, compact: bool, cx: &App) -> Opt
 		.gap(px(6.))
 		.corner(px(0.))
 		.selected(open)
+		.aria_expanded(open)
 		.tip("File Tree")
-		.child(Words::new("Files", Role::Ui, fg).fixed().named("head", "file-tree"))
+		.child(Words::new("Files", Role::Ui, bar.ink).fixed().named("head", "file-tree"))
 		.children(hint)
 		.on_click(move |_, window, cx| toggle_frame.update(cx, |frame, cx| frame.toggle_file_tree(window, cx)));
 	if open {
-		key = key.fill(bar.ink);
+		key = key.fill(active_fill);
 	}
 	Some(key.into_any_element())
 }

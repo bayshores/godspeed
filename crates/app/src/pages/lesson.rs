@@ -413,10 +413,13 @@ impl LessonPage {
 	}
 
 	pub(super) fn reset_view(&mut self, chat_id: Option<SharedString>, space: Option<SharedString>, cx: &mut Context<Self>) {
+		let known = chat_id.as_ref().and_then(|id| {
+			self.feed.read(cx).data().lessons.ready()?.iter().find(|row| row.id == *id).cloned()
+		});
 		self.chat_id = chat_id;
-		self.title = SharedString::from("Lesson");
+		self.title = known.as_ref().map(|row| row.title.clone()).unwrap_or_else(|| SharedString::from("Lesson"));
 		self.record_loaded = false;
-		self.space = space;
+		self.space = space.or_else(|| known.and_then(|row| row.space_id));
 		self.deadline_id = None;
 		let defaults = self.feed.read(cx).data().models.clone();
 		self.chat_model = defaults.default_model;

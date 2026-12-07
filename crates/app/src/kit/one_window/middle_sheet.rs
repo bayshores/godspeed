@@ -14,7 +14,7 @@ use crate::kit::ask::writing::writing_row;
 use crate::kit::corner_room;
 use crate::kit::ideas_card::ideas_card;
 use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::marks::{hollow_square, square};
+use crate::kit::marks::square;
 use crate::kit::pencil::stepped_list;
 use crate::kit::scroll_edges::with_edge_fades;
 use crate::kit::sheet::sheet;
@@ -229,25 +229,24 @@ fn continue_hero_group(page: &'static str, hero: &ContinueHero, frame: &Entity<F
 		run_continue_target(&f, &target, cx);
 	});
 
-	let title_line = h_flex()
-		.w_full()
-		.min_w_0()
-		.items_start()
-		.gap(px(8.))
-		.children(hero.show_space_square.then(|| div().pt(px(7.)).flex_none().child(square(hero.space_color, cx))))
-		.child(div().flex_1().min_w_0().child(Words::new(hero.title.clone(), Role::Ui, tokens.text.one).named(page, "continue-title").clamped(2)));
-
+	let title_el = Words::new(hero.title.clone(), Role::Ui, tokens.text.one).named(page, "continue-title").clamped(2);
 	let progress_line = hero.blocks.filter(|b| b.total > 0).map(|blocks| {
 		let label = format!("{} of {}", blocks.done, blocks.total);
 		h_flex()
-			.when(hero.show_space_square, |row| row.pl(px(16.)))
 			.items_center()
 			.gap(px(8.))
 			.child(step_squares(blocks.done, blocks.total, cx))
 			.child(Words::new(label, Role::Count, spot).named(page, "continue-steps"))
 	});
 
-	let meta = v_flex().flex_1().min_w_0().gap(px(6.)).child(title_line).children(progress_line);
+	let text_stack = v_flex().flex_1().min_w_0().gap(px(6.)).child(title_el).children(progress_line);
+	let meta = h_flex()
+		.flex_1()
+		.min_w_0()
+		.items_start()
+		.gap(px(10.))
+		.children(hero.show_space_square.then(|| div().pt(px(7.)).flex_none().child(square(hero.space_color, cx))))
+		.child(text_stack);
 	h_flex().flex_1().min_w(px(260.)).items_center().justify_between().gap(px(16.)).child(meta).child(btn).into_any_element()
 }
 
@@ -363,7 +362,7 @@ fn earlier_row(
 	let target = if row.is_talk { Place::Study(row.id.clone()) } else { Place::SavedLesson(row.id.clone()) };
 	let sq = show_space_square.then(|| match row.color_index {
 		Some(idx) => square(idx, cx).into_any_element(),
-		None => hollow_square(tokens.text.four, cx).into_any_element(),
+		None => div().size(px(10.)).flex_none().rounded(tokens.radius.square).bg(tokens.surface.border).into_any_element(),
 	});
 
 	let suffix: AnyElement = match &row.kind {

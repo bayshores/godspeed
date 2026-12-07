@@ -8,7 +8,7 @@ use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, TestSupportExt as 
 use gs_core::spaces::space_gaps::Gap;
 
 use super::dialog;
-use super::pixel::{self, SHEET_STEP};
+use super::pixel;
 use super::words::{Role, Words};
 use super::reg;
 use crate::frame::Frame;
@@ -69,7 +69,6 @@ pub(crate) fn gap_card(model: GapCardModel, max_w: Pixels, cx: &App) -> AnyEleme
 		key
 	};
 	let actions = h_flex().w_full().justify_end().gap(px(8.)).pt(px(4.)).child(main_key).child(answer_key);
-	let rim = (bar.rim != bar.fill).then_some(bar.rim);
 	v_flex()
 		.id(reg("gap-notice"))
 		.relative()
@@ -79,7 +78,7 @@ pub(crate) fn gap_card(model: GapCardModel, max_w: Pixels, cx: &App) -> AnyEleme
 		.py(px(14.))
 		.gap(px(8.))
 		.occlude()
-		.child(pixel::stepped_popup_backdrop(bar.fill, rim, [SHEET_STEP; 4]))
+		.child(pixel::floating_popup_backdrop(tokens.floating_popup_fill()))
 		.child(head)
 		.child(line)
 		.children(error)

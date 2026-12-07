@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Pixels, TestSupportExt as _, Window, div, px};
 
 use super::dialog::{self, Card, Open};
-use super::pixel::{self, SHEET_STEP};
+use super::pixel;
 use super::popup::OnAction;
 use super::words::{Role, Words};
 use super::reg;
@@ -87,7 +87,6 @@ pub(crate) fn update_banner(model: UpdateBannerModel, max_w: Pixels, cx: &App) -
 		h_flex().w_full().justify_end().gap(px(8.)).pt(px(4.)).child(later).child(restart)
 	});
 
-	let rim = (bar.rim != bar.fill).then_some(bar.rim);
 	Some(
 		v_flex()
 			.id(reg("update-banner"))
@@ -97,7 +96,7 @@ pub(crate) fn update_banner(model: UpdateBannerModel, max_w: Pixels, cx: &App) -
 			.py(px(16.))
 			.gap(px(8.))
 			.occlude()
-			.child(pixel::stepped_popup_backdrop(bar.fill, rim, [SHEET_STEP; 4]))
+			.child(pixel::floating_popup_backdrop(tokens.floating_popup_fill()))
 			.child(Words::new(title, Role::Section, bar.ink).named(PAGE, "title").wraps())
 			.child(Words::new(body, Role::Ui, bar.muted).named(PAGE, "body").wraps())
 			.children(progress)

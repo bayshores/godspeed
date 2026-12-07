@@ -102,9 +102,15 @@ impl Frame {
 				}
 				None => Head::Named,
 			},
-			Place::SavedLesson(_) => {
-				let space_id = self.lesson.read(cx).space().or(self.lesson_space_hint.as_ref());
-				let all_spaces = self.feed.read(cx).data().spaces.ready().map(Vec::as_slice).unwrap_or(spaces);
+			Place::SavedLesson(lesson_id) => {
+				let feed_data = self.feed.read(cx).data();
+				let space_id = self
+					.lesson
+					.read(cx)
+					.space()
+					.or(self.lesson_space_hint.as_ref())
+					.or_else(|| feed_data.lessons.ready()?.iter().find(|row| row.id == *lesson_id)?.space_id.as_ref());
+				let all_spaces = feed_data.spaces.ready().map(Vec::as_slice).unwrap_or(spaces);
 				Head::Lesson { space: all_spaces.iter().find(|s| Some(&s.id) == space_id).cloned(), lesson: self.lesson.clone(), plugins: self.bar.clone() }
 			}
 			Place::Study(_) => {

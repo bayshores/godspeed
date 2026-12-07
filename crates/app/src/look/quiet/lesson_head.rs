@@ -75,7 +75,7 @@ fn session_bar_crumb(
 			.into_any_element();
 	}
 	let tip_title = title.clone();
-	let max_w = if narrow { px(100.) } else { px(240.) };
+	let max_w = if narrow { px(180.) } else { px(320.) };
 	let words = Words::new(title, Role::Ui, ink).fixed().named("head", "where").medium().cut();
 	let key = Key::new(ctl("head", "title"), KeyKind::Flat)
 		.min_w(px(36.))

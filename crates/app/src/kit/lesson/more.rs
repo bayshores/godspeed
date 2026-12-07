@@ -13,6 +13,7 @@ use crate::kit::dialog::{self, AskFirst};
 use crate::kit::keys;
 use crate::kit::menu::{self, MenuEnd, MenuItem};
 use crate::kit::move_lesson::{MoveActions, MoveLesson, move_lesson_dialog};
+use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
@@ -65,7 +66,7 @@ pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, ink: gpui_kit::Hsla, wind
 		.corner(px(0.))
 		.selected(open)
 		.tip("Lesson actions")
-		.child(Words::new("...", Role::Ui, ink).fixed().named("head", "more"));
+		.child(PixelIcon::new(PixelGlyph::More).rotate(90).color(ink));
 	let more_menu = menu::hanging(LESSON_MORE_POPUP, trigger, Anchor::TopLeft, items, window, cx);
 	let stats_card = popup::hanging_card(LESSON_STATS_POPUP, StatsAnchor { open: false }, Anchor::TopLeft, STATS_SIZE, move |_, _, cx| stats_body(&stats, cx), window, cx);
 	h_flex()

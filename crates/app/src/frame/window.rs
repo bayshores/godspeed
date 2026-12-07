@@ -17,7 +17,7 @@ use crate::view_state::{SavedWindow, WindowMode};
 /// The default window size when no valid saved bounds exist.
 pub(crate) const DEFAULT_SIZE: (f32, f32) = (1280., 820.);
 /// The minimum window size enforced both on launch and when restoring saved bounds.
-pub(crate) const MIN_SIZE: (f32, f32) = (640., 480.);
+pub(crate) const MIN_SIZE: (f32, f32) = (720., 600.);
 /// How long after the last window move or resize before the view-state file is written.
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(300);
 /// The height of the strip the Mac's title bar takes at the window's top.

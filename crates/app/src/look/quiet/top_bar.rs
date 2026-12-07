@@ -5,9 +5,11 @@
 //! space `More` trigger, `Files ⌘B`, `Graph ⌘G`, `Find ⌘F`, active `Noise` chip, and `Menu`.
 
 mod menus;
+mod tabs;
 mod window_keys;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -16,30 +18,25 @@ use gpui_kit::base::Interpolate as _;
 use gpui_kit::base::Selectable;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, ElementId, Hsla, MouseButton, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Bounds, ElementId, Hsla, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::lesson_head::{lesson_bar_crumb, talk_bar_crumb};
-use super::mock::mock_bar_crumb;
 use crate::frame::go_to;
 use crate::frame::window::drags;
-use crate::kit::cheat_sheet::head::cheat_sheet_bar_crumb;
 use crate::kit::keys::{Key, KeyKind};
-use crate::kit::marks::square;
-use crate::kit::pixel;
 use crate::kit::popup::{self, Bar};
 use crate::kit::scroll_edges::edge_fades;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::look::compose::{DeadlineHead, FrameParts, Head};
+use crate::look::compose::{FrameParts, Head};
 use crate::look::tokens::BAR_TWO_LINE_AT;
 use crate::motion::Travel;
 use crate::motion::fill::{MarkerGeometry, lit_marker_element};
 use crate::motion::moment::Moment;
 use crate::pages::{Place, SpacePage};
-use crate::records::spaces::Space;
+use menus::{app_menu, file_tree_word, noise_word, page_actions, plus_tab, space_files_word, zoom_word};
+use tabs::{SpaceTabCfg, active_crumb, space_tab_render, top_tab};
 use window_keys::window_keys;
-use menus::{app_menu, file_tree_word, noise_word, page_actions, plus_tab, space_files_word, space_more_control, zoom_word};
 
 /// Left gutter reserved for macOS traffic lights inside the 48 px top bar (`--lh-lights: 92px`).
 #[cfg(target_os = "macos")]
@@ -56,6 +53,10 @@ struct KeyClock {
 	changed: Option<Moment>,
 }
 
+/// Minimum opacity on frame 0 when the top bar's action set or crumb changes so controls never
+/// blank out completely during route switches.
+const ACTION_FADE_FLOOR: f32 = 0.72;
+
 fn fade_on_change(slot_id: &str, key: SharedString, window: &mut Window, cx: &mut App) -> f32 {
 	let clock = window.use_keyed_state(ElementId::Name(format!("bar-fade:{slot_id}").into()), cx, |_, _| KeyClock { key: key.clone(), changed: None });
 	if clock.read(cx).key != key {
@@ -65,25 +66,28 @@ fn fade_on_change(slot_id: &str, key: SharedString, window: &mut Window, cx: &mu
 		});
 	}
 	match clock.read(cx).changed {
-		Some(at) => at.at(cx.look().moves.arrive, Duration::ZERO, Travel::Tone, window, cx),
+		Some(at) => {
+			let t = at.at(cx.look().moves.arrive, Duration::ZERO, Travel::Tone, window, cx);
+			ACTION_FADE_FLOOR + (1. - ACTION_FADE_FLOOR) * t
+		}
 		None => 1.,
 	}
 }
 
-/// A flat word as tall as the top bar: `on` renders as a solid block of bar ink with
-/// bar-dark text; off renders bar ink with subtle hover.
+/// A flat word as tall as the top bar: `on` renders with a calm tonal active fill in the bar's
+/// ink; off renders bar ink with subtle hover.
 pub(super) fn bar_word(page: &str, thing: &str, label: impl Into<SharedString>, on: bool, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
-	let fg = if on { bar.fill } else { bar.ink };
+	let active_fill = bar.fill.blend(bar.ink.opacity(0.20));
 	let mut key = Key::new(ctl(page, thing), KeyKind::Bar)
 		.h(tokens.size.bar_word_h())
 		.px(px(10.))
 		.corner(px(0.))
 		.selected(on)
-		.child(Words::new(label, Role::Ui, fg).fixed().named(page, thing));
+		.child(Words::new(label, Role::Ui, bar.ink).fixed().named(page, thing));
 	if on {
-		key = key.fill(bar.ink);
+		key = key.fill(active_fill);
 	}
 	key
 }
@@ -102,44 +106,76 @@ fn active_space_id(parts: &FrameParts) -> Option<&str> {
 	}
 }
 
-fn place_fade_key(parts: &FrameParts) -> SharedString {
-	match &parts.place {
-		Place::Home => "home".into(),
-		Place::Study(id) => format!("study:{id}").into(),
-		Place::Settings => "settings".into(),
-		Place::Space { id, page } => format!("space:{id}:{}", page.name()).into(),
-		Place::Plugin { space, plugin } => format!("plugin:{space}:{plugin}").into(),
-		Place::Graph => "graph".into(),
-		Place::Deadline(id) => format!("deadline:{id}").into(),
-		Place::CheatSheet(id) => format!("sheet:{id}").into(),
-		Place::Mock { space, mock } => format!("mock:{space}:{mock}").into(),
-		Place::SavedLesson(id) => format!("lesson:{id}").into(),
-		Place::Gone(path) => format!("gone:{path}").into(),
+/// Keys right-side top-bar actions by action-set kind (not space/lesson IDs) so switching between
+/// spaces or lessons with the same actions keeps them continuously visible at full opacity.
+fn action_fade_key(parts: &FrameParts) -> SharedString {
+	match &parts.head {
+		Head::Home => "home".into(),
+		Head::Space { page: Some(SpacePage::Progress), .. } => "space-progress".into(),
+		Head::Space { page: Some(SpacePage::Graph), .. } => "space-graph".into(),
+		Head::Space { .. } => "space-other".into(),
+		Head::Lesson { .. } => "lesson".into(),
+		Head::Talk { .. } => "talk".into(),
+		Head::Mock { .. } => "mock".into(),
+		Head::Deadline(_) => "deadline".into(),
+		Head::CheatSheet { .. } => "sheet".into(),
+		Head::Named => "named".into(),
 	}
 }
 
-/// Draws the Top Bar (`48..=56 px` single line at `>= 860`, two lines at `< 860`).
+fn crumb_fade_key(parts: &FrameParts) -> SharedString {
+	match &parts.place {
+		Place::SavedLesson(id) => format!("lesson:{id}").into(),
+		Place::Study(id) => format!("study:{id}").into(),
+		Place::Deadline(id) => format!("deadline:{id}").into(),
+		Place::CheatSheet(id) => format!("sheet:{id}").into(),
+		Place::Mock { space, mock } => format!("mock:{space}:{mock}").into(),
+		_ => "none".into(),
+	}
+}
+
+/// Whether the current page puts enough words in the right-side action slot that narrow windows
+/// (`< BAR_TWO_LINE_AT`) genuinely need two bar lines instead of keeping one clean 48 px bar.
+fn has_wide_bar_actions(parts: &FrameParts, cx: &App) -> bool {
+	match &parts.head {
+		Head::Lesson { lesson, plugins, .. } => {
+			let state = lesson.read(cx);
+			state.find.is_some()
+				|| state.panels.has_documents()
+				|| state.panels.has_sheets()
+				|| plugins.as_ref().is_some_and(|p| p.read(cx).plugins().and_then(|listed| listed.as_ref().ok()).is_some_and(|list| !list.is_empty()))
+		}
+		Head::CheatSheet { .. } | Head::Mock { .. } | Head::Deadline(_) => true,
+		Head::Space { page: Some(SpacePage::Graph), .. } => matches!(&parts.bar_page, Some(crate::look::compose::BarPage::Graph(g)) if g.read(cx).find_open),
+		Head::Space { page: None, .. } => true,
+		_ => false,
+	}
+}
+
+/// Draws the Top Bar (`48..=56 px` single line by default, two lines only when narrow `< 860` and
+/// crowded with multi-word page actions).
 pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let viewport = window.viewport_size().width;
-	let two_lines = viewport < px(BAR_TWO_LINE_AT);
+	let narrow = viewport < px(BAR_TWO_LINE_AT);
+	let two_lines = narrow && has_wide_bar_actions(parts, cx);
 	let compact = !two_lines && viewport < px(1080.);
 	let (bar_bg, row_h, narrow_h) = {
 		let tokens = &cx.look().tokens;
 		(tokens.surface.bar, tokens.size.bar_h, tokens.size.bar_h_narrow)
 	};
 
-	let fade_key = place_fade_key(parts);
-	let action_op = fade_on_change("actions", fade_key, window, cx);
-	let nav_strip = nav_tabs(parts, (two_lines || compact, two_lines), action_op, window, cx);
-	let actions = page_actions(parts, (two_lines || compact, two_lines), window, cx).map(|el| div().flex_none().h_full().flex().items_center().opacity(action_op).child(el));
+	let action_op = fade_on_change("actions", action_fade_key(parts), window, cx);
+	let crumb_op = fade_on_change("crumb", crumb_fade_key(parts), window, cx);
+	let nav_strip = nav_tabs(parts, (narrow || compact, two_lines), crumb_op, window, cx);
+	let actions = page_actions(parts, (narrow || compact, two_lines), window, cx).map(|el| div().flex_none().h_full().flex().items_center().opacity(action_op).child(el));
 	let zoom = zoom_word(parts, window, cx);
 	let files = if two_lines {
-		space_files_word(parts, true, cx).or_else(|| file_tree_word(parts, compact, cx))
+		space_files_word(parts, true, cx).or_else(|| file_tree_word(parts, narrow || compact, cx))
 	} else {
-		file_tree_word(parts, compact, cx)
+		file_tree_word(parts, narrow || compact, cx)
 	};
-	let noise = noise_word(parts, compact, window, cx);
-	let menu = app_menu(parts, compact, window, cx);
+	let noise = noise_word(parts, narrow || compact, window, cx);
+	let menu = app_menu(parts, narrow || compact, window, cx);
 	let window_buttons = window_keys(window, cx);
 
 	if two_lines {
@@ -304,10 +340,20 @@ fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f3
 			(tokens.surface.bar, SharedString::from("none"), tokens.bar.ink)
 		}
 	};
-	let lit_ink = lit_ink_color(lit_key, lit_target_ink, window, cx);
+	let lit_ink = lit_ink_color(lit_key.clone(), lit_target_ink, window, cx);
 
+	// Track every tab's painted bounds by key so frame 0 of any tab switch immediately targets the
+	// incoming tab's exact rectangle and slides bounds + color in lockstep (never painting the old
+	// tab in the new tab's color).
+	let tab_bounds = window.use_keyed_state(ElementId::Name("top-bar:tab-bounds".into()), cx, |_, _| Rc::new(RefCell::new(HashMap::<SharedString, Bounds<Pixels>>::new()))).read(cx).clone();
 	let geom = window.use_keyed_state(ElementId::Name("top-bar:marker-geom".into()), cx, |_, _| Rc::new(Cell::new(MarkerGeometry::default()))).read(cx).clone();
-	if !any_lit && geom.get().lit_bounds.is_some() {
+	if any_lit {
+		if let Some(known) = tab_bounds.borrow().get(&lit_key).copied() {
+			let mut next = geom.get();
+			next.lit_bounds = Some(known);
+			geom.set(next);
+		}
+	} else if geom.get().lit_bounds.is_some() {
 		let mut cleared = geom.get();
 		cleared.lit_bounds = None;
 		geom.set(cleared);
@@ -338,7 +384,7 @@ fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f3
 	} else {
 		top_tab(("home", "Home"), (home_lit, has_marker), (lit_ink, tab_px), go_to(&parts.frame, Place::Home, window), cx)
 	};
-	let home = wrap_lit_measure(home_lit || home_has_crumb, home_has_crumb, home_min_w, &geom, home_el);
+	let home = wrap_lit_measure(SharedString::from("home"), home_lit || home_has_crumb, home_has_crumb, home_min_w, (&geom, &tab_bounds), home_el);
 
 	let room = window.use_keyed_state(ElementId::Name("top-bar:strip-room".into()), cx, |_, _| Rc::new(Cell::new(StripRoom::default()))).read(cx).clone();
 	let lit_max = room.get().lit_max();
@@ -349,15 +395,15 @@ fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f3
 			let lit = lit_space == Some(space.id.as_ref());
 			let ink = if lit { lit_ink } else { cx.look().tokens.bar.ink };
 			let max_w = if compact && has_session_crumb {
-				if lit { px(120.) } else { px(56.) }
+				if lit { px(180.) } else { px(132.) }
 			} else if compact {
-				if lit { px(180.) } else { px(108.) }
+				if lit { px(200.) } else { px(160.) }
 			} else {
-				px(240.)
+				px(320.)
 			};
-			let square_only = two_lines && !lit;
+			let square_only = two_lines && !lit && parts.spaces.len() > 3;
 			let cfg = SpaceTabCfg { lit, has_marker, ink, crumb_op, max_w, lit_max, compact, square_only, quiet_tags: has_session_crumb };
-			wrap_lit_measure(lit, !lit, None, &geom, space_tab_render(parts, space, cfg, window, cx))
+			wrap_lit_measure(SharedString::from(format!("space:{}", space.id)), lit, !lit, None, (&geom, &tab_bounds), space_tab_render(parts, space, cfg, window, cx))
 		})
 		.collect();
 
@@ -384,8 +430,16 @@ fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f3
 }
 
 /// Keeps every tab's ancestor element-ID path identical across lit/unlit switches so switching
-/// tabs never resets the tab Key's pointer state, keyboard focus, or hover fill transition.
-fn wrap_lit_measure(lit: bool, shrinkable: bool, min_w: Option<Pixels>, geom: &Rc<Cell<MarkerGeometry>>, child: AnyElement) -> AnyElement {
+/// tabs never resets the tab Key's pointer state, keyboard focus, or hover fill transition, and
+/// records every tab's bounds so frame 0 of any switch targets the incoming tab immediately.
+fn wrap_lit_measure(
+	key: SharedString,
+	lit: bool,
+	shrinkable: bool,
+	min_w: Option<Pixels>,
+	(geom, tab_bounds): (&Rc<Cell<MarkerGeometry>>, &Rc<RefCell<HashMap<SharedString, Bounds<Pixels>>>>),
+	child: AnyElement,
+) -> AnyElement {
 	let mut holder = div().relative().h_full().flex().items_center().child(child);
 	holder = if !shrinkable {
 		holder.flex_none()
@@ -395,9 +449,22 @@ fn wrap_lit_measure(lit: bool, shrinkable: bool, min_w: Option<Pixels>, geom: &R
 	} else {
 		holder.min_w_0().flex_shrink(1.)
 	};
+	let tab_bounds = tab_bounds.clone();
+	let geom = geom.clone();
+	holder = holder.on_prepaint(move |bounds, window, _| {
+		let mut map = tab_bounds.borrow_mut();
+		let prev = map.insert(key.clone(), bounds);
+		if lit && geom.get().lit_bounds != Some(bounds) {
+			let mut next = geom.get();
+			next.lit_bounds = Some(bounds);
+			geom.set(next);
+			if prev != Some(bounds) {
+				crate::motion::redraw_next_frame(window);
+			}
+		}
+	});
 	if lit {
 		holder = holder
-			.on_prepaint(measure(geom, |geom, bounds| geom.lit_bounds = Some(bounds)))
 			// Zero-height sibling carrying the lit tab's horizontal span for layout rule 9
 			// without wrapping the tab Key in a conditional element ID.
 			.child(div().id(reg("lit-tab")).absolute().top_0().left_0().right_0().h(px(0.)).test_support());
@@ -429,177 +496,5 @@ fn scrollable_spaces(spaces: Vec<AnyElement>, room: &Rc<Cell<StripRoom>>, window
 		.on_prepaint(measure(room, |room, bounds| room.strip = bounds.size.width))
 		.child(scroller)
 		.child(edge_fades(&handle, bar_bg))
-		.into_any_element()
-}
-
-fn top_tab(
-	(thing, label): (&str, &'static str),
-	(lit, has_marker): (bool, bool),
-	(lit_ink, pad_x): (Hsla, Pixels),
-	on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
-	cx: &App,
-) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let fg = if lit { lit_ink } else { tokens.bar.ink };
-	let words = Words::new(label, Role::Ui, fg).fixed().named("nav", thing);
-	let mut key = Key::new(ctl("nav", thing), KeyKind::Bar)
-		.flex_none()
-		.h(tokens.size.bar_word_h())
-		.px(pad_x)
-		.corner(px(0.))
-		.child(if lit { words.medium() } else { words })
-		.on_click(on_click);
-	if lit && has_marker {
-		key = key.slid(true);
-	} else if lit {
-		key = key.selected(true).fill(tokens.surface.page);
-	}
-	key.into_any_element()
-}
-
-struct SpaceTabCfg {
-	lit: bool,
-	has_marker: bool,
-	ink: Hsla,
-	crumb_op: f32,
-	max_w: Pixels,
-	/// The room the strip has, which the lit tab and its crumb never pass.
-	lit_max: Option<Pixels>,
-	compact: bool,
-	/// Collapses unlit space tabs to their colored square on narrow two-line windows (`< 860 px`).
-	square_only: bool,
-	/// Hides `"N new"` badges on unlit space tabs while a Study session crumb occupies the bar.
-	quiet_tags: bool,
-}
-
-fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window: &mut Window, cx: &mut App) -> AnyElement {
-	let thing = format!("space-{}", space.id);
-	let menu_id = format!("space-more:{}", space.id);
-	let progress = Place::Space { id: space.id.clone(), page: SpacePage::Progress };
-	let fill = {
-		let spaces = &cx.look().tokens.spaces;
-		spaces[space.color_index % spaces.len()].fill
-	};
-	let crumb = cfg.lit.then(|| active_crumb(parts, (cfg.ink, fill), cfg.crumb_op, cfg.compact, window, cx)).flatten();
-	let tokens = &cx.look().tokens;
-	let sq = if cfg.lit { square(space.color_index, cx).bg(cfg.ink) } else { square(space.color_index, cx) };
-	let name = Words::new(space.name.clone(), Role::Ui, cfg.ink).fixed().named("nav", &thing).cut();
-	let name = if cfg.lit { name.medium() } else { name };
-	let fresh = parts.new_files.get(&space.id).copied().unwrap_or_default();
-	let work_tag = (fresh > 0 && !cfg.compact && crumb.is_none() && (!cfg.quiet_tags || cfg.lit)).then(|| {
-		let count = format!("{fresh} new");
-		let (tag_bg, tag_fg) = if cfg.lit { (cfg.ink, fill) } else { (tokens.bar.highlight, tokens.bar.ink) };
-		let tag_h = (tokens.bar_type.small.line + px(2.)).max(px(22.));
-		div()
-			.relative()
-			.flex_none()
-			.h(tag_h)
-			.px(px(6.))
-			.flex()
-			.items_center()
-			.child(pixel::notched_backdrop(tag_bg, None))
-			.child(Words::new(count, Role::Small, tag_fg).fixed().named("nav", &format!("work-{}", space.id)))
-	});
-	let pad_x = if cfg.compact && cfg.quiet_tags && !cfg.lit {
-		px(6.)
-	} else if cfg.compact {
-		px(8.)
-	} else if cfg.quiet_tags && !cfg.lit {
-		px(10.)
-	} else {
-		px(16.)
-	};
-	let word_h = tokens.size.bar_word_h();
-	let on_space_click = {
-		let frame = parts.frame.clone();
-		let target = progress;
-		move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
-			frame.update(cx, |f, cx| {
-				if f.place() == target {
-					f.close_space_inline(cx);
-				} else {
-					f.go(target.clone(), cx);
-				}
-			});
-		}
-	};
-	let mut tab = if cfg.square_only {
-		Key::new(ctl("nav", &thing), KeyKind::Bar)
-			.flex_none()
-			.h(word_h)
-			.px(px(10.))
-			.corner(px(0.))
-			.tip(space.name.clone())
-			.child(sq)
-			.on_click(on_space_click)
-	} else {
-		Key::new(ctl("nav", &thing), KeyKind::Bar)
-			.h(word_h)
-			.px(pad_x)
-			.gap(px(8.))
-			.corner(px(0.))
-			.min_w_0()
-			.flex_shrink(1.)
-			.max_w(cfg.max_w)
-			.child(sq)
-			.child(div().min_w_0().flex_shrink(1.).flex().child(name))
-			.children(work_tag)
-			.on_click(on_space_click)
-	};
-	if cfg.lit && cfg.has_marker {
-		tab = tab.slid(true);
-	} else if cfg.lit {
-		tab = tab.selected(true).fill(fill);
-	}
-	let show_more = (cfg.lit && crumb.is_none()) || popup::is_shown(&menu_id, cx);
-	let more = space_more_control(&parts.frame, space, &menu_id, (show_more, cfg.lit, cfg.has_marker, cfg.ink, fill), window, cx);
-	let right_id = menu_id.clone();
-	h_flex()
-		.id(ElementId::Name(format!("space-tab:{}", space.id).into()))
-		.h_full()
-		.items_center()
-		.when(cfg.lit && !cfg.has_marker, |el| el.bg(fill))
-		// Never wider than the strip, so one lit tab and its crumb never make the strip scroll.
-		.when(cfg.lit, |el| el.flex_none().when_some(cfg.lit_max, |el, max| el.max_w(max)))
-		.when(!cfg.lit, |el| el.min_w_0().flex_shrink(1.).max_w(cfg.max_w))
-		.on_mouse_down(MouseButton::Right, move |_, window, cx| {
-			cx.stop_propagation();
-			let _ = popup::open(&right_id, window, cx);
-		})
-		.child(tab)
-		.children(crumb)
-		.child(more)
-		.into_any_element()
-}
-
-fn active_crumb(parts: &FrameParts, (ink, block_bg): (Hsla, Hsla), opacity: f32, narrow: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	let inner = match &parts.head {
-		Head::Lesson { lesson, .. } => Some(lesson_bar_crumb(lesson, ink, narrow, window, cx)),
-		Head::Talk { ask, .. } => Some(talk_bar_crumb(ask, !parts.spaces.is_empty(), ink, narrow, window, cx)),
-		Head::Deadline(info) => Some(deadline_crumb(info, ink, narrow)),
-		Head::CheatSheet { deadline_id, deadline_name, .. } => Some(cheat_sheet_bar_crumb(&parts.frame, deadline_id, deadline_name, (ink, block_bg), narrow, window, cx)),
-		Head::Mock { mock, .. } => Some(mock_bar_crumb(&parts.frame, mock, (ink, block_bg), narrow, window, cx)),
-		_ => None,
-	}?;
-	Some(
-		h_flex()
-			.min_w_0()
-			// The crumb gives way before the space's own name does.
-			.flex_shrink(9999.)
-			.items_center()
-			.gap(px(if narrow { 8. } else { 10. }))
-			.pr(px(if narrow { 8. } else { 14. }))
-			.opacity(opacity)
-			.child(div().flex_none().child(Words::new("›", Role::Ui, ink).fixed().named("top-bar", "crumb-sep")))
-			.child(inner)
-			.into_any_element(),
-	)
-}
-
-fn deadline_crumb(info: &DeadlineHead, ink: Hsla, narrow: bool) -> AnyElement {
-	div()
-		.max_w(px(if narrow { 130. } else { 480. }))
-		.min_w_0()
-		.child(Words::new(info.title.clone(), Role::Ui, ink).fixed().named("head", "where").medium().cut())
 		.into_any_element()
 }

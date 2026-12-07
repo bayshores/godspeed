@@ -13,7 +13,7 @@ use gpui_kit::{AnyElement, App, SharedString, Task, TestSupportExt as _, Window,
 use super::corner_room;
 use super::keys;
 use super::marks::square;
-use super::pixel::{self, SHEET_STEP};
+use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::OnAction;
 use super::reg;
@@ -143,7 +143,7 @@ fn draw_entry(entry: &Entry, max_w: gpui_kit::Pixels, dismiss: &OnDismiss, windo
 	let undo = entry.undo.clone().map(|act| {
 		let dismiss = dismiss.clone();
 		let leaving = entry.leaving.is_some();
-		let mut key = keys::Key::new(super::ctl("notice", &format!("undo-{id}")), keys::KeyKind::Bar)
+		let mut key = keys::Key::new(super::ctl("notice", &format!("undo-{id}")), keys::KeyKind::OnPopup)
 			.h(tokens.size.small_key)
 			.px(px(10.))
 			.child(Words::new("Undo", Role::Key, tokens.bar.ink).named("notice", &format!("undo-{id}")));
@@ -168,7 +168,6 @@ fn draw_entry(entry: &Entry, max_w: gpui_kit::Pixels, dismiss: &OnDismiss, windo
 		}
 		key
 	};
-	let rim = (tokens.bar.rim != tokens.bar.fill).then_some(tokens.bar.rim);
 	let card = h_flex()
 		.id(reg(&format!("notice:{id}")))
 		.relative()
@@ -181,7 +180,7 @@ fn draw_entry(entry: &Entry, max_w: gpui_kit::Pixels, dismiss: &OnDismiss, windo
 		.items_center()
 		.rounded(look.radius)
 		.opacity(opacity)
-		.child(pixel::stepped_popup_backdrop(tokens.bar.fill, rim, [SHEET_STEP; 4]))
+		.child(pixel::floating_popup_backdrop(tokens.floating_popup_fill()))
 		.children(mark)
 		.child(words)
 		.children(undo)

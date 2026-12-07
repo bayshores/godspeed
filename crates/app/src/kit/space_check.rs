@@ -8,7 +8,7 @@ use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div, px};
 
 use super::dialog;
 use super::keys::{Key, KeyKind};
-use super::pixel::{self, SHEET_STEP};
+use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::OnAction;
 use super::words::{Role, Words};
@@ -42,7 +42,7 @@ pub(crate) struct SpaceCheckView {
 pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
-	let rim = (bar.rim != bar.fill).then_some(bar.rim);
+	let fill = tokens.floating_popup_fill();
 	let on_close = view.on_close.clone();
 	let close_btn = Key::new(ctl("space-notice", "close"), KeyKind::Bar)
 		.size(px(24.))
@@ -68,7 +68,7 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 			.gap(px(8.))
 			.rounded(tokens.radius.menu)
 			.occlude()
-			.child(pixel::stepped_popup_backdrop(bar.fill, rim, [SHEET_STEP; 4]))
+			.child(pixel::floating_popup_backdrop(fill))
 			.child(head)
 			.children(body)
 			.test_support()
@@ -116,7 +116,7 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 		.p(px(14.))
 		.gap(px(8.))
 		.occlude()
-		.child(pixel::stepped_popup_backdrop(bar.fill, rim, [SHEET_STEP; 4]))
+		.child(pixel::floating_popup_backdrop(fill))
 		.child(head)
 		.child(open_body)
 		.children(err)
@@ -139,7 +139,6 @@ pub(crate) struct SpaceCheckOfferView {
 pub(crate) fn space_check_offer_card(view: SpaceCheckOfferView, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
-	let rim = (bar.rim != bar.fill).then_some(bar.rim);
 	let tier_ink = if view.offer.tier == WeightTier::Heavy { bar.wrong } else { bar.muted };
 	let head = h_flex()
 		.w_full()
@@ -172,7 +171,7 @@ pub(crate) fn space_check_offer_card(view: SpaceCheckOfferView, cx: &App) -> Any
 		.p(px(14.))
 		.gap(px(8.))
 		.occlude()
-		.child(pixel::stepped_popup_backdrop(bar.fill, rim, [SHEET_STEP; 4]))
+		.child(pixel::floating_popup_backdrop(tokens.floating_popup_fill()))
 		.child(head)
 		.children(scope)
 		.child(v_flex().w_full().gap(px(4.)).children(reasons).children(more_el))

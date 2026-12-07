@@ -19,13 +19,10 @@ use crate::records::spaces::Space;
 
 /// The one large page-change move: 420 ms ease-out (`--lh-dur-page`, `--lh-ease-out`).
 pub(crate) const PAGE_TRAVEL: Move = Move::ms(420, Curve::Bezier(0.2, 0., 0., 1.));
-/// Crisp directional arrive when two places share one singleton page entity (no frozen outgoing
-/// snapshot can be painted alongside incoming, e.g. `Home <-> Space` or `Space <-> Space`).
-pub(crate) const ARRIVE_TRAVEL: Move = Move::ms(160, Curve::Bezier(0.2, 0., 0., 1.));
 /// Maximum directional nudge for `solo_arrive` so incoming covers the viewport from frame 0.
-pub(crate) const SOLO_ARRIVE_OFFSET: f32 = 24.;
+const SOLO_ARRIVE_OFFSET: f32 = 24.;
 /// Starting opacity for `solo_arrive` (never fades from blank black).
-pub(crate) const SOLO_ARRIVE_MIN_OPACITY: f32 = 0.85;
+const SOLO_ARRIVE_MIN_OPACITY: f32 = 0.85;
 /// Bare dotted-ground gap between two pages sliding horizontally side by side.
 pub(crate) const TRAVEL_GAP: f32 = 40.;
 /// Stride separating top-bar columns so sub-tabs within a space sit between adjacent spaces.
@@ -168,9 +165,8 @@ impl PageTravel {
 		cx: &App,
 	) -> AnyElement {
 		let state = active.as_ref().and_then(|travel| {
-			let curve = cx.look().moves.page.enter.curve;
-			let length = if travel.outgoing.is_some() { PAGE_TRAVEL.length } else { ARRIVE_TRAVEL.length };
-			let mv = Move { length, curve };
+			let page_enter = cx.look().moves.page.enter;
+			let mv = if travel.outgoing.is_some() { Move { length: PAGE_TRAVEL.length, curve: page_enter.curve } } else { page_enter };
 			let progress = travel.began.at(mv, Duration::ZERO, Travel::Place, window, cx);
 			(progress < 1.).then(|| (travel.way, progress, travel.outgoing.clone()))
 		});
@@ -286,7 +282,7 @@ fn at_rest(size: Size<Pixels>, incoming: PageRenderer, window: &mut Window, cx: 
 /// Subtle directional arrive `(dx, dy, opacity)` when `outgoing` is `None`. Keeps `incoming`
 /// visible and within `<= 24 px` of origin from frame 0 (`opacity >= 0.85`), eliminating blank
 /// black frames when switching between tabs that share one singleton page entity.
-pub(crate) fn solo_arrive(way: TravelWay, progress: f32) -> (f32, f32, f32) {
+fn solo_arrive(way: TravelWay, progress: f32) -> (f32, f32, f32) {
 	let t = progress.clamp(0., 1.);
 	let rem = 1. - t;
 	let opacity = SOLO_ARRIVE_MIN_OPACITY + (1. - SOLO_ARRIVE_MIN_OPACITY) * t;

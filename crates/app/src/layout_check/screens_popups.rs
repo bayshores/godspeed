@@ -453,10 +453,10 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, ctl("head", "more"));
 		check_overlay(&mut cx, window, "reg:menu:lesson-more", &format!("the lesson's More at {width}"));
-		// On a two-line bar (< 860), the lesson's crumb and More sit on the lower line (bottom at 96).
-		let expected_top = if width < 860. { 96. } else { 48. };
+		// Without wide dock/plugin actions, the lesson's top bar stays a single 48 px line even at 720 px.
+		let bar_bottom = cx.update_window(window, |_, window, _| window.find(reg("top-bar")).bounds().bottom()).unwrap();
 		let top = cx.update_window(window, |_, window, _| window.find(reg("menu:lesson-more")).bounds().top()).unwrap();
-		assert!((f32::from(top) - expected_top).abs() < 0.5, "the lesson's More starts at {top:?} at {width}, not under the line its key is on ({expected_top})");
+		assert!((f32::from(top) - f32::from(bar_bottom)).abs() < 0.5, "the lesson's More starts at {top:?} at {width}, not under the bar ({bar_bottom:?})");
 		press(&mut cx, window, "escape");
 		settle(&mut cx, window);
 		assert!(cx.update_window(window, |_, window, cx| popup::open(crate::kit::lesson::more::LESSON_STATS_POPUP, window, cx)).unwrap());

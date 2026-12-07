@@ -128,38 +128,41 @@ fn build_file_rows(spec: &FilesColumnSpec<'_>, spot: gpui_kit::Hsla, filtering: 
 	const OVERSCAN_PX: f32 = 240.;
 
 	enum FlatItem<'a> {
-		Group(&'a LeftFileGroup, bool),
-		File(&'a LeftFileRow, bool, bool),
+		Group(&'a LeftFileGroup, bool, bool),
+		File(&'a LeftFileRow, bool),
 	}
 	let mut flat: Vec<FlatItem<'_>> = Vec::new();
-	for group in &spec.view.groups {
+	// Render ungrouped root files flush-left above collapsible groups so they never appear nested
+	// inside the last folder group.
+	for file in &spec.view.root_files {
+		flat.push(FlatItem::File(file, false));
+	}
+	for (g_idx, group) in spec.view.groups.iter().enumerate() {
 		let expanded = filtering || !spec.collapsed.contains(&group.key);
-		flat.push(FlatItem::Group(group, expanded));
+		flat.push(FlatItem::Group(group, expanded, g_idx == 0 && !spec.view.root_files.is_empty()));
 		if expanded {
 			for file in &group.files {
-				flat.push(FlatItem::File(file, true, false));
+				flat.push(FlatItem::File(file, true));
 			}
 		}
 	}
-	let has_groups = !spec.view.groups.is_empty();
-	for (idx, file) in spec.view.root_files.iter().enumerate() {
-		flat.push(FlatItem::File(file, has_groups, idx == 0 && has_groups));
-	}
 
 	let render_flat = |item: &FlatItem<'_>| match item {
-		FlatItem::Group(group, expanded) => group_header(group, *expanded, &spec.on_toggle_group, cx),
-		FlatItem::File(file, indented, extra_top) => {
+		FlatItem::Group(group, expanded, extra_top) => {
+			let head = group_header(group, *expanded, &spec.on_toggle_group, cx);
+			if *extra_top { div().w_full().pt(px(8.)).child(head).into_any_element() } else { head }
+		}
+		FlatItem::File(file, indented) => {
 			let selected = spec.selected_file_id == Some(file.id.as_ref());
-			let row = file_row(file, spot, *indented, selected, &spec.on_open_file, cx);
-			if *extra_top { div().w_full().pt(px(8.)).child(row).into_any_element() } else { row }
+			file_row(file, spot, *indented, selected, &spec.on_open_file, cx)
 		}
 	};
 
 	if spec.scrollable && flat.len() > CULL_MIN {
 		let band = ViewportBand::from_scroll(spec.scroll, OVERSCAN_PX).unwrap_or(ViewportBand { top: 0., bottom: 1000. });
 		let slots = plan_viewport(flat.len(), 2., band, |idx| match &flat[idx] {
-			FlatItem::Group(_, _) => (GROUP_ROW_H, idx == 0),
-			FlatItem::File(file, _, _) => (FILE_ROW_H, idx <= 1 || spec.selected_file_id == Some(file.id.as_ref())),
+			FlatItem::Group(_, _, _) => (GROUP_ROW_H, idx == 0),
+			FlatItem::File(file, _) => (FILE_ROW_H, idx <= 1 || spec.selected_file_id == Some(file.id.as_ref())),
 		});
 		slots
 			.into_iter()
