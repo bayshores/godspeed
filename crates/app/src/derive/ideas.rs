@@ -4,14 +4,12 @@
 
 use gpui_kit::SharedString;
 use gs_base::locale;
-use gs_core::spaces::space_gaps::Gap;
 
 use crate::derive::gap_card::update_line;
 use crate::derive::progress::PATH_LINE;
 use crate::records::deadlines::Deadline;
 use crate::records::spaces::Space;
 
-const STUDY: &str = "What should I study?";
 const DUE: &str = "What's due?";
 const FIND: &str = "Find something in my files";
 const SET_UP: &str = "Set up a space from my files";
@@ -27,34 +25,25 @@ pub(crate) struct ActiveSpaceFact {
 	pub(crate) files: usize,
 }
 
-/// What the starter lists are derived from, all already loaded in `Feed`.
+/// What the idea list is derived from, all already loaded in `Feed`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct IdeaFacts {
 	pub(crate) space: Option<ActiveSpaceFact>,
 	pub(crate) spaces: usize,
-	pub(crate) gaps: Vec<(SharedString, SharedString)>,
 	pub(crate) deadlines: Vec<Deadline>,
 	pub(crate) notes_folder: bool,
 }
 
 impl IdeaFacts {
-	/// Builds `IdeaFacts` from open spaces, active space id/file count, deadlines, gaps, and notes setting.
-	pub(crate) fn from_feed(spaces: &[Space], active_space: Option<&SharedString>, active_files: usize, deadlines: &[Deadline], gaps: &[Gap], notes_folder: bool) -> IdeaFacts {
+	/// Builds `IdeaFacts` from open spaces, active space id/file count, deadlines, and notes setting.
+	pub(crate) fn from_feed(spaces: &[Space], active_space: Option<&SharedString>, active_files: usize, deadlines: &[Deadline], notes_folder: bool) -> IdeaFacts {
 		let open: Vec<&Space> = spaces.iter().filter(|space| !space.closed).collect();
 		let space = active_space
 			.and_then(|id| open.iter().find(|space| &space.id == id))
 			.map(|space| ActiveSpaceFact { id: space.id.clone(), name: space.name.clone(), files: active_files });
-		let gap_spaces: Vec<(SharedString, SharedString)> = gaps
-			.iter()
-			.filter_map(|gap| {
-				let matched = open.iter().find(|s| s.id == gap.space_id)?;
-				Some((matched.id.clone(), matched.name.clone()))
-			})
-			.collect();
 		IdeaFacts {
 			space,
 			spaces: open.len(),
-			gaps: gap_spaces,
 			deadlines: deadlines.to_vec(),
 			notes_folder,
 		}
@@ -103,51 +92,6 @@ fn near(facts: &IdeaFacts) -> Vec<&Deadline> {
 		.collect();
 	list.sort_by(|a, b| a.due_ms.unwrap_or(i64::MAX).cmp(&b.due_ms.unwrap_or(i64::MAX)).then_with(|| locale::compare(&a.name, &b.name)));
 	list
-}
-
-/// One "Try asking" line and the id of the space it is about; None for one about every space.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Starter {
-	pub(crate) line: SharedString,
-	pub(crate) space: Option<SharedString>,
-}
-
-fn starter(line: impl Into<SharedString>, space: Option<&SharedString>) -> Starter {
-	Starter { line: line.into(), space: space.cloned() }
-}
-
-fn update_starter(facts: &IdeaFacts) -> Option<Starter> {
-	match facts.gaps.as_slice() {
-		[] => None,
-		[(id, name)] => Some(starter(update_line(name), Some(id))),
-		_ => Some(starter(UPDATE_ALL, None)),
-	}
-}
-
-fn space_starters(facts: &IdeaFacts) -> Vec<Starter> {
-	if facts.spaces == 0 {
-		return vec![starter(SET_UP, None), starter(PATH_LINE, None)];
-	}
-	let Some(space) = &facts.space else {
-		return vec![starter(STUDY, None), starter(ADD_DEADLINE, None)];
-	};
-	let id = Some(&space.id);
-	let mut out = vec![starter(format!("What should I study in {}?", space.name), id), starter(knows(&space.name), id)];
-	if space.files > 0 {
-		out.push(starter(FIND, id));
-	}
-	out
-}
-
-/// At most four contextual starter lines that work immediately on the Ask page.
-pub(crate) fn starters_for(facts: &IdeaFacts) -> Vec<Starter> {
-	let mut out = Vec::new();
-	if let Some(first) = update_starter(facts) {
-		out.push(first);
-	}
-	out.extend(space_starters(facts));
-	out.truncate(4);
-	out
 }
 
 /// Every idea the teacher handles, grouped into four sections with the learner's own names.
@@ -224,38 +168,10 @@ mod tests {
 	}
 
 	#[test]
-	fn starters_adapt_to_spaces_active_space_files_and_gaps() {
-		let empty = IdeaFacts::default();
-		let lines = |facts: &IdeaFacts| starters_for(facts).into_iter().map(|s| (s.line.to_string(), s.space.map(|id| id.to_string()))).collect::<Vec<_>>();
-		assert_eq!(lines(&empty), [(SET_UP.to_owned(), None), (PATH_LINE.to_owned(), None)]);
-
-		let no_active = IdeaFacts { spaces: 2, ..Default::default() };
-		assert_eq!(lines(&no_active), [(STUDY.to_owned(), None), (ADD_DEADLINE.to_owned(), None)]);
-
-		let with_space = IdeaFacts {
-			space: Some(ActiveSpaceFact { id: "s1".into(), name: "Probability".into(), files: 3 }),
-			spaces: 2,
-			gaps: vec![("s1".into(), "Probability".into())],
-			..Default::default()
-		};
-		let s1 = Some("s1".to_owned());
-		assert_eq!(
-			lines(&with_space),
-			[
-				("Update Probability".to_owned(), s1.clone()),
-				("What should I study in Probability?".to_owned(), s1.clone()),
-				("What do I know in Probability?".to_owned(), s1.clone()),
-				(FIND.to_owned(), s1),
-			]
-		);
-	}
-
-	#[test]
 	fn everything_fills_learner_names_and_marks_unmet_prerequisites() {
 		let facts = IdeaFacts {
 			space: Some(ActiveSpaceFact { id: "s1".into(), name: "Probability".into(), files: 2 }),
 			spaces: 1,
-			gaps: Vec::new(),
 			deadlines: vec![
 				deadline("d1", "Midterm", "exam", "s1", 2_000),
 				deadline("d2", "HW 4", "homework", "s1", 3_000),

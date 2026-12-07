@@ -231,7 +231,7 @@ fn build_moving_panel(
 fn empty_graph(model: &GraphModel, pad_x: gpui_kit::Pixels, window: &Window, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let action = if let Some(space_id) = &model.scope {
-		let target = Place::Space { id: space_id.clone(), page: SpacePage::Files };
+		let target = Place::Space { id: space_id.clone(), page: SpacePage::Progress };
 		Key::new(ctl(PAGE, "empty-add-files"), KeyKind::Plain)
 			.h(tokens.size.key)
 			.px(px(14.))

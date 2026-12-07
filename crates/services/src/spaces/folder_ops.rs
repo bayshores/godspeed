@@ -7,13 +7,11 @@ use std::sync::Arc;
 
 use gs_base::events::EventKind;
 use gs_base::fsx;
-use gs_core::contracts::space::safe_name;
 use gs_json::{Json, json};
 
 use super::files::{drop_file, import_running, mutate_files};
-use super::folder::{scan_linked_folder, stat_sig};
+use super::folder::stat_sig;
 use super::folder_watch::suppress_watch_echo;
-use super::state::SeenFile;
 use super::{SpaceFailure, SpaceOutcome, fail, no_space};
 use crate::App;
 
@@ -238,54 +236,6 @@ pub fn trash_tree_entry(app: &Arc<App>, space_id: &str, rel_path: &str) -> Space
 	}
 	app.events.emit(EventKind::FolderTreeChanged, json!({ "spaceId": space_id }));
 	Ok(())
-}
-
-/// Picks a non-colliding file path in `dir` ("notes.pdf", then "notes (2).pdf", ...).
-fn unique_dest(dir: &Path, name: &str) -> (PathBuf, String) {
-	let clean = safe_name(name);
-	let candidate = dir.join(&clean);
-	if !candidate.exists() {
-		return (candidate, clean);
-	}
-	let path = Path::new(&clean);
-	let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(&clean);
-	let ext = path.extension().and_then(|e| e.to_str());
-	for n in 2..1000 {
-		let next = match ext {
-			Some(e) => format!("{stem} ({n}).{e}"),
-			None => format!("{stem} ({n})"),
-		};
-		let p = dir.join(&next);
-		if !p.exists() {
-			return (p, next);
-		}
-	}
-	(candidate, clean)
-}
-
-/// Writes an uploaded file directly into a subfolder of the space's linked folder and triggers a
-/// scan so it shows up in both the tree and space files immediately.
-pub fn upload_to_tree_folder(app: &Arc<App>, space_id: &str, parent_rel: &str, name: &str, bytes: &[u8]) -> SpaceOutcome<Json> {
-	let (_, root) = linked_root_of(app, space_id)?;
-	let target_dir = resolve_dir_inside(&root, parent_rel)?;
-	let (dest, final_name) = unique_dest(&target_dir, name);
-	suppress_watch_echo(app, space_id);
-	fsx::write_atomic(&dest, bytes, None).map_err(|err| SpaceFailure::thrown(fsx::node_error_message(&err, "open", &dest)))?;
-	let clean_parent = parent_rel.trim_matches('/');
-	let rel_path = if clean_parent.is_empty() { final_name.clone() } else { format!("{clean_parent}/{final_name}") };
-	// Pre-seed only this freshly written file as settled so it registers right away without
-	// rushing other files in the folder that may still be downloading.
-	if let Ok(sig) = stat_sig(&dest) {
-		app.spaces
-			.seen_files
-			.lock()
-			.entry(space_id.to_owned())
-			.or_default()
-			.insert(rel_path.clone(), SeenFile { sig: Some(sig), since: 0 });
-	}
-	scan_linked_folder(app, space_id, false);
-	app.events.emit(EventKind::FolderTreeChanged, json!({ "spaceId": space_id }));
-	Ok(json!({ "relPath": rel_path, "name": final_name }))
 }
 
 #[cfg(test)]

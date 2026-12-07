@@ -295,7 +295,7 @@ fn top_bar_stays_at_one_scale_across_zoom_steps() {
 	assert_bar_invariant_across_zoom(&mut cx, window, "top-bar-zoom-lesson-rename-1440");
 
 	// 5. Active Talk chat in Study with Study › ■ <Title> crumb and top-bar More word.
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Study(Some("talk_zoom".into())));
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Study("talk_zoom".into()));
 	cx.update(|cx| {
 		let ask = frame.read(cx).ask_page().clone();
 		let models = frame.read(cx).feed().read(cx).data().models.models.clone();

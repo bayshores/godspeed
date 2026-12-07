@@ -1,12 +1,11 @@
-//! Modal dialogs owned by the unified Study hub: `"Start from facts"` graph picker, `"Move to
-//! another space"` (`kit::move_lesson`), and `"Delete session?"` (`kit::delete_session`).
+//! Modal dialogs owned by quick chats and the composer: `"Move to another space"`
+//! (`kit::move_lesson`) and `"Delete session?"` (`kit::delete_session`).
 
 use std::rc::Rc;
 
 use gpui_kit::{AnyElement, App, Entity, Window};
 
 use crate::kit::ask::PAGE;
-use crate::kit::ask::facts_picker::facts_picker_dialog;
 use crate::kit::delete_session::{DeleteSession, DeleteSessionActions, delete_session_dialog};
 use crate::kit::dialog;
 use crate::kit::move_lesson::{MoveActions, MoveLesson, move_lesson_dialog};
@@ -14,11 +13,8 @@ use crate::pages::ask::AskPage;
 use crate::pages::ask_actions::AskDialogKind;
 use crate::records::spaces::Space;
 
-/// Draws any open Study modal (`FactsPicker`, `MoveSession`, or `DeleteSession`) at the Frame layer.
+/// Draws any open quick-chat modal (`MoveSession` or `DeleteSession`) at the Frame layer.
 pub(crate) fn study_modals(ask: &Entity<AskPage>, spaces: &[Space], window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-	if let Some(picker) = facts_picker_dialog(ask, window, cx) {
-		return Some(picker);
-	}
 	ask.update(cx, |page, cx| dialog::Modal::prune_slot(&mut page.actions.dialog, window, cx));
 	let state = ask.read(cx);
 	let modal = state.actions.dialog.as_ref()?;

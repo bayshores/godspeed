@@ -29,8 +29,8 @@ pub(crate) fn mock_waiting(page: &Entity<MockPage>, view: &MockViewRecord, teach
 	};
 	let card_body = match mock.state {
 		MockState::Ready => ready_body(page, view, teacher, space_color, busy, confirm_remove, cx),
-		MockState::Writing => working_or_failed_body(page, view, teacher, space_color, true, busy, confirm_remove, cx),
-		MockState::Grading => working_or_failed_body(page, view, teacher, space_color, false, busy, confirm_remove, cx),
+		MockState::Writing => working_or_failed_body(page, view, teacher, space_color, (true, busy, confirm_remove), cx),
+		MockState::Grading => working_or_failed_body(page, view, teacher, space_color, (false, busy, confirm_remove), cx),
 		_ => Vec::new(),
 	};
 	let err = action_error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named("mock", "waiting-error").wraps());
@@ -80,15 +80,12 @@ fn ready_body(page: &Entity<MockPage>, view: &MockViewRecord, teacher: &str, spa
 	out
 }
 
-#[expect(clippy::too_many_arguments, reason = "renders working or failed mock waiting card")]
 fn working_or_failed_body(
 	page: &Entity<MockPage>,
 	view: &MockViewRecord,
 	teacher: &str,
 	space_color: Option<usize>,
-	writing: bool,
-	busy: bool,
-	confirm_remove: bool,
+	(writing, busy, confirm_remove): (bool, bool, bool),
 	cx: &App,
 ) -> Vec<AnyElement> {
 	let tokens = &cx.look().tokens;

@@ -12,12 +12,7 @@ use gs_core::spaces::agent_folder::FolderAgent;
 use gs_services::app::agent_models::Model;
 
 use super::ask_actions::AskActions;
-#[cfg(all(test, target_os = "macos"))]
-use super::ask_actions::SessionFilter;
-use super::ask_facts::AskFacts;
-#[cfg(all(test, target_os = "macos"))]
-use super::ask_facts::FactPick;
-pub(crate) use super::ask_model::{AskModel, AskThreadItem, SessionRow, new_chat_space};
+pub(crate) use super::ask_model::{AskModel, AskThreadItem, new_chat_space};
 use super::ask_quick_check::AskQuickCheck;
 use crate::bridge;
 use crate::derive::settings_agent::agent_health_summary;
@@ -78,14 +73,11 @@ pub(crate) struct AskPage {
 	pub(super) health: AgentHealthSummary,
 	pub(super) setup: Entity<AgentSetupState>,
 	pub(super) notes_folder: bool,
-	pub(super) all_ideas_open: bool,
 	pub(crate) approvals: ApprovalUi,
 	pub(crate) stopping_jobs: HashSet<SharedString>,
-	pub(crate) facts: AskFacts,
 	pub(crate) quick_check: AskQuickCheck,
 	pub(crate) actions: AskActions,
 	pub(super) thread_scroll: ScrollHandle,
-	pub(super) chats_scroll: ScrollHandle,
 	/// The space picked for a new session, `Some(None)` for "No space"; None follows the space
 	/// whose page was open last.
 	pub(crate) space: Option<Option<SharedString>>,
@@ -135,7 +127,6 @@ impl AskPage {
 			page.sync_setup(&setup, cx);
 			cx.notify();
 		});
-		let facts = AskFacts::new(window, cx);
 
 		AskPage {
 			frame,
@@ -162,14 +153,11 @@ impl AskPage {
 			health: AgentHealthSummary::default(),
 			setup,
 			notes_folder: false,
-			all_ideas_open: false,
 			approvals: ApprovalUi::new(),
 			stopping_jobs: HashSet::new(),
-			facts,
 			quick_check: AskQuickCheck::default(),
 			actions: AskActions::default(),
 			thread_scroll: ScrollHandle::new(),
-			chats_scroll: ScrollHandle::new(),
 			space: None,
 			inline_file: None,
 			following: true,
@@ -206,7 +194,6 @@ impl AskPage {
 			self.desk = None;
 			self.failure = None;
 			self.actions.renaming = None;
-			self.facts.picker = None;
 			self.approvals.reset();
 			self.stopping_jobs.clear();
 			self.following = true;
@@ -220,11 +207,9 @@ impl AskPage {
 			self.sync_writing_box(cx);
 		}
 		if next_id.is_none() {
-			self.reload_facts(resolved_space.clone(), cx);
 			self.reload_quick_check(resolved_space, cx);
 		} else {
 			self.inline_file = None;
-			self.facts.picker = None;
 			self.quick_check.open = false;
 		}
 		if self.app.is_some() {
@@ -273,27 +258,21 @@ impl AskPage {
 		self.active_space_id.clone()
 	}
 
-	/// Detaches event listeners and live streams when leaving the Study hub (unless the lesson
-	/// Sessions rail stays open, in which case `ChatsChanged`/turn events keep updating the list).
 	pub(crate) fn leave_ask(&mut self, cx: &mut Context<Self>) {
 		self.active = false;
 		self.inline_file = None;
-		self.facts.picker = None;
 		self.setup.update(cx, |s, cx| s.set_active(false, cx));
 		self.sync_event_watch(cx);
 		self._chats_load = Task::ready(());
 		self._chat_load = Task::ready(());
 		self._notes_load = Task::ready(());
-		self.facts._load = Task::ready(());
 		self.close_stream(cx);
 		self.stream_chat = None;
 		self._stream = Task::ready(());
 	}
 
-	/// Keeps the `gs_services` event subscription alive whenever either the Study hub or the
-	/// active Lesson's collapsible Sessions rail is open.
 	pub(super) fn sync_event_watch(&mut self, cx: &mut Context<Self>) {
-		let needed = self.app.is_some() && (self.active || self.actions.lesson_sidebar.open);
+		let needed = self.app.is_some() && self.active;
 		if needed && !self.watching_events {
 			self.watching_events = true;
 			self.watch_events(cx);
@@ -303,16 +282,10 @@ impl AskPage {
 		}
 	}
 
-	/// Picks the space a new session is about and reloads that space's graph facts and due reviews.
+	/// Picks the space a new session is about and reloads that space's due reviews.
 	pub(crate) fn choose_space(&mut self, space: Option<SharedString>, cx: &mut Context<Self>) {
 		self.space = Some(space.clone());
-		self.reload_facts(space.clone(), cx);
 		self.reload_quick_check(space, cx);
-		cx.notify();
-	}
-
-	pub(crate) fn open_all_ideas(&mut self, cx: &mut Context<Self>) {
-		self.all_ideas_open = true;
 		cx.notify();
 	}
 
@@ -427,7 +400,8 @@ impl AskPage {
 	}
 
 	/// Sets or clears the space file currently open inline in Space's middle sheet so the pinned
-	/// composer prompts `"A question about this file"` and attaches the file on Ask / Study.
+	/// composer prompts `"A question about this file"`, enables `Study` on the file directly, and
+	/// prefixes quick `Ask` prompts with the opened filename.
 	pub(crate) fn set_inline_file(&mut self, file: Option<(SharedString, SharedString)>, cx: &mut Context<Self>) {
 		if self.inline_file != file {
 			self.inline_file = file;
@@ -540,7 +514,7 @@ impl AskPage {
 	pub(super) fn navigate_to_chat(&self, chat_id: SharedString, cx: &mut Context<Self>) {
 		if let Some(frame) = self.frame.upgrade() {
 			cx.defer(move |cx| {
-				frame.update(cx, |frame, cx| frame.go(Place::Study(Some(chat_id)), cx));
+				frame.update(cx, |frame, cx| frame.go(Place::Study(chat_id), cx));
 			});
 		}
 	}
@@ -596,10 +570,6 @@ impl AskPage {
 		&self.writing
 	}
 
-	pub(crate) fn filter(&self) -> &SessionFilter {
-		&self.actions.filter
-	}
-
 	pub(crate) fn typed(&self, cx: &App) -> String {
 		self.writing.read(cx).text(cx).to_string()
 	}
@@ -612,11 +582,6 @@ impl AskPage {
 
 	pub(crate) fn focus_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		self.writing.update(cx, |box_, cx| box_.focus(window, cx));
-	}
-
-	pub(crate) fn set_fixture_facts(&mut self, facts: Vec<FactPick>, cx: &mut Context<Self>) {
-		self.facts.facts = std::rc::Rc::from(facts);
-		cx.notify();
 	}
 
 	pub(crate) fn plan_checked_count(&self, approval_id: &str) -> usize {

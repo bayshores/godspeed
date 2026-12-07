@@ -359,7 +359,7 @@ fn earlier_row(
 	let row_spot = row
 		.color_index
 		.map_or(spot, |idx| tokens.spaces[idx % tokens.spaces.len()].spot);
-	let target = if row.is_talk { Place::Study(Some(row.id.clone())) } else { Place::SavedLesson(row.id.clone()) };
+	let target = if row.is_talk { Place::Study(row.id.clone()) } else { Place::SavedLesson(row.id.clone()) };
 	let sq = show_space_square.then(|| match row.color_index {
 		Some(idx) => square(idx, cx).into_any_element(),
 		None => hollow_square(tokens.text.four, cx).into_any_element(),

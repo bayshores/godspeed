@@ -142,23 +142,6 @@ pub(crate) fn parent_of_path(rel_path: &str) -> String {
 	}
 }
 
-pub(crate) fn path_breadcrumbs(rel_path: &str) -> Vec<(String, String)> {
-	let parts: Vec<&str> = rel_path.trim_matches('/').split('/').filter(|p| !p.is_empty()).collect();
-	parts.iter().enumerate().map(|(i, label)| ((*label).to_owned(), parts[..=i].join("/"))).collect()
-}
-
-pub(crate) fn format_file_size(bytes: u64) -> String {
-	if bytes < 1024 {
-		return format!("{bytes} B");
-	}
-	let kb = bytes as f64 / 1024.0;
-	if kb < 1024.0 {
-		return if kb < 10.0 { format!("{kb:.1} KB") } else { format!("{} KB", kb.round() as u64) };
-	}
-	let mb = kb / 1024.0;
-	if mb < 10.0 { format!("{mb:.1} MB") } else { format!("{} MB", mb.round() as u64) }
-}
-
 pub(crate) fn mention_text_for(rel_path: &str) -> String {
 	format!("`{}`", rel_path.replace('`', ""))
 }
@@ -232,7 +215,6 @@ mod tests {
 		})];
 		assert_eq!(flatten_visible_tree(&tree, &HashSet::new(), "").len(), 1);
 		assert_eq!(flatten_visible_tree(&tree, &HashSet::new(), "bayes").len(), 2);
-		assert_eq!(format_file_size(1536), "1.5 KB");
 		assert_eq!(mention_text_for("Week 1/bayes.md"), "`Week 1/bayes.md`");
 	}
 

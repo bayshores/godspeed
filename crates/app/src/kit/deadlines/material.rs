@@ -1,24 +1,14 @@
-//! Pure "What's on it" material grouping for the Deadline detail page: groups covered files into
-//! space days and weeks, finds unincluded study days before the deadline, and lists left-out days.
+//! Pure "What's on it" material helpers for the Deadline detail page: finds unincluded study days
+//! before the deadline, lists left-out days, and counts still-reading covered files.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use gpui_kit::SharedString;
 use gs_core::spaces::file_series::date_in_name;
 use gs_core::spaces::file_state::{FileKind, FileStatus};
-use gs_core::study::progress::days_between;
 
 use crate::records::deadlines_page::SpaceDeadlineRecord;
-use crate::records::files::{FileCoverage, SpaceFile};
-
-/// Worst status among a day's files.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DayState {
-	Ready,
-	Reading,
-	Failed,
-	Info,
-}
+use crate::records::files::SpaceFile;
 
 /// One space day (all files dated that day) or one undated file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,50 +16,18 @@ pub(crate) struct MaterialDay {
 	pub(crate) key: SharedString,
 	pub(crate) date: Option<String>,
 	pub(crate) title: String,
-	pub(crate) parts: Vec<String>,
 	pub(crate) file_ids: Vec<SharedString>,
-	pub(crate) names: Vec<String>,
-	pub(crate) state: DayState,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct MaterialWeek {
-	pub(crate) number: usize,
-	pub(crate) days: Vec<MaterialDay>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DeadlineMaterial {
-	pub(crate) weeks: Vec<MaterialWeek>,
-	pub(crate) undated: Vec<MaterialDay>,
 	pub(crate) not_included: Vec<MaterialDay>,
 	pub(crate) left_out: Vec<MaterialDay>,
-	pub(crate) day_count: usize,
-	pub(crate) files: usize,
 	pub(crate) reading: usize,
-	pub(crate) failed: usize,
-	pub(crate) facts: usize,
 }
 
 const PART_WORDS: &[&str] = &["transcript", "slides", "notes", "annotated", "recording", "handout", "worksheet", "solutions", "discussion"];
 const GENERIC_WORDS: &[&str] = &["lecture", "week", "day", "class", "evening", "morning", "section", "lab", "and", "the", "of"];
-
-pub(crate) fn file_day_state(file: &SpaceFile) -> DayState {
-	match file.status {
-		FileStatus::Failed | FileStatus::NeedsWhisper => DayState::Failed,
-		FileStatus::Pending | FileStatus::Extracting => DayState::Reading,
-		_ => if file.kind == FileKind::Info { DayState::Info } else { DayState::Ready },
-	}
-}
-
-fn worst_state(states: &[DayState]) -> DayState {
-	for candidate in [DayState::Failed, DayState::Reading, DayState::Ready, DayState::Info] {
-		if states.contains(&candidate) {
-			return candidate;
-		}
-	}
-	DayState::Ready
-}
 
 fn plain_stem(name: &str) -> String {
 	let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
@@ -122,43 +80,26 @@ fn topic_word_count(title: &str) -> usize {
 		.count()
 }
 
-fn part_of(name: &str) -> Option<String> {
-	let stem = plain_stem(name);
-	if let Some(start) = stem.find('(')
-		&& let Some(end) = stem[start + 1..].find(')')
-	{
-		let inside = stem[start + 1..start + 1 + end].trim();
-		if !inside.is_empty() && inside.chars().any(|c| c.is_alphabetic()) && !inside.chars().any(|c| c.is_ascii_digit()) {
-			return Some(inside.to_lowercase());
-		}
-	}
-	let lower = name.to_lowercase();
-	PART_WORDS.iter().find(|&&w| lower.contains(w)).map(|w| (*w).to_owned())
+fn day_title(files: &[&SpaceFile]) -> String {
+	let titles: Vec<String> = files
+		.iter()
+		.map(|f| {
+			let cleaned = strip_parens(&plain_stem(&f.name));
+			if cleaned.is_empty() { f.name.to_string() } else { cleaned }
+		})
+		.collect();
+	titles
+		.into_iter()
+		.max_by(|a, b| topic_word_count(a).cmp(&topic_word_count(b)).then_with(|| a.len().cmp(&b.len())))
+		.unwrap_or_default()
 }
 
 fn build_day(key: SharedString, date: Option<String>, files: &[&SpaceFile]) -> MaterialDay {
-	let mut best_title = String::new();
-	for f in files {
-		let candidate = strip_parens(&plain_stem(&f.name));
-		let better = best_title.is_empty() || topic_word_count(&candidate) > topic_word_count(&best_title) || (topic_word_count(&candidate) == topic_word_count(&best_title) && candidate.len() < best_title.len());
-		if better && !candidate.is_empty() {
-			best_title = candidate;
-		}
-	}
-	let fallback = files.first().map(|f| f.name.to_string()).unwrap_or_default();
-	let title = if date.is_some() && !best_title.is_empty() { best_title } else { fallback };
-	let mut parts: Vec<String> = files.iter().filter_map(|f| part_of(&f.name)).collect();
-	parts.sort();
-	parts.dedup();
-	let states: Vec<DayState> = files.iter().map(|f| file_day_state(f)).collect();
 	MaterialDay {
 		key,
 		date,
-		title,
-		parts,
+		title: day_title(files),
 		file_ids: files.iter().map(|f| f.id.clone()).collect(),
-		names: files.iter().map(|f| f.name.to_string()).collect(),
-		state: worst_state(&states),
 	}
 }
 
@@ -191,36 +132,16 @@ fn check_from(deadline: &SpaceDeadlineRecord, others: &[SpaceDeadlineRecord], co
 	covered_dates.iter().min().map(|s| (*s).to_owned())
 }
 
-/// Groups a deadline's files into weeks/days, unincluded study days before it, and left-out days.
+/// Computes unincluded study days before the deadline, left-out days, and still-reading count.
 pub(crate) fn deadline_material(
 	files: &[SpaceFile],
 	deadline: &SpaceDeadlineRecord,
 	all_deadlines: &[SpaceDeadlineRecord],
-	coverage: &HashMap<SharedString, FileCoverage>,
 ) -> DeadlineMaterial {
 	let covered: HashSet<&str> = deadline.file_ids.iter().map(SharedString::as_ref).collect();
 	let left_out_set: HashSet<&str> = deadline.left_out_ids.iter().map(SharedString::as_ref).collect();
 	let shown: Vec<&SpaceFile> = files.iter().filter(|f| covered.contains(f.id.as_ref())).collect();
 	let days = days_of(&shown);
-
-	let first_date = files.iter().filter(|f| f.kind == FileKind::Study).filter_map(|f| date_in_name(&f.name)).min();
-	let mut weeks: Vec<MaterialWeek> = Vec::new();
-	for day in days.iter().filter(|d| d.date.is_some()) {
-		let number = match (first_date.as_deref(), day.date.as_deref()) {
-			(Some(first), Some(cur)) => {
-				let diff = days_between(first, cur);
-				((diff.max(0) / 7) + 1) as usize
-			}
-			_ => 1,
-		};
-		if let Some(last) = weeks.last_mut()
-			&& last.number == number
-		{
-			last.days.push(day.clone());
-		} else {
-			weeks.push(MaterialWeek { number, days: vec![day.clone()] });
-		}
-	}
 
 	let covered_dates: Vec<&str> = days.iter().filter_map(|d| d.date.as_deref()).collect();
 	let from = check_from(deadline, all_deadlines, &covered_dates);
@@ -241,34 +162,10 @@ pub(crate) fn deadline_material(
 	let left_out_files: Vec<&SpaceFile> = files.iter().filter(|f| left_out_set.contains(f.id.as_ref())).collect();
 
 	DeadlineMaterial {
-		weeks,
-		undated: days.iter().filter(|d| d.date.is_none()).cloned().collect(),
 		not_included: days_of(&candidates),
 		left_out: days_of(&left_out_files),
-		day_count: covered_dates.len(),
-		files: shown.len(),
-		reading: shown.iter().filter(|f| file_day_state(f) == DayState::Reading).count(),
-		failed: shown.iter().filter(|f| file_day_state(f) == DayState::Failed).count(),
-		facts: shown.iter().map(|f| coverage.get(&f.id).map_or(0, |c| c.facts)).sum(),
+		reading: shown.iter().filter(|f| matches!(f.status, FileStatus::Pending | FileStatus::Extracting)).count(),
 	}
-}
-
-/// "3 days, 5 files, 1 still being read".
-#[cfg(test)]
-fn material_summary(m: &DeadlineMaterial) -> String {
-	let plural = |n: usize, one: &str| if n == 1 { format!("{n} {one}") } else { format!("{n} {one}s") };
-	let mut parts = Vec::new();
-	if m.day_count > 0 {
-		parts.push(plural(m.day_count, "day"));
-	}
-	parts.push(plural(m.files, "file"));
-	if m.reading > 0 {
-		parts.push(format!("{} still being read", m.reading));
-	}
-	if m.failed > 0 {
-		parts.push(format!("{} couldn't be read", m.failed));
-	}
-	parts.join(", ")
 }
 
 #[cfg(test)]
@@ -279,10 +176,10 @@ mod tests {
 	use crate::records::files::parse_space_file;
 
 	#[test]
-	fn groups_dated_files_and_detects_unincluded_days_before_exam() {
+	fn detects_unincluded_days_left_out_days_and_reading_count() {
 		let files = vec![
 			parse_space_file(&json!({ "id": "f1", "name": "2026-10-05 Intro and Counting (lecture slides).pdf", "kind": "study", "status": "ready" })),
-			parse_space_file(&json!({ "id": "f2", "name": "2026-10-05 Intro and Counting (transcript).txt", "kind": "study", "status": "ready" })),
+			parse_space_file(&json!({ "id": "f2", "name": "2026-10-05 Intro and Counting (transcript).txt", "kind": "study", "status": "extracting" })),
 			parse_space_file(&json!({ "id": "f3", "name": "2026-10-12 Conditional Probability.pdf", "kind": "study", "status": "ready" })),
 			parse_space_file(&json!({ "id": "f4", "name": "2026-10-14 Review Sheet.pdf", "kind": "study", "status": "ready" })),
 		];
@@ -301,15 +198,12 @@ mod tests {
 			done: false,
 			problems: Vec::new(),
 		};
-		let mat = deadline_material(&files, &deadline, std::slice::from_ref(&deadline), &HashMap::new());
-		assert_eq!(mat.day_count, 1);
-		assert_eq!(mat.files, 2);
-		assert_eq!(mat.weeks.len(), 1);
-		assert_eq!(mat.weeks[0].days[0].title, "Intro and Counting");
-		assert_eq!(mat.weeks[0].days[0].parts, vec!["lecture slides", "transcript"]);
+		let mat = deadline_material(&files, &deadline, std::slice::from_ref(&deadline));
+		assert_eq!(mat.reading, 1);
 		assert_eq!(mat.not_included.len(), 1);
+		assert_eq!(mat.not_included[0].title, "Conditional Probability");
 		assert_eq!(mat.not_included[0].file_ids, vec![SharedString::from("f3")]);
 		assert_eq!(mat.left_out.len(), 1);
-		assert_eq!(material_summary(&mat), "1 day, 2 files");
+		assert_eq!(mat.left_out[0].file_ids, vec![SharedString::from("f4")]);
 	}
 }

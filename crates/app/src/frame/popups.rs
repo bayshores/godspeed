@@ -75,7 +75,7 @@ impl Frame {
 		if let Some(modal) = &mut self.search {
 			modal.open.close(window, cx);
 		}
-		let target = if is_talk { Place::Study(Some(session_id)) } else { Place::SavedLesson(session_id) };
+		let target = if is_talk { Place::Study(session_id) } else { Place::SavedLesson(session_id) };
 		self.go(target, cx);
 	}
 

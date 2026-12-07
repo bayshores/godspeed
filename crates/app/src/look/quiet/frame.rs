@@ -17,14 +17,13 @@ use super::strip::strip;
 use super::top_bar::top_bar;
 use crate::frame::{Frame, go_to};
 use crate::kit::files_tab::drawer::{DRAWER_BOUNDS, DrawerSpec, attach_drawer_resize, quick_file_tree_drawer};
-use crate::kit::keys;
+use crate::kit::one_window::THREE_COL_AT;
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
 use crate::kit::pan_zoom::Through;
 use crate::kit::settings::{tab_key_bare, tab_row_sliding};
-use crate::kit::words::{Role, Words};
 use crate::kit::{activity, follow_slip, reg, reg_fills};
 use crate::look::ActiveLook as _;
-use crate::look::compose::{FrameParts, Head, TabCounts, Width};
+use crate::look::compose::{FrameParts, Head, Width};
 use crate::look::moves::Move;
 use crate::magnifier;
 use crate::motion::moment::Moment;
@@ -135,7 +134,7 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		(m.activity, m.pop.leave)
 	};
 	let open = parts.activity.is_open();
-	let on_one_window_space = matches!(parts.place, Place::Space { page: SpacePage::Progress, .. }) && parts.space_has_files;
+	let on_one_window_space = matches!(parts.place, Place::Space { page: SpacePage::Progress, .. }) && parts.space_has_files && viewport >= px(THREE_COL_AT);
 	let drawer_open = !on_one_window_space && parts.file_tree.read(cx).open;
 	let magnified = parts.magnifier.zoom > 1.;
 	let (shown, drawer_shown, map_shown) = window.with_element_namespace("frame", |window| {
@@ -151,8 +150,8 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 	let bar = top_bar(&parts, window, cx);
 	let right_strip = strip(&parts, window, cx);
 	let space_tabs = match &parts.head {
-		Head::Space { space, page, active_plugin, plugins, counts } if !matches!(*page, Some(SpacePage::Progress | SpacePage::Graph)) => {
-			Some(space_tabs_bar(&parts.frame, (space, *page, active_plugin.as_ref(), plugins), *counts, Width::of(page_room), window, cx))
+		Head::Space { space, active_plugin: Some(plugin), plugins, .. } => {
+			Some(plugin_tabs_bar(&parts.frame, space, plugin, plugins, Width::of(page_room), window, cx))
 		}
 		_ => None,
 	};
@@ -305,26 +304,12 @@ fn docked_activity(frame: &Entity<Frame>, content: AnyElement, open: bool, (defa
 	if open { wrap } else { motion::inert(wrap) }.into_any_element()
 }
 
-/// The lit "new" tag on the Files tab.
-fn new_tag(cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	div()
-		.flex()
-		.items_center()
-		.h(tokens.size.chip)
-		.px(px(6.))
-		.rounded(tokens.radius.block)
-		.bg(tokens.surface.highlight)
-		.child(Words::new("new", Role::Small, tokens.text.one).named("head", "tab-files-new").medium())
-		.into_any_element()
-}
-
-/// Space page tabs (`.lh-tabs` / `.lh-tab`): 17 px Literata words on a 2 px bottom rule, with a
-/// `220 ms` sliding `4 px` underline in the space's spot ink (`--lh-spot`).
-fn space_tabs_bar(
+/// Plugin tab bar shown only when viewing a Space plugin (`Place::Plugin`).
+fn plugin_tabs_bar(
 	frame: &Entity<Frame>,
-	(space, page, active_plugin, plugins): (&Space, Option<SpacePage>, Option<&SharedString>, &[ShownPlugin]),
-	counts: TabCounts,
+	space: &Space,
+	active_plugin: &SharedString,
+	plugins: &[ShownPlugin],
 	width: Width,
 	window: &mut Window,
 	cx: &mut App,
@@ -334,29 +319,16 @@ fn space_tabs_bar(
 		(tokens.spot(Some(space.color_index)), tokens.space.page_side.at(width), tokens.size.page_max_w)
 	};
 	let mut picked_idx = None;
-	let mut tabs: Vec<AnyElement> = SpacePage::ALL
-		.iter()
-		.enumerate()
-		.map(|(i, &tab)| {
-			let thing = format!("tab-{}", tab.name().to_lowercase());
-			let picked = page == Some(tab);
-			if picked {
-				picked_idx = Some(i);
-			}
-			let place = Place::Space { id: space.id.clone(), page: tab };
-			let ink = if picked { cx.look().tokens.text.one } else { cx.look().tokens.text.two };
-			let keycap = (tab == SpacePage::Graph).then(|| keys::keycap("jump-graph", ink, "head", "tab-graph-key")).flatten();
-			let count = counts.of(tab).map(|count| Words::new(count, Role::Count, spot).named("head", &format!("{thing}-count")));
-			let new = (tab == SpacePage::Files && counts.files_new).then(|| new_tag(cx));
-			tab_key_bare("head", &thing, tab.name(), picked, cx).gap(px(7.)).children(keycap).children(count).children(new).on_click(go_to(frame, place, window)).into_any_element()
-		})
-		.collect();
-	let base_len = SpacePage::ALL.len();
+	let mut tabs: Vec<AnyElement> = vec![
+		tab_key_bare("head", "tab-space", space.name.clone(), false, cx)
+			.on_click(go_to(frame, Place::Space { id: space.id.clone(), page: SpacePage::Progress }, window))
+			.into_any_element(),
+	];
 	for (idx, plugin) in plugins.iter().enumerate() {
 		let thing = format!("tab-plugin-{idx}");
-		let picked = active_plugin == Some(&plugin.id);
+		let picked = active_plugin == &plugin.id;
 		if picked {
-			picked_idx = Some(base_len + idx);
+			picked_idx = Some(1 + idx);
 		}
 		let place = Place::Plugin { space: space.id.clone(), plugin: plugin.id.clone() };
 		tabs.push(tab_key_bare("head", &thing, plugin.label.clone(), picked, cx).on_click(go_to(frame, place, window)).into_any_element());

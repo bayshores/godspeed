@@ -594,10 +594,10 @@ impl Opened {
 }
 
 #[test]
-fn a_source_mark_leads_to_the_files_page_of_the_lessons_space() {
-	let source = Place::Space { id: SPACE.into(), page: SpacePage::Files };
+fn a_source_mark_opens_the_file_inline_in_the_lessons_space() {
+	let source = Place::Space { id: SPACE.into(), page: SpacePage::Progress };
 	let mut lesson = Opened::at(WIDE);
-	assert_eq!(lesson.open_source(), source, "the mark did not open its file's page");
+	assert_eq!(lesson.open_source(), source, "the mark did not open its file in the space");
 }
 
 #[test]
@@ -863,8 +863,8 @@ fn live_frame_propagates_sticky_picks_between_ask_and_lessons_and_refreshes_on_a
 		(Some("sonnet".into()), Some("high".into()))
 	);
 
-	// Navigate to new Study composer -> inherits sticky defaults; resetting to Default clears disk and Feed.
-	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Study(None), cx)));
+	// Navigate to Home composer -> inherits sticky defaults; resetting to Default clears disk and Feed.
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Home, cx)));
 	settle(&mut cx, window);
 	cx.update(|cx| frame.read(cx).ask_page().clone().update(cx, |ask, cx| ask.pick_model(None, cx)));
 	wait_until(&mut cx, "Default model reset cleared in agent-folder.json", &|_cx| agent_folder_view(&app)["model"]["claude"].is_null());

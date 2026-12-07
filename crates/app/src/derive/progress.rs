@@ -5,12 +5,11 @@ use gs_base::locale;
 use gs_base::time::parse_date;
 use gs_core::spaces::today_note::local_day;
 use gs_core::study::Tally;
-use gs_core::study::progress::ramp_step;
 
 use super::home::month_day;
 use super::time_left::calendar_days;
 use crate::records::deadlines::Deadline;
-use crate::records::space_study::{Fact, Path, PathTopic};
+use crate::records::space_study::{Path, PathTopic};
 
 /// What each confidence level means, in the learner's words, 1 first.
 pub(crate) const CONFIDENCE_WORDS: [&str; 5] = ["Guessing", "Unsure", "Somewhat sure", "Fairly sure", "Certain"];
@@ -66,34 +65,6 @@ pub(crate) fn day_word(at: &str, now_ms: i64) -> String {
 pub(crate) fn right_words(tally: Tally) -> String {
 	let hinted = if tally.hinted > 0 { format!(", {} solved with hints", tally.hinted) } else { String::new() };
 	format!("{} of {} right{hinted}", tally.right, tally.answered)
-}
-
-/// A fact's square in the grid.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Cell {
-	/// Answered, at its step of the ramp.
-	Answered(usize),
-	/// In a lesson, and not answered yet.
-	Studied,
-	NotStudied,
-}
-
-/// One square per fact: the answered ones first, then the studied ones, then the rest.
-pub(crate) fn fact_cells(facts: &[Fact]) -> Vec<Cell> {
-	let mut cells: Vec<Cell> = facts
-		.iter()
-		.map(|fact| match (ramp_step(fact.tally.rate), fact.in_lessons) {
-			(Some(step), _) => Cell::Answered(step),
-			(None, true) => Cell::Studied,
-			(None, false) => Cell::NotStudied,
-		})
-		.collect();
-	cells.sort_by_key(|cell| match cell {
-		Cell::Answered(_) => 0,
-		Cell::Studied => 1,
-		Cell::NotStudied => 2,
-	});
-	cells
 }
 
 /// The path's next topic and where it sits, "3 of 7"; the next three after it, or every other one
@@ -178,11 +149,8 @@ mod tests {
 	}
 
 	#[test]
-	fn a_fact_is_colored_by_its_rate_and_the_grid_puts_answered_then_studied_then_the_rest() {
+	fn right_words_reports_hinted_count() {
 		let tally = |outcomes: &[&str]| Tally::of(&outcomes.iter().map(|outcome| json!({ "outcome": *outcome })).collect::<Vec<_>>());
-		let fact = |name: &str, in_lessons: bool, outcomes: &[&str]| Fact { name: name.into(), in_lessons, tally: tally(outcomes) };
-		let cells = fact_cells(&[fact("unseen", false, &[]), fact("studied", true, &[]), fact("wrong", true, &["wrong"]), fact("right", false, &["right", "right", "right", "wrong"])]);
-		assert_eq!(cells, [Cell::Answered(0), Cell::Answered(3), Cell::Studied, Cell::NotStudied]);
 		assert_eq!(right_words(tally(&["right", "hinted", "wrong", "dontKnow"])), "1 of 4 right, 1 solved with hints");
 	}
 

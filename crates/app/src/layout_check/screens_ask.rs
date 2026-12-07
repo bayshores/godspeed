@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, ScrollDelta, point, px, size};
+use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, px, size};
 use gs_base::clock;
 use gs_base::config::Paths;
 use gs_core::contracts::chat::ChatKind;
@@ -209,7 +209,7 @@ fn check_state_across_widths(label: &str, place: Place, make_fixture: impl Fn(i6
 fn a_failed_turn_shows_in_the_error_well_at_all_four_widths() {
 	check_state_across_widths(
 		"study-error",
-		Place::Study(Some("talk_midterm".into())),
+		Place::Study("talk_midterm".into()),
 		|now| AskFixture {
 			chats: sample_sessions(now),
 			active_id: Some("talk_midterm".into()),
@@ -280,7 +280,7 @@ fn study_model_popover_renders_compact_with_effort_slider_on_dark_and_paper_them
 			health: AgentHealthSummary::default(),
 			earlier: Vec::new(),
 		};
-		let (mut cx, window, frame) = open_study(1440., Place::Study(Some("talk_midterm".into())), fixture);
+		let (mut cx, window, frame) = open_study(1440., Place::Study("talk_midterm".into()), fixture);
 		if paper {
 			cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx));
 			settle(&mut cx, window);
@@ -352,7 +352,7 @@ fn study_effort_slider_glides_monotonically_snaps_under_reduced_motion_and_never
 		health: AgentHealthSummary::default(),
 		earlier: Vec::new(),
 	};
-	let (mut cx, window, _frame) = open_study(1440., Place::Study(Some("talk_midterm".into())), fixture);
+	let (mut cx, window, _frame) = open_study(1440., Place::Study("talk_midterm".into()), fixture);
 	click_and_settle(&mut cx, window, ctl("study", "model"));
 	let track = cx.update_window(window, |_, window, _| window.find(reg("study:effort-slider")).bounds()).unwrap();
 
@@ -424,7 +424,7 @@ fn study_effort_slider_glides_monotonically_snaps_under_reduced_motion_and_never
 		health: AgentHealthSummary::default(),
 		earlier: Vec::new(),
 	};
-	let (mut cx4, window4, frame4) = open_study(1440., Place::Study(Some("talk_midterm".into())), fixture4);
+	let (mut cx4, window4, frame4) = open_study(1440., Place::Study("talk_midterm".into()), fixture4);
 	click_and_settle(&mut cx4, window4, ctl("study", "model"));
 	let track4 = cx4.update_window(window4, |_, window, _| window.find(reg("study:effort-slider")).bounds()).unwrap();
 	let boundary_pt = point(track4.left() + px(48.), track4.center().y);
@@ -439,18 +439,10 @@ fn study_effort_slider_glides_monotonically_snaps_under_reduced_motion_and_never
 
 #[test]
 pub(super) fn ask_screens_and_interactions_pass_at_all_four_widths() {
-	// 1. Healthy New Session across all four widths.
-	check_state_across_widths(
-		"study-new",
-		Place::Study(None),
-		|now| AskFixture { chats: sample_sessions(now), active_id: None, active: None, models: sample_models(), health: AgentHealthSummary::default(), earlier: Vec::new() },
-		false,
-	);
-
-	// 2. Active quick chat with earlier words, TeacherText, and ask_deadline_date Skip key across all four widths.
+	// 1. Active quick chat with earlier words, TeacherText, and ask_deadline_date Skip key across all four widths.
 	check_state_across_widths(
 		"study-active-date",
-		Place::Study(Some("talk_midterm".into())),
+		Place::Study("talk_midterm".into()),
 		|now| AskFixture {
 			chats: sample_sessions(now),
 			active_id: Some("talk_midterm".into()),
@@ -462,10 +454,10 @@ pub(super) fn ask_screens_and_interactions_pass_at_all_four_widths() {
 		false,
 	);
 
-	// 3. Active quick chat with interactive Plan Card approval + unhealthy SetupFoot across all four widths.
+	// 2. Active quick chat with interactive Plan Card approval + unhealthy SetupFoot across all four widths.
 	check_state_across_widths(
 		"study-plan-setup",
-		Place::Study(Some("talk_hw".into())),
+		Place::Study("talk_hw".into()),
 		|now| AskFixture {
 			chats: sample_sessions(now),
 			active_id: Some("talk_hw".into()),
@@ -477,64 +469,16 @@ pub(super) fn ask_screens_and_interactions_pass_at_all_four_widths() {
 		true,
 	);
 
-	// 4. Interactive checks: space filter, row More menu (Move/Delete dialogs), All ideas, Skip, Plan steering, narrow back.
+	// 3. Interactive checks: Skip, Model/Effort menu, Plan steering, deferred quick-chat navigation.
 	let now = clock::now_ms();
-	check_study_sidebar_interactions(now);
 	check_study_chat_interactions(now);
-}
-
-fn check_study_sidebar_interactions(now: i64) {
-	let (mut cx, window, _frame) = open_study(
-		1440.,
-		Place::Study(None),
-		AskFixture { chats: sample_sessions(now), active_id: None, active: None, models: sample_models(), health: AgentHealthSummary::default(), earlier: Vec::new() },
-	);
-	// Space filter filters the Sessions sidebar cleanly to Probability, No space, and back to All spaces,
-	// passing every layout rule (no overflow into the chat sheet) when a long space name is selected.
-	click_and_settle(&mut cx, window, ctl("study", "filter"));
-	click_and_settle(&mut cx, window, ctl("menu", "filter-spc_prob"));
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "session-0")).is_some() && window.try_find(ctl("study", "session-2")).is_none()).unwrap(), "space filter did not narrow sessions to Probability");
-	let filter_breaches = check_frame_rules(&mut cx, window, Width::Wide, false);
-	assert!(filter_breaches.is_empty(), "filtered Sessions breaches at 1440:\n{}", filter_breaches.join("\n"));
-	click_and_settle(&mut cx, window, ctl("study", "filter"));
-	click_and_settle(&mut cx, window, ctl("menu", "filter-none"));
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "session-0")).is_some() && window.try_find(ctl("study", "session-2")).is_none()).unwrap(), "No space filter did not show only unspaced sessions");
-	// scope_to_space(..., false) (as on Cmd+N) resets a previous sidebar filter back to All.
-	cx.update(|cx| {
-		let ask = _frame.read(cx).ask_page().clone();
-		ask.update(cx, |page, cx| page.scope_to_space(Some("spc_prob".into()), false, cx));
-	});
-	settle(&mut cx, window);
-	assert_eq!(cx.update(|cx| _frame.read(cx).ask_page().read(cx).filter().clone()), crate::pages::ask_actions::SessionFilter::All);
-
-	// Hovering a session row reveals More -> Move dialog & Delete dialog pass overlay layout rules.
-	cx.update_window(window, |_, window, cx| {
-		window.hover(ctl("study", "session-0"), cx);
-		window.render_frame(cx);
-	})
-	.unwrap();
-	click_and_settle(&mut cx, window, ctl("study", "more-talk_midterm"));
-	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "session-move")).is_some()).unwrap(), "session More menu missing Move");
-	click_and_settle(&mut cx, window, ctl("menu", "session-move"));
-	let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
-	let part = rules::within(found, "reg:dialog:move-lesson");
-	assert!(!part.is_empty(), "Move session dialog not drawn");
-	assert!([rules::inside_the_window(&part, viewport), rules::not_covered(&part), rules::no_text_cut_off(&part)].concat().is_empty());
-	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
-	settle(&mut cx, window);
-
-	// All ideas expands cleanly.
-	click_and_settle(&mut cx, window, ctl("study", "all-ideas"));
-	let breaches = check_frame_rules(&mut cx, window, crate::look::compose::Width::Wide, false);
-	assert!(breaches.is_empty(), "study-new all-ideas breaches:\n{}", breaches.join("\n"));
-	headless::picture(&mut cx, window, "study-new-all-ideas-1440");
 }
 
 fn check_study_chat_interactions(now: i64) {
 	// Active quick chat: Skip key, Model/Effort menu, and top-bar More menu.
 	let (mut cx, window, frame) = open_study(
 		1440.,
-		Place::Study(Some("talk_midterm".into())),
+		Place::Study("talk_midterm".into()),
 		AskFixture {
 			chats: sample_sessions(now),
 			active_id: Some("talk_midterm".into()),
@@ -560,7 +504,7 @@ fn check_study_chat_interactions(now: i64) {
 	// Plan Card approval + SetupFoot unhealthy notice (Stop sits beside Send while running).
 	let (mut cx, window, frame) = open_study(
 		1440.,
-		Place::Study(Some("talk_hw".into())),
+		Place::Study("talk_hw".into()),
 		AskFixture {
 			chats: sample_sessions(now),
 			active_id: Some("talk_hw".into()),
@@ -579,35 +523,15 @@ fn check_study_chat_interactions(now: i64) {
 	click_and_settle(&mut cx, window, ctl("study", "instead"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("study", "instead-input")).is_some()).unwrap(), "steering box did not open");
 
-	// Active quick chat at 1100 medium width with filtered Sessions sidebar (long space name must not overflow card).
-	let (mut cx, window, _) = open_study(
-		1100.,
-		Place::Study(Some("talk_midterm".into())),
-		AskFixture { chats: sample_sessions(now), active_id: Some("talk_midterm".into()), active: Some(active_date_chat()), models: sample_models(), health: AgentHealthSummary::default(), earlier: Vec::new() },
-	);
-	click_and_settle(&mut cx, window, ctl("study", "filter"));
-	click_and_settle(&mut cx, window, ctl("menu", "filter-spc_prob"));
-	let breaches_1100 = check_frame_rules(&mut cx, window, Width::Medium, false);
-	assert!(breaches_1100.is_empty(), "filtered Sessions breaches at 1100:\n{}", breaches_1100.join("\n"));
-	headless::picture(&mut cx, window, "study-active-talk-1100");
-
-	// Narrow `< Sessions` back navigation returns from `/study/talk_midterm` to `/study`.
-	let (mut cx, window, frame) = open_study(
-		640.,
-		Place::Study(Some("talk_midterm".into())),
-		AskFixture { chats: sample_sessions(now), active_id: Some("talk_midterm".into()), active: Some(active_date_chat()), models: sample_models(), health: AgentHealthSummary::default(), earlier: Vec::new() },
-	);
-	headless::picture(&mut cx, window, "study-active-talk-640");
-	click_and_settle(&mut cx, window, ctl("study", "back-sessions"));
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Study(None));
-
 	// Sending a quick chat via `send_line` defers navigation cleanly (no re-entrant Entity<AskPage> borrow panic).
+	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), Place::Home);
+	settle(&mut cx, window);
 	cx.update(|cx| {
 		let ask = frame.read(cx).ask_page().clone();
 		ask.update(cx, |page, cx| page.send_line("What should I study?".into(), cx));
 	});
 	settle(&mut cx, window);
-	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::Study(Some(_))), "new Ask send should navigate cleanly via deferred frame.go");
+	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::Study(_)), "new Ask send should navigate cleanly via deferred frame.go");
 }
 
 #[test]
@@ -648,47 +572,6 @@ fn talk_chat_service_round_trips_create_model_and_unified_sessions_read() {
 	let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// In a window too short for a new session's ideas, they scroll under the title and composer,
-/// which stay where they are.
-#[test]
-fn a_short_new_chat_scrolls_its_ideas_under_the_writing_row() {
-	let now = clock::now_ms();
-	let fixture = AskFixture { chats: sample_sessions(now), active_id: None, active: None, models: sample_models(), health: AgentHealthSummary::default(), earlier: Vec::new() };
-	let (mut cx, window, frame) = open_in(size(px(1100.), px(520.)), move |_| views::with_data(now), Place::Study(None));
-	cx.update(|cx| frame.read(cx).ask_page().clone().update(cx, |page, cx| page.set_fixture(fixture, cx)));
-	settle(&mut cx, window);
-	settle(&mut cx, window);
-	let ideas = crate::look::quiet::ideas_scroll();
-	let tops = |cx: &mut HeadlessAppContext| {
-		cx.update_window(window, |_, window, _| {
-			let top = |id| f32::from(window.find(id).bounds().top());
-			(top(ElementId::Name("txt:study:new-chat-title".into())), window.find(ctl("study", "start")).bounds(), top(reg("study:try-asking")))
-		})
-		.unwrap()
-	};
-	let (title, start, list) = tops(&mut cx);
-	cx.update_window(window, |_, window, cx| {
-		window.scroll(ideas, ScrollDelta::Pixels(point(px(0.), px(-200.))), cx);
-		window.render_frame(cx);
-		window.render_frame(cx);
-	})
-	.unwrap();
-	let (title_now, start_now, list_now) = tops(&mut cx);
-	assert!(list_now < list - 50., "the ideas scrolled: {list_now} from {list}");
-	assert!(title_now == title && start_now == start, "the title and Study key stayed: {title_now} from {title}, {start_now:?} from {start:?}");
-	assert!(title >= 96. && f32::from(start.bottom()) <= 520., "and both are in the window: {title}, {start:?}");
-
-	// In the smallest window, with the setup lines over the writing row, everything is still reached.
-	let fixture = AskFixture { chats: sample_sessions(now), active_id: None, active: None, models: sample_models(), health: unhealthy_setup(), earlier: Vec::new() };
-	let (mut cx, window, frame) = open_in(size(px(640.), px(480.)), move |_| views::with_data(now), Place::Study(None));
-	cx.update(|cx| frame.read(cx).ask_page().clone().update(cx, |page, cx| page.set_fixture(fixture, cx)));
-	settle(&mut cx, window);
-	settle(&mut cx, window);
-	let mut breaches = check_frame_rules(&mut cx, window, Width::Narrow, false);
-	breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
-	assert!(breaches.is_empty(), "a new Study session with setup lines in 640x480:\n{}", breaches.join("\n"));
-}
-
 /// Study quick chat shows active tool steps and running background helper jobs cleanly across
 /// 1440, 1100, and 640 widths (and both Graphite dark and Paper light themes) without repeating
 /// duplicate status lines or breaking layout rules.
@@ -726,7 +609,7 @@ fn study_chat_shows_active_tools_and_background_helpers_at_all_widths() {
 			health: AgentHealthSummary::default(),
 			earlier: Vec::new(),
 		};
-		let (mut cx, window, _frame) = open_study(width, Place::Study(Some("talk_hw".into())), fixture);
+		let (mut cx, window, _frame) = open_study(width, Place::Study("talk_hw".into()), fixture);
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("study:bg-jobs")).is_some()).unwrap(), "Study background helper row missing at {width}");
 		// Duplicate step matching job.line must be filtered out ("Say it once").
 		assert!(cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:study:desk-step-1".into())).is_some()).unwrap(), "helper step missing at {width}");

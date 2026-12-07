@@ -518,10 +518,6 @@ impl CheatSheetPage {
 		self.action_error = None;
 		self.busy_send = false;
 		self.fold_rules_when_the_turn_moves(&view);
-		let prev_len = self.view.ready().map_or(0, |v| v.versions.len());
-		if view.versions.len() > prev_len {
-			self.viewing_version = None;
-		}
 		self.sync_teacher_texts(&view, cx);
 		self.view = Read::Ready(view);
 		self.sync_writing_box(cx);

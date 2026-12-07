@@ -163,7 +163,7 @@ impl GraphPage {
 	pub(crate) fn open_linked_file(&mut self, file_id: SharedString, cx: &mut Context<Self>) {
 		let Some(space_id) = self.scope.clone() else { return };
 		if let Some(frame) = self.frame.upgrade() {
-			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.open_space_file(space_id, file_id, cx)));
+			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.open_inline_file(space_id, file_id, cx)));
 		}
 	}
 

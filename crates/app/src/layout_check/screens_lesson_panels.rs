@@ -322,7 +322,7 @@ fn check_docks_citation_jump_and_resize_across_widths() {
 #[test]
 fn whole_problem_shows_when_the_drawn_part_is_taller_than_the_folded_excerpt() {
 	let width = 880.;
-	let short = "(a) A ball is thrown straight up from a balcony twenty meters above the ground at fifteen meters per second; find when it reaches its highest point, how high that is, and when it lands below.";
+	let short = "(a) A ball is thrown straight up from a balcony twenty meters above the ground at fifteen meters per second; find when it reaches its highest point.";
 	let long = "(a) A ball is thrown straight up from a balcony twenty meters above the ground at fifteen meters per second; find when it reaches its highest point, how high that is, and when it lands, with g as 9.8 m/s².";
 	for (part, cut) in [(short, false), (long, true)] {
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));

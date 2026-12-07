@@ -184,8 +184,8 @@ fn asked_row(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityPanel
 			}
 			key
 		}
-		AskedState::NeedsYou => dialog::main_key("activity", &format!("open-{}", row.id), "Answer", cx).small().on_click(go_to(frame, Place::Study(Some(row.id.clone())), window)),
-		AskedState::Replied => dialog::plain_key("activity", &format!("open-{}", row.id), "Read", cx).small().on_click(go_to(frame, Place::Study(Some(row.id.clone())), window)),
+		AskedState::NeedsYou => dialog::main_key("activity", &format!("open-{}", row.id), "Answer", cx).small().on_click(go_to(frame, Place::Study(row.id.clone()), window)),
+		AskedState::Replied => dialog::plain_key("activity", &format!("open-{}", row.id), "Read", cx).small().on_click(go_to(frame, Place::Study(row.id.clone()), window)),
 	};
 	let steps: Vec<AnyElement> = if row.state == AskedState::Working && live.round_chat_id.as_ref() == Some(&row.id) {
 		let last_idx = live.round_rows.len().saturating_sub(1);
@@ -284,7 +284,7 @@ fn watched_row(frame: &Entity<Frame>, teacher: &SharedString, (row, number): (&A
 			.items_center()
 			.child(Words::new(format!("{teacher} replied"), Role::Ui, bar.ink).named("activity", &thing))
 			.child(div().flex_1())
-			.child(dialog::plain_key("activity", "read", "Read", cx).small().on_click(go_to(frame, Place::Study(None), window)))
+			.child(dialog::plain_key("activity", "read", "Read", cx).small().on_click(go_to(frame, Place::Home, window)))
 			.into_any_element(),
 	};
 	div().w_full().opacity(shown).child(line).into_any_element()

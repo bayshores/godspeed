@@ -155,7 +155,7 @@ fn segmented_with(
 		.map(|(index, opt)| {
 			let is_picked = index == active;
 			let tokens = &cx.look().tokens;
-			let color = if is_picked { tokens.text.on_main } else { tokens.text.one };
+			let color = if is_picked { tokens.text.one } else { tokens.text.two };
 			let on_pick = on_pick.clone();
 			Key::new(ctl(page, &opt.id), KeyKind::Flat)
 				.role(A11yRole::RadioButton)

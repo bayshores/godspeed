@@ -331,13 +331,7 @@ pub(crate) fn fact_pane(
 fn graph_study_key(thing: &str, space_color: Option<usize>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	if let Some(idx) = space_color {
-		let fill = tokens.spaces[idx % tokens.spaces.len()].fill;
-		Key::new(ctl(PAGE, thing), KeyKind::Main)
-			.fill(fill)
-			.aria_label("Study")
-			.h(tokens.size.key)
-			.px(px(20.))
-			.child(Words::new("Study", Role::MainKey, tokens.text.on_space).named(PAGE, thing))
+		crate::kit::keys::space_main(PAGE, thing, "Study", idx, cx).px(px(20.))
 	} else {
 		Key::new(ctl(PAGE, thing), KeyKind::OnRaised)
 			.aria_label("Study")

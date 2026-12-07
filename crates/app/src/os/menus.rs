@@ -38,8 +38,6 @@ gpui_kit::actions!(
 		HideOthers,
 		GoHome,
 		GoProgress,
-		GoFiles,
-		GoDeadlines,
 		Quit,
 	]
 );
@@ -163,8 +161,6 @@ fn build_go_menu() -> Menu {
 		MenuItem::action("Study", Study),
 		MenuItem::action("Graph", GoToGraph),
 		MenuItem::action("Progress", GoProgress),
-		MenuItem::action("Files", GoFiles),
-		MenuItem::action("Deadlines", GoDeadlines),
 	])
 }
 
@@ -218,13 +214,11 @@ pub(crate) fn register_reopen_handlers(ensure_window: &EnsureWindow, cx: &mut Ap
 	reopen_and_run::<AboutApp>(ensure_window, Frame::show_about, cx);
 	reopen_and_run::<OpenSettings>(ensure_window, |frame, _, cx| frame.go(Place::Settings, cx), cx);
 	reopen_and_run::<CheckForUpdates>(ensure_window, |frame, _, cx| frame.open_settings_and_check_updates(cx), cx);
-	reopen_and_run::<Study>(ensure_window, |frame, _, cx| frame.go_study(cx), cx);
+	reopen_and_run::<Study>(ensure_window, |frame, window, cx| frame.go_study(window, cx), cx);
 	reopen_and_run::<SearchLessons>(ensure_window, Frame::show_search, cx);
 	reopen_and_run::<GoToGraph>(ensure_window, |frame, _, cx| frame.go_space_page(SpacePage::Graph, cx), cx);
 	reopen_and_run::<GoHome>(ensure_window, |frame, _, cx| frame.go(Place::Home, cx), cx);
 	reopen_and_run::<GoProgress>(ensure_window, |frame, _, cx| frame.go_space_page(SpacePage::Progress, cx), cx);
-	reopen_and_run::<GoFiles>(ensure_window, |frame, _, cx| frame.go_space_page(SpacePage::Files, cx), cx);
-	reopen_and_run::<GoDeadlines>(ensure_window, |frame, _, cx| frame.go_space_page(SpacePage::Deadlines, cx), cx);
 	reopen_and_run::<ShowShortcuts>(ensure_window, Frame::show_shortcuts, cx);
 }
 

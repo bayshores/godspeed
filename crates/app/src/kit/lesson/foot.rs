@@ -14,7 +14,7 @@ use crate::kit::ideas_card::ideas_card;
 use crate::kit::model_key::{ModelKeySpec, model_key};
 use crate::kit::pencil::print_reveal;
 use crate::kit::words::{Role, Words};
-use crate::kit::writing_row::{Failure, RowKey, WritingRow, row_key, writing_row};
+use crate::kit::writing_row::{Failure, RowKey, WritingRow, space_row_key, writing_row};
 use crate::look::ActiveLook as _;
 use crate::motion::swap::Swap;
 use crate::pages::lesson::{LessonPage, Waits};
@@ -29,7 +29,7 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 		Waits::Nothing(next) => next.as_ref(),
 		Waits::Asking(_) => None,
 	};
-	let ideas = (matches!(parts.waits, Waits::Nothing(_)) && !parts.view.busy && next != Some(&NextKey::Start)).then(|| {
+	let ideas = (next != Some(&NextKey::Start)).then(|| {
 		let page = parts.page.clone();
 		let group = IdeaGroup { name: "Try asking".into(), ideas: TRY_ASKING.iter().map(|line| Idea { line: (*line).into(), needs: None }).collect() };
 		let pick = Rc::new(move |line: SharedString, _: &mut Window, cx: &mut App| {
@@ -77,7 +77,7 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 	}
 	if parts.view.busy {
 		let page = parts.page.clone();
-		trailing.push(row_key(PAGE, RowKey { thing: "stop", words: "Stop".into(), bright: false, off: false, on_press: Rc::new(move |_, cx| page.update(cx, LessonPage::stop)) }, window, cx));
+		trailing.push(space_row_key(PAGE, RowKey { thing: "stop", words: "Stop".into(), bright: false, off: false, on_press: Rc::new(move |_, cx| page.update(cx, LessonPage::stop)) }, parts.space_color, window, cx));
 	}
 	for key in &parts.view.keys {
 		let thing = match key.action {
@@ -93,7 +93,7 @@ pub(crate) fn foot(parts: &TurnParts, window: &mut Window, cx: &mut App) -> AnyE
 			(None, None) => continue,
 		};
 		let (page, action) = (parts.page.clone(), key.action);
-		let made = row_key(PAGE, RowKey { thing, words, bright: key.bright, off: key.off, on_press: Rc::new(move |_, cx| page.update(cx, |page, cx| page.press(action, cx))) }, window, cx);
+		let made = space_row_key(PAGE, RowKey { thing, words, bright: key.bright, off: key.off, on_press: Rc::new(move |_, cx| page.update(cx, |page, cx| page.press(action, cx))) }, parts.space_color, window, cx);
 		trailing.push(if key.action == BoxAction::Next { div().flex_none().relative().left(drawn.off.0).top(drawn.off.1).opacity(drawn.opacity).child(made).into_any_element() } else { made });
 	}
 

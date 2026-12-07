@@ -1,132 +1,29 @@
-//! Headless Mac layout checks for the Space Files tab (empty, Groups view with linked folder,
-//! Recent changes, Find + Search inside files, Pick files + PickedBar -> Study, Folders split view
-//! with live folder tree + inline Markdown & PDF preview) and the global Quick File Tree drawer
-//! (`⌘B` / `toggle-file-tree`) across all four widths.
+//! Headless Mac layout checks for the global Quick File Tree drawer (`⌘B` / `toggle-file-tree`),
+//! long-filename truncation, drag-resizing, top-bar `Files ⌘B` hover tooltip and click hits, and
+//! zoomed Home layout across widths and themes.
 
-use std::collections::HashMap;
-use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, PlatformInput, SharedString, point, px, size};
+use gpui_kit::{AnyWindowHandle, ElementId, Entity, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, PlatformInput, point, px, size};
 use gs_base::clock;
 use gs_core::spaces::file_state::{FileKind, FileStatus};
-use gs_json::json;
 
-use super::lesson_fixture::PAGE_BYTES;
-use super::reach::click_in_sight;
-use super::{HEIGHT, WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, rules, settle, tab_order, tab_to, views};
+use super::{HEIGHT, WIDTHS, frames_asked_at_rest, open_in, rules, settle, tab_to, views};
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::files_tab::drawer::DRAWER_BOUNDS;
-use crate::kit::files_tab::model::{DRAWER_WIDTH_KEY, FilesViewMode};
+use crate::kit::files_tab::model::DRAWER_WIDTH_KEY;
 use crate::kit::{ctl, reg};
 use crate::layout_check::Found;
 use crate::look::compose::Width;
 use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
-use crate::pages::files_state::{PreviewFixture, SelectedNode};
+use crate::pages::files_state::SelectedNode;
 use crate::pages::{Place, SpacePage};
-use crate::records::files::{
-	FileCoverage, FilePreviewData, FileTopicLink, FileWork, FolderStatus, PreviewTarget, RelatedFileLink, RemovedFile, SpaceFilesData, SpaceTreeData, TreeDirNode, TreeFileNode, TreeNode, parse_space_file,
-};
-use crate::records::progress::Count;
+use crate::records::files::{SpaceTreeData, TreeDirNode, TreeFileNode, TreeNode};
 use crate::records::settings_page::AppearanceSettingsRecord;
 
 const SPACE_ID: &str = "spc_prob";
-
-fn sample_files_data(now_ms: i64) -> SpaceFilesData {
-	let recent = gs_base::time::iso(now_ms - 86_400_000);
-	let older = gs_base::time::iso(now_ms - 10 * 86_400_000);
-	let files = vec![
-		parse_space_file(&json!({
-			"id": "f_lec1",
-			"name": "Lecture 1 - Bayes Rule.pdf",
-			"path": "Lectures/Lecture 1 - Bayes Rule.pdf",
-			"origin": "linked",
-			"kind": "study",
-			"status": "ready",
-			"addedAt": recent,
-			"foundByScan": true
-		})),
-		parse_space_file(&json!({
-			"id": "f_lec2",
-			"name": "Lecture 2 - Conditional Independence.md",
-			"path": "Lectures/Lecture 2 - Conditional Independence.md",
-			"origin": "linked",
-			"kind": "study",
-			"status": "waiting-approval",
-			"addedAt": recent,
-			"foundByScan": true
-		})),
-		parse_space_file(&json!({
-			"id": "f_hw1",
-			"name": "Homework 1.pdf",
-			"path": "Assignments/Homework 1.pdf",
-			"origin": "copied",
-			"kind": "study",
-			"status": "ready",
-			"addedAt": older
-		})),
-		parse_space_file(&json!({
-			"id": "f_syl",
-			"name": "Syllabus.pdf",
-			"path": "Syllabus.pdf",
-			"origin": "copied",
-			"kind": "info",
-			"status": "ready",
-			"addedAt": older
-		})),
-		parse_space_file(&json!({
-			"id": "f_rec",
-			"name": "Review Session.mp3",
-			"path": "Review Session.mp3",
-			"origin": "copied",
-			"kind": "study",
-			"status": "failed",
-			"error": "Audio decoding failed.",
-			"addedAt": older
-		})),
-	];
-	let removed_files = vec![RemovedFile { id: "f_old".into(), name: "Draft Schedule.txt".into(), at: recent }];
-	let coverage = HashMap::from([
-		(SharedString::from("f_lec1"), FileCoverage { facts: 12, in_lessons: 8 }),
-	]);
-	let work = HashMap::from([(SharedString::from("f_hw1"), FileWork { problems: Count { done: 3, total: 5 }, lesson_id: Some("chat_hw".into()) })]);
-	let file_topics = HashMap::from([
-		(SharedString::from("f_lec1"), vec![FileTopicLink { topic_id: "t_bayes".into(), topic_name: "Conditional & Bayes".into() }]),
-		(
-			SharedString::from("f_lec2"),
-			vec![
-				FileTopicLink { topic_id: "t_bayes".into(), topic_name: "Conditional & Bayes".into() },
-				FileTopicLink { topic_id: "t_basics".into(), topic_name: "Probability Basics".into() },
-			],
-		),
-	]);
-	let related_files = HashMap::from([
-		(SharedString::from("f_lec1"), vec![RelatedFileLink { file_id: "f_lec2".into(), file_name: "Lecture 2 - Conditional Independence.md".into() }]),
-		(
-			SharedString::from("f_lec2"),
-			vec![
-				RelatedFileLink { file_id: "f_lec1".into(), file_name: "Lecture 1 - Bayes Rule.pdf".into() },
-				RelatedFileLink { file_id: "f_hw1".into(), file_name: "Homework 1.pdf".into() },
-			],
-		),
-	]);
-	SpaceFilesData {
-		space_id: SPACE_ID.into(),
-		space_name: "Probability".into(),
-		closed: false,
-		linked_folder: Some("/Users/learner/Courses/MATH180".into()),
-		folder_status: FolderStatus { problem: None, checked_at: Some(gs_base::time::iso(now_ms - 120_000)), settling: 0, skipped: None },
-		shortcuts_dir: Some("/Users/learner/godspeed/spaces/Probability".into()),
-		files,
-		removed_files,
-		coverage,
-		work,
-		file_topics,
-		related_files,
-	}
-}
 
 fn sample_tree_data() -> SpaceTreeData {
 	SpaceTreeData {
@@ -193,173 +90,9 @@ fn sample_tree_data() -> SpaceTreeData {
 	}
 }
 
-fn sample_markdown_preview() -> PreviewFixture {
-	let rel: SharedString = "Lectures/Lecture 2 - Conditional Independence.md".into();
-	let target = PreviewTarget::RelPath(rel.clone());
-	let text = "# Conditional Independence\n\nEvents $A$ and $B$ are conditionally independent given $C$ when:\n\n$$P(A \\cap B \\mid C) = P(A \\mid C) \\cdot P(B \\mid C)$$\n\n- Check the base rate before inverting conditionals.\n- Draw a probability tree when two tests run in sequence.\n".to_owned();
-	PreviewFixture {
-		selected: SelectedNode::File { rel_path: rel, copied_id: None },
-		target,
-		data: FilePreviewData::Markdown { name: "Lecture 2 - Conditional Independence.md".into(), text },
-		pdf_pages: HashMap::new(),
-	}
-}
-
-fn sample_pdf_preview() -> PreviewFixture {
-	let rel: SharedString = "Lectures/Lecture 1 - Bayes Rule.pdf".into();
-	let target = PreviewTarget::RelPath(rel.clone());
-	let bytes: Arc<[u8]> = Arc::from(PAGE_BYTES);
-	let pdf_pages = HashMap::from([((target.clone(), 1), bytes.clone()), ((target.clone(), 2), bytes)]);
-	PreviewFixture {
-		selected: SelectedNode::File { rel_path: rel, copied_id: None },
-		target,
-		data: FilePreviewData::Pdf { name: "Lecture 1 - Bayes Rule.pdf".into(), page_count: 2, aspect: 1200. / 640. },
-		pdf_pages,
-	}
-}
-
-/// Prepares the `space-files` screen in `screens::all()` with populated fixture data.
-pub(super) fn prepare_space_files(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>) {
-	let now_ms = clock::now_ms();
-	cx.update(|cx| {
-		let page = frame.read(cx).files().clone();
-		page.update(cx, |p, cx| {
-			p.set_fixture(SPACE_ID.into(), sample_files_data(now_ms), sample_tree_data(), None, cx);
-		});
-	});
-	settle(cx, window);
-}
-
 #[test]
 pub(super) fn files_tab_and_quick_drawer_pass_at_all_four_widths() {
-	check_groups_pick_and_search_across_widths();
-	check_folders_split_preview_across_widths();
 	check_quick_file_tree_drawer_across_widths();
-}
-
-fn check_groups_pick_and_search_across_widths() {
-	let now_ms = clock::now_ms();
-	for (window_width, expected_width) in WIDTHS {
-		let (mut cx, window, frame) = open_in(size(px(window_width), px(HEIGHT)), |_| views::with_data(now_ms), Place::Space { id: SPACE_ID.into(), page: SpacePage::Files });
-		let page = cx.update(|cx| frame.read(cx).files().clone());
-		cx.update(|cx| {
-			page.update(cx, |p, cx| {
-				p.set_fixture(SPACE_ID.into(), sample_files_data(now_ms), sample_tree_data(), None, cx);
-			});
-		});
-		settle(&mut cx, window);
-
-		let breaches = check_frame_rules(&mut cx, window, expected_width, false);
-		assert!(breaches.is_empty(), "Files Groups view breaches at {window_width}:\n{}", breaches.join("\n"));
-		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Files Groups asks frames at rest at {window_width}");
-		let tab_breaches = tab_order::check_reach(&mut cx, window, &frame);
-		assert!(tab_breaches.is_empty(), "Files Groups tab reach at {window_width}:\n{}", tab_breaches.join("\n"));
-
-		// Pinned New files card renders at the top with action keys, and Recent changes Added rows are clickable.
-		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("files:waiting-card")).is_some()).unwrap(), "New files card missing at {window_width}");
-		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("files", "chg-open-f_lec1")).is_some()).unwrap(), "clickable Recent changes row missing at {window_width}");
-		if window_width == 1500. {
-			headless::picture(&mut cx, window, "files-groups-new-1500");
-			// Click a Recent changes Added row -> highlights that file smoothly and settles at 0 frames at rest.
-			click_in_sight(&mut cx, window, ctl("files", "chg-open-f_lec1"));
-			cx.background_executor.advance_clock(Duration::from_millis(80));
-			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-			assert_eq!(cx.update(|cx| page.read(cx).highlighted_file.clone()).as_deref(), Some("f_lec1"));
-			headless::picture(&mut cx, window, "files-recent-jump-highlight-1500");
-			cx.background_executor.advance_clock(Duration::from_secs(3));
-			cx.run_until_parked();
-			settle(&mut cx, window);
-			assert_eq!(cx.update(|cx| page.read(cx).highlighted_file.clone()), None);
-			assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Files jump highlight asks frames at rest");
-		}
-		if window_width == 720. {
-			headless::picture(&mut cx, window, "files-groups-narrow-720");
-		}
-
-		// A file's menu floats off its row; the linked folder card hangs from its word in the bar.
-		if window_width == 1500. {
-			for (popup, region, picture) in [("file-row:f_lec1", "menu:file-row:f_lec1", "files-row-menu-1500"), ("files-linked-folder", "card:files-linked-folder", "linked-folder-card-1500")] {
-				assert!(cx.update_window(window, |_, window, cx| crate::kit::popup::open(popup, window, cx)).unwrap(), "{popup} did not open");
-				settle(&mut cx, window);
-				assert!(cx.update_window(window, |_, window, _| window.try_find(reg(region)).is_some()).unwrap(), "{region} missing");
-				let hanging = cx.update_window(window, |_, window, _| {
-					let found = rules::Found::all(&window.elements());
-					[rules::hanging(&found, window.viewport_size()), rules::key_in_sight(&found)].concat()
-				})
-				.unwrap();
-				assert!(hanging.is_empty(), "{popup}:\n{}", hanging.join("\n"));
-				headless::picture(&mut cx, window, picture);
-				cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
-				settle(&mut cx, window);
-			}
-		}
-
-		// Pick two files -> PickedBar appears with names and bright Study key.
-		click_in_sight(&mut cx, window, ctl("files", "pick-f_lec1"));
-		settle(&mut cx, window);
-		click_in_sight(&mut cx, window, ctl("files", "pick-f_lec2"));
-		settle(&mut cx, window);
-		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("files:picked-bar")).is_some()).unwrap(), "PickedBar missing at {window_width}");
-		let pick_breaches = check_frame_rules(&mut cx, window, expected_width, false);
-		assert!(pick_breaches.is_empty(), "Files PickedBar breaches at {window_width}:\n{}", pick_breaches.join("\n"));
-		if window_width == 1500. {
-			headless::picture(&mut cx, window, "files-picked-bar-1500");
-		}
-
-		// Clicking Study starts a files lesson (opening SavedLesson in fixed frame).
-		click_in_sight(&mut cx, window, ctl("files", "picked-study"));
-		settle(&mut cx, window);
-		assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson("chat_new".into()), "Study from PickedBar did not start files lesson");
-	}
-
-	// Capture Paper light theme screenshot of Files Groups view at 1500px to verify contrast and alignment.
-	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(now_ms), Place::Space { id: SPACE_ID.into(), page: SpacePage::Files });
-	cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx));
-	let page = cx.update(|cx| frame.read(cx).files().clone());
-	cx.update(|cx| {
-		page.update(cx, |p, cx| p.set_fixture(SPACE_ID.into(), sample_files_data(now_ms), sample_tree_data(), None, cx));
-	});
-	settle(&mut cx, window);
-	let paper_breaches = check_frame_rules(&mut cx, window, Width::Wide, false);
-	assert!(paper_breaches.is_empty(), "Files Groups Paper theme breaches:\n{}", paper_breaches.join("\n"));
-	headless::picture(&mut cx, window, "files-groups-paper-1500");
-}
-
-fn check_folders_split_preview_across_widths() {
-	let now_ms = clock::now_ms();
-	for (window_width, expected_width) in WIDTHS {
-		let (mut cx, window, frame) = open_in(size(px(window_width), px(HEIGHT)), |_| views::with_data(now_ms), Place::Space { id: SPACE_ID.into(), page: SpacePage::Files });
-		let page = cx.update(|cx| frame.read(cx).files().clone());
-		cx.update(|cx| {
-			page.update(cx, |p, cx| {
-				p.set_fixture(SPACE_ID.into(), sample_files_data(now_ms), sample_tree_data(), Some(sample_markdown_preview()), cx);
-				p.browse.expanded.insert("Lectures".into());
-				p.browse.expanded.insert("Assignments".into());
-				p.set_view_mode(FilesViewMode::Folders, cx);
-			});
-		});
-		settle(&mut cx, window);
-
-		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("files:tree-pane")).is_some()).unwrap(), "Tree pane missing at {window_width}");
-		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("files:preview-md")).is_some()).unwrap(), "Markdown preview missing at {window_width}");
-		let breaches = check_frame_rules(&mut cx, window, expected_width, false);
-		assert!(breaches.is_empty(), "Files Folders split view breaches at {window_width}:\n{}", breaches.join("\n"));
-		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Files Folders split view asks frames at rest at {window_width}");
-		if window_width == 1500. {
-			headless::picture(&mut cx, window, "files-tree-preview-1500");
-		}
-
-		// Verify PDF preview renders cleanly as well.
-		cx.update(|cx| {
-			page.update(cx, |p, cx| {
-				p.set_fixture(SPACE_ID.into(), sample_files_data(now_ms), sample_tree_data(), Some(sample_pdf_preview()), cx);
-			});
-		});
-		settle(&mut cx, window);
-		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("files:preview-pdf")).is_some()).unwrap(), "PDF preview missing at {window_width}");
-		let pdf_breaches = check_frame_rules(&mut cx, window, expected_width, false);
-		assert!(pdf_breaches.is_empty(), "Files PDF preview breaches at {window_width}:\n{}", pdf_breaches.join("\n"));
-	}
 }
 
 fn check_quick_file_tree_drawer_across_widths() {
@@ -426,124 +159,6 @@ fn check_drawer_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> V
 		breaches.extend(rules::room(&found, drawn, Width::of(drawn)));
 	}
 	breaches
-}
-
-#[test]
-fn the_tree_takes_the_keys_and_a_dragged_row_opens_a_shut_folder() {
-	let now_ms = clock::now_ms();
-	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(now_ms), Place::Space { id: SPACE_ID.into(), page: SpacePage::Files });
-	let page = cx.update(|cx| frame.read(cx).files().clone());
-	cx.update(|cx| {
-		page.update(cx, |p, cx| {
-			p.set_fixture(SPACE_ID.into(), sample_files_data(now_ms), sample_tree_data(), None, cx);
-			p.set_view_mode(FilesViewMode::Folders, cx);
-		})
-	});
-	settle(&mut cx, window);
-	let press = |cx: &mut HeadlessAppContext, key: &str| {
-		cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
-		settle(cx, window);
-	};
-	click_in_sight(&mut cx, window, ctl("files", "tree-row-linked-Lectures"));
-	settle(&mut cx, window);
-	press(&mut cx, "right");
-	let picked = cx.update(|cx| page.read(cx).browse.selected.clone());
-	assert_eq!(picked, Some(SelectedNode::File { rel_path: "Lectures/Lecture 1 - Bayes Rule.pdf".into(), copied_id: None }), "right did not enter the open folder");
-	press(&mut cx, "left");
-	press(&mut cx, "left");
-	assert!(!cx.update(|cx| page.read(cx).browse.expanded.contains("Lectures")), "left on the folder did not shut it");
-	press(&mut cx, "cmd-c");
-	let copied = cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()));
-	assert_eq!(copied.as_deref(), Some("/Users/learner/Courses/MATH180/Lectures"), "⌘C did not copy the full path");
-
-	// A row dragged over a shut folder opens it after a short hover.
-	let center = |cx: &mut HeadlessAppContext, thing: &str| cx.update_window(window, |_, window, _| window.find(ctl("files", thing)).bounds().center()).unwrap();
-	let (from, over) = (center(&mut cx, "tree-row-linked-Lectures"), center(&mut cx, "tree-row-linked-Assignments"));
-	cx.update_window(window, |_, window, cx| {
-		for event in [
-			PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: from, click_count: 1, ..Default::default() }),
-			PlatformInput::MouseMove(MouseMoveEvent { position: point(from.x + px(12.), from.y), pressed_button: Some(MouseButton::Left), ..Default::default() }),
-			PlatformInput::MouseMove(MouseMoveEvent { position: over, pressed_button: Some(MouseButton::Left), ..Default::default() }),
-		] {
-			window.dispatch_event(event, cx);
-			window.render_frame(cx);
-		}
-	})
-	.unwrap();
-	cx.background_executor.advance_clock(Duration::from_millis(600));
-	cx.run_until_parked();
-	assert!(cx.update(|cx| page.read(cx).browse.expanded.contains("Assignments")), "hovering a dragged row did not open the shut folder");
-}
-
-#[test]
-fn the_files_tab_is_marked_new_until_its_page_is_seen() {
-	let now_ms = clock::now_ms();
-	let with_found = move |_| {
-		let mut data = views::with_data(now_ms);
-		if let crate::records::Read::Ready(spaces) = &mut data.spaces
-			&& let Some(space) = spaces.iter_mut().find(|space| space.id.as_ref() == SPACE_ID)
-		{
-			space.found = vec![gs_base::time::iso(now_ms - 3_600_000)];
-		}
-		data
-	};
-	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), with_found, Place::Space { id: SPACE_ID.into(), page: SpacePage::Deadlines });
-	settle(&mut cx, window);
-	let new_mark = |cx: &mut HeadlessAppContext| cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("txt:head:tab-files-new".into())).is_some()).unwrap();
-	assert!(new_mark(&mut cx), "the Files tab is not marked new for a file a scan just found");
-	for page in [SpacePage::Files, SpacePage::Deadlines] {
-		cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: SPACE_ID.into(), page }, cx)));
-		settle(&mut cx, window);
-		assert!(!new_mark(&mut cx), "the Files tab is still marked new on {} after its page was seen", page.name());
-	}
-}
-
-#[test]
-fn files_tree_hover_tooltip_does_not_cover_copy_name_or_more_buttons() {
-	let now_ms = clock::now_ms();
-	let mut tree = sample_tree_data();
-	if let TreeNode::Dir(dir) = &mut tree.tree[0]
-		&& let TreeNode::File(f) = &mut dir.children[1]
-	{
-		f.name = "Lecture 2 - Conditional Independence and Total Probability Proofs.md".into();
-		f.rel_path = "Lectures/Lecture 2 - Conditional Independence and Total Probability Proofs.md".into();
-	}
-	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(now_ms), Place::Space { id: SPACE_ID.into(), page: SpacePage::Files });
-	let page = cx.update(|cx| frame.read(cx).files().clone());
-	cx.update(|cx| {
-		page.update(cx, |p, cx| {
-			p.set_fixture(SPACE_ID.into(), sample_files_data(now_ms), tree, Some(sample_markdown_preview()), cx);
-			p.set_view_mode(FilesViewMode::Folders, cx);
-		})
-	});
-	settle(&mut cx, window);
-	click_in_sight(&mut cx, window, ctl("files", "tree-row-linked-Lectures"));
-	settle(&mut cx, window);
-	let safe_long = "linked-Lectures-Lecture-2---Conditional-Independence-and-Total-Probability-Proofs-md";
-	click_in_sight(&mut cx, window, ctl("files", &format!("tree-row-{safe_long}")));
-	settle(&mut cx, window);
-
-	let (lbl_bounds, copy_bounds, more_bounds) = cx
-		.update_window(window, |_, window, _| {
-			let lbl = window.find(ElementId::Name(format!("cut:files:tree-lbl-{safe_long}").into())).bounds();
-			let copy = window.find(ctl("files", "insp-copy-name")).bounds();
-			let more = window.find(ctl("files", &format!("tree-more-{safe_long}"))).bounds();
-			(lbl, copy, more)
-		})
-		.unwrap();
-	cx.update_window(window, |_, window, cx| {
-		window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: lbl_bounds.center(), ..Default::default() }), cx);
-	})
-	.unwrap();
-	cx.background_executor.advance_clock(Duration::from_secs(2));
-	cx.run_until_parked();
-	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-
-	let tip = cx.update_window(window, |_, window, _| window.try_find(ElementId::Name("cut-tip:card".into())).map(|e| e.bounds())).unwrap().expect("truncated tree filename showed no tooltip");
-	let _ = headless::picture(&mut cx, window, "files-hover-tip-1500");
-	assert!(!tip.intersects(&copy_bounds), "Files hover tooltip {tip:?} covered Copy name button {copy_bounds:?}");
-	assert!(!tip.intersects(&more_bounds), "Files hover tooltip {tip:?} covered row More button {more_bounds:?}");
-	assert!(tip.right() <= lbl_bounds.right() + px(2.), "Files hover tooltip {tip:?} spilled past label {lbl_bounds:?}");
 }
 
 struct ZoomCase {
@@ -695,43 +310,6 @@ fn files_drawer_and_tab_truncate_long_names_and_show_root_folder_across_zooms() 
 			.unwrap()
 			.unwrap_or_else(|| panic!("{}: truncated drawer filename showed no hover tooltip", case.label));
 		assert!(!cut_tip.intersects(&first_more), "{}: drawer filename tooltip {cut_tip:?} covered More button {first_more:?}", case.label);
-	}
-
-	assert_files_tab_long_names_118(now_ms);
-}
-
-fn assert_files_tab_long_names_118(now_ms: i64) {
-	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(now_ms), Place::Space { id: SPACE_ID.into(), page: SpacePage::Files });
-	let page = cx.update(|cx| frame.read(cx).files().clone());
-	cx.update(|cx| {
-		apply_zoom_view(&frame, None, 1.18, cx);
-		page.update(cx, |p, cx| {
-			p.set_fixture(SPACE_ID.into(), sample_files_data(now_ms), long_filename_tree(), Some(sample_markdown_preview()), cx);
-			p.set_view_mode(FilesViewMode::Folders, cx);
-			p.browse.expanded.insert("2026-10-16".into());
-			cx.notify();
-		});
-	});
-	settle(&mut cx, window);
-	let (root_lbl, checks) = cx
-		.update_window(window, |_, window, _| {
-			let root_lbl = window.find(ElementId::Name("cut:files:tree-root".into())).bounds();
-			let checks: Vec<_> = LONG_FILENAME_SAFE_IDS
-				.iter()
-				.map(|safe| {
-					(
-						*safe,
-						window.find(ElementId::Name(format!("cut:files:tree-lbl-{safe}").into())).bounds(),
-						window.find(ctl("files", &format!("tree-more-{safe}"))).bounds(),
-					)
-				})
-				.collect();
-			(root_lbl, checks)
-		})
-		.unwrap();
-	assert!(root_lbl.size.width > px(20.), "files-tab-118: tree_root_bar folder name collapsed: {root_lbl:?}");
-	for (safe, lbl, more) in checks {
-		assert!(lbl.right() <= more.left(), "files-tab-118: filename {safe} ({lbl:?}) overlapped More button ({more:?})");
 	}
 }
 

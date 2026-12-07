@@ -8,18 +8,15 @@ use gs_core::contracts::space::is_calendar_date;
 use gs_core::mocks::mock::{MockState, takes_mocks};
 use gs_core::spaces::deadline_requests::RequestKind;
 use gs_core::spaces::file_series::date_in_name;
-use gs_core::spaces::space_gaps::Gap;
 use gs_core::spaces::today_note::{clock_label, day_label, local_day};
-use gs_core::study::homework::has_problems;
 use gs_json::{Json, Obj};
 
-use crate::derive::time_left::{calendar_days, count_left};
+use crate::derive::time_left::count_left;
 use crate::kit::date::parse_time;
-use crate::records::deadlines_page::{DeadlineRequestView, MockSummaryRecord, SpaceDeadlineRecord, WaitingDeadlineRecord};
+use crate::records::deadlines_page::{DeadlineRequestView, MockSummaryRecord, SpaceDeadlineRecord};
 use crate::records::files::SpaceFile;
 use crate::records::progress::DeadlineProgress;
 
-pub(crate) const PAGE: &str = "deadlines";
 pub(crate) const DETAIL_PAGE: &str = "deadline";
 
 /// The kind picker's choices, in today's order.
@@ -86,28 +83,6 @@ pub(crate) fn draft_from(d: &SpaceDeadlineRecord) -> DeadlineDraft {
 		time: d.time.clone().unwrap_or_default(),
 		file_ids: d.file_ids.clone(),
 		done: d.done,
-	}
-}
-
-pub(crate) fn seed_from_waiting(w: &WaitingDeadlineRecord) -> DeadlineSeed {
-	DeadlineSeed {
-		kind: "interview".into(),
-		name: w.name.to_string(),
-		date: None,
-		file_ids: w.file_ids.clone(),
-		id: Some(w.id.clone()),
-		about_file_id: w.about_file_id.clone(),
-	}
-}
-
-pub(crate) fn seed_from_gap(gap: &Gap) -> DeadlineSeed {
-	DeadlineSeed {
-		kind: gap.kind.clone().unwrap_or_else(|| "homework".to_owned()).into(),
-		name: gap.name.clone().unwrap_or_else(|| gap.label.clone().unwrap_or_default()),
-		date: gap.day.clone(),
-		file_ids: Vec::new(),
-		id: None,
-		about_file_id: None,
 	}
 }
 
@@ -271,73 +246,12 @@ pub(crate) fn is_overdue(d: &SpaceDeadlineRecord, now_ms: i64) -> bool {
 	d.due_ms.is_some_and(|due| due <= now_ms)
 }
 
-pub(crate) fn due_this_week(d: &SpaceDeadlineRecord, now_ms: i64) -> bool {
-	d.due_ms.is_some_and(|due| due > now_ms && calendar_days(now_ms, due) <= 6)
-}
-
-/// Splits deadlines into "Coming up" (soonest first) and "Done or past" (latest first).
-pub(crate) fn deadline_lists(deadlines: &[SpaceDeadlineRecord], now_ms: i64) -> (Vec<&SpaceDeadlineRecord>, Vec<&SpaceDeadlineRecord>) {
-	let mut coming: Vec<&SpaceDeadlineRecord> = Vec::new();
-	let mut past: Vec<&SpaceDeadlineRecord> = Vec::new();
-	for d in deadlines {
-		if d.done || is_overdue(d, now_ms) {
-			past.push(d);
-		} else {
-			coming.push(d);
-		}
-	}
-	let cmp = |a: &&SpaceDeadlineRecord, b: &&SpaceDeadlineRecord| a.date.cmp(&b.date).then_with(|| a.time.as_deref().unwrap_or("24:00").cmp(b.time.as_deref().unwrap_or("24:00"))).then_with(|| a.name.cmp(&b.name));
-	coming.sort_by(cmp);
-	past.sort_by(|a, b| cmp(b, a));
-	(coming, past)
-}
-
-/// One row of the Deadlines tab's "Coming up" list: either a deadline or a missing-deadline outline.
-pub(crate) enum ComingRow<'a> {
-	Deadline(&'a SpaceDeadlineRecord),
-	Gap(&'a Gap),
-}
-
-pub(crate) fn gap_due_ms(gap: &Gap) -> Option<i64> {
-	gap.day.as_deref().and_then(day_end_ms)
-}
-
-/// The last moment of `day`, YYYY-MM-DD, when an outline expected that day is due.
-pub(crate) fn day_end_ms(day: &str) -> Option<i64> {
-	parse_date(&format!("{day}T23:59:59.999"))
-}
-
-/// Merges upcoming deadlines and gap outlines by due moment.
-pub(crate) fn coming_rows<'a>(coming: &[&'a SpaceDeadlineRecord], gaps: &'a [Gap]) -> Vec<ComingRow<'a>> {
-	let mut tagged: Vec<(i64, u8, ComingRow<'a>)> = Vec::with_capacity(coming.len() + gaps.len());
-	for g in gaps {
-		tagged.push((gap_due_ms(g).unwrap_or(i64::MAX), 0, ComingRow::Gap(g)));
-	}
-	for &d in coming {
-		tagged.push((d.due_ms.unwrap_or(i64::MAX), 1, ComingRow::Deadline(d)));
-	}
-	tagged.sort_by_key(|(ms, ord, _)| (*ms, *ord));
-	tagged.into_iter().map(|(_, _, row)| row).collect()
-}
-
-/// Progress summary words shared between Deadlines tab rows and Deadline detail head.
+/// Progress summary words for Deadline detail head.
 pub(crate) fn progress_words(progress: &DeadlineProgress) -> Option<String> {
 	if let Some(p) = progress.problems {
 		return Some(format!("{} of {} problems done", p.done, p.total));
 	}
 	progress.ready.map(|r| format!("{}% ready", (r * 100.0).round() as u32))
-}
-
-/// Line under a deadline row's name on the Deadlines tab.
-pub(crate) fn deadline_line(d: &SpaceDeadlineRecord, progress: Option<&DeadlineProgress>, now_ms: i64) -> String {
-	let past = d.done || is_overdue(d, now_ms);
-	let due = if !has_problems(&d.kind) { "" } else if past { "was due " } else { "due " };
-	let note = if past {
-		String::new()
-	} else {
-		progress.and_then(progress_words).map(|w| format!(". {w}")).unwrap_or_default()
-	};
-	format!("{}, {due}{}{note}", kind_label(&d.kind), long_day(&d.date))
 }
 
 /// Head date line on Deadline detail: "Exam, Tuesday Dec 8, 11:59 PM".
@@ -436,11 +350,6 @@ pub(crate) fn mock_day_label(iso: &str) -> String {
 	parse_date(iso).map(|ms| month_day(&local_day(ms))).unwrap_or_default()
 }
 
-/// "Ask <teacher> to update" starter line for Deadlines tab.
-pub(crate) fn update_deadlines_line(space_name: &str) -> String {
-	format!("Check my files in {space_name} and update its deadlines.")
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -486,16 +395,6 @@ mod tests {
 		assert_eq!(patch["name"].as_str(), Some("Midterm 1 Revised"));
 		assert_eq!(patch["done"].as_bool(), Some(true));
 		assert!(patch.get("date").is_none());
-
-		let now = parse_date("2026-12-01T12:00:00").unwrap();
-		let d_past = sample_deadline("p1", "quiz", "2026-11-28", false);
-		let d_done = sample_deadline("p2", "homework", "2026-12-10", true);
-		let d_soon = sample_deadline("c1", "exam", "2026-12-05", false);
-		let d_later = sample_deadline("c2", "homework", "2026-12-15", false);
-		let all = vec![d_later, d_done, d_soon, d_past];
-		let (coming, past) = deadline_lists(&all, now);
-		assert_eq!(coming.iter().map(|d| d.id.as_ref()).collect::<Vec<_>>(), vec!["c1", "c2"]);
-		assert_eq!(past.iter().map(|d| d.id.as_ref()).collect::<Vec<_>>(), vec!["p2", "p1"]);
 	}
 
 	#[test]

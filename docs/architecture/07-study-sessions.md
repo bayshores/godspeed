@@ -10,9 +10,8 @@ Started from:
 - Study in a topic's or a fact's panel on Graph tab, or Study on Progress tab
 - "Go over it with {teacher}" on a mock's results
 - Study on a space's path (§6.3)
-- "Start from facts" (a dialog over the chain table, `crates/app/src/kit/ask/facts_picker.rs`)
-- Study on the Files page's picked bar (a lesson on files, [7.2](07.2-lessons-on-files-and-homework.md))
-- a quick chat's `start_lesson` tool inside Study
+- Study from an opened inline file in Space (a lesson on files, [7.2](07.2-lessons-on-files-and-homework.md))
+- a quick chat's `start_lesson` tool
 
 Older `teach` and `practice` lessons on disk keep working with their own agents. Practice lessons are never extracted into the graph.
 

@@ -209,9 +209,9 @@ fn done_checkbox(entity: &Entity<DeadlineDialogState>, done: bool, busy: bool, c
 }
 
 fn dialog_footer(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (asking, saved_name, mock_count, busy) = {
+	let (asking, saved_name, mock_count, busy, space_color) = {
 		let s = entity.read(cx);
-		(s.asking, s.saved.as_ref().map(|d| d.name.clone()), s.mock_count, s.busy)
+		(s.asking, s.saved.as_ref().map(|d| d.name.clone()), s.mock_count, s.busy, s.space_color)
 	};
 	match asking {
 		Some(DialogAsk::Discard) => {
@@ -231,7 +231,7 @@ fn dialog_footer(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: 
 		None => {
 			let remove_btn = saved_name.is_some().then(|| {
 				let e = entity.clone();
-				let mut btn = dialog::quiet_key(DIALOG_PAGE, "remove", "Remove deadline", cx);
+				let mut btn = dialog::plain_key(DIALOG_PAGE, "remove", "Remove deadline", cx);
 				if !busy {
 					btn = btn.on_click(move |_, _, cx| e.update(cx, DeadlineDialogState::ask_remove));
 				}
@@ -239,7 +239,10 @@ fn dialog_footer(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: 
 			});
 			let save_label = if saved_name.is_some() { "Save" } else { "Add deadline" };
 			let e_save = entity.clone();
-			let mut save_btn = dialog::main_key(DIALOG_PAGE, "save", save_label, cx);
+			let mut save_btn = match space_color {
+				Some(idx) => crate::kit::keys::space_main(DIALOG_PAGE, "save", save_label, idx, cx),
+				None => dialog::main_key(DIALOG_PAGE, "save", save_label, cx),
+			};
 			if !busy {
 				save_btn = save_btn.on_click(move |_, window, cx| e_save.update(cx, |d, cx| d.save(window, cx)));
 			}

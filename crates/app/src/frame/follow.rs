@@ -72,10 +72,9 @@ impl Frame {
 			|| self.ask_page.read(cx).has_open_modal()
 			|| self.progress.read(cx).has_open_modal()
 			|| self.lesson.read(cx).panels.dialog.is_some()
-			|| self.files.read(cx).browse.confirm.is_some()
 			|| self.file_tree.read(cx).browse.confirm.is_some()
 			|| self.mock.read(cx).confirm_end.is_some()
-			|| self.deadlines.read(cx).dialog.is_some()
+			|| self.deadline_dialog.is_some()
 			|| self.deadline_detail.read(cx).dialog.is_some()
 			|| self.graph.read(cx).delete_modal.is_some()
 	}
@@ -281,7 +280,7 @@ impl Frame {
 		if let Place::SavedLesson(id) = self.place.shown() {
 			self.activity_live.ready_lessons.retain(|l| &l.id != id);
 		}
-		if let Place::Study(Some(id)) = self.place.shown() {
+		if let Place::Study(id) = self.place.shown() {
 			self.activity_live.replied_talks.retain(|r| r != id);
 		}
 	}

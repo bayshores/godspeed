@@ -309,7 +309,7 @@ fn dialog_foot(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 
 	let edit_left = matches!(mode, SpaceDialogMode::Edit { .. }).then(|| {
 		let close_entity = dialog_entity.clone();
-		let mut close_btn = dialog::quiet_key(PAGE, "close-space", "Close space", cx).disabled(busy || disabled);
+		let mut close_btn = dialog::plain_key(PAGE, "close-space", "Close space", cx).disabled(busy || disabled);
 		if !(busy || disabled) {
 			close_btn = close_btn.on_click(move |_, window, cx| close_entity.update(cx, |s, cx| s.close_space(window, cx)));
 		}
@@ -320,8 +320,9 @@ fn dialog_foot(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 		SpaceDialogMode::Create => "Add space",
 		SpaceDialogMode::Edit { .. } => "Save",
 	};
+	let picked_color = dialog_entity.read(cx).color.saturating_sub(1);
 	let save_entity = dialog_entity.clone();
-	let mut save_btn = dialog::main_key(PAGE, "save", save_label, cx).disabled(busy || disabled);
+	let mut save_btn = crate::kit::keys::space_main(PAGE, "save", save_label, picked_color, cx).disabled(busy || disabled);
 	if !(busy || disabled) {
 		save_btn = save_btn.on_click(move |_, window, cx| save_entity.update(cx, |s, cx| s.save(window, cx)));
 	}

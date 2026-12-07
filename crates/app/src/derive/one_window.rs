@@ -81,7 +81,7 @@ pub(crate) struct EarlierRow {
 /// What clicking a row in the right-column `Made` list opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum MadeKind {
-	CheatSheet { deadline_id: SharedString },
+	CheatSheet { space_id: SharedString, deadline_id: SharedString },
 	Mock { space_id: SharedString, mock_id: SharedString },
 	Note { space_id: SharedString, path: Option<SharedString>, obsidian: bool },
 }
@@ -395,7 +395,7 @@ pub(crate) fn made_rows(
 				id: format!("sheet:{}:{}", space.id, sheet.deadline_id).into(),
 				title: sheet.title.clone(),
 				meta,
-				kind: MadeKind::CheatSheet { deadline_id: sheet.deadline_id.clone() },
+				kind: MadeKind::CheatSheet { space_id: space.id.clone(), deadline_id: sheet.deadline_id.clone() },
 			});
 		}
 		for mock in &prog.made_mocks {

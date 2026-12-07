@@ -241,7 +241,7 @@ impl Render for PrintProbe {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let (page_bg, r_key, right, stamp, on_main) = {
 			let t = &cx.look().tokens;
-			(t.surface.page, t.radius.key, t.status.right, t.surface.stamp, t.text.on_main)
+			(t.surface.page, t.radius.key, t.status.right, t.surface.raised, t.text.on_main)
 		};
 		let verdict = div().id(reg("probe:verdict")).w(px(140.)).h(px(36.)).rounded(r_key).bg(right).flex().items_center().justify_center()
 			.child(Words::new("Right", Role::MainKey, on_main).named("probe", "verdict-txt")).test_support().into_any_element();

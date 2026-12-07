@@ -49,14 +49,6 @@ pub(crate) enum TalkRetry {
 	Read,
 }
 
-/// Right-hand status shown beside a chat row in the Chats list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ChatRowState {
-	NeedsYou,
-	Working,
-	Idle,
-}
-
 /// Reads the carried-over terminal transcript (`earlier`) safely, skipping empty or malformed items.
 pub(crate) fn read_earlier(raw: &Json) -> Vec<EarlierWord> {
 	raw.items()
@@ -172,17 +164,6 @@ impl FailLine {
 	/// A sentence already worded for the learner, with no key.
 	pub(crate) fn said(sentence: impl Into<SharedString>) -> Self {
 		FailLine { sentence: sentence.into(), retry: None }
-	}
-}
-
-/// Priority status for a chat row: `NeedsYou` wins over `Working`, which wins over `Idle`.
-pub(crate) fn chat_state(running: bool, asking: bool) -> ChatRowState {
-	if asking {
-		ChatRowState::NeedsYou
-	} else if running {
-		ChatRowState::Working
-	} else {
-		ChatRowState::Idle
 	}
 }
 

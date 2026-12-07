@@ -133,12 +133,13 @@ impl Frame {
 			Place::Mock { .. } => self.mock.update(cx, MockPage::leave),
 			Place::CheatSheet(_) => self.cheat_sheet.update(cx, |sheet, _| sheet.leave_sheet()),
 			Place::Space { page: SpacePage::Graph, .. } | Place::Graph => self.graph.update(cx, |graph, _| graph.leave_graph()),
-			Place::Space { page: SpacePage::Files, .. } => self.files.update(cx, |files, _| files.leave()),
-			Place::Space { page: SpacePage::Deadlines, .. } => self.deadlines.update(cx, |deadlines, _| deadlines.leave()),
 			Place::Deadline(_) => self.deadline_detail.update(cx, |detail, _| detail.leave_detail()),
 			Place::Study(_) | Place::Home | Place::Space { page: SpacePage::Progress, .. } => {
 				if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
 					self.ask_page.update(cx, |ask, cx| ask.set_inline_file(None, cx));
+					if matches!(self.progress.read(cx).inline_shown(), crate::pages::progress::MiddleInline::File { .. }) {
+						self.files.update(cx, |files, _| files.leave());
+					}
 					if matches!(self.progress.read(cx).inline_shown(), crate::pages::progress::MiddleInline::CheatSheet { .. })
 						&& !matches!(next, Place::CheatSheet(_))
 					{
@@ -159,7 +160,6 @@ impl Frame {
 	/// Home its field's keys once Home is drawn, and a lesson its record load and live stream.
 	fn arrive(&mut self, place: &Place, cx: &mut Context<Self>) {
 		self.magnifier = crate::magnifier::UNMAGNIFIED;
-		self.field_waits = matches!(place, Place::Study(None));
 		let (focus, window) = (self.focus.clone(), self.window);
 		cx.defer(move |cx| {
 			// An error means the window has closed, and nothing is left to focus.
@@ -184,10 +184,6 @@ impl Frame {
 						ask.scope_to_space(Some(id.clone()), false, cx);
 						ask.open_place(None, saved, Some(id.clone()), cx);
 					});
-				} else if *page == SpacePage::Files {
-					self.files.update(cx, |files, cx| files.open_space(id, self.window, cx));
-				} else if *page == SpacePage::Deadlines {
-					self.deadlines.update(cx, |deadlines, cx| deadlines.open_space(id, cx));
 				} else if *page == SpacePage::Graph {
 					self.graph.update(cx, |graph, cx| graph.open_scope(Some(id.clone()), cx));
 				}
@@ -198,10 +194,10 @@ impl Frame {
 			}
 			Place::Study(chat_id) => {
 				self.feed.update(cx, |feed, cx| feed.ensure_agent_models(cx));
-				let saved = self.lesson_draft(&ask_draft_key(chat_id.as_ref()));
+				let saved = self.lesson_draft(&ask_draft_key(Some(chat_id)));
 				let picked = self.ask_page.read(cx).space.clone();
 				let space = self.new_chat_space_id(picked.as_ref(), cx).map(SharedString::from);
-				self.ask_page.update(cx, |ask, cx| ask.open_place(chat_id.clone(), saved, space, cx));
+				self.ask_page.update(cx, |ask, cx| ask.open_place(Some(chat_id.clone()), saved, space, cx));
 			}
 			Place::Mock { space, mock } => {
 				self.set_active_space(Some(space.clone()), cx);
@@ -237,7 +233,6 @@ impl Frame {
 			}
 			Place::SavedLesson(chat_id) => {
 				self.feed.update(cx, |feed, cx| feed.ensure_agent_models(cx));
-				self.ask_page.update(cx, |ask, cx| ask.reset_lesson_sidebar(cx));
 				let hint = self.lesson_space_hint.take();
 				let prompt = self.lesson_initial_prompt.take();
 				let attachments = self.lesson_initial_attachments.take();
@@ -273,17 +268,6 @@ impl Frame {
 			self.lesson_start.clear_error();
 			cx.notify();
 		}
-	}
-
-	/// Opens `space_id`'s Knowledge Graph and focuses `topic_id` once its graph data is ready.
-	pub(crate) fn open_space_topic(&mut self, space_id: SharedString, topic_id: SharedString, cx: &mut Context<Self>) {
-		self.go(Place::Space { id: space_id, page: SpacePage::Graph }, cx);
-		self.graph.update(cx, |graph, cx| graph.pick_topic_when_ready(topic_id, cx));
-	}
-
-	/// Opens `file_id` inline inside `space_id`'s middle sheet (from left `Files`, Graph file chips, etc.).
-	pub(crate) fn open_space_file(&mut self, space_id: SharedString, file_id: SharedString, cx: &mut Context<Self>) {
-		self.open_inline_file(space_id, file_id, cx);
 	}
 
 	/// A topic typed on Study (or tests): creates a real lesson through `gs_services` and opens it.
@@ -358,7 +342,7 @@ impl Frame {
 	) {
 		let key = request.busy_key();
 		let space = request.space_id();
-		let from_study = matches!(self.place.shown(), Place::Study(None) | Place::Home | Place::Space { page: SpacePage::Progress, .. });
+		let from_study = matches!(self.place.shown(), Place::Home | Place::Space { page: SpacePage::Progress, .. });
 		if !self.lesson_start.begin(key) {
 			if from_study {
 				self.ask_page.update(cx, |ask, cx| ask.restore_pending_lesson_drafts(cx));
@@ -440,24 +424,12 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Opens Study scoped to `space`; when `filter_sidebar` is true (as from Progress's
-	/// `"See all in Study"`), also pre-filters the Sessions sidebar to `space`.
-	pub(crate) fn open_study_for_space(&mut self, space: SharedString, filter_sidebar: bool, cx: &mut Context<Self>) {
-		self.set_active_space(Some(space.clone()), cx);
-		self.ask_page.update(cx, |ask, cx| ask.scope_to_space(Some(space), filter_sidebar, cx));
-		self.go(Place::Study(None), cx);
-	}
-
-	/// Opens Study pre-selected on `space` (used by `⌘N` with an active space and empty-space start).
-	pub(crate) fn study_in(&mut self, space: SharedString, cx: &mut Context<Self>) {
-		self.open_study_for_space(space, false, cx);
-	}
-
-	/// Opens Study pre-selected on `space` with the inline Quick check card open immediately.
+	/// Opens the inline Quick check card in place on Home or Space for `space`.
 	pub(crate) fn open_quick_check(&mut self, space: SharedString, cx: &mut Context<Self>) {
 		self.set_active_space(Some(space.clone()), cx);
-		self.go(Place::Study(None), cx);
+		self.progress.update(cx, |p, cx| p.close_inline(cx));
 		self.ask_page.update(cx, |ask, cx| ask.open_quick_check_for_space(space, cx));
+		cx.notify();
 	}
 }
 

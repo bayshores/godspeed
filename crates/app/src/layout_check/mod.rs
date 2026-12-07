@@ -43,6 +43,7 @@ mod screens_menu_row;
 mod screens_mock;
 mod screens_one_window;
 mod screens_one_window_p2;
+mod screens_one_window_p35;
 mod screens_os_menus;
 mod screens_pan_zoom;
 mod screens_plugins_demos;

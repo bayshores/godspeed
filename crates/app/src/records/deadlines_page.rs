@@ -10,15 +10,12 @@ use gs_core::contracts::space::due_at;
 use gs_core::mocks::mock::MockState;
 use gs_core::spaces::deadline_requests::RequestKind;
 use gs_core::spaces::problem_list::with_problem_lists;
-use gs_core::spaces::space_gaps::Gap;
 use gs_core::spaces::today_note::local_day;
 use gs_json::{Json, json};
 use gs_services::app::agent_actions::record_deadline_change;
-use gs_services::cheat_sheets::space_sheets_view;
 use gs_services::graph::progress::progress_for;
 use gs_services::mocks::mocks::{create_mock, delete_mock, list_mocks};
 use gs_services::spaces::deadline_requests::{deadline_request_view, request_deadline};
-use gs_services::spaces::gaps::{answer_gap, open_gaps};
 use gs_services::spaces::space_checks::check_spaces_now;
 use gs_services::spaces::{SpaceFailure, add_space_deadline, deadline_about, deadline_with_space, remove_space_deadline, update_space_deadline};
 
@@ -51,35 +48,6 @@ pub(crate) struct SpaceDeadlineRecord {
 	pub(crate) about_file_id: Option<SharedString>,
 	pub(crate) done: bool,
 	pub(crate) problems: Vec<FileProblemRecord>,
-}
-
-/// An interview still waiting for its date on a space record.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct WaitingDeadlineRecord {
-	pub(crate) id: SharedString,
-	pub(crate) name: SharedString,
-	pub(crate) file_ids: Vec<SharedString>,
-	pub(crate) about_file_id: Option<SharedString>,
-}
-
-/// Status of a deadline's cheat sheet as shown on the Deadlines tab row.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SheetCardRecord {
-	pub(crate) deadline_id: SharedString,
-	pub(crate) has_sheet: bool,
-}
-
-/// Snapshot owned by `DeadlinesPage` for one space.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct SpaceDeadlinesData {
-	pub(crate) space_id: SharedString,
-	pub(crate) space_name: SharedString,
-	pub(crate) deadlines: Vec<SpaceDeadlineRecord>,
-	pub(crate) files: Vec<SpaceFile>,
-	pub(crate) waiting_deadline: Option<WaitingDeadlineRecord>,
-	pub(crate) sheets: HashMap<SharedString, SheetCardRecord>,
-	pub(crate) gaps: Vec<Gap>,
-	pub(crate) progress_by_id: HashMap<SharedString, DeadlineProgress>,
 }
 
 /// Why a deadline page request changed nothing.
@@ -184,13 +152,6 @@ pub(crate) fn parse_space_deadline(raw: &Json) -> SpaceDeadlineRecord {
 	}
 }
 
-fn parse_waiting_deadline(raw: &Json) -> Option<WaitingDeadlineRecord> {
-	raw.as_obj()?;
-	let id = raw["id"].opt_shared()?;
-	let file_ids = raw["fileIds"].items().iter().filter_map(|v| v.as_str().map(|s| SharedString::from(s.to_owned()))).collect();
-	Some(WaitingDeadlineRecord { id, name: raw["name"].shared(), file_ids, about_file_id: raw["aboutFileId"].opt_shared() })
-}
-
 fn parse_request_kind(raw: &str) -> Option<RequestKind> {
 	match raw {
 		"coverage" => Some(RequestKind::Coverage),
@@ -242,53 +203,6 @@ fn parse_topic_tallies(progress_json: &Json) -> HashMap<SharedString, TopicTally
 			))
 		})
 		.collect()
-}
-
-/// Reads the full Deadlines-tab snapshot for `space_id` directly from `gs_services`.
-pub(crate) fn read_space_deadlines(app: &Arc<gs_services::App>, space_id: &str) -> Result<SpaceDeadlinesData, String> {
-	let Some(raw_record) = app.stores.spaces.get_space(space_id) else { return Err("No such space".to_owned()) };
-	let record = with_problem_lists(&raw_record);
-	let deadlines = record["deadlines"].items().iter().map(parse_space_deadline).collect();
-	let files = record["files"].items().iter().map(parse_space_file).collect();
-	let waiting_deadline = parse_waiting_deadline(&record["waitingDeadline"]);
-
-	let mut sheets = HashMap::new();
-	match space_sheets_view(app, space_id) {
-		Ok(view) => {
-			for card in view["cards"].items() {
-				if let Some(id) = card["deadlineId"].opt_shared() {
-					let has_sheet = card["status"].str_or_empty() != "none";
-					sheets.insert(id.clone(), SheetCardRecord { deadline_id: id, has_sheet });
-				}
-			}
-		}
-		Err(err) => eprintln!("[deadlines] couldn't read cheat sheet cards for {space_id}: {}", stop_text(err)),
-	}
-
-	let gaps = open_gaps(app, clock::now_ms())
-		.into_iter()
-		.filter(|g| g.space_id == space_id && g.day.is_some() && g.label.is_some())
-		.collect();
-
-	let progress_by_id = match progress_for(app, Some(space_id), None) {
-		Ok(Some(payload)) => SpaceProgress::from_payload(&payload).deadlines.into_iter().map(|d| (d.id.clone(), d)).collect(),
-		Ok(None) => HashMap::new(),
-		Err(err) => {
-			eprintln!("[deadlines] couldn't read progress for {space_id}: {err}");
-			HashMap::new()
-		}
-	};
-
-	Ok(SpaceDeadlinesData {
-		space_id: space_id.to_owned().into(),
-		space_name: record["name"].shared(),
-		deadlines,
-		files,
-		waiting_deadline,
-		sheets,
-		gaps,
-		progress_by_id,
-	})
 }
 
 /// Reads the full Deadline-detail snapshot for `deadline_id`, returning `Ok(None)` when removed.
@@ -393,11 +307,6 @@ pub(crate) fn count_deadline_mocks(app: &Arc<gs_services::App>, space_id: &str, 
 	list_mocks(app, space_id, Some(deadline_id)).map(|list| list.len()).unwrap_or(0)
 }
 
-/// Waves off a rhythm-gap outline in `space_id`.
-pub(crate) fn answer_gap_now(app: &Arc<gs_services::App>, space_id: &str, key: &str) -> Result<(), String> {
-	answer_gap(app, space_id, key).map_err(stop_text)
-}
-
 /// Asks the teacher to run a deadline request (`coverage`, `guide`, or `about`).
 pub(crate) fn request_deadline_now(app: &Arc<gs_services::App>, space_id: &str, deadline_id: &str, kind: RequestKind) -> Result<(), String> {
 	request_deadline(app, space_id, deadline_id, kind).map_err(stop_text)
@@ -469,10 +378,6 @@ mod tests {
 		.unwrap();
 		assert_eq!(added.name.as_ref(), "Onsite interview");
 		assert_eq!(added.time.as_deref(), Some("14:30"));
-
-		let tab = read_space_deadlines(&app, &space_id).unwrap();
-		assert_eq!(tab.deadlines.len(), 1);
-		assert_eq!(tab.deadlines[0].id, added.id);
 
 		let updated = update_deadline_now(&app, &space_id, &added.id, &json!({ "name": "Final onsite", "time": null, "done": true })).unwrap();
 		assert_eq!(updated.name.as_ref(), "Final onsite");

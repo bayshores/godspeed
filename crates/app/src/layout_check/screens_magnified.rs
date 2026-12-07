@@ -212,7 +212,7 @@ fn drag_across(cx: &mut HeadlessAppContext, window: AnyWindowHandle, field: Boun
 
 #[test]
 fn a_click_typing_a_drag_select_and_hover_land_on_what_is_drawn() {
-	let (mut cx, window, frame) = open(WIDTH, |_| views::with_data(clock::now_ms()), Place::Study(None));
+	let (mut cx, window, frame) = open(WIDTH, |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
 	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
 	let page = page_area(&mut cx, window);

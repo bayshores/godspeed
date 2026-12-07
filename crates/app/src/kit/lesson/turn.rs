@@ -5,18 +5,18 @@ use std::time::Duration;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, FontWeight, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, FontWeight, Pixels, ScrollHandle, SharedString, TestSupportExt as _, Window, px};
 use gs_core::session::turn_cause::{DONT_KNOW, HINT_LINE, SIMPLER_LINE};
 use gs_services::app::agent_models::Model;
 
 use super::choices::choices;
 use super::record::drawn;
 use crate::derive::lesson::Verdict;
-use crate::kit::keys::{self, Key};
+use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words, in_role};
-use crate::kit::reg;
+use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::is_short;
 use crate::motion::Travel;
@@ -54,16 +54,16 @@ pub(crate) struct TurnParts<'a> {
 /// None when nothing is asked.
 pub(crate) fn above(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let Waits::Asking(asking) = parts.waits else { return None };
-	// Docked, the key that folds the question sits beside its first line, or alone once folded.
+	let collapsed = parts.docked == Some(true) || (parts.view.busy && asking.sent.is_none());
+	if collapsed {
+		return Some(collapsed_question_bar(parts, asking, cx));
+	}
+	// Docked, the key that folds the question sits beside its first line.
 	let fold = parts.docked.map(|folded| {
 		let page = parts.page.clone();
 		let icon = PixelIcon::new(PixelGlyph::Chevron).rotate(if folded { 270 } else { 90 });
 		keys::icon("lesson", "fold", icon, if folded { "Show the question" } else { "Fold the question" }, cx).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_fold))
 	});
-	if parts.docked == Some(true) {
-		let bar = cx.look().tokens.size.bar_key;
-		return Some(h_flex().w_full().min_h(bar).child(div().flex_1()).children(fold).into_any_element());
-	}
 	let body = asking_parts(parts, asking, fold, window, cx);
 	if body.is_empty() {
 		return None;
@@ -72,6 +72,34 @@ pub(crate) fn above(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Opt
 	let (shown, risen) = parts.changed.map_or((1., 1.), |changed| (changed.at(moves.turn, Duration::ZERO, Travel::Tone, window, cx), changed.at(moves.turn, Duration::ZERO, Travel::Place, window, cx)));
 	let gap = if is_short(window) { px(10.) } else { px(16.) };
 	Some(v_flex().w_full().gap(gap).pt(moves.rise * (1. - risen)).opacity(shown).children(body).into_any_element())
+}
+
+/// Compact one-line disclosure plate for a folded question (or a waiting question while the
+/// teacher works on a side question): `> Quiz   <question>`.
+fn collapsed_question_bar(parts: &TurnParts, asking: &Asking, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let tag = asking.question.tag().map(|t| Words::new(t, Role::Count, tokens.text.two).named("lesson", "question-kind"));
+	let page = parts.page.clone();
+	let prompt = in_role(Role::Ui, tokens.text.one, cx)
+		.id(reg("lesson:folded-question"))
+		.flex_1()
+		.min_w_0()
+		.child(math_line("lesson-folded-question", asking.question.question.clone()))
+		.test_support();
+	Key::new(ctl("lesson", "fold"), KeyKind::OnRaised)
+		.w_full()
+		.min_w_0()
+		.min_h(px(40.))
+		.px(px(14.))
+		.py(px(8.))
+		.gap(px(10.))
+		.justify_start()
+		.tip("Show the question")
+		.child(PixelIcon::new(PixelGlyph::Chevron).size(px(12.)).color(tokens.text.three))
+		.children(tag)
+		.child(prompt)
+		.on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_fold))
+		.into_any_element()
 }
 
 /// A waiting question: large `28px` (`34px` on `>= 1280` own page) Literata Light prompt + `.lh-kind`
@@ -118,7 +146,8 @@ fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Option<Key>, window: &
 /// The `"Stuck?"` row while a question waits, pinned over the writing row so no scroll cuts it.
 pub(crate) fn stuck(parts: &TurnParts, cx: &App) -> Option<AnyElement> {
 	let Waits::Asking(asking) = parts.waits else { return None };
-	(parts.docked != Some(true) && (asking.sent.is_none() || parts.view.busy)).then(|| stuck_keys(parts.page, parts.view.busy || asking.sent.is_some(), cx))
+	let collapsed = parts.docked == Some(true) || (parts.view.busy && asking.sent.is_none());
+	(!collapsed && (asking.sent.is_none() || parts.view.busy)).then(|| stuck_keys(parts.page, parts.view.busy || asking.sent.is_some(), cx))
 }
 
 /// A typed answer as it was sent, drawn on a notched well, with the verdict beside it once given
@@ -155,11 +184,18 @@ fn typed_answer(answer: &Answer, verdict: Option<Verdict>, typed_right: Option<&
 		.into_any_element()
 }
 
-/// `"Stuck?"` row over the writing well: "I don't know", "Give me a hint", and "Make it simpler".
+/// `"Stuck?"` row over the writing well: filled tonal plates for "I don't know", "Give me a hint",
+/// and "Make it simpler".
 fn stuck_keys(page: &Entity<LessonPage>, off: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let label = Words::new("Stuck?", Role::Ui, tokens.text.two).named("lesson", "stuck-label");
-	let key = |thing: &str, words: &str| keys::quiet("lesson", thing, words.to_owned(), cx).small().disabled(off);
+	let key = |thing: &str, words: &str| {
+		Key::new(ctl("lesson", thing), KeyKind::OnRaised)
+			.h(px(32.))
+			.px(px(12.))
+			.disabled(off)
+			.child(Words::new(words.to_owned(), Role::Key, tokens.text.one).named("lesson", thing))
+	};
 	let dont_know = key("dont-know", DONT_KNOW);
 	let hint = (HINT_LINE, key("hint", HINT_LINE));
 	let simpler = (SIMPLER_LINE, key("simpler", SIMPLER_LINE));

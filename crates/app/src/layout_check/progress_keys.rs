@@ -63,8 +63,8 @@ fn every_key_of_the_full_space_page_goes_where_it_says() {
 			("continue", Place::SavedLesson("chat_trees".into())),
 			("featured-deadline", Place::Deadline("dl_mid".into())),
 			("deadline-dl_quiz4", Place::Deadline("dl_quiz4".into())),
-			("add-deadline", space(SpacePage::Deadlines)),
-			("quick-check", Place::Study(None)),
+			("add-deadline", space(SpacePage::Progress)),
+			("quick-check", space(SpacePage::Progress)),
 		],
 	);
 	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
@@ -85,10 +85,10 @@ fn every_key_of_the_full_space_page_goes_where_it_says() {
 fn the_sparse_and_no_folder_space_keys_go_where_they_say() {
 	let space = |id: &str, page| Place::Space { id: id.into(), page };
 	let lesson = Place::SavedLesson("chat_new".into());
-	lands(no_facts_studied, SPARSE, &[("add-deadline", space(SPARSE, SpacePage::Deadlines))]);
-	lands(no_topics, SPARSE, &[("add-deadline", space(SPARSE, SpacePage::Deadlines))]);
-	lands(new_space, SPARSE, &[("add-deadline", space(SPARSE, SpacePage::Deadlines))]);
-	lands(views::no_deadlines, ON_A_PATH, &[("continue", lesson), ("add-deadline", space(ON_A_PATH, SpacePage::Deadlines))]);
+	lands(no_facts_studied, SPARSE, &[("add-deadline", space(SPARSE, SpacePage::Progress))]);
+	lands(no_topics, SPARSE, &[("add-deadline", space(SPARSE, SpacePage::Progress))]);
+	lands(new_space, SPARSE, &[("add-deadline", space(SPARSE, SpacePage::Progress))]);
+	lands(views::no_deadlines, ON_A_PATH, &[("continue", lesson), ("add-deadline", space(ON_A_PATH, SpacePage::Progress))]);
 }
 
 #[test]
@@ -116,12 +116,12 @@ fn earlier_sessions_preview_shows_three_and_all_sessions_expands_and_opens_lesso
 }
 
 #[test]
-fn quick_check_button_opens_study_with_quick_check_open() {
+fn quick_check_button_opens_inline_quick_check_in_space() {
 	let (mut cx, window, frame) = open(WIDE, |_| progress_full(clock::now_ms()), progress(FULL));
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, ctl("progress", "quick-check")), "Quick check button missing when due_reviews > 0");
 	press(&mut cx, window, "quick-check");
-	assert_eq!(place(&mut cx, &frame), Place::Study(None), "Quick check button did not navigate to Study");
+	assert_eq!(place(&mut cx, &frame), progress(FULL), "Quick check button should keep Space open");
 	assert!(cx.update(|cx| frame.read(cx).ask_page().read(cx).quick_check.open), "Quick check card did not open");
 }
 

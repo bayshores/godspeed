@@ -14,10 +14,10 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt 
 use super::approvals::approval_card;
 use super::figure::reading_row;
 use crate::derive::lesson::wait_sentence;
-use crate::kit::keys;
+use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pencil::{BrailleSpinner, PencilLine, WorkStripes, stepped_list};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::reg;
+use crate::kit::{ctl, reg};
 use crate::kit::words::{Role, Words, in_role};
 use crate::look::ActiveLook as _;
 use crate::motion::Travel;
@@ -54,9 +54,11 @@ pub(crate) fn background_job_row(
 	cx: &App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let stop_key = keys::quiet(page, &format!("stop-job-{}", job.id), "Stop", cx)
-		.small()
+	let stop_key = Key::new(ctl(page, &format!("stop-job-{}", job.id)), KeyKind::OnRaised)
+		.h(px(30.))
+		.px(px(12.))
 		.disabled(is_stopping)
+		.child(Words::new("Stop", Role::Key, tokens.text.one).named(page, &format!("stop-job-{}", job.id)))
 		.on_click(move |_, window, cx| on_stop(window, cx));
 	h_flex()
 		.w_full()

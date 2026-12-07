@@ -72,7 +72,12 @@ pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window
 		cancel_key = cancel_key.on_click(move |_, window, cx| on_cancel(window, cx));
 	}
 	let unchanged = target == from;
-	let mut move_key = dialog::main_key(NAME, "confirm", "Move", cx).disabled(busy || unchanged);
+	let target_color = target.as_ref().and_then(|id| spaces.iter().find(|s| &s.id == id)).map(|s| s.color_index);
+	let mut move_key = match target_color {
+		Some(idx) => crate::kit::keys::space_main(NAME, "confirm", "Move", idx, cx),
+		None => dialog::main_key(NAME, "confirm", "Move", cx),
+	}
+	.disabled(busy || unchanged);
 	if !(busy || unchanged) {
 		move_key = move_key.on_click(move |_, window, cx| confirm(window, cx));
 	}

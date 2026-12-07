@@ -108,7 +108,7 @@ pub fn list_proposals(app: &Arc<App>) -> Json {
 /// Applies the learner's decision on waiting study files in `space_id`:
 /// - `extract_ids`: approved for AI graph extraction (`approvedForFacts: true`, queued).
 /// - `keep_searchable_ids`: kept as Study material, searchable locally with 0 tokens (`ready` + `factsSkipped: true`).
-pub fn decide_files(app: &Arc<App>, space_id: &str, extract_ids: &[String], keep_searchable_ids: &[String]) -> Outcome<Json> {
+pub(crate) fn decide_files(app: &Arc<App>, space_id: &str, extract_ids: &[String], keep_searchable_ids: &[String]) -> Outcome<Json> {
 	let Some(space) = app.stores.spaces.get_space(space_id) else {
 		return refuse("Unknown space");
 	};

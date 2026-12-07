@@ -18,7 +18,6 @@ use gs_services::turns::turn_runs::{answer_approval, clear_turn_failure};
 use super::ask::{AskPage, AskThreadItem};
 use super::live_stream::{LiveTurnHooks, LiveTurnStream, PassageStep, abort_chat_turn, attachments_of, finish_passage, push_passage_delta};
 use crate::bridge;
-use crate::derive::ideas::Starter;
 use crate::derive::learner_files::{LearnerFile, draft_files};
 use crate::derive::talk::{FailLine, NOT_SENT, SKIP_LINE, talk_error};
 use crate::records::Read;
@@ -47,8 +46,7 @@ impl AskPage {
 			EventKind::AgentHealth,
 		];
 		self._events = bridge::on_event(&app.events, kinds, cx, |page, event, cx| {
-			let rail_open = page.actions.lesson_sidebar.open;
-			if !page.active && !rail_open {
+			if !page.active {
 				return;
 			}
 			let event_chat = event.payload["chatId"].as_str();
@@ -186,9 +184,6 @@ impl AskPage {
 		if !self.health.askable || self.sending || self.writing.read(cx).is_loading_files() {
 			return;
 		}
-		if self.chat_id.is_none() && !self.facts.picks.is_empty() {
-			return;
-		}
 		let text = self.writing.read(cx).text(cx).trim().to_owned();
 		if self.running && self.chat_id.is_some() {
 			// Mid-turn steers carry text only; keep any waiting files untouched instead of sending a new turn.
@@ -227,12 +222,6 @@ impl AskPage {
 			return;
 		}
 		self.send_message(line.to_string(), Vec::new(), cx);
-	}
-
-	/// Starts a chat from a "Try asking" tile, in the space the tile names ("All spaces" is No space).
-	pub(crate) fn send_starter(&mut self, starter: Starter, cx: &mut Context<Self>) {
-		self.space = Some(starter.space);
-		self.send_line(starter.line, cx);
 	}
 
 	/// Sends `Skip, start the lesson` under the teacher's date question.

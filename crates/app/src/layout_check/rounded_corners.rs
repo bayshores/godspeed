@@ -13,7 +13,7 @@ use gpui_kit::{AnyWindowHandle, Bounds, HeadlessAppContext, Pixels, px, size};
 use gs_base::clock;
 use gs_core::session::turn_cause::TurnCause;
 
-use super::{HEIGHT, click_and_settle, lesson_fixture, lesson_views, open_in, screens_deadlines, settle, views};
+use super::{HEIGHT, click_and_settle, lesson_fixture, lesson_views, open_in, settle, views};
 use crate::headless::{self, Picture};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -85,47 +85,43 @@ fn switch_to_paper(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
 }
 
 #[test]
-fn deadlines_done_and_upcoming_cards_have_crisp_rounded_corners_in_dark_and_paper() {
+fn space_sheets_have_crisp_rounded_corners_in_dark_and_paper() {
 	let now_ms = clock::now_ms();
-	for (paper, tag) in [(false, "corners-deadlines-graphite-1500"), (true, "corners-deadlines-paper-1500")] {
-		let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Space { id: "spc_prob".into(), page: SpacePage::Deadlines });
-		screens_deadlines::prepare_space_deadlines(&mut cx, window, &frame);
+	for (paper, tag) in [(false, "corners-space-graphite-1500"), (true, "corners-space-paper-1500")] {
+		let (mut cx, window, _frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
 		if paper {
 			switch_to_paper(&mut cx, window);
 		}
 		let picture = headless::picture(&mut cx, window, tag);
-		let (page_bg, accent, done_row, past_row, mid_row, pale_row) = cx
+		let (page_bg, accent, sheet_bounds, featured_bounds) = cx
 			.update_window(window, |_, window, cx| {
 				let tokens = &cx.look().tokens;
 				let accent = headless::pixel_of(tokens.sheet_lip_for(Some(2)));
 				(
 					headless::pixel_of(tokens.surface.page),
 					accent,
-					window.find(reg("deadlines:row-dl_hw3")).bounds(),
-					window.find(reg("deadlines:row-dl_q2")).bounds(),
-					window.find(reg("deadlines:row-dl_mid")).bounds(),
-					window.find(reg("deadlines:row-dl_q3")).bounds(),
+					window.find(reg("progress:sheet")).bounds(),
+					window.try_find(ctl("progress", "featured-deadline")).map(|el| el.bounds()),
 				)
 			})
 			.unwrap();
 
-		assert_corners_clean(&picture, done_row, page_bg, &format!("{tag} Done card"));
-		assert_corners_clean(&picture, past_row, page_bg, &format!("{tag} overdue card"));
-		assert_corners_clean(&picture, mid_row, page_bg, &format!("{tag} upcoming card"));
-		assert_corners_clean(&picture, pale_row, page_bg, &format!("{tag} pale upcoming card"));
-
-		if !paper {
-			assert_no_accent_along_bottom(&picture, done_row, accent, &format!("{tag} Done card"));
-			assert_no_accent_along_bottom(&picture, past_row, accent, &format!("{tag} overdue card"));
-			// Upcoming space card still paints its subtle 2 px inset bottom accent along the flat center.
-			let mid_x = mid_row.left() + mid_row.size.width * 0.65;
-			let strip_px = sample_pixel(&picture, mid_x, mid_row.bottom() - px(1.));
-			assert!(
-				max_channel_diff(strip_px, accent) <= 18,
-				"{tag} upcoming card lost its inset bottom accent bar: got={:?}, expected={:?}",
-				strip_px.0,
-				accent.0,
-			);
+		assert_corners_clean(&picture, sheet_bounds, page_bg, &format!("{tag} middle sheet"));
+		if let Some(featured) = featured_bounds {
+			assert_corners_clean(&picture, featured, page_bg, &format!("{tag} featured deadline card"));
+			if !paper {
+				let mid_x = featured.left() + featured.size.width * 0.65;
+				let strip_px = sample_pixel(&picture, mid_x, featured.bottom() - px(1.));
+				assert!(
+					max_channel_diff(strip_px, accent) <= 18,
+					"{tag} featured card lost its inset bottom accent bar: got={:?}, expected={:?}",
+					strip_px.0,
+					accent.0,
+				);
+			} else {
+				assert_no_accent_along_bottom(&picture, featured, accent, &format!("{tag} Paper featured card"));
+				assert_no_accent_along_bottom(&picture, sheet_bounds, accent, &format!("{tag} Paper middle sheet"));
+			}
 		}
 	}
 }

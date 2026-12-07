@@ -17,7 +17,6 @@ use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, 
 use gs_core::study::cheat_sheet::space_sheet_key;
 
 use crate::derive::one_window::MadeKind;
-use crate::frame::go_to;
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::deadlines::model::{MINUTES_RANGE, QUESTIONS_RANGE};
 use crate::kit::dialog::{self, Card};
@@ -29,7 +28,7 @@ use crate::kit::one_window::middle_sheet::{
 	EarlierSectionSpec, MiddleSheetSpec, earlier_section, middle_sheet_default_contents, middle_sheet_frame, one_window_composer,
 };
 use crate::kit::one_window::right_column::{MadeFooterAction, RightColumnSpec, right_column};
-use crate::kit::one_window::{THREE_COL_AT, ThreeColSpec, middle_inner_width, three_column_shell};
+use crate::kit::one_window::{THREE_COL_AT, TWO_COL_AT, ThreeColSpec, folderless_inner_width, middle_inner_width, three_column_shell};
 use crate::kit::placeholder::{block, part};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -37,7 +36,6 @@ use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
 use crate::look::moves::SwapMoves;
 use crate::pages::progress::{MiddleInline, NewMockDialogView, Now, PathMark, ProgressModel, Shown};
-use crate::pages::{Place, SpacePage};
 
 pub(super) const PAGE: &str = "progress";
 
@@ -103,7 +101,7 @@ fn space_files_column(model: &ProgressModel, shown: &Shown, scrollable: bool, wi
 	let open_frame = model.frame.clone();
 	let open_space_id = model.space.id.clone();
 	let on_open_file = Rc::new(move |file_id: SharedString, _: &mut Window, cx: &mut App| {
-		open_frame.update(cx, |f, cx| f.open_space_file(open_space_id.clone(), file_id, cx));
+		open_frame.update(cx, |f, cx| f.open_inline_file(open_space_id.clone(), file_id, cx));
 	});
 
 	let selected_file_id = match &model.inline_shown {
@@ -133,13 +131,15 @@ fn space_files_column(model: &ProgressModel, shown: &Shown, scrollable: bool, wi
 }
 
 fn space_three_columns(model: &ProgressModel, shown: &Shown, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
-	let wide = room.size.width >= px(THREE_COL_AT);
-	let left = space_files_column(model, shown, wide, window, cx);
-	let middle = space_middle_sheet(model, shown, room, wide, window, cx);
+	let three_col = room.size.width >= px(THREE_COL_AT);
+	let two_col = room.size.width >= px(TWO_COL_AT);
+	let left = space_files_column(model, shown, three_col, window, cx);
+	let middle = space_middle_sheet(model, shown, room, two_col, window, cx);
 
-	let deadlines_place = Place::Space { id: model.space.id.clone(), page: SpacePage::Deadlines };
+	let add_frame = model.frame.clone();
+	let add_space = model.space.id.clone();
 	let add_btn = keys::plain_plus(PAGE, "add-deadline", "Add a deadline", cx)
-		.on_click(go_to(&model.frame, deadlines_place, window))
+		.on_click(move |_, window, cx| add_frame.update(cx, |frame, cx| frame.open_add_deadline(add_space.clone(), None, window, cx)))
 		.into_any_element();
 
 	let selected_sheet_id = match &model.inline_shown {
@@ -161,7 +161,8 @@ fn space_three_columns(model: &ProgressModel, shown: &Shown, room: Room, window:
 			made_actions,
 			frame: &model.frame,
 			scroll: &model.side_scroll,
-			scrollable: wide,
+			scrollable: two_col,
+			horizontal_featured: !two_col,
 		},
 		window,
 		cx,
@@ -254,17 +255,18 @@ fn space_middle_sheet(model: &ProgressModel, shown: &Shown, room: Room, wide: bo
 	middle_sheet_frame(PAGE, Some(model.space.color_index), wide, middle_contents, drawn.opacity, cx)
 }
 
-fn no_folder_head(model: &ProgressModel, shown: &Shown, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
+fn no_folder_head(model: &ProgressModel, shown: &Shown, room: Room, _window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let color_idx = model.space.color_index;
 	let space_fill = tokens.spaces[color_idx % tokens.spaces.len()].fill;
 	let spot = tokens.spaces[color_idx % tokens.spaces.len()].spot;
-	let deadlines_place = Place::Space { id: model.space.id.clone(), page: SpacePage::Deadlines };
 	let narrow = matches!(room.width, crate::look::compose::Width::Narrow);
 
+	let add_frame = model.frame.clone();
+	let add_space = model.space.id.clone();
 	let add_deadline = keys::plain_plus(PAGE, "add-deadline", "Add a deadline", cx)
 		.h(px(48.))
-		.on_click(go_to(&model.frame, deadlines_place, window));
+		.on_click(move |_, window, cx| add_frame.update(cx, |frame, cx| frame.open_add_deadline(add_space.clone(), None, window, cx)));
 
 	let quick_check = (shown.due_reviews > 0).then(|| {
 		let qc_frame = model.frame.clone();
@@ -362,7 +364,7 @@ fn space_no_folder(model: &ProgressModel, shown: &Shown, room: Room, window: &mu
 	if let MiddleInline::CheatSheet { title, .. } = &drawn.content
 		&& let Some(sheet_model) = model.cheat_sheet_model.as_deref()
 	{
-		let inner_w = ((f32::from(room.size.width) - 24.).min(860.) - 56.).max(240.);
+		let inner_w = folderless_inner_width(room);
 		let contents = inline_sheet_contents(
 			InlineSheetSpec {
 				title,
@@ -411,6 +413,7 @@ fn space_no_folder(model: &ProgressModel, shown: &Shown, room: Room, window: &mu
 		cx,
 	);
 
+	let quick_card = crate::kit::ask::quick_check::quick_check_card(&model.ask_model, cx);
 	let column = v_flex()
 		.w_full()
 		.max_w(px(NO_FOLDER_MAX_W))
@@ -420,6 +423,7 @@ fn space_no_folder(model: &ProgressModel, shown: &Shown, room: Room, window: &mu
 		.pb(px(64.))
 		.gap(px(24.))
 		.child(head_block)
+		.children(quick_card)
 		.child(composer)
 		.children(earlier);
 
@@ -428,6 +432,7 @@ fn space_no_folder(model: &ProgressModel, shown: &Shown, room: Room, window: &mu
 		.size_full()
 		.overflow_y_scroll()
 		.track_scroll(&model.scroll)
+		.opacity(drawn.opacity)
 		.child(column)
 		.test_support()
 		.into_any_element()
@@ -446,9 +451,10 @@ fn space_made_actions(model: &ProgressModel, shown: &Shown, selected_sheet_id: O
 	let has_space_sheet = shown
 		.made
 		.iter()
-		.any(|item| matches!(&item.kind, MadeKind::CheatSheet { deadline_id } if deadline_id.as_ref() == space_key));
+		.any(|item| matches!(&item.kind, MadeKind::CheatSheet { deadline_id, .. } if deadline_id.as_ref() == space_key));
 	if !has_space_sheet {
 		let sheet_frame = model.frame.clone();
+		let space_id = model.space.id.clone();
 		let target: SharedString = space_key.into();
 		let selected = selected_sheet_id == Some(target.as_ref());
 		actions.push(MadeFooterAction {
@@ -457,7 +463,7 @@ fn space_made_actions(model: &ProgressModel, shown: &Shown, selected_sheet_id: O
 			label: "Cheat sheet",
 			selected,
 			on_click: Rc::new(move |_, cx| {
-				sheet_frame.update(cx, |f, cx| f.open_cheat_sheet_inline(target.clone(), None, cx));
+				sheet_frame.update(cx, |f, cx| f.open_cheat_sheet_inline(Some(space_id.clone()), target.clone(), None, cx));
 			}),
 		});
 	}
@@ -519,8 +525,8 @@ fn draw_new_mock_dialog(model: &ProgressModel, view: &NewMockDialogView, window:
 		.items_center()
 		.justify_end()
 		.gap(px(8.))
-		.child(dialog::quiet_key(PAGE, "mock-cancel", "Cancel", cx).disabled(busy).on_click(move |_, window, cx| p_cancel.update(cx, |p, cx| p.close_mock_dialog(window, cx))))
-		.child(dialog::main_key(PAGE, "mock-start", if busy { "Writing…" } else { "Write the mock" }, cx).disabled(busy).on_click(move |_, window, cx| p_start.update(cx, |p, cx| p.confirm_mock_dialog(window, cx))));
+		.child(dialog::plain_key(PAGE, "mock-cancel", "Cancel", cx).disabled(busy).on_click(move |_, window, cx| p_cancel.update(cx, |p, cx| p.close_mock_dialog(window, cx))))
+		.child(crate::kit::keys::space_main(PAGE, "mock-start", if busy { "Writing…" } else { "Write the mock" }, model.space.color_index, cx).disabled(busy).on_click(move |_, window, cx| p_start.update(cx, |p, cx| p.confirm_mock_dialog(window, cx))));
 	let content = v_flex()
 		.w_full()
 		.gap(px(14.))

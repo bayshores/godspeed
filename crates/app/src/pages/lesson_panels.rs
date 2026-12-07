@@ -385,15 +385,9 @@ impl LessonPage {
 		}
 	}
 
-	/// Toggles the Document or Cheat sheet docked panel (opening one closes the other and any open
-	/// Study Sessions rail).
+	/// Toggles the Document or Cheat sheet docked panel (opening one closes the other).
 	pub(crate) fn toggle_dock(&mut self, kind: DockPanelKind, cx: &mut Context<Self>) {
 		self.panels.asked_dock = if self.panels.asked_dock == Some(kind) { None } else { Some(kind) };
-		if self.panels.asked_dock.is_some()
-			&& let Some(frame) = self.frame.upgrade()
-		{
-			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.close_study_sessions(cx)));
-		}
 		match self.panels.active_dock() {
 			Some(DockPanelKind::Document) => self.ensure_document_pages_loaded(cx),
 			Some(DockPanelKind::Sheet) => self.reload_sheet_view(cx),
@@ -451,9 +445,6 @@ impl LessonPage {
 		let (doc_id, aspect) = (doc.id.clone(), doc.aspect.unwrap_or(0.77).clamp(0.4, 2.5));
 		let clamped = doc.pages.map_or(page_num, |max| page_num.min(max).max(1));
 		self.panels.asked_dock = Some(DockPanelKind::Document);
-		if let Some(frame) = self.frame.upgrade() {
-			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.close_study_sessions(cx)));
-		}
 		self.panels.picked_doc_id = Some(doc_id);
 		self.panels.doc_page = clamped;
 		let bounds = self.panels.doc_scroll.bounds();

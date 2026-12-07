@@ -7,7 +7,6 @@ use super::Frame;
 use crate::later::update_later;
 use crate::kit::deadlines::dialog::deadline_dialog_overlay;
 use crate::kit::dialog::Open;
-use crate::kit::files_tab::cards::files_confirm_dialog;
 use crate::kit::files_tab::drawer::drawer_confirm_dialog;
 use crate::kit::graph::graph_dialog;
 use crate::kit::lesson::more::lesson_dialog;
@@ -83,16 +82,10 @@ impl Frame {
 	/// Collects all active page-owned and release-notes modal overlays to mount over the frame.
 	pub(super) fn page_modals_drawn(&mut self, frame: &Entity<Self>, all_spaces: &[Space], teacher: &SharedString, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
 		let shown = self.place.shown().clone();
-		let deadlines_modal = if matches!(shown, Place::Space { page: SpacePage::Deadlines, .. }) {
-			let mut dl_tab_dialog = self.deadlines.read(cx).dialog.clone();
-			let rendered = deadline_dialog_overlay(&mut dl_tab_dialog, window, cx);
-			if dl_tab_dialog.is_none() && self.deadlines.read(cx).dialog.is_some() {
-				self.deadlines.update(cx, |p, _| p.dialog = None);
-			}
-			rendered
-		} else {
-			None
-		};
+		let add_deadline_modal = deadline_dialog_overlay(&mut self.deadline_dialog, window, cx);
+		if self.deadline_dialog.is_none() {
+			self._deadline_dialog_sub = None;
+		}
 		let deadline_detail_modal = if matches!(shown, Place::Deadline(_)) {
 			let mut dl_detail_dialog = self.deadline_detail.read(cx).dialog.clone();
 			let rendered = deadline_dialog_overlay(&mut dl_detail_dialog, window, cx);
@@ -121,16 +114,15 @@ impl Frame {
 		);
 		[
 			self.space_dialog_drawn(teacher, window, cx),
-			matches!(shown, Place::Study(_) | Place::SavedLesson(_)).then(|| crate::look::quiet::study_modals(&self.ask_page, all_spaces, window, cx)).flatten(),
+			matches!(shown, Place::Study(_)).then(|| crate::look::quiet::study_modals(&self.ask_page, all_spaces, window, cx)).flatten(),
 			matches!(shown, Place::SavedLesson(_)).then(|| lesson_dialog(&self.lesson, all_spaces, teacher, window, cx)).flatten(),
 			matches!(shown, Place::SavedLesson(_)).then(|| {
 				let color = self.lesson.read(cx).space.as_deref().and_then(|id| all_spaces.iter().find(|s| s.id.as_ref() == id)).map(|s| s.color_index);
 				self.lesson.update(cx, |page, cx| page.enlarged_view(color, window, cx))
 			}).flatten(),
-			matches!(shown, Place::Space { page: SpacePage::Files, .. }).then(|| files_confirm_dialog(&self.files, window, cx)).flatten(),
 			drawer_confirm_dialog(&self.file_tree, window, cx),
 			matches!(shown, Place::Mock { .. }).then(|| mock_end_dialog(&self.mock, teacher, window, cx)).flatten(),
-			deadlines_modal,
+			add_deadline_modal,
 			deadline_detail_modal,
 			matches!(shown, Place::Space { page: SpacePage::Graph, .. } | Place::Graph).then(|| graph_dialog(&self.graph, window, cx)).flatten(),
 			whats_new_modal,

@@ -37,7 +37,7 @@ use crate::records::feed::Snapshot;
 use crate::records::lesson::QuestionKind;
 
 const SHARDS: usize = 16;
-const PLACE_ARMS: usize = 14;
+const PLACE_ARMS: usize = 12;
 const HOME_ARMS: usize = 5;
 const PROGRESS_ARMS: usize = 5;
 
@@ -120,8 +120,8 @@ pub(super) const NAMED: &[(&str, fn())] = &[
 fn places() -> [Place; PLACE_ARMS] {
 	let sp = |page| Place::Space { id: "spc_prob".into(), page };
 	[
-		Place::Home, Place::Study(None), Place::Settings,
-		sp(SpacePage::Progress), sp(SpacePage::Files), sp(SpacePage::Deadlines), sp(SpacePage::Graph),
+		Place::Home, Place::Study(CHAT_ID.into()), Place::Settings,
+		sp(SpacePage::Progress), sp(SpacePage::Graph),
 		Place::Plugin { space: "spc_prob".into(), plugin: "probe".into() },
 		Place::Graph,
 		Place::Deadline("dl_mid".into()), Place::CheatSheet("dl_mid".into()),
@@ -135,14 +135,12 @@ fn screens_for(place: &Place) -> (usize, Vec<Screen>) {
 	let sp = |page| Place::Space { id: "spc_prob".into(), page };
 	match place {
 		Place::Home => (0, home_screens()),
-		Place::Study(_) => (1, one("study", Place::Study(None))),
+		Place::Study(_) => (1, one("study", Place::Study(CHAT_ID.into()))),
 		Place::Settings => (2, vec![Screen { name: "settings", place: Place::Settings, data: with_data, prepare: screens_settings::prepare_settings, animating: false, lesson: false }]),
 		Place::Space { page, .. } => match page {
 			SpacePage::Progress => (3, progress_screens()),
-			SpacePage::Files => (4, vec![Screen { name: "space-files", place: sp(SpacePage::Files), data: with_data, prepare: screens_files::prepare_space_files, animating: false, lesson: false }]),
-			SpacePage::Deadlines => (5, vec![Screen { name: "space-deadlines", place: sp(SpacePage::Deadlines), data: with_data, prepare: screens_deadlines::prepare_space_deadlines, animating: false, lesson: false }]),
 			SpacePage::Graph => (
-				6,
+				4,
 				vec![Screen {
 					name: "space-graph",
 					place: sp(SpacePage::Graph),
@@ -153,9 +151,9 @@ fn screens_for(place: &Place) -> (usize, Vec<Screen>) {
 				}],
 			),
 		},
-		Place::Plugin { .. } => (7, vec![Screen { name: "plugin", place: Place::Plugin { space: "spc_prob".into(), plugin: "flashcards".into() }, data: with_data, prepare: screens_plugins_demos::prepare_space_plugin, animating: false, lesson: false }]),
+		Place::Plugin { .. } => (5, vec![Screen { name: "plugin", place: Place::Plugin { space: "spc_prob".into(), plugin: "flashcards".into() }, data: with_data, prepare: screens_plugins_demos::prepare_space_plugin, animating: false, lesson: false }]),
 		Place::Graph => (
-			8,
+			6,
 			vec![Screen {
 				name: "no-space-graph",
 				place: Place::Graph,
@@ -165,9 +163,9 @@ fn screens_for(place: &Place) -> (usize, Vec<Screen>) {
 				lesson: false,
 			}],
 		),
-		Place::Deadline(_) => (9, vec![Screen { name: "deadline", place: Place::Deadline("dl_mid".into()), data: with_data, prepare: screens_deadlines::prepare_deadline_detail, animating: false, lesson: false }]),
+		Place::Deadline(_) => (7, vec![Screen { name: "deadline", place: Place::Deadline("dl_mid".into()), data: with_data, prepare: screens_deadlines::prepare_deadline_detail, animating: false, lesson: false }]),
 		Place::CheatSheet(_) => (
-			10,
+			8,
 			vec![Screen {
 				name: "cheat-sheet",
 				place: Place::CheatSheet("dl_mid".into()),
@@ -177,9 +175,9 @@ fn screens_for(place: &Place) -> (usize, Vec<Screen>) {
 				lesson: false,
 			}],
 		),
-		Place::Mock { .. } => (11, screens_mock::mock_screens()),
-		Place::SavedLesson(_) => (12, lesson_screens()),
-		Place::Gone(_) => (13, one("gone", Place::Gone("/missing".into()))),
+		Place::Mock { .. } => (9, screens_mock::mock_screens()),
+		Place::SavedLesson(_) => (10, lesson_screens()),
+		Place::Gone(_) => (11, one("gone", Place::Gone("/missing".into()))),
 	}
 }
 

@@ -498,12 +498,7 @@ pub(super) fn space_action_key(thing: &str, label: &str, space_color: Option<usi
 		if big {
 			keys::big_space_main("mock", thing, label, idx, cx)
 		} else {
-			let fill = tokens.spaces[idx % tokens.spaces.len()].fill;
-			Key::new(ctl("mock", thing), KeyKind::Main)
-				.fill(fill)
-				.h(tokens.size.key)
-				.px(px(20.))
-				.child(Words::new(label.to_owned(), Role::MainKey, tokens.text.on_space).named("mock", thing))
+			keys::space_main("mock", thing, label, idx, cx).px(px(20.))
 		}
 	} else {
 		let h = if big { px(48.) } else { tokens.size.key };

@@ -11,9 +11,6 @@ use super::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuL
 /// `>= 860`, two lines below `860`).
 pub(crate) const BAR_TWO_LINE_AT: f32 = 860.;
 
-/// Page room width from which side-by-side two-column layouts (Study, Progress) split.
-pub(crate) const TWO_COL_AT: f32 = 762.;
-
 pub(crate) struct Tokens {
 	pub(crate) is_light: bool,
 	pub(crate) surface: Surfaces,
@@ -164,8 +161,6 @@ pub(crate) struct Surfaces {
 	pub(crate) highlight: Hsla,
 	/// Main accent / primary button fill (`--lh-tint`).
 	pub(crate) tint: Hsla,
-	/// The Done stamp color (`--lh-stamp`).
-	pub(crate) stamp: Hsla,
 	/// A selected tab or picked row (`--accent`).
 	pub(crate) selected: Hsla,
 	/// Loading placeholder blocks (`sheet`).

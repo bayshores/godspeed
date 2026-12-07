@@ -23,15 +23,6 @@ pub(crate) enum DitherEdge {
 	Right,
 }
 
-/// The sheet edge a filled block sits flush against.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum SheetEdge {
-	/// Down the sheet's left side.
-	Left,
-	/// Across the sheet's top, as a narrow layout's strip.
-	Top,
-}
-
 /// Smooth rounded elevated sheet backdrop (`8 px` corners, clean tonal fill, optional subtle `2 px`
 /// bottom accent bar inset past the corner arcs so GPUI's box-clipped children never poke out).
 pub(crate) fn sheet_backdrop(fill_color: Hsla, accent: Option<Hsla>) -> AnyElement {
@@ -53,15 +44,6 @@ pub(crate) fn sheet_backdrop(fill_color: Hsla, accent: Option<Hsla>) -> AnyEleme
 		.bg(fill_color)
 		.children(strip)
 		.into_any_element()
-}
-
-/// The fill of a block flush on a sheet's edge, matching the sheet's `8 px` rounded outer corners.
-pub(crate) fn sheet_edge_fill(color: Hsla, edge: SheetEdge) -> AnyElement {
-	let base = div().absolute().inset_0().bg(color);
-	match edge {
-		SheetEdge::Left => base.rounded_tl(px(SHEET_STEP)).rounded_bl(px(SHEET_STEP)).into_any_element(),
-		SheetEdge::Top => base.rounded_tl(px(SHEET_STEP)).rounded_tr(px(SHEET_STEP)).into_any_element(),
-	}
 }
 
 /// Smooth rounded pop-up, menu, or dialog backdrop with per-corner radii `[tl, tr, br, bl]`

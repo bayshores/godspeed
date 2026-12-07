@@ -4,7 +4,7 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Entity, Hsla, Pixels, SharedString, TestSupportExt as _, Window, canvas, fill, point, px, size};
+use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, TestSupportExt as _, px};
 use gs_core::spaces::space_gaps::Gap;
 
 use super::dialog;
@@ -13,46 +13,6 @@ use super::words::{Role, Words};
 use super::reg;
 use crate::frame::Frame;
 use crate::look::ActiveLook as _;
-
-/// Paints a crisp 2 px dashed outline inset inside its bounds, using pixel-snapped quads so
-/// missing-deadline gap blocks and saving note pages never show blurry 1 px strokes.
-pub(crate) fn dashed_outline(color: Hsla) -> AnyElement {
-	canvas(
-		|_, _, _| {},
-		move |bounds, (), window, _| paint_dashed_rect(bounds, 2., 6., 4., color, window),
-	)
-	.absolute()
-	.inset_0()
-	.into_any_element()
-}
-
-fn paint_dashed_rect(bounds: Bounds<Pixels>, stroke: f32, dash: f32, gap: f32, color: Hsla, window: &mut Window) {
-	let w = f32::from(bounds.size.width);
-	let h = f32::from(bounds.size.height);
-	if w < stroke * 2. || h < stroke * 2. || color.a <= 0. {
-		return;
-	}
-	let step = dash + gap;
-	let mut x = 0.0_f32;
-	while x < w {
-		let len = dash.min(w - x);
-		let top = Bounds::new(bounds.origin + point(px(x), px(0.)), size(px(len), px(stroke)));
-		let bot = Bounds::new(bounds.origin + point(px(x), px(h - stroke)), size(px(len), px(stroke)));
-		window.paint_quad(fill(top, color));
-		window.paint_quad(fill(bot, color));
-		x += step;
-	}
-	let mut y = stroke + gap;
-	let y_end = (h - stroke).max(stroke);
-	while y < y_end {
-		let len = dash.min(y_end - y);
-		let left = Bounds::new(bounds.origin + point(px(0.), px(y)), size(px(stroke), px(len)));
-		let right = Bounds::new(bounds.origin + point(px(w - stroke), px(y)), size(px(stroke), px(len)));
-		window.paint_quad(fill(left, color));
-		window.paint_quad(fill(right, color));
-		y += step;
-	}
-}
 
 /// What the corner card needs to draw one missing-deadline gap.
 pub(crate) struct GapCardModel {

@@ -32,12 +32,6 @@ pub(crate) struct SessionSummary {
 	pub(crate) asking: bool,
 }
 
-impl SessionSummary {
-	pub(crate) fn is_lesson(&self) -> bool {
-		self.kind != ChatKind::Talk
-	}
-}
-
 /// Live desk work for a running Talk turn or active background helpers (steps, jobs, approvals).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct AskDesk {

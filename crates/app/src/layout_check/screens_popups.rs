@@ -406,7 +406,7 @@ fn search_lessons_matches_in_order_groups_by_space_and_enter_opens_place() {
 	assert!(shows(&mut cx, window, ctl("search", "lesson-talk_syllabus")), "matching Talk chat not shown");
 	press(&mut cx, window, "enter");
 	settle(&mut cx, window);
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Study(Some("talk_syllabus".into())), "Enter on a Talk chat did not open it in Study");
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Study("talk_syllabus".into()), "Enter on a Talk chat did not open it");
 	// Open via shortcut, navigate with Down and press Enter to open the second lesson.
 	press(&mut cx, window, "secondary-shift-f");
 	settle(&mut cx, window);
@@ -453,9 +453,10 @@ pub(super) fn all_popups_pass_layout_at_the_four_widths() {
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, ctl("head", "more"));
 		check_overlay(&mut cx, window, "reg:menu:lesson-more", &format!("the lesson's More at {width}"));
-		// On a two-line bar the page's words are on the upper line, so More hangs from that line.
+		// On a two-line bar (< 860), the lesson's crumb and More sit on the lower line (bottom at 96).
+		let expected_top = if width < 860. { 96. } else { 48. };
 		let top = cx.update_window(window, |_, window, _| window.find(reg("menu:lesson-more")).bounds().top()).unwrap();
-		assert!((f32::from(top) - 48.).abs() < 0.5, "the lesson's More starts at {top:?} at {width}, not under the line its key is on (48)");
+		assert!((f32::from(top) - expected_top).abs() < 0.5, "the lesson's More starts at {top:?} at {width}, not under the line its key is on ({expected_top})");
 		press(&mut cx, window, "escape");
 		settle(&mut cx, window);
 		assert!(cx.update_window(window, |_, window, cx| popup::open(crate::kit::lesson::more::LESSON_STATS_POPUP, window, cx)).unwrap());

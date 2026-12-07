@@ -1,5 +1,5 @@
-//! Shared GPUI entity state for the Add / Edit deadline dialog, reused by both `DeadlinesPage`
-//! (Deadlines tab) and `DeadlineDetailPage` (Deadline detail).
+//! Shared GPUI entity state for the Add / Edit deadline dialog, reused by both `Frame`
+//! (opened from Home or Space) and `DeadlineDetailPage` (Deadline detail).
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -34,6 +34,7 @@ type VoidAppCb = Rc<dyn Fn(&mut App)>;
 pub(crate) struct DeadlineDialogInit {
 	pub(crate) app: Option<Arc<gs_services::App>>,
 	pub(crate) space_id: SharedString,
+	pub(crate) space_color: Option<usize>,
 	pub(crate) saved: Option<SpaceDeadlineRecord>,
 	pub(crate) seed: Option<DeadlineSeed>,
 	pub(crate) files: Vec<SpaceFile>,
@@ -45,6 +46,7 @@ pub(crate) struct DeadlineDialogInit {
 pub(crate) struct DeadlineDialogState {
 	app: Option<Arc<gs_services::App>>,
 	pub(crate) space_id: SharedString,
+	pub(crate) space_color: Option<usize>,
 	pub(crate) saved: Option<SpaceDeadlineRecord>,
 	pub(crate) seed_data: Option<DeadlineSeed>,
 	pub(crate) seed_draft: DeadlineDraft,
@@ -138,6 +140,7 @@ impl DeadlineDialogState {
 		Self {
 			app: init.app,
 			space_id: init.space_id,
+			space_color: init.space_color,
 			saved: init.saved,
 			seed_data: init.seed,
 			seed_draft,

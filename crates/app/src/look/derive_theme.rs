@@ -352,7 +352,6 @@ fn apply_palette(tokens: &mut Tokens, background: &str) {
 		edge: rgb_to_hsla(edge),
 		highlight: highlight_hsla,
 		tint: rgb_to_hsla(tint),
-		stamp: hex(0xb3665c),
 		selected: rgb_to_hsla(accent),
 		placeholder: rgb_to_hsla(card),
 		dim: hex(0x000000).opacity(0.4),
@@ -367,7 +366,7 @@ fn apply_palette(tokens: &mut Tokens, background: &str) {
 		three: rgb_to_hsla(quiet),
 		four: rgb_to_hsla(edge),
 		max: rgb_to_hsla(max),
-		on_main: rgb_to_hsla(bg),
+		on_main: fg_hsla,
 		on_space: hex(ON_SPACE),
 	};
 	tokens.bar = bar_tones(bar_hsla, fg_hsla, border_hsla, highlight_hsla, (right, wrong, soon));
@@ -387,13 +386,13 @@ fn apply_palette(tokens: &mut Tokens, background: &str) {
 	};
 	tokens.spaces = derive_spaces(&surfaces, true);
 	let plain = Plate::of(fg_hsla);
-	let tint_hsla = rgb_to_hsla(tint);
+	let main_rest = rgb_to_hsla(card).blend(fg_hsla.opacity(0.22));
 	tokens.keys = Keys {
 		flat: KeyTones { rest: rgb_to_hsla(accent).opacity(0.), hover: rgb_to_hsla(accent), pressed: rgb_to_hsla(shift_rgb(bg, 30.0)) },
 		plain,
 		on_raised: plain,
 		on_popup: Plate::of(tokens.bar.ink),
-		main: KeyTones { rest: tint_hsla, hover: tint_hsla.blend(hex(0xffffff).opacity(0.18)), pressed: fg_hsla },
+		main: KeyTones { rest: main_rest, hover: rgb_to_hsla(card).blend(fg_hsla.opacity(0.30)), pressed: rgb_to_hsla(card).blend(fg_hsla.opacity(0.16)) },
 	};
 	sync_control_looks(tokens);
 }
@@ -438,7 +437,6 @@ fn apply_paper_palette(tokens: &mut Tokens) {
 		edge: rgb_to_hsla(edge),
 		highlight: rgb_to_hsla(highlight),
 		tint: fg_hsla,
-		stamp: hex(0xb3665c),
 		selected: rgb_to_hsla(accent),
 		placeholder: rgb_to_hsla(card),
 		dim: hex(0x000000).opacity(0.4),
@@ -453,7 +451,7 @@ fn apply_paper_palette(tokens: &mut Tokens) {
 		three: rgb_to_hsla(quiet),
 		four: rgb_to_hsla(edge),
 		max: rgb_to_hsla(max),
-		on_main: rgb_to_hsla(bg),
+		on_main: fg_hsla,
 		on_space: hex(ON_SPACE),
 	};
 	// On Paper, floating pop-ups use a dark bar fill with readable status inks.
@@ -511,7 +509,7 @@ fn sync_control_looks(tokens: &mut Tokens) {
 		tokens.bar.highlight = tokens.surface.highlight;
 	}
 	tokens.choice.fill = tokens.surface.well;
-	tokens.choice.picked = tokens.surface.tint;
+	tokens.choice.picked = if tokens.is_light { tokens.surface.sheet } else { tokens.surface.hover };
 	tokens.select.fill = tokens.surface.well;
 	tokens.select.open = tokens.surface.selected;
 	tokens.fold.fill = tokens.surface.hover;

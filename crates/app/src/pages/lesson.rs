@@ -561,7 +561,7 @@ impl LessonPage {
 			Some(space) => {
 				if let Some(frame) = self.frame.upgrade() {
 					cx.defer(move |cx| {
-						frame.update(cx, |frame, cx| frame.go(Place::Space { id: space, page: SpacePage::Files }, cx));
+						frame.update(cx, |frame, cx| frame.go(Place::Space { id: space, page: SpacePage::Progress }, cx));
 					});
 				}
 			}

@@ -158,12 +158,3 @@ pub(crate) fn launch_or_report(path: &str, reveal: bool, error: &mut Option<Shar
 		false
 	}
 }
-
-/// Deterministic preview payload seeded by Mac headless layout checks.
-#[cfg(all(test, target_os = "macos"))]
-pub(crate) struct PreviewFixture {
-	pub(crate) selected: SelectedNode,
-	pub(crate) target: crate::records::files::PreviewTarget,
-	pub(crate) data: crate::records::files::FilePreviewData,
-	pub(crate) pdf_pages: std::collections::HashMap<(crate::records::files::PreviewTarget, usize), std::sync::Arc<[u8]>>,
-}

@@ -1,23 +1,24 @@
-//! The key Home offers to add a deadline: in the Deadlines card head when deadlines exist, or
-//! quietly in Your spaces' head when none exist yet.
+//! The key Home offers to add a deadline directly in the right column.
 
 use gpui_kit::{AnyElement, App, IntoElement as _, Window};
 
 use super::keys::Key;
 use super::menu;
-use crate::frame::go_to;
 use crate::pages::home::HomeModel;
-use crate::pages::{Place, SpacePage};
 
-/// `key` leading to a space's deadlines: with one open space its Deadlines page; with several, a
-/// menu of them first.
+/// `key` opening the Add a deadline dialog directly: with one open space immediately; with
+/// several, a menu of open spaces first.
 pub(crate) fn to_deadlines(model: &HomeModel, key: Key, window: &mut Window, cx: &mut App) -> AnyElement {
-	let deadlines = |id| Place::Space { id, page: SpacePage::Deadlines };
 	match model.open.as_slice() {
-		[only] => key.on_click(go_to(&model.frame, deadlines(only.id.clone()), window)).into_any_element(),
+		[only] => {
+			let frame = model.frame.clone();
+			let id = only.id.clone();
+			key.on_click(move |_, window, cx| frame.update(cx, |frame, cx| frame.open_add_deadline(id.clone(), None, window, cx)))
+				.into_any_element()
+		}
 		open => {
 			let frame = model.frame.clone();
-			menu::spaces("add-deadline", key, open, move |id, _, cx| frame.update(cx, |frame, cx| frame.go(deadlines(id), cx)), window, cx)
+			menu::spaces("add-deadline", key, open, move |id, window, cx| frame.update(cx, |frame, cx| frame.open_add_deadline(id, None, window, cx)), window, cx)
 		}
 	}
 }

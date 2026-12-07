@@ -264,7 +264,7 @@ fn node_basename(p: &str) -> String {
 
 /// Switches a file between study material and space info (Move to …, set_space_file_kind):
 /// godspeed never sorts it by itself again. Study to info removes its facts; info to study builds them.
-pub fn set_file_kind(app: &Arc<App>, space_id: &str, file_id: &str, kind: FileKind) -> SpaceOutcome<Json> {
+pub(crate) fn set_file_kind(app: &Arc<App>, space_id: &str, file_id: &str, kind: FileKind) -> SpaceOutcome<Json> {
 	let Some(file) = app.stores.spaces.get_space(space_id).and_then(|r| file_in(&r, file_id).cloned()) else {
 		return fail(404, "not_found", "No such space file");
 	};
@@ -287,7 +287,7 @@ pub fn set_file_kind(app: &Arc<App>, space_id: &str, file_id: &str, kind: FileKi
 }
 
 /// Runs a failed (or any) file again.
-pub fn retry_file(app: &Arc<App>, space_id: &str, file_id: &str) -> SpaceOutcome<()> {
+pub(crate) fn retry_file(app: &Arc<App>, space_id: &str, file_id: &str) -> SpaceOutcome<()> {
 	if app.stores.spaces.get_space(space_id).and_then(|r| file_in(&r, file_id).cloned()).is_none() {
 		return fail(404, "not_found", "No such space file");
 	}
@@ -298,7 +298,8 @@ pub fn retry_file(app: &Arc<App>, space_id: &str, file_id: &str) -> SpaceOutcome
 
 /// Removes a file and its facts, and a PDF's .tex with it (the two are one item). A copied file's
 /// copy is deleted; a linked file is refused (it would come back on the next scan).
-pub fn remove_file(app: &Arc<App>, space_id: &str, file_id: &str) -> SpaceOutcome<()> {
+#[cfg(test)]
+fn remove_file(app: &Arc<App>, space_id: &str, file_id: &str) -> SpaceOutcome<()> {
 	let record = app.stores.spaces.get_space(space_id);
 	let Some((record, file)) = record.and_then(|r| file_in(&r, file_id).cloned().map(|f| (r, f))) else {
 		return fail(404, "not_found", "No such space file");

@@ -17,7 +17,7 @@ use super::Frame;
 use super::check_offer::OfferAnswer;
 use crate::bridge;
 use crate::derive::gap_card::{corner_cards_held, gap_to_show, overdue_to_ask, update_line};
-use crate::derive::space_dialog::{SpaceCheckCard, SpaceCheckOffer, add_check, change_is_progress, undone_words};
+use crate::derive::space_dialog::{SpaceCheckCard, SpaceCheckOffer, add_check, undone_words};
 use crate::kit::home_gap::{GapCardModel, gap_card};
 use crate::kit::home_overdue::{OverdueModel, overdue_notice};
 use crate::kit::notice::NoticeSpec;
@@ -363,7 +363,7 @@ impl Frame {
 	/// on non-Home pages) stacked directly above `NoticeStack`.
 	pub(super) fn corner_cards_drawn(&self, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
 		let place = self.place.shown();
-		if corner_cards_held(place) || (matches!(place, Place::Space { page: SpacePage::Files, .. }) && self.files.read(cx).boxes_shown()) {
+		if corner_cards_held(place) {
 			return Vec::new();
 		}
 		let data = self.feed.read(cx).data();
@@ -373,7 +373,7 @@ impl Frame {
 				.ready()
 				.and_then(|spaces| spaces.iter().find(|s| s.id == check.space_id))
 				.map_or_else(|| SharedString::from("a space"), |s| s.name.clone());
-			let (open_frame, open_space, to_progress) = (cx.entity(), check.space_id.clone(), change_is_progress(&check.lines));
+			let (open_frame, open_space) = (cx.entity(), check.space_id.clone());
 			let (undo_frame, undo_space, undo_run) = (cx.entity(), check.space_id.clone(), check.run.clone());
 			let (close_frame, close_run) = (cx.entity(), check.run.clone());
 			return vec![space_check_card(
@@ -383,8 +383,7 @@ impl Frame {
 					space_name,
 					mode: mode.clone(),
 					on_open: Rc::new(move |_, cx| {
-						let page = if to_progress { SpacePage::Progress } else { SpacePage::Deadlines };
-						open_frame.update(cx, |frame, cx| frame.go(Place::Space { id: open_space.clone(), page }, cx));
+						open_frame.update(cx, |frame, cx| frame.go(Place::Space { id: open_space.clone(), page: SpacePage::Progress }, cx));
 					}),
 					on_undo: Rc::new(move |_, cx| undo_frame.update(cx, |frame, cx| frame.undo_space_check(undo_space.clone(), undo_run.clone(), cx))),
 					on_close: Rc::new(move |_, cx| close_frame.update(cx, |frame, cx| frame.dismiss_space_check(&close_run, cx))),

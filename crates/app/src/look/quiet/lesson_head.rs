@@ -14,7 +14,6 @@ use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, MouseButton, SharedString,
 use super::bar_find::{BarFind, Found, OnBar, bar_find};
 use super::top_bar::bar_word;
 use crate::derive::lesson_dock::DockPanelKind;
-use crate::frame::Frame;
 use crate::kit::ctl;
 use crate::kit::field;
 use crate::kit::keys::{Key, KeyKind};
@@ -27,14 +26,17 @@ use crate::look::ActiveLook as _;
 use crate::pages::ask::AskPage;
 use crate::pages::lesson::LessonPage;
 
-/// Draws the lesson's live title (or inline rename field) over the lit Study tab's sliding surface.
+/// Draws the lesson's live title (or inline rename field) plus its compact `...` menu trigger
+/// over the lit Space tab's sliding surface.
 pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, ink: Hsla, narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (title, renaming) = {
 		let state = lesson.read(cx);
 		(state.title().clone(), state.panels.rename.as_ref().map(|r| (r.field.clone(), r.error.clone())))
 	};
 	let rename_page = lesson.clone();
-	session_bar_crumb(title, renaming, ink, narrow, move |window, cx| rename_page.update(cx, |p, cx| p.start_rename(window, cx)), window, cx)
+	let crumb = session_bar_crumb(title, renaming.clone(), ink, narrow, move |window, cx| rename_page.update(cx, |p, cx| p.start_rename(window, cx)), window, cx);
+	let more = renaming.is_none().then(|| lesson_more(lesson, ink, window, cx));
+	h_flex().min_w_0().flex_shrink(1.).items_center().child(crumb).children(more).into_any_element()
 }
 
 /// Draws an active quick chat's live title (or inline rename field) over the lit Study tab.
@@ -120,15 +122,12 @@ pub(super) fn talk_bar_actions(ask: &Entity<AskPage>, has_open_spaces: bool, win
 	menu::hanging(menu_id, trigger, Anchor::TopRight, items, window, cx)
 }
 
-/// Draws the lesson's right-side Top Bar words (`Sessions`, plugins, `Find`, `Document`, `Cheat sheet`, `More`).
-/// When Find is open, its field takes the place of the other lesson words.
+/// Draws the lesson's right-side Top Bar words (`Find`, plus optional plugins, `Document`, and
+/// `Cheat sheet` docks when the lesson has them). When Find is open, its field replaces the rest.
 pub(super) fn lesson_bar_actions(
-	frame: &Entity<Frame>,
 	lesson: &Entity<LessonPage>,
 	plugins: Option<&Entity<LessonBar>>,
-	sessions_open: bool,
 	narrow: bool,
-	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
 	let (finding, has_docs, has_sheets, active_dock) = {
@@ -145,10 +144,6 @@ pub(super) fn lesson_bar_actions(
 		return find;
 	}
 	let pad = if narrow { px(7.) } else { px(10.) };
-	let toggle_frame = frame.clone();
-	let sessions_key = bar_word("head", "sessions", "Sessions", sessions_open, cx)
-		.px(pad)
-		.on_click(move |_, _, cx| toggle_frame.update(cx, Frame::toggle_study_sessions));
 	let doc_key = has_docs.then(|| {
 		let page = lesson.clone();
 		bar_word("head", "document", "Document", active_dock == Some(DockPanelKind::Document), cx)
@@ -162,16 +157,13 @@ pub(super) fn lesson_bar_actions(
 			.on_click(move |_, _, cx| page.update(cx, |p, cx| p.toggle_dock(DockPanelKind::Sheet, cx)))
 	});
 	let plugin_el = plugins.map(|plugins| plugin_words(plugins, cx));
-	let more = lesson_more(lesson, window, cx);
 	h_flex()
 		.flex_none()
 		.items_center()
-		.child(sessions_key)
 		.children(plugin_el)
-		.child(find)
 		.children(doc_key)
 		.children(sheet_key)
-		.child(more)
+		.child(find)
 		.into_any_element()
 }
 

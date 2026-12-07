@@ -151,17 +151,6 @@ fn is_image(path: &Path) -> bool {
 	})
 }
 
-fn is_audio(path: &Path) -> bool {
-	path.extension().is_some_and(|e| {
-		e.eq_ignore_ascii_case("mp3")
-			|| e.eq_ignore_ascii_case("m4a")
-			|| e.eq_ignore_ascii_case("wav")
-			|| e.eq_ignore_ascii_case("ogg")
-			|| e.eq_ignore_ascii_case("aac")
-			|| e.eq_ignore_ascii_case("flac")
-	})
-}
-
 const IMAGE_MAX_BYTES: u64 = 12 * 1024 * 1024;
 
 /// Inline preview metadata & content for a space file or linked-folder file.
@@ -187,7 +176,7 @@ pub async fn tree_file_preview(app: &Arc<App>, space_id: &str, rel_path: Option<
 				"kind": "binary",
 				"name": name,
 				"modifiedAt": modified_at,
-				"reason": "This PDF could not be previewed here. Use Show in Finder to open it.",
+				"reason": "This PDF could not be previewed here. Open it directly from its folder.",
 			})),
 		};
 	}
@@ -210,7 +199,7 @@ pub async fn tree_file_preview(app: &Arc<App>, space_id: &str, rel_path: Option<
 		}));
 	}
 
-	if is_audio(&abs) {
+	if gs_core::contracts::space::is_recording_file(&name) {
 		return Ok(json!({
 			"kind": "binary",
 			"name": name,

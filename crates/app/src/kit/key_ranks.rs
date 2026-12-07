@@ -43,9 +43,9 @@ fn kind_tones(kind: KeyKind, cx: &App) -> KeyTones {
 			pressed: tokens.status.wrong.blend(tokens.surface.frame.opacity(0.16)),
 		},
 		KeyKind::MainOnPopup => KeyTones {
-			rest: tokens.bar.ink,
-			hover: tokens.bar.ink.blend(white().opacity(0.18)),
-			pressed: tokens.bar.ink.blend(tokens.bar.fill.opacity(0.12)),
+			rest: tokens.bar.fill.blend(tokens.bar.ink.opacity(0.22)),
+			hover: tokens.bar.fill.blend(tokens.bar.ink.opacity(0.30)),
+			pressed: tokens.bar.fill.blend(tokens.bar.ink.opacity(0.16)),
 		},
 		KeyKind::DangerOnPopup => KeyTones {
 			rest: tokens.bar.wrong,

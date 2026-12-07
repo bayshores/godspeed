@@ -24,7 +24,6 @@ use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, TipPlace, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::pages::files_cache::CachedFlatTree;
 use crate::records::files::{SpaceTreeData, TreeDirNode, TreeFileNode, TreeNode};
 
 type SelectNodeCb = Rc<dyn Fn(Option<TreeNode>, &mut Window, &mut App)>;
@@ -92,11 +91,6 @@ pub(crate) fn file_tree(spec: TreeViewSpec<'_>, cb: TreeCallbacks, window: &mut 
 	let has_dirs = !all_dirs.is_empty();
 	let any_expanded = all_dirs.iter().any(|d| spec.expanded.contains(d));
 	file_tree_inner(spec, (Rc::new(all_rows), linked_len), (has_dirs, any_expanded), cb, window, cx)
-}
-
-/// Draws the interactive folder tree using pre-flattened rows cached on `FilesPage`.
-pub(crate) fn file_tree_cached(spec: TreeViewSpec<'_>, flat: &CachedFlatTree, cb: TreeCallbacks, window: &mut Window, cx: &mut App) -> AnyElement {
-	file_tree_inner(spec, (Rc::clone(&flat.all_rows), flat.linked_len), (flat.has_dirs, flat.any_expanded), cb, window, cx)
 }
 
 fn file_tree_inner(

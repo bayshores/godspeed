@@ -3,13 +3,11 @@
 //! (avg and p95 in ms), quad counts (`window.painted_quads().len()`), and how many scroll steps
 //! left the window dirty for an extra redundant redraw.
 
-use std::collections::HashMap;
 use std::time::Instant;
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, App, ElementId, HeadlessAppContext, InputEvent as _, MouseMoveEvent, ScrollDelta, ScrollEvent, SharedString, point, px, size};
+use gpui_kit::{AnyWindowHandle, App, ElementId, HeadlessAppContext, InputEvent as _, MouseMoveEvent, ScrollDelta, ScrollEvent, point, px, size};
 use gs_base::clock;
-use gs_base::time::DAY_MS;
 use gs_json::json;
 
 use super::progress_views::{FULL, progress_full};
@@ -17,8 +15,7 @@ use super::{GS_LAYOUT_PICTURES, HEIGHT, open_in, screens_settings, settle, views
 use crate::headless;
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
-use crate::records::files::{FileCoverage, FileWork, FolderStatus, RemovedFile, SpaceFilesData, SpaceTreeData, parse_space_file};
-use crate::records::progress::Count;
+use crate::records::files::parse_space_file;
 use crate::records::space_study::Fact;
 
 const WIDE: f32 = 1500.;
@@ -209,89 +206,28 @@ fn heavy_progress_snapshot(now_ms: i64) -> crate::records::feed::Snapshot {
 	data
 }
 
-/// Builds a realistic 251-file `SpaceFilesData` fixture across Lectures, Assignments, Readings,
-/// and Info groups, with coverage meters and problem counts on study files.
-fn heavy_files_data(now_ms: i64) -> SpaceFilesData {
-	let mut files = Vec::with_capacity(FILES_COUNT);
-	let mut coverage = HashMap::new();
-	let mut work = HashMap::new();
-
-	for idx in 0..FILES_COUNT {
-		let id = format!("f_{idx:03}");
-		let age_days = (idx % 45) as i64;
-		let added_at = gs_base::time::iso(now_ms - age_days * DAY_MS);
-		let (name, path, kind, status, origin) = if idx < 100 {
-			let num = idx + 1;
-			let name = format!("Lecture {num:02} - Conditional Probability and Bayes Rule Part {num}.pdf");
+fn heavy_files_snapshot(now_ms: i64) -> crate::records::feed::Snapshot {
+	let mut data = progress_full(now_ms);
+	let files: Vec<_> = (0..FILES_COUNT)
+		.map(|idx| {
+			let name = format!("Lecture {:03} - Random Variables.pdf", idx + 1);
 			let path = format!("Lectures/{name}");
-			(name, path, "study", "ready", "linked")
-		} else if idx < 160 {
-			let num = idx - 99;
-			let name = format!("Homework {num:02} - Problem Set {num}.pdf");
-			let path = format!("Assignments/{name}");
-			(name, path, "study", "ready", "copied")
-		} else if idx < 210 {
-			let num = idx - 159;
-			let name = format!("Reading {num:02} - Notes on Random Variables and Expectation.md");
-			let path = format!("Readings/{name}");
-			(name, path, "study", "ready", "linked")
-		} else if idx < 245 {
-			let num = idx - 209;
-			let name = format!("Course Handout {num:02} - Schedule and Formula Sheet.pdf");
-			let path = format!("Info/{name}");
-			(name, path, "info", "ready", "copied")
-		} else {
-			let num = idx - 244;
-			let name = format!("Review Session {num:02}.mp3");
-			let path = format!("Recordings/{name}");
-			(name, path, "study", "failed", "copied")
-		};
-
-		let mut raw = json!({
-			"id": id,
-			"name": name,
-			"path": path,
-			"origin": origin,
-			"kind": kind,
-			"status": status,
-			"addedAt": added_at,
-			"foundByScan": origin == "linked"
-		});
-		if status == "failed"
-			&& let Some(obj) = raw.as_obj_mut()
-		{
-			obj.insert("error", json!("Audio decoding failed."));
-		}
-		files.push(parse_space_file(&raw));
-
-		if idx < 100 || (160..210).contains(&idx) {
-			let total_facts = 8 + (idx % 14);
-			let studied = (idx * 3) % (total_facts + 1);
-			coverage.insert(SharedString::from(id.clone()), FileCoverage { facts: total_facts, in_lessons: studied });
-		} else if (100..130).contains(&idx) {
-			let total = 5 + (idx as u32 % 4);
-			let done = (idx as u32) % (total + 1);
-			work.insert(
-				SharedString::from(id.clone()),
-				FileWork { problems: Count { done, total }, lesson_id: (done > 0).then(|| SharedString::from(format!("chat_hw_{idx}"))) },
-			);
-		}
+			parse_space_file(&json!({
+				"id": format!("f_{idx:03}"),
+				"name": name,
+				"path": path,
+				"origin": "linked",
+				"kind": "study",
+				"status": "ready",
+				"addedAt": gs_base::time::iso(now_ms - 86_400_000),
+				"foundByScan": false
+			}))
+		})
+		.collect();
+	if let Some(Read::Ready(progress)) = data.progress.get_mut(FULL) {
+		progress.space_files = files;
 	}
-
-	SpaceFilesData {
-		space_id: FULL.into(),
-		space_name: "Probability".into(),
-		closed: false,
-		linked_folder: Some("/Users/learner/Courses/MATH180".into()),
-		folder_status: FolderStatus { problem: None, checked_at: Some(gs_base::time::iso(now_ms - 120_000)), settling: 0, skipped: None },
-		shortcuts_dir: Some("/Users/learner/godspeed/spaces/Probability".into()),
-		files,
-		removed_files: vec![RemovedFile { id: "f_old".into(), name: "Draft Schedule.txt".into(), at: gs_base::time::iso(now_ms - DAY_MS) }],
-		coverage,
-		work,
-		file_topics: HashMap::new(),
-		related_files: HashMap::new(),
-	}
+	data
 }
 
 #[test]
@@ -313,20 +249,14 @@ fn scroll_perf_baseline() {
 		results.push((stats, PerfBudget { max_quads: 1100, max_elements: 250, max_avg_ms: 25.0 }));
 	}
 
-	// 2. Space Files (251 files across groups).
+	// 2. Space Files column (251 files inside Space's inline Files column).
 	{
-		let (mut cx, window, frame) = open_in(size(px(WIDE), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Space { id: FULL.into(), page: SpacePage::Files });
-		let page = cx.update(|cx| frame.read(cx).files().clone());
-		cx.update(|cx| {
-			page.update(cx, |p, cx| {
-				p.set_fixture(FULL.into(), heavy_files_data(now_ms), SpaceTreeData::default(), None, cx);
-			});
-		});
-		let stats = measure_scroll(&mut cx, window, "Files (251 files)", "reg:scroll:files:", "reg:files:head");
+		let (mut cx, window, _frame) = open_in(size(px(WIDE), px(HEIGHT)), move |_| heavy_files_snapshot(now_ms), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+		let stats = measure_scroll(&mut cx, window, "Files (251 files)", "reg:scroll:ow-files", "ctl:ow-files:file-f_000");
 		if pictures {
 			headless::picture(&mut cx, window, "scroll-perf-files");
 		}
-		results.push((stats, PerfBudget { max_quads: 500, max_elements: 450, max_avg_ms: 35.0 }));
+		results.push((stats, PerfBudget { max_quads: 1600, max_elements: 900, max_avg_ms: 35.0 }));
 	}
 
 	// 3. Home (control baseline, expanded sessions list inside the One Window middle sheet).

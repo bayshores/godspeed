@@ -187,11 +187,11 @@ pub(crate) fn attach_drawer_resize(body: Div, width: f32, frame: &Entity<Frame>,
 }
 
 fn drawer_header(drawer: &Entity<FileTreeDrawerPage>, has_space: bool, place: &Place, cx: &App) -> AnyElement {
-	let on_files_tab = matches!(place, Place::Space { page: SpacePage::Files, .. });
+	let on_space = matches!(place, Place::Space { page: SpacePage::Progress, .. });
 	let full_view_h = (cx.look().tokens.type_.key.line + px(6.)).max(cx.look().tokens.size.bar_key);
-	let full_view_btn = (has_space && !on_files_tab).then(|| {
+	let full_view_btn = (has_space && !on_space).then(|| {
 		let d = drawer.clone();
-		dialog::quiet_key(DRAWER_PAGE, "full-view", "Full view", cx)
+		dialog::quiet_key(DRAWER_PAGE, "full-view", "Open space", cx)
 			.h(full_view_h)
 			.on_click(move |_, _, cx| d.update(cx, FileTreeDrawerPage::open_full_files_tab))
 	});

@@ -59,7 +59,7 @@ use crate::pages::activity::{ActivityPanelModel, ActivityRow, ActivityState};
 use crate::pages::ask::{AskPage, new_chat_space};
 use crate::pages::cheat_sheet::CheatSheetPage;
 use crate::pages::deadline_detail::DeadlineDetailPage;
-use crate::pages::deadlines::DeadlinesPage;
+use crate::pages::deadline_dialog_state::DeadlineDialogState;
 use crate::pages::file_tree::FileTreeDrawerPage;
 use crate::pages::files::FilesPage;
 use crate::pages::graph::GraphPage;
@@ -108,9 +108,6 @@ pub(crate) struct Frame {
 	/// Takes the keys on a page with no field of its own, so the keys of the list reach the frame
 	/// there.
 	focus: FocusHandle,
-	/// Home's field takes the keys once Home is drawn. Until then the frame keeps them, so a key
-	/// pressed while the page left fades out is not lost.
-	field_waits: bool,
 	/// The shortcuts list, while it is open or leaving.
 	shortcuts: Option<Open>,
 	/// The About godspeed card, while open or leaving.
@@ -124,6 +121,9 @@ pub(crate) struct Frame {
 	/// The Add space / Edit space dialog, while open or leaving.
 	space_dialog: Option<Entity<SpaceDialogState>>,
 	_space_dialog_sub: Option<Subscription>,
+	/// The Add a deadline dialog opened from Home or Space, while open or leaving.
+	deadline_dialog: Option<Entity<DeadlineDialogState>>,
+	_deadline_dialog_sub: Option<Subscription>,
 	/// The "What's new" release notes dialog, while open or leaving.
 	whats_new: Option<WhatsNewModal>,
 	/// Active appearance choices combined with `view_state.text_size` to derive Quiet's live look.
@@ -160,7 +160,6 @@ pub(crate) struct Frame {
 	files: Entity<FilesPage>,
 	file_tree: Entity<FileTreeDrawerPage>,
 	mock: Entity<MockPage>,
-	deadlines: Entity<DeadlinesPage>,
 	deadline_detail: Entity<DeadlineDetailPage>,
 	cheat_sheet: Entity<CheatSheetPage>,
 	graph: Entity<GraphPage>,
@@ -279,7 +278,6 @@ impl Frame {
 		let files = cx.new(|cx| FilesPage::new(this.clone(), app.clone(), window, cx));
 		let file_tree = cx.new(|cx| FileTreeDrawerPage::new(this.clone(), app.clone(), window, cx));
 		let mock = cx.new(|cx| MockPage::new(this.clone(), app.clone(), window, cx));
-		let deadlines = cx.new(|cx| DeadlinesPage::new(this.clone(), app.clone(), cx));
 		let deadline_detail = cx.new(|cx| DeadlineDetailPage::new(this.clone(), app.clone(), cx));
 		let cheat_sheet = cx.new(|cx| CheatSheetPage::new(app.clone(), window, cx));
 		let graph = cx.new(|cx| GraphPage::new(this.clone(), app.clone(), window, cx));
@@ -303,7 +301,6 @@ impl Frame {
 			lesson_initial_attachments: None,
 			window: window.window_handle(),
 			focus: cx.focus_handle(),
-			field_waits: false,
 			shortcuts: None,
 			about: None,
 			search: None,
@@ -311,6 +308,8 @@ impl Frame {
 			sync: SyncState::default(),
 			space_dialog: None,
 			_space_dialog_sub: None,
+			deadline_dialog: None,
+			_deadline_dialog_sub: None,
 			whats_new: None,
 			appearance: AppearanceSettingsRecord::default(),
 			notices: NoticeStack::default(),
@@ -331,7 +330,6 @@ impl Frame {
 			files,
 			file_tree,
 			mock,
-			deadlines,
 			deadline_detail,
 			cheat_sheet,
 			graph,
@@ -441,23 +439,6 @@ impl Frame {
 		&self.ask_page
 	}
 
-	/// Toggles the collapsible Sessions sidebar while viewing an active Lesson, closing any open
-	/// Document or Cheat sheet dock so the lesson keeps its full reading width.
-	pub(crate) fn toggle_study_sessions(&mut self, cx: &mut Context<Self>) {
-		let opening = !self.ask_page.read(cx).lesson_sidebar_open();
-		if opening {
-			self.lesson.update(cx, LessonPage::close_dock);
-		}
-		self.ask_page.update(cx, |page, cx| page.toggle_lesson_sidebar(cx));
-		cx.notify();
-	}
-
-	/// Closes the collapsible Sessions sidebar when a Lesson dock opens.
-	pub(crate) fn close_study_sessions(&mut self, cx: &mut Context<Self>) {
-		self.ask_page.update(cx, |page, cx| page.close_lesson_sidebar(cx));
-		cx.notify();
-	}
-
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn files(&self) -> &Entity<FilesPage> {
 		&self.files
@@ -475,11 +456,6 @@ impl Frame {
 
 	pub(crate) fn lesson_start_state(&self) -> &LessonStartState {
 		&self.lesson_start
-	}
-
-	#[cfg(all(test, target_os = "macos"))]
-	pub(crate) fn deadlines(&self) -> &Entity<DeadlinesPage> {
-		&self.deadlines
 	}
 
 	pub(crate) fn deadline_detail(&self) -> &Entity<DeadlineDetailPage> {
@@ -615,11 +591,7 @@ impl Render for Frame {
 		self.see_files(&spaces);
 		let head = self.head(&spaces, cx);
 		crate::look::set_active_spot(head.space_color(), cx);
-		let (page, drawn) = self.page_area(&frame, window, cx);
-		if self.field_waits && matches!(drawn, Place::Study(None)) {
-			self.field_waits = false;
-			self.ask_page.update(cx, |ask, cx| ask.focus_field(window, cx));
-		}
+		let (page, _drawn) = self.page_area(&frame, window, cx);
 		let page_modals = self.page_modals_drawn(&frame, &all_spaces, &teacher, window, cx);
 		let activity_visible = self.activity.is_open() || self.activity_changed.is_some();
 		let (activity, activity_changed) = (self.activity, self.activity_changed);
@@ -659,7 +631,6 @@ impl Render for Frame {
 			space_has_files: self.active_space_has_files(cx),
 			file_tree_width,
 			bar_page: match self.place.shown() {
-				Place::Space { page: crate::pages::SpacePage::Files, .. } => Some(BarPage::Files(self.files.clone())),
 				Place::Space { page: crate::pages::SpacePage::Graph, .. } | Place::Graph => Some(BarPage::Graph(self.graph.clone())),
 				_ => None,
 			},

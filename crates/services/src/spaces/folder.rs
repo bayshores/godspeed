@@ -77,7 +77,7 @@ pub fn link_folder(app: &Arc<App>, space_id: &str, folder: &str) -> SpaceOutcome
 }
 
 /// Unlink: the linked files leave the space, their facts with them.
-pub fn unlink_folder(app: &Arc<App>, space_id: &str) -> SpaceOutcome<Json> {
+pub(crate) fn unlink_folder(app: &Arc<App>, space_id: &str) -> SpaceOutcome<Json> {
 	let Some(record) = app.stores.spaces.get_space(space_id) else { return no_space() };
 	if !record["linkedFolder"].truthy() {
 		return fail(400, "no_folder", "This space has no linked folder");
@@ -98,7 +98,7 @@ pub fn unlink_folder(app: &Arc<App>, space_id: &str) -> SpaceOutcome<Json> {
 }
 
 /// The linked folder as its last scan saw it: `{ problem, checkedAt, settling, skipped? }`.
-pub fn folder_status_of(app: &App, space_id: &str) -> Json {
+pub(crate) fn folder_status_of(app: &App, space_id: &str) -> Json {
 	app.spaces.folder_scans.lock().get(space_id).cloned().unwrap_or_else(|| json!({ "problem": null, "checkedAt": null, "settling": 0 }))
 }
 

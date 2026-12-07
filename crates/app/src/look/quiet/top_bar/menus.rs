@@ -15,7 +15,6 @@ use super::super::mock::mock_bar_actions;
 use super::{bar_word, fade_on_change};
 use crate::frame::{Frame, act, go_to};
 use crate::kit::cheat_sheet::head::{SheetHeadProps, cheat_sheet_bar_actions};
-use crate::kit::files_tab::cards::linked_folder_button;
 use crate::kit::keymap;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuEnd, MenuItem};
@@ -26,10 +25,8 @@ use crate::kit::ctl;
 use crate::look::ActiveLook as _;
 use crate::look::compose::{BarPage, FrameParts, Head};
 use crate::magnifier;
-use crate::pages::files::FilesPage;
 use crate::pages::graph::GraphPage;
 use crate::pages::{Place, SpacePage};
-use crate::records::Read;
 use crate::records::spaces::Space;
 
 const APP_MENU: [(&str, Option<&str>); 6] = [
@@ -176,14 +173,13 @@ pub(super) fn plus_tab(parts: &FrameParts, window: &mut Window, cx: &mut App) ->
 	h_flex().flex_none().h_full().items_center().child(plus_el).into_any_element()
 }
 
-pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+pub(super) fn page_actions(parts: &FrameParts, (narrow, two_lines): (bool, bool), window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let page_words = match &parts.bar_page {
-		Some(BarPage::Files(files)) => files_bar_words(files, narrow, window, cx),
 		Some(BarPage::Graph(graph)) => graph_bar_words(graph, narrow, cx),
 		None => None,
 	};
 	match &parts.head {
-		Head::Space { space, page: Some(SpacePage::Progress), .. } => Some(space_progress_bar_actions(parts, &space.id, narrow, window, cx)),
+		Head::Space { space, page: Some(SpacePage::Progress), .. } => Some(space_progress_bar_actions(parts, &space.id, (narrow, two_lines), window, cx)),
 		Head::Space { space, page: Some(SpacePage::Graph), .. } => Some(space_graph_bar_actions(parts, &space.id, page_words, narrow, window, cx)),
 		Head::Space { space, .. } => {
 			let edit_frame = parts.frame.clone();
@@ -196,7 +192,7 @@ pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window
 			}
 			Some(edit.into_any_element())
 		}
-		Head::Lesson { lesson, plugins, sessions_open, .. } => Some(lesson_bar_actions(&parts.frame, lesson, plugins.as_ref(), *sessions_open, narrow, window, cx)),
+		Head::Lesson { lesson, plugins, .. } => Some(lesson_bar_actions(lesson, plugins.as_ref(), narrow, cx)),
 		Head::Talk { ask, .. } => Some(talk_bar_actions(ask, !parts.spaces.is_empty(), window, cx)),
 		Head::Mock { mock, .. } => mock_bar_actions(mock, cx),
 		Head::Deadline(info) => {
@@ -214,12 +210,21 @@ pub(super) fn page_actions(parts: &FrameParts, narrow: bool, window: &mut Window
 	}
 }
 
-fn space_progress_bar_actions(parts: &FrameParts, space_id: &SharedString, narrow: bool, window: &mut Window, cx: &App) -> AnyElement {
+/// Space landing `Files ⌘B` / `Add a folder` word, moved to the lower bar line on narrow two-line windows.
+pub(super) fn space_files_word(parts: &FrameParts, narrow: bool, cx: &App) -> Option<AnyElement> {
+	let Head::Space { space, page: Some(SpacePage::Progress), .. } = &parts.head else {
+		return None;
+	};
+	Some(build_space_files_word(parts, &space.id, narrow, cx))
+}
+
+fn build_space_files_word(parts: &FrameParts, space_id: &SharedString, narrow: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
 	let pad_x = if narrow { px(7.) } else { px(10.) };
-	let left_word = if parts.space_has_files {
-		let hint = (!narrow).then(|| keys::bar_keycap("toggle-file-tree", bar.ink, "head", "file-tree-key")).flatten();
+	if parts.space_has_files {
+		let hint = keys::bar_keycap("toggle-file-tree", bar.ink, "head", "file-tree-key");
+		let toggle_frame = parts.frame.clone();
 		Key::new(ctl("head", "file-tree"), KeyKind::Bar)
 			.h(tokens.size.bar_word_h())
 			.px(pad_x)
@@ -229,15 +234,24 @@ fn space_progress_bar_actions(parts: &FrameParts, space_id: &SharedString, narro
 			.tip("Files")
 			.child(Words::new("Files", Role::Ui, bar.ink).fixed().named("head", "file-tree"))
 			.children(hint)
-			.on_click(act(&parts.frame, window, Frame::toggle_file_tree))
+			.on_click(move |_, window, cx| toggle_frame.update(cx, |frame, cx| frame.toggle_file_tree(window, cx)))
+			.into_any_element()
 	} else {
 		let link_frame = parts.frame.clone();
 		let link_id = space_id.clone();
 		bar_word("head", "add-folder", "Add a folder", false, cx)
 			.px(pad_x)
 			.on_click(move |_, _, cx| link_frame.update(cx, |frame, cx| frame.link_folder_to_space(link_id.clone(), cx)))
-	};
-	let graph_hint = (!narrow).then(|| keys::bar_keycap("jump-graph", bar.ink, "head", "graph-key")).flatten();
+			.into_any_element()
+	}
+}
+
+fn space_progress_bar_actions(parts: &FrameParts, space_id: &SharedString, (narrow, two_lines): (bool, bool), window: &mut Window, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let bar = tokens.bar;
+	let pad_x = if narrow { px(7.) } else { px(10.) };
+	let left_word = (!two_lines).then(|| build_space_files_word(parts, space_id, narrow, cx));
+	let graph_hint = keys::bar_keycap("jump-graph", bar.ink, "head", "graph-key");
 	let graph_word = Key::new(ctl("head", "space-graph"), KeyKind::Bar)
 		.h(tokens.size.bar_word_h())
 		.px(pad_x)
@@ -248,7 +262,7 @@ fn space_progress_bar_actions(parts: &FrameParts, space_id: &SharedString, narro
 		.children(graph_hint)
 		.on_click(go_to(&parts.frame, Place::Space { id: space_id.clone(), page: SpacePage::Graph }, window));
 	let find_word = one_window_find_word(&parts.frame, narrow, cx);
-	h_flex().flex_none().items_center().child(left_word).child(graph_word).child(find_word).into_any_element()
+	h_flex().flex_none().items_center().children(left_word).child(graph_word).child(find_word).into_any_element()
 }
 
 fn space_graph_bar_actions(
@@ -265,6 +279,7 @@ fn space_graph_bar_actions(
 	let drawer_open = parts.file_tree.read(cx).open;
 	let files_fg = if drawer_open { bar.fill } else { bar.ink };
 	let files_hint = (!narrow).then(|| keys::bar_keycap("toggle-file-tree", files_fg, "head", "file-tree-key")).flatten();
+	let toggle_frame = parts.frame.clone();
 	let mut files_word = Key::new(ctl("head", "file-tree"), KeyKind::Bar)
 		.h(tokens.size.bar_word_h())
 		.px(pad_x)
@@ -274,7 +289,7 @@ fn space_graph_bar_actions(
 		.tip("File Tree")
 		.child(Words::new("Files", Role::Ui, files_fg).fixed().named("head", "file-tree"))
 		.children(files_hint)
-		.on_click(act(&parts.frame, window, Frame::toggle_file_tree));
+		.on_click(move |_, window, cx| toggle_frame.update(cx, |frame, cx| frame.toggle_file_tree(window, cx)));
 	if drawer_open {
 		files_word = files_word.fill(bar.ink);
 	}
@@ -319,7 +334,7 @@ fn one_window_find_word(frame: &Entity<Frame>, narrow: bool, cx: &App) -> AnyEle
 }
 
 /// Quick File Tree (`Files ⌘B`) toggle word (`ctl:head:file-tree`) on non-One-Window pages.
-pub(super) fn file_tree_word(parts: &FrameParts, compact: bool, window: &Window, cx: &App) -> Option<AnyElement> {
+pub(super) fn file_tree_word(parts: &FrameParts, compact: bool, _window: &Window, cx: &App) -> Option<AnyElement> {
 	if parts.spaces.is_empty()
 		|| parts.place == Place::Home
 		|| matches!(parts.place, Place::Space { page: SpacePage::Progress | SpacePage::Graph, .. } | Place::Mock { .. })
@@ -331,6 +346,7 @@ pub(super) fn file_tree_word(parts: &FrameParts, compact: bool, window: &Window,
 	let bar = tokens.bar;
 	let fg = if open { bar.fill } else { bar.ink };
 	let hint = keys::bar_keycap("toggle-file-tree", fg, "head", "file-tree-key");
+	let toggle_frame = parts.frame.clone();
 	let mut key = Key::new(ctl("head", "file-tree"), KeyKind::Bar)
 		.h(tokens.size.bar_word_h())
 		.px(if compact { px(7.) } else { px(10.) })
@@ -340,7 +356,7 @@ pub(super) fn file_tree_word(parts: &FrameParts, compact: bool, window: &Window,
 		.tip("File Tree")
 		.child(Words::new("Files", Role::Ui, fg).fixed().named("head", "file-tree"))
 		.children(hint)
-		.on_click(act(&parts.frame, window, Frame::toggle_file_tree));
+		.on_click(move |_, window, cx| toggle_frame.update(cx, |frame, cx| frame.toggle_file_tree(window, cx)));
 	if open {
 		key = key.fill(bar.ink);
 	}
@@ -431,47 +447,6 @@ pub(super) fn app_menu(parts: &FrameParts, compact: bool, window: &mut Window, c
 		);
 	}
 	menu::hanging("app-menu", trigger, Anchor::TopRight, items, window, cx)
-}
-
-/// The Files page's words: Find while it has files, then the linked
-/// folder (or Link a folder) and Add files, which give way while Find is open.
-fn files_bar_words(files: &Entity<FilesPage>, narrow: bool, window: &mut Window, cx: &mut App) -> Option<(AnyElement, bool)> {
-	let page = files.read(cx);
-	let Read::Ready(record) = &page.record else { return None };
-	let (finding, busy, has_files) = (page.finding, page.busy, !record.files.is_empty());
-	let (linked, status) = (record.linked_folder.clone(), record.folder_status.clone());
-	let field = page.find_input.clone();
-	let (open, close) = (files.clone(), files.clone());
-	let find = has_files.then(|| {
-		bar_find(
-			BarFind {
-				label: "Find a file",
-				field: finding.then_some(&field),
-				found: None,
-				on_open: Rc::new(move |window, cx| open.update(cx, |files, cx| files.open_find(window, cx))),
-				on_close: Rc::new(move |window, cx| close.update(cx, |files, cx| files.clear_find(window, cx))),
-				narrow,
-			},
-			cx,
-		)
-	});
-	if finding {
-		return find.map(|find| (find, true));
-	}
-	let folder = match linked {
-		Some(path) => linked_folder_button(bar_word("files", "linked-folder", "Linked folder", false, cx), files, path, &status, busy, window, cx),
-		None => {
-			let files = files.clone();
-			let key = bar_word("files", "link-folder", "Link a folder", false, cx);
-			if busy { key.disabled(true) } else { key.on_click(move |_, _, cx| files.update(cx, FilesPage::pick_folder_to_link)) }.into_any_element()
-		}
-	};
-	let add = {
-		let files = files.clone();
-		let key = bar_word("files", "add-files", "Add files", false, cx);
-		if busy { key.disabled(true) } else { key.on_click(move |_, _, cx| files.update(cx, FilesPage::pick_files_to_add)) }
-	};
-	Some((h_flex().flex_none().items_center().children(find).child(folder).child(add).into_any_element(), false))
 }
 
 /// The Graph page's words: Find while it has facts, and with no space Add files,

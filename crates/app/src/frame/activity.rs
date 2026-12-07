@@ -151,7 +151,7 @@ impl Frame {
 
 	fn open_ask_id(&self) -> Option<&str> {
 		match self.place.shown() {
-			Place::Study(Some(id)) => Some(id.as_ref()),
+			Place::Study(id) => Some(id.as_ref()),
 			_ => None,
 		}
 	}
@@ -376,7 +376,7 @@ impl Frame {
 	pub(super) fn teacher_popover_model(&self, teacher: SharedString, cx: &Context<Self>) -> TeacherPopoverModel {
 		let snap = &self.activity_live.snapshot;
 		let waits_at = if let Some(id) = snap.waiting_talks.first() {
-			Some(Place::Study(Some(id.clone())))
+			Some(Place::Study(id.clone()))
 		} else {
 			snap.waiting_lessons.first().map(|id| Place::SavedLesson(id.clone()))
 		};

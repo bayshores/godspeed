@@ -44,52 +44,6 @@ pub(crate) struct SpaceFile {
 	pub(crate) raw: Json,
 }
 
-/// A file removed from a space lately, shown in Recent changes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RemovedFile {
-	pub(crate) id: SharedString,
-	pub(crate) name: SharedString,
-	pub(crate) at: String,
-}
-
-/// A problem the linked-folder scanner reported.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FolderProblem {
-	Missing,
-	NotResponding,
-	Empty,
-	TooManyFiles,
-}
-
-impl FolderProblem {
-	fn parse(raw: &str) -> Option<FolderProblem> {
-		match raw {
-			"missing" => Some(FolderProblem::Missing),
-			"not-responding" => Some(FolderProblem::NotResponding),
-			"empty" => Some(FolderProblem::Empty),
-			"too-many-files" => Some(FolderProblem::TooManyFiles),
-			_ => None,
-		}
-	}
-}
-
-/// Files inside a linked folder that could not be read.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct SkippedFiles {
-	pub(crate) count: usize,
-	pub(crate) examples: Vec<String>,
-	pub(crate) google: usize,
-}
-
-/// The linked folder's latest scan state.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct FolderStatus {
-	pub(crate) problem: Option<FolderProblem>,
-	pub(crate) checked_at: Option<String>,
-	pub(crate) settling: usize,
-	pub(crate) skipped: Option<SkippedFiles>,
-}
-
 /// Study coverage for one file from the progress payload.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct FileCoverage {
@@ -107,54 +61,6 @@ pub(crate) struct FileWork {
 /// Whether a space file is eligible for manual "Build facts" extraction.
 pub(crate) fn can_build_facts_of(kind: FileKind, status: FileStatus, facts_skipped: bool) -> bool {
 	kind == FileKind::Study && (status == FileStatus::WaitingApproval || (status == FileStatus::Ready && facts_skipped))
-}
-
-/// One Knowledge Graph topic linked to a space file (locally matched at 0 tokens or from extracted facts).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct FileTopicLink {
-	pub(crate) topic_id: SharedString,
-	pub(crate) topic_name: SharedString,
-}
-
-/// One semantically related file in the same space (computed locally at 0 tokens).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RelatedFileLink {
-	pub(crate) file_id: SharedString,
-	pub(crate) file_name: SharedString,
-}
-
-/// Complete Files-tab snapshot for one space.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct SpaceFilesData {
-	pub(crate) space_id: SharedString,
-	pub(crate) space_name: SharedString,
-	pub(crate) closed: bool,
-	pub(crate) linked_folder: Option<SharedString>,
-	pub(crate) folder_status: FolderStatus,
-	pub(crate) shortcuts_dir: Option<SharedString>,
-	pub(crate) files: Vec<SpaceFile>,
-	pub(crate) removed_files: Vec<RemovedFile>,
-	pub(crate) coverage: HashMap<SharedString, FileCoverage>,
-	pub(crate) work: HashMap<SharedString, FileWork>,
-	pub(crate) file_topics: HashMap<SharedString, Vec<FileTopicLink>>,
-	pub(crate) related_files: HashMap<SharedString, Vec<RelatedFileLink>>,
-}
-
-impl SpaceFilesData {
-	pub(crate) fn has_waiting_files(&self) -> bool {
-		!self.closed && self.files.iter().any(|f| f.kind == FileKind::Study && f.status == FileStatus::WaitingApproval)
-	}
-
-	pub(crate) fn waiting_file_ids(&self) -> Vec<String> {
-		if self.closed {
-			return Vec::new();
-		}
-		self.files
-			.iter()
-			.filter(|f| f.kind == FileKind::Study && f.status == FileStatus::WaitingApproval)
-			.map(|f| f.id.to_string())
-			.collect()
-	}
 }
 
 /// One node in the live folder tree.
@@ -215,11 +121,10 @@ pub(crate) struct SpaceTreeData {
 	pub(crate) read_error: Option<SharedString>,
 }
 
-/// Which file the inline preview reads: a copied file by `fileId` or a linked file by `relPath`.
+/// Which file the inline preview reads, by `fileId`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PreviewTarget {
 	FileId(SharedString),
-	RelPath(SharedString),
 }
 
 /// Inline preview data returned by `tree_file_preview`.
@@ -230,52 +135,6 @@ pub(crate) enum FilePreviewData {
 	Pdf { name: SharedString, page_count: usize, aspect: f32 },
 	Image { name: SharedString, bytes: Arc<[u8]> },
 	Binary { name: SharedString, reason: SharedString },
-}
-
-/// One passage match returned by searching inside a space's indexed files.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SearchFilesHit {
-	pub(crate) file_id: SharedString,
-	pub(crate) file_name: SharedString,
-	pub(crate) range: SharedString,
-	pub(crate) excerpt: SharedString,
-}
-
-/// Result of searching inside a space's indexed files.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SearchFilesResult {
-	pub(crate) query: SharedString,
-	pub(crate) summary: SharedString,
-	pub(crate) hits: Vec<SearchFilesHit>,
-}
-
-pub(crate) fn parse_space_files(
-	record: &Json,
-	folder_status: FolderStatus,
-	shortcuts_dir: Option<SharedString>,
-	coverage: HashMap<SharedString, FileCoverage>,
-	work: HashMap<SharedString, FileWork>,
-) -> SpaceFilesData {
-	let files = record["files"].items().iter().map(parse_space_file).collect();
-	let removed_files = record["removedFiles"]
-		.items()
-		.iter()
-		.filter_map(|item| Some(RemovedFile { id: item["id"].opt_shared()?, name: item["name"].shared(), at: item["at"].str_or_empty().to_owned() }))
-		.collect();
-	SpaceFilesData {
-		space_id: record["id"].shared(),
-		space_name: record["name"].shared(),
-		closed: record["closed"].truthy(),
-		linked_folder: record["linkedFolder"].opt_shared(),
-		folder_status,
-		shortcuts_dir,
-		files,
-		removed_files,
-		coverage,
-		work,
-		file_topics: HashMap::new(),
-		related_files: HashMap::new(),
-	}
 }
 
 pub(crate) fn parse_space_file(file: &Json) -> SpaceFile {
@@ -295,23 +154,6 @@ pub(crate) fn parse_space_file(file: &Json) -> SpaceFile {
 		facts_skipped: file["factsSkipped"].as_bool() == Some(true),
 		approved_for_facts: file["approvedForFacts"].as_bool() == Some(true),
 		raw: file.clone(),
-	}
-}
-
-pub(crate) fn parse_folder_status(json: &Json) -> FolderStatus {
-	let skipped = json["skipped"].as_obj().and_then(|obj| {
-		let count = obj.get("count").and_then(Json::as_f64).unwrap_or(0.0) as usize;
-		(count > 0).then(|| SkippedFiles {
-			count,
-			examples: obj.get("examples").map(|arr| arr.items().iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default(),
-			google: obj.get("google").and_then(Json::as_f64).unwrap_or(0.0) as usize,
-		})
-	});
-	FolderStatus {
-		problem: json["problem"].as_str().and_then(FolderProblem::parse),
-		checked_at: json["checkedAt"].non_empty().map(str::to_owned),
-		settling: json["settling"].as_f64().unwrap_or(0.0) as usize,
-		skipped,
 	}
 }
 

@@ -31,7 +31,7 @@ use crate::pages::progress::MiddleInline;
 use crate::pages::{Place, SpacePage};
 use crate::records::files::{FilePreviewData, PreviewTarget};
 
-fn apply_zoom(cx: &mut HeadlessAppContext, window: AnyWindowHandle, zoom: f32) {
+pub(super) fn apply_zoom(cx: &mut HeadlessAppContext, window: AnyWindowHandle, zoom: f32) {
 	cx.update(|cx| {
 		crate::look::apply_appearance(&AppearanceSpec { text_size: zoom, ..Default::default() }, cx);
 	});
@@ -43,7 +43,7 @@ fn apply_zoom(cx: &mut HeadlessAppContext, window: AnyWindowHandle, zoom: f32) {
 	settle(cx, window);
 }
 
-fn assert_clean(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, label: &str) {
+pub(super) fn assert_clean(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &Entity<Frame>, label: &str) {
 	let mut breaches = check_frame_rules(cx, window, Width::Wide, false);
 	let asked = frames_asked_at_rest(cx, window);
 	if asked > 0 {

@@ -4,12 +4,12 @@
 //!   plus `"Not on it, but before ..."` suggestions, collapsible `"N left out"`, and
 //!   `Ask <teacher> to check` plate.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, div, px};
 use gs_core::spaces::deadline_requests::RequestKind;
 
 use super::material::{DeadlineMaterial, MaterialDay};
@@ -42,7 +42,7 @@ pub(crate) struct CoversSpec<'a> {
 }
 
 /// Draws the `"What's on it"` section directly in the centered Deadline column.
-pub(crate) fn covers_sheet(spec: CoversSpec<'_>, _window: &mut Window, cx: &mut App) -> AnyElement {
+pub(crate) fn covers_sheet(spec: CoversSpec<'_>, cx: &mut App) -> AnyElement {
 	if spec.deadline.file_ids.is_empty() {
 		return empty_covers_section(&spec, cx);
 	}
@@ -55,14 +55,13 @@ pub(crate) fn covers_sheet(spec: CoversSpec<'_>, _window: &mut Window, cx: &mut 
 		.px(px(14.))
 		.on_click(move |_, window, cx| p_pick.update(cx, |p, cx| p.open_edit(window, cx)));
 
-	let included_set: HashSet<&str> = spec.deadline.file_ids.iter().map(SharedString::as_ref).collect();
 	let by_id: HashMap<&str, &SpaceFile> = spec.files.iter().map(|f| (f.id.as_ref(), f)).collect();
 	let checklist_rows: Vec<AnyElement> = spec
 		.deadline
 		.file_ids
 		.iter()
 		.filter_map(|fid| by_id.get(fid.as_ref()).copied())
-		.map(|file| file_checklist_row(&spec, file, included_set.contains(file.id.as_ref()), cx))
+		.map(|file| file_checklist_row(&spec, file, cx))
 		.collect();
 
 	let not_included = (!spec.material.not_included.is_empty())
@@ -123,7 +122,7 @@ pub(crate) fn covers_sheet(spec: CoversSpec<'_>, _window: &mut Window, cx: &mut 
 		.into_any_element()
 }
 
-fn file_checklist_row(spec: &CoversSpec<'_>, file: &SpaceFile, checked: bool, cx: &App) -> AnyElement {
+fn file_checklist_row(spec: &CoversSpec<'_>, file: &SpaceFile, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let space_fill = tokens.spaces[spec.color_index % tokens.spaces.len()].fill;
 	let check_box = {
@@ -133,19 +132,19 @@ fn file_checklist_row(spec: &CoversSpec<'_>, file: &SpaceFile, checked: bool, cx
 		let mut btn = Key::new(ctl(DETAIL_PAGE, &format!("cov-toggle-{}", file.id)), KeyKind::Flat)
 			.size(px(24.))
 			.justify_center()
-			.tip(if checked { "Leave out of deadline" } else { "Include in deadline" })
+			.tip("Leave out of deadline")
 			.child(
 				div()
 					.size(px(18.))
 					.rounded(px(4.))
-					.bg(if checked { space_fill } else { tokens.surface.hover })
+					.bg(space_fill)
 					.flex()
 					.items_center()
 					.justify_center()
-					.children(checked.then(|| Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.on_space))),
+					.child(Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.on_space)),
 			);
 		if !saving {
-			btn = btn.on_click(move |_, _, cx| p.update(cx, |p, cx| p.save_files(vec![fid.clone()], !checked, cx)));
+			btn = btn.on_click(move |_, _, cx| p.update(cx, |p, cx| p.save_files(vec![fid.clone()], false, cx)));
 		}
 		btn
 	};
@@ -169,7 +168,7 @@ fn file_checklist_row(spec: &CoversSpec<'_>, file: &SpaceFile, checked: bool, cx
 		.justify_between()
 		.child(div().flex_1().min_w_0().child(Words::new(file.name.clone(), Role::Ui, tokens.text.one).named(DETAIL_PAGE, &format!("cov-name-{}", file.id)).wraps()))
 		.children(meta_text.map(|m| div().flex_none().child(Words::new(m, Role::Ui, tokens.text.two).named(DETAIL_PAGE, &format!("cov-meta-{}", file.id)))))
-		.on_click(move |_, _, cx| open_frame.update(cx, |f, cx| f.open_space_file(open_space.clone(), open_fid.clone(), cx)));
+		.on_click(move |_, _, cx| open_frame.update(cx, |f, cx| f.open_inline_file(open_space.clone(), open_fid.clone(), cx)));
 
 	h_flex()
 		.w_full()

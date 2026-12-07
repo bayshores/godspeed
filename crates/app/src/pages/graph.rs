@@ -390,14 +390,4 @@ impl GraphPage {
 		}
 		cx.notify();
 	}
-
-	/// Selects `topic_id` immediately if graph data is loaded, otherwise once the reload finishes.
-	pub(crate) fn pick_topic_when_ready(&mut self, topic_id: SharedString, cx: &mut Context<Self>) {
-		if self.data.ready().is_some() {
-			self.pending_topic = None;
-			self.pick_topic(Some(topic_id), cx);
-		} else {
-			self.pending_topic = Some(topic_id);
-		}
-	}
 }

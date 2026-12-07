@@ -22,29 +22,40 @@ use crate::motion::{self, Travel};
 
 /// Left column width (`Files` on Space, `Spaces` on Home).
 pub(crate) const LEFT_COL_W: f32 = 296.;
-/// Right column width (teacher question + featured deadline + later deadlines + Made).
+/// Right column width on 3-column rooms (`>= 1120 px`).
 pub(crate) const RIGHT_COL_W: f32 = 336.;
-/// Horizontal gap between adjacent columns in the 3-column workspace.
+/// Right column width on 2-column rooms (`760..1120 px`, e.g. `900 px`).
+const RIGHT_COL_MEDIUM_W: f32 = 300.;
+/// Horizontal gap between adjacent columns in the workspace.
 pub(crate) const COL_GAP: f32 = 16.;
-/// Minimum room width for the full 3-column One Window layout; below this the page stacks cleanly.
+/// Minimum room width for the full 3-column One Window layout; below this the left column folds.
 pub(crate) const THREE_COL_AT: f32 = 1120.;
+/// Minimum room width for the 2-column One Window layout (middle + right); below this columns stack.
+pub(crate) const TWO_COL_AT: f32 = 760.;
 /// Horizontal scroll body padding (`px(28.)` on each side) inside inline middle-sheet views.
 const INLINE_BODY_PAD_X: f32 = 56.;
 /// Outer padding around `three_column_shell` (`p(px(12.))` on each side).
 const SHELL_PAD_X: f32 = 24.;
 
 /// Computes the available inner content width inside Space's middle sheet for inline file / cheat
-/// sheet previews so cards never clip horizontally on 1120-1360 px windows.
+/// sheet previews so cards never clip horizontally across 640-1440+ px windows.
 pub(crate) fn middle_inner_width(room: Room, left_open: bool, cx: &App) -> f32 {
 	let room_w = f32::from(room.size.width);
 	let sheet_w = if room_w >= THREE_COL_AT {
 		let left_w = if left_open { LEFT_COL_W + COL_GAP } else { 0. };
 		room_w - SHELL_PAD_X - left_w - (RIGHT_COL_W + COL_GAP)
+	} else if room_w >= TWO_COL_AT {
+		room_w - SHELL_PAD_X - (RIGHT_COL_MEDIUM_W + COL_GAP)
 	} else {
 		let side_pad = f32::from(cx.look().tokens.space.page_side.at(room.width));
 		room_w - 2. * side_pad
 	};
 	(sheet_w - INLINE_BODY_PAD_X).max(240.)
+}
+
+/// Computes the available inner content width inside a folderless Space's centered `860 px` sheet.
+pub(crate) fn folderless_inner_width(room: Room) -> f32 {
+	((f32::from(room.size.width) - SHELL_PAD_X).min(860.) - INLINE_BODY_PAD_X).max(240.)
 }
 
 /// Inputs for the 3-column One Window workspace shell.
@@ -59,22 +70,23 @@ pub(crate) struct ThreeColSpec {
 	pub(crate) right: Option<AnyElement>,
 }
 
-/// Renders the One Window 3-column shell on wide rooms (`>= 1120 px`) with a smooth `220 ms`
-/// left-column collapse glide, or stacks middle -> right -> left in a clean vertical scroll on
-/// narrower rooms so the middle workspace is never starved.
+/// Renders the One Window workspace shell:
+/// - `>= 1120 px`: 3 columns (`left` gliding in `220 ms`, `middle`, `right` `336 px`)
+/// - `760..1120 px`: 2 columns (`left` auto-folded, `middle`, `right` `300 px`)
+/// - `< 760 px`: single stacked vertical scroll (`middle` above `right`)
 pub(crate) fn three_column_shell(spec: ThreeColSpec, window: &mut Window, cx: &mut App) -> AnyElement {
-	let wide = spec.room.size.width >= px(THREE_COL_AT);
-	if !wide {
-		let side_pad = cx.look().tokens.space.page_side.at(spec.room.width);
+	let three_col = spec.room.size.width >= px(THREE_COL_AT);
+	let two_col = spec.room.size.width >= px(TWO_COL_AT);
+	if !two_col {
+		let side_pad = px(12.);
 		let stack = v_flex()
 			.w_full()
 			.px(side_pad)
-			.pt(px(16.))
+			.pt(px(12.))
 			.pb(px(48.))
-			.gap(px(24.))
+			.gap(px(16.))
 			.child(spec.middle)
-			.children(spec.right)
-			.children(spec.left.filter(|_| spec.left_open));
+			.children(spec.right);
 		return div()
 			.id(reg(&format!("scroll:{}:{}", spec.id, spec.room.width.name())))
 			.size_full()
@@ -84,49 +96,54 @@ pub(crate) fn three_column_shell(spec: ThreeColSpec, window: &mut Window, cx: &m
 			.into_any_element();
 	}
 
-	let moves = &cx.look().moves;
-	let mv = if spec.left_open { moves.activity.width } else { moves.column_close };
-	let target_w: Pixels = if spec.left.is_some() && spec.left_open { px(LEFT_COL_W) } else { px(0.) };
-	let anim_w = window.with_element_namespace(format!("ow-left:{}", spec.id), |window| {
-		motion::to("width", target_w, mv, Travel::Place, window, cx)
-	});
-	let shown_w = f32::from(anim_w).clamp(0., LEFT_COL_W);
-	let share = shown_w / LEFT_COL_W;
+	let left_slot = if three_col {
+		let moves = &cx.look().moves;
+		let mv = if spec.left_open { moves.activity.width } else { moves.column_close };
+		let target_w: Pixels = if spec.left.is_some() && spec.left_open { px(LEFT_COL_W) } else { px(0.) };
+		let anim_w = window.with_element_namespace(format!("ow-left:{}", spec.id), |window| {
+			motion::to("width", target_w, mv, Travel::Place, window, cx)
+		});
+		let shown_w = f32::from(anim_w).clamp(0., LEFT_COL_W);
+		let share = shown_w / LEFT_COL_W;
 
-	let left_slot = (shown_w > 0.5).then(|| {
-		spec.left.map(|el| {
-			let sliding = shown_w < LEFT_COL_W - 0.5;
-			let inner = div()
-				.w(px(LEFT_COL_W))
-				.when(sliding, |d| d.ml(px(shown_w - LEFT_COL_W)))
-				.h_full()
-				.flex_none()
-				.child(el);
-			let content: AnyElement = if sliding {
-				div()
-					.id(gpui_kit::ElementId::Name(format!("glide:ow-left:{}", spec.id).into()))
-					.size_full()
+		(shown_w > 0.5).then(|| {
+			spec.left.map(|el| {
+				let sliding = shown_w < LEFT_COL_W - 0.5;
+				let inner = div()
+					.w(px(LEFT_COL_W))
+					.when(sliding, |d| d.ml(px(shown_w - LEFT_COL_W)))
+					.h_full()
+					.flex_none()
+					.child(el);
+				let content: AnyElement = if sliding {
+					div()
+						.id(gpui_kit::ElementId::Name(format!("glide:ow-left:{}", spec.id).into()))
+						.size_full()
+						.overflow_hidden()
+						.child(inner)
+						.test_support()
+						.into_any_element()
+				} else {
+					inner.into_any_element()
+				};
+				let clip = div()
+					.id(reg_fills(&format!("ow:{}:left", spec.id), "left column fills window height beside the center sheet"))
+					.w(px(shown_w))
+					.h_full()
+					.flex_none()
 					.overflow_hidden()
-					.child(inner)
-					.test_support()
-					.into_any_element()
-			} else {
-				inner.into_any_element()
-			};
-			let clip = div()
-				.id(reg_fills(&format!("ow:{}:left", spec.id), "left column fills window height beside the center sheet"))
-				.w(px(shown_w))
-				.h_full()
-				.flex_none()
-				.overflow_hidden()
-				.child(content)
-				.test_support();
-			let gap_w = px(COL_GAP * share);
-			let wrapped = h_flex().flex_none().h_full().child(clip).child(div().w(gap_w).flex_none());
-			if spec.left_open { wrapped } else { motion::inert(wrapped) }.into_any_element()
-		})
-	}).flatten();
+					.child(content)
+					.test_support();
+				let gap_w = px(COL_GAP * share);
+				let wrapped = h_flex().flex_none().h_full().child(clip).child(div().w(gap_w).flex_none());
+				if spec.left_open { wrapped } else { motion::inert(wrapped) }.into_any_element()
+			})
+		}).flatten()
+	} else {
+		None
+	};
 
+	let right_w = if three_col { RIGHT_COL_W } else { RIGHT_COL_MEDIUM_W };
 	let right_slot = spec.right.map(|el| {
 		h_flex()
 			.flex_none()
@@ -135,7 +152,7 @@ pub(crate) fn three_column_shell(spec: ThreeColSpec, window: &mut Window, cx: &m
 			.child(
 				div()
 					.id(reg_fills(&format!("ow:{}:right", spec.id), "right column fills window height beside the center sheet"))
-					.w(px(RIGHT_COL_W))
+					.w(px(right_w))
 					.h_full()
 					.flex_none()
 					.child(el)

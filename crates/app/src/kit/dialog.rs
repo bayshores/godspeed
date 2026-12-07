@@ -159,11 +159,11 @@ pub(crate) fn plain_key(page: &str, thing: &str, words: impl Into<SharedString>,
 	Key::new(ctl(page, thing), KeyKind::OnPopup).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::Key, tokens.bar.ink).named(page, thing))
 }
 
-/// The one main tile key in a dialog or pop-up card, in the bar's ink.
+/// The one main tile key in a non-space-scoped dialog or pop-up card (neutral elevated plate, never white).
 pub(crate) fn main_key(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	let words: SharedString = words.into();
-	Key::new(ctl(page, thing), KeyKind::MainOnPopup).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.bar.fill).named(page, thing))
+	Key::new(ctl(page, thing), KeyKind::MainOnPopup).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.bar.ink).named(page, thing))
 }
 
 /// A red confirmation tile key in a dialog or pop-up card.

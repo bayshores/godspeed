@@ -12,7 +12,7 @@ use super::lesson_views::play_for;
 use super::reach::click_in_sight;
 use super::{WIDTHS, check_frame_rules, frames_asked_at_rest, open_in, settle, views};
 use crate::headless;
-use crate::kit::{ctl, reg_fills};
+use crate::kit::{ctl, reg};
 use crate::pages::Place;
 use crate::records::lesson_items::{ConcludedRecord, RecordItem};
 
@@ -40,9 +40,9 @@ fn a_problem_closes_with_its_verdict_card_and_a_discard_with_its_line_at_all_fou
 		settle(&mut cx, window);
 		headless::picture(&mut cx, window, &format!("concluded-folded-{width}"));
 		let folded = check_frame_rules(&mut cx, window, class, false);
-		// The lesson stands in the middle of a window much wider than the page.
+		// The lesson's 760 px column stands centered in a window much wider than the column.
 		let (body, room) = cx
-			.update_window(window, |_, window, _| (window.find(reg_fills(&format!("lesson:{}", class.name()), "holds the lesson's sheets down to the page's foot")).bounds(), window.viewport_size()))
+			.update_window(window, |_, window, _| (window.find(reg("lesson:writing")).bounds(), window.viewport_size()))
 			.unwrap();
 		let (left, right) = (f32::from(body.left()), f32::from(room.width - body.right()));
 		// Only a room wider than the page leaves room either side; the right side also holds the

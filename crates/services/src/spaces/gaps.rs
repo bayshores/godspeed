@@ -10,7 +10,8 @@ use crate::App;
 use crate::outcome::{Outcome, refuse};
 
 /// Each open space's gap at `now` (ms), at most one per space, leaving out the answered ones.
-pub fn open_gaps(app: &App, now: i64) -> Vec<Gap> {
+#[cfg(test)]
+pub(crate) fn open_gaps(app: &App, now: i64) -> Vec<Gap> {
 	gaps_in(app, &app.stores.spaces.list_space_records(), now)
 }
 

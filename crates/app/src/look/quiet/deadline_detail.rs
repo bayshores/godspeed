@@ -176,7 +176,7 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 	};
 	let mocks_el = mocks_panel(&path_spec, window, cx);
 	let homework_el = has_problems(&detail.deadline.kind).then(|| {
-		homework_card(&model.page, &detail.deadline, &detail.files, (model.color_index, false), snap.saving, window, cx)
+		homework_card(&model.page, &detail.deadline, &detail.files, model.color_index, snap.saving, window, cx)
 	});
 	let study_el = what_to_study_section(&path_spec, cx);
 	let show_covers = !(detail.deadline.kind == "interview" && detail.deadline.file_ids.is_empty());
@@ -197,7 +197,6 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 				requesting,
 				request_line: request_failed_line(&detail.request, ask_ref, RequestKind::Coverage, &model.teacher),
 			},
-			window,
 			cx,
 		)
 	});
@@ -428,13 +427,14 @@ fn action_row(
 
 	if detail.deadline.kind.as_ref() != "interview" {
 		let f = model.frame.clone();
+		let sp_id = detail.space_id.clone();
 		let dl_id = detail.deadline.id.clone();
 		let title: SharedString = format!("{} cheat sheet", detail.deadline.name).into();
 		let sheet_btn = Key::new(ctl(DETAIL_PAGE, "cheat-sheet"), KeyKind::Plain)
 			.h(px(48.))
 			.px(px(18.))
 			.child(Words::new("Cheat sheet", Role::Key, tokens.text.one).named(DETAIL_PAGE, "cheat-sheet"))
-			.on_click(move |_, _, cx| f.update(cx, |frame, cx| frame.open_cheat_sheet_inline(dl_id.clone(), Some(title.clone()), cx)));
+			.on_click(move |_, _, cx| f.update(cx, |frame, cx| frame.open_cheat_sheet_inline(Some(sp_id.clone()), dl_id.clone(), Some(title.clone()), cx)));
 		left.push(sheet_btn.into_any_element());
 	}
 

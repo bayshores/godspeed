@@ -17,7 +17,7 @@ use crate::kit::shortcuts;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::os::bug_report;
-use crate::os::menus::{self, AboutApp, CheckForUpdates, CloseWindow, GoDeadlines, GoFiles, GoHome, GoProgress, MinimizeWindow, OpenGodspeedFolder, ReportBug, ToggleFullScreen, ZoomIn, ZoomOut, ZoomReset, ZoomWindow};
+use crate::os::menus::{self, AboutApp, CheckForUpdates, CloseWindow, GoHome, GoProgress, MinimizeWindow, OpenGodspeedFolder, ReportBug, ToggleFullScreen, ZoomIn, ZoomOut, ZoomReset, ZoomWindow};
 use crate::pages::{Place, SpacePage};
 
 impl Frame {
@@ -36,8 +36,8 @@ impl Frame {
 					_ => frame.go_space_page(SpacePage::Graph, cx),
 				}
 			}))
-			.on_action(cx.listener(|frame, _: &Study, _, cx| frame.go_study(cx)))
-			.on_action(cx.listener(|frame, _: &ToggleFileTree, _, cx| frame.toggle_file_tree(cx)))
+			.on_action(cx.listener(|frame, _: &Study, window, cx| frame.go_study(window, cx)))
+			.on_action(cx.listener(|frame, _: &ToggleFileTree, window, cx| frame.toggle_file_tree(window, cx)))
 			.on_action(cx.listener(|frame, _: &SearchLessons, window, cx| frame.show_search(window, cx)))
 			.on_action(cx.listener(|frame, _: &Find, window, cx| {
 				if frame.in_lesson() {
@@ -46,8 +46,6 @@ impl Frame {
 					frame.open_one_window_find(window, cx);
 				} else if *frame.place.shown() == Place::Home {
 					frame.show_search(window, cx);
-				} else if matches!(frame.place.shown(), Place::Space { page: SpacePage::Files, .. }) {
-					frame.files.update(cx, |files, cx| files.open_find(window, cx));
 				} else if frame.in_graph() {
 					frame.graph.update(cx, |graph, cx| graph.toggle_find(window, cx));
 				}
@@ -55,7 +53,7 @@ impl Frame {
 			.on_action(cx.listener(|frame, _: &RenameLesson, window, cx| {
 				if frame.in_lesson() {
 					frame.lesson.update(cx, |lesson, cx| lesson.start_rename(window, cx));
-				} else if matches!(frame.place.shown(), Place::Study(Some(_))) {
+				} else if matches!(frame.place.shown(), Place::Study(_)) {
 					frame.ask_page.update(cx, |ask, cx| ask.start_active_rename(window, cx));
 				}
 			}))
@@ -82,8 +80,6 @@ impl Frame {
 			.on_action(cx.listener(|frame, _: &CloseWindow, window, cx| frame.close_window(window, cx)))
 			.on_action(cx.listener(|frame, _: &GoHome, _, cx| frame.go(Place::Home, cx)))
 			.on_action(cx.listener(|frame, _: &GoProgress, _, cx| frame.go_space_page(SpacePage::Progress, cx)))
-			.on_action(cx.listener(|frame, _: &GoFiles, _, cx| frame.go_space_page(SpacePage::Files, cx)))
-			.on_action(cx.listener(|frame, _: &GoDeadlines, _, cx| frame.go_space_page(SpacePage::Deadlines, cx)))
 			.on_action(cx.listener(|frame, _: &Back, _, cx| frame.back(cx)))
 			.on_action(cx.listener(|frame, _: &Forward, _, cx| frame.forward(cx)))
 			.on_action(cx.listener(|frame, _: &Dismiss, window, cx| frame.dismiss(window, cx)))
@@ -143,25 +139,29 @@ impl Frame {
 	}
 
 	/// Opens `page` in the active space when one is open; otherwise opens the unspaced Graph for
-	/// `Graph`, Study for `Progress`, or Home for pages that need a space.
+	/// `Graph`, or Home for `Progress`.
 	pub(crate) fn go_space_page(&mut self, page: SpacePage, cx: &mut Context<Self>) {
 		let place = match self.active_space(cx) {
 			Some(id) => Place::Space { id, page },
 			None => match page {
 				SpacePage::Graph => Place::Graph,
-				SpacePage::Progress => Place::Study(None),
-				SpacePage::Files | SpacePage::Deadlines => Place::Home,
+				SpacePage::Progress => Place::Home,
 			},
 		};
 		self.go(place, cx);
 	}
 
-	/// Opens Study in the active space, or opens Study with No space when none is active.
-	pub(crate) fn go_study(&mut self, cx: &mut Context<Self>) {
+	/// Focuses the composer in the active space (or Home when no space is active), closing any
+	/// inline file/cheat sheet first.
+	pub(crate) fn go_study(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		match self.active_space(cx) {
-			Some(space) => self.study_in(space, cx),
-			None => self.go(Place::Study(None), cx),
+			Some(id) => {
+				self.go(Place::Space { id, page: SpacePage::Progress }, cx);
+				self.close_space_inline(cx);
+			}
+			None => self.go(Place::Home, cx),
 		}
+		self.ask_page.update(cx, |ask, cx| ask.focus_field(window, cx));
 	}
 
 	fn in_lesson(&self) -> bool {
@@ -248,6 +248,12 @@ impl Frame {
 			dialog.update(cx, |s, cx| s.request_close(window, cx));
 			return;
 		}
+		if let Some(dialog) = self.deadline_dialog.clone()
+			&& dialog.read(cx).open.as_ref().is_some_and(|o| !o.closing())
+		{
+			dialog.update(cx, |d, cx| d.request_close(window, cx));
+			return;
+		}
 		if self.hide_menu_row(cx) {
 			return;
 		}
@@ -262,11 +268,7 @@ impl Frame {
 				return;
 			}
 		}
-		if matches!(self.place.shown(), Place::Study(_) | Place::SavedLesson(_)) {
-			if self.ask_page.read(cx).is_picker_open() {
-				self.ask_page.update(cx, |ask, cx| ask.close_picker(window, cx));
-				return;
-			}
+		if matches!(self.place.shown(), Place::Study(_)) {
 			if self.ask_page.read(cx).has_open_modal() {
 				self.ask_page.update(cx, |ask, cx| {
 					if crate::kit::dialog::Modal::close_slot(&mut ask.actions.dialog, window, cx) {
@@ -330,14 +332,6 @@ impl Frame {
 
 	fn dismiss_active_place(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		match self.place.shown() {
-			Place::Space { page: SpacePage::Files, .. } => self.files.update(cx, |files, cx| {
-				if files.browse.creating_in.is_some() || files.browse.renaming.is_some() {
-					files.browse.cancel_edit();
-					cx.notify();
-				} else if files.boxes_shown() {
-					files.clear_picks(cx);
-				}
-			}),
 			Place::Deadline(_) => self.deadline_detail.update(cx, |detail, cx| {
 				if detail.removing_mock.is_some() {
 					detail.ask_remove_mock(None, cx);
@@ -351,11 +345,7 @@ impl Frame {
 				});
 			}
 			Place::SavedLesson(_) if !self.lesson.read(cx).has_open_modal() => {
-				if self.ask_page.read(cx).lesson_sidebar_open() {
-					self.ask_page.update(cx, |ask, cx| ask.close_lesson_sidebar(cx));
-				} else {
-					self.lesson.update(cx, |lesson, cx| lesson.escape(window, cx));
-				}
+				self.lesson.update(cx, |lesson, cx| lesson.escape(window, cx));
 			}
 			_ => {}
 		}

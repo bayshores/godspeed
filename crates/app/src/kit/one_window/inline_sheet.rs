@@ -236,7 +236,7 @@ fn ready_body(
 	if let Some(version) = active_ver {
 		let base_fit = fit_scale_for(version, spec.inner_w);
 		let zoom = spec.model.inline_zoom.unwrap_or(base_fit);
-		sections.push(pages_row(spec.model, view, version, (zoom, spec.inner_w), spec.space_color, cx));
+		sections.push(pages_row(spec.model, version, (zoom, spec.inner_w), spec.space_color, cx));
 		sections.push(zoom_and_format_bar(spec.model, version, zoom, base_fit, spot, cx));
 	} else {
 		sections.push(empty_sheet_prompt(spec.model, view, cx));
@@ -269,7 +269,6 @@ fn fit_scale_for(version: &SheetVersionRecord, inner_w: f32) -> f32 {
 
 fn pages_row(
 	model: &CheatSheetModel,
-	view: &SheetStudioView,
 	version: &SheetVersionRecord,
 	(zoom, inner_w): (f32, f32),
 	space_color: usize,
@@ -289,7 +288,7 @@ fn pages_row(
 			}
 			total_w += w_px;
 			let caption = page_caption(idx, version.pages.len());
-			page_tile(model, view, version.n, page_num, (w_px, h_px), caption, space_color, cx)
+			page_tile(model, version.n, page_num, (w_px, h_px), caption, space_color, cx)
 		})
 		.collect();
 
@@ -310,10 +309,8 @@ fn pages_row(
 		.into_any_element()
 }
 
-#[expect(clippy::too_many_arguments, reason = "renders one cheat sheet page image with caption and optional pointing highlight")]
 fn page_tile(
 	model: &CheatSheetModel,
-	_view: &SheetStudioView,
 	n: usize,
 	page_num: usize,
 	(w_px, h_px): (f32, f32),

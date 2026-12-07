@@ -36,10 +36,11 @@ mod vault_skip;
 
 pub use deadlines::{DeadlinesSnapshot, add_space_deadline, deadline_about, deadline_with_space, deadlines_snapshot, remove_space_deadline, update_space_deadline};
 pub(crate) use deadlines::list_open_deadlines;
-pub use files::{add_copied_file, remove_file, retry_file, set_file_kind, source_id_for};
-pub(crate) use files::{AGENT_FILE_READING_REFUSAL, add_file_from_path, add_made_file, tie_file_to_lesson, write_agent_file};
-pub use folder::{folder_status_of, link_folder, unlink_folder};
-pub use folder_ops::{create_tree_folder, move_tree_entry, trash_tree_entry, upload_to_tree_folder};
+pub use files::{add_copied_file, source_id_for};
+pub(crate) use files::{AGENT_FILE_READING_REFUSAL, add_file_from_path, add_made_file, set_file_kind, tie_file_to_lesson, write_agent_file};
+pub use folder::link_folder;
+pub(crate) use folder::unlink_folder;
+pub use folder_ops::{create_tree_folder, move_tree_entry, trash_tree_entry};
 pub use folder_tree::{space_tree, tree_file_preview, tree_pdf_page};
 pub(crate) use kept_pages::{keep_page, kept_pages_at};
 pub use lifecycle::{delete_space, move_chat_to_space, update_space};

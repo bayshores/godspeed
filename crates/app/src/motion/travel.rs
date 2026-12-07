@@ -182,17 +182,15 @@ impl PageTravel {
 fn space_tab_offset(page: SpacePage) -> usize {
 	match page {
 		SpacePage::Progress => 0,
-		SpacePage::Files => 1,
-		SpacePage::Deadlines => 2,
-		SpacePage::Graph => 3,
+		SpacePage::Graph => 1,
 	}
 }
 
 /// Depth of `place` in the sheet stack (0 for top-bar pages, 1 for whole-window sheets Graph and
-/// Deadline, 2 for Lesson/Mock/CheatSheet).
+/// Deadline, 2 for Lesson/Talk/Mock/CheatSheet).
 pub(crate) fn place_depth(place: &Place) -> u8 {
 	match place {
-		Place::SavedLesson(_) | Place::Mock { .. } | Place::CheatSheet(_) => 2,
+		Place::SavedLesson(_) | Place::Study(_) | Place::Mock { .. } | Place::CheatSheet(_) => 2,
 		Place::Deadline(_) | Place::Space { page: SpacePage::Graph, .. } | Place::Graph => 1,
 		_ => 0,
 	}
@@ -210,7 +208,11 @@ pub(crate) fn place_coord(place: &Place, open_spaces: &[Space], active_space: Op
 	};
 	match place {
 		Place::Home => TravelCoord { key: "home".into(), depth, column: 0 },
-		Place::Study(_) => TravelCoord { key: "study".into(), depth, column: SPACE_STRIDE },
+		Place::Study(id) => TravelCoord {
+			key: format!("study:{id}").into(),
+			depth,
+			column: active_space.map_or(SPACE_STRIDE, space_col),
+		},
 		Place::Space { id, page } => TravelCoord {
 			key: format!("space:{id}:{}", page.name()).into(),
 			depth,
@@ -359,10 +361,9 @@ mod tests {
 		let coord = |p: &Place, active: Option<&str>| place_coord(p, &spaces, active);
 
 		let home = coord(&Place::Home, None);
-		let study_new = coord(&Place::Study(None), None);
-		let study_old = coord(&Place::Study(Some("c1".into())), None);
+		let study_a = coord(&Place::Study("c1".into()), None);
+		let study_b = coord(&Place::Study("c2".into()), None);
 		let spc_a_prog = coord(&Place::Space { id: "spc_a".into(), page: SpacePage::Progress }, Some("spc_a"));
-		let spc_a_files = coord(&Place::Space { id: "spc_a".into(), page: SpacePage::Files }, Some("spc_a"));
 		let spc_b_prog = coord(&Place::Space { id: "spc_b".into(), page: SpacePage::Progress }, Some("spc_b"));
 		let settings = coord(&Place::Settings, None);
 		let graph = coord(&Place::Space { id: "spc_a".into(), page: SpacePage::Graph }, Some("spc_a"));
@@ -370,19 +371,17 @@ mod tests {
 		let lesson = coord(&Place::SavedLesson("chat_1".into()), Some("spc_a"));
 
 		assert_eq!(way_between(&home, &home), None);
-		assert_eq!(way_between(&study_new, &study_old), None, "switching chats on Study stays on the same page");
-		assert_eq!(way_between(&home, &study_new), Some(TravelWay::Right));
-		assert_eq!(way_between(&study_new, &home), Some(TravelWay::Left));
+		assert_eq!(way_between(&study_a, &study_b), None, "switching quick chats stays on the same page");
 		assert_eq!(way_between(&home, &spc_a_prog), Some(TravelWay::Right));
-		assert_eq!(way_between(&spc_a_prog, &spc_a_files), Some(TravelWay::Right));
-		assert_eq!(way_between(&spc_a_files, &spc_a_prog), Some(TravelWay::Left));
-		assert_eq!(way_between(&spc_a_files, &spc_b_prog), Some(TravelWay::Right));
+		assert_eq!(way_between(&spc_a_prog, &home), Some(TravelWay::Left));
+		assert_eq!(way_between(&spc_a_prog, &spc_b_prog), Some(TravelWay::Right));
 		assert_eq!(way_between(&spc_b_prog, &settings), Some(TravelWay::Right));
 		assert_eq!(way_between(&settings, &home), Some(TravelWay::Left));
 		assert_eq!(way_between(&spc_a_prog, &graph), Some(TravelWay::Up));
 		assert_eq!(way_between(&graph, &spc_a_prog), Some(TravelWay::Down));
 		assert_eq!(way_between(&spc_a_prog, &deadline), Some(TravelWay::Up));
-		assert_eq!(way_between(&study_new, &lesson), Some(TravelWay::Up));
+		assert_eq!(way_between(&home, &study_a), Some(TravelWay::Up));
+		assert_eq!(way_between(&study_a, &home), Some(TravelWay::Down));
 		assert_eq!(way_between(&deadline, &lesson), Some(TravelWay::Up));
 		assert_eq!(way_between(&lesson, &spc_a_prog), Some(TravelWay::Down));
 		assert_eq!(way_between(&deadline, &home), Some(TravelWay::Down));

@@ -55,10 +55,6 @@ impl AskQuickCheck {
 	pub(crate) fn current(&self) -> Option<&PendingQuestion> {
 		self.items.get(self.index)
 	}
-
-	pub(crate) fn remaining(&self) -> usize {
-		self.items.len().saturating_sub(self.index)
-	}
 }
 
 impl AskPage {
@@ -116,21 +112,7 @@ impl AskPage {
 		);
 	}
 
-	/// Opens the inline Quick check card on the first due question.
-	pub(crate) fn open_quick_check(&mut self, cx: &mut Context<Self>) {
-		if self.quick_check.items.is_empty() {
-			return;
-		}
-		self.quick_check.open = true;
-		self.quick_check.pending_open = false;
-		self.quick_check.index = 0;
-		self.quick_check.picked.clear();
-		self.quick_check.result = None;
-		self.quick_check.error = None;
-		cx.notify();
-	}
-
-	/// Opens Quick check directly when jumping from a space's Progress page.
+	/// Opens Quick check directly when jumping from Home or Space.
 	pub(crate) fn open_quick_check_for_space(&mut self, space: SharedString, cx: &mut Context<Self>) {
 		self.quick_check.pending_open = self.app.is_some();
 		self.quick_check.open = self.app.is_none();
@@ -138,7 +120,8 @@ impl AskPage {
 		self.quick_check.picked.clear();
 		self.quick_check.result = None;
 		self.quick_check.error = None;
-		self.scope_to_space(Some(space), false, cx);
+		self.scope_to_space(Some(space.clone()), false, cx);
+		self.reload_quick_check(Some(space), cx);
 	}
 
 	pub(crate) fn close_quick_check(&mut self, cx: &mut Context<Self>) {

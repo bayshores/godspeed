@@ -333,8 +333,8 @@ fn live_activity_reads_services_and_follow_handles_visits_and_back() {
 			"page": "/space/files"
 		}),
 	);
-	let expected = Place::Space { id: space_id.clone().into(), page: SpacePage::Files };
-	h.until("Follow navigates to Files", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == expected));
+	let expected = Place::Space { id: space_id.clone().into(), page: SpacePage::Progress };
+	h.until("Follow navigates to Space", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == expected));
 
 	// Back returns to Home.
 	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.follow_back(cx)));
@@ -371,8 +371,8 @@ fn live_activity_reads_services_and_follow_handles_visits_and_back() {
 			"open": true
 		}),
 	);
-	let deadlines_place = Place::Space { id: space_id.into(), page: SpacePage::Deadlines };
-	h.until("open_page visits even with Follow off", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == deadlines_place));
+	let space_place = Place::Space { id: space_id.into(), page: SpacePage::Progress };
+	h.until("open_page visits even with Follow off", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == space_place));
 }
 
 /// A page reached before the space list has its space open, as when Follow goes where the teacher
@@ -387,27 +387,27 @@ fn a_page_reached_before_the_list_has_its_space_waits_for_a_newer_list() {
 
 	// The space opens and the window goes there before the list hears of it; the older list then
 	// tells the frame something changed.
-	let files = Place::Space { id: made.clone().into(), page: SpacePage::Files };
+	let progress = Place::Space { id: made.clone().into(), page: SpacePage::Progress };
 	h.cx.update(|cx| {
 		h.app.stores.spaces.update_space(&made, &json!({ "closed": false })).unwrap();
-		h.frame.update(cx, |frame, cx| frame.go(files.clone(), cx));
+		h.frame.update(cx, |frame, cx| frame.go(progress.clone(), cx));
 		let feed = h.frame.read(cx).feed().clone();
 		feed.update(cx, |_, cx| cx.notify());
 	});
-	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), files, "an older list sent the page Home");
+	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), progress, "an older list sent the page Home");
 	// Its space is still the active one, so a key for another of its pages stays in it.
 	let graph = Place::Space { id: made.clone().into(), page: SpacePage::Graph };
 	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go_space_page(SpacePage::Graph, cx)));
 	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), graph, "a space key left the space during the wait");
-	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(files.clone(), cx)));
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(progress.clone(), cx)));
 	h.until("the list has the space open", |cx, _, frame| spaces(cx, frame, &made, false));
 	settle(&mut h.cx, h.window);
-	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), files, "the page left once the list had its space");
+	assert_eq!(h.cx.update(|cx| h.frame.read(cx).place()), progress, "the page left once the list had its space");
 
 	// A space that stays closed is sent Home once the newer list says so.
 	h.app.stores.spaces.update_space(&made, &json!({ "closed": true })).unwrap();
 	h.until("the page goes Home once its space closes", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == Place::Home));
-	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(files.clone(), cx)));
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(progress.clone(), cx)));
 	h.until("a page of a closed space goes Home", |cx, _, frame| cx.update(|cx| frame.read(cx).place() == Place::Home));
 }
 

@@ -1,6 +1,5 @@
-//! Pure layout and projection models for the lesson page, matching `docs/architecture/05.2-the-lesson-page.md`:
-//! - `turn_place`: where the turn stands (`Left` problem card, `Pinned` strip, `Beside`, `Under`)
-//! - `problem_card_w`: the problem card's width beside the lesson sheet
+//! Pure layout and projection models for the single-column lesson page:
+//! - `turn_place`: whether an open problem pins a strip (`Pinned`) or sits under (`Under`)
 //! - `problem_folded`: whether the pinned strip is folded
 //! - `step_sheets`: grouping chat messages into step and problem sheets with hanging labels
 //! - `problem_message`: formatting picked problem choices and optional work text for Send
@@ -14,50 +13,26 @@ use gs_json::Json;
 use crate::derive::lesson::letter;
 use crate::derive::talk_floor::{TALK_MIN_H, piece_cap};
 
-/// Room width from which the lesson lays its sheets side by side.
-pub(crate) const WIDE_ROOM: f32 = 1000.0;
 /// The most lines of the current part a folded strip shows.
 const FOLD_LINES: usize = 4;
 /// The least height the open strip's problem gets.
 pub(crate) const OPEN_MIN: f32 = 96.0;
-/// Gap between sheets side by side, as on the Ask page.
-pub(crate) const SHEETS_GAP: f32 = 24.0;
-/// The problem card's share of the sheets' width, and its narrowest and widest.
-const CARD_SHARE: f32 = 0.34;
-const CARD_MIN_W: f32 = 360.0;
-const CARD_MAX_W: f32 = 520.0;
-/// The strip, open, takes at most this share of the sheets' height.
+/// The strip, open, takes at most this share of the sheet's height.
 const STRIP_SHARE: f32 = 0.6;
 
-/// Where the turn's task stands on the lesson page.
+/// Where the turn's task stands on the single-column lesson page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TurnPlace {
-	/// Wide room with a question waiting: the turn's own sheet beside the reading sheet.
-	Beside,
-	/// Wide room with an open problem: the problem card left of the lesson sheet.
-	Left,
-	/// Narrow room with an open problem: the problem strip pinned over the lesson sheet.
+	/// An open homework problem pins as a strip over the reading column.
 	Pinned,
-	/// One lesson sheet, with the writing row and anything asked at its foot.
+	/// One centered column, with the writing row and any waiting question docked at its foot.
 	Under,
 }
 
-/// Decides where the turn's task stands from the room's width, whether a problem is open, and
-/// whether a question waits. An open problem keeps its card or strip while a question waits.
-pub(crate) fn turn_place(room_width: f32, problem_open: bool, asking: bool) -> TurnPlace {
-	let wide = room_width >= WIDE_ROOM;
-	match (problem_open, wide) {
-		(true, true) => TurnPlace::Left,
-		(true, false) => TurnPlace::Pinned,
-		(false, true) if asking => TurnPlace::Beside,
-		_ => TurnPlace::Under,
-	}
-}
-
-/// The problem card's width for sheets `pair_w` wide: a third, or the widest for a printed page,
-/// which reads too small in a narrower card.
-pub(crate) fn problem_card_w(pair_w: f32, printed_page: bool) -> f32 {
-	if printed_page { CARD_MAX_W } else { (pair_w * CARD_SHARE).round().clamp(CARD_MIN_W, CARD_MAX_W) }
+/// Decides where the turn's task stands: an open homework problem pins as a strip over the
+/// reading column; otherwise the lesson stays in one column with the turn docked at its foot.
+pub(crate) fn turn_place(_room_width: f32, problem_open: bool, _asking: bool) -> TurnPlace {
+	if problem_open { TurnPlace::Pinned } else { TurnPlace::Under }
 }
 
 /// How tall the open strip's problem may be: a share of the sheets' height `area_h`, and never so
@@ -310,23 +285,12 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn turn_place_picks_the_sheets_layout_by_room_problem_and_question() {
-		assert_eq!(turn_place(1200., false, true), TurnPlace::Beside);
-		assert_eq!(turn_place(1000., true, true), TurnPlace::Left);
-		assert_eq!(turn_place(1000., true, false), TurnPlace::Left);
-		// A docked panel or Activity taking the room below 1000 pt lays one column.
-		assert_eq!(turn_place(999., true, true), TurnPlace::Pinned);
+	fn turn_place_uses_one_column_at_every_width() {
+		assert_eq!(turn_place(1440., false, true), TurnPlace::Under);
+		assert_eq!(turn_place(1440., true, true), TurnPlace::Pinned);
+		assert_eq!(turn_place(1440., true, false), TurnPlace::Pinned);
 		assert_eq!(turn_place(760., false, true), TurnPlace::Under);
-		assert_eq!(turn_place(1200., false, false), TurnPlace::Under);
-	}
-
-	#[test]
-	fn problem_card_takes_a_third_clamped_and_the_widest_for_a_printed_page() {
-		assert_eq!(problem_card_w(1008., false), 360.);
-		assert_eq!(problem_card_w(1408., false), 479.);
-		assert_eq!(problem_card_w(1460., false), 496.);
-		assert_eq!(problem_card_w(1700., false), 520.);
-		assert_eq!(problem_card_w(1008., true), 520.);
+		assert_eq!(turn_place(760., true, false), TurnPlace::Pinned);
 	}
 
 	#[test]

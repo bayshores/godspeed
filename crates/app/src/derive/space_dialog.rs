@@ -277,19 +277,6 @@ pub(crate) fn card_lines(lines: &[SharedString]) -> (&[SharedString], usize) {
 	(&lines[..shown], lines.len().saturating_sub(shown))
 }
 
-/// Where clicking a SpaceCheck card navigates: `true` for Progress (when a line mentions the path
-/// or description), `false` for the Deadlines tab.
-pub(crate) fn change_is_progress(lines: &[SharedString]) -> bool {
-	lines.iter().any(|line| {
-		let lower = line.to_lowercase();
-		lower.contains(" path topic") || has_word(&lower, "path") || has_word(&lower, "description")
-	})
-}
-
-fn has_word(haystack: &str, needle: &str) -> bool {
-	haystack.split(|c: char| !c.is_alphanumeric()).any(|word| word == needle)
-}
-
 /// Wording shown once `undo_check` answers: title and optional sentence about items left alone.
 pub(crate) fn undone_words(answer: &Json) -> (SharedString, Option<SharedString>) {
 	let undone = answer["undone"].as_f64().unwrap_or(0.) > 0.;
@@ -395,8 +382,6 @@ mod tests {
 		assert_eq!(checks[0].run.as_ref(), "r2");
 		let (shown, more) = card_lines(&checks[0].lines);
 		assert_eq!((shown.len(), more), (3, 1));
-		assert!(change_is_progress(&["Updated the path".into()]));
-		assert!(!change_is_progress(&["Added Midterm 2".into()]));
 
 		let (title, left) = undone_words(&json!({ "undone": 1, "changedSince": ["Midterm 2"], "inUse": ["Quiz 4", "Midterm 2"] }));
 		assert_eq!(title.as_ref(), "Undone");

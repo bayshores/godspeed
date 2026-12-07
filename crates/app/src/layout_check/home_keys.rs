@@ -67,6 +67,6 @@ fn stay_and_watch_opens_activity_and_the_reply_is_read_on_ask() {
 	settle(&mut cx, window);
 	headless::picture(&mut cx, window, "home-watching");
 	click_and_settle(&mut cx, window, ctl("activity", "read"));
-	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Study(None), "Read did not open Study");
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Home, "Read should keep Home open");
 	assert!(cx.update(|cx| frame.read(cx).activity().is_open()), "Activity closed by itself");
 }

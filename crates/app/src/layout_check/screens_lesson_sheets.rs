@@ -136,7 +136,7 @@ fn a_homework_lesson_keeps_the_conversation_readable_at_720_and_1100() {
 		if class == Width::Narrow {
 			let (room, talk) = cx
 				.update_window(window, |_, window, _| {
-					(window.find(reg_fills("lesson:narrow", "holds the lesson's sheets down to the page's foot")).bounds(), window.find(reg("scroll:lesson:column")).bounds())
+					(window.find(reg_fills("lesson:narrow", "holds the lesson's full-window sheet down to the page's foot")).bounds(), window.find(reg("scroll:lesson:column")).bounds())
 				})
 				.unwrap();
 			let (room_h, talk_h) = (f32::from(room.size.height), f32::from(talk.size.height));
@@ -163,14 +163,8 @@ fn an_open_problem_keeps_its_card_while_a_question_waits_at_the_sheets_foot() {
 		settle(&mut cx, window);
 		assert!(cx.update(|cx| matches!(page.read(cx).waits, Waits::Asking(_))), "the question waits at {width}");
 		let shows = |cx: &mut HeadlessAppContext, id: gpui_kit::ElementId| cx.update_window(window, |_, window, _| window.try_find(id).is_some()).unwrap();
-		let problem = if class == Width::Narrow { reg("lesson:problem-strip") } else { reg_fills("lesson:problem-card", "reaches the lesson sheet's foot beside it") };
-		assert!(shows(&mut cx, problem), "the problem left the page when a question came at {width}");
+		assert!(shows(&mut cx, reg("lesson:problem-strip")), "the problem left the page when a question came at {width}");
 		assert!(shows(&mut cx, ctl("lesson", "choice-0")), "the question's choices are not drawn at {width}");
-		if class == Width::Medium {
-			click_in_sight(&mut cx, window, ctl("lesson", "problem-choice-0"));
-			settle(&mut cx, window);
-			assert!(cx.update(|cx| page.read(cx).homework.problem_picked.is_empty()), "a problem choice was picked while a question waits");
-		}
 		headless::picture(&mut cx, window, &format!("problem-and-question-{width}"));
 		let breaches = check_frame_rules(&mut cx, window, class, false);
 		assert!(breaches.is_empty(), "a problem with a question waiting at {width}:\n{}", breaches.join("\n"));

@@ -16,7 +16,6 @@ use crate::pages::ask::AskPage;
 use crate::pages::cheat_sheet::CheatSheetPage;
 use crate::pages::deadline_detail::DeadlineDetailPage;
 use crate::pages::file_tree::FileTreeDrawerPage;
-use crate::pages::files::FilesPage;
 use crate::pages::graph::GraphPage;
 use crate::pages::lesson::LessonPage;
 use crate::pages::mock::MockPage;
@@ -88,11 +87,10 @@ pub(crate) struct DeadlineHead {
 pub(crate) enum Head {
 	/// Home page.
 	Home,
-	/// A space's pages: its built-in tabs and any enabled Space plugin tabs, plus Edit space.
-	Space { space: Space, page: Option<SpacePage>, active_plugin: Option<SharedString>, plugins: Vec<ShownPlugin>, counts: TabCounts },
-	/// The lesson inside Study: the space it belongs to, its own title and tools, whether the
-	/// Sessions sidebar is open, and lesson plugins where the services list them.
-	Lesson { space: Option<Space>, lesson: Entity<LessonPage>, plugins: Option<Entity<LessonBar>>, sessions_open: bool },
+	/// A space's pages: Progress, Graph, or an enabled Space plugin tab.
+	Space { space: Space, page: Option<SpacePage>, active_plugin: Option<SharedString>, plugins: Vec<ShownPlugin> },
+	/// An active lesson: the space it belongs to, its own title and tools, and lesson plugins.
+	Lesson { space: Option<Space>, lesson: Entity<LessonPage>, plugins: Option<Entity<LessonBar>> },
 	/// An open quick chat inside Study: its space, live title/rename crumb, and More menu.
 	Talk { space: Option<Space>, ask: Entity<AskPage> },
 	/// A mock exam: its space, deadline link, mock number, and live countdown clock.
@@ -118,32 +116,8 @@ impl Head {
 	}
 }
 
-/// The counts beside a space's tabs: the share of its facts studied, in percent, its
-/// files, and its deadlines still coming up; the first and last none while their read is out.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct TabCounts {
-	pub(crate) studied: Option<u32>,
-	pub(crate) files: usize,
-	pub(crate) deadlines: Option<usize>,
-	/// A scan found files the learner has not seen on the Files page yet.
-	pub(crate) files_new: bool,
-}
-
-impl TabCounts {
-	/// The count shown beside `page`'s tab: the studied share reads "19%".
-	pub(crate) fn of(&self, page: SpacePage) -> Option<String> {
-		match page {
-			SpacePage::Progress => self.studied.map(|n| format!("{n}%")),
-			SpacePage::Files => Some(self.files.to_string()),
-			SpacePage::Deadlines => self.deadlines.map(|n| n.to_string()),
-			SpacePage::Graph => None,
-		}
-	}
-}
-
 /// A page whose words stand in the top bar.
 pub(crate) enum BarPage {
-	Files(Entity<FilesPage>),
 	Graph(Entity<GraphPage>),
 }
 

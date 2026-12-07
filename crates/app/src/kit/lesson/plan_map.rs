@@ -76,8 +76,9 @@ pub(crate) fn plan_map_key(page: &Entity<LessonPage>, at: PlanAt<'_>, cx: &App) 
 	}
 	let tokens = &cx.look().tokens;
 	let page = page.clone();
-	let key = Key::new(ctl("lesson", "plan-map-open"), KeyKind::Quiet)
-		.small()
+	let key = Key::new(ctl("lesson", "plan-map-open"), KeyKind::OnRaised)
+		.h(px(32.))
+		.px(px(12.))
 		.gap(px(6.))
 		.child(PixelIcon::new(PixelGlyph::Branch).color(tokens.text.two))
 		.child(Words::new("Plan map", Role::Key, tokens.text.one).named("lesson", "plan-map-label"))

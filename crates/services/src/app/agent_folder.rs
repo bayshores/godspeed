@@ -13,7 +13,6 @@ use gs_base::config::resolve;
 use gs_base::fsx;
 use gs_base::locks::LockKey;
 use gs_core::spaces::agent_folder::{FolderAgent, StartCommands, saved_start_commands, short_folder, usable_folder, usable_start_command};
-use gs_core::spaces::space_shortcuts::space_dirs;
 use gs_json::{Json, Obj, json, stringify_pretty};
 
 use super::agent_health::check_health;
@@ -157,17 +156,6 @@ fn tidy(folder: &str) -> PathBuf {
 /// requests, and every sheet's PDF the app hands out is inside it.
 pub fn cheat_sheets_dir(app: &App) -> PathBuf {
 	Path::new(&agent_folder(app)).join("cheat-sheets")
-}
-
-/// The space's folder of shortcuts in the godspeed folder, when it's there.
-pub fn space_shortcut_dir(app: &App, space_id: &str) -> Option<String> {
-	let folder = agent_folder(app);
-	if !is_set_up(&folder) {
-		return None;
-	}
-	let at = space_dirs(&app.stores.spaces.list_spaces()).remove(space_id)?;
-	let dir = at.iter().fold(Path::new(&folder).join("spaces"), |dir, part| dir.join(part));
-	dir.exists().then(|| dir.to_string_lossy().into_owned())
 }
 
 /// Where the folder is and whether it's set up. `oldSetup` is the old setup still left once the

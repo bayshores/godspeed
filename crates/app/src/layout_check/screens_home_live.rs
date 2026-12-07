@@ -20,7 +20,7 @@ use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_services::app::agent_folder::set_folder_agent;
 use gs_services::app::agents::use_runtime;
 use gs_services::spaces::deadline_requests::overdue_asked;
-use gs_services::spaces::gaps::open_gaps;
+use gs_services::spaces::deadlines_snapshot;
 use gs_services::talk::talk_chats;
 
 use super::reach::{click_in_sight, every_key_clears_the_corner};
@@ -144,12 +144,12 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 		}
 	}
 
-	// 3. Dedicated Gap corner card slot stacked directly above NoticeStack on non-One-Window sub-pages (Deadlines).
+	// 3. Dedicated Gap corner card slot stacked directly above NoticeStack on Space Progress.
 	for (width, class) in WIDTHS {
 		let (mut cx, window, frame) = open_in(
 			size(px(width), px(HEIGHT)),
 			|_| with_quiet_space_gap(now, false),
-			Place::Space { id: "spc_lin".into(), page: SpacePage::Deadlines },
+			Place::Space { id: "spc_lin".into(), page: SpacePage::Progress },
 		);
 		settle(&mut cx, window);
 		let undo: crate::kit::popup::OnAction = Rc::new(|_, _| {});
@@ -159,7 +159,7 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 			});
 		});
 		settle(&mut cx, window);
-		assert!(shows(&mut cx, window, reg("gap-notice")), "Gap corner card missing on Deadlines at {width}");
+		assert!(shows(&mut cx, window, reg("gap-notice")), "Gap corner card missing on Space at {width}");
 		assert!(shows(&mut cx, window, reg("notices")), "NoticeStack missing below Gap card at {width}");
 		let (gap_bottom, notices_top) = cx
 			.update_window(window, |_, window, _| {
@@ -213,7 +213,7 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 fn every_page_key_scrolls_clear_of_the_corner_cards() {
 	let now = clock::now_ms();
 	let space = |page| Place::Space { id: "spc_span".into(), page };
-	for place in [space(SpacePage::Progress), space(SpacePage::Deadlines), space(SpacePage::Files), Place::Settings] {
+	for place in [space(SpacePage::Progress), Place::Settings] {
 		for (width, _) in WIDTHS {
 			let (mut cx, window, _) = open_in(size(px(width), px(HEIGHT)), |_| floating_overdue_snapshot(now, true), place.clone());
 			settle(&mut cx, window);
@@ -309,14 +309,15 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 	assert!(!shows(&mut h.cx, h.window, reg("gap-notice")), "Home showed the floating corner gap card");
 
 	let app = h.app.clone();
-	// 1. Handle both Gap cards in whichever order `open_gaps` returns them:
+	// 1. Handle both Gap cards in whichever order `deadlines_snapshot` returns them:
 	//    - "Is History over?" (`close: true`): wave off via `answer_gap` ("Still going")
 	//    - "Nothing coming up in CSE 29": click "Ask Teacher" -> creates talk chat & opens Activity
+	let live_gaps = |app: &Arc<gs_services::App>| deadlines_snapshot(app, clock::now_ms()).gaps;
 	for _ in 0..2 {
-		if open_gaps(&app, clock::now_ms()).first().is_some_and(|g| g.space_id == hist_id) {
+		if live_gaps(&app).first().is_some_and(|g| g.space_id == hist_id) {
 			click_in_sight(&mut h.cx, h.window, ctl("home", "gap-wave"));
 			h.until("History gap answered via answer_gap", |_, _, _| {
-				!open_gaps(&app, clock::now_ms()).iter().any(|g| g.space_id == hist_id)
+				!live_gaps(&app).iter().any(|g| g.space_id == hist_id)
 			});
 		} else {
 			click_in_sight(&mut h.cx, h.window, ctl("home", "gap-primary"));
@@ -327,7 +328,7 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 		settle(&mut h.cx, h.window);
 	}
 	h.until("both gap cards handled", |cx, window, _| !shows(cx, window, reg("home:teacher-gap")));
-	assert!(!open_gaps(&app, clock::now_ms()).iter().any(|g| g.space_id == hist_id));
+	assert!(!live_gaps(&app).iter().any(|g| g.space_id == hist_id));
 	assert!(!talk_chats(&app).is_empty());
 
 	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(Place::Space { id: prob_id.clone().into(), page: SpacePage::Progress }, cx)));
@@ -348,8 +349,8 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(Place::Home, cx)));
 	settle(&mut h.cx, h.window);
 
-	// 3. Typing a topic on Study and pressing Study creates a real lesson and opens Place::SavedLesson(id).
-	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(Place::Study(None), cx)));
+	// 3. Typing a topic on Home and pressing Study creates a real lesson and opens Place::SavedLesson(id).
+	h.cx.update(|cx| h.frame.update(cx, |frame, cx| frame.go(Place::Home, cx)));
 	settle(&mut h.cx, h.window);
 	h.cx.update_window(h.window, |_, window, cx| {
 		let ask = h.frame.read(cx).ask_page().clone();

@@ -24,12 +24,10 @@ fn steps() -> Vec<(Vec<ElementId>, Place)> {
 		(vec![ctl("nav", "space-spc_prob")], space("spc_prob", SpacePage::Progress)),
 		(vec![ctl("head", "space-graph")], space("spc_prob", SpacePage::Graph)),
 		(vec![ctl("head", "space-graph")], space("spc_prob", SpacePage::Progress)),
-		(vec![ctl("progress", "add-deadline")], space("spc_prob", SpacePage::Deadlines)),
-		(vec![ctl("head", "tab-files")], space("spc_prob", SpacePage::Files)),
-		(vec![ctl("head", "tab-progress")], space("spc_prob", SpacePage::Progress)),
+		(vec![ctl("progress", "add-deadline")], space("spc_prob", SpacePage::Progress)),
 		(vec![ctl("nav", "space-more-spc_prob"), ctl("menu", "edit-space")], space("spc_prob", SpacePage::Progress)),
 		(vec![ctl("nav", "add-space")], space("spc_prob", SpacePage::Progress)),
-		(vec![ctl("nav", "home"), ctl("home", "space-spc_lin")], space("spc_lin", SpacePage::Progress)),
+		(vec![ctl("nav", "home"), ctl("nav", "space-spc_lin")], space("spc_lin", SpacePage::Progress)),
 	];
 	for (thing, place) in [("settings", Place::Settings), ("search-sessions", Place::Home), ("keyboard-shortcuts", Place::Home), ("release-notes", Place::Home), ("report-a-bug", Place::Home)] {
 		steps.push((vec![ctl("nav", "home"), ctl("nav", "app"), ctl("menu", thing)], place));

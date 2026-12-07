@@ -56,8 +56,8 @@ pub(crate) fn gap_to_show<'a>(
 		Place::Space { id, .. } | Place::Plugin { space: id, .. } => id.as_ref() == gap.space_id.as_str(),
 		_ => false,
 	};
-	// Where a rhythm gap is an outline in the page, at home there by the test above.
-	let outline_here = matches!(place, Place::Home | Place::Space { page: SpacePage::Deadlines, .. });
+	// Where a rhythm gap is shown inline in the right column of Home or Space.
+	let outline_here = matches!(place, Place::Home | Place::Space { page: SpacePage::Progress, .. });
 	gaps.iter()
 		.find(|gap| open_spaces.contains(gap.space_id.as_str()) && !updated.contains(gap.key.as_str()) && at_home(gap) && !(outline_here && is_rhythm_gap(gap)))
 }
@@ -136,13 +136,10 @@ mod tests {
 		let gaps = [rhythm("spc_21", "spc_21:hw6:1"), quiet_space("spc_29", "spc_29:t2:recent", false)];
 		// On Home, the rhythm gap is skipped so the non-rhythm gap surfaces.
 		assert_eq!(gap_to_show(&gaps, &Place::Home, &open, &none).map(|g| g.key.as_str()), Some("spc_29:t2:recent"));
-		// On CSE 21's Deadlines tab its rhythm gap is an outline, and CSE 29's gap is not at home.
-		let own_dl = Place::Space { id: "spc_21".into(), page: SpacePage::Deadlines };
-		assert_eq!(gap_to_show(&gaps, &own_dl, &open, &none), None);
-		// Each space's other pages show that space's gap, never the other's.
-		let other_dl = Place::Space { id: "spc_29".into(), page: SpacePage::Deadlines };
+		// Each space's page shows that space's gap, never the other's.
+		let other_prog = Place::Space { id: "spc_29".into(), page: SpacePage::Progress };
 		let own_prog = Place::Space { id: "spc_21".into(), page: SpacePage::Progress };
-		assert_eq!(gap_to_show(&gaps, &other_dl, &open, &none).map(|g| g.key.as_str()), Some("spc_29:t2:recent"));
+		assert_eq!(gap_to_show(&gaps, &other_prog, &open, &none).map(|g| g.key.as_str()), Some("spc_29:t2:recent"));
 		assert_eq!(gap_to_show(&gaps, &own_prog, &open, &none).map(|g| g.key.as_str()), Some("spc_21:hw6:1"));
 		let plugin = Place::Plugin { space: "spc_29".into(), plugin: "p".into() };
 		assert_eq!(gap_to_show(&gaps, &plugin, &open, &none).map(|g| g.key.as_str()), Some("spc_29:t2:recent"));
@@ -151,7 +148,7 @@ mod tests {
 		// Focused pages (lessons, mocks, Study, cheat sheets, Graph) hold corner cards back.
 		assert_eq!(gap_to_show(&gaps, &Place::SavedLesson("chat_1".into()), &open, &none), None);
 		assert_eq!(gap_to_show(&gaps, &Place::Mock { space: "spc_21".into(), mock: "m1".into() }, &open, &none), None);
-		assert_eq!(gap_to_show(&gaps, &Place::Study(None), &open, &none), None);
+		assert_eq!(gap_to_show(&gaps, &Place::Study("chat_1".into()), &open, &none), None);
 		assert_eq!(gap_to_show(&gaps, &Place::CheatSheet("dl_1".into()), &open, &none), None);
 		assert_eq!(gap_to_show(&gaps, &Place::Space { id: "spc_21".into(), page: SpacePage::Graph }, &open, &none), None);
 		assert_eq!(gap_to_show(&gaps, &Place::Graph, &open, &none), None);

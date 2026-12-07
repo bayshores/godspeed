@@ -74,7 +74,7 @@ pub(crate) fn what_to_study_section(spec: &PathSpec<'_>, cx: &App) -> Option<Any
 	let note_text = if needs_guide {
 		Some(format!("Nothing is planned yet. A plan needs study files, and the posting only tells {} about the interview.", spec.teacher_name))
 	} else if rows_el.is_none() && ahead {
-		Some(path_note(spec.progress, false, all_strong, spec.material).to_owned())
+		Some(path_note(spec.progress, all_strong, spec.material).to_owned())
 	} else if all_strong {
 		Some("Every topic is strong. Study them to keep it that way.".to_owned())
 	} else {
@@ -113,14 +113,7 @@ pub(crate) fn what_to_study_section(spec: &PathSpec<'_>, cx: &App) -> Option<Any
 	)
 }
 
-fn path_note(progress: &DeadlineProgress, has_plan: bool, all_strong: bool, material: &DeadlineMaterial) -> &'static str {
-	if has_plan {
-		return if progress.days_until == 0 {
-			"Due today, so everything that needs work is on today."
-		} else {
-			"Topics that need work, weakest first."
-		};
-	}
+fn path_note(progress: &DeadlineProgress, all_strong: bool, material: &DeadlineMaterial) -> &'static str {
 	if all_strong {
 		return "Every topic is strong. Study them to keep it that way.";
 	}
@@ -289,12 +282,7 @@ fn mock_box_card(page: &Entity<DeadlineDetailPage>, color_index: usize, state: M
 	});
 	let tokens = &cx.look().tokens;
 	let p_write = page.clone();
-	let space_fill = tokens.spaces[color_index % tokens.spaces.len()].fill;
-	let mut write_btn = Key::new(ctl(DETAIL_PAGE, "mock-write"), KeyKind::Main)
-		.fill(space_fill)
-		.h(tokens.size.key)
-		.px(px(20.))
-		.child(Words::new("Write the mock", Role::MainKey, tokens.text.on_space).named(DETAIL_PAGE, "mock-write"));
+	let mut write_btn = keys::space_main(DETAIL_PAGE, "mock-write", "Write the mock", color_index, cx).px(px(20.));
 	if !busy {
 		write_btn = write_btn.on_click(move |_, _, cx| p_write.update(cx, DeadlineDetailPage::write_mock));
 	} else {

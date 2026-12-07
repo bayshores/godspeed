@@ -291,7 +291,7 @@ impl FileTreeDrawerPage {
 		let Some(space_id) = self.space_id.clone() else { return };
 		self.open = false;
 		if let Some(frame) = self.frame.upgrade() {
-			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: space_id, page: SpacePage::Files }, cx)));
+			cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: space_id, page: SpacePage::Progress }, cx)));
 		}
 		cx.notify();
 	}

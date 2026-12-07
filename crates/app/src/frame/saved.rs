@@ -71,7 +71,7 @@ impl Frame {
 	/// While a space's Files page shows, its found files count as seen, so its tab and Home's line
 	/// stop calling them new.
 	pub(super) fn see_files(&mut self, spaces: &[Space]) {
-		let Place::Space { id, page: SpacePage::Files } = self.place.shown() else { return };
+		let Place::Space { id, page: SpacePage::Progress } = self.place.shown() else { return };
 		let Some(newest) = spaces.iter().find(|space| &space.id == id).and_then(|space| space.found.iter().max()) else { return };
 		if Frame::files_seen(self.view_state.state(), id).is_none_or(|seen| newest.as_str() > seen.as_str()) {
 			self.view_state.set_kept(files_seen_key(id), Some(Json::from(newest)));

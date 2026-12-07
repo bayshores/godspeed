@@ -5,40 +5,18 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{AppContext as _, Context, Entity, SharedString, Subscription, Task, Window};
 use gs_core::graph::graph_deletion::ChatDeleteMode;
-use gs_json::Json;
 use gs_services::spaces::move_chat_to_space;
 use gs_services::turns::chats::delete_chat_session;
 
 use super::Place;
 use super::ask::AskPage;
-use super::ask_facts::FactPick;
 use crate::bridge;
 use crate::kit::dialog::{Modal, Open};
 use crate::kit::notice::NoticeSpec;
-use crate::motion::moment::Moment;
 use crate::records::Read;
 use crate::writing::attachments::DraftAttachment;
 
-/// Which space slice the Study Sessions sidebar displays.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) enum SessionFilter {
-	#[default]
-	All,
-	Space(SharedString),
-	NoSpace,
-}
-
-impl SessionFilter {
-	pub(crate) fn matches(&self, space_id: Option<&SharedString>) -> bool {
-		match self {
-			SessionFilter::All => true,
-			SessionFilter::Space(wanted) => space_id == Some(wanted),
-			SessionFilter::NoSpace => space_id.is_none(),
-		}
-	}
-}
-
-/// Active inline rename on either a sidebar row or the active quick chat's top-bar crumb.
+/// Active inline rename on the active quick chat's top-bar crumb.
 pub(crate) struct AskRename {
 	pub(crate) id: SharedString,
 	pub(crate) in_bar: bool,
@@ -46,7 +24,7 @@ pub(crate) struct AskRename {
 	pub(crate) _sub: Subscription,
 }
 
-/// Modal dialog owned by the Study hub (Move session or Delete session).
+/// Modal dialog owned by quick chats (Move session or Delete session).
 pub(crate) enum AskDialogKind {
 	MoveSession {
 		id: SharedString,
@@ -63,18 +41,9 @@ pub(crate) enum AskDialogKind {
 	},
 }
 
-/// Toggle state + transition timestamp for the collapsible Sessions sidebar on active Lessons.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct LessonSidebarState {
-	pub(crate) open: bool,
-	pub(crate) changed: Option<Moment>,
-}
-
 /// Action state owned by `AskPage`.
 #[derive(Default)]
 pub(crate) struct AskActions {
-	pub(crate) filter: SessionFilter,
-	pub(crate) lesson_sidebar: LessonSidebarState,
 	pub(crate) renaming: Option<AskRename>,
 	pub(crate) rename_failed: Option<SharedString>,
 	pub(crate) dialog: Option<Modal<AskDialogKind>>,
@@ -82,74 +51,14 @@ pub(crate) struct AskActions {
 }
 
 impl AskPage {
-	/// Sets the sidebar space filter (`All`, a space, or `No space`).
-	pub(crate) fn set_filter(&mut self, filter: SessionFilter, cx: &mut Context<Self>) {
-		if self.actions.filter != filter {
-			self.actions.filter = filter;
-			cx.notify();
-		}
-	}
-
-	/// Pre-selects a space in the composer and scopes the sidebar filter (`All` unless
-	/// `filter_sidebar` is set, as from Progress's `"See all in Study"`).
-	pub(crate) fn scope_to_space(&mut self, space: Option<SharedString>, filter_sidebar: bool, cx: &mut Context<Self>) {
-		self.space = Some(space.clone());
-		self.actions.filter = if filter_sidebar {
-			match &space {
-				Some(id) => SessionFilter::Space(id.clone()),
-				None => SessionFilter::NoSpace,
-			}
-		} else {
-			SessionFilter::All
-		};
-		self.reload_facts(space, cx);
+	/// Pre-selects a space in the composer.
+	pub(crate) fn scope_to_space(&mut self, space: Option<SharedString>, _filter_sidebar: bool, cx: &mut Context<Self>) {
+		self.space = Some(space);
 		cx.notify();
 	}
 
-	/// Toggles the collapsible Sessions sidebar while viewing an active Lesson.
-	pub(crate) fn toggle_lesson_sidebar(&mut self, cx: &mut Context<Self>) {
-		self.actions.lesson_sidebar.open = !self.actions.lesson_sidebar.open;
-		self.actions.lesson_sidebar.changed = Some(Moment::now(cx));
-		self.sync_event_watch(cx);
-		if self.actions.lesson_sidebar.open {
-			self.reload_chats(cx);
-		}
-		cx.notify();
-	}
-
-	/// Auto-collapses the Sessions sidebar on arrival at an active Lesson (no animation).
-	pub(crate) fn reset_lesson_sidebar(&mut self, cx: &mut Context<Self>) {
-		self.actions.lesson_sidebar = LessonSidebarState::default();
-		self.sync_event_watch(cx);
-	}
-
-	/// Closes the Sessions sidebar with its leave motion.
-	pub(crate) fn close_lesson_sidebar(&mut self, cx: &mut Context<Self>) {
-		if self.actions.lesson_sidebar.open {
-			self.actions.lesson_sidebar.open = false;
-			self.actions.lesson_sidebar.changed = Some(Moment::now(cx));
-			self.sync_event_watch(cx);
-			cx.notify();
-		}
-	}
-
-	/// Clears the leave moment once the collapsed sidebar finishes sliding out.
-	pub(crate) fn clear_closed_sidebar(&mut self) {
-		if !self.actions.lesson_sidebar.open {
-			self.actions.lesson_sidebar.changed = None;
-		}
-	}
-
-	pub(crate) fn lesson_sidebar_open(&self) -> bool {
-		self.actions.lesson_sidebar.open
-	}
-
-	pub(crate) fn lesson_sidebar_state(&self) -> LessonSidebarState {
-		self.actions.lesson_sidebar
-	}
-
-	/// Starts an interactive `Study` Lesson immediately from the blank Study composer (with typed
-	/// text, picked graph facts, attachments, and selected space).
+	/// Starts an interactive `Study` Lesson immediately from the composer (with typed text,
+	/// attachments, inline file, and selected space).
 	pub(crate) fn start_lesson_from_box(&mut self, cx: &mut Context<Self>) {
 		if !self.health.askable || self.sending || self.writing.read(cx).is_loading_files() {
 			return;
@@ -158,10 +67,9 @@ impl AskPage {
 			return;
 		}
 		let typed = self.writing.read(cx).text(cx).trim().to_owned();
-		let picks: Vec<Json> = self.facts.picks.iter().map(FactPick::to_json).collect();
 		let drafts = self.writing.update(cx, |box_, cx| box_.take_drafts(cx));
 		let space = self.new_chat_space_id(cx).map(SharedString::from);
-		if typed.is_empty() && picks.is_empty() && drafts.is_empty() {
+		if typed.is_empty() && drafts.is_empty() {
 			if let Some((file_id, _)) = self.inline_file.clone()
 				&& let Some(frame) = self.frame.upgrade()
 			{
@@ -172,7 +80,7 @@ impl AskPage {
 			}
 			return;
 		}
-		let title = if typed.is_empty() && picks.is_empty() {
+		let title = if typed.is_empty() {
 			drafts.first().map(|d| d.attachment.name.clone()).unwrap_or_else(|| "Study session".to_owned())
 		} else if let Some((_, ref file_name)) = self.inline_file {
 			format!("{typed} (about {file_name})")
@@ -183,22 +91,21 @@ impl AskPage {
 		self.actions.pending_lesson_drafts = drafts;
 		if let Some(frame) = self.frame.upgrade() {
 			cx.defer(move |cx| {
-				frame.update(cx, |frame, cx| frame.study_topic_with(space, title, picks, attachments, cx));
+				frame.update(cx, |frame, cx| frame.study_topic_with(space, title, Vec::new(), attachments, cx));
 			});
 		}
 		cx.notify();
 	}
 
-	/// Clears the Study composer once a started Lesson opens.
+	/// Clears the composer once a started Lesson opens.
 	pub(crate) fn clear_after_lesson_start(&mut self, cx: &mut Context<Self>) {
-		self.facts.picks.clear();
 		self.actions.pending_lesson_drafts.clear();
 		self.writing.update(cx, |box_, cx| box_.clear(cx));
 		self.persist_draft(cx);
 		cx.notify();
 	}
 
-	/// Restores waiting attachments if starting a Lesson from the Study composer fails or is busy.
+	/// Restores waiting attachments if starting a Lesson from the composer fails or is busy.
 	pub(crate) fn restore_pending_lesson_drafts(&mut self, cx: &mut Context<Self>) {
 		if !self.actions.pending_lesson_drafts.is_empty() {
 			let drafts = std::mem::take(&mut self.actions.pending_lesson_drafts);
@@ -207,9 +114,9 @@ impl AskPage {
 		}
 	}
 
-	/// Whether a modal owned by Study (Facts picker, Move, Delete) is currently open.
+	/// Whether a modal owned by `AskPage` (Move or Delete) is currently open.
 	pub(crate) fn has_open_modal(&self) -> bool {
-		self.is_picker_open() || self.actions.dialog.as_ref().is_some_and(|d| !d.open.closing())
+		self.actions.dialog.as_ref().is_some_and(|d| !d.open.closing())
 	}
 
 	pub(crate) fn is_renaming(&self) -> bool {
@@ -218,11 +125,6 @@ impl AskPage {
 
 	pub(crate) fn top_bar_rename(&self) -> Option<Entity<InputState>> {
 		self.actions.renaming.as_ref().filter(|r| r.in_bar).map(|r| r.field.clone())
-	}
-
-	/// Starts inline rename for any session row in the sidebar.
-	pub(crate) fn start_row_rename(&mut self, id: SharedString, current: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-		self.begin_rename(id, current, false, window, cx);
 	}
 
 	/// Starts inline rename for the active Talk chat in the top-bar crumb.
@@ -308,35 +210,11 @@ impl AskPage {
 		}
 	}
 
-	pub(crate) fn open_move_session(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
-		let Some((title, is_lesson, from)) = self.chats.ready().and_then(|list| list.iter().find(|s| &s.id == id)).map(|s| (s.title.clone(), s.is_lesson(), s.space_id.clone())) else {
-			return;
-		};
-		self.open_dialog(
-			AskDialogKind::MoveSession {
-				id: id.clone(),
-				title,
-				is_lesson,
-				from: from.clone(),
-				target: from,
-			},
-			window,
-			cx,
-		);
-	}
-
 	pub(crate) fn open_active_move(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		let Some(id) = self.chat_id.clone() else { return };
 		let title = self.active_chat_title();
 		let from = self.active_chat_space_id();
 		self.open_dialog(AskDialogKind::MoveSession { id, title, is_lesson: false, from: from.clone(), target: from }, window, cx);
-	}
-
-	pub(crate) fn open_delete_session(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
-		let Some((title, is_lesson)) = self.chats.ready().and_then(|list| list.iter().find(|s| &s.id == id)).map(|s| (s.title.clone(), s.is_lesson())) else {
-			return;
-		};
-		self.open_dialog(AskDialogKind::DeleteSession { id: id.clone(), title, is_lesson, remove_traces: false }, window, cx);
 	}
 
 	pub(crate) fn open_active_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -509,11 +387,11 @@ impl AskPage {
 		}
 		if let Some(frame) = self.frame.upgrade() {
 			let viewing_deleted = match frame.read(cx).place() {
-				Place::Study(Some(open)) | Place::SavedLesson(open) => &open == id,
+				Place::Study(open) | Place::SavedLesson(open) => &open == id,
 				_ => false,
 			};
 			if viewing_deleted {
-				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(Place::Study(None), cx)));
+				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(Place::Home, cx)));
 			}
 		}
 	}

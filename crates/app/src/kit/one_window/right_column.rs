@@ -65,6 +65,9 @@ pub(crate) struct RightColumnSpec<'a> {
 	pub(crate) frame: &'a Entity<Frame>,
 	pub(crate) scroll: &'a ScrollHandle,
 	pub(crate) scrollable: bool,
+	/// Single-column stacked layout (`< 760 px`): puts the countdown tile on the left of the
+	/// featured deadline card instead of a top banner.
+	pub(crate) horizontal_featured: bool,
 }
 
 /// Renders the One Window right column.
@@ -93,7 +96,7 @@ pub(crate) fn right_column(spec: RightColumnSpec<'_>, window: &mut Window, cx: &
 		glide_open(&format!("ow-{}-gap", spec.page), spec.gap.is_some(), card, window, cx)
 	};
 
-	let featured = spec.featured_deadline.map(|dl| featured_deadline_card(spec.page, dl, spec.frame, window, cx));
+	let featured = spec.featured_deadline.map(|dl| featured_deadline_card(spec.page, dl, spec.horizontal_featured, spec.frame, window, cx));
 
 	let later = (!spec.later_deadlines.is_empty()).then(|| {
 		let rows: Vec<AnyElement> = spec
@@ -214,9 +217,9 @@ fn teacher_question_card(page: &'static str, data: &RightGapData, frame: &Entity
 		.into_any_element()
 }
 
-/// Featured next deadline card: full-width space-colored top banner (`3 days`), `28 px` title,
-/// single supporting line (`Tuesday` + readiness squares + `65% ready`), `2 px` bottom accent line.
-fn featured_deadline_card(page: &'static str, dl: &FeaturedDeadline, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> AnyElement {
+/// Featured next deadline card: full-width space-colored top banner (`3 days`) in multi-column
+/// layouts, or a left-side square countdown block when stacked in a single narrow column (`< 760 px`).
+fn featured_deadline_card(page: &'static str, dl: &FeaturedDeadline, horizontal: bool, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let space_fill = tokens.spaces[dl.color_index % tokens.spaces.len()].fill;
 	let on_space = tokens.text.on_space;
@@ -232,20 +235,6 @@ fn featured_deadline_card(page: &'static str, dl: &FeaturedDeadline, frame: &Ent
 		.child(dl.count_num.clone())
 		.test_support();
 	let unit_el = (!dl.count_unit.is_empty()).then(|| Words::new(dl.count_unit.clone(), Role::Ui, on_space).named(page, "feat-dl-unit"));
-
-	let banner = h_flex()
-		.w_full()
-		.min_h(px(48.))
-		.px(px(16.))
-		.py(px(8.))
-		.rounded_tl(tokens.radius.raised)
-		.rounded_tr(tokens.radius.raised)
-		.bg(space_fill)
-		.items_baseline()
-		.justify_center()
-		.gap(px(6.))
-		.child(num_el)
-		.children(unit_el);
 
 	let title = Words::new(dl.title.clone(), Role::Display, tokens.text.one).named(page, "feat-dl-title").wraps();
 
@@ -268,8 +257,40 @@ fn featured_deadline_card(page: &'static str, dl: &FeaturedDeadline, frame: &Ent
 		.children(squares)
 		.children(ready);
 
-	let body = v_flex().w_full().px(px(20.)).pt(px(16.)).pb(px(18.)).gap(px(8.)).child(title).child(support);
-	let card = sheet(Some(dl.color_index), cx).w_full().overflow_hidden().flex().flex_col().child(banner).child(body);
+	let card = if horizontal {
+		let tile = v_flex()
+			.flex_none()
+			.w(px(96.))
+			.min_h(px(92.))
+			.px(px(10.))
+			.py(px(14.))
+			.rounded_tl(tokens.radius.raised)
+			.rounded_bl(tokens.radius.raised)
+			.bg(space_fill)
+			.items_center()
+			.justify_center()
+			.gap(px(2.))
+			.child(num_el)
+			.children(unit_el);
+		let body = v_flex().flex_1().min_w_0().px(px(20.)).py(px(16.)).justify_center().gap(px(8.)).child(title).child(support);
+		sheet(Some(dl.color_index), cx).w_full().overflow_hidden().flex().flex_row().items_stretch().child(tile).child(body)
+	} else {
+		let banner = h_flex()
+			.w_full()
+			.min_h(px(48.))
+			.px(px(16.))
+			.py(px(8.))
+			.rounded_tl(tokens.radius.raised)
+			.rounded_tr(tokens.radius.raised)
+			.bg(space_fill)
+			.items_baseline()
+			.justify_center()
+			.gap(px(6.))
+			.child(num_el)
+			.children(unit_el);
+		let body = v_flex().w_full().px(px(20.)).pt(px(16.)).pb(px(18.)).gap(px(8.)).child(title).child(support);
+		sheet(Some(dl.color_index), cx).w_full().overflow_hidden().flex().flex_col().child(banner).child(body)
+	};
 
 	Key::new(ctl(page, "featured-deadline"), KeyKind::Flat)
 		.w_full()
@@ -389,7 +410,7 @@ fn made_row(
 		MadeKind::Mock { .. } => IconName::CalendarClock,
 		MadeKind::Note { .. } => IconName::Pencil,
 	};
-	let selected = matches!(&item.kind, MadeKind::CheatSheet { deadline_id } if selected_sheet_id == Some(deadline_id.as_ref()));
+	let selected = matches!(&item.kind, MadeKind::CheatSheet { deadline_id, .. } if selected_sheet_id == Some(deadline_id.as_ref()));
 	let mut key = Key::new(ctl(page, &format!("made-{}", item.id)), KeyKind::Flat)
 		.selected(selected)
 		.row_accent(spot)
@@ -413,11 +434,12 @@ fn made_row(
 		.child(div().flex_none().child(Words::new(item.meta.clone(), Role::Ui, tokens.text.two).named(page, &format!("made-meta-{}", item.id))));
 
 	match &item.kind {
-		MadeKind::CheatSheet { deadline_id } => {
+		MadeKind::CheatSheet { space_id, deadline_id } => {
 			let f = frame.clone();
+			let sp = space_id.clone();
 			let dl = deadline_id.clone();
 			let title = item.title.clone();
-			key = key.on_click(move |_, _, cx| f.update(cx, |frame, cx| frame.open_cheat_sheet_inline(dl.clone(), Some(title.clone()), cx)));
+			key = key.on_click(move |_, _, cx| f.update(cx, |frame, cx| frame.open_cheat_sheet_inline(Some(sp.clone()), dl.clone(), Some(title.clone()), cx)));
 		}
 		MadeKind::Mock { space_id, mock_id } => {
 			key = key.on_click(go_to(frame, Place::Mock { space: space_id.clone(), mock: mock_id.clone() }, window));

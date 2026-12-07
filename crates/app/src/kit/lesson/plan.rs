@@ -125,8 +125,10 @@ pub(crate) fn plan(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, windo
 fn open_header(page: &Entity<LessonPage>, collapse_label: &'static str, collapse_tip: &'static str, beside: Option<AnyElement>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let plan_page = page.clone();
-	let collapse = Key::new(ctl("lesson", "plan"), KeyKind::Quiet)
-		.small()
+	let collapse = Key::new(ctl("lesson", "plan"), KeyKind::OnRaised)
+		.h(px(32.))
+		.px(px(12.))
+		.gap(px(6.))
 		.tip(collapse_tip)
 		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(270).color(tokens.text.two))
 		.child(Words::new(collapse_label, Role::Key, tokens.text.one).named("lesson", "plan-collapse"))
@@ -302,7 +304,7 @@ fn steps_row(page: &Entity<LessonPage>, at: PlanAt<'_>, color: Hsla, window: &mu
 	let tokens = &cx.look().tokens;
 	let segments = at.steps.iter().enumerate().map(|(step, name)| {
 		let tip = name.to_string();
-		div().id(("plan-segment", step)).flex_1().min_w_0().h(px(8.)).bg(step_tone(at, step, color, tokens)).tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+		div().id(("plan-segment", step)).flex_1().min_w_0().h(px(6.)).rounded(px(3.)).bg(step_tone(at, step, color, tokens)).tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
 	});
 	// With every step done, the last one keeps its name in the row.
 	let active_index = at.current.or(at.done.checked_sub(1)).unwrap_or(0);

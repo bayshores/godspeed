@@ -39,7 +39,7 @@ use crate::motion::moment::Moment;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
 use window_keys::window_keys;
-use menus::{app_menu, file_tree_word, noise_word, page_actions, plus_tab, space_more_control, zoom_word};
+use menus::{app_menu, file_tree_word, noise_word, page_actions, plus_tab, space_files_word, space_more_control, zoom_word};
 
 /// Left gutter reserved for macOS traffic lights inside the 48 px top bar (`--lh-lights: 92px`).
 #[cfg(target_os = "macos")]
@@ -105,8 +105,7 @@ fn active_space_id(parts: &FrameParts) -> Option<&str> {
 fn place_fade_key(parts: &FrameParts) -> SharedString {
 	match &parts.place {
 		Place::Home => "home".into(),
-		Place::Study(None) => "study".into(),
-		Place::Study(Some(id)) => format!("study:{id}").into(),
+		Place::Study(id) => format!("study:{id}").into(),
 		Place::Settings => "settings".into(),
 		Place::Space { id, page } => format!("space:{id}:{}", page.name()).into(),
 		Place::Plugin { space, plugin } => format!("plugin:{space}:{plugin}").into(),
@@ -131,10 +130,14 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 
 	let fade_key = place_fade_key(parts);
 	let action_op = fade_on_change("actions", fade_key, window, cx);
-	let nav_strip = nav_tabs(parts, two_lines || compact, action_op, window, cx);
-	let actions = page_actions(parts, two_lines || compact, window, cx).map(|el| div().flex_none().h_full().flex().items_center().opacity(action_op).child(el));
+	let nav_strip = nav_tabs(parts, (two_lines || compact, two_lines), action_op, window, cx);
+	let actions = page_actions(parts, (two_lines || compact, two_lines), window, cx).map(|el| div().flex_none().h_full().flex().items_center().opacity(action_op).child(el));
 	let zoom = zoom_word(parts, window, cx);
-	let files = file_tree_word(parts, compact, window, cx);
+	let files = if two_lines {
+		space_files_word(parts, true, cx).or_else(|| file_tree_word(parts, compact, window, cx))
+	} else {
+		file_tree_word(parts, compact, window, cx)
+	};
 	let noise = noise_word(parts, compact, window, cx);
 	let menu = app_menu(parts, compact, window, cx);
 	let window_buttons = window_keys(window, cx);
@@ -187,6 +190,11 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 			.into_any_element();
 	}
 
+	let (first_action, second_action) = if matches!(parts.head, Head::Lesson { .. }) {
+		(files, actions.map(IntoElement::into_any_element))
+	} else {
+		(actions.map(IntoElement::into_any_element), files)
+	};
 	let span = popup::bar_span(Bar::Top, window, cx);
 	let band = drags(h_flex())
 		.flex_1()
@@ -197,8 +205,8 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 		.child(traffic_gutter())
 		.child(nav_strip)
 		.children(zoom)
-		.children(actions)
-		.children(files)
+		.children(first_action)
+		.children(second_action)
 		.children(noise)
 		.child(menu);
 	h_flex()
@@ -278,10 +286,10 @@ fn lit_ink_color(lit_key: SharedString, target_ink: Hsla, window: &mut Window, c
 
 /// `[Home] [Space tabs…] [+] [drag spacer]` with one sliding `.lh-lit-marker` behind all tabs
 /// and 24 px Bayer dither masks on clipped ends of the scrollable space strip.
-fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f32, window: &mut Window, cx: &mut App) -> AnyElement {
 	let lit_space = active_space_id(parts);
 	let home_lit = parts.place == Place::Home;
-	let unspaced_crumb = lit_space.is_none() && matches!(parts.place, Place::Study(Some(_)) | Place::SavedLesson(_));
+	let unspaced_crumb = lit_space.is_none() && matches!(parts.place, Place::Study(_) | Place::SavedLesson(_));
 	let any_lit = home_lit || unspaced_crumb || lit_space.is_some();
 
 	let (marker_tone, lit_key, lit_target_ink) = {
@@ -347,7 +355,8 @@ fn nav_tabs(parts: &FrameParts, compact: bool, crumb_op: f32, window: &mut Windo
 			} else {
 				px(240.)
 			};
-			let cfg = SpaceTabCfg { lit, has_marker, ink, crumb_op, max_w, lit_max, compact, quiet_tags: has_session_crumb };
+			let square_only = two_lines && !lit;
+			let cfg = SpaceTabCfg { lit, has_marker, ink, crumb_op, max_w, lit_max, compact, square_only, quiet_tags: has_session_crumb };
 			wrap_lit_measure(lit, !lit, None, &geom, space_tab_render(parts, space, cfg, window, cx))
 		})
 		.collect();
@@ -457,6 +466,8 @@ struct SpaceTabCfg {
 	/// The room the strip has, which the lit tab and its crumb never pass.
 	lit_max: Option<Pixels>,
 	compact: bool,
+	/// Collapses unlit space tabs to their colored square on narrow two-line windows (`< 860 px`).
+	square_only: bool,
 	/// Hides `"N new"` badges on unlit space tabs while a Study session crumb occupies the bar.
 	quiet_tags: bool,
 }
@@ -512,18 +523,29 @@ fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabCfg, window:
 			});
 		}
 	};
-	let mut tab = Key::new(ctl("nav", &thing), KeyKind::Bar)
-		.h(word_h)
-		.px(pad_x)
-		.gap(px(8.))
-		.corner(px(0.))
-		.min_w_0()
-		.flex_shrink(1.)
-		.max_w(cfg.max_w)
-		.child(sq)
-		.child(div().min_w_0().flex_shrink(1.).flex().child(name))
-		.children(work_tag)
-		.on_click(on_space_click);
+	let mut tab = if cfg.square_only {
+		Key::new(ctl("nav", &thing), KeyKind::Bar)
+			.flex_none()
+			.h(word_h)
+			.px(px(10.))
+			.corner(px(0.))
+			.tip(space.name.clone())
+			.child(sq)
+			.on_click(on_space_click)
+	} else {
+		Key::new(ctl("nav", &thing), KeyKind::Bar)
+			.h(word_h)
+			.px(pad_x)
+			.gap(px(8.))
+			.corner(px(0.))
+			.min_w_0()
+			.flex_shrink(1.)
+			.max_w(cfg.max_w)
+			.child(sq)
+			.child(div().min_w_0().flex_shrink(1.).flex().child(name))
+			.children(work_tag)
+			.on_click(on_space_click)
+	};
 	if cfg.lit && cfg.has_marker {
 		tab = tab.slid(true);
 	} else if cfg.lit {

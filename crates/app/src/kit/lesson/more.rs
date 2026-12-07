@@ -52,25 +52,29 @@ impl RenderOnce for StatsAnchor {
 	}
 }
 
-/// The More key with the menu that hangs from it, and the Lesson stats card that hangs beside it.
-pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, window: &mut Window, cx: &mut App) -> AnyElement {
+/// The compact `...` lesson menu trigger sitting beside the lesson title in the lit Space tab,
+/// plus the Lesson stats pop-up card that hangs beside it.
+pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, ink: gpui_kit::Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
 	let stats = lesson.read(cx).panels.stats.clone();
 	let items = lesson_more_items(lesson, cx);
 	let tokens = &cx.look().tokens;
-	let bar = tokens.bar;
 	let open = popup::is_shown(LESSON_MORE_POPUP, cx);
-	let mut trigger = keys::Key::new(crate::kit::ctl("head", "more"), keys::KeyKind::Bar)
+	let trigger = keys::Key::new(crate::kit::ctl("head", "more"), keys::KeyKind::Flat)
 		.h(tokens.size.bar_word_h())
-		.px(px(10.))
+		.px(px(6.))
 		.corner(px(0.))
 		.selected(open)
-		.child(Words::new("More", Role::Ui, if open { bar.fill } else { bar.ink }).fixed().named("head", "more"));
-	if open {
-		trigger = trigger.fill(bar.ink);
-	}
-	let more_menu = menu::hanging(LESSON_MORE_POPUP, trigger, Anchor::TopRight, items, window, cx);
-	let stats_card = popup::hanging_card(LESSON_STATS_POPUP, StatsAnchor { open: false }, Anchor::TopRight, STATS_SIZE, move |_, _, cx| stats_body(&stats, cx), window, cx);
-	h_flex().flex_none().items_center().child(more_menu).child(stats_card).into_any_element()
+		.tip("Lesson actions")
+		.child(Words::new("...", Role::Ui, ink).fixed().named("head", "more"));
+	let more_menu = menu::hanging(LESSON_MORE_POPUP, trigger, Anchor::TopLeft, items, window, cx);
+	let stats_card = popup::hanging_card(LESSON_STATS_POPUP, StatsAnchor { open: false }, Anchor::TopLeft, STATS_SIZE, move |_, _, cx| stats_body(&stats, cx), window, cx);
+	h_flex()
+		.flex_none()
+		.items_center()
+		.on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+		.child(more_menu)
+		.child(stats_card)
+		.into_any_element()
 }
 
 pub(crate) fn lesson_more_items(lesson: &Entity<LessonPage>, cx: &App) -> Vec<MenuItem> {

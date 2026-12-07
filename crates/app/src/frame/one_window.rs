@@ -4,15 +4,18 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui_kit::{App, Context, ElementId, Entity, SharedString, Task, Window};
+use gpui_kit::{App, AppContext as _, Context, ElementId, Entity, SharedString, Task, Window, px};
 
 use super::Frame;
 use crate::bridge;
+use crate::kit::deadlines::model::DeadlineSeed;
 use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::kit::notice::NoticeSpec;
+use crate::kit::one_window::THREE_COL_AT;
 use crate::look::quiet;
 use crate::motion::travel::PageRenderer;
 use crate::pages::cheat_sheet::CheatSheetModel;
+use crate::pages::deadline_dialog_state::{DeadlineDialogInit, DeadlineDialogState};
 use crate::pages::home::HomeModel;
 use crate::pages::progress::{MiddleInline, ProgressModel, ProgressPage};
 use crate::pages::{Place, SpacePage};
@@ -76,7 +79,6 @@ impl Frame {
 			.get(&space_id)
 			.and_then(|r| r.ready())
 			.and_then(|p| p.space_files.iter().find(|f| f.id == file_id).map(|f| f.name.clone()))
-			.or_else(|| self.files.read(cx).file_by_id(&file_id).map(|f| f.name))
 			.unwrap_or_else(|| file_id.clone());
 
 		let target_place = Place::Space { id: space_id.clone(), page: SpacePage::Progress };
@@ -92,9 +94,15 @@ impl Frame {
 		cx.notify();
 	}
 
-	/// Opens `deadline_id`'s cheat sheet inline in its owning Space's middle sheet (or falls back
-	/// to `Place::CheatSheet` if no owning space can be resolved).
-	pub(crate) fn open_cheat_sheet_inline(&mut self, deadline_id: SharedString, title: Option<SharedString>, cx: &mut Context<Self>) {
+	/// Opens `deadline_id`'s cheat sheet inline in `space_id`'s middle sheet (falling back to
+	/// `Place::CheatSheet` if no owning space can be resolved).
+	pub(crate) fn open_cheat_sheet_inline(
+		&mut self,
+		space_hint: Option<SharedString>,
+		deadline_id: SharedString,
+		title: Option<SharedString>,
+		cx: &mut Context<Self>,
+	) {
 		let (space_id, resolved_title) = {
 			let data = self.feed.read(cx).data();
 			let space_from_key = gs_core::study::cheat_sheet::space_id_from_sheet_key(&deadline_id).map(SharedString::from);
@@ -102,7 +110,8 @@ impl Frame {
 				.deadlines
 				.ready()
 				.and_then(|d| d.open.iter().chain(&d.done_today).find(|x| x.id == deadline_id));
-			let space_id = space_from_key
+			let space_id = space_hint
+				.or(space_from_key)
 				.or_else(|| dl_match.map(|d| d.space_id.clone()))
 				.or_else(|| self.active_space(cx));
 			let fallback_title: SharedString = if let Some(t) = title.filter(|t| !t.is_empty()) {
@@ -149,6 +158,42 @@ impl Frame {
 		cx.notify();
 	}
 
+	/// Opens the Add a deadline dialog directly over Home or Space for `space_id`.
+	pub(crate) fn open_add_deadline(&mut self, space_id: SharedString, seed: Option<DeadlineSeed>, window: &mut Window, cx: &mut Context<Self>) {
+		let files = self
+			.feed
+			.read(cx)
+			.data()
+			.progress
+			.get(&space_id)
+			.and_then(|r| r.ready())
+			.map(|p| p.space_files.clone())
+			.unwrap_or_default();
+		let space_color = self
+			.feed
+			.read(cx)
+			.data()
+			.spaces
+			.ready()
+			.and_then(|spaces| spaces.iter().find(|s| s.id == space_id))
+			.map(|s| s.color_index);
+		let feed = self.feed.clone();
+		let init = DeadlineDialogInit {
+			app: self.app.clone(),
+			space_id,
+			space_color,
+			saved: None,
+			seed,
+			files,
+			on_saved: Rc::new(move |cx| feed.update(cx, |f, cx| f.reload_deadlines(cx))),
+			on_removed: Rc::new(|_| {}),
+		};
+		let entity = cx.new(|cx| DeadlineDialogState::new(init, window, cx));
+		self._deadline_dialog_sub = Some(cx.observe(&entity, |_, _, cx| cx.notify()));
+		self.deadline_dialog = Some(entity);
+		cx.notify();
+	}
+
 	/// True when `place` is a Space landing view whose space has a linked folder or study files.
 	pub(crate) fn active_space_has_files(&self, cx: &App) -> bool {
 		let Place::Space { id, page: SpacePage::Progress } = self.place.shown() else {
@@ -157,10 +202,11 @@ impl Frame {
 		self.feed.read(cx).data().space_has_folder_or_files(id)
 	}
 
-	/// Toggles the integrated Space `Files` column on Space landing (when it has files/folder), or
-	/// the global Quick File Tree drawer elsewhere (`⌘B` or top-bar `Files ⌘B`).
-	pub(crate) fn toggle_file_tree(&mut self, cx: &mut Context<Self>) {
-		if self.active_space_has_files(cx) {
+	/// Toggles the integrated Space `Files` column on wide Space landing (when it has files/folder),
+	/// or the global Quick File Tree drawer at narrow widths (`< THREE_COL_AT`) and other pages.
+	pub(crate) fn toggle_file_tree(&mut self, window: &Window, cx: &mut Context<Self>) {
+		let wide_enough = window.viewport_size().width >= px(THREE_COL_AT);
+		if self.active_space_has_files(cx) && wide_enough {
 			self.progress.update(cx, ProgressPage::toggle_files_col);
 			cx.notify();
 			return;

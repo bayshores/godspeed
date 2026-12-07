@@ -43,9 +43,20 @@ pub(crate) struct InlineFileSpec<'a> {
 	pub(crate) inner_w: f32,
 }
 
+/// Snapshot of `FilesPage` preview fields passed into `preview_body`.
+struct PreviewView<'a> {
+	preview: Option<Read<FilePreviewData>>,
+	md_raw: bool,
+	md_view: Option<Entity<TeacherText>>,
+	pdf_page: usize,
+	pdf_bytes: Option<&'a Arc<[u8]>>,
+	pdf_error: Option<&'a str>,
+	inner_w: f32,
+}
+
 /// Renders the inline file view's interior (header, scrollable preview body, pinned foot composer).
 pub(crate) fn inline_file_contents(spec: InlineFileSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (preview, md_raw, md_view, pdf_page, pdf_bytes, pdf_error) = {
+	let (preview, md_raw, md_view, pdf_page, pdf_bytes, pdf_error, action_error) = {
 		let state = spec.files_page.read(cx);
 		let bytes = state
 			.preview_target
@@ -58,6 +69,7 @@ pub(crate) fn inline_file_contents(spec: InlineFileSpec<'_>, window: &mut Window
 			state.preview_pdf_page,
 			bytes,
 			state.preview_pdf_error.clone(),
+			state.error.clone(),
 		)
 	};
 
@@ -67,7 +79,27 @@ pub(crate) fn inline_file_contents(spec: InlineFileSpec<'_>, window: &mut Window
 	};
 
 	let header = file_header(spec.name, spec.file_id, pdf_pages, spec.files_page, spec.frame, cx);
-	let body_content = preview_body(spec.files_page, preview, md_raw, md_view, (pdf_page, spec.inner_w), pdf_bytes.as_ref(), pdf_error.as_deref(), window, cx);
+	let body_content = preview_body(
+		spec.files_page,
+		PreviewView {
+			preview,
+			md_raw,
+			md_view,
+			pdf_page,
+			pdf_bytes: pdf_bytes.as_ref(),
+			pdf_error: pdf_error.as_deref(),
+			inner_w: spec.inner_w,
+		},
+		window,
+		cx,
+	);
+	let action_err_el = action_error.map(|msg| {
+		div()
+			.w_full()
+			.px(px(28.))
+			.pb(px(4.))
+			.child(Words::new(msg, Role::Ui, cx.look().tokens.status.wrong).named(PAGE, "action-error").wraps())
+	});
 	let composer = one_window_composer(PAGE, spec.ask_model, false, true, window, cx);
 
 	let scroll_body: AnyElement = if spec.fill_height {
@@ -102,6 +134,7 @@ pub(crate) fn inline_file_contents(spec: InlineFileSpec<'_>, window: &mut Window
 		.w_full()
 		.min_w_0()
 		.child(header)
+		.children(action_err_el)
 		.child(scroll_body)
 		.child(foot)
 		.test_support();
@@ -183,19 +216,8 @@ fn file_header(
 		.into_any_element()
 }
 
-#[expect(clippy::too_many_arguments, reason = "renders preview variants from FilesPage state")]
-fn preview_body(
-	files_page: &Entity<FilesPage>,
-	preview: Option<Read<FilePreviewData>>,
-	md_raw: bool,
-	md_view: Option<Entity<TeacherText>>,
-	(pdf_page, inner_w): (usize, f32),
-	pdf_bytes: Option<&Arc<[u8]>>,
-	pdf_error: Option<&str>,
-	window: &mut Window,
-	cx: &mut App,
-) -> AnyElement {
-	match preview {
+fn preview_body(files_page: &Entity<FilesPage>, view: PreviewView<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+	match view.preview {
 		None | Some(Read::Waiting { .. }) => {
 			let tokens = &cx.look().tokens;
 			div()
@@ -225,11 +247,11 @@ fn preview_body(
 				.into_any_element()
 		}
 		Some(Read::Ready(FilePreviewData::Pdf { name, page_count, aspect })) => {
-			pdf_card(&name, pdf_page.clamp(1, page_count.max(1)), aspect, inner_w, pdf_bytes, pdf_error, cx)
+			pdf_card(&name, view.pdf_page.clamp(1, page_count.max(1)), aspect, view.inner_w, view.pdf_bytes, view.pdf_error, cx)
 		}
-		Some(Read::Ready(FilePreviewData::Markdown { text, .. })) => markdown_card(files_page, text, md_raw, md_view, window, cx),
+		Some(Read::Ready(FilePreviewData::Markdown { text, .. })) => markdown_card(files_page, text, view.md_raw, view.md_view, window, cx),
 		Some(Read::Ready(FilePreviewData::Text { text, .. })) => text_card(files_page, text, cx),
-		Some(Read::Ready(FilePreviewData::Image { bytes, .. })) => image_card(&bytes, inner_w, cx),
+		Some(Read::Ready(FilePreviewData::Image { bytes, .. })) => image_card(&bytes, view.inner_w, cx),
 		Some(Read::Ready(FilePreviewData::Binary { reason, .. })) => {
 			let tokens = &cx.look().tokens;
 			div()

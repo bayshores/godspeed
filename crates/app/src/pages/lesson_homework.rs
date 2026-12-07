@@ -95,11 +95,6 @@ impl LessonHomework {
 		self.open_problem.is_some() && !matches!(waits, Waits::Asking(_))
 	}
 
-	/// Whether the open problem is shown as a printed PDF piece with loaded bytes.
-	pub(crate) fn has_printed_problem(&self) -> bool {
-		self.open_problem.as_ref().and_then(|p| p.piece.as_ref()).and_then(|p| p.bytes.as_ref()).is_some()
-	}
-
 	/// Whether the pinned problem is currently folded on single-column rooms.
 	pub(crate) fn is_problem_folded(&self) -> bool {
 		let Some(problem) = &self.open_problem else { return false };

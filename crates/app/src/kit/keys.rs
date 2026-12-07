@@ -85,8 +85,6 @@ pub(crate) struct Key {
 	small: bool,
 	base: Div,
 	lead: Option<(AnyElement, AnyElement)>,
-	end: Option<(AnyElement, AnyElement)>,
-	keep_end: bool,
 	children: Vec<AnyElement>,
 	fill_share: f32,
 	corner: Option<Pixels>,
@@ -116,8 +114,6 @@ impl Key {
 			small: false,
 			base: div().flex().items_center().flex_none(),
 			lead: None,
-			end: None,
-			keep_end: false,
 			children: Vec::new(),
 			fill_share: 1.,
 			corner: None,
@@ -213,18 +209,6 @@ impl Key {
 		self
 	}
 
-	/// Its last child is `rest`, and `over` while the pointer or keyboard focus is on the key.
-	pub(crate) fn end(mut self, rest: impl IntoElement, over: impl IntoElement) -> Key {
-		self.end = Some((rest.into_any_element(), over.into_any_element()));
-		self
-	}
-
-	/// Keeps the `end` hover child shown while `keep` is true, such as while its menu is open.
-	pub(crate) fn keep_end(mut self, keep: bool) -> Key {
-		self.keep_end = keep;
-		self
-	}
-
 	/// Picked as `picked`, with its picked fill drawn by the sliding fill behind its list.
 	pub(crate) fn slid(mut self, picked: bool) -> Key {
 		self.picked = picked;
@@ -303,7 +287,6 @@ impl RenderOnce for Key {
 			)
 		};
 		let lead = self.lead.map(|(rest, under)| if shows_own { under } else { rest });
-		let end = self.end.map(|(rest, under)| if shows_own || self.keep_end { under } else { rest });
 		let id = self.id.clone();
 		let plate = self.kind.plate(&cx.look().tokens.keys).is_some();
 		// Keep outer padding constant across hover/press frames (no Taffy re-layout); shift only
@@ -321,7 +304,7 @@ impl RenderOnce for Key {
 			cs.gap = gap;
 			cs.flex_wrap = flex_wrap;
 		}
-		let content = content.children(lead).children(self.children).children(end);
+		let content = content.children(lead).children(self.children);
 		let mut key = self.base.relative().children(backdrops).child(content).id(self.id);
 		key = apply_a11y(key, self.a11y_role, self.a11y_label.or_else(|| self.tip.clone()), self.picked, self.a11y_expanded, self.a11y_toggled);
 		match self.kind {
@@ -460,13 +443,7 @@ pub(crate) fn hint(id: &str) -> Option<SharedString> {
 	keymap::action(id).map(|action| written(action.key, cfg!(target_os = "macos")).into())
 }
 
-/// The key of the action `id` as one keycap, drawn inside the button after its label; none when the
-/// action has no key.
-pub(crate) fn keycap(id: &str, ink: Hsla, page: &str, thing: &str) -> Option<AnyElement> {
-	Some(cap_with(hint(id)?, ink, false, page, thing))
-}
-
-/// Like `keycap`, using the top bar's capped scale (`tokens.bar_type`, `1.0×..=1.25×`).
+/// The key of the action `id` as one keycap using the top bar's capped scale (`tokens.bar_type`).
 pub(crate) fn bar_keycap(id: &str, ink: Hsla, page: &str, thing: &str) -> Option<AnyElement> {
 	Some(cap_with(hint(id)?, ink, true, page, thing))
 }
@@ -603,29 +580,24 @@ pub(crate) fn plain_plus(page: &str, thing: &str, words: impl Into<SharedString>
 		.child(Words::new(words, Role::Key, ink).named(page, thing))
 }
 
-/// A word key that adds something: a pixel plus before its words.
-pub(crate) fn quiet_plus(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
-	let ink = cx.look().tokens.text.one;
-	let words: SharedString = words.into();
-	Key::new(ctl(page, thing), KeyKind::Quiet)
-		.aria_label(words.clone())
-		.h(cx.look().tokens.size.key)
-		.px(px(10.))
-		.gap(px(8.))
-		.child(PixelIcon::new(PixelGlyph::Plus).color(ink))
-		.child(Words::new(words, Role::Key, ink).named(page, thing))
-}
-
-/// A key inside another key: a press on it is its own, so the outer key does not take it too.
-pub(crate) fn own_press(key: Key) -> Div {
-	div().flex_none().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(key)
-}
-
-/// The view's one main tile key, with `words` in the main key's dark ink.
+/// The view's one main tile key, with `words` in the main key's ink.
 pub(crate) fn main(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	let words: SharedString = words.into();
 	Key::new(ctl(page, thing), KeyKind::Main).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.text.on_main).named(page, thing))
+}
+
+/// Standard-height primary tile key filled in the space's color with dark `on_space` text.
+pub(crate) fn space_main(page: &str, thing: &str, words: impl Into<SharedString>, color_index: usize, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	let fill = tokens.spaces[color_index % tokens.spaces.len()].fill;
+	let words: SharedString = words.into();
+	Key::new(ctl(page, thing), KeyKind::Main)
+		.fill(fill)
+		.aria_label(words.clone())
+		.h(tokens.size.key)
+		.px(px(18.))
+		.child(Words::new(words, Role::MainKey, tokens.text.on_space).named(page, thing))
 }
 
 /// Large primary tile key (`48 px` high) filled in the space's color with dark `on_space` text.
@@ -779,7 +751,7 @@ mod tests {
 				let lit = div().id("probe-lit").child("lit").test_support();
 				div()
 					.p(px(16.))
-					.child(quiet("probe", "hint", "Give me a hint", cx).end(div().child("rest"), lit).disabled(self.off.get()).on_click(|_, _, _| {}))
+					.child(quiet("probe", "hint", "Give me a hint", cx).lead(div().child("rest"), lit).disabled(self.off.get()).on_click(|_, _, _| {}))
 					.child(div().id("probe-away").h(px(40.)).w(px(200.)).test_support())
 			}
 		}

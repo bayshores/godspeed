@@ -28,9 +28,7 @@ const LAYOUT_CHECK_MOD = "crates/app/src/layout_check/mod.rs";
 const SCROLL_PERF = "crates/app/src/layout_check/scroll_perf.rs";
 
 const ROW_MENU_FILES = new Set([
-	"crates/app/src/kit/files_tab/rows.rs",
 	"crates/app/src/kit/files_tab/tree.rs",
-	"crates/app/src/look/quiet/ask_chats.rs",
 	"crates/app/src/kit/one_window/middle_sheet.rs",
 	"crates/app/src/kit/one_window/files_column.rs",
 ]);
@@ -450,11 +448,11 @@ describe("gpui scroll-perf guardrail readers", () => {
 
 	it("catches eager menu::menu in row renderers and loops while allowing menu_lazy and single-trigger menus", () => {
 		const rowCode = 'fn row_more() { menu::menu("row:1", trigger, Anchor::TopRight, items, window, cx); }';
-		assert.equal(eagerRowMenus("crates/app/src/kit/files_tab/rows.rs", rowCode).length, 1);
+		assert.equal(eagerRowMenus("crates/app/src/kit/one_window/files_column.rs", rowCode).length, 1);
 		assert.deepEqual(eagerRowMenus("crates/app/src/kit/space_pick.rs", rowCode), []);
 
 		const lazyRow = 'fn row_more() { menu::menu_lazy("row:1", trigger, Anchor::TopRight, move || items, window, cx); }';
-		assert.deepEqual(eagerRowMenus("crates/app/src/kit/files_tab/rows.rs", lazyRow), []);
+		assert.deepEqual(eagerRowMenus("crates/app/src/kit/one_window/files_column.rs", lazyRow), []);
 
 		const loopedMenu = 'fn list(rows: &[Row]) { for row in rows { menu::menu("id", trigger, Anchor::TopRight, items, window, cx); } }';
 		assert.equal(eagerRowMenus("crates/app/src/kit/other.rs", loopedMenu).length, 1);

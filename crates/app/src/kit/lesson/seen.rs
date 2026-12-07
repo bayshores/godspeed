@@ -38,8 +38,6 @@ pub(crate) struct LessonSeen {
 	pub(crate) folded: bool,
 	pub(crate) printed: bool,
 	pub(crate) open_problem: Option<OpenProblem>,
-	/// The open problem is a printed page, which takes the widest card.
-	pub(crate) has_printed_problem: bool,
 	pub(crate) problem_folded: bool,
 	pub(crate) problem_picked: Vec<usize>,
 	pub(crate) problem_walked: Option<usize>,
@@ -80,7 +78,6 @@ impl LessonSeen {
 			folded: page.folded,
 			printed: page.printed,
 			open_problem: page.homework.open_problem.clone(),
-			has_printed_problem: page.homework.has_printed_problem(),
 			problem_folded: page.homework.is_problem_folded(),
 			problem_picked: page.homework.problem_picked.clone(),
 			problem_walked: page.homework.problem_walked,
