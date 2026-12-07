@@ -9,7 +9,6 @@ use super::ask::AskPage;
 use crate::derive::ideas::{IdeaFacts, IdeaGroup, everything};
 use crate::derive::learner_files::LearnerFile;
 use crate::derive::talk::FailLine;
-use crate::frame::Frame;
 use crate::pages::home::{SpaceRef, open_refs};
 use crate::reading::TeacherText;
 use crate::records::ask::{AgentHealthSummary, AskDesk};
@@ -64,11 +63,9 @@ impl AskModel {
 	/// Builds the view model from `AskPage` and `Feed` for one frame.
 	pub(crate) fn new(
 		feed: &Feed,
-		_frame: Entity<Frame>,
 		ask: Entity<AskPage>,
 		active_space: Option<&SharedString>,
 		start: &LessonStartState,
-		_now_ms: i64,
 		cx: &App,
 	) -> AskModel {
 		let page = ask.read(cx);

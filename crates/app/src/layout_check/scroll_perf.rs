@@ -256,7 +256,7 @@ fn scroll_perf_baseline() {
 		if pictures {
 			headless::picture(&mut cx, window, "scroll-perf-files");
 		}
-		results.push((stats, PerfBudget { max_quads: 1600, max_elements: 900, max_avg_ms: 35.0 }));
+		results.push((stats, PerfBudget { max_quads: 500, max_elements: 450, max_avg_ms: 35.0 }));
 	}
 
 	// 3. Home (control baseline, expanded sessions list inside the One Window middle sheet).

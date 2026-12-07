@@ -38,8 +38,8 @@ pub(crate) struct TurnParts<'a> {
 	pub(crate) space_color: Option<usize>,
 	pub(crate) view: BoxView,
 	pub(crate) writing: &'a Entity<WritingBox>,
-	/// Docked at the page's foot, with the key that folds it to its well.
-	pub(crate) docked: Option<bool>,
+	/// Whether the waiting question is currently folded into its compact disclosure bar.
+	pub(crate) folded: bool,
 	/// When what waits last changed.
 	pub(crate) changed: Option<crate::motion::moment::Moment>,
 	/// The width its content has.
@@ -50,20 +50,20 @@ pub(crate) struct TurnParts<'a> {
 	pub(crate) current_effort: Option<&'a str>,
 }
 
+fn is_collapsed(parts: &TurnParts, asking: &Asking) -> bool {
+	parts.folded || (parts.view.busy && asking.sent.is_none())
+}
+
 /// What waits above the writing row, coming in as it changes: a question with its answer control.
 /// None when nothing is asked.
 pub(crate) fn above(parts: &TurnParts, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let Waits::Asking(asking) = parts.waits else { return None };
-	let collapsed = parts.docked == Some(true) || (parts.view.busy && asking.sent.is_none());
-	if collapsed {
+	if is_collapsed(parts, asking) {
 		return Some(collapsed_question_bar(parts, asking, cx));
 	}
-	// Docked, the key that folds the question sits beside its first line.
-	let fold = parts.docked.map(|folded| {
-		let page = parts.page.clone();
-		let icon = PixelIcon::new(PixelGlyph::Chevron).rotate(if folded { 270 } else { 90 });
-		keys::icon("lesson", "fold", icon, if folded { "Show the question" } else { "Fold the question" }, cx).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_fold))
-	});
+	let page = parts.page.clone();
+	let icon = PixelIcon::new(PixelGlyph::Chevron).rotate(90);
+	let fold = keys::icon("lesson", "fold", icon, "Fold the question", cx).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_fold));
 	let body = asking_parts(parts, asking, fold, window, cx);
 	if body.is_empty() {
 		return None;
@@ -80,13 +80,14 @@ fn collapsed_question_bar(parts: &TurnParts, asking: &Asking, cx: &App) -> AnyEl
 	let tokens = &cx.look().tokens;
 	let tag = asking.question.tag().map(|t| Words::new(t, Role::Count, tokens.text.two).named("lesson", "question-kind"));
 	let page = parts.page.clone();
+	let locked = parts.view.busy && asking.sent.is_none();
 	let prompt = in_role(Role::Ui, tokens.text.one, cx)
 		.id(reg("lesson:folded-question"))
 		.flex_1()
 		.min_w_0()
 		.child(math_line("lesson-folded-question", asking.question.question.clone()))
 		.test_support();
-	Key::new(ctl("lesson", "fold"), KeyKind::OnRaised)
+	let key = Key::new(ctl("lesson", "fold"), KeyKind::OnRaised)
 		.w_full()
 		.min_w_0()
 		.min_h(px(40.))
@@ -94,27 +95,24 @@ fn collapsed_question_bar(parts: &TurnParts, asking: &Asking, cx: &App) -> AnyEl
 		.py(px(8.))
 		.gap(px(10.))
 		.justify_start()
+		.disabled(locked)
 		.tip("Show the question")
 		.child(PixelIcon::new(PixelGlyph::Chevron).size(px(12.)).color(tokens.text.three))
 		.children(tag)
-		.child(prompt)
-		.on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_fold))
-		.into_any_element()
+		.child(prompt);
+	if locked {
+		key.into_any_element()
+	} else {
+		key.on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_fold)).into_any_element()
+	}
 }
 
-/// A waiting question: large `28px` (`34px` on `>= 1280` own page) Literata Light prompt + `.lh-kind`
+/// A waiting question: large `28px` Literata Light prompt + `.lh-kind`
 /// kind tag under it, its choices or drawn answer, and the `"Stuck?"` row.
-fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Option<Key>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Key, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
 	let tokens = &cx.look().tokens;
 	let big = asking.question.question.len() <= 140 && !is_short(window);
-	let own_wide = parts.docked.is_none() && window.viewport_size().width >= px(1280.);
-	let (q_size, q_line) = if big && own_wide {
-		(px(34.), px(44.))
-	} else if big {
-		(px(28.), px(36.))
-	} else {
-		(px(22.), px(31.))
-	};
+	let (q_size, q_line) = if big { (px(28.), px(36.)) } else { (px(22.), px(31.)) };
 	let q_ink = if asking.sent.is_some() { tokens.text.two } else { tokens.text.one };
 	let prompt = in_role(Role::Question, q_ink, cx)
 		.id(reg("lesson:question"))
@@ -132,7 +130,7 @@ fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Option<Key>, window: &
 		.w_full()
 		.items_start()
 		.gap(head_gap)
-		.child(h_flex().w_full().items_start().gap(px(8.)).child(prompt).children(fold))
+		.child(h_flex().w_full().items_start().gap(px(8.)).child(prompt).child(fold))
 		.children(kind_tag)
 		.into_any_element();
 	let control = if asking.question.is_choice() {
@@ -146,8 +144,7 @@ fn asking_parts(parts: &TurnParts, asking: &Asking, fold: Option<Key>, window: &
 /// The `"Stuck?"` row while a question waits, pinned over the writing row so no scroll cuts it.
 pub(crate) fn stuck(parts: &TurnParts, cx: &App) -> Option<AnyElement> {
 	let Waits::Asking(asking) = parts.waits else { return None };
-	let collapsed = parts.docked == Some(true) || (parts.view.busy && asking.sent.is_none());
-	(!collapsed && (asking.sent.is_none() || parts.view.busy)).then(|| stuck_keys(parts.page, parts.view.busy || asking.sent.is_some(), cx))
+	(!is_collapsed(parts, asking) && (asking.sent.is_none() || parts.view.busy)).then(|| stuck_keys(parts.page, parts.view.busy || asking.sent.is_some(), cx))
 }
 
 /// A typed answer as it was sent, drawn on a notched well, with the verdict beside it once given

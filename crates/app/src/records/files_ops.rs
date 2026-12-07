@@ -12,7 +12,7 @@ use gs_services::spaces::{
 	SpaceFailure, add_copied_file, create_tree_folder, link_folder, move_tree_entry, space_tree, trash_tree_entry, tree_file_preview, tree_pdf_page,
 };
 
-use super::files::{FilePreviewData, PreviewTarget, SpaceTreeData, parse_file_preview, parse_space_tree};
+use super::files::{FilePreviewData, SpaceTreeData, parse_file_preview, parse_space_tree};
 
 /// Reads the live folder tree for `space_id` via `gs_services::spaces::space_tree`.
 pub(crate) fn read_space_tree(app: &Arc<gs_services::App>, space_id: &str) -> Result<SpaceTreeData, String> {
@@ -21,16 +21,14 @@ pub(crate) fn read_space_tree(app: &Arc<gs_services::App>, space_id: &str) -> Re
 }
 
 /// Reads inline preview metadata and text via `gs_services::spaces::tree_file_preview`.
-pub(crate) async fn read_file_preview(app: &Arc<gs_services::App>, space_id: &str, target: &PreviewTarget) -> Result<FilePreviewData, String> {
-	let PreviewTarget::FileId(id) = target;
-	let json = tree_file_preview(app, space_id, None, Some(id.as_ref())).await.map_err(|err| err.error)?;
+pub(crate) async fn read_file_preview(app: &Arc<gs_services::App>, space_id: &str, file_id: &str) -> Result<FilePreviewData, String> {
+	let json = tree_file_preview(app, space_id, None, Some(file_id)).await.map_err(|err| err.error)?;
 	Ok(parse_file_preview(&json))
 }
 
 /// Renders one PDF page as PNG bytes via `gs_services::spaces::tree_pdf_page`.
-pub(crate) async fn fetch_tree_pdf_page(app: &Arc<gs_services::App>, space_id: &str, target: &PreviewTarget, page: usize) -> Result<Arc<[u8]>, String> {
-	let PreviewTarget::FileId(id) = target;
-	tree_pdf_page(app, space_id, None, Some(id.as_ref()), page as i64)
+pub(crate) async fn fetch_tree_pdf_page(app: &Arc<gs_services::App>, space_id: &str, file_id: &str, page: usize) -> Result<Arc<[u8]>, String> {
+	tree_pdf_page(app, space_id, None, Some(file_id), page as i64)
 		.await
 		.map(|bytes| Arc::<[u8]>::from(bytes.as_slice()))
 		.map_err(reading_error_text)

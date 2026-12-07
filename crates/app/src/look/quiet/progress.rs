@@ -28,7 +28,7 @@ use crate::kit::one_window::middle_sheet::{
 	EarlierSectionSpec, MiddleSheetSpec, earlier_section, middle_sheet_default_contents, middle_sheet_frame, one_window_composer,
 };
 use crate::kit::one_window::right_column::{MadeFooterAction, RightColumnSpec, right_column};
-use crate::kit::one_window::{THREE_COL_AT, TWO_COL_AT, ThreeColSpec, folderless_inner_width, middle_inner_width, three_column_shell};
+use crate::kit::one_window::{TWO_COL_AT, ThreeColSpec, fits_three_columns, folderless_inner_width, middle_inner_width, three_column_shell};
 use crate::kit::placeholder::{block, part};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -131,7 +131,7 @@ fn space_files_column(model: &ProgressModel, shown: &Shown, scrollable: bool, wi
 }
 
 fn space_three_columns(model: &ProgressModel, shown: &Shown, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
-	let three_col = room.size.width >= px(THREE_COL_AT);
+	let three_col = fits_three_columns(room.size.width);
 	let two_col = room.size.width >= px(TWO_COL_AT);
 	let left = space_files_column(model, shown, three_col, window, cx);
 	let middle = space_middle_sheet(model, shown, room, two_col, window, cx);
@@ -183,7 +183,7 @@ fn space_three_columns(model: &ProgressModel, shown: &Shown, room: Room, window:
 }
 
 fn space_middle_sheet(model: &ProgressModel, shown: &Shown, room: Room, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let inner_w = middle_inner_width(room, model.files_col_open, cx);
+	let inner_w = middle_inner_width(room, model.files_col_open);
 	let page_toggle = model.page.clone();
 	let on_toggle_earlier = Rc::new(move |_: &mut Window, cx: &mut App| {
 		page_toggle.update(cx, |p, cx| {
@@ -255,7 +255,7 @@ fn space_middle_sheet(model: &ProgressModel, shown: &Shown, room: Room, wide: bo
 	middle_sheet_frame(PAGE, Some(model.space.color_index), wide, middle_contents, drawn.opacity, cx)
 }
 
-fn no_folder_head(model: &ProgressModel, shown: &Shown, room: Room, _window: &mut Window, cx: &mut App) -> AnyElement {
+fn no_folder_head(model: &ProgressModel, shown: &Shown, room: Room, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let color_idx = model.space.color_index;
 	let space_fill = tokens.spaces[color_idx % tokens.spaces.len()].fill;
@@ -386,7 +386,7 @@ fn space_no_folder(model: &ProgressModel, shown: &Shown, room: Room, window: &mu
 	let tokens = &cx.look().tokens;
 	let side = tokens.space.page_side.at(room.width);
 	let spot = tokens.spaces[model.space.color_index % tokens.spaces.len()].spot;
-	let head_block = no_folder_head(model, shown, room, window, cx);
+	let head_block = no_folder_head(model, shown, room, cx);
 
 	let composer = one_window_composer(PAGE, &model.ask_model, false, true, window, cx);
 

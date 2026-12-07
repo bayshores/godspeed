@@ -29,7 +29,7 @@ use crate::look::compose::Width;
 use crate::look::derive_theme::AppearanceSpec;
 use crate::pages::progress::MiddleInline;
 use crate::pages::{Place, SpacePage};
-use crate::records::files::{FilePreviewData, PreviewTarget};
+use crate::records::files::FilePreviewData;
 
 pub(super) fn apply_zoom(cx: &mut HeadlessAppContext, window: AnyWindowHandle, zoom: f32) {
 	cx.update(|cx| {
@@ -55,7 +55,7 @@ pub(super) fn assert_clean(cx: &mut HeadlessAppContext, window: AnyWindowHandle,
 }
 
 fn seed_pdf_preview(cx: &mut HeadlessAppContext, frame: &Entity<Frame>, file_id: &str, name: &str, page: usize, total: usize) {
-	let target = PreviewTarget::FileId(SharedString::from(file_id.to_owned()));
+	let target = SharedString::from(file_id.to_owned());
 	let bytes: Arc<[u8]> = Arc::from(PAGE_BYTES);
 	let mut pages = HashMap::new();
 	for p in 1..=total.min(total) {

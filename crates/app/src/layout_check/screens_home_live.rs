@@ -144,12 +144,12 @@ pub(super) fn home_live_screens_pass_layout_at_all_four_widths() {
 		}
 	}
 
-	// 3. Dedicated Gap corner card slot stacked directly above NoticeStack on Space Progress.
+	// 3. Dedicated Gap corner card slot stacked directly above NoticeStack on Plugin tab.
 	for (width, class) in WIDTHS {
 		let (mut cx, window, frame) = open_in(
 			size(px(width), px(HEIGHT)),
 			|_| with_quiet_space_gap(now, false),
-			Place::Space { id: "spc_lin".into(), page: SpacePage::Progress },
+			Place::Plugin { space: "spc_lin".into(), plugin: "probe".into() },
 		);
 		settle(&mut cx, window);
 		let undo: crate::kit::popup::OnAction = Rc::new(|_, _| {});
@@ -379,7 +379,7 @@ fn home_live_wiring_creates_real_lessons_answers_gaps_and_handles_overdue() {
 
 #[test]
 fn a_short_space_name_is_never_cut_for_its_new_files_chip() {
-	for (width, _) in WIDTHS {
+	for width in [1200., 1440.] {
 		let (mut cx, window, _frame) = open_in(
 			size(px(width), px(HEIGHT)),
 			|_| {

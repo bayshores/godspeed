@@ -334,7 +334,7 @@ fn one_window_find_word(frame: &Entity<Frame>, narrow: bool, cx: &App) -> AnyEle
 }
 
 /// Quick File Tree (`Files ⌘B`) toggle word (`ctl:head:file-tree`) on non-One-Window pages.
-pub(super) fn file_tree_word(parts: &FrameParts, compact: bool, _window: &Window, cx: &App) -> Option<AnyElement> {
+pub(super) fn file_tree_word(parts: &FrameParts, compact: bool, cx: &App) -> Option<AnyElement> {
 	if parts.spaces.is_empty()
 		|| parts.place == Place::Home
 		|| matches!(parts.place, Place::Space { page: SpacePage::Progress | SpacePage::Graph, .. } | Place::Mock { .. })

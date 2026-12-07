@@ -134,9 +134,9 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 	let actions = page_actions(parts, (two_lines || compact, two_lines), window, cx).map(|el| div().flex_none().h_full().flex().items_center().opacity(action_op).child(el));
 	let zoom = zoom_word(parts, window, cx);
 	let files = if two_lines {
-		space_files_word(parts, true, cx).or_else(|| file_tree_word(parts, compact, window, cx))
+		space_files_word(parts, true, cx).or_else(|| file_tree_word(parts, compact, cx))
 	} else {
-		file_tree_word(parts, compact, window, cx)
+		file_tree_word(parts, compact, cx)
 	};
 	let noise = noise_word(parts, compact, window, cx);
 	let menu = app_menu(parts, compact, window, cx);

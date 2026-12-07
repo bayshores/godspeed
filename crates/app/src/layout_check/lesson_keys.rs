@@ -106,10 +106,21 @@ impl Opened {
 
 	/// The share of the printed page's pixels that are near white, in a picture named `name`.
 	fn paper(&mut self, name: &str) -> f32 {
-		let figure = self.bounds(reg("lesson:figure-image"));
-		let window = self.cx.update_window(self.window, |_, window, _| Bounds::new(point(px(0.), px(0.)), window.viewport_size())).unwrap();
-		// Only the part inside the window is drawn.
-		let shown = figure.intersect(&window);
+		let viewport = self.bounds(reg("scroll:lesson:column"));
+		let mut figure = self.bounds(reg("lesson:figure-image"));
+		if figure.intersect(&viewport).size.height < px(40.) {
+			let dy = f32::from(viewport.center().y - figure.center().y);
+			self.cx
+				.update_window(self.window, |_, window, cx| {
+					window.scroll(reg("scroll:lesson:column"), ScrollDelta::Pixels(point(px(0.), px(dy))), cx);
+					window.render_frame(cx);
+					window.render_frame(cx);
+				})
+				.unwrap();
+			figure = self.bounds(reg("lesson:figure-image"));
+		}
+		// Only the part inside the reading column's scroll viewport is visible above the turn panel.
+		let shown = figure.intersect(&viewport);
 		let picture = headless::picture(&mut self.cx, self.window, name);
 		let all = f32::from(shown.size.width) * f32::from(shown.size.height) * picture.scale * picture.scale;
 		1. - headless::differing(&picture, shown, image::Rgba([255, 255, 255, 255]), 40) as f32 / all
@@ -594,10 +605,10 @@ impl Opened {
 }
 
 #[test]
-fn a_source_mark_opens_the_file_inline_in_the_lessons_space() {
+fn a_source_mark_opens_the_lessons_space() {
 	let source = Place::Space { id: SPACE.into(), page: SpacePage::Progress };
 	let mut lesson = Opened::at(WIDE);
-	assert_eq!(lesson.open_source(), source, "the mark did not open its file in the space");
+	assert_eq!(lesson.open_source(), source, "the mark did not open the lesson's space");
 }
 
 #[test]
@@ -883,128 +894,4 @@ fn live_frame_propagates_sticky_picks_between_ask_and_lessons_and_refreshes_on_a
 	});
 
 	let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn sessions_word_toggles_sidebar_docked_and_covering_cleanly() {
-	use crate::pages::ask::AskFixture;
-	use crate::records::ask::{AgentHealthSummary, SessionSummary};
-	use gs_core::contracts::chat::ChatKind;
-
-	let now = clock::now_ms();
-	let sessions = vec![
-		SessionSummary {
-			id: CHAT_ID.into(),
-			title: "Bayes' rule and false positives".into(),
-			kind: ChatKind::Study,
-			updated_at: now - 300_000,
-			agent: Some("claude".into()),
-			model: Some("opus".into()),
-			space_id: Some("spc_prob".into()),
-			running: false,
-			asking: false,
-		},
-		SessionSummary {
-			id: "talk_schedule".into(),
-			title: "Plan next week's midterm review".into(),
-			kind: ChatKind::Talk,
-			updated_at: now - 7_200_000,
-			agent: Some("claude".into()),
-			model: Some("opus".into()),
-			space_id: Some("spc_lin".into()),
-			running: false,
-			asking: true,
-		},
-		SessionSummary {
-			id: "chat_nospace".into(),
-			title: "Logarithms quick drill".into(),
-			kind: ChatKind::Study,
-			updated_at: now - 172_800_000,
-			agent: Some("claude".into()),
-			model: None,
-			space_id: None,
-			running: false,
-			asking: false,
-		},
-	];
-	for (width, class, expect_back) in [(1440., Width::Wide, false), (1100., Width::Medium, false), (1000., Width::Medium, false), (640., Width::Narrow, true)] {
-		let mut lesson = Opened::at(width);
-		let (ask, models) = lesson.cx.update(|cx| {
-			let f = lesson.frame.read(cx);
-			(f.ask_page().clone(), f.feed().read(cx).data().models.models.clone())
-		});
-		let seeded = sessions.clone();
-		lesson.cx.update(|cx| {
-			ask.update(cx, |page, cx| {
-				page.set_fixture(
-					AskFixture { chats: seeded, active_id: None, active: None, models, health: AgentHealthSummary::default(), earlier: Vec::new() },
-					cx,
-				);
-			});
-		});
-		settle(&mut lesson.cx, lesson.window);
-		assert!(lesson.shows(ctl("head", "sessions")), "Sessions word missing in lesson top bar at {width}");
-		assert!(!lesson.shows(ctl("study", "new")), "Sessions sidebar should start collapsed on an active lesson at {width}");
-		lesson.press_on("head", "sessions");
-		assert!(lesson.shows(ctl("study", "new")), "Sessions sidebar did not open on active lesson at {width}");
-		assert_eq!(lesson.shows(ctl("study", "back-lesson")), expect_back, "Back to lesson visibility mismatch at {width}");
-		let breaches = check_frame_rules(&mut lesson.cx, lesson.window, class, false);
-		assert!(breaches.is_empty(), "Lesson with Sessions sidebar open at {width}:\n{}", breaches.join("\n"));
-		assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "Lesson with Sessions sidebar asked frames at rest at {width}");
-		let reach = tab_order::check_reach(&mut lesson.cx, lesson.window, &lesson.frame);
-		assert!(reach.is_empty(), "Lesson with Sessions sidebar Tab reach at {width}:\n{}", reach.join("\n"));
-		headless::picture(&mut lesson.cx, lesson.window, &format!("lesson-sessions-open-{}", width as u32));
-		lesson.press_on("head", "sessions");
-		assert!(!lesson.shows(ctl("study", "new")), "Sessions word did not close sidebar at {width}");
-		assert_eq!(frames_asked_at_rest(&mut lesson.cx, lesson.window), 0, "Lesson after closing Sessions asked frames at rest at {width}");
-	}
-}
-
-#[test]
-fn sessions_sidebar_plays_nicely_with_lesson_docks_and_activity() {
-	use crate::derive::lesson_dock::{DockPanelKind, LessonDocument};
-	use crate::records::lesson_panels::LessonStatsData;
-	use std::collections::HashMap;
-	use std::sync::Arc;
-
-	// 1. Sessions + Activity panel at 1440 (docked beside lesson >= 480px) and 1100 (covers cleanly).
-	for (width, class, expect_back) in [(1440., Width::Wide, false), (1100., Width::Medium, true)] {
-		let mut lesson = Opened::at(width);
-		lesson.press_on("nav", "teacher");
-		lesson.press_on("head", "sessions");
-		assert!(lesson.shows(ctl("study", "new")), "Sessions did not open with Activity open at {width}");
-		assert_eq!(lesson.shows(ctl("study", "back-lesson")), expect_back, "Activity + Sessions covering mode mismatch at {width}");
-		let breaches = check_frame_rules(&mut lesson.cx, lesson.window, class, true);
-		assert!(breaches.is_empty(), "Lesson + Activity + Sessions at {width}:\n{}", breaches.join("\n"));
-		if width == 1440. {
-			headless::picture(&mut lesson.cx, lesson.window, "p2-lesson-sessions-activity-1440");
-		}
-	}
-
-	// 2. Sessions and Lesson Document dock mutually exclude each other cleanly (no 3-way squeeze).
-	let mut lesson = Opened::at(1440.);
-	let doc = LessonDocument { id: "f_slides".into(), name: "Lecture 4.pdf".into(), path: None, pdf: true, pages: Some(1), aspect: Some(1.29) };
-	let pages = HashMap::from([((SharedString::from("f_slides"), 1usize), Arc::<[u8]>::from(&b""[..]))]);
-	lesson.cx.update(|cx| {
-		lesson.page.update(cx, |p, cx| p.set_fixture_panels(vec![doc], pages, Vec::new(), None, LessonStatsData::default(), cx));
-	});
-	settle(&mut lesson.cx, lesson.window);
-	lesson.press_on("head", "document");
-	assert_eq!(lesson.cx.update(|cx| lesson.page.read(cx).panels.active_dock()), Some(DockPanelKind::Document));
-	lesson.press_on("head", "sessions");
-	assert!(lesson.shows(ctl("study", "new")), "Sessions did not open when Document dock was active");
-	assert_eq!(lesson.cx.update(|cx| lesson.page.read(cx).panels.active_dock()), None, "Opening Sessions should close Document dock");
-	let breaches = check_frame_rules(&mut lesson.cx, lesson.window, Width::Wide, false);
-	assert!(breaches.is_empty(), "Lesson after switching Document -> Sessions:\n{}", breaches.join("\n"));
-	lesson.press_on("head", "document");
-	assert_eq!(lesson.cx.update(|cx| lesson.page.read(cx).panels.active_dock()), Some(DockPanelKind::Document));
-	assert!(!lesson.shows(ctl("study", "new")), "Opening Document dock should close Sessions rail");
-
-	// 3. Opening a `[[...]]` source citation while Sessions is open closes Sessions and opens Document.
-	lesson.press_on("head", "sessions");
-	assert!(lesson.shows(ctl("study", "new")));
-	assert!(lesson.cx.update(|cx| lesson.page.update(cx, |p, cx| p.open_source_in_document("Lecture 4.pdf, p. 1", cx))));
-	settle(&mut lesson.cx, lesson.window);
-	assert_eq!(lesson.cx.update(|cx| lesson.page.read(cx).panels.active_dock()), Some(DockPanelKind::Document));
-	assert!(!lesson.shows(ctl("study", "new")), "Opening a source citation should close the Sessions rail");
 }

@@ -20,7 +20,7 @@ use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::one_window::middle_sheet::{MIDDLE_MAX_W, MiddleSheetSpec, middle_sheet, one_window_composer};
 use crate::kit::one_window::right_column::{RightColumnSpec, right_column};
 use crate::kit::one_window::spaces_column::spaces_column;
-use crate::kit::one_window::{THREE_COL_AT, TWO_COL_AT, ThreeColSpec, three_column_shell};
+use crate::kit::one_window::{TWO_COL_AT, ThreeColSpec, fits_three_columns, three_column_shell};
 use crate::kit::placeholder::{block, part};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -66,7 +66,7 @@ pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut 
 			.into_any_element();
 	}
 
-	let three_col = room.size.width >= px(THREE_COL_AT);
+	let three_col = fits_three_columns(room.size.width);
 	let two_col = room.size.width >= px(TWO_COL_AT);
 	let left = model.spaces.ready().map(|rows| spaces_column(rows, three_col, &model.frame, window, cx));
 	let middle = home_middle_sheet(model, two_col, window, cx);

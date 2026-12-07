@@ -4,14 +4,14 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui_kit::{App, AppContext as _, Context, ElementId, Entity, SharedString, Task, Window, px};
+use gpui_kit::{App, AppContext as _, Context, ElementId, Entity, SharedString, Task, Window};
 
 use super::Frame;
 use crate::bridge;
 use crate::kit::deadlines::model::DeadlineSeed;
 use crate::kit::files_in::{PickOptions, pick_paths};
 use crate::kit::notice::NoticeSpec;
-use crate::kit::one_window::THREE_COL_AT;
+use crate::kit::one_window::{effective_page_width, fits_three_columns};
 use crate::look::quiet;
 use crate::motion::travel::PageRenderer;
 use crate::pages::cheat_sheet::CheatSheetModel;
@@ -35,7 +35,7 @@ impl Default for OneWindowTasks {
 
 impl Frame {
 	pub(super) fn home_page(&mut self, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
-		let ask_model = self.cached_ask_model(frame, None, self.last_space.clone(), cx);
+		let ask_model = self.cached_ask_model(None, self.last_space.clone(), cx);
 		let (feed, corner, changes, now) = (self.feed.read(cx), &self.corner, self.changes, self.now);
 		let fv = changes.feed;
 		let overview = (fv.spaces, fv.deadlines, fv.progress, fv.teacher);
@@ -49,7 +49,7 @@ impl Frame {
 	}
 
 	pub(super) fn progress_page(&mut self, id: &SharedString, frame: &Entity<Frame>, cx: &App) -> PageRenderer {
-		let ask_model = self.cached_ask_model(frame, None, Some(id.clone()), cx);
+		let ask_model = self.cached_ask_model(None, Some(id.clone()), cx);
 		let (feed, corner, changes, now) = (self.feed.read(cx), &self.corner, self.changes, self.now);
 		let fv = changes.feed;
 		let overview = (fv.spaces, fv.deadlines, fv.progress, fv.teacher);
@@ -202,11 +202,16 @@ impl Frame {
 		self.feed.read(cx).data().space_has_folder_or_files(id)
 	}
 
+	/// Saved Activity panel width clamped to its pane bounds.
+	pub(super) fn activity_width(&self) -> Option<f32> {
+		self.view_state.state().pane_width("activity", 260., 560.)
+	}
+
 	/// Toggles the integrated Space `Files` column on wide Space landing (when it has files/folder),
 	/// or the global Quick File Tree drawer at narrow widths (`< THREE_COL_AT`) and other pages.
 	pub(crate) fn toggle_file_tree(&mut self, window: &Window, cx: &mut Context<Self>) {
-		let wide_enough = window.viewport_size().width >= px(THREE_COL_AT);
-		if self.active_space_has_files(cx) && wide_enough {
+		let page_w = effective_page_width(window.viewport_size().width, self.activity.is_open(), self.activity_width(), cx);
+		if self.active_space_has_files(cx) && fits_three_columns(page_w) {
 			self.progress.update(cx, ProgressPage::toggle_files_col);
 			cx.notify();
 			return;

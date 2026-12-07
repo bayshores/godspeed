@@ -37,18 +37,37 @@ const INLINE_BODY_PAD_X: f32 = 56.;
 /// Outer padding around `three_column_shell` (`p(px(12.))` on each side).
 const SHELL_PAD_X: f32 = 24.;
 
+/// Computes the effective page room width (excluding the right teacher strip and any docked
+/// Activity panel) so every 3-column decision agrees across `Frame`, `frame.rs`, and `progress.rs`.
+pub(crate) fn effective_page_width(viewport_w: Pixels, activity_open: bool, activity_width: Option<f32>, cx: &App) -> Pixels {
+	let tokens = &cx.look().tokens;
+	let page_room = (viewport_w - tokens.size.strip_w).max(px(0.));
+	if !activity_open {
+		return page_room;
+	}
+	let beside = activity_width.map(px).unwrap_or(tokens.size.activity);
+	match crate::pages::activity::ActivityRoom::of(page_room, beside, px(0.)) {
+		crate::pages::activity::ActivityRoom::Beside { page } => page,
+		crate::pages::activity::ActivityRoom::TakesPage => px(0.),
+	}
+}
+
+/// True when `page_room_w` is wide enough for the 3-column One Window layout.
+pub(crate) fn fits_three_columns(page_room_w: Pixels) -> bool {
+	page_room_w >= px(THREE_COL_AT)
+}
+
 /// Computes the available inner content width inside Space's middle sheet for inline file / cheat
 /// sheet previews so cards never clip horizontally across 640-1440+ px windows.
-pub(crate) fn middle_inner_width(room: Room, left_open: bool, cx: &App) -> f32 {
+pub(crate) fn middle_inner_width(room: Room, left_open: bool) -> f32 {
 	let room_w = f32::from(room.size.width);
-	let sheet_w = if room_w >= THREE_COL_AT {
+	let sheet_w = if fits_three_columns(room.size.width) {
 		let left_w = if left_open { LEFT_COL_W + COL_GAP } else { 0. };
 		room_w - SHELL_PAD_X - left_w - (RIGHT_COL_W + COL_GAP)
 	} else if room_w >= TWO_COL_AT {
 		room_w - SHELL_PAD_X - (RIGHT_COL_MEDIUM_W + COL_GAP)
 	} else {
-		let side_pad = f32::from(cx.look().tokens.space.page_side.at(room.width));
-		room_w - 2. * side_pad
+		room_w - SHELL_PAD_X
 	};
 	(sheet_w - INLINE_BODY_PAD_X).max(240.)
 }
@@ -75,10 +94,10 @@ pub(crate) struct ThreeColSpec {
 /// - `760..1120 px`: 2 columns (`left` auto-folded, `middle`, `right` `300 px`)
 /// - `< 760 px`: single stacked vertical scroll (`middle` above `right`)
 pub(crate) fn three_column_shell(spec: ThreeColSpec, window: &mut Window, cx: &mut App) -> AnyElement {
-	let three_col = spec.room.size.width >= px(THREE_COL_AT);
+	let three_col = fits_three_columns(spec.room.size.width);
 	let two_col = spec.room.size.width >= px(TWO_COL_AT);
 	if !two_col {
-		let side_pad = px(12.);
+		let side_pad = px(SHELL_PAD_X / 2.);
 		let stack = v_flex()
 			.w_full()
 			.px(side_pad)

@@ -17,7 +17,7 @@ use super::strip::strip;
 use super::top_bar::top_bar;
 use crate::frame::{Frame, go_to};
 use crate::kit::files_tab::drawer::{DRAWER_BOUNDS, DrawerSpec, attach_drawer_resize, quick_file_tree_drawer};
-use crate::kit::one_window::THREE_COL_AT;
+use crate::kit::one_window::{effective_page_width, fits_three_columns};
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
 use crate::kit::pan_zoom::Through;
 use crate::kit::settings::{tab_key_bare, tab_row_sliding};
@@ -134,7 +134,8 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		(m.activity, m.pop.leave)
 	};
 	let open = parts.activity.is_open();
-	let on_one_window_space = matches!(parts.place, Place::Space { page: SpacePage::Progress, .. }) && parts.space_has_files && viewport >= px(THREE_COL_AT);
+	let effective_w = effective_page_width(viewport, open, parts.activity_width, cx);
+	let on_one_window_space = matches!(parts.place, Place::Space { page: SpacePage::Progress, .. }) && parts.space_has_files && fits_three_columns(effective_w);
 	let drawer_open = !on_one_window_space && parts.file_tree.read(cx).open;
 	let magnified = parts.magnifier.zoom > 1.;
 	let (shown, drawer_shown, map_shown) = window.with_element_namespace("frame", |window| {

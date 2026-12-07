@@ -31,7 +31,7 @@ pub(crate) enum TurnPlace {
 
 /// Decides where the turn's task stands: an open homework problem pins as a strip over the
 /// reading column; otherwise the lesson stays in one column with the turn docked at its foot.
-pub(crate) fn turn_place(_room_width: f32, problem_open: bool, _asking: bool) -> TurnPlace {
+pub(crate) fn turn_place(problem_open: bool) -> TurnPlace {
 	if problem_open { TurnPlace::Pinned } else { TurnPlace::Under }
 }
 
@@ -286,11 +286,8 @@ mod tests {
 
 	#[test]
 	fn turn_place_uses_one_column_at_every_width() {
-		assert_eq!(turn_place(1440., false, true), TurnPlace::Under);
-		assert_eq!(turn_place(1440., true, true), TurnPlace::Pinned);
-		assert_eq!(turn_place(1440., true, false), TurnPlace::Pinned);
-		assert_eq!(turn_place(760., false, true), TurnPlace::Under);
-		assert_eq!(turn_place(760., true, false), TurnPlace::Pinned);
+		assert_eq!(turn_place(false), TurnPlace::Under);
+		assert_eq!(turn_place(true), TurnPlace::Pinned);
 	}
 
 	#[test]

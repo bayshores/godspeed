@@ -275,7 +275,7 @@ impl Frame {
 		let progress = cx.new(|cx| ProgressPage::new(this.clone(), app.clone(), window, cx));
 		let lesson = cx.new(|cx| LessonPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
 		let ask_page = cx.new(|cx| AskPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
-		let files = cx.new(|cx| FilesPage::new(this.clone(), app.clone(), window, cx));
+		let files = cx.new(|_| FilesPage::new(this.clone(), app.clone()));
 		let file_tree = cx.new(|cx| FileTreeDrawerPage::new(this.clone(), app.clone(), window, cx));
 		let mock = cx.new(|cx| MockPage::new(this.clone(), app.clone(), window, cx));
 		let deadline_detail = cx.new(|cx| DeadlineDetailPage::new(this.clone(), app.clone(), cx));
@@ -598,7 +598,7 @@ impl Render for Frame {
 		let watched = if activity_visible { self.watched.clone() } else { Vec::new() };
 		let doing = self.teacher_doing(cx);
 		let follow = self.view_state.state().follow;
-		let activity_width = self.view_state.state().pane_width("activity", 260., 560.);
+		let activity_width = self.activity_width();
 		let file_tree_width = self.view_state.state().pane_width(DRAWER_WIDTH_KEY, DRAWER_BOUNDS.min, DRAWER_BOUNDS.max);
 		let activity_live = if activity_visible { self.activity_panel_model(cx) } else { ActivityPanelModel::default() };
 		let follow_slip = self.follow_slip_model(cx);

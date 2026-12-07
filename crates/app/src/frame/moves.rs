@@ -181,7 +181,7 @@ impl Frame {
 					self.feed.update(cx, |feed, cx| feed.ensure_agent_models(cx));
 					let saved = self.lesson_draft(&ask_draft_key(None));
 					self.ask_page.update(cx, |ask, cx| {
-						ask.scope_to_space(Some(id.clone()), false, cx);
+						ask.scope_to_space(Some(id.clone()), cx);
 						ask.open_place(None, saved, Some(id.clone()), cx);
 					});
 				} else if *page == SpacePage::Graph {

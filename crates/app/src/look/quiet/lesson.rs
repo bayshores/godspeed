@@ -131,7 +131,7 @@ fn lesson_body(
 ) -> AnyElement {
 	let room_w = f32::from(room.size.width);
 	let column_w = px((room_w - 2. * OUTER_PAD - 2. * SHEET_SIDE).clamp(280., MEASURE));
-	let place = turn_place(room_w, seen.open_problem.is_some(), matches!(seen.waits, Waits::Asking(_)));
+	let place = turn_place(seen.open_problem.is_some());
 	let unstarted = seen.unstarted();
 	// On Start the writing row glides from the sheet's middle to its foot.
 	row_glide(START_GLIDE, unstarted, window, cx);
@@ -203,7 +203,7 @@ fn reading_sheet(parts: &Parts<'_>, step_line: AnyElement, strip: AnyElement, wi
 	let alone = question_alone(seen, window).is_some();
 	let talk_min = if alone { 0. } else { TALK_MIN_H };
 	let cap = (room.area - SHEET_EDGES - talk_min).max(floor);
-	let panel_el = turn_panel(&seen.turn(&parts.model.page, true, parts.changed, parts.space_color, parts.column_w), window, cx);
+	let panel_el = turn_panel(&seen.turn(&parts.model.page, parts.changed, parts.space_color, parts.column_w), window, cx);
 	let glide_state = row_glide(START_GLIDE, false, window, cx);
 	let row_offset = offset(&glide_state, window, cx);
 	let panel = v_flex()
@@ -249,7 +249,7 @@ fn reading_sheet(parts: &Parts<'_>, step_line: AnyElement, strip: AnyElement, wi
 /// A lesson not started yet: in one full-window sheet, the open plan and the writing row with
 /// Start together in the middle of the room.
 fn unstarted_sheet(parts: &Parts<'_>, plan: Option<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let panel = turn_panel(&parts.seen.turn(&parts.model.page, true, parts.changed, parts.space_color, parts.column_w), window, cx);
+	let panel = turn_panel(&parts.seen.turn(&parts.model.page, parts.changed, parts.space_color, parts.column_w), window, cx);
 	let glide_state = row_glide(START_GLIDE, true, window, cx);
 	let row = div().w_full().on_children_prepainted(measure_from(&glide_state)).child(panel);
 	let group = v_flex().w_full().max_w(px(MEASURE)).mx_auto().gap(px(24.)).children(plan).child(row);
@@ -300,7 +300,7 @@ fn one_column(parts: &Parts<'_>, step_line: AnyElement, window: &mut Window, cx:
 			let line_h = f32::from(cx.look().tokens.type_.reading.line);
 			let lines = excerpt_lines(room.area, room.foot, chrome, line_h);
 			let fold = StripFold { folded: parts.seen.problem_folded, open_cap, lines };
-			div().w_full().max_w(px(MEASURE)).mx_auto().pb(px(STRIP_APART)).child(problem_sheet(parts, problem, Some(fold), window, cx))
+			div().w_full().max_w(px(MEASURE)).mx_auto().pb(px(STRIP_APART)).child(problem_sheet(parts, problem, fold, window, cx))
 		});
 	let strip = glide("lesson:strip", div().w_full().children(strip), window, cx);
 	reading_sheet(parts, step_line, strip, window, cx)
@@ -316,7 +316,7 @@ fn sheet_id() -> gpui_kit::ElementId {
 }
 
 /// The open problem's strip pinned above the reading column inside the single-column sheet.
-fn problem_sheet(parts: &Parts<'_>, problem: &OpenProblem, fold: Option<StripFold>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn problem_sheet(parts: &Parts<'_>, problem: &OpenProblem, fold: StripFold, window: &mut Window, cx: &mut App) -> AnyElement {
 	let seen = parts.seen;
 	let pane = ProblemPane {
 		page: &parts.model.page,

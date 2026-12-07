@@ -61,7 +61,6 @@ pub(crate) struct GraphPage {
 	pub(crate) find_query: String,
 	pub(crate) selected_topic: Option<SharedString>,
 	pub(crate) selected_fact: Option<SharedString>,
-	pub(super) pending_topic: Option<SharedString>,
 	pub(crate) hovered_topic: Option<SharedString>,
 	pub(crate) hovered_fact: Option<SharedString>,
 	/// The picture's place in the Tab order, and the topic its keys are on.
@@ -227,7 +226,6 @@ impl GraphPage {
 			find_query: String::new(),
 			selected_topic: None,
 			selected_fact: None,
-			pending_topic: None,
 			hovered_topic: None,
 			hovered_fact: None,
 			keys: cx.focus_handle().tab_stop(true),
@@ -295,7 +293,6 @@ impl GraphPage {
 		self.find_query.clear();
 		self.selected_topic = None;
 		self.selected_fact = None;
-		self.pending_topic = None;
 		self.hovered_topic = None;
 		self.hovered_fact = None;
 		self.links_expanded = false;
@@ -385,9 +382,6 @@ impl GraphPage {
 		self.data = Read::Ready(data);
 		self.data_version = self.data_version.wrapping_add(1);
 		*self.scene_cache.borrow_mut() = None;
-		if let Some(pending) = self.pending_topic.take() {
-			self.pick_topic(Some(pending), cx);
-		}
 		cx.notify();
 	}
 }

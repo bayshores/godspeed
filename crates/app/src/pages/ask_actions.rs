@@ -19,7 +19,6 @@ use crate::writing::attachments::DraftAttachment;
 /// Active inline rename on the active quick chat's top-bar crumb.
 pub(crate) struct AskRename {
 	pub(crate) id: SharedString,
-	pub(crate) in_bar: bool,
 	pub(crate) field: Entity<InputState>,
 	pub(crate) _sub: Subscription,
 }
@@ -52,7 +51,7 @@ pub(crate) struct AskActions {
 
 impl AskPage {
 	/// Pre-selects a space in the composer.
-	pub(crate) fn scope_to_space(&mut self, space: Option<SharedString>, _filter_sidebar: bool, cx: &mut Context<Self>) {
+	pub(crate) fn scope_to_space(&mut self, space: Option<SharedString>, cx: &mut Context<Self>) {
 		self.space = Some(space);
 		cx.notify();
 	}
@@ -124,17 +123,13 @@ impl AskPage {
 	}
 
 	pub(crate) fn top_bar_rename(&self) -> Option<Entity<InputState>> {
-		self.actions.renaming.as_ref().filter(|r| r.in_bar).map(|r| r.field.clone())
+		self.actions.renaming.as_ref().map(|r| r.field.clone())
 	}
 
 	/// Starts inline rename for the active Talk chat in the top-bar crumb.
 	pub(crate) fn start_active_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		let Some(id) = self.chat_id.clone() else { return };
-		let title = self.active_chat_title();
-		self.begin_rename(id, title, true, window, cx);
-	}
-
-	fn begin_rename(&mut self, id: SharedString, current: SharedString, in_bar: bool, window: &mut Window, cx: &mut Context<Self>) {
+		let current = self.active_chat_title();
 		let field = cx.new(|cx| {
 			let mut state = InputState::new(window, cx);
 			state.set_value(current.as_ref(), window, cx);
@@ -146,7 +141,7 @@ impl AskPage {
 			_ => {}
 		});
 		self.actions.rename_failed = None;
-		self.actions.renaming = Some(AskRename { id, in_bar, field, _sub });
+		self.actions.renaming = Some(AskRename { id, field, _sub });
 		cx.notify();
 	}
 

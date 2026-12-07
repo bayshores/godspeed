@@ -6,13 +6,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, SharedString, Task, WeakEntity, Window};
+use gpui_kit::{Context, Entity, SharedString, Task, WeakEntity};
 
 use crate::bridge;
 use crate::frame::Frame;
 use crate::reading::TeacherText;
 use crate::records::Read;
-use crate::records::files::{FilePreviewData, PreviewTarget};
+use crate::records::files::FilePreviewData;
 use crate::records::files_ops::{fetch_tree_pdf_page, read_file_preview, resolved_file_path};
 
 /// Maximum rendered PDF preview pages kept in memory.
@@ -23,11 +23,11 @@ pub(crate) struct FilesPage {
 	pub(crate) frame: WeakEntity<Frame>,
 	space_id: Option<SharedString>,
 	pub(crate) preview: Option<Read<FilePreviewData>>,
-	pub(crate) preview_target: Option<PreviewTarget>,
+	pub(crate) preview_target: Option<SharedString>,
 	pub(crate) preview_md_raw: bool,
 	pub(crate) preview_pdf_page: usize,
-	pub(crate) preview_pdf_pages: HashMap<(PreviewTarget, usize), Arc<[u8]>>,
-	preview_pdf_order: Vec<(PreviewTarget, usize)>,
+	pub(crate) preview_pdf_pages: HashMap<(SharedString, usize), Arc<[u8]>>,
+	preview_pdf_order: Vec<(SharedString, usize)>,
 	pub(crate) preview_pdf_error: Option<SharedString>,
 	pub(crate) preview_md_view: Option<Entity<TeacherText>>,
 	pub(crate) error: Option<SharedString>,
@@ -36,7 +36,7 @@ pub(crate) struct FilesPage {
 }
 
 impl FilesPage {
-	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, _window: &mut Window, _cx: &mut Context<Self>) -> Self {
+	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>) -> Self {
 		Self {
 			app,
 			frame,
@@ -72,8 +72,7 @@ impl FilesPage {
 			self.preview_md_view = None;
 		}
 		self.error = None;
-		let target = PreviewTarget::FileId(file_id);
-		if self.preview_target.as_ref() == Some(&target) && matches!(self.preview, Some(Read::Ready(_))) {
+		if self.preview_target.as_ref() == Some(&file_id) && matches!(self.preview, Some(Read::Ready(_))) {
 			cx.notify();
 			return;
 		}
@@ -81,7 +80,7 @@ impl FilesPage {
 		self.preview_pdf_page = 1;
 		self.preview_pdf_error = None;
 		self._read_pdf_page = Task::ready(());
-		self.load_preview(target, cx);
+		self.load_preview(file_id, cx);
 		cx.notify();
 	}
 
@@ -102,7 +101,7 @@ impl FilesPage {
 		file_id: SharedString,
 		data: FilePreviewData,
 		pdf_page: usize,
-		pdf_pages: HashMap<(PreviewTarget, usize), Arc<[u8]>>,
+		pdf_pages: HashMap<(SharedString, usize), Arc<[u8]>>,
 		cx: &mut Context<Self>,
 	) {
 		self.space_id = Some(space_id);
@@ -110,7 +109,7 @@ impl FilesPage {
 			FilePreviewData::Markdown { text, .. } => Some(cx.new(|cx| TeacherText::new(text, None, cx))),
 			_ => None,
 		};
-		self.preview_target = Some(PreviewTarget::FileId(file_id));
+		self.preview_target = Some(file_id);
 		self.preview = Some(Read::Ready(data));
 		self.preview_pdf_page = pdf_page.max(1);
 		self.preview_pdf_pages = pdf_pages;
@@ -118,14 +117,14 @@ impl FilesPage {
 		cx.notify();
 	}
 
-	fn load_preview(&mut self, target: PreviewTarget, cx: &mut Context<Self>) {
-		self.preview_target = Some(target.clone());
+	fn load_preview(&mut self, file_id: SharedString, cx: &mut Context<Self>) {
+		self.preview_target = Some(file_id.clone());
 		let (Some(app), Some(space_id)) = (self.app.clone(), self.space_id.clone()) else { return };
 		self.preview = Some(Read::Waiting { since: cx.background_executor().now() });
 		let space = space_id.to_string();
-		let load_target = target.clone();
-		self._read_preview = bridge::run(cx, "file-preview", async move { read_file_preview(&app, &space, &load_target).await }, move |page, result, cx| {
-			if page.preview_target.as_ref() != Some(&target) {
+		let load_id = file_id.clone();
+		self._read_preview = bridge::run(cx, "file-preview", async move { read_file_preview(&app, &space, &load_id).await }, move |page, result, cx| {
+			if page.preview_target.as_ref() != Some(&file_id) {
 				return;
 			}
 			match result.and_then(|r| r) {
@@ -141,7 +140,7 @@ impl FilesPage {
 					page.preview = Some(Read::Ready(data));
 					if let Some(max_pages) = pdf_pages {
 						page.preview_pdf_page = page.preview_pdf_page.clamp(1, max_pages);
-						page.load_pdf_page(target, page.preview_pdf_page, cx);
+						page.load_pdf_page(file_id, page.preview_pdf_page, cx);
 					}
 				}
 				Err(why) => page.preview = Some(Read::Failed(why)),
@@ -169,8 +168,8 @@ impl FilesPage {
 		cx.notify();
 	}
 
-	fn load_pdf_page(&mut self, target: PreviewTarget, page_num: usize, cx: &mut Context<Self>) {
-		let cache_key = (target.clone(), page_num);
+	fn load_pdf_page(&mut self, file_id: SharedString, page_num: usize, cx: &mut Context<Self>) {
+		let cache_key = (file_id.clone(), page_num);
 		if self.preview_pdf_pages.contains_key(&cache_key) {
 			self.preview_pdf_order.retain(|k| k != &cache_key);
 			self.preview_pdf_order.push(cache_key);
@@ -178,16 +177,16 @@ impl FilesPage {
 		}
 		let (Some(app), Some(space_id)) = (self.app.clone(), self.space_id.clone()) else { return };
 		let space = space_id.to_string();
-		let load_target = target.clone();
+		let load_id = file_id.clone();
 		self.preview_pdf_error = None;
-		self._read_pdf_page = bridge::run(cx, "tree-pdf-page", async move { fetch_tree_pdf_page(&app, &space, &load_target, page_num).await }, move |page, result, cx| {
-			if page.preview_target.as_ref() != Some(&target) {
+		self._read_pdf_page = bridge::run(cx, "tree-pdf-page", async move { fetch_tree_pdf_page(&app, &space, &load_id, page_num).await }, move |page, result, cx| {
+			if page.preview_target.as_ref() != Some(&file_id) {
 				return;
 			}
 			match result.and_then(|r| r) {
 				Ok(bytes) => {
 					page.preview_pdf_error = None;
-					cache_preview_pdf_entry(&mut page.preview_pdf_pages, &mut page.preview_pdf_order, (target, page_num), bytes);
+					cache_preview_pdf_entry(&mut page.preview_pdf_pages, &mut page.preview_pdf_order, (file_id, page_num), bytes);
 				}
 				Err(err) => {
 					eprintln!("[files] couldn't render PDF page {page_num}: {err}");
@@ -211,9 +210,9 @@ impl FilesPage {
 }
 
 fn cache_preview_pdf_entry(
-	pages: &mut HashMap<(PreviewTarget, usize), Arc<[u8]>>,
-	order: &mut Vec<(PreviewTarget, usize)>,
-	key: (PreviewTarget, usize),
+	pages: &mut HashMap<(SharedString, usize), Arc<[u8]>>,
+	order: &mut Vec<(SharedString, usize)>,
+	key: (SharedString, usize),
 	bytes: Arc<[u8]>,
 ) {
 	order.retain(|k| k != &key);
@@ -231,9 +230,9 @@ mod tests {
 
 	#[test]
 	fn preview_pdf_cache_evicts_oldest_past_cap() {
-		let mut pages: HashMap<(PreviewTarget, usize), Arc<[u8]>> = HashMap::new();
-		let mut order: Vec<(PreviewTarget, usize)> = Vec::new();
-		let target = PreviewTarget::FileId("pdf-1".into());
+		let mut pages: HashMap<(SharedString, usize), Arc<[u8]>> = HashMap::new();
+		let mut order: Vec<(SharedString, usize)> = Vec::new();
+		let target: SharedString = "pdf-1".into();
 		for page in 1..=(MAX_PREVIEW_PDF_PAGES + 4) {
 			cache_preview_pdf_entry(&mut pages, &mut order, (target.clone(), page), Arc::from(&[page as u8][..]));
 		}

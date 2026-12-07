@@ -121,12 +121,6 @@ pub(crate) struct SpaceTreeData {
 	pub(crate) read_error: Option<SharedString>,
 }
 
-/// Which file the inline preview reads, by `fileId`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum PreviewTarget {
-	FileId(SharedString),
-}
-
 /// Inline preview data returned by `tree_file_preview`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum FilePreviewData {

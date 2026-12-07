@@ -1,10 +1,7 @@
-//! The open homework or practice problem on its own sheet:
-//! - From 1000 points of room (`TurnPlace::Left`), a card left of the lesson sheet, as tall as it,
-//!   scrolling inside when the problem is longer.
-//! - In one column (`TurnPlace::Pinned`), a strip over the lesson sheet. Folded it is a still
-//!   excerpt, whole lines of the part the learner is on, with no scroll; "Whole problem" glides it
-//!   open to its text, up to its cap, scrolling there, and then reads "Less".
-//! - A printed problem page carries "As printed" and "Enlarge" in the sheet's head row.
+//! The open homework or practice problem pinned as a strip over the single-column reading sheet.
+//! Folded it is a still excerpt, whole lines of the part the learner is on, with no scroll;
+//! "Whole problem" glides it open to its text, up to its cap, scrolling there, and then reads "Less".
+//! A printed problem page carries "As printed" and "Enlarge" in the strip's head row.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -25,7 +22,7 @@ use crate::kit::pixel;
 use crate::kit::scroll_edges::{SCROLL_GUTTER, with_edge_fades};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, in_role};
-use crate::kit::{clipping, ctl, reg, reg_fills};
+use crate::kit::{clipping, ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide;
 use crate::pages::lesson::{Enlarged, LessonPage};
@@ -41,8 +38,8 @@ pub(crate) struct ProblemPane<'a> {
 	/// The picked choices and the row the keys walked to.
 	pub(crate) picked: (&'a [usize], Option<usize>),
 	pub(crate) space_color: Option<usize>,
-	/// `Some` for the strip over the lesson sheet; `None` for the card beside it.
-	pub(crate) strip: Option<StripFold>,
+	/// How the pinned strip folds above the lesson's reading column.
+	pub(crate) strip: StripFold,
 	/// Not one of the lesson's listed problems, which its tag says (`WARM_UP`).
 	pub(crate) warm_up: bool,
 }
@@ -157,7 +154,8 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 		let enlarge = figure_key("lesson", "piece-enlarge", IconName::Maximize, "Enlarge", tone).on_click(move |_, window, cx| enlarge_page.update(cx, |page, cx| page.enlarge(Enlarged::Page(bytes.clone()), window, cx)));
 		[as_printed, enlarge]
 	});
-	let fold_key = pane.strip.filter(|fold| excerpt_hides(problem, fold.lines, line_h, drawn)).map(|fold| {
+	let fold = pane.strip;
+	let fold_key = excerpt_hides(problem, fold.lines, line_h, drawn).then(|| {
 		let page = pane.page.clone();
 		let label = if fold.folded { "Whole problem" } else { "Less" };
 		Key::new(ctl("lesson", "turn-whole"), KeyKind::OnRaised)
@@ -181,54 +179,30 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 	let column = TextColumn { accent: spot, width: &width, page: pane.page };
 	let body = problem_body(problem, pane.printed, column, &part_h, cx);
 	// The folded strip shows text only, so its figure is not drawn.
-	let folded = pane.strip.is_some_and(|fold| fold.folded);
-	let figure = problem.figure.as_ref().filter(|_| !folded).map(|fig| visual_figure(pane.page, fig, "problem-figure", spot, cx));
+	let figure = problem.figure.as_ref().filter(|_| !fold.folded).map(|fig| visual_figure(pane.page, fig, "problem-figure", spot, cx));
 	let choices = problem.choices.as_ref().map(|choices| problem_choices(pane.page, choices, pane.picked, cx));
 	let inner = v_flex().w_full().gap(px(14.)).child(body).children(figure).children(choices);
 	let sheet_bg = cx.look().tokens.surface.sheet;
 
-	if let Some(fold) = pane.strip {
-		let shown = if fold.folded {
-			excerpt(problem, pane.printed, column, (fold.lines, &part_h), cx)
-		} else {
-			let scroller = div().id(reg("scroll:lesson:problem")).w_full().max_h(px(fold.open_cap)).overflow_y_scroll().track_scroll(pane.scroll).child(inner).test_support();
-			Some(with_edge_fades(scroller, pane.scroll, sheet_bg).into_any_element())
-		};
-		let body = div().mr(px(-SCROLL_GUTTER)).pr(px(if fold.folded { SCROLL_GUTTER } else { 0. })).children(shown);
-		return sheet(pane.space_color, cx)
-			.id(reg("lesson:problem-strip"))
-			.w_full()
-			.flex_none()
-			.flex()
-			.flex_col()
-			.px(px(24.))
-			.pt(px(STRIP_TOP))
-			.pb(px(STRIP_FOOT))
-			.gap(px(STRIP_GAP))
-			.children(head)
-			.child(glide("lesson:problem-pin", body, window, cx))
-			.test_support()
-			.into_any_element();
-	}
-
-	let scroller = div()
-		.id(reg_fills("scroll:lesson:problem", "scrolls the open problem inside its card"))
-		.w_full()
-		.flex_1()
-		.min_h_0()
-		.overflow_y_scroll()
-		.track_scroll(pane.scroll)
-		.child(inner)
-		.test_support();
+	let shown = if fold.folded {
+		excerpt(problem, pane.printed, column, (fold.lines, &part_h), cx)
+	} else {
+		let scroller = div().id(reg("scroll:lesson:problem")).w_full().max_h(px(fold.open_cap)).overflow_y_scroll().track_scroll(pane.scroll).child(inner).test_support();
+		Some(with_edge_fades(scroller, pane.scroll, sheet_bg).into_any_element())
+	};
+	let body = div().mr(px(-SCROLL_GUTTER)).pr(px(if fold.folded { SCROLL_GUTTER } else { 0. })).children(shown);
 	sheet(pane.space_color, cx)
-		.id(reg_fills("lesson:problem-card", "reaches the lesson sheet's foot beside it"))
-		.size_full()
+		.id(reg("lesson:problem-strip"))
+		.w_full()
+		.flex_none()
 		.flex()
 		.flex_col()
-		.p(px(24.))
-		.gap(px(14.))
+		.px(px(24.))
+		.pt(px(STRIP_TOP))
+		.pb(px(STRIP_FOOT))
+		.gap(px(STRIP_GAP))
 		.children(head)
-		.child(with_edge_fades(scroller, pane.scroll, sheet_bg).flex_1().mr(px(-SCROLL_GUTTER)))
+		.child(glide("lesson:problem-pin", body, window, cx))
 		.test_support()
 		.into_any_element()
 }

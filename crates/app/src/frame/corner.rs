@@ -411,10 +411,7 @@ impl Frame {
 		let max_w = (window.viewport_size().width - px(32.)).max(px(200.)).min(px(560.));
 		let color_of = |space_id: &str| spaces.iter().find(|s| !s.closed && s.id.as_ref() == space_id).map_or(0, |s| s.color_index);
 		let open_ids: HashSet<&str> = spaces.iter().filter(|s| !s.closed).map(|s| s.id.as_ref()).collect();
-		let inline_gap_screen = *place == Place::Home || matches!(place, Place::Space { page: SpacePage::Progress, .. });
-		if !inline_gap_screen
-			&& let Some(gap) = gap_to_show(&deadlines.gaps, place, &open_ids, &self.corner.gap_updated)
-		{
+		if let Some(gap) = gap_to_show(&deadlines.gaps, place, &open_ids, &self.corner.gap_updated) {
 			let space = spaces.iter().find(|s| !s.closed && s.id.as_ref() == gap.space_id.as_str());
 			let space_name = space.map(|s| s.name.clone()).unwrap_or_default();
 			let space_color = space.map_or(0, |s| s.color_index);

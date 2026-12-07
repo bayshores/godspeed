@@ -120,7 +120,7 @@ impl LessonSeen {
 		}
 	}
 
-	pub(crate) fn turn<'a>(&'a self, page: &'a Entity<LessonPage>, docked: bool, changed: Option<Moment>, space_color: Option<usize>, width: Pixels) -> TurnParts<'a> {
+	pub(crate) fn turn<'a>(&'a self, page: &'a Entity<LessonPage>, changed: Option<Moment>, space_color: Option<usize>, width: Pixels) -> TurnParts<'a> {
 		TurnParts {
 			page,
 			scroll: &self.turn_scroll,
@@ -129,7 +129,7 @@ impl LessonSeen {
 			space_color,
 			view: self.view.clone(),
 			writing: &self.writing,
-			docked: docked.then_some(self.folded),
+			folded: self.folded,
 			changed,
 			width,
 			models: &self.models,

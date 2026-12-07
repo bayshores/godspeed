@@ -56,7 +56,7 @@ impl Frame {
 			Self::observe_page(
 				&self.ask_page,
 				|c| c.ask += 1,
-				|p| matches!(p, Place::Home | Place::Space { page: Sp::Progress, .. } | Place::Study(_) | Place::SavedLesson(_)),
+				|p| matches!(p, Place::Home | Place::Space { page: Sp::Progress, .. } | Place::Study(_)),
 				cx,
 			),
 			Self::observe_page(&self.files, |c| c.files += 1, |p| matches!(p, Place::Space { page: Sp::Progress, .. }), cx),
@@ -144,15 +144,15 @@ impl Frame {
 		}
 	}
 
-	pub(super) fn cached_ask_model(&mut self, frame: &Entity<Frame>, chat_id: Option<SharedString>, space: Option<SharedString>, cx: &App) -> Rc<AskModel> {
-		let (feed, changes, now) = (self.feed.read(cx), self.changes, self.now);
+	pub(super) fn cached_ask_model(&mut self, chat_id: Option<SharedString>, space: Option<SharedString>, cx: &App) -> Rc<AskModel> {
+		let (feed, changes) = (self.feed.read(cx), self.changes);
 		let fv = changes.feed;
 		let overview = (fv.spaces, fv.deadlines, fv.progress, fv.teacher);
-		let (frame_ref, ask) = (frame.clone(), self.ask_page.clone());
+		let ask = self.ask_page.clone();
 		let start_state = &self.lesson_start;
 		let space_ref = space.clone();
-		self.models.ask.of((overview, fv.models, changes.ask, now, chat_id, space, start_state.version), || {
-			AskModel::new(feed, frame_ref, ask, space_ref.as_ref(), start_state, now, cx)
+		self.models.ask.of((overview, fv.models, changes.ask, chat_id, space, start_state.version), || {
+			AskModel::new(feed, ask, space_ref.as_ref(), start_state, cx)
 		})
 	}
 
@@ -165,7 +165,7 @@ impl Frame {
 		match place {
 			Place::Home => self.home_page(frame, cx),
 			Place::Study(chat_id) => {
-				let model = self.cached_ask_model(frame, Some(chat_id.clone()), self.last_space.clone(), cx);
+				let model = self.cached_ask_model(Some(chat_id.clone()), self.last_space.clone(), cx);
 				Rc::new(move |room, window, cx| quiet::ask(&model, room, window, cx))
 			}
 			Place::SavedLesson(_) => {
@@ -284,7 +284,7 @@ type ProgressExtraKey = (u64, u64, u64, u64, u64, u64, u64);
 type HomeKey = (OverviewFeed, u64, i64, u64, HomeExtraKey);
 type ProgressKey = (OverviewFeed, u64, i64, SharedString, ProgressExtraKey);
 type LessonKey = (SpaceTeacherFeed, u64, u64, Option<SharedString>, bool, Option<i32>);
-type AskKey = (OverviewFeed, u64, u64, i64, Option<SharedString>, Option<SharedString>, u64);
+type AskKey = (OverviewFeed, u64, u64, Option<SharedString>, Option<SharedString>, u64);
 type DeadlineDetailKey = (SpaceTeacherFeed, u64, i64, SharedString);
 type CheatSheetKey = (u64, u64, SharedString);
 type GraphKey = (SpaceTeacherFeed, u64, Option<SharedString>);

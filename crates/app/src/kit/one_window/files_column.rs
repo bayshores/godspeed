@@ -13,6 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::derive::one_window::{LeftFileGroup, LeftFileRow, LeftFilesView};
+use crate::kit::cull::{ViewportBand, ViewportSlot, plan_viewport};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::pixel;
@@ -79,15 +80,7 @@ pub(crate) fn files_column(spec: FilesColumnSpec<'_>, window: &mut Window, cx: &
 	let tokens = &cx.look().tokens;
 
 	let filtering = !spec.filter_query.trim().is_empty();
-	let mut rows: Vec<AnyElement> = Vec::new();
-	for group in &spec.view.groups {
-		let expanded = filtering || !spec.collapsed.contains(&group.key);
-		rows.push(group_section(group, expanded, spot, spec.selected_file_id, &spec.on_toggle_group, &spec.on_open_file, cx));
-	}
-	for file in &spec.view.root_files {
-		let selected = spec.selected_file_id == Some(file.id.as_ref());
-		rows.push(file_row(file, spot, false, selected, &spec.on_open_file, cx));
-	}
+	let rows = build_file_rows(&spec, spot, filtering, cx);
 
 	let empty_msg = (spec.view.is_empty() && filtering).then(|| {
 		div()
@@ -96,7 +89,7 @@ pub(crate) fn files_column(spec: FilesColumnSpec<'_>, window: &mut Window, cx: &
 			.child(Words::new("No matching files.", Role::Ui, tokens.text.three).named(PAGE, "empty-filter"))
 	});
 
-	let list_body = v_flex().w_full().gap(px(4.)).pb(px(24.)).children(rows).children(empty_msg);
+	let list_body = v_flex().w_full().gap(px(2.)).pb(px(24.)).children(rows).children(empty_msg);
 	let list: AnyElement = if spec.scrollable {
 		list_body
 			.id(reg("scroll:ow-files"))
@@ -123,6 +116,56 @@ pub(crate) fn files_column(spec: FilesColumnSpec<'_>, window: &mut Window, cx: &
 		col.h_full().min_h_0().into_any_element()
 	} else {
 		col.into_any_element()
+	}
+}
+
+fn build_file_rows(spec: &FilesColumnSpec<'_>, spot: gpui_kit::Hsla, filtering: bool, cx: &App) -> Vec<AnyElement> {
+	const CULL_MIN: usize = 24;
+	const GROUP_ROW_H: f32 = 34.;
+	const FILE_ROW_H: f32 = 58.;
+	const OVERSCAN_PX: f32 = 240.;
+
+	enum FlatItem<'a> {
+		Group(&'a LeftFileGroup, bool),
+		File(&'a LeftFileRow, bool),
+	}
+	let mut flat: Vec<FlatItem<'_>> = Vec::new();
+	for group in &spec.view.groups {
+		let expanded = filtering || !spec.collapsed.contains(&group.key);
+		flat.push(FlatItem::Group(group, expanded));
+		if expanded {
+			for file in &group.files {
+				flat.push(FlatItem::File(file, true));
+			}
+		}
+	}
+	for file in &spec.view.root_files {
+		flat.push(FlatItem::File(file, false));
+	}
+
+	let render_flat = |item: &FlatItem<'_>| match item {
+		FlatItem::Group(group, expanded) => group_header(group, *expanded, &spec.on_toggle_group, cx),
+		FlatItem::File(file, indented) => {
+			let selected = spec.selected_file_id == Some(file.id.as_ref());
+			file_row(file, spot, *indented, selected, &spec.on_open_file, cx)
+		}
+	};
+
+	if spec.scrollable && flat.len() > CULL_MIN {
+		let band = ViewportBand::from_scroll(spec.scroll, OVERSCAN_PX).unwrap_or(ViewportBand { top: 0., bottom: 1000. });
+		let slots = plan_viewport(flat.len(), 2., band, |idx| match &flat[idx] {
+			FlatItem::Group(_, _) => (GROUP_ROW_H, idx == 0),
+			FlatItem::File(file, _) => (FILE_ROW_H, idx <= 1 || spec.selected_file_id == Some(file.id.as_ref())),
+		});
+		slots
+			.into_iter()
+			.map(|slot| match slot {
+				ViewportSlot::Gap(h) => div().w_full().flex_none().h(px(h)).into_any_element(),
+				ViewportSlot::Item(idx) => render_flat(&flat[idx]),
+			})
+			.collect()
+	} else {
+		flat.iter().map(render_flat).collect()
 	}
 }
 
@@ -159,20 +202,12 @@ fn filter_well(input: &Entity<InputState>, on_clear: OnPress, cx: &App) -> AnyEl
 		.into_any_element()
 }
 
-fn group_section(
-	group: &LeftFileGroup,
-	expanded: bool,
-	spot: gpui_kit::Hsla,
-	selected_file_id: Option<&str>,
-	on_toggle: &KeyCallback,
-	on_open_file: &KeyCallback,
-	cx: &App,
-) -> AnyElement {
+fn group_header(group: &LeftFileGroup, expanded: bool, on_toggle: &KeyCallback, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let key = group.key.clone();
 	let toggle = on_toggle.clone();
 	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if expanded { 90 } else { 0 }).size(px(12.)).color(tokens.text.three);
-	let head = Key::new(ctl(PAGE, &format!("group-{}", group.key)), KeyKind::Flat)
+	Key::new(ctl(PAGE, &format!("group-{}", group.key)), KeyKind::Flat)
 		.w_full()
 		.min_h(px(32.))
 		.px(px(6.))
@@ -181,19 +216,8 @@ fn group_section(
 		.aria_expanded(expanded)
 		.child(chevron)
 		.child(div().flex_1().min_w_0().child(Words::new(group.label.clone(), Role::Ui, tokens.text.two).named(PAGE, &format!("group-{}", group.key)).cut()))
-		.on_click(move |_, window, cx| toggle(key.clone(), window, cx));
-
-	let children: Vec<AnyElement> = if expanded {
-		group
-			.files
-			.iter()
-			.map(|f| file_row(f, spot, true, selected_file_id == Some(f.id.as_ref()), on_open_file, cx))
-			.collect()
-	} else {
-		Vec::new()
-	};
-
-	v_flex().w_full().gap(px(2.)).child(head).children(children).into_any_element()
+		.on_click(move |_, window, cx| toggle(key.clone(), window, cx))
+		.into_any_element()
 }
 
 fn file_row(

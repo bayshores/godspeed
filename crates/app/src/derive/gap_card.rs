@@ -14,11 +14,6 @@ use crate::records::deadlines::Deadline;
 /// An overdue deadline is asked about for this many days after its due moment.
 pub(crate) const OVERDUE_ASK_DAYS: i64 = 7;
 
-/// Whether `gap` is a rhythm gap that appears as a week outline on Home and its Deadlines tab.
-pub(crate) fn is_rhythm_gap(gap: &Gap) -> bool {
-	gap.day.is_some() && gap.label.is_some()
-}
-
 /// Whether corner upkeep cards wait on `place` (focused writing/exam/canvas pages whose pinned
 /// bottom controls would sit behind a corner card: lessons, mocks, Study, cheat sheets, and Graph).
 pub(crate) fn corner_cards_held(place: &Place) -> bool {
@@ -38,28 +33,25 @@ pub(crate) fn update_line(space_name: &str) -> String {
 	format!("Update {space_name}")
 }
 
-/// The one missing-deadline gap whose corner card shows on `place`: the first of `gaps` whose
-/// space is in `open_spaces`, not already handed to the teacher (`updated`), at home on `place`
-/// (Home, or a tab of the gap's own space; a deadline's own page shows none) and not drawn inline
-/// by `place` itself. A rhythm gap is an outline on Home and its own space's Deadlines tab.
+/// The one missing-deadline gap whose floating corner card shows on `place`: the first of `gaps`
+/// whose space is in `open_spaces`, not already handed to the teacher (`updated`), and at home on
+/// `place`. Home and Space landing draw teacher gaps inline in their right column, so they return
+/// `None` here.
 pub(crate) fn gap_to_show<'a>(
 	gaps: &'a [Gap],
 	place: &Place,
 	open_spaces: &HashSet<&str>,
 	updated: &HashSet<SharedString>,
 ) -> Option<&'a Gap> {
-	if corner_cards_held(place) {
+	if corner_cards_held(place) || matches!(place, Place::Home | Place::Space { page: SpacePage::Progress, .. }) {
 		return None;
 	}
 	let at_home = |gap: &Gap| match place {
-		Place::Home => true,
-		Place::Space { id, .. } | Place::Plugin { space: id, .. } => id.as_ref() == gap.space_id.as_str(),
+		Place::Plugin { space: id, .. } => id.as_ref() == gap.space_id.as_str(),
 		_ => false,
 	};
-	// Where a rhythm gap is shown inline in the right column of Home or Space.
-	let outline_here = matches!(place, Place::Home | Place::Space { page: SpacePage::Progress, .. });
 	gaps.iter()
-		.find(|gap| open_spaces.contains(gap.space_id.as_str()) && !updated.contains(gap.key.as_str()) && at_home(gap) && !(outline_here && is_rhythm_gap(gap)))
+		.find(|gap| open_spaces.contains(gap.space_id.as_str()) && !updated.contains(gap.key.as_str()) && at_home(gap))
 }
 
 /// The overdue deadlines to ask about: open, past due by at most a week, and not answered "Not
@@ -130,19 +122,19 @@ mod tests {
 	}
 
 	#[test]
-	fn a_gap_shows_on_home_and_its_own_spaces_pages_but_a_rhythm_gap_not_where_it_is_an_outline() {
+	fn a_gap_shows_on_plugin_pages_and_defers_to_inline_right_column_on_home_and_space() {
 		let open: HashSet<&str> = ["spc_21", "spc_29"].into_iter().collect();
 		let none = HashSet::new();
 		let gaps = [rhythm("spc_21", "spc_21:hw6:1"), quiet_space("spc_29", "spc_29:t2:recent", false)];
-		// On Home, the rhythm gap is skipped so the non-rhythm gap surfaces.
-		assert_eq!(gap_to_show(&gaps, &Place::Home, &open, &none).map(|g| g.key.as_str()), Some("spc_29:t2:recent"));
-		// Each space's page shows that space's gap, never the other's.
-		let other_prog = Place::Space { id: "spc_29".into(), page: SpacePage::Progress };
-		let own_prog = Place::Space { id: "spc_21".into(), page: SpacePage::Progress };
-		assert_eq!(gap_to_show(&gaps, &other_prog, &open, &none).map(|g| g.key.as_str()), Some("spc_29:t2:recent"));
-		assert_eq!(gap_to_show(&gaps, &own_prog, &open, &none).map(|g| g.key.as_str()), Some("spc_21:hw6:1"));
+		// Home and Space landing draw teacher gaps inline in their right column, never in the corner.
+		assert_eq!(gap_to_show(&gaps, &Place::Home, &open, &none), None);
+		assert_eq!(gap_to_show(&gaps, &Place::Space { id: "spc_21".into(), page: SpacePage::Progress }, &open, &none), None);
+		assert_eq!(gap_to_show(&gaps, &Place::Space { id: "spc_29".into(), page: SpacePage::Progress }, &open, &none), None);
+		// A space's plugin tab still surfaces that space's floating corner gap card.
 		let plugin = Place::Plugin { space: "spc_29".into(), plugin: "p".into() };
 		assert_eq!(gap_to_show(&gaps, &plugin, &open, &none).map(|g| g.key.as_str()), Some("spc_29:t2:recent"));
+		let own_plugin = Place::Plugin { space: "spc_21".into(), plugin: "p".into() };
+		assert_eq!(gap_to_show(&gaps, &own_plugin, &open, &none).map(|g| g.key.as_str()), Some("spc_21:hw6:1"));
 		// Pages of no space show none.
 		assert_eq!(gap_to_show(&gaps, &Place::Settings, &open, &none), None);
 		// Focused pages (lessons, mocks, Study, cheat sheets, Graph) hold corner cards back.
@@ -154,7 +146,7 @@ mod tests {
 		assert_eq!(gap_to_show(&gaps, &Place::Graph, &open, &none), None);
 		// Gaps already handed to the teacher stay hidden for this run.
 		let updated: HashSet<SharedString> = ["spc_21:hw6:1".into()].into_iter().collect();
-		assert_eq!(gap_to_show(&gaps, &own_prog, &open, &updated), None);
+		assert_eq!(gap_to_show(&gaps, &own_plugin, &open, &updated), None);
 		assert_eq!(update_line("CSE 29"), "Update CSE 29");
 	}
 

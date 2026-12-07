@@ -208,8 +208,8 @@ pub(crate) fn place_coord(place: &Place, open_spaces: &[Space], active_space: Op
 	};
 	match place {
 		Place::Home => TravelCoord { key: "home".into(), depth, column: 0 },
-		Place::Study(id) => TravelCoord {
-			key: format!("study:{id}").into(),
+		Place::Study(_) => TravelCoord {
+			key: "study".into(),
 			depth,
 			column: active_space.map_or(SPACE_STRIDE, space_col),
 		},
