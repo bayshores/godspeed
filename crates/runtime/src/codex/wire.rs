@@ -277,7 +277,15 @@ pub(crate) fn note(method: &str, params: &Json) -> Note {
 		"item/started" | "item/completed" => Note::Item { thread, turn: text(&params["turnId"]), item: item(&params["item"]), done: method == "item/completed" },
 		"thread/tokenUsage/updated" => {
 			let last = &params["tokenUsage"]["last"];
-			Note::Usage { thread, usage: Usage { input: token_count(&last["inputTokens"]), cached: token_count(&last["cachedInputTokens"]), output: token_count(&last["outputTokens"]) } }
+			Note::Usage {
+				thread,
+				usage: Usage {
+					input: token_count(&last["inputTokens"]),
+					cached: token_count(&last["cachedInputTokens"]),
+					written: token_count(&last["cacheWriteInputTokens"]),
+					output: token_count(&last["outputTokens"]),
+				},
+			}
 		}
 		"thread/compacted" => Note::Compacted { thread },
 		"turn/completed" => {
@@ -460,5 +468,17 @@ mod tests {
 		assert!(!completed(Json::Null));
 		let error = note("error", &json!({ "threadId": "t", "turnId": "u", "willRetry": false, "error": { "message": "401", "codexErrorInfo": "unauthorized" } }));
 		assert!(matches!(error, Note::Error { signed_out: true, .. }));
+	}
+
+	#[test]
+	fn token_usage_note_reads_cache_write_input_tokens() {
+		let parsed = note(
+			"thread/tokenUsage/updated",
+			&json!({
+				"threadId": "thr_1",
+				"tokenUsage": { "last": { "inputTokens": 40_000, "cachedInputTokens": 25_000, "cacheWriteInputTokens": 14_500, "outputTokens": 120 } }
+			}),
+		);
+		assert_eq!(parsed, Note::Usage { thread: "thr_1".into(), usage: Usage { input: 40_000, cached: 25_000, written: 14_500, output: 120 } });
 	}
 }

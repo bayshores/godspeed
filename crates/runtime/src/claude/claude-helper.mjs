@@ -24,6 +24,15 @@ const ISOLATE_ENV = "GODSPEED_ISOLATE_AGENT";
  *  memory, and no session leaves a memory folder in the learner's ~/.claude/projects. */
 const SETTINGS = { autoMemoryEnabled: false };
 
+/** Fixed title passed to the SDK so Claude Code does not fire background Haiku title calls. */
+const SESSION_TITLE = "godspeed";
+
+/** Built-in Claude Code tools allowed in an isolated lesson session. */
+const ISOLATED_LESSON_TOOLS = ["Bash", "Read", "Write", "Edit", "WebSearch", "WebFetch"];
+
+/** Built-in tools blocked in isolated mode so deferred tool search is never advertised. */
+const ISOLATED_DISALLOWED_TOOLS = ["ToolSearch", "WaitForMcpServers"];
+
 /**
  * One session's input: the SDK reads the learner's messages from it as they come. Each session
  * has its own, made before its query starts; one shared between queries hung a resumed session.
@@ -84,39 +93,68 @@ export function isIsolatedEnv(env = process.env) {
 }
 
 /**
- * What a query starts Claude Code with: when `useOwnTools` is true (and not isolated by env),
- * loads the learner's user and project settings, skills, plugins, and MCP servers alongside
- * godspeed's own tools while keeping autoMemoryEnabled off; otherwise stays fully isolated.
- * @param {{ claudePath?: string; launcher?: string; useOwnTools?: boolean }} options
+ * What a query starts Claude Code with:
+ * - Isolated mode (`!useOwnTools` or `GODSPEED_ISOLATE_AGENT`): no setting sources, strict MCP
+ *   config, `autoMemoryEnabled: false`, an explicit built-in `tools` allow-list (`builtinTools`
+ *   when supplied, otherwise `ISOLATED_LESSON_TOOLS`), `disallowedTools: ["ToolSearch",
+ *   "WaitForMcpServers"]`, `title: "godspeed"`, and env flags disabling advisor tool and terminal
+ *   title calls.
+ * - Own-tools mode (`useOwnTools: true` and not isolated by env): loads user skills, plugins, and
+ *   user MCP servers (`settingSources: ["user"]`, `strictMcpConfig: false`) while keeping
+ *   `CLAUDE.md` files, user `outputStyle`, and user shell or HTTP hooks out of lessons so only
+ *   godspeed's own SDK hooks run. Keeps Claude Code's own built-in tools and `ToolSearch`.
+ * @param {{ claudePath?: string; launcher?: string; useOwnTools?: boolean; builtinTools?: string[] | null }} options
  * @param {string} label
  * @param {Record<string, string | undefined>} [env]
  */
-export function buildAgentOptions({ claudePath, launcher: command, useOwnTools = false }, label, env = process.env) {
+export function buildAgentOptions({ claudePath, launcher: command, useOwnTools = false, builtinTools }, label, env = process.env) {
 	const allowOwn = Boolean(useOwnTools) && !isIsolatedEnv(env);
-	return {
-		settingSources: allowOwn ? ["user", "project"] : [],
-		settings: SETTINGS,
-		strictMcpConfig: !allowOwn,
+	const common = {
+		title: SESSION_TITLE,
 		stderr: (data) => process.stderr.write(`[claude ${label}] ${data}`),
 		...(command ? { spawnClaudeCodeProcess: launcher(command) } : { pathToClaudeCodeExecutable: claudePath }),
 	};
-}
-
-/**
- * Built-in Claude Code tools blocked for a session. Isolated sessions block Agent and Skill by
- * default; sessions with `useOwnTools` enabled unlock Skill and Agent while still honoring any
- * caller-supplied `disallowedTools` (e.g. MCP-only background jobs).
- * @param {{ useOwnTools?: boolean; disallowedTools?: string[] }} options
- * @param {Record<string, string | undefined>} [env]
- */
-export function buildDisallowedTools({ useOwnTools = false, disallowedTools = [] }, env = process.env) {
-	const allowOwn = Boolean(useOwnTools) && !isIsolatedEnv(env);
-	const defaults = allowOwn ? [] : ["Agent", "Skill"];
-	const extra = Array.isArray(disallowedTools) ? disallowedTools : [];
-	return [...new Set([...defaults, ...extra])];
+	if (allowOwn) {
+		return {
+			...common,
+			settingSources: ["user"],
+			settings: { ...SETTINGS, outputStyle: "default" },
+			managedSettings: { allowManagedHooksOnly: true, allowedHttpHookUrls: [], httpHookAllowedEnvVars: [] },
+			strictMcpConfig: false,
+			disallowedTools: [],
+			env: {
+				...env,
+				CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+				CLAUDE_CODE_DISABLE_ADVISOR_TOOL: "1",
+				CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1",
+			},
+		};
+	}
+	return {
+		...common,
+		settingSources: [],
+		settings: { ...SETTINGS },
+		strictMcpConfig: true,
+		tools: Array.isArray(builtinTools) ? [...builtinTools] : [...ISOLATED_LESSON_TOOLS],
+		disallowedTools: [...ISOLATED_DISALLOWED_TOOLS],
+		env: {
+			...env,
+			CLAUDE_CODE_DISABLE_ADVISOR_TOOL: "1",
+			CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1",
+		},
+	};
 }
 
 const errorText = (err) => (err instanceof Error ? err.message : String(err));
+
+/** Closes an SDK query without letting a teardown error crash the shared helper process. */
+function safeClose(target) {
+	try {
+		target?.close();
+	} catch {
+		// Closing a failed or half-initialized query must not take down other live sessions.
+	}
+}
 
 /**
  * Serves sessions on `input` and `output`. `query` is the Agent SDK's; a test passes a stand-in.
@@ -129,14 +167,19 @@ export function serve({ input, output, query = sdkQuery }) {
 
 	/** Sends the server a question and waits for its answer. An abort answers with `aborted`. */
 	function ask(message, signal, aborted) {
+		if (signal?.aborted) return Promise.resolve(aborted);
 		const id = String(nextId++);
 		write({ ...message, id });
 		return new Promise((resolve) => {
-			waiting.set(id, resolve);
-			signal?.addEventListener("abort", () => {
+			const onAbort = () => {
 				waiting.delete(id);
 				resolve(aborted);
+			};
+			waiting.set(id, (reply) => {
+				signal?.removeEventListener("abort", onAbort);
+				resolve(reply);
 			});
+			signal?.addEventListener("abort", onAbort, { once: true });
 		});
 	}
 
@@ -149,18 +192,24 @@ export function serve({ input, output, query = sdkQuery }) {
 		}));
 		server.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
 			const toolUseId = request.params._meta?.["claudecode/toolUseId"] ?? null;
-			// A call the SDK gives up on is answered by no one.
-			const reply = await ask({ type: "tool_call", session: session.key, toolUseId, name: request.params.name, args: request.params.arguments ?? {} }, extra?.signal, { content: [], isError: true });
+			// A call aborted before the server answers returns a readable error to Claude Code.
+			const reply = await ask(
+				{ type: "tool_call", session: session.key, toolUseId, name: request.params.name, args: request.params.arguments ?? {} },
+				extra?.signal,
+				{ content: [{ type: "text", text: "Stopped by the learner before this finished." }], isError: true },
+			);
 			if (reply.endTurn && toolUseId) session.endAfter.add(toolUseId);
 			return { content: reply.content, isError: reply.isError };
 		});
 		return { type: "sdk", name: TOOL_SERVER, instance: server };
 	}
 
-	function open(message) {
-		const { session: key, cwd, readDirs, model, effort, resume, persist, systemPrompt, tools } = message;
-		const blocked = buildDisallowedTools(message);
-		const session = { key, queue: inputQueue(), endAfter: new Set(), query: null, closing: false };
+	async function open(message) {
+		const { session: key, cwd, readDirs, model, effort, resume, persist, systemPrompt, tools, useOwnTools = false, builtinTools } = message;
+		const allowOwn = Boolean(useOwnTools) && !isIsolatedEnv();
+		// MCP-only jobs do not use Claude Code's built-in tools or coding-assistant preset prompt.
+		const mcpOnly = !allowOwn && Array.isArray(builtinTools) && builtinTools.length === 0;
+		const session = { key, queue: inputQueue(), endAfter: new Set(), query: null, closing: false, opened: false };
 		const nativeId = resume ?? randomUUID();
 		try {
 			session.query = query({
@@ -173,8 +222,7 @@ export function serve({ input, output, query = sdkQuery }) {
 					effort: effort ?? undefined,
 					...(resume ? { resume } : { sessionId: nativeId }),
 					persistSession: persist,
-					systemPrompt: { type: "preset", preset: "claude_code", append: systemPrompt },
-					disallowedTools: blocked,
+					systemPrompt: mcpOnly ? systemPrompt : { type: "preset", preset: "claude_code", append: systemPrompt },
 					mcpServers: { [TOOL_SERVER]: toolServer(session, tools) },
 					includePartialMessages: true,
 					permissionMode: "default",
@@ -183,6 +231,10 @@ export function serve({ input, output, query = sdkQuery }) {
 						// says which server a tool is from; a configured server could reuse the name, never
 						// the source.
 						if ((mcpServer?.source === "sdk" && mcpServer.name === TOOL_SERVER) || (!mcpServer && tool === "WebSearch")) return { behavior: "allow", updatedInput: toolInput };
+						// Isolated sessions have no background-task tools to read or stop a detached command.
+						if (!allowOwn && !mcpServer && tool === "Bash" && toolInput?.run_in_background === true) {
+							return { behavior: "deny", message: "Run this command in the foreground." };
+						}
 						const reply = await ask({ type: "approval", session: key, tool, input: toolInput, toolUseId: toolUseID ?? null }, signal, { allow: false, message: "Stopped." });
 						return reply.allow ? { behavior: "allow", updatedInput: toolInput } : { behavior: "deny", message: reply.message };
 					},
@@ -197,6 +249,17 @@ export function serve({ input, output, query = sdkQuery }) {
 			return write({ type: "error", session: key, message: errorText(err) });
 		}
 		sessions.set(key, session);
+		try {
+			await session.query.initializationResult?.();
+		} catch (err) {
+			if (session.closing) return;
+			if (sessions.get(key) === session) sessions.delete(key);
+			session.queue.end();
+			safeClose(session.query);
+			return write({ type: "error", session: key, message: errorText(err) });
+		}
+		if (session.closing) return;
+		session.opened = true;
 		write({ type: "opened", session: key, nativeId });
 		void pump(session);
 	}
@@ -211,13 +274,13 @@ export function serve({ input, output, query = sdkQuery }) {
 		try {
 			const listing = query({
 				prompt: queue,
-				options: { cwd: tmpdir(), persistSession: false, ...buildAgentOptions({ claudePath: message.claudePath, launcher: message.launcher, useOwnTools: false }, "models") },
+				options: { cwd: tmpdir(), persistSession: false, ...buildAgentOptions({ claudePath: message.claudePath, launcher: message.launcher, useOwnTools: false, builtinTools: [] }, "models") },
 			});
 			try {
 				write({ type: "models", id, models: await listing.supportedModels() });
 			} finally {
 				queue.end();
-				listing.close();
+				safeClose(listing);
 			}
 		} catch (err) {
 			write({ type: "models", id, error: errorText(err) });
@@ -230,7 +293,7 @@ export function serve({ input, output, query = sdkQuery }) {
 		} catch (err) {
 			if (!session.closing) write({ type: "error", session: session.key, message: errorText(err) });
 		}
-		sessions.delete(session.key);
+		if (sessions.get(session.key) === session) sessions.delete(session.key);
 		write({ type: "closed", session: session.key });
 	}
 
@@ -243,7 +306,7 @@ export function serve({ input, output, query = sdkQuery }) {
 		const session = sessions.get(message.session);
 		switch (message.type) {
 			case "open":
-				return open(message);
+				return void open(message);
 			case "models":
 				return void models(message);
 			case "tool_result":
@@ -267,7 +330,12 @@ export function serve({ input, output, query = sdkQuery }) {
 			case "close":
 				session.closing = true;
 				session.queue.end();
-				return session.query.close();
+				safeClose(session.query);
+				if (!session.opened) {
+					if (sessions.get(session.key) === session) sessions.delete(session.key);
+					write({ type: "closed", session: session.key });
+				}
+				return;
 			default:
 				return write({ type: "error", session: session.key, message: `unknown message type ${message.type}` });
 		}

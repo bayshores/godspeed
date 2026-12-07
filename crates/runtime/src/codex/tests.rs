@@ -91,7 +91,7 @@ async fn a_recorded_lesson_turn_streams_its_reply_around_a_tool() {
 			Seen::Done(first.into()),
 			Seen::Own("mcpToolCall".into(), false),
 			Seen::Own("mcpToolCall".into(), true),
-			Seen::Usage(Usage { input: 39273, cached: 39040, output: 72 }),
+			Seen::Usage(Usage { input: 39273, cached: 39040, written: 0, output: 72 }),
 			Seen::Delta("A derivative tells you how quickly something is changing at a particular moment. ".into()),
 			Seen::Delta("Imagine a car’s position changing over time: its derivative is the car’s speed right then. ".into()),
 			Seen::Delta("On a graph, it’s the slope of the curve at one point. If a curve is steep there, what does that tell you about how quickly the value is changing?".into()),
@@ -121,7 +121,7 @@ async fn a_recorded_command_waits_for_the_learner_to_allow_it() {
 			Seen::Own("commandExecution".into(), true),
 			Seen::Delta("Done. Created `approval-test.txt` with the single word `hello`.".into()),
 			Seen::Done("Done. Created `approval-test.txt` with the single word `hello`.".into()),
-			Seen::Usage(Usage { input: 39836, cached: 39552, output: 19 }),
+			Seen::Usage(Usage { input: 39836, cached: 39552, written: 0, output: 19 }),
 			Seen::Ended(End::Completed),
 		]
 	);

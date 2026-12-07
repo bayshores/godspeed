@@ -280,6 +280,11 @@ mod tests {
 		assert_eq!(second["steps"].as_f64(), Some(2.0));
 		assert_eq!(second["calls"].as_arr().map(Vec::len), Some(2));
 		assert!(second.get("reasoningTokens").is_none());
+		let written_step = pi_usage_to_step(&json!({ "input": 2, "output": 37, "cacheRead": 0, "cacheWrite": 23_614 }));
+		assert_eq!(written_step["inputTokenDetails"]["cacheWriteTokens"].as_f64(), Some(23_614.0));
+		let folded = accumulate_job_usage(None, "agent:x", &written_step);
+		assert_eq!(folded["cacheWriteTokens"].as_f64(), Some(23_614.0));
+		assert_eq!(folded["lastStep"]["cacheWriteTokens"].as_f64(), Some(23_614.0));
 	}
 
 	#[test]

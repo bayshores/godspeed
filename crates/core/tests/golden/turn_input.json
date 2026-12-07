@@ -429,6 +429,202 @@
 		]
 	},
 	{
+		"name": "a new session after two cuts reads only the active summary",
+		"messages": [
+			{
+				"id": "m_card",
+				"role": "custom",
+				"customType": "study-context",
+				"content": "[Study context] Sets and functions.",
+				"display": true,
+				"details": {},
+				"timestamp": 1
+			},
+			{
+				"id": "m_goal",
+				"role": "user",
+				"content": "Teach me injective functions",
+				"timestamp": 1
+			},
+			{
+				"id": "m_quiz",
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": "One check first."
+					},
+					{
+						"type": "toolCall",
+						"id": "q1",
+						"name": "quiz",
+						"arguments": {
+							"question": "Is x² injective on ℝ?"
+						}
+					}
+				],
+				"api": "godspeed-agent",
+				"provider": "agent",
+				"model": "outside-agent",
+				"usage": {},
+				"stopReason": "toolUse",
+				"timestamp": 1
+			},
+			{
+				"id": "m_answer",
+				"role": "toolResult",
+				"toolCallId": "q1",
+				"toolName": "quiz",
+				"content": [
+					{
+						"type": "text",
+						"text": "{\"pick\":\"no\",\"correct\":true}"
+					}
+				],
+				"details": {},
+				"isError": false,
+				"timestamp": 1
+			},
+			{
+				"id": "m_cut",
+				"role": "custom",
+				"customType": "compaction",
+				"content": "[Summary] He knows injective maps.",
+				"details": {
+					"firstKeptMessageId": "m_quiz"
+				},
+				"timestamp": 1
+			},
+			{
+				"id": "m_mid",
+				"role": "user",
+				"content": "More",
+				"timestamp": 1
+			},
+			{
+				"id": "m_cut_2",
+				"role": "custom",
+				"customType": "compaction",
+				"content": "[Summary] Newer summary.",
+				"details": {
+					"firstKeptMessageId": "m_quiz"
+				},
+				"timestamp": 2
+			},
+			{
+				"id": "m_more",
+				"role": "user",
+				"content": "Next?",
+				"timestamp": 1
+			}
+		],
+		"seen": null,
+		"output": [
+			{
+				"type": "text",
+				"text": "[Summary] Newer summary."
+			},
+			{
+				"type": "text",
+				"text": "{\"role\":\"assistant\",\"text\":\"One check first.\",\"toolCalls\":[{\"id\":\"q1\",\"name\":\"quiz\",\"arguments\":{\"question\":\"Is x² injective on ℝ?\"}}]}"
+			},
+			{
+				"type": "text",
+				"text": "{\"role\":\"toolResult\",\"toolCallId\":\"q1\",\"toolName\":\"quiz\",\"isError\":false,\"text\":\"{\\\"pick\\\":\\\"no\\\",\\\"correct\\\":true}\"}"
+			},
+			{
+				"type": "text",
+				"text": "More"
+			},
+			{
+				"type": "text",
+				"text": "Next?"
+			}
+		]
+	},
+	{
+		"name": "an active session skips compaction markers past seen",
+		"messages": [
+			{
+				"id": "m_card",
+				"role": "custom",
+				"customType": "study-context",
+				"content": "[Study context] Sets and functions.",
+				"display": true,
+				"details": {},
+				"timestamp": 1
+			},
+			{
+				"id": "m_goal",
+				"role": "user",
+				"content": "Teach me injective functions",
+				"timestamp": 1
+			},
+			{
+				"id": "m_quiz",
+				"role": "assistant",
+				"content": [
+					{
+						"type": "text",
+						"text": "One check first."
+					},
+					{
+						"type": "toolCall",
+						"id": "q1",
+						"name": "quiz",
+						"arguments": {
+							"question": "Is x² injective on ℝ?"
+						}
+					}
+				],
+				"api": "godspeed-agent",
+				"provider": "agent",
+				"model": "outside-agent",
+				"usage": {},
+				"stopReason": "toolUse",
+				"timestamp": 1
+			},
+			{
+				"id": "m_answer",
+				"role": "toolResult",
+				"toolCallId": "q1",
+				"toolName": "quiz",
+				"content": [
+					{
+						"type": "text",
+						"text": "{\"pick\":\"no\",\"correct\":true}"
+					}
+				],
+				"details": {},
+				"isError": false,
+				"timestamp": 1
+			},
+			{
+				"id": "m_cut",
+				"role": "custom",
+				"customType": "compaction",
+				"content": "[Summary] He knows injective maps.",
+				"details": {
+					"firstKeptMessageId": "m_quiz"
+				},
+				"timestamp": 1
+			},
+			{
+				"id": "m_more",
+				"role": "user",
+				"content": "Next?",
+				"timestamp": 1
+			}
+		],
+		"seen": "m_answer",
+		"output": [
+			{
+				"type": "text",
+				"text": "Next?"
+			}
+		]
+	},
+	{
 		"name": "a new session with no cut gets the whole record",
 		"messages": [
 			{

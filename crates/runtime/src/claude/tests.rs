@@ -78,7 +78,23 @@ async fn a_session_with_own_tools_passes_use_own_tools_to_the_helper() {
 		let mut peer = peers.recv().await.unwrap();
 		let open = peer.recv().await;
 		assert_eq!(open["useOwnTools"], json!(true));
+		assert!(open["builtinTools"].is_null(), "builtinTools is omitted when unset");
 		peer.send(&json!({ "type": "opened", "session": "s1", "nativeId": "sess-own" })).await;
+		peer
+	});
+	drop(session.unwrap());
+	assert_eq!(peer.recv().await, json!({ "type": "close", "session": "s1" }));
+}
+
+#[tokio::test]
+async fn a_session_with_explicit_builtin_tools_passes_them_to_the_helper() {
+	let (runtime, mut peers) = runtime(FolderAgent::Claude);
+	let spec = SessionSpec { builtin_tools: Some(vec!["WebSearch".into()]), ..spec(None) };
+	let (session, mut peer) = tokio::join!(runtime.open(spec), async {
+		let mut peer = peers.recv().await.unwrap();
+		let open = peer.recv().await;
+		assert_eq!(open["builtinTools"], json!(["WebSearch"]));
+		peer.send(&json!({ "type": "opened", "session": "s1", "nativeId": "sess-job" })).await;
 		peer
 	});
 	drop(session.unwrap());
@@ -103,13 +119,13 @@ async fn a_recorded_lesson_turn_answers_godspeeds_tool_and_streams_the_reply() {
 			Seen::Started,
 			// The step's calls come before the call itself, so godspeed can check them together.
 			Seen::Calls(vec![ToolCall { id: "toolu_1".into(), name: "list_spaces".into(), args: json!({}) }]),
-			Seen::Usage(Usage { input: 23616, cached: 0, output: 37 }),
+			Seen::Usage(Usage { input: 23616, cached: 0, written: 23614, output: 37 }),
 			Seen::Tool(ToolCall { id: "toolu_1".into(), name: "list_spaces".into(), args: json!({}) }),
 			Seen::Delta("A derivative measures how fast something is changing at one exact moment. ".into()),
 			Seen::Delta("Think of a car's speedometer: your position changes over time, and the speedometer shows the rate of that change right now. ".into()),
 			Seen::Delta("On a graph, the derivative is the slope of the curve at a single point, meaning how steep the line is there.".into()),
 			Seen::Done(reply.into()),
-			Seen::Usage(Usage { input: 23678, cached: 23614, output: 169 }),
+			Seen::Usage(Usage { input: 23678, cached: 23614, written: 62, output: 169 }),
 			Seen::Ended(End::Completed),
 		]
 	);
@@ -131,12 +147,12 @@ async fn a_recorded_bash_call_waits_for_the_learner_to_allow_it() {
 		[
 			Seen::Started,
 			Seen::Own("Bash".into(), false),
-			Seen::Usage(Usage { input: 23887, cached: 23676, output: 91 }),
+			Seen::Usage(Usage { input: 23887, cached: 23676, written: 207, output: 91 }),
 			Seen::Asked(Ask::Tool { name: "Bash".into(), input }),
 			Seen::Own("Bash".into(), true),
 			Seen::Delta("Done.".into()),
 			Seen::Done("Done.".into()),
-			Seen::Usage(Usage { input: 23993, cached: 23883, output: 5 }),
+			Seen::Usage(Usage { input: 23993, cached: 23883, written: 108, output: 5 }),
 			Seen::Ended(End::Completed),
 		]
 	);

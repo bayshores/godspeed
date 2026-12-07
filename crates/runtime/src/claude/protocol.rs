@@ -46,10 +46,10 @@ pub(crate) fn open(session: &str, spec: &SessionSpec, program: &ClaudeProgram) -
 		"systemPrompt": spec.instructions,
 		"tools": tools,
 	});
-	if !spec.disallowed_tools.is_empty()
+	if let Some(builtin) = &spec.builtin_tools
 		&& let Some(obj) = message.as_obj_mut()
 	{
-		obj.insert("disallowedTools", spec.disallowed_tools.clone());
+		obj.insert("builtinTools", builtin.clone());
 	}
 	set_program(&mut message, program);
 	message
@@ -226,7 +226,8 @@ pub(crate) fn read_sdk(message: &Json, reading: &mut Reading) -> (Vec<SessionEve
 				Some("message_start") => {
 					let usage = &event["message"]["usage"];
 					let cached = token_count(&usage["cache_read_input_tokens"]);
-					reading.call = Some(Usage { input: token_count(&usage["input_tokens"]) + token_count(&usage["cache_creation_input_tokens"]) + cached, cached, output: 0 });
+					let written = token_count(&usage["cache_creation_input_tokens"]);
+					reading.call = Some(Usage { input: token_count(&usage["input_tokens"]) + written + cached, cached, written, output: 0 });
 				}
 				Some("message_delta") => {
 					if let Some(mut usage) = reading.call.take() {
@@ -283,4 +284,44 @@ pub(crate) fn read_sdk(message: &Json, reading: &mut Reading) -> (Vec<SessionEve
 		_ => {}
 	}
 	(events, None)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn message_usage_records_cache_writes_beside_total_input_and_cached_reads() {
+		let mut reading = Reading::default();
+		let start = json!({
+			"type": "stream_event",
+			"parent_tool_use_id": null,
+			"event": {
+				"type": "message_start",
+				"message": {
+					"usage": {
+						"input_tokens": 5,
+						"cache_creation_input_tokens": 12_340,
+						"cache_read_input_tokens": 20_000,
+					}
+				}
+			}
+		});
+		let delta = json!({
+			"type": "stream_event",
+			"parent_tool_use_id": null,
+			"event": {
+				"type": "message_delta",
+				"usage": { "output_tokens": 77 }
+			}
+		});
+		assert_eq!(read_sdk(&start, &mut reading).0.len(), 0);
+		let (events, end) = read_sdk(&delta, &mut reading);
+		assert_eq!(end, None);
+		assert_eq!(events.len(), 1);
+		match &events[0] {
+			SessionEvent::Usage(usage) => assert_eq!(*usage, Usage { input: 32_345, cached: 20_000, written: 12_340, output: 77 }),
+			other => panic!("expected Usage event, got {other:?}"),
+		}
+	}
 }

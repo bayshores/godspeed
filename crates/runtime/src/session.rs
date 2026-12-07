@@ -49,9 +49,11 @@ pub struct SessionSpec {
 	pub resume: Option<String>,
 	/// Whether the agent keeps the session, so it can be resumed later.
 	pub persist: bool,
-	/// Extra Claude Code built-in tools to disallow on this session (merged with the helper's
-	/// defaults). Applies to Claude Code sessions only; Codex enforces its own read-only sandbox.
-	pub disallowed_tools: Vec<String>,
+	/// Explicit Claude Code built-in tools allowed on this session when in isolated mode (e.g.
+	/// `Some(vec![])` for MCP-only jobs or `Some(vec!["WebSearch"])` for the researcher). `None`
+	/// uses the helper's default for the session mode (isolated lesson allow-list, or Claude
+	/// Code's full built-in toolset when `use_own_tools` is true). Applies to Claude Code only.
+	pub builtin_tools: Option<Vec<String>>,
 	/// Whether to load the learner's own agent skills, plugins, and MCP servers in this session.
 	/// Kept false for one-off background jobs and overridden to false when `GODSPEED_ISOLATE_AGENT`
 	/// is set in automated tests or sandboxes.

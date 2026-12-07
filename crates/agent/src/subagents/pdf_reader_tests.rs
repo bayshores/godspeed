@@ -13,7 +13,7 @@ use crate::subagents::test_support::{FakeHeadless, job_agent_options, result_tex
 
 /// One model call's tokens: each scripted step starts with one.
 fn call() -> FakeStep {
-	FakeStep::Usage(Usage { input: 500, cached: 400, output: 30 })
+	FakeStep::Usage(Usage { input: 500, cached: 400, written: 0, output: 30 })
 }
 
 /// Several calls the agent makes in one step.
@@ -404,8 +404,6 @@ async fn pdf_reader_disallows_builtin_shell_and_file_tools() {
 	let (opts, agent, _) = job_agent_options(vec![turn], FakeHeadless::new(no_demo()));
 	run_pdf_reader_agent(&lines_pdf(), "What is on page 1?", &pdf, None, &opts).await;
 	let open = agent.sent().into_iter().find(|m| m["type"].as_str() == Some("open")).expect("open message");
-	let blocked: Vec<&str> = open["disallowedTools"].items().iter().filter_map(|v| v.as_str()).collect();
-	for tool_name in ["Bash", "Edit", "Write", "Read", "Glob", "Grep", "WebFetch", "WebSearch"] {
-		assert!(blocked.contains(&tool_name), "pdf_reader must disallow {tool_name}, got {blocked:?}");
-	}
+	assert_eq!(open["builtinTools"], json!([]), "pdf_reader allows no built-in shell or file tools");
+	assert!(open.get("disallowedTools").is_none(), "block-list is replaced by builtinTools allow-list");
 }

@@ -217,7 +217,6 @@ pub async fn run_demo_builder(title: &str, brief: &str, opts: &JobAgentOptions) 
 	});
 	run.priority = Priority::Waited;
 	run.approve = opts.approve.clone();
-	run.block_own_tools();
 	let final_text = match run_subagent(opts.agent.as_ref(), demo_tools(&state, &opts.headless, &opts.on_activity), run).await {
 		Ok(result) => result.text,
 		Err(e) => return failed(title, &format!("the builder crashed: {e}")),

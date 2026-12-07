@@ -72,12 +72,13 @@ impl Verdict {
 	}
 }
 
-/// One model call's tokens: everything it read (cached included), the cached part, and what it
-/// wrote.
+/// One model call's tokens: everything it read (cached reads and cache writes included), the
+/// cached read part, the cache write part, and what it generated.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Usage {
 	pub input: u64,
 	pub cached: u64,
+	pub written: u64,
 	pub output: u64,
 }
 

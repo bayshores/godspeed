@@ -51,6 +51,7 @@ async fn a_call_of_a_tool_that_runs_alone_never_runs_beside_another_call() {
 		check_text: Box::new(str::to_owned),
 		model: agent_model(),
 		folds_steers: false,
+		refuse_asks: None,
 	});
 	let (ran_tx, mut ran_rx) = mpsc::unbounded_channel::<Ran>();
 	let mut calls = CallQueue::new();
@@ -101,7 +102,7 @@ async fn stop_while_codex_turn_is_starting_still_interrupts_it() {
 				tools: Vec::new(),
 				resume: None,
 				persist: false,
-				disallowed_tools: Vec::new(),
+				builtin_tools: None,
 				use_own_tools: false,
 			})
 			.await
@@ -113,6 +114,7 @@ async fn stop_while_codex_turn_is_starting_still_interrupts_it() {
 		check_text: Box::new(str::to_owned),
 		model: agent_model(),
 		folds_steers: true,
+		refuse_asks: None,
 	});
 	// Stop arrived before the session had a live turn id to interrupt.
 	turn.abort();
@@ -120,4 +122,137 @@ async fn stop_while_codex_turn_is_starting_still_interrupts_it() {
 		.await
 		.expect("the turn must be interrupted once send finishes, not hang on Silence");
 	assert_eq!(end, End::Interrupted);
+}
+
+#[tokio::test]
+async fn a_job_turn_refuses_every_ask_kind_immediately_and_steers_codex() {
+	let reason = "The learner did not start this turn; say in your reply what you want to run.";
+	let turn = SessionTurn::new(SessionTurnSpec {
+		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
+		host: ToolHost::new(Vec::new(), HashSet::new()),
+		check_text: Box::new(str::to_owned),
+		model: agent_model(),
+		folds_steers: false,
+		refuse_asks: Some(reason.to_owned()),
+	});
+	let desk_events = Arc::new(Mutex::new(Vec::new()));
+	let seen = desk_events.clone();
+	turn.on_desk(Arc::new(move |event| seen.lock().push(event.clone())));
+
+	let mut calls = CallQueue::new();
+	let asks = [
+		Ask::Tool { name: "Bash".into(), input: json!({ "command": "ls" }) },
+		Ask::Command { command: "ls".into(), cwd: "/work".into(), reason: None },
+		Ask::FileChange { reason: Some("edit".into()) },
+		Ask::Permissions { reason: None, permissions: json!({}) },
+		Ask::Question { questions: json!([{ "id": "q1", "question": "Proceed?" }]) },
+		Ask::Elicitation { server: "github".into(), message: "token?".into() },
+	];
+	for ask in asks {
+		let (reply, answer) = oneshot::channel();
+		turn.take(SessionEvent::Approval { ask, reply }, &mut calls);
+		assert_eq!(answer.await.unwrap(), Verdict { allow: false, message: Some(reason.to_owned()) });
+	}
+	assert!(desk_events.lock().is_empty(), "a job turn never posts an approval card on the desk");
+
+	// On Codex (`folds_steers: true`), refusing a job-turn ask also steers the reason into the turn.
+	let agent = gs_runtime::fake::FakeAgent::new(vec![vec![
+		gs_runtime::fake::FakeStep::Approval { tool: "Bash".into(), input: json!({ "command": "ls" }) },
+		gs_runtime::fake::FakeStep::Text("Would you like me to run ls?".into()),
+	]]);
+	let runtime = Arc::new(agent.codex_runtime());
+	let codex_turn = SessionTurn::new(SessionTurnSpec {
+		open: Box::new(move |_| {
+			let runtime = runtime.clone();
+			Box::pin(async move {
+				let spec = gs_runtime::SessionSpec {
+					cwd: std::env::temp_dir(),
+					read_dirs: Vec::new(),
+					model: None,
+					effort: None,
+					instructions: String::new(),
+					tools: Vec::new(),
+					resume: None,
+					persist: false,
+					builtin_tools: None,
+					use_own_tools: false,
+				};
+				Ok(Opened { session: Arc::new(runtime.open(spec).await?), input: vec![Part::Text("brief".into())], knew: false })
+			})
+		}),
+		host: ToolHost::new(Vec::new(), HashSet::new()),
+		check_text: Box::new(str::to_owned),
+		model: agent_model(),
+		folds_steers: true,
+		refuse_asks: Some(reason.to_owned()),
+	});
+	codex_turn.run().await.unwrap();
+	// Give the detached steer task a moment to write over the in-memory pipe.
+	gs_base::clock::sleep(50).await;
+	let steers: Vec<Json> = agent.sent().into_iter().filter(|m| m["method"].as_str() == Some("turn/steer")).collect();
+	assert!(steers.iter().any(|m| gs_json::stringify(m).contains(reason)), "Codex received the refusal reason as a steer: {steers:?}");
+}
+
+#[tokio::test]
+async fn a_learner_turn_waits_for_approval_instead_of_refusing() {
+	let turn = SessionTurn::new(SessionTurnSpec {
+		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
+		host: ToolHost::new(Vec::new(), HashSet::new()),
+		check_text: Box::new(str::to_owned),
+		model: agent_model(),
+		folds_steers: false,
+		refuse_asks: None,
+	});
+	let approval_ids = Arc::new(Mutex::new(Vec::new()));
+	let seen = approval_ids.clone();
+	turn.on_desk(Arc::new(move |event| {
+		if let DeskEvent::Approval { id, .. } = event {
+			seen.lock().push(id.clone());
+		}
+	}));
+	let mut calls = CallQueue::new();
+	let (reply, mut answer) = oneshot::channel();
+	turn.take(SessionEvent::Approval { ask: Ask::Tool { name: "Bash".into(), input: json!({ "command": "ls" }) }, reply }, &mut calls);
+	assert!(answer.try_recv().is_err(), "learner turn waits for an explicit verdict");
+	let id = approval_ids.lock().first().cloned().expect("desk received the approval card");
+	assert!(turn.answer_approval(&id, Verdict { allow: true, message: None }));
+	assert_eq!(answer.await.unwrap(), Verdict { allow: true, message: None });
+}
+
+#[tokio::test]
+async fn a_failed_fresh_retry_clears_the_dead_resumed_session_and_received_flag() {
+	let agent = gs_runtime::fake::FakeAgent::new(vec![vec![gs_runtime::fake::FakeStep::Fail("No conversation found".into())]]);
+	let runtime = Arc::new(agent.runtime());
+	let turn = SessionTurn::new(SessionTurnSpec {
+		open: Box::new(move |opening| {
+			let runtime = runtime.clone();
+			Box::pin(async move {
+				if opening == Opening::New {
+					return Err("rate limit exceeded".to_owned());
+				}
+				let spec = gs_runtime::SessionSpec {
+					cwd: std::env::temp_dir(),
+					read_dirs: Vec::new(),
+					model: None,
+					effort: None,
+					instructions: String::new(),
+					tools: Vec::new(),
+					resume: Some("sess-dead".into()),
+					persist: true,
+					builtin_tools: None,
+					use_own_tools: false,
+				};
+				Ok(Opened { session: Arc::new(runtime.open(spec).await?), input: vec![Part::Text("hi".into())], knew: true })
+			})
+		}),
+		host: ToolHost::new(Vec::new(), HashSet::new()),
+		check_text: Box::new(str::to_owned),
+		model: agent_model(),
+		folds_steers: false,
+		refuse_asks: None,
+	});
+	turn.run().await.unwrap();
+	assert_eq!(turn.native_id(), None, "dead resumed session must not linger after a failed fresh retry");
+	assert!(!turn.received_input(), "received flag resets when discarding the dead resumed session");
+	assert_eq!(turn.end_error().as_deref(), Some("rate limit exceeded"));
 }

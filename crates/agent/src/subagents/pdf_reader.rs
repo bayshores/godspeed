@@ -254,7 +254,6 @@ pub(crate) async fn run_pdf_reader_agent(path: &str, question: &str, pdf: &Pdf, 
 	run.abort_signal = opts.abort_signal.clone();
 	run.priority = Priority::Waited;
 	run.approve = opts.approve.clone();
-	run.block_own_tools();
 	run.on_usage = Some(Arc::new({
 		let (r, f) = (reader.clone(), opts.on_usage.clone());
 		move |u: &Json, m: &str| {

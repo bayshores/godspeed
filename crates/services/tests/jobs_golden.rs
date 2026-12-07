@@ -31,13 +31,16 @@ fn app_with(before: &Json) -> (Arc<App>, PathBuf) {
 	(App::new(Paths::new(data.clone(), dir.join("home"), dir.join("tmp"), dir), None), data)
 }
 
-/// A job's file, its updatedAt masked when it changed (the TS side masks the same way).
+/// A job's file, with timestamps that changed masked to `<now>`.
 fn record(data: &Path, before: &Json, id: &str) -> Json {
 	let Ok(text) = std::fs::read_to_string(data.join("jobs").join(format!("{id}.json"))) else { return Json::Null };
 	let mut job = parse(&text).unwrap();
-	let was = before["jobs"].as_arr().unwrap().iter().find(|j| j["id"].as_str() == Some(id)).map(|j| j["updatedAt"].clone());
-	if was.as_ref() != Some(&job["updatedAt"]) {
-		job.as_obj_mut().unwrap().insert("updatedAt", "<now>");
+	let prev = before["jobs"].as_arr().unwrap().iter().find(|j| j["id"].as_str() == Some(id));
+	for field in ["updatedAt", "finishedAt", "deliveredAt"] {
+		let was = prev.map(|j| j[field].clone()).unwrap_or(Json::Null);
+		if !job[field].is_null() && was != job[field] {
+			job.as_obj_mut().unwrap().insert(field, "<now>");
+		}
 	}
 	job
 }

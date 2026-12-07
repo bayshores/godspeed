@@ -62,7 +62,7 @@ fn text(text: &str) -> FakeStep {
 	FakeStep::Text(text.to_owned())
 }
 
-const USED: Usage = Usage { input: 100, cached: 80, output: 9 };
+const USED: Usage = Usage { input: 100, cached: 80, written: 0, output: 9 };
 
 /// The kinds of message godspeed sent the agent, in order.
 fn sent(agent: &FakeAgent) -> Vec<String> {

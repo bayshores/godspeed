@@ -12,7 +12,7 @@ use gs_json::Json;
 use gs_pdf::Pdf;
 
 use super::job_agent::{JobAgent, Priority};
-use super::pi_run::{OnUsage, RESEARCH_DISALLOWED_TOOLS, SubagentRunOptions, disallowed_list, run_subagent};
+use super::pi_run::{OnUsage, RESEARCH_BUILTIN_TOOLS, SubagentRunOptions, builtin_list, run_subagent};
 use crate::fs_tools::pdf_read::create_pdf_read_tools;
 use crate::fs_tools::web::{web_search_tool, web_tools};
 
@@ -109,7 +109,7 @@ pub(crate) async fn run_researcher_agent(agent: &dyn JobAgent, prompt: &str, opt
 	run.on_tool_start = opts.on_tool_start;
 	run.priority = Priority::Waited;
 	run.approve = opts.approve;
-	run.disallowed_tools = disallowed_list(RESEARCH_DISALLOWED_TOOLS);
+	run.builtin_tools = builtin_list(RESEARCH_BUILTIN_TOOLS);
 	Ok(run_subagent(agent, tools, run).await?.text)
 }
 
@@ -164,10 +164,7 @@ mod tests {
 		let brief = run_researcher_agent(agent.as_ref(), "Check topic", opts).await.unwrap();
 		assert_eq!(brief, "Brief.");
 		let open = fake.sent().into_iter().find(|m| m["type"].as_str() == Some("open")).expect("open message");
-		let blocked: Vec<&str> = open["disallowedTools"].items().iter().filter_map(|v| v.as_str()).collect();
-		for tool_name in ["Bash", "Edit", "Write", "Read", "Glob", "Grep", "WebFetch"] {
-			assert!(blocked.contains(&tool_name), "researcher must disallow {tool_name}, got {blocked:?}");
-		}
-		assert!(!blocked.contains(&"WebSearch"), "researcher keeps WebSearch, got {blocked:?}");
+		assert_eq!(open["builtinTools"], gs_json::json!(["WebSearch"]), "researcher allows only WebSearch as a built-in tool");
+		assert!(open.get("disallowedTools").is_none(), "block-list is replaced by builtinTools allow-list");
 	}
 }

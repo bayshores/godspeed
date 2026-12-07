@@ -530,6 +530,7 @@
 						"brief": "Research failed: offline",
 						"sources": []
 					},
+					"finishedAt": "<now>",
 					"delivery": {
 						"kind": "result",
 						"status": "pending"
@@ -550,6 +551,7 @@
 					"result": {
 						"brief": "Pages 1-2 say so."
 					},
+					"finishedAt": "<now>",
 					"delivery": {
 						"kind": "result",
 						"status": "pending"
@@ -1321,6 +1323,7 @@
 						"createdAt": "2029-12-31T23:00:00.000Z",
 						"updatedAt": "<now>",
 						"error": "Aborted by learner",
+						"finishedAt": "<now>",
 						"delivery": {
 							"kind": "abort",
 							"status": "pending"
@@ -1354,6 +1357,7 @@
 								}
 							]
 						},
+						"finishedAt": "<now>",
 						"delivery": {
 							"kind": "result",
 							"status": "pending"
@@ -1383,6 +1387,7 @@
 							"title": "Stepper",
 							"notes": "no html"
 						},
+						"finishedAt": "<now>",
 						"delivery": {
 							"kind": "result",
 							"status": "pending"
@@ -1518,6 +1523,7 @@
 							"createdAt": "2029-12-31T23:00:00.000Z",
 							"updatedAt": "<now>",
 							"error": "Aborted by learner",
+							"finishedAt": "<now>",
 							"delivery": {
 								"kind": "abort",
 								"status": "pending"
@@ -1543,6 +1549,7 @@
 									}
 								]
 							},
+							"finishedAt": "<now>",
 							"delivery": {
 								"kind": "result",
 								"status": "pending"
@@ -1564,6 +1571,7 @@
 								"title": "Stepper",
 								"notes": "no html"
 							},
+							"finishedAt": "<now>",
 							"delivery": {
 								"kind": "result",
 								"status": "pending"
@@ -1628,7 +1636,8 @@
 								"kind": "result",
 								"status": "delivered",
 								"note": "kept"
-							}
+							},
+							"deliveredAt": "<now>"
 						},
 						{
 							"id": "job_ackn0002_00000002",
@@ -1645,10 +1654,12 @@
 							"result": {
 								"notes": "nothing drawn"
 							},
+							"finishedAt": "<now>",
 							"delivery": {
 								"kind": "result",
 								"status": "delivered"
-							}
+							},
+							"deliveredAt": "<now>"
 						},
 						{
 							"id": "job_ackn0003_00000003",

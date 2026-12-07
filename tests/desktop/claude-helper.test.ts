@@ -16,7 +16,7 @@ import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { buildAgentOptions, buildDisallowedTools, isIsolatedEnv, serve } from "../../crates/runtime/src/claude/claude-helper.mjs";
+import { buildAgentOptions, isIsolatedEnv, serve } from "../../crates/runtime/src/claude/claude-helper.mjs";
 
 type Json = Record<string, unknown>;
 type Hook = (input: Json, toolUseId: string, options: { signal: AbortSignal }) => Promise<Json>;
@@ -36,7 +36,10 @@ interface UserMessage {
 const signal = () => new AbortController().signal;
 
 /** A stand-in for the SDK's `query`: each user message plays a short turn named by its text. */
-function stubQuery(seen: { options: Options[]; calls: string[] }) {
+function stubQuery(
+	seen: { options: Options[]; calls: string[] },
+	init?: (options: Options) => Promise<unknown>,
+) {
 	return ({ prompt, options }: { prompt: AsyncIterable<UserMessage>; options: Options }) => {
 		seen.options.push(options);
 		let client: Client | undefined;
@@ -64,8 +67,10 @@ function stubQuery(seen: { options: Options[]; calls: string[] }) {
 				} else if (text === "bash") {
 					const own = await options.canUseTool("mcp__godspeed__quiz", { question: "?" }, { signal: signal(), toolUseID: "toolu_g", mcpServer: { name: "godspeed", source: "sdk" } });
 					const search = await options.canUseTool("WebSearch", { query: "limits" }, { signal: signal(), toolUseID: "toolu_w" });
+					const bg = await options.canUseTool("Bash", { command: "sleep 10", run_in_background: true }, { signal: signal(), toolUseID: "toolu_bg" });
+					const stringFalse = await options.canUseTool("Bash", { command: "pwd", run_in_background: "false" }, { signal: signal(), toolUseID: "toolu_sf" });
 					const decision = await options.canUseTool("Bash", { command: "ls" }, { signal: signal(), toolUseID: "toolu_b" });
-					yield { type: "result", subtype: "success", own, search, decision };
+					yield { type: "result", subtype: "success", own, search, bg, stringFalse, decision };
 				} else {
 					yield { type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: `echo ${text}` } } };
 					yield { type: "result", subtype: "success" };
@@ -73,10 +78,14 @@ function stubQuery(seen: { options: Options[]; calls: string[] }) {
 			}
 		})();
 		return Object.assign(turns, {
+			initializationResult: () => (init ? init(options) : Promise.resolve({})),
 			interrupt: async () => void seen.calls.push("interrupt"),
 			setModel: async (model: string) => void seen.calls.push(`model ${model}`),
 			applyFlagSettings: async (settings: Json) => void seen.calls.push(`settings ${JSON.stringify(settings)}`),
-			close: () => void seen.calls.push("close"),
+			close: () => {
+				seen.calls.push("close");
+				if (options.pathToClaudeCodeExecutable === "/throw-close/claude") throw new Error("close failed");
+			},
 			supportedModels: async () => {
 				if (options.pathToClaudeCodeExecutable === "/missing/claude") throw new Error("Claude Code executable not found at /missing/claude");
 				return [{ value: "default", resolvedModel: "claude-opus-5-5", displayName: "Default (recommended)", description: "Opus 5.5 · Best for everyday, complex tasks" }];
@@ -86,12 +95,12 @@ function stubQuery(seen: { options: Options[]; calls: string[] }) {
 }
 
 /** The helper on in-memory pipes: `send` writes a line to it, `next` reads its next line. */
-function helper() {
+function helper(init?: (options: Options) => Promise<unknown>) {
 	const seen = { options: [] as Options[], calls: [] as string[] };
 	const input = new PassThrough();
 	const output = new PassThrough();
 	// The stand-in plays only what the helper uses of the SDK's query.
-	serve({ input, output, query: stubQuery(seen) as unknown as NonNullable<Parameters<typeof serve>[0]["query"]> });
+	serve({ input, output, query: stubQuery(seen, init) as unknown as NonNullable<Parameters<typeof serve>[0]["query"]> });
 	const lines: Json[] = [];
 	const waiters: ((line: Json) => void)[] = [];
 	createInterface({ input: output }).on("line", (line) => {
@@ -132,15 +141,27 @@ test("two sessions open at once, one new and one resumed, each with its own opti
 		assert.deepEqual(options.settingSources, []);
 		assert.deepEqual(options.settings, { autoMemoryEnabled: false }, "Claude Code's own memory is off in a lesson");
 		assert.equal(options.strictMcpConfig, true);
-		assert.deepEqual(options.disallowedTools, ["Agent", "Skill"]);
+		assert.deepEqual(options.tools, ["Bash", "Read", "Write", "Edit", "WebSearch", "WebFetch"]);
+		assert.deepEqual(options.disallowedTools, ["ToolSearch", "WaitForMcpServers"]);
+		assert.equal(options.title, "godspeed");
+		assert.equal((options.env as Record<string, string | undefined>).CLAUDE_CODE_DISABLE_ADVISOR_TOOL, "1");
+		assert.equal((options.env as Record<string, string | undefined>).CLAUDE_CODE_DISABLE_TERMINAL_TITLE, "1");
 		assert.equal(options.allowedTools, undefined, "an allowed tool would never reach canUseTool");
 		assert.equal(options.permissionMode, "default");
 		assert.equal(options.includePartialMessages, true);
 		assert.deepEqual(options.systemPrompt, { type: "preset", preset: "claude_code", append: "You are a tutor." });
 	}
-	send(open("s3", { claudePath: "/bin/claude", disallowedTools: ["Bash", "Read", "Agent"] }));
+	send(open("s3", { claudePath: "/bin/claude", builtinTools: ["WebSearch"] }));
 	await next();
-	assert.deepEqual(seen.options[2]!.disallowedTools, ["Agent", "Skill", "Bash", "Read"], "extra disallowed tools merge with defaults");
+	assert.deepEqual(seen.options[2]!.tools, ["WebSearch"], "researcher job allows only WebSearch");
+	assert.deepEqual(seen.options[2]!.disallowedTools, ["ToolSearch", "WaitForMcpServers"]);
+	assert.deepEqual(seen.options[2]!.systemPrompt, { type: "preset", preset: "claude_code", append: "You are a tutor." });
+
+	send(open("s4", { claudePath: "/bin/claude", builtinTools: [] }));
+	await next();
+	assert.deepEqual(seen.options[3]!.tools, [], "MCP-only job allows zero built-in tools");
+	assert.equal(seen.options[3]!.systemPrompt, "You are a tutor.", "MCP-only job uses plain string systemPrompt without the coding preset");
+
 	assert.equal(fresh!.pathToClaudeCodeExecutable, "/bin/claude");
 	assert.equal(resumed!.pathToClaudeCodeExecutable, undefined);
 	assert.equal(typeof resumed!.spawnClaudeCodeProcess, "function");
@@ -186,13 +207,105 @@ test("a permission question waits for the learner's answer, and godspeed's own t
 	await next();
 	send({ type: "send", session: "s1", content: [{ type: "text", text: "bash" }] });
 	await next();
+	const askedStringFalse = await next();
+	assert.deepEqual(askedStringFalse, { type: "approval", session: "s1", tool: "Bash", input: { command: "pwd", run_in_background: "false" }, toolUseId: "toolu_sf", id: askedStringFalse.id });
+	send({ type: "approval", id: askedStringFalse.id, allow: true });
 	const asked = await next();
 	assert.deepEqual(asked, { type: "approval", session: "s1", tool: "Bash", input: { command: "ls" }, toolUseId: "toolu_b", id: asked.id });
 	send({ type: "approval", id: asked.id, allow: false, message: "The learner did not allow this." });
 	const result = (await next()).message as Json;
 	assert.deepEqual(result.own, { behavior: "allow", updatedInput: { question: "?" } });
 	assert.deepEqual(result.search, { behavior: "allow", updatedInput: { query: "limits" } }, "asked before Bash, it never reached the learner");
+	assert.deepEqual(result.bg, { behavior: "deny", message: "Run this command in the foreground." }, "background Bash is refused in isolated mode without asking");
+	assert.deepEqual(result.stringFalse, { behavior: "allow", updatedInput: { command: "pwd", run_in_background: "false" } }, "string 'false' is not treated as boolean true");
 	assert.deepEqual(result.decision, { behavior: "deny", message: "The learner did not allow this." });
+});
+
+test("an aborted MCP tool call returns a readable error message", async () => {
+	const { seen, send, next } = helper();
+	send(open("s1", { claudePath: "/bin/claude" }));
+	await next();
+	const mcpServer = seen.options[0]!.mcpServers.godspeed.instance;
+	// Drive the server's registered tools/call handler directly with a controllable AbortSignal.
+	const controller = new AbortController();
+	const handlers = (mcpServer.server as unknown as { _requestHandlers: Map<string, (req: Json, extra: { signal: AbortSignal }) => Promise<Json>> })._requestHandlers;
+	const callHandler = handlers.get("tools/call")!;
+	const pending = callHandler(
+		{ method: "tools/call", params: { name: "quiz", arguments: { question: "2 + 2?" }, _meta: { "claudecode/toolUseId": "toolu_abort" } } },
+		{ signal: controller.signal },
+	);
+	const call = await next();
+	assert.equal(call.type, "tool_call");
+	controller.abort();
+	const reply = await pending;
+	assert.deepEqual(reply, { content: [{ type: "text", text: "Stopped by the learner before this finished." }], isError: true });
+
+	// An already-aborted signal resolves immediately without writing a tool_call.
+	const preAborted = new AbortController();
+	preAborted.abort();
+	const immediate = await callHandler(
+		{ method: "tools/call", params: { name: "quiz", arguments: { question: "already cancelled" }, _meta: { "claudecode/toolUseId": "toolu_pre" } } },
+		{ signal: preAborted.signal },
+	);
+	assert.deepEqual(immediate, { content: [{ type: "text", text: "Stopped by the learner before this finished." }], isError: true });
+});
+
+test("open waits for initializationResult, reports failures, and handles close while opening", async () => {
+	let failInit = false;
+	let releasePending: (() => void) | undefined;
+	let rejectPending: ((err: Error) => void) | undefined;
+	const { seen, send, next } = helper((options) => {
+		if (failInit) return Promise.reject(new Error("Claude Code executable not found at /bad/claude"));
+		if (options.pathToClaudeCodeExecutable === "/slow/claude") {
+			return new Promise<void>((resolve) => {
+				releasePending = resolve;
+			});
+		}
+		if (options.pathToClaudeCodeExecutable === "/slow-fail/claude") {
+			return new Promise<void>((_, reject) => {
+				rejectPending = reject;
+			});
+		}
+		return Promise.resolve({});
+	});
+
+	failInit = true;
+	send(open("s_fail", { claudePath: "/bad/claude" }));
+	assert.deepEqual(await next(), { type: "error", session: "s_fail", message: "Claude Code executable not found at /bad/claude" });
+	assert.deepEqual(seen.calls, ["close"]);
+	send({ type: "send", session: "s_fail", content: [] });
+	assert.deepEqual(await next(), { type: "error", session: "s_fail", message: "no open session s_fail" });
+
+	failInit = false;
+	send(open("s_close", { claudePath: "/slow/claude" }));
+	// Close arrives before initializationResult settles (late resolve).
+	send({ type: "close", session: "s_close" });
+	assert.deepEqual(await next(), { type: "closed", session: "s_close" });
+	assert.deepEqual(seen.calls, ["close", "close"]);
+	releasePending?.();
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	send({ type: "send", session: "s_close", content: [] });
+	assert.deepEqual(await next(), { type: "error", session: "s_close", message: "no open session s_close" });
+
+	// Close arrives before initializationResult rejects (no spurious error or second close).
+	send(open("s_close_err", { claudePath: "/slow-fail/claude" }));
+	send({ type: "close", session: "s_close_err" });
+	assert.deepEqual(await next(), { type: "closed", session: "s_close_err" });
+	assert.deepEqual(seen.calls, ["close", "close", "close"]);
+	rejectPending?.(new Error("aborted after close"));
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	send({ type: "send", session: "s_close_err", content: [] });
+	assert.deepEqual(await next(), { type: "error", session: "s_close_err", message: "no open session s_close_err" });
+
+	// A query whose close() throws during open error or explicit close must not crash the helper.
+	failInit = true;
+	send(open("s_throw_fail", { claudePath: "/throw-close/claude" }));
+	assert.deepEqual(await next(), { type: "error", session: "s_throw_fail", message: "Claude Code executable not found at /bad/claude" });
+	failInit = false;
+	send(open("s_throw_close", { claudePath: "/throw-close/claude" }));
+	assert.equal((await next()).type, "opened");
+	send({ type: "close", session: "s_throw_close" });
+	assert.deepEqual(await next(), { type: "closed", session: "s_throw_close" });
 });
 
 test("the learner's own command starts Claude Code with the SDK's arguments after it", { skip: process.platform === "win32" }, async () => {
@@ -249,21 +362,31 @@ test("a models question starts Claude Code with no input or settings of the lear
 	assert.deepEqual(options!.settings, { autoMemoryEnabled: false });
 	assert.equal(options!.persistSession, false);
 	assert.equal(options!.strictMcpConfig, true);
+	assert.deepEqual(options!.tools, []);
+	assert.deepEqual(options!.disallowedTools, ["ToolSearch", "WaitForMcpServers"]);
+	assert.equal(options!.title, "godspeed");
 	assert.equal(options!.pathToClaudeCodeExecutable, "/bin/claude");
 	assert.deepEqual(seen.calls, ["close"]);
 	send({ type: "models", id: "m2", claudePath: "/missing/claude" });
 	assert.deepEqual(await next(), { type: "models", id: "m2", error: "Claude Code executable not found at /missing/claude" });
 });
 
-test("useOwnTools enables user and project setting sources, user MCP servers, and skills while keeping autoMemory off and approval checks intact", async () => {
+test("useOwnTools enables user skills, plugins, and MCP servers while excluding CLAUDE.md, outputStyle, and user hooks", async () => {
 	const { seen, send, next } = helper();
 	send(open("s_own", { claudePath: "/bin/claude", useOwnTools: true }));
 	await next();
 	const options = seen.options[0]!;
-	assert.deepEqual(options.settingSources, ["user", "project"]);
+	assert.deepEqual(options.settingSources, ["user"]);
 	assert.equal(options.strictMcpConfig, false);
-	assert.deepEqual(options.settings, { autoMemoryEnabled: false }, "autoMemory stays off even with own tools enabled");
-	assert.deepEqual(options.disallowedTools, [], "Skill and Agent are unlocked when useOwnTools is enabled");
+	assert.deepEqual(options.settings, { autoMemoryEnabled: false, outputStyle: "default" }, "autoMemory stays off and user outputStyle is overridden to default");
+	assert.deepEqual(options.managedSettings, { allowManagedHooksOnly: true, allowedHttpHookUrls: [], httpHookAllowedEnvVars: [] }, "user shell and HTTP hooks stay off while SDK hooks still run");
+	assert.equal("tools" in options, false, "own-tools mode keeps Claude Code's own built-in tools");
+	assert.deepEqual(options.disallowedTools, [], "ToolSearch and user skills remain available in own-tools mode");
+	assert.equal(options.title, "godspeed");
+	const env = options.env as Record<string, string | undefined>;
+	assert.equal(env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, "1");
+	assert.equal(env.CLAUDE_CODE_DISABLE_ADVISOR_TOOL, "1");
+	assert.equal(env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE, "1");
 
 	// A user-configured MCP tool still goes through approval; godspeed's own SDK tool still runs directly.
 	const ownSdk = await options.canUseTool("mcp__godspeed__quiz", { question: "?" }, { signal: signal(), toolUseID: "toolu_sdk", mcpServer: { name: "godspeed", source: "sdk" } });
@@ -275,28 +398,52 @@ test("useOwnTools enables user and project setting sources, user MCP servers, an
 	send({ type: "approval", id: asked.id, allow: true });
 	assert.deepEqual(await userMcpPromise, { behavior: "allow", updatedInput: { query: "malloc" } });
 
-	// Explicit disallowedTools still merge even when useOwnTools is true.
-	send(open("s_extra", { claudePath: "/bin/claude", useOwnTools: true, disallowedTools: ["Bash"] }));
-	await next();
-	assert.deepEqual(seen.options[1]!.disallowedTools, ["Bash"]);
+	// Background Bash still reaches approval in own-tools mode where background-task tools exist.
+	const bgBashPromise = options.canUseTool("Bash", { command: "sleep 10", run_in_background: true }, { signal: signal(), toolUseID: "toolu_bg_own" });
+	const askedBg = await next();
+	assert.deepEqual(askedBg, { type: "approval", session: "s_own", tool: "Bash", input: { command: "sleep 10", run_in_background: true }, toolUseId: "toolu_bg_own", id: askedBg.id });
+	send({ type: "approval", id: askedBg.id, allow: true });
+	assert.deepEqual(await bgBashPromise, { behavior: "allow", updatedInput: { command: "sleep 10", run_in_background: true } });
 });
 
-test("GODSPEED_ISOLATE_AGENT forces isolated options and blocks Agent/Skill even when useOwnTools is requested", () => {
+test("GODSPEED_ISOLATE_AGENT forces isolated options and built-in allow-list even when useOwnTools is requested", () => {
 	assert.equal(isIsolatedEnv({}), false);
 	assert.equal(isIsolatedEnv({ GODSPEED_ISOLATE_AGENT: "0" }), false);
 	assert.equal(isIsolatedEnv({ GODSPEED_ISOLATE_AGENT: "1" }), true);
 	assert.equal(isIsolatedEnv({ GODSPEED_ISOLATE_AGENT: "true" }), true);
 	assert.equal(isIsolatedEnv({ GODSPEED_ISOLATE_AGENT: "YES" }), true);
 
-	const enabled = buildAgentOptions({ claudePath: "/bin/claude", useOwnTools: true }, "s1", {});
-	assert.deepEqual(enabled.settingSources, ["user", "project"]);
+	const enabled: Json = buildAgentOptions({ claudePath: "/bin/claude", useOwnTools: true }, "s1", { PATH: "/usr/bin" });
+	assert.deepEqual(enabled.settingSources, ["user"]);
 	assert.equal(enabled.strictMcpConfig, false);
+	assert.deepEqual(enabled.settings, { autoMemoryEnabled: false, outputStyle: "default" });
+	assert.deepEqual(enabled.managedSettings, { allowManagedHooksOnly: true, allowedHttpHookUrls: [], httpHookAllowedEnvVars: [] });
+	assert.equal("tools" in enabled, false);
+	assert.deepEqual(enabled.disallowedTools, []);
+	assert.equal(enabled.title, "godspeed");
+	assert.deepEqual(enabled.env, {
+		PATH: "/usr/bin",
+		CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+		CLAUDE_CODE_DISABLE_ADVISOR_TOOL: "1",
+		CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1",
+	});
 
-	const isolated = buildAgentOptions({ claudePath: "/bin/claude", useOwnTools: true }, "s1", { GODSPEED_ISOLATE_AGENT: "1" });
+	const isolated: Json = buildAgentOptions({ claudePath: "/bin/claude", useOwnTools: true }, "s1", { PATH: "/usr/bin", GODSPEED_ISOLATE_AGENT: "1" });
 	assert.deepEqual(isolated.settingSources, []);
 	assert.equal(isolated.strictMcpConfig, true);
+	assert.deepEqual(isolated.settings, { autoMemoryEnabled: false });
+	assert.equal("managedSettings" in isolated, false);
+	assert.deepEqual(isolated.tools, ["Bash", "Read", "Write", "Edit", "WebSearch", "WebFetch"]);
+	assert.deepEqual(isolated.disallowedTools, ["ToolSearch", "WaitForMcpServers"]);
+	assert.equal(isolated.title, "godspeed");
+	assert.deepEqual(isolated.env, {
+		PATH: "/usr/bin",
+		GODSPEED_ISOLATE_AGENT: "1",
+		CLAUDE_CODE_DISABLE_ADVISOR_TOOL: "1",
+		CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1",
+	});
 
-	assert.deepEqual(buildDisallowedTools({ useOwnTools: true }, {}), []);
-	assert.deepEqual(buildDisallowedTools({ useOwnTools: true }, { GODSPEED_ISOLATE_AGENT: "1" }), ["Agent", "Skill"]);
-	assert.deepEqual(buildDisallowedTools({ useOwnTools: false, disallowedTools: ["Bash"] }, {}), ["Agent", "Skill", "Bash"]);
+	const job: Json = buildAgentOptions({ claudePath: "/bin/claude", useOwnTools: false, builtinTools: ["WebSearch"] }, "j1", { PATH: "/usr/bin" });
+	assert.deepEqual(job.tools, ["WebSearch"]);
+	assert.deepEqual(job.disallowedTools, ["ToolSearch", "WaitForMcpServers"]);
 });

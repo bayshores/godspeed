@@ -45,6 +45,7 @@ You need Node, a Rust toolchain (`rust-toolchain.toml` pins it) and `cargo-mache
 | `npm run deadcode` | knip: unused files, exports, types and npm packages. |
 | `npm run rust:check` | `cargo test` over the workspace, which includes the app's tests and layout gate, the paint transform tests of the vendored gpui ([The vendored gpui](gpui-vendored.md)), clippy with `-D warnings` over the same crates (once more over the libraries and binaries with `unwrap` and `expect` refused), and `cargo machete`. |
 | `npm run prune` | Deletes old build copies of godspeed's own crates in every worktree's `target`. Since Rust 1.100, cargo keeps each build of a crate in its own folder and never removes old ones (about 1.4 GB per rebuild of the app). Keeps the newest copy of each kind of build (the one cargo uses), removes an older copy only when nothing in it was written for a day, and skips a worktree where cargo is running. |
+| `npm run agent:health` | Reads `LH_DATA_DIR` (or the OS application data folder) read-only and prints tool errors and timeouts by tool, tool calls before first words, recorded cache writes versus reads, and background job delivery lag. |
 
 A change is done when `npm run check` passes in CI. It reaches `main` by the steps in [checks.md](checks.md).
 
@@ -124,6 +125,7 @@ To import notes while testing, use the app: a space's linked folder or Files pag
 | `build-calc-bundle.mjs` | Builds the writing box's calculator script (`crates/app/src/writing/calc_bundle.ts` with the Compute Engine) into `calc_bundle.js.gz`, which the app embeds. Run it after changing the source or the engine's version and commit what it writes. |
 | `install-hooks.mjs` | Points git at the hooks in `.githooks`, for every worktree. `npm install` runs it. |
 | `prune-builds.mjs` | `npm run prune`, above. |
+| `agent-health.mjs` | `npm run agent:health`, above. |
 | `heavy.mjs` | Runs a heavy job only when no other runs on the Mac. See [Heavy jobs on the Mac](#heavy-jobs-on-the-mac). |
 | `warm-worktree.mjs` | Gives a new worktree an APFS clone of a warm `target/debug` (from a worktree with the same `Cargo.lock` if there is one, else the one whose `godspeed-app` was built last, never one cargo is building in), without what it would rebuild anyway (godspeed's own packages) and without any built program. Its first build then takes about 4 minutes instead of about 20. The `post-checkout` hook runs it during `git worktree add`, which takes up to a minute longer and prints what it copied. Mac only. |
 | `worktree-builds.mjs` | The worktree list and the build folders cargo is using, for the two above. |

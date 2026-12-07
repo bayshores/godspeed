@@ -68,8 +68,8 @@ pub struct OneOff {
 	/// None refuses every permission question.
 	pub approve: Option<Approve>,
 	pub follow_up: Option<FollowUp>,
-	/// Extra built-in agent tools disallowed on this job session.
-	pub disallowed_tools: Vec<String>,
+	/// Built-in agent tools allowed on this job session (empty means MCP-only).
+	pub builtin_tools: Vec<String>,
 }
 
 impl OneOff {
@@ -86,7 +86,7 @@ impl OneOff {
 			on_own_tool: None,
 			approve: None,
 			follow_up: None,
-			disallowed_tools: Vec::new(),
+			builtin_tools: Vec::new(),
 		}
 	}
 }
@@ -121,7 +121,7 @@ pub async fn run_once(runtime: &Runtime, cwd: &Path, job: OneOff) -> Result<Fini
 		tools: job.host.specs(),
 		resume: None,
 		persist: false,
-		disallowed_tools: job.disallowed_tools.clone(),
+		builtin_tools: Some(job.builtin_tools.clone()),
 		use_own_tools: false,
 	};
 	let abort = job.abort.clone();

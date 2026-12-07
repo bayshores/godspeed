@@ -38,15 +38,15 @@ pub(crate) struct TranscriptBuilder {
 	steered: Vec<Json>,
 }
 
-/// pi's usage record: fresh input, cached reads and output; godspeed's agents bill a plan, so
-/// every cost is zero.
+/// pi's usage record: fresh input, cached reads, cache writes and output; godspeed's agents bill
+/// a plan, so every cost is zero.
 pub fn usage_json(usage: Usage) -> Json {
-	let fresh = usage.input.saturating_sub(usage.cached);
+	let fresh = usage.input.saturating_sub(usage.cached).saturating_sub(usage.written);
 	json!({
 		"input": fresh,
 		"output": usage.output,
 		"cacheRead": usage.cached,
-		"cacheWrite": 0,
+		"cacheWrite": usage.written,
 		"totalTokens": usage.input + usage.output,
 		"cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0 },
 	})
@@ -176,6 +176,7 @@ impl TranscriptBuilder {
 		let held = self.usage.get_or_insert_default();
 		held.input += usage.input;
 		held.cached += usage.cached;
+		held.written += usage.written;
 		held.output += usage.output;
 	}
 
@@ -287,7 +288,7 @@ mod tests {
 			b.delta("Two ", emit);
 			b.delta("plus two", emit);
 			b.text_done("Two plus two.".to_owned(), emit);
-			b.usage(Usage { input: 100, cached: 60, output: 10 });
+			b.usage(Usage { input: 100, cached: 60, written: 0, output: 10 });
 			b.tool_call("c1", "quiz", &json!({ "question": "?" }), emit);
 			b.tool_result(json!({ "role": "toolResult", "toolCallId": "c1", "toolName": "quiz", "content": [], "isError": false }), emit);
 			b.delta("More.", emit);
@@ -413,5 +414,23 @@ mod tests {
 		let roles: Vec<&str> = messages.iter().map(|m| m["role"].str_or_empty()).collect();
 		assert_eq!(roles, ["assistant", "toolResult", "toolResult"]);
 		assert_eq!(messages[0]["content"].items().len(), 3);
+	}
+
+	#[test]
+	fn usage_json_records_cache_writes_separate_from_fresh_input_and_builder_sums_them() {
+		let recorded = usage_json(Usage { input: 23_678, cached: 23_614, written: 62, output: 169 });
+		assert_eq!(
+			(recorded["input"].as_f64(), recorded["cacheRead"].as_f64(), recorded["cacheWrite"].as_f64(), recorded["output"].as_f64(), recorded["totalTokens"].as_f64()),
+			(Some(2.0), Some(23_614.0), Some(62.0), Some(169.0), Some(23_847.0))
+		);
+		let (_, messages) = played(|b, emit| {
+			b.start(emit);
+			b.usage(Usage { input: 1_000, cached: 500, written: 400, output: 20 });
+			b.usage(Usage { input: 1_200, cached: 900, written: 250, output: 30 });
+			b.text_done("Ready.".to_owned(), emit);
+			b.finish(&End::Completed, emit);
+		});
+		let u = &messages[0]["usage"];
+		assert_eq!((u["input"].as_f64(), u["cacheRead"].as_f64(), u["cacheWrite"].as_f64(), u["output"].as_f64()), (Some(150.0), Some(1_400.0), Some(650.0), Some(50.0)));
 	}
 }

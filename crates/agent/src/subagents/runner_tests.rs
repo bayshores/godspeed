@@ -120,7 +120,7 @@ fn no_demo() -> Result<DemoRunResult, String> {
 	Err("no browser".to_owned())
 }
 
-const USED: Usage = Usage { input: 900, cached: 700, output: 60 };
+const USED: Usage = Usage { input: 900, cached: 700, written: 0, output: 60 };
 
 #[tokio::test]
 async fn a_demo_job_saves_its_result_usage_and_pending_delivery() {
@@ -131,6 +131,8 @@ async fn a_demo_job_saves_its_result_usage_and_pending_delivery() {
 	let record = run(&host, &id).await;
 	assert_eq!(record["status"], Json::from("done"));
 	assert_eq!(record["activity"], Json::from("finished"));
+	assert!(record["startedAt"].as_str().is_some(), "startedAt recorded when job starts");
+	assert!(record["finishedAt"].as_str().is_some(), "finishedAt recorded when job finishes");
 	assert_eq!(record["result"], json!({ "title": "Dot", "html": "<p/>", "tested": true, "notes": "A dot." }));
 	assert_eq!(record["delivery"], json!({ "kind": "result", "status": "pending" }));
 	assert_eq!(record["usage"]["model"], Json::from("agent:outside-agent"));
@@ -152,6 +154,8 @@ async fn a_failed_demo_records_its_notes_as_the_error() {
 	let record = run(&host, &id).await;
 	assert_eq!(record["status"], Json::from("error"));
 	assert_eq!(record["activity"], Json::from("failed"));
+	assert!(record["startedAt"].as_str().is_some(), "startedAt recorded on failed job");
+	assert!(record["finishedAt"].as_str().is_some(), "finishedAt recorded on failed job");
 	assert_eq!(record["error"], Json::from("FAILED: the builder never wrote a demo. (Nothing could be built.)"));
 	assert_eq!(record["result"]["title"], Json::from("Stepper"));
 }

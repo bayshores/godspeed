@@ -64,6 +64,9 @@ pub struct SessionTurnSpec {
 	pub model: Json,
 	/// Codex folds a steer into the running turn; Claude Code gets it as the next turn.
 	pub folds_steers: bool,
+	/// When set, every permission ask from the agent is refused at once with this message instead
+	/// of waiting for the learner (used for turns woken by a background job).
+	pub refuse_asks: Option<String>,
 }
 
 #[derive(Default)]
@@ -73,6 +76,10 @@ struct State {
 	running: bool,
 	/// A native turn runs on the session now.
 	native: bool,
+	/// The current session accepted at least one `send` during this turn.
+	received: bool,
+	/// Why the turn ended in `End::Failed`, if it did.
+	end_error: Option<String>,
 	/// Steers for the session's next native turn.
 	held: Vec<Json>,
 	/// A question for the learner ended the turn; held steers wait for his answer.
@@ -87,6 +94,7 @@ pub struct SessionTurn {
 	host: Arc<ToolHost>,
 	check_text: TextCheck,
 	folds_steers: bool,
+	refuse_asks: Option<String>,
 	builder: Mutex<TranscriptBuilder>,
 	state: Mutex<State>,
 	listeners: Mutex<Vec<Listener>>,
@@ -134,6 +142,7 @@ impl SessionTurn {
 			host: Arc::new(spec.host),
 			check_text: spec.check_text,
 			folds_steers: spec.folds_steers,
+			refuse_asks: spec.refuse_asks,
 			builder: Mutex::new(TranscriptBuilder::new(spec.model)),
 			state: Mutex::default(),
 			listeners: Mutex::default(),
@@ -164,6 +173,16 @@ impl SessionTurn {
 	/// The session compacted its own history during the turn.
 	pub fn compacted(&self) -> bool {
 		self.state.lock().compacted
+	}
+
+	/// Whether the session this turn ended on accepted its input (`send` succeeded).
+	pub fn received_input(&self) -> bool {
+		self.state.lock().received
+	}
+
+	/// Why the turn ended in `End::Failed`, if it did.
+	pub fn end_error(&self) -> Option<String> {
+		self.state.lock().end_error.clone()
 	}
 
 	pub fn is_running(&self) -> bool {
@@ -285,12 +304,23 @@ impl SessionTurn {
 		self.build(|b, emit| b.start(emit));
 		let mut retried = false;
 		let end = loop {
-			self.state.lock().session = Some(opened.session.clone());
+			{
+				let mut state = self.state.lock();
+				state.session = Some(opened.session.clone());
+				state.received = false;
+				state.end_error = None;
+			}
 			let end = if self.abort.is_aborted() { End::Interrupted } else { self.native_turn(&opened.session, &opened.input).await };
 			let nothing = !wrote_anything(self.builder.lock().messages());
 			if matches!(end, End::Failed(_)) && opened.knew && nothing && !retried && !self.abort.is_aborted() {
 				retried = true;
 				eprintln!("[lesson turn] the lesson's session failed ({end:?}); going on in a new one");
+				// Drop the dead resumed session before retrying so a failed fresh open cannot leak it.
+				{
+					let mut state = self.state.lock();
+					state.session = None;
+					state.received = false;
+				}
 				match (self.open)(Opening::New).await {
 					Ok(fresh) => {
 						opened = fresh;
@@ -314,6 +344,9 @@ impl SessionTurn {
 				}
 			});
 		};
+		if let End::Failed(why) = &end {
+			self.state.lock().end_error = Some(why.clone());
+		}
 		self.deny_waiting();
 		self.build(|b, emit| b.finish(&end, emit));
 		self.state.lock().running = false;
@@ -326,6 +359,7 @@ impl SessionTurn {
 		self.state.lock().native = true;
 		let end = match session.send(input).await {
 			Ok(()) => {
+				self.state.lock().received = true;
 				// Stop may have arrived before the runtime had a turn id to interrupt.
 				if self.abort.is_aborted()
 					&& let Err(err) = session.interrupt().await
@@ -408,11 +442,15 @@ impl SessionTurn {
 				calls.push(Call { block, answer: reply }, alone);
 			}
 			SessionEvent::Approval { ask, reply } => {
-				let id = ids::uuid_hex("approval", 12);
 				if self.abort.is_aborted() {
 					let _ = reply.send(Verdict { allow: false, message: None });
 					return;
 				}
+				if let Some(reason) = &self.refuse_asks {
+					self.refuse_ask(reply, reason);
+					return;
+				}
+				let id = ids::uuid_hex("approval", 12);
 				self.state.lock().approvals.insert(id.clone(), reply);
 				self.tell_desk(DeskEvent::Approval { id, ask: ask_json(&ask) });
 			}
@@ -420,6 +458,22 @@ impl SessionTurn {
 			SessionEvent::Compacted => self.state.lock().compacted = true,
 			SessionEvent::Ended(_) => {}
 		}
+	}
+
+	/// Immediately refuses an ask on a turn that cannot wait for the learner, and steers the
+	/// refusal reason into a runtime that drops denial text on approval responses (Codex).
+	fn refuse_ask(&self, reply: oneshot::Sender<Verdict>, reason: &str) {
+		let _ = reply.send(Verdict { allow: false, message: Some(reason.to_owned()) });
+		if !self.folds_steers {
+			return;
+		}
+		let Some(session) = self.state.lock().session.clone() else { return };
+		let note = reason.to_owned();
+		tasks::detach("lesson turn", async move {
+			if let Err(err) = session.steer(&[Part::Text(note)]).await {
+				eprintln!("[lesson turn] approval refusal steer did not reach the agent: {err}");
+			}
+		});
 	}
 
 	/// A call's result: recorded, shown, and answered to the agent.

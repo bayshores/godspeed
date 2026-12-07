@@ -98,7 +98,7 @@ pub(super) fn host() -> Arc<Host> {
 }
 
 /// What one model call costs in these tests.
-pub(super) const USED: Usage = Usage { input: 1000, cached: 600, output: 80 };
+pub(super) const USED: Usage = Usage { input: 1000, cached: 600, written: 0, output: 80 };
 
 /// One model call that submits `findings`.
 pub(super) fn submit(findings: Json) -> Vec<FakeStep> {
@@ -323,8 +323,6 @@ async fn extractor_disallows_builtin_shell_and_file_tools() {
 	agent.push(submit(merging("Merging")));
 	assert_eq!(extraction.import_notes(notes_input("src_lockout")).await.unwrap(), json!({ "nodes": 1, "chains": 0 }));
 	let open = agent.sent().into_iter().find(|m| m["type"].as_str() == Some("open")).expect("open message");
-	let blocked: Vec<&str> = open["disallowedTools"].items().iter().filter_map(|v| v.as_str()).collect();
-	for tool_name in ["Bash", "Edit", "Write", "Read", "Glob", "Grep", "WebFetch", "WebSearch"] {
-		assert!(blocked.contains(&tool_name), "extractor must disallow {tool_name}, got {blocked:?}");
-	}
+	assert_eq!(open["builtinTools"], json!([]), "extractor allows no built-in shell or file tools");
+	assert!(open.get("disallowedTools").is_none(), "block-list is replaced by builtinTools allow-list");
 }

@@ -52,6 +52,7 @@ fn agent(_app: &App) -> Arc<SessionTurn> {
 		check_text: Box::new(str::to_owned),
 		model: Json::Null,
 		folds_steers: false,
+		refuse_asks: None,
 	})
 }
 
@@ -213,6 +214,8 @@ async fn an_idle_chat_gets_one_wake_turn_carrying_every_marker() {
 	assert_eq!(ids, ["steer_job_a", "steer_job_b"]);
 	assert!(queued(&app, None).is_empty());
 	assert_eq!((delivery_status(&app, "job_a"), delivery_status(&app, "job_b")), ("delivered".into(), "delivered".into()));
+	assert!(app.stores.jobs.get_job("job_a").unwrap()["deliveredAt"].as_str().is_some(), "deliveredAt recorded on delivery");
+	assert!(app.stores.jobs.get_job("job_b").unwrap()["deliveredAt"].as_str().is_some(), "deliveredAt recorded on delivery");
 }
 
 #[tokio::test]
@@ -275,6 +278,7 @@ async fn aborting_a_running_job_queues_its_notice() {
 	write_chat(&app, CHAT, Vec::new());
 	write_job(&app, "job_a", json!({}));
 	assert_eq!(abort_job(&app, "job_a").unwrap(), Ok(()));
+	assert!(app.stores.jobs.get_job("job_a").unwrap()["finishedAt"].as_str().is_some(), "finishedAt recorded on abort");
 	let wake = app.jobs.wake.lock();
 	let entry = &wake.queue(CHAT)[0];
 	assert_eq!((steer_id(&entry.steer), entry.steer["customType"].as_str()), ("steer_job_a", Some("subagent-abort")));

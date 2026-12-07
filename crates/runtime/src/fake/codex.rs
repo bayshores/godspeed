@@ -242,7 +242,7 @@ impl Player {
 					return self.wait(thread, Waiting::Approval { request, item, command });
 				}
 				FakeStep::Usage(usage) => {
-					let last = json!({ "inputTokens": usage.input, "cachedInputTokens": usage.cached, "outputTokens": usage.output });
+					let last = json!({ "inputTokens": usage.input, "cachedInputTokens": usage.cached, "cacheWriteInputTokens": usage.written, "outputTokens": usage.output });
 					self.note("thread/tokenUsage/updated", json!({ "threadId": thread, "turnId": turn, "tokenUsage": { "last": last } })).await?;
 				}
 				FakeStep::Silence => return Ok(()),

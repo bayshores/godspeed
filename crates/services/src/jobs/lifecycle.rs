@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use gs_agent::subagents::aborts::{fire_job_abort, is_job_live};
-use gs_base::clock;
+use gs_base::{clock, time};
 use gs_core::session::jobs::{build_abort_steer, build_subagent_steer, is_subagent_failure, steer_delivered};
 use gs_json::{Json, json};
 
@@ -47,7 +47,7 @@ pub fn abort_job(app: &Arc<App>, job_id: &str) -> Result<Result<(), AbortRefusal
 	// The job may have finished since the check above: then its result stands and nothing is aborted.
 	let aborted = app.stores.jobs.update_job_if(
 		job_id,
-		&json!({ "status": "error", "error": "Aborted by learner", "activity": "aborted", "delivery": { "kind": "abort", "status": "pending" } }),
+		&json!({ "status": "error", "error": "Aborted by learner", "activity": "aborted", "finishedAt": time::iso_now(), "delivery": { "kind": "abort", "status": "pending" } }),
 		|now| now["status"].as_str() == Some("running") && !now["result"].truthy(),
 	)?;
 	if aborted.is_none() {
@@ -76,7 +76,7 @@ pub(super) fn finalize_job(app: &App, job_id: &str) {
 	if let Some(obj) = delivery.as_obj_mut() {
 		obj.insert("status", "delivered");
 	}
-	if let Err(error) = app.stores.jobs.update_job(job_id, &json!({ "delivery": delivery })) {
+	if let Err(error) = app.stores.jobs.update_job(job_id, &json!({ "delivery": delivery, "deliveredAt": time::iso_now() })) {
 		eprintln!("[job {job_id}] delivery acknowledgement failed: {error}");
 	}
 }
@@ -88,9 +88,11 @@ fn normalize_legacy_result(app: &App, job: Json) -> Result<Json, String> {
 		return Ok(job);
 	}
 	let failed = is_subagent_failure(job["kind"].str_or_empty(), &job["result"]);
+	let finished_at = job["finishedAt"].as_str().map(str::to_owned).unwrap_or_else(time::iso_now);
 	let patch = json!({
 		"status": if failed { "error" } else { "done" },
 		"activity": if failed { "failed" } else { "finished" },
+		"finishedAt": finished_at,
 		"delivery": { "kind": "result", "status": "pending" },
 	});
 	let id = job["id"].str_or_empty().to_owned();

@@ -3683,6 +3683,94 @@
 				]
 			},
 			{
+				"name": "two_compactions",
+				"messages": [
+					{
+						"id": "u0",
+						"role": "user",
+						"content": "old one",
+						"timestamp": 3
+					},
+					{
+						"id": "u1",
+						"role": "user",
+						"content": "kept one",
+						"timestamp": 3
+					},
+					{
+						"id": "c1",
+						"role": "custom",
+						"customType": "compaction",
+						"content": "[Summary] older summary",
+						"display": true,
+						"details": {
+							"firstKeptMessageId": "u1"
+						},
+						"timestamp": 4
+					},
+					{
+						"id": "u2",
+						"role": "user",
+						"content": "kept two",
+						"timestamp": 5
+					},
+					{
+						"id": "c2",
+						"role": "custom",
+						"customType": "compaction",
+						"content": "[Summary] active summary",
+						"display": true,
+						"details": {
+							"firstKeptMessageId": "u1"
+						},
+						"timestamp": 6
+					}
+				],
+				"active": null,
+				"dangling": null,
+				"hasProbeDone": false,
+				"pendingDismissal": null,
+				"retry": [
+					"u0",
+					"u1",
+					"c1",
+					"u2",
+					"c2"
+				],
+				"phases": [
+					"probe",
+					"plan",
+					"teach"
+				],
+				"failed": [],
+				"sideTurn": false,
+				"held": [],
+				"concludeInputs": [],
+				"missingConclude": null,
+				"llm": [
+					{
+						"role": "user",
+						"content": [
+							{
+								"type": "text",
+								"text": "[Summary] active summary"
+							}
+						],
+						"timestamp": 6
+					},
+					{
+						"role": "user",
+						"content": "kept one",
+						"timestamp": 3
+					},
+					{
+						"role": "user",
+						"content": "kept two",
+						"timestamp": 5
+					}
+				]
+			},
+			{
 				"name": "compaction_names_missing_id",
 				"messages": [
 					{

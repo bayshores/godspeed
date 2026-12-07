@@ -8,6 +8,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use gs_base::events::EventKind;
@@ -39,7 +40,7 @@ use super::dismissal_park::{apply_parked_dismissal, log_parked_dismissal};
 use super::homework::due_today_line_for;
 use super::lesson_problems::problems_view;
 use super::job_host::run_job;
-use super::lesson_session::{SessionPlan, SessionPlanFacts, opener, settle_session};
+use super::lesson_session::{SessionPlan, SessionPlanFacts, opener, settle_turn_session};
 use super::lesson_setup::{LessonTurn, draws_figures, every_turn_rules_for, lesson_setup};
 use super::reply_nudges::{add_notes, reply_notes, take_notes};
 use super::review::askable;
@@ -69,6 +70,8 @@ pub const REVIEW_NOT_OPEN: &str = "That question from earlier is not open";
 const TALK_REPLACED: &str = "Talk was replaced by the Ask page's chats";
 /// What a talk chat answers an input that is not a message or Try again.
 const TALK_TAKES_TEXT: &str = "A talk chat takes a message or Try again";
+/// Refusal returned immediately when a job-woken turn asks the learner for permission.
+const JOB_ASK_REFUSAL: &str = "The learner did not start this turn; say in your reply what you want to run.";
 
 type ReplyFuture = Pin<Box<dyn Future<Output = ChatReply> + Send>>;
 
@@ -151,11 +154,12 @@ async fn run(app: &Arc<App>, chat_id: &str, input: TurnInput) -> ChatReply {
 	}
 }
 
-/// The input as it landed: the record it was read from, its appends and the saved list.
+/// The input as it landed: the record it was read from, its appends, the saved list, and why it ran.
 struct Accepted {
 	record: Json,
 	appends: Vec<Json>,
 	merged: Vec<Json>,
+	cause: TurnCause,
 }
 
 /// Turns the input into record appends and writes them ahead of the turn, under the chat's lock.
@@ -227,7 +231,8 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 		eprintln!("[chat {chat_id}] turn already in flight — request rejected");
 		return Err(ChatReply::error(409, "A turn is already running for this session"));
 	}
-	turn_work::begin(app, chat_id, if ChatKind::of(&record) == ChatKind::Talk { TurnCause::Talk } else { turn_cause(input, &messages) });
+	let cause = if ChatKind::of(&record) == ChatKind::Talk { TurnCause::Talk } else { turn_cause(input, &messages) };
+	turn_work::begin(app, chat_id, cause);
 	if let Err(err) = app.stores.chats.save_messages(chat_id, &merged) {
 		eprintln!("[chat {chat_id}] write-ahead persist failed: {err}");
 		// The begun turn is announced and settled, as Node's begin and end did.
@@ -240,7 +245,7 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 		record_answer(app, &record, answer);
 	}
 	note_steers_durable(app, chat_id, &merged);
-	Ok(Accepted { record, appends, merged })
+	Ok(Accepted { record, appends, merged, cause })
 }
 
 /// Each finished text has its source marks checked. A lesson notes what the text lost for its
@@ -259,7 +264,7 @@ fn cites_check(app: &Arc<App>, chat_id: &str, noted: bool) -> TextCheck {
 
 /// Builds the turn on the chat's agent session and starts it as a background object.
 fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json, accepted: Accepted) -> Result<(), String> {
-	let Accepted { record, appends, merged } = accepted;
+	let Accepted { record, appends, merged, cause } = accepted;
 	let kind = ChatKind::of(&record);
 	let talk = kind == ChatKind::Talk;
 	let study = kind == ChatKind::Study;
@@ -298,30 +303,18 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		use_own_tools: agent_use_own_tools(app),
 	};
 	let facts = plan.facts();
-	let turn = SessionTurn::new(SessionTurnSpec { open: opener(app, plan), host: setup.host, check_text: cites_check(app, chat_id, !talk), model, folds_steers: agent == FolderAgent::Codex });
+	let turn = SessionTurn::new(SessionTurnSpec {
+		open: opener(app, plan),
+		host: setup.host,
+		check_text: cites_check(app, chat_id, !talk),
+		model,
+		folds_steers: agent == FolderAgent::Codex,
+		refuse_asks: (cause == TurnCause::Job).then(|| JOB_ASK_REFUSAL.to_owned()),
+	});
 
 	turn.subscribe(turn_work::listener(app, chat_id, record["spaceId"].as_str(), if talk { talk_call } else { lesson_call }));
 	turn.on_desk(turn_work::desk_listener(app, chat_id));
-
-	// One collector per turn, fed by the finished assistant messages; a reply's words are
-	// checked for the notes before the next one.
-	let steps: Arc<Mutex<Vec<Json>>> = Arc::default();
-	let sink = steps.clone();
-	let (notes_app, notes_chat) = (Arc::downgrade(app), chat_id.to_owned());
-	turn.subscribe(Arc::new(move |event: &AgentEvent| {
-		let AgentEvent::MessageEnd(message) = event else { return };
-		if !Role::Assistant.is(message) {
-			return;
-		}
-		if message.get("usage").is_some() && message["stopReason"].as_str() != Some("aborted") {
-			sink.lock().push(CallUsage::from_model_usage(&message["usage"]).to_json());
-		}
-		let text: String = message["content"].items().iter().filter(|b| b["type"].as_str() == Some("text")).map(|b| b["text"].str_or_empty()).collect();
-		// The prose checks are a Study lesson's.
-		if let Some(app) = notes_app.upgrade().filter(|_| study && !text.trim().is_empty()) {
-			add_notes(&app, &notes_chat, reply_notes(&app, &notes_chat, message, &text));
-		}
-	}));
+	let steps = collect_usage_and_notes(app, chat_id, study, &turn);
 
 	// Registered before the turn starts, so markers pending for the chat ride its first call. A
 	// side turn around a held open question can also take job results while keeping the question open.
@@ -331,7 +324,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		register_live_agent(app, chat_id, &turn, allow_deferred, wake_ids.as_ref())?;
 	}
 
-	let settle = Settle { app: Arc::downgrade(app), chat_id: chat_id.to_owned(), turn: Arc::downgrade(&turn), session: Arc::new(facts) };
+	let settle = Settle { app: Arc::downgrade(app), chat_id: chat_id.to_owned(), turn: Arc::downgrade(&turn), session: Arc::new(facts), session_settled: Arc::new(AtomicBool::new(false)) };
 	let failure = settle.clone();
 	let finish = settle.clone();
 	let kind = record["kind"].as_str().map(str::to_owned);
@@ -370,6 +363,28 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 	Ok(())
 }
 
+/// Collects finished assistant step usage and queues Study reply notes for the next turn.
+fn collect_usage_and_notes(app: &Arc<App>, chat_id: &str, study: bool, turn: &SessionTurn) -> Arc<Mutex<Vec<Json>>> {
+	let steps: Arc<Mutex<Vec<Json>>> = Arc::default();
+	let sink = steps.clone();
+	let (notes_app, notes_chat) = (Arc::downgrade(app), chat_id.to_owned());
+	turn.subscribe(Arc::new(move |event: &AgentEvent| {
+		let AgentEvent::MessageEnd(message) = event else { return };
+		if !Role::Assistant.is(message) {
+			return;
+		}
+		if message.get("usage").is_some() && message["stopReason"].as_str() != Some("aborted") {
+			sink.lock().push(CallUsage::from_model_usage(&message["usage"]).to_json());
+		}
+		let text: String = message["content"].items().iter().filter(|b| b["type"].as_str() == Some("text")).map(|b| b["text"].str_or_empty()).collect();
+		// The prose checks are a Study lesson's.
+		if let Some(app) = notes_app.upgrade().filter(|_| study && !text.trim().is_empty()) {
+			add_notes(&app, &notes_chat, reply_notes(&app, &notes_chat, message, &text));
+		}
+	}));
+	steps
+}
+
 /// What views see when settlement failed.
 fn settlement_error_text(err: &SettleError) -> String {
 	match err {
@@ -391,6 +406,7 @@ struct Settle {
 	chat_id: String,
 	turn: Weak<SessionTurn>,
 	session: Arc<SessionPlanFacts>,
+	session_settled: Arc<AtomicBool>,
 }
 
 impl Settle {
@@ -401,9 +417,10 @@ impl Settle {
 		let chat_id = self.chat_id.as_str();
 		let stamped = persist_turn(app, chat_id, 0, turn_messages)?;
 		let turn = self.turn.upgrade();
-		// The session saw the turn's own messages, up to its last.
+		// The session saw the turn's own messages, up to its last, only when it accepted input.
 		let seen = stamped.last().and_then(|m| m["id"].as_str());
-		settle_session(app, chat_id, &self.session, turn.as_ref().and_then(|t| t.native_id()), seen, turn.as_ref().is_some_and(|t| t.compacted()));
+		settle_turn_session(app, chat_id, &self.session, turn.as_deref(), seen, None);
+		self.session_settled.store(true, Ordering::SeqCst);
 		let durable = app.stores.chats.get_chat(chat_id).and_then(|r| r["messages"].as_arr().cloned());
 		note_steers_durable(app, chat_id, durable.as_deref().unwrap_or(&stamped));
 		// The provenance message is the turn's first new assistant message.
@@ -436,15 +453,18 @@ impl Settle {
 		let chat_id = self.chat_id.as_str();
 		log_parked_dismissal(&app, chat_id);
 		remember_turn_failure(&app, chat_id, reported.map_or_else(|| settlement_error_text(err), str::to_owned).as_str());
-		settle_session(&app, chat_id, &self.session, None, None, false);
+		// The save may have landed before later bookkeeping failed: reconcile against what is on disk.
+		let persisted = app.stores.chats.get_chat(chat_id).and_then(|r| r["messages"].as_arr().cloned()).unwrap_or_default();
+		let turn = self.turn.upgrade();
+		if !self.session_settled.swap(true, Ordering::SeqCst) {
+			let seen = self.session.last_sent.as_deref().filter(|id| persisted.iter().any(|m| m["id"].as_str() == Some(*id)));
+			settle_turn_session(&app, chat_id, &self.session, turn.as_deref(), seen, reported);
+		}
 		end_turn(&app, chat_id);
 		log_parked_dismissal(&app, chat_id);
 		unregister_turn(&app, chat_id);
 		unregister_live_agent(&app, chat_id);
-		// The save may have landed before later bookkeeping failed: reconcile against what is on disk.
-		let persisted = app.stores.chats.get_chat(chat_id).and_then(|r| r["messages"].as_arr().cloned()).unwrap_or_default();
 		reconcile_user_steers(&app, chat_id, &persisted);
-		let turn = self.turn.upgrade();
 		settle_steers(&app, chat_id, &persisted, true, turn.as_ref());
 	}
 }
@@ -680,5 +700,244 @@ mod tests {
 		drop(held);
 		assert!(request.await.unwrap().ok());
 		assert!(attach.await.unwrap());
+	}
+
+	#[tokio::test(flavor = "multi_thread")]
+	async fn a_job_woken_turn_refuses_asks_while_learner_turns_and_probe_handoffs_wait() {
+		use gs_runtime::fake::{FakeAgent, FakeStep};
+
+		use crate::app::agent_folder::set_folder_agent;
+		use crate::app::agents::use_runtime;
+		use crate::turns::turn_runs::answer_approval;
+
+		let root = scratch_dir("chat-job-refuses-asks");
+		let app = test_app(&root);
+
+		// 1. Job-woken turn on an already-taught lesson: Ask::Tool is refused immediately without hanging.
+		let job_agent = FakeAgent::new(vec![vec![
+			FakeStep::Approval { tool: "Bash".into(), input: json!({ "command": "ls" }) },
+			FakeStep::Text("Would you like me to run ls?".into()),
+		]]);
+		let rt = job_agent.runtime();
+		set_folder_agent(&app, rt.agent()).unwrap();
+		use_runtime(&app, rt);
+		let chat_id = lesson(&app);
+		app.stores.chats.save_messages(
+			&chat_id,
+			&[
+				json!({ "id": "u1", "role": "user", "content": "Pointers", "timestamp": 1 }),
+				json!({ "id": "a1", "role": "assistant", "content": [{ "type": "text", "text": "Sure." }], "stopReason": "stop", "timestamp": 2 }),
+			],
+		)
+		.unwrap();
+		let steer = json!({ "id": "steer_job_1", "role": "custom", "customType": "subagent-steer", "content": "PDF brief ready.", "timestamp": 3 });
+		assert!(handle_chat_input(&app, &chat_id, TurnInput::Steers(vec![steer])).await.ok());
+		for _ in 0..100 {
+			if !is_turn_running(&app, &chat_id) {
+				break;
+			}
+			clock::sleep(30).await;
+		}
+		assert!(!is_turn_running(&app, &chat_id), "job-woken turn finished without waiting for approval");
+		let approvals: Vec<Json> = job_agent.sent().into_iter().filter(|m| m["type"].as_str() == Some("approval")).collect();
+		assert_eq!(approvals.len(), 1);
+		assert_eq!(approvals[0]["allow"], json!(false));
+		assert_eq!(approvals[0]["message"], json!(JOB_ASK_REFUSAL));
+
+		// 2. Learner steer and probe-handoff turns STILL wait for approval instead of refusing.
+		for (label, existing, input) in [
+			(
+				"learner steer",
+				vec![
+					json!({ "id": "u1", "role": "user", "content": "Pointers", "timestamp": 1 }),
+					json!({ "id": "a1", "role": "assistant", "content": [{ "type": "text", "text": "Sure." }], "stopReason": "stop", "timestamp": 2 }),
+				],
+				TurnInput::Steers(vec![json!({ "id": "s1", "role": "user", "content": "Run the test", "timestamp": 3 })]),
+			),
+			(
+				"probe-handoff",
+				Vec::new(),
+				TurnInput::Steers(vec![json!({ "id": "h1", "role": "custom", "customType": "probe-handoff", "content": "Start lesson", "timestamp": 1 })]),
+			),
+		] {
+			let agent = FakeAgent::new(vec![vec![
+				FakeStep::Approval { tool: "Bash".into(), input: json!({ "command": "ls" }) },
+				FakeStep::Text("Ran it.".into()),
+			]]);
+			use_runtime(&app, agent.runtime());
+			let id = lesson(&app);
+			app.stores.chats.save_messages(&id, &existing).unwrap();
+			assert!(handle_chat_input(&app, &id, input).await.ok(), "{label}");
+			let mut approval_id = None;
+			for _ in 0..100 {
+				if let Some(work) = turn_work::lesson_work(&app, &id)
+					&& let Some(found) = work["approvals"].items().first().and_then(|a| a["id"].as_str()).map(str::to_owned)
+				{
+					approval_id = Some(found);
+					break;
+				}
+				clock::sleep(30).await;
+			}
+			let approval_id = approval_id.unwrap_or_else(|| panic!("{label} turn must wait for approval"));
+			assert!(answer_approval(&app, &id, &approval_id, true, None, None), "{label}");
+			for _ in 0..100 {
+				if !is_turn_running(&app, &id) {
+					break;
+				}
+				clock::sleep(30).await;
+			}
+			assert!(!is_turn_running(&app, &id), "{label} finished after approval");
+		}
+	}
+
+	#[tokio::test(flavor = "multi_thread")]
+	async fn failed_settlement_saves_healthy_session_at_last_sent_and_rejects_broken_or_unsent_sessions() {
+		use gs_engine::turn::session_turn::Opened;
+		use gs_engine::turn::tool_host::ToolHost;
+		use gs_runtime::Part;
+		use gs_runtime::fake::{FakeAgent, FakeStep};
+
+		let root = scratch_dir("chat-failed-settle-session");
+		let app = test_app(&root);
+
+		let make_turn = |steps: Vec<FakeStep>, send_ok: bool| async move {
+			let agent = FakeAgent::new(vec![steps]);
+			let runtime = Arc::new(agent.runtime());
+			let turn = SessionTurn::new(SessionTurnSpec {
+				open: Box::new(move |_| {
+					let runtime = runtime.clone();
+					Box::pin(async move {
+						let spec = gs_runtime::SessionSpec {
+							cwd: std::env::temp_dir(),
+							read_dirs: Vec::new(),
+							model: None,
+							effort: None,
+							instructions: String::new(),
+							tools: Vec::new(),
+							resume: None,
+							persist: true,
+							builtin_tools: None,
+							use_own_tools: false,
+						};
+						let session = Arc::new(runtime.open(spec).await?);
+						Ok(Opened { session, input: vec![Part::Text("hi".into())], knew: false })
+					})
+				}),
+				host: ToolHost::new(Vec::new(), Default::default()),
+				check_text: Box::new(str::to_owned),
+				model: agent_model(),
+				folds_steers: false,
+				refuse_asks: None,
+			});
+			if send_ok {
+				turn.run().await.unwrap();
+			}
+			turn
+		};
+
+		// 1. Healthy newly opened session that received input, then persistence failed: saved at last_sent!
+		let chat_ok = lesson(&app);
+		app.stores.chats.save_messages(&chat_ok, &[json!({ "id": "m_user_1", "role": "user", "content": "Hello", "timestamp": 1 })]).unwrap();
+		let turn_ok = make_turn(vec![FakeStep::Text("Hi.".into())], true).await;
+		let expected_id = turn_ok.native_id().unwrap();
+		let settle_ok = Settle {
+			app: Arc::downgrade(&app),
+			chat_id: chat_ok.clone(),
+			turn: Arc::downgrade(&turn_ok),
+			session: Arc::new(SessionPlanFacts { agent: "claude", hash: "hash1".into(), last_sent: Some("m_user_1".into()) }),
+			session_settled: Arc::new(AtomicBool::new(false)),
+		};
+		settle_ok.failed(&SettleError::NotSaved, None);
+		let stored = app.stores.chats.get_chat(&chat_ok).unwrap()["agentSession"].clone();
+		assert_eq!(stored, json!({ "agent": "claude", "id": expected_id, "promptHash": "hash1", "seen": "m_user_1" }));
+
+		// 2. Session-level failures (prompt too long / resume error) MUST NOT store a poisoned session.
+		for err in ["Prompt is too long", "No conversation found with session ID: bad"] {
+			let chat_bad = lesson(&app);
+			app.stores.chats.save_messages(&chat_bad, &[json!({ "id": "m_u", "role": "user", "content": "Hello", "timestamp": 1 })]).unwrap();
+			let turn_bad = make_turn(vec![FakeStep::Fail(err.into())], true).await;
+			let settle_bad = Settle {
+				app: Arc::downgrade(&app),
+				chat_id: chat_bad.clone(),
+				turn: Arc::downgrade(&turn_bad),
+				session: Arc::new(SessionPlanFacts { agent: "claude", hash: "hash2".into(), last_sent: Some("m_u".into()) }),
+				session_settled: Arc::new(AtomicBool::new(false)),
+			};
+			settle_bad.failed(&SettleError::NotSaved, Some(err));
+			assert!(app.stores.chats.get_chat(&chat_bad).unwrap()["agentSession"].is_null(), "must not store broken session for: {err}");
+		}
+
+		// 3. A turn that never sent input (`received_input() == false`) must NOT store a session or advance seen.
+		let chat_unsent = lesson(&app);
+		app.stores.chats.save_messages(&chat_unsent, &[json!({ "id": "m_u", "role": "user", "content": "Hello", "timestamp": 1 })]).unwrap();
+		let turn_unsent = make_turn(vec![], false).await;
+		let settle_unsent = Settle {
+			app: Arc::downgrade(&app),
+			chat_id: chat_unsent.clone(),
+			turn: Arc::downgrade(&turn_unsent),
+			session: Arc::new(SessionPlanFacts { agent: "claude", hash: "hash3".into(), last_sent: Some("m_u".into()) }),
+			session_settled: Arc::new(AtomicBool::new(false)),
+		};
+		settle_unsent.failed(&SettleError::NotSaved, None);
+		assert!(app.stores.chats.get_chat(&chat_unsent).unwrap()["agentSession"].is_null());
+
+		// 4. If Settle::finished already stored a newer seen, Settle::failed does not roll seen backwards.
+		let chat_newer = lesson(&app);
+		app.stores.chats.save_messages(&chat_newer, &[
+			json!({ "id": "m_u1", "role": "user", "content": "Hello", "timestamp": 1 }),
+			json!({ "id": "m_a1", "role": "assistant", "content": [{ "type": "text", "text": "Hi." }], "timestamp": 2 }),
+		]).unwrap();
+		let saved_session = json!({ "agent": "claude", "id": expected_id, "promptHash": "hash1", "seen": "m_a1" });
+		app.stores.chats.set_agent_session(&chat_newer, &saved_session).unwrap();
+		let settle_already = Settle {
+			app: Arc::downgrade(&app),
+			chat_id: chat_newer.clone(),
+			turn: Arc::downgrade(&turn_ok),
+			session: Arc::new(SessionPlanFacts { agent: "claude", hash: "hash1".into(), last_sent: Some("m_u1".into()) }),
+			session_settled: Arc::new(AtomicBool::new(true)),
+		};
+		settle_already.failed(&SettleError::Other("usage write failed".into()), None);
+		assert_eq!(app.stores.chats.get_chat(&chat_newer).unwrap()["agentSession"], saved_session);
+	}
+
+	#[tokio::test(flavor = "multi_thread")]
+	async fn session_failure_without_native_id_clears_poisoned_session_and_evicts_cache() {
+		use gs_engine::turn::session_turn::{Opened, SessionTurn, SessionTurnSpec};
+		use gs_engine::turn::tool_host::ToolHost;
+		use gs_runtime::Part;
+		use gs_runtime::fake::{FakeAgent, FakeStep};
+
+		let root = scratch_dir("chat-settle-poison");
+		let app = test_app(&root);
+		let chat_poison = lesson(&app);
+		app.stores.chats.save_messages(&chat_poison, &[json!({ "id": "m_p", "role": "user", "content": "Hello", "timestamp": 1 })]).unwrap();
+		app.stores.chats.set_agent_session(&chat_poison, &json!({ "agent": "claude", "id": "sess-poison", "promptHash": "hash1", "seen": "m_p" })).unwrap();
+		let seed_agent = FakeAgent::new(vec![vec![FakeStep::Text("seed".into())]]);
+		agents::use_runtime(&app, seed_agent.runtime());
+		let _ = handle_chat_input(&app, &chat_poison, text("seed")).await;
+		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+		while is_turn_running(&app, &chat_poison) && std::time::Instant::now() < deadline {
+			clock::sleep(10).await;
+		}
+		assert!(app.turns.sessions.lock().contains_key(&chat_poison), "seeded session is cached in memory");
+		let turn_open_failed = SessionTurn::new(SessionTurnSpec {
+			open: Box::new(|_| Box::pin(async { Ok(Opened { session: Arc::new(FakeAgent::new(vec![]).runtime().open(gs_runtime::SessionSpec { cwd: std::env::temp_dir(), read_dirs: Vec::new(), model: None, effort: None, instructions: String::new(), tools: Vec::new(), resume: None, persist: true, builtin_tools: None, use_own_tools: false }).await?), input: vec![Part::Text("hi".into())], knew: false }) })),
+			host: ToolHost::new(Vec::new(), Default::default()),
+			check_text: Box::new(str::to_owned),
+			model: agent_model(),
+			folds_steers: false,
+			refuse_asks: None,
+		});
+		assert_eq!(turn_open_failed.native_id(), None);
+		let settle_poison = Settle {
+			app: Arc::downgrade(&app),
+			chat_id: chat_poison.clone(),
+			turn: Arc::downgrade(&turn_open_failed),
+			session: Arc::new(SessionPlanFacts { agent: "claude", hash: "hash1".into(), last_sent: Some("m_p".into()) }),
+			session_settled: Arc::new(AtomicBool::new(false)),
+		};
+		settle_poison.failed(&SettleError::Other("open failed".into()), Some("No conversation found with session ID: sess-poison"));
+		assert!(app.stores.chats.get_chat(&chat_poison).unwrap()["agentSession"].is_null(), "poisoned agentSession is cleared even when native_id is None");
+		assert!(!app.turns.sessions.lock().contains_key(&chat_poison), "dead subprocess is evicted immediately instead of waiting 10 idle minutes");
 	}
 }

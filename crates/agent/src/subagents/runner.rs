@@ -16,6 +16,7 @@ use futures_util::future::BoxFuture;
 use gs_base::fsx::make_temp_dir;
 use gs_base::re::Re;
 use gs_base::text::{slice16, trim};
+use gs_base::time;
 use gs_core::messages::role::Role;
 use gs_core::session::jobs::{JobKind, accumulate_job_usage, build_subagent_steer, is_subagent_failure, notes_or, pi_usage_to_step};
 use gs_engine::turn::abort::Abort;
@@ -144,9 +145,10 @@ impl JobRunner {
 				Some(other) => gs_json::stringify(other),
 			};
 			eprintln!("[job {job_id}] unknown kind: {shown}");
-			self.update(&job_id, json!({ "status": "error", "error": format!("unknown kind {shown}"), "activity": "failed" }));
+			self.update(&job_id, json!({ "status": "error", "error": format!("unknown kind {shown}"), "activity": "failed", "finishedAt": time::iso_now() }));
 			return;
 		};
+		self.update(&job_id, json!({ "startedAt": time::iso_now() }));
 		let ctx = self.loop_context(&job_id);
 		match kind {
 			JobKind::Research => self.run_research_job(&job_id, input, &ctx).await,
@@ -195,6 +197,7 @@ impl JobRunner {
 			"result": result,
 			"status": if failed { "error" } else { "done" },
 			"activity": if failed { "failed" } else { "finished" },
+			"finishedAt": time::iso_now(),
 			"delivery": { "kind": "result", "status": "pending" },
 		});
 		// An abort that lands after the check above owns the record and its steer.
@@ -220,7 +223,7 @@ impl JobRunner {
 		let job = self.jobs().get_job(job_id).filter(|j| j["status"] == Json::from("running"))?;
 		let chat_id = job["chatId"].str_or_empty();
 		if self.host.chat_store().get_chat(chat_id).is_none() {
-			self.update(job_id, json!({ "status": "error", "error": format!("Chat not found: {chat_id}"), "activity": "failed" }));
+			self.update(job_id, json!({ "status": "error", "error": format!("Chat not found: {chat_id}"), "activity": "failed", "finishedAt": time::iso_now() }));
 			return None;
 		}
 		Some(job)

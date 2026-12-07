@@ -156,7 +156,7 @@ mod tests {
 	use super::*;
 	use crate::subagents::test_support::{says, stand_in, tool};
 
-	const USED: Usage = Usage { input: 50, cached: 10, output: 5 };
+	const USED: Usage = Usage { input: 50, cached: 10, written: 0, output: 5 };
 
 	fn options(max_calls: usize) -> SubmitAgentOptions {
 		let mut opts = SubmitAgentOptions::new(

@@ -10,7 +10,7 @@ use gs_json::{Json, json, stringify};
 use super::flat::render_message;
 use super::side_questions::{SIDE_PENDING_TEXT, side_answer_lead, side_held_questions};
 use super::to_llm::INTERRUPTED_TEXT;
-use crate::messages::compaction_marks::{active_compaction_of, kept_index_for};
+use crate::messages::compaction_marks::{active_compaction_of, is_spent_summary, kept_index_for};
 use crate::messages::lesson_markers::is_ui_only;
 use crate::messages::role::Role;
 use crate::messages::tool_calls;
@@ -41,13 +41,14 @@ fn content_parts(content: &Json) -> Vec<Json> {
 pub fn turn_input(messages: &[Json], seen: Option<&str>) -> Vec<Json> {
 	let seen_at = seen.and_then(|id| messages.iter().position(|m| m["id"].as_str() == Some(id)));
 	let mut out = Vec::new();
-	let mut summary_id: Option<&Json> = None;
+	let active = active_compaction_of(messages);
+	let mut summary_first = false;
 	let from = match seen_at {
 		Some(at) => at + 1,
-		None => match active_compaction_of(messages).and_then(|marker| kept_index_for(messages, marker).filter(|&kept| kept > 0).map(|kept| (marker, kept))) {
+		None => match active.and_then(|marker| kept_index_for(messages, marker).filter(|&kept| kept > 0).map(|kept| (marker, kept))) {
 			Some((marker, kept)) => {
 				out.push(text_part(js_string(marker.get("content"))));
-				summary_id = marker.get("id");
+				summary_first = true;
 				kept
 			}
 			None => 0,
@@ -63,7 +64,10 @@ pub fn turn_input(messages: &[Json], seen: Option<&str>) -> Vec<Json> {
 			Some(Role::System) => {}
 			Some(Role::User) => out.extend(content_parts(&m["content"])),
 			Some(Role::Custom) => {
-				if is_ui_only(m["customType"].as_str()) || (summary_id.is_some() && m.get("id") == summary_id) {
+				let custom_type = m["customType"].as_str();
+				// An active session already holds its own history, so a compaction marker past `seen`
+				// never goes as raw text; a new session sends only the active summary.
+				if is_ui_only(custom_type) || (seen_at.is_some() && custom_type == Some("compaction")) || is_spent_summary(m, active, summary_first) {
 					continue;
 				}
 				out.push(text_part(m["content"].clone()));
@@ -120,6 +124,48 @@ mod tests {
 	fn a_seen_id_not_in_the_record_starts_over() {
 		let messages = vec![json!({ "id": "u1", "role": "user", "content": "hi" })];
 		assert_eq!(turn_input(&messages, Some("gone")), vec![text_part("hi")]);
+	}
+
+	#[test]
+	fn a_new_session_reads_the_active_summary_and_no_earlier_one() {
+		let marker = |id: &str, kept: &str| json!({ "id": id, "role": "custom", "customType": "compaction", "content": format!("summary {id}"), "details": { "firstKeptMessageId": kept } });
+		let messages = vec![
+			json!({ "id": "u1", "role": "user", "content": "old" }),
+			json!({ "id": "u2", "role": "user", "content": "kept" }),
+			marker("c1", "u2"),
+			json!({ "id": "u3", "role": "user", "content": "newer" }),
+			marker("c2", "u2"),
+		];
+		assert_eq!(turn_input(&messages, None), vec![text_part("summary c2"), text_part("kept"), text_part("newer")]);
+		// With no cut to start from, the active summary is sent where it stands and older ones stay out.
+		let uncut = vec![messages[0].clone(), marker("c1", "u1"), marker("c2", "u1")];
+		assert_eq!(turn_input(&uncut, None), vec![text_part("old"), text_part("summary c2")]);
+		// A cut pointing to a missing message still omits older summaries.
+		let missing = vec![messages[0].clone(), marker("c1", "u1"), marker("c2", "gone")];
+		assert_eq!(turn_input(&missing, None), vec![text_part("old"), text_part("summary c2")]);
+		// An empty summary does not crash or emit earlier summaries.
+		let empty = vec![
+			json!({ "id": "u1", "role": "user", "content": "old" }),
+			json!({ "id": "u2", "role": "user", "content": "kept" }),
+			marker("c1", "u2"),
+			json!({ "id": "c2", "role": "custom", "customType": "compaction", "content": "", "details": { "firstKeptMessageId": "u2" } }),
+		];
+		assert_eq!(turn_input(&empty, None), vec![text_part(""), text_part("kept")]);
+	}
+
+	#[test]
+	fn an_active_session_never_receives_compaction_markers_past_seen() {
+		let marker = |id: &str, kept: &str| json!({ "id": id, "role": "custom", "customType": "compaction", "content": format!("summary {id}"), "details": { "firstKeptMessageId": kept } });
+		let messages = vec![
+			json!({ "id": "u1", "role": "user", "content": "first" }),
+			marker("c1", "u1"),
+			json!({ "id": "u2", "role": "user", "content": "seen here" }),
+			marker("c2", "u2"),
+			json!({ "id": "c3", "role": "custom", "customType": "compaction", "content": "unlinked marker", "details": {} }),
+			json!({ "id": "u3", "role": "user", "content": "next question" }),
+		];
+		assert_eq!(turn_input(&messages, Some("u2")), vec![text_part("next question")]);
+		assert_eq!(turn_input(&messages, Some("u1")), vec![text_part("seen here"), text_part("next question")]);
 	}
 
 	#[test]

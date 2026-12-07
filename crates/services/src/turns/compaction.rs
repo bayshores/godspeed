@@ -233,7 +233,7 @@ async fn summarize(app: &Arc<App>, prompt: &str) -> Result<(String, Json), Strin
 #[cfg(test)]
 mod tests {
 	use gs_core::contracts::chat::COMPACTED_HISTORY_HEADER;
-	use gs_core::messages::native_messages::new_user_message;
+	use gs_core::messages::native_messages::{new_user_message, turn_input};
 	use gs_core::messages::role::is_custom;
 	use gs_engine::turn::messages::agent_model;
 	use gs_runtime::Usage;
@@ -275,7 +275,7 @@ mod tests {
 
 	/// The learner's agent, writing `summaries` one turn each.
 	fn summarizer(app: &Arc<App>, summaries: &[&str]) {
-		let turns = summaries.iter().map(|summary| vec![FakeStep::Usage(Usage { input: 9_000, cached: 0, output: 200 }), FakeStep::Text((*summary).to_owned())]);
+		let turns = summaries.iter().map(|summary| vec![FakeStep::Usage(Usage { input: 9_000, cached: 0, written: 0, output: 200 }), FakeStep::Text((*summary).to_owned())]);
 		use_runtime(app, FakeAgent::new(turns.collect()).runtime());
 	}
 
@@ -347,6 +347,68 @@ mod tests {
 			}
 		}
 		assert!(first_over.is_none_or(|i| i >= 10), "only {first_over:?} turns fit");
+	}
+
+	/// The shape of a real long lesson: many short messages, and each shortening moved the cut
+	/// by a few of them, so every earlier summary still stands inside the kept part.
+	#[test]
+	fn earlier_summaries_in_the_kept_part_do_not_count_and_are_not_sent_again() {
+		let root = scratch_dir("compaction-earlier");
+		let app = test_app(&root);
+		let chat_id = app.stores.chats.create_chat("Sets", None, None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		// About 20,000 tokens of lesson.
+		let mut messages: Vec<Json> = (0..200).map(|i| new_user_message(&format!("m{i} {}", "x".repeat(396)), &[])).collect();
+		// Six summaries of about 4,000 tokens each, cut at messages 1 to 6.
+		for kept in 1..=6 {
+			let details = json!({ "firstKeptMessageId": messages[kept]["id"], "tokensBefore": 41_000, "at": "2026-01-01T00:00:00.000Z", "local": false });
+			messages.push(new_compaction_marker(&format!("summary {kept} {}", "s".repeat(16_000)), &details));
+		}
+		app.stores.chats.save_messages(&chat_id, &messages).unwrap();
+		assert!(lesson_of(&app, &chat_id) <= 30_000.0, "at least 10k of room: {}", lesson_of(&app, &chat_id));
+		ensure_compacted(&app, &deps(40_000.0), &chat_id);
+		assert_eq!(markers(&app, &chat_id).len(), 6, "no new cut");
+		let record = app.stores.chats.get_chat(&chat_id).unwrap();
+		let sent = turn_input(record["messages"].items(), None);
+		let summaries: Vec<&str> = sent.iter().map(|part| part["text"].str_or_empty()).filter(|text| text.starts_with(COMPACTED_HISTORY_HEADER)).collect();
+		assert_eq!(summaries.len(), 1, "a new session reads one summary");
+		assert!(summaries[0].contains("summary 6 "));
+	}
+
+	/// A real-shaped long lesson with a 60,000-character tool result and three cuts with turns
+	/// between: a new session reads only one summary and keeps at least 10,000 tokens of room.
+	#[test]
+	fn a_real_shaped_lesson_with_a_huge_tool_result_and_three_cuts_stays_bounded() {
+		let root = scratch_dir("compaction-three-cuts");
+		let app = test_app(&root);
+		let chat_id = app.stores.chats.create_chat("Sets", None, None, None, &[]).unwrap()["id"].as_str().unwrap().to_owned();
+		let threshold = 40_000.0;
+		let deps = deps(threshold);
+		let mut opening: Vec<Json> = vec![
+			new_user_message("Show all files in the space.", &[]),
+			json!({ "id": "msg_call_big", "role": "assistant", "content": [{ "type": "toolCall", "id": "tc_big", "name": "read_space", "arguments": { "files": true } }], "stopReason": "toolUse", "timestamp": 1 }),
+			json!({ "id": "msg_res_big", "role": "toolResult", "toolCallId": "tc_big", "toolName": "read_space", "content": [{ "type": "text", "text": "f".repeat(60_000) }], "isError": false, "timestamp": 2 }),
+		];
+		opening.extend((0..30).flat_map(|i| turn_of_1k(&format!("p1_{i}"))));
+		app.stores.chats.save_messages(&chat_id, &opening).unwrap();
+		ensure_compacted(&app, &deps, &chat_id);
+		assert_eq!(markers(&app, &chat_id).len(), 1);
+		assert!(lesson_of(&app, &chat_id) <= threshold - 10_000.0, "after cut 1: {}", lesson_of(&app, &chat_id));
+
+		for round in 2..=3 {
+			let batch: Vec<Json> = (0..22).flat_map(|i| turn_of_1k(&format!("p{round}_{i}"))).collect();
+			add(&app, &chat_id, &batch);
+			ensure_compacted(&app, &deps, &chat_id);
+			assert_eq!(markers(&app, &chat_id).len(), round, "cut {round} landed");
+			assert!(lesson_of(&app, &chat_id) <= threshold - 10_000.0, "after cut {round}: {}", lesson_of(&app, &chat_id));
+		}
+
+		let record = app.stores.chats.get_chat(&chat_id).unwrap();
+		let sent = turn_input(record["messages"].items(), None);
+		let summaries: Vec<&str> = sent.iter().map(|part| part["text"].str_or_empty()).filter(|text| text.starts_with(COMPACTED_HISTORY_HEADER)).collect();
+		assert_eq!(summaries.len(), 1, "a new session after three cuts reads exactly one summary");
+		assert_eq!(summaries[0].matches(COMPACTED_HISTORY_HEADER).count(), 1, "nested marker headers are stripped");
+		assert!(summaries[0].matches("## Before that").count() <= 1, "nested ## Before that bloat is flattened");
+		assert!(summaries[0].contains("p2_"), "the active summary carries forward the prior span");
 	}
 
 	#[test]

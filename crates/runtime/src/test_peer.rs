@@ -70,7 +70,7 @@ pub fn spec(resume: Option<&str>) -> SessionSpec {
 		tools: vec![ToolSpec { name: "quiz".into(), description: "Show the learner one quiz question.".into(), input_schema: json!({ "type": "object", "properties": { "question": { "type": "string" } }, "required": ["question"] }) }],
 		resume: resume.map(str::to_owned),
 		persist: true,
-		disallowed_tools: Vec::new(),
+		builtin_tools: None,
 		use_own_tools: false,
 	}
 }

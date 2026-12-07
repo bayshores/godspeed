@@ -7,7 +7,7 @@ use gs_json::{Json, Obj, json};
 use crate::messages::role::Role;
 use crate::messages::tool_calls;
 use super::side_questions::{SIDE_PENDING_TEXT, side_answer_lead, side_held_questions};
-use crate::messages::compaction_marks::{active_compaction_of, kept_index_for};
+use crate::messages::compaction_marks::{active_compaction_of, is_spent_summary, kept_index_for};
 use crate::messages::lesson_markers::is_ui_only;
 use gs_json::js_text::js_string;
 
@@ -68,8 +68,7 @@ pub fn to_llm_messages(messages: &[Json]) -> Vec<Json> {
 				if is_ui_only(custom_type) {
 					continue;
 				}
-				// The active compaction marker already rendered as the head.
-				if custom_type == Some("compaction") && has_head && active.is_some_and(|a| a["id"] == m["id"]) {
+				if is_spent_summary(m, active, has_head) {
 					continue;
 				}
 				let files = m["attachments"].items().iter().cloned();
@@ -252,5 +251,31 @@ mod tests {
 		// A cut naming a missing message renders everything, the marker as text.
 		let lost = vec![messages[1].clone(), json!({ "id": "c", "role": "custom", "customType": "compaction", "content": "s", "details": { "firstKeptMessageId": "gone" }, "timestamp": 9 })];
 		assert_eq!(to_llm_messages(&lost).len(), 2);
+
+		// An earlier summary inside the kept part is not sent again: the active one carries it.
+		let mut twice = messages.clone();
+		twice.push(json!({ "id": "d", "role": "custom", "customType": "compaction", "content": "newer summary", "details": { "firstKeptMessageId": "b" }, "timestamp": 10 }));
+		assert_eq!(
+			to_llm_messages(&twice),
+			vec![
+				messages[0].clone(),
+				json!({ "role": "user", "content": [{ "type": "text", "text": "newer summary" }], "timestamp": 10 }),
+				json!({ "role": "user", "content": "kept", "timestamp": 2 }),
+			]
+		);
+
+		// Even when the active cut points to a missing message, earlier summaries are still skipped.
+		let mut lost_twice = messages.clone();
+		lost_twice.push(json!({ "id": "d", "role": "custom", "customType": "compaction", "content": "newer summary", "details": { "firstKeptMessageId": "gone" }, "timestamp": 10 }));
+		let rendered = to_llm_messages(&lost_twice);
+		assert_eq!(
+			rendered,
+			vec![
+				messages[0].clone(),
+				json!({ "role": "user", "content": "old" }),
+				json!({ "role": "user", "content": "kept", "timestamp": 2 }),
+				json!({ "role": "user", "content": [{ "type": "text", "text": "newer summary" }], "timestamp": 10 }),
+			]
+		);
 	}
 }

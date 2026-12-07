@@ -249,7 +249,8 @@ impl Player {
 					return self.wait(session, id);
 				}
 				FakeStep::Usage(usage) => {
-					let start = json!({ "type": "message_start", "message": { "usage": { "input_tokens": usage.input.saturating_sub(usage.cached), "cache_read_input_tokens": usage.cached } } });
+					let fresh = usage.input.saturating_sub(usage.cached).saturating_sub(usage.written);
+					let start = json!({ "type": "message_start", "message": { "usage": { "input_tokens": fresh, "cache_read_input_tokens": usage.cached, "cache_creation_input_tokens": usage.written } } });
 					self.sdk(session, json!({ "type": "stream_event", "event": start })).await?;
 					self.sdk(session, json!({ "type": "stream_event", "event": { "type": "message_delta", "usage": { "output_tokens": usage.output } } })).await?;
 				}
@@ -397,7 +398,7 @@ mod tests {
 	async fn each_session_plays_the_script_its_instructions_name() {
 		for codex in [false, true] {
 			let agent = FakeAgent::new(vec![vec![FakeStep::Text("lesson".into())]]);
-			let used = Usage { input: 120, cached: 100, output: 7 };
+			let used = Usage { input: 120, cached: 100, written: 0, output: 7 };
 			agent.push_for("PDF reading specialist", vec![FakeStep::Usage(used), FakeStep::Text("job".into())]);
 			let runtime = if codex { agent.codex_runtime() } else { agent.runtime() };
 			let job_spec = SessionSpec { instructions: "You are a PDF reading specialist.".into(), ..spec(None) };

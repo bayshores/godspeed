@@ -14,6 +14,7 @@
 		"test": "NODE_ENV=test tsx --test tests/repo/*.test.ts tests/desktop/*.test.ts",
 		"typecheck": "tsc --noEmit",
 		"deadcode": "knip",
+		"agent:health": "node scripts/agent-health.mjs",
 		"prune": "node scripts/prune-builds.mjs",
 		"check": "node scripts/heavy.mjs \"npm run check:light && npm run rust:check\"",
 		"check:light": "npm run typecheck && npm test && npm run deadcode",

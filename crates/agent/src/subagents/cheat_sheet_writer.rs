@@ -20,6 +20,7 @@ use gs_json::{Json, Obj, json};
 use parking_lot::Mutex;
 
 use super::job_agent::{JobAgent, Priority};
+use super::pi_run::{CHEAT_SHEET_BUILTIN_TOOLS, builtin_list};
 use crate::extraction::submit_agent::{SubmitAgentOptions, run_submit_agent};
 
 /// Enough model calls for checking tools, writing LaTeX, compiling twice, inspecting rendered pages,
@@ -140,6 +141,7 @@ pub async fn reply_on_sheet(agent: &dyn JobAgent, input: SheetRequest) -> Result
 	}));
 	opts.lookups = input.lookups;
 	opts.run.max_calls = MAX_CALLS;
+	opts.run.builtin_tools = builtin_list(CHEAT_SHEET_BUILTIN_TOOLS);
 	opts.run.label = format!("Cheat sheet: {}", input.title);
 	// The learner asked for it.
 	opts.run.priority = Priority::Waited;
@@ -195,6 +197,7 @@ mod tests {
 		assert!(result_texts(&fake)[0].contains("The PDF has 9 pages; a cheat sheet has 1 to 4."));
 		assert_eq!(*asked.lock(), [Ask::Tool { name: "Bash".to_owned(), input: json!({ "command": "latexmk sheet.tex" }) }], "the sheet's page is asked");
 		assert_eq!(fake.sent()[0]["cwd"].as_str(), Some("/work"), "the agent works in the sheet's folder");
+		assert_eq!(fake.sent()[0]["builtinTools"], json!(["Bash", "Read", "Write", "Edit"]), "the cheat sheet writer gets its compile and inspect tools");
 	}
 
 	#[tokio::test]
@@ -226,7 +229,7 @@ mod tests {
 	#[tokio::test]
 	async fn realistic_twelve_step_compile_inspect_and_reply_flow_succeeds() {
 		use gs_runtime::Usage;
-		let used = Usage { input: 200, cached: 100, output: 30 };
+		let used = Usage { input: 200, cached: 100, written: 0, output: 30 };
 		let own = |name: &str, input: Json| FakeStep::OwnTool { name: name.to_owned(), input };
 		let bash = |cmd: &str| own("Bash", json!({ "command": cmd }));
 		// 12 model calls: which, kpsewhich, Write, pdflatex x2, pdfinfo, pdftoppm, Read x2, Edit, pdflatex, sheet_reply.

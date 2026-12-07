@@ -44,6 +44,7 @@ fn cases() -> Vec<(&'static str, Vec<Json>, Option<&'static str>)> {
 	let two = reply("m_two", json!([call("q2", "quiz", json!({ "question": "What is f(2)?" })), call("q3", "quiz", json!({ "question": "What is f(3)?" }))]));
 	let side = json!({ "id": "m_side", "role": "user", "content": "why 3?", "side": true, "timestamp": 1 });
 	let summary = json!({ "id": "m_cut", "role": "custom", "customType": "compaction", "content": "[Summary] He knows injective maps.", "details": { "firstKeptMessageId": "m_quiz" }, "timestamp": 1 });
+	let summary2 = json!({ "id": "m_cut_2", "role": "custom", "customType": "compaction", "content": "[Summary] Newer summary.", "details": { "firstKeptMessageId": "m_quiz" }, "timestamp": 2 });
 	vec![
 		("a new lesson's first turn", vec![card.clone(), first.clone()], None),
 		("an answer to the session's own question", vec![card.clone(), first.clone(), quiz.clone(), marker("m_today", "today-context", "[Today] Monday."), answer.clone()], Some("m_quiz")),
@@ -51,6 +52,8 @@ fn cases() -> Vec<(&'static str, Vec<Json>, Option<&'static str>)> {
 		("a typed message with a picture and a steer", vec![first.clone(), quiz.clone(), answer.clone(), user("m_typed", json!([text("Here is my work"), image()])), json!({ "id": "steer_1", "role": "user", "content": "also this", "timestamp": 1 })], Some("m_answer")),
 		("markers go as text, view-only ones not at all", vec![first.clone(), marker("m_keep", "keep-going", ""), marker("m_next", "practice-next", "[NEXT PROBLEM]"), json!({ "id": "m_job", "role": "custom", "customType": "subagent-steer", "content": "The figure is drawn.", "attachments": [image()], "timestamp": 1 })], Some("m_goal")),
 		("a new session after a cut opens with the summary and the kept tail", vec![card.clone(), first.clone(), quiz.clone(), answer.clone(), summary.clone(), user("m_more", json!("Next?"))], None),
+		("a new session after two cuts reads only the active summary", vec![card.clone(), first.clone(), quiz.clone(), answer.clone(), summary.clone(), user("m_mid", json!("More")), summary2, user("m_more", json!("Next?"))], None),
+		("an active session skips compaction markers past seen", vec![card.clone(), first.clone(), quiz.clone(), answer.clone(), summary, user("m_more", json!("Next?"))], Some("m_answer")),
 		("a new session with no cut gets the whole record", vec![card, first.clone(), quiz.clone(), answer.clone(), user("m_more", json!("Next?"))], None),
 		("a new session sees an unanswered question as interrupted and one behind a side question as open", vec![first.clone(), reply("m_old", json!([call("q0", "quiz", json!({ "question": "Is ∅ a set?" }))])), user("m_more", json!("Next?")), quiz.clone(), side.clone()], None),
 		("a call godspeed wrote itself goes flat", vec![first, reply("m_conc", json!([call("call_conc_p1", "conclude", json!({ "outcome": "dismissed" }))])), result("m_ack", "call_conc_p1", "conclude", json!([text("Problem concluded.")])), marker("m_next", "practice-next", "[NEXT PROBLEM]")], Some("m_goal")),

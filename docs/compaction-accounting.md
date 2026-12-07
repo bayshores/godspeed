@@ -28,9 +28,9 @@ Tests:
 
 `effective_threshold_tokens` caps the summarize point at window minus reserve, but that cap is 183,616, so it never applies.
 
-The threshold measures the lesson's transcript only (`lesson_tokens`): the messages the model sees (the active summary, then every message from the cut onward), estimated as below. The system prompt and tool schemas (about 20,000 tokens) are left out, since no cut can shrink them; counting them would keep a shortened lesson over the threshold, so it would be cut again every turn. Provider-reported usage is not read here. After a cut the lesson holds the kept tail (about 20,000) and the summary (at most 6,000), so at least 10,000 tokens of new lesson fit before the next cut.
+The threshold measures the lesson's transcript only (`lesson_tokens`): the messages the model sees (the active summary, then every message from the cut onward), estimated as below. Older compaction markers are skipped by `lesson_tokens`, `to_llm_messages`, and `turn_input` (both when opening a fresh session and when continuing a live session past `seen`), so spent summaries never pile up in replay or inflate the size count. The system prompt and tool schemas (about 20,000 tokens) are left out, since no cut can shrink them; counting them would keep a shortened lesson over the threshold, so it would be cut again every turn. Provider-reported usage is not read here. After a cut the lesson holds the kept tail (about 20,000) and the summary (at most 6,000), so at least 10,000 tokens of new lesson fit before the next cut.
 
-1. Past the summarize point godspeed cuts the record at once and writes its own short version of the dropped part (`local_summary`), at the turn-start gate and when a turn settles, never during a live run.
+1. Past the summarize point godspeed cuts the record at once and writes its own short version of the dropped part (`local_summary`), at the turn-start gate and when a turn settles, never during a live run. When a prior summary exists, its `"## Before that"` carry-over keeps the newest `"## Earlier messages"` span and drops nested `"## Before that"` bloat with UTF-16 boundary-safe slicing, so repeated cuts stay bounded.
 2. The compaction marker is written right away with that version. A turn that starts now goes ahead on it.
 3. After 5 quiet minutes a background job on the learner's agent writes the real summary ([5.4](architecture/05.4-background-jobs.md)), replacing the marker's text in place.
 
@@ -75,7 +75,7 @@ Every model call runs on the learner's own agent, which bills the learner's own 
 - The usage totals add up token counts and name the plan "Your agent" (`crates/app/src/derive/activity.rs`).
 - Records from before the built-in sign-ins were removed keep their old plan labels: ChatGPT, GitHub Copilot and Grok.
 - A call with no plan shows as unpriced, never zero.
-- Saved input is the package's normalized fresh input, separate from the cache buckets. Never subtract cached reads from it again, and never migrate old logs as raw prompt tokens that include the cache.
+- Saved usage stores normalized fresh `input`, `cacheRead`, `cacheWrite`, `output`, and `totalTokens` separately so fresh `input + cacheRead + cacheWrite` equals total prompt tokens (populated from Claude Code's `cache_creation_input_tokens` and Codex's `cacheWriteInputTokens`). Never subtract cached reads or cache writes from `input` again, and never migrate old logs as raw prompt tokens that include the cache. Older records saved before `cacheWrite` was tracked hold `0`, which means unknown rather than zero cache writes.
 - Missing usage stays missing.
 
 ## Upstream attribution

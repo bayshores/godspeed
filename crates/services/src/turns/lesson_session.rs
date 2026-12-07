@@ -18,7 +18,7 @@ use gs_base::hash::sha256_text;
 use gs_base::{clock, tasks};
 use gs_core::messages::compaction_marks::active_compaction_of;
 use gs_core::spaces::agent_folder::FolderAgent;
-use gs_engine::turn::session_turn::{OpenFn, Opened, Opening, input_of};
+use gs_engine::turn::session_turn::{OpenFn, Opened, Opening, SessionTurn, input_of};
 use gs_json::{Json, json, stringify};
 use gs_runtime::{Model, Part, Runtime, Session, SessionSpec, ToolSpec};
 
@@ -75,6 +75,8 @@ pub(super) struct SessionPlan {
 pub(super) struct SessionPlanFacts {
 	pub agent: &'static str,
 	pub hash: String,
+	/// The id of the last message sent to the session when the turn opened.
+	pub last_sent: Option<String>,
 }
 
 /// The hash of a session's instructions, tools, and own-tools setting: a change opens a new session.
@@ -89,7 +91,8 @@ impl SessionPlan {
 	}
 
 	pub(super) fn facts(&self) -> SessionPlanFacts {
-		SessionPlanFacts { agent: self.runtime.agent().name(), hash: self.hash() }
+		let last_sent = self.messages.last().and_then(|m| m["id"].as_str()).map(str::to_owned);
+		SessionPlanFacts { agent: self.runtime.agent().name(), hash: self.hash(), last_sent }
 	}
 
 	/// The stored session and the last message it saw, when the chat goes on with it. A chat from
@@ -128,7 +131,7 @@ impl SessionPlan {
 			tools: self.tools.clone(),
 			resume: resume.map(str::to_owned),
 			persist: true,
-			disallowed_tools: Vec::new(),
+			builtin_tools: None,
 			use_own_tools: self.use_own_tools,
 		}
 	}
@@ -245,13 +248,72 @@ async fn open(app: &App, plan: &SessionPlan, opening: Opening) -> Result<Opened,
 	Ok(Opened { session, input: plan.input(None, true), knew: false })
 }
 
+/// Whether an error came from the session itself (prompt too long, unresumable or missing
+/// session, stopped runtime, or refused sign-in), so storing it would poison later turns.
+fn is_session_failure(error: &str) -> bool {
+	let lower = error.to_ascii_lowercase();
+	[
+		"prompt is too long",
+		"prompt too long",
+		"context length",
+		"context_length_exceeded",
+		"context window",
+		"too many tokens",
+		"no conversation found",
+		"conversation not found",
+		"session not found",
+		"thread not found",
+		"invalid session",
+		"session expired",
+		"could not resume",
+		"failed to resume",
+		"authentication_failed",
+		"not logged in",
+		"unauthorized",
+		"the agent stopped",
+		"claude code stopped",
+		"the claude helper stopped",
+		"codex stopped",
+		"took too long to start responding",
+	]
+	.iter()
+	.any(|needle| lower.contains(needle))
+}
+
+/// Settles the chat's stored agent session after a finished or failed turn. A session that
+/// compacted itself or hit a session-level failure is cleared and evicted from memory so the next
+/// turn starts fresh; otherwise a session that accepted input is saved at `seen` (never advancing
+/// past what it received).
+pub(super) fn settle_turn_session(
+	app: &Arc<App>,
+	chat_id: &str,
+	facts: &SessionPlanFacts,
+	turn: Option<&SessionTurn>,
+	seen: Option<&str>,
+	reported: Option<&str>,
+) {
+	let broken = turn.and_then(SessionTurn::end_error).as_deref().is_some_and(is_session_failure) || reported.is_some_and(is_session_failure);
+	let compacted = turn.is_some_and(SessionTurn::compacted) || broken;
+	let received = turn.is_some_and(SessionTurn::received_input);
+	let native_id = turn.filter(|_| received && seen.is_some()).and_then(SessionTurn::native_id);
+	settle_session(app, chat_id, facts, native_id, if compacted { None } else { seen }, compacted);
+}
+
 /// After a turn: the session that ran it is saved on the record with the last message it saw (a
-/// turn that wrote nothing keeps the record as it was, and one whose agent compacted its own
-/// history forgets it, so the next turn rolls over), and it closes after 10 idle minutes, or at
-/// once when the learner picked another agent meanwhile.
-pub(super) fn settle_session(app: &Arc<App>, chat_id: &str, facts: &SessionPlanFacts, native_id: Option<String>, seen: Option<&str>, compacted: bool) {
-	if let Some(id) = native_id.filter(|_| seen.is_some() || compacted) {
-		let stored = if compacted { Json::Null } else { json!({ "agent": facts.agent, "id": id, "promptHash": facts.hash, "seen": seen }) };
+/// turn that wrote nothing keeps the record as it was, and one that compacted its own history or
+/// hit a session-level failure clears the stored session and drops any cached subprocess right
+/// away), and healthy sessions close after 10 idle minutes, or at once when the learner picked
+/// another agent meanwhile.
+fn settle_session(app: &Arc<App>, chat_id: &str, facts: &SessionPlanFacts, native_id: Option<String>, seen: Option<&str>, compacted: bool) {
+	if compacted {
+		if let Err(err) = app.stores.chats.set_agent_session(chat_id, &Json::Null) {
+			eprintln!("[chat {chat_id}] clearing the chat's agent session failed: {err}");
+		}
+		app.turns.sessions.lock().remove(chat_id);
+		return;
+	}
+	if let Some(id) = native_id.filter(|_| seen.is_some()) {
+		let stored = json!({ "agent": facts.agent, "id": id, "promptHash": facts.hash, "seen": seen });
 		if let Err(err) = app.stores.chats.set_agent_session(chat_id, &stored) {
 			eprintln!("[chat {chat_id}] saving the chat's agent session failed: {err}");
 		}
@@ -295,5 +357,22 @@ mod tests {
 		assert_eq!(given(Some(&model(&[], None)), Some("high")), None, "a model that takes no effort");
 		assert_eq!(given(Some(&model(&[], Some("low"))), None), None, "nor its named default, which it does not offer");
 		assert_eq!(given(None, Some("high")), None, "a model the agent did not list");
+	}
+
+	#[test]
+	fn session_level_failures_are_distinguished_from_transient_errors() {
+		for broken in [
+			"Prompt is too long",
+			"No conversation found with session ID: sess-1",
+			"context_length_exceeded",
+			"Claude Code stopped",
+			"Not logged in · Please run /login",
+			"Claude Code took too long to start responding",
+		] {
+			assert!(is_session_failure(broken), "expected session failure: {broken}");
+		}
+		for transient in ["overloaded", "The reply could not be saved.", "rate limit exceeded", "upstream 502"] {
+			assert!(!is_session_failure(transient), "expected non-session error: {transient}");
+		}
 	}
 }

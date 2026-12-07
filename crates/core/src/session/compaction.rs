@@ -207,7 +207,7 @@ fn summary_lines(messages: &[Json]) -> Vec<String> {
 			Some(Role::ToolResult) => {
 				let result = content_text(&m["content"]);
 				let shown = if text::len16(&result) > SUMMARY_TOOL_RESULT_TRUNCATE {
-					format!("{}\u{2026}[truncated]", text::slice16(&result, 0, Some(SUMMARY_TOOL_RESULT_TRUNCATE as i64)))
+					format!("{}\u{2026}[truncated]", prefix_utf16(&result, SUMMARY_TOOL_RESULT_TRUNCATE))
 				} else {
 					result
 				};
@@ -215,7 +215,8 @@ fn summary_lines(messages: &[Json]) -> Vec<String> {
 				lines.push(format!("[RESULT for {}{failed}] {shown}", field_text(m, "toolName")));
 			}
 			Some(Role::Custom) => {
-				if is_ui_only(m["customType"].as_str()) {
+				// An earlier summary is not a message of the span because the prior summary rides beside it.
+				if !has_context(m) {
 					continue;
 				}
 				let mut parts = vec![or_empty(m.get("content"))];
@@ -234,17 +235,22 @@ fn summary_lines(messages: &[Json]) -> Vec<String> {
 const LOCAL_LINE_CHARS: usize = 600;
 /// godspeed's own shortening stays under this (about 6k tokens).
 const LOCAL_SUMMARY_CHARS: usize = 24_000;
+/// Opening sentence of godspeed's own shortening, used to recognize a prior local summary.
+const LOCAL_SUMMARY_INTRO: &str = "godspeed shortened the earlier part of this session itself; a written summary comes later. Long messages are cut short.";
 
 /// godspeed's own shortening of a span, written at once and without a model: the plan, the
 /// summary before it, then each message cut short, the oldest dropped first when they don't all
 /// fit.
 pub fn local_summary(span: &[Json], prior_summary: Option<&str>, plan_tree_text: Option<&str>) -> String {
-	let mut head = vec!["godspeed shortened the earlier part of this session itself; a written summary comes later. Long messages are cut short.".to_owned()];
+	let mut head = vec![LOCAL_SUMMARY_INTRO.to_owned()];
 	if let Some(plan) = plan_tree_text.filter(|t| !t.is_empty()) {
 		head.push(format!("## The plan dependency tree\n{plan}"));
 	}
 	if let Some(prior) = prior_summary.filter(|t| !t.is_empty()) {
-		head.push(format!("## Before that\n{}", cut(prior, LOCAL_SUMMARY_CHARS / 3)));
+		let carried = compact_prior(prior, LOCAL_SUMMARY_CHARS / 3);
+		if !carried.is_empty() {
+			head.push(format!("## Before that\n{carried}"));
+		}
 	}
 	let lines: Vec<String> = summary_lines(span).iter().map(|line| cut(line, LOCAL_LINE_CHARS)).collect();
 	let mut room = LOCAL_SUMMARY_CHARS as i64 - text::len16(&head.join("\n\n")) as i64;
@@ -263,7 +269,86 @@ pub fn local_summary(span: &[Json], prior_summary: Option<&str>, plan_tree_text:
 }
 
 fn cut(line: &str, chars: usize) -> String {
-	if text::len16(line) > chars { format!("{}\u{2026}", text::slice16(line, 0, Some(chars as i64))) } else { line.to_owned() }
+	if text::len16(line) > chars { format!("{}\u{2026}", prefix_utf16(line, chars)) } else { line.to_owned() }
+}
+
+/// UTF-16 units of one character, matching `text::len16` so lone stand-ins count as one unit.
+fn utf16_units(ch: char) -> usize {
+	if gs_json::lone::unit_of(ch).is_some() { 1 } else { ch.len_utf16() }
+}
+
+/// Longest valid-character prefix of `s` within `max_units` UTF-16 units, never splitting a
+/// surrogate pair.
+fn prefix_utf16(s: &str, max_units: usize) -> &str {
+	let mut units = 0;
+	let mut end = 0;
+	for (i, ch) in s.char_indices() {
+		let w = utf16_units(ch);
+		if units + w > max_units {
+			break;
+		}
+		units += w;
+		end = i + ch.len_utf8();
+	}
+	&s[..end]
+}
+
+/// Longest valid-character suffix of `s` within `max_units` UTF-16 units, never splitting a
+/// surrogate pair.
+fn suffix_utf16(s: &str, max_units: usize) -> &str {
+	let mut units = 0;
+	let mut start = s.len();
+	for (i, ch) in s.char_indices().rev() {
+		let w = utf16_units(ch);
+		if units + w > max_units {
+			break;
+		}
+		units += w;
+		start = i;
+	}
+	&s[start..]
+}
+
+/// Keeps both ends of a long summary within `chars` UTF-16 units without splitting a surrogate pair.
+fn cut_middle(summary: &str, chars: usize) -> String {
+	if text::len16(summary) <= chars {
+		return summary.to_owned();
+	}
+	let half = chars / 2;
+	format!("{}\u{2026}{}", prefix_utf16(summary, half), suffix_utf16(summary, chars.saturating_sub(half)))
+}
+
+/// Fits a prior summary into `## Before that`: strips an outer marker header so saved markers
+/// match the local-summary intro and never nest duplicate headers, drops nested `## Before that`
+/// bloat so the newest `## Earlier messages` span survives, and for a written summary or plain
+/// text keeps both its opening and its ending.
+fn compact_prior(prior: &str, chars: usize) -> String {
+	let trimmed = prior.trim_start();
+	let prior = trimmed.strip_prefix(COMPACTED_HISTORY_HEADER).map_or(trimmed, str::trim_start);
+	if text::len16(prior) <= chars {
+		return prior.to_owned();
+	}
+	if prior.starts_with(LOCAL_SUMMARY_INTRO)
+		&& let Some(earlier_at) = prior.rfind("\n\n## Earlier messages")
+	{
+		if let Some(before_at) = prior.find("\n\n## Before that\n")
+			&& before_at < earlier_at
+		{
+			let flattened = format!("{}{}", &prior[..before_at], &prior[earlier_at..]);
+			if text::len16(&flattened) <= chars {
+				return flattened;
+			}
+		}
+		let newest = &prior[earlier_at + 2..];
+		if text::len16(newest) <= chars {
+			return newest.to_owned();
+		}
+		let heading = "## Earlier messages\n\n\u{2026}";
+		let body = newest.strip_prefix("## Earlier messages").unwrap_or(newest);
+		let room = chars.saturating_sub(text::len16(heading));
+		return format!("{heading}{}", suffix_utf16(body, room));
+	}
+	cut_middle(prior, chars)
 }
 
 /// The messages a compaction marker stands for, and the previous marker's text.
@@ -400,6 +485,61 @@ mod tests {
 		assert_eq!(summary, want);
 		let many: Vec<Json> = (0..60).map(|_| user(&"w".repeat(600))).collect();
 		assert!(local_summary(&many, None, None).contains("(21 older messages left out)"));
+	}
+
+	#[test]
+	fn a_long_prior_keeps_newest_local_span_and_never_splits_surrogates() {
+		let no_lone_surrogates = |s: &str, label: &str| {
+			assert!(s.chars().all(|ch| gs_json::lone::unit_of(ch).is_none()), "broken surrogate pair in {label}");
+		};
+
+		// Written summary wrapped in a real compaction marker: strips outer header and keeps opening + ending without splitting emojis.
+		let written_marker = new_compaction_marker(&format!("OPENINGa{}bNEWEST", "😀".repeat(5_000)), &json!({}));
+		let summary = local_summary(&[user("b")], written_marker["content"].as_str(), None);
+		let before = &summary[summary.find("## Before that\n").unwrap()..summary.rfind("\n\n## Earlier messages").unwrap()];
+		assert!(before.contains("OPENING") && before.contains("NEWEST") && before.contains('\u{2026}'));
+		assert!(!before.contains(COMPACTED_HISTORY_HEADER), "outer header is not nested inside ## Before that");
+		no_lone_surrogates(before, "written prior");
+		assert!(text::len16(before) <= LOCAL_SUMMARY_CHARS / 3 + 40);
+
+		// Emoji, CJK, and LaTeX landing right across the 600-unit (`cut`) and 2,000-unit (`summary_lines`) UTF-16 boundaries.
+		let emoji_600 = format!("{}😀漢字$\\sum_{{i=1}}^n x_i$tail", "a".repeat(LOCAL_LINE_CHARS - 11));
+		let tool_2000 = format!("{}😀漢字$\\int_0^1 x\\,dx$end", "b".repeat(SUMMARY_TOOL_RESULT_TRUNCATE - 1));
+		let tool_msg = json!({ "role": "toolResult", "toolName": "read", "isError": false, "content": tool_2000 });
+		let serialized = serialize_for_summary(&[user(&emoji_600), tool_msg.clone()]);
+		no_lone_surrogates(&serialized, "serialize_for_summary 2000-unit boundary");
+		let local_boundary = local_summary(&[user(&emoji_600), tool_msg], None, None);
+		no_lone_surrogates(&local_boundary, "local_summary 600-unit boundary");
+
+		// Chained real saved compaction markers over the 8k prior budget: nested `## Before that` bloat drops and header never nests.
+		let huge_nested = "n".repeat(8_000);
+		let first_raw = local_summary(&[user("span-one-alpha"), user("span-one-omega")], Some(&huge_nested), Some("- [current] A (a)"));
+		let first_marker = new_compaction_marker(&first_raw, &json!({}));
+		let second_raw = local_summary(&[user("span-two-newest")], first_marker["content"].as_str(), Some("- [current] A (a)"));
+		let second_marker = new_compaction_marker(&second_raw, &json!({}));
+		let second_content = second_marker["content"].str_or_empty();
+		assert!(second_content.contains("span-one-omega"), "newest span from prior saved local marker survives");
+		assert!(!second_content.contains(&"n".repeat(500)), "nested ## Before that bloat is dropped on real saved markers");
+		assert_eq!(second_content.matches(COMPACTED_HISTORY_HEADER).count(), 1, "marker header appears exactly once");
+
+		// Fifteen consecutive real saved local compaction markers stay bounded, preserve the previous span, and never nest headers.
+		let mut rolling: Option<String> = None;
+		for step in 0..15 {
+			let span: Vec<Json> = (0..12).map(|j| user(&format!("step-{step}-msg-{j} {}", "q".repeat(400)))).collect();
+			let next_raw = local_summary(&span, rolling.as_deref(), Some("- [current] A (a)"));
+			let next_marker = new_compaction_marker(&next_raw, &json!({}));
+			let next_content = next_marker["content"].str_or_empty().to_owned();
+			assert!(text::len16(&next_raw) <= LOCAL_SUMMARY_CHARS + 500, "step {step} stayed bounded: {}", text::len16(&next_raw));
+			assert_eq!(next_content.matches(COMPACTED_HISTORY_HEADER).count(), 1, "step {step} kept single header");
+			if step > 0 {
+				assert!(next_content.contains(&format!("step-{}-msg-11", step - 1)), "step {step} kept prior newest span");
+			}
+			rolling = Some(next_content);
+		}
+
+		// An earlier compaction marker inside a span is not serialized as a system note.
+		let earlier = json!({ "id": "c", "role": "custom", "customType": "compaction", "content": "an earlier summary", "details": {} });
+		assert_eq!(serialize_for_summary(&[user("a"), earlier, user("b")]), "[LEARNER] a\n\n[LEARNER] b");
 	}
 
 	#[test]
