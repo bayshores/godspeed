@@ -40,7 +40,7 @@ pub(super) fn mock_bar_crumb(
 	};
 	let word_h = cx.look().tokens.size.bar_word_h();
 	let crumb = deadline_name.map(|name| {
-		let label = Words::new(name.clone(), Role::Ui, ink).fixed().named("head", "mock-deadline").cut().no_tip();
+		let label = Words::new(name.clone(), Role::Ui, ink).fixed().named("head", "mock-deadline").cut().publish_cut();
 		let link = Key::new(ctl("head", "mock-deadline"), KeyKind::Bar)
 			.on_lit(ink, bg)
 			.flex_shrink(1.)

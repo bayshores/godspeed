@@ -250,7 +250,7 @@ pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabC
 	// Drive the colored square from actual marker coverage (`fill -> on_space`) so arriving tabs keep
 	// their true space color instead of bleaching white, and departing tabs stay dark on the pill.
 	let sq = square(space.color_index, cx).bg(fill.interpolate(&tokens.text.on_space, cfg.covered));
-	let name = Words::new(space.name.clone(), Role::Ui, cfg.ink).fixed().named("nav", &thing).cut().no_tip();
+	let name = Words::new(space.name.clone(), Role::Ui, cfg.ink).fixed().named("nav", &thing).cut().publish_cut();
 	let name = if cfg.lit { name.medium() } else { name };
 	let fresh = parts.new_files.get(&space.id).copied().unwrap_or_default();
 	let work_tag = (fresh > 0 && !cfg.compact && crumb.is_none() && (!cfg.quiet_tags || cfg.lit)).then(|| {

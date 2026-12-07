@@ -100,8 +100,8 @@ pub(crate) fn switch(
 }
 
 /// A segmented choice nested inside a `.lh-sheet` (well uses `tokens.choice.fill`), with a
-/// 3 px recessed frame around a 4 px rounded sliding active pill and `.on_well()` hover/press
-/// states on unpicked options.
+/// 3 px recessed frame around a `tokens.radius.mark_key` (4 px) rounded sliding active pill and
+/// `.on_well()` hover/press states on Paper light (default `KeyKind::Flat` lift on dark themes).
 pub(crate) fn segmented(
 	id: &str,
 	page: &'static str,
@@ -111,9 +111,10 @@ pub(crate) fn segmented(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let (fill, height, picked_tone, gap) = {
-		let look = &cx.look().tokens.choice;
-		(look.fill, look.height, look.picked, look.gap)
+	let (fill, height, picked_tone, gap, inner_radius) = {
+		let tokens = &cx.look().tokens;
+		let look = &tokens.choice;
+		(look.fill, look.height, look.picked, look.gap, tokens.radius.mark_key)
 	};
 	let count = options.len();
 	let active = picked.min(count.saturating_sub(1));
@@ -139,7 +140,7 @@ pub(crate) fn segmented(
 				.slid(is_picked)
 				.h(inner_h)
 				.px(px(14.))
-				.corner(px(4.))
+				.corner(inner_radius)
 				.child(Words::new(opt.label, Role::Key, color).named(page, &opt.id))
 				.on_click(move |_, window, cx| on_pick(index, window, cx));
 			if !is_picked && tokens.is_light {
@@ -149,7 +150,7 @@ pub(crate) fn segmented(
 		})
 		.collect();
 	let list = h_flex().gap(gap).items_center().children(items);
-	let body = sliding(id, list, (count > 0).then_some(active), picked_tone, window, cx);
+	let body = sliding(id, list, (count > 0).then_some(active), picked_tone, inner_radius, window, cx);
 	div()
 		.id(ElementId::Name(format!("choice:{id}").into()))
 		.role(A11yRole::RadioGroup)

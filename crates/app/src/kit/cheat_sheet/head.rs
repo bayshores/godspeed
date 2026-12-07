@@ -47,7 +47,7 @@ pub(crate) fn cheat_sheet_bar_crumb(
 		.max_w(px(if narrow { 90. } else { 180. }))
 		.aria_label(deadline_name.clone())
 		.cut_tip(deadline_name.clone(), format!("{PAGE}:deadline-name"), TipPlace::BelowBarAuto)
-		.child(div().min_w_0().flex_shrink(1.).flex().child(Words::new(deadline_name.clone(), Role::Ui, ink).fixed().named(PAGE, "deadline-name").cut().no_tip()))
+		.child(div().min_w_0().flex_shrink(1.).flex().child(Words::new(deadline_name.clone(), Role::Ui, ink).fixed().named(PAGE, "deadline-name").cut().publish_cut()))
 		.on_click(go_to(frame, back_place, window));
 	let sep = Words::new("›", Role::Ui, ink).fixed().named(PAGE, "crumb-sep");
 	let here = div().flex_none().pl(px(8.)).child(Words::new("Cheat sheet", Role::Ui, ink).fixed().named("head", "where").medium());

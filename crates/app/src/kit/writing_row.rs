@@ -107,11 +107,6 @@ pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) ->
 	div().w_full().flex_none().child(glide(&format!("{page}:writing"), column, window, cx)).into_any_element()
 }
 
-/// A key of the writing row, 40 high and as wide as its words.
-pub(crate) fn row_key(page: &str, key: RowKey, window: &mut Window, cx: &mut App) -> AnyElement {
-	faded_key(page, key, false, None, window, cx)
-}
-
 /// A key of the writing row whose bright state uses `space_color` fill with dark `on_space` ink
 /// when in a space, or `KeyKind::Main`'s neutral dark fill with `on_main` ink outside a space.
 pub(crate) fn space_row_key(page: &str, key: RowKey, space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {

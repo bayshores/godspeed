@@ -7,23 +7,10 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { appSources, readAppCode, rustFunctions, type RustToken, rustTokens } from "./rust-source.ts";
+import { appSources, readAppCode, rustFunctions, type RustToken, rustTokens, TOP_BAR_FILES, TOP_BAR_MIXED_FUNCTIONS } from "./rust-source.ts";
 
-const BAR_FILES = new Set([
-	"crates/app/src/look/quiet/top_bar.rs",
-	"crates/app/src/look/quiet/top_bar/menus.rs",
-	"crates/app/src/look/quiet/top_bar/window_keys.rs",
-	"crates/app/src/look/quiet/bar_find.rs",
-	"crates/app/src/look/quiet/lesson_head.rs",
-	"crates/app/src/look/quiet/menu_row.rs",
-	"crates/app/src/kit/cheat_sheet/head.rs",
-]);
-
-/** Mixed files that also draw non-bar dialogs/cards: only these named functions draw in the top bar. */
-const BAR_FUNCTIONS = new Map<string, readonly string[]>([
-	["crates/app/src/look/quiet/mock.rs", ["mock_bar_crumb", "mock_bar_actions"]],
-	["crates/app/src/kit/lesson/more.rs", ["lesson_more"]],
-]);
+const BAR_FILES = new Set<string>(TOP_BAR_FILES);
+const BAR_FUNCTIONS = TOP_BAR_MIXED_FUNCTIONS;
 
 const BARE_ZOOMED_CALLS = new Set(["keycap", "cap", "on_page", "field", "well", "in_role"]);
 

@@ -361,6 +361,9 @@ fn tree_row(env: TreeRowEnv<'_>, row: &FlatTreeRow, selected: bool, window: &mut
 fn tree_row_menu(env: TreeRowEnv<'_>, safe_id: &SharedString, node: &TreeNode, window: &mut Window, cx: &mut App) -> AnyElement {
 	let TreeRowEnv { page, linked_root, busy, cb } = env;
 	let trigger = keys::icon(page, &format!("tree-more-{safe_id}"), PixelGlyph::More, "More", cx).size(px(26.)).disabled(busy);
+	if busy {
+		return trigger.into_any_element();
+	}
 	let cb = Rc::clone(cb);
 	let safe = safe_id.clone();
 	let linked_root = linked_root.cloned();

@@ -80,7 +80,7 @@ fn session_bar_crumb(
 			.into_any_element();
 	}
 	let max_w = if narrow { px(180.) } else { px(320.) };
-	let words = Words::new(title.clone(), Role::Ui, ink).fixed().named("head", "where").medium().cut().no_tip();
+	let words = Words::new(title.clone(), Role::Ui, ink).fixed().named("head", "where").medium().cut().publish_cut();
 	Key::new(ctl("head", "title"), KeyKind::Bar)
 		.on_lit(ink, bg)
 		.min_w_0()

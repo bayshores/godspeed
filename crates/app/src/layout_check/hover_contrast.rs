@@ -111,8 +111,11 @@ fn fg_contrast_in(picture: &Picture, bounds: Bounds<Pixels>, bg_px: Rgba<u8>, in
 	peak
 }
 
-fn assert_rendered_fg(picture: &Picture, bounds: Bounds<Pixels>, bg_px: Rgba<u8>, min_ratio: f64, label: &str) {
-	let ratio = fg_contrast_in(picture, bounds, bg_px, 1.5);
+/// Scans rendered pixels strictly inside `bounds` (inset by `inset` logical px) and asserts peak
+/// WCAG contrast against `bg_px`. Pass `0.0` for inner text-element bounds, or `>= 3.0..4.0` for
+/// rounded containers/icon boxes so rounded corner cutouts never sample the outer surface.
+fn assert_rendered_fg(picture: &Picture, bounds: Bounds<Pixels>, bg_px: Rgba<u8>, inset: f32, min_ratio: f64, label: &str) {
+	let ratio = fg_contrast_in(picture, bounds, bg_px, inset);
 	assert!(ratio >= min_ratio, "{label}: rendered foreground contrast {ratio:.2}:1 < {min_ratio:.1}:1 (bg={:?}, bounds={bounds:?})", bg_px.0);
 }
 
@@ -317,9 +320,10 @@ fn check_rename_error_pill(cx: &mut HeadlessAppContext, window: AnyWindowHandle,
 	let pill_b = bounds_of(cx, window, pill_id);
 	assert!(pill_b.top() >= bar_b.bottom(), "{theme}: rename error pill {pill_b:?} overlapped top bar {bar_b:?}");
 	assert!(pill_b.left() >= px(0.) && pill_b.right() <= px(1440.), "{theme}: rename error pill clipped viewport: {pill_b:?}");
+	let err_txt_b = bounds_of(cx, window, ElementId::Name("txt:head:rename-field-error".into()));
 	let card_px = cx.update(|cx| headless::pixel_of(cx.look().tokens.floating_popup_fill()));
 	let pic = headless::picture(cx, window, &format!("hover-rename-error-pill-{theme}"));
-	assert_rendered_fg(&pic, pill_b, card_px, 4.5, &format!("{theme} rename-field error pill text"));
+	assert_rendered_fg(&pic, err_txt_b, card_px, 0.0, 4.5, &format!("{theme} rename-field error pill text"));
 	if matches!(theme, "dark" | "paper") {
 		save_shot(&pic, &format!("21-rename-error-pill-coral-{theme}"), Some(top_bar_crop(760., 130.)));
 	}
@@ -392,7 +396,7 @@ fn check_coral_lesson_bar(bg: Option<&str>, theme: &str) {
 	hover_at(&mut cx, window, del_b.center());
 	let del_pic = headless::picture(&mut cx, window, &format!("hover-lesson-menu-danger-{theme}"));
 	let del_bg = bg_pixel(&del_pic, del_b);
-	assert_rendered_fg(&del_pic, del_b, del_bg, 4.5, &format!("{theme} hanging menu Delete row hover"));
+	assert_rendered_fg(&del_pic, del_b, del_bg, 4.0, 4.5, &format!("{theme} hanging menu Delete row hover"));
 
 	// Close menu, check active Files bar word (`bar.active`) hover/press, and check rename error pill.
 	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
@@ -407,22 +411,23 @@ fn check_active_files_bar_word(cx: &mut HeadlessAppContext, window: AnyWindowHan
 	unhover(cx, window);
 	let bar_ink = cx.update(|cx| headless::pixel_of(cx.look().tokens.bar.ink));
 	let files_b = bounds_of(cx, window, files_id.clone());
+	let files_txt_b = bounds_of(cx, window, ElementId::Name("txt:head:file-tree".into()));
 	let rest_pic = headless::picture(cx, window, &format!("active-files-bar-rest-{theme}"));
 	let rest_bg = bg_pixel(&rest_pic, files_b);
 	assert!(pixel_contrast(bar_ink, rest_bg) >= 4.5, "{theme}: active Files bar word rest contrast < 4.5:1");
-	assert_rendered_fg(&rest_pic, files_b, rest_bg, 4.5, &format!("{theme} active Files bar word rest fg"));
+	assert_rendered_fg(&rest_pic, files_txt_b, rest_bg, 0.0, 4.5, &format!("{theme} active Files bar word rest fg"));
 
 	hover_at(cx, window, files_b.center());
 	let hover_pic = headless::picture(cx, window, &format!("active-files-bar-hover-{theme}"));
 	let hover_bg = bg_pixel(&hover_pic, files_b);
 	assert!(pixel_contrast(bar_ink, hover_bg) >= 4.5, "{theme}: active Files bar word hover contrast < 4.5:1");
-	assert_rendered_fg(&hover_pic, files_b, hover_bg, 4.5, &format!("{theme} active Files bar word hover fg"));
+	assert_rendered_fg(&hover_pic, files_txt_b, hover_bg, 0.0, 4.5, &format!("{theme} active Files bar word hover fg"));
 
 	press_at(cx, window, files_b.center());
 	let press_pic = headless::picture(cx, window, &format!("active-files-bar-press-{theme}"));
 	let press_bg = bg_pixel(&press_pic, files_b);
 	assert!(pixel_contrast(bar_ink, press_bg) >= 4.5, "{theme}: active Files bar word press contrast < 4.5:1");
-	assert_rendered_fg(&press_pic, files_b, press_bg, 4.5, &format!("{theme} active Files bar word press fg"));
+	assert_rendered_fg(&press_pic, files_txt_b, press_bg, 0.0, 4.5, &format!("{theme} active Files bar word press fg"));
 	release_at(cx, window, point(px(2.), px(HEIGHT - 4.)));
 	click_and_settle(cx, window, files_id);
 }
@@ -637,21 +642,23 @@ fn check_unspaced_mock_pill_and_segmented(bg: Option<&str>, theme: &str) {
 	let rest_pic = headless::picture(&mut cx, window, &format!("hover-unspaced-mock-rest-{theme}"));
 	let pill_rest = bg_pixel(&rest_pic, pill_b);
 	assert!(pixel_contrast(ink_px, pill_rest) >= 4.5, "{theme}: unspaced Mock active pill rest contrast < 4.5:1");
-	assert_rendered_fg(&rest_pic, pill_b, pill_rest, 4.5, &format!("{theme} unspaced Mock active pill rest"));
+	assert_rendered_fg(&rest_pic, pill_b, pill_rest, 4.0, 4.5, &format!("{theme} unspaced Mock active pill rest"));
 
 	hover_at(&mut cx, window, pill_b.center());
 	let hover_pic = headless::picture(&mut cx, window, &format!("hover-unspaced-mock-hover-{theme}"));
 	let pill_hover = bg_pixel(&hover_pic, pill_b);
 	assert!(pixel_contrast(ink_px, pill_hover) >= 4.5, "{theme}: unspaced Mock active pill hover contrast < 4.5:1");
-	assert_rendered_fg(&hover_pic, pill_b, pill_hover, 4.5, &format!("{theme} unspaced Mock active pill hover"));
+	assert_rendered_fg(&hover_pic, pill_b, pill_hover, 4.0, 4.5, &format!("{theme} unspaced Mock active pill hover"));
 
 	// Check `segmented` (`choice:mock-language`): picked vs unpicked + unpicked fg at rest & hover.
 	let unselected_b = bounds_of(&mut cx, window, ctl("mock", "lang-python"));
 	let picked_b = bounds_of(&mut cx, window, ctl("mock", "lang-javascript"));
+	let unpicked_txt = bounds_of(&mut cx, window, ElementId::Name("txt:mock:lang-python".into()));
+	let picked_txt = bounds_of(&mut cx, window, ElementId::Name("txt:mock:lang-javascript".into()));
 	let well_px = bg_pixel(&rest_pic, unselected_b);
 	let picked_px = bg_pixel(&rest_pic, picked_b);
-	assert_rendered_fg(&rest_pic, unselected_b, well_px, 4.5, &format!("{theme} segmented unpicked rest"));
-	assert_rendered_fg(&rest_pic, picked_b, picked_px, 4.5, &format!("{theme} segmented picked rest"));
+	assert_rendered_fg(&rest_pic, unpicked_txt, well_px, 0.0, 4.5, &format!("{theme} segmented unpicked rest"));
+	assert_rendered_fg(&rest_pic, picked_txt, picked_px, 0.0, 4.5, &format!("{theme} segmented picked rest"));
 	if theme == "paper" {
 		assert!(max_channel_diff(well_px, picked_px) >= 16, "Paper segmented picked pill invisible vs well: well={:?}, picked={:?}", well_px.0, picked_px.0);
 		assert!(max_channel_diff(sheet_px, picked_px) >= 10, "Paper segmented picked pill matched sheet {:?}: picked={:?}", sheet_px.0, picked_px.0);
@@ -662,7 +669,7 @@ fn check_unspaced_mock_pill_and_segmented(bg: Option<&str>, theme: &str) {
 	let seg_hover_pic = headless::picture(&mut cx, window, &format!("hover-segmented-unpicked-{theme}"));
 	let seg_hover_bg = bg_pixel(&seg_hover_pic, unselected_b);
 	assert!(max_channel_diff(well_px, seg_hover_bg) >= 6, "{theme}: segmented unpicked hover invisible");
-	assert_rendered_fg(&seg_hover_pic, unselected_b, seg_hover_bg, 4.5, &format!("{theme} segmented unpicked hover"));
+	assert_rendered_fg(&seg_hover_pic, unpicked_txt, seg_hover_bg, 0.0, 4.5, &format!("{theme} segmented unpicked hover"));
 }
 
 #[test]
@@ -759,7 +766,7 @@ fn check_floating_popups(bg: Option<&str>, theme: &str) {
 		let overdue_pic = headless::picture(&mut cx, window, &format!("hover-overdue-row-{theme}"));
 		let row_hover_px = bg_pixel(&overdue_pic, overdue_b);
 		assert_lit_contrast(card_px, row_hover_px, ink_px, 8, &format!("{theme} overdue-notice check row hover"));
-		assert_rendered_fg(&overdue_pic, muted_b, row_hover_px, 4.5, &format!("{theme} overdue-notice muted space ink on hover"));
+		assert_rendered_fg(&overdue_pic, muted_b, row_hover_px, 0.0, 4.5, &format!("{theme} overdue-notice muted space ink on hover"));
 		let slot_b = bounds_of(&mut cx, window, reg("corner-slot"));
 		let crop = Bounds::new(point(slot_b.left() - px(24.), slot_b.top() - px(20.)), size(slot_b.size.width + px(48.), slot_b.size.height + px(40.)));
 		if matches!(theme, "dark" | "paper") {
@@ -767,7 +774,7 @@ fn check_floating_popups(bg: Option<&str>, theme: &str) {
 		}
 
 		let notice_words_b = bounds_of(&mut cx, window, ElementId::Name("txt:notice:words-1".into()));
-		assert_rendered_fg(&overdue_pic, notice_words_b, card_px, 4.5, &format!("{theme} floating error notice text"));
+		assert_rendered_fg(&overdue_pic, notice_words_b, card_px, 0.0, 4.5, &format!("{theme} floating error notice text"));
 		let close_b = bounds_of(&mut cx, window, ctl("notice", "close-1"));
 		hover_at(&mut cx, window, close_b.center());
 		let notice_pic = headless::picture(&mut cx, window, &format!("hover-notice-close-{theme}"));
@@ -807,15 +814,16 @@ fn check_space_check_offer_buttons(bg: Option<&str>, theme: &str) {
 		bounds_of(&mut cx, window, reg("space-notice")),
 	);
 	assert!(skip_b.right() <= run_b.left(), "{theme}: space_check Skip must sit left of Run check");
+	let run_txt_b = bounds_of(&mut cx, window, ElementId::Name("txt:space-notice:run".into()));
 	let rest_pic = headless::picture(&mut cx, window, &format!("hover-space-check-coral-rest-{theme}"));
 	let (skip_rest, run_rest) = (bg_pixel(&rest_pic, skip_b), bg_pixel(&rest_pic, run_b));
 	assert!(max_channel_diff(skip_rest, run_rest) >= 40, "{theme}: Coral Run check must stand out cleanly from Skip");
-	assert_rendered_fg(&rest_pic, run_b, run_rest, 4.5, &format!("{theme} space_check Coral Run check rest"));
+	assert_rendered_fg(&rest_pic, run_txt_b, run_rest, 0.0, 4.5, &format!("{theme} space_check Coral Run check rest"));
 	hover_at(&mut cx, window, run_b.center());
 	let hover_pic = headless::picture(&mut cx, window, &format!("hover-space-check-coral-run-{theme}"));
 	let run_hover = bg_pixel(&hover_pic, run_b);
 	assert_lit_contrast(run_rest, run_hover, on_space_px, 8, &format!("{theme} space_check Coral Run check hover"));
-	assert_rendered_fg(&hover_pic, run_b, run_hover, 4.5, &format!("{theme} space_check Coral Run check hover fg"));
+	assert_rendered_fg(&hover_pic, run_txt_b, run_hover, 0.0, 4.5, &format!("{theme} space_check Coral Run check hover fg"));
 	if theme == "dark" {
 		let crop = Bounds::new(point(card_b.left() - px(20.), card_b.top() - px(20.)), size(card_b.size.width + px(40.), card_b.size.height + px(40.)));
 		save_shot(&hover_pic, "20-space-check-buttons-dark", Some(crop));
@@ -832,12 +840,16 @@ fn check_space_check_offer_buttons(bg: Option<&str>, theme: &str) {
 	cx.update(|cx| frame.update(cx, |f, cx| f.set_check_offers(vec![unspaced_offer], cx)));
 	settle(&mut cx, window);
 	unhover(&mut cx, window);
-	let (skip_b, run_b) = (bounds_of(&mut cx, window, ctl("space-notice", "skip")), bounds_of(&mut cx, window, ctl("space-notice", "run")));
+	let (skip_b, run_b, run_txt_b) = (
+		bounds_of(&mut cx, window, ctl("space-notice", "skip")),
+		bounds_of(&mut cx, window, ctl("space-notice", "run")),
+		bounds_of(&mut cx, window, ElementId::Name("txt:space-notice:run".into())),
+	);
 	let rest_pic = headless::picture(&mut cx, window, &format!("hover-space-check-unspaced-rest-{theme}"));
 	let (skip_rest, run_rest) = (bg_pixel(&rest_pic, skip_b), bg_pixel(&rest_pic, run_b));
 	assert!(pixel_luminance(run_rest) > pixel_luminance(skip_rest), "{theme}: unspaced Run check must be brighter than Skip");
 	assert!(pixel_luminance(run_rest) > pixel_luminance(card_px), "{theme}: unspaced Run check must sit brighter than card");
-	assert_rendered_fg(&rest_pic, run_b, run_rest, 4.5, &format!("{theme} space_check unspaced Run check rest"));
+	assert_rendered_fg(&rest_pic, run_txt_b, run_rest, 0.0, 4.5, &format!("{theme} space_check unspaced Run check rest"));
 	hover_at(&mut cx, window, run_b.center());
 	let hover_pic = headless::picture(&mut cx, window, &format!("hover-space-check-unspaced-hover-{theme}"));
 	assert_lit_contrast(run_rest, bg_pixel(&hover_pic, run_b), bar_ink, 6, &format!("{theme} space_check unspaced Run check hover"));
@@ -888,17 +900,17 @@ fn check_floating_menu_danger_row(bg: Option<&str>, theme: &str) {
 	let card_px = cx.update(|cx| headless::pixel_of(cx.look().tokens.floating_popup_fill()));
 	let row_b = bounds_of(&mut cx, window, ctl("menu", "probe-danger"));
 	let rest_pic = headless::picture(&mut cx, window, &format!("hover-floating-menu-danger-rest-{theme}"));
-	assert_rendered_fg(&rest_pic, row_b, card_px, 4.5, &format!("{theme} floating menu danger row rest"));
+	assert_rendered_fg(&rest_pic, row_b, card_px, 4.0, 4.5, &format!("{theme} floating menu danger row rest"));
 
 	hover_at(&mut cx, window, row_b.center());
 	let hover_pic = headless::picture(&mut cx, window, &format!("hover-floating-menu-danger-hover-{theme}"));
 	let hover_bg = bg_pixel(&hover_pic, row_b);
 	assert!(pixel_luminance(hover_bg) > pixel_luminance(card_px), "{theme}: floating menu danger row hover did not lift above card");
-	assert_rendered_fg(&hover_pic, row_b, hover_bg, 4.5, &format!("{theme} floating menu danger row hover"));
+	assert_rendered_fg(&hover_pic, row_b, hover_bg, 4.0, 4.5, &format!("{theme} floating menu danger row hover"));
 
 	press_at(&mut cx, window, row_b.center());
 	let press_pic = headless::picture(&mut cx, window, &format!("hover-floating-menu-danger-press-{theme}"));
-	assert_rendered_fg(&press_pic, row_b, bg_pixel(&press_pic, row_b), 4.5, &format!("{theme} floating menu danger row press"));
+	assert_rendered_fg(&press_pic, row_b, bg_pixel(&press_pic, row_b), 4.0, 4.5, &format!("{theme} floating menu danger row press"));
 	release_at(&mut cx, window, point(px(2.), px(2.)));
 }
 
@@ -962,18 +974,19 @@ fn check_palette_and_pressed_states(bg: Option<&str>, theme: &str) {
 	}
 
 	let del_b = bounds_of(&mut cx, window, ctl("probe", "del"));
+	let del_txt_b = bounds_of(&mut cx, window, ElementId::Name("txt:probe:del".into()));
 	let del_rest = bg_pixel(&rest_pic, del_b);
-	assert_rendered_fg(&rest_pic, del_b, del_rest, 4.5, &format!("{theme} danger rest"));
+	assert_rendered_fg(&rest_pic, del_txt_b, del_rest, 0.0, 4.5, &format!("{theme} danger rest"));
 	hover_at(&mut cx, window, del_b.center());
 	let del_h = headless::picture(&mut cx, window, &format!("hover-danger-{theme}"));
 	let del_h_px = bg_pixel(&del_h, del_b);
 	assert!(pixel_contrast(danger_ink_px, del_h_px) >= 4.5, "{theme} danger hover contrast < 4.5:1");
-	assert_rendered_fg(&del_h, del_b, del_h_px, 4.5, &format!("{theme} danger hover fg"));
+	assert_rendered_fg(&del_h, del_txt_b, del_h_px, 0.0, 4.5, &format!("{theme} danger hover fg"));
 	press_at(&mut cx, window, del_b.center());
 	let del_p = headless::picture(&mut cx, window, &format!("press-danger-{theme}"));
 	let del_p_px = bg_pixel(&del_p, del_b);
 	assert!(pixel_contrast(danger_ink_px, del_p_px) >= 4.5, "{theme} danger pressed contrast < 4.5:1");
-	assert_rendered_fg(&del_p, del_b, del_p_px, 4.5, &format!("{theme} danger press fg"));
+	assert_rendered_fg(&del_p, del_txt_b, del_p_px, 0.0, 4.5, &format!("{theme} danger press fg"));
 	release_at(&mut cx, window, del_b.center());
 
 	let unsp_b = bounds_of(&mut cx, window, ctl("probe", "unspaced"));
@@ -998,7 +1011,7 @@ fn check_onboarding_approval_verdicts_and_on_well(bg: Option<&str>, theme: &str)
 		let pic = headless::picture(&mut cx, window, &format!("onboarding-step-badge-{theme}"));
 		let box_b = Bounds::new(point(step_b.center().x - px(12.), step_b.center().y - px(12.)), size(px(24.), px(24.)));
 		let badge_bg = bg_pixel(&pic, box_b);
-		assert_rendered_fg(&pic, box_b, badge_bg, 4.5, &format!("{theme} onboarding step-num-1"));
+		assert_rendered_fg(&pic, step_b, badge_bg, 0.0, 4.5, &format!("{theme} onboarding step-num-1"));
 	}
 	{
 		let (mut cx, window, frame) = open_in(size(px(1440.), px(1060.)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::SavedLesson(CHAT_ID.into()));
@@ -1028,25 +1041,25 @@ fn check_onboarding_approval_verdicts_and_on_well(bg: Option<&str>, theme: &str)
 			let b = bounds_of(&mut cx, window, ElementId::Name(id.into()));
 			let chip_px = sample_pixel(&pic, b.left() - px(4.), b.center().y);
 			assert!(pixel_contrast(status_fg, chip_px) >= 4.5, "{theme}: verdict chip {id} token contrast < 4.5:1");
-			assert_rendered_fg(&pic, b, chip_px, 4.5, &format!("{theme} verdict chip {id}"));
+			assert_rendered_fg(&pic, b, chip_px, 0.0, 4.5, &format!("{theme} verdict chip {id}"));
 		}
 		let row_b = bounds_of(&mut cx, window, ctl("lesson", "plan-item-slides"));
 		let chk_b = Bounds::new(point(row_b.left() + px(8.), row_b.top() + px(8.)), size(px(18.), px(18.)));
-		let chk_bg = sample_pixel(&pic, chk_b.left() + px(2.), chk_b.top() + px(2.));
-		assert_rendered_fg(&pic, chk_b, chk_bg, 4.5, &format!("{theme} plan approval checked box"));
+		let chk_bg = sample_pixel(&pic, chk_b.left() + px(3.5), chk_b.top() + px(3.5));
+		assert_rendered_fg(&pic, chk_b, chk_bg, 3.5, 4.5, &format!("{theme} plan approval checked box"));
 
 		// Verify `.on_well()` secondary ink (`Show solution`) across rest, hover, and press.
 		let sol_b = bounds_of(&mut cx, window, ctl("lesson", "solution-3"));
 		let sol_rest = bg_pixel(&pic, sol_b);
-		assert_rendered_fg(&pic, sol_b, sol_rest, 4.5, &format!("{theme} Show solution .on_well() rest"));
+		assert_rendered_fg(&pic, sol_b, sol_rest, 4.0, 4.5, &format!("{theme} Show solution .on_well() rest"));
 		hover_at(&mut cx, window, sol_b.center());
 		let sol_h = headless::picture(&mut cx, window, &format!("hover-on-well-solution-{theme}"));
 		let sol_h_bg = bg_pixel(&sol_h, sol_b);
 		assert!(max_channel_diff(sol_rest, sol_h_bg) >= 8, "{theme}: .on_well() Show solution hover invisible");
-		assert_rendered_fg(&sol_h, sol_b, sol_h_bg, 4.5, &format!("{theme} Show solution .on_well() hover"));
+		assert_rendered_fg(&sol_h, sol_b, sol_h_bg, 4.0, 4.5, &format!("{theme} Show solution .on_well() hover"));
 		press_at(&mut cx, window, sol_b.center());
 		let sol_p = headless::picture(&mut cx, window, &format!("press-on-well-solution-{theme}"));
-		assert_rendered_fg(&sol_p, sol_b, bg_pixel(&sol_p, sol_b), 4.5, &format!("{theme} Show solution .on_well() press"));
+		assert_rendered_fg(&sol_p, sol_b, bg_pixel(&sol_p, sol_b), 4.0, 4.5, &format!("{theme} Show solution .on_well() press"));
 		release_at(&mut cx, window, sol_b.center());
 	}
 }
@@ -1076,19 +1089,20 @@ fn check_settings_highlight_row(bg: Option<&str>, theme: &str) {
 	unhover(&mut cx, window);
 
 	let row_b = bounds_of(&mut cx, window, ctl("settings-teaching", "area-facts"));
+	let row_txt_b = bounds_of(&mut cx, window, ElementId::Name("cut:settings-teaching:area-label-facts".into()));
 	let rest_pic = headless::picture(&mut cx, window, &format!("hover-settings-hl-rest-{theme}"));
 	let rest_bg = bg_pixel(&rest_pic, row_b);
-	assert_rendered_fg(&rest_pic, row_b, rest_bg, 4.5, &format!("{theme} Settings highlight row rest"));
+	assert_rendered_fg(&rest_pic, row_txt_b, rest_bg, 0.0, 4.5, &format!("{theme} Settings highlight row rest"));
 
 	hover_at(&mut cx, window, row_b.center());
 	let hover_pic = headless::picture(&mut cx, window, &format!("hover-settings-hl-hover-{theme}"));
 	let hover_bg = bg_pixel(&hover_pic, row_b);
 	assert!(max_channel_diff(rest_bg, hover_bg) >= 8, "{theme}: Settings highlight row hover was invisible");
-	assert_rendered_fg(&hover_pic, row_b, hover_bg, 4.5, &format!("{theme} Settings highlight row hover"));
+	assert_rendered_fg(&hover_pic, row_txt_b, hover_bg, 0.0, 4.5, &format!("{theme} Settings highlight row hover"));
 
 	press_at(&mut cx, window, row_b.center());
 	let press_pic = headless::picture(&mut cx, window, &format!("hover-settings-hl-press-{theme}"));
-	assert_rendered_fg(&press_pic, row_b, bg_pixel(&press_pic, row_b), 4.5, &format!("{theme} Settings highlight row press"));
+	assert_rendered_fg(&press_pic, row_txt_b, bg_pixel(&press_pic, row_b), 0.0, 4.5, &format!("{theme} Settings highlight row press"));
 	release_at(&mut cx, window, row_b.center());
 }
 
@@ -1116,7 +1130,8 @@ fn check_paper_featured_deadline_and_uncut_row() {
 		banner_rest.0,
 		banner_hover.0
 	);
-	assert_rendered_fg(&hover_pic, banner_b, banner_hover, 4.5, "Paper featured-deadline Coral banner hover");
+	let banner_num_b = bounds_of(&mut cx, window, ElementId::Name("txt:progress:feat-dl-num".into()));
+	assert_rendered_fg(&hover_pic, banner_num_b, banner_hover, 0.0, 4.5, "Paper featured-deadline Coral banner hover");
 	let crop = Bounds::new(point((card_b.left() - px(20.)).max(px(0.)), (card_b.top() - px(20.)).max(px(0.))), size(card_b.size.width + px(40.), card_b.size.height + px(40.)));
 	save_shot(&hover_pic, "22-featured-deadline-hover-paper", Some(crop));
 

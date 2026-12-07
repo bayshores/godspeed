@@ -72,7 +72,7 @@ struct Pointer {
 }
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
-type WashContent = Box<dyn FnOnce(f32) -> AnyElement>;
+type WashContent = Box<dyn FnOnce(f32, &App) -> AnyElement>;
 
 #[derive(IntoElement)]
 pub(crate) struct Key {
@@ -200,7 +200,7 @@ impl Key {
 	/// Renders custom card/tab children that paint their own backdrop using the smoothed
 	/// hover/press intensity (`0.0` rest, `1.0` hover, up to `1.4` pressed), keeping highlights
 	/// strictly behind text and inside any rounded or stepped silhouette.
-	pub(crate) fn content_with_wash(mut self, build: impl FnOnce(f32) -> AnyElement + 'static) -> Key {
+	pub(crate) fn content_with_wash(mut self, build: impl FnOnce(f32, &App) -> AnyElement + 'static) -> Key {
 		self.wash_content = Some(Box::new(build));
 		self
 	}
@@ -218,7 +218,7 @@ impl Key {
 		self
 	}
 
-	/// Disables interaction, dims to 0.5 opacity, and removes the pointer cursor.
+	/// Disables interaction, dims to `0.48` (tiles) or `0.45` (other keys), and removes the pointer cursor.
 	pub(crate) fn disabled(mut self, disabled: bool) -> Key {
 		self.disabled = disabled;
 		self
@@ -347,7 +347,7 @@ impl RenderOnce for Key {
 		}
 		let wash_t = if self.disabled { 0. } else { (frame.hover_t + 0.5 * frame.sink).min(1.4) };
 		let has_wash = self.wash_content.is_some();
-		let wash_child = self.wash_content.map(|build| build(wash_t));
+		let wash_child = self.wash_content.map(|build| build(wash_t, cx));
 		let content = content.children(lead).children(self.children).children(wash_child);
 		let mut key = self.base.relative().children(backdrops).child(content).id(self.id);
 		let a11y_fallback = self.tip.clone().or_else(|| self.cut_tip.as_ref().map(|(t, _, _)| t.clone()));

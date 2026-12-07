@@ -263,7 +263,7 @@ fn plan_node(at: usize, b: &StepBox, draw: &NodeDraw<'_>, cx: &App) -> AnyElemen
 		.size_full()
 		.items_start()
 		.tip(tip)
-		.content_with_wash(move |wash| body.bg(bg.blend(white().opacity(0.08 * wash))).into_any_element())
+		.content_with_wash(move |wash, _| body.bg(bg.blend(white().opacity(0.08 * wash))).into_any_element())
 		.on_click(move |_, window, cx| jump_cb(to.clone(), window, cx));
 	holder.child(key).into_any_element()
 }

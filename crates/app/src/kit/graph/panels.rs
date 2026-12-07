@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px, white};
+use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::panel_cache::{cached_fact_links, cached_topic_links};
 use super::panel_links::{fact_link_group, topic_files_group};
@@ -22,7 +22,7 @@ use crate::kit::pencil::{PRINT_DURATION_MS, print_reveal_share};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel::{self, SHEET_STEP};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::sheet::sheet;
+use crate::kit::sheet::{sheet, washed_sheet_fill};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -311,7 +311,6 @@ pub(crate) fn fact_pane(
 fn fact_topic_tab(model: &GraphModel, topic: &GraphTopicRecord, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let back_page = model.page.clone();
-	let (tab_fill, is_light) = (tokens.surface.sheet, tokens.is_light);
 	let mark = topic_mark(topic, cx);
 	let label = Words::new(topic.name.clone(), Role::Ui, tokens.text.one).named(PAGE, "topic-tab-name");
 	h_flex()
@@ -321,9 +320,8 @@ fn fact_topic_tab(model: &GraphModel, topic: &GraphTopicRecord, cx: &App) -> Any
 			Key::new(ctl(PAGE, "topic-tab"), KeyKind::Flat)
 				.p(px(0.))
 				.corner(px(0.))
-				.content_with_wash(move |wash| {
-					let lift = if is_light { 0.24 } else { 0.06 };
-					let fill = tab_fill.blend(white().opacity(lift * wash));
+				.content_with_wash(move |wash, cx| {
+					let fill = washed_sheet_fill(wash, cx);
 					h_flex()
 						.relative()
 						.h(px(38.))

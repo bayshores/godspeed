@@ -7,6 +7,27 @@ import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "../..");
 
+/** Directory holding top-bar submodules (`menus.rs`, `tabs.rs`, `window_keys.rs`). */
+export const TOP_BAR_DIR = "crates/app/src/look/quiet/top_bar/";
+
+/** Canonical top-bar Rust modules checked by both `top-bar-zoom.test.ts` and `lit-tab-keys.test.ts`. */
+export const TOP_BAR_FILES = [
+	"crates/app/src/look/quiet/top_bar.rs",
+	"crates/app/src/look/quiet/top_bar/menus.rs",
+	"crates/app/src/look/quiet/top_bar/tabs.rs",
+	"crates/app/src/look/quiet/top_bar/window_keys.rs",
+	"crates/app/src/look/quiet/bar_find.rs",
+	"crates/app/src/look/quiet/lesson_head.rs",
+	"crates/app/src/look/quiet/menu_row.rs",
+	"crates/app/src/kit/cheat_sheet/head.rs",
+] as const;
+
+/** Mixed files that also draw non-bar dialogs/cards: only these named functions draw in the top bar. */
+export const TOP_BAR_MIXED_FUNCTIONS = new Map<string, readonly string[]>([
+	["crates/app/src/look/quiet/mock.rs", ["mock_bar_crumb", "mock_bar_actions"]],
+	["crates/app/src/kit/lesson/more.rs", ["lesson_more"]],
+]);
+
 type RustFile = {
 	/** From the repo's root, as `crates/core/src/lib.rs`. */
 	file: string;

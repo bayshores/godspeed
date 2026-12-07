@@ -154,6 +154,9 @@ pub(crate) struct Words {
 	tip_place: TipPlace,
 	/// Suppresses the cut-text hover tooltip (for example while a trigger's own pop-up is open).
 	no_tip: bool,
+	/// Publishes this label's truncated bounds to `CutAnchors` without attaching an inner tooltip,
+	/// so an enclosing `Key::cut_tip` can show a full-hitbox tooltip across the whole control.
+	publish_cut: bool,
 }
 
 /// How a line meets the end of its room.
@@ -172,7 +175,7 @@ enum Fit {
 
 impl Words {
 	pub(crate) fn new(text: impl Into<SharedString>, role: Role, color: Hsla) -> Words {
-		Words { text: text.into(), role, color, name: None, fit: Fit::Own, medium: false, slant: None, selectable: false, fixed: false, tip_place: TipPlace::Default, no_tip: false }
+		Words { text: text.into(), role, color, name: None, fit: Fit::Own, medium: false, slant: None, selectable: false, fixed: false, tip_place: TipPlace::Default, no_tip: false, publish_cut: false }
 	}
 
 	pub(crate) fn named(mut self, page: &str, thing: &str) -> Words {
@@ -244,6 +247,13 @@ impl Words {
 	/// Omits the cut-text hover tooltip even when cut.
 	pub(crate) fn no_tip(mut self) -> Words {
 		self.no_tip = true;
+		self
+	}
+
+	/// Omits the inner tooltip while publishing truncated bounds to `CutAnchors` for `Key::cut_tip`.
+	pub(crate) fn publish_cut(mut self) -> Words {
+		self.no_tip = true;
+		self.publish_cut = true;
 		self
 	}
 
@@ -401,8 +411,16 @@ impl RenderOnce for Words {
 					Fit::Own | Fit::Wraps => None,
 				};
 				match lines {
-					Some(lines) => track_cut_and_tip(line, (full, self.role, self.medium, self.fixed, lines, self.tip_place, !self.no_tip), &name, window, cx).test_support().into_any_element(),
-					None => line.test_support().into_any_element(),
+					Some(lines) if !self.no_tip || self.publish_cut => track_cut_and_tip(
+						line,
+						(full, self.role, self.medium, self.fixed, lines, self.tip_place, !self.no_tip, self.publish_cut),
+						&name,
+						window,
+						cx,
+					)
+					.test_support()
+					.into_any_element(),
+					_ => line.test_support().into_any_element(),
 				}
 			}
 			None => line.child(text).into_any_element(),
@@ -459,12 +477,11 @@ pub(crate) fn empty_tooltip(cx: &mut App) -> AnyView {
 	AnyView::from(cx.new(|_| NoTip))
 }
 
-/// Measures a cut/clamped `Words` against its painted room (publishing `cut_anchor` once on init
-/// when `attach_tip` is false so an enclosing `Key::cut_tip` can show a full-hitbox tooltip) and
-/// attaches an inner tooltip when `attach_tip` is true.
+/// Measures a cut/clamped `Words` against its painted room, registering `cut_anchor` once on init
+/// when `publish_cut` is true and attaching an inner tooltip when `attach_tip` is true.
 fn track_cut_and_tip(
 	line: gpui_kit::Stateful<Div>,
-	(full, role, medium, fixed, lines, place, attach_tip): (SharedString, Role, bool, bool, usize, TipPlace, bool),
+	(full, role, medium, fixed, lines, place, attach_tip, publish_cut): (SharedString, Role, bool, bool, usize, TipPlace, bool, bool),
 	name: &str,
 	window: &mut Window,
 	cx: &mut App,
@@ -472,7 +489,7 @@ fn track_cut_and_tip(
 	let cut_bounds = window
 		.use_keyed_state(ElementId::Name(format!("cut-seen:{name}").into()), cx, |window, cx| {
 			let cell = Rc::new(Cell::new(None::<Bounds<Pixels>>));
-			if !attach_tip {
+			if publish_cut {
 				register_cut_anchor(name, &cell, window, cx);
 			}
 			cell

@@ -12,13 +12,11 @@ use gpui_kit::{AnyElement, App, Window};
 use super::PAGE;
 use crate::derive::talk::TalkRetry;
 use crate::kit::model_key::{ModelKeySpec, model_key};
-use crate::kit::writing_row::{self, Failure, RowKey, WritingRow, row_key, space_row_key};
+use crate::kit::writing_row::{self, Failure, RowKey, WritingRow, space_row_key};
 use crate::pages::ask::AskModel;
 
-/// Study's writing row with `leading` at its left (the space picker on New Session, Ideas in an
-/// open quick chat), then the model picker and the appropriate action keys.
-pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let failure = model
+fn row_failure(model: &AskModel) -> Option<Failure> {
+	model
 		.failure
 		.as_ref()
 		.map(|line| {
@@ -35,7 +33,13 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 			});
 			Failure { sentence: line.sentence.clone(), retry }
 		})
-		.or_else(|| model.lesson_error.as_ref().map(|why| Failure { sentence: why.clone(), retry: None }));
+		.or_else(|| model.lesson_error.as_ref().map(|why| Failure { sentence: why.clone(), retry: None }))
+}
+
+/// Study's writing row with `leading` at its left (the space picker on New Session, Ideas in an
+/// open quick chat), then the model picker and the appropriate action keys.
+pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
+	let failure = row_failure(model);
 	let ask_model = model.ask.clone();
 	let ask_effort = model.ask.clone();
 	let picker = model_key(
@@ -51,9 +55,10 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 		cx,
 	);
 	let mut trailing: Vec<AnyElement> = picker.into_iter().collect();
+	let space_color = model.space.as_ref().map(|s| s.color_index);
 	if model.chat_id.is_none() {
 		let ask_btn = model.ask.clone();
-		trailing.push(row_key(
+		trailing.push(space_row_key(
 			PAGE,
 			RowKey {
 				thing: "ask",
@@ -62,11 +67,11 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 				off: !model.can_ask,
 				on_press: Rc::new(move |_, cx| ask_btn.update(cx, |page, cx| page.submit_box(cx))),
 			},
+			None,
 			window,
 			cx,
 		));
 		let study_btn = model.ask.clone();
-		let space_color = model.space.as_ref().map(|s| s.color_index);
 		trailing.push(space_row_key(
 			PAGE,
 			RowKey {
@@ -83,7 +88,7 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 	} else {
 		if model.running {
 			let ask = model.ask.clone();
-			trailing.push(row_key(
+			trailing.push(space_row_key(
 				PAGE,
 				RowKey {
 					thing: "stop",
@@ -92,12 +97,12 @@ pub(crate) fn writing_row(model: &AskModel, leading: Option<AnyElement>, window:
 					off: false,
 					on_press: Rc::new(move |_, cx| ask.update(cx, |page, cx| page.stop_turn(cx))),
 				},
+				None,
 				window,
 				cx,
 			));
 		}
 		let ask = model.ask.clone();
-		let space_color = model.space.as_ref().map(|s| s.color_index);
 		trailing.push(space_row_key(
 			PAGE,
 			RowKey {

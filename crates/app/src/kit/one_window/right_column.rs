@@ -19,8 +19,8 @@ use crate::kit::corner_room;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::meters::status_color;
-use crate::kit::pixel;
 use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
+use crate::kit::sheet::sheet_washed;
 use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, reg};
@@ -260,20 +260,14 @@ fn featured_deadline_card(page: &'static str, dl: &FeaturedDeadline, horizontal:
 		.children(squares)
 		.children(ready);
 
-	let (sheet_fill, accent, raised_radius, is_light) = (
-		tokens.surface.sheet,
-		(!tokens.is_light).then(|| tokens.sheet_lip_for(Some(dl.color_index))),
-		tokens.radius.raised,
-		tokens.is_light,
-	);
+	let (color_index, raised_radius) = (dl.color_index, tokens.radius.raised);
 	Key::new(ctl(page, "featured-deadline"), KeyKind::Flat)
 		.w_full()
 		.corner(raised_radius)
 		.p(px(0.))
-		.content_with_wash(move |wash| {
+		.content_with_wash(move |wash, cx| {
 			let banner_bg = space_fill.blend(white().opacity(0.16 * wash));
-			let card_bg = sheet_fill.blend(white().opacity((if is_light { 0.24 } else { 0.06 }) * wash));
-			let base = div().relative().w_full().overflow_hidden().child(pixel::sheet_backdrop(card_bg, accent));
+			let base = sheet_washed(Some(color_index), wash, cx).w_full().overflow_hidden();
 			if horizontal {
 				let tile = v_flex()
 					.flex_none()

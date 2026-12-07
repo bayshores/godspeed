@@ -12,18 +12,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { appSources, readAppCode, rustFunctions, type RustToken, rustTokens } from "./rust-source.ts";
+import { appSources, readAppCode, rustFunctions, type RustToken, rustTokens, TOP_BAR_DIR, TOP_BAR_FILES, TOP_BAR_MIXED_FUNCTIONS } from "./rust-source.ts";
 
-const TOP_BAR_DIR = "crates/app/src/look/quiet/top_bar/";
-const TOP_BAR_EXACT = new Set([
-	"crates/app/src/look/quiet/top_bar.rs",
-	"crates/app/src/look/quiet/lesson_head.rs",
-	"crates/app/src/kit/lesson/more.rs",
-	"crates/app/src/kit/cheat_sheet/head.rs",
-	"crates/app/src/look/quiet/mock.rs",
-	"crates/app/src/look/quiet/menu_row.rs",
+const TOP_BAR_EXACT = new Set<string>([
+	...TOP_BAR_FILES,
+	...TOP_BAR_MIXED_FUNCTIONS.keys(),
 	"crates/app/src/look/quiet/strip.rs",
-	"crates/app/src/look/quiet/bar_find.rs",
 ]);
 
 /** Every lit-tab crumb/trigger function that must style its key with `.on_lit(...)` and never `.fill(...)`. */
@@ -109,32 +103,6 @@ function litTabKeyProblems(text: string, fnNames: readonly string[], code = read
 	return issues;
 }
 
-/** Classifies a standalone member expression like `tokens.text.one` or `t.status.right`. */
-function directTokenRole(expr: readonly RustToken[]): TokenRole | null {
-	let start = 0;
-	let end = expr.length;
-	while (start < end && expr[start]!.text === "(" && expr[end - 1]!.text === ")") {
-		start += 1;
-		end -= 1;
-	}
-	// Reject compound/branching expressions so `if cond { a } else { b }` is never mis-bound.
-	for (let i = start; i < end; i += 1) {
-		const t = expr[i]!.text;
-		if (t === "(" || t === ")" || t === "{" || t === "}" || t === "," || t === "if" || t === "match") {
-			return null;
-		}
-	}
-	for (let i = start; i + 3 < end; i += 1) {
-		if (expr[i]!.text !== "." || expr[i + 2]!.text !== ".") continue;
-		const group = expr[i + 1]!.text;
-		const field = expr[i + 3]!.text;
-		if (group === "text" && field === "one") return "text_one";
-		if (group === "text" && field === "on_main") return "on_main";
-		if (group === "status" && SOLID_STATUS_FIELDS.has(field)) return "status";
-	}
-	return null;
-}
-
 /** Splits a parenthesized comma-separated token slice at top-level commas. */
 function splitTopLevelTuple(slice: readonly RustToken[]): RustToken[][] | null {
 	if (slice.length < 2 || slice[0]!.text !== "(" || slice[slice.length - 1]!.text !== ")") {
@@ -161,45 +129,123 @@ function splitTopLevelTuple(slice: readonly RustToken[]): RustToken[][] | null {
 	return parts;
 }
 
-/** Checks whether a `let` statement is a pure tuple destructuring `let (a, b) = (e0, e1)` and records bindings. */
-function recordLetBindings(seg: readonly RustToken[], bindings: Map<string, TokenRole>): boolean {
-	if (seg[0]?.text !== "let") return false;
+/** Returns the consistent `TokenRole` referenced in a color `expr` (including bound locals), or `null` if mixed, non-color widget, or none. */
+function exprTokenRole(expr: readonly RustToken[], bindings: ReadonlyMap<string, TokenRole>): TokenRole | null {
+	for (let i = 0; i < expr.length; i += 1) {
+		const t = expr[i]!.text;
+		if (t === "." && (expr[i + 1]?.text === "child" || expr[i + 1]?.text === "children") && expr[i + 2]?.text === "(") {
+			return null;
+		}
+		if ((t === "Key" || t === "Words" || t === "Icon") && expr[i + 1]?.text === ":" && expr[i + 2]?.text === ":" && expr[i + 3]?.text === "new") {
+			return null;
+		}
+	}
+	let hasTextOne = false;
+	let hasStatus = false;
+	let hasOnMain = false;
+	for (let i = 0; i < expr.length; i += 1) {
+		if (expr[i]?.text === "." && expr[i + 2]?.text === ".") {
+			const group = expr[i + 1]?.text;
+			const field = expr[i + 3]?.text ?? "";
+			if (group === "text" && field === "one") hasTextOne = true;
+			else if (group === "text" && field === "on_main") hasOnMain = true;
+			else if (group === "status" && SOLID_STATUS_FIELDS.has(field)) hasStatus = true;
+		}
+		const prev = expr[i - 1]?.text ?? "";
+		const next = expr[i + 1]?.text ?? "";
+		if (prev !== "." && prev !== ":" && next !== ":" && next !== "(") {
+			const bound = bindings.get(expr[i]!.text);
+			if (bound === "text_one") hasTextOne = true;
+			else if (bound === "status") hasStatus = true;
+			else if (bound === "on_main") hasOnMain = true;
+		}
+	}
+	const hasBadBg = hasTextOne || hasStatus;
+	if (hasBadBg && hasOnMain) return null;
+	if (hasOnMain) return "on_main";
+	if (hasStatus) return "status";
+	if (hasTextOne) return "text_one";
+	return null;
+}
+
+/** Collects every `(...)` tuple slice of arity `arity` inside `slice` (used for `if`/`match` tuple arms). */
+function collectTuplesOfArity(slice: readonly RustToken[], arity: number): RustToken[][][] {
+	const found: RustToken[][][] = [];
+	for (let i = 0; i < slice.length; i += 1) {
+		if (slice[i]!.text !== "(") continue;
+		const prev = slice[i - 1]?.text ?? "";
+		if (/^[A-Za-z_]\w*$/.test(prev) && !["if", "else", "match", "return", "Some"].includes(prev)) continue;
+		let depth = 1;
+		let end = i + 1;
+		for (; end < slice.length && depth > 0; end += 1) {
+			if (slice[end]!.text === "(") depth += 1;
+			else if (slice[end]!.text === ")") depth -= 1;
+		}
+		if (depth !== 0) continue;
+		const parts = splitTopLevelTuple(slice.slice(i, end));
+		if (parts && parts.length === arity) {
+			found.push(parts);
+		}
+	}
+	return found;
+}
+
+/** Records `let` bindings from a full statement (direct, destructured, or `if`/`match`/block RHS). Returns true only for pure direct tuple destructuring `let (a, b) = (e0, e1)`. */
+function recordLetBindings(stmt: readonly RustToken[], bindings: Map<string, TokenRole>): boolean {
+	if (stmt[0]?.text !== "let") return false;
 	let eq = -1;
 	let depth = 0;
-	for (let i = 1; i < seg.length; i += 1) {
-		const t = seg[i]!.text;
+	for (let i = 1; i < stmt.length; i += 1) {
+		const t = stmt[i]!.text;
 		if (t === "(" || t === "[" || t === "{") depth += 1;
 		else if (t === ")" || t === "]" || t === "}") depth -= 1;
-		else if (t === "=" && depth === 0 && seg[i + 1]?.text !== "=" && seg[i + 1]?.text !== ">") {
+		else if (t === "=" && depth === 0 && stmt[i + 1]?.text !== "=" && stmt[i + 1]?.text !== ">") {
 			eq = i;
 			break;
 		}
 	}
-	if (eq < 2 || eq + 1 >= seg.length) return false;
-	const lhs = seg.slice(1, eq);
-	const rhs = seg.slice(eq + 1);
+	if (eq < 2 || eq + 1 >= stmt.length) return false;
+	const lhs = stmt.slice(1, eq);
+	const rhs = stmt.slice(eq + 1);
+	const identOf = (pat: readonly RustToken[]) => {
+		const clean = pat.filter((t) => t.text !== "mut");
+		const colon = clean.findIndex((t) => t.text === ":");
+		const head = colon >= 0 ? clean.slice(0, colon) : clean;
+		return head.length === 1 && /^[A-Za-z_]\w*$/.test(head[0]!.text) && head[0]!.text !== "_" ? head[0]!.text : null;
+	};
 
 	const lhsParts = splitTopLevelTuple(lhs);
-	const rhsParts = splitTopLevelTuple(rhs);
-	if (lhsParts && rhsParts && lhsParts.length === rhsParts.length) {
-		for (let i = 0; i < lhsParts.length; i += 1) {
-			const pat = lhsParts[i]!.filter((t) => t.text !== "mut");
-			const name = pat.length === 1 && /^[A-Za-z_]\w*$/.test(pat[0]!.text) && pat[0]!.text !== "_" ? pat[0]!.text : null;
-			if (!name) continue;
-			const role = directTokenRole(rhsParts[i]!);
-			if (role) bindings.set(name, role);
-			else bindings.delete(name);
+	if (lhsParts) {
+		const directRhs = splitTopLevelTuple(rhs);
+		if (directRhs && directRhs.length === lhsParts.length) {
+			for (let i = 0; i < lhsParts.length; i += 1) {
+				const name = identOf(lhsParts[i]!);
+				if (!name) continue;
+				const role = exprTokenRole(directRhs[i]!, bindings);
+				if (role) bindings.set(name, role);
+				else bindings.delete(name);
+			}
+			return true;
 		}
-		return true;
+		const tuples = collectTuplesOfArity(rhs, lhsParts.length);
+		if (tuples.length > 0) {
+			for (let i = 0; i < lhsParts.length; i += 1) {
+				const name = identOf(lhsParts[i]!);
+				if (!name) continue;
+				const slotTokens = tuples.flatMap((tuple) => tuple[i]!);
+				const role = exprTokenRole(slotTokens, bindings);
+				if (role) bindings.set(name, role);
+				else bindings.delete(name);
+			}
+		}
+		return false;
 	}
 
-	const simpleLhs = lhs.filter((t) => t.text !== "mut");
-	const colon = simpleLhs.findIndex((t) => t.text === ":");
-	const pat = colon >= 0 ? simpleLhs.slice(0, colon) : simpleLhs;
-	if (pat.length === 1 && /^[A-Za-z_]\w*$/.test(pat[0]!.text) && pat[0]!.text !== "_") {
-		const role = directTokenRole(rhs);
-		if (role) bindings.set(pat[0]!.text, role);
-		else bindings.delete(pat[0]!.text);
+	const name = identOf(lhs);
+	if (name) {
+		const role = exprTokenRole(rhs, bindings);
+		if (role) bindings.set(name, role);
+		else bindings.delete(name);
 	}
 	return false;
 }
@@ -216,10 +262,11 @@ function badOnMainPairingLines(text: string, code = readAppCode(text).code): num
 
 		const checkSegment = (seg: readonly RustToken[]) => {
 			if (seg.length === 0) return;
-			if (recordLetBindings(seg, bindings)) return;
 			let badBgAt = -1;
 			let onMainAt = -1;
 			let hasMainKey = false;
+			let hasCustomFill = false;
+			let isInkBlend = false;
 			for (let i = 0; i < seg.length; i += 1) {
 				if (isMember(seg, i, "text", "one")) badBgAt = badBgAt < 0 ? seg[i]!.at : badBgAt;
 				if (seg[i]?.text === "." && seg[i + 1]?.text === "status" && seg[i + 2]?.text === "." && SOLID_STATUS_FIELDS.has(seg[i + 3]?.text ?? "")) {
@@ -233,6 +280,12 @@ function badOnMainPairingLines(text: string, code = readAppCode(text).code): num
 				if (seg[i]?.text === "KeyKind" && seg[i + 1]?.text === ":" && seg[i + 2]?.text === ":" && seg[i + 3]?.text === "Main") {
 					hasMainKey = true;
 				}
+				if (seg[i]?.text === "." && seg[i + 1]?.text === "fill" && seg[i + 2]?.text === "(") {
+					hasCustomFill = true;
+				}
+				if (seg[i]?.text === "." && seg[i + 1]?.text === "interpolate" && seg[i + 2]?.text === "(") {
+					isInkBlend = true;
+				}
 				const prev = seg[i - 1]?.text ?? "";
 				const next = seg[i + 1]?.text ?? "";
 				if (prev !== "." && prev !== ":" && next !== ":" && next !== "(") {
@@ -241,22 +294,46 @@ function badOnMainPairingLines(text: string, code = readAppCode(text).code): num
 					else if (bound === "on_main") onMainAt = onMainAt < 0 ? seg[i]!.at : onMainAt;
 				}
 			}
-			if (badBgAt >= 0 && onMainAt >= 0 && !hasMainKey) {
+			if (badBgAt >= 0 && onMainAt >= 0 && !isInkBlend && (!hasMainKey || hasCustomFill)) {
 				lines.add(lineNumberAt(text, Math.min(badBgAt, onMainAt)));
 			}
 		};
 
-		let segStart = 0;
-		for (let i = 0; i < body.length; i += 1) {
-			const t = body[i]!.text;
-			const isArrow = t === "=" && body[i + 1]?.text === ">";
-			if (t === ";" || t === "{" || t === "}" || t === "else" || isArrow) {
-				checkSegment(body.slice(segStart, i));
-				segStart = isArrow ? i + 2 : i + 1;
-				if (isArrow) i += 1;
+		const checkBranchFreeSegments = (slice: readonly RustToken[]) => {
+			let segStart = 0;
+			for (let i = 0; i < slice.length; i += 1) {
+				const t = slice[i]!.text;
+				const isArrow = t === "=" && slice[i + 1]?.text === ">";
+				if (t === ";" || t === "{" || t === "}" || t === "else" || isArrow) {
+					checkSegment(slice.slice(segStart, i));
+					segStart = isArrow ? i + 2 : i + 1;
+					if (isArrow) i += 1;
+				}
+			}
+			checkSegment(slice.slice(segStart));
+		};
+
+		// Strip the function body's enclosing `{ ... }` so top-level statements sit at depth 0,
+		// letting multi-branch `let` bindings propagate across `if`/`match`/block RHS before
+		// checking branch-free segments.
+		const inner = body[0]?.text === "{" && body[body.length - 1]?.text === "}" ? body.slice(1, -1) : body;
+		let stmtStart = 0;
+		let depth = 0;
+		const handleStmt = (stmt: readonly RustToken[]) => {
+			if (stmt.length === 0) return;
+			if (recordLetBindings(stmt, bindings)) return;
+			checkBranchFreeSegments(stmt);
+		};
+		for (let i = 0; i < inner.length; i += 1) {
+			const t = inner[i]!.text;
+			if (t === "(" || t === "[" || t === "{") depth += 1;
+			else if (t === ")" || t === "]" || t === "}") depth = Math.max(0, depth - 1);
+			else if (t === ";" && depth === 0) {
+				handleStmt(inner.slice(stmtStart, i));
+				stmtStart = i + 1;
 			}
 		}
-		checkSegment(body.slice(segStart));
+		handleStmt(inner.slice(stmtStart));
 	};
 
 	for (const fn of rustFunctions(tokens)) {
@@ -312,12 +389,14 @@ describe("lit-tab top-bar keys and contrast pairings", () => {
 			"fn bad_let_text_one() { let bg = tokens.text.one; let fg = tokens.text.on_main; let _ = div().bg(bg).child(Words::new(\"1\", Role::Small, fg)); }",
 			"fn bad_let_status() { let bg = tokens.status.wrong; let fg = tokens.text.on_main; let _ = div().bg(bg).child(Words::new(\"No\", Role::Small, fg)); }",
 			"fn bad_destructure_paired() { let (bg, fg) = (tokens.text.one, tokens.text.on_main); let _ = div().bg(bg).text_color(fg); }",
+			"fn bad_choice_verdict(ok: bool) { let fg = tokens.text.on_main; let (said, bg) = if ok { (\"Right\", tokens.status.right) } else { (\"Wrong\", tokens.status.wrong) }; let _ = div().bg(bg).child(Words::new(said, Role::Small, fg)); }",
+			"fn bad_main_custom_fill() { let _ = Key::new(id, KeyKind::Main).fill(tokens.text.one).child(Words::new(\"Go\", Role::MainKey, tokens.text.on_main)); }",
 			"fn ok_destructure_unrelated() { let (a, b) = (t.text.one, t.text.on_main); let _ = Words::new(\"Hi\", Role::Body, a); let _ = Key::new(id, KeyKind::Main).child(Words::new(\"Go\", Role::MainKey, b)); }",
 			"fn ok_branch(picked: bool) { let fg = if picked { tokens.text.on_main } else { tokens.text.one }; }",
 			"fn ok_match(m: M) { let _ = match m { M::A => tokens.text.one, M::B => tokens.text.on_main }; }",
 			"fn ok_fixed() { let _ = (tokens.text.one, tokens.surface.page); let _ = (tokens.status.right, tokens.on_status()); }",
 		].join("\n");
-		assert.deepEqual(badOnMainPairingLines(pairSample), [1, 2, 3, 4, 5, 6, 7]);
+		assert.deepEqual(badOnMainPairingLines(pairSample), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
 
 		assert.equal(hasHoverContrastMod("mod home_keys;\nmod hover_contrast;\nmod rules;"), true);
 		assert.equal(hasHoverContrastMod("// mod hover_contrast;\nmod rules;"), false);

@@ -425,7 +425,7 @@ fn earlier_row(
 				.items_center()
 				.gap(px(10.))
 				.children(sq)
-				.child(div().flex_1().min_w_0().flex().child(Words::new(row.title.clone(), Role::Ui, tokens.text.one).named(page, &format!("er-{}", row.id)).cut().no_tip())),
+				.child(div().flex_1().min_w_0().flex().child(Words::new(row.title.clone(), Role::Ui, tokens.text.one).named(page, &format!("er-{}", row.id)).cut().publish_cut())),
 		)
 		.child(suffix)
 		.on_click(go_to(frame, target, window))
