@@ -583,7 +583,11 @@
 					"properties": {
 						"files": {
 							"type": "boolean",
-							"description": "true also lists every file (study material and space info) with the path to open it. Ask only when you need a file's path: the list is long and stays in the lesson."
+							"description": "true lists space files with their ids and paths. Pass name to filter a large space instead of listing every file."
+						},
+						"name": {
+							"type": "string",
+							"description": "Filter listed files to those whose name contains this text (case ignored). Implies files: true."
 						}
 					}
 				},
@@ -656,7 +660,7 @@
 			},
 			{
 				"name": "search_graph",
-				"description": "Search this lesson's knowledge graph: what his files and earlier lessons cover, as facts (id, name, statement, from: files, lessons or both, asked: his latest answer on it, or never) and the reasoning chains connecting them. No query: most recent facts.",
+				"description": "Search this lesson's knowledge graph: what the learner's files and earlier lessons cover, as facts (id, name, statement, from: files, lessons or both, asked: the learner's latest answer on it, or never) and the reasoning chains connecting them. No query: most recent facts.",
 				"parameters": {
 					"type": "object",
 					"properties": {
@@ -1172,7 +1176,11 @@
 					"properties": {
 						"files": {
 							"type": "boolean",
-							"description": "true also lists every file (study material and space info) with the path to open it. Ask only when you need a file's path: the list is long and stays in the lesson."
+							"description": "true lists space files with their ids and paths. Pass name to filter a large space instead of listing every file."
+						},
+						"name": {
+							"type": "string",
+							"description": "Filter listed files to those whose name contains this text (case ignored). Implies files: true."
 						}
 					}
 				},
@@ -1245,7 +1253,7 @@
 			},
 			{
 				"name": "search_graph",
-				"description": "Search this lesson's knowledge graph: what his files and earlier lessons cover, as facts (id, name, statement, from: files, lessons or both, asked: his latest answer on it, or never) and the reasoning chains connecting them. No query: most recent facts.",
+				"description": "Search this lesson's knowledge graph: what the learner's files and earlier lessons cover, as facts (id, name, statement, from: files, lessons or both, asked: the learner's latest answer on it, or never) and the reasoning chains connecting them. No query: most recent facts.",
 				"parameters": {
 					"type": "object",
 					"properties": {
@@ -2273,7 +2281,11 @@
 					"properties": {
 						"files": {
 							"type": "boolean",
-							"description": "true also lists every file (study material and space info) with the path to open it. Ask only when you need a file's path: the list is long and stays in the lesson."
+							"description": "true lists space files with their ids and paths. Pass name to filter a large space instead of listing every file."
+						},
+						"name": {
+							"type": "string",
+							"description": "Filter listed files to those whose name contains this text (case ignored). Implies files: true."
 						}
 					}
 				},
@@ -2346,7 +2358,7 @@
 			},
 			{
 				"name": "search_graph",
-				"description": "Search this lesson's knowledge graph: what his files and earlier lessons cover, as facts (id, name, statement, from: files, lessons or both, asked: his latest answer on it, or never) and the reasoning chains connecting them. No query: most recent facts.",
+				"description": "Search this lesson's knowledge graph: what the learner's files and earlier lessons cover, as facts (id, name, statement, from: files, lessons or both, asked: the learner's latest answer on it, or never) and the reasoning chains connecting them. No query: most recent facts.",
 				"parameters": {
 					"type": "object",
 					"properties": {
@@ -2950,7 +2962,11 @@
 					"properties": {
 						"files": {
 							"type": "boolean",
-							"description": "true also lists every file (study material and space info) with the path to open it. Ask only when you need a file's path: the list is long and stays in the lesson."
+							"description": "true lists space files with their ids and paths. Pass name to filter a large space instead of listing every file."
+						},
+						"name": {
+							"type": "string",
+							"description": "Filter listed files to those whose name contains this text (case ignored). Implies files: true."
 						}
 					}
 				},
@@ -3023,7 +3039,7 @@
 			},
 			{
 				"name": "search_graph",
-				"description": "Search this lesson's knowledge graph: what his files and earlier lessons cover, as facts (id, name, statement, from: files, lessons or both, asked: his latest answer on it, or never) and the reasoning chains connecting them. No query: most recent facts.",
+				"description": "Search this lesson's knowledge graph: what the learner's files and earlier lessons cover, as facts (id, name, statement, from: files, lessons or both, asked: the learner's latest answer on it, or never) and the reasoning chains connecting them. No query: most recent facts.",
 				"parameters": {
 					"type": "object",
 					"properties": {
@@ -3692,7 +3708,11 @@
 					"properties": {
 						"files": {
 							"type": "boolean",
-							"description": "true also lists every file (study material and space info) with the path to open it. Ask only when you need a file's path: the list is long and stays in the lesson."
+							"description": "true lists space files with their ids and paths. Pass name to filter a large space instead of listing every file."
+						},
+						"name": {
+							"type": "string",
+							"description": "Filter listed files to those whose name contains this text (case ignored). Implies files: true."
 						}
 					}
 				},
@@ -3765,7 +3785,7 @@
 			},
 			{
 				"name": "search_graph",
-				"description": "Search this lesson's knowledge graph: what his files and earlier lessons cover, as facts (id, name, statement, from: files, lessons or both, asked: his latest answer on it, or never) and the reasoning chains connecting them. No query: most recent facts.",
+				"description": "Search this lesson's knowledge graph: what the learner's files and earlier lessons cover, as facts (id, name, statement, from: files, lessons or both, asked: the learner's latest answer on it, or never) and the reasoning chains connecting them. No query: most recent facts.",
 				"parameters": {
 					"type": "object",
 					"properties": {
@@ -4726,7 +4746,11 @@
 					"properties": {
 						"files": {
 							"type": "boolean",
-							"description": "true also lists every file (study material and space info) with the path to open it. Ask only when you need a file's path: the list is long and stays in the lesson."
+							"description": "true lists space files with their ids and paths. Pass name to filter a large space instead of listing every file."
+						},
+						"name": {
+							"type": "string",
+							"description": "Filter listed files to those whose name contains this text (case ignored). Implies files: true."
 						}
 					}
 				},
@@ -4799,7 +4823,7 @@
 			},
 			{
 				"name": "search_graph",
-				"description": "Search this lesson's knowledge graph: what his files and earlier lessons cover, as facts (id, name, statement, from: files, lessons or both, asked: his latest answer on it, or never) and the reasoning chains connecting them. No query: most recent facts.",
+				"description": "Search this lesson's knowledge graph: what the learner's files and earlier lessons cover, as facts (id, name, statement, from: files, lessons or both, asked: the learner's latest answer on it, or never) and the reasoning chains connecting them. No query: most recent facts.",
 				"parameters": {
 					"type": "object",
 					"properties": {
@@ -5760,7 +5784,11 @@
 					"properties": {
 						"files": {
 							"type": "boolean",
-							"description": "true also lists every file (study material and space info) with the path to open it. Ask only when you need a file's path: the list is long and stays in the lesson."
+							"description": "true lists space files with their ids and paths. Pass name to filter a large space instead of listing every file."
+						},
+						"name": {
+							"type": "string",
+							"description": "Filter listed files to those whose name contains this text (case ignored). Implies files: true."
 						}
 					}
 				},
@@ -5833,7 +5861,7 @@
 			},
 			{
 				"name": "search_graph",
-				"description": "Search this lesson's knowledge graph: what his files and earlier lessons cover, as facts (id, name, statement, from: files, lessons or both, asked: his latest answer on it, or never) and the reasoning chains connecting them. No query: most recent facts.",
+				"description": "Search this lesson's knowledge graph: what the learner's files and earlier lessons cover, as facts (id, name, statement, from: files, lessons or both, asked: the learner's latest answer on it, or never) and the reasoning chains connecting them. No query: most recent facts.",
 				"parameters": {
 					"type": "object",
 					"properties": {
@@ -6974,7 +7002,11 @@
 					"properties": {
 						"files": {
 							"type": "boolean",
-							"description": "true also lists every file (study material and space info) with the path to open it. Ask only when you need a file's path: the list is long and stays in the lesson."
+							"description": "true lists space files with their ids and paths. Pass name to filter a large space instead of listing every file."
+						},
+						"name": {
+							"type": "string",
+							"description": "Filter listed files to those whose name contains this text (case ignored). Implies files: true."
 						}
 					}
 				},
@@ -7047,7 +7079,7 @@
 			},
 			{
 				"name": "search_graph",
-				"description": "Search this lesson's knowledge graph: what his files and earlier lessons cover, as facts (id, name, statement, from: files, lessons or both, asked: his latest answer on it, or never) and the reasoning chains connecting them. No query: most recent facts.",
+				"description": "Search this lesson's knowledge graph: what the learner's files and earlier lessons cover, as facts (id, name, statement, from: files, lessons or both, asked: the learner's latest answer on it, or never) and the reasoning chains connecting them. No query: most recent facts.",
 				"parameters": {
 					"type": "object",
 					"properties": {
@@ -7617,7 +7649,11 @@
 					"properties": {
 						"files": {
 							"type": "boolean",
-							"description": "true also lists every file (study material and space info) with the path to open it. Ask only when you need a file's path: the list is long and stays in the lesson."
+							"description": "true lists space files with their ids and paths. Pass name to filter a large space instead of listing every file."
+						},
+						"name": {
+							"type": "string",
+							"description": "Filter listed files to those whose name contains this text (case ignored). Implies files: true."
 						}
 					}
 				},
@@ -7690,7 +7726,7 @@
 			},
 			{
 				"name": "search_graph",
-				"description": "Search this lesson's knowledge graph: what his files and earlier lessons cover, as facts (id, name, statement, from: files, lessons or both, asked: his latest answer on it, or never) and the reasoning chains connecting them. No query: most recent facts.",
+				"description": "Search this lesson's knowledge graph: what the learner's files and earlier lessons cover, as facts (id, name, statement, from: files, lessons or both, asked: the learner's latest answer on it, or never) and the reasoning chains connecting them. No query: most recent facts.",
 				"parameters": {
 					"type": "object",
 					"properties": {

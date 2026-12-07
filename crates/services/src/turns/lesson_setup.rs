@@ -42,7 +42,7 @@ use crate::app::open_page::agent_open_page;
 use crate::app::today_note::current_today_note;
 use crate::spaces::space_actions::{Mark, space_actions};
 use crate::spaces::citations::check_cites;
-use crate::spaces::space_card::space_card_for;
+use crate::spaces::space_card::{space_card_for, space_file_for_path};
 use crate::spaces::space_search::space_search;
 use crate::jobs::deliver_job_result;
 use crate::vault::lesson_vault_tool;
@@ -100,6 +100,7 @@ fn space_tools(app: &Arc<App>, space_id: &str, pdf_on: bool) -> SpaceToolContext
 	let (card_app, card_id) = (app.clone(), space_id.to_owned());
 	let (today_app, today_id) = (app.clone(), space_id.to_owned());
 	let (note_app, note_id) = (app.clone(), space_id.to_owned());
+	let (lookup_app, lookup_id) = (app.clone(), space_id.to_owned());
 	SpaceToolContext {
 		space_card: Arc::new(move || card_app.stores.spaces.get_space(&card_id).map(|cls| space_card_for(&card_app, &cls)).transpose()),
 		today_note: Some(Arc::new(move || current_today_note(&today_app, Some(&today_id)))),
@@ -113,6 +114,7 @@ fn space_tools(app: &Arc<App>, space_id: &str, pdf_on: bool) -> SpaceToolContext
 				Err(err) => err,
 			}
 		})),
+		lookup_file: Some(Arc::new(move |path| space_file_for_path(&lookup_app, &lookup_id, path))),
 	}
 }
 
@@ -297,6 +299,13 @@ mod tests {
 			for tool in ["list_spaces", "add_space_deadline", "update_space_deadline", "remove_space_deadline"] {
 				assert!(names.contains(&tool.to_owned()), "{kind} {tool}");
 			}
+		}
+		// A homework lesson with its deadline keeps update_space_deadline so it can attach an assignment file.
+		let deadline_id = app.stores.spaces.add_deadline(&space_id, &json!({ "name": "HW7", "kind": "homework", "date": "2099-01-20" })).unwrap()["id"].str_or_empty().to_owned();
+		let homework = app.stores.chats.create_chat("Work on HW7", Some("homework"), Some(&space_id), Some(&deadline_id), &[]).unwrap();
+		let homework_names = names_for(&app, &homework, &effective);
+		for tool in ["post_problems", "read_space", "read_passage", "update_space_deadline"] {
+			assert!(homework_names.contains(&tool.to_owned()), "homework missing {tool}: {homework_names:?}");
 		}
 	}
 

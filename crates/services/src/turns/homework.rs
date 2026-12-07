@@ -54,7 +54,7 @@ pub fn create_homework(app: &Arc<App>, space_id: &str, deadline_id: &str) -> Res
 	let chat_id = chat["id"].str_or_empty().to_owned();
 	let problems = problem_list(&space, deadline);
 	let topics = deadline_topics_for(app, space_id, deadline_id)?;
-	let note = homework_context_text(space_id, deadline, &assignment, problems, &topics);
+	let note = homework_context_text(space_id, deadline, &assignment, problems, &topics, space["files"].items());
 	let messages = [new_space_context_message(&space_card_for(app, &space)?), new_study_context_message(&note, "homework-context")];
 	app.stores.chats.save_messages(&chat_id, &messages)?;
 	let chat = app.stores.chats.get_chat(&chat_id).unwrap_or(chat);

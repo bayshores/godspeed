@@ -104,7 +104,7 @@ fn with_probe_gate(gate: &Arc<ProbeGate>, tool: FnTool) -> FnTool {
 pub fn prober_tools(ctx: &ProberToolContext, enabled: Option<&Json>) -> Vec<FnTool> {
 	let gate = Arc::new(ProbeGate::default());
 	let mut tools = vec![if free_recall(enabled) { probe_explain_tool() } else { probe_quiz_tool() }, ask_user_question_tool(), write_code_tool()];
-	tools.extend(file_tools());
+	tools.extend(file_tools(&ctx.side));
 	tools.push(work_plan_tool());
 	tools.extend([research_tool(&ctx.jobs), pdf_tool(&ctx.jobs)]);
 	tools.extend(ctx.side.tools());
@@ -124,7 +124,7 @@ pub fn teacher_tools(ctx: &TeacherToolContext, enabled: Option<&Json>) -> Vec<Fn
 /// only when `writes_plan`.
 fn teacher_tools_asking(ctx: &TeacherToolContext, enabled: Option<&Json>, question: FnTool, writes_plan: bool, gate: Option<Arc<TurnGate>>) -> Vec<FnTool> {
 	let mut tools = vec![question, ask_user_question_tool(), write_code_tool(), grade_answer_tool(&ctx.plan, gate)];
-	tools.extend(file_tools());
+	tools.extend(file_tools(&ctx.side));
 	if writes_plan {
 		tools.push(plan_init_tool(&ctx.plan));
 	}

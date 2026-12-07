@@ -63,15 +63,115 @@ fn track_record_line(topics: &[Json]) -> String {
 	format!("Track record on its topics.{}{}", group("Teach first", &teach).unwrap_or_default(), group("Open right away", &open).unwrap_or_default())
 }
 
+/// Splits text into lowercase alphabetic runs and numeric runs (with leading zeros stripped from
+/// numbers so "HW07" and "HW 7" match cleanly).
+fn name_tokens(text: &str) -> Vec<String> {
+	let mut tokens = Vec::new();
+	let mut current = String::new();
+	let mut kind: Option<bool> = None; // Some(true) = digit, Some(false) = alpha
+	let flush = |current: &mut String, kind: &mut Option<bool>, tokens: &mut Vec<String>| {
+		if current.is_empty() {
+			return;
+		}
+		if *kind == Some(true) {
+			let trimmed = current.trim_start_matches('0');
+			tokens.push(if trimmed.is_empty() { "0".to_owned() } else { trimmed.to_owned() });
+		} else {
+			tokens.push(current.to_lowercase());
+		}
+		current.clear();
+		*kind = None;
+	};
+	for ch in text.chars() {
+		if ch.is_ascii_digit() {
+			if kind != Some(true) {
+				flush(&mut current, &mut kind, &mut tokens);
+				kind = Some(true);
+			}
+			current.push(ch);
+		} else if ch.is_alphabetic() {
+			if kind != Some(false) {
+				flush(&mut current, &mut kind, &mut tokens);
+				kind = Some(false);
+			}
+			current.push(ch);
+		} else {
+			flush(&mut current, &mut kind, &mut tokens);
+		}
+	}
+	flush(&mut current, &mut kind, &mut tokens);
+	tokens
+}
+
+/// Groups of shorthand and full words that refer to the same kind of coursework.
+const WORD_SYNONYMS: [&[&str]; 6] = [
+	&["hw", "homework", "assignment"],
+	&["ps", "pset", "problem"],
+	&["pa", "project", "prog"],
+	&["lab", "laboratory"],
+	&["quiz", "qz"],
+	&["midterm", "mt"],
+];
+
+const STOP_WORDS: [&str; 10] = ["the", "of", "and", "for", "a", "an", "in", "on", "to", "set"];
+
+fn word_matches_tokens(word: &str, file_tokens: &[String]) -> bool {
+	if file_tokens.iter().any(|tok| tok == word || (word.len() >= 4 && tok.starts_with(word))) {
+		return true;
+	}
+	WORD_SYNONYMS
+		.iter()
+		.any(|group| group.contains(&word) && file_tokens.iter().any(|tok| group.contains(&tok.as_str())))
+}
+
+/// Returns up to 5 space files `(name, id)` whose names look like `deadline_name`, so an unlinked
+/// homework lesson can attach the right file immediately without searching.
+fn matching_assignment_files<'a>(deadline_name: &str, space_files: &'a [Json]) -> Vec<(&'a str, &'a str)> {
+	let tokens = name_tokens(deadline_name);
+	let nums: Vec<&str> = tokens.iter().filter(|t| t.chars().all(|c| c.is_ascii_digit())).map(String::as_str).collect();
+	let words: Vec<&str> = tokens.iter().filter(|t| !t.chars().all(|c| c.is_ascii_digit()) && !STOP_WORDS.contains(&t.as_str())).map(String::as_str).collect();
+	if nums.is_empty() && words.is_empty() {
+		return Vec::new();
+	}
+	let mut out = Vec::new();
+	for file in space_files {
+		let Some(name) = file["name"].as_str().filter(|n| !n.is_empty()) else { continue };
+		let Some(id) = file["id"].as_str().filter(|i| !i.is_empty()) else { continue };
+		let stem = name.rsplit_once('.').map_or(name, |(base, _)| base);
+		let file_tokens = name_tokens(stem);
+		let matched = if !nums.is_empty() {
+			nums.iter().all(|num| file_tokens.iter().any(|tok| tok == num)) && (words.is_empty() || words.iter().any(|w| word_matches_tokens(w, &file_tokens)))
+		} else {
+			words.iter().all(|w| word_matches_tokens(w, &file_tokens))
+		};
+		if matched {
+			out.push((name, id));
+			if out.len() == 5 {
+				break;
+			}
+		}
+	}
+	out
+}
+
 /// What the teacher knows when a homework session starts (a hidden message at its top).
-/// `assignment` is `{ id, name, path }` or null; `topics` are the progress topics the deadline covers.
-pub fn homework_context_text(space_id: &str, deadline: &Json, assignment: &Json, problems: &[Json], topics: &[Json]) -> String {
+/// `assignment` is `{ id, name, path }` or null; `topics` are the progress topics the deadline
+/// covers; `space_files` are the space's files used to list up to 5 candidates when no assignment
+/// file is linked yet.
+pub fn homework_context_text(space_id: &str, deadline: &Json, assignment: &Json, problems: &[Json], topics: &[Json], space_files: &[Json]) -> String {
 	let text = |v: &Json| v.as_str().map_or_else(|| gs_json::stringify(v), str::to_owned);
 	let time = deadline["time"].as_str().filter(|t| !t.is_empty()).map(|t| format!(" {t}")).unwrap_or_default();
-	let mut lines = vec![format!("[Homework] The learner is working on {} ({}), due {}{time}.", text(&deadline["name"]), text(&deadline["kind"]), text(&deadline["date"]))];
+	let deadline_name = text(&deadline["name"]);
+	let mut lines = vec![format!("[Homework] The learner is working on {deadline_name} ({}), due {}{time}.", text(&deadline["kind"]), text(&deadline["date"]))];
 	if assignment.is_null() {
+		let candidates = matching_assignment_files(&deadline_name, space_files);
+		let listed = if candidates.is_empty() {
+			"none".to_owned()
+		} else {
+			candidates.iter().map(|(name, id)| format!("{name} (file id {id})")).collect::<Vec<_>>().join(", ")
+		};
 		lines.push(format!(
-			"When this lesson started: no assignment file was attached. Find it in the space files (search_space_files) and attach it with update_space_deadline (space_id {space_id}, deadline_id {}, assignment_file_id) before you post its problems. Ask the learner only when you can't find it, or work from the problems they paste.",
+			"No assignment file is linked to {deadline_name}. Space files whose names look like it: {listed}. One of them is it: attach it with update_space_deadline (space_id {space_id}, deadline_id {}, assignment_file_id) and post its problems. None is: in your first reply ask the learner in one short line to attach the assignment PDF in this chat or paste its problems; look nowhere else.",
 			text(&deadline["id"])
 		));
 	} else {
@@ -80,7 +180,11 @@ pub fn homework_context_text(space_id: &str, deadline: &Json, assignment: &Json,
 	}
 	lines.push(track_record_line(topics));
 	if problems.is_empty() {
-		lines.push("When this lesson started: no problems were posted. Read the assignment and post them all with post_problems first.".to_owned());
+		if assignment.is_null() {
+			lines.push("When this lesson started: no problems were posted.".to_owned());
+		} else {
+			lines.push("When this lesson started: no problems were posted. Read the assignment and post them all with post_problems first.".to_owned());
+		}
 	} else {
 		lines.push("Its problems, posted before:".to_owned());
 		lines.extend(problem_lines(problems));
@@ -169,13 +273,30 @@ mod tests {
 		let sessions = [json!({ "chatId": "a", "deadlineId": "d", "createdAt": "1" }), json!({ "chatId": "b", "deadlineId": "d", "createdAt": "2" })];
 		assert_eq!(latest_homework("d", &sessions).as_deref(), Some("b"));
 		let deadline = json!({ "id": "ddl_4", "name": "HW 4", "kind": "homework", "date": "2026-11-20", "time": "17:00" });
-		let text = homework_context_text("spc_1", &deadline, &json!({ "id": "f1", "name": "hw4.pdf", "path": null }), &[json!({ "number": "1", "title": "Sums", "done": true })], &[]);
+		let text = homework_context_text("spc_1", &deadline, &json!({ "id": "f1", "name": "hw4.pdf", "path": null }), &[json!({ "number": "1", "title": "Sums", "done": true })], &[], &[]);
 		assert_eq!(
 			text,
 			"[Homework] The learner is working on HW 4 (homework), due 2026-11-20 17:00.\nIts assignment is the space file hw4.pdf (file id f1). No search to find it: read_passage by file id, or pdf by its path.\nTrack record on its topics: none yet, so every problem is Teach first.\nIts problems, posted before:\n- 1: Sums (done)\nNext is the first one not done unless the learner picks another."
 		);
-		let bare = homework_context_text("spc_1", &deadline, &Json::Null, &[], &[]);
-		assert!(bare.contains("update_space_deadline (space_id spc_1, deadline_id ddl_4, assignment_file_id)"));
+		let space_files = [
+			json!({ "id": "f_hw3", "name": "HW3_F26.pdf" }),
+			json!({ "id": "f_hw4", "name": "HW4_F26.pdf" }),
+			json!({ "id": "f_hw4b", "name": "Homework 04 Rubric.pdf" }),
+			json!({ "id": "f_lec4", "name": "Lecture 4.pdf" }),
+			json!({ "id": "f_hw14", "name": "HW14.pdf" }),
+		];
+		let with_candidates = homework_context_text("spc_1", &deadline, &Json::Null, &[], &[], &space_files);
+		assert!(with_candidates.contains("No assignment file is linked to HW 4."), "{with_candidates}");
+		assert!(with_candidates.contains("HW4_F26.pdf (file id f_hw4), Homework 04 Rubric.pdf (file id f_hw4b)"), "{with_candidates}");
+		assert!(!with_candidates.contains("f_hw3") && !with_candidates.contains("f_lec4") && !with_candidates.contains("f_hw14"), "{with_candidates}");
+		assert!(with_candidates.contains("update_space_deadline (space_id spc_1, deadline_id ddl_4, assignment_file_id)"), "{with_candidates}");
+		assert!(with_candidates.contains("attach"), "{with_candidates}");
+		assert!(!with_candidates.to_lowercase().contains("find") && !with_candidates.contains("search_space_files"), "{with_candidates}");
+
+		let bare = homework_context_text("spc_1", &deadline, &Json::Null, &[], &[], &[]);
+		assert!(bare.contains("Space files whose names look like it: none."), "{bare}");
+		assert!(bare.contains("ask the learner in one short line to attach the assignment PDF in this chat or paste its problems; look nowhere else."), "{bare}");
+		assert!(!bare.to_lowercase().contains("find") && !bare.contains("search_space_files"), "{bare}");
 	}
 
 	fn topic(name: &str, status: &str, outcomes: &[&str]) -> Json {
@@ -183,7 +304,7 @@ mod tests {
 	}
 
 	fn track_record(topics: &[Json]) -> String {
-		let text = homework_context_text("spc_1", &json!({ "id": "d", "name": "HW", "kind": "homework", "date": "2026-11-20" }), &Json::Null, &[], topics);
+		let text = homework_context_text("spc_1", &json!({ "id": "d", "name": "HW", "kind": "homework", "date": "2026-11-20" }), &Json::Null, &[], topics, &[]);
 		text.lines().find(|l| l.starts_with("Track record")).unwrap().to_owned()
 	}
 

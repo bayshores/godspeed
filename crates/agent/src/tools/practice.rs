@@ -383,7 +383,7 @@ pub fn practice_tools(ctx: &PracticeToolContext, enabled: Option<&Json>) -> Vec<
 /// jobs (demo stays teach-only) and the lesson's side tools. The teacher's Settings
 /// switches apply to them.
 pub(crate) fn practice_side_tools(jobs: Option<&JobToolContext>, side: &LessonSide, enabled: Option<&Json>) -> Vec<FnTool> {
-	let mut tools = file_tools();
+	let mut tools = file_tools(side);
 	if let Some(jobs) = jobs {
 		tools.extend([research_tool(jobs), pdf_tool(jobs)]);
 	}

@@ -3,7 +3,7 @@
 //! or re-transcribing the recording. Beside a PDF's text sit its kept pages, the pages the PDF
 //! reader wrote out as Markdown with LaTeX for that version.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 use gs_base::fsx;
@@ -27,6 +27,21 @@ fn kept_page_prefix(file_id: &str, fp: &str) -> String {
 
 pub(super) fn read_cached_text(app: &App, space_id: &str, file_id: &str, fp: &str) -> Option<String> {
 	fsx::read_text(&text_cache_path(app, space_id, file_id, fp)?).ok()
+}
+
+/// Every kept page number saved in a space's text-cache folder, read in one directory scan
+/// without opening the page files. Keyed by `<file_id>.<fp>`.
+pub(super) fn list_kept_page_numbers(app: &App, space_id: &str) -> HashMap<String, HashSet<u32>> {
+	let Some(entries) = text_cache_dir(app, space_id).and_then(|dir| std::fs::read_dir(dir).ok()) else { return HashMap::new() };
+	let mut kept: HashMap<String, HashSet<u32>> = HashMap::new();
+	for entry in entries.flatten() {
+		let Ok(name) = entry.file_name().into_string() else { continue };
+		let Some(stem) = name.strip_suffix(".md") else { continue };
+		let Some((prefix, page_str)) = stem.rsplit_once(".p") else { continue };
+		let Ok(page) = page_str.parse::<u32>() else { continue };
+		kept.entry(prefix.to_owned()).or_default().insert(page);
+	}
+	kept
 }
 
 /// This version's kept pages, by page number.
@@ -96,6 +111,9 @@ mod tests {
 		write_kept_page(&app, &space, file, "fp1", 12, "Twelve").unwrap();
 		write_kept_page(&app, &space, other, "fp1", 2, "Not this file").unwrap();
 		assert_eq!(read_kept_pages(&app, &space, file, "fp1"), BTreeMap::from([(2, "$$e^{i\\pi} = -1$$".to_owned()), (12, "Twelve".to_owned())]));
+		let listed = list_kept_page_numbers(&app, &space);
+		assert_eq!(listed.get(&format!("{file}.fp1")), Some(&HashSet::from([2, 12])));
+		assert_eq!(listed.get(&format!("{other}.fp1")), Some(&HashSet::from([2])));
 		assert!(read_kept_pages(&app, &space, file, "fp2").is_empty());
 		// The same version read again keeps its pages; a new version drops them.
 		write_cached_text(&app, &space, file, "fp1", "--- Page 1 ---\nOne");

@@ -21,7 +21,7 @@ use super::extraction_runs::runs;
 use super::progress::progress_for;
 use crate::App;
 
-/// A fact's `asked` in the graph search when no answer of his counts for it.
+/// A fact's `asked` in the graph search when no answer from the learner counts for it.
 const NEVER_ASKED: &str = "never";
 
 /// One scope's graph ledgers: None is "No space", a space id its own graph.
@@ -71,7 +71,7 @@ pub(crate) async fn search_graph(app: &App, scope: Option<&str>, query: Option<&
 		})
 		.take(limit)
 		.collect();
-	// The graph holds what files and lessons say, not what he knows: his answers say that.
+	// The graph holds what files and lessons say, not what the learner knows: the learner's answers say that.
 	let progress = if found.is_empty() { None } else { Some(progress_for(app, scope, None)?.ok_or("No such space")?) };
 	let rows: HashMap<&str, &Json> = progress.iter().flat_map(|p| p["facts"].items()).filter_map(|f| Some((f["id"].as_str()?, f))).collect();
 	let facts: Vec<Json> = found

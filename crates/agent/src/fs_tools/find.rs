@@ -3,16 +3,17 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use gs_base::config::resolve;
 use gs_engine::turn::abort::Abort;
 use gs_engine::turn::tool::Tool;
 use gs_json::Json;
 
-use super::fs_shared::{cap_output, existing_dir, off_thread, output_limit, resolve_source_path};
+use super::fs_shared::{WALK_TIMEOUT_MS, cap_output, existing_dir, off_thread, output_limit, resolve_source_path};
 use super::glob::GlobMatcher;
 use super::protected::Protected;
 use crate::tools::fn_tool::FnTool;
 use gs_core::session::schema::{self, integer, string, string_min};
-use super::walk::walk_files;
+use super::walk::{timeout_notice, walk_files_within};
 
 const DEFAULT_LIMIT: usize = 1000;
 
@@ -28,7 +29,7 @@ pub fn find_tool() -> Arc<dyn Tool> {
 	FnTool::server(
 		"find",
 		format!(
-			"Search for files by glob pattern. Returns matching file paths relative to the search directory. Ignores node_modules, .git, and Library directories. Output is truncated to {DEFAULT_LIMIT} results or {} (whichever is hit first).",
+			"Search for files by glob pattern (case is ignored; supports *, **, ?, [...], and {{a,b}}). Returns matching file paths relative to the search directory. Ignores node_modules, .git, and Library directories unless named explicitly. Output is truncated to {DEFAULT_LIMIT} results or {} (whichever is hit first).",
 			output_limit()
 		),
 		parameters,
@@ -43,18 +44,18 @@ pub fn find_tool() -> Arc<dyn Tool> {
 			off_thread(move || {
 				let guard = Protected::current();
 				guard.refuse(&given, &dir)?;
-				find(&dir, &pattern, limit, &guard, &ctx.abort)
+				find_within(&dir, &pattern, limit, &guard, &ctx.abort, WALK_TIMEOUT_MS)
 			}).await
 		},
 	).into_arc()
 }
 
-fn find(dir: &Path, pattern: &str, limit: usize, guard: &Protected, abort: &Abort) -> Result<Json, String> {
+fn find_within(dir: &Path, pattern: &str, limit: usize, guard: &Protected, abort: &Abort, timeout_ms: i64) -> Result<Json, String> {
 	existing_dir(dir)?;
 	let matcher = GlobMatcher::new(pattern);
 	let mut matches: Vec<String> = Vec::new();
 	let mut limit_reached = false;
-	let walked = walk_files(dir, abort, guard, |_, relative| {
+	let walked = walk_files_within(dir, abort, guard, timeout_ms, |_, relative| {
 		if !matcher.matches(relative) {
 			return false;
 		}
@@ -75,9 +76,9 @@ fn find(dir: &Path, pattern: &str, limit: usize, guard: &Protected, abort: &Abor
 	}
 	if matches.is_empty() && !limit_reached {
 		return Ok(Json::Str(if walked.timed_out {
-			"Search timed out after 10s with no matches yet. Narrow the search to a subdirectory.".to_owned()
+			timeout_notice(dir, &walked.unreached_dirs, false)
 		} else {
-			"No files found matching pattern".to_owned()
+			format!("No files found matching pattern in {}", resolve(dir).display())
 		}));
 	}
 	let (content, truncated) = cap_output(&matches);
@@ -89,7 +90,29 @@ fn find(dir: &Path, pattern: &str, limit: usize, guard: &Protected, abort: &Abor
 		notices.push(format!("{} limit reached", output_limit()));
 	}
 	if walked.timed_out {
-		notices.push("search timed out after 10s \u{2014} partial results, narrow the directory".to_owned());
+		notices.push(timeout_notice(dir, &walked.unreached_dirs, true));
 	}
 	Ok(Json::Str(if notices.is_empty() { content } else { format!("{content}\n\n[{}]", notices.join(". ")) }))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::fs_tools::tests::TempDir;
+
+	#[test]
+	fn find_timeout_and_empty_messages_name_the_folder_and_unreached_dirs() {
+		let dir = TempDir::new("find-messages");
+		dir.put("Alpha/a.txt", "");
+		dir.put("Beta/b.txt", "");
+		let guard = Protected::new(dir.path(), &dir.path().join("data"));
+		let empty = find_within(dir.path(), "*.zzz", DEFAULT_LIMIT, &guard, &Abort::new(), WALK_TIMEOUT_MS).unwrap();
+		assert_eq!(empty.as_str().unwrap(), format!("No files found matching pattern in {}", dir.path().display()));
+
+		let timed = find_within(dir.path(), "*.txt", DEFAULT_LIMIT, &guard, &Abort::new(), -1).unwrap();
+		let text = timed.as_str().unwrap();
+		assert!(text.contains(&dir.path().display().to_string()), "{text}");
+		assert!(text.contains("Top folders not reached: Alpha, Beta."), "{text}");
+		assert!(text.contains("Library is skipped unless named explicitly."), "{text}");
+	}
 }

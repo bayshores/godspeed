@@ -6,18 +6,21 @@ use gs_base::clock;
 use gs_base::config::resolve;
 use gs_engine::turn::abort::Abort;
 
-use super::fs_shared::{WALK_TIMEOUT_MS, read_dir_items};
+use super::fs_shared::{DirItem, WALK_TIMEOUT_MS, read_dir_items};
 use super::protected::{Protected, real_path};
 
 /// Folders never entered: dependencies and repository data, and the home folder's caches, app
 /// support and trash. Only walks skip them; naming one as the path is allowed. Protected places
 /// are skipped too, and refused when named.
 const EXCLUDED_DIR_NAMES: [&str; 4] = ["node_modules", ".git", "Library", ".Trash"];
+const MAX_LISTED_UNREACHED: usize = 20;
 
-/// Why a walk ended early.
+/// Why a walk ended early, and which top-level folders under the search root were never entered
+/// when it timed out.
 pub(super) struct Walked {
 	pub timed_out: bool,
 	pub aborted: bool,
+	pub unreached_dirs: Vec<String>,
 }
 
 struct Walk<'a, F> {
@@ -30,11 +33,24 @@ struct Walk<'a, F> {
 	out: Walked,
 }
 
-/// Visits every file under `root` (symlinks and other kinds are not followed) with its full
-/// path (this OS's separators) and its path from `root` (`/` separators). `visit` returns true to stop. The walk
-/// stops by itself after `WALK_TIMEOUT_MS` or when the abort fires, keeping what it found.
+/// Visits every regular file (including a symlink whose target is a regular file; symlinks to
+/// folders are never entered) under `root` with its full path (this OS's separators) and its path
+/// from `root` (`/` separators). `visit` returns true to stop. The walk stops by itself after
+/// `WALK_TIMEOUT_MS` or when the abort fires, keeping what it found.
 pub(crate) fn walk_files(root: &Path, abort: &Abort, guard: &Protected, visit: impl FnMut(&str, &str) -> bool) -> Walked {
-	let mut walk = Walk { abort, guard, real_root: real_path(root), deadline: clock::now_ms() + WALK_TIMEOUT_MS, visit, out: Walked { timed_out: false, aborted: false } };
+	walk_files_within(root, abort, guard, WALK_TIMEOUT_MS, visit)
+}
+
+/// Same as `walk_files`, with an explicit wall-clock budget in milliseconds.
+pub(super) fn walk_files_within(root: &Path, abort: &Abort, guard: &Protected, timeout_ms: i64, visit: impl FnMut(&str, &str) -> bool) -> Walked {
+	let mut walk = Walk {
+		abort,
+		guard,
+		real_root: real_path(root),
+		deadline: clock::now_ms() + timeout_ms,
+		visit,
+		out: Walked { timed_out: false, aborted: false, unreached_dirs: Vec::new() },
+	};
 	if abort.is_aborted() {
 		walk.out.aborted = true;
 		return walk.out;
@@ -43,6 +59,24 @@ pub(crate) fn walk_files(root: &Path, abort: &Abort, guard: &Protected, visit: i
 	let base = resolve(root).to_string_lossy().into_owned();
 	walk.dir(root, base.trim_end_matches(MAIN_SEPARATOR), "");
 	walk.out
+}
+
+/// Formats a timeout message that names the searched folder, any top-level folders not reached,
+/// and the rule that `Library` is skipped unless named explicitly.
+pub(super) fn timeout_notice(dir: &Path, unreached: &[String], partial: bool) -> String {
+	let skipped = if unreached.is_empty() {
+		String::new()
+	} else if unreached.len() <= MAX_LISTED_UNREACHED {
+		format!(" Top folders not reached: {}.", unreached.join(", "))
+	} else {
+		format!(" Top folders not reached: {}, and {} more.", unreached[..MAX_LISTED_UNREACHED].join(", "), unreached.len() - MAX_LISTED_UNREACHED)
+	};
+	let shown = resolve(dir);
+	if partial {
+		format!("search timed out after 10s in {} (partial results).{skipped} Library is skipped unless named explicitly; narrow the directory", shown.display())
+	} else {
+		format!("Search timed out after 10s in {} with no matches yet.{skipped} Library is skipped unless named explicitly. Narrow the search to a subdirectory.", shown.display())
+	}
 }
 
 impl<F: FnMut(&str, &str) -> bool> Walk<'_, F> {
@@ -59,19 +93,36 @@ impl<F: FnMut(&str, &str) -> bool> Walk<'_, F> {
 		false
 	}
 
+	fn record_unreached(&mut self, remaining: &[DirItem]) {
+		for item in remaining {
+			let Some(kind) = item.file_type else { continue };
+			if !kind.is_dir() || EXCLUDED_DIR_NAMES.contains(&item.name.as_str()) {
+				continue;
+			}
+			if self.guard.hides(&self.real_root.join(&item.name)) {
+				continue;
+			}
+			self.out.unreached_dirs.push(item.name.clone());
+		}
+	}
+
 	/// `read_from` is the folder as the OS opens it, `dir` as its files are named.
 	fn dir(&mut self, read_from: &Path, dir: &str, relative: &str) -> bool {
-		if self.stop() {
+		let is_root = relative.is_empty();
+		if !is_root && self.stop() {
 			return true;
 		}
 		// An unreadable folder is skipped.
 		let Ok(items) = read_dir_items(read_from) else { return false };
-		for item in items {
+		for (idx, item) in items.iter().enumerate() {
 			if self.stop() {
+				if is_root && self.out.timed_out {
+					self.record_unreached(&items[idx..]);
+				}
 				return true;
 			}
 			let full = format!("{dir}{MAIN_SEPARATOR}{}", item.name);
-			let below = if relative.is_empty() { item.name.clone() } else { format!("{relative}/{}", item.name) };
+			let below = if is_root { item.name.clone() } else { format!("{relative}/{}", item.name) };
 			let Some(kind) = item.file_type else { continue };
 			if self.guard.hides(&self.real_root.join(&below)) {
 				continue;
@@ -81,10 +132,22 @@ impl<F: FnMut(&str, &str) -> bool> Walk<'_, F> {
 					continue;
 				}
 				if self.dir(Path::new(&full), &full, &below) {
+					if is_root && self.out.timed_out {
+						self.record_unreached(&items[idx + 1..]);
+					}
 					return true;
 				}
-			} else if kind.is_file() && (self.visit)(&full, &below) {
-				return true;
+			} else if kind.is_file() {
+				if (self.visit)(&full, &below) {
+					return true;
+				}
+			} else if kind.is_symlink() {
+				// A shortcut to a regular file counts as a file; a shortcut to a folder is still
+				// never entered, preventing symlink loops and walks into Google Drive.
+				let target = Path::new(&full);
+				if std::fs::metadata(target).is_ok_and(|meta| meta.is_file()) && !self.guard.hides(&real_path(target)) && (self.visit)(&full, &below) {
+					return true;
+				}
 			}
 		}
 		false
@@ -111,7 +174,7 @@ mod tests {
 	}
 
 	#[test]
-	fn walks_in_name_order_and_skips_noise_and_links() {
+	fn walks_in_name_order_includes_file_symlinks_and_skips_dir_symlinks_and_noise() {
 		let dir = TempDir::new("walk");
 		dir.put("b.txt", "");
 		dir.put("a/z.txt", "");
@@ -119,14 +182,36 @@ mod tests {
 		dir.put(".git/config", "");
 		dir.put("Library/skip.txt", "");
 		dir.put(".Trash/skip.txt", "");
+		dir.put(".ssh/id_rsa", "secret");
 		#[cfg(unix)]
 		{
 			dir.link("b.txt", "link.txt");
 			dir.link("a", "linked-dir");
+			dir.link("nowhere", "broken.txt");
+			dir.link(".ssh/id_rsa", "secret-link.txt");
 		}
 		let (seen, out) = collect(dir.path(), &Abort::new());
+		#[cfg(unix)]
+		assert_eq!(seen, ["a/z.txt", "b.txt", "link.txt"]);
+		#[cfg(not(unix))]
 		assert_eq!(seen, ["a/z.txt", "b.txt"]);
-		assert!(!out.timed_out && !out.aborted);
+		assert!(!out.timed_out && !out.aborted && out.unreached_dirs.is_empty());
+	}
+
+	#[test]
+	fn timeout_records_unreached_top_folders_and_mentions_library() {
+		let dir = TempDir::new("walk-timeout");
+		dir.put("Code/x.txt", "");
+		dir.put("Documents/hw.pdf", "");
+		dir.put("Downloads/notes.md", "");
+		dir.put("Library/skip.txt", "");
+		dir.put(".ssh/id_rsa", "");
+		let walked = walk_files_within(dir.path(), &Abort::new(), &guard(dir.path()), -1, |_, _| false);
+		assert!(walked.timed_out);
+		assert_eq!(walked.unreached_dirs, ["Code", "Documents", "Downloads"]);
+		let notice = timeout_notice(dir.path(), &walked.unreached_dirs, false);
+		assert!(notice.contains("Code, Documents, Downloads"), "{notice}");
+		assert!(notice.contains("Library is skipped unless named explicitly"), "{notice}");
 	}
 
 	#[test]

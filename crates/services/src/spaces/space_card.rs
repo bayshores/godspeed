@@ -5,7 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
+use gs_agent::fs_tools::fs_shared::SpaceFileMatch;
 use gs_base::config::resolve;
+use gs_base::fsx;
 use gs_base::locks::LockKey;
 use gs_core::messages::role::is_custom;
 use gs_core::contracts::space::is_recording_file;
@@ -48,6 +50,28 @@ pub(crate) fn transcript_path_of(app: &App, space_id: &str, file_id: &str) -> Op
 	Some(app.stores.spaces.files_dir(space_id).ok()?.join("transcripts").join(format!("{file_id}.txt")))
 }
 
+/// Canonicalizes a path when it exists on disk, falling back to lexical resolution so symlinks
+/// (such as shortcuts under the godspeed folder) match their underlying space file.
+fn normalized_path(path: &Path) -> PathBuf {
+	std::fs::canonicalize(path).map(fsx::without_long_prefix).unwrap_or_else(|_| resolve(path))
+}
+
+/// Returns the space file that `path` points to (matching either its resolved path or its
+/// canonical target on disk), or `None` when `path` is not a file in `space_id`.
+pub(crate) fn space_file_for_path(app: &App, space_id: &str, path: &Path) -> Option<SpaceFileMatch> {
+	let record = app.stores.spaces.get_space(space_id)?;
+	let target_real = normalized_path(path);
+	let target_resolved = resolve(path);
+	for file in record["files"].items() {
+		let Some(candidate) = space_file_path(app, &record, file) else { continue };
+		let candidate_path = Path::new(&candidate);
+		if normalized_path(candidate_path) == target_real || resolve(candidate_path) == target_resolved {
+			return Some(SpaceFileMatch { id: file["id"].str_or_empty().to_owned(), name: file["name"].str_or_empty().to_owned() });
+		}
+	}
+	None
+}
+
 /// The card's data for a space as it stands now. A recording is listed by its transcript
 /// (`readable_path`); unreadable files are listed without a path. Err when the space's graph
 /// cannot be read.
@@ -61,6 +85,7 @@ pub fn space_card_for(app: &App, record: &Json) -> Result<Json, String> {
 		.map(|file| {
 			let p = readable_path(app, record, file);
 			let mut entry = Obj::new();
+			entry.insert("id", file["id"].clone());
 			entry.insert("name", file["name"].clone());
 			entry.insert("kind", file["kind"].clone());
 			entry.insert("path", p.map_or(Json::Null, Json::from));
@@ -75,6 +100,9 @@ pub fn space_card_for(app: &App, record: &Json) -> Result<Json, String> {
 	card.insert("spaceId", record["id"].clone());
 	card.insert("name", record["name"].clone());
 	card.insert("description", record["description"].clone());
+	if let Some(folder) = record["linkedFolder"].as_str().filter(|f| !f.is_empty()) {
+		card.insert("linkedFolder", folder);
+	}
 	card.insert("files", listed);
 	if !topics.is_empty() {
 		card.insert("topics", topics);
@@ -113,4 +141,29 @@ pub(crate) fn apply_space_card(app: &App, chat_id: &str, record: Option<&Json>) 
 		(None, None) => return Ok(()),
 	}
 	app.stores.chats.save_messages(chat_id, &messages)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::app::test_support::{scratch_dir, test_app};
+
+	#[test]
+	fn space_file_for_path_resolves_copied_files_and_symlinks() {
+		let root = scratch_dir("space-card-lookup");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].str_or_empty().to_owned();
+		let added = crate::spaces::add_copied_file(&app, &space_id, "HW7.pdf", b"%PDF-1.4").unwrap();
+		let record = app.stores.spaces.get_space(&space_id).unwrap();
+		let abs = PathBuf::from(space_file_path(&app, &record, &added).unwrap());
+		let expected = SpaceFileMatch { id: added["id"].str_or_empty().to_owned(), name: "HW7.pdf".to_owned() };
+		assert_eq!(space_file_for_path(&app, &space_id, &abs), Some(expected.clone()));
+		#[cfg(unix)]
+		{
+			let shortcut = root.join("HW7-shortcut.pdf");
+			std::os::unix::fs::symlink(&abs, &shortcut).unwrap();
+			assert_eq!(space_file_for_path(&app, &space_id, &shortcut), Some(expected));
+		}
+		assert_eq!(space_file_for_path(&app, &space_id, &root.join("other.pdf")), None);
+	}
 }

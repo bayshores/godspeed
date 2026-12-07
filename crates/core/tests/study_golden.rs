@@ -162,7 +162,8 @@ fn replay(cases: &[Json], c: &Json) {
 	} else if name == "conclude marks done" {
 		same(name, Json::Arr(list(&args["outcomes"]).iter().map(|o| Json::from(homework::conclude_marks_done(o))).collect()), want);
 	} else if name.starts_with("homework context ") {
-		same(name, Json::from(homework::homework_context_text(text(&args["spaceId"]), &args["deadline"], &args["assignment"], &list(&args["problems"]), &list(&args["topics"]))), want);
+		let files = args.get("spaceFiles").and_then(Json::as_arr).map_or(&[][..], Vec::as_slice);
+		same(name, Json::from(homework::homework_context_text(text(&args["spaceId"]), &args["deadline"], &args["assignment"], &list(&args["problems"]), &list(&args["topics"]), files)), want);
 	} else if !replay_cheat_sheet(name, args, want) {
 		panic!("no replay for case {name}");
 	}

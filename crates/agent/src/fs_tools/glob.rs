@@ -11,8 +11,47 @@ fn expand_braces(pattern: &str) -> Vec<String> {
 	pattern[open + 1..close].split(',').flat_map(|alt| expand_braces(&format!("{before}{alt}{after}"))).collect()
 }
 
-/// A glob as an anchored regex: `*` stays within a segment, `**` crosses `/` (and eats the `/`
-/// after it), `?` is one unit, everything else is literal.
+/// Parses a glob character class `[...]` (with `[!...]` or `[^...]` negation) starting at `start`.
+/// Returns the regex fragment and the index of the closing `]`, or `None` when unclosed or invalid
+/// so the caller falls back cleanly to a literal `[`.
+fn parse_char_class(chars: &[char], start: usize) -> Option<(String, usize)> {
+	let mut j = start + 1;
+	if j >= chars.len() {
+		return None;
+	}
+	let negated = matches!(chars[j], '!' | '^');
+	if negated {
+		j += 1;
+	}
+	if j >= chars.len() {
+		return None;
+	}
+	let mut body = String::new();
+	// A literal `]` right at the start of a class is part of the class only when a later `]` closes it.
+	if chars[j] == ']' {
+		body.push_str("\\]");
+		j += 1;
+	}
+	while j < chars.len() && chars[j] != ']' {
+		match chars[j] {
+			'\\' => body.push_str("\\\\"),
+			'[' => body.push_str("\\["),
+			c => body.push(c),
+		}
+		j += 1;
+	}
+	if j >= chars.len() || body.is_empty() {
+		return None;
+	}
+	// A negated glob class never crosses a directory separator.
+	let fragment = if negated { format!("(?:(?!/)[^{body}])") } else { format!("[{body}]") };
+	Re::try_new(&fragment, "i").ok()?;
+	Some((fragment, j))
+}
+
+/// A glob as a case-insensitive anchored regex: `*` stays within a segment, `**` crosses `/` (and
+/// eats the `/` after it), `?` is one unit, `[...]` is a character class, and everything else is
+/// literal. Invalid or unclosed classes fall back to literal characters instead of panicking.
 fn glob_to_regex(glob: &str) -> Re {
 	let chars: Vec<char> = glob.chars().collect();
 	let mut pattern = String::new();
@@ -28,11 +67,18 @@ fn glob_to_regex(glob: &str) -> Re {
 			}
 			'*' => pattern.push_str("[^/]*"),
 			'?' => pattern.push_str("[^/]"),
+			'[' => match parse_char_class(&chars, i) {
+				Some((fragment, close)) => {
+					pattern.push_str(&fragment);
+					i = close;
+				}
+				None => pattern.push_str("\\["),
+			},
 			c => pattern.push_str(&re::escape(&c.to_string())),
 		}
 		i += 1;
 	}
-	Re::new(&format!("^{pattern}$"), "")
+	Re::try_new(&format!("^{pattern}$"), "i").unwrap_or_else(|_| Re::new(&format!("^{}$", re::escape(glob)), "i"))
 }
 
 enum Alternative {
@@ -113,5 +159,26 @@ mod tests {
 	fn a_question_mark_is_one_utf16_unit() {
 		assert!(!hit("?", "\u{1f600}"));
 		assert!(hit("??", "\u{1f600}"));
+	}
+
+	#[test]
+	fn character_classes_and_case_folding_work_without_panicking() {
+		assert!(hit("*[Hh][Ww]7*", "HW7_F26.pdf"));
+		assert!(hit("*hw7*", "HW7_F26.pdf"));
+		assert!(hit("*[Hh][Ww]7*", "course/hw7_f26.pdf"));
+		assert!(hit("file[0-9].pdf", "File4.PDF"));
+		assert!(!hit("file[0-9].pdf", "fileA.pdf"));
+		assert!(hit("file[!0-9].pdf", "fileA.pdf"));
+		assert!(!hit("file[!0-9].pdf", "file5.pdf"));
+		assert!(hit("file[^0-9].pdf", "fileA.pdf"));
+		assert!(!hit("file[^0-9].pdf", "file5.pdf"));
+		assert!(!hit("a[!x]b", "a/b"), "negated class does not cross /");
+		// Unclosed brackets, empty brackets, and reversed ranges never panic and fall back cleanly.
+		assert!(hit("a[b", "a[b"));
+		assert!(!hit("a[b", "ab"));
+		assert!(hit("a[]b", "a[]b"));
+		assert!(hit("a[]b]", "a]"));
+		assert!(hit("a[]b]", "ab"));
+		assert!(hit("a[z-a]b", "a[z-a]b"));
 	}
 }

@@ -335,6 +335,7 @@ impl World {
 				today_note: Some(Arc::new(|| "[Today] Monday".to_owned())),
 				search: Some(space_search()),
 				set_note: Some(Arc::new(|text| format!("Note saved: {text}"))),
+				lookup_file: None,
 			}),
 			search_graph: Some(search_graph(vec![graph_node("n_a", "Alpha"), graph_node("n_b", "Beta")])),
 			save_rule: Some(save_rule()),
@@ -716,7 +717,7 @@ async fn job_and_space_cases() -> Vec<(&'static str, Json)> {
 	)
 	.await;
 	let space_only = |space_card: Arc<dyn Fn() -> Result<Option<Json>, String> + Send + Sync>| {
-		let side = LessonSide { space: Some(SpaceToolContext { space_card, today_note: None, search: None, set_note: None }), ..LessonSide::default() };
+		let side = LessonSide { space: Some(SpaceToolContext { space_card, today_note: None, search: None, set_note: None, lookup_file: None }), ..LessonSide::default() };
 		teacher_tools(&TeacherToolContext { side, ..w.teacher("lesson") }, None)
 	};
 	let gone = script(&space_only(Arc::new(|| Ok(None))), vec![("read_space", json!({}))]).await;

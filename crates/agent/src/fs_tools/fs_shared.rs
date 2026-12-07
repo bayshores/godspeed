@@ -5,16 +5,43 @@
 use std::fs::FileType;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gs_base::config::{home_dir, is_absolute, resolve};
 use gs_base::{fsx, num, posix, text};
+use gs_engine::turn::tool_execute::TOOL_RESULT_MAX_CHARS;
 use gs_json::Json;
 
-/// The output ceiling for every fs tool.
-pub(crate) const MAX_OUTPUT_BYTES: usize = 50 * 1024;
+/// Space kept inside `TOOL_RESULT_MAX_CHARS` for a file tool's own pagination notice so its whole
+/// answer fits within the single central limit without being truncated a second time.
+const FS_NOTICE_RESERVE: usize = 250;
 pub(crate) const GREP_MAX_LINE_LENGTH: usize = 500;
 /// Wall-clock budget for tree walks (find and grep over a whole home folder).
 pub(crate) const WALK_TIMEOUT_MS: i64 = 10_000;
+
+/// A space file that a path on disk resolves to, used to steer space PDFs to `read_passage`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpaceFileMatch {
+	pub id: String,
+	pub name: String,
+}
+
+/// Looks up whether a path on disk belongs to a file in the current lesson's space.
+pub type SpaceFileLookup = Arc<dyn Fn(&Path) -> Option<SpaceFileMatch> + Send + Sync>;
+
+/// The answer `read` and `grep` give when asked to open a PDF that belongs to the lesson's space.
+pub(crate) fn space_pdf_redirect(file: &SpaceFileMatch) -> String {
+	format!(
+		"This is space file {} (file_id \"{}\"). Read its pages directly with read_passage(file_id: \"{}\", range: \"p. 1\") instead of starting a pdf job.",
+		file.name, file.id, file.id
+	)
+}
+
+/// The character budget for file-tool body lines so the body plus its notice stays inside
+/// `TOOL_RESULT_MAX_CHARS`.
+pub(crate) fn fs_body_limit() -> usize {
+	TOOL_RESULT_MAX_CHARS - FS_NOTICE_RESERVE
+}
 
 /// A path argument: absolute stays, a leading `~` means home, relative or absent means home.
 pub fn resolve_source_path(p: Option<&str>) -> PathBuf {
@@ -45,9 +72,22 @@ pub(crate) fn format_size(bytes: u64) -> String {
 	if bytes >= 1024 { format!("{}KB", num::to_fixed(bytes as f64 / 1024.0, 1)) } else { format!("{bytes}B") }
 }
 
-/// The output ceiling as the tools print it, "50.0KB".
+/// The output ceiling as the tools print it, matching the single central limit.
 pub(crate) fn output_limit() -> String {
-	format_size(MAX_OUTPUT_BYTES as u64)
+	format!("{} characters", format_count(TOOL_RESULT_MAX_CHARS))
+}
+
+/// Formats a positive integer with thousands separators, such as `30,000`.
+fn format_count(n: usize) -> String {
+	let digits = n.to_string();
+	let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+	for (i, ch) in digits.chars().rev().enumerate() {
+		if i > 0 && i % 3 == 0 {
+			out.push(',');
+		}
+		out.push(ch);
+	}
+	out.chars().rev().collect()
 }
 
 /// Refuses a path that is not a directory, in the words ls and find share.
@@ -57,21 +97,17 @@ pub(crate) fn existing_dir(dir: &Path) -> Result<(), String> {
 	if meta.is_dir() { Ok(()) } else { Err(format!("Not a directory: {shown}")) }
 }
 
-/// `Buffer.byteLength(s, "utf-8")`.
-pub(crate) fn byte_len(s: &str) -> usize {
-	text::utf8_bytes(s).len()
-}
-
-/// Caps output to `MAX_OUTPUT_BYTES` on whole lines.
+/// Caps output to the single central limit on whole lines.
 pub(crate) fn cap_output(lines: &[String]) -> (String, bool) {
+	let limit = fs_body_limit();
 	let mut out: Vec<&str> = Vec::new();
-	let mut bytes = 0;
+	let mut chars = 0;
 	for line in lines {
-		let add = byte_len(line) + usize::from(!out.is_empty());
-		if bytes + add > MAX_OUTPUT_BYTES {
+		let add = line.chars().count() + usize::from(!out.is_empty());
+		if chars + add > limit {
 			return (out.join("\n"), true);
 		}
-		bytes += add;
+		chars += add;
 		out.push(line);
 	}
 	(out.join("\n"), false)
@@ -128,8 +164,8 @@ mod tests {
 		assert_eq!(format_size(0), "0B");
 		assert_eq!(format_size(1023), "1023B");
 		assert_eq!(format_size(1024), "1.0KB");
-		assert_eq!(format_size(MAX_OUTPUT_BYTES as u64), "50.0KB");
 		assert_eq!(format_size(2_160_000), "2109.4KB");
+		assert_eq!(output_limit(), "30,000 characters");
 	}
 
 	#[test]
@@ -158,7 +194,7 @@ mod tests {
 
 	#[test]
 	fn output_is_cut_on_whole_lines() {
-		let lines: Vec<String> = (0..3).map(|_| "x".repeat(MAX_OUTPUT_BYTES / 2 - 1)).collect();
+		let lines: Vec<String> = (0..3).map(|_| "x".repeat(fs_body_limit() / 2 - 1)).collect();
 		let (content, truncated) = cap_output(&lines);
 		assert!(truncated);
 		assert_eq!(content.lines().count(), 2);

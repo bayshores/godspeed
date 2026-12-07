@@ -8,7 +8,7 @@ use crate::contracts::space::{SPACE_ICONS, SIGNATURE_MAX};
 /// Each tool's description, by tool name, in source order.
 pub const SPACE_TOOL_TEXT: [(&str, &str); 16] = [
 	("list_spaces", "List learner's spaces, closed ones included, with file and lesson counts."),
-	("read_space", "Read one space: description, file counts per status (pending, extracting, ready, failed, needs-whisper) and files that couldn't be read, knowledge-graph topics with fact counts, deadlines (kind, date, time, done, files each covers), outOfDate when one looks missing, path (each topic's status, what the next covers), lessons, today's local date and time. files: true lists every file instead (id, kind, status, size, path on disk). To find something inside files: search_space_files."),
+	("read_space", "Read one space: description, file counts per status (pending, extracting, ready, failed, needs-whisper) and files that couldn't be read, knowledge-graph topics with fact counts, deadlines (open deadlines with kind, date, time, covered files; done deadlines with id, name, date, done and file counts), outOfDate when one looks missing, path (each topic's status, what the next covers), lessons, today's local date and time. files: true (or name to filter by substring, case ignored) lists matching files with their ids, kinds, sizes, and paths relative to the linked folder. To find something inside files: search_space_files."),
 	("search_space_files", "Search all of a space's files (readings, slides, transcripts, syllabus, assignments) by meaning and keywords. Returns best passages, each with id, file, place (page, slide, time or lines) and short snippet. Open needed ones with read_passage, not whole files."),
 	("read_passage", "Read one passage of a space file by its id from search_space_files, or a file's passages at a place (file_id + range, e.g. a whole page). Returns text with ids of passages before and after, to keep reading."),
 	("create_space", "Create a space for one thing the learner studies (university course, certification, language). Description is shown to the teacher in every lesson of the space: level, book or source they follow, its notation, what they work toward (a course's exams, an interview). Add deadlines with add_space_deadline. A goal with no syllabus (a job, a skill): send path, the topics toward it in order, leaving out what the learner already knows."),
@@ -28,6 +28,7 @@ pub const SPACE_TOOL_TEXT: [(&str, &str); 16] = [
 /// The argument descriptions both tool schemas share.
 pub struct SpaceArgText {
 	pub files: &'static str,
+	pub files_name: &'static str,
 	pub query: &'static str,
 	pub limit: &'static str,
 	pub passage_id: &'static str,
@@ -87,7 +88,8 @@ pub struct SpaceArgText {
 }
 
 pub static SPACE_ARG_TEXT: LazyLock<SpaceArgText> = LazyLock::new(|| SpaceArgText {
-	files: "List every file with its id (needed for file_ids). Default false.",
+	files: "List every file with its id (needed for file_ids). Pass name to filter a large space. Default false.",
+	files_name: "Filter listed files to those whose name contains this text (case ignored). Implies files: true.",
 	query: "What to look for, in plain words.",
 	limit: "Most passages to return (default 8).",
 	passage_id: "A passage id from search_space_files (or a previous/next id).",

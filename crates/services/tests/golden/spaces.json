@@ -242,50 +242,59 @@
 					"spaceId": "cls_golden_a",
 					"name": "Linear Algebra",
 					"description": "Vectors and matrices",
+					"linkedFolder": "<root>/linked/la",
 					"files": [
 						{
+							"id": "f_a00000000001",
 							"name": "notes.md",
 							"kind": "study",
 							"path": "<root>/linked/la/week1/notes.md",
 							"status": "done"
 						},
 						{
+							"id": "f_a00000000002",
 							"name": "Lecture 3.mp4",
 							"kind": "study",
 							"path": "<root>/data/spaces/cls_golden_a/files/transcripts/f_a00000000002.txt",
 							"status": "done"
 						},
 						{
+							"id": "f_a00000000003",
 							"name": "Lecture 4.mp4",
 							"kind": "study",
 							"path": "<root>/linked/la/Lecture 4.vtt",
 							"status": "done"
 						},
 						{
+							"id": "f_a00000000004",
 							"name": "Lecture 4.vtt",
 							"kind": "study",
 							"path": "<root>/linked/la/Lecture 4.vtt",
 							"status": "done"
 						},
 						{
+							"id": "f_a00000000005",
 							"name": "syllabus.pdf",
 							"kind": "info",
 							"path": "<root>/data/spaces/cls_golden_a/files/f_a00000000005/syllabus.pdf",
 							"status": "failed"
 						},
 						{
+							"id": "f_a00000000006",
 							"name": "gone.txt",
 							"kind": "study",
 							"path": "<root>/linked/la/gone.txt",
 							"status": "done"
 						},
 						{
+							"id": "f_a00000000007",
 							"name": "Lecture 5.mp4",
 							"kind": "study",
 							"path": null,
 							"status": "done"
 						},
 						{
+							"id": "f_a00000000008",
 							"name": "Week 2 notes.md",
 							"kind": "study",
 							"path": "<root>/linked/la/week2/Week 2 notes.md",
@@ -299,12 +308,14 @@
 					"description": "Last year's",
 					"files": [
 						{
+							"id": "f_b00000000001",
 							"name": "notes.md",
 							"kind": "study",
 							"path": "<root>/data/spaces/cls_golden_b/files/f_b00000000001/notes.md",
 							"status": "done"
 						},
 						{
+							"id": "f_b00000000002",
 							"name": "lost.txt",
 							"kind": "study",
 							"path": null,

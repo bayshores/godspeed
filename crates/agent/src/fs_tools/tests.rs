@@ -20,6 +20,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 use super::find::find_tool;
+use super::fs_shared::{SpaceFileLookup, SpaceFileMatch};
 use super::grep::grep_tool;
 use super::ls::ls_tool;
 use super::pdf_read::create_pdf_read_tools;
@@ -122,7 +123,7 @@ fn protected_paths(dir: &TempDir) -> [String; 3] {
 async fn read_refuses_protected_paths() {
 	let dir = TempDir::new("read-protected");
 	for given in protected_paths(&dir) {
-		assert_eq!(err(&read_tool(), json!({ "path": given.as_str() })).await, format!("Access denied: {given} is a protected location."));
+		assert_eq!(err(&read_tool(None), json!({ "path": given.as_str() })).await, format!("Access denied: {given} is a protected location."));
 	}
 }
 
@@ -153,9 +154,9 @@ async fn grep_refuses_protected_paths_and_walks_around_them() {
 	dir.put("a.txt", "x");
 	dir.put("sub/.env.local", "x");
 	for given in protected_paths(&dir) {
-		assert_eq!(err(&grep_tool(), json!({ "pattern": "x", "path": given.as_str() })).await, format!("Access denied: {given} is a protected location."));
+		assert_eq!(err(&grep_tool(None), json!({ "pattern": "x", "path": given.as_str() })).await, format!("Access denied: {given} is a protected location."));
 	}
-	assert_eq!(ok(&grep_tool(), json!({ "pattern": "x", "path": dir.text("") })).await, "a.txt:1: x");
+	assert_eq!(ok(&grep_tool(None), json!({ "pattern": "x", "path": dir.text("") })).await, "a.txt:1: x");
 }
 
 // read
@@ -164,7 +165,7 @@ async fn grep_refuses_protected_paths_and_walks_around_them() {
 async fn read_returns_text_by_lines() {
 	let dir = TempDir::new("read");
 	dir.put("a.txt", "one\ntwo\nthree\n");
-	let tool = read_tool();
+	let tool = read_tool(None);
 	let file = dir.text("a.txt");
 	assert_eq!(ok(&tool, json!({ "path": file.as_str() })).await, "one\ntwo\nthree\n");
 	assert_eq!(ok(&tool, json!({ "path": file.as_str(), "offset": 2, "limit": 1 })).await, "two\n\n[2 more lines in file. Use offset=3 to continue.]");
@@ -191,7 +192,7 @@ async fn attached(tool: &Arc<dyn Tool>, file: &str) -> (String, (u32, u32)) {
 async fn read_attaches_small_pictures_as_they_are() {
 	let dir = TempDir::new("read-small");
 	dir.put("pic.PNG", picture(image::ImageFormat::Png, 8, 6));
-	let tool = read_tool();
+	let tool = read_tool(None);
 	assert_eq!(attached(&tool, &dir.text("pic.PNG")).await, ("image/png".to_owned(), (8, 6)));
 	let result = tool.execute(json!({ "path": dir.text("pic.PNG") }), ToolContext { tool_call_id: "c".to_owned(), abort: Abort::new() }).await.unwrap();
 	assert!(result["content"][0]["text"].as_str().unwrap().starts_with("Read image file [image/png] \u{2014} pic.PNG ("));
@@ -203,10 +204,47 @@ async fn read_shrinks_big_pictures_and_turns_other_formats_into_png_or_jpeg() {
 	dir.put("big.png", picture(image::ImageFormat::Png, 3000, 2000));
 	dir.put("old.bmp", picture(image::ImageFormat::Bmp, 40, 30));
 	dir.put("not-a-picture.png", [1u8, 2, 3, 4]);
-	let tool = read_tool();
+	let tool = read_tool(None);
 	assert_eq!(attached(&tool, &dir.text("big.png")).await, ("image/png".to_owned(), (1568, 1045)));
 	assert_eq!(attached(&tool, &dir.text("old.bmp")).await, ("image/jpeg".to_owned(), (40, 30)));
 	assert_eq!(err(&tool, json!({ "path": dir.text("not-a-picture.png") })).await, "Can't read not-a-picture.png.");
+}
+
+#[tokio::test]
+async fn read_and_grep_redirect_space_pdfs_to_read_passage() {
+	let dir = TempDir::new("space-pdf-redirect");
+	dir.put("course/HW7_F26.pdf", "%PDF-1.4\nbody");
+	dir.put("other/notes.pdf", "%PDF-1.4\nbody");
+	#[cfg(unix)]
+	dir.link("course/HW7_F26.pdf", "shortcut-hw7.pdf");
+	let target = std::fs::canonicalize(dir.path().join("course/HW7_F26.pdf")).unwrap();
+	let lookup: SpaceFileLookup = Arc::new(move |path| {
+		let canon = std::fs::canonicalize(path).ok()?;
+		(canon == target).then(|| SpaceFileMatch { id: "f_hw7".to_owned(), name: "HW7_F26.pdf".to_owned() })
+	});
+	let reader = read_tool(Some(lookup.clone()));
+	let grepper = grep_tool(Some(lookup));
+
+	let read_out = ok(&reader, json!({ "path": dir.text("course/HW7_F26.pdf") })).await;
+	assert!(read_out.contains("HW7_F26.pdf"), "{read_out}");
+	assert!(read_out.contains("f_hw7"), "{read_out}");
+	assert!(read_out.contains("read_passage(file_id: \"f_hw7\", range: \"p. 1\")"), "{read_out}");
+	assert!(!read_out.contains("dispatch a pdf job"), "{read_out}");
+
+	let grep_out = ok(&grepper, json!({ "pattern": "body", "path": dir.text("course/HW7_F26.pdf") })).await;
+	assert_eq!(grep_out, read_out);
+
+	#[cfg(unix)]
+	{
+		let via_link = ok(&reader, json!({ "path": dir.text("shortcut-hw7.pdf") })).await;
+		assert_eq!(via_link, read_out);
+		let grep_via_link = ok(&grepper, json!({ "pattern": "body", "path": dir.text("shortcut-hw7.pdf") })).await;
+		assert_eq!(grep_via_link, read_out);
+	}
+
+	// A PDF that does not belong to the space keeps the ordinary binary/PDF answer.
+	let other_out = ok(&reader, json!({ "path": dir.text("other/notes.pdf") })).await;
+	assert!(other_out.contains("dispatch a pdf job"), "{other_out}");
 }
 
 #[tokio::test]
@@ -214,7 +252,7 @@ async fn read_refuses_binaries() {
 	let dir = TempDir::new("read-binary");
 	dir.put("data.bin", [0u8, 1, 2]);
 	dir.put("paper.pdf", "%PDF-1.4");
-	let tool = read_tool();
+	let tool = read_tool(None);
 	assert_eq!(ok(&tool, json!({ "path": dir.text("data.bin") })).await, "data.bin is a binary file (3B), not readable as text.");
 	assert_eq!(ok(&tool, json!({ "path": dir.text("paper.pdf") })).await, "paper.pdf is a binary file (8B), not readable as text. For a PDF, dispatch a pdf job if you have that tool.");
 }
@@ -223,7 +261,7 @@ async fn read_refuses_binaries() {
 async fn read_words_failures_like_node() {
 	let dir = TempDir::new("read-fail");
 	dir.put("sub/x.txt", "x");
-	let tool = read_tool();
+	let tool = read_tool(None);
 	assert_eq!(err(&tool, json!({ "path": dir.text("missing.txt") })).await, format!("ENOENT: no such file or directory, open '{}'", dir.text("missing.txt")));
 	assert_eq!(err(&tool, json!({ "path": dir.text("missing.pdf") })).await, format!("ENOENT: no such file or directory, stat '{}'", dir.text("missing.pdf")));
 	// Links and locks need macOS or Linux, and Node's EISDIR for a folder was only seen there.
@@ -276,13 +314,14 @@ async fn ls_words_failures() {
 }
 
 #[tokio::test]
-async fn ls_cuts_at_fifty_kb() {
+async fn ls_cuts_at_central_char_limit() {
 	let dir = TempDir::new("ls-big");
 	for i in 0..300 {
 		dir.put(&format!("{i:03}-{}", "x".repeat(200)), "");
 	}
 	let out = ok(&ls_tool(), json!({ "path": dir.text("") })).await;
-	assert!(out.ends_with("\n\n[Truncated: 50.0KB limit]"));
+	assert!(out.ends_with("\n\n[Truncated: 30,000 characters limit]"), "{out}");
+	assert!(out.chars().count() <= gs_engine::turn::tool_execute::TOOL_RESULT_MAX_CHARS);
 }
 
 // find
@@ -290,11 +329,14 @@ async fn ls_cuts_at_fifty_kb() {
 #[tokio::test]
 async fn find_matches_globs_and_skips_noise() {
 	let dir = TempDir::new("find");
-	for file in ["src/main.ts", "src/deep/util.ts", "src/deep/util.spec.ts", "README.md", "node_modules/p.ts", ".git/c.ts", "Library/l.ts", ".Trash/t.ts"] {
+	for file in ["src/main.ts", "src/deep/util.ts", "src/deep/util.spec.ts", "README.md", "HW7_F26.pdf", "node_modules/p.ts", ".git/c.ts", "Library/l.ts", ".Trash/t.ts"] {
 		dir.put(file, "");
 	}
 	#[cfg(unix)]
-	dir.link("src", "linked");
+	{
+		dir.link("src", "linked");
+		dir.link("HW7_F26.pdf", "HW7_link.pdf");
+	}
 	let tool = find_tool();
 	let find = |pattern: &str| ok(&tool, json!({ "pattern": pattern, "path": dir.text("") }));
 	assert_eq!(find("*.ts").await, "src/deep/util.spec.ts\nsrc/deep/util.ts\nsrc/main.ts");
@@ -302,7 +344,15 @@ async fn find_matches_globs_and_skips_noise() {
 	assert_eq!(find("deep/*.ts").await, "src/deep/util.spec.ts\nsrc/deep/util.ts");
 	assert_eq!(find("*.{md,spec.ts}").await, "README.md\nsrc/deep/util.spec.ts");
 	assert_eq!(find("/README.md").await, "README.md");
-	assert_eq!(find("*.zzz").await, "No files found matching pattern");
+	assert!(find("*[Hh][Ww]7*").await.contains("HW7_F26.pdf"));
+	assert!(find("*hw7*").await.contains("HW7_F26.pdf"));
+	#[cfg(unix)]
+	{
+		let hw = find("*hw7*").await;
+		assert!(hw.contains("HW7_link.pdf"), "symlink to regular file should be found: {hw}");
+		assert!(!find("*.ts").await.contains("linked/"), "symlink to directory must not be entered");
+	}
+	assert_eq!(find("*.zzz").await, format!("No files found matching pattern in {}", dir.path().display()));
 	assert_eq!(ok(&tool, json!({ "pattern": "*", "path": dir.text("node_modules") })).await, "p.ts");
 }
 
@@ -328,7 +378,7 @@ async fn grep_finds_lines_with_context() {
 	dir.put("sub/b.txt", "hit\n");
 	dir.put("bin.dat", [b'h', b'i', b't', 0]);
 	dir.put("node_modules/n.txt", "hit\n");
-	let tool = grep_tool();
+	let tool = grep_tool(None);
 	let path = dir.text("");
 	let plain = json!({ "pattern": "hit", "path": path.as_str() });
 	assert_eq!(ok(&tool, plain).await, "a.txt:2: two hit\na.txt:5: five hit\nsub/b.txt:1: hit");
@@ -340,6 +390,11 @@ async fn grep_finds_lines_with_context() {
 	assert_eq!(ok(&tool, folded).await, "sub/b.txt:1: hit");
 	let literal = json!({ "pattern": "h.t", "path": path.as_str(), "literal": true });
 	assert_eq!(ok(&tool, literal).await, "No matches found");
+	dir.put("exam.txt", "Midterm 1\nFinal EXAM\n");
+	let inline_ci = json!({ "pattern": "(?i)midterm|exam", "path": dir.text("exam.txt") });
+	assert_eq!(ok(&tool, inline_ci).await, "exam.txt:1: Midterm 1\nexam.txt:2: Final EXAM");
+	let literal_ci = json!({ "pattern": "(?i)midterm", "path": dir.text("exam.txt"), "literal": true });
+	assert_eq!(ok(&tool, literal_ci).await, "No matches found");
 }
 
 #[tokio::test]
@@ -348,7 +403,7 @@ async fn grep_words_bad_patterns_and_files_like_node() {
 	dir.put("a.txt", "x\n");
 	dir.put("big.txt", "a".repeat(2_200_000));
 	dir.put("bin.dat", [0u8; 4]);
-	let tool = grep_tool();
+	let tool = grep_tool(None);
 	let path = dir.text("");
 	assert_eq!(err(&tool, json!({ "pattern": "(", "path": path.as_str() })).await, "Invalid regular expression: /(/: Unterminated group");
 	assert_eq!(err(&tool, json!({ "pattern": "*", "path": path.as_str(), "ignoreCase": true })).await, "Invalid regular expression: /*/i: Nothing to repeat");
@@ -363,12 +418,13 @@ async fn grep_words_bad_patterns_and_files_like_node() {
 async fn grep_cuts_long_lines_and_big_output() {
 	let dir = TempDir::new("grep-long");
 	dir.put("long.txt", format!("hit {}\n", "z".repeat(600)));
-	let tool = grep_tool();
+	let tool = grep_tool(None);
 	let long = ok(&tool, json!({ "pattern": "hit", "path": dir.text("long.txt") })).await;
 	assert_eq!(long, format!("long.txt:1: hit {}\u{2026} [truncated]\n\n[Some lines truncated to 500 chars. Use read tool to see full lines]", "z".repeat(496)));
 	dir.put("many/wide.txt", ("hit ".to_owned() + &"q".repeat(480) + "\n").repeat(200));
 	let capped = ok(&tool, json!({ "pattern": "hit", "path": dir.text("many"), "limit": 150 })).await;
-	assert!(capped.ends_with("\n\n[50.0KB limit reached]"));
+	assert!(capped.ends_with("\n\n[30,000 characters limit reached]"), "{capped}");
+	assert!(capped.chars().count() <= gs_engine::turn::tool_execute::TOOL_RESULT_MAX_CHARS);
 }
 
 // stopping
@@ -377,7 +433,7 @@ async fn grep_cuts_long_lines_and_big_output() {
 async fn find_and_grep_stop_when_aborted() {
 	let dir = TempDir::new("abort");
 	dir.put("a.txt", "x");
-	for (tool, args) in [(find_tool(), json!({ "pattern": "*", "path": dir.text("") })), (grep_tool(), json!({ "pattern": "x", "path": dir.text("") }))] {
+	for (tool, args) in [(find_tool(), json!({ "pattern": "*", "path": dir.text("") })), (grep_tool(None), json!({ "pattern": "x", "path": dir.text("") }))] {
 		let abort = Abort::new();
 		abort.abort();
 		let result = tool.execute(args, ToolContext { tool_call_id: "c".to_owned(), abort }).await.unwrap();

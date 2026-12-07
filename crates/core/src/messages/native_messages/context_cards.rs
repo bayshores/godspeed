@@ -65,23 +65,85 @@ fn readable_files(card: &Json) -> Vec<&Json> {
 	card["files"].items().iter().filter(|f| !matches!(f.get("path"), Some(Json::Null))).collect()
 }
 
-/// The space's readable files, one line each with its path. Only read_space with `files: true` shows it:
-/// the card just counts them, so lessons don't carry the list.
-pub fn space_files_text(card: &Json) -> String {
-	let readable = readable_files(card);
-	if readable.is_empty() {
+/// Strips `linked_folder` from `path` when `path` sits directly inside it, keeping paths outside
+/// the linked folder untouched.
+fn relative_to_folder<'a>(path: &'a str, linked_folder: Option<&str>) -> &'a str {
+	let Some(folder) = linked_folder.map(|f| f.trim_end_matches(['/', '\\'])).filter(|f| !f.is_empty()) else {
+		return path;
+	};
+	match path.strip_prefix(folder) {
+		Some(rest) if rest.starts_with('/') || rest.starts_with('\\') => rest.trim_start_matches(['/', '\\']),
+		_ => path,
+	}
+}
+
+/// Formats a space's file list for both the lesson and Ask-page `read_space` tools: optional
+/// case-insensitive substring `name_filter`, every file's `id` printed on its line, and the
+/// `linked_folder` printed once at the top with paths inside it shown relative to that folder.
+pub fn format_space_files(files: &[Json], linked_folder: Option<&str>, name_filter: Option<&str>) -> String {
+	let needle = name_filter.map(str::trim).filter(|s| !s.is_empty());
+	if files.is_empty() && needle.is_none() {
 		return String::new();
 	}
-	let mut lines = vec!["Space files (study material = turned into the space's knowledge graph; space info = a syllabus, a schedule, logistics):".to_owned()];
-	for f in readable {
+	let needle_lower = needle.map(str::to_lowercase);
+	let matched: Vec<&Json> = match &needle_lower {
+		Some(q) => files.iter().filter(|f| f["name"].str_or_empty().to_lowercase().contains(q)).collect(),
+		None => files.iter().collect(),
+	};
+	if matched.is_empty() {
+		let label = needle.unwrap_or_default();
+		return format!("No space files match \"{label}\" ({} files in space).", files.len());
+	}
+	let header = match needle {
+		Some(label) => format!("Space files matching \"{label}\" ({} of {}; study material = turned into the space's knowledge graph; space info = a syllabus, a schedule, logistics):", matched.len(), files.len()),
+		None => format!("Space files ({}; study material = turned into the space's knowledge graph; space info = a syllabus, a schedule, logistics):", matched.len()),
+	};
+	let folder = linked_folder.map(|f| f.trim_end_matches(['/', '\\'])).filter(|f| !f.is_empty());
+	let mut lines = vec![header];
+	if let Some(folder) = folder {
+		lines.push(format!("Linked folder: {folder}"));
+	}
+	for f in matched {
 		// Only a status other than "ready" is worth showing.
-		let status = (FileStatus::of(f) != Some(FileStatus::Ready)).then_some(&f["status"]);
-		let parts: Vec<String> = [Some(&f["size"]), status].into_iter().flatten().filter(|v| v.truthy()).map(|v| js_string(Some(v))).collect();
+		let status = (FileStatus::of(f) != Some(FileStatus::Ready)).then_some(&f["status"]).filter(|v| v.truthy());
+		let mut parts: Vec<String> = Vec::new();
+		if f["size"].truthy() {
+			parts.push(js_string(Some(&f["size"])));
+		}
+		if let Some(st) = status {
+			parts.push(js_string(Some(st)));
+		}
+		if f["error"].truthy() {
+			parts.push(format!("error: {}", js_string(Some(&f["error"]))));
+		}
+		if f["pdfId"].truthy() {
+			parts.push(format!("pdfId: {}", js_string(Some(&f["pdfId"]))));
+		}
+		if f["madeFrom"].truthy() {
+			parts.push(format!("madeFrom: {}", js_string(Some(&f["madeFrom"]))));
+		}
+		if f["lessonId"].truthy() {
+			parts.push(format!("lessonId: {}", js_string(Some(&f["lessonId"]))));
+		}
 		let about = if parts.is_empty() { String::new() } else { format!(" ({})", parts.join(", ")) };
 		let kind = if FileKind::of(f) == Some(FileKind::Study) { "study material" } else { "space info" };
-		lines.push(format!("- [{kind}] {}{about} — {}", js_string(f.get("name")), js_string(f.get("path"))));
+		let id = f["id"].str_or_empty();
+		let id_prefix = if id.is_empty() { String::new() } else { format!("{id} ") };
+		let path_part = match f["path"].as_str().filter(|p| !p.is_empty()) {
+			Some(path) => format!(" — {}", relative_to_folder(path, folder)),
+			None => String::new(),
+		};
+		lines.push(format!("- {id_prefix}[{kind}] {}{about}{path_part}", js_string(f.get("name"))));
 	}
 	lines.join("\n")
+}
+
+/// The space's readable files, one line each with its id and path. Only `read_space` shows it
+/// (with `files: true` or a `name` filter): the card just counts them, so lessons do not carry the
+/// whole list.
+pub fn space_files_text(card: &Json, name_filter: Option<&str>) -> String {
+	let readable: Vec<Json> = readable_files(card).into_iter().cloned().collect();
+	format_space_files(&readable, card["linkedFolder"].as_str(), name_filter)
 }
 
 pub fn new_space_context_message(card: &Json) -> Json {
@@ -110,10 +172,11 @@ mod tests {
 			"spaceId": "c1",
 			"name": "Algebra 1",
 			"description": "  my words \n",
+			"linkedFolder": "/a",
 			"files": [
-				{ "name": "notes.pdf", "kind": "study", "path": "/a/notes.pdf", "size": "98 pages", "status": "ready" },
-				{ "name": "syl.pdf", "kind": "info", "path": "/a/syl.pdf", "status": "reading" },
-				{ "name": "gone.pdf", "kind": "info", "path": null },
+				{ "id": "f_notes", "name": "notes.pdf", "kind": "study", "path": "/a/notes.pdf", "size": "98 pages", "status": "ready" },
+				{ "id": "f_syl", "name": "syl.pdf", "kind": "info", "path": "/a/sub/syl.pdf", "status": "reading" },
+				{ "id": "f_gone", "name": "gone.pdf", "kind": "info", "path": null },
 			],
 			"topics": [{ "name": "Sums", "facts": 4 }, { "name": "Logs", "facts": 2 }],
 		});
@@ -122,13 +185,26 @@ mod tests {
 			"[Space context] — this lesson belongs to one of the learner's spaces:\n\nSpace: Algebra 1\n\nAbout the space (the learner's own words):\nmy words\n\nSpace files: 1 study material, 1 space info. Open them only when a question or step needs their contents: search_space_files finds passages; read_space with files: true lists them with their paths.\n\nTopics in the space's knowledge graph (facts in each):\nSums (4), Logs (2)"
 		);
 		assert_eq!(
-			space_files_text(&card),
-			"Space files (study material = turned into the space's knowledge graph; space info = a syllabus, a schedule, logistics):\n- [study material] notes.pdf (98 pages) — /a/notes.pdf\n- [space info] syl.pdf (reading) — /a/syl.pdf"
+			space_files_text(&card, None),
+			"Space files (2; study material = turned into the space's knowledge graph; space info = a syllabus, a schedule, logistics):\nLinked folder: /a\n- f_notes [study material] notes.pdf (98 pages) — notes.pdf\n- f_syl [space info] syl.pdf (reading) — sub/syl.pdf"
 		);
+		assert_eq!(
+			space_files_text(&card, Some("SYL")),
+			"Space files matching \"SYL\" (1 of 2; study material = turned into the space's knowledge graph; space info = a syllabus, a schedule, logistics):\nLinked folder: /a\n- f_syl [space info] syl.pdf (reading) — sub/syl.pdf"
+		);
+		assert_eq!(space_files_text(&card, Some("hw9")), "No space files match \"hw9\" (2 files in space).");
 		let bare = json!({ "name": "X", "description": "", "files": [], "topics": [] });
 		assert_eq!(space_card_text(&bare), "[Space context] — this lesson belongs to one of the learner's spaces:\n\nSpace: X");
-		assert_eq!(space_files_text(&bare), "");
+		assert_eq!(space_files_text(&bare, None), "");
 		assert_eq!(new_space_context_message(&bare)["details"], bare);
 		assert_eq!(new_study_context_message("t", "homework-context")["display"], json!(false));
+	}
+
+	#[test]
+	fn relative_to_folder_only_strips_complete_folder_prefixes() {
+		assert_eq!(relative_to_folder("/a/notes.pdf", Some("/a")), "notes.pdf");
+		assert_eq!(relative_to_folder("/a/notes.pdf", Some("/a/")), "notes.pdf");
+		assert_eq!(relative_to_folder("/a-other/notes.pdf", Some("/a")), "/a-other/notes.pdf");
+		assert_eq!(relative_to_folder("C:\\Course\\HW7.pdf", Some("C:\\Course")), "HW7.pdf");
 	}
 }

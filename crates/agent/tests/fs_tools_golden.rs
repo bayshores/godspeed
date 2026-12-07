@@ -113,7 +113,7 @@ fn for_this_disk(name: &str, recorded: Json, case_sensitive: bool) -> Json {
 
 fn tools_for(root: &Path) -> Vec<Arc<dyn Tool>> {
 	let pdf = Pdf::new(Path::new("/nonexistent"));
-	[read_tool(), ls_tool(), find_tool(), grep_tool()].into_iter().chain(web_tools()).chain(create_pdf_read_tools(&pdf, &root.join("pdf-job"))).collect()
+	[read_tool(None), ls_tool(), find_tool(), grep_tool(None)].into_iter().chain(web_tools()).chain(create_pdf_read_tools(&pdf, &root.join("pdf-job"))).collect()
 }
 
 #[tokio::test]

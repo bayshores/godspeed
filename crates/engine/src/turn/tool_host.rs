@@ -15,6 +15,7 @@ use gs_runtime::{ToolReply, ToolSpec};
 use super::abort::Abort;
 use super::messages::{error_tool_result, parts_of, text_block};
 use super::tool::{ExecutionMode, Tool, ToolContext};
+use super::tool_execute::cap_tool_parts;
 use super::validate::validate_tool_arguments;
 
 struct Finalized {
@@ -86,9 +87,9 @@ pub struct HostReply {
 }
 
 impl HostReply {
-	/// The reply as the agent gets it.
+	/// The reply as the agent gets it, bounded by the single central output limit.
 	pub fn agent_reply(&self) -> ToolReply {
-		ToolReply { content: parts_of(self.result["content"].items()), is_error: self.is_error, ends_turn: self.ends_turn }
+		ToolReply { content: cap_tool_parts(parts_of(self.result["content"].items())), is_error: self.is_error, ends_turn: self.ends_turn }
 	}
 }
 

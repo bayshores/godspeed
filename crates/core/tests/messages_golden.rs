@@ -150,7 +150,7 @@ fn context_cards_match_node() {
 	for case in arr(&golden("context cards")) {
 		if case.get("card").is_some() {
 			same(&Json::from(space_card_text(&case["card"])), &case["text"], &stringify(&case["card"]));
-			same(&Json::from(space_files_text(&case["card"])), &case["files"], &stringify(&case["card"]));
+			same(&Json::from(space_files_text(&case["card"], None)), &case["files"], &stringify(&case["card"]));
 			same(&norm(&new_space_context_message(&case["card"])), &case["message"], "space card");
 		} else if case.get("picks").is_some() {
 			let chains: Vec<String> = arr(&case["chains"]).iter().map(|c| s(c).to_owned()).collect();

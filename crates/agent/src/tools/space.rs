@@ -10,6 +10,7 @@ use gs_json::{Json, json};
 use gs_search::index::PassageRef;
 
 use super::fn_tool::FnTool;
+use crate::fs_tools::fs_shared::SpaceFileLookup;
 use gs_core::session::schema::{boolean, object, string, string_min};
 
 /// Saves the space note and gives the tool's reply.
@@ -29,6 +30,8 @@ pub struct SpaceToolContext {
 	pub search: Option<Arc<SpaceSearch>>,
 	/// Saves the note on the space cover and gives the tool's reply: with it, set_space_note exists.
 	pub set_note: Option<SetNote>,
+	/// Maps a path on disk to its space file so `read` and `grep` steer space PDFs to `read_passage`.
+	pub lookup_file: Option<SpaceFileLookup>,
 }
 
 /// The lesson's space-file search.
@@ -54,14 +57,17 @@ fn read_space_tool(ctx: &SpaceToolContext) -> FnTool {
 	let description = "Read the current card of this lesson's space: the space name, the learner's description of the space, how many files it has, and the topics of its knowledge graph. \
 		Use it for space details that changed since the lesson started. To find something inside the files, use search_space_files instead. \
 		It also returns today's date and time and the space's open deadlines (the [Today] note).";
-	let files = boolean("true also lists every file (study material and space info) with the path to open it. Ask only when you need a file's path: the list is long and stays in the lesson.");
-	FnTool::server("read_space", description, object(&[], vec![("files", files)]), move |args, _ctx| {
+	let files = boolean("true lists space files with their ids and paths. Pass name to filter a large space instead of listing every file.");
+	let name = string("Filter listed files to those whose name contains this text (case ignored). Implies files: true.");
+	FnTool::server("read_space", description, object(&[], vec![("files", files), ("name", name)]), move |args, _ctx| {
 		let (space_card, today_note) = (space_card.clone(), today_note.clone());
 		async move {
 			let Some(card) = space_card()? else {
 				return Ok(Json::from("This lesson's space no longer exists."));
 			};
-			let files = if args["files"].as_bool() == Some(true) { space_files_text(&card) } else { String::new() };
+			let filter = args["name"].as_str().map(str::trim).filter(|s| !s.is_empty());
+			let list_files = args["files"].as_bool().unwrap_or(filter.is_some());
+			let files = if list_files { space_files_text(&card, filter) } else { String::new() };
 			let parts = [space_card_text(&card), files, today_note.map(|note| note()).unwrap_or_default()];
 			Ok(Json::from(parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n")))
 		}
@@ -131,13 +137,17 @@ mod tests {
 
 	/// A space with 250 files: the list is what once filled a lesson's record.
 	fn big_space() -> SpaceToolContext {
-		let files: Vec<Json> = (0..250).map(|i| json!({ "id": format!("f_{i}"), "name": format!("Lecture {i}.pdf"), "kind": "study", "status": "ready", "path": format!("/space/files/Lecture {i}.pdf") })).collect();
-		let card = json!({ "spaceId": "spc_1", "name": "CSE 21", "description": "", "files": files });
-		SpaceToolContext { space_card: Arc::new(move || Ok(Some(card.clone()))), today_note: None, search: None, set_note: None }
+		let folder = "/Users/learner/Library/CloudStorage/GoogleDrive/My Drive/Courses/CSE 21";
+		let mut files: Vec<Json> = (0..249)
+			.map(|i| json!({ "id": format!("f_{i}"), "name": format!("Lecture {i}.pdf"), "kind": "study", "status": "ready", "path": format!("{folder}/Lectures/Lecture {i}.pdf") }))
+			.collect();
+		files.push(json!({ "id": "f_hw7", "name": "HW7_F26.pdf", "kind": "study", "status": "ready", "size": "4 pages", "path": format!("{folder}/Homework/HW7_F26.pdf") }));
+		let card = json!({ "spaceId": "spc_1", "name": "CSE 21", "description": "", "linkedFolder": folder, "files": files });
+		SpaceToolContext { space_card: Arc::new(move || Ok(Some(card.clone()))), today_note: None, search: None, set_note: None, lookup_file: None }
 	}
 
 	#[tokio::test]
-	async fn read_space_lists_the_files_only_when_asked() {
+	async fn read_space_lists_the_files_only_when_asked_and_supports_name_filter_and_ids() {
 		let tool = read_space_tool(&big_space());
 		let read = |args: Json| async {
 			let result = tool.execute(args, ToolContext { tool_call_id: "c1".to_owned(), abort: Abort::new() }).await.unwrap();
@@ -145,7 +155,15 @@ mod tests {
 		};
 		let card = read(json!({})).await;
 		assert!(card.len() < 4_000, "the card alone is {} characters", card.len());
-		assert!(card.contains("250 study material") && !card.contains("Lecture 249.pdf"), "{card}");
-		assert!(read(json!({ "files": true })).await.contains("Lecture 249.pdf"));
+		assert!(card.contains("250 study material") && !card.contains("Lecture 248.pdf"), "{card}");
+
+		let all = read(json!({ "files": true })).await;
+		assert!(all.chars().count() <= gs_engine::turn::tool_execute::TOOL_RESULT_MAX_CHARS, "250-file list exceeded cap: {}", all.chars().count());
+		assert!(all.contains("Linked folder: /Users/learner/Library/CloudStorage/GoogleDrive/My Drive/Courses/CSE 21"), "{all}");
+		assert!(all.contains("- f_hw7 [study material] HW7_F26.pdf (4 pages) — Homework/HW7_F26.pdf"), "{all}");
+
+		let filtered = read(json!({ "name": "hw7" })).await;
+		assert!(filtered.chars().count() <= gs_engine::turn::tool_execute::TOOL_RESULT_MAX_CHARS);
+		assert!(filtered.contains("f_hw7") && filtered.contains("HW7_F26.pdf") && !filtered.contains("Lecture 0.pdf"), "{filtered}");
 	}
 }

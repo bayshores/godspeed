@@ -112,6 +112,7 @@ fn full_side() -> LessonSide {
 				read_passage: Box::new(|_| String::new()),
 			})),
 			set_note: Some(Arc::new(|_| String::new())),
+			lookup_file: None,
 		}),
 		search_graph: Some(Arc::new(|_| Box::pin(async { Ok(json!({ "totalFacts": 0, "facts": [], "chains": [] })) }))),
 		save_rule: Some(Arc::new(|_, _, _| Json::Null)),

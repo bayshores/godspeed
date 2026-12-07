@@ -73,9 +73,11 @@ impl LessonSide {
 	}
 }
 
-/// The read-only tools over the learner's own files, in every agent's registry.
-pub(crate) fn file_tools() -> Vec<FnTool> {
-	[read_tool(), ls_tool(), find_tool(), grep_tool()].into_iter().map(FnTool::from_tool).collect()
+/// The read-only tools over the learner's own files, in every agent's registry. When the lesson
+/// belongs to a space, `read` and `grep` steer space PDFs directly to `read_passage`.
+pub(crate) fn file_tools(side: &LessonSide) -> Vec<FnTool> {
+	let lookup = side.space.as_ref().and_then(|space| space.lookup_file.clone());
+	[read_tool(lookup.clone()), ls_tool(), find_tool(), grep_tool(lookup)].into_iter().map(FnTool::from_tool).collect()
 }
 
 /// Drops every tool the resolved settings switch off, keeping the order of the rest.

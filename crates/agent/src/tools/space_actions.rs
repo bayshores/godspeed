@@ -71,7 +71,7 @@ fn schema_of(name: &str) -> Json {
 	let id = || ("space_id", space_id());
 	match name {
 		"list_spaces" => no_arguments(),
-		"read_space" => object(&["space_id"], vec![id(), ("files", boolean(t.files))]),
+		"read_space" => object(&["space_id"], vec![id(), ("files", boolean(t.files)), ("name", string(t.files_name))]),
 		"search_space_files" => object(
 			&["space_id", "query"],
 			vec![id(), ("query", string_min(1, t.query)), ("limit", json!({ "type": "integer", "minimum": 1, "maximum": 20, "description": t.limit }))],

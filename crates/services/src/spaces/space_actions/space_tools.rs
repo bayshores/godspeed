@@ -7,6 +7,7 @@ use gs_json::{Json, Obj, json};
 use gs_search::index::PassageRef;
 
 use crate::spaces::{link_folder, update_space};
+use crate::spaces::space_search::read_space_passage;
 use crate::app::agent_folder::shortcut_path_problem;
 use crate::graph::study_start::path_for;
 use super::space_view::path_view;
@@ -67,7 +68,9 @@ impl SpaceActions {
 
 	pub fn read_space(&self, args: &Json) -> ToolOutcome {
 		let space_id = args["space_id"].str_or_empty();
-		let (mut view, path) = match (self.space_view(space_id, args["files"].truthy()), path_for(&self.app, space_id)) {
+		let name = args["name"].as_str().map(str::trim).filter(|s| !s.is_empty());
+		let with_files = args["files"].as_bool().unwrap_or(name.is_some());
+		let (mut view, path) = match (self.space_view(space_id, with_files, name), path_for(&self.app, space_id)) {
 			(Ok(Some(view)), Ok(path)) => (view, path),
 			(Ok(None), _) => return no_space(space_id),
 			(Err(err), _) | (_, Err(err)) => return ToolOutcome::Err(err),
@@ -92,7 +95,7 @@ impl SpaceActions {
 		let space_id = args["space_id"].str_or_empty();
 		let Some(record) = self.app.stores.spaces.get_space(space_id) else { return no_space(space_id) };
 		let Some(at) = PassageRef::of_args(args) else { return ToolOutcome::Err(PassageRef::REFUSAL.to_owned()) };
-		self.done(Json::from(self.app.search.read_passage(space_id, record["files"].items(), &at)), Vec::new())
+		self.done(Json::from(read_space_passage(&self.app, space_id, record["files"].items(), &at)), Vec::new())
 	}
 
 	pub fn create_space(&self, args: &Json) -> ToolOutcome {
@@ -119,7 +122,7 @@ impl SpaceActions {
 		};
 		let id = created["id"].str_or_empty();
 		let label = format!("Creating {}", created["name"].str_or_empty());
-		let view = match self.space_view(id, false) {
+		let view = match self.space_view(id, false, None) {
 			Ok(view) => view,
 			Err(err) => return ToolOutcome::Err(err),
 		};
@@ -188,7 +191,7 @@ impl SpaceActions {
 			return ToolOutcome::Err(failure.error);
 		}
 		let label = format!("Linking {}", folder_name(Some(path)));
-		let view = match self.space_view(space_id, false) {
+		let view = match self.space_view(space_id, false, None) {
 			Ok(view) => view,
 			Err(err) => return ToolOutcome::Err(err),
 		};
@@ -238,7 +241,7 @@ mod tests {
 		assert_eq!(std::fs::read_to_string(path).unwrap(), "Two coding rounds and lunch.");
 		assert!(matches!(actions.add_space_file(&json!({ "space_id": space_id, "kind": "info" })), ToolOutcome::Err(e) if e == "Give path, or name and text."));
 
-		let interview = json!({ "kind": "interview", "name": "Onsite", "date": "2026-11-24", "time": "14:00", "file_ids": [guide["file"]["id"]], "about_file_id": about["file"]["id"] });
+		let interview = json!({ "kind": "interview", "name": "Onsite", "date": "2099-11-24", "time": "14:00", "file_ids": [guide["file"]["id"]], "about_file_id": about["file"]["id"] });
 		let (added, rows) = value(actions.add_space_deadline(&json!({ "space_id": space_id, "deadlines": [interview] })));
 		let deadline_id = added["deadlines"][0]["id"].as_str().unwrap().to_owned();
 		assert_eq!(added["deadlines"][0]["aboutFileId"], about["file"]["id"]);

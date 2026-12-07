@@ -175,6 +175,7 @@ fn space_tool_text_matches_node() {
 	let a = &*SPACE_ARG_TEXT;
 	let args = [
 		("files", a.files),
+		("filesName", a.files_name),
 		("query", a.query),
 		("limit", a.limit),
 		("passageId", a.passage_id),

@@ -48,7 +48,7 @@ const DATA_SECRETS: [&str; 2] = ["search-key", "settings.json"];
 
 /// Protected locations as lower-case path parts, in the spelling they are named by and with
 /// symlinks settled. A part is compared whole, so `.sshfoo` is not `.ssh`.
-pub struct Protected {
+pub(crate) struct Protected {
 	roots: Vec<Vec<String>>,
 	data_folders: Vec<Vec<String>>,
 }

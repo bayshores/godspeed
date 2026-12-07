@@ -178,7 +178,8 @@ mod tests {
 		assert_eq!(record["files"].as_arr().unwrap().len(), 1);
 		assert_eq!(std::fs::read_to_string(space_file_path(&app, &record, &second["file"]).unwrap()).unwrap(), "Problem 1, fixed.");
 		let (view, _) = value(actions.read_space(&json!({ "space_id": space_id, "files": true })));
-		assert_eq!(json!([view["files"][0]["madeFrom"], view["files"][0]["lessonId"]]), json!(["made/Algebra/Practice test.md", lesson]));
+		let listed = view["files"].str_or_empty();
+		assert!(listed.contains(second["file"]["id"].str_or_empty()) && listed.contains("madeFrom: made/Algebra/Practice test.md") && listed.contains(&format!("lessonId: {lesson}")), "{listed}");
 		assert!(crate::app::agent_memory::current_agent_briefing(&app, 4000).contains(&format!("lesson_id \"{lesson}\", its files: Practice test.md")));
 
 		// A file from anywhere else is the learner's: a second copy, never replaced.

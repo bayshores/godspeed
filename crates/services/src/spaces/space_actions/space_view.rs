@@ -1,6 +1,7 @@
 //! How a space looks to an agent: summary, file counts, topics, deadlines and lessons.
 
 use gs_base::clock;
+use gs_core::messages::native_messages::format_space_files;
 use gs_core::spaces::file_state::FileStatus;
 use gs_json::{Json, Obj, json};
 
@@ -45,7 +46,9 @@ fn file_entry(app: &App, record: &Json, sizes: &Obj, f: &Json) -> Json {
 	Json::Obj(entry)
 }
 
-/// The space's deadlines, with each file they name by its id and name.
+/// The space's deadlines: open deadlines carry their covered files by id and name, while done
+/// deadlines keep only id, name, date, done, and counts for their file lists so old exams do not
+/// bloat `read_space`.
 fn deadline_entries(record: &Json) -> Vec<Json> {
 	let named = |ids: &Json| -> Vec<Json> {
 		ids.as_arr()
@@ -62,6 +65,19 @@ fn deadline_entries(record: &Json) -> Vec<Json> {
 		.into_iter()
 		.flatten()
 		.map(|d| {
+			if d["done"].truthy() {
+				let mut entry = Obj::new();
+				for key in ["id", "name", "date"] {
+					entry.insert(key, d[key].clone());
+				}
+				entry.insert("done", Json::Bool(true));
+				entry.insert("files", d["fileIds"].items().len());
+				let left_out = d["leftOutIds"].items().len();
+				if left_out > 0 {
+					entry.insert("leftOut", left_out);
+				}
+				return Json::Obj(entry);
+			}
 			let mut entry = Obj::new();
 			for key in ["id", "kind", "name", "date"] {
 				entry.insert(key, d[key].clone());
@@ -87,10 +103,9 @@ fn deadline_entries(record: &Json) -> Vec<Json> {
 
 impl SpaceActions {
 	/// A space as agents see it: summary, file counts by status (and the files that could not be
-	/// read, or every file with `with_files`), the graph's topics, deadlines and lessons. A linked
-	/// folder can hold 500 files, so the full list comes only on request. Err when the space's
-	/// graph cannot be read.
-	pub(super) fn space_view(&self, space_id: &str, with_files: bool) -> Result<Option<Json>, String> {
+	/// read, or the compact shared file list with `with_files` / `name_filter`), the graph's
+	/// topics, deadlines and lessons. Err when the space's graph cannot be read.
+	pub(super) fn space_view(&self, space_id: &str, with_files: bool, name_filter: Option<&str>) -> Result<Option<Json>, String> {
 		let app = &self.app;
 		let Some(record) = app.stores.spaces.get_space(space_id) else { return Ok(None) };
 		let files = record["files"].items();
@@ -119,7 +134,7 @@ impl SpaceActions {
 		}
 		if with_files {
 			let listed: Vec<Json> = files.iter().map(|f| file_entry(app, &record, &sizes, f)).collect();
-			view.insert("files", listed);
+			view.insert("files", format_space_files(&listed, record["linkedFolder"].as_str(), name_filter));
 		} else {
 			let failed = files.iter().filter(|f| matches!(FileStatus::of(f), Some(FileStatus::Failed | FileStatus::NeedsWhisper)));
 			view.insert("failedFiles", failed.map(|f| Json::Obj(file_fields(f, &["id", "name", "status"]))).collect::<Vec<Json>>());
@@ -171,5 +186,51 @@ mod tests {
 		answer_gap(&app, &space_id, &format!("{space_id}:{}:recent", read()["deadlines"][1]["id"].str_or_empty())).unwrap();
 		assert!(read().get("outOfDate").is_none());
 		assert!(!current_agent_briefing(&app, 4000).contains(&line));
+	}
+
+	#[test]
+	fn done_deadlines_drop_file_lists_to_counts_and_files_list_supports_name_filter_and_ids() {
+		let root = scratch_dir("space-view-compact");
+		let app = test_app(&root);
+		let folder = root.join("course");
+		std::fs::create_dir_all(&folder).unwrap();
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "CSE 21" })).unwrap()["id"].str_or_empty().to_owned();
+		let mut files: Vec<Json> = (0..249)
+			.map(|i| json!({ "id": format!("f_{i}"), "origin": "linked", "name": format!("Lecture {i}.pdf"), "path": format!("Lectures/Lecture {i}.pdf"), "kind": "study", "contentFp": "", "status": "ready", "addedAt": "t" }))
+			.collect();
+		files.push(json!({ "id": "f_hw7", "origin": "linked", "name": "HW7_F26.pdf", "path": "Homework/HW7_F26.pdf", "kind": "study", "contentFp": "", "status": "ready", "addedAt": "t" }));
+		app.stores.spaces
+			.rewrite_space(&space_id, |r| {
+				let mut next = r.clone();
+				let obj = next.as_obj_mut().unwrap();
+				obj.insert("linkedFolder", folder.to_string_lossy().into_owned());
+				obj.insert("files", files.clone());
+				next
+			})
+			.unwrap();
+		let covered: Vec<String> = (0..60).map(|i| format!("f_{i}")).collect();
+		let left_out: Vec<String> = (60..120).map(|i| format!("f_{i}")).collect();
+		app.stores.spaces
+			.add_deadline(&space_id, &json!({ "kind": "exam", "name": "Midterm 1", "date": "2026-10-15", "time": "14:00", "done": true, "fileIds": covered, "leftOutIds": left_out, "source": "Syllabus.pdf" }))
+			.unwrap();
+		app.stores.spaces
+			.add_deadline(&space_id, &json!({ "kind": "homework", "name": "HW 7", "date": "2099-11-20", "done": false, "fileIds": ["f_hw7"] }))
+			.unwrap();
+
+		let (view, _) = value(actions(&app).read_space(&json!({ "space_id": space_id })));
+		let done = &view["deadlines"][0];
+		assert_eq!(done["name"], json!("Midterm 1"));
+		assert_eq!(done["date"], json!("2026-10-15"));
+		assert_eq!(done["done"], json!(true));
+		assert_eq!(done["files"], json!(60), "done deadline carries a count, not a file array");
+		assert_eq!(done["leftOut"], json!(60), "done deadline carries a count, not a leftOut array");
+		assert!(done.get("kind").is_none() && done.get("time").is_none() && done.get("source").is_none(), "done deadline drops extra fields: {done:?}");
+		assert!(view["deadlines"][1]["files"].as_arr().is_some(), "open deadline keeps its file list");
+
+		let (filtered, _) = value(actions(&app).read_space(&json!({ "space_id": space_id, "name": "hw7" })));
+		let text = filtered["files"].str_or_empty();
+		assert!(text.contains("f_hw7") && text.contains("HW7_F26.pdf") && text.contains("Homework/HW7_F26.pdf"), "{text}");
+		assert!(!text.contains("Lecture 0.pdf"), "{text}");
+		assert!(gs_json::stringify(&filtered).chars().count() < gs_engine::turn::tool_execute::TOOL_RESULT_MAX_CHARS);
 	}
 }

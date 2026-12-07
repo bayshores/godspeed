@@ -11,18 +11,20 @@ use gs_engine::turn::abort::Abort;
 use gs_engine::turn::tool::Tool;
 use gs_json::Json;
 
-use super::fs_shared::{GREP_MAX_LINE_LENGTH, MAX_OUTPUT_BYTES, WALK_TIMEOUT_MS, byte_len, format_size, is_binary_file, off_thread, output_limit, resolve_source_path, truncate_grep_line};
+use super::fs_shared::{
+	GREP_MAX_LINE_LENGTH, SpaceFileLookup, WALK_TIMEOUT_MS, format_size, fs_body_limit, is_binary_file, off_thread, output_limit, resolve_source_path, space_pdf_redirect, truncate_grep_line,
+};
 use super::glob::GlobMatcher;
 use super::protected::Protected;
 use crate::tools::fn_tool::FnTool;
 use gs_core::session::schema::{self, boolean, integer, string, string_min};
-use super::walk::walk_files;
+use super::walk::{timeout_notice, walk_files};
 
 const DEFAULT_LIMIT: usize = 100;
 /// Bigger files are skipped in a walk, and named by a message when asked for directly.
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
-pub fn grep_tool() -> Arc<dyn Tool> {
+pub fn grep_tool(lookup: Option<SpaceFileLookup>) -> Arc<dyn Tool> {
 	let parameters = schema::object(
 		&["pattern"],
 		vec![
@@ -42,21 +44,24 @@ pub fn grep_tool() -> Arc<dyn Tool> {
 			output_limit()
 		),
 		parameters,
-		|args, ctx| async move {
-			if ctx.abort.is_aborted() {
-				return Ok(Json::Str("Operation aborted".to_owned()));
+		move |args, ctx| {
+			let lookup = lookup.clone();
+			async move {
+				if ctx.abort.is_aborted() {
+					return Ok(Json::Str("Operation aborted".to_owned()));
+				}
+				let request = Request {
+					given: args["path"].str_or_empty().to_owned(),
+					path: resolve_source_path(args["path"].as_str()),
+					pattern: args["pattern"].str_or_empty().to_owned(),
+					glob: args["glob"].as_str().filter(|g| !g.is_empty()).map(str::to_owned),
+					ignore_case: args["ignoreCase"].truthy(),
+					literal: args["literal"].truthy(),
+					context: args["context"].as_i64().map_or(0, |c| c.max(0) as usize),
+					limit: args["limit"].as_i64().map_or(DEFAULT_LIMIT, |l| l.max(1) as usize),
+				};
+				off_thread(move || grep(&request, lookup.as_ref(), &ctx.abort)).await
 			}
-			let request = Request {
-				given: args["path"].str_or_empty().to_owned(),
-				path: resolve_source_path(args["path"].as_str()),
-				pattern: args["pattern"].str_or_empty().to_owned(),
-				glob: args["glob"].as_str().filter(|g| !g.is_empty()).map(str::to_owned),
-				ignore_case: args["ignoreCase"].truthy(),
-				literal: args["literal"].truthy(),
-				context: args["context"].as_i64().map_or(0, |c| c.max(0) as usize),
-				limit: args["limit"].as_i64().map_or(DEFAULT_LIMIT, |l| l.max(1) as usize),
-			};
-			off_thread(move || grep(&request, &ctx.abort)).await
 		},
 	).into_arc()
 }
@@ -79,18 +84,24 @@ struct Target {
 	name: String,
 }
 
-fn grep(req: &Request, abort: &Abort) -> Result<Json, String> {
+fn grep(req: &Request, lookup: Option<&SpaceFileLookup>, abort: &Abort) -> Result<Json, String> {
 	let guard = Protected::current();
 	guard.refuse(&req.given, &req.path)?;
 	let shown = req.path.display();
 	let meta = std::fs::metadata(&req.path).map_err(|_| format!("Path not found: {shown}"))?;
 	let is_directory = meta.is_dir();
 
-	let source = if req.literal { re::escape(&req.pattern) } else { req.pattern.clone() };
-	let regex = new_regexp(&source, if req.ignore_case { "i" } else { "" })?;
+	// Accept a leading `(?i)` modifier on regex patterns as case-insensitive matching.
+	let (raw_pattern, inline_ci) = match req.pattern.strip_prefix("(?i)") {
+		Some(rest) if !req.literal => (rest, true),
+		_ => (req.pattern.as_str(), false),
+	};
+	let source = if req.literal { re::escape(raw_pattern) } else { raw_pattern.to_owned() };
+	let regex = new_regexp(&source, if req.ignore_case || inline_ci { "i" } else { "" })?;
 
 	let mut targets: Vec<Target> = Vec::new();
 	let (mut timed_out, mut aborted) = (false, false);
+	let mut unreached_dirs: Vec<String> = Vec::new();
 	if is_directory {
 		let glob = req.glob.as_deref().map(GlobMatcher::new);
 		let walked = walk_files(&req.path, abort, &guard, |full, relative| {
@@ -99,8 +110,14 @@ fn grep(req: &Request, abort: &Abort) -> Result<Json, String> {
 			}
 			false
 		});
-		(timed_out, aborted) = (walked.timed_out, walked.aborted);
+		(timed_out, aborted, unreached_dirs) = (walked.timed_out, walked.aborted, walked.unreached_dirs);
 	} else {
+		let ext = req.path.extension().map_or_else(String::new, |ext| format!(".{}", ext.to_string_lossy().to_ascii_lowercase()));
+		if ext == ".pdf"
+			&& let Some(found) = lookup.and_then(|find| find(&req.path))
+		{
+			return Ok(Json::Str(space_pdf_redirect(&found)));
+		}
 		// A file the model named gets a reason, not a false "No matches found" (the silent
 		// skips below are for walks).
 		if meta.len() > MAX_FILE_BYTES {
@@ -113,7 +130,7 @@ fn grep(req: &Request, abort: &Abort) -> Result<Json, String> {
 		targets.push(Target { name, full: req.path.to_string_lossy().into_owned() });
 	}
 
-	let mut scan = Scan { req, regex: &regex, out: Vec::new(), out_bytes: 0, output_capped: false, match_count: 0, limit_reached: false, lines_truncated: false };
+	let mut scan = Scan { req, regex: &regex, out: Vec::new(), out_chars: 0, output_capped: false, match_count: 0, limit_reached: false, lines_truncated: false };
 	// The walk's deadline only bounds collecting; reading every collected file could run for
 	// minutes, so the scan has the same budget, checked per file.
 	let scan_deadline = clock::now_ms() + WALK_TIMEOUT_MS;
@@ -136,15 +153,15 @@ fn grep(req: &Request, abort: &Abort) -> Result<Json, String> {
 			break;
 		}
 	}
-	Ok(Json::Str(scan.finish(aborted, timed_out || scan_timed_out)))
+	Ok(Json::Str(scan.finish(aborted, timed_out || scan_timed_out, &unreached_dirs)))
 }
 
-/// The matches found so far, capped while collecting so wide context never piles up past 50 KB.
+/// The matches found so far, capped while collecting so wide context never piles up past the limit.
 struct Scan<'a> {
 	req: &'a Request,
 	regex: &'a Re,
 	out: Vec<String>,
-	out_bytes: usize,
+	out_chars: usize,
 	output_capped: bool,
 	match_count: usize,
 	limit_reached: bool,
@@ -154,6 +171,7 @@ struct Scan<'a> {
 impl Scan<'_> {
 	fn file(&mut self, target: &Target) {
 		let Some(content) = read_searchable(Path::new(&target.full)) else { return };
+		let limit = fs_body_limit();
 		let lines: Vec<&str> = content.split('\n').collect();
 		for (i, line) in lines.iter().enumerate() {
 			if self.output_capped {
@@ -174,23 +192,23 @@ impl Scan<'_> {
 				self.lines_truncated |= was_truncated;
 				// `:` marks the match, `-` its context.
 				let out_line = if current == number { format!("{}:{current}: {shown}", target.name) } else { format!("{}-{current}- {shown}", target.name) };
-				let add = byte_len(&out_line) + usize::from(!self.out.is_empty());
-				if self.out_bytes + add > MAX_OUTPUT_BYTES {
+				let add = out_line.chars().count() + usize::from(!self.out.is_empty());
+				if self.out_chars + add > limit {
 					self.output_capped = true;
 					break;
 				}
-				self.out_bytes += add;
+				self.out_chars += add;
 				self.out.push(out_line);
 			}
 		}
 	}
 
-	fn finish(&self, aborted: bool, timed_out: bool) -> String {
+	fn finish(&self, aborted: bool, timed_out: bool, unreached_dirs: &[String]) -> String {
 		if aborted {
 			return if self.out.is_empty() { "Search aborted before any results.".to_owned() } else { format!("{}\n\n[search aborted \u{2014} partial results]", self.out.join("\n")) };
 		}
 		if self.out.is_empty() {
-			return if timed_out { "Search timed out after 10s with no matches yet. Narrow the search to a subdirectory.".to_owned() } else { "No matches found".to_owned() };
+			return if timed_out { timeout_notice(&self.req.path, unreached_dirs, false) } else { "No matches found".to_owned() };
 		}
 		let mut notices = Vec::new();
 		if self.limit_reached || self.match_count >= self.req.limit {
@@ -203,7 +221,7 @@ impl Scan<'_> {
 			notices.push(format!("{} limit reached", output_limit()));
 		}
 		if timed_out {
-			notices.push("search timed out after 10s \u{2014} partial results, narrow the directory".to_owned());
+			notices.push(timeout_notice(&self.req.path, unreached_dirs, true));
 		}
 		let content = self.out.join("\n");
 		if notices.is_empty() { content } else { format!("{content}\n\n[{}]", notices.join(". ")) }
