@@ -129,8 +129,9 @@ fn lesson_body(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
+	let outer = if matches!(room.width, crate::look::compose::Width::Narrow) { 0. } else { OUTER_PAD };
 	let room_w = f32::from(room.size.width);
-	let column_w = px((room_w - 2. * OUTER_PAD - 2. * SHEET_SIDE).clamp(280., MEASURE));
+	let column_w = px((room_w - 2. * outer - 2. * SHEET_SIDE).clamp(280., MEASURE));
 	let place = turn_place(seen.open_problem.is_some());
 	let unstarted = seen.unstarted();
 	// On Start the writing row glides from the sheet's middle to its foot.
@@ -158,9 +159,9 @@ fn lesson_body(
 	v_flex()
 		.id(reg_fills(&format!("lesson:{suffix}"), "holds the lesson's full-window sheet down to the page's foot"))
 		.size_full()
-		.pl(px(OUTER_PAD))
-		.pr(px(OUTER_PAD))
-		.py(px(OUTER_PAD))
+		.pl(px(outer))
+		.pr(px(outer))
+		.py(px(outer))
 		.child(
 			div()
 				.w_full()

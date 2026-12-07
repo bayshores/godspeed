@@ -103,10 +103,21 @@ fn check_inline_diagrams_and_enlarge() {
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "diagram lesson asks frames at rest ({width})");
 
 		if width == 1500. {
-			let pic = headless::picture(&mut cx, window, "diagrams-lesson-1500");
-			for id in &diagrams {
-				let bounds = cx.update_window(window, |_, window, _| window.find(id.clone()).bounds()).unwrap();
-				assert!(headless::ink_in(&pic, bounds) > 200, "diagram {id:?} painted no visible ink");
+			for (idx, id) in diagrams.iter().enumerate() {
+				let viewport = cx.update_window(window, |_, window, _| window.find(crate::kit::reg("scroll:lesson:column")).bounds()).unwrap();
+				let mut bounds = cx.update_window(window, |_, window, _| window.find(id.clone()).bounds()).unwrap();
+				if bounds.intersect(&viewport).size.height < px(40.) {
+					let dy = f32::from(viewport.center().y - bounds.center().y);
+					cx.update_window(window, |_, window, cx| {
+						window.scroll(crate::kit::reg("scroll:lesson:column"), gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(dy))), cx);
+						window.render_frame(cx);
+						window.render_frame(cx);
+					})
+					.unwrap();
+					bounds = cx.update_window(window, |_, window, _| window.find(id.clone()).bounds()).unwrap();
+				}
+				let pic = headless::picture(&mut cx, window, &format!("diagrams-lesson-1500-{idx}"));
+				assert!(headless::ink_in(&pic, bounds.intersect(&viewport)) > 200, "diagram {id:?} painted no visible ink");
 			}
 		}
 	}

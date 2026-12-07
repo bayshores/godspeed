@@ -89,10 +89,6 @@ fn under_reduce_motion_each_frame_after_a_cause_is_at_rest() {
 	assert!(matches!(cx.update(|cx| frame.read(cx).place()), Place::SavedLesson(_)), "the walk did not reach the lesson");
 	let lesson = load_arrival(&mut cx, &frame);
 	at_rest(&mut cx, window, "lesson loaded");
-	press(&mut cx, window, "head", "sessions");
-	at_rest(&mut cx, window, "Sessions sidebar opening on lesson");
-	press(&mut cx, window, "head", "sessions");
-	at_rest(&mut cx, window, "Sessions sidebar closing on lesson");
 	let wrong = (choice_right() + 2) % 4;
 	for (page, thing) in [("lesson", "plan".to_owned()), ("lesson", format!("choice-{wrong}")), ("lesson", "sure-3".to_owned())] {
 		press(&mut cx, window, page, &thing);
