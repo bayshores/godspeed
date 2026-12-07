@@ -1,4 +1,4 @@
-//! One Window Home's keys, pressed as a learner would: Continue hero, space column rows,
+//! One Window Home's keys, pressed as a learner would: Continue hero, top-bar space tabs,
 //! composer Study/Ask, New Learner's Try asking chips and Add a folder, teacher question card,
 //! Add a deadline, and Activity watch-and-read flow.
 
@@ -31,11 +31,11 @@ fn home_with_spaces_uses_unified_composer_and_new_learner_opens_add_space() {
 fn home_left_spaces_and_right_deadlines_navigate_where_they_say() {
 	let (mut cx, window, frame) = open(1440., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
-	click_and_settle(&mut cx, window, ctl("home", "space-spc_span"));
+	click_and_settle(&mut cx, window, ctl("nav", "space-spc_span"));
 	assert_eq!(
 		cx.update(|cx| frame.read(cx).place()),
 		Place::Space { id: "spc_span".into(), page: SpacePage::Progress },
-		"clicking a space in Home's left column did not open that space"
+		"clicking a space in the top bar did not open that space"
 	);
 
 	click_and_settle(&mut cx, window, ctl("nav", "home"));
@@ -59,7 +59,7 @@ fn stay_and_watch_opens_activity_and_the_reply_is_read_on_ask() {
 	let (mut cx, window, frame) = open(1500., |_| views::no_deadlines(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("home", "add-deadline")).is_some()).unwrap(), "Add a deadline key should be reachable on Home");
-	click_and_settle(&mut cx, window, ctl("home", "space-spc_span"));
+	click_and_settle(&mut cx, window, ctl("nav", "space-spc_span"));
 	click_and_settle(&mut cx, window, ctl("progress", "change-path"));
 	assert!(cx.update(|cx| frame.read(cx).activity().is_open()), "Ask did not open Activity");
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("activity", "read")).is_none()).unwrap(), "the reply came at once");

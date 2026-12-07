@@ -264,17 +264,17 @@ fn a_click_typing_a_drag_select_and_hover_land_on_what_is_drawn() {
 	let (mut cx, window, frame) = open(WIDTH, |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
 	let page = page_area(&mut cx, window);
-	let space_row = bounds_of(&mut cx, window, ctl("home", "space-spc_span"));
+	let deadline_card = bounds_of(&mut cx, window, ctl("home", "featured-deadline"));
 	for zoom in ZOOMS {
-		let cam = camera_on(zoom, space_row.center(), page);
+		let cam = camera_on(zoom, deadline_card.center(), page);
 		magnify(&mut cx, window, &frame, cam);
-		let drawn = magnifier::transform(cam, page.origin).apply(space_row.center());
+		let drawn = magnifier::transform(cam, page.origin).apply(deadline_card.center());
 		send(&mut cx, window, [down(drawn), up(drawn)]);
 		settle(&mut cx, window);
 		assert_eq!(
 			cx.update(|cx| frame.read(cx).place()),
-			Place::Space { id: "spc_span".into(), page: crate::pages::SpacePage::Progress },
-			"clicking the magnified space row did not open Spanish at {zoom}x"
+			Place::Deadline("dl_quiz".into()),
+			"clicking the magnified featured deadline did not open it at {zoom}x"
 		);
 		cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::Home, cx)));
 		settle(&mut cx, window);

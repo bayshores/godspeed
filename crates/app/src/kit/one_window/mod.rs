@@ -99,16 +99,16 @@ fn stacked_shell(spec: ThreeColSpec, window: &mut Window, cx: &mut App) -> AnyEl
 		.clone();
 	let page_bg = cx.look().tokens.surface.page;
 	let side_pad = px(SHELL_PAD_X / 2.);
+	let corner_h = corner_room::height(cx);
 	let stack = v_flex()
 		.w_full()
 		.px(side_pad)
 		.pt(px(12.))
-		.pb(px(48.))
+		.pb(px(48.) + corner_h)
 		.gap(px(16.))
 		.child(spec.middle)
-		.children(spec.right)
-		.child(corner_room::foot(cx));
-	let room = EndRoom { top: px(0.), bottom: corner_room::height(cx) };
+		.children(spec.right);
+	let room = EndRoom { top: px(0.), bottom: corner_h };
 	let scroller = div()
 		.id(reg(&format!("scroll:{}:{}", spec.id, spec.room.width.name())))
 		.size_full()

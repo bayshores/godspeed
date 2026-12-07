@@ -123,16 +123,16 @@ pub(crate) fn right_column(spec: RightColumnSpec<'_>, window: &mut Window, cx: &
 			.children(made_el)
 	});
 
+	let corner_h = if spec.scrollable { corner_room::height(cx) } else { px(0.) };
 	let body = v_flex()
 		.w_full()
-		.pb(px(24.))
+		.pb(px(24.) + corner_h)
 		.child(gap_el)
-		.children(rest)
-		.when(spec.scrollable, |el| el.child(corner_room::foot(cx)));
+		.children(rest);
 
 	if spec.scrollable {
 		let page_bg = cx.look().tokens.surface.page;
-		let room = EndRoom { top: px(0.), bottom: corner_room::height(cx) };
+		let room = EndRoom { top: px(0.), bottom: corner_h };
 		let scroller = div()
 			.id(reg(&format!("scroll:ow-{}-right", spec.page)))
 			.size_full()

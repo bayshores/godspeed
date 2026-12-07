@@ -156,25 +156,27 @@ pub(crate) fn middle_sheet_default_contents(spec: MiddleSheetSpec<'_>, window: &
 	);
 
 	// Anchor cleanly near the top to match the left Files and right Deadline columns at every
-	// window height (no vertical centering void).
+	// window height (no vertical centering void). Tighten vertical rhythm slightly while the inline
+	// Quick check card is open so all sections sit comfortably inside standard 900 px windows.
+	let (pad_top, gap_y) = if quick_card.is_some() { (px(20.), px(16.)) } else { (px(28.), px(22.)) };
+	let corner_h = if spec.fill_height { corner_room::height(cx) } else { px(0.) };
 	let inner = v_flex()
 		.w_full()
 		.max_w(px(MIDDLE_MAX_W))
 		.mx_auto()
 		.px(px(28.))
-		.pt(px(28.))
-		.pb(px(36.))
-		.gap(px(22.))
+		.pt(pad_top)
+		.pb(px(36.) + corner_h)
+		.gap(gap_y)
 		.child(headline_el)
 		.children(hero_row)
 		.children(quick_card)
 		.child(composer)
-		.children(earlier)
-		.when(spec.fill_height, |el| el.child(corner_room::foot(cx)));
+		.children(earlier);
 
 	if spec.fill_height {
 		let sheet_bg = cx.look().tokens.surface.sheet;
-		let room = EndRoom { top: px(0.), bottom: corner_room::height(cx) };
+		let room = EndRoom { top: px(0.), bottom: corner_h };
 		let scroller = div()
 			.id(reg(&format!("scroll:ow-{}-middle", spec.page)))
 			.flex_1()
