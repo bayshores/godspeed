@@ -650,6 +650,32 @@ fn check_empty_made_space_and_actions(now: i64) {
 		Some("ow-10-space-empty-made-1440"),
 	);
 
+	// 10b. A space with files and no chats says so in its Chats rail, in Home's words.
+	for (dims, shot) in [((1440., 900.), "ow-10b-space-no-chats-1440"), ((1000., 800.), "ow-10b-space-no-chats-1000")] {
+		check_and_capture(
+			"space-no-chats",
+			dims,
+			None,
+			|_| {
+				let mut snap = empty_made_snap();
+				if let Read::Ready(lessons) = &mut snap.lessons {
+					lessons.retain(|chat| chat.space_id.as_deref() != Some(PROB));
+				}
+				if let Some(Read::Ready(p)) = snap.progress.get_mut(&SharedString::from(PROB)) {
+					p.lessons.clear();
+				}
+				snap
+			},
+			prob_place.clone(),
+			|cx, window, _| {
+				if dims.0 > 1200. {
+					assert!(shows(cx, window, "txt:ow-files:empty-chats".into()), "an empty Space rail must say \"No chats yet.\"");
+				}
+			},
+			Some(shot),
+		);
+	}
+
 	// Pressing Take a mock opens the mock format dialog, and confirming starts a space mock.
 	{
 		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| empty_made_snap(), prob_place.clone());

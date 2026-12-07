@@ -290,14 +290,19 @@ fn check_live_space_and_lesson_services() {
 	let app = gs_services::App::new(Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
 	let closed = app.stores.spaces.create_space(&json!({ "name": "Archived Physics" })).unwrap();
 	let closed_id = SharedString::from(closed["id"].str_or_empty().to_owned());
-	let kept = app.stores.chats.create_chat("Why Rome fell", Some("study"), Some(closed_id.as_ref()), None, &[]).unwrap();
+	let kept = app.stores.chats.create_chat("Entropy and heat", Some("study"), Some(closed_id.as_ref()), None, &[]).unwrap();
 	let kept_id = kept["id"].str_or_empty().to_owned();
 	update_space(&app, closed_id.as_ref(), &json!({ "closed": true })).unwrap();
+	let rome = app.stores.spaces.create_space(&json!({ "name": "Ancient Rome" })).unwrap();
+	let rome_id = SharedString::from(rome["id"].str_or_empty().to_owned());
+	let rome_chat = app.stores.chats.create_chat("Why Rome fell", Some("study"), Some(rome_id.as_ref()), None, &[]).unwrap();
+	let rome_chat_id = rome_chat["id"].str_or_empty().to_owned();
+	update_space(&app, rome_id.as_ref(), &json!({ "closed": true })).unwrap();
 
 	let mut cx = headless::context();
 	cx.allow_parking();
 	let app_for_frame = app.clone();
-	let (window, frame) = headless::open(&mut cx, size(px(1500.), px(HEIGHT)), |window, cx| cx.new(|cx| Frame::new(app_for_frame, window, cx)));
+	let (window, frame) = headless::open(&mut cx, size(px(1440.), px(HEIGHT)), |window, cx| cx.new(|cx| Frame::new(app_for_frame, window, cx)));
 	settle(&mut cx, window);
 	let mut env = LiveScratch { root, app, cx, window, frame };
 
@@ -307,6 +312,25 @@ fn check_live_space_and_lesson_services() {
 
 	// A chat of a closed space is on no list: Home does not show it.
 	env.cx.update_window(env.window, |_, window, _| assert!(window.try_find(ctl("home", &format!("chat-{kept_id}"))).is_none(), "Home listed the chat of a closed space")).unwrap();
+
+	// Search sessions finds a chat of a closed space and opening it reopens its space: the space's
+	// tab is in the bar again and its rail lists the chat.
+	let window = env.window;
+	env.cx.update_window(window, |_, window, cx| window.press("secondary-shift-f", cx)).unwrap();
+	settle(&mut env.cx, window);
+	env.cx.update_window(window, |_, window, cx| window.input("rome", cx)).unwrap();
+	settle(&mut env.cx, window);
+	env.cx.update_window(window, |_, window, cx| window.press("enter", cx)).unwrap();
+	let opened = rome_chat_id.clone();
+	env.until("the closed space's chat to load", |cx, frame| {
+		cx.update(|cx| frame.read(cx).place() == Place::SavedLesson(opened.clone().into()) && frame.read(cx).lesson().read(cx).is_record_loaded())
+	});
+	let (tab, row) = (ctl("nav", &format!("space-{rome_id}")), ctl("ow-files", &format!("chat-{rome_chat_id}")));
+	env.until("the chat's space to reopen with its tab and rail", |cx, _| {
+		cx.update_window(window, |_, window, _| window.try_find(tab.clone()).is_some() && window.try_find(row.clone()).is_some()).unwrap()
+	});
+	assert_eq!(env.app.stores.spaces.get_space(rome_id.as_ref()).unwrap()["closed"].as_bool(), Some(false));
+	headless::picture(&mut env.cx, window, "closed-space-chat-from-search-1440");
 
 	// Reopen closed space from "+ Add a space" menu -> navigates straight to its Progress.
 	click_in_sight(&mut env.cx, env.window, ctl("nav", "add-space"));

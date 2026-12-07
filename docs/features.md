@@ -35,7 +35,7 @@ To add a row:
 | Space workspace (left Chats and Files rail, middle unified composer or active chat in place, right Plan, File and Deadlines column, and Made) | Space | `ctl:nav:space-<id>` | `screens_one_window.rs` | learner | `SpacePage::Progress` |
 | Take a mock for a whole space | Space, Made | `ctl:progress:take-mock` | `screens_one_window.rs` | learner |  |
 | Make or open a cheat sheet for a whole space | Space, Made | `ctl:progress:cheat-sheet` | `screens_one_window.rs` | learner |  |
-| Chats rail with inline filter and "All N sessions" (each chat is listed once: a Space lists its own chats, Home lists only the chats with no space; the chats of a closed space come back when it is reopened, and Search sessions finds them meanwhile) | Space; Home | `ctl:progress:all-sessions` | `screens_one_window.rs` | learner | `Place::SavedLesson` |
+| Chats rail with inline filter and "All N sessions" (each chat is listed once: a Space lists its own chats, Home lists only the chats with no space; the chats of a closed space come back when it is reopened; Search sessions finds them, and opening one reopens its space; an empty rail says "No chats yet.", on Home too) | Space; Home | `ctl:progress:all-sessions` | `screens_one_window.rs` | learner | `Place::SavedLesson` |
 | Continue your newest unfinished lesson in the space's color, with step blocks and Quick check when reviews are due | Space; Home | `ctl:progress:continue` | `screens_one_window.rs` | learner |  |
 | Teacher's headline note | Space | none: drawn once the teacher wrote a note | `screens_one_window.rs` | teacher | `set_space_note` |
 | Path to a goal | Space (no folder) | `ctl:progress:change-path` | `screens_one_window.rs` | teacher |  |

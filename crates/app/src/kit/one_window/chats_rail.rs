@@ -110,15 +110,9 @@ pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &m
 		.map(|(idx, row)| chat_row(row, active_idx == Some(idx), spot, &spec.on_open_chat, cx))
 		.collect();
 
-	let body: AnyElement = if spec.chats.is_empty() && filtering {
-		div()
-			.w_full()
-			.px(px(10.))
-			.py(px(8.))
-			.child(Words::new("No matching chats.", Role::Ui, tokens.text.three).named(PAGE, "empty-chats-filter"))
-			.into_any_element()
-	} else if spec.chats.is_empty() {
-		div().w_full().into_any_element()
+	let body: AnyElement = if spec.chats.is_empty() {
+		let (tag, words) = if filtering { ("empty-chats-filter", "No matching chats.") } else { ("empty-chats", "No chats yet.") };
+		div().w_full().px(px(10.)).py(px(8.)).child(Words::new(words, Role::Ui, tokens.text.three).named(PAGE, tag)).into_any_element()
 	} else {
 		let displayed = if !filtering && spec.chats_expanded && spec.chats_expanded_at.is_some() {
 			stepped_list(spec.chats_expanded_at, rows, window, cx)

@@ -31,8 +31,15 @@ impl Frame {
 		self.tell(cx);
 	}
 
-	/// Goes to `place`: the page there comes in with the look's page change.
+	/// Goes to `place`: the page there comes in with the look's page change. A saved chat of a
+	/// closed space reopens that space, so its tab and rails come back with the chat.
 	pub(crate) fn go(&mut self, place: Place, cx: &mut Context<Self>) {
+		if let Place::SavedLesson(chat_id) = &place
+			&& let Some(space_id) = self.lesson_space_id(chat_id, cx)
+			&& self.space_is_closed(&space_id, cx)
+		{
+			self.reopen_space(space_id, cx);
+		}
 		if self.history.current() != Some(&place) {
 			self.history.push(place.clone());
 		}
@@ -53,6 +60,11 @@ impl Frame {
 	/// Whether `Feed` already lists `id` among the currently open spaces.
 	pub(super) fn space_is_open(&self, id: &SharedString, cx: &App) -> bool {
 		self.feed.read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|space| &space.id == id && !space.closed))
+	}
+
+	/// Whether `Feed` lists `id` as a closed space.
+	fn space_is_closed(&self, id: &SharedString, cx: &App) -> bool {
+		self.feed.read(cx).data().spaces.ready().is_some_and(|spaces| spaces.iter().any(|space| &space.id == id && space.closed))
 	}
 
 	/// The place before this one that is still there.
