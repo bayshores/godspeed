@@ -36,18 +36,11 @@ struct TopBarState {
 
 impl Global for TopBarState {}
 
-/// Sets whether dialogs should hang flush below the top bar (`true` in normal shell, `false` on Onboarding).
-pub(crate) fn set_has_top_bar(has_bar: bool, cx: &mut App) {
-	if cx.try_global::<TopBarState>().is_none_or(|state| state.has_bar != has_bar) {
-		let two_lines = has_bar && cx.try_global::<TopBarState>().is_some_and(|s| s.two_lines);
-		cx.set_global(TopBarState { has_bar, two_lines });
-	}
-}
-
-/// Records whether the current route rendered a two-line top bar on a narrow window.
-pub(crate) fn set_top_bar_two_lines(two_lines: bool, cx: &mut App) {
-	let has_bar = has_top_bar(cx);
-	if cx.try_global::<TopBarState>().is_none_or(|state| state.two_lines != two_lines) {
+/// Sets whether dialogs should hang flush below the top bar (`true` in normal shell, `false` on
+/// Onboarding) and whether that bar wraps onto two lines on a narrow window.
+pub(crate) fn set_top_bar(has_bar: bool, two_lines: bool, cx: &mut App) {
+	let two_lines = has_bar && two_lines;
+	if cx.try_global::<TopBarState>().is_none_or(|state| state.has_bar != has_bar || state.two_lines != two_lines) {
 		cx.set_global(TopBarState { has_bar, two_lines });
 	}
 }

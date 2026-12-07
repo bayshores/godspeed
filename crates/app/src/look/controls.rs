@@ -1,6 +1,6 @@
-//! Control styles filled from the look's tokens: bar-dark menus, pop-up cards and notices (crisp
-//! 1 px rim, zero drop shadow), well fields with 2 px focus edge, switches, segmented choices,
-//! select lists, folds, pane edges and file drops.
+//! Control styles filled from the look's tokens: hanging bar-dark menus, borderless floating
+//! pop-up cards and notices (lifted with ambient shadow), well fields with 2 px focus edge,
+//! switches, segmented choices, select lists, folds, pane edges and file drops.
 
 use gpui_kit::{Hsla, Pixels};
 
@@ -30,8 +30,6 @@ pub(crate) struct CardLook {
 /// The slim notice row at the window's foot, with its space's square.
 pub(crate) struct NoticeLook {
 	pub(crate) height: Pixels,
-	pub(crate) fill: Hsla,
-	pub(crate) rim: Hsla,
 	pub(crate) radius: Pixels,
 	pub(crate) square: Pixels,
 }

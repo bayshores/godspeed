@@ -19,7 +19,7 @@ use crate::kit::corner_room;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::meters::status_color;
-use crate::kit::scroll_edges::with_edge_fades;
+use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::writing_row::OnPress;
@@ -128,10 +128,11 @@ pub(crate) fn right_column(spec: RightColumnSpec<'_>, window: &mut Window, cx: &
 		.pb(px(24.))
 		.child(gap_el)
 		.children(rest)
-		.child(corner_room::foot(cx));
+		.when(spec.scrollable, |el| el.child(corner_room::foot(cx)));
 
 	if spec.scrollable {
 		let page_bg = cx.look().tokens.surface.page;
+		let room = EndRoom { top: px(0.), bottom: corner_room::height(cx) };
 		let scroller = div()
 			.id(reg(&format!("scroll:ow-{}-right", spec.page)))
 			.size_full()
@@ -139,7 +140,7 @@ pub(crate) fn right_column(spec: RightColumnSpec<'_>, window: &mut Window, cx: &
 			.track_scroll(spec.scroll)
 			.child(body)
 			.test_support();
-		with_edge_fades(scroller, spec.scroll, page_bg).size_full().into_any_element()
+		with_edge_fades_past(scroller, spec.scroll, page_bg, room).size_full().into_any_element()
 	} else {
 		body.into_any_element()
 	}

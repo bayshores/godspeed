@@ -1,8 +1,9 @@
-//! Top Bar (`reg:top-bar`): full-width bar-dark surface (`48..=56 px` single line at `>= 860`,
-//! two lines at `< 860`) with `92 px` macOS traffic-lights gutter, flush tabs and words, sliding
-//! active tab marker (220 ms color & bounds glide with 110 ms ink flip), scrollable space strip
-//! with 24 px Bayer dither masks, `160 ms` fade-in on page-specific actions/zoom/crumb, active
-//! space `More` trigger, `Files ⌘B`, `Graph ⌘G`, `Find ⌘F`, active `Noise` chip, and `Menu`.
+//! Top Bar (`reg:top-bar`): full-width bar-dark surface (`48..=56 px` single line by default,
+//! wrapping onto two lines only when narrow `< 860` with multi-word page actions), with `92 px`
+//! macOS traffic-lights gutter, flush tabs and words, sliding active tab marker (220 ms color &
+//! bounds glide with progress-synced tab ink), scrollable space strip with 24 px Bayer dither
+//! masks, `160 ms` fade-in on page-specific actions/zoom/crumb, active space `⋮` trigger,
+//! `Files ⌘B`, `Graph ⌘G`, `Find ⌘F`, active `Noise` chip, and `Menu`.
 
 mod menus;
 mod tabs;
@@ -27,14 +28,14 @@ use crate::kit::scroll_edges::edge_fades;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::look::compose::{FrameParts, Head};
+use crate::look::compose::{BarPage, FrameParts, Head};
 use crate::look::tokens::BAR_TWO_LINE_AT;
 use crate::motion::Travel;
-use crate::motion::fill::{MarkerGeometry, lit_marker_element};
+use crate::motion::fill::{LitMarkerSpec, MarkerGeometry, lit_marker_element};
 use crate::motion::moment::Moment;
 use crate::pages::{Place, SpacePage};
 use menus::{app_menu, file_tree_word, noise_word, page_actions, plus_tab, space_files_word, zoom_word};
-use tabs::{SpaceTabCfg, TabInkTransition, active_crumb, space_tab_render, top_tab};
+use tabs::{SpaceTabCfg, TabBoundsMap, TabInkTransition, TabMeasure, active_crumb, resolve_marker_bounds, space_tab_render, sync_tab_clock, top_tab};
 use window_keys::window_keys;
 
 /// Left gutter reserved for macOS traffic lights inside the 48 px top bar (`--lh-lights: 92px`).
@@ -75,7 +76,6 @@ fn fade_on_change(slot_id: &str, key: SharedString, window: &mut Window, cx: &mu
 pub(super) fn bar_word(page: &str, thing: &str, label: impl Into<SharedString>, on: bool, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
-	let active_fill = bar.fill.blend(bar.ink.opacity(0.20));
 	let mut key = Key::new(ctl(page, thing), KeyKind::Bar)
 		.h(tokens.size.bar_word_h())
 		.px(px(10.))
@@ -83,7 +83,7 @@ pub(super) fn bar_word(page: &str, thing: &str, label: impl Into<SharedString>, 
 		.selected(on)
 		.child(Words::new(label, Role::Ui, bar.ink).fixed().named(page, thing));
 	if on {
-		key = key.fill(active_fill);
+		key = key.fill(bar.active);
 	}
 	key
 }
@@ -130,10 +130,14 @@ fn crumb_fade_key(parts: &FrameParts) -> SharedString {
 	}
 }
 
-/// Whether the current page puts enough words in the right-side action slot that narrow windows
-/// (`< BAR_TWO_LINE_AT`) genuinely need two bar lines instead of keeping one clean 48 px bar.
-fn has_wide_bar_actions(parts: &FrameParts, cx: &App) -> bool {
-	match &parts.head {
+/// Whether the top bar wraps onto two lines for `(viewport, head, bar_page)`: single line at
+/// `>= BAR_TWO_LINE_AT`, and single line below it unless the active page crowds the bar with
+/// multi-word actions (or an open Graph Find field).
+pub(crate) fn top_bar_is_two_lines(viewport: Pixels, head: &Head, bar_page: Option<&BarPage>, cx: &App) -> bool {
+	if viewport >= px(BAR_TWO_LINE_AT) {
+		return false;
+	}
+	match head {
 		Head::Lesson { lesson, plugins, .. } => {
 			let state = lesson.read(cx);
 			state.find.is_some()
@@ -141,9 +145,10 @@ fn has_wide_bar_actions(parts: &FrameParts, cx: &App) -> bool {
 				|| state.panels.has_sheets()
 				|| plugins.as_ref().is_some_and(|p| p.read(cx).plugins().and_then(|listed| listed.as_ref().ok()).is_some_and(|list| !list.is_empty()))
 		}
-		Head::CheatSheet { .. } | Head::Mock { .. } | Head::Deadline(_) => true,
-		Head::Space { page: Some(SpacePage::Graph), .. } => matches!(&parts.bar_page, Some(crate::look::compose::BarPage::Graph(g)) if g.read(cx).find_open),
-		Head::Space { page: None, .. } => true,
+		Head::CheatSheet { .. } | Head::Mock { .. } | Head::Deadline(_) | Head::Space { page: None, .. } => true,
+		Head::Space { page: Some(SpacePage::Graph), .. } | Head::Named => {
+			matches!(bar_page, Some(BarPage::Graph(g)) if g.read(cx).find_open)
+		}
 		_ => false,
 	}
 }
@@ -153,8 +158,7 @@ fn has_wide_bar_actions(parts: &FrameParts, cx: &App) -> bool {
 pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> AnyElement {
 	let viewport = window.viewport_size().width;
 	let narrow = viewport < px(BAR_TWO_LINE_AT);
-	let two_lines = narrow && has_wide_bar_actions(parts, cx);
-	crate::kit::dialog::set_top_bar_two_lines(two_lines, cx);
+	let two_lines = parts.top_bar_two_lines;
 	let compact = !two_lines && viewport < px(1080.);
 	let (bar_bg, row_h, narrow_h) = {
 		let tokens = &cx.look().tokens;
@@ -317,38 +321,27 @@ fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f3
 			(tokens.surface.bar, SharedString::from("none"), tokens.bar.ink)
 		}
 	};
-	let tab_ink = TabInkTransition::compute(lit_key.clone(), lit_target_ink, window, cx);
-
-	// Track every tab's painted bounds by key so frame 0 of any tab switch immediately targets the
-	// incoming tab's exact rectangle and slides bounds + color in lockstep (never painting the old
-	// tab in the new tab's color).
-	let tab_bounds = window.use_keyed_state(ElementId::Name("top-bar:tab-bounds".into()), cx, |_, _| Rc::new(RefCell::new(HashMap::<SharedString, Bounds<Pixels>>::new()))).read(cx).clone();
-	let geom = window.use_keyed_state(ElementId::Name("top-bar:marker-geom".into()), cx, |_, _| Rc::new(Cell::new(MarkerGeometry::default()))).read(cx).clone();
-	if any_lit {
-		if let Some(known) = tab_bounds.borrow().get(&lit_key).copied() {
-			let mut next = geom.get();
-			next.lit_bounds = Some(known);
-			geom.set(next);
-		}
-	} else if geom.get().lit_bounds.is_some() {
-		let mut cleared = geom.get();
-		cleared.lit_bounds = None;
-		geom.set(cleared);
-	}
-	let target_bounds = any_lit.then(|| geom.get().relative()).flatten();
-	let has_marker = target_bounds.is_some();
-	let marker = lit_marker_element("top-bar", target_bounds, marker_tone, window, cx);
-
-	let tab_px = if compact { px(8.) } else { px(16.) };
 	let home_has_crumb = unspaced_crumb && matches!(parts.head, Head::Lesson { .. } | Head::Talk { .. });
 	let space_has_crumb = lit_space.is_some() && matches!(parts.head, Head::Lesson { .. } | Head::Talk { .. });
 	let has_session_crumb = home_has_crumb || space_has_crumb;
+	let lit_will_have_more = lit_space.is_some() && !space_has_crumb;
+
+	let (switched, ink_clock) = sync_tab_clock(lit_key.clone(), lit_target_ink, window, cx);
+	let tab_bounds = window.use_keyed_state(ElementId::Name("top-bar:tab-bounds".into()), cx, |_, _| Rc::new(RefCell::new(HashMap::<SharedString, TabMeasure>::new()))).read(cx).clone();
+	let geom = window.use_keyed_state(ElementId::Name("top-bar:marker-geom".into()), cx, |_, _| Rc::new(Cell::new(MarkerGeometry::default()))).read(cx).clone();
+	let depart_from = resolve_marker_bounds((any_lit, switched, lit_will_have_more), &lit_key, ink_clock.prev_key.as_ref(), &geom, &tab_bounds);
+	let target_bounds = any_lit.then(|| geom.get().relative()).flatten();
+	let has_marker = target_bounds.is_some();
+	let marker_out = lit_marker_element("top-bar", LitMarkerSpec { key: lit_key, target: target_bounds, depart_from, tone: marker_tone }, window, cx);
+	let tab_ink = TabInkTransition::from_progress(ink_clock, marker_out.progress, cx);
+
+	let tab_px = if compact { px(8.) } else { px(16.) };
 	let home_min_w = home_has_crumb.then(|| if compact { px(116.) } else { px(180.) });
 	let (home_ink, _) = tab_ink.for_tab("home");
 	let home_el = if home_has_crumb {
 		let page_bg = cx.look().tokens.surface.page;
 		let tab = top_tab(("home", "Home"), (true, has_marker), (home_ink, tab_px), go_to(&parts.frame, Place::Home, window), cx);
-		let crumb = active_crumb(parts, (lit_target_ink, page_bg), crumb_op, compact, window, cx);
+		let crumb = active_crumb(parts, (home_ink, page_bg), crumb_op, compact, window, cx);
 		h_flex()
 			.h_full()
 			.items_center()
@@ -362,17 +355,19 @@ fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f3
 	} else {
 		top_tab(("home", "Home"), (home_lit, has_marker), (home_ink, tab_px), go_to(&parts.frame, Place::Home, window), cx)
 	};
-	let home = wrap_lit_measure(SharedString::from("home"), home_lit || home_has_crumb, home_has_crumb, home_min_w, (&geom, &tab_bounds), home_el);
+	let home = wrap_lit_measure(SharedString::from("home"), (home_lit || home_has_crumb, false), home_has_crumb, home_min_w, (&geom, &tab_bounds), home_el);
 
 	let room = window.use_keyed_state(ElementId::Name("top-bar:strip-room".into()), cx, |_, _| Rc::new(Cell::new(StripRoom::default()))).read(cx).clone();
 	let lit_max = room.get().lit_max();
 	let viewport = window.viewport_size().width;
+	let more_op = tab_ink.more_opacity();
 	let spaces: Vec<AnyElement> = parts
 		.spaces
 		.iter()
 		.map(|space| {
 			let tab_key = SharedString::from(format!("space:{}", space.id));
 			let lit = lit_space == Some(space.id.as_ref());
+			let has_more = (lit && !space_has_crumb) || popup::is_shown(&format!("space-more:{}", space.id), cx);
 			let (ink, covered) = tab_ink.for_tab(tab_key.as_ref());
 			let max_w = if compact && has_session_crumb {
 				if lit { px(180.) } else { px(132.) }
@@ -381,10 +376,10 @@ fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f3
 			} else {
 				px(460.)
 			};
-			let square_only = !lit && ((two_lines && parts.spaces.len() > 3) || (viewport < px(720.) && parts.spaces.len() >= 3));
-			let unlit_min = (!lit && !square_only).then(|| px(if compact { 72. } else { 96. }));
-			let cfg = SpaceTabCfg { lit, has_marker, ink, covered, crumb_op, max_w, min_w: unlit_min, lit_max, compact, square_only, quiet_tags: has_session_crumb };
-			wrap_lit_measure(tab_key, lit, !lit, unlit_min, (&geom, &tab_bounds), space_tab_render(parts, space, cfg, window, cx))
+			let square_only = !lit && ((two_lines && parts.spaces.len() > 3) || (viewport <= px(720.) && parts.spaces.len() >= 3));
+			let unlit_min = (!lit && !square_only).then(|| px(if compact { 88. } else { 96. }));
+			let cfg = SpaceTabCfg { lit, has_marker, ink, covered, more_op, crumb_op, max_w, min_w: unlit_min, lit_max, compact, square_only, quiet_tags: has_session_crumb };
+			wrap_lit_measure(tab_key, (lit, has_more), !lit && !square_only, unlit_min, (&geom, &tab_bounds), space_tab_render(parts, space, cfg, window, cx))
 		})
 		.collect();
 
@@ -402,7 +397,7 @@ fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f3
 			geom.host_origin = Some(bounds.origin);
 			geom.host_width = bounds.size.width;
 		}))
-		.children(marker)
+		.children(marker_out.element)
 		.child(home)
 		.child(spaces_strip)
 		.child(plus)
@@ -410,14 +405,12 @@ fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f3
 		.into_any_element()
 }
 
-type TabBoundsMap = Rc<RefCell<HashMap<SharedString, Bounds<Pixels>>>>;
-
 /// Keeps every tab's ancestor element-ID path identical across lit/unlit switches so switching
 /// tabs never resets the tab Key's pointer state, keyboard focus, or hover fill transition, and
 /// records every tab's bounds so frame 0 of any switch targets the incoming tab immediately.
 fn wrap_lit_measure(
 	key: SharedString,
-	lit: bool,
+	(lit, has_more): (bool, bool),
 	shrinkable: bool,
 	min_w: Option<Pixels>,
 	(geom, tab_bounds): (&Rc<Cell<MarkerGeometry>>, &TabBoundsMap),
@@ -436,12 +429,12 @@ fn wrap_lit_measure(
 	let geom = geom.clone();
 	holder = holder.on_prepaint(move |bounds, window, _| {
 		let mut map = tab_bounds.borrow_mut();
-		let prev = map.insert(key.clone(), bounds);
+		let prev = map.insert(key.clone(), TabMeasure { bounds, has_more });
 		if lit && geom.get().lit_bounds != Some(bounds) {
 			let mut next = geom.get();
 			next.lit_bounds = Some(bounds);
 			geom.set(next);
-			if prev != Some(bounds) {
+			if prev.map(|m| m.bounds) != Some(bounds) {
 				crate::motion::redraw_next_frame(window);
 			}
 		}

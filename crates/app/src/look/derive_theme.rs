@@ -223,15 +223,6 @@ fn readable_accent(color: RgbF, surfaces: &[RgbF]) -> RgbF {
 	reach(color, surfaces, 4.5)
 }
 
-/// Adjusts `color`'s OKLCH lightness so it reaches at least 4.5:1 WCAG contrast against `surface`.
-pub(crate) fn readable_on(color: Hsla, surface: Hsla) -> Hsla {
-	let to_rgbf = |c: Hsla| {
-		let r = c.to_rgb();
-		[f64::from(r.r), f64::from(r.g), f64::from(r.b)]
-	};
-	rgb_to_hsla(readable_accent(to_rgbf(color), &[to_rgbf(surface)]))
-}
-
 /// Ensures any non-Paper picked color is dark enough for light text on all derived surfaces.
 pub(crate) fn readable_background(hex: &str) -> String {
 	if hex.eq_ignore_ascii_case(PAPER_HEX) {
@@ -494,16 +485,14 @@ fn apply_paper_palette(tokens: &mut Tokens) {
 fn sync_control_looks(tokens: &mut Tokens) {
 	tokens.active_spot = tokens.text.one;
 	tokens.ring.color = tokens.text.two;
-	// Hanging top-bar menus, dialogs, and notices stay bar-dark on every theme
-	// (including Paper light: `#24231f` fill / `#d7d5cb` ink); floating dark pop-ups lift via
+	// Hanging top-bar menus and dialogs stay bar-dark on every theme (including Paper light:
+	// `#24231f` fill / `#d7d5cb` ink); floating dark pop-ups and notices lift via
 	// `Tokens::floating_popup_fill()`.
 	tokens.dialog.fill = tokens.bar.fill;
 	tokens.dialog.rim = tokens.bar.rim;
 	tokens.menu.fill = tokens.bar.fill;
 	tokens.menu.row_hover = tokens.bar.hover;
 	tokens.card.fill = tokens.bar.fill;
-	tokens.notice.fill = tokens.bar.fill;
-	tokens.notice.rim = tokens.bar.rim;
 	tokens.field.fill = tokens.surface.well;
 	tokens.field.focused = tokens.surface.well;
 	tokens.field.focus_border = tokens.ring.color;
@@ -583,7 +572,7 @@ mod tests {
 		assert_eq!(tokens.dialog.fill, tokens.bar.fill, "Paper dialogs stay bar-dark");
 		assert_eq!(tokens.menu.fill, tokens.bar.fill, "Paper menus stay bar-dark");
 		assert_eq!(tokens.card.fill, tokens.bar.fill, "Paper pop-up cards stay bar-dark");
-		assert_eq!(tokens.notice.fill, tokens.bar.fill, "Paper notices stay bar-dark");
+		assert_eq!(tokens.floating_popup_fill(), tokens.bar.fill, "Paper floating pop-ups and notices stay bar-dark");
 		let bar_bg = parse_hex_rgb("#24231f").unwrap();
 		let bar_ink = parse_hex_rgb("#d7d5cb").unwrap();
 		assert!(contrast_ratio(bar_ink, bar_bg) >= 7.0, "Paper bar-dark pop-up contrast must be >= 7:1");

@@ -38,11 +38,14 @@ const APP_MENU: [(&str, Option<&str>); 6] = [
 	("Open godspeed Folder", None),
 ];
 
+/// Width of the active space tab's `⋮` options button (`ctl:nav:space-more-<id>`).
+pub(super) const SPACE_MORE_W: f32 = 28.;
+
 pub(super) fn space_more_control(
 	frame: &Entity<Frame>,
 	space: &Space,
 	menu_id: &str,
-	(visible, lit, has_marker, ink, fill): (bool, bool, bool, Hsla, Hsla),
+	(visible, lit, has_marker, ink, fill, more_op): (bool, bool, bool, Hsla, Hsla, f32),
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -109,21 +112,21 @@ pub(super) fn space_more_control(
 	}
 	let tokens = &cx.look().tokens;
 	let open = popup::is_shown(menu_id, cx);
-	let active_fill = tokens.bar.fill.blend(tokens.bar.ink.opacity(0.20));
+	let icon_op = if lit && has_marker { more_op } else { 1. };
 	let mut trigger = Key::new(ctl("nav", &format!("space-more-{}", space.id)), KeyKind::Bar)
 		.flex_none()
-		.w(px(28.))
+		.w(px(SPACE_MORE_W))
 		.h(tokens.size.bar_word_h())
 		.justify_center()
 		.corner(px(0.))
 		.tip("Space options")
-		.child(PixelIcon::new(PixelGlyph::More).rotate(90).color(ink));
+		.child(div().opacity(icon_op).child(PixelIcon::new(PixelGlyph::More).rotate(90).color(ink)));
 	if lit && has_marker {
 		trigger = trigger.slid(true);
 	} else if lit {
 		trigger = trigger.selected(open).fill(fill);
 	} else if open {
-		trigger = trigger.selected(true).fill(active_fill);
+		trigger = trigger.selected(true).fill(tokens.bar.active);
 	}
 	menu::hanging(id, trigger, Anchor::TopRight, items, window, cx)
 }
@@ -226,7 +229,6 @@ fn build_space_files_word(parts: &FrameParts, space_id: &SharedString, narrow: b
 		let open = parts.space_files_open;
 		let hint = (!narrow).then(|| keys::bar_keycap("toggle-file-tree", bar.ink, "head", "file-tree-key")).flatten();
 		let toggle_frame = parts.frame.clone();
-		let active_fill = bar.fill.blend(bar.ink.opacity(0.20));
 		let mut key = Key::new(ctl("head", "file-tree"), KeyKind::Bar)
 			.h(tokens.size.bar_word_h())
 			.px(pad_x)
@@ -239,7 +241,7 @@ fn build_space_files_word(parts: &FrameParts, space_id: &SharedString, narrow: b
 			.children(hint)
 			.on_click(move |_, window, cx| toggle_frame.update(cx, |frame, cx| frame.toggle_file_tree(window, cx)));
 		if open {
-			key = key.fill(active_fill);
+			key = key.fill(bar.active);
 		}
 		key.into_any_element()
 	} else {
@@ -282,7 +284,6 @@ fn space_graph_bar_actions(
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
 	let pad_x = if narrow { px(7.) } else { px(10.) };
-	let active_fill = bar.fill.blend(bar.ink.opacity(0.20));
 	let drawer_open = parts.file_tree.read(cx).open;
 	let files_hint = (!narrow).then(|| keys::bar_keycap("toggle-file-tree", bar.ink, "head", "file-tree-key")).flatten();
 	let toggle_frame = parts.frame.clone();
@@ -297,7 +298,7 @@ fn space_graph_bar_actions(
 		.children(files_hint)
 		.on_click(move |_, window, cx| toggle_frame.update(cx, |frame, cx| frame.toggle_file_tree(window, cx)));
 	if drawer_open {
-		files_word = files_word.fill(active_fill);
+		files_word = files_word.fill(bar.active);
 	}
 	let graph_hint = (!narrow).then(|| keys::bar_keycap("jump-graph", bar.ink, "head", "graph-key")).flatten();
 	let graph_word = Key::new(ctl("head", "space-graph"), KeyKind::Bar)
@@ -306,7 +307,7 @@ fn space_graph_bar_actions(
 		.gap(px(6.))
 		.corner(px(0.))
 		.selected(true)
-		.fill(active_fill)
+		.fill(bar.active)
 		.tip("Back to space")
 		.child(Words::new("Graph", Role::Ui, bar.ink).fixed().named("head", "space-graph"))
 		.children(graph_hint)
@@ -350,7 +351,6 @@ pub(super) fn file_tree_word(parts: &FrameParts, compact: bool, cx: &App) -> Opt
 	let open = parts.file_tree.read(cx).open;
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
-	let active_fill = bar.fill.blend(bar.ink.opacity(0.20));
 	let hint = (!compact).then(|| keys::bar_keycap("toggle-file-tree", bar.ink, "head", "file-tree-key")).flatten();
 	let toggle_frame = parts.frame.clone();
 	let mut key = Key::new(ctl("head", "file-tree"), KeyKind::Bar)
@@ -365,7 +365,7 @@ pub(super) fn file_tree_word(parts: &FrameParts, compact: bool, cx: &App) -> Opt
 		.children(hint)
 		.on_click(move |_, window, cx| toggle_frame.update(cx, |frame, cx| frame.toggle_file_tree(window, cx)));
 	if open {
-		key = key.fill(active_fill);
+		key = key.fill(bar.active);
 	}
 	Some(key.into_any_element())
 }

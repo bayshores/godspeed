@@ -16,7 +16,7 @@ use crate::kit::ideas_card::ideas_card;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::pencil::stepped_list;
-use crate::kit::scroll_edges::with_edge_fades;
+use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
 use crate::kit::sheet::sheet;
 use crate::kit::space_pick::space_pick;
 use crate::kit::words::{Role, Words};
@@ -155,8 +155,8 @@ pub(crate) fn middle_sheet_default_contents(spec: MiddleSheetSpec<'_>, window: &
 		cx,
 	);
 
-	// Anchor cleanly near the top to match the left Files/Spaces and right Deadline columns at
-	// every window height (no vertical centering void).
+	// Anchor cleanly near the top to match the left Files and right Deadline columns at every
+	// window height (no vertical centering void).
 	let inner = v_flex()
 		.w_full()
 		.max_w(px(MIDDLE_MAX_W))
@@ -169,10 +169,12 @@ pub(crate) fn middle_sheet_default_contents(spec: MiddleSheetSpec<'_>, window: &
 		.children(hero_row)
 		.children(quick_card)
 		.child(composer)
-		.children(earlier);
+		.children(earlier)
+		.when(spec.fill_height, |el| el.child(corner_room::foot(cx)));
 
 	if spec.fill_height {
 		let sheet_bg = cx.look().tokens.surface.sheet;
+		let room = EndRoom { top: px(0.), bottom: corner_room::height(cx) };
 		let scroller = div()
 			.id(reg(&format!("scroll:ow-{}-middle", spec.page)))
 			.flex_1()
@@ -181,9 +183,8 @@ pub(crate) fn middle_sheet_default_contents(spec: MiddleSheetSpec<'_>, window: &
 			.overflow_y_scroll()
 			.track_scroll(spec.scroll)
 			.child(inner)
-			.child(corner_room::foot(cx))
 			.test_support();
-		with_edge_fades(scroller, spec.scroll, sheet_bg).flex_1().min_h_0().into_any_element()
+		with_edge_fades_past(scroller, spec.scroll, sheet_bg, room).flex_1().min_h_0().into_any_element()
 	} else {
 		inner.into_any_element()
 	}
@@ -210,8 +211,7 @@ pub(crate) fn one_window_composer(
 	let ideas = show_ideas.then(|| ideas_card(page, ask_model.all_ideas.clone(), on_idea, window, cx));
 	let picker = (show_space_picker && !ask_model.open.is_empty()).then(|| {
 		let ask = ask_model.ask.clone();
-		let chosen = ask_model.space.as_ref().map(|s| (s.name.clone(), s.color_index));
-		space_pick(page, chosen, &ask_model.open, move |sp, _, cx| ask.update(cx, |p, cx| p.choose_space(sp, cx)), window, cx)
+		space_pick(page, ask_model.space.as_ref(), &ask_model.open, move |sp, _, cx| ask.update(cx, |p, cx| p.choose_space(sp, cx)), window, cx)
 	});
 	let leading = match (ideas, picker) {
 		(Some(a), Some(b)) => Some(h_flex().items_center().gap(px(8.)).child(a).child(b).into_any_element()),

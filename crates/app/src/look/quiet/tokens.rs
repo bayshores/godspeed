@@ -165,7 +165,7 @@ fn control_looks(
 		DialogLook { fill: bar.fill, rim: bar.rim, width: px(560.), padding: px(24.), margin: px(16.) },
 		MenuLook { fill: bar.fill, padding: px(6.), row: px(40.), side: px(12.), row_hover: bar.hover, width: px(250.) },
 		CardLook { fill: bar.fill, radius: px(8.), padding: px(16.), width: px(320.) },
-		NoticeLook { height: px(40.), fill: bar.fill, rim: bar.rim, radius: px(8.), square: px(8.) },
+		NoticeLook { height: px(40.), radius: px(8.), square: px(8.) },
 		FieldLook { height: px(40.), fill: hex(0x0c0c0c), focused: hex(0x0c0c0c), focus_border: hex(0x9e9b94), radius: px(6.), side: px(12.), error: wrong, error_gap: px(6.) },
 		SwitchLook {
 			width: px(44.),

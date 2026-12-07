@@ -582,14 +582,19 @@ impl Render for Frame {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 		let teacher = self.feed.read(cx).data().teacher_name();
 		if let Some(onboarding) = self.onboarding_drawn(&teacher, window, cx) {
-			crate::kit::dialog::set_has_top_bar(false, cx);
+			crate::kit::dialog::set_top_bar(false, false, cx);
 			return div().size_full().track_focus(&self.focus).child(onboarding);
 		}
-		crate::kit::dialog::set_has_top_bar(true, cx);
 		let frame = cx.entity();
 		let pages::SpaceLists { all: all_spaces, open: spaces, closed: closed_spaces } = self.space_lists(cx);
 		self.see_files(&spaces);
 		let head = self.head(&spaces, cx);
+		let bar_page = match self.place.shown() {
+			Place::Space { page: crate::pages::SpacePage::Graph, .. } | Place::Graph => Some(BarPage::Graph(self.graph.clone())),
+			_ => None,
+		};
+		let top_bar_two_lines = quiet::top_bar_is_two_lines(window.viewport_size().width, &head, bar_page.as_ref(), cx);
+		crate::kit::dialog::set_top_bar(true, top_bar_two_lines, cx);
 		crate::look::set_active_spot(head.space_color(), cx);
 		let (page, _drawn) = self.page_area(&frame, window, cx);
 		let page_modals = self.page_modals_drawn(&frame, &all_spaces, &teacher, window, cx);
@@ -629,14 +634,16 @@ impl Render for Frame {
 			file_tree: self.file_tree.clone(),
 			space_files_open: {
 				let page_w = crate::kit::one_window::effective_page_width(window.viewport_size().width, self.activity.is_open(), activity_width, cx);
-				(crate::kit::one_window::fits_three_columns(page_w) && self.progress.read(cx).files_col_open) || self.file_tree.read(cx).open
+				if crate::kit::one_window::fits_three_columns(page_w) {
+					self.progress.read(cx).files_col_open
+				} else {
+					self.file_tree.read(cx).open
+				}
 			},
 			space_has_files: self.active_space_has_files(cx),
 			file_tree_width,
-			bar_page: match self.place.shown() {
-				Place::Space { page: crate::pages::SpacePage::Graph, .. } | Place::Graph => Some(BarPage::Graph(self.graph.clone())),
-				_ => None,
-			},
+			bar_page,
+			top_bar_two_lines,
 			menu_row: self.menu_row.shown,
 		};
 		let (notices, shortcuts, about, search, ask, sync_modal) = (

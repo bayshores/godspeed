@@ -44,6 +44,8 @@ pub(crate) struct FilesColumnSpec<'a> {
 }
 
 const PAGE: &str = "ow-files";
+/// Vertical gap between rows in the left `Files` list (shared with viewport culling).
+const LIST_GAP: f32 = 3.;
 
 /// Renders the Space left `Files` column with header, animated inline filter field, and grouped
 /// files list.
@@ -90,7 +92,7 @@ pub(crate) fn files_column(spec: FilesColumnSpec<'_>, window: &mut Window, cx: &
 			.child(Words::new("No matching files.", Role::Ui, tokens.text.three).named(PAGE, "empty-filter"))
 	});
 
-	let list_body = v_flex().w_full().gap(px(3.)).pb(px(24.)).children(rows).children(empty_msg);
+	let list_body = v_flex().w_full().gap(px(LIST_GAP)).pb(px(24.)).children(rows).children(empty_msg);
 	let list: AnyElement = if spec.scrollable {
 		let page_bg = cx.look().tokens.surface.page;
 		let scroller = div()
@@ -162,7 +164,7 @@ fn build_file_rows(spec: &FilesColumnSpec<'_>, spot: gpui_kit::Hsla, filtering: 
 
 	if spec.scrollable && flat.len() > CULL_MIN {
 		let band = ViewportBand::from_scroll(spec.scroll, OVERSCAN_PX).unwrap_or(ViewportBand { top: 0., bottom: 1000. });
-		let slots = plan_viewport(flat.len(), 2., band, |idx| match &flat[idx] {
+		let slots = plan_viewport(flat.len(), LIST_GAP, band, |idx| match &flat[idx] {
 			FlatItem::Group(_, _, _) => (GROUP_ROW_H, idx == 0),
 			FlatItem::File(file, _) => (FILE_ROW_H, idx <= 1 || spec.selected_file_id == Some(file.id.as_ref())),
 		});

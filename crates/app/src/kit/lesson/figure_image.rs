@@ -344,13 +344,11 @@ pub(super) fn cached_visual(svg: &SharedString, inks: [Rgb; 4], cx: &mut App) ->
 	request_visual(svg, inks, cfg!(not(test)), cx)
 }
 
-/// The inks a figure is drawn in: text, quiet text, a contrast-safe space accent (>= 4.5:1 on the
-/// well), and the well it lies in.
+/// The inks a figure is drawn in: text, quiet text, the space's readable spot accent, and the well
+/// it lies in.
 pub(super) fn figure_inks(accent: Hsla, cx: &App) -> [Rgb; 4] {
 	let tokens = &cx.look().tokens;
-	let matched_spot = tokens.spaces.iter().find(|space| space.fill == accent).map_or(accent, |space| space.spot);
-	let safe_accent = crate::look::derive_theme::readable_on(matched_spot, tokens.surface.well);
-	[rgb(tokens.text.one), rgb(tokens.text.three), rgb(safe_accent), rgb(tokens.surface.well)]
+	[rgb(tokens.text.one), rgb(tokens.text.three), rgb(accent), rgb(tokens.surface.well)]
 }
 
 /// The figure's SVG as shown, recolored in `inks` when it can be, so a download matches the page.

@@ -40,9 +40,9 @@ pub(crate) struct ModelKeySpec<'a> {
 	pub(crate) on_pick_effort: OnPick,
 }
 
-/// Upward Model and Effort trigger + popover (`ctl:<page>:model`), or None when no models are
-/// loaded. Shrinks cleanly with an ellipsis when the writing row is tight while keeping the
-/// chevron whole.
+/// Model and Effort trigger + popover (`ctl:<page>:model`), opening below its trigger when room
+/// exists and flipping upward near the window bottom, or None when no models are loaded. Shrinks
+/// cleanly with an ellipsis when the writing row is tight while keeping the chevron whole.
 pub(crate) fn model_key(spec: ModelKeySpec<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	if spec.models.is_empty() {
 		return None;

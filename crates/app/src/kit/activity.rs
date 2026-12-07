@@ -69,8 +69,6 @@ pub(crate) fn content(
 		.pr(px(8.))
 		.gap(px(8.))
 		.bg(bar.fill)
-		.border_b_2()
-		.border_color(bar.border)
 		.child(div().size(px(8.)).flex_none().bg(bar.ink))
 		.child(div().flex_1().min_w_0().flex().child(Words::new(head_words, Role::Ui, bar.ink).named("activity", "teacher").cut().tip_place(TipPlace::LeftOfRow)))
 		.child(follow)

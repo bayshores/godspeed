@@ -171,6 +171,8 @@ pub(crate) struct FrameParts {
 	pub(crate) space_has_files: bool,
 	/// The page that puts words in the top bar (Find and its keys), when one is shown.
 	pub(crate) bar_page: Option<BarPage>,
+	/// Whether the top bar wraps onto two lines for this frame's viewport and page actions.
+	pub(crate) top_bar_two_lines: bool,
 	/// Saved Quick File Tree drawer width when resized; `None` uses default.
 	pub(crate) file_tree_width: Option<f32>,
 	/// Whether the menu row shows above the top bar (Windows and Linux, after a lone Alt).

@@ -50,15 +50,15 @@ pub(crate) fn ideas_card(page: &'static str, groups: Vec<IdeaGroup>, on_pick: On
 }
 
 /// The rows of `group`, named `<prefix>-idea-<group>-<line>`: borderless menu-style rows inside
-/// the floating card when `control` is present, or flat rows on the page. Unavailable ideas sit in
-/// a dimmed recessed tone so pressable prompts stand out cleanly without boxed row piles.
+/// the floating card when `control` is present, or flat rows on the page. Unavailable ideas sit as
+/// plain dimmed text (strictly quieter than pressable prompts, never boxed or brighter).
 pub(crate) fn idea_rows(page: &str, (group, g_idx): (&IdeaGroup, usize), (control, prefix): (Option<PopupControl>, &str), on_pick: &OnIdea, cx: &App) -> Vec<AnyElement> {
 	let tokens = &cx.look().tokens;
 	let in_popup = control.is_some();
-	let (fg, muted, unavailable_bg, kind, hover_bg) = if in_popup {
-		(tokens.bar.ink, tokens.bar.muted, tokens.floating_popup_card(), KeyKind::Bar, Some(tokens.floating_popup_hover()))
+	let (fg, muted, kind, hover_bg) = if in_popup {
+		(tokens.bar.ink, tokens.bar.muted, KeyKind::Bar, Some(tokens.floating_popup_hover()))
 	} else {
-		(tokens.text.one, tokens.text.two, tokens.surface.hover, KeyKind::Flat, None)
+		(tokens.text.one, tokens.text.two, KeyKind::Flat, None)
 	};
 	group
 		.ideas
@@ -72,15 +72,13 @@ pub(crate) fn idea_rows(page: &str, (group, g_idx): (&IdeaGroup, usize), (contro
 					.px(px(12.))
 					.py(px(7.))
 					.gap(px(2.))
-					.rounded(tokens.radius.row)
-					.bg(unavailable_bg)
-					.opacity(0.72)
+					.opacity(0.60)
 					.child(Words::new(idea.line.clone(), Role::Ui, muted).named(page, &tag).wraps())
 					.child(Words::new(needs.clone(), Role::Small, muted).named(page, &format!("{tag}-needs")).wraps())
 					.into_any_element();
 			}
 			let (line, control, on_pick) = (idea.line.clone(), control.clone(), on_pick.clone());
-			let row = Key::new(ctl(page, &tag), kind)
+			let mut row = Key::new(ctl(page, &tag), kind)
 				.w_full()
 				.min_h(px(36.))
 				.px(px(12.))
@@ -94,6 +92,7 @@ pub(crate) fn idea_rows(page: &str, (group, g_idx): (&IdeaGroup, usize), (contro
 					on_pick(line.clone(), window, cx);
 				});
 			if let Some(hover) = hover_bg {
+				row = row.fill_share(0.);
 				div().w_full().rounded(tokens.radius.row).hover(move |s| s.bg(hover)).child(row).into_any_element()
 			} else {
 				row.into_any_element()

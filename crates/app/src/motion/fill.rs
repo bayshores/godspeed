@@ -3,10 +3,14 @@
 //! measured as they are laid out; a menu's highlight glides at hover speed (`moves.hover`), the
 //! others in `moves.fill`.
 
+use std::time::Duration;
+
+use gpui_kit::base::Interpolate as _;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Div, ElementId, Hsla, Pixels, Point, Window, div, px};
+use gpui_kit::{AnyElement, App, Bounds, Div, ElementId, Hsla, Pixels, Point, SharedString, TestSupportExt as _, Window, div, px};
 
+use super::moment::Moment;
 use super::{Travel, redraw_next_frame, to};
 use crate::kit::pixel;
 use crate::look::ActiveLook as _;
@@ -122,32 +126,124 @@ pub(crate) struct MarkerGeometry {
 }
 
 impl MarkerGeometry {
+	/// Relative bounds of `bounds` clamped inside the host width, once `host_origin` is known.
+	pub(crate) fn relative_of(&self, bounds: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
+		let origin = self.host_origin?;
+		let rel_x = (f32::from(bounds.origin.x - origin.x)).clamp(0., f32::from(self.host_width));
+		let max_w = (f32::from(self.host_width) - rel_x).max(0.);
+		let w = f32::from(bounds.size.width).min(max_w);
+		Some(Bounds::new(gpui_kit::point(px(rel_x), bounds.origin.y - origin.y), gpui_kit::size(px(w), bounds.size.height)))
+	}
+
 	/// Relative bounds of the lit tab clamped inside the host width, once both have been measured.
 	pub(crate) fn relative(&self) -> Option<Bounds<Pixels>> {
-		let origin = self.host_origin?;
-		let lit = self.lit_bounds?;
-		let rel_x = (f32::from(lit.origin.x - origin.x)).clamp(0., f32::from(self.host_width));
-		let max_w = (f32::from(self.host_width) - rel_x).max(0.);
-		let w = f32::from(lit.size.width).min(max_w);
-		Some(Bounds::new(gpui_kit::point(px(rel_x), lit.origin.y - origin.y), gpui_kit::size(px(w), lit.size.height)))
+		self.relative_of(self.lit_bounds?)
 	}
+}
+
+/// Inputs for the top bar's sliding `.lh-lit-marker`.
+pub(crate) struct LitMarkerSpec {
+	pub(crate) key: SharedString,
+	pub(crate) target: Option<Bounds<Pixels>>,
+	/// Starting rectangle when `key` changes from another tab at rest (e.g. clamped to the
+	/// departing tab's post-kebab width so frame 0 never overlaps the adjacent tab).
+	pub(crate) depart_from: Option<Bounds<Pixels>>,
+	pub(crate) tone: Hsla,
+}
+
+/// Result of drawing the sliding `.lh-lit-marker`: the marker element plus its horizontal slide
+/// progress (`0.0..=1.0`, `1.0` at rest or under reduced motion) so tab ink stays in lockstep.
+pub(crate) struct LitMarkerOut {
+	pub(crate) element: Option<AnyElement>,
+	pub(crate) progress: f32,
+}
+
+#[derive(Clone)]
+struct LitMarkerState {
+	key: SharedString,
+	from_bounds: Bounds<Pixels>,
+	to_bounds: Bounds<Pixels>,
+	from_tone: Hsla,
+	to_tone: Hsla,
+	changed: Option<Moment>,
 }
 
 /// Renders one animated `.lh-lit-marker` behind a nav container, gliding smoothly in `moves.fill`
 /// (220 ms) while morphing its fill color between `surface.page` and the active space's color.
-pub(crate) fn lit_marker_element(
-	id: &str,
-	target: Option<Bounds<Pixels>>,
-	tone: Hsla,
-	window: &mut Window,
-	cx: &mut App,
-) -> Option<AnyElement> {
-	let target = target?;
-	let mv = cx.look().moves.fill;
+pub(crate) fn lit_marker_element(id: &str, spec: LitMarkerSpec, window: &mut Window, cx: &mut App) -> LitMarkerOut {
 	let el_id = ElementId::Name(format!("lit-marker:{id}").into());
-	window.with_element_namespace(el_id, |window| {
-		let at = to("bounds", target, mv, Travel::Place, window, cx);
-		let color = to("tone", tone, mv, Travel::Tone, window, cx);
-		Some(div().absolute().left(at.origin.x).top(at.origin.y).w(at.size.width).h(at.size.height).bg(color).into_any_element())
-	})
+	let state = window.use_keyed_state(el_id, cx, |_, _| None::<LitMarkerState>);
+	let Some(target) = spec.target else {
+		if state.read(cx).is_some() {
+			state.update(cx, |slot, _| *slot = None);
+		}
+		return LitMarkerOut { element: None, progress: 1. };
+	};
+	let mv = cx.look().moves.fill;
+	let prev = state.read(cx).clone();
+	let next = match prev {
+		None => LitMarkerState {
+			key: spec.key,
+			from_bounds: target,
+			to_bounds: target,
+			from_tone: spec.tone,
+			to_tone: spec.tone,
+			changed: None,
+		},
+		Some(mut s) if s.key != spec.key => {
+			let (cur_bounds, cur_tone, was_at_rest) = match s.changed {
+				Some(at) => {
+					let tp = at.at(mv, Duration::ZERO, Travel::Place, window, cx);
+					let tt = at.at(mv, Duration::ZERO, Travel::Tone, window, cx);
+					(s.from_bounds.interpolate(&s.to_bounds, tp), s.from_tone.interpolate(&s.to_tone, tt), false)
+				}
+				None => (s.to_bounds, s.to_tone, true),
+			};
+			s.key = spec.key;
+			s.from_bounds = if was_at_rest { spec.depart_from.unwrap_or(cur_bounds) } else { cur_bounds };
+			s.to_bounds = target;
+			s.from_tone = cur_tone;
+			s.to_tone = spec.tone;
+			s.changed = Some(Moment::now(cx));
+			s
+		}
+		Some(mut s) => {
+			if s.to_bounds != target || s.to_tone != spec.tone {
+				if s.changed.is_some() {
+					// Refine destination after prepaint without restarting the active slide.
+					s.to_bounds = target;
+					s.to_tone = spec.tone;
+				} else {
+					s.from_bounds = target;
+					s.to_bounds = target;
+					s.from_tone = spec.tone;
+					s.to_tone = spec.tone;
+				}
+			}
+			s
+		}
+	};
+	let (place_p, tone_p) = match next.changed {
+		Some(at) => (at.at(mv, Duration::ZERO, Travel::Place, window, cx), at.at(mv, Duration::ZERO, Travel::Tone, window, cx)),
+		None => (1., 1.),
+	};
+	let at = next.from_bounds.interpolate(&next.to_bounds, place_p);
+	let color = next.from_tone.interpolate(&next.to_tone, tone_p);
+	let settled = if place_p >= 1. && tone_p >= 1. && next.changed.is_some() {
+		LitMarkerState { from_bounds: next.to_bounds, from_tone: next.to_tone, changed: None, ..next }
+	} else {
+		next
+	};
+	state.update(cx, |slot, _| *slot = Some(settled));
+	let el = div()
+		.id(ElementId::Name(format!("{id}:lit-marker").into()))
+		.absolute()
+		.left(at.origin.x)
+		.top(at.origin.y)
+		.w(at.size.width)
+		.h(at.size.height)
+		.bg(color)
+		.test_support()
+		.into_any_element();
+	LitMarkerOut { element: Some(el), progress: place_p }
 }

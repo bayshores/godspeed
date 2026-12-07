@@ -1,14 +1,16 @@
 //! Top-bar navigation tabs (`Home`, space tabs, active sub-page crumbs, and marker-synced tab ink).
 
-use std::time::Duration;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui_kit::base::Interpolate as _;
 use gpui_kit::base::Selectable;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Hsla, MouseButton, Pixels, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Bounds, ElementId, Hsla, MouseButton, Pixels, SharedString, Window, div, px};
 
-use super::menus::space_more_control;
+use super::menus::{SPACE_MORE_W, space_more_control};
 use super::super::lesson_head::{lesson_bar_crumb, talk_bar_crumb};
 use super::super::mock::mock_bar_crumb;
 use crate::kit::cheat_sheet::head::cheat_sheet_bar_crumb;
@@ -20,24 +22,123 @@ use crate::kit::popup;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{DeadlineHead, FrameParts, Head};
-use crate::motion::Travel;
-use crate::motion::moment::Moment;
+use crate::motion::fill::MarkerGeometry;
 use crate::pages::{Place, SpacePage};
 use crate::records::spaces::Space;
 
-/// Delay before a newly lit tab flips its ink so text switches as the sliding block arrives.
-const INK_FLIP_DELAY: Duration = Duration::from_millis(110);
+pub(super) type TabBoundsMap = Rc<RefCell<HashMap<SharedString, TabMeasure>>>;
 
-struct TabInkClock {
-	key: SharedString,
-	target_ink: Hsla,
-	prev_key: Option<SharedString>,
-	prev_ink: Hsla,
-	changed: Option<Moment>,
+/// Measured window bounds for one top-bar tab, plus whether its 28 px `⋮` button was mounted.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct TabMeasure {
+	pub(super) bounds: Bounds<Pixels>,
+	pub(super) has_more: bool,
 }
 
-/// Synchronizes incoming and outgoing tab ink and space squares with the sliding `.lh-lit-marker`
-/// so departing pills keep readable dark ink and arriving tabs keep their real space color.
+/// Updates `geom.lit_bounds` for the current frame and returns any host-relative departing bounds
+/// override so frame 0 of a tab switch starts flush with the departing tab's post-kebab edge.
+pub(super) fn resolve_marker_bounds(
+	(any_lit, switched, lit_will_have_more): (bool, bool, bool),
+	lit_key: &SharedString,
+	prev_key: Option<&SharedString>,
+	geom: &Rc<Cell<MarkerGeometry>>,
+	tab_bounds: &TabBoundsMap,
+) -> Option<Bounds<Pixels>> {
+	if !any_lit {
+		if geom.get().lit_bounds.is_some() {
+			let mut cleared = geom.get();
+			cleared.lit_bounds = None;
+			geom.set(cleared);
+		}
+		return None;
+	}
+	if switched {
+		let map = tab_bounds.borrow();
+		let prev_m = prev_key.and_then(|k| map.get(k).copied());
+		let target_m = map.get(lit_key).copied();
+		let (predicted_target, predicted_depart) = predict_transition_bounds(prev_m, target_m, lit_will_have_more);
+		if let Some(known) = predicted_target {
+			let mut next = geom.get();
+			next.lit_bounds = Some(known);
+			geom.set(next);
+		}
+		return predicted_depart.and_then(|b| geom.get().relative_of(b));
+	}
+	if geom.get().lit_bounds.is_none()
+		&& let Some(known) = tab_bounds.borrow().get(lit_key).copied()
+	{
+		let mut next = geom.get();
+		next.lit_bounds = Some(known.bounds);
+		geom.set(next);
+	}
+	None
+}
+
+/// Predicts frame-0 `(target, depart_from)` window bounds before prepaint runs, accounting for a
+/// departing space tab dropping its 28 px `⋮` button and an arriving space tab gaining one.
+pub(super) fn predict_transition_bounds(
+	prev: Option<TabMeasure>,
+	target: Option<TabMeasure>,
+	will_have_more: bool,
+) -> (Option<Bounds<Pixels>>, Option<Bounds<Pixels>>) {
+	let target_gains_more = will_have_more && target.is_some_and(|t| !t.has_more);
+	let prev_drops_more = prev.is_some_and(|p| p.has_more);
+	let target_bounds = target.map(|t| {
+		let mut b = t.bounds;
+		if target_gains_more {
+			b.size.width += px(SPACE_MORE_W);
+		}
+		if prev_drops_more && prev.is_some_and(|p| p.bounds.origin.x < t.bounds.origin.x) {
+			b.origin.x -= px(SPACE_MORE_W);
+		}
+		b
+	});
+	let depart_bounds = prev.map(|p| {
+		let mut b = p.bounds;
+		if prev_drops_more {
+			b.size.width = (b.size.width - px(SPACE_MORE_W)).max(px(0.));
+		}
+		if target_gains_more && target.is_some_and(|t| t.bounds.origin.x < p.bounds.origin.x) {
+			b.origin.x += px(SPACE_MORE_W);
+		}
+		b
+	});
+	(target_bounds, depart_bounds)
+}
+
+#[derive(Clone)]
+pub(super) struct TabInkClock {
+	pub(super) key: SharedString,
+	pub(super) target_ink: Hsla,
+	pub(super) prev_key: Option<SharedString>,
+	pub(super) prev_ink: Hsla,
+}
+
+/// Updates the top bar's active-tab memory, returning `(switched, state_after)`.
+pub(super) fn sync_tab_clock(lit_key: SharedString, lit_target_ink: Hsla, window: &mut Window, cx: &mut App) -> (bool, TabInkClock) {
+	let bar_ink = cx.look().tokens.bar.ink;
+	let clock = window.use_keyed_state(ElementId::Name("bar-lit-ink".into()), cx, |_, _| TabInkClock {
+		key: lit_key.clone(),
+		target_ink: lit_target_ink,
+		prev_key: None,
+		prev_ink: bar_ink,
+	});
+	let switched = clock.read(cx).key != lit_key;
+	if switched {
+		clock.update(cx, |state, _| {
+			state.prev_key = Some(state.key.clone());
+			state.prev_ink = state.target_ink;
+			state.key = lit_key;
+			state.target_ink = lit_target_ink;
+		});
+	} else if clock.read(cx).target_ink != lit_target_ink {
+		clock.update(cx, |state, _| state.target_ink = lit_target_ink);
+	}
+	(switched, clock.read(cx).clone())
+}
+
+/// Synchronizes incoming and outgoing tab ink, space squares, and `⋮` visibility directly from the
+/// sliding `.lh-lit-marker`'s actual progress `0.0..=1.0`.
 pub(super) struct TabInkTransition {
 	lit_key: SharedString,
 	lit_target_ink: Hsla,
@@ -46,39 +147,29 @@ pub(super) struct TabInkTransition {
 	bar_ink: Hsla,
 	arrive: f32,
 	depart_cover: f32,
+	more_op: f32,
 }
 
 impl TabInkTransition {
-	pub(super) fn compute(lit_key: SharedString, lit_target_ink: Hsla, window: &mut Window, cx: &mut App) -> Self {
+	pub(super) fn from_progress(clock: TabInkClock, progress: f32, cx: &App) -> Self {
+		let p = progress.clamp(0., 1.);
 		let bar_ink = cx.look().tokens.bar.ink;
-		let clock = window.use_keyed_state(ElementId::Name("bar-lit-ink".into()), cx, |_, _| TabInkClock {
-			key: lit_key.clone(),
-			target_ink: lit_target_ink,
-			prev_key: None,
-			prev_ink: bar_ink,
-			changed: None,
-		});
-		if clock.read(cx).key != lit_key {
-			clock.update(cx, |state, cx| {
-				state.prev_key = Some(state.key.clone());
-				state.prev_ink = state.target_ink;
-				state.key = lit_key.clone();
-				state.target_ink = lit_target_ink;
-				state.changed = Some(Moment::now(cx));
-			});
+		// Departing tab clears its dark ink early as the pill leaves it; arriving tab flips to dark
+		// ink once the pill covers it (~65% slide progress, before 90 ms); `⋮` fades in last once
+		// the pill's right edge reaches the 28 px kebab slot.
+		let depart_cover = (1. - p * 2.5).clamp(0., 1.);
+		let arrive = ((p - 0.25) / 0.40).clamp(0., 1.);
+		let more_op = ((p - 0.75) / 0.25).clamp(0., 1.);
+		Self {
+			lit_key: clock.key,
+			lit_target_ink: clock.target_ink,
+			prev_key: clock.prev_key,
+			prev_ink: clock.prev_ink,
+			bar_ink,
+			arrive,
+			depart_cover,
+			more_op,
 		}
-		let state = clock.read(cx);
-		let (prev_key, prev_ink, changed) = (state.prev_key.clone(), state.prev_ink, state.changed);
-		let (arrive, depart_cover) = match changed {
-			Some(at) => {
-				let enter = cx.look().moves.hover.enter;
-				let arrive = at.at(enter, INK_FLIP_DELAY, Travel::Tone, window, cx);
-				let depart = at.at(enter, Duration::ZERO, Travel::Tone, window, cx);
-				(arrive, 1. - depart)
-			}
-			None => (1., 0.),
-		};
-		Self { lit_key, lit_target_ink, prev_key, prev_ink, bar_ink, arrive, depart_cover }
 	}
 
 	pub(super) fn for_tab(&self, tab_key: &str) -> (Hsla, f32) {
@@ -89,6 +180,10 @@ impl TabInkTransition {
 		} else {
 			(self.bar_ink, 0.)
 		}
+	}
+
+	pub(super) fn more_opacity(&self) -> f32 {
+		self.more_op
 	}
 }
 
@@ -122,6 +217,8 @@ pub(super) struct SpaceTabCfg {
 	pub(super) ink: Hsla,
 	/// How covered by the sliding marker this tab currently is (`0.0..=1.0`).
 	pub(super) covered: f32,
+	/// Visibility of the lit space's `⋮` button (`0.0..=1.0`), fading in as the pill reaches it.
+	pub(super) more_op: f32,
 	pub(super) crumb_op: f32,
 	pub(super) max_w: Pixels,
 	/// Minimum readable width for an unlit labeled tab so narrow bars scroll instead of crushing to `■ ...`.
@@ -217,7 +314,7 @@ pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabC
 		tab = tab.selected(true).fill(fill);
 	}
 	let show_more = (cfg.lit && crumb.is_none()) || popup::is_shown(&menu_id, cx);
-	let more = space_more_control(&parts.frame, space, &menu_id, (show_more, cfg.lit, cfg.has_marker, cfg.ink, fill), window, cx);
+	let more = space_more_control(&parts.frame, space, &menu_id, (show_more, cfg.lit, cfg.has_marker, cfg.ink, fill, cfg.more_op), window, cx);
 	let right_id = menu_id.clone();
 	h_flex()
 		.id(ElementId::Name(format!("space-tab:{}", space.id).into()))
@@ -226,7 +323,8 @@ pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabC
 		.when(cfg.lit && !cfg.has_marker, |el| el.bg(fill))
 		// Never wider than the strip, so one lit tab and its crumb never make the strip scroll.
 		.when(cfg.lit, |el| el.flex_none().when_some(cfg.lit_max, |el, max| el.max_w(max)))
-		.when(!cfg.lit, |el| el.when_some(cfg.min_w, |el, min| el.min_w(min)).when(cfg.min_w.is_none(), |el| el.min_w_0()).flex_shrink(1.).max_w(cfg.max_w))
+		.when(!cfg.lit && cfg.square_only, |el| el.flex_none())
+		.when(!cfg.lit && !cfg.square_only, |el| el.when_some(cfg.min_w, |el, min| el.min_w(min)).when(cfg.min_w.is_none(), |el| el.min_w_0()).flex_shrink(1.).max_w(cfg.max_w))
 		.on_mouse_down(MouseButton::Right, move |_, window, cx| {
 			cx.stop_propagation();
 			let _ = popup::open(&right_id, window, cx);

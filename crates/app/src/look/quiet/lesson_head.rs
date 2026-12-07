@@ -2,7 +2,7 @@
 //! - Crumb (`lesson_bar_crumb`): live lesson title on the lit space color block (click or `F2`
 //!   turns it into an inline field `ctl:head:rename-field`).
 //! - Actions (`lesson_bar_actions`): `Document` / `Cheat sheet` dock toggles, installed lesson
-//!   plugin words, `Find` (which replaces the other lesson words while open), and `More`.
+//!   plugin words, and `Find` (which replaces the other lesson words while open).
 
 use std::rc::Rc;
 
@@ -28,8 +28,8 @@ use crate::look::ActiveLook as _;
 use crate::pages::ask::AskPage;
 use crate::pages::lesson::LessonPage;
 
-/// Draws the lesson's live title (or inline rename field) plus its compact `...` menu trigger
-/// over the lit Space tab's sliding surface.
+/// Draws the lesson's live title (or inline rename field) plus its compact vertical actions
+/// trigger over the lit Space tab's sliding surface.
 pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, ink: Hsla, narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (title, renaming) = {
 		let state = lesson.read(cx);

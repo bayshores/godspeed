@@ -41,6 +41,7 @@ pub(crate) use self::plugin_tab::{PluginTabModel, plugin_tab};
 pub(crate) use self::progress::progress;
 pub(crate) use self::settings::{SettingsModel, settings};
 pub(crate) use self::tokens::{moves, tokens};
+pub(crate) use self::top_bar::top_bar_is_two_lines;
 
 /// A sparse page's `group` in `column`: the column's free height splits around the group, so its
 /// top sits at the look's share of it, and neither part is under `least`.

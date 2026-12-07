@@ -9,6 +9,9 @@
 //! exact painted bounds from `codeblock-scroll` and shapes each logical line at the same wrap
 //! width GPUI's `StyledText` uses.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gpui_kit::base::Theme as BaseTheme;
 use gpui_kit::base::text::CodeBlock;
 use gpui_kit::prelude::*;
@@ -24,7 +27,7 @@ const LEADING: f32 = 1.5;
 /// The block's room above the code and on either side of it.
 const TOP: f32 = 14.;
 const SIDE: f32 = 16.;
-/// The numbers' column and the room between it and the code (`before:w-6`, `before:mr-4`).
+/// The base numbers' column at 100% zoom and the room between it and the code (`before:w-6`, `before:mr-4`).
 const COLUMN: f32 = 24.;
 const GAP: f32 = 16.;
 /// Inline code's size as a share of the text it lies in (`text-[0.9em]`), its room on either side
@@ -33,17 +36,35 @@ const INLINE_SIZE: f32 = 0.9;
 const INLINE_SIDE: f32 = 6.;
 const INLINE_STEP: f32 = 2.;
 
+/// Cached per-logical-line wrapped heights so scrolling a code block does not re-shape its text.
+#[derive(Default)]
+struct WrappedHeightsCache {
+	code: SharedString,
+	size: Pixels,
+	leading: Pixels,
+	wrap_width_bits: u32,
+	family: SharedString,
+	heights: Vec<Pixels>,
+}
+
 /// The size of a code block's type and of its line numbers, so the numbers stay on their lines: the
 /// look's small type (Tauri's `--text-sm`), which follows the text size setting.
 fn code_size(cx: &App) -> Pixels {
 	cx.look().tokens.type_.small.size
 }
 
+/// Width of the right-aligned line-number gutter: exact 24 px at 100% zoom (`<= 13.5 px`), scaling
+/// with the code font size so 3-digit line numbers never clip left at 150-200% zoom.
+fn column_width(size: Pixels) -> f32 {
+	if f32::from(size) <= 13.5 { COLUMN } else { (f32::from(size) * 2.2).ceil().max(COLUMN) }
+}
+
 /// The code block's look on top of `block`: soft-wrapped lines inside the reading column, its type
 /// at the code size, and the numbers' room when `numbered`.
 pub(super) fn block_style(block: StyleRefinement, numbered: bool, cx: &App) -> StyleRefinement {
-	let left = if numbered { SIDE + COLUMN + GAP } else { SIDE };
-	let mut block = block.pt(px(TOP)).pl(px(left)).pr(px(SIDE)).text_size(code_size(cx)).line_height(relative(LEADING));
+	let size = code_size(cx);
+	let left = if numbered { SIDE + column_width(size) + GAP } else { SIDE };
+	let mut block = block.pt(px(TOP)).pl(px(left)).pr(px(SIDE)).text_size(size).line_height(relative(LEADING));
 	// Vertical scroll mode keeps the Kit's `codeblock-scroll` wrapper active (exposing block bounds
 	// for line numbers and pinning the Copy key) while allowing long lines to wrap within `w_full`.
 	block.overflow.y = Some(Overflow::Scroll);
@@ -86,19 +107,45 @@ pub(super) fn numbers(block: &CodeBlock, window: &mut Window, cx: &mut App) -> O
 	// The Kit keys a scrolling block's handle by the start of its source span under this name, so
 	// only a block with a span (a parsed fence) is numbered; a block without one, from a raw HTML
 	// `<pre>`, it keys by an index this view cannot see.
-	let id: ElementId = ("codeblock-scroll", block.span?.start).into();
+	let span_start = block.span?.start;
+	let id: ElementId = ("codeblock-scroll", span_start).into();
 	let scroll = window.use_keyed_state(id, cx, |_, _| ScrollHandle::default()).read(cx).clone();
+	let cache = window
+		.use_keyed_state(("codeblock-line-heights", span_start), cx, |_, _| Rc::new(RefCell::new(WrappedHeightsCache::default())))
+		.read(cx)
+		.clone();
 	let (ink, size) = (cx.look().tokens.text.two.opacity(0.5), code_size(cx));
-	let face = font(BaseTheme::global(cx).tokens.typography.mono.clone());
+	let col_w = column_width(size);
+	let mono_family = BaseTheme::global(cx).tokens.typography.mono.clone();
+	let face = font(mono_family.clone());
 	let paint = move |_, (), window: &mut Window, cx: &mut App| {
 		let (bounds, offset) = (scroll.bounds(), scroll.offset());
 		if bounds.size.width <= px(0.) {
 			return;
 		}
 		let leading = window.pixel_snap(size * LEADING);
-		let wrap_width = (bounds.size.width - px(SIDE + COLUMN + GAP + SIDE)).max(px(1.));
-		let code_run = TextRun { len: code.len(), font: face.clone(), color: ink, background_color: None, underline: None, strikethrough: None };
-		let wrapped = window.text_system().shape_text(code.clone(), size, &[code_run], Some(wrap_width), None).ok();
+		let wrap_width = (bounds.size.width - px(SIDE + col_w + GAP + SIDE)).max(px(1.));
+		let wrap_bits = f32::from(wrap_width).to_bits();
+		let heights = {
+			let mut cached = cache.borrow_mut();
+			if cached.code != code || cached.size != size || cached.leading != leading || cached.wrap_width_bits != wrap_bits || cached.family != mono_family {
+				let code_run = TextRun { len: code.len(), font: face.clone(), color: ink, background_color: None, underline: None, strikethrough: None };
+				let next = match window.text_system().shape_text(code.clone(), size, &[code_run], Some(wrap_width), None) {
+					Ok(lines) => lines.iter().map(|line| line.size(leading).height).collect(),
+					Err(err) => {
+						eprintln!("[reading] could not wrap code lines for numbering: {err:?}");
+						vec![leading; code.split('\n').count()]
+					}
+				};
+				cached.code = code.clone();
+				cached.size = size;
+				cached.leading = leading;
+				cached.wrap_width_bits = wrap_bits;
+				cached.family = mono_family.clone();
+				cached.heights = next;
+			}
+			cached.heights.clone()
+		};
 		window.with_content_mask(Some(ContentMask { bounds }), |window| {
 			let mut y = px(TOP);
 			for at in 0..code.split('\n').count() {
@@ -106,10 +153,10 @@ pub(super) fn numbers(block: &CodeBlock, window: &mut Window, cx: &mut App) -> O
 				let run = TextRun { len: number.len(), font: face.clone(), color: ink, background_color: None, underline: None, strikethrough: None };
 				let shaped = window.text_system().shape_line(number, size, &[run], None);
 				let origin = bounds.origin + offset + point(px(SIDE), y);
-				if let Err(err) = shaped.paint(origin, leading, TextAlign::Right, Some(px(COLUMN)), window, cx) {
+				if let Err(err) = shaped.paint(origin, leading, TextAlign::Right, Some(px(col_w)), window, cx) {
 					eprintln!("[reading] a code line's number could not be drawn: {err:?}");
 				}
-				y += wrapped.as_ref().and_then(|lines| lines.get(at)).map_or(leading, |line| line.size(leading).height);
+				y += heights.get(at).copied().unwrap_or(leading);
 			}
 		});
 	};
@@ -146,7 +193,15 @@ fn own_number(line: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-	use super::{first_number, numbers_own_lines, wants_room};
+	use gpui_kit::px;
+
+	use super::{column_width, first_number, numbers_own_lines, wants_room};
+
+	#[test]
+	fn line_number_column_keeps_exact_24_at_default_zoom_and_scales_for_large_zoom() {
+		assert_eq!(column_width(px(13.)), 24.);
+		assert!(column_width(px(26.)) >= 56., "200% zoom needs room for 3-digit line numbers, got {}", column_width(px(26.)));
+	}
 
 	#[test]
 	fn a_block_starts_at_one_or_its_start_line_and_shows_none_when_told_or_numbered() {

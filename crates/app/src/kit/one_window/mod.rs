@@ -14,7 +14,8 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Pixels, ScrollHandle, TestSupportExt as _, Window, div, px};
 
-use crate::kit::scroll_edges::with_edge_fades;
+use crate::kit::corner_room;
+use crate::kit::scroll_edges::{EndRoom, with_edge_fades_past};
 use crate::kit::{reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
@@ -105,7 +106,9 @@ fn stacked_shell(spec: ThreeColSpec, window: &mut Window, cx: &mut App) -> AnyEl
 		.pb(px(48.))
 		.gap(px(16.))
 		.child(spec.middle)
-		.children(spec.right);
+		.children(spec.right)
+		.child(corner_room::foot(cx));
+	let room = EndRoom { top: px(0.), bottom: corner_room::height(cx) };
 	let scroller = div()
 		.id(reg(&format!("scroll:{}:{}", spec.id, spec.room.width.name())))
 		.size_full()
@@ -113,7 +116,7 @@ fn stacked_shell(spec: ThreeColSpec, window: &mut Window, cx: &mut App) -> AnyEl
 		.track_scroll(&scroll)
 		.child(stack)
 		.test_support();
-	with_edge_fades(scroller, &scroll, page_bg).size_full().into_any_element()
+	with_edge_fades_past(scroller, &scroll, page_bg, room).size_full().into_any_element()
 }
 
 /// Renders the One Window workspace shell:

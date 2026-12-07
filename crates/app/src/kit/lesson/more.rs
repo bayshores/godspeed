@@ -53,7 +53,7 @@ impl RenderOnce for StatsAnchor {
 	}
 }
 
-/// The compact `...` lesson menu trigger sitting beside the lesson title in the lit Space tab,
+/// The compact vertical actions menu trigger sitting beside the lesson title in the lit Space tab,
 /// plus the Lesson stats pop-up card that hangs beside it.
 pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, ink: gpui_kit::Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
 	let stats = lesson.read(cx).panels.stats.clone();

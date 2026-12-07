@@ -143,7 +143,6 @@ fn sideways_name(name: &str, color: Hsla, cx: &mut App) -> AnyElement {
 
 fn strip_toggle(parts: &FrameParts, (open, on_press): (bool, OnAction), sq_color: Hsla, arrow_dx: gpui_kit::Pixels, name: Option<AnyElement>, cx: &App) -> Key {
 	let bar = cx.look().tokens.bar;
-	let arrow_deg = if open { 0 } else { 180 };
 	let status_tip = match &parts.doing {
 		Doing::Idle => format!("{}, Activity", parts.teacher),
 		Doing::Working(Some(step)) => format!("{}, {step}", parts.teacher),
@@ -157,7 +156,8 @@ fn strip_toggle(parts: &FrameParts, (open, on_press): (bool, OnAction), sq_color
 		Doing::Idle | Doing::Working(_) => None,
 	};
 	// It fills the strip down to the peek's key, so a press anywhere on the strip opens or closes
-	// the panel, as Tauri's strip is one button.
+	// the panel, as Tauri's strip is one button. Suppress the floating tooltip while the panel is
+	// already open so clicking the strip never leaves a stray tooltip over the panel.
 	let mut toggle = Key::new(ctl("nav", "teacher"), KeyKind::Bar)
 		.w_full()
 		.flex_1()
@@ -168,8 +168,8 @@ fn strip_toggle(parts: &FrameParts, (open, on_press): (bool, OnAction), sq_color
 		.justify_start()
 		.gap(px(10.))
 		.selected(open)
-		.aria_expanded(open)
-		.tip(status_tip);
+		.aria_expanded(open);
+	toggle = if open { toggle.aria_label(status_tip) } else { toggle.tip(status_tip) };
 	if let Some(name) = name {
 		let mark: AnyElement = if matches!(parts.doing, Doing::Working(_)) {
 			div()
@@ -188,7 +188,7 @@ fn strip_toggle(parts: &FrameParts, (open, on_press): (bool, OnAction), sq_color
 	}
 	toggle
 		.when(!open, |key| {
-			key.child(div().relative().left(arrow_dx).flex().items_center().justify_center().child(PixelIcon::new(PixelGlyph::Chevron).rotate(arrow_deg).color(bar.ink)))
+			key.child(div().relative().left(arrow_dx).flex().items_center().justify_center().child(PixelIcon::new(PixelGlyph::Chevron).rotate(180).color(bar.ink)))
 		})
 		.children(flag.map(|(glyph, bg, fg)| {
 			div().w(px(20.)).py(px(4.)).flex().justify_center().bg(bg).child(Words::new(glyph, Role::Small, fg).named("strip", "flag"))

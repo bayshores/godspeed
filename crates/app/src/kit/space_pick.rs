@@ -17,12 +17,11 @@ use crate::pages::home::SpaceRef;
 
 const SPACE_MENU_W: f32 = 200.;
 
-/// The picked space as `(name, color index)`, or None for "No space"; `pick` gets the id of the
-/// space chosen from the menu, or None for its "No space" row. `page` names the key's test ids
-/// (`ctl:<page>:space`).
+/// The picked space, or None for "No space"; `pick` gets the id of the space chosen from the menu,
+/// or None for its "No space" row. `page` names the key's test ids (`ctl:<page>:space`).
 pub(crate) fn space_pick(
 	page: &str,
-	chosen: Option<(SharedString, usize)>,
+	chosen: Option<&SpaceRef>,
 	open: &[SpaceRef],
 	pick: impl Fn(Option<SharedString>, &mut Window, &mut App) + 'static,
 	window: &mut Window,
@@ -30,10 +29,10 @@ pub(crate) fn space_pick(
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let mut trigger = Key::new(ctl(page, "space"), KeyKind::Plain).h(tokens.size.key).min_w_0().max_w(px(240.)).px(px(12.)).gap(px(8.));
-	let name = match &chosen {
-		Some((name, color_index)) => {
-			trigger = trigger.child(square(*color_index, cx));
-			name.clone()
+	let name = match chosen {
+		Some(space) => {
+			trigger = trigger.child(square(space.color_index, cx));
+			space.name.clone()
 		}
 		None => SharedString::from("No space"),
 	};
@@ -54,9 +53,9 @@ pub(crate) fn space_pick(
 		}
 	};
 	let mut rows = menu::space_items(&id, open, move |space, window, cx| pick(Some(space), window, cx));
-	if let Some((picked_name, picked_color)) = &chosen {
-		for row in &mut rows {
-			if row.label == *picked_name && row.square == Some(*picked_color) {
+	if let Some(picked) = chosen {
+		for (space, row) in open.iter().zip(rows.iter_mut()) {
+			if space.id == picked.id {
 				row.end = Some(MenuEnd::Picked);
 			}
 		}

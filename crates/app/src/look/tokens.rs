@@ -7,8 +7,8 @@ use gpui_kit::{FontWeight, Hsla, Pixels, SharedString, px, rgb};
 use super::compose::Width;
 use super::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuLook, NoticeLook, PaneEdgeLook, SelectLook, SwitchLook};
 
-/// Viewport width below which the top bar wraps onto two lines (`48..=56 px` single line at
-/// `>= 860`, two lines below `860`).
+/// Viewport width below which crowded pages wrap the top bar onto two lines (pages with compact
+/// actions stay on one `48..=56 px` line across all window widths).
 pub(crate) const BAR_TWO_LINE_AT: f32 = 860.;
 
 pub(crate) struct Tokens {
@@ -80,11 +80,6 @@ impl Tokens {
 	pub(crate) fn floating_popup_hover(&self) -> Hsla {
 		if self.is_light { self.menu.row_hover } else { self.surface.hover.blend(self.bar.ink.opacity(0.14)) }
 	}
-
-	/// Quiet recessed fill for unavailable items inside a floating pop-up card.
-	pub(crate) fn floating_popup_card(&self) -> Hsla {
-		if self.is_light { self.bar.card } else { self.floating_popup_fill().blend(self.bar.ink.opacity(0.06)) }
-	}
 }
 
 /// Mixes `a` and `b` in Oklab space (`share_a` in `0.0..=1.0`, matching CSS `color-mix(in oklab, ...)`).
@@ -125,6 +120,8 @@ pub(crate) struct BarTones {
 	pub(crate) ink: Hsla,
 	pub(crate) muted: Hsla,
 	pub(crate) hover: Hsla,
+	/// Tonal active fill for selected bar words and toggles (`Files`, `Graph`, `Noise`, `Menu`).
+	pub(crate) active: Hsla,
 	pub(crate) card: Hsla,
 	pub(crate) border: Hsla,
 	pub(crate) edge: Hsla,
@@ -422,6 +419,7 @@ pub(crate) fn bar_tones(bar: Hsla, ink: Hsla, rim: Hsla, highlight: Hsla, (right
 		ink,
 		muted: bar.blend(ink.opacity(0.76)),
 		hover: bar.blend(ink.opacity(0.14)),
+		active: bar.blend(ink.opacity(0.20)),
 		card: bar.blend(ink.opacity(0.08)),
 		border: bar.blend(ink.opacity(0.22)),
 		edge: bar.blend(ink.opacity(0.50)),

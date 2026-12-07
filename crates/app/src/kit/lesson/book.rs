@@ -147,7 +147,10 @@ fn render_lesson_block(
 			)
 		}
 		Block::Figure(data) => (None, figure(&model.page, data, seen.printed, cx), BLOCKS_APART),
-		Block::Visual(fig) => (None, visual_figure(&model.page, fig, &format!("visual-{at}"), color, cx), BLOCKS_APART),
+		Block::Visual(fig) => {
+			let spot = cx.look().tokens.spot(model.space.as_ref().map(|s| s.color_index));
+			(None, visual_figure(&model.page, fig, &format!("visual-{at}"), spot, cx), BLOCKS_APART)
+		}
 		Block::Demo(demo) => (None, demo_block(model, demo, at, !seen.work.as_ref().is_some_and(|w| w.turn_live), cx), BLOCKS_APART),
 		Block::Plate(words, files) => (None, plate(words, files, at, window, cx), BLOCKS_APART),
 		Block::Answered(block) => {
