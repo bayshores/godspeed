@@ -1,8 +1,8 @@
-//! The recorded cases of tests/golden/search.json: passages, places, snippets, MiniSearch hits with their exact scores, fusion
+//! The recorded cases of tests/golden/search.json: passages, places, MiniSearch hits with their exact scores, fusion
 //! and vector ranking.
 
 use gs_json::{Json, parse};
-use gs_search::chunks::{ChunkedFile, chunk_file, chunk_text, range_span, snippet_of};
+use gs_search::chunks::{ChunkedFile, chunk_file, chunk_text, range_span};
 use gs_search::fusion::{fuse_rankings, vector_ranking};
 use gs_search::keyword::keyword_index;
 
@@ -64,17 +64,6 @@ fn range_points_match() {
 	for r in case("ranges")["output"].as_arr().unwrap() {
 		// The recorded point is where a range starts.
 		assert_eq!(range_span(s(&r["range"])).map(|(from, _)| from), r["point"].as_f64(), "{:?}", r["range"]);
-	}
-}
-
-#[test]
-fn snippets_match() {
-	let out = case("snippets")["output"].clone();
-	let queries = out["queries"].as_arr().unwrap();
-	for t in out["texts"].as_arr().unwrap() {
-		for (q, want) in queries.iter().zip(t["snippets"].as_arr().unwrap()) {
-			assert_eq!(snippet_of(s(&t["text"]), s(q)), s(want), "query {q:?}");
-		}
 	}
 }
 

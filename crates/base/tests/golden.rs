@@ -32,8 +32,6 @@ fn strings_match_node() {
 		assert_eq!(text::trim_start(input), s(&c["trim"][1]));
 		assert_eq!(text::trim_end(input), s(&c["trim"][2]));
 		let idx = |v: Option<usize>| v.map_or(-1, |n| n as i64);
-		assert_eq!(idx(text::index_of16(input, "😀", 0)), i(&c["indexOf"][0]));
-		assert_eq!(idx(text::index_of16(input, "z", 0)), i(&c["indexOf"][1]));
 		assert_eq!(idx(text::last_index_of16(input, "😀")), i(&c["indexOf"][2]));
 		assert_eq!(gs_base::ids::hex(&text::utf8_bytes(input)), s(&c["hex"]), "{input:?} bytes");
 	}

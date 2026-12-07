@@ -38,7 +38,7 @@ Data files and the records the services hand out are `gs_json::Json` (`Null | Bo
 
 `String`s may hold lone UTF-16 halves as stand-ins (`gs_json::lone`). JSON output writes them as `\udxxx` like `JSON.stringify`; UTF-8 output writes U+FFFD.
 
-Where JS counts UTF-16 units (stored offsets, the screens), use `gs_base::text`: `len16`, `slice16`, `index_of16`, `cmp16`, `trim` with JS whitespace, `pad_start`. Never `s.len()` for a JS `.length`.
+Where JS counts UTF-16 units (stored offsets, the screens), use `gs_base::text`: `len16`, `slice16`, `last_index_of16`, `cmp16`, `trim` with JS whitespace, `pad_start`. Never `s.len()` for a JS `.length`.
 
 ### Regexes are JS regexes
 

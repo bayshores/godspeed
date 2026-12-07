@@ -97,6 +97,11 @@ impl KeywordIndex {
 		out
 	}
 
+	/// How many documents contain `term` (lowercased), or None when absent.
+	pub(crate) fn doc_freq(&self, term: &str) -> Option<usize> {
+		self.postings.get(term).map(Vec::len)
+	}
+
 	/// How rare a word is, from how many documents hold it.
 	fn idf(&self, matching: f64) -> f64 {
 		let total = self.ids.len() as f64;

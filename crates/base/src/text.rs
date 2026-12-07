@@ -1,5 +1,5 @@
 //! JavaScript string semantics on Rust strings. `String.length`, `slice`, `substring` and
-//! `indexOf` count UTF-16 units, so an emoji is 2 and a cut may split it (the halves become
+//! `lastIndexOf` count UTF-16 units, so an emoji is 2 and a cut may split it (the halves become
 //! stand-ins, see gs_json::lone). `trim` uses JavaScript's whitespace set.
 
 use std::cmp::Ordering;
@@ -41,16 +41,6 @@ pub fn slice16(s: &str, start: i64, end: Option<i64>) -> String {
 	let from = relative(start, u.len());
 	let to = end.map_or(u.len(), |e| relative(e, u.len()));
 	if from >= to { String::new() } else { lone::from_utf16(&u[from..to]) }
-}
-
-/// `s.indexOf(needle, from)` in UTF-16 units; None for -1.
-pub fn index_of16(s: &str, needle: &str, from: usize) -> Option<usize> {
-	let (h, n) = (lone::to_utf16(s), lone::to_utf16(needle));
-	let from = from.min(h.len());
-	if n.is_empty() {
-		return Some(from);
-	}
-	(from..=h.len().saturating_sub(n.len())).find(|&i| h[i..].starts_with(&n)).filter(|_| h.len() >= n.len())
 }
 
 /// `s.lastIndexOf(needle)` in UTF-16 units; None for -1.
@@ -144,9 +134,6 @@ mod tests {
 		assert_eq!(slice16(s, -1, None), "b");
 		assert_eq!(slice16(s, 1, Some(3)), "😀");
 		assert_eq!(slice16(s, 3, Some(1)), "");
-		assert_eq!(index_of16(s, "b", 0), Some(3));
-		assert_eq!(index_of16(s, "x", 0), None);
-		assert_eq!(index_of16("ab", "", 5), Some(2));
 		assert_eq!(last_index_of16("abab", "ab"), Some(2));
 		// Rejoined halves are one char again once paired up.
 		let joined = slice16(s, 0, Some(2)) + &slice16(s, 2, None);

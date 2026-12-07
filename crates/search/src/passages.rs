@@ -7,8 +7,9 @@ use std::sync::Arc;
 use gs_base::text;
 use gs_json::{Json, Obj};
 
-use crate::chunks::{chunk_file, range_span, snippet_of};
-use crate::index::{PassageRef, Search, field, hash_of, keywords_of, rank};
+use crate::chunks::{chunk_file, range_span};
+use crate::index::{PassageRef, Search, field, hash_of};
+use crate::passage_search::search_passages;
 use crate::table::Table;
 
 /// Most characters read_passage returns.
@@ -16,7 +17,7 @@ const READ_LIMIT_CHARS: usize = 6000;
 
 /// A space file's id to its name, from the space record's `files`; a file without a name shows its
 /// id, like the TS's `?? fileId`.
-fn file_names(files: &[Json]) -> HashMap<&str, &str> {
+pub(crate) fn file_names(files: &[Json]) -> HashMap<&str, &str> {
 	files.iter().filter_map(|f| Some((field(f, "id"), f["name"].as_str()?))).collect()
 }
 
@@ -29,8 +30,9 @@ fn place(row: &Json, key: &str) -> f64 {
 	}
 }
 
-/// The rows `at` names, by index: every row a place's span touches. A place as the index wrote it
-/// wins: a transcript's label is rounded, so its numbers can miss.
+/// The rows `at` names, by index: an exact range label wins (so "12:30–13:40" opens only that
+/// passage and not the next one starting at 13:40), else every row the span touches with each
+/// passage's start floored to whole seconds to match its rounded label.
 fn picked(rows: &[Arc<Json>], at: &PassageRef) -> Vec<usize> {
 	match at {
 		PassageRef::Passage(id) => (0..rows.len()).filter(|&i| field(&rows[i], "id") == id).collect(),
@@ -41,7 +43,7 @@ fn picked(rows: &[Arc<Json>], at: &PassageRef) -> Vec<usize> {
 				return exact;
 			}
 			match range_span(range) {
-				Some((from, to)) => (0..rows.len()).filter(in_file).filter(|&i| place(&rows[i], "from") <= to && from <= place(&rows[i], "to")).collect(),
+				Some((from, to)) => (0..rows.len()).filter(in_file).filter(|&i| place(&rows[i], "from").floor() <= to && from <= place(&rows[i], "to")).collect(),
 				None => Vec::new(),
 			}
 		}
@@ -181,36 +183,24 @@ impl Search {
 	}
 
 	/// The best passages for a query, as compact lines (id, file, place, snippet), and their stored
-	/// rows. `files` is the space record's file list.
+	/// rows. `files` is the space record's file list. Falls back to keyword and file-name search
+	/// with a one-line note when the embedding model fails.
 	pub async fn search_space_files(&self, space_id: &str, files: &[Json], query: &str, limit: usize) -> Result<(String, Vec<Json>), String> {
 		let table = self.read_table_async(&self.passages_file(space_id)).await?;
 		if table.rows.is_empty() {
 			return Ok(("No space files are indexed for search yet (files are indexed once their text is read).".to_owned(), Vec::new()));
 		}
-		let query_vector = self.embed(&[query.to_owned()], true).await?;
+		let query_vector = match self.embed(&[query.to_owned()], true).await {
+			Ok(vector) => Some(vector),
+			Err(err) => {
+				eprintln!("[search] embedding query failed, falling back to keyword search: {err}");
+				None
+			}
+		};
 		let (files, query) = (files.to_vec(), query.to_owned());
-		gs_base::tasks::spawn_blocking("search", move || {
-			let keywords = keywords_of(&table, || table.rows.iter().map(|r| (field(r, "id").to_owned(), field(r, "text").to_owned())).collect())?;
-			let by_id: HashMap<&str, &Json> = table.rows.iter().map(|r| (field(r, "id"), &**r)).collect();
-			let hits = rank(&table, &[&query_vector], &query, &keywords, limit);
-			let names = file_names(&files);
-			let indexed = files.iter().filter(|f| table.files.get(field(f, "id")).is_some_and(Json::truthy)).count();
-			let mut lines = Vec::new();
-			if indexed < files.len() {
-				lines.push(format!("(Searching {indexed} of the space's {} files; the others are not indexed yet.)", files.len()));
-			}
-			lines.push(format!("Top {} of {} passages for \"{query}\":", hits.len(), table.rows.len()));
-			for id in &hits {
-				let p = by_id[id.as_str()];
-				let file_id = field(p, "fileId");
-				lines.push(format!("{id} · {} · {}", names.get(file_id).copied().unwrap_or(file_id), field(p, "range")));
-				lines.push(format!("  {}", snippet_of(field(p, "text"), &query)));
-			}
-			lines.push("Open one with read_passage.".to_owned());
-			Ok((lines.join("\n"), hits.iter().map(|id| by_id[id.as_str()].clone()).collect()))
-		})
-		.await
-		.map_err(|e| e.to_string())?
+		gs_base::tasks::spawn_blocking("search", move || search_passages(&table, &files, &query, query_vector.as_deref(), limit))
+			.await
+			.map_err(|e| e.to_string())?
 	}
 
 	/// The stored passages a reference names: the one passage of an id, or every passage of a
@@ -482,7 +472,7 @@ mod tests {
 
 	#[test]
 	fn a_place_as_the_index_wrote_it_wins_over_its_span() {
-		// A transcript's place is rounded down, so its number is before the passage starts.
+		// A transcript label floors start seconds, so "12:30" must still open a passage starting at 750.5 s.
 		let rows = [
 			Arc::new(json!({ "id": "f_t:1", "fileId": "f_t", "range": "12:30–13:40", "from": 750.5, "to": 820 })),
 			Arc::new(json!({ "id": "f_t:2", "fileId": "f_t", "range": "13:40–15:00", "from": 820, "to": 900 })),
@@ -490,10 +480,79 @@ mod tests {
 		let place = |range: &str| picked(&rows, &PassageRef::Place { file_id: "f_t".into(), range: range.into() });
 		assert_eq!(place("12:30–13:40"), [0]);
 		assert_eq!(place("13:40"), [0, 1]);
-		assert_eq!(place("12:30"), Vec::<usize>::new());
+		assert_eq!(place("12:30"), [0]);
+		assert_eq!(place("12:29"), Vec::<usize>::new());
 		assert_eq!(place("12:00-14:00"), [0, 1]);
 		assert_eq!(picked(&rows, &PassageRef::Passage("f_t:2".into())), [1]);
 		assert_eq!(picked(&rows, &PassageRef::Place { file_id: "f_x".into(), range: "12:30–13:40".into() }), Vec::<usize>::new());
+	}
+
+	#[tokio::test]
+	async fn keyword_path_fixture_dedups_searches_filenames_anchors_snippets_and_skips_videos() {
+		let (s, dir) = search("quality");
+		let dup_text = "Counting recurrence trees: T(n) = 2T(n/2) + n gives O(n log n) work across all levels.";
+		let medium_text = format!("Short enough to show in full for recursion review: {}", "detail ".repeat(90));
+		assert!((600..=800).contains(&medium_text.chars().count()));
+		let long_text = format!(
+			"There are several announcements at the top of the term notes before anything about exams. {} The final covers induction, recurrences, graphs, and counting in detail. {}",
+			"general lecture background ".repeat(22),
+			"additional office hours info ".repeat(22),
+		);
+		assert!(long_text.chars().count() > 800);
+		let hw7_text = "Problem 1: Prove that every tree with n vertices has n - 1 edges. Problem 2: Solve the recurrence.";
+		let rows = vec![
+			Arc::new(json!({ "id": "f_slides:3", "fileId": "f_slides", "range": "p. 3", "from": 3, "to": 3, "text": dup_text, "hash": hash_of(dup_text) })),
+			Arc::new(json!({ "id": "f_annot:3", "fileId": "f_annot", "range": "p. 3", "from": 3, "to": 3, "text": dup_text, "hash": hash_of(dup_text) })),
+			Arc::new(json!({ "id": "f_med:1", "fileId": "f_med", "range": "p. 1", "from": 1, "to": 1, "text": medium_text, "hash": hash_of(&medium_text) })),
+			Arc::new(json!({ "id": "f_long:1", "fileId": "f_long", "range": "p. 1", "from": 1, "to": 1, "text": long_text, "hash": hash_of(&long_text) })),
+			Arc::new(json!({ "id": "f_hw7:1", "fileId": "f_hw7", "range": "p. 1", "from": 1, "to": 1, "text": hw7_text, "hash": hash_of(hw7_text) })),
+		];
+		let vectors = vec![0f32; rows.len() * DIMS];
+		let mut indexed = Obj::new();
+		for id in ["f_slides", "f_annot", "f_med", "f_long", "f_hw7"] {
+			indexed.insert(id, json!({ "fp": "v1", "extent": "1 page" }));
+		}
+		table::save(&s.passages_file(SPACE), &Table::new(rows, vectors, indexed)).unwrap();
+		let mut files = vec![
+			json!({ "id": "f_slides", "name": "Lecture 4 (lecture slides).pdf", "status": "ready", "contentFp": "v1" }),
+			json!({ "id": "f_annot", "name": "Lecture 4 (annotated lecture).pdf", "status": "ready", "contentFp": "v1" }),
+			json!({ "id": "f_med", "name": "Recursion Summary.pdf", "status": "ready", "contentFp": "v1" }),
+			json!({ "id": "f_long", "name": "Course Review.pdf", "status": "ready", "contentFp": "v1" }),
+			json!({ "id": "f_hw7", "name": "HW7_F26.pdf", "status": "ready", "contentFp": "v1" }),
+			json!({ "id": "f_vid", "name": "Lecture 4.mp4", "status": "ready" }),
+			json!({ "id": "f_tex", "name": "HW7_F26.tex", "origin": "copied", "path": "f_tex/HW7_F26.tex", "pdfId": "f_hw7", "status": "ready", "contentFp": "" }),
+		];
+
+		// Deduplication, embedding-fallback note, and honest count excluding the video and paired .tex.
+		let (dup_out, dup_hits) = s.search_space_files(SPACE, &files, "recurrence", 5).await.unwrap();
+		assert!(dup_out.starts_with("(Search model unavailable; showing keyword matches only.)\n"), "{dup_out}");
+		assert!(!dup_out.contains("not indexed yet"), "video and paired tex must not trigger not-indexed warning: {dup_out}");
+		let dup_count = dup_hits.iter().filter(|r| field(r, "hash") == hash_of(dup_text)).count();
+		assert_eq!(dup_count, 1, "duplicate lecture slides must collapse into one hit: {dup_out}");
+		assert!(dup_out.contains("also in: Lecture 4 (annotated lecture).pdf · p. 3"), "{dup_out}");
+
+		// Searchable file name when the name is absent from body text.
+		let (hw_out, hw_hits) = s.search_space_files(SPACE, &files, "HW7", 5).await.unwrap();
+		assert_eq!(hw_hits[0]["fileId"], json!("f_hw7"), "filename query must find HW7_F26.pdf: {hw_out}");
+		assert!(hw_out.contains("HW7_F26.pdf · p. 1"), "{hw_out}");
+
+		// Usable snippets: whole passage up to 800 chars; 600-char whole-word anchor past char 200.
+		let (med_out, _) = s.search_space_files(SPACE, &files, "recursion", 3).await.unwrap();
+		let med_line = med_out.lines().find(|l| l.starts_with("  Short enough")).expect("medium snippet line");
+		assert!(!med_line.contains('…'), "passage under 800 chars must not be truncated: {med_line}");
+
+		let (final_out, _) = s.search_space_files(SPACE, &files, "what is on the final", 3).await.unwrap();
+		let final_line = final_out.lines().find(|l| l.contains("The final covers")).expect("final snippet line");
+		assert!(final_line.starts_with("  …") && final_line.ends_with('…'), "long passage must be windowed around 'final': {final_line}");
+		assert!(!final_line.contains("There are several announcements"), "must not anchor on 'the' inside 'there': {final_line}");
+		let body_len = final_line.trim().trim_matches('…').chars().count();
+		assert!((550..=600).contains(&body_len), "expected ~600-char window, got {body_len}: {final_line}");
+
+		// A genuinely unindexed indexable file still reports the honest searchable count.
+		files.push(json!({ "id": "f_pending", "name": "Lecture 5.pdf", "status": "pending" }));
+		let (pending_out, _) = s.search_space_files(SPACE, &files, "HW7", 3).await.unwrap();
+		assert!(pending_out.contains("(Searching 5 of the space's 6 searchable files; 1 is not indexed yet.)"), "{pending_out}");
+		std::fs::remove_dir_all(dir).unwrap();
 	}
 
 	#[test]

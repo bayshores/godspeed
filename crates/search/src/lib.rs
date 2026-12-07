@@ -9,6 +9,8 @@ pub mod index;
 pub mod links;
 pub mod vault;
 mod passages;
+mod passage_search;
+mod snippet;
 mod facts;
 mod log;
 mod table;

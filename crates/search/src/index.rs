@@ -27,7 +27,7 @@ const QUERY_PREFIX: &str = "Represent this sentence for searching relevant passa
 /// eight passages at a time peaked near 560 MB, and one at a time stays near 150 MB and is faster.
 const EMBED_BATCH: usize = 1;
 /// How deep each ranking goes before fusion.
-const CANDIDATES: usize = 50;
+pub(crate) const CANDIDATES: usize = 50;
 
 /// Which passage(s) read_passage opens: one by id, or every passage of a file at a place
 /// ("p. 12", "12:30", "lines 40"), e.g. a whole page.

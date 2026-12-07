@@ -3,7 +3,7 @@
 
 use std::sync::LazyLock;
 
-use gs_base::re::{Re, collapse_spaces, strip_tags};
+use gs_base::re::{Re, strip_tags};
 use gs_base::{num, text};
 use gs_core::contracts::space::{extension_of, is_transcript_file};
 use gs_json::js_number as finite_number;
@@ -282,33 +282,6 @@ pub fn range_span(range: &str) -> Option<(f64, f64)> {
 	Some((from, to))
 }
 
-/// The most characters a snippet shows.
-const SNIPPET_CHARS: i64 = 200;
-
-/// About two lines of a passage around the first query word it holds (its start when none),
-/// whitespace collapsed.
-pub fn snippet_of(text: &str, query: &str) -> String {
-	static NON_WORD: LazyLock<Re> = LazyLock::new(|| Re::new(r"\W+", ""));
-	let collapsed = collapse_spaces(text);
-	let flat = text::trim(&collapsed);
-	let len = text::len16(flat) as i64;
-	if len <= SNIPPET_CHARS {
-		return flat.to_owned();
-	}
-	let lower = flat.to_lowercase();
-	let at = NON_WORD
-		.split(&query.to_lowercase())
-		.into_iter()
-		.flatten()
-		.filter(|w| text::len16(w) > 2)
-		.filter_map(|w| text::index_of16(&lower, &w, 0))
-		.min()
-		.map_or(0, |i| i as i64);
-	let start = 0.max((at - SNIPPET_CHARS / 4).min(len - SNIPPET_CHARS));
-	let body = text::slice16(flat, start, Some(start + SNIPPET_CHARS));
-	format!("{}{}{}", if start > 0 { "…" } else { "" }, text::trim(&body), if start + SNIPPET_CHARS < len { "…" } else { "" })
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -382,14 +355,5 @@ mod tests {
 		assert_eq!(range_span("start"), None);
 		assert_eq!(cue_seconds("00:01:02,500"), 62.5);
 		assert!(cue_seconds("1,2,3").is_nan());
-	}
-
-	#[test]
-	fn snippets_center_on_the_first_query_word() {
-		assert_eq!(snippet_of("  short\n\ttext ", "x"), "short text");
-		let long = format!("{} needle {}", "word ".repeat(60), "tail ".repeat(60));
-		let s = snippet_of(&long, "a needle");
-		assert!(s.starts_with('…') && s.ends_with('…') && s.contains("needle"));
-		assert!(snippet_of(&long, "zz").starts_with("word"));
 	}
 }

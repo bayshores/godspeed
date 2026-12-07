@@ -1,0 +1,218 @@
+//! Passage snippets for search results: show whole passages up to 800 characters, otherwise a
+//! 600-character window centered on the rarest matching whole query word (skipping common stop
+//! words) and sliced on UTF-8 character boundaries.
+
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
+
+use gs_base::re::collapse_spaces;
+use gs_base::text;
+
+/// Passages up to this length (in Unicode characters) are shown in full without ellipsis.
+const WHOLE_PASSAGE_MAX_CHARS: usize = 800;
+/// Window length (in Unicode characters) shown around the best match for longer passages.
+const SNIPPET_WINDOW_CHARS: usize = 600;
+/// Maximum characters a clipped edge may shift to avoid splitting a word in half.
+const BOUNDARY_SNAP_CHARS: usize = 20;
+
+/// Common English function words skipped when anchoring snippets and matching file names.
+/// Kept strictly sorted for binary search.
+const STOP_WORDS: &[&str] = &[
+	"a", "about", "all", "am", "an", "and", "any", "are", "as", "at", "be", "been", "being", "but", "by", "can", "could", "did", "do", "does", "for", "from", "had", "has", "have", "he", "her", "here", "hers", "him", "his", "how", "i", "if", "in", "into", "is", "it", "its", "just", "may", "me", "might", "more", "most", "must", "my", "no", "not", "of", "on", "or", "our", "out", "she", "should", "so", "some", "such", "than", "that", "the", "their", "them", "then", "there", "these", "they", "this", "those", "to", "too", "up", "us", "very", "was", "we", "were", "what", "when", "where", "which", "while", "who", "whom", "why", "will", "with", "would", "you", "your",
+];
+
+/// True when `word` (already lowercased) is a common stop word.
+pub(crate) fn is_stop_word(word: &str) -> bool {
+	STOP_WORDS.binary_search(&word).is_ok()
+}
+
+/// Whole alphanumeric words in `text` as `(start_char, end_char, lowercased_word)`.
+/// Character indices refer to `text` itself, so Unicode case expansion (such as `İ`) never shifts
+/// slice positions.
+fn word_spans(text: &str) -> Vec<(usize, usize, String)> {
+	let mut out = Vec::new();
+	let mut start: Option<(usize, usize)> = None;
+	let mut total_chars = 0;
+	for (char_idx, (byte_idx, ch)) in text.char_indices().enumerate() {
+		total_chars = char_idx + 1;
+		if ch.is_alphanumeric() {
+			if start.is_none() {
+				start = Some((char_idx, byte_idx));
+			}
+		} else if let Some((s_char, s_byte)) = start.take() {
+			out.push((s_char, char_idx, text[s_byte..byte_idx].to_lowercase()));
+		}
+	}
+	if let Some((s_char, s_byte)) = start {
+		out.push((s_char, total_chars, text[s_byte..].to_lowercase()));
+	}
+	out
+}
+
+/// Distinct lowercased whole words from a query, in order of first appearance.
+pub(crate) fn query_terms(query: &str) -> Vec<String> {
+	let mut seen = HashSet::new();
+	let mut terms = Vec::new();
+	for (_, _, word) in word_spans(query) {
+		if seen.insert(word.clone()) {
+			terms.push(word);
+		}
+	}
+	terms
+}
+
+/// Best whole-word match `(start_char, end_char)` in `flat` for `query`, preferring non-stop words
+/// and breaking ties by lowest corpus frequency, lowest in-passage count, longest word, then
+/// earliest position. Returns None when no target word matches so the snippet starts at char 0.
+fn best_anchor(flat: &str, query: &str, doc_freq: impl Fn(&str) -> Option<usize>) -> Option<(usize, usize)> {
+	let terms = query_terms(query);
+	if terms.is_empty() {
+		return None;
+	}
+	let content: Vec<&str> = terms.iter().map(String::as_str).filter(|w| !is_stop_word(w)).collect();
+	let targets: HashSet<&str> = if content.is_empty() { terms.iter().map(String::as_str).collect() } else { content.into_iter().collect() };
+	let mut matches: HashMap<String, (usize, usize, usize)> = HashMap::new();
+	for (start, end, word) in word_spans(flat) {
+		if !targets.contains(word.as_str()) {
+			continue;
+		}
+		matches.entry(word).and_modify(|entry| entry.2 += 1).or_insert((start, end, 1));
+	}
+	matches
+		.into_iter()
+		.min_by_key(|(word, (start, _, count))| (doc_freq(word).unwrap_or(usize::MAX), *count, Reverse(word.chars().count()), *start))
+		.map(|(_, (start, end, _))| (start, end))
+}
+
+fn is_space_at(flat: &str, offsets: &[usize], char_idx: usize) -> bool {
+	offsets
+		.get(char_idx)
+		.zip(offsets.get(char_idx + 1))
+		.and_then(|(&a, &b)| flat.get(a..b))
+		.and_then(|s| s.chars().next())
+		.is_some_and(char::is_whitespace)
+}
+
+/// Whitespace-collapsed passage text: the whole passage up to 800 characters, otherwise a
+/// 600-character window centered on the rarest whole-word query match.
+pub(crate) fn snippet_of(raw: &str, query: &str, doc_freq: impl Fn(&str) -> Option<usize>) -> String {
+	let collapsed = collapse_spaces(raw);
+	let flat = text::trim(&collapsed);
+	let mut offsets: Vec<usize> = flat.char_indices().map(|(byte_idx, _)| byte_idx).collect();
+	offsets.push(flat.len());
+	let len = offsets.len() - 1;
+	if len <= WHOLE_PASSAGE_MAX_CHARS {
+		return flat.to_owned();
+	}
+	let anchor = best_anchor(flat, query, doc_freq);
+	let (mut start, mut end) = match anchor {
+		Some((m_start, m_end)) => {
+			let center = m_start + (m_end - m_start) / 2;
+			let start = center.saturating_sub(SNIPPET_WINDOW_CHARS / 2).min(len - SNIPPET_WINDOW_CHARS);
+			(start, start + SNIPPET_WINDOW_CHARS)
+		}
+		None => (0, SNIPPET_WINDOW_CHARS),
+	};
+	if start > 0 && !is_space_at(flat, &offsets, start - 1) && !is_space_at(flat, &offsets, start) {
+		let ceil = (start + BOUNDARY_SNAP_CHARS).min(anchor.map_or(end, |(m_start, _)| m_start.max(start))).min(end);
+		if let Some(space) = (start..ceil).find(|&i| is_space_at(flat, &offsets, i)) {
+			start = space + 1;
+		}
+	}
+	if end < len && !is_space_at(flat, &offsets, end - 1) && !is_space_at(flat, &offsets, end) {
+		let floor = end.saturating_sub(BOUNDARY_SNAP_CHARS).max(anchor.map_or(start, |(_, m_end)| m_end.min(end))).max(start);
+		if let Some(space) = (floor..end).rev().find(|&i| is_space_at(flat, &offsets, i)) {
+			end = space;
+		}
+	}
+	let slice = offsets.get(start).zip(offsets.get(end)).and_then(|(&a, &b)| flat.get(a..b)).unwrap_or_default();
+	format!("{}{}{}", if start > 0 { "…" } else { "" }, text::trim(slice), if end < len { "…" } else { "" })
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn plain(text: &str, query: &str) -> String {
+		snippet_of(text, query, |_| None)
+	}
+
+	#[test]
+	fn stop_words_are_strictly_sorted() {
+		for pair in STOP_WORDS.windows(2) {
+			assert!(pair[0] < pair[1], "stop words out of order: {} >= {}", pair[0], pair[1]);
+		}
+	}
+
+	#[test]
+	fn whole_passage_returned_up_to_800_chars_and_windowed_at_600_above() {
+		assert_eq!(plain("  short\n\ttext ", "x"), "short text");
+		let exact_800 = "a".repeat(800);
+		assert_eq!(plain(&exact_800, "missing"), exact_800);
+		let over_800 = format!("{} target {}", "lead ".repeat(120), "tail ".repeat(120));
+		assert!(over_800.chars().count() > 800);
+		let windowed = plain(&over_800, "target");
+		assert!(windowed.starts_with('…') && windowed.ends_with('…'), "{windowed}");
+		assert!(windowed.contains("target"), "{windowed}");
+		let body_chars = windowed.trim_matches('…').chars().count();
+		assert!((550..=600).contains(&body_chars), "expected ~600 chars, got {body_chars}");
+	}
+
+	#[test]
+	fn whole_word_anchor_skips_stop_words_and_substrings() {
+		let passage = format!(
+			"There is plenty of background here, and there are finally several topics before the exam. {} The final covers induction, recurrences, and graphs in full detail. {}",
+			"context word ".repeat(45),
+			"closing detail ".repeat(45),
+		);
+		assert!(passage.chars().count() > 800);
+		let s = plain(&passage, "what is on the final");
+		assert!(s.contains("The final covers induction"), "expected anchor on whole word 'final': {s}");
+		assert!(!s.starts_with("There is plenty"), "must not anchor on 'the' inside 'there': {s}");
+		assert!(s.starts_with('…') && s.ends_with('…'), "{s}");
+	}
+
+	#[test]
+	fn rarer_query_word_wins_by_corpus_frequency_and_passage_rarity() {
+		let passage = format!(
+			"Recurrence relations appear early. {} Later we prove the master theorem cleanly. {}",
+			"filler text ".repeat(55),
+			"more notes ".repeat(55),
+		);
+		let by_corpus = snippet_of(&passage, "recurrence master", |w| match w {
+			"recurrence" => Some(40),
+			"master" => Some(2),
+			_ => None,
+		});
+		assert!(by_corpus.contains("master theorem"), "rarer corpus word should anchor: {by_corpus}");
+		assert!(!by_corpus.starts_with("Recurrence relations"), "{by_corpus}");
+
+		// Without corpus counts, a word appearing once in the passage beats one repeated often.
+		let repeated = format!("{} {} unique_lemma {}", "common ".repeat(10), "filler ".repeat(100), "tail ".repeat(100));
+		let by_local = plain(&repeated, "common unique_lemma");
+		assert!(by_local.contains("unique_lemma"), "{by_local}");
+	}
+
+	#[test]
+	fn missing_content_word_falls_back_to_start_instead_of_stop_words() {
+		let passage = format!("Opening summary of the lecture. {} the final paragraph has the word the. {}", "body ".repeat(140), "end ".repeat(100));
+		let s = plain(&passage, "what is on the quantum");
+		assert!(s.starts_with("Opening summary"), "must not jump to stop word 'the': {s}");
+	}
+
+	#[test]
+	fn utf8_boundaries_and_unicode_case_expansion_never_panic() {
+		let passage = format!(
+			"İstanbul café naïve {} 蛋白质由核糖体合成 😀😀😀 target 😀😀😀 {}",
+			"İ ".repeat(300),
+			"文字 ".repeat(200),
+		);
+		let s = plain(&passage, "target");
+		assert!(s.contains("target") && s.contains("😀"), "{s}");
+		let turkish = plain(&passage, "İstanbul");
+		assert!(turkish.contains("İstanbul"), "{turkish}");
+		let solid = "😀".repeat(900);
+		let cut = plain(&solid, "missing");
+		assert_eq!(cut.trim_matches('…').chars().count(), 600);
+	}
+}
