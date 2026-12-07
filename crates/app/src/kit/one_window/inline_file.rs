@@ -40,6 +40,7 @@ pub(crate) struct InlineFileSpec<'a> {
 	pub(crate) frame: &'a Entity<Frame>,
 	pub(crate) scroll: &'a ScrollHandle,
 	pub(crate) fill_height: bool,
+	pub(crate) inner_w: f32,
 }
 
 /// Renders the inline file view's interior (header, scrollable preview body, pinned foot composer).
@@ -66,7 +67,7 @@ pub(crate) fn inline_file_contents(spec: InlineFileSpec<'_>, window: &mut Window
 	};
 
 	let header = file_header(spec.name, spec.file_id, pdf_pages, spec.files_page, spec.frame, cx);
-	let body_content = preview_body(spec.files_page, preview, md_raw, md_view, pdf_page, pdf_bytes.as_ref(), pdf_error.as_deref(), window, cx);
+	let body_content = preview_body(spec.files_page, preview, md_raw, md_view, (pdf_page, spec.inner_w), pdf_bytes.as_ref(), pdf_error.as_deref(), window, cx);
 	let composer = one_window_composer(PAGE, spec.ask_model, false, true, window, cx);
 
 	let scroll_body: AnyElement = if spec.fill_height {
@@ -188,7 +189,7 @@ fn preview_body(
 	preview: Option<Read<FilePreviewData>>,
 	md_raw: bool,
 	md_view: Option<Entity<TeacherText>>,
-	pdf_page: usize,
+	(pdf_page, inner_w): (usize, f32),
 	pdf_bytes: Option<&Arc<[u8]>>,
 	pdf_error: Option<&str>,
 	window: &mut Window,
@@ -224,11 +225,11 @@ fn preview_body(
 				.into_any_element()
 		}
 		Some(Read::Ready(FilePreviewData::Pdf { name, page_count, aspect })) => {
-			pdf_card(&name, pdf_page.clamp(1, page_count.max(1)), aspect, pdf_bytes, pdf_error, cx)
+			pdf_card(&name, pdf_page.clamp(1, page_count.max(1)), aspect, inner_w, pdf_bytes, pdf_error, cx)
 		}
 		Some(Read::Ready(FilePreviewData::Markdown { text, .. })) => markdown_card(files_page, text, md_raw, md_view, window, cx),
 		Some(Read::Ready(FilePreviewData::Text { text, .. })) => text_card(files_page, text, cx),
-		Some(Read::Ready(FilePreviewData::Image { bytes, .. })) => image_card(&bytes, cx),
+		Some(Read::Ready(FilePreviewData::Image { bytes, .. })) => image_card(&bytes, inner_w, cx),
 		Some(Read::Ready(FilePreviewData::Binary { reason, .. })) => {
 			let tokens = &cx.look().tokens;
 			div()
@@ -244,12 +245,12 @@ fn preview_body(
 	}
 }
 
-fn pdf_card(name: &str, page_num: usize, aspect: f32, pdf_bytes: Option<&Arc<[u8]>>, pdf_error: Option<&str>, cx: &mut App) -> AnyElement {
+fn pdf_card(name: &str, page_num: usize, aspect: f32, inner_w: f32, pdf_bytes: Option<&Arc<[u8]>>, pdf_error: Option<&str>, cx: &mut App) -> AnyElement {
 	let picture = pdf_bytes.and_then(|bytes| inked_image(bytes, false, cx));
 	let tokens = &cx.look().tokens;
 	let inner: AnyElement = if let Some(picture) = picture {
-		let w_px = 600.0_f32;
-		let h_px = (w_px / aspect.clamp(0.4, 2.5)).clamp(280., 680.);
+		let w_px = (inner_w - 28.).clamp(220., 600.);
+		let h_px = (w_px / aspect.clamp(0.4, 2.5)).clamp(200., 680.);
 		div()
 			.id(reg("ow-file:pdf-page"))
 			.w(px(w_px))
@@ -300,11 +301,12 @@ fn pdf_card(name: &str, page_num: usize, aspect: f32, pdf_bytes: Option<&Arc<[u8
 		.into_any_element()
 }
 
-fn image_card(bytes: &Arc<[u8]>, cx: &mut App) -> AnyElement {
+fn image_card(bytes: &Arc<[u8]>, inner_w: f32, cx: &mut App) -> AnyElement {
 	let picture = inked_image(bytes, true, cx);
 	let tokens = &cx.look().tokens;
+	let max_w = (inner_w - 32.).clamp(220., 620.);
 	let content: AnyElement = match picture {
-		Some(picture) => img(ImageSource::Render(picture)).max_w(px(620.)).max_h(px(520.)).rounded(tokens.radius.row).into_any_element(),
+		Some(picture) => img(ImageSource::Render(picture)).max_w(px(max_w)).max_h(px(520.)).rounded(tokens.radius.row).into_any_element(),
 		None => Words::new("Couldn't decode this image.", Role::Ui, tokens.text.two).named(PAGE, "img-err").into_any_element(),
 	};
 	div()

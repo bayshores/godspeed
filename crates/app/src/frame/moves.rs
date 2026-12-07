@@ -144,6 +144,7 @@ impl Frame {
 					{
 						self.cheat_sheet.update(cx, |sheet, _| sheet.leave_sheet());
 					}
+					self.progress.update(cx, crate::pages::progress::ProgressPage::clear_inline_now);
 				}
 				if !matches!(next, Place::Study(_) | Place::Home | Place::Space { page: SpacePage::Progress, .. }) {
 					self.ask_page.update(cx, crate::pages::ask::AskPage::leave_ask);

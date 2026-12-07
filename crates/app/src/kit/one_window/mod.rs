@@ -28,6 +28,24 @@ pub(crate) const RIGHT_COL_W: f32 = 336.;
 pub(crate) const COL_GAP: f32 = 16.;
 /// Minimum room width for the full 3-column One Window layout; below this the page stacks cleanly.
 pub(crate) const THREE_COL_AT: f32 = 1120.;
+/// Horizontal scroll body padding (`px(28.)` on each side) inside inline middle-sheet views.
+const INLINE_BODY_PAD_X: f32 = 56.;
+/// Outer padding around `three_column_shell` (`p(px(12.))` on each side).
+const SHELL_PAD_X: f32 = 24.;
+
+/// Computes the available inner content width inside Space's middle sheet for inline file / cheat
+/// sheet previews so cards never clip horizontally on 1120-1360 px windows.
+pub(crate) fn middle_inner_width(room: Room, left_open: bool, cx: &App) -> f32 {
+	let room_w = f32::from(room.size.width);
+	let sheet_w = if room_w >= THREE_COL_AT {
+		let left_w = if left_open { LEFT_COL_W + COL_GAP } else { 0. };
+		room_w - SHELL_PAD_X - left_w - (RIGHT_COL_W + COL_GAP)
+	} else {
+		let side_pad = f32::from(cx.look().tokens.space.page_side.at(room.width));
+		room_w - 2. * side_pad
+	};
+	(sheet_w - INLINE_BODY_PAD_X).max(240.)
+}
 
 /// Inputs for the 3-column One Window workspace shell.
 pub(crate) struct ThreeColSpec {

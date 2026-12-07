@@ -33,7 +33,7 @@ use crate::records::Read;
 use crate::records::cheat_sheet::{SheetStudioView, SheetVersionRecord};
 
 pub(crate) const PAGE: &str = "ow-sheet";
-const FIT_BASE_WIDTH: f32 = 640.;
+const PAGE_GAP: f32 = 16.;
 
 /// Inputs for rendering a cheat sheet inline inside Space's middle sheet.
 pub(crate) struct InlineSheetSpec<'a> {
@@ -44,6 +44,7 @@ pub(crate) struct InlineSheetSpec<'a> {
 	pub(crate) frame: &'a Entity<Frame>,
 	pub(crate) scroll: &'a ScrollHandle,
 	pub(crate) fill_height: bool,
+	pub(crate) inner_w: f32,
 }
 
 /// Renders the inline cheat sheet view's interior (header, scrollable body, pinned foot composer).
@@ -233,9 +234,9 @@ fn ready_body(
 	}
 
 	if let Some(version) = active_ver {
-		let base_fit = fit_scale_for(version);
+		let base_fit = fit_scale_for(version, spec.inner_w);
 		let zoom = spec.model.inline_zoom.unwrap_or(base_fit);
-		sections.push(pages_row(spec.model, view, version, zoom, spec.space_color, cx));
+		sections.push(pages_row(spec.model, view, version, (zoom, spec.inner_w), spec.space_color, cx));
 		sections.push(zoom_and_format_bar(spec.model, version, zoom, base_fit, spot, cx));
 	} else {
 		sections.push(empty_sheet_prompt(spec.model, view, cx));
@@ -257,22 +258,24 @@ fn ready_body(
 	v_flex().w_full().gap(px(16.)).children(sections).into_any_element()
 }
 
-/// Computes the fit zoom scale for a sheet version so 1 or 2 pages fit comfortably inside the middle sheet.
-fn fit_scale_for(version: &SheetVersionRecord) -> f32 {
+/// Computes the fit zoom scale for a sheet version so 1 or 2 pages fit comfortably inside `inner_w`.
+fn fit_scale_for(version: &SheetVersionRecord, inner_w: f32) -> f32 {
 	let page_w_px = version.pages.first().map_or(612. * PX_PER_PT, |p| p.width_pt * PX_PER_PT);
 	let cols = version.pages.len().clamp(1, 2) as f32;
-	let gap = if cols > 1. { 16. } else { 0. };
-	((FIT_BASE_WIDTH - gap) / (cols * page_w_px)).clamp(0.25, 1.0)
+	let gap = if cols > 1. { PAGE_GAP } else { 0. };
+	let target_w = inner_w.clamp(280., 640.);
+	((target_w - gap) / (cols * page_w_px)).clamp(0.25, 1.0)
 }
 
 fn pages_row(
 	model: &CheatSheetModel,
 	view: &SheetStudioView,
 	version: &SheetVersionRecord,
-	zoom: f32,
+	(zoom, inner_w): (f32, f32),
 	space_color: usize,
 	cx: &mut App,
 ) -> AnyElement {
+	let mut total_w = 0.0_f32;
 	let page_els: Vec<AnyElement> = version
 		.pages
 		.iter()
@@ -281,16 +284,28 @@ fn pages_row(
 			let page_num = idx + 1;
 			let w_px = (sz.width_pt * PX_PER_PT * zoom).clamp(160., 760.);
 			let h_px = (sz.height_pt * PX_PER_PT * zoom).clamp(200., 980.);
+			if idx > 0 {
+				total_w += PAGE_GAP;
+			}
+			total_w += w_px;
 			let caption = page_caption(idx, version.pages.len());
 			page_tile(model, view, version.n, page_num, (w_px, h_px), caption, space_color, cx)
 		})
 		.collect();
 
+	let fits = total_w <= inner_w + 1.;
+	let row = h_flex()
+		.items_start()
+		.gap(px(PAGE_GAP))
+		.when(fits, |r| r.w_full().justify_center())
+		.when(!fits, |r| r.justify_start())
+		.children(page_els);
+
 	div()
 		.id(reg("ow-sheet:pages"))
 		.w_full()
 		.overflow_x_scroll()
-		.child(h_flex().w_full().justify_center().items_start().gap(px(16.)).children(page_els))
+		.child(row)
 		.test_support()
 		.into_any_element()
 }

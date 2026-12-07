@@ -94,6 +94,7 @@ fn one_window_phase_2_screens_interactions_zoom_and_motion() {
 	check_deadline_whole_window_and_sheet_link(now);
 	check_mock_exam_whole_window(now);
 	check_middle_sheet_swap_motion(now);
+	check_1280_inline_fit_and_leave_reset(now);
 }
 
 fn check_inline_file_screen_and_flows(now: i64) {
@@ -333,4 +334,48 @@ fn check_middle_sheet_swap_motion(now: i64) {
 	assert!(shows(&mut cx, window, ctl("progress", "continue")));
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Reduced-motion middle sheet swap asked for frames at rest");
 	assert_eq!(cx.update(|cx| frame.read(cx).place()), prob_place);
+}
+
+fn check_1280_inline_fit_and_leave_reset(now: i64) {
+	let prob_place = Place::Space { id: PROB.into(), page: SpacePage::Progress };
+	let (mut cx, window, frame) = open_in(size(px(1280.), px(900.)), |_| one_window_snapshot(now, 4, true, false), prob_place.clone());
+	settle(&mut cx, window);
+
+	// 1280px 3-column window: inline PDF must fit inside the narrower middle sheet without horizontal clipping.
+	click_and_settle(&mut cx, window, ctl("ow-files", "file-f_l1"));
+	seed_pdf_preview(&mut cx, &frame, "f_l1", "Lecture 04: Conditional Probability and Bayes' Rule.pdf", 12, 31);
+	settle(&mut cx, window);
+	assert_clean(&mut cx, window, &frame, "ow2-file-opened-1280");
+	headless::picture(&mut cx, window, "ow2-06-file-opened-1280");
+
+	// Leaving Space to Graph and returning to the same Space clears stale inline state cleanly.
+	click_and_settle(&mut cx, window, ctl("head", "space-graph"));
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), Place::Space { id: PROB.into(), page: SpacePage::Graph });
+	click_and_settle(&mut cx, window, ctl("head", "space-graph"));
+	assert_eq!(cx.update(|cx| frame.read(cx).place()), prob_place);
+	assert_eq!(
+		cx.update(|cx| frame.read(cx).progress().read(cx).inline_shown().clone()),
+		MiddleInline::None,
+		"Returning to Space after leaving with an inline file open must reset inline state"
+	);
+	assert!(shows(&mut cx, window, ctl("progress", "continue")), "Space default middle sheet did not show after returning from Graph");
+
+	// 1280px 3-column window: inline cheat sheet must fit cleanly at fit zoom and stay unclipped when zoomed in.
+	click_and_settle(&mut cx, window, ctl("progress", "made-sheet:spc_prob:dl_mid"));
+	seed_sheet_fixture(&mut cx, &frame);
+	settle(&mut cx, window);
+	assert_clean(&mut cx, window, &frame, "ow2-cheat-sheet-opened-1280");
+	headless::picture(&mut cx, window, "ow2-07-cheat-sheet-opened-1280");
+
+	// Zooming in beyond the sheet width must keep Front's left edge at or right of the scroll container's left edge.
+	click_and_settle(&mut cx, window, ctl("ow-sheet", "zoom-in"));
+	click_and_settle(&mut cx, window, ctl("ow-sheet", "zoom-in"));
+	let (container_left, page_left) = cx
+		.update_window(window, |_, window, _| {
+			let c = window.find(reg("ow-sheet:pages")).bounds().left();
+			let p = window.find(reg("ow-sheet:page-2-1")).bounds().left();
+			(c, p)
+		})
+		.unwrap();
+	assert!(page_left >= container_left - px(1.), "Zoomed inline cheat sheet pushed Front left of scroll start: page={page_left:?} container={container_left:?}");
 }

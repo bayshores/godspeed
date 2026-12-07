@@ -29,7 +29,7 @@ use crate::kit::one_window::middle_sheet::{
 	EarlierSectionSpec, MiddleSheetSpec, earlier_section, middle_sheet_default_contents, middle_sheet_frame, one_window_composer,
 };
 use crate::kit::one_window::right_column::{MadeFooterAction, RightColumnSpec, right_column};
-use crate::kit::one_window::{THREE_COL_AT, ThreeColSpec, three_column_shell};
+use crate::kit::one_window::{THREE_COL_AT, ThreeColSpec, middle_inner_width, three_column_shell};
 use crate::kit::placeholder::{block, part};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -135,7 +135,7 @@ fn space_files_column(model: &ProgressModel, shown: &Shown, scrollable: bool, wi
 fn space_three_columns(model: &ProgressModel, shown: &Shown, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let wide = room.size.width >= px(THREE_COL_AT);
 	let left = space_files_column(model, shown, wide, window, cx);
-	let middle = space_middle_sheet(model, shown, wide, window, cx);
+	let middle = space_middle_sheet(model, shown, room, wide, window, cx);
 
 	let deadlines_place = Place::Space { id: model.space.id.clone(), page: SpacePage::Deadlines };
 	let add_btn = keys::plain_plus(PAGE, "add-deadline", "Add a deadline", cx)
@@ -181,7 +181,8 @@ fn space_three_columns(model: &ProgressModel, shown: &Shown, room: Room, window:
 	)
 }
 
-fn space_middle_sheet(model: &ProgressModel, shown: &Shown, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+fn space_middle_sheet(model: &ProgressModel, shown: &Shown, room: Room, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+	let inner_w = middle_inner_width(room, model.files_col_open, cx);
 	let page_toggle = model.page.clone();
 	let on_toggle_earlier = Rc::new(move |_: &mut Window, cx: &mut App| {
 		page_toggle.update(cx, |p, cx| {
@@ -207,6 +208,7 @@ fn space_middle_sheet(model: &ProgressModel, shown: &Shown, wide: bool, window: 
 				frame: &model.frame,
 				scroll: &model.inline_scroll,
 				fill_height: wide,
+				inner_w,
 			},
 			window,
 			cx,
@@ -220,6 +222,7 @@ fn space_middle_sheet(model: &ProgressModel, shown: &Shown, wide: bool, window: 
 				frame: &model.frame,
 				scroll: &model.inline_scroll,
 				fill_height: wide,
+				inner_w,
 			},
 			window,
 			cx,
@@ -359,6 +362,7 @@ fn space_no_folder(model: &ProgressModel, shown: &Shown, room: Room, window: &mu
 	if let MiddleInline::CheatSheet { title, .. } = &drawn.content
 		&& let Some(sheet_model) = model.cheat_sheet_model.as_deref()
 	{
+		let inner_w = ((f32::from(room.size.width) - 24.).min(860.) - 56.).max(240.);
 		let contents = inline_sheet_contents(
 			InlineSheetSpec {
 				title,
@@ -368,6 +372,7 @@ fn space_no_folder(model: &ProgressModel, shown: &Shown, room: Room, window: &mu
 				frame: &model.frame,
 				scroll: &model.inline_scroll,
 				fill_height: true,
+				inner_w,
 			},
 			window,
 			cx,

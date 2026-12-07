@@ -225,10 +225,17 @@ fn empty_covers_section(spec: &CoversSpec<'_>, cx: &App) -> AnyElement {
 }
 
 fn not_included_box(page: &Entity<DeadlineDetailPage>, days: &[MaterialDay], before: &str, saving: bool, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let sheet_key = |thing: &str, label: &str| {
+		Key::new(ctl(DETAIL_PAGE, thing), KeyKind::OnRaised)
+			.h(px(28.))
+			.px(px(12.))
+			.child(Words::new(label, Role::Key, tokens.text.one).named(DETAIL_PAGE, thing))
+	};
 	let leave_all = (days.len() > 1).then(|| {
 		let p = page.clone();
 		let all_ids: Vec<SharedString> = days.iter().flat_map(|d| d.file_ids.iter().cloned()).collect();
-		let mut btn = keys::plain(DETAIL_PAGE, "leave-all-out", "Leave all out", cx).h(px(28.));
+		let mut btn = sheet_key("leave-all-out", "Leave all out");
 		if !saving {
 			btn = btn.on_click(move |_, _, cx| p.update(cx, |p, cx| p.save_files(all_ids.clone(), false, cx)));
 		}
@@ -238,8 +245,8 @@ fn not_included_box(page: &Entity<DeadlineDetailPage>, days: &[MaterialDay], bef
 		.iter()
 		.map(|day| {
 			let (p_add, p_leave, ids_add, ids_leave) = (page.clone(), page.clone(), day.file_ids.clone(), day.file_ids.clone());
-			let mut add_btn = keys::plain(DETAIL_PAGE, &format!("add-day-{}", day.key), "Add", cx).h(px(28.));
-			let mut leave_btn = keys::plain(DETAIL_PAGE, &format!("leave-day-{}", day.key), "Leave out", cx).h(px(28.));
+			let mut add_btn = sheet_key(&format!("add-day-{}", day.key), "Add");
+			let mut leave_btn = sheet_key(&format!("leave-day-{}", day.key), "Leave out");
 			if !saving {
 				add_btn = add_btn.on_click(move |_, _, cx| p_add.update(cx, |p, cx| p.save_files(ids_add.clone(), true, cx)));
 				leave_btn = leave_btn.on_click(move |_, _, cx| p_leave.update(cx, |p, cx| p.save_files(ids_leave.clone(), false, cx)));
@@ -248,7 +255,6 @@ fn not_included_box(page: &Entity<DeadlineDetailPage>, days: &[MaterialDay], bef
 			day_suggestion_row(day, Some(actions), cx)
 		})
 		.collect();
-	let tokens = &cx.look().tokens;
 	v_flex()
 		.id(reg("deadline:not-included"))
 		.w_full()

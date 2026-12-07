@@ -161,6 +161,15 @@ impl ProgressPage {
 		self.open_inline(MiddleInline::None, cx);
 	}
 
+	/// Resets any open inline view immediately without animating when leaving Space for another place.
+	pub(crate) fn clear_inline_now(&mut self, cx: &mut Context<Self>) {
+		if self.inline_open() {
+			self.inline = Swap::new(MiddleInline::None);
+			self.inline_scroll.set_offset(point(px(0.), px(0.)));
+			cx.notify();
+		}
+	}
+
 	/// Advances and samples the middle-sheet swap animation for this frame.
 	pub(crate) fn draw_inline_swap(&mut self, moves: SwapMoves, window: &mut Window, cx: &App) -> Drawn<MiddleInline> {
 		self.inline.drawn(moves, window, cx)
