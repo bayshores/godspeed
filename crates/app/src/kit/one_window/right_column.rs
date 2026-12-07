@@ -14,11 +14,13 @@ use gs_core::spaces::space_gaps::Gap;
 
 use crate::derive::one_window::{FeaturedDeadline, LaterDeadline, MadeItem, MadeKind};
 use crate::frame::{Frame, go_to};
+use crate::kit::corner_room;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::meters::status_color;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
+use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide_open;
@@ -35,6 +37,14 @@ pub(crate) struct RightGapData {
 	pub(crate) error: Option<SharedString>,
 }
 
+/// One action row rendered at the foot of `Made` on a Space (same row look as `Made` items).
+pub(crate) struct MadeFooterAction {
+	pub(crate) thing: &'static str,
+	pub(crate) icon: IconName,
+	pub(crate) label: &'static str,
+	pub(crate) on_click: OnPress,
+}
+
 /// Parameters for rendering the shared One Window right column.
 pub(crate) struct RightColumnSpec<'a> {
 	pub(crate) page: &'static str,
@@ -46,6 +56,8 @@ pub(crate) struct RightColumnSpec<'a> {
 	/// Pre-built `+ Add a deadline` tonal plate key (space-direct or multi-space menu).
 	pub(crate) add_deadline_btn: Option<AnyElement>,
 	pub(crate) made: &'a [MadeItem],
+	/// Action rows placed at the foot of `Made` (whole-space `Take a mock` and `Cheat sheet`).
+	pub(crate) made_actions: Vec<MadeFooterAction>,
 	pub(crate) frame: &'a Entity<Frame>,
 	pub(crate) scroll: &'a ScrollHandle,
 	pub(crate) scrollable: bool,
@@ -57,10 +69,22 @@ pub(crate) fn right_column(spec: RightColumnSpec<'_>, window: &mut Window, cx: &
 	let show_space_square = spec.space_color.is_none();
 	let spot = spec.space_color.map_or(tokens.text.two, |idx| tokens.spaces[idx % tokens.spaces.len()].spot);
 
+	let has_below = spec.featured_deadline.is_some()
+		|| !spec.later_deadlines.is_empty()
+		|| spec.add_deadline_btn.is_some()
+		|| !spec.made.is_empty()
+		|| !spec.made_actions.is_empty();
+
 	let gap_el = {
 		let card = spec
 			.gap
-			.map(|g| teacher_question_card(spec.page, g, spec.frame, cx))
+			.map(|g| {
+				div()
+					.w_full()
+					.when(has_below, |d| d.pb(px(16.)))
+					.child(teacher_question_card(spec.page, g, spec.frame, cx))
+					.into_any_element()
+			})
 			.unwrap_or_else(|| div().into_any_element());
 		glide_open(&format!("ow-{}-gap", spec.page), spec.gap.is_some(), card, window, cx)
 	};
@@ -78,17 +102,25 @@ pub(crate) fn right_column(spec: RightColumnSpec<'_>, window: &mut Window, cx: &
 
 	let add_row = spec.add_deadline_btn.map(|btn| h_flex().w_full().child(btn));
 
-	let made_el = (!spec.made.is_empty()).then(|| made_section(spec.page, spec.made, spot, spec.frame, window, cx));
+	let made_el = (!spec.made.is_empty() || !spec.made_actions.is_empty())
+		.then(|| made_section(spec.page, spec.made, spec.made_actions, spot, spec.frame, window, cx));
+
+	let rest = has_below.then(|| {
+		v_flex()
+			.w_full()
+			.gap(px(16.))
+			.children(featured)
+			.children(later)
+			.children(add_row)
+			.children(made_el)
+	});
 
 	let body = v_flex()
 		.w_full()
-		.gap(px(16.))
 		.pb(px(24.))
 		.child(gap_el)
-		.children(featured)
-		.children(later)
-		.children(add_row)
-		.children(made_el);
+		.children(rest)
+		.child(corner_room::foot(cx));
 
 	if spec.scrollable {
 		div()
@@ -297,9 +329,18 @@ fn later_deadline_row(
 		.into_any_element()
 }
 
-fn made_section(page: &'static str, items: &[MadeItem], spot: Hsla, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> AnyElement {
+fn made_section(
+	page: &'static str,
+	items: &[MadeItem],
+	actions: Vec<MadeFooterAction>,
+	spot: Hsla,
+	frame: &Entity<Frame>,
+	window: &mut Window,
+	cx: &App,
+) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let rows: Vec<AnyElement> = items.iter().map(|item| made_row(page, item, spot, frame, window, cx)).collect();
+	let mut rows: Vec<AnyElement> = items.iter().map(|item| made_row(page, item, spot, frame, window, cx)).collect();
+	rows.extend(actions.into_iter().map(|action| made_footer_row(page, action, spot, cx)));
 	v_flex()
 		.id(reg(&format!("{page}:made")))
 		.w_full()
@@ -308,6 +349,24 @@ fn made_section(page: &'static str, items: &[MadeItem], spot: Hsla, frame: &Enti
 		.child(Words::new("Made", Role::Ui, tokens.text.two).named(page, "made-head"))
 		.child(v_flex().w_full().gap(px(2.)).children(rows))
 		.test_support()
+		.into_any_element()
+}
+
+fn made_footer_row(page: &'static str, action: MadeFooterAction, spot: Hsla, cx: &App) -> AnyElement {
+	let tokens = &cx.look().tokens;
+	let on_click = action.on_click;
+	Key::new(ctl(page, action.thing), KeyKind::Flat)
+		.row_accent(spot)
+		.w_full()
+		.min_w_0()
+		.min_h(px(34.))
+		.px(px(6.))
+		.py(px(5.))
+		.gap(px(10.))
+		.items_start()
+		.child(div().pt(px(5.)).flex_none().child(Icon::new(action.icon).size(px(14.)).text_color(tokens.text.three)))
+		.child(div().flex_1().min_w_0().child(Words::new(action.label, Role::Ui, tokens.text.one).named(page, action.thing).wraps()))
+		.on_click(move |_, window, cx| on_click(window, cx))
 		.into_any_element()
 }
 

@@ -69,7 +69,6 @@ pub(super) fn space_more_control(
 	let (edit_frame, edit_id) = (frame.clone(), space.id.clone());
 	let sync_frame = frame.clone();
 	let (finder_frame, finder_id) = (frame.clone(), space.id.clone());
-	let (close_frame, close_id, close_name, close_color) = (frame.clone(), space.id.clone(), space.name.clone(), space.color_index);
 	let (del_frame, del_id, del_name) = (frame.clone(), space.id.clone(), space.name.clone());
 	let mut items = vec![
 		MenuItem {
@@ -100,17 +99,9 @@ pub(super) fn space_more_control(
 		});
 	}
 	items.push(MenuItem {
-		id: "close-space".into(),
-		square: None,
-		label: "Close space".into(),
-		end: None,
-		danger: false,
-		on_pick: Rc::new(move |window, cx| close_frame.update(cx, |frame, cx| frame.ask_close_space(close_id.clone(), close_name.clone(), close_color, window, cx))),
-	});
-	items.push(MenuItem {
 		id: "delete-space".into(),
 		square: None,
-		label: "Remove space".into(),
+		label: "Delete space".into(),
 		end: None,
 		danger: true,
 		on_pick: Rc::new(move |window, cx| del_frame.update(cx, |frame, cx| frame.ask_delete_space(del_id.clone(), del_name.clone(), window, cx))),

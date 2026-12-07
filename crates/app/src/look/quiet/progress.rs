@@ -10,22 +10,28 @@
 
 use std::rc::Rc;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div, px};
+use gs_core::study::cheat_sheet::space_sheet_key;
 
+use crate::derive::one_window::MadeKind;
 use crate::frame::go_to;
+use crate::kit::choice::{ChoiceOption, segmented};
+use crate::kit::deadlines::model::{MINUTES_RANGE, QUESTIONS_RANGE};
+use crate::kit::dialog::{self, Card};
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::one_window::files_column::{FilesColumnSpec, files_column};
 use crate::kit::one_window::middle_sheet::{EarlierSectionSpec, MiddleSheetSpec, earlier_section, middle_sheet, one_window_composer};
-use crate::kit::one_window::right_column::{RightColumnSpec, right_column};
+use crate::kit::one_window::right_column::{MadeFooterAction, RightColumnSpec, right_column};
 use crate::kit::one_window::{THREE_COL_AT, ThreeColSpec, three_column_shell};
 use crate::kit::placeholder::{block, part};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
-use crate::pages::progress::{Now, PathMark, ProgressModel, Shown};
+use crate::pages::progress::{NewMockDialogView, Now, PathMark, ProgressModel, Shown};
 use crate::pages::{Place, SpacePage};
 
 pub(super) const PAGE: &str = "progress";
@@ -66,8 +72,10 @@ pub(crate) fn progress(model: &ProgressModel, room: Room, window: &mut Window, c
 			space_no_folder(model, shown, room, window, cx)
 		}
 	});
+	model.page.update(cx, |p, cx| p.prune_mock_dialog(window, cx));
+	let mock_dialog = model.mock_dialog.as_ref().filter(|d| !d.open.gone(window, cx)).map(|d| draw_new_mock_dialog(model, d, window, cx));
 
-	div().size_full().relative().children(body).into_any_element()
+	div().size_full().relative().children(body).children(mock_dialog).into_any_element()
 }
 
 fn space_files_column(model: &ProgressModel, shown: &Shown, scrollable: bool, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -160,6 +168,8 @@ fn space_three_columns(model: &ProgressModel, shown: &Shown, room: Room, window:
 		.on_click(go_to(&model.frame, deadlines_place, window))
 		.into_any_element();
 
+	let made_actions = space_made_actions(model, shown);
+
 	let right = right_column(
 		RightColumnSpec {
 			page: PAGE,
@@ -169,6 +179,7 @@ fn space_three_columns(model: &ProgressModel, shown: &Shown, room: Room, window:
 			later_deadlines: &shown.later_deadlines,
 			add_deadline_btn: Some(add_btn),
 			made: &shown.made,
+			made_actions,
 			frame: &model.frame,
 			scroll: &model.side_scroll,
 			scrollable: wide,
@@ -344,4 +355,104 @@ fn space_no_folder(model: &ProgressModel, shown: &Shown, room: Room, window: &mu
 		.child(column)
 		.test_support()
 		.into_any_element()
+}
+
+fn space_made_actions(model: &ProgressModel, shown: &Shown) -> Vec<MadeFooterAction> {
+	let mock_page = model.page.clone();
+	let mut actions = vec![MadeFooterAction {
+		thing: "take-mock",
+		icon: IconName::CalendarClock,
+		label: "Take a mock",
+		on_click: Rc::new(move |window, cx| mock_page.update(cx, |p, cx| p.open_take_mock(window, cx))),
+	}];
+	let space_key = space_sheet_key(&model.space.id);
+	let has_space_sheet = shown
+		.made
+		.iter()
+		.any(|item| matches!(&item.kind, MadeKind::CheatSheet { deadline_id } if deadline_id.as_ref() == space_key));
+	if !has_space_sheet {
+		let sheet_frame = model.frame.clone();
+		let target: SharedString = space_key.into();
+		actions.push(MadeFooterAction {
+			thing: "cheat-sheet",
+			icon: IconName::FileText,
+			label: "Cheat sheet",
+			on_click: Rc::new(move |_, cx| {
+				let place = Place::CheatSheet(target.clone());
+				sheet_frame.update(cx, |f, cx| f.go(place, cx));
+			}),
+		});
+	}
+	actions
+}
+
+fn draw_new_mock_dialog(model: &ProgressModel, view: &NewMockDialogView, window: &mut Window, cx: &mut App) -> AnyElement {
+	let (questions, limited, minutes, busy) = (view.questions, view.limited, view.minutes, view.busy);
+	let page = &model.page;
+	let (p_qm, p_qp, p_lim, p_mm, p_mp) = (page.clone(), page.clone(), page.clone(), page.clone(), page.clone());
+	let (p_close, p_cancel, p_start) = (page.clone(), page.clone(), page.clone());
+	let time_pick = segmented(
+		"mock-time",
+		PAGE,
+		vec![
+			ChoiceOption { id: "mock-untimed".into(), label: "No limit".into() },
+			ChoiceOption { id: "mock-timed".into(), label: "Timed".into() },
+		],
+		usize::from(limited),
+		Rc::new(move |idx, _, cx| p_lim.update(cx, |p, cx| p.set_mock_limited(idx == 1, cx))),
+		window,
+		cx,
+	);
+	let bar = cx.look().tokens.bar;
+	let q_row = h_flex()
+		.w_full()
+		.items_center()
+		.justify_between()
+		.gap(px(12.))
+		.child(Words::new("Questions", Role::Body, bar.ink).named(PAGE, "mock-q-lbl"))
+		.child(
+			h_flex()
+				.items_center()
+				.gap(px(8.))
+				.child(dialog::quiet_key(PAGE, "mock-q-dec", "−", cx).disabled(busy || questions <= QUESTIONS_RANGE.min).on_click(move |_, _, cx| p_qm.update(cx, |p, cx| p.step_mock_questions(-1, cx))))
+				.child(Words::new(questions.to_string(), Role::Count, bar.ink).named(PAGE, "mock-q-val"))
+				.child(dialog::quiet_key(PAGE, "mock-q-inc", "+", cx).disabled(busy || questions >= QUESTIONS_RANGE.max).on_click(move |_, _, cx| p_qp.update(cx, |p, cx| p.step_mock_questions(1, cx)))),
+		);
+	let time_row = h_flex().w_full().items_center().justify_between().gap(px(12.)).child(Words::new("Time limit", Role::Body, bar.ink).named(PAGE, "mock-time-lbl")).child(time_pick);
+	let min_row = limited.then(|| {
+		h_flex()
+			.w_full()
+			.items_center()
+			.justify_between()
+			.gap(px(12.))
+			.child(Words::new("Minutes", Role::Body, bar.ink).named(PAGE, "mock-m-lbl"))
+			.child(
+				h_flex()
+					.items_center()
+					.gap(px(8.))
+					.child(dialog::quiet_key(PAGE, "mock-m-dec", "−", cx).disabled(busy || minutes <= MINUTES_RANGE.min).on_click(move |_, _, cx| p_mm.update(cx, |p, cx| p.step_mock_minutes(-1, cx))))
+					.child(Words::new(format!("{minutes} min"), Role::Count, bar.ink).named(PAGE, "mock-m-val"))
+					.child(dialog::quiet_key(PAGE, "mock-m-inc", "+", cx).disabled(busy || minutes >= MINUTES_RANGE.max).on_click(move |_, _, cx| p_mp.update(cx, |p, cx| p.step_mock_minutes(1, cx)))),
+			)
+	});
+	let err_el = view.error.clone().map(|msg| Words::new(msg, Role::Ui, bar.wrong).named(PAGE, "mock-err").wraps());
+	let foot = h_flex()
+		.w_full()
+		.items_center()
+		.justify_end()
+		.gap(px(8.))
+		.child(dialog::quiet_key(PAGE, "mock-cancel", "Cancel", cx).disabled(busy).on_click(move |_, window, cx| p_cancel.update(cx, |p, cx| p.close_mock_dialog(window, cx))))
+		.child(dialog::main_key(PAGE, "mock-start", if busy { "Writing…" } else { "Write the mock" }, cx).disabled(busy).on_click(move |_, window, cx| p_start.update(cx, |p, cx| p.confirm_mock_dialog(window, cx))));
+	let content = v_flex()
+		.w_full()
+		.gap(px(14.))
+		.child(Words::new("Write a practice mock from your weakest topics in this space.", Role::Ui, bar.muted).named(PAGE, "mock-desc").wraps())
+		.child(q_row)
+		.child(time_row)
+		.children(min_row)
+		.children(err_el)
+		.child(foot)
+		.into_any_element();
+	let card = Card { name: "new-mock", title: "Take a mock".into(), width: dialog::width(px(440.), window, cx), body: content };
+	dialog::draw(&view.open, card, move |window, cx| p_close.update(cx, |p, cx| p.close_mock_dialog(window, cx)), window, cx)
 }

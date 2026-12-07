@@ -319,7 +319,6 @@ fn ask_first_cancel_and_single_send_guard_and_real_close_and_delete() {
 		std::fs::create_dir_all(dir).unwrap();
 	}
 	let app: Arc<gs_services::App> = gs_services::App::new(Paths::new(data, home, tmp, res), None);
-	let close_id = app.stores.spaces.create_space(&json!({ "name": "Calculus" })).unwrap()["id"].as_str().unwrap().to_owned();
 	let delete_id = app.stores.spaces.create_space(&json!({ "name": "Physics" })).unwrap()["id"].as_str().unwrap().to_owned();
 	let (mut cx, window, frame) = {
 		let mut cx = headless::context();
@@ -327,25 +326,11 @@ fn ask_first_cancel_and_single_send_guard_and_real_close_and_delete() {
 		settle(&mut cx, window);
 		(cx, window, frame)
 	};
-	// Cancel on Close space leaves it open.
-	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.ask_close_space(close_id.clone().into(), "Calculus".into(), 0, window, cx))).unwrap();
+	// Cancel on Delete space leaves the space intact.
+	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.ask_delete_space(delete_id.clone().into(), "Physics".into(), window, cx))).unwrap();
 	settle(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl("ask-space", "cancel"));
-	assert!(!app.stores.spaces.get_space(&close_id).unwrap()["closed"].truthy(), "Cancel changed the space");
-	// Confirm Close space saves once and raises Undo notice.
-	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.ask_close_space(close_id.clone().into(), "Calculus".into(), 0, window, cx))).unwrap();
-	settle(&mut cx, window);
-	click_and_settle(&mut cx, window, ctl("ask-space", "confirm"));
-	for _ in 0..40 {
-		std::thread::sleep(Duration::from_millis(20));
-		cx.run_until_parked();
-		if app.stores.spaces.get_space(&close_id).is_some_and(|space| space["closed"].truthy()) {
-			break;
-		}
-	}
-	assert!(app.stores.spaces.get_space(&close_id).unwrap()["closed"].truthy(), "Close space did not save");
-	settle(&mut cx, window);
-	assert!(shows(&mut cx, window, reg("notices")), "Close space did not raise an Undo notice");
+	assert!(app.stores.spaces.get_space(&delete_id).is_some(), "Cancel deleted the space");
 	// Confirm Delete space removes the space.
 	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.ask_delete_space(delete_id.clone().into(), "Physics".into(), window, cx))).unwrap();
 	settle(&mut cx, window);

@@ -243,10 +243,16 @@ impl Frame {
 		if self.hide_menu_row(cx) {
 			return;
 		}
-		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) && self.progress.read(cx).files_filter_open {
-			self.progress.update(cx, |p, cx| p.clear_files_filter(window, cx));
-			window.focus(&self.focus, cx);
-			return;
+		if matches!(self.place.shown(), Place::Space { page: SpacePage::Progress, .. }) {
+			if self.progress.read(cx).has_open_modal() {
+				self.progress.update(cx, |p, cx| p.close_mock_dialog(window, cx));
+				return;
+			}
+			if self.progress.read(cx).files_filter_open {
+				self.progress.update(cx, |p, cx| p.clear_files_filter(window, cx));
+				window.focus(&self.focus, cx);
+				return;
+			}
 		}
 		if matches!(self.place.shown(), Place::Study(_) | Place::SavedLesson(_)) {
 			if self.ask_page.read(cx).is_picker_open() {

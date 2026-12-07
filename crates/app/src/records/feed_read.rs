@@ -130,6 +130,7 @@ impl Feed {
 	}
 
 	#[cfg(test)]
+	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn sync_attention(&self) -> usize {
 		self.sync_overview.iter().map(SpaceSyncStatus::attention_count).sum()
 	}

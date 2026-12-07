@@ -15,7 +15,7 @@ use gs_core::records::teaching_areas::RULES_MAX;
 
 use super::chips::item_chip;
 use super::choice::{ChoiceOption, segmented};
-use super::dialog::{self, Card, DELETE_SPACE_ACTION, DELETE_SPACE_BODY, FootQuestion};
+use super::dialog::{self, Card, FootQuestion};
 use super::field::field;
 use super::keys::{Key, KeyKind};
 use super::pixel;
@@ -47,10 +47,6 @@ pub(crate) fn draw(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedStr
 	let error = state.error.clone();
 	let close_entity = dialog_entity.clone();
 	let on_close = move |window: &mut Window, cx: &mut App| close_entity.update(cx, |s, cx| s.request_close(window, cx));
-
-	if asking == Some(SpaceDialogAsk::Delete) && matches!(mode, SpaceDialogMode::Edit { .. }) {
-		return draw_delete_confirm(dialog_entity, on_close, window, cx);
-	}
 
 	let title = match mode {
 		SpaceDialogMode::Create => SharedString::from("Add a space"),
@@ -85,35 +81,6 @@ pub(crate) fn draw(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedStr
 		.test_support();
 	let content = v_flex().w_full().gap(px(16.)).child(scrollable).child(foot).into_any_element();
 	let card = Card { name: PAGE, title, width: dialog::width(px(DIALOG_WIDTH), window, cx), body: content };
-	dialog::draw(&open, card, on_close, window, cx)
-}
-
-fn draw_delete_confirm(dialog_entity: &Entity<SpaceDialogState>, on_close: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
-	let state = dialog_entity.read(cx);
-	let open = state.open.clone();
-	let space_name = state.name_input.read(cx).value().to_string();
-	let busy = state.saving;
-	let error = state.error.clone();
-	let tokens = &cx.look().tokens;
-	let bar = tokens.bar;
-	let title = SharedString::from(format!("Delete {}?", if space_name.trim().is_empty() { "this space" } else { space_name.trim() }));
-	let cancel_entity = dialog_entity.clone();
-	let confirm_entity = dialog_entity.clone();
-	let mut cancel = dialog::plain_key(PAGE, "delete-cancel", dialog::CANCEL, cx).disabled(busy);
-	let mut confirm = dialog::danger_key(PAGE, "delete-confirm", DELETE_SPACE_ACTION, cx).pending(busy);
-	if !busy {
-		cancel = cancel.on_click(move |_, _, cx| cancel_entity.update(cx, SpaceDialogState::cancel_ask));
-		confirm = confirm.on_click(move |_, window, cx| confirm_entity.update(cx, |s, cx| s.confirm_delete(window, cx)));
-	}
-	let err = error.map(|msg| Words::new(msg, Role::Ui, bar.wrong).named(PAGE, "delete-error").wraps());
-	let body = v_flex()
-		.w_full()
-		.gap(px(16.))
-		.child(Words::new(DELETE_SPACE_BODY, Role::Body, bar.muted).named(PAGE, "delete-body").wraps())
-		.children(err)
-		.child(h_flex().w_full().justify_end().gap(px(8.)).child(cancel).child(confirm))
-		.into_any_element();
-	let card = Card { name: PAGE, title, width: dialog::width(tokens.dialog.width, window, cx), body };
 	dialog::draw(&open, card, on_close, window, cx)
 }
 
@@ -324,8 +291,6 @@ fn rules_field(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 }
 
 fn dialog_foot(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode, asking: Option<SpaceDialogAsk>, (busy, disabled): (bool, bool), window: &mut Window, cx: &mut App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let bar = tokens.bar;
 	if asking == Some(SpaceDialogAsk::Discard) {
 		let note = match mode {
 			SpaceDialogMode::Create => "What you typed here hasn't been saved.",
@@ -344,18 +309,11 @@ fn dialog_foot(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 
 	let edit_left = matches!(mode, SpaceDialogMode::Edit { .. }).then(|| {
 		let close_entity = dialog_entity.clone();
-		let del_entity = dialog_entity.clone();
 		let mut close_btn = dialog::quiet_key(PAGE, "close-space", "Close space", cx).disabled(busy || disabled);
-		let mut del_btn = Key::new(ctl(PAGE, "delete-space"), KeyKind::Bar)
-			.h(tokens.size.key)
-			.px(tokens.space.key_side)
-			.disabled(busy || disabled)
-			.child(Words::new("Delete space", Role::Key, bar.wrong).named(PAGE, "delete-space"));
 		if !(busy || disabled) {
 			close_btn = close_btn.on_click(move |_, window, cx| close_entity.update(cx, |s, cx| s.close_space(window, cx)));
-			del_btn = del_btn.on_click(move |_, _, cx| del_entity.update(cx, SpaceDialogState::ask_delete));
 		}
-		h_flex().gap(px(4.)).child(close_btn).child(del_btn)
+		close_btn
 	});
 
 	let save_label = match mode {

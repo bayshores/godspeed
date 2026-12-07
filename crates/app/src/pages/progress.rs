@@ -5,29 +5,52 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, Subscription, Window};
+use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window};
 
-use super::EarlierState;
 use super::ask::AskModel;
 use super::home::SpaceRef;
 use super::progress_parts::{note, now_of};
+use super::{EarlierState, Place};
+use crate::bridge;
+use crate::later::update_later;
 use crate::derive::one_window::{
 	ContinueHero, EarlierRow, FeaturedDeadline, LaterDeadline, LeftFilesView, MadeItem, SPACE_EARLIER_LIMIT, earlier_rows, made_rows, right_deadlines, space_continue_hero, space_file_groups,
 	teacher_headline,
 };
 use crate::frame::Frame;
+use crate::kit::deadlines::model::{MINUTES_RANGE, QUESTIONS_RANGE, clamp_step};
+use crate::kit::dialog::{Modal, Open};
 use crate::kit::one_window::right_column::RightGapData;
 use crate::motion::moment::Moment;
 use crate::records::Read;
 use crate::records::deadlines::{Deadline, Deadlines};
+use crate::records::deadlines_page::{create_space_mock_now, open_space_mock_id};
 use crate::records::feed::Feed;
 use crate::records::progress::{DeadlineProgress, LessonRow, SpaceProgress};
 
+struct NewMockModal {
+	questions: i64,
+	limited: bool,
+	minutes: i64,
+}
+
+pub(crate) struct NewMockDialogView {
+	pub(crate) open: Open,
+	pub(crate) questions: i64,
+	pub(crate) limited: bool,
+	pub(crate) minutes: i64,
+	pub(crate) busy: bool,
+	pub(crate) error: Option<SharedString>,
+}
+
 /// What the Space landing page keeps between frames, for the space it was last opened on.
 pub(crate) struct ProgressPage {
+	frame: WeakEntity<Frame>,
+	app: Option<Arc<gs_services::App>>,
 	space: Option<SharedString>,
 	scroll: ScrollHandle,
 	side_scroll: ScrollHandle,
@@ -42,11 +65,13 @@ pub(crate) struct ProgressPage {
 	pub(crate) files_scroll: ScrollHandle,
 	/// Whether `Earlier` sessions are expanded past the initial 3 rows.
 	pub(crate) earlier: EarlierState,
+	mock_modal: Option<Modal<NewMockModal>>,
+	_mock_check: Task<()>,
 	_files_filter_sub: Subscription,
 }
 
 impl ProgressPage {
-	pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> ProgressPage {
+	pub(crate) fn new(frame: WeakEntity<Frame>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> ProgressPage {
 		let files_filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter files"));
 		let _files_filter_sub = cx.subscribe_in(&files_filter_input, window, |page, input, event, _, cx| {
 			if matches!(event, InputEvent::Change) {
@@ -55,6 +80,8 @@ impl ProgressPage {
 			}
 		});
 		ProgressPage {
+			frame,
+			app,
 			space: None,
 			scroll: ScrollHandle::new(),
 			side_scroll: ScrollHandle::new(),
@@ -65,6 +92,8 @@ impl ProgressPage {
 			files_collapsed: HashSet::new(),
 			files_scroll: ScrollHandle::new(),
 			earlier: EarlierState::default(),
+			mock_modal: None,
+			_mock_check: Task::ready(()),
 			_files_filter_sub,
 		}
 	}
@@ -77,6 +106,8 @@ impl ProgressPage {
 			self.files_filter_query.clear();
 			self.files_collapsed.clear();
 			self.earlier.reset();
+			self.mock_modal = None;
+			self._mock_check = Task::ready(());
 		}
 	}
 
@@ -112,10 +143,155 @@ impl ProgressPage {
 		}
 		cx.notify();
 	}
+
+	pub(crate) fn has_open_modal(&self) -> bool {
+		self.mock_modal.as_ref().is_some_and(|m| !m.open.closing())
+	}
+
+	pub(crate) fn prune_mock_dialog(&mut self, window: &mut Window, cx: &App) {
+		Modal::prune_slot(&mut self.mock_modal, window, cx);
+	}
+
+	/// Opens a space-level mock: checks off the UI thread for an unfinished space mock to resume,
+	/// otherwise opens the format picker dialog.
+	pub(crate) fn open_take_mock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let Some(space_id) = self.space.clone() else { return };
+		let back_to = window.focused(cx).unwrap_or_else(|| cx.focus_handle());
+		let Some(app) = self.app.clone() else {
+			self.open_new_mock_dialog(back_to, window, cx);
+			return;
+		};
+		let (sp, win) = (space_id.to_string(), window.window_handle());
+		self._mock_check = bridge::read(
+			cx,
+			"progress-check-space-mock",
+			move || open_space_mock_id(&app, &sp),
+			move |page, result, cx| {
+				if page.space.as_ref() != Some(&space_id) {
+					return;
+				}
+				match result {
+					Ok(Some(mock_id)) => {
+						if let Some(frame) = page.frame.upgrade() {
+							let place = Place::Mock { space: space_id.clone(), mock: SharedString::from(mock_id) };
+							cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(place, cx)));
+						}
+					}
+					Ok(None) => {
+						let entity = cx.entity();
+						let focus = back_to.clone();
+						update_later(win, entity, cx, move |p, window, cx| p.open_new_mock_dialog(focus, window, cx));
+					}
+					Err(why) => {
+						eprintln!("[progress] couldn't check space mocks for {space_id}: {why}");
+						let entity = cx.entity();
+						let focus = back_to.clone();
+						update_later(win, entity, cx, move |p, window, cx| p.open_new_mock_dialog(focus, window, cx));
+					}
+				}
+			},
+		);
+	}
+
+	fn open_new_mock_dialog(&mut self, back_to: gpui_kit::FocusHandle, window: &mut Window, cx: &mut Context<Self>) {
+		let kind = NewMockModal { questions: 5, limited: false, minutes: 30 };
+		self.mock_modal = Some(Modal::new(Open::new(back_to, window, cx), kind, Task::ready(())));
+		cx.notify();
+	}
+
+	pub(crate) fn step_mock_questions(&mut self, delta: i64, cx: &mut Context<Self>) {
+		if let Some(modal) = &mut self.mock_modal
+			&& !modal.busy
+		{
+			modal.kind.questions = clamp_step(QUESTIONS_RANGE, modal.kind.questions + delta * QUESTIONS_RANGE.step);
+			modal.error = None;
+			cx.notify();
+		}
+	}
+
+	pub(crate) fn set_mock_limited(&mut self, limited: bool, cx: &mut Context<Self>) {
+		if let Some(modal) = &mut self.mock_modal
+			&& !modal.busy
+		{
+			modal.kind.limited = limited;
+			modal.error = None;
+			cx.notify();
+		}
+	}
+
+	pub(crate) fn step_mock_minutes(&mut self, delta: i64, cx: &mut Context<Self>) {
+		if let Some(modal) = &mut self.mock_modal
+			&& !modal.busy
+		{
+			modal.kind.minutes = clamp_step(MINUTES_RANGE, modal.kind.minutes + delta * MINUTES_RANGE.step);
+			modal.error = None;
+			cx.notify();
+		}
+	}
+
+	pub(crate) fn close_mock_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		if Modal::close_slot(&mut self.mock_modal, window, cx) {
+			cx.notify();
+		}
+	}
+
+	pub(crate) fn confirm_mock_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+		let Some(space_id) = self.space.clone() else { return };
+		let Some(modal) = &mut self.mock_modal else { return };
+		if modal.busy || modal.open.closing() {
+			return;
+		}
+		let questions = modal.kind.questions;
+		let minutes = modal.kind.limited.then_some(modal.kind.minutes);
+		let Some(app) = self.app.clone() else {
+			modal.open.close(window, cx);
+			if let Some(frame) = self.frame.upgrade() {
+				let place = Place::Mock { space: space_id, mock: SharedString::from("mock_space") };
+				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(place, cx)));
+			}
+			cx.notify();
+			return;
+		};
+		modal.busy = true;
+		modal.error = None;
+		let (sp, win) = (space_id.to_string(), window.window_handle());
+		let task = bridge::read(
+			cx,
+			"progress-create-space-mock",
+			move || create_space_mock_now(&app, &sp, questions, minutes),
+			move |page, result, cx| match result.and_then(|r| r) {
+				Ok(mock_id) => {
+					let entity = cx.entity();
+					update_later(win, entity, cx, move |p, window, cx| {
+						if let Some(modal) = &mut p.mock_modal {
+							modal.busy = false;
+							modal.open.close(window, cx);
+						}
+						if let Some(frame) = p.frame.upgrade() {
+							let place = Place::Mock { space: space_id.clone(), mock: SharedString::from(mock_id.clone()) };
+							cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(place, cx)));
+						}
+						cx.notify();
+					});
+				}
+				Err(why) => {
+					if let Some(modal) = &mut page.mock_modal {
+						modal.busy = false;
+						modal.error = Some(SharedString::from(why));
+					}
+					cx.notify();
+				}
+			},
+		);
+		if let Some(modal) = &mut self.mock_modal {
+			modal._task = task;
+		}
+		cx.notify();
+	}
 }
 
 /// Which composition a Space landing page takes (covered exhaustively by `layout_check::screens`).
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ProgressForm {
 	WithData,
@@ -145,6 +321,7 @@ pub(crate) struct ProgressModel {
 	pub(crate) files_scroll: ScrollHandle,
 	pub(crate) earlier_expanded: bool,
 	pub(crate) earlier_expanded_at: Option<Moment>,
+	pub(crate) mock_dialog: Option<NewMockDialogView>,
 }
 
 pub(crate) struct Shown {
@@ -230,6 +407,14 @@ impl ProgressModel {
 			// The spaces are read and this one is not among them: the frame goes Home.
 			(Read::Ready(_), None, Read::Ready(_)) => Read::Failed("the space is gone".to_owned()),
 		};
+		let mock_dialog = state.mock_modal.as_ref().map(|m| NewMockDialogView {
+			open: m.open.clone(),
+			questions: m.kind.questions,
+			limited: m.kind.limited,
+			minutes: m.kind.minutes,
+			busy: m.busy,
+			error: m.error.clone(),
+		});
 		let (scroll, side_scroll) = (state.scroll.clone(), state.side_scroll.clone());
 		ProgressModel {
 			frame,
@@ -250,6 +435,7 @@ impl ProgressModel {
 			files_scroll: state.files_scroll.clone(),
 			earlier_expanded: earlier_exp,
 			earlier_expanded_at: state.earlier.expanded_at,
+			mock_dialog,
 		}
 	}
 }

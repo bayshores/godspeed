@@ -271,7 +271,7 @@ impl Frame {
 		let _activation = cx.observe_window_activation(window, Frame::window_switched);
 		let this = cx.weak_entity();
 		let home = cx.new(|_| HomePage::new());
-		let progress = cx.new(|cx| ProgressPage::new(window, cx));
+		let progress = cx.new(|cx| ProgressPage::new(this.clone(), app.clone(), window, cx));
 		let lesson = cx.new(|cx| LessonPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
 		let ask_page = cx.new(|cx| AskPage::new(this.clone(), feed.clone(), app.clone(), window, cx));
 		let files = cx.new(|cx| FilesPage::new(this.clone(), app.clone(), window, cx));

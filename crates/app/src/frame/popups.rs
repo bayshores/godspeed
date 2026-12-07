@@ -26,9 +26,8 @@ pub(super) struct SearchModal {
 	_field: Subscription,
 }
 
-/// Which destructive or hiding action an "Ask first" dialog is asking about.
+/// Which destructive action an "Ask first" dialog is asking about.
 pub(super) enum AskKind {
-	CloseSpace { id: SharedString, name: SharedString, color_index: usize },
 	DeleteSpace { id: SharedString, name: SharedString },
 }
 
@@ -125,11 +124,6 @@ impl Frame {
 		Some(search::draw(view, callbacks, window, cx))
 	}
 
-	/// Opens the "Ask first" dialog to close `id`.
-	pub(crate) fn ask_close_space(&mut self, id: SharedString, name: SharedString, color_index: usize, window: &mut Window, cx: &mut Context<Self>) {
-		self.open_ask(AskKind::CloseSpace { id, name, color_index }, window, cx);
-	}
-
 	/// Opens the "Ask first" dialog to delete `id`.
 	pub(crate) fn ask_delete_space(&mut self, id: SharedString, name: SharedString, window: &mut Window, cx: &mut Context<Self>) {
 		self.open_ask(AskKind::DeleteSpace { id, name }, window, cx);
@@ -154,19 +148,6 @@ impl Frame {
 			return;
 		};
 		match &modal.kind {
-			AskKind::CloseSpace { id, name, color_index } => {
-				let (space_id, space_name, color) = (id.clone(), name.clone(), *color_index);
-				let id_str = space_id.to_string();
-				let task = bridge::read(
-					cx,
-					"close space",
-					move || gs_services::spaces::update_space(&app, &id_str, &gs_json::json!({ "closed": true })).map(|_| ()).map_err(|failure| failure.error),
-					move |frame, result, cx| frame.finish_close_space(space_id, space_name, color, result, cx),
-				);
-				if let Some(modal) = &mut self.ask {
-					modal._save = task;
-				}
-			}
 			AskKind::DeleteSpace { id, .. } => {
 				let space_id = id.clone();
 				let id_str = space_id.to_string();
@@ -204,23 +185,6 @@ impl Frame {
 		self.drop_space_views(&space_id);
 		if self.place.shown().space() == Some(&space_id) {
 			self.go(Place::Home, cx);
-		}
-	}
-
-	fn finish_close_space(&mut self, space_id: SharedString, name: SharedString, color: usize, result: Result<Result<(), String>, String>, cx: &mut Context<Self>) {
-		match result.and_then(|saved| saved) {
-			Ok(()) => {
-				self.close_ask(cx);
-				self.finish_closed_space(space_id, name, color, cx);
-			}
-			Err(err) => {
-				eprintln!("[space] couldn't close {space_id}: {err}");
-				if let Some(modal) = &mut self.ask {
-					modal.busy = false;
-					modal.error = Some(err.into());
-				}
-				cx.notify();
-			}
 		}
 	}
 
@@ -333,15 +297,6 @@ impl Frame {
 		}
 		let modal = self.ask.as_ref()?;
 		let ask = match &modal.kind {
-			AskKind::CloseSpace { name, .. } => AskFirst {
-				name: "ask-space",
-				title: format!("Close {name}?").into(),
-				body: dialog::CLOSE_SPACE_BODY.into(),
-				action: dialog::CLOSE_SPACE_ACTION.into(),
-				danger: false,
-				busy: modal.busy,
-				error: modal.error.clone(),
-			},
 			AskKind::DeleteSpace { name, .. } => AskFirst {
 				name: "ask-space",
 				title: format!("Delete {name}?").into(),

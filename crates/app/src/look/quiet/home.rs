@@ -84,6 +84,7 @@ pub(crate) fn home(model: &HomeModel, room: Room, window: &mut Window, cx: &mut 
 			later_deadlines: &model.later_deadlines,
 			add_deadline_btn: add_btn,
 			made: &model.made,
+			made_actions: Vec::new(),
 			frame: &model.frame,
 			scroll: &model.right_scroll,
 			scrollable: wide,

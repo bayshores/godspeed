@@ -32,8 +32,10 @@ To add a row:
 | Rules for one space | Edit space; Settings, Teaching | `ctl:settings-teaching:area-space-rules` | `screens_settings_agent.rs` | learner |  |
 | Close a space | Edit space | `ctl:space-dialog:close-space` | `screens_space_dialogs.rs` | learner | `update_space` |
 | Reopen a closed space | Top bar, plus list | `ctl:menu:reopen-<id>` | `screens_space_dialogs.rs` | learner | `update_space` |
-| Delete a space | Edit space | `ctl:space-dialog:delete-space` | `screens_popups.rs` | learner |  |
+| Delete a space | Space tab menu | `ctl:menu:delete-space` | `screens_popups.rs` | learner |  |
 | Space overview (Files column, unified composer, Continue, Earlier, Deadlines, and Made) | Space | `ctl:nav:space-<id>` | `screens_one_window.rs` | learner | `SpacePage::Progress` |
+| Take a mock for a whole space | Space, Made | `ctl:progress:take-mock` | `screens_one_window.rs` | learner |  |
+| Make or open a cheat sheet for a whole space | Space, Made | `ctl:progress:cheat-sheet` | `screens_one_window.rs` | learner |  |
 | Earlier sessions preview with "All N sessions" | Space; Home | `ctl:progress:all-sessions` | `screens_one_window.rs` | learner | `Place::SavedLesson` |
 | Continue your newest unfinished lesson in the space's color, with step blocks and Quick check when reviews are due | Space; Home | `ctl:progress:continue` | `screens_one_window.rs` | learner |  |
 | Teacher's headline note | Space | none: drawn once the teacher wrote a note | `screens_one_window.rs` | teacher |  |

@@ -65,6 +65,7 @@ fn every_key_of_the_full_space_page_goes_where_it_says() {
 			("deadline-dl_quiz4", Place::Deadline("dl_quiz4".into())),
 			("add-deadline", space(SpacePage::Deadlines)),
 			("quick-check", Place::Study(None)),
+			("cheat-sheet", Place::CheatSheet(gs_core::study::cheat_sheet::space_sheet_key(FULL).into())),
 		],
 	);
 }

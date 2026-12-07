@@ -330,6 +330,19 @@ pub(super) fn one_window_phase_1_screens_zoom_and_motion_pass_and_capture_shots(
 	check_space_screens(now);
 	check_space_menu_and_home_screens(now);
 	check_files_collapse_motion(now);
+	check_empty_made_space_and_actions(now);
+}
+
+fn assert_deadline_top_aligns_with_sheet(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+	let (sheet_top, dl_top) = cx
+		.update_window(window, |_, window, _| {
+			(f32::from(window.find(reg("progress:sheet")).bounds().top()), f32::from(window.find(ctl("progress", "featured-deadline")).bounds().top()))
+		})
+		.unwrap();
+	assert!(
+		(sheet_top - dl_top).abs() <= 1.0,
+		"{label}: with no teacher question, featured deadline top ({dl_top}) must align with middle sheet top ({sheet_top})"
+	);
 }
 
 fn check_space_screens(now: i64) {
@@ -348,11 +361,22 @@ fn check_space_screens(now: i64) {
 				assert!(!shows(cx, window, ctl("progress", "quick-check")), "Quick check must hide when due_reviews == 0");
 				assert!(shows(cx, window, ctl("progress", "all-sessions")), "All N sessions button must show");
 				assert!(!shows(cx, window, reg("gap-notice")), "Floating corner gap card must not render on Space");
+				if dims.0 >= crate::kit::one_window::THREE_COL_AT {
+					assert_deadline_top_aligns_with_sheet(cx, window, "space-rest");
+				}
 			},
 			shot,
 		);
 	}
-	check_and_capture("space-rest-118", (1440., 900.), Some(1.18), |_| one_window_snapshot(now, 0, false, false), prob_place.clone(), |_, _, _| {}, Some("ow-01-space-rest-118zoom"));
+	check_and_capture(
+		"space-rest-118",
+		(1440., 900.),
+		Some(1.18),
+		|_| one_window_snapshot(now, 0, false, false),
+		prob_place.clone(),
+		|cx, window, _| assert_deadline_top_aligns_with_sheet(cx, window, "space-rest-118"),
+		Some("ow-01-space-rest-118zoom"),
+	);
 
 	// 2. Space with Quick check due (due_reviews > 0).
 	check_and_capture(
@@ -422,7 +446,7 @@ fn check_space_screens(now: i64) {
 fn check_space_menu_and_home_screens(now: i64) {
 	let prob_place = Place::Space { id: PROB.into(), page: SpacePage::Progress };
 
-	// 6. Space tab `...` menu open (Edit space, Sync files now, Show in Finder, Close space, Remove space).
+	// 6. Space tab `...` menu open (Edit space, Sync files now, Show in Finder, Delete space — no Close space).
 	{
 		let (mut cx, window, _frame) = open_in(size(px(1440.), px(900.)), |_| one_window_snapshot(now, 0, false, false), prob_place);
 		settle(&mut cx, window);
@@ -430,7 +454,8 @@ fn check_space_menu_and_home_screens(now: i64) {
 		assert!(shows(&mut cx, window, ctl("menu", "edit-space")), "Edit space missing from space menu");
 		assert!(shows(&mut cx, window, ctl("menu", "sync-space-files")), "Sync files now missing from space menu");
 		assert!(shows(&mut cx, window, ctl("menu", "show-in-finder")), "Show in Finder missing for linked-folder space");
-		assert!(shows(&mut cx, window, ctl("menu", "delete-space")), "Remove space missing from space menu");
+		assert!(shows(&mut cx, window, ctl("menu", "delete-space")), "Delete space missing from space menu");
+		assert!(!shows(&mut cx, window, ctl("menu", "close-space")), "Close space must live only in Edit space dialog");
 		let (found, viewport) = cx.update_window(window, |_, window, _| (super::rules::Found::all(&window.elements()), window.viewport_size())).unwrap();
 		let hanging = [super::rules::hanging(&found, viewport), super::rules::key_in_sight(&found)].concat();
 		let part = super::rules::within(found, &format!("reg:menu:space-more:{PROB}"));
@@ -547,5 +572,60 @@ fn check_files_collapse_motion(now: i64) {
 		assert!((w_reopen - 296.).abs() < 2., "reopened Files column width was {w_reopen}, expected 296");
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "reopened Files column asked for frames at rest");
 		headless::picture(&mut cx, window, "ow-09-files-collapse-05-reopened");
+	}
+}
+
+fn check_empty_made_space_and_actions(now: i64) {
+	let prob_place = Place::Space { id: PROB.into(), page: SpacePage::Progress };
+	let empty_made_snap = move || {
+		let mut snap = one_window_snapshot(now, 0, false, false);
+		snap.deadlines = Read::Ready(Deadlines::default());
+		if let Some(Read::Ready(p)) = snap.progress.get_mut(&SharedString::from(PROB)) {
+			p.deadlines.clear();
+			p.made_sheets.clear();
+			p.made_mocks.clear();
+			p.notes.clear();
+		}
+		snap
+	};
+
+	// 10. Space with folder, no deadlines, and empty Made still shows Take a mock & Cheat sheet at foot of Made.
+	check_and_capture(
+		"space-empty-made",
+		(1440., 900.),
+		None,
+		|_| empty_made_snap(),
+		prob_place.clone(),
+		|cx, window, _| {
+			assert!(shows(cx, window, reg("progress:made")), "Made section must show footer actions even when empty");
+			assert!(shows(cx, window, ctl("progress", "take-mock")), "Take a mock footer row missing");
+			assert!(shows(cx, window, ctl("progress", "cheat-sheet")), "Cheat sheet footer row missing");
+		},
+		Some("ow-10-space-empty-made-1440"),
+	);
+
+	// Pressing Take a mock opens the mock format dialog, and confirming starts a space mock.
+	{
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| empty_made_snap(), prob_place.clone());
+		settle(&mut cx, window);
+		click_and_settle(&mut cx, window, ctl("progress", "take-mock"));
+		assert!(shows(&mut cx, window, reg("dialog:new-mock")), "Take a mock dialog did not open");
+		click_and_settle(&mut cx, window, ctl("progress", "mock-start"));
+		assert!(
+			matches!(cx.update(|cx| frame.read(cx).place()), Place::Mock { ref space, .. } if space.as_ref() == PROB),
+			"Confirming Take a mock did not open a space mock"
+		);
+	}
+
+	// Pressing Cheat sheet opens the whole-space Cheat Sheet Studio.
+	{
+		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| empty_made_snap(), prob_place);
+		settle(&mut cx, window);
+		click_and_settle(&mut cx, window, ctl("progress", "cheat-sheet"));
+		assert_eq!(
+			cx.update(|cx| frame.read(cx).place()),
+			Place::CheatSheet(gs_core::study::cheat_sheet::space_sheet_key(PROB).into()),
+			"Cheat sheet footer row did not open the space cheat sheet"
+		);
 	}
 }

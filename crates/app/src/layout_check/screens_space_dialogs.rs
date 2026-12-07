@@ -121,6 +121,8 @@ fn check_add_and_edit_space_dialogs() {
 	cx.update_window(window, |_, window, cx| dialog.update(cx, |s, cx| s.seed_fixture(fields, saved, window, cx))).unwrap();
 	settle(&mut cx, window);
 	check_overlay(&mut cx, window, "reg:dialog:space-dialog", "Edit space dialog");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("space-dialog", "close-space")).is_some()).unwrap(), "Close space must live in Edit space dialog");
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("space-dialog", "delete-space")).is_none()).unwrap(), "Delete space must live only in the Space tab menu");
 	headless::picture(&mut cx, window, "space-edit-dialog-1500");
 
 	// Dirtying a field and pressing Esc asks "Discard your changes?" before closing.

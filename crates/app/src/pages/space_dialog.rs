@@ -27,7 +27,6 @@ pub(crate) enum SpaceDialogMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SpaceDialogAsk {
 	Discard,
-	Delete,
 }
 
 pub(crate) struct SpaceDialogState {
@@ -301,15 +300,6 @@ impl SpaceDialogState {
 		cx.notify();
 	}
 
-	pub(crate) fn ask_delete(&mut self, cx: &mut Context<Self>) {
-		if self.saving {
-			return;
-		}
-		self.error = None;
-		self.asking = Some(SpaceDialogAsk::Delete);
-		cx.notify();
-	}
-
 	pub(crate) fn cancel_ask(&mut self, cx: &mut Context<Self>) {
 		if self.saving {
 			return;
@@ -446,44 +436,6 @@ impl SpaceDialogState {
 		cx.notify();
 	}
 
-	/// Permanently deletes the edited space, forgets its lesson drafts, and returns Home.
-	pub(crate) fn confirm_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		if self.saving || self.open.closing() {
-			return;
-		}
-		let SpaceDialogMode::Edit { space_id } = self.mode.clone() else { return };
-		let Some(app) = self.app.clone() else {
-			self.close_now(window, cx);
-			return;
-		};
-		self.saving = true;
-		self.error = None;
-		let id_str = space_id.to_string();
-		let win = window.window_handle();
-		self._save = bridge::run(
-			cx,
-			"delete-space",
-			async move { gs_services::spaces::delete_space(&app, &id_str).await.map_err(|f| f.error) },
-			move |state, result, cx| {
-				state.saving = false;
-				match result.and_then(|saved| saved) {
-					Ok(lesson_ids) => {
-						let entity = cx.entity();
-						update_later(win, entity, cx, SpaceDialogState::close_now);
-						notify_space_deleted(&state.frame, space_id, lesson_ids, cx);
-					}
-					Err(why) => {
-						eprintln!("[space-dialog] couldn't delete space {space_id}: {why}");
-						state.error = Some(SharedString::from(why));
-						state.asking = None;
-						cx.notify();
-					}
-				}
-			},
-		);
-		cx.notify();
-	}
-
 	/// Seeds Edit space with rich test data in headless Mac layout tests.
 	#[cfg(all(test, target_os = "macos"))]
 	pub(crate) fn seed_fixture(&mut self, fields: SpaceFields, saved_rules: HashMap<String, String>, window: &mut Window, cx: &mut Context<Self>) {
@@ -496,12 +448,5 @@ fn notify_space_closed(frame: &WeakEntity<Frame>, space_id: SharedString, space_
 	let Some(frame) = frame.upgrade() else { return };
 	cx.defer(move |cx| {
 		frame.update(cx, |frame, cx| frame.finish_closed_space(space_id, space_name, color_idx, cx));
-	});
-}
-
-fn notify_space_deleted(frame: &WeakEntity<Frame>, space_id: SharedString, lesson_ids: Vec<String>, cx: &mut Context<SpaceDialogState>) {
-	let Some(frame) = frame.upgrade() else { return };
-	cx.defer(move |cx| {
-		frame.update(cx, |frame, cx| frame.finish_deleted_space(space_id, &lesson_ids, cx));
 	});
 }
