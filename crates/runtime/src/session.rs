@@ -408,6 +408,13 @@ impl Session {
 		self.events.lock().await.recv().await
 	}
 
+	/// Closes the session's event channel cleanly (so `next()` returns `None`), for tests that
+	/// exercise channel-EOF handling in `SessionTurn::drain`.
+	#[cfg(any(test, feature = "fake"))]
+	pub async fn close_events(&self) {
+		self.events.lock().await.close();
+	}
+
 	/// Starts a turn with the learner's input.
 	pub async fn send(&self, input: &[Part]) -> Result<(), String> {
 		match &self.link {

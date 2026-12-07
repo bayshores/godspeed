@@ -62,7 +62,7 @@ async fn a_call_of_a_tool_that_runs_alone_never_runs_beside_another_call() {
 		answers.push(answer);
 		turn.take(SessionEvent::ToolCall { call: ToolCall { id: id.to_owned(), name: name.to_owned(), args: json!({}) }, reply }, &mut calls);
 	}
-	turn.start_calls(&mut calls, &ran_tx);
+	turn.start_calls_with(&mut calls, &ran_tx, &turn.abort);
 	assert_eq!(calls.running(), 2, "the two looks run side by side; the quiz waits for them");
 
 	go.add_permits(2);
@@ -70,14 +70,14 @@ async fn a_call_of_a_tool_that_runs_alone_never_runs_beside_another_call() {
 		let ran = ran_rx.recv().await.unwrap();
 		calls.done();
 		turn.ran(ran);
-		turn.start_calls(&mut calls, &ran_tx);
+		turn.start_calls_with(&mut calls, &ran_tx, &turn.abort);
 	}
 	assert_eq!(calls.running(), 1, "the quiz alone; the look after it waits");
 	let ran = ran_rx.recv().await.unwrap();
 	assert_eq!(ran.block["id"].as_str(), Some("c3"));
 	calls.done();
 	turn.ran(ran);
-	turn.start_calls(&mut calls, &ran_tx);
+	turn.start_calls_with(&mut calls, &ran_tx, &turn.abort);
 	go.add_permits(1);
 	assert_eq!(ran_rx.recv().await.unwrap().block["id"].as_str(), Some("c4"));
 
@@ -165,19 +165,7 @@ async fn a_job_turn_refuses_every_ask_kind_immediately_and_steers_codex() {
 		open: Box::new(move |_| {
 			let runtime = runtime.clone();
 			Box::pin(async move {
-				let spec = gs_runtime::SessionSpec {
-					cwd: std::env::temp_dir(),
-					read_dirs: Vec::new(),
-					model: None,
-					effort: None,
-					instructions: String::new(),
-					tools: Vec::new(),
-					resume: None,
-					persist: false,
-					builtin_tools: None,
-					use_own_tools: false,
-				};
-				Ok(Opened { session: Arc::new(runtime.open(spec).await?), input: vec![Part::Text("brief".into())], knew: false })
+				Ok(Opened { session: Arc::new(runtime.open(test_spec()).await?), input: vec![Part::Text("brief".into())], knew: false })
 			})
 		}),
 		host: ToolHost::new(Vec::new(), HashSet::new()),
@@ -230,18 +218,7 @@ async fn a_failed_fresh_retry_clears_the_dead_resumed_session_and_received_flag(
 				if opening == Opening::New {
 					return Err("rate limit exceeded".to_owned());
 				}
-				let spec = gs_runtime::SessionSpec {
-					cwd: std::env::temp_dir(),
-					read_dirs: Vec::new(),
-					model: None,
-					effort: None,
-					instructions: String::new(),
-					tools: Vec::new(),
-					resume: Some("sess-dead".into()),
-					persist: true,
-					builtin_tools: None,
-					use_own_tools: false,
-				};
+				let spec = gs_runtime::SessionSpec { resume: Some("sess-dead".into()), persist: true, ..test_spec() };
 				Ok(Opened { session: Arc::new(runtime.open(spec).await?), input: vec![Part::Text("hi".into())], knew: true })
 			})
 		}),
@@ -255,4 +232,353 @@ async fn a_failed_fresh_retry_clears_the_dead_resumed_session_and_received_flag(
 	assert_eq!(turn.native_id(), None, "dead resumed session must not linger after a failed fresh retry");
 	assert!(!turn.received_input(), "received flag resets when discarding the dead resumed session");
 	assert_eq!(turn.end_error().as_deref(), Some("rate limit exceeded"));
+}
+
+fn test_spec() -> gs_runtime::SessionSpec {
+	gs_runtime::SessionSpec {
+		cwd: std::env::temp_dir(),
+		read_dirs: Vec::new(),
+		model: None,
+		effort: None,
+		instructions: String::new(),
+		tools: Vec::new(),
+		resume: None,
+		persist: false,
+		builtin_tools: None,
+		use_own_tools: false,
+	}
+}
+
+#[test]
+fn lost_session_error_classifier_matches_only_unresumable_sessions() {
+	for lost in [
+		"No conversation found for id",
+		"Conversation not found",
+		"Session not found",
+		"THREAD NOT FOUND",
+		"Could not resume session",
+		"Failed to resume thread",
+		"Invalid session id",
+		"Session expired",
+		"Claude Code stopped; open the session again",
+		"the Claude helper stopped: broken pipe",
+		"Claude Code stopped",
+		"Codex stopped: exit 1",
+		"the agent stopped",
+	] {
+		assert!(is_lost_session_error(lost), "expected lost-session match for {lost:?}");
+	}
+	for transient in [
+		"529 overloaded",
+		"Rate limit exceeded",
+		"Not logged in · Please run /login",
+		"The agent took too long to start responding.",
+		"usage limit reached",
+	] {
+		assert!(!is_lost_session_error(transient), "must not wipe warm session on {transient:?}");
+	}
+}
+
+#[tokio::test]
+async fn transient_failure_does_not_retry_on_new_session_while_lost_session_does() {
+	// Transient error on a resumed session must NOT open a fresh session.
+	let agent = gs_runtime::fake::FakeAgent::new(vec![vec![gs_runtime::fake::FakeStep::Fail("529 overloaded".to_owned())], vec![gs_runtime::fake::FakeStep::Text("should not run".to_owned())]]);
+	let runtime = Arc::new(agent.runtime());
+	let openings = Arc::new(Mutex::new(Vec::new()));
+	let seen = openings.clone();
+	let rt = runtime.clone();
+	let turn = SessionTurn::new(SessionTurnSpec {
+		open: Box::new(move |opening| {
+			seen.lock().push(opening);
+			let rt = rt.clone();
+			Box::pin(async move {
+				let session = Arc::new(rt.open(test_spec()).await?);
+				Ok(Opened { session, input: vec![Part::Text("hi".to_owned())], knew: opening == Opening::GoOn })
+			})
+		}),
+		host: ToolHost::new(Vec::new(), HashSet::new()),
+		check_text: Box::new(str::to_owned),
+		model: agent_model(),
+		folds_steers: false,
+		refuse_asks: None,
+	});
+	turn.run().await.unwrap();
+	assert_eq!(*openings.lock(), [Opening::GoOn]);
+	assert_eq!(turn.messages().last().and_then(|m| m["errorMessage"].as_str()), Some("529 overloaded"));
+
+	// Lost session error on a resumed session retries once on Opening::New and recovers.
+	let agent = gs_runtime::fake::FakeAgent::new(vec![
+		vec![gs_runtime::fake::FakeStep::Fail("Thread not found".to_owned())],
+		vec![gs_runtime::fake::FakeStep::Text("recovered".to_owned())],
+	]);
+	let runtime = Arc::new(agent.runtime());
+	let openings = Arc::new(Mutex::new(Vec::new()));
+	let seen = openings.clone();
+	let rt = runtime.clone();
+	let turn = SessionTurn::new(SessionTurnSpec {
+		open: Box::new(move |opening| {
+			seen.lock().push(opening);
+			let rt = rt.clone();
+			Box::pin(async move {
+				let session = Arc::new(rt.open(test_spec()).await?);
+				Ok(Opened { session, input: vec![Part::Text("hi".to_owned())], knew: opening == Opening::GoOn })
+			})
+		}),
+		host: ToolHost::new(Vec::new(), HashSet::new()),
+		check_text: Box::new(str::to_owned),
+		model: agent_model(),
+		folds_steers: false,
+		refuse_asks: None,
+	});
+	turn.run().await.unwrap();
+	assert_eq!(*openings.lock(), [Opening::GoOn, Opening::New]);
+	assert_eq!(turn.messages()[0]["content"][0]["text"].as_str(), Some("recovered"));
+}
+
+struct WaitForAbort {
+	started: Arc<tokio::sync::Notify>,
+	saw_abort: Arc<std::sync::atomic::AtomicBool>,
+	schema: Json,
+}
+
+impl Tool for WaitForAbort {
+	fn name(&self) -> &str {
+		"slow"
+	}
+	fn description(&self) -> &str {
+		""
+	}
+	fn parameters(&self) -> &Json {
+		&self.schema
+	}
+	fn execute(&self, _args: Json, ctx: ToolContext) -> BoxFuture<'_, Result<Json, String>> {
+		Box::pin(async move {
+			self.started.notify_one();
+			ctx.abort.aborted().await;
+			self.saw_abort.store(true, std::sync::atomic::Ordering::SeqCst);
+			Err("Operation aborted".to_owned())
+		})
+	}
+}
+
+#[tokio::test]
+async fn abnormal_exit_aborts_running_tool_calls_so_drain_does_not_hang() {
+	let started = Arc::new(tokio::sync::Notify::new());
+	let saw_abort = Arc::new(std::sync::atomic::AtomicBool::new(false));
+	let tool: Arc<dyn Tool> = Arc::new(WaitForAbort { started: started.clone(), saw_abort: saw_abort.clone(), schema: json!({ "type": "object", "properties": {} }) });
+	let agent = gs_runtime::fake::FakeAgent::new(vec![vec![gs_runtime::fake::FakeStep::Tool { name: "slow".to_owned(), args: json!({}) }]]);
+	let runtime = agent.runtime();
+	let session = Arc::new(runtime.open(test_spec()).await.unwrap());
+	let turn = SessionTurn::new(SessionTurnSpec {
+		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
+		host: ToolHost::new(vec![tool], HashSet::new()),
+		check_text: Box::new(str::to_owned),
+		model: agent_model(),
+		folds_steers: false,
+		refuse_asks: None,
+	});
+	// Interrupt the session directly (simulating agent crash / abnormal exit without `turn.abort()`).
+	let killer = session.clone();
+	let wait_start = started.clone();
+	tasks::spawn("test-abnormal-end", async move {
+		wait_start.notified().await;
+		killer.interrupt().await.unwrap();
+	});
+	let end = clock::within(2_000, turn.native_turn(&session, &[Part::Text("go".to_owned())]))
+		.await
+		.expect("drain must abort running tool calls instead of hanging forever");
+	assert!(!matches!(end, End::Completed), "expected abnormal end, got {end:?}");
+	assert!(saw_abort.load(std::sync::atomic::Ordering::SeqCst), "running tool must receive abort signal");
+}
+
+#[tokio::test]
+async fn startup_timeout_ends_hung_turn_before_first_event_and_does_not_fire_after_turn_started() {
+	// Zero events arriving (simulating a hung stdio MCP server before system/init).
+	let agent = gs_runtime::fake::FakeAgent::new(Vec::new());
+	let runtime = agent.runtime();
+	let session = Arc::new(runtime.open(test_spec()).await.unwrap());
+	let turn = SessionTurn::with_first_event_timeout(
+		SessionTurnSpec {
+			open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
+			host: ToolHost::new(Vec::new(), HashSet::new()),
+			check_text: Box::new(str::to_owned),
+			model: agent_model(),
+			folds_steers: false,
+			refuse_asks: None,
+		},
+		60,
+	);
+	let end = clock::within(1_000, turn.drain(&session)).await.expect("startup timeout must fire cleanly");
+	assert_eq!(end, End::Failed("The agent took too long to start responding.".to_owned()));
+
+	// Once TurnStarted arrives, the startup timeout does not abort a silent/thinking turn.
+	let agent = gs_runtime::fake::FakeAgent::new(vec![vec![gs_runtime::fake::FakeStep::Silence]]);
+	let runtime = agent.runtime();
+	let session = Arc::new(runtime.open(test_spec()).await.unwrap());
+	let turn = SessionTurn::with_first_event_timeout(
+		SessionTurnSpec {
+			open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
+			host: ToolHost::new(Vec::new(), HashSet::new()),
+			check_text: Box::new(str::to_owned),
+			model: agent_model(),
+			folds_steers: false,
+			refuse_asks: None,
+		},
+		50,
+	);
+	let running = tasks::spawn("test-after-start", {
+		let (turn, session) = (turn.clone(), session.clone());
+		async move { turn.native_turn(&session, &[Part::Text("think".to_owned())]).await }
+	});
+	clock::sleep(120).await;
+	assert!(!running.is_finished(), "startup timeout must not fire once TurnStarted arrived");
+	session.interrupt().await.unwrap();
+	let end = clock::within(1_000, running).await.expect("interrupt must end turn").unwrap();
+	assert_eq!(end, End::Interrupted);
+}
+
+#[tokio::test]
+async fn codex_steer_holds_before_send_and_falls_back_to_held_when_rpc_fails() {
+	let agent = gs_runtime::fake::FakeAgent::new(vec![vec![gs_runtime::fake::FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "ls" }) }, gs_runtime::fake::FakeStep::Text("done".to_owned())]]);
+	let runtime = agent.codex_runtime();
+	let session = Arc::new(runtime.open(test_spec()).await.unwrap());
+	let turn = SessionTurn::new(SessionTurnSpec {
+		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
+		host: ToolHost::new(Vec::new(), HashSet::new()),
+		check_text: Box::new(str::to_owned),
+		model: agent_model(),
+		folds_steers: true,
+		refuse_asks: None,
+	});
+	turn.state.lock().session = Some(session.clone());
+
+	// Before send() succeeds, native is false so steers stay in held (never dropped into builder).
+	let early = json!({ "id": "steer_early", "role": "user", "content": "before start" });
+	turn.steer(early.clone());
+	assert_eq!(turn.state.lock().held, [early]);
+	assert!(turn.messages().is_empty());
+	turn.state.lock().held.clear();
+
+	// If native is true while Codex has no live turn id, session.steer fails: builder must NOT
+	// record the steer and it must fall back into state.held for retry/settlement.
+	turn.state.lock().native = true;
+	let failed = json!({ "id": "steer_failed", "role": "user", "content": "missed window" });
+	turn.steer(failed.clone());
+	turn.wait_for_steers().await;
+	assert_eq!(turn.state.lock().held, [failed]);
+	let mut events = Vec::new();
+	turn.builder.lock().finish(&End::Completed, &mut |e| events.push(e));
+	assert!(
+		!turn.messages().iter().any(|m| m["id"].as_str() == Some("steer_failed")),
+		"a failed Codex steer must never be recorded as delivered in the transcript"
+	);
+}
+
+#[tokio::test]
+async fn closed_session_channel_retries_on_new_session() {
+	let agent = gs_runtime::fake::FakeAgent::new(vec![
+		vec![gs_runtime::fake::FakeStep::Text("never delivered".to_owned())],
+		vec![gs_runtime::fake::FakeStep::Text("recovered after eof".to_owned())],
+	]);
+	let runtime = Arc::new(agent.runtime());
+	let openings = Arc::new(Mutex::new(Vec::new()));
+	let seen = openings.clone();
+	let rt = runtime.clone();
+	let turn = SessionTurn::new(SessionTurnSpec {
+		open: Box::new(move |opening| {
+			seen.lock().push(opening);
+			let rt = rt.clone();
+			Box::pin(async move {
+				let session = Arc::new(rt.open(test_spec()).await?);
+				if opening == Opening::GoOn {
+					// Closing the receiver makes `session.next()` return None ("the agent stopped").
+					session.close_events().await;
+				}
+				Ok(Opened { session, input: vec![Part::Text("hi".to_owned())], knew: opening == Opening::GoOn })
+			})
+		}),
+		host: ToolHost::new(Vec::new(), HashSet::new()),
+		check_text: Box::new(str::to_owned),
+		model: agent_model(),
+		folds_steers: false,
+		refuse_asks: None,
+	});
+	turn.run().await.unwrap();
+	assert_eq!(*openings.lock(), [Opening::GoOn, Opening::New]);
+	assert_eq!(turn.messages()[0]["content"][0]["text"].as_str(), Some("recovered after eof"));
+}
+
+#[tokio::test]
+async fn stop_during_hung_startup_unwinds_promptly_instead_of_waiting_for_startup_timeout() {
+	// Zero events arrive (simulating a hung stdio MCP server before system/init) with the full 60s timeout.
+	let agent = gs_runtime::fake::FakeAgent::new(Vec::new());
+	let runtime = agent.runtime();
+	let session = Arc::new(runtime.open(test_spec()).await.unwrap());
+	let turn = SessionTurn::new(SessionTurnSpec {
+		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
+		host: ToolHost::new(Vec::new(), HashSet::new()),
+		check_text: Box::new(str::to_owned),
+		model: agent_model(),
+		folds_steers: false,
+		refuse_asks: None,
+	});
+	let stopper = turn.clone();
+	tasks::spawn("test-stop-startup", async move {
+		clock::sleep(30).await;
+		stopper.abort();
+	});
+	let end = clock::within(3_000, turn.drain(&session))
+		.await
+		.expect("Stop must unwind a hung startup within the post-abort grace instead of waiting 60s");
+	assert_eq!(end, End::Interrupted);
+}
+
+#[tokio::test]
+async fn stop_unblocks_hung_codex_steer_promptly() {
+	let agent = gs_runtime::fake::FakeAgent::new(vec![vec![
+		gs_runtime::fake::FakeStep::Text("thinking".to_owned()),
+		gs_runtime::fake::FakeStep::Silence,
+	]]);
+	let steer_seen = agent.hang_steers();
+	let runtime = Arc::new(agent.codex_runtime());
+	let rt = runtime.clone();
+	let turn = SessionTurn::new(SessionTurnSpec {
+		open: Box::new(move |_| {
+			let rt = rt.clone();
+			Box::pin(async move {
+				let session = Arc::new(rt.open(test_spec()).await?);
+				Ok(Opened { session, input: vec![Part::Text("hi".to_owned())], knew: false })
+			})
+		}),
+		host: ToolHost::new(Vec::new(), HashSet::new()),
+		check_text: Box::new(str::to_owned),
+		model: agent_model(),
+		folds_steers: true,
+		refuse_asks: None,
+	});
+	let streaming = Arc::new(tokio::sync::Notify::new());
+	let on_stream = streaming.clone();
+	turn.subscribe(Arc::new(move |event| {
+		if matches!(event, AgentEvent::MessageUpdate(_)) {
+			on_stream.notify_one();
+		}
+	}));
+	let running = tasks::spawn("test-hung-steer", {
+		let turn = turn.clone();
+		async move { turn.run().await }
+	});
+	clock::within(2_000, streaming.notified()).await.expect("turn must start streaming");
+	turn.steer(json!({ "id": "steer_hung", "role": "user", "content": "wait up" }));
+	clock::within(2_000, steer_seen.notified()).await.expect("turn/steer RPC must be in flight");
+	turn.abort();
+	let result = clock::within(2_000, running)
+		.await
+		.expect("Stop must unblock an in-flight hung Codex steer instead of waiting 10s")
+		.unwrap();
+	assert!(result.is_ok());
+	assert!(
+		!turn.messages().iter().any(|m| m["id"].as_str() == Some("steer_hung")),
+		"an aborted hung steer must not be recorded as delivered in the transcript"
+	);
+	assert_eq!(turn.messages().last().and_then(|m| m["stopReason"].as_str()), Some("aborted"));
 }

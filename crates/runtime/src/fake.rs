@@ -58,6 +58,8 @@ struct Script {
 	/// their own.
 	keyed: Vec<(String, VecDeque<Vec<FakeStep>>)>,
 	sent: Vec<Json>,
+	/// When set, Codex `turn/steer` requests signal this waiter and never reply (testing hung RPCs).
+	hung_steer: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl FakeAgent {
@@ -99,6 +101,18 @@ impl FakeAgent {
 	/// JSON-RPC messages.
 	pub fn sent(&self) -> Vec<Json> {
 		self.script.lock().sent.clone()
+	}
+
+	/// Causes Codex `turn/steer` RPCs to notify the returned waiter and never reply, for tests of
+	/// Stop and steer timeouts.
+	pub fn hang_steers(&self) -> Arc<tokio::sync::Notify> {
+		let notify = Arc::new(tokio::sync::Notify::new());
+		self.script.lock().hung_steer = Some(notify.clone());
+		notify
+	}
+
+	pub(super) fn hung_steer(&self) -> Option<Arc<tokio::sync::Notify>> {
+		self.script.lock().hung_steer.clone()
 	}
 
 	/// A runtime on this agent, as Claude Code. It starts a new stand-in after the last one

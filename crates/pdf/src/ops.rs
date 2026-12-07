@@ -92,15 +92,12 @@ pub fn parse_page_spec(spec: &str, total: u32) -> Vec<u32> {
 impl Pdf {
 	/// Cheap validity check: opens the file and nothing else. Garbage files give pdf.js's error.
 	pub async fn pdf_probe(&self, file: &Path) -> Result<(), String> {
-		let file = file.to_owned();
-		self.run(move |pdfium, cache| cache.open(pdfium, &file).map(|_| ())).await
+		self.run_doc(file, |_| Ok(())).await
 	}
 
 	/// Page count and the first page's width over height.
 	pub async fn pdf_shape(&self, file: &Path) -> Result<PdfShape, String> {
-		let file = file.to_owned();
-		self.run(move |pdfium, cache| {
-			let doc = cache.open(pdfium, &file)?;
+		self.run_doc(file, |doc| {
 			let first = page(doc, 1)?;
 			let (width, height) = page_size(&first);
 			Ok(PdfShape { page_count: page_count(doc), aspect: width / height })
@@ -111,12 +108,7 @@ impl Pdf {
 	/// Every page's `(width, height)` in points, as pdf.js's viewport at scale 1 gives them
 	/// (cheat-sheet-pdf.ts reads them to check a sheet).
 	pub async fn pdf_page_sizes(&self, file: &Path) -> Result<Vec<(f64, f64)>, String> {
-		let file = file.to_owned();
-		self.run(move |pdfium, cache| {
-			let doc = cache.open(pdfium, &file)?;
-			(1..=page_count(doc)).map(|number| Ok(page_size(&page(doc, number)?))).collect()
-		})
-		.await
+		self.run_doc(file, |doc| (1..=page_count(doc)).map(|number| Ok(page_size(&page(doc, number)?))).collect()).await
 	}
 
 	/// Find `query` (a regex, or plain text when `literal`) on every page, ignoring case, with
@@ -128,9 +120,7 @@ impl Pdf {
 			new_regexp(query, "i").map_err(|message| format!("Invalid regex: {message}"))?
 		};
 		let context = context_lines.unwrap_or(3.0);
-		let file = file.to_owned();
-		self.run(move |pdfium, cache| {
-			let doc = cache.open(pdfium, &file)?;
+		self.run_doc(file, move |doc| {
 			let mut hits = Vec::new();
 			for number in 1..=page_count(doc) {
 				let text = page_text(&page(doc, number)?)?;

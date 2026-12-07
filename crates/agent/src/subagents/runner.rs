@@ -82,11 +82,24 @@ pub fn create_job_runner(host: Arc<dyn JobHost>) -> Arc<JobRunner> {
 	Arc::new(JobRunner { host, usage_totals: Mutex::new(HashMap::new()) })
 }
 
+/// Unregisters a job's abort handle when its run finishes, panics, or is cancelled.
+struct JobAbortGuard {
+	host: Arc<dyn JobHost>,
+	job_id: String,
+}
+
+impl Drop for JobAbortGuard {
+	fn drop(&mut self) {
+		self.host.job_aborts().unregister_job_abort(&self.job_id);
+	}
+}
+
 /// One job loop's kill switch and usage tap.
 struct LoopContext {
 	/// Fired by the abort endpoint; it rides into every model call.
 	abort: Abort,
 	on_usage: OnUsage,
+	_abort_guard: JobAbortGuard,
 }
 
 impl JobRunner {
@@ -110,6 +123,7 @@ impl JobRunner {
 	fn loop_context(self: &Arc<Self>, job_id: &str) -> LoopContext {
 		let abort = Abort::new();
 		self.host.job_aborts().register_job_abort(job_id, abort.clone());
+		let abort_guard = JobAbortGuard { host: self.host.clone(), job_id: job_id.to_owned() };
 		let runner = Arc::downgrade(self);
 		let id = job_id.to_owned();
 		let on_usage: OnUsage = Arc::new(move |usage: &Json, model: &str| {
@@ -123,7 +137,7 @@ impl JobRunner {
 			// A merge patch: the status stays as it is.
 			runner.update(&id, json!({ "usage": next }));
 		});
-		LoopContext { abort, on_usage }
+		LoopContext { abort, on_usage, _abort_guard: abort_guard }
 	}
 
 	/// Runs one job's agent to the end; never fails. The tool input rides along from the
@@ -155,7 +169,7 @@ impl JobRunner {
 			JobKind::Demo => self.run_demo_job(&job_id, input, &ctx).await,
 			JobKind::Pdf => self.run_pdf_job(&job_id, input, &ctx).await,
 		}
-		self.host.job_aborts().unregister_job_abort(&job_id);
+		drop(ctx);
 		// The last usage write may have raced the loop's end: save what was folded (a merge
 		// patch, so an aborted job stays aborted).
 		let usage = self.usage_totals.lock().remove(&job_id);

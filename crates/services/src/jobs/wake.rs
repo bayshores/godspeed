@@ -168,6 +168,9 @@ pub(super) fn queue_steer(app: &App, chat_id: &str, steer: Json) {
 /// (once per agent). Probe handoffs never ride a live run: they must start the teacher's run.
 pub(super) fn hand_off_eligible(app: &App, chat_id: &str, agent: &Arc<SessionTurn>) {
 	let mut wake = app.jobs.wake.lock();
+	if !wake.live_agents.get(chat_id).is_some_and(|cur| Arc::ptr_eq(cur, agent)) {
+		return;
+	}
 	if let Some(queue) = wake.queues.get_mut(chat_id) {
 		for entry in queue.iter_mut().filter(|e| !e.waking && !e.deferred && !held_by(&e.handed_to, agent) && !is_probe_handoff(&e.steer)) {
 			agent.steer(entry.steer.clone());

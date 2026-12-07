@@ -177,8 +177,20 @@ impl ThreadLink {
 
 	pub async fn send(&self, parts: &[Part]) -> Result<(), String> {
 		let thread = self.thread()?;
-		let (model, effort) = (thread.model.lock().take(), thread.effort.lock().take());
+		let (model, effort) = (thread.model.lock().clone(), thread.effort.lock().clone());
 		let result = self.connection.state.rpc.request(wire::TURN_START, wire::turn_start(&self.id, parts, model.as_deref(), effort.as_deref())).await?;
+		if model.is_some() {
+			let mut pending = thread.model.lock();
+			if *pending == model {
+				pending.take();
+			}
+		}
+		if effort.is_some() {
+			let mut pending = thread.effort.lock();
+			if *pending == effort {
+				pending.take();
+			}
+		}
 		if let Some(turn) = wire::turn_id(&result) {
 			thread.turn.lock().id.get_or_insert(turn);
 		}
@@ -329,6 +341,7 @@ impl State {
 			Note::Item { item: Item::Message { text }, done: true, .. } if !quiet => emit(SessionEvent::TextDone(text)),
 			Note::Item { item: Item::Own { id, kind, item }, done, .. } if !quiet => emit(SessionEvent::OwnTool { id, name: kind, input: item, done }),
 			Note::Item { turn, item: Item::ToolCall { id, tool }, done: true, .. } => self.end_after(&thread, &thread_id, &turn, &id, &tool),
+			Note::Item { item: Item::Compaction, done: true, .. } => emit(SessionEvent::Compacted),
 			Note::Usage { usage, .. } => emit(SessionEvent::Usage(usage)),
 			Note::Compacted { .. } => emit(SessionEvent::Compacted),
 			Note::TurnCompleted { status, error, .. } => {
@@ -356,7 +369,7 @@ impl State {
 	fn end_after(self: &Arc<Self>, thread: &Thread, thread_id: &str, turn_id: &str, call: &str, tool: &str) {
 		{
 			let mut turn = thread.turn.lock();
-			let Some(at) = turn.ending.iter().position(|(id, name)| id == call || name == tool) else { return };
+			let Some(at) = turn.ending.iter().position(|(id, name)| if call.is_empty() || id.is_empty() { name == tool } else { id == call }) else { return };
 			turn.ending.remove(at);
 			turn.ended_by_tool = true;
 		}

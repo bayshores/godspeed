@@ -9,7 +9,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
-use gs_base::{ids, tasks};
+use gs_base::{clock, ids, tasks};
 use gs_core::messages::native_messages::turn_input;
 use gs_json::{Json, json};
 use gs_runtime::{Ask, End, Part, Session, SessionEvent, ToolReply, Verdict};
@@ -69,6 +69,38 @@ pub struct SessionTurnSpec {
 	pub refuse_asks: Option<String>,
 }
 
+/// Maximum time to wait for the agent's first event after starting a turn (catches a hung MCP
+/// server that blocks before `system/init` while still giving slow legitimate servers room).
+const FIRST_EVENT_TIMEOUT_MS: i64 = 60_000;
+/// Grace window after Stop arrives before the first turn event, so a responsive agent still
+/// delivers `Ended(Interrupted)` cleanly while a hung startup unwinds promptly.
+const POST_ABORT_GRACE_MS: i64 = 1_000;
+/// Maximum time a live `turn/steer` RPC may take before falling back to `state.held`.
+const STEER_TIMEOUT_MS: i64 = 10_000;
+
+/// Error substrings indicating the resumed native session was lost or its host process died, so
+/// retrying once on a fresh session can recover. Transient API or auth failures stay on the warm session.
+const LOST_SESSION_MARKERS: [&str; 13] = [
+	"no conversation found",
+	"conversation not found",
+	"session not found",
+	"thread not found",
+	"could not resume",
+	"failed to resume",
+	"invalid session",
+	"session expired",
+	"stopped; open the session again",
+	"the claude helper stopped",
+	"claude code stopped",
+	"codex stopped",
+	"the agent stopped",
+];
+
+fn is_lost_session_error(message: &str) -> bool {
+	let lower = message.to_ascii_lowercase();
+	LOST_SESSION_MARKERS.iter().any(|marker| lower.contains(marker))
+}
+
 #[derive(Default)]
 struct State {
 	session: Option<Arc<Session>>,
@@ -80,6 +112,8 @@ struct State {
 	received: bool,
 	/// Why the turn ended in `End::Failed`, if it did.
 	end_error: Option<String>,
+	/// Live `session.steer` requests currently in flight on a `folds_steers` session.
+	steers_in_flight: usize,
 	/// Steers for the session's next native turn.
 	held: Vec<Json>,
 	/// A question for the learner ended the turn; held steers wait for his answer.
@@ -95,6 +129,7 @@ pub struct SessionTurn {
 	check_text: TextCheck,
 	folds_steers: bool,
 	refuse_asks: Option<String>,
+	first_event_timeout_ms: i64,
 	builder: Mutex<TranscriptBuilder>,
 	state: Mutex<State>,
 	listeners: Mutex<Vec<Listener>>,
@@ -102,6 +137,18 @@ pub struct SessionTurn {
 	abort: Abort,
 	/// Counts the model's calls (each reply to a tool) and the turn's end, for `next_model_call`.
 	model_calls: watch::Sender<u64>,
+	/// Tracks live in-flight steers so `native_turn` settles them before finishing.
+	steers_idle: watch::Sender<usize>,
+}
+
+struct SteerGuard(Arc<SessionTurn>);
+
+impl Drop for SteerGuard {
+	fn drop(&mut self) {
+		let mut state = self.0.state.lock();
+		state.steers_in_flight = state.steers_in_flight.saturating_sub(1);
+		self.0.steers_idle.send_replace(state.steers_in_flight);
+	}
 }
 
 /// The input a list of record messages makes: what the session has not seen past `seen`, or all
@@ -137,18 +184,24 @@ struct Ran {
 
 impl SessionTurn {
 	pub fn new(spec: SessionTurnSpec) -> Arc<SessionTurn> {
+		SessionTurn::with_first_event_timeout(spec, FIRST_EVENT_TIMEOUT_MS)
+	}
+
+	fn with_first_event_timeout(spec: SessionTurnSpec, first_event_timeout_ms: i64) -> Arc<SessionTurn> {
 		Arc::new(SessionTurn {
 			open: spec.open,
 			host: Arc::new(spec.host),
 			check_text: spec.check_text,
 			folds_steers: spec.folds_steers,
 			refuse_asks: spec.refuse_asks,
+			first_event_timeout_ms,
 			builder: Mutex::new(TranscriptBuilder::new(spec.model)),
 			state: Mutex::default(),
 			listeners: Mutex::default(),
 			desk: Mutex::default(),
 			abort: Abort::new(),
 			model_calls: watch::Sender::new(0),
+			steers_idle: watch::Sender::new(0),
 		})
 	}
 
@@ -224,21 +277,44 @@ impl SessionTurn {
 
 	/// A message for the running turn: a marker or the learner's words. Codex reads it in the
 	/// turn it runs; otherwise it goes as the session's next native turn, once this one ends.
-	pub fn steer(&self, message: Json) {
+	pub fn steer(self: &Arc<Self>, message: Json) {
 		let mut state = self.state.lock();
-		let session = state.session.clone().filter(|_| self.folds_steers && state.native);
+		let session = state.session.clone().filter(|_| self.folds_steers && state.native && !self.abort.is_aborted());
 		let Some(session) = session else {
 			state.held.push(message);
 			return;
 		};
+		state.steers_in_flight += 1;
+		self.steers_idle.send_replace(state.steers_in_flight);
 		drop(state);
+		// Build the guard before detaching so a task dropped before first poll still decrements.
+		let guard = SteerGuard(self.clone());
 		let input = input_of(std::slice::from_ref(&message), None);
-		self.builder.lock().steer(message);
+		let turn = self.clone();
 		tasks::detach("lesson turn", async move {
-			if let Err(err) = session.steer(&input).await {
-				eprintln!("[lesson turn] a steer did not reach the agent: {err}");
+			let _guard = guard;
+			let outcome = clock::within(STEER_TIMEOUT_MS, async {
+				tokio::select! {
+					biased;
+					() = turn.abort.aborted() => Err("turn aborted before steer completed".to_owned()),
+					res = session.steer(&input) => res,
+				}
+			})
+			.await
+			.unwrap_or_else(|| Err("timed out waiting for the agent to accept a steer".to_owned()));
+			match outcome {
+				Ok(()) => turn.builder.lock().steer(message),
+				Err(err) => {
+					eprintln!("[lesson turn] a steer did not reach the agent: {err}");
+					turn.state.lock().held.push(message);
+				}
 			}
 		});
+	}
+
+	async fn wait_for_steers(&self) {
+		let mut rx = self.steers_idle.subscribe();
+		let _ = rx.wait_for(|count| *count == 0).await;
 	}
 
 	/// Stop: the running tools see the abort, the agent is interrupted, and every permission
@@ -312,9 +388,15 @@ impl SessionTurn {
 			}
 			let end = if self.abort.is_aborted() { End::Interrupted } else { self.native_turn(&opened.session, &opened.input).await };
 			let nothing = !wrote_anything(self.builder.lock().messages());
-			if matches!(end, End::Failed(_)) && opened.knew && nothing && !retried && !self.abort.is_aborted() {
+			if let End::Failed(why) = &end
+				&& is_lost_session_error(why)
+				&& opened.knew
+				&& nothing
+				&& !retried
+				&& !self.abort.is_aborted()
+			{
 				retried = true;
-				eprintln!("[lesson turn] the lesson's session failed ({end:?}); going on in a new one");
+				eprintln!("[lesson turn] the lesson's session failed ({why}); going on in a new one");
 				// Drop the dead resumed session before retrying so a failed fresh open cannot leak it.
 				{
 					let mut state = self.state.lock();
@@ -356,44 +438,97 @@ impl SessionTurn {
 
 	/// One native turn on `session`, to its end.
 	async fn native_turn(self: &Arc<Self>, session: &Arc<Session>, input: &[Part]) -> End {
-		self.state.lock().native = true;
-		let end = match session.send(input).await {
+		match session.send(input).await {
 			Ok(()) => {
-				self.state.lock().received = true;
-				// Stop may have arrived before the runtime had a turn id to interrupt.
-				if self.abort.is_aborted()
-					&& let Err(err) = session.interrupt().await
 				{
-					eprintln!("[lesson turn] the agent could not be stopped: {err}");
+					let mut state = self.state.lock();
+					state.received = true;
+					if !self.abort.is_aborted() {
+						state.native = true;
+					}
 				}
-				self.drain(session).await
+				// Stop may have arrived before the runtime had a turn id to interrupt.
+				if self.abort.is_aborted() {
+					self.state.lock().native = false;
+					if let Err(err) = session.interrupt().await {
+						eprintln!("[lesson turn] the agent could not be stopped: {err}");
+					}
+				}
+				let end = self.drain(session).await;
+				self.state.lock().native = false;
+				self.wait_for_steers().await;
+				end
 			}
 			Err(err) => End::Failed(err),
-		};
-		self.state.lock().native = false;
-		end
+		}
+	}
+
+	/// Waits for the turn's first event, bounded by `first_event_timeout_ms` normally and by
+	/// `POST_ABORT_GRACE_MS` once Stop arrives so a hung startup unwinds promptly.
+	async fn wait_first_event(&self, session: &Session) -> Option<Option<SessionEvent>> {
+		let grace = self.first_event_timeout_ms.min(POST_ABORT_GRACE_MS);
+		if self.abort.is_aborted() {
+			return clock::within(grace, session.next()).await;
+		}
+		let first = clock::within(self.first_event_timeout_ms, async {
+			tokio::select! {
+				biased;
+				event = session.next() => Some(event),
+				() = self.abort.aborted() => None,
+			}
+		})
+		.await;
+		match first {
+			None => None,
+			Some(Some(event)) => Some(event),
+			Some(None) => clock::within(grace, session.next()).await,
+		}
 	}
 
 	async fn drain(self: &Arc<Self>, session: &Arc<Session>) -> End {
 		let (ran_tx, mut ran_rx) = mpsc::unbounded_channel::<Ran>();
 		let mut calls = CallQueue::new();
-		let end = loop {
-			tokio::select! {
-				event = session.next() => match event {
-					None => break End::Failed("the agent stopped".to_owned()),
-					Some(SessionEvent::Ended(end)) => break end,
-					Some(event) => self.take(event, &mut calls),
-				},
-				Some(ran) = ran_rx.recv() => {
-					calls.done();
-					self.ran(ran);
+		let drain_abort = self.abort.child();
+		let end = match self.wait_first_event(session).await {
+			None => {
+				let session = session.clone();
+				tasks::detach("lesson turn", async move {
+					if let Err(err) = session.interrupt().await {
+						eprintln!("[lesson turn] the agent could not be stopped after startup timeout: {err}");
+					}
+				});
+				if self.abort.is_aborted() { End::Interrupted } else { End::Failed("The agent took too long to start responding.".to_owned()) }
+			}
+			Some(None) => End::Failed("the agent stopped".to_owned()),
+			Some(Some(SessionEvent::Ended(end))) => end,
+			Some(Some(first)) => {
+				self.take(first, &mut calls);
+				self.start_calls_with(&mut calls, &ran_tx, &drain_abort);
+				loop {
+					tokio::select! {
+						event = session.next() => match event {
+							None => break End::Failed("the agent stopped".to_owned()),
+							Some(SessionEvent::Ended(end)) => break end,
+							Some(event) => self.take(event, &mut calls),
+						},
+						Some(ran) = ran_rx.recv() => {
+							calls.done();
+							self.ran(ran);
+						}
+					}
+					self.start_calls_with(&mut calls, &ran_tx, &drain_abort);
 				}
 			}
-			self.start_calls(&mut calls, &ran_tx);
 		};
+		// Abort this drain's child signal on abnormal exit so running or queued tool calls stop
+		// instead of hanging drain, without marking the whole turn learner-aborted before retry.
+		if !matches!(end, End::Completed) {
+			drain_abort.abort();
+			self.deny_waiting();
+		}
 		// A call still running or waiting was stopped with the turn; its result is kept.
 		loop {
-			self.start_calls(&mut calls, &ran_tx);
+			self.start_calls_with(&mut calls, &ran_tx, &drain_abort);
 			if calls.running() == 0 {
 				break;
 			}
@@ -405,9 +540,9 @@ impl SessionTurn {
 	}
 
 	/// Starts every waiting call that may run now, each on its own task.
-	fn start_calls(self: &Arc<Self>, calls: &mut CallQueue<Call>, ran: &mpsc::UnboundedSender<Ran>) {
+	fn start_calls_with(self: &Arc<Self>, calls: &mut CallQueue<Call>, ran: &mpsc::UnboundedSender<Ran>, abort: &Abort) {
 		while let Some(Call { block, answer }) = calls.start() {
-			let (host, abort, ran) = (self.host.clone(), self.abort.clone(), ran.clone());
+			let (host, abort, ran) = (self.host.clone(), abort.clone(), ran.clone());
 			tasks::detach("lesson tool", async move {
 				let reply = host.call(&block, &abort).await;
 				let _ = ran.send(Ran { block, reply, answer });

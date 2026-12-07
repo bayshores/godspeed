@@ -42,11 +42,10 @@ impl Pdf {
 	/// Renders `pages` (counted from 1; numbers outside the document are skipped) at `dpi`
 	/// (default 150) on a white background, `ceil(points * dpi / 72)` pixels each way.
 	pub async fn render_pdf_pages(&self, file: &Path, pages: &[i64], dpi: Option<f64>) -> Result<Vec<RenderedPdfPage>, String> {
-		let (file, pages) = (file.to_owned(), pages.to_vec());
+		let pages = pages.to_vec();
 		let scale = dpi.unwrap_or(DEFAULT_DPI) / 72.0;
 		let bitmaps = self
-			.run(move |pdfium, cache| {
-				let doc = cache.open_resolved(pdfium, &file)?;
+			.run_doc_resolved(file, move |doc| {
 				let count = i64::from(page_count(doc));
 				let mut out = Vec::new();
 				for number in pages.into_iter().filter(|n| (1..=count).contains(n)) {
@@ -84,14 +83,12 @@ impl Pdf {
 	/// The `crop` of page `number` as a PNG about `width` pixels wide. With an `ink`, the piece is
 	/// recolored for a theme whose text has that color: its paper is see-through.
 	pub async fn render_page_piece(&self, file: &Path, number: u32, crop: PageCrop, width: u32, ink: Option<[u8; 3]>) -> Result<Vec<u8>, String> {
-		let file = file.to_owned();
 		let sides = [crop.left, crop.top, crop.right, crop.bottom];
 		if !sides.iter().all(|side| (0.0..=1.0).contains(side)) || crop.right <= crop.left || crop.bottom <= crop.top {
 			return Err(format!("Page {number} has no such piece."));
 		}
 		let (mut rgba, pictures) = self
-			.run(move |pdfium, cache| {
-				let doc = cache.open(pdfium, &file)?;
+			.run_doc(file, move |doc| {
 				let page = page(doc, number)?;
 				let (points_w, points_h) = page_size(&page);
 				if points_w < 1.0 || points_h < 1.0 {

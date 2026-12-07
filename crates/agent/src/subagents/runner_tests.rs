@@ -307,3 +307,61 @@ async fn a_failed_finish_save_does_not_deliver() {
 	std::fs::set_permissions(&jobs_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
 	assert!(host.delivered.lock().is_empty(), "never deliver a result that failed to save");
 }
+
+struct PanickingHost {
+	inner: Arc<Host>,
+	job_id: String,
+}
+
+impl JobHost for PanickingHost {
+	fn job_store(&self) -> &JobStore {
+		self.inner.job_store()
+	}
+	fn chat_store(&self) -> &ChatStore {
+		self.inner.chat_store()
+	}
+	fn job_agent(&self) -> Arc<dyn JobAgent> {
+		assert!(is_job_live(self.inner.job_aborts(), &self.job_id), "abort handle must be registered while the job runs");
+		panic!("simulated job panic");
+	}
+	fn approve(&self, chat_id: &str) -> Approve {
+		self.inner.approve(chat_id)
+	}
+	fn pdf(&self) -> &Pdf {
+		self.inner.pdf()
+	}
+	fn job_aborts(&self) -> &JobAborts {
+		self.inner.job_aborts()
+	}
+	fn tmp_dir(&self) -> &Path {
+		self.inner.tmp_dir()
+	}
+	fn headless(&self) -> Arc<dyn HeadlessApi> {
+		self.inner.headless()
+	}
+	fn search_key(&self) -> Option<String> {
+		self.inner.search_key()
+	}
+	fn deliver(&self, steer: Json) -> BoxFuture<'static, Result<(), String>> {
+		self.inner.deliver(steer)
+	}
+	fn kept_pages(&self, path: &Path) -> BoxFuture<'static, Option<KeptPages>> {
+		self.inner.kept_pages(path)
+	}
+	fn keep_page(&self, file: &KeptPages, page: u32, markdown: &str) -> Result<(), String> {
+		self.inner.keep_page(file, page, markdown)
+	}
+	fn job_activity(&self, job_id: &str, line: &str) {
+		self.inner.job_activity(job_id, line);
+	}
+}
+
+#[tokio::test]
+async fn a_panicking_job_unregisters_its_abort_handle() {
+	let host = setup("panic-abort", Vec::new(), no_demo());
+	let id = job(&host, "demo", Some(json!({ "title": "Boom", "brief": "x" })));
+	let panicking = Arc::new(PanickingHost { inner: host.clone(), job_id: id.clone() });
+	let task = gs_base::tasks::spawn("test", create_job_runner(panicking).run_job(id.clone(), None));
+	assert!(task.await.unwrap_err().is_panic());
+	assert!(!is_job_live(&host.aborts, &id), "Drop guard must clear job_aborts even when the job panics");
+}

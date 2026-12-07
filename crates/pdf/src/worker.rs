@@ -15,23 +15,28 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use gs_base::config::resolve;
+use gs_base::{clock, fsx, tasks};
 use pdfium_render::prelude::{PdfDocument, Pdfium};
 use tokio::sync::oneshot;
 
-use crate::open::{open as open_fresh, open_resolved as open_resolved_fresh};
+use crate::open::{parse, read_bytes, read_bytes_resolved};
 
 const STOPPED: &str = "The PDF reader stopped";
+/// How long reading a PDF off disk may take before failing cleanly (for example on a stalled cloud drive).
+const READ_TIMEOUT_MS: i64 = 30_000;
+const READ_TIMED_OUT: &str = "Timed out reading this PDF file. If it is stored in cloud storage, download it first, then try again.";
 /// Recently opened PDFs kept on the pdfium thread so scrolling/multi-page reads avoid re-reading
 /// and re-parsing the entire file on every page.
 const DOC_CACHE_LIMIT: usize = 2;
 /// Drop cached documents after this much idle time so memory is reclaimed.
 const DOC_IDLE: Duration = Duration::from_secs(30);
 
+type FileStamp = (Option<SystemTime>, u64);
 type Job = Box<dyn FnOnce(Result<(&'static Pdfium, &mut DocCache), String>) + Send>;
 
 struct CachedDoc<D> {
 	key: PathBuf,
-	stamp: (Option<SystemTime>, u64),
+	stamp: Option<FileStamp>,
 	doc: D,
 }
 
@@ -46,36 +51,34 @@ impl<D> Default for DocCache<D> {
 	}
 }
 
-impl DocCache<PdfDocument<'static>> {
-	pub(crate) fn open<'a>(&'a mut self, pdfium: &'static Pdfium, file: &Path) -> Result<&'a PdfDocument<'static>, String> {
-		self.get_or_open(file, || open_fresh(pdfium, file))
-	}
-
-	pub(crate) fn open_resolved<'a>(&'a mut self, pdfium: &'static Pdfium, file: &Path) -> Result<&'a PdfDocument<'static>, String> {
-		self.get_or_open(file, || open_resolved_fresh(pdfium, file))
-	}
-}
-
 impl<D> DocCache<D> {
-	fn get_or_open(&mut self, file: &Path, load: impl FnOnce() -> Result<D, String>) -> Result<&D, String> {
-		let key = resolve(file);
-		let stamp = file_stamp(&key);
+	fn get(&mut self, key: &Path, stamp: FileStamp) -> Option<&D> {
+		let pos = self.entries.iter().position(|e| e.key == key && e.stamp == Some(stamp))?;
+		let entry = self.entries.remove(pos);
+		self.entries.push(entry);
+		self.entries.last().map(|e| &e.doc)
+	}
+
+	fn put(&mut self, key: PathBuf, stamp: Option<FileStamp>, load: impl FnOnce() -> Result<D, String>) -> Result<&D, String> {
 		if let Some(stamp) = stamp
-			&& let Some(pos) = self.entries.iter().position(|e| e.key == key && e.stamp == stamp)
+			&& let Some(pos) = self.entries.iter().position(|e| e.key == key && e.stamp == Some(stamp))
 		{
 			let entry = self.entries.remove(pos);
 			self.entries.push(entry);
-		} else {
-			// Remove any stale entry for this path before loading fresh (or returning an error).
-			self.entries.retain(|e| e.key != key);
-			let doc = load()?;
-			let stamp = stamp.or_else(|| file_stamp(&key)).unwrap_or((None, 0));
-			if self.entries.len() >= DOC_CACHE_LIMIT {
-				self.entries.remove(0);
-			}
-			self.entries.push(CachedDoc { key, stamp, doc });
+			return self.entries.last().map(|e| &e.doc).ok_or_else(|| STOPPED.to_owned());
 		}
+		// Remove any stale entry for this path before parsing fresh (or returning an error).
+		self.entries.retain(|e| e.key != key);
+		let doc = load()?;
+		if self.entries.len() >= DOC_CACHE_LIMIT {
+			self.entries.remove(0);
+		}
+		self.entries.push(CachedDoc { key, stamp, doc });
 		self.entries.last().map(|e| &e.doc).ok_or_else(|| STOPPED.to_owned())
+	}
+
+	fn remove(&mut self, key: &Path) {
+		self.entries.retain(|e| e.key != key);
 	}
 
 	fn clear(&mut self) {
@@ -83,9 +86,41 @@ impl<D> DocCache<D> {
 	}
 }
 
-fn file_stamp(path: &Path) -> Option<(Option<SystemTime>, u64)> {
+fn file_stamp(path: &Path) -> Option<FileStamp> {
 	let meta = std::fs::metadata(path).ok()?;
 	meta.is_file().then(|| (meta.modified().ok(), meta.len()))
+}
+
+enum CacheAttempt<T, W> {
+	Hit(Result<T, String>),
+	Miss(W),
+}
+
+async fn stat_off_thread(path: PathBuf, timeout_ms: i64) -> Result<Option<FileStamp>, String> {
+	let task = tasks::spawn_blocking("pdf-stat", move || {
+		if fsx::is_dataless_file(&path) {
+			return Err(fsx::DATALESS_FILE_ERROR.to_owned());
+		}
+		Ok(file_stamp(&path))
+	});
+	match clock::within(timeout_ms, task).await {
+		Some(Ok(result)) => result,
+		Some(Err(err)) => Err(format!("The PDF file could not be checked: {err}")),
+		None => Err(READ_TIMED_OUT.to_owned()),
+	}
+}
+
+async fn read_off_thread(file: PathBuf, key: PathBuf, resolved_errors: bool, timeout_ms: i64) -> Result<(Vec<u8>, Option<FileStamp>), String> {
+	let task = tasks::spawn_blocking("pdf-read", move || {
+		let stamp = file_stamp(&key);
+		let bytes = if resolved_errors { read_bytes_resolved(&file)? } else { read_bytes(&file)? };
+		Ok((bytes, stamp))
+	});
+	match clock::within(timeout_ms, task).await {
+		Some(Ok(result)) => result,
+		Some(Err(err)) => Err(format!("The PDF file could not be read: {err}")),
+		None => Err(READ_TIMED_OUT.to_owned()),
+	}
 }
 
 /// The handle to the pdfium thread (cheap to clone).
@@ -121,8 +156,65 @@ impl Pdf {
 		named.map_or_else(|| Pdf::new(resources), |file| Pdf { library: PathBuf::from(file).into() })
 	}
 
+	/// Runs `work` on the parsed document for `file`. Reads disk bytes off the pdfium thread so
+	/// one stalled cloud file can never freeze other PDF operations in the app.
+	pub(crate) async fn run_doc<T: Send + 'static>(&self, file: &Path, work: impl FnOnce(&PdfDocument<'static>) -> Result<T, String> + Send + 'static) -> Result<T, String> {
+		self.run_doc_within(file, false, READ_TIMEOUT_MS, work).await
+	}
+
+	/// Like `run_doc`, using resolved-path error wording for page rendering.
+	pub(crate) async fn run_doc_resolved<T: Send + 'static>(&self, file: &Path, work: impl FnOnce(&PdfDocument<'static>) -> Result<T, String> + Send + 'static) -> Result<T, String> {
+		self.run_doc_within(file, true, READ_TIMEOUT_MS, work).await
+	}
+
+	async fn run_doc_within<T: Send + 'static>(
+		&self,
+		file: &Path,
+		resolved_errors: bool,
+		timeout_ms: i64,
+		work: impl FnOnce(&PdfDocument<'static>) -> Result<T, String> + Send + 'static,
+	) -> Result<T, String> {
+		let key = resolve(file);
+		let stamp = stat_off_thread(key.clone(), timeout_ms).await?;
+		let work = match stamp {
+			Some(stamp) => {
+				let key_hit = key.clone();
+				match self
+					.run(move |_pdfium, cache| {
+						Ok(match cache.get(&key_hit, stamp) {
+							Some(doc) => CacheAttempt::Hit(work(doc)),
+							None => {
+								cache.remove(&key_hit);
+								CacheAttempt::Miss(work)
+							}
+						})
+					})
+					.await?
+				{
+					CacheAttempt::Hit(result) => return result,
+					CacheAttempt::Miss(work) => work,
+				}
+			}
+			None => {
+				let key_miss = key.clone();
+				self.run(move |_pdfium, cache| {
+					cache.remove(&key_miss);
+					Ok(())
+				})
+				.await?;
+				work
+			}
+		};
+		let (bytes, fresh_stamp) = read_off_thread(file.to_path_buf(), key.clone(), resolved_errors, timeout_ms).await?;
+		self.run(move |pdfium, cache| {
+			let doc = cache.put(key, fresh_stamp, || parse(pdfium, bytes))?;
+			work(doc)
+		})
+		.await
+	}
+
 	/// Runs `work` on the pdfium thread and waits for its answer.
-	pub(crate) async fn run<T: Send + 'static>(&self, work: impl FnOnce(&'static Pdfium, &mut DocCache) -> Result<T, String> + Send + 'static) -> Result<T, String> {
+	async fn run<T: Send + 'static>(&self, work: impl FnOnce(&'static Pdfium, &mut DocCache) -> Result<T, String> + Send + 'static) -> Result<T, String> {
 		let (reply, answer) = oneshot::channel();
 		let job: Job = Box::new(move |ready| {
 			let _ = reply.send(ready.and_then(|(pdfium, cache)| work(pdfium, cache)));
@@ -221,8 +313,15 @@ mod tests {
 		let mut cache: DocCache<usize> = DocCache::default();
 		let mut loads = 0usize;
 		let mut open = |cache: &mut DocCache<usize>, path: &Path| {
+			let key = resolve(path);
+			let stamp = file_stamp(&key);
+			if let Some(stamp) = stamp
+				&& let Some(hit) = cache.get(&key, stamp)
+			{
+				return *hit;
+			}
 			*cache
-				.get_or_open(path, || {
+				.put(key, stamp, || {
 					loads += 1;
 					Ok(loads)
 				})
@@ -241,6 +340,47 @@ mod tests {
 		assert_eq!(open(&mut cache, &b), 5);
 		cache.clear();
 		assert_eq!(open(&mut cache, &b), 6);
+		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	#[cfg(unix)]
+	#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+	async fn a_stalled_pdf_read_times_out_off_the_pdfium_thread_without_blocking_other_pdfs() {
+		let root = std::env::temp_dir().join(format!("gs-pdf-fifo-{}", gs_base::ids::uuid()));
+		std::fs::create_dir_all(&root).unwrap();
+		let fifo = root.join("stalled.pdf");
+		let status = std::process::Command::new("mkfifo").arg(&fifo).status().unwrap();
+		assert!(status.success(), "mkfifo failed");
+
+		// Reading the FIFO with no writer blocks inside open(), simulating a hung cloud file.
+		let err = read_off_thread(fifo.clone(), resolve(&fifo), false, 80).await.unwrap_err();
+		assert_eq!(err, READ_TIMED_OUT);
+		// Unblock the detached blocking reader so no OS thread stays parked after the test.
+		let unblock = fifo.clone();
+		let writer = std::thread::spawn(move || {
+			let _ = std::fs::OpenOptions::new().write(true).open(&unblock);
+		});
+		writer.join().unwrap();
+
+		// Reuse test_support::shared_pdf so CI never silently skips if pdfium is missing.
+		if let Some(pdf) = crate::test_support::shared_pdf() {
+			let good = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/two-lines.pdf");
+			// Warm up pdfium once before the concurrent timing window so cold library load cannot race it.
+			pdf.pdf_probe(&good).await.unwrap();
+			let stalled = tasks::spawn("test-stalled", {
+				let (pdf, fifo) = (pdf.clone(), fifo.clone());
+				async move { pdf.run_doc_within(&fifo, false, 1_000, |_| Ok(())).await }
+			});
+			clock::sleep(40).await;
+			// Must succeed immediately even while `stalled` is blocked reading the FIFO.
+			clock::within(500, pdf.pdf_probe(&good)).await.expect("pdfium thread must not be blocked by a stalled read").unwrap();
+			assert_eq!(stalled.await.unwrap().unwrap_err(), READ_TIMED_OUT);
+			let unblock = fifo.clone();
+			let writer = std::thread::spawn(move || {
+				let _ = std::fs::OpenOptions::new().write(true).open(&unblock);
+			});
+			writer.join().unwrap();
+		}
 		let _ = std::fs::remove_dir_all(&root);
 	}
 }

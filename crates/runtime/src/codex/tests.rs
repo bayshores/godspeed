@@ -413,3 +413,98 @@ async fn hung_codex_handshake_and_open_time_out_without_wedging_runtime() {
 	assert_eq!(opened.err(), Some("Codex took too long to open a session".into()));
 	assert_eq!(conn.pending_counts(), (0, 0, 0));
 }
+
+#[tokio::test]
+async fn context_compaction_item_and_thread_compacted_both_emit_compacted() {
+	let (runtime, mut peers) = runtime(FolderAgent::Codex);
+	let (session, mut peer, _) = open(&runtime, &mut peers, None).await;
+	send(&session, &mut peer, "turn_c").await;
+	peer.send(&note("turn/started", json!({ "threadId": "thr_1", "turn": { "id": "turn_c", "items": [], "status": "inProgress", "error": null } }))).await;
+	// Started compaction item emits nothing yet; completed compaction item emits Compacted.
+	peer.send(&note("item/started", json!({ "threadId": "thr_1", "turnId": "turn_c", "item": { "type": "contextCompaction", "id": "cmp_1" } }))).await;
+	peer.send(&note("item/completed", json!({ "threadId": "thr_1", "turnId": "turn_c", "item": { "type": "contextCompaction", "id": "cmp_1" } }))).await;
+	// Legacy thread/compacted notification continues to emit Compacted too.
+	peer.send(&note("thread/compacted", json!({ "threadId": "thr_1" }))).await;
+	peer.send(&note("turn/completed", json!({ "threadId": "thr_1", "turn": { "id": "turn_c", "items": [], "status": "completed", "error": null } }))).await;
+	assert_eq!(seen_until_end(&session).await, [Seen::Started, Seen::Compacted, Seen::Compacted, Seen::Ended(End::Completed)]);
+}
+
+#[tokio::test]
+async fn end_after_matches_by_call_id_before_falling_back_to_tool_name() {
+	let (runtime, mut peers) = runtime(FolderAgent::Codex);
+	let (session, mut peer, _) = open(&runtime, &mut peers, None).await;
+	send(&session, &mut peer, "turn_q").await;
+	peer.send(&note("turn/started", json!({ "threadId": "thr_1", "turn": { "id": "turn_q", "items": [], "status": "inProgress", "error": null } }))).await;
+	let call = |id: &str, call: &str| json!({ "id": id, "method": "item/tool/call", "params": { "threadId": "thr_1", "turnId": "turn_q", "callId": call, "namespace": null, "tool": "quiz", "arguments": {} } });
+	let completed = |call: &str| note("item/completed", json!({ "threadId": "thr_1", "turnId": "turn_q", "completedAtMs": 0, "item": { "type": "dynamicToolCall", "id": call, "namespace": null, "tool": "quiz", "arguments": {}, "status": "completed", "contentItems": null, "success": true, "durationMs": 1 } }));
+
+	assert!(matches!(next(&session).await, crate::event::SessionEvent::TurnStarted));
+	// First quiz fails validation (`ends_turn: false`), second quiz succeeds (`ends_turn: true`).
+	peer.send(&call("r1", "call_1")).await;
+	let crate::event::SessionEvent::ToolCall { reply: r1, .. } = next(&session).await else { panic!("no tool call 1") };
+	peer.send(&call("r2", "call_2")).await;
+	let crate::event::SessionEvent::ToolCall { reply: r2, .. } = next(&session).await else { panic!("no tool call 2") };
+	r1.send(ToolReply { content: vec![Part::Text("bad args".into())], is_error: true, ends_turn: false }).unwrap();
+	let _ = peer.recv().await;
+	r2.send(ToolReply { content: vec![Part::Text("Shown.".into())], is_error: false, ends_turn: true }).unwrap();
+	let _ = peer.recv().await;
+
+	// Completing call_1 must NOT match call_2 by tool name "quiz" and interrupt early.
+	peer.send(&completed("call_1")).await;
+	assert!(peer.quiet(150).await, "earlier same-named tool call must not trigger turn/interrupt");
+	// Completing call_2 matches by id and interrupts.
+	peer.send(&completed("call_2")).await;
+	assert_eq!(peer.answer("turn/interrupt", json!({})).await, json!({ "threadId": "thr_1", "turnId": "turn_q" }));
+	peer.send(&note("turn/completed", json!({ "threadId": "thr_1", "turn": { "id": "turn_q", "items": [], "status": "interrupted", "error": null } }))).await;
+	assert_eq!(seen_until_end(&session).await, [Seen::Ended(End::Completed)]);
+
+	// Empty call id falls back to matching by tool name.
+	send(&session, &mut peer, "turn_q2").await;
+	peer.send(&note("turn/started", json!({ "threadId": "thr_1", "turn": { "id": "turn_q2", "items": [], "status": "inProgress", "error": null } }))).await;
+	assert!(matches!(next(&session).await, crate::event::SessionEvent::TurnStarted));
+	peer.send(&json!({ "id": "r3", "method": "item/tool/call", "params": { "threadId": "thr_1", "turnId": "turn_q2", "callId": "call_3", "namespace": null, "tool": "quiz", "arguments": {} } })).await;
+	let crate::event::SessionEvent::ToolCall { reply: r3, .. } = next(&session).await else { panic!("no tool call 3") };
+	r3.send(ToolReply { content: vec![Part::Text("Shown.".into())], is_error: false, ends_turn: true }).unwrap();
+	let _ = peer.recv().await;
+	peer.send(&note("item/completed", json!({ "threadId": "thr_1", "turnId": "turn_q2", "completedAtMs": 0, "item": { "type": "dynamicToolCall", "id": "", "namespace": null, "tool": "quiz", "arguments": {}, "status": "completed", "contentItems": null, "success": true, "durationMs": 1 } }))).await;
+	assert_eq!(peer.answer("turn/interrupt", json!({})).await, json!({ "threadId": "thr_1", "turnId": "turn_q2" }));
+	peer.send(&note("turn/completed", json!({ "threadId": "thr_1", "turn": { "id": "turn_q2", "items": [], "status": "interrupted", "error": null } }))).await;
+	assert_eq!(seen_until_end(&session).await, [Seen::Ended(End::Completed)]);
+
+	// Empty callId on item/tool/call also falls back to matching by tool name when item/completed carries an id.
+	send(&session, &mut peer, "turn_q3").await;
+	peer.send(&note("turn/started", json!({ "threadId": "thr_1", "turn": { "id": "turn_q3", "items": [], "status": "inProgress", "error": null } }))).await;
+	assert!(matches!(next(&session).await, crate::event::SessionEvent::TurnStarted));
+	peer.send(&json!({ "id": "r4", "method": "item/tool/call", "params": { "threadId": "thr_1", "turnId": "turn_q3", "callId": "", "namespace": null, "tool": "quiz", "arguments": {} } })).await;
+	let crate::event::SessionEvent::ToolCall { reply: r4, .. } = next(&session).await else { panic!("no tool call 4") };
+	r4.send(ToolReply { content: vec![Part::Text("Shown.".into())], is_error: false, ends_turn: true }).unwrap();
+	let _ = peer.recv().await;
+	peer.send(&note("item/completed", json!({ "threadId": "thr_1", "turnId": "turn_q3", "completedAtMs": 0, "item": { "type": "dynamicToolCall", "id": "gen_4", "namespace": null, "tool": "quiz", "arguments": {}, "status": "completed", "contentItems": null, "success": true, "durationMs": 1 } }))).await;
+	assert_eq!(peer.answer("turn/interrupt", json!({})).await, json!({ "threadId": "thr_1", "turnId": "turn_q3" }));
+	peer.send(&note("turn/completed", json!({ "threadId": "thr_1", "turn": { "id": "turn_q3", "items": [], "status": "interrupted", "error": null } }))).await;
+	assert_eq!(seen_until_end(&session).await, [Seen::Ended(End::Completed)]);
+}
+
+#[tokio::test]
+async fn pending_model_and_effort_survive_a_failed_turn_start() {
+	let (runtime, mut peers) = runtime(FolderAgent::Codex);
+	let (session, mut peer, _) = open(&runtime, &mut peers, None).await;
+	session.set_model("gpt-6").unwrap();
+	session.set_effort(Some("high")).unwrap();
+
+	let input = [Part::Text("try 1".into())];
+	let (first, req) = tokio::join!(session.send(&input), async {
+		let req = peer.recv().await;
+		assert_eq!(req["method"].as_str(), Some("turn/start"));
+		peer.send(&json!({ "id": req["id"], "error": { "code": -32000, "message": "temporary failure" } })).await;
+		req["params"].clone()
+	});
+	assert!(first.is_err());
+	assert_eq!((&req["model"], &req["effort"]), (&json!("gpt-6"), &json!("high")));
+
+	// Retrying send still carries the pending model and effort, and clears them once accepted.
+	let retry = send(&session, &mut peer, "turn_ok").await;
+	assert_eq!((&retry["model"], &retry["effort"]), (&json!("gpt-6"), &json!("high")));
+	let after = send(&session, &mut peer, "turn_next").await;
+	assert!(after["model"].is_null() && after["effort"].is_null());
+}

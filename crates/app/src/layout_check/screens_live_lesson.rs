@@ -133,10 +133,9 @@ pub(super) fn live_lesson_turn_stream_approvals_stop_and_exit_work_end_to_end() 
 		],
 		// Turn 3: holds silently so mid-turn steer and Stop can be exercised live.
 		vec![FakeStep::Silence],
-		// Turn 4: fails on both the resumed session and the automatic fresh-session retry, then
-		// Turn 6 recovers when the learner clicks Try again.
+		// Turn 4: fails with a transient error (no fresh-session retry), then Turn 5 recovers when
+		// the learner clicks Try again.
 		vec![FakeStep::Fail("Temporary teacher disconnect.".to_owned())],
-		vec![FakeStep::Fail("Still offline.".to_owned())],
 		vec![FakeStep::Text("Back online and ready to continue.".to_owned())],
 		// Turns for deadline_lesson and files_lesson checks at the end.
 		vec![FakeStep::Text("Let's prepare for Midterm 1.".to_owned())],

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gs_base::re::{self, Re};
 use gs_base::regexp::new_regexp;
-use gs_base::{clock, text};
+use gs_base::{clock, fsx, text};
 use gs_engine::turn::abort::Abort;
 use gs_engine::turn::tool::Tool;
 use gs_json::Json;
@@ -121,6 +121,9 @@ fn grep(req: &Request, lookup: Option<&SpaceFileLookup>, abort: &Abort) -> Resul
 		}
 		// A file the model named gets a reason, not a false "No matches found" (the silent
 		// skips below are for walks).
+		if fsx::is_dataless_file(&req.path) {
+			return Err(fsx::DATALESS_FILE_ERROR.to_owned());
+		}
 		if meta.len() > MAX_FILE_BYTES {
 			return Ok(Json::Str(format!("File is {}, over the {} grep limit. Use read with offset/limit instead.", format_size(meta.len()), format_size(MAX_FILE_BYTES))));
 		}
@@ -131,7 +134,7 @@ fn grep(req: &Request, lookup: Option<&SpaceFileLookup>, abort: &Abort) -> Resul
 		targets.push(Target { name, full: req.path.to_string_lossy().into_owned() });
 	}
 
-	let mut scan = Scan { req, regex: &regex, out: Vec::new(), out_chars: 0, output_capped: false, match_count: 0, limit_reached: false, lines_truncated: false };
+	let mut scan = Scan { req, regex: &regex, out: Vec::new(), out_chars: 0, output_capped: false, match_count: 0, limit_reached: false, lines_truncated: false, skipped_dataless: 0 };
 	// The walk's deadline only bounds collecting; reading every collected file could run for
 	// minutes, so the scan has the same budget, checked per file.
 	let scan_deadline = clock::now_ms() + WALK_TIMEOUT_MS;
@@ -167,11 +170,17 @@ struct Scan<'a> {
 	match_count: usize,
 	limit_reached: bool,
 	lines_truncated: bool,
+	skipped_dataless: usize,
 }
 
 impl Scan<'_> {
 	fn file(&mut self, target: &Target) {
-		let Some(content) = read_searchable(Path::new(&target.full)) else { return };
+		let path = Path::new(&target.full);
+		if fsx::is_dataless_file(path) {
+			self.skipped_dataless += 1;
+			return;
+		}
+		let Some(content) = read_searchable(path) else { return };
 		let limit = fs_body_limit();
 		let lines: Vec<&str> = content.split('\n').collect();
 		for (i, line) in lines.iter().enumerate() {
@@ -209,7 +218,18 @@ impl Scan<'_> {
 			return if self.out.is_empty() { "Search aborted before any results.".to_owned() } else { format!("{}\n\n[search aborted \u{2014} partial results]", self.out.join("\n")) };
 		}
 		if self.out.is_empty() {
-			return if timed_out { timeout_notice(&self.req.path, unreached_dirs, false) } else { "No matches found".to_owned() };
+			if timed_out {
+				let notice = timeout_notice(&self.req.path, unreached_dirs, false);
+				return if self.skipped_dataless > 0 {
+					format!("{notice} ({}.)", dataless_note(self.skipped_dataless))
+				} else {
+					notice
+				};
+			}
+			if self.skipped_dataless > 0 {
+				return format!("No matches found ({}).", dataless_note(self.skipped_dataless));
+			}
+			return "No matches found".to_owned();
 		}
 		let limit_notice = format!("{} limit reached", output_limit());
 		let mut notices = Vec::new();
@@ -225,7 +245,18 @@ impl Scan<'_> {
 		if timed_out {
 			notices.push(timeout_notice(&self.req.path, unreached_dirs, true));
 		}
+		if self.skipped_dataless > 0 {
+			notices.push(dataless_note(self.skipped_dataless));
+		}
 		join_with_notices(self.out, notices, &limit_notice)
+	}
+}
+
+fn dataless_note(count: usize) -> String {
+	if count == 1 {
+		"1 online-only file skipped because it is not downloaded on this Mac yet".to_owned()
+	} else {
+		format!("{count} online-only files skipped because they are not downloaded on this Mac yet")
 	}
 }
 
@@ -238,4 +269,35 @@ fn read_searchable(file: &Path) -> Option<String> {
 	}
 	let content = text::from_utf8_lossy(&std::fs::read(file).ok()?);
 	Some(content.replace("\r\n", "\n").replace('\r', "\n"))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn skipped_online_only_files_are_reported_in_grep_notices() {
+		let req = Request { given: String::new(), path: std::path::PathBuf::from("/tmp/notes"), pattern: "x".to_owned(), glob: None, ignore_case: false, literal: true, context: 0, limit: DEFAULT_LIMIT };
+		let regex = Re::new("x", "");
+		let make = |out: Vec<String>, skipped_dataless: usize| Scan {
+			req: &req,
+			regex: &regex,
+			match_count: out.len(),
+			out,
+			out_chars: 0,
+			output_capped: false,
+			limit_reached: false,
+			lines_truncated: false,
+			skipped_dataless,
+		};
+		assert_eq!(make(Vec::new(), 1).finish(false, false, &[]), "No matches found (1 online-only file skipped because it is not downloaded on this Mac yet).");
+		let timed_out = make(Vec::new(), 1).finish(false, true, &[]);
+		assert!(timed_out.contains("Search timed out after 10s"), "{timed_out}");
+		assert!(timed_out.ends_with("(1 online-only file skipped because it is not downloaded on this Mac yet.)"), "{timed_out}");
+		assert_eq!(make(Vec::new(), 2).finish(false, false, &[]), "No matches found (2 online-only files skipped because they are not downloaded on this Mac yet).");
+		assert_eq!(
+			make(vec!["a.txt:1: x".to_owned()], 2).finish(false, false, &[]),
+			"a.txt:1: x\n\n[2 online-only files skipped because they are not downloaded on this Mac yet]"
+		);
+	}
 }

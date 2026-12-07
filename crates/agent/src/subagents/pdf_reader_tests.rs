@@ -26,9 +26,22 @@ fn sends(agent: &FakeAgent) -> Vec<String> {
 	agent.sent().iter().filter(|m| m["type"].as_str() == Some("send")).map(|m| m["content"][0]["text"].str_or_empty().to_owned()).collect()
 }
 
-/// pdf/tests/fixtures/lines.pdf: synthetic pages of numbered lines.
+/// pdf/tests/fixtures/lines.pdf: synthetic pages of numbered lines. Copies outside protected
+/// worktree folders (such as `~/.gemini` or `~/.claude`) so the reader's own path guard allows it.
 fn lines_pdf() -> String {
-	Path::new(env!("CARGO_MANIFEST_DIR")).join("../pdf/tests/fixtures/lines.pdf").to_string_lossy().into_owned()
+	static PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+	PATH.get_or_init(|| {
+		let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../pdf/tests/fixtures/lines.pdf");
+		let raw = source.to_string_lossy().into_owned();
+		if Protected::current().refuse(&raw, &source).is_ok() {
+			return raw;
+		}
+		let copy = std::env::temp_dir().join(format!("gs-pdf-lines-{}", std::process::id())).join("lines.pdf");
+		let bytes = std::fs::read(&source).unwrap();
+		gs_base::fsx::write_atomic(&copy, &bytes, None).unwrap();
+		copy.to_string_lossy().into_owned()
+	})
+	.clone()
 }
 
 /// A folder of its own under the system temp folder, removed on drop.
@@ -406,4 +419,66 @@ async fn pdf_reader_disallows_builtin_shell_and_file_tools() {
 	let open = agent.sent().into_iter().find(|m| m["type"].as_str() == Some("open")).expect("open message");
 	assert_eq!(open["builtinTools"], json!([]), "pdf_reader allows no built-in shell or file tools");
 	assert!(open.get("disallowedTools").is_none(), "block-list is replaced by builtinTools allow-list");
+}
+
+struct HangingHeadless;
+
+impl HeadlessApi for HangingHeadless {
+	fn unavailable_reason(&self) -> Option<String> {
+		None
+	}
+
+	fn run_demo<'a>(&'a self, _html: &'a str, _probe: Option<&'a str>) -> BoxFuture<'a, Result<crate::subagents::headless::DemoRunResult, String>> {
+		Box::pin(std::future::pending())
+	}
+
+	fn render_svg<'a>(&'a self, _svg: &'a str) -> BoxFuture<'a, Result<Vec<u8>, String>> {
+		Box::pin(std::future::pending())
+	}
+
+	fn render_pdf_pages<'a>(&'a self, _pdf_path: &'a Path, _pages: &'a [i64], _dpi: Option<f64>) -> BoxFuture<'a, Result<Vec<gs_pdf::RenderedPdfPage>, String>> {
+		Box::pin(std::future::pending())
+	}
+}
+
+#[tokio::test]
+async fn pdf_tool_respects_abort_via_server_execute_and_probe_guard_bounds_hangs() {
+	let reader = Arc::new(Reader {
+		pdf: Pdf::new(Path::new("/nonexistent")),
+		path: PathBuf::from("/nonexistent/paper.pdf"),
+		headless: Arc::new(HangingHeadless),
+		on_activity: None,
+		keep: None,
+		calls: AtomicUsize::new(0),
+		read: Mutex::new(Reading::default()),
+	});
+	let render = pdf_tools(&reader, false).into_iter().find(|t| t.name() == "pdf_render").unwrap();
+	let abort = Abort::new();
+	let killer = abort.clone();
+	tasks::spawn("test-abort", async move {
+		clock::sleep(30).await;
+		killer.abort();
+	});
+	let err = clock::within(2_000, render.execute(json!({ "pages": "1" }), ToolContext { tool_call_id: "c1".to_owned(), abort }))
+		.await
+		.expect("PdfTool::execute must unwind through server_execute on abort")
+		.unwrap_err();
+	assert_eq!(err, "Operation aborted");
+
+	// Upfront readability probe times out cleanly instead of hanging forever.
+	let timed_out = guard_probe(50, None, std::future::pending()).await.unwrap_err();
+	assert_eq!(timed_out, PROBE_TIMED_OUT);
+
+	// Upfront readability probe also stops immediately on job abort.
+	let probe_abort = Abort::new();
+	let killer = probe_abort.clone();
+	tasks::spawn("test-probe-abort", async move {
+		clock::sleep(20).await;
+		killer.abort();
+	});
+	let aborted = clock::within(1_000, guard_probe(5_000, Some(&probe_abort), std::future::pending()))
+		.await
+		.expect("guard_probe must stop on abort")
+		.unwrap_err();
+	assert_eq!(aborted, "Operation aborted");
 }

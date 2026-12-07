@@ -224,6 +224,8 @@ pub(crate) enum Item {
 	ToolCall { id: String, tool: String },
 	/// One of Codex's own tools; the item itself is passed on.
 	Own { id: String, kind: String, item: Json },
+	/// Codex compacted the thread's context window.
+	Compaction,
 	/// The learner's own message, reasoning, plans and the like.
 	Other,
 }
@@ -236,6 +238,7 @@ fn item(item: &Json) -> Item {
 	match item["type"].as_str() {
 		Some("agentMessage") => Item::Message { text: item["text"].str_or_empty().to_owned() },
 		Some("dynamicToolCall") => Item::ToolCall { id, tool: item["tool"].str_or_empty().to_owned() },
+		Some("contextCompaction") => Item::Compaction,
 		Some(kind) if OWN_ITEMS.contains(&kind) => Item::Own { id, kind: kind.to_owned(), item: item.clone() },
 		_ => Item::Other,
 	}
@@ -480,5 +483,14 @@ mod tests {
 			}),
 		);
 		assert_eq!(parsed, Note::Usage { thread: "thr_1".into(), usage: Usage { input: 40_000, cached: 25_000, written: 14_500, output: 120 } });
+	}
+
+	#[test]
+	fn context_compaction_item_and_deprecated_thread_compacted_both_parse() {
+		let started = note("item/started", &json!({ "threadId": "t", "turnId": "u", "item": { "type": "contextCompaction", "id": "cmp_1" } }));
+		assert_eq!(started, Note::Item { thread: "t".into(), turn: "u".into(), item: Item::Compaction, done: false });
+		let completed = note("item/completed", &json!({ "threadId": "t", "turnId": "u", "item": { "type": "contextCompaction", "id": "cmp_1" } }));
+		assert_eq!(completed, Note::Item { thread: "t".into(), turn: "u".into(), item: Item::Compaction, done: true });
+		assert_eq!(note("thread/compacted", &json!({ "threadId": "t" })), Note::Compacted { thread: "t".into() });
 	}
 }

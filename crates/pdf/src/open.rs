@@ -4,31 +4,36 @@ use std::io;
 use std::path::Path;
 
 use gs_base::config::resolve;
-use gs_base::fsx::node_error_message;
+use gs_base::fsx::{DATALESS_FILE_ERROR, is_dataless_file, node_error_message};
 use pdfium_render::prelude::{PdfDocument, PdfPage, PdfPageRenderRotation, PdfPoints, Pdfium, PdfiumError, PdfiumInternalError};
 
 pub(crate) const INVALID: &str = "Invalid PDF structure.";
 
-/// pdf-ops.ts reads with `fs.promises.readFile`.
-pub(crate) fn open<'a>(pdfium: &'a Pdfium, file: &Path) -> Result<PdfDocument<'a>, String> {
-	let bytes = std::fs::read(file).map_err(|e| {
+/// Reads PDF bytes with `fs.promises.readFile` error wording, failing fast on macOS online-only files.
+pub(crate) fn read_bytes(file: &Path) -> Result<Vec<u8>, String> {
+	if is_dataless_file(file) {
+		return Err(DATALESS_FILE_ERROR.to_owned());
+	}
+	std::fs::read(file).map_err(|e| {
 		let syscall = if e.kind() == io::ErrorKind::IsADirectory { "read" } else { "open" };
 		node_error_message(&e, syscall, file)
-	})?;
-	parse(pdfium, bytes)
+	})
 }
 
-/// headless.ts reads with `fs.readFileSync(path.resolve(file))`, whose folder error names no path.
-pub(crate) fn open_resolved<'a>(pdfium: &'a Pdfium, file: &Path) -> Result<PdfDocument<'a>, String> {
+/// Reads PDF bytes with `fs.readFileSync(path.resolve(file))` error wording (whose folder error
+/// names no path), failing fast on macOS online-only files.
+pub(crate) fn read_bytes_resolved(file: &Path) -> Result<Vec<u8>, String> {
 	let file = resolve(file);
-	let bytes = std::fs::read(&file).map_err(|e| match e.kind() {
+	if is_dataless_file(&file) {
+		return Err(DATALESS_FILE_ERROR.to_owned());
+	}
+	std::fs::read(&file).map_err(|e| match e.kind() {
 		io::ErrorKind::IsADirectory => "EISDIR: illegal operation on a directory, read".to_owned(),
 		_ => node_error_message(&e, "open", &file),
-	})?;
-	parse(pdfium, bytes)
+	})
 }
 
-fn parse(pdfium: &Pdfium, bytes: Vec<u8>) -> Result<PdfDocument<'_>, String> {
+pub(crate) fn parse(pdfium: &Pdfium, bytes: Vec<u8>) -> Result<PdfDocument<'_>, String> {
 	if bytes.is_empty() {
 		return Err("The PDF file is empty, i.e. its size is zero bytes.".to_owned());
 	}

@@ -15,15 +15,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use futures_util::future::BoxFuture;
-use gs_base::fsx::node_error_message;
+use gs_base::fsx::{DATALESS_FILE_ERROR, is_dataless_file, node_error_message};
 use gs_base::num::to_fixed;
 use gs_base::re::Re;
 use gs_base::text::{len16, slice16, trim};
+use gs_base::{clock, tasks};
 use gs_core::messages::citations::page_marks;
 use gs_core::session::schema::{boolean, no_arguments, object, string};
 use gs_core::spaces::kept_pages::with_kept_pages;
-use gs_engine::turn::messages::text_block;
+use gs_engine::turn::abort::Abort;
 use gs_engine::turn::tool::{Tool, ToolContext};
+use gs_engine::turn::tool_execute::{Image, ImageFileResult, server_execute};
 use gs_json::js_text::js_string;
 use gs_json::{Json, js_number, json};
 use gs_pdf::{Pdf, ops};
@@ -32,6 +34,9 @@ use parking_lot::Mutex;
 
 use super::headless::HeadlessApi;
 use super::job_agent::Priority;
+#[cfg(test)]
+use super::pdf_page_check::CONTROL_REFUSAL;
+use super::pdf_page_check::page_text_refusal;
 use super::pi_run::{JobAgentOptions, OnActivity, SubagentRunOptions, report_activity, run_subagent};
 use crate::fs_tools::fs_shared::resolve_source_path;
 use crate::fs_tools::protected::Protected;
@@ -68,18 +73,12 @@ FINAL assistant message is your whole deliverable, standing alone, in this forma
 /// Added to the prompt when the PDF is a space file whose pages can be kept.
 const KEEP_INSTRUCTIONS: &str = "\n\nRendered a page for its formulas and later lessons will need it: save the whole page once with save_page: its sentences as written, formulas in $...$ or $$...$$, no bold, nothing reordered (quoted words are matched against the page). Page marked kept in pdf_info is saved already: extract it, don't render it.";
 
-/// Pages one job may keep, and the longest kept page in UTF-16 units.
+/// Pages one job may keep.
 const SAVE_CAP: usize = 3;
-const KEPT_PAGE_MAX: usize = 6000;
 /// A save shorter than this share of a page's own text, on a page with more than
 /// `WHOLE_PAGE_FLOOR` characters of it, is part of the page; a scan has next to no text.
 const WHOLE_PAGE_SHARE: f64 = 0.4;
 const WHOLE_PAGE_FLOOR: usize = 400;
-/// JSON turns an unescaped \neq, \theta, \frac, \beta or \right into a control character and the rest.
-const CONTROL_REFUSAL: &str = r"markdown looks broken by JSON: it reads \n, \t, \f, \b and \r as a newline, tab, form feed, backspace and carriage return, so \neq, \theta, \frac, \beta and \right arrive broken. Write each backslash twice in the JSON string (\\frac) and save again.";
-/// What follows the `\n` of the common `\n…` commands. The one-letter ones (\ne, \nu, \ni) count
-/// only after a space or an opening mark, because a display line may well start with e, u or i.
-const N_COMMAND_TAILS: [&str; 18] = ["eq", "e", "abla", "u", "ot", "eg", "i", "otin", "mid", "leq", "geq", "subseteq", "exists", "less", "gtr", "parallel", "earrow", "warrow"];
 
 /// Model calls allowed.
 const MAX_ITERATIONS: usize = 14;
@@ -195,13 +194,6 @@ fn pdf_tools(reader: &Arc<Reader>, keeping: bool) -> Vec<Arc<dyn Tool>> {
 	tools
 }
 
-/// A tool's result: its text, an error when it starts "ERROR:", and the rendered pages' pictures.
-fn reply(text: &str, pngs: &[Vec<u8>]) -> Json {
-	let mut content = vec![text_block(text)];
-	content.extend(pngs.iter().map(|png| json!({ "type": "image", "data": gs_base::base64::encode(png), "mimeType": "image/png" })));
-	json!({ "content": content, "isError": text.starts_with("ERROR:") })
-}
-
 impl Tool for PdfTool {
 	fn name(&self) -> &str {
 		self.name
@@ -212,13 +204,27 @@ impl Tool for PdfTool {
 	fn parameters(&self) -> &Json {
 		&self.parameters
 	}
-	fn execute(&self, args: Json, _ctx: ToolContext) -> BoxFuture<'_, Result<Json, String>> {
+	fn execute(&self, args: Json, ctx: ToolContext) -> BoxFuture<'_, Result<Json, String>> {
 		Box::pin(async move {
-			let (text, pngs) = match self.reader.call(self.kind, &args).await {
-				Ok(answer) => answer,
-				Err(e) => (format!("ERROR: {e}"), Vec::new()),
-			};
-			Ok(reply(&text, &pngs))
+			let mut result = server_execute(self.name, ctx, |_ctx| async move {
+				let (text, pngs) = match self.reader.call(self.kind, &args).await {
+					Ok(answer) => answer,
+					Err(e) => (format!("ERROR: {e}"), Vec::new()),
+				};
+				if pngs.is_empty() {
+					Ok(Json::Str(text))
+				} else {
+					let images = pngs.into_iter().map(|png| Image { data: gs_base::base64::encode(&png), mime_type: "image/png".to_owned() }).collect();
+					Ok(ImageFileResult { text, images, details: None }.into())
+				}
+			})
+			.await?;
+			if result["content"][0]["text"].str_or_empty().starts_with("ERROR:")
+				&& let Some(obj) = result.as_obj_mut()
+			{
+				obj.insert("isError", true);
+			}
+			Ok(result)
 		})
 	}
 }
@@ -243,7 +249,7 @@ pub(crate) async fn run_pdf_reader_agent(path: &str, question: &str, pdf: &Pdf, 
 	if let Err(reason) = Protected::current().refuse(path, &pdf_path) {
 		return reader.result(&shown, question, &format!("PDF failed: {reason}"));
 	}
-	if let Err(reason) = probe_readable(pdf, &pdf_path).await {
+	if let Err(reason) = probe_readable(pdf, &pdf_path, opts.abort_signal.as_ref()).await {
 		return reader.result(&shown, question, &format!("PDF failed: {reason}"));
 	}
 	let name = pdf_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -392,74 +398,6 @@ impl Reader {
 	}
 }
 
-/// Why a page's Markdown cannot be kept, or None. It is stored as text and never run, but it must
-/// read as one page: no page heads of its own and no control characters.
-fn page_text_refusal(markdown: &str) -> Option<String> {
-	static HEAD: std::sync::LazyLock<Re> = std::sync::LazyLock::new(|| Re::new(r"^--- (Page|Slide|Section) \d+ ---$", "m"));
-	if markdown.is_empty() {
-		return Some("markdown is empty.".to_owned());
-	}
-	let length = len16(markdown);
-	if length > KEPT_PAGE_MAX {
-		return Some(format!("markdown is {length} characters long; the most is {KEPT_PAGE_MAX}."));
-	}
-	if markdown.chars().any(|c| c.is_control() && c != '\n') || math_spans(markdown).into_iter().any(|(math, inline)| has_broken_n_command(math, inline)) {
-		return Some(CONTROL_REFUSAL.to_owned());
-	}
-	if HEAD.test(markdown) {
-		return Some("markdown may not hold a line like \"--- Page 3 ---\".".to_owned());
-	}
-	None
-}
-
-/// Whether a math span shows an unescaped `\n…` command that JSON split into a newline and the
-/// rest: inline math is one line, and in display math a line starts with what follows the `\n`.
-fn has_broken_n_command(math: &str, inline: bool) -> bool {
-	if inline {
-		return math.contains('\n');
-	}
-	math.match_indices('\n').any(|(at, _)| {
-		let (before, after) = (&math[..at], &math[at + 1..]);
-		N_COMMAND_TAILS.iter().any(|tail| {
-			let ends = after.strip_prefix(tail).is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphabetic()));
-			ends && (tail.len() > 1 || before.ends_with([' ', '{', '(', '[', '^', '_', ',']))
-		})
-	})
-}
-
-/// The math in Markdown, each span's inside and whether it is inline: `$$…$$`, and `$…$` that
-/// opens on a non-space and closes after one, not before a digit (so "$5 and $10" is no math).
-/// `\$` is a dollar sign.
-fn math_spans(text: &str) -> Vec<(&str, bool)> {
-	let bytes = text.as_bytes();
-	let mut spans = Vec::new();
-	let mut at = 0;
-	while at < bytes.len() {
-		match bytes[at] {
-			b'\\' => at += 2,
-			b'$' if bytes.get(at + 1) == Some(&b'$') => {
-				let Some(len) = text[at + 2..].find("$$") else { break };
-				spans.push((&text[at + 2..at + 2 + len], false));
-				at += len + 4;
-			}
-			b'$' => {
-				let opens = bytes.get(at + 1).is_some_and(|b| !matches!(b, b' ' | b'\t'));
-				let close = text[at + 1..].find('$').map(|len| at + 1 + len);
-				let closes = close.is_some_and(|c| !bytes[c - 1].is_ascii_whitespace() && !bytes.get(c + 1).is_some_and(|b| b.is_ascii_digit() || *b == b'$'));
-				match close {
-					Some(c) if opens && closes => {
-						spans.push((&text[at + 1..c], true));
-						at = c + 1;
-					}
-					_ => at += 1,
-				}
-			}
-			_ => at += 1,
-		}
-	}
-	spans
-}
-
 /// pdf_info's text: the triage readout, with "kept" on each kept page.
 async fn pdf_info_text(pdf: &Pdf, path: &Path, kept: Option<&BTreeMap<u32, String>>) -> Result<String, String> {
 	let info = pdf.pdf_info(path).await?;
@@ -536,19 +474,51 @@ fn arg_text(v: &Json, fallback: &str) -> String {
 	}
 }
 
+/// How long the upfront readability check may take before failing cleanly.
+const PROBE_TIMEOUT_MS: i64 = 30_000;
+const PROBE_TIMED_OUT: &str = "Timed out checking this PDF file. If it is stored in cloud storage, download it first, then try again.";
+
 /// A cheap check that the file can be read; real parsing happens in the tools.
-async fn probe_readable(pdf: &Pdf, path: &Path) -> Result<(), String> {
+async fn probe_readable(pdf: &Pdf, path: &Path, abort: Option<&Abort>) -> Result<(), String> {
 	// Yields first, so the check goes on in the background after the turn that started it (see
 	// job_host's run_job).
 	tokio::task::yield_now().await;
-	let meta = tokio::fs::metadata(path).await.map_err(|e| node_error_message(&e, "stat", path))?;
-	if !meta.is_file() {
-		return Err("not a regular file".to_owned());
-	}
-	if meta.len() == 0 {
-		return Err("file is empty".to_owned());
-	}
-	pdf.pdf_probe(path).await
+	let probe = async {
+		let check_path = path.to_path_buf();
+		let stat = tasks::spawn_blocking("pdf-probe", move || {
+			if is_dataless_file(&check_path) {
+				return Err(DATALESS_FILE_ERROR.to_owned());
+			}
+			let meta = std::fs::metadata(&check_path).map_err(|e| node_error_message(&e, "stat", &check_path))?;
+			if !meta.is_file() {
+				return Err("not a regular file".to_owned());
+			}
+			if meta.len() == 0 {
+				return Err("file is empty".to_owned());
+			}
+			Ok(())
+		});
+		stat.await.map_err(|e| format!("The PDF file could not be checked: {e}"))??;
+		pdf.pdf_probe(path).await
+	};
+	guard_probe(PROBE_TIMEOUT_MS, abort, probe).await
+}
+
+async fn guard_probe<F>(timeout_ms: i64, abort: Option<&Abort>, probe: F) -> Result<(), String>
+where
+	F: std::future::Future<Output = Result<(), String>>,
+{
+	let guarded = async {
+		match abort {
+			Some(abort) => tokio::select! {
+				biased;
+				() = abort.aborted() => Err("Operation aborted".to_owned()),
+				result = probe => result,
+			},
+			None => probe.await,
+		}
+	};
+	clock::within(timeout_ms, guarded).await.unwrap_or_else(|| Err(PROBE_TIMED_OUT.to_owned()))
 }
 
 #[cfg(test)]

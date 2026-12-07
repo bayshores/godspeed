@@ -156,7 +156,13 @@ impl Player {
 				self.note("turn/started", json!({ "threadId": thread, "turn": turn_json(&turn, "inProgress", None) })).await?;
 				self.advance(&thread).await
 			}
-			wire::TURN_STEER => self.respond(id, json!({ "turnId": params["expectedTurnId"] })).await,
+			wire::TURN_STEER => {
+				if let Some(notify) = self.agent.hung_steer() {
+					notify.notify_one();
+					return Ok(());
+				}
+				self.respond(id, json!({ "turnId": params["expectedTurnId"] })).await
+			}
 			wire::TURN_INTERRUPT => {
 				self.respond(id, json!({})).await?;
 				self.finish(&thread, "interrupted", None).await

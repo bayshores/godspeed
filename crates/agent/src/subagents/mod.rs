@@ -10,6 +10,7 @@ pub mod demo_builder;
 pub mod headless;
 pub mod job_agent;
 pub mod mock_writer;
+mod pdf_page_check;
 pub mod pdf_reader;
 pub mod pi_run;
 pub mod plugin_asker;

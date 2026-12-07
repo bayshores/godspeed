@@ -8,6 +8,37 @@ use gs_json::{Json, parse, stringify_pretty};
 
 use crate::{clock, ids, text};
 
+/// `SF_DATALESS` from macOS `<sys/stat.h>`: the file is a cloud placeholder whose bytes are not on disk.
+#[cfg(target_os = "macos")]
+const SF_DATALESS: u32 = 0x4000_0000;
+
+/// Plain error text shown when a cloud placeholder file has not been downloaded to this Mac yet.
+pub const DATALESS_FILE_ERROR: &str = "This file is stored online-only (not downloaded on this Mac yet). Download it first, then try again.";
+
+#[cfg(target_os = "macos")]
+fn has_dataless_flag(flags: u32) -> bool {
+	flags & SF_DATALESS != 0
+}
+
+/// True when `path` is a macOS cloud placeholder (`SF_DATALESS`) whose bytes are not on disk yet.
+/// Uses metadata only so calling it never triggers a cloud download.
+pub fn is_dataless_file(path: &Path) -> bool {
+	#[cfg(target_os = "macos")]
+	{
+		use std::os::macos::fs::MetadataExt;
+		let Ok(meta) = std::fs::symlink_metadata(path) else { return false };
+		if has_dataless_flag(meta.st_flags()) {
+			return true;
+		}
+		meta.file_type().is_symlink() && std::fs::metadata(path).is_ok_and(|target| has_dataless_flag(target.st_flags()))
+	}
+	#[cfg(not(target_os = "macos"))]
+	{
+		let _ = path;
+		false
+	}
+}
+
 /// `fs.readFileSync(file, "utf8")`: bad bytes become U+FFFD, a BOM stays.
 pub fn read_text(file: &Path) -> io::Result<String> {
 	Ok(text::from_utf8_lossy(&std::fs::read(file)?))
@@ -469,5 +500,38 @@ mod tests {
 		let err = std::fs::read(missing).unwrap_err();
 		assert_eq!(node_error_message(&err, "open", missing), "ENOENT: no such file or directory, open '/nonexistent-gs/x'");
 		assert_eq!(error_code(&err), Some("ENOENT"));
+	}
+
+	#[test]
+	fn regular_and_missing_files_are_not_dataless() {
+		let d = dir("dataless");
+		let file = d.join("local.txt");
+		write_text_atomic(&file, "hello").unwrap();
+		assert!(!is_dataless_file(&file));
+		assert!(!is_dataless_file(&d.join("missing.txt")));
+		#[cfg(unix)]
+		{
+			let link = d.join("link.txt");
+			std::os::unix::fs::symlink(&file, &link).unwrap();
+			assert!(!is_dataless_file(&link));
+
+			let broken = d.join("broken.txt");
+			std::os::unix::fs::symlink(d.join("does-not-exist.txt"), &broken).unwrap();
+			assert!(!is_dataless_file(&broken));
+
+			let loop_a = d.join("loop_a");
+			let loop_b = d.join("loop_b");
+			std::os::unix::fs::symlink(&loop_b, &loop_a).unwrap();
+			std::os::unix::fs::symlink(&loop_a, &loop_b).unwrap();
+			assert!(!is_dataless_file(&loop_a));
+		}
+		#[cfg(target_os = "macos")]
+		{
+			assert!(has_dataless_flag(SF_DATALESS));
+			assert!(has_dataless_flag(SF_DATALESS | 0x0000_0002));
+			assert!(!has_dataless_flag(0));
+			assert!(!has_dataless_flag(0x0000_0002));
+		}
+		std::fs::remove_dir_all(d).unwrap();
 	}
 }

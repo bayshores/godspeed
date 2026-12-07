@@ -11,7 +11,7 @@ pub mod ops;
 pub mod piece;
 pub mod recolor;
 pub mod render;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod text;
 pub mod worker;

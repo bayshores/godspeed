@@ -55,18 +55,26 @@ pub fn read_tool(lookup: Option<SpaceFileLookup>) -> Arc<dyn Tool> {
 fn read(file: &Path, offset: Option<i64>, limit: Option<i64>, lookup: Option<&SpaceFileLookup>) -> Result<Json, String> {
 	let name = file.file_name().unwrap_or_default().to_string_lossy();
 	let ext = file.extension().map_or_else(String::new, |ext| format!(".{}", ext.to_string_lossy().to_ascii_lowercase()));
-	let image = is_image(&ext);
-	// The 8 KB sniff keeps a video from ever being loaded; a PDF's head may have no NUL byte,
-	// hence the extension check.
-	if !image && (ext == ".pdf" || is_binary_file(file)?) {
+	if ext == ".pdf" {
 		let size = std::fs::metadata(file).map_err(|e| fsx::node_error_message(&e, "stat", file))?.len();
-		if ext == ".pdf"
-			&& let Some(found) = lookup.and_then(|find| find(file))
-		{
+		// Redirect already-indexed space PDFs before the dataless check so cloud-evicted space
+		// PDFs still route cleanly to `read_passage` instead of asking the learner to re-download.
+		if let Some(found) = lookup.and_then(|find| find(file)) {
 			return Ok(Json::Str(space_pdf_redirect(&found, false)));
 		}
-		let pdf_hint = if ext == ".pdf" { " For a PDF, dispatch a pdf job if you have that tool." } else { "" };
-		return Ok(Json::Str(format!("{name} is a binary file ({}), not readable as text.{pdf_hint}", format_size(size))));
+		if fsx::is_dataless_file(file) {
+			return Err(fsx::DATALESS_FILE_ERROR.to_owned());
+		}
+		return Ok(Json::Str(format!("{name} is a binary file ({}), not readable as text. For a PDF, dispatch a pdf job if you have that tool.", format_size(size))));
+	}
+	if fsx::is_dataless_file(file) {
+		return Err(fsx::DATALESS_FILE_ERROR.to_owned());
+	}
+	let image = is_image(&ext);
+	// The 8 KB sniff keeps a video from ever being loaded.
+	if !image && is_binary_file(file)? {
+		let size = std::fs::metadata(file).map_err(|e| fsx::node_error_message(&e, "stat", file))?.len();
+		return Ok(Json::Str(format!("{name} is a binary file ({}), not readable as text.", format_size(size))));
 	}
 	let bytes = read_all(file)?;
 	if image {

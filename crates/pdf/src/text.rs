@@ -178,9 +178,8 @@ impl Pdf {
 	/// The text of the pages `page_spec` names (`all`, `1-5`, `1,3,7`, `3`), page by page under
 	/// `--- Page N ---` headings.
 	pub async fn pdf_extract(&self, file: &Path, page_spec: &str) -> Result<String, String> {
-		let (file, page_spec) = (file.to_owned(), page_spec.to_owned());
-		self.run(move |pdfium, cache| {
-			let doc = cache.open(pdfium, &file)?;
+		let page_spec = page_spec.to_owned();
+		self.run_doc(file, move |doc| {
 			let pages = parse_page_spec(&page_spec, page_count(doc));
 			if pages.is_empty() {
 				return Ok(NO_PAGES.to_owned());
@@ -199,9 +198,7 @@ impl Pdf {
 	/// exactly what `pdf_extract` gives for that page); none when it finds nothing, or the page
 	/// has no text (a scan).
 	pub async fn quote_boxes(&self, file: &Path, number: u32, find: impl FnOnce(&str) -> Option<(usize, usize)> + Send + 'static) -> Result<Vec<QuoteBox>, String> {
-		let file = file.to_owned();
-		self.run(move |pdfium, cache| {
-			let doc = cache.open(pdfium, &file)?;
+		self.run_doc(file, move |doc| {
 			let page = page(doc, number)?;
 			let (text, boxes) = page_units(&page)?;
 			Ok(find(&from_utf16(&text)).map_or_else(Vec::new, |(start, end)| line_boxes(&page, &boxes, &text, start, end)))

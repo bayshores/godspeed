@@ -15,7 +15,7 @@ use parking_lot::Mutex;
 
 use super::lifecycle::SWEEP_THROTTLE_MS;
 use super::pump::{GRACE_MS, POLL_MS};
-use super::wake::{held_by, queue_steer, steer_id};
+use super::wake::{hand_off_eligible, held_by, queue_steer, steer_id};
 use super::*;
 use crate::App;
 use crate::app::test_support::{scratch_dir, test_app};
@@ -523,4 +523,39 @@ async fn a_finished_pdf_brief_delivers_as_a_side_turn_and_keeps_the_open_quiz() 
 	let msgs = record["messages"].items();
 	assert!(msgs.iter().any(|m| m["id"].as_str() == Some("steer_job_pdf_2")));
 	assert_eq!(dangling_question_of(msgs).unwrap().tool_call_id, "q1", "original quiz still open after side turn");
+}
+
+#[tokio::test]
+async fn hand_off_skips_unregistered_or_replaced_agent_so_briefs_never_orphan() {
+	let root = scratch_dir("jobs-toctou");
+	let app = test_app(&root);
+	write_chat(&app, CHAT, Vec::new());
+	finished_job(&app, "job_a");
+	let stale = agent(&app);
+	register_live_agent(&app, CHAT, &stale, true, None).unwrap();
+	// Park a learner steer too so we confirm both queues ignore a stale agent.
+	assert!(steer_live_chat(&app, CHAT, json!({ "id": "msg_steer", "role": "user", "content": "wait" })));
+	unregister_live_agent(&app, CHAT);
+	settle_steers(&app, CHAT, &[], false, Some(&stale));
+	app.jobs.wake.lock().user_steers.get_mut(CHAT).unwrap()[0].handed_to = None;
+
+	// Simulates pump reading `live_agent` right before settlement unregistered `stale`.
+	hand_off_eligible(&app, CHAT, &stale);
+	assert_eq!(queued(&app, Some(&stale)), [("steer_job_a".into(), false, false, false)], "unregistered agent must not take job steer");
+	assert!(!held_by(&app.jobs.wake.lock().user_steers[CHAT][0].handed_to, &stale), "unregistered agent must not take learner steer");
+
+	// Replacing with a newer live agent also stops the stale agent from taking steers.
+	let newer = agent(&app);
+	app.jobs.wake.lock().live_agents.insert(CHAT.into(), newer.clone());
+	hand_off_eligible(&app, CHAT, &stale);
+	assert_eq!(queued(&app, Some(&stale)), [("steer_job_a".into(), false, false, false)]);
+	unregister_live_agent(&app, CHAT);
+
+	// Because the brief was never handed to the dead agent, the idle wake delivers it cleanly.
+	let calls = saving_runner(&app, 200);
+	deliver_job_result(&app, steer_for(&app, "job_a"));
+	clock::sleep(GRACE_MS + 300).await;
+	assert_eq!(calls.lock().len(), 1);
+	assert_eq!(delivery_status(&app, "job_a"), "delivered");
+	assert!(queued(&app, None).is_empty());
 }

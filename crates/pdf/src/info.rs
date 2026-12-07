@@ -38,9 +38,8 @@ pub struct PdfInfo {
 impl Pdf {
 	/// Page count plus the per-page triage signals. Always the first call on a PDF.
 	pub async fn pdf_info(&self, file: &Path) -> Result<PdfInfo, String> {
-		let file = file.to_owned();
-		self.run(move |pdfium, cache| {
-			let doc = cache.open(pdfium, &file)?;
+		let path = file.to_string_lossy().into_owned();
+		self.run_doc(file, move |doc| {
 			let page_count = page_count(doc);
 			let mut pages = Vec::new();
 			let mut total_text = 0;
@@ -57,7 +56,7 @@ impl Pdf {
 				});
 			}
 			let mean = math_round(total_text as f64 / f64::from(page_count.max(1)));
-			Ok(PdfInfo { path: file.to_string_lossy().into_owned(), page_count, mean_text_length: mean as u64, pages })
+			Ok(PdfInfo { path, page_count, mean_text_length: mean as u64, pages })
 		})
 		.await
 	}

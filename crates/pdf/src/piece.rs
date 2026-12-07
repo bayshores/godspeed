@@ -202,9 +202,7 @@ impl Pdf {
 	/// when they are not found, it ends with its page. `find` gives where words sit in a text, as
 	/// UTF-16 offsets.
 	pub async fn find_piece(&self, file: &Path, number: u32, starts: String, ends: Option<String>, find: impl Fn(&str, &str) -> Option<(usize, usize)> + Send + 'static) -> Result<Found, String> {
-		let file = file.to_owned();
-		self.run(move |pdfium, cache| {
-			let doc = cache.open(pdfium, &file)?;
+		self.run_doc(file, move |doc| {
 			let first = page(doc, number)?;
 			let (text, boxes) = page_units(&first)?;
 			let whole = from_utf16(&text);
