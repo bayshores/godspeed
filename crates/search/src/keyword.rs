@@ -25,7 +25,7 @@ pub struct KeywordIndex {
 	postings: HashMap<String, Vec<(usize, u32)>>,
 }
 
-fn tokenize(text: &str) -> Vec<String> {
+pub(crate) fn tokenize(text: &str) -> Vec<String> {
 	static SPACE_OR_PUNCTUATION: LazyLock<Re> = LazyLock::new(|| Re::new(r"[\n\r\p{Z}\p{P}]+", "u"));
 	SPACE_OR_PUNCTUATION.split(text).into_iter().flatten().collect()
 }

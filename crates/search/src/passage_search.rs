@@ -11,9 +11,9 @@ use gs_json::Json;
 use crate::embed::DIMS;
 use crate::fusion::{KEYWORD_WEIGHT, VECTOR_WEIGHT, fuse_rankings, vector_ranking};
 use crate::index::{CANDIDATES, field, keywords_of};
-use crate::keyword::keyword_index;
+use crate::keyword::{keyword_index, tokenize};
 use crate::passages::file_names;
-use crate::snippet::{is_stop_word, query_terms, snippet_of};
+use crate::snippet::{is_stop_word, snippet_of};
 use crate::table::Table;
 
 /// Slightly above `VECTOR_WEIGHT` so a direct file-name match ("HW7", "syllabus") beats an
@@ -56,7 +56,7 @@ fn is_indexable_file(file: &Json, files: &[Json]) -> bool {
 	if matches!(FileStatus::of(file), Some(FileStatus::NeedsWhisper)) {
 		return false;
 	}
-	if FileStatus::of(file) == Some(FileStatus::Ready) && file.get("contentFp").is_some_and(|v| !v.truthy()) {
+	if FileStatus::of(file) == Some(FileStatus::Ready) && !file["contentFp"].truthy() {
 		return false;
 	}
 	true
@@ -100,7 +100,12 @@ fn take_distinct_candidates<'a>(ids: impl IntoIterator<Item = &'a str>, by_id: &
 /// Passage ids of files whose display name matches non-stop query terms, round-robined across
 /// matching files with passages that already ranked in `preferred` placed ahead of document order.
 fn filename_ranking(table: &Table, files: &[Json], query: &str, preferred: &[String], depth: usize) -> Result<Vec<String>, String> {
-	let content_terms: Vec<String> = query_terms(query).into_iter().filter(|w| !is_stop_word(w)).collect();
+	let mut seen_terms = HashSet::new();
+	let content_terms: Vec<String> = tokenize(query)
+		.into_iter()
+		.map(|t| t.to_lowercase())
+		.filter(|w| !w.is_empty() && !is_stop_word(w) && seen_terms.insert(w.clone()))
+		.collect();
 	if content_terms.is_empty() || depth == 0 {
 		return Ok(Vec::new());
 	}
@@ -178,8 +183,8 @@ fn format_also_in(locations: &[String]) -> String {
 	}
 }
 
-fn duplicate_label(primary_file_id: &str, primary_name: &str, dup_file_id: &str, dup_name: &str, dup_range: &str) -> String {
-	let name = if dup_file_id != primary_file_id && dup_name == primary_name { format!("{dup_name} ({dup_file_id})") } else { dup_name.to_owned() };
+fn duplicate_label(dup_file_id: &str, dup_name: &str, dup_range: &str, ambiguous: bool) -> String {
+	let name = if ambiguous { format!("{dup_name} ({dup_file_id})") } else { dup_name.to_owned() };
 	if dup_range.is_empty() { name } else { format!("{name} · {dup_range}") }
 }
 
@@ -221,7 +226,14 @@ fn deduplicate_hits(table: &Table, names: &HashMap<&str, &str>, fused: &[String]
 			let primary = &table.rows[row_idx];
 			let primary_file_id = field(primary, "fileId");
 			let primary_name = names.get(primary_file_id).copied().unwrap_or(primary_file_id);
-			let mut seen_places: HashSet<(&str, &str)> = HashSet::new();
+			let mut ids_by_name: HashMap<&str, HashSet<&str>> = HashMap::new();
+			ids_by_name.entry(primary_name).or_default().insert(primary_file_id);
+			for &dup_idx in &dup_indices {
+				let dup_file_id = field(&table.rows[dup_idx], "fileId");
+				let dup_name = names.get(dup_file_id).copied().unwrap_or(dup_file_id);
+				ids_by_name.entry(dup_name).or_default().insert(dup_file_id);
+			}
+			let mut seen_places: HashSet<(&str, &str)> = HashSet::from([(primary_file_id, field(primary, "range"))]);
 			let mut also_in = Vec::new();
 			for dup_idx in dup_indices {
 				let dup = &table.rows[dup_idx];
@@ -229,7 +241,8 @@ fn deduplicate_hits(table: &Table, names: &HashMap<&str, &str>, fused: &[String]
 				let dup_range = field(dup, "range");
 				if seen_places.insert((dup_file_id, dup_range)) {
 					let dup_name = names.get(dup_file_id).copied().unwrap_or(dup_file_id);
-					also_in.push(duplicate_label(primary_file_id, primary_name, dup_file_id, dup_name, dup_range));
+					let ambiguous = ids_by_name.get(dup_name).is_some_and(|ids| ids.len() > 1);
+					also_in.push(duplicate_label(dup_file_id, dup_name, dup_range, ambiguous));
 				}
 			}
 			DeduplicatedHit { row_idx, also_in }
@@ -271,7 +284,12 @@ pub(crate) fn search_passages(table: &Table, files: &[Json], query: &str, query_
 		lines.push(format!("(Searching {indexed} of the space's {indexable} searchable files; {rest})"));
 	}
 	if hits.is_empty() && limit > 0 {
-		lines.push(format!("No keyword matches among {} passages for \"{query}\".", table.rows.len()));
+		let message = if query_vector.is_none() {
+			format!("No keyword matches among {} passages for \"{query}\". Try shorter or different exact keywords.", table.rows.len())
+		} else {
+			format!("No matching passages among {} passages for \"{query}\".", table.rows.len())
+		};
+		lines.push(message);
 		return Ok((lines.join("\n"), Vec::new()));
 	}
 	lines.push(format!("Top {} of {} passages for \"{query}\":", hits.len(), table.rows.len()));
@@ -325,10 +343,12 @@ mod tests {
 			json!({ "id": "f_png", "name": "diagram.png", "status": "ready" }),
 			json!({ "id": "f_extless", "name": "Gradescope Snapshot", "status": "pending" }),
 			json!({ "id": "f_standalone_tex", "name": "Standalone.tex", "origin": "copied", "path": "f_standalone_tex/Standalone.tex", "status": "pending" }),
+			json!({ "id": "f_ready_no_fp", "name": "Legacy Settled.pdf", "status": "ready" }),
+			json!({ "id": "f_ready_with_fp", "name": "Queued Reindex.pdf", "status": "ready", "contentFp": "d" }),
 			json!({ "id": "f_transcribed_mp4", "name": "Transcribed.mp4", "status": "ready", "contentFp": "c" }),
 		];
 		let table = table_of(vec![row("f_pdf:1", "f_pdf", "p. 1", "hi")], &["f_pdf", "f_notes_pdf", "f_transcribed_mp4"]);
-		assert_eq!(index_counts(&table, &files), (3, 5));
+		assert_eq!(index_counts(&table, &files), (3, 6));
 		assert!(!is_indexable_file(&files[1], &files), "paired tex with pdfId");
 		assert!(!is_indexable_file(&files[2], &files), "tex paired by tex_output_for");
 		assert!(!is_indexable_file(&files[4], &files), "mp4 video");
@@ -336,6 +356,8 @@ mod tests {
 		assert!(!is_indexable_file(&files[6], &files), "unsupported png");
 		assert!(is_indexable_file(&files[7], &files), "extensionless text file");
 		assert!(is_indexable_file(&files[8], &files), "standalone tex");
+		assert!(!is_indexable_file(&files[9], &files), "ready file missing contentFp");
+		assert!(is_indexable_file(&files[10], &files), "ready file with contentFp awaits indexing");
 	}
 
 	#[test]
@@ -362,6 +384,31 @@ mod tests {
 		assert_eq!(hits.len(), 2, "dedup frees the second slot for Lec 5: {out}");
 		assert!(out.contains("(also in: Lec 4 (annotated).pdf · p. 3, Lec 4 copy 1.pdf · p. 3, Lec 4 copy 2.pdf · p. 3, +1 more)"), "{out}");
 		assert!(out.contains("f6:1 · Lec 5.pdf · p. 1"), "{out}");
+
+		// Two identical pieces from the same split page collapse without listing the same file and page as "also in:".
+		let split_same = table_of(vec![row("f1:1", "f1", "p. 2", text), row("f1:2", "f1", "p. 2", text)], &["f1"]);
+		let (split_out, split_hits) = search_passages(&split_same, &[json!({ "id": "f1", "name": "Lec 4.pdf" })], "counting", None, 5).unwrap();
+		assert_eq!(split_hits.len(), 1);
+		assert!(!split_out.contains("also in:"), "same file and page must not self-list: {split_out}");
+
+		// A space where every single file is an identical copy collapses to 1 hit with all other copies listed.
+		let all_dup_rows = vec![row("a:1", "a", "p. 1", text), row("b:1", "b", "p. 1", text), row("c:1", "c", "p. 1", text)];
+		let all_dup_files = vec![json!({ "id": "a", "name": "Copy A.pdf" }), json!({ "id": "b", "name": "Copy B.pdf" }), json!({ "id": "c", "name": "Copy C.pdf" })];
+		let all_dup_table = table_of(all_dup_rows, &["a", "b", "c"]);
+		let (all_out, all_hits) = search_passages(&all_dup_table, &all_dup_files, "counting", None, 5).unwrap();
+		assert_eq!(all_hits.len(), 1, "100% duplicate space collapses to one row: {all_out}");
+		assert!(all_out.contains("Top 1 of 3 passages") && all_out.contains("also in: Copy B.pdf · p. 1, Copy C.pdf · p. 1"), "{all_out}");
+
+		// Two distinct duplicate files that share a display name (different from primary) both disambiguate with file id.
+		let shared_name_rows = vec![row("p1:3", "p1", "p. 3", text), row("d1:3", "d1", "p. 3", text), row("d2:3", "d2", "p. 3", text)];
+		let shared_name_files = vec![
+			json!({ "id": "p1", "name": "Lecture 4 (annotated).pdf" }),
+			json!({ "id": "d1", "name": "Lecture 4.pdf" }),
+			json!({ "id": "d2", "name": "Lecture 4.pdf" }),
+		];
+		let shared_table = table_of(shared_name_rows, &["p1", "d1", "d2"]);
+		let (shared_out, _) = search_passages(&shared_table, &shared_name_files, "counting", None, 5).unwrap();
+		assert!(shared_out.contains("(also in: Lecture 4.pdf (d1) · p. 3, Lecture 4.pdf (d2) · p. 3)"), "{shared_out}");
 	}
 
 	#[test]
@@ -370,17 +417,39 @@ mod tests {
 			row("f_hw:1", "f_hw", "p. 1", "Problem 1: Show that sets are countable."),
 			row("f_hw:2", "f_hw", "p. 2", "Problem 2: Prove the bound by induction."),
 			row("f_lec:1", "f_lec", "p. 1", "Today we review induction and base cases."),
+			row("f_cpp:1", "f_cpp", "p. 1", "Templates and smart pointers."),
+			row("f_bd:1", "f_bd", "p. 1", "Master theorem work per level."),
+			row("f_n1:1", "f_n1", "p. 1", "Strong induction step from k to next."),
 		];
 		let files = vec![
 			json!({ "id": "f_hw", "name": "HW7_F26.pdf" }),
 			json!({ "id": "f_hw", "name": "HW7_F26.pdf" }),
 			json!({ "id": "f_lec", "name": "Lecture 2.pdf" }),
+			json!({ "id": "f_cpp", "name": "C++ Notes.pdf" }),
+			json!({ "id": "f_bd", "name": "b^d_proof.pdf" }),
+			json!({ "id": "f_n1", "name": "(n+1)_induction.pdf" }),
 		];
-		let table = table_of(rows, &["f_hw", "f_lec"]);
+		let table = table_of(rows, &["f_hw", "f_lec", "f_cpp", "f_bd", "f_n1"]);
 		let (by_name, hits) = search_passages(&table, &files, "HW7", None, 5).unwrap();
 		assert_eq!(hits[0]["id"], json!("f_hw:1"), "page 1 leads bare filename query: {by_name}");
 		let (compound, hits) = search_passages(&table, &files, "HW7 induction", None, 5).unwrap();
 		assert_eq!(hits[0]["id"], json!("f_hw:2"), "compound query prefers page matching body text: {compound}");
+		for (query, want_file) in [("C++", "f_cpp"), ("b^d", "f_bd"), ("(n+1)", "f_n1")] {
+			let (sym_out, sym_hits) = search_passages(&table, &files, query, None, 5).unwrap();
+			assert_eq!(sym_hits[0]["fileId"], json!(want_file), "symbol filename query {query} must match: {sym_out}");
+		}
+	}
+
+	#[test]
+	fn stop_word_only_query_works_in_keyword_fallback_and_hybrid_modes() {
+		let rows = vec![row("f1:1", "f1", "p. 1", "What is on the board today for class.")];
+		let files = vec![json!({ "id": "f1", "name": "What is on the syllabus.pdf" })];
+		let table = table_of(rows, &["f1"]);
+		let (kw_out, kw_hits) = search_passages(&table, &files, "what is on the", None, 5).unwrap();
+		assert_eq!(kw_hits.len(), 1, "keyword fallback matches passage text: {kw_out}");
+		let qvec = vec![0f32; DIMS];
+		let (hyb_out, hyb_hits) = search_passages(&table, &files, "what is on the", Some(&qvec), 5).unwrap();
+		assert_eq!(hyb_hits.len(), 1, "hybrid search handles stop-word-only query: {hyb_out}");
 	}
 
 	#[test]
@@ -419,7 +488,15 @@ mod tests {
 		let (out, hits) = search_passages(&table, &files, "quantum", None, 5).unwrap();
 		assert!(hits.is_empty());
 		assert!(out.contains("Search model unavailable; showing keyword matches only."), "{out}");
-		assert!(out.contains("No keyword matches among 1 passages for \"quantum\"."), "{out}");
+		assert!(out.contains("No keyword matches among 1 passages for \"quantum\". Try shorter or different exact keywords."), "{out}");
 		assert!(!out.contains("Open one with read_passage."), "{out}");
+
+		// A hybrid search with empty hits (e.g. a truncated .f32 table) says "No matching passages", not "No keyword matches".
+		let short_vectors = Table::new(vec![row("f1:1", "f1", "p. 1", "Alpha beta gamma.")], Vec::new(), Obj::new());
+		let qvec = vec![0f32; DIMS];
+		let (hyb_out, hyb_hits) = search_passages(&short_vectors, &files, "quantum", Some(&qvec), 5).unwrap();
+		assert!(hyb_hits.is_empty());
+		assert!(hyb_out.contains("No matching passages among 1 passages for \"quantum\"."), "{hyb_out}");
+		assert!(!hyb_out.contains("No keyword matches"), "{hyb_out}");
 	}
 }

@@ -26,16 +26,21 @@ pub(crate) fn is_stop_word(word: &str) -> bool {
 	STOP_WORDS.binary_search(&word).is_ok()
 }
 
-/// Whole alphanumeric words in `text` as `(start_char, end_char, lowercased_word)`.
-/// Character indices refer to `text` itself, so Unicode case expansion (such as `İ`) never shifts
-/// slice positions.
+fn is_token_char(ch: char) -> bool {
+	// Keep math and code symbols attached (C++, b^d, n+1) while splitting LaTeX `$` and markdown `` ` `` delimiters.
+	ch.is_alphanumeric() || matches!(ch, '+' | '=' | '^' | '~' | '<' | '>' | '|' | '±' | '×' | '÷' | '≤' | '≥' | '≠' | '≈' | '∑' | '∫' | '√' | '∞')
+}
+
+/// Whole words in `text` as `(start_char, end_char, lowercased_word)`, keeping math and code
+/// symbols (`+`, `^`, `=`) attached like `keyword::tokenize`. Character indices refer to `text`
+/// itself, so Unicode case expansion (such as `İ`) never shifts slice positions.
 fn word_spans(text: &str) -> Vec<(usize, usize, String)> {
 	let mut out = Vec::new();
 	let mut start: Option<(usize, usize)> = None;
 	let mut total_chars = 0;
 	for (char_idx, (byte_idx, ch)) in text.char_indices().enumerate() {
 		total_chars = char_idx + 1;
-		if ch.is_alphanumeric() {
+		if is_token_char(ch) {
 			if start.is_none() {
 				start = Some((char_idx, byte_idx));
 			}
@@ -50,7 +55,7 @@ fn word_spans(text: &str) -> Vec<(usize, usize, String)> {
 }
 
 /// Distinct lowercased whole words from a query, in order of first appearance.
-pub(crate) fn query_terms(query: &str) -> Vec<String> {
+fn query_terms(query: &str) -> Vec<String> {
 	let mut seen = HashSet::new();
 	let mut terms = Vec::new();
 	for (_, _, word) in word_spans(query) {
@@ -214,5 +219,45 @@ mod tests {
 		let solid = "😀".repeat(900);
 		let cut = plain(&solid, "missing");
 		assert_eq!(cut.trim_matches('…').chars().count(), 600);
+		// Multi-byte emoji and CJK landing right on the clipped start and end boundaries.
+		let boundary = format!("{}{}{}{}{}", "😀".repeat(150), "核".repeat(250), " pivot ", "😀".repeat(296), "核".repeat(200));
+		let b_cut = plain(&boundary, "pivot");
+		assert!(b_cut.starts_with('…') && b_cut.ends_with('…') && b_cut.contains("pivot"), "{b_cut}");
+	}
+
+	#[test]
+	fn boundary_lengths_799_800_801_stop_word_queries_and_symbol_tokens() {
+		// Exact lengths 799, 800, 801 with the matched whole word starting at char 795.
+		let pad = format!("ab {}", "a ".repeat(396)); // 795 chars ending with a space
+		assert_eq!(pad.chars().count(), 795);
+		let p799 = format!("{pad}tail"); // 799 chars
+		let p800 = format!("{pad}final"); // 800 chars
+		let p801 = format!("{pad}finals"); // 801 chars
+		assert_eq!((p799.chars().count(), p800.chars().count(), p801.chars().count()), (799, 800, 801));
+		assert_eq!(plain(&p799, "tail"), p799);
+		assert_eq!(plain(&p800, "final"), p800);
+		let s801 = plain(&p801, "finals");
+		assert!(s801.starts_with('…') && !s801.ends_with('…') && s801.ends_with("finals"), "{s801}");
+
+		// 100% stop-word query stays safe and anchors on a whole stop word without matching substrings.
+		let stop_passage = format!("There are many notes here. {} What is on the board? {}", "filler ".repeat(110), "more ".repeat(100));
+		let stop_snip = plain(&stop_passage, "what is on the");
+		assert!(stop_snip.contains("What is on the board"), "{stop_snip}");
+
+		// Math and code symbol tokens stay whole words in snippets.
+		let sym_passage = format!(
+			"Intro to C and loops. {} In C++ templates, we bound b^d using (n+1) steps. {}",
+			"background ".repeat(65),
+			"closing ".repeat(65),
+		);
+		for q in ["C++", "b^d", "(n+1)"] {
+			let sym_snip = plain(&sym_passage, q);
+			assert!(sym_snip.contains("C++ templates, we bound b^d using (n+1) steps"), "query {q}: {sym_snip}");
+			assert!(!sym_snip.starts_with("Intro to C"), "query {q} must not anchor on plain 'C': {sym_snip}");
+		}
+		// LaTeX `$` and markdown backticks stay delimiters so words inside `$final$` or `` `final` `` still anchor.
+		let delim_passage = format!("Intro text. {} See $final$ and `recurrence` here. {}", "padding ".repeat(90), "tail ".repeat(90));
+		assert!(plain(&delim_passage, "final").contains("$final$"));
+		assert!(plain(&delim_passage, "recurrence").contains("`recurrence`"));
 	}
 }

@@ -472,18 +472,23 @@ mod tests {
 
 	#[test]
 	fn a_place_as_the_index_wrote_it_wins_over_its_span() {
-		// A transcript label floors start seconds, so "12:30" must still open a passage starting at 750.5 s.
+		// A transcript label floors start seconds, so "0:00", "12:30", and "1:02:05" open passages starting at 0.4 s, 750.5 s, and 3725.9 s.
 		let rows = [
+			Arc::new(json!({ "id": "f_t:0", "fileId": "f_t", "range": "0:00–1:00", "from": 0.4, "to": 60 })),
 			Arc::new(json!({ "id": "f_t:1", "fileId": "f_t", "range": "12:30–13:40", "from": 750.5, "to": 820 })),
 			Arc::new(json!({ "id": "f_t:2", "fileId": "f_t", "range": "13:40–15:00", "from": 820, "to": 900 })),
+			Arc::new(json!({ "id": "f_t:3", "fileId": "f_t", "range": "1:02:05–1:03:10", "from": 3725.9, "to": 3790 })),
 		];
 		let place = |range: &str| picked(&rows, &PassageRef::Place { file_id: "f_t".into(), range: range.into() });
-		assert_eq!(place("12:30–13:40"), [0]);
-		assert_eq!(place("13:40"), [0, 1]);
-		assert_eq!(place("12:30"), [0]);
+		assert_eq!(place("0:00"), [0]);
+		assert_eq!(place("12:30–13:40"), [1]);
+		assert_eq!(place("13:40"), [1, 2]);
+		assert_eq!(place("12:30"), [1]);
 		assert_eq!(place("12:29"), Vec::<usize>::new());
-		assert_eq!(place("12:00-14:00"), [0, 1]);
-		assert_eq!(picked(&rows, &PassageRef::Passage("f_t:2".into())), [1]);
+		assert_eq!(place("12:00-14:00"), [1, 2]);
+		assert_eq!(place("1:02:05"), [3]);
+		assert_eq!(place("1:02:04"), Vec::<usize>::new());
+		assert_eq!(picked(&rows, &PassageRef::Passage("f_t:2".into())), [2]);
 		assert_eq!(picked(&rows, &PassageRef::Place { file_id: "f_x".into(), range: "12:30–13:40".into() }), Vec::<usize>::new());
 	}
 
@@ -552,6 +557,12 @@ mod tests {
 		files.push(json!({ "id": "f_pending", "name": "Lecture 5.pdf", "status": "pending" }));
 		let (pending_out, _) = s.search_space_files(SPACE, &files, "HW7", 3).await.unwrap();
 		assert!(pending_out.contains("(Searching 5 of the space's 6 searchable files; 1 is not indexed yet.)"), "{pending_out}");
+
+		// An unindexed space returns the empty-index message even when unindexable videos exist.
+		let (empty_s, empty_dir) = search("empty");
+		let (empty_out, empty_hits) = empty_s.search_space_files(SPACE, &[json!({ "id": "f_vid", "name": "Lecture 1.mp4", "status": "ready" })], "anything", 5).await.unwrap();
+		assert!(empty_hits.is_empty() && empty_out.starts_with("No space files are indexed"), "{empty_out}");
+		let _ = std::fs::remove_dir_all(empty_dir);
 		std::fs::remove_dir_all(dir).unwrap();
 	}
 
