@@ -21,8 +21,8 @@ use super::progress_parts::{EnlargedRightFile, NewMockModal, note, now_of};
 pub(crate) use super::progress_parts::NewMockDialogView;
 use crate::derive::one_window::{
 	ContinueHero, EarlierRow, FeaturedDeadline, LaterDeadline, LeftChatRow, LeftFilesView, MadeItem, SPACE_EARLIER_LIMIT,
-	SPACE_LEFT_CHATS_LIMIT, earlier_rows, made_rows, right_deadlines, space_continue_hero, space_file_groups,
-	space_left_chats, teacher_headline, urgent_deadline_badge,
+	SPACE_LEFT_CHATS_LIMIT, earlier_rows, left_chats, made_rows, right_deadlines, space_continue_hero, space_file_groups,
+	teacher_headline, urgent_deadline_badge,
 };
 use crate::frame::Frame;
 use crate::kit::dialog::Modal;
@@ -471,7 +471,7 @@ fn shown_space(
 	let continue_hero = space_continue_hero(space, progress, &open);
 	let lesson_refs: Vec<&LessonRow> = progress.lessons.iter().collect();
 	let left_limit = (!earlier_expanded).then_some(SPACE_LEFT_CHATS_LIMIT);
-	let (left_chats, total_space_chats) = space_left_chats(sessions, &lesson_refs, id.as_ref(), chat_query, left_limit);
+	let (left_chats, total_space_chats) = left_chats(sessions, &lesson_refs, Some(id.as_ref()), chat_query, left_limit);
 	let narrow_limit = (!earlier_expanded).then_some(SPACE_EARLIER_LIMIT);
 	let (earlier, total_sessions) = earlier_rows(
 		sessions,

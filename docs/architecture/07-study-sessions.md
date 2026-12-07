@@ -4,7 +4,7 @@ Every new chat and study session is one unified record kind: `ChatKind::Chat`, s
 
 Started from:
 
-- The unified 1-button `"Ask anything"` composer on Home and Space landing (`crates/app/src/kit/one_window/middle_sheet.rs` and `crates/app/src/look/quiet/home/middle.rs`): press **Send** (or Enter) to create a chat (`create_chat`) that opens in place on `LessonPage` inside the Space or Home 3-column workspace, with an optional space pick (always offering "No space") and optional attachments or picked graph facts. Picking **"Teach me this"** in Ideas (or asking the teacher to teach a topic) starts a study plan inside the same chat via `plan_init`
+- The unified 1-button `"Ask anything"` composer on Home and Space landing (`crates/app/src/kit/one_window/middle_sheet.rs` and `crates/app/src/look/quiet/home/middle.rs`): press **Send** (or Enter) to create a chat (`create_chat`) that opens in place on `LessonPage` inside the Space or Home 3-column workspace, with no space on Home and the Space's own space on a Space landing, and optional attachments or picked graph facts. Picking **"Teach me this"** in Ideas (or asking the teacher to teach a topic) starts a study plan inside the same chat via `plan_init`
 - The left `Chats` rail and "All N sessions" on Home or Space landing, or "Start studying" on a new space
 - Study or Continue on Home's or Space's Resume Strip and Deadlines cards, or Study on a deadline page
 - Study in a topic's or a fact's panel on the Graph tab, or Study on a Space page

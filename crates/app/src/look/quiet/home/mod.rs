@@ -1,6 +1,7 @@
 //! Home workspace (`Place::Home`): full-width 3-column chat workspace matching Spaces (`296 pt`
-//! cross-space `Chats` rail, centered `668 pt` middle sheet with single-chat `Resume Strip` and
-//! `Ask anything` composer, and `368 pt` right column with `Deadlines`, `Quick check`, and `Made`).
+//! `Chats` rail of the chats with no space, centered `668 pt` middle sheet with single-chat
+//! `Resume Strip` and `Ask anything` composer, and `368 pt` right column with `Deadlines`,
+//! `Quick check`, and `Made`).
 //! Exports `home_left_column` and `home_right_deadlines_body` so open unspaced chats on Home reuse
 //! the exact same side columns.
 
@@ -8,12 +9,13 @@ mod middle;
 mod rail;
 mod right;
 
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
 pub(crate) use self::rail::home_left_column;
 pub(crate) use self::right::home_right_deadlines_body;
+use crate::derive::one_window::LeftChatRow;
 use crate::frame::{Frame, go_to};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::one_window::{ThreeColSpec, fits_three_columns, fits_two_columns, three_column_shell};
@@ -23,7 +25,7 @@ use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Room;
 use crate::pages::Place;
-use crate::pages::home::{HomeChatRow, HomeModel};
+use crate::pages::home::HomeModel;
 use crate::records::Read;
 
 pub(super) const PAGE: &str = "home";
@@ -98,12 +100,9 @@ pub(super) fn space_dot(color_index: Option<usize>, cx: &App) -> AnyElement {
 	}
 }
 
-/// One cross-space chat row shared by Home's left rail and narrow overview fallback.
-pub(super) fn chat_row(row: &HomeChatRow, active: bool, compact: bool, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> AnyElement {
+/// One chat row shared by Home's left rail and narrow overview fallback.
+pub(super) fn chat_row(row: &LeftChatRow, active: bool, compact: bool, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let spot = row
-		.color_index
-		.map_or(tokens.text.two, |idx| tokens.spaces[idx % tokens.spaces.len()].spot);
 	let progress = (row.steps_total > 0).then(|| {
 		Words::new(format!("{} of {}", row.steps_done, row.steps_total), Role::Count, tokens.text.two)
 			.named(PAGE, &format!("chat-steps-{}", row.id))
@@ -111,7 +110,7 @@ pub(super) fn chat_row(row: &HomeChatRow, active: bool, compact: bool, frame: &E
 
 	Key::new(ctl(PAGE, &format!("chat-{}", row.id)), KeyKind::Flat)
 		.slid(active)
-		.row_accent(spot)
+		.row_accent(tokens.text.two)
 		.cut_tip(row.title.clone(), format!("{PAGE}:chat-{}", row.id), TipPlace::AboveWithin)
 		.w_full()
 		.min_w_0()
@@ -121,19 +120,11 @@ pub(super) fn chat_row(row: &HomeChatRow, active: bool, compact: bool, frame: &E
 		.gap(px(8.))
 		.justify_between()
 		.child(
-			h_flex()
+			div()
 				.flex_1()
 				.min_w_0()
-				.items_center()
-				.gap(px(8.))
-				.child(space_dot(row.color_index, cx))
-				.child(
-					div()
-						.flex_1()
-						.min_w_0()
-						.flex()
-						.child(Words::new(row.title.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("chat-{}", row.id)).cut().publish_cut()),
-				),
+				.flex()
+				.child(Words::new(row.title.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("chat-{}", row.id)).cut().publish_cut()),
 		)
 		.children(progress)
 		.on_click(go_to(frame, Place::SavedLesson(row.id.clone()), window))

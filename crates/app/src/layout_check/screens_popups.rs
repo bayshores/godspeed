@@ -96,13 +96,6 @@ fn app_menu_opens_walks_with_arrows_closes_on_esc_and_outside_and_restores_focus
 	click_outside(&mut cx, window);
 	assert!(!shows(&mut cx, window, reg("menu:app-menu")), "outside press did not close app menu");
 	assert_eq!(focused_handle(&mut cx, window), before, "outside press did not restore focus");
-	// Home's composer space chooser uses the same menu and switches the chosen space via arrows + Enter.
-	click_and_settle(&mut cx, window, ctl("home", "space"));
-	assert!(shows(&mut cx, window, reg("menu:spaces:home-space")), "space chooser menu did not open");
-	press(&mut cx, window, "down");
-	press(&mut cx, window, "enter");
-	settle(&mut cx, window);
-	assert!(!shows(&mut cx, window, reg("menu:spaces:home-space")), "Enter did not close space chooser");
 	// Programmatic open (as on space-row right-click) runs on_open too, so no row is lit again.
 	assert!(cx.update_window(window, |_, window, cx| crate::kit::popup::open("space-more:spc_prob", window, cx)).unwrap());
 	settle(&mut cx, window);

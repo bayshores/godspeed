@@ -331,6 +331,7 @@ pub(super) fn one_window_phase_1_screens_zoom_and_motion_pass_and_capture_shots(
 	let now = clock::now_ms();
 	check_space_screens(now);
 	check_space_menu_and_home_screens(now);
+	check_home_chat_list(now);
 	check_files_collapse_motion(now);
 	check_empty_made_space_and_actions(now);
 }
@@ -490,31 +491,11 @@ fn check_space_menu_and_home_screens(now: i64) {
 			|cx, window, _| {
 				assert!(shows(cx, window, reg("home:teacher-gap")), "Right-column teacher question card missing on Home");
 				assert!(!shows(cx, window, reg("gap-notice")), "Floating corner gap card must be suppressed on Home");
-				assert!(shows(cx, window, ctl("home", "space")), "Space picker missing in Home composer");
+				assert!(shows(cx, window, ctl("study", "ask")), "Home composer missing its Send key");
+				assert!(!shows(cx, window, ctl("home", "space")), "Home's composer must have no space picker, a chat started there has no space");
 			},
 			shot,
 		);
-	}
-
-	// 7b. Clicking "All N sessions" on Home must redraw and reveal older sessions.
-	{
-		let (mut cx, window, _frame) = open_in(
-			size(px(1440.), px(900.)),
-			|_| {
-				let mut snap = one_window_snapshot(now, 0, false, false);
-				if let Read::Ready(lessons) = &mut snap.lessons {
-					lessons.push(LessonSummary { id: "chat_extra_1".into(), title: "Extra older session 1".into(), space_id: Some(PROB.into()), updated_at: iso(now - 9 * DAY_MS).into() });
-					lessons.push(LessonSummary { id: "chat_extra_2".into(), title: "Extra older session 2".into(), space_id: Some(OS.into()), updated_at: iso(now - 10 * DAY_MS).into() });
-				}
-				snap
-			},
-			Place::Home,
-		);
-		settle(&mut cx, window);
-		assert!(shows(&mut cx, window, ctl("home", "all-sessions")), "Home All N chats button missing when > 10 earlier chats exist");
-		assert!(!shows(&mut cx, window, ctl("home", "chat-chat_extra_2")), "12th chat should start hidden on Home");
-		click_and_settle(&mut cx, window, ctl("home", "all-sessions"));
-		assert!(shows(&mut cx, window, ctl("home", "chat-chat_extra_2")), "Clicking Home All N chats must redraw and reveal all chats");
 	}
 
 	// 8. New learner (0 spaces) at 1440x900, 118% zoom, and 640x800.
@@ -538,10 +519,53 @@ fn check_space_menu_and_home_screens(now: i64) {
 				assert!(shows(cx, window, ctl("nav", "add-space")), "Top-bar + missing on New Learner");
 				assert!(shows(cx, window, ctl("study", "model")), "Model picker missing on New Learner composer");
 				assert!(shows(cx, window, ctl("study", "ask")), "Unified Send key missing on New Learner composer");
-				assert!(!shows(cx, window, ctl("home", "space")), "Space picker must hide on New Learner");
 			},
 			shot,
 		);
+	}
+}
+
+fn check_home_chat_list(now: i64) {
+	// 7b. Clicking "All N chats" on Home must redraw and reveal older chats with no space.
+	{
+		let (mut cx, window, _frame) = open_in(
+			size(px(1440.), px(900.)),
+			|_| {
+				let mut snap = one_window_snapshot(now, 0, false, false);
+				if let Read::Ready(lessons) = &mut snap.lessons {
+					for n in 1..=8 {
+						lessons.push(LessonSummary { id: format!("chat_extra_{n}").into(), title: format!("Extra older chat {n}").into(), space_id: None, updated_at: iso(now - (8 + n) * DAY_MS).into() });
+					}
+				}
+				snap
+			},
+			Place::Home,
+		);
+		settle(&mut cx, window);
+		assert!(shows(&mut cx, window, ctl("home", "all-sessions")), "Home All N chats button missing when more chats than the preview exist");
+		assert!(!shows(&mut cx, window, ctl("home", "chat-chat_extra_8")), "9th chat should start hidden on Home");
+		assert!(!shows(&mut cx, window, ctl("home", "chat-chat_bayes")), "a chat of a space must not be listed on Home");
+		click_and_settle(&mut cx, window, ctl("home", "all-sessions"));
+		assert!(shows(&mut cx, window, ctl("home", "chat-chat_extra_8")), "Clicking Home All N chats must redraw and reveal all chats");
+	}
+
+	// 7c. With every chat in a space, Home keeps its left column (stable columns) and says no chat is loose.
+	{
+		let (mut cx, window, _frame) = open_in(
+			size(px(1440.), px(900.)),
+			|_| {
+				let mut snap = one_window_snapshot(now, 0, false, false);
+				if let Read::Ready(lessons) = &mut snap.lessons {
+					lessons.retain(|chat| chat.space_id.is_some());
+				}
+				snap
+			},
+			Place::Home,
+		);
+		settle(&mut cx, window);
+		assert!(shows(&mut cx, window, ctl("home", "new-chat")), "Home's left column must stay when no chat is without a space");
+		assert!(shows(&mut cx, window, "txt:home:empty-chats".into()), "Home's empty list must say there are no chats");
+		assert!(!shows(&mut cx, window, ctl("home", "chat-chat_bayes")), "a chat of a space must not be listed on Home");
 	}
 }
 

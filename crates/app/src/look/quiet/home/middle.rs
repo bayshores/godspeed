@@ -38,7 +38,7 @@ pub(super) fn home_middle_sheet(model: &HomeModel, two_col: bool, window: &mut W
 		.as_ref()
 		.map(|resume| resume_strip(resume, quiet_continue, &model.frame, window, cx));
 	let quick_card = quick_check_card(&model.ask_model, cx);
-	let composer = one_window_composer(PAGE, &model.ask_model, true, !model.ask_model.all_ideas.is_empty(), window, cx);
+	let composer = one_window_composer(PAGE, &model.ask_model, false, !model.ask_model.all_ideas.is_empty(), window, cx);
 	let narrow_chats = (!two_col && !model.chats.is_empty()).then(|| narrow_chats_section(model, window, cx));
 
 	let group = v_flex()

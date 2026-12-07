@@ -282,6 +282,7 @@ fn stress_snapshot(now: i64, with_overdue: bool) -> Snapshot {
 		LessonSummary { id: "chat_pairsum".into(), title: "HW 3: Worst-case analysis of PairSum".into(), space_id: Some(CSE21.into()), updated_at: iso(now - 2 * HOUR_MS).into() },
 		LessonSummary { id: "chat_valgrind".into(), title: "Debugging invalid reads in PA3 heap allocator".into(), space_id: Some(CSE29.into()), updated_at: iso(now - DAY_MS).into() },
 		LessonSummary { id: "chat_utf8".into(), title: "UTF-8 continuation bytes and bit masks".into(), space_id: Some(CSE29.into()), updated_at: iso(now - 2 * DAY_MS).into() },
+		LessonSummary { id: "chat_loose".into(), title: "How should I split my week between two exams and a project?".into(), space_id: None, updated_at: iso(now - 3 * DAY_MS).into() },
 	];
 	Snapshot {
 		spaces: Read::Ready(spaces),
@@ -314,12 +315,12 @@ fn hsla_to_rgbf(c: gpui_kit::Hsla) -> [f64; 3] {
 fn stress_01_home_tall_zero_session_and_popups() {
 	let now = clock::now_ms();
 
-	// 1. Tall Home (1440x1050): 3-column workspace with cross-space Chats left rail, centered
-	// Resume Strip + Ask anything composer, elevated Space picker, Model picker, and Ideas card.
+	// 1. Tall Home (1440x1050): 3-column workspace with the Chats left rail of chats with no space,
+	// centered Resume Strip + Ask anything composer, Model picker, and Ideas card.
 	{
 		let (mut cx, window, _frame) = open_in(size(px(1440.), px(1050.)), move |_| stress_snapshot(now, false), Place::Home);
 		settle(&mut cx, window);
-		let (sheet_b, has_left, cont_b, title_b, has_chat0, has_chat1) = cx
+		let (sheet_b, has_left, cont_b, title_b, has_loose, has_spaced) = cx
 			.update_window(window, |_, window, _| {
 				let sheet = window
 					.elements()
@@ -332,40 +333,22 @@ fn stress_01_home_tall_zero_session_and_popups() {
 					window.try_find(reg_fills("ow:home:left", "left column fills window height beside the center sheet")).is_some(),
 					window.find(ctl("home", "continue")).bounds(),
 					window.find(ElementId::Name("cut:home:continue-title".into())).bounds(),
-					window.try_find(ctl("home", "chat-chat_pairsum")).is_some(),
+					window.try_find(ctl("home", "chat-chat_loose")).is_some(),
 					window.try_find(ctl("home", "chat-chat_valgrind")).is_some(),
 				)
 			})
 			.unwrap();
-		assert!(has_left, "Home must render its cross-space left Chats rail at 1440");
-		assert!(has_chat0 && has_chat1, "Cross-space chats missing from Home left rail");
+		assert!(has_left, "Home must render its left Chats rail at 1440");
+		assert!(has_loose, "A chat with no space is missing from Home's left rail");
+		assert!(!has_spaced, "A chat of a space must be listed only in its space, not on Home");
 		assert!(cont_b.left() > title_b.left(), "Continue button must sit right of its title in Resume Strip");
 		assert!(title_b.top() >= sheet_b.top(), "Resume Strip must sit inside Home's middle sheet");
 		assert!(check_frame_rules(&mut cx, window, Width::Wide, false).is_empty(), "stress-01 base Home rules failed");
 
-		// Open Space picker: verify elevated floating surface, picked checkmark, and visible trigger plate.
-		click_and_settle(&mut cx, window, ctl("home", "space"));
-		let (menu_b, trig_b, sheet_px, float_px, well_px) = cx
-			.update_window(window, |_, window, cx| {
-				let tokens = &cx.look().tokens;
-				(
-					window.find(reg("menu:spaces:home-space")).bounds(),
-					window.find(ctl("home", "space")).bounds(),
-					headless::pixel_of(tokens.surface.sheet),
-					headless::pixel_of(tokens.floating_popup_fill()),
-					headless::pixel_of(tokens.surface.well),
-				)
-			})
-			.unwrap();
-		let pic = headless::picture(&mut cx, window, "stress-01-home-tall-1440x1050");
-		let sampled_menu = sample_pixel(&pic, menu_b.left() + px(4.), menu_b.top() + px(4.));
-		let sampled_trig = sample_pixel(&pic, trig_b.left() + px(4.), trig_b.top() + px(4.));
-		assert!(max_channel_diff(sampled_menu, sheet_px) >= 10 && max_channel_diff(sampled_menu, float_px) <= 6, "Space popup must lift off sheet");
-		assert!(max_channel_diff(sampled_trig, well_px) >= 8, "Open Space trigger plate vanished into composer well: {sampled_trig:?} vs {well_px:?}");
+		assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("home", "space")).is_none()).unwrap(), "Home's composer must have no space picker");
+		headless::picture(&mut cx, window, "stress-01-home-tall-1440x1050");
 
-		// Close Space picker, open Model picker: verify it renders cleanly without covering its trigger.
-		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
-		settle(&mut cx, window);
+		// Open Model picker: verify it renders cleanly without covering its trigger.
 		click_and_settle(&mut cx, window, ctl("study", "model"));
 		let (model_trig, model_menu) = cx
 			.update_window(window, |_, window, _| (window.find(ctl("study", "model")).bounds(), window.find(reg("scroll:study:model-list")).bounds()))

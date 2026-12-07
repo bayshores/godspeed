@@ -443,7 +443,6 @@ fn home_layout_has_zero_clipping_at_118_and_125_zoom_with_drawer_open_and_closed
 		ctl("home", "continue"),
 		ctl("home", "add-deadline"),
 		ctl("home", "featured-deadline"),
-		ctl("home", "space"),
 	];
 	for (label, w, h, zoom, drawer_open) in setups {
 		let (mut cx, window, frame) = open_in(size(px(w), px(h)), |_| views::with_data(now_ms), Place::Home);

@@ -1,7 +1,7 @@
-//! Home left column (`296 pt`): cross-space `Chats` header + `+ New chat`, rail-aligned `34 pt`
+//! Home left column (`296 pt`): `Chats` header + `+ New chat`, rail-aligned `34 pt`
 //! `Find chats` filter well (with clear `×` and instant unfiltered height glide suppression),
-//! scrolling cross-space chat list with `220 ms` sliding active pill, and `All N chats`. Reused by
-//! both Home overview and open unspaced chats on Home.
+//! scrolling list of the chats with no space with `220 ms` sliding active pill, and `All N chats`.
+//! Reused by both Home overview and open unspaced chats on Home.
 
 use std::rc::Rc;
 
@@ -104,7 +104,7 @@ pub(crate) fn home_left_column(
 		.min_h_0();
 
 	v_flex()
-		.id(reg_fills("home:left-rail", "Home cross-space Chats column fills workspace height"))
+		.id(reg_fills("home:left-rail", "Home Chats column fills workspace height"))
 		.w_full()
 		.h_full()
 		.min_w_0()

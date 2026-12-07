@@ -148,7 +148,7 @@ fn frame_page_fill_slide_next_activity_and_arrive_break_no_rule_and_rest_quietly
 	check_stages(&mut cx, window, 60, 3500, "activity arrive", check_drawn);
 }
 
-/// Covers Home strength-ramp `meter`, Study ideas `next`, Space `column_close` (`Files ⌘B`),
+/// Covers Home strength-ramp `meter`, Space `column_close` (`Files ⌘B`),
 /// inline files filter `glide` (`⌘F`), `Earlier` expansion, and Sync checkbox `done.check`.
 #[test]
 fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
@@ -156,16 +156,6 @@ fn progress_meter_done_glide_and_turn_break_no_rule_and_rest_quietly() {
 	{
 		let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 		check_stages(&mut cx, window, 150, 500, "home spaces meter", check_drawn);
-	}
-	// Home composer starter ideas swap cleanly via `moves.next`.
-	{
-		let (mut cx, window, frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
-		settle(&mut cx, window);
-		cx.update(|cx| {
-			let ask = frame.read(cx).ask_page().clone();
-			ask.update(cx, |ask, cx| ask.choose_space(Some("spc_span".into()), cx));
-		});
-		check_stages(&mut cx, window, 120, 400, "home ideas next", check_drawn);
 	}
 	// Space landing Files ⌘B collapse/reopen, ⌘F inline filter glide, and Earlier expansion.
 	let (mut cx, window, frame) = open(1500., |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });

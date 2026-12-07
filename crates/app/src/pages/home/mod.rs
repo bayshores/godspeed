@@ -1,7 +1,7 @@
 //! Home workspace page state and view model, with no look in it. `HomePage` keeps what lasts
 //! between frames (chat filter input, `Chats` expansion, and column scroll handles); `HomeModel`
-//! derives the cross-space chat list, single-chat resume strip, deadlines, quick-check count, and
-//! `Made` rows from the feed on each frame.
+//! derives the list of chats with no space, single-chat resume strip, deadlines, quick-check count,
+//! and `Made` rows from the feed on each frame.
 
 mod derive;
 
@@ -12,10 +12,10 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, ScrollHandle, SharedString, Subscription, Window};
 
-use self::derive::{home_chat_rows, home_deadlines, pick_home_resume, pick_quick_check_space};
+use self::derive::{home_deadlines, pick_home_resume, pick_quick_check_space};
 use super::EarlierState;
 use super::ask::AskModel;
-use crate::derive::one_window::{MadeItem, made_rows};
+use crate::derive::one_window::{LeftChatRow, MadeItem, left_chats, made_rows};
 use crate::frame::Frame;
 use crate::kit::one_window::right_column::RightGapData;
 use crate::motion::moment::Moment;
@@ -25,12 +25,12 @@ use crate::records::progress::{LessonRow, SpaceProgress};
 use crate::records::spaces::Space;
 use crate::view_state::{HOME_WORKSPACE_KEY, ViewState};
 
-/// Default number of cross-space chats shown in Home's left column before clicking `All N chats`.
+/// Default number of chats shown in Home's left column before clicking `All N chats`.
 pub(crate) const HOME_CHATS_PREVIEW_LIMIT: usize = 8;
 
 /// What Home keeps between frames.
 pub(crate) struct HomePage {
-	/// Whether the cross-space `Chats` list is expanded past its preview cap.
+	/// Whether Home's `Chats` list is expanded past its preview cap.
 	pub(crate) earlier: EarlierState,
 	pub(crate) chat_filter: Entity<InputState>,
 	pub(crate) chat_filter_query: String,
@@ -89,16 +89,6 @@ pub(crate) struct HomeResume {
 	pub(crate) space_color: Option<usize>,
 }
 
-/// One row in Home's cross-space left `Chats` column.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct HomeChatRow {
-	pub(crate) id: SharedString,
-	pub(crate) title: SharedString,
-	pub(crate) color_index: Option<usize>,
-	pub(crate) steps_done: u32,
-	pub(crate) steps_total: u32,
-}
-
 /// One cross-space deadline item rendered in Home's right `Deadlines` card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HomeDeadline {
@@ -131,11 +121,10 @@ pub(crate) struct HomeModel {
 	pub(crate) resume: Option<HomeResume>,
 	/// Due spaced-repetition review questions across open spaces.
 	pub(crate) due_reviews: usize,
-	/// Space opened when pressing `Quick check` on Home (prefers composer space if it has due
-	/// reviews, otherwise the first open space with due reviews).
+	/// Space opened when pressing `Quick check` on Home: the first open space with due reviews.
 	pub(crate) quick_check_space: Option<SharedString>,
-	/// Visible cross-space chats (filtered or capped) and total unfiltered count.
-	pub(crate) chats: Vec<HomeChatRow>,
+	/// Visible chats with no space (filtered or capped) and their total count.
+	pub(crate) chats: Vec<LeftChatRow>,
 	pub(crate) total_chats: usize,
 	pub(crate) chat_filter: Entity<InputState>,
 	pub(crate) chat_filter_query: String,
@@ -178,7 +167,6 @@ impl HomeModel {
 		let data = feed.data();
 		let open: Vec<&Space> = data.spaces.ready().into_iter().flatten().filter(|space| !space.closed).collect();
 		let refs = open_refs(data);
-		let known_refs: Vec<SpaceRef> = data.spaces.ready().into_iter().flatten().map(SpaceRef::of).collect();
 		let form = match (&data.spaces, &data.deadlines) {
 			(Read::Ready(_), _) if open.is_empty() => HomeForm::NewLearner,
 			(Read::Ready(_), Read::Ready(lists)) if lists.open.is_empty() && lists.done_on(now_ms).is_empty() && lists.outlines.is_empty() => HomeForm::NoDeadlines,
@@ -203,26 +191,14 @@ impl HomeModel {
 
 		let resume = pick_home_resume(&refs, &progress_by_space, no_space_progress);
 		let due_reviews: usize = progress_by_space.values().map(|p| p.due_reviews).sum();
-		let preferred_qc = ask_model.space.as_ref().map(|s| &s.id);
-		let quick_check_space = pick_quick_check_space(preferred_qc, &refs, &progress_by_space);
+		let quick_check_space = pick_quick_check_space(&refs, &progress_by_space);
 
-		let mut space_lessons: Vec<(Option<usize>, Option<&str>, &LessonRow)> = Vec::new();
-		for space in &refs {
-			let Some(prog) = progress_by_space.get(&space.id) else { continue };
-			for lesson in &prog.lessons {
-				space_lessons.push((Some(space.color_index), Some(space.name.as_ref()), lesson));
-			}
-		}
-		if let Some(prog) = no_space_progress {
-			for lesson in &prog.lessons {
-				space_lessons.push((None, None, lesson));
-			}
-		}
+		let no_space_lessons: Vec<&LessonRow> = no_space_progress.into_iter().flat_map(|prog| &prog.lessons).collect();
 
 		let sessions_slice = data.lessons.ready().map(Vec::as_slice).unwrap_or(&[]);
 		let filter_query = state.chat_filter_query.clone();
 		let limit = (!state.earlier.expanded).then_some(HOME_CHATS_PREVIEW_LIMIT);
-		let (chats, total_chats) = home_chat_rows(sessions_slice, &space_lessons, &known_refs, &filter_query, limit);
+		let (chats, total_chats) = left_chats(sessions_slice, &no_space_lessons, None, &filter_query, limit);
 		let (featured_deadline, later_deadlines, urgent_deadline_badge) = home_deadlines(open_deadlines_slice, &refs, now_ms);
 		let made = made_rows(&refs, &progress_by_space, None);
 

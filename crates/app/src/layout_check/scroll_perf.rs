@@ -221,11 +221,12 @@ fn heavy_progress_snapshot(now_ms: i64) -> crate::records::feed::Snapshot {
 		}
 	}
 	if let Read::Ready(lessons) = &mut data.lessons {
-		for extra in 0..24 {
+		// The first twelve are the space's chats; the rest have no space, and fill Home's list.
+		for extra in 0..52 {
 			lessons.push(LessonSummary {
 				id: format!("chat_home_bench_{extra}").into(),
-				title: format!("Cross-space study chat {}", extra + 1).into(),
-				space_id: (extra % 2 == 0).then(|| FULL.into()),
+				title: format!("Study chat {}", extra + 1).into(),
+				space_id: (extra < 12).then(|| FULL.into()),
 				updated_at: gs_base::time::iso(now_ms - (10 + extra as i64) * 86_400_000).into(),
 			});
 		}
@@ -288,7 +289,7 @@ fn scroll_perf_baseline() {
 		results.push((stats, PerfBudget { max_quads: 500, max_elements: 450, max_avg_ms: 35.0 }));
 	}
 
-	// 3. Home (control baseline, expanded cross-space Chats left rail).
+	// 3. Home (control baseline, expanded Chats left rail).
 	{
 		let (mut cx, window, _frame) = open_in(size(px(WIDE), px(HEIGHT)), move |_| heavy_progress_snapshot(now_ms), Place::Home);
 		if cx.update_window(window, |_, w, _| w.try_find(crate::kit::ctl("home", "all-sessions")).is_some()).unwrap() {

@@ -22,7 +22,7 @@ To add a row:
 |---|---|---|---|---|---|
 | Home | Home | `ctl:nav:home` | `reach.rs` | learner |  |
 | Featured next deadline and later deadlines | Home; Space | `ctl:home:featured-deadline` | `screens_one_window.rs` | learner |  |
-| Unified Home and Space chat composer ("Ask anything", one Send key, opens in place on `Place::SavedLesson`) | Home; Space | `ctl:study:ask` | `screens_one_window.rs` | learner | `new-session` |
+| Unified Home and Space chat composer ("Ask anything", one Send key, opens in place on `Place::SavedLesson`; a chat started on Home has no space, one started on a Space is in that space) | Home; Space | `ctl:study:ask` | `screens_one_window.rs` | learner | `new-session` |
 | Start a guided study plan from any chat ("Teach me this" in Ideas or typing a topic in "Ask anything", before the first space too) | Home; Space; Lesson | `ctl:study:ask` | `screens_study.rs` | learner |  |
 | Add a space | Top bar, plus list; a new learner's Home | `ctl:nav:add-space` | `screens_space_dialogs.rs` | learner | `create_space` |
 | Switch between spaces | Top bar | `ctl:nav:space-<id>` | `reach.rs` | learner |  |
@@ -35,7 +35,7 @@ To add a row:
 | Space workspace (left Chats and Files rail, middle unified composer or active chat in place, right Plan, File and Deadlines column, and Made) | Space | `ctl:nav:space-<id>` | `screens_one_window.rs` | learner | `SpacePage::Progress` |
 | Take a mock for a whole space | Space, Made | `ctl:progress:take-mock` | `screens_one_window.rs` | learner |  |
 | Make or open a cheat sheet for a whole space | Space, Made | `ctl:progress:cheat-sheet` | `screens_one_window.rs` | learner |  |
-| Chats rail with inline filter and "All N sessions" | Space; Home | `ctl:progress:all-sessions` | `screens_one_window.rs` | learner | `Place::SavedLesson` |
+| Chats rail with inline filter and "All N sessions" (each chat is listed once: a Space lists its own chats, Home lists only the chats with no space) | Space; Home | `ctl:progress:all-sessions` | `screens_one_window.rs` | learner | `Place::SavedLesson` |
 | Continue your newest unfinished lesson in the space's color, with step blocks and Quick check when reviews are due | Space; Home | `ctl:progress:continue` | `screens_one_window.rs` | learner |  |
 | Teacher's headline note | Space | none: drawn once the teacher wrote a note | `screens_one_window.rs` | teacher | `set_space_note` |
 | Path to a goal | Space (no folder) | `ctl:progress:change-path` | `screens_one_window.rs` | teacher |  |

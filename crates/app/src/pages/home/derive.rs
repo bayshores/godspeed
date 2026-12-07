@@ -1,15 +1,14 @@
-//! Pure derivations for Home's cross-space chat rail, single-chat resume strip, relative deadlines,
-//! urgent deadline tab badge, and Quick check target space.
+//! Pure derivations for Home's single-chat resume strip, relative deadlines, urgent deadline tab
+//! badge, and Quick check target space.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use gpui_kit::SharedString;
 use gs_core::study::homework::has_problems;
 
-use super::{HomeChatRow, HomeDeadline, HomeResume, SpaceRef};
+use super::{HomeDeadline, HomeResume, SpaceRef};
 use crate::derive::home::month_day;
 use crate::derive::one_window::urgent_deadline_badge;
-use crate::derive::search::LessonSummary;
 use crate::derive::time_left::long;
 use crate::records::deadlines::Deadline;
 use crate::records::progress::{LessonRow, SpaceProgress};
@@ -51,90 +50,6 @@ pub(super) fn pick_home_resume(
 			space_color,
 		}
 	})
-}
-
-/// Builds the cross-space chat list for Home's left column, merging saved sessions and progress
-/// rows newest-first, filtering live when `filter_query` is non-empty (uncapped), or capping to
-/// `limit` when collapsed. Returns `(shown_rows, total_unfiltered_count)`.
-pub(super) fn home_chat_rows(
-	sessions: &[LessonSummary],
-	space_lessons: &[(Option<usize>, Option<&str>, &LessonRow)],
-	known_spaces: &[SpaceRef],
-	filter_query: &str,
-	limit: Option<usize>,
-) -> (Vec<HomeChatRow>, usize) {
-	let by_chat: HashMap<&str, &LessonRow> = space_lessons.iter().map(|(_, _, row)| (row.chat_id.as_ref(), *row)).collect();
-	let space_of = |space_id: &Option<SharedString>| {
-		space_id.as_deref().and_then(|id| known_spaces.iter().find(|s| s.id.as_ref() == id))
-	};
-
-	let mut all: Vec<(SharedString, Option<&str>, HomeChatRow)> = Vec::new();
-	let mut seen: HashSet<&str> = HashSet::new();
-
-	for item in sessions {
-		seen.insert(item.id.as_ref());
-		let prog_row = by_chat.get(item.id.as_ref()).copied();
-		let title = prog_row.map_or_else(|| item.title.clone(), |r| r.title.clone());
-		let (steps_done, steps_total) = prog_row
-			.filter(|r| r.unfinished)
-			.and_then(LessonRow::blocks)
-			.map_or((0, 0), |c| (c.done, c.total));
-		let space = space_of(&item.space_id);
-		all.push((
-			item.updated_at.clone(),
-			space.map(|s| s.name.as_ref()),
-			HomeChatRow {
-				id: item.id.clone(),
-				title,
-				color_index: space.map(|s| s.color_index),
-				steps_done,
-				steps_total,
-			},
-		));
-	}
-
-	for &(color_index, space_name, row) in space_lessons {
-		if seen.contains(row.chat_id.as_ref()) {
-			continue;
-		}
-		let (steps_done, steps_total) = if row.unfinished {
-			row.blocks().map_or((0, 0), |c| (c.done, c.total))
-		} else {
-			(0, 0)
-		};
-		all.push((
-			SharedString::from(row.updated_at.clone()),
-			space_name,
-			HomeChatRow {
-				id: row.chat_id.clone(),
-				title: row.title.clone(),
-				color_index,
-				steps_done,
-				steps_total,
-			},
-		));
-	}
-
-	all.sort_by(|a, b| b.0.cmp(&a.0));
-	let total = all.len();
-	let needle = filter_query.trim().to_lowercase();
-	if !needle.is_empty() {
-		let filtered = all
-			.into_iter()
-			.filter(|(_, sp_name, row)| {
-				row.title.to_lowercase().contains(&needle)
-					|| sp_name.is_some_and(|name| name.to_lowercase().contains(&needle))
-			})
-			.map(|(_, _, row)| row)
-			.collect();
-		return (filtered, total);
-	}
-
-	let mut rows: Vec<HomeChatRow> = all.into_iter().map(|(_, _, row)| row).collect();
-	if let Some(cap) = limit {
-		rows.truncate(cap);
-	}
-	(rows, total)
 }
 
 /// Splits open cross-space deadlines into one featured next-due item, compact later rows with
@@ -191,16 +106,7 @@ pub(super) fn home_deadlines(
 	(Some(featured), later, badge)
 }
 
-pub(super) fn pick_quick_check_space(
-	preferred: Option<&SharedString>,
-	open: &[SpaceRef],
-	progress_by_space: &HashMap<SharedString, &SpaceProgress>,
-) -> Option<SharedString> {
-	if let Some(id) = preferred
-		&& progress_by_space.get(id).is_some_and(|p| p.due_reviews > 0)
-	{
-		return Some(id.clone());
-	}
+pub(super) fn pick_quick_check_space(open: &[SpaceRef], progress_by_space: &HashMap<SharedString, &SpaceProgress>) -> Option<SharedString> {
 	open.iter()
 		.find(|sp| progress_by_space.get(&sp.id).is_some_and(|p| p.due_reviews > 0))
 		.map(|sp| sp.id.clone())
@@ -211,7 +117,6 @@ mod tests {
 	use gs_base::time::parse_date;
 
 	use super::*;
-	use crate::pages::home::HOME_CHATS_PREVIEW_LIMIT;
 	use crate::records::progress::Count;
 
 	fn sp(id: &str, name: &str, color_index: usize) -> SpaceRef {
@@ -257,22 +162,7 @@ mod tests {
 		by_space.insert(SharedString::from("spc_1"), &p1);
 		by_space.insert(SharedString::from("spc_2"), &p2);
 
-		assert_eq!(pick_quick_check_space(None, &open, &by_space), Some(SharedString::from("spc_2")));
-		assert_eq!(pick_quick_check_space(Some(&SharedString::from("spc_1")), &open, &by_space), Some(SharedString::from("spc_2")));
-		assert_eq!(pick_quick_check_space(Some(&SharedString::from("spc_2")), &open, &by_space), Some(SharedString::from("spc_2")));
-	}
-
-	#[test]
-	fn pick_quick_check_space_prefers_composer_space_when_it_has_due_reviews() {
-		let open = vec![sp("spc_1", "Prob", 0), sp("spc_2", "OS", 1)];
-		let p1 = SpaceProgress { due_reviews: 2, ..Default::default() };
-		let p2 = SpaceProgress { due_reviews: 1, ..Default::default() };
-		let mut by_space = HashMap::new();
-		by_space.insert(SharedString::from("spc_1"), &p1);
-		by_space.insert(SharedString::from("spc_2"), &p2);
-
-		assert_eq!(pick_quick_check_space(Some(&SharedString::from("spc_2")), &open, &by_space), Some(SharedString::from("spc_2")));
-		assert_eq!(pick_quick_check_space(None, &open, &by_space), Some(SharedString::from("spc_1")));
+		assert_eq!(pick_quick_check_space(&open, &by_space), Some(SharedString::from("spc_2")));
 	}
 
 	#[test]
@@ -305,33 +195,6 @@ mod tests {
 		assert_eq!(spaced.chat_id.as_ref(), "c_space");
 		assert_eq!(spaced.space_color, Some(3));
 		assert_eq!(spaced.next_step.as_deref(), Some("False positives"));
-	}
-
-	#[test]
-	fn home_chat_rows_caps_unfiltered_list_and_filters_all_chats_by_title_or_space() {
-		let spaces = vec![sp("spc_prob", "Probability", 3), sp("spc_os", "Operating Systems", 1)];
-		let sessions: Vec<LessonSummary> = (0..10)
-			.map(|i| LessonSummary {
-				id: format!("c_{i}").into(),
-				title: if i == 9 { "Old Bayes question".into() } else { format!("Topic {i}").into() },
-				space_id: if i % 2 == 0 { Some("spc_prob".into()) } else { None },
-				updated_at: format!("2026-12-{:02}T12:00:00Z", 20 - i).into(),
-			})
-			.collect();
-		let active = lesson("c_0", "Topic 0", "2026-12-20T12:00:00Z", true, Some((2, 5)), None);
-		let space_lessons = vec![(Some(3), Some("Probability"), &active)];
-
-		let (capped, total) = home_chat_rows(&sessions, &space_lessons, &spaces, "", Some(HOME_CHATS_PREVIEW_LIMIT));
-		assert_eq!((capped.len(), total), (8, 10));
-		assert_eq!((capped[0].steps_done, capped[0].steps_total, capped[0].color_index), (2, 5, Some(3)));
-		assert_eq!(capped[1].color_index, None);
-
-		let (filtered, total_f) = home_chat_rows(&sessions, &space_lessons, &spaces, "bayes", Some(HOME_CHATS_PREVIEW_LIMIT));
-		assert_eq!((filtered.len(), total_f), (1, 10));
-		assert_eq!(filtered[0].id.as_ref(), "c_9");
-
-		let (by_space, _) = home_chat_rows(&sessions, &space_lessons, &spaces, "probability", Some(HOME_CHATS_PREVIEW_LIMIT));
-		assert_eq!(by_space.len(), 5);
 	}
 
 	#[test]

@@ -115,7 +115,7 @@ pub(crate) struct FeaturedDeadline {
 	pub(crate) late: bool,
 }
 
-/// One chat row in a Space's left `Chats` rail.
+/// One chat row in a left `Chats` rail: a space's, or Home's (the chats with no space).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LeftChatRow {
 	pub(crate) id: SharedString,
@@ -516,12 +516,13 @@ pub(crate) fn urgent_deadline_badge(open_deadlines: &[&Deadline], now_ms: i64) -
 	has_late.then(|| SharedString::from("late"))
 }
 
-/// Merges a space's saved sessions and progress lesson rows for the Space left `Chats` rail,
-/// sorted newest-first, live-filtered by `filter`, and capped to `limit` when not filtering.
-pub(crate) fn space_left_chats(
+/// Merges the saved sessions and progress lesson rows of one space (`None` is the chats with no
+/// space, which Home lists) for a left `Chats` rail, sorted newest-first, live-filtered by
+/// `filter`, and capped to `limit` when not filtering.
+pub(crate) fn left_chats(
 	sessions: &[LessonSummary],
 	progress_lessons: &[&LessonRow],
-	space_id: &str,
+	space_id: Option<&str>,
 	filter: &str,
 	limit: Option<usize>,
 ) -> (Vec<LeftChatRow>, usize) {
@@ -537,7 +538,7 @@ pub(crate) fn space_left_chats(
 	};
 
 	for item in sessions {
-		if item.space_id.as_deref() != Some(space_id) {
+		if item.space_id.as_deref() != space_id {
 			continue;
 		}
 		seen.insert(item.id.as_ref());
@@ -809,7 +810,7 @@ mod tests {
 	}
 
 	#[test]
-	fn space_left_chats_filters_live_and_reports_active_plan_steps() {
+	fn left_chats_filters_live_and_reports_active_plan_steps() {
 		let sessions = vec![
 			LessonSummary { id: "c1".into(), title: "Bayes rule".into(), space_id: Some("spc_1".into()), updated_at: "2026-12-05T14:00:00Z".into() },
 			LessonSummary { id: "c2".into(), title: "Other space".into(), space_id: Some("spc_2".into()), updated_at: "2026-12-05T13:00:00Z".into() },
@@ -828,12 +829,38 @@ mod tests {
 			answers: Vec::new(),
 			deadline_id: None,
 		};
-		let (all, total) = space_left_chats(&sessions, &[&active], "spc_1", "", Some(1));
+		let (all, total) = left_chats(&sessions, &[&active], Some("spc_1"), "", Some(1));
 		assert_eq!((all.len(), total), (1, 2));
 		assert_eq!((all[0].id.as_ref(), all[0].steps_done, all[0].steps_total), ("c1", 2, 5));
 
-		let (filtered, f_total) = space_left_chats(&sessions, &[&active], "spc_1", "count", Some(1));
+		let (filtered, f_total) = left_chats(&sessions, &[&active], Some("spc_1"), "count", Some(1));
 		assert_eq!((filtered.len(), f_total), (1, 1));
 		assert_eq!(filtered[0].id.as_ref(), "c3");
+	}
+
+	#[test]
+	fn a_chat_is_listed_once_in_its_spaces_rail_and_never_in_homes_rail() {
+		let chat = |id: &str, title: &str, space: Option<&str>, at: &str| LessonSummary {
+			id: id.into(),
+			title: title.into(),
+			space_id: space.map(Into::into),
+			updated_at: at.into(),
+		};
+		let sessions = vec![
+			chat("c_space", "Bayes rule", Some("spc_1"), "2026-12-05T14:00:00Z"),
+			chat("c_loose", "Study habits", None, "2026-12-05T13:00:00Z"),
+			chat("c_closed", "Old course", Some("spc_closed"), "2026-12-05T12:00:00Z"),
+		];
+		let ids = |rows: &[LeftChatRow]| rows.iter().map(|row| row.id.to_string()).collect::<Vec<_>>();
+
+		let (home, home_total) = left_chats(&sessions, &[], None, "", None);
+		assert_eq!((ids(&home), home_total), (vec!["c_loose".to_owned()], 1));
+		let (space, _) = left_chats(&sessions, &[], Some("spc_1"), "", None);
+		assert_eq!(ids(&space), vec!["c_space".to_owned()]);
+
+		let (found, _) = left_chats(&sessions, &[], None, "bayes", None);
+		assert!(found.is_empty(), "Home's filter searches only its own chats");
+		let (found, _) = left_chats(&sessions, &[], None, "habits", None);
+		assert_eq!(ids(&found), vec!["c_loose".to_owned()]);
 	}
 }
