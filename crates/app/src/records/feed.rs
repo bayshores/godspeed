@@ -750,7 +750,14 @@ pub(crate) mod tests {
 		let first_id = spaces[0]["id"].str_or_empty().to_owned();
 		cx.executor().allow_parking();
 		let feed = cx.new(|cx| Feed::new(app.clone(), cx));
-		cx.condition(&feed, |feed, _| feed.data().progress.len() == 2 && feed.data().progress.values().all(|read| read.ready().is_some())).await;
+		// Every first load is in before the count is taken, so none of them lands after it.
+		cx.condition(&feed, |feed, _| {
+			feed.data().progress.len() == 2
+				&& feed.data().progress.values().all(|read| read.ready().is_some())
+				&& feed.data().deadlines.ready().is_some()
+				&& feed.data().lessons.ready().is_some()
+		})
+		.await;
 		let before = feed.read_with(cx, |feed, _| feed.versions());
 		app.events.emit(EventKind::FilesAdded, json!({ "spaceId": first_id, "files": [] }));
 		cx.condition(&feed, |feed, _| feed.versions().progress == before.progress + 1).await;
