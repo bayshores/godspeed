@@ -392,6 +392,28 @@ fn a_run_that_ends_inside_the_teachers_message_prints_after_it() {
 }
 
 #[test]
+fn a_watch_that_ended_once_the_stream_had_is_left_for_the_turns_end() {
+	let desk = Desk::new("ended");
+	let folder = desk.code.to_string_lossy().into_owned();
+	create_folder_chat(&desk.app, "Loops", None, &folder).unwrap();
+	let screen = RUNTIME.block_on(async {
+		let (mine, apps) = UnixStream::pair().unwrap();
+		let (_from_screen, write) = apps.into_split();
+		let mut terminal = Terminal::new(desk.app.clone(), write, folder);
+		terminal.open(false).await.unwrap();
+		terminal.stream("I fixed the test.", false).await.unwrap();
+		assert!(terminal.frame(None).await.unwrap(), "the stream ended");
+		terminal.test_told(&json!({ "unwatched": "p1" }), false).await.unwrap();
+		assert_eq!(terminal.unwatched.as_deref(), Some("p1"), "kept for the turn's end");
+		drop(terminal);
+		mine
+	});
+	// No prompt yet: the turn's end prints its failure first, then the line and one prompt.
+	let printed = all_printed(screen);
+	assert!(printed.ends_with("I fixed the test.\n\n"), "{printed:?}");
+}
+
+#[test]
 fn a_terminal_that_closed_is_no_failure() {
 	let desk = Desk::new("cse29");
 	RUNTIME.block_on(async {

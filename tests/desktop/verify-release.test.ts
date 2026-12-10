@@ -433,6 +433,13 @@ describe("release gate: workflow wiring", () => {
 		assert.deepEqual(found, []);
 	});
 
+	it("unpacks the Windows signing tool with Windows' own tar, not Git Bash's unzip", () => {
+		const tools = workflow.jobs.package.steps.find((step: any) => /^Packaging tools/.test(step.name ?? ""));
+		const windows = (/Windows\)([\s\S]*?);;/.exec(tools?.run ?? "")?.[1] ?? "").replace(/^\s*#.*$/gm, "");
+		assert.match(windows, /\/c\/Windows\/System32\/tar\.exe -xf minisign\.zip/);
+		assert.doesNotMatch(windows, /\bunzip\b/);
+	});
+
 	it("never publishes, and uploads only on tag pushes", () => {
 		const text = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "release.yml"), "utf8");
 		assert.doesNotMatch(text, /draft:\s*false|--draft=false|gh release edit|updateRelease\(\{[^}]*draft/);

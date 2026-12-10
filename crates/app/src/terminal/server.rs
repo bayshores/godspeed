@@ -22,7 +22,7 @@ use gs_services::app::teacher_name;
 use gs_services::turns::folder_chats::{create_folder_chat, folder_chat};
 use gs_services::turns::test_watch::{NO_TEST, TestWatch, open_problem_test, start_test, test_is_watched};
 use gs_services::turns::turn_runs::{abort_turn, attach_turn};
-use gs_services::turns::answer_approval;
+use gs_services::turns::{answer_approval, is_turn_running};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
@@ -261,6 +261,11 @@ impl Terminal {
 	async fn attach(&mut self) -> Option<UnboundedReceiver<String>> {
 		let chat_id = self.chat_id.as_deref()?;
 		let handle = attach_turn(&self.app, chat_id).await?;
+		// A turn that has ended is read from the record. It may have been told as settled before this
+		// terminal listened, and a stream's end waits for that word.
+		if !is_turn_running(&self.app, chat_id) {
+			return None;
+		}
 		self.streaming.clear();
 		Some(handle.subscribe())
 	}
