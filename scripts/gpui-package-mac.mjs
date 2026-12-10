@@ -23,6 +23,7 @@ import { pathToFileURL } from "node:url";
 import {
 	APP_NAME,
 	REPO_ROOT,
+	TOOL_OUTPUT_BYTES,
 	gpuiAssetNames,
 	parseCliFlags,
 	readVersion,
@@ -45,7 +46,7 @@ const APPLE_TRIES = 3;
  */
 function runApple(command, args) {
 	for (let attempt = 1; ; attempt += 1) {
-		const run = spawnSync(command, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+		const run = spawnSync(command, args, { encoding: "utf8", maxBuffer: TOOL_OUTPUT_BYTES });
 		process.stdout.write(run.stdout ?? "");
 		process.stderr.write(run.stderr ?? "");
 		if (run.status === 0) return run.stdout;

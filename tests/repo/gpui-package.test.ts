@@ -20,7 +20,7 @@ import {
 	renderNsisScript,
 	resolveNativeLib,
 } from "../../scripts/gpui-package-common.mjs";
-import { MAX_GLIBC, MAX_GLIBCXX, checkGlibcVersions } from "../../scripts/gpui-package-linux.mjs";
+import { MAX_GLIBC, MAX_GLIBCXX, checkGlibcVersions, verifyBinarySymbols } from "../../scripts/gpui-package-linux.mjs";
 import { APPLE_OUTAGE } from "../../scripts/gpui-package-mac.mjs";
 import { LESSON_CHECKS, resolveSmokeTarget, selfTestVerdict } from "../../scripts/gpui-smoke.mjs";
 import { assetPlan, handOverZip } from "../../scripts/release-assets.mjs";
@@ -166,6 +166,21 @@ describe("standalone GPUI packaging templates and naming", () => {
 		);
 		assert.equal(bad.ok, false);
 		assert.equal(bad.errors.length, 2);
+	});
+
+	it("reads a program's symbols past Node's 1 MB output limit", { skip: process.platform === "win32" }, () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "godspeed-objdump-"));
+		const line = `0000000000000000 DF *UND* 0000000000000000 (GLIBC_${MAX_GLIBC}) pthread_create`;
+		const standIn = path.join(dir, "objdump");
+		fs.writeFileSync(standIn, `#!/bin/sh\nyes '${line}' | head -c 2500000\n`, { mode: 0o755 });
+		const searched = process.env.PATH;
+		process.env.PATH = `${dir}${path.delimiter}${searched}`;
+		try {
+			verifyBinarySymbols([standIn]);
+		} finally {
+			process.env.PATH = searched;
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	it("parses CLI packaging flags cleanly and rejects unknown flags", () => {

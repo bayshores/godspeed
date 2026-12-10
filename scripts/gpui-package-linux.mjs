@@ -22,6 +22,7 @@ import { claudeHelperBinaryName } from "./build-claude-helper.mjs";
 import {
 	APP_NAME,
 	REPO_ROOT,
+	TOOL_OUTPUT_BYTES,
 	gpuiAssetNames,
 	parseCliFlags,
 	readVersion,
@@ -101,10 +102,14 @@ function directorySizeKb(dir) {
 	return Math.ceil(bytes / 1024);
 }
 
-function verifyBinarySymbols(files) {
+/**
+ * Throws when one of `files` needs a newer GLIBC or GLIBCXX than Ubuntu 22.04 has.
+ * @param {string[]} files
+ */
+export function verifyBinarySymbols(files) {
 	for (const file of files) {
 		if (!fs.existsSync(file)) continue;
-		const out = execFileSync("objdump", ["-T", file], { encoding: "utf8" });
+		const out = execFileSync("objdump", ["-T", file], { encoding: "utf8", maxBuffer: TOOL_OUTPUT_BYTES });
 		const checked = checkGlibcVersions(out, file);
 		console.log(`[gpui-package-linux] ${path.basename(file)}: GLIBC=${checked.newestGlibc ?? "none"} GLIBCXX=${checked.newestGlibcxx ?? "none"}`);
 		if (!checked.ok) throw new Error(checked.errors.join("; "));

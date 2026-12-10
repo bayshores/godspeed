@@ -13,6 +13,8 @@ export const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 export const APP_NAME = "godspeed";
 export const BUNDLE_ID = "com.bayshores.godspeed";
 export const MIN_MACOS_VERSION = "14.0";
+/** Room for a tool's whole output. Node stops at 1 MB, less than `objdump -T` prints for the Claude helper. */
+export const TOOL_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 const MODEL_SENTINEL = path.join("models", "Snowflake", "snowflake-arctic-embed-xs", "onnx", "model_quantized.onnx");
 
