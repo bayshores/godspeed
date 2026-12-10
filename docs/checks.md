@@ -41,6 +41,7 @@ The hooks are the files in `.githooks`. `npm install` points git at them for eve
 | A Rust function over 100 lines, a block nested more than 6 deep, a result dropped with `.ok();` | clippy | `Cargo.toml`, `clippy.toml` |
 | An `unwrap` or `expect` in Rust the app runs, other than an `expect` that cannot fail under `#[expect(clippy::expect_used, reason = "...")]` | clippy on the libraries and binaries only | `package.json`, `rust:check` |
 | A bare task spawn, clock read, sleep or file write in Rust | clippy | `clippy.toml` |
+| A process exit in Rust that does not first keep the search model's thread out of ONNX Runtime (`std::process::exit` outside the app's `leave`) | clippy | `clippy.toml` |
 | A Rust `pub` item whose name the code the app builds writes only where an item is defined or in a `pub use` | `tests/repo/rust-pub-used.test.ts` | the test |
 | A Rust `pub` item that no other crate, and no test outside its crate's `src`, names along a path from the crate (`use gs_core::a::B`, `gs_core::a::b()`), through a macro the crate exports, or in the signature of an item it takes; where two items of the crate share a name, only a path to the item's own module counts. A crate with no library (the app) is left out, because rustc already reports what a binary does not use | `tests/repo/rust-pub-used.test.ts` | `tests/repo/exceptions/rust-pub-used.json` |
 | A `pub` line at the root of a binary (the app's `main.rs`), which hides what is under it from rustc's dead code report | `tests/repo/rust-pub-used.test.ts` | the test |

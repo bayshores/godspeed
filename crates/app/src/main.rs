@@ -175,6 +175,8 @@ fn install_shown_services(
 	let quit_locks = locks.clone();
 	let quit_updater = updater.clone();
 	cx.on_app_quit(move |_| {
+		// Before anything that can run out of time: the quit exits whether or not the rest is done.
+		gs_services::rest_before_exit();
 		#[cfg(target_os = "macos")]
 		os::mac::countdown::remove();
 		let app = quit_app.clone();
@@ -193,6 +195,14 @@ fn install_shown_services(
 		}
 	})
 	.detach();
+}
+
+/// Exits with `code`. The search model's thread is kept out of ONNX Runtime first, since an exit
+/// with a thread inside it crashes the process.
+#[expect(clippy::disallowed_methods, reason = "the one exit, which rests the search model first")]
+fn leave(code: i32) -> ! {
+	gs_services::rest_before_exit();
+	std::process::exit(code)
 }
 
 struct BootConfig {
@@ -230,7 +240,7 @@ fn finish_boot(
 			}
 			eprintln!("{why}");
 			// AppKit's quit always exits with 0, and a window that never opened is a failure.
-			std::process::exit(1);
+			leave(1);
 		}
 	}
 }
@@ -252,7 +262,7 @@ fn boot_inside_app(
 			self_test::fail(&why);
 		}
 		eprintln!("{why}");
-		std::process::exit(1);
+		leave(1);
 	}
 	if needs_backup {
 		let progress = Arc::new(BackupProgress::default());
@@ -357,6 +367,8 @@ fn main() -> ExitCode {
 			let _ = gs_base::tasks::spawn_blocking("window close", move || gs_services::app::window_page::set_window_page(&app, None)).await;
 		});
 	}
+	// Windows and Linux end here. A Mac exits inside AppKit's quit, after the quit hook.
+	gs_services::rest_before_exit();
 	ExitCode::SUCCESS
 }
 

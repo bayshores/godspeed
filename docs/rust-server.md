@@ -188,3 +188,4 @@ On Mac and Linux, an advisory lock on the data folder itself (no lock file) keep
 - PDFs read before the switch keep their saved text. Only new PDFs go through the Rust reader.
 - ONNX Runtime's KleidiAI kernels stay on. Turning them off (`mlas.disable_kleidiai`) saved about 200 MB but changed the vectors by up to 0.014.
 - The search model is dropped after 5 quiet minutes and loaded again on the next search (about 40 ms). On a Mac this frees about 15 MB; ONNX Runtime keeps the rest of its memory for the life of the process.
+- An exit takes ONNX Runtime's own tables apart, and a thread still inside it then crashes the process. So every way out (a quit, the end of `main`, the app's `leave`) first calls `rest_before_exit`: it waits up to 5 seconds for the call in flight and lets no other start.

@@ -9,7 +9,7 @@
 //! batch), so a batch is embedded exactly as the caller grouped it.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Once, mpsc};
 use std::time::Duration;
 
 use ort::environment::Environment;
@@ -31,6 +31,29 @@ const UNLOAD: Duration = Duration::from_secs(5 * 60);
 
 /// What a batch gets when the model thread is gone (the worker's exit message).
 const STOPPED: &str = "The search worker stopped (code 1)";
+
+/// How long an exit waits for the call into ONNX Runtime in flight.
+const EXIT_WAIT: Duration = Duration::from_secs(5);
+
+/// Held by a thread while it is inside ONNX Runtime. An exit takes ONNX Runtime's own tables
+/// apart, and a thread still inside it then crashes the process, so an exit keeps this for good.
+static INSIDE_RUNTIME: Mutex<()> = Mutex::new(());
+
+/// Waits for the call into ONNX Runtime in flight and lets no other start. Every way out of the
+/// process calls it right before it exits, and two ways out can meet, so only the first call acts.
+pub fn rest_before_exit() {
+	static RESTED: Once = Once::new();
+	RESTED.call_once(|| {
+		if !keep(&INSIDE_RUNTIME, EXIT_WAIT) {
+			eprintln!("[search] the search model was still busy after {} s, so the exit did not wait for it", EXIT_WAIT.as_secs());
+		}
+	});
+}
+
+/// Takes `gate` for good. False when its holder was still busy after `wait`.
+fn keep(gate: &Mutex<()>, wait: Duration) -> bool {
+	gate.try_lock_for(wait).map(std::mem::forget).is_some()
+}
 
 type Reply = oneshot::Sender<Result<Vec<f32>, String>>;
 
@@ -100,6 +123,7 @@ fn environment(models: &Path) -> Result<Environment, String> {
 	if let Some(environment) = kept.as_ref() {
 		return Ok(environment.clone());
 	}
+	let _inside = INSIDE_RUNTIME.lock();
 	#[cfg(target_os = "linux")]
 	let builder = ort::init_from(models.with_file_name(RUNTIME_LIBRARY)).map_err(|e| format!("The search engine could not load: {e}. Reinstall or update godspeed to fix it (from source: run `node scripts/fetch-onnxruntime.mjs`)."))?;
 	#[cfg(not(target_os = "linux"))]
@@ -120,7 +144,10 @@ fn serve(environment: &Environment, dir: &Path, jobs: &mpsc::Receiver<Job>) {
 	let mut grown = false;
 	let mut quiet = Duration::ZERO;
 	loop {
-		match jobs.recv_timeout(IDLE) {
+		let next = jobs.recv_timeout(IDLE);
+		// Taken after the wait, so a thread with nothing to do never holds up an exit.
+		let _inside = INSIDE_RUNTIME.lock();
+		match next {
 			Ok(job) => {
 				let out = match model.get_or_insert_with(|| Model::load(environment, dir)) {
 					Ok(m) => m.embed(&job.texts, false),
@@ -141,7 +168,11 @@ fn serve(environment: &Environment, dir: &Path, jobs: &mpsc::Receiver<Job>) {
 					model = None;
 				}
 			}
-			Err(mpsc::RecvTimeoutError::Disconnected) => return,
+			Err(mpsc::RecvTimeoutError::Disconnected) => {
+				// Closing the model is a call into ONNX Runtime too.
+				drop(model);
+				return;
+			}
 		}
 	}
 }
@@ -271,6 +302,16 @@ mod tests {
 			let want: Vec<i64> = want[name.as_str()].as_arr().unwrap().iter().flat_map(|r| r.as_arr().unwrap().iter().map(|n| n.as_i64().unwrap())).collect();
 			assert_eq!(batch.ids, want, "{name}");
 		}
+	}
+
+	#[test]
+	fn an_exit_waits_for_the_call_in_flight_and_lets_no_other_start() {
+		let gate = Mutex::new(());
+		let inside = gate.lock();
+		assert!(!keep(&gate, Duration::from_millis(20)), "a call is still in flight");
+		drop(inside);
+		assert!(keep(&gate, Duration::from_millis(20)), "the call ended");
+		assert!(gate.try_lock().is_none(), "no call starts once the exit has the gate");
 	}
 
 	#[tokio::test]

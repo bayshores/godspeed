@@ -283,12 +283,12 @@ fn report(run: &Rc<RefCell<Run>>, check: &'static str, outcome: Result<String, S
 		}
 	}
 	if run.waiting.is_empty() {
-		std::process::exit(i32::from(run.failed))
+		crate::leave(i32::from(run.failed))
 	}
 }
 
 /// Ends a run whose window could not be made.
 pub(crate) fn fail(why: &str) -> ! {
 	eprintln!("self-test: FAIL: the hidden window opens: {why}");
-	std::process::exit(1)
+	crate::leave(1)
 }

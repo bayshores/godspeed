@@ -17,6 +17,7 @@ use std::sync::Arc;
 use gs_base::config::Paths;
 use gs_base::events::Events;
 use gs_base::locks::Locks;
+pub use gs_search::embed::rest_before_exit;
 use gs_store::Stores;
 
 /// The whole server's state: every route gets an `Arc<App>`. Each service
