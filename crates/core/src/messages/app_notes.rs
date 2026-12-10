@@ -35,7 +35,8 @@ pub(crate) fn opener_answer_text(record: &Json, topic_done_call_id: &str, answer
 
 /// The app-note marker an input carries, or none. An opener answer carries its lines itself, and a
 /// continue is not his input. `asked` is the question from earlier a text about one asks about.
-pub fn app_note_for(record: &Json, input: &ChatInput, asked: Option<&Json>) -> Option<Json> {
+/// `test` is what the latest run of the open problem's test gave, when the teacher has not heard.
+pub fn app_note_for(record: &Json, input: &ChatInput, asked: Option<&Json>, test: Option<String>) -> Option<Json> {
 	if matches!(input, ChatInput::Continue | ChatInput::OpenerAnswer { .. }) {
 		return None;
 	}
@@ -62,6 +63,8 @@ pub fn app_note_for(record: &Json, input: &ChatInput, asked: Option<&Json>) -> O
 		}
 		_ => {}
 	}
+	// Last: what the run printed follows it.
+	lines.extend(test);
 	(!lines.is_empty()).then(|| new_app_note_marker(&lines, details))
 }
 
@@ -268,26 +271,37 @@ mod tests {
 		let record = kept_at(24 * 60);
 		assert_eq!(opener_answer_text(&record, "t1", &Json::Null), "[Resumed] He came back to this session after a stop.\n[Opener] Cross-validation: he skipped it.");
 		let text = ChatInput::Text { text: "why?".into(), attachments: None, about: None };
-		let note = app_note_for(&record, &text, None).unwrap();
+		let note = app_note_for(&record, &text, None, None).unwrap();
 		assert_eq!(note["content"], json!("[Resumed] He came back to this session after a stop."));
-		assert!(app_note_for(&kept_at(50), &text, None).is_none(), "same sitting");
+		assert!(app_note_for(&kept_at(50), &text, None, None).is_none(), "same sitting");
 	}
 
 	#[test]
 	fn ask_teacher_on_an_opener_says_it_stays_open() {
 		let ask = ChatInput::Text { text: "why?".into(), attachments: None, about: Some(About::Opener("t1".into())) };
-		let note = app_note_for(&kept_at(50), &ask, None).unwrap();
+		let note = app_note_for(&kept_at(50), &ask, None, None).unwrap();
 		assert_eq!(note["content"], json!("[Opener] Cross-validation: he asked about it before answering; it stays open. Answer his question and end your turn."));
-		let both = app_note_for(&kept_at(24 * 60), &ask, None).unwrap();
+		let both = app_note_for(&kept_at(24 * 60), &ask, None, None).unwrap();
 		assert_eq!(both["content"].as_str().unwrap().lines().count(), 2, "[Resumed] and [Opener]");
+	}
+
+	#[test]
+	fn the_latest_test_run_goes_last_in_the_note() {
+		let text = ChatInput::Text { text: "Why does it fail?".into(), attachments: None, about: None };
+		let test = "[Test] The latest run of `make test` on swap.c failed. It printed last:\nexpected 2, got 1";
+		let alone = app_note_for(&json!({ "messages": [] }), &text, None, Some(test.to_owned())).unwrap();
+		assert_eq!(alone["content"], json!(test));
+		let resumed = app_note_for(&kept_at(24 * 60), &text, None, Some(test.to_owned())).unwrap();
+		assert!(resumed["content"].as_str().unwrap().ends_with(&format!("\n{test}")), "after the single lines");
+		assert!(app_note_for(&json!({ "messages": [] }), &ChatInput::Continue, None, Some(test.to_owned())).is_none(), "it waits for his own input");
 	}
 
 	#[test]
 	fn a_continue_and_an_opener_answer_carry_no_note() {
 		let record = kept_at(24 * 60);
-		assert!(app_note_for(&record, &ChatInput::Continue, None).is_none());
-		assert!(app_note_for(&record, &ChatInput::OpenerAnswer { topic_done_call_id: "t1".into(), answer: None }, None).is_none());
-		assert!(app_note_for(&record, &ChatInput::Next, None).is_some());
+		assert!(app_note_for(&record, &ChatInput::Continue, None, None).is_none());
+		assert!(app_note_for(&record, &ChatInput::OpenerAnswer { topic_done_call_id: "t1".into(), answer: None }, None, None).is_none());
+		assert!(app_note_for(&record, &ChatInput::Next, None, None).is_some());
 	}
 
 	fn options() -> Json {
@@ -311,14 +325,14 @@ mod tests {
 			reviewed("Gradient descent", json!({ "kind": "quiz", "dontKnow": true, "answers": [] })),
 		];
 		let record = json!({ "messages": messages });
-		let next = app_note_for(&record, &ChatInput::Next, None).unwrap();
+		let next = app_note_for(&record, &ChatInput::Next, None, None).unwrap();
 		assert_eq!(next["content"], json!("[From earlier] Bayes' rule wrong, sure 3 of 5, picked About 60%. Eigenvalues right, sure 4 of 5. Gradient descent: he did not know."));
 		messages.push(next);
 		let told = json!({ "messages": messages });
-		assert!(app_note_for(&told, &ChatInput::Next, None).is_none(), "once");
+		assert!(app_note_for(&told, &ChatInput::Next, None, None).is_none(), "once");
 		messages.push(reviewed("Regularization", graded(true, "x", 80)));
 		let answer = ChatInput::Answer { tool_call_id: "q".into(), answer: json!({}), attachments: None };
-		assert_eq!(app_note_for(&json!({ "messages": messages }), &answer, None).unwrap()["content"], json!("[From earlier] Regularization right, sure 4 of 5."));
+		assert_eq!(app_note_for(&json!({ "messages": messages }), &answer, None, None).unwrap()["content"], json!("[From earlier] Regularization right, sure 4 of 5."));
 	}
 
 	#[test]
@@ -349,9 +363,9 @@ mod tests {
 	fn the_keep_note_follows_his_answer_to_its_quiz() {
 		let record = json!({ "messages": kept(Some("keep.fits not shown: this topic already has an analogy.")), "tree": tree() });
 		let answer = |id: &str| ChatInput::Answer { tool_call_id: id.into(), answer: json!({ "kind": "quiz", "correct": true }), attachments: None };
-		assert_eq!(app_note_for(&record, &answer("q5"), None).unwrap()["content"], json!("keep.fits not shown: this topic already has an analogy."));
-		assert!(app_note_for(&record, &answer("q9"), None).is_none(), "another quiz");
-		assert!(app_note_for(&json!({ "messages": kept(None) }), &answer("q5"), None).is_none(), "nothing to say");
+		assert_eq!(app_note_for(&record, &answer("q5"), None, None).unwrap()["content"], json!("keep.fits not shown: this topic already has an analogy."));
+		assert!(app_note_for(&record, &answer("q9"), None, None).is_none(), "another quiz");
+		assert!(app_note_for(&json!({ "messages": kept(None) }), &answer("q5"), None, None).is_none(), "nothing to say");
 	}
 
 	#[test]
@@ -367,21 +381,21 @@ mod tests {
 			result("q3", json!({ "kind": "quiz", "correct": true })),
 		];
 		let answer = |id: &str| ChatInput::Answer { tool_call_id: id.into(), answer: json!({}), attachments: None };
-		let note = app_note_for(&json!({ "messages": messages.clone() }), &answer("q4"), None).unwrap();
+		let note = app_note_for(&json!({ "messages": messages.clone() }), &answer("q4"), None, None).unwrap();
 		assert_eq!(note["content"], json!(format!("{long}\n{spacing}")), "the sibling answered first keeps its note");
 		messages.extend([result("q4", json!({ "kind": "quiz", "correct": true })), note]);
 		messages.extend([json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q5", "name": "quiz", "arguments": {} }] }), check("q5", long)]);
-		assert_eq!(app_note_for(&json!({ "messages": messages.clone() }), &answer("q5"), None).unwrap()["content"], json!(long), "each note once");
+		assert_eq!(app_note_for(&json!({ "messages": messages.clone() }), &answer("q5"), None, None).unwrap()["content"], json!(long), "each note once");
 		let skipped = vec![messages[0].clone(), check("q3", long), result("q3", json!({ "kind": "quiz", "dismissed": true }))];
-		assert!(app_note_for(&json!({ "messages": skipped }), &answer("q9"), None).is_none(), "a skipped quiz sends no note");
+		assert!(app_note_for(&json!({ "messages": skipped }), &answer("q9"), None, None).is_none(), "a skipped quiz sends no note");
 	}
 
 	#[test]
 	fn a_skipped_quiz_sends_no_keep_note() {
 		let record = json!({ "messages": kept(Some("keep.fits not shown: this topic already has an analogy.")), "tree": tree() });
 		let answer = |answer: Json| ChatInput::Answer { tool_call_id: "q5".into(), answer, attachments: None };
-		assert!(app_note_for(&record, &answer(json!({ "kind": "quiz", "dismissed": true })), None).is_none());
-		assert!(app_note_for(&record, &answer(json!({ "kind": "quiz", "correct": true })), None).is_some(), "answered, it does");
+		assert!(app_note_for(&record, &answer(json!({ "kind": "quiz", "dismissed": true })), None, None).is_none());
+		assert!(app_note_for(&record, &answer(json!({ "kind": "quiz", "correct": true })), None, None).is_some(), "answered, it does");
 	}
 
 	#[test]
@@ -390,15 +404,15 @@ mod tests {
 		messages.push(drop(false));
 		let record = json!({ "messages": messages.clone(), "tree": tree() });
 		let line = "[Analogy dropped] Regularization: \"The leash fits one part\"";
-		let note = app_note_for(&record, &ChatInput::Next, None).unwrap();
+		let note = app_note_for(&record, &ChatInput::Next, None, None).unwrap();
 		assert_eq!(note["content"], json!(line));
 		let answer = ChatInput::Answer { tool_call_id: "q6".into(), answer: json!({}), attachments: None };
-		assert_eq!(app_note_for(&record, &answer, None).unwrap()["content"], json!(line));
+		assert_eq!(app_note_for(&record, &answer, None, None).unwrap()["content"], json!(line));
 		messages.push(note);
-		assert!(app_note_for(&json!({ "messages": messages.clone(), "tree": tree() }), &ChatInput::Next, None).is_none(), "once");
+		assert!(app_note_for(&json!({ "messages": messages.clone(), "tree": tree() }), &ChatInput::Next, None, None).is_none(), "once");
 		let mut back = kept(None);
 		back.extend([drop(false), drop(true)]);
-		assert!(app_note_for(&json!({ "messages": back }), &ChatInput::Next, None).is_none(), "brought back first");
+		assert!(app_note_for(&json!({ "messages": back }), &ChatInput::Next, None, None).is_none(), "brought back first");
 
 		let mut stopped = ended();
 		stopped.extend(kept(None));
@@ -421,13 +435,13 @@ mod tests {
 	fn ask_teacher_on_a_question_from_earlier_sends_it_whole() {
 		let item = json!({ "of": { "chatId": "c0", "toolCallId": "t0" }, "nodeId": "n", "topic": "Bayes' rule", "quiz": { "question": "A student got an A. How likely is the tutor?", "options": options(), "correctAnswer": "About 25%", "explanation": "0.06 of 0.24 is a quarter." } });
 		let ask = |picked: Vec<String>| ChatInput::Text { text: "Do I divide by all the A students?".into(), attachments: None, about: Some(About::Review { of: item["of"].clone(), picked }) };
-		let note = app_note_for(&json!({ "messages": [] }), &ask(vec!["About 60%".into()]), Some(&item)).unwrap();
+		let note = app_note_for(&json!({ "messages": [] }), &ask(vec!["About 60%".into()]), Some(&item), None).unwrap();
 		assert_eq!(
 			note["content"],
 			json!("[From earlier] He asked about this question from earlier before answering; it stays open and godspeed grades his answer. Bayes' rule: A student got an A. How likely is the tutor? Options: About 60%; About 25%; About 10%; About 9%. He picked About 60% so far. Explanation: 0.06 of 0.24 is a quarter. Answer his question without giving the answer away, and end your turn.")
 		);
 		assert_eq!(note["details"], json!({ "reviewOf": { "chatId": "c0", "toolCallId": "t0" } }), "a reload finds the question it asked about");
-		let unpicked = app_note_for(&json!({ "messages": [] }), &ask(vec![]), Some(&item)).unwrap();
+		let unpicked = app_note_for(&json!({ "messages": [] }), &ask(vec![]), Some(&item), None).unwrap();
 		assert!(unpicked["content"].as_str().unwrap().contains(" He has not picked yet. "));
 	}
 }

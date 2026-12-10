@@ -16,6 +16,7 @@ pub(crate) fn wait_sentence(teacher: &str, cause: TurnCause, has_steps: bool) ->
 		TurnCause::Retry => "is trying again.",
 		TurnCause::OpenProblem => "is getting the problem ready.",
 		TurnCause::Next | TurnCause::Job => "is writing the next step.",
+		TurnCause::Test => "is reading your test result.",
 	};
 	format!("{teacher} {doing}")
 }
@@ -181,6 +182,7 @@ mod tests {
 		assert_eq!(wait_sentence("Ada", TurnCause::Simpler, false), "Ada is explaining it more simply.");
 		assert_eq!(wait_sentence("Ada", TurnCause::Next, false), "Ada is writing the next step.");
 		assert_eq!(wait_sentence("Ada", TurnCause::Job, false), "Ada is writing the next step.");
+		assert_eq!(wait_sentence("Ada", TurnCause::Test, false), "Ada is reading your test result.");
 		assert_eq!(wait_sentence("Ada", TurnCause::Retry, false), "Ada is trying again.");
 	}
 

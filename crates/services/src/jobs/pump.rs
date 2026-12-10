@@ -25,12 +25,12 @@ pub(super) const GRACE_MS: i64 = 750;
 /// 409 backoff, capped so a busy client cannot spin the pump.
 const RETRY_BACKOFF_MS: [i64; 4] = [500, 1000, 2000, 5000];
 
-/// A probe handoff names its chat; a job steer's chat is on its job record.
+/// A job steer's chat is on its job record; any other marker names its chat.
 pub(super) fn chat_id_of(app: &App, steer: &Json) -> String {
-	if is_probe_handoff(steer) {
-		return steer["details"]["chatId"].str_or_empty().to_owned();
+	match job_id_of(steer) {
+		Some(id) => app.stores.jobs.get_job(id).and_then(|job| job["chatId"].as_str().map(str::to_owned)).unwrap_or_default(),
+		None => steer["details"]["chatId"].str_or_empty().to_owned(),
 	}
-	job_id_of(steer).and_then(|id| app.stores.jobs.get_job(id)).and_then(|job| job["chatId"].as_str().map(str::to_owned)).unwrap_or_default()
 }
 
 /// Starts the chat's pump unless one runs. The pump clears dead weight, then hands every
@@ -176,7 +176,7 @@ async fn run_pump(app: &Arc<App>, chat_id: &str) -> bool {
 			let is_job = app.jobs.wake.lock().entry(chat_id, seq).map(|e| job_id_of(&e.steer).is_some());
 			let Some(is_job) = is_job else { continue };
 			if status == 200 && !is_job {
-				// A probe handoff is accepted with its turn.
+				// A marker of no job (a probe handoff, a passed test) is accepted with its turn.
 				complete_entry(app, chat_id, seq);
 			} else if status != 200 || !is_turn_running(app, chat_id) {
 				defer_or_reject(app, chat_id, seq, &format!("wake turn did not persist steer (status {status})"));
@@ -186,7 +186,7 @@ async fn run_pump(app: &Arc<App>, chat_id: &str) -> bool {
 	}
 }
 
-/// A job marker that failed to start stays pending (deferred); a probe handoff is dropped.
+/// A job marker that failed to start stays pending (deferred); a marker of no job is dropped.
 fn defer_or_reject(app: &App, chat_id: &str, seq: u64, error: &str) {
 	let mut wake = app.jobs.wake.lock();
 	let Some(entry) = wake.entry(chat_id, seq) else { return };

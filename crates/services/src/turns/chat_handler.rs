@@ -41,6 +41,7 @@ use super::lesson_problems::problems_view;
 use super::job_host::run_job;
 use super::lesson_session::{SessionPlan, SessionPlanFacts, opener, settle_turn_session};
 use super::lesson_setup::{LessonTurn, draws_figures, every_turn_rules_for, lesson_setup};
+use super::problem_tests;
 use super::reply_nudges::{add_notes, reply_notes, take_notes};
 use super::review::askable;
 use super::turn_liveness::{begin_turn, end_turn, turn_started};
@@ -172,12 +173,17 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 		TurnInput::Chat(chat) => input_appends(&record, chat, attachments).map_err(|ChatInputError(message)| ChatReply::error(400, &message))?,
 	};
 
+	// What the open problem's test last gave, for the app note, while the teacher has not heard.
+	let (test_run, test_note) = problem_tests::news(app, &record, chat_id).unzip();
+	let mut test_told = None;
+
 	// The [Today] note goes right before a learner message when the day, the open deadlines or a
 	// compaction call for a fresh one. The app note goes there too.
 	if let TurnInput::Chat(chat @ (ChatInput::Text { .. } | ChatInput::Next | ChatInput::Open { .. })) = input {
 		let at = appends.len().saturating_sub(1);
-		let notes = today_note_for(app, &record).into_iter().chain(app_note_for(&record, chat, asked.as_ref()));
+		let notes = today_note_for(app, &record).into_iter().chain(app_note_for(&record, chat, asked.as_ref(), test_note.clone()));
 		appends.splice(at..at, notes);
+		test_told = test_run;
 	}
 	let mut merged: Vec<Json> = messages.iter().chain(&appends).cloned().collect();
 
@@ -188,10 +194,11 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 	// sits between two results of one call batch.
 	if let TurnInput::Chat(chat @ ChatInput::Answer { .. }) = input
 		&& !sibling_waits
-		&& let Some(note) = app_note_for(&record, chat, None)
+		&& let Some(note) = app_note_for(&record, chat, None, test_note)
 	{
 		appends.push(note.clone());
 		merged.push(note);
+		test_told = test_run;
 	}
 	if let TurnInput::Chat(ChatInput::Answer { answer, .. }) = input
 		&& sibling_waits
@@ -222,6 +229,9 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 	turn_started(app, chat_id);
 	if let TurnInput::Chat(ChatInput::Answer { answer, .. }) = input {
 		record_answer(app, &record, answer);
+	}
+	if let Some(run) = test_told {
+		problem_tests::told(app, chat_id, run);
 	}
 	note_steers_durable(app, chat_id, &merged);
 	Ok(Accepted { record, appends, merged, cause })
@@ -726,7 +736,7 @@ mod tests {
 		assert_eq!(approvals[0]["allow"], json!(false));
 		assert_eq!(approvals[0]["message"], json!(JOB_ASK_REFUSAL));
 
-		// 2. Learner steer and probe-handoff turns STILL wait for approval instead of refusing.
+		// 2. Learner steer, probe-handoff and passed-test turns STILL wait for approval instead of refusing.
 		for (label, existing, input) in [
 			(
 				"learner steer",
@@ -740,6 +750,14 @@ mod tests {
 				"probe-handoff",
 				Vec::new(),
 				TurnInput::Steers(vec![json!({ "id": "h1", "role": "custom", "customType": "probe-handoff", "content": "Start lesson", "timestamp": 1 })]),
+			),
+			(
+				"passed test",
+				vec![
+					json!({ "id": "u1", "role": "user", "content": "Pointers", "timestamp": 1 }),
+					json!({ "id": "a1", "role": "assistant", "content": [{ "type": "text", "text": "Sure." }], "stopReason": "stop", "timestamp": 2 }),
+				],
+				TurnInput::Steers(vec![json!({ "id": "steer_test_p1", "role": "custom", "customType": "test-passed", "content": "[Test] It passed.", "timestamp": 3 })]),
 			),
 		] {
 			let agent = FakeAgent::new(vec![vec![

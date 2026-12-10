@@ -20,7 +20,7 @@ use gs_core::session::problem_test::TestRun;
 use gs_json::Json;
 use gs_services::app::teacher_name;
 use gs_services::turns::folder_chats::{create_folder_chat, folder_chat};
-use gs_services::turns::problem_tests::{NO_TEST, TestWatch, start_test};
+use gs_services::turns::problem_tests::{NO_TEST, TestWatch, open_problem_test, start_test};
 use gs_services::turns::turn_runs::{abort_turn, attach_turn};
 use gs_services::turns::answer_approval;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
@@ -347,7 +347,8 @@ impl Terminal {
 		if let Some(problem) = &load.extras.open_problem
 			&& self.seen.insert(format!("problem {}", problem.tool_call_id))
 		{
-			self.say_apart(&format!("{}\n\n", problem_text(problem, load.extras.open_test.as_ref()))).await?;
+			let test = self.chat_id.as_deref().and_then(|chat_id| open_problem_test(&self.app, chat_id));
+			self.say_apart(&format!("{}\n\n", problem_text(problem, test.as_ref()))).await?;
 		}
 		if let Some(question) = load.record.as_ref().and_then(|record| record.pending.as_ref())
 			&& self.seen.insert(format!("question {}", question.tool_call_id))

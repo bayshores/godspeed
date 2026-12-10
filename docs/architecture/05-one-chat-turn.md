@@ -156,6 +156,7 @@ Delivery:
 Rules:
 
 - A marker already in transcript is never delivered twice; a failed bookkeeping step cannot replay one.
+- Two markers have no job behind them and name their chat in `details.chatId`: the probe handoff, and `test-passed`, a folder chat's problem whose test passed for the first time ([8.3](08.3-the-terminal-command.md)). Neither is kept in a file, so one whose wake turn fails to start is dropped. A `test-passed` marker rides a live turn like a job's; a probe handoff never does.
 - `register_live_agent` restores pending deliveries from job records before a new agent's first steering poll, so a restart loses nothing.
 - Only a computing worker can be aborted. An abort saves its own pending abort notice (`delivery: {kind: "abort"}`).
 - Deleting a lesson drops its pending deliveries (`discard_chat_deliveries`). Only a live turn or computing worker blocks deletion.

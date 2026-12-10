@@ -303,15 +303,22 @@ fn the_test_word_runs_the_open_problems_test_and_prints_how_it_went() {
 	gs_base::fsx::write_text_atomic(&desk.code.join("answer.txt"), "41\n").unwrap();
 	let mut screen = desk.terminal();
 	let opened = screen.read_to(PROMPT);
-	assert!(opened.ends_with("Problem\nWrite 42 into answer.txt.\n\nTest: grep -x 42 answer.txt\nType /test to run it.\n\n> "), "{opened:?}");
+	assert!(opened.ends_with("Problem\nWrite 42 into answer.txt.\n\nTest: grep -x 42 answer.txt\nType /test to run it. After that, each save of answer.txt runs it.\n\n> "), "{opened:?}");
 
 	screen.type_line("/test");
 	let failed = screen.read_to(PROMPT);
 	assert!(failed.starts_with("  Running the test.\n  Test failed (") && failed.ends_with(" s).\n> "), "{failed:?}");
+	// From then on a save runs it: the lines start under the prompt that waited. The problem's
+	// first pass wakes the teacher, with nothing typed.
+	desk.agent.push(vec![says("It passes. Next, the empty file.")]);
 	gs_base::fsx::write_text_atomic(&desk.code.join("answer.txt"), "42\n").unwrap();
-	screen.type_line("/test");
 	let passed = screen.read_to(PROMPT);
-	assert!(passed.starts_with("  Running the test.\n  Test passed (") && passed.ends_with(" s).\n    42\n> "), "{passed:?}");
+	assert!(passed.starts_with("\n  Running the test.\n  Test passed (") && passed.ends_with(" s).\n    42\n> "), "{passed:?}");
+	let woken = screen.read_to(PROMPT);
+	assert!(woken.ends_with("It passes. Next, the empty file.\n\n> "), "{woken:?}");
+	screen.type_line("/test");
+	let again = screen.read_to(PROMPT);
+	assert!(again.starts_with("  Running the test.\n  Test passed ("), "the word still runs it at any time: {again:?}");
 }
 
 #[test]

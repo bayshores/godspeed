@@ -1,4 +1,5 @@
-//! The wake pipeline: delivers finished sub-agent jobs (and probe handoffs) into their lesson.
+//! The wake pipeline: delivers finished sub-agent jobs (and probe handoffs, and a problem's first
+//! passed test) into their lesson.
 //!
 //! One registry per chat, two vehicles. While a turn streams, pending markers go into the live
 //! agent's steering queue and land at its next turn boundary; settlement (`settle_steers`) then
@@ -93,7 +94,7 @@ pub(super) fn is_probe_handoff(steer: &Json) -> bool {
 	is_custom(steer, "probe-handoff")
 }
 
-/// The job a steer belongs to; None for a probe handoff.
+/// The job a steer belongs to; None for a probe handoff or a passed test.
 pub(super) fn job_id_of(steer: &Json) -> Option<&str> {
 	steer["details"]["jobId"].as_str()
 }

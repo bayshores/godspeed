@@ -168,7 +168,7 @@ mod tests {
 			json!({ "id": topic, "role": "custom", "customType": "review", "content": "", "display": true, "details": details, "timestamp": at })
 		};
 		let mut messages = vec![review("Eigenvalues", 1), review("Gradient descent", 2)];
-		let note = app_note_for(&json!({ "messages": messages }), &ChatInput::Next, None).unwrap();
+		let note = app_note_for(&json!({ "messages": messages }), &ChatInput::Next, None, None).unwrap();
 		messages.push(note);
 		messages.push(json!({ "id": "n", "role": "custom", "customType": "practice-next", "content": "[NEXT PROBLEM]", "timestamp": 3 }));
 		let seen = to_llm_messages(&messages);
@@ -186,7 +186,7 @@ mod tests {
 			json!({ "id": "d", "role": "custom", "customType": "analogy-drop", "content": "", "details": { "of": "q5" }, "timestamp": 4 }),
 			json!({ "id": "p", "role": "custom", "customType": "phrase-drop", "content": "", "details": { "of": "q5" }, "timestamp": 5 }),
 		];
-		let note = app_note_for(&json!({ "messages": messages }), &ChatInput::Next, None).unwrap();
+		let note = app_note_for(&json!({ "messages": messages }), &ChatInput::Next, None, None).unwrap();
 		messages.push(note);
 		let seen = to_llm_messages(&messages);
 		assert_eq!(seen.len(), 3, "the call, its answer and the note");
