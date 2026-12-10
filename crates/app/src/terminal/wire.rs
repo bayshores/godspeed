@@ -7,8 +7,8 @@ use gs_json::{Json, json, parse, stringify};
 /// What the terminal sends.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum FromTerminal {
-	/// First: the folder the command was typed in.
-	Hello { folder: String },
+	/// First: the folder the command was typed in, and whether it asked for a new chat there.
+	Hello { folder: String, new: bool },
 	/// A line the learner typed.
 	Line(String),
 	/// Ctrl-C.
@@ -18,7 +18,7 @@ pub(super) enum FromTerminal {
 impl FromTerminal {
 	pub(super) fn to_line(&self) -> String {
 		let message = match self {
-			FromTerminal::Hello { folder } => json!({ "type": "hello", "folder": folder.as_str() }),
+			FromTerminal::Hello { folder, new } => json!({ "type": "hello", "folder": folder.as_str(), "new": *new }),
 			FromTerminal::Line(text) => json!({ "type": "line", "text": text.as_str() }),
 			FromTerminal::Interrupt => json!({ "type": "interrupt" }),
 		};
@@ -28,7 +28,7 @@ impl FromTerminal {
 	pub(super) fn parse(line: &str) -> Option<FromTerminal> {
 		let message = parse(line).ok()?;
 		match message["type"].as_str()? {
-			"hello" => Some(FromTerminal::Hello { folder: message["folder"].as_str()?.to_owned() }),
+			"hello" => Some(FromTerminal::Hello { folder: message["folder"].as_str()?.to_owned(), new: message["new"].as_bool()? }),
 			"line" => Some(FromTerminal::Line(message["text"].as_str()?.to_owned())),
 			"interrupt" => Some(FromTerminal::Interrupt),
 			_ => None,
@@ -61,7 +61,8 @@ mod tests {
 	#[test]
 	fn every_message_survives_its_line_and_stays_on_one() {
 		let folder = "/Users/ada/my \"code\"".to_owned();
-		for message in [FromTerminal::Hello { folder }, FromTerminal::Line("int main() {\t// é\n}".to_owned()), FromTerminal::Interrupt] {
+		let hellos = [true, false].map(|new| FromTerminal::Hello { folder: folder.clone(), new });
+		for message in hellos.into_iter().chain([FromTerminal::Line("int main() {\t// é\n}".to_owned()), FromTerminal::Interrupt]) {
 			let line = message.to_line();
 			assert_eq!(line.matches('\n').count(), 1, "{line:?}");
 			assert_eq!(FromTerminal::parse(line.trim_end()), Some(message));

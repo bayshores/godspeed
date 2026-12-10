@@ -1,6 +1,7 @@
 //! A chat the learner started from a terminal in a folder of their own. It remembers that folder,
 //! its agent works there, and the same folder goes on with the same chat. The agent changes files
-//! inside the folder without asking, unless the learner's home or the godspeed folder lies in it.
+//! inside the folder without asking, unless the learner's home lies in it or it shares a path with
+//! the godspeed folder.
 
 use std::path::{Path, PathBuf};
 
@@ -33,13 +34,15 @@ pub(super) fn chat_folder(record: &Json) -> Option<PathBuf> {
 	record["folder"].as_str().map(PathBuf::from).filter(|folder| folder.is_dir())
 }
 
-/// Where the chat's agent changes files without asking: `folder`, unless one of `kept` (the
-/// learner's home and the godspeed folder) is that folder or lies inside it, where every change
-/// still asks.
-pub(super) fn free_writes_in(folder: &Path, kept: [&Path; 2]) -> Option<PathBuf> {
-	let real = |path: &Path| real_path(path).unwrap_or_else(|| path.to_path_buf());
-	let folder_real = real(folder);
-	(!kept.iter().any(|kept| real(kept).starts_with(&folder_real))).then(|| folder.to_path_buf())
+/// Where the chat's agent changes files without asking: `folder`. Every change still asks when
+/// the learner's `home` is that folder or lies inside it, and when the `godspeed` folder does or
+/// holds it: godspeed's own files change as they do in any other chat.
+pub(super) fn free_writes_in(folder: &Path, home: &Path, godspeed: &Path) -> Option<PathBuf> {
+	// A folder whose real place cannot be read is never free.
+	let real = real_path(folder)?;
+	let holds = |kept: &Path| is_path_inside_folder(&kept.to_string_lossy(), &real, true);
+	let in_godspeed = is_path_inside_folder(&real.to_string_lossy(), godspeed, true);
+	(!holds(home) && !holds(godspeed) && !in_godspeed).then(|| folder.to_path_buf())
 }
 
 /// True when `ask`, a turn's permission question, is one of Claude Code's file changes on a file
@@ -135,17 +138,28 @@ mod tests {
 	}
 
 	#[test]
-	fn a_folder_that_holds_the_learners_home_or_the_godspeed_folder_keeps_asking() {
+	fn a_folder_that_holds_the_learners_home_or_shares_a_path_with_the_godspeed_folder_keeps_asking() {
 		let root = scratch_dir("folder-home");
 		let (home, godspeed) = (root.join("home"), root.join("home/Documents/godspeed"));
 		std::fs::create_dir_all(&godspeed).unwrap();
-		let kept = [home.as_path(), godspeed.as_path()];
-		assert_eq!(free_writes_in(&home, kept), None);
-		assert_eq!(free_writes_in(&root, kept), None, "a folder above the home");
-		assert_eq!(free_writes_in(&godspeed, kept), None);
-		assert_eq!(free_writes_in(&home.join("Documents"), kept), None, "a folder that holds the godspeed folder");
-		for free in [home.join("code/cse29"), godspeed.join("made/hw3")] {
-			assert_eq!(free_writes_in(&free, kept), Some(free.clone()));
+		let free_writes = |folder: &Path| free_writes_in(folder, &home, &godspeed);
+		assert_eq!(free_writes(&home), None);
+		assert_eq!(free_writes(&root), None, "a folder above the home");
+		assert_eq!(free_writes(&godspeed), None);
+		assert_eq!(free_writes(&home.join("Documents")), None, "a folder that holds the godspeed folder");
+		let (code, beside) = (home.join("code/cse29"), home.join("Documents/godspeed-notes"));
+		let own = [".godspeed", "spaces/cse29", "made/hw3"].map(|inside| godspeed.join(inside));
+		for folder in own.iter().chain([&code, &beside]) {
+			std::fs::create_dir_all(folder).unwrap();
 		}
+		for folder in &own {
+			assert_eq!(free_writes(folder), None, "{folder:?}: a folder of godspeed's own");
+		}
+		assert_eq!(free_writes(&code), Some(code.clone()));
+		assert_eq!(free_writes(&beside), Some(beside.clone()), "a folder whose name only begins like the godspeed folder's");
+		assert_eq!(free_writes(&home.join("code/gone")), None, "a folder that is not there");
+		// A godspeed folder still to be made is kept by the folder that will hold it.
+		assert_eq!(free_writes_in(&code, &home, &code.join("godspeed")), None);
+		assert_eq!(free_writes_in(&code, &home, &home.join("later/godspeed")), Some(code.clone()));
 	}
 }

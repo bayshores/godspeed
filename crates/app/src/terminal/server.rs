@@ -35,6 +35,8 @@ use crate::records::spaces::Space;
 /// Where the learner types.
 const PROMPT: &str = "> ";
 const ASK_TOPIC: &str = "What do you want to work on?";
+/// Names no program: the learner may have typed the command with its folder.
+const HOW_TO_BEGIN_ANOTHER: &str = "For a new chat here, add \"new\" to the command.";
 /// The largest file of code a typed file name sends as an answer.
 const CODE_FILE_BYTES: u64 = 200_000;
 
@@ -58,13 +60,13 @@ async fn run(app: Arc<gs_services::App>, stream: ChatStream) -> Result<(), Strin
 	let (read, write) = stream.into_split();
 	let mut typed = BufReader::new(read).lines();
 	let hello = typed.next_line().await.map_err(broken)?;
-	let Some(FromTerminal::Hello { folder }) = hello.as_deref().and_then(FromTerminal::parse) else {
+	let Some(FromTerminal::Hello { folder, new }) = hello.as_deref().and_then(FromTerminal::parse) else {
 		return Err("the terminal did not say which folder it is in".to_owned());
 	};
 	// Before the first read of the chat, so no turn begins or ends unseen.
 	let mut events = app.events.subscribe();
 	let mut terminal = Terminal::new(app, write, folder);
-	terminal.open().await?;
+	terminal.open(new).await?;
 	// A turn already running when the terminal opened began before it could hear of it.
 	let mut turn = terminal.attach().await;
 	// What it said so far comes first, so the card that waits in it is the last thing shown.
@@ -175,12 +177,13 @@ impl Terminal {
 		self.say(text).await
 	}
 
-	/// The folder's chat with what waits in it, or the questions that begin a new one.
-	async fn open(&mut self) -> Result<(), String> {
+	/// The folder's chat with what waits in it, or the questions that begin a new one: in a folder
+	/// that has none, and when the learner asked for a `new` one.
+	async fn open(&mut self, new: bool) -> Result<(), String> {
 		let (app, folder) = (self.app.clone(), self.folder.clone());
 		let (found, spaces) = blocking("terminal command open", move || {
 			let spaces: Vec<Space> = app.stores.spaces.list_spaces().iter().map(Space::from_summary).filter(|space| !space.closed).collect();
-			(folder_chat(&app, &folder), spaces)
+			(if new { None } else { folder_chat(&app, &folder) }, spaces)
 		})
 		.await?;
 		let teacher = teacher_name(&self.app);
@@ -197,7 +200,7 @@ impl Terminal {
 			return self.say(&format!("{}\n{PROMPT}", lines.join("\n"))).await;
 		};
 		let chat_id = chat["id"].str_or_empty().to_owned();
-		self.say(&format!("godspeed\nBack in \"{}\" with {teacher}.\n\n", chat["title"].str_or_empty())).await?;
+		self.say(&format!("godspeed\nBack in \"{}\" with {teacher}.\n{HOW_TO_BEGIN_ANOTHER}\n\n", chat["title"].str_or_empty())).await?;
 		self.chat_id = Some(chat_id.clone());
 		let load = self.load(&chat_id).await?;
 		let items = load.record.as_ref().map_or(&[][..], |record| &record.items[..]);
@@ -254,6 +257,8 @@ impl Terminal {
 
 	/// Prints what the streaming message gained, and ends its paragraph with the message.
 	async fn stream(&mut self, full: &str, ended: bool) -> Result<(), String> {
+		// The message's last line breaks wait for the words after them, so its words never end a line.
+		let full = full.trim_end();
 		if !full.is_empty() {
 			let step = stream_step(&self.streaming, full);
 			match self.streaming.is_empty() {
@@ -264,7 +269,7 @@ impl Terminal {
 		}
 		if ended && !self.streaming.is_empty() {
 			self.streaming.clear();
-			// A step printed inside the message already ended its line.
+			// Only a step printed after the message's words has ended the line, and it stands apart already.
 			if !self.line_ended {
 				self.say("\n\n").await?;
 			}

@@ -37,11 +37,16 @@ impl Desk {
 
 	/// A terminal opened in the code folder.
 	fn terminal(&self) -> Screen {
+		self.opened(false)
+	}
+
+	/// A terminal opened in the code folder, for the folder's chat or a `new` one.
+	fn opened(&self, new: bool) -> Screen {
 		let (mine, apps) = StdStream::pair().unwrap();
 		serve(self.app.clone(), apps);
 		mine.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
 		let mut screen = Screen { to_app: mine.try_clone().unwrap(), from_app: BufReader::new(mine) };
-		screen.send(&FromTerminal::Hello { folder: self.code.to_string_lossy().into_owned() });
+		screen.send(&FromTerminal::Hello { folder: self.code.to_string_lossy().into_owned(), new });
 		screen
 	}
 }
@@ -107,11 +112,44 @@ fn a_new_folder_begins_a_chat_in_a_space_and_the_same_folder_goes_on_with_it() {
 
 	// A second terminal in the folder shows where the chat stands, and hears a turn begun elsewhere.
 	let mut second = desk.terminal();
-	assert_eq!(second.read_to(PROMPT), format!("godspeed\nBack in \"Pointers in C\" with {teacher}.\n\nA pointer holds an address.\n\n> "));
+	assert_eq!(second.read_to(PROMPT), format!("godspeed\nBack in \"Pointers in C\" with {teacher}.\n{HOW_TO_BEGIN_ANOTHER}\n\nA pointer holds an address.\n\n> "));
 	desk.agent.push(vec![says("It can also be null.")]);
 	screen.type_line("And?");
 	assert_eq!(screen.read_to(PROMPT), "It can also be null.\n\n> ");
 	assert_eq!(second.read_to(PROMPT), "\nIt can also be null.\n\n> ", "apart from the prompt it stood at");
+}
+
+#[test]
+fn a_chat_asked_for_as_new_begins_beside_the_folders_chat_and_the_folder_goes_on_with_the_one_last_worked_in() {
+	let desk = Desk::new("cse29");
+	let teacher = teacher_name(&desk.app);
+	// A chat's last change is kept to the millisecond.
+	let later = || std::thread::sleep(Duration::from_millis(5));
+	let back_in = |title: &str| format!("godspeed\nBack in \"{title}\" with {teacher}.\n{HOW_TO_BEGIN_ANOTHER}\n\n");
+
+	let mut first = desk.terminal();
+	first.read_to(PROMPT);
+	desk.agent.push(vec![says("A pointer holds an address.")]);
+	first.type_line("Pointers in C");
+	first.read_to(PROMPT);
+
+	later();
+	let mut new = desk.opened(true);
+	assert_eq!(new.read_to(PROMPT), format!("godspeed\nA new chat with {teacher} in this folder.\n{ASK_TOPIC}\n> "), "the folder's chat is not opened");
+	desk.agent.push(vec![says("A struct groups values.")]);
+	new.type_line("Structs");
+	assert_eq!(new.read_to(PROMPT), "A struct groups values.\n\n> ");
+	let folder = desk.code.to_string_lossy().into_owned();
+	let in_folder: Vec<String> = desk.app.stores.chats.list_chats().iter().filter(|chat| chat["folder"].as_str() == Some(&folder)).map(|chat| chat["title"].str_or_empty().to_owned()).collect();
+	assert_eq!(in_folder, ["Structs", "Pointers in C"], "both chats stay");
+	assert_eq!(desk.terminal().read_to(PROMPT), format!("{}A struct groups values.\n\n> ", back_in("Structs")));
+
+	// Work in the earlier chat makes it the folder's chat again.
+	later();
+	desk.agent.push(vec![says("It can also be null.")]);
+	first.type_line("And?");
+	first.read_to(PROMPT);
+	assert_eq!(desk.terminal().read_to(PROMPT), format!("{}It can also be null.\n\n> ", back_in("Pointers in C")));
 }
 
 #[test]
@@ -232,7 +270,9 @@ fn a_step_printed_inside_a_message_leaves_no_blank_lines_behind() {
 		terminal.say_apart("  Running a command\n").await.unwrap();
 		terminal.stream("Let me look.", true).await.unwrap();
 		terminal.say_apart("  Changing files\n").await.unwrap();
-		terminal.stream("It works.", true).await.unwrap();
+		// The words' own last line break adds no second blank line.
+		terminal.stream("It works.\n", false).await.unwrap();
+		terminal.stream("It works.\n", true).await.unwrap();
 		mine.into_std().unwrap()
 	});
 	to_screen.set_nonblocking(false).unwrap();

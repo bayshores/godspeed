@@ -2,10 +2,11 @@
 //! folder: where it works, that the terminal shows plain text only, and that code lives in the
 //! learner's files. Pure.
 
+use super::jobs::JobKind;
 use super::tool_switches::VISUAL_TOOL;
 
 /// The tools whose result only the window can show. A folder chat's teacher does not get them.
-pub const WINDOW_ONLY_TOOLS: [&str; 2] = [VISUAL_TOOL, "demo"];
+pub const WINDOW_ONLY_TOOLS: [&str; 2] = [VISUAL_TOOL, JobKind::Demo.name()];
 
 /// The note for a chat started in `folder`, with godspeed's own folder at `godspeed_folder`.
 pub fn folder_chat_note(folder: &str, godspeed_folder: &str) -> String {

@@ -24,8 +24,9 @@ const START_POLL: Duration = Duration::from_millis(250);
 /// The shell's exit code for a command ended by Ctrl-C.
 const INTERRUPTED: u8 = 130;
 
-/// Runs the chat in this terminal until the learner leaves or the app closes it.
-pub(crate) fn run() -> ExitCode {
+/// Runs the folder's chat in this terminal, or a `new` one, until the learner leaves or the app
+/// closes it.
+pub(crate) fn run(new: bool) -> ExitCode {
 	let folder = match typed_in().and_then(|folder| folder.canonicalize()) {
 		Ok(folder) => folder.to_string_lossy().into_owned(),
 		Err(err) => {
@@ -46,7 +47,7 @@ pub(crate) fn run() -> ExitCode {
 			return ExitCode::FAILURE;
 		}
 	};
-	let ended = runtime.block_on(talk(stream, folder));
+	let ended = runtime.block_on(talk(stream, FromTerminal::Hello { folder, new }));
 	// The read of the keyboard never returns, so its thread is not waited for.
 	runtime.shutdown_background();
 	ended.unwrap_or_else(|err| {
@@ -104,13 +105,13 @@ fn start_app() -> bool {
 	app.spawn().is_ok()
 }
 
-async fn talk(stream: ChatStream, folder: String) -> Result<ExitCode, String> {
+async fn talk(stream: ChatStream, hello: FromTerminal) -> Result<ExitCode, String> {
 	stream.set_nonblocking(true).map_err(broken)?;
 	let (from_app, mut to_app) = UnixStream::from_std(stream).map_err(broken)?.into_split();
 	let mut from_app = BufReader::new(from_app).lines();
 	let mut keyboard = BufReader::new(tokio::io::stdin()).lines();
 	let mut interrupts = signal(SignalKind::interrupt()).map_err(broken)?;
-	send(&mut to_app, &FromTerminal::Hello { folder }).await?;
+	send(&mut to_app, &hello).await?;
 	// A Ctrl-C the app has not answered yet: a second one leaves at once.
 	let mut unanswered = false;
 	loop {

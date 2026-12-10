@@ -16,10 +16,10 @@ const root = path.resolve(import.meta.dirname, "../..");
 const OWNER = "crates/app/src/os/open.rs";
 const LAUNCHERS = new Set(["open", "xdg-open", "explorer", "rundll32"]);
 
-/** True when the string literal `token` names a launcher, bare or by its full path. */
+/** True when the string literal `token`, raw or not, names a launcher, bare or by its full path. Windows reads a name in any letter case. */
 function isLauncher(token: string): boolean {
-	const name = /^"(?:[^"]*[\\/])?([^"\\/]+?)(?:\.exe)?"$/.exec(token)?.[1];
-	return name !== undefined && LAUNCHERS.has(name);
+	const name = /^(?:r#*)?"(?:[^"]*[\\/])?([^"\\/]+?)(?:\.exe)?"#*$/i.exec(token)?.[1];
+	return name !== undefined && LAUNCHERS.has(name.toLowerCase());
 }
 
 /** Each launch in `text`: `Command::new("open")` and the like, and `.open_url(`. */
@@ -37,7 +37,7 @@ function launches(text: string): string[] {
 describe("system launches", () => {
 	it("reads a launcher call and leaves other commands alone", () => {
 		assert.deepEqual(launches('let a = Command::new("open").arg(x); cx.open_url(&u); Command::new("git"); // Command::new("open")'), ['Command::new("open")', ".open_url("]);
-		const byPath = ['Command::new("/usr/bin/open")', 'Command::new("/usr/bin/xdg-open")', 'Command::new("C:\\\\Windows\\\\explorer.exe")'];
+		const byPath = ['Command::new("/usr/bin/open")', 'Command::new("/usr/bin/xdg-open")', 'Command::new("C:\\\\Windows\\\\explorer.exe")', 'Command::new(r"C:\\Windows\\Explorer.EXE")', 'Command::new(r#"RUNDLL32"#)'];
 		assert.deepEqual(launches(byPath.join("; ")), byPath, "a launcher by its full path is one too");
 		assert.deepEqual(launches('Command::new("/usr/bin/opener"); Command::new("reopen")'), [], "a name that only holds a launcher's name is not one");
 	});

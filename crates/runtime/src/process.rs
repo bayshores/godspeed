@@ -203,11 +203,20 @@ impl AgentEnv {
 		}
 	}
 
-	/// The folders the learner's terminal searches for a command, `:` between them: the login
-	/// shell's own `PATH`, without the folders `vars` adds for the agent. None while the shell
-	/// could not be asked, and on Windows, which has none.
+	/// The folders the learner's terminal searches for a command, `:` between them. On the Mac a
+	/// terminal starts a login shell, so it is that shell's own `PATH`, without the folders `vars`
+	/// adds for the agent: None while the shell could not be asked. Elsewhere a terminal takes the
+	/// desktop session's `PATH` as the app did, which a folder a login shell would add may not be
+	/// in yet.
 	pub(crate) async fn terminal_path(&self) -> Option<String> {
-		self.vars().await;
+		if !cfg!(target_os = "macos") {
+			return std::env::var("PATH").ok();
+		}
+		// Only the shell's first answer is waited for. One that failed is asked again by the next
+		// agent start, never by a look at the answer.
+		if matches!(*self.cache.lock().await, EnvCache::Unset) {
+			self.vars().await;
+		}
 		self.cache.lock().await.terminal_path()
 	}
 
@@ -581,7 +590,9 @@ mod tests {
 			.await;
 		assert_eq!(probes.load(Ordering::SeqCst), 1);
 		assert!(env_value(&first, "PATH").unwrap().contains("/Users/ada/.local/bin"));
-		assert_eq!(env.cache.lock().await.terminal_path(), None, "what the terminal searches is not known yet");
+		// A look at what the terminal searches: the shell's answer on the Mac, the app's own `PATH` elsewhere.
+		let seen = |shells: Option<&str>| if cfg!(target_os = "macos") { shells.map(str::to_owned) } else { std::env::var("PATH").ok() };
+		assert_eq!(env.terminal_path().await, seen(None), "not known after a shell that failed, and the look asks no shell again");
 
 		// Inside the cooldown window, the fallback is reused without probing again.
 		now.store(1_000 + RETRY_PROBE_MS - 1, Ordering::SeqCst);
@@ -604,7 +615,7 @@ mod tests {
 			.await;
 		assert_eq!(probes.load(Ordering::SeqCst), 2);
 		assert_eq!(env_value(&recovered, "PATH").as_deref(), Some("/custom/bin:/usr/bin:/Users/ada/.local/bin:/opt/homebrew/bin:/usr/local/bin"));
-		assert_eq!(env.cache.lock().await.terminal_path().as_deref(), Some("/custom/bin:/usr/bin"), "the terminal's own folders, without the ones added for the agent");
+		assert_eq!(env.terminal_path().await, seen(Some("/custom/bin:/usr/bin")), "the shell's own folders, without the ones added for the agent");
 
 		// Once resolved, later calls never probe again.
 		now.store(1_000 + RETRY_PROBE_MS * 10, Ordering::SeqCst);

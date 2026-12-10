@@ -257,7 +257,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 	let setup = lesson_setup(app, &record, effective, LessonTurn { chat_id: chat_id.to_owned(), teaching, side_turn, folder: folder.clone() });
 	let figures = draws_figures(&setup);
 	let godspeed_folder = working_folder(app)?;
-	let free_writes = folder.as_deref().and_then(|folder| free_writes_in(folder, [&app.paths.home, &godspeed_folder]));
+	let free_writes = folder.as_deref().and_then(|folder| free_writes_in(folder, &app.paths.home, &godspeed_folder));
 	let attachments = app.stores.chats.attachments_dir(chat_id)?;
 	let (cwd, read_dirs) = match folder {
 		Some(folder) => (folder, vec![attachments, godspeed_folder]),

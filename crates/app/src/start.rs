@@ -19,7 +19,7 @@ use crate::os::{log_file, shell_bridge};
 use crate::os::single_instance::{self, InstanceHandle};
 
 #[cfg(unix)]
-pub(crate) const USAGE: &str = "usage: godspeed-app [chat | --self-test | --measure]";
+pub(crate) const USAGE: &str = "usage: godspeed-app [chat [new] | --self-test | --measure]";
 #[cfg(not(unix))]
 pub(crate) const USAGE: &str = "usage: godspeed-app [--self-test | --measure]";
 
@@ -32,20 +32,22 @@ pub(crate) enum Mode {
 }
 
 /// What the command line asks for: the app, or a chat with the running app in the terminal the
-/// command was typed in.
+/// command was typed in. `new` begins a chat where the folder already has one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Run {
 	App(Mode),
 	#[cfg(unix)]
-	Chat,
+	Chat { new: bool },
 }
 
 /// What the command line asks for.
 pub(crate) fn args(args: impl Iterator<Item = String>) -> Result<Run, String> {
 	let args: Vec<String> = args.collect();
 	#[cfg(unix)]
-	if args == ["chat"] {
-		return Ok(Run::Chat);
+	match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+		["chat"] => return Ok(Run::Chat { new: false }),
+		["chat", "new"] => return Ok(Run::Chat { new: true }),
+		_ => {}
 	}
 	let mut mode = Mode::Shown;
 	for arg in args {
@@ -350,10 +352,11 @@ mod tests {
 
 	#[cfg(unix)]
 	#[test]
-	fn the_command_line_may_ask_for_a_chat_in_the_terminal_and_nothing_with_it() {
+	fn the_command_line_may_ask_for_a_chat_in_the_terminal_or_a_new_one_and_nothing_with_it() {
 		let parse = |line: &[&str]| args(line.iter().map(|arg| (*arg).to_owned()));
-		assert_eq!(parse(&["chat"]), Ok(Run::Chat));
-		for refused in [&["chat", "--self-test"][..], &["--measure", "chat"], &["chat", "new"]] {
+		assert_eq!(parse(&["chat"]), Ok(Run::Chat { new: false }));
+		assert_eq!(parse(&["chat", "new"]), Ok(Run::Chat { new: true }));
+		for refused in [&["chat", "--self-test"][..], &["--measure", "chat"], &["new"], &["chat", "old"], &["chat", "new", "new"]] {
 			assert_eq!(parse(refused), Err(USAGE.to_owned()), "{refused:?}");
 		}
 	}

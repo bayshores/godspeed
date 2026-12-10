@@ -292,7 +292,7 @@ fn main() -> ExitCode {
 	let mode = match start::args(std::env::args().skip(1)) {
 		Ok(Run::App(mode)) => mode,
 		#[cfg(unix)]
-		Ok(Run::Chat) => return terminal::client::run(),
+		Ok(Run::Chat { new }) => return terminal::client::run(new),
 		Err(usage) => {
 			os::log_file::attach_parent_console_if_available();
 			eprintln!("{usage}");
