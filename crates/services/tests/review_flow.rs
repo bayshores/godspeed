@@ -353,7 +353,8 @@ async fn ask_teacher_while_the_teachers_question_waits_behind_it_keeps_that_ques
 	assert_eq!(input[1], "Why?");
 }
 
-/// A lesson where he kept two sentences on Bayes' rule, the first an hour before the second.
+/// A lesson where he kept two sentences on Bayes' rule on the day of `then`, the first up to an hour
+/// before the second.
 fn kept_on_bayes(then: i64) -> Vec<Json> {
 	let keep_quiz = |id: &str, at: i64, keep: Json| {
 		let mut args = quiz("bayes");
@@ -366,7 +367,10 @@ fn kept_on_bayes(then: i64) -> Vec<Json> {
 		]
 	};
 	let first = json!({ "text": "Divide by everyone who got an A.", "fits": "A sieve fits one part.", "stops": "It stops at rates.", "phrase": "A over all A" });
-	[keep_quiz("k1", then - 3_600_000, first), keep_quiz("k2", then, json!({ "text": "The base rate weighs in." }))].concat()
+	// Answers on two days would count as two sittings and raise the topic above the others, so in
+	// the hour after midnight the first stays on the day of `then`.
+	let day_began = time::local(then).start_of_day().unwrap().timestamp().as_millisecond();
+	[keep_quiz("k1", day_began.max(then - 3_600_000), first), keep_quiz("k2", then, json!({ "text": "The base rate weighs in." }))].concat()
 }
 
 fn last_row(fx: &Fixture, chat_id: &str) -> Json {
