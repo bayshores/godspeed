@@ -325,7 +325,9 @@ fn the_test_word_runs_the_open_problems_test_and_prints_how_it_went() {
 	screen.type_line("Is the test right?");
 	let teacher = teacher_name(&desk.app);
 	let unwatched = screen.read_to(PROMPT);
-	assert!(unwatched.ends_with(&format!("I fixed the test.\n\n  {teacher} may have changed files here. Type /test to run the test again.\n> ")), "{unwatched:?}");
+	// The step's line and the teacher's words come in either order: the two race.
+	let type_it_again = format!("  {teacher} may have changed files here. Type /test to run the test again.\n> ");
+	assert!(unwatched.contains("I fixed the test.\n") && unwatched.ends_with(&type_it_again), "{unwatched:?}");
 	assert!(!test_is_watched(&desk.app, &chat_id));
 	// A /test typed since has saves run the test again, so a terminal that heard of the ended
 	// watch says nothing of it.
@@ -343,10 +345,9 @@ fn the_test_word_runs_the_open_problems_test_and_prints_how_it_went() {
 	screen.type_line("Make the test harder.");
 	screen.read_to("Running a command\n");
 	screen.type_line("/test");
-	assert_eq!(screen.read_to("done.\n"), format!("{teacher} is working in this folder. Type /test when it is done.\n"));
+	assert_eq!(screen.read_to("done.\n"), format!("{teacher} is working and may change files here. Type /test when it is done.\n"));
 	screen.send(&FromTerminal::Interrupt);
 	let stopped = screen.read_to(PROMPT);
-	let type_it_again = format!("  {teacher} may have changed files here. Type /test to run the test again.\n> ");
 	assert!(stopped.ends_with(&type_it_again), "{stopped:?}");
 
 	// The teacher of another chat in the folder ends the watch too. No turn of this chat ends, so

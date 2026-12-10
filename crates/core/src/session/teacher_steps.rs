@@ -156,7 +156,7 @@ pub fn own_tool_input_step(name: &str, input: &Json) -> Option<TeacherStep> {
 
 /// The agent's own tools, as its session names them, that change no file in the folder it works
 /// in: they read, search, or keep the agent's own list of tasks or of tools.
-const LEAVES_FILES: [&str; 15] = [
+const LEAVES_FILES: [&str; 16] = [
 	"Read",
 	"Grep",
 	"Glob",
@@ -172,6 +172,7 @@ const LEAVES_FILES: [&str; 15] = [
 	"ToolSearch",
 	"ListMcpResourcesTool",
 	"ReadMcpResourceTool",
+	"ReadMcpResourceDirTool",
 ];
 
 /// True unless `name`, one of the agent's own tools, is known to change no file: a command, a

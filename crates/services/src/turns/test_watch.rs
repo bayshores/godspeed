@@ -159,7 +159,7 @@ pub fn start_test(app: &Arc<App>, chat_id: &str) -> Result<TestWatch, String> {
 	let joined = join(&mut app.turns.tests.lock(), chat_id, &problem);
 	let (watch, sees_saves) = match joined {
 		Some(joined) => joined,
-		None => begin_watch(app, chat_id, problem, file, folder).ok_or_else(|| format!("{} is working in this folder. Type /test when it is done.", teacher_name(app)))?,
+		None => begin_watch(app, chat_id, problem, file, folder).ok_or_else(|| format!("{} is working and may change files here. Type /test when it is done.", teacher_name(app)))?,
 	};
 	// Made before the run: a run that did not start drops the hold, which ends its watch.
 	let held = TestWatch { app: app.clone(), chat_id: chat_id.to_owned(), watch, sees_saves };
@@ -618,7 +618,7 @@ mod tests {
 			}
 			clock::sleep(25).await;
 		}
-		assert_eq!(start_test(&app, &chat_id).err(), Some(format!("{} is working in this folder. Type /test when it is done.", teacher_name(&app))));
+		assert_eq!(start_test(&app, &chat_id).err(), Some(format!("{} is working and may change files here. Type /test when it is done.", teacher_name(&app))));
 		assert!(app.turns.tests.lock().watched.is_empty());
 		assert!(abort_turn(&app, &other));
 		for _ in 0..400 {
@@ -727,11 +727,11 @@ mod tests {
 		let teacher = FakeAgent::new(vec![vec![FakeStep::Text("It passes.".into())]]).runtime();
 		set_folder_agent(&app, teacher.agent()).unwrap();
 		use_runtime(&app, teacher);
-		let (chat_id, folder) = posed(&app, &root, "grep -x 42 answer.txt");
+		// The run saves the file itself, as an editor may while a run goes.
+		let (chat_id, folder) = posed(&app, &root, "grep -x 42 answer.txt && printf '42\\n\\n' > answer.txt");
 		let file = folder.join("answer.txt");
 		gs_base::fsx::write_text_atomic(&file, "42\n").unwrap();
 		let as_it_began = stamp(&file);
-		gs_base::fsx::write_text_atomic(&file, "42\n\n").unwrap();
 		// A watch that sees no saves, so only this run runs.
 		let problem = open_test(&app.stores.chats.get_chat(&chat_id).unwrap()).unwrap();
 		let watched = Watched { watch: 1, holders: 1, problem, file, folder, ran_on: None, runs: 0, running: None, changes: 0, news: None, woke: None, watcher: None };

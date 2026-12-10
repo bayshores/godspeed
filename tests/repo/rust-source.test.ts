@@ -72,12 +72,15 @@ describe("the workspace's Rust files", () => {
 	it("are named as test files only when only tests build them", () => {
 		assert.deepEqual(builtTestNames(files), [], "The checks here skip a file named ..._test.rs, ..._tests.rs or tests.rs, but the app builds these. Rename each one, or put its mod line behind a test cfg.");
 		const file = (name: string, text = "") => ({ file: `crates/x/${name}`, text });
-		const lib = file("src/lib.rs", '#[cfg(test)]\nmod kept_tests;\npub mod problem_tests;\n#[cfg(test)]\n#[path = "by_path_tests.rs"]\nmod tests;\n#[path = "open_test.rs"]\nmod open;\nmod sync;\nmod plain;\n');
+		const lib = file("src/lib.rs", '#[cfg(test)]\nmod kept_tests;\npub mod problem_tests;\n#[cfg(test)]\n#[path = "by_path_tests.rs"]\nmod tests;\n#[path = "open_test.rs"]\nmod open;\nmod sync;\nmod plain;\nmod walk;\nmod roam;\n');
 		// A module's tests in its folder, with a folder of their own; and the same, built by the app.
 		const sync = [file("src/sync.rs", "#[cfg(test)]\nmod tests;\n"), file("src/sync/tests.rs", "mod fixtures;\n"), file("src/sync/tests/fixtures.rs")];
 		const plain = [file("src/plain.rs", "pub mod tests;\n"), file("src/plain/tests.rs", "mod fixtures;\n"), file("src/plain/tests/fixtures.rs")];
+		// The same two again, in the layout that names a folder's own file mod.rs.
+		const walk = [file("src/walk/mod.rs", "#[cfg(test)]\nmod tests;\n"), file("src/walk/tests/mod.rs", "mod fixtures;\n"), file("src/walk/tests/fixtures.rs")];
+		const roam = [file("src/roam/mod.rs", "pub mod tests;\n"), file("src/roam/tests/mod.rs")];
 		const named = ["src/kept_tests.rs", "src/problem_tests.rs", "src/by_path_tests.rs", "src/open_test.rs", "tests/a_test_program.rs"].map((name) => file(name));
-		assert.deepEqual(builtTestNames([lib, ...named, ...sync, ...plain]), ["crates/x/src/problem_tests.rs", "crates/x/src/open_test.rs", "crates/x/src/plain/tests.rs"]);
+		assert.deepEqual(builtTestNames([lib, ...named, ...sync, ...plain, ...walk, ...roam]), ["crates/x/src/problem_tests.rs", "crates/x/src/open_test.rs", "crates/x/src/plain/tests.rs", "crates/x/src/roam/tests/mod.rs"]);
 	});
 
 	it("all read with balanced braces once what only tests build is blanked too", () => {

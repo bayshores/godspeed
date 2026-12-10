@@ -470,9 +470,9 @@ impl Terminal {
 	async fn test_told(&mut self, told: &Json, in_turn: bool) -> Result<(), String> {
 		if let Some(problem) = told["unwatched"].as_str() {
 			self.unwatched = Some(problem.to_owned());
-			// The chat's own turn says it as it ends. The teacher of another chat in the folder ended
-			// the watch: no turn of this chat ends, so it is said now.
-			return if in_turn { Ok(()) } else { self.changed().await };
+			// The chat's own turn says it as it settles, also once its stream has ended. The teacher of
+			// another chat ended the watch: no turn of this chat settles, so it is said now.
+			return if in_turn || self.streamed { Ok(()) } else { self.changed().await };
 		}
 		let run = &told["run"];
 		let ended = TestRun::from_json(run);

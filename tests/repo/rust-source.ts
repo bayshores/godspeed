@@ -375,8 +375,10 @@ export function builtTestNames(files: Pick<RustFile, "file" | "text">[]): string
 	const crateOf = (file: string) => file.split("/")[1];
 	const read = files.map((entry) => ({ ...entry, testModules: readAppCode(entry.text).testModules }));
 	const takenForTests = (named: string): boolean => {
-		const dir = path.posix.dirname(named);
-		const stem = path.posix.basename(named, ".rs");
+		// A folder's `mod.rs` is the module of that folder's name, held one folder up.
+		const module = path.posix.basename(named) === "mod.rs" ? path.posix.dirname(named) : named.replace(/\.rs$/, "");
+		const dir = path.posix.dirname(module);
+		const stem = path.posix.basename(module);
 		return read.some((holder) => {
 			if (holder.file === named || crateOf(holder.file) !== crateOf(named)) return false;
 			const holdsFolder = [`${dir}.rs`, `${dir}/mod.rs`].includes(holder.file);
