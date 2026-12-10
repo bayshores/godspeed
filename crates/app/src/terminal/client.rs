@@ -4,10 +4,11 @@
 
 use std::io::Write as _;
 use std::os::unix::process::CommandExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::Duration;
 
+use gs_base::config::env_path;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
@@ -25,7 +26,7 @@ const INTERRUPTED: u8 = 130;
 
 /// Runs the chat in this terminal until the learner leaves or the app closes it.
 pub(crate) fn run() -> ExitCode {
-	let folder = match std::env::current_dir().and_then(|folder| folder.canonicalize()) {
+	let folder = match typed_in().and_then(|folder| folder.canonicalize()) {
 		Ok(folder) => folder.to_string_lossy().into_owned(),
 		Err(err) => {
 			eprintln!("godspeed cannot read this folder: {err}");
@@ -52,6 +53,15 @@ pub(crate) fn run() -> ExitCode {
 		eprintln!("godspeed's chat ended: {err}");
 		ExitCode::FAILURE
 	})
+}
+
+/// The folder the command was typed in. An AppImage starts its program inside its own mount and
+/// keeps the learner's folder in `OWD`.
+fn typed_in() -> std::io::Result<PathBuf> {
+	match env_path("APPIMAGE").and_then(|_| env_path("OWD")) {
+		Some(folder) => Ok(folder),
+		None => std::env::current_dir(),
+	}
 }
 
 /// The running app's chat line. An installed app that is closed is started first; a build run
@@ -87,7 +97,8 @@ fn start_app() -> bool {
 		quiet(&mut open);
 		return open.status().is_ok_and(|status| status.success());
 	}
-	let mut app = Command::new(&exe);
+	// An AppImage's own program sits in a mount that goes away with this command.
+	let mut app = Command::new(env_path("APPIMAGE").unwrap_or(exe));
 	app.current_dir("/").process_group(0);
 	quiet(&mut app);
 	app.spawn().is_ok()

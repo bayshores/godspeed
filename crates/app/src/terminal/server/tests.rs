@@ -126,9 +126,22 @@ fn a_permission_card_takes_y_or_n_and_a_file_change_in_the_folder_is_not_asked()
 	assert!(card.ends_with(&format!("{} wants to run this command.\n  gcc swap.c\nAllow it? Type y or n.\n> ", teacher_name(&desk.app))), "{card:?}");
 	screen.type_line("maybe");
 	assert_eq!(screen.read_to(PROMPT), "Type y or n.\n> ");
+	// A terminal opened while the card waits shows it too.
+	let waiting = desk.terminal().read_to(PROMPT);
+	assert!(waiting.ends_with("gcc swap.c\nAllow it? Type y or n.\n> "), "{waiting:?}");
 	screen.type_line("y");
 	let after = screen.read_to(PROMPT);
 	assert!(after.ends_with("It compiles.\n\n> "), "{after:?}");
+
+	// So does one opened after the teacher spoke in that turn: the card comes last, under the words.
+	desk.agent.push(vec![says("Let me run it."), FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "./swap" }) }, says("It ran.")]);
+	screen.type_line("Run it");
+	screen.read_to(PROMPT);
+	let mut late = desk.terminal();
+	let waiting = late.read_to(PROMPT);
+	assert!(waiting.ends_with(&format!("Let me run it.\n{} wants to run this command.\n  ./swap\nAllow it? Type y or n.\n> ", teacher_name(&desk.app))), "{waiting:?}");
+	late.type_line("y");
+	assert!(screen.read_to(PROMPT).ends_with("It ran.\n\n> "));
 
 	let file = desk.code.join("swap.c").to_string_lossy().into_owned();
 	desk.agent.push(vec![FakeStep::Approval { tool: "Write".to_owned(), input: json!({ "file_path": file, "content": "void swap();" }) }, says("Your starter file is swap.c.")]);
@@ -148,7 +161,7 @@ fn a_question_is_answered_by_its_number_and_ctrl_c_stops_the_teacher_then_leaves
 	desk.agent.push(vec![says("Two ways in."), FakeStep::Tool { name: "ask_user_question".to_owned(), args: ask }]);
 	screen.type_line("Teach me C");
 	let asked = screen.read_to(PROMPT);
-	assert!(asked.ends_with("Two ways in.\n\nQuestion\nWhich first?\n  1. Pointers\n  2. Structs\nType a number, or /answer and your own words.\n> "), "{asked:?}");
+	assert!(asked.ends_with("Two ways in.\n\nQuestion\nWhich first?\n  1. Pointers\n  2. Structs\nType a number, or /answer and your own words. Type ? if you don't know.\n> "), "{asked:?}");
 	screen.type_line("1, 2");
 	assert_eq!(screen.read_to(PROMPT), "Pick one number.\n> ");
 
@@ -188,4 +201,21 @@ fn a_line_under_a_question_that_does_not_say_it_answers_is_a_message() {
 		_ => None,
 	});
 	assert_eq!(question, Some((None, Some(Verdict::Skipped))), "and the question is put away with no answer");
+}
+
+#[test]
+fn a_second_question_of_one_batch_shows_once_the_first_is_answered() {
+	let desk = Desk::new("batch");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+
+	let ask = |question: &str| ("ask_user_question".to_owned(), json!({ "question": question, "options": [{ "label": "Yes" }, { "label": "No" }] }));
+	desk.agent.push(vec![FakeStep::Calls(vec![ask("Know pointers?"), ask("Know structs?")])]);
+	screen.type_line("Teach me C");
+	let first = screen.read_to(PROMPT);
+	assert!(first.contains("Know pointers?") && !first.contains("Know structs?"), "{first:?}");
+	// No turn runs between the two answers: the record's change alone brings the next question.
+	screen.type_line("1");
+	let second = screen.read_to(PROMPT);
+	assert!(second.contains("Know structs?") && !second.contains("Know pointers?"), "{second:?}");
 }

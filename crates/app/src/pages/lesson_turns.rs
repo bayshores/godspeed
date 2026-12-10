@@ -5,11 +5,8 @@
 use std::rc::Rc;
 
 use gpui_kit::{Context, SharedString};
-use gs_base::ids;
 use gs_core::messages::input_events::ChatInput;
-use gs_core::messages::native_messages::new_user_steer;
-use gs_core::session::turn_cause::{DONT_KNOW, TurnCause};
-use gs_services::jobs::steer_live_chat;
+use gs_core::session::turn_cause::TurnCause;
 use gs_services::turns::lesson_events::{KeepGoing, keep_going};
 use gs_services::turns::turn_runs::clear_turn_failure;
 
@@ -22,9 +19,9 @@ use crate::bridge;
 use crate::derive::learner_files::draft_files;
 use crate::derive::lesson::Verdict;
 use crate::motion::moment::Moment;
-use crate::records::lesson_questions::{build_choice_answer, build_code_answer, build_written_answer};
+use crate::records::lesson_questions::{build_choice_answer, build_code_answer, build_dont_know_answer, build_written_answer};
 use crate::records::lesson_sheets::next_problem;
-use crate::records::send::{NOT_SENT, send_input};
+use crate::records::send::{NOT_SENT, send_input, steer};
 use crate::sound::Sound;
 use crate::writing::TypedMath;
 use crate::writing::attachments::DraftAttachment;
@@ -177,13 +174,7 @@ impl LessonPage {
 		let opener_call_id = asking.question.opener_call_id.clone();
 		let review_of = asking.question.review_of().cloned();
 		let review_raw = asking.question.review_raw().cloned();
-		let payload = if asking.question.is_code() {
-			build_code_answer(&asking.question, "", true, "")
-		} else if asking.question.is_choice() {
-			build_choice_answer(&asking.question, &[], true, None, "", None).0
-		} else {
-			build_written_answer(&asking.question, DONT_KNOW, true)
-		};
+		let payload = build_dont_know_answer(&asking.question).0;
 		self.set_written_text(String::new());
 		if let Waits::Asking(asking) = &mut self.waits {
 			asking.sent = Some((Answer::DontKnow, Verdict::DidntKnow));
@@ -279,14 +270,12 @@ impl LessonPage {
 			return;
 		};
 		let Some(chat_id) = self.chat_id.clone() else { return };
-		let id = format!("steer_{}", ids::uuid());
-		let message = new_user_steer(&words, &id);
 		let chat = chat_id.to_string();
 		let fallback = words.clone();
 		let _task = bridge::read(
 			cx,
 			"lesson-steer",
-			move || steer_live_chat(&app, &chat, message),
+			move || steer(&app, &chat, &words),
 			move |page, result, cx| {
 				if page.chat_id.as_ref() != Some(&chat_id) {
 					return;
@@ -494,6 +483,7 @@ impl LessonPage {
 mod mac_fixtures {
 	use super::*;
 	use crate::pages::lesson::Work;
+	use crate::records::lesson_questions::right_answer_text;
 
 	impl LessonPage {
 		/// Test-only helper for fixed-snapshot layout checks: records a verdict on the waiting
@@ -513,12 +503,7 @@ mod mac_fixtures {
 						Answer::Code(code) => (Some(code.clone()), None, false),
 						Answer::DontKnow => (None, None, true),
 					};
-					let right_text = if asking.question.is_choice() {
-						let labels: Vec<&str> = asking.question.right_indices().iter().filter_map(|i| asking.question.choices().get(*i).map(|c| c.label.as_ref())).collect();
-						(!labels.is_empty()).then(|| SharedString::from(labels.join(" and ")))
-					} else {
-						None
-					};
+					let right_text = right_answer_text(asking.question.choices(), asking.question.right_indices());
 					let options: Vec<SharedString> = asking.question.choices().iter().map(|c| c.label.clone()).collect();
 					Rc::make_mut(&mut self.blocks).push(Block::Answered(AnsweredBlock {
 						tool_call_id: asking.question.tool_call_id.clone(),

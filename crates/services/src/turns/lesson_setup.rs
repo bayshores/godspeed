@@ -25,7 +25,7 @@ use gs_core::spaces::space_tools::ToolOutcome;
 use gs_core::graph::ports::GraphStore;
 use gs_core::records::settings_resolution::graph_tools_enabled;
 use gs_core::records::teaching_areas::{every_turn_rules, learner_rules_section};
-use gs_core::session::terminal_note::terminal_note;
+use gs_core::session::folder_chat_note::folder_chat_note;
 use gs_core::session::tool_switches::{VISUAL_TOOL, switched_off};
 use gs_json::{Json, json};
 
@@ -152,7 +152,7 @@ pub(super) fn lesson_setup(app: &Arc<App>, record: &Json, effective: &Json, turn
 	let pdf_on = !switched_off(toggles.as_ref(), "pdf");
 	let opts = AgentBuildOptions {
 		tool_toggles: toggles,
-		terminal_note: chat_folder(record).map(|folder| terminal_note(&folder.to_string_lossy(), &agent_folder(app))),
+		folder_chat_note: chat_folder(record).map(|folder| folder_chat_note(&folder.to_string_lossy(), &agent_folder(app))),
 		learner_rules: Some(with_lesson_rules(app, effective, lesson_scope, learner_rules_section)),
 		side_turn,
 		..AgentBuildOptions::new(&app.stores.prompt_overrides)

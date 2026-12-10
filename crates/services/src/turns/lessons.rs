@@ -99,6 +99,11 @@ struct Start {
 /// Creates a new plain chat named by the first line of `text`, inside `space_id` when given.
 /// In-space chats open with their space card (no `study-context`, no `tree`).
 pub fn create_chat(app: &App, text: &str, space_id: Option<&str>) -> Result<Json, String> {
+	create_chat_in(app, text, space_id, None)
+}
+
+/// `create_chat`, for a chat whose agent works in `folder` when one is given.
+pub(super) fn create_chat_in(app: &App, text: &str, space_id: Option<&str>, folder: Option<&str>) -> Result<Json, String> {
 	let space_id = space_id.filter(|id| !id.is_empty());
 	let _space = space_id.map(|id| app.locks.lock(LockKey::Space(id)));
 	let cls = match space_id {
@@ -108,7 +113,11 @@ pub fn create_chat(app: &App, text: &str, space_id: Option<&str>) -> Result<Json
 		},
 		None => None,
 	};
-	let chat = app.stores.chats.create_chat(&crate::workspace::name::chat_name(text), Some(ChatKind::Chat.name()), space_id, None, &[])?;
+	let (name, kind) = (crate::workspace::name::chat_name(text), ChatKind::Chat.name());
+	let chat = match folder {
+		Some(folder) => app.stores.chats.create_folder_chat(&name, kind, space_id, folder)?,
+		None => app.stores.chats.create_chat(&name, Some(kind), space_id, None, &[])?,
+	};
 	if let Some(cls) = cls {
 		let chat_id = chat["id"].str_or_empty().to_owned();
 		app.stores.chats.save_messages(&chat_id, &[new_space_context_message(&space_card_for(app, &cls)?)])?;

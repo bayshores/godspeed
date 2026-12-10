@@ -26,7 +26,7 @@ use gs_core::spaces::agent_folder::FolderAgent;
 use gs_engine::turn::messages::{agent_model, agent_model_id};
 use gs_engine::turn::call_ids::collect_tool_call_ids;
 use gs_engine::turn::events::AgentEvent;
-use gs_engine::turn::session_turn::{SessionTurn, SessionTurnSpec, TextCheck};
+use gs_engine::turn::session_turn::{AskRule, SessionTurn, SessionTurnSpec, TextCheck};
 use gs_engine::turn::ui_stream::{SettleError, TurnSpec, run_pi_turn};
 use gs_json::{Json, json};
 use parking_lot::Mutex;
@@ -35,7 +35,7 @@ use super::attachments::{AttachmentError, store_attachments};
 use super::chat_reply::{ChatReply, ReplyBody};
 use super::compaction::{CompactionDeps, ensure_compacted, kick_compaction, summarize_at_tokens};
 use super::dismissal_park::{apply_parked_dismissal, log_parked_dismissal};
-use super::folder_chats::{chat_folder, free_writes_in};
+use super::folder_chats::{changes_file_inside, chat_folder, free_writes_in};
 use super::homework::due_today_line_for;
 use super::lesson_problems::problems_view;
 use super::job_host::run_job;
@@ -287,10 +287,12 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		model,
 		folds_steers: agent == FolderAgent::Codex,
 		refuse_asks: (cause == TurnCause::Job).then(|| JOB_ASK_REFUSAL.to_owned()),
+		// A chat that works in the learner's folder changes files inside it without asking.
+		allow_asks: folder.and_then(|folder| free_writes_in(app, &folder)).map(|folder| -> AskRule { Arc::new(move |ask| changes_file_inside(ask, &folder)) }),
 	});
 
 	turn.subscribe(turn_work::listener(app, chat_id, record["spaceId"].as_str()));
-	turn.on_desk(turn_work::desk_listener(app, chat_id, folder.and_then(|folder| free_writes_in(app, &folder))));
+	turn.on_desk(turn_work::desk_listener(app, chat_id));
 	let steps = collect_usage_and_notes(app, chat_id, kind == ChatKind::Chat, &turn);
 
 	// Registered before the turn starts, so markers pending for the chat ride its first call. A
@@ -807,6 +809,7 @@ mod tests {
 				model: agent_model(),
 				folds_steers: false,
 				refuse_asks: None,
+				allow_asks: None,
 			});
 			if send_ok {
 				turn.run().await.unwrap();
@@ -906,6 +909,7 @@ mod tests {
 			model: agent_model(),
 			folds_steers: false,
 			refuse_asks: None,
+			allow_asks: None,
 		});
 		assert_eq!(turn_open_failed.native_id(), None);
 		let settle_poison = Settle {

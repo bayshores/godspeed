@@ -8,16 +8,15 @@
 //! window shows here too.
 
 use std::collections::HashSet;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 use std::sync::Arc;
 
 use gs_base::events::{Event, EventKind};
-use gs_base::{ids, tasks};
+use gs_base::tasks;
 use gs_core::messages::input_events::{About, ChatInput};
-use gs_core::messages::native_messages::new_user_steer;
 use gs_json::Json;
 use gs_services::app::teacher_name;
-use gs_services::jobs::steer_live_chat;
 use gs_services::turns::folder_chats::{create_folder_chat, folder_chat};
 use gs_services::turns::turn_runs::{abort_turn, attach_turn};
 use gs_services::turns::answer_approval;
@@ -29,8 +28,8 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use super::text::{Typed, approval_text, is_streamed, item_text, problem_text, question_text, stream_step, typed_under, yes_or_no};
 use super::wire::{FromTerminal, print_line};
 use crate::os::single_instance::ChatStream;
-use crate::records::lesson::{LessonLoad, PendingQuestion, StreamEvent, parse_sse_line, read_lesson};
-use crate::records::send::send_input;
+use crate::records::lesson::{LessonLoad, LiveWork, PendingQuestion, StreamEvent, parse_sse_line, read_lesson};
+use crate::records::send::{send_input, steer};
 use crate::records::spaces::Space;
 
 /// Where the learner types.
@@ -41,16 +40,22 @@ const CODE_FILE_BYTES: u64 = 200_000;
 
 /// Serves one terminal's chat on the services' runtime until the terminal closes.
 pub(crate) fn serve(app: Arc<gs_services::App>, stream: ChatStream) {
-	tasks::detach("chat command", async move {
+	tasks::detach("terminal command", async move {
 		if let Err(err) = run(app, stream).await {
-			eprintln!("[chat command] ended: {err}");
+			eprintln!("[terminal command] ended: {err}");
 		}
 	});
 }
 
 async fn run(app: Arc<gs_services::App>, stream: ChatStream) -> Result<(), String> {
 	stream.set_nonblocking(true).map_err(broken)?;
-	let (read, write) = UnixStream::from_std(stream).map_err(broken)?.into_split();
+	let stream = UnixStream::from_std(stream).map_err(broken)?;
+	// Only the learner's own account chats here, whatever the socket's file let through.
+	let owner = std::fs::metadata(&app.paths.data).map_err(broken)?.uid();
+	if stream.peer_cred().map_err(broken)?.uid() != owner {
+		return Err("a terminal of another account was turned away".to_owned());
+	}
+	let (read, write) = stream.into_split();
 	let mut typed = BufReader::new(read).lines();
 	let hello = typed.next_line().await.map_err(broken)?;
 	let Some(FromTerminal::Hello { folder }) = hello.as_deref().and_then(FromTerminal::parse) else {
@@ -62,6 +67,15 @@ async fn run(app: Arc<gs_services::App>, stream: ChatStream) -> Result<(), Strin
 	terminal.open().await?;
 	// A turn already running when the terminal opened began before it could hear of it.
 	let mut turn = terminal.attach().await;
+	// What it said so far comes first, so the card that waits in it is the last thing shown.
+	while let Some(frame) = turn.as_mut().and_then(|frames| frames.try_recv().ok()) {
+		if terminal.frame(Some(frame)).await? {
+			turn = None;
+		}
+	}
+	if turn.is_some() {
+		terminal.show_work().await?;
+	}
 	loop {
 		tokio::select! {
 			line = typed.next_line() => {
@@ -90,6 +104,8 @@ async fn run(app: Arc<gs_services::App>, stream: ChatStream) -> Result<(), Strin
 						terminal.settled().await?;
 					}
 					EventKind::LessonWork => terminal.show_work().await?,
+					// An answer that left a second question waiting, or a change made in the window.
+					EventKind::RecordChanged if turn.is_none() => terminal.changed().await?,
 					_ => {}
 				}
 			}
@@ -162,7 +178,7 @@ impl Terminal {
 	/// The folder's chat with what waits in it, or the questions that begin a new one.
 	async fn open(&mut self) -> Result<(), String> {
 		let (app, folder) = (self.app.clone(), self.folder.clone());
-		let (found, spaces) = blocking("chat command open", move || {
+		let (found, spaces) = blocking("terminal command open", move || {
 			let spaces: Vec<Space> = app.stores.spaces.list_spaces().iter().map(Space::from_summary).filter(|space| !space.closed).collect();
 			(folder_chat(&app, &folder), spaces)
 		})
@@ -190,16 +206,21 @@ impl Terminal {
 			self.say(&format!("{last}\n\n")).await?;
 		}
 		self.shown = items.len();
+		// A running turn's steps and card come after what it has said so far, which `run` prints.
 		if !load.running {
 			self.show_waiting(&load).await?;
-			self.say(PROMPT).await?;
+			// A card of work in the background comes last: a typed line answers it first.
+			self.print_work(&load.work).await?;
+			if !self.prompted {
+				self.say(PROMPT).await?;
+			}
 		}
 		Ok(())
 	}
 
 	async fn load(&self, chat_id: &str) -> Result<LessonLoad, String> {
 		let (app, chat_id) = (self.app.clone(), chat_id.to_owned());
-		blocking("chat command read", move || read_lesson(&app, &chat_id)).await
+		blocking("terminal command read", move || read_lesson(&app, &chat_id)).await
 	}
 
 	fn is_about(&self, event: &Event) -> bool {
@@ -254,6 +275,24 @@ impl Terminal {
 		let streamed = std::mem::take(&mut self.streamed);
 		let Some(chat_id) = self.chat_id.clone() else { return Ok(()) };
 		let load = self.load(&chat_id).await?;
+		self.show(&load, streamed, load.failure.as_deref()).await
+	}
+
+	/// The record changed with no turn of its own: prints what is new and what waits now. A
+	/// running turn shows the change when it ends.
+	async fn changed(&mut self) -> Result<(), String> {
+		let Some(chat_id) = self.chat_id.clone() else { return Ok(()) };
+		let load = self.load(&chat_id).await?;
+		if load.running {
+			return Ok(());
+		}
+		// A turn whose stream just ended, and which has yet to settle, already printed its words.
+		self.show(&load, self.streamed, None).await
+	}
+
+	/// Prints the record's items not yet shown, leaving out the teacher's words when the turn's
+	/// stream already printed them, then the ended turn's failure, what waits and the prompt.
+	async fn show(&mut self, load: &LessonLoad, streamed: bool, failure: Option<&str>) -> Result<(), String> {
 		let items = load.record.as_ref().map_or(&[][..], |record| &record.items[..]);
 		for item in items.iter().skip(self.shown).filter(|item| !(streamed && is_streamed(item))) {
 			if let Some(text) = item_text(item) {
@@ -264,10 +303,10 @@ impl Terminal {
 		if load.running {
 			return Ok(());
 		}
-		if let Some(failure) = &load.failure {
+		if let Some(failure) = failure {
 			self.say_apart(&format!("{failure}\n\n")).await?;
 		}
-		self.show_waiting(&load).await?;
+		self.show_waiting(load).await?;
 		if !self.prompted {
 			self.say_apart(PROMPT).await?;
 		}
@@ -289,10 +328,15 @@ impl Terminal {
 		Ok(())
 	}
 
-	/// The running turn's new steps, and the permission card that waits first.
+	/// The chat's work changed: prints what is new in it.
 	async fn show_work(&mut self) -> Result<(), String> {
 		let Some(chat_id) = self.chat_id.clone() else { return Ok(()) };
 		let work = self.load(&chat_id).await?.work;
+		self.print_work(&work).await
+	}
+
+	/// The running turn's new steps, and the permission card that waits first.
+	async fn print_work(&mut self, work: &LiveWork) -> Result<(), String> {
 		for step in &work.steps {
 			if self.seen.insert(format!("step {}", step.id)) {
 				self.say_apart(&format!("  {}\n", step.text)).await?;
@@ -326,8 +370,12 @@ impl Terminal {
 		if let Some(approval) = load.work.approvals.first() {
 			return match yes_or_no(words) {
 				Some(allow) => {
-					answer_approval(&self.app, &chat_id, &approval.id, allow, None, None);
-					Ok(())
+					if !answer_approval(&self.app, &chat_id, &approval.id, allow, None, None) {
+						eprintln!("[terminal command] {chat_id}: the request {} no longer waited for its answer", approval.id);
+						return self.say(&format!("That request is no longer waiting.\n{PROMPT}")).await;
+					}
+					// A running turn goes on and prints. Work in the background prints nothing here.
+					if load.running { Ok(()) } else { self.say(PROMPT).await }
 				}
 				None => self.say(&format!("Type y or n.\n{PROMPT}")).await,
 			};
@@ -340,11 +388,11 @@ impl Terminal {
 		let about = pending.and_then(|question| question.opener_call_id.as_ref()).map(|id| About::Opener(id.to_string()));
 		let message = ChatInput::Text { text: words.to_owned(), attachments: None, about };
 		if load.running {
-			let (app, chat, steer) = (self.app.clone(), chat_id.clone(), new_user_steer(words, &format!("steer_{}", ids::uuid())));
+			let (app, chat, steered) = (self.app.clone(), chat_id.clone(), words.to_owned());
 			// A turn that ended meanwhile takes the words as a message instead.
-			return match blocking("chat command steer", move || steer_live_chat(&app, &chat, steer)).await? {
+			return match blocking("terminal command steer", move || steer(&app, &chat, &steered)).await? {
 				true => Ok(()),
-				false => self.send(&chat_id, message).await,
+				false => self.send(&chat_id, message).await.map(drop),
 			};
 		}
 		// Only a line that says it answers the waiting question does: every other line is a message.
@@ -352,20 +400,22 @@ impl Terminal {
 		match (typed, pending) {
 			(Typed::Answer(answer, verdict), Some(question)) => self.submit_answer(&chat_id, question, answer, verdict).await,
 			(Typed::Refused(how), _) => self.say(&format!("{how}\n{PROMPT}")).await,
-			(Typed::Answer(..) | Typed::Message, _) => self.send(&chat_id, message).await,
+			(Typed::Answer(..) | Typed::Message, _) => self.send(&chat_id, message).await.map(drop),
 		}
 	}
 
-	/// Answers the waiting question, printing a graded choice's verdict first.
+	/// Answers the waiting question, then prints a graded choice's verdict once the answer is in.
 	async fn submit_answer(&mut self, chat_id: &str, question: &PendingQuestion, answer: Json, verdict: Option<String>) -> Result<(), String> {
-		if let Some(verdict) = verdict {
-			self.say(&format!("{verdict}\n\n")).await?;
-		}
 		let input = match &question.opener_call_id {
 			Some(id) => ChatInput::OpenerAnswer { topic_done_call_id: id.to_string(), answer: Some(answer) },
 			None => ChatInput::Answer { tool_call_id: question.tool_call_id.to_string(), answer, attachments: None },
 		};
-		self.send(chat_id, input).await
+		if self.send(chat_id, input).await?
+			&& let Some(verdict) = verdict
+		{
+			self.say(&format!("{verdict}\n\n")).await?;
+		}
+		Ok(())
 	}
 
 	async fn pick_space(&mut self, words: &str) -> Result<(), String> {
@@ -384,20 +434,21 @@ impl Terminal {
 			return self.say(PROMPT).await;
 		}
 		let (app, text, space_id, folder) = (self.app.clone(), words.to_owned(), self.space_id.clone(), self.folder.clone());
-		let chat = match blocking("chat command create", move || create_folder_chat(&app, &text, space_id.as_deref(), &folder)).await? {
+		let chat = match blocking("terminal command create", move || create_folder_chat(&app, &text, space_id.as_deref(), &folder)).await? {
 			Ok(chat) => chat,
 			Err(why) => return self.say(&format!("{why}\n{PROMPT}")).await,
 		};
 		let chat_id = chat["id"].str_or_empty().to_owned();
 		self.chat_id = Some(chat_id.clone());
-		self.send(&chat_id, ChatInput::Text { text: words.to_owned(), attachments: None, about: None }).await
+		self.send(&chat_id, ChatInput::Text { text: words.to_owned(), attachments: None, about: None }).await.map(drop)
 	}
 
 	/// Sends `input` as the lesson page does. The turn it begins is heard of as "turn-started".
-	async fn send(&mut self, chat_id: &str, input: ChatInput) -> Result<(), String> {
+	/// False when it was turned away, with the reason printed.
+	async fn send(&mut self, chat_id: &str, input: ChatInput) -> Result<bool, String> {
 		match send_input(&self.app, chat_id, input).await {
-			Ok(()) => Ok(()),
-			Err(sentence) => self.say(&format!("{sentence}\n{PROMPT}")).await,
+			Ok(()) => Ok(true),
+			Err(sentence) => self.say(&format!("{sentence}\n{PROMPT}")).await.map(|()| false),
 		}
 	}
 }

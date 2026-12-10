@@ -14,7 +14,7 @@ use gs_core::study::topic_end::shown_openers;
 use gs_json::Json;
 
 use super::JsonExt as _;
-use super::lesson_questions::choice_options_descriptions_and_right;
+use super::lesson_questions::{choice_options_descriptions_and_right, right_answer_text};
 use super::lesson_sheets::{VisualFigure, extract_visual_result};
 use super::plugins_runtime::{DemoArtifact, extract_demo_steer};
 use crate::derive::learner_files::{LearnerFile, learner_said};
@@ -213,8 +213,7 @@ fn project_answered(call_id: &str, tool_name: &str, args: &Json, details: &Json,
 		details["correct"].as_bool().map(|right| if right { Verdict::Right } else { Verdict::Wrong }).or(teacher_verdict)
 	};
 	let right_text = if is_choice {
-		let labels: Vec<&str> = right.into_iter().filter_map(|i| choices.get(i).map(|c| c.label.as_ref())).collect();
-		(!labels.is_empty()).then(|| SharedString::from(labels.join(" and ")))
+		right_answer_text(&choices, &right)
 	} else {
 		args["correctAnswer"].as_str().filter(|t| !t.trim().is_empty()).map(|t| SharedString::from(t.to_owned()))
 	};

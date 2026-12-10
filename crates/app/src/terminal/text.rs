@@ -8,7 +8,7 @@ use crate::derive::lesson::Verdict;
 use crate::records::lesson::{PendingQuestion, QuestionKind};
 use crate::records::lesson_approvals::{ApprovalItem, ApprovalKind};
 use crate::records::lesson_items::{ConcludedRecord, RecordItem};
-use crate::records::lesson_questions::{build_choice_answer, build_code_answer, build_written_answer};
+use crate::records::lesson_questions::{build_choice_answer, build_code_answer, build_dont_know_answer, build_written_answer, right_answer_text};
 use crate::records::lesson_sheets::{OpenProblem, problem_title};
 
 /// Printed in place of a drawing, a demo or a printed page.
@@ -91,16 +91,7 @@ fn how_to_answer(question: &PendingQuestion) -> String {
 		QuestionKind::Written(_) => format!("Type {ANSWER_KEY} and your words."),
 		QuestionKind::Code(_) => format!("Write your answer in a file in this folder, then type {ANSWER_KEY} and the file's name."),
 	};
-	if takes_dont_know(question) { format!("{how} Type {DONT_KNOW_KEY} if you don't know.") } else { how }
-}
-
-/// A question the teacher asks about the learner has no "I don't know".
-fn takes_dont_know(question: &PendingQuestion) -> bool {
-	match &question.kind {
-		QuestionKind::MultiChoice(spec) => !spec.allow_other,
-		QuestionKind::Written(spec) => spec.kind_name != "ask",
-		QuestionKind::Code(_) => true,
-	}
+	format!("{how} Type {DONT_KNOW_KEY} if you don't know.")
 }
 
 /// What a line typed while a question waits is.
@@ -123,23 +114,25 @@ pub(super) fn typed_under(question: &PendingQuestion, line: &str, read_file: imp
 		Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace) => (true, rest.trim()),
 		_ => (false, line),
 	};
-	let dont_know = words == DONT_KNOW_KEY && takes_dont_know(question);
+	// The window's "I don't know" key, on every question it is on there.
+	if words == DONT_KNOW_KEY {
+		let (answer, verdict) = build_dont_know_answer(question);
+		return Typed::Answer(answer, verdict.map(|verdict| verdict_text(verdict, question)));
+	}
 	let refused = || Typed::Refused(how_to_answer(question));
 	match &question.kind {
 		QuestionKind::MultiChoice(spec) => {
-			let picked = if dont_know { Some(Vec::new()) } else { picked_options(words, spec.choices.len()) };
-			let (picked, other) = match picked {
+			let (picked, other) = match picked_options(words, spec.choices.len()) {
 				Some(picked) if picked.len() > 1 && !spec.multi => return Typed::Refused("Pick one number.".to_owned()),
 				Some(picked) => (picked, None),
 				None if marked && spec.allow_other && !words.is_empty() => (Vec::new(), Some(words)),
 				None if marked || only_numbers(words) => return refused(),
 				None => return Typed::Message,
 			};
-			let (answer, verdict) = build_choice_answer(question, &picked, dont_know, None, "", other);
+			let (answer, verdict) = build_choice_answer(question, &picked, false, None, "", other);
 			Typed::Answer(answer, verdict.map(|verdict| verdict_text(verdict, question)))
 		}
-		QuestionKind::Written(_) if dont_know || (marked && !words.is_empty()) => Typed::Answer(build_written_answer(question, words, dont_know), None),
-		QuestionKind::Code(_) if dont_know => Typed::Answer(build_code_answer(question, "", true, ""), None),
+		QuestionKind::Written(_) if marked && !words.is_empty() => Typed::Answer(build_written_answer(question, words, false), None),
 		QuestionKind::Code(_) if marked && !words.is_empty() => match read_file(words).filter(|code| !code.trim().is_empty()) {
 			Some(code) => Typed::Answer(build_code_answer(question, &code, false, ""), None),
 			None => Typed::Refused(format!("There is no file named {words} with code in it in this folder.")),
@@ -168,17 +161,12 @@ fn picked_options(line: &str, options: usize) -> Option<Vec<usize>> {
 	(!picked.is_empty()).then_some(picked)
 }
 
+/// A graded choice's verdict in the app's own words, with the right answer after any other
+/// verdict than "Right".
 fn verdict_text(verdict: Verdict, question: &PendingQuestion) -> String {
-	let right = || {
-		let choices = question.choices();
-		let labels: Vec<&str> = question.right_indices().iter().filter_map(|&at| choices.get(at)).map(|option| option.label.as_ref()).collect();
-		labels.join("; ")
-	};
-	match verdict {
-		Verdict::Right => "Right.".to_owned(),
-		Verdict::Partial => format!("Partly right. The answer: {}", right()),
-		Verdict::Wrong => format!("Not right. The answer: {}", right()),
-		Verdict::DidntKnow | Verdict::Skipped => format!("The answer: {}", right()),
+	match right_answer_text(question.choices(), question.right_indices()).filter(|_| verdict != Verdict::Right) {
+		Some(right) => format!("{}. The answer: {right}", verdict.word()),
+		None => format!("{}.", verdict.word()),
 	}
 }
 
@@ -267,7 +255,7 @@ mod tests {
 	#[test]
 	fn a_choice_question_lists_numbered_options_and_takes_numbers_or_marked_words() {
 		let ask = quiz();
-		let how = "Type a number, or /answer and your own words.";
+		let how = "Type a number, or /answer and your own words. Type ? if you don't know.";
 		assert_eq!(question_text(&ask), format!("Question\nWhich first?\n  1. Pointers: addresses\n  2. Structs\n{how}"));
 
 		let (answer, verdict) = answered(typed_under(&ask, " 2 ", no_file));
@@ -290,7 +278,7 @@ mod tests {
 			assert_eq!(typed_under(&explain, line, any_file), Typed::Message, "{line}");
 			assert_eq!(typed_under(&code, line, any_file), Typed::Message, "{line}");
 		}
-		assert_eq!(typed_under(&quiz(), "?", no_file), Typed::Message, "no \"I don't know\" for a question about the learner");
+		assert_eq!(answered(typed_under(&quiz(), "?", no_file)).0["other"], json!("I don't know"), "the window's \"I don't know\" key, on a question about the learner too");
 	}
 
 	#[test]
@@ -306,10 +294,10 @@ mod tests {
 		assert_eq!(answer["correct"], json!(true));
 		assert_eq!(verdict, Some("Right.".to_owned()));
 		let (_, verdict) = answered(typed_under(&quiz, &(2 - right_at).to_string(), no_file));
-		assert_eq!(verdict, Some("Not right. The answer: 4".to_owned()));
+		assert_eq!(verdict, Some("Wrong. The answer: 4".to_owned()));
 		let (answer, verdict) = answered(typed_under(&quiz, "?", no_file));
 		assert_eq!(answer["dontKnow"], json!(true));
-		assert_eq!(verdict, Some("The answer: 4".to_owned()));
+		assert_eq!(verdict, Some("Didn't know. The answer: 4".to_owned()));
 		let how = Typed::Refused("Type the number of your answer. Type ? if you don't know.".to_owned());
 		assert_eq!(typed_under(&quiz, "/answer four", no_file), how, "a quiz takes no words of the learner's own");
 		assert_eq!(typed_under(&quiz, "3", no_file), how, "no third option");

@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 
 use gs_core::session::approval_card::CHANGE_TOOLS;
 use gs_json::Json;
+use gs_runtime::Ask;
 
-use super::lessons::create_chat;
+use super::lessons::create_chat_in;
 use crate::App;
 
 const NOT_A_FOLDER: &str = "That folder is not there.";
@@ -18,8 +19,7 @@ pub fn create_folder_chat(app: &App, text: &str, space_id: Option<&str>, folder:
 	if !path.is_absolute() || !path.is_dir() {
 		return Err(NOT_A_FOLDER.to_owned());
 	}
-	let chat = create_chat(app, text, space_id)?;
-	app.stores.chats.set_chat_folder(chat["id"].str_or_empty(), folder)
+	create_chat_in(app, text, space_id, Some(folder))
 }
 
 /// The chat that goes on in `folder`: of those started there, the one last worked in.
@@ -41,19 +41,22 @@ pub(super) fn free_writes_in(app: &App, folder: &Path) -> Option<PathBuf> {
 
 /// True when `ask`, a turn's permission question, is one of Claude Code's file changes on a file
 /// inside `folder`, with links followed.
-pub(super) fn changes_file_inside(ask: &Json, folder: &Path) -> bool {
-	if ask["kind"].as_str() != Some("tool") || !CHANGE_TOOLS.contains(&ask["name"].str_or_empty()) {
+pub(super) fn changes_file_inside(ask: &Ask, folder: &Path) -> bool {
+	let Ask::Tool { name, input } = ask else { return false };
+	if !CHANGE_TOOLS.contains(&name.as_str()) {
 		return false;
 	}
-	let input = &ask["input"];
-	let Some(file) = input["file_path"].as_str().or_else(|| input["notebook_path"].as_str()) else { return false };
+	// The one path the tool writes to, so no second path in the question is judged in its place.
+	let path_key = if name == "NotebookEdit" { "notebook_path" } else { "file_path" };
+	let Some(file) = input[path_key].as_str() else { return false };
 	let (Ok(folder), Some(file)) = (folder.canonicalize(), real_path(Path::new(file))) else { return false };
 	file != folder && file.starts_with(&folder)
 }
 
 /// `path` with its links followed as far as it exists on disk. The name of a file still to be
 /// made, and of folders still to be made for it, stays as written. None for a path that is not
-/// absolute, or that climbs with `..` through a folder that is not there.
+/// absolute, that climbs with `..` through a folder that is not there, or that passes through a
+/// link to a place that is not there: a write through such a link lands where the link points.
 fn real_path(path: &Path) -> Option<PathBuf> {
 	if !path.is_absolute() {
 		return None;
@@ -63,6 +66,10 @@ fn real_path(path: &Path) -> Option<PathBuf> {
 	loop {
 		if let Ok(real) = at.canonicalize() {
 			return Some(to_make.iter().rev().fold(real, |path, name| path.join(name)));
+		}
+		// Only a name with nothing behind it is still to be made.
+		if !matches!(at.symlink_metadata(), Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
+			return None;
 		}
 		to_make.push(at.file_name()?.to_owned());
 		at = at.parent()?;
@@ -75,9 +82,10 @@ mod tests {
 
 	use super::*;
 	use crate::app::test_support::{scratch_dir, test_app};
+	use crate::turns::lessons::create_chat;
 
-	fn change(tool: &str, path: &Path) -> Json {
-		json!({ "kind": "tool", "name": tool, "input": { "file_path": path.to_string_lossy().into_owned() } })
+	fn change(tool: &str, path: &Path) -> Ask {
+		Ask::Tool { name: tool.to_owned(), input: json!({ "file_path": path.to_string_lossy().into_owned() }) }
 	}
 
 	#[test]
@@ -113,7 +121,13 @@ mod tests {
 		assert!(changes_file_inside(&change("Write", &code.join("swap.c")), &code));
 		assert!(changes_file_inside(&change("Edit", &code.join("src/main.c")), &code));
 		assert!(changes_file_inside(&change("Write", &code.join("tests/new/test_swap.c")), &code), "folders still to be made");
-		assert!(changes_file_inside(&json!({ "kind": "tool", "name": "NotebookEdit", "input": { "notebook_path": code.join("a.ipynb").to_string_lossy().into_owned() } }), &code));
+		let notebook = |inside: &Path, named: &Path| Ask::Tool {
+			name: "NotebookEdit".to_owned(),
+			input: json!({ "file_path": inside.to_string_lossy().into_owned(), "notebook_path": named.to_string_lossy().into_owned() }),
+		};
+		assert!(changes_file_inside(&notebook(&other.join("x.c"), &code.join("a.ipynb")), &code));
+		assert!(!changes_file_inside(&notebook(&code.join("x.c"), &other.join("a.ipynb")), &code), "a notebook is judged by the path its tool writes to");
+		assert!(!changes_file_inside(&Ask::Tool { name: "Write".to_owned(), input: json!({ "notebook_path": code.join("a.ipynb").to_string_lossy().into_owned() }) }, &code));
 
 		assert!(!changes_file_inside(&change("Write", &other.join("x.c")), &code));
 		assert!(!changes_file_inside(&change("Write", &code), &code), "the folder itself is no file in it");
@@ -121,8 +135,8 @@ mod tests {
 		assert!(!changes_file_inside(&change("Write", &code.join("new/../../other/x.c")), &code));
 		assert!(!changes_file_inside(&change("Write", Path::new("swap.c")), &code), "a path that is not absolute");
 		assert!(!changes_file_inside(&change("Read", &code.join("swap.c")), &code));
-		assert!(!changes_file_inside(&json!({ "kind": "tool", "name": "Bash", "input": { "command": "rm -rf ." } }), &code));
-		assert!(!changes_file_inside(&json!({ "kind": "fileChange", "reason": null }), &code));
+		assert!(!changes_file_inside(&Ask::Tool { name: "Bash".to_owned(), input: json!({ "command": "rm -rf ." }) }, &code));
+		assert!(!changes_file_inside(&Ask::FileChange { reason: None }, &code), "Codex names no path");
 	}
 
 	#[cfg(unix)]
@@ -134,6 +148,11 @@ mod tests {
 		std::fs::create_dir_all(&other).unwrap();
 		std::os::unix::fs::symlink(&other, code.join("out")).unwrap();
 		assert!(!changes_file_inside(&change("Write", &code.join("out/x.c")), &code));
+		// A link to a file still to be made: writing "through" it makes that file outside the folder.
+		std::os::unix::fs::symlink(other.join("new.c"), code.join("later.c")).unwrap();
+		assert!(!changes_file_inside(&change("Write", &code.join("later.c")), &code));
+		std::os::unix::fs::symlink(other.join("gone"), code.join("gone")).unwrap();
+		assert!(!changes_file_inside(&change("Write", &code.join("gone/x.c")), &code));
 	}
 
 	#[test]

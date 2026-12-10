@@ -52,6 +52,7 @@ async fn a_call_of_a_tool_that_runs_alone_never_runs_beside_another_call() {
 		model: agent_model(),
 		folds_steers: false,
 		refuse_asks: None,
+		allow_asks: None,
 	});
 	let (ran_tx, mut ran_rx) = mpsc::unbounded_channel::<Ran>();
 	let mut calls = CallQueue::new();
@@ -115,6 +116,7 @@ async fn stop_while_codex_turn_is_starting_still_interrupts_it() {
 		model: agent_model(),
 		folds_steers: true,
 		refuse_asks: None,
+		allow_asks: None,
 	});
 	// Stop arrived before the session had a live turn id to interrupt.
 	turn.abort();
@@ -122,6 +124,33 @@ async fn stop_while_codex_turn_is_starting_still_interrupts_it() {
 		.await
 		.expect("the turn must be interrupted once send finishes, not hang on Silence");
 	assert_eq!(end, End::Interrupted);
+}
+
+#[tokio::test]
+async fn an_ask_the_turns_rule_allows_is_answered_at_once_and_any_other_waits_for_the_learner() {
+	let turn = SessionTurn::new(SessionTurnSpec {
+		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
+		host: ToolHost::new(Vec::new(), HashSet::new()),
+		check_text: Box::new(str::to_owned),
+		model: agent_model(),
+		folds_steers: false,
+		refuse_asks: None,
+		allow_asks: Some(Arc::new(|ask| matches!(ask, Ask::Tool { name, .. } if name == "Write"))),
+	});
+	let desk_events = Arc::new(Mutex::new(Vec::new()));
+	let seen = desk_events.clone();
+	turn.on_desk(Arc::new(move |event| seen.lock().push(event.clone())));
+	let mut calls = CallQueue::new();
+
+	let (reply, answer) = oneshot::channel();
+	turn.take(SessionEvent::Approval { ask: Ask::Tool { name: "Write".into(), input: json!({ "file_path": "/code/a.c" }) }, reply }, &mut calls);
+	assert_eq!(answer.await.unwrap(), Verdict { allow: true, message: None });
+	assert!(desk_events.lock().is_empty(), "an allowed ask posts no card on the desk");
+
+	let (reply, mut answer) = oneshot::channel();
+	turn.take(SessionEvent::Approval { ask: Ask::Tool { name: "Bash".into(), input: json!({ "command": "ls" }) }, reply }, &mut calls);
+	assert!(answer.try_recv().is_err(), "any other ask waits for the learner");
+	assert!(matches!(desk_events.lock().as_slice(), [DeskEvent::Approval { .. }]), "and posts its card");
 }
 
 #[tokio::test]
@@ -134,6 +163,7 @@ async fn a_job_turn_refuses_every_ask_kind_immediately_and_steers_codex() {
 		model: agent_model(),
 		folds_steers: false,
 		refuse_asks: Some(reason.to_owned()),
+		allow_asks: None,
 	});
 	let desk_events = Arc::new(Mutex::new(Vec::new()));
 	let seen = desk_events.clone();
@@ -173,6 +203,7 @@ async fn a_job_turn_refuses_every_ask_kind_immediately_and_steers_codex() {
 		model: agent_model(),
 		folds_steers: true,
 		refuse_asks: Some(reason.to_owned()),
+		allow_asks: None,
 	});
 	codex_turn.run().await.unwrap();
 	// Give the detached steer task a moment to write over the in-memory pipe.
@@ -190,6 +221,7 @@ async fn a_learner_turn_waits_for_approval_instead_of_refusing() {
 		model: agent_model(),
 		folds_steers: false,
 		refuse_asks: None,
+		allow_asks: None,
 	});
 	let approval_ids = Arc::new(Mutex::new(Vec::new()));
 	let seen = approval_ids.clone();
@@ -227,6 +259,7 @@ async fn a_failed_fresh_retry_clears_the_dead_resumed_session_and_received_flag(
 		model: agent_model(),
 		folds_steers: false,
 		refuse_asks: None,
+		allow_asks: None,
 	});
 	turn.run().await.unwrap();
 	assert_eq!(turn.native_id(), None, "dead resumed session must not linger after a failed fresh retry");
@@ -301,6 +334,7 @@ async fn transient_failure_does_not_retry_on_new_session_while_lost_session_does
 		model: agent_model(),
 		folds_steers: false,
 		refuse_asks: None,
+		allow_asks: None,
 	});
 	turn.run().await.unwrap();
 	assert_eq!(*openings.lock(), [Opening::GoOn]);
@@ -329,6 +363,7 @@ async fn transient_failure_does_not_retry_on_new_session_while_lost_session_does
 		model: agent_model(),
 		folds_steers: false,
 		refuse_asks: None,
+		allow_asks: None,
 	});
 	turn.run().await.unwrap();
 	assert_eq!(*openings.lock(), [Opening::GoOn, Opening::New]);
@@ -376,6 +411,7 @@ async fn abnormal_exit_aborts_running_tool_calls_so_drain_does_not_hang() {
 		model: agent_model(),
 		folds_steers: false,
 		refuse_asks: None,
+		allow_asks: None,
 	});
 	// Interrupt the session directly (simulating agent crash / abnormal exit without `turn.abort()`).
 	let killer = session.clone();
@@ -405,6 +441,7 @@ async fn startup_timeout_ends_hung_turn_before_first_event_and_does_not_fire_aft
 			model: agent_model(),
 			folds_steers: false,
 			refuse_asks: None,
+			allow_asks: None,
 		},
 		60,
 	);
@@ -423,6 +460,7 @@ async fn startup_timeout_ends_hung_turn_before_first_event_and_does_not_fire_aft
 			model: agent_model(),
 			folds_steers: false,
 			refuse_asks: None,
+			allow_asks: None,
 		},
 		50,
 	);
@@ -449,6 +487,7 @@ async fn codex_steer_holds_before_send_and_falls_back_to_held_when_rpc_fails() {
 		model: agent_model(),
 		folds_steers: true,
 		refuse_asks: None,
+		allow_asks: None,
 	});
 	turn.state.lock().session = Some(session.clone());
 
@@ -502,6 +541,7 @@ async fn closed_session_channel_retries_on_new_session() {
 		model: agent_model(),
 		folds_steers: false,
 		refuse_asks: None,
+		allow_asks: None,
 	});
 	turn.run().await.unwrap();
 	assert_eq!(*openings.lock(), [Opening::GoOn, Opening::New]);
@@ -521,6 +561,7 @@ async fn stop_during_hung_startup_unwinds_promptly_instead_of_waiting_for_startu
 		model: agent_model(),
 		folds_steers: false,
 		refuse_asks: None,
+		allow_asks: None,
 	});
 	let stopper = turn.clone();
 	tasks::spawn("test-stop-startup", async move {
@@ -555,6 +596,7 @@ async fn stop_unblocks_hung_codex_steer_promptly() {
 		model: agent_model(),
 		folds_steers: true,
 		refuse_asks: None,
+		allow_asks: None,
 	});
 	let streaming = Arc::new(tokio::sync::Notify::new());
 	let on_stream = streaming.clone();

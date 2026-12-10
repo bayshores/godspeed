@@ -107,6 +107,7 @@ async fn play(case: &Case) -> Json {
 		model: agent_model(),
 		folds_steers: false,
 		refuse_asks: None,
+		allow_asks: None,
 	});
 	let finished = Arc::new(Mutex::new(Json::Null));
 	let failures = Arc::new(Mutex::new(Vec::new()));

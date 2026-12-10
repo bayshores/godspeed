@@ -3,7 +3,7 @@
 //! learner's files. Pure.
 
 /// The note for a chat started in `folder`, with godspeed's own folder at `godspeed_folder`.
-pub fn terminal_note(folder: &str, godspeed_folder: &str) -> String {
+pub fn folder_chat_note(folder: &str, godspeed_folder: &str) -> String {
 	format!(
 		"# In the learner's terminal\n\n\
 		The learner reads and writes this chat in a terminal inside their own code editor, in the folder `{folder}`. You work in that folder: commands run there, and you may create and change files inside it without asking.\n\n\
@@ -19,7 +19,7 @@ mod tests {
 
 	#[test]
 	fn the_note_names_both_folders_and_the_plain_text_rule() {
-		let note = terminal_note("/Users/ada/code/cse29", "/Users/ada/godspeed");
+		let note = folder_chat_note("/Users/ada/code/cse29", "/Users/ada/godspeed");
 		assert!(note.starts_with("# In the learner's terminal\n\n"));
 		assert!(note.contains("in the folder `/Users/ada/code/cse29`"));
 		assert!(note.contains("is `/Users/ada/godspeed`"));

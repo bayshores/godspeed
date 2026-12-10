@@ -7,8 +7,6 @@ use std::rc::Rc;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
-use gs_base::config::home_dir;
-use gs_core::spaces::agent_folder::short_folder;
 
 use crate::kit::agent_card::draw_agent_card;
 use crate::kit::choice::switch;
@@ -176,7 +174,6 @@ fn draw_terminal_row(page: &Entity<SettingsTeacherPage>, busy: bool, cx: &App) -
 			(format!("Talk to {teacher} in your code editor's terminal."), install.into_any_element())
 		}
 		CommandState::In(dir) => {
-			let dir = short_folder(&dir.to_string_lossy(), &home_dir().to_string_lossy());
 			let typed = Words::new(CHAT_COMMAND, Role::Code, cx.look().tokens.text.two).named(PAGE, "terminal-value");
 			(format!("Type this in your code editor's terminal, in your code's folder. The command is in {dir}."), typed.into_any_element())
 		}

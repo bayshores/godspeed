@@ -59,7 +59,7 @@ pub struct AgentBuildOptions<'a> {
 	pub tool_toggles: Option<Json>,
 	/// What a chat started from the learner's terminal is told about its folder, after the
 	/// switched-off tools note.
-	pub terminal_note: Option<String>,
+	pub folder_chat_note: Option<String>,
 	/// The learner's rules section, appended after the instructions.
 	pub learner_rules: Option<String>,
 	/// The turn answers a side question: a question is already waiting, so the question and
@@ -69,7 +69,7 @@ pub struct AgentBuildOptions<'a> {
 
 impl<'a> AgentBuildOptions<'a> {
 	pub fn new(prompts: &'a PromptOverrides) -> AgentBuildOptions<'a> {
-		AgentBuildOptions { prompts, tools: None, tool_toggles: None, terminal_note: None, learner_rules: None, side_turn: false }
+		AgentBuildOptions { prompts, tools: None, tool_toggles: None, folder_chat_note: None, learner_rules: None, side_turn: false }
 	}
 }
 
@@ -98,7 +98,7 @@ fn side_turn_refused(tools: &[FnTool]) -> Vec<String> {
 fn build_setup(kind: AgentKind, opts: AgentBuildOptions, tools: Vec<FnTool>) -> LessonSetup {
 	// The doctrine still mentions switched-off tools; the note tells the model they are gone.
 	let note = switched_off_tools_note(opts.tool_toggles.as_ref(), switches(kind));
-	let parts = [compose_instructions(kind, opts.prompts), note, opts.terminal_note.unwrap_or_default(), opts.learner_rules.unwrap_or_default()];
+	let parts = [compose_instructions(kind, opts.prompts), note, opts.folder_chat_note.unwrap_or_default(), opts.learner_rules.unwrap_or_default()];
 	let prompt = parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(SEPARATOR);
 	let stops = stop_tools(kind, &tools);
 	let refused = if opts.side_turn { side_turn_refused(&tools) } else { Vec::new() };

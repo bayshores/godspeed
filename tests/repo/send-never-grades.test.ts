@@ -2,7 +2,9 @@
  * Guards that sending a learner message from any composer never grades or submits a question card:
  * `ChatInput::Answer` may only be constructed inside the explicit question-card answer, dont-know,
  * and skip submission functions, and never inside composer Send, `learner_message_input`,
- * `ask_actions`, the terminal's typed line, or any other production function in `crates/app/src`. Tracks multi-hop and
+ * `ask_actions`, or any other production function in `crates/app/src`. The terminal has one line
+ * for both, so its `submit_answer` is reached only for a line `typed_under` reads as an answer,
+ * which that function's own tests hold. Tracks multi-hop and
  * cross-file `use ... as` and `type` aliases across all production files.
  */
 import assert from "node:assert/strict";
@@ -22,7 +24,6 @@ const ALLOWED_ANSWER_FNS = new Map<string, ReadonlySet<string>>([
 const GUARDED_COMPOSER_FNS = new Map<string, readonly string[]>([
 	["crates/app/src/pages/lesson_input.rs", ["learner_message_input"]],
 	["crates/app/src/pages/ask_actions.rs", ["submit_box", "send_line"]],
-	["crates/app/src/terminal/server.rs", ["typed"]],
 ]);
 
 type SourceFile = { file: string; text: string; code?: string };

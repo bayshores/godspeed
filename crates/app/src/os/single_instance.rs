@@ -231,7 +231,10 @@ fn bind_unix(data_dir: &Path) -> Result<InstanceHandle, String> {
 	// A chat reads and writes the learner's lessons, so no other account may connect.
 	{
 		use std::os::unix::fs::PermissionsExt as _;
-		std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600)).map_err(|err| format!("cannot make instance socket {} private: {err}", sock.display()))?;
+		if let Err(err) = std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600)) {
+			gs_base::fsx::remove_leftover(&sock);
+			return Err(format!("cannot make instance socket {} private: {err}", sock.display()));
+		}
 	}
 	let stop = Arc::new(AtomicBool::new(false));
 	let wake = Arc::new(Mutex::new(WakeState::default()));
@@ -246,6 +249,7 @@ fn bind_unix(data_dir: &Path) -> Result<InstanceHandle, String> {
 			let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
 			let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
 			let mut line = String::new();
+			// A caller sends its one line and waits for the answer, so the reader holds nothing more.
 			if BufReader::new(&stream).read_line(&mut line).is_err() {
 				continue;
 			}

@@ -53,6 +53,7 @@ fn agent(_app: &App) -> Arc<SessionTurn> {
 		model: Json::Null,
 		folds_steers: false,
 		refuse_asks: None,
+		allow_asks: None,
 	})
 }
 

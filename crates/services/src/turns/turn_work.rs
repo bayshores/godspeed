@@ -7,7 +7,7 @@
 //! go out as "teacher-work".
 
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Weak};
 
 use gs_base::events::EventKind;
@@ -21,13 +21,10 @@ use gs_core::session::turn_cause::TurnCause;
 use gs_engine::turn::events::{AgentEvent, Listener};
 use gs_engine::turn::session_turn::{DeskEvent, DeskListener};
 use gs_json::{Json, Obj, json};
-use gs_runtime::Verdict;
 use tokio::sync::oneshot;
 
 use super::desk_files::{desk_files, path_reading_in_space, step_reading};
-use super::folder_chats::changes_file_inside;
 use super::step_names::AppStepNames;
-use super::turn_runs::running_turn;
 use crate::App;
 use crate::app::settings_record::teacher_name;
 use crate::jobs::asks::{AskedOn, asks_on};
@@ -306,9 +303,8 @@ pub(crate) fn answer_plan_approval(app: &App, chat_id: &str, id: &str, allow: bo
 }
 
 /// Hears what the turn's agent does besides godspeed's tools: it runs one of its own tools (a
-/// step; a file it reads shows on the desk), a permission question waits or was answered. A file
-/// change inside `free_writes_in` is allowed at once and never reaches the desk.
-pub(super) fn desk_listener(app: &Arc<App>, chat_id: &str, free_writes_in: Option<PathBuf>) -> DeskListener {
+/// step; a file it reads shows on the desk), a permission question waits or was answered.
+pub(super) fn desk_listener(app: &Arc<App>, chat_id: &str) -> DeskListener {
 	let (app, chat_id) = (Arc::downgrade(app), chat_id.to_owned());
 	Arc::new(move |event: &DeskEvent| {
 		let Some(app) = app.upgrade() else { return };
@@ -326,10 +322,6 @@ pub(super) fn desk_listener(app: &Arc<App>, chat_id: &str, free_writes_in: Optio
 				note_step(&app, &chat_id, step, None, reads);
 			}
 			DeskEvent::Approval { id, ask } => {
-				let free = free_writes_in.as_deref().is_some_and(|folder| changes_file_inside(ask, folder));
-				if free && running_turn(&app, &chat_id).is_some_and(|run| run.turn().answer_approval(id, Verdict { allow: true, message: None })) {
-					return;
-				}
 				let card = approval_view(&app, id, ask);
 				update(&app, &chat_id, |work| {
 					work.approvals.push(card);
@@ -533,7 +525,7 @@ mod tests {
 		assert!(begin_turn(&app, &chat));
 		begin(&app, &chat, TurnCause::Message);
 		let mut events = app.events.subscribe();
-		let desk = desk_listener(&app, &chat, None);
+		let desk = desk_listener(&app, &chat);
 		desk(&DeskEvent::Approval { id: "ap_1".to_owned(), ask: json!({ "kind": "tool", "name": "Read", "input": { "file_path": "/h/notes/week 3.md" } }) });
 		assert_eq!(lesson_work(&app, &chat).unwrap()["approvals"], json!([{ "id": "ap_1", "kind": "permission", "text": "Zed wants to read this file.", "subject": { "kind": "file", "text": "week 3.md" } }]));
 		desk(&DeskEvent::ApprovalDone { id: "ap_1".to_owned() });
@@ -551,7 +543,7 @@ mod tests {
 		let chat = app.stores.chats.create_chat("Files", Some("study"), None, None, &[]).unwrap()["id"].str_or_empty().to_owned();
 		assert!(begin_turn(&app, &chat));
 		begin(&app, &chat, TurnCause::Message);
-		let desk = desk_listener(&app, &chat, None);
+		let desk = desk_listener(&app, &chat);
 		desk(&DeskEvent::OwnTool { name: "Read".to_owned(), input: json!({ "file_path": notes.to_string_lossy() }) });
 		desk(&DeskEvent::OwnTool { name: "Read".to_owned(), input: json!({ "file_path": root.join("gone.md").to_string_lossy() }) });
 		let steps = lesson_work(&app, &chat).unwrap()["steps"].clone();
@@ -621,7 +613,7 @@ mod tests {
 		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], Json::Null);
 
 		// 3. Agent's own Read on a space file sets readingFileId; set_writing(true) clears it.
-		let desk = desk_listener(&app, &chat, None);
+		let desk = desk_listener(&app, &chat);
 		desk(&DeskEvent::OwnTool { name: "Read".to_owned(), input: json!({ "file_path": md_path }) });
 		assert_eq!(lesson_work(&app, &chat).unwrap()["readingFileId"], json!(md_id));
 		set_writing(&app, &chat, true);

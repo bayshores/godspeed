@@ -22,5 +22,5 @@ pub mod code_question;
 pub mod argument_heal;
 pub mod prices;
 pub mod cost_summary;
-pub mod terminal_note;
+pub mod folder_chat_note;
 pub mod tool_switches;

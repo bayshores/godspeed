@@ -42,11 +42,9 @@ pub(crate) enum PlatformTarget {
 }
 
 /// Where the `.deb` installs the app; an AppImage runs with `APPIMAGE` set instead.
-#[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "only Linux installs from a .deb"))]
 pub(crate) const DEB_BINARY: &str = "/usr/bin/godspeed";
 
 /// Whether this app runs as installed from the `.deb`, which updates from the feed's `.deb`.
-#[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "only Linux installs from a .deb"))]
 pub(crate) fn installed_from_deb() -> bool {
 	std::env::var_os("APPIMAGE").is_none_or(|value| value.is_empty()) && std::env::current_exe().is_ok_and(|exe| exe == std::path::Path::new(DEB_BINARY))
 }

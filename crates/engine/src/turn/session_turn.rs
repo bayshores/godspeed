@@ -55,6 +55,8 @@ pub enum DeskEvent {
 }
 
 pub type DeskListener = Arc<dyn Fn(&DeskEvent) + Send + Sync>;
+/// Says whether a permission ask from the agent is allowed with no word from the learner.
+pub type AskRule = Arc<dyn Fn(&Ask) -> bool + Send + Sync>;
 
 pub struct SessionTurnSpec {
 	pub open: OpenFn,
@@ -67,6 +69,9 @@ pub struct SessionTurnSpec {
 	/// When set, every permission ask from the agent is refused at once with this message instead
 	/// of waiting for the learner (used for turns woken by a background job).
 	pub refuse_asks: Option<String>,
+	/// When set, a permission ask it says yes to is allowed at once and never reaches the learner
+	/// (a file change inside the folder a chat works in).
+	pub allow_asks: Option<AskRule>,
 }
 
 /// Maximum time to wait for the agent's first event after starting a turn (catches a hung MCP
@@ -129,6 +134,7 @@ pub struct SessionTurn {
 	check_text: TextCheck,
 	folds_steers: bool,
 	refuse_asks: Option<String>,
+	allow_asks: Option<AskRule>,
 	first_event_timeout_ms: i64,
 	builder: Mutex<TranscriptBuilder>,
 	state: Mutex<State>,
@@ -194,6 +200,7 @@ impl SessionTurn {
 			check_text: spec.check_text,
 			folds_steers: spec.folds_steers,
 			refuse_asks: spec.refuse_asks,
+			allow_asks: spec.allow_asks,
 			first_event_timeout_ms,
 			builder: Mutex::new(TranscriptBuilder::new(spec.model)),
 			state: Mutex::default(),
@@ -583,6 +590,10 @@ impl SessionTurn {
 				}
 				if let Some(reason) = &self.refuse_asks {
 					self.refuse_ask(reply, reason);
+					return;
+				}
+				if self.allow_asks.as_ref().is_some_and(|allows| allows(&ask)) {
+					let _ = reply.send(Verdict { allow: true, message: None });
 					return;
 				}
 				let id = ids::uuid_hex("approval", 12);

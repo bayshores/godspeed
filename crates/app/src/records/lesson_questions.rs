@@ -407,6 +407,23 @@ pub(crate) fn build_choice_answer(
 	(out, Some(verdict))
 }
 
+/// Builds the answer the "I don't know" key gives `question`, with a graded choice's verdict.
+pub(crate) fn build_dont_know_answer(question: &PendingQuestion) -> (Json, Option<Verdict>) {
+	if question.is_code() {
+		(build_code_answer(question, "", true, ""), None)
+	} else if question.is_choice() {
+		build_choice_answer(question, &[], true, None, "", None)
+	} else {
+		(build_written_answer(question, DONT_KNOW, true), None)
+	}
+}
+
+/// The right options' labels as an answered question shows them. None when no option is right.
+pub(crate) fn right_answer_text(choices: &[ChoiceOption], right: &[usize]) -> Option<SharedString> {
+	let labels: Vec<&str> = right.iter().filter_map(|&at| choices.get(at)).map(|option| option.label.as_ref()).collect();
+	(!labels.is_empty()).then(|| SharedString::from(labels.join(" and ")))
+}
+
 /// Builds the answer payload for a `write_code` question. Trailing whitespace is trimmed; leading
 /// indentation is preserved. `"I don't know"` omits the code.
 pub(crate) fn build_code_answer(question: &PendingQuestion, code: &str, dont_know: bool, thinking: &str) -> Json {

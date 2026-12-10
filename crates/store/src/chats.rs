@@ -70,9 +70,19 @@ impl ChatStore {
 	/// space"; `file_ids` are the files a lesson on files works from, its first file first.
 	/// Returns the record as it landed on disk.
 	pub fn create_chat(&self, title: &str, kind: Option<&str>, space_id: Option<&str>, deadline_id: Option<&str>, file_ids: &[String]) -> Result<Json, String> {
+		self.create(title, [("kind", kind), ("spaceId", space_id), ("deadlineId", deadline_id)], file_ids)
+	}
+
+	/// Starts a chat whose agent works in `folder`, a folder of the learner's own, which the
+	/// record keeps.
+	pub fn create_folder_chat(&self, title: &str, kind: &str, space_id: Option<&str>, folder: &str) -> Result<Json, String> {
+		self.create(title, [("kind", Some(kind)), ("spaceId", space_id), ("folder", Some(folder))], &[])
+	}
+
+	fn create(&self, title: &str, fields: [(&str, Option<&str>); 3], file_ids: &[String]) -> Result<Json, String> {
 		let title = text::trim(title);
 		let mut record = new_record(if title.is_empty() { UNTITLED } else { title }, &time::iso_now());
-		for (key, value) in [("kind", kind), ("spaceId", space_id), ("deadlineId", deadline_id)] {
+		for (key, value) in fields {
 			if let Some(value) = value.filter(|v| !v.is_empty()) {
 				record.insert(key, value);
 			}
@@ -245,12 +255,6 @@ impl ChatStore {
 	/// Quiet like a plan save.
 	pub fn set_agent_session(&self, id: &str, session: &Json) -> Result<(), String> {
 		self.update(id, |record| set_field(record, "agentSession", session.clone())).map(drop)
-	}
-
-	/// Saves the folder a chat was started in from the learner's terminal: its agent works there.
-	/// Quiet like a plan save.
-	pub fn set_chat_folder(&self, id: &str, folder: &str) -> Result<Json, String> {
-		self.update(id, |record| set_field(record, "folder", folder))
 	}
 
 	/// Stamps whether a vault was picked when the lesson began, so its tool list never changes.
