@@ -175,8 +175,6 @@ fn install_shown_services(
 	let quit_locks = locks.clone();
 	let quit_updater = updater.clone();
 	cx.on_app_quit(move |_| {
-		// Before anything that can run out of time: the quit exits whether or not the rest is done.
-		gs_services::rest_before_exit();
 		#[cfg(target_os = "macos")]
 		os::mac::countdown::remove();
 		let app = quit_app.clone();
@@ -255,6 +253,12 @@ fn boot_inside_app(
 	cx: &mut App,
 ) {
 	gpui_kit::init(cx);
+	// In every mode: a Mac exits inside AppKit's quit and never reaches the end of `main`.
+	cx.on_app_quit(|_| {
+		gs_services::rest_before_exit();
+		async {}
+	})
+	.detach();
 	kit::keymap::bind(cx);
 	os::menus::bind_menu_keys(cx);
 	if let Err(why) = look::start(cx).and_then(|()| math::register(cx)) {
@@ -367,7 +371,7 @@ fn main() -> ExitCode {
 			let _ = gs_base::tasks::spawn_blocking("window close", move || gs_services::app::window_page::set_window_page(&app, None)).await;
 		});
 	}
-	// Windows and Linux end here. A Mac exits inside AppKit's quit, after the quit hook.
+	// Windows and Linux end here, and what still runs is answered at once instead of held.
 	gs_services::rest_before_exit();
 	ExitCode::SUCCESS
 }
