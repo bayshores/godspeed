@@ -8,6 +8,7 @@ use gs_base::locks::LockKey;
 use gs_base::{clock, fsx};
 use gs_core::messages::native_messages::{dangling_question_of, open_question_held};
 use gs_core::session::jobs::build_subagent_steer;
+use gs_core::session::problem_testing::{ProblemTest, TestEnd, TestRun, new_test_passed_marker};
 use gs_engine::turn::session_turn::{SessionTurn, SessionTurnSpec};
 use gs_engine::turn::tool_host::ToolHost;
 use gs_json::{Json, json, stringify_pretty};
@@ -345,6 +346,23 @@ fn side_question_record() -> Vec<Json> {
 
 fn ids_on_disk(app: &App) -> Vec<String> {
 	app.stores.chats.get_chat(CHAT).unwrap()["messages"].items().iter().map(|m| m["id"].str_or_empty().to_owned()).collect()
+}
+
+#[tokio::test]
+async fn a_marker_of_no_job_whose_wake_turn_does_not_start_is_dropped_and_the_chat_looks_again() {
+	let root = scratch_dir("jobs");
+	let app = test_app(&root);
+	write_chat(&app, CHAT, vec![]);
+	let calls = saving_runner(&app, 500);
+	let mut events = app.events.subscribe();
+	let test = ProblemTest { file: "add.py".to_owned(), command: "python3 test_add.py".to_owned() };
+	let passed = TestRun { end: TestEnd::Passed, ms: 10, output: String::new() };
+	deliver_job_result(&app, new_test_passed_marker(CHAT, "p1", &test, &passed, None));
+	clock::sleep(GRACE_MS + 300).await;
+	assert_eq!(calls.lock().len(), 1);
+	assert!(queued(&app, None).is_empty(), "nothing keeps a marker of no job for a later try");
+	let kinds: Vec<EventKind> = std::iter::from_fn(|| events.try_recv().ok()).map(|e| e.kind).collect();
+	assert!(kinds.contains(&EventKind::RecordChanged), "a terminal that waited for the teacher's words gives the line back");
 }
 
 #[tokio::test]

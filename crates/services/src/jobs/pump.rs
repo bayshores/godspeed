@@ -186,18 +186,24 @@ async fn run_pump(app: &Arc<App>, chat_id: &str) -> bool {
 	}
 }
 
-/// A job marker that failed to start stays pending (deferred); a marker of no job is dropped.
+/// A job marker that failed to start stays pending (deferred); a marker of no job is dropped,
+/// and the chat's views are told to look again: a terminal that waited for the teacher's words
+/// gives the line back to the learner.
 fn defer_or_reject(app: &App, chat_id: &str, seq: u64, error: &str) {
-	let mut wake = app.jobs.wake.lock();
-	let Some(entry) = wake.entry(chat_id, seq) else { return };
-	entry.waking = false;
-	entry.wake_agent = None;
-	if job_id_of(&entry.steer).is_some() {
-		entry.deferred = true;
-		eprintln!("[steer {}] delivery remains pending: {error}", steer_id(&entry.steer));
-	} else {
+	{
+		let mut wake = app.jobs.wake.lock();
+		let Some(entry) = wake.entry(chat_id, seq) else { return };
+		entry.waking = false;
+		entry.wake_agent = None;
+		if job_id_of(&entry.steer).is_some() {
+			entry.deferred = true;
+			eprintln!("[steer {}] delivery remains pending: {error}", steer_id(&entry.steer));
+			return;
+		}
+		eprintln!("[steer {}] dropped, its wake turn did not start: {error}", steer_id(&entry.steer));
 		wake.remove_entry(chat_id, seq);
 	}
+	app.events.emit(EventKind::RecordChanged, json!({ "chatId": chat_id }));
 }
 
 /// Waits until the chat can take a wake turn: no turn running and no unheld open question (its

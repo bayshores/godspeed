@@ -60,7 +60,7 @@ pub struct TurnsState {
 	work: Mutex<HashMap<String, turn_work::TurnWork>>,
 	/// A turn's handle was registered or its turn ended: `attach_turn` looks again.
 	attachable: Notify,
-	/// The tests the terminals started (problem-tests).
+	/// The tests the terminals started (test-watch).
 	tests: Mutex<test_watch::Tests>,
 	/// The kept notice of a turn whose settlement failed (turn-runs).
 	failures: Mutex<HashMap<String, String>>,

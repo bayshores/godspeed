@@ -154,11 +154,30 @@ pub fn own_tool_input_step(name: &str, input: &Json) -> Option<TeacherStep> {
 	Some(TeacherStep { text: one_line(&words, LABEL_MAX), link: None })
 }
 
-/// True when `name`, one of the agent's own tools as its session names it, only reads. Any other
-/// tool (a command, a file change, a helper, a skill, a tool of the learner's own) may change
-/// files.
-pub fn own_tool_only_reads(name: &str) -> bool {
-	matches!(name, "Read" | "Grep" | "Glob" | "WebSearch" | "WebFetch" | "webSearch" | "imageView")
+/// The agent's own tools, as its session names them, that change no file in the folder it works
+/// in: they read, search, or keep the agent's own list of tasks or of tools.
+const LEAVES_FILES: [&str; 15] = [
+	"Read",
+	"Grep",
+	"Glob",
+	"WebSearch",
+	"WebFetch",
+	"webSearch",
+	"imageView",
+	"TodoWrite",
+	"TaskCreate",
+	"TaskGet",
+	"TaskUpdate",
+	"TaskList",
+	"ToolSearch",
+	"ListMcpResourcesTool",
+	"ReadMcpResourceTool",
+];
+
+/// True unless `name`, one of the agent's own tools, is known to change no file: a command, a
+/// file change, a helper, a skill and a tool of the learner's own may all change files.
+pub fn own_tool_may_change_files(name: &str) -> bool {
+	!LEAVES_FILES.contains(&name)
 }
 
 /// A list of steps keeps this many; the oldest go first.
@@ -354,11 +373,11 @@ mod tests {
 		for tool in ["TodoWrite", "mcp__godspeed__read_space", "read_space"] {
 			assert_eq!(own_tool_input_step(tool, &json!({})), None, "{tool}");
 		}
-		for tool in ["Read", "Grep", "Glob", "WebSearch", "WebFetch", "webSearch", "imageView"] {
-			assert!(own_tool_only_reads(tool), "{tool}");
+		for tool in ["Read", "Grep", "Glob", "WebSearch", "WebFetch", "webSearch", "imageView", "TodoWrite", "TaskUpdate", "ToolSearch", "ReadMcpResourceTool"] {
+			assert!(!own_tool_may_change_files(tool), "{tool} changes no file");
 		}
-		for tool in ["Bash", "commandExecution", "Edit", "MultiEdit", "Write", "NotebookEdit", "fileChange", "apply_patch", "Agent", "Skill", "mcpToolCall", "mcp__notes__save", "TodoWrite"] {
-			assert!(!own_tool_only_reads(tool), "{tool} may change files");
+		for tool in ["Bash", "commandExecution", "Edit", "MultiEdit", "Write", "NotebookEdit", "fileChange", "apply_patch", "Agent", "Skill", "Monitor", "mcpToolCall", "mcp__notes__save", "a_tool_of_tomorrow"] {
+			assert!(own_tool_may_change_files(tool), "{tool}");
 		}
 		assert_eq!(words("Skill", json!({ "skill": "pdf" })).as_deref(), Some("Using skill “pdf”"));
 		assert_eq!(words("Skill", json!({})).as_deref(), Some("Using a skill"));

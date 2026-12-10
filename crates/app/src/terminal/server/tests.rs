@@ -335,6 +335,29 @@ fn the_test_word_runs_the_open_problems_test_and_prints_how_it_went() {
 	desk.agent.push(vec![says("Go on.")]);
 	screen.type_line("Thanks.");
 	assert_eq!(screen.read_to(PROMPT), "Go on.\n\n> ");
+
+	// While a turn that started such a tool runs, the word runs nothing: the tool may go on
+	// writing. The turn's end says to type it again.
+	let command = |line: &str| FakeStep::OwnTool { name: "Bash".to_owned(), input: json!({ "command": line }) };
+	desk.agent.push(vec![command("sh write_tests.sh"), FakeStep::Silence]);
+	screen.type_line("Make the test harder.");
+	screen.read_to("Running a command\n");
+	screen.type_line("/test");
+	assert_eq!(screen.read_to("done.\n"), format!("{teacher} is working in this folder. Type /test when it is done.\n"));
+	screen.send(&FromTerminal::Interrupt);
+	let stopped = screen.read_to(PROMPT);
+	let type_it_again = format!("  {teacher} may have changed files here. Type /test to run the test again.\n> ");
+	assert!(stopped.ends_with(&type_it_again), "{stopped:?}");
+
+	// The teacher of another chat in the folder ends the watch too. No turn of this chat ends, so
+	// it is said at once.
+	screen.type_line("/test");
+	screen.read_to(PROMPT);
+	let mut other = desk.opened(true);
+	other.read_to(PROMPT);
+	desk.agent.push(vec![command("ls"), says("Two files.")]);
+	other.type_line("What is in this folder?");
+	assert_eq!(screen.read_to(PROMPT), format!("\n{type_it_again}"));
 }
 
 /// What a terminal printed, read once it is gone.

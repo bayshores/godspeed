@@ -371,7 +371,7 @@ const PATH_MOD = /#\[path\s*=\s*"([^"]*)"\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]
  * line behind a test cfg takes them in. The checks leave a file out by that name, so none of
  * them reads such a file.
  */
-export function builtTestNames(files: RustFile[]): string[] {
+export function builtTestNames(files: Pick<RustFile, "file" | "text">[]): string[] {
 	const crateOf = (file: string) => file.split("/")[1];
 	const read = files.map((entry) => ({ ...entry, testModules: readAppCode(entry.text).testModules }));
 	const takenForTests = (named: string): boolean => {
@@ -379,14 +379,18 @@ export function builtTestNames(files: RustFile[]): string[] {
 		const stem = path.posix.basename(named, ".rs");
 		return read.some((holder) => {
 			if (holder.file === named || crateOf(holder.file) !== crateOf(named)) return false;
+			const holdsFolder = [`${dir}.rs`, `${dir}/mod.rs`].includes(holder.file);
+			// In a folder whose own file is named as a test file: that file answers for the folder.
+			if (holdsFolder && isTestOnly(holder.file)) return true;
 			// `mod <stem>;` in the file of the folder that holds it.
-			if ([`${dir}.rs`, `${dir}/mod.rs`, `${dir}/lib.rs`, `${dir}/main.rs`].includes(holder.file) && holder.testModules.includes(stem)) return true;
+			if ((holdsFolder || [`${dir}/lib.rs`, `${dir}/main.rs`].includes(holder.file)) && holder.testModules.includes(stem)) return true;
 			// `#[path = "<file>"] mod <name>;`, read from the holder's folder or from its own module's.
 			const from = [path.posix.dirname(holder.file), holder.file.replace(/\.rs$/, "")];
 			return [...holder.text.matchAll(PATH_MOD)].some(([, to, name]) => holder.testModules.includes(name!) && from.some((folder) => path.posix.normalize(`${folder}/${to}`) === named));
 		});
 	};
-	return files.filter((entry) => entry.testOnly && !entry.file.includes("/tests/") && !takenForTests(entry.file)).map((entry) => entry.file);
+	// A crate's own `tests` folder holds its test programs, which no `mod` line takes in.
+	return files.filter((entry) => isTestOnly(entry.file) && !/^crates\/[^/]+\/tests\//.test(entry.file) && !takenForTests(entry.file)).map((entry) => entry.file);
 }
 
 /** The files that may declare a file's module (`mod name;`), with the module's name. None for a crate's root. */

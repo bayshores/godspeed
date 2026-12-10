@@ -28,12 +28,14 @@ pub(crate) fn turn_started(app: &App, chat_id: &str) {
 /// Marks the chat's turn as finished; "turn-settled" only when one was marked. Its desk's work
 /// goes with it, and so does the test of a problem the turn ended.
 pub fn end_turn(app: &App, chat_id: &str) {
-	if app.turns.in_flight.lock().remove(chat_id) {
+	let ran = app.turns.in_flight.lock().remove(chat_id);
+	// Before the turn is told as settled: a /test typed on that word finds the folder let go.
+	test_watch::turn_ended(app, chat_id);
+	if ran {
 		app.turns.attachable.notify_waiters();
 		app.events.emit(EventKind::TurnSettled, json!({ "chatId": chat_id }));
 	}
 	turn_work::end(app, chat_id);
-	test_watch::turn_ended(app, chat_id);
 }
 
 pub fn is_turn_running(app: &App, chat_id: &str) -> bool {

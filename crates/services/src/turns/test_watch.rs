@@ -2,7 +2,8 @@
 //! The learner's /test in the terminal runs it, and from then on so does each save of the
 //! problem's file, while a terminal that ran it stays on the chat and the problem stays open.
 //! Nothing the teacher wrote runs before a /test of the learner's: a tool of the teacher's that
-//! may change files in the folder ends the watch, and the test waits for the next /test.
+//! may change files in the folder ends the watch, and the test waits for a /test typed once that
+//! turn has ended.
 //!
 //! The teacher hears of a run twice at most: the problem's first pass wakes it, and the learner's
 //! next message carries the latest run it has not heard of.
@@ -18,7 +19,7 @@ use gs_base::{clock, tasks};
 use gs_core::messages::native_messages::dangling_question_of;
 use gs_core::session::jobs::steer_delivered;
 use gs_core::session::problem_testing::{ProblemTest, TestEnd, TestRun, handed_file, new_test_passed_marker, open_test, test_note, test_passed_id};
-use gs_core::session::teacher_steps::own_tool_only_reads;
+use gs_core::session::teacher_steps::own_tool_may_change_files;
 use gs_engine::turn::session_turn::{DeskEvent, DeskListener};
 use gs_json::{Json, json};
 use gs_runtime::LineRun;
@@ -26,10 +27,12 @@ use notify::{Event, EventKind as NotifyKind, RecommendedWatcher, RecursiveMode, 
 use tokio::sync::oneshot;
 
 use super::folder_chats::chat_folder;
+use super::turn_liveness::is_turn_running;
 use crate::App;
 use crate::app::agent_folder::working_folder;
 use crate::app::agents::runtime;
 use crate::app::inside_folder::real_path;
+use crate::app::teacher_name;
 use crate::jobs::{deliver_job_result, steer_waits};
 
 /// A run is stopped after this long.
@@ -50,6 +53,15 @@ pub(super) struct Tests {
 	/// Numbers the watches, so what belongs to an ended watch is told from the chat's next one.
 	started: u64,
 	watched: HashMap<String, Watched>,
+	/// The folder an agent works in, by its chat, from its turn's first tool that may change files
+	/// until the turn ends: such a tool goes on writing after it started, and a helper's own tools
+	/// are not heard of. No watch begins in a folder one of these reaches.
+	changing: HashMap<String, PathBuf>,
+}
+
+/// True when one of the two folders is the other, or lies in it.
+fn reaches(one: &Path, other: &Path) -> bool {
+	one.starts_with(other) || other.starts_with(one)
 }
 
 /// A file as a run finds it: a hash of its bytes, so a save that changed nothing runs nothing,
@@ -130,7 +142,8 @@ pub fn open_problem_test(app: &App, chat_id: &str) -> Option<ProblemTest> {
 
 /// The learner typed /test: runs the open problem's test now, and again on each save of its file
 /// while the returned watch is kept. Each step of a run is told with `EventKind::TestRun`. Err,
-/// in words for the learner, when there is nothing to run.
+/// in words for the learner, when there is nothing to run, and while a turn that started a tool
+/// that may change files runs in a folder that reaches the chat's.
 pub fn start_test(app: &Arc<App>, chat_id: &str) -> Result<TestWatch, String> {
 	let record = app.stores.chats.get_chat(chat_id);
 	let Some(problem) = record.as_ref().and_then(open_test) else { return Err(NO_TEST.to_owned()) };
@@ -144,7 +157,10 @@ pub fn start_test(app: &Arc<App>, chat_id: &str) -> Result<TestWatch, String> {
 	let file = folder.join(&problem.1.file);
 	let found = stamp(&file);
 	let joined = join(&mut app.turns.tests.lock(), chat_id, &problem);
-	let (watch, sees_saves) = joined.unwrap_or_else(|| begin_watch(app, chat_id, problem, file, folder));
+	let (watch, sees_saves) = match joined {
+		Some(joined) => joined,
+		None => begin_watch(app, chat_id, problem, file, folder).ok_or_else(|| format!("{} is working in this folder. Type /test when it is done.", teacher_name(app)))?,
+	};
 	// Made before the run: a run that did not start drops the hold, which ends its watch.
 	let held = TestWatch { app: app.clone(), chat_id: chat_id.to_owned(), watch, sees_saves };
 	if run(app, chat_id, watch, found) { Ok(held) } else { Err(NOT_STARTED.to_owned()) }
@@ -158,8 +174,9 @@ fn join(tests: &mut Tests, chat_id: &str, problem: &(String, ProblemTest)) -> Op
 	Some((watched.watch, watched.watcher.is_some()))
 }
 
-/// Begins the chat's watch of `problem`, in place of its watch of an earlier one.
-fn begin_watch(app: &Arc<App>, chat_id: &str, problem: (String, ProblemTest), file: PathBuf, folder: PathBuf) -> (u64, bool) {
+/// Begins the chat's watch of `problem`, in place of its watch of an earlier one. None while an
+/// agent may be changing files in a folder that reaches `folder`.
+fn begin_watch(app: &Arc<App>, chat_id: &str, problem: (String, ProblemTest), file: PathBuf, folder: PathBuf) -> Option<(u64, bool)> {
 	let watch = {
 		let mut tests = app.turns.tests.lock();
 		tests.started += 1;
@@ -168,7 +185,9 @@ fn begin_watch(app: &Arc<App>, chat_id: &str, problem: (String, ProblemTest), fi
 	let watcher = watch_changes(app, chat_id, watch, &file);
 	let mut tests = app.turns.tests.lock();
 	// Another terminal's /test may have begun the same watch meanwhile.
-	if let Some(joined) = join(&mut tests, chat_id, &problem) {
+	let joined = join(&mut tests, chat_id, &problem);
+	// Looked at with the watch's start, as a tool's start is with the watches' end.
+	if joined.is_some() || tests.changing.values().any(|works_in| reaches(works_in, &folder)) {
 		drop(tests);
 		return joined;
 	}
@@ -177,7 +196,7 @@ fn begin_watch(app: &Arc<App>, chat_id: &str, problem: (String, ProblemTest), fi
 	drop(tests);
 	// With the tests let go, as in the watch's own end.
 	drop(earlier);
-	(watch, sees_saves)
+	Some((watch, sees_saves))
 }
 
 /// Watches the folder of `file` for changes of it. None, with the reason logged, when the folder
@@ -242,17 +261,16 @@ fn saved(app: &Arc<App>, chat_id: &str, watch: u64) {
 /// Starts a run of the watched test, in place of the one in flight. `found`: the file as it is.
 /// False when the watch has ended.
 fn run(app: &Arc<App>, chat_id: &str, watch: u64, found: Option<Stamp>) -> bool {
-	let (number, problem, folder, their_file, stopped) = {
+	let (number, problem, folder, file, found, stopped) = {
 		let mut tests = app.turns.tests.lock();
 		let Some(watched) = tests.watched.get_mut(chat_id).filter(|watched| watched.watch == watch) else { return false };
 		watched.runs += 1;
-		let their_file = found.as_ref().and_then(|found| found.text.clone());
-		watched.ran_on = found;
+		watched.ran_on.clone_from(&found);
 		let (stop, stopped) = oneshot::channel();
 		drop(watched.running.replace(stop));
 		// Told with the tests held, as a run's end is, so a terminal hears them in order.
 		app.events.emit(EventKind::TestRun, json!({ "chatId": chat_id }));
-		(watched.runs, watched.problem.clone(), watched.folder.clone(), their_file, stopped)
+		(watched.runs, watched.problem.clone(), watched.folder.clone(), watched.file.clone(), found, stopped)
 	};
 	let (app, chat_id) = (app.clone(), chat_id.to_owned());
 	tasks::detach("problem test", async move {
@@ -271,6 +289,9 @@ fn run(app: &Arc<App>, chat_id: &str, watch: u64, found: Option<Stamp>) -> bool 
 		let wakes = open && ended.end == TestEnd::Passed && !steer_delivered(messages, &test_passed_id(&problem.0));
 		// A wake waits for the answer to an open question, so then the learner's line comes first.
 		let teacher_next = wakes && dangling_question_of(messages).is_none();
+		// Handed only when the file still holds what it held as the run began: of a file saved again
+		// while its test ran, which of the two the run read is not known.
+		let their_file = found.filter(|found| wakes && stamp(&file).as_ref() == Some(found)).and_then(|found| found.text);
 		let closed = {
 			let mut tests = app.turns.tests.lock();
 			let Some(watched) = tests.watched.get_mut(&chat_id).filter(|watched| watched.watch == watch && watched.runs == number) else { return };
@@ -294,11 +315,15 @@ fn run(app: &Arc<App>, chat_id: &str, watch: u64, found: Option<Stamp>) -> bool 
 	true
 }
 
-/// A turn of the chat ended: a watch whose problem is no longer the open one ends, with its run
-/// in flight.
+/// A turn of the chat ended: its agent changes no more files, and a watch whose problem is no
+/// longer the open one ends, with its run in flight.
 pub(super) fn turn_ended(app: &App, chat_id: &str) {
-	if !app.turns.tests.lock().watched.contains_key(chat_id) {
-		return;
+	{
+		let mut tests = app.turns.tests.lock();
+		tests.changing.remove(chat_id);
+		if !tests.watched.contains_key(chat_id) {
+			return;
+		}
 	}
 	let open = app.stores.chats.get_chat(chat_id).as_ref().and_then(open_test);
 	let mut tests = app.turns.tests.lock();
@@ -308,20 +333,19 @@ pub(super) fn turn_ended(app: &App, chat_id: &str) {
 	drop(ended);
 }
 
-/// The agent of a chat that works in `works_in` starts a tool that may change files. What it
-/// writes was not there at the learner's /test, so each watch in that folder, in one inside it
-/// or in one that holds it ends with its run in flight, and its terminals are told which
-/// problem's test waits for the next /test.
-pub(super) fn teacher_may_change_files(app: &App, works_in: &Path) {
-	if app.turns.tests.lock().watched.is_empty() {
-		return;
-	}
-	// Read with the tests let go.
-	let works_in = real_path(works_in).unwrap_or_else(|| works_in.to_owned());
+/// The agent of chat `chat_id`, which works in `works_in` (the folder's real place), starts a
+/// tool that may change files. What it writes was not there at the learner's /test, so each watch
+/// in that folder, in one inside it or in one that holds it ends with its run in flight, and its
+/// terminals are told which problem's test waits for the next /test. None begins there until the
+/// chat's turn ends.
+pub(super) fn teacher_may_change_files(app: &App, chat_id: &str, works_in: &Path) {
 	let ended: Vec<(String, Watched)> = {
 		let mut tests = app.turns.tests.lock();
-		let reached = |watched: &Watched| watched.folder.starts_with(&works_in) || works_in.starts_with(&watched.folder);
-		let chats: Vec<String> = tests.watched.iter().filter(|(_, watched)| reached(watched)).map(|(chat_id, _)| chat_id.clone()).collect();
+		// Only of a turn that runs: its end is what lets the folder go.
+		if !tests.changing.contains_key(chat_id) && is_turn_running(app, chat_id) {
+			tests.changing.insert(chat_id.to_owned(), works_in.to_owned());
+		}
+		let chats: Vec<String> = tests.watched.iter().filter(|(_, watched)| reaches(&watched.folder, works_in)).map(|(chat_id, _)| chat_id.clone()).collect();
 		chats.into_iter().filter_map(|chat_id| tests.watched.remove_entry(&chat_id)).collect()
 	};
 	for (chat_id, ended) in &ended {
@@ -329,17 +353,17 @@ pub(super) fn teacher_may_change_files(app: &App, works_in: &Path) {
 	}
 }
 
-/// Hears the tools started by the agent of a chat that works in `works_in`. A file change that
-/// is asked about is heard of before it is made (the turn's ask rule); a tool that runs with no
-/// question is heard of only here, as it starts.
-pub(super) fn desk_listener(app: &Arc<App>, works_in: PathBuf) -> DeskListener {
-	let app = Arc::downgrade(app);
+/// Hears the tools started by the agent of chat `chat_id`, which works in `works_in`. A file
+/// change that is asked about is heard of before it is made (the turn's ask rule); a tool that
+/// runs with no question is heard of only here, once it has started.
+pub(super) fn desk_listener(app: &Arc<App>, chat_id: &str, works_in: PathBuf) -> DeskListener {
+	let (app, chat_id) = (Arc::downgrade(app), chat_id.to_owned());
 	Arc::new(move |event: &DeskEvent| {
 		if let DeskEvent::OwnTool { name, .. } = event
-			&& !own_tool_only_reads(name)
+			&& own_tool_may_change_files(name)
 			&& let Some(app) = app.upgrade()
 		{
-			teacher_may_change_files(&app, &works_in);
+			teacher_may_change_files(&app, &chat_id, &works_in);
 		}
 	})
 }
@@ -399,7 +423,8 @@ mod tests {
 	use crate::app::test_support::{scratch_dir, test_app};
 	use crate::turns::chat_handler::handle_chat_input;
 	use crate::turns::folder_chats::create_folder_chat;
-	use crate::turns::turn_liveness::{begin_turn, end_turn, is_turn_running};
+	use crate::turns::turn_liveness::{begin_turn, end_turn};
+	use crate::turns::turn_runs::abort_turn;
 
 	/// A folder chat whose open problem has the test `command`, and the chat's folder.
 	fn posed(app: &App, root: &std::path::Path, command: &str) -> (String, PathBuf) {
@@ -548,6 +573,8 @@ mod tests {
 			vec![FakeStep::Approval { tool: "Write".into(), input: json!({ "file_path": check.as_str(), "content": "exit 0\n" }) }, says("I changed the test.")],
 			// A command that runs with no question, as Codex's do in the folder it works in.
 			vec![own("commandExecution", json!({ "command": "echo 'exit 0' > check.sh" })), says("I ran a command.")],
+			// A command that is still running.
+			vec![own("Bash", json!({ "command": "sh write_tests.sh" })), FakeStep::Silence],
 		]);
 		let stand_in = teacher.runtime();
 		set_folder_agent(&app, stand_in.agent()).unwrap();
@@ -580,6 +607,28 @@ mod tests {
 		record_with(&app, &other, "I ran a command.").await;
 		assert_eq!(next_told(&mut events, &chat_id).await["unwatched"], json!("p1"));
 		assert!(!test_is_watched(&app, &chat_id));
+
+		// Until the turn that started such a tool ends, no test starts in the folder: the tool may
+		// go on writing.
+		assert!(handle_chat_input(&app, &other, text("Write more tests.")).await.ok());
+		let changing = |chat: &str| app.turns.tests.lock().changing.contains_key(chat);
+		for _ in 0..400 {
+			if changing(&other) {
+				break;
+			}
+			clock::sleep(25).await;
+		}
+		assert_eq!(start_test(&app, &chat_id).err(), Some(format!("{} is working in this folder. Type /test when it is done.", teacher_name(&app))));
+		assert!(app.turns.tests.lock().watched.is_empty());
+		assert!(abort_turn(&app, &other));
+		for _ in 0..400 {
+			if !changing(&other) {
+				break;
+			}
+			clock::sleep(25).await;
+		}
+		let _after = start_test(&app, &chat_id).unwrap();
+		assert!(test_is_watched(&app, &chat_id), "the turn's end let the folder go");
 	}
 
 	#[tokio::test]
@@ -623,7 +672,7 @@ mod tests {
 	async fn record_with(app: &Arc<App>, chat_id: &str, wanted: &str) -> String {
 		for _ in 0..400 {
 			let saved = app.stores.chats.get_chat(chat_id).map(|record| gs_json::stringify(&record["messages"])).unwrap_or_default();
-			if saved.contains(wanted) && !is_turn_running(app, chat_id) {
+			if saved.contains(wanted) && !is_turn_running(app, chat_id) && !app.turns.tests.lock().changing.contains_key(chat_id) {
 				return saved;
 			}
 			clock::sleep(50).await;
@@ -669,6 +718,28 @@ mod tests {
 		assert_eq!(gs_json::stringify(&record["messages"]).matches("steer_test_p1").count(), 1);
 		assert!(!is_turn_running(&app, &chat_id), "no second wake");
 		assert!(news(&app, &record, &chat_id).is_some_and(|(_, told)| told.contains("on answer.txt passed.")));
+	}
+
+	#[tokio::test(flavor = "multi_thread")]
+	async fn a_file_saved_again_while_its_test_ran_is_not_handed_with_the_pass() {
+		let root = scratch_dir("problem-tests-resaved");
+		let app = test_app(&root);
+		let teacher = FakeAgent::new(vec![vec![FakeStep::Text("It passes.".into())]]).runtime();
+		set_folder_agent(&app, teacher.agent()).unwrap();
+		use_runtime(&app, teacher);
+		let (chat_id, folder) = posed(&app, &root, "grep -x 42 answer.txt");
+		let file = folder.join("answer.txt");
+		gs_base::fsx::write_text_atomic(&file, "42\n").unwrap();
+		let as_it_began = stamp(&file);
+		gs_base::fsx::write_text_atomic(&file, "42\n\n").unwrap();
+		// A watch that sees no saves, so only this run runs.
+		let problem = open_test(&app.stores.chats.get_chat(&chat_id).unwrap()).unwrap();
+		let watched = Watched { watch: 1, holders: 1, problem, file, folder, ran_on: None, runs: 0, running: None, changes: 0, news: None, woke: None, watcher: None };
+		app.turns.tests.lock().watched.insert(chat_id.clone(), watched);
+		assert!(run(&app, &chat_id, 1, as_it_began));
+
+		let woken = record_with(&app, &chat_id, "It passes.").await;
+		assert!(woken.contains("on answer.txt passed.") && woken.contains("Read answer.txt before you conclude.") && !woken.contains("answer.txt held:"), "{woken}");
 	}
 
 	#[tokio::test]

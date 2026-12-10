@@ -174,7 +174,7 @@ struct Terminal {
 	tests: Option<TestWatch>,
 	/// A run that ended while the teacher was in the middle of a message: it prints after it.
 	held_run: Option<TestRun>,
-	/// The problem whose test stopped running on saves, until the turn that stopped it has ended.
+	/// The problem whose test stopped running on saves, until the terminal has said so.
 	unwatched: Option<String>,
 }
 
@@ -470,7 +470,9 @@ impl Terminal {
 	async fn test_told(&mut self, told: &Json, in_turn: bool) -> Result<(), String> {
 		if let Some(problem) = told["unwatched"].as_str() {
 			self.unwatched = Some(problem.to_owned());
-			return Ok(());
+			// The chat's own turn says it as it ends. The teacher of another chat in the folder ended
+			// the watch: no turn of this chat ends, so it is said now.
+			return if in_turn { Ok(()) } else { self.changed().await };
 		}
 		let run = &told["run"];
 		let ended = TestRun::from_json(run);

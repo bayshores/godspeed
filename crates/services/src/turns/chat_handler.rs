@@ -54,6 +54,7 @@ use crate::app::settings_record::agent_use_own_tools;
 use crate::app::agent_actions::record_answer;
 use crate::app::agent_folder::{chat_effort, chat_model, start_model, working_folder};
 use crate::app::agents;
+use crate::app::inside_folder::real_path;
 use crate::app::today_note::today_note_for;
 use crate::graph::progress::lesson_ended;
 use crate::spaces::citations::{check_cites, mark_notes};
@@ -249,15 +250,15 @@ fn cites_check(app: &Arc<App>, chat_id: &str) -> TextCheck {
 	})
 }
 
-/// The ask rule of a chat that works in the learner's `folder`: it changes files inside it
-/// without asking. A watch of a problem's test there ends before the change is made, which no
-/// other hearing of the change is sure to be.
-fn free_changes(app: &Arc<App>, folder: PathBuf) -> AskRule {
-	let app = Arc::downgrade(app);
+/// The ask rule of a chat that works in the learner's `folder` (`works_in`: its real place): it
+/// changes files inside it without asking. A watch of a problem's test there ends before the
+/// change is made, which no other hearing of the change is sure to be.
+fn free_changes(app: &Arc<App>, chat_id: &str, folder: PathBuf, works_in: PathBuf) -> AskRule {
+	let (app, chat_id) = (Arc::downgrade(app), chat_id.to_owned());
 	Arc::new(move |ask| {
 		let free = changes_file_inside(ask, &folder);
 		if free && let Some(app) = app.upgrade() {
-			test_watch::teacher_may_change_files(&app, &folder);
+			test_watch::teacher_may_change_files(&app, &chat_id, &works_in);
 		}
 		free
 	})
@@ -288,7 +289,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		Some(folder) => (folder.path, vec![attachments, godspeed_folder]),
 		None => (godspeed_folder, vec![attachments]),
 	};
-	let works_in = cwd.clone();
+	let works_in = real_path(&cwd).unwrap_or_else(|| cwd.clone());
 	let plan = SessionPlan {
 		chat_id: chat_id.to_owned(),
 		runtime,
@@ -314,12 +315,13 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		model,
 		folds_steers: agent == FolderAgent::Codex,
 		refuse_asks: (cause == TurnCause::Job).then(|| JOB_ASK_REFUSAL.to_owned()),
-		allow_asks: free_writes.map(|folder| free_changes(app, folder)),
+		allow_asks: free_writes.map(|folder| free_changes(app, chat_id, folder, works_in.clone())),
 	});
 
 	turn.subscribe(turn_work::listener(app, chat_id, record["spaceId"].as_str()));
+	// First: the watch has ended by the time the tool shows as a step.
+	turn.on_desk(test_watch::desk_listener(app, chat_id, works_in));
 	turn.on_desk(turn_work::desk_listener(app, chat_id));
-	turn.on_desk(test_watch::desk_listener(app, works_in));
 	let steps = collect_usage_and_notes(app, chat_id, kind == ChatKind::Chat, &turn);
 
 	// Registered before the turn starts, so markers pending for the chat ride its first call. A
