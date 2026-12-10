@@ -299,7 +299,17 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		folds_steers: agent == FolderAgent::Codex,
 		refuse_asks: (cause == TurnCause::Job).then(|| JOB_ASK_REFUSAL.to_owned()),
 		// A chat that works in the learner's folder changes files inside it without asking.
-		allow_asks: free_writes.map(|folder| -> AskRule { Arc::new(move |ask| changes_file_inside(ask, &folder)) }),
+		allow_asks: free_writes.map(|folder| -> AskRule {
+			let (app, chat_id) = (Arc::downgrade(app), chat_id.to_owned());
+			Arc::new(move |ask| {
+				let free = changes_file_inside(ask, &folder);
+				// What it writes was not there at the learner's /test, so that test's watch ends.
+				if free && let Some(app) = app.upgrade() {
+					problem_tests::teacher_changed_a_file(&app, &chat_id);
+				}
+				free
+			})
+		}),
 	});
 
 	turn.subscribe(turn_work::listener(app, chat_id, record["spaceId"].as_str()));

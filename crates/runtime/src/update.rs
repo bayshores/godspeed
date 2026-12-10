@@ -70,7 +70,7 @@ impl Runtime {
 		// keeps its file from being replaced.
 		self.forget_connection().await;
 		let vars = env.vars().await;
-		let (process, stdout, stderr) = AgentProcess::start_reading(&Launch::shell(command), &vars)?;
+		let (process, stdout, stderr) = AgentProcess::start_reading(&Launch::shell(command), &vars, None)?;
 		let (done, ended) = oneshot::channel();
 		let (told, lines) = mpsc::unbounded_channel();
 		let ran = async move { tokio::join!(read_lines(stdout, &told), read_lines(stderr, &told)) };

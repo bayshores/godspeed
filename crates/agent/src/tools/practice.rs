@@ -220,7 +220,7 @@ struct StudyPlan {
 pub(crate) struct PoseExtras {
 	/// What draws its figure, while the teacher may draw.
 	pub(crate) figures: Option<Arc<dyn HeadlessApi>>,
-	/// In a folder chat: a coding problem may name the learner's file and the test that checks it.
+	/// In a folder chat: a coding problem may name the learner's file and its test.
 	pub(crate) folder_file: Option<FolderFile>,
 }
 

@@ -155,6 +155,11 @@ pub(crate) fn deliver_job_result(app: &Arc<App>, steer: Json) {
 	pump(app, chat_id);
 }
 
+/// True while the marker `id` waits to be delivered in the chat.
+pub(crate) fn steer_waits(app: &App, chat_id: &str, id: &str) -> bool {
+	app.jobs.wake.lock().queue(chat_id).iter().any(|entry| steer_id(&entry.steer) == id)
+}
+
 pub(super) fn queue_steer(app: &App, chat_id: &str, steer: Json) {
 	let mut wake = app.jobs.wake.lock();
 	if wake.queue(chat_id).iter().any(|e| steer_id(&e.steer) == steer_id(&steer)) {

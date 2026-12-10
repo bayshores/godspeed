@@ -6,6 +6,7 @@ use std::os::unix::net::UnixStream as StdStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use gs_core::session::problem_test::TestEnd;
 use gs_json::json;
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_services::app::agents::use_runtime;
@@ -309,16 +310,49 @@ fn the_test_word_runs_the_open_problems_test_and_prints_how_it_went() {
 	let failed = screen.read_to(PROMPT);
 	assert!(failed.starts_with("  Running the test.\n  Test failed (") && failed.ends_with(" s).\n> "), "{failed:?}");
 	// From then on a save runs it: the lines start under the prompt that waited. The problem's
-	// first pass wakes the teacher, with nothing typed.
+	// first pass wakes the teacher, with nothing typed, and its words come before the next prompt.
 	desk.agent.push(vec![says("It passes. Next, the empty file.")]);
 	gs_base::fsx::write_text_atomic(&desk.code.join("answer.txt"), "42\n").unwrap();
 	let passed = screen.read_to(PROMPT);
-	assert!(passed.starts_with("\n  Running the test.\n  Test passed (") && passed.ends_with(" s).\n    42\n> "), "{passed:?}");
-	let woken = screen.read_to(PROMPT);
-	assert!(woken.ends_with("It passes. Next, the empty file.\n\n> "), "{woken:?}");
+	assert!(passed.starts_with("\n  Running the test.\n  Test passed (") && passed.ends_with(" s).\n    42\nIt passes. Next, the empty file.\n\n> "), "{passed:?}");
 	screen.type_line("/test");
 	let again = screen.read_to(PROMPT);
 	assert!(again.starts_with("  Running the test.\n  Test passed ("), "the word still runs it at any time: {again:?}");
+
+	// Saves stopped running the test in a turn that left the problem open: said when the turn ends.
+	desk.app.events.emit(EventKind::TestRun, json!({ "chatId": chat_id.as_str(), "unwatched": "p1" }));
+	desk.agent.push(vec![says("I fixed the test.")]);
+	screen.type_line("Is the test right?");
+	let teacher = teacher_name(&desk.app);
+	assert_eq!(screen.read_to(PROMPT), format!("I fixed the test.\n\n  {teacher} changed a file in this folder. Type /test to run the test again.\n> "));
+}
+
+/// What a terminal printed, read once it is gone.
+fn all_printed(screen: UnixStream) -> String {
+	let screen = screen.into_std().unwrap();
+	screen.set_nonblocking(false).unwrap();
+	BufReader::new(screen).lines().map(|line| printed(&line.unwrap()).unwrap_or_default()).collect()
+}
+
+#[test]
+fn a_run_that_ends_inside_the_teachers_message_prints_after_it() {
+	let desk = Desk::new("held");
+	let screen = RUNTIME.block_on(async {
+		let (mine, apps) = UnixStream::pair().unwrap();
+		let (_from_screen, write) = apps.into_split();
+		let mut terminal = Terminal::new(desk.app.clone(), write, String::new());
+		let failed = |output: &str| json!({ "run": TestRun { end: TestEnd::Failed, ms: 200, output: output.to_owned() }.to_json(), "wakes": false });
+		terminal.stream("Look at your loop", false).await.unwrap();
+		terminal.test_told(&failed("first\n"), true).await.unwrap();
+		terminal.test_told(&json!({}), true).await.unwrap();
+		terminal.test_told(&failed("second\n"), true).await.unwrap();
+		terminal.stream("Look at your loop: it stops early.", true).await.unwrap();
+		// Between two messages a run prints as it comes.
+		terminal.test_told(&json!({}), true).await.unwrap();
+		drop(terminal);
+		mine
+	});
+	assert_eq!(all_printed(screen), "Look at your loop: it stops early.\n\n  Test failed (0.2 s).\n    second\n  Running the test.\n");
 }
 
 #[test]

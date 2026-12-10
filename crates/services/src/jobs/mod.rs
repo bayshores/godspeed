@@ -17,7 +17,7 @@ pub use lifecycle::{AbortRefusal, abort_job, list_all_jobs};
 pub use wake::{note_steers_durable, steer_live_chat};
 pub(crate) use wake::{
 	deliver_job_result, discard_chat_deliveries, live_agent, reconcile_user_steers, register_live_agent, set_job_respawn, set_turn_runner, settle_steers,
-	unregister_live_agent,
+	steer_waits, unregister_live_agent,
 };
 
 /// The jobs' live state inside `App`.

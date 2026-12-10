@@ -10,7 +10,8 @@ Read only the files your task touches. A "§N" in any doc is the file that start
 | [02-layers-and-the-import-law.md](02-layers-and-the-import-law.md) | You add an import, a module or a contract. Also holds §2.1 contracts. |
 | [03-stores-ports-and-the-composition-roots.md](03-stores-ports-and-the-composition-roots.md) | You add a data file, a store or a port. |
 | [04-how-the-systems-talk.md](04-how-the-systems-talk.md) | You touch a protocol between the screens, the services, the system actions or the agent. |
-| [05-one-chat-turn.md](05-one-chat-turn.md) | You change a chat turn, question tools, side questions, attachments, the plan tree, jobs, compaction or the wake pipeline (§5.1). |
+| [05-one-chat-turn.md](05-one-chat-turn.md) | You change a chat turn, question tools, side questions, attachments, the plan tree, jobs or compaction. |
+| [05.1-the-wake-pipeline.md](05.1-the-wake-pipeline.md) | You change how a finished job's result, a probe handoff or a passed test reaches the teacher: the queue of markers, the wake turn, what a waiting question holds back. |
 | [05.2-the-lesson-page.md](05.2-the-lesson-page.md) | You change the lesson page's layout: the step line, the lesson text, the turn beside the text or under it, the pinned problem, the writing row, where the page rests. |
 | [05.3-the-agent-session.md](05.3-the-agent-session.md) | You change how a lesson's turn runs on the learner's agent: its session, what each turn sends, rollover, the reply checks, Stop, permission questions. |
 | [05.4-background-jobs.md](05.4-background-jobs.md) | You change how a background job runs on the learner's agent: its one-off session, the agent it runs on, the pool, a job's permission questions, the catch-up. |

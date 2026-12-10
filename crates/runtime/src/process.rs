@@ -277,7 +277,7 @@ impl AgentEnv {
 /// Runs `launch` in its own process group / Windows job object, drains stdout and stderr
 /// concurrently, and waits for exit within `ms`. Timeout or drop kills the whole process tree.
 async fn collect_stdout(launch: &Launch, vars: &[(OsString, OsString)], ms: i64) -> Option<Result<String, String>> {
-	let (mut process, mut stdout, mut stderr) = match AgentProcess::start_reading(launch, vars) {
+	let (mut process, mut stdout, mut stderr) = match AgentProcess::start_reading(launch, vars, None) {
 		Ok(started) => started,
 		Err(err) => return Some(Err(err)),
 	};
@@ -386,15 +386,9 @@ impl AgentProcess {
 		Ok((process, stdin, stdout))
 	}
 
-	/// Starts `launch` with its input closed, and gives both its outputs.
-	pub fn start_reading(launch: &Launch, vars: &[(OsString, OsString)]) -> Result<(AgentProcess, ChildStdout, ChildStderr), String> {
-		let (process, _, stdout, stderr) = AgentProcess::spawn(launch, vars, Stdio::null(), None)?;
-		Ok((process, stdout, stderr))
-	}
-
-	/// `start_reading`, run from `folder`.
-	pub fn start_reading_in(launch: &Launch, vars: &[(OsString, OsString)], folder: &Path) -> Result<(AgentProcess, ChildStdout, ChildStderr), String> {
-		let (process, _, stdout, stderr) = AgentProcess::spawn(launch, vars, Stdio::null(), Some(folder))?;
+	/// Starts `launch` with its input closed, from `folder` when given, and gives both its outputs.
+	pub fn start_reading(launch: &Launch, vars: &[(OsString, OsString)], folder: Option<&Path>) -> Result<(AgentProcess, ChildStdout, ChildStderr), String> {
+		let (process, _, stdout, stderr) = AgentProcess::spawn(launch, vars, Stdio::null(), folder)?;
 		Ok((process, stdout, stderr))
 	}
 

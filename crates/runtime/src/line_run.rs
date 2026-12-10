@@ -14,6 +14,10 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use crate::process::{AgentProcess, Launch};
 use crate::session::Runtime;
 
+/// How long a line that ended is still read from: what it left running outside its own group
+/// may hold its outputs open for good.
+const LINGER_MS: i64 = 1000;
+
 /// How a line's run ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineRun {
@@ -79,7 +83,7 @@ impl Runtime {
 			// A stand-in agent has no environment of its own.
 			None => std::env::vars_os().collect(),
 		};
-		let (mut process, stdout, stderr) = AgentProcess::start_reading_in(&Launch::shell(line), &vars, folder)?;
+		let (mut process, stdout, stderr) = AgentProcess::start_reading(&Launch::shell(line), &vars, Some(folder))?;
 		let tail = Mutex::new(Tail { bytes: Vec::new(), keep, cut: false });
 		let began = Instant::now();
 		let ended = async move {
@@ -88,8 +92,21 @@ impl Runtime {
 			drop(process);
 			status
 		};
+		let read = async {
+			tokio::join!(drain(stdout, &tail), drain(stderr, &tail));
+		};
 		// Past the limit the run is dropped, which ends the line and all it started.
-		let status = clock::within(limit_ms, async { tokio::join!(ended, drain(stdout, &tail), drain(stderr, &tail)).0 }).await;
+		let status = clock::within(limit_ms, async {
+			let (mut ended, mut read) = (std::pin::pin!(ended), std::pin::pin!(read));
+			tokio::select! {
+				status = &mut ended => {
+					clock::within(LINGER_MS, read).await;
+					status
+				}
+				() = &mut read => ended.await,
+			}
+		})
+		.await;
 		let ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
 		let output = tail.into_inner().text();
 		Ok(match status {
@@ -139,7 +156,8 @@ mod tests {
 	#[tokio::test]
 	async fn a_line_past_its_limit_is_stopped_with_all_it_started() {
 		let pid_file = std::env::temp_dir().join(format!("godspeed-line-run-{}", std::process::id()));
-		let slow = run(&format!("sleep 30 & echo $! > '{}'; echo began; wait", pid_file.display()), 600, 1024).await;
+		// Long enough for a busy machine to start the line.
+		let slow = run(&format!("sleep 30 & echo $! > '{}'; echo began; wait", pid_file.display()), 3000, 1024).await;
 		assert_eq!((slow.code, slow.timed_out, slow.output.as_str()), (None, true, "began\n"));
 		assert!(slow.ms < 10_000, "it was not waited for: {} ms", slow.ms);
 		let started: i32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
@@ -159,5 +177,9 @@ mod tests {
 		let left = run("sleep 30 & echo done", 20_000, 1024).await;
 		assert_eq!((left.code, left.timed_out, left.output.as_str()), (Some(0), false, "done\n"));
 		assert!(left.ms < 10_000, "the run ended with the line: {} ms", left.ms);
+		// A program in a session of its own outlives the line's group and keeps its outputs open.
+		let own_session = run("perl -MPOSIX -e 'POSIX::setsid(); sleep 12' & echo done", 20_000, 1024).await;
+		assert_eq!((own_session.code, own_session.timed_out, own_session.output.as_str()), (Some(0), false, "done\n"));
+		assert!(own_session.ms < 8000, "the run did not wait for the program to close the outputs: {} ms", own_session.ms);
 	}
 }

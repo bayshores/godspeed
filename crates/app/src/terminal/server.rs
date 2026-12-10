@@ -28,7 +28,9 @@ use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use super::text::{Typed, approval_text, asks_for_test, is_streamed, item_text, problem_text, question_text, stream_step, test_run_text, typed_under, yes_or_no};
+use super::text::{
+	Typed, approval_text, asks_for_test, is_streamed, item_text, problem_text, question_text, stream_step, test_run_text, typed_under, unseen_saves_text, unwatched_text, yes_or_no,
+};
 use super::wire::{FromTerminal, print_line};
 use crate::os::single_instance::ChatStream;
 use crate::records::lesson::{LessonLoad, LiveWork, PendingQuestion, StreamEvent, parse_sse_line, read_lesson};
@@ -114,7 +116,7 @@ async fn run(app: Arc<gs_services::App>, stream: ChatStream) -> Result<(), Strin
 						terminal.settled().await?;
 					}
 					EventKind::LessonWork => terminal.show_work().await?,
-					EventKind::TestRun => terminal.show_test(&event.payload["run"], turn.is_some()).await?,
+					EventKind::TestRun => terminal.test_told(&event.payload, turn.is_some()).await?,
 					// An answer that left a second question waiting, or a change made in the window.
 					EventKind::RecordChanged if turn.is_none() => terminal.changed().await?,
 					_ => {}
@@ -170,11 +172,15 @@ struct Terminal {
 	prompted: bool,
 	/// The open problem's test, once the learner ran it here. It ends with the terminal.
 	tests: Option<TestWatch>,
+	/// A run that ended while the teacher was in the middle of a message: it prints after it.
+	held_run: Option<TestRun>,
+	/// The problem whose test stopped running on saves, until the turn that stopped it has ended.
+	unwatched: Option<String>,
 }
 
 impl Terminal {
 	fn new(app: Arc<gs_services::App>, out: OwnedWriteHalf, folder: String) -> Terminal {
-		Terminal { app, out, folder, chat_id: None, picking: Vec::new(), space_id: None, shown: 0, seen: HashSet::new(), streaming: String::new(), streamed: false, line_ended: true, prompted: false, tests: None }
+		Terminal { app, out, folder, chat_id: None, picking: Vec::new(), space_id: None, shown: 0, seen: HashSet::new(), streaming: String::new(), streamed: false, line_ended: true, prompted: false, tests: None, held_run: None, unwatched: None }
 	}
 
 	async fn say(&mut self, text: &str) -> Result<(), String> {
@@ -294,6 +300,9 @@ impl Terminal {
 			if !self.line_ended {
 				self.say("\n\n").await?;
 			}
+			if let Some(run) = self.held_run.take() {
+				self.show_test(Some(&run), true).await?;
+			}
 		}
 		Ok(())
 	}
@@ -336,6 +345,12 @@ impl Terminal {
 			self.say_apart(&format!("{failure}\n\n")).await?;
 		}
 		self.show_waiting(load).await?;
+		// Only while that problem is still the open one: a new problem says how to run its own test.
+		if let Some(ended) = self.unwatched.take()
+			&& load.extras.open_problem.as_ref().is_some_and(|problem| problem.tool_call_id.as_ref() == ended)
+		{
+			self.say_apart(&format!("{}\n", unwatched_text(&teacher_name(&self.app)))).await?;
+		}
 		if !self.prompted {
 			self.say_apart(PROMPT).await?;
 		}
@@ -419,8 +434,11 @@ impl Terminal {
 			// What the run gives arrives as its events.
 			return match start_test(&self.app, &chat_id) {
 				Ok(watch) => {
+					let sees_saves = watch.sees_saves;
 					self.tests = Some(watch);
-					Ok(())
+					// Saves run the test again: there is nothing left to say about a watch that ended.
+					self.unwatched = None;
+					if sees_saves { Ok(()) } else { self.say(&format!("{}\n", unseen_saves_text())).await }
 				}
 				Err(why) if load.running => self.say(&format!("{why}\n")).await,
 				Err(why) => self.say(&format!("{why}\n{PROMPT}")).await,
@@ -447,16 +465,34 @@ impl Terminal {
 		}
 	}
 
-	/// A run of the open problem's test: that it began (`run` is null), or how it ended. A run that
-	/// ended gives the line back to the learner, unless the teacher is speaking (`in_turn`).
-	async fn show_test(&mut self, run: &Json, in_turn: bool) -> Result<(), String> {
+	/// News of the open problem's test: a run began (no `run`) or ended, or saves stopped running
+	/// it. `in_turn`: the teacher is working.
+	async fn test_told(&mut self, told: &Json, in_turn: bool) -> Result<(), String> {
+		if let Some(problem) = told["unwatched"].as_str() {
+			self.unwatched = Some(problem.to_owned());
+			return Ok(());
+		}
+		let run = &told["run"];
 		let ended = TestRun::from_json(run);
 		if ended.is_none() && !run.is_null() {
 			eprintln!("[terminal command] a test run that cannot be read: {run:?}");
 			return Ok(());
 		}
-		self.say_apart(&format!("{}\n", test_run_text(ended.as_ref()))).await?;
-		if ended.is_some() && !in_turn { self.say(PROMPT).await } else { Ok(()) }
+		// A message the teacher is in the middle of is not cut in two: only the run's end is kept,
+		// for after it.
+		if !self.streaming.is_empty() {
+			self.held_run = ended;
+			return Ok(());
+		}
+		// A pass that wakes the teacher is followed by its words, not by the learner's line.
+		self.show_test(ended.as_ref(), in_turn || told["wakes"].as_bool() == Some(true)).await
+	}
+
+	/// A run of the test as it begins (None) or as it ended. One that ended gives the line back to
+	/// the learner, unless the teacher's words come next (`teacher_next`).
+	async fn show_test(&mut self, run: Option<&TestRun>, teacher_next: bool) -> Result<(), String> {
+		self.say_apart(&format!("{}\n", test_run_text(run))).await?;
+		if run.is_some() && !teacher_next { self.say(PROMPT).await } else { Ok(()) }
 	}
 
 	/// Answers the waiting question, then prints a graded choice's verdict once the answer is in.

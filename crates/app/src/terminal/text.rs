@@ -49,7 +49,7 @@ fn concluded_text(done: &ConcludedRecord) -> String {
 	lines.join("\n")
 }
 
-/// The open problem: its name, its statement, any choices it offers and the test that checks it.
+/// The open problem: its name, its statement, any choices it offers and its test.
 pub(super) fn problem_text(problem: &OpenProblem, test: Option<&ProblemTest>) -> String {
 	let mut lines = vec![problem.number.as_ref().map_or_else(|| "Problem".to_owned(), |number| problem_title(number))];
 	lines.push(problem.statement.to_string());
@@ -79,12 +79,22 @@ pub(super) fn test_run_text(run: Option<&TestRun>) -> String {
 		TestEnd::Failed => format!("  Test failed ({seconds})."),
 		TestEnd::TimedOut => format!("  Test stopped after {} s.", run.ms / 1000),
 	}];
-	let (left_out, printed) = run.last_lines();
+	let (left_out, printed) = run.shown();
 	if left_out {
 		lines.push("    ...".to_owned());
 	}
-	lines.extend(printed.iter().map(|line| format!("    {line}")));
+	lines.extend(printed.lines().map(|line| format!("    {line}")));
 	lines.join("\n")
+}
+
+/// The teacher changed a file, so saves no longer run the open problem's test.
+pub(super) fn unwatched_text(teacher: &str) -> String {
+	format!("  {teacher} changed a file in this folder. Type {TEST_KEY} to run the test again.")
+}
+
+/// The folder of the problem's file cannot be watched.
+pub(super) fn unseen_saves_text() -> String {
+	format!("  Saves are not seen in this folder, so type {TEST_KEY} for each run.")
 }
 
 fn numbered(labels: impl Iterator<Item = String>) -> impl Iterator<Item = String> {
@@ -288,6 +298,10 @@ mod tests {
 		let long: String = (1..=40).map(|n| format!("line {n}\n")).collect();
 		let shown = run(TestEnd::Failed, 100, &long);
 		assert!(shown.starts_with("  Test failed (0.1 s).\n    ...\n    line 11\n") && shown.ends_with("\n    line 40"), "{shown}");
+		let wide = run(TestEnd::Failed, 100, &"x".repeat(50_000));
+		assert!(wide.starts_with("  Test failed (0.1 s).\n    ...\n    xxx") && wide.len() < 5000, "one over-long line prints its end: {} bytes", wide.len());
+		assert_eq!(unwatched_text("Quigley"), "  Quigley changed a file in this folder. Type /test to run the test again.");
+		assert_eq!(unseen_saves_text(), "  Saves are not seen in this folder, so type /test for each run.");
 	}
 
 	#[test]

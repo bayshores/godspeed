@@ -58,7 +58,7 @@ pub struct ChatToolContext {
 	/// Maps a path on disk to its space file so `read` and `grep` steer space PDFs to
 	/// `read_passage` whenever `read_passage` is registered.
 	pub lookup_file: Option<SpaceFileLookup>,
-	/// A folder chat's check of the file a coding problem names.
+	/// A folder chat's look at the file a coding problem names.
 	pub folder_file: Option<FolderFile>,
 }
 
