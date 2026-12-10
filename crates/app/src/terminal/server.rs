@@ -82,7 +82,12 @@ async fn run(app: Arc<gs_services::App>, stream: ChatStream) -> Result<(), Strin
 	loop {
 		tokio::select! {
 			line = typed.next_line() => {
-				let Some(line) = line.map_err(broken)? else { return Ok(()) };
+				let line = match line {
+					Ok(Some(line)) => line,
+					Ok(None) => return Ok(()),
+					Err(err) if left(&err) => return Ok(()),
+					Err(err) => return Err(broken(err)),
+				};
 				match FromTerminal::parse(&line) {
 					Some(FromTerminal::Line(text)) => terminal.typed(&text).await?,
 					// Ctrl-C stops the teacher, and leaves when the teacher is not working.
@@ -132,6 +137,12 @@ fn broken(err: std::io::Error) -> String {
 	format!("the terminal's connection broke: {err}")
 }
 
+/// True for what a closed terminal leaves on its connection: the learner left, which is no
+/// failure. Linux reports a reset when the terminal closed before it read all that was printed.
+fn left(err: &std::io::Error) -> bool {
+	matches!(err.kind(), ErrorKind::BrokenPipe | ErrorKind::ConnectionReset)
+}
+
 /// One terminal showing one folder's chat.
 struct Terminal {
 	app: Arc<gs_services::App>,
@@ -168,8 +179,8 @@ impl Terminal {
 		self.line_ended = text.ends_with('\n');
 		self.prompted = text.ends_with(PROMPT);
 		match self.out.write_all(print_line(text).as_bytes()).await {
-			// The learner closed the terminal. The read of its lines ends the view, as for any leave.
-			Err(err) if err.kind() == ErrorKind::BrokenPipe => Ok(()),
+			// The read of the terminal's lines ends the view, as for any leave.
+			Err(err) if left(&err) => Ok(()),
 			written => written.map_err(broken),
 		}
 	}

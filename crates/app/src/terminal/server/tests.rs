@@ -1,7 +1,7 @@
 //! A terminal's chat end to end: the wire's lines in, printed text out, against the services on a
 //! scratch folder with a stand-in agent.
 
-use std::io::{BufRead as _, BufReader, Write as _};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::os::unix::net::UnixStream as StdStream;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -281,13 +281,22 @@ fn a_step_printed_inside_a_message_leaves_no_blank_lines_behind() {
 }
 
 #[test]
-fn printing_to_a_terminal_that_closed_is_no_failure() {
-	let (_scratch, app) = scratch_app();
+fn a_terminal_that_closed_is_no_failure() {
+	let desk = Desk::new("cse29");
 	RUNTIME.block_on(async {
 		let (mine, apps) = UnixStream::pair().unwrap();
 		let (_from_screen, write) = apps.into_split();
-		let mut terminal = Terminal::new(app, write, String::new());
+		let mut terminal = Terminal::new(desk.app.clone(), write, String::new());
 		drop(mine);
-		assert_eq!(terminal.say("It can also be null.\n").await, Ok(()));
+		assert_eq!(terminal.say("It can also be null.\n").await, Ok(()), "words printed after it closed");
 	});
+
+	// It leaves with its opening lines half read, which Linux reports to the app's read as a reset.
+	let (mut mine, apps) = StdStream::pair().unwrap();
+	mine.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+	let view = RUNTIME.spawn(run(desk.app.clone(), apps));
+	mine.write_all(FromTerminal::Hello { folder: desk.code.to_string_lossy().into_owned(), new: false }.to_line().as_bytes()).unwrap();
+	mine.read_exact(&mut [0]).unwrap();
+	drop(mine);
+	assert_eq!(RUNTIME.block_on(view).unwrap(), Ok(()), "the view ends as for any leave");
 }
