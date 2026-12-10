@@ -148,6 +148,12 @@ impl Runtime {
 		self.agent
 	}
 
+	/// The folders the learner's terminal searches for a command, `:` between them. None when
+	/// the login shell could not be asked, and for a stand-in agent.
+	pub async fn terminal_path(&self) -> Option<String> {
+		self.env()?.terminal_path().await
+	}
+
 	pub(crate) fn env(&self) -> Option<&AgentEnv> {
 		match &self.start {
 			Start::Codex { env, .. } | Start::Claude { env, .. } => Some(env),

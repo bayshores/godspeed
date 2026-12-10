@@ -48,6 +48,12 @@ pub(crate) fn runtime(app: &Arc<App>) -> Arc<Runtime> {
 	runtime
 }
 
+/// The folders the learner's terminal searches for a command, `:` between them. None when the
+/// login shell could not be asked.
+pub async fn terminal_path(app: &Arc<App>) -> Option<String> {
+	runtime(app).terminal_path().await
+}
+
 /// Whether lessons play on a stand-in teacher now, never the account's agent.
 pub fn plays_on_stand_in(app: &Arc<App>) -> bool {
 	runtime(app).plays_on_stand_in()

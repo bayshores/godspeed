@@ -10,7 +10,7 @@ use gs_runtime::Ask;
 
 use super::lessons::create_chat_in;
 use crate::App;
-use crate::app::inside_folder::is_path_inside_folder;
+use crate::app::inside_folder::{is_path_inside_folder, real_path};
 
 const NOT_A_FOLDER: &str = "That folder is not there.";
 
@@ -37,7 +37,7 @@ pub(super) fn chat_folder(record: &Json) -> Option<PathBuf> {
 /// learner's home and the godspeed folder) is that folder or lies inside it, where every change
 /// still asks.
 pub(super) fn free_writes_in(folder: &Path, kept: [&Path; 2]) -> Option<PathBuf> {
-	let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+	let real = |path: &Path| real_path(path).unwrap_or_else(|| path.to_path_buf());
 	let folder_real = real(folder);
 	(!kept.iter().any(|kept| real(kept).starts_with(&folder_real))).then(|| folder.to_path_buf())
 }

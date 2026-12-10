@@ -10,6 +10,7 @@ use gs_base::text::trim;
 use gs_core::contracts::chat::TOPIC_DONE_TOOL;
 use gs_core::messages::native_messages::{PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL};
 use gs_core::messages::pending::is_question_tool;
+use gs_core::session::folder_chat_note::WINDOW_ONLY_TOOLS;
 use gs_core::session::jobs::JobKind;
 use gs_core::session::tool_switches::{TOGGLEABLE_TOOLS, VISUAL_TOOL, switched_off_tools_note};
 use gs_engine::turn::tool::Tool;
@@ -58,7 +59,7 @@ pub struct AgentBuildOptions<'a> {
 	/// system prompt names the ones that are.
 	pub tool_toggles: Option<Json>,
 	/// What a chat started from the learner's terminal is told about its folder, after the
-	/// switched-off tools note.
+	/// switched-off tools note. With it, the chat is a folder chat.
 	pub folder_chat_note: Option<String>,
 	/// The learner's rules section, appended after the instructions.
 	pub learner_rules: Option<String>,
@@ -106,12 +107,23 @@ fn build_setup(kind: AgentKind, opts: AgentBuildOptions, tools: Vec<FnTool>) -> 
 	LessonSetup { prompt, host }
 }
 
-/// The explicit registry when the caller passed one, else the built one.
+/// The explicit registry when the caller passed one, else the built one. A folder chat's tools
+/// are built with those only the window can show switched off, so no other tool draws either.
 fn registry(opts: &mut AgentBuildOptions, build: impl FnOnce(Option<&Json>) -> Vec<FnTool>) -> Vec<FnTool> {
 	match opts.tools.take() {
 		Some(tools) => tools.into_iter().map(FnTool::from_tool).collect(),
+		None if opts.folder_chat_note.is_some() => build(Some(&without_window_only(opts.tool_toggles.as_ref()))),
 		None => build(opts.tool_toggles.as_ref()),
 	}
+}
+
+/// The learner's tool switches with every window-only tool off as well.
+fn without_window_only(toggles: Option<&Json>) -> Json {
+	let mut switches = toggles.and_then(Json::as_obj).cloned().unwrap_or_default();
+	for tool in WINDOW_ONLY_TOOLS {
+		switches.insert(tool, false);
+	}
+	Json::Obj(switches)
 }
 
 /// The prober: one quizzing tool plus ask and probe_done, lean on probing doctrine. Its whole job

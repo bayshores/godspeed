@@ -134,10 +134,21 @@ type Vars = Arc<[(OsString, OsString)]>;
 enum EnvCache {
 	#[default]
 	Unset,
-	Ready(Vars),
+	/// `terminal_path` is the login shell's own `PATH`: None on Windows, which has no such shell.
+	Ready { vars: Vars, terminal_path: Option<String> },
 	Fallback { vars: Vars, failed_at: i64 },
 	#[cfg(any(test, feature = "fake"))]
 	Fixed(Vars),
+}
+
+impl EnvCache {
+	/// The login shell's own `PATH`, while the shell's answer is held.
+	fn terminal_path(&self) -> Option<String> {
+		match self {
+			EnvCache::Ready { terminal_path, .. } => terminal_path.clone(),
+			_ => None,
+		}
+	}
 }
 
 /// The environment every agent program starts with. The login shell is asked on first use; a
@@ -160,7 +171,7 @@ impl AgentEnv {
 	{
 		let mut cache = self.cache.lock().await;
 		match &*cache {
-			EnvCache::Ready(vars) => return vars.clone(),
+			EnvCache::Ready { vars, .. } => return vars.clone(),
 			#[cfg(any(test, feature = "fake"))]
 			EnvCache::Fixed(vars) => return vars.clone(),
 			EnvCache::Fallback { vars, failed_at } if now().saturating_sub(*failed_at) < RETRY_PROBE_MS => return vars.clone(),
@@ -170,16 +181,16 @@ impl AgentEnv {
 		// Windows apps get the account's PATH, and there is no login shell to ask.
 		if os == "windows" {
 			let ready: Vars = Arc::from(vars);
-			*cache = EnvCache::Ready(ready.clone());
+			*cache = EnvCache::Ready { vars: ready.clone(), terminal_path: None };
 			return ready;
 		}
 		match probe(vars.clone(), os.to_owned()).await {
 			Ok(path) => {
 				vars.retain(|(key, _)| !key.to_str().is_some_and(|key| key.eq_ignore_ascii_case("PATH")));
-				vars.push(("PATH".into(), path.into()));
+				vars.push(("PATH".into(), path.clone().into()));
 				with_fallback_path(&mut vars);
 				let ready: Vars = Arc::from(vars);
-				*cache = EnvCache::Ready(ready.clone());
+				*cache = EnvCache::Ready { vars: ready.clone(), terminal_path: Some(path) };
 				ready
 			}
 			Err(err) => {
@@ -190,6 +201,14 @@ impl AgentEnv {
 				fallback
 			}
 		}
+	}
+
+	/// The folders the learner's terminal searches for a command, `:` between them: the login
+	/// shell's own `PATH`, without the folders `vars` adds for the agent. None while the shell
+	/// could not be asked, and on Windows, which has none.
+	pub(crate) async fn terminal_path(&self) -> Option<String> {
+		self.vars().await;
+		self.cache.lock().await.terminal_path()
 	}
 
 	/// Clears a cached login-shell environment probe so newly installed tools (and any PATH
@@ -562,6 +581,7 @@ mod tests {
 			.await;
 		assert_eq!(probes.load(Ordering::SeqCst), 1);
 		assert!(env_value(&first, "PATH").unwrap().contains("/Users/ada/.local/bin"));
+		assert_eq!(env.cache.lock().await.terminal_path(), None, "what the terminal searches is not known yet");
 
 		// Inside the cooldown window, the fallback is reused without probing again.
 		now.store(1_000 + RETRY_PROBE_MS - 1, Ordering::SeqCst);
@@ -584,6 +604,7 @@ mod tests {
 			.await;
 		assert_eq!(probes.load(Ordering::SeqCst), 2);
 		assert_eq!(env_value(&recovered, "PATH").as_deref(), Some("/custom/bin:/usr/bin:/Users/ada/.local/bin:/opt/homebrew/bin:/usr/local/bin"));
+		assert_eq!(env.cache.lock().await.terminal_path().as_deref(), Some("/custom/bin:/usr/bin"), "the terminal's own folders, without the ones added for the agent");
 
 		// Once resolved, later calls never probe again.
 		now.store(1_000 + RETRY_PROBE_MS * 10, Ordering::SeqCst);

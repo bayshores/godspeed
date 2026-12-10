@@ -13,8 +13,8 @@ use gs_services::app::{agent_use_own_tools, teacher_name};
 use crate::bridge;
 use crate::kit::agent_card::AgentSetupState;
 use crate::kit::files_in::{PickOptions, pick_paths};
-use crate::os::terminal_command::{self, CommandState};
-use crate::records::settings_agent::{change_agent_folder, save_agent_patch, save_start_command, save_teacher_name};
+use crate::os::terminal_command::CommandState;
+use crate::records::settings_agent::{change_agent_folder, install_terminal_command, read_terminal_command, save_agent_patch, save_start_command, save_teacher_name};
 
 /// Live state for Settings → Teacher.
 pub(crate) struct SettingsTeacherPage {
@@ -31,6 +31,7 @@ pub(crate) struct SettingsTeacherPage {
 	pub(crate) busy: bool,
 	pub(crate) error: Option<SharedString>,
 	_read: Option<Task<()>>,
+	_command: Option<Task<()>>,
 	_action: Option<Task<()>>,
 	_picker: Option<Task<()>>,
 	_subs: Vec<Subscription>,
@@ -68,6 +69,7 @@ impl SettingsTeacherPage {
 			busy: false,
 			error: None,
 			_read: None,
+			_command: None,
 			_action: None,
 			_picker: None,
 			_subs: vec![agent_sub, name_sub, cmd_sub],
@@ -80,6 +82,7 @@ impl SettingsTeacherPage {
 			self.refresh_teacher_name(cx);
 		} else {
 			self._read = None;
+			self._command = None;
 		}
 	}
 
@@ -94,13 +97,15 @@ impl SettingsTeacherPage {
 		self._read = Some(bridge::read(
 			cx,
 			"read teacher settings",
-			move || (teacher_name(&app), agent_use_own_tools(&app), terminal_command::state(&app.paths.home)),
+			{
+				let app = app.clone();
+				move || (teacher_name(&app), agent_use_own_tools(&app))
+			},
 			move |this, res, cx| {
-				if let Ok((name, use_own_tools, command)) = res {
+				if let Ok((name, use_own_tools)) = res {
 					let prev = this.teacher_name.clone();
 					this.teacher_name = name.clone().into();
 					this.use_own_tools = use_own_tools;
-					this.terminal_command = command;
 					if this.name_input.read(cx).value().trim() == prev.as_ref() {
 						let _ = window_handle.update(cx, |_, window, cx| {
 							this.name_input.update(cx, |input, cx| input.set_value(name, window, cx));
@@ -110,6 +115,14 @@ impl SettingsTeacherPage {
 				}
 			},
 		));
+		// Its own read: the first one of a run waits for the learner's shell to answer.
+		self._command = Some(bridge::run(cx, "read terminal command", read_terminal_command(app), |this, res, cx| match res {
+			Ok(Ok(command)) => {
+				this.terminal_command = command;
+				cx.notify();
+			}
+			Ok(Err(err)) | Err(err) => eprintln!("[settings teacher] the terminal command could not be read: {err}"),
+		}));
 	}
 
 	/// Toggles loading the learner's own agent skills, plugins, and MCP servers in lessons and chats.
@@ -142,10 +155,10 @@ impl SettingsTeacherPage {
 		self.busy = true;
 		self.error = None;
 		cx.notify();
-		self._action = Some(bridge::read(
+		self._action = Some(bridge::run(
 			cx,
 			"install terminal command",
-			move || terminal_command::install(&app.paths.home),
+			install_terminal_command(app),
 			|this, res, cx| {
 				this.busy = false;
 				match res {

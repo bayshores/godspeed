@@ -264,7 +264,10 @@ impl Terminal {
 		}
 		if ended && !self.streaming.is_empty() {
 			self.streaming.clear();
-			self.say("\n\n").await?;
+			// A step printed inside the message already ended its line.
+			if !self.line_ended {
+				self.say("\n\n").await?;
+			}
 		}
 		Ok(())
 	}

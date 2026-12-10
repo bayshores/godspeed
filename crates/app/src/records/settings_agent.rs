@@ -15,12 +15,14 @@ use gs_services::app::agent_memory::agent_notes_view;
 use gs_services::app::agent_models::{Model, agent_model_list};
 use gs_services::app::agent_rules::agent_saved_rules;
 use gs_services::app::agent_update::start_update;
+use gs_services::app::agents::terminal_path;
 use gs_services::app::prompt_segments::{prompt_segments, reset_prompt_segment, save_prompt_segment};
 use gs_services::app::web_search::{KeyError, remove_search_key, save_search_key, web_search_view};
 use gs_services::app::{patch_settings_section, put_settings_section, teacher_name};
 
 use super::JsonExt as _;
 use crate::derive::settings_agent::saved_rule_times_map;
+use crate::os::terminal_command::{self, CommandState};
 
 // ─── Agent health, folder, models, login, update ─────────────────────────────
 
@@ -182,6 +184,18 @@ pub(crate) async fn read_agent_folder(app: Arc<gs_services::App>) -> Result<Agen
 pub(crate) async fn read_agent_models(app: Arc<gs_services::App>) -> Result<AgentModelsList, String> {
 	let (agent, models) = agent_model_list(&app).await?;
 	Ok(AgentModelsList { agent, models })
+}
+
+/// Where the terminal command is, for the terminal the learner types in.
+pub(crate) async fn read_terminal_command(app: Arc<gs_services::App>) -> Result<CommandState, String> {
+	let searched = terminal_path(&app).await;
+	tasks::spawn_blocking("read terminal command", move || terminal_command::state(&app.paths.home, searched.as_deref())).await.map_err(|e| e.to_string())
+}
+
+/// Installs the terminal command and says where it is now.
+pub(crate) async fn install_terminal_command(app: Arc<gs_services::App>) -> Result<CommandState, String> {
+	let searched = terminal_path(&app).await;
+	tasks::spawn_blocking("install terminal command", move || terminal_command::install(&app.paths.home, searched.as_deref())).await.map_err(|e| e.to_string())?
 }
 
 pub(crate) async fn pick_folder_agent(app: Arc<gs_services::App>, agent: FolderAgent) -> Result<AgentFolderView, String> {

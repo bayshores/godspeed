@@ -12,7 +12,7 @@ use gs_services::app::agents::use_runtime;
 
 use super::*;
 use crate::derive::lesson::Verdict;
-use crate::records::feed::tests::{Scratch, scratch_app};
+use crate::records::feed::tests::{RUNTIME, Scratch, scratch_app};
 use crate::records::lesson_items::RecordItem;
 use crate::terminal::wire::printed;
 
@@ -218,4 +218,24 @@ fn a_second_question_of_one_batch_shows_once_the_first_is_answered() {
 	screen.type_line("1");
 	let second = screen.read_to(PROMPT);
 	assert!(second.contains("Know structs?") && !second.contains("Know pointers?"), "{second:?}");
+}
+
+#[test]
+fn a_step_printed_inside_a_message_leaves_no_blank_lines_behind() {
+	let (_scratch, app) = scratch_app();
+	let to_screen = RUNTIME.block_on(async {
+		let (mine, apps) = UnixStream::pair().unwrap();
+		let (_from_screen, write) = apps.into_split();
+		let mut terminal = Terminal::new(app, write, String::new());
+		// The agent's message holds its words and a tool call: the step comes before the message ends.
+		terminal.stream("Let me look.", false).await.unwrap();
+		terminal.say_apart("  Running a command\n").await.unwrap();
+		terminal.stream("Let me look.", true).await.unwrap();
+		terminal.say_apart("  Changing files\n").await.unwrap();
+		terminal.stream("It works.", true).await.unwrap();
+		mine.into_std().unwrap()
+	});
+	to_screen.set_nonblocking(false).unwrap();
+	let shown: String = BufReader::new(to_screen).lines().map(|line| printed(&line.unwrap()).unwrap_or_default()).collect();
+	assert_eq!(shown, "Let me look.\n  Running a command\n  Changing files\nIt works.\n\n");
 }

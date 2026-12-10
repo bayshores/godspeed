@@ -19,7 +19,7 @@ use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 #[cfg(all(test, target_os = "macos"))]
 use crate::look::compose::Room;
-use crate::os::terminal_command::{CHAT_COMMAND, CommandState};
+use crate::os::terminal_command::CommandState;
 use crate::pages::settings_teacher::SettingsTeacherPage;
 
 const PAGE: &str = "settings-teacher";
@@ -173,9 +173,9 @@ fn draw_terminal_row(page: &Entity<SettingsTeacherPage>, busy: bool, cx: &App) -
 				.on_click(move |_, _, cx| install_page.update(cx, SettingsTeacherPage::install_terminal_command));
 			(format!("Talk to {teacher} in your code editor's terminal."), install.into_any_element())
 		}
-		CommandState::In(dir) => {
-			let typed = Words::new(CHAT_COMMAND, Role::Code, cx.look().tokens.text.two).named(PAGE, "terminal-value");
-			(format!("Type this in your code editor's terminal, in your code's folder. The command is in {dir}."), typed.into_any_element())
+		CommandState::Ready(command) => {
+			let typed = Words::new(command.clone(), Role::Code, cx.look().tokens.text.two).named(PAGE, "terminal-value");
+			("Type this in your code editor's terminal, in your code's folder.".to_owned(), typed.into_any_element())
 		}
 	};
 	Some(settings_row("terminal", "Terminal command", Some(hint.into()), control, cx))

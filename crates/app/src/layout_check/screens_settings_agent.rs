@@ -392,7 +392,7 @@ fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 			login_h.login = Some(AgentLoginState::Running { url: "https://claude.ai/login".to_owned(), code: true });
 			setup.update(cx, |s, cx| s.set_fixture(Some(login_h), Some(sample_folder()), None, cx));
 			h.teacher.update(cx, |t, cx| t.set_command_editor_open(true, "claude --model sonnet", window, cx));
-			h.teacher.update(cx, |t, cx| t.set_terminal_command(CommandState::In("~/.local/bin".to_owned()), cx));
+			h.teacher.update(cx, |t, cx| t.set_terminal_command(CommandState::Ready("~/.local/bin/godspeed chat".to_owned()), cx));
 			cx.notify();
 		});
 	})

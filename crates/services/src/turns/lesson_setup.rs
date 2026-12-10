@@ -386,4 +386,24 @@ mod tests {
 		let grep_text = after_grep.result["content"][0]["text"].str_or_empty();
 		assert!(grep_text.contains(&format!("read_passage(file_id: \"{file_id}\", range: \"p. 1\")")) && grep_text.contains("search_space_files"), "{after_grep:?}");
 	}
+
+	#[test]
+	fn a_folder_chat_has_no_tool_only_the_window_can_show_and_is_told_so() {
+		use gs_core::session::folder_chat_note::WINDOW_ONLY_TOOLS;
+
+		let root = scratch_dir("lesson-setup-folder-chat");
+		let app = test_app(&root);
+		let chat = app.stores.chats.create_chat("Pointers", Some("study"), None, None, &[]).unwrap();
+		let effective = app.stores.settings.effective_settings().unwrap();
+		let setup = |folder: Option<PathBuf>| lesson_setup(&app, &chat, &effective, LessonTurn { chat_id: chat["id"].str_or_empty().to_owned(), teaching: false, side_turn: false, folder });
+		let (plain, in_folder) = (setup(None), setup(Some(root.join("code"))));
+		for tool in WINDOW_ONLY_TOOLS {
+			assert!(plain.host.tool_names().any(|name| name == tool), "a plain chat draws with {tool}");
+			assert!(!in_folder.host.tool_names().any(|name| name == tool), "a folder chat has no {tool}");
+		}
+		assert!(!draws_figures(&in_folder), "so its every-turn rules name no figure tool");
+		let takes_figure = |setup: &LessonSetup| setup.host.specs().iter().any(|tool| tool.name == "problem" && !tool.input_schema["properties"]["figure"].is_null());
+		assert!(takes_figure(&plain) && !takes_figure(&in_folder), "and its problems carry no figure");
+		assert!(in_folder.prompt.contains("# In the learner's terminal") && !plain.prompt.contains("# In the learner's terminal"));
+	}
 }
