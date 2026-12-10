@@ -35,7 +35,7 @@ use super::attachments::{AttachmentError, store_attachments};
 use super::chat_reply::{ChatReply, ReplyBody};
 use super::compaction::{CompactionDeps, ensure_compacted, kick_compaction, summarize_at_tokens};
 use super::dismissal_park::{apply_parked_dismissal, log_parked_dismissal};
-use super::folder_chats::{changes_file_inside, chat_folder, free_writes_in};
+use super::folder_chats::{changes_file_inside, chat_folder};
 use super::homework::due_today_line_for;
 use super::lesson_problems::problems_view;
 use super::job_host::run_job;
@@ -253,14 +253,14 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 	let agent = runtime.agent();
 	let teaching = has_probe_done(&merged);
 	// A chat started from the learner's terminal works in its own folder and reads godspeed's.
-	let folder = chat_folder(&record);
+	let godspeed_folder = working_folder(app)?;
+	let folder = chat_folder(&record, &app.paths.home, &godspeed_folder);
 	let setup = lesson_setup(app, &record, effective, LessonTurn { chat_id: chat_id.to_owned(), teaching, side_turn, folder: folder.clone() });
 	let figures = draws_figures(&setup);
-	let godspeed_folder = working_folder(app)?;
-	let free_writes = folder.as_deref().and_then(|folder| free_writes_in(folder, &app.paths.home, &godspeed_folder));
+	let free_writes = folder.as_ref().filter(|folder| folder.free_writes).map(|folder| folder.path.clone());
 	let attachments = app.stores.chats.attachments_dir(chat_id)?;
 	let (cwd, read_dirs) = match folder {
-		Some(folder) => (folder, vec![attachments, godspeed_folder]),
+		Some(folder) => (folder.path, vec![attachments, godspeed_folder]),
 		None => (godspeed_folder, vec![attachments]),
 	};
 	let plan = SessionPlan {

@@ -209,7 +209,11 @@ impl AgentEnv {
 	/// desktop session's `PATH` as the app did, which a folder a login shell would add may not be
 	/// in yet.
 	pub(crate) async fn terminal_path(&self) -> Option<String> {
-		if !cfg!(target_os = "macos") {
+		self.terminal_path_on(std::env::consts::OS).await
+	}
+
+	async fn terminal_path_on(&self, os: &str) -> Option<String> {
+		if os != "macos" {
 			return std::env::var("PATH").ok();
 		}
 		// Only the shell's first answer is waited for. One that failed is asked again by the next
@@ -590,9 +594,8 @@ mod tests {
 			.await;
 		assert_eq!(probes.load(Ordering::SeqCst), 1);
 		assert!(env_value(&first, "PATH").unwrap().contains("/Users/ada/.local/bin"));
-		// A look at what the terminal searches: the shell's answer on the Mac, the app's own `PATH` elsewhere.
-		let seen = |shells: Option<&str>| if cfg!(target_os = "macos") { shells.map(str::to_owned) } else { std::env::var("PATH").ok() };
-		assert_eq!(env.terminal_path().await, seen(None), "not known after a shell that failed, and the look asks no shell again");
+		assert_eq!(env.terminal_path_on("macos").await, None, "not known after a shell that failed, and the look asks no shell again");
+		assert_eq!(env.terminal_path_on("linux").await, std::env::var("PATH").ok(), "off the Mac, the app's own");
 
 		// Inside the cooldown window, the fallback is reused without probing again.
 		now.store(1_000 + RETRY_PROBE_MS - 1, Ordering::SeqCst);
@@ -615,7 +618,7 @@ mod tests {
 			.await;
 		assert_eq!(probes.load(Ordering::SeqCst), 2);
 		assert_eq!(env_value(&recovered, "PATH").as_deref(), Some("/custom/bin:/usr/bin:/Users/ada/.local/bin:/opt/homebrew/bin:/usr/local/bin"));
-		assert_eq!(env.terminal_path().await, seen(Some("/custom/bin:/usr/bin")), "the shell's own folders, without the ones added for the agent");
+		assert_eq!(env.terminal_path_on("macos").await.as_deref(), Some("/custom/bin:/usr/bin"), "the shell's own folders, without the ones added for the agent");
 
 		// Once resolved, later calls never probe again.
 		now.store(1_000 + RETRY_PROBE_MS * 10, Ordering::SeqCst);

@@ -29,20 +29,29 @@ pub fn folder_chat(app: &App, folder: &str) -> Option<Json> {
 	app.stores.chats.list_chats().into_iter().find(|chat| chat["folder"].as_str() == Some(folder))
 }
 
-/// The folder `record`'s chat works in, while it is still there.
-pub(super) fn chat_folder(record: &Json) -> Option<PathBuf> {
-	record["folder"].as_str().map(PathBuf::from).filter(|folder| folder.is_dir())
+/// The folder a folder chat works in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ChatFolder {
+	pub(super) path: PathBuf,
+	/// The chat's agent changes files inside it without asking.
+	pub(super) free_writes: bool,
 }
 
-/// Where the chat's agent changes files without asking: `folder`. Every change still asks when
-/// the learner's `home` is that folder or lies inside it, and when the `godspeed` folder does or
-/// holds it: godspeed's own files change as they do in any other chat.
-pub(super) fn free_writes_in(folder: &Path, home: &Path, godspeed: &Path) -> Option<PathBuf> {
+/// The folder `record`'s chat works in, while it is still there.
+pub(super) fn chat_folder(record: &Json, home: &Path, godspeed: &Path) -> Option<ChatFolder> {
+	let path = record["folder"].as_str().map(PathBuf::from).filter(|folder| folder.is_dir())?;
+	Some(ChatFolder { free_writes: free_writes_in(&path, home, godspeed), path })
+}
+
+/// True when the chat's agent changes files in `folder` without asking. Every change still asks
+/// when the learner's `home` is that folder or lies inside it, and when the `godspeed` folder does
+/// or holds it: godspeed's own files change as they do in any other chat.
+fn free_writes_in(folder: &Path, home: &Path, godspeed: &Path) -> bool {
 	// A folder whose real place cannot be read is never free.
-	let real = real_path(folder)?;
+	let Some(real) = real_path(folder) else { return false };
 	let holds = |kept: &Path| is_path_inside_folder(&kept.to_string_lossy(), &real, true);
 	let in_godspeed = is_path_inside_folder(&real.to_string_lossy(), godspeed, true);
-	(!holds(home) && !holds(godspeed) && !in_godspeed).then(|| folder.to_path_buf())
+	!holds(home) && !holds(godspeed) && !in_godspeed
 }
 
 /// True when `ask`, a turn's permission question, is one of Claude Code's file changes on a file
@@ -81,7 +90,9 @@ mod tests {
 
 		let made = create_folder_chat(&app, "Pointers", None, &folder).unwrap();
 		assert_eq!(made["folder"], json!(folder));
-		assert_eq!(chat_folder(&made), Some(code.clone()));
+		let (home, godspeed) = (root.join("home"), root.join("home/godspeed"));
+		assert_eq!(chat_folder(&made, &home, &godspeed), Some(ChatFolder { path: code.clone(), free_writes: true }));
+		assert_eq!(chat_folder(&made, &code, &godspeed), Some(ChatFolder { path: code.clone(), free_writes: false }), "the learner's home");
 		create_folder_chat(&app, "Structs", None, &other.to_string_lossy()).unwrap();
 		create_chat(&app, "No folder", None).unwrap();
 		assert_eq!(folder_chat(&app, &folder).unwrap()["id"], made["id"]);
@@ -89,7 +100,7 @@ mod tests {
 		assert_eq!(create_folder_chat(&app, "Hi", None, &root.join("gone").to_string_lossy()), Err(NOT_A_FOLDER.to_owned()));
 		assert_eq!(create_folder_chat(&app, "Hi", None, "code"), Err(NOT_A_FOLDER.to_owned()));
 		std::fs::remove_dir_all(&code).unwrap();
-		assert_eq!(chat_folder(&made), None, "a folder that went away holds no chat");
+		assert_eq!(chat_folder(&made, &home, &godspeed), None, "a folder that went away holds no chat");
 	}
 
 	#[test]
@@ -143,23 +154,23 @@ mod tests {
 		let (home, godspeed) = (root.join("home"), root.join("home/Documents/godspeed"));
 		std::fs::create_dir_all(&godspeed).unwrap();
 		let free_writes = |folder: &Path| free_writes_in(folder, &home, &godspeed);
-		assert_eq!(free_writes(&home), None);
-		assert_eq!(free_writes(&root), None, "a folder above the home");
-		assert_eq!(free_writes(&godspeed), None);
-		assert_eq!(free_writes(&home.join("Documents")), None, "a folder that holds the godspeed folder");
+		assert!(!free_writes(&home));
+		assert!(!free_writes(&root), "a folder above the home");
+		assert!(!free_writes(&godspeed));
+		assert!(!free_writes(&home.join("Documents")), "a folder that holds the godspeed folder");
 		let (code, beside) = (home.join("code/cse29"), home.join("Documents/godspeed-notes"));
 		let own = [".godspeed", "spaces/cse29", "made/hw3"].map(|inside| godspeed.join(inside));
 		for folder in own.iter().chain([&code, &beside]) {
 			std::fs::create_dir_all(folder).unwrap();
 		}
 		for folder in &own {
-			assert_eq!(free_writes(folder), None, "{folder:?}: a folder of godspeed's own");
+			assert!(!free_writes(folder), "{folder:?}: a folder of godspeed's own");
 		}
-		assert_eq!(free_writes(&code), Some(code.clone()));
-		assert_eq!(free_writes(&beside), Some(beside.clone()), "a folder whose name only begins like the godspeed folder's");
-		assert_eq!(free_writes(&home.join("code/gone")), None, "a folder that is not there");
+		assert!(free_writes(&code));
+		assert!(free_writes(&beside), "a folder whose name only begins like the godspeed folder's");
+		assert!(!free_writes(&home.join("code/gone")), "a folder that is not there");
 		// A godspeed folder still to be made is kept by the folder that will hold it.
-		assert_eq!(free_writes_in(&code, &home, &code.join("godspeed")), None);
-		assert_eq!(free_writes_in(&code, &home, &home.join("later/godspeed")), Some(code.clone()));
+		assert!(!free_writes_in(&code, &home, &code.join("godspeed")));
+		assert!(free_writes_in(&code, &home, &home.join("later/godspeed")));
 	}
 }

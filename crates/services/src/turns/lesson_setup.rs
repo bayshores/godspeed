@@ -2,7 +2,6 @@
 //! lesson's prober until its probe is done and its teacher after. Every kind shares the turn
 //! composition; only the setup differs.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use gs_agent::extraction::ledgers;
@@ -30,6 +29,7 @@ use gs_core::session::folder_chat_note::folder_chat_note;
 use gs_core::session::tool_switches::{VISUAL_TOOL, switched_off};
 use gs_json::{Json, json};
 
+use super::folder_chats::ChatFolder;
 use super::lesson_problems::lesson_problem_list;
 use super::job_host::run_job;
 use super::problem_pages::problem_pages;
@@ -54,7 +54,7 @@ pub(super) struct LessonTurn {
 	pub teaching: bool,
 	pub side_turn: bool,
 	/// The folder a folder chat works in.
-	pub folder: Option<PathBuf>,
+	pub folder: Option<ChatFolder>,
 }
 
 /// The lesson's space name and rules, for the learner's-rules section.
@@ -154,7 +154,7 @@ pub(super) fn lesson_setup(app: &Arc<App>, record: &Json, effective: &Json, turn
 	let pdf_on = !switched_off(toggles.as_ref(), "pdf");
 	let opts = AgentBuildOptions {
 		tool_toggles: toggles,
-		folder_chat_note: folder.map(|folder| folder_chat_note(&folder.to_string_lossy(), &agent_folder(app))),
+		folder_chat_note: folder.map(|folder| folder_chat_note(&folder.path.to_string_lossy(), &agent_folder(app), folder.free_writes)),
 		learner_rules: Some(with_lesson_rules(app, effective, lesson_scope, learner_rules_section)),
 		side_turn,
 		..AgentBuildOptions::new(&app.stores.prompt_overrides)
@@ -395,8 +395,8 @@ mod tests {
 		let app = test_app(&root);
 		let chat = app.stores.chats.create_chat("Pointers", Some("study"), None, None, &[]).unwrap();
 		let effective = app.stores.settings.effective_settings().unwrap();
-		let setup = |folder: Option<PathBuf>| lesson_setup(&app, &chat, &effective, LessonTurn { chat_id: chat["id"].str_or_empty().to_owned(), teaching: false, side_turn: false, folder });
-		let (plain, in_folder) = (setup(None), setup(Some(root.join("code"))));
+		let setup = |folder: Option<ChatFolder>| lesson_setup(&app, &chat, &effective, LessonTurn { chat_id: chat["id"].str_or_empty().to_owned(), teaching: false, side_turn: false, folder });
+		let (plain, in_folder) = (setup(None), setup(Some(ChatFolder { path: root.join("code"), free_writes: true })));
 		for tool in WINDOW_ONLY_TOOLS {
 			assert!(plain.host.tool_names().any(|name| name == tool), "a plain chat draws with {tool}");
 			assert!(!in_folder.host.tool_names().any(|name| name == tool), "a folder chat has no {tool}");

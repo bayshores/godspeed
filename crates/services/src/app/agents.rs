@@ -48,8 +48,8 @@ pub(crate) fn runtime(app: &Arc<App>) -> Arc<Runtime> {
 	runtime
 }
 
-/// The folders the learner's terminal searches for a command, `:` between them. None when the
-/// login shell could not be asked.
+/// The folders the learner's terminal searches for a command, `:` between them. None when they
+/// are not known.
 pub async fn terminal_path(app: &Arc<App>) -> Option<String> {
 	runtime(app).terminal_path().await
 }

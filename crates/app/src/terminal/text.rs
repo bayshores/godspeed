@@ -22,12 +22,14 @@ const ALLOW: &str = "Allow it? Type y or n.";
 /// What the terminal prints for `item`. None for what it leaves out: the learner's own words,
 /// answered questions (their verdict prints when the answer is sent) and thinking.
 pub(super) fn item_text(item: &RecordItem) -> Option<String> {
-	match item {
-		RecordItem::Teacher(text) | RecordItem::Lead(text) | RecordItem::Aside(text) => Some(text.to_string()),
-		RecordItem::Concluded(done) => Some(concluded_text(done)),
-		RecordItem::Figure(_) | RecordItem::Visual(_) | RecordItem::Demo(_) => Some(FIGURE.to_owned()),
-		RecordItem::Answered(_) | RecordItem::Learner(..) | RecordItem::Thinking { .. } => None,
-	}
+	let text = match item {
+		RecordItem::Teacher(text) | RecordItem::Lead(text) | RecordItem::Aside(text) => text.to_string(),
+		RecordItem::Concluded(done) => concluded_text(done),
+		RecordItem::Figure(_) | RecordItem::Visual(_) | RecordItem::Demo(_) => FIGURE.to_owned(),
+		RecordItem::Answered(_) | RecordItem::Learner(..) | RecordItem::Thinking { .. } => return None,
+	};
+	// The terminal ends the paragraph: the item's own last line breaks would add a second blank line.
+	Some(text.trim_end().to_owned())
 }
 
 /// True for the words a running turn already streamed to the terminal.
@@ -243,6 +245,7 @@ mod tests {
 	fn the_record_prints_the_teachers_side_and_leaves_out_the_learners() {
 		assert_eq!(item_text(&RecordItem::Teacher("A pointer holds an address.".into())), Some("A pointer holds an address.".to_owned()));
 		assert_eq!(item_text(&RecordItem::Aside("Stopped".into())), Some("Stopped".to_owned()));
+		assert_eq!(item_text(&RecordItem::Teacher("int x;\n```\n\n".into())), Some("int x;\n```".to_owned()), "its last line breaks are the terminal's to print");
 		assert_eq!(item_text(&RecordItem::Learner("ok".into(), Vec::new())), None);
 		assert_eq!(item_text(&RecordItem::Thinking { id: "t".into(), text: "hm".into() }), None);
 		assert!(is_streamed(&RecordItem::Teacher("x".into())));
