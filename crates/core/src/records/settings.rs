@@ -3,17 +3,16 @@
 //! The record stores explicit choices only (absent keys resolve to the factory defaults), unknown
 //! keys ride along untouched, and nothing read from disk or the network is trusted raw.
 
-use std::sync::LazyLock;
-
-use gs_base::re::Re;
 use gs_json::{Json, Obj, json};
 
 use super::changelog::is_version;
 use super::plugin_settings::sanitize_plugin_settings;
+use super::settings_look::{look_defaults, sanitize_look};
 use super::teaching_areas::{clean_line, sanitize_area_rules};
 use crate::contracts::space::is_space_id;
 
-pub const CURRENT_SETTINGS_VERSION: i64 = 3;
+/// v3: `general.activeSpace`. v4: `look`, read once from the retired `appearance.background`.
+pub const CURRENT_SETTINGS_VERSION: i64 = 4;
 pub const DEFAULT_TEACHER_NAME: &str = "Teacher";
 pub const OUTSIDE_AGENT_PROVIDER: &str = "agent";
 pub const OUTSIDE_AGENT_MODEL_ID: &str = "outside-agent";
@@ -42,10 +41,8 @@ pub fn factory_settings() -> Json {
 	json!({
 		"version": CURRENT_SETTINGS_VERSION,
 		"general": { "autoUpdate": true, "activeSpace": "none", "teacherName": DEFAULT_TEACHER_NAME, "startupSound": true, "sounds": true, "deadlineReminders": true, "menuBarCountdown": true },
-		"appearance": {
-			"background": null,
-			"fontFamily": null,
-		},
+		"appearance": { "fontFamily": null },
+		"look": look_defaults(),
 		"graph": { "enabled": true, "extractionChunkTokens": 4096 },
 		"compaction": { "thresholdTokens": 40000 },
 	})
@@ -54,21 +51,6 @@ pub fn factory_settings() -> Json {
 /// A teacher name made safe to show. "" = use the default.
 pub fn sanitize_teacher_name(raw: &str) -> String {
 	clean_line(raw, TEACHER_NAME_MAX)
-}
-
-/// #rgb / #rrggbb (case-insensitive): the only color format accepted.
-pub fn is_hex_color(value: &str) -> bool {
-	static THREE: LazyLock<Re> = LazyLock::new(|| Re::new(r"^#[0-9a-fA-F]{3}$", ""));
-	static SIX: LazyLock<Re> = LazyLock::new(|| Re::new(r"^#[0-9a-fA-F]{6}$", ""));
-	THREE.test(value) || SIX.test(value)
-}
-
-/// Null and a valid hex color pass through; anything else becomes null.
-fn hex_or_null(value: &Json) -> Json {
-	match value.as_str() {
-		Some(color) if is_hex_color(color) => Json::from(color),
-		_ => Json::Null,
-	}
 }
 
 fn sanitize_general(raw: &Json) -> Json {
@@ -172,12 +154,9 @@ pub const APP_ICONS: [&str; 2] = ["paper", "classic"];
 
 fn sanitize_appearance(raw: &Json) -> Json {
 	let mut out = Obj::new();
-	if let Some(background) = raw.get("background") {
-		let color = hex_or_null(background);
-		// The two light colors older versions offered read as no pick.
-		let retired = color.as_str().is_some_and(|c| ["#f4f1ea", "#ffffff"].contains(&c.to_lowercase().as_str()));
-		out.insert("background", if retired { Json::Null } else { color });
-	}
+	// Retired by `look`: an old file's background stays as stored for an older app until the next
+	// save of Appearance; version 4 read it once.
+	out.insert_present("background", raw.get("background"));
 	if let Some(font) = raw.get("fontFamily") {
 		let named = font.as_str().filter(|f| !gs_base::text::trim(f).is_empty());
 		out.insert("fontFamily", named.map_or(Json::Null, Json::from));
@@ -212,7 +191,7 @@ pub fn sanitize_user_settings(raw: &Json) -> Option<Json> {
 	let version = raw["version"].as_f64().filter(|v| v.is_finite() && v.fract() == 0.0 && *v >= 1.0);
 	out.insert("version", version.unwrap_or(CURRENT_SETTINGS_VERSION as f64));
 	// `compaction` held only a retired knob: an old file's section rides along as stored.
-	let sections: [(&str, Section); 6] = [("general", sanitize_general), ("agent", sanitize_agent), ("appearance", sanitize_appearance), ("graph", sanitize_graph), ("plugins", sanitize_plugin_settings), ("vault", sanitize_vault)];
+	let sections: [(&str, Section); 7] = [("general", sanitize_general), ("agent", sanitize_agent), ("appearance", sanitize_appearance), ("look", sanitize_look), ("graph", sanitize_graph), ("plugins", sanitize_plugin_settings), ("vault", sanitize_vault)];
 	for (key, sanitize) in sections {
 		if raw[key].as_obj().is_some() {
 			out.insert(key, sanitize(&raw[key]));
@@ -242,23 +221,23 @@ mod tests {
 		let messy = r##"{"version":7,"general":{"teacherName":5,"sounds":"x","activeSpace":"zzz","autoUpdate":true,"keep":1},"chat":{},"future":{"a":[1]},"appearance":{"background":"#FFFFFF","proseFontSize":18,"fontFamily":"  ","mdRendering":{"headingWeight":5000.4,"boldColor":"zzz","italicColor":null}},"graph":{"extractionChunkTokens":10,"enabled":"y"},"compaction":{"thresholdTokens":-5},"agent":{"tools":{"a":true,"b":"x"},"graphTools":{"enabled":"x"},"rules":{"voice":[" a ","a",3],"nope":["x"]}}}"##;
 		assert_eq!(
 			clean(messy),
-			r#"{"version":7,"general":{"autoUpdate":true},"agent":{"tools":{"a":true},"rules":{"voice":["a"]}},"appearance":{"background":null,"fontFamily":null,"mdRendering":{"headingWeight":5000.4,"boldColor":"zzz","italicColor":null}},"graph":{"extractionChunkTokens":10},"future":{"a":[1]},"compaction":{"thresholdTokens":-5}}"#
+			r##"{"version":7,"general":{"autoUpdate":true},"agent":{"tools":{"a":true},"rules":{"voice":["a"]}},"appearance":{"background":"#FFFFFF","fontFamily":null,"mdRendering":{"headingWeight":5000.4,"boldColor":"zzz","italicColor":null}},"graph":{"extractionChunkTokens":10},"future":{"a":[1]},"compaction":{"thresholdTokens":-5}}"##
 		);
 	}
 
 	#[test]
 	fn an_app_icon_is_one_of_the_offered_ones_or_the_app_s_own() {
-		assert_eq!(clean(r#"{"appearance":{"appIcon":"classic"}}"#), r#"{"version":3,"appearance":{"appIcon":"classic"}}"#);
+		assert_eq!(clean(r#"{"appearance":{"appIcon":"classic"}}"#), r#"{"version":4,"appearance":{"appIcon":"classic"}}"#);
 		for other in [r#""gold""#, "7", "null"] {
-			assert_eq!(clean(&format!(r#"{{"appearance":{{"appIcon":{other}}}}}"#)), r#"{"version":3,"appearance":{"appIcon":null}}"#, "{other}");
+			assert_eq!(clean(&format!(r#"{{"appearance":{{"appIcon":{other}}}}}"#)), r#"{"version":4,"appearance":{"appIcon":null}}"#, "{other}");
 		}
 	}
 
 	#[test]
 	fn the_vault_keeps_a_path_and_a_known_words_choice() {
-		assert_eq!(clean(r#"{"vault":{"path":" /Users/me/Notes ","words":"mine","x":1}}"#), r#"{"version":3,"vault":{"path":"/Users/me/Notes","words":"mine"}}"#);
-		assert_eq!(clean(r#"{"vault":{"path":"  ","words":"nobody"}}"#), r#"{"version":3,"vault":{}}"#);
-		assert_eq!(clean(r#"{"vault":{"path":5,"words":true}}"#), r#"{"version":3,"vault":{}}"#);
+		assert_eq!(clean(r#"{"vault":{"path":" /Users/me/Notes ","words":"mine","x":1}}"#), r#"{"version":4,"vault":{"path":"/Users/me/Notes","words":"mine"}}"#);
+		assert_eq!(clean(r#"{"vault":{"path":"  ","words":"nobody"}}"#), r#"{"version":4,"vault":{}}"#);
+		assert_eq!(clean(r#"{"vault":{"path":5,"words":true}}"#), r#"{"version":4,"vault":{}}"#);
 	}
 
 	#[test]
@@ -270,32 +249,37 @@ mod tests {
 
 	#[test]
 	fn version_and_shapes() {
-		assert_eq!(clean("{}"), r#"{"version":3}"#);
-		assert_eq!(clean(r#"{"version":0}"#), r#"{"version":3}"#);
-		assert_eq!(clean(r#"{"version":1.5}"#), r#"{"version":3}"#);
-		assert_eq!(clean(r#"{"version":"2","general":[],"constructor":1,"x":2}"#), r#"{"version":3,"general":[],"x":2}"#);
+		assert_eq!(clean("{}"), r#"{"version":4}"#);
+		assert_eq!(clean(r#"{"version":0}"#), r#"{"version":4}"#);
+		assert_eq!(clean(r#"{"version":1.5}"#), r#"{"version":4}"#);
+		assert_eq!(clean(r#"{"version":"2","general":[],"constructor":1,"x":2}"#), r#"{"version":4,"general":[],"x":2}"#);
 		assert!(sanitize_user_settings(&parse("[1]").unwrap()).is_none());
 		assert!(sanitize_user_settings(&Json::Null).is_none());
-		assert_eq!(clean(r#"{"agent":{"graphTools":{}}}"#), r#"{"version":3,"agent":{"graphTools":{}}}"#);
-		assert_eq!(clean(r#"{"plugins":{"memes":{"enabled":false},"Bad Id":{}}}"#), r#"{"version":3,"plugins":{"memes":{"enabled":false}}}"#);
-		assert_eq!(clean(r#"{"agent":{"graphTools":{"enabled":false}}}"#), r#"{"version":3,"agent":{"graphTools":{"enabled":false}}}"#);
+		assert_eq!(clean(r#"{"agent":{"graphTools":{}}}"#), r#"{"version":4,"agent":{"graphTools":{}}}"#);
+		assert_eq!(clean(r#"{"plugins":{"memes":{"enabled":false},"Bad Id":{}}}"#), r#"{"version":4,"plugins":{"memes":{"enabled":false}}}"#);
+		assert_eq!(clean(r#"{"agent":{"graphTools":{"enabled":false}}}"#), r#"{"version":4,"agent":{"graphTools":{"enabled":false}}}"#);
+	}
+
+	#[test]
+	fn the_look_section_is_cleaned_and_the_old_background_rides_along() {
+		assert_eq!(clean(r#"{"look":{"darkLayer":0.45,"grain":true,"motion":"zen"}}"#), r#"{"version":4,"look":{"darkLayer":0.45}}"#);
+		assert_eq!(clean(r#"{"appearance":{"background":5}}"#), r#"{"version":4,"appearance":{"background":5}}"#);
 	}
 
 	#[test]
 	fn deadline_reminders_keep_only_a_boolean() {
-		assert_eq!(clean(r#"{"general":{"deadlineReminders":false}}"#), r#"{"version":3,"general":{"deadlineReminders":false}}"#);
-		assert_eq!(clean(r#"{"general":{"deadlineReminders":"no"}}"#), r#"{"version":3,"general":{}}"#);
+		assert_eq!(clean(r#"{"general":{"deadlineReminders":false}}"#), r#"{"version":4,"general":{"deadlineReminders":false}}"#);
+		assert_eq!(clean(r#"{"general":{"deadlineReminders":"no"}}"#), r#"{"version":4,"general":{}}"#);
 	}
 
 	#[test]
 	fn menu_bar_countdown_keeps_only_a_boolean() {
-		assert_eq!(clean(r#"{"general":{"menuBarCountdown":false}}"#), r#"{"version":3,"general":{"menuBarCountdown":false}}"#);
-		assert_eq!(clean(r#"{"general":{"menuBarCountdown":"no"}}"#), r#"{"version":3,"general":{}}"#);
+		assert_eq!(clean(r#"{"general":{"menuBarCountdown":false}}"#), r#"{"version":4,"general":{"menuBarCountdown":false}}"#);
+		assert_eq!(clean(r#"{"general":{"menuBarCountdown":"no"}}"#), r#"{"version":4,"general":{}}"#);
 	}
 
 	#[test]
-	fn colors_and_names() {
-		assert!(is_hex_color("#abc") && is_hex_color("#A1b2C3") && !is_hex_color("#abcd") && !is_hex_color("abc"));
+	fn a_teacher_name_is_one_clean_line() {
 		assert_eq!(sanitize_teacher_name("  Zed\n the  great "), "Zed the great");
 	}
 
@@ -305,7 +289,7 @@ mod tests {
 		assert!(use_own_tools_enabled(Some(&parse("{}").unwrap())));
 		assert!(!use_own_tools_enabled(Some(&parse(r#"{"agent":{"useOwnTools":false}}"#).unwrap())));
 		assert!(use_own_tools_enabled(Some(&parse(r#"{"agent":{"useOwnTools":true}}"#).unwrap())));
-		assert_eq!(clean(r#"{"agent":{"useOwnTools":false}}"#), r#"{"version":3,"agent":{"useOwnTools":false}}"#);
-		assert_eq!(clean(r#"{"agent":{"useOwnTools":"yes"}}"#), r#"{"version":3,"agent":{}}"#);
+		assert_eq!(clean(r#"{"agent":{"useOwnTools":false}}"#), r#"{"version":4,"agent":{"useOwnTools":false}}"#);
+		assert_eq!(clean(r#"{"agent":{"useOwnTools":"yes"}}"#), r#"{"version":4,"agent":{}}"#);
 	}
 }

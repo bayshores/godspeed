@@ -20,6 +20,7 @@ mod agent_picks;
 pub mod agent_rules;
 pub mod agent_update;
 pub mod agents;
+pub mod background_picture;
 pub mod boot;
 pub mod deadline_reminder;
 pub mod menu_bar_countdown;

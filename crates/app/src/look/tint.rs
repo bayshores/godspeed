@@ -3,13 +3,11 @@
 //! trace of the same color.
 
 use gpui_kit::{Hsla, Rgba, rgb};
+use gs_core::contracts::oklch::{Oklch, oklch_of, rgb_of};
+use gs_core::contracts::space::SPACE_VIVID;
 
-/// Each space's color, by its stored index (1 to 8 is 0 to 7 here): one Oklch hue per space at
-/// Blue's lightness and chroma, so every space reads as colored and its words stay readable.
-pub(crate) const VIVID: [u32; 8] = [0x5aa9ff, 0xd682d5, 0x44c07d, 0xf47d6f, 0xc6a200, 0x00bdba, 0xa4af2c, 0xeb893e];
+use crate::records::spaces::Space;
 
-/// The dark layer over the fog: black at this alpha.
-pub(crate) const DARK_LAYER: f32 = 0.30;
 /// The tint's alpha (Zen's default).
 pub(crate) const TINT_ALPHA: f32 = 0.376;
 /// Zen's dark base and its share of the tint: M = 0.85 C + 0.15 #131313, per sRGB channel.
@@ -17,25 +15,6 @@ const BASE: u32 = 0x131313;
 const BASE_SHARE: f32 = 0.15;
 /// The words are this much of the space's color, the rest white.
 const WORDS_SHARE: f32 = 0.12;
-
-/// The fog's gray at its lightest, 0 to 1: where words are hardest to read.
-const FOG_LIGHTEST: f32 = 141. / 255.;
-
-/// The window's page at the fog's lightest point for the space color `color`, as seen: the fog's
-/// gray under the dark layer and the tint over that. Opaque; the floor contrast is judged on.
-pub(crate) fn page(color: Hsla) -> Hsla {
-	let gray = FOG_LIGHTEST * (1. - DARK_LAYER);
-	seen(layer(color), Rgba { r: gray, g: gray, b: gray, a: 1. }.into())
-}
-
-/// How dark the panel reads inside, its own shadow under its fill: black 40% as seen.
-const PANEL_SEEN: f32 = 0.40;
-
-/// The panel as seen over the page for the space color `color`, opaque: the fill for a part that
-/// cannot draw the window's background inside itself (GPUI Kit's own pop-ups, the page map).
-pub(crate) fn panel(color: Hsla) -> Hsla {
-	seen(gpui_kit::black().opacity(PANEL_SEEN), page(color))
-}
 
 /// `fill` as seen laid over the opaque `under`: how a see-through fill or word looks on screen,
 /// the one way contrast is judged on glass.
@@ -45,7 +24,22 @@ pub(crate) fn seen(fill: Hsla, under: Hsla) -> Hsla {
 
 /// The color of the space at `index`; Home, which has no space, takes the first.
 pub(crate) fn space_color(index: Option<usize>) -> Hsla {
-	rgb(VIVID[index.unwrap_or(0) % VIVID.len()]).into()
+	rgb(SPACE_VIVID[index.unwrap_or(0) % SPACE_VIVID.len()]).into()
+}
+
+/// The lightness every space color is drawn at, Blue's, so the words stay readable on any hue.
+pub(crate) fn held_lightness() -> f64 {
+	oklch_of(SPACE_VIVID[0]).lightness
+}
+
+/// A free color as drawn: its hue and strength at the held lightness.
+pub(crate) fn free_color(pick: Oklch) -> Hsla {
+	rgb(rgb_of(Oklch { lightness: held_lightness(), ..pick })).into()
+}
+
+/// The color `space` is drawn in: its free color, or its one of the eight.
+pub(crate) fn of_space(space: &Space) -> Hsla {
+	space.tint.map_or_else(|| space_color(Some(space.color_index)), free_color)
 }
 
 /// `a` to `b` by `t`, channel by channel in sRGB.
@@ -84,13 +78,19 @@ mod tests {
 	}
 
 	#[test]
-	fn the_page_is_the_dark_fog_under_the_tint_and_a_fill_is_seen_over_it() {
-		let blue = space_color(None);
-		let light = page(blue);
-		assert_eq!(bytes(light), [91, 117, 144]);
-		let half_white = seen(gpui_kit::white().opacity(0.5), light);
+	fn a_fill_is_seen_over_the_page() {
+		let half_white = seen(gpui_kit::white().opacity(0.5), rgb(0x5b7590).into());
 		assert_eq!(bytes(half_white), [173, 186, 200]);
 		assert_eq!(half_white.a, 1.);
+	}
+
+	#[test]
+	fn a_free_color_holds_blues_lightness_on_every_hue() {
+		for hue in [0., 60., 120., 200., 300.] {
+			let drawn = free_color(Oklch { lightness: 0.3, chroma: 0.12, hue }).to_rgb();
+			let [r, g, b] = [drawn.r, drawn.g, drawn.b].map(|v| (v * 255.).round() as u32);
+			assert!((oklch_of((r << 16) | (g << 8) | b).lightness - held_lightness()).abs() < 0.01, "hue {hue}");
+		}
 	}
 
 	#[test]

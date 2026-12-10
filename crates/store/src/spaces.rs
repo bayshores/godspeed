@@ -20,7 +20,7 @@ use gs_base::{clock, fsx, ids, time};
 use gs_core::spaces::new_files::is_recent_change;
 use gs_core::spaces::problem_list::{ListOwner, hand_list_to_file, with_problem_list};
 use gs_core::spaces::space_deadlines::{changed_deadline, checked_problems, file_ids_of, new_deadline};
-use gs_core::contracts::space::{CURRENT_SPACE_VERSION, SpaceDeadlineError, compare_deadlines, is_space_color, is_space_id, next_space_color};
+use gs_core::contracts::space::{CURRENT_SPACE_VERSION, SpaceDeadlineError, clean_space_tint, compare_deadlines, is_space_color, is_space_id, nearest_space_color, next_space_color};
 use gs_core::spaces::space_record::{clean_name, newer_version, read_space_record, summarize};
 use gs_core::spaces::space_work::{work_after_deadline, work_after_files};
 use gs_core::records::newer_first;
@@ -318,8 +318,8 @@ impl SpaceStore {
 	}
 
 	/// Merges a patch (`name`, `description`, `closed`, `rules`, `linkedFolder`, `signature`,
-	/// `icon`, `color`, `note`, a cleaned `path`; `null` unlinks the folder and clears the
-	/// signature) and bumps `updatedAt`.
+	/// `icon`, `color`, `tint`, `note`, a cleaned `path`; `null` unlinks the folder, clears the
+	/// signature and takes the free color away) and bumps `updatedAt`. Err for a bad `tint`.
 	pub fn update_space(&self, id: &str, patch: &Json) -> Result<Json, String> {
 		let _guard = self.locks.lock(LockKey::Space(id));
 		let mut record = self.require_space(id)?;
@@ -361,6 +361,22 @@ impl SpaceStore {
 		}
 		for key in ["icon", "color", "note", "path"] {
 			obj.insert_present(key, patch.get(key));
+		}
+		// A free color wears the nearest of the eight as `color`, for tags and older builds; a pick of
+		// one of the eight takes the free color away.
+		match patch.get("tint") {
+			Some(Json::Null) => {
+				obj.remove("tint");
+			}
+			Some(raw) => {
+				let tint = clean_space_tint(raw).ok_or("A space's color needs a hue, a chroma from 0 to 0.37 and a lightness from 0 to 1")?;
+				obj.insert("color", nearest_space_color(tint["hue"].as_f64().unwrap_or_default()));
+				obj.insert("tint", tint);
+			}
+			None if patch.get("color").is_some() => {
+				obj.remove("tint");
+			}
+			None => {}
 		}
 		// A new note or reminder preference alone doesn't count as an edit: the space list is
 		// ordered by updatedAt and shouldn't reshuffle after every lesson or snooze.
@@ -802,6 +818,28 @@ mod tests {
 		let id = first["id"].as_str().unwrap();
 		assert_eq!(store.update_space(id, &json!({ "color": 3 })).unwrap()["color"], Json::from(3));
 		assert_eq!(store.create_space(&json!({ "name": "S3" })).unwrap()["color"], Json::from(1));
+	}
+
+	#[test]
+	fn a_free_color_wears_the_nearest_of_the_eight_and_a_pick_of_the_eight_removes_it() {
+		let (store, _, root) = store();
+		let id = store.create_space(&json!({ "name": "Free" })).unwrap()["id"].as_str().unwrap().to_owned();
+		// A blue hue (264) sits nearest Blue, the first color.
+		let set = store.update_space(&id, &json!({ "color": 5, "tint": { "hue": 264.04, "chroma": 0.2, "lightness": 0.5 } })).unwrap();
+		assert_eq!((set["color"].clone(), gs_json::stringify(&set["tint"])), (Json::from(1), r#"{"hue":264,"chroma":0.2,"lightness":0.5}"#.to_owned()));
+		assert_eq!(gs_json::stringify(&store.list_spaces()[0]["tint"]), r#"{"hue":264,"chroma":0.2,"lightness":0.5}"#);
+		let saved = std::fs::read_to_string(root.join(&id).join("space.json")).unwrap();
+		assert!(saved.contains("\"version\": 13") && saved.contains("\"tint\": {"), "no version bump: {saved}");
+		// A bad free color is refused and nothing is written.
+		assert!(store.update_space(&id, &json!({ "tint": { "hue": 10, "chroma": 0.5, "lightness": 0.5 } })).is_err());
+		assert_eq!(std::fs::read_to_string(root.join(&id).join("space.json")).unwrap(), saved);
+		// Another field leaves it; a pick of the eight takes it away; so does null.
+		assert!(store.update_space(&id, &json!({ "name": "Free 2" })).unwrap().get("tint").is_some());
+		let picked = store.update_space(&id, &json!({ "color": 6 })).unwrap();
+		assert!(picked.get("tint").is_none() && picked["color"] == Json::from(6));
+		store.update_space(&id, &json!({ "tint": { "hue": 30, "chroma": 0.1, "lightness": 0.7 } })).unwrap();
+		let cleared = store.update_space(&id, &json!({ "tint": null })).unwrap();
+		assert!(cleared.get("tint").is_none() && cleared["color"] == Json::from(4));
 	}
 
 	#[test]

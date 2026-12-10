@@ -19,6 +19,7 @@ mod pages;
 mod saved;
 mod popups;
 mod sound;
+mod space_color;
 mod sync_modal;
 pub(crate) mod window;
 
@@ -134,8 +135,13 @@ pub(crate) struct Frame {
 	_deadline_dialog_sub: Option<Subscription>,
 	/// The "What's new" release notes dialog, while open or leaving.
 	whats_new: Option<WhatsNewModal>,
+	/// The color part for a space's own color, while open or leaving.
+	space_color: Option<space_color::SpaceColorPart>,
+	/// A space color's saves, kept past the part closing so a late refusal is still shown.
+	space_color_saves: bridge::SaveLine<space_color::SpaceColorSave>,
 	/// Active appearance choices combined with `view_state.text_size` to derive Quiet's live look.
 	appearance: AppearanceSettingsRecord,
+	background: appearance::BackgroundState,
 	/// Notices stacked at the window's foot.
 	notices: NoticeStack,
 	/// Persistent corner cards (missing-deadline gap and overdue check) stacked above notices.
@@ -321,7 +327,10 @@ impl Frame {
 			deadline_dialog: None,
 			_deadline_dialog_sub: None,
 			whats_new: None,
+			space_color: None,
+			space_color_saves: bridge::SaveLine::default(),
 			appearance: AppearanceSettingsRecord::default(),
+			background: appearance::BackgroundState::default(),
 			notices: NoticeStack::default(),
 			corner: CornerState::default(),
 			first_run: FirstRunState::default(),
@@ -602,7 +611,8 @@ impl Render for Frame {
 		let teacher = self.feed.read(cx).data().teacher_name();
 		if let Some(onboarding) = self.onboarding_drawn(&teacher, window, cx) {
 			crate::kit::dialog::set_top_bar(false, false, cx);
-			crate::look::follow_space(None, window, cx);
+			crate::look::follow_space(None, false, window, cx);
+			self.follow_background(window, cx);
 			return div().relative().size_full().track_focus(&self.focus).child(quiet::window_background(cx)).child(onboarding);
 		}
 		let frame = cx.entity();
@@ -615,7 +625,9 @@ impl Render for Frame {
 		};
 		let top_bar_two_lines = quiet::top_bar_is_two_lines(window.viewport_size().width, &head, bar_page.as_ref(), cx);
 		crate::kit::dialog::set_top_bar(true, top_bar_two_lines, cx);
-		crate::look::follow_space(head.space_color(), window, cx);
+		let (space_color, dragging) = self.space_color_drawn(&head);
+		crate::look::follow_space(space_color, dragging, window, cx);
+		self.follow_background(window, cx);
 		let (page, _drawn) = self.page_area(&frame, window, cx);
 		let page_modals = self.page_modals_drawn(&frame, &all_spaces, &teacher, window, cx);
 		let activity_visible = self.activity.is_open() || self.activity_changed.is_some();

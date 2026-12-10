@@ -7,6 +7,7 @@ use gpui_kit::{FontWeight, Hsla, Pixels, SharedString, rgb};
 use super::compose::Width;
 use super::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuLook, NoticeLook, PaneEdgeLook, SelectLook, SwitchLook};
 use super::glass::GlassLooks;
+use super::ground::{self, Ground};
 
 /// Viewport width below which crowded pages wrap the top bar onto two lines (pages with compact
 /// actions stay on one `48..=56 px` line across all window widths).
@@ -27,6 +28,8 @@ pub(crate) struct Tokens {
 	pub(crate) active_spot: Hsla,
 	/// The open space's color as the window's tint draws it this frame (`look::tint`).
 	pub(crate) tint: Hsla,
+	/// What lies under the glass for the background being drawn (`look::ground`).
+	pub(crate) ground: Ground,
 	pub(crate) glass: GlassLooks,
 	pub(crate) fonts: Fonts,
 	pub(crate) type_: TypeScale,
@@ -63,14 +66,26 @@ impl Tokens {
 	/// `hover` layer over it.
 	pub(crate) fn panel_ink(&self, ink: Hsla, fill: Hsla, hover: Hsla) -> Hsla {
 		let lifted = fill.blend(hover);
-		super::derive_theme::ensure_contrast(ink, &[fill, lifted], 4.5, self.tint)
+		super::derive_theme::ensure_contrast(ink, &[fill, lifted], 4.5, self.page())
+	}
+
+	/// The window's page at its lightest for this frame's tint, as seen: the floor contrast is
+	/// judged on.
+	pub(crate) fn page(&self) -> Hsla {
+		self.ground.page(self.tint)
+	}
+
+	/// The panel as seen over the page, opaque (`look::ground::panel`).
+	pub(crate) fn panel(&self) -> Hsla {
+		ground::panel(self.page())
 	}
 
 	/// Takes the window's tint as drawn this frame: the words, the keyboard's ring and the traces of
-	/// the space's color on the lit tile and the lesson follow it.
+	/// the space's color on the lit tile and the lesson follow it. The quiet words are judged on the
+	/// page over the ground in place, so call it again when the ground changes.
 	pub(crate) fn follow_tint(&mut self, color: Hsla) {
 		self.tint = color;
-		self.text = super::quiet::words(color);
+		self.text = super::quiet::words_on(color, self.page());
 		self.bar.ink = self.text.one;
 		self.bar.muted = self.text.two;
 		self.surface.tint = self.text.one;

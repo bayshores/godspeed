@@ -22,6 +22,7 @@ mod rounded_corners;
 mod rules;
 mod screens;
 mod screens_activity;
+mod screens_appearance;
 mod screens_approvals;
 mod screens_ask;
 mod screens_calc;

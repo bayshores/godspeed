@@ -286,12 +286,13 @@ pub fn remove_leftover(path: &Path) {
 	}
 }
 
-/// Renames a file that is not valid JSON to `<file>.corrupt-<Date.now()>`, so the next save
-/// cannot overwrite it. Never fails: the read still answers empty.
+/// Renames a file that cannot be read (not valid JSON, a picture that does not decode) to
+/// `<file>.corrupt-<Date.now()>`, so the next save cannot overwrite it. Never fails: the read
+/// still answers empty.
 pub fn set_aside_corrupt(file: &Path) {
 	let aside = format!("{}.corrupt-{}", file.display(), clock::now_ms());
 	if std::fs::rename(file, aside).is_ok() {
-		eprintln!("[store] {} was not valid JSON; kept it aside", file.display());
+		eprintln!("[store] {} could not be read; kept it aside", file.display());
 	}
 }
 

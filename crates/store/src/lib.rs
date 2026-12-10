@@ -15,6 +15,7 @@ pub mod cheat_sheets;
 pub mod mocks;
 pub mod reminders;
 pub mod vault_notes;
+pub mod backgrounds;
 mod app_file;
 mod file_cache;
 
@@ -54,6 +55,7 @@ pub struct Stores {
 	pub mocks: mocks::MockStore,
 	pub reminders: reminders::RemindersStore,
 	pub vault_notes: vault_notes::VaultNotesStore,
+	pub backgrounds: backgrounds::BackgroundStore,
 }
 
 impl Stores {
@@ -74,6 +76,7 @@ impl Stores {
 			mocks: mocks::MockStore::new(paths, locks),
 			reminders: reminders::RemindersStore::new(paths),
 			vault_notes: vault_notes::VaultNotesStore::new(paths, locks),
+			backgrounds: backgrounds::BackgroundStore::new(paths),
 		}
 	}
 }

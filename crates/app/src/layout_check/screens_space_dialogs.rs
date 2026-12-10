@@ -117,7 +117,6 @@ fn check_add_and_edit_space_dialogs() {
 		description: "Undergraduate probability and statistical inference.".to_owned(),
 		signature: Some(SpaceSignatureDraft { kind: SignatureKind::Math, value: r"P(A\mid B) = \frac{P(B\mid A)P(A)}{P(B)}".to_owned() }),
 		icon: Some("sigma".to_owned()),
-		color: 2,
 		rules: vec!["Show every algebra step".to_owned(), "Keep hints concise".to_owned()],
 	};
 	let mut saved = HashMap::new();
@@ -132,7 +131,7 @@ fn check_add_and_edit_space_dialogs() {
 	// Edit space saves with its main key, so its head has no × and Cancel sits left of Save.
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("space-dialog", "close")).is_none()).unwrap(), "Edit space has Cancel, so it shows no ×");
 	// Dirtying a field and pressing Cancel asks "Discard your changes?" before closing (Esc is the motion test's).
-	click_and_settle(&mut cx, window, ctl("space-dialog", "color-5"));
+	click_and_settle(&mut cx, window, ctl("space-dialog", "icon-cpu"));
 	click_and_settle(&mut cx, window, ctl("space-dialog", "cancel"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("space-dialog:discard")).is_some()).unwrap(), "Cancel with unsaved edits should ask Discard");
 	headless::picture(&mut cx, window, "space-discard-foot-1500");
@@ -146,8 +145,8 @@ fn check_add_space_menu_with_closed_spaces() {
 		|_| {
 			let mut snap = progress_full(clock::now_ms());
 			if let Read::Ready(spaces) = &mut snap.spaces {
-				spaces.push(Space { id: "spc_hist".into(), name: "World history".into(), color_index: 4, closed: true, found: Vec::new(), file_count: 0, linked_folder: None });
-				spaces.push(Space { id: "spc_bio".into(), name: "Cell biology".into(), color_index: 1, closed: true, found: Vec::new(), file_count: 0, linked_folder: None });
+				spaces.push(Space { id: "spc_hist".into(), name: "World history".into(), color_index: 4, tint: None, closed: true, found: Vec::new(), file_count: 0, linked_folder: None });
+				spaces.push(Space { id: "spc_bio".into(), name: "Cell biology".into(), color_index: 1, tint: None, closed: true, found: Vec::new(), file_count: 0, linked_folder: None });
 			}
 			snap
 		},

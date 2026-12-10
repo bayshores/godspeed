@@ -1,6 +1,7 @@
 //! Settings, teaching rules, agent notes and rules records and the prompt segment grammar.
 
 pub mod settings;
+pub mod settings_look;
 pub mod settings_resolution;
 pub mod teaching_areas;
 pub mod agent_notes;

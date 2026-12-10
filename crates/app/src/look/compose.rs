@@ -102,15 +102,16 @@ pub(crate) enum Head {
 }
 
 impl Head {
-	/// The current page's space color index when inside a space, or `None` outside a space.
-	pub(crate) fn space_color(&self) -> Option<usize> {
+	/// The current page's space when inside one.
+	pub(crate) fn space(&self) -> Option<&Space> {
 		match self {
-			Head::Space { space, .. } => Some(space.color_index),
-			Head::Lesson { space, .. } | Head::Mock { space, .. } | Head::CheatSheet { space, .. } => space.as_ref().map(|s| s.color_index),
-			Head::Deadline(head) => head.space.as_ref().map(|s| s.color_index),
+			Head::Space { space, .. } => Some(space),
+			Head::Lesson { space, .. } | Head::Mock { space, .. } | Head::CheatSheet { space, .. } => space.as_ref(),
+			Head::Deadline(head) => head.space.as_ref(),
 			Head::Home | Head::Named => None,
 		}
 	}
+
 }
 
 /// A page whose words stand in the top bar.

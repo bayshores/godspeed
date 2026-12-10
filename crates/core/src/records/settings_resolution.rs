@@ -4,11 +4,13 @@
 //! Tool toggles and rules are passed through as stored; consumers read an absent tool as enabled.
 //! The extraction batch size and the summarize threshold are no longer settings: they always
 //! take the factory value, whatever an old file holds. An old file's heading weight and bold and
-//! italic colors (`appearance.mdRendering`) are not resolved at all.
+//! italic colors (`appearance.mdRendering`) and its background (`appearance.background`, which
+//! `look` replaced) are not resolved at all.
 
 use gs_json::{Json, json};
 
 use super::settings::factory_settings;
+use super::settings_look::resolve_look;
 
 /// `value ?? default`.
 fn or(value: &Json, default: &Json) -> Json {
@@ -38,9 +40,9 @@ pub fn resolve_settings(record: Option<&Json>) -> Json {
 			"graphTools": or(&record["agent"]["graphTools"], &json!({})),
 		},
 		"appearance": {
-			"background": or(&appearance["background"], &factory["appearance"]["background"]),
 			"fontFamily": or(&appearance["fontFamily"], &factory["appearance"]["fontFamily"]),
 		},
+		"look": resolve_look(&record["look"]),
 		"graph": {
 			"enabled": or(&graph["enabled"], &factory["graph"]["enabled"]),
 			"extractionChunkTokens": factory["graph"]["extractionChunkTokens"],
@@ -69,7 +71,8 @@ mod tests {
 		let record = json!({ "version": 2, "general": { "teacherName": "Zed" }, "appearance": { "proseFontSize": 20, "background": "#123456", "mdRendering": { "boldColor": "#fff" } }, "agent": { "graphTools": { "enabled": false } } });
 		let resolved = resolve_settings(Some(&record));
 		assert_eq!(resolved["general"]["teacherName"].as_str(), Some("Zed"));
-		assert_eq!(stringify(&resolved["appearance"]), r##"{"background":"#123456","fontFamily":null}"##);
+		assert_eq!(stringify(&resolved["appearance"]), r#"{"fontFamily":null}"#);
+		assert_eq!(stringify(&resolved["look"]), r#"{"backdrop":{"kind":"fog"},"darkLayer":0.3}"#);
 		assert_eq!(stringify(&resolved["agent"]), r#"{"tools":{},"rules":{},"graphTools":{"enabled":false}}"#);
 		assert!(graph_tools_enabled(&first_boot));
 		assert!(!graph_tools_enabled(&resolved));

@@ -2,6 +2,7 @@
 //! `Plugins`, and `Teacher`) plus shared `.lh-tabs` and `.lh-page-title` helpers.
 
 pub(crate) mod appearance;
+mod background;
 pub(crate) mod general;
 
 use gpui_kit::base::Selectable as _;

@@ -10,6 +10,8 @@ use gpui_kit::{Context, Entity, SharedString, Subscription, Task, WeakEntity, Wi
 use gs_base::events::EventKind;
 use gs_json::{Json, json};
 
+mod look;
+
 use super::settings_plugins::SettingsPluginsPage;
 use super::settings_teacher::SettingsTeacherPage;
 use super::settings_teaching::SettingsTeachingPage;
@@ -90,6 +92,7 @@ pub(crate) struct SettingsPage {
 	pub(crate) plugins: Entity<SettingsPluginsPage>,
 	/// The Appearance tab's sample of teaching prose, drawn as a lesson draws it.
 	pub(crate) preview: Entity<TeacherText>,
+	pub(crate) look: look::LookState,
 	_events: Task<()>,
 	_read: Task<()>,
 	_save: Task<()>,
@@ -152,6 +155,7 @@ impl SettingsPage {
 			teaching,
 			plugins,
 			preview,
+			look: look::LookState::default(),
 			_events: events,
 			_read: Task::ready(()),
 			_save: Task::ready(()),

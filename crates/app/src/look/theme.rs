@@ -34,7 +34,7 @@ pub(super) fn apply(tokens: &Tokens, cx: &mut App) {
 		// theme's radii are set back to square below, and the lesson table pins its own.
 		theme.radius = tokens.radius.key;
 		theme.radius_lg = px(0.);
-		set_tinted(theme, tokens.text, tokens.glass.lit.fill, tokens.tint);
+		set_tinted(theme, tokens.text, tokens.glass.lit.fill, tokens.tint, tokens.panel());
 	});
 	// The update above copies the radius into the Kit's base theme too; its text views and scroll
 	// bars stay square, as the look's own parts draw any corners they need.
@@ -61,14 +61,13 @@ pub(super) fn apply(tokens: &Tokens, cx: &mut App) {
 /// panel as seen over the page, opaque. In the calendar the chosen day is the lit tile as seen
 /// there (never a solid white tile) in the words' full color, and today has no fill and its number
 /// in the space's second ink (Home's too, so it is always told apart).
-fn set_tinted(theme: &mut Theme, text: TextTiers, lit: Hsla, tint: Hsla) {
+fn set_tinted(theme: &mut Theme, text: TextTiers, lit: Hsla, tint: Hsla, popover: Hsla) {
 	theme.foreground = text.one;
 	theme.muted_foreground = text.two;
 	theme.popover_foreground = text.one;
 	theme.tokens.switch_thumb = text.two.into();
 	theme.scrollbar_thumb_hover = text.two;
 	theme.tokens.scrollbar_thumb_hover = text.two.into();
-	let popover = tint::panel(tint);
 	theme.popover = popover;
 	theme.tokens.popover = popover.into();
 	let chosen = tint::seen(lit, popover);
@@ -82,6 +81,6 @@ fn set_tinted(theme: &mut Theme, text: TextTiers, lit: Hsla, tint: Hsla) {
 /// drawn already reads them, and `Theme::update` would re-sync the Kit's base theme (and with it
 /// the scroll bars `apply` sets) and ask every window for more frames. The Kit's text views take
 /// their color from the box around them, so they follow without it.
-pub(super) fn follow_tint(text: TextTiers, lit: Hsla, tint: Hsla, cx: &mut App) {
-	set_tinted(Theme::global_mut(cx), text, lit, tint);
+pub(super) fn follow_tint(text: TextTiers, lit: Hsla, tint: Hsla, popover: Hsla, cx: &mut App) {
+	set_tinted(Theme::global_mut(cx), text, lit, tint, popover);
 }

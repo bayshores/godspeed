@@ -28,6 +28,7 @@ const GONE: { words: RegExp; say: string }[] = [
 	{ words: /\b(?:no_plot_yet|plot_tool|plot_expr|lesson_parts|07\.3-plots|onPlot|on_plot|BeforeToolCall|BeforeToolCallFn|PartsVerdict|reply_parts_problems|CurveTable|curve_refusal|study_call_check|study_quiz_call)\b/i, say: "visual or demo (Study's plot tool and pair-holding hook are deleted)" },
 	{ words: /\b(?:start_lesson|ask_deadline_date|talk_setup|talk_opening|talk_prompt|talk_call|TurnCause::Talk|SKIP_LINE|DATE_ASKED|agent_writes_plan|create_talk_chat|list_talk_chats|Place::Study)\b/i, say: "unified chat_setup, create_chat, plan_running_now or Place::SavedLesson (the separate Talk pipeline, start_lesson and ask_deadline_date are deleted)" },
 	{ words: /\b(?:start_lesson_from_box|BoxAction::Submit|MiddleInline::File|inline_file_contents|InlineFileSpec|one_window(?:::|\/)inline_file|inline_file\.rs)\b/, say: "unified composer ask, check-card submit_answer, or right-column File tab (start_lesson_from_box, BoxAction::Submit, MiddleInline::File and inline_file.rs are deleted)" },
+	{ words: /\b(?:Keep readable|Words contrast|Brightness strip|is_hex_color|DIALOG_SWATCH_SIDE)\b/, say: "the color part's Hue and Strength strips (the app holds a color's brightness; the practice window's switches and measurements are gone)" },
 ];
 
 /** The lines of `text` that name a removed thing, each as "<line number>: say <what>". */
@@ -100,6 +101,9 @@ describe("a removed thing", () => {
 			"Import crate::kit::one_window::inline_file.",
 			"See crates/app/src/kit/one_window/inline_file.rs.",
 			"Use BoxAction::Send, MiddleInline::CheatSheet, open_right_file, and right_file.rs.",
+			"Turn on Keep readable and watch the Words contrast line.",
+			"Drag the Brightness strip.",
+			"Check it with is_hex_color.",
 		];
 		assert.deepEqual(goneIn(lines.join("\n")), [
 			`1: say ${GONE[0]!.say}`,
@@ -149,6 +153,9 @@ describe("a removed thing", () => {
 			`51: say ${GONE[10]!.say}`,
 			`52: say ${GONE[10]!.say}`,
 			`53: say ${GONE[10]!.say}`,
+			`55: say ${GONE[11]!.say}`,
+			`56: say ${GONE[11]!.say}`,
+			`57: say ${GONE[11]!.say}`,
 		]);
 	});
 });

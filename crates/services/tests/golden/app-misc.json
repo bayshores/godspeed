@@ -375,7 +375,6 @@
 				"result": {
 					"ok": true,
 					"settings": {
-						"background": "#112233",
 						"fontFamily": "Inter"
 					}
 				}
@@ -389,7 +388,6 @@
 				"result": {
 					"ok": true,
 					"settings": {
-						"background": null,
 						"fontFamily": null
 					}
 				}
@@ -400,8 +398,8 @@
 					"background": "red"
 				},
 				"result": {
-					"ok": false,
-					"error": "background must be a #hex color or null"
+					"ok": true,
+					"settings": {}
 				}
 			},
 			{
@@ -410,8 +408,8 @@
 					"background": 5
 				},
 				"result": {
-					"ok": false,
-					"error": "background must be a #hex color or null"
+					"ok": true,
+					"settings": {}
 				}
 			},
 			{
@@ -1102,7 +1100,7 @@
 				}
 			],
 			"settings": {
-				"version": 3,
+				"version": 4,
 				"agent": {
 					"rules": {
 						"voice": [

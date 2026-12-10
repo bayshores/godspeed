@@ -43,7 +43,6 @@ pub(crate) struct SettingsModel {
 
 /// Renders the Settings page with horizontal tabs and sheet cards.
 pub(crate) fn settings(model: &SettingsModel, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
-	let _ = model.frame.entity_id();
 	let (section, record, error, teacher, teaching, plugins) = {
 		let s = model.page.read(cx);
 		(s.section, s.record.clone(), s.error.clone(), s.teacher.clone(), s.teaching.clone(), s.plugins.clone())
@@ -94,7 +93,7 @@ pub(crate) fn settings(model: &SettingsModel, room: Room, window: &mut Window, c
 		Read::Ready(snap) => {
 			let section_body = match section {
 				SettingsSection::General => general_section(&model.page, snap, model.update_snapshot.as_ref(), room_w, window, cx),
-				SettingsSection::Appearance => appearance_section(&model.page, snap, model.text_size, wide_appearance, window, cx),
+				SettingsSection::Appearance => appearance_section(&model.page, &model.frame, snap, model.text_size, wide_appearance, window, cx),
 				SettingsSection::Teacher => settings_teacher::draw_section(&teacher, room_w >= settings_teacher::TEACHER_TWO_COL_AT, window, cx),
 				SettingsSection::Teaching => settings_teaching::draw_section(&teaching, wide_two_col, window, cx),
 				SettingsSection::Plugins => settings_plugins::draw_section(&plugins, wide_two_col, window, cx),

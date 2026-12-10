@@ -90,9 +90,9 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 		_ => 0.,
 	};
 
-	let (plate_fill, text_one, text_two, (right, soon, wrong), (right_wash, wrong_wash), selected, chip_h, tint) = {
+	let (plate_fill, text_one, text_two, (right, soon, wrong), (right_wash, wrong_wash), selected, chip_h, window_page) = {
 		let t = &cx.look().tokens;
-		(t.glass.tile.fill, t.text.one, t.text.two, (t.status.right, t.status.soon, t.status.wrong), (t.status.right_wash, t.status.wrong_wash), t.surface.selected, t.size.chip, t.tint)
+		(t.glass.tile.fill, t.text.one, t.text.two, (t.status.right, t.status.soon, t.status.wrong), (t.status.right_wash, t.status.wrong_wash), t.surface.selected, t.size.chip, t.page())
 	};
 	let card_bg = flash_tone.map_or(plate_fill, |tone| plate_fill.interpolate(&tone, flash));
 	let q_ink = text_two;
@@ -105,7 +105,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 			Verdict::Wrong => (wrong_wash, wrong),
 			Verdict::DidntKnow | Verdict::Skipped => (selected, text_two),
 		};
-		let fg = chip_ink(fg, bg, tint);
+		let fg = chip_ink(fg, bg, window_page);
 		let opacity = match (released, verdict == Verdict::Skipped) {
 			(Some(moment), false) => {
 				let t = moment.at(cx.look().moves.hover.enter, Duration::ZERO, Travel::Tone, window, cx);
@@ -179,9 +179,9 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 	(card_bg, card)
 }
 
-/// A chip's words keep the panel's 4.5 on its wash, judged as the wash is seen over the fog.
-fn chip_ink(ink: Hsla, wash: Hsla, tint: Hsla) -> Hsla {
-	ensure_contrast(ink, &[wash], 4.5, tint)
+/// A chip's words keep the panel's 4.5 on its wash, judged as the wash is seen over the page.
+fn chip_ink(ink: Hsla, wash: Hsla, page: Hsla) -> Hsla {
+	ensure_contrast(ink, &[wash], 4.5, page)
 }
 
 /// How the teacher closed a problem, under the learner's answer, in the answered card's well: the
@@ -189,13 +189,13 @@ fn chip_ink(ink: Hsla, wash: Hsla, tint: Hsla) -> Hsla {
 pub(crate) fn concluded(page: &Entity<LessonPage>, block: &ConcludedRecord, at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
 	let open_state = window.use_keyed_state(ElementId::Name(format!("solution-open:{}", block.tool_call_id).into()), cx, |_, _| false);
 	let open = *open_state.read(cx);
-	let (plate_fill, text_one, text_two, (status_right, right_wash), selected, chip_h, tint) = {
+	let (plate_fill, text_one, text_two, (status_right, right_wash), selected, chip_h, window_page) = {
 		let t = &cx.look().tokens;
-		(t.glass.tile.fill, t.text.one, t.text.two, (t.status.right, t.status.right_wash), t.surface.selected, t.size.chip, t.tint)
+		(t.glass.tile.fill, t.text.one, t.text.two, (t.status.right, t.status.right_wash), t.surface.selected, t.size.chip, t.page())
 	};
 	let chip = block.outcome.map(|outcome| {
 		let (bg, fg) = if outcome.solved() { (right_wash, status_right) } else { (selected, text_two) };
-		let fg = chip_ink(fg, bg, tint);
+		let fg = chip_ink(fg, bg, window_page);
 		div()
 			.relative()
 			.flex_none()

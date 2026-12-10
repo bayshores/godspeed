@@ -201,7 +201,7 @@ fn effort_section(section: EffortSection, window: &mut Window, cx: &mut App) -> 
 			active_idx: picked,
 			filled: ink,
 			empty: edge,
-			show_ticks: true,
+			ticks: slider::Ticks::Every,
 			focusable: false,
 			reset_gen: open_gen,
 			on_pick: Rc::new(move |idx, window, cx| {
@@ -209,6 +209,7 @@ fn effort_section(section: EffortSection, window: &mut Window, cx: &mut App) -> 
 					on_pick(level.clone(), window, cx);
 				}
 			}),
+			on_slide: None,
 		},
 		window,
 		cx,

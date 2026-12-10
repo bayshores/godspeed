@@ -27,7 +27,8 @@ use crate::turns::turn_runs::clear_turn_failure;
 const IMPORT_WIND_DOWN_MS: i64 = 10_000;
 
 /// `patch` may hold `name`, `description`, `closed`, `signature` (null clears it), `icon`,
-/// `color` and `rules`.
+/// `color`, `tint` (a free color, `{ hue, chroma, lightness }` in Oklch; null takes it away, and
+/// a `color` alone does too) and `rules`.
 pub fn update_space(app: &App, id: &str, patch: &Json) -> SpaceOutcome<Json> {
 	if app.stores.spaces.get_space(id).is_none() {
 		return no_space();

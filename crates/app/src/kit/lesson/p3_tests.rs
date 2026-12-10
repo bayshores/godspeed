@@ -45,6 +45,7 @@ fn snapshot_with_space(cx: &HeadlessAppContext) -> Snapshot {
 		id: SPACE_ID.into(),
 		name: "Probability".into(),
 		color_index: 2,
+		tint: None,
 		closed: false,
 		found: Vec::new(),
 		file_count: 0,

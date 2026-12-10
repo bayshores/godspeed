@@ -5,7 +5,7 @@ use gs_core::records::agent_notes::{clean_note_text, parse_agent_notes};
 use gs_core::records::agent_rules::{parse_saved_rules, parse_where, rule_for, same_where, where_label};
 use gs_core::records::changelog::{changelog, compare_versions, is_version};
 use gs_core::records::prompt_segments::is_valid_segment_path;
-use gs_core::records::settings::{is_hex_color, sanitize_teacher_name, sanitize_user_settings};
+use gs_core::records::settings::{sanitize_teacher_name, sanitize_user_settings};
 use gs_core::records::settings_resolution::{graph_tools_enabled, resolve_settings};
 use gs_core::records::teaching_areas::{learner_rules_section, clean_line, sanitize_area_rules, sanitize_rules};
 use gs_json::{Json, parse, stringify};
@@ -52,13 +52,9 @@ fn resolved_settings_match_node() {
 }
 
 #[test]
-fn names_colors_and_rules_match_node() {
-	let both = case("teacher names and colors");
-	for row in both["names"].as_arr().unwrap() {
+fn names_and_rules_match_node() {
+	for row in case("teacher names")["names"].as_arr().unwrap() {
 		assert_eq!(sanitize_teacher_name(row["input"].as_str().unwrap()), row["output"].as_str().unwrap(), "{}", stringify(&row["input"]));
-	}
-	for row in both["colors"].as_arr().unwrap() {
-		assert_eq!(is_hex_color(row["input"].as_str().unwrap()), row["output"].as_bool().unwrap(), "{}", stringify(&row["input"]));
 	}
 	for row in rows("oneLine") {
 		let got = clean_line(row["input"].as_str().unwrap(), row["max"].as_i64().unwrap() as usize);

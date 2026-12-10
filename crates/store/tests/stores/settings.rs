@@ -13,7 +13,7 @@ fn an_old_file_holding_the_batch_size_and_threshold_loads_and_is_left_alone() {
 	let before = tabbed(r#"{"version":1,"general":{"teacherName":"Zed"},"graph":{"enabled":false,"extractionChunkTokens":10},"compaction":{"thresholdTokens":150000}}"#);
 	lab.put("settings.json", &before);
 	let read = store(&lab).read_settings().unwrap().unwrap();
-	assert_eq!(stringify(&read), r#"{"version":3,"general":{"teacherName":"Zed"},"graph":{"enabled":false,"extractionChunkTokens":10},"compaction":{"thresholdTokens":150000}}"#);
+	assert_eq!(stringify(&read), r#"{"version":4,"general":{"teacherName":"Zed"},"graph":{"enabled":false,"extractionChunkTokens":10},"compaction":{"thresholdTokens":150000}}"#);
 	let effective = store(&lab).effective_settings().unwrap();
 	assert_eq!(stringify(&effective["graph"]), r#"{"enabled":false,"extractionChunkTokens":4096}"#);
 	assert_eq!(stringify(&effective["compaction"]), r#"{"thresholdTokens":40000}"#);
@@ -32,7 +32,7 @@ fn an_old_file_holding_the_heading_weight_and_bold_and_italic_colors_loads_and_i
 	let read = store(&lab).read_settings().unwrap().unwrap();
 	assert_eq!(stringify(&read["appearance"]), r##"{"mdRendering":{"headingWeight":800,"boldColor":"#ff8080","italicColor":"zzz"}}"##);
 	let effective = store(&lab).effective_settings().unwrap();
-	assert_eq!(stringify(&effective["appearance"]), r#"{"background":null,"fontFamily":null}"#);
+	assert_eq!(stringify(&effective["appearance"]), r#"{"fontFamily":null}"#);
 	assert_eq!(lab.get("settings.json"), before, "not rewritten");
 	// A save of the whole record keeps the stored values as they were.
 	let saved = store(&lab).write_settings(&read).unwrap();
@@ -47,7 +47,7 @@ fn an_old_file_holding_the_reading_size_loads_without_it_and_is_left_alone() {
 	let read = store(&lab).read_settings().unwrap().unwrap();
 	assert_eq!(stringify(&read["appearance"]), r##"{"background":"#123456"}"##);
 	let effective = store(&lab).effective_settings().unwrap();
-	assert_eq!(stringify(&effective["appearance"]), r##"{"background":"#123456","fontFamily":null}"##);
+	assert_eq!(stringify(&effective["appearance"]), r#"{"fontFamily":null}"#);
 	assert_eq!(lab.get("settings.json"), before, "not rewritten");
 }
 
@@ -76,8 +76,8 @@ fn retired_prompt_switches_delete_the_versions_not_switched_on() {
 	lab.put("prompts/notes.txt", "not a segment\n");
 	assert_eq!(lab.hash("settings.json"), "5a67894720f553eb");
 	let read = store(&lab).read_settings().unwrap().unwrap();
-	assert_eq!(stringify(&read), r#"{"version":3,"agent":{"rules":{"voice":["Short."]}}}"#);
-	assert_eq!(lab.hash("settings.json"), "d37abacad7b7de61");
+	assert_eq!(stringify(&read), r#"{"version":4,"agent":{"rules":{"voice":["Short."]}}}"#);
+	assert_eq!(lab.hash("settings.json"), "c0103c740ef60636");
 	assert_eq!(lab.names("prompts"), ["notes.txt", "shared", "teacher"]);
 	assert!(lab.names("prompts/shared").is_empty());
 	assert_eq!(lab.names("prompts/teacher"), ["10-planning.md"]);
@@ -120,16 +120,16 @@ fn a_duplicate_key_takes_the_last_value() {
 	let lab = Lab::new("settings-duplicate");
 	lab.put("settings.json", r#"{"version":2,"general":{"teacherName":"first","teacherName":"second"}}"#);
 	let read = store(&lab).read_settings().unwrap().unwrap();
-	assert_eq!(stringify(&read), r#"{"version":3,"general":{"teacherName":"second"}}"#);
+	assert_eq!(stringify(&read), r#"{"version":4,"general":{"teacherName":"second"}}"#);
 	assert_eq!(lab.get("settings.json"), r#"{"version":2,"general":{"teacherName":"first","teacherName":"second"}}"#);
 }
 
 #[test]
 fn a_write_is_sanitized_and_laid_out_with_tabs() {
 	let lab = Lab::new("settings-write");
-	let written = store(&lab).write_settings(&parse(r#"{"version":3,"general":{"teacherName":"  Ada  ","autoUpdate":"yes"},"chat":{"old":true}}"#).unwrap()).unwrap();
+	let written = store(&lab).write_settings(&parse(r#"{"version":4,"general":{"teacherName":"  Ada  ","autoUpdate":"yes"},"chat":{"old":true}}"#).unwrap()).unwrap();
 	assert_eq!(lab.get("settings.json"), tabbed(&stringify(&written)));
-	assert_eq!(stringify(&written), r#"{"version":3,"general":{"teacherName":"Ada"}}"#);
+	assert_eq!(stringify(&written), r#"{"version":4,"general":{"teacherName":"Ada"}}"#);
 	assert_eq!(stringify(&store(&lab).read_settings().unwrap().unwrap()), stringify(&written));
 }
 
@@ -151,7 +151,7 @@ fn the_seed_settings_upgrade_once_then_save_back_byte_for_byte() {
 	// The seed was saved before spaces, so its first read may save the moved open space.
 	let read = store(&lab).read_settings().unwrap().unwrap();
 	let upgraded = lab.get("settings.json");
-	assert_eq!(read["version"].as_i64(), Some(3));
+	assert_eq!(read["version"].as_i64(), Some(4));
 	store(&lab).read_settings().unwrap().unwrap();
 	assert_eq!(lab.get("settings.json"), upgraded);
 	store(&lab).write_settings(&read).unwrap();

@@ -5,8 +5,10 @@ use std::time::Duration;
 use gpui_kit::{FontWeight, Hsla, px};
 
 use crate::look::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuLook, NoticeLook, PaneEdgeLook, SelectLook, SwitchLook};
+use crate::look::derive_theme::{contrast_ratio, ensure_contrast};
 use crate::look::glass::{Glass, GlassLooks, Push, Rim};
 use crate::look::moves::{ActivityMoves, Curve, DialogMoves, DoneMoves, Hover, LessonMoves, MeterMoves, Move, Moves, PopMoves, Press, Pulse, Rise, SwapMoves};
+use crate::look::ground::Ground;
 use crate::look::tint;
 use crate::look::tokens::{BarTones, ByWidth, DialogLook, Fonts, Radii, Ring, Sizes, Spacing, SpaceColors, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, hex};
 
@@ -54,6 +56,7 @@ pub(crate) fn tokens() -> Tokens {
 		}),
 		active_spot: text.one,
 		tint: color,
+		ground: Ground::start(),
 		glass: glass_looks(color),
 		// The strip's sideways name draws `look::fonts::MONO_REGULAR` from its outlines: change both together.
 		fonts: Fonts { ui: "Geist", reading: "Literata".into(), mono: "Monaspace Neon", pixel: "Monaspace Neon" },
@@ -126,8 +129,33 @@ pub(crate) fn black(alpha: f32) -> Hsla {
 	gpui_kit::black().opacity(alpha)
 }
 
+/// The least contrast words keep straight on the page as seen, at its lightest.
+pub(crate) const WORDS_FLOOR: f64 = 2.8;
+
+/// The words of the space colored `color` over the page `page` as seen: `words`, with the quiet
+/// tiers lifted just enough to keep `WORDS_FLOOR` where the dark layer is too light for 0.7, and
+/// never past full words. A tier that already keeps it is left exactly as `words` gives it.
+pub(crate) fn words_on(color: Hsla, page: Hsla) -> TextTiers {
+	let mut tiers = words(color);
+	let rgb = |c: Hsla| {
+		let c = c.to_rgb();
+		[f64::from(c.r), f64::from(c.g), f64::from(c.b)]
+	};
+	let ratio = |ink: Hsla| contrast_ratio(rgb(tint::seen(ink, page)), rgb(page));
+	let full = tiers.one;
+	for tier in [&mut tiers.two, &mut tiers.three] {
+		if ratio(*tier) < WORDS_FLOOR {
+			// A hair over the floor, so storing the color in f32 does not take it under.
+			let lifted = ensure_contrast(*tier, &[page], WORDS_FLOOR + 0.01, page);
+			// Never past full words, so the quiet tier stays the quieter one.
+			*tier = if ratio(lifted) > ratio(full) { full } else { lifted };
+		}
+	}
+	tiers
+}
+
 /// The words of the space colored `color`: full words at 0.9, quiet ones at 0.7 (stronger than the
-/// lab's 0.6, so they keep a contrast floor over the lightest fog), marks at 0.45.
+/// lab's 0.6, so they keep a contrast floor over the fog under the start dark layer), marks at 0.45.
 pub(crate) fn words(color: Hsla) -> TextTiers {
 	let full = tint::words(color);
 	TextTiers {

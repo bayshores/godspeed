@@ -7,6 +7,8 @@ use gs_base::re::{Re, collapse_spaces};
 use gs_base::{locale, text};
 use gs_json::{Json, json};
 
+use super::oklch::oklch_of;
+
 pub const SPEECH_TOOL_INSTALL: &str = "brew install whisper-cpp ffmpeg";
 /// The most files a linked folder may hold before the scan stops.
 pub const MAX_LINKED_FILES: usize = 500;
@@ -63,6 +65,36 @@ pub fn is_space_color(color: &Json) -> bool {
 /// The color a new space takes: the one the fewest spaces wear, lowest number first.
 pub fn next_space_color(taken: &[i64]) -> i64 {
 	(1..=SPACE_COLOR_COUNT).min_by_key(|color| taken.iter().filter(|t| *t == color).count()).unwrap_or(1)
+}
+
+/// The eight space colors as drawn ("Vivid"), by stored color 1 to 8: one Oklch hue each, at
+/// Blue's lightness and chroma. A free color is drawn at Blue's lightness too.
+pub const SPACE_VIVID: [u32; 8] = [0x5aa9ff, 0xd682d5, 0x44c07d, 0xf47d6f, 0xc6a200, 0x00bdba, 0xa4af2c, 0xeb893e];
+/// The most chroma a free space color keeps (about the most sRGB shows).
+const TINT_CHROMA_MAX: f64 = 0.37;
+
+/// A space's free color, `{ hue, chroma, lightness }` in Oklch, cleaned: the hue wrapped into 0 to
+/// under 360, each part rounded (1, 3 and 3 decimals). None for a part missing, not a number, or
+/// out of range. The app draws every free color at Blue's lightness; the stored lightness is kept
+/// on purpose, as part of the agreed `tint` shape, so a later control for a color's lightness can
+/// use it.
+pub fn clean_space_tint(raw: &Json) -> Option<Json> {
+	let part = |key: &str| raw[key].as_f64().filter(|n| n.is_finite());
+	let round = |n: f64, places: i32| (n * 10f64.powi(places)).round() / 10f64.powi(places);
+	let hue = round(part("hue")?.rem_euclid(360.0), 1).rem_euclid(360.0);
+	let chroma = part("chroma").filter(|c| (0.0..=TINT_CHROMA_MAX).contains(c))?;
+	let lightness = part("lightness").filter(|l| (0.0..=1.0).contains(l))?;
+	Some(json!({ "hue": hue, "chroma": round(chroma, 3), "lightness": round(lightness, 3) }))
+}
+
+/// The stored color (1 to 8) whose Vivid color is nearest `hue` around the color wheel, so an
+/// older build and the space's tags still show a close color.
+pub fn nearest_space_color(hue: f64) -> i64 {
+	let distance = |vivid: u32| {
+		let apart = (oklch_of(vivid).hue - hue).rem_euclid(360.0);
+		apart.min(360.0 - apart)
+	};
+	(1..=SPACE_COLOR_COUNT).zip(SPACE_VIVID).min_by(|a, b| distance(a.1).total_cmp(&distance(b.1))).map_or(1, |(color, _)| color)
 }
 
 /// A signature as given, cleaned to one trimmed line: `{ kind, value }`, or None when the kind is
@@ -256,6 +288,29 @@ mod tests {
 		let a = json!({ "date": "2026-11-09", "name": "B" });
 		let b = json!({ "date": "2026-11-09", "time": "10:00", "name": "A" });
 		assert_eq!(compare_deadlines(&a, &b), Ordering::Greater);
+	}
+
+	#[test]
+	fn a_free_color_is_cleaned_and_rounded() {
+		let clean = |raw: Json| clean_space_tint(&raw).map(|t| gs_json::stringify(&t));
+		assert_eq!(clean(json!({ "hue": 250.04, "chroma": 0.12345, "lightness": 0.7224, "x": 1 })), Some(r#"{"hue":250,"chroma":0.123,"lightness":0.722}"#.to_owned()));
+		assert_eq!(clean(json!({ "hue": -30, "chroma": 0, "lightness": 1 })), Some(r#"{"hue":330,"chroma":0,"lightness":1}"#.to_owned()));
+		assert_eq!(clean(json!({ "hue": 359.97, "chroma": 0.37, "lightness": 0 })), Some(r#"{"hue":0,"chroma":0.37,"lightness":0}"#.to_owned()));
+		assert_eq!(clean(json!({ "hue": 720.5, "chroma": 0.1, "lightness": 0.5 })), Some(r#"{"hue":0.5,"chroma":0.1,"lightness":0.5}"#.to_owned()));
+		for junk in [json!(null), json!(3), json!({ "hue": 10, "chroma": 0.1 }), json!({ "hue": "10", "chroma": 0.1, "lightness": 0.5 }), json!({ "hue": 10, "chroma": 0.38, "lightness": 0.5 }), json!({ "hue": 10, "chroma": -0.01, "lightness": 0.5 }), json!({ "hue": 10, "chroma": 0.1, "lightness": 1.01 })] {
+			assert_eq!(clean(junk.clone()), None, "{junk:?}");
+		}
+	}
+
+	#[test]
+	fn a_free_color_wears_the_nearest_vivid_color() {
+		for (color, vivid) in (1..=8).zip(SPACE_VIVID) {
+			assert_eq!(nearest_space_color(oklch_of(vivid).hue), color);
+		}
+		// Pure blue (hue 264) is nearest Blue (252), pure red (29) nearest Coral (28); 359 is nearer Coral (28) across 0 than Pink (327).
+		assert_eq!(nearest_space_color(oklch_of(0x0000ff).hue), 1);
+		assert_eq!(nearest_space_color(oklch_of(0xff0000).hue), 4);
+		assert_eq!(nearest_space_color(359.0), 4);
 	}
 
 	#[test]

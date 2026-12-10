@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use gs_base::config::VERSION;
+use gs_core::records::settings_resolution::resolve_settings;
 use gs_json::{Json, json};
 
 use super::agent_folder::{folder_notice_agent, refresh_agent_folder};
@@ -43,8 +44,10 @@ pub fn boot_info(app: &Arc<App>) -> Json {
 		fields.insert_present("teacherName", general.get("teacherName"));
 		fields.insert("startupSound", general["startupSound"].as_bool() != Some(false));
 		fields.insert("sounds", general["sounds"].as_bool() != Some(false));
-		// The saved look, so the first paint already has its colors.
+		// The saved appearance and the look with every key concrete, so the first paint already has
+		// its colors and background.
 		fields.insert_present("appearance", record.as_ref().and_then(|r| r.get("appearance")));
+		fields.insert("look", resolve_settings(record.as_ref())["look"].clone());
 	}
 	boot
 }
@@ -67,6 +70,7 @@ mod tests {
 		assert_eq!(stringify(&first["spaces"]), "[]");
 		assert_eq!(first["sounds"].as_bool(), Some(true));
 		assert!(first.get("teacherName").is_none() && first.get("appearance").is_none());
+		assert_eq!(stringify(&first["look"]), r#"{"backdrop":{"kind":"fog"},"darkLayer":0.3}"#, "the look with every key concrete");
 		let again = boot_info(&app);
 		assert_eq!(again["firstLoad"], Json::Null);
 		assert_eq!(again["onboarding"].as_bool(), Some(true));
@@ -76,10 +80,11 @@ mod tests {
 	fn the_answer_keeps_the_keys_in_order_and_reads_the_learners_choices() {
 		let root = scratch_dir("boot-general");
 		let app = test_app(&root);
-		app.stores.settings.write_settings(&json!({ "version": 2, "general": { "onboarded": true, "lastSeenVersion": VERSION, "teacherName": "Zed", "sounds": false, "activeSpace": "cls_gone" }, "appearance": { "background": "#123456", "proseFontSize": 18 } })).unwrap();
+		app.stores.settings.write_settings(&json!({ "version": 2, "general": { "onboarded": true, "lastSeenVersion": VERSION, "teacherName": "Zed", "sounds": false, "activeSpace": "cls_gone" }, "appearance": { "background": "#123456", "proseFontSize": 18 }, "look": { "darkLayer": 0.45 } })).unwrap();
 		let boot = boot_info(&app);
-		assert_eq!(boot.as_obj().unwrap().keys().map(String::as_str).collect::<Vec<_>>(), ["onboarding", "firstLoad", "whatsNewSince", "folderNotice", "activeSpace", "startupSound", "sounds", "spaces", "teacherName", "appearance"]);
+		assert_eq!(boot.as_obj().unwrap().keys().map(String::as_str).collect::<Vec<_>>(), ["onboarding", "firstLoad", "whatsNewSince", "folderNotice", "activeSpace", "startupSound", "sounds", "spaces", "teacherName", "appearance", "look"]);
 		assert_eq!(stringify(&boot["appearance"]), r##"{"background":"#123456"}"##);
+		assert_eq!(stringify(&boot["look"]), r#"{"backdrop":{"kind":"fog"},"darkLayer":0.45}"#);
 		assert_eq!(boot["activeSpace"], Json::Null);
 		assert_eq!(boot["teacherName"].as_str(), Some("Zed"));
 		assert_eq!(boot["sounds"].as_bool(), Some(false));

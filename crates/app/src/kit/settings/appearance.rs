@@ -1,5 +1,5 @@
-//! Settings -> Appearance: the Reading font picker, the Text size slider (`75%..=200%`), the macOS
-//! App icon pictures and a live lesson Preview card.
+//! Settings -> Appearance: the window's Background (`background`), the Reading font picker, the
+//! Text size slider (`75%..=200%`), the macOS App icon pictures and a live lesson Preview card.
 
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
@@ -13,11 +13,12 @@ use crate::kit::field::field;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup::{self, HostSpec};
-use crate::kit::slider::{self, DiscreteSliderSpec};
+use crate::kit::slider::{self, DiscreteSliderSpec, Ticks};
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::derive_theme::{DEFAULT_READING_FONT, ICON_CHOICES};
+use crate::frame::Frame;
 use crate::motion::fill;
 use crate::pages::settings::SettingsPage;
 use crate::records::settings_page::{AppearanceSettingsRecord, SettingsSnapshot};
@@ -33,7 +34,8 @@ pub(crate) fn text_size_index(text_size: f32) -> usize {
 }
 
 /// Renders Settings -> Appearance (controls + live lesson preview side-by-side on wide rooms).
-pub(crate) fn appearance_section(page: &Entity<SettingsPage>, snap: &SettingsSnapshot, text_size: f32, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(crate) fn appearance_section(page: &Entity<SettingsPage>, frame: &Entity<Frame>, snap: &SettingsSnapshot, text_size: f32, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+	let background_card = super::background::background_card(page, frame, &snap.appearance, window, cx);
 	let reading_card = reading_card(page, &snap.appearance, text_size, window, cx);
 	let icon_card = cfg!(target_os = "macos").then(|| app_icon_card(page, &snap.appearance, cx));
 	let preview_card = live_preview_card(page, cx);
@@ -44,11 +46,11 @@ pub(crate) fn appearance_section(page: &Entity<SettingsPage>, snap: &SettingsSna
 			.w_full()
 			.items_start()
 			.gap(px(24.))
-			.child(v_flex().w(px(340.)).flex_none().gap(px(24.)).child(reading_card).children(icon_card))
+			.child(v_flex().w(px(340.)).flex_none().gap(px(24.)).child(background_card).child(reading_card).children(icon_card))
 			.child(div().flex_1().min_w_0().child(preview_card))
 			.into_any_element()
 	} else {
-		v_flex().w_full().gap(px(24.)).child(reading_card).children(icon_card).child(preview_card).into_any_element()
+		v_flex().w_full().gap(px(24.)).child(background_card).child(reading_card).children(icon_card).child(preview_card).into_any_element()
 	}
 }
 
@@ -202,7 +204,7 @@ fn text_size_block(page: &Entity<SettingsPage>, text_size: f32, window: &mut Win
 			active_idx,
 			filled,
 			empty,
-			show_ticks: false,
+			ticks: Ticks::None,
 			focusable: true,
 			reset_gen: 0,
 			on_pick: Rc::new(move |idx, _, cx| {
@@ -210,6 +212,7 @@ fn text_size_block(page: &Entity<SettingsPage>, text_size: f32, window: &mut Win
 					p_pick.update(cx, |p, cx| p.set_text_size(stop, cx));
 				}
 			}),
+			on_slide: None,
 		},
 		window,
 		cx,

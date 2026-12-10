@@ -5,13 +5,14 @@
 use gs_base::text;
 use gs_core::contracts::space::is_space_id;
 use gs_core::records::changelog::is_version;
-use gs_core::records::settings::{APP_ICONS, is_hex_color, sanitize_teacher_name};
+use gs_core::records::settings::{APP_ICONS, sanitize_teacher_name};
+use gs_core::records::settings_look::{LOOK_KEYS, check_look_field};
 use gs_core::records::teaching_areas::{TEACHING_AREAS, sanitize_area_rules};
 use gs_core::session::tool_switches::WRITABLE_TOOL_KEYS;
 use gs_json::{Json, Obj};
 
 /// The settings sections, in the order `put_settings_section` takes them.
-pub(crate) const SETTINGS_SECTIONS: [&str; 4] = ["general", "agent", "appearance", "graph"];
+pub(crate) const SETTINGS_SECTIONS: [&str; 5] = ["general", "agent", "appearance", "look", "graph"];
 
 /// The 400's message for a body that is not an object.
 pub(crate) const NOT_A_RECORD: &str = "Invalid JSON body";
@@ -25,6 +26,7 @@ pub fn parse_section(section: &str, body: &Json) -> Option<Parsed> {
 		"general" => parse_general(body),
 		"agent" => parse_agent(body),
 		"appearance" => parse_appearance(body),
+		"look" => parse_look(body),
 		"graph" => parse_graph(body),
 		_ => return None,
 	})
@@ -145,21 +147,9 @@ fn parse_agent(body: &Json) -> Parsed {
 	Ok(Json::Obj(out))
 }
 
-/// A hex-or-null color field: null means the default.
-fn parse_hex_or_null(value: &Json, field: &str) -> Result<Json, String> {
-	match value {
-		Json::Null => Ok(Json::Null),
-		Json::Str(s) if is_hex_color(s) => Ok(value.clone()),
-		_ => Err(format!("{field} must be a #hex color or null")),
-	}
-}
-
 fn parse_appearance(body: &Json) -> Parsed {
 	let raw = as_record(body)?;
 	let mut out = Obj::new();
-	if let Some(v) = raw.get("background") {
-		out.insert("background", parse_hex_or_null(v, "background")?);
-	}
 	if let Some(v) = raw.get("fontFamily") {
 		let usable = match v {
 			Json::Null => true,
@@ -177,6 +167,18 @@ fn parse_appearance(body: &Json) -> Parsed {
 			return Err(format!("appIcon must be one of {APP_ICONS:?} or null"));
 		}
 		out.insert("appIcon", v.clone());
+	}
+	Ok(Json::Obj(out))
+}
+
+/// Each key through the check the read side uses, so a value saved here always reads back.
+fn parse_look(body: &Json) -> Parsed {
+	let raw = as_record(body)?;
+	let mut out = Obj::new();
+	for key in LOOK_KEYS {
+		if let Some(checked) = raw.get(key).and_then(|value| check_look_field(key, value)) {
+			out.insert(key, checked?);
+		}
 	}
 	Ok(Json::Obj(out))
 }
@@ -232,10 +234,7 @@ mod tests {
 
 	#[test]
 	fn appearance_is_strict() {
-		let ok = run("appearance", r##"{"background":"#FFF"}"##).unwrap();
-		assert_eq!(ok, r##"{"background":"#FFF"}"##);
 		assert_eq!(run("appearance", r#"{"fontFamily":" "}"#).unwrap_err(), "fontFamily must be a non-empty string or null");
-		assert_eq!(run("appearance", r#"{"background":"red"}"#).unwrap_err(), "background must be a #hex color or null");
 		assert_eq!(run("appearance", r#"{"appIcon":"classic"}"#).unwrap(), r#"{"appIcon":"classic"}"#);
 		assert_eq!(run("appearance", r#"{"appIcon":null}"#).unwrap(), r#"{"appIcon":null}"#);
 		assert_eq!(run("appearance", r#"{"appIcon":"gold"}"#).unwrap_err(), r#"appIcon must be one of ["paper", "classic"] or null"#);
@@ -245,6 +244,23 @@ mod tests {
 	fn the_reading_size_and_the_heading_weight_and_bold_and_italic_colors_can_no_longer_be_set() {
 		assert_eq!(run("appearance", r##"{"proseFontSize":15,"mdRendering":{"headingWeight":700,"boldColor":"#fff"}}"##).unwrap(), "{}");
 		assert_eq!(run("appearance", r#"{"mdRendering":"x"}"#).unwrap(), "{}");
+	}
+
+	#[test]
+	fn the_background_is_set_in_look_now() {
+		assert_eq!(run("appearance", r##"{"background":"#123456","fontFamily":"Inter"}"##).unwrap(), r#"{"fontFamily":"Inter"}"#);
+	}
+
+	#[test]
+	fn look_keeps_known_keys_in_order_and_names_a_bad_value() {
+		assert_eq!(
+			run("look", r##"{"grain":true,"backdrop":{"kind":"color","color":"#10141a","x":1},"darkLayer":0.45,"motion":"light"}"##).unwrap(),
+			r##"{"backdrop":{"kind":"color","color":"#10141a"},"darkLayer":0.45}"##
+		);
+		assert_eq!(run("look", r#"{"backdrop":{"kind":"aurora","speed":2}}"#).unwrap(), r#"{"backdrop":{"kind":"aurora","speed":2}}"#);
+		assert_eq!(run("look", r#"{"darkLayer":0.9}"#).unwrap_err(), "darkLayer must be a number from 0.03 to 0.6");
+		assert_eq!(run("look", r#"{"backdrop":{"kind":"picture","picture":"me.png"}}"#).unwrap_err(), "backdrop.picture must be a picture's file name like bg-0a1b2c3d.jpg");
+		assert_eq!(run("look", "[]").unwrap_err(), "Invalid JSON body");
 	}
 
 	#[test]

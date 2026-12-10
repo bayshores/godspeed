@@ -302,7 +302,7 @@ fn switcher_badge(text: SharedString, is_plan: bool, thing: &str, cx: &App) -> A
 	let tokens = &cx.look().tokens;
 	// The status color's words on its wash, judged as the wash is seen over the window's background.
 	let (wash, color) = if is_plan { (tokens.status.right_wash, tokens.status.right) } else { (tokens.status.soon.opacity(0.18), tokens.status.soon) };
-	let (bg, ink) = (wash, ensure_contrast(color, &[wash], 5.0, tokens.tint));
+	let (bg, ink) = (wash, ensure_contrast(color, &[wash], 5.0, tokens.page()));
 	div()
 		.flex_none()
 		.h(px(20.))

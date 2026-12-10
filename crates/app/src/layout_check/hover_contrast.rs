@@ -66,12 +66,12 @@ use crate::records::lesson_items::{AnsweredRecord, ConcludedRecord, RecordItem};
 
 const CORAL_INDEX: usize = 3;
 const LONG_LESSON_TITLE: &str = "Prepare for Exam 3: memory allocators, malloc implementation, coalescing, and free lists";
-/// The least contrast words keep straight on the fog or on a lit tile under the pointer, open or pressed: the owner keeps
-/// the picked fog and the 30% dark layer, and the fog's lightest patches are where words measure lowest (2.93 pressed).
-const WORDS_FLOOR: f64 = 2.8;
+/// The least contrast words keep straight on the fog or on a lit tile under the pointer, open or pressed: the fog's
+/// lightest patches are where words measure lowest (2.93 pressed at the 30% dark layer).
+pub(super) use crate::look::quiet::WORDS_FLOOR;
 /// The least contrast words keep on a glass panel: a panel, a sheet, a menu, a pop-up, a dialog or a notice. They
 /// darken the fog under them, so they keep the usual 4.5 whatever the fog's lightest patch does to words laid straight on it.
-const PANEL_WORDS_FLOOR: f64 = 4.5;
+pub(super) const PANEL_WORDS_FLOOR: f64 = 4.5;
 
 fn rgb_of(pixel: Rgba<u8>) -> [f64; 3] {
 	[f64::from(pixel.0[0]) / 255.0, f64::from(pixel.0[1]) / 255.0, f64::from(pixel.0[2]) / 255.0]
@@ -1256,7 +1256,7 @@ fn the_clear_strips_name_reads_on_the_fog() {
 	// And on the fog's lightest patch, as the look judges it: the words as seen over the page there.
 	let lightest = cx.update(|cx| {
 		let tokens = &cx.look().tokens;
-		let page = crate::look::tint::page(tokens.tint);
+		let page = tokens.page();
 		(headless::pixel_of(page), headless::pixel_of(crate::look::tint::seen(tokens.text.one, page)))
 	});
 	eprintln!(

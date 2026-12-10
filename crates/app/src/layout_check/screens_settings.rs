@@ -20,7 +20,7 @@ use crate::records::settings_page::{
 };
 use crate::view_state::TEXT_SIZES;
 
-fn sample_settings() -> SettingsSnapshot {
+pub(super) fn sample_settings() -> SettingsSnapshot {
 	SettingsSnapshot {
 		general: GeneralSettingsRecord {
 			sounds: true,
@@ -162,7 +162,7 @@ pub(super) fn settings_general_appearance_and_whats_new_pass_at_all_four_widths(
 		}
 
 		// 4. What's new dialog from Release notes
-		cx.update_window(window, |_, window, cx| window.click(ctl(PAGE, "nav-general"), cx)).unwrap();
+		reach::click_in_sight(&mut cx, window, ctl(PAGE, "nav-general"));
 		settle(&mut cx, window);
 		reach::click_in_sight(&mut cx, window, ctl(PAGE, "release-notes"));
 		settle(&mut cx, window);
@@ -178,11 +178,11 @@ pub(super) fn settings_general_appearance_and_whats_new_pass_at_all_four_widths(
 	}
 }
 
-/// The font list opens 4 points under its key, which has room under it at every window height
-/// (rule 14; `a_floating_menu_opens_above_its_key_without_room_under_it` covers the other side).
+/// The font list opens 4 points under its key in a window tall enough to hold it there (rule 14;
+/// `a_floating_menu_opens_above_its_key_without_room_under_it` covers the other side).
 #[test]
 fn the_font_list_opens_under_its_key() {
-	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Settings);
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(1200.)), |_| views::with_data(clock::now_ms()), Place::Settings);
 	prepare_settings(&mut cx, window, &frame);
 	cx.update_window(window, |_, window, cx| window.click(ctl(PAGE, "nav-appearance"), cx)).unwrap();
 	settle(&mut cx, window);

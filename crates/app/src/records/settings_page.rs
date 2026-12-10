@@ -1,14 +1,19 @@
 //! Typed records and direct `gs_services` reads/writes for Settings -> General, Appearance,
 //! Notes folder (Obsidian / vault), and Boot "What's new" checks.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui_kit::SharedString;
 use gs_base::config::VERSION;
+use gs_core::contracts::oklch::parse_hex;
 use gs_core::records::settings::DEFAULT_TEACHER_NAME;
+use gs_core::records::settings_look::DARK_LAYER_START;
 use gs_core::spaces::agent_folder::short_folder;
 use gs_json::{Json, Obj, json};
+use gs_services::app::background_picture::{background_picture_path, choose_background_picture};
 use gs_services::app::boot::boot_info;
+use gs_services::outcome::Stop;
 use gs_services::app::old_setup::remove_old_setup;
 use gs_services::app::{patch_settings_section, put_settings_section};
 use gs_services::vault::{change_vault, retry_vault, vault_status};
@@ -47,13 +52,96 @@ impl GeneralSettingsRecord {
 	}
 }
 
-/// Stored Settings -> Appearance delta fields.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// Stored Settings -> Appearance fields, and the window's background from `look`.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AppearanceSettingsRecord {
-	/// Drawn by nothing yet; read and sent back so a save of the other fields keeps it in the file.
-	pub(crate) background: Option<String>,
 	pub(crate) font_family: Option<String>,
 	pub(crate) app_icon: Option<String>,
+	pub(crate) background: Background,
+	/// Black over the background at this alpha, 0 to 0.6.
+	pub(crate) dark_layer: f32,
+}
+
+/// The kinds of background Settings offers, in the order its tiles show them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BackgroundKind {
+	Fog,
+	SeeThrough,
+	Picture,
+	Color,
+}
+
+impl BackgroundKind {
+	pub(crate) const ALL: [BackgroundKind; 4] = [BackgroundKind::Fog, BackgroundKind::SeeThrough, BackgroundKind::Picture, BackgroundKind::Color];
+
+	/// The kind as `look.backdrop.kind` names it.
+	fn stored(self) -> &'static str {
+		match self {
+			BackgroundKind::Fog => "fog",
+			BackgroundKind::SeeThrough => "desktop",
+			BackgroundKind::Picture => "picture",
+			BackgroundKind::Color => "color",
+		}
+	}
+
+	pub(crate) fn label(self) -> &'static str {
+		match self {
+			BackgroundKind::Fog => "Fog",
+			BackgroundKind::SeeThrough => "See-through",
+			BackgroundKind::Picture => "Your picture",
+			BackgroundKind::Color => "Plain color",
+		}
+	}
+}
+
+/// The window's background as `look.backdrop` holds it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Background {
+	#[default]
+	Fog,
+	SeeThrough,
+	/// The softened copy's file name under the data folder's `backgrounds/`.
+	Picture(String),
+	/// `0xrrggbb`, as the learner picked it.
+	Color(u32),
+}
+
+impl Background {
+	/// Reads `look.backdrop` as the services resolved it; a kind this build cannot draw is the fog.
+	fn from_look(look: &Json) -> Background {
+		let backdrop = &look["backdrop"];
+		match backdrop["kind"].str_or_empty() {
+			"desktop" => Background::SeeThrough,
+			"picture" => backdrop["picture"].as_str().map_or(Background::Fog, |name| Background::Picture(name.to_owned())),
+			"color" => backdrop["color"].as_str().and_then(parse_hex).map_or(Background::Fog, Background::Color),
+			_ => Background::Fog,
+		}
+	}
+
+	pub(crate) fn kind(&self) -> BackgroundKind {
+		match self {
+			Background::Fog => BackgroundKind::Fog,
+			Background::SeeThrough => BackgroundKind::SeeThrough,
+			Background::Picture(_) => BackgroundKind::Picture,
+			Background::Color(_) => BackgroundKind::Color,
+		}
+	}
+
+	/// The `look.backdrop` that saves it.
+	pub(crate) fn to_json(&self) -> Json {
+		let kind = self.kind().stored();
+		match self {
+			Background::Picture(name) => json!({ "kind": kind, "picture": name.as_str() }),
+			Background::Color(rgb) => json!({ "kind": kind, "color": format!("#{rgb:06x}") }),
+			Background::Fog | Background::SeeThrough => json!({ "kind": kind }),
+		}
+	}
+}
+
+impl Default for AppearanceSettingsRecord {
+	fn default() -> Self {
+		Self { font_family: None, app_icon: None, background: Background::Fog, dark_layer: DARK_LAYER_START as f32 }
+	}
 }
 
 impl AppearanceSettingsRecord {
@@ -61,24 +149,9 @@ impl AppearanceSettingsRecord {
 		AppearanceSpec { font_family: self.font_family.clone(), text_size }
 	}
 
+	/// The `appearance` section the record saves; the background and the dark layer are `look`'s.
 	pub(crate) fn to_put_json(&self) -> Json {
-		let mut obj = Obj::new();
-		if let Some(bg) = &self.background {
-			obj.insert("background", bg.as_str());
-		} else {
-			obj.insert("background", Json::Null);
-		}
-		if let Some(font) = &self.font_family {
-			obj.insert("fontFamily", font.as_str());
-		} else {
-			obj.insert("fontFamily", Json::Null);
-		}
-		if let Some(icon) = &self.app_icon {
-			obj.insert("appIcon", icon.as_str());
-		} else {
-			obj.insert("appIcon", Json::Null);
-		}
-		Json::Obj(obj)
+		json!({ "fontFamily": self.font_family.as_deref(), "appIcon": self.app_icon.as_deref() })
 	}
 }
 
@@ -122,7 +195,7 @@ pub(crate) struct VaultStatusRecord {
 }
 
 /// Snapshot owned by `SettingsPage`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SettingsSnapshot {
 	pub(crate) general: GeneralSettingsRecord,
 	pub(crate) appearance: AppearanceSettingsRecord,
@@ -182,17 +255,20 @@ pub(crate) fn parse_general(effective: &Json) -> GeneralSettingsRecord {
 	}
 }
 
-pub(crate) fn parse_appearance(raw_settings: Option<&Json>) -> AppearanceSettingsRecord {
-	let a = raw_settings.map(|r| &r["appearance"]);
+/// The appearance from the saved `appearance` section and the resolved `look` section, which
+/// always holds both its keys.
+pub(crate) fn parse_appearance(appearance: &Json, look: &Json) -> AppearanceSettingsRecord {
 	AppearanceSettingsRecord {
-		background: a.and_then(|v| v["background"].as_str()).map(str::to_owned),
-		font_family: a.and_then(|v| v["fontFamily"].as_str()).map(str::to_owned),
-		app_icon: a.and_then(|v| v["appIcon"].as_str()).map(str::to_owned),
+		font_family: appearance["fontFamily"].as_str().map(str::to_owned),
+		app_icon: appearance["appIcon"].as_str().map(str::to_owned),
+		background: Background::from_look(look),
+		// A look that could not be read starts as a new learner's does.
+		dark_layer: look["darkLayer"].as_f64().unwrap_or(DARK_LAYER_START) as f32,
 	}
 }
 
 /// Everything read once on app launch from `boot_info` and `old_setup`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BootLaunch {
 	pub(crate) onboarding: bool,
 	pub(crate) whats_new_since: Option<String>,
@@ -209,7 +285,8 @@ pub(crate) fn read_boot_launch(app: &Arc<gs_services::App>) -> BootLaunch {
 	let info = boot_info(app);
 	let onboarding = info["onboarding"].as_bool() == Some(true);
 	let whats_new_since = info["whatsNewSince"].as_str().map(str::to_owned);
-	let appearance = parse_appearance(info.get("appearance").map(|_| &info));
+	// No look when the settings could not be read, and the window starts on the fog.
+	let appearance = parse_appearance(&info["appearance"], &info["look"]);
 	let home = app.paths.home.to_string_lossy().into_owned();
 	let folder_view = gs_services::app::agent_folder::agent_folder_view(app);
 	let old_setup_plugin = folder_view["oldSetup"]["plugin"].as_bool() == Some(true);
@@ -250,7 +327,7 @@ pub(crate) fn read_settings_snapshot(app: &Arc<gs_services::App>) -> Result<Sett
 	let godspeed_dir_short = short_folder(&godspeed_path, &home);
 	Ok(SettingsSnapshot {
 		general: parse_general(&effective),
-		appearance: parse_appearance(raw.as_ref()),
+		appearance: parse_appearance(raw.as_ref().map_or(&Json::Null, |r| &r["appearance"]), &effective["look"]),
 		vault,
 		vault_read_failed,
 		data_dir: data_dir.into(),
@@ -263,12 +340,40 @@ pub(crate) fn read_settings_snapshot(app: &Arc<gs_services::App>) -> Result<Sett
 
 /// Patches one or more fields of Settings -> General through `patch_settings_section`.
 pub(crate) fn patch_general_now(app: &Arc<gs_services::App>, patch: &Json) -> Result<(), String> {
-	let (status, answer) = patch_settings_section(app, "general", patch)?;
+	patch_section(app, "general", patch)
+}
+
+/// Patches one field of the window's look: `backdrop` or `darkLayer`.
+pub(crate) fn patch_look_now(app: &Arc<gs_services::App>, patch: &Json) -> Result<(), String> {
+	patch_section(app, "look", patch)
+}
+
+fn patch_section(app: &Arc<gs_services::App>, section: &str, patch: &Json) -> Result<(), String> {
+	let (status, answer) = patch_settings_section(app, section, patch)?;
 	if status == 200 {
 		Ok(())
 	} else {
 		Err(answer["error"].as_str().unwrap_or("Couldn't save settings.").to_owned())
 	}
+}
+
+/// Makes the picture at `source` the window's background: the services soften a copy and save
+/// it. Err is the sentence Appearance shows, such as the services' refusal of the file.
+pub(crate) async fn choose_background_picture_now(app: &Arc<gs_services::App>, source: PathBuf) -> Result<(), String> {
+	match choose_background_picture(app, source).await {
+		Ok(_) => Ok(()),
+		Err(Stop::Refuse(sentence)) => Err(sentence),
+		Err(Stop::Throw(why)) => {
+			eprintln!("[settings] choosing a background picture failed: {why}");
+			Err("Couldn't use this picture. Try again, or pick another.".to_owned())
+		}
+	}
+}
+
+/// Where the learner's picture `name` is, to draw it. Err holds the services' sentence for
+/// Appearance (the picture is missing or damaged) and what to log.
+pub(crate) fn background_picture(app: &gs_services::App, name: &str) -> Result<PathBuf, (Option<&'static str>, String)> {
+	background_picture_path(app, name).map_err(|sentence| (Some(sentence), sentence.to_owned()))
 }
 
 /// Replaces Settings -> Appearance through `put_settings_section`.
@@ -316,6 +421,13 @@ mod tests {
 
 	use super::*;
 
+	/// When the look could not be read at launch, the window starts as a new learner's does.
+	#[test]
+	fn an_unread_look_starts_on_the_fog_at_the_start_dark_layer() {
+		let start = parse_appearance(&gs_json::Json::Null, &gs_json::Json::Null);
+		assert_eq!((start.background, start.dark_layer), (Background::Fog, DARK_LAYER_START as f32));
+	}
+
 	fn scratch_dir(label: &str) -> PathBuf {
 		let dir = std::env::temp_dir().join(format!("gs-settings-ops-{label}-{}-{}", std::process::id(), clock::now_ms()));
 		std::fs::create_dir_all(&dir).unwrap();
@@ -329,11 +441,10 @@ mod tests {
 
 		patch_general_now(&app, &general_bool_patch("sounds", false)).unwrap();
 		patch_general_now(&app, &general_bool_patch("menuBarCountdown", false)).unwrap();
-		put_appearance_now(
-			&app,
-			&AppearanceSettingsRecord { background: Some("#c9c7bd".to_owned()), font_family: Some("Georgia".to_owned()), app_icon: Some("paper".to_owned()) },
-		)
-		.unwrap();
+		let next = AppearanceSettingsRecord { font_family: Some("Georgia".to_owned()), app_icon: Some("paper".to_owned()), ..Default::default() };
+		put_appearance_now(&app, &next).unwrap();
+		patch_look_now(&app, &json!({ "backdrop": Background::Color(0x10141a).to_json() })).unwrap();
+		patch_look_now(&app, &json!({ "darkLayer": 0.45 })).unwrap();
 
 		let vault_dir = root.join("Notes");
 		std::fs::create_dir_all(vault_dir.join(".obsidian")).unwrap();
@@ -346,7 +457,7 @@ mod tests {
 		let snap = read_settings_snapshot(&app).unwrap();
 		assert!(!snap.general.sounds);
 		assert!(!snap.general.menu_bar_countdown);
-		assert_eq!(snap.appearance.background.as_deref(), Some("#c9c7bd"));
+		assert_eq!((&snap.appearance.background, snap.appearance.dark_layer), (&Background::Color(0x10141a), 0.45));
 		assert_eq!(snap.appearance.font_family.as_deref(), Some("Georgia"));
 		assert_eq!(snap.appearance.app_icon.as_deref(), Some("paper"));
 		assert_eq!(snap.vault.as_ref().map(|v| v.notes), Some(1));

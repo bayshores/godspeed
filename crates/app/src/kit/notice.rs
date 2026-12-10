@@ -58,6 +58,12 @@ pub(crate) struct NoticeStack {
 }
 
 impl NoticeStack {
+	/// The words of the notices on screen or leaving.
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn words(&self) -> Vec<SharedString> {
+		self.entries.iter().map(|entry| entry.words.clone()).collect()
+	}
+
 	/// Adds a notice to the stack with an auto-leave timer built from its assigned id.
 	pub(crate) fn push(&mut self, spec: NoticeSpec, make_timer: impl FnOnce(u64) -> Task<()>, cx: &App) -> u64 {
 		self.next_id += 1;

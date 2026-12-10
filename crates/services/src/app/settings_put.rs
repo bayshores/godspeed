@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use gs_base::events::EventKind;
 use gs_base::locks::LockKey;
+use gs_core::records::settings_look::backdrop_picture;
 use gs_json::{Json, Obj, json};
 
 use super::settings_body::{NOT_A_RECORD, SETTINGS_SECTIONS, parse_section};
@@ -70,8 +71,8 @@ pub fn patch_settings_section(app: &Arc<App>, section: &str, body: &Json) -> Res
 }
 
 /// The sections a patch may change. The teacher saves its own rules into "agent", so a learner's
-/// change there must not send the whole section back.
-const PATCHABLE_SECTIONS: [&str; 2] = ["general", "agent"];
+/// change there must not send the whole section back; each tap in Appearance sends one `look` field.
+const PATCHABLE_SECTIONS: [&str; 3] = ["general", "agent", "look"];
 
 /// Applies `changes` to `fields` as a patch does: null removes a field, an object over an object
 /// merges into it, anything else replaces it.
@@ -94,17 +95,22 @@ pub fn merge_changes(fields: &mut Obj, changes: &Obj) {
 	}
 }
 
-/// The settings record with `section` set to `parsed`, saved.
+/// The settings record with `section` set to `parsed`, saved. The learner's own picture goes once
+/// the saved background no longer names it.
 fn store_section(app: &App, section: &str, parsed: Json) -> Result<Json, String> {
 	// Every other section is written back as read, so no other save may land in between.
 	let _held = app.locks.lock(LockKey::AppFile("settings.json"));
 	let mut next = record_or_new(app.stores.settings.read_settings()?);
+	let old_picture = backdrop_picture(&next["look"]).map(str::to_owned);
 	if let Some(fields) = next.as_obj_mut() {
 		fields.insert(section, parsed);
 	}
 	app.stores.settings.write_settings(&next)?;
 	app.misc.settings_saved.notify_one();
 	app.events.emit(EventKind::RecordChanged, json!({}));
+	if let Some(old) = old_picture.filter(|old| backdrop_picture(&next["look"]) != Some(old)) {
+		app.stores.backgrounds.remove(&old);
+	}
 	Ok(next)
 }
 
@@ -124,7 +130,7 @@ mod tests {
 		let root = scratch_dir("put-section");
 		let app = test_app(&root);
 		let (status, answer) = put_settings_section(&app, "general", &json!({ "teacherName": "Zed" })).unwrap();
-		assert_eq!((status, stringify(&answer).as_str()), (200, r#"{"settings":{"version":3,"general":{"teacherName":"Zed"}}}"#));
+		assert_eq!((status, stringify(&answer).as_str()), (200, r#"{"settings":{"version":4,"general":{"teacherName":"Zed"}}}"#));
 		let (_, answer) = put_settings_section(&app, "graph", &json!({})).unwrap();
 		assert_eq!(answer["settings"]["general"]["teacherName"].as_str(), Some("Zed"));
 		assert!(answer["settings"]["graph"].as_obj().is_some());
@@ -136,12 +142,12 @@ mod tests {
 	fn an_old_heading_weight_stays_until_the_appearance_section_is_saved() {
 		let root = scratch_dir("put-retired-rendering");
 		let app = test_app(&root);
-		let old = r##"{"version":3,"appearance":{"mdRendering":{"headingWeight":800,"boldColor":"#f00"}}}"##;
+		let old = r##"{"version":4,"appearance":{"mdRendering":{"headingWeight":800,"boldColor":"#f00"}}}"##;
 		gs_base::fsx::write_text_atomic(&app.paths.settings_file, old).unwrap();
 		let (_, answer) = put_settings_section(&app, "general", &json!({ "teacherName": "Zed" })).unwrap();
 		assert_eq!(stringify(&answer["settings"]["appearance"]), r##"{"mdRendering":{"headingWeight":800,"boldColor":"#f00"}}"##);
-		let (_, answer) = put_settings_section(&app, "appearance", &json!({ "background": "#123456" })).unwrap();
-		assert_eq!(stringify(&answer["settings"]["appearance"]), r##"{"background":"#123456"}"##);
+		let (_, answer) = put_settings_section(&app, "appearance", &json!({ "fontFamily": "Inter" })).unwrap();
+		assert_eq!(stringify(&answer["settings"]["appearance"]), r#"{"fontFamily":"Inter"}"#);
 	}
 
 	#[test]
@@ -171,7 +177,7 @@ mod tests {
 		let app = test_app(&root);
 		let (status, answer) = put_settings_section(&app, "nope", &json!({})).unwrap();
 		assert_eq!(status, 404);
-		assert_eq!(stringify(&answer), r#"{"error":"unknown settings section \"nope\"","supported":["general","agent","appearance","graph"]}"#);
+		assert_eq!(stringify(&answer), r#"{"error":"unknown settings section \"nope\"","supported":["general","agent","appearance","look","graph"]}"#);
 		let (status, answer) = put_settings_section(&app, "general", &Json::Null).unwrap();
 		assert_eq!(status, 400);
 		assert!(answer["error"].as_str().is_some());
@@ -243,7 +249,7 @@ mod tests {
 	}
 
 	#[test]
-	fn a_patch_needs_an_object_and_only_general_and_agent_can_be_patched() {
+	fn a_patch_needs_an_object_and_only_general_agent_and_look_can_be_patched() {
 		let root = scratch_dir("patch-refused");
 		let app = test_app(&root);
 		for body in [Json::Null, json!([]), json!("x")] {
@@ -254,6 +260,41 @@ mod tests {
 		assert_eq!(status, 404);
 		assert_eq!(stringify(&answer), r#"{"error":"settings section \"graph\" cannot be patched"}"#);
 		assert!(app.stores.settings.read_settings().unwrap().is_none());
+	}
+
+	#[test]
+	fn a_look_patch_changes_one_field_and_keeps_the_rest() {
+		let root = scratch_dir("patch-look");
+		let app = test_app(&root);
+		patch_settings_section(&app, "look", &json!({ "backdrop": { "kind": "color", "color": "#10141a" }, "darkLayer": 0.45 })).unwrap();
+		let (status, answer) = patch_settings_section(&app, "look", &json!({ "darkLayer": 0.35 })).unwrap();
+		assert_eq!(status, 200, "{answer:?}");
+		assert_eq!(stringify(&answer["settings"]["look"]), r##"{"backdrop":{"kind":"color","color":"#10141a"},"darkLayer":0.35}"##);
+		// A new kind drops the fields the old one used.
+		let (_, answer) = patch_settings_section(&app, "look", &json!({ "backdrop": { "kind": "fog" } })).unwrap();
+		assert_eq!(stringify(&answer["settings"]["look"]["backdrop"]), r#"{"kind":"fog"}"#);
+		let (status, answer) = patch_settings_section(&app, "look", &json!({ "darkLayer": 0.9 })).unwrap();
+		assert_eq!((status, answer["error"].as_str()), (400, Some("darkLayer must be a number from 0.03 to 0.6")));
+	}
+
+	#[test]
+	fn the_old_picture_goes_only_after_a_save_that_no_longer_names_it() {
+		let root = scratch_dir("patch-look-picture");
+		let app = test_app(&root);
+		let first = app.stores.backgrounds.save(b"first").unwrap();
+		let second = app.stores.backgrounds.save(b"second").unwrap();
+		let picture = |name: &str| json!({ "backdrop": { "kind": "picture", "picture": name } });
+		patch_settings_section(&app, "look", &picture(&first)).unwrap();
+		patch_settings_section(&app, "look", &json!({ "darkLayer": 0.35 })).unwrap();
+		patch_settings_section(&app, "look", &picture(&first)).unwrap();
+		assert!(app.stores.backgrounds.read(&first).unwrap().is_some(), "still named");
+		// A refused patch saves nothing and removes nothing.
+		patch_settings_section(&app, "look", &json!({ "backdrop": { "kind": "picture", "picture": "x.png" } })).unwrap();
+		assert!(app.stores.backgrounds.read(&first).unwrap().is_some());
+		patch_settings_section(&app, "look", &picture(&second)).unwrap();
+		assert!(app.stores.backgrounds.read(&first).unwrap().is_none());
+		patch_settings_section(&app, "look", &json!({ "backdrop": { "kind": "fog" } })).unwrap();
+		assert!(app.stores.backgrounds.read(&second).unwrap().is_none());
 	}
 
 	#[test]

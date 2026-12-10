@@ -43,8 +43,6 @@ pub(crate) struct SpaceDialogState {
 	pub(crate) sig_kind: SignatureKind,
 	pub(crate) sig_input: Entity<InputState>,
 	pub(crate) icon: Option<SharedString>,
-	/// Stored space color number, 1 to 8.
-	pub(crate) color: usize,
 	pub(crate) rules: Vec<String>,
 	pub(crate) rule_input: Entity<InputState>,
 	pub(crate) saved_rules: HashMap<String, String>,
@@ -116,7 +114,6 @@ impl SpaceDialogState {
 			sig_kind: SignatureKind::Math,
 			sig_input,
 			icon: None,
-			color: 1,
 			rules: Vec::new(),
 			rule_input,
 			saved_rules: HashMap::new(),
@@ -146,7 +143,6 @@ impl SpaceDialogState {
 					description: String::new(),
 					signature: None,
 					icon: None,
-					color: (space.color_index + 1).clamp(1, 8),
 					rules: Vec::new(),
 				};
 				self.apply_seed(fields, HashMap::new(), window, cx);
@@ -208,7 +204,6 @@ impl SpaceDialogState {
 			});
 		}
 		self.icon = fields.icon.clone().map(SharedString::from);
-		self.color = fields.color.clamp(1, 8);
 		self.rules = fields.rules.clone();
 		self.seeded = Some(fields);
 		cx.notify();
@@ -219,7 +214,7 @@ impl SpaceDialogState {
 		let description = self.desc_input.read(cx).value().to_string();
 		let sig_val = self.sig_input.read(cx).value().to_string();
 		let signature = (!sig_val.trim().is_empty()).then_some(SpaceSignatureDraft { kind: self.sig_kind, value: sig_val });
-		SpaceFields { name, description, signature, icon: self.icon.as_ref().map(ToString::to_string), color: self.color, rules: self.rules.clone() }
+		SpaceFields { name, description, signature, icon: self.icon.as_ref().map(ToString::to_string), rules: self.rules.clone() }
 	}
 
 	pub(crate) fn has_unsaved(&self, cx: &App) -> bool {
@@ -267,15 +262,6 @@ impl SpaceDialogState {
 			return;
 		}
 		self.icon = Some(icon);
-		self.error = None;
-		cx.notify();
-	}
-
-	pub(crate) fn set_color(&mut self, color: usize, cx: &mut Context<Self>) {
-		if self.saving {
-			return;
-		}
-		self.color = color.clamp(1, 8);
 		self.error = None;
 		cx.notify();
 	}
@@ -409,7 +395,7 @@ impl SpaceDialogState {
 		};
 		self.saving = true;
 		self.error = None;
-		let (id_str, space_name, color_idx) = (space_id.to_string(), SharedString::from(fields.name.trim().to_owned()), fields.color.saturating_sub(1));
+		let (id_str, space_name, color_idx) = (space_id.to_string(), SharedString::from(fields.name.trim().to_owned()), self.fallback.as_ref().map_or(0, |space| space.color_index));
 		let win = window.window_handle();
 		self._save = bridge::read(
 			cx,

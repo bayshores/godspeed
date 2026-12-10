@@ -40,6 +40,7 @@ gs-base = { workspace = true, features = ["lock-order-check"] }
 gs-pdf = { workspace = true, features = ["test-support"] }
 gs-runtime = { workspace = true, features = ["fake"] }
 gs-services = { workspace = true, features = ["stand-in"] }
+image.workspace = true
 
 [lints]
 workspace = true

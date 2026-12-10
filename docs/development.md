@@ -179,7 +179,7 @@ Everything under `data/` is plain JSON or JSONL, never tracked by git. Read thes
 | `jobs/` | One file per background job. |
 | `prompts/` | System prompts the learner edited. |
 | `models/` | The downloaded speech model. |
-| `settings.json` | The settings record. |
+| `settings.json` | The settings record. Version 4 added `look` (the window's background, dark layer and tint) and read it once from `appearance.background`, which stays as stored for an older app until the next save of Appearance. |
 | `search-key` | Optional Tavily key (mode 0600). |
 | `agent-notes.json` | Notes agents saved with `remember`. |
 | `agent-rules.json` | Which teaching rules an agent saved. |
@@ -193,8 +193,8 @@ Everything under `data/` is plain JSON or JSONL, never tracked by git. Read thes
 | Record | Current version | Where |
 |---|---|---|
 | Chat | 3 | `CURRENT_CHAT_VERSION`, `crates/core/src/contracts/chat.rs` |
-| Space | 12 | `CURRENT_SPACE_VERSION`, `crates/core/src/contracts/space.rs` |
-| Settings | 3 | `CURRENT_SETTINGS_VERSION`, `crates/core/src/records/settings.rs` |
+| Space | 13 | `CURRENT_SPACE_VERSION`, `crates/core/src/contracts/space.rs` |
+| Settings | 4 | `CURRENT_SETTINGS_VERSION`, `crates/core/src/records/settings.rs` |
 | Graph family (`graph/format.json`) | 1 | `CURRENT_GRAPH_FORMAT_VERSION`, `crates/core/src/contracts/graph.rs` |
 
 - Every write stamps the current version. A chat with no version reads as version 1.

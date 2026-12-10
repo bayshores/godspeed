@@ -1,0 +1,274 @@
+//! Settings, Appearance: the window's background and its dark layer. A tap saves one field of
+//! `look`; while the dark layer's slider or a color strip is dragged the window follows and
+//! nothing is saved until it is let go.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::{Context, SharedString, Task, Window};
+use gs_core::contracts::oklch::{Oklch, oklch_of, rgb_of};
+use gs_core::contracts::space::SPACE_VIVID;
+use gs_core::records::settings_look::BACKGROUND_MAX_LIGHTNESS;
+use gs_json::{Json, json};
+
+use super::SettingsPage;
+use crate::bridge::{self, SaveLine, SaveWork};
+use crate::kit::files_in::{PickOptions, pick_paths};
+use crate::records::Read;
+use crate::records::settings_page::{AppearanceSettingsRecord, Background, BackgroundKind, choose_background_picture_now, patch_look_now, read_settings_snapshot};
+
+/// What Appearance shows of the background beyond the saved record.
+pub(crate) struct LookState {
+	/// The dark layer while its slider is dragged.
+	pub(crate) dark_draft: Option<f32>,
+	/// The plain color while a strip is dragged.
+	pub(crate) plain_draft: Option<Oklch>,
+	/// Why the last picture chosen was not used: the services' sentence.
+	pub(crate) picture_error: Option<SharedString>,
+	/// A picture is being softened and saved.
+	pub(crate) choosing: bool,
+	jobs: SaveLine<LookJob>,
+	/// A save was refused, so the saved look is read back once no pick waits.
+	read_back: bool,
+	_choose: Task<()>,
+}
+
+/// A job on the look's line: one field to save, or a read of the saved look to show. Both run on
+/// one line, so a read never races a newer pick.
+#[derive(Clone)]
+enum LookJob {
+	Save(Arc<gs_services::App>, Json),
+	ReadBack(Arc<gs_services::App>),
+}
+
+const LOOK_JOBS: SaveWork<SettingsPage, LookJob, Option<AppearanceSettingsRecord>> = SaveWork {
+	label: "save-look",
+	line: |page| &mut page.look.jobs,
+	save: |job| match job {
+		LookJob::Save(app, patch) => patch_look_now(app, patch).map(|()| None),
+		LookJob::ReadBack(app) => read_settings_snapshot(app).map(|snap| Some(snap.appearance)),
+	},
+	// One waiting save of the look holds every field picked since, each at its newest value.
+	fold: |waiting, job| match (waiting, job) {
+		(LookJob::Save(_, fields), LookJob::Save(_, patch)) => {
+			if let (Some(fields), Some(newer)) = (fields.as_obj_mut(), patch.as_obj()) {
+				for (key, value) in newer {
+					fields.insert(key.clone(), value.clone());
+				}
+			}
+			None
+		}
+		(LookJob::ReadBack(_), LookJob::ReadBack(_)) => None,
+		(_, job) => Some(job),
+	},
+	saved: |page, _, answer, more, cx| match answer {
+		// A pick waits, and shows what it will save: the read-back goes after it.
+		Some(_) if more => {}
+		Some(saved) => {
+			page.look.read_back = false;
+			if let Read::Ready(snap) = &mut page.record {
+				snap.appearance = saved.clone();
+			}
+			let _ = page.frame.update(cx, |frame, cx| frame.apply_appearance(saved, cx));
+			cx.notify();
+		}
+		None => page.read_back_when_settled(more, cx),
+	},
+	failed: |page, job, why, more, cx| {
+		match job {
+			LookJob::Save(..) => {
+				eprintln!("[settings] couldn't save the background: {why}");
+				page.error = Some(why.into());
+				page.look.read_back = true;
+				page.read_back_when_settled(more, cx);
+			}
+			// The refusal stays shown; reading again would fail the same way.
+			LookJob::ReadBack(_) => {
+				eprintln!("[settings] couldn't read the saved background: {why}");
+				page.look.read_back = false;
+			}
+		}
+		cx.notify();
+	},
+};
+
+impl Default for LookState {
+	fn default() -> Self {
+		Self { dark_draft: None, plain_draft: None, picture_error: None, choosing: false, jobs: SaveLine::default(), read_back: false, _choose: Task::ready(()) }
+	}
+}
+
+/// The color a plain background starts from: the first space color's hue and strength (Blue, the
+/// window's color outside a space), as dark as a plain background is held.
+fn plain_start() -> u32 {
+	rgb_of(Oklch { lightness: BACKGROUND_MAX_LIGHTNESS, ..oklch_of(SPACE_VIVID[0]) })
+}
+
+
+/// The `look` patch for the dark layer at the stop `stop`, a whole percent.
+fn dark_layer_patch(stop: usize) -> Json {
+	json!({ "darkLayer": stop as f64 / 100. })
+}
+
+impl SettingsPage {
+	fn appearance_now(&self) -> AppearanceSettingsRecord {
+		self.record.ready().map(|snap| snap.appearance.clone()).unwrap_or_default()
+	}
+
+	/// A tap on a Background tile. Your picture opens the file chooser; the others save at once.
+	pub(crate) fn pick_background(&mut self, kind: BackgroundKind, window: &mut Window, cx: &mut Context<Self>) {
+		let now = self.appearance_now();
+		if now.background.kind() == kind {
+			return;
+		}
+		let background = match kind {
+			BackgroundKind::Fog => Background::Fog,
+			BackgroundKind::SeeThrough => Background::SeeThrough,
+			BackgroundKind::Color => Background::Color(plain_start()),
+			BackgroundKind::Picture => return self.choose_picture(window, cx),
+		};
+		self.save_background(background, cx);
+	}
+
+	/// Opens the file chooser; the chosen picture is softened and saved by the services.
+	pub(crate) fn choose_picture(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+		if self.look.choosing {
+			return;
+		}
+		let page = cx.entity().downgrade();
+		self._picker = pick_paths(
+			PickOptions { files: true, directories: false, multiple: false, prompt: Some("Use as background".into()) },
+			Rc::new(move |paths, cx| {
+				if let Some(path) = paths.into_iter().next() {
+					let _ = page.update(cx, |page, cx| page.use_picture(path, cx));
+				}
+			}),
+			cx,
+		);
+	}
+
+	fn use_picture(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+		let Some(app) = self.app.clone() else { return };
+		self.look.choosing = true;
+		self.look.picture_error = None;
+		cx.notify();
+		let reread = app.clone();
+		self.look._choose = bridge::run(
+			cx,
+			"choose-background-picture",
+			async move {
+				choose_background_picture_now(&app, path).await?;
+				read_settings_snapshot(&reread)
+			},
+			|page, result, cx| {
+				page.look.choosing = false;
+				match result.and_then(|chosen| chosen) {
+					Ok(snap) => {
+						let appearance = snap.appearance.clone();
+						page.record = Read::Ready(snap);
+						let _ = page.frame.update(cx, |frame, cx| {
+							frame.read_picture_again();
+							frame.apply_appearance(appearance, cx);
+						});
+					}
+					Err(why) => {
+						eprintln!("[settings] the background picture was not used: {why}");
+						page.look.picture_error = Some(why.into());
+					}
+				}
+				cx.notify();
+			},
+		);
+	}
+
+	/// Remove picture: the fog takes its place, and the services remove the file.
+	pub(crate) fn remove_picture(&mut self, cx: &mut Context<Self>) {
+		self.look.picture_error = None;
+		self.save_background(Background::Fog, cx);
+	}
+
+	/// The window follows a plain color strip being dragged.
+	pub(crate) fn slide_plain(&mut self, pick: Oklch, cx: &mut Context<Self>) {
+		self.look.plain_draft = Some(pick);
+		let dark = self.appearance_now().dark_layer;
+		let _ = self.frame.update(cx, |frame, cx| frame.show_background(&Background::Color(rgb_of(pick)), dark, cx));
+		cx.notify();
+	}
+
+	pub(crate) fn pick_plain(&mut self, pick: Oklch, cx: &mut Context<Self>) {
+		self.look.plain_draft = None;
+		self.save_background(Background::Color(rgb_of(pick)), cx);
+	}
+
+	/// The window follows the dark layer's slider while it is dragged.
+	pub(crate) fn slide_dark_layer(&mut self, dark: f32, cx: &mut Context<Self>) {
+		self.look.dark_draft = Some(dark);
+		let background = self.appearance_now().background;
+		let _ = self.frame.update(cx, |frame, cx| frame.show_background(&background, dark, cx));
+		cx.notify();
+	}
+
+	/// Saves the dark layer at the slider's stop `stop`, a whole percent.
+	pub(crate) fn pick_dark_layer(&mut self, stop: usize, cx: &mut Context<Self>) {
+		self.look.dark_draft = None;
+		let mut next = self.appearance_now();
+		next.dark_layer = stop as f32 / 100.;
+		self.save_look(next, dark_layer_patch(stop), cx);
+	}
+
+	fn save_background(&mut self, background: Background, cx: &mut Context<Self>) {
+		let mut next = self.appearance_now();
+		let patch = json!({ "backdrop": background.to_json() });
+		next.background = background;
+		self.save_look(next, patch, cx);
+	}
+
+	/// Shows `next` at once and saves the one field in `patch` after any job still on the line. A
+	/// refused save shows why, and once no pick waits the saved look is read back and shown.
+	fn save_look(&mut self, next: AppearanceSettingsRecord, patch: Json, cx: &mut Context<Self>) {
+		if let Read::Ready(snap) = &mut self.record {
+			snap.appearance = next.clone();
+		}
+		let _ = self.frame.update(cx, |frame, cx| frame.apply_appearance(next, cx));
+		self.error = None;
+		cx.notify();
+		let Some(app) = self.app.clone() else { return };
+		self.look.jobs.push(LookJob::Save(app, patch), LOOK_JOBS, cx);
+	}
+
+	/// Reads the saved look back, to show it, once a refusal is owed one and no pick waits.
+	fn read_back_when_settled(&mut self, more: bool, cx: &mut Context<Self>) {
+		if more || !self.look.read_back {
+			return;
+		}
+		let Some(app) = self.app.clone() else { return };
+		self.look.jobs.push(LookJob::ReadBack(app), LOOK_JOBS, cx);
+	}
+
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::records::settings_page::patch_look_now;
+
+	/// Every stop of the dark layer, the top one too, is saved as the exact percent.
+	#[test]
+	fn every_dark_layer_stop_is_saved_exactly() {
+		let root = std::env::temp_dir().join(format!("gs-dark-layer-{}-{}", std::process::id(), gs_base::clock::now_ms()));
+		let app = gs_services::App::new(gs_base::config::Paths::new(root.join("data"), root.join("home"), root.join("tmp"), root.clone()), None);
+		for stop in [60, 3] {
+			patch_look_now(&app, &dark_layer_patch(stop)).unwrap_or_else(|why| panic!("stop {stop} was refused: {why}"));
+			let saved = app.stores.settings.read_settings().unwrap().expect("saved settings")["look"]["darkLayer"].as_f64();
+			assert_eq!(saved, Some(stop as f64 / 100.), "stop {stop}");
+		}
+		let _ = std::fs::remove_dir_all(&root);
+	}
+
+	#[test]
+	fn a_plain_color_starts_from_blues_hue_held_dark() {
+		let start = oklch_of(plain_start());
+		assert!((start.lightness - BACKGROUND_MAX_LIGHTNESS).abs() < 0.01, "{start:?}");
+		assert!((start.hue - oklch_of(SPACE_VIVID[0]).hue).abs() < 3., "{start:?}");
+	}
+}

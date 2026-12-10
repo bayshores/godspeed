@@ -67,6 +67,7 @@ pub(super) fn space_more_control(
 		}
 	}
 	let (edit_frame, edit_id) = (frame.clone(), space.id.clone());
+	let (color_frame, color_id) = (frame.clone(), space.id.clone());
 	let sync_frame = frame.clone();
 	let (finder_frame, finder_id) = (frame.clone(), space.id.clone());
 	let (del_frame, del_id, del_name) = (frame.clone(), space.id.clone(), space.name.clone());
@@ -78,6 +79,14 @@ pub(super) fn space_more_control(
 			end: None,
 			danger: false,
 			on_pick: Rc::new(move |window, cx| edit_frame.update(cx, |frame, cx| frame.open_edit_space(edit_id.clone(), window, cx))),
+		},
+		MenuItem {
+			id: "space-color".into(),
+			square: None,
+			label: "Color".into(),
+			end: None,
+			danger: false,
+			on_pick: Rc::new(move |window, cx| color_frame.update(cx, |frame, cx| frame.open_space_color(color_id.clone(), window, cx))),
 		},
 		MenuItem {
 			id: "sync-space-files".into(),

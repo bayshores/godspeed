@@ -1,7 +1,8 @@
 //! data/settings.json, the one user settings record.
 //!
 //! Every read sanitizes what is on disk and runs the lazy upgrades (the rename of
-//! general.activeClass to activeSpace in version 3, and the retired prompt switches). Every write
+//! general.activeClass to activeSpace in version 3, the background read into `look` in version 4,
+//! and the retired prompt switches). Every write
 //! sanitizes again, so the file can never hold a value that shifts a knob.
 
 use std::sync::Arc;
@@ -11,6 +12,7 @@ use gs_base::fsx;
 use gs_base::locks::{LockKey, Locks};
 use gs_core::contracts::space::is_space_id;
 use gs_core::records::settings::sanitize_user_settings;
+use gs_core::records::settings_look::backdrop_from_old_background;
 use gs_core::records::settings_resolution::resolve_settings;
 use gs_json::Json;
 
@@ -48,7 +50,8 @@ impl SettingsStore {
 			return Ok(None);
 		};
 		let renamed = upgrade_to_v3(&mut record, &parsed);
-		if self.drop_prompt_switches(&parsed) || renamed {
+		let backdrop = upgrade_to_v4(&mut record, &parsed);
+		if self.drop_prompt_switches(&parsed) || renamed || backdrop {
 			self.write_settings(&record)?;
 		} else if let Some(stamp) = stamp {
 			self.cache.put_stamp((), stamp, Arc::new(record.clone()));
@@ -105,6 +108,25 @@ fn upgrade_to_v3(record: &mut Json, parsed: &Json) -> bool {
 	true
 }
 
+/// v3 to v4: a dark color the learner typed as `appearance.background` becomes the plain-color
+/// `look.backdrop`; every other old background is the fog, which needs no key. The old key stays
+/// as stored. True when the file needs saving.
+fn upgrade_to_v4(record: &mut Json, parsed: &Json) -> bool {
+	if record["version"].as_f64().is_some_and(|v| v >= 4.0) {
+		return false;
+	}
+	let Some(obj) = record.as_obj_mut() else { return false };
+	obj.insert("version", 4);
+	if obj.get("look").is_some_and(|look| look.get("backdrop").is_some()) {
+		return false;
+	}
+	let Some(backdrop) = backdrop_from_old_background(&parsed["appearance"]["background"]) else { return false };
+	let mut look = obj.get("look").and_then(Json::as_obj).cloned().unwrap_or_default();
+	look.insert("backdrop", backdrop);
+	obj.insert("look", look);
+	true
+}
+
 #[cfg(test)]
 mod tests {
 	use gs_json::parse;
@@ -133,11 +155,52 @@ mod tests {
 		let store = SettingsStore::new(&paths, &Locks::new());
 		fsx::write_text_atomic(&paths.settings_file, r#"{"version":2,"general":{"activeClass":"spc_b2"}}"#).unwrap();
 		assert_eq!(store.read_settings().unwrap().unwrap()["general"]["activeSpace"], Json::from("spc_b2"));
-		assert_eq!(std::fs::read_to_string(&paths.settings_file).unwrap(), "{\n\t\"version\": 3,\n\t\"general\": {\n\t\t\"activeSpace\": \"spc_b2\"\n\t}\n}");
+		assert_eq!(std::fs::read_to_string(&paths.settings_file).unwrap(), "{\n\t\"version\": 4,\n\t\"general\": {\n\t\t\"activeSpace\": \"spc_b2\"\n\t}\n}");
 		let plain = r#"{"version":2,"general":{"sounds":true}}"#;
 		fsx::write_text_atomic(&paths.settings_file, plain).unwrap();
-		assert_eq!(store.read_settings().unwrap().unwrap()["version"], Json::from(3));
+		assert_eq!(store.read_settings().unwrap().unwrap()["version"], Json::from(4));
 		assert_eq!(std::fs::read_to_string(&paths.settings_file).unwrap(), plain);
+	}
+
+	#[test]
+	fn a_dark_typed_background_becomes_the_plain_color_and_every_other_one_the_fog() {
+		let upgrade = |raw: &str| {
+			let parsed = parse(raw).unwrap();
+			let mut record = sanitize_user_settings(&parsed).unwrap();
+			let save = upgrade_to_v4(&mut record, &parsed);
+			(save, gs_json::stringify(&record))
+		};
+		assert_eq!(
+			upgrade(r##"{"version":3,"appearance":{"background":"#12203A","fontFamily":"Inter"}}"##),
+			(true, r##"{"version":4,"appearance":{"background":"#12203A","fontFamily":"Inter"},"look":{"backdrop":{"kind":"color","color":"#12203a"}}}"##.to_owned())
+		);
+		for fog in ["null", r##""#1b1b19""##, r##""#000000""##, r##""#0d1320""##, r##""#0e1712""##, r##""#c9c7bd""##, r##""#F4F1EA""##, r##""#7fa0c0""##, "5"] {
+			let raw = format!(r#"{{"version":3,"appearance":{{"background":{fog}}}}}"#);
+			assert_eq!(upgrade(&raw), (false, format!(r#"{{"version":4,"appearance":{{"background":{fog}}}}}"#)), "{fog}");
+		}
+		// A background already chosen, or a file already at 4, is left alone.
+		let chosen = r##"{"version":3,"appearance":{"background":"#12203a"},"look":{"backdrop":{"kind":"fog"},"darkLayer":0.45}}"##;
+		assert_eq!(upgrade(chosen), (false, chosen.replace(r#""version":3"#, r#""version":4"#)));
+		let done = r##"{"version":4,"appearance":{"background":"#12203a"}}"##;
+		assert_eq!(upgrade(done), (false, done.to_owned()));
+		// The other look keys stay beside the new background.
+		assert_eq!(upgrade(r##"{"version":3,"appearance":{"background":"#101010"},"look":{"darkLayer":0.45}}"##).1, r##"{"version":4,"appearance":{"background":"#101010"},"look":{"darkLayer":0.45,"backdrop":{"kind":"color","color":"#101010"}}}"##);
+	}
+
+	#[test]
+	fn a_read_saves_the_plain_color_and_keeps_the_old_key() {
+		let dir = std::env::temp_dir().join(format!("gs-settings-v4-{}", gs_base::ids::uuid()));
+		let paths = Paths::new(dir.clone(), dir.clone(), dir.clone(), dir.clone());
+		let store = SettingsStore::new(&paths, &Locks::new());
+		fsx::write_text_atomic(&paths.settings_file, r##"{"version":3,"appearance":{"background":"#101820"}}"##).unwrap();
+		assert_eq!(store.read_settings().unwrap().unwrap()["look"]["backdrop"]["color"], Json::from("#101820"));
+		assert_eq!(std::fs::read_to_string(&paths.settings_file).unwrap(), "{\n\t\"version\": 4,\n\t\"appearance\": {\n\t\t\"background\": \"#101820\"\n\t},\n\t\"look\": {\n\t\t\"backdrop\": {\n\t\t\t\"kind\": \"color\",\n\t\t\t\"color\": \"#101820\"\n\t\t}\n\t}\n}");
+		// A light pick is the fog: nothing to save.
+		let light = r##"{"version":3,"appearance":{"background":"#c9c7bd"}}"##;
+		fsx::write_text_atomic(&paths.settings_file, light).unwrap();
+		assert!(store.read_settings().unwrap().unwrap().get("look").is_none());
+		assert_eq!(std::fs::read_to_string(&paths.settings_file).unwrap(), light);
+		let _ = std::fs::remove_dir_all(&dir);
 	}
 
 	#[test]

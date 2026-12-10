@@ -17,6 +17,7 @@ pub(crate) mod bar_tile;
 pub(crate) mod cheat_sheet;
 pub(crate) mod chips;
 pub(crate) mod choice;
+pub(crate) mod color_part;
 pub(crate) mod corner_room;
 pub(crate) mod cull;
 pub(crate) mod date;

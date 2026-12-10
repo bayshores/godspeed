@@ -3,10 +3,9 @@
 
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::input::{InputState, Textarea};
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Focusable as _, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::contracts::space::SPACE_ICONS;
@@ -90,7 +89,6 @@ fn dialog_form(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 	let sig_kind = state.sig_kind;
 	let sig_input = state.sig_input.clone();
 	let picked_icon = state.icon.clone();
-	let picked_color = state.color;
 
 	let name_block = v_flex()
 		.w_full()
@@ -124,7 +122,6 @@ fn dialog_form(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 	if matches!(mode, SpaceDialogMode::Edit { .. }) {
 		stack = stack
 			.child(icon_field(dialog_entity, picked_icon.as_deref(), teacher, busy, cx))
-			.child(color_field(dialog_entity, picked_color, busy, cx))
 			.child(signature_field(dialog_entity, sig_kind, &sig_input, window, cx))
 			.child(rules_field(dialog_entity, teacher, window, cx));
 	}
@@ -161,37 +158,6 @@ fn icon_field(dialog_entity: &Entity<SpaceDialogState>, picked: Option<&str>, te
 		.child(Words::new("Icon", Role::Ui, bar.muted).named(PAGE, "icon-label"))
 		.child(h_flex().w_full().flex_wrap().gap(px(8.)).children(buttons))
 		.child(Words::new(format!("{teacher} picks one when it sets up the space. Pick another here any time."), Role::Ui, bar.muted).named(PAGE, "icon-hint").wraps())
-		.into_any_element()
-}
-
-fn color_field(dialog_entity: &Entity<SpaceDialogState>, picked: usize, busy: bool, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let bar = tokens.bar;
-	let swatches = (0..tokens.spaces.len()).map(|idx| {
-		let num = idx + 1;
-		let is_picked = num == picked;
-		let fill = tokens.spaces[idx].fill;
-		let entity = dialog_entity.clone();
-		let swatch = Key::new(ctl(PAGE, &format!("color-{num}")), KeyKind::Tile)
-			.fill(fill)
-			.role(gpui_kit::Role::RadioButton)
-			.aria_label(format!("Color {num}"))
-			.aria_toggled(if is_picked { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False })
-			.corner(tokens.radius.block)
-			.size(px(28.))
-			.p(px(0.))
-			.justify_center()
-			.selected(is_picked)
-			.disabled(busy)
-			.when(is_picked, |el| el.rounded(tokens.radius.block).border_2().border_color(bar.ink).child(Icon::new(IconName::Check).size(px(14.)).text_color(tokens.text.on_space)))
-			.on_click(move |_, _, cx| entity.update(cx, |s, cx| s.set_color(num, cx)));
-		swatch.into_any_element()
-	});
-	v_flex()
-		.w_full()
-		.gap(px(6.))
-		.child(Words::new("Color", Role::Ui, bar.muted).named(PAGE, "color-label"))
-		.child(h_flex().w_full().gap(px(8.)).children(swatches))
 		.into_any_element()
 }
 

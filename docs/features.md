@@ -29,7 +29,7 @@ To add a row:
 | Days left to a space's nearest deadline, on its tab ("today", "tomorrow", "3 days") | Top bar | `ctl:nav:space-<id>` | `hover_contrast.rs` | learner |  |
 | Open a space whose tab folded for lack of room ("N more", a row per folded space with its days left) | Top bar | `ctl:nav:more-spaces` | `screens_tab_row.rs` | learner |  |
 | Edit a space's name and description | Space tab menu | `ctl:menu:edit-space` | `screens_space_dialogs.rs` | learner | `update_space` |
-| A space's signature, icon and color | Edit space | `ctl:space-dialog:icon-<id>` | `screens_space_dialogs.rs` | learner |  |
+| A space's signature and icon | Edit space | `ctl:space-dialog:icon-<id>` | `screens_space_dialogs.rs` | learner |  |
 | Rules for one space | Edit space; Settings, Teaching | `ctl:settings-teaching:area-space-rules` | `screens_settings_agent.rs` | learner |  |
 | Close a space | Edit space | `ctl:space-dialog:close-space` | `screens_space_dialogs.rs` | learner | `update_space` |
 | Reopen a closed space | Top bar, plus list | `ctl:menu:reopen-<id>` | `screens_space_dialogs.rs` | learner | `update_space` |
@@ -128,6 +128,9 @@ To add a row:
 | Updates | Settings, General | `ctl:settings:update-check` | `screens_settings.rs` | learner |  |
 | Release notes | Settings, General | `ctl:settings:release-notes` | `screens_settings.rs` | learner |  |
 | Report a bug | Settings, General, Mac Help menu | `ctl:settings:report-bug` | `screens_settings.rs` | learner |  |
+| Background: Fog, See-through (Mac only), Your picture or Plain color, under a dark layer from 3 to 60% | Settings, Appearance | `ctl:settings:bg-fog` | `screens_appearance.rs` | learner |  |
+| Your picture as the background, chosen, changed or removed | Settings, Appearance | `ctl:settings:bg-picture` | `screens_appearance.rs` | learner |  |
+| A space's own color: any hue and strength, or one of the eight. With a free color, the space's small details (menu squares, meters, check boxes) use the nearest of the eight. | Space tab menu, Color | `ctl:menu:space-color` | `screens_appearance.rs` | learner |  |
 | Reading font | Settings, Appearance | `ctl:settings:font-trigger` | `screens_settings.rs` | learner |  |
 | Text size | Settings, Appearance | `reg:settings:text-size-slider` | `screens_settings.rs` | learner |  |
 | App icon | Settings, Appearance | `reg:settings:group-app-icon` | `screens_settings.rs` | learner |  |

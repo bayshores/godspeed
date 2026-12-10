@@ -1,8 +1,8 @@
 //! Shared discrete slider (`14×14 px` square thumb on an edge-to-edge `2 px` track, optional
-//! `4×4 px` flush-aligned stop ticks). Used by Settings -> Appearance (Text size) and the
-//! Model+Effort popover (Effort). Clicks and arrow keys glide smoothly via `motion::to`, hover and
-//! press respond in `moves.hover` / `moves.press`, and drags track the pointer live before settling
-//! onto the nearest discrete stop on release.
+//! `4×4 px` flush-aligned stop ticks). Used by Settings -> Appearance (Text size, Dark layer) and
+//! the Model+Effort popover (Effort). Clicks and arrow keys glide smoothly via `motion::to`, hover
+//! and press respond in `moves.hover` / `moves.press`, and drags track the pointer live before
+//! settling onto the nearest discrete stop on release.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -30,6 +30,25 @@ const DRAG_THRESHOLD: f32 = 3.;
 /// Callback when the learner picks a discrete stop index (`0..count`).
 pub(crate) type OnStop = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
+/// Which stops show a tick.
+#[derive(Clone, Copy)]
+pub(crate) enum Ticks {
+	None,
+	Every,
+	/// Only these stops, as marks for good values on a long slider.
+	At(&'static [usize]),
+}
+
+impl Ticks {
+	fn shows(self, stop: usize) -> bool {
+		match self {
+			Ticks::None => false,
+			Ticks::Every => true,
+			Ticks::At(stops) => stops.contains(&stop),
+		}
+	}
+}
+
 /// Parameters for one discrete slider.
 pub(crate) struct DiscreteSliderSpec {
 	/// Unique key for drag state, bounds measurement, and glide transition.
@@ -47,7 +66,7 @@ pub(crate) struct DiscreteSliderSpec {
 	pub(crate) active_idx: usize,
 	pub(crate) filled: Hsla,
 	pub(crate) empty: Hsla,
-	pub(crate) show_ticks: bool,
+	pub(crate) ticks: Ticks,
 	/// Whether the slider takes Tab focus and handles Left/Right/Up/Down/Home/End directly
 	/// (`true` on Settings, `false` inside a keyboard-managed popover where the popover owns keys).
 	pub(crate) focusable: bool,
@@ -55,6 +74,9 @@ pub(crate) struct DiscreteSliderSpec {
 	/// thumb at rest immediately without sliding from a previous open.
 	pub(crate) reset_gen: u64,
 	pub(crate) on_pick: OnStop,
+	/// The stop under the pointer while the thumb is dragged, when the drag is only shown and the
+	/// stop it is let go at is picked. None picks each stop the drag passes.
+	pub(crate) on_slide: Option<OnStop>,
 }
 
 /// Maps a local pointer x position along a slider track of width `track_w` to a normalized
@@ -119,7 +141,7 @@ impl SliderDrag {
 struct TrackDraw {
 	ratio: f32,
 	count: usize,
-	show_ticks: bool,
+	ticks: Ticks,
 	filled: Hsla,
 	empty: Hsla,
 	thumb_tone: Hsla,
@@ -148,11 +170,11 @@ fn track_canvas(draw: TrackDraw, bounds_cell: Rc<Cell<Bounds<Pixels>>>) -> AnyEl
 			if right_w > 0. {
 				window.paint_quad(fill(Bounds::new(bounds.origin + point(px(thumb_cx), px(track_y)), size(px(right_w), px(TRACK_HEIGHT))), draw.empty));
 			}
-			if draw.show_ticks && draw.count > 1 {
+			if !matches!(draw.ticks, Ticks::None) && draw.count > 1 {
 				let tick_half = TICK_SIZE * 0.5;
 				let tick_span = (w - TICK_SIZE).max(0.);
 				let tick_y = (h - TICK_SIZE) * 0.5;
-				for idx in 0..draw.count {
+				for idx in (0..draw.count).filter(|idx| draw.ticks.shows(*idx)) {
 					let stop_cx = tick_half + tick_span * thumb_ratio(idx, draw.count);
 					let base = if stop_cx <= thumb_cx + 0.5 { draw.filled } else { draw.empty };
 					let color = match draw.hovered_tick {
@@ -229,15 +251,20 @@ struct DragHost {
 	drag: Entity<SliderDrag>,
 	bounds: Rc<Cell<Bounds<Pixels>>>,
 	on_pick: OnStop,
+	on_slide: Option<OnStop>,
 	count: usize,
 	saved_idx: usize,
 	parent: EntityId,
 }
 
 fn wire_drag(track: Stateful<Div>, host: DragHost) -> Stateful<Div> {
-	let DragHost { drag, bounds, on_pick, count, saved_idx, parent } = host;
-	let (d_hover, d_down, b_down, p_down) = (drag.clone(), drag.clone(), bounds.clone(), on_pick.clone());
-	let (d_move, b_move, p_move) = (drag.clone(), bounds.clone(), on_pick.clone());
+	let DragHost { drag, bounds, on_pick, on_slide, count, saved_idx, parent } = host;
+	// With `on_slide`, a press and a drag only show the stop, and letting go picks it.
+	let sliding = on_slide.is_some();
+	let shown = on_slide.unwrap_or_else(|| on_pick.clone());
+	let (d_hover, d_down, b_down, p_down) = (drag.clone(), drag.clone(), bounds.clone(), shown.clone());
+	// A drag whose release was lost picks the stop it shows, as letting go would.
+	let (d_move, b_move, p_move, p_lost) = (drag.clone(), bounds.clone(), shown, sliding.then(|| on_pick.clone()));
 	let (d_up, b_up, p_up) = (drag.clone(), bounds, on_pick.clone());
 	let stop_at = move |b: Bounds<Pixels>, x: Pixels| {
 		let w = f32::from(b.size.width);
@@ -277,6 +304,9 @@ fn wire_drag(track: Stateful<Div>, host: DragHost) -> Stateful<Div> {
 					d.cleared_drag();
 					d.emitted_on_down = None;
 				});
+				if let (Some(pick), Some(idx)) = (&p_lost, cur.draft_idx) {
+					pick(idx, window, cx);
+				}
 				cx.notify(parent);
 				return;
 			}
@@ -302,7 +332,7 @@ fn wire_drag(track: Stateful<Div>, host: DragHost) -> Stateful<Div> {
 				d.cleared_drag();
 				d.emitted_on_down = Some(idx);
 			});
-			if cur.draft_idx != Some(idx) {
+			if sliding || cur.draft_idx != Some(idx) {
 				p_up(idx, window, cx);
 			}
 			cx.notify(parent);
@@ -317,7 +347,7 @@ fn wire_drag(track: Stateful<Div>, host: DragHost) -> Stateful<Div> {
 				d.emitted_on_down = None;
 			});
 			if let Some(idx) = cur.draft_idx
-				&& idx != saved_idx
+				&& (sliding || idx != saved_idx)
 			{
 				on_pick(idx, window, cx);
 			}
@@ -355,7 +385,7 @@ pub(crate) fn discrete_slider(spec: DiscreteSliderSpec, window: &mut Window, cx:
 	let draw = TrackDraw {
 		ratio: drawn_ratio,
 		count,
-		show_ticks: spec.show_ticks,
+		ticks: spec.ticks,
 		filled: spec.filled,
 		empty: spec.empty,
 		thumb_tone: active_thumb_tone(spec.filled, hover_t),
@@ -407,7 +437,7 @@ pub(crate) fn discrete_slider(spec: DiscreteSliderSpec, window: &mut Window, cx:
 		slider_ctl.into_any_element()
 	};
 	let track = div().id(reg(&spec.region)).relative().w_full().h(px(28.)).cursor_pointer();
-	wire_drag(track, DragHost { drag, bounds: bounds_cell, on_pick: spec.on_pick, count, saved_idx, parent })
+	wire_drag(track, DragHost { drag, bounds: bounds_cell, on_pick: spec.on_pick, on_slide: spec.on_slide, count, saved_idx, parent })
 		.child(slider_el)
 		.test_support()
 		.into_any_element()

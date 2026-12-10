@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::SharedString;
-use gs_core::contracts::space::{SIGNATURE_MAX, clean_signature, is_space_color, is_space_icon};
+use gs_core::contracts::space::{SIGNATURE_MAX, clean_signature, is_space_icon};
 use gs_core::records::teaching_areas::{RULE_MAX_CHARS, RULES_MAX, clean_line};
 use gs_core::spaces::work_weight::WeightTier;
 use gs_json::{Json, Obj, json};
@@ -92,8 +92,6 @@ pub(crate) struct SpaceFields {
 	pub(crate) description: String,
 	pub(crate) signature: Option<SpaceSignatureDraft>,
 	pub(crate) icon: Option<String>,
-	/// Stored space color number, 1 to 8.
-	pub(crate) color: usize,
 	pub(crate) rules: Vec<String>,
 }
 
@@ -111,12 +109,8 @@ impl SpaceFields {
 			Some(SpaceSignatureDraft { kind, value: value.to_owned() })
 		});
 		let icon = is_space_icon(&record["icon"]).then(|| record["icon"].str_or_empty().to_owned());
-		let color = is_space_color(&record["color"])
-			.then(|| record["color"].as_f64())
-			.flatten()
-			.map_or(1, |n| (n as usize).clamp(1, 8));
 		let rules = record["rules"].items().iter().filter_map(|r| r.as_str().map(str::to_owned)).collect();
-		Self { name, description, signature, icon, color, rules }
+		Self { name, description, signature, icon, rules }
 	}
 }
 
@@ -164,9 +158,6 @@ pub(crate) fn changed_fields(seed: &SpaceFields, now: &SpaceFields) -> Obj {
 		&& let Some(icon) = &now.icon
 	{
 		patch.insert("icon", icon.as_str());
-	}
-	if now.color != seed.color {
-		patch.insert("color", now.color as i64);
 	}
 	if now.rules != seed.rules {
 		patch.insert("rules", now.rules.clone());
@@ -309,7 +300,6 @@ mod tests {
 			description: "Undergrad course".to_owned(),
 			signature: Some(SpaceSignatureDraft { kind: SignatureKind::Math, value: "P(A|B)".to_owned() }),
 			icon: Some("sigma".to_owned()),
-			color: 2,
 			rules: vec!["Show steps".to_owned()],
 		}
 	}
@@ -336,12 +326,10 @@ mod tests {
 		let mut edited = seed.clone();
 		edited.name = "Probability II".to_owned();
 		edited.signature = None;
-		edited.color = 5;
 		let patch = changed_fields(&seed, &edited);
-		assert_eq!(patch.len(), 3);
+		assert_eq!(patch.len(), 2);
 		assert_eq!(patch.get("name").and_then(Json::as_str), Some("Probability II"));
 		assert_eq!(patch.get("signature"), Some(&Json::Null));
-		assert_eq!(patch.get("color").and_then(Json::as_f64), Some(5.0));
 		assert!(has_unsaved_edit(&seed, &edited));
 	}
 

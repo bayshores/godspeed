@@ -189,11 +189,11 @@ pub(crate) fn over_words(glass: Glass) -> AnyElement {
 	canvas(
 		|_, _, _| {},
 		move |bounds, _, window, cx| {
-			let tint = crate::look::ActiveLook::look(&*cx).tokens.tint;
+			let drawn = crate::kit::backdrop::drawn(cx);
 			if glass.shadow {
 				paint_shadow_outside(bounds, glass.radius, window);
 			}
-			crate::kit::backdrop::paint(bounds, glass.radius, tint, window);
+			crate::kit::backdrop::paint(bounds, glass.radius, &drawn, window);
 			paint(&glass, bounds, window);
 		},
 	)

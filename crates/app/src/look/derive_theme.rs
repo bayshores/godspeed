@@ -112,14 +112,13 @@ fn reach(color: RgbF, surfaces: &[RgbF], min_contrast: f64) -> RgbF {
 }
 
 /// Lifts or darkens `color` in OKLCH until it reaches `min_contrast` against every surface in
-/// `surfaces`, each judged as seen: laid over the window's page at the fog's lightest point for the
-/// space color `tint`, with `color` itself laid over the first.
-pub(crate) fn ensure_contrast(color: Hsla, surfaces: &[Hsla], min_contrast: f64, tint: Hsla) -> Hsla {
+/// `surfaces`, each judged as seen: laid over the window's opaque `page` at its lightest
+/// (`Tokens::page`), with `color` itself laid over the first.
+pub(crate) fn ensure_contrast(color: Hsla, surfaces: &[Hsla], min_contrast: f64, page: Hsla) -> Hsla {
 	let to_rgb = |c: Hsla| {
 		let rg = c.to_rgb();
 		[f64::from(rg.r), f64::from(rg.g), f64::from(rg.b)]
 	};
-	let page = tint::page(tint);
 	let seen: Vec<Hsla> = surfaces.iter().map(|surface| tint::seen(*surface, page)).collect();
 	let bg: Vec<RgbF> = seen.iter().copied().map(to_rgb).collect();
 	let ink = tint::seen(color, seen.first().copied().unwrap_or(page));
@@ -204,13 +203,13 @@ mod tests {
 	#[test]
 	fn a_see_through_wash_is_judged_over_the_fog_so_its_words_stay_light() {
 		let tokens = quiet::tokens();
-		let ink = ensure_contrast(tokens.status.right, &[tokens.status.right_wash], 5.0, tokens.tint);
+		let ink = ensure_contrast(tokens.status.right, &[tokens.status.right_wash], 5.0, tokens.page());
 		assert!(ink.l > 0.7, "words on a green wash over the fog must stay light, got {ink:?}");
 		let rgb = |c: Hsla| {
 			let c = c.to_rgb();
 			[f64::from(c.r), f64::from(c.g), f64::from(c.b)]
 		};
-		let under = tint::seen(tokens.status.right_wash, tint::page(tokens.tint));
+		let under = tint::seen(tokens.status.right_wash, tokens.page());
 		// Over the fog's lightest point white itself may not reach 5; the words then go as far as white.
 		let best = contrast_ratio([1., 1., 1.], rgb(under)).min(5.0);
 		assert!(contrast_ratio(rgb(ink), rgb(under)) >= best - 0.05);

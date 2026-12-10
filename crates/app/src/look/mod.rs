@@ -6,6 +6,7 @@ pub(crate) mod controls;
 pub(crate) mod derive_theme;
 pub(crate) mod fonts;
 pub(crate) mod glass;
+pub(crate) mod ground;
 pub(crate) mod moves;
 pub(crate) mod quiet;
 mod theme;
@@ -17,13 +18,16 @@ use gpui_kit::{App, Global, Hsla, Rgba, Window};
 use crate::motion::{self, Travel};
 
 use self::derive_theme::{AppearanceSpec, derive_quiet_tokens};
-use self::moves::Moves;
+use self::ground::{Backdrop, Ground};
+use self::moves::{Move, Moves};
 use self::tokens::Tokens;
 
 /// The look's values.
 pub(crate) struct Look {
 	pub(crate) tokens: Tokens,
 	pub(crate) moves: Moves,
+	/// The background the window draws behind its glass (`kit::backdrop`).
+	pub(crate) backdrop: Backdrop,
 }
 
 impl Global for Look {}
@@ -45,7 +49,7 @@ pub(crate) fn start(cx: &mut App) -> Result<(), String> {
 	crate::reading::install_cpp_highlights();
 	let tokens = quiet::tokens();
 	theme::apply(&tokens, cx);
-	cx.set_global(Look { tokens, moves: quiet::moves() });
+	cx.set_global(Look { tokens, moves: quiet::moves(), backdrop: Backdrop::Fog });
 	Ok(())
 }
 
@@ -57,22 +61,43 @@ pub(crate) fn started(cx: &App) -> bool {
 /// Re-derives Quiet's tokens and GPUI Kit's theme for `spec` and refreshes active views.
 pub(crate) fn apply_appearance(spec: &AppearanceSpec, cx: &mut App) {
 	let mut tokens = derive_quiet_tokens(spec);
-	// The tint and the second ink belong to the open space, which a settings change keeps.
-	let (tint, spot) = (cx.look().tokens.tint, cx.look().tokens.active_spot);
+	// The tint and the second ink belong to the open space, and the background is shown apart
+	// (`show_backdrop`), so a change of text size or face keeps them.
+	let (tint, spot, ground, backdrop) = (cx.look().tokens.tint, cx.look().tokens.active_spot, cx.look().tokens.ground, cx.look().backdrop.clone());
+	tokens.ground = ground;
 	tokens.follow_tint(tint);
 	tokens.active_spot = spot;
 	theme::apply(&tokens, cx);
-	cx.set_global(Look { tokens, moves: quiet::moves() });
+	cx.set_global(Look { tokens, moves: quiet::moves(), backdrop });
 }
 
-/// Follows the open page's space: its second ink at once, and the window's tint, which glides to
-/// the space's color in sRGB, straight (a short fade under Reduce Motion). The words and the traces
-/// of color on the glass take the tint as it goes. Home, which has no space, is tinted the first
-/// space's color. Call it once per frame, before the page is drawn.
-pub(crate) fn follow_space(space_color: Option<usize>, window: &mut Window, cx: &mut App) {
-	let spot = cx.look().tokens.spot(space_color);
-	let target = tint::space_color(space_color).to_rgb();
-	let mv = cx.look().moves.tint;
+/// Draws `backdrop` under a dark layer of `dark_layer` from the next frame, and judges the words
+/// and the Kit's pop-ups against it.
+pub(crate) fn show_backdrop(backdrop: Backdrop, dark_layer: f32, cx: &mut App) {
+	let ground = Ground::of(&backdrop, dark_layer);
+	let look = cx.look();
+	if look.tokens.ground == ground && look.backdrop.same(&backdrop) {
+		return;
+	}
+	let look = cx.global_mut::<Look>();
+	look.tokens.ground = ground;
+	look.tokens.follow_tint(look.tokens.tint);
+	look.backdrop = backdrop;
+	let tokens = &cx.look().tokens;
+	let (words, lit, tint, panel) = (tokens.text, tokens.glass.lit.fill, tokens.tint, tokens.panel());
+	theme::follow_tint(words, lit, tint, panel, cx);
+	cx.refresh_windows();
+}
+
+/// Follows the open page's space color `color`: its second ink at once, and the window's tint,
+/// which glides to it in sRGB, straight (a short fade under Reduce Motion), or follows at once while
+/// `at_once` (a color strip being dragged). The words and the traces of color on the glass take the
+/// tint as it goes. Home, which has no space, is tinted the first space's color. Call it once per
+/// frame, before the page is drawn.
+pub(crate) fn follow_space(color: Option<Hsla>, at_once: bool, window: &mut Window, cx: &mut App) {
+	let spot = color.map_or(cx.look().tokens.text.one, |color| tint::mix(gpui_kit::white(), color, quiet::SPOT_SHARE));
+	let target = color.unwrap_or_else(|| tint::space_color(None)).to_rgb();
+	let mv = if at_once { Move::NONE } else { cx.look().moves.tint };
 	let drawn: Hsla = window.with_element_namespace("window-tint", |window| {
 		let [r, g, b] = [("r", target.r), ("g", target.g), ("b", target.b)].map(|(id, value)| motion::to(id, value, mv, Travel::Tone, window, cx));
 		Rgba { r, g, b, a: 1. }.into()
@@ -83,8 +108,9 @@ pub(crate) fn follow_space(space_color: Option<usize>, window: &mut Window, cx: 
 	}
 	if cx.look().tokens.tint != drawn {
 		cx.global_mut::<Look>().tokens.follow_tint(drawn);
-		let (words, lit) = (cx.look().tokens.text, cx.look().tokens.glass.lit.fill);
-		theme::follow_tint(words, lit, drawn, cx);
+		let tokens = &cx.look().tokens;
+		let (words, lit, panel) = (tokens.text, tokens.glass.lit.fill, tokens.panel());
+		theme::follow_tint(words, lit, drawn, panel, cx);
 	}
 }
 

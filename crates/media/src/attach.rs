@@ -9,7 +9,7 @@ use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 use crate::resize::{fit_inside, resize};
 use crate::{jpeg, png};
 
-const JPEG_QUALITY: u8 = 85;
+pub(crate) const JPEG_QUALITY: u8 = 85;
 /// sharp refuses pictures with more pixels than this.
 const MAX_INPUT_PIXELS: u64 = 268_402_689;
 const MAX_DECODE_BYTES: u64 = 3 * 1024 * 1024 * 1024;
@@ -70,14 +70,14 @@ fn too_many_pixels(width: u32, height: u32) -> bool {
 
 /// The EXIF turn, none where the picture has no EXIF. A WebP's EXIF chunk may start with the
 /// JPEG-style `Exif\0\0` marker, which the image crate does not skip.
-fn orientation_of(decoder: &mut impl ImageDecoder) -> Orientation {
+pub(crate) fn orientation_of(decoder: &mut impl ImageDecoder) -> Orientation {
 	let exif = decoder.exif_metadata().ok().flatten().unwrap_or_default();
 	let tiff = exif.strip_prefix(b"Exif\0\0").unwrap_or(&exif);
 	Orientation::from_exif_chunk(tiff).unwrap_or(Orientation::NoTransforms)
 }
 
 /// sharp writes 8 bits per sample, even from a 16-bit picture.
-fn eight_bit(image: DynamicImage) -> DynamicImage {
+pub(crate) fn eight_bit(image: DynamicImage) -> DynamicImage {
 	match image {
 		DynamicImage::ImageLuma16(_) => DynamicImage::ImageLuma8(image.to_luma8()),
 		DynamicImage::ImageLumaA16(_) => DynamicImage::ImageLumaA8(image.to_luma_alpha8()),

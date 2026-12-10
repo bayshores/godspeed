@@ -12,7 +12,7 @@ use super::problem_list::move_lists_to_files;
 use super::space_path::read_path;
 use super::space_deadlines::{id_list, squash, with_files};
 use super::space_work::is_waiting_file;
-use crate::contracts::space::{CURRENT_SPACE_VERSION, clean_signature, compare_deadlines, due_at, is_deadline_kind, is_space_color, is_space_icon};
+use crate::contracts::space::{CURRENT_SPACE_VERSION, clean_signature, clean_space_tint, compare_deadlines, due_at, is_deadline_kind, is_space_color, is_space_icon};
 use crate::study::homework::has_problems;
 use gs_base::text::cmp16;
 use gs_base::time;
@@ -254,6 +254,9 @@ pub fn read_space_record(parsed: &Json, now: i64, fresh_color: impl FnOnce() -> 
 		out.insert("icon", parsed["icon"].clone());
 	}
 	out.insert("color", if is_space_color(&parsed["color"]) { parsed["color"].clone() } else { Json::from(fresh_color()) });
+	if let Some(tint) = clean_space_tint(&parsed["tint"]) {
+		out.insert("tint", tint);
+	}
 	let note = &parsed["note"];
 	if is_str(&note["text"]) && is_str(&note["at"]) {
 		let mut n = Obj::new();
@@ -340,6 +343,7 @@ pub fn summarize(record: &Json, now_ms: i64) -> Json {
 		}
 	}
 	out.insert("color", record["color"].clone());
+	out.insert_present("tint", record.get("tint"));
 	if record["note"].truthy() && !note_passed(record, now_ms) {
 		out.insert("note", record["note"].clone());
 	}
@@ -519,6 +523,17 @@ mod tests {
 			stringify(&summarize(&record, 0)),
 			r#"{"id":"cls_a","name":"n","description":"","createdAt":"c","updatedAt":"u","closed":false,"linkedFolder":"/x","fileCount":3,"lastFoundAt":"2026-10-05T00:00:00.000Z","icon":"cpu","color":2,"filesLeft":0}"#
 		);
+	}
+
+	#[test]
+	fn a_good_free_color_is_carried_and_a_bad_one_dropped() {
+		let read = |tint: Json| read_space_record(&json!({ "id": "spc_a", "name": "n", "createdAt": "c", "updatedAt": "u", "color": 4, "tint": tint }), 0, || 1).unwrap();
+		let record = read(json!({ "hue": 20.04, "chroma": 0.2, "lightness": 0.6 }));
+		assert_eq!(stringify(&record["tint"]), r#"{"hue":20,"chroma":0.2,"lightness":0.6}"#);
+		assert_eq!(stringify(&summarize(&record, 0)["tint"]), r#"{"hue":20,"chroma":0.2,"lightness":0.6}"#);
+		let old = read(json!({ "hue": 20, "chroma": 0.9, "lightness": 0.6 }));
+		assert!(old.get("tint").is_none() && summarize(&old, 0).get("tint").is_none());
+		assert_eq!(old["color"], json!(4));
 	}
 
 	#[test]

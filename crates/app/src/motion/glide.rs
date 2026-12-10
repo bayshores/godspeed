@@ -105,7 +105,7 @@ mod tests {
 
 	#[gpui_kit::test]
 	fn glide_wakes_next_frame_on_expand_and_collapse(cx: &mut TestAppContext) {
-		cx.update(|cx| cx.set_global(Look { tokens: quiet::tokens(), moves: quiet::moves() }));
+		cx.update(|cx| cx.set_global(Look { tokens: quiet::tokens(), moves: quiet::moves(), backdrop: crate::look::ground::Backdrop::Fog }));
 		let (view, cx) = cx.add_window_view(|_, _| ToggleBox { tall: false });
 		// Initial paint measures 34 px.
 		cx.update(|window, cx| {

@@ -1,7 +1,10 @@
-//! The window's own background: the fog picture, the dark layer over it and the open space's tint.
-//! It is painted once behind the whole window, and again inside a part that opens over words, lined
-//! up with the window, so nothing beneath that part shows through it.
+//! The window's own background: the fog, the learner's picture, a plain color or nothing (the Mac
+//! blurs the desktop behind a see-through window), the dark layer over it and, on the fog and
+//! see-through, the open space's tint. It is painted once behind the whole window, and again
+//! inside a part that opens over words, lined up with the window, so nothing beneath that part
+//! shows through it.
 
+use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
 use gpui_kit::prelude::*;
@@ -9,7 +12,7 @@ use gpui_kit::{App, BorderStyle, Bounds, Corners, Hsla, Pixels, RenderImage, Win
 use image::{Frame, RgbaImage};
 
 use crate::look::ActiveLook as _;
-use crate::look::tint::{self, DARK_LAYER};
+use crate::look::ground::Backdrop;
 
 /// The fog, already gray: the tint alone decides the window's color. A soft picture keeps its look
 /// at 1920 pixels wide once dark and tinted, at a small part of the original's size.
@@ -23,18 +26,25 @@ static FOG: LazyLock<Option<Arc<RenderImage>>> = LazyLock::new(|| match decode(F
 	}
 });
 
-/// A gray JPEG as the BGRA picture gpui draws.
+/// A JPEG as the BGRA picture gpui draws.
 fn decode(bytes: &[u8]) -> Result<Arc<RenderImage>, String> {
-	let gray = image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg).map_err(|err| err.to_string())?.into_luma8();
-	let (w, h) = gray.dimensions();
-	let bgra = gray.pixels().flat_map(|p| [p.0[0], p.0[0], p.0[0], 255]).collect();
-	let picture = RgbaImage::from_raw(w, h, bgra).ok_or("the fog's pixels do not fill its size")?;
+	let rgb = image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg).map_err(|err| err.to_string())?.into_rgb8();
+	let (w, h) = rgb.dimensions();
+	let bgra = rgb.pixels().flat_map(|p| [p.0[2], p.0[1], p.0[0], 255]).collect();
+	let picture = RgbaImage::from_raw(w, h, bgra).ok_or("the picture's pixels do not fill its size")?;
 	Ok(Arc::new(RenderImage::new([Frame::new(picture)])))
 }
 
-/// Where the fog lies when it covers `window`: as small as covers it, centered.
-fn cover(window: Bounds<Pixels>, fog: &RenderImage) -> Bounds<Pixels> {
-	let natural = fog.size(0);
+/// The learner's softened picture at `path` (a JPEG the services made), decoded to draw. It reads
+/// a file, so it runs off the window's thread.
+pub(crate) fn load_picture(path: &Path) -> Result<Arc<RenderImage>, String> {
+	let bytes = std::fs::read(path).map_err(|err| format!("could not read {}: {err}", path.display()))?;
+	decode(&bytes).map_err(|err| format!("{} did not decode: {err}", path.display()))
+}
+
+/// Where a picture lies when it covers `window`: as small as covers it, centered.
+fn cover(window: Bounds<Pixels>, picture: &RenderImage) -> Bounds<Pixels> {
+	let natural = picture.size(0);
 	let (w, h) = (natural.width.0 as f32, natural.height.0 as f32);
 	let (room_w, room_h) = (f32::from(window.size.width), f32::from(window.size.height));
 	let scale = (room_w / w).max(room_h / h);
@@ -42,25 +52,53 @@ fn cover(window: Bounds<Pixels>, fog: &RenderImage) -> Bounds<Pixels> {
 	Bounds::new(point(window.origin.x + px((room_w - fit_w) / 2.), window.origin.y + px((room_h - fit_h) / 2.)), size(px(fit_w), px(fit_h)))
 }
 
+/// The window's background as this frame draws it.
+#[derive(Clone)]
+pub(crate) struct Drawn {
+	backdrop: Backdrop,
+	dark_layer: f32,
+	/// The open space's tint, where the background takes it.
+	tint: Option<Hsla>,
+	/// Whether this is the window's own background, which alone lets the desktop show through.
+	/// A part over words draws the fog in its place, so the page never shows through it.
+	window: bool,
+}
+
+/// The background the look holds now.
+pub(crate) fn drawn(cx: &App) -> Drawn {
+	let look = cx.look();
+	Drawn { backdrop: look.backdrop.clone(), dark_layer: look.tokens.ground.dark_layer, tint: look.tokens.ground.tint(look.tokens.tint), window: false }
+}
+
 /// Paints the window's background inside `part` with `radius` corners, lined up with the window.
-pub(crate) fn paint(part: Bounds<Pixels>, radius: Pixels, tint: Hsla, window: &mut Window) {
+pub(crate) fn paint(part: Bounds<Pixels>, radius: Pixels, drawn: &Drawn, window: &mut Window) {
 	let corners = Corners::all(radius);
 	let whole = Bounds::new(point(px(0.), px(0.)), window.viewport_size());
-	if let Some(fog) = FOG.as_ref() {
+	let picture = match &drawn.backdrop {
+		Backdrop::SeeThrough if drawn.window => None,
+		// Contrast on see-through is judged on the fog, so a part over words draws the fog.
+		Backdrop::Fog | Backdrop::SeeThrough => FOG.as_ref(),
+		Backdrop::Picture(picture) => Some(picture),
+		Backdrop::Color(color) => {
+			window.paint_quad(quad(part, corners, *color, px(0.), transparent_black(), BorderStyle::Solid));
+			None
+		}
+	};
+	if let Some(picture) = picture {
 		// A picture that cannot reach the atlas leaves the dark layer and the tint, which still read.
-		if let Err(err) = window.paint_image(part, cover(whole, fog), corners, fog.clone(), 0, false) {
-			eprintln!("[backdrop] the fog could not be drawn: {err}");
+		if let Err(err) = window.paint_image(part, cover(whole, picture), corners, picture.clone(), 0, false) {
+			eprintln!("[backdrop] the background picture could not be drawn: {err}");
 		}
 	}
-	for layer in [gpui_kit::black().opacity(DARK_LAYER), tint::layer(tint)] {
+	for layer in std::iter::once(gpui_kit::black().opacity(drawn.dark_layer)).chain(drawn.tint) {
 		window.paint_quad(quad(part, corners, layer, px(0.), transparent_black(), BorderStyle::Solid));
 	}
 }
 
-/// The background as an element that fills its parent: the whole window's, or a part's own.
+/// The window's own background as an element that fills its parent.
 pub(crate) fn backdrop(radius: Pixels, cx: &App) -> impl IntoElement {
-	let tint = cx.look().tokens.tint;
-	canvas(|_, _, _| {}, move |bounds, _, window, _| paint(bounds, radius, tint, window)).absolute().inset_0()
+	let drawn = Drawn { window: true, ..drawn(cx) };
+	canvas(|_, _, _| {}, move |bounds, _, window, _| paint(bounds, radius, &drawn, window)).absolute().inset_0()
 }
 
 /// How much of the window's background a dialog lays over the page below the top bar: 65%, which
@@ -73,8 +111,8 @@ pub(crate) fn veil(opacity: f32) -> impl IntoElement {
 	canvas(
 		|_, _, _| {},
 		move |bounds, _, window, cx| {
-			let tint = cx.look().tokens.tint;
-			window.with_element_opacity(Some(opacity), |window| paint(bounds, px(0.), tint, window));
+			let drawn = drawn(cx);
+			window.with_element_opacity(Some(opacity), |window| paint(bounds, px(0.), &drawn, window));
 		},
 	)
 	.absolute()

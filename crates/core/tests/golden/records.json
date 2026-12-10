@@ -5,7 +5,7 @@
 			{
 				"input": {},
 				"output": {
-					"version": 3
+					"version": 4
 				}
 			},
 			{
@@ -21,7 +21,7 @@
 					"version": 0
 				},
 				"output": {
-					"version": 3
+					"version": 4
 				}
 			},
 			{
@@ -29,7 +29,7 @@
 					"version": 1.5
 				},
 				"output": {
-					"version": 3
+					"version": 4
 				}
 			},
 			{
@@ -37,7 +37,7 @@
 					"version": "2"
 				},
 				"output": {
-					"version": 3
+					"version": 4
 				}
 			},
 			{
@@ -71,7 +71,7 @@
 					}
 				},
 				"output": {
-					"version": 3,
+					"version": 4,
 					"general": {
 						"activeSpace": "cls_abc-1_2",
 						"onboarded": true,
@@ -91,7 +91,7 @@
 					}
 				},
 				"output": {
-					"version": 3,
+					"version": 4,
 					"general": {
 						"activeSpace": "none"
 					}
@@ -105,7 +105,7 @@
 					"x": 2
 				},
 				"output": {
-					"version": 3,
+					"version": 4,
 					"general": [],
 					"x": 2
 				}
@@ -132,7 +132,7 @@
 				"output": {
 					"2": 2,
 					"10": 1,
-					"version": 3,
+					"version": 4,
 					"future": {
 						"a": [
 							1,
@@ -157,9 +157,9 @@
 					}
 				},
 				"output": {
-					"version": 3,
+					"version": 4,
 					"appearance": {
-						"background": null,
+						"background": "#FFFFFF",
 						"fontFamily": null,
 						"mdRendering": {
 							"headingWeight": 5000.4,
@@ -176,9 +176,9 @@
 					}
 				},
 				"output": {
-					"version": 3,
+					"version": 4,
 					"appearance": {
-						"background": null
+						"background": "#F4F1EA"
 					}
 				}
 			},
@@ -196,7 +196,7 @@
 					}
 				},
 				"output": {
-					"version": 3,
+					"version": 4,
 					"appearance": {
 						"background": "#123",
 						"fontFamily": "Inter",
@@ -218,9 +218,9 @@
 					}
 				},
 				"output": {
-					"version": 3,
+					"version": 4,
 					"appearance": {
-						"background": null,
+						"background": 5,
 						"fontFamily": null,
 						"mdRendering": []
 					}
@@ -235,7 +235,7 @@
 					}
 				},
 				"output": {
-					"version": 3,
+					"version": 4,
 					"appearance": {
 						"mdRendering": {
 							"headingWeight": 49.4
@@ -251,7 +251,7 @@
 					}
 				},
 				"output": {
-					"version": 3,
+					"version": 4,
 					"graph": {
 						"extractionChunkTokens": 10
 					}
@@ -265,7 +265,7 @@
 					}
 				},
 				"output": {
-					"version": 3,
+					"version": 4,
 					"graph": {
 						"enabled": true,
 						"extractionChunkTokens": 4096.9
@@ -279,7 +279,7 @@
 					}
 				},
 				"output": {
-					"version": 3,
+					"version": 4,
 					"graph": {
 						"extractionChunkTokens": -1
 					}
@@ -292,7 +292,7 @@
 					}
 				},
 				"output": {
-					"version": 3,
+					"version": 4,
 					"compaction": {
 						"thresholdTokens": -5
 					}
@@ -305,7 +305,7 @@
 					}
 				},
 				"output": {
-					"version": 3,
+					"version": 4,
 					"compaction": {
 						"thresholdTokens": 150000
 					}
@@ -318,7 +318,7 @@
 					}
 				},
 				"output": {
-					"version": 3,
+					"version": 4,
 					"compaction": {
 						"thresholdTokens": 31999.5
 					}
@@ -348,7 +348,7 @@
 					}
 				},
 				"output": {
-					"version": 3,
+					"version": 4,
 					"agent": {
 						"tools": {
 							"a": true,
@@ -375,7 +375,7 @@
 					}
 				},
 				"output": {
-					"version": 3,
+					"version": 4,
 					"agent": {
 						"graphTools": {}
 					}
@@ -390,7 +390,7 @@
 					}
 				},
 				"output": {
-					"version": 3,
+					"version": 4,
 					"agent": {
 						"graphTools": {
 							"enabled": false
@@ -405,7 +405,7 @@
 					}
 				},
 				"output": {
-					"version": 3,
+					"version": 4,
 					"agent": {}
 				}
 			},
@@ -419,7 +419,7 @@
 					}
 				},
 				"output": {
-					"version": 3,
+					"version": 4,
 					"agent": {}
 				}
 			},
@@ -433,7 +433,7 @@
 					}
 				},
 				"output": {
-					"version": 3,
+					"version": 4,
 					"agent": {}
 				}
 			},
@@ -451,7 +451,7 @@
 					"y": 2
 				},
 				"output": {
-					"version": 3,
+					"version": 4,
 					"agent": {
 						"tools": {
 							"a": false
@@ -483,8 +483,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -514,8 +519,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -554,8 +564,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -589,8 +604,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -631,8 +651,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": "#000",
 						"fontFamily": "Inter"
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -670,8 +695,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": false,
@@ -723,8 +753,13 @@
 						}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -758,8 +793,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -793,8 +833,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -829,8 +874,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -862,8 +912,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -895,8 +950,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -928,8 +988,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -961,8 +1026,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1001,8 +1071,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1040,8 +1115,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1077,8 +1157,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1113,8 +1198,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1161,8 +1251,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1203,8 +1298,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1238,8 +1338,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1280,8 +1385,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": "#123",
 						"fontFamily": "Inter"
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1318,8 +1428,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1355,8 +1470,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1391,8 +1511,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1427,8 +1552,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1462,8 +1592,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1497,8 +1632,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1532,8 +1672,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1567,8 +1712,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1626,8 +1776,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1667,8 +1822,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1706,8 +1866,13 @@
 						}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1741,8 +1906,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1779,8 +1949,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1817,8 +1992,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1861,8 +2041,13 @@
 						"graphTools": {}
 					},
 					"appearance": {
-						"background": null,
 						"fontFamily": null
+					},
+					"look": {
+						"backdrop": {
+							"kind": "fog"
+						},
+						"darkLayer": 0.3
 					},
 					"graph": {
 						"enabled": true,
@@ -1877,7 +2062,7 @@
 		]
 	},
 	{
-		"name": "teacher names and colors",
+		"name": "teacher names",
 		"output": {
 			"names": [
 				{
@@ -1919,44 +2104,6 @@
 				{
 					"input": "ab😀cdab😀cdab😀cdab😀cdab😀cdab😀cdab😀cdab😀cdab😀cdab😀cdab😀cdab😀cd",
 					"output": "ab😀cdab😀cdab😀cdab😀cdab😀cdab😀cdab😀cdab😀cd"
-				}
-			],
-			"colors": [
-				{
-					"input": "#abc",
-					"output": true
-				},
-				{
-					"input": "#A1b2C3",
-					"output": true
-				},
-				{
-					"input": "#abcd",
-					"output": false
-				},
-				{
-					"input": "abc",
-					"output": false
-				},
-				{
-					"input": "#abcdeg",
-					"output": false
-				},
-				{
-					"input": "",
-					"output": false
-				},
-				{
-					"input": "#ABCDEF",
-					"output": true
-				},
-				{
-					"input": "# abc",
-					"output": false
-				},
-				{
-					"input": "#abc\n",
-					"output": false
 				}
 			]
 		}
