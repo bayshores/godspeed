@@ -486,7 +486,7 @@ fn agents(prompts: &PromptOverrides) -> Json {
 	let rules = || Some("The learner's rules:\n- Use Python.".to_owned());
 	let off = || json!({ "research": false, "pdf": false });
 	let teacher = || TeacherToolContext { plan: w.plan("lesson"), jobs: w.jobs("lesson"), side: w.side() };
-	let chat = ChatToolContext { teacher: teacher(), graph_nodes: Some(nodes_of(Vec::new())), check_marks: marks_kept(), pages: no_pages(), problems: None, workspace_tools: Vec::new(), lookup_file: None };
+	let chat = ChatToolContext { teacher: teacher(), graph_nodes: Some(nodes_of(Vec::new())), check_marks: marks_kept(), pages: no_pages(), problems: None, workspace_tools: Vec::new(), lookup_file: None, folder_file: None };
 	let deadline = Deadline::new(Vec::new());
 	let explicit: Vec<Arc<dyn Tool>> = bare_question_tools().into_iter().map(FnTool::into_arc).collect();
 	json!({
@@ -532,7 +532,7 @@ async fn run_cases(data: &Path) -> Vec<(&'static str, Json)> {
 	let mut prober_full = w.prober("lesson");
 	prober_full.side = LessonSide { visual: None, ..w.side() };
 	let teacher_full = TeacherToolContext { side: w.side(), ..w.teacher("lesson") };
-	let chat_ctx = ChatToolContext { teacher: teacher_full.clone(), graph_nodes: Some(nodes_of(vec![json!({ "id": "n_a", "name": "Alpha" })])), check_marks: marks_kept(), pages: no_pages(), problems: None, workspace_tools: Vec::new(), lookup_file: None };
+	let chat_ctx = ChatToolContext { teacher: teacher_full.clone(), graph_nodes: Some(nodes_of(vec![json!({ "id": "n_a", "name": "Alpha" })])), check_marks: marks_kept(), pages: no_pages(), problems: None, workspace_tools: Vec::new(), lookup_file: None, folder_file: None };
 	let chat_files = ChatToolContext { problems: Some(Arc::new(FirstFile(Deadline::new(Vec::new())))), ..chat_ctx.clone() };
 	let practice_full = PracticeToolContext { graph_nodes: Some(nodes_of(Vec::new())), jobs: Some(w.jobs("lesson")), side: w.side(), ..w.practice("lesson") };
 	let homework_full = HomeworkToolContext { jobs: Some(w.jobs("lesson")), side: w.side(), ..w.homework("lesson", Deadline::new(Vec::new())) };
@@ -776,7 +776,7 @@ async fn practice_and_homework_cases() -> Vec<(&'static str, Json)> {
 	.collect();
 	let out = script(&reg, vec![("problem", with(&problem_args(), vec![("target", json!(["unknown"]))])), ("problem", with(&problem_args(), vec![("target", json!(["n_a"]))]))]).await;
 	case("practice: targets", json!({ "prepared": prepared, "out": out }));
-	let chat_ctx = ChatToolContext { teacher: w.teacher("lesson"), graph_nodes: Some(nodes_of(Vec::new())), check_marks: marks_kept(), pages: no_pages(), problems: None, workspace_tools: Vec::new(), lookup_file: None };
+	let chat_ctx = ChatToolContext { teacher: w.teacher("lesson"), graph_nodes: Some(nodes_of(Vec::new())), check_marks: marks_kept(), pages: no_pages(), problems: None, workspace_tools: Vec::new(), lookup_file: None, folder_file: None };
 	let reg = chat_tools(&chat_ctx, None);
 	case(
 		"practice: study problem",

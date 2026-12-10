@@ -346,9 +346,12 @@ pub(crate) struct AgentProcess {
 
 impl AgentProcess {
 	/// Starts `launch` with `vars` as its whole environment, its output piped and its input piped
-	/// or closed.
-	fn spawn(launch: &Launch, vars: &[(OsString, OsString)], stdin: Stdio) -> Result<(AgentProcess, Option<ChildStdin>, ChildStdout, ChildStderr), String> {
+	/// or closed. It runs from `folder`, or from the app's own folder without one.
+	fn spawn(launch: &Launch, vars: &[(OsString, OsString)], stdin: Stdio, folder: Option<&Path>) -> Result<(AgentProcess, Option<ChildStdin>, ChildStdout, ChildStderr), String> {
 		let mut command = command(launch, vars, stdin);
+		if let Some(folder) = folder {
+			command.current_dir(folder);
+		}
 		#[cfg(unix)]
 		command.process_group(0);
 		#[cfg(windows)]
@@ -372,7 +375,7 @@ impl AgentProcess {
 	/// Starts `launch` with `vars` as its whole environment; what it writes to stderr is logged
 	/// under `label`.
 	pub fn start(label: &'static str, launch: &Launch, vars: &[(OsString, OsString)]) -> Result<(AgentProcess, ChildStdin, ChildStdout), String> {
-		let (process, stdin, stdout, stderr) = AgentProcess::spawn(launch, vars, Stdio::piped())?;
+		let (process, stdin, stdout, stderr) = AgentProcess::spawn(launch, vars, Stdio::piped(), None)?;
 		let stdin = stdin.ok_or_else(|| format!("{label} started without its input"))?;
 		tasks::detach(label, async move {
 			let mut lines = BufReader::new(stderr).lines();
@@ -385,7 +388,13 @@ impl AgentProcess {
 
 	/// Starts `launch` with its input closed, and gives both its outputs.
 	pub fn start_reading(launch: &Launch, vars: &[(OsString, OsString)]) -> Result<(AgentProcess, ChildStdout, ChildStderr), String> {
-		let (process, _, stdout, stderr) = AgentProcess::spawn(launch, vars, Stdio::null())?;
+		let (process, _, stdout, stderr) = AgentProcess::spawn(launch, vars, Stdio::null(), None)?;
+		Ok((process, stdout, stderr))
+	}
+
+	/// `start_reading`, run from `folder`.
+	pub fn start_reading_in(launch: &Launch, vars: &[(OsString, OsString)], folder: &Path) -> Result<(AgentProcess, ChildStdout, ChildStderr), String> {
+		let (process, _, stdout, stderr) = AgentProcess::spawn(launch, vars, Stdio::null(), Some(folder))?;
 		Ok((process, stdout, stderr))
 	}
 

@@ -10,6 +10,7 @@ use gs_base::clock;
 use gs_core::graph::chains::resolve_target_id;
 use gs_core::messages::native_messages::active_problem_of;
 use gs_core::session::argument_heal::heal_encoded_arguments;
+use gs_core::session::problem_test::{problem_test, problem_test_fields};
 use gs_core::session::question_core::{problem_choice_fields, problem_choice_problems};
 use gs_core::study::topic_end::{ends_topic, long_problem_stop, topic_stop};
 use gs_engine::turn::tool_execute::{conclude_result, invalid_input_result, problem_result, study_conclude_result};
@@ -23,7 +24,7 @@ use super::homework::{ProblemList, post_problems_tool};
 use super::jobs::{JobToolContext, pdf_tool, research_tool};
 use super::plan::{PlanContext, plan_is_running};
 use super::questions::{PlanOrder, node_id_problem};
-use super::ports::{ChatPort, ProblemPages};
+use super::ports::{ChatPort, FolderFile, ProblemPages};
 use super::problem_piece::{NO_STATEMENT, source_field, typed, with_piece};
 use gs_core::session::schema::{literals_or_null, object, one_of_literals, string};
 use super::side::{LessonSide, file_tools, filter_enabled};
@@ -214,19 +215,58 @@ struct StudyPlan {
 	order: Arc<PlanOrder>,
 }
 
+/// What a pose may carry beside its words.
+#[derive(Clone, Default)]
+pub(crate) struct PoseExtras {
+	/// What draws its figure, while the teacher may draw.
+	pub(crate) figures: Option<Arc<dyn HeadlessApi>>,
+	/// In a folder chat: a coding problem may name the learner's file and the test that checks it.
+	pub(crate) folder_file: Option<FolderFile>,
+}
+
+impl PoseExtras {
+	/// `parameters` with the fields these extras offer.
+	fn fields(&self, mut parameters: Json) -> Json {
+		if self.figures.is_some() {
+			parameters = with_figure_field(parameters);
+		}
+		if self.folder_file.is_some()
+			&& let Some(properties) = parameters.get_mut("properties").and_then(Json::as_obj_mut)
+		{
+			for (name, field) in problem_test_fields() {
+				properties.insert(name, field);
+			}
+		}
+		parameters
+	}
+
+	/// Why a pose's file and test are refused, if they are: outside a folder chat, not given
+	/// together, or naming a file the folder does not hold.
+	fn test_refusal(&self, args: &Json) -> Option<Json> {
+		let problem = match (problem_test(args), &self.folder_file) {
+			(Ok(None), _) => return None,
+			(Err(problem), Some(_)) => problem,
+			(_, None) => "file and test work only in a chat the learner started from their terminal \u{2014} leave them out.".to_owned(),
+			(Ok(Some(test)), Some(in_folder)) if in_folder(&test.file) => return None,
+			(Ok(Some(test)), Some(_)) => format!("file {} is not a file in the folder \u{2014} write the starter file first, then give its path inside the folder.", quote(&test.file)),
+		};
+		Some(invalid_input_result("problem", &[problem]))
+	}
+}
+
 /// The pose, with its extra checks for a study plan (`plan`) and, in a session with a
 /// problem list, its listed problems by number. A `source` is looked up before the problem becomes
-/// active; the calls run one at a time, so nothing poses in between. With `figures` the pose may
-/// carry a figure, drawn before the problem becomes active.
-fn problem_tool(gate: &Arc<TurnGate>, graph_nodes: Option<GraphNodes>, parameters: Json, plan: Option<StudyPlan>, pages: &Arc<dyn ProblemPages>, list: Option<Arc<dyn ProblemList>>, figures: Option<Arc<dyn HeadlessApi>>) -> FnTool {
+/// active; the calls run one at a time, so nothing poses in between. A figure among the `extras`
+/// is drawn before the problem becomes active.
+fn problem_tool(gate: &Arc<TurnGate>, graph_nodes: Option<GraphNodes>, parameters: Json, plan: Option<StudyPlan>, pages: &Arc<dyn ProblemPages>, list: Option<Arc<dyn ProblemList>>, extras: PoseExtras) -> FnTool {
 	let description = "Pose one practice problem. Ends the turn \u{2014} the problem stays in view beside the lesson, and the \
 		learner's work and questions on it arrive back as their messages. The modelSolution rides this call's \
 		arguments and stays hidden from the learner until you conclude (conclude shows it verbatim \u{2014} the \
 		reveal needs no new field). Only one problem may be active \u{2014} conclude it before posing the next.";
 	let (gate, run_nodes, prepare_nodes, pages) = (gate.clone(), graph_nodes.clone(), graph_nodes, pages.clone());
-	let (parameters, plain) = if figures.is_some() { (with_figure_field(parameters), with_figure_field(problem_parameters())) } else { (parameters, problem_parameters()) };
+	let (parameters, plain) = (extras.fields(parameters), extras.fields(problem_parameters()));
 	FnTool::immediate_async("problem", description, parameters, move |args| {
-		let (gate, run_nodes, plan, pages, list, figures) = (gate.clone(), run_nodes.clone(), plan.clone(), pages.clone(), list.clone(), figures.clone());
+		let (gate, run_nodes, plan, pages, list, extras) = (gate.clone(), run_nodes.clone(), plan.clone(), pages.clone(), list.clone(), extras.clone());
 		async move {
 			if let Some(plan) = &plan
 				&& list.is_none()
@@ -243,7 +283,7 @@ fn problem_tool(gate: &Arc<TurnGate>, graph_nodes: Option<GraphNodes>, parameter
 			};
 			let piece = listed.as_ref().map(|p| &p["piece"]).filter(|piece| !piece.is_null());
 			let (plan_nodes, order) = plan.as_ref().map(|p| (&p.nodes, p.order.as_ref())).unzip();
-			if let Some(refusal) = pose_refusal(&args, &gate, run_nodes.as_ref(), plan_nodes, order, piece.is_some()) {
+			if let Some(refusal) = pose_refusal(&args, &gate, run_nodes.as_ref(), plan_nodes, order, piece.is_some()).or_else(|| extras.test_refusal(&args)) {
 				return refusal;
 			}
 			let mut shown = None;
@@ -255,7 +295,7 @@ fn problem_tool(gate: &Arc<TurnGate>, graph_nodes: Option<GraphNodes>, parameter
 					Err(why) => return invalid_input_result("problem", &[why]),
 				}
 			}
-			let figure = match problem_figure(figures.as_deref(), &args, "problem").await {
+			let figure = match problem_figure(extras.figures.as_deref(), &args, "problem").await {
 				Ok(figure) => figure,
 				Err(refusal) => return refusal,
 			};
@@ -372,13 +412,13 @@ fn study_conclude_tool(gate: &Arc<TurnGate>, record: PlanContext, list: Option<A
 /// A study session's problem and conclude, under the turn gate topic_done shares. The problem
 /// names its plan node like a quiz does. A lesson on files has its first file's problem list
 /// (`list`): post_problems fills it, a pose may name one of it, and conclude marks it done.
-pub(crate) fn study_problem_tools(gate: &Arc<TurnGate>, record: PlanContext, graph_nodes: Option<GraphNodes>, plan: (PlanNodes, Arc<PlanOrder>), pages: &Arc<dyn ProblemPages>, list: Option<&Arc<dyn ProblemList>>, figures: Option<Arc<dyn HeadlessApi>>) -> Vec<FnTool> {
+pub(crate) fn study_problem_tools(gate: &Arc<TurnGate>, record: PlanContext, graph_nodes: Option<GraphNodes>, plan: (PlanNodes, Arc<PlanOrder>), pages: &Arc<dyn ProblemPages>, list: Option<&Arc<dyn ProblemList>>, extras: PoseExtras) -> Vec<FnTool> {
 	let mut tools = Vec::new();
 	if let Some(list) = list {
 		tools.push(post_problems_tool(list.clone(), pages.clone()));
 	}
 	let study_plan = StudyPlan { record: record.clone(), nodes: plan.0, order: plan.1 };
-	tools.push(problem_tool(gate, graph_nodes, study_problem_parameters(list.is_some()), Some(study_plan), pages, list.cloned(), figures));
+	tools.push(problem_tool(gate, graph_nodes, study_problem_parameters(list.is_some()), Some(study_plan), pages, list.cloned(), extras));
 	tools.push(study_conclude_tool(gate, record, list.cloned()));
 	tools
 }
@@ -388,7 +428,8 @@ pub(crate) fn study_problem_tools(gate: &Arc<TurnGate>, record: PlanContext, gra
 pub fn practice_tools(ctx: &PracticeToolContext, enabled: Option<&Json>) -> Vec<FnTool> {
 	let gate = TurnGate::new(problem_is_active(&ctx.chat_store, &ctx.chat_id));
 	let record = PlanContext::new(ctx.chat_id.clone(), ctx.chat_store.clone());
-	let mut tools = vec![problem_tool(&gate, ctx.graph_nodes.clone(), problem_parameters(), None, &ctx.pages, None, ctx.side.figures(enabled)), conclude_tool(&gate, record)];
+	let extras = PoseExtras { figures: ctx.side.figures(enabled), folder_file: None };
+	let mut tools = vec![problem_tool(&gate, ctx.graph_nodes.clone(), problem_parameters(), None, &ctx.pages, None, extras), conclude_tool(&gate, record)];
 	tools.extend(practice_side_tools(ctx.jobs.as_ref(), &ctx.side, enabled));
 	heal_tool_record(tools)
 }
@@ -428,7 +469,7 @@ mod tests {
 		let order = PlanOrder::new(&lesson);
 		let nodes: PlanNodes = Arc::new(|| ["reg", "cv", "bias"].map(str::to_owned).to_vec());
 		let quiz = chat_quiz_tool(&lesson, &order);
-		let mut tools = study_problem_tools(&TurnGate::new(false), lesson, None, (nodes, order), &no_pages(), None, None);
+		let mut tools = study_problem_tools(&TurnGate::new(false), lesson, None, (nodes, order), &no_pages(), None, PoseExtras::default());
 		tools.push(quiz);
 		let ask = |node: &str| json!({ "type": "check", "nodeId": node, "question": "Q?", "options": [{ "label": "A" }, { "label": "B" }], "explanation": "E.", "correctAnswer": "A" });
 		let pose = json!({ "statement": "s", "nodeId": "bias", "mode": "recall", "modelSolution": "m" });
@@ -457,7 +498,7 @@ mod tests {
 
 	fn study_conclude(minutes: i64) -> (FnTool, Arc<TurnGate>) {
 		let gate = TurnGate::new(true);
-		let tools = study_problem_tools(&gate, record(worked(minutes)), None, plan(), &no_pages(), None, None);
+		let tools = study_problem_tools(&gate, record(worked(minutes)), None, plan(), &no_pages(), None, PoseExtras::default());
 		(tools.into_iter().find(|t| t.name() == "conclude").unwrap(), gate)
 	}
 
@@ -519,10 +560,39 @@ mod tests {
 		assert_eq!(sent["isError"], json!(true), "a figure sent anyway is refused, never dropped unsaid: {sent:?}");
 	}
 
+	/// A study chat's problem tool: in a folder chat whose folder holds the file `held`, or in the window.
+	fn coding_problem(held: Option<&'static str>) -> FnTool {
+		let tree = json!({ "nodes": [{ "id": "reg" }], "edges": [] });
+		let extras = PoseExtras { figures: None, folder_file: held.map(|held| -> FolderFile { Arc::new(move |file| file == held) }) };
+		let tools = study_problem_tools(&TurnGate::new(false), planned_record(tree, vec![]), None, plan(), &no_pages(), None, extras);
+		tools.into_iter().find(|t| t.name() == "problem").unwrap()
+	}
+
+	#[tokio::test]
+	async fn a_folder_chat_s_problem_takes_a_file_in_the_folder_with_its_test() {
+		let offered = |tool: &FnTool| ["file", "test"].map(|field| !tool.parameters()["properties"][field].is_null());
+		assert_eq!(offered(&coding_problem(Some("two_sum.py"))), [true, true]);
+		assert_eq!(offered(&coding_problem(None)), [false, false], "a chat in the window has no folder to test in");
+
+		let pose = |held: Option<&'static str>, file: &'static str, test: &'static str| async move {
+			let args = json!({ "statement": "s", "mode": "recall", "modelSolution": "m", "nodeId": "reg", "file": file, "test": test });
+			coding_problem(held).execute(args, ToolContext { tool_call_id: "p1".to_owned(), abort: Abort::new() }).await.unwrap()
+		};
+		let posed = pose(Some("two_sum.py"), "two_sum.py", "python3 test_two_sum.py").await;
+		assert_eq!((&posed["terminate"], &posed["isError"]), (&json!(true), &Json::Null), "{posed:?}");
+		let refused = |out: Json| {
+			assert_eq!(out["isError"], json!(true), "a refused pose stays unposed: {out:?}");
+			out["details"]["problems"][0].str_or_empty().to_owned()
+		};
+		assert!(refused(pose(Some("two_sum.py"), "sum.py", "python3 test_two_sum.py").await).starts_with("file \"sum.py\" is not a file in the folder"));
+		assert!(refused(pose(Some("two_sum.py"), "two_sum.py", "").await).starts_with("file needs test"));
+		assert!(refused(pose(None, "two_sum.py", "python3 test_two_sum.py").await).starts_with("file and test work only in a chat the learner started from their terminal"), "sent anyway, they are refused, never dropped unsaid");
+	}
+
 	async fn pose_with(input: Json, pages: Arc<dyn ProblemPages>) -> (Json, Arc<TurnGate>) {
 		let gate = TurnGate::new(false);
 		let tree = json!({ "nodes": [{ "id": "reg" }], "edges": [] });
-		let tools = study_problem_tools(&gate, planned_record(tree, vec![]), None, plan(), &pages, None, None);
+		let tools = study_problem_tools(&gate, planned_record(tree, vec![]), None, plan(), &pages, None, PoseExtras::default());
 		let tool = tools.into_iter().find(|t| t.name() == "problem").unwrap();
 		(tool.execute(input, ToolContext { tool_call_id: "p1".to_owned(), abort: Abort::new() }).await.unwrap(), gate)
 	}
@@ -623,7 +693,7 @@ mod tests {
 	fn files_tools(list: &Arc<FirstFile>, messages: Vec<Json>, pages: &Arc<FakePages>, active: bool) -> Vec<FnTool> {
 		let list: Arc<dyn ProblemList> = list.clone();
 		let pages: Arc<dyn ProblemPages> = pages.clone();
-		study_problem_tools(&TurnGate::new(active), record(messages), None, plan(), &pages, Some(&list), None)
+		study_problem_tools(&TurnGate::new(active), record(messages), None, plan(), &pages, Some(&list), PoseExtras::default())
 	}
 
 	async fn run(tools: &[FnTool], name: &str, args: Json) -> Json {
@@ -682,7 +752,7 @@ mod tests {
 		let tree = json!({ "nodes": [{ "id": "reg" }], "edges": [] });
 		let ended = json!({ "role": "custom", "customType": "plan-ended", "content": "[Plan ended] The learner ended the plan. Continue as a plain chat unless they ask for a new plan.", "display": false, "timestamp": 1 });
 		for ctx in [record(vec![]), planned_record(tree, vec![ended])] {
-			let tools = study_problem_tools(&TurnGate::new(false), ctx, None, plan(), &no_pages(), None, None);
+			let tools = study_problem_tools(&TurnGate::new(false), ctx, None, plan(), &no_pages(), None, PoseExtras::default());
 			let out = run(&tools, "problem", json!({ "statement": "s", "mode": "recall", "modelSolution": "m", "nodeId": "reg" })).await;
 			assert_eq!(out["isError"], json!(true), "{out:?}");
 			assert_eq!(out["details"]["problems"][0].as_str(), Some("Start a plan with plan_init before posing a problem."));

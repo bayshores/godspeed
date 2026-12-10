@@ -16,9 +16,11 @@ use std::sync::Arc;
 use gs_base::events::{Event, EventKind};
 use gs_base::tasks;
 use gs_core::messages::input_events::{About, ChatInput};
+use gs_core::session::problem_test::TestRun;
 use gs_json::Json;
 use gs_services::app::teacher_name;
 use gs_services::turns::folder_chats::{create_folder_chat, folder_chat};
+use gs_services::turns::problem_tests::{NO_TEST, TestWatch, start_test};
 use gs_services::turns::turn_runs::{abort_turn, attach_turn};
 use gs_services::turns::answer_approval;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
@@ -26,7 +28,7 @@ use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use super::text::{Typed, approval_text, is_streamed, item_text, problem_text, question_text, stream_step, typed_under, yes_or_no};
+use super::text::{Typed, approval_text, asks_for_test, is_streamed, item_text, problem_text, question_text, stream_step, test_run_text, typed_under, yes_or_no};
 use super::wire::{FromTerminal, print_line};
 use crate::os::single_instance::ChatStream;
 use crate::records::lesson::{LessonLoad, LiveWork, PendingQuestion, StreamEvent, parse_sse_line, read_lesson};
@@ -112,6 +114,7 @@ async fn run(app: Arc<gs_services::App>, stream: ChatStream) -> Result<(), Strin
 						terminal.settled().await?;
 					}
 					EventKind::LessonWork => terminal.show_work().await?,
+					EventKind::TestRun => terminal.show_test(&event.payload["run"], turn.is_some()).await?,
 					// An answer that left a second question waiting, or a change made in the window.
 					EventKind::RecordChanged if turn.is_none() => terminal.changed().await?,
 					_ => {}
@@ -165,11 +168,13 @@ struct Terminal {
 	line_ended: bool,
 	/// The last thing printed was the prompt.
 	prompted: bool,
+	/// The open problem's test, once the learner ran it here. It ends with the terminal.
+	tests: Option<TestWatch>,
 }
 
 impl Terminal {
 	fn new(app: Arc<gs_services::App>, out: OwnedWriteHalf, folder: String) -> Terminal {
-		Terminal { app, out, folder, chat_id: None, picking: Vec::new(), space_id: None, shown: 0, seen: HashSet::new(), streaming: String::new(), streamed: false, line_ended: true, prompted: false }
+		Terminal { app, out, folder, chat_id: None, picking: Vec::new(), space_id: None, shown: 0, seen: HashSet::new(), streaming: String::new(), streamed: false, line_ended: true, prompted: false, tests: None }
 	}
 
 	async fn say(&mut self, text: &str) -> Result<(), String> {
@@ -342,7 +347,7 @@ impl Terminal {
 		if let Some(problem) = &load.extras.open_problem
 			&& self.seen.insert(format!("problem {}", problem.tool_call_id))
 		{
-			self.say_apart(&format!("{}\n\n", problem_text(problem))).await?;
+			self.say_apart(&format!("{}\n\n", problem_text(problem, load.extras.open_test.as_ref()))).await?;
 		}
 		if let Some(question) = load.record.as_ref().and_then(|record| record.pending.as_ref())
 			&& self.seen.insert(format!("question {}", question.tool_call_id))
@@ -389,7 +394,9 @@ impl Terminal {
 		if !self.picking.is_empty() {
 			return self.pick_space(words).await;
 		}
-		let Some(chat_id) = self.chat_id.clone() else { return self.begin(words).await };
+		let Some(chat_id) = self.chat_id.clone() else {
+			return if asks_for_test(words) { self.say(&format!("{NO_TEST}\n{PROMPT}")).await } else { self.begin(words).await };
+		};
 		let load = self.load(&chat_id).await?;
 		if let Some(approval) = load.work.approvals.first() {
 			return match yes_or_no(words) {
@@ -406,6 +413,17 @@ impl Terminal {
 		}
 		if words.is_empty() {
 			return if load.running { Ok(()) } else { self.say(PROMPT).await };
+		}
+		if asks_for_test(words) {
+			// What the run gives arrives as its events.
+			return match start_test(&self.app, &chat_id) {
+				Ok(watch) => {
+					self.tests = Some(watch);
+					Ok(())
+				}
+				Err(why) if load.running => self.say(&format!("{why}\n")).await,
+				Err(why) => self.say(&format!("{why}\n{PROMPT}")).await,
+			};
 		}
 		let pending = load.record.as_ref().and_then(|record| record.pending.as_ref());
 		// A message under a new topic's first question is about that topic, as on the lesson page.
@@ -426,6 +444,18 @@ impl Terminal {
 			(Typed::Refused(how), _) => self.say(&format!("{how}\n{PROMPT}")).await,
 			(Typed::Answer(..) | Typed::Message, _) => self.send(&chat_id, message).await.map(drop),
 		}
+	}
+
+	/// A run of the open problem's test: that it began (`run` is null), or how it ended. A run that
+	/// ended gives the line back to the learner, unless the teacher is speaking (`in_turn`).
+	async fn show_test(&mut self, run: &Json, in_turn: bool) -> Result<(), String> {
+		let ended = TestRun::from_json(run);
+		if ended.is_none() && !run.is_null() {
+			eprintln!("[terminal command] a test run that cannot be read: {run:?}");
+			return Ok(());
+		}
+		self.say_apart(&format!("{}\n", test_run_text(ended.as_ref()))).await?;
+		if ended.is_some() && !in_turn { self.say(PROMPT).await } else { Ok(()) }
 	}
 
 	/// Answers the waiting question, then prints a graded choice's verdict once the answer is in.

@@ -197,6 +197,7 @@ fn every_lesson_tool_description_and_schema_stays_words_first_and_consistent() {
 		problems: None,
 		workspace_tools: Vec::new(),
 		lookup_file: None,
+		folder_file: None,
 	};
 	let chat_files = ChatToolContext { problems: Some(stub.clone()), ..chat_plain.clone() };
 	let practice = PracticeToolContext { chat_id: "lesson".to_owned(), chat_store: stub.clone(), graph_nodes: None, jobs: Some(jobs.clone()), side: side.clone(), pages: stub.clone() };

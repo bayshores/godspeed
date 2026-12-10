@@ -32,6 +32,7 @@ pub enum EventKind {
 	AgentUpdate,
 	FolderTreeChanged,
 	ProposalsChanged,
+	TestRun,
 }
 
 impl EventKind {
@@ -59,6 +60,7 @@ impl EventKind {
 			EventKind::AgentUpdate => "agent-update",
 			EventKind::FolderTreeChanged => "folder-tree-changed",
 			EventKind::ProposalsChanged => "proposals-changed",
+			EventKind::TestRun => "test-run",
 		}
 	}
 }

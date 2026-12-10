@@ -48,6 +48,10 @@ pub type Deliver = Arc<dyn Fn(Json) + Send + Sync>;
 /// before the tool call is saved.
 pub type Spawn = Arc<dyn Fn(&Json, &Json) + Send + Sync>;
 
+/// True when the path a teacher names is a file inside the chat's folder. Present only in a
+/// folder chat, where a problem may carry a file and its test.
+pub type FolderFile = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// Cuts a problem out of a file's page for the tools that pose one.
 pub trait ProblemPages: Send + Sync {
 	/// `source` as the tool takes it (`fileId`, `page`, `starts`, `ends`) and the words the teacher

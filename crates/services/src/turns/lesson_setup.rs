@@ -13,7 +13,7 @@ use gs_agent::tools::homework::HomeworkToolContext;
 use gs_agent::tools::jobs::JobToolContext;
 use gs_agent::tools::lesson::{ChatToolContext, ProberToolContext, TeacherToolContext};
 use gs_agent::tools::plan::PlanContext;
-use gs_agent::tools::ports::{ChatPort, Spawn};
+use gs_agent::tools::ports::{ChatPort, FolderFile, Spawn};
 use gs_agent::tools::practice::{GraphNodes, PracticeToolContext};
 use gs_agent::tools::probe::ProbeDoneContext;
 use gs_agent::tools::rules::SaveRule;
@@ -152,6 +152,7 @@ pub(super) fn lesson_setup(app: &Arc<App>, record: &Json, effective: &Json, turn
 	let lesson_scope = record["spaceId"].as_str();
 	let toggles = Some(&effective["agent"]["tools"]).filter(|t| !t.is_null()).cloned();
 	let pdf_on = !switched_off(toggles.as_ref(), "pdf");
+	let folder_file = folder.clone().map(|folder| -> FolderFile { Arc::new(move |raw| folder.holds_file(raw)) });
 	let opts = AgentBuildOptions {
 		tool_toggles: toggles,
 		folder_chat_note: folder.map(|folder| folder_chat_note(&folder.path.to_string_lossy(), &agent_folder(app), folder.free_writes)),
@@ -200,7 +201,7 @@ pub(super) fn lesson_setup(app: &Arc<App>, record: &Json, effective: &Json, turn
 				let space_id = lookup_app.stores.chats.get_chat(&lookup_chat).and_then(|chat| chat["spaceId"].as_str().filter(|id| !id.is_empty()).map(str::to_owned))?;
 				space_file_for_path(&lookup_app, &space_id, path)
 			}) as gs_agent::fs_tools::fs_shared::SpaceFileLookup);
-			chat_setup(&ChatToolContext { teacher, graph_nodes: Some(graph_nodes(app, lesson_scope)), check_marks, pages, problems, workspace_tools, lookup_file }, opts)
+			chat_setup(&ChatToolContext { teacher, graph_nodes: Some(graph_nodes(app, lesson_scope)), check_marks, pages, problems, workspace_tools, lookup_file, folder_file }, opts)
 		}
 		_ if teaching => teacher_setup(Some(&teacher()), opts),
 		_ => {
@@ -404,6 +405,8 @@ mod tests {
 		assert!(!draws_figures(&in_folder), "so its every-turn rules name no figure tool");
 		let takes_figure = |setup: &LessonSetup| setup.host.specs().iter().any(|tool| tool.name == "problem" && !tool.input_schema["properties"]["figure"].is_null());
 		assert!(takes_figure(&plain) && !takes_figure(&in_folder), "and its problems carry no figure");
+		let takes_test = |setup: &LessonSetup| setup.host.specs().iter().any(|tool| tool.name == "problem" && !tool.input_schema["properties"]["test"].is_null());
+		assert!(takes_test(&in_folder) && !takes_test(&plain), "only its problems carry a test");
 		assert!(in_folder.prompt.contains("# In the learner's terminal") && !plain.prompt.contains("# In the learner's terminal"));
 	}
 }
