@@ -154,6 +154,13 @@ pub fn own_tool_input_step(name: &str, input: &Json) -> Option<TeacherStep> {
 	Some(TeacherStep { text: one_line(&words, LABEL_MAX), link: None })
 }
 
+/// True when `name`, one of the agent's own tools as its session names it, only reads. Any other
+/// tool (a command, a file change, a helper, a skill, a tool of the learner's own) may change
+/// files.
+pub fn own_tool_only_reads(name: &str) -> bool {
+	matches!(name, "Read" | "Grep" | "Glob" | "WebSearch" | "WebFetch" | "webSearch" | "imageView")
+}
+
 /// A list of steps keeps this many; the oldest go first.
 pub const STEPS_MAX: usize = 40;
 
@@ -346,6 +353,12 @@ mod tests {
 		}
 		for tool in ["TodoWrite", "mcp__godspeed__read_space", "read_space"] {
 			assert_eq!(own_tool_input_step(tool, &json!({})), None, "{tool}");
+		}
+		for tool in ["Read", "Grep", "Glob", "WebSearch", "WebFetch", "webSearch", "imageView"] {
+			assert!(own_tool_only_reads(tool), "{tool}");
+		}
+		for tool in ["Bash", "commandExecution", "Edit", "MultiEdit", "Write", "NotebookEdit", "fileChange", "apply_patch", "Agent", "Skill", "mcpToolCall", "mcp__notes__save", "TodoWrite"] {
+			assert!(!own_tool_only_reads(tool), "{tool} may change files");
 		}
 		assert_eq!(words("Skill", json!({ "skill": "pdf" })).as_deref(), Some("Using skill “pdf”"));
 		assert_eq!(words("Skill", json!({})).as_deref(), Some("Using a skill"));

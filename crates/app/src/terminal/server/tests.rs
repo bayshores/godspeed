@@ -6,7 +6,7 @@ use std::os::unix::net::UnixStream as StdStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use gs_core::session::problem_test::TestEnd;
+use gs_core::session::problem_testing::TestEnd;
 use gs_json::json;
 use gs_runtime::fake::{FakeAgent, FakeStep};
 use gs_services::app::agents::use_runtime;
@@ -319,12 +319,22 @@ fn the_test_word_runs_the_open_problems_test_and_prints_how_it_went() {
 	let again = screen.read_to(PROMPT);
 	assert!(again.starts_with("  Running the test.\n  Test passed ("), "the word still runs it at any time: {again:?}");
 
-	// Saves stopped running the test in a turn that left the problem open: said when the turn ends.
-	desk.app.events.emit(EventKind::TestRun, json!({ "chatId": chat_id.as_str(), "unwatched": "p1" }));
-	desk.agent.push(vec![says("I fixed the test.")]);
+	// A tool of the teacher's that may change files ends the watch, in a turn that leaves the
+	// problem open: said when the turn ends.
+	desk.agent.push(vec![FakeStep::OwnTool { name: "Bash".to_owned(), input: json!({ "command": "echo 'exit 0' > check.sh" }) }, says("I fixed the test.")]);
 	screen.type_line("Is the test right?");
 	let teacher = teacher_name(&desk.app);
-	assert_eq!(screen.read_to(PROMPT), format!("I fixed the test.\n\n  {teacher} changed a file in this folder. Type /test to run the test again.\n> "));
+	let unwatched = screen.read_to(PROMPT);
+	assert!(unwatched.ends_with(&format!("I fixed the test.\n\n  {teacher} may have changed files here. Type /test to run the test again.\n> ")), "{unwatched:?}");
+	assert!(!test_is_watched(&desk.app, &chat_id));
+	// A /test typed since has saves run the test again, so a terminal that heard of the ended
+	// watch says nothing of it.
+	screen.type_line("/test");
+	screen.read_to(PROMPT);
+	desk.app.events.emit(EventKind::TestRun, json!({ "chatId": chat_id.as_str(), "unwatched": "p1" }));
+	desk.agent.push(vec![says("Go on.")]);
+	screen.type_line("Thanks.");
+	assert_eq!(screen.read_to(PROMPT), "Go on.\n\n> ");
 }
 
 /// What a terminal printed, read once it is gone.
@@ -341,11 +351,13 @@ fn a_run_that_ends_inside_the_teachers_message_prints_after_it() {
 		let (mine, apps) = UnixStream::pair().unwrap();
 		let (_from_screen, write) = apps.into_split();
 		let mut terminal = Terminal::new(desk.app.clone(), write, String::new());
-		let failed = |output: &str| json!({ "run": TestRun { end: TestEnd::Failed, ms: 200, output: output.to_owned() }.to_json(), "wakes": false });
+		let failed = |output: &str| json!({ "run": TestRun { end: TestEnd::Failed, ms: 200, output: output.to_owned() }.to_json(), "teacherNext": false });
 		terminal.stream("Look at your loop", false).await.unwrap();
 		terminal.test_told(&failed("first\n"), true).await.unwrap();
 		terminal.test_told(&json!({}), true).await.unwrap();
 		terminal.test_told(&failed("second\n"), true).await.unwrap();
+		// A run that began and may never end leaves the latest result in its place.
+		terminal.test_told(&json!({}), true).await.unwrap();
 		terminal.stream("Look at your loop: it stops early.", true).await.unwrap();
 		// Between two messages a run prints as it comes.
 		terminal.test_told(&json!({}), true).await.unwrap();

@@ -1,7 +1,7 @@
 /** The Rust reader the checks in this folder stand on: a reader that misreads a string hides real findings. */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { appSources, discardedResults, exportedMacros, inTraitImpl, namesFromCrate, readAppCode, readRust, rustFiles, rustFunctions, rustSize, rustTokens, topLevelPubItems } from "./rust-source.ts";
+import { appSources, builtTestNames, discardedResults, exportedMacros, inTraitImpl, namesFromCrate, readAppCode, readRust, rustFiles, rustFunctions, rustSize, rustTokens, topLevelPubItems } from "./rust-source.ts";
 
 describe("reading Rust source", () => {
 	it("blanks comments and keeps their words apart from the code", () => {
@@ -67,6 +67,14 @@ describe("the workspace's Rust files", () => {
 		assert.ok(files.length > 400, "found too few Rust files; the reader is broken");
 		assert.ok(files.some((entry) => entry.testOnly) && files.some((entry) => !entry.testOnly));
 		assert.equal(files.find((entry) => entry.file === "crates/base/src/events.rs")?.testOnly, false);
+	});
+
+	it("are named as test files only when only tests build them", () => {
+		assert.deepEqual(builtTestNames(files), [], "The checks here skip a file named ..._test.rs, ..._tests.rs or tests.rs, but the app builds these. Rename each one, or put its mod line behind a test cfg.");
+		const file = (name: string, text: string) => ({ file: `crates/x/src/${name}`, text, testOnly: /tests?\.rs$/.test(name) });
+		const lib = file("lib.rs", '#[cfg(test)]\nmod kept_tests;\npub mod problem_tests;\n#[cfg(test)]\n#[path = "by_path_tests.rs"]\nmod tests;\n#[path = "open_test.rs"]\nmod open;\n');
+		const named = ["kept_tests.rs", "problem_tests.rs", "by_path_tests.rs", "open_test.rs"].map((name) => file(name, ""));
+		assert.deepEqual(builtTestNames([lib, ...named]), ["crates/x/src/problem_tests.rs", "crates/x/src/open_test.rs"]);
 	});
 
 	it("all read with balanced braces once what only tests build is blanked too", () => {

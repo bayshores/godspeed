@@ -6,7 +6,7 @@ use gs_base::events::EventKind;
 use gs_json::json;
 
 use super::turn_runs::clear_turn_failure;
-use super::{problem_tests, turn_work};
+use super::{test_watch, turn_work};
 use crate::App;
 
 /// Marks a turn as starting; false when one already runs for the chat (one turn per chat). The
@@ -33,7 +33,7 @@ pub fn end_turn(app: &App, chat_id: &str) {
 		app.events.emit(EventKind::TurnSettled, json!({ "chatId": chat_id }));
 	}
 	turn_work::end(app, chat_id);
-	problem_tests::turn_ended(app, chat_id);
+	test_watch::turn_ended(app, chat_id);
 }
 
 pub fn is_turn_running(app: &App, chat_id: &str) -> bool {

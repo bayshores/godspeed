@@ -10,7 +10,7 @@ use gs_base::clock;
 use gs_core::graph::chains::resolve_target_id;
 use gs_core::messages::native_messages::active_problem_of;
 use gs_core::session::argument_heal::heal_encoded_arguments;
-use gs_core::session::problem_test::{problem_test, problem_test_fields};
+use gs_core::session::problem_testing::{problem_test, problem_test_fields};
 use gs_core::session::question_core::{problem_choice_fields, problem_choice_problems};
 use gs_core::study::topic_end::{ends_topic, long_problem_stop, topic_stop};
 use gs_engine::turn::tool_execute::{conclude_result, invalid_input_result, problem_result, study_conclude_result};

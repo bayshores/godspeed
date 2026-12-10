@@ -92,21 +92,25 @@ impl Runtime {
 			drop(process);
 			status
 		};
-		let read = async {
-			tokio::join!(drain(stdout, &tail), drain(stderr, &tail));
-		};
-		// Past the limit the run is dropped, which ends the line and all it started.
-		let status = clock::within(limit_ms, async {
-			let (mut ended, mut read) = (std::pin::pin!(ended), std::pin::pin!(read));
-			tokio::select! {
-				status = &mut ended => {
-					clock::within(LINGER_MS, read).await;
-					status
+		let status = {
+			let mut read = std::pin::pin!(async {
+				tokio::join!(drain(stdout, &tail), drain(stderr, &tail));
+			});
+			// Past the limit the run is dropped, which ends the line and all it started.
+			let status = clock::within(limit_ms, async {
+				let mut ended = std::pin::pin!(ended);
+				tokio::select! {
+					status = &mut ended => (status, false),
+					() = &mut read => (ended.await, true),
 				}
-				() = &mut read => ended.await,
+			})
+			.await;
+			// Outside the limit: a line that ended in time did not time out.
+			if matches!(status, Some((_, false))) {
+				clock::within(LINGER_MS, &mut read).await;
 			}
-		})
-		.await;
+			status.map(|(status, _)| status)
+		};
 		let ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
 		let output = tail.into_inner().text();
 		Ok(match status {
@@ -178,8 +182,13 @@ mod tests {
 		assert_eq!((left.code, left.timed_out, left.output.as_str()), (Some(0), false, "done\n"));
 		assert!(left.ms < 10_000, "the run ended with the line: {} ms", left.ms);
 		// A program in a session of its own outlives the line's group and keeps its outputs open.
-		let own_session = run("perl -MPOSIX -e 'POSIX::setsid(); sleep 12' & echo done", 20_000, 1024).await;
-		assert_eq!((own_session.code, own_session.timed_out, own_session.output.as_str()), (Some(0), false, "done\n"));
-		assert!(own_session.ms < 8000, "the run did not wait for the program to close the outputs: {} ms", own_session.ms);
+		// The line waits a second, so the program has left the group before the line ends.
+		let own_session = "perl -MPOSIX -e 'POSIX::setsid(); sleep 8' & sleep 1; echo done";
+		let left = run(own_session, 20_000, 1024).await;
+		assert_eq!((left.code, left.timed_out, left.output.as_str()), (Some(0), false, "done\n"));
+		assert!(left.ms < 5000, "the run did not wait for the program to close the outputs: {} ms", left.ms);
+		// The moment the outputs are read from after the line's end is not counted against the limit.
+		let near_limit = run(own_session, 1950, 1024).await;
+		assert_eq!((near_limit.code, near_limit.timed_out), (Some(0), false), "a line that ended inside its limit did not time out: {near_limit:?}");
 	}
 }

@@ -19,6 +19,12 @@ const SHOWN_BYTES: usize = 4000;
 /// one it is asked to read.
 const HANDED_FILE_BYTES: usize = 8000;
 
+/// The learner's file as the teacher is handed it with its test's first pass: its text. None for
+/// a file that is not text or is longer than the teacher is handed, which it is asked to read.
+pub fn handed_file(bytes: Vec<u8>) -> Option<String> {
+	String::from_utf8(bytes).ok().filter(|text| text.len() <= HANDED_FILE_BYTES)
+}
+
 /// A posed problem's file and its test.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProblemTest {
@@ -117,17 +123,6 @@ impl TestRun {
 	}
 }
 
-/// "[Test] The latest run of `python3 test_two_sum.py` on two_sum.py failed.": how `run`, the
-/// latest run of `test`, ended, for the teacher.
-fn ended_line(test: &ProblemTest, run: &TestRun) -> String {
-	let ended = match run.end {
-		TestEnd::Passed => "passed".to_owned(),
-		TestEnd::Failed => "failed".to_owned(),
-		TestEnd::TimedOut => format!("was stopped after {} s", run.ms / 1000),
-	};
-	format!("[Test] The latest run of `{}` on {} {ended}.", test.command, test.file)
-}
-
 /// The end of what `run` printed, led in for the teacher. Empty when it printed nothing.
 fn printed_last(run: &TestRun) -> String {
 	match run.shown().1 {
@@ -139,8 +134,13 @@ fn printed_last(run: &TestRun) -> String {
 /// What the teacher is told of `run`, the latest run of `test` that ended, with the learner's
 /// next message. `newer`: a run that began after it is still going.
 pub fn test_note(test: &ProblemTest, run: &TestRun, newer: bool) -> String {
+	let ended = match run.end {
+		TestEnd::Passed => "passed".to_owned(),
+		TestEnd::Failed => "failed".to_owned(),
+		TestEnd::TimedOut => format!("was stopped after {} s", run.ms / 1000),
+	};
 	let going = if newer { " A newer run is still going." } else { "" };
-	format!("{}{going}{}", ended_line(test, run), printed_last(run))
+	format!("[Test] The latest run of `{}` on {} {ended}.{going}{}", test.command, test.file, printed_last(run))
 }
 
 /// The id of the marker that tells of the first pass of the problem posed by `call_id`: one per
@@ -150,16 +150,17 @@ pub fn test_passed_id(call_id: &str) -> String {
 }
 
 /// The hidden marker that wakes the teacher in `chat_id` when `run`, of the test of the problem
-/// posed by `call_id`, is the problem's first pass. `their_file`: what the learner's file holds,
-/// when it could be read as text. The teacher is handed it, since a pass alone does not show it
-/// their code and it is not relied on to read the file.
+/// posed by `call_id`, is the problem's first pass. `their_file`: the learner's file as that run
+/// found it (`handed_file`). The teacher is handed it, since a pass alone does not show it their
+/// code and it is not relied on to read the file. The marker may wait before it is delivered, so
+/// it names this run and this file, not the latest.
 pub fn new_test_passed_marker(chat_id: &str, call_id: &str, test: &ProblemTest, run: &TestRun, their_file: Option<&str>) -> Json {
 	let told_once = "godspeed tells you this once, when their test first passes: it is not a message from the learner.";
-	let (read_it, holds) = match their_file {
-		Some(text) if text.len() <= HANDED_FILE_BYTES => (String::new(), format!("\n\n{} now holds:\n{}", test.file, text.trim_end())),
-		_ => (format!(" Read {} before you conclude.", test.file), String::new()),
+	let (read_it, held) = match their_file {
+		Some(text) => (String::new(), format!("\n\nWhen it passed, {} held:\n{}", test.file, text.trim_end())),
+		None => (format!(" Read {} before you conclude.", test.file), String::new()),
 	};
-	let content = format!("{} {told_once}{read_it}{}{holds}", ended_line(test, run), printed_last(run));
+	let content = format!("[Test] `{}` on {} passed. {told_once}{read_it}{}{held}", test.command, test.file, printed_last(run));
 	Json::Obj(marker(test_passed_id(call_id), TEST_PASSED, content, false, json!({ "chatId": chat_id, "problemCallId": call_id })))
 }
 
@@ -231,14 +232,19 @@ mod tests {
 		assert_eq!(
 			marker["content"].as_str(),
 			Some(
-				"[Test] The latest run of `python3 test_two_sum.py` on two_sum.py passed. godspeed tells you this once, when their test first passes: it is not a message from the learner. It printed last:\nOK\n\ntwo_sum.py now holds:\ndef two_sum(nums, target):\n    return [0, 1]"
+				"[Test] `python3 test_two_sum.py` on two_sum.py passed. godspeed tells you this once, when their test first passes: it is not a message from the learner. It printed last:\nOK\n\nWhen it passed, two_sum.py held:\ndef two_sum(nums, target):\n    return [0, 1]"
 			)
 		);
 		// A file too long to hand over, or one that is not text, is the teacher's to read.
-		let content = |their_file: Option<&str>| new_test_passed_marker("chat_1", "p1", &test, &passed, their_file)["content"].str_or_empty().to_owned();
-		let long = "x".repeat(HANDED_FILE_BYTES + 1);
-		for unread in [content(Some(&long)), content(None)] {
-			assert!(unread.ends_with("it is not a message from the learner. Read two_sum.py before you conclude. It printed last:\nOK"), "{unread}");
+		assert_eq!(handed_file(b"x = 1\n".to_vec()).as_deref(), Some("x = 1\n"));
+		assert_eq!(handed_file(vec![b'x'; HANDED_FILE_BYTES]).map(|text| text.len()), Some(HANDED_FILE_BYTES));
+		for unread in [vec![b'x'; HANDED_FILE_BYTES + 1], vec![0xff, 0xfe]] {
+			assert_eq!(handed_file(unread), None);
 		}
+		let unread = new_test_passed_marker("chat_1", "p1", &test, &passed, None);
+		assert_eq!(
+			unread["content"].as_str(),
+			Some("[Test] `python3 test_two_sum.py` on two_sum.py passed. godspeed tells you this once, when their test first passes: it is not a message from the learner. Read two_sum.py before you conclude. It printed last:\nOK")
+		);
 	}
 }

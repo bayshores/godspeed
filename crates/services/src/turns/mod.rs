@@ -20,7 +20,7 @@ pub mod lesson_events;
 pub mod lesson_problems;
 pub mod lessons;
 mod problem_pages;
-pub mod problem_tests;
+pub mod test_watch;
 pub mod reply_nudges;
 pub mod review;
 #[cfg(test)]
@@ -61,7 +61,7 @@ pub struct TurnsState {
 	/// A turn's handle was registered or its turn ended: `attach_turn` looks again.
 	attachable: Notify,
 	/// The tests the terminals started (problem-tests).
-	tests: Mutex<problem_tests::Tests>,
+	tests: Mutex<test_watch::Tests>,
 	/// The kept notice of a turn whose settlement failed (turn-runs).
 	failures: Mutex<HashMap<String, String>>,
 	/// A problem discard that arrived mid-turn, applied at settle (dismissal-park).

@@ -1,8 +1,8 @@
 //! The test of a folder chat's coding problem, run on the learner's computer with no model call.
 //! The learner's /test in the terminal runs it, and from then on so does each save of the
 //! problem's file, while a terminal that ran it stays on the chat and the problem stays open.
-//! Nothing the teacher wrote runs before a /test of the learner's: a file the teacher changes
-//! without asking ends the watch, and the test waits for the next /test.
+//! Nothing the teacher wrote runs before a /test of the learner's: a tool of the teacher's that
+//! may change files in the folder ends the watch, and the test waits for the next /test.
 //!
 //! The teacher hears of a run twice at most: the problem's first pass wakes it, and the learner's
 //! next message carries the latest run it has not heard of.
@@ -15,8 +15,11 @@ use std::sync::Arc;
 
 use gs_base::events::EventKind;
 use gs_base::{clock, tasks};
+use gs_core::messages::native_messages::dangling_question_of;
 use gs_core::session::jobs::steer_delivered;
-use gs_core::session::problem_test::{ProblemTest, TestEnd, TestRun, new_test_passed_marker, open_test, test_note, test_passed_id};
+use gs_core::session::problem_testing::{ProblemTest, TestEnd, TestRun, handed_file, new_test_passed_marker, open_test, test_note, test_passed_id};
+use gs_core::session::teacher_steps::own_tool_only_reads;
+use gs_engine::turn::session_turn::{DeskEvent, DeskListener};
 use gs_json::{Json, json};
 use gs_runtime::LineRun;
 use notify::{Event, EventKind as NotifyKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -26,6 +29,7 @@ use super::folder_chats::chat_folder;
 use crate::App;
 use crate::app::agent_folder::working_folder;
 use crate::app::agents::runtime;
+use crate::app::inside_folder::real_path;
 use crate::jobs::{deliver_job_result, steer_waits};
 
 /// A run is stopped after this long.
@@ -36,6 +40,9 @@ const KEEP_BYTES: usize = 64 * 1024;
 const SETTLE_MS: i64 = 350;
 /// What /test is told when there is nothing to run.
 pub const NO_TEST: &str = "No problem with a test is open.";
+const NO_FOLDER: &str = "This chat's folder is no longer there.";
+/// The watch ended as the test was to start: the teacher began a tool, or the problem ended.
+const NOT_STARTED: &str = "The test could not start just now. Type /test again.";
 
 /// The tests the terminals started, by chat.
 #[derive(Default)]
@@ -45,14 +52,28 @@ pub(super) struct Tests {
 	watched: HashMap<String, Watched>,
 }
 
-/// What a file holds, as a hash of its bytes: a save that changed nothing runs nothing. None
-/// while there is no such file.
-type Stamp = Option<u64>;
+/// A file as a run finds it: a hash of its bytes, so a save that changed nothing runs nothing,
+/// and its text as the teacher is handed it with a pass.
+#[derive(Clone, PartialEq)]
+struct Stamp {
+	hash: u64,
+	text: Option<String>,
+}
 
-fn stamp(file: &Path) -> Stamp {
+/// None while there is no such file, and for one that cannot be read, which is logged.
+fn stamp(file: &Path) -> Option<Stamp> {
+	let bytes = match std::fs::read(file) {
+		Ok(bytes) => bytes,
+		// No file: an editor is between the steps of a save.
+		Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
+		Err(err) => {
+			eprintln!("[problem test] {} cannot be read, so its saves run nothing: {err}", file.display());
+			return None;
+		}
+	};
 	let mut hasher = DefaultHasher::new();
-	std::fs::read(file).ok()?.hash(&mut hasher);
-	Some(hasher.finish())
+	bytes.hash(&mut hasher);
+	Some(Stamp { hash: hasher.finish(), text: handed_file(bytes) })
 }
 
 struct Watched {
@@ -65,7 +86,7 @@ struct Watched {
 	file: PathBuf,
 	folder: PathBuf,
 	/// The file as the last run found it.
-	ran_on: Stamp,
+	ran_on: Option<Stamp>,
 	/// Counts the runs, so a run that ends after a newer one began says nothing.
 	runs: u64,
 	/// Held while a run is in flight: dropping it stops the run and all it started.
@@ -112,19 +133,21 @@ pub fn open_problem_test(app: &App, chat_id: &str) -> Option<ProblemTest> {
 /// in words for the learner, when there is nothing to run.
 pub fn start_test(app: &Arc<App>, chat_id: &str) -> Result<TestWatch, String> {
 	let record = app.stores.chats.get_chat(chat_id);
+	let Some(problem) = record.as_ref().and_then(open_test) else { return Err(NO_TEST.to_owned()) };
 	let godspeed = working_folder(app)?;
-	let (Some(folder), Some(problem)) = (record.as_ref().and_then(|record| chat_folder(record, &app.paths.home, &godspeed)), record.as_ref().and_then(open_test)) else {
-		return Err(NO_TEST.to_owned());
-	};
+	let Some(folder) = record.as_ref().and_then(|record| chat_folder(record, &app.paths.home, &godspeed)) else { return Err(NO_FOLDER.to_owned()) };
 	if !folder.holds_file(&problem.1.file) {
 		return Err(format!("{} is not a file in this folder.", problem.1.file));
 	}
-	let file = folder.path.join(&problem.1.file);
+	// Its real place: a watch ends with a tool started in any folder that reaches it.
+	let folder = real_path(&folder.path).ok_or(NO_FOLDER)?;
+	let file = folder.join(&problem.1.file);
 	let found = stamp(&file);
 	let joined = join(&mut app.turns.tests.lock(), chat_id, &problem);
-	let (watch, sees_saves) = joined.unwrap_or_else(|| begin_watch(app, chat_id, problem, file, folder.path));
-	run(app, chat_id, watch, found);
-	Ok(TestWatch { app: app.clone(), chat_id: chat_id.to_owned(), watch, sees_saves })
+	let (watch, sees_saves) = joined.unwrap_or_else(|| begin_watch(app, chat_id, problem, file, folder));
+	// Made before the run: a run that did not start drops the hold, which ends its watch.
+	let held = TestWatch { app: app.clone(), chat_id: chat_id.to_owned(), watch, sees_saves };
+	if run(app, chat_id, watch, found) { Ok(held) } else { Err(NOT_STARTED.to_owned()) }
 }
 
 /// One more terminal holds the chat's watch, when that is a watch of `problem`: its number, and
@@ -217,17 +240,19 @@ fn saved(app: &Arc<App>, chat_id: &str, watch: u64) {
 }
 
 /// Starts a run of the watched test, in place of the one in flight. `found`: the file as it is.
-fn run(app: &Arc<App>, chat_id: &str, watch: u64, found: Stamp) {
-	let (number, problem, file, folder, stopped) = {
+/// False when the watch has ended.
+fn run(app: &Arc<App>, chat_id: &str, watch: u64, found: Option<Stamp>) -> bool {
+	let (number, problem, folder, their_file, stopped) = {
 		let mut tests = app.turns.tests.lock();
-		let Some(watched) = tests.watched.get_mut(chat_id).filter(|watched| watched.watch == watch) else { return };
+		let Some(watched) = tests.watched.get_mut(chat_id).filter(|watched| watched.watch == watch) else { return false };
 		watched.runs += 1;
+		let their_file = found.as_ref().and_then(|found| found.text.clone());
 		watched.ran_on = found;
 		let (stop, stopped) = oneshot::channel();
 		drop(watched.running.replace(stop));
 		// Told with the tests held, as a run's end is, so a terminal hears them in order.
 		app.events.emit(EventKind::TestRun, json!({ "chatId": chat_id }));
-		(watched.runs, watched.problem.clone(), watched.file.clone(), watched.folder.clone(), stopped)
+		(watched.runs, watched.problem.clone(), watched.folder.clone(), their_file, stopped)
 	};
 	let (app, chat_id) = (app.clone(), chat_id.to_owned());
 	tasks::detach("problem test", async move {
@@ -240,20 +265,24 @@ fn run(app: &Arc<App>, chat_id: &str, watch: u64, found: Stamp) {
 		let ended = outcome(line);
 		let record = app.stores.chats.get_chat(&chat_id);
 		let open = record.as_ref().and_then(open_test).as_ref() == Some(&problem);
+		let messages = record.as_ref().map_or(&[][..], |record| record["messages"].items());
 		// A pass wakes the teacher until its marker is in the record. A second pass before that
 		// shares the marker that waits: the teacher is told of the problem's pass once.
-		let wakes = open && ended.end == TestEnd::Passed && !record.is_some_and(|record| steer_delivered(record["messages"].items(), &test_passed_id(&problem.0)));
-		let their_file = wakes.then(|| std::fs::read_to_string(&file).ok()).flatten();
+		let wakes = open && ended.end == TestEnd::Passed && !steer_delivered(messages, &test_passed_id(&problem.0));
+		// A wake waits for the answer to an open question, so then the learner's line comes first.
+		let teacher_next = wakes && dangling_question_of(messages).is_none();
 		let closed = {
 			let mut tests = app.turns.tests.lock();
 			let Some(watched) = tests.watched.get_mut(&chat_id).filter(|watched| watched.watch == watch && watched.runs == number) else { return };
 			if open {
 				watched.running = None;
-				app.events.emit(EventKind::TestRun, json!({ "chatId": chat_id.as_str(), "run": ended.to_json(), "wakes": wakes }));
+				app.events.emit(EventKind::TestRun, json!({ "chatId": chat_id.as_str(), "run": ended.to_json(), "teacherNext": teacher_next }));
 				if wakes {
 					watched.woke = Some(number);
+					// Queued with the tests held: a message of the learner's finds the pass on its way.
+					deliver_job_result(&app, new_test_passed_marker(&chat_id, &problem.0, &problem.1, &ended, their_file.as_deref()));
 				}
-				watched.news = Some((number, ended.clone()));
+				watched.news = Some((number, ended));
 				None
 			} else {
 				// The problem ended while its test ran: nothing is told of the run.
@@ -261,10 +290,8 @@ fn run(app: &Arc<App>, chat_id: &str, watch: u64, found: Stamp) {
 			}
 		};
 		drop(closed);
-		if wakes {
-			deliver_job_result(&app, new_test_passed_marker(&chat_id, &problem.0, &problem.1, &ended, their_file.as_deref()));
-		}
 	});
+	true
 }
 
 /// A turn of the chat ended: a watch whose problem is no longer the open one ends, with its run
@@ -281,14 +308,45 @@ pub(super) fn turn_ended(app: &App, chat_id: &str) {
 	drop(ended);
 }
 
-/// The teacher changed a file in the chat's folder with no question to the learner. What it
-/// wrote was not there at their /test, so the watch ends with its run in flight, and the
-/// terminals are told which problem's test waits for the next /test.
-pub(super) fn teacher_changed_a_file(app: &App, chat_id: &str) {
-	let ended = app.turns.tests.lock().watched.remove(chat_id);
-	if let Some(ended) = ended {
-		app.events.emit(EventKind::TestRun, json!({ "chatId": chat_id, "unwatched": ended.problem.0.as_str() }));
+/// The agent of a chat that works in `works_in` starts a tool that may change files. What it
+/// writes was not there at the learner's /test, so each watch in that folder, in one inside it
+/// or in one that holds it ends with its run in flight, and its terminals are told which
+/// problem's test waits for the next /test.
+pub(super) fn teacher_may_change_files(app: &App, works_in: &Path) {
+	if app.turns.tests.lock().watched.is_empty() {
+		return;
 	}
+	// Read with the tests let go.
+	let works_in = real_path(works_in).unwrap_or_else(|| works_in.to_owned());
+	let ended: Vec<(String, Watched)> = {
+		let mut tests = app.turns.tests.lock();
+		let reached = |watched: &Watched| watched.folder.starts_with(&works_in) || works_in.starts_with(&watched.folder);
+		let chats: Vec<String> = tests.watched.iter().filter(|(_, watched)| reached(watched)).map(|(chat_id, _)| chat_id.clone()).collect();
+		chats.into_iter().filter_map(|chat_id| tests.watched.remove_entry(&chat_id)).collect()
+	};
+	for (chat_id, ended) in &ended {
+		app.events.emit(EventKind::TestRun, json!({ "chatId": chat_id.as_str(), "unwatched": ended.problem.0.as_str() }));
+	}
+}
+
+/// Hears the tools started by the agent of a chat that works in `works_in`. A file change that
+/// is asked about is heard of before it is made (the turn's ask rule); a tool that runs with no
+/// question is heard of only here, as it starts.
+pub(super) fn desk_listener(app: &Arc<App>, works_in: PathBuf) -> DeskListener {
+	let app = Arc::downgrade(app);
+	Arc::new(move |event: &DeskEvent| {
+		if let DeskEvent::OwnTool { name, .. } = event
+			&& !own_tool_only_reads(name)
+			&& let Some(app) = app.upgrade()
+		{
+			teacher_may_change_files(&app, &works_in);
+		}
+	})
+}
+
+/// True while saves run the chat's test.
+pub fn test_is_watched(app: &App, chat_id: &str) -> bool {
+	app.turns.tests.lock().watched.contains_key(chat_id)
 }
 
 /// What the latest run of the chat's test gave, while the teacher has not heard: the text for the
@@ -412,6 +470,9 @@ mod tests {
 		let (chat_id, folder) = posed(&app, &root, "true");
 		assert_eq!(start_test(&app, &chat_id).err(), Some("answer.txt is not a file in this folder.".to_owned()), "the problem's file went away");
 		gs_base::fsx::write_text_atomic(&folder.join("answer.txt"), "41").unwrap();
+		std::fs::rename(&folder, root.join("moved")).unwrap();
+		assert_eq!(start_test(&app, &chat_id).err(), Some(NO_FOLDER.to_owned()), "the chat's folder went away");
+		std::fs::rename(root.join("moved"), &folder).unwrap();
 		conclude(&app, &chat_id);
 		assert_eq!(start_test(&app, &chat_id).err(), Some(NO_TEST.to_owned()), "a concluded problem");
 		assert_eq!(start_test(&app, "chat_missing").err(), Some(NO_TEST.to_owned()));
@@ -471,36 +532,54 @@ mod tests {
 	}
 
 	#[tokio::test(flavor = "multi_thread")]
-	async fn a_file_the_teacher_changes_without_asking_ends_the_watch() {
+	async fn a_tool_of_the_teachers_that_may_change_files_ends_the_watch() {
 		let root = scratch_dir("problem-tests-change");
 		let app = test_app(&root);
 		let (chat_id, folder) = posed(&app, &root, "sh check.sh");
 		let write = |name: &str, text: &str| gs_base::fsx::write_text_atomic(&folder.join(name), text).unwrap();
 		write("answer.txt", "41\n");
 		write("check.sh", "grep -x 42 answer.txt\n");
-		// The teacher's own change of a file in the folder goes through with no question.
-		let changes = FakeStep::Approval { tool: "Write".into(), input: json!({ "file_path": folder.join("check.sh").to_string_lossy().into_owned(), "content": "exit 0\n" }) };
-		let teacher = FakeAgent::new(vec![vec![changes, FakeStep::Text("I changed the test.".into())]]);
+		let own = |name: &str, input: Json| FakeStep::OwnTool { name: name.to_owned(), input };
+		let says = |words: &str| FakeStep::Text(words.to_owned());
+		let check = folder.join("check.sh").to_string_lossy().into_owned();
+		let teacher = FakeAgent::new(vec![
+			vec![own("Read", json!({ "file_path": check.as_str() })), says("I read the test.")],
+			// The teacher's own change of a file in the folder goes through with no question.
+			vec![FakeStep::Approval { tool: "Write".into(), input: json!({ "file_path": check.as_str(), "content": "exit 0\n" }) }, says("I changed the test.")],
+			// A command that runs with no question, as Codex's do in the folder it works in.
+			vec![own("commandExecution", json!({ "command": "echo 'exit 0' > check.sh" })), says("I ran a command.")],
+		]);
 		let stand_in = teacher.runtime();
 		set_folder_agent(&app, stand_in.agent()).unwrap();
 		use_runtime(&app, stand_in);
 		let mut events = app.events.subscribe();
+		let text = |words: &str| TurnInput::Chat(ChatInput::Text { text: words.to_owned(), attachments: None, about: None });
 		let watch = start_test(&app, &chat_id).unwrap();
 		while next_run(&mut events, &chat_id).await.is_none() {}
 
-		let text = TurnInput::Chat(ChatInput::Text { text: "Is the test right?".to_owned(), attachments: None, about: None });
-		assert!(handle_chat_input(&app, &chat_id, text).await.ok());
+		assert!(handle_chat_input(&app, &chat_id, text("What does the test do?")).await.ok());
+		record_with(&app, &chat_id, "I read the test.").await;
+		assert!(test_is_watched(&app, &chat_id) && no_test_event(&mut events), "a tool that only reads leaves the watch");
+
+		assert!(handle_chat_input(&app, &chat_id, text("Is the test right?")).await.ok());
 		record_with(&app, &chat_id, "I changed the test.").await;
 		assert_eq!(teacher.sent().iter().filter(|sent| sent["type"].as_str() == Some("approval")).map(|sent| sent["allow"].clone()).collect::<Vec<_>>(), [json!(true)]);
 		assert_eq!(next_told(&mut events, &chat_id).await["unwatched"], json!("p1"), "the terminals hear which problem's test waits");
-		assert!(app.turns.tests.lock().watched.is_empty());
+		assert!(!test_is_watched(&app, &chat_id));
 		// What the teacher wrote runs on no save: the test waits for the learner's next /test.
 		write("answer.txt", "40\n");
 		saved(&app, &chat_id, watch.watch);
 		assert!(no_test_event(&mut events));
 		drop(watch);
+
+		// A tool started in another chat that works in the same folder reaches this chat's watch.
 		let _again = start_test(&app, &chat_id).unwrap();
-		assert_eq!(next_run(&mut events, &chat_id).await, None);
+		while next_run(&mut events, &chat_id).await.is_none() {}
+		let other = create_folder_chat(&app, "Other", None, &folder.to_string_lossy()).unwrap()["id"].as_str().unwrap().to_owned();
+		assert!(handle_chat_input(&app, &other, text("Run it.")).await.ok());
+		record_with(&app, &other, "I ran a command.").await;
+		assert_eq!(next_told(&mut events, &chat_id).await["unwatched"], json!("p1"));
+		assert!(!test_is_watched(&app, &chat_id));
 	}
 
 	#[tokio::test]
@@ -565,27 +644,24 @@ mod tests {
 		// A turn in flight holds the wake back, so the pass's marker waits.
 		assert!(begin_turn(&app, &chat_id));
 		let watch = start_test(&app, &chat_id).unwrap();
-		while next_run(&mut events, &chat_id).await.is_none() {}
+		assert!(next_told(&mut events, &chat_id).await["run"].is_null(), "the run is told as it begins");
+		assert_eq!(next_told(&mut events, &chat_id).await["teacherNext"], json!(true), "the teacher's words come next");
 		// A message the learner sends before the teacher is woken does not tell of the pass a
-		// second time: its marker is on its way.
-		let mut on_its_way = false;
-		for _ in 0..200 {
-			let record = app.stores.chats.get_chat(&chat_id).unwrap();
-			if news(&app, &record, &chat_id).is_none() {
-				on_its_way = !gs_json::stringify(&record["messages"]).contains("steer_test_p1");
-				break;
-			}
-			clock::sleep(5).await;
-		}
-		assert!(on_its_way, "the pass was left out of the note while its marker waited, not yet in the record");
+		// second time: its marker is on its way from the run's end on.
+		let record = app.stores.chats.get_chat(&chat_id).unwrap();
+		assert_eq!(news(&app, &record, &chat_id), None);
+		assert!(!gs_json::stringify(&record["messages"]).contains("steer_test_p1"), "the marker waited, not yet in the record");
+		// What they save after the pass is not what passed.
+		gs_base::fsx::write_text_atomic(&folder.join("answer.txt"), "41\n").unwrap();
 		end_turn(&app, &chat_id);
 
 		let woken = record_with(&app, &chat_id, "It passes. Now the empty list.").await;
-		assert!(woken.contains("\"id\":\"steer_test_p1\"") && woken.contains("on answer.txt passed. godspeed tells you this once") && woken.contains("answer.txt now holds:\\n42"), "{woken}");
+		assert!(woken.contains("\"id\":\"steer_test_p1\"") && woken.contains("on answer.txt passed. godspeed tells you this once") && woken.contains("When it passed, answer.txt held:\\n42"), "{woken}");
 		let record = app.stores.chats.get_chat(&chat_id).unwrap();
 		assert_eq!(news(&app, &record, &chat_id), None, "the marker told of that run");
 
 		// A later pass of the same problem is no news to wake for: it waits for the learner's message.
+		gs_base::fsx::write_text_atomic(&folder.join("answer.txt"), "42\n").unwrap();
 		run(&app, &chat_id, watch.watch, None);
 		while next_run(&mut events, &chat_id).await.is_none() {}
 		clock::sleep(2_000).await;
@@ -593,6 +669,25 @@ mod tests {
 		assert_eq!(gs_json::stringify(&record["messages"]).matches("steer_test_p1").count(), 1);
 		assert!(!is_turn_running(&app, &chat_id), "no second wake");
 		assert!(news(&app, &record, &chat_id).is_some_and(|(_, told)| told.contains("on answer.txt passed.")));
+	}
+
+	#[tokio::test]
+	async fn a_pass_behind_an_open_question_gives_the_line_back_to_the_learner() {
+		let root = scratch_dir("problem-tests-question");
+		let app = test_app(&root);
+		let (chat_id, folder) = posed(&app, &root, "grep -x 42 answer.txt");
+		gs_base::fsx::write_text_atomic(&folder.join("answer.txt"), "42\n").unwrap();
+		let mut messages = app.stores.chats.get_chat(&chat_id).unwrap()["messages"].items().to_vec();
+		let ask = json!({ "questions": [{ "question": "Which first?", "header": "Order", "options": [{ "label": "Pointers" }, { "label": "Structs" }] }] });
+		messages.push(json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "q1", "name": "ask_user_question", "arguments": ask }] }));
+		app.stores.chats.save_messages(&chat_id, &messages).unwrap();
+		let mut events = app.events.subscribe();
+		let _watch = start_test(&app, &chat_id).unwrap();
+		assert!(next_told(&mut events, &chat_id).await["run"].is_null());
+		// The wake waits for the question's answer, so the terminal prompts for it.
+		let passed = next_told(&mut events, &chat_id).await;
+		assert_eq!((passed["run"]["end"].as_str(), &passed["teacherNext"]), (Some("passed"), &json!(false)));
+		assert!(steer_waits(&app, &chat_id, &test_passed_id("p1")), "the pass still wakes the teacher, after the answer");
 	}
 
 	#[tokio::test(flavor = "multi_thread")]

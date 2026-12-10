@@ -16,11 +16,11 @@ use std::sync::Arc;
 use gs_base::events::{Event, EventKind};
 use gs_base::tasks;
 use gs_core::messages::input_events::{About, ChatInput};
-use gs_core::session::problem_test::TestRun;
+use gs_core::session::problem_testing::TestRun;
 use gs_json::Json;
 use gs_services::app::teacher_name;
 use gs_services::turns::folder_chats::{create_folder_chat, folder_chat};
-use gs_services::turns::problem_tests::{NO_TEST, TestWatch, open_problem_test, start_test};
+use gs_services::turns::test_watch::{NO_TEST, TestWatch, open_problem_test, start_test, test_is_watched};
 use gs_services::turns::turn_runs::{abort_turn, attach_turn};
 use gs_services::turns::answer_approval;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
@@ -345,9 +345,11 @@ impl Terminal {
 			self.say_apart(&format!("{failure}\n\n")).await?;
 		}
 		self.show_waiting(load).await?;
-		// Only while that problem is still the open one: a new problem says how to run its own test.
+		// Only while that problem is still the open one, with no /test typed since: a new problem
+		// says how to run its own test.
 		if let Some(ended) = self.unwatched.take()
 			&& load.extras.open_problem.as_ref().is_some_and(|problem| problem.tool_call_id.as_ref() == ended)
+			&& !self.chat_id.as_deref().is_some_and(|chat_id| test_is_watched(&self.app, chat_id))
 		{
 			self.say_apart(&format!("{}\n", unwatched_text(&teacher_name(&self.app)))).await?;
 		}
@@ -436,8 +438,6 @@ impl Terminal {
 				Ok(watch) => {
 					let sees_saves = watch.sees_saves;
 					self.tests = Some(watch);
-					// Saves run the test again: there is nothing left to say about a watch that ended.
-					self.unwatched = None;
 					if sees_saves { Ok(()) } else { self.say(&format!("{}\n", unseen_saves_text())).await }
 				}
 				Err(why) if load.running => self.say(&format!("{why}\n")).await,
@@ -478,14 +478,16 @@ impl Terminal {
 			eprintln!("[terminal command] a test run that cannot be read: {run:?}");
 			return Ok(());
 		}
-		// A message the teacher is in the middle of is not cut in two: only the run's end is kept,
-		// for after it.
+		// A message the teacher is in the middle of is not cut in two: the latest run that ended is
+		// kept for after it.
 		if !self.streaming.is_empty() {
-			self.held_run = ended;
+			if ended.is_some() {
+				self.held_run = ended;
+			}
 			return Ok(());
 		}
-		// A pass that wakes the teacher is followed by its words, not by the learner's line.
-		self.show_test(ended.as_ref(), in_turn || told["wakes"].as_bool() == Some(true)).await
+		// A pass that wakes the teacher now is followed by its words, not by the learner's line.
+		self.show_test(ended.as_ref(), in_turn || told["teacherNext"].as_bool() == Some(true)).await
 	}
 
 	/// A run of the test as it begins (None) or as it ended. One that ended gives the line back to

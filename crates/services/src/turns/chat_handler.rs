@@ -6,6 +6,7 @@
 //! `turn_runs`. Sending the event only acknowledges.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
@@ -41,7 +42,7 @@ use super::lesson_problems::problems_view;
 use super::job_host::run_job;
 use super::lesson_session::{SessionPlan, SessionPlanFacts, opener, settle_turn_session};
 use super::lesson_setup::{LessonTurn, draws_figures, every_turn_rules_for, lesson_setup};
-use super::problem_tests;
+use super::test_watch;
 use super::reply_nudges::{add_notes, reply_notes, take_notes};
 use super::review::askable;
 use super::turn_liveness::{begin_turn, end_turn, turn_started};
@@ -174,7 +175,7 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 	};
 
 	// What the open problem's test last gave, for the app note, while the teacher has not heard.
-	let (test_run, test_note) = problem_tests::news(app, &record, chat_id).unzip();
+	let (test_run, test_note) = test_watch::news(app, &record, chat_id).unzip();
 	let mut test_told = None;
 
 	// The [Today] note goes right before a learner message when the day, the open deadlines or a
@@ -231,7 +232,7 @@ fn write_ahead(app: &Arc<App>, chat_id: &str, input: &TurnInput, attachments: &[
 		record_answer(app, &record, answer);
 	}
 	if let Some(run) = test_told {
-		problem_tests::told(app, chat_id, run);
+		test_watch::told(app, chat_id, run);
 	}
 	note_steers_durable(app, chat_id, &merged);
 	Ok(Accepted { record, appends, merged, cause })
@@ -245,6 +246,20 @@ fn cites_check(app: &Arc<App>, chat_id: &str) -> TextCheck {
 		let checked = check_cites(&app, text);
 		add_notes(&app, &chat_id, [mark_notes(&checked)]);
 		checked.text
+	})
+}
+
+/// The ask rule of a chat that works in the learner's `folder`: it changes files inside it
+/// without asking. A watch of a problem's test there ends before the change is made, which no
+/// other hearing of the change is sure to be.
+fn free_changes(app: &Arc<App>, folder: PathBuf) -> AskRule {
+	let app = Arc::downgrade(app);
+	Arc::new(move |ask| {
+		let free = changes_file_inside(ask, &folder);
+		if free && let Some(app) = app.upgrade() {
+			test_watch::teacher_may_change_files(&app, &folder);
+		}
+		free
 	})
 }
 
@@ -273,6 +288,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		Some(folder) => (folder.path, vec![attachments, godspeed_folder]),
 		None => (godspeed_folder, vec![attachments]),
 	};
+	let works_in = cwd.clone();
 	let plan = SessionPlan {
 		chat_id: chat_id.to_owned(),
 		runtime,
@@ -298,22 +314,12 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		model,
 		folds_steers: agent == FolderAgent::Codex,
 		refuse_asks: (cause == TurnCause::Job).then(|| JOB_ASK_REFUSAL.to_owned()),
-		// A chat that works in the learner's folder changes files inside it without asking.
-		allow_asks: free_writes.map(|folder| -> AskRule {
-			let (app, chat_id) = (Arc::downgrade(app), chat_id.to_owned());
-			Arc::new(move |ask| {
-				let free = changes_file_inside(ask, &folder);
-				// What it writes was not there at the learner's /test, so that test's watch ends.
-				if free && let Some(app) = app.upgrade() {
-					problem_tests::teacher_changed_a_file(&app, &chat_id);
-				}
-				free
-			})
-		}),
+		allow_asks: free_writes.map(|folder| free_changes(app, folder)),
 	});
 
 	turn.subscribe(turn_work::listener(app, chat_id, record["spaceId"].as_str()));
 	turn.on_desk(turn_work::desk_listener(app, chat_id));
+	turn.on_desk(test_watch::desk_listener(app, works_in));
 	let steps = collect_usage_and_notes(app, chat_id, kind == ChatKind::Chat, &turn);
 
 	// Registered before the turn starts, so markers pending for the chat ride its first call. A

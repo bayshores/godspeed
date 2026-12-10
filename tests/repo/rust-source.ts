@@ -364,6 +364,31 @@ export function readAppCode(text: string): { code: string; testModules: string[]
 	return { code: out.join(""), testModules };
 }
 
+const PATH_MOD = /#\[path\s*=\s*"([^"]*)"\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;/g;
+
+/**
+ * The files named as test files (see `isTestOnly`) that the app builds all the same: no `mod`
+ * line behind a test cfg takes them in. The checks leave a file out by that name, so none of
+ * them reads such a file.
+ */
+export function builtTestNames(files: RustFile[]): string[] {
+	const crateOf = (file: string) => file.split("/")[1];
+	const read = files.map((entry) => ({ ...entry, testModules: readAppCode(entry.text).testModules }));
+	const takenForTests = (named: string): boolean => {
+		const dir = path.posix.dirname(named);
+		const stem = path.posix.basename(named, ".rs");
+		return read.some((holder) => {
+			if (holder.file === named || crateOf(holder.file) !== crateOf(named)) return false;
+			// `mod <stem>;` in the file of the folder that holds it.
+			if ([`${dir}.rs`, `${dir}/mod.rs`, `${dir}/lib.rs`, `${dir}/main.rs`].includes(holder.file) && holder.testModules.includes(stem)) return true;
+			// `#[path = "<file>"] mod <name>;`, read from the holder's folder or from its own module's.
+			const from = [path.posix.dirname(holder.file), holder.file.replace(/\.rs$/, "")];
+			return [...holder.text.matchAll(PATH_MOD)].some(([, to, name]) => holder.testModules.includes(name!) && from.some((folder) => path.posix.normalize(`${folder}/${to}`) === named));
+		});
+	};
+	return files.filter((entry) => entry.testOnly && !entry.file.includes("/tests/") && !takenForTests(entry.file)).map((entry) => entry.file);
+}
+
 /** The files that may declare a file's module (`mod name;`), with the module's name. None for a crate's root. */
 function declaredIn(file: string): { name: string; files: string[] } | undefined {
 	const match = /^(crates\/[^/]+\/src)\/(.+)\.rs$/.exec(file);

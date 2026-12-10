@@ -6,7 +6,7 @@ use gs_json::Json;
 use crate::messages::input_events::{ChatInput, TurnInput};
 use crate::messages::native_messages::active_problem_of;
 use crate::messages::role::{Role, is_custom};
-use crate::session::problem_test::TEST_PASSED;
+use crate::session::problem_testing::TEST_PASSED;
 
 /// The causes by name, in `TurnCause` order.
 const TURN_CAUSES: [&str; 10] = ["first", "answer", "message", "hint", "simpler", "next", "retry", "open_problem", "job", "test"];

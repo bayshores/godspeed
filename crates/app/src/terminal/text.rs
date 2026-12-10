@@ -2,7 +2,7 @@
 //! problem and the permission cards. Also what a line typed under a question is: its answer, or a
 //! message to the teacher.
 
-use gs_core::session::problem_test::{ProblemTest, TestEnd, TestRun};
+use gs_core::session::problem_testing::{ProblemTest, TestEnd, TestRun};
 use gs_json::Json;
 
 use crate::derive::lesson::Verdict;
@@ -87,9 +87,9 @@ pub(super) fn test_run_text(run: Option<&TestRun>) -> String {
 	lines.join("\n")
 }
 
-/// The teacher changed a file, so saves no longer run the open problem's test.
+/// The teacher started a tool that may change files, so saves no longer run the open problem's test.
 pub(super) fn unwatched_text(teacher: &str) -> String {
-	format!("  {teacher} changed a file in this folder. Type {TEST_KEY} to run the test again.")
+	format!("  {teacher} may have changed files here. Type {TEST_KEY} to run the test again.")
 }
 
 /// The folder of the problem's file cannot be watched.
@@ -300,7 +300,7 @@ mod tests {
 		assert!(shown.starts_with("  Test failed (0.1 s).\n    ...\n    line 11\n") && shown.ends_with("\n    line 40"), "{shown}");
 		let wide = run(TestEnd::Failed, 100, &"x".repeat(50_000));
 		assert!(wide.starts_with("  Test failed (0.1 s).\n    ...\n    xxx") && wide.len() < 5000, "one over-long line prints its end: {} bytes", wide.len());
-		assert_eq!(unwatched_text("Quigley"), "  Quigley changed a file in this folder. Type /test to run the test again.");
+		assert_eq!(unwatched_text("Quigley"), "  Quigley may have changed files here. Type /test to run the test again.");
 		assert_eq!(unseen_saves_text(), "  Saves are not seen in this folder, so type /test for each run.");
 	}
 
