@@ -1,7 +1,6 @@
 //! macOS AppKit, PDFKit, and UserNotifications integrations called through `objc2`.
 #![expect(unsafe_code, reason = "AppKit, PDFKit, and UserNotifications are called through objc2, whose calls are unsafe")]
 
-pub(crate) mod app_icon;
 pub(crate) mod countdown;
 pub(crate) mod notify;
 pub(crate) mod print;

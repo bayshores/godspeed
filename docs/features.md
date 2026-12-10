@@ -133,7 +133,6 @@ To add a row:
 | A space's own color: any hue and strength, or one of the eight. With a free color, the space's small details (menu squares, meters, check boxes) use the nearest of the eight. | Space tab menu, Color | `ctl:menu:space-color` | `screens_appearance.rs` | learner |  |
 | Reading font | Settings, Appearance | `ctl:settings:font-trigger` | `screens_settings.rs` | learner |  |
 | Text size | Settings, Appearance | `reg:settings:text-size-slider` | `screens_settings.rs` | learner |  |
-| App icon | Settings, Appearance | `reg:settings:group-app-icon` | `screens_settings.rs` | learner |  |
 | Teaching areas and switches | Settings, Teaching | `ctl:settings-teaching:area-<id>` | `screens_settings_agent.rs` | learner |  |
 | Quiz style | Settings, Teaching | `ctl:settings-teaching:quiz-mc` | `screens_settings_agent.rs` | learner |  |
 | Edit full instructions | Settings, Teaching | `ctl:settings-teaching:edit-instructions` | `screens_settings_agent.rs` | learner |  |

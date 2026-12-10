@@ -56,7 +56,6 @@ impl GeneralSettingsRecord {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AppearanceSettingsRecord {
 	pub(crate) font_family: Option<String>,
-	pub(crate) app_icon: Option<String>,
 	pub(crate) background: Background,
 	/// Black over the background at this alpha, 0 to 0.6.
 	pub(crate) dark_layer: f32,
@@ -140,7 +139,7 @@ impl Background {
 
 impl Default for AppearanceSettingsRecord {
 	fn default() -> Self {
-		Self { font_family: None, app_icon: None, background: Background::Fog, dark_layer: DARK_LAYER_START as f32 }
+		Self { font_family: None, background: Background::Fog, dark_layer: DARK_LAYER_START as f32 }
 	}
 }
 
@@ -151,7 +150,7 @@ impl AppearanceSettingsRecord {
 
 	/// The `appearance` section the record saves; the background and the dark layer are `look`'s.
 	pub(crate) fn to_put_json(&self) -> Json {
-		json!({ "fontFamily": self.font_family.as_deref(), "appIcon": self.app_icon.as_deref() })
+		json!({ "fontFamily": self.font_family.as_deref() })
 	}
 }
 
@@ -260,7 +259,6 @@ pub(crate) fn parse_general(effective: &Json) -> GeneralSettingsRecord {
 pub(crate) fn parse_appearance(appearance: &Json, look: &Json) -> AppearanceSettingsRecord {
 	AppearanceSettingsRecord {
 		font_family: appearance["fontFamily"].as_str().map(str::to_owned),
-		app_icon: appearance["appIcon"].as_str().map(str::to_owned),
 		background: Background::from_look(look),
 		// A look that could not be read starts as a new learner's does.
 		dark_layer: look["darkLayer"].as_f64().unwrap_or(DARK_LAYER_START) as f32,
@@ -441,7 +439,7 @@ mod tests {
 
 		patch_general_now(&app, &general_bool_patch("sounds", false)).unwrap();
 		patch_general_now(&app, &general_bool_patch("menuBarCountdown", false)).unwrap();
-		let next = AppearanceSettingsRecord { font_family: Some("Georgia".to_owned()), app_icon: Some("paper".to_owned()), ..Default::default() };
+		let next = AppearanceSettingsRecord { font_family: Some("Georgia".to_owned()), ..Default::default() };
 		put_appearance_now(&app, &next).unwrap();
 		patch_look_now(&app, &json!({ "backdrop": Background::Color(0x10141a).to_json() })).unwrap();
 		patch_look_now(&app, &json!({ "darkLayer": 0.45 })).unwrap();
@@ -459,7 +457,6 @@ mod tests {
 		assert!(!snap.general.menu_bar_countdown);
 		assert_eq!((&snap.appearance.background, snap.appearance.dark_layer), (&Background::Color(0x10141a), 0.45));
 		assert_eq!(snap.appearance.font_family.as_deref(), Some("Georgia"));
-		assert_eq!(snap.appearance.app_icon.as_deref(), Some("paper"));
 		assert_eq!(snap.vault.as_ref().map(|v| v.notes), Some(1));
 
 		let unlinked = change_vault_now(&app, &vault_path_body(None)).unwrap();

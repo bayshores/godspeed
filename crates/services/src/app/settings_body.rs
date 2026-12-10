@@ -5,7 +5,7 @@
 use gs_base::text;
 use gs_core::contracts::space::is_space_id;
 use gs_core::records::changelog::is_version;
-use gs_core::records::settings::{APP_ICONS, sanitize_teacher_name};
+use gs_core::records::settings::sanitize_teacher_name;
 use gs_core::records::settings_look::{LOOK_KEYS, check_look_field};
 use gs_core::records::teaching_areas::{TEACHING_AREAS, sanitize_area_rules};
 use gs_core::session::tool_switches::WRITABLE_TOOL_KEYS;
@@ -161,13 +161,6 @@ fn parse_appearance(body: &Json) -> Parsed {
 		}
 		out.insert("fontFamily", v.clone());
 	}
-	if let Some(v) = raw.get("appIcon") {
-		let offered = v.is_null() || v.as_str().is_some_and(|name| APP_ICONS.contains(&name));
-		if !offered {
-			return Err(format!("appIcon must be one of {APP_ICONS:?} or null"));
-		}
-		out.insert("appIcon", v.clone());
-	}
 	Ok(Json::Obj(out))
 }
 
@@ -235,9 +228,6 @@ mod tests {
 	#[test]
 	fn appearance_is_strict() {
 		assert_eq!(run("appearance", r#"{"fontFamily":" "}"#).unwrap_err(), "fontFamily must be a non-empty string or null");
-		assert_eq!(run("appearance", r#"{"appIcon":"classic"}"#).unwrap(), r#"{"appIcon":"classic"}"#);
-		assert_eq!(run("appearance", r#"{"appIcon":null}"#).unwrap(), r#"{"appIcon":null}"#);
-		assert_eq!(run("appearance", r#"{"appIcon":"gold"}"#).unwrap_err(), r#"appIcon must be one of ["paper", "classic"] or null"#);
 	}
 
 	#[test]

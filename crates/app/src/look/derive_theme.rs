@@ -7,14 +7,6 @@ use super::tint;
 use super::tokens::{Tokens, TypeRole, TypeScale};
 use crate::view_state::{DEFAULT_TEXT_SIZE, snap_text_size};
 
-/// App icon choices in stored order (`None` = Graphite default), each with the picture the Mac
-/// icon is made from (`scripts/make-icons.mjs`).
-pub(crate) const ICON_CHOICES: [(&str, Option<&str>, &[u8]); 3] = [
-	("Graphite", None, include_bytes!("../../assets/app-icons/graphite.svg")),
-	("Paper", Some("paper"), include_bytes!("../../assets/app-icons/paper.svg")),
-	("Classic", Some("classic"), include_bytes!("../../assets/app-icons/classic.svg")),
-];
-
 /// Default reading family when no reading font override is saved.
 pub(crate) const DEFAULT_READING_FONT: &str = "Literata";
 

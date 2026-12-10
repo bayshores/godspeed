@@ -1,12 +1,11 @@
 //! Settings -> Appearance: the window's Background (`background`), the Reading font picker, the
-//! Text size slider (`75%..=200%`), the macOS App icon pictures and a live lesson Preview card.
+//! Text size slider (`75%..=200%`) and a live lesson Preview card.
 
 use std::rc::Rc;
-use std::sync::{Arc, LazyLock};
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Entity, Image, ImageFormat, ImageSource, SharedString, TestSupportExt as _, Window, div, img, px};
+use gpui_kit::{Anchor, AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
 
 use super::{PAGE, filter_fonts, settings_group};
 use crate::kit::field::field;
@@ -17,15 +16,12 @@ use crate::kit::slider::{self, DiscreteSliderSpec, Ticks};
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::look::derive_theme::{DEFAULT_READING_FONT, ICON_CHOICES};
+use crate::look::derive_theme::DEFAULT_READING_FONT;
 use crate::frame::Frame;
 use crate::motion::fill;
 use crate::pages::settings::SettingsPage;
 use crate::records::settings_page::{AppearanceSettingsRecord, SettingsSnapshot};
 use crate::view_state::{TEXT_SIZES, snap_text_size};
-
-/// App icon selection ring border radius (`18 px`).
-const ICON_RING_RADIUS: f32 = 18.;
 
 /// Nearest index in `TEXT_SIZES` for `text_size`.
 pub(crate) fn text_size_index(text_size: f32) -> usize {
@@ -37,7 +33,6 @@ pub(crate) fn text_size_index(text_size: f32) -> usize {
 pub(crate) fn appearance_section(page: &Entity<SettingsPage>, frame: &Entity<Frame>, snap: &SettingsSnapshot, text_size: f32, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let background_card = super::background::background_card(page, frame, &snap.appearance, window, cx);
 	let reading_card = reading_card(page, &snap.appearance, text_size, window, cx);
-	let icon_card = cfg!(target_os = "macos").then(|| app_icon_card(page, &snap.appearance, cx));
 	let preview_card = live_preview_card(page, cx);
 
 	// The controls keep a 340 px column; the Preview takes the rest of the row.
@@ -46,11 +41,11 @@ pub(crate) fn appearance_section(page: &Entity<SettingsPage>, frame: &Entity<Fra
 			.w_full()
 			.items_start()
 			.gap(px(24.))
-			.child(v_flex().w(px(340.)).flex_none().gap(px(24.)).child(background_card).child(reading_card).children(icon_card))
+			.child(v_flex().w(px(340.)).flex_none().gap(px(24.)).child(background_card).child(reading_card))
 			.child(div().flex_1().min_w_0().child(preview_card))
 			.into_any_element()
 	} else {
-		v_flex().w_full().gap(px(24.)).child(background_card).child(reading_card).children(icon_card).child(preview_card).into_any_element()
+		v_flex().w_full().gap(px(24.)).child(background_card).child(reading_card).child(preview_card).into_any_element()
 	}
 }
 
@@ -232,46 +227,6 @@ fn text_size_block(page: &Entity<SettingsPage>, text_size: f32, window: &mut Win
 		.into_any_element()
 }
 
-fn app_icon_card(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsRecord, cx: &App) -> AnyElement {
-	let tiles: Vec<AnyElement> = ICON_CHOICES
-		.iter()
-		.zip(ICON_PICTURES.iter())
-		.map(|((name, icon, _), picture)| {
-			let active = appearance.app_icon.as_deref() == *icon;
-			let (p, next_icon) = (page.clone(), icon.map(str::to_owned));
-			let base = appearance.clone();
-			icon_tile(name, icon.unwrap_or("graphite"), picture, active, move |cx| {
-				let mut next = base.clone();
-				next.app_icon = next_icon.clone();
-				p.update(cx, |p, cx| p.save_appearance(next, cx));
-			}, cx)
-		})
-		.collect();
-	settings_group("app-icon", "App icon", vec![h_flex().w_full().flex_wrap().gap(px(12.)).children(tiles).into_any_element()], cx)
-}
-
-/// The icon pictures, decoded once: Settings draws every frame while it is open.
-static ICON_PICTURES: LazyLock<[Arc<Image>; 3]> = LazyLock::new(|| ICON_CHOICES.map(|(_, _, svg)| Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()))));
-
-fn icon_tile(name: &str, slug: &str, picture: &Arc<Image>, active: bool, on_pick: impl Fn(&mut App) + 'static, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let picture = img(ImageSource::Image(picture.clone())).size(px(56.));
-	let ring = if active { tokens.text.one } else { tokens.surface.track.opacity(0.) };
-	Key::new(ctl(PAGE, &format!("app-icon-{slug}")), KeyKind::Row)
-		.h_auto()
-		.w(px(84.))
-		.p(px(4.))
-		.child(
-			v_flex()
-				.w_full()
-				.items_center()
-				.gap(px(6.))
-				.child(div().p(px(4.)).rounded(px(ICON_RING_RADIUS)).border_2().border_color(ring).child(picture))
-				.child(Words::new(SharedString::from(name.to_owned()), Role::Ui, if active { tokens.text.one } else { tokens.text.two }).upright().named(PAGE, &format!("icon-lbl-{slug}"))),
-		)
-		.on_click(move |_, _, cx| on_pick(cx))
-		.into_any_element()
-}
 
 fn live_preview_card(page: &Entity<SettingsPage>, cx: &App) -> AnyElement {
 	let body = in_role(Role::Reading, cx.look().tokens.text.body, cx)

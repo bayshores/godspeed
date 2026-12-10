@@ -18,7 +18,6 @@ use super::settings_teaching::SettingsTeachingPage;
 use crate::bridge;
 use crate::frame::Frame;
 use crate::kit::files_in::{PickOptions, pick_paths};
-use crate::kit::notice::NoticeSpec;
 use crate::reading::TeacherText;
 use crate::records::Read;
 use crate::records::files_ops::reveal_or_open_path;
@@ -293,7 +292,6 @@ impl SettingsPage {
 			return;
 		}
 		let prev = self.record.ready().cloned();
-		let icon_changed = prev.as_ref().is_some_and(|p| p.appearance.app_icon != next.app_icon);
 		if let Read::Ready(snap) = &mut self.record {
 			snap.appearance = next.clone();
 		}
@@ -306,16 +304,10 @@ impl SettingsPage {
 		self.error = None;
 		cx.notify();
 		let saved_next = next.clone();
-		let settings_file = app.paths.settings_file.clone();
 		self._save = bridge::read(cx, "put-appearance-settings", move || put_appearance_now(&app, &saved_next), move |page, result, cx| {
 			page.saving = false;
 			match result.and_then(|r| r) {
-				Ok(()) => {
-					if icon_changed {
-						page.finish_app_icon_save(&settings_file, cx);
-					}
-					page.reload(cx);
-				}
+				Ok(()) => page.reload(cx),
 				Err(why) => {
 					eprintln!("[settings] couldn't save appearance: {why}");
 					if let Some(old) = prev {
@@ -327,24 +319,6 @@ impl SettingsPage {
 			}
 			cx.notify();
 		});
-	}
-
-	fn finish_app_icon_save(&mut self, settings_file: &std::path::Path, cx: &mut Context<Self>) {
-		#[cfg(target_os = "macos")]
-		let icon_err = crate::os::mac::app_icon::apply(settings_file).err();
-		#[cfg(not(target_os = "macos"))]
-		let icon_err: Option<String> = {
-			let _ = settings_file;
-			None
-		};
-		if let Some(why) = icon_err {
-			eprintln!("[settings] app icon apply failed: {why}");
-			self.error = Some(why.into());
-		} else {
-			let _ = self.frame.update(cx, |frame, cx| {
-				frame.notify_notice(NoticeSpec { space_color: None, words: "App icon saved.".into(), error: false, undo: None }, cx);
-			});
-		}
 	}
 
 	pub(crate) fn toggle_font_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -1,6 +1,6 @@
 //! Headless Mac layout checks for Settings -> General (Sounds, Reminders, Obsidian/Notes folder,
-//! Folders, Updates), Settings -> Appearance (Reading font picker, Text size ladder, App icon grid,
-//! live Preview), and the "What's new" dialog across all four widths.
+//! Folders, Updates), Settings -> Appearance (Reading font picker, Text size ladder, live
+//! Preview), and the "What's new" dialog across all four widths.
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, px, size};

@@ -159,10 +159,6 @@ fn install_shown_services(
 	locks: &Arc<RunLocks>,
 	cx: &mut App,
 ) {
-	#[cfg(target_os = "macos")]
-	if let Err(err) = os::mac::app_icon::restore(&app.paths.settings_file) {
-		eprintln!("[app-icon] {err}");
-	}
 	let menu_app = app.clone();
 	let menu_updater = updater.clone();
 	let ensure_window: os::menus::EnsureWindow = Rc::new(move |cx| bring_or_open_window(&menu_app, &menu_updater, cx));

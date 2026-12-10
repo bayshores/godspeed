@@ -23,21 +23,16 @@ Releases ship the gpui app (`crates/app`, binary `godspeed-app`). Installs of th
 
 ### The app icon
 
-`node scripts/make-icons.mjs` draws every icon file, and what it writes is committed. It needs `rsvg-convert` (librsvg), `magick` (ImageMagick) and `iconutil` (macOS).
+`crates/app/package/icons/icon.icon` is the icon's one drawing, an Icon Composer file: the fog picture, two flat echoes of the g and the g in glass. Change it in Icon Composer, then run `node scripts/make-icons.mjs`, which renders it with Apple's `ictool` and writes the other files. What it writes is committed. It needs Xcode 26 or newer, `rsvg-convert` (librsvg), `magick` (ImageMagick) and `iconutil` (macOS).
 
 | File | For |
 |---|---|
-| `crates/app/package/icons/icon.icon` | The Mac icon, an Icon Composer file. |
-| `crates/app/package/icons/icon.icns` | The Mac icon on macOS older than 26. |
+| `crates/app/package/icons/icon.icon` | The Mac icon on macOS 26 and newer. |
+| `crates/app/package/icons/icon.icns` | The Mac icon on macOS older than 26, on Apple's grid (an 824 px body on a 1024 canvas). |
 | `crates/app/package/icons/icon.ico`, `icon.png` | Windows and Linux. |
-| `crates/app/package/icons/choices/*.icns` | The icons Settings offers besides the app's own, which the Mac stamps on the app (`crates/app/src/os/mac/app_icon.rs`). |
-| `crates/app/assets/app-icons/*.svg` | The pictures in Settings and on the welcome screen. |
-
-`crates/app/package/icons/classic.svg` is the drawing of the Classic icon; the script reads it.
+| `crates/app/package/icons/menu-bar-countdown.png` | The menu bar countdown's mark: the g from `icon.icon/Assets/g.svg`, black on clear, since macOS tints it as a template image. |
 
 `node scripts/compile-icon.mjs` compiles `icon.icon` into `.stage/Assets.car` with `actool` from Xcode 26 or newer (needs macOS 26). `scripts/gpui-package-mac.mjs` copies that file into the app's `Resources`.
-
-The menu bar countdown's icon, `crates/app/package/icons/menu-bar-countdown.png`, is the g from `icon.icon/Assets/g.svg` drawn at 3 pixels per cell with one empty cell around it, black on clear (macOS tints it as a template image). Remake it whenever the g changes.
 
 ### Not yet checked by a person on Windows and Linux
 

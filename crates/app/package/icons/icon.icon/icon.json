@@ -1,47 +1,131 @@
 {
-  "fill": {
-    "solid": "srgb:0.08627,0.08627,0.08627,1.00000"
-  },
   "groups": [
     {
       "layers": [
         {
-          "glass": false,
           "image-name": "g.svg",
-          "name": "g"
+          "name": "g",
+          "glass": true,
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,0.84000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,0.84000"
+              }
+            }
+          ]
         }
       ],
+      "blur-material": 0.5,
+      "lighting": "individual",
       "shadow": {
-        "kind": "none",
+        "kind": "neutral",
         "opacity": 0.5
       },
+      "specular": true,
       "translucency": {
-        "enabled": false,
-        "value": 0.3
+        "enabled": true,
+        "value": 0.75
       }
     },
     {
       "layers": [
         {
+          "image-name": "echo1.svg",
+          "name": "First echo",
           "glass": false,
-          "image-name": "trail.svg",
-          "name": "trail"
+          "opacity": 0.45,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.47843,0.69020,0.92549,1.00000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.47843,0.69020,0.92549,1.00000"
+              }
+            }
+          ]
         }
       ],
       "shadow": {
         "kind": "none",
-        "opacity": 0.5
+        "opacity": 0
       },
       "translucency": {
         "enabled": false,
-        "value": 0.3
+        "value": 0
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "echo2.svg",
+          "name": "Second echo",
+          "glass": false,
+          "opacity": 0.3,
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.81569,0.57255,0.80784,1.00000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.81569,0.57255,0.80784,1.00000"
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "fog.png",
+          "name": "Fog",
+          "glass": false
+        }
+      ],
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
       }
     }
   ],
   "supported-platforms": {
-    "circles": [
-      "watchOS"
-    ],
-    "squares": "shared"
+    "squares": [
+      "macOS"
+    ]
+  },
+  "fill": {
+    "solid": "srgb:0.16863,0.27451,0.39216,1.00000"
   }
 }

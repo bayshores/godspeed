@@ -149,9 +149,6 @@ pub fn resolve_vault(record: Option<&Json>) -> (Option<String>, &'static str) {
 	(vault["path"].as_str().map(str::to_owned), words)
 }
 
-/// The app icons Settings offers besides the app's own, as `appearance.appIcon` names them.
-pub const APP_ICONS: [&str; 2] = ["paper", "classic"];
-
 fn sanitize_appearance(raw: &Json) -> Json {
 	let mut out = Obj::new();
 	// Retired by `look`: an old file's background stays as stored for an older app until the next
@@ -160,10 +157,6 @@ fn sanitize_appearance(raw: &Json) -> Json {
 	if let Some(font) = raw.get("fontFamily") {
 		let named = font.as_str().filter(|f| !gs_base::text::trim(f).is_empty());
 		out.insert("fontFamily", named.map_or(Json::Null, Json::from));
-	}
-	if let Some(icon) = raw.get("appIcon") {
-		let offered = icon.as_str().filter(|name| APP_ICONS.contains(name));
-		out.insert("appIcon", offered.map_or(Json::Null, Json::from));
 	}
 	// Retired: an old file's heading weight and bold and italic colors stay as stored and are never read.
 	out.insert_present("mdRendering", raw.get("mdRendering"));
@@ -226,11 +219,8 @@ mod tests {
 	}
 
 	#[test]
-	fn an_app_icon_is_one_of_the_offered_ones_or_the_app_s_own() {
-		assert_eq!(clean(r#"{"appearance":{"appIcon":"classic"}}"#), r#"{"version":4,"appearance":{"appIcon":"classic"}}"#);
-		for other in [r#""gold""#, "7", "null"] {
-			assert_eq!(clean(&format!(r#"{{"appearance":{{"appIcon":{other}}}}}"#)), r#"{"version":4,"appearance":{"appIcon":null}}"#, "{other}");
-		}
+	fn an_icon_picked_in_an_older_app_is_dropped() {
+		assert_eq!(clean(r#"{"appearance":{"appIcon":"classic","fontFamily":"Georgia"}}"#), r#"{"version":4,"appearance":{"fontFamily":"Georgia"}}"#);
 	}
 
 	#[test]

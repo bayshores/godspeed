@@ -10,8 +10,14 @@ use objc2::{AnyThread as _, DefinedClass as _, MainThreadMarker, MainThreadOnly,
 use objc2_app_kit::{NSCellImagePosition, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
 use objc2_foundation::{NSData, NSObjectProtocol, NSSize, NSString};
 
-/// 27×36 @2x template mark (rendered at 13.5×18 pt in the menu bar).
+/// The template mark, drawn at two pixels to a point. `scripts/make-icons.mjs` sets its size.
 const MENU_BAR_ICON: &[u8] = include_bytes!("../../../package/icons/menu-bar-countdown.png");
+
+/// The mark's size in points: the width and height in its PNG header, at two pixels to a point.
+fn mark_size() -> NSSize {
+	let pixels = |at: usize| MENU_BAR_ICON.get(at..at + 4).and_then(|b| <[u8; 4]>::try_from(b).ok()).map_or(0.0, |b| f64::from(u32::from_be_bytes(b)));
+	NSSize::new(pixels(16) / 2.0, pixels(20) / 2.0)
+}
 
 /// Action chosen from the menu bar countdown dropdown.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,7 +86,7 @@ pub(crate) fn show(title: Option<&str>, rows: &[CountdownRow], on_action: impl F
 				&& let Some(img) = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(MENU_BAR_ICON))
 			{
 				img.setTemplate(true);
-				img.setSize(NSSize::new(13.5, 18.0));
+				img.setSize(mark_size());
 				button.setImage(Some(&img));
 			}
 			ActiveCountdown { item, target: MenuTarget::new(mtm, on_action) }
@@ -146,4 +152,16 @@ fn make_item(title: &str, tag: usize, target: &MenuTarget, mtm: MainThreadMarker
 	// SAFETY: `MenuTarget` stays retained for at least as long as the menu is attached to the status item.
 	unsafe { item.setTarget(Some(target)) };
 	item
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_mark_size_is_read_from_its_picture() {
+		let size = mark_size();
+		assert!(size.width > 0.0 && size.height > 0.0, "{size:?}");
+		assert!(size.height > size.width, "the g is taller than wide: {size:?}");
+	}
 }
