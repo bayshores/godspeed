@@ -280,43 +280,27 @@ fn check_rename_error_pill(cx: &mut HeadlessAppContext, window: AnyWindowHandle,
 	settle(cx, window);
 }
 
-fn check_bar_toggle_word(cx: &mut HeadlessAppContext, window: AnyWindowHandle, thing: &str) {
+/// A column toggle's icon reads on its tile at rest, under the pointer and held. The toggle is
+/// never lit, open or not.
+fn check_bar_toggle(cx: &mut HeadlessAppContext, window: AnyWindowHandle, thing: &str) {
 	let id = ctl("head", thing);
-	// Ensure active (`bar.active`) state before sampling rest/hover/press contrast.
-	let bar_ink = cx.update(|cx| headless::pixel_of(cx.look().tokens.bar.ink));
-	let bar_bg = cx.update(|cx| headless::pixel_of(cx.look().tokens.surface.bar));
 	let btn_b = bounds_of(cx, window, id.clone());
-	let txt_b = bounds_of(cx, window, ElementId::Name(format!("txt:head:{thing}").into()));
 	unhover(cx, window);
-	let initial = headless::picture(cx, window, &format!("bar-toggle-init-{thing}"));
-	let toggled_on = if max_channel_diff(bg_pixel(&initial, btn_b), bar_bg) < 8 {
-		click_and_settle(cx, window, id.clone());
-		unhover(cx, window);
-		true
-	} else {
-		false
-	};
-
-	let rest_pic = headless::picture(cx, window, &format!("active-{thing}-bar-rest"));
+	let rest_pic = headless::picture(cx, window, &format!("{thing}-bar-rest"));
 	let rest_bg = bg_pixel(&rest_pic, btn_b);
-	assert!(pixel_contrast(bar_ink, rest_bg) >= WORDS_FLOOR, "active {thing} bar word rest contrast < {WORDS_FLOOR}:1");
-	assert_rendered_fg(&rest_pic, txt_b, rest_bg, 0.0, WORDS_FLOOR, &format!("active {thing} bar word rest fg"));
+	assert_rendered_fg(&rest_pic, btn_b, rest_bg, 6.0, WORDS_FLOOR, &format!("{thing} toggle icon at rest"));
 
 	hover_at(cx, window, btn_b.center());
-	let hover_pic = headless::picture(cx, window, &format!("active-{thing}-bar-hover"));
+	let hover_pic = headless::picture(cx, window, &format!("{thing}-bar-hover"));
 	let hover_bg = bg_pixel(&hover_pic, btn_b);
-	assert!(pixel_contrast(bar_ink, hover_bg) >= WORDS_FLOOR, "active {thing} bar word hover contrast < {WORDS_FLOOR}:1");
-	assert_rendered_fg(&hover_pic, txt_b, hover_bg, 0.0, WORDS_FLOOR, &format!("active {thing} bar word hover fg"));
+	assert!(max_channel_diff(rest_bg, hover_bg) >= 4, "{thing} toggle shows no hover");
+	assert_rendered_fg(&hover_pic, btn_b, hover_bg, 6.0, WORDS_FLOOR, &format!("{thing} toggle icon under the pointer"));
 
 	press_at(cx, window, btn_b.center());
-	let press_pic = headless::picture(cx, window, &format!("active-{thing}-bar-press"));
+	let press_pic = headless::picture(cx, window, &format!("{thing}-bar-press"));
 	let press_bg = bg_pixel(&press_pic, btn_b);
-	assert!(pixel_contrast(bar_ink, press_bg) >= WORDS_FLOOR, "active {thing} bar word press contrast < {WORDS_FLOOR}:1");
-	assert_rendered_fg(&press_pic, txt_b, press_bg, 0.0, WORDS_FLOOR, &format!("active {thing} bar word press fg"));
+	assert_rendered_fg(&press_pic, btn_b, press_bg, 6.0, WORDS_FLOOR, &format!("{thing} toggle icon held"));
 	release_at(cx, window, point(px(2.), px(HEIGHT - 4.)));
-	if toggled_on {
-		click_and_settle(cx, window, id);
-	}
 }
 
 fn check_right_switcher_and_file_close(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame: &gpui_kit::Entity<crate::frame::Frame>) {
@@ -348,7 +332,7 @@ fn check_right_switcher_and_file_close(cx: &mut HeadlessAppContext, window: AnyW
 
 fn check_coral_lesson_bar() {
 	let now = clock::now_ms();
-	// 1. Narrow 720 px: lit top-bar session_bar_crumb (ctl:head:title, ctl:head:more, bar-tip:card, full bar height).
+	// 1. Narrow 720 px: lit top-bar session_bar_crumb (ctl:head:title, ctl:head:more, bar-tip:card, a tile's height).
 	{
 		let (mut cx, window, frame) = open_in(size(px(720.), px(HEIGHT)), move |_| space_snapshot(now, CORAL_INDEX, false), Place::SavedLesson(CHAT_ID.into()));
 		let page = cx.update(|cx| frame.read(cx).lesson().clone());
@@ -366,7 +350,7 @@ fn check_coral_lesson_bar() {
 			bounds_of(&mut cx, window, ctl("head", "more")),
 			bounds_of(&mut cx, window, reg("top-bar")),
 		);
-		assert!((f32::from(title_b.size.height) - f32::from(bar_b.size.height)).abs() < 0.5, "narrow bar crumb must span full bar height");
+		assert!((f32::from(title_b.size.height) - (f32::from(bar_b.size.height) * 0.75).round()).abs() < 0.5, "narrow bar crumb must be as tall as the bar's tiles");
 		let (tab_rest, title_rest, more_rest) = (bg_pixel(&rest_pic, tab_b), bg_pixel(&rest_pic, title_b), bg_pixel(&rest_pic, more_b));
 
 		hover_at(&mut cx, window, tab_b.center());
@@ -397,7 +381,7 @@ fn check_coral_lesson_bar() {
 		assert_rendered_fg(&del_pic, del_b, bg_pixel(&del_pic, del_b), 4.0, PANEL_WORDS_FLOOR, "hanging menu Delete row hover");
 	}
 
-	// 2. Wide 1440 px: middle-sheet chat header, leading [◧ ⌘B] & trailing [◨ ⌘⌥B] bar.active contrast,
+	// 2. Wide 1440 px: middle-sheet chat header, the two column toggles' icons,
 	// Right mode switcher badges (Plan + Deadlines 3d >= 4.8:1) & file-close ×.
 	{
 		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), move |_| coral_files_snapshot(now), Place::SavedLesson(CHAT_ID.into()));
@@ -428,9 +412,9 @@ fn check_coral_lesson_bar() {
 		cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
 		settle(&mut cx, window);
 
-		// Leading [◧ ⌘B] and trailing [◨ ⌘⌥B] bar.active contrast >= 4.5:1.
-		check_bar_toggle_word(&mut cx, window, "file-tree");
-		check_bar_toggle_word(&mut cx, window, "right-col");
+		// The two column toggles' icons read on their tiles.
+		check_bar_toggle(&mut cx, window, "file-tree");
+		check_bar_toggle(&mut cx, window, "right-col");
 
 		// Inline rename-field + error pill in sheet-head.
 		check_rename_error_pill(&mut cx, window, &page, bar_b);
@@ -1282,4 +1266,27 @@ fn the_clear_strips_name_reads_on_the_fog() {
 		pixel_contrast(lightest.1, lightest.0)
 	);
 	assert_rendered_fg(&pic, name, bg, 0.0, WORDS_FLOOR, "the clear strip's name");
+}
+
+/// A tab's tags (its new files and its days left) at the quiet tone keep the words floor on an
+/// unlit tab and on the open tab's lit glass, at rest and under the pointer.
+#[test]
+fn a_tabs_tags_keep_contrast_on_an_unlit_tab_and_on_the_lit_glass() {
+	let now = clock::now_ms();
+	// On Home every space's tab is unlit; with a space open, its tab is lit. Opening a space marks
+	// its new files seen, so its "2 New" is read on Home.
+	let checks = [(Place::Home, vec![("space-spc_prob", "work-spc_prob"), ("space-spc_prob", "days-spc_prob"), ("space-spc_span", "days-spc_span")]), (Place::Space { id: "spc_lin".into(), page: SpacePage::Progress }, vec![("space-spc_lin", "days-spc_lin")])];
+	for (place, tags) in checks {
+		let (mut cx, window, _) = open_in(size(px(1440.), px(HEIGHT)), move |_| views::with_data(now), place);
+		settle(&mut cx, window);
+		for (tab, tag) in tags {
+			let (key_b, tag_b) = (bounds_of(&mut cx, window, ctl("nav", tab)), bounds_of(&mut cx, window, ElementId::Name(format!("txt:nav:{tag}").into())));
+			unhover(&mut cx, window);
+			let rest = headless::picture(&mut cx, window, &format!("hover-tag-{tag}-rest"));
+			assert_rendered_fg(&rest, tag_b, bg_pixel(&rest, key_b), 0.0, WORDS_FLOOR, &format!("{tag} at rest"));
+			hover_at(&mut cx, window, key_b.center());
+			let over = headless::picture(&mut cx, window, &format!("hover-tag-{tag}-over"));
+			assert_rendered_fg(&over, tag_b, bg_pixel(&over, key_b), 0.0, WORDS_FLOOR, &format!("{tag} under the pointer"));
+		}
+	}
 }

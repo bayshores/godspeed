@@ -1,0 +1,441 @@
+//! The top bar's tab row: across window widths and space counts nothing overlaps or leaves the
+//! window and every tab is shown or in "N more"; the lit glass glides frame by frame; tiles travel
+//! without jumps when tabs fold; and the bar's screens pass the layout gate and the keyboard.
+
+use std::time::Duration;
+
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{AnyWindowHandle, Bounds, ElementId, HeadlessAppContext, Pixels, px, size};
+use gs_base::clock;
+use gs_json::json;
+
+use super::lesson_fixture::{self, CHAT_ID};
+use super::rules::{self, Found};
+use super::{HEIGHT, check_frame_rules, click_and_settle, frames_asked_at_rest, open, settle, tab_to, views};
+use crate::headless;
+use crate::kit::ctl;
+use crate::look::compose::Width;
+use crate::look::derive_theme::luminance;
+use crate::pages::{Place, SpacePage};
+use crate::records::Read;
+use crate::records::feed::Snapshot;
+use crate::records::progress::SpaceProgress;
+use crate::records::spaces::Space;
+
+const NAMES: [&str; 6] = [
+	"Introduction to probability and statistical inference",
+	"Spanish",
+	"Linear algebra",
+	"Organic chemistry with laboratory",
+	"Art",
+	"History of the early modern Mediterranean world",
+];
+
+/// A space's id: the first three are the ones the data's deadlines name.
+fn space_id(at: usize) -> String {
+	["spc_prob", "spc_span", "spc_lin"].get(at).map_or_else(|| format!("spc_{at}"), |id| (*id).to_owned())
+}
+
+/// The usual data with `count` spaces, long names among them.
+fn with_spaces(count: usize, now: i64) -> Snapshot {
+	let mut snap = views::with_data(now);
+	let list: Vec<Space> = (0..count).map(|at| Space::from_summary(&json!({ "id": space_id(at), "name": NAMES[at % NAMES.len()], "color": at % 8 }))).collect();
+	snap.progress = list.iter().map(|space| (space.id.clone(), Read::Ready(SpaceProgress::default()))).collect();
+	snap.spaces = Read::Ready(list);
+	snap
+}
+
+fn space(at: usize) -> Place {
+	Place::Space { id: space_id(at).into(), page: SpacePage::Progress }
+}
+
+fn resize(cx: &mut HeadlessAppContext, window: AnyWindowHandle, width: f32) {
+	let scale = cx
+		.update_window(window, |_, window, _| {
+			window.resize(size(px(width), px(HEIGHT)));
+			window.scale_factor()
+		})
+		.unwrap();
+	cx.simulate_window_scale_factor_change(window, scale);
+	settle(cx, window);
+}
+
+fn found(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<Found> {
+	cx.update_window(window, |_, window, _| Found::all(&window.elements())).unwrap()
+}
+
+/// A tab's key: Home's or a space's, never a space's `⋮`.
+fn is_tab(name: &str) -> bool {
+	name == "ctl:nav:home" || (name.starts_with("ctl:nav:space-") && !name.starts_with("ctl:nav:space-more-"))
+}
+
+/// How many tabs "N more" holds, read from its menu's rows; none without it.
+fn folded(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> usize {
+	if cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "more-spaces")).is_none()).unwrap() {
+		return 0;
+	}
+	click_and_settle(cx, window, ctl("nav", "more-spaces"));
+	let rows = found(cx, window).iter().filter(|el| el.name.starts_with("ctl:menu:open-")).count();
+	cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+	settle(cx, window);
+	rows
+}
+
+/// Every 20 points from 720 to 1500 and 2200, on Home and with the first and last space open.
+fn sweep(count: usize) {
+	let now = clock::now_ms();
+	let mut breaches = Vec::new();
+	for (place, open_tab) in [(Place::Home, "ctl:nav:home".to_owned()), (space(0), format!("ctl:nav:space-{}", space_id(0))), (space(count - 1), format!("ctl:nav:space-{}", space_id(count - 1)))] {
+		let (mut cx, window, _) = open(720., move |_| with_spaces(count, now), place.clone());
+		for width in (720..=1500).step_by(20).chain([2200]) {
+			resize(&mut cx, window, width as f32);
+			let viewport = cx.update_window(window, |_, window, _| window.viewport_size()).unwrap();
+			let bar = rules::within(found(&mut cx, window), "reg:top-bar");
+			let at = format!("{count} spaces, {place:?}, {width} pt");
+			let rules_broken = [rules::inside_the_window(&bar, viewport), rules::not_covered(&bar), rules::tabs_in_row(&bar)].concat();
+			breaches.extend(rules_broken.into_iter().map(|breach| format!("{at}: {breach}")));
+			if !bar.iter().any(|el| el.name == open_tab) {
+				breaches.push(format!("{at}: the open tab {open_tab} is not shown"));
+			}
+			for square in bar.iter().filter(|el| ["ctl:nav:add-space", "ctl:head:file-tree", "ctl:head:find", "ctl:head:right-col"].contains(&el.name.as_str())) {
+				let (w, h) = (f32::from(square.bounds.size.width), f32::from(square.bounds.size.height));
+				if (w - 36.).abs() > 0.5 || (h - 36.).abs() > 0.5 {
+					breaches.push(format!("{at}: {} is {w:.1} by {h:.1}, not a whole 36 point tile", square.name));
+				}
+			}
+			let shown = bar.iter().filter(|el| is_tab(&el.name)).count();
+			let hidden = folded(&mut cx, window);
+			if shown + hidden != count + 1 {
+				breaches.push(format!("{at}: {shown} tabs shown and {hidden} in N more, not {}", count + 1));
+			}
+		}
+	}
+	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+}
+
+#[test]
+fn the_tab_row_holds_at_every_width_with_one_space() {
+	sweep(1);
+}
+
+#[test]
+fn the_tab_row_holds_at_every_width_with_three_spaces() {
+	sweep(3);
+}
+
+#[test]
+fn the_tab_row_holds_at_every_width_with_six_spaces() {
+	sweep(6);
+}
+
+#[test]
+fn the_tab_row_holds_at_every_width_with_twelve_spaces() {
+	sweep(12);
+}
+
+fn bounds_named(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) -> Option<Bounds<Pixels>> {
+	cx.update_window(window, |_, window, _| window.try_find(ElementId::Name(name.to_owned().into())).map(|el| el.bounds())).unwrap()
+}
+
+/// How many bright pixels the words in `name` draw: more in Medium than in Regular.
+fn ink(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str, shot: &str) -> usize {
+	let bounds = bounds_named(cx, window, name).unwrap_or_else(|| panic!("{name} is drawn"));
+	let picture = headless::picture(cx, window, shot);
+	let (x0, y0) = ((f32::from(bounds.left()) * picture.scale) as u32, (f32::from(bounds.top()) * picture.scale) as u32);
+	let (x1, y1) = ((f32::from(bounds.right()) * picture.scale) as u32, (f32::from(bounds.bottom()) * picture.scale) as u32);
+	let mut bright = 0;
+	for y in y0..y1.min(picture.image.height()) {
+		for x in x0..x1.min(picture.image.width()) {
+			let p = picture.image.get_pixel(x, y).0;
+			if luminance([f64::from(p[0]) / 255., f64::from(p[1]) / 255., f64::from(p[2]) / 255.]) > 0.6 {
+				bright += 1;
+			}
+		}
+	}
+	bright
+}
+
+const FRAME: Duration = Duration::from_micros(8_333);
+
+fn next_frame(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+	cx.background_executor.advance_clock(FRAME);
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+}
+
+#[test]
+fn the_lit_glass_glides_one_way_never_past_its_tab_and_rests_within_six_tenths_of_a_second() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open(1440., move |_| with_spaces(3, now), Place::Home);
+	settle(&mut cx, window);
+	let name = "cut:nav:space-spc_lin";
+	let regular = ink(&mut cx, window, name, "tab-row-glide-before");
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space(2), cx)));
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	let first = ink(&mut cx, window, name, "tab-row-glide-first");
+	let mut spans = vec![bounds_named(&mut cx, window, "top-bar:lit-glide")];
+	// 0.6 s at 120 frames a second.
+	for _ in 0..72 {
+		next_frame(&mut cx, window);
+		spans.push(bounds_named(&mut cx, window, "top-bar:lit-glide"));
+	}
+	let tab = bounds_named(&mut cx, window, "tab-tile:space:spc_lin").expect("the opened tab is drawn");
+	let rest = ink(&mut cx, window, name, "tab-row-glide-rest");
+	let moving: Vec<Bounds<Pixels>> = spans.iter().flatten().copied().collect();
+	assert!(!moving.is_empty(), "the lit glass never glided");
+	assert!(moving.windows(2).all(|w| w[1].left() >= w[0].left() - px(0.01) && w[1].right() >= w[0].right() - px(0.01)), "an edge of the lit glass turned back");
+	assert!(moving.iter().all(|span| span.left() <= tab.left() + px(0.5) && span.right() <= tab.right() + px(0.5)), "the lit glass passed its tab");
+	assert!(spans.last().is_some_and(Option::is_none), "the lit glass still glides after 0.6 s");
+	// The page's own move may still run; once it ends, nothing asks for frames.
+	settle(&mut cx, window);
+	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "the bar asks frames at rest after the glide");
+	assert!(first as f32 > regular as f32 * 1.05, "the clicked name is not Medium on the click's own frame ({regular} then {first} bright pixels)");
+	assert!((first as f32 - rest as f32).abs() <= rest as f32 * 0.1, "the clicked name changed weight after its first frame ({first} then {rest} bright pixels)");
+}
+
+#[test]
+fn under_reduce_motion_the_lit_glass_is_on_its_tab_on_the_first_frame() {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open(1440., move |_| with_spaces(3, now), Place::Home);
+	cx.update(|cx| cx.set_reduce_motion(true));
+	settle(&mut cx, window);
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space(2), cx)));
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	assert!(bounds_named(&mut cx, window, "top-bar:lit-glide").is_none(), "the lit glass glides under Reduce Motion");
+	assert!(bounds_named(&mut cx, window, "tab-tile:space:spc_lin").is_some(), "the opened tab is drawn");
+}
+
+/// Each tab row tile's key and the span it is drawn over, in the row's order.
+fn tiles(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<(String, Bounds<Pixels>)> {
+	let mut tiles: Vec<(String, Bounds<Pixels>)> = cx
+		.update_window(window, |_, window, _| {
+			window
+				.elements()
+				.into_iter()
+				.filter_map(|el| match el.path().last() {
+					Some(ElementId::Name(name)) if name.starts_with("tab-shown:") => Some((name.to_string(), el.bounds())),
+					_ => None,
+				})
+				.collect()
+		})
+		.unwrap();
+	tiles.sort_by(|a, b| a.1.left().partial_cmp(&b.1.left()).unwrap_or(std::cmp::Ordering::Equal));
+	tiles
+}
+
+/// Each tile whose laid-out box is not where it is drawn. A tile's end is cut against its laid-out
+/// box (the cut shares the tile's layout), so the two must agree on every frame of a move, or
+/// the cut would clip the tile's glass or words. Layout rounds each tile to a whole point, which
+/// leaves up to a point and a half between them at rest; a cut that missed the move would be off
+/// by the whole move.
+fn misplaced_tiles(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<String> {
+	let shown = tiles(cx, window);
+	let laid: Vec<(String, Bounds<Pixels>)> = cx
+		.update_window(window, |_, window, _| {
+			window
+				.elements()
+				.into_iter()
+				.filter_map(|el| match el.path().last() {
+					Some(ElementId::Name(name)) => name.strip_prefix("tab-tile:").map(|key| (key.to_owned(), el.bounds())),
+					_ => None,
+				})
+				.collect()
+		})
+		.unwrap();
+	let mut misses = Vec::new();
+	for (key, span) in shown.iter().filter(|(_, span)| span.size.width > px(0.5)) {
+		let key = key.trim_start_matches("tab-shown:");
+		let Some((_, bounds)) = laid.iter().find(|(name, _)| name == key) else {
+			misses.push(format!("{key} is drawn but not laid out"));
+			continue;
+		};
+		if (f32::from(bounds.left()) - f32::from(span.left())).abs() > 2. {
+			misses.push(format!("{key} is drawn from {:.1} but laid out from {:.1}, so its cut is misplaced", f32::from(span.left()), f32::from(bounds.left())));
+		}
+	}
+	misses
+}
+
+/// Films the row frame by frame while `change` rearranges it, and names every frame where two
+/// tiles are drawn over each other, a tile laid out away from where it is drawn, a tile that
+/// jumps, or a row that still moves at rest.
+fn film_travel(cx: &mut HeadlessAppContext, window: AnyWindowHandle, change: impl FnOnce(&mut HeadlessAppContext)) -> Vec<String> {
+	let before = tiles(cx, window);
+	change(cx);
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	let mut frames = vec![tiles(cx, window)];
+	let mut breaches: Vec<String> = misplaced_tiles(cx, window).into_iter().map(|miss| format!("frame 0: {miss}")).collect();
+	for at in 1..=72 {
+		next_frame(cx, window);
+		frames.push(tiles(cx, window));
+		breaches.extend(misplaced_tiles(cx, window).into_iter().map(|miss| format!("frame {at}: {miss}")));
+	}
+	settle(cx, window);
+	let after = tiles(cx, window);
+
+	for (at, shown) in frames.iter().enumerate() {
+		// A tile still wholly under the next one draws nothing, so it covers nothing.
+		let drawn: Vec<&(String, Bounds<Pixels>)> = shown.iter().filter(|(_, bounds)| bounds.size.width > px(0.5)).collect();
+		for pair in drawn.windows(2) {
+			if pair[0].1.right() > pair[1].1.left() + px(0.5) {
+				breaches.push(format!("frame {at}: {} ({:.1} to {:.1}) overlaps {} ({:.1} to {:.1})", pair[0].0, f32::from(pair[0].1.left()), f32::from(pair[0].1.right()), pair[1].0, f32::from(pair[1].1.left()), f32::from(pair[1].1.right())));
+			}
+		}
+	}
+	let left_of = |shown: &[(String, Bounds<Pixels>)], key: &str| shown.iter().find(|(name, _)| name == key).map(|(_, b)| f32::from(b.left()));
+	for (key, start) in &before {
+		let (Some(first), Some(end)) = (left_of(&frames[0], key), left_of(&after, key)) else { continue };
+		let start = f32::from(start.left());
+		if (first - start).abs() > 1. {
+			breaches.push(format!("{key} jumped from {start:.1} to {first:.1} on the first frame"));
+		}
+		let trip = (end - start).abs();
+		for (at, pair) in frames.windows(2).enumerate() {
+			if let (Some(a), Some(b)) = (left_of(&pair[0], key), left_of(&pair[1], key))
+				&& (b - a).abs() > trip * 0.12 + 1.
+			{
+				breaches.push(format!("{key} jumped {:.1} of a {trip:.1} trip at frame {}", (b - a).abs(), at + 1));
+			}
+		}
+	}
+	if frames_asked_at_rest(cx, window) > 0 {
+		breaches.push("the bar asks frames once its tiles arrived".to_owned());
+	}
+	breaches
+}
+
+#[test]
+fn tiles_travel_to_their_new_places_without_a_jump_or_an_overlap() {
+	let now = clock::now_ms();
+	let mut breaches = Vec::new();
+
+	// The last space is folded; opening it brings it into the row and folds another.
+	let (mut cx, window, frame) = open(1100., move |_| with_spaces(6, now), Place::Home);
+	settle(&mut cx, window);
+	assert!(folded(&mut cx, window) > 0, "six spaces fold at 1100");
+	let go = |place: Place| move |cx: &mut HeadlessAppContext| cx.update(|cx| frame.update(cx, |frame, cx| frame.go(place, cx)));
+	breaches.extend(film_travel(&mut cx, window, go(space(5))).into_iter().map(|breach| format!("opening a folded space: {breach}")));
+
+	// Opening a space wider than the open one it replaces moves the tiles after it.
+	let (mut cx, window, frame) = open(1100., move |_| with_spaces(6, now), space(1));
+	settle(&mut cx, window);
+	let go = |place: Place| move |cx: &mut HeadlessAppContext| cx.update(|cx| frame.update(cx, |frame, cx| frame.go(place, cx)));
+	breaches.extend(film_travel(&mut cx, window, go(space(3))).into_iter().map(|breach| format!("opening a wider space: {breach}")));
+
+	// Widening the window across a fold point brings a tab out of "N more".
+	let (mut cx, window, _) = open(1100., move |_| with_spaces(6, now), Place::Home);
+	settle(&mut cx, window);
+	let folded_before = folded(&mut cx, window);
+	breaches.extend(
+		film_travel(&mut cx, window, |cx| {
+			let scale = cx
+				.update_window(window, |_, window, _| {
+					window.resize(size(px(1500.), px(HEIGHT)));
+					window.scale_factor()
+				})
+				.unwrap();
+			cx.simulate_window_scale_factor_change(window, scale);
+		})
+		.into_iter()
+		.map(|breach| format!("widening across a fold point: {breach}")),
+	);
+	assert!(folded(&mut cx, window) < folded_before, "widening to 1500 brought a tab out of N more");
+
+	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+}
+
+#[test]
+fn the_bars_screens_pass_the_layout_gate() {
+	let now = clock::now_ms();
+	let mut breaches = Vec::new();
+	let mut gate = |cx: &mut HeadlessAppContext, window: AnyWindowHandle, width: f32, what: &str| {
+		breaches.extend(check_frame_rules(cx, window, Width::of(px(width)), false).into_iter().map(|breach| format!("{what}: {breach}")));
+	};
+	// An open menu hangs over the page on purpose: it is checked as a pop-up, against its bar and key.
+	let mut menu_breaches = Vec::new();
+	let mut hangs = |cx: &mut HeadlessAppContext, window: AnyWindowHandle, what: &str| {
+		let (found, viewport) = cx.update_window(window, |_, window, _| (Found::all(&window.elements()), window.viewport_size())).unwrap();
+		let broken = [rules::hanging(&found, viewport), rules::key_in_sight(&found), rules::inside_the_window(&found, viewport)].concat();
+		menu_breaches.extend(broken.into_iter().map(|breach| format!("{what}: {breach}")));
+	};
+	for width in [720., 860., 1100., 1440.] {
+		let (mut cx, window, _) = open(width, move |_| with_spaces(6, now), space(0));
+		settle(&mut cx, window);
+		gate(&mut cx, window, width, &format!("{width} pt"));
+		if cx.update_window(window, |_, window, _| window.try_find(ctl("nav", "more-spaces")).is_some()).unwrap() {
+			click_and_settle(&mut cx, window, ctl("nav", "more-spaces"));
+			hangs(&mut cx, window, &format!("{width} pt, N more open"));
+			cx.update_window(window, |_, window, cx| window.press("escape", cx)).unwrap();
+			settle(&mut cx, window);
+		}
+		click_and_settle(&mut cx, window, ctl("nav", &format!("space-more-{}", space_id(0))));
+		hangs(&mut cx, window, &format!("{width} pt, the tab's menu open"));
+	}
+	// A chat with Find open below 860 puts its words on a line above the tabs.
+	let (mut cx, window, frame) = open(800., move |_| with_spaces(6, now), Place::SavedLesson(CHAT_ID.into()));
+	let page = cx.update(|cx| frame.read(cx).lesson().clone());
+	cx.update(|cx| page.update(cx, |page, cx| page.apply_record(lesson_fixture::arrival_record(), false, cx)));
+	cx.update_window(window, |_, window, cx| {
+		page.update(cx, |page, cx| page.toggle_find(window, cx));
+		frame.update(cx, |frame, cx| frame.take_keys(window, cx));
+	})
+	.unwrap();
+	settle(&mut cx, window);
+	let bar_h = bounds_named(&mut cx, window, "reg:top-bar").map(|b| f32::from(b.size.height));
+	assert!(bar_h.is_some_and(|h| h > 90.), "the chat's bar with Find open at 800 is not two lines ({bar_h:?})");
+	// The chat's page beside its columns is narrow.
+	breaches.extend(check_frame_rules(&mut cx, window, Width::Narrow, false).into_iter().map(|breach| format!("two-line bar: {breach}")));
+	breaches.extend(menu_breaches);
+	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+
+	// The two-line bar's tabs are compact: the probability space, open on its Graph with Find open,
+	// shows no "3 days" and no tab shows its tags.
+	let (mut cx, window, frame) = open(800., move |_| with_spaces(3, now), Place::Space { id: space_id(0).into(), page: SpacePage::Graph });
+	super::screens_graph::prepare_space_graph(&mut cx, window, &frame);
+	cx.update_window(window, |_, window, cx| window.press("secondary-f", cx)).unwrap();
+	settle(&mut cx, window);
+	let bar_h = bounds_named(&mut cx, window, "reg:top-bar").map(|b| f32::from(b.size.height));
+	assert!(bar_h.is_some_and(|h| h > 90.), "the Graph's bar with Find open at 800 is not two lines ({bar_h:?})");
+	let tags: Vec<String> = cx
+		.update_window(window, |_, window, _| {
+			window
+				.elements()
+				.into_iter()
+				.filter_map(|el| match el.path().last() {
+					Some(ElementId::Name(name)) if name.starts_with("txt:nav:work-") || name.starts_with("txt:nav:days-") => Some(name.to_string()),
+					_ => None,
+				})
+				.collect()
+		})
+		.unwrap();
+	assert!(tags.is_empty(), "the two-line bar draws tab tags: {tags:?}");
+}
+
+#[test]
+fn the_keyboard_reaches_every_tile_of_the_bar() {
+	let now = clock::now_ms();
+	let (mut cx, window, _) = open(1100., move |_| with_spaces(6, now), space(0));
+	settle(&mut cx, window);
+	let keys: Vec<ElementId> = rules::within(found(&mut cx, window), "reg:top-bar")
+		.into_iter()
+		.filter(|el| el.name.starts_with("ctl:nav:") || el.name.starts_with("ctl:head:"))
+		.map(|el| ElementId::Name(el.name.into()))
+		.collect();
+	assert!(keys.len() >= 6, "the bar shows its tiles: {keys:?}");
+	for key in &keys {
+		tab_to(&mut cx, window, key);
+	}
+}
+
+#[test]
+fn a_right_click_on_a_tab_that_is_not_open_opens_its_menu_and_moves_no_tile() {
+	let now = clock::now_ms();
+	let (mut cx, window, _) = open(1440., move |_| with_spaces(3, now), Place::Home);
+	settle(&mut cx, window);
+	let before = tiles(&mut cx, window);
+	let tab = ctl("nav", &format!("space-{}", space_id(1)));
+	cx.update_window(window, |_, window, cx| window.right_click(tab, cx)).unwrap();
+	settle(&mut cx, window);
+	let menu = cx.update_window(window, |_, window, _| window.try_find(ctl("menu", "edit-space")).is_some()).unwrap();
+	assert!(menu, "the right-click opened the tab's menu");
+	assert_eq!(tiles(&mut cx, window), before, "no tile moved or grew");
+}

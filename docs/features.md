@@ -26,6 +26,8 @@ To add a row:
 | Start a guided study plan from any chat ("Teach me this" in Ideas or typing a topic in "Ask anything", before the first space too) | Home; Space; Lesson | `ctl:study:ask` | `screens_study.rs` | learner |  |
 | Add a space | Top bar, plus list; a new learner's Home | `ctl:nav:add-space` | `screens_space_dialogs.rs` | learner | `create_space` |
 | Switch between spaces | Top bar | `ctl:nav:space-<id>` | `reach.rs` | learner |  |
+| Days left to a space's nearest deadline, on its tab ("today", "tomorrow", "3 days") | Top bar | `ctl:nav:space-<id>` | `hover_contrast.rs` | learner |  |
+| Open a space whose tab folded for lack of room ("N more", a row per folded space with its days left) | Top bar | `ctl:nav:more-spaces` | `screens_tab_row.rs` | learner |  |
 | Edit a space's name and description | Space tab menu | `ctl:menu:edit-space` | `screens_space_dialogs.rs` | learner | `update_space` |
 | A space's signature, icon and color | Edit space | `ctl:space-dialog:icon-<id>` | `screens_space_dialogs.rs` | learner |  |
 | Rules for one space | Edit space; Settings, Teaching | `ctl:settings-teaching:area-space-rules` | `screens_settings_agent.rs` | learner |  |

@@ -28,7 +28,7 @@ pub(crate) struct EndRoom {
 	pub(crate) bottom: Pixels,
 }
 
-/// The vertical region `scrolling`, tracked by `handle`, with the dither bands of `edge_fades`
+/// The vertical region `scrolling`, tracked by `handle`, with the dither bands of `fades`
 /// over it and its scrollbar in a gutter on its right, which hides itself while nothing overflows.
 #[track_caller]
 pub(crate) fn with_edge_fades(scrolling: impl IntoElement, handle: &ScrollHandle, surface: Hsla) -> Div {
@@ -45,10 +45,6 @@ pub(crate) fn with_edge_fades_past(scrolling: impl IntoElement, handle: &ScrollH
 
 /// A dither band in `surface` on each edge of the region tracked by `handle` that has content
 /// clipped beyond it, laid over the region (absolute, filling its holder).
-pub(crate) fn edge_fades(handle: &ScrollHandle, surface: Hsla) -> AnyElement {
-	fades(handle, surface, EndRoom::default())
-}
-
 fn fades(handle: &ScrollHandle, surface: Hsla, room: EndRoom) -> AnyElement {
 	let handle = handle.clone();
 	canvas(

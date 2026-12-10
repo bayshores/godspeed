@@ -391,8 +391,11 @@ fn top_bar_sync_and_files_tooltips_open_below_bar_and_files_clicks_toggle_drawer
 		.update_window(window, |_, window, _| {
 			(
 				window.find(reg("top-bar")).bounds(),
-				window.find(ElementId::Name("txt:head:file-tree".into())).bounds().center(),
-				window.find(ElementId::Name("txt:head:file-tree-key".into())).bounds().center(),
+				window.find(ctl("head", "file-tree")).bounds().center(),
+				{
+					let btn = window.find(ctl("head", "file-tree")).bounds();
+					point(btn.left() + px(2.), btn.center().y)
+				},
 				window.find(ctl("head", "file-tree")).bounds(),
 			)
 		})
@@ -407,15 +410,15 @@ fn top_bar_sync_and_files_tooltips_open_below_bar_and_files_clicks_toggle_drawer
 	let files_tip = cx
 		.update_window(window, |_, window, _| window.try_find(ElementId::Name("bar-tip:card".into())).map(|e| e.bounds()))
 		.unwrap()
-		.expect("hovering Files ⌘B showed no anchored bar-tip:card tooltip");
+		.expect("hovering the Chats & files tile showed no anchored bar-tip:card tooltip");
 	assert!(files_tip.top() >= bar_bounds.bottom(), "Files ⌘B tooltip {files_tip:?} overlapped top bar {bar_bounds:?}");
 
 	let is_open = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).file_tree().read(cx).open);
 	assert!(!is_open(&mut cx));
-	assert_eq!(click_at(&mut cx, lbl_pos), 0, "clicking Files label must not start a window move");
-	assert!(is_open(&mut cx), "clicking Files label did not open drawer");
-	assert_eq!(click_at(&mut cx, cap_pos), 0, "clicking ⌘B keycap must not start a window move");
-	assert!(!is_open(&mut cx), "clicking ⌘B keycap did not close drawer");
+	assert_eq!(click_at(&mut cx, lbl_pos), 0, "clicking the Files icon must not start a window move");
+	assert!(is_open(&mut cx), "clicking the Files icon did not open drawer");
+	assert_eq!(click_at(&mut cx, cap_pos), 0, "clicking the Files tile's left edge must not start a window move");
+	assert!(!is_open(&mut cx), "clicking the Files tile's left edge did not close drawer");
 	let top_edge = point(btn_bounds.center().x, btn_bounds.top() + px(1.));
 	assert_eq!(click_at(&mut cx, top_edge), 0, "clicking top edge of Files ⌘B must not start a window move");
 	assert!(is_open(&mut cx), "clicking top edge of Files ⌘B did not reopen drawer");

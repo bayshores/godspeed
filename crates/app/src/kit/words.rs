@@ -298,6 +298,11 @@ pub(crate) fn medium_width_of(text: &str, role: Role, window: &Window, cx: &App)
 	line_width(text, role, true, false, window, cx)
 }
 
+/// How wide `text` is on one line as the top bar draws it (`Words::fixed`), at medium weight or not.
+pub(crate) fn bar_width_of(text: &str, role: Role, medium: bool, window: &Window, cx: &App) -> Pixels {
+	line_width(text, role, medium, true, window, cx)
+}
+
 /// Everything besides the text string that can change a single-line width measurement.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct WidthStyle {

@@ -129,6 +129,8 @@ pub(crate) struct FrameParts {
 	pub(crate) spaces: Rc<[Space]>,
 	/// How many files are new in each open space, by its id, for its tab's "N new".
 	pub(crate) new_files: HashMap<SharedString, usize>,
+	/// Each open space's nearest deadline still to come in days ("3 days"), by its id, for its tab.
+	pub(crate) space_days: HashMap<SharedString, SharedString>,
 	/// Closed spaces, offered inside the "+" menu to reopen.
 	pub(crate) closed_spaces: Rc<[Space]>,
 	pub(crate) head: Head,

@@ -1,9 +1,13 @@
 /**
- * Guards top-bar / lit-tab key styling and high-contrast token pairing across the gpui app:
- * - Every top-bar and lit-tab module (aligned with `top-bar-zoom.test.ts`) must use `KeyKind::Bar`,
- *   never `KeyKind::Row`, `KeyKind::{..., Row}` / `KeyKind::*` imports, or `keys::icon(...)`.
- * - Every lit-tab crumb and trigger function must never call `.fill(...)`, which would draw the lit
- *   tile over the tab's own lit glass and its sliding marker.
+ * Guards the top bar's tiles and its one lit thing, and high-contrast token pairing across the gpui app:
+ * - A top-bar module (aligned with `top-bar-zoom.test.ts`) never uses `KeyKind::Row`, `KeyKind::Tile`,
+ *   `KeyKind::Quiet`, `KeyKind::{..., Row}` / `KeyKind::*` imports, or `keys::icon(...)`: its tiles
+ *   come from `kit/bar_tile.rs`, the one place that builds a `KeyKind::BarTile`.
+ * - The lit glass (`glass.lit`) is drawn in the bar only by `top_bar/lit.rs`.
+ * - No top-bar module gives a key its own `.fill(...)` or picks it with `.selected(...)`, and a
+ *   `KeyKind::Bar` key in a bar function that opens a menu shows `.pressed_while_open()`: a menu's
+ *   host picks its key while open, which would light it. So the open tab stays the bar's one lit
+ *   thing. The menu row above the bar (Windows and Linux) keeps its own filled open look.
  * - Never pair `tokens.text.one` or solid `tokens.status.*` backgrounds with `tokens.text.on_main`
  *   foreground (single-expression or via local `let` bindings), which breaks contrast on dark themes.
  * - `layout_check::hover_contrast` stays wired into `crates/app/src/layout_check/mod.rs`.
@@ -17,18 +21,15 @@ import { appSources, readAppCode, rustFunctions, type RustToken, rustTokens, TOP
 const TOP_BAR_EXACT = new Set<string>([
 	...TOP_BAR_FILES,
 	...TOP_BAR_MIXED_FUNCTIONS.keys(),
-	"crates/app/src/look/quiet/strip.rs",
 ]);
 
-/** Every lit-tab crumb/trigger function, which must never call `.fill(...)`. */
-const LIT_TAB_FUNCTIONS = new Map<string, readonly string[]>([
-	["crates/app/src/look/quiet/lesson_head.rs", ["session_bar_crumb"]],
-	["crates/app/src/kit/lesson/more.rs", ["lesson_more"]],
-	["crates/app/src/look/quiet/top_bar/menus.rs", ["space_more_control"]],
-	["crates/app/src/kit/cheat_sheet/head.rs", ["cheat_sheet_bar_crumb"]],
-	["crates/app/src/look/quiet/mock.rs", ["mock_bar_crumb"]],
-	["crates/app/src/look/quiet/top_bar/tabs.rs", ["top_tab", "space_tab_render"]],
-]);
+/** The one file that builds a bar tile, besides the key's own files that name its kind. */
+const BAR_TILE_HOME = "crates/app/src/kit/bar_tile.rs";
+const KEY_KIND_FILES = new Set(["crates/app/src/kit/keys.rs", "crates/app/src/kit/key_ranks.rs"]);
+/** The one top-bar file that draws the lit glass. */
+const LIT_HOME = "crates/app/src/look/quiet/top_bar/lit.rs";
+/** The menu row above the bar (Windows and Linux) keeps its own flat words, its open menu filled. */
+const MENU_ROW = "crates/app/src/look/quiet/menu_row.rs";
 
 const SOLID_STATUS_FIELDS = new Set(["right", "soon", "wrong"]);
 
@@ -38,11 +39,23 @@ function isTopBarModule(file: string): boolean {
 	return file.startsWith(TOP_BAR_DIR) || TOP_BAR_EXACT.has(file);
 }
 
+/** The code of `file` that draws in the top bar: in a mixed file, only its named bar functions. */
+function barCode(file: string, text: string, code: string): string {
+	const names = TOP_BAR_MIXED_FUNCTIONS.get(file);
+	if (!names) return code;
+	const kept = rustFunctions(rustTokens(text, code))
+		.filter((fn) => names.includes(fn.name))
+		.map((fn) => [fn.body[0]!.at, fn.body[fn.body.length - 1]!.at + 1] as const);
+	return [...code].map((ch, at) => (ch === "\n" || kept.some(([from, to]) => at >= from && at < to) ? ch : " ")).join("");
+}
+
 function lineNumberAt(text: string, offset: number): number {
 	return text.slice(0, offset).split("\n").length;
 }
 
-/** Finds forbidden `KeyKind::Row`, `KeyKind::{..., Row}` / `KeyKind::*`, and `icon(...)` uses. */
+const FORBIDDEN_KINDS = new Set(["Row", "Tile", "Quiet", "*"]);
+
+/** Finds forbidden `KeyKind::Row`, `::Tile`, `::Quiet`, `KeyKind::{..., Row}` / `KeyKind::*`, and `icon(...)` uses. */
 function forbiddenTopBarKeyLines(text: string, code = readAppCode(text).code): string[] {
 	const tokens = rustTokens(text, code);
 	const hits: string[] = [];
@@ -50,7 +63,7 @@ function forbiddenTopBarKeyLines(text: string, code = readAppCode(text).code): s
 		const cur = tokens[i]!;
 		if (cur.text === "KeyKind" && tokens[i + 1]?.text === ":" && tokens[i + 2]?.text === ":") {
 			const next = tokens[i + 3];
-			if (next?.text === "Row" || next?.text === "*") {
+			if (next && FORBIDDEN_KINDS.has(next.text)) {
 				hits.push(`line ${lineNumberAt(text, cur.at)}: KeyKind::${next.text}`);
 			} else if (next?.text === "{") {
 				let depth = 1;
@@ -58,7 +71,7 @@ function forbiddenTopBarKeyLines(text: string, code = readAppCode(text).code): s
 					const t = tokens[j]!.text;
 					if (t === "{") depth += 1;
 					else if (t === "}") depth -= 1;
-					else if (t === "Row" || t === "*") {
+					else if (FORBIDDEN_KINDS.has(t)) {
 						hits.push(`line ${lineNumberAt(text, tokens[j]!.at)}: KeyKind::{..., ${t}}`);
 					}
 				}
@@ -72,32 +85,75 @@ function forbiddenTopBarKeyLines(text: string, code = readAppCode(text).code): s
 	return hits;
 }
 
-/** Finds the byte offset of the first `.method(` call in `tokens`, or `-1`. */
-function findMethodCall(tokens: readonly RustToken[], method: string): number {
-	for (let i = 0; i + 2 < tokens.length; i += 1) {
-		if (tokens[i]!.text === "." && tokens[i + 1]!.text === method && tokens[i + 2]!.text === "(") {
-			return tokens[i]!.at;
+/** Each `KeyKind::BarTile` named in `text`. */
+function barTileLines(text: string, code = readAppCode(text).code): number[] {
+	const tokens = rustTokens(text, code);
+	const lines: number[] = [];
+	for (let i = 0; i + 3 < tokens.length; i += 1) {
+		if (tokens[i]!.text === "KeyKind" && tokens[i + 1]!.text === ":" && tokens[i + 2]!.text === ":" && tokens[i + 3]!.text === "BarTile") {
+			lines.push(lineNumberAt(text, tokens[i]!.at));
 		}
 	}
-	return -1;
+	return lines;
 }
 
-/** Verifies each named function in `fnNames` exists and never calls `.fill(`. */
-function litTabKeyProblems(text: string, fnNames: readonly string[], code = readAppCode(text).code): string[] {
-	const fns = new Map(rustFunctions(rustTokens(text, code)).map((fn) => [fn.name, fn]));
-	const issues: string[] = [];
-	for (const name of fnNames) {
-		const fn = fns.get(name);
-		if (!fn) {
-			issues.push(`${name}: function not found`);
-			continue;
-		}
-		const fillAt = findMethodCall(fn.body, "fill");
-		if (fillAt >= 0) {
-			issues.push(`${name} (line ${lineNumberAt(text, fillAt)}): forbidden .fill(...) call on lit-tab key`);
+/** Each `glass.lit` read in `text`: the lit glass. */
+function litGlassLines(text: string, code = readAppCode(text).code): number[] {
+	const tokens = rustTokens(text, code);
+	const lines: number[] = [];
+	for (let i = 0; i + 2 < tokens.length; i += 1) {
+		if (tokens[i]!.text === "glass" && tokens[i + 1]!.text === "." && tokens[i + 2]!.text === "lit") {
+			lines.push(lineNumberAt(text, tokens[i]!.at));
 		}
 	}
-	return issues;
+	return lines;
+}
+
+/** Each `.fill(...)` and `.selected(...)` in `text`: either would light a key. */
+function secondLitLines(text: string, code = readAppCode(text).code): string[] {
+	const tokens = rustTokens(text, code);
+	const hits: string[] = [];
+	for (let i = 0; i + 2 < tokens.length; i += 1) {
+		if (tokens[i]!.text !== "." || tokens[i + 2]!.text !== "(") continue;
+		const method = tokens[i + 1]!.text;
+		if (method === "fill" || method === "selected") hits.push(`line ${lineNumberAt(text, tokens[i]!.at)}: .${method}(...)`);
+	}
+	return hits;
+}
+
+/** Whether `tokens[i..]` starts `a::b`. */
+function isPath(tokens: readonly RustToken[], i: number, a: string, b: string): boolean {
+	return tokens[i]?.text === a && tokens[i + 1]?.text === ":" && tokens[i + 2]?.text === ":" && tokens[i + 3]?.text === b;
+}
+
+/**
+ * Each `KeyKind::Bar` key built in a function that opens a menu (`menu::hanging`, `menu::menu`,
+ * `popup::host`) whose builder chain lacks `.pressed_while_open()`: its menu's host would pick it
+ * while open, which lights it.
+ */
+function litOpenKeyLines(text: string, code = readAppCode(text).code): number[] {
+	const lines: number[] = [];
+	for (const fn of rustFunctions(rustTokens(text, code))) {
+		const body = fn.body;
+		const opensMenu = body.some((_, i) => isPath(body, i, "menu", "hanging") || isPath(body, i, "menu", "menu") || isPath(body, i, "popup", "host"));
+		if (!opensMenu) continue;
+		for (let i = 0; i < body.length; i += 1) {
+			if (!isPath(body, i, "KeyKind", "Bar")) continue;
+			// The chain runs from inside `Key::new(` to the end of its statement or argument.
+			let depth = 1;
+			let pressed = false;
+			for (let at = i + 4; at < body.length; at += 1) {
+				const mark = body[at]!.text;
+				if (mark === "(") depth += 1;
+				else if (mark === ")") depth -= 1;
+				else if (mark === "pressed_while_open") pressed = true;
+				else if (depth === 0 && (mark === ";" || mark === "," || mark === "}")) break;
+				if (depth < 0) break;
+			}
+			if (!pressed) lines.push(lineNumberAt(text, body[i]!.at));
+		}
+	}
+	return lines;
 }
 
 /** Splits a parenthesized comma-separated token slice at top-level commas. */
@@ -350,7 +406,7 @@ function hasHoverContrastMod(text: string): boolean {
 	return false;
 }
 
-describe("lit-tab top-bar keys and contrast pairings", () => {
+describe("top-bar tiles, its one lit thing, and contrast pairings", () => {
 	it("catches Row/glob/icon violations, a forbidden .fill(), and bad on_main pairings", () => {
 		const badBar = [
 			"use crate::kit::keys::KeyKind::{Bar, Row};",
@@ -368,8 +424,18 @@ describe("lit-tab top-bar keys and contrast pairings", () => {
 			"line 5: icon(...)",
 		]);
 
-		const litSample = ["fn good() { Key::new(id, KeyKind::Bar); }", "fn opaque() { Key::new(id, KeyKind::Bar).fill(bg); }", "fn absent_one() {}"].join("\n");
-		assert.deepEqual(litTabKeyProblems(litSample, ["good", "opaque", "gone"]), ["opaque (line 2): forbidden .fill(...) call on lit-tab key", "gone: function not found"]);
+		assert.deepEqual(forbiddenTopBarKeyLines("fn t() { Key::new(id, KeyKind::Tile); Key::new(id, KeyKind::Quiet); }"), ["line 1: KeyKind::Tile", "line 1: KeyKind::Quiet"]);
+		assert.deepEqual(barTileLines("fn a() {}\nfn b() { Key::new(id, KeyKind::BarTile); } // KeyKind::BarTile"), [2]);
+		assert.deepEqual(litGlassLines("fn a() { backdrop(tokens.glass.lit); let _ = \"glass.lit\"; }\nfn b() { tokens.glass.tile; }"), [1]);
+		const litSample = ["fn a() { trigger.selected(open); }", "fn b() { key.fill(bg); }", "fn c() { key.tip(on); }"].join("\n");
+		assert.deepEqual(secondLitLines(litSample), ["line 1: .selected(...)", "line 2: .fill(...)"]);
+		const openSample = [
+			"fn lit() { let trigger = Key::new(id, KeyKind::Bar).tip(\"More\"); menu::hanging(id, trigger, a, items, window, cx) }",
+			"fn pressed() { let trigger = Key::new(id, KeyKind::Bar).w(px(28.)).pressed_while_open(); menu::hanging(id, trigger, a, items, window, cx) }",
+			"fn no_menu() { Key::new(id, KeyKind::Bar).on_click(go) }",
+			"fn other_kind() { let trigger = bar_tile::words(p, t, w, cx); menu::hanging(id, trigger, a, items, window, cx) }",
+		].join("\n");
+		assert.deepEqual(litOpenKeyLines(openSample), [1]);
 
 		const pairSample = [
 			"fn bad_tuple() { let _ = (tokens.text.one, tokens.text.on_main); }",
@@ -392,14 +458,14 @@ describe("lit-tab top-bar keys and contrast pairings", () => {
 		assert.equal(hasHoverContrastMod("// mod hover_contrast;\nmod rules;"), false);
 	});
 
-	it("forbids KeyKind::Row, glob/Row imports, and keys::icon() in every top-bar module", () => {
+	it("keeps every top-bar module to bar tiles: no Row, Tile or Quiet keys, glob imports or keys::icon()", () => {
 		const checked: string[] = [];
 		const hits: string[] = [];
 		for (const { file, text, code } of appSources()) {
 			if (!isTopBarModule(file)) continue;
 			checked.push(file);
-			for (const hit of forbiddenTopBarKeyLines(text, code)) {
-				hits.push(`${file}: ${hit} is forbidden in top-bar/lit-tab modules; use KeyKind::Bar`);
+			for (const hit of forbiddenTopBarKeyLines(text, barCode(file, text, code))) {
+				hits.push(`${file}: ${hit} is forbidden in top-bar modules; use kit::bar_tile`);
 			}
 		}
 		for (const expected of TOP_BAR_EXACT) {
@@ -409,16 +475,32 @@ describe("lit-tab top-bar keys and contrast pairings", () => {
 		assert.deepEqual(hits, [], hits.join("\n"));
 	});
 
-	it("forbids .fill(...) in every lit-tab crumb and trigger function", () => {
-		const sources = new Map(appSources().map((s) => [s.file, s]));
+	it("builds every bar tile in kit/bar_tile.rs", () => {
 		const hits: string[] = [];
-		for (const [file, fnNames] of LIT_TAB_FUNCTIONS) {
-			const src = sources.get(file);
-			assert.ok(src, `expected lit-tab file missing: ${file}`);
-			for (const issue of litTabKeyProblems(src.text, fnNames, src.code)) {
-				hits.push(`${file}: ${issue}`);
-			}
+		let home = 0;
+		for (const { file, text, code } of appSources()) {
+			const lines = barTileLines(text, code);
+			if (file === BAR_TILE_HOME) home = lines.length;
+			else if (!KEY_KIND_FILES.has(file)) hits.push(...lines.map((line) => `${file}:${line}: build a bar tile with kit::bar_tile`));
 		}
+		assert.ok(home > 0, `${BAR_TILE_HOME} must build the bar's tiles`);
+		assert.deepEqual(hits, [], hits.join("\n"));
+	});
+
+	it("draws the bar's one lit thing, the open tab's lit glass, in top_bar/lit.rs only", () => {
+		const hits: string[] = [];
+		let home = 0;
+		for (const { file, text, code } of appSources()) {
+			if (!isTopBarModule(file)) continue;
+			const bar = barCode(file, text, code);
+			const lines = litGlassLines(text, bar);
+			if (file === LIT_HOME) home = lines.length;
+			else hits.push(...lines.map((line) => `${file}:${line}: the lit glass is drawn by top_bar/lit.rs`));
+			if (file === MENU_ROW) continue;
+			hits.push(...secondLitLines(text, bar).map((hit) => `${file}: ${hit} would light a second thing in the bar`));
+			hits.push(...litOpenKeyLines(text, bar).map((line) => `${file}:${line}: a key whose menu opens shows .pressed_while_open(), or its open menu lights it`));
+		}
+		assert.equal(home, 1, `${LIT_HOME} must draw the lit glass once`);
 		assert.deepEqual(hits, [], hits.join("\n"));
 	});
 

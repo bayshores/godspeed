@@ -8,7 +8,7 @@ use gs_core::study::cheat_sheet::space_id_from_sheet_key;
 
 use super::PAGE;
 use crate::frame::{Frame, go_to};
-use crate::kit::ctl;
+use crate::kit::{bar_tile, ctl};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::words::{Role, TipPlace, Words};
 use crate::look::ActiveLook as _;
@@ -38,9 +38,9 @@ pub(crate) fn cheat_sheet_bar_crumb(
 		None => Place::Deadline(deadline_id.clone()),
 	};
 	let crumb_back = Key::new(ctl(PAGE, "deadline-crumb"), KeyKind::Bar)
-		.h(cx.look().tokens.size.bar_word_h())
+		.h(cx.look().tokens.size.bar_tile_h())
 		.px(px(8.))
-		.corner(px(0.))
+		.corner(cx.look().tokens.radius.key)
 		.min_w_0()
 		.flex_shrink(1.)
 		.max_w(px(if narrow { 90. } else { 180. }))
@@ -53,28 +53,16 @@ pub(crate) fn cheat_sheet_bar_crumb(
 	h_flex().min_w_0().items_center().gap(px(6.)).child(crumb_back).child(sep).child(here).into_any_element()
 }
 
-/// Draws `Show in Finder` and `Print` flat words in the Top Bar once a PDF exists.
+/// Draws the `Show in Finder` and `Print` tiles in the Top Bar once a PDF exists.
 pub(crate) fn cheat_sheet_bar_actions(props: SheetHeadProps<'_>, cx: &App) -> Option<AnyElement> {
 	if !props.can_export {
 		return None;
 	}
-	let tokens = &cx.look().tokens;
-	let bar = tokens.bar;
-	let word_h = tokens.size.bar_word_h();
 	let reveal_page = props.page.clone();
-	let show_btn = Key::new(ctl(PAGE, "show-file"), KeyKind::Bar)
-		.h(word_h)
-		.px(px(10.))
-		.corner(px(0.))
-		.child(Words::new(file_browser_label(), Role::Ui, bar.ink).fixed().named(PAGE, "show-file"))
-		.on_click(move |_, _, cx| reveal_page.update(cx, |p, cx| p.reveal_current(cx)));
+	let show_btn = bar_tile::words(PAGE, "show-file", file_browser_label(), cx).on_click(move |_, _, cx| reveal_page.update(cx, |p, cx| p.reveal_current(cx)));
 	let print_page = props.page.clone();
-	let print_btn = Key::new(ctl(PAGE, "print"), KeyKind::Bar)
-		.h(word_h)
-		.px(px(10.))
-		.corner(px(0.))
+	let print_btn = bar_tile::words(PAGE, "print", "Print", cx)
 		.disabled(props.printing)
-		.child(Words::new("Print", Role::Ui, bar.ink).fixed().named(PAGE, "print"))
 		.on_click(move |_, window, cx| print_page.update(cx, |p, cx| p.print_current(window, cx)));
-	Some(h_flex().flex_none().items_center().child(show_btn).child(print_btn).into_any_element())
+	Some(h_flex().flex_none().items_center().gap(px(bar_tile::GAP)).child(show_btn).child(print_btn).into_any_element())
 }

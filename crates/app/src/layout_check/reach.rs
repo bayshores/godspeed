@@ -129,6 +129,8 @@ fn back_and_forward_keys_walk_the_places_visited() {
 	click_and_settle(&mut cx, window, ctl("nav", "space-spc_span"));
 	// A space closed since its page was visited.
 	cx.update(|cx| frame.update(cx, |frame, cx| frame.go(space("spc_closed"), cx)));
+	// The row settles before the next click, as a learner sees a tab before clicking it.
+	settle(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl("nav", "space-spc_prob"));
 	for (key, to) in [("cmd-[", space("spc_span")), ("cmd-[", Place::Home), ("cmd-]", space("spc_span")), ("cmd-]", space("spc_prob"))] {
 		cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();

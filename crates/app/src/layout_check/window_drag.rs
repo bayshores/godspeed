@@ -50,7 +50,7 @@ fn bar_controls(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region_id:
 		let region_path = region.path().to_vec();
 		let strip_clip = elements
 			.iter()
-			.find(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if name.as_ref() == "reg:space-strip"))
+			.find(|el| matches!(el.path().last(), Some(ElementId::Name(name)) if name.starts_with("reg:tab-row")))
 			.map(|el| (el.path().to_vec(), el.bounds()));
 		let controls = elements
 			.iter()
@@ -278,16 +278,14 @@ fn a_dialog_keeps_a_full_bar_drag_strip_that_moves_on_mouse_down_and_blocks_clic
 }
 
 #[test]
-fn clicking_files_button_on_label_keycap_or_edges_toggles_drawer_without_window_drag() {
+fn clicking_files_button_on_its_icon_or_edges_toggles_drawer_without_window_drag() {
 	let (mut cx, window, frame) = open(1440., |_| views::with_data(clock::now_ms()), Place::Space { id: "spc_prob".into(), page: SpacePage::Graph });
 	settle(&mut cx, window);
 
 	let (btn, label_pos, keycap_pos) = cx
 		.update_window(window, |_, window, _| {
 			let btn = window.find(ctl("head", "file-tree")).bounds();
-			let label = window.find(ElementId::Name("txt:head:file-tree".into())).bounds().center();
-			let keycap = window.find(ElementId::Name("txt:head:file-tree-key".into())).bounds().center();
-			(btn, label, keycap)
+			(btn, btn.center(), point(btn.left() + px(2.), btn.center().y))
 		})
 		.unwrap();
 	let is_open = |cx: &mut HeadlessAppContext| cx.update(|cx| frame.read(cx).file_tree().read(cx).open);
@@ -302,8 +300,8 @@ fn clicking_files_button_on_label_keycap_or_edges_toggles_drawer_without_window_
 		assert_eq!(is_open(&mut cx), expected_open, "{desc}: drawer open state mismatch");
 	};
 
-	click_check(label_pos, true, "label click to open");
-	click_check(keycap_pos, false, "keycap click to close");
+	click_check(label_pos, true, "icon click to open");
+	click_check(keycap_pos, false, "left-edge click to close");
 	click_check(point(btn.center().x, btn.top() + px(1.)), true, "top-edge click to open");
 	click_check(point(btn.center().x, btn.bottom() - px(1.)), false, "bottom-edge click to close");
 }

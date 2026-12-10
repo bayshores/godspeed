@@ -43,7 +43,7 @@ use self::pages::{Changes, Models};
 use self::popups::{AskModal, SearchModal};
 use self::sync_modal::SyncState;
 use crate::bridge;
-use crate::derive::time_left::next_wake;
+use crate::derive::time_left::{nearest_days, next_wake};
 use crate::kit::dialog::Open;
 use crate::kit::files_tab::drawer::DRAWER_BOUNDS;
 use crate::kit::files_tab::model::DRAWER_WIDTH_KEY;
@@ -633,6 +633,7 @@ impl Render for Frame {
 			place: self.place.shown().clone(),
 			text_size: self.view_state.state().text_size,
 			new_files: spaces.iter().map(|space| (space.id.clone(), self.new_file_count(space))).collect(),
+			space_days: self.feed.read(cx).data().deadlines.ready().map(|lists| nearest_days(&lists.open, self.now)).unwrap_or_default(),
 			spaces,
 			closed_spaces,
 			head,

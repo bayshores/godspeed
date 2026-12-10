@@ -127,7 +127,8 @@ fn page_travel_and_tab_slide_wake_progress_and_rest() {
 	check_basic_rules(&mut cx, window, "page travel settled");
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "page travel must rest at 0 frames");
 
-	cx.update_window(window, |_, w, cx| w.click(ctl("nav", "space-spc_lin"), cx)).unwrap();
+	let tab = super::reach_tab(&mut cx, window, ctl("nav", "space-spc_lin"));
+	cx.update_window(window, |_, w, cx| w.click(tab, cx)).unwrap();
 	draw_now(&mut cx, window);
 	let tab_woke = film_steps(&mut cx, window, Some((0., 0., 1160., 128.)), [80, 80, 140], "filmstrip-tab-slide");
 	assert!(tab_woke >= 4, "tab marker slide must wake frames via redraw_next_frame (got {tab_woke})");

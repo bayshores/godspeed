@@ -45,7 +45,7 @@ pub(super) struct Found {
 fn clips_region(id: &ElementId) -> bool {
 	let ElementId::Name(name) = id else { return false };
 	["reg:scroll:", "reg:pan:", "reg:sideways:", "reg:clip:", "glide:"].iter().any(|kind| name.starts_with(kind))
-		|| matches!(region_base(name), "reg:activity" | "reg:space-strip")
+		|| region_base(name) == "reg:activity"
 }
 
 impl Found {
@@ -62,11 +62,12 @@ impl Found {
 				let name = kit_name(own)?;
 				let path = element.path().to_vec();
 				let shown = clipping.iter().filter(|region| path.len() > region.path().len() && path.starts_with(region.path())).fold(element.bounds(), |shown, region| shown.intersect(&region.bounds()));
-				// A pan surface or horizontal scroll strip moves what it holds, so only its shown part counts.
+				// A pan surface or horizontal scroll strip moves what it holds, so only its shown part
+				// counts; a tab row's tile is drawn moved from its place while it travels.
 				let clipped_move = around.iter().any(|id| {
 					matches!(id, ElementId::Name(name) if name.starts_with("glide:") || name.starts_with("reg:pan:") || name.starts_with("reg:sideways:"))
 						|| is_region(id, "reg:activity")
-						|| is_region(id, "reg:space-strip")
+						|| is_region(id, "reg:tab-row")
 				});
 				let disabled = element.disabled() == Some(true);
 				let has_a11y_role = element.role().is_some() || a11y_paths.iter().any(|p| p.len() > path.len() && p.starts_with(&path));
@@ -218,15 +219,15 @@ pub(super) fn no_text_cut_off(found: &[Found]) -> Vec<String> {
 		.collect()
 }
 
-/// Rule 9: a lit space tab, with its crumb, lies across inside the space strip, so lighting one
-/// tab never makes the strip scroll or pushes the tab under Home and Ask.
-pub(super) fn lit_tab_in_strip(found: &[Found]) -> Vec<String> {
-	let Some(strip) = found.iter().find(|element| element.name == "reg:space-strip") else { return Vec::new() };
-	let (left, right) = (strip.bounds.left() - px(SLACK), strip.bounds.right() + px(SLACK));
+/// Rule 9: every tile of the tab row lies across inside it, so a long name or a crumb never pushes
+/// a tab under the window buttons or the bar's keys; what does not fit folds into "N more".
+pub(super) fn tabs_in_row(found: &[Found]) -> Vec<String> {
+	let Some(row) = found.iter().find(|element| region_base(&element.name) == "reg:tab-row") else { return Vec::new() };
+	let (left, right) = (row.bounds.left() - px(SLACK), row.bounds.right() + px(SLACK));
 	found
 		.iter()
-		.filter(|element| element.name == "reg:lit-tab" && element.inside(strip) && (element.bounds.left() < left || element.bounds.right() > right))
-		.map(|lit| format!("rule 9, the lit tab reaches outside the space strip: {} in {}", lit.shows(), strip.shows()))
+		.filter(|element| element.is(&["ctl:nav:"]) && element.inside(row) && (element.bounds.left() < left || element.bounds.right() > right))
+		.map(|tile| format!("rule 9, a tab tile reaches outside the tab row: {} in {}", tile.shows(), row.shows()))
 		.collect()
 }
 
@@ -600,7 +601,7 @@ pub(super) fn accessibility(found: &[Found]) -> Vec<String> {
 		if w <= SLACK || h <= SLACK {
 			continue;
 		}
-		let flex_shrunk_tab = control.name.starts_with("ctl:nav:space-") && control.around.iter().any(|a| a == "reg:space-strip");
+		let flex_shrunk_tab = control.name.starts_with("ctl:nav:space-") && control.around.iter().any(|a| region_base(a) == "reg:tab-row");
 		if !exempt_from_hit_target(&control.name) && ((!flex_shrunk_tab && w < MIN_HIT_TARGET - SLACK) || h < MIN_HIT_TARGET - SLACK) {
 			breaches.push(format!("rule 17, hit target under 24x24 pt ({w:.1}x{h:.1}): {}", control.shows()));
 		}

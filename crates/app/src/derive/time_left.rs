@@ -1,8 +1,13 @@
 //! Time left to a deadline in words.
 
+use std::collections::HashMap;
+
+use gpui_kit::SharedString;
 use gs_base::time::{DAY_MS, HOUR_MS, MINUTE_MS, parse_date};
 use gs_core::spaces::today_note::local_day;
 use gs_core::study::progress::days_between;
+
+use crate::records::deadlines::Deadline;
 
 /// Calendar days from `from_ms`'s local day to `to_ms`'s.
 pub(crate) fn calendar_days(from_ms: i64, to_ms: i64) -> i64 {
@@ -29,6 +34,26 @@ pub(crate) fn count_left(due_ms: i64, now_ms: i64) -> (String, String) {
 pub(crate) fn long(due_ms: i64, now_ms: i64) -> String {
 	let (count, unit) = count_left(due_ms, now_ms);
 	if due_ms <= now_ms { format!("{count} {unit}") } else { format!("in {count} {unit}") }
+}
+
+/// The calendar days to a deadline as bare words, as its space's tab shows them: "today",
+/// "tomorrow" or "3 days".
+fn days_words(due_ms: i64, now_ms: i64) -> String {
+	match calendar_days(now_ms, due_ms) {
+		..=0 => "today".to_owned(),
+		1 => "tomorrow".to_owned(),
+		days => format!("{days} days"),
+	}
+}
+
+/// Each space's nearest open deadline still to come, in `days_words`, by the space's id. A late
+/// deadline is left out: the tab says how near the next one is.
+pub(crate) fn nearest_days(open: &[Deadline], now_ms: i64) -> HashMap<SharedString, SharedString> {
+	let mut nearest: HashMap<SharedString, i64> = HashMap::new();
+	for (space, due) in open.iter().filter_map(|deadline| Some((&deadline.space_id, deadline.due_ms.filter(|due| *due > now_ms)?))) {
+		nearest.entry(space.clone()).and_modify(|soonest| *soonest = (*soonest).min(due)).or_insert(due);
+	}
+	nearest.into_iter().map(|(space, due)| (space, days_words(due, now_ms).into())).collect()
 }
 
 /// The next local midnight after `now_ms`. Noon plus a day is always the next day, however a
@@ -103,6 +128,28 @@ mod tests {
 	fn the_long_form_says_in_before_a_count_still_to_come() {
 		assert_eq!(long(at(13, 23, 59), now()), "in 2 days");
 		assert_eq!(long(at(9, 23, 59), now()), "2 days late");
+	}
+
+	#[test]
+	fn a_tab_says_how_many_calendar_days_to_its_spaces_nearest_deadline_still_to_come() {
+		let deadline = |space: &str, due: i64| Deadline {
+			id: format!("{space}-{due}").into(),
+			space_id: space.into(),
+			space_name: space.into(),
+			name: "Quiz".into(),
+			kind: "exam".into(),
+			date: String::new(),
+			time: None,
+			due_ms: Some(due),
+			done_at: None,
+		};
+		let open = [deadline("a", at(17, 9, 0)), deadline("a", at(14, 9, 0)), deadline("b", at(12, 9, 0)), deadline("c", at(11, 20, 0)), deadline("d", at(10, 9, 0))];
+		let days = nearest_days(&open, now());
+		let word = |space: &str| days.get(space).map(SharedString::to_string);
+		assert_eq!(word("a").as_deref(), Some("3 days"), "the nearest of two");
+		assert_eq!(word("b").as_deref(), Some("tomorrow"));
+		assert_eq!(word("c").as_deref(), Some("today"));
+		assert_eq!(word("d"), None, "a late deadline says nothing");
 	}
 
 	#[test]

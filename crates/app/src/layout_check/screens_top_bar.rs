@@ -1,6 +1,6 @@
-//! The Top Bar's space strip with a lesson open: across the window widths where the bar is one
-//! line, the lit space tab and its crumb stay inside the strip (rule 9), with a long space name,
-//! new files and a long lesson title all on the lit tab.
+//! The Top Bar's tab row with a lesson open: across the window widths where the bar is one line,
+//! the open tab and its crumb stay inside the row (rule 9), with a long space name, new files and a
+//! long lesson title all on the lit tab.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -21,7 +21,7 @@ use crate::os::menus::{ZoomIn, ZoomOut};
 use crate::pages::{Place, SpacePage};
 
 #[test]
-fn the_lit_tab_with_a_long_lesson_title_stays_inside_the_space_strip() {
+fn the_open_tab_with_a_long_lesson_title_stays_inside_the_tab_row() {
 	let mut breaches = Vec::new();
 	for width in (860..=1600).step_by(20) {
 		let (mut cx, window, frame) = open_in(size(px(width as f32), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
@@ -31,16 +31,16 @@ fn the_lit_tab_with_a_long_lesson_title_stays_inside_the_space_strip() {
 		cx.update(|cx| page.update(cx, |page, cx| page.apply_record(record, false, cx)));
 		settle(&mut cx, window);
 		let found = cx.update_window(window, |_, window, _| Found::all(&window.elements())).unwrap();
-		breaches.extend(rules::lit_tab_in_strip(&found).into_iter().map(|breach| format!("{width} px: {breach}")));
+		breaches.extend(rules::tabs_in_row(&found).into_iter().map(|breach| format!("{width} px: {breach}")));
 	}
 	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 }
 
 /// Switching between space tabs keeps each tab's element path stable (so hover/focus state is not
-/// destroyed), and pressing an already-lit space tab never paints a dark box over its sliding fill.
+/// destroyed), and pressing an already-lit space tab only whitens its lit glass, never darkens it.
 #[test]
 fn pressing_an_active_space_tab_keeps_its_color_and_element_path() {
-	let (mut cx, window, _) = open(1280., |_| two_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
+	let (mut cx, window, _) = open(1440., |_| two_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 	settle(&mut cx, window);
 	let tab_id = ctl("nav", &format!("space-{SPARSE}"));
 	let path_of = |cx: &mut gpui_kit::HeadlessAppContext| {
@@ -56,8 +56,8 @@ fn pressing_an_active_space_tab_keeps_its_color_and_element_path() {
 	let after_path = path_of(&mut cx);
 	assert_eq!(before_path, after_path, "lighting a space tab must not change its Key element path");
 
-	// Sample pixels inside the lit tab at rest and while held down: the sliding fill must remain
-	// visible without a dark `#2c2b2a` overlay covering the middle 44 px.
+	// Sample pixels inside the lit tab at rest and while held down: the lit glass must stay as it is,
+	// with no pressed fill over it.
 	let bounds = cx.update_window(window, |_, window, _| window.try_find(tab_id.clone()).unwrap().bounds()).unwrap();
 	let at_rest = crate::headless::picture(&mut cx, window, "top-bar-lit-tab-rest");
 	let center = bounds.center();
@@ -75,13 +75,12 @@ fn pressing_an_active_space_tab_keeps_its_color_and_element_path() {
 	})
 	.unwrap();
 
-	// Sample a pure background pixel inside the left padding of the 44 px Key (`left + 4, center.y`).
-	let sx = ((f32::from(bounds.left()) + 4.) * at_rest.scale).round() as u32;
+	// Sample the lit glass inside the tab's left padding (`left + 6, center.y`).
+	let sx = ((f32::from(bounds.left()) + 6.) * at_rest.scale).round() as u32;
 	let sy = (f32::from(center.y) * at_rest.scale).round() as u32;
 	let rest_px = at_rest.image.get_pixel(sx, sy).0;
 	let pressed_px = while_pressed.image.get_pixel(sx, sy).0;
-	let diff: i32 = (0..3).map(|c| (rest_px[c] as i32 - pressed_px[c] as i32).abs()).max().unwrap_or(0);
-	assert!(diff <= 4, "pressing a lit space tab painted over its sliding fill: rest={rest_px:?} pressed={pressed_px:?}");
+	assert!((0..3).all(|c| pressed_px[c] + 2 >= rest_px[c]), "pressing a lit space tab darkened its lit glass: rest={rest_px:?} pressed={pressed_px:?}");
 }
 
 type BoxMap = BTreeMap<String, Bounds<Pixels>>;
@@ -183,7 +182,11 @@ fn assert_bar_invariant_across_zoom(cx: &mut HeadlessAppContext, window: AnyWind
 		assert!(got_boxes.contains_key("ctl:head:zoom"), "{label} at {tag}%: text-size zoom must show zoom chip in top bar");
 		if factor < 1.0 {
 			for (name, a) in &base_boxes {
-				let b = got_boxes.get(name).unwrap_or_else(|| panic!("{label} at {tag}%: missing {name}"));
+				// The zoom chip takes room from the tabs, so one may fold into "N more".
+				let Some(b) = got_boxes.get(name) else {
+					assert!(folded_tab_part(name, &got_boxes), "{label} at {tag}%: missing {name}");
+					continue;
+				};
 				assert!(
 					(f32::from(a.origin.y - b.origin.y)).abs() <= 0.5 && (f32::from(a.size.height - b.size.height)).abs() <= 0.5,
 					"{label} at {tag}%: `{name}` changed vertical size/position from {a:?} to {b:?}"
@@ -220,7 +223,7 @@ fn assert_bar_invariant_across_zoom(cx: &mut HeadlessAppContext, window: AnyWind
 			rules::inside_the_window(&bar_items, viewport),
 			rules::not_covered(&bar_items),
 			rules::no_text_cut_off(&bar_items),
-			rules::lit_tab_in_strip(&bar_items),
+			rules::tabs_in_row(&bar_items),
 		]
 		.concat();
 		if let Some(row_items) = row_items {
@@ -348,4 +351,19 @@ fn space_tab_more_and_zoom_chip_work_from_the_top_bar() {
 	assert!((cx.update(|cx| frame.read(cx).view_state().text_size) - 1.0).abs() < 0.01, "clicking zoom chip must reset text_size to 100%");
 	assert!((cx.update(|cx| frame.read(cx).magnifier().zoom) - 1.0).abs() < 0.01, "clicking zoom chip must reset magnifier to 100%");
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("head", "zoom")).is_none()).unwrap(), "zoom chip must hide once back at 100%");
+}
+
+/// Whether `name`, gone from the bar, belongs to a tab that folded into "N more" (or to "N more"
+/// itself, any of its parts): Home's or a space's tab, its name, or the tags of a space whose tab
+/// is gone. Menu, "+" and Noise never count.
+fn folded_tab_part(name: &str, shown: &BoxMap) -> bool {
+	if name.contains(":more-spaces") {
+		return true;
+	}
+	let Some(thing) = ["ctl:nav:", "txt:nav:", "cut:nav:"].iter().find_map(|prefix| name.strip_prefix(prefix)) else { return false };
+	let tag_of = ["work-", "days-"].iter().find_map(|tag| thing.strip_prefix(tag));
+	match tag_of {
+		Some(id) => !shown.contains_key(&format!("ctl:nav:space-{id}")),
+		None => thing == "home" || (thing.starts_with("space-") && !thing.starts_with("space-more-")),
+	}
 }

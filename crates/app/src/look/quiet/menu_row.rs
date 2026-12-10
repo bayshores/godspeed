@@ -4,18 +4,18 @@
 
 use std::rc::Rc;
 
-use gpui_kit::base::ElementExt as _;
+use gpui_kit::base::{ElementExt as _, Selectable as _};
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Entity, Menu, TestSupportExt as _, Window, px};
 
-use super::top_bar::bar_word;
 use crate::frame::Frame;
 use crate::frame::window::drags;
-use crate::kit::keys::binding_hint;
+use crate::kit::keys::{Key, KeyKind, binding_hint};
 use crate::kit::menu::{self, MenuEnd, MenuItem, slug};
 use crate::kit::popup::{self, Bar};
-use crate::kit::reg;
+use crate::kit::words::{Role, Words};
+use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::FrameParts;
 use crate::os::menus::build_menus;
@@ -52,7 +52,17 @@ pub(super) fn menu_row(parts: &FrameParts, window: &mut Window, cx: &mut App) ->
 fn menu_word(menu: Menu, frame: &Entity<Frame>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let thing = slug(&menu.name);
 	let id = format!("menu-row-{thing}");
-	let trigger = bar_word("menu-row", &thing, menu.name.clone(), popup::is_shown(&id, cx), cx).h(menu_word_h(cx));
+	let open = popup::is_shown(&id, cx);
+	let bar = cx.look().tokens.bar;
+	let mut trigger = Key::new(ctl("menu-row", &thing), KeyKind::Bar)
+		.h(menu_word_h(cx))
+		.px(px(10.))
+		.corner(px(0.))
+		.selected(open)
+		.child(Words::new(menu.name.clone(), Role::Ui, bar.ink).fixed().named("menu-row", &thing));
+	if open {
+		trigger = trigger.fill(bar.active);
+	}
 	let items = menu
 		.items
 		.into_iter()

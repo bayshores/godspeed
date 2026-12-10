@@ -2,6 +2,7 @@
 //! function it ports and carrying its TypeScript tests.
 
 pub(crate) mod activity;
+pub(crate) mod bar_tabs;
 pub(crate) mod cheat_sheet;
 pub(crate) mod effort;
 pub(crate) mod follow;

@@ -4,9 +4,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, div, px};
 
-/// Left room reserved for the Mac's window buttons inside the 48 px top bar.
-#[cfg(target_os = "macos")]
-const TRAFFIC_GUTTER: f32 = 92.;
+/// A small margin at the bar's left on Windows and Linux, whose window buttons sit at its right end.
 #[cfg(not(target_os = "macos"))]
 const TRAFFIC_GUTTER: f32 = 8.;
 
@@ -23,7 +21,8 @@ const HOUSING_ROOM: f32 = 11.;
 
 /// The space left for the window buttons inside the bar's drag band, with the housing drawn behind
 /// them. The housing is centered on the buttons, which the system draws where `traffic_lights()`
-/// puts them whatever the bar's height, so it stays level with them at every text size.
+/// puts them whatever the bar's height, so it stays level with them at every text size. The room
+/// ends one tile gap past the housing, so with the bar's own gap the tabs start two gaps after it.
 #[cfg(target_os = "macos")]
 pub(super) fn traffic_gutter(cx: &App) -> AnyElement {
 	use crate::look::ActiveLook as _;
@@ -39,7 +38,8 @@ pub(super) fn traffic_gutter(cx: &App) -> AnyElement {
 		.w(px(across))
 		.h(px(tall))
 		.child(crate::kit::glass::backdrop(Glass { radius: px(tall / 2.), ..tokens.glass.tile }));
-	div().relative().flex_none().w(px(TRAFFIC_GUTTER)).h_full().child(housing).into_any_element()
+	let room = place.x - px(HOUSING_ROOM) + px(across) + px(crate::kit::bar_tile::GAP);
+	div().relative().flex_none().w(room).h_full().child(housing).into_any_element()
 }
 
 /// The space left for the window's buttons inside the bar's drag band: the Windows and Linux

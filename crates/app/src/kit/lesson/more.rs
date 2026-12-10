@@ -60,14 +60,14 @@ pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, ink: gpui_kit::Hsla, wind
 	let stats = lesson.read(cx).panels.stats.clone();
 	let items = lesson_more_items(lesson, cx);
 	let tokens = &cx.look().tokens;
-	let open = popup::is_shown(LESSON_MORE_POPUP, cx);
+	// While its menu shows it is pressed, never lit: the open tab's lit glass is the bar's one lit thing.
 	let trigger = keys::Key::new(crate::kit::ctl("head", "more"), keys::KeyKind::Bar)
 		.flex_none()
 		.w(px(BAR_MORE_W))
-		.h(tokens.size.bar_word_h())
+		.h(tokens.size.bar_tile_h())
 		.justify_center()
-		.corner(px(0.))
-		.selected(open)
+		.corner(tokens.radius.key)
+		.pressed_while_open()
 		.tip("Lesson actions")
 		.child(PixelIcon::new(PixelGlyph::More).rotate(90).color(ink));
 	let more_menu = menu::hanging(LESSON_MORE_POPUP, trigger, Anchor::TopRight, items, window, cx);

@@ -311,6 +311,14 @@ fn beside(picture: &headless::Picture, bounds: gpui_kit::Bounds<gpui_kit::Pixels
 	sample_pixel(picture, bounds.left() - px(3.), bounds.center().y)
 }
 
+/// The left column's toggle is drawn as the bar's other unlit tiles (here Menu), open or not: the
+/// open tab is the bar's one lit thing.
+fn assert_toggle_unlit(picture: &headless::Picture, (toggle, menu): (Bounds<Pixels>, Bounds<Pixels>), when: &str) {
+	let toggle_px = sample_pixel(picture, toggle.left() + px(4.), toggle.center().y);
+	let menu_px = sample_pixel(picture, menu.left() + px(4.), menu.center().y);
+	assert!(max_channel_diff(toggle_px, menu_px) <= 8, "the left column's toggle {when} is lit: {toggle_px:?} vs Menu {menu_px:?}");
+}
+
 #[test]
 fn stress_01_home_tall_zero_session_and_popups() {
 	let now = clock::now_ms();
@@ -409,7 +417,7 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 					f32::from(window.find(ctl("ow-files", "file-f15")).bounds().top()),
 					first_group_top,
 					window.try_find(ElementId::Name("txt:progress:made-head".into())).is_some(),
-					window.find(ctl("head", "file-tree")).bounds(),
+					(window.find(ctl("head", "file-tree")).bounds(), window.find(ctl("nav", "app")).bounds()),
 					window.find(ctl("progress", "take-mock")).bounds(),
 				)
 			})
@@ -420,10 +428,9 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 		assert!(has_made_head, "Made card heading should render above its creation actions");
 		assert!(check_frame_rules(&mut cx, window, Width::Wide, false).is_empty(), "stress-05 Space 1440 rules failed");
 		let pic = headless::picture(&mut cx, window, "stress-05-space-long-files-1440x1050");
-		let files_px = sample_pixel(&pic, files_btn.left() + px(4.), files_btn.top() + px(4.));
 		let mock_px = sample_pixel(&pic, mock_btn.left() + px(4.), mock_btn.top() + px(4.));
-		let (bar_px, page_px) = (beside(&pic, files_btn), beside(&pic, mock_btn));
-		assert!(max_channel_diff(files_px, bar_px) >= 12, "Files toggle must light active when left rail is visible: {files_px:?} vs {bar_px:?}");
+		let page_px = beside(&pic, mock_btn);
+		assert_toggle_unlit(&pic, files_btn, "with the left column open");
 		assert!(max_channel_diff(mock_px, page_px) >= 8, "Take a mock must render as a filled plate: {mock_px:?} vs {page_px:?}");
 	}
 
@@ -439,7 +446,7 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 			.update_window(window, |_, window, _| {
 				(
 					f32::from(window.find(reg("top-bar")).bounds().size.height),
-					window.find(ctl("head", "file-tree")).bounds(),
+					(window.find(ctl("head", "file-tree")).bounds(), window.find(ctl("nav", "app")).bounds()),
 					f32::from(window.find(ctl("nav", &format!("space-{CSE21}"))).bounds().size.width),
 				)
 			})
@@ -447,9 +454,7 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 		assert!((bar_h - 48.).abs() <= 0.5, "900 px Space bar must stay 48 px, got {bar_h}");
 		assert!(cse21_w >= 72., "Unlit space tab must keep readable width, got {cse21_w:.1} px");
 		let pic = headless::picture(&mut cx, window, "stress-06-space-900-files-off");
-		let files_px = sample_pixel(&pic, files_btn.left() + px(4.), files_btn.top() + px(4.));
-		let bar_px = beside(&pic, files_btn);
-		assert!(max_channel_diff(files_px, bar_px) <= 6, "Files toggle falsely lit when Files rail/drawer is hidden at 900px: {files_px:?} vs {bar_px:?}");
+		assert_toggle_unlit(&pic, files_btn, "with the left column hidden");
 	}
 
 	// 3. Space with overdue deadline at 125% zoom (1440x900): centered overdue-notice must NOT overlap Take a mock / Cheat sheet!
@@ -481,8 +486,9 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 #[test]
 fn stress_02b_space_720x600_split_view_tabs_and_overdue_foot() {
 	let now = clock::now_ms();
-	// 720x600 Split View Space with 3 spaces and overdue deadline: 48 px bar, square-only unlit
-	// tabs (no CS.../MA... stubbing), and corner_room::foot reserved inside stacked_shell.
+	// 720x600 Split View Space with 3 spaces and overdue deadline: 48 px bar, the tabs that do not
+	// fit folded into "N more" with the open one shown, and corner_room::foot reserved inside
+	// stacked_shell.
 	let (mut cx, window, _frame) = open_in(
 		size(px(720.), px(600.)),
 		move |_| {
@@ -501,19 +507,19 @@ fn stress_02b_space_720x600_split_view_tabs_and_overdue_foot() {
 		Place::Space { id: CSE29.into(), page: SpacePage::Progress },
 	);
 	settle(&mut cx, window);
-	let (bar_h, cse21_w, math18_w, corner_h, has_notice) = cx
+	let (bar_h, open_shown, more_shown, corner_h, has_notice) = cx
 		.update_window(window, |_, window, cx| {
 			(
 				f32::from(window.find(reg("top-bar")).bounds().size.height),
-				f32::from(window.find(ctl("nav", &format!("space-{CSE21}"))).bounds().size.width),
-				f32::from(window.find(ctl("nav", "space-spc_math18")).bounds().size.width),
+				window.try_find(ctl("nav", &format!("space-{CSE29}"))).is_some(),
+				window.try_find(ctl("nav", "more-spaces")).is_some(),
 				f32::from(crate::kit::corner_room::height(cx)),
 				window.try_find(reg("overdue-notice")).is_some(),
 			)
 		})
 		.unwrap();
 	assert!((bar_h - 48.).abs() <= 0.5, "720x600 Space bar must stay 48 px, got {bar_h}");
-	assert!(cse21_w <= 36. && math18_w <= 36., "720px 3-space unlit tabs must collapse cleanly to squares, got {cse21_w:.1} and {math18_w:.1}");
+	assert!(open_shown && more_shown, "720px with 3 spaces must show the open tab and fold the rest into N more");
 	assert!(has_notice && corner_h > 32., "720x600 overdue-notice must register corner_room height ({corner_h:.1} px) for stacked scroll clearance");
 	headless::picture(&mut cx, window, "stress-07b-space-720x600-split");
 }
@@ -556,74 +562,8 @@ fn stress_03_travel_frame_zero_tab_ink_and_top_bar_continuity() {
 		let visible_px = headless::differing(&pic, page_b, page_bg, 6);
 		assert!(visible_px > 40_000, "{slug}: frame 0 flashed blank black ({visible_px} pixels)");
 
-		// At t=0 the departing pill must never overlap the arriving tab's left edge, and arriving
-		// CSE 21's square must stay its true space color (never bleached white).
-		if slug == "cse29-to-cse21" {
-			let (marker_b, tab_b, space_blue) = cx
-				.update_window(window, |_, window, cx| {
-					(
-						window.find("top-bar:lit-marker").bounds(),
-						window.find(ctl("nav", &format!("space-{CSE21}"))).bounds(),
-						headless::pixel_of(cx.look().tokens.spaces[0].fill),
-					)
-				})
-				.unwrap();
-			assert!(
-				marker_b.right() <= tab_b.left() + px(1.),
-				"departing pill overlapped arriving CSE 21 at t=0: marker_right={:?}, cse21_left={:?}",
-				marker_b.right(),
-				tab_b.left()
-			);
-			let sq_px = sample_pixel(&pic, tab_b.left() + px(21.), tab_b.center().y);
-			assert!(
-				max_channel_diff(sq_px, space_blue) <= 18,
-				"arriving CSE 21 dot bleached at frame 0: got {sq_px:?}, expected space blue {space_blue:?}"
-			);
-		} else if slug == "home-to-cse29" {
-			let (marker_b, tab_b) = cx
-				.update_window(window, |_, window, _| (window.find("top-bar:lit-marker").bounds(), window.find(ctl("nav", &format!("space-{CSE29}"))).bounds()))
-				.unwrap();
-			assert!(
-				marker_b.right() <= tab_b.left() + px(1.),
-				"departing Home pill overlapped arriving CSE 29 at t=0: marker_right={:?}, cse29_left={:?}",
-				marker_b.right(),
-				tab_b.left()
-			);
-		}
-
-		// At t=90 ms (~76% slide progress) the pill has reached the arriving tab: its square keeps its
-		// space color and the departing CSE 29's is green.
-		cx.background_executor.advance_clock(Duration::from_millis(90));
-		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
-		let pic90 = headless::picture(&mut cx, window, &format!("stress-08-travel-{slug}-t90"));
-		if slug == "home-to-cse29" || slug == "cse29-to-cse21" {
-			let target_id = if slug == "home-to-cse29" { CSE29 } else { CSE21 };
-			let (tab_b, target_fill, cse29_b, cse29_green) = cx
-				.update_window(window, |_, window, cx| {
-					let tokens = &cx.look().tokens;
-					(
-						window.find(ctl("nav", &format!("space-{target_id}"))).bounds(),
-						headless::pixel_of(tokens.spaces[if slug == "home-to-cse29" { 1 } else { 0 }].fill),
-						window.find(ctl("nav", &format!("space-{CSE29}"))).bounds(),
-						headless::pixel_of(tokens.spaces[1].fill),
-					)
-				})
-				.unwrap();
-			let sq_px = sample_pixel(&pic90, tab_b.left() + px(21.), tab_b.center().y);
-			assert!(
-				max_channel_diff(sq_px, target_fill) <= 24,
-				"{slug} at 90ms: arriving tab square must keep its space color {target_fill:?}, got {sq_px:?}"
-			);
-			if slug == "cse29-to-cse21" {
-				let dep_sq = sample_pixel(&pic90, cse29_b.left() + px(21.), cse29_b.center().y);
-				assert!(
-					max_channel_diff(dep_sq, cse29_green) <= 24,
-					"cse29-to-cse21 at 90ms: departing CSE 29 dot must return to space green {cse29_green:?}, got {dep_sq:?}"
-				);
-			}
-		}
-
-		cx.background_executor.advance_clock(Duration::from_millis(160));
+		// The lit glass's glide frame by frame is checked in `screens_tab_row`.
+		cx.background_executor.advance_clock(Duration::from_millis(250));
 		settle(&mut cx, window);
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "{slug}: asked frames at rest after arrive");
 	}

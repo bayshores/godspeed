@@ -35,10 +35,11 @@ pub(super) fn window_keys(window: &Window, cx: &App) -> Option<AnyElement> {
 	];
 	let tokens = &cx.look().tokens;
 	let ink = tokens.bar.ink;
-	let word_h = tokens.size.bar_word_h();
+	// The system's own buttons are as tall as the bar's line, flush with its edges.
+	let line_h = tokens.size.bar_h;
 	let keys = keys.map(|(thing, tip, glyph, area, action)| {
 		let mut key = Key::new(ctl("top-bar", thing), KeyKind::Bar)
-			.h(word_h)
+			.h(line_h)
 			.w(px(KEY_W))
 			.corner(px(0.))
 			.justify_center()

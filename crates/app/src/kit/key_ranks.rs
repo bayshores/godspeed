@@ -39,10 +39,11 @@ fn rest_glass(input: &RankInput<'_>, picked: bool, cx: &App) -> Glass {
 		KeyKind::Row | KeyKind::Bar => looks.list_row,
 		// A lesser action is a filled tile with no rim: still a button shape, never bare words.
 		KeyKind::Quiet => looks.card,
-		KeyKind::Tile => looks.tile,
+		KeyKind::Tile | KeyKind::BarTile => looks.tile,
 	};
-	// A picked key that a sliding fill marks draws nothing of its own; another picked key is lit.
-	let base = if picked && !input.slid && !matches!(input.kind, KeyKind::Danger) { looks.lit } else { base };
+	// A picked key that a sliding fill marks draws nothing of its own; another picked key is lit,
+	// unless it is in the top bar, whose one lit thing is the open tab.
+	let base = if picked && !input.slid && !matches!(input.kind, KeyKind::Danger | KeyKind::BarTile) { looks.lit } else { base };
 	let base = match input.custom_fill {
 		// No tile is filled with a solid color on glass: a solid fill reads as the lit tile.
 		Some(solid) if solid.a >= 0.5 => looks.lit,
@@ -67,7 +68,9 @@ pub(super) fn animate_key(input: &RankInput<'_>, over: bool, pressed_down: bool,
 		let mv = if over { hover.enter } else { hover.leave };
 		let hover_t = motion::to("hover", if over { 1. } else { 0. }, mv, Travel::Tone, window, cx).clamp(0., 1.);
 		let push = cx.look().tokens.glass.push;
-		let shown = if input.picked && input.slid { rest } else { pushed(rest, &push, hover_t + held) };
+		// A list's sliding fill draws its own hover; the open tab's lit glass does not, so the
+		// pointer's white lies over it.
+		let shown = if input.picked && input.slid && input.kind != KeyKind::BarTile { rest } else { pushed(rest, &push, hover_t + held) };
 		let share = input.fill_share;
 		let fade = |tone: Hsla| tone.opacity(share);
 		let glass = Glass { fill: fade(shown.fill), tint: shown.tint.map(fade), rim: shown.rim.map(|rim| Rim { top: fade(rim.top), bottom: fade(rim.bottom) }), ..shown };

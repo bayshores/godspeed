@@ -10,7 +10,7 @@ use crate::kit::corner_room;
 use super::sparse;
 use crate::derive::mock::clock_text;
 use crate::frame::{Frame, go_to};
-use crate::kit::ctl;
+use crate::kit::{bar_tile, ctl};
 use crate::kit::error_line::error_line;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::mock::results::mock_results;
@@ -38,7 +38,7 @@ pub(super) fn mock_bar_crumb(
 		let ready = state.view.ready();
 		(state.back_place(), ready.and_then(|v| v.deadline_name.clone()), ready.map(|v| v.mock.n))
 	};
-	let word_h = cx.look().tokens.size.bar_word_h();
+	let word_h = cx.look().tokens.size.bar_tile_h();
 	let crumb = deadline_name.map(|name| {
 		let label = Words::new(name.clone(), Role::Ui, ink).fixed().named("head", "mock-deadline").cut().publish_cut();
 		let link = Key::new(ctl("head", "mock-deadline"), KeyKind::Bar)
@@ -47,7 +47,7 @@ pub(super) fn mock_bar_crumb(
 			.max_w(px(if narrow { 110. } else { 180. }))
 			.h(word_h)
 			.px(px(8.))
-			.corner(px(0.))
+			.corner(cx.look().tokens.radius.key)
 			.aria_label(name.clone())
 			.cut_tip(name, "head:mock-deadline", TipPlace::BelowBarAuto)
 			.child(label)
@@ -68,8 +68,8 @@ pub(super) fn mock_bar_crumb(
 	h_flex().min_w_0().items_center().gap(px(6.)).children(crumb).child(div().min_w_0().pl(px(8.)).child(title)).into_any_element()
 }
 
-/// Mock exam Top Bar actions: live `<MM:SS> left` clock (when timed), flat bar `Pause`/`Resume`,
-/// and flat bar `End mock` while running or paused.
+/// Mock exam Top Bar actions: live `<MM:SS> left` clock (when timed), and the `Pause`/`Resume` and
+/// `End mock` tiles while running or paused.
 pub(super) fn mock_bar_actions(page: &Entity<MockPage>, cx: &App) -> Option<AnyElement> {
 	let (clock_left, state, timed, busy) = {
 		let s = page.read(cx);
@@ -83,7 +83,7 @@ pub(super) fn mock_bar_actions(page: &Entity<MockPage>, cx: &App) -> Option<AnyE
 	}
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
-	let word_h = tokens.size.bar_word_h();
+	let word_h = tokens.size.bar_tile_h();
 
 	let clock_el = clock_left.map(|secs| {
 		let color = if is_running && secs < 300 { bar.soon } else { bar.ink };
@@ -100,11 +100,7 @@ pub(super) fn mock_bar_actions(page: &Entity<MockPage>, cx: &App) -> Option<AnyE
 		let pause_page = page.clone();
 		let thing = if is_paused { "resume-bar" } else { "pause" };
 		let label = if is_paused { "Resume" } else { "Pause" };
-		let mut key = Key::new(ctl("mock", thing), KeyKind::Bar)
-			.h(word_h)
-			.px(px(10.))
-			.corner(px(0.))
-			.child(Words::new(label, Role::Ui, bar.ink).fixed().named("mock", thing));
+		let mut key = bar_tile::words("mock", thing, label, cx);
 		if busy {
 			key = key.disabled(true);
 		} else {
@@ -115,11 +111,7 @@ pub(super) fn mock_bar_actions(page: &Entity<MockPage>, cx: &App) -> Option<AnyE
 
 	let end_el = (is_running || is_paused).then(|| {
 		let end_page = page.clone();
-		let mut key = Key::new(ctl("mock", "end"), KeyKind::Bar)
-			.h(word_h)
-			.px(px(10.))
-			.corner(px(0.))
-			.child(Words::new("End mock", Role::Ui, bar.ink).fixed().named("mock", "end"));
+		let mut key = bar_tile::words("mock", "end", "End mock", cx);
 		if busy {
 			key = key.disabled(true);
 		} else {
@@ -128,7 +120,7 @@ pub(super) fn mock_bar_actions(page: &Entity<MockPage>, cx: &App) -> Option<AnyE
 		key
 	});
 
-	Some(h_flex().flex_none().items_center().children(clock_el).children(pause_el).children(end_el).into_any_element())
+	Some(h_flex().flex_none().items_center().gap(px(bar_tile::GAP)).children(clock_el).children(pause_el).children(end_el).into_any_element())
 }
 
 /// Composes the Mock Exam page for `room`.

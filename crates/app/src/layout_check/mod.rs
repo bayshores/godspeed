@@ -62,6 +62,7 @@ mod screens_space_dialogs;
 mod screens_state;
 mod screens_study;
 mod screens_sync;
+mod screens_tab_row;
 mod screens_top_bar;
 mod screens_ux_stress;
 mod scroll_perf;
@@ -119,8 +120,27 @@ fn open_in(window: Size<Pixels>, data: impl FnOnce(Instant) -> Snapshot, place: 
 
 /// Clicks `control` and lets every move it starts end.
 fn click_and_settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: ElementId) {
+	let control = reach_tab(cx, window, control);
 	cx.update_window(window, |_, window, cx| window.click(control, cx)).unwrap();
 	settle(cx, window);
+}
+
+/// What to click for `control`: a top-bar tab folded into "N more" is reached as a learner
+/// reaches it, by opening that menu and taking its row.
+fn reach_tab(cx: &mut HeadlessAppContext, window: AnyWindowHandle, control: ElementId) -> ElementId {
+	let ElementId::Name(name) = &control else { return control };
+	let key = match name.as_ref() {
+		"ctl:nav:home" => "home".to_owned(),
+		other => match other.strip_prefix("ctl:nav:space-") {
+			Some(id) if !id.starts_with("more-") => format!("space-{id}"),
+			_ => return control,
+		},
+	};
+	if cx.update_window(window, |_, window, _| window.try_find(control.clone()).is_some()).unwrap() {
+		return control;
+	}
+	click_and_settle(cx, window, ctl("nav", "more-spaces"));
+	ctl("menu", &format!("open-{key}"))
 }
 
 /// Lets every move end: the test clock moves past the longest, and the frame is drawn twice, since
@@ -195,7 +215,7 @@ fn check_frame_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, class
 		rules::choice_tiles_level(&found),
 		rules::plan_cells_level(&found),
 		rules::hollow_boxes(&found),
-		rules::lit_tab_in_strip(&found),
+		rules::tabs_in_row(&found),
 		rules::under_the_scrollbar(&found),
 		rules::almost_fits(&found),
 		rules::control_over_region(&found),

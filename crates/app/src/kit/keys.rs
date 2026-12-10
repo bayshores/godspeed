@@ -1,5 +1,6 @@
 //! Keys as glass: a `Tile` (lit when it is a view's one main action), a `Quiet` tile with no rim,
-//! a `Row` in a list, a `Bar` word in the top bar, and a deep red `Danger` tile. The pointer and a
+//! a `Row` in a list, a `Bar` row on the top bar's lit glass, a `BarTile` in the top bar, and a
+//! deep red `Danger` tile. The pointer and a
 //! press change their tone in 0.1 s, and a press squeezes them about their center.
 
 use std::cell::Cell;
@@ -28,8 +29,17 @@ pub(crate) enum KeyKind {
 	/// A row in the top bar: drawn as a row, it keeps the window draggable around it and opens its
 	/// tip under the bar.
 	Bar,
+	/// A tile in the top bar: the glass tile, never lit, since the open tab is the bar's one lit
+	/// thing. Like `Bar` it keeps the window draggable around it and opens its tip under the bar.
+	BarTile,
 	/// A destructive key: deep red glass.
 	Danger,
+}
+
+impl KeyKind {
+	fn in_bar(self) -> bool {
+		matches!(self, KeyKind::Bar | KeyKind::BarTile)
+	}
 }
 
 /// A key that cannot be pressed now shows this much of itself.
@@ -53,6 +63,8 @@ pub(crate) struct Key {
 	slid: bool,
 	disabled: bool,
 	pending: bool,
+	/// While its pop-up is open it shows pressed, not picked.
+	pressed_open: bool,
 	small: bool,
 	base: Div,
 	lead: Option<(AnyElement, AnyElement)>,
@@ -83,6 +95,7 @@ impl Key {
 			slid: false,
 			disabled: false,
 			pending: false,
+			pressed_open: false,
 			small: false,
 			base: div().flex().items_center().flex_none(),
 			lead: None,
@@ -172,6 +185,13 @@ impl Key {
 		self
 	}
 
+	/// Shows the key pressed, never lit, while the pop-up it opens is open: for a key on the top bar's
+	/// lit glass, whose one lit thing that glass is.
+	pub(crate) fn pressed_while_open(mut self) -> Key {
+		self.pressed_open = true;
+		self
+	}
+
 	/// Holds the key in its depressed active state while its action or page load is pending.
 	pub(crate) fn pending(mut self, pending: bool) -> Key {
 		self.pending = pending;
@@ -243,6 +263,10 @@ impl super::popup::Trigger for Key {
 	fn opened(mut self) -> Key {
 		self.tip = None;
 		self.cut_tip = None;
+		if self.pressed_open {
+			self.picked = false;
+			self.pending = true;
+		}
 		self
 	}
 }
@@ -291,7 +315,7 @@ impl RenderOnce for Key {
 		let mut key = self.base.relative().children(backdrop).child(scaled(content, scale)).id(self.id);
 		let a11y_fallback = self.tip.clone().or_else(|| self.cut_tip.as_ref().map(|(t, _, _)| t.clone()));
 		key = apply_a11y(key, self.a11y_role, self.a11y_label.or(a11y_fallback), self.picked, self.a11y_expanded, self.a11y_toggled);
-		let stop_drag = self.kind == KeyKind::Bar && !self.system_mouse && (self.on_click.is_some() || self.disabled);
+		let stop_drag = self.kind.in_bar() && !self.system_mouse && (self.on_click.is_some() || self.disabled);
 		let mut key = wire_pointer(key, &pointer, self.disabled, stop_drag, cx);
 		if self.disabled {
 			key = key.opacity(DISABLED);
@@ -306,7 +330,7 @@ impl RenderOnce for Key {
 				None => super::words::empty_tooltip(cx),
 			});
 		} else if let Some(tip) = self.tip {
-			if self.kind == KeyKind::Bar {
+			if self.kind.in_bar() {
 				let anchor = window.with_element_namespace(id.clone(), |window| window.use_keyed_state("bar-tip", cx, |_, _| Rc::new(Cell::new(None::<Bounds<Pixels>>))).read(cx).clone());
 				let seen = anchor.clone();
 				key = key.on_prepaint(move |bounds, _, _| seen.set(Some(bounds))).tooltip(move |window, cx| {
@@ -630,6 +654,17 @@ mod tests {
 		let key = Key::new(ctl("test", "plus"), KeyKind::Bar).tip("Study something new or add a space");
 		assert!(key.tip.is_some());
 		assert!(key.opened().tip.is_none(), "an open pop-up's key still shows its tooltip over it");
+	}
+
+	#[test]
+	fn a_key_pressed_while_open_shows_pressed_and_not_lit_while_its_menu_is_open() {
+		use super::super::popup::Trigger as _;
+		use gpui_kit::base::Selectable as _;
+		// The pop-up's host picks its trigger while open, then tells it it is open.
+		let open = Key::new(ctl("test", "more"), KeyKind::Bar).pressed_while_open().selected(true).opened();
+		assert!(!open.picked && open.pending, "an open key on the lit glass is lit");
+		let other = Key::new(ctl("test", "row"), KeyKind::Bar).selected(true).opened();
+		assert!(other.picked && !other.pending, "a plain key's open look changed");
 	}
 
 	#[test]

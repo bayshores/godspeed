@@ -12,9 +12,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, MouseButton, SharedString, Window, div, px};
 
 use super::bar_find::{BarFind, Found, OnBar, bar_find};
-use super::top_bar::bar_word;
 use crate::derive::lesson_dock::DockPanelKind;
-use crate::kit::ctl;
+use crate::kit::{bar_tile, ctl};
 use crate::kit::field;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::lesson::more::lesson_more;
@@ -66,9 +65,9 @@ fn session_bar_crumb(
 		.min_w_0()
 		.flex_shrink(1.)
 		.max_w(max_w)
-		.h(cx.look().tokens.size.bar_word_h())
+		.h(cx.look().tokens.size.bar_tile_h())
 		.px(px(8.))
-		.corner(px(0.))
+		.corner(cx.look().tokens.radius.key)
 		.aria_label(title.clone())
 		.cut_tip(title, "head:where", TipPlace::BelowBarAuto)
 		.child(words)
@@ -101,24 +100,24 @@ pub(super) fn lesson_bar_actions(
 	if finding.is_some() {
 		return find;
 	}
-	let pad = if narrow { px(7.) } else { px(10.) };
 	let show_doc = has_docs && !(wide_workspace && has_space);
 	let doc_key = show_doc.then(|| {
 		let page = lesson.clone();
-		bar_word("head", "document", "Document", active_dock == Some(DockPanelKind::Document), cx)
-			.px(pad)
+		bar_tile::words("head", "document", "Document", cx)
+			.aria_expanded(active_dock == Some(DockPanelKind::Document))
 			.on_click(move |_, _, cx| page.update(cx, |p, cx| p.toggle_dock(DockPanelKind::Document, cx)))
 	});
 	let sheet_key = has_sheets.then(|| {
 		let page = lesson.clone();
-		bar_word("head", "cheat-sheet", "Cheat sheet", active_dock == Some(DockPanelKind::Sheet), cx)
-			.px(pad)
+		bar_tile::words("head", "cheat-sheet", "Cheat sheet", cx)
+			.aria_expanded(active_dock == Some(DockPanelKind::Sheet))
 			.on_click(move |_, _, cx| page.update(cx, |p, cx| p.toggle_dock(DockPanelKind::Sheet, cx)))
 	});
 	let plugin_el = plugins.map(|plugins| plugin_words(plugins, cx));
 	h_flex()
 		.flex_none()
 		.items_center()
+		.gap(px(bar_tile::GAP))
 		.children(graph_word)
 		.children(plugin_el)
 		.children(doc_key)
@@ -164,9 +163,9 @@ fn plugin_words(plugins: &Entity<LessonBar>, cx: &App) -> AnyElement {
 			.unwrap_or_default()
 			.to_owned();
 		let plugins = plugins.clone();
-		bar_word("head", &thing, label, open == Some(at), cx).on_click(move |_, _, cx| {
+		bar_tile::words("head", &thing, label, cx).aria_expanded(open == Some(at)).on_click(move |_, _, cx| {
 			plugins.update(cx, |bar, cx| bar.toggle_plugin(at, true, cx));
 		})
 	});
-	h_flex().flex_none().items_center().children(failed).children(words).into_any_element()
+	h_flex().flex_none().items_center().gap(px(bar_tile::GAP)).children(failed).children(words).into_any_element()
 }

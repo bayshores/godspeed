@@ -283,11 +283,10 @@ pub(crate) struct Sizes {
 }
 
 impl Sizes {
-	/// Full height of flat top-bar words and navigation tabs inside one bar row (`bar_h`).
-	/// Full-height `0 px`-corner bar keys draw an inset `2 px` keyboard focus ring so hover and
-	/// open-menu fills bleed flush top-to-bottom with no top/bottom sliver.
-	pub(crate) fn bar_word_h(&self) -> Pixels {
-		self.bar_h
+	/// A top-bar tile's height: three quarters of the bar (36 in the 48 bar), so 6 is left above
+	/// and below at every text size.
+	pub(crate) fn bar_tile_h(&self) -> Pixels {
+		(self.bar_h * 0.75).round()
 	}
 }
 

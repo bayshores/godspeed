@@ -1,6 +1,7 @@
 //! The one glass painter. gpui cannot blur behind one element, so a glass part is a see-through
 //! fill lit from above and a 1 px rim that fades from its top to its foot; gpui draws a border in
 //! one color, so the rim is that border drawn in bands, each clipped to its slice of the height.
+//! gpui cuts every rounded quad into five pieces, so the fill and the foot's band are one quad.
 //! The panel alone has a shadow. `Scaled` draws a pressed part smaller about its center.
 
 use gpui_kit::prelude::*;
@@ -106,11 +107,10 @@ pub(crate) fn paint(glass: &Glass, bounds: Bounds<Pixels>, window: &mut Window) 
 		window.paint_quad(quad(bounds, corners, shadow_inside(bounds), px(0.), transparent_black(), BorderStyle::Solid));
 	}
 	let fill = as_drawn(*glass);
-	if fill.a > 0. {
-		window.paint_quad(quad(bounds, corners, lit_from_above(fill), px(0.), transparent_black(), BorderStyle::Solid));
-	}
-	if let Some(rim) = glass.rim {
-		paint_rim(rim, bounds, glass.radius, window);
+	match glass.rim {
+		Some(rim) => paint_rim(rim, lit_from_above(fill), bounds, glass.radius, window),
+		None if fill.a > 0. => window.paint_quad(quad(bounds, corners, lit_from_above(fill), px(0.), transparent_black(), BorderStyle::Solid)),
+		None => {}
 	}
 }
 
@@ -140,26 +140,42 @@ fn rim_bands(rim: Rim, height: Pixels) -> usize {
 	by_fade.min(by_height).clamp(1, RIM_BANDS)
 }
 
-/// The rim as bands, each the 1 px border clipped to its slice of the height. Slices meet on whole
-/// device pixels, so no row is drawn twice or missed.
-fn paint_rim(rim: Rim, bounds: Bounds<Pixels>, radius: Pixels, window: &mut Window) {
+/// The fill and the rim as bands, each the 1 px border clipped to its slice of the height. Slices
+/// meet on whole device pixels, so no row is drawn twice or missed. The foot's band goes all round
+/// with the fill, and each band above it is drawn over it in the tone that lands on its own.
+fn paint_rim(rim: Rim, fill: Background, bounds: Bounds<Pixels>, radius: Pixels, window: &mut Window) {
 	let scale = window.scale_factor();
 	let snap = |y: Pixels| px((f32::from(y) * scale).round() / scale);
 	let height = bounds.size.height;
 	let bands = rim_bands(rim, height);
-	if bands == 1 {
-		window.paint_quad(quad(bounds, Corners::all(radius), transparent_black(), px(1.), mix(rim.top, rim.bottom, 0.5), BorderStyle::Solid));
-		return;
+	let tone = |band: usize| if bands == 1 { mix(rim.top, rim.bottom, 0.5) } else { mix(rim.top, rim.bottom, (band as f32 + 0.5) / bands as f32) };
+	let foot = tone(bands - 1);
+	let over_foot: Option<Vec<Hsla>> = (0..bands - 1).map(|band| tone_over(tone(band), foot)).collect();
+	// A rim that cannot be drawn over its foot's band is drawn as before, band by band.
+	let (first, under) = match over_foot {
+		Some(_) => (bands - 1, foot),
+		None => (bands, transparent_black()),
+	};
+	if over_foot.is_some() || !fill.is_transparent() {
+		let width = if over_foot.is_some() { px(1.) } else { px(0.) };
+		window.paint_quad(quad(bounds, Corners::all(radius), fill, width, under, BorderStyle::Solid));
 	}
-	for band in 0..bands {
+	for band in 0..first {
 		let top = snap(bounds.origin.y + height * (band as f32 / bands as f32));
 		let bottom = snap(bounds.origin.y + height * ((band + 1) as f32 / bands as f32));
-		let tone = mix(rim.top, rim.bottom, (band as f32 + 0.5) / bands as f32);
+		let shown = over_foot.as_ref().map_or_else(|| tone(band), |tones| tones[band]);
 		let slice = Bounds::from_corners(point(bounds.origin.x - px(1.), top), point(bounds.origin.x + bounds.size.width + px(1.), bottom));
 		window.with_content_mask(Some(ContentMask { bounds: slice }), |window| {
-			window.paint_quad(quad(bounds, Corners::all(radius), transparent_black(), px(1.), tone, BorderStyle::Solid));
+			window.paint_quad(quad(bounds, Corners::all(radius), transparent_black(), px(1.), shown, BorderStyle::Solid));
 		});
 	}
+}
+
+/// The tone that, drawn over `under`, shows `wanted`: the same color with less alpha. None when no
+/// such tone exists (another color, or `wanted` fainter than `under`).
+fn tone_over(wanted: Hsla, under: Hsla) -> Option<Hsla> {
+	let same = (wanted.h - under.h).abs() < 1e-4 && (wanted.s - under.s).abs() < 1e-4 && (wanted.l - under.l).abs() < 1e-4;
+	(same && wanted.a >= under.a && under.a < 1.).then(|| Hsla { a: (wanted.a - under.a) / (1. - under.a), ..wanted })
 }
 
 /// `glass` as an element that fills its parent, drawn under the parent's content.
@@ -251,6 +267,15 @@ mod tests {
 		assert_eq!(well.fill, looks.well.fill);
 		assert!((well.tint.unwrap().a - 0.18).abs() < 1e-4);
 		assert_eq!(pushed(looks.tile, &looks.push, 0.), looks.tile);
+	}
+
+	#[test]
+	fn a_band_drawn_over_the_foots_band_shows_its_own_tone() {
+		let (wanted, foot) = (gpui_kit::white().opacity(0.12), gpui_kit::white().opacity(0.03));
+		let drawn = tone_over(wanted, foot).unwrap();
+		assert!((drawn.a + foot.a * (1. - drawn.a) - wanted.a).abs() < 1e-6);
+		assert_eq!(tone_over(foot, wanted), None, "a fainter band cannot be drawn over a brighter one");
+		assert_eq!(tone_over(wanted, gpui_kit::black().opacity(0.03)), None, "nor over another color");
 	}
 
 	#[test]
