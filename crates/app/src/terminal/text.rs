@@ -2,6 +2,7 @@
 //! problem and the permission cards. Also what a line typed under a question is: its answer, or a
 //! message to the teacher.
 
+use gs_core::session::problem_test::{ProblemTest, TestEnd, TestRun};
 use gs_json::Json;
 
 use crate::derive::lesson::Verdict;
@@ -18,6 +19,10 @@ const DONT_KNOW_KEY: &str = "?";
 /// What a line begins with to be the question's answer and not a message.
 const ANSWER_KEY: &str = "/answer";
 const ALLOW: &str = "Allow it? Type y or n.";
+/// The line that runs the open problem's test.
+const TEST_KEY: &str = "/test";
+/// How many lines of a test's output the terminal prints: its last ones.
+const TEST_LINES: usize = 30;
 
 /// What the terminal prints for `item`. None for what it leaves out: the learner's own words,
 /// answered questions (their verdict prints when the answer is sent) and thinking.
@@ -46,8 +51,8 @@ fn concluded_text(done: &ConcludedRecord) -> String {
 	lines.join("\n")
 }
 
-/// The open problem: its name, its statement and any choices it offers.
-pub(super) fn problem_text(problem: &OpenProblem) -> String {
+/// The open problem: its name, its statement, any choices it offers and the test that checks it.
+pub(super) fn problem_text(problem: &OpenProblem, test: Option<&ProblemTest>) -> String {
 	let mut lines = vec![problem.number.as_ref().map_or_else(|| "Problem".to_owned(), |number| problem_title(number))];
 	lines.push(problem.statement.to_string());
 	if let Some(choices) = &problem.choices {
@@ -56,6 +61,32 @@ pub(super) fn problem_text(problem: &OpenProblem) -> String {
 	if problem.piece.is_some() || problem.figure.is_some() {
 		lines.push(FIGURE.to_owned());
 	}
+	if let Some(test) = test {
+		lines.push(format!("\nTest: {}\nType {TEST_KEY} to run it.", test.command));
+	}
+	lines.join("\n")
+}
+
+/// True when `words`, a typed line, asks to run the open problem's test.
+pub(super) fn asks_for_test(words: &str) -> bool {
+	words == TEST_KEY
+}
+
+/// A run of the test as it begins (None), or how it ended with the last lines it printed.
+pub(super) fn test_run_text(run: Option<&TestRun>) -> String {
+	let Some(run) = run else { return "  Running the test.".to_owned() };
+	let seconds = format!("{}.{} s", run.ms / 1000, run.ms % 1000 / 100);
+	let mut lines = vec![match run.end {
+		TestEnd::Passed => format!("  Test passed ({seconds})."),
+		TestEnd::Failed => format!("  Test failed ({seconds})."),
+		TestEnd::TimedOut => format!("  Test stopped after {} s.", run.ms / 1000),
+	}];
+	let printed: Vec<&str> = run.output.trim_end().lines().collect();
+	let left_out = printed.len().saturating_sub(TEST_LINES);
+	if left_out > 0 {
+		lines.push("    ...".to_owned());
+	}
+	lines.extend(printed[left_out..].iter().map(|line| format!("    {line}")));
 	lines.join("\n")
 }
 
@@ -239,6 +270,27 @@ mod tests {
 			Typed::Answer(answer, said) => (answer, said),
 			other => panic!("not an answer: {other:?}"),
 		}
+	}
+
+	#[test]
+	fn a_problem_prints_its_test_under_its_statement() {
+		let problem = OpenProblem { tool_call_id: "p1".into(), number: None, statement: "Write two_sum in two_sum.py.".into(), part: None, piece: None, choices: None, figure: None, sent_after_open: false };
+		assert_eq!(problem_text(&problem, None), "Problem\nWrite two_sum in two_sum.py.");
+		let test = ProblemTest { file: "two_sum.py".to_owned(), command: "python3 test_two_sum.py".to_owned() };
+		assert_eq!(problem_text(&problem, Some(&test)), "Problem\nWrite two_sum in two_sum.py.\n\nTest: python3 test_two_sum.py\nType /test to run it.");
+		assert!(asks_for_test("/test") && !asks_for_test("/test now") && !asks_for_test("test"));
+	}
+
+	#[test]
+	fn a_test_run_prints_how_it_ended_and_the_last_lines_it_printed() {
+		let run = |end: TestEnd, ms: u64, output: &str| test_run_text(Some(&TestRun { end, ms, output: output.to_owned() }));
+		assert_eq!(test_run_text(None), "  Running the test.");
+		assert_eq!(run(TestEnd::Passed, 312, ""), "  Test passed (0.3 s).");
+		assert_eq!(run(TestEnd::Failed, 1480, "Traceback\n  AssertionError: got None\n\n"), "  Test failed (1.4 s).\n    Traceback\n      AssertionError: got None");
+		assert_eq!(run(TestEnd::TimedOut, 60_004, "still going\n"), "  Test stopped after 60 s.\n    still going");
+		let long: String = (1..=40).map(|n| format!("line {n}\n")).collect();
+		let shown = run(TestEnd::Failed, 100, &long);
+		assert!(shown.starts_with("  Test failed (0.1 s).\n    ...\n    line 11\n") && shown.ends_with("\n    line 40"), "{shown}");
 	}
 
 	#[test]

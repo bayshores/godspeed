@@ -281,6 +281,40 @@ fn a_step_printed_inside_a_message_leaves_no_blank_lines_behind() {
 }
 
 #[test]
+fn the_test_word_runs_the_open_problems_test_and_prints_how_it_went() {
+	let desk = Desk::new("tests");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+	screen.type_line("/test");
+	assert_eq!(screen.read_to(PROMPT), "No problem with a test is open.\n> ", "before the folder has a chat");
+	desk.agent.push(vec![says("Here is one.")]);
+	screen.type_line("Give me a problem");
+	screen.read_to(PROMPT);
+	screen.type_line("/test");
+	assert_eq!(screen.read_to(PROMPT), "No problem with a test is open.\n> ");
+
+	// The teacher posed a problem with the learner's file and its test.
+	let chat_id = folder_chat(&desk.app, &desk.code.to_string_lossy()).unwrap()["id"].as_str().unwrap().to_owned();
+	let mut messages = desk.app.stores.chats.get_chat(&chat_id).unwrap()["messages"].items().to_vec();
+	let posed = json!({ "statement": "Write 42 into answer.txt.", "file": "answer.txt", "test": "grep -x 42 answer.txt" });
+	messages.push(json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "p1", "name": "problem", "arguments": posed }] }));
+	messages.push(json!({ "role": "toolResult", "toolCallId": "p1", "toolName": "problem", "isError": false }));
+	desk.app.stores.chats.save_messages(&chat_id, &messages).unwrap();
+	gs_base::fsx::write_text_atomic(&desk.code.join("answer.txt"), "41\n").unwrap();
+	let mut screen = desk.terminal();
+	let opened = screen.read_to(PROMPT);
+	assert!(opened.ends_with("Problem\nWrite 42 into answer.txt.\n\nTest: grep -x 42 answer.txt\nType /test to run it.\n\n> "), "{opened:?}");
+
+	screen.type_line("/test");
+	let failed = screen.read_to(PROMPT);
+	assert!(failed.starts_with("  Running the test.\n  Test failed (") && failed.ends_with(" s).\n> "), "{failed:?}");
+	gs_base::fsx::write_text_atomic(&desk.code.join("answer.txt"), "42\n").unwrap();
+	screen.type_line("/test");
+	let passed = screen.read_to(PROMPT);
+	assert!(passed.starts_with("  Running the test.\n  Test passed (") && passed.ends_with(" s).\n    42\n> "), "{passed:?}");
+}
+
+#[test]
 fn a_terminal_that_closed_is_no_failure() {
 	let desk = Desk::new("cse29");
 	RUNTIME.block_on(async {

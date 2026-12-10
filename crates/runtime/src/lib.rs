@@ -10,6 +10,7 @@ mod event;
 pub mod fake;
 mod health;
 mod jsonrpc;
+mod line_run;
 mod login;
 mod models;
 mod pending;
@@ -24,6 +25,7 @@ mod update;
 
 pub use event::{Ask, End, Part, SessionEvent, ToolCall, ToolReply, Usage, Verdict};
 pub use health::{AgentHealth, Check, Outcome, Problem};
+pub use line_run::LineRun;
 pub use login::{Login, LoginControl};
 pub use models::Model;
 pub use session::{Runtime, Session, SessionSpec, ToolSpec};

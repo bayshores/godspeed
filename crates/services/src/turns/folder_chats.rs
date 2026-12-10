@@ -37,6 +37,13 @@ pub(super) struct ChatFolder {
 	pub(super) free_writes: bool,
 }
 
+impl ChatFolder {
+	/// True when `raw`, a path the teacher names, is a file inside the folder, with links followed.
+	pub(super) fn holds_file(&self, raw: &str) -> bool {
+		is_path_inside_folder(raw, &self.path, false) && self.path.join(raw).is_file()
+	}
+}
+
 /// The folder `record`'s chat works in, while it is still there.
 pub(super) fn chat_folder(record: &Json, home: &Path, godspeed: &Path) -> Option<ChatFolder> {
 	let path = record["folder"].as_str().map(PathBuf::from).filter(|folder| folder.is_dir())?;
@@ -101,6 +108,21 @@ mod tests {
 		assert_eq!(create_folder_chat(&app, "Hi", None, "code"), Err(NOT_A_FOLDER.to_owned()));
 		std::fs::remove_dir_all(&code).unwrap();
 		assert_eq!(chat_folder(&made, &home, &godspeed), None, "a folder that went away holds no chat");
+	}
+
+	#[test]
+	fn the_folder_holds_only_the_files_inside_it() {
+		let root = scratch_dir("folder-holds");
+		let code = root.join("code");
+		std::fs::create_dir_all(code.join("src")).unwrap();
+		for file in [code.join("two_sum.py"), code.join("src/lib.rs"), root.join("secret.py")] {
+			gs_base::fsx::write_text_atomic(&file, "").unwrap();
+		}
+		let folder = ChatFolder { path: code.clone(), free_writes: true };
+		assert!(folder.holds_file("two_sum.py") && folder.holds_file("src/lib.rs") && folder.holds_file(&code.join("two_sum.py").to_string_lossy()));
+		for outside in ["missing.py", "src", "../secret.py", &root.join("secret.py").to_string_lossy(), ""] {
+			assert!(!folder.holds_file(outside), "{outside:?} is no file of the folder");
+		}
 	}
 
 	#[test]

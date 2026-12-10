@@ -17,8 +17,8 @@ use super::heal::heal_tool_record;
 use super::homework::ProblemList;
 use super::jobs::{JobToolContext, demo_tool, pdf_tool, research_tool};
 use super::plan::{PlanContext, plan_init_tool};
-use super::ports::ProblemPages;
-use super::practice::{GraphNodes, PlanNodes, TurnGate, problem_is_active, study_problem_tools};
+use super::ports::{FolderFile, ProblemPages};
+use super::practice::{GraphNodes, PlanNodes, PoseExtras, TurnGate, problem_is_active, study_problem_tools};
 use super::probe::{ProbeDoneContext, ProbeGate, probe_done_tool};
 use super::questions::{PlanOrder, ask_user_question_tool, chat_explain_tool, chat_quiz_tool, chat_write_code_tool, plan_node_ids, probe_explain_tool, probe_quiz_tool, teach_explain_tool, teach_quiz_tool, write_code_tool};
 use super::side::{LessonSide, file_tools, file_tools_with_lookup, filter_enabled};
@@ -58,6 +58,8 @@ pub struct ChatToolContext {
 	/// Maps a path on disk to its space file so `read` and `grep` steer space PDFs to
 	/// `read_passage` whenever `read_passage` is registered.
 	pub lookup_file: Option<SpaceFileLookup>,
+	/// A folder chat's check of the file a coding problem names.
+	pub folder_file: Option<FolderFile>,
 }
 
 /// `explain: true` in the resolved settings arms free-recall checks (explain or recall, quiz or
@@ -152,7 +154,8 @@ pub fn chat_tools(ctx: &ChatToolContext, enabled: Option<&Json>) -> Vec<FnTool> 
 	tools.extend([research_tool(&ctx.teacher.jobs), demo_tool(&ctx.teacher.jobs), pdf_tool(&ctx.teacher.jobs)]);
 	tools.extend(ctx.teacher.side.tools());
 	let mut tools = filter_enabled(tools, without_mechanics(enabled).as_ref());
-	tools.extend(study_problem_tools(&gate, record.clone(), ctx.graph_nodes.clone(), (plan_nodes.clone(), order), &ctx.pages, ctx.problems.as_ref(), ctx.teacher.side.figures(enabled)));
+	let extras = PoseExtras { figures: ctx.teacher.side.figures(enabled), folder_file: ctx.folder_file.clone() };
+	tools.extend(study_problem_tools(&gate, record.clone(), ctx.graph_nodes.clone(), (plan_nodes.clone(), order), &ctx.pages, ctx.problems.as_ref(), extras));
 	tools.push(topic_done_tool(record, &gate, ctx.check_marks.clone(), plan_nodes));
 	tools.extend(ctx.workspace_tools.clone());
 	heal_tool_record(tools)
@@ -190,6 +193,7 @@ mod tests {
 			problems: None,
 			workspace_tools: vec![workspace],
 			lookup_file: None,
+			folder_file: None,
 		}
 	}
 
