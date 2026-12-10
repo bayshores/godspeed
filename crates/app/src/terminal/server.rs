@@ -8,6 +8,7 @@
 //! window shows here too.
 
 use std::collections::HashSet;
+use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 use std::sync::Arc;
@@ -166,7 +167,11 @@ impl Terminal {
 		}
 		self.line_ended = text.ends_with('\n');
 		self.prompted = text.ends_with(PROMPT);
-		self.out.write_all(print_line(text).as_bytes()).await.map_err(broken)
+		match self.out.write_all(print_line(text).as_bytes()).await {
+			// The learner closed the terminal. The read of its lines ends the view, as for any leave.
+			Err(err) if err.kind() == ErrorKind::BrokenPipe => Ok(()),
+			written => written.map_err(broken),
+		}
 	}
 
 	/// Starts on a line of its own: a step or a card never joins the teacher's sentence.

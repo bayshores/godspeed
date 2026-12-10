@@ -279,3 +279,15 @@ fn a_step_printed_inside_a_message_leaves_no_blank_lines_behind() {
 	let shown: String = BufReader::new(to_screen).lines().map(|line| printed(&line.unwrap()).unwrap_or_default()).collect();
 	assert_eq!(shown, "Let me look.\n  Running a command\n  Changing files\nIt works.\n\n");
 }
+
+#[test]
+fn printing_to_a_terminal_that_closed_is_no_failure() {
+	let (_scratch, app) = scratch_app();
+	RUNTIME.block_on(async {
+		let (mine, apps) = UnixStream::pair().unwrap();
+		let (_from_screen, write) = apps.into_split();
+		let mut terminal = Terminal::new(app, write, String::new());
+		drop(mine);
+		assert_eq!(terminal.say("It can also be null.\n").await, Ok(()));
+	});
+}
