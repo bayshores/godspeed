@@ -99,9 +99,8 @@ pub(crate) fn switch(
 		.into_any_element()
 }
 
-/// A segmented choice nested inside a `.lh-sheet` (well uses `tokens.choice.fill`), with a
-/// 3 px recessed frame around a `tokens.radius.mark_key` (4 px) rounded sliding active pill and
-/// `.on_well()` hover/press states on Paper light (default `KeyKind::Flat` lift on dark themes).
+/// A segmented choice: a well in `tokens.choice.fill` whose picked option sits on a sliding fill in
+/// `tokens.choice.picked`, the others lifting as rows under the pointer.
 pub(crate) fn segmented(
 	id: &str,
 	page: &'static str,
@@ -111,10 +110,11 @@ pub(crate) fn segmented(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let (fill, height, picked_tone, gap, inner_radius) = {
+	let (fill, height, picked_tone, gap, inner_radius, unpicked_ink) = {
 		let tokens = &cx.look().tokens;
 		let look = &tokens.choice;
-		(look.fill, look.height, look.picked, look.gap, tokens.radius.mark_key)
+		let unpicked_ink = tokens.panel_ink(tokens.text.two, look.fill, gpui_kit::white().opacity(tokens.glass.push.hover));
+		(look.fill, look.height, look.picked, look.gap, tokens.radius.mark_key, unpicked_ink)
 	};
 	let count = options.len();
 	let active = picked.min(count.saturating_sub(1));
@@ -129,10 +129,9 @@ pub(crate) fn segmented(
 		.enumerate()
 		.map(|(index, opt)| {
 			let is_picked = index == active;
-			let tokens = &cx.look().tokens;
-			let color = if is_picked { tokens.text.one } else { tokens.text.two };
+			let color = if is_picked { cx.look().tokens.text.one } else { unpicked_ink };
 			let on_pick = on_pick.clone();
-			let mut key = Key::new(ctl(page, &opt.id), KeyKind::Flat)
+			let key = Key::new(ctl(page, &opt.id), KeyKind::Row)
 				.role(A11yRole::RadioButton)
 				.aria_label(opt.label.clone())
 				.aria_toggled(if is_picked { Toggled::True } else { Toggled::False })
@@ -143,9 +142,6 @@ pub(crate) fn segmented(
 				.corner(inner_radius)
 				.child(Words::new(opt.label, Role::Key, color).named(page, &opt.id))
 				.on_click(move |_, window, cx| on_pick(index, window, cx));
-			if !is_picked && tokens.is_light {
-				key = key.on_well();
-			}
 			key.into_any_element()
 		})
 		.collect();
@@ -228,12 +224,7 @@ impl RenderOnce for SelectTrigger {
 		let (height, fill_open, fill_hover, radius, ring_color, hover_mv) = {
 			let look = cx.look();
 			let t = &look.tokens;
-			let fill_hover = if t.is_light && self.fill_rest == t.surface.page_well {
-				self.fill_rest.blend(gpui_kit::white().opacity(0.32))
-			} else {
-				t.keys.flat.hover
-			};
-			(t.select.height, t.select.open, fill_hover, t.select.radius, t.ring.color, look.moves.hover)
+			(t.select.height, t.select.open, t.menu.row_hover, t.select.radius, t.ring.color, look.moves.hover)
 		};
 		let target_fill = if self.open {
 			fill_open

@@ -1,5 +1,5 @@
-//! Sliding indicators: a list's picked row, a menu's highlighted row, a tab bar's bottom underline,
-//! or the top bar's lit marker, drawn as one animated surface behind its items. Children are
+//! Sliding indicators: a list's picked row, a menu's highlighted row, a tab row's lit tile, or
+//! the top bar's lit marker, drawn as one animated surface behind its items. Children are
 //! measured as they are laid out; a menu's highlight glides at hover speed (`moves.hover`), the
 //! others in `moves.fill`.
 
@@ -14,6 +14,7 @@ use super::moment::Moment;
 use super::{Travel, redraw_next_frame, to};
 use crate::kit::pixel;
 use crate::look::ActiveLook as _;
+use crate::look::glass::Glass;
 use crate::look::moves::Move;
 
 /// `list` with a fill in `tone` rounded by `radius` behind its child `picked`. The list's first
@@ -21,6 +22,12 @@ use crate::look::moves::Move;
 pub(crate) fn sliding(id: &str, list: Div, picked: Option<usize>, tone: Hsla, radius: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
 	let mv = cx.look().moves.fill;
 	slide(id, list, picked, mv, move |at| div().rounded(radius).bg(tone).w(at.size.width).h(at.size.height), window, cx)
+}
+
+/// `list` with `glass` (its fill, tint and rim) behind its child `picked`, as `sliding`.
+pub(crate) fn sliding_glass(id: &str, list: Div, picked: Option<usize>, glass: Glass, window: &mut Window, cx: &mut App) -> AnyElement {
+	let mv = cx.look().moves.fill;
+	slide(id, list, picked, mv, move |at| div().w(at.size.width).h(at.size.height).child(crate::kit::glass::backdrop(glass)), window, cx)
 }
 
 /// A menu's highlight: a notched fill in `tone` behind the row under the pointer or the keys,
@@ -79,43 +86,6 @@ fn slide(id: &str, list: Div, picked: Option<usize>, mv: Move, shape: impl FnOnc
 	div().id(id).relative().children(fill).child(list).into_any_element()
 }
 
-/// Bottom-anchored sliding underline (`bar_h` tall in `tone`) across the direct children of `list`,
-/// sitting on top of a `.lh-tabs` bottom rule and gliding in `moves.fill` (220 ms).
-pub(crate) fn sliding_underline(
-	id: &str,
-	list: Div,
-	picked: Option<usize>,
-	tone: Hsla,
-	bar_h: Pixels,
-	window: &mut Window,
-	cx: &mut App,
-) -> AnyElement {
-	let el_id = ElementId::Name(format!("underline:{id}").into());
-	let mv = cx.look().moves.fill;
-	let (bar, measured) = window.with_element_namespace(el_id.clone(), |window| {
-		let measured = window.use_keyed_state("measured", cx, |_, _| Vec::<Bounds<Pixels>>::new());
-		let target = picked.and_then(|at| measured.read(cx).get(at).copied());
-		let bar = target.map(|target| {
-			let left = to("x", target.origin.x, mv, Travel::Place, window, cx);
-			let width = to("w", target.size.width, mv, Travel::Place, window, cx);
-			let color = to("tone", tone, mv, Travel::Tone, window, cx);
-			div().absolute().left(left).bottom_0().w(width).h(bar_h).bg(color)
-		});
-		(bar, measured)
-	});
-	let list = list.on_children_prepainted(move |children, window, cx| {
-		let Some(first) = children.first().map(|child| child.origin) else { return };
-		let children: Vec<Bounds<Pixels>> = children.iter().map(|child| Bounds { origin: child.origin - first, size: child.size }).collect();
-		if *measured.read(cx) != children {
-			measured.update(cx, |measured, _| {
-				*measured = children;
-			});
-			redraw_next_frame(window);
-		}
-	});
-	div().id(el_id).relative().w_full().child(list).children(bar).into_any_element()
-}
-
 /// Measured anchor coordinates for a free-standing `.lh-lit-marker` (used by the top bar, where
 /// the lit tab may sit inside a horizontally scrolling sub-strip).
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -148,7 +118,7 @@ pub(crate) struct LitMarkerSpec {
 	/// Starting rectangle when `key` changes from another tab at rest (e.g. clamped to the
 	/// departing tab's post-kebab width so frame 0 never overlaps the adjacent tab).
 	pub(crate) depart_from: Option<Bounds<Pixels>>,
-	pub(crate) tone: Hsla,
+	pub(crate) glass: Glass,
 }
 
 /// Result of drawing the sliding `.lh-lit-marker`: the marker element plus its horizontal slide
@@ -163,13 +133,11 @@ struct LitMarkerState {
 	key: SharedString,
 	from_bounds: Bounds<Pixels>,
 	to_bounds: Bounds<Pixels>,
-	from_tone: Hsla,
-	to_tone: Hsla,
 	changed: Option<Moment>,
 }
 
-/// Renders one animated `.lh-lit-marker` behind a nav container, gliding smoothly in `moves.fill`
-/// (220 ms) while morphing its fill color between `surface.page` and the active space's color.
+/// Renders one animated `.lh-lit-marker` in `spec.glass` behind a nav container, gliding in
+/// `moves.fill`.
 pub(crate) fn lit_marker_element(id: &str, spec: LitMarkerSpec, window: &mut Window, cx: &mut App) -> LitMarkerOut {
 	let el_id = ElementId::Name(format!("lit-marker:{id}").into());
 	let state = window.use_keyed_state(el_id, cx, |_, _| None::<LitMarkerState>);
@@ -186,51 +154,36 @@ pub(crate) fn lit_marker_element(id: &str, spec: LitMarkerSpec, window: &mut Win
 			key: spec.key,
 			from_bounds: target,
 			to_bounds: target,
-			from_tone: spec.tone,
-			to_tone: spec.tone,
 			changed: None,
 		},
 		Some(mut s) if s.key != spec.key => {
-			let (cur_bounds, cur_tone, was_at_rest) = match s.changed {
-				Some(at) => {
-					let tp = at.at(mv, Duration::ZERO, Travel::Place, window, cx);
-					let tt = at.at(mv, Duration::ZERO, Travel::Tone, window, cx);
-					(s.from_bounds.interpolate(&s.to_bounds, tp), s.from_tone.interpolate(&s.to_tone, tt), false)
-				}
-				None => (s.to_bounds, s.to_tone, true),
+			let (cur_bounds, was_at_rest) = match s.changed {
+				Some(at) => (s.from_bounds.interpolate(&s.to_bounds, at.at(mv, Duration::ZERO, Travel::Place, window, cx)), false),
+				None => (s.to_bounds, true),
 			};
 			s.key = spec.key;
 			s.from_bounds = if was_at_rest { spec.depart_from.unwrap_or(cur_bounds) } else { cur_bounds };
 			s.to_bounds = target;
-			s.from_tone = cur_tone;
-			s.to_tone = spec.tone;
 			s.changed = Some(Moment::now(cx));
 			s
 		}
 		Some(mut s) => {
-			if s.to_bounds != target || s.to_tone != spec.tone {
+			if s.to_bounds != target {
 				if s.changed.is_some() {
 					// Refine destination after prepaint without restarting the active slide.
 					s.to_bounds = target;
-					s.to_tone = spec.tone;
 				} else {
 					s.from_bounds = target;
 					s.to_bounds = target;
-					s.from_tone = spec.tone;
-					s.to_tone = spec.tone;
 				}
 			}
 			s
 		}
 	};
-	let (place_p, tone_p) = match next.changed {
-		Some(at) => (at.at(mv, Duration::ZERO, Travel::Place, window, cx), at.at(mv, Duration::ZERO, Travel::Tone, window, cx)),
-		None => (1., 1.),
-	};
+	let place_p = next.changed.map_or(1., |at| at.at(mv, Duration::ZERO, Travel::Place, window, cx));
 	let at = next.from_bounds.interpolate(&next.to_bounds, place_p);
-	let color = next.from_tone.interpolate(&next.to_tone, tone_p);
-	let settled = if place_p >= 1. && tone_p >= 1. && next.changed.is_some() {
-		LitMarkerState { from_bounds: next.to_bounds, from_tone: next.to_tone, changed: None, ..next }
+	let settled = if place_p >= 1. && next.changed.is_some() {
+		LitMarkerState { from_bounds: next.to_bounds, changed: None, ..next }
 	} else {
 		next
 	};
@@ -242,7 +195,7 @@ pub(crate) fn lit_marker_element(id: &str, spec: LitMarkerSpec, window: &mut Win
 		.top(at.origin.y)
 		.w(at.size.width)
 		.h(at.size.height)
-		.bg(color)
+		.child(crate::kit::glass::backdrop(spec.glass))
 		.test_support()
 		.into_any_element();
 	LitMarkerOut { element: Some(el), progress: place_p }

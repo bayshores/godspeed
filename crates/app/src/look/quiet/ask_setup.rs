@@ -69,7 +69,7 @@ pub(crate) fn setup_foot(model: &AskModel, window: &mut Window, cx: &mut App) ->
 			.gap(px(8.))
 			.child(div().flex_1().min_w(px(180.)).child(input))
 			.child(
-				Key::new(ctl(PAGE, "login-submit"), KeyKind::Main)
+				Key::new(ctl(PAGE, "login-submit"), KeyKind::Tile)
 					.h(tokens.size.key)
 					.px(tokens.space.key_side)
 					.when(model.setup_busy, |el| el.opacity(0.6))
@@ -77,7 +77,7 @@ pub(crate) fn setup_foot(model: &AskModel, window: &mut Window, cx: &mut App) ->
 					.on_click(move |_, window, cx| ask_submit.update(cx, |page, cx| page.submit_login_code(window, cx))),
 			)
 			.child(
-				Key::new(ctl(PAGE, "login-cancel"), KeyKind::Flat)
+				Key::new(ctl(PAGE, "login-cancel"), KeyKind::Row)
 					.h(tokens.size.key)
 					.px(tokens.space.key_side)
 					.child(Words::new("Cancel", Role::Key, tokens.text.two).named(PAGE, "login-cancel"))
@@ -89,7 +89,7 @@ pub(crate) fn setup_foot(model: &AskModel, window: &mut Window, cx: &mut App) ->
 		let ask = model.ask.clone();
 		let tokens = &cx.look().tokens;
 		Some(
-			Key::new(ctl(PAGE, "setup-cancel"), KeyKind::Plain)
+			Key::new(ctl(PAGE, "setup-cancel"), KeyKind::Tile)
 				.h(tokens.size.key)
 				.px(tokens.space.key_side)
 				.child(Words::new("Cancel sign-in", Role::Key, tokens.text.one).named(PAGE, "setup-cancel"))
@@ -103,7 +103,7 @@ pub(crate) fn setup_foot(model: &AskModel, window: &mut Window, cx: &mut App) ->
 
 	let ask_switch = model.ask.clone();
 	let tokens = &cx.look().tokens;
-	let switch_key = Key::new(ctl(PAGE, "setup-switch"), KeyKind::Flat)
+	let switch_key = Key::new(ctl(PAGE, "setup-switch"), KeyKind::Row)
 		.h(tokens.size.key)
 		.px(tokens.space.key_side)
 		.child(Words::new(format!("Use {other_label}"), Role::Key, tokens.text.two).named(PAGE, "setup-switch"))
@@ -112,7 +112,7 @@ pub(crate) fn setup_foot(model: &AskModel, window: &mut Window, cx: &mut App) ->
 	let actions = h_flex().w_full().flex_wrap().items_center().gap(px(8.)).children(fix_key).child(switch_key);
 
 	Some(
-		sheet(None, cx)
+		sheet(cx)
 			.id(reg("study:setup-foot"))
 			.w_full()
 			.flex()
@@ -134,30 +134,30 @@ fn fix_button(model: &AskModel, fix: &SetupFix, cx: &App) -> Key {
 	let ask = model.ask.clone();
 	let tokens = &cx.look().tokens;
 	match fix {
-		SetupFix::SignIn => Key::new(ctl(PAGE, "setup-fix"), KeyKind::Main)
+		SetupFix::SignIn => Key::new(ctl(PAGE, "setup-fix"), KeyKind::Tile)
 			.h(tokens.size.key)
 			.px(tokens.space.key_side)
 			.child(Words::new("Sign in", Role::MainKey, tokens.text.on_main).named(PAGE, "setup-fix"))
 			.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.start_setup_login(cx))),
-		SetupFix::Update => Key::new(ctl(PAGE, "setup-fix"), KeyKind::Main)
+		SetupFix::Update => Key::new(ctl(PAGE, "setup-fix"), KeyKind::Tile)
 			.h(tokens.size.key)
 			.px(tokens.space.key_side)
 			.child(Words::new("Update", Role::MainKey, tokens.text.on_main).named(PAGE, "setup-fix"))
 			.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.start_setup_update(cx))),
-		SetupFix::RunInstall => Key::new(ctl(PAGE, "setup-fix"), KeyKind::Main)
+		SetupFix::RunInstall => Key::new(ctl(PAGE, "setup-fix"), KeyKind::Tile)
 			.h(tokens.size.key)
 			.px(tokens.space.key_side)
 			.child(Words::new("Install", Role::MainKey, tokens.text.on_main).named(PAGE, "setup-fix"))
 			.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.start_setup_update(cx))),
 		SetupFix::Install { link } => {
 			let url = link.clone();
-			Key::new(ctl(PAGE, "setup-fix"), KeyKind::Main)
+			Key::new(ctl(PAGE, "setup-fix"), KeyKind::Tile)
 				.h(tokens.size.key)
 				.px(tokens.space.key_side)
 				.child(Words::new("Install", Role::MainKey, tokens.text.on_main).named(PAGE, "setup-fix"))
 				.on_click(move |_, _, cx| ask.update(cx, |page, cx| page.open_setup_link(&url, cx)))
 		}
-		SetupFix::Recheck => Key::new(ctl(PAGE, "setup-fix"), KeyKind::Plain)
+		SetupFix::Recheck => Key::new(ctl(PAGE, "setup-fix"), KeyKind::Tile)
 			.h(tokens.size.key)
 			.px(tokens.space.key_side)
 			.child(Words::new("Check again", Role::Key, tokens.text.one).named(PAGE, "setup-fix"))

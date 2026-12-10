@@ -43,7 +43,7 @@ pub(super) fn topic_files_group(
 			format!("Open {} in Files (linked locally, searchable)", f.file_name)
 		};
 		row = row.child(
-			Key::new(ctl(PAGE, &format!("topic-file-chip-{i}")), KeyKind::OnRaised)
+			Key::new(ctl(PAGE, &format!("topic-file-chip-{i}")), KeyKind::Tile)
 				.h(tokens.size.bar_key)
 				.max_w(px(340.))
 				.px(px(10.))
@@ -60,7 +60,7 @@ pub(super) fn topic_files_group(
 		let op = step_chip_opacity(started, motion, offset + 1 + shown, CHIP_GAP_MS, window, cx);
 		let expand_page = model.page.clone();
 		row = row.child(
-			Key::new(ctl(PAGE, "topic-files-more"), KeyKind::OnRaised)
+			Key::new(ctl(PAGE, "topic-files-more"), KeyKind::Tile)
 				.h(tokens.size.bar_key)
 				.px(px(10.))
 				.opacity(op)
@@ -96,7 +96,7 @@ pub(super) fn fact_link_group(
 		let fid = f.id.clone();
 		let tip = f.name.clone();
 		row = row.child(
-			Key::new(ctl(PAGE, &format!("{slug}-chip-{i}")), KeyKind::OnRaised)
+			Key::new(ctl(PAGE, &format!("{slug}-chip-{i}")), KeyKind::Tile)
 				.h(tokens.size.bar_key)
 				.px(px(10.))
 				.gap(px(6.))
@@ -112,7 +112,7 @@ pub(super) fn fact_link_group(
 		let op = step_chip_opacity(started, motion, offset + 1 + shown, CHIP_GAP_MS, window, cx);
 		let expand_page = model.page.clone();
 		row = row.child(
-			Key::new(ctl(PAGE, &format!("{slug}-more")), KeyKind::OnRaised)
+			Key::new(ctl(PAGE, &format!("{slug}-more")), KeyKind::Tile)
 				.h(tokens.size.bar_key)
 				.px(px(10.))
 				.opacity(op)

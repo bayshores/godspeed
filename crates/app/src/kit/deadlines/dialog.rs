@@ -14,7 +14,7 @@ use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::date::{date_field, time_field};
 use crate::kit::dialog::{self, Card, FootQuestion};
 use crate::kit::field::field;
-use crate::kit::keys::{Key, KeyKind};
+use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
@@ -39,7 +39,7 @@ pub(crate) fn deadline_dialog_overlay(slot: &mut Option<Entity<DeadlineDialogSta
 	let e_close = entity.clone();
 	let rendered = dialog::draw(
 		&open,
-		Card { name: DIALOG_PAGE, title, width, body },
+		Card { name: DIALOG_PAGE, title, width, body, has_cancel: true },
 		move |window, cx| e_close.update(cx, |d, cx| d.request_close(window, cx)),
 		window,
 		cx,
@@ -121,7 +121,7 @@ fn time_section(
 ) -> AnyElement {
 	if !time_enabled {
 		let e = entity.clone();
-		let mut btn = dialog::plain_key(DIALOG_PAGE, "add-time", "Add time", cx);
+		let mut btn = keys::plain(DIALOG_PAGE, "add-time", "Add time", cx);
 		if !busy {
 			btn = btn.on_click(move |_, window, cx| e.update(cx, |d, cx| d.toggle_time(true, window, cx)));
 		}
@@ -209,9 +209,9 @@ fn done_checkbox(entity: &Entity<DeadlineDialogState>, done: bool, busy: bool, c
 }
 
 fn dialog_footer(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (asking, saved_name, mock_count, busy, space_color) = {
+	let (asking, saved_name, mock_count, busy) = {
 		let s = entity.read(cx);
-		(s.asking, s.saved.as_ref().map(|d| d.name.clone()), s.mock_count, s.busy, s.space_color)
+		(s.asking, s.saved.as_ref().map(|d| d.name.clone()), s.mock_count, s.busy)
 	};
 	match asking {
 		Some(DialogAsk::Discard) => {
@@ -231,22 +231,24 @@ fn dialog_footer(entity: &Entity<DeadlineDialogState>, window: &mut Window, cx: 
 		None => {
 			let remove_btn = saved_name.is_some().then(|| {
 				let e = entity.clone();
-				let mut btn = dialog::plain_key(DIALOG_PAGE, "remove", "Remove deadline", cx);
+				let mut btn = keys::plain(DIALOG_PAGE, "remove", "Remove deadline", cx);
 				if !busy {
 					btn = btn.on_click(move |_, _, cx| e.update(cx, DeadlineDialogState::ask_remove));
 				}
 				btn
 			});
+			let e_cancel = entity.clone();
+			let mut cancel_btn = keys::plain(DIALOG_PAGE, "cancel", dialog::CANCEL, cx).disabled(busy);
+			if !busy {
+				cancel_btn = cancel_btn.on_click(move |_, window, cx| e_cancel.update(cx, |d, cx| d.request_close(window, cx)));
+			}
 			let save_label = if saved_name.is_some() { "Save" } else { "Add deadline" };
 			let e_save = entity.clone();
-			let mut save_btn = match space_color {
-				Some(idx) => crate::kit::keys::space_main(DIALOG_PAGE, "save", save_label, idx, cx),
-				None => dialog::main_key(DIALOG_PAGE, "save", save_label, cx),
-			};
+			let mut save_btn = keys::main(DIALOG_PAGE, "save", save_label, cx);
 			if !busy {
 				save_btn = save_btn.on_click(move |_, window, cx| e_save.update(cx, |d, cx| d.save(window, cx)));
 			}
-			h_flex().w_full().items_center().gap(px(8.)).pt(px(8.)).children(remove_btn).child(div().flex_1()).child(save_btn).into_any_element()
+			h_flex().w_full().items_center().gap(px(8.)).pt(px(8.)).children(remove_btn).child(div().flex_1()).child(cancel_btn).child(save_btn).into_any_element()
 		}
 	}
 }

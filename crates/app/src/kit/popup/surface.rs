@@ -1,5 +1,5 @@
-//! How a pop-up looks: its tonal fill, its corners, and the way a hanging one grows down out of
-//! its bar while a floating one lifts off the sheet with a soft ambient shadow.
+//! How a pop-up looks: the window's own background inside it under the panel's glass, and the way
+//! a hanging one grows down out of its bar.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,7 +11,7 @@ use gpui_kit::{AnyElement, App, ElementId, Hsla, Pixels, TestSupportExt as _, Wi
 
 use super::PopupPhase;
 use super::place::POPUP_EDGE;
-use crate::kit::pixel::{self, SHEET_STEP};
+use crate::kit::pixel;
 use crate::kit::reg;
 use crate::look::ActiveLook as _;
 use crate::look::moves::Move;
@@ -38,23 +38,14 @@ impl Size {
 	}
 }
 
-/// `body` on a pop-up's surface, the region `reg:<name>`. Floating (`hang` is `None`), it lifts
-/// with an elevated tonal fill (`floating_popup_fill` on dark themes, bar-dark on Paper) and a
-/// borderless multi-layer ambient shadow. Hanging (`phase` given), it stays flush with the top bar
-/// and grows down cleanly out of it.
+/// `body` on a pop-up's surface, the region `reg:<name>`, in glass over the window's own
+/// background. Hanging (`phase` given), it grows down out of the top bar.
 pub(crate) fn surface(name: &str, look: Surface, hang: Option<PopupPhase>, body: AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
 	let reg_id = reg(name);
 	// The Kit keeps a pop-up `POPUP_EDGE` from the window's edge on both sides.
 	let max_w = (window.viewport_size().width - POPUP_EDGE * 2.).max(px(140.));
 	let width = look.size.width.min(max_w);
-	let backdrop = if hang.is_none() {
-		let tokens = &cx.look().tokens;
-		let fill = if look.fill == tokens.bar.fill { tokens.floating_popup_fill() } else { look.fill };
-		pixel::floating_popup_backdrop(fill)
-	} else {
-		pixel::stepped_popup_backdrop(look.fill, None, [0., 0., SHEET_STEP, SHEET_STEP])
-	};
-	let box_ = div().relative().w(width).px(look.size.across).py(look.size.down).child(backdrop).child(body);
+	let box_ = div().relative().w(width).px(look.size.across).py(look.size.down).child(pixel::popup_backdrop(look.fill, cx)).child(body);
 	let Some(phase) = hang else {
 		return box_.id(reg_id).test_support().into_any_element();
 	};

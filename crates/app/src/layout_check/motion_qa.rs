@@ -139,7 +139,8 @@ fn page_travel_and_tab_slide_wake_progress_and_rest() {
 	step_requested(&mut cx, window, 500);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Settings must rest at 0 frames");
 	cx.update(|cx| frame.update(cx, |f, cx| f.go(Place::Space { id: FULL.into(), page: SpacePage::Progress }, cx)));
-	step_requested(&mut cx, window, 500);
+	// The window's tint glides to the space's color for 600 ms.
+	step_requested(&mut cx, window, 700);
 	assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "returning from Settings must rest at 0 frames");
 
 	cx.update(|cx| cx.set_reduce_motion(true));

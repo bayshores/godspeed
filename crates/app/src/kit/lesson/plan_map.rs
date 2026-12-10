@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, FontWeight, Global, Hsla, PathBuilder, Pixels, Point, SharedString, TestSupportExt as _, Window, canvas, div, point, px, white};
+use gpui_kit::{AnyElement, App, Entity, FontWeight, Global, Hsla, PathBuilder, Pixels, Point, SharedString, TestSupportExt as _, Window, canvas, div, point, px};
 
 use super::plan::PlanAt;
 use crate::derive::P;
@@ -76,7 +76,7 @@ pub(crate) fn plan_map_key(page: &Entity<LessonPage>, at: PlanAt<'_>, cx: &App) 
 	}
 	let tokens = &cx.look().tokens;
 	let page = page.clone();
-	let key = Key::new(ctl("lesson", "plan-map-open"), KeyKind::OnRaised)
+	let key = Key::new(ctl("lesson", "plan-map-open"), KeyKind::Tile)
 		.h(px(32.))
 		.px(px(12.))
 		.gap(px(6.))
@@ -166,14 +166,14 @@ pub(crate) fn plan_dialog(
 		}
 	};
 	let body = v_flex().w_full().gap(px(12.)).child(legend(steps.color, bar_edge, cx)).child(shown).into_any_element();
-	let card = Card { name: "plan-popup", title: SharedString::from("The plan"), width: card_w, body };
+	let card = Card { name: "plan-popup", title: SharedString::from("The plan"), width: card_w, body, has_cancel: false };
 	dialog::draw(open, card, on_close, window, cx)
 }
 
 /// Compact legend row matching the strip's exact status symbols (no dot dividers).
 fn legend(accent: Hsla, bar_edge: Hsla, cx: &App) -> AnyElement {
-	let bar = cx.look().tokens.bar;
-	let swatch = |fill: Hsla| div().flex_none().size(px(8.)).rounded(px(2.)).bg(fill);
+	let (bar, corner) = (cx.look().tokens.bar, cx.look().tokens.radius.square);
+	let swatch = |fill: Hsla| div().flex_none().size(px(8.)).rounded(corner).bg(fill);
 	let item = |mark: AnyElement, label: &'static str, id: &'static str| {
 		h_flex().items_center().gap(px(6.)).child(mark).child(Words::new(label, Role::Small, bar.muted).upright().named("plan-popup", id))
 	};
@@ -215,7 +215,7 @@ fn plan_node(at: usize, b: &StepBox, draw: &NodeDraw<'_>, cx: &App) -> AnyElemen
 	let count_px = (f32::from(tokens.type_.count.size) * z).clamp(6., 24.);
 	let head_h = (draw.metrics.head_h * z).max(10.);
 	let (bg, bar_strip, num_ink, title_ink, weight) = match here {
-		Status::Current => (draw.accent, None, tokens.text.on_space, tokens.text.on_space, FontWeight::MEDIUM),
+		Status::Current => (tokens.glass.lit.fill, Some(draw.accent), tokens.text.one, tokens.text.one, FontWeight::MEDIUM),
 		Status::Visited => (tokens.bar.hover, Some(tokens.bar.ink), tokens.bar.ink, tokens.bar.ink, FontWeight::NORMAL),
 		Status::Upcoming => (tokens.bar.fill, Some(tokens.bar.edge), tokens.bar.muted, tokens.bar.muted, FontWeight::NORMAL),
 	};
@@ -244,13 +244,12 @@ fn plan_node(at: usize, b: &StepBox, draw: &NodeDraw<'_>, cx: &App) -> AnyElemen
 		.py(px(pad_y))
 		.gap(px((draw.metrics.head_gap * z).max(2.)))
 		.rounded(tokens.radius.row)
-		.bg(bg)
 		.when_some(bar_strip, |el, color| el.border_l_2().border_color(color))
 		.child(head)
 		.child(v_flex().w_full().min_w_0().children(lines));
 	let holder = div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h));
 	let Some(jump) = jump else {
-		return holder.child(body).into_any_element();
+		return holder.child(body.bg(bg)).into_any_element();
 	};
 	let tip = match jump.right {
 		Some((right, graded)) => format!("{title}, {right} of {graded} right"),
@@ -259,11 +258,12 @@ fn plan_node(at: usize, b: &StepBox, draw: &NodeDraw<'_>, cx: &App) -> AnyElemen
 	let to = jump.to;
 	let jump_cb = draw.on_jump.clone();
 	let key = Key::new(ctl("plan-popup", &format!("step-{at}")), KeyKind::Bar)
+		.fill(bg)
 		.corner(tokens.radius.row)
 		.size_full()
 		.items_start()
 		.tip(tip)
-		.content_with_wash(move |wash, _| body.bg(bg.blend(white().opacity(0.08 * wash))).into_any_element())
+		.child(body)
 		.on_click(move |_, window, cx| jump_cb(to.clone(), window, cx));
 	holder.child(key).into_any_element()
 }

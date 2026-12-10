@@ -26,6 +26,12 @@ A uniform scale and shift that an element can draw its children through, the way
 
 The tests are in `src/window/paint_transform.rs` and in the `paint_transform` module at the end of the tests in `src/window.rs`.
 
+## Public element opacity
+
+| Where | Change |
+|---|---|
+| `src/window.rs` | `Window::with_element_opacity` is public, so an element can fade what it draws, children included, without writing an opacity into a child's style. A sheet that opens over the page fades the page behind it with it. |
+
 ## Disabled semantics
 
 gpui has no way to tell assistive technology that a control takes no input, so a disabled key read as one that does.

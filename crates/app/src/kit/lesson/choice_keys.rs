@@ -1,7 +1,6 @@
 //! Pure keyboard walking reducer for lesson choice lists (`1`-`9`, Up/Down, Space, Enter, Tab,
 //! Left/Right confidence).
 
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, KeyDownEvent, Pixels, TestSupportExt as _, Window, div, px};
@@ -185,7 +184,7 @@ fn sure_block(page: &Entity<LessonPage>, asking: &Asking, level: usize, window: 
 		.items_center()
 		.cursor_pointer()
 		.child(block)
-		.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+		.tooltip(move |window, cx| crate::kit::words::tip(tip.clone(), window, cx))
 		.on_click(move |_, _, cx| page.update(cx, |page, cx| page.rate(level, cx)))
 		.test_support();
 	focus::take(key, &id, tokens.radius.block, window, cx).into_any_element()

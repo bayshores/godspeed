@@ -129,10 +129,12 @@ fn check_add_and_edit_space_dialogs() {
 	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("space-dialog", "delete-space")).is_none()).unwrap(), "Delete space must live only in the Space tab menu");
 	headless::picture(&mut cx, window, "space-edit-dialog-1500");
 
-	// Dirtying a field and pressing Esc asks "Discard your changes?" before closing.
+	// Edit space saves with its main key, so its head has no × and Cancel sits left of Save.
+	assert!(cx.update_window(window, |_, window, _| window.try_find(ctl("space-dialog", "close")).is_none()).unwrap(), "Edit space has Cancel, so it shows no ×");
+	// Dirtying a field and pressing Cancel asks "Discard your changes?" before closing (Esc is the motion test's).
 	click_and_settle(&mut cx, window, ctl("space-dialog", "color-5"));
-	press_key(&mut cx, window, "escape");
-	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("space-dialog:discard")).is_some()).unwrap(), "Esc with unsaved edits should ask Discard");
+	click_and_settle(&mut cx, window, ctl("space-dialog", "cancel"));
+	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("space-dialog:discard")).is_some()).unwrap(), "Cancel with unsaved edits should ask Discard");
 	headless::picture(&mut cx, window, "space-discard-foot-1500");
 	click_and_settle(&mut cx, window, ctl("space-dialog", "discard-go"));
 	assert!(cx.update_window(window, |_, window, _| window.try_find(reg("dialog:space-dialog")).is_none()).unwrap(), "Discard did not close Edit space");

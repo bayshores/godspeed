@@ -51,7 +51,7 @@ pub(super) fn home_middle_sheet(model: &HomeModel, two_col: bool, window: &mut W
 		.child(composer)
 		.children(narrow_chats);
 
-	let base = sheet(None, cx)
+	let base = sheet(cx)
 		.id(reg_fills("home:sheet", "centers Home chat composer to the foot"))
 		.w_full()
 		.flex()
@@ -94,7 +94,7 @@ pub(super) fn home_middle_sheet(model: &HomeModel, two_col: bool, window: &mut W
 /// planned chat exists. `Continue` quiets smoothly in `110 ms` as soon as `can_send` or inline
 /// `Quick check` is active.
 fn resume_strip(resume: &HomeResume, quiet: bool, frame: &Entity<Frame>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let continue_btn = continue_action_key((PAGE, "continue", "Continue"), resume.space_color, quiet, true, window, cx)
+	let continue_btn = continue_action_key((PAGE, "continue", "Continue"), quiet, true, cx)
 		.on_click(go_to(frame, Place::SavedLesson(resume.chat_id.clone()), window));
 	let tokens = &cx.look().tokens;
 	let next_el = resume.next_step.as_ref().map(|step| {
@@ -144,7 +144,7 @@ fn narrow_chats_section(model: &HomeModel, cx: &mut App) -> AnyElement {
 	let spot = cx.look().tokens.text.two;
 	let rows: Vec<AnyElement> = model.chats.iter().map(|row| chat_row(PAGE, row, false, spot, &on_open, cx)).collect();
 	let shows_toggle = model.total_chats > model.chats.len() || model.earlier_expanded;
-	let toggle = shows_toggle.then(|| all_chats_key(PAGE, (model.total_chats, model.earlier_expanded), KeyKind::OnRaised, toggle_all_chats(&model.page, |p| &mut p.earlier), cx));
+	let toggle = shows_toggle.then(|| all_chats_key(PAGE, (model.total_chats, model.earlier_expanded), KeyKind::Tile, toggle_all_chats(&model.page, |p| &mut p.earlier), cx));
 	let tokens = &cx.look().tokens;
 	let head = h_flex()
 		.w_full()

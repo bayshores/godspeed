@@ -8,6 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::check_card::card_bright_key;
+use crate::kit::glass;
 use crate::kit::reg;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
@@ -19,7 +20,6 @@ pub(crate) fn checkpoint_card(
 	page: &Entity<LessonPage>,
 	(stop_of, next_title): (&SharedString, Option<&SharedString>),
 	(bright, busy): (BrightKey, bool),
-	space_color: Option<usize>,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -40,7 +40,6 @@ pub(crate) fn checkpoint_card(
 		SharedString::from("Continue"),
 		bright == BrightKey::Continue,
 		busy,
-		space_color,
 		Rc::new(move |_, cx| continue_page.update(cx, |p, cx| p.send_continue(Some(stop_id.clone()), cx))),
 		window,
 		cx,
@@ -55,8 +54,8 @@ pub(crate) fn checkpoint_card(
 		.gap(px(12.))
 		.px(px(20.))
 		.py(px(16.))
-		.rounded(px(10.))
-		.bg(cx.look().tokens.in_sheet_card_fill())
+		.relative()
+		.child(glass::backdrop(cx.look().tokens.glass.card))
 		.child(label)
 		.child(continue_btn)
 		.test_support()

@@ -19,7 +19,8 @@ use crate::frame::{Frame, go_to};
 use crate::kit::files_tab::drawer::{DRAWER_BOUNDS, DrawerSpec, attach_drawer_resize, quick_file_tree_drawer};
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
 use crate::kit::pan_zoom::Through;
-use crate::kit::settings::{tab_key_bare, tab_row_sliding};
+use crate::kit::settings::{tab_key, tab_row_sliding};
+use crate::kit::backdrop::backdrop;
 use crate::kit::{activity, follow_slip, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{FrameParts, Head, Width};
@@ -34,7 +35,7 @@ use crate::records::spaces::Space;
 
 #[cfg(target_os = "macos")]
 pub(crate) fn traffic_lights() -> gpui_kit::Point<Pixels> {
-	gpui_kit::point(px(16.), px(16.))
+	gpui_kit::point(px(16.), px(17.))
 }
 
 fn page_without_activity(window: Pixels, strip_w: Pixels) -> Pixels {
@@ -191,15 +192,12 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 
 	let (area, column) = arrange_activity(&parts.frame, room, page_column, content, (open, parts.activity_changed, default_beside, beside, shown), window, cx);
 	let slip = animated_follow_slip(&parts.frame, parts.follow_slip.as_ref(), window, cx);
-	let tokens = &cx.look().tokens;
-	let bar_bg = tokens.surface.bar;
 	let main_canvas = v_flex()
 		.id(reg_fills("panel", "fills the window height under the top bar"))
 		.relative()
 		.flex_1()
 		.min_w_0()
 		.h_full()
-		.bg(tokens.surface.page)
 		.overflow_hidden()
 		.child(div().relative().flex_1().min_h_0().w_full().child(area))
 		.children(slip)
@@ -210,7 +208,12 @@ pub(crate) fn frame(parts: FrameParts, window: &mut Window, cx: &mut App) -> Any
 		let full_w = parts.file_tree_width.unwrap_or(DRAWER_BOUNDS.initial).clamp(DRAWER_BOUNDS.min, DRAWER_BOUNDS.max);
 		body = attach_drawer_resize(body, full_w, &parts.frame, window, cx);
 	}
-	v_flex().relative().size_full().bg(bar_bg).children(row).child(bar).child(body).into_any_element()
+	v_flex().relative().size_full().child(window_background(cx)).children(row).child(bar).child(body).into_any_element()
+}
+
+/// The window's own background, painted once behind everything: the fog, the dark layer, the tint.
+pub(crate) fn window_background(cx: &App) -> impl IntoElement {
+	div().id(reg_fills("window-background", "the window's background covers the whole window")).absolute().inset_0().child(backdrop(px(0.), cx))
 }
 
 fn arrange_activity(
@@ -312,13 +315,13 @@ fn plugin_tabs_bar(
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
-	let (spot, side, page_max_w) = {
+	let (side, page_max_w) = {
 		let tokens = &cx.look().tokens;
-		(tokens.spot(Some(space.color_index)), tokens.space.page_side.at(width), tokens.size.page_max_w)
+		(tokens.space.page_side.at(width), tokens.size.page_max_w)
 	};
 	let mut picked_idx = None;
 	let mut tabs: Vec<AnyElement> = vec![
-		tab_key_bare("head", "tab-space", space.name.clone(), false, cx)
+		tab_key("head", "tab-space", space.name.clone(), false, cx)
 			.on_click(go_to(frame, Place::Space { id: space.id.clone(), page: SpacePage::Progress }, window))
 			.into_any_element(),
 	];
@@ -329,9 +332,9 @@ fn plugin_tabs_bar(
 			picked_idx = Some(1 + idx);
 		}
 		let place = Place::Plugin { space: space.id.clone(), plugin: plugin.id.clone() };
-		tabs.push(tab_key_bare("head", &thing, plugin.label.clone(), picked, cx).on_click(go_to(frame, place, window)).into_any_element());
+		tabs.push(tab_key("head", &thing, plugin.label.clone(), picked, cx).on_click(go_to(frame, place, window)).into_any_element());
 	}
-	let row = tab_row_sliding((reg("head:tabs"), "space-tabs"), tabs, picked_idx, (spot, px(4.)), window, cx)
+	let row = tab_row_sliding((reg("head:tabs"), "space-tabs"), tabs, picked_idx, window, cx)
 		.max_w(page_max_w)
 		.mx_auto();
 	div().id(reg("head")).w_full().flex_none().pt(px(16.)).px(side).child(row).test_support().into_any_element()

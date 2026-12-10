@@ -17,7 +17,7 @@ use gs_services::turns::lessons::create_chat;
 
 use super::reach::click_in_sight;
 use super::rules::{self, Found};
-use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, press_from_keys, settle, tab_order, tab_to, teacher_key, views};
+use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at_rest, max_channel_diff, open_in, press_from_keys, sample_pixel, settle, tab_order, tab_to, teacher_key, views};
 use crate::derive::activity::{
 	ActionTarget, ActivityBlob, ActivityFeedData, ActivityProcess, AgentActionRecord, ContextFootprint, CostRun, FailedJob, GraphCostData, ReadyLesson, StageCost, TalkSummary, TeacherRound,
 	TeacherStep,
@@ -168,7 +168,14 @@ pub(super) fn activity_follow_and_popover_pass_layout_at_all_four_widths() {
 		breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
 		assert!(breaches.is_empty(), "Live 4-section Activity at {width}:\n{}", breaches.join("\n"));
 		if (width - 1500.).abs() < 1. {
-			headless::picture(&mut cx, window, "activity-four-sections-1500");
+			let pic = headless::picture(&mut cx, window, "activity-four-sections-1500");
+			// A row in a list never holds the lit tile: the Answer row's key is the same plain tile as the Read row's.
+			let key_bg = |cx: &mut HeadlessAppContext, thing: &str| {
+				let b = cx.update_window(window, |_, window, _| window.find(ctl("activity", thing)).bounds()).unwrap();
+				sample_pixel(&pic, b.left() + px(3.), b.center().y)
+			};
+			let (answer, read) = (key_bg(&mut cx, "open-talk_wait"), key_bg(&mut cx, "open-talk_done"));
+			assert!(max_channel_diff(answer, read) <= 6, "the Answer row's key is lit like a main key: {answer:?} vs Read {read:?}");
 			// Keyboard resize on Activity's draggable edge saves to view_state.
 			tab_to(&mut cx, window, &ctl("activity", "resize"));
 			cx.update_window(window, |_, window, cx| window.press("left", cx)).unwrap();

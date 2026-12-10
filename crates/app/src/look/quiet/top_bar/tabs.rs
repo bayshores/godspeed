@@ -4,7 +4,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::base::Interpolate as _;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, ElementId, Hsla, MouseButton, Pixels, SharedString, Window, div, px};
@@ -13,7 +12,7 @@ use super::menus::space_more_control;
 use super::super::lesson_head::lesson_bar_crumb;
 use super::super::mock::mock_bar_crumb;
 use crate::kit::cheat_sheet::head::cheat_sheet_bar_crumb;
-use crate::kit::ctl;
+use crate::kit::{ctl, glass};
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::pixel;
@@ -106,85 +105,30 @@ pub(super) fn predict_transition_bounds(
 	(target_bounds, depart_bounds)
 }
 
+/// Which tab is lit, and which was before it.
 #[derive(Clone)]
-pub(super) struct TabInkClock {
+pub(super) struct TabClock {
 	pub(super) key: SharedString,
-	pub(super) target_ink: Hsla,
 	pub(super) prev_key: Option<SharedString>,
-	pub(super) prev_ink: Hsla,
 }
 
 /// Updates the top bar's active-tab memory, returning `(switched, state_after)`.
-pub(super) fn sync_tab_clock(lit_key: SharedString, lit_target_ink: Hsla, window: &mut Window, cx: &mut App) -> (bool, TabInkClock) {
-	let bar_ink = cx.look().tokens.bar.ink;
-	let clock = window.use_keyed_state(ElementId::Name("bar-lit-ink".into()), cx, |_, _| TabInkClock {
-		key: lit_key.clone(),
-		target_ink: lit_target_ink,
-		prev_key: None,
-		prev_ink: bar_ink,
-	});
+pub(super) fn sync_tab_clock(lit_key: SharedString, window: &mut Window, cx: &mut App) -> (bool, TabClock) {
+	let clock = window.use_keyed_state(ElementId::Name("bar-lit-tab".into()), cx, |_, _| TabClock { key: lit_key.clone(), prev_key: None });
 	let switched = clock.read(cx).key != lit_key;
 	if switched {
 		clock.update(cx, |state, _| {
 			state.prev_key = Some(state.key.clone());
-			state.prev_ink = state.target_ink;
 			state.key = lit_key;
-			state.target_ink = lit_target_ink;
 		});
-	} else if clock.read(cx).target_ink != lit_target_ink {
-		clock.update(cx, |state, _| state.target_ink = lit_target_ink);
 	}
 	(switched, clock.read(cx).clone())
 }
 
-/// Synchronizes incoming and outgoing tab ink, space squares, and `⋮` visibility directly from the
-/// sliding `.lh-lit-marker`'s actual progress `0.0..=1.0`.
-pub(super) struct TabInkTransition {
-	lit_key: SharedString,
-	lit_target_ink: Hsla,
-	prev_key: Option<SharedString>,
-	prev_ink: Hsla,
-	bar_ink: Hsla,
-	arrive: f32,
-	depart_cover: f32,
-	more_op: f32,
-}
-
-impl TabInkTransition {
-	pub(super) fn from_progress(clock: TabInkClock, progress: f32, cx: &App) -> Self {
-		let p = progress.clamp(0., 1.);
-		let bar_ink = cx.look().tokens.bar.ink;
-		// Departing tab clears its dark ink early as the pill leaves it; arriving tab flips to dark
-		// ink once the pill covers it (~65% slide progress, before 90 ms); `⋮` fades in last once
-		// the pill's right edge reaches the 28 px kebab slot.
-		let depart_cover = (1. - p * 2.5).clamp(0., 1.);
-		let arrive = ((p - 0.25) / 0.40).clamp(0., 1.);
-		let more_op = ((p - 0.75) / 0.25).clamp(0., 1.);
-		Self {
-			lit_key: clock.key,
-			lit_target_ink: clock.target_ink,
-			prev_key: clock.prev_key,
-			prev_ink: clock.prev_ink,
-			bar_ink,
-			arrive,
-			depart_cover,
-			more_op,
-		}
-	}
-
-	pub(super) fn for_tab(&self, tab_key: &str) -> (Hsla, f32) {
-		if tab_key == self.lit_key.as_ref() {
-			(self.bar_ink.interpolate(&self.lit_target_ink, self.arrive), self.arrive)
-		} else if self.prev_key.as_deref() == Some(tab_key) && self.depart_cover > 0.001 {
-			(self.bar_ink.interpolate(&self.prev_ink, self.depart_cover), self.depart_cover)
-		} else {
-			(self.bar_ink, 0.)
-		}
-	}
-
-	pub(super) fn more_opacity(&self) -> f32 {
-		self.more_op
-	}
+/// How visible the lit space's `⋮` is at the marker's `progress` (`0.0..=1.0`): it fades in last,
+/// once the marker's right edge reaches the 28 px kebab slot.
+pub(super) fn more_opacity(progress: f32) -> f32 {
+	((progress.clamp(0., 1.) - 0.75) / 0.25).clamp(0., 1.)
 }
 
 pub(super) fn top_tab(
@@ -204,14 +148,11 @@ pub(super) fn top_tab(
 		.corner(px(0.))
 		.child(if lit { words.medium() } else { words })
 		.on_click(on_click);
-	if lit {
-		key = key.on_lit(fg, tokens.surface.page);
-		if !has_crumb {
-			key = key.slid(true);
-		}
+	if lit && !has_crumb {
+		key = key.slid(true);
 	}
 	if lit && !has_marker && !has_crumb {
-		return div().flex_none().h_full().bg(tokens.surface.page).flex().items_center().child(key).into_any_element();
+		return div().relative().flex_none().h_full().flex().items_center().child(glass::backdrop(super::lit_tab_glass(cx))).child(key).into_any_element();
 	}
 	key.into_any_element()
 }
@@ -219,9 +160,6 @@ pub(super) fn top_tab(
 pub(super) struct SpaceTabCfg {
 	pub(super) lit: bool,
 	pub(super) has_marker: bool,
-	pub(super) ink: Hsla,
-	/// How covered by the sliding marker this tab currently is (`0.0..=1.0`).
-	pub(super) covered: f32,
 	/// Visibility of the lit space's `⋮` button (`0.0..=1.0`), fading in as the pill reaches it.
 	pub(super) more_op: f32,
 	pub(super) crumb_op: f32,
@@ -243,21 +181,15 @@ pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabC
 	let thing = format!("space-{}", space.id);
 	let menu_id = format!("space-more:{}", space.id);
 	let progress = Place::Space { id: space.id.clone(), page: SpacePage::Progress };
-	let fill = {
-		let spaces = &cx.look().tokens.spaces;
-		spaces[space.color_index % spaces.len()].fill
-	};
-	let crumb = cfg.lit.then(|| active_crumb(parts, (cfg.ink, fill), cfg.crumb_op, (cfg.compact, cfg.show_lesson_crumb), window, cx)).flatten();
+	let ink = cx.look().tokens.bar.ink;
+	let crumb = cfg.lit.then(|| active_crumb(parts, ink, cfg.crumb_op, (cfg.compact, cfg.show_lesson_crumb), window, cx)).flatten();
 	let tokens = &cx.look().tokens;
-	// Drive the colored square from actual marker coverage (`fill -> on_space`) so arriving tabs keep
-	// their true space color instead of bleaching white, and departing tabs stay dark on the pill.
-	let sq = square(space.color_index, cx).bg(fill.interpolate(&tokens.text.on_space, cfg.covered));
-	let name = Words::new(space.name.clone(), Role::Ui, cfg.ink).fixed().named("nav", &thing).cut().publish_cut();
+	let sq = square(space.color_index, cx);
+	let name = Words::new(space.name.clone(), Role::Ui, ink).fixed().named("nav", &thing).cut().publish_cut();
 	let name = if cfg.lit { name.medium() } else { name };
 	let fresh = parts.new_files.get(&space.id).copied().unwrap_or_default();
 	let work_tag = (fresh > 0 && !cfg.compact && crumb.is_none() && (!cfg.quiet_tags || cfg.lit)).then(|| {
 		let count = format!("{fresh} New");
-		let (tag_bg, tag_fg) = if cfg.covered > 0.5 { (cfg.ink, fill) } else { (tokens.bar.highlight, tokens.bar.ink) };
 		let tag_h = (tokens.bar_type.small.line + px(2.)).max(px(22.));
 		div()
 			.relative()
@@ -266,8 +198,8 @@ pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabC
 			.px(px(6.))
 			.flex()
 			.items_center()
-			.child(pixel::notched_backdrop(tag_bg, None))
-			.child(Words::new(count, Role::Small, tag_fg).fixed().named("nav", &format!("work-{}", space.id)))
+			.child(pixel::notched_backdrop(tokens.bar.highlight, None))
+			.child(Words::new(count, Role::Small, tokens.bar.ink).fixed().named("nav", &format!("work-{}", space.id)))
 	});
 	let pad_x = if cfg.compact && cfg.quiet_tags && !cfg.lit {
 		px(6.)
@@ -317,20 +249,17 @@ pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabC
 			.children(work_tag)
 			.on_click(on_space_click)
 	};
-	if cfg.lit {
-		tab = tab.on_lit(cfg.ink, fill);
-		if crumb.is_none() {
-			tab = tab.slid(true);
-		}
+	if cfg.lit && crumb.is_none() {
+		tab = tab.slid(true);
 	}
 	let show_more = (cfg.lit && crumb.is_none()) || popup::is_shown(&menu_id, cx);
-	let more = space_more_control(&parts.frame, space, &menu_id, (show_more, cfg.lit, cfg.has_marker, cfg.ink, fill, cfg.more_op), window, cx);
+	let more = space_more_control(&parts.frame, space, &menu_id, (show_more, cfg.lit, cfg.has_marker, ink, cfg.more_op), window, cx);
 	let right_id = menu_id.clone();
 	h_flex()
 		.id(ElementId::Name(format!("space-tab:{}", space.id).into()))
 		.h_full()
 		.items_center()
-		.when(cfg.lit && !cfg.has_marker, |el| el.bg(fill))
+		.when(cfg.lit && !cfg.has_marker, |el| el.relative().child(glass::backdrop(super::lit_tab_glass(cx))))
 		// Never wider than the strip, so one lit tab and its crumb never make the strip scroll.
 		.when(cfg.lit, |el| el.flex_none().when_some(cfg.lit_max, |el, max| el.max_w(max)))
 		.when(!cfg.lit && cfg.square_only, |el| el.flex_none())
@@ -347,7 +276,7 @@ pub(super) fn space_tab_render(parts: &FrameParts, space: &Space, cfg: SpaceTabC
 
 pub(super) fn active_crumb(
 	parts: &FrameParts,
-	(ink, bg): (Hsla, Hsla),
+	ink: Hsla,
 	opacity: f32,
 	(narrow, show_lesson_crumb): (bool, bool),
 	window: &mut Window,
@@ -355,10 +284,10 @@ pub(super) fn active_crumb(
 ) -> Option<AnyElement> {
 	let has_more = show_lesson_crumb && matches!(parts.head, Head::Lesson { .. });
 	let inner = match &parts.head {
-		Head::Lesson { lesson, .. } if show_lesson_crumb => Some(lesson_bar_crumb(lesson, (ink, bg), narrow, window, cx)),
+		Head::Lesson { lesson, .. } if show_lesson_crumb => Some(lesson_bar_crumb(lesson, ink, narrow, window, cx)),
 		Head::Deadline(info) => Some(deadline_crumb(info, ink, narrow)),
-		Head::CheatSheet { deadline_id, deadline_name, .. } => Some(cheat_sheet_bar_crumb(&parts.frame, deadline_id, deadline_name, (ink, bg), narrow, window, cx)),
-		Head::Mock { mock, .. } => Some(mock_bar_crumb(&parts.frame, mock, (ink, bg), narrow, window, cx)),
+		Head::CheatSheet { deadline_id, deadline_name, .. } => Some(cheat_sheet_bar_crumb(&parts.frame, deadline_id, deadline_name, ink, narrow, window, cx)),
+		Head::Mock { mock, .. } => Some(mock_bar_crumb(&parts.frame, mock, ink, narrow, window, cx)),
 		_ => None,
 	}?;
 	Some(

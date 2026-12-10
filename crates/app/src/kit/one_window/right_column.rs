@@ -9,11 +9,12 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Hsla, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 use gs_core::spaces::space_gaps::Gap;
 
 use crate::derive::one_window::{FeaturedDeadline, LaterDeadline, MadeItem, MadeKind};
 use crate::frame::{Frame, go_to};
+use crate::kit::glass;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::marks::square;
 use crate::kit::meters::status_color;
@@ -68,9 +69,7 @@ pub(crate) struct RightColumnSpec<'a> {
 /// Renders the hug-content `Deadlines + Made` cards without an outer scroll container (for plugging
 /// directly into `right_workspace_column`).
 pub(crate) fn right_deadlines_body(spec: RightColumnSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
-	let tokens = &cx.look().tokens;
 	let show_space_square = spec.space_color.is_none();
-	let spot = spec.space_color.map_or(tokens.text.two, |idx| tokens.spaces[idx % tokens.spaces.len()].spot);
 
 	let has_deadlines_card = spec.featured_deadline.is_some() || !spec.later_deadlines.is_empty() || spec.add_deadline_btn.is_some();
 	let has_made_card = !spec.made.is_empty() || !spec.made_actions.is_empty();
@@ -104,7 +103,7 @@ pub(crate) fn right_deadlines_body(spec: RightColumnSpec<'_>, window: &mut Windo
 		});
 		let add_row = spec.add_deadline_btn.map(|btn| h_flex().w_full().child(btn));
 		let tokens = &cx.look().tokens;
-		sheet(None, cx)
+		sheet(cx)
 			.id(reg(&format!("{}:deadlines-card", spec.page)))
 			.w_full()
 			.p(px(16.))
@@ -120,7 +119,7 @@ pub(crate) fn right_deadlines_body(spec: RightColumnSpec<'_>, window: &mut Windo
 	});
 
 	let made_card = has_made_card
-		.then(|| made_section(spec.page, (spec.made, spec.selected_sheet_id, spec.made_actions), spot, spec.frame, window, cx));
+		.then(|| made_section(spec.page, (spec.made, spec.selected_sheet_id, spec.made_actions), spec.frame, window, cx));
 
 	v_flex()
 		.w_full()
@@ -129,11 +128,10 @@ pub(crate) fn right_deadlines_body(spec: RightColumnSpec<'_>, window: &mut Windo
 		.into_any_element()
 }
 
-/// Teacher's question card: warm tonal surface with title, body line, and two filled tonal plate
+/// Teacher's question card: a dark well with title, body line, and two filled tonal plate
 /// buttons (`Ask <teacher>` and wave-off answer).
 pub(crate) fn teacher_question_card(page: &'static str, data: &RightGapData, frame: &Entity<Frame>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let warm_bg = tokens.surface.highlight.blend(tokens.surface.sheet.opacity(0.62));
 	let head = Words::new(data.gap.title.clone(), Role::Section, tokens.text.one).named(page, "gap-title").wraps();
 	let line = Words::new(data.gap.line.clone(), Role::Ui, tokens.text.two).named(page, "gap-line").wraps();
 	let error = data.error.clone().map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named(page, "gap-error").wraps());
@@ -146,7 +144,7 @@ pub(crate) fn teacher_question_card(page: &'static str, data: &RightGapData, fra
 			data.space_name.clone(),
 			data.space_color,
 		);
-		let mut k = Key::new(ctl(page, "gap-primary"), KeyKind::OnRaised)
+		let mut k = Key::new(ctl(page, "gap-primary"), KeyKind::Tile)
 			.small()
 			.px(px(12.))
 			.disabled(data.busy)
@@ -163,7 +161,7 @@ pub(crate) fn teacher_question_card(page: &'static str, data: &RightGapData, fra
 			data.space_name.clone(),
 		);
 		let label = format!("Ask {}", data.teacher);
-		let mut k = Key::new(ctl(page, "gap-primary"), KeyKind::OnRaised)
+		let mut k = Key::new(ctl(page, "gap-primary"), KeyKind::Tile)
 			.small()
 			.px(px(12.))
 			.disabled(data.busy)
@@ -180,7 +178,7 @@ pub(crate) fn teacher_question_card(page: &'static str, data: &RightGapData, fra
 			SharedString::from(data.gap.space_id.clone()),
 			SharedString::from(data.gap.key.clone()),
 		);
-		let mut k = Key::new(ctl(page, "gap-wave"), KeyKind::OnRaised)
+		let mut k = Key::new(ctl(page, "gap-wave"), KeyKind::Tile)
 			.small()
 			.px(px(12.))
 			.disabled(data.busy)
@@ -196,8 +194,8 @@ pub(crate) fn teacher_question_card(page: &'static str, data: &RightGapData, fra
 		.w_full()
 		.p(px(16.))
 		.gap(px(8.))
-		.rounded(tokens.radius.raised)
-		.bg(warm_bg)
+		.relative()
+		.child(glass::backdrop(tokens.glass.well))
 		.child(head)
 		.child(line)
 		.children(error)
@@ -234,7 +232,7 @@ fn featured_deadline_well(
 			.items_center()
 			.gap(px(3.))
 			.children(dl.statuses.iter().take(6).map(|status| {
-				div().size(px(8.)).flex_none().rounded(px(2.)).bg(status_color(*status, cx))
+				div().size(px(8.)).flex_none().rounded(tokens.radius.square).bg(status_color(*status, cx))
 			}))
 	});
 	let ready = dl.ready_label.as_ref().map(|r| Words::new(r.clone(), Role::Ui, tokens.text.two).named(page, "feat-dl-ready"));
@@ -247,8 +245,7 @@ fn featured_deadline_well(
 		.children(squares)
 		.children(ready);
 
-	let details = Key::new(ctl(page, "featured-deadline"), KeyKind::Flat)
-		.on_well()
+	let details = Key::new(ctl(page, "featured-deadline"), KeyKind::Row)
 		.flex_1()
 		.min_w(px(140.))
 		.flex_col()
@@ -261,7 +258,7 @@ fn featured_deadline_well(
 		.on_click(go_to(frame, Place::Deadline(dl.id.clone()), window));
 
 	let (study_frame, study_sp, study_dl, study_hw) = (frame.clone(), dl.space_id.clone(), dl.id.clone(), dl.homework);
-	let study_btn = Key::new(ctl(page, "featured-study"), KeyKind::OnRaised)
+	let study_btn = Key::new(ctl(page, "featured-study"), KeyKind::Tile)
 		.small()
 		.px(px(12.))
 		.child(Words::new("Study", Role::Key, tokens.text.one).named(page, "featured-study"))
@@ -295,15 +292,14 @@ fn later_deadline_row(
 			.flex_none()
 			.h(px(22.))
 			.px(px(8.))
-			.rounded(px(4.))
+			.rounded(tokens.radius.mark_key)
 			.bg(tokens.status.wrong_wash)
 			.flex()
 			.items_center()
 			.child(Words::new("late", Role::Small, tokens.status.wrong).named(page, &format!("dl-late-{}", dl.id)))
 	});
 
-	Key::new(ctl(page, &format!("deadline-{}", dl.id)), KeyKind::Flat)
-		.row_accent(spot)
+	Key::new(ctl(page, &format!("deadline-{}", dl.id)), KeyKind::Row)
 		.w_full()
 		.min_w_0()
 		.min_h(px(34.))
@@ -335,14 +331,13 @@ fn later_deadline_row(
 fn made_section(
 	page: &'static str,
 	(items, selected_sheet_id, actions): (&[MadeItem], Option<&str>, Vec<MadeFooterAction>),
-	spot: Hsla,
 	frame: &Entity<Frame>,
 	window: &mut Window,
 	cx: &App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let has_items = !items.is_empty();
-	let item_rows: Vec<AnyElement> = items.iter().map(|item| made_row(page, item, selected_sheet_id, spot, frame, window, cx)).collect();
+	let item_rows: Vec<AnyElement> = items.iter().map(|item| made_row(page, item, selected_sheet_id, frame, window, cx)).collect();
 	let action_plates: Vec<AnyElement> = actions.into_iter().map(|action| made_footer_plate(page, action, cx)).collect();
 	let items_group = has_items.then(|| v_flex().w_full().gap(px(2.)).children(item_rows));
 	let actions_group = (!action_plates.is_empty()).then(|| {
@@ -354,7 +349,7 @@ fn made_section(
 			.gap(px(8.))
 			.children(action_plates)
 	});
-	sheet(None, cx)
+	sheet(cx)
 		.id(reg(&format!("{page}:made")))
 		.w_full()
 		.p(px(16.))
@@ -371,7 +366,7 @@ fn made_section(
 fn made_footer_plate(page: &'static str, action: MadeFooterAction, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let on_click = action.on_click;
-	Key::new(ctl(page, action.thing), KeyKind::OnRaised)
+	Key::new(ctl(page, action.thing), KeyKind::Tile)
 		.selected(action.selected)
 		.small()
 		.px(px(10.))
@@ -386,7 +381,6 @@ pub(crate) fn made_row(
 	page: &'static str,
 	item: &MadeItem,
 	selected_sheet_id: Option<&str>,
-	spot: Hsla,
 	frame: &Entity<Frame>,
 	window: &mut Window,
 	cx: &App,
@@ -398,9 +392,8 @@ pub(crate) fn made_row(
 		MadeKind::Note { .. } => IconName::Pencil,
 	};
 	let selected = matches!(&item.kind, MadeKind::CheatSheet { deadline_id, .. } if selected_sheet_id == Some(deadline_id.as_ref()));
-	let mut key = Key::new(ctl(page, &format!("made-{}", item.id)), KeyKind::Flat)
+	let mut key = Key::new(ctl(page, &format!("made-{}", item.id)), KeyKind::Row)
 		.selected(selected)
-		.row_accent(spot)
 		.w_full()
 		.min_w_0()
 		.min_h(px(34.))

@@ -8,11 +8,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Pixels, TestSupportExt as _, Window, div, px};
 
 use crate::kit::dialog::Open;
+use crate::kit::glass;
+use crate::look::glass::Glass;
 use crate::kit::keymap::Dismiss;
-use crate::kit::keys::{Key, KeyKind};
-use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
+use crate::kit::keys;
 use crate::kit::words::{Role, Words};
-use crate::kit::{ctl, reg_fills};
+use crate::kit::reg_fills;
 use crate::look::ActiveLook as _;
 
 const PAD: f32 = 16.;
@@ -35,20 +36,14 @@ pub(crate) fn focus_over(
 	cx: &mut App,
 ) -> AnyElement {
 	let shown = open.shown(window, cx);
-	let (fill, ink, muted, small_key) = {
+	let (cover, ink, key_h) = {
 		let tokens = &cx.look().tokens;
-		(tokens.surface.page, tokens.text.one, tokens.text.two, tokens.size.small_key)
+		(Glass { radius: px(0.), shadow: false, ..tokens.glass.panel }, tokens.text.one, tokens.size.key)
 	};
 	let close = Rc::new(close);
 	let on_key = close.clone();
-	let close_key = Key::new(ctl(shows.name, "close"), KeyKind::Plain)
-		.h(small_key)
-		.px(px(12.))
-		.gap(px(6.))
-		.child(PixelIcon::new(PixelGlyph::Close).color(muted))
-		.child(Words::new("Close", Role::Key, ink))
-		.on_click(move |_, window, cx| on_key(window, cx));
-	let height = (room_h - px(PAD * 2. + HEAD_GAP) - small_key).max(px(120.));
+	let close_key = keys::close(shows.name, "close", cx).on_click(move |_, window, cx| on_key(window, cx));
+	let height = (room_h - px(PAD * 2. + HEAD_GAP) - key_h).max(px(120.));
 	div()
 		.id(reg_fills(&format!("focus:{}", shows.name), "covers the lesson while a picture is enlarged"))
 		.absolute()
@@ -57,11 +52,11 @@ pub(crate) fn focus_over(
 		.flex_col()
 		.p(px(PAD))
 		.gap(px(HEAD_GAP))
-		.bg(fill)
 		.opacity(shown)
 		.occlude()
 		.track_focus(&open.keys())
 		.on_action(move |_: &Dismiss, window, cx| close(window, cx))
+		.child(glass::over_words(cover))
 		.child(h_flex().w_full().items_center().gap(px(8.)).child(div().flex_1().min_w_0().child(Words::new(shows.title, Role::Ui, ink).named(shows.name, "title"))).child(close_key))
 		.child(body(height, window, cx))
 		.test_support()

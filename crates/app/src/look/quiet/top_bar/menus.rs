@@ -43,7 +43,7 @@ pub(super) fn space_more_control(
 	frame: &Entity<Frame>,
 	space: &Space,
 	menu_id: &str,
-	(visible, lit, has_marker, ink, fill, more_op): (bool, bool, bool, Hsla, Hsla, f32),
+	(visible, lit, has_marker, ink, more_op): (bool, bool, bool, Hsla, f32),
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -120,7 +120,7 @@ pub(super) fn space_more_control(
 		.tip("Space options")
 		.child(div().opacity(icon_op).child(PixelIcon::new(PixelGlyph::More).rotate(90).color(ink)));
 	if lit {
-		trigger = trigger.on_lit(ink, fill).selected(open);
+		trigger = trigger.selected(open);
 	} else if open {
 		trigger = trigger.selected(true);
 	}

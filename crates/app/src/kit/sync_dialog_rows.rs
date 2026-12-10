@@ -127,7 +127,7 @@ fn linked_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, window: 
 							.child(square(color_index, cx))
 							.child(Words::new(space.space_name.clone(), Role::Section, bar.ink).named(PAGE, &format!("name-{}", space.space_id)).cut()),
 					)
-					.child(Words::new(format!("{source_label}, up to date"), Role::Ui, bar.muted).named(PAGE, &format!("mode-{}", space.space_id)).italic()),
+					.child(Words::new(format!("{source_label}, up to date"), Role::Ui, bar.muted).named(PAGE, &format!("mode-{}", space.space_id))),
 			)
 			.into_any_element();
 	}
@@ -154,7 +154,7 @@ fn linked_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, window: 
 	let head_row = h_flex().w_full().items_center().justify_between().gap(px(10.)).child(head_left).children(count_el);
 	// Align subtitle directly with the space name text (18 px after square, or 48 px after checkbox + square).
 	let sub_pl = if space.items.is_empty() { px(18.) } else { px(48.) };
-	let sub_row = div().pl(sub_pl).child(Words::new(mode_text, Role::Ui, mode_color).named(PAGE, &format!("mode-{}", space.space_id)).italic().wraps());
+	let sub_row = div().pl(sub_pl).child(Words::new(mode_text, Role::Ui, mode_color).named(PAGE, &format!("mode-{}", space.space_id)).wraps());
 	let has_size_col = space.items.iter().any(|i| i.kind == SyncItemKind::WaitingApproval && !i.size_label.is_empty());
 	let file_rows: Vec<AnyElement> = space.items.iter().map(|item| file_row(&space.space_id, item, has_size_col, view, window, cx)).collect();
 	let files_list = (!file_rows.is_empty()).then(|| v_flex().mx(px(-8.)).pt(px(4.)).gap(px(2.)).children(file_rows));
@@ -245,7 +245,7 @@ fn manual_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, window: 
 	let sub_color = window.with_element_namespace(ElementId::Name(format!("sync-sub:{}", space.space_id).into()), |window| {
 		motion::to("tone", mode_color, tone_mv, Travel::Tone, window, cx)
 	});
-	let sub_row = div().pl(sub_pl).child(Words::new(mode_text, Role::Ui, sub_color).named(PAGE, &format!("mode-{}", space.space_id)).italic().wraps());
+	let sub_row = div().pl(sub_pl).child(Words::new(mode_text, Role::Ui, sub_color).named(PAGE, &format!("mode-{}", space.space_id)).wraps());
 	let has_size_col = space.items.iter().any(|i| i.kind == SyncItemKind::WaitingApproval && !i.size_label.is_empty());
 	let file_rows: Vec<AnyElement> = space.items.iter().map(|item| file_row(&space.space_id, item, has_size_col, view, window, cx)).collect();
 	let files_list = (!file_rows.is_empty()).then(|| v_flex().mx(px(-8.)).pt(px(4.)).gap(px(2.)).children(file_rows));
@@ -298,7 +298,7 @@ fn no_files_space_row(space: &SpaceSyncStatus, view: &SyncDialogView<'_>, cx: &A
 		.flex_none()
 		.items_center()
 		.gap(px(10.))
-		.child(Words::new("No files", Role::Ui, bar.muted).named(PAGE, &format!("mode-{}", space.space_id)).italic())
+		.child(Words::new("No files", Role::Ui, bar.muted).named(PAGE, &format!("mode-{}", space.space_id)))
 		.child(add_btn);
 
 	let card = space_card_shell(cx).min_h(px(50.)).justify_center().px(px(16.)).py(px(10.)).child(
@@ -384,7 +384,7 @@ fn file_row(space_id: &str, item: &SyncFileItem, has_size_col: bool, view: &Sync
 				.flex_none()
 				.items_center()
 				.gap(px(12.))
-				.child(Words::new(tag_text, Role::Ui, tag_color).named(PAGE, &format!("tag-{}", item.file_id)).italic())
+				.child(Words::new(tag_text, Role::Ui, tag_color).named(PAGE, &format!("tag-{}", item.file_id)))
 				.children(size_el),
 		);
 	if !disabled {

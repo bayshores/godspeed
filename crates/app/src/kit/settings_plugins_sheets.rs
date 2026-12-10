@@ -18,7 +18,7 @@ use crate::records::settings_plugins::{InstalledPluginRecord, ListedPluginRecord
 pub(super) fn draw_empty_sheet(page: &Entity<SettingsPluginsPage>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let add_page = page.clone();
-	sheet(None, cx)
+	sheet(cx)
 		.id(reg("settings-plugins:empty"))
 		.flex()
 		.flex_col()
@@ -97,7 +97,7 @@ pub(super) fn draw_broken_sheet(
 		h_flex().w_full().justify_end().gap(px(8.)).child(show_btn).child(rm_btn).into_any_element()
 	};
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "broken-action-error").wraps());
-	sheet(None, cx)
+	sheet(cx)
 		.id(reg("settings-plugins:broken"))
 		.flex()
 		.flex_col()
@@ -176,7 +176,7 @@ pub(super) fn draw_add_sheet(
 	}
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "add-error").wraps());
 
-	sheet(None, cx)
+	sheet(cx)
 		.id(reg("settings-plugins:add"))
 		.flex()
 		.flex_col()

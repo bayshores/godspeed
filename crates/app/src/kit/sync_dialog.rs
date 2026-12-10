@@ -8,7 +8,7 @@ use gpui_kit::{AnyElement, App, Entity, ScrollHandle, SharedString, TestSupportE
 use gs_core::spaces::sync_overview::{SpaceSyncMode, SpaceSyncStatus, SyncItemKind};
 
 use super::dialog::{self, Open};
-use super::keys::Key;
+use super::keys::{self, Key};
 use super::reg;
 use super::scroll_edges::{SCROLL_GUTTER, with_edge_fades};
 use super::sync_dialog_rows::space_row;
@@ -46,6 +46,7 @@ pub(crate) fn sync_dialog(
 			title: "Sync files".into(),
 			width: dialog::width(px(DIALOG_W), window, cx),
 			body,
+			has_cancel: false,
 		},
 		!view.busy,
 		close,
@@ -54,10 +55,10 @@ pub(crate) fn sync_dialog(
 	)
 }
 
-/// Compact `30 px` plate key for row-level and header actions inside the dialog, leaving the
-/// `40 px` `dialog::plain_key` / `dialog::main_key` keys exclusively for the dialog footer.
+/// Compact `30 px` plain key for row-level and header actions inside the dialog, leaving the
+/// `40 px` keys for the dialog footer.
 pub(super) fn small_plate_key(thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
-	dialog::plain_key(PAGE, thing, words, cx).small().px(px(12.))
+	keys::plain(PAGE, thing, words, cx).small().px(px(12.))
 }
 
 fn dialog_body(view: &SyncDialogView<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -69,7 +70,7 @@ fn dialog_body(view: &SyncDialogView<'_>, window: &mut Window, cx: &mut App) -> 
 	let total_items: usize = view.overview.iter().map(SpaceSyncStatus::attention_count).sum();
 	let spaces_needing: usize = view.overview.iter().filter(|s| s.attention_count() > 0).count();
 	let summary_el = if total_items == 0 {
-		Words::new("All spaces are up to date", Role::Ui, bar.muted).named(PAGE, "summary").italic()
+		Words::new("All spaces are up to date", Role::Ui, bar.muted).named(PAGE, "summary")
 	} else {
 		let item_word = if total_items == 1 { "item" } else { "items" };
 		let space_word = if spaces_needing == 1 { "space" } else { "spaces" };
@@ -97,7 +98,7 @@ fn dialog_body(view: &SyncDialogView<'_>, window: &mut Window, cx: &mut App) -> 
 		.children(scan_btn);
 
 	let rows: Vec<AnyElement> = if view.overview.is_empty() {
-		vec![Words::new("No open spaces yet.", Role::Ui, bar.muted).named(PAGE, "empty").italic().into_any_element()]
+		vec![Words::new("No open spaces yet.", Role::Ui, bar.muted).named(PAGE, "empty").into_any_element()]
 	} else {
 		view.overview.iter().map(|space| space_row(space, view, window, cx)).collect()
 	};
@@ -162,7 +163,7 @@ fn dialog_footer(
 
 	let keep_btn = (selected_waiting > 0).then(|| {
 		let frame = view.frame.clone();
-		let mut key = dialog::plain_key(PAGE, "keep-searchable", "Keep searchable", cx).disabled(disabled);
+		let mut key = keys::plain(PAGE, "keep-searchable", "Keep searchable", cx).disabled(disabled);
 		if !disabled {
 			key = key.on_click(move |_, window, cx| frame.update(cx, |f, cx| f.sync_apply_selected(true, window, cx)));
 		}
@@ -180,7 +181,7 @@ fn dialog_footer(
 	};
 
 	let frame = view.frame.clone();
-	let mut sync_btn = dialog::main_key(PAGE, "sync-selected", sync_label, cx).disabled(disabled);
+	let mut sync_btn = keys::main(PAGE, "sync-selected", sync_label, cx).disabled(disabled);
 	if !disabled {
 		sync_btn = sync_btn.on_click(move |_, window, cx| frame.update(cx, |f, cx| f.sync_apply_selected(false, window, cx)));
 	}
@@ -192,7 +193,7 @@ fn dialog_footer(
 		.items_center()
 		.justify_between()
 		.gap(px(12.))
-		.child(Words::new(note, Role::Ui, bar.muted).named(PAGE, "foot-note").italic())
+		.child(Words::new(note, Role::Ui, bar.muted).named(PAGE, "foot-note"))
 		.child(h_flex().flex_none().ml_auto().items_center().gap(px(8.)).children(keep_btn).child(sync_btn))
 		.into_any_element()
 }

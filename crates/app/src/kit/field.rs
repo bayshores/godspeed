@@ -1,7 +1,6 @@
 //! One-line text field with an optional error line, plus the shared `.lh-well` field box used by
-//! text, date, and time fields. A field is a borderless 2 px notched well at rest; while focused
-//! it wears a 2 px inset ring transitioning over 110 ms, keeping identical layout metrics with zero
-//! 1 px jump.
+//! text, date, and time fields. A field is a dark glass well at rest; as it takes the keyboard it
+//! darkens and its rim comes up, keeping its size.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -14,10 +13,11 @@ use gpui_kit::{AnyElement, App, Bounds, ElementId, Entity, Focusable as _, Hsla,
 
 use super::ctl;
 use super::error_line::{bar_field_error, field_error};
-use super::pixel;
-use super::popup;
+use super::{glass, pixel, popup};
 use super::words::Role;
 use crate::look::ActiveLook as _;
+use crate::look::glass::{Glass, Rim};
+use crate::look::tint::mix;
 use crate::motion::{self, Travel};
 
 /// Chrome configuration for Quiet's shared field well.
@@ -47,7 +47,7 @@ fn bar_error_pill(
 ) -> Option<AnyElement> {
 	let (wrong_ink, popup_fill, bar_h) = {
 		let t = &cx.look().tokens;
-		(t.floating_popup_wrong(), t.floating_popup_fill(), t.size.bar_h)
+		(t.status.wrong, t.menu.fill, t.size.bar_h)
 	};
 	let (err_el, offset, opacity) = bar_field_error(spec.page, spec.thing, spec.error.clone(), wrong_ink, window, cx)?;
 	let pill_w = window
@@ -76,7 +76,7 @@ fn bar_error_pill(
 		.py(px(6.))
 		.top(offset)
 		.opacity(opacity)
-		.child(pixel::floating_popup_backdrop(popup_fill))
+		.child(pixel::popup_backdrop(popup_fill, cx))
 		.child(err_el)
 		.on_prepaint(move |painted, window, _| {
 			let next = Some(painted.size.width);
@@ -90,16 +90,18 @@ fn bar_error_pill(
 
 fn well_with(spec: WellSpec<'_>, rest_fill: gpui_kit::Hsla, fixed: bool, inner: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
 	let id = ctl(spec.page, spec.thing);
-	let (move_focus, ring, height, side, error_color, error_gap) = {
+	let (move_focus, focus, radius, height, side, error_color, error_gap) = {
 		let look = cx.look();
 		let f = &look.tokens.field;
 		let height = if fixed { bar_field_height(look.tokens.size.bar_h) } else { f.height };
-		(look.moves.focus, f.focus_border, height, f.side, f.error, f.error_gap)
+		(look.moves.focus, look.tokens.glass.well_focus, f.radius, height, f.side, f.error, f.error_gap)
 	};
 	let ring_alpha = window.with_element_namespace(id.clone(), |window| {
 		motion::to("ring", if spec.focused { 1. } else { 0. }, move_focus, Travel::Tone, window, cx).clamp(0., 1.)
 	});
-	let inset_border = (ring_alpha > 0.01).then_some(ring.opacity(ring_alpha));
+	// The well darkens and its rim comes up as it takes the keyboard.
+	let rim = focus.rim.filter(|_| ring_alpha > 0.01).map(|rim| Rim { top: rim.top.opacity(ring_alpha), bottom: rim.bottom.opacity(ring_alpha) });
+	let shown = Glass { fill: mix(rest_fill, focus.fill, ring_alpha), rim, radius, ..focus };
 	let box_el = div()
 		.id(id)
 		.relative()
@@ -108,7 +110,7 @@ fn well_with(spec: WellSpec<'_>, rest_fill: gpui_kit::Hsla, fixed: bool, inner: 
 		.px(side)
 		.flex()
 		.items_center()
-		.child(pixel::notched_backdrop(rest_fill, inset_border))
+		.child(glass::backdrop(shown))
 		.child(inner)
 		.test_support();
 	if fixed {

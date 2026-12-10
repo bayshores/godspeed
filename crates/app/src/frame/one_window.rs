@@ -239,19 +239,10 @@ impl Frame {
 			.and_then(|r| r.ready())
 			.map(|p| p.space_files.clone())
 			.unwrap_or_default();
-		let space_color = self
-			.feed
-			.read(cx)
-			.data()
-			.spaces
-			.ready()
-			.and_then(|spaces| spaces.iter().find(|s| s.id == space_id))
-			.map(|s| s.color_index);
 		let feed = self.feed.clone();
 		let init = DeadlineDialogInit {
 			app: self.app.clone(),
 			space_id,
-			space_color,
 			saved: None,
 			seed,
 			files,

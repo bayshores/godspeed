@@ -12,6 +12,7 @@ use merman::{OperationControl, RenderOutput, RenderRequest, Renderer, SvgRequest
 use resvg::{tiny_skia, usvg};
 
 use crate::kit::lesson::figure_image::free;
+use crate::look::tint;
 use crate::look::tokens::Tokens;
 
 /// Maximum cached rasterized diagrams kept in memory.
@@ -36,20 +37,26 @@ pub(crate) struct DiagramPalette {
 	pub(crate) is_dark: bool,
 }
 
+/// The lightness of a diagram's page: the panel as seen over the fog, without a tint.
+const DIAGRAM_PAGE_L: f32 = 0.2;
+
 impl DiagramPalette {
+	/// A diagram is a picture drawn once, so its colors are the glass's as seen on one gray page
+	/// that no tint changes: a space change would otherwise draw it again on every frame of the glide.
 	pub(crate) fn from_tokens(tokens: &Tokens) -> Self {
-		let page_rgba = Rgba::from(tokens.surface.well);
-		let luma = 0.2126 * page_rgba.r + 0.7152 * page_rgba.g + 0.0722 * page_rgba.b;
+		let page = gpui_kit::hsla(0., 0., DIAGRAM_PAGE_L, 1.);
+		let seen = |fill: Hsla| to_rgb(tint::seen(fill, page));
+		let white = |alpha: f32| gpui_kit::white().opacity(alpha);
 		Self {
-			page: to_rgb(tokens.surface.well),
-			raised: to_rgb(tokens.surface.page),
-			hover: to_rgb(tokens.surface.hover),
-			track: to_rgb(tokens.surface.border),
-			text_one: to_rgb(tokens.text.one),
-			text_two: to_rgb(tokens.text.two),
-			text_three: to_rgb(tokens.text.three),
+			page: to_rgb(page),
+			raised: seen(tokens.glass.card.fill),
+			hover: seen(tokens.surface.hover),
+			track: seen(tokens.surface.border),
+			text_one: seen(white(0.9)),
+			text_two: seen(white(0.7)),
+			text_three: seen(white(0.7)),
 			accent: to_rgb(tokens.spaces[0].spot),
-			is_dark: luma < 0.5,
+			is_dark: true,
 		}
 	}
 	fn page_hex(self) -> String {

@@ -8,7 +8,6 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, TestSupportExt as _, div, px};
 
-use super::dialog;
 use super::keys::{self, Key, KeyKind};
 use super::marks::check_box;
 use super::pixel;
@@ -57,7 +56,7 @@ pub(crate) fn overdue_notice(model: OverdueModel, max_w: Pixels, cx: &App) -> Op
 			.collect();
 		v_flex().id(reg("overdue-notice-list")).w_full().gap(px(4.)).children(rows).test_support()
 	});
-	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, tokens.floating_popup_wrong()).named("overdue-notice", "error").wraps());
+	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named("overdue-notice", "error").wraps());
 	let actions = overdue_actions(&model, first, multi, &active_ticked, &unticked, cx);
 	let width = max_w.min(px(312.));
 	let card = v_flex()
@@ -69,7 +68,7 @@ pub(crate) fn overdue_notice(model: OverdueModel, max_w: Pixels, cx: &App) -> Op
 			.py(px(14.))
 			.gap(px(8.))
 			.occlude()
-			.child(pixel::floating_popup_backdrop(tokens.floating_popup_fill()))
+			.child(pixel::popup_backdrop(tokens.menu.fill, cx))
 			.child(head)
 			.children(list)
 			.children(error)
@@ -88,12 +87,8 @@ fn overdue_actions(
 ) -> AnyElement {
 	let can_done = !model.busy && (!multi || !active_ticked.is_empty());
 	let can_not_yet = !model.busy && (!multi || active_ticked.len() < model.deadlines.len());
-	let shared_color = model.deadlines.iter().all(|(d, _)| d.space_id == first.0.space_id).then_some(first.1);
 	let done_key = {
-		let mut key = match shared_color {
-			Some(color_idx) => keys::space_main("overdue-notice", "done", "Mark done", color_idx, cx),
-			None => dialog::main_key("overdue-notice", "done", "Mark done", cx),
-		};
+		let mut key = keys::main("overdue-notice", "done", "Mark done", cx);
 		if can_done {
 			let frame = model.frame.clone();
 			let ids: Vec<SharedString> = if multi { active_ticked.iter().map(|(_, id)| id.clone()).collect() } else { vec![first.0.id.clone()] };
@@ -109,7 +104,7 @@ fn overdue_actions(
 		key
 	};
 	let not_yet_key = {
-		let mut key = dialog::plain_key("overdue-notice", "not-yet", "Not yet", cx);
+		let mut key = keys::plain("overdue-notice", "not-yet", "Not yet", cx);
 		if can_not_yet {
 			let frame = model.frame.clone();
 			let targets = if multi { unticked.to_vec() } else { vec![(first.0.space_id.clone(), first.0.id.clone())] };
@@ -125,13 +120,12 @@ fn overdue_actions(
 fn check_row(frame: &Entity<Frame>, deadline: &Deadline, color_index: usize, checked: bool, busy: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	// Translucent bar ink keeps the unchecked box visible over both rest and hovered popup rows.
-	let (main_ink, quiet_ink, unchecked_bg, check_fg) = (tokens.bar.ink, tokens.floating_popup_muted(), tokens.bar.ink.opacity(0.22), tokens.text.on_space);
+	let (main_ink, quiet_ink, unchecked_bg, check_fg) = (tokens.bar.ink, tokens.text.two, tokens.bar.ink.opacity(0.22), tokens.text.on_space);
 	let check_box = check_box(checked, (tokens.spaces[color_index].fill, unchecked_bg, check_fg), cx);
 	let thing = format!("check-{}", deadline.id);
 	let name_words = Words::new(deadline.name.clone(), Role::Body, main_ink).named("overdue-notice", &format!("name-{}", deadline.id)).cut();
 	let space_words = Words::new(deadline.space_name.clone(), Role::Ui, quiet_ink).named("overdue-notice", &format!("space-{}", deadline.id)).cut();
 	let mut row = Key::new(ctl("overdue-notice", &thing), KeyKind::Bar)
-		.on_floating_popup()
 		.w_full()
 		.min_w_0()
 		.px(px(8.))

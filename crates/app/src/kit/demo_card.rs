@@ -25,7 +25,6 @@ struct DemoCardState {
 	is_open: bool,
 	error: Option<SharedString>,
 	can_send: bool,
-	space_color: Option<usize>,
 }
 
 /// Callbacks for a ready `DemoCard`.
@@ -51,11 +50,10 @@ pub(crate) fn demo_block(model: &LessonModel, demo: &DemoArtifact, at: usize, ca
 	let stem = if demo.title.chars().any(char::is_alphanumeric) { slugify(&demo.title) } else { "demo".to_owned() };
 	let (file, html_bytes) = (format!("{stem}.html"), demo.html.as_bytes().to_vec());
 	let (did, title, html) = (demo.id.clone(), demo.title.clone(), demo.html.clone());
-	let space_color = model.space.as_ref().map(|s| s.color_index);
 	draw_demo_card(
 		demo,
 		at,
-		&DemoCardState { is_open, error, can_send, space_color },
+		&DemoCardState { is_open, error, can_send },
 		DemoCardActions {
 			on_open: Box::new(move |cx| {
 				if let Some(b) = &bar_open {
@@ -81,10 +79,10 @@ pub(crate) fn demo_block(model: &LessonModel, demo: &DemoArtifact, at: usize, ca
 	)
 }
 
-fn failed_demo_card(demo: &DemoArtifact, at: usize, space_color: Option<usize>, cx: &App) -> AnyElement {
+fn failed_demo_card(demo: &DemoArtifact, at: usize, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let note = demo.notes.clone().unwrap_or_else(|| SharedString::from("The demo could not be built."));
-	sheet(space_color, cx)
+	sheet(cx)
 		.id(reg(&format!("lesson:demo-{at}")))
 		.w_full()
 		.flex()
@@ -142,12 +140,12 @@ fn error_banner(title: &str, msg: &SharedString, at: usize, can_send: bool, on_s
 /// Renders one inline sheet `DemoCard` in the lesson column.
 fn draw_demo_card(demo: &DemoArtifact, at: usize, state: &DemoCardState, actions: DemoCardActions, cx: &App) -> AnyElement {
 	if demo.failed {
-		return failed_demo_card(demo, at, state.space_color, cx);
+		return failed_demo_card(demo, at, cx);
 	}
 	let tokens = &cx.look().tokens;
 	let on_open = actions.on_open;
 	let open_label = if state.is_open { "Focus window" } else { "Open demo" };
-	let open_btn = Key::new(ctl("lesson", &format!("demo-open-{at}")), KeyKind::OnRaised)
+	let open_btn = Key::new(ctl("lesson", &format!("demo-open-{at}")), KeyKind::Tile)
 		.h(tokens.size.small_key)
 		.px(px(12.))
 		.child(Words::new(open_label, Role::Key, tokens.text.one).named("lesson", &format!("demo-open-lbl-{at}")))
@@ -187,7 +185,7 @@ fn draw_demo_card(demo: &DemoArtifact, at: usize, state: &DemoCardState, actions
 	});
 	let err_el = state.error.as_ref().map(|msg| error_banner(&demo.title, msg, at, state.can_send, actions.on_send_error, cx));
 
-	sheet(state.space_color, cx)
+	sheet(cx)
 		.id(reg(&format!("lesson:demo-{at}")))
 		.w_full()
 		.flex()

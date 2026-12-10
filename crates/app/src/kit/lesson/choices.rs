@@ -14,6 +14,7 @@ use super::choice_keys::how_sure;
 use super::{code_question, review};
 use crate::derive::lesson::{Verdict, answer_was, letter};
 use crate::kit::focus;
+use crate::kit::glass;
 use crate::kit::pencil::print_reveal;
 use crate::kit::pixel;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
@@ -34,10 +35,8 @@ const WORD_BESIDE: f32 = 300.;
 /// Base delay (`110ms`) + per-row stagger (`45ms`) for choices rising into view (`globals.css:2154`).
 pub(crate) const CHOICE_BASE_DELAY_MS: u64 = 110;
 pub(crate) const CHOICE_STAGGER_MS: u64 = 45;
-/// Hover rise distance in points (matched by the stationary 3 px bottom hover-bridge skirt).
-pub(crate) const CHOICE_HOVER_RISE: f32 = 3.;
 
-/// Pointer state kept per interactive choice plate for `-3px` lift and `+1px` press.
+/// Pointer state kept per interactive choice plate for its hover tone and press.
 #[derive(Clone, Copy, Default)]
 struct PlatePointer {
 	over: bool,
@@ -50,16 +49,6 @@ enum Mark {
 	None,
 	Right,
 	Wrong,
-}
-
-/// Computes `(top_pad, bottom_pad)` for a choice plate inside its stationary hover-bridge wrapper:
-/// resting at `(3, 0)`, rising to `(0, 3)` on hover (leaving a 3 px hit-tested skirt underneath),
-/// and sinking `+1px` on press (`globals.css:2206-2221`).
-pub(crate) fn choice_plate_pads(lift: f32, press: f32) -> (f32, f32) {
-	let rise = CHOICE_HOVER_RISE;
-	let top = (rise * (1. - lift) + press).max(0.);
-	let bottom = (rise * lift - press).max(0.);
-	(top, bottom)
 }
 
 /// Computes the stagger delay in ms for choice row `index` (`110ms + 45ms * index`).
@@ -164,17 +153,14 @@ fn row(
 	let thing = format!("choice-{at}");
 	let moves = cx.look().moves.lesson;
 	let tokens = &cx.look().tokens;
-	let on_ink = open && picked;
 	let shown = judged.map_or(1., |j| j.at(moves.verdict, Duration::ZERO, Travel::Tone, window, cx));
-	let mark_ink = if on_ink { tokens.surface.page } else { tokens.text.two };
-	let text_ink = if on_ink {
-		tokens.surface.page
-	} else if !open && !picked && mark == Mark::None {
+	let mark_ink = if open && picked { tokens.text.one } else { tokens.text.two };
+	let text_ink = if !open && !picked && mark == Mark::None {
 		tokens.text.two
 	} else {
 		tokens.text.one
 	};
-	let desc_ink = if on_ink { tokens.surface.page.opacity(0.78) } else { tokens.text.two };
+	let desc_ink = tokens.text.two;
 	let lead_mark: AnyElement = match mark {
 		Mark::None if multi && picked && open => PixelIcon::new(PixelGlyph::Check).color(mark_ink).into_any_element(),
 		Mark::None => Words::new(letter(at).to_string(), Role::Count, mark_ink).named("lesson", &format!("{thing}-letter")).into_any_element(),
@@ -239,19 +225,19 @@ fn open_choice_plate(
 	let id = ctl("lesson", thing);
 	let pointer = window.use_keyed_state(id.clone(), cx, |_, _| PlatePointer::default());
 	let PlatePointer { over, held } = *pointer.read(cx);
-	let (hover_mv, press_mv, well_bg, hover_bg, ink_bg, walked_ring, radius) = {
+	let (hover_mv, press_mv, well_bg, hover_bg, picked_bg, walked_ring, radius, tile_scale) = {
 		let look = cx.look();
-		(look.moves.hover, look.moves.press, look.tokens.keys.on_raised.face.rest, look.tokens.keys.on_raised.face.hover, look.tokens.text.one, look.tokens.text.three, look.tokens.radius.block)
+		(look.moves.hover, look.moves.press, look.tokens.glass.tile.fill, look.tokens.glass.tile_hover(), look.tokens.glass.lit.fill, look.tokens.text.three, look.tokens.radius.block, look.tokens.glass.push.tile_scale)
 	};
-	let (lift, press, bg) = window.with_element_namespace(id.clone(), |window| {
+	let (press, bg) = window.with_element_namespace(id.clone(), |window| {
 		let mv = if over { hover_mv.enter } else { hover_mv.leave };
-		let lift = motion::to("choice-lift", if over && !held { 1. } else { 0. }, mv, Travel::Place, window, cx).clamp(0., 1.);
 		let press = motion::pressed(held, &press_mv, window, cx).clamp(0., 1.);
-		let target_bg = if picked { ink_bg } else if over { hover_bg } else { well_bg };
+		let target_bg = if picked { picked_bg } else if over { hover_bg } else { well_bg };
 		let bg = motion::to("choice-bg", target_bg, mv, Travel::Tone, window, cx);
-		(lift, press, bg)
+		(press, bg)
 	});
-	let (pad_top, pad_bottom) = choice_plate_pads(lift, press);
+	// Under the pointer the plate changes tone only; held, it squeezes about its center like a tile.
+	let squeeze = if cx.reduce_motion() { 1. } else { 1. - (1. - tile_scale) * press };
 	let plate = h_flex()
 		.relative()
 		.w_full()
@@ -285,27 +271,24 @@ fn open_choice_plate(
 		.flex_1()
 		.flex()
 		.flex_col()
-		.pt(px(pad_top))
-		.pb(px(pad_bottom))
 		.cursor_pointer()
 		.on_hover(move |over, _, cx| if *over { enter(cx) } else { leave(cx) })
 		.on_mouse_down(MouseButton::Left, move |_, _, cx| down(cx))
 		.on_mouse_up(MouseButton::Left, move |_, _, cx| up(cx))
 		.on_mouse_up_out(MouseButton::Left, move |_, _, cx| up_out(cx))
 		.on_click(move |_, _, cx| page.update(cx, |page, cx| page.pick(at, cx)))
-		.child(plate)
+		.child(glass::scaled(plate, squeeze))
 		.test_support();
 	focus::take(outer, &id, radius, window, cx).into_any_element()
 }
 
-/// High-contrast solid verdict chip (`Right` / `Wrong`) revealed with 9-step `print_reveal`.
+/// Verdict chip (`Right` / `Wrong`) revealed with 9-step `print_reveal`.
 fn choice_verdict(thing: &str, mark: Mark, judged: Option<Moment>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let fg = tokens.on_status();
-	let (said, bg) = if mark == Mark::Right {
-		(Verdict::Right.word(), tokens.status.right)
+	let (said, fg, bg) = if mark == Mark::Right {
+		(Verdict::Right.word(), tokens.status.right, tokens.status.right_wash)
 	} else {
-		(Verdict::Wrong.word(), tokens.status.wrong)
+		(Verdict::Wrong.word(), tokens.status.wrong, tokens.status.wrong_wash)
 	};
 	let chip = div()
 		.relative()
@@ -339,10 +322,7 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn choice_plates_hover_rise_and_stagger_match_spec() {
-		assert_eq!(choice_plate_pads(0., 0.), (3., 0.), "rest leaves 3 px headroom");
-		assert_eq!(choice_plate_pads(1., 0.), (0., 3.), "hover rises -3 px keeping 3 px bottom skirt");
-		assert_eq!(choice_plate_pads(0., 1.), (4., 0.), "press sinks +1 px from rest");
+	fn choice_plates_stagger_matches_spec() {
 		assert_eq!(choice_rise_delay_ms(0), 110);
 		assert_eq!(choice_rise_delay_ms(1), 155);
 		assert_eq!(choice_rise_delay_ms(3), 245);

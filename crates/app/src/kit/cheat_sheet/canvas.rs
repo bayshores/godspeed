@@ -13,6 +13,7 @@ use gpui_kit::{AnyElement, App, Bounds, Entity, Hsla, ImageSource, MouseButton, 
 use super::PAGE;
 use crate::derive::cheat_sheet::{empty_chat_line, page_caption, paper_label, version_label};
 use crate::derive::sheet_canvas::{Artboard, Rect, bounds, dot_step, on_screen};
+use crate::kit::glass;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::lesson::figure_image::inked_image;
 use crate::kit::pan_zoom::{Through, ThroughEvents};
@@ -69,26 +70,23 @@ pub(crate) fn sheet_canvas(model: &CheatSheetModel, view: &SheetStudioView, cx: 
 				.occlude()
 				.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 				.p(px(6.))
-				.rounded(tokens.radius.row)
-				.bg(tokens.surface.sheet)
-				.border_2()
-				.border_color(tokens.surface.edge)
+				.relative()
+				.child(glass::over_words(tokens.glass.tile))
 				.child(bar)
 				.test_support(),
 		)
 	});
-	let below = below.map(|bar| div().w_full().flex_none().px(px(16.)).pt(px(10.)).pb(px(16.)).bg(tokens.surface.page).child(bar));
+	let below = below.map(|bar| div().w_full().flex_none().px(px(16.)).pt(px(10.)).pb(px(16.)).child(bar));
 	v_flex()
 		.id(reg_fills("cheat-sheet:canvas", "pdf canvas fills its studio column"))
 		.flex_1()
 		.h_full()
 		.min_w_0()
 		.min_h_0()
+		.relative()
 		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.page)
-		.border_2()
-		.border_color(tokens.surface.edge)
 		.overflow_hidden()
+		.child(glass::backdrop(tokens.glass.panel))
 		.child(area.child(dots).child(through).children(labels).children(drawn_box).children(banner).children(floating).test_support())
 		.children(below)
 		.test_support()
@@ -268,7 +266,7 @@ fn canvas_toolbar(model: &CheatSheetModel, view: &SheetStudioView, cx: &App) -> 
 		cx,
 	)
 	.child(fit);
-	let point_kind = if model.pointing { KeyKind::OnRaised } else { KeyKind::Plain };
+	let point_kind = KeyKind::Tile;
 	let point_btn = Key::new(ctl(PAGE, "point"), point_kind)
 		.h(tokens.size.bar_key)
 		.px(px(10.))
@@ -317,8 +315,8 @@ pub(crate) fn empty_canvas(model: &CheatSheetModel, view: &SheetStudioView, wide
 			.justify_between()
 			.gap(px(10.))
 			.p(px(14.))
-			.rounded(tokens.radius.block)
-			.bg(tokens.surface.page)
+			.relative()
+			.child(glass::backdrop(tokens.glass.card))
 			.child(
 				div()
 					.flex_1()
@@ -344,7 +342,7 @@ pub(crate) fn empty_canvas(model: &CheatSheetModel, view: &SheetStudioView, wide
 		v_flex().w_full().items_center().justify_center().child(column).into_any_element()
 	};
 
-	sheet(None, cx)
+	sheet(cx)
 		.id(reg_fills("cheat-sheet:empty", "empty studio centers its blank paper and prompt"))
 		.flex()
 		.flex_col()

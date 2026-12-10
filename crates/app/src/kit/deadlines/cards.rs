@@ -31,7 +31,6 @@ pub(crate) fn homework_card(
 	page: &Entity<DeadlineDetailPage>,
 	deadline: &SpaceDeadlineRecord,
 	files: &[SpaceFile],
-	color_index: usize,
 	saving: bool,
 	window: &mut Window,
 	cx: &mut App,
@@ -39,7 +38,7 @@ pub(crate) fn homework_card(
 	let p_done = page.clone();
 	let next_done = !deadline.done;
 	let tokens = &cx.look().tokens;
-	let mut done_btn = Key::new(ctl(DETAIL_PAGE, "hw-mark-done"), KeyKind::OnRaised)
+	let mut done_btn = Key::new(ctl(DETAIL_PAGE, "hw-mark-done"), KeyKind::Tile)
 		.h(tokens.size.key)
 		.px(px(14.))
 		.child(Words::new(if deadline.done { "Mark not done" } else { "Mark done" }, Role::Key, tokens.text.one).named(DETAIL_PAGE, "hw-mark-done"));
@@ -99,7 +98,7 @@ pub(crate) fn homework_card(
 	let open_btn = deadline.assignment_file_id.is_some().then(|| {
 		let p = page.clone();
 		let tokens = &cx.look().tokens;
-		Key::new(ctl(DETAIL_PAGE, "hw-open-assignment"), KeyKind::OnRaised)
+		Key::new(ctl(DETAIL_PAGE, "hw-open-assignment"), KeyKind::Tile)
 			.h(tokens.size.key)
 			.px(px(14.))
 			.child(Words::new("Open", Role::Key, tokens.text.one).named(DETAIL_PAGE, "hw-open-assignment"))
@@ -107,7 +106,7 @@ pub(crate) fn homework_card(
 	});
 
 	let tokens = &cx.look().tokens;
-	sheet(Some(color_index), cx)
+	sheet(cx)
 		.id(reg("deadline:homework"))
 		.flex()
 		.flex_col()
@@ -143,12 +142,14 @@ pub(crate) fn homework_card(
 
 fn problem_row(problem: &FileProblemRecord, is_next: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let (badge_bg, badge_fg) = if problem.done {
-		(tokens.text.one, tokens.surface.page)
+	// A done problem's check beside its number says so; its number is on the lit fill, and the next
+	// one on the highlight.
+	let badge_bg = if problem.done {
+		tokens.surface.selected
 	} else if is_next {
-		(tokens.surface.highlight, tokens.text.one)
+		tokens.surface.highlight
 	} else {
-		(tokens.surface.page, tokens.text.one)
+		tokens.surface.well
 	};
 	let title_fg = if problem.done { tokens.text.two } else { tokens.text.one };
 	let check = problem.done.then(|| PixelIcon::new(PixelGlyph::Check).size(px(10.)).color(tokens.text.one));
@@ -168,7 +169,7 @@ fn problem_row(problem: &FileProblemRecord, is_next: bool, cx: &App) -> AnyEleme
 				.items_center()
 				.justify_center()
 				.child(pixel::notched_backdrop(badge_bg, None))
-				.child(Words::new(problem.number.clone(), Role::Count, badge_fg).named(DETAIL_PAGE, &format!("hw-num-{}", problem.number))),
+				.child(Words::new(problem.number.clone(), Role::Count, tokens.text.one).named(DETAIL_PAGE, &format!("hw-num-{}", problem.number))),
 		)
 		.child(div().flex_1().min_w_0().child(Words::new(problem.title.clone(), Role::Section, title_fg).named(DETAIL_PAGE, &format!("hw-prob-{}", problem.number)).cut()))
 		.children(check)
@@ -189,7 +190,7 @@ pub(crate) fn deadline_lessons_card(frame: &Entity<Frame>, lessons: &[LessonRow]
 			});
 			let tokens = &cx.look().tokens;
 			let tag = lesson.unfinished.then(|| Words::new("In progress", Role::Ui, tokens.text.three).named(DETAIL_PAGE, &format!("lsn-st-{}", lesson.chat_id)));
-			Key::new(ctl(DETAIL_PAGE, &format!("lesson-{}", lesson.chat_id)), KeyKind::Flat)
+			Key::new(ctl(DETAIL_PAGE, &format!("lesson-{}", lesson.chat_id)), KeyKind::Row)
 				.w_full()
 				.h(px(36.))
 				.px(px(8.))
@@ -203,7 +204,7 @@ pub(crate) fn deadline_lessons_card(frame: &Entity<Frame>, lessons: &[LessonRow]
 		.collect();
 	let tokens = &cx.look().tokens;
 	Some(
-		sheet(Some(color_index), cx)
+		sheet(cx)
 			.id(reg("deadline:lessons"))
 			.flex()
 			.flex_col()

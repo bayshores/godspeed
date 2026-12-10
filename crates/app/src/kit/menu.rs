@@ -1,6 +1,5 @@
 //! Menus: the app menu, `+` menu, each space's menu, the lesson's More and open-spaces choosers.
-//! Built on `popup`: hanging top-bar menus stay bar-dark while floating menus lift with
-//! `Tokens::floating_popup_fill()` and an ambient drop shadow on dark themes. A row holds its
+//! Built on `popup`, whose glass draws the window's own background inside it. A row holds its
 //! words (12 pt sides, 40 pt tall), a space's color square before them where it names
 //! a space, and at most one thing after them. One notched highlight glides to the row under the
 //! pointer or the arrow keys; none is lit when the menu opens, apart from
@@ -164,7 +163,7 @@ fn menu_with_lazy<T: Trigger>(
 			if cursor.read(cx).open_gen != phase.open_gen {
 				cursor.update(cx, |cursor, _| *cursor = MenuCursor { lit: None, keyed: false, open_gen: phase.open_gen });
 			}
-			let host = RowHost { cursor: &cursor, control: &control, parent, stagger: hang.then_some(phase), floating: !hang };
+			let host = RowHost { cursor: &cursor, control: &control, parent, stagger: hang.then_some(phase) };
 			let rows = render_rows(&name, &host, items, window, cx);
 			let look = {
 				let m = &cx.look().tokens.menu;
@@ -182,8 +181,7 @@ fn menu_with_lazy<T: Trigger>(
 pub(crate) fn render_rows(name: &str, host: &RowHost<'_>, items: Vec<MenuItem>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let lit = host.cursor.read(cx).lit;
 	let rows: Vec<AnyElement> = items.into_iter().enumerate().map(|(index, item)| menu_row(host, index, item, window, cx)).collect();
-	let tokens = &cx.look().tokens;
-	let row_hover = if host.floating { tokens.floating_popup_hover() } else { tokens.menu.row_hover };
+	let row_hover = cx.look().tokens.menu.row_hover;
 	let list = fill::sliding_hover(name, v_flex().w_full().children(rows), lit, row_hover, window, cx);
 	div().id(ElementId::Name(format!("a11y:{name}").into())).role(A11yRole::Menu).w_full().child(list).into_any_element()
 }
@@ -204,21 +202,15 @@ pub(crate) struct RowHost<'a> {
 	pub(crate) control: &'a PopupControl,
 	pub(crate) parent: gpui_kit::EntityId,
 	pub(crate) stagger: Option<PopupPhase>,
-	pub(crate) floating: bool,
 }
 
 fn menu_row(host: &RowHost<'_>, index: usize, item: MenuItem, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (stagger, cursor, control, parent) = (host.stagger, host.cursor, host.control, host.parent);
 	let (word_color, muted, row_hover) = {
 		let tokens = &cx.look().tokens;
-		let ink = if item.danger {
-			if host.floating { tokens.floating_popup_wrong() } else { tokens.bar.wrong }
-		} else {
-			tokens.bar.ink
-		};
-		let muted = if host.floating { tokens.floating_popup_muted() } else { tokens.bar.muted };
-		let hover = if host.floating { tokens.floating_popup_hover() } else { tokens.menu.row_hover };
-		(ink, muted, hover)
+		// Red words keep the panel's 4.5 at rest and on the lit row.
+		let ink = if item.danger { tokens.panel_ink(tokens.status.wrong, tokens.menu.fill, tokens.menu.row_hover) } else { tokens.bar.ink };
+		(ink, tokens.text.two, tokens.menu.row_hover)
 	};
 	let square = item.square.map(|color_index| square(color_index, cx));
 	let picked = matches!(item.end, Some(MenuEnd::Picked));

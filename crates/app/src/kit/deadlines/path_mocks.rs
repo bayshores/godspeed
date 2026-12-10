@@ -26,6 +26,7 @@ use super::model::{
 use crate::derive::progress::right_words;
 use crate::frame::{Frame, go_to};
 use crate::kit::choice::{ChoiceOption, segmented};
+use crate::kit::glass;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::step_blocks;
 use crate::kit::meters::status_color;
@@ -159,7 +160,7 @@ fn weakest_first_rows(plan: &[Json], color_index: usize, tallies: &HashMap<Share
 							.flex_none()
 							.children((!day_cell.is_empty()).then(|| Words::new(day_cell, Role::Count, spot).named(DETAIL_PAGE, &format!("plan-day-{idx}-{t_idx}")))),
 					)
-					.child(div().size(px(8.)).flex_none().rounded(px(2.)).bg(dot_color))
+					.child(div().size(px(8.)).flex_none().rounded(tokens.radius.square).bg(dot_color))
 					.child(div().flex_1().min_w_0().child(Words::new(tname, Role::Ui, tokens.text.one).named(DETAIL_PAGE, &format!("ramp-t-{tid}")).wraps()))
 					.child(div().flex_none().child(Words::new(tally_text, Role::Ui, tokens.text.two).named(DETAIL_PAGE, &format!("ramp-r-{tid}"))))
 					.into_any_element(),
@@ -190,7 +191,7 @@ fn flat_topic_rows(topics: &[Json], tallies: &HashMap<SharedString, TopicTallyRe
 				.py(px(4.))
 				.items_center()
 				.gap(px(12.))
-				.child(div().size(px(8.)).flex_none().rounded(px(2.)).bg(dot_color))
+				.child(div().size(px(8.)).flex_none().rounded(tokens.radius.square).bg(dot_color))
 				.child(div().flex_1().min_w_0().child(Words::new(tname, Role::Ui, tokens.text.one).named(DETAIL_PAGE, &format!("ramp-t-{tid}")).wraps()))
 				.child(div().flex_none().child(Words::new(tally_text, Role::Ui, tokens.text.two).named(DETAIL_PAGE, &format!("ramp-r-{tid}"))))
 				.into_any_element()
@@ -210,7 +211,7 @@ pub(crate) fn mocks_panel(spec: &PathSpec<'_>, window: &mut Window, cx: &mut App
 	};
 	let open = open_mock(spec.mocks);
 	let box_el = (box_open && open.is_none()).then(|| {
-		mock_box_card(spec.page, spec.color_index, MockBoxState { questions, limited, minutes, busy, error: error.as_ref() }, window, cx)
+		mock_box_card(spec.page, MockBoxState { questions, limited, minutes, busy, error: error.as_ref() }, window, cx)
 	});
 	let rows: Vec<AnyElement> = spec.mocks.iter().map(|m| mock_row(spec, m, removing.as_ref() == Some(&m.id), busy, window, cx)).collect();
 	let err_el = (!box_open)
@@ -242,7 +243,7 @@ struct MockBoxState<'a> {
 	error: Option<&'a SharedString>,
 }
 
-fn mock_box_card(page: &Entity<DeadlineDetailPage>, color_index: usize, state: MockBoxState<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn mock_box_card(page: &Entity<DeadlineDetailPage>, state: MockBoxState<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let MockBoxState { questions, limited, minutes, busy, error } = state;
 	let p_mode = page.clone();
 	let time_seg = segmented(
@@ -282,14 +283,14 @@ fn mock_box_card(page: &Entity<DeadlineDetailPage>, color_index: usize, state: M
 	});
 	let tokens = &cx.look().tokens;
 	let p_write = page.clone();
-	let mut write_btn = keys::space_main(DETAIL_PAGE, "mock-write", "Write the mock", color_index, cx).px(px(20.));
+	let mut write_btn = keys::main(DETAIL_PAGE, "mock-write", "Write the mock", cx).px(px(20.));
 	if !busy {
 		write_btn = write_btn.on_click(move |_, _, cx| p_write.update(cx, DeadlineDetailPage::write_mock));
 	} else {
 		write_btn = write_btn.disabled(true);
 	}
 	let p_cancel = page.clone();
-	let cancel_btn = Key::new(ctl(DETAIL_PAGE, "mock-cancel"), KeyKind::OnRaised)
+	let cancel_btn = Key::new(ctl(DETAIL_PAGE, "mock-cancel"), KeyKind::Tile)
 		.h(tokens.size.key)
 		.px(px(14.))
 		.child(Words::new("Cancel", Role::Key, tokens.text.one).named(DETAIL_PAGE, "mock-cancel"))
@@ -301,8 +302,8 @@ fn mock_box_card(page: &Entity<DeadlineDetailPage>, color_index: usize, state: M
 		.w_full()
 		.p(px(18.))
 		.gap(px(12.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.sheet)
+		.relative()
+		.child(glass::backdrop(tokens.glass.panel))
 		.child(q_stepper)
 		.child(h_flex().w_full().flex_wrap().items_center().justify_between().gap(px(8.)).child(Words::new("Time", Role::Ui, tokens.text.two).named(DETAIL_PAGE, "mock-time-lbl")).child(time_seg))
 		.children(m_stepper)
@@ -314,11 +315,11 @@ fn mock_box_card(page: &Entity<DeadlineDetailPage>, color_index: usize, state: M
 
 fn stepper_row(label: &'static str, thing: &'static str, range: StepRange, value: i64, busy: bool, on_step: impl Fn(i64, &mut App) + Clone + 'static, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let mut less = Key::new(ctl(DETAIL_PAGE, &format!("{thing}-less")), KeyKind::OnRaised)
+	let mut less = Key::new(ctl(DETAIL_PAGE, &format!("{thing}-less")), KeyKind::Tile)
 		.h(px(30.))
 		.px(px(10.))
 		.child(Words::new("−", Role::Key, tokens.text.one).named(DETAIL_PAGE, &format!("{thing}-less")));
-	let mut more = Key::new(ctl(DETAIL_PAGE, &format!("{thing}-more")), KeyKind::OnRaised)
+	let mut more = Key::new(ctl(DETAIL_PAGE, &format!("{thing}-more")), KeyKind::Tile)
 		.h(px(30.))
 		.px(px(10.))
 		.child(Words::new("+", Role::Key, tokens.text.one).named(DETAIL_PAGE, &format!("{thing}-more")));
@@ -374,7 +375,7 @@ fn mock_row(spec: &PathSpec<'_>, mock: &MockSummaryRecord, asking: bool, busy: b
 	let score_meter = (mock.state == MockState::Graded).then(|| step_blocks(mock.solved.unwrap_or(0), mock.questions, cx));
 	let day = mock_day_label(mock.ended_at.as_deref().unwrap_or(&mock.created_at));
 	let tokens = &cx.look().tokens;
-	let open_key = Key::new(ctl(DETAIL_PAGE, &format!("mock-{}", mock.id)), KeyKind::Flat)
+	let open_key = Key::new(ctl(DETAIL_PAGE, &format!("mock-{}", mock.id)), KeyKind::Row)
 		.flex_1()
 		.min_w_0()
 		.h(px(36.))
@@ -387,7 +388,7 @@ fn mock_row(spec: &PathSpec<'_>, mock: &MockSummaryRecord, asking: bool, busy: b
 		.child(PixelIcon::new(PixelGlyph::Chevron).color(tokens.text.three))
 		.on_click(go_to(spec.frame, Place::Mock { space: spec.space_id.clone(), mock: mock.id.clone() }, window));
 	let (p_rm, mid) = (spec.page.clone(), mock.id.clone());
-	let rm_btn = Key::new(ctl(DETAIL_PAGE, &format!("mock-rm-{}", mock.id)), KeyKind::Plain)
+	let rm_btn = Key::new(ctl(DETAIL_PAGE, &format!("mock-rm-{}", mock.id)), KeyKind::Tile)
 		.size(px(28.))
 		.justify_center()
 		.tip(format!("Remove Mock {}", mock.n))

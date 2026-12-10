@@ -60,7 +60,7 @@ pub(crate) fn draw_calc_preview(
 		Some(laid) => Formula::new(laid.clone(), px(CALC_SIZE), tokens.text.one).into_any_element(),
 		None => Words::new(preview.fallback.clone(), Role::Ui, tokens.text.one).named("lesson", "calc-ans").into_any_element(),
 	};
-	let chip = Key::new(ctl("lesson", "calc-keep"), KeyKind::OnRaised)
+	let chip = Key::new(ctl("lesson", "calc-keep"), KeyKind::Tile)
 		.h_auto()
 		.min_h(px(28.))
 		.px(px(10.))
@@ -112,7 +112,7 @@ pub(crate) fn draw_input_row(
 ) -> AnyElement {
 	let attach_btn = attach_allowed.then(|| {
 		let tokens = &cx.look().tokens;
-		Key::new(ctl("lesson", "attach"), KeyKind::Plain)
+		Key::new(ctl("lesson", "attach"), KeyKind::Tile)
 			.size(tokens.size.bar_key)
 			.justify_center()
 			.tip("Add pictures or PDFs")

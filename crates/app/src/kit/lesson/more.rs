@@ -56,13 +56,12 @@ impl RenderOnce for StatsAnchor {
 
 /// The compact vertical actions menu trigger sitting beside the lesson title in the lit Space tab,
 /// plus the Lesson stats pop-up card that hangs beside it.
-pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, (ink, bg): (gpui_kit::Hsla, gpui_kit::Hsla), window: &mut Window, cx: &mut App) -> AnyElement {
+pub(crate) fn lesson_more(lesson: &Entity<LessonPage>, ink: gpui_kit::Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
 	let stats = lesson.read(cx).panels.stats.clone();
 	let items = lesson_more_items(lesson, cx);
 	let tokens = &cx.look().tokens;
 	let open = popup::is_shown(LESSON_MORE_POPUP, cx);
 	let trigger = keys::Key::new(crate::kit::ctl("head", "more"), keys::KeyKind::Bar)
-		.on_lit(ink, bg)
 		.flex_none()
 		.w(px(BAR_MORE_W))
 		.h(tokens.size.bar_word_h())
@@ -89,7 +88,7 @@ pub(crate) fn lesson_sheet_more(lesson: &Entity<LessonPage>, window: &mut Window
 	let items = lesson_more_items(lesson, cx);
 	let tokens = &cx.look().tokens;
 	let open = popup::is_shown(LESSON_MORE_POPUP, cx);
-	let trigger = keys::Key::new(crate::kit::ctl("head", "more"), keys::KeyKind::Plain)
+	let trigger = keys::Key::new(crate::kit::ctl("head", "more"), keys::KeyKind::Tile)
 		.flex_none()
 		.size(px(32.))
 		.justify_center()

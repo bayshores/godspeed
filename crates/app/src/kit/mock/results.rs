@@ -25,7 +25,7 @@ const SIDE_BY_SIDE_MIN: f32 = 900.;
 pub(crate) fn mock_results(
 	page: &Entity<MockPage>,
 	view: &MockViewRecord,
-	(teacher, space_color): (&str, Option<usize>),
+	teacher: &str,
 	lesson_start: &LessonStartState,
 	room: Room,
 	window: &mut Window,
@@ -34,8 +34,8 @@ pub(crate) fn mock_results(
 	let wide = room.size.width >= px(SIDE_BY_SIDE_MIN);
 	let side_pad = cx.look().tokens.space.page_side.at(room.width);
 	let scroll = page.read(cx).page_scroll.clone();
-	let summary = summary_card(view, lesson_start, space_color, wide, cx);
-	let list = questions_list(page, view, teacher, lesson_start, space_color, window, cx);
+	let summary = summary_card(view, lesson_start, wide, cx);
+	let list = questions_list(page, view, teacher, lesson_start, window, cx);
 	let layout: AnyElement = if wide {
 		h_flex()
 			.w_full()
@@ -64,7 +64,7 @@ pub(crate) fn mock_results(
 		.into_any_element()
 }
 
-fn summary_card(view: &MockViewRecord, lesson_start: &LessonStartState, space_color: Option<usize>, wide: bool, cx: &App) -> AnyElement {
+fn summary_card(view: &MockViewRecord, lesson_start: &LessonStartState, wide: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let mock = &view.mock;
 	let solved = format!("{} of {} right", mock.solved_count, mock.questions.len());
@@ -80,7 +80,7 @@ fn summary_card(view: &MockViewRecord, lesson_start: &LessonStartState, space_co
 		.text_color(tokens.text.one)
 		.child(solved)
 		.test_support();
-	sheet(space_color, cx)
+	sheet(cx)
 		.id(reg("mock:summary"))
 		.when(wide, |el| el.w(px(292.)).flex_none())
 		.when(!wide, |el| el.w_full())
@@ -101,7 +101,6 @@ fn questions_list(
 	view: &MockViewRecord,
 	teacher: &str,
 	lesson_start: &LessonStartState,
-	space_color: Option<usize>,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -120,7 +119,7 @@ fn questions_list(
 		.questions
 		.iter()
 		.enumerate()
-		.map(|(i, q)| question_card(page, view, (q, i + 1), (teacher, lesson_start, space_color), window, cx))
+		.map(|(i, q)| question_card(page, view, (q, i + 1), (teacher, lesson_start), window, cx))
 		.collect();
 	v_flex().id(reg("mock:results")).w_full().gap(px(16.)).child(head).children(cards).test_support().into_any_element()
 }
@@ -129,7 +128,7 @@ fn question_card(
 	page: &Entity<MockPage>,
 	view: &MockViewRecord,
 	(q, number): (&MockQuestion, usize),
-	(teacher, lesson_start, space_color): (&str, &LessonStartState, Option<usize>),
+	(teacher, lesson_start): (&str, &LessonStartState),
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -214,7 +213,7 @@ fn question_card(
 	} else {
 		go_key = go_key.on_click(move |_, _, cx| go_page.update(cx, |m, cx| m.go_over(qid.clone(), cx)));
 	}
-	sheet(space_color, cx)
+	sheet(cx)
 		.id(reg(&format!("mock:result-{}", q.id)))
 		.w_full()
 		.flex()

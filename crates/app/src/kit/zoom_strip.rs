@@ -28,12 +28,12 @@ pub(crate) struct ZoomStrip {
 /// Renders a `−`, `%`, `+` control group with tonal plate steppers matching the look's `bar_key` height.
 pub(crate) fn zoom_strip(spec: ZoomStrip, cx: &App) -> Div {
 	let tokens = &cx.look().tokens;
-	let plate = |thing: &str, tip: &'static str| Key::new(ctl(spec.page, thing), KeyKind::Plain).size(tokens.size.bar_key).justify_center().tip(tip);
+	let plate = |thing: &str, tip: &'static str| Key::new(ctl(spec.page, thing), KeyKind::Tile).size(tokens.size.bar_key).justify_center().tip(tip);
 	let zoom_out = plate("zoom-out", "Zoom out")
 		.disabled(spec.disable_out)
 		.child(PixelIcon::new(PixelGlyph::Minus).color(tokens.text.one))
 		.on_click(move |ev, w, cx| (spec.on_out)(ev, w, cx));
-	let zoom_pct = Key::new(ctl(spec.page, "zoom-reset"), KeyKind::Flat)
+	let zoom_pct = Key::new(ctl(spec.page, "zoom-reset"), KeyKind::Row)
 		.h(tokens.size.bar_key)
 		.px(px(8.))
 		.tip("Zoom to 100%")

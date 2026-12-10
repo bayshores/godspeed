@@ -137,13 +137,13 @@ fn draw_entry(entry: &Entry, max_w: gpui_kit::Pixels, dismiss: &OnDismiss, windo
 	let tokens = &cx.look().tokens;
 	let look = &tokens.notice;
 	let id = entry.id;
-	let word_color = if entry.error { tokens.floating_popup_wrong() } else { tokens.bar.ink };
+	let word_color = if entry.error { tokens.status.wrong } else { tokens.bar.ink };
 	let mark = entry.space_color.map(|color| square(color, cx).size(look.square));
 	let words = div().flex_shrink_1().min_w_0().child(Words::new(entry.words.clone(), Role::Body, word_color).named("notice", &format!("words-{id}")).wraps());
 	let undo = entry.undo.clone().map(|act| {
 		let dismiss = dismiss.clone();
 		let leaving = entry.leaving.is_some();
-		let mut key = keys::Key::new(super::ctl("notice", &format!("undo-{id}")), keys::KeyKind::OnPopup)
+		let mut key = keys::Key::new(super::ctl("notice", &format!("undo-{id}")), keys::KeyKind::Tile)
 			.h(tokens.size.small_key)
 			.px(px(10.))
 			.child(Words::new("Undo", Role::Key, tokens.bar.ink).named("notice", &format!("undo-{id}")));
@@ -159,11 +159,10 @@ fn draw_entry(entry: &Entry, max_w: gpui_kit::Pixels, dismiss: &OnDismiss, windo
 		let dismiss = dismiss.clone();
 		let leaving = entry.leaving.is_some();
 		let mut key = keys::Key::new(super::ctl("notice", &format!("close-{id}")), keys::KeyKind::Bar)
-			.on_floating_popup()
 			.size(tokens.size.small_key)
 			.justify_center()
 			.tip("Close")
-			.child(PixelIcon::new(PixelGlyph::Close).color(tokens.floating_popup_muted()));
+			.child(PixelIcon::new(PixelGlyph::Close).color(tokens.text.two));
 		if !leaving {
 			key = key.on_click(move |_, _, cx| dismiss(id, cx));
 		}
@@ -181,7 +180,7 @@ fn draw_entry(entry: &Entry, max_w: gpui_kit::Pixels, dismiss: &OnDismiss, windo
 		.items_center()
 		.rounded(look.radius)
 		.opacity(opacity)
-		.child(pixel::floating_popup_backdrop(tokens.floating_popup_fill()))
+		.child(pixel::popup_backdrop(tokens.menu.fill, cx))
 		.children(mark)
 		.child(words)
 		.children(undo)

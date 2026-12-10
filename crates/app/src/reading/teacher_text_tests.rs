@@ -248,7 +248,8 @@ fn the_band_behind_bold_words_runs_unbroken_through_a_formula_among_them() {
 	assert_eq!(bands.len(), 1, "only the formula among the bold words lies on the band");
 	let (band, formula) = (bands[0], formulas.iter().min_by(|a, b| f32::from(a.left()).total_cmp(&f32::from(b.left()))).unwrap());
 	assert_eq!((band.left(), band.right()), (formula.left(), formula.right()), "the band is as wide as its formula");
-	let tone = cx.update(|cx| gpui_kit::Rgba::from(cx.look().tokens.surface.highlight));
+	// The band is see-through: the test window under it is black.
+	let tone = cx.update(|cx| gpui_kit::Rgba::from(crate::look::tint::seen(cx.look().tokens.surface.highlight, gpui_kit::black())));
 	let picture = headless::picture(&mut cx, window, "bold-band");
 	let under_formula = rows_in(&picture, band.left() + px(1.), tone).expect("no band behind the formula");
 	assert_eq!(rows_in(&picture, band.left() - px(2.), tone), Some(under_formula), "the band behind the words before the formula ends at other rows");

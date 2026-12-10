@@ -5,8 +5,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::dialog;
-use super::keys::{Key, KeyKind};
+use super::keys::{self, Key, KeyKind};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, TipPlace, Words};
 use super::{ctl, reg};
@@ -98,7 +97,7 @@ fn job_row(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityPanelMo
 	let stop_btn = (blob.process != ActivityProcess::Request).then(|| {
 		let f = frame.clone();
 		let (process, id, chat_id, started) = (blob.process, blob.id.clone(), blob.chat_id.clone(), blob.started_at);
-		let mut key = dialog::plain_key("activity", &format!("abort-{}", blob.id), "Stop", cx).small();
+		let mut key = keys::plain("activity", &format!("abort-{}", blob.id), "Stop", cx).small();
 		if pending {
 			key = key.disabled(true);
 		} else {
@@ -194,7 +193,6 @@ pub(super) fn recent_section(frame: &Entity<Frame>, rows: &[RecentRow], now_ms: 
 			if safe_page(&row.action.page).is_some() {
 				let f = frame.clone();
 				let action = row.action.clone();
-				let spot = if tokens.is_light { bar.ink } else { tokens.active_spot };
 				Key::new(ctl("activity", &format!("recent-{i}")), KeyKind::Bar)
 					.fill(bar.card)
 					.w_full()
@@ -202,7 +200,6 @@ pub(super) fn recent_section(frame: &Entity<Frame>, rows: &[RecentRow], now_ms: 
 					.px(px(12.))
 					.py(px(6.))
 					.gap(px(10.))
-					.row_accent(spot)
 					.child(left)
 					.child(time)
 					.on_click(move |_, _, cx| f.update(cx, |f, cx| f.follow_go(action.clone(), cx)))

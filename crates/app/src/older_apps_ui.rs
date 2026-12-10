@@ -45,8 +45,9 @@ impl Render for BackupView {
 		let share = if total > 0 { (copied as f32 / total as f32).clamp(0.0, 1.0) } else { 0.0 };
 		let tokens = &cx.look().tokens;
 		v_flex()
+			.relative()
 			.size_full()
-			.bg(tokens.surface.page)
+			.child(crate::look::quiet::window_background(cx))
 			.p(px(24.))
 			.justify_center()
 			.gap(px(12.))

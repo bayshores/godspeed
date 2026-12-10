@@ -222,7 +222,7 @@ impl SourceMarks {
 		let (ui_font, rest_bg, hover_bg, rest_ink, hover_ink, hover_mv) = {
 			let look = cx.look();
 			let t = &look.tokens;
-			(t.fonts.ui, t.keys.on_raised.face.rest, t.keys.on_raised.face.hover, t.text.one, t.text.max, look.moves.hover)
+			(t.fonts.ui, t.glass.tile.fill, t.glass.tile_hover(), t.text.one, t.text.max, look.moves.hover)
 		};
 		let mv = if hovered { hover_mv.enter } else { hover_mv.leave };
 		let (t_hover, lift) = window.with_element_namespace(("source-mark", number), |window| {

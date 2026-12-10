@@ -12,8 +12,7 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt 
 
 use super::activity_sections::{costs_section, jobs_section, recent_section, section_head};
 use super::corner_room;
-use super::dialog;
-use super::keys::{Key, KeyKind};
+use super::keys::{self, Key, KeyKind};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, TipPlace, Words};
 use super::{ctl, reg};
@@ -50,7 +49,7 @@ pub(crate) fn content(
 			.child(PixelIcon::new(PixelGlyph::Close).color(bar.muted))
 	};
 	let follow_frame = frame.clone();
-	let mut follow = Key::new(ctl("activity", "follow"), KeyKind::OnPopup)
+	let mut follow = Key::new(ctl("activity", "follow"), KeyKind::Tile)
 		.selected(follow_on)
 		.h(tokens.size.small_key)
 		.px(px(10.))
@@ -146,7 +145,7 @@ fn asked_section(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityP
 						.child(Words::new("It didn't go through.", Role::Small, bar.wrong).named("activity", &format!("unsent-err-{i}"))),
 				)
 				.child(
-					dialog::main_key("activity", &format!("retry-{i}"), "Try again", cx)
+					keys::plain("activity", &format!("retry-{i}"), "Try again", cx)
 						.small()
 						.on_click(move |_, _, cx| f.update(cx, |f, cx| f.retry_unsent_ask(retry_line.clone(), retry_space.clone(), cx))),
 				)
@@ -179,7 +178,7 @@ fn asked_row(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityPanel
 			let stopping = live.stopping_talks.contains(&row.id);
 			let f = frame.clone();
 			let cid = row.id.clone();
-			let mut key = dialog::plain_key("activity", &format!("stop-{}", row.id), "Stop", cx).small();
+			let mut key = keys::plain("activity", &format!("stop-{}", row.id), "Stop", cx).small();
 			if stopping {
 				key = key.disabled(true);
 			} else {
@@ -187,8 +186,8 @@ fn asked_row(frame: &Entity<Frame>, teacher: &SharedString, live: &ActivityPanel
 			}
 			key
 		}
-		AskedState::NeedsYou => dialog::main_key("activity", &format!("open-{}", row.id), "Answer", cx).small().on_click(go_to(frame, Place::SavedLesson(row.id.clone()), window)),
-		AskedState::Replied => dialog::plain_key("activity", &format!("open-{}", row.id), "Read", cx).small().on_click(go_to(frame, Place::SavedLesson(row.id.clone()), window)),
+		AskedState::NeedsYou => keys::plain("activity", &format!("open-{}", row.id), "Answer", cx).small().on_click(go_to(frame, Place::SavedLesson(row.id.clone()), window)),
+		AskedState::Replied => keys::plain("activity", &format!("open-{}", row.id), "Read", cx).small().on_click(go_to(frame, Place::SavedLesson(row.id.clone()), window)),
 	};
 	let steps: Vec<AnyElement> = if row.state == AskedState::Working && live.round_chat_id.as_ref() == Some(&row.id) {
 		let last_idx = live.round_rows.len().saturating_sub(1);
@@ -287,7 +286,7 @@ fn watched_row(frame: &Entity<Frame>, teacher: &SharedString, (row, number): (&A
 			.items_center()
 			.child(Words::new(format!("{teacher} replied"), Role::Ui, bar.ink).named("activity", &thing))
 			.child(div().flex_1())
-			.child(dialog::plain_key("activity", "read", "Read", cx).small().on_click(go_to(frame, Place::Home, window)))
+			.child(keys::plain("activity", "read", "Read", cx).small().on_click(go_to(frame, Place::Home, window)))
 			.into_any_element(),
 	};
 	div().w_full().opacity(shown).child(line).into_any_element()

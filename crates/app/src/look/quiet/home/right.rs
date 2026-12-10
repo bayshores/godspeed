@@ -84,7 +84,7 @@ pub(crate) fn home_right_deadlines_body(model: &HomeModel, window: &mut Window, 
 fn deadlines_card(model: &HomeModel, window: &mut Window, cx: &mut App) -> AnyElement {
 	let add_btn = (!model.open.is_empty()).then(|| {
 		let tokens = &cx.look().tokens;
-		let key = Key::new(ctl(PAGE, "add-deadline"), KeyKind::OnRaised)
+		let key = Key::new(ctl(PAGE, "add-deadline"), KeyKind::Tile)
 			.small()
 			.px(px(10.))
 			.gap(px(6.))
@@ -122,7 +122,7 @@ fn deadlines_card(model: &HomeModel, window: &mut Window, cx: &mut App) -> AnyEl
 		.child(Words::new("Deadlines", Role::Section, tokens.text.one).named(PAGE, "deadlines-head"))
 		.children(add_btn);
 
-	sheet(None, cx)
+	sheet(cx)
 		.id(reg("home:deadlines"))
 		.w_full()
 		.flex()
@@ -142,8 +142,7 @@ fn featured_deadline_well(dl: &HomeDeadline, frame: &Entity<Frame>, window: &mut
 	let tokens = &cx.look().tokens;
 	let due_color = if dl.late { tokens.status.wrong } else { tokens.text.two };
 
-	let open_btn = Key::new(ctl(PAGE, "featured-deadline"), KeyKind::Flat)
-		.on_well()
+	let open_btn = Key::new(ctl(PAGE, "featured-deadline"), KeyKind::Row)
 		.flex_1()
 		.min_w_0()
 		.px(px(4.))
@@ -163,7 +162,7 @@ fn featured_deadline_well(dl: &HomeDeadline, frame: &Entity<Frame>, window: &mut
 
 	let study_frame = frame.clone();
 	let (sp_id, dl_id, homework) = (dl.space_id.clone(), dl.id.clone(), dl.homework);
-	let study_btn = Key::new(ctl(PAGE, "featured-study"), KeyKind::OnRaised)
+	let study_btn = Key::new(ctl(PAGE, "featured-study"), KeyKind::Tile)
 		.small()
 		.px(px(12.))
 		.child(Words::new("Study", Role::Key, tokens.text.one).named(PAGE, "featured-study"))
@@ -192,11 +191,9 @@ fn featured_deadline_well(dl: &HomeDeadline, frame: &Entity<Frame>, window: &mut
 
 fn later_deadline_row(dl: &HomeDeadline, frame: &Entity<Frame>, window: &mut Window, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let spot = tokens.spaces[dl.color_index % tokens.spaces.len()].spot;
 	let due_color = if dl.late { tokens.status.wrong } else { tokens.text.two };
 
-	Key::new(ctl(PAGE, &format!("deadline-{}", dl.id)), KeyKind::Flat)
-		.row_accent(spot)
+	Key::new(ctl(PAGE, &format!("deadline-{}", dl.id)), KeyKind::Row)
 		.w_full()
 		.min_w_0()
 		.min_h(px(34.))
@@ -230,14 +227,14 @@ fn quick_check_card(model: &HomeModel, cx: &App) -> Option<AnyElement> {
 		format!("{} reviews due", model.due_reviews).into()
 	};
 	let frame = model.frame.clone();
-	let btn = Key::new(ctl(PAGE, "quick-check"), KeyKind::OnRaised)
+	let btn = Key::new(ctl(PAGE, "quick-check"), KeyKind::Tile)
 		.small()
 		.px(px(12.))
 		.child(Words::new("Quick check", Role::Key, tokens.text.one).named(PAGE, "quick-check"))
 		.on_click(move |_, _, cx| frame.update(cx, |f, cx| f.open_quick_check(sp.clone(), cx)));
 
 	Some(
-		sheet(None, cx)
+		sheet(cx)
 			.id(reg("home:quick-check-card"))
 			.w_full()
 			.flex()
@@ -258,10 +255,10 @@ fn made_card(model: &HomeModel, window: &mut Window, cx: &App) -> AnyElement {
 	let rows: Vec<AnyElement> = model
 		.made
 		.iter()
-		.map(|item| made_row(PAGE, item, None, tokens.text.two, &model.frame, window, cx))
+		.map(|item| made_row(PAGE, item, None, &model.frame, window, cx))
 		.collect();
 
-	sheet(None, cx)
+	sheet(cx)
 		.id(reg("home:made"))
 		.w_full()
 		.flex()

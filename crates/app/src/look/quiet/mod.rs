@@ -1,5 +1,4 @@
-//! Quiet: a near-black window with one rounded panel inset in it, a sidebar on the window's own
-//! tone, no lines anywhere.
+//! Quiet: the glass look, glass parts over the fog and its dark layer, no lines anywhere.
 
 mod ask_setup;
 mod cheat_sheet;
@@ -29,7 +28,7 @@ pub(crate) use self::frame::traffic_lights;
 pub(crate) use self::ask_setup::setup_foot;
 pub(crate) use self::cheat_sheet::cheat_sheet;
 pub(crate) use self::deadline_detail::{DeadlineDetailModel, deadline_detail};
-pub(crate) use self::frame::frame;
+pub(crate) use self::frame::{frame, window_background};
 pub(crate) use self::graph::graph;
 pub(crate) use self::home::{home, home_left_column, home_right_deadlines_body};
 pub(crate) use self::lesson::{lesson, lesson_middle_sheet};
@@ -37,7 +36,7 @@ pub(crate) use self::mock::mock;
 pub(crate) use self::plugin_tab::{PluginTabModel, plugin_tab};
 pub(crate) use self::progress::{progress, progress_overlays, space_left_from_progress, space_right_deadlines_body, space_right_file_data};
 pub(crate) use self::settings::{SettingsModel, settings};
-pub(crate) use self::tokens::{moves, tokens};
+pub(crate) use self::tokens::{SPOT_SHARE, TRACE, moves, tokens, words};
 pub(crate) use self::top_bar::top_bar_is_two_lines;
 
 /// A sparse page's `group` in `column`: the column's free height splits around the group, so its

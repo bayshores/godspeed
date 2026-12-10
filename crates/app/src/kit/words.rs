@@ -8,13 +8,11 @@ use std::rc::{Rc, Weak};
 use std::sync::{Arc, LazyLock};
 
 use gpui_kit::base::{ElementExt as _, SelectableText};
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, App, Bounds, Context, Div, ElementId, Font, FontFeatures, FontStyle, Global, Hsla, Pixels, ShapedLine, SharedString, TestSupportExt as _, TextRun, Window, WindowId, div, font, point, px};
 
 use crate::look::ActiveLook as _;
 use crate::look::tokens::{Tokens, TypeRole, TypeScale};
-use crate::look::fonts::display_face;
 
 /// Old-style proportional figures for editorial reading prose.
 static PROSE_NUMERALS: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(vec![("onum".into(), 1), ("pnum".into(), 1)])));
@@ -35,9 +33,9 @@ pub(crate) enum Role {
 	MainKey,
 	Section,
 	Title,
-	/// What is asked, and a deadline card's title (`text-ask`, 34 px light Literata).
+	/// What is asked, and a deadline card's title (`text-ask`, 34 px light Geist).
 	Ask,
-	/// Card & section titles (`.lh-card-title`, 28 px light Literata).
+	/// Card & section titles (`.lh-card-title`, 28 px light Geist).
 	Display,
 	/// Dates, clocks and counts (`font-count`, 14 px tabular Monaspace Neon).
 	Count,
@@ -85,19 +83,21 @@ impl Role {
 		self.in_scale(&tokens.bar_type)
 	}
 
-	fn face_for(self, role: TypeRole, tokens: &Tokens) -> SharedString {
+	fn face(self, tokens: &Tokens) -> SharedString {
 		match self {
-			Role::Mark { .. } | Role::Ask | Role::Display | Role::Title => SharedString::from(display_face(role.size)),
 			Role::Count => SharedString::from(tokens.fonts.pixel),
 			Role::Note | Role::Reading | Role::Question | Role::Talk => tokens.fonts.reading.clone(),
 			Role::Code => SharedString::from(tokens.fonts.mono),
-			Role::Small | Role::Ui | Role::Body | Role::Key | Role::MainKey | Role::Section => SharedString::from(tokens.fonts.ui),
+			Role::Mark { .. } | Role::Ask | Role::Display | Role::Title | Role::Small | Role::Ui | Role::Body | Role::Key | Role::MainKey | Role::Section => SharedString::from(tokens.fonts.ui),
 		}
 	}
 
-	fn face(self, tokens: &Tokens) -> SharedString {
-		self.face_for(self.of(tokens), tokens)
+	/// Whether words in this role may slant: only the reading face has an italic. Geist and the
+	/// mono faces have none, so they stay upright whatever a caller asks.
+	fn can_slant(self) -> bool {
+		matches!(self, Role::Note | Role::Reading | Role::Question | Role::Talk)
 	}
+
 
 	/// Whether this role uses tabular lining numerals instead of old-style proportional figures.
 	fn is_tabular(self) -> bool {
@@ -214,7 +214,7 @@ impl Words {
 		self
 	}
 
-	/// Forces italic slant regardless of role and color.
+	/// Slants words in the reading face; a role in another face stays upright.
 	pub(crate) fn italic(mut self) -> Words {
 		self.slant = Some(true);
 		self
@@ -258,7 +258,7 @@ impl Words {
 	}
 
 	fn should_italicize(&self) -> bool {
-		self.slant.unwrap_or(self.role == Role::Note)
+		self.role.can_slant() && self.slant.unwrap_or(self.role == Role::Note)
 	}
 }
 
@@ -349,7 +349,7 @@ thread_local! {
 fn line_width(text: &str, role: Role, medium: bool, fixed: bool, window: &Window, cx: &App) -> Pixels {
 	let tokens = &cx.look().tokens;
 	let type_role = if fixed { role.fixed(tokens) } else { role.of(tokens) };
-	let family = role.face_for(type_role, tokens);
+	let family = role.face(tokens);
 	let italic = matches!(role, Role::Note);
 	let weight = if medium { gpui_kit::FontWeight::MEDIUM } else { type_role.weight };
 	let tabular = role.is_tabular();
@@ -383,7 +383,7 @@ impl RenderOnce for Words {
 		// does under `:root[data-space]`; outside one the spot is the main ink and it stays quiet.
 		let color = if self.role == Role::Count && self.color == tokens.text.two && tokens.active_spot != tokens.text.one { tokens.active_spot } else { self.color };
 		let line = div()
-			.font_family(self.role.face_for(role, tokens))
+			.font_family(self.role.face(tokens))
 			.font_features(self.role.features())
 			.text_size(role.size)
 			.line_height(role.line)
@@ -463,13 +463,18 @@ pub(crate) fn cut_anchor(name: &str, window: &Window, cx: &App) -> Option<Bounds
 /// Builds a tooltip for `text` anchored at `anchor` using `place` (resolving `BelowBarAuto` dynamically).
 pub(crate) fn placed_tooltip(text: SharedString, anchor: Bounds<Pixels>, place: TipPlace, window: &mut Window, cx: &mut App) -> AnyView {
 	match place {
-		TipPlace::Default => Tooltip::new(text).build(window, cx),
 		TipPlace::BelowBarAuto => {
 			let bar_bottom = super::popup::bar_edge(anchor, window, cx).unwrap_or(anchor.bottom());
 			AnyView::from(cx.new(|_| PlacedTip { text, anchor, place: TipPlace::BelowBar(bar_bottom) }))
 		}
-		TipPlace::AboveWithin | TipPlace::LeftOfRow | TipPlace::BelowBar(_) => AnyView::from(cx.new(|_| PlacedTip { text, anchor, place })),
+		TipPlace::Default | TipPlace::AboveWithin | TipPlace::LeftOfRow | TipPlace::BelowBar(_) => AnyView::from(cx.new(|_| PlacedTip { text, anchor, place })),
 	}
+}
+
+/// A tooltip under the pointer, in glass over the window's own background like every part that
+/// opens over words.
+pub(crate) fn tip(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> AnyView {
+	placed_tooltip(text.into(), Bounds::default(), TipPlace::Default, window, cx)
 }
 
 /// Empty tooltip returned when a label fits without truncation.
@@ -524,7 +529,7 @@ impl Render for PlacedTip {
 		let tokens = &cx.look().tokens;
 		let bar = &tokens.bar;
 		let tip_role = Role::Small.fixed(tokens);
-		let popup_fill = tokens.floating_popup_fill();
+		let popup_fill = tokens.menu.fill;
 		let mouse = window.mouse_position();
 		// `window.rs::prepaint_tooltip` anchors a zero-sized tooltip root at `mouse + (1, 1)`.
 		let origin = point(mouse.x + px(1.), mouse.y + px(1.));
@@ -542,8 +547,8 @@ impl Render for PlacedTip {
 				.w(w)
 				.px(pad_x)
 				.py(px(6.))
-				.child(super::pixel::floating_popup_backdrop(popup_fill))
-				.font_family(Role::Small.face_for(tip_role, tokens))
+				.child(super::pixel::popup_backdrop(popup_fill, cx))
+				.font_family(Role::Small.face(tokens))
 				.font_features(Role::Small.features())
 				.text_size(tip_role.size)
 				.line_height(tip_role.line)
@@ -569,6 +574,20 @@ impl Render for PlacedTip {
 				let right_edge = self.anchor.left() - px(12.);
 				div().absolute().right(origin.x - right_edge).top(top - origin.y).child(card(card_width(max_w)))
 			}
+			TipPlace::Default => {
+				// Under the pointer, kept inside the window's sides; above it where the window's foot
+				// leaves no room for its lines.
+				let w = card_width(px(320.));
+				let left = (edge_pad - origin.x).max(px(0.).min(viewport.width - edge_pad - w - origin.x));
+				let lines = (f32::from(text_w) / f32::from(w - pad_x * 2.)).ceil().max(1.);
+				let tall = tip_role.line * lines + px(12.);
+				let below = div().absolute().left(left);
+				if origin.y + POINTER_ROOM + tall + edge_pad > viewport.height {
+					below.bottom(px(4.)).child(card(w))
+				} else {
+					below.top(POINTER_ROOM).child(card(w))
+				}
+			}
 			_ => {
 				let max_w = self.anchor.size.width.max(px(120.)).min((viewport.width - self.anchor.left() - edge_pad).max(px(120.)));
 				let dx = self.anchor.left() - origin.x;
@@ -585,6 +604,9 @@ impl Render for PlacedTip {
 		div().size(px(0.)).child(placed)
 	}
 }
+
+/// Room a tooltip under the pointer leaves for the pointer itself.
+const POINTER_ROOM: Pixels = px(16.);
 
 /// A tooltip with nothing in it, for words that fit their room.
 struct NoTip;
@@ -605,7 +627,9 @@ mod tests {
 	fn notes_and_explicit_italics_slant_while_ui_keys_counts_and_code_stay_upright() {
 		let tokens = quiet::tokens();
 		assert!(Words::new("Note", Role::Note, tokens.text.one).should_italicize());
-		assert!(Words::new("Title", Role::Body, tokens.text.one).italic().should_italicize());
+		assert!(Words::new("Said", Role::Talk, tokens.text.one).italic().should_italicize());
+		assert!(!Words::new("Title", Role::Body, tokens.text.one).italic().should_italicize(), "Geist has no italic");
+		assert!(!Words::new("Hint", Role::Ui, tokens.text.two).italic().should_italicize(), "Geist has no italic");
 		assert!(!Words::new("Hint", Role::Ui, tokens.text.two).should_italicize());
 		assert!(!Words::new("Caption", Role::Body, tokens.text.three).should_italicize());
 		assert!(!Words::new("Tag", Role::Small, tokens.text.two).should_italicize());
@@ -623,7 +647,7 @@ mod tests {
 		assert_eq!(Role::Question.face(&tokens).as_ref(), "Georgia");
 		assert_eq!(Role::Talk.face(&tokens).as_ref(), "Georgia");
 		assert_eq!(Role::Reading.face(&tokens).as_ref(), "Georgia");
-		assert_eq!(Role::Ui.face(&tokens).as_ref(), "IBM Plex Sans");
+		assert_eq!(Role::Ui.face(&tokens).as_ref(), "Geist");
 		assert_eq!(Role::Reading.features().tag_value_list(), &[("onum".into(), 1), ("pnum".into(), 1)]);
 		assert_eq!(Role::Body.features().tag_value_list(), &[("lnum".into(), 1), ("pnum".into(), 1)]);
 		assert_eq!(Role::Count.features().tag_value_list(), &[("lnum".into(), 1), ("tnum".into(), 1)]);
@@ -667,7 +691,7 @@ mod headless_tests {
 		let (window, _) = headless::open(&mut cx, size(px(400.), px(200.)), |_, cx| cx.new(|_| EmptyView));
 		cx.update_window(window, |_, window, cx| {
 			let tokens = &cx.look().tokens;
-			let face = Font { family: tokens.fonts.ui.into(), style: FontStyle::Italic, ..Font::default() };
+			let face = Font { family: tokens.fonts.ui.into(), ..Font::default() };
 			for sample in ["", "\n", "\r\n", "Line one\nLine two", "Line one\r\n\r\nLine two"] {
 				let shaped = shape_single_line(sample, px(16.), face.clone(), tokens.text.one, window);
 				if !sample.trim().is_empty() {
@@ -717,5 +741,42 @@ mod headless_tests {
 		};
 		assert!(hover_and_look(60.) > 200, "the cut name showed no tooltip");
 		assert_eq!(hover_and_look(420.), 0, "a name that fits showed a tooltip");
+	}
+
+	/// A tip under the pointer at `at` in a 400 by 300 window, as drawn.
+	#[cfg(target_os = "macos")]
+	fn tip_at(at: gpui_kit::Point<Pixels>) -> Bounds<Pixels> {
+		use gpui_kit::test::TestWindowExt as _;
+		use gpui_kit::{MouseMoveEvent, PlatformInput};
+		struct Tipped;
+		impl Render for Tipped {
+			fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+				div().id("tipped").size_full().tooltip(|window, cx| tip("Shows the whole plan as a map, step by step", window, cx))
+			}
+		}
+		let mut cx = headless::context();
+		let (window, _) = headless::open(&mut cx, size(px(400.), px(300.)), |_, cx| cx.new(|_| Tipped));
+		cx.update_window(window, |_, window, cx| {
+			window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: at, ..Default::default() }), cx);
+		})
+		.unwrap();
+		cx.background_executor.advance_clock(std::time::Duration::from_secs(2));
+		cx.run_until_parked();
+		cx.update_window(window, |_, window, cx| {
+			window.render_frame(cx);
+			window.find(ElementId::Name("cut-tip:card".into())).bounds()
+		})
+		.unwrap()
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_tip_under_the_pointer_stays_inside_the_window_and_goes_above_at_its_foot() {
+		let middle = tip_at(point(px(150.), px(100.)));
+		assert!(middle.top() > px(100.), "under the pointer: {middle:?}");
+		let foot_right = tip_at(point(px(395.), px(290.)));
+		assert!(foot_right.bottom() < px(290.) && foot_right.right() <= px(400.), "above the pointer, inside the right side: {foot_right:?}");
+		let left = tip_at(point(px(2.), px(100.)));
+		assert!(left.left() >= px(8.), "kept off the left side: {left:?}");
 	}
 }

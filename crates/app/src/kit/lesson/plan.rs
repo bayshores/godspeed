@@ -13,6 +13,7 @@ use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::look::tint;
 use crate::motion::Travel;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::{Enlarged, LessonPage};
@@ -95,7 +96,7 @@ pub(crate) fn narrow_plan_bar(
 		let map_btn = plan_map_key(page, at, cx).or_else(|| {
 			(at.steps.len() > 1).then(|| {
 				let map_page = page.clone();
-				Key::new(ctl("lesson", "plan-map-open"), KeyKind::OnRaised)
+				Key::new(ctl("lesson", "plan-map-open"), KeyKind::Tile)
 					.h(px(30.))
 					.px(px(10.))
 					.gap(px(6.))
@@ -106,7 +107,7 @@ pub(crate) fn narrow_plan_bar(
 			})
 		});
 		let end_page = page.clone();
-		let end_key = Key::new(ctl("lesson", "end-plan"), KeyKind::OnRaised)
+		let end_key = Key::new(ctl("lesson", "end-plan"), KeyKind::Tile)
 			.h(px(30.))
 			.px(px(10.))
 			.disabled(busy)
@@ -117,8 +118,8 @@ pub(crate) fn narrow_plan_bar(
 
 	let lit = lit_share(at.lit, window, cx);
 	let tokens = &cx.look().tokens;
-	let bg = if lit > 0. { tokens.surface.raised.blend(tokens.surface.selected.opacity(lit)) } else { tokens.surface.raised };
-	let dot = div().size(px(8.)).flex_none().rounded(px(2.)).bg(color);
+	let bg = tint::mix(tokens.surface.raised, tokens.surface.selected, lit);
+	let dot = div().size(px(8.)).flex_none().rounded(tokens.radius.square).bg(color);
 
 	Some(
 		h_flex()

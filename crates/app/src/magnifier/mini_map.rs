@@ -28,7 +28,7 @@ pub(crate) fn mini_map(cam: Camera, room: Room, opacity: f32, frame: &Entity<Fra
 	let (w, h) = if room.w >= room.h { (SIDE, SIDE * room.h / room.w) } else { (SIDE * room.w / room.h, SIDE) };
 	let part = shown_part(cam, room);
 	let tokens = &cx.look().tokens;
-	let (ink, paper) = (tokens.text.one, tokens.surface.page);
+	let (ink, paper) = (tokens.text.one, crate::look::tint::panel(tokens.tint));
 	let dragging = window.use_keyed_state(ElementId::Name("magnifier:map-drag".into()), cx, |_, _| false);
 	let held = *dragging.read(cx);
 	let map_bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));

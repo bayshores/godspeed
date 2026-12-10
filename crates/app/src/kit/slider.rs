@@ -17,6 +17,7 @@ use gpui_kit::{
 use crate::kit::{ctl, focus, reg};
 use crate::look::ActiveLook as _;
 use crate::look::moves::Move;
+use crate::look::tint::mix;
 use crate::motion::{self, Travel};
 
 /// Thumb side length (`14×14 px`), track thickness (`3 px`), and tick square (`4×4 px`).
@@ -83,8 +84,8 @@ pub(crate) fn thumb_ratio(stop_idx: usize, count: usize) -> f32 {
 	if max_idx == 0 { 0. } else { (stop_idx.min(max_idx) as f32) / (max_idx as f32) }
 }
 
-/// Tactile highlight tone for `filled` under hover or drag (`t` in `0.0..=1.0`): light ink
-/// brightens slightly on dark surfaces, dark ink deepens slightly on Paper light.
+/// Tactile highlight tone for `filled` under hover or drag (`t` in `0.0..=1.0`): a light fill
+/// brightens, a dark one deepens.
 fn active_thumb_tone(filled: Hsla, t: f32) -> Hsla {
 	if t <= 0.001 {
 		return filled;
@@ -155,7 +156,7 @@ fn track_canvas(draw: TrackDraw, bounds_cell: Rc<Cell<Bounds<Pixels>>>) -> AnyEl
 					let stop_cx = tick_half + tick_span * thumb_ratio(idx, draw.count);
 					let base = if stop_cx <= thumb_cx + 0.5 { draw.filled } else { draw.empty };
 					let color = match draw.hovered_tick {
-						Some((hi, t)) if hi == idx && t > 0.01 => base.blend(draw.thumb_tone.opacity(0.85 * t)),
+						Some((hi, t)) if hi == idx && t > 0.01 => mix(base, draw.thumb_tone, 0.85 * t),
 						_ => base,
 					};
 					let tick = Bounds::new(bounds.origin + point(px(stop_cx - tick_half), px(tick_y)), size(px(TICK_SIZE), px(TICK_SIZE)));

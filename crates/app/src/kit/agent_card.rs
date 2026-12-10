@@ -90,7 +90,7 @@ pub(crate) fn draw_agent_compact(state: &Entity<AgentSetupState>, window: &mut W
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "compact-error").wraps());
 
 	Some(
-		sheet(None, cx)
+		sheet(cx)
 			.id(reg("agent:compact"))
 			.flex()
 			.flex_col()

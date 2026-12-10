@@ -30,7 +30,6 @@ use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::compose::Width;
-use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
 use crate::motion::moment::Moment;
 use crate::pages::Place;
 use crate::pages::lesson::{Waits, Work};
@@ -346,13 +345,6 @@ fn check_live_turn_with_bg_helper(
 	assert!(live_breaches.is_empty(), "live turn + background helper breaches at {width}:\n{}", live_breaches.join("\n"));
 	if (width - 1440.).abs() < 1. {
 		headless::picture(cx, window, "lesson-bg-live-dark-1440");
-		cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx));
-		play_for(cx, window, QUIET);
-		let paper_breaches = check_frame_rules(cx, window, class, false);
-		assert!(paper_breaches.is_empty(), "live turn + background helper Paper breaches at 1440:\n{}", paper_breaches.join("\n"));
-		headless::picture(cx, window, "lesson-bg-live-paper-1440");
-		cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec::default(), cx));
-		play_for(cx, window, QUIET);
 	}
 }
 

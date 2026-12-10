@@ -14,11 +14,10 @@ use gpui_kit::{
 	AnyElement, App, Context, ElementId, Entity, FocusHandle, Global, MouseButton, SharedString, TestSupportExt as _, WeakEntity, Window, anchored, deferred, div, point, px,
 };
 
-use super::dialog;
-use super::keys::{Key, KeyKind};
+use super::keys::{self, Key, KeyKind};
 use super::marks::square;
 use super::pencil::BrailleSpinner;
-use super::pixel::{self, SHEET_STEP};
+use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::OnAction;
 use super::words::{Role, Words};
@@ -132,11 +131,6 @@ fn register_peek(state: &Entity<PeekState>, parent: gpui_kit::EntityId, cx: &mut
 fn current_peek(cx: &App) -> Option<(Entity<PeekState>, gpui_kit::EntityId)> {
 	let (weak, parent) = cx.try_global::<PeekSlot>()?.0.as_ref()?;
 	Some((weak.upgrade()?, *parent))
-}
-
-/// Whether the strip's Peek sheet is currently open or playing its exit slide.
-pub(crate) fn is_peek_shown(cx: &App) -> bool {
-	current_peek(cx).is_some_and(|(state, _)| state.read(cx).is_shown())
 }
 
 /// Notifies Peek when the pointer enters or leaves the right-edge strip.
@@ -319,7 +313,7 @@ fn peek_body(
 		.w(width)
 		.max_h(max_h)
 		.py(px(4.))
-		.child(pixel::stepped_popup_backdrop(bar_t.fill, None, [0., 0., 0., SHEET_STEP]))
+		.child(pixel::popup_backdrop(bar_t.fill, cx))
 		.child(head)
 		.children(rows)
 		.child(pressable)
@@ -411,7 +405,7 @@ fn popover_rows(frame: &Entity<Frame>, model: &TeacherPopoverModel, close: &OnAc
 				.items_center()
 				.bg(bar_t.highlight)
 				.child(div().flex_1().min_w_0().flex().child(Words::new(format!("{} needs you", model.teacher), Role::Ui, bar_t.ink).named("teacher-popover", "waits").cut()))
-				.child(dialog::main_key("teacher-popover", "answer", "Answer", cx).small().on_click(move |_, window, cx| {
+				.child(keys::main("teacher-popover", "answer", "Answer", cx).small().on_click(move |_, window, cx| {
 					close(window, cx);
 					frame.update(cx, |f, cx| f.go(place.clone(), cx));
 				}))
@@ -441,7 +435,7 @@ fn popover_rows(frame: &Entity<Frame>, model: &TeacherPopoverModel, close: &OnAc
 								.child(Words::new("your turn", Role::Small, bar_t.ink).named("teacher-popover", &format!("turn-{}", lesson.id))),
 						),
 				)
-				.child(dialog::plain_key("teacher-popover", &format!("open-{}", lesson.id), "Open", cx).on_click(move |_, window, cx| {
+				.child(keys::plain("teacher-popover", &format!("open-{}", lesson.id), "Open", cx).on_click(move |_, window, cx| {
 					close(window, cx);
 					frame.update(cx, |f, cx| f.go(Place::SavedLesson(id.clone()), cx));
 				}))
@@ -471,7 +465,7 @@ fn popover_rows(frame: &Entity<Frame>, model: &TeacherPopoverModel, close: &OnAc
 				.gap(px(8.))
 				.items_center()
 				.child(div().flex_1().min_w_0().flex().child(Words::new(action.label.clone(), Role::Ui, bar_t.muted).named("teacher-popover", "offer-label").cut()))
-				.child(dialog::plain_key("teacher-popover", "go", label, cx).on_click(move |_, window, cx| {
+				.child(keys::plain("teacher-popover", "go", label, cx).on_click(move |_, window, cx| {
 					close(window, cx);
 					frame.update(cx, |f, cx| f.follow_go(action.clone(), cx));
 				}))

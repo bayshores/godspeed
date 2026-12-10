@@ -1,12 +1,12 @@
 //! Corner pop-up notice for retired setups left on the computer (the old Claude Code plugin or
-//! the old Codex MCP config entry) with `Remove old setup` and `Dismiss` actions. Uses
-//! `tokens.bar.*` dark pop-up tones for contrast on both dark Graphite and light Paper.
+//! the old Codex MCP config entry) with `Remove old setup` and `Dismiss` actions. Its words use
+//! `tokens.bar.*` over the card's glass.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Pixels, SharedString, TestSupportExt as _, px};
 
-use super::dialog;
+use super::keys;
 use super::popup::OnAction;
 use super::update_banner::BANNER_WIDTH;
 use super::words::{Role, Words};
@@ -90,13 +90,13 @@ pub(crate) fn old_setup_notice(model: OldSetupNoticeModel, max_w: Pixels, cx: &A
 
 	let actions = if model.removed.is_some() {
 		let on_dismiss = model.on_dismiss;
-		let ok_btn = dialog::plain_key(PAGE, "ok", "OK", cx).on_click(move |_, window, cx| on_dismiss(window, cx));
+		let ok_btn = keys::plain(PAGE, "ok", "OK", cx).on_click(move |_, window, cx| on_dismiss(window, cx));
 		h_flex().w_full().justify_end().pt(px(4.)).child(ok_btn)
 	} else {
 		let on_dismiss = model.on_dismiss;
 		let on_remove = model.on_remove;
-		let dismiss = dialog::plain_key(PAGE, "dismiss", "Dismiss", cx).on_click(move |_, window, cx| on_dismiss(window, cx));
-		let mut remove = dialog::plain_key(PAGE, "remove", if model.busy { "Removing…" } else { "Remove old setup" }, cx);
+		let dismiss = keys::plain(PAGE, "dismiss", "Dismiss", cx).on_click(move |_, window, cx| on_dismiss(window, cx));
+		let mut remove = keys::plain(PAGE, "remove", if model.busy { "Removing…" } else { "Remove old setup" }, cx);
 		if model.busy {
 			remove = remove.disabled(true);
 		} else {

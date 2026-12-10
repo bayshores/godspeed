@@ -1,6 +1,6 @@
 //! Reusable right workspace column (`368 px` wide, shared by Space and Home):
 //! stationary `40 px` `Plan / File / Deadlines` mode switcher (omitted when only `Deadlines` is
-//! active) with `motion::fill::sliding`, WCAG AA Paper/Dark badges, smooth non-blanking tab body
+//! active) with `motion::fill::sliding`, status-colored badges, smooth non-blanking tab body
 //! entrance settle (`0.45 -> 1.0`, `4 -> 0 pt`), and fading `motion::inert` `Plan` tab on `End plan`.
 
 use std::rc::Rc;
@@ -19,19 +19,13 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::derive_theme::ensure_contrast;
-use crate::look::tokens::hex;
-use crate::motion::fill::sliding;
+use crate::motion::fill::sliding_glass;
 use crate::motion::moment::Moment;
 use crate::motion::{self, Travel};
 use crate::records::lesson::KeptItem;
 use crate::view_state::RightTab;
 
 const PAGE: &str = "ow-right";
-/// Paper light WCAG AA (`>= 4.8:1`) switcher badge inks and subtle light pill fills.
-const PAPER_PLAN_INK: u32 = 0x184f2e;
-const PAPER_PLAN_BG: u32 = 0xd0dacd;
-const PAPER_URGENT_INK: u32 = 0x6e5105;
-const PAPER_URGENT_BG: u32 = 0xe0d9be;
 
 /// Callback invoked when the learner picks a tab in the right-column mode switcher.
 pub(crate) type OnSelectRightTab = Rc<dyn Fn(RightTab, &mut Window, &mut App)>;
@@ -240,13 +234,10 @@ struct SwitcherSpec<'a> {
 
 fn mode_switcher(spec: SwitcherSpec<'_>, window: &mut Window, cx: &mut App) -> AnyElement {
 	let active_idx = spec.tabs.iter().position(|t| *t == spec.active);
-	let (track_bg, indicator_bg, radius_outer) = {
+	// The track's corners hug the keys' own, a hand's width (the 4 px padding) larger.
+	let (track_bg, indicator, radius_key) = {
 		let tokens = &cx.look().tokens;
-		if tokens.is_light {
-			(tokens.surface.page.blend(tokens.text.one.opacity(0.06)), tokens.surface.raised, tokens.radius.raised)
-		} else {
-			(tokens.surface.sheet, tokens.surface.hover, tokens.radius.raised)
-		}
+		(tokens.surface.sheet, tokens.glass.lit, tokens.radius.key)
 	};
 
 	let tab_els: Vec<AnyElement> = spec
@@ -265,7 +256,7 @@ fn mode_switcher(spec: SwitcherSpec<'_>, window: &mut Window, cx: &mut App) -> A
 			let word = Words::new(label, Role::Key, ink).named(PAGE, thing);
 			let word = if picked { word.medium() } else { word };
 			let badge_el = badge.map(|(text, is_plan)| switcher_badge(text, is_plan, thing, cx));
-			let mut key = Key::new(ctl(PAGE, thing), KeyKind::Flat)
+			let mut key = Key::new(ctl(PAGE, thing), KeyKind::Row)
 				.role(A11yRole::Tab)
 				.aria_label(label)
 				.slid(picked)
@@ -273,7 +264,7 @@ fn mode_switcher(spec: SwitcherSpec<'_>, window: &mut Window, cx: &mut App) -> A
 				.px(px(10.))
 				.gap(px(6.))
 				.justify_center()
-				.corner(px(6.))
+				.corner(radius_key)
 				.flex_grow(grow)
 				.flex_shrink(1.)
 				.min_w_0()
@@ -282,9 +273,6 @@ fn mode_switcher(spec: SwitcherSpec<'_>, window: &mut Window, cx: &mut App) -> A
 			if exiting_op.is_none() {
 				let on_select = spec.on_select.clone();
 				key = key.on_click(move |_, window, cx| on_select(tab, window, cx));
-			}
-			if !picked && tokens.is_light {
-				key = key.on_well();
 			}
 			if let Some(op) = exiting_op {
 				motion::inert(div().flex_grow(grow).flex_shrink(1.).min_w_0().opacity(op).child(key.w_full())).into_any_element()
@@ -295,7 +283,7 @@ fn mode_switcher(spec: SwitcherSpec<'_>, window: &mut Window, cx: &mut App) -> A
 		.collect();
 
 	let row = h_flex().w_full().items_center().gap(px(4.)).children(tab_els);
-	let slid = sliding(&format!("ow-right-sw:{}", spec.workspace_key), row, active_idx, indicator_bg, px(6.), window, cx);
+	let slid = sliding_glass(&format!("ow-right-sw:{}", spec.workspace_key), row, active_idx, indicator, window, cx);
 
 	div()
 		.id(reg("ow-right:switcher"))
@@ -303,7 +291,7 @@ fn mode_switcher(spec: SwitcherSpec<'_>, window: &mut Window, cx: &mut App) -> A
 		.flex_none()
 		.h(px(40.))
 		.p(px(4.))
-		.rounded(radius_outer)
+		.rounded(radius_key + px(4.))
 		.bg(track_bg)
 		.child(slid)
 		.test_support()
@@ -312,24 +300,14 @@ fn mode_switcher(spec: SwitcherSpec<'_>, window: &mut Window, cx: &mut App) -> A
 
 fn switcher_badge(text: SharedString, is_plan: bool, thing: &str, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let (bg, ink) = if tokens.is_light {
-		if is_plan {
-			(hex(PAPER_PLAN_BG), hex(PAPER_PLAN_INK))
-		} else {
-			(hex(PAPER_URGENT_BG), hex(PAPER_URGENT_INK))
-		}
-	} else if is_plan {
-		let pill_bg = tokens.status.right_wash;
-		(pill_bg, ensure_contrast(tokens.status.right, &[pill_bg], 5.0))
-	} else {
-		let pill_bg = tokens.surface.page.blend(tokens.status.soon.opacity(0.18));
-		(pill_bg, ensure_contrast(tokens.status.soon, &[pill_bg], 5.0))
-	};
+	// The status color's words on its wash, judged as the wash is seen over the window's background.
+	let (wash, color) = if is_plan { (tokens.status.right_wash, tokens.status.right) } else { (tokens.status.soon.opacity(0.18), tokens.status.soon) };
+	let (bg, ink) = (wash, ensure_contrast(color, &[wash], 5.0, tokens.tint));
 	div()
 		.flex_none()
 		.h(px(20.))
 		.px(px(6.))
-		.rounded(px(4.))
+		.rounded(tokens.radius.mark_key)
 		.bg(bg)
 		.flex()
 		.items_center()
@@ -340,7 +318,6 @@ fn switcher_badge(text: SharedString, is_plan: bool, thing: &str, cx: &App) -> A
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::look::derive_theme::{contrast_ratio, parse_hex_rgb};
 
 	#[test]
 	fn available_and_resolved_tabs_hide_switcher_at_one_mode_and_fall_back_cleanly() {
@@ -354,16 +331,5 @@ mod tests {
 		assert_eq!(resolve_right_tab(RightTab::Plan, false, true), RightTab::File);
 		assert_eq!(resolve_right_tab(RightTab::Plan, false, false), RightTab::Deadlines);
 		assert_eq!(resolve_right_tab(RightTab::Deadlines, true, true), RightTab::Deadlines);
-	}
-
-	#[test]
-	fn paper_switcher_badges_meet_wcag_aa_contrast() {
-		let plan_ink = parse_hex_rgb("#184f2e").unwrap();
-		let plan_bg = parse_hex_rgb("#d0dacd").unwrap();
-		assert!(contrast_ratio(plan_ink, plan_bg) >= 4.8, "Paper Plan badge contrast fell below 4.8:1");
-
-		let urgent_ink = parse_hex_rgb("#6e5105").unwrap();
-		let urgent_bg = parse_hex_rgb("#e0d9be").unwrap();
-		assert!(contrast_ratio(urgent_ink, urgent_bg) >= 4.8, "Paper Deadlines badge contrast fell below 4.8:1");
 	}
 }

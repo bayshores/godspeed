@@ -54,7 +54,7 @@ pub(crate) fn background_job_row(
 	cx: &App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let stop_key = Key::new(ctl(page, &format!("stop-job-{}", job.id)), KeyKind::OnRaised)
+	let stop_key = Key::new(ctl(page, &format!("stop-job-{}", job.id)), KeyKind::Tile)
 		.h(px(30.))
 		.px(px(12.))
 		.disabled(is_stopping)

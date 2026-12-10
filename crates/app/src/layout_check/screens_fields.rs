@@ -403,12 +403,13 @@ fn drop_zone_delivers_dropped_external_paths() {
 	let drop_label = ElementId::Name("txt:fields:files-drop".into());
 	assert!(!shows(&mut cx, window, drop_label.clone()), "drop overlay shown before drag");
 	let dropped = vec![PathBuf::from("/tmp/syllabus.pdf"), PathBuf::from("/tmp/notes.md")];
-	let (position, drop_bounds, drop_tone) = cx
-		.update_window(window, |_, window, cx| {
+	let (position, drop_bounds) = cx
+		.update_window(window, |_, window, _| {
 			let bounds = window.find(ElementId::Name("drop-zone:fields:files".into())).bounds();
-			(bounds.center(), bounds, headless::pixel_of(cx.look().tokens.drop.fill))
+			(bounds.center(), bounds)
 		})
 		.unwrap();
+	let before = headless::picture(&mut cx, window, "fields-drop-before");
 	cx.update_window(window, |_, window, cx| {
 		window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Entered { position, paths: ExternalPaths(dropped.clone().into()) }), cx);
 		window.render_frame(cx);
@@ -416,7 +417,9 @@ fn drop_zone_delivers_dropped_external_paths() {
 	.unwrap();
 	assert!(shows(&mut cx, window, drop_label.clone()), "FileDropEvent::Entered did not mount drop overlay");
 	let sample = Bounds::new(point(drop_bounds.left() + px(4.), drop_bounds.top() + px(4.)), size(px(8.), px(8.)));
-	assert_eq!(headless::differing(&headless::picture(&mut cx, window, "fields-drop-entered"), sample, drop_tone, 8), 0, "drop overlay did not paint tokens.drop.fill over content");
+	// The overlay is see-through, so it shows as a lift of the picture under it, not as one color.
+	let lifted = super::differing_from(&headless::picture(&mut cx, window, "fields-drop-entered"), &before, sample, 8);
+	assert!(lifted > 0, "drop overlay did not paint tokens.drop.fill over content");
 	cx.update_window(window, |_, window, cx| {
 		window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Submit { position }), cx);
 		window.render_frame(cx);

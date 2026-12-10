@@ -11,6 +11,7 @@ use gpui_kit::{AnyElement, App, ElementId, Entity, Hsla, SharedString, TestSuppo
 
 use crate::derive::learner_files::LearnerFile;
 use crate::derive::lesson::Verdict;
+use crate::kit::glass;
 use crate::kit::message_files::message_files;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel;
@@ -18,6 +19,7 @@ use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{clipping, ctl, reg};
 use crate::look::ActiveLook as _;
+use crate::look::derive_theme::ensure_contrast;
 use crate::look::moves::{Curve, Move};
 use crate::math::Formula;
 use crate::motion::glide::glide;
@@ -46,7 +48,7 @@ pub(crate) fn flash_share(linear: f32, reduced: bool) -> f32 {
 }
 
 /// The learner's words and files, `at` in the column, as wide as they need up to 82 % of it, on an
-/// elevated tonal chat bubble distinct from `surface.sheet` on both dark and Paper light themes.
+/// glass tile.
 pub(crate) fn plate(words: &SharedString, files: &[LearnerFile], at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
 	let files = message_files("lesson", at, files, window, cx);
 	let tokens = &cx.look().tokens;
@@ -54,8 +56,8 @@ pub(crate) fn plate(words: &SharedString, files: &[LearnerFile], at: usize, wind
 	let plate = div()
 		.id(reg(&format!("lesson:plate-{at}")))
 		.max_w(relative(0.82))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.user_bubble_fill())
+		.relative()
+		.child(glass::backdrop(tokens.glass.card))
 		.flex()
 		.flex_col()
 		.gap(px(8.))
@@ -88,9 +90,9 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 		_ => 0.,
 	};
 
-	let (plate_fill, text_one, text_two, status_right, status_soon, status_wrong, selected, status_ink, chip_h) = {
+	let (plate_fill, text_one, text_two, (right, soon, wrong), (right_wash, wrong_wash), selected, chip_h, tint) = {
 		let t = &cx.look().tokens;
-		(t.keys.on_raised.face.rest, t.text.one, t.text.two, t.status.right, t.status.soon, t.status.wrong, t.surface.selected, t.on_status(), t.size.chip)
+		(t.glass.tile.fill, t.text.one, t.text.two, (t.status.right, t.status.soon, t.status.wrong), (t.status.right_wash, t.status.wrong_wash), t.surface.selected, t.size.chip, t.tint)
 	};
 	let card_bg = flash_tone.map_or(plate_fill, |tone| plate_fill.interpolate(&tone, flash));
 	let q_ink = text_two;
@@ -98,11 +100,12 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 
 	let verdict_chip = block.verdict.map(|verdict| {
 		let (bg, fg) = match verdict {
-			Verdict::Right => (status_right, status_ink),
-			Verdict::Partial => (status_soon, status_ink),
-			Verdict::Wrong => (status_wrong, status_ink),
+			Verdict::Right => (right_wash, right),
+			Verdict::Partial => (soon.opacity(0.16), soon),
+			Verdict::Wrong => (wrong_wash, wrong),
 			Verdict::DidntKnow | Verdict::Skipped => (selected, text_two),
 		};
+		let fg = chip_ink(fg, bg, tint);
 		let opacity = match (released, verdict == Verdict::Skipped) {
 			(Some(moment), false) => {
 				let t = moment.at(cx.look().moves.hover.enter, Duration::ZERO, Travel::Tone, window, cx);
@@ -131,8 +134,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 
 	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 270 } else { 90 }).color(q_ink);
 	let toggle_state = open_state.clone();
-	let toggle_btn = Key::new(ctl("lesson", &format!("answered-toggle-{at}")), KeyKind::Flat)
-		.on_well()
+	let toggle_btn = Key::new(ctl("lesson", &format!("answered-toggle-{at}")), KeyKind::Row)
 		.size(px(26.))
 		.justify_center()
 		.tip(if open { "Hide details" } else { "Show details" })
@@ -154,7 +156,7 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 		.children(compact_answer)
 		.child(toggle_btn);
 
-	let details = open.then(|| answered_details(block, (at, show_given), (a_ink, status_right), page, window, cx));
+	let details = open.then(|| answered_details(block, (at, show_given), (a_ink, right), page, window, cx));
 	let thinking = block
 		.thinking
 		.as_ref()
@@ -177,17 +179,23 @@ pub(crate) fn answered(page: &Entity<LessonPage>, block: &AnsweredBlock, at: usi
 	(card_bg, card)
 }
 
+/// A chip's words keep the panel's 4.5 on its wash, judged as the wash is seen over the fog.
+fn chip_ink(ink: Hsla, wash: Hsla, tint: Hsla) -> Hsla {
+	ensure_contrast(ink, &[wash], 4.5, tint)
+}
+
 /// How the teacher closed a problem, under the learner's answer, in the answered card's well: the
 /// outcome chip and verdict, and the model solution folded behind "Show solution".
 pub(crate) fn concluded(page: &Entity<LessonPage>, block: &ConcludedRecord, at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
 	let open_state = window.use_keyed_state(ElementId::Name(format!("solution-open:{}", block.tool_call_id).into()), cx, |_, _| false);
 	let open = *open_state.read(cx);
-	let (plate_fill, text_one, text_two, status_right, selected, status_ink, chip_h) = {
+	let (plate_fill, text_one, text_two, (status_right, right_wash), selected, chip_h, tint) = {
 		let t = &cx.look().tokens;
-		(t.keys.on_raised.face.rest, t.text.one, t.text.two, t.status.right, t.surface.selected, t.on_status(), t.size.chip)
+		(t.glass.tile.fill, t.text.one, t.text.two, (t.status.right, t.status.right_wash), t.surface.selected, t.size.chip, t.tint)
 	};
 	let chip = block.outcome.map(|outcome| {
-		let (bg, fg) = if outcome.solved() { (status_right, status_ink) } else { (selected, text_two) };
+		let (bg, fg) = if outcome.solved() { (right_wash, status_right) } else { (selected, text_two) };
+		let fg = chip_ink(fg, bg, tint);
 		div()
 			.relative()
 			.flex_none()
@@ -203,10 +211,11 @@ pub(crate) fn concluded(page: &Entity<LessonPage>, block: &ConcludedRecord, at: 
 		in_role(Role::Talk, text_one, cx).w_full().child(line)
 	});
 	let toggle = block.solution.as_ref().map(|_| {
+		let tokens = &cx.look().tokens;
+		let text_two = tokens.panel_ink(text_two, plate_fill, gpui_kit::white().opacity(tokens.glass.push.hover));
 		let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 270 } else { 90 }).color(text_two);
 		let words = if open { "Hide solution" } else { "Show solution" };
-		Key::new(ctl("lesson", &format!("solution-{at}")), KeyKind::Flat)
-			.on_well()
+		Key::new(ctl("lesson", &format!("solution-{at}")), KeyKind::Row)
 			.items_center()
 			.gap(px(6.))
 			.px(px(8.))
@@ -349,17 +358,13 @@ pub(crate) fn thinking_row(
 	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if open { 90 } else { 0 }).color(tokens.text.three);
 	let toggle_page = page.clone();
 	let toggle_key = key.clone();
-	let mut trigger = Key::new(ctl("lesson", thing), KeyKind::Flat)
+	let trigger = Key::new(ctl("lesson", thing), KeyKind::Row)
 		.h(px(28.))
 		.px(px(6.))
 		.gap(px(6.))
 		.child(chevron)
 		.child(Words::new("Your thinking", Role::Ui, tokens.text.two).named("lesson", &format!("{thing}-label")))
 		.on_click(move |_, _, cx| toggle_page.update(cx, |p, cx| p.toggle_thinking_row(toggle_key.clone(), default_open, cx)));
-	if in_card || tokens.is_light {
-		trigger = trigger.on_well();
-	}
-
 	let body = open.then(|| {
 		let words: AnyElement = if has_math(text) {
 			in_role(Role::Body, tokens.text.two, cx)
@@ -423,9 +428,9 @@ pub(crate) fn drawn(typed: &TypedMath, color: Hsla) -> AnyElement {
 	}
 }
 
-/// One open-page step block (`max_w 760px`), optionally headed by its number on a notched space-color
-/// block (`#6f9a7e` etc. + `#0c0c0c` ink) and step name (`docs/ui-rules.md`).
-pub(crate) fn step_block(label: Option<&SharedString>, plan_steps: &[SharedString], content: AnyElement, (measure, color): (f32, Hsla), cx: &App) -> gpui_kit::Div {
+/// One open-page step block (`max_w 760px`), optionally headed by its number on the lit glass and
+/// step name (`docs/ui-rules.md`).
+pub(crate) fn step_block(label: Option<&SharedString>, plan_steps: &[SharedString], content: AnyElement, measure: f32, cx: &App) -> gpui_kit::Div {
 	let tokens = &cx.look().tokens;
 	let heading = label.map(|label| {
 		let step_name = label.as_ref().parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|i| plan_steps.get(i)).cloned();
@@ -438,8 +443,8 @@ pub(crate) fn step_block(label: Option<&SharedString>, plan_steps: &[SharedStrin
 			.flex()
 			.items_center()
 			.justify_center()
-			.child(pixel::notched_backdrop(color, None))
-			.child(Words::new(label.clone(), Role::Count, tokens.text.on_space).named("lesson", &format!("step-number-{label}")));
+			.child(glass::backdrop(tokens.glass.lit))
+			.child(Words::new(label.clone(), Role::Count, tokens.text.one).named("lesson", &format!("step-number-{label}")));
 		h_flex()
 			.w_full()
 			.items_center()
@@ -455,7 +460,7 @@ pub(crate) fn step_block(label: Option<&SharedString>, plan_steps: &[SharedStrin
 pub(crate) fn jump_to_end_row(page: &Entity<LessonPage>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let page = page.clone();
-	let key = Key::new(ctl("lesson", "jump-end"), KeyKind::Plain)
+	let key = Key::new(ctl("lesson", "jump-end"), KeyKind::Tile)
 		.small()
 		.tip("Jump to latest")
 		.child(PixelIcon::new(PixelGlyph::Chevron).rotate(90).color(tokens.text.one))

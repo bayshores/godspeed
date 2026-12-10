@@ -7,7 +7,7 @@ pub(crate) mod general;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Hsla, Pixels, Role as A11yRole, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, App, Role as A11yRole, SharedString, TestSupportExt as _, Window, div, px};
 
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::words::{Role, Words};
@@ -16,7 +16,6 @@ use crate::look::ActiveLook as _;
 use crate::look::derive_theme::DEFAULT_READING_FONT;
 use crate::motion;
 use crate::records::settings_page::{VaultFolderRecord, VaultState, VaultStatusRecord, VaultWaitingRecord};
-use crate::look::fonts::display_face;
 
 pub(crate) const PAGE: &str = "settings";
 
@@ -55,7 +54,7 @@ pub(crate) fn page_title(page: &str, thing: &str, text: impl Into<SharedString>,
 	let role = if narrow { tokens.type_.page_title_narrow } else { tokens.type_.page_title };
 	div()
 		.id(gpui_kit::ElementId::Name(format!("txt:{page}:{thing}").into()))
-		.font_family(display_face(role.size))
+		.font_family(tokens.fonts.ui)
 		.text_size(role.size)
 		.line_height(role.line)
 		.font_weight(role.weight)
@@ -65,43 +64,34 @@ pub(crate) fn page_title(page: &str, thing: &str, text: impl Into<SharedString>,
 		.into_any_element()
 }
 
-/// One horizontal `.lh-tabs` bar with a `220 ms` sliding underline via
-/// `motion::fill::sliding_underline` (`4 px` `--lh-spot` on Space tabs, `2 px` foreground on Settings).
+/// One horizontal row of tab tiles. The lit glass glides (`220 ms`, `motion::fill::sliding_glass`) to the
+/// picked tab, whose key draws nothing of its own.
 pub(crate) fn tab_row_sliding(
 	(id, motion_id): (gpui_kit::ElementId, &str),
 	tabs: Vec<AnyElement>,
 	picked: Option<usize>,
-	(tone, bar_h): (Hsla, Pixels),
 	window: &mut Window,
 	cx: &mut App,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
-	let border = cx.look().tokens.surface.border;
+	let lit = cx.look().tokens.glass.lit;
 	let list = h_flex().relative().w_full().gap(px(6.)).children(tabs);
-	let strip = motion::fill::sliding_underline(motion_id, list, picked, tone, bar_h, window, cx);
-	div()
-		.id(id)
-		.role(A11yRole::TabList)
-		.relative()
-		.w_full()
-		.child(div().absolute().left_0().right_0().bottom_0().h(px(2.)).bg(border))
-		.child(strip)
+	let strip = motion::fill::sliding_glass(motion_id, list, picked, lit, window, cx);
+	div().id(id).role(A11yRole::TabList).relative().w_full().child(strip)
 }
 
-/// One `.lh-tab` button for `tab_row_sliding` (zero rectangular hover fill, text brightens on
-/// hover, underline owned exclusively by `motion::fill::sliding_underline`).
-pub(crate) fn tab_key_bare(page: &str, thing: &str, label: impl Into<SharedString>, picked: bool, cx: &App) -> Key {
+/// One tab tile for `tab_row_sliding`: a glass tile, lit by the row's gliding fill while picked.
+pub(crate) fn tab_key(page: &str, thing: &str, label: impl Into<SharedString>, picked: bool, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	let fg = if picked { tokens.text.one } else { tokens.text.two };
 	let text: SharedString = label.into();
-	Key::new(ctl(page, thing), KeyKind::Flat)
+	Key::new(ctl(page, thing), KeyKind::Tile)
 		.role(A11yRole::Tab)
 		.aria_label(text.clone())
 		.selected(picked)
 		.slid(picked)
-		.fill_share(0.)
-		.h(px(44.))
+		.h(px(40.))
 		.px(px(14.))
-		.corner(px(0.))
+		.corner(tokens.radius.key)
 		.lead(
 			Words::new(text.clone(), Role::Section, fg).upright().named(page, thing),
 			Words::new(text, Role::Section, tokens.text.one).upright().named(page, thing),
@@ -119,7 +109,7 @@ pub(crate) fn settings_group(id: &str, title: impl Into<SharedString>, rows: Vec
 		.child(h_flex().w_full().min_h(px(48.)).items_center().child(Words::new(title, Role::Display, tokens.text.one).named(PAGE, &format!("grp-{id}"))))
 		.child(v_flex().w_full().children(rows))
 		.test_support();
-	crate::kit::sheet::sheet(None, cx)
+	crate::kit::sheet::sheet(cx)
 		.id(reg_fills(&format!("settings:card-{id}"), "settings cards stretch to match the tallest card in their row"))
 		.flex()
 		.flex_col()

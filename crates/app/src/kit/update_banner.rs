@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Pixels, TestSupportExt as _, Window, div, px};
 
 use super::dialog::{self, Card, Open};
+use super::keys;
 use super::pixel;
 use super::popup::OnAction;
 use super::words::{Role, Words};
@@ -76,14 +77,14 @@ pub(crate) fn update_banner(model: UpdateBannerModel, max_w: Pixels, cx: &App) -
 			.gap(px(4.))
 			.pt(px(2.))
 			.child(div().w(track_w).h(px(6.)).bg(bar.border).child(div().w(fill_w).h(px(6.)).bg(bar.ink)))
-			.child(Words::new(pct_label, Role::Count, tokens.floating_popup_muted()).named(PAGE, "percent"))
+			.child(Words::new(pct_label, Role::Count, tokens.text.two).named(PAGE, "percent"))
 	});
 
 	let actions = ready.then(|| {
 		let on_later = model.on_later;
 		let on_restart = model.on_restart;
-		let later = dialog::plain_key(PAGE, "later", "Later", cx).on_click(move |_, window, cx| on_later(window, cx));
-		let restart = dialog::main_key(PAGE, "restart", "Restart to update", cx).on_click(move |_, window, cx| on_restart(window, cx));
+		let later = keys::plain(PAGE, "later", "Later", cx).on_click(move |_, window, cx| on_later(window, cx));
+		let restart = keys::main(PAGE, "restart", "Restart to update", cx).on_click(move |_, window, cx| on_restart(window, cx));
 		h_flex().w_full().justify_end().gap(px(8.)).pt(px(4.)).child(later).child(restart)
 	});
 
@@ -96,9 +97,9 @@ pub(crate) fn update_banner(model: UpdateBannerModel, max_w: Pixels, cx: &App) -
 			.py(px(16.))
 			.gap(px(8.))
 			.occlude()
-			.child(pixel::floating_popup_backdrop(tokens.floating_popup_fill()))
+			.child(pixel::popup_backdrop(tokens.menu.fill, cx))
 			.child(Words::new(title, Role::Section, bar.ink).named(PAGE, "title").wraps())
-			.child(Words::new(body, Role::Ui, tokens.floating_popup_muted()).named(PAGE, "body").wraps())
+			.child(Words::new(body, Role::Ui, tokens.text.two).named(PAGE, "body").wraps())
 			.children(progress)
 			.children(actions)
 			.test_support()
@@ -117,18 +118,18 @@ pub(crate) fn restart_confirm_dialog(
 ) -> AnyElement {
 	let bar = cx.look().tokens.bar;
 	let width = dialog::width(px(420.), window, cx);
-	let later_btn = dialog::plain_key("restart-update", "later", "Later", cx).on_click({
+	let later_btn = keys::plain("restart-update", "later", "Later", cx).on_click({
 		let on_later = on_later.clone();
 		move |_, window, cx| on_later(window, cx)
 	});
-	let restart_btn = dialog::main_key("restart-update", "now", "Restart now", cx).on_click(move |_, window, cx| on_restart(window, cx));
+	let restart_btn = keys::main("restart-update", "now", "Restart now", cx).on_click(move |_, window, cx| on_restart(window, cx));
 	let body = v_flex()
 		.w_full()
 		.gap(px(18.))
 		.child(Words::new(format!("{teacher} is answering you. Restarting stops {teacher}."), Role::Body, bar.muted).named("restart-update", "body").wraps())
 		.child(h_flex().w_full().justify_end().gap(px(8.)).child(later_btn).child(restart_btn))
 		.into_any_element();
-	let card = Card { name: "restart-update", title: "Restart godspeed?".into(), width, body };
+	let card = Card { name: "restart-update", title: "Restart godspeed?".into(), width, body, has_cancel: true };
 	dialog::draw(open, card, move |window, cx| on_later(window, cx), window, cx)
 }
 

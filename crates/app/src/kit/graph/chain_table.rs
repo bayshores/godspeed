@@ -15,9 +15,8 @@ use super::PAGE;
 use crate::derive::graph_chain::{
 	ChainSort, ChainSortCol, ClusterGroup, GroupKind, ReasoningChain, TickMark, chains_for_propositions, count_line, fact_count, group_chains, group_display_name, matching_chains, tick_state,
 };
-use crate::kit::dialog;
 use crate::kit::field::on_page;
-use crate::kit::keys::{Key, KeyKind};
+use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::settings::page_title;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
@@ -88,7 +87,7 @@ pub(crate) fn chain_table_overlay(model: &GraphModel, snap: &GraphSnapshotView, 
 	let searching = !model.chain_query.trim().is_empty();
 
 	let close_page = model.page.clone();
-	let close_key = Key::new(ctl(PAGE, "chains-close"), KeyKind::Plain)
+	let close_key = Key::new(ctl(PAGE, "chains-close"), KeyKind::Tile)
 		.h(tokens.size.key)
 		.px(px(12.))
 		.gap(px(6.))
@@ -119,7 +118,7 @@ pub(crate) fn chain_table_overlay(model: &GraphModel, snap: &GraphSnapshotView, 
 		let arrow = on.then(|| {
 			PixelIcon::new(PixelGlyph::Chevron).rotate(if model.chain_sort.asc { 270 } else { 90 }).color(tokens.text.two)
 		});
-		let key = Key::new(ctl(PAGE, slug), if on { KeyKind::Plain } else { KeyKind::Flat })
+		let key = Key::new(ctl(PAGE, slug), if on { KeyKind::Tile } else { KeyKind::Row })
 			.h(tokens.size.bar_key)
 			.px(px(10.))
 			.gap(px(4.))
@@ -129,7 +128,7 @@ pub(crate) fn chain_table_overlay(model: &GraphModel, snap: &GraphSnapshotView, 
 		sort_row = sort_row.child(key);
 	}
 
-	let mut list = sheet(None, cx).flex().flex_col().w_full().px(px(24.)).py(px(16.)).gap(px(6.));
+	let mut list = sheet(cx).flex().flex_col().w_full().px(px(24.)).py(px(16.)).gap(px(6.));
 	if groups.is_empty() {
 		list = list.child(Words::new("No matching facts.", Role::Ui, tokens.text.two).named(PAGE, "chains-nomatch"));
 	} else {
@@ -242,7 +241,7 @@ fn picked_selection_bar(model: &GraphModel, pad_x: Pixels, cx: &App) -> AnyEleme
 				.items_center()
 				.gap(px(8.))
 				.child(clear_key)
-				.child(dialog::danger_key(PAGE, "chains-delete", "Delete", cx).on_click(move |_, window, cx| del_page.update(cx, |g, cx| g.ask_delete_selected(window, cx)))),
+				.child(keys::danger(PAGE, "chains-delete", "Delete", cx).on_click(move |_, window, cx| del_page.update(cx, |g, cx| g.ask_delete_selected(window, cx)))),
 		)
 		.test_support()
 		.into_any_element()
@@ -322,7 +321,7 @@ fn chain_block(
 
 fn expander(slug: &str, open: bool, on_click: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl(PAGE, slug), KeyKind::Flat)
+	Key::new(ctl(PAGE, slug), KeyKind::Row)
 		.aria_label(if open { "Collapse group" } else { "Expand group" })
 		.aria_expanded(open)
 		.size(px(24.))
@@ -337,7 +336,7 @@ fn tick_box(slug: &str, mark: TickMark, on_click: impl Fn(&mut Window, &mut App)
 	let bg = match mark {
 		TickMark::Empty => tokens.surface.hover,
 		TickMark::Mixed => tokens.surface.selected,
-		TickMark::Checked => tokens.keys.main.rest,
+		TickMark::Checked => tokens.glass.tile.fill,
 	};
 	let inner = match mark {
 		TickMark::Empty => None,
@@ -350,7 +349,7 @@ fn tick_box(slug: &str, mark: TickMark, on_click: impl Fn(&mut Window, &mut App)
 		TickMark::Checked => gpui_kit::Toggled::True,
 	};
 	let border_color = if mark == TickMark::Empty { tokens.surface.edge } else { bg };
-	Key::new(ctl(PAGE, slug), KeyKind::Flat)
+	Key::new(ctl(PAGE, slug), KeyKind::Row)
 		.role(gpui_kit::Role::CheckBox)
 		.aria_label("Select")
 		.aria_toggled(toggled)

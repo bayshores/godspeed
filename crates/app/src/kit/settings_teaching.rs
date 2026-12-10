@@ -5,7 +5,6 @@
 use std::rc::Rc;
 
 use gpui_kit::base::Selectable as _;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
@@ -108,7 +107,7 @@ pub(crate) fn draw_section(page: &Entity<SettingsTeachingPage>, wide: bool, wind
 
 fn draw_area_list(page: &Entity<SettingsTeachingPage>, areas: &[TeachingAreaMeta], pick: &str, cx: &App) -> AnyElement {
 	// One row per area, then Space rules and Remembered, each a word in ink, the picked one
-	// medium on the highlighter.
+	// medium on the lit glass.
 	let rows = areas
 		.iter()
 		.map(|area| (area.id, area.label))
@@ -117,19 +116,18 @@ fn draw_area_list(page: &Entity<SettingsTeachingPage>, areas: &[TeachingAreaMeta
 		let tokens = &cx.look().tokens;
 		let active = pick == id;
 		let click_page = page.clone();
-		let row_ink = if active { tokens.on_highlight() } else { tokens.text.one };
+		let row_ink = if active { tokens.text.max } else { tokens.text.one };
 		let words = Words::new(label, Role::Ui, row_ink).upright().named(PAGE, &format!("area-label-{id}"));
-		let row = Key::new(ctl(PAGE, &format!("area-{id}")), KeyKind::Flat)
+		Key::new(ctl(PAGE, &format!("area-{id}")), KeyKind::Row)
 			.selected(active)
 			.w_full()
 			.h_auto()
 			.px(px(12.))
 			.py(px(10.))
 			.child(div().flex_1().min_w_0().flex().child(if active { words.medium() } else { words }.cut()))
-			.on_click(move |_, _, cx| click_page.update(cx, |p, cx| p.select_item(id, cx)));
-		if active { row.fill(tokens.surface.highlight) } else { row }
+			.on_click(move |_, _, cx| click_page.update(cx, |p, cx| p.select_item(id, cx)))
 	});
-	sheet(None, cx).flex().flex_col().w_full().p(px(8.)).children(rows).into_any_element()
+	sheet(cx).flex().flex_col().w_full().p(px(8.)).children(rows).into_any_element()
 }
 
 fn draw_area_sheet(
@@ -155,7 +153,7 @@ fn draw_area_sheet(
 
 	// A settings card: its head, the area's line, then its rows close together.
 	let full_hint = format!("What {} reads before every lesson.{}", view.teacher_name, if edited { " You changed these." } else { "" });
-	sheet(None, cx)
+	sheet(cx)
 		.id(reg("settings-teaching:sheet"))
 		.flex()
 		.flex_col()
@@ -320,7 +318,7 @@ fn draw_rules_block(page: &Entity<SettingsTeachingPage>, area_id: &'static str, 
 					.items_center()
 					.gap(px(8.))
 					.child(div().flex_1().min_w_0().child(edit_field))
-					.child(keys::main(PAGE, &format!("rule-save-{i}"), "Save", cx).on_click(move |_, _, cx| save_page.update(cx, |p, cx| p.save_edit_rule(area_id, cx))))
+					.child(keys::plain(PAGE, &format!("rule-save-{i}"), "Save", cx).on_click(move |_, _, cx| save_page.update(cx, |p, cx| p.save_edit_rule(area_id, cx))))
 					.child(keys::quiet(PAGE, &format!("rule-cancel-{i}"), "Cancel", cx).on_click(move |_, _, cx| cancel_page.update(cx, SettingsTeachingPage::cancel_edit_rule)))
 					.into_any_element();
 			}
@@ -332,16 +330,16 @@ fn draw_rules_block(page: &Entity<SettingsTeachingPage>, area_id: &'static str, 
 			let saved = saved_at.map(|iso| {
 				let day = SharedString::from(saved_day_label(iso));
 				let words = Words::new(format!("Saved by {}", view.teacher_name), Role::Ui, cx.look().tokens.text.two).named(PAGE, &format!("rule-saved-{i}"));
-				div().id(ctl(PAGE, &format!("rule-saved-tip-{i}"))).flex_none().child(words).tooltip(move |window, cx| Tooltip::new(day.clone()).build(window, cx))
+				div().id(ctl(PAGE, &format!("rule-saved-tip-{i}"))).flex_none().child(words).tooltip(move |window, cx| crate::kit::words::tip(day.clone(), window, cx))
 			});
 			let tokens = &cx.look().tokens;
-			let rm_btn = Key::new(ctl(PAGE, &format!("rule-rm-{i}")), KeyKind::Flat)
+			let rm_btn = Key::new(ctl(PAGE, &format!("rule-rm-{i}")), KeyKind::Row)
 				.size(px(24.))
 				.justify_center()
 				.tip("Remove rule")
 				.child(PixelIcon::new(PixelGlyph::Close).color(tokens.text.two))
 				.on_click(move |_, _, cx| remove_page.update(cx, |p, cx| p.remove_rule(area_id, &rule_for_rm, cx)));
-			let text_btn = Key::new(ctl(PAGE, &format!("rule-chip-{i}")), KeyKind::Flat)
+			let text_btn = Key::new(ctl(PAGE, &format!("rule-chip-{i}")), KeyKind::Row)
 				.min_w_0()
 				.h_auto()
 				.p(px(0.))

@@ -13,7 +13,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, Pixels, SharedString, TestSupportExt as _, Window, div, img, px, relative};
 
-use super::figure_image::{VisualState, cached_visual, figure_inks, picture_on, shown_svg};
+use super::figure_image::{VisualState, cached_visual, figure_inks, inked_image, picture_on, shown_svg};
 use crate::derive::lesson_layout::figure_size;
 use crate::kit::figure_sheet::{figure_key, figure_sheet};
 use crate::kit::pan_zoom::{FitPicture, FitView, fit_view};
@@ -37,8 +37,7 @@ const SHAPE: f32 = 1200. / 640.;
 /// The page piece in the reading column on its sheet, `printed` or in the look's ink, with "As
 /// printed" above it and its caption below.
 pub(crate) fn figure(page: &Entity<LessonPage>, data: &FigureData, printed: bool, cx: &mut App) -> AnyElement {
-	let well = cx.look().tokens.surface.well;
-	let picture = picture_on(&data.bytes, printed, well, cx);
+	let picture = picture_on(&data.bytes, printed, cx);
 	let tokens = &cx.look().tokens;
 	let page = page.clone();
 	let key = figure_key("lesson", "as-printed", IconName::File, "As printed", tokens.text.two).selected(printed).on_click(move |_, _, cx| page.update(cx, LessonPage::toggle_printed));
@@ -50,17 +49,13 @@ pub(crate) fn figure(page: &Entity<LessonPage>, data: &FigureData, printed: bool
 /// The desk paper slip (`#e9e9e7` dimmed 0.82 on dark themes): inset `WorkStripes` top band,
 /// `900ms` 6 px rounded margin highlighter bar drawing top-to-bottom, and the file page thumbnail.
 pub(crate) fn reading_row(data: &FigureData, opened: Moment, window: &mut Window, cx: &mut App) -> AnyElement {
-	let picture = picture_on(&data.bytes, true, cx.look().tokens.surface.page, cx);
+	let picture = inked_image(&data.bytes, true, cx);
 	let tokens = &cx.look().tokens;
-	// Paper slip palette (`#e9e9e7` / ink `#2b2b2b`), dimmed to 0.82 brightness on dark themes.
-	let (paper_bg, paper_ink, paper_muted) = if tokens.is_light {
-		(hex(0xe9e9e7), hex(0x2b2b2b), hex(0x555552))
-	} else {
-		(hex(0xbfbfbd), hex(0x232323), hex(0x4a4a47))
-	};
+	// Paper slip palette (`#e9e9e7` / ink `#2b2b2b`), dimmed to 0.82 brightness over the fog.
+	let (paper_bg, paper_ink, paper_muted) = (hex(0xbfbfbd), hex(0x232323), hex(0x4a4a47));
 	let highlight = tokens.surface.highlight;
 	let mark_share = opened.at(Move::ms(900, Curve::Bezier(0.2, 0., 0., 1.)), Duration::ZERO, Travel::Place, window, cx).clamp(0., 1.);
-	let small = div().w(px(56.)).aspect_ratio(SHAPE).flex_none().rounded(px(3.)).overflow_hidden().children(picture.map(|picture| img(ImageSource::Render(picture)).size_full().rounded(px(3.))));
+	let small = div().w(px(56.)).aspect_ratio(SHAPE).flex_none().rounded(tokens.radius.square).overflow_hidden().children(picture.map(|picture| img(ImageSource::Render(picture)).size_full().rounded(tokens.radius.square)));
 	let words = v_flex()
 		.flex_1()
 		.min_w_0()
@@ -72,14 +67,14 @@ pub(crate) fn reading_row(data: &FigureData, opened: Moment, window: &mut Window
 		.flex_none()
 		.self_stretch()
 		.relative()
-		.child(div().absolute().top_0().left_0().w(px(6.)).h(relative(mark_share)).rounded(px(3.)).bg(highlight));
+		.child(div().absolute().top_0().left_0().w(px(6.)).h(relative(mark_share)).rounded(tokens.radius.square).bg(highlight));
 	v_flex()
 		.id(reg("lesson:desk-paper"))
 		.relative()
 		.w_full()
 		.overflow_hidden()
-		.child(pixel::sheet_backdrop(paper_bg, None))
-		// Inset the top stripe band past the 8 px rounded corners so GPUI never lets square corners poke out.
+		.child(pixel::sheet_backdrop(paper_bg))
+		// Inset the top stripe band past the sheet's corners (`SHEET_STEP`) so square corners never poke out.
 		.child(div().w_full().px(px(pixel::SHEET_STEP)).child(WorkStripes::new("lesson:paper-stripes").height(px(4.))))
 		.child(h_flex().w_full().items_center().gap(px(12.)).px(px(12.)).py(px(10.)).child(read_mark).child(small).child(words))
 		.test_support()
@@ -141,7 +136,7 @@ pub(crate) fn visual_figure(page: &Entity<LessonPage>, fig: &VisualFigure, name:
 /// the lesson.
 pub(crate) fn enlarged_page((bytes, printed, view): (&Arc<[u8]>, bool, &Entity<FitView>), height: Pixels, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 	let fill = cx.look().tokens.surface.well;
-	picture_on(bytes, printed, fill, cx).map(|image| {
+	picture_on(bytes, printed, cx).map(|image| {
 		let natural = image.size(0);
 		let size = Room { w: natural.width.0 as f32, h: natural.height.0 as f32 };
 		let spec = FitPicture { name: "page-focus", size, fit_tip: "Fit page to view", height, fill, on_popup: false };

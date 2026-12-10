@@ -279,7 +279,7 @@ fn check_five_settings_tabs(
 	seed_all_five_settings_tabs(cx, window, frame);
 	for (tab_id, expected_reg) in [
 		("nav-general", "settings:group-updates"),
-		("nav-appearance", "settings:group-background"),
+		("nav-appearance", "settings:card-reading"),
 		("nav-teacher", "settings-teacher:card"),
 		("nav-teaching", "settings-teaching:sheet"),
 		("nav-plugins", "settings-plugins:sheet"),

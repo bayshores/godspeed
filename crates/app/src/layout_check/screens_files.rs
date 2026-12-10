@@ -17,7 +17,7 @@ use crate::kit::files_tab::model::DRAWER_WIDTH_KEY;
 use crate::kit::{ctl, reg};
 use crate::layout_check::Found;
 use crate::look::compose::Width;
-use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
+use crate::look::derive_theme::AppearanceSpec;
 use crate::pages::files_state::SelectedNode;
 use crate::pages::{Place, SpacePage};
 use crate::records::files::{SpaceTreeData, TreeDirNode, TreeFileNode, TreeNode};
@@ -163,7 +163,6 @@ fn check_drawer_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> V
 
 struct ZoomCase {
 	label: &'static str,
-	bg: Option<&'static str>,
 	text_size: f32,
 	pic: Option<&'static str>,
 }
@@ -225,30 +224,29 @@ fn long_filename_tree() -> SpaceTreeData {
 	}
 }
 
-fn apply_zoom_view(frame: &Entity<Frame>, bg: Option<&str>, text_size: f32, cx: &mut gpui_kit::App) {
+fn apply_zoom_view(frame: &Entity<Frame>, text_size: f32, cx: &mut gpui_kit::App) {
 	frame.update(cx, |f, cx| {
-		f.apply_appearance(AppearanceSettingsRecord { background: bg.map(str::to_owned), ..Default::default() }, cx);
+		f.apply_appearance(AppearanceSettingsRecord::default(), cx);
 		f.set_text_size(text_size, cx);
 	});
 	// `set_text_size` snaps to `TEXT_SIZES` rungs (1.1, 1.25, ...); apply exact `text_size` to Quiet
 	// tokens when testing an in-between zoom such as 1.18x without activating pinch-to-zoom.
-	crate::look::apply_appearance(&AppearanceSpec { background: bg.map(str::to_owned), text_size, ..Default::default() }, cx);
+	crate::look::apply_appearance(&AppearanceSpec { text_size, ..Default::default() }, cx);
 }
 
 #[test]
 fn files_drawer_and_tab_truncate_long_names_and_show_root_folder_across_zooms() {
 	let now_ms = clock::now_ms();
 	let cases = [
-		ZoomCase { label: "dark-100", bg: None, text_size: 1.0, pic: None },
-		ZoomCase { label: "dark-118", bg: None, text_size: 1.18, pic: Some("drawer-fixed-dark-118") },
-		ZoomCase { label: "paper-118", bg: Some(PAPER_HEX), text_size: 1.18, pic: Some("drawer-fixed-paper-118") },
-		ZoomCase { label: "dark-125", bg: None, text_size: 1.25, pic: None },
+		ZoomCase { label: "dark-100", text_size: 1.0, pic: None },
+		ZoomCase { label: "dark-118", text_size: 1.18, pic: Some("drawer-fixed-dark-118") },
+		ZoomCase { label: "dark-125", text_size: 1.25, pic: None },
 	];
 	for case in cases {
 		// Open on Graph where the left column is not inline, so the Quick File Tree drawer mounts at 1440.
 		let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(now_ms), Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph });
 		cx.update(|cx| {
-			apply_zoom_view(&frame, case.bg, case.text_size, cx);
+			apply_zoom_view(&frame, case.text_size, cx);
 			let drawer = frame.read(cx).file_tree().clone();
 			drawer.update(cx, |d, cx| {
 				d.set_fixture(SPACE_ID.into(), long_filename_tree(), None, cx);
@@ -375,7 +373,7 @@ fn top_bar_sync_and_files_tooltips_open_below_bar_and_files_clicks_toggle_drawer
 	let now_ms = clock::now_ms();
 	let graph_place = Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph };
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(HEIGHT)), |_| views::with_data(now_ms), graph_place);
-	cx.update(|cx| apply_zoom_view(&frame, None, 1.18, cx));
+	cx.update(|cx| apply_zoom_view(&frame, 1.18, cx));
 	settle(&mut cx, window);
 	let click_at = |cx: &mut HeadlessAppContext, pos: gpui_kit::Point<gpui_kit::Pixels>| -> usize {
 		let _ = take_window_moves();
@@ -447,7 +445,7 @@ fn home_layout_has_zero_clipping_at_118_and_125_zoom_with_drawer_open_and_closed
 	for (label, w, h, zoom, drawer_open) in setups {
 		let (mut cx, window, frame) = open_in(size(px(w), px(h)), |_| views::with_data(now_ms), Place::Home);
 		cx.update(|cx| {
-			apply_zoom_view(&frame, None, zoom, cx);
+			apply_zoom_view(&frame, zoom, cx);
 			if drawer_open {
 				let drawer = frame.read(cx).file_tree().clone();
 				drawer.update(cx, |d, cx| {

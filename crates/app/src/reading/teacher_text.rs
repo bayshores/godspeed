@@ -376,7 +376,8 @@ impl TeacherText {
 fn prose_view_style(numbered: bool, cx: &App) -> TextViewStyle {
 	let tokens = &cx.look().tokens;
 	let code_block = code_lines::block_style(StyleRefinement::default().border_0().bg(tokens.surface.well).rounded(tokens.radius.block), numbered, cx);
-	let table = StyleRefinement::default().border_0();
+	// Square, whatever radius the Kit's theme carries for its calendar.
+	let table = StyleRefinement::default().border_0().rounded(px(0.));
 	let table_head = StyleRefinement::default().border_b_2().border_color(tokens.surface.edge);
 	TextViewStyle::default().code_block(code_block).table(table).table_head(table_head)
 }

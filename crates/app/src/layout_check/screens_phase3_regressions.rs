@@ -55,13 +55,17 @@ fn quick_check_question(multi: bool) -> PendingQuestion {
 	}
 }
 
-fn button_chroma(cx: &mut gpui_kit::HeadlessAppContext, window: gpui_kit::AnyWindowHandle, id: gpui_kit::ElementId, tag: &str) -> u8 {
+/// How much lighter than the window beside it a control's face is, in levels: the lit tile of a
+/// view's bright key is lighter than a plain tile.
+fn button_lift(cx: &mut gpui_kit::HeadlessAppContext, window: gpui_kit::AnyWindowHandle, id: gpui_kit::ElementId, tag: &str) -> i32 {
 	let bounds = bounds_of(cx, window, id).expect("expected control bounds");
 	let pic = headless::picture(cx, window, tag);
-	let x = ((f32::from(bounds.left()) + 6.) * pic.scale).round() as u32;
-	let y = ((f32::from(bounds.top()) + 6.) * pic.scale).round() as u32;
-	let [r, g, b, _] = pic.image.get_pixel(x.min(pic.image.width() - 1), y.min(pic.image.height() - 1)).0;
-	r.max(g).max(b) - r.min(g).min(b)
+	let level = |x: f32, y: f32| {
+		let [r, g, b, _] = pic.image.get_pixel(((x * pic.scale).round() as u32).min(pic.image.width() - 1), ((y * pic.scale).round() as u32).min(pic.image.height() - 1)).0;
+		(i32::from(r) + i32::from(g) + i32::from(b)) / 3
+	};
+	let y = f32::from(bounds.center().y);
+	level(f32::from(bounds.left()) + 6., y) - level(f32::from(bounds.left()) - 8., y)
 }
 
 #[test]
@@ -313,12 +317,14 @@ fn inline_quick_check_keeps_single_bright_key_on_home_and_space() {
 	// 1. Home overview: Resume Strip Continue + Send must BOTH quiet while Quick check is open.
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), |_| one_window_snapshot(now, 4, false, false), Place::Home);
 	settle(&mut cx, window);
-	assert!(button_chroma(&mut cx, window, ctl("home", "continue"), "home-cont-bright") > 20, "Home Continue should start bright");
+	let bright = button_lift(&mut cx, window, ctl("home", "continue"), "home-cont-bright");
+	assert!(bright > 12, "Home Continue should start lit ({bright})");
 	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
 	cx.update(|cx| ask.update(cx, |p, cx| p.set_quick_check_fixture(vec![quick_check_question(true)], true, cx)));
 	settle(&mut cx, window);
 	assert!(shows(&mut cx, window, ctl("study", "quick-submit")), "multi-select Quick check should show Check key");
-	assert!(button_chroma(&mut cx, window, ctl("home", "continue"), "home-cont-quiet") <= 12, "Home Continue must quiet when Quick check is open");
+	let quiet = button_lift(&mut cx, window, ctl("home", "continue"), "home-cont-quiet");
+	assert!(quiet + 6 < bright, "Home Continue must quiet when Quick check is open (lit {bright}, now {quiet})");
 	// Typing into composer while Quick check is open must keep Send quiet (plate, not tile).
 	cx.update_window(window, |_, window, cx| {
 		let input = ask.read(cx).writing().read(cx).input().clone();
@@ -341,7 +347,8 @@ fn inline_quick_check_keeps_single_bright_key_on_home_and_space() {
 	settle(&mut cx2, window2);
 	click_and_settle(&mut cx2, window2, ctl("study", "quick-choice-0"));
 	assert!(shows(&mut cx2, window2, ctl("study", "quick-next")), "graded Quick check should show Next/Done key");
-	assert!(button_chroma(&mut cx2, window2, ctl("progress", "continue"), "space-cont-quiet") <= 12, "Space Continue hero must quiet while Quick check is open");
+	let space_quiet = button_lift(&mut cx2, window2, ctl("progress", "continue"), "space-cont-quiet");
+	assert!(space_quiet + 6 < bright, "Space Continue hero must quiet while Quick check is open (lit {bright}, now {space_quiet})");
 	cx2.update_window(window2, |_, window, cx| {
 		let input = ask2.read(cx).writing().read(cx).input().clone();
 		input.update(cx, |f, cx| f.focus(window, cx));

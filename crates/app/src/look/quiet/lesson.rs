@@ -220,10 +220,9 @@ struct SheetsRoom {
 	foot: f32,
 }
 
-/// Elevated lesson sheet (`surface.sheet`), smooth corners, and a `2 px` space-color bottom accent
-/// line on dark themes (plain on Paper and `No space`).
-fn lesson_sheet(space_color: Option<usize>, side_pad: f32, cx: &App) -> Div {
-	sheet(space_color, cx).min_w_0().min_h_0().flex().flex_col().px(px(side_pad)).pt(px(SHEET_TOP)).pb(px(SHEET_FOOT))
+/// The lesson's sheet: the panel's glass around the reading column.
+fn lesson_sheet(side_pad: f32, cx: &App) -> Div {
+	sheet(cx).min_w_0().min_h_0().flex().flex_col().px(px(side_pad)).pt(px(SHEET_TOP)).pb(px(SHEET_FOOT))
 }
 
 /// Wide (`>= 960 pt`) chat sheet header: live clickable title (`ctl:head:title` / inline
@@ -245,7 +244,7 @@ fn sheet_header(model: &LessonModel, seen: &LessonSeen, window: &mut Window, cx:
 		let title = seen.title.clone();
 		let rename_page = model.page.clone();
 		let words = Words::new(title.clone(), Role::Section, tokens.text.one).named("head", "where").medium().cut().publish_cut();
-		Key::new(ctl("head", "title"), KeyKind::Flat)
+		Key::new(ctl("head", "title"), KeyKind::Row)
 			.min_w_0()
 			.flex_shrink(1.)
 			.h(px(34.))
@@ -311,7 +310,7 @@ fn reading_sheet(parts: &Parts<'_>, strip: AnyElement, window: &mut Window, cx: 
 	});
 	let bg_jobs = glide("lesson:bg-jobs-bar", div().w_full().children(bg_jobs), window, cx);
 	let measured = parts.measured.clone();
-	lesson_sheet(parts.space_color, parts.side_pad, cx)
+	lesson_sheet(parts.side_pad, cx)
 		.on_children_prepainted(move |children, window, cx| {
 			let Some(foot) = children.last().map(|panel| f32::from(panel.size.height)) else { return };
 			if measured.read(cx).foot != foot {

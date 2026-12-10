@@ -25,7 +25,6 @@ use crate::look::moves::{Curve, Move};
 use crate::motion::{self, Travel};
 use crate::motion::moment::Moment;
 use crate::pages::onboarding::{OnboardingPage, OnboardingStep, picked_summary};
-use crate::look::fonts::display_face;
 
 const PAGE: &str = "onboarding";
 const OB_EASE_OUT: Curve = Curve::Bezier(0.2, 0., 0., 1.);
@@ -326,7 +325,7 @@ fn page_heading(text: &'static str, thing: &str, wide: bool, cx: &App) -> AnyEle
 	let role = if wide { tokens.type_.page_title } else { tokens.type_.page_title_narrow };
 	div()
 		.id(ElementId::Name(format!("txt:{PAGE}:{thing}").into()))
-		.font_family(display_face(role.size))
+		.font_family(tokens.fonts.ui)
 		.text_size(role.size)
 		.line_height(role.line)
 		.font_weight(role.weight)
@@ -362,11 +361,7 @@ fn draw_step_bar(at: u8, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let mark = |num: u8, label: &'static str| {
 		let here = at == num;
-		let (badge_bg, badge_fg) = if here {
-			(tokens.text.one, tokens.surface.page)
-		} else {
-			(tokens.surface.sheet, tokens.text.one)
-		};
+		let badge_bg = if here { tokens.glass.lit.fill } else { tokens.surface.sheet };
 		let label_fg = if here { tokens.text.one } else { tokens.text.two };
 		h_flex()
 			.items_center()
@@ -379,7 +374,7 @@ fn draw_step_bar(at: u8, cx: &App) -> AnyElement {
 					.justify_center()
 					.rounded(tokens.radius.block)
 					.bg(badge_bg)
-					.child(Words::new(num.to_string(), Role::Count, badge_fg).named(PAGE, &format!("step-num-{num}"))),
+					.child(Words::new(num.to_string(), Role::Count, tokens.text.one).named(PAGE, &format!("step-num-{num}"))),
 			)
 			.child(Words::new(label, Role::Ui, label_fg).named(PAGE, &format!("step-lbl-{num}")))
 	};
@@ -404,7 +399,7 @@ fn step_sheet(at: u8, title: &'static str, sub: &'static str, body: Vec<AnyEleme
 		.gap(px(28.))
 		.child(draw_step_bar(at, cx))
 		.child(
-			sheet(None, cx)
+			sheet(cx)
 				.id(reg(&format!("onboarding:sheet-{at}")))
 				.w_full()
 				.flex()
@@ -574,7 +569,7 @@ fn draw_done_step(page: &Entity<OnboardingPage>, teacher: &SharedString, ready: 
 		.on_click(move |_, _, cx| p_finish.update(cx, OnboardingPage::finish));
 
 	let wait_row = waiting.then(|| h_flex().items_center().gap(px(8.)).child(breathing_dot(cx)).child(Words::new("Finishing setup…", Role::Ui, tokens.text.two).named(PAGE, "done-waiting")));
-	sheet(None, cx)
+	sheet(cx)
 		.id(reg("onboarding:done"))
 		.w_full()
 		.max_w(px(540.))

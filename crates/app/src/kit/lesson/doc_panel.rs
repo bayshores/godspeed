@@ -11,6 +11,7 @@ use gpui_kit::{AnyElement, App, Entity, Hsla, ImageSource, ScrollEvent, ScrollHa
 use crate::derive::lesson_dock::{DOCK_DEFAULT_W, DOCK_MIN_W, DOCK_WIDTH_KEY, DOCUMENT_DEFAULT_W, LessonDocument, PageBox, ProblemPlace, dock_max_width, dock_width, document_choices, page_aspects, page_at};
 use crate::frame::Frame;
 use crate::kit::choice::{ChoiceOption, SelectSpec, select_on_page};
+use crate::kit::glass;
 use crate::kit::keys;
 use crate::kit::lesson::figure_image::inked_image;
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
@@ -62,9 +63,10 @@ pub(crate) fn doc_panel(view: DocPanelView<'_>, window: &mut Window, cx: &mut Ap
 		.id(reg_fills("lesson:doc-panel", "docked document panel fills the lesson height"))
 		.size_full()
 		.min_h_0()
-		.bg(tokens.surface.sheet)
+		.relative()
 		.rounded(tokens.radius.raised)
 		.overflow_hidden()
+		.child(glass::backdrop(tokens.glass.panel))
 		.child(header)
 		.child(body)
 		.test_support();
@@ -165,7 +167,7 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 				.h(relative(h))
 				.border_2()
 				.border_color(accent)
-				.rounded(px(4.))
+				.rounded(tokens.radius.mark_key)
 		});
 		let page_el = if let Some(picture) = picture {
 			let natural = picture.size(0);
@@ -182,7 +184,6 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 				.aspect_ratio(page_aspect)
 				.rounded(tokens.radius.row)
 				.overflow_hidden()
-				.bg(tokens.surface.page)
 				.child(img(ImageSource::Render(picture)).size_full())
 				.children(overlays)
 				.test_support()
@@ -193,8 +194,8 @@ fn doc_body(body: DocBody<'_>, cx: &mut App) -> AnyElement {
 				.w_full()
 				.flex_none()
 				.p(px(16.))
-				.rounded(tokens.radius.row)
-				.bg(tokens.surface.page)
+				.relative()
+				.child(glass::backdrop(tokens.glass.card))
 				.child(Words::new(format!("Page {page_num}"), Role::Ui, tokens.text.three).named("doc-panel", &format!("page-label-{page_num}")))
 				.test_support()
 				.into_any_element()

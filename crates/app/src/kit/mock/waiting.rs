@@ -8,7 +8,6 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, div, px};
 use gs_core::mocks::mock::MockState;
 
-use super::run::space_action_key;
 use crate::derive::mock::{ended_by_time, format_line};
 use crate::kit::ctl;
 use crate::kit::keys::{self, Key, KeyKind};
@@ -20,7 +19,7 @@ use crate::pages::mock::MockPage;
 use crate::records::mock::MockViewRecord;
 
 /// Draws `Writing`, `Ready`, or `Grading` inside a centered `.lh-sheet` card.
-pub(crate) fn mock_waiting(page: &Entity<MockPage>, view: &MockViewRecord, teacher: &str, space_color: Option<usize>, cx: &App) -> AnyElement {
+pub(crate) fn mock_waiting(page: &Entity<MockPage>, view: &MockViewRecord, teacher: &str, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let mock = &view.mock;
 	let (busy, action_error, confirm_remove) = {
@@ -28,13 +27,13 @@ pub(crate) fn mock_waiting(page: &Entity<MockPage>, view: &MockViewRecord, teach
 		(state.action_busy, state.action_error.clone(), state.confirm_remove)
 	};
 	let card_body = match mock.state {
-		MockState::Ready => ready_body(page, view, teacher, space_color, busy, confirm_remove, cx),
-		MockState::Writing => working_or_failed_body(page, view, teacher, space_color, (true, busy, confirm_remove), cx),
-		MockState::Grading => working_or_failed_body(page, view, teacher, space_color, (false, busy, confirm_remove), cx),
+		MockState::Ready => ready_body(page, view, teacher, busy, confirm_remove, cx),
+		MockState::Writing => working_or_failed_body(page, view, teacher, (true, busy, confirm_remove), cx),
+		MockState::Grading => working_or_failed_body(page, view, teacher, (false, busy, confirm_remove), cx),
 		_ => Vec::new(),
 	};
 	let err = action_error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named("mock", "waiting-error").wraps());
-	sheet(space_color, cx)
+	sheet(cx)
 		.id(reg("mock:waiting"))
 		.w_full()
 		.max_w(px(540.))
@@ -48,7 +47,7 @@ pub(crate) fn mock_waiting(page: &Entity<MockPage>, view: &MockViewRecord, teach
 		.into_any_element()
 }
 
-fn ready_body(page: &Entity<MockPage>, view: &MockViewRecord, teacher: &str, space_color: Option<usize>, busy: bool, confirm_remove: bool, cx: &App) -> Vec<AnyElement> {
+fn ready_body(page: &Entity<MockPage>, view: &MockViewRecord, teacher: &str, busy: bool, confirm_remove: bool, cx: &App) -> Vec<AnyElement> {
 	let tokens = &cx.look().tokens;
 	let mock = &view.mock;
 	let title = Words::new(format!("Mock {} is ready", mock.n), Role::Display, tokens.text.one).named("mock", "ready-title").wraps();
@@ -66,7 +65,7 @@ fn ready_body(page: &Entity<MockPage>, view: &MockViewRecord, teacher: &str, spa
 			.into_any_element()
 	});
 	let start_page = page.clone();
-	let mut start_key = space_action_key("start", if busy { "Starting..." } else { "Start the mock" }, space_color, false, cx);
+	let mut start_key = keys::main("mock", "start", if busy { "Starting..." } else { "Start the mock" }, cx).px(px(20.));
 	if busy {
 		start_key = start_key.disabled(true);
 	} else {
@@ -84,7 +83,6 @@ fn working_or_failed_body(
 	page: &Entity<MockPage>,
 	view: &MockViewRecord,
 	teacher: &str,
-	space_color: Option<usize>,
 	(writing, busy, confirm_remove): (bool, bool, bool),
 	cx: &App,
 ) -> Vec<AnyElement> {
@@ -121,7 +119,7 @@ fn working_or_failed_body(
 		out.push(Words::new(error.clone(), Role::Body, tokens.status.wrong).named("mock", "server-error").wraps().into_any_element());
 	}
 	let retry_page = page.clone();
-	let mut retry_key = space_action_key("retry", if busy { "Retrying..." } else { "Try again" }, space_color, false, cx);
+	let mut retry_key = keys::main("mock", "retry", if busy { "Retrying..." } else { "Try again" }, cx).px(px(20.));
 	if busy {
 		retry_key = retry_key.disabled(true);
 	} else {
@@ -138,7 +136,7 @@ fn remove_controls(page: &Entity<MockPage>, busy: bool, confirm: bool, cx: &App)
 		let yes_page = page.clone();
 		let keep_page = page.clone();
 		let mut yes = keys::danger("mock", "remove-yes", "Remove", cx);
-		let mut keep = Key::new(ctl("mock", "remove-keep"), KeyKind::OnRaised)
+		let mut keep = Key::new(ctl("mock", "remove-keep"), KeyKind::Tile)
 			.h(tokens.size.key)
 			.px(px(14.))
 			.child(Words::new("Keep", Role::Key, tokens.text.one).named("mock", "remove-keep"));
@@ -159,7 +157,7 @@ fn remove_controls(page: &Entity<MockPage>, busy: bool, confirm: bool, cx: &App)
 			.into_any_element();
 	}
 	let open_page = page.clone();
-	let mut remove = Key::new(ctl("mock", "remove"), KeyKind::OnRaised)
+	let mut remove = Key::new(ctl("mock", "remove"), KeyKind::Tile)
 		.h(tokens.size.key)
 		.px(px(14.))
 		.child(Words::new("Remove this mock", Role::Key, tokens.text.one).named("mock", "remove"));

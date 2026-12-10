@@ -17,7 +17,7 @@ use crate::kit::choice::{ChoiceOption, SelectSpec, select};
 use crate::kit::dialog::{self, AskFirst};
 use crate::kit::field::field;
 use crate::kit::focus;
-use crate::kit::keys::{Key, KeyKind};
+use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pane::{KEY_STEP, OnResize, PaneBounds, PaneDrag, clamp_width};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::words::{Role, TipPlace, Words};
@@ -191,7 +191,7 @@ fn drawer_header(drawer: &Entity<FileTreeDrawerPage>, has_space: bool, place: &P
 	let full_view_h = (cx.look().tokens.type_.key.line + px(6.)).max(cx.look().tokens.size.bar_key);
 	let full_view_btn = (has_space && !on_space).then(|| {
 		let d = drawer.clone();
-		dialog::plain_key(DRAWER_PAGE, "full-view", "Open space", cx)
+		keys::plain(DRAWER_PAGE, "full-view", "Open space", cx)
 			.h(full_view_h)
 			.on_click(move |_, _, cx| d.update(cx, FileTreeDrawerPage::open_full_files_tab))
 	});
@@ -288,17 +288,12 @@ fn drawer_body(drawer: &Entity<FileTreeDrawerPage>, has_space: bool, selected: O
 		Read::Ready(tree) => {
 			let selected_key = selected.map(tree_node_key);
 			let cb = drawer_tree_callbacks(drawer);
-			let is_light = cx.look().tokens.is_light;
-			let light_well = cx.look().tokens.surface.page;
-			let block_radius = cx.look().tokens.radius.block;
-			// On Paper light, shared `file_tree` renders dark ink; set it on a paper well inside the bar-dark drawer.
 			// Keep 14 px right clearance so row `...` buttons stay well clear of the seam resize handle.
 			div()
 				.flex_1()
 				.min_h_0()
 				.pl(px(8.))
 				.pr(px(14.))
-				.when(is_light, |el| el.ml(px(8.)).mr(px(14.)).mb(px(8.)).px(px(6.)).py(px(6.)).rounded(block_radius).bg(light_well))
 				.flex()
 				.flex_col()
 				.child(file_tree(

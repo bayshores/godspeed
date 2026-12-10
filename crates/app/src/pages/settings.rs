@@ -8,7 +8,6 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, SharedString, Subscription, Task, WeakEntity, Window};
 use gs_base::events::EventKind;
-use gs_core::records::settings::is_hex_color;
 use gs_json::{Json, json};
 
 use super::settings_plugins::SettingsPluginsPage;
@@ -83,9 +82,6 @@ pub(crate) struct SettingsPage {
 	pub(crate) vault_error: Option<SharedString>,
 	pub(crate) vault_typing: bool,
 	pub(crate) vault_path_input: Entity<InputState>,
-	pub(crate) custom_hex_input: Entity<InputState>,
-	pub(crate) custom_hex_open: bool,
-	pub(crate) custom_hex_error: Option<SharedString>,
 	pub(crate) font_search_input: Entity<InputState>,
 	pub(crate) font_query: String,
 	pub(crate) font_menu_open: bool,
@@ -115,21 +111,12 @@ impl SettingsPage {
 			})
 			.unwrap_or_else(|| Task::ready(()));
 		let vault_path_input = cx.new(|cx| InputState::new(window, cx).placeholder("/Users/you/Notes"));
-		let custom_hex_input = cx.new(|cx| InputState::new(window, cx).placeholder("#182230"));
 		let font_search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search fonts..."));
 		let sub_font = cx.subscribe_in(&font_search_input, window, |this, input, event, _, cx| {
 			if matches!(event, InputEvent::Change) {
 				this.font_query = input.read(cx).value().to_string();
 				cx.notify();
 			}
-		});
-		let sub_hex = cx.subscribe_in(&custom_hex_input, window, |this, _, event, _, cx| match event {
-			InputEvent::Change => {
-				this.custom_hex_error = None;
-				cx.notify();
-			}
-			InputEvent::PressEnter { .. } => this.apply_custom_hex(cx),
-			_ => {}
 		});
 		let sub_vault = cx.subscribe_in(&vault_path_input, window, |this, _, event, _, cx| match event {
 			InputEvent::Change => {
@@ -158,9 +145,6 @@ impl SettingsPage {
 			vault_error: None,
 			vault_typing: false,
 			vault_path_input,
-			custom_hex_input,
-			custom_hex_open: false,
-			custom_hex_error: None,
 			font_search_input,
 			font_query: String::new(),
 			font_menu_open: false,
@@ -173,7 +157,7 @@ impl SettingsPage {
 			_save: Task::ready(()),
 			_vault: Task::ready(()),
 			_picker: Task::ready(()),
-			_subs: vec![sub_font, sub_hex, sub_vault, sub_teacher, sub_teaching, sub_plugins],
+			_subs: vec![sub_font, sub_vault, sub_teacher, sub_teaching, sub_plugins],
 		}
 	}
 
@@ -357,34 +341,6 @@ impl SettingsPage {
 				frame.notify_notice(NoticeSpec { space_color: None, words: "App icon saved.".into(), error: false, undo: None }, cx);
 			});
 		}
-	}
-
-	pub(crate) fn toggle_custom_hex(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-		self.custom_hex_open = !self.custom_hex_open;
-		self.custom_hex_error = None;
-		if self.custom_hex_open {
-			let current = self.record.ready().and_then(|s| s.appearance.background.clone()).unwrap_or_else(|| "#182230".to_owned());
-			self.custom_hex_input.update(cx, |input, cx| {
-				input.set_value(current, window, cx);
-				input.focus(window, cx);
-			});
-		}
-		cx.notify();
-	}
-
-	pub(crate) fn apply_custom_hex(&mut self, cx: &mut Context<Self>) {
-		let raw = self.custom_hex_input.read(cx).value().trim().to_owned();
-		let normalized = if raw.starts_with('#') { raw } else { format!("#{raw}") };
-		if !is_hex_color(&normalized) {
-			self.custom_hex_error = Some("Enter a hex color like #182230.".into());
-			cx.notify();
-			return;
-		}
-		self.custom_hex_error = None;
-		self.custom_hex_open = false;
-		let mut next = self.record.ready().map(|s| s.appearance.clone()).unwrap_or_default();
-		next.background = Some(normalized.to_lowercase());
-		self.save_appearance(next, cx);
 	}
 
 	pub(crate) fn toggle_font_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -571,12 +527,6 @@ impl SettingsPage {
 			cx.notify();
 			return true;
 		}
-		if self.custom_hex_open {
-			self.custom_hex_open = false;
-			self.custom_hex_error = None;
-			cx.notify();
-			return true;
-		}
 		if self.vault_typing {
 			self.vault_typing = false;
 			self.vault_error = None;
@@ -596,8 +546,6 @@ impl SettingsPage {
 		self.vault_busy = false;
 		self.vault_error = None;
 		self.vault_typing = false;
-		self.custom_hex_open = false;
-		self.custom_hex_error = None;
 		self.font_menu_open = false;
 		cx.notify();
 	}

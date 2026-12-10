@@ -14,7 +14,6 @@ use super::{HEIGHT, WIDTHS, check_frame_rules, click_and_settle, frames_asked_at
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::ctl;
-use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
 use crate::pages::{Place, SpacePage};
 use crate::records::Read;
 use crate::records::graph::{GraphAnswer, GraphChainRecord, GraphData, GraphFactRecord, GraphProposition, GraphSnapshotView, GraphTopicFile, GraphTopicLink, GraphTopicRecord};
@@ -294,17 +293,6 @@ pub(super) fn graph_screens_and_interactions_pass_at_all_four_widths() {
 		prepare_no_space_graph(&mut cx, window, &frame);
 		check_settled(&mut cx, window, &frame, class, "graph-no-space-empty");
 	}
-
-	// 4. Paper light theme screenshot of Graph topic pane with locally linked files.
-	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Space { id: SPACE_ID.into(), page: SpacePage::Graph });
-	cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx));
-	prepare_space_graph(&mut cx, window, &frame);
-	cx.update(|cx| {
-		let graph = frame.read(cx).graph().clone();
-		graph.update(cx, |g, cx| g.pick_topic(Some("t_bayes".into()), cx));
-	});
-	check_settled(&mut cx, window, &frame, crate::look::compose::Width::Wide, "graph-topic-pane-paper");
-	let _ = headless::picture(&mut cx, window, "graph-topic-pane-paper-1500");
 }
 
 #[test]

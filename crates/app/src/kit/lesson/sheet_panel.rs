@@ -14,6 +14,7 @@ use gpui_kit::{AnyElement, App, Entity, ScrollHandle, SharedString, TestSupportE
 use crate::derive::lesson_dock::{DOCK_DEFAULT_W, DOCK_MIN_W, DOCK_WIDTH_KEY, dock_max_width, dock_width};
 use crate::frame::{Frame, go_to};
 use crate::kit::choice::{ChoiceOption, SelectSpec, select_on_page};
+use crate::kit::glass;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pane::{PaneBounds, PaneSpec, resizable_pane};
 use crate::kit::pixel_icon::PixelGlyph;
@@ -60,9 +61,10 @@ pub(crate) fn sheet_panel(view: SheetPanelView<'_>, window: &mut Window, cx: &mu
 		.id(reg_fills("lesson:sheet-panel", "docked cheat sheet panel fills the lesson height"))
 		.size_full()
 		.min_h_0()
-		.bg(tokens.surface.sheet)
+		.relative()
 		.rounded(tokens.radius.raised)
 		.overflow_hidden()
+		.child(glass::backdrop(tokens.glass.panel))
 		.child(header)
 		.child(body)
 		.test_support();
@@ -109,7 +111,7 @@ fn sheet_header(
 	};
 	let open_full = picked_id.map(|id| {
 		let tokens = &cx.look().tokens;
-		Key::new(ctl("sheet-panel", "open-full"), KeyKind::OnRaised)
+		Key::new(ctl("sheet-panel", "open-full"), KeyKind::Tile)
 			.h(tokens.size.small_key)
 			.px(px(10.))
 			.child(Words::new("Open full page", Role::Key, tokens.text.one).upright().named("sheet-panel", "open-full"))
@@ -128,8 +130,8 @@ fn sheet_section_card(i: usize, heading: SharedString, body: SharedString, width
 		.w_full()
 		.p(px(CARD_PAD))
 		.gap(px(6.))
-		.rounded(tokens.radius.row)
-		.bg(tokens.surface.page)
+		.relative()
+		.child(glass::backdrop(tokens.glass.card))
 		.child(Words::new(heading, Role::Ui, tokens.text.two).named("sheet-panel", &format!("sec-head-{i}")).medium())
 		.child(in_role(Role::Body, tokens.text.one, cx).w_full().child(math_line_within(("sheet-section", i), body, width.clone())))
 		.test_support()
@@ -155,8 +157,8 @@ fn sheet_body(view: Option<&SheetViewData>, scroll: &ScrollHandle, (width, page)
 				.id(reg("sheet-panel:running"))
 				.w_full()
 				.p(px(10.))
-				.rounded(tokens.radius.row)
-				.bg(tokens.surface.page)
+				.relative()
+				.child(glass::backdrop(tokens.glass.card))
 				.child(Words::new("Updating cheat sheet...", Role::Ui, tokens.text.two).named("sheet-panel", "running"))
 				.test_support()
 				.into_any_element(),
@@ -168,8 +170,8 @@ fn sheet_body(view: Option<&SheetViewData>, scroll: &ScrollHandle, (width, page)
 				.id(reg("sheet-panel:error"))
 				.w_full()
 				.p(px(10.))
-				.rounded(tokens.radius.row)
-				.bg(tokens.surface.page)
+				.relative()
+				.child(glass::backdrop(tokens.glass.card))
 				.child(Words::new(error.clone(), Role::Ui, tokens.status.wrong).named("sheet-panel", "error").wraps())
 				.test_support()
 				.into_any_element(),
@@ -189,8 +191,8 @@ fn sheet_body(view: Option<&SheetViewData>, scroll: &ScrollHandle, (width, page)
 			div()
 				.w_full()
 				.p(px(CARD_PAD))
-				.rounded(tokens.radius.row)
-				.bg(tokens.surface.page)
+				.relative()
+				.child(glass::backdrop(tokens.glass.card))
 				.child(in_role(Role::Body, tokens.text.one, cx).w_full().child(math_line_within(("sheet-rule", i), rule.clone(), width.clone())))
 		});
 		items.push(
@@ -213,8 +215,8 @@ fn sheet_body(view: Option<&SheetViewData>, scroll: &ScrollHandle, (width, page)
 				.id(reg("sheet-panel:empty"))
 				.w_full()
 				.p(px(12.))
-				.rounded(tokens.radius.row)
-				.bg(tokens.surface.page)
+				.relative()
+				.child(glass::backdrop(tokens.glass.card))
 				.child(Words::new("No cheat sheet notes yet. Open the full page to build one.", Role::Body, tokens.text.two).named("sheet-panel", "empty").wraps())
 				.test_support()
 				.into_any_element(),

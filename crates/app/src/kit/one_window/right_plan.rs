@@ -108,7 +108,7 @@ pub(crate) fn right_plan_card(plan: &RightPlanData, space_color: Option<usize>, 
 		.then(|| {
 			let on_map = plan.on_map.as_ref()?.clone();
 			Some(
-				Key::new(ctl("lesson", "plan-map-open"), KeyKind::OnRaised)
+				Key::new(ctl("lesson", "plan-map-open"), KeyKind::Tile)
 					.small()
 					.px(px(10.))
 					.gap(px(6.))
@@ -121,7 +121,7 @@ pub(crate) fn right_plan_card(plan: &RightPlanData, space_color: Option<usize>, 
 
 	let end_btn = plan.on_end_plan.as_ref().map(|cb| {
 		let on_end = cb.clone();
-		let mut k = Key::new(ctl("lesson", "end-plan"), KeyKind::OnRaised)
+		let mut k = Key::new(ctl("lesson", "end-plan"), KeyKind::Tile)
 			.small()
 			.px(px(10.))
 			.disabled(plan.busy)
@@ -144,7 +144,7 @@ pub(crate) fn right_plan_card(plan: &RightPlanData, space_color: Option<usize>, 
 	let rows: Vec<AnyElement> = if plan.is_homework && !plan.problems.is_empty() {
 		plan.problems
 			.iter()
-			.map(|item| homework_row(item, plan.problems_blocked, space_fill, spot, plan.on_pick_problem.as_ref(), cx))
+			.map(|item| homework_row(item, plan.problems_blocked, space_fill, plan.on_pick_problem.as_ref(), cx))
 			.collect()
 	} else {
 		plan.steps
@@ -154,7 +154,7 @@ pub(crate) fn right_plan_card(plan: &RightPlanData, space_color: Option<usize>, 
 			.collect()
 	};
 
-	sheet(space_color, cx)
+	sheet(cx)
 		.id(reg("ow-right:plan"))
 		.w_full()
 		.p(px(16.))
@@ -196,7 +196,7 @@ fn plan_step_row(
 			.flex_none()
 			.h(px(22.))
 			.px(px(7.))
-			.rounded(px(4.))
+			.rounded(tokens.radius.mark_key)
 			.bg(tokens.surface.selected)
 			.flex()
 			.items_center()
@@ -227,8 +227,7 @@ fn plan_step_row(
 			Some((right, graded)) => format!("{}, {right} of {graded} right", step.title),
 			None => step.title.to_string(),
 		};
-		return Key::new(ctl("lesson", &format!("plan-{idx}-jump")), KeyKind::Flat)
-			.row_accent(spot)
+		return Key::new(ctl("lesson", &format!("plan-{idx}-jump")), KeyKind::Row)
 			.w_full()
 			.min_w_0()
 			.p(px(0.))
@@ -244,7 +243,6 @@ fn homework_row(
 	item: &RightHomeworkItem,
 	blocked: Option<&'static str>,
 	space_fill: Hsla,
-	spot: Hsla,
 	on_pick: Option<&KeyCallback>,
 	cx: &App,
 ) -> AnyElement {
@@ -283,8 +281,7 @@ fn homework_row(
 	if let Some(cb) = on_pick {
 		let on_pick = cb.clone();
 		let number = item.number.clone();
-		Key::new(ctl("lesson", &format!("problem-{}", item.number)), KeyKind::Flat)
-			.row_accent(spot)
+		Key::new(ctl("lesson", &format!("problem-{}", item.number)), KeyKind::Row)
 			.w_full()
 			.min_w_0()
 			.p(px(0.))
@@ -328,7 +325,7 @@ pub(crate) fn right_kept_card(kept: &[KeptItem], cx: &App) -> Option<AnyElement>
 		.collect();
 
 	Some(
-		sheet(None, cx)
+		sheet(cx)
 			.id(reg("ow-right:kept"))
 			.w_full()
 			.p(px(16.))

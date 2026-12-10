@@ -17,8 +17,8 @@ const MAX_CACHED: usize = 48;
 /// One color as 0 to 255 for red, green and blue.
 pub(super) type Rgb = [u8; 3];
 
-/// The ink and the paper a picture is drawn in; none for the page as printed.
-type Ink = Option<(Rgb, Rgb)>;
+/// The ink a picture is drawn in over the glass behind it; none for the page as printed.
+type Ink = Option<Rgb>;
 
 /// State of a cached picture decode: ready, still decoding off-thread, or failed.
 #[derive(Clone)]
@@ -33,30 +33,35 @@ fn rgb(color: Hsla) -> Rgb {
 	[color.r, color.g, color.b].map(|part| (part.clamp(0., 1.) * 255.).round() as u8)
 }
 
-/// The RGBA pixels `pixels` with each one's lightness taken from `ink` (black) to `paper` (white),
-/// in the blue, green, red, alpha order gpui draws.
-fn ink_in(pixels: &[u8], ink: Rgb, paper: Rgb) -> Vec<u8> {
+/// The ink a recolored picture is made in. One neutral near-white, not the words' color, which
+/// follows the window's tint and so changes on every frame of its 0.6 s glide: the picture is made
+/// once and the cache never re-inks it while the tint moves.
+const PICTURE_INK: Rgb = [236, 240, 244];
+/// A figure's quiet lines are the ink at 70%, as the quiet words are.
+const QUIET_ALPHA: u8 = 179;
+
+/// The RGBA pixels `pixels` drawn as `ink` with each one's darkness as its opacity, so the paper
+/// is clear and the glass behind shows, in the blue, green, red, alpha order gpui draws, with the
+/// alpha straight (gpui multiplies it in).
+fn ink_in(pixels: &[u8], ink: Rgb) -> Vec<u8> {
 	pixels
 		.as_chunks::<4>()
 		.0
 		.iter()
 		.flat_map(|pixel| {
 			let light = (u16::from(pixel[0]) * 3 + u16::from(pixel[1]) * 6 + u16::from(pixel[2])) / 10;
-			let mix = |at: usize| {
-				let (from, to) = (i32::from(ink[at]), i32::from(paper[at]));
-				u8::try_from(from + (to - from) * i32::from(light) / 255).unwrap_or(u8::MAX)
-			};
-			[mix(2), mix(1), mix(0), pixel[3]]
+			let alpha = u16::from(pixel[3]) * (255 - light) / 255;
+			[ink[2], ink[1], ink[0], u8::try_from(alpha).unwrap_or(u8::MAX)]
 		})
 		.collect()
 }
 
-/// The page piece decoded (PNG, JPEG, WebP, etc.), as printed or in `ink` on `paper`.
+/// The page piece decoded (PNG, JPEG, WebP, etc.), as printed or in `ink`.
 fn drawn(bytes: &[u8], ink: Ink) -> Result<Arc<RenderImage>, String> {
 	let page = image::load_from_memory(bytes).map_err(|err| err.to_string())?.to_rgba8();
 	let (width, height) = page.dimensions();
 	let pixels = match ink {
-		Some((ink, paper)) => ink_in(page.as_raw(), ink, paper),
+		Some(ink) => ink_in(page.as_raw(), ink),
 		None => page.as_raw().as_chunks::<4>().0.iter().flat_map(|pixel| [pixel[2], pixel[1], pixel[0], pixel[3]]).collect(),
 	};
 	let page = RgbaImage::from_raw(width, height, pixels).ok_or("the page piece's pixels do not fill it")?;
@@ -174,25 +179,23 @@ fn request_picture(bytes: &Arc<[u8]>, ink: Ink, async_decode: bool, cx: &mut App
 }
 
 /// Decodes `bytes` into a cached picture, as printed or in the text's ink on `paper`.
-pub(super) fn picture_on(bytes: &Arc<[u8]>, printed: bool, paper: Hsla, cx: &mut App) -> Option<Arc<RenderImage>> {
-	let ink = (!printed).then(|| (rgb(cx.look().tokens.text.one), rgb(paper)));
+pub(super) fn picture_on(bytes: &Arc<[u8]>, printed: bool, cx: &mut App) -> Option<Arc<RenderImage>> {
+	let ink = (!printed).then_some(PICTURE_INK);
 	match request_picture(bytes, ink, cfg!(not(test)), cx) {
 		PictureState::Ready(picture) => Some(picture),
 		PictureState::Pending | PictureState::Failed => None,
 	}
 }
 
-/// Decodes `bytes` into a cached `RenderImage`, either as printed or in Quiet's ink on the page.
+/// Decodes `bytes` into a cached `RenderImage`, either as printed or in Quiet's ink on the well.
 pub(crate) fn inked_image(bytes: &Arc<[u8]>, printed: bool, cx: &mut App) -> Option<Arc<RenderImage>> {
-	let page = cx.look().tokens.surface.page;
-	picture_on(bytes, printed, page, cx)
+	picture_on(bytes, printed, cx)
 }
 
 /// Returns the full decode state (`Pending` / `Ready` / `Failed`) so callers can distinguish an
 /// in-flight background decode from a corrupt picture.
 pub(crate) fn inked_image_state(bytes: &Arc<[u8]>, printed: bool, cx: &mut App) -> PictureState {
-	let page = cx.look().tokens.surface.page;
-	let ink = (!printed).then(|| (rgb(cx.look().tokens.text.one), rgb(page)));
+	let ink = (!printed).then_some(PICTURE_INK);
 	request_picture(bytes, ink, cfg!(not(test)), cx)
 }
 
@@ -216,9 +219,12 @@ pub(super) enum VisualState {
 	Failed,
 }
 
+/// One color as 0 to 255 for red, green, blue and alpha.
+type Rgba8 = [u8; 4];
+
 struct CachedVisual {
 	svg: SharedString,
-	inks: [Rgb; 4],
+	inks: [Rgba8; 4],
 	generation: u64,
 	state: VisualState,
 }
@@ -232,11 +238,16 @@ struct VisualCache {
 
 impl Global for VisualCache {}
 
-fn hex_of(c: Rgb) -> String {
-	format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
+fn hex_of(c: Rgba8) -> String {
+	if c[3] == u8::MAX {
+		format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
+	} else {
+		format!("#{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], c[3])
+	}
 }
 
-fn rasterize_svg(svg: &str, bg: Rgb) -> Result<(Arc<RenderImage>, f32, f32), String> {
+/// Draws `svg` over `bg`, or over nothing when it has none, so the glass behind shows.
+fn rasterize_svg(svg: &str, bg: Option<Rgb>) -> Result<(Arc<RenderImage>, f32, f32), String> {
 	let fontdb = crate::reading::diagram_render::shared_svg_fonts().0.clone();
 	let opts = usvg::Options { font_family: String::new(), font_size: 14.0, languages: vec!["en".to_owned()], fontdb, ..usvg::Options::default() };
 	let tree = usvg::Tree::from_str(svg, &opts).map_err(|err| err.to_string())?;
@@ -255,26 +266,35 @@ fn rasterize_svg(svg: &str, bg: Rgb) -> Result<(Arc<RenderImage>, f32, f32), Str
 	let px_w = (w * scale).round().clamp(1.0, 2048.0) as u32;
 	let px_h = (h * scale).round().clamp(1.0, 2048.0) as u32;
 	let mut pixmap = tiny_skia::Pixmap::new(px_w, px_h).ok_or("zero-sized figure")?;
-	pixmap.fill(tiny_skia::Color::from_rgba8(bg[0], bg[1], bg[2], 255));
+	if let Some(bg) = bg {
+		pixmap.fill(tiny_skia::Color::from_rgba8(bg[0], bg[1], bg[2], 255));
+	}
 	let transform = tiny_skia::Transform::from_translate(-min_x, -min_y).post_scale(px_w as f32 / w, px_h as f32 / h);
 	resvg::render(&tree, transform, &mut pixmap.as_mut());
-	// All pixels are opaque over `bg`, so premultiplied RGBA swaps directly to GPUI BGRA.
-	let bgra: Vec<u8> = pixmap.data().as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+	// gpui takes straight BGRA, and the pixmap holds premultiplied RGBA.
+	let bgra: Vec<u8> = pixmap
+		.pixels()
+		.iter()
+		.flat_map(|p| {
+			let c = p.demultiply();
+			[c.blue(), c.green(), c.red(), c.alpha()]
+		})
+		.collect();
 	let image = RgbaImage::from_raw(px_w, px_h, bgra).ok_or("figure buffer size mismatch")?;
 	Ok((Arc::new(RenderImage::new([Frame::new(image)])), w, h))
 }
 
-fn render_themed_svg(svg: &str, inks: [Rgb; 4]) -> Result<(Arc<RenderImage>, f32, f32), String> {
+fn render_themed_svg(svg: &str, inks: [Rgba8; 4]) -> Result<(Arc<RenderImage>, f32, f32), String> {
 	let hexes = [hex_of(inks[0]), hex_of(inks[1]), hex_of(inks[2]), hex_of(inks[3])];
 	let themed = themed_figure(svg, [&hexes[0], &hexes[1], &hexes[2], &hexes[3]]);
 	let (shown, bg) = match &themed {
-		Some(recolored) => (recolored.as_str(), inks[3]),
-		None => (svg, [255, 255, 255]),
+		Some(recolored) => (recolored.as_str(), None),
+		None => (svg, Some([255, 255, 255])),
 	};
 	rasterize_svg(shown, bg)
 }
 
-fn request_visual(svg: &SharedString, inks: [Rgb; 4], async_render: bool, cx: &mut App) -> VisualState {
+fn request_visual(svg: &SharedString, inks: [Rgba8; 4], async_render: bool, cx: &mut App) -> VisualState {
 	let hit = {
 		let cache = cx.default_global::<VisualCache>();
 		if let Some(pos) = cache.entries.iter().position(|entry| entry.inks == inks && entry.svg == *svg) {
@@ -340,19 +360,21 @@ fn request_visual(svg: &SharedString, inks: [Rgb; 4], async_render: bool, cx: &m
 	VisualState::Pending
 }
 
-pub(super) fn cached_visual(svg: &SharedString, inks: [Rgb; 4], cx: &mut App) -> VisualState {
+pub(super) fn cached_visual(svg: &SharedString, inks: [Rgba8; 4], cx: &mut App) -> VisualState {
 	request_visual(svg, inks, cfg!(not(test)), cx)
 }
 
-/// The inks a figure is drawn in: text, quiet text, the space's readable spot accent, and the well
-/// it lies in.
-pub(super) fn figure_inks(accent: Hsla, cx: &App) -> [Rgb; 4] {
-	let tokens = &cx.look().tokens;
-	[rgb(tokens.text.one), rgb(tokens.text.three), rgb(accent), rgb(tokens.surface.well)]
+/// The inks a figure is drawn in: text, quiet text (the neutral `PICTURE_INK`, so a figure is not
+/// made again as the tint glides, and the quiet one at 70%), the space's readable spot accent, and
+/// the well it lies in with its own alpha, so the picture is clear where nothing is drawn.
+pub(super) fn figure_inks(accent: Hsla, cx: &App) -> [Rgba8; 4] {
+	let solid = |c: Rgb, alpha: u8| [c[0], c[1], c[2], alpha];
+	let well = cx.look().tokens.surface.well;
+	[solid(PICTURE_INK, u8::MAX), solid(PICTURE_INK, QUIET_ALPHA), solid(rgb(accent), u8::MAX), solid(rgb(well), (well.a * 255.).round() as u8)]
 }
 
 /// The figure's SVG as shown, recolored in `inks` when it can be, so a download matches the page.
-pub(super) fn shown_svg(svg: &str, inks: [Rgb; 4]) -> SharedString {
+pub(super) fn shown_svg(svg: &str, inks: [Rgba8; 4]) -> SharedString {
 	let hexes = inks.map(hex_of);
 	themed_figure(svg, [&hexes[0], &hexes[1], &hexes[2], &hexes[3]]).map_or_else(|| SharedString::from(svg.to_owned()), SharedString::from)
 }
@@ -373,12 +395,11 @@ mod tests {
 	}
 
 	#[test]
-	fn paper_takes_the_surface_ink_takes_the_text_and_the_order_is_blue_green_red() {
-		let (ink, paper) = ([237, 237, 237], [16, 16, 16]);
+	fn paper_is_clear_ink_takes_the_text_and_the_order_is_blue_green_red() {
 		let white_then_black = [255, 255, 255, 255, 0, 0, 0, 255];
-		assert_eq!(ink_in(&white_then_black, ink, paper), [16, 16, 16, 255, 237, 237, 237, 255]);
-		let red = ink_in(&[0, 0, 0, 128], [200, 100, 50], [0, 0, 0]);
-		assert_eq!(red, [50, 100, 200, 128], "blue first, and the alpha kept");
+		assert_eq!(ink_in(&white_then_black, [237, 237, 237]), [237, 237, 237, 0, 237, 237, 237, 255]);
+		let red = ink_in(&[0, 0, 0, 128], [200, 100, 50]);
+		assert_eq!(red, [50, 100, 200, 128], "blue first, and the alpha kept straight");
 	}
 
 	#[test]
@@ -402,8 +423,8 @@ mod tests {
 
 	#[test]
 	fn svg_right_edge_label_expands_viewport_without_clipping() {
-		let svg = r##"<svg width="360" height="120" viewBox="0 0 360 120" xmlns="http://www.w3.org/2000/svg"><line x1="20" y1="60" x2="250" y2="60" stroke="#eeeeee" stroke-width="2"/><text x="245" y="65" font-size="16" fill="#eeeeee">E₃ = span{(-1, 1)}</text></svg>"##;
-		let (img, w, h) = rasterize_svg(svg, [20, 20, 20]).expect("svg rasterizes");
+		let svg = r##"<svg width="360" height="120" viewBox="0 0 360 120" xmlns="http://www.w3.org/2000/svg"><line x1="20" y1="60" x2="250" y2="60" stroke="#eeeeee" stroke-width="2"/><text x="245" y="65" font-size="16" fill="#eeeeee">E₃ = span{(-1, 1, 0, 0)}</text></svg>"##;
+		let (img, w, h) = rasterize_svg(svg, Some([20, 20, 20])).expect("svg rasterizes");
 		assert!(w > 360.0, "expected viewport width to expand past 360 for overflowing right-edge label, got {w}");
 		assert!((h - 120.0).abs() < 1.0, "height unchanged: {h}");
 		let size = img.size(0);

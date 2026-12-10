@@ -1,111 +1,170 @@
-//! Default Graphite theme tokens and the look's motion curves.
+//! The glass look's tokens and its motion curves.
 
 use std::time::Duration;
 
-use gpui_kit::{FontWeight, px};
+use gpui_kit::{FontWeight, Hsla, px};
 
 use crate::look::controls::{CardLook, ChoiceLook, DropLook, FieldLook, FoldLook, MenuLook, NoticeLook, PaneEdgeLook, SelectLook, SwitchLook};
+use crate::look::glass::{Glass, GlassLooks, Push, Rim};
 use crate::look::moves::{ActivityMoves, Curve, DialogMoves, DoneMoves, Hover, LessonMoves, MeterMoves, Move, Moves, PopMoves, Press, Pulse, Rise, SwapMoves};
-use crate::look::tokens::{BarTones, ByWidth, DialogLook, Fonts, KeyTones, Keys, Plate, Radii, Ring, Sizes, Spacing, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, bar_tones, clear, hex, space_palette};
+use crate::look::tint;
+use crate::look::tokens::{BarTones, ByWidth, DialogLook, Fonts, Radii, Ring, Sizes, Spacing, SpaceColors, Status, Surfaces, TextTiers, Tokens, TypeRole, TypeScale, hex};
 
+/// The glass look: every surface is white or black at an alpha over the window's fog, and every
+/// word is the open space's words color (`look::tint::words`) at an alpha.
 pub(crate) fn tokens() -> Tokens {
-	let bar_fill = hex(0x000000);
-	let bar_ink = hex(0xc7c4bd);
-	let border = hex(0x3b3b3b);
-	let edge = hex(0x65625e);
-	let sheet = hex(0x141414);
-	let accent = hex(0x222222);
-	let highlight = hex(0x5a5332);
-	let right = hex(0x5c9f76);
-	let wrong = hex(0xca7166);
-	let soon = hex(0xc9a938);
-	let bar = bar_tones(bar_fill, bar_ink, border, highlight, (right, wrong, soon));
-	let (dialog, menu, card, notice, field, switch, choice, select, fold, pane_edge, drop) = control_looks(bar, accent, border, edge, wrong);
+	let color = tint::space_color(None);
+	let text = words(color);
+	let right = hex(0x86d4a0);
+	let wrong = hex(0xff9d90);
+	let soon = hex(0xe9c75c);
+	let highlight = hex(0xd8c25a).opacity(0.28);
+	let bar = bar(&text, highlight, (right, wrong, soon));
 	let base_type = type_scale();
-
-	let mut tokens = Tokens {
-		is_light: false,
+	Tokens {
 		surface: Surfaces {
-			bar: bar_fill,
-			page: hex(0x0c0c0c),
-			sheet,
-			sheet_lip: hex(0x3a3a3a),
-			well: hex(0x0c0c0c),
-			page_well: sheet,
-			border,
-			edge,
+			bar: white(0.),
+			page: white(0.),
+			sheet: black(0.20),
+			well: black(0.20),
+			page_well: black(0.20),
+			border: white(0.12),
+			edge: white(0.30),
 			highlight,
-			tint: hex(0xd4d1ca),
-			selected: accent,
-			placeholder: accent,
-			dim: hex(0x000000).opacity(0.6),
-			raised: sheet,
-			track: border,
-			hover: accent,
+			tint: text.one,
+			selected: white(0.14),
+			placeholder: white(0.07),
+			raised: black(0.20),
+			track: white(0.12),
+			hover: white(0.10),
 		},
-		text: TextTiers {
-			one: hex(0xc7c4bd),
-			body: hex(0xb7b4ad),
-			two: hex(0x9e9b94),
-			three: hex(0x8c8982),
-			four: edge,
-			max: hex(0xe8e4dd),
-			on_main: hex(0xf3f3f1),
-			on_space: hex(0x0c0c0c),
-		},
+		text,
 		bar,
-		floating_popup_muted: bar.muted,
-		floating_popup_wrong: bar.wrong,
 		status: Status {
 			right,
 			wrong,
 			soon,
-			ramp: [wrong, hex(0xcc8141), soon, hex(0x8e9650), right],
-			right_wash: hex(0x19291e),
-			wrong_wash: hex(0x321e1c),
+			ramp: [wrong, hex(0xf2a66b), soon, hex(0xc2cc7a), right],
+			right_wash: right.opacity(0.16),
+			wrong_wash: wrong.opacity(0.16),
 		},
-		spaces: space_palette([
-			(0x6f8da6, 0x98c3e7),
-			(0x957b94, 0xd5b0d4),
-			(0x6f9a7e, 0x91cea7),
-			(0xb3665c, 0xff9a8b),
-			(0xc2aa5c, 0xddbb46),
-			(0x6e9c9a, 0x8accc9),
-			(0x8e9467, 0xbcc584),
-			(0xa9836a, 0xe7b18d),
-		]),
-		active_spot: hex(0xc7c4bd),
+		spaces: std::array::from_fn(|i| {
+			let fill = tint::space_color(Some(i));
+			SpaceColors { fill, spot: tint::mix(gpui_kit::white(), fill, SPOT_SHARE) }
+		}),
+		active_spot: text.one,
+		tint: color,
+		glass: glass_looks(color),
 		// The strip's sideways name draws `look::fonts::MONO_REGULAR` from its outlines: change both together.
-		fonts: Fonts { ui: "IBM Plex Sans", reading: "Literata".into(), mono: "Monaspace Neon", pixel: "Monaspace Neon" },
+		fonts: Fonts { ui: "Geist", reading: "Literata".into(), mono: "Monaspace Neon", pixel: "Monaspace Neon" },
 		type_: base_type,
 		base_type,
 		bar_type: base_type,
 		space: spacing(),
 		size: sizes(),
-		radius: Radii { key: px(6.), square: px(3.), menu: px(8.), field: px(6.), block: px(6.), mark_key: px(4.), raised: px(8.), row: px(6.) },
-		keys: Keys {
-			flat: KeyTones { rest: clear(0x1e1e1d), hover: hex(0x1e1e1d), pressed: hex(0x2a2a28) },
-			plain: Plate::of(hex(0xc7c4bd)),
-			on_raised: Plate::of(hex(0xc7c4bd)),
-			on_popup: Plate::of(bar_ink),
-			main: KeyTones { rest: hex(0x3a3936), hover: hex(0x4a4844), pressed: hex(0x2d2c2a) },
+		radius: Radii { key: px(10.), square: px(3.), menu: px(18.), field: px(10.), block: px(10.), mark_key: px(5.), raised: px(22.), row: px(12.) },
+		ring: Ring { color: tint::words(color), width: px(2.), outside: px(2.) },
+		dialog: DialogLook { fill: black(0.20), width: px(560.), padding: px(24.), margin: px(16.) },
+		menu: MenuLook { fill: black(0.20), padding: px(6.), row: px(40.), side: px(12.), row_hover: white(0.10), width: px(250.) },
+		card: CardLook { fill: black(0.20), radius: px(22.), padding: px(16.), width: px(320.) },
+		notice: NoticeLook { height: px(40.), radius: px(13.), square: px(8.) },
+		field: FieldLook {
+			height: px(40.),
+			fill: black(0.20),
+			focused: black(0.30),
+			focus_border: white(0.32),
+			radius: px(10.),
+			side: px(12.),
+			error: wrong,
+			error_gap: px(6.),
 		},
-		ring: Ring { color: hex(0x9e9b94), width: px(2.), outside: px(2.) },
-		dialog,
-		menu,
-		card,
-		notice,
-		field,
-		switch,
-		choice,
-		select,
-		fold,
-		pane_edge,
-		drop,
-	};
-	tokens.sync_floating_popup_inks();
-	tokens
+		switch: SwitchLook {
+			width: px(44.),
+			height: px(24.),
+			off: white(0.12),
+			on: text.one,
+			knob: px(18.),
+			knob_off: text.two,
+			knob_on: hex(0x131313),
+			slide: Move::ms(160, Curve::Bezier(0.2, 0., 0., 1.)),
+		},
+		choice: ChoiceLook { height: px(38.), fill: black(0.20), picked: white(0.14), gap: px(3.) },
+		select: SelectLook { height: px(40.), fill: black(0.20), open: white(0.14), radius: px(10.) },
+		fold: FoldLook { head: px(34.), fill: white(0.07), radius: px(10.) },
+		pane_edge: PaneEdgeLook { grab: px(6.), rest: white(0.), hover: white(0.12) },
+		drop: DropLook { fill: white(0.10), words: text.two },
+	}
 }
+
+/// The tones of the bar and of what is made like it (pop-ups, the strip, the Follow slip).
+fn bar(text: &TextTiers, highlight: Hsla, (right, wrong, soon): (Hsla, Hsla, Hsla)) -> BarTones {
+	BarTones {
+		fill: black(0.20),
+		ink: text.one,
+		muted: text.two,
+		hover: white(0.10),
+		active: white(0.14),
+		card: white(0.07),
+		border: white(0.12),
+		edge: white(0.30),
+		rim: white(0.18),
+		highlight,
+		right,
+		wrong,
+		soon,
+	}
+}
+
+/// A space's second ink: this much of its color, the rest white, so it reads on the fog.
+pub(crate) const SPOT_SHARE: f32 = 0.5;
+
+pub(crate) fn white(alpha: f32) -> Hsla {
+	gpui_kit::white().opacity(alpha)
+}
+
+pub(crate) fn black(alpha: f32) -> Hsla {
+	gpui_kit::black().opacity(alpha)
+}
+
+/// The words of the space colored `color`: full words at 0.9, quiet ones at 0.7 (stronger than the
+/// lab's 0.6, so they keep a contrast floor over the lightest fog), marks at 0.45.
+pub(crate) fn words(color: Hsla) -> TextTiers {
+	let full = tint::words(color);
+	TextTiers {
+		one: full.opacity(0.9),
+		body: full.opacity(0.9),
+		two: full.opacity(0.7),
+		three: full.opacity(0.7),
+		four: full.opacity(0.45),
+		max: full,
+		on_main: full.opacity(0.9),
+		on_space: hex(0x0c0c0c),
+	}
+}
+
+/// The glass parts. The lit tile and the lesson carry a trace of the space's color, which
+/// `Tokens::follow_tint` keeps in step with the window's tint.
+fn glass_looks(color: Hsla) -> GlassLooks {
+	let rim = |top: f32, bottom: f32| Some(Rim { top: white(top), bottom: white(bottom) });
+	let trace = Some(color.opacity(TRACE));
+	let part = |fill: Hsla, tint: Option<Hsla>, rim: Option<Rim>, radius: f32| Glass { fill, tint, rim, radius: px(radius), shadow: false };
+	let tile = part(white(0.07), None, rim(0.12, 0.03), 10.);
+	GlassLooks {
+		tile,
+		lit: part(white(0.145), trace, rim(0.28, 0.08), 10.),
+		lesson: part(white(0.14), trace, rim(0.18, 0.05), 15.),
+		well: part(black(0.20), None, None, 13.),
+		well_focus: part(black(0.30), None, rim(0.32, 0.10), 13.),
+		card: part(white(0.07), None, None, 12.),
+		list_row: part(white(0.), None, None, 12.),
+		panel: Glass { shadow: true, ..part(black(0.20), None, rim(0.18, 0.05), 22.) },
+		danger: Glass { fill: hex(0xa83232).opacity(0.40), ..tile },
+		push: Push { hover: 0.10, press: 0.18, rim: Rim { top: white(0.18), bottom: white(0.05) }, tile_scale: 0.985, key_scale: 0.95 },
+	}
+}
+
+/// How much of the space's color the lit tile and the lesson carry over their white.
+pub(crate) const TRACE: f32 = 0.05;
 
 fn spacing() -> Spacing {
 	Spacing {
@@ -155,45 +214,14 @@ fn type_scale() -> TypeScale {
 	}
 }
 
-type ControlLooks = (DialogLook, MenuLook, CardLook, NoticeLook, FieldLook, SwitchLook, ChoiceLook, SelectLook, FoldLook, PaneEdgeLook, DropLook);
-
-fn control_looks(
-	bar: BarTones,
-	accent: gpui_kit::Hsla,
-	border: gpui_kit::Hsla,
-	edge: gpui_kit::Hsla,
-	wrong: gpui_kit::Hsla,
-) -> ControlLooks {
-	(
-		DialogLook { fill: bar.fill, rim: bar.rim, width: px(560.), padding: px(24.), margin: px(16.) },
-		MenuLook { fill: bar.fill, padding: px(6.), row: px(40.), side: px(12.), row_hover: bar.hover, width: px(250.) },
-		CardLook { fill: bar.fill, radius: px(8.), padding: px(16.), width: px(320.) },
-		NoticeLook { height: px(40.), radius: px(8.), square: px(8.) },
-		FieldLook { height: px(40.), fill: hex(0x0c0c0c), focused: hex(0x0c0c0c), focus_border: hex(0x9e9b94), radius: px(6.), side: px(12.), error: wrong, error_gap: px(6.) },
-		SwitchLook {
-			width: px(44.),
-			height: px(24.),
-			off: edge,
-			on: hex(0xc7c4bd),
-			knob: px(18.),
-			knob_off: hex(0x9e9b94),
-			knob_on: hex(0x0c0c0c),
-			slide: Move::ms(160, Curve::Bezier(0.2, 0., 0., 1.)),
-		},
-		ChoiceLook { height: px(38.), fill: hex(0x0c0c0c), picked: hex(0x2c2c2a), gap: px(3.) },
-		SelectLook { height: px(40.), fill: hex(0x0c0c0c), open: accent, radius: px(6.) },
-		FoldLook { head: px(34.), fill: accent, radius: px(6.) },
-		PaneEdgeLook { grab: px(6.), rest: clear(0x3b3b3b), hover: border },
-		DropLook { fill: accent, words: hex(0x9e9b94) },
-	)
-}
-
 pub(crate) fn moves() -> Moves {
 	let out = Curve::Bezier(0.2, 0., 0., 1.);
 	let leave = Curve::Bezier(0.4, 0., 1., 1.);
+	// CSS `ease`, the Zen browser's own: a tone and a press, and the tint between spaces.
+	let ease = Curve::Bezier(0.25, 0.1, 0.25, 1.);
 	Moves {
-		hover: Hover { enter: Move::ms(110, out), leave: Move::ms(110, out) },
-		press: Press { down: Move::ms(110, out), back: Move::ms(110, out) },
+		hover: Hover { enter: Move::ms(100, ease), leave: Move::ms(100, ease) },
+		press: Press { down: Move::ms(100, ease), back: Move::ms(100, ease) },
 		page: SwapMoves { leave: Move::ms(110, leave), enter: Move::ms(160, out), from: (px(0.), px(6.)) },
 		next: SwapMoves { leave: Move::NONE, enter: Move::ms(160, out), from: (px(16.), px(0.)) },
 		placeholder: Pulse { period: Duration::from_millis(1200), low: 0.5, high: 0.8, reveal: Move::ms(160, out) },
@@ -226,5 +254,6 @@ pub(crate) fn moves() -> Moves {
 		},
 		pop: PopMoves { enter: Move::ms(160, out), travel: px(4.), leave: Move::ms(110, leave) },
 		dialog: DialogMoves { enter: Move::ms(220, out), rise: px(8.), dim: Move::ms(160, out), leave: Move::ms(110, leave) },
+		tint: Move::ms(600, ease),
 	}
 }

@@ -88,9 +88,9 @@ pub(super) fn space_dot(color_index: Option<usize>, cx: &App) -> AnyElement {
 		Some(idx) => div()
 			.size(px(8.))
 			.flex_none()
-			.rounded(px(2.))
+			.rounded(tokens.radius.square)
 			.bg(tokens.spaces[idx % tokens.spaces.len()].fill)
 			.into_any_element(),
-		None => div().size(px(8.)).flex_none().rounded(px(4.)).bg(tokens.text.three).into_any_element(),
+		None => div().size(px(8.)).flex_none().rounded(tokens.radius.mark_key).bg(tokens.text.three).into_any_element(),
 	}
 }

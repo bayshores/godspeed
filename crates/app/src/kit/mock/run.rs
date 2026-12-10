@@ -1,9 +1,9 @@
 //! One Window Mock exam active-taking states (`Running` and `Paused`):
-//! - Centered single column (`760 px` max width) with question number pills (`1 ✓`, active in
-//!   space color with dark ink), serif question title, statement (`TeacherText` with tables/math),
+//! - Centered single column (`760 px` max width) with question number pills (`1 ✓`, the active
+//!   one lit), serif question title, statement (`TeacherText` with tables/math),
 //!   rounded answer writing well (or code editor + language switcher + Run examples), and foot
-//!   with `"<Teacher> stays quiet until the mock ends."`, `Next question` plate, and Pick A
-//!   space-colored `Submit answer`.
+//!   with `"<Teacher> stays quiet until the mock ends."`, a plain `Next question` tile, and
+//!   `Submit answer` as the lit tile.
 //! - Top bar holds `<MM:SS> left`, `Pause`/`Resume`, and `End mock` (no secondary exam bar).
 
 use std::rc::Rc;
@@ -20,7 +20,9 @@ use gs_core::mocks::mock_run::run_file;
 use crate::derive::mock::{CodeFn, MockExample, example_call, example_line};
 use crate::kit::choice::{ChoiceOption, segmented};
 use crate::kit::corner_room;
+use crate::kit::glass;
 use crate::kit::keys::{self, Key, KeyKind};
+use crate::kit::pixel;
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
@@ -32,8 +34,8 @@ use crate::records::mock::{MockQuestion, MockViewRecord, QuestionBody, RunOutcom
 const MOCK_MAX_W: f32 = 760.;
 const CODE_EDITOR_HEIGHT: f32 = 250.;
 
-/// Draws the paused mock veil with a Pick A space-colored `"Resume"` button.
-pub(crate) fn mock_paused(page: &Entity<MockPage>, view: &MockViewRecord, space_color: Option<usize>, cx: &App) -> AnyElement {
+/// Draws the paused mock veil with `Resume` as the lit tile.
+pub(crate) fn mock_paused(page: &Entity<MockPage>, view: &MockViewRecord, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (busy, error) = {
 		let state = page.read(cx);
@@ -41,14 +43,14 @@ pub(crate) fn mock_paused(page: &Entity<MockPage>, view: &MockViewRecord, space_
 	};
 	let resume_page = page.clone();
 	let label = if busy { "Resuming..." } else { "Resume" };
-	let mut resume = space_action_key("resume", label, space_color, false, cx);
+	let mut resume = keys::main("mock", "resume", label, cx).px(px(20.));
 	if busy {
 		resume = resume.disabled(true);
 	} else {
 		resume = resume.on_click(move |_, _, cx| resume_page.update(cx, MockPage::toggle_pause));
 	}
 	let err = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named("mock", "paused-error").wraps());
-	sheet(space_color, cx)
+	sheet(cx)
 		.id(reg("mock:paused"))
 		.w_full()
 		.max_w(px(520.))
@@ -69,7 +71,7 @@ pub(crate) fn mock_paused(page: &Entity<MockPage>, view: &MockViewRecord, space_
 }
 
 /// Draws a running mock exam in a clean centered single column (`760 px` max width).
-pub(crate) fn mock_run(page: &Entity<MockPage>, view: &MockViewRecord, teacher: &str, space_color: Option<usize>, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(crate) fn mock_run(page: &Entity<MockPage>, view: &MockViewRecord, teacher: &str, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	let side = cx.look().tokens.space.page_side.at(room.width);
 	let (question, work, scroll) = {
 		let state = page.read(cx);
@@ -79,13 +81,13 @@ pub(crate) fn mock_run(page: &Entity<MockPage>, view: &MockViewRecord, teacher: 
 		return div().size_full().into_any_element();
 	};
 
-	let pills = question_pills(page, view, space_color, cx);
+	let pills = question_pills(page, view, cx);
 	let q_block = question_block(page, &question, cx);
 	let a_block = match &question.body {
 		QuestionBody::Code { examples, .. } => code_answer(page, (&question, examples), (work.language, teacher), window, cx),
 		QuestionBody::Text => text_answer(page, window, cx),
 	};
-	let foot = answer_footer(page, view.mock.questions.len(), work.submitted, teacher, space_color, cx);
+	let foot = answer_footer(page, view.mock.questions.len(), work.submitted, teacher, cx);
 
 	let column = v_flex()
 		.id(reg("mock:column"))
@@ -113,11 +115,9 @@ pub(crate) fn mock_run(page: &Entity<MockPage>, view: &MockViewRecord, teacher: 
 		.into_any_element()
 }
 
-/// Question number pills row: active pill filled in space color with dark ink, others in dark plate
-/// with green check icon when submitted.
-fn question_pills(page: &Entity<MockPage>, view: &MockViewRecord, space_color: Option<usize>, cx: &App) -> AnyElement {
+/// Question number pills row: the active one lit, the others plain tiles, with a check once submitted.
+fn question_pills(page: &Entity<MockPage>, view: &MockViewRecord, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let space_fill = space_color.map(|idx| tokens.spaces[idx % tokens.spaces.len()].fill);
 	let (at, submitted_flags) = {
 		let state = page.read(cx);
 		let flags: Vec<bool> = view.mock.questions.iter().map(|q| state.works.get(&q.id).is_some_and(|w| w.submitted)).collect();
@@ -127,14 +127,9 @@ fn question_pills(page: &Entity<MockPage>, view: &MockViewRecord, space_color: O
 		let picked = i == at;
 		let done = submitted_flags.get(i).copied().unwrap_or(false);
 		let nav_page = page.clone();
-		let (kind, fg, check_color) = if picked {
-			let fg = if space_fill.is_some() { tokens.text.on_space } else { tokens.text.on_main };
-			(KeyKind::Main, fg, fg)
-		} else {
-			(KeyKind::Plain, tokens.text.one, tokens.status.right)
-		};
-		let check = done.then(|| Icon::new(IconName::Check).size(px(11.)).text_color(check_color));
-		let mut key = Key::new(ctl("mock", &format!("q-{}", i + 1)), kind)
+		let kind = KeyKind::Tile;
+		let check = done.then(|| Icon::new(IconName::Check).size(px(11.)).text_color(if picked { tokens.text.one } else { tokens.status.right }));
+		Key::new(ctl("mock", &format!("q-{}", i + 1)), kind)
 			.selected(picked)
 			.h(px(36.))
 			.min_w(px(36.))
@@ -142,15 +137,9 @@ fn question_pills(page: &Entity<MockPage>, view: &MockViewRecord, space_color: O
 			.gap(px(5.))
 			.justify_center()
 			.tip(SharedString::from(q.title.clone()))
-			.child(Words::new(format!("{}", i + 1), Role::Count, fg).named("mock", &format!("q-{}", i + 1)))
+			.child(Words::new(format!("{}", i + 1), Role::Count, tokens.text.one).named("mock", &format!("q-{}", i + 1)))
 			.children(check)
-			.on_click(move |_, _, cx| nav_page.update(cx, |m, cx| m.select_question(i, cx)));
-		if picked
-			&& let Some(fill) = space_fill
-		{
-			key = key.fill(fill);
-		}
-		key
+			.on_click(move |_, _, cx| nav_page.update(cx, |m, cx| m.select_question(i, cx)))
 	});
 
 	h_flex()
@@ -198,7 +187,7 @@ fn example_well(fn_spec: &CodeFn, ex: &MockExample, idx: usize, cx: &App) -> Any
 				.w_full()
 				.px(px(14.))
 				.py(px(10.))
-				.rounded(tokens.radius.raised)
+				.rounded(tokens.radius.block)
 				.bg(tokens.surface.sheet)
 				.child(Words::new(call, Role::Code, tokens.text.one).named("mock", &format!("example-{}", idx + 1)).wraps()),
 		)
@@ -220,9 +209,8 @@ fn text_answer(page: &Entity<MockPage>, window: &mut Window, cx: &App) -> AnyEle
 		.w_full()
 		.min_h(px(210.))
 		.p(px(16.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.sheet)
-		.when(focused, |el| el.border_2().border_color(tokens.ring.color))
+		.relative()
+		.child(glass::backdrop(if focused { tokens.glass.well_focus } else { tokens.glass.well }))
 		.child(textarea)
 		.test_support()
 		.into_any_element()
@@ -254,8 +242,8 @@ fn code_answer(
 		.child(
 			div()
 				.w_full()
-				.rounded(tokens.radius.field)
-				.bg(tokens.surface.page)
+				.relative()
+				.child(pixel::notched_backdrop(tokens.surface.well, None))
 				.p(px(8.))
 				.child(
 					Editor::new(&editor)
@@ -263,12 +251,12 @@ fn code_answer(
 						.appearance(false)
 						.bordered(false)
 						.font_family(tokens.fonts.mono)
-						.text_size(px(14.)),
+						.text_size(tokens.type_.count.size),
 				),
 		)
 		.test_support();
 	let run_panel = examples_panel(page, examples, running, outcome.as_ref(), teacher, cx);
-	sheet(None, cx)
+	sheet(cx)
 		.id(reg("mock:answer"))
 		.w_full()
 		.flex()
@@ -312,7 +300,7 @@ fn code_tools(page: &Entity<MockPage>, language: MockLanguage, confirm_start_ove
 			.child(Words::new(format!("Erase your {} code?", language.label()), Role::Ui, tokens.text.two).named("mock", "erase-ask"))
 			.child(keys::danger("mock", "start-over-yes", "Erase", cx).on_click(move |_, _, cx| yes_page.update(cx, MockPage::start_over_code)))
 			.child(
-				Key::new(ctl("mock", "start-over-keep"), KeyKind::OnRaised)
+				Key::new(ctl("mock", "start-over-keep"), KeyKind::Tile)
 					.h(tokens.size.key)
 					.px(px(14.))
 					.child(Words::new("Keep", Role::Key, tokens.text.one).named("mock", "start-over-keep"))
@@ -321,7 +309,7 @@ fn code_tools(page: &Entity<MockPage>, language: MockLanguage, confirm_start_ove
 			.into_any_element()
 	} else {
 		let ask_page = page.clone();
-		Key::new(ctl("mock", "start-over"), KeyKind::OnRaised)
+		Key::new(ctl("mock", "start-over"), KeyKind::Tile)
 			.h(tokens.size.key)
 			.px(px(14.))
 			.child(Words::new("Start over", Role::Key, tokens.text.one).named("mock", "start-over"))
@@ -354,7 +342,7 @@ fn examples_panel(
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let run_page = page.clone();
-	let mut run_key = Key::new(ctl("mock", "run-examples"), KeyKind::OnRaised)
+	let mut run_key = Key::new(ctl("mock", "run-examples"), KeyKind::Tile)
 		.h(tokens.size.key)
 		.px(px(14.))
 		.child(Words::new(if running { "Running..." } else { "Run examples" }, Role::Key, tokens.text.one).named("mock", "run-examples"));
@@ -381,8 +369,8 @@ fn examples_panel(
 			.w_full()
 			.px(px(12.))
 			.py(px(8.))
-			.rounded(tokens.radius.block)
-			.bg(tokens.surface.page)
+			.relative()
+			.child(pixel::notched_backdrop(tokens.surface.well, None))
 			.child(Words::new(msg.clone(), Role::Code, tokens.status.wrong).named("mock", "run-error").wraps())
 	});
 	let rows: Vec<AnyElement> = outcome
@@ -419,8 +407,8 @@ fn examples_panel(
 					.w_full()
 					.px(px(12.))
 					.py(px(8.))
-					.rounded(tokens.radius.block)
-					.bg(tokens.surface.page)
+					.relative()
+					.child(pixel::notched_backdrop(tokens.surface.well, None))
 					.child(Words::new(text.clone(), Role::Code, tokens.text.one).named("mock", "run-printed").wraps()),
 			)
 	});
@@ -444,7 +432,6 @@ fn answer_footer(
 	total_questions: usize,
 	submitted: bool,
 	teacher: &str,
-	space_color: Option<usize>,
 	cx: &App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
@@ -457,7 +444,7 @@ fn answer_footer(
 
 	let skip = (total_questions > 1).then(|| {
 		let skip_page = page.clone();
-		Key::new(ctl("mock", "skip"), KeyKind::Plain)
+		Key::new(ctl("mock", "skip"), KeyKind::Tile)
 			.h(px(48.))
 			.px(px(18.))
 			.child(Words::new("Next question", Role::Key, tokens.text.one).named("mock", "skip"))
@@ -466,13 +453,13 @@ fn answer_footer(
 
 	let submit_page = page.clone();
 	let mut submit = if submitted {
-		Key::new(ctl("mock", "submit"), KeyKind::Plain)
+		Key::new(ctl("mock", "submit"), KeyKind::Tile)
 			.h(px(48.))
 			.px(px(22.))
 			.disabled(true)
 			.child(Words::new("Submitted", Role::Key, tokens.text.two).named("mock", "submit"))
 	} else {
-		space_action_key("submit", "Submit answer", space_color, true, cx)
+		keys::big_main("mock", "submit", "Submit answer", cx)
 	};
 	if !submitted {
 		submit = submit.on_click(move |_, window, cx| submit_page.update(cx, |m, cx| m.submit_current(window, cx)));
@@ -492,20 +479,3 @@ fn answer_footer(
 		.into_any_element()
 }
 
-/// Pick A primary button for Mock actions (`48 px` tall when `big`, else standard key height).
-pub(super) fn space_action_key(thing: &str, label: &str, space_color: Option<usize>, big: bool, cx: &App) -> Key {
-	let tokens = &cx.look().tokens;
-	if let Some(idx) = space_color {
-		if big {
-			keys::big_space_main("mock", thing, label, idx, cx)
-		} else {
-			keys::space_main("mock", thing, label, idx, cx).px(px(20.))
-		}
-	} else {
-		let h = if big { px(48.) } else { tokens.size.key };
-		Key::new(ctl("mock", thing), KeyKind::Plain)
-			.h(h)
-			.px(px(20.))
-			.child(Words::new(label.to_owned(), Role::Key, tokens.text.one).named("mock", thing))
-	}
-}

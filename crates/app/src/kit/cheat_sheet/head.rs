@@ -28,7 +28,7 @@ pub(crate) fn cheat_sheet_bar_crumb(
 	frame: &Entity<Frame>,
 	deadline_id: &SharedString,
 	deadline_name: &SharedString,
-	(ink, bg): (Hsla, Hsla),
+	ink: Hsla,
 	narrow: bool,
 	window: &Window,
 	cx: &App,
@@ -38,7 +38,6 @@ pub(crate) fn cheat_sheet_bar_crumb(
 		None => Place::Deadline(deadline_id.clone()),
 	};
 	let crumb_back = Key::new(ctl(PAGE, "deadline-crumb"), KeyKind::Bar)
-		.on_lit(ink, bg)
 		.h(cx.look().tokens.size.bar_word_h())
 		.px(px(8.))
 		.corner(px(0.))

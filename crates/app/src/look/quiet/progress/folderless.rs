@@ -38,7 +38,7 @@ pub(super) fn folderless_middle_contents(
 ) -> AnyElement {
 	let color_idx = model.space.color_index;
 	let narrow = matches!(room.width, crate::look::compose::Width::Narrow);
-	let head_block = folderless_head_block(model, shown, narrow, window, cx);
+	let head_block = folderless_head_block(model, shown, narrow, cx);
 	let quick_card = quick_check_card(&model.ask_model, cx);
 	let composer = one_window_composer(PAGE, &model.ask_model, true, window, cx);
 	let spot = cx.look().tokens.spaces[color_idx % cx.look().tokens.spaces.len()].spot;
@@ -94,14 +94,14 @@ pub(super) fn folderless_middle_contents(
 	}
 }
 
-fn folderless_head_block(model: &ProgressModel, shown: &Shown, narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+fn folderless_head_block(model: &ProgressModel, shown: &Shown, narrow: bool, cx: &mut App) -> AnyElement {
 	let color_idx = model.space.color_index;
 	let hero_quiet = model.ask_model.can_send || model.ask_model.quick_check_open;
 	if let Now::Path(path) = &shown.now {
 		let cont_frame = model.frame.clone();
 		let cont_space = model.space.id.clone();
 		let cont_topic = path.id.to_string();
-		let cont_btn = continue_action_key((PAGE, "continue", "Continue"), Some(color_idx), hero_quiet, false, window, cx).on_click(move |_, _, cx| {
+		let cont_btn = continue_action_key((PAGE, "continue", "Continue"), hero_quiet, false, cx).on_click(move |_, _, cx| {
 			cont_frame.update(cx, |f, cx| f.start_path_lesson(cont_space.clone(), cont_topic.clone(), cx));
 		});
 		let tokens = &cx.look().tokens;
@@ -124,14 +124,14 @@ fn folderless_head_block(model: &ProgressModel, shown: &Shown, narrow: bool, win
 							PathMark::Here => space_fill,
 							PathMark::Ahead => tokens.surface.border,
 						};
-						div().flex_1().h_full().rounded(px(2.)).bg(bg)
+						div().flex_1().h_full().rounded(tokens.radius.square).bg(bg)
 					})),
 			);
 		let italic_words = shown.note.as_ref().map(|n| n.text.clone()).unwrap_or_else(|| path.covers.clone());
 		let italic_line = (!italic_words.is_empty()).then(|| Words::new(italic_words, Role::Note, tokens.text.two).italic().named(PAGE, "path-note").wraps());
 		let change_frame = model.frame.clone();
 		let change_space = model.space.id.clone();
-		let change_btn = Key::new(ctl(PAGE, "change-path"), KeyKind::OnRaised)
+		let change_btn = Key::new(ctl(PAGE, "change-path"), KeyKind::Tile)
 			.h(px(48.))
 			.px(px(18.))
 			.child(Words::new(format!("Ask {} to change the path", model.teacher), Role::Key, tokens.text.one).named(PAGE, "change-path"))
@@ -152,7 +152,7 @@ fn folderless_head_block(model: &ProgressModel, shown: &Shown, narrow: bool, win
 	let subtitle = Words::new(shown.headline.clone(), Role::Note, tokens.text.two).italic().named(PAGE, "space-note").wraps();
 	let plan_frame = model.frame.clone();
 	let plan_space = model.space.id.clone();
-	let plan_btn = Key::new(ctl(PAGE, "plan-path"), KeyKind::OnRaised)
+	let plan_btn = Key::new(ctl(PAGE, "plan-path"), KeyKind::Tile)
 		.h(px(48.))
 		.px(px(18.))
 		.child(Words::new(format!("Ask {} to plan a path", model.teacher), Role::Key, tokens.text.one).named(PAGE, "plan-path"))
@@ -172,7 +172,7 @@ fn folderless_quick_check_btn(model: &ProgressModel, shown: &Shown, spot: Hsla, 
 		let tokens = &cx.look().tokens;
 		let qc_frame = model.frame.clone();
 		let qc_space = model.space.id.clone();
-		Key::new(ctl(PAGE, "quick-check"), KeyKind::OnRaised)
+		Key::new(ctl(PAGE, "quick-check"), KeyKind::Tile)
 			.h(px(48.))
 			.px(px(16.))
 			.gap(px(8.))
@@ -237,8 +237,8 @@ pub(super) fn draw_new_mock_dialog(model: &ProgressModel, view: &NewMockDialogVi
 		.items_center()
 		.justify_end()
 		.gap(px(8.))
-		.child(dialog::plain_key(PAGE, "mock-cancel", "Cancel", cx).disabled(busy).on_click(move |_, window, cx| p_cancel.update(cx, |p, cx| p.close_mock_dialog(window, cx))))
-		.child(keys::space_main(PAGE, "mock-start", if busy { "Writing…" } else { "Write the mock" }, model.space.color_index, cx).disabled(busy).on_click(move |_, window, cx| p_start.update(cx, |p, cx| p.confirm_mock_dialog(window, cx))));
+		.child(keys::plain(PAGE, "mock-cancel", "Cancel", cx).disabled(busy).on_click(move |_, window, cx| p_cancel.update(cx, |p, cx| p.close_mock_dialog(window, cx))))
+		.child(keys::main(PAGE, "mock-start", if busy { "Writing…" } else { "Write the mock" }, cx).disabled(busy).on_click(move |_, window, cx| p_start.update(cx, |p, cx| p.confirm_mock_dialog(window, cx))));
 	let content = v_flex()
 		.w_full()
 		.gap(px(14.))
@@ -249,6 +249,6 @@ pub(super) fn draw_new_mock_dialog(model: &ProgressModel, view: &NewMockDialogVi
 		.children(err_el)
 		.child(foot)
 		.into_any_element();
-	let card = Card { name: "new-mock", title: "Take a mock".into(), width: dialog::width(px(440.), window, cx), body: content };
+	let card = Card { name: "new-mock", title: "Take a mock".into(), width: dialog::width(px(440.), window, cx), body: content, has_cancel: true };
 	dialog::draw(&view.open, card, move |window, cx| p_close.update(cx, |p, cx| p.close_mock_dialog(window, cx)), window, cx)
 }

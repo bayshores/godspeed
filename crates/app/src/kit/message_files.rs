@@ -64,7 +64,7 @@ fn thumbnail(page: &str, (at, n): (usize, usize), bytes: &Arc<[u8]>, full: &Enti
 	let (w, h) = (natural.width.0 as f32, natural.height.0 as f32);
 	let scale = if h > THUMB_H { THUMB_H / h } else { 1. };
 	let (full, shown) = (full.clone(), image.clone());
-	Key::new(ctl(page, &format!("msg-picture-{at}-{n}")), KeyKind::Flat)
+	Key::new(ctl(page, &format!("msg-picture-{at}-{n}")), KeyKind::Row)
 		.relative()
 		.p(px(4.))
 		.child(pixel::notched_backdrop(well, None))
@@ -84,7 +84,7 @@ fn pdf_chip(page: &str, (at, n): (usize, usize), name: &SharedString, path: &Sha
 	let tokens = &cx.look().tokens;
 	let thing = format!("msg-pdf-{at}-{n}");
 	let path = path.clone();
-	Key::new(ctl(page, &thing), KeyKind::Flat)
+	Key::new(ctl(page, &thing), KeyKind::Row)
 		.relative()
 		.min_h(px(32.))
 		.max_w(px(CHIP_MAX_W))
@@ -112,7 +112,6 @@ fn full_picture(full: &Entity<Option<FullPicture>>, window: &mut Window, cx: &mu
 	}
 	let fade = shown.open.shown(window, cx);
 	let room = window.viewport_size();
-	let page = cx.look().tokens.surface.page;
 	let close = {
 		let full = full.clone();
 		move |window: &mut Window, cx: &mut App| {
@@ -130,7 +129,7 @@ fn full_picture(full: &Entity<Option<FullPicture>>, window: &mut Window, cx: &mu
 	let backdrop = div()
 		.size_full()
 		.relative()
-		.child(div().size_full().occlude().bg(page.opacity(0.95 * fade)).on_mouse_down(MouseButton::Left, move |_, window, cx| {
+		.child(div().size_full().occlude().child(super::backdrop::veil(0.95 * fade)).on_mouse_down(MouseButton::Left, move |_, window, cx| {
 			cx.stop_propagation();
 			on_backdrop(window, cx);
 		}))

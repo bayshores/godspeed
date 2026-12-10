@@ -108,7 +108,7 @@ pub(crate) fn writing_row(row: WritingRow, window: &mut Window, cx: &mut App) ->
 }
 
 /// A key of the writing row whose bright state uses `space_color` fill with dark `on_space` ink
-/// when in a space, or `KeyKind::Main`'s neutral dark fill with `on_main` ink outside a space.
+/// when in a space, or `KeyKind::Tile`'s neutral dark fill with `on_main` ink outside a space.
 pub(crate) fn space_row_key(page: &str, key: RowKey, space_color: Option<usize>, window: &mut Window, cx: &mut App) -> AnyElement {
 	faded_key(page, key, false, space_color, window, cx)
 }
@@ -146,7 +146,7 @@ fn faded_key(page: &str, key: RowKey, small: bool, space_color: Option<usize>, w
 	};
 	let ink = tokens.text.one.interpolate(&target_ink, lit);
 	let role = if lit >= 0.5 { Role::MainKey } else { Role::Key };
-	let mut made = Key::new(id, if tile { KeyKind::Main } else { KeyKind::Plain });
+	let mut made = Key::new(id, KeyKind::Tile);
 	if tile
 		&& let Some(fill) = custom_fill
 	{
@@ -155,11 +155,10 @@ fn faded_key(page: &str, key: RowKey, small: bool, space_color: Option<usize>, w
 	let made = if small { made.small() } else { made.h(tokens.size.key).px(tokens.space.key_side) };
 	let made = made.fill_share(if tile { lit } else { 1. }).disabled(off).child(Words::new(words, role, ink).named(page, thing));
 	let made = if off { made } else { made.on_click(move |_, window, cx| on_press(window, cx)) };
-	let plate = tokens.keys.plain;
 	let fading = 1. - lit;
 	let under = (tile && lit < 1.).then(|| {
 		let radius = if small { px(5.) } else { tokens.radius.key };
-		div().absolute().top_0().left_0().right_0().bottom_0().child(pixel::key_backdrop(plate.face.rest.opacity(fading), radius))
+		div().absolute().top_0().left_0().right_0().bottom_0().child(pixel::key_backdrop(tokens.glass.tile.fill.opacity(fading), radius))
 	});
 	// The tile and the plate keep their own key state, so neither's fill tween starts from the other's color.
 	div().id(if tile { "tile" } else { "plate" }).relative().flex_none().children(under).child(made).into_any_element()

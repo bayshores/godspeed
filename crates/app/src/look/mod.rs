@@ -5,12 +5,16 @@ pub(crate) mod compose;
 pub(crate) mod controls;
 pub(crate) mod derive_theme;
 pub(crate) mod fonts;
+pub(crate) mod glass;
 pub(crate) mod moves;
 pub(crate) mod quiet;
 mod theme;
+pub(crate) mod tint;
 pub(crate) mod tokens;
 
-use gpui_kit::{App, Global};
+use gpui_kit::{App, Global, Hsla, Rgba, Window};
+
+use crate::motion::{self, Travel};
 
 use self::derive_theme::{AppearanceSpec, derive_quiet_tokens};
 use self::moves::Moves;
@@ -40,7 +44,7 @@ pub(crate) fn start(cx: &mut App) -> Result<(), String> {
 	fonts::register(cx)?;
 	crate::reading::install_cpp_highlights();
 	let tokens = quiet::tokens();
-	theme::apply(&tokens, false, cx);
+	theme::apply(&tokens, cx);
 	cx.set_global(Look { tokens, moves: quiet::moves() });
 	Ok(())
 }
@@ -52,17 +56,35 @@ pub(crate) fn started(cx: &App) -> bool {
 
 /// Re-derives Quiet's tokens and GPUI Kit's theme for `spec` and refreshes active views.
 pub(crate) fn apply_appearance(spec: &AppearanceSpec, cx: &mut App) {
-	let tokens = derive_quiet_tokens(spec);
-	theme::apply(&tokens, spec.is_light(), cx);
+	let mut tokens = derive_quiet_tokens(spec);
+	// The tint and the second ink belong to the open space, which a settings change keeps.
+	let (tint, spot) = (cx.look().tokens.tint, cx.look().tokens.active_spot);
+	tokens.follow_tint(tint);
+	tokens.active_spot = spot;
+	theme::apply(&tokens, cx);
 	cx.set_global(Look { tokens, moves: quiet::moves() });
 }
 
-/// Updates the active second-ink spot color (`tokens.active_spot`) for the current page's space,
-/// falling back to `tokens.text.one` outside a space.
-pub(crate) fn set_active_spot(space_color: Option<usize>, cx: &mut App) {
-	let next = cx.look().tokens.spot(space_color);
-	if cx.look().tokens.active_spot != next {
-		cx.global_mut::<Look>().tokens.active_spot = next;
+/// Follows the open page's space: its second ink at once, and the window's tint, which glides to
+/// the space's color in sRGB, straight (a short fade under Reduce Motion). The words and the traces
+/// of color on the glass take the tint as it goes. Home, which has no space, is tinted the first
+/// space's color. Call it once per frame, before the page is drawn.
+pub(crate) fn follow_space(space_color: Option<usize>, window: &mut Window, cx: &mut App) {
+	let spot = cx.look().tokens.spot(space_color);
+	let target = tint::space_color(space_color).to_rgb();
+	let mv = cx.look().moves.tint;
+	let drawn: Hsla = window.with_element_namespace("window-tint", |window| {
+		let [r, g, b] = [("r", target.r), ("g", target.g), ("b", target.b)].map(|(id, value)| motion::to(id, value, mv, Travel::Tone, window, cx));
+		Rgba { r, g, b, a: 1. }.into()
+	});
+	let tokens = &cx.look().tokens;
+	if tokens.active_spot != spot {
+		cx.global_mut::<Look>().tokens.active_spot = spot;
+	}
+	if cx.look().tokens.tint != drawn {
+		cx.global_mut::<Look>().tokens.follow_tint(drawn);
+		let (words, lit) = (cx.look().tokens.text, cx.look().tokens.glass.lit.fill);
+		theme::follow_tint(words, lit, drawn, cx);
 	}
 }
 
@@ -95,6 +117,20 @@ mod tests {
 			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 		}
 		headless::picture(&mut cx, window, &format!("probe-{}", face.to_lowercase().replace(' ', "-")))
+	}
+
+	#[test]
+	fn a_settings_change_keeps_the_open_spaces_tint_and_the_kits_words_follow_it() {
+		let mut cx = headless::context();
+		cx.update(|cx| {
+			let red = crate::look::tint::space_color(Some(3));
+			cx.global_mut::<super::Look>().tokens.follow_tint(red);
+			super::apply_appearance(&super::derive_theme::AppearanceSpec { text_size: 1.25, ..Default::default() }, cx);
+			let tokens = &super::ActiveLook::look(cx).tokens;
+			assert_eq!(tokens.tint, red);
+			let words = tokens.text.one;
+			assert_eq!(gpui_kit::component::Theme::global(cx).foreground, words);
+		});
 	}
 
 	#[test]

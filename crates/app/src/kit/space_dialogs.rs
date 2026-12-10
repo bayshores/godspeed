@@ -6,7 +6,6 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::input::{InputState, Textarea};
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Focusable as _, SharedString, TestSupportExt as _, Window, div, px};
@@ -17,7 +16,7 @@ use super::chips::item_chip;
 use super::choice::{ChoiceOption, segmented};
 use super::dialog::{self, Card, FootQuestion};
 use super::field::field;
-use super::keys::{Key, KeyKind};
+use super::keys::{self, Key, KeyKind};
 use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words, in_role};
@@ -59,7 +58,7 @@ pub(crate) fn draw(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedStr
 			.items_center()
 			.gap(px(12.))
 			.child(Words::new("Couldn't load this space.", Role::Body, cx.look().tokens.bar.muted).named(PAGE, "load-failed"))
-			.child(dialog::plain_key(PAGE, "load-failed-retry", "Try again", cx).on_click(move |_, window, cx| retry_entity.update(cx, |s, cx| s.reload_edit(window, cx))))
+			.child(keys::plain(PAGE, "load-failed-retry", "Try again", cx).on_click(move |_, window, cx| retry_entity.update(cx, |s, cx| s.reload_edit(window, cx))))
 			.into_any_element()
 	} else if loading {
 		div().h(px(280.)).flex().items_center().justify_center().child(Words::new("Loading space...", Role::Body, cx.look().tokens.bar.muted).named(PAGE, "loading")).into_any_element()
@@ -80,7 +79,7 @@ pub(crate) fn draw(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedStr
 		.child(v_flex().w_full().gap(px(14.)).child(body).children(err_el))
 		.test_support();
 	let content = v_flex().w_full().gap(px(16.)).child(scrollable).child(foot).into_any_element();
-	let card = Card { name: PAGE, title, width: dialog::width(px(DIALOG_WIDTH), window, cx), body: content };
+	let card = Card { name: PAGE, title, width: dialog::width(px(DIALOG_WIDTH), window, cx), body: content, has_cancel: true };
 	dialog::draw(&open, card, on_close, window, cx)
 }
 
@@ -173,7 +172,7 @@ fn color_field(dialog_entity: &Entity<SpaceDialogState>, picked: usize, busy: bo
 		let is_picked = num == picked;
 		let fill = tokens.spaces[idx].fill;
 		let entity = dialog_entity.clone();
-		let swatch = Key::new(ctl(PAGE, &format!("color-{num}")), KeyKind::Main)
+		let swatch = Key::new(ctl(PAGE, &format!("color-{num}")), KeyKind::Tile)
 			.fill(fill)
 			.role(gpui_kit::Role::RadioButton)
 			.aria_label(format!("Color {num}"))
@@ -256,7 +255,7 @@ fn rules_field(dialog_entity: &Entity<SpaceDialogState>, teacher: &SharedString,
 				let mut wrap = div().id(ctl(PAGE, &format!("rule-saved-tip-{at}"))).flex_none().child(label);
 				if let Some(tip) = day {
 					let tip = SharedString::from(tip);
-					wrap = wrap.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
+					wrap = wrap.tooltip(move |window, cx| crate::kit::words::tip(tip.clone(), window, cx));
 				}
 				wrap
 			});
@@ -304,7 +303,7 @@ fn dialog_foot(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 
 	let edit_left = matches!(mode, SpaceDialogMode::Edit { .. }).then(|| {
 		let close_entity = dialog_entity.clone();
-		let mut close_btn = dialog::plain_key(PAGE, "close-space", "Close space", cx).disabled(busy || disabled);
+		let mut close_btn = keys::plain(PAGE, "close-space", "Close space", cx).disabled(busy || disabled);
 		if !(busy || disabled) {
 			close_btn = close_btn.on_click(move |_, window, cx| close_entity.update(cx, |s, cx| s.close_space(window, cx)));
 		}
@@ -315,11 +314,15 @@ fn dialog_foot(dialog_entity: &Entity<SpaceDialogState>, mode: &SpaceDialogMode,
 		SpaceDialogMode::Create => "Add space",
 		SpaceDialogMode::Edit { .. } => "Save",
 	};
-	let picked_color = dialog_entity.read(cx).color.saturating_sub(1);
+	let cancel_entity = dialog_entity.clone();
+	let mut cancel_btn = keys::plain(PAGE, "cancel", dialog::CANCEL, cx).disabled(busy);
+	if !busy {
+		cancel_btn = cancel_btn.on_click(move |_, window, cx| cancel_entity.update(cx, |s, cx| s.request_close(window, cx)));
+	}
 	let save_entity = dialog_entity.clone();
-	let mut save_btn = crate::kit::keys::space_main(PAGE, "save", save_label, picked_color, cx).disabled(busy || disabled);
+	let mut save_btn = crate::kit::keys::main(PAGE, "save", save_label, cx).disabled(busy || disabled);
 	if !(busy || disabled) {
 		save_btn = save_btn.on_click(move |_, window, cx| save_entity.update(cx, |s, cx| s.save(window, cx)));
 	}
-	h_flex().w_full().items_center().justify_between().gap(px(8.)).children(edit_left).child(div().flex_1()).child(save_btn).into_any_element()
+	h_flex().w_full().items_center().justify_between().gap(px(8.)).children(edit_left).child(div().flex_1()).child(cancel_btn).child(save_btn).into_any_element()
 }

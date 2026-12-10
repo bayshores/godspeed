@@ -1,26 +1,23 @@
-//! Settings -> Appearance: all 6 Background presets (Graphite, Night, Black, Midnight, Forest,
-//! Paper light) + Custom hex color, anchored Reading font picker, interactive `2 px`-track +
-//! `14×14 px` square-thumb Text size slider (`75%..=200%`), macOS App icon pictures with `18 px`
-//! icon rings, and a live lesson Preview card.
+//! Settings -> Appearance: the Reading font picker, the Text size slider (`75%..=200%`), the macOS
+//! App icon pictures and a live lesson Preview card.
 
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Entity, Hsla, Image, ImageFormat, ImageSource, SharedString, TestSupportExt as _, Window, div, img, px, relative};
+use gpui_kit::{Anchor, AnyElement, App, Entity, Image, ImageFormat, ImageSource, SharedString, TestSupportExt as _, Window, div, img, px};
 
 use super::{PAGE, filter_fonts, settings_group};
 use crate::kit::field::field;
-use crate::kit::keys::{self, Key, KeyKind};
-use crate::kit::pixel;
+use crate::kit::keys::{Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup::{self, HostSpec};
 use crate::kit::slider::{self, DiscreteSliderSpec};
 use crate::kit::words::{Role, Words, in_role};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
-use crate::look::derive_theme::{BACKGROUND_PRESETS, DEFAULT_READING_FONT, GRAPHITE_HEX, ICON_CHOICES, preset_swatch};
+use crate::look::derive_theme::{DEFAULT_READING_FONT, ICON_CHOICES};
 use crate::motion::fill;
 use crate::pages::settings::SettingsPage;
 use crate::records::settings_page::{AppearanceSettingsRecord, SettingsSnapshot};
@@ -37,133 +34,29 @@ pub(crate) fn text_size_index(text_size: f32) -> usize {
 
 /// Renders Settings -> Appearance (controls + live lesson preview side-by-side on wide rooms).
 pub(crate) fn appearance_section(page: &Entity<SettingsPage>, snap: &SettingsSnapshot, text_size: f32, wide: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-	let bg_card = background_card(page, &snap.appearance, window, cx);
 	let reading_card = reading_card(page, &snap.appearance, text_size, window, cx);
 	let icon_card = cfg!(target_os = "macos").then(|| app_icon_card(page, &snap.appearance, cx));
 	let preview_card = live_preview_card(page, cx);
 
-	// Two even columns (`grid-cols-2`); the reading and icon cards keep 340 px of the left one.
+	// The controls keep a 340 px column; the Preview takes the rest of the row.
 	if wide {
 		h_flex()
 			.w_full()
 			.items_start()
 			.gap(px(24.))
-			.child(v_flex().flex_1().min_w_0().gap(px(24.)).child(bg_card).child(div().w(px(340.)).child(reading_card)).children(icon_card.map(|card| div().w(px(340.)).child(card))))
+			.child(v_flex().w(px(340.)).flex_none().gap(px(24.)).child(reading_card).children(icon_card))
 			.child(div().flex_1().min_w_0().child(preview_card))
 			.into_any_element()
 	} else {
-		v_flex().w_full().gap(px(24.)).child(bg_card).child(reading_card).children(icon_card).child(preview_card).into_any_element()
+		v_flex().w_full().gap(px(24.)).child(reading_card).children(icon_card).child(preview_card).into_any_element()
 	}
-}
-
-fn background_card(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsRecord, window: &mut Window, cx: &mut App) -> AnyElement {
-	let (custom_open, custom_input, custom_err) = {
-		let s = page.read(cx);
-		(s.custom_hex_open, s.custom_hex_input.clone(), s.custom_hex_error.clone())
-	};
-	let shown_bg = appearance.background.as_deref().unwrap_or(GRAPHITE_HEX);
-	let is_preset = BACKGROUND_PRESETS.iter().any(|(_, hex)| hex.unwrap_or(GRAPHITE_HEX).eq_ignore_ascii_case(shown_bg));
-
-	let mut tiles: Vec<AnyElement> = BACKGROUND_PRESETS
-		.iter()
-		.map(|(name, color)| {
-			let tile_hex = color.unwrap_or(GRAPHITE_HEX);
-			let active = tile_hex.eq_ignore_ascii_case(shown_bg);
-			let (p, next_bg) = (page.clone(), color.map(str::to_owned));
-			let base = appearance.clone();
-			theme_tile(name, tile_hex, active, move |cx| {
-				let mut next = base.clone();
-				next.background = next_bg.clone();
-				p.update(cx, |p, cx| p.save_appearance(next, cx));
-			}, cx)
-		})
-		.collect();
-
-	let p_custom = page.clone();
-	tiles.push(custom_theme_tile(shown_bg, !is_preset, move |window, cx| p_custom.update(cx, |p, cx| p.toggle_custom_hex(window, cx)), cx));
-
-	let grid = h_flex().w_full().items_start().gap(px(10.)).children(tiles).into_any_element();
-	let mut rows = vec![grid];
-
-	if custom_open {
-		let p_apply = page.clone();
-		let input_el = field(PAGE, "custom-hex", &custom_input, custom_err, window, cx);
-		let apply_btn = keys::main(PAGE, "custom-hex-apply", "Apply", cx).on_click(move |_, _, cx| p_apply.update(cx, SettingsPage::apply_custom_hex));
-		rows.push(
-			h_flex()
-				.id(reg("settings:custom-hex"))
-				.w_full()
-				.items_start()
-				.gap(px(8.))
-				.child(div().flex_1().min_w_0().child(input_el))
-				.child(apply_btn)
-				.test_support()
-				.into_any_element(),
-		);
-	}
-
-	settings_group("background", "Background", rows, cx)
-}
-
-/// A palette as a notched page of its own with three lines of its ink, framed in
-/// ink when it is the one shown.
-fn theme_tile(name: &str, hex: &str, active: bool, on_pick: impl Fn(&mut App) + 'static, cx: &App) -> AnyElement {
-	let (fill, _, ink) = preset_swatch(hex);
-	// Fractions of a 70 px box, so a narrow tile shrinks its lines instead of pushing the row
-	// past the card: a fixed width is a floor in a flex row.
-	let swatch = v_flex()
-		.w_full()
-		.max_w(px(70.))
-		.gap(px(6.))
-		.child(div().h(px(5.)).w(relative(40. / 70.)).bg(ink))
-		.child(div().h(px(3.)).w_full().bg(ink))
-		.child(div().h(px(3.)).w(relative(54. / 70.)).bg(ink));
-	tile(&format!("theme-{}", name.to_lowercase()), name, (fill, active), swatch, cx).on_click(move |_, _, cx| on_pick(cx)).into_any_element()
-}
-
-/// One of the Background card's seven tiles: a 64 px notched swatch over its 13 px name.
-fn tile(thing: &str, name: &str, (fill, active): (Hsla, bool), inside: impl IntoElement, cx: &App) -> Key {
-	let tokens = &cx.look().tokens;
-	let ring = if active { tokens.text.one } else { tokens.surface.border };
-	let words = Words::new(name.to_owned(), Role::Small, tokens.text.one).upright().named(PAGE, &format!("{thing}-lbl"));
-	// No narrower than its name, as a grid column (`grid-cols-7`) keeps its content's width.
-	Key::new(ctl(PAGE, thing), KeyKind::Flat)
-		.flex_1()
-		.h_auto()
-		.p(px(0.))
-		.child(
-			v_flex()
-				.w_full()
-				.items_center()
-				.gap(px(6.))
-				.child(
-					div()
-						.relative()
-						.w_full()
-						.h(px(64.))
-						.p(px(2.))
-						.child(pixel::notched_backdrop(ring, None))
-						.child(div().relative().size_full().p(px(8.)).child(pixel::notched_backdrop(fill, None)).child(div().relative().size_full().child(inside))),
-				)
-				.child(if active { words.medium() } else { words }),
-		)
-}
-
-fn custom_theme_tile(shown_bg: &str, active: bool, on_click: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
-	let tokens = &cx.look().tokens;
-	let fill = if active { preset_swatch(shown_bg).0 } else { tokens.surface.page };
-	// A plus on a square of the page, on the color it would set (`theme-custom`).
-	let plus = div().size_full().flex().items_center().justify_center().child(
-		div().size(px(26.)).flex().items_center().justify_center().bg(tokens.surface.page).child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.one)),
-	);
-	tile("theme-custom", "Custom", (fill, active), plus, cx).on_click(move |_, window, cx| on_click(window, cx)).into_any_element()
 }
 
 fn reading_card(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsRecord, text_size: f32, window: &mut Window, cx: &mut App) -> AnyElement {
 	let font_el = reading_font_block(page, appearance, window, cx);
 	let size_el = text_size_block(page, text_size, window, cx);
 	// A card with no head, its two controls 24 px apart.
-	crate::kit::sheet::sheet(None, cx)
+	crate::kit::sheet::sheet(cx)
 		.id(reg("settings:card-reading"))
 		.flex()
 		.flex_col()
@@ -181,7 +74,7 @@ fn reading_card(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsReco
 fn reading_font_block(page: &Entity<SettingsPage>, appearance: &AppearanceSettingsRecord, window: &mut Window, cx: &mut App) -> AnyElement {
 	let current = appearance.font_family.as_deref().unwrap_or(DEFAULT_READING_FONT);
 	let tokens = &cx.look().tokens;
-	let trigger = Key::new(ctl(PAGE, "font-trigger"), KeyKind::OnRaised)
+	let trigger = Key::new(ctl(PAGE, "font-trigger"), KeyKind::Tile)
 		.w_full()
 		.h(px(40.))
 		.px(px(12.))
@@ -277,7 +170,7 @@ fn font_popup_body(page: &Entity<SettingsPage>, active_family: Option<&str>, con
 				.into_any_element(),
 		);
 	}
-	let list = fill::hover_list("settings-font", rows, cx.look().tokens.floating_popup_hover(), window, cx);
+	let list = fill::hover_list("settings-font", rows, cx.look().tokens.menu.row_hover, window, cx);
 	let tokens = &cx.look().tokens.menu;
 	let look = popup::Surface { fill: tokens.fill, size: popup::Size::even(px(FONT_MENU_W), tokens.padding) };
 	let body = v_flex().w_full().gap(px(6.)).child(search_el).child(v_flex().id(reg("scroll:settings:font-list")).w_full().max_h(px(FONT_LIST_H)).overflow_y_scroll().child(list).test_support());
@@ -361,7 +254,7 @@ fn icon_tile(name: &str, slug: &str, picture: &Arc<Image>, active: bool, on_pick
 	let tokens = &cx.look().tokens;
 	let picture = img(ImageSource::Image(picture.clone())).size(px(56.));
 	let ring = if active { tokens.text.one } else { tokens.surface.track.opacity(0.) };
-	Key::new(ctl(PAGE, &format!("app-icon-{slug}")), KeyKind::Flat)
+	Key::new(ctl(PAGE, &format!("app-icon-{slug}")), KeyKind::Row)
 		.h_auto()
 		.w(px(84.))
 		.p(px(4.))
@@ -413,7 +306,7 @@ mod tests {
 
 	#[cfg(target_os = "macos")]
 	#[test]
-	fn appearance_graphite_slider_and_anchored_font_popup_work_in_headless_window() {
+	fn appearance_slider_and_anchored_font_popup_work_in_headless_window() {
 		use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 		use gpui_kit::{AppContext as _, size};
 
@@ -452,7 +345,7 @@ mod tests {
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 		if std::env::var_os("GS_LAYOUT_PICTURES").is_some() {
-			headless::picture(&mut cx, window, "p4-settings-appearance-graphite-1500");
+			headless::picture(&mut cx, window, "p4-settings-appearance-1500");
 		}
 
 		// Click the 125% stop on the Text Size slider and verify live state update.

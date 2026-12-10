@@ -1,10 +1,11 @@
 //! Top Bar (`reg:top-bar`): full-width bar-dark surface (`48..=56 px` single line by default,
 //! wrapping onto two lines only when narrow `< 860` with multi-word page actions), with `92 px`
 //! macOS traffic-lights gutter, leading left-column toggle, flush tabs and words, sliding active
-//! tab marker (220 ms color & bounds glide with progress-synced tab ink), scrollable space strip
+//! tab marker in the lit glass (220 ms glide with progress-synced tab ink), scrollable space strip
 //! with 24 px Bayer dither masks, `160 ms` fade-in on page-specific actions/zoom/crumb, active
 //! space `⋮` trigger, `Graph ⌘G`, `Find ⌘F`, trailing right-column toggle, active `Noise`, and `Menu`.
 
+mod housing;
 mod menus;
 mod tabs;
 mod window_keys;
@@ -22,6 +23,7 @@ use gpui_kit::{AnyElement, App, Bounds, ElementId, Pixels, ScrollHandle, SharedS
 
 use crate::frame::go_to;
 use crate::frame::window::drags;
+use crate::kit::glass;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::one_window::TWO_COL_AT;
 use crate::kit::popup::{self, Bar};
@@ -30,20 +32,16 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{BarPage, FrameParts, Head};
+use crate::look::glass::Glass;
 use crate::look::tokens::BAR_TWO_LINE_AT;
 use crate::motion::Travel;
 use crate::motion::fill::{LitMarkerSpec, MarkerGeometry, lit_marker_element};
 use crate::motion::moment::Moment;
 use crate::pages::{Place, SpacePage};
+use housing::traffic_gutter;
 use menus::{app_menu, left_column_toggle, noise_word, page_actions, plus_tab, right_column_toggle, zoom_word};
-use tabs::{SpaceTabCfg, TabBoundsMap, TabInkTransition, TabMeasure, active_crumb, resolve_marker_bounds, space_tab_render, sync_tab_clock, top_tab};
+use tabs::{SpaceTabCfg, TabBoundsMap, TabMeasure, active_crumb, more_opacity, resolve_marker_bounds, space_tab_render, sync_tab_clock, top_tab};
 use window_keys::window_keys;
-
-/// Left gutter reserved for macOS traffic lights inside the 48 px top bar (`--lh-lights: 92px`).
-#[cfg(target_os = "macos")]
-const TRAFFIC_GUTTER: f32 = 92.;
-#[cfg(not(target_os = "macos"))]
-const TRAFFIC_GUTTER: f32 = 8.;
 
 /// Tracks the last seen key and when it changed so bar actions and crumb animate.
 struct KeyClock {
@@ -184,7 +182,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 			.h_full()
 			.when(window_buttons.is_none(), |el| el.pr(px(4.)))
 			.items_center()
-			.child(traffic_gutter())
+			.child(traffic_gutter(cx))
 			.children(left_toggle)
 			.child(drag_spacer())
 			.children(actions);
@@ -228,7 +226,7 @@ pub(super) fn top_bar(parts: &FrameParts, window: &mut Window, cx: &mut App) -> 
 		.h_full()
 		.when(window_buttons.is_none(), |el| el.pr(px(4.)))
 		.items_center()
-		.child(traffic_gutter())
+		.child(traffic_gutter(cx))
 		.children(left_toggle)
 		.child(nav_strip)
 		.children(zoom)
@@ -286,43 +284,43 @@ fn measure<T: Copy + PartialEq + 'static>(cell: &Rc<Cell<T>>, keep: impl Fn(&mut
 	}
 }
 
-/// The space left for the window buttons inside the bar's drag band.
-fn traffic_gutter() -> AnyElement {
-	div().flex_none().w(px(TRAFFIC_GUTTER)).h_full().into_any_element()
+/// The key of the lit tab's marker: a space, Home, or none.
+fn lit_marker_key(parts: &FrameParts, lit_space: Option<&str>, home_lit: bool) -> SharedString {
+	if let Some(sp_id) = lit_space
+		&& parts.spaces.iter().any(|s| s.id.as_ref() == sp_id)
+	{
+		SharedString::from(format!("space:{sp_id}"))
+	} else if home_lit {
+		SharedString::from("home")
+	} else {
+		SharedString::from("none")
+	}
 }
 
-fn lit_marker_target(parts: &FrameParts, lit_space: Option<&str>, home_lit: bool, cx: &App) -> (gpui_kit::Hsla, SharedString, gpui_kit::Hsla) {
-	let tokens = &cx.look().tokens;
-	if let Some(sp_id) = lit_space
-		&& let Some(space) = parts.spaces.iter().find(|s| s.id.as_ref() == sp_id)
-	{
-		(tokens.spaces[space.color_index % tokens.spaces.len()].fill, SharedString::from(format!("space:{sp_id}")), tokens.text.on_space)
-	} else if home_lit {
-		(tokens.surface.page, SharedString::from("home"), tokens.text.one)
-	} else {
-		(tokens.surface.bar, SharedString::from("none"), tokens.bar.ink)
-	}
+/// The lit tile's glass, square because the tab is flush with the bar's edges.
+fn lit_tab_glass(cx: &App) -> Glass {
+	Glass { radius: px(0.), ..cx.look().tokens.glass.lit }
 }
 
 fn nav_home_tab(
 	parts: &FrameParts,
 	(home_lit, home_has_crumb, has_marker): (bool, bool, bool),
-	(home_ink, tab_px, crumb_op): (gpui_kit::Hsla, Pixels, f32),
+	(tab_px, crumb_op): (Pixels, f32),
 	(compact, show_lesson_crumb): (bool, bool),
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
+	let home_ink = cx.look().tokens.bar.ink;
 	if home_has_crumb {
-		let page_bg = cx.look().tokens.surface.page;
 		let tab = top_tab(("home", "Home"), (true, has_marker, true), (home_ink, tab_px), go_to(&parts.frame, Place::Home, window), cx);
-		let crumb = active_crumb(parts, (home_ink, page_bg), crumb_op, (compact, show_lesson_crumb), window, cx);
+		let crumb = active_crumb(parts, home_ink, crumb_op, (compact, show_lesson_crumb), window, cx);
 		return h_flex()
 			.h_full()
 			.items_center()
 			.w_full()
 			.min_w_0()
 			.flex_shrink(1.)
-			.when(!has_marker, |el| el.bg(page_bg))
+			.when(!has_marker, |el| el.relative().child(glass::backdrop(lit_tab_glass(cx))))
 			.child(tab)
 			.children(crumb)
 			.into_any_element();
@@ -340,7 +338,7 @@ fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f3
 	let home_lit = parts.place == Place::Home || unspaced_lesson;
 	let any_lit = home_lit || lit_space.is_some();
 
-	let (marker_tone, lit_key, lit_target_ink) = lit_marker_target(parts, lit_space, home_lit, cx);
+	let lit_key = lit_marker_key(parts, lit_space, home_lit);
 	let home_has_crumb = unspaced_lesson && show_lesson_crumb && matches!(parts.head, Head::Lesson { .. });
 	let space_has_crumb = lit_space.is_some()
 		&& match &parts.head {
@@ -351,24 +349,22 @@ fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f3
 	let has_session_crumb = home_has_crumb || (lit_space.is_some() && show_lesson_crumb && matches!(parts.head, Head::Lesson { .. }));
 	let lit_will_have_more = lit_space.is_some() && !space_has_crumb;
 
-	let (switched, ink_clock) = sync_tab_clock(lit_key.clone(), lit_target_ink, window, cx);
+	let (switched, clock) = sync_tab_clock(lit_key.clone(), window, cx);
 	let tab_bounds = window.use_keyed_state(ElementId::Name("top-bar:tab-bounds".into()), cx, |_, _| Rc::new(RefCell::new(HashMap::<SharedString, TabMeasure>::new()))).read(cx).clone();
 	let geom = window.use_keyed_state(ElementId::Name("top-bar:marker-geom".into()), cx, |_, _| Rc::new(Cell::new(MarkerGeometry::default()))).read(cx).clone();
-	let depart_from = resolve_marker_bounds((any_lit, switched, lit_will_have_more), &lit_key, ink_clock.prev_key.as_ref(), &geom, &tab_bounds);
+	let depart_from = resolve_marker_bounds((any_lit, switched, lit_will_have_more), &lit_key, clock.prev_key.as_ref(), &geom, &tab_bounds);
 	let target_bounds = any_lit.then(|| geom.get().relative()).flatten();
 	let has_marker = target_bounds.is_some();
-	let marker_out = lit_marker_element("top-bar", LitMarkerSpec { key: lit_key, target: target_bounds, depart_from, tone: marker_tone }, window, cx);
-	let tab_ink = TabInkTransition::from_progress(ink_clock, marker_out.progress, cx);
+	let marker_out = lit_marker_element("top-bar", LitMarkerSpec { key: lit_key, target: target_bounds, depart_from, glass: lit_tab_glass(cx) }, window, cx);
 
 	let tab_px = if compact { px(8.) } else { px(16.) };
 	let home_min_w = home_has_crumb.then(|| if compact { px(116.) } else { px(180.) });
-	let (home_ink, _) = tab_ink.for_tab("home");
-	let home_el = nav_home_tab(parts, (home_lit, home_has_crumb, has_marker), (home_ink, tab_px, crumb_op), (compact, show_lesson_crumb), window, cx);
+	let home_el = nav_home_tab(parts, (home_lit, home_has_crumb, has_marker), (tab_px, crumb_op), (compact, show_lesson_crumb), window, cx);
 	let home = wrap_lit_measure(SharedString::from("home"), (home_lit, false), home_has_crumb, home_min_w, (&geom, &tab_bounds), home_el);
 
 	let room = window.use_keyed_state(ElementId::Name("top-bar:strip-room".into()), cx, |_, _| Rc::new(Cell::new(StripRoom::default()))).read(cx).clone();
 	let lit_max = room.get().lit_max();
-	let more_op = tab_ink.more_opacity();
+	let more_op = more_opacity(marker_out.progress);
 	let spaces: Vec<AnyElement> = parts
 		.spaces
 		.iter()
@@ -376,7 +372,6 @@ fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f3
 			let tab_key = SharedString::from(format!("space:{}", space.id));
 			let lit = lit_space == Some(space.id.as_ref());
 			let has_more = (lit && !space_has_crumb) || popup::is_shown(&format!("space-more:{}", space.id), cx);
-			let (ink, covered) = tab_ink.for_tab(tab_key.as_ref());
 			let max_w = if compact && has_session_crumb {
 				if lit { px(180.) } else { px(132.) }
 			} else if compact {
@@ -389,8 +384,6 @@ fn nav_tabs(parts: &FrameParts, (compact, two_lines): (bool, bool), crumb_op: f3
 			let cfg = SpaceTabCfg {
 				lit,
 				has_marker,
-				ink,
-				covered,
 				more_op,
 				crumb_op,
 				max_w,

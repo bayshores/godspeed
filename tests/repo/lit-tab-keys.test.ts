@@ -1,9 +1,9 @@
 /**
  * Guards top-bar / lit-tab key styling and high-contrast token pairing across the gpui app:
  * - Every top-bar and lit-tab module (aligned with `top-bar-zoom.test.ts`) must use `KeyKind::Bar`,
- *   never `KeyKind::Flat`, `KeyKind::{..., Flat}` / `KeyKind::*` imports, or `keys::icon(...)`.
- * - Every lit-tab crumb and trigger function must call `.on_lit(...)` and must never call `.fill(...)`
- *   (which paints an opaque solid fill that breaks translucent lit-tab tones and the sliding marker).
+ *   never `KeyKind::Row`, `KeyKind::{..., Row}` / `KeyKind::*` imports, or `keys::icon(...)`.
+ * - Every lit-tab crumb and trigger function must never call `.fill(...)`, which would draw the lit
+ *   tile over the tab's own lit glass and its sliding marker.
  * - Never pair `tokens.text.one` or solid `tokens.status.*` backgrounds with `tokens.text.on_main`
  *   foreground (single-expression or via local `let` bindings), which breaks contrast on dark themes.
  * - `layout_check::hover_contrast` stays wired into `crates/app/src/layout_check/mod.rs`.
@@ -20,8 +20,8 @@ const TOP_BAR_EXACT = new Set<string>([
 	"crates/app/src/look/quiet/strip.rs",
 ]);
 
-/** Every lit-tab crumb/trigger function that must style its key with `.on_lit(...)` and never `.fill(...)`. */
-const REQUIRED_ON_LIT = new Map<string, readonly string[]>([
+/** Every lit-tab crumb/trigger function, which must never call `.fill(...)`. */
+const LIT_TAB_FUNCTIONS = new Map<string, readonly string[]>([
 	["crates/app/src/look/quiet/lesson_head.rs", ["session_bar_crumb"]],
 	["crates/app/src/kit/lesson/more.rs", ["lesson_more"]],
 	["crates/app/src/look/quiet/top_bar/menus.rs", ["space_more_control"]],
@@ -42,7 +42,7 @@ function lineNumberAt(text: string, offset: number): number {
 	return text.slice(0, offset).split("\n").length;
 }
 
-/** Finds forbidden `KeyKind::Flat`, `KeyKind::{..., Flat}` / `KeyKind::*`, and `icon(...)` uses. */
+/** Finds forbidden `KeyKind::Row`, `KeyKind::{..., Row}` / `KeyKind::*`, and `icon(...)` uses. */
 function forbiddenTopBarKeyLines(text: string, code = readAppCode(text).code): string[] {
 	const tokens = rustTokens(text, code);
 	const hits: string[] = [];
@@ -50,7 +50,7 @@ function forbiddenTopBarKeyLines(text: string, code = readAppCode(text).code): s
 		const cur = tokens[i]!;
 		if (cur.text === "KeyKind" && tokens[i + 1]?.text === ":" && tokens[i + 2]?.text === ":") {
 			const next = tokens[i + 3];
-			if (next?.text === "Flat" || next?.text === "*") {
+			if (next?.text === "Row" || next?.text === "*") {
 				hits.push(`line ${lineNumberAt(text, cur.at)}: KeyKind::${next.text}`);
 			} else if (next?.text === "{") {
 				let depth = 1;
@@ -58,7 +58,7 @@ function forbiddenTopBarKeyLines(text: string, code = readAppCode(text).code): s
 					const t = tokens[j]!.text;
 					if (t === "{") depth += 1;
 					else if (t === "}") depth -= 1;
-					else if (t === "Flat" || t === "*") {
+					else if (t === "Row" || t === "*") {
 						hits.push(`line ${lineNumberAt(text, tokens[j]!.at)}: KeyKind::{..., ${t}}`);
 					}
 				}
@@ -82,7 +82,7 @@ function findMethodCall(tokens: readonly RustToken[], method: string): number {
 	return -1;
 }
 
-/** Verifies each named function in `fnNames` exists, calls `.on_lit(`, and never calls `.fill(`. */
+/** Verifies each named function in `fnNames` exists and never calls `.fill(`. */
 function litTabKeyProblems(text: string, fnNames: readonly string[], code = readAppCode(text).code): string[] {
 	const fns = new Map(rustFunctions(rustTokens(text, code)).map((fn) => [fn.name, fn]));
 	const issues: string[] = [];
@@ -91,9 +91,6 @@ function litTabKeyProblems(text: string, fnNames: readonly string[], code = read
 		if (!fn) {
 			issues.push(`${name}: function not found`);
 			continue;
-		}
-		if (findMethodCall(fn.body, "on_lit") < 0) {
-			issues.push(`${name} (line ${lineNumberAt(text, fn.body[0]?.at ?? 0)}): missing .on_lit(...) call`);
 		}
 		const fillAt = findMethodCall(fn.body, "fill");
 		if (fillAt >= 0) {
@@ -277,7 +274,7 @@ function badOnMainPairingLines(text: string, code = readAppCode(text).code): num
 				if (seg[i]?.text === "keys" && seg[i + 1]?.text === ":" && seg[i + 2]?.text === ":" && seg[i + 3]?.text === "main") {
 					hasMainKey = true;
 				}
-				if (seg[i]?.text === "KeyKind" && seg[i + 1]?.text === ":" && seg[i + 2]?.text === ":" && seg[i + 3]?.text === "Main") {
+				if (seg[i]?.text === "KeyKind" && seg[i + 1]?.text === ":" && seg[i + 2]?.text === ":" && seg[i + 3]?.text === "Tile") {
 					hasMainKey = true;
 				}
 				if (seg[i]?.text === "." && seg[i + 1]?.text === "fill" && seg[i + 2]?.text === "(") {
@@ -354,32 +351,25 @@ function hasHoverContrastMod(text: string): boolean {
 }
 
 describe("lit-tab top-bar keys and contrast pairings", () => {
-	it("catches Flat/glob/icon violations, missing .on_lit() or forbidden .fill(), and bad on_main pairings", () => {
+	it("catches Row/glob/icon violations, a forbidden .fill(), and bad on_main pairings", () => {
 		const badBar = [
-			"use crate::kit::keys::KeyKind::{Bar, Flat};",
+			"use crate::kit::keys::KeyKind::{Bar, Row};",
 			"use crate::kit::keys::KeyKind::*;",
-			'fn a() { let _ = Key::new(ctl("head", "title"), KeyKind::Flat); }',
+			'fn a() { let _ = Key::new(ctl("head", "title"), KeyKind::Row); }',
 			'fn b() { let _ = keys::icon("head", "x", glyph, cx); }',
 			'fn c() { let _ = icon("head", "x", glyph, cx); }',
-			'fn ok() { let _ = Key::new(ctl("head", "title"), KeyKind::Bar).on_lit(ink, bg); let _ = x.icon(); let _ = "KeyKind::Flat"; }',
+			'fn ok() { let _ = Key::new(ctl("head", "title"), KeyKind::Bar); let _ = x.icon(); let _ = "KeyKind::Row"; }',
 		].join("\n");
 		assert.deepEqual(forbiddenTopBarKeyLines(badBar), [
-			"line 1: KeyKind::{..., Flat}",
+			"line 1: KeyKind::{..., Row}",
 			"line 2: KeyKind::*",
-			"line 3: KeyKind::Flat",
+			"line 3: KeyKind::Row",
 			"line 4: keys::icon(...)",
 			"line 5: icon(...)",
 		]);
 
-		const onLitSample = [
-			"fn good() { Key::new(id, KeyKind::Bar).on_lit(ink, bg); }",
-			"fn missing() { Key::new(id, KeyKind::Bar); }",
-			"fn opaque() { Key::new(id, KeyKind::Bar).fill(bg).on_lit(ink, bg); }",
-		].join("\n");
-		assert.deepEqual(litTabKeyProblems(onLitSample, ["good", "missing", "opaque"]), [
-			"missing (line 2): missing .on_lit(...) call",
-			"opaque (line 3): forbidden .fill(...) call on lit-tab key",
-		]);
+		const litSample = ["fn good() { Key::new(id, KeyKind::Bar); }", "fn opaque() { Key::new(id, KeyKind::Bar).fill(bg); }", "fn absent_one() {}"].join("\n");
+		assert.deepEqual(litTabKeyProblems(litSample, ["good", "opaque", "gone"]), ["opaque (line 2): forbidden .fill(...) call on lit-tab key", "gone: function not found"]);
 
 		const pairSample = [
 			"fn bad_tuple() { let _ = (tokens.text.one, tokens.text.on_main); }",
@@ -390,8 +380,8 @@ describe("lit-tab top-bar keys and contrast pairings", () => {
 			"fn bad_let_status() { let bg = tokens.status.wrong; let fg = tokens.text.on_main; let _ = div().bg(bg).child(Words::new(\"No\", Role::Small, fg)); }",
 			"fn bad_destructure_paired() { let (bg, fg) = (tokens.text.one, tokens.text.on_main); let _ = div().bg(bg).text_color(fg); }",
 			"fn bad_choice_verdict(ok: bool) { let fg = tokens.text.on_main; let (said, bg) = if ok { (\"Right\", tokens.status.right) } else { (\"Wrong\", tokens.status.wrong) }; let _ = div().bg(bg).child(Words::new(said, Role::Small, fg)); }",
-			"fn bad_main_custom_fill() { let _ = Key::new(id, KeyKind::Main).fill(tokens.text.one).child(Words::new(\"Go\", Role::MainKey, tokens.text.on_main)); }",
-			"fn ok_destructure_unrelated() { let (a, b) = (t.text.one, t.text.on_main); let _ = Words::new(\"Hi\", Role::Body, a); let _ = Key::new(id, KeyKind::Main).child(Words::new(\"Go\", Role::MainKey, b)); }",
+			"fn bad_main_custom_fill() { let _ = Key::new(id, KeyKind::Tile).fill(tokens.text.one).child(Words::new(\"Go\", Role::MainKey, tokens.text.on_main)); }",
+			"fn ok_destructure_unrelated() { let (a, b) = (t.text.one, t.text.on_main); let _ = Words::new(\"Hi\", Role::Body, a); let _ = Key::new(id, KeyKind::Tile).child(Words::new(\"Go\", Role::MainKey, b)); }",
 			"fn ok_branch(picked: bool) { let fg = if picked { tokens.text.on_main } else { tokens.text.one }; }",
 			"fn ok_match(m: M) { let _ = match m { M::A => tokens.text.one, M::B => tokens.text.on_main }; }",
 			"fn ok_fixed() { let _ = (tokens.text.one, tokens.surface.page); let _ = (tokens.status.right, tokens.on_status()); }",
@@ -402,14 +392,14 @@ describe("lit-tab top-bar keys and contrast pairings", () => {
 		assert.equal(hasHoverContrastMod("// mod hover_contrast;\nmod rules;"), false);
 	});
 
-	it("forbids KeyKind::Flat, glob/Flat imports, and keys::icon() in every top-bar module", () => {
+	it("forbids KeyKind::Row, glob/Row imports, and keys::icon() in every top-bar module", () => {
 		const checked: string[] = [];
 		const hits: string[] = [];
 		for (const { file, text, code } of appSources()) {
 			if (!isTopBarModule(file)) continue;
 			checked.push(file);
 			for (const hit of forbiddenTopBarKeyLines(text, code)) {
-				hits.push(`${file}: ${hit} is forbidden in top-bar/lit-tab modules; use KeyKind::Bar (with .on_lit(ink, bg) on lit tabs)`);
+				hits.push(`${file}: ${hit} is forbidden in top-bar/lit-tab modules; use KeyKind::Bar`);
 			}
 		}
 		for (const expected of TOP_BAR_EXACT) {
@@ -419,10 +409,10 @@ describe("lit-tab top-bar keys and contrast pairings", () => {
 		assert.deepEqual(hits, [], hits.join("\n"));
 	});
 
-	it("requires every lit-tab crumb and trigger function to call .on_lit(...) and never .fill(...)", () => {
+	it("forbids .fill(...) in every lit-tab crumb and trigger function", () => {
 		const sources = new Map(appSources().map((s) => [s.file, s]));
 		const hits: string[] = [];
-		for (const [file, fnNames] of REQUIRED_ON_LIT) {
+		for (const [file, fnNames] of LIT_TAB_FUNCTIONS) {
 			const src = sources.get(file);
 			assert.ok(src, `expected lit-tab file missing: ${file}`);
 			for (const issue of litTabKeyProblems(src.text, fnNames, src.code)) {

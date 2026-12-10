@@ -24,7 +24,6 @@ use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::compose::Width;
-use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
 use crate::pages::Place;
 use crate::pages::ask::AskFixture;
 use crate::pages::lesson::Waits;
@@ -157,7 +156,7 @@ fn check_effort_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, frame
 }
 
 #[test]
-fn study_model_popover_renders_compact_with_effort_slider_on_dark_and_paper_themes() {
+fn study_model_popover_renders_compact_with_effort_slider() {
 	let five_claude_models = || {
 		let all_efforts: Vec<String> = ["low", "medium", "high", "xhigh", "max"].map(str::to_owned).to_vec();
 		let std_efforts: Vec<String> = ["low", "medium", "high"].map(str::to_owned).to_vec();
@@ -169,7 +168,8 @@ fn study_model_popover_renders_compact_with_effort_slider_on_dark_and_paper_them
 			Model { id: "haiku".into(), name: "Haiku 5.5".into(), default: false, efforts: Vec::new(), default_effort: None },
 		]
 	};
-	for (tag, paper) in [("study-model-popover-dark-1440", false), ("study-model-popover-paper-1440", true)] {
+	{
+		let tag = "study-model-popover-dark-1440";
 		let fixture = AskFixture { models: five_claude_models(), health: AgentHealthSummary::default() };
 		let (mut cx, window, frame) = open_home_with_fixture(1440., fixture);
 		cx.update(|cx| {
@@ -177,10 +177,6 @@ fn study_model_popover_renders_compact_with_effort_slider_on_dark_and_paper_them
 			ask.update(cx, |page, cx| page.pick_effort(Some("high".into()), cx));
 		});
 		settle(&mut cx, window);
-		if paper {
-			cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx));
-			settle(&mut cx, window);
-		}
 		click_and_settle(&mut cx, window, ctl("study", "model"));
 		let (found, viewport, pop_bounds) = cx
 			.update_window(window, |_, window, _| {
@@ -476,8 +472,8 @@ fn plain_chat_service_round_trips_create_model_and_unified_sessions_read() {
 }
 
 /// Plain chat on LessonPage shows active tool steps and running background helper jobs cleanly
-/// across 1440, 1100, and 640 widths (and both Graphite dark and Paper light themes) without
-/// repeating duplicate status lines or breaking layout rules.
+/// across 1440, 1100, and 640 widths without repeating duplicate status lines or breaking layout
+/// rules.
 #[test]
 fn plain_chat_shows_active_tools_and_background_helpers_at_all_widths() {
 	let pdf_line = "Looking closely at page 29 of CSE29 Problem Sets Study Guide.pdf";
@@ -515,13 +511,6 @@ fn plain_chat_shows_active_tools_and_background_helpers_at_all_widths() {
 		assert!(breaches.is_empty(), "plain chat active tools + bg helper breaches at {width}:\n{}", breaches.join("\n"));
 		if (width - 1440.).abs() < 1. {
 			headless::picture(&mut cx, window, "plain-chat-bg-helper-dark-1440");
-			cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx));
-			settle(&mut cx, window);
-			let paper_breaches = check_frame_rules(&mut cx, window, class, false);
-			assert!(paper_breaches.is_empty(), "plain chat active tools + bg helper Paper breaches at 1440:\n{}", paper_breaches.join("\n"));
-			headless::picture(&mut cx, window, "plain-chat-bg-helper-paper-1440");
-			cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec::default(), cx));
-			settle(&mut cx, window);
 		}
 		click_and_settle(&mut cx, window, ctl("lesson", "stop-job-job_plain_pdf"));
 		assert!(cx.update_window(window, |_, window, _| window.try_find(reg("lesson:bg-jobs")).is_none()).unwrap(), "Stop did not clear background helper at {width}");

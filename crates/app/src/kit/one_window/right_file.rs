@@ -116,7 +116,7 @@ pub(crate) fn right_file_view(
 			.into_any_element()
 	};
 
-	let view = sheet(space_color, cx)
+	let view = sheet(cx)
 		.id(reg("ow-file:view"))
 		.w_full()
 		.min_w_0()
@@ -159,7 +159,7 @@ fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, can
 	let tokens = &cx.look().tokens;
 
 	let on_close = file.on_close.clone();
-	let close_btn = Key::new(ctl("ow-right", "file-close"), KeyKind::OnRaised)
+	let close_btn = Key::new(ctl("ow-right", "file-close"), KeyKind::Tile)
 		.size(px(28.))
 		.justify_center()
 		.tip("Close file")
@@ -185,14 +185,14 @@ fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, can
 	let pager = pdf_info.map(|(cur, total)| {
 		let on_prev = file.on_page.clone();
 		let on_next = file.on_page.clone();
-		let prev = Key::new(ctl(PAGE, "prev-page"), KeyKind::OnRaised)
+		let prev = Key::new(ctl(PAGE, "prev-page"), KeyKind::Tile)
 			.size(px(28.))
 			.justify_center()
 			.disabled(cur <= 1)
 			.tip("Previous page")
 			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(180).size(px(12.)).color(tokens.text.one))
 			.on_click(move |_, window, cx| on_prev(cur.saturating_sub(1), window, cx));
-		let next = Key::new(ctl(PAGE, "next-page"), KeyKind::OnRaised)
+		let next = Key::new(ctl(PAGE, "next-page"), KeyKind::Tile)
 			.size(px(28.))
 			.justify_center()
 			.disabled(cur >= total)
@@ -210,7 +210,7 @@ fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, can
 
 	let enlarge_btn = file.on_enlarge.as_ref().filter(|_| can_enlarge).map(|cb| {
 		let on_enlarge = cb.clone();
-		Key::new(ctl(PAGE, "enlarge"), KeyKind::OnRaised)
+		Key::new(ctl(PAGE, "enlarge"), KeyKind::Tile)
 			.small()
 			.px(px(8.))
 			.gap(px(4.))
@@ -221,7 +221,7 @@ fn document_head(file: &RightFileData<'_>, pdf_info: Option<(usize, usize)>, can
 
 	let on_reveal = file.on_reveal.clone();
 	let browser = file_browser_name();
-	let reveal_btn = Key::new(ctl(PAGE, "reveal"), KeyKind::OnRaised)
+	let reveal_btn = Key::new(ctl(PAGE, "reveal"), KeyKind::Tile)
 		.small()
 		.px(px(8.))
 		.child(Words::new(format!("Show in {browser}"), Role::Key, tokens.text.one).named(PAGE, "reveal"))
@@ -268,7 +268,7 @@ fn preview_body(
 		Some(Read::Failed(why)) => {
 			let retry_page = file.files_page.clone();
 			let tokens = &cx.look().tokens;
-			let retry = Key::new(ctl(PAGE, "retry"), KeyKind::OnRaised)
+			let retry = Key::new(ctl(PAGE, "retry"), KeyKind::Tile)
 				.small()
 				.px(px(12.))
 				.child(Words::new("Try again", Role::Key, tokens.text.one).named(PAGE, "retry"))
@@ -356,11 +356,7 @@ fn warm_paper_page_card(
 	});
 	let picture = bytes.and_then(|raw| inked_image(raw, true, cx));
 	let tokens = &cx.look().tokens;
-	let (paper_bg, strip_bg, paper_ink, paper_muted) = if tokens.is_light {
-		(hex(0xf3f1ea), hex(0xe6e3d8), hex(0x24231f), hex(0x525048))
-	} else {
-		(hex(0xe8e4da), hex(0xdcd7cb), hex(0x1e1d1a), hex(0x4c4a43))
-	};
+	let (paper_bg, strip_bg, paper_ink, paper_muted) = (hex(0xe8e4da), hex(0xdcd7cb), hex(0x1e1d1a), hex(0x4c4a43));
 	let accent = space_color.map_or(tokens.surface.highlight, |i| tokens.spaces[i % tokens.spaces.len()].fill);
 	let head_bg = strip_bg.blend(accent.opacity(0.32 * tether_t));
 	let label = if is_slides { format!("Slide {page_num}") } else { format!("Page {page_num}") };
@@ -421,7 +417,7 @@ fn warm_paper_page_card(
 
 	if !is_current {
 		let pick = on_page.clone();
-		Key::new(ctl(PAGE, &format!("jump-page-{page_num}")), KeyKind::Flat)
+		Key::new(ctl(PAGE, &format!("jump-page-{page_num}")), KeyKind::Row)
 			.w_full()
 			.p(px(0.))
 			.corner(radius)
@@ -462,7 +458,7 @@ fn well_box(cx: &App) -> gpui_kit::Div {
 fn copy_text_button(files_page: &Entity<FilesPage>, copy_src: SharedString, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	let p_copy = files_page.clone();
-	Key::new(ctl(PAGE, "copy-text"), KeyKind::OnRaised)
+	Key::new(ctl(PAGE, "copy-text"), KeyKind::Tile)
 		.small()
 		.px(px(10.))
 		.child(Words::new("Copy text", Role::Key, tokens.text.one).named(PAGE, "copy-text"))

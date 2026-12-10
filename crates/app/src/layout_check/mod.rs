@@ -81,7 +81,6 @@ use crate::headless::{self, Picture};
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Width;
-use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
 use crate::pages::Place;
 use crate::pages::activity::ActivityRoom;
 use crate::records::Read;
@@ -228,18 +227,32 @@ fn try_again_on_home_asks_for_the_failed_reads_again() {
 /// A read out for less than 150 ms leaves its part as bare dotted page; one out for longer shows blocks.
 #[test]
 fn placeholders_show_only_once_a_read_has_waited_150_ms() {
+	// The window is fog, not one color, so each picture is held against one of a read that has just
+	// begun, which draws no blocks.
 	let sample = |waited: Duration, name: &str| {
 		let (mut cx, window, _frame) = open(1500., |now| Snapshot::waiting(now - waited), Place::Home);
-		let (part, page) = cx.update_window(window, |_, window, cx| (window.find(reg("home:starters")).bounds(), cx.look().tokens.surface.page)).unwrap();
-		let picture = headless::picture(&mut cx, window, name);
-		headless::differing(&picture, part, headless::pixel_of(page), 4)
+		let part = cx.update_window(window, |_, window, _| window.find(reg("home:starters")).bounds()).unwrap();
+		(headless::picture(&mut cx, window, name), part)
 	};
-	let unseen = sample(Duration::from_millis(100), "placeholders-unseen");
-	let shown = sample(Duration::from_millis(200), "placeholders-shown");
+	let (bare, part) = sample(Duration::ZERO, "placeholders-bare");
+	let (unseen_pic, _) = sample(Duration::from_millis(100), "placeholders-unseen");
+	let (shown_pic, _) = sample(Duration::from_millis(200), "placeholders-shown");
+	let unseen = differing_from(&unseen_pic, &bare, part, 4);
+	let shown = differing_from(&shown_pic, &bare, part, 4);
 	// At 100 ms only the faint 16×24 dot grid sits inside the empty starter region; at 200 ms the
 	// solid placeholder blocks fill a much larger area.
 	assert!(unseen < 5_000, "unexpected placeholder blocks drawn before 150 ms ({unseen} pixels differ)");
 	assert!(shown > unseen + 20_000, "placeholder blocks were not drawn after 150 ms (unseen={unseen}, shown={shown})");
+}
+
+/// How many pixels inside `bounds` differ between two pictures of one window by more than `by`
+/// levels in some channel.
+pub(super) fn differing_from(a: &Picture, b: &Picture, bounds: gpui_kit::Bounds<Pixels>, by: u8) -> usize {
+	let to_pixel = |at: Pixels| (f32::from(at) * a.scale).round() as u32;
+	let (left, top) = (to_pixel(bounds.left()), to_pixel(bounds.top()));
+	let right = to_pixel(bounds.right()).min(a.image.width()).min(b.image.width());
+	let bottom = to_pixel(bounds.bottom()).min(a.image.height()).min(b.image.height());
+	(top..bottom).flat_map(|y| (left..right).map(move |x| (x, y))).filter(|&(x, y)| a.image.get_pixel(x, y).0.iter().zip(b.image.get_pixel(x, y).0).any(|(p, q)| p.abs_diff(q) > by)).count()
 }
 
 /// Largest per-channel RGB difference between two RGBA pixels.
@@ -254,15 +267,3 @@ pub(super) fn sample_pixel(picture: &Picture, x: Pixels, y: Pixels) -> image::Rg
 	*picture.image.get_pixel(px_x, px_y)
 }
 
-/// Switches the active look to Paper light theme and settles the window.
-pub(super) fn apply_paper(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-	cx.update(|cx| {
-		crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx);
-	});
-	cx.update_window(window, |_, window, cx| {
-		window.refresh();
-		window.render_frame(cx);
-	})
-	.unwrap();
-	settle(cx, window);
-}

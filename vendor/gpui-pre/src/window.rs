@@ -1,4 +1,4 @@
-// Modified for godspeed: paint transform, and no tab query for a window that cannot tab (NOTICE-MODIFICATIONS.md).
+// Modified for godspeed: paint transform, public element opacity, and no tab query for a window that cannot tab (NOTICE-MODIFICATIONS.md).
 #[cfg(feature = "profiler")]
 use crate::DebugFrameOverlayMode;
 #[cfg(any(feature = "inspector", debug_assertions))]
@@ -4700,7 +4700,9 @@ impl Window {
         result
     }
 
-    pub(crate) fn with_element_opacity<R>(
+    // Modified for godspeed: public, so an element can fade what it draws without a style.
+    /// Multiplies the opacity of everything `f` prepaints or paints by `opacity`.
+    pub fn with_element_opacity<R>(
         &mut self,
         opacity: Option<f32>,
         f: impl FnOnce(&mut Self) -> R,

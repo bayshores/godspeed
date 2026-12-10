@@ -126,7 +126,6 @@ To add a row:
 | Updates | Settings, General | `ctl:settings:update-check` | `screens_settings.rs` | learner |  |
 | Release notes | Settings, General | `ctl:settings:release-notes` | `screens_settings.rs` | learner |  |
 | Report a bug | Settings, General, Mac Help menu | `ctl:settings:report-bug` | `screens_settings.rs` | learner |  |
-| Background | Settings, Appearance | `reg:settings:group-background` | `screens_settings.rs` | learner |  |
 | Reading font | Settings, Appearance | `ctl:settings:font-trigger` | `screens_settings.rs` | learner |  |
 | Text size | Settings, Appearance | `reg:settings:text-size-slider` | `screens_settings.rs` | learner |  |
 | App icon | Settings, Appearance | `reg:settings:group-app-icon` | `screens_settings.rs` | learner |  |

@@ -19,14 +19,14 @@ use crate::kit::outline_text;
 use crate::kit::pencil::BrailleSpinner;
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
 use crate::kit::popup::OnAction;
-use crate::kit::teacher_popover::{count_items, dismiss_peek, is_peek_shown, on_strip_hover, teacher_popover};
+use crate::kit::teacher_popover::{count_items, dismiss_peek, on_strip_hover, teacher_popover};
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::FrameParts;
 use crate::look::moves::{Curve, Move};
 use crate::motion::moment::Moment;
-use crate::motion::{self, Travel};
+use crate::motion::Travel;
 use crate::pages::activity::Doing;
 
 const FLASH_MS: u64 = 1200;
@@ -203,7 +203,6 @@ pub(super) fn strip(parts: &FrameParts, window: &mut Window, cx: &mut App) -> An
 	let needs_you = matches!(parts.doing, Doing::NeedsYou);
 	let reduced = cx.reduce_motion();
 	let badge_count = count_items(&parts.teacher_popover);
-	let hovered = state.read(cx).hovered;
 	state.update(cx, |s, cx| {
 		s.sync_doing(needs_you, (open, reduced), cx);
 		s.sync_count(badge_count, cx);
@@ -223,13 +222,10 @@ pub(super) fn strip(parts: &FrameParts, window: &mut Window, cx: &mut App) -> An
 	} else {
 		false
 	};
-	let peek_shown = is_peek_shown(cx);
-	let (strip_w, bar, hover_mv) = {
+	let (strip_w, bar) = {
 		let look = cx.look();
-		(look.tokens.size.strip_w, look.tokens.bar, look.moves.hover.enter)
+		(look.tokens.size.strip_w, look.tokens.bar)
 	};
-	let target_w = if hovered && !open && !peek_shown { strip_w + px(6.) } else { strip_w };
-	let cur_w = window.with_element_namespace("strip-anim", |window| motion::to("width", target_w, hover_mv, Travel::Place, window, cx));
 	let sq_color = doing_square(&parts.doing, cx);
 	let arrow_dx = match arrow_step {
 		1 => px(-2.),
@@ -255,13 +251,12 @@ pub(super) fn strip(parts: &FrameParts, window: &mut Window, cx: &mut App) -> An
 	v_flex()
 		.id(reg_fills("strip", "pins the teacher toggle at top and peek trigger at foot"))
 		.relative()
-		.w(cur_w)
+		.w(strip_w)
 		.h_full()
 		.flex_none()
 		.px(px(2.))
 		.py(px(4.))
 		.items_center()
-		.bg(bar.fill)
 		.on_hover(move |over, window, cx| {
 			if hover_state.read(cx).hovered != *over {
 				hover_state.update(cx, |s, cx| {

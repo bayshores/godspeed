@@ -329,23 +329,9 @@ impl DeadlineDetailPage {
 				cx.defer(move |cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: space_id, page: SpacePage::Progress }, cx)));
 			}
 		});
-		let space_color = self
-			.frame
-			.upgrade()
-			.and_then(|f| {
-				f.read(cx)
-					.feed()
-					.read(cx)
-					.data()
-					.spaces
-					.ready()
-					.and_then(|spaces| spaces.iter().find(|s| s.id == detail.space_id))
-					.map(|s| s.color_index)
-			});
 		let init = DeadlineDialogInit {
 			app: self.app.clone(),
 			space_id: detail.space_id.clone(),
-			space_color,
 			saved: Some(detail.deadline.clone()),
 			seed: None,
 			files: detail.files.clone(),

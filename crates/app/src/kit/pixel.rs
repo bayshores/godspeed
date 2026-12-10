@@ -1,14 +1,16 @@
-//! Shared surface material, rounded corners, smooth scroll-edge fades, and tonal tracks.
-//! Every sheet, pop-up, well, key, scroll edge, and meter uses these primitives for cohesive
-//! tonal elevation without pixel steps, heavy bottom lips, or 1 px hairlines.
+//! Shared backdrops, rounded corners, scroll-edge fades and tonal tracks, so every sheet, pop-up,
+//! well, key, scroll edge and meter is drawn the same way.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, BoxShadow, Hsla, Pixels, Window, div, fill, hsla, point, px, size};
+use gpui_kit::{AnyElement, App, Bounds, Hsla, Pixels, Window, div, fill, point, px, size};
 
-/// Corner radius for sheets, pop-ups, menus, and dialogs (8 px).
-pub(crate) const SHEET_STEP: f32 = 8.;
-/// Corner radius for keys, fields, chips, and recessed wells (6 px).
-const CONTROL_RADIUS: f32 = 6.;
+use crate::look::ActiveLook as _;
+use crate::look::glass::Glass;
+
+/// Corner radius for sheets, pop-ups and menus: a menu's 12 px rows inside its 6 px padding.
+pub(crate) const SHEET_STEP: f32 = 18.;
+/// Corner radius for keys, fields, chips, and recessed wells.
+const CONTROL_RADIUS: f32 = 10.;
 /// Depth of a smooth scroll-edge fade band in points.
 pub(crate) const DITHER_BAND: f32 = 24.;
 /// Number of alpha strips in a smooth scroll-edge fade band.
@@ -23,87 +25,18 @@ pub(crate) enum DitherEdge {
 	Right,
 }
 
-/// Smooth rounded elevated sheet backdrop (`8 px` corners, clean tonal fill, optional subtle `2 px`
-/// bottom accent bar inset past the corner arcs so GPUI's box-clipped children never poke out).
-pub(crate) fn sheet_backdrop(fill_color: Hsla, accent: Option<Hsla>) -> AnyElement {
-	let strip = accent.map(|color| {
-		div()
-			.absolute()
-			.left(px(SHEET_STEP))
-			.right(px(SHEET_STEP))
-			.bottom_0()
-			.h(px(2.))
-			.rounded_t(px(1.))
-			.bg(color)
-	});
-	div()
-		.absolute()
-		.inset_0()
-		.rounded(px(SHEET_STEP))
-		.overflow_hidden()
-		.bg(fill_color)
-		.children(strip)
-		.into_any_element()
+/// A sheet's plain fill, with the sheet's `SHEET_STEP` corners.
+pub(crate) fn sheet_backdrop(fill_color: Hsla) -> AnyElement {
+	div().absolute().inset_0().rounded(px(SHEET_STEP)).bg(fill_color).into_any_element()
 }
 
-/// Smooth rounded pop-up, menu, or dialog backdrop with per-corner radii `[tl, tr, br, bl]`
-/// (`8 px` when rounded, `0 px` on flush hanging edges), subtle shadow elevation, and optional
-/// `2 px` tonal rim when floating.
-pub(crate) fn stepped_popup_backdrop(fill_color: Hsla, rim: Option<Hsla>, corners: [f32; 4]) -> AnyElement {
-	let [tl, tr, br, bl] = corners.map(|c| if c > 0. { px(c.max(SHEET_STEP)) } else { px(0.) });
-	let floating = rim.is_some();
-	let shadow = BoxShadow {
-		color: hsla(0., 0., 0., if floating { 0.44 } else { 0.36 }),
-		offset: point(px(0.), px(8.)),
-		blur_radius: px(if floating { 24. } else { 18. }),
-		spread_radius: px(0.),
-		inset: false,
-	};
-	let mut box_ = div()
-		.absolute()
-		.inset_0()
-		.rounded_tl(tl)
-		.rounded_tr(tr)
-		.rounded_br(br)
-		.rounded_bl(bl)
-		.bg(fill_color)
-		.shadow(vec![shadow]);
-	if let Some(rim_color) = rim {
-		box_ = box_.border_2().border_color(rim_color);
-	}
-	box_.into_any_element()
+/// A pop-up, menu or dialog, round at all four corners, even where it hangs from the bar: the
+/// window's background inside it, then the panel's glass in `fill`, its rim and its shadow.
+pub(crate) fn popup_backdrop(fill_color: Hsla, cx: &App) -> AnyElement {
+	super::glass::over_words(Glass { fill: fill_color, radius: px(SHEET_STEP), ..cx.look().tokens.glass.panel })
 }
 
-/// Borderless elevated floating pop-up backdrop (`8 px` corners, lighter tonal fill on dark themes,
-/// and a two-layer ambient drop shadow so menus and cards lift unmistakably off dark sheets with
-/// zero harsh outline).
-pub(crate) fn floating_popup_backdrop(fill_color: Hsla) -> AnyElement {
-	let shadows = vec![
-		BoxShadow {
-			color: hsla(0., 0., 0., 0.50),
-			offset: point(px(0.), px(2.)),
-			blur_radius: px(6.),
-			spread_radius: px(0.),
-			inset: false,
-		},
-		BoxShadow {
-			color: hsla(0., 0., 0., 0.58),
-			offset: point(px(0.), px(12.)),
-			blur_radius: px(32.),
-			spread_radius: px(2.),
-			inset: false,
-		},
-	];
-	div()
-		.absolute()
-		.inset_0()
-		.rounded(px(SHEET_STEP))
-		.bg(fill_color)
-		.shadow(shadows)
-		.into_any_element()
-}
-
-/// Smooth `6 px` rounded container backdrop with an optional `2 px` border (fields, wells,
+/// Smooth `CONTROL_RADIUS` rounded container backdrop with an optional `2 px` border (fields, wells,
 /// keycaps, chips, and space tiles).
 pub(crate) fn notched_backdrop(fill_color: Hsla, inset_border: Option<Hsla>) -> AnyElement {
 	let mut box_ = div().absolute().inset_0().rounded(px(CONTROL_RADIUS)).bg(fill_color);
@@ -128,14 +61,16 @@ fn fade_alpha(index: usize, strips: usize) -> f32 {
 	t * t
 }
 
-/// Paints a smooth alpha gradient fade in `surface` along `edge` of `bounds`, `DITHER_BAND` deep
-/// or as deep as `bounds` allows.
+/// Paints a smooth alpha gradient fade in an opaque `surface` along `edge` of `bounds`,
+/// `DITHER_BAND` deep or as deep as `bounds` allows.
 pub(crate) fn paint_dither(bounds: Bounds<Pixels>, edge: DitherEdge, surface: Hsla, window: &mut Window, _cx: &mut App) {
 	let upright = matches!(edge, DitherEdge::Left | DitherEdge::Right);
 	let far = matches!(edge, DitherEdge::Bottom | DitherEdge::Right);
 	let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
 	let (depth_px, along_px) = if upright { (w.min(DITHER_BAND), h) } else { (h.min(DITHER_BAND), w) };
-	if depth_px <= 0. || along_px <= 0. || surface.a <= 0. {
+	// Strips of a see-through glass fill would stack into a darker band, so a scroller over glass
+	// ends hard; only one over an opaque surface (a printed page) fades.
+	if depth_px <= 0. || along_px <= 0. || surface.a < 1. {
 		return;
 	}
 	let origin = match edge {

@@ -6,12 +6,12 @@
 use std::rc::Rc;
 
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, HighlightStyle, KeyDownEvent, MouseButton, SharedString, StyledText, TestSupportExt as _, Window, div, px};
 
 use super::dialog::{self, Card, Open};
+use super::keys;
 use super::marks::{hollow_square, square};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::OnAction;
@@ -84,8 +84,7 @@ pub(crate) fn draw(view: SearchView<'_>, callbacks: Callbacks, window: &mut Wind
 	let active = view.picked.min(count.saturating_sub(1));
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
-	// The palette sits on the bar-dark dialog surface on every theme, so its 40 pt search bar
-	// uses `bar.hover` with `bar.ink` text for high contrast on both Graphite and Paper light.
+	// The 40 pt search bar is a `bar.hover` layer on the dialog's glass, with `bar.ink` words.
 	let field_row = h_flex()
 		.id(ctl(NAME, "field"))
 		.w_full()
@@ -107,7 +106,7 @@ pub(crate) fn draw(view: SearchView<'_>, callbacks: Callbacks, window: &mut Wind
 				.gap(px(12.))
 				.items_center()
 				.child(Words::new(LOAD_FAILED, Role::Ui, bar.wrong).named(NAME, "failed"))
-				.child(dialog::plain_key(NAME, "retry", "Try again", cx).on_click(move |_, _, cx| retry(cx)))
+				.child(keys::plain(NAME, "retry", "Try again", cx).on_click(move |_, _, cx| retry(cx)))
 				.into_any_element()
 		}
 		(_, Some(groups)) if groups.is_empty() => {
@@ -144,7 +143,7 @@ pub(crate) fn draw(view: SearchView<'_>, callbacks: Callbacks, window: &mut Wind
 		.child(results)
 		.into_any_element();
 	let card_width = dialog::width(px(WIDTH), window, cx);
-	let card = Card { name: NAME, title: TITLE.into(), width: card_width, body };
+	let card = Card { name: NAME, title: TITLE.into(), width: card_width, body, has_cancel: false };
 	let on_close = callbacks.on_close;
 	dialog::draw(view.open, card, move |window, cx| on_close(window, cx), window, cx)
 }
@@ -229,7 +228,7 @@ fn draw_lesson_row(lesson: MatchedLesson, index: usize, picked: bool, on_pick: &
 		.on_click(move |_, window, cx| on_pick(id.clone(), window, cx));
 	if !lesson.day_tip.is_empty() {
 		let tip = lesson.day_tip;
-		row = row.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
+		row = row.tooltip(move |window, cx| crate::kit::words::tip(tip.clone(), window, cx));
 	}
 	row.test_support().into_any_element()
 }

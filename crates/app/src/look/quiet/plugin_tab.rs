@@ -90,7 +90,7 @@ pub(crate) fn plugin_tab(model: &PluginTabModel, room: Room, cx: &mut App) -> An
 		})
 	});
 
-	let card = crate::kit::sheet::sheet(None, cx)
+	let card = crate::kit::sheet::sheet(cx)
 		.id(reg("plugin-tab:card"))
 		.flex()
 		.flex_col()

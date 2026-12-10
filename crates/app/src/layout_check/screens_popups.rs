@@ -22,13 +22,12 @@ use crate::derive::search::LessonSummary;
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::dialog::{self, Card, Open};
-use crate::kit::keys::{Key, KeyKind};
+use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::menu::{self, MenuItem};
 use crate::kit::notice::{NOTICE_FOR, NoticeSpec};
 use crate::kit::one_window::TWO_COL_AT;
 use crate::kit::popup;
 use crate::kit::{ctl, reg, reg_fills};
-use crate::look::ActiveLook as _;
 use crate::pages::Place;
 use crate::records::Read;
 use crate::records::feed::tests::RUNTIME;
@@ -122,11 +121,10 @@ fn menu_rows_are_tauris_size_and_none_is_lit_until_a_key_or_the_pointer_lights_o
 	let (mut cx, window, _frame) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 	settle(&mut cx, window);
 	click_and_settle(&mut cx, window, ctl("nav", "app"));
-	let (rows, label, fill, hover) = cx
-		.update_window(window, |_, window, cx| {
+	let (rows, label) = cx
+		.update_window(window, |_, window, _| {
 			let rows: Vec<_> = ["settings", "search-sessions", "keyboard-shortcuts"].iter().map(|row| window.find(ctl("menu", row)).bounds()).collect();
-			let menu = &cx.look().tokens.menu;
-			(rows, window.find(ElementId::Name("cut:menu:settings".into())).bounds(), menu.fill, menu.row_hover)
+			(rows, window.find(ElementId::Name("cut:menu:settings".into())).bounds())
 		})
 		.unwrap();
 	for pair in rows.windows(2) {
@@ -139,13 +137,19 @@ fn menu_rows_are_tauris_size_and_none_is_lit_until_a_key_or_the_pointer_lights_o
 		let (x, y) = (f32::from(rows[0].left()) + 4., f32::from(rows[0].top()) + 4.);
 		*picture.image.get_pixel((x * picture.scale) as u32, (y * picture.scale) as u32)
 	};
-	let near = |got: image::Rgba<u8>, wanted: gpui_kit::Hsla| got.0.iter().zip(headless::pixel_of(wanted).0).take(3).all(|(a, b)| a.abs_diff(b) <= 3);
-	let unlit = tone_at_first_row(&mut cx);
-	assert!(near(unlit, fill), "the first row is lit when the menu opens: {unlit:?}");
+	// The menu's padding beside the rows shows its glass as it is, so a lit row lifts off it.
+	let padding_at_first_row = |cx: &mut HeadlessAppContext| {
+		let picture = headless::picture(cx, window, "popups-app-menu-padding");
+		let (x, y) = (f32::from(rows[0].left()) - 3., f32::from(rows[0].top()) + 4.);
+		*picture.image.get_pixel((x * picture.scale) as u32, (y * picture.scale) as u32)
+	};
+	let near = |got: image::Rgba<u8>, glass: image::Rgba<u8>| got.0.iter().zip(glass.0).take(3).all(|(a, b)| a.abs_diff(b) <= 4);
+	let (unlit, glass) = (tone_at_first_row(&mut cx), padding_at_first_row(&mut cx));
+	assert!(near(unlit, glass), "the first row is lit when the menu opens: {unlit:?} against {glass:?}");
 	press(&mut cx, window, "down");
 	settle(&mut cx, window);
-	let lit = tone_at_first_row(&mut cx);
-	assert!(near(lit, hover), "Down did not light the first row: {lit:?}");
+	let (lit, glass) = (tone_at_first_row(&mut cx), padding_at_first_row(&mut cx));
+	assert!(!near(lit, glass), "Down did not light the first row: {lit:?} against {glass:?}");
 }
 
 /// A pop-up card on its own key, as the app hangs one (the linked folder's, the Ask ideas').
@@ -153,7 +157,7 @@ struct CardHost;
 
 impl Render for CardHost {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let trigger = Key::new(ctl("test", "open-card"), KeyKind::Plain).h(px(32.)).px(px(12.)).child("Card");
+		let trigger = Key::new(ctl("test", "open-card"), KeyKind::Tile).h(px(32.)).px(px(12.)).child("Card");
 		let card = popup::card("probe", trigger, Anchor::TopLeft, |_, _, _| div().w(px(240.)).h(px(80.)).into_any_element(), window, cx);
 		// Named as the app's page is, so a press outside the card lands on it.
 		div().id(reg_fills("page", "the stand-in's whole window, for a press outside the card")).size_full().p(px(40.)).child(card).test_support()
@@ -224,7 +228,7 @@ impl Render for MenuOverDialog {
 		}
 		let modal = self.dialog.as_ref().map(|open| {
 			let picked = self.picked.clone();
-			let trigger = Key::new(ctl("test", "open-menu"), KeyKind::Plain).h(px(32.)).px(px(12.)).child("Menu");
+			let trigger = Key::new(ctl("test", "open-menu"), KeyKind::Tile).h(px(32.)).px(px(12.)).child("Menu");
 			let items = vec![MenuItem {
 				id: "over-item".into(),
 				square: None,
@@ -234,7 +238,7 @@ impl Render for MenuOverDialog {
 				on_pick: Rc::new(move |_, _| picked.set(true)),
 			}];
 			let body = v_flex().child(menu::menu("over-dialog", trigger, Anchor::TopLeft, items, window, cx)).into_any_element();
-			let card = Card { name: "over", title: "Dialog".into(), width: px(360.), body };
+			let card = Card { name: "over", title: "Dialog".into(), width: px(360.), body, has_cancel: false };
 			let view = cx.entity();
 			dialog::draw(
 				open,
@@ -530,16 +534,16 @@ struct PlateInDialog {
 
 impl Render for PlateInDialog {
 	fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-		let body = v_flex().items_start().child(dialog::plain_key("test", "plate", "Plate", cx)).into_any_element();
-		let card = Card { name: "plate", title: "Dialog".into(), width: px(360.), body };
+		let body = v_flex().items_start().child(keys::plain("test", "plate", "Plate", cx)).into_any_element();
+		let card = Card { name: "plate", title: "Dialog".into(), width: px(360.), body, has_cancel: false };
 		div().size_full().child(dialog::draw(&self.dialog, card, |_, _| {}, window, cx))
 	}
 }
 
-/// A plain key in a dialog is a rounded tonal key in the bar's ink: a uniform face of the ink at
-/// 12 %, smooth rounded corners, no bottom lip and no thin edge.
+/// A plain key in a dialog is a glass tile: a face lifted over the dialog's glass, smooth rounded
+/// corners and no bottom lip.
 #[test]
-fn a_plain_key_in_a_dialog_is_a_plate_in_the_bars_ink() {
+fn a_plain_key_in_a_dialog_is_a_glass_tile() {
 	let mut cx = headless::context();
 	let (window, _) = headless::open(&mut cx, size(px(1100.), px(HEIGHT)), |window, cx| {
 		cx.new(|cx| {
@@ -548,19 +552,41 @@ fn a_plain_key_in_a_dialog_is_a_plate_in_the_bars_ink() {
 		})
 	});
 	settle(&mut cx, window);
-	let (key, ink) = cx.update_window(window, |_, window, cx| (window.find(ctl("test", "plate")).bounds(), cx.look().tokens.bar.ink)).unwrap();
+	let key = cx.update_window(window, |_, window, _| window.find(ctl("test", "plate")).bounds()).unwrap();
 	let picture = headless::picture(&mut cx, window, "popup-plate-key");
 	let at = |x: f32, y: f32| *picture.image.get_pixel((x * picture.scale) as u32, (y * picture.scale) as u32);
 	let (left, top, bottom, middle) = (f32::from(key.left()), f32::from(key.top()), f32::from(key.bottom()), f32::from(key.center().y));
 	let under = at(left - 6., middle);
-	let over = |share: f32| {
-		let ink = headless::pixel_of(ink);
-		let mix = |c: usize| (f32::from(under.0[c]) * (1. - share) + f32::from(ink.0[c]) * share).round() as u8;
-		image::Rgba([mix(0), mix(1), mix(2), 255])
-	};
 	let near = |got: image::Rgba<u8>, wanted: image::Rgba<u8>| got.0.iter().zip(wanted.0).take(3).all(|(a, b)| a.abs_diff(b) <= 6);
-	let face = over(0.12);
-	assert!(near(at(left + 0.5, middle), face), "the tonal key's face at its left edge is {:?}, wanted the ink at 12 % {:?} and no edge", at(left + 0.5, middle), face);
+	// A tile is white lifted over the glass behind it, with a rim, and lit a little more at its top than its foot.
+	let face = at(left + 8., middle);
+	assert!(!near(face, under), "the tonal key's face {face:?} did not lift off the glass {under:?}");
 	assert!(near(at(left + 0.5, top + 0.5), under), "the tonal key's top left corner should be rounded, found {:?}", at(left + 0.5, top + 0.5));
-	assert!(near(at(f32::from(key.center().x), bottom - 1.), face), "the tonal key's bottom edge should stay uniform {:?}, got {:?}", face, at(f32::from(key.center().x), bottom - 1.));
+	assert!(near(at(f32::from(key.center().x), bottom - 3.), face), "the tonal key's foot should stay close to its face {face:?}, got {:?}", at(f32::from(key.center().x), bottom - 3.));
+}
+
+/// A floating menu whose key has no room under it opens 4 points above the key, never over it
+/// (rule 14).
+#[test]
+fn a_floating_menu_opens_above_its_key_without_room_under_it() {
+	struct LowKey;
+	impl Render for LowKey {
+		fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+			let item = |id: &str, label: &str| MenuItem { id: id.to_owned().into(), square: None, label: label.to_owned().into(), end: None, danger: false, on_pick: Rc::new(|_, _| {}) };
+			let trigger = crate::kit::keys::plain("probe", "low-key", "More", cx);
+			let list = menu::menu("probe-low", trigger, Anchor::TopLeft, vec![item("one", "Rename"), item("two", "Move")], window, cx);
+			div().size_full().flex().flex_col().justify_end().p(px(24.)).child(list)
+		}
+	}
+	let mut cx = headless::context();
+	let (window, _) = headless::open(&mut cx, size(px(480.), px(320.)), |_, cx| cx.new(|_| LowKey));
+	click_and_settle(&mut cx, window, ctl("probe", "low-key"));
+	let (key, list, breaches) = cx
+		.update_window(window, |_, window, _| {
+			let found = Found::all(&window.elements());
+			(window.find(ctl("probe", "low-key")).bounds(), window.find(reg("menu:probe-low")).bounds(), rules::key_in_sight(&found))
+		})
+		.unwrap();
+	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+	assert!((f32::from(key.top() - list.bottom()) - 4.).abs() < 0.5, "the menu is not 4 pt above its key: {list:?} {key:?}");
 }

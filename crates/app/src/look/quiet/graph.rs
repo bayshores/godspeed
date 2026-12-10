@@ -232,7 +232,7 @@ fn empty_graph(model: &GraphModel, pad_x: gpui_kit::Pixels, window: &Window, cx:
 	let tokens = &cx.look().tokens;
 	let action = if let Some(space_id) = &model.scope {
 		let target = Place::Space { id: space_id.clone(), page: SpacePage::Progress };
-		Key::new(ctl(PAGE, "empty-add-files"), KeyKind::Plain)
+		Key::new(ctl(PAGE, "empty-add-files"), KeyKind::Tile)
 			.h(tokens.size.key)
 			.px(px(14.))
 			.child(Words::new("Add files", Role::Key, tokens.text.one).named(PAGE, "empty-add-files-label"))
@@ -240,14 +240,14 @@ fn empty_graph(model: &GraphModel, pad_x: gpui_kit::Pixels, window: &Window, cx:
 			.into_any_element()
 	} else {
 		let import_page = model.page.clone();
-		Key::new(ctl(PAGE, "empty-import-notes"), KeyKind::Plain)
+		Key::new(ctl(PAGE, "empty-import-notes"), KeyKind::Tile)
 			.h(tokens.size.key)
 			.px(px(14.))
 			.child(Words::new("Add files", Role::Key, tokens.text.one).named(PAGE, "empty-import-notes-label"))
 			.on_click(move |_, _, cx| import_page.update(cx, |g, cx| g.pick_import_notes(cx)))
 			.into_any_element()
 	};
-	let card = sheet(None, cx)
+	let card = sheet(cx)
 		.flex()
 		.flex_col()
 		.max_w(px(460.))

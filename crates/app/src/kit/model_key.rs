@@ -1,7 +1,6 @@
 //! Shared Model and Effort picker (`Anchor::TopRight`, flipping above when near the window foot)
-//! used in Study and Lesson writing rows. Opens as one compact borderless floating popover
-//! (`floating_popup_fill()` on dark themes, bar-dark on Paper) with a capped scrollable model list
-//! on top and, when the active model supports reasoning effort, a discrete square-thumb Effort
+//! used in Study and Lesson writing rows. Opens as one floating pop-up in the panel's glass with a
+//! capped scrollable model list on top and, when the active model supports reasoning effort, a discrete square-thumb Effort
 //! slider in a shaded inset well below. Builds popover items lazily so closed keys allocate nothing
 //! per frame.
 
@@ -54,7 +53,7 @@ pub(crate) fn model_key(spec: ModelKeySpec<'_>, window: &mut Window, cx: &mut Ap
 	let tokens = &cx.look().tokens;
 	let words = Words::new(label, Role::Key, tokens.text.one).named(page, "model").cut();
 	let words = if menu_open { words.no_tip() } else { words };
-	let trigger = Key::new(ctl(page, "model"), KeyKind::Plain)
+	let trigger = Key::new(ctl(page, "model"), KeyKind::Tile)
 		.h(tokens.size.key)
 		.px(px(12.))
 		.gap(px(6.))
@@ -147,7 +146,7 @@ fn open_popover(page: &'static str, menu_id: SharedString, trigger: Key, spec: M
 			if cursor.read(cx).open_gen != phase.open_gen {
 				cursor.update(cx, |cursor, _| *cursor = MenuCursor { lit: None, keyed: false, open_gen: phase.open_gen });
 			}
-			let host = RowHost { cursor: &cursor, control: &control, parent, stagger: None, floating: true };
+			let host = RowHost { cursor: &cursor, control: &control, parent, stagger: None };
 			let rows = menu::render_rows(&name, &host, items, window, cx);
 			let model_list = v_flex().id(reg(&format!("scroll:{page}:model-list"))).w_full().max_h(px(MODEL_LIST_MAX_H)).overflow_y_scroll().child(rows).test_support();
 			let effort_well = active_effort_label.map(|active_label| {

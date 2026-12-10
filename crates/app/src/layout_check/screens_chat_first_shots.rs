@@ -26,7 +26,6 @@ use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::compose::Width;
-use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
 use crate::pages::Place;
 use crate::records::Read;
 use crate::records::files::FilePreviewData;
@@ -50,18 +49,6 @@ pub(super) fn export_shot(cx: &mut HeadlessAppContext, window: AnyWindowHandle, 
 	std::fs::create_dir_all(&dir).unwrap();
 	let pic = headless::picture(cx, window, name);
 	pic.image.save(dir.join(format!("{name}.png"))).unwrap();
-}
-
-fn set_theme(cx: &mut HeadlessAppContext, window: AnyWindowHandle, paper: bool) {
-	cx.update(|cx| {
-		crate::look::apply_appearance(&AppearanceSpec { background: paper.then(|| PAPER_HEX.into()), ..Default::default() }, cx);
-	});
-	cx.update_window(window, |_, window, cx| {
-		window.refresh();
-		window.render_frame(cx);
-	})
-	.unwrap();
-	settle(cx, window);
 }
 
 pub(super) fn assert_clean(cx: &mut HeadlessAppContext, window: AnyWindowHandle, width: f32, activity: bool, label: &str) {
@@ -304,7 +291,7 @@ pub(super) fn open_space_chat(width: f32, height: f32, now: i64, pending: Option
 }
 
 #[test]
-fn space_chat_plan_file_and_checks_dark_and_paper() {
+fn space_chat_plan_file_and_checks() {
 	let now = clock::now_ms();
 	let (mut cx, window, frame) = open_space_chat(1440., 900., now, None);
 
@@ -321,10 +308,6 @@ fn space_chat_plan_file_and_checks_dark_and_paper() {
 	assert!(shows(&mut cx, window, ctl("head", "right-col")), "top-bar right-column toggle missing");
 	assert_clean(&mut cx, window, 1440., false, "01-space-chat-plan-dark");
 	export_shot(&mut cx, window, "01-space-chat-plan-1440-dark");
-	set_theme(&mut cx, window, true);
-	assert_clean(&mut cx, window, 1440., false, "01-space-chat-plan-paper");
-	export_shot(&mut cx, window, "01-space-chat-plan-1440-paper");
-	set_theme(&mut cx, window, false);
 
 	// 02: File open beside the chat (warm-paper PDF + close key + citation hover tether).
 	cx.update(|cx| frame.update(cx, |f, cx| f.open_right_file(PROB.into(), SLIDE_FILE.into(), 12, true, cx)));
@@ -338,10 +321,6 @@ fn space_chat_plan_file_and_checks_dark_and_paper() {
 	assert!(shows(&mut cx, window, reg("ow-file:page-head-12")), "tethered page 12 header missing");
 	assert_clean(&mut cx, window, 1440., false, "02-space-chat-file-dark");
 	export_shot(&mut cx, window, "02-space-chat-file-1440-dark");
-	set_theme(&mut cx, window, true);
-	assert_clean(&mut cx, window, 1440., false, "02-space-chat-file-paper");
-	export_shot(&mut cx, window, "02-space-chat-file-1440-paper");
-	set_theme(&mut cx, window, false);
 	cx.update(|cx| lesson.update(cx, |p, cx| p.hover_source(None, cx)));
 	click_and_settle(&mut cx, window, ctl("ow-right", "file-close"));
 
@@ -359,10 +338,6 @@ fn space_chat_plan_file_and_checks_dark_and_paper() {
 	assert!(has_ancestor(&mut cx, window, ctl("lesson", "answer"), "card-tile"), "Answer should be bright once a choice is picked");
 	assert_clean(&mut cx, window, 1440., false, "03-space-chat-check-choice-dark");
 	export_shot(&mut cx, window, "03-space-chat-check-choice-1440-dark");
-	set_theme(&mut cx, window, true);
-	assert_clean(&mut cx, window, 1440., false, "03-space-chat-check-choice-paper");
-	export_shot(&mut cx, window, "03-space-chat-check-choice-1440-paper");
-	set_theme(&mut cx, window, false);
 
 	// Verify End plan silently clears the running study plan.
 	click_and_settle(&mut cx, window, ctl("lesson", "end-plan"));
@@ -379,7 +354,7 @@ fn space_chat_plan_file_and_checks_dark_and_paper() {
 }
 
 #[test]
-fn home_overview_and_unspaced_chat_dark_and_paper() {
+fn home_overview_and_unspaced_chat() {
 	let now = clock::now_ms();
 	let (mut cx, window, _) = open_in(size(px(1440.), px(900.)), |_| one_window_snapshot(now, 4, true, false), Place::Home);
 	settle(&mut cx, window);
@@ -392,10 +367,6 @@ fn home_overview_and_unspaced_chat_dark_and_paper() {
 	assert!(shows(&mut cx, window, ctl("study", "ask")), "Home Ask anything Send key missing");
 	assert_clean(&mut cx, window, 1440., false, "05-home-overview-dark");
 	export_shot(&mut cx, window, "05-home-overview-1440-dark");
-	set_theme(&mut cx, window, true);
-	assert_clean(&mut cx, window, 1440., false, "05-home-overview-paper");
-	export_shot(&mut cx, window, "05-home-overview-1440-paper");
-	set_theme(&mut cx, window, false);
 
 	let (mut cx, window, frame) = open_in(
 		size(px(1440.), px(900.)),
@@ -448,9 +419,6 @@ fn home_overview_and_unspaced_chat_dark_and_paper() {
 	assert!(shows(&mut cx, window, ctl("lesson", "send")), "unspaced chat foot Send missing");
 	assert_clean(&mut cx, window, 1440., false, "06-home-unspaced-chat-dark");
 	export_shot(&mut cx, window, "06-home-unspaced-chat-1440-dark");
-	set_theme(&mut cx, window, true);
-	assert_clean(&mut cx, window, 1440., false, "06-home-unspaced-chat-paper");
-	export_shot(&mut cx, window, "06-home-unspaced-chat-1440-paper");
 }
 
 #[test]
@@ -480,7 +448,4 @@ fn responsive_breakpoints_and_narrow_chat() {
 	assert!(shows(&mut cx, window, ctl("head", "title")), "narrow 640 top-bar chat crumb missing");
 	assert_clean(&mut cx, window, 640., false, "11-narrow-640-chat-dark");
 	export_shot(&mut cx, window, "11-narrow-640-chat-dark");
-	set_theme(&mut cx, window, true);
-	assert_clean(&mut cx, window, 640., false, "11-narrow-640-chat-paper");
-	export_shot(&mut cx, window, "11-narrow-640-chat-paper");
 }

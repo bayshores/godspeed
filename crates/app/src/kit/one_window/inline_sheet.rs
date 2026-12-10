@@ -19,6 +19,7 @@ use super::inline_sheet_foot::{empty_sheet_prompt, latest_agent_reply, live_stat
 use crate::derive::cheat_sheet::{SheetRegion, page_caption, paper_label};
 use crate::derive::sheet_canvas::PX_PER_PT;
 use crate::frame::Frame;
+use crate::kit::glass;
 use crate::kit::files_tab::model::file_browser_name;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::lesson::figure_image::inked_image;
@@ -74,7 +75,7 @@ pub(crate) fn inline_sheet_contents(spec: InlineSheetSpec<'_>, window: &mut Wind
 		Read::Failed(why) => {
 			let retry_page = spec.model.page.clone();
 			let tokens = &cx.look().tokens;
-			let retry = Key::new(ctl(PAGE, "load-retry"), KeyKind::OnRaised)
+			let retry = Key::new(ctl(PAGE, "load-retry"), KeyKind::Tile)
 				.h(tokens.size.bar_key)
 				.px(px(12.))
 				.child(Words::new("Try again", Role::Key, tokens.text.one).named(PAGE, "load-retry"))
@@ -83,8 +84,8 @@ pub(crate) fn inline_sheet_contents(spec: InlineSheetSpec<'_>, window: &mut Wind
 				.w_full()
 				.p(px(20.))
 				.gap(px(10.))
-				.rounded(tokens.radius.raised)
-				.bg(tokens.surface.page)
+				.relative()
+				.child(glass::backdrop(tokens.glass.card))
 				.child(Words::new("Couldn't load this cheat sheet.", Role::Body, tokens.status.wrong).named(PAGE, "load-failed").wraps())
 				.child(Words::new(why.clone(), Role::Ui, tokens.text.two).named(PAGE, "load-failed-detail").wraps())
 				.child(h_flex().child(retry))
@@ -143,14 +144,14 @@ fn sheet_header(
 	let stepper = version_info.map(|(cur, total)| {
 		let p_prev = page.clone();
 		let p_next = page.clone();
-		let prev = Key::new(ctl(PAGE, "ver-prev"), KeyKind::OnRaised)
+		let prev = Key::new(ctl(PAGE, "ver-prev"), KeyKind::Tile)
 			.size(key_h)
 			.justify_center()
 			.disabled(cur <= 1)
 			.tip("Previous version")
 			.child(PixelIcon::new(PixelGlyph::Chevron).rotate(180).size(px(12.)).color(tokens.text.one))
 			.on_click(move |_, _, cx| p_prev.update(cx, |p, cx| p.step_version(-1, cx)));
-		let next = Key::new(ctl(PAGE, "ver-next"), KeyKind::OnRaised)
+		let next = Key::new(ctl(PAGE, "ver-next"), KeyKind::Tile)
 			.size(key_h)
 			.justify_center()
 			.disabled(cur >= total)
@@ -167,7 +168,7 @@ fn sheet_header(
 	});
 
 	let p_print = page.clone();
-	let print_btn = Key::new(ctl(PAGE, "print"), KeyKind::OnRaised)
+	let print_btn = Key::new(ctl(PAGE, "print"), KeyKind::Tile)
 		.h(key_h)
 		.px(px(12.))
 		.disabled(!can_export || printing)
@@ -175,7 +176,7 @@ fn sheet_header(
 		.on_click(move |_, window, cx| p_print.update(cx, |p, cx| p.print_current(window, cx)));
 
 	let p_show = page.clone();
-	let show_btn = Key::new(ctl(PAGE, "show-in-finder"), KeyKind::OnRaised)
+	let show_btn = Key::new(ctl(PAGE, "show-in-finder"), KeyKind::Tile)
 		.h(key_h)
 		.px(px(12.))
 		.disabled(!can_export)
@@ -183,12 +184,7 @@ fn sheet_header(
 		.on_click(move |_, _, cx| p_show.update(cx, |p, cx| p.reveal_current(cx)));
 
 	let close_frame = frame.clone();
-	let close_btn = Key::new(ctl(PAGE, "close"), KeyKind::OnRaised)
-		.size(key_h)
-		.justify_center()
-		.tip("Close")
-		.child(PixelIcon::new(PixelGlyph::Close).size(px(12.)).color(tokens.text.one))
-		.on_click(move |_, _, cx| close_frame.update(cx, Frame::close_space_inline));
+	let close_btn = crate::kit::keys::close(PAGE, "close", cx).size(key_h).on_click(move |_, _, cx| close_frame.update(cx, Frame::close_space_inline));
 
 	h_flex()
 		.id(reg("ow-sheet:header"))
@@ -326,7 +322,7 @@ fn page_tile(
 		None => match model.page_errors.get(&(n, page_num)) {
 			Some(err) => {
 				let retry_page = model.page.clone();
-				let retry = Key::new(ctl(PAGE, &format!("page-retry-{n}-{page_num}")), KeyKind::Plain)
+				let retry = Key::new(ctl(PAGE, &format!("page-retry-{n}-{page_num}")), KeyKind::Tile)
 					.h(tokens.size.bar_key)
 					.px(px(10.))
 					.child(Words::new("Retry", Role::Key, tokens.text.one).named(PAGE, &format!("page-retry-{n}-{page_num}")))
@@ -376,7 +372,7 @@ fn page_tile(
 		.flex_none()
 		.w(px(w_px))
 		.h(px(h_px))
-		.rounded(px(4.))
+		.rounded(tokens.radius.mark_key)
 		.bg(rgb(0xffffff))
 		.overflow_hidden()
 		.on_prepaint(move |b, _, _| bounds_cell.set(b))
@@ -421,21 +417,21 @@ fn zoom_and_format_bar(
 	let key_h = tokens.size.bar_key;
 	let (p_out, p_in, p_fit) = (model.page.clone(), model.page.clone(), model.page.clone());
 
-	let out_btn = Key::new(ctl(PAGE, "zoom-out"), KeyKind::OnRaised)
+	let out_btn = Key::new(ctl(PAGE, "zoom-out"), KeyKind::Tile)
 		.size(key_h)
 		.justify_center()
 		.tip("Zoom out")
 		.child(PixelIcon::new(PixelGlyph::Minus).color(tokens.text.one))
 		.on_click(move |_, _, cx| p_out.update(cx, |p, cx| p.step_inline_zoom(-1, base_fit, cx)));
 
-	let in_btn = Key::new(ctl(PAGE, "zoom-in"), KeyKind::OnRaised)
+	let in_btn = Key::new(ctl(PAGE, "zoom-in"), KeyKind::Tile)
 		.size(key_h)
 		.justify_center()
 		.tip("Zoom in")
 		.child(PixelIcon::new(PixelGlyph::Plus).color(tokens.text.one))
 		.on_click(move |_, _, cx| p_in.update(cx, |p, cx| p.step_inline_zoom(1, base_fit, cx)));
 
-	let fit_btn = Key::new(ctl(PAGE, "zoom-fit"), KeyKind::OnRaised)
+	let fit_btn = Key::new(ctl(PAGE, "zoom-fit"), KeyKind::Tile)
 		.h(key_h)
 		.px(px(12.))
 		.child(Words::new("Fit", Role::Key, tokens.text.one).named(PAGE, "zoom-fit"))

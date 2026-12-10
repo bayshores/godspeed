@@ -49,15 +49,13 @@ pub(crate) struct ChatsRailSpec<'a> {
 /// overview with no active chat open).
 pub(crate) fn space_overview_row(space_color: usize, active: bool, on_overview: OnPress, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let spot = tokens.spaces[space_color % tokens.spaces.len()].spot;
 	let ink = if active { tokens.text.one } else { tokens.text.two };
 	let label = Words::new("Space overview", Role::Ui, ink).named(PAGE, "overview");
 	let label = if active { label.medium() } else { label };
-	let key = Key::new(ctl(PAGE, "overview"), KeyKind::Flat)
+	let key = Key::new(ctl(PAGE, "overview"), KeyKind::Row)
 		.role(A11yRole::Tab)
 		.aria_label("Space overview")
 		.slid(active)
-		.row_accent(spot)
 		.w_full()
 		.h(px(36.))
 		.px(px(10.))
@@ -84,7 +82,7 @@ pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &m
 	let (page, spot) = (spec.page, spec.spot);
 
 	let on_new = spec.on_new_chat.clone();
-	let new_btn = Key::new(ctl(page, "new-chat"), KeyKind::Plain)
+	let new_btn = Key::new(ctl(page, "new-chat"), KeyKind::Tile)
 		.small()
 		.px(px(10.))
 		.gap(px(6.))
@@ -137,7 +135,7 @@ pub(crate) fn chats_section(spec: ChatsRailSpec<'_>, window: &mut Window, cx: &m
 
 	let show_toggle = !filtering && (spec.total_chats > spec.chats.len() || spec.chats_expanded);
 	let toggle_row = show_toggle.then(|| {
-		h_flex().w_full().pt(px(2.)).child(all_chats_key(page, (spec.total_chats, spec.chats_expanded), KeyKind::Plain, spec.on_toggle_all_chats.clone(), cx))
+		h_flex().w_full().pt(px(2.)).child(all_chats_key(page, (spec.total_chats, spec.chats_expanded), KeyKind::Tile, spec.on_toggle_all_chats.clone(), cx))
 	});
 
 	v_flex()
@@ -196,8 +194,7 @@ pub(crate) fn clear_chat_filter(query: &mut String, input: &Entity<InputState>, 
 pub(crate) fn chat_filter_well(page: &str, region_name: &str, input: &Entity<InputState>, has_query: bool, on_clear: OnPress, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let clear_btn = has_query.then(|| {
-		Key::new(ctl(page, "chat-filter-clear"), KeyKind::Flat)
-			.on_page_well()
+		Key::new(ctl(page, "chat-filter-clear"), KeyKind::Row)
 			.size(px(24.))
 			.justify_center()
 			.tip("Clear filter")
@@ -241,9 +238,8 @@ pub(crate) fn chat_row(page: &'static str, row: &LeftChatRow, active: bool, spot
 	let steps = (row.steps_total > 0).then(|| {
 		Words::new(format!("{} of {}", row.steps_done, row.steps_total), Role::Count, spot).named(page, &format!("chat-steps-{}", row.id))
 	});
-	Key::new(ctl(page, &format!("chat-{}", row.id)), KeyKind::Flat)
+	Key::new(ctl(page, &format!("chat-{}", row.id)), KeyKind::Row)
 		.slid(active)
-		.row_accent(spot)
 		.cut_tip(row.title.clone(), format!("{page}:chat-{}", row.id), TipPlace::AboveWithin)
 		.w_full()
 		.min_w_0()

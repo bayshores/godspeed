@@ -1,6 +1,6 @@
 //! Headless layout and live-service checks for the embedded Home and Space composer:
 //! - Blank composer with both `Study` and `Ask` keys, attachments (PNG accept, HEIC refusal),
-//!   Paper light theme across Home, plain chat, and active Lesson
+//!   and the layout rules on plain chat and an active Lesson
 //! - Inline Quick check card inside Space and live due-review persistence.
 
 use std::path::PathBuf;
@@ -120,9 +120,8 @@ impl LiveEnv {
 }
 
 #[test]
-fn study_composer_typed_and_paper_light_theme_pass_layout() {
+fn study_composer_typed_plain_chat_and_lesson_pass_layout() {
 	use crate::look::compose::Width;
-	use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
 
 	let (mut cx, window, frame) = open_space_composer(1440., false);
 	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
@@ -135,29 +134,25 @@ fn study_composer_typed_and_paper_light_theme_pass_layout() {
 	assert!(check_frame_rules(&mut cx, window, Width::Wide, false).is_empty(), "typed Space composer at 1440");
 
 	let now = clock::now_ms();
-	let to_paper = |cx: &mut gpui_kit::HeadlessAppContext, window| {
-		cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx));
-		settle(cx, window);
-	};
 	for (w, class) in [(1440., Width::Wide), (640., Width::Narrow)] {
-		let (mut cx, window, frame) = open_in(size(px(w), px(HEIGHT)), |_| views::with_data(now), Place::SavedLesson("chat_plain_paper".into()));
+		let (mut cx, window, frame) = open_in(size(px(w), px(HEIGHT)), |_| views::with_data(now), Place::SavedLesson("chat_plain_study".into()));
 		cx.update(|cx| {
 			let lesson = frame.read(cx).lesson().clone();
-			let record = super::lesson_fixture::plain_chat_record("chat_plain_paper", "Prepare me for the Probability midterm", Some(FULL), true);
+			let record = super::lesson_fixture::plain_chat_record("chat_plain_study", "Prepare me for the Probability midterm", Some(FULL), true);
 			lesson.update(cx, |p, cx| p.apply_record(record, false, cx));
 		});
-		to_paper(&mut cx, window);
+		settle(&mut cx, window);
 		let b = check_frame_rules(&mut cx, window, class, false);
-		assert!(b.is_empty(), "Paper plain chat breaches at {w}:\n{}", b.join("\n"));
+		assert!(b.is_empty(), "plain chat breaches at {w}:\n{}", b.join("\n"));
 
 		let (mut cx, window, frame) = open_in(size(px(w), px(HEIGHT)), |_| views::with_data(now), Place::SavedLesson("chat_bayes".into()));
 		cx.update(|cx| {
 			let lesson = frame.read(cx).lesson().clone();
 			lesson.update(cx, |p, cx| p.apply_record(super::lesson_fixture::arrival_record(), false, cx));
 		});
-		to_paper(&mut cx, window);
+		settle(&mut cx, window);
 		let b = check_frame_rules(&mut cx, window, class, false);
-		assert!(b.is_empty(), "Paper Active Lesson breaches at {w}:\n{}", b.join("\n"));
+		assert!(b.is_empty(), "Active Lesson breaches at {w}:\n{}", b.join("\n"));
 	}
 }
 

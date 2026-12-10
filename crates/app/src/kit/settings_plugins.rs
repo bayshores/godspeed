@@ -118,7 +118,7 @@ fn draw_plugin_list(page: &Entity<SettingsPluginsPage>, installed: &[InstalledPl
 		.enumerate()
 		.map(|(i, plugin)| {
 			let active = !show_add && picked_id == Some(plugin.id.as_str());
-			let active_ink = tokens.on_highlight();
+			let active_ink = tokens.text.max;
 			let click_page = page.clone();
 			let id = plugin.id.clone();
 			let badge = if matches!(plugin.state, InstalledPluginState::Broken { .. }) {
@@ -130,7 +130,7 @@ fn draw_plugin_list(page: &Entity<SettingsPluginsPage>, installed: &[InstalledPl
 			};
 			let row_ink = if active { active_ink } else { tokens.text.one };
 			let name = Words::new(plugin.display_name().to_owned(), Role::Ui, row_ink).upright().named(PAGE, &format!("plugin-name-{i}"));
-			let mut row = Key::new(ctl(PAGE, &format!("plugin-row-{i}")), KeyKind::Flat)
+			Key::new(ctl(PAGE, &format!("plugin-row-{i}")), KeyKind::Row)
 				.selected(active)
 				.w_full()
 				.h_auto()
@@ -140,18 +140,15 @@ fn draw_plugin_list(page: &Entity<SettingsPluginsPage>, installed: &[InstalledPl
 				.gap(px(8.))
 				.child(div().flex_1().min_w_0().flex().child(if active { name.medium() } else { name }.cut()))
 				.children(badge.map(|(label, tint)| Words::new(label, Role::Ui, tint).upright().named(PAGE, &format!("plugin-badge-{i}"))))
-				.on_click(move |_, _, cx| click_page.update(cx, |p, cx| p.pick_plugin(id.clone(), cx)));
-			if active {
-				row = row.fill(tokens.surface.highlight);
-			}
-			row.into_any_element()
+				.on_click(move |_, _, cx| click_page.update(cx, |p, cx| p.pick_plugin(id.clone(), cx)))
+				.into_any_element()
 		})
 		.collect();
 
 	let add_page = page.clone();
-	let add_ink = if show_add { tokens.on_highlight() } else { tokens.text.one };
+	let add_ink = if show_add { tokens.text.max } else { tokens.text.one };
 	let add_words = Words::new("Add", Role::Ui, add_ink).upright().named(PAGE, "add-tab-label");
-	let mut add_row = Key::new(ctl(PAGE, "add-tab"), KeyKind::Flat)
+	let add_row = Key::new(ctl(PAGE, "add-tab"), KeyKind::Row)
 		.selected(show_add)
 		.w_full()
 		.h_auto()
@@ -161,11 +158,8 @@ fn draw_plugin_list(page: &Entity<SettingsPluginsPage>, installed: &[InstalledPl
 		.child(PixelIcon::new(PixelGlyph::Plus).size(px(10.)).color(add_ink))
 		.child(if show_add { add_words.medium() } else { add_words })
 		.on_click(move |_, _, cx| add_page.update(cx, SettingsPluginsPage::open_add));
-	if show_add {
-		add_row = add_row.fill(tokens.surface.highlight);
-	}
 
-	sheet(None, cx).flex().flex_col().w_full().p(px(8.)).children(rows).child(add_row).into_any_element()
+	sheet(cx).flex().flex_col().w_full().p(px(8.)).children(rows).child(add_row).into_any_element()
 }
 
 fn draw_plugin_sheet(
@@ -211,7 +205,7 @@ fn draw_plugin_sheet(
 	let tokens = &cx.look().tokens;
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "sheet-error").wraps());
 
-	sheet(None, cx)
+	sheet(cx)
 		.id(reg("settings-plugins:sheet"))
 		.flex()
 		.flex_col()

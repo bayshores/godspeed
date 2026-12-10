@@ -12,7 +12,6 @@ use super::reveal::ConstellationReveal;
 use crate::derive::graph::{Cam, MOON_PITCH, is_near, pitch_of, project};
 use crate::derive::graph_figures::{EdgeSeg, route_topic_link};
 use crate::kit::{ctl, focus, reg_fills};
-use crate::look::ActiveLook as _;
 use crate::pages::graph::{CachedScene, GraphModel};
 use crate::pages::graph_keys::stop;
 use crate::records::graph::GraphData;
@@ -83,7 +82,6 @@ pub(crate) fn constellation_canvas(
 		.id(reg_fills(&format!("{PAGE}:canvas"), "constellation canvas fills the graph room"))
 		.relative()
 		.size_full()
-		.bg(cx.look().tokens.surface.page)
 		.overflow_hidden()
 		.cursor_pointer()
 		.on_scroll(move |event: &ScrollEvent, _, cx| {

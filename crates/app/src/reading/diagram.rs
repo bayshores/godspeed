@@ -201,7 +201,7 @@ fn render_error_card(key: &str, source: &SharedString, error: SharedString, wind
 	let show_source = state.read(cx).show_source;
 	let tokens = &cx.look().tokens;
 	let (hover, wrong, text_one, text_two, radius, mono, body_size, body_line) = (
-		tokens.surface.page,
+		tokens.glass.card.fill,
 		tokens.status.wrong,
 		tokens.text.one,
 		tokens.text.two,

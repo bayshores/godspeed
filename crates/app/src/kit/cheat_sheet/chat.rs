@@ -15,6 +15,7 @@ use super::approvals::sheet_approval_card;
 use crate::derive::cheat_sheet::{PointedRegion, RulesOpen, empty_chat_line, pointed_label, rules_open_shape};
 use crate::kit::corner_room;
 use crate::kit::pixel::DITHER_BAND;
+use crate::kit::glass;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::lesson::figure_image::inked_image;
 use crate::kit::scroll_edges::{EndRoom, SCROLL_GUTTER, with_edge_fades, with_edge_fades_past};
@@ -122,7 +123,7 @@ pub(crate) fn sheet_chat_panel(model: &CheatSheetModel, view: &SheetStudioView, 
 	// Its own column, so the measures read the column whole and its key, rules and foot, not the
 	// sheet's backdrop.
 	let column = v_flex().size_full().min_h_0();
-	let mut panel = sheet(None, cx);
+	let mut panel = sheet(cx);
 	let (column, thread_hidden) = match rules {
 		Some(RulesParts { key, region, measured, thread_hidden }) => {
 			let whole = measured.clone();
@@ -212,7 +213,7 @@ fn rules_parts(model: &CheatSheetModel, rules: &[SheetRuleRecord], window: &mut 
 	let thread_hidden = model.rules_open && filled && matches!(shape, RulesOpen::Whole(_));
 	let tokens = &cx.look().tokens;
 	let toggle_page = model.page.clone();
-	let toggle = Key::new(ctl(PAGE, "rules-toggle"), KeyKind::Flat)
+	let toggle = Key::new(ctl(PAGE, "rules-toggle"), KeyKind::Row)
 		.h(tokens.size.bar_key)
 		.px(px(6.))
 		.gap(px(6.))
@@ -252,7 +253,7 @@ fn rule_chip(model: &CheatSheetModel, idx: usize, rule: &SheetRuleRecord, cx: &A
 	let tokens = &cx.look().tokens;
 	let rm_page = model.page.clone();
 	let text_to_remove = rule.text.clone();
-	let remove = Key::new(ctl(PAGE, &format!("rule-remove-{idx}")), KeyKind::Flat)
+	let remove = Key::new(ctl(PAGE, &format!("rule-remove-{idx}")), KeyKind::Row)
 		.size(px(RULE_REMOVE))
 		.justify_center()
 		.tip("Remove rule")
@@ -322,7 +323,6 @@ fn learner_files(model: &CheatSheetModel, msg_idx: usize, files: &[SheetFileRef]
 					.h(px(96.))
 					.w(px(128.))
 					.rounded(tokens.radius.row)
-					.bg(tokens.surface.page)
 					.overflow_hidden()
 					.child(img(ImageSource::Render(rendered)).size_full().rounded(tokens.radius.row))
 					.test_support()
@@ -333,8 +333,8 @@ fn learner_files(model: &CheatSheetModel, msg_idx: usize, files: &[SheetFileRef]
 				.max_w(px(220.))
 				.px(px(8.))
 				.py(px(4.))
-				.rounded(tokens.radius.row)
-				.bg(tokens.surface.page)
+				.relative()
+				.child(glass::backdrop(tokens.glass.card))
 				.child(Words::new(f.name.clone(), Role::Ui, tokens.text.two).named(PAGE, &format!("file-{msg_idx}-{i}")).cut())
 				.into_any_element()
 		})
@@ -367,7 +367,7 @@ fn agent_message(
 		let label = if Some(n) == current_n { format!("Made version {n}, the sheet now") } else { format!("Made version {n}") };
 		let show_el = has_versions.then(|| Words::new("Show", Role::Key, tokens.text.two).named(PAGE, &format!("made-show-{idx}")));
 		let page = model.page.clone();
-		Key::new(ctl(PAGE, &format!("made-{idx}")), KeyKind::Plain)
+		Key::new(ctl(PAGE, &format!("made-{idx}")), KeyKind::Tile)
 			.h(tokens.size.bar_key)
 			.px(px(10.))
 			.gap(px(8.))
@@ -455,20 +455,21 @@ fn box_notes(model: &CheatSheetModel, view: &SheetStudioView, cx: &mut App) -> V
 }
 
 fn pointed_chip(model: &CheatSheetModel, view: &SheetStudioView, pointed: &PointedRegion, cx: &mut App) -> AnyElement {
+	let corner = cx.look().tokens.radius.square;
 	let thumb = (!pointed.png.is_empty()).then(|| inked_image(&pointed.png, true, cx)).flatten().map(|picture| {
 		div()
 			.w(px(36.))
 			.h(px(24.))
 			.flex_none()
-			.rounded(px(3.))
+			.rounded(corner)
 			.bg(gpui_kit::rgb(0xffffff))
 			.overflow_hidden()
-			.child(img(ImageSource::Render(picture)).size_full().rounded(px(3.)))
+			.child(img(ImageSource::Render(picture)).size_full().rounded(corner))
 	});
 	let tokens = &cx.look().tokens;
 	let label = format!("Pointing at {}", pointed_label(&pointed.region, view.pages_of(pointed.region.n)));
 	let clear_page = model.page.clone();
-	let clear_btn = Key::new(ctl(PAGE, "pointed-clear"), KeyKind::Flat)
+	let clear_btn = Key::new(ctl(PAGE, "pointed-clear"), KeyKind::Row)
 		.size(px(24.))
 		.justify_center()
 		.tip("Don't send the part you pointed at")
@@ -497,14 +498,14 @@ fn writing_card(model: &CheatSheetModel, view: &SheetStudioView, cx: &App) -> An
 	let ask_label = format!("Ask {}", model.teacher);
 	let has_approval = view.running.is_some() && !view.approvals.is_empty();
 	// Never place a second bright key beside a waiting approval card's Allow / Approve button.
-	let key_kind = if enabled && !has_approval { KeyKind::Main } else { KeyKind::OnRaised };
-	let text_tone = if key_kind == KeyKind::Main { tokens.text.on_main } else { tokens.text.two };
+	let bright = enabled && !has_approval;
+	let text_tone = if bright { tokens.text.on_main } else { tokens.text.two };
 	let send_page = model.page.clone();
-	let ask_btn = Key::new(ctl(PAGE, "ask"), key_kind)
+	let ask_btn = Key::new(ctl(PAGE, "ask"), KeyKind::Tile)
 		.h(tokens.size.key)
 		.px(tokens.space.key_side)
 		.disabled(!enabled)
-		.child(Words::new(ask_label, key_kind.words_role(), text_tone).named(PAGE, "ask"))
+		.child(Words::new(ask_label, if bright { Role::MainKey } else { Role::Key }, text_tone).named(PAGE, "ask"))
 		.on_click(move |_, _, cx| send_page.update(cx, |p, cx| p.submit_box(cx)));
 
 	let blocked = view.running.is_some() || view.newer || model.busy_send;
@@ -516,10 +517,8 @@ fn writing_card(model: &CheatSheetModel, view: &SheetStudioView, cx: &App) -> An
 		.px(px(14.))
 		.pb(px(10.))
 		.gap(px(8.))
-		.rounded(tokens.radius.field)
-		.bg(tokens.surface.page)
-		.border_2()
-		.border_color(tokens.surface.edge)
+		.relative()
+		.child(glass::backdrop(tokens.glass.well))
 		.when(blocked, |el| el.opacity(0.65))
 		.child(div().id(ctl(PAGE, "writing")).w_full().child(model.writing.clone()).test_support())
 		.child(h_flex().w_full().justify_end().child(ask_btn))

@@ -156,7 +156,6 @@ fn render_lesson_block(
 	seen: &LessonSeen,
 	block: &Block,
 	(at, is_first, show_step_heads): (usize, bool, bool),
-	color: Hsla,
 	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
@@ -194,13 +193,13 @@ fn render_lesson_block(
 		Block::Thinking { id, text } => (None, thinking_row(&model.page, id, &format!("thinking-{at}"), text, (true, false), window, cx), BLOCKS_APART),
 		Block::Checkpoint { stop_of, next_title } => (
 			None,
-			checkpoint_card(&model.page, (stop_of, next_title.as_ref()), (seen.view.bright, seen.view.busy), space_color, window, cx),
+			checkpoint_card(&model.page, (stop_of, next_title.as_ref()), (seen.view.bright, seen.view.busy), window, cx),
 			BLOCKS_APART,
 		),
 	};
 	let apart = if is_first { 0. } else { apart };
 	let head_label = show_step_heads.then_some(label).flatten();
-	step_block(head_label.as_ref(), &seen.plan_steps, content, (MEASURE, color), cx).pt(px(apart)).into_any_element()
+	step_block(head_label.as_ref(), &seen.plan_steps, content, MEASURE, cx).pt(px(apart)).into_any_element()
 }
 
 fn wrap_measured_block(built: AnyElement, key: usize, cache: Rc<RefCell<BlockHeightCache>>, defer_record: bool) -> AnyElement {
@@ -293,7 +292,7 @@ pub(crate) fn reading_column(
 
 	let render_slot = |slot: StreamSlot, pos: usize, window: &mut Window, cx: &mut App| -> (AnyElement, usize) {
 		match slot {
-			StreamSlot::Block(at) => (render_lesson_block(model, seen, &seen.blocks[at], (at, pos == 0, show_step_heads), color, window, cx), at),
+			StreamSlot::Block(at) => (render_lesson_block(model, seen, &seen.blocks[at], (at, pos == 0, show_step_heads), window, cx), at),
 			StreamSlot::ActiveCheck => {
 				let Some(asking) = active_asking else {
 					return (div().into_any_element(), ACTIVE_CHECK_CACHE_KEY);
@@ -301,7 +300,7 @@ pub(crate) fn reading_column(
 				let card = check_card(&model.page, asking, &seen.written_input, &seen.view, space_color, column_w, window, cx);
 				let glided = glide(&format!("check:{}", asking.question.tool_call_id), card, window, cx);
 				let apart = if pos == 0 { 0. } else { BLOCKS_APART };
-				(step_block(None, &seen.plan_steps, glided, (MEASURE, color), cx).pt(px(apart)).into_any_element(), ACTIVE_CHECK_CACHE_KEY)
+				(step_block(None, &seen.plan_steps, glided, MEASURE, cx).pt(px(apart)).into_any_element(), ACTIVE_CHECK_CACHE_KEY)
 			}
 		}
 	};
@@ -343,7 +342,7 @@ pub(crate) fn reading_column(
 	let wait_apart = if items.is_empty() { 0. } else if wait_label.is_some() { STEPS_APART } else { BLOCKS_APART };
 	let wait = wait_block(&model.page, seen.work.as_ref(), &seen.steps, &model.teacher, WaitShow { steps_here: !model.activity_open, show_reading: show_reading_paper }, window, cx);
 	let wait_head = show_step_heads.then_some(wait_label).flatten();
-	items.push(step_block(wait_head.as_ref(), &seen.plan_steps, wait, (MEASURE, color), cx).pt(px(if seen.work.is_some() { wait_apart } else { 0. })).into_any_element());
+	items.push(step_block(wait_head.as_ref(), &seen.plan_steps, wait, MEASURE, cx).pt(px(if seen.work.is_some() { wait_apart } else { 0. })).into_any_element());
 	let notes_strip = end_notes_block(&model.page, seen.end_notes.as_ref(), seen.end_notes_arrived, color, window, cx);
 	items.push(div().w_full().max_w(px(MEASURE)).child(notes_strip).into_any_element());
 

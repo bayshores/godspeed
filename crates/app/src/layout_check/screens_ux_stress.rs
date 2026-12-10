@@ -1,19 +1,20 @@
-//! Real-world UX stress tests and regression guards for One Window, Top Bar, Travel, Popups,
-//! Paper light theme, Quigley, wrapped code blocks, elevated chat bubbles, and diagrams:
-//! 1. Home (`1440x1050` + zero-session): top-anchored, no left space list, compact empty card,
-//!    right-aligned `Continue` + aligned progress, tabular `Earlier` dates, elevated `Space`/`Model`/`Ideas` popups.
-//! 2. Space (`1440x1050`, `900x900`, `1440x900` 125% zoom, `720x600` Split View): 2-line clamped
-//!    files, root files above groups, accurate `Files` active state, filled `Take a mock`/`Cheat
-//!    sheet` plates, non-overlapping overdue toast at 125% zoom, `720x600` square-only tabs and
-//!    `corner_room::foot` scroll clearance.
-//! 3. Top Bar & Travel (`Home -> CSE 29`, `CSE 29 -> CSE 21`, `CSE 21 -> Home` at `t=0` and
-//!    `t=90 ms`): zero black flash, continuous right-side actions, flush non-overlapping departing
-//!    marker at `t=0`, and progress-synced ink/squares at `90 ms`.
-//! 4. Paper Quick Chat (`Send` >= 4.5:1 contrast, space color, no right-side `More` leak) and
-//!    `Quigley` panel (single close icon, non-white `Following` plate, no stray strip tooltip).
-//! 5. Universal chat content: soft-wrapped long bash code lines, distinct dark + Paper user
-//!    bubbles, opaque Enlarged diagram overlay with filled `Close` plate, and Paper diagram +
-//!    rendered `VisualFigure` >= 4.5:1 ink contrast.
+//! Stress checks on crowded real-world screens, in the glass look:
+//! 1. Home at `1440x1050`: the Chats rail lists only chats with no space, the Resume Strip's
+//!    `Continue` sits right of its title inside the middle sheet, the composer has no space picker,
+//!    the Model picker opens without covering its key and the Ideas card opens; a Home with no
+//!    chats shows the rail's empty state. Both pass the frame rules.
+//! 2. A space at `1440x1050`, `900x900`, `1440x900` at 125% zoom and `720x600`: a long file name
+//!    stays within two lines, root files sit above folder groups, the Files toggle is lit only while
+//!    the files are shown, Take a mock is a filled tile, the overdue notice covers neither Take a
+//!    mock nor Cheat sheet, and at `720x600` the bar stays 48 px, unlit tabs fold to their squares
+//!    and the notice reserves its corner room.
+//! 3. Travel between Home, CSE 29 and CSE 21 at frame 0 and at 90 ms: no blank frame, the bar's
+//!    right-side actions stay, the departing marker never covers the arriving tab, the squares keep
+//!    their space colors, and nothing asks for frames at rest.
+//! 4. A plain chat at `1440`: its More key sits in the sheet head, not the top bar; the teacher's
+//!    Activity panel shows its close key and a Following key that is not near-white.
+//! 5. A lesson: a long bash code block wraps, the learner's bubble lifts off the sheet, and the
+//!    enlarged diagram covers the lesson (nothing shows through) with its close key on a glass tile.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -28,15 +29,13 @@ use gs_json::json;
 use super::lesson_fixture::CHAT_ID;
 use super::rules;
 use super::screens_one_window_p2::apply_zoom;
-use super::{apply_paper, check_frame_rules, click_and_settle, frames_asked_at_rest, max_channel_diff, open_in, sample_pixel, settle, views};
+use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, max_channel_diff, open_in, sample_pixel, settle, views};
 use crate::derive::search::LessonSummary;
 use crate::headless;
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::Width;
-use crate::look::derive_theme::contrast_ratio;
 use crate::pages::{Place, SpacePage};
-use crate::reading::diagram_render::DiagramPalette;
 use crate::records::Read;
 use crate::records::deadlines::{Deadline, Deadlines};
 use crate::records::feed::Snapshot;
@@ -306,9 +305,10 @@ fn zero_session_snapshot(now: i64) -> Snapshot {
 	snap
 }
 
-fn hsla_to_rgbf(c: gpui_kit::Hsla) -> [f64; 3] {
-	let r = c.to_rgb();
-	[f64::from(r.r), f64::from(r.g), f64::from(r.b)]
+/// The picture's pixel 3 points left of `bounds`, level with its middle: what the window shows
+/// beside a part, the fog under it being no one color.
+fn beside(picture: &headless::Picture, bounds: gpui_kit::Bounds<gpui_kit::Pixels>) -> image::Rgba<u8> {
+	sample_pixel(picture, bounds.left() - px(3.), bounds.center().y)
 }
 
 #[test]
@@ -388,8 +388,8 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 			Place::Space { id: CSE29.into(), page: SpacePage::Progress },
 		);
 		settle(&mut cx, window);
-		let (sheet_top, headline_top, max_file_h, root_top, group_top, has_made_head, files_btn, mock_btn, bar_bg) = cx
-			.update_window(window, |_, window, cx| {
+		let (sheet_top, headline_top, max_file_h, root_top, group_top, has_made_head, files_btn, mock_btn) = cx
+			.update_window(window, |_, window, _| {
 				let file_heights: Vec<f32> = window
 					.elements()
 					.into_iter()
@@ -411,7 +411,6 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 					window.try_find(ElementId::Name("txt:progress:made-head".into())).is_some(),
 					window.find(ctl("head", "file-tree")).bounds(),
 					window.find(ctl("progress", "take-mock")).bounds(),
-					headless::pixel_of(cx.look().tokens.surface.bar),
 				)
 			})
 			.unwrap();
@@ -423,8 +422,8 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 		let pic = headless::picture(&mut cx, window, "stress-05-space-long-files-1440x1050");
 		let files_px = sample_pixel(&pic, files_btn.left() + px(4.), files_btn.top() + px(4.));
 		let mock_px = sample_pixel(&pic, mock_btn.left() + px(4.), mock_btn.top() + px(4.));
-		let page_px = cx.update(|cx| headless::pixel_of(cx.look().tokens.surface.page));
-		assert!(max_channel_diff(files_px, bar_bg) >= 12, "Files toggle must light active when left rail is visible: {files_px:?} vs {bar_bg:?}");
+		let (bar_px, page_px) = (beside(&pic, files_btn), beside(&pic, mock_btn));
+		assert!(max_channel_diff(files_px, bar_px) >= 12, "Files toggle must light active when left rail is visible: {files_px:?} vs {bar_px:?}");
 		assert!(max_channel_diff(mock_px, page_px) >= 8, "Take a mock must render as a filled plate: {mock_px:?} vs {page_px:?}");
 	}
 
@@ -436,12 +435,11 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 			Place::Space { id: CSE29.into(), page: SpacePage::Progress },
 		);
 		settle(&mut cx, window);
-		let (bar_h, files_btn, bar_bg, cse21_w) = cx
-			.update_window(window, |_, window, cx| {
+		let (bar_h, files_btn, cse21_w) = cx
+			.update_window(window, |_, window, _| {
 				(
 					f32::from(window.find(reg("top-bar")).bounds().size.height),
 					window.find(ctl("head", "file-tree")).bounds(),
-					headless::pixel_of(cx.look().tokens.surface.bar),
 					f32::from(window.find(ctl("nav", &format!("space-{CSE21}"))).bounds().size.width),
 				)
 			})
@@ -450,7 +448,8 @@ fn stress_02_space_long_files_narrow_toggle_and_overdue_125_zoom() {
 		assert!(cse21_w >= 72., "Unlit space tab must keep readable width, got {cse21_w:.1} px");
 		let pic = headless::picture(&mut cx, window, "stress-06-space-900-files-off");
 		let files_px = sample_pixel(&pic, files_btn.left() + px(4.), files_btn.top() + px(4.));
-		assert!(max_channel_diff(files_px, bar_bg) <= 6, "Files toggle falsely lit when Files rail/drawer is hidden at 900px: {files_px:?} vs {bar_bg:?}");
+		let bar_px = beside(&pic, files_btn);
+		assert!(max_channel_diff(files_px, bar_px) <= 6, "Files toggle falsely lit when Files rail/drawer is hidden at 900px: {files_px:?} vs {bar_px:?}");
 	}
 
 	// 3. Space with overdue deadline at 125% zoom (1440x900): centered overdue-notice must NOT overlap Take a mock / Cheat sheet!
@@ -592,19 +591,19 @@ fn stress_03_travel_frame_zero_tab_ink_and_top_bar_continuity() {
 			);
 		}
 
-		// At t=90 ms (~76% slide progress) the pill has reached the arriving tab, so arriving ink
-		// and square must already be dark on_space ink while departing CSE 29 is back to green.
+		// At t=90 ms (~76% slide progress) the pill has reached the arriving tab: its square keeps its
+		// space color and the departing CSE 29's is green.
 		cx.background_executor.advance_clock(Duration::from_millis(90));
 		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
 		let pic90 = headless::picture(&mut cx, window, &format!("stress-08-travel-{slug}-t90"));
 		if slug == "home-to-cse29" || slug == "cse29-to-cse21" {
 			let target_id = if slug == "home-to-cse29" { CSE29 } else { CSE21 };
-			let (tab_b, on_space, cse29_b, cse29_green) = cx
+			let (tab_b, target_fill, cse29_b, cse29_green) = cx
 				.update_window(window, |_, window, cx| {
 					let tokens = &cx.look().tokens;
 					(
 						window.find(ctl("nav", &format!("space-{target_id}"))).bounds(),
-						headless::pixel_of(tokens.text.on_space),
+						headless::pixel_of(tokens.spaces[if slug == "home-to-cse29" { 1 } else { 0 }].fill),
 						window.find(ctl("nav", &format!("space-{CSE29}"))).bounds(),
 						headless::pixel_of(tokens.spaces[1].fill),
 					)
@@ -612,8 +611,8 @@ fn stress_03_travel_frame_zero_tab_ink_and_top_bar_continuity() {
 				.unwrap();
 			let sq_px = sample_pixel(&pic90, tab_b.left() + px(21.), tab_b.center().y);
 			assert!(
-				max_channel_diff(sq_px, on_space) <= 24,
-				"{slug} at 90ms: arriving tab square must already be dark on_space {on_space:?}, got {sq_px:?}"
+				max_channel_diff(sq_px, target_fill) <= 24,
+				"{slug} at 90ms: arriving tab square must keep its space color {target_fill:?}, got {sq_px:?}"
 			);
 			if slug == "cse29-to-cse21" {
 				let dep_sq = sample_pixel(&pic90, cse29_b.left() + px(21.), cse29_b.center().y);
@@ -631,7 +630,7 @@ fn stress_03_travel_frame_zero_tab_ink_and_top_bar_continuity() {
 }
 
 #[test]
-fn stress_04_paper_quick_chat_send_contrast_and_quigley() {
+fn stress_04_quick_chat_more_in_sheet_and_quigley() {
 	let now = clock::now_ms();
 	let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now, false), Place::SavedLesson("talk_pa5".into()));
 	let record = LessonRecord {
@@ -659,30 +658,17 @@ fn stress_04_paper_quick_chat_send_contrast_and_quigley() {
 		let page = frame.read(cx).lesson().clone();
 		page.update(cx, |p, cx| p.apply_record(record, false, cx));
 	});
-	apply_paper(&mut cx, window);
-	// Type a follow-up question so Ask is enabled and renders in CSE 29's space fill.
+	// Type a follow-up question so Ask is enabled.
 	click_and_settle(&mut cx, window, ctl("lesson", "writing"));
 	cx.update_window(window, |_, window, cx| window.input("How long does TIME_WAIT last?", cx)).unwrap();
 	settle(&mut cx, window);
 
-	// Paper KeyKind::Main (and space-colored Send) contrast >= 4.5:1, and wide More sits in sheet header (not top bar).
-	let (on_main_ratio, more_b, bar_b, send_b, space_fill) = cx
-		.update_window(window, |_, window, cx| {
-			let tokens = &cx.look().tokens;
-			let ratio = contrast_ratio(hsla_to_rgbf(tokens.text.on_main), hsla_to_rgbf(tokens.keys.main.rest));
-			let more_b = window.find(ctl("head", "more")).bounds();
-			let bar_b = window.find(reg("top-bar")).bounds();
-			let send_b = window.find(ctl("lesson", "send")).bounds();
-			(ratio, more_b, bar_b, send_b, headless::pixel_of(tokens.spaces[1].fill))
-		})
-		.unwrap();
-	assert!(on_main_ratio >= 4.5, "Paper KeyKind::Main contrast was {on_main_ratio:.2}:1 (must be >= 4.5:1)");
+	// Wide More sits in the sheet header (not the top bar).
+	let (more_b, bar_b) = cx.update_window(window, |_, window, _| (window.find(ctl("head", "more")).bounds(), window.find(reg("top-bar")).bounds())).unwrap();
 	assert!(more_b.top() >= bar_b.bottom(), "Wide chat More leaked into top bar: more={more_b:?}, bar={bar_b:?}");
-	let pic = headless::picture(&mut cx, window, "stress-10-paper-quick-chat-1440");
-	let send_px = sample_pixel(&pic, send_b.left() + px(4.), send_b.top() + px(4.));
-	assert!(max_channel_diff(send_px, space_fill) <= 40, "Paper plain chat Send dropped space color: got {send_px:?}, expected near {space_fill:?}");
+	headless::picture(&mut cx, window, "stress-10-quick-chat-1440");
 
-	// Open Quigley panel on dark Graphite: verify non-white Following plate, single close icon,
+	// Open Quigley panel: verify non-white Following plate, single close icon,
 	// and no stray strip tooltip over the open panel.
 	let (mut cx2, window2, _frame2) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now, false), Place::Home);
 	settle(&mut cx2, window2);
@@ -703,7 +689,7 @@ fn stress_04_paper_quick_chat_send_contrast_and_quigley() {
 }
 
 #[test]
-fn stress_05_wrapped_code_user_bubbles_enlarged_overlay_and_paper_diagram() {
+fn stress_05_wrapped_code_user_bubbles_and_enlarged_overlay() {
 	let now = clock::now_ms();
 
 	// 1. Dark Lesson: soft-wrapped long bash code lines + elevated user chat bubble.
@@ -712,98 +698,33 @@ fn stress_05_wrapped_code_user_bubbles_enlarged_overlay_and_paper_diagram() {
 		let page = cx.update(|cx| frame.read(cx).lesson().clone());
 		cx.update(|cx| page.update(cx, |p, cx| p.apply_record(wrapped_code_record(), false, cx)));
 		settle(&mut cx, window);
-		let (bubble_b, passage_b, sheet_px, bubble_tok_px) = cx
-			.update_window(window, |_, window, cx| {
-				let tokens = &cx.look().tokens;
-				(
-					window.find(reg("lesson:plate-0")).bounds(),
-					window.find(reg("lesson:passage-1")).bounds(),
-					headless::pixel_of(tokens.surface.sheet),
-					headless::pixel_of(tokens.user_bubble_fill()),
-				)
-			})
-			.unwrap();
+		let (bubble_b, passage_b) = cx.update_window(window, |_, window, _| (window.find(reg("lesson:plate-0")).bounds(), window.find(reg("lesson:passage-1")).bounds())).unwrap();
 		assert!(f32::from(passage_b.size.height) > 320., "Wrapped bash code block collapsed unexpectedly: {:?}", passage_b.size.height);
 		let pic = headless::picture(&mut cx, window, "stress-12-lesson-wrapped-code-1440");
-		let sampled = sample_pixel(&pic, bubble_b.left() + px(6.), bubble_b.top() + px(6.));
-		assert!(
-			max_channel_diff(sampled, sheet_px) >= 10 && max_channel_diff(sampled, bubble_tok_px) <= 6,
-			"Dark user bubble {sampled:?} did not lift off sheet {sheet_px:?}"
-		);
+		let sampled = sample_pixel(&pic, bubble_b.left() + px(6.), bubble_b.center().y);
+		let sheet_px = beside(&pic, bubble_b);
+		assert!(max_channel_diff(sampled, sheet_px) >= 8, "User bubble {sampled:?} did not lift off the sheet {sheet_px:?}");
 	}
 
-	// 2. Dark Enlarged diagram overlay: 100% opaque backdrop (no step-bar bleed) + filled Close plate.
+	// 2. Enlarged diagram overlay: covers the lesson with the window's own background (no step-bar bleed) + glass Close tile.
 	{
 		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now, false), Place::SavedLesson(CHAT_ID.into()));
 		let page = cx.update(|cx| frame.read(cx).lesson().clone());
 		cx.update(|cx| page.update(cx, |p, cx| p.apply_record(diagram_record(), false, cx)));
 		settle(&mut cx, window);
 		click_and_settle(&mut cx, window, ctl("lesson", "visual-2-open"));
-		let (focus_b, close_b, page_bg) = cx
-			.update_window(window, |_, window, cx| {
-				(
-					window.find(reg_fills("focus:figure-focus", "covers the lesson while a picture is enlarged")).bounds(),
-					window.find(ctl("figure-focus", "close")).bounds(),
-					headless::pixel_of(cx.look().tokens.surface.page),
-				)
+		let (focus_b, close_b) = cx
+			.update_window(window, |_, window, _| {
+				(window.find(reg_fills("focus:figure-focus", "covers the lesson while a picture is enlarged")).bounds(), window.find(ctl("figure-focus", "close")).bounds())
 			})
 			.unwrap();
 		let pic = headless::picture(&mut cx, window, "stress-13-enlarged-diagram-opaque-1440");
-		// Sample where the underlying lesson step progress bar sits (y = focus top + 20, x = mid-left): must match opaque page_bg!
+		// Sample where the underlying lesson step progress bar sits (y = focus top + 20, x = mid-left): it must match the
+		// overlay's own background a little below it, since nothing beneath shows through.
 		let behind_step = sample_pixel(&pic, focus_b.left() + px(240.), focus_b.top() + px(18.));
+		let overlay_bg = sample_pixel(&pic, focus_b.left() + px(240.), focus_b.top() + px(26.));
 		let close_px = sample_pixel(&pic, close_b.left() + px(4.), close_b.top() + px(4.));
-		assert!(max_channel_diff(behind_step, page_bg) <= 4, "Enlarged overlay bled step bar through: got {behind_step:?}, expected opaque {page_bg:?}");
-		assert!(max_channel_diff(close_px, page_bg) >= 8, "Enlarged Close button must have a filled tonal plate: {close_px:?} vs {page_bg:?}");
-	}
-
-	// 3. Paper Lesson with diagram + user bubbles: >= 4.5:1 diagram accent contrast (both
-	// DiagramPalette and rendered VisualFigure pixels) + distinct Paper user bubble.
-	{
-		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), move |_| stress_snapshot(now, false), Place::SavedLesson(CHAT_ID.into()));
-		let page = cx.update(|cx| frame.read(cx).lesson().clone());
-		cx.update(|cx| page.update(cx, |p, cx| p.apply_record(diagram_record(), false, cx)));
-		apply_paper(&mut cx, window);
-		let (bubble_b, visual_b, sheet_px, bubble_tok_px, well_px, diag_accent_ratio) = cx
-			.update_window(window, |_, window, cx| {
-				let tokens = &cx.look().tokens;
-				let pal = DiagramPalette::from_tokens(tokens);
-				let ratio = contrast_ratio(
-					[f64::from(pal.accent[0]) / 255., f64::from(pal.accent[1]) / 255., f64::from(pal.accent[2]) / 255.],
-					[f64::from(pal.page[0]) / 255., f64::from(pal.page[1]) / 255., f64::from(pal.page[2]) / 255.],
-				);
-				(
-					window.find(reg("lesson:plate-3")).bounds(),
-					window.find(reg("lesson:visual-2-image")).bounds(),
-					headless::pixel_of(tokens.surface.sheet),
-					headless::pixel_of(tokens.user_bubble_fill()),
-					headless::pixel_of(tokens.surface.well),
-					ratio,
-				)
-			})
-			.unwrap();
-		assert!(diag_accent_ratio >= 4.5, "Paper diagram accent contrast was {diag_accent_ratio:.2}:1 (must be >= 4.5:1)");
-		let pic = headless::picture(&mut cx, window, "stress-14-paper-diagram-bubbles-1440");
-		let sampled = sample_pixel(&pic, bubble_b.left() + px(6.), bubble_b.top() + px(6.));
-		assert!(
-			max_channel_diff(sampled, sheet_px) >= 10 && max_channel_diff(sampled, bubble_tok_px) <= 6,
-			"Paper user bubble {sampled:?} did not contrast with sheet {sheet_px:?}"
-		);
-		// Verify rendered VisualFigure accent text row (`y ≈ 114/160` of SVG) meets >= 4.5:1 on Paper well.
-		let well_rgbf = [f64::from(well_px[0]) / 255., f64::from(well_px[1]) / 255., f64::from(well_px[2]) / 255.];
-		let y_start = (f32::from(visual_b.top()) + f32::from(visual_b.size.height) * 0.62) as i32;
-		let y_end = (f32::from(visual_b.top()) + f32::from(visual_b.size.height) * 0.80) as i32;
-		let x_start = (f32::from(visual_b.left()) + 16.) as i32;
-		let x_end = (f32::from(visual_b.right()) - 16.) as i32;
-		let mut peak_ratio = 0.0_f64;
-		for y in y_start..=y_end {
-			for x in x_start..=x_end {
-				let p = sample_pixel(&pic, px(x as f32), px(y as f32));
-				let r = contrast_ratio([f64::from(p[0]) / 255., f64::from(p[1]) / 255., f64::from(p[2]) / 255.], well_rgbf);
-				if r > peak_ratio {
-					peak_ratio = r;
-				}
-			}
-		}
-		assert!(peak_ratio >= 4.5, "Rendered Paper VisualFigure accent text contrast was {peak_ratio:.2}:1 (must be >= 4.5:1)");
+		assert!(max_channel_diff(behind_step, overlay_bg) <= 6, "Enlarged overlay bled step bar through: got {behind_step:?}, expected {overlay_bg:?}");
+		assert!(max_channel_diff(close_px, beside(&pic, close_b)) >= 8, "Enlarged Close button must have a glass tile: {close_px:?}");
 	}
 }

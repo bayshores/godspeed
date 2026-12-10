@@ -45,7 +45,7 @@ pub(crate) fn foot_bar(model: &GraphModel, info: FootInfo<'_>, pad_x: gpui_kit::
 	let has_facts = info.fact_count > 0;
 	let whole_key = || {
 		let page = model.page.clone();
-		Key::new(ctl(PAGE, "whole-space"), KeyKind::Plain)
+		Key::new(ctl(PAGE, "whole-space"), KeyKind::Tile)
 			.h(tokens.size.bar_key)
 			.px(px(12.))
 			.child(Words::new("Whole space", Role::Key, tokens.text.one).named(PAGE, "whole-space-label"))
@@ -54,7 +54,7 @@ pub(crate) fn foot_bar(model: &GraphModel, info: FootInfo<'_>, pad_x: gpui_kit::
 
 	let all_facts_plate = || {
 		let open_page = model.page.clone();
-		Key::new(ctl(PAGE, "all-facts"), KeyKind::Plain)
+		Key::new(ctl(PAGE, "all-facts"), KeyKind::Tile)
 			.h(tokens.size.bar_key)
 			.px(px(12.))
 			.tip("View all facts")
@@ -86,7 +86,7 @@ pub(crate) fn foot_bar(model: &GraphModel, info: FootInfo<'_>, pad_x: gpui_kit::
 
 	if has_facts && model.matches.is_none() && model.has_custom_layout {
 		let reset_page = model.page.clone();
-		let reset_key = Key::new(ctl(PAGE, "reset-layout"), KeyKind::Plain)
+		let reset_key = Key::new(ctl(PAGE, "reset-layout"), KeyKind::Tile)
 			.h(tokens.size.bar_key)
 			.px(px(12.))
 			.child(Words::new("Reset layout", Role::Key, tokens.text.one).named(PAGE, "reset-layout-label"))

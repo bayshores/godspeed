@@ -5,7 +5,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::base::{Interpolate as _, Selectable as _};
+use gpui_kit::base::Selectable as _;
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -16,6 +16,7 @@ use super::choice_keys::how_sure;
 use super::choices::choices;
 use super::code_question;
 use super::turn::typed_answer;
+use crate::kit::glass;
 use crate::kit::keys::{Key, KeyKind};
 use crate::kit::menu::{self, MenuItem};
 use crate::kit::pixel;
@@ -26,14 +27,12 @@ use crate::kit::writing_row::OnPress;
 use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::look::compose::is_short;
-use crate::look::fonts::display_face;
 use crate::motion::{self, Travel};
 use crate::pages::lesson::{Asking, LessonPage};
 use crate::pages::lesson_state::{BoxView, BrightKey};
 use crate::reading::math_line;
 
 const CARD_PAD: f32 = 20.;
-const CARD_RADIUS: f32 = 10.;
 const CARD_KEY_H: f32 = 36.;
 const STUCK_POPUP: &str = "lesson-stuck";
 
@@ -69,7 +68,6 @@ pub(crate) fn check_card(
 		.id(reg("lesson:question"))
 		.flex_1()
 		.min_w_0()
-		.font_family(display_face(q_size))
 		.text_size(q_size)
 		.line_height(q_line)
 		.font_weight(FontWeight::LIGHT)
@@ -108,11 +106,11 @@ pub(crate) fn check_card(
 		}
 	}
 
-	let foot = (asking.sent.is_none() && asking.review_row.is_none()).then(|| check_foot(page, asking, view, space_color, inner_width, window, cx));
+	let foot = (asking.sent.is_none() && asking.review_row.is_none()).then(|| check_foot(page, asking, view, inner_width, window, cx));
 
-	let (moves, card_fill) = {
+	let (moves, card) = {
 		let look = cx.look();
-		(look.moves.lesson, look.tokens.in_sheet_card_fill())
+		(look.moves.lesson, look.tokens.glass.card)
 	};
 	let (shown, risen) = asking.opened.map_or((1., 1.), |opened| {
 		(opened.at(moves.turn, Duration::ZERO, Travel::Tone, window, cx), opened.at(moves.turn, Duration::ZERO, Travel::Place, window, cx))
@@ -123,8 +121,8 @@ pub(crate) fn check_card(
 		.w_full()
 		.p(px(CARD_PAD))
 		.gap(px(14.))
-		.rounded(px(CARD_RADIUS))
-		.bg(card_fill)
+		.relative()
+		.child(glass::backdrop(card))
 		.child(head)
 		.children(body)
 		.children(foot)
@@ -189,7 +187,6 @@ fn check_foot(
 	page: &Entity<LessonPage>,
 	asking: &Asking,
 	view: &BoxView,
-	space_color: Option<usize>,
 	inner_width: Pixels,
 	window: &mut Window,
 	cx: &mut App,
@@ -206,7 +203,7 @@ fn check_foot(
 	let tokens = &cx.look().tokens;
 	let skip_el = (!is_review).then(|| {
 		let skip_page = page.clone();
-		let key = Key::new(ctl("lesson", "skip"), KeyKind::OnRaised)
+		let key = Key::new(ctl("lesson", "skip"), KeyKind::Tile)
 			.h(px(CARD_KEY_H))
 			.px(px(14.))
 			.disabled(locked)
@@ -219,7 +216,6 @@ fn check_foot(
 		SharedString::from("Answer"),
 		view.bright == BrightKey::Answer,
 		!view.answer_ready || locked,
-		space_color,
 		Rc::new(move |_, cx| submit_page.update(cx, |page, cx| page.submit_answer(cx))),
 		window,
 		cx,
@@ -239,7 +235,7 @@ fn check_foot(
 fn stuck_menu_key(page: &Entity<LessonPage>, locked: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let open = !locked && popup::is_shown(STUCK_POPUP, cx);
-	let trigger = Key::new(ctl("lesson", "hint"), KeyKind::OnRaised)
+	let trigger = Key::new(ctl("lesson", "hint"), KeyKind::Tile)
 		.h(px(CARD_KEY_H))
 		.px(px(12.))
 		.gap(px(6.))
@@ -293,15 +289,13 @@ fn stuck_menu_key(page: &Entity<LessonPage>, locked: bool, window: &mut Window, 
 }
 
 /// Primary card action key (`Answer` on check cards, `Continue` on checkpoint cards) that smoothly
-/// cross-fades in `110 ms` between bright `KeyKind::Main` and quiet `KeyKind::OnRaised` so only
+/// cross-fades in `110 ms` between bright `KeyKind::Tile` and quiet `KeyKind::Tile` so only
 /// the active `BrightKey` stays bright across the workspace.
-#[expect(clippy::too_many_arguments, reason = "shared card bright-key helper")]
 pub(super) fn card_bright_key(
 	thing: &'static str,
 	words: SharedString,
 	bright: bool,
 	disabled: bool,
-	space_color: Option<usize>,
 	on_press: OnPress,
 	window: &mut Window,
 	cx: &mut App,
@@ -313,29 +307,18 @@ pub(super) fn card_bright_key(
 	});
 	let tokens = &cx.look().tokens;
 	let tile = lit > 0.;
-	let (target_ink, custom_fill) = match space_color {
-		Some(idx) => (tokens.text.on_space, Some(tokens.spaces[idx % tokens.spaces.len()].fill)),
-		None => (tokens.text.on_main, None),
-	};
-	let ink = tokens.text.one.interpolate(&target_ink, lit);
 	let role = if lit >= 0.5 { Role::MainKey } else { Role::Key };
-	let mut key = Key::new(id, if tile { KeyKind::Main } else { KeyKind::OnRaised });
-	if tile
-		&& let Some(fill) = custom_fill
-	{
-		key = key.fill(fill);
-	}
-	let key = key
+	let key = Key::new(id, KeyKind::Tile)
+		.selected(tile)
 		.h(px(CARD_KEY_H))
 		.px(px(14.))
 		.fill_share(if tile { lit } else { 1. })
 		.disabled(disabled)
-		.child(Words::new(words, role, ink).named("lesson", thing));
+		.child(Words::new(words, role, tokens.text.one).named("lesson", thing));
 	let key = if disabled { key } else { key.on_click(move |_, window, cx| on_press(window, cx)) };
-	let plate = tokens.keys.on_raised;
 	let fading = 1. - lit;
 	let under = (tile && lit < 1.).then(|| {
-		div().absolute().top_0().left_0().right_0().bottom_0().child(pixel::key_backdrop(plate.face.rest.opacity(fading), tokens.radius.key))
+		div().absolute().top_0().left_0().right_0().bottom_0().child(pixel::key_backdrop(tokens.glass.tile.fill.opacity(fading), tokens.radius.key))
 	});
 	div().id(if tile { "card-tile" } else { "card-plate" }).relative().flex_none().children(under).child(key).into_any_element()
 }

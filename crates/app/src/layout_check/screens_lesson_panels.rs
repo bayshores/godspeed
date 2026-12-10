@@ -132,7 +132,8 @@ fn pick_no_space_from_the_keys(cx: &mut HeadlessAppContext, window: AnyWindowHan
 	let shot = headless::picture(cx, window, "lesson-move-lesson-1500");
 	let card = *shot.image.get_pixel(((f32::from(row.right()) - 8.) * shot.scale) as u32, ((f32::from(row.bottom()) + 7.) * shot.scale) as u32);
 	let blank = Bounds::from_corners(point(row.right() - px(120.), row.top() + px(2.)), point(row.right() - px(4.), row.bottom() - px(2.)));
-	assert_eq!(headless::differing(&shot, blank, card, 3), 0, "the row with the keys wears a fill");
+	// The dialog's glass shades a little from its top to its foot, so a fill is a lift past that.
+	assert_eq!(headless::differing(&shot, blank, card, 12), 0, "the row with the keys wears a fill");
 }
 
 fn check_dialog_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle, region: &str) {
@@ -526,7 +527,7 @@ fn collapsed_answered_matrix_and_svg_right_edge_render_unclipped() {
 
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::SavedLesson(CHAT_ID.into()));
 	let page = load_arrival(&mut cx, &frame);
-	let svg_clip = r##"<svg width="360" height="140" viewBox="0 0 360 140" xmlns="http://www.w3.org/2000/svg"><line x1="20" y1="70" x2="260" y2="70" stroke="var(--ink)" stroke-width="2"/><text x="245" y="75" font-size="16" fill="var(--ink)">E₃ = span{(-1, 1)}</text></svg>"##;
+	let svg_clip = r##"<svg width="360" height="140" viewBox="0 0 360 140" xmlns="http://www.w3.org/2000/svg"><line x1="20" y1="70" x2="260" y2="70" stroke="var(--ink)" stroke-width="2"/><text x="245" y="75" font-size="16" fill="var(--ink)">E₃ = span{(-1, 1), (2, 0)}</text></svg>"##;
 	cx.update(|cx| {
 		page.update(cx, |page, cx| {
 			page.set_fixture_waits(Waits::Nothing(None), cx);

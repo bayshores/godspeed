@@ -50,6 +50,7 @@ impl GeneralSettingsRecord {
 /// Stored Settings -> Appearance delta fields.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct AppearanceSettingsRecord {
+	/// Drawn by nothing yet; read and sent back so a save of the other fields keeps it in the file.
 	pub(crate) background: Option<String>,
 	pub(crate) font_family: Option<String>,
 	pub(crate) app_icon: Option<String>,
@@ -57,7 +58,7 @@ pub(crate) struct AppearanceSettingsRecord {
 
 impl AppearanceSettingsRecord {
 	pub(crate) fn to_spec(&self, text_size: f32) -> AppearanceSpec {
-		AppearanceSpec { background: self.background.clone(), font_family: self.font_family.clone(), text_size }
+		AppearanceSpec { font_family: self.font_family.clone(), text_size }
 	}
 
 	pub(crate) fn to_put_json(&self) -> Json {

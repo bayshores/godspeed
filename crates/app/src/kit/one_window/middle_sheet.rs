@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::base::Interpolate as _;
+use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Hsla, ScrollHandle, SharedString, TestSupportExt as _, Window, div, px};
@@ -26,7 +26,6 @@ use crate::kit::{ctl, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::glide::glide;
 use crate::motion::moment::Moment;
-use crate::motion::{self, Travel};
 use crate::pages::Place;
 use crate::pages::ask::AskModel;
 use crate::records::space_study::Outcome;
@@ -63,13 +62,12 @@ pub(crate) struct MiddleSheetSpec<'a> {
 /// the 110ms leave / 160ms arrive inline swap while the sheet itself stays still).
 pub(crate) fn middle_sheet_frame(
 	page: &'static str,
-	space_color: Option<usize>,
 	fill_height: bool,
 	contents: AnyElement,
 	opacity: f32,
 	cx: &App,
 ) -> AnyElement {
-	let base = sheet(space_color, cx)
+	let base = sheet(cx)
 		.id(reg(&format!("{page}:sheet")))
 		.w_full()
 		.flex()
@@ -105,14 +103,14 @@ pub(crate) fn middle_sheet_default_contents(spec: MiddleSheetSpec<'_>, window: &
 	let hero_row = (spec.continue_hero.is_some() || show_quick_btn).then(|| {
 		let left = spec
 			.continue_hero
-			.map(|hero| continue_hero_group(spec.page, hero, hero_quiet, spec.frame, spot, window, cx));
+			.map(|hero| continue_hero_group(spec.page, hero, hero_quiet, spec.frame, spot, cx));
 		let tokens = &cx.look().tokens;
 		let right = if show_quick_btn
 			&& let Some(on_qc) = &spec.on_quick_check
 		{
 			let on_qc = on_qc.clone();
 			let due_text = format!("{} due", spec.due_reviews);
-			let btn = Key::new(ctl(spec.page, "quick-check"), KeyKind::OnRaised)
+			let btn = Key::new(ctl(spec.page, "quick-check"), KeyKind::Tile)
 				.h(px(48.))
 				.px(px(16.))
 				.gap(px(10.))
@@ -216,44 +214,20 @@ pub(crate) fn one_window_composer(
 }
 
 /// Primary `Continue` / `Study` key shared by Space (`48 px` hero) and Home (`small` resume strip).
-/// Quiets smoothly in `110 ms` from bright space (or neutral main) fill to `KeyKind::OnRaised` while
-/// `quiet` is true so `Send` or inline `Quick check` remains the sole bright key.
-pub(crate) fn continue_action_key(
-	(page, thing, label): (&'static str, &'static str, &'static str),
-	space_color: Option<usize>,
-	quiet: bool,
-	compact: bool,
-	window: &mut Window,
-	cx: &mut App,
-) -> Key {
-	let mv = cx.look().moves.hover.enter;
-	let quiet_t = window.with_element_namespace(ctl(page, thing), |window| {
-		motion::to("quiet", if quiet { 1. } else { 0. }, mv, Travel::Tone, window, cx)
-	});
+/// It is the lit tile while it is the page's one bright key, and a plain tile once `quiet` is true,
+/// so `Send` or inline `Quick check` remains the sole bright key.
+pub(crate) fn continue_action_key((page, thing, label): (&'static str, &'static str, &'static str), quiet: bool, compact: bool, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	let size_key = |key: Key| if compact { key.small().px(px(12.)) } else { key.h(px(48.)).px(px(28.)) };
-	if quiet && quiet_t >= 0.99 {
-		let role = if compact { Role::Key } else { Role::Section };
-		return size_key(Key::new(ctl(page, thing), KeyKind::OnRaised))
-			.aria_label(label)
-			.child(Words::new(label, role, tokens.text.one).named(page, thing));
-	}
-	let (bright_fill, bright_ink) = match space_color {
-		Some(idx) => (tokens.spaces[idx % tokens.spaces.len()].fill, tokens.text.on_space),
-		None => (tokens.keys.main.rest, tokens.text.on_main),
+	let role = match (compact, quiet) {
+		(true, true) => Role::Key,
+		(true, false) => Role::MainKey,
+		(false, _) => Role::Section,
 	};
-	let quiet_fill = tokens.surface.sheet.blend(tokens.keys.on_raised.face.rest);
-	let fill = bright_fill.interpolate(&quiet_fill, quiet_t);
-	let ink = bright_ink.interpolate(&tokens.text.one, quiet_t);
-	let role = if compact {
-		if quiet_t < 0.5 { Role::MainKey } else { Role::Key }
-	} else {
-		Role::Section
-	};
-	let words = Words::new(label, role, ink).named(page, thing);
-	let words = if compact { words } else { words.medium() };
-	size_key(Key::new(ctl(page, thing), KeyKind::Main))
-		.fill(fill)
+	let words = Words::new(label, role, tokens.text.one).named(page, thing);
+	let words = if compact || quiet { words } else { words.medium() };
+	size_key(Key::new(ctl(page, thing), KeyKind::Tile))
+		.selected(!quiet)
 		.aria_label(label)
 		.child(words)
 }
@@ -264,12 +238,11 @@ fn continue_hero_group(
 	quiet: bool,
 	frame: &Entity<Frame>,
 	spot: Hsla,
-	window: &mut Window,
 	cx: &mut App,
 ) -> AnyElement {
 	let f = frame.clone();
 	let target = hero.target.clone();
-	let btn = continue_action_key((page, "continue", hero.button_label), Some(hero.space_color), quiet, false, window, cx).on_click(move |_, _, cx| {
+	let btn = continue_action_key((page, "continue", hero.button_label), quiet, false, cx).on_click(move |_, _, cx| {
 		run_continue_target(&f, &target, cx);
 	});
 	let tokens = &cx.look().tokens;
@@ -337,7 +310,7 @@ pub(crate) fn earlier_section(spec: EarlierSectionSpec<'_>, window: &mut Window,
 	}
 	let tokens = &cx.look().tokens;
 	let show_toggle = spec.total_sessions > spec.rows.len() || spec.expanded;
-	let toggle_btn = show_toggle.then(|| all_chats_key(SPACE_LISTS, (spec.total_sessions, spec.expanded), KeyKind::OnRaised, spec.on_toggle.clone(), cx));
+	let toggle_btn = show_toggle.then(|| all_chats_key(SPACE_LISTS, (spec.total_sessions, spec.expanded), KeyKind::Tile, spec.on_toggle.clone(), cx));
 
 	let head = h_flex()
 		.w_full()
@@ -432,8 +405,7 @@ fn earlier_row(
 			.into_any_element(),
 	};
 
-	Key::new(ctl(page, &format!("session-{}", row.id)), KeyKind::Flat)
-		.row_accent(row_spot)
+	Key::new(ctl(page, &format!("session-{}", row.id)), KeyKind::Row)
 		.cut_tip(row.title.clone(), format!("{page}:er-{}", row.id), TipPlace::AboveWithin)
 		.w_full()
 		.min_w_0()
@@ -466,7 +438,7 @@ pub(crate) fn step_squares(done: u32, total: u32, cx: &App) -> AnyElement {
 		.gap(px(3.))
 		.children((0..count).map(|i| {
 			let fill = if i < done { tokens.text.one } else { tokens.surface.border };
-			div().size(px(8.)).flex_none().rounded(px(2.)).bg(fill)
+			div().size(px(8.)).flex_none().rounded(tokens.radius.square).bg(fill)
 		}))
 		.into_any_element()
 }
@@ -486,7 +458,7 @@ fn answer_squares(answers: &[Outcome], cx: &App) -> AnyElement {
 				Outcome::Wrong => tokens.status.wrong,
 				Outcome::DontKnow => tokens.surface.border,
 			};
-			div().size(px(8.)).flex_none().rounded(px(2.)).bg(fill)
+			div().size(px(8.)).flex_none().rounded(tokens.radius.square).bg(fill)
 		}))
 		.into_any_element()
 }

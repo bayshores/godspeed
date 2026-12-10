@@ -9,6 +9,7 @@ use gs_json::Json;
 
 use crate::kit::deadlines::model::month_day;
 use crate::kit::dialog::{self, Card, Open};
+use crate::kit::keys;
 use crate::kit::reg;
 use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
@@ -106,13 +107,13 @@ pub(crate) fn whats_new_overlay(
 		.gap(px(18.))
 		.children(sections)
 		.test_support();
-	let got_it = dialog::main_key(DIALOG_NAME, "done", "Got it", cx).on_click(move |_, window, cx| foot_close(window, cx));
+	let got_it = keys::main(DIALOG_NAME, "done", "Got it", cx).on_click(move |_, window, cx| foot_close(window, cx));
 	let foot = h_flex().w_full().justify_end().pt(px(8.)).child(got_it);
 	let body = v_flex().w_full().gap(px(14.)).child(body_scroll).child(foot).into_any_element();
 	let open = slot.as_mut()?.open.take()?;
 	let rendered = dialog::draw(
 		&open,
-		Card { name: DIALOG_NAME, title, width, body },
+		Card { name: DIALOG_NAME, title, width, body, has_cancel: false },
 		move |window, cx| close_cb(window, cx),
 		window,
 		cx,

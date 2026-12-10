@@ -3,7 +3,6 @@
 //! rule addition.
 
 use gpui_kit::base::Selectable as _;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div, px};
@@ -78,7 +77,7 @@ pub(crate) fn draw_space_rules(page: &Entity<SettingsTeachingPage>, view: &Teach
 
 	let tokens = &cx.look().tokens;
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "space-rules-error").wraps());
-	sheet(None, cx)
+	sheet(cx)
 		.id(reg("settings-teaching:space-rules"))
 		.flex()
 		.flex_col()
@@ -111,29 +110,27 @@ fn draw_space_filter_row(page: &Entity<SettingsTeachingPage>, spaces: &[SpaceRul
 		return None;
 	}
 	let tokens = &cx.look().tokens;
-	let active_ink = tokens.on_highlight();
+	let active_ink = tokens.text.max;
 	let all_active = filter.is_none_or(|id| !spaces.iter().any(|s| s.space_id == id));
 	let all_page = page.clone();
-	let all_chip = Key::new(ctl(PAGE, "space-filter-all"), KeyKind::Flat)
+	let all_chip = Key::new(ctl(PAGE, "space-filter-all"), KeyKind::Row)
 		.selected(all_active)
 		.h(tokens.size.small_key)
 		.px(px(10.))
 		.child(Words::new("All spaces", Role::Key, if all_active { active_ink } else { tokens.text.two }).named(PAGE, "space-filter-all"))
 		.on_click(move |_, _, cx| all_page.update(cx, |p, cx| p.select_space_filter(None, cx)));
-	let all_chip = if all_active { all_chip.fill(tokens.surface.highlight) } else { all_chip };
 	let space_chips = spaces.iter().map(|space| {
 		let active = filter == Some(space.space_id.as_str());
 		let sp_page = page.clone();
 		let sp_id = space.space_id.clone();
-		let chip = Key::new(ctl(PAGE, &format!("space-filter-{}", space.space_id)), KeyKind::Flat)
+		Key::new(ctl(PAGE, &format!("space-filter-{}", space.space_id)), KeyKind::Row)
 			.selected(active)
 			.h(tokens.size.small_key)
 			.px(px(10.))
 			.gap(px(6.))
 			.child(square(space.color_index, cx).size(px(8.)))
 			.child(Words::new(space.name.clone(), Role::Key, if active { active_ink } else { tokens.text.two }).named(PAGE, &format!("space-filter-lbl-{}", space.space_id)))
-			.on_click(move |_, _, cx| sp_page.update(cx, |p, cx| p.select_space_filter(Some(sp_id.clone()), cx)));
-		if active { chip.fill(tokens.surface.highlight) } else { chip }
+			.on_click(move |_, _, cx| sp_page.update(cx, |p, cx| p.select_space_filter(Some(sp_id.clone()), cx)))
 	});
 	Some(h_flex().w_full().flex_wrap().items_center().gap(px(6.)).child(all_chip).children(space_chips).into_any_element())
 }
@@ -165,12 +162,12 @@ fn draw_space_group(page: &Entity<SettingsTeachingPage>, space: &SpaceRulesRecor
 						.id(ctl(PAGE, &format!("space-rule-saved-tip-{}-{i}", space.space_id)))
 						.flex_none()
 						.child(words)
-						.tooltip(move |window, cx| Tooltip::new(day.clone()).build(window, cx))
+						.tooltip(move |window, cx| crate::kit::words::tip(day.clone(), window, cx))
 				});
 				let rm_page = page.clone();
 				let sp_id = space.space_id.clone();
 				let rule_rm = rule.clone();
-				let rm_btn = Key::new(ctl(PAGE, &format!("space-rule-rm-{}-{i}", space.space_id)), KeyKind::Flat)
+				let rm_btn = Key::new(ctl(PAGE, &format!("space-rule-rm-{}-{i}", space.space_id)), KeyKind::Row)
 					.size(px(24.))
 					.justify_center()
 					.tip("Remove rule")

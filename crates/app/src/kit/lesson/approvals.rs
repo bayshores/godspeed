@@ -14,6 +14,7 @@ use gpui_kit::{AnyElement, App, Entity, Hsla, SharedString, TestSupportExt as _,
 use gs_core::spaces::work_weight::WeightTier;
 
 use crate::kit::field::field;
+use crate::kit::glass;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::sheet::inset;
 use crate::kit::words::{Role, Words};
@@ -151,8 +152,8 @@ fn permission_body(
 				.w_full()
 				.px(px(12.))
 				.py(px(8.))
-				.rounded(tokens.radius.block)
-				.bg(tokens.surface.page)
+				.relative()
+				.child(glass::backdrop(tokens.glass.card))
 				.child(Words::new(subject.text.clone(), role, tokens.text.one).named(page_name, &format!("allow-subject{suffix}")).wraps())
 				.into_any_element(),
 		);
@@ -250,7 +251,7 @@ fn weight_chip(page_name: &'static str, tier: WeightTier, suffix: &str, cx: &App
 	let (fill, ink): (Hsla, Hsla) = match tier {
 		WeightTier::Heavy => (tokens.status.wrong_wash, tokens.status.wrong),
 		WeightTier::Medium => (tokens.surface.selected, tokens.text.one),
-		WeightTier::Light => (tokens.surface.page, tokens.text.two),
+		WeightTier::Light => (tokens.surface.track, tokens.text.two),
 	};
 	div()
 		.px(px(8.))
@@ -271,11 +272,8 @@ fn plan_item_row(
 	cx: &App,
 ) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let (box_fill, box_mark) = if checked {
-		(tokens.text.one, Some(Icon::new(IconName::Check).size(px(12.)).text_color(tokens.surface.page)))
-	} else {
-		(tokens.surface.track, None)
-	};
+	// The mark carries the state, never the fill: a check when on, an empty box when off.
+	let box_mark = checked.then(|| Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.one));
 	let checkbox = div()
 		.size(px(18.))
 		.mt(px(2.))
@@ -284,7 +282,7 @@ fn plan_item_row(
 		.items_center()
 		.justify_center()
 		.rounded(tokens.radius.block)
-		.bg(box_fill)
+		.bg(tokens.surface.track)
 		.children(box_mark);
 	let label_color = if checked { tokens.text.one } else { tokens.text.two };
 	let detail = step.detail.as_ref().map(|d| Words::new(d.clone(), Role::Ui, tokens.text.two).named(page_name, &format!("plan-detail-{}{suffix}", step.id)).wraps());
@@ -295,7 +293,7 @@ fn plan_item_row(
 		.child(Words::new(step.label.clone(), Role::Body, label_color).named(page_name, &format!("plan-label-{}{suffix}", step.id)).wraps())
 		.children(detail);
 	let (aid, sid) = (approval_id.clone(), step.id.clone());
-	Key::new(ctl(page_name, &format!("plan-item-{}{suffix}", step.id)), KeyKind::Flat)
+	Key::new(ctl(page_name, &format!("plan-item-{}{suffix}", step.id)), KeyKind::Row)
 		.w_full()
 		.px(px(8.))
 		.py(px(6.))

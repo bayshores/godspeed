@@ -1,10 +1,8 @@
-//! The dialog shell (`.lh-sheet-wrap` + `.lh-hang` + `.lh-popup`): hangs flush down from the
-//! middle of the top bar on every screen with a top bar (leaving the top bar undimmed, dimming
-//! only below `--lh-bar-h` at flat 0.4 opacity), with 220 ms top-down clip reveal (110 ms exit),
-//! staggered title & body, and an `× Close` quiet key.
-//! Falls back to a centered rounded dialog on Onboarding where no top bar is shown.
-//! Stays bar-dark (`tokens.bar.*`) on every theme including Paper light.
-
+//! The dialog shell: hangs down from the middle of the top bar on every screen with a top bar, or
+//! sits centered on Onboarding where there is none. It draws the window's own background inside
+//! itself under the panel's glass, and the page below the top bar recedes to 35% while it is open.
+//! The title and body come in staggered over 220 ms and leave in 110 ms; the × key in the head closes
+//! it, or the body's Cancel key where it has one.
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -15,7 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, FocusHandle, Global, Hsla, MouseButton, Pixels, SharedString, Task, TestSupportExt as _, Window, anchored, deferred, div, point, px};
 
 use super::keys::{Key, KeyKind};
-use super::pixel::{self, SHEET_STEP};
+use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
 use super::{ctl, reg, title_strip};
@@ -148,9 +146,12 @@ pub(crate) struct Card {
 	pub(crate) title: SharedString,
 	pub(crate) width: Pixels,
 	pub(crate) body: AnyElement,
+	/// The body has its own Cancel key, so the head shows no ×; Cancel, Esc and a press outside close it.
+	/// A way back with another name counts as Cancel, as Restart godspeed's Later does.
+	pub(crate) has_cancel: bool,
 }
 
-/// Bar-dark quiet key for use inside dialogs and pop-up cards (high contrast on Graphite & Paper).
+/// A rimless tile key in the bar's ink, for dialogs and pop-up cards.
 pub(crate) fn quiet_key(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	quiet_key_in(page, thing, words, cx.look().tokens.bar.ink, cx)
 }
@@ -158,27 +159,6 @@ pub(crate) fn quiet_key(page: &str, thing: &str, words: impl Into<SharedString>,
 fn quiet_key_in(page: &str, thing: &str, words: impl Into<SharedString>, ink: Hsla, cx: &App) -> Key {
 	let words: SharedString = words.into();
 	Key::new(ctl(page, thing), KeyKind::Bar).aria_label(words.clone()).h(cx.look().tokens.size.key).px(px(12.)).child(Words::new(words, Role::Key, ink).named(page, thing))
-}
-
-/// The plate key inside dialogs and pop-up cards, in the bar's ink.
-pub(crate) fn plain_key(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
-	let tokens = &cx.look().tokens;
-	let words: SharedString = words.into();
-	Key::new(ctl(page, thing), KeyKind::OnPopup).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::Key, tokens.bar.ink).named(page, thing))
-}
-
-/// The one main tile key in a non-space-scoped dialog or pop-up card (neutral elevated plate, never white).
-pub(crate) fn main_key(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
-	let tokens = &cx.look().tokens;
-	let words: SharedString = words.into();
-	Key::new(ctl(page, thing), KeyKind::MainOnPopup).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.bar.ink).named(page, thing))
-}
-
-/// A red confirmation tile key in a dialog or pop-up card.
-pub(crate) fn danger_key(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
-	let tokens = &cx.look().tokens;
-	let words: SharedString = words.into();
-	Key::new(ctl(page, thing), KeyKind::DangerOnPopup).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.bar.fill).named(page, thing))
 }
 
 /// Bar-dark icon key for use inside dialogs and pop-up cards.
@@ -222,8 +202,8 @@ pub(crate) fn foot_question(q: FootQuestion, keep: impl Fn(&mut Window, &mut App
 	let risen = asked.at(rise.enter, Duration::ZERO, Travel::Place, window, cx);
 	let bar = cx.look().tokens.bar;
 	let (keep_thing, go_thing) = (format!("{}-keep", q.ask), format!("{}-go", q.ask));
-	let mut keep_key = plain_key(q.page, &keep_thing, q.keep, cx).disabled(q.busy);
-	let go_key = if q.quiet { quiet_key_in(q.page, &go_thing, q.go, bar.wrong, cx) } else { danger_key(q.page, &go_thing, q.go, cx) };
+	let mut keep_key = super::keys::plain(q.page, &keep_thing, q.keep, cx).disabled(q.busy);
+	let go_key = if q.quiet { quiet_key_in(q.page, &go_thing, q.go, bar.wrong, cx) } else { super::keys::danger(q.page, &go_thing, q.go, cx) };
 	let mut go_key = go_key.disabled(q.busy);
 	if !q.busy {
 		keep_key = keep_key.on_click(move |_, window, cx| keep(window, cx));
@@ -276,11 +256,11 @@ pub(crate) fn ask_first(
 	let card_width = width(tokens.dialog.width, window, cx);
 	let cancel = Rc::new(cancel);
 	let on_cancel = cancel.clone();
-	let mut cancel_key = plain_key(ask.name, "cancel", CANCEL, cx).disabled(ask.busy);
+	let mut cancel_key = super::keys::plain(ask.name, "cancel", CANCEL, cx).disabled(ask.busy);
 	if !ask.busy {
 		cancel_key = cancel_key.on_click(move |_, window, cx| on_cancel(window, cx));
 	}
-	let mut action_key = if ask.danger { danger_key(ask.name, "confirm", ask.action, cx) } else { main_key(ask.name, "confirm", ask.action, cx) }.pending(ask.busy);
+	let mut action_key = if ask.danger { super::keys::danger(ask.name, "confirm", ask.action, cx) } else { super::keys::main(ask.name, "confirm", ask.action, cx) }.pending(ask.busy);
 	if !ask.busy {
 		action_key = action_key.on_click(move |_, window, cx| confirm(window, cx));
 	}
@@ -293,7 +273,7 @@ pub(crate) fn ask_first(
 		.children(error)
 		.child(foot)
 		.into_any_element();
-	let card = Card { name: ask.name, title: ask.title, width: card_width, body };
+	let card = Card { name: ask.name, title: ask.title, width: card_width, body, has_cancel: true };
 	draw_with(open, card, !ask.busy, move |window, cx| cancel(window, cx), window, cx)
 }
 
@@ -364,22 +344,16 @@ pub(crate) fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(
 	let hang = has_top_bar(cx);
 	let room = window.viewport_size();
 	let bar_h = bar_height(window, cx);
-	let (look_fill, look_rim, look_padding, look_margin, bar_ink, bar_muted, dim_base, small_key) = {
+	let (look_fill, look_padding, look_margin, bar_ink) = {
 		let tokens = &cx.look().tokens;
-		(tokens.dialog.fill, tokens.dialog.rim, tokens.dialog.padding, tokens.dialog.margin, tokens.bar.ink, tokens.bar.muted, tokens.surface.dim, tokens.size.small_key)
+		(tokens.dialog.fill, tokens.dialog.padding, tokens.dialog.margin, tokens.bar.ink)
 	};
 	let close = Rc::new(close);
 	let on_key = close.clone();
-	let mut close_key = Key::new(ctl(card.name, "close"), KeyKind::Bar)
-		.h(small_key)
-		.px(px(10.))
-		.gap(px(6.))
-		.disabled(!closable)
-		.child(PixelIcon::new(PixelGlyph::Close).color(bar_muted))
-		.child(Words::new("Close", Role::Key, bar_ink));
-	if closable {
-		close_key = close_key.on_click(move |_, window, cx| on_key(window, cx));
-	}
+	let close_key = (!card.has_cancel).then(|| {
+		let key = super::keys::close(card.name, "close", cx).disabled(!closable);
+		if closable { key.on_click(move |_, window, cx| on_key(window, cx)) } else { key }
+	});
 	let (title_op, title_dy) = stagger_child(open, 0, window, cx);
 	let (body_op, body_dy) = stagger_child(open, 1, window, cx);
 	let label = card.title.clone();
@@ -390,11 +364,9 @@ pub(crate) fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(
 		.w_full()
 		.items_start()
 		.gap(px(8.))
-		.child(div().flex_1().min_w_0().child(Words::new(card.title, Role::Display, bar_ink).named(card.name, "title")))
-		.child(close_key);
+		.child(div().flex_1().min_w_0().child(Words::new(card.title, Role::Display, bar_ink).named(card.name, "title").wraps()))
+		.children(close_key);
 	let inner_body = div().relative().top(body_dy).opacity(body_op).w_full().child(card.body);
-	let corners = if hang { [0., 0., SHEET_STEP, SHEET_STEP] } else { [SHEET_STEP; 4] };
-	let rim = (!hang && look_rim != look_fill).then_some(look_rim);
 	let max_h = if hang { (room.height - bar_h - look_margin).max(px(160.)) } else { (room.height - look_margin * 2.).max(px(160.)) };
 	let full_h = window.use_keyed_state(ElementId::Name(format!("dialog-h:{}", card.name).into()), cx, |_, _| Rc::new(Cell::new(None::<Pixels>))).read(cx).clone();
 	let measured = full_h.get();
@@ -407,7 +379,7 @@ pub(crate) fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(
 		.p(look_padding)
 		.gap(px(16.))
 		.when(!hang, |el| el.top(rise * (1. - reveal)).opacity(shown))
-		.child(pixel::stepped_popup_backdrop(look_fill, rim, corners))
+		.child(pixel::popup_backdrop(look_fill, cx))
 		.child(title)
 		.child(inner_body)
 		.on_prepaint(move |bounds, window, _| {
@@ -422,7 +394,7 @@ pub(crate) fn draw_with(open: &Open, card: Card, closable: bool, close: impl Fn(
 		card_box.id(reg(&format!("dialog:{}", card.name))).test_support().into_any_element()
 	};
 	let popup_el = wrap_dialog_popup(card.name, card_el, (hang, card.width), (hang_reveal, hang_opacity, measured));
-	let dim_surface = div().absolute().top(bar_h).left_0().right_0().bottom_0().bg(dim_base.opacity(dimmed));
+	let dim_surface = div().absolute().top(bar_h).left_0().right_0().bottom_0().child(super::backdrop::veil(super::backdrop::RECEDE * dimmed));
 	if open.closing() {
 		return closing_host(room, hang, bar_h, dim_surface, popup_el);
 	}

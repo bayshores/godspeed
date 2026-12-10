@@ -233,9 +233,9 @@ fn events(state: &Entity<FitView>) -> ThroughEvents {
 fn zoom_bar(spec: &FitPicture, state: &Entity<FitView>, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let (kind, ink, hint_ink) = if spec.on_popup {
-		(KeyKind::OnPopup, tokens.bar.ink, tokens.bar.muted)
+		(KeyKind::Tile, tokens.bar.ink, tokens.bar.muted)
 	} else {
-		(KeyKind::Plain, tokens.text.one, tokens.text.three)
+		(KeyKind::Tile, tokens.text.one, tokens.text.three)
 	};
 	let key = |thing: &str, tip: &'static str| Key::new(ctl(spec.name, thing), kind).small().justify_center().tip(tip);
 	let (out, fit, into) = (state.clone(), state.clone(), state.clone());

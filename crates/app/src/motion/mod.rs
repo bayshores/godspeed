@@ -174,7 +174,7 @@ mod tests {
 	}
 
 	#[gpui_kit::test]
-	fn press_eases_down_and_releases_in_110_ms_without_bounce_or_overshoot(cx: &mut TestAppContext) {
+	fn press_eases_down_and_releases_in_100_ms_without_bounce_or_overshoot(cx: &mut TestAppContext) {
 		cx.update(|cx| cx.set_reduce_motion(false));
 		let (view, cx) = cx.add_window_view(|_, _| Pressing { held: false, value: -1. });
 		let draw = |cx: &mut gpui_kit::VisualTestContext| {
@@ -193,7 +193,7 @@ mod tests {
 			let val = cx.update(|_, cx| view.read(cx).value);
 			assert!((0. ..=1.).contains(&val), "press down step {step} overshot range: {val}");
 		}
-		assert!((cx.update(|_, cx| view.read(cx).value) - 1.).abs() < 1e-4, "press down should finish at 110 ms");
+		assert!((cx.update(|_, cx| view.read(cx).value) - 1.).abs() < 1e-4, "press down should finish by 100 ms");
 		view.update(cx, |p, _| p.held = false);
 		draw(cx);
 		let mut prev = 1.0_f32;
@@ -205,7 +205,7 @@ mod tests {
 			assert!(val <= prev + 1e-4, "press release bounced upward from {prev} to {val}");
 			prev = val;
 		}
-		assert!(cx.update(|_, cx| view.read(cx).value).abs() < 1e-4, "press release should settle at 0 by 110 ms");
+		assert!(cx.update(|_, cx| view.read(cx).value).abs() < 1e-4, "press release should settle at 0 by 100 ms");
 	}
 
 	#[test]
@@ -218,9 +218,9 @@ mod tests {
 				assert!(Easing::cubic_bezier(x1, y1, x2, y2).is_ok(), "a curve does not build: {mv:?}");
 			}
 		}
-		assert_eq!(moves.press.down.length, Duration::from_millis(110));
-		assert_eq!(moves.press.back.length, Duration::from_millis(110));
-		assert_eq!(moves.hover.enter.length, Duration::from_millis(110));
+		assert_eq!(moves.press.down.length, Duration::from_millis(100));
+		assert_eq!(moves.press.back.length, Duration::from_millis(100));
+		assert_eq!(moves.hover.enter.length, Duration::from_millis(100));
 		assert_eq!(moves.fill.length, Duration::from_millis(220));
 		assert_eq!(moves.meter.glide.length, Duration::from_millis(420));
 	}

@@ -34,7 +34,6 @@ type VoidAppCb = Rc<dyn Fn(&mut App)>;
 pub(crate) struct DeadlineDialogInit {
 	pub(crate) app: Option<Arc<gs_services::App>>,
 	pub(crate) space_id: SharedString,
-	pub(crate) space_color: Option<usize>,
 	pub(crate) saved: Option<SpaceDeadlineRecord>,
 	pub(crate) seed: Option<DeadlineSeed>,
 	pub(crate) files: Vec<SpaceFile>,
@@ -46,7 +45,6 @@ pub(crate) struct DeadlineDialogInit {
 pub(crate) struct DeadlineDialogState {
 	app: Option<Arc<gs_services::App>>,
 	pub(crate) space_id: SharedString,
-	pub(crate) space_color: Option<usize>,
 	pub(crate) saved: Option<SpaceDeadlineRecord>,
 	pub(crate) seed_data: Option<DeadlineSeed>,
 	pub(crate) seed_draft: DeadlineDraft,
@@ -140,7 +138,6 @@ impl DeadlineDialogState {
 		Self {
 			app: init.app,
 			space_id: init.space_id,
-			space_color: init.space_color,
 			saved: init.saved,
 			seed_data: init.seed,
 			seed_draft,

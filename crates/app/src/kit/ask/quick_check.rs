@@ -5,7 +5,7 @@
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Toggled, div, px, white};
+use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Toggled, div, px};
 
 use super::PAGE;
 use crate::derive::lesson::{Verdict, letter};
@@ -111,11 +111,8 @@ fn choice_rows(
 			let (bg, ink) = match (graded, is_right, is_picked) {
 				(true, true, _) => (tokens.status.right_wash, tokens.status.right),
 				(true, false, true) => (tokens.status.wrong_wash, tokens.status.wrong),
-				(false, _, true) => (
-					if tokens.is_light { tokens.surface.sheet.blend(white().opacity(0.38)) } else { tokens.surface.selected },
-					tokens.text.one,
-				),
-				_ => (tokens.keys.on_raised.face.rest, tokens.text.one),
+				(false, _, true) => (tokens.surface.selected, tokens.text.one),
+				_ => (tokens.glass.tile.fill, tokens.text.one),
 			};
 			let label_el: AnyElement = if has_math(&opt.label) {
 				in_role(Role::Body, ink, cx)
@@ -161,7 +158,7 @@ fn choice_rows(
 					.child(letter_el)
 					.child(label_el)
 					.children(picked_mark);
-				Key::new(id, KeyKind::Flat)
+				Key::new(id, KeyKind::Row)
 					.selected(is_picked)
 					.aria_toggled(if is_picked { Toggled::True } else { Toggled::False })
 					.fill(bg)
@@ -187,9 +184,9 @@ fn quick_check_foot(model: &AskModel, pos: usize, total: usize, multi: bool, cx:
 	if let Some(res) = result.as_ref() {
 		let (tone, wash) = match res.verdict {
 			Verdict::Right => (tokens.status.right, tokens.status.right_wash),
-			Verdict::Partial => (tokens.status.soon, tokens.surface.page),
+			Verdict::Partial => (tokens.status.soon, tokens.status.soon.opacity(0.16)),
 			Verdict::Wrong => (tokens.status.wrong, tokens.status.wrong_wash),
-			Verdict::DidntKnow | Verdict::Skipped => (tokens.text.two, tokens.surface.page),
+			Verdict::DidntKnow | Verdict::Skipped => (tokens.text.two, tokens.surface.track),
 		};
 		let badge = div()
 			.h(tokens.size.chip)

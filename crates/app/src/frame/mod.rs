@@ -602,7 +602,8 @@ impl Render for Frame {
 		let teacher = self.feed.read(cx).data().teacher_name();
 		if let Some(onboarding) = self.onboarding_drawn(&teacher, window, cx) {
 			crate::kit::dialog::set_top_bar(false, false, cx);
-			return div().size_full().track_focus(&self.focus).child(onboarding);
+			crate::look::follow_space(None, window, cx);
+			return div().relative().size_full().track_focus(&self.focus).child(quiet::window_background(cx)).child(onboarding);
 		}
 		let frame = cx.entity();
 		let pages::SpaceLists { all: all_spaces, open: spaces, closed: closed_spaces } = self.space_lists(cx);
@@ -614,7 +615,7 @@ impl Render for Frame {
 		};
 		let top_bar_two_lines = quiet::top_bar_is_two_lines(window.viewport_size().width, &head, bar_page.as_ref(), cx);
 		crate::kit::dialog::set_top_bar(true, top_bar_two_lines, cx);
-		crate::look::set_active_spot(head.space_color(), cx);
+		crate::look::follow_space(head.space_color(), window, cx);
 		let (page, _drawn) = self.page_area(&frame, window, cx);
 		let page_modals = self.page_modals_drawn(&frame, &all_spaces, &teacher, window, cx);
 		let activity_visible = self.activity.is_open() || self.activity_changed.is_some();

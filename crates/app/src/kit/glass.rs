@@ -1,0 +1,285 @@
+//! The one glass painter. gpui cannot blur behind one element, so a glass part is a see-through
+//! fill lit from above and a 1 px rim that fades from its top to its foot; gpui draws a border in
+//! one color, so the rim is that border drawn in bands, each clipped to its slice of the height.
+//! The panel alone has a shadow. `Scaled` draws a pressed part smaller about its center.
+
+use gpui_kit::prelude::*;
+use gpui_kit::{
+	AnyElement, App, Background, BorderStyle, BoxShadow, Bounds, ContentMask, Corners, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, PaintTransform, Pixels,
+	Window, canvas, linear_color_stop, linear_gradient, point, px, quad, transparent_black,
+};
+
+use crate::look::glass::{Glass, Push, Rim};
+use crate::look::tint::mix;
+
+/// How much whiter a white fill is at its top, and darker at its foot, than its value; a black
+/// fill the other way.
+const DEPTH: f32 = 0.02;
+/// A rim's bands: at most this many, one per this much alpha it fades through, and none shorter
+/// than this many points.
+const RIM_BANDS: usize = 12;
+const RIM_STEP: f32 = 0.035;
+const RIM_BAND_MIN: f32 = 8.;
+/// The panel's shadow: black 25%, 12 down, blurred 32.
+const SHADOW: (f32, f32, f32) = (0.25, 12., 32.);
+
+/// `glass` with the pointer's or the press's white over it: `tone` is 0 at rest, 1 under the
+/// pointer, 2 pressed. A tile turns whiter; a well keeps its black and takes the white over it.
+pub(crate) fn pushed(glass: Glass, push: &Push, tone: f32) -> Glass {
+	let white = if tone <= 1. { tone * push.hover } else { push.hover + (tone - 1.) * (push.press - push.hover) };
+	if white <= 0. {
+		return glass;
+	}
+	let rim = glass.rim.map(|rest| mix_rim(rest, push.rim, tone.min(1.)));
+	if glass.fill.a == 0. || (glass.fill.s == 0. && glass.fill.l > 0.99) {
+		Glass { fill: gpui_kit::white().opacity(glass.fill.a + white), rim, ..glass }
+	} else {
+		// A well or a colored fill: it keeps its own color and the white lies over it, which the
+		// tint layer draws.
+		let over = gpui_kit::white().opacity(white);
+		Glass { tint: Some(glass.tint.map_or(over, |tint| tint.blend(over))), rim, ..glass }
+	}
+}
+
+/// `glass`'s fill with its tint laid over it, as one color: what a caller that can only set a
+/// background draws for a pushed glass.
+pub(crate) fn as_drawn(glass: Glass) -> Hsla {
+	let Some(over) = glass.tint else { return glass.fill };
+	let under = glass.fill;
+	let alpha = over.a + under.a * (1. - over.a);
+	if alpha <= 0. {
+		return under;
+	}
+	let (o, u) = (over.to_rgb(), under.to_rgb());
+	let channel = |top: f32, bottom: f32| (top * over.a + bottom * under.a * (1. - over.a)) / alpha;
+	gpui_kit::Rgba { r: channel(o.r, u.r), g: channel(o.g, u.g), b: channel(o.b, u.b), a: alpha }.into()
+}
+
+/// `a` to `b` by `t`: fill, tint and rim. A missing tint or rim is the other side's color at alpha
+/// 0, so a white rim fading in or out stays white and only its alpha moves. The corners and shadow
+/// are `b`'s.
+pub(crate) fn between(a: Glass, b: Glass, t: f32) -> Glass {
+	if t <= 0. {
+		return a;
+	}
+	if t >= 1. {
+		return b;
+	}
+	let gone = |tone: Hsla| tone.opacity(0.);
+	let tint = match (a.tint, b.tint) {
+		(Some(from), Some(to)) => Some(mix(from, to, t)),
+		(Some(from), None) => Some(mix(from, gone(from), t)),
+		(None, Some(to)) => Some(mix(gone(to), to, t)),
+		(None, None) => None,
+	};
+	let gone_rim = |rim: Rim| Rim { top: gone(rim.top), bottom: gone(rim.bottom) };
+	let rim = match (a.rim, b.rim) {
+		(Some(from), Some(to)) => Some(mix_rim(from, to, t)),
+		(Some(from), None) => Some(mix_rim(from, gone_rim(from), t)),
+		(None, Some(to)) => Some(mix_rim(gone_rim(to), to, t)),
+		(None, None) => None,
+	};
+	let fill = if a.fill.a == 0. { gone(b.fill) } else { a.fill };
+	let to_fill = if b.fill.a == 0. { gone(a.fill) } else { b.fill };
+	Glass { fill: mix(fill, to_fill, t), tint, rim, ..b }
+}
+
+fn mix_rim(a: Rim, b: Rim, t: f32) -> Rim {
+	Rim { top: mix(a.top, b.top, t), bottom: mix(a.bottom, b.bottom, t) }
+}
+
+/// A flat fill made to read as lit from above.
+fn lit_from_above(fill: Hsla) -> Background {
+	if fill.a <= 0. {
+		return fill.into();
+	}
+	let lighter = if fill.l > 0.5 { DEPTH } else { -DEPTH };
+	let at = |change: f32| Hsla { a: (fill.a + change).clamp(0., 1.), ..fill };
+	linear_gradient(180., linear_color_stop(at(lighter), 0.), linear_color_stop(at(-lighter), 1.))
+}
+
+/// Paints `glass` over `bounds`: its fill and tint as one quad, the panel's shadow as it shows
+/// inside the panel, and its rim. A part with no fill and no rim paints nothing.
+pub(crate) fn paint(glass: &Glass, bounds: Bounds<Pixels>, window: &mut Window) {
+	let corners = Corners::all(glass.radius);
+	if glass.shadow {
+		window.paint_quad(quad(bounds, corners, shadow_inside(bounds), px(0.), transparent_black(), BorderStyle::Solid));
+	}
+	let fill = as_drawn(*glass);
+	if fill.a > 0. {
+		window.paint_quad(quad(bounds, corners, lit_from_above(fill), px(0.), transparent_black(), BorderStyle::Solid));
+	}
+	if let Some(rim) = glass.rim {
+		paint_rim(rim, bounds, glass.radius, window);
+	}
+}
+
+/// The panel's shadow as seen through its fill: it starts `down` below the top and reaches its
+/// full black a blur further down. Painted inside the panel's own corners, so a clipped parent
+/// never cuts it into a square.
+fn shadow_inside(bounds: Bounds<Pixels>) -> Background {
+	let (alpha, down, blur) = SHADOW;
+	let height = f32::from(bounds.size.height).max(1.);
+	let full = ((down + blur) / height).min(1.);
+	linear_gradient(180., linear_color_stop(gpui_kit::black().opacity(0.), (down / height).min(full)), linear_color_stop(gpui_kit::black().opacity(alpha), full))
+}
+
+/// The panel's shadow outside it, for a part over words, whose own background covers the inside.
+fn paint_shadow_outside(bounds: Bounds<Pixels>, radius: Pixels, window: &mut Window) {
+	let (alpha, down, blur) = SHADOW;
+	let shadow = BoxShadow { color: gpui_kit::black().opacity(alpha), offset: point(px(0.), px(down)), blur_radius: px(blur), spread_radius: px(0.), inset: false };
+	window.paint_drop_shadows(bounds, Corners::all(radius), &[shadow]);
+}
+
+/// How many bands draw `rim` on a part `height` tall: one per `RIM_STEP` of alpha the rim fades
+/// through, at most one per `RIM_BAND_MIN` of height and `RIM_BANDS` in all. A 40 point tile
+/// takes 3 and the panel 4, where every rim once took 12; at 2x they still read as one fade.
+fn rim_bands(rim: Rim, height: Pixels) -> usize {
+	let by_fade = ((rim.top.a - rim.bottom.a).abs() / RIM_STEP).ceil() as usize;
+	let by_height = (f32::from(height) / RIM_BAND_MIN).floor() as usize;
+	by_fade.min(by_height).clamp(1, RIM_BANDS)
+}
+
+/// The rim as bands, each the 1 px border clipped to its slice of the height. Slices meet on whole
+/// device pixels, so no row is drawn twice or missed.
+fn paint_rim(rim: Rim, bounds: Bounds<Pixels>, radius: Pixels, window: &mut Window) {
+	let scale = window.scale_factor();
+	let snap = |y: Pixels| px((f32::from(y) * scale).round() / scale);
+	let height = bounds.size.height;
+	let bands = rim_bands(rim, height);
+	if bands == 1 {
+		window.paint_quad(quad(bounds, Corners::all(radius), transparent_black(), px(1.), mix(rim.top, rim.bottom, 0.5), BorderStyle::Solid));
+		return;
+	}
+	for band in 0..bands {
+		let top = snap(bounds.origin.y + height * (band as f32 / bands as f32));
+		let bottom = snap(bounds.origin.y + height * ((band + 1) as f32 / bands as f32));
+		let tone = mix(rim.top, rim.bottom, (band as f32 + 0.5) / bands as f32);
+		let slice = Bounds::from_corners(point(bounds.origin.x - px(1.), top), point(bounds.origin.x + bounds.size.width + px(1.), bottom));
+		window.with_content_mask(Some(ContentMask { bounds: slice }), |window| {
+			window.paint_quad(quad(bounds, Corners::all(radius), transparent_black(), px(1.), tone, BorderStyle::Solid));
+		});
+	}
+}
+
+/// `glass` as an element that fills its parent, drawn under the parent's content.
+pub(crate) fn backdrop(glass: Glass) -> AnyElement {
+	canvas(|_, _, _| {}, move |bounds, _, window, _| paint(&glass, bounds, window)).absolute().inset_0().into_any_element()
+}
+
+/// The window's own background inside the part, then `glass` over it: for a part that opens over
+/// words, so nothing beneath shows through.
+pub(crate) fn over_words(glass: Glass) -> AnyElement {
+	canvas(
+		|_, _, _| {},
+		move |bounds, _, window, cx| {
+			let tint = crate::look::ActiveLook::look(&*cx).tokens.tint;
+			if glass.shadow {
+				paint_shadow_outside(bounds, glass.radius, window);
+			}
+			crate::kit::backdrop::paint(bounds, glass.radius, tint, window);
+			paint(&glass, bounds, window);
+		},
+	)
+	.absolute()
+	.inset_0()
+	.into_any_element()
+}
+
+/// A child drawn squeezed about its center, as CSS `transform: scale()` does: its layout, hit areas
+/// and the places its listeners see stay as laid out.
+pub(crate) struct Scaled {
+	child: AnyElement,
+	scale: f32,
+}
+
+pub(crate) fn scaled(child: impl IntoElement, scale: f32) -> Scaled {
+	Scaled { child: child.into_any_element(), scale }
+}
+
+impl Element for Scaled {
+	type RequestLayoutState = ();
+	type PrepaintState = ();
+
+	fn id(&self) -> Option<ElementId> {
+		None
+	}
+
+	fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+		None
+	}
+
+	fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
+		// The child's own layout: the wrapper adds no box, so the press changes nothing in the layout.
+		(self.child.request_layout(window, cx), ())
+	}
+
+	fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) {
+		let child = &mut self.child;
+		if self.scale == 1. {
+			child.prepaint(window, cx);
+			return;
+		}
+		let transform = PaintTransform::about(self.scale, bounds.center());
+		window.with_paint_transform(transform, |window| child.prepaint(window, cx));
+	}
+
+	fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
+		let child = &mut self.child;
+		if self.scale == 1. {
+			child.paint(window, cx);
+			return;
+		}
+		let transform = PaintTransform::about(self.scale, bounds.center());
+		window.with_paint_transform(transform, |window| child.paint(window, cx));
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::look::quiet;
+
+	#[test]
+	fn a_tile_whitens_and_a_well_keeps_its_black_under_the_white() {
+		let looks = quiet::tokens().glass;
+		let hovered = pushed(looks.tile, &looks.push, 1.);
+		assert!((hovered.fill.a - 0.17).abs() < 1e-4 && hovered.rim == Some(looks.push.rim));
+		let pressed = pushed(looks.tile, &looks.push, 2.);
+		assert!((pressed.fill.a - 0.25).abs() < 1e-4);
+		let well = pushed(looks.well, &looks.push, 2.);
+		assert_eq!(well.fill, looks.well.fill);
+		assert!((well.tint.unwrap().a - 0.18).abs() < 1e-4);
+		assert_eq!(pushed(looks.tile, &looks.push, 0.), looks.tile);
+	}
+
+	#[test]
+	fn a_small_tile_takes_few_rim_bands_and_a_tall_panel_more() {
+		let looks = quiet::tokens().glass;
+		let tile = rim_bands(looks.tile.rim.unwrap(), px(40.));
+		let lit = rim_bands(looks.lit.rim.unwrap(), px(36.));
+		let panel = rim_bands(looks.panel.rim.unwrap(), px(600.));
+		assert!(tile <= 3 && lit <= 4 && panel <= 4 && panel > tile, "{tile} {lit} {panel}");
+	}
+
+	#[test]
+	fn a_white_rim_and_fill_fading_in_stay_white_halfway() {
+		let looks = quiet::tokens().glass;
+		let half = between(looks.list_row, looks.lit, 0.5);
+		let rim = half.rim.expect("the lit rim is fading in");
+		for tone in [rim.top, rim.bottom, half.fill] {
+			assert!(tone.l > 0.99 && tone.a > 0., "{tone:?}");
+		}
+		assert!((rim.top.a - looks.lit.rim.unwrap().top.a / 2.).abs() < 1e-3);
+	}
+
+	#[test]
+	fn a_pushed_dark_glass_is_drawn_lighter_as_one_color() {
+		let looks = quiet::tokens().glass;
+		let rest = as_drawn(looks.panel);
+		let over = as_drawn(pushed(looks.panel, &looks.push, 1.));
+		let held = as_drawn(pushed(looks.panel, &looks.push, 2.));
+		assert_eq!(rest, looks.panel.fill);
+		assert!(over.l > rest.l && held.l > over.l && over.a > rest.a, "{rest:?} {over:?} {held:?}");
+	}
+}

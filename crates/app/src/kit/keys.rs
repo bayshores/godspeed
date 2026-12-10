@@ -1,68 +1,39 @@
-//! Keys in three clean ranks: solid high-contrast `Main`/`Danger` primary keys, tonal rounded
-//! `Plain`/`OnRaised`/`OnPopup` secondary keys, and subtle `Quiet` word keys with a soft hover
-//! wash, plus `Flat` rows/tabs and dark `Bar` words.
-//! Every hover and press transition runs in 110 ms ease-out with zero bounce or layout shift.
+//! Keys as glass: a `Tile` (lit when it is a view's one main action), a `Quiet` tile with no rim,
+//! a `Row` in a list, a `Bar` word in the top bar, and a deep red `Danger` tile. The pointer and a
+//! press change their tone in 0.1 s, and a press squeezes them about their center.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::base::{ElementExt as _, Selectable};
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, BoxShadow, ClickEvent, Div, ElementId, FocusHandle, Hsla, KeyBinding, Keystroke, MouseButton, Pixels, Role as A11yRole, SharedString, StyleRefinement, TestSupportExt as _, Toggled, Window, div, point, px};
+use gpui_kit::{AnyElement, App, Bounds, ClickEvent, Div, ElementId, FocusHandle, Hsla, KeyBinding, Keystroke, MouseButton, Pixels, Role as A11yRole, SharedString, StyleRefinement, TestSupportExt as _, Toggled, Window, div, px};
 
-use super::key_ranks::{KeySurface, RankInput, animate_key, inset_ring_color, rank_backdrops};
+use super::glass::scaled;
+use super::key_ranks::{RankInput, animate_key, press_scale};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, TipPlace, Words};
 use super::{ctl, focus, keymap};
 use crate::look::ActiveLook as _;
-use crate::look::tokens::{Keys, Plate};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// What a key is drawn as.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum KeyKind {
-	/// A row, tab or icon key on a page; picked, it has the look's `selected` fill.
-	Flat,
-	/// A flat word or tab on the dark bar/strip/popup, hovering in `tokens.bar.hover`.
-	Bar,
-	/// A plain word key: transparent at rest, subtle rounded hover wash, gentle press.
+	/// A glass tile: a key with words or an icon.
+	Tile,
+	/// A lesser action: a filled tile with no rim, still a button's shape.
 	Quiet,
-	/// A tonal secondary key: translucent rounded surface, no outer outline.
-	Plain,
-	/// A tonal secondary key on a raised sheet.
-	OnRaised,
-	/// A tonal secondary key in a dialog or pop-up, drawn in the bar's ink.
-	OnPopup,
-	/// The view's one primary action key: high-contrast solid rounded tile.
-	Main,
-	/// A red confirmation key for destructive actions.
+	/// A row in a list of like things: no fill at rest, the pointer or the open one lights it.
+	Row,
+	/// A row in the top bar: drawn as a row, it keeps the window draggable around it and opens its
+	/// tip under the bar.
+	Bar,
+	/// A destructive key: deep red glass.
 	Danger,
-	/// The primary action key in a dialog or pop-up, drawn in the bar's ink.
-	MainOnPopup,
-	/// A red confirmation key in a dialog or pop-up.
-	DangerOnPopup,
 }
 
-impl KeyKind {
-	/// The type role of this key's words: a tile's are heavier, as light words on a dark face read thinner.
-	pub(crate) fn words_role(self) -> Role {
-		if self.is_tile() { Role::MainKey } else { Role::Key }
-	}
-
-	/// Whether this kind is a solid primary or danger key.
-	pub(crate) fn is_tile(self) -> bool {
-		matches!(self, KeyKind::Main | KeyKind::Danger | KeyKind::MainOnPopup | KeyKind::DangerOnPopup)
-	}
-
-	/// The plate this kind is drawn as, from `keys`; none for a kind that is not a plate.
-	pub(super) fn plate(self, keys: &Keys) -> Option<Plate> {
-		match self {
-			KeyKind::Plain => Some(keys.plain),
-			KeyKind::OnRaised => Some(keys.on_raised),
-			KeyKind::OnPopup => Some(keys.on_popup),
-			KeyKind::Flat | KeyKind::Bar | KeyKind::Quiet | KeyKind::Main | KeyKind::Danger | KeyKind::MainOnPopup | KeyKind::DangerOnPopup => None,
-		}
-	}
-}
+/// A key that cannot be pressed now shows this much of itself.
+const DISABLED: f32 = 0.45;
 
 /// Where the pointer is, kept for each key between frames.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -89,9 +60,7 @@ pub(crate) struct Key {
 	fill_share: f32,
 	corner: Option<Pixels>,
 	custom_fill: Option<Hsla>,
-	surface: Option<KeySurface>,
 	wash_content: Option<WashContent>,
-	row_accent: Option<Hsla>,
 	on_click: Option<OnClick>,
 	/// True on Windows' native Min/Max/Close keys, which let the OS handle mouse presses.
 	system_mouse: bool,
@@ -121,9 +90,7 @@ impl Key {
 			fill_share: 1.,
 			corner: None,
 			custom_fill: None,
-			surface: None,
 			wash_content: None,
-			row_accent: None,
 			on_click: None,
 			system_mouse: false,
 			tip: None,
@@ -178,31 +145,6 @@ impl Key {
 		self
 	}
 
-	/// Uses translucent hover/open/pressed highlights tuned for a lit top-bar tab (`ink` = text
-	/// color, `bg` = tab fill: white lift on colored spaces, ink wash on Dark/Paper Home).
-	pub(crate) fn on_lit(mut self, ink: Hsla, bg: Hsla) -> Key {
-		self.surface = Some(KeySurface::LitTab { ink, bg });
-		self
-	}
-
-	/// Uses elevated hover/open/pressed highlights tuned for a floating dark pop-up (`floating_popup_fill`).
-	pub(crate) fn on_floating_popup(mut self) -> Key {
-		self.surface = Some(KeySurface::FloatingPopup);
-		self
-	}
-
-	/// Uses translucent ink-wash hover/press tones for controls sitting inside a filled tonal well.
-	pub(crate) fn on_well(mut self) -> Key {
-		self.surface = Some(KeySurface::OnWell);
-		self
-	}
-
-	/// Uses crisp hover/press lift for controls sitting inside a recessed `page_well`.
-	pub(crate) fn on_page_well(mut self) -> Key {
-		self.surface = Some(KeySurface::OnPageWell);
-		self
-	}
-
 	/// Renders custom card/tab children that paint their own backdrop using the smoothed
 	/// hover/press intensity (`0.0` rest, `1.0` hover, up to `1.4` pressed), keeping highlights
 	/// strictly behind text and inside any rounded or stepped silhouette.
@@ -224,7 +166,7 @@ impl Key {
 		self
 	}
 
-	/// Disables interaction, dims to `0.48` (tiles) or `0.45` (other keys), and removes the pointer cursor.
+	/// Disables interaction, dims the key to `DISABLED`, and removes the pointer cursor.
 	pub(crate) fn disabled(mut self, disabled: bool) -> Key {
 		self.disabled = disabled;
 		self
@@ -236,16 +178,10 @@ impl Key {
 		self
 	}
 
-	/// Uses the compact key metrics (30 px tall, 10 px side padding, 2 px lip or 3 px drop).
+	/// Uses the compact key metrics (30 px tall, 10 px side padding).
 	pub(crate) fn small(mut self) -> Key {
 		self.small = true;
 		self.base = self.base.h(px(30.)).px(px(10.)).gap(px(6.));
-		self
-	}
-
-	/// Draws a 4 px inset left bar in `color` on hover for pressable rows.
-	pub(crate) fn row_accent(mut self, color: Hsla) -> Key {
-		self.row_accent = Some(color);
 		self
 	}
 
@@ -320,9 +256,11 @@ impl RenderOnce for Key {
 		let pressed_down = !self.disabled && (held || self.pending);
 		let keys = self.focus.clone().unwrap_or_else(|| focus::handle(&self.id, window, cx));
 		let shows_own = !self.disabled && (over || focus::within(&keys, window, cx));
-		let input = RankInput { id: &self.id, kind: self.kind, picked: self.picked, slid: self.slid, fill_share: self.fill_share, radius, custom_fill: self.custom_fill, surface: self.surface };
+		let input = RankInput { id: &self.id, kind: self.kind, picked: self.picked, slid: self.slid, fill_share: self.fill_share, radius, custom_fill: self.custom_fill };
 		let frame = animate_key(&input, over, pressed_down, window, cx);
-		let backdrops = rank_backdrops(&input, &frame, cx);
+		let scale = press_scale(self.small, frame.press, cx);
+		// A key that draws its own wash draws its own surface too, so the glass stays away.
+		let backdrop = self.wash_content.is_none().then(|| scaled(super::glass::backdrop(frame.glass), scale));
 		let (flex_dir, align_items, justify_content, gap, flex_wrap) = {
 			let style = self.base.style();
 			(
@@ -335,14 +273,10 @@ impl RenderOnce for Key {
 		};
 		let lead = self.lead.map(|(rest, under)| if shows_own { under } else { rest });
 		let id = self.id.clone();
-		let plate = self.kind.plate(&cx.look().tokens.keys).is_some();
-		// Keep outer padding constant across hover/press frames (no Taffy re-layout); shift only
-		// the foreground content layer 1 px downward on press so the hit box stays anchored.
-		let dy = frame.sink;
 		// Stretch `content` across `self.base` so fixed-height / `.items_start()` / `.h_full()`
 		// children see the key's full inner box while `content` applies the caller's alignment.
 		self.base = self.base.items_stretch();
-		let mut content = div().relative().flex().flex_grow(1.).flex_shrink(1.).min_w_0().min_h_0().top(px(dy));
+		let mut content = div().relative().flex().flex_grow(1.).flex_shrink(1.).min_w_0().min_h_0();
 		{
 			let cs = content.style();
 			cs.flex_direction = flex_dir;
@@ -351,38 +285,16 @@ impl RenderOnce for Key {
 			cs.gap = gap;
 			cs.flex_wrap = flex_wrap;
 		}
-		let wash_t = if self.disabled { 0. } else { (frame.hover_t + 0.5 * frame.sink).min(1.4) };
-		let has_wash = self.wash_content.is_some();
+		let wash_t = if self.disabled { 0. } else { (frame.hover_t + 0.5 * frame.press).min(1.4) };
 		let wash_child = self.wash_content.map(|build| build(wash_t, cx));
 		let content = content.children(lead).children(self.children).children(wash_child);
-		let mut key = self.base.relative().children(backdrops).child(content).id(self.id);
+		let mut key = self.base.relative().children(backdrop).child(scaled(content, scale)).id(self.id);
 		let a11y_fallback = self.tip.clone().or_else(|| self.cut_tip.as_ref().map(|(t, _, _)| t.clone()));
 		key = apply_a11y(key, self.a11y_role, self.a11y_label.or(a11y_fallback), self.picked, self.a11y_expanded, self.a11y_toggled);
-		match self.kind {
-			kind if kind.is_tile() => {}
-			_ if plate => {}
-			KeyKind::Quiet => {
-				key = key.opacity(if self.disabled { 0.45 } else { 0.88 + 0.12 * frame.hover_t });
-			}
-			_ => {
-				if !has_wash {
-					key = key.bg(frame.fill).rounded(radius);
-				}
-				if let Some(accent) = self.row_accent
-					&& frame.hover_t > 0.01
-				{
-					let bar = BoxShadow { color: accent.opacity(frame.hover_t), offset: point(px(3.), px(0.)), blur_radius: px(0.), spread_radius: px(0.), inset: true };
-					key = key.shadow(vec![bar]);
-				}
-			}
-		}
 		let stop_drag = self.kind == KeyKind::Bar && !self.system_mouse && (self.on_click.is_some() || self.disabled);
 		let mut key = wire_pointer(key, &pointer, self.disabled, stop_drag, cx);
 		if self.disabled {
-			if self.kind != KeyKind::Quiet {
-				let alpha = if self.kind.is_tile() { 0.48 } else { 0.45 };
-				key = key.opacity(alpha);
-			}
+			key = key.opacity(DISABLED);
 			return key.aria_disabled(true).test_support().into_any_element();
 		}
 		if let Some(handler) = self.on_click {
@@ -403,14 +315,14 @@ impl RenderOnce for Key {
 					{
 						return super::words::placed_tooltip(tip.clone(), bounds, TipPlace::BelowBar(bar_bottom), window, cx);
 					}
-					Tooltip::new(tip.clone()).build(window, cx)
+					super::words::tip(tip.clone(), window, cx)
 				});
 			} else {
-				key = key.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
+				key = key.tooltip(move |window, cx| super::words::tip(tip.clone(), window, cx));
 			}
 		}
 		if self.kind == KeyKind::Bar && radius == px(0.) {
-			focus::take_inset_with(key.test_support(), &id, &keys, inset_ring_color(self.surface, cx), window, cx).into_any_element()
+			focus::take_inset_with(key.test_support(), &id, &keys, None, window, cx).into_any_element()
 		} else {
 			focus::take_with(key.test_support(), &id, &keys, radius, window, cx).into_any_element()
 		}
@@ -615,26 +527,38 @@ fn modifier_name(modifier: &str, mac: bool) -> &'static str {
 	}
 }
 
-/// A plate key with `words`, named `ctl:<page>:<thing>`.
+/// A glass tile key with `words`, named `ctl:<page>:<thing>`.
 pub(crate) fn plain(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	let words: SharedString = words.into();
-	Key::new(ctl(page, thing), KeyKind::Plain).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::Key, tokens.text.one).named(page, thing))
+	Key::new(ctl(page, thing), KeyKind::Tile).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::Key, tokens.text.one).named(page, thing))
 }
 
-/// A quiet word key with `words`: transparent at rest, highlighter sweep on hover.
+/// A tile key without a rim, with `words`, for a lesser action beside a plain one.
 pub(crate) fn quiet(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	let words: SharedString = words.into();
 	Key::new(ctl(page, thing), KeyKind::Quiet).aria_label(words.clone()).h(tokens.size.key).px(px(10.)).child(Words::new(words, Role::Key, tokens.text.one).named(page, thing))
 }
 
-/// A plate key with a plus icon before its words, for actions like "+ Add a deadline".
+/// The × alone on a glass tile a key high, named `ctl:<page>:<thing>`, at the right end of a
+/// dialog's, a card's or a pane's head.
+pub(crate) fn close(page: &str, thing: &str, cx: &App) -> Key {
+	let tokens = &cx.look().tokens;
+	Key::new(ctl(page, thing), KeyKind::Tile)
+		.size(tokens.size.key)
+		.justify_center()
+		.tip("Close")
+		.aria_label("Close")
+		.child(PixelIcon::new(PixelGlyph::Close).size(px(12.)).color(tokens.text.one))
+}
+
+/// A glass tile key with a plus icon before its words, for actions like "+ Add a deadline".
 pub(crate) fn plain_plus(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	let ink = tokens.text.one;
 	let words: SharedString = words.into();
-	Key::new(ctl(page, thing), KeyKind::Plain)
+	Key::new(ctl(page, thing), KeyKind::Tile)
 		.aria_label(words.clone())
 		.h(tokens.size.key)
 		.px(px(14.))
@@ -643,50 +567,29 @@ pub(crate) fn plain_plus(page: &str, thing: &str, words: impl Into<SharedString>
 		.child(Words::new(words, Role::Key, ink).named(page, thing))
 }
 
-/// The view's one main tile key, with `words` in the main key's ink.
+/// The view's one main action: the lit tile, in a space or not, on a page or in a dialog.
 pub(crate) fn main(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	let words: SharedString = words.into();
-	Key::new(ctl(page, thing), KeyKind::Main).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.text.on_main).named(page, thing))
-}
-
-/// Standard-height primary tile key filled in the space's color with dark `on_space` text.
-pub(crate) fn space_main(page: &str, thing: &str, words: impl Into<SharedString>, color_index: usize, cx: &App) -> Key {
-	let tokens = &cx.look().tokens;
-	let fill = tokens.spaces[color_index % tokens.spaces.len()].fill;
-	let words: SharedString = words.into();
-	Key::new(ctl(page, thing), KeyKind::Main)
-		.fill(fill)
+	Key::new(ctl(page, thing), KeyKind::Tile)
+		.selected(true)
 		.aria_label(words.clone())
 		.h(tokens.size.key)
 		.px(px(18.))
-		.child(Words::new(words, Role::MainKey, tokens.text.on_space).named(page, thing))
+		.child(Words::new(words, Role::MainKey, tokens.text.on_main).named(page, thing))
 }
 
-/// Large primary tile key (`48 px` high) filled in the space's color with dark `on_space` text.
-pub(crate) fn big_space_main(page: &str, thing: &str, words: impl Into<SharedString>, color_index: usize, cx: &App) -> Key {
-	let tokens = &cx.look().tokens;
-	let fill = tokens.spaces[color_index % tokens.spaces.len()].fill;
-	let words: SharedString = words.into();
-	Key::new(ctl(page, thing), KeyKind::Main)
-		.fill(fill)
-		.aria_label(words.clone())
-		.h(px(48.))
-		.px(px(28.))
-		.child(Words::new(words, Role::Section, tokens.text.on_space).named(page, thing).medium())
+/// A page's large main action (`48 px` high), lit as `main`.
+pub(crate) fn big_main(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
+	big(KeyKind::Tile, page, thing, words, cx).selected(true)
 }
 
 /// A big key of `kind`: 48 high with its legend at item size, for a page's
-/// main action and the plate beside it.
+/// main action and the key beside it.
 pub(crate) fn big(kind: KeyKind, page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	// A page's tile; the pop-up tiles take their words from the bar (`dialog::main_key`).
-	let tile = matches!(kind, KeyKind::Main | KeyKind::Danger);
-	let ink = match kind {
-		KeyKind::Danger => tokens.on_status(),
-		KeyKind::Main => tokens.text.on_main,
-		_ => tokens.text.one,
-	};
+	let tile = matches!(kind, KeyKind::Tile | KeyKind::Danger);
+	let ink = if kind == KeyKind::Danger { tokens.text.max } else { tokens.text.one };
 	let words: SharedString = words.into();
 	let label = Words::new(words.clone(), Role::Section, ink).named(page, thing);
 	Key::new(ctl(page, thing), kind).aria_label(words).h(px(48.)).px(px(28.)).child(if tile { label.medium() } else { label })
@@ -696,13 +599,13 @@ pub(crate) fn big(kind: KeyKind, page: &str, thing: &str, words: impl Into<Share
 pub(crate) fn danger(page: &str, thing: &str, words: impl Into<SharedString>, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
 	let words: SharedString = words.into();
-	Key::new(ctl(page, thing), KeyKind::Danger).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.on_status()).named(page, thing))
+	Key::new(ctl(page, thing), KeyKind::Danger).aria_label(words.clone()).h(tokens.size.key).px(px(18.)).child(Words::new(words, Role::MainKey, tokens.text.max).named(page, thing))
 }
 
 /// A square key with a crisp pixel-art glyph, which its tooltip names.
 pub(crate) fn icon(page: &str, thing: &str, glyph: impl Into<PixelIcon>, tip: &'static str, cx: &App) -> Key {
 	let tokens = &cx.look().tokens;
-	Key::new(ctl(page, thing), KeyKind::Flat).size(tokens.size.bar_key).justify_center().tip(tip).child(glyph.into().color(tokens.text.two))
+	Key::new(ctl(page, thing), KeyKind::Row).size(tokens.size.bar_key).justify_center().tip(tip).child(glyph.into().color(tokens.text.two))
 }
 
 #[cfg(test)]
@@ -755,7 +658,7 @@ mod tests {
 
 	#[test]
 	fn disabled_pending_and_small_flags_and_a11y_defaults_behave_consistently() {
-		let key = Key::new(ctl("test", "k"), KeyKind::Main).disabled(true).pending(true).small().role(A11yRole::Tab).aria_label("Overview").aria_expanded(true);
+		let key = Key::new(ctl("test", "k"), KeyKind::Tile).disabled(true).pending(true).small().role(A11yRole::Tab).aria_label("Overview").aria_expanded(true);
 		assert!(key.disabled && key.pending && key.small);
 		assert_eq!(key.a11y_role, A11yRole::Tab);
 		assert_eq!(key.a11y_label.as_deref(), Some("Overview"));
@@ -862,9 +765,11 @@ mod tests {
 					.child("Tap")
 					.test_support();
 				div()
+					.size_full()
+					.bg(gpui_kit::black())
 					.p(px(16.))
 					.child(
-						Key::new(ctl("probe", "hold"), KeyKind::Flat)
+						Key::new(ctl("probe", "hold"), KeyKind::Row)
 							.h(px(40.))
 							.px(px(12.))
 							.disabled(self.off.get())
@@ -885,16 +790,29 @@ mod tests {
 		};
 		advance(&mut cx);
 		let center = cx.update_window(window, |_, window, _| window.try_find("probe-child").unwrap().bounds().center()).unwrap();
-		let child_top = |cx: &mut gpui_kit::HeadlessAppContext| cx.update_window(window, |_, window, _| f32::from(window.try_find("probe-child").unwrap().bounds().top())).unwrap();
+		// How light the key's fill is just inside its left edge: a held key is whiter.
+		let child_top = |cx: &mut gpui_kit::HeadlessAppContext| {
+			let image = cx.capture_screenshot(window).unwrap();
+			let scale = image.width() as f32 / 300.;
+			let pixel = image.get_pixel((20. * scale) as u32, (36. * scale) as u32);
+			pixel.0[..3].iter().map(|c| f32::from(*c)).sum::<f32>() / 30.
+		};
+		// The pointer over the key, not held: the tone a release returns to.
+		cx.update_window(window, |_, window, cx| {
+			window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: center, pressed_button: None, ..Default::default() }), cx);
+		})
+		.unwrap();
+		advance(&mut cx);
 		let rest_top = child_top(&mut cx);
 
-		// Press down -> sinks ~1 px.
+		// Press down -> the key whitens.
 		cx.update_window(window, |_, window, cx| {
 			window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: center, click_count: 1, ..Default::default() }), cx);
 		})
 		.unwrap();
 		advance(&mut cx);
-		assert!(child_top(&mut cx) > rest_top + 0.5, "pressing down should depress the key");
+		let held_top = child_top(&mut cx);
+		assert!(held_top > rest_top + 0.5, "pressing down should depress the key: {rest_top} {held_top}");
 
 		// Release over a child that calls stop_propagation() -> capture-phase mouse-up still clears held.
 		cx.update_window(window, |_, window, cx| {
@@ -916,7 +834,8 @@ mod tests {
 		})
 		.unwrap();
 		advance(&mut cx);
-		assert!((child_top(&mut cx) - rest_top).abs() < 0.25, "mouse move without left button held must clear stale held state");
+		let moved = child_top(&mut cx);
+		assert!(moved < rest_top + 0.25, "mouse move without left button held must clear stale held state: {rest_top} {moved}");
 
 		// Press down, disable mid-press, then re-enable -> must not resurrect held state.
 		cx.update_window(window, |_, window, cx| {
@@ -930,6 +849,83 @@ mod tests {
 		off.set(false);
 		cx.update_window(window, |_, window, _| window.refresh()).unwrap();
 		advance(&mut cx);
-		assert!((child_top(&mut cx) - rest_top).abs() < 0.25, "disabling mid-press must clear held before re-enabling");
+		assert!(child_top(&mut cx) < rest_top + 0.25, "disabling mid-press must clear held before re-enabling");
+	}
+
+	/// A 200 by 40 plain key with `words` on black, at the window's top left past 16 of room.
+	#[cfg(target_os = "macos")]
+	struct WideKey {
+		words: &'static str,
+	}
+
+	#[cfg(target_os = "macos")]
+	impl gpui_kit::Render for WideKey {
+		fn render(&mut self, _: &mut Window, cx: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+			let tokens = &cx.look().tokens;
+			div().size_full().bg(gpui_kit::black()).p(px(16.)).child(
+				Key::new(ctl("probe", "wide"), KeyKind::Tile)
+					.w(px(200.))
+					.h(px(40.))
+					.px(px(16.))
+					.child(Words::new(self.words, Role::Key, tokens.text.one).named("probe", "wide-words").cut())
+					.on_click(|_, _, _| {}),
+			)
+		}
+	}
+
+	#[cfg(target_os = "macos")]
+	fn wide_key(words: &'static str) -> (gpui_kit::HeadlessAppContext, gpui_kit::AnyWindowHandle) {
+		use gpui_kit::AppContext as _;
+		use gpui_kit::test::TestWindowExt as _;
+		let mut cx = crate::headless::context();
+		let (window, _) = crate::headless::open(&mut cx, gpui_kit::size(px(300.), px(80.)), |_, cx| cx.new(|_| WideKey { words }));
+		cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		(cx, window)
+	}
+
+	/// The first and last columns of the key's middle row lighter than the black around it.
+	#[cfg(target_os = "macos")]
+	fn key_edges(cx: &mut gpui_kit::HeadlessAppContext, window: gpui_kit::AnyWindowHandle, name: &str) -> (u32, u32) {
+		let picture = crate::headless::picture(cx, window, name);
+		let row = (36. * picture.scale) as u32;
+		let lit: Vec<u32> = (0..picture.image.width()).filter(|x| picture.image.get_pixel(*x, row).0[..3].iter().any(|c| *c > 6)).collect();
+		(lit[0], *lit.last().unwrap())
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_pressed_key_squeezes_about_its_center_and_keeps_its_box() {
+		use std::time::Duration;
+
+		use gpui_kit::test::TestWindowExt as _;
+		use gpui_kit::{MouseDownEvent, PlatformInput, point};
+		let (mut cx, window) = wide_key("Save");
+		let rest = key_edges(&mut cx, window, "key-press-rest");
+		let laid = cx.update_window(window, |_, window, _| window.find(ctl("probe", "wide")).bounds()).unwrap();
+		cx.update_window(window, |_, window, cx| {
+			let at = point(px(116.), px(36.));
+			window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: at, click_count: 1, ..Default::default() }), cx);
+		})
+		.unwrap();
+		for _ in 0..10 {
+			cx.background_executor.advance_clock(Duration::from_millis(20));
+			cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+		}
+		let held = key_edges(&mut cx, window, "key-press-held");
+		let (left_in, right_in) = (held.0 as i64 - rest.0 as i64, rest.1 as i64 - held.1 as i64);
+		assert!(left_in >= 1 && right_in >= 1 && (left_in - right_in).abs() <= 1, "rest {rest:?}, held {held:?}");
+		let still = cx.update_window(window, |_, window, _| window.find(ctl("probe", "wide")).bounds()).unwrap();
+		assert_eq!(laid, still, "a press changes nothing in the layout");
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn long_words_in_a_key_are_cut_inside_its_room() {
+		use gpui_kit::test::TestWindowExt as _;
+		let (mut cx, window) = wide_key("Words far too long to fit inside one key of two hundred points");
+		let (key, words) = cx
+			.update_window(window, |_, window, _| (window.find(ctl("probe", "wide")).bounds(), window.find(ElementId::Name("cut:probe:wide-words".into())).bounds()))
+			.unwrap();
+		assert!(words.right() <= key.right() - px(16.) + px(0.5), "key {key:?}, words {words:?}");
 	}
 }

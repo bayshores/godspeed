@@ -1,4 +1,5 @@
-//! A scrolling region whose clipped edges fade smoothly into the surface behind it. A vertical
+//! A scrolling region whose clipped edges fade into an opaque surface behind it, and end hard over
+//! glass. A vertical
 //! one keeps a gutter beside it for its thin 8 px scrollbar, so the bar never lies on what it scrolls.
 
 use gpui_kit::component::scroll::ScrollableElement as _;

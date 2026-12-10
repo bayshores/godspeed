@@ -16,6 +16,7 @@ use super::material::{DeadlineMaterial, MaterialDay};
 use super::model::{DETAIL_PAGE, month_day};
 use crate::frame::Frame;
 use crate::kit::ctl;
+use crate::kit::glass;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::reg;
 use crate::kit::words::{Role, Words};
@@ -29,7 +30,6 @@ pub(crate) struct CoversSpec<'a> {
 	pub(crate) frame: &'a Entity<Frame>,
 	pub(crate) page: &'a Entity<DeadlineDetailPage>,
 	pub(crate) space_id: &'a SharedString,
-	pub(crate) color_index: usize,
 	pub(crate) deadline: &'a SpaceDeadlineRecord,
 	pub(crate) files: &'a [SpaceFile],
 	pub(crate) coverage: &'a HashMap<SharedString, FileCoverage>,
@@ -124,24 +124,23 @@ pub(crate) fn covers_sheet(spec: CoversSpec<'_>, cx: &mut App) -> AnyElement {
 
 fn file_checklist_row(spec: &CoversSpec<'_>, file: &SpaceFile, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let space_fill = tokens.spaces[spec.color_index % tokens.spaces.len()].fill;
 	let check_box = {
 		let p = spec.page.clone();
 		let fid = file.id.clone();
 		let saving = spec.saving;
-		let mut btn = Key::new(ctl(DETAIL_PAGE, &format!("cov-toggle-{}", file.id)), KeyKind::Flat)
+		let mut btn = Key::new(ctl(DETAIL_PAGE, &format!("cov-toggle-{}", file.id)), KeyKind::Row)
 			.size(px(24.))
 			.justify_center()
 			.tip("Leave out of deadline")
 			.child(
 				div()
 					.size(px(18.))
-					.rounded(px(4.))
-					.bg(space_fill)
+					.rounded(tokens.radius.mark_key)
+					.bg(tokens.surface.track)
 					.flex()
 					.items_center()
 					.justify_center()
-					.child(Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.on_space)),
+					.child(Icon::new(IconName::Check).size(px(12.)).text_color(tokens.text.one)),
 			);
 		if !saving {
 			btn = btn.on_click(move |_, _, cx| p.update(cx, |p, cx| p.save_files(vec![fid.clone()], false, cx)));
@@ -158,7 +157,7 @@ fn file_checklist_row(spec: &CoversSpec<'_>, file: &SpaceFile, cx: &App) -> AnyE
 	let open_frame = spec.frame.clone();
 	let open_space = spec.space_id.clone();
 	let open_fid = file.id.clone();
-	let name_key = Key::new(ctl(DETAIL_PAGE, &format!("cov-open-{}", file.id)), KeyKind::Flat)
+	let name_key = Key::new(ctl(DETAIL_PAGE, &format!("cov-open-{}", file.id)), KeyKind::Row)
 		.flex_1()
 		.min_w_0()
 		.min_h(px(34.))
@@ -226,7 +225,7 @@ fn empty_covers_section(spec: &CoversSpec<'_>, cx: &App) -> AnyElement {
 fn not_included_box(page: &Entity<DeadlineDetailPage>, days: &[MaterialDay], before: &str, saving: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let sheet_key = |thing: &str, label: &str| {
-		Key::new(ctl(DETAIL_PAGE, thing), KeyKind::OnRaised)
+		Key::new(ctl(DETAIL_PAGE, thing), KeyKind::Tile)
 			.h(px(28.))
 			.px(px(12.))
 			.child(Words::new(label, Role::Key, tokens.text.one).named(DETAIL_PAGE, thing))
@@ -259,8 +258,8 @@ fn not_included_box(page: &Entity<DeadlineDetailPage>, days: &[MaterialDay], bef
 		.w_full()
 		.p(px(14.))
 		.gap(px(8.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.sheet)
+		.relative()
+		.child(glass::backdrop(tokens.glass.panel))
 		.child(
 			h_flex()
 				.w_full()
@@ -302,7 +301,7 @@ fn day_suggestion_row(day: &MaterialDay, actions: Option<AnyElement>, cx: &App) 
 		.items_center()
 		.gap(px(10.))
 		.py(px(4.))
-		.child(div().size(px(16.)).flex_none().rounded(px(4.)).bg(tokens.surface.hover))
+		.child(div().size(px(16.)).flex_none().rounded(tokens.radius.mark_key).bg(tokens.surface.hover))
 		.children(date_el)
 		.child(div().flex_1().min_w_0().child(Words::new(day.title.clone(), Role::Ui, tokens.text.one).named(DETAIL_PAGE, &format!("dt-{}", day.key)).cut()))
 		.children(actions)

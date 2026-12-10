@@ -28,7 +28,7 @@ use crate::records::Read;
 pub(super) fn mock_bar_crumb(
 	frame: &Entity<Frame>,
 	page: &Entity<MockPage>,
-	(ink, bg): (Hsla, Hsla),
+	ink: Hsla,
 	narrow: bool,
 	window: &Window,
 	cx: &App,
@@ -42,7 +42,6 @@ pub(super) fn mock_bar_crumb(
 	let crumb = deadline_name.map(|name| {
 		let label = Words::new(name.clone(), Role::Ui, ink).fixed().named("head", "mock-deadline").cut().publish_cut();
 		let link = Key::new(ctl("head", "mock-deadline"), KeyKind::Bar)
-			.on_lit(ink, bg)
 			.flex_shrink(1.)
 			.min_w_0()
 			.max_w(px(if narrow { 110. } else { 180. }))
@@ -135,10 +134,10 @@ pub(super) fn mock_bar_actions(page: &Entity<MockPage>, cx: &App) -> Option<AnyE
 /// Composes the Mock Exam page for `room`.
 pub(crate) fn mock(page: &Entity<MockPage>, frame: &Entity<Frame>, room: Room, window: &mut Window, cx: &mut App) -> AnyElement {
 	page.update(cx, |state, cx| state.apply_pending_inputs(window, cx));
-	let (teacher, lesson_start, spaces) = {
+	let (teacher, lesson_start) = {
 		let f = frame.read(cx);
 		let data = f.feed().read(cx).data();
-		(data.teacher_name(), f.lesson_start_state().clone(), data.spaces.clone())
+		(data.teacher_name(), f.lesson_start_state().clone())
 	};
 	let view = page.read(cx).view.clone();
 	match view {
@@ -168,12 +167,11 @@ pub(crate) fn mock(page: &Entity<MockPage>, frame: &Entity<Frame>, room: Room, w
 				.into_any_element()
 		}
 		Read::Ready(ready) => {
-			let space_color = spaces.ready().and_then(|list| list.iter().find(|s| s.id == ready.space_id)).map(|s| s.color_index);
 			match ready.mock.state {
-				MockState::Writing | MockState::Ready | MockState::Grading => centered_scroll(page, room, mock_waiting(page, &ready, &teacher, space_color, cx), cx),
-				MockState::Paused => centered_scroll(page, room, mock_paused(page, &ready, space_color, cx), cx),
-				MockState::Running => mock_run(page, &ready, &teacher, space_color, room, window, cx),
-				MockState::Graded => mock_results(page, &ready, (&teacher, space_color), &lesson_start, room, window, cx),
+				MockState::Writing | MockState::Ready | MockState::Grading => centered_scroll(page, room, mock_waiting(page, &ready, &teacher, cx), cx),
+				MockState::Paused => centered_scroll(page, room, mock_paused(page, &ready, cx), cx),
+				MockState::Running => mock_run(page, &ready, &teacher, room, window, cx),
+				MockState::Graded => mock_results(page, &ready, &teacher, &lesson_start, room, window, cx),
 			}
 		}
 	}

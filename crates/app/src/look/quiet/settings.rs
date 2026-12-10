@@ -15,7 +15,7 @@ use crate::kit::keys;
 use crate::kit::placeholder::block;
 use crate::kit::settings::appearance::appearance_section;
 use crate::kit::settings::general::general_section;
-use crate::kit::settings::{PAGE, page_title, tab_key_bare, tab_row_sliding};
+use crate::kit::settings::{PAGE, page_title, tab_key, tab_row_sliding};
 use crate::kit::settings_plugins;
 use crate::kit::settings_teacher;
 use crate::kit::settings_teaching;
@@ -62,18 +62,17 @@ pub(crate) fn settings(model: &SettingsModel, room: Room, window: &mut Window, c
 	let title = page_title(PAGE, "title", "Settings", narrow, cx);
 	let sections = settings_tabs();
 	let picked_idx = sections.iter().position(|&sec| sec == section);
-	let underline = tokens.text.one;
 	let tabs: Vec<AnyElement> = sections
 		.into_iter()
 		.map(|sec| {
 			let picked = sec == section;
 			let p = model.page.clone();
-			tab_key_bare(PAGE, &format!("nav-{}", sec.id()), sec.label(), picked, cx)
+			tab_key(PAGE, &format!("nav-{}", sec.id()), sec.label(), picked, cx)
 				.on_click(move |_, _, cx| p.update(cx, |p, cx| p.select_section(sec, cx)))
 				.into_any_element()
 		})
 		.collect();
-	let nav = tab_row_sliding((reg("settings:nav"), "settings:nav"), tabs, picked_idx, (underline, px(2.)), window, cx).test_support();
+	let nav = tab_row_sliding((reg("settings:nav"), "settings:nav"), tabs, picked_idx, window, cx).test_support();
 
 	let content: AnyElement = match &record {
 		Read::Waiting { .. } => v_flex()

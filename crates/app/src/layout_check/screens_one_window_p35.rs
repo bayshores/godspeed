@@ -1,5 +1,5 @@
 //! One Window single-column Lesson, teacher-working disclosure, responsive 900 px / 640 px
-//! breakpoints, Paper light theme, and Pick A space-colored dialog layout checks & visual
+//! breakpoints and Pick A space-colored dialog layout checks & visual
 //! verification screenshots.
 
 use std::time::Duration;
@@ -12,10 +12,9 @@ use gs_core::session::turn_cause::TurnCause;
 use super::lesson_fixture::CHAT_ID;
 use super::lesson_views::{load_arrival, play_for};
 use super::rules::{self, Found};
-use super::screens_deadlines::prepare_deadline_detail;
 use super::screens_one_window::{PROB, one_window_snapshot, shows};
 use super::screens_one_window_p2::{apply_zoom, assert_clean};
-use super::{apply_paper, check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order};
+use super::{check_frame_rules, click_and_settle, frames_asked_at_rest, open_in, settle, tab_order};
 use crate::headless;
 use crate::kit::{ctl, reg};
 use crate::look::compose::Width;
@@ -77,17 +76,6 @@ fn one_window_lesson_single_column_working_and_zoom_pass() {
 	let breaches = check_frame_rules(&mut cx, window, Width::Wide, false);
 	assert!(breaches.is_empty(), "ow3-02 lesson working 1440:\n{}", breaches.join("\n"));
 	headless::picture(&mut cx, window, "ow3-02-lesson-working-1440");
-
-	// Paper light theme on Lesson.
-	cx.update(|cx| {
-		lesson.update(cx, |p, cx| {
-			p.set_fixture_work(None, Vec::new(), cx);
-		});
-	});
-	settle(&mut cx, window);
-	apply_paper(&mut cx, window);
-	assert_clean(&mut cx, window, &frame, "ow5-04 paper lesson 1440");
-	headless::picture(&mut cx, window, "ow5-04-paper-lesson-1440");
 }
 
 #[test]
@@ -130,23 +118,7 @@ fn one_window_responsive_900_640_paper_and_pick_a_dialog_pass() {
 		headless::picture(&mut cx, window, "ow5-02-space-640");
 	}
 
-	// 3. 1440x900 Paper light Space (3 columns, no 2px bottom accent lines).
-	{
-		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), move |_| one_window_snapshot(now, 0, false, false), prob_place.clone());
-		settle(&mut cx, window);
-		apply_paper(&mut cx, window);
-		assert_clean(&mut cx, window, &frame, "ow5-03 paper space 1440");
-		headless::picture(&mut cx, window, "ow5-03-paper-space-1440");
-	}
 
-	// 4. 1440x900 Paper light Deadline (whole window).
-	{
-		let (mut cx, window, frame) = open_in(size(px(1440.), px(900.)), move |_| one_window_snapshot(now, 0, false, false), Place::Deadline("dl_mid".into()));
-		prepare_deadline_detail(&mut cx, window, &frame);
-		apply_paper(&mut cx, window);
-		assert_clean(&mut cx, window, &frame, "ow5-05 paper deadline 1440");
-		headless::picture(&mut cx, window, "ow5-05-paper-deadline-1440");
-	}
 
 	// 5. 1440x900 dark Edit space dialog (Pick A space-colored Save button + tonal Close space plate).
 	{

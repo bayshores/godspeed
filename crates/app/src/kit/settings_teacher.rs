@@ -69,7 +69,7 @@ pub(crate) fn draw_section(page: &Entity<SettingsTeacherPage>, wide: bool, windo
 	let foot = draw_foot(page, &name_input, (&command_input, changing_command), (&folder_short, start_command.as_deref()), (use_own_tools, busy, error), window, cx);
 	let tokens = &cx.look().tokens;
 
-	let teacher_card = sheet(None, cx)
+	let teacher_card = sheet(cx)
 		.id(reg("settings-teacher:card"))
 		.flex()
 		.flex_col()
@@ -82,7 +82,7 @@ pub(crate) fn draw_section(page: &Entity<SettingsTeacherPage>, wide: bool, windo
 		.child(card_inner)
 		.test_support();
 
-	let workspace_card = sheet(None, cx)
+	let workspace_card = sheet(cx)
 		.id(reg("settings-teacher:workspace"))
 		.flex()
 		.flex_col()
@@ -216,9 +216,10 @@ fn draw_start_command_row(
 	v_flex()
 		.w_full()
 		.gap(px(8.))
-		.child(Words::new("Start command", Role::Body, tokens.text.two).named(PAGE, "command-label"))
+		// The row keeps its name's look while it is changed, as every row in Settings names itself.
+		.child(Words::new("Start command", Role::Section, tokens.text.one).named(PAGE, "command-label"))
 		.child(cmd_field)
-		.child(Words::new("Leave blank to use godspeed's default start command.", Role::Ui, tokens.text.three).named(PAGE, "command-hint").wraps())
+		.child(Words::new("Leave blank to use godspeed's default start command.", Role::Ui, tokens.text.two).named(PAGE, "command-hint").wraps())
 		.child(h_flex().w_full().items_center().justify_between().gap(px(8.)).child(reset_btn).child(h_flex().gap(px(8.)).child(cancel_btn).child(save_btn)))
 		.into_any_element()
 }

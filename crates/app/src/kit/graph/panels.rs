@@ -94,7 +94,7 @@ pub(crate) fn topic_pane(
 			let page = model.page.clone();
 			let fid = f.id.clone();
 			let tip = SharedString::from(format!("{}, {}", f.name, answer_line(f)));
-			Key::new(ctl(PAGE, &format!("topic-moon-{idx}")), KeyKind::Flat)
+			Key::new(ctl(PAGE, &format!("topic-moon-{idx}")), KeyKind::Row)
 				.size(px(34.))
 				.justify_center()
 				.opacity(op)
@@ -171,17 +171,12 @@ fn topic_pane_actions(
 ) -> (Key, gpui_kit::Div, Option<Words>) {
 	let tokens = &cx.look().tokens;
 	let close_page = model.page.clone();
-	let close_key = Key::new(ctl(PAGE, "topic-close"), KeyKind::OnRaised)
-		.size(tokens.size.key)
-		.justify_center()
-		.tip("Close")
-		.child(PixelIcon::new(PixelGlyph::Close).size(px(12.)).color(tokens.text.one))
-		.on_click(move |_, _, cx| close_page.update(cx, |g, cx| g.close_panel(cx)));
+	let close_key = crate::kit::keys::close(PAGE, "topic-close", cx).on_click(move |_, _, cx| close_page.update(cx, |g, cx| g.close_panel(cx)));
 	let note_key = data.topic_notes.get(&topic.id).cloned().map(|path| {
 		let note_page = model.page.clone();
 		let obsidian = data.vault_obsidian;
 		let label = crate::kit::settings::open_label(obsidian, crate::kit::files_tab::model::file_browser_name());
-		Key::new(ctl(PAGE, "topic-note-open"), KeyKind::OnRaised)
+		Key::new(ctl(PAGE, "topic-note-open"), KeyKind::Tile)
 			.h(tokens.size.key)
 			.px(px(14.))
 			.child(Words::new(label, Role::Key, tokens.text.one).named(PAGE, "topic-note-open"))
@@ -193,7 +188,7 @@ fn topic_pane_actions(
 		let ids = buildable_ids.to_vec();
 		let n = ids.len();
 		let label = if n == 1 { "Build facts".to_owned() } else { format!("Build facts ({n})") };
-		Key::new(ctl(PAGE, "topic-build-facts"), KeyKind::OnRaised)
+		Key::new(ctl(PAGE, "topic-build-facts"), KeyKind::Tile)
 			.h(tokens.size.key)
 			.px(px(14.))
 			.child(Words::new(label, Role::Key, tokens.text.one).named(PAGE, "topic-build-facts"))
@@ -201,7 +196,7 @@ fn topic_pane_actions(
 	});
 	let study_page = model.page.clone();
 	let tid = topic.id.to_string();
-	let study_key = graph_study_key("study-topic", model.space_color, cx)
+	let study_key = crate::kit::keys::main(PAGE, "study-topic", "Study", cx).px(px(20.))
 		.on_click(move |_, _, cx| study_page.update(cx, |g, cx| g.study_topic(tid.clone(), cx)));
 	let action_row = h_flex().flex_none().flex_wrap().items_center().gap(px(8.)).children(note_key).children(build_key).child(study_key);
 	(close_key, action_row, note_err)
@@ -254,7 +249,7 @@ pub(crate) fn fact_pane(
 
 	let del_page = model.page.clone();
 	let del_node = (fact.id.to_string(), fact.name.to_string());
-	let delete_key = Key::new(ctl(PAGE, "delete-fact"), KeyKind::OnRaised)
+	let delete_key = Key::new(ctl(PAGE, "delete-fact"), KeyKind::Tile)
 		.h(tokens.size.key)
 		.px(px(12.))
 		.gap(px(6.))
@@ -265,16 +260,11 @@ pub(crate) fn fact_pane(
 
 	let study_page = model.page.clone();
 	let (fid, fname, fstmt) = (fact.id.to_string(), fact.name.to_string(), fact.statement.to_string());
-	let study_key = graph_study_key("study-fact", model.space_color, cx)
+	let study_key = crate::kit::keys::main(PAGE, "study-fact", "Study", cx).px(px(20.))
 		.on_click(move |_, _, cx| study_page.update(cx, |g, cx| g.study_fact(fid.clone(), fname.clone(), fstmt.clone(), cx)));
 
 	let close_page = model.page.clone();
-	let close_key = Key::new(ctl(PAGE, "close-fact"), KeyKind::OnRaised)
-		.size(tokens.size.key)
-		.justify_center()
-		.tip("Close")
-		.child(PixelIcon::new(PixelGlyph::Close).size(px(12.)).color(tokens.text.one))
-		.on_click(move |_, _, cx| close_page.update(cx, |g, cx| g.close_panel(cx)));
+	let close_key = crate::kit::keys::close(PAGE, "close-fact", cx).on_click(move |_, _, cx| close_page.update(cx, |g, cx| g.close_panel(cx)));
 
 	let actions = v_flex().items_end().gap(px(8.)).children(source_key).children(source_err).child(h_flex().items_center().gap(px(8.)).child(delete_key).child(study_key));
 
@@ -317,9 +307,10 @@ fn fact_topic_tab(model: &GraphModel, topic: &GraphTopicRecord, cx: &App) -> Any
 		.w_full()
 		.pl(px(8.))
 		.child(
-			Key::new(ctl(PAGE, "topic-tab"), KeyKind::Flat)
+			Key::new(ctl(PAGE, "topic-tab"), KeyKind::Row)
 				.p(px(0.))
-				.corner(px(0.))
+				// The key's own wash follows the tab's rounded top corners.
+				.corner(px(SHEET_STEP))
 				.content_with_wash(move |wash, cx| {
 					let fill = washed_sheet_fill(wash, cx);
 					h_flex()
@@ -329,7 +320,7 @@ fn fact_topic_tab(model: &GraphModel, topic: &GraphTopicRecord, cx: &App) -> Any
 						.pr(px(18.))
 						.items_center()
 						.gap(px(8.))
-						.child(pixel::stepped_popup_backdrop(fill, None, [SHEET_STEP, SHEET_STEP, 0., 0.]))
+						.child(pixel::popup_backdrop(fill, cx))
 						.child(mark)
 						.child(label)
 						.into_any_element()
@@ -339,21 +330,8 @@ fn fact_topic_tab(model: &GraphModel, topic: &GraphTopicRecord, cx: &App) -> Any
 		.into_any_element()
 }
 
-fn graph_study_key(thing: &str, space_color: Option<usize>, cx: &App) -> Key {
-	let tokens = &cx.look().tokens;
-	if let Some(idx) = space_color {
-		crate::kit::keys::space_main(PAGE, thing, "Study", idx, cx).px(px(20.))
-	} else {
-		Key::new(ctl(PAGE, thing), KeyKind::OnRaised)
-			.aria_label("Study")
-			.h(tokens.size.key)
-			.px(px(20.))
-			.child(Words::new("Study", Role::Key, tokens.text.one).named(PAGE, thing))
-	}
-}
-
 fn panel_card(name: &str, alone: bool, inner: AnyElement, cx: &App) -> AnyElement {
-	sheet(None, cx)
+	sheet(cx)
 		.id(reg(&format!("{PAGE}:{name}")))
 		.w_full()
 		.max_h(px(if alone { 640. } else { 320. }))
@@ -390,7 +368,7 @@ fn topic_link_group(
 		let page = model.page.clone();
 		let tid = t.id.clone();
 		row = row.child(
-			Key::new(ctl(PAGE, &format!("{slug}-chip-{i}")), KeyKind::OnRaised)
+			Key::new(ctl(PAGE, &format!("{slug}-chip-{i}")), KeyKind::Tile)
 				.h(tokens.size.bar_key)
 				.px(px(10.))
 				.gap(px(6.))
@@ -405,7 +383,7 @@ fn topic_link_group(
 		let op = step_chip_opacity(started, motion, offset + 1 + shown, CHIP_GAP_MS, window, cx);
 		let expand_page = model.page.clone();
 		row = row.child(
-			Key::new(ctl(PAGE, &format!("{slug}-more")), KeyKind::OnRaised)
+			Key::new(ctl(PAGE, &format!("{slug}-more")), KeyKind::Tile)
 				.h(tokens.size.bar_key)
 				.px(px(10.))
 				.opacity(op)
@@ -427,7 +405,7 @@ fn fact_source_key(model: &GraphModel, data: &GraphData, fact: &GraphFactRecord,
 		let is_pdf = file_path.to_ascii_lowercase().ends_with(".pdf");
 		let path_owned = file_path.clone();
 		let icon = if is_pdf { IconName::File } else { IconName::Folder };
-		let key = Key::new(ctl(PAGE, "source-fact"), KeyKind::OnRaised)
+		let key = Key::new(ctl(PAGE, "source-fact"), KeyKind::Tile)
 			.h(tokens.size.bar_key)
 			.px(px(10.))
 			.gap(px(6.))
@@ -438,7 +416,7 @@ fn fact_source_key(model: &GraphModel, data: &GraphData, fact: &GraphFactRecord,
 	}
 	let lesson_title = snap.sessions.get(born)?;
 	let click = Rc::new(move |cx: &mut App| page.update(cx, |g, cx| g.open_fact_source(born_owned.clone(), None, true, cx)));
-	let key = Key::new(ctl(PAGE, "source-fact"), KeyKind::OnRaised)
+	let key = Key::new(ctl(PAGE, "source-fact"), KeyKind::Tile)
 		.h(tokens.size.bar_key)
 		.px(px(10.))
 		.gap(px(6.))

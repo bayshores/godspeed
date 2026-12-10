@@ -176,7 +176,7 @@ fn tree_root_bar(page: &'static str, name: &str, has_dirs: bool, any_expanded: b
 		.gap(px(6.))
 		.child(div().size(px(8.)).flex_none().rounded(px(2.)).bg(tokens.status.right))
 		.child(
-			Key::new(ctl(page, "tree-root"), KeyKind::Flat)
+			Key::new(ctl(page, "tree-root"), KeyKind::Row)
 				.flex_1()
 				.min_w_0()
 				.overflow_hidden()
@@ -314,7 +314,7 @@ fn tree_row(env: TreeRowEnv<'_>, row: &FlatTreeRow, selected: bool, window: &mut
 		};
 		let row_h = (tokens.type_.ui.line + px(6.)).max(px(30.));
 		let (on_sel, on_tog, node_click) = (cb.on_select.clone(), cb.on_toggle_dir.clone(), row.node.clone());
-		Key::new(ctl(page, &format!("tree-row-{safe_id}")), KeyKind::Flat)
+		Key::new(ctl(page, &format!("tree-row-{safe_id}")), KeyKind::Row)
 			.flex_1()
 			.min_w_0()
 			.overflow_hidden()

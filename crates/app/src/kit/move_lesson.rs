@@ -11,6 +11,7 @@ use gpui_kit::{AnyElement, App, ElementId, FocusHandle, MouseButton, Role as A11
 use super::choice::{OnPickIndex, arrow_picks};
 use super::ctl;
 use super::dialog::{self, CANCEL, Card, Open};
+use super::keys;
 use super::focus;
 use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
@@ -67,17 +68,12 @@ pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window
 	let bar = tokens.bar;
 
 	let on_cancel = cancel.clone();
-	let mut cancel_key = dialog::plain_key(NAME, "cancel", CANCEL, cx).disabled(busy);
+	let mut cancel_key = keys::plain(NAME, "cancel", CANCEL, cx).disabled(busy);
 	if !busy {
 		cancel_key = cancel_key.on_click(move |_, window, cx| on_cancel(window, cx));
 	}
 	let unchanged = target == from;
-	let target_color = target.as_ref().and_then(|id| spaces.iter().find(|s| &s.id == id)).map(|s| s.color_index);
-	let mut move_key = match target_color {
-		Some(idx) => crate::kit::keys::space_main(NAME, "confirm", "Move", idx, cx),
-		None => dialog::main_key(NAME, "confirm", "Move", cx),
-	}
-	.disabled(busy || unchanged);
+	let mut move_key = keys::main(NAME, "confirm", "Move", cx).disabled(busy || unchanged);
 	if !(busy || unchanged) {
 		move_key = move_key.on_click(move |_, window, cx| confirm(window, cx));
 	}
@@ -101,7 +97,7 @@ pub(crate) fn move_lesson_dialog(view: MoveLesson<'_>, acts: MoveActions, window
 		.child(h_flex().w_full().justify_end().gap(px(8.)).pt(px(8.)).child(cancel_key).child(move_key))
 		.into_any_element();
 	let heading = if is_lesson { "Move lesson to another space" } else { "Move chat to another space" };
-	let card = Card { name: NAME, title: heading.into(), width: dialog::width(tokens.dialog.width, window, cx), body };
+	let card = Card { name: NAME, title: heading.into(), width: dialog::width(tokens.dialog.width, window, cx), body, has_cancel: true };
 	dialog::draw_with(open, card, !busy, move |window, cx| cancel(window, cx), window, cx)
 }
 

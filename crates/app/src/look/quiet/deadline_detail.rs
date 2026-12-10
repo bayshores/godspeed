@@ -26,6 +26,7 @@ use crate::kit::deadlines::model::{
 	DETAIL_PAGE, can_write_mock, count_block_parts, is_overdue, kind_takes_mocks, open_mock, open_mock_label, progress_words, request_doing, request_failed_line, when_line,
 };
 use crate::kit::deadlines::path_mocks::{PathSpec, mocks_panel, what_to_study_section};
+use crate::kit::glass;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::marks::step_blocks;
 use crate::kit::meters::{meter, tested_parts};
@@ -130,7 +131,7 @@ fn request_banner(model: &DeadlineDetailModel, kind: RequestKind, cx: &App) -> A
 		.py(px(10.))
 		.rounded(tokens.radius.row)
 		.bg(tokens.surface.selected)
-		.child(div().size(px(8.)).flex_none().rounded(px(2.)).bg(tokens.spaces[model.color_index % tokens.spaces.len()].fill))
+		.child(div().size(px(8.)).flex_none().rounded(tokens.radius.square).bg(tokens.spaces[model.color_index % tokens.spaces.len()].fill))
 		.child(Words::new(format!("{} is {}...", model.teacher, request_doing(kind)), Role::Ui, tokens.text.one).named(DETAIL_PAGE, "req-running").wraps())
 		.test_support()
 		.into_any_element()
@@ -176,7 +177,7 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 	};
 	let mocks_el = mocks_panel(&path_spec, window, cx);
 	let homework_el = has_problems(&detail.deadline.kind).then(|| {
-		homework_card(&model.page, &detail.deadline, &detail.files, model.color_index, snap.saving, window, cx)
+		homework_card(&model.page, &detail.deadline, &detail.files, snap.saving, window, cx)
 	});
 	let study_el = what_to_study_section(&path_spec, cx);
 	let show_covers = !(detail.deadline.kind == "interview" && detail.deadline.file_ids.is_empty());
@@ -186,7 +187,6 @@ fn ready_detail(model: &DeadlineDetailModel, detail: &DeadlineDetailData, snap: 
 				frame: &model.frame,
 				page: &model.page,
 				space_id: &detail.space_id,
-				color_index: model.color_index,
 				deadline: &detail.deadline,
 				files: &detail.files,
 				coverage: &detail.coverage,
@@ -233,7 +233,7 @@ fn deadline_head(model: &DeadlineDetailModel, detail: &DeadlineDetailData, past:
 		.child(Words::new(detail.deadline.name.clone(), Role::Mark { narrow }, tokens.text.one).named(DETAIL_PAGE, "title").wraps())
 		.child(Words::new(when_line(&detail.deadline), Role::Count, spot).named(DETAIL_PAGE, "when").wraps());
 
-	let tile = countdown_tile(detail, model.color_index, model.now_ms, past, cx);
+	let tile = countdown_tile(detail, model.now_ms, past, cx);
 
 	h_flex()
 		.id(reg("deadline:head"))
@@ -248,19 +248,17 @@ fn deadline_head(model: &DeadlineDetailModel, detail: &DeadlineDetailData, past:
 		.into_any_element()
 }
 
-fn countdown_tile(detail: &DeadlineDetailData, color_index: usize, now_ms: i64, past: bool, cx: &App) -> AnyElement {
+fn countdown_tile(detail: &DeadlineDetailData, now_ms: i64, past: bool, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let (bg, fg, big, small): (_, _, String, Option<String>) = if detail.deadline.done {
-		(tokens.surface.hover, tokens.status.right, "Done".to_owned(), None)
+	let (glass, fg, big, small): (_, _, String, Option<String>) = if detail.deadline.done {
+		(tokens.glass.tile, tokens.status.right, "Done".to_owned(), None)
 	} else if past {
-		(tokens.surface.hover, tokens.status.wrong, "Late".to_owned(), None)
+		(tokens.glass.tile, tokens.status.wrong, "Late".to_owned(), None)
 	} else if let Some(due_ms) = detail.deadline.due_ms {
 		let (num, unit) = count_block_parts(due_ms, now_ms);
-		let fill = tokens.spaces[color_index % tokens.spaces.len()].fill;
-		(fill, tokens.text.on_space, num, (!unit.is_empty()).then_some(unit))
+		(tokens.glass.lit, tokens.text.one, num, (!unit.is_empty()).then_some(unit))
 	} else {
-		let fill = tokens.spaces[color_index % tokens.spaces.len()].fill;
-		(fill, tokens.text.on_space, "Soon".to_owned(), None)
+		(tokens.glass.lit, tokens.text.one, "Soon".to_owned(), None)
 	};
 
 	let big_el = div()
@@ -282,8 +280,8 @@ fn countdown_tile(detail: &DeadlineDetailData, color_index: usize, now_ms: i64, 
 		.min_h(px(84.))
 		.px(px(18.))
 		.py(px(12.))
-		.rounded(tokens.radius.raised)
-		.bg(bg)
+		.relative()
+		.child(glass::backdrop(glass))
 		.items_center()
 		.justify_center()
 		.gap(px(2.))
@@ -365,7 +363,7 @@ fn action_row(
 	let p_done = model.page.clone();
 	let next_done = !detail.deadline.done;
 	let done_label = if detail.deadline.done { "Mark open" } else { "Mark done" };
-	let mut done_btn = Key::new(ctl(DETAIL_PAGE, "head-mark-done"), KeyKind::Plain)
+	let mut done_btn = Key::new(ctl(DETAIL_PAGE, "head-mark-done"), KeyKind::Tile)
 		.h(px(48.))
 		.px(px(18.))
 		.child(Words::new(done_label, Role::Key, tokens.text.one).named(DETAIL_PAGE, "head-mark-done"));
@@ -383,23 +381,23 @@ fn action_row(
 			let f_work = model.frame.clone();
 			let (sp_work, dl_work) = (detail.space_id.clone(), detail.deadline.id.clone());
 			let work_btn = if mute_primary {
-				keys::big(KeyKind::Plain, DETAIL_PAGE, "work", "Work on it", cx)
+				keys::big(KeyKind::Tile, DETAIL_PAGE, "work", "Work on it", cx)
 			} else {
-				keys::big_space_main(DETAIL_PAGE, "work", "Work on it", model.color_index, cx)
+				keys::big_main(DETAIL_PAGE, "work", "Work on it", cx)
 			}
 			.on_click(move |_, _, cx| f_work.update(cx, |f, cx| f.start_deadline_lesson(sp_work.clone(), dl_work.clone(), true, cx)));
 			left.push(work_btn.into_any_element());
 			if !past {
-				let study_btn = keys::big(KeyKind::Plain, DETAIL_PAGE, "study", "Study", cx)
+				let study_btn = keys::big(KeyKind::Tile, DETAIL_PAGE, "study", "Study", cx)
 					.on_click(move |_, _, cx| f_study.update(cx, |f, cx| f.start_deadline_lesson(sp_study.clone(), dl_study.clone(), false, cx)));
 				left.push(study_btn.into_any_element());
 			}
 		} else {
 			let label = if detail.progress.continue_study.is_some() { "Continue" } else { "Study" };
 			let study_btn = if mute_primary {
-				keys::big(KeyKind::Plain, DETAIL_PAGE, "study", label, cx)
+				keys::big(KeyKind::Tile, DETAIL_PAGE, "study", label, cx)
 			} else {
-				keys::big_space_main(DETAIL_PAGE, "study", label, model.color_index, cx)
+				keys::big_main(DETAIL_PAGE, "study", label, cx)
 			}
 			.on_click(move |_, _, cx| f_study.update(cx, |f, cx| f.start_deadline_lesson(sp_study.clone(), dl_study.clone(), false, cx)));
 			left.push(study_btn.into_any_element());
@@ -408,7 +406,7 @@ fn action_row(
 
 	if kind_takes_mocks(&detail.deadline.kind) {
 		if let Some(m) = open_mock(&detail.mocks) {
-			let btn = Key::new(ctl(DETAIL_PAGE, "mock-continue"), KeyKind::Plain)
+			let btn = Key::new(ctl(DETAIL_PAGE, "mock-continue"), KeyKind::Tile)
 				.h(px(48.))
 				.px(px(18.))
 				.child(Words::new(open_mock_label(m), Role::Key, tokens.text.one).named(DETAIL_PAGE, "mock-continue"))
@@ -416,7 +414,7 @@ fn action_row(
 			left.push(btn.into_any_element());
 		} else if !detail.deadline.done && can_write_mock(!detail.progress.topics.is_empty(), detail.about.is_some()) {
 			let p = model.page.clone();
-			let btn = Key::new(ctl(DETAIL_PAGE, "mock-take"), KeyKind::Plain)
+			let btn = Key::new(ctl(DETAIL_PAGE, "mock-take"), KeyKind::Tile)
 				.h(px(48.))
 				.px(px(18.))
 				.child(Words::new("Take a mock", Role::Key, tokens.text.one).named(DETAIL_PAGE, "mock-take"))
@@ -430,7 +428,7 @@ fn action_row(
 		let sp_id = detail.space_id.clone();
 		let dl_id = detail.deadline.id.clone();
 		let title: SharedString = format!("{} cheat sheet", detail.deadline.name).into();
-		let sheet_btn = Key::new(ctl(DETAIL_PAGE, "cheat-sheet"), KeyKind::Plain)
+		let sheet_btn = Key::new(ctl(DETAIL_PAGE, "cheat-sheet"), KeyKind::Tile)
 			.h(px(48.))
 			.px(px(18.))
 			.child(Words::new("Cheat sheet", Role::Key, tokens.text.one).named(DETAIL_PAGE, "cheat-sheet"))

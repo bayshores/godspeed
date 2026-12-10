@@ -1,145 +1,139 @@
-//! Pixel-level rounded-corner clipping guard across Graphite (dark) and Paper (light) themes.
+//! Pixel-level rounded-corner clipping guard over the glass look.
 //!
 //! GPUI's `overflow_hidden()` clips children to the axis-aligned bounding rectangle, not the
 //! rounded corner arc. These tests sample pixels strictly outside the curved corner arcs of
 //! rounded sheets, flush-edge cards, printed figures, and the waiting desk slip so any unrounded
-//! strip or image poking past a rounded corner fails immediately.
+//! strip or image poking past a rounded corner fails immediately. The window's background is the
+//! fog, so what a corner must match is not one color but the picture just outside the box.
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{Bounds, Pixels, px, size};
+use gpui_kit::{Bounds, Context, Pixels, Render, Window, div, point, px, size};
 use gs_base::clock;
 use gs_core::session::turn_cause::TurnCause;
 
-use super::{HEIGHT, apply_paper, click_and_settle, lesson_fixture, lesson_views, max_channel_diff, open_in, sample_pixel, views};
+use super::{HEIGHT, click_and_settle, lesson_fixture, lesson_views, max_channel_diff, open_in, sample_pixel, views};
 use crate::headless::{self, Picture};
-use crate::kit::{ctl, reg};
+use crate::kit::{backdrop, ctl, glass, reg};
 use crate::look::ActiveLook as _;
 use crate::motion::moment::Moment;
 use crate::pages::lesson::Work;
 use crate::pages::{Place, SpacePage};
 
-/// Max per-channel delta allowed against the surrounding surface (tolerates the subtle dot grid).
-const BG_TOLERANCE: u8 = 22;
+/// Max per-channel delta allowed against the picture just outside the box. The fog changes slowly
+/// and a panel's shadow lies inside it, so a clean corner is the fog; a square glass corner differs
+/// by the glass's own darkening, which over the darkest fog is smaller than over the lightest
+/// (`the_corner_check_sees_a_square_glass_box` prints both).
+const OUTSIDE_TOLERANCE: u8 = 6;
+/// How far outside the box's corner the matching picture is sampled.
+const OUTSIDE: f32 = 3.;
 
 /// Samples pixels strictly outside all four rounded corners of `bounds` (at `1.0 pt` inside the
-/// bounding box corner, which is outside both `6 px` and `8 px` circular arcs) and asserts every
-/// sample matches `bg` within `BG_TOLERANCE`.
-fn assert_corners_clean(picture: &Picture, bounds: Bounds<Pixels>, bg: image::Rgba<u8>, label: &str) {
+/// bounding box corner, which is outside the circular arc of any radius from 4 up) and asserts every
+/// sample matches the picture `OUTSIDE` points beyond the same corner within `OUTSIDE_TOLERANCE`.
+fn assert_corners_clean(picture: &Picture, bounds: Bounds<Pixels>, label: &str) {
+	let breaches = corner_breaches(picture, bounds, label);
+	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+}
+
+/// The corners of `bounds` that do not match the picture outside them, and the largest difference.
+fn corner_breaches(picture: &Picture, bounds: Bounds<Pixels>, label: &str) -> Vec<String> {
+	let (left, right, top, bottom) = (bounds.left(), bounds.right(), bounds.top(), bounds.bottom());
+	let out = px(OUTSIDE);
 	let samples = [
-		("top-left", bounds.left() + px(1.), bounds.top() + px(1.)),
-		("top-right", bounds.right() - px(1.), bounds.top() + px(1.)),
-		("bottom-left", bounds.left() + px(1.), bounds.bottom() - px(1.)),
-		("bottom-left-strip", bounds.left() + px(2.), bounds.bottom() - px(0.75)),
-		("bottom-right", bounds.right() - px(1.), bounds.bottom() - px(1.)),
-		("bottom-right-strip", bounds.right() - px(2.), bounds.bottom() - px(0.75)),
+		("top-left", (left + px(1.), top + px(1.)), (left - out, top - out)),
+		("top-right", (right - px(1.), top + px(1.)), (right + out, top - out)),
+		("bottom-left", (left + px(1.), bottom - px(1.)), (left - out, bottom + out)),
+		("bottom-left-strip", (left + px(2.), bottom - px(0.75)), (left - out, bottom + out)),
+		("bottom-right", (right - px(1.), bottom - px(1.)), (right + out, bottom + out)),
+		("bottom-right-strip", (right - px(2.), bottom - px(0.75)), (right + out, bottom + out)),
 	];
-	for (corner, x, y) in samples {
-		let got = sample_pixel(picture, x, y);
-		let diff = max_channel_diff(got, bg);
-		assert!(
-			diff <= BG_TOLERANCE,
-			"{label} {corner} corner bled past rounded arc at ({x:?}, {y:?}): got={:?}, expected bg={:?} (diff={diff})",
-			got.0,
-			bg.0,
-		);
-	}
+	samples
+		.into_iter()
+		.filter_map(|(corner, (x, y), (outside_x, outside_y))| {
+			let (got, want) = (sample_pixel(picture, x, y), sample_pixel(picture, outside_x, outside_y));
+			let diff = max_channel_diff(got, want);
+			(diff > OUTSIDE_TOLERANCE).then(|| format!("{label} {corner} corner bled past rounded arc at ({x:?}, {y:?}): got={:?}, outside={:?} (diff={diff})", got.0, want.0))
+		})
+		.collect()
 }
 
-/// Asserts that no exposed pixel along the straight bottom edge of `bounds` (inset past the 8 px
-/// rounded corner arcs, and skipping any floating bottom toast's shadow band) carries `accent`.
-fn assert_no_accent_along_bottom(picture: &Picture, bounds: Bounds<Pixels>, accent: image::Rgba<u8>, skip_x: Option<(f32, f32)>, label: &str) {
-	let y = bounds.bottom() - px(1.);
-	let left = f32::from(bounds.left()) + 10.;
-	let right = f32::from(bounds.right()) - 10.;
-	let mut x = left;
-	while x <= right {
-		if skip_x.is_some_and(|(lo, hi)| x >= lo && x <= hi) {
-			x += 8.;
-			continue;
+/// Where the probe's boxes lie, across the window so they sit over light and dark fog.
+const PROBE_SPOTS: [(f32, f32); 12] = [
+	(40., 40.), (420., 40.), (800., 40.), (1180., 40.),
+	(40., 400.), (420., 400.), (800., 400.), (1180., 400.),
+	(40., 760.), (420., 760.), (800., 760.), (1180., 760.),
+];
+const PROBE_BOX: (f32, f32) = (140., 100.);
+/// How far right of its rounded twin each square box lies.
+const PROBE_TWIN: f32 = 170.;
+
+/// The check sees a square glass box: a sheet's glass with square corners over the fog fails it at
+/// every spot, while the same glass with its own corners passes.
+#[test]
+fn the_corner_check_sees_a_square_glass_box() {
+	struct Probe;
+	impl Render for Probe {
+		fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+			let panel = cx.look().tokens.glass.panel;
+			let boxes = PROBE_SPOTS.iter().flat_map(|&(x, y)| {
+				[(x, panel), (x + PROBE_TWIN, crate::look::glass::Glass { radius: px(0.), ..panel })].map(|(left, look)| {
+					div().absolute().left(px(left)).top(px(y)).w(px(PROBE_BOX.0)).h(px(PROBE_BOX.1)).child(glass::backdrop(look))
+				})
+			});
+			div().relative().size_full().child(backdrop::backdrop(px(0.), cx)).children(boxes)
 		}
-		let got = sample_pixel(picture, px(x), y);
-		let diff = max_channel_diff(got, accent);
-		assert!(
-			diff > 24,
-			"{label} leaked space accent along bottom edge at x={x}: got={:?}, accent={:?}",
-			got.0,
-			accent.0,
-		);
-		x += 8.;
+	}
+	let mut cx = headless::context();
+	let (window, _) = headless::open(&mut cx, size(px(1500.), px(HEIGHT)), |_, cx| gpui_kit::AppContext::new(cx, |_| Probe));
+	cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+	let picture = headless::picture(&mut cx, window, "corners-square-probe");
+	let at = |x: f32, y: f32| Bounds::new(point(px(x), px(y)), size(px(PROBE_BOX.0), px(PROBE_BOX.1)));
+	let (mut round_worst, mut square_least) = (0_u8, u8::MAX);
+	for (i, &(x, y)) in PROBE_SPOTS.iter().enumerate() {
+		let round = at(x, y);
+		let breaches = corner_breaches(&picture, round, &format!("round box {i}"));
+		assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+		let square = at(x + PROBE_TWIN, y);
+		assert!(!corner_breaches(&picture, square, "square box").is_empty(), "the check missed a square glass box at spot {i} ({x}, {y})");
+		let corner = |b: Bounds<Pixels>| max_channel_diff(sample_pixel(&picture, b.left() + px(1.), b.top() + px(1.)), sample_pixel(&picture, b.left() - px(OUTSIDE), b.top() - px(OUTSIDE)));
+		round_worst = round_worst.max(corner(round));
+		square_least = square_least.min(corner(square));
+	}
+	eprintln!("corner check: a round glass corner differs from the fog by at most {round_worst}, a square one by at least {square_least}; the tolerance is {OUTSIDE_TOLERANCE}");
+}
+
+#[test]
+fn space_sheets_have_crisp_rounded_corners() {
+	let now_ms = clock::now_ms();
+	let tag = "corners-space-1500";
+	let (mut cx, window, _frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
+	let picture = headless::picture(&mut cx, window, tag);
+	let (sheet_bounds, deadlines_bounds, made_bounds) = cx
+		.update_window(window, |_, window, _| {
+			(window.find(reg("progress:sheet")).bounds(), window.try_find(reg("progress:deadlines-card")).map(|el| el.bounds()), window.try_find(reg("progress:made")).map(|el| el.bounds()))
+		})
+		.unwrap();
+	assert_corners_clean(&picture, sheet_bounds, &format!("{tag} middle sheet"));
+	if let Some(deadlines) = deadlines_bounds {
+		assert_corners_clean(&picture, deadlines, &format!("{tag} Deadlines card"));
+	}
+	if let Some(made) = made_bounds {
+		assert_corners_clean(&picture, made, &format!("{tag} Made card"));
 	}
 }
 
 #[test]
-fn space_sheets_have_crisp_rounded_corners_in_dark_and_paper() {
+fn home_cards_have_crisp_rounded_corners() {
 	let now_ms = clock::now_ms();
-	for (paper, tag) in [(false, "corners-space-graphite-1500"), (true, "corners-space-paper-1500")] {
-		let (mut cx, window, _frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Space { id: "spc_prob".into(), page: SpacePage::Progress });
-		if paper {
-			apply_paper(&mut cx, window);
-		}
-		let picture = headless::picture(&mut cx, window, tag);
-		let (page_bg, accent, sheet_bounds, deadlines_bounds, made_bounds, toast_band) = cx
-			.update_window(window, |_, window, cx| {
-				let tokens = &cx.look().tokens;
-				let accent = headless::pixel_of(tokens.sheet_lip_for(Some(2)));
-				let toast_band = window
-					.try_find(reg("overdue-notice"))
-					.map(|el| (f32::from(el.bounds().left()) - 28., f32::from(el.bounds().right()) + 28.));
-				(
-					headless::pixel_of(tokens.surface.page),
-					accent,
-					window.find(reg("progress:sheet")).bounds(),
-					window.try_find(reg("progress:deadlines-card")).map(|el| el.bounds()),
-					window.try_find(reg("progress:made")).map(|el| el.bounds()),
-					toast_band,
-				)
-			})
-			.unwrap();
-
-		assert_corners_clean(&picture, sheet_bounds, page_bg, &format!("{tag} middle sheet"));
-		if !paper {
-			let mid_x = sheet_bounds.left() + sheet_bounds.size.width * 0.25;
-			let strip_px = sample_pixel(&picture, mid_x, sheet_bounds.bottom() - px(1.));
-			assert!(
-				max_channel_diff(strip_px, accent) <= 18,
-				"{tag} middle sheet lost its inset bottom accent bar: got={:?}, expected={:?}",
-				strip_px.0,
-				accent.0,
-			);
-		} else {
-			assert_no_accent_along_bottom(&picture, sheet_bounds, accent, toast_band, &format!("{tag} Paper middle sheet"));
-		}
-		if let Some(deadlines) = deadlines_bounds {
-			assert_corners_clean(&picture, deadlines, page_bg, &format!("{tag} Deadlines card"));
-			if paper {
-				assert_no_accent_along_bottom(&picture, deadlines, accent, None, &format!("{tag} Paper Deadlines card"));
-			}
-		}
-		if let Some(made) = made_bounds {
-			assert_corners_clean(&picture, made, page_bg, &format!("{tag} Made card"));
-		}
-	}
-}
-
-#[test]
-fn home_cards_and_ticked_done_card_have_crisp_rounded_corners_in_dark_and_paper() {
-	let now_ms = clock::now_ms();
-	for (paper, width, tag) in [
-		(false, 1440., "corners-home-graphite-1440"),
-		(true, 1440., "corners-home-paper-1440"),
-		(false, 640., "corners-home-graphite-640"),
-	] {
+	for (width, tag) in [(1440., "corners-home-1440"), (640., "corners-home-640")] {
 		let (mut cx, window, _frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now_ms), Place::Home);
-		if paper {
-			apply_paper(&mut cx, window);
-		}
 		let picture = headless::picture(&mut cx, window, tag);
-		let (page_bg, viewport_h, sheet_card, deadlines_card, gap_card) = cx
-			.update_window(window, |_, window, cx| {
-				let bg = headless::pixel_of(cx.look().tokens.surface.page);
+		let (viewport_h, sheet_card, deadlines_card, gap_card) = cx
+			.update_window(window, |_, window, _| {
 				let vh = window.viewport_size().height;
 				let sheet = window
 					.elements()
@@ -149,23 +143,23 @@ fn home_cards_and_ticked_done_card_have_crisp_rounded_corners_in_dark_and_paper(
 					.bounds();
 				let deadlines = window.try_find(reg("home:deadlines")).map(|el| el.bounds());
 				let gap = window.try_find(reg("home:teacher-gap")).map(|el| el.bounds());
-				(bg, vh, sheet, deadlines, gap)
+				(vh, sheet, deadlines, gap)
 			})
 			.unwrap();
 		if sheet_card.top() >= px(0.) && sheet_card.bottom() <= viewport_h {
-			assert_corners_clean(&picture, sheet_card, page_bg, &format!("{tag} middle sheet"));
+			assert_corners_clean(&picture, sheet_card, &format!("{tag} middle sheet"));
 		}
 		if let Some(deadlines) = deadlines_card
 			&& deadlines.top() >= px(0.)
 			&& deadlines.bottom() <= viewport_h
 		{
-			assert_corners_clean(&picture, deadlines, page_bg, &format!("{tag} Deadlines card"));
+			assert_corners_clean(&picture, deadlines, &format!("{tag} Deadlines card"));
 		}
 		if let Some(gap) = gap_card
 			&& gap.top() >= px(0.)
 			&& gap.bottom() <= viewport_h
 		{
-			assert_corners_clean(&picture, gap, page_bg, &format!("{tag} teacher question card"));
+			assert_corners_clean(&picture, gap, &format!("{tag} teacher question card"));
 		}
 	}
 }
@@ -175,7 +169,7 @@ fn lesson_figure_and_desk_slip_have_crisp_rounded_corners() {
 	let now_ms = clock::now_ms();
 	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), move |_| views::with_data(now_ms), Place::SavedLesson(lesson_fixture::CHAT_ID.into()));
 	lesson_views::prepare(lesson_views::LessonShows::Arrival, &mut cx, window, &frame);
-	// Toggle "As printed" so the figure renders white paper inside the dark Graphite well,
+	// Toggle "As printed" so the figure renders white paper inside the dark glass well,
 	// then scroll the reading column so the entire figure sits clear of the bottom composer & fades.
 	click_and_settle(&mut cx, window, ctl("lesson", "as-printed"));
 	cx.update_window(window, |_, window, cx| {
@@ -191,12 +185,8 @@ fn lesson_figure_and_desk_slip_have_crisp_rounded_corners() {
 	})
 	.unwrap();
 	let printed_pic = headless::picture(&mut cx, window, "corners-lesson-printed-figure-1500");
-	let (well_bg, figure_bounds) = cx
-		.update_window(window, |_, window, cx| {
-			(headless::pixel_of(cx.look().tokens.surface.well), window.find(reg("lesson:figure-image")).bounds())
-		})
-		.unwrap();
-	assert_corners_clean(&printed_pic, figure_bounds, well_bg, "lesson printed figure");
+	let figure_bounds = cx.update_window(window, |_, window, _| window.find(reg("lesson:figure-image")).bounds()).unwrap();
+	assert_corners_clean(&printed_pic, figure_bounds, "lesson printed figure");
 
 	// Switch to waiting desk with a paper slip (`WorkStripes` top band over `sheet_backdrop`) and check its corners.
 	let img = image::RgbaImage::from_pixel(120, 64, image::Rgba([245, 245, 242, 255]));
@@ -234,10 +224,6 @@ fn lesson_figure_and_desk_slip_have_crisp_rounded_corners() {
 	})
 	.unwrap();
 	let desk_pic = headless::picture(&mut cx, window, "corners-lesson-desk-slip-1500");
-	let (sheet_bg, slip_bounds) = cx
-		.update_window(window, |_, window, cx| {
-			(headless::pixel_of(cx.look().tokens.surface.sheet), window.find(reg("lesson:desk-paper")).bounds())
-		})
-		.unwrap();
-	assert_corners_clean(&desk_pic, slip_bounds, sheet_bg, "lesson desk paper slip");
+	let slip_bounds = cx.update_window(window, |_, window, _| window.find(reg("lesson:desk-paper")).bounds()).unwrap();
+	assert_corners_clean(&desk_pic, slip_bounds, "lesson desk paper slip");
 }

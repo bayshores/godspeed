@@ -28,7 +28,6 @@ use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
-use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
 use crate::os::terminal_command::CommandState;
 use crate::pages::settings_plugins::SettingsPluginsPage;
 use crate::pages::settings_teacher::SettingsTeacherPage;
@@ -127,7 +126,7 @@ fn draw_tab_bar(active: Tab, cx: &gpui_kit::App) -> AnyElement {
 	let pills: Vec<AnyElement> = tabs
 		.into_iter()
 		.map(|(label, on)| {
-			Key::new(ctl("settings-tabs", label), KeyKind::Flat)
+			Key::new(ctl("settings-tabs", label), KeyKind::Row)
 				.selected(on)
 				.h(px(30.))
 				.px(px(10.))
@@ -375,11 +374,6 @@ fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 	check_harness_rules(cx, window, "settings-teacher-ready", width);
 	if width == 1500. {
 		headless::picture(cx, window, "settings-teacher-1500");
-		cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx));
-		check_harness_rules(cx, window, "settings-teacher-ready-paper", width);
-		headless::picture(cx, window, "settings-teacher-paper-1500");
-		cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec::default(), cx));
-		settle(cx, window);
 	}
 	check_teacher_has_no_model_or_effort_rows(cx, window, width);
 

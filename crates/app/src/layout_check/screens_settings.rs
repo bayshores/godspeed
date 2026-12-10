@@ -1,7 +1,6 @@
 //! Headless Mac layout checks for Settings -> General (Sounds, Reminders, Obsidian/Notes folder,
-//! Folders, Updates), Settings -> Appearance (all 6 presets including live Paper light-theme
-//! derivation, Custom hex, Reading font picker, Text size ladder, App icon grid, live Preview),
-//! and the "What's new" dialog across all four widths.
+//! Folders, Updates), Settings -> Appearance (Reading font picker, Text size ladder, App icon grid,
+//! live Preview), and the "What's new" dialog across all four widths.
 
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, px, size};
@@ -14,7 +13,6 @@ use crate::kit::settings::PAGE;
 use crate::kit::{ctl, reg};
 use crate::layout_check::Found;
 use crate::look::ActiveLook as _;
-use crate::look::derive_theme::BACKGROUND_PRESETS;
 use crate::pages::Place;
 use crate::pages::settings::SettingsSection;
 use crate::records::settings_page::{
@@ -82,7 +80,7 @@ fn check_whats_new_rules(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -
 	breaches
 }
 
-/// Full layout, live theme derivation, interaction, and screenshot check for P5-1 across all four widths.
+/// Full layout, interaction and picture check of Settings across all four widths.
 #[test]
 pub(super) fn settings_general_appearance_and_whats_new_pass_at_all_four_widths() {
 	let now_ms = clock::now_ms();
@@ -104,36 +102,21 @@ pub(super) fn settings_general_appearance_and_whats_new_pass_at_all_four_widths(
 			headless::picture(&mut cx, window, "settings-general-1500");
 		}
 
-		// 2. Settings -> Appearance -> Paper light theme live derivation
+		// 2. Settings -> Appearance
 		cx.update_window(window, |_, window, cx| window.click(ctl(PAGE, "nav-appearance"), cx)).unwrap();
 		settle(&mut cx, window);
-		cx.update_window(window, |_, window, cx| window.click(ctl(PAGE, "theme-paper"), cx)).unwrap();
-		settle(&mut cx, window);
-		let page_l = cx.update(|cx| cx.look().tokens.surface.page.l);
-		assert!(page_l > 0.7, "Paper preset must derive light Quiet surface at {width}, got l={page_l}");
-		// The seven Background tiles stay inside their card.
-		let (group, tiles) = cx
-			.update_window(window, |_, window, _| {
-				let names = BACKGROUND_PRESETS.iter().map(|(name, _)| name.to_lowercase()).chain(["custom".to_owned()]);
-				let tiles: Vec<_> = names.map(|t| window.find(ctl(PAGE, &format!("theme-{t}"))).bounds()).collect();
-				(window.find(reg("settings:group-background")).bounds(), tiles)
-			})
-			.unwrap();
-		for tile in &tiles {
-			assert!(tile.right() <= group.right() + px(0.5), "a Background tile ends past its card at {width}: {tile:?} in {group:?}");
-		}
 		let mut app_breaches = check_frame_rules(&mut cx, window, class, false);
 		let asked_app = frames_asked_at_rest(&mut cx, window);
 		if asked_app > 0 {
 			app_breaches.push(format!("settings appearance asked for {asked_app} frames at rest"));
 		}
 		app_breaches.extend(tab_order::check_reach(&mut cx, window, &frame));
-		assert!(app_breaches.is_empty(), "settings appearance (Paper) at {width}:\n{}", app_breaches.join("\n"));
-		if pictures && (width - 1500.).abs() < 1. {
-			headless::picture(&mut cx, window, "settings-appearance-paper-1500");
+		assert!(app_breaches.is_empty(), "settings appearance at {width}:\n{}", app_breaches.join("\n"));
+		if pictures {
+			headless::picture(&mut cx, window, &format!("settings-appearance-{width}"));
 		}
 
-		// 3. Verify custom hex, reading font picker, and text size ladder at wide width before restoring.
+		// 3. The reading font picker and the text size ladder, at the wide width.
 		if (width - 1500.).abs() < 1. {
 			reach::click_in_sight(&mut cx, window, ctl(PAGE, "size-4"));
 			settle(&mut cx, window);
@@ -170,11 +153,6 @@ pub(super) fn settings_general_appearance_and_whats_new_pass_at_all_four_widths(
 			settle(&mut cx, window);
 		}
 
-		// Restore Graphite before testing What's new dialog on dark Quiet.
-		reach::click_in_sight(&mut cx, window, ctl(PAGE, "theme-graphite"));
-		settle(&mut cx, window);
-		let dark_l = cx.update(|cx| cx.look().tokens.surface.page.l);
-		assert!(dark_l < 0.15, "Graphite preset must restore dark Quiet surface at {width}, got l={dark_l}");
 		if pictures && (width - 1500.).abs() < 1. {
 			reach::click_in_sight(&mut cx, window, ctl(PAGE, "font-trigger"));
 			settle(&mut cx, window);
@@ -200,29 +178,23 @@ pub(super) fn settings_general_appearance_and_whats_new_pass_at_all_four_widths(
 	}
 }
 
-/// The font list opens under its key where the window has room for it, and above it where it has
-/// not, never over the key (rule 14).
+/// The font list opens 4 points under its key, which has room under it at every window height
+/// (rule 14; `a_floating_menu_opens_above_its_key_without_room_under_it` covers the other side).
 #[test]
-fn the_font_list_opens_under_its_key_with_room_and_above_it_without() {
-	for (height, under, picture) in [(1400., true, "settings-font-list-under-1500"), (HEIGHT, false, "settings-font-list-above-1500")] {
-		let (mut cx, window, frame) = open_in(size(px(1500.), px(height)), |_| views::with_data(clock::now_ms()), Place::Settings);
-		prepare_settings(&mut cx, window, &frame);
-		cx.update_window(window, |_, window, cx| window.click(ctl(PAGE, "nav-appearance"), cx)).unwrap();
-		settle(&mut cx, window);
-		reach::click_in_sight(&mut cx, window, ctl(PAGE, "font-trigger"));
-		settle(&mut cx, window);
-		let (key, list, breaches) = cx
-			.update_window(window, |_, window, _| {
-				let found = Found::all(&window.elements());
-				(window.find(ctl(PAGE, "font-trigger")).bounds(), window.find(reg("settings:font-menu")).bounds(), rules::key_in_sight(&found))
-			})
-			.unwrap();
-		assert!(breaches.is_empty(), "{height}:\n{}", breaches.join("\n"));
-		if under {
-			assert!((f32::from(list.top() - key.bottom()) - 4.).abs() < 0.5, "at {height} the list is not 4 pt under its key: {list:?} {key:?}");
-		} else {
-			assert!((f32::from(key.top() - list.bottom()) - 4.).abs() < 0.5, "at {height} the list is not 4 pt above its key: {list:?} {key:?}");
-		}
-		headless::picture(&mut cx, window, picture);
-	}
+fn the_font_list_opens_under_its_key() {
+	let (mut cx, window, frame) = open_in(size(px(1500.), px(HEIGHT)), |_| views::with_data(clock::now_ms()), Place::Settings);
+	prepare_settings(&mut cx, window, &frame);
+	cx.update_window(window, |_, window, cx| window.click(ctl(PAGE, "nav-appearance"), cx)).unwrap();
+	settle(&mut cx, window);
+	reach::click_in_sight(&mut cx, window, ctl(PAGE, "font-trigger"));
+	settle(&mut cx, window);
+	let (key, list, breaches) = cx
+		.update_window(window, |_, window, _| {
+			let found = Found::all(&window.elements());
+			(window.find(ctl(PAGE, "font-trigger")).bounds(), window.find(reg("settings:font-menu")).bounds(), rules::key_in_sight(&found))
+		})
+		.unwrap();
+	assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+	assert!((f32::from(list.top() - key.bottom()) - 4.).abs() < 0.5, "the list is not 4 pt under its key: {list:?} {key:?}");
+	headless::picture(&mut cx, window, "settings-font-list-1500");
 }

@@ -25,21 +25,21 @@ use crate::pages::lesson::LessonPage;
 
 /// Draws the lesson's live title (or inline rename field) plus its compact vertical actions
 /// trigger over the lit Space tab's sliding surface.
-pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, (ink, bg): (Hsla, Hsla), narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(super) fn lesson_bar_crumb(lesson: &Entity<LessonPage>, ink: Hsla, narrow: bool, window: &mut Window, cx: &mut App) -> AnyElement {
 	let (title, renaming) = {
 		let state = lesson.read(cx);
 		(state.title().clone(), state.panels.rename.as_ref().map(|r| (r.field.clone(), r.error.clone())))
 	};
 	let rename_page = lesson.clone();
-	let crumb = session_bar_crumb(title, renaming.clone(), (ink, bg), narrow, move |window, cx| rename_page.update(cx, |p, cx| p.start_rename(window, cx)), window, cx);
-	let more = renaming.is_none().then(|| lesson_more(lesson, (ink, bg), window, cx));
+	let crumb = session_bar_crumb(title, renaming.clone(), ink, narrow, move |window, cx| rename_page.update(cx, |p, cx| p.start_rename(window, cx)), window, cx);
+	let more = renaming.is_none().then(|| lesson_more(lesson, ink, window, cx));
 	h_flex().min_w_0().flex_shrink(1.).items_center().child(crumb).children(more).into_any_element()
 }
 
 fn session_bar_crumb(
 	title: SharedString,
 	renaming: Option<(Entity<InputState>, Option<SharedString>)>,
-	(ink, bg): (Hsla, Hsla),
+	ink: Hsla,
 	narrow: bool,
 	on_rename: impl Fn(&mut Window, &mut App) + 'static,
 	window: &mut Window,
@@ -63,7 +63,6 @@ fn session_bar_crumb(
 	let max_w = if narrow { px(180.) } else { px(320.) };
 	let words = Words::new(title.clone(), Role::Ui, ink).fixed().named("head", "where").medium().cut().publish_cut();
 	Key::new(ctl("head", "title"), KeyKind::Bar)
-		.on_lit(ink, bg)
 		.min_w_0()
 		.flex_shrink(1.)
 		.max_w(max_w)

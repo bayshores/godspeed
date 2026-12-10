@@ -213,7 +213,7 @@ impl Frame {
 		}
 		let open = self.shortcuts.as_ref()?;
 		let width = dialog::width(px(shortcuts::WIDTH), window, cx);
-		let card = Card { name: shortcuts::NAME, title: shortcuts::TITLE.into(), width, body: shortcuts::body(width, cx) };
+		let card = Card { name: shortcuts::NAME, title: shortcuts::TITLE.into(), width, body: shortcuts::body(width, cx), has_cancel: false };
 		let frame = cx.entity();
 		let close = move |window: &mut Window, cx: &mut App| {
 			frame.update(cx, |frame, cx| {
@@ -250,7 +250,7 @@ impl Frame {
 			.child(Words::new(format!("Version {VERSION}"), Role::Body, bar.ink).named("about", "version"))
 			.child(Words::new("A desktop learning workspace.", Role::Ui, bar.muted).named("about", "line").wraps())
 			.into_any_element();
-		let card = Card { name: "about", title: "About godspeed".into(), width, body };
+		let card = Card { name: "about", title: "About godspeed".into(), width, body, has_cancel: false };
 		let frame = cx.entity();
 		let close = move |window: &mut Window, cx: &mut App| {
 			frame.update(cx, |frame, cx| {

@@ -120,7 +120,7 @@ pub(crate) fn moon_element(fact: &GraphFactRecord, diameter: f32) -> AnyElement 
 
 /// Small colored topic status square used in topic link chips and tabs.
 pub(crate) fn topic_mark(topic: &GraphTopicRecord, cx: &App) -> AnyElement {
-	div().flex_none().size(px(8.)).rounded(px(2.)).bg(topic_hsla(topic.status, topic.rate, cx)).into_any_element()
+	div().flex_none().size(px(8.)).rounded(cx.look().tokens.radius.square).bg(topic_hsla(topic.status, topic.rate, cx)).into_any_element()
 }
 
 /// Renders the Graph page's `"Delete fact?"` / `"Delete N facts?"` modal when open.

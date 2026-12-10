@@ -12,7 +12,7 @@ use crate::derive::settings_agent::{area_parts, comma_number, part_display_name,
 use crate::kit::field::field;
 use crate::kit::keys::{self, Key, KeyKind};
 use crate::kit::pixel_icon::{PixelGlyph, PixelIcon};
-use crate::kit::settings::{page_title, tab_key_bare, tab_row_sliding};
+use crate::kit::settings::{page_title, tab_key, tab_row_sliding};
 use crate::kit::sheet::sheet;
 use crate::kit::words::{Role, Words};
 use crate::kit::{ctl, reg};
@@ -177,7 +177,7 @@ pub(crate) fn draw_remembered(page: &Entity<SettingsTeachingPage>, teacher: &str
 		}
 	};
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "notes-action-error").wraps());
-	sheet(None, cx)
+	sheet(cx)
 		.id(reg("settings-teaching:remembered"))
 		.flex()
 		.flex_col()
@@ -294,11 +294,8 @@ pub(crate) fn draw_instructions(page: &Entity<SettingsTeachingPage>, area_id: &'
 	let side = cx.look().tokens.space.page_side.at(room.width);
 
 	let back_page = page.clone();
-	let (text_two, text_one) = {
-		let tokens = &cx.look().tokens;
-		(tokens.text.two, tokens.text.one)
-	};
-	let back_btn = Key::new(ctl(PAGE, "instructions-back"), KeyKind::Flat)
+	let text_two = cx.look().tokens.text.two;
+	let back_btn = Key::new(ctl(PAGE, "instructions-back"), KeyKind::Row)
 		.aria_label("Back to Teaching")
 		.h(px(32.))
 		.px(px(8.))
@@ -309,7 +306,7 @@ pub(crate) fn draw_instructions(page: &Entity<SettingsTeachingPage>, area_id: &'
 
 	let tabs = draw_part_tabs(page, &parts, &active_part, cx);
 	let picked_idx = parts.iter().position(|part| part.path == active_part);
-	let tab_bar = tab_row_sliding((reg("settings-teaching:parts"), "settings-teaching:parts"), tabs, picked_idx, (text_one, px(2.)), window, cx);
+	let tab_bar = tab_row_sliding((reg("settings-teaching:parts"), "settings-teaching:parts"), tabs, picked_idx, window, cx);
 	let tokens = &cx.look().tokens;
 
 	let editor = div()
@@ -336,7 +333,7 @@ pub(crate) fn draw_instructions(page: &Entity<SettingsTeachingPage>, area_id: &'
 	let err_el = error.map(|msg| Words::new(msg, Role::Ui, tokens.status.wrong).named(PAGE, "instructions-error").wraps());
 	let narrow = room.size.width < px(900.);
 	let page_max_w = tokens.size.page_max_w;
-	let editor_sheet = sheet(None, cx)
+	let editor_sheet = sheet(cx)
 		.flex()
 		.flex_col()
 		.w_full()
@@ -392,7 +389,7 @@ fn draw_part_tabs(
 			} else {
 				part_display_name(&part.path).to_owned()
 			};
-			tab_key_bare(PAGE, &format!("part-tab-{i}"), label, selected, cx)
+			tab_key(PAGE, &format!("part-tab-{i}"), label, selected, cx)
 				.on_click(move |_, window, cx| switch_page.update(cx, |p, cx| p.switch_part(path.clone(), window, cx)))
 				.into_any_element()
 		})

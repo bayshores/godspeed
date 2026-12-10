@@ -18,7 +18,6 @@ use super::{HEIGHT, click_and_settle, frames_asked_at_rest, open_in, settle, vie
 use crate::frame::Frame;
 use crate::headless;
 use crate::kit::{ctl, reg};
-use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
 use crate::pages::Place;
 use crate::records::feed::tests::RUNTIME;
 
@@ -181,24 +180,14 @@ fn check_sync_dialog_widths_themes_and_selection() {
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "reduced-motion Sync files dialog asks frames at rest");
 	}
 
-	// All four standard widths + 800px narrow check + Ink dark / Paper light screenshots.
-	for (width, tag, paper) in [
-		(1440., Some("sync-dialog-ink-1440"), false),
-		(1440., Some("sync-dialog-paper-1440"), true),
-		(800., Some("sync-dialog-narrow-800"), false),
-		(720., None, false),
-		(1100., None, false),
-		(2200., None, false),
-	] {
+	// All four standard widths and an 800 px narrow check, with pictures at 1440 and 800.
+	for (width, tag) in [(1440., Some("sync-dialog-1440")), (800., Some("sync-dialog-narrow-800")), (720., None), (1100., None), (2200., None)] {
 		let (mut cx, window, frame) = open_in(size(px(width), px(HEIGHT)), move |_| views::with_data(now), prob_place.clone());
-		if paper {
-			cx.update(|cx| crate::look::apply_appearance(&AppearanceSpec { background: Some(PAPER_HEX.into()), ..Default::default() }, cx));
-		}
 		seed_overview(&mut cx, window, &frame, mixed_sync_overview());
 		open_sync_from_space_menu(&mut cx, window, "spc_prob");
 		settle(&mut cx, window);
 
-		check_overlay(&mut cx, window, "reg:dialog:sync-files", &format!("Sync files dialog at {width} (paper={paper})"));
+		check_overlay(&mut cx, window, "reg:dialog:sync-files", &format!("Sync files dialog at {width}"));
 		assert_eq!(frames_asked_at_rest(&mut cx, window), 0, "Sync files dialog asks frames at rest ({width})");
 		if let Some(name) = tag {
 			headless::picture(&mut cx, window, name);

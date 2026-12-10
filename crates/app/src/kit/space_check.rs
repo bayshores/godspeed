@@ -6,8 +6,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div, px};
 
-use super::dialog;
-use super::keys::{Key, KeyKind};
+use super::keys::{self, Key, KeyKind};
 use super::pixel;
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::popup::OnAction;
@@ -42,14 +41,13 @@ pub(crate) struct SpaceCheckView {
 pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
-	let fill = tokens.floating_popup_fill();
+	let fill = tokens.menu.fill;
 	let on_close = view.on_close.clone();
 	let close_btn = Key::new(ctl("space-notice", "close"), KeyKind::Bar)
-		.on_floating_popup()
 		.size(px(24.))
 		.justify_center()
 		.tip("Close")
-		.child(PixelIcon::new(PixelGlyph::Close).color(tokens.floating_popup_muted()))
+		.child(PixelIcon::new(PixelGlyph::Close).color(tokens.text.two))
 		.on_click(move |_, window, cx| on_close(window, cx));
 
 	if let SpaceCheckMode::Undone { title, left } = view.mode {
@@ -60,7 +58,7 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 			.gap(px(8.))
 			.child(div().flex_1().min_w_0().child(Words::new(title, Role::Key, bar.ink).named("space-notice", "title").wraps()))
 			.child(close_btn);
-		let body = left.map(|words| Words::new(words, Role::Ui, tokens.floating_popup_muted()).named("space-notice", "left").wraps());
+		let body = left.map(|words| Words::new(words, Role::Ui, tokens.text.two).named("space-notice", "left").wraps());
 		return v_flex()
 			.id(reg("space-notice"))
 			.relative()
@@ -69,7 +67,7 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 			.gap(px(8.))
 			.rounded(tokens.radius.menu)
 			.occlude()
-			.child(pixel::floating_popup_backdrop(fill))
+			.child(pixel::popup_backdrop(fill, cx))
 			.child(head)
 			.children(body)
 			.test_support()
@@ -86,14 +84,13 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 		.child(close_btn);
 
 	let (shown, more) = card_lines(&view.check.lines);
-	let muted = tokens.floating_popup_muted();
-	let wrong = tokens.floating_popup_wrong();
+	let muted = tokens.text.two;
+	let wrong = tokens.status.wrong;
 	let line_els = shown.iter().enumerate().map(|(at, line)| Words::new(line.clone(), Role::Ui, muted).named("space-notice", &format!("line-{at}")).wraps());
 	let more_el = (more > 0).then(|| Words::new(format!("and {more} more"), Role::Ui, muted).named("space-notice", "more"));
 	let said_el = view.check.said.as_ref().map(|said| Words::new(said.clone(), Role::Ui, muted).named("space-notice", "said").clamped(2));
 	let on_open = view.on_open.clone();
 	let open_body = Key::new(ctl("space-notice", "open"), KeyKind::Bar)
-		.on_floating_popup()
 		.w_full()
 		.p(px(4.))
 		.items_start()
@@ -106,7 +103,7 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 		_ => None,
 	};
 	let on_undo = view.on_undo.clone();
-	let mut undo_btn = dialog::plain_key("space-notice", "undo", "Undo", cx);
+	let mut undo_btn = keys::plain("space-notice", "undo", "Undo", cx);
 	if busy {
 		undo_btn = undo_btn.disabled(true);
 	} else {
@@ -120,7 +117,7 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 		.p(px(14.))
 		.gap(px(8.))
 		.occlude()
-		.child(pixel::floating_popup_backdrop(fill))
+		.child(pixel::popup_backdrop(fill, cx))
 		.child(head)
 		.child(open_body)
 		.children(err)
@@ -132,8 +129,6 @@ pub(crate) fn space_check_card(view: SpaceCheckView, cx: &App) -> AnyElement {
 /// Everything the corner card needs to offer one space check.
 pub(crate) struct SpaceCheckOfferView {
 	pub(crate) offer: SpaceCheckOffer,
-	/// Color index of the offered space so `Run check` wears the space's color when known.
-	pub(crate) space_color: Option<usize>,
 	/// Run check or Skip is on its way to the services.
 	pub(crate) busy: bool,
 	pub(crate) error: Option<SharedString>,
@@ -145,7 +140,7 @@ pub(crate) struct SpaceCheckOfferView {
 pub(crate) fn space_check_offer_card(view: SpaceCheckOfferView, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let bar = tokens.bar;
-	let (muted, wrong) = (tokens.floating_popup_muted(), tokens.floating_popup_wrong());
+	let (muted, wrong) = (tokens.text.two, tokens.status.wrong);
 	let tier_ink = if view.offer.tier == WeightTier::Heavy { wrong } else { muted };
 	let head = h_flex()
 		.w_full()
@@ -160,11 +155,8 @@ pub(crate) fn space_check_offer_card(view: SpaceCheckOfferView, cx: &App) -> Any
 	let more_el = (more > 0).then(|| Words::new(format!("and {more} more"), Role::Ui, muted).named("space-notice", "more"));
 	let err = view.error.map(|msg| Words::new(msg, Role::Ui, wrong).named("space-notice", "error").wraps());
 
-	let mut skip = dialog::plain_key("space-notice", "skip", "Skip", cx);
-	let mut run = match view.space_color {
-		Some(idx) => super::keys::space_main("space-notice", "run", "Run check", idx, cx),
-		None => dialog::main_key("space-notice", "run", "Run check", cx),
-	};
+	let mut skip = keys::plain("space-notice", "skip", "Skip", cx);
+	let mut run = keys::main("space-notice", "run", "Run check", cx);
 	if view.busy {
 		skip = skip.disabled(true);
 		run = run.disabled(true);
@@ -181,7 +173,7 @@ pub(crate) fn space_check_offer_card(view: SpaceCheckOfferView, cx: &App) -> Any
 		.p(px(14.))
 		.gap(px(8.))
 		.occlude()
-		.child(pixel::floating_popup_backdrop(tokens.floating_popup_fill()))
+		.child(pixel::popup_backdrop(tokens.menu.fill, cx))
 		.child(head)
 		.children(scope)
 		.child(v_flex().w_full().gap(px(4.)).children(reasons).children(more_el))

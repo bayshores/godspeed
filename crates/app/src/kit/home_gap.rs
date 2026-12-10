@@ -1,13 +1,13 @@
 //! Missing-deadline corner pop-up card (`gap-notice`): sits in its dedicated Frame slot directly
-//! above `NoticeStack` so auto-dismissing notices never crowd or dismiss it. Uses `tokens.bar.*`
-//! dark pop-up tones for high contrast on both dark Graphite and light Paper.
+//! above `NoticeStack` so auto-dismissing notices never crowd or dismiss it. Its words use
+//! `tokens.bar.*` over the pop-up's glass.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, Pixels, SharedString, TestSupportExt as _, px};
 use gs_core::spaces::space_gaps::Gap;
 
-use super::dialog;
+use super::keys;
 use super::pixel;
 use super::words::{Role, Words};
 use super::reg;
@@ -34,13 +34,13 @@ pub(crate) fn gap_card(model: GapCardModel, max_w: Pixels, cx: &App) -> AnyEleme
 	let bar = &tokens.bar;
 	let width = max_w.min(px(CORNER_WIDTH));
 	let head = Words::new(model.gap.title.clone(), Role::Section, bar.ink).named("gap-notice", "title").wraps();
-	let line = Words::new(model.gap.line.clone(), Role::Ui, tokens.floating_popup_muted()).named("gap-notice", "line").wraps();
-	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, tokens.floating_popup_wrong()).named("gap-notice", "error").wraps());
+	let line = Words::new(model.gap.line.clone(), Role::Ui, tokens.text.two).named("gap-notice", "line").wraps();
+	let error = model.error.clone().map(|err| Words::new(err, Role::Ui, tokens.status.wrong).named("gap-notice", "error").wraps());
 	let busy = model.busy;
 	let main_key = if model.gap.close {
 		let (frame, gap_key, space_id, space_name, color) =
 			(model.frame.clone(), SharedString::from(model.gap.key.clone()), SharedString::from(model.gap.space_id.clone()), model.space_name.clone(), model.space_color);
-		let mut key = dialog::plain_key("gap-notice", "close-space", "Close space", cx);
+		let mut key = keys::plain("gap-notice", "close-space", "Close space", cx);
 		if busy {
 			key = key.disabled(true);
 		} else {
@@ -51,7 +51,7 @@ pub(crate) fn gap_card(model: GapCardModel, max_w: Pixels, cx: &App) -> AnyEleme
 		let (frame, key_id, space_id, space_name) =
 			(model.frame.clone(), SharedString::from(model.gap.key.clone()), SharedString::from(model.gap.space_id.clone()), model.space_name.clone());
 		let label = format!("Ask {}", model.teacher);
-		let mut key = dialog::plain_key("gap-notice", "update", label, cx);
+		let mut key = keys::plain("gap-notice", "update", label, cx);
 		if busy {
 			key = key.disabled(true);
 		} else {
@@ -61,7 +61,7 @@ pub(crate) fn gap_card(model: GapCardModel, max_w: Pixels, cx: &App) -> AnyEleme
 	};
 	let answer_key = {
 		let (frame, space_id, key_id) = (model.frame.clone(), SharedString::from(model.gap.space_id.clone()), SharedString::from(model.gap.key.clone()));
-		let mut key = dialog::plain_key("gap-notice", "answer", model.gap.answer.clone(), cx);
+		let mut key = keys::plain("gap-notice", "answer", model.gap.answer.clone(), cx);
 		if busy {
 			key = key.disabled(true);
 		} else {
@@ -79,7 +79,7 @@ pub(crate) fn gap_card(model: GapCardModel, max_w: Pixels, cx: &App) -> AnyEleme
 		.py(px(14.))
 		.gap(px(8.))
 		.occlude()
-		.child(pixel::floating_popup_backdrop(tokens.floating_popup_fill()))
+		.child(pixel::popup_backdrop(tokens.menu.fill, cx))
 		.child(head)
 		.child(line)
 		.children(error)

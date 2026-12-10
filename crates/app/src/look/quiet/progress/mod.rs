@@ -387,7 +387,7 @@ fn space_middle_sheet(model: &ProgressModel, shown: &Shown, room: Room, wide: bo
 		),
 	};
 	let guarded = if drawn.leaving { motion::inert(div().size_full().flex().flex_col().child(middle_contents)).into_any_element() } else { middle_contents };
-	middle_sheet_frame(PAGE, Some(model.space.color_index), wide, guarded, drawn.opacity, cx)
+	middle_sheet_frame(PAGE, wide, guarded, drawn.opacity, cx)
 }
 
 fn space_made_actions(model: &ProgressModel, shown: &Shown, selected_sheet_id: Option<&str>) -> Vec<MadeFooterAction> {

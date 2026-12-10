@@ -149,7 +149,7 @@ fn note_chip(
 	let path = card.path.clone().unwrap_or_default();
 	let open_page = page.clone();
 	let mark = (card.kind == NoteKind::Mine).then(|| Words::new("Yours", Role::Count, tokens.text.three).named("lesson", &format!("note-mark-{at}")));
-	Key::new(ctl("lesson", &format!("note-page-{at}")), KeyKind::OnRaised)
+	Key::new(ctl("lesson", &format!("note-page-{at}")), KeyKind::Tile)
 		.small()
 		.h_auto()
 		.min_h(tokens.size.chip)

@@ -37,6 +37,8 @@ pub(crate) struct Moves {
 	/// A menu, a pop-up or a tooltip opening toward its anchor, and closing.
 	pub(crate) pop: PopMoves,
 	pub(crate) dialog: DialogMoves,
+	/// The window's tint gliding to the next space's color.
+	pub(crate) tint: Move,
 }
 
 #[derive(Clone, Copy)]

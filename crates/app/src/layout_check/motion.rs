@@ -91,13 +91,13 @@ fn check_stages(cx: &mut HeadlessAppContext, window: AnyWindowHandle, half_ms: u
 fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
 	let Moves {
 		hover, press, page, next, placeholder, fill, activity, meter, done, glide, focus, arrive,
-		rise, turn, lesson, pop, dialog, column_close,
+		rise, turn, lesson, pop, dialog, column_close, tint,
 	} = moves;
 	[
 		hover.enter.length, hover.leave.length, press.down.length, page.enter.length, next.enter.length,
 		placeholder.reveal.length, fill.length, activity.width.length,
 		meter.first.length, done.check.length, glide.length, focus.length, arrive.length, rise.enter.length,
-		turn.length, lesson.wait.length, pop.enter.length, dialog.enter.length, column_close.length,
+		turn.length, lesson.wait.length, pop.enter.length, dialog.enter.length, column_close.length, tint.length,
 	]
 	.len()
 }
@@ -106,7 +106,7 @@ fn every_move_kind_in_moves_is_named(moves: &Moves) -> usize {
 #[test]
 fn hover_press_and_focus_break_no_rule_and_rest_quietly() {
 	let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
-	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 19);
+	assert_eq!(cx.update(|cx| every_move_kind_in_moves_is_named(&cx.look().moves)), 20);
 	settle(&mut cx, window);
 	let center = cx.update_window(window, |_, window, _| window.find(ctl("nav", "home")).bounds().center()).unwrap();
 	cx.update_window(window, |_, window, cx| window.pointer_move(center, None, cx)).unwrap();
@@ -120,6 +120,38 @@ fn hover_press_and_focus_break_no_rule_and_rest_quietly() {
 	cx.update_window(window, |_, window, cx| frame.update(cx, |frame, cx| frame.take_keys(window, cx))).unwrap();
 	press_key(&mut cx, window, "tab");
 	check_stages(&mut cx, window, 60, 200, "focus ring", check_drawn);
+}
+
+/// Covers `tint`: the window's tint glides from Home's color to a space's through a middle of its
+/// own, and the words follow it; under Reduce Motion it is a 0.1 s fade.
+#[test]
+fn the_tint_glides_between_spaces_and_fades_under_reduced_motion() {
+	for reduced in [false, true] {
+		let (mut cx, window, frame) = open(1100., |_| views::with_data(clock::now_ms()), Place::Home);
+		cx.update(|cx| cx.set_reduce_motion(reduced));
+		settle(&mut cx, window);
+		let home = cx.update(|cx| cx.look().tokens.tint);
+		assert_eq!(home, crate::look::tint::space_color(None));
+		cx.update(|cx| frame.update(cx, |frame, cx| frame.go(Place::Space { id: "spc_span".into(), page: SpacePage::Progress }, cx)));
+		cx.run_until_parked();
+		draw(&mut cx, window);
+		// Spanish is stored as color 6.
+		let target = crate::look::tint::space_color(Some(5));
+		assert_ne!(home, target, "the fixture's space must have its own color");
+		step_draw(&mut cx, window, if reduced { 50 } else { 300 });
+		let middle = cx.update(|cx| cx.look().tokens.tint);
+		assert!(middle != home && middle != target, "reduced {reduced}: the tint is between the two colors in the middle");
+		check_stages(&mut cx, window, 150, 700, "tint glide", check_drawn);
+		let (end, words) = cx.update(|cx| (cx.look().tokens.tint, cx.look().tokens.text.max));
+		assert_eq!(end, target);
+		assert_eq!(words, crate::look::tint::words(target), "the words take the space's color");
+		cx.update(|cx| {
+			let kit = gpui_kit::component::Theme::global(cx);
+			assert_eq!(kit.foreground, cx.look().tokens.text.one, "the Kit's words follow the tint");
+			let bars = gpui_kit::base::Theme::global(cx).scrollbar.mode();
+			assert!(matches!(bars, gpui_kit::base::ScrollbarMode::Always), "the scroll bars stay the app's, always shown");
+		});
+	}
 }
 
 /// Covers `page`, `fill`, `slide`, `activity` and `arrive`.
@@ -419,10 +451,10 @@ fn placeholder_reveal_breaks_no_rule_and_rests_quietly() {
 	check_stages(&mut cx, window, 60, 250, "placeholder reveal", check_drawn);
 }
 
-/// Covers Wave P2 chrome geometry across Graphite and Paper light: exact top bar, left-docked
+/// Covers Wave P2 chrome geometry: exact top bar, left-docked
 /// Quick File Tree drawer, hanging bar-dark dialogs/menus, and Space Progress + right strip Peek.
 #[test]
-fn wave_p2_chrome_layouts_and_paper_dark_popups() {
+fn wave_p2_chrome_layouts_and_hanging_popups() {
 	let pictures = std::env::var_os(super::GS_LAYOUT_PICTURES).is_some();
 
 	// 1. Home at 1500x900 and 1100x800: unified top bar (Study tab, no Ask tab) & .lh-dots backdrop.
@@ -464,7 +496,7 @@ fn wave_p2_chrome_layouts_and_paper_dark_popups() {
 		}
 	}
 
-	// 3. Space Progress with 4 px sliding spot underline + right strip nook + Peek sheet.
+	// 3. Space Progress with its sliding lit tab, the right strip nook and the Peek sheet.
 	{
 		let (mut cx, window, _) = open(1500., |_| progress_full(clock::now_ms()), Place::Space { id: FULL.into(), page: SpacePage::Progress });
 		settle(&mut cx, window);
@@ -481,7 +513,7 @@ fn wave_p2_chrome_layouts_and_paper_dark_popups() {
 		}
 	}
 
-	// 4. Hanging bar-dark Dialog & Menu on Graphite dark AND Paper light.
+	// 4. The hanging dialog.
 	{
 		let (mut cx, window, _) = open(1500., |_| views::with_data(clock::now_ms()), Place::Home);
 		settle(&mut cx, window);
@@ -489,41 +521,10 @@ fn wave_p2_chrome_layouts_and_paper_dark_popups() {
 		press_key(&mut cx, window, "?");
 		settle(&mut cx, window);
 		let top = cx.update_window(window, |_, window, _| f32::from(window.find(reg("dialog:shortcuts")).bounds().top())).unwrap();
-		assert!((top - 48.).abs() < 0.5, "Graphite hanging dialog must pin at y=48, got {top}");
-		check_overlay(&mut cx, window, Some("reg:dialog:shortcuts"), "p2-hanging-dialog-graphite-1500");
+		assert!((top - 48.).abs() < 0.5, "the hanging dialog must pin at y=48, got {top}");
+		check_overlay(&mut cx, window, Some("reg:dialog:shortcuts"), "p2-hanging-dialog-1500");
 		if pictures {
-			headless::picture(&mut cx, window, "p2-hanging-dialog-graphite-1500");
-		}
-		press_key(&mut cx, window, "escape");
-		settle(&mut cx, window);
-
-		// Switch live to Paper light and verify bar-dark hanging Dialog & Menu + undimmed top bar.
-		cx.update(|cx| {
-			crate::look::apply_appearance(
-				&crate::look::derive_theme::AppearanceSpec { background: Some(crate::look::derive_theme::PAPER_HEX.into()), ..Default::default() },
-				cx,
-			);
-		});
-		settle(&mut cx, window);
-		let (page_l, dialog_l, menu_l) = cx.update(|cx| {
-			let t = &cx.look().tokens;
-			(t.surface.page.l, t.dialog.fill.l, t.menu.fill.l)
-		});
-		assert!(page_l > 0.7 && dialog_l < 0.2 && menu_l < 0.2, "Paper light must keep bar-dark popups (page={page_l}, dialog={dialog_l}, menu={menu_l})");
-		press_key(&mut cx, window, "escape");
-		press_key(&mut cx, window, "?");
-		settle(&mut cx, window);
-		check_overlay(&mut cx, window, Some("reg:dialog:shortcuts"), "p2-hanging-dialog-paper-1500");
-		if pictures {
-			headless::picture(&mut cx, window, "p2-hanging-dialog-paper-1500");
-		}
-		press_key(&mut cx, window, "escape");
-		settle(&mut cx, window);
-		click(&mut cx, window, ctl("nav", "app"));
-		settle(&mut cx, window);
-		check_overlay(&mut cx, window, Some("reg:menu:app-menu"), "p2-hanging-menu-paper-1500");
-		if pictures {
-			headless::picture(&mut cx, window, "p2-hanging-menu-paper-1500");
+			headless::picture(&mut cx, window, "p2-hanging-dialog-1500");
 		}
 	}
 }

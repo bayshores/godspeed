@@ -138,7 +138,7 @@ impl Render for CodeEditorBox {
 							.appearance(false)
 							.bordered(false)
 							.font_family(tokens.fonts.mono)
-							.text_size(px(14.)),
+							.text_size(tokens.type_.count.size),
 					)
 					.test_support(),
 			)
@@ -159,7 +159,7 @@ pub(crate) fn draw(page: &Entity<LessonPage>, asking: &Asking, _busy: bool, cx: 
 			.p(px(12.))
 			.rounded(tokens.radius.field)
 			.bg(tokens.surface.well)
-			.child(div().w_full().font_family(tokens.fonts.mono).text_size(px(13.)).text_color(tokens.text.one).child(code.clone()))
+			.child(div().w_full().font_family(tokens.fonts.mono).text_size(tokens.type_.small.size).text_color(tokens.text.one).child(code.clone()))
 			.test_support()
 			.into_any_element(),
 		Some(_) => div().into_any_element(),

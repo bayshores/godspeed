@@ -148,7 +148,7 @@ fn files_section(spec: &SpaceLeftColumnSpec<'_>, window: &mut Window, cx: &mut A
 
 	if empty_space {
 		let on_add = spec.on_add_files.clone();
-		let add_btn = Key::new(ctl(PAGE, "add"), KeyKind::Plain)
+		let add_btn = Key::new(ctl(PAGE, "add"), KeyKind::Tile)
 			.small()
 			.px(px(10.))
 			.gap(px(6.))
@@ -177,7 +177,7 @@ fn files_section(spec: &SpaceLeftColumnSpec<'_>, window: &mut Window, cx: &mut A
 	}
 
 	let on_add = spec.on_add_files.clone();
-	let add_btn = Key::new(ctl(PAGE, "add"), KeyKind::Plain)
+	let add_btn = Key::new(ctl(PAGE, "add"), KeyKind::Tile)
 		.size(tokens.size.small_key)
 		.justify_center()
 		.tip("Add files")
@@ -307,8 +307,7 @@ fn build_file_rows(
 
 fn filter_well(input: &Entity<InputState>, on_clear: OnPress, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let clear_btn = Key::new(ctl(PAGE, "filter-clear"), KeyKind::Flat)
-		.on_page_well()
+	let clear_btn = Key::new(ctl(PAGE, "filter-clear"), KeyKind::Row)
 		.size(px(24.))
 		.justify_center()
 		.tip("Clear filter")
@@ -344,7 +343,7 @@ fn group_header(group: &LeftFileGroup, expanded: bool, on_toggle: &KeyCallback, 
 	let key = group.key.clone();
 	let toggle = on_toggle.clone();
 	let chevron = PixelIcon::new(PixelGlyph::Chevron).rotate(if expanded { 90 } else { 0 }).size(px(12.)).color(tokens.text.three);
-	Key::new(ctl(PAGE, &format!("group-{}", group.key)), KeyKind::Flat)
+	Key::new(ctl(PAGE, &format!("group-{}", group.key)), KeyKind::Row)
 		.w_full()
 		.min_h(px(32.))
 		.px(px(6.))
@@ -376,16 +375,15 @@ fn file_row(
 			.flex_none()
 			.h(px(22.))
 			.px(px(6.))
-			.rounded(px(4.))
+			.rounded(tokens.radius.mark_key)
 			.bg(tokens.surface.highlight)
 			.flex()
 			.items_center()
-			.child(Words::new("New", Role::Small, tokens.on_highlight()).named(PAGE, &format!("new-{}", file.id)))
+			.child(Words::new("New", Role::Small, tokens.text.max).named(PAGE, &format!("new-{}", file.id)))
 	});
 
-	let key = Key::new(ctl(PAGE, &format!("file-{}", file.id)), KeyKind::Flat)
+	let key = Key::new(ctl(PAGE, &format!("file-{}", file.id)), KeyKind::Row)
 		.selected(selected)
-		.row_accent(spot)
 		.w_full()
 		.min_w_0()
 		.items_start()

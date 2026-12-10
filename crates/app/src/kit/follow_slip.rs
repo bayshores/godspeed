@@ -11,8 +11,7 @@ use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::dialog;
-use super::keys::{Key, KeyKind};
+use super::keys::{self, Key, KeyKind};
 use super::pixel_icon::{PixelGlyph, PixelIcon};
 use super::words::{Role, Words};
 use super::{ctl, reg};
@@ -127,7 +126,7 @@ pub(crate) fn follow_slip(frame: &Entity<Frame>, model: &FollowSlipModel, window
 fn slip_plate(thing: &str, label: impl Into<gpui_kit::SharedString>, lit: bool, cx: &App) -> Key {
 	let bar_t = cx.look().tokens.bar;
 	let fg = if lit { bar_t.fill } else { bar_t.ink };
-	let mut key = Key::new(ctl("follow-slip", thing), KeyKind::OnPopup)
+	let mut key = Key::new(ctl("follow-slip", thing), KeyKind::Tile)
 		.h(px(30.))
 		.px(px(12.))
 		.selected(lit)
@@ -141,7 +140,7 @@ fn slip_plate(thing: &str, label: impl Into<gpui_kit::SharedString>, lit: bool, 
 fn slip_controls(frame: &Entity<Frame>, model: &FollowSlipModel, window: &Window, cx: &App) -> AnyElement {
 	let go_btn = model.go_label.clone().zip(model.view.waiting.clone()).map(|(label, action)| {
 		let frame = frame.clone();
-		dialog::plain_key("follow-slip", "go", label, cx)
+		keys::plain("follow-slip", "go", label, cx)
 			.h(px(30.))
 			.px(px(12.))
 			.on_click(move |_, _, cx| frame.update(cx, |f, cx| f.follow_go(action.clone(), cx)))

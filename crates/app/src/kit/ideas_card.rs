@@ -21,7 +21,7 @@ pub(crate) type OnIdea = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 /// The `"Ideas"` key on `page`'s writing row, opening an upward card of `groups`.
 pub(crate) fn ideas_card(page: &'static str, groups: Vec<IdeaGroup>, on_pick: OnIdea, window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
-	let trigger = Key::new(ctl(page, "ideas"), KeyKind::Plain)
+	let trigger = Key::new(ctl(page, "ideas"), KeyKind::Tile)
 		.h(tokens.size.key)
 		.px(px(12.))
 		.gap(px(6.))
@@ -56,9 +56,9 @@ pub(crate) fn idea_rows(page: &str, (group, g_idx): (&IdeaGroup, usize), (contro
 	let tokens = &cx.look().tokens;
 	let in_popup = control.is_some();
 	let (fg, muted, kind) = if in_popup {
-		(tokens.bar.ink, tokens.floating_popup_muted(), KeyKind::Bar)
+		(tokens.bar.ink, tokens.text.two, KeyKind::Bar)
 	} else {
-		(tokens.text.one, tokens.text.three, KeyKind::Flat)
+		(tokens.text.one, tokens.text.three, KeyKind::Row)
 	};
 	group
 		.ideas
@@ -77,7 +77,7 @@ pub(crate) fn idea_rows(page: &str, (group, g_idx): (&IdeaGroup, usize), (contro
 					.into_any_element();
 			}
 			let (line, control, on_pick) = (idea.line.clone(), control.clone(), on_pick.clone());
-			let mut row = Key::new(ctl(page, &tag), kind)
+			let row = Key::new(ctl(page, &tag), kind)
 				.w_full()
 				.min_h(px(36.))
 				.px(px(12.))
@@ -90,9 +90,6 @@ pub(crate) fn idea_rows(page: &str, (group, g_idx): (&IdeaGroup, usize), (contro
 					}
 					on_pick(line.clone(), window, cx);
 				});
-			if in_popup {
-				row = row.on_floating_popup();
-			}
 			row.into_any_element()
 		})
 		.collect()

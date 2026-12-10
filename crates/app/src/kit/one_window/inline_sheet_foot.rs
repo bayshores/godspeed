@@ -12,6 +12,7 @@ use gpui_kit::{AnyElement, App, ImageSource, SharedString, TestSupportExt as _, 
 
 use super::inline_sheet::{InlineSheetSpec, PAGE};
 use crate::derive::cheat_sheet::{PointedRegion, empty_chat_line, pointed_label};
+use crate::kit::glass;
 use crate::kit::cheat_sheet::approvals::sheet_approval_card;
 use crate::kit::cheat_sheet::chat::NEWER_NOTICE;
 use crate::kit::keys::{Key, KeyKind};
@@ -31,7 +32,7 @@ pub(super) fn pointing_banner(model: &CheatSheetModel, cx: &App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let words = model.point_error.clone().unwrap_or_else(|| SharedString::from("Click on a page to point at the part you mean"));
 	let page = model.page.clone();
-	let cancel = Key::new(ctl(PAGE, "point-cancel"), KeyKind::OnRaised)
+	let cancel = Key::new(ctl(PAGE, "point-cancel"), KeyKind::Tile)
 		.h(tokens.size.bar_key)
 		.px(px(10.))
 		.child(Words::new("Cancel", Role::Key, tokens.text.one).named(PAGE, "point-cancel"))
@@ -57,7 +58,7 @@ pub(super) fn empty_sheet_prompt(model: &CheatSheetModel, view: &SheetStudioView
 	let tokens = &cx.look().tokens;
 	let older = (view.older_format && view.running.is_none()).then(|| {
 		let remake_page = model.page.clone();
-		let remake = Key::new(ctl(PAGE, "remake"), KeyKind::OnRaised)
+		let remake = Key::new(ctl(PAGE, "remake"), KeyKind::Tile)
 			.h(tokens.size.key)
 			.px(px(14.))
 			.child(Words::new("Make it again", Role::Key, tokens.text.one).named(PAGE, "remake"))
@@ -69,8 +70,8 @@ pub(super) fn empty_sheet_prompt(model: &CheatSheetModel, view: &SheetStudioView
 			.justify_between()
 			.gap(px(10.))
 			.p(px(14.))
-			.rounded(tokens.radius.block)
-			.bg(tokens.surface.page)
+			.relative()
+			.child(glass::backdrop(tokens.glass.card))
 			.child(
 				div()
 					.flex_1()
@@ -85,8 +86,8 @@ pub(super) fn empty_sheet_prompt(model: &CheatSheetModel, view: &SheetStudioView
 		.w_full()
 		.p(px(24.))
 		.gap(px(12.))
-		.rounded(tokens.radius.raised)
-		.bg(tokens.surface.page)
+		.relative()
+		.child(glass::backdrop(tokens.glass.card))
 		.child(Words::new("What do you want on your cheat sheet?", Role::Display, tokens.text.one).named(PAGE, "empty-heading").wraps())
 		.child(Words::new(empty_chat_line(false), Role::Body, tokens.text.two).named(PAGE, "empty-body").wraps())
 		.children(older)
@@ -119,7 +120,7 @@ pub(super) fn live_status_blocks(model: &CheatSheetModel, view: &SheetStudioView
 		} else {
 			format!("{} is making your sheet...", model.teacher)
 		};
-		let stop_btn = Key::new(ctl(PAGE, "stop"), KeyKind::OnRaised)
+		let stop_btn = Key::new(ctl(PAGE, "stop"), KeyKind::Tile)
 			.h(tokens.size.bar_key)
 			.px(px(12.))
 			.child(Words::new("Stop", Role::Key, tokens.text.one).named(PAGE, "stop"))
@@ -133,8 +134,8 @@ pub(super) fn live_status_blocks(model: &CheatSheetModel, view: &SheetStudioView
 				.gap(px(10.))
 				.px(px(14.))
 				.py(px(10.))
-				.rounded(tokens.radius.block)
-				.bg(tokens.surface.page)
+				.relative()
+				.child(glass::backdrop(tokens.glass.card))
 				.child(Words::new(label, Role::Ui, tokens.text.two).named(PAGE, "working"))
 				.child(stop_btn)
 				.test_support()
@@ -146,7 +147,7 @@ pub(super) fn live_status_blocks(model: &CheatSheetModel, view: &SheetStudioView
 	} else if let Some(err) = &view.error {
 		let retry_page = model.page.clone();
 		let tokens = &cx.look().tokens;
-		let retry_btn = Key::new(ctl(PAGE, "retry"), KeyKind::OnRaised)
+		let retry_btn = Key::new(ctl(PAGE, "retry"), KeyKind::Tile)
 			.h(tokens.size.bar_key)
 			.px(px(12.))
 			.child(Words::new("Try again", Role::Key, tokens.text.one).named(PAGE, "retry"))
@@ -157,8 +158,8 @@ pub(super) fn live_status_blocks(model: &CheatSheetModel, view: &SheetStudioView
 				.w_full()
 				.p(px(14.))
 				.gap(px(8.))
-				.rounded(tokens.radius.block)
-				.bg(tokens.surface.page)
+				.relative()
+				.child(glass::backdrop(tokens.glass.card))
 				.child(Words::new(format!("{} couldn't finish that.", model.teacher), Role::Ui, tokens.status.wrong).named(PAGE, "failed-head").wraps())
 				.child(Words::new(err.clone(), Role::Ui, tokens.text.two).named(PAGE, "failed-body").wraps())
 				.child(h_flex().child(retry_btn))
@@ -172,7 +173,7 @@ pub(super) fn live_status_blocks(model: &CheatSheetModel, view: &SheetStudioView
 pub(super) fn rules_disclosure(model: &CheatSheetModel, rules: &[SheetRuleRecord], window: &mut Window, cx: &mut App) -> AnyElement {
 	let tokens = &cx.look().tokens;
 	let toggle_page = model.page.clone();
-	let toggle = Key::new(ctl(PAGE, "rules-toggle"), KeyKind::Flat)
+	let toggle = Key::new(ctl(PAGE, "rules-toggle"), KeyKind::Row)
 		.h(tokens.size.bar_key)
 		.px(px(4.))
 		.gap(px(8.))
@@ -200,7 +201,7 @@ fn rule_chip(model: &CheatSheetModel, idx: usize, rule: &SheetRuleRecord, cx: &A
 	let tokens = &cx.look().tokens;
 	let rm_page = model.page.clone();
 	let text_to_remove = rule.text.clone();
-	let remove = Key::new(ctl(PAGE, &format!("rule-remove-{idx}")), KeyKind::Flat)
+	let remove = Key::new(ctl(PAGE, &format!("rule-remove-{idx}")), KeyKind::Row)
 		.size(px(24.))
 		.justify_center()
 		.tip("Remove rule")
@@ -215,8 +216,8 @@ fn rule_chip(model: &CheatSheetModel, idx: usize, rule: &SheetRuleRecord, cx: &A
 		.pl(px(12.))
 		.pr(px(6.))
 		.py(px(6.))
-		.rounded(tokens.radius.row)
-		.bg(tokens.surface.page)
+		.relative()
+		.child(glass::backdrop(tokens.glass.card))
 		.child(div().flex_1().min_w_0().child(Words::new(rule.text.clone(), Role::Ui, tokens.text.one).named(PAGE, &format!("rule-{idx}")).wraps()))
 		.child(remove)
 		.test_support()
@@ -247,7 +248,7 @@ pub(super) fn pinned_composer(
 
 	let tokens = &cx.look().tokens;
 	let point_page = model.page.clone();
-	let point_btn = Key::new(ctl(PAGE, "point"), KeyKind::OnRaised)
+	let point_btn = Key::new(ctl(PAGE, "point"), KeyKind::Tile)
 		.h(tokens.size.key)
 		.px(px(12.))
 		.gap(px(8.))
@@ -335,20 +336,21 @@ pub(super) fn pinned_composer(
 }
 
 fn pointed_chip(model: &CheatSheetModel, view: &SheetStudioView, pointed: &PointedRegion, cx: &mut App) -> AnyElement {
+	let corner = cx.look().tokens.radius.square;
 	let thumb = (!pointed.png.is_empty()).then(|| inked_image(&pointed.png, true, cx)).flatten().map(|picture| {
 		div()
 			.w(px(36.))
 			.h(px(24.))
 			.flex_none()
-			.rounded(px(3.))
+			.rounded(corner)
 			.bg(rgb(0xffffff))
 			.overflow_hidden()
-			.child(img(ImageSource::Render(picture)).size_full().rounded(px(3.)))
+			.child(img(ImageSource::Render(picture)).size_full().rounded(corner))
 	});
 	let tokens = &cx.look().tokens;
 	let label = format!("Pointing at {}", pointed_label(&pointed.region, view.pages_of(pointed.region.n)));
 	let clear_page = model.page.clone();
-	let clear_btn = Key::new(ctl(PAGE, "pointed-clear"), KeyKind::Flat)
+	let clear_btn = Key::new(ctl(PAGE, "pointed-clear"), KeyKind::Row)
 		.size(px(24.))
 		.justify_center()
 		.tip("Don't send the part you pointed at")
@@ -362,8 +364,8 @@ fn pointed_chip(model: &CheatSheetModel, view: &SheetStudioView, pointed: &Point
 		.gap(px(8.))
 		.px(px(10.))
 		.py(px(6.))
-		.rounded(tokens.radius.row)
-		.bg(tokens.surface.page)
+		.relative()
+		.child(glass::backdrop(tokens.glass.card))
 		.children(thumb)
 		.child(div().flex_1().min_w_0().child(Words::new(label, Role::Ui, tokens.text.one).named(PAGE, "pointed-chip").cut()))
 		.child(clear_btn)

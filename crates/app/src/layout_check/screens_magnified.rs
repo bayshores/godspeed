@@ -154,9 +154,18 @@ fn soft_share(picture: &Picture, bounds: Bounds<Pixels>) -> f32 {
 	soft as f32 / (soft + solid).max(1) as f32
 }
 
+/// The window at `place` with its clock pinned, so a minute passing mid-test never changes a due
+/// time between two pictures.
+fn open_still(place: Place) -> (HeadlessAppContext, AnyWindowHandle, Entity<Frame>) {
+	let now = clock::now_ms();
+	let (mut cx, window, frame) = open(WIDTH, move |_| views::with_data(now), place);
+	cx.update(|cx| frame.update(cx, |frame, cx| frame.freeze_clock(now, cx)));
+	(cx, window, frame)
+}
+
 #[test]
 fn the_page_draws_magnified_while_the_bar_strip_and_activity_stay() {
-	let (mut cx, window, frame) = open(WIDTH, |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open_still(Place::Home);
 	settle(&mut cx, window);
 	click_and_settle(&mut cx, window, teacher_key(WIDTH));
 	let page = page_area(&mut cx, window);
@@ -212,7 +221,7 @@ fn drag_across(cx: &mut HeadlessAppContext, window: AnyWindowHandle, field: Boun
 
 #[test]
 fn a_click_typing_a_drag_select_and_hover_land_on_what_is_drawn() {
-	let (mut cx, window, frame) = open(WIDTH, |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open_still(Place::Home);
 	settle(&mut cx, window);
 	let ask = cx.update(|cx| frame.read(cx).ask_page().clone());
 	let page = page_area(&mut cx, window);
@@ -261,7 +270,7 @@ fn a_click_typing_a_drag_select_and_hover_land_on_what_is_drawn() {
 		assert_eq!(focus(&mut cx).1, plain_range, "a drag across the field selected another range at {zoom}x");
 	}
 
-	let (mut cx, window, frame) = open(WIDTH, |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open_still(Place::Home);
 	settle(&mut cx, window);
 	let page = page_area(&mut cx, window);
 	let deadline_card = bounds_of(&mut cx, window, ctl("home", "featured-deadline"));
@@ -283,7 +292,7 @@ fn a_click_typing_a_drag_select_and_hover_land_on_what_is_drawn() {
 
 #[test]
 fn a_scroll_pans_until_the_edge_the_mini_map_moves_the_part_and_a_pinch_over_the_bar_does_nothing() {
-	let (mut cx, window, frame) = open(WIDTH, |_| views::with_data(clock::now_ms()), Place::Home);
+	let (mut cx, window, frame) = open_still(Place::Home);
 	settle(&mut cx, window);
 	let page = page_area(&mut cx, window);
 	let bar = region(&mut cx, window, "reg:top-bar");

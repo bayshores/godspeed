@@ -158,7 +158,7 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 	let fold_key = excerpt_hides(problem, fold.lines, line_h, drawn).then(|| {
 		let page = pane.page.clone();
 		let label = if fold.folded { "Whole problem" } else { "Less" };
-		Key::new(ctl("lesson", "turn-whole"), KeyKind::OnRaised)
+		Key::new(ctl("lesson", "turn-whole"), KeyKind::Tile)
 			.h(tokens.size.small_key)
 			.px(px(10.))
 			.child(Words::new(label, Role::Key, tokens.text.one).named("lesson", "turn-whole"))
@@ -191,7 +191,7 @@ pub(crate) fn open_problem_pane(pane: &ProblemPane<'_>, window: &mut Window, cx:
 		Some(with_edge_fades(scroller, pane.scroll, sheet_bg).into_any_element())
 	};
 	let body = div().mr(px(-SCROLL_GUTTER)).pr(px(if fold.folded { SCROLL_GUTTER } else { 0. })).children(shown);
-	sheet(pane.space_color, cx)
+	sheet(cx)
 		.id(reg("lesson:problem-strip"))
 		.w_full()
 		.flex_none()
@@ -230,11 +230,9 @@ fn paragraph(problem: &OpenProblem, at: usize, para: &str, TextColumn { accent, 
 }
 
 fn problem_body(problem: &OpenProblem, printed: bool, column: TextColumn<'_>, part_h: &Entity<Option<f32>>, cx: &mut App) -> AnyElement {
-	// Set into the strip's or card's sheet, the page is inked on the well, as in the reading column.
-	let well = cx.look().tokens.surface.well;
 	if let Some(piece) = &problem.piece
 		&& let Some(bytes) = &piece.bytes
-		&& let Some(picture) = picture_on(bytes, printed, well, cx)
+		&& let Some(picture) = picture_on(bytes, printed, cx)
 	{
 		let tokens = &cx.look().tokens;
 		// Size the box to the cropped piece's own pixels, not the whole page's aspect, so
@@ -287,14 +285,11 @@ fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, (picked,
 		let selected = picked.contains(&at);
 		let letter = char::from(b'A' + (at as u8 % 26)).to_string();
 		let page = page.clone();
-		let ink = if selected { tokens.surface.page } else { tokens.text.one };
-		let mark_ink = if selected { tokens.surface.page } else { tokens.text.two };
 		let mark = div()
 			.w(px(20.))
 			.flex_none()
-			.child(Words::new(letter, Role::Count, mark_ink).named("lesson", &format!("problem-choice-letter-{at}")));
-		let plate_bg = if selected { tokens.text.one } else { tokens.surface.well };
-		let mut key = Key::new(ctl("lesson", &format!("problem-choice-{at}")), KeyKind::Flat)
+			.child(Words::new(letter, Role::Count, tokens.text.two).named("lesson", &format!("problem-choice-letter-{at}")));
+		let key = Key::new(ctl("lesson", &format!("problem-choice-{at}")), KeyKind::Row)
 			.w_full()
 			.min_h(px(56.))
 			.px(px(16.))
@@ -304,13 +299,10 @@ fn problem_choices(page: &Entity<LessonPage>, choices: &ProblemChoices, (picked,
 			.selected(selected)
 			.disabled(resting)
 			.child(mark)
-			.child(div().flex_1().min_w_0().child(in_role(Role::Talk, ink, cx).child(math_line(("lesson-problem-choice", at), label.clone()))))
+			.child(div().flex_1().min_w_0().child(in_role(Role::Talk, tokens.text.one, cx).child(math_line(("lesson-problem-choice", at), label.clone()))))
 			.on_click(move |_, _, cx| page.update(cx, |page, cx| page.pick_problem_choice(at, cx)));
-		if selected {
-			key = key.fill(tokens.text.one);
-		}
 		let ring = (walked == Some(at) && !selected).then_some(tokens.text.three);
-		div().relative().w_full().child(pixel::notched_backdrop(plate_bg, ring)).child(key)
+		div().relative().w_full().child(pixel::notched_backdrop(tokens.surface.well, ring)).child(key)
 	});
 	let page_keys = page.clone();
 	v_flex()
