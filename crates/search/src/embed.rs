@@ -40,7 +40,8 @@ const EXIT_WAIT: Duration = Duration::from_secs(5);
 /// tables apart, and a thread still inside it then crashes the process.
 static INSIDE_RUNTIME: Mutex<()> = Mutex::new(());
 
-/// Set by an exit. The model thread reads it with `INSIDE_RUNTIME` held and stays out from then on.
+/// Set by an exit. The model thread reads it with `INSIDE_RUNTIME` held, stays out from then on
+/// and never ends.
 static EXITING: AtomicBool = AtomicBool::new(false);
 
 /// Lets no call into ONNX Runtime start and waits for the one in flight. Every way out of the
@@ -142,14 +143,18 @@ fn serve(models: &Path, jobs: &mpsc::Receiver<Job>) {
 	loop {
 		let next = jobs.recv_timeout(IDLE);
 		// Taken after the wait, so a thread with nothing to do never holds up an exit.
-		let _inside = INSIDE_RUNTIME.lock();
+		let inside = INSIDE_RUNTIME.lock();
 		if EXITING.load(Ordering::Acquire) {
 			// Closing the model is a call into ONNX Runtime too, so the exit finds it as it is.
 			std::mem::forget(model);
-			if let Ok(job) = next {
+			drop(inside);
+			for job in next.into_iter().chain(jobs.iter()) {
 				let _ = job.reply.send(Err(STOPPED.to_owned()));
 			}
-			return;
+			// A thread that ends has ONNX Runtime clean up after it, which the exit must not meet.
+			loop {
+				std::thread::park();
+			}
 		}
 		match next {
 			Ok(job) => {
