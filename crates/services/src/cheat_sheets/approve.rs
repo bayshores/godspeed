@@ -5,16 +5,14 @@
 //! unapproved flags, path traversal, symlinks escaping the folder, or commands outside the exact
 //! allowlist falls through to the learner's normal approval card.
 
-use std::ffi::OsString;
-use std::io::ErrorKind;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gs_engine::turn::job_session::Approve;
 use gs_runtime::{Ask, Verdict};
 
-use super::cheat_sheet_pdf::real_path;
 use crate::App;
+use crate::app::inside_folder::{is_path_inside_folder, real_path};
 use crate::jobs::asks::{AskedOn, approve_on};
 
 /// Wraps the sheet's normal approval prompt, auto-allowing safe LaTeX/PDF commands and file
@@ -126,68 +124,6 @@ fn split_words(command: &str) -> Option<Vec<String>> {
 		words.push(current);
 	}
 	(!words.is_empty()).then_some(words)
-}
-
-/// True when `raw` resolves strictly inside `folder` (or to `folder` itself when `allow_root` is
-/// true). Rejects `..`, tilde paths, dangling symlinks, and symlinks pointing outside `folder`.
-fn is_path_inside_folder(raw: &str, folder: &Path, allow_root: bool) -> bool {
-	if raw.is_empty() || raw.contains('\0') || raw.starts_with('~') {
-		return false;
-	}
-	if raw.split(['/', '\\']).any(|seg| seg == "..") {
-		return false;
-	}
-	let Some(root) = real_path(folder) else {
-		return false;
-	};
-	let path = Path::new(raw);
-	let mut candidate = if path.is_absolute() { PathBuf::new() } else { root.clone() };
-	for component in path.components() {
-		match component {
-			Component::ParentDir => return false,
-			Component::CurDir => {}
-			Component::Prefix(p) => {
-				if !path.is_absolute() {
-					return false;
-				}
-				candidate.push(p.as_os_str());
-			}
-			Component::RootDir => candidate.push(component.as_os_str()),
-			Component::Normal(part) => candidate.push(part),
-		}
-	}
-
-	let mut cur = candidate;
-	let mut tail: Vec<OsString> = Vec::new();
-	let real_ancestor = loop {
-		match std::fs::symlink_metadata(&cur) {
-			Ok(meta) => {
-				let Some(real) = real_path(&cur) else {
-					// Dangling symlink or unreadable path: never auto-allow.
-					return false;
-				};
-				if meta.file_type().is_symlink() && real != root && !real.starts_with(&root) {
-					return false;
-				}
-				break real;
-			}
-			Err(err) if err.kind() == ErrorKind::NotFound => {
-				let Some(name) = cur.file_name() else { return false };
-				tail.push(name.to_os_string());
-				let Some(parent) = cur.parent() else { return false };
-				cur = parent.to_path_buf();
-			}
-			Err(_) => return false,
-		}
-	};
-
-	if real_ancestor != root && !real_ancestor.starts_with(&root) {
-		return false;
-	}
-	if !allow_root && real_ancestor == root && tail.is_empty() {
-		return false;
-	}
-	true
 }
 
 /// True when `command` is a single allowlisted LaTeX/PDF/lookup command with only vetted flags

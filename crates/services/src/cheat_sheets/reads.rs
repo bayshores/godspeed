@@ -8,7 +8,6 @@ use gs_core::study::cheat_sheet::{SPACE_SHEET_ID, new_cheat_sheet, sheet_cards, 
 use gs_json::{Json, js_number, json};
 use gs_pdf::PageCrop;
 
-use super::cheat_sheet_pdf::real_path;
 use super::context::{Saved, context_for, read_saved};
 use super::files::{extension, is_pdf_name, picture_type};
 use super::folder::take_folder_pdf;
@@ -16,6 +15,7 @@ use crate::outcome::{Outcome, refuse};
 use crate::App;
 use crate::app::agent_folder::cheat_sheets_dir;
 use crate::app::disk::make_dir;
+use crate::app::inside_folder::real_path;
 use crate::jobs::asks::{AskedOn, asks_on};
 
 /// The view the studio and the sheet beside a session show, after taking a newer PDF from the

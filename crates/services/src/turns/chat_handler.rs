@@ -252,14 +252,15 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 	let runtime = agents::runtime(app);
 	let agent = runtime.agent();
 	let teaching = has_probe_done(&merged);
-	let setup = lesson_setup(app, &record, effective, LessonTurn { chat_id: chat_id.to_owned(), teaching, side_turn });
-	let figures = draws_figures(&setup);
 	// A chat started from the learner's terminal works in its own folder and reads godspeed's.
 	let folder = chat_folder(&record);
+	let setup = lesson_setup(app, &record, effective, LessonTurn { chat_id: chat_id.to_owned(), teaching, side_turn, folder: folder.clone() });
+	let figures = draws_figures(&setup);
 	let godspeed_folder = working_folder(app)?;
+	let free_writes = folder.as_deref().and_then(|folder| free_writes_in(folder, [&app.paths.home, &godspeed_folder]));
 	let attachments = app.stores.chats.attachments_dir(chat_id)?;
-	let (cwd, read_dirs) = match &folder {
-		Some(folder) => (folder.clone(), vec![attachments, godspeed_folder]),
+	let (cwd, read_dirs) = match folder {
+		Some(folder) => (folder, vec![attachments, godspeed_folder]),
 		None => (godspeed_folder, vec![attachments]),
 	};
 	let plan = SessionPlan {
@@ -288,7 +289,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		folds_steers: agent == FolderAgent::Codex,
 		refuse_asks: (cause == TurnCause::Job).then(|| JOB_ASK_REFUSAL.to_owned()),
 		// A chat that works in the learner's folder changes files inside it without asking.
-		allow_asks: folder.and_then(|folder| free_writes_in(app, &folder)).map(|folder| -> AskRule { Arc::new(move |ask| changes_file_inside(ask, &folder)) }),
+		allow_asks: free_writes.map(|folder| -> AskRule { Arc::new(move |ask| changes_file_inside(ask, &folder)) }),
 	});
 
 	turn.subscribe(turn_work::listener(app, chat_id, record["spaceId"].as_str()));

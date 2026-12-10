@@ -24,6 +24,7 @@ pub mod boot;
 pub mod deadline_reminder;
 pub mod menu_bar_countdown;
 pub(crate) mod disk;
+pub(crate) mod inside_folder;
 mod folder_files;
 pub mod old_setup;
 pub mod old_talk;

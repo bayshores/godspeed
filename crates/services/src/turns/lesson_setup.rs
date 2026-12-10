@@ -2,6 +2,7 @@
 //! lesson's prober until its probe is done and its teacher after. Every kind shares the turn
 //! composition; only the setup differs.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gs_agent::extraction::ledgers;
@@ -29,7 +30,6 @@ use gs_core::session::folder_chat_note::folder_chat_note;
 use gs_core::session::tool_switches::{VISUAL_TOOL, switched_off};
 use gs_json::{Json, json};
 
-use super::folder_chats::chat_folder;
 use super::lesson_problems::lesson_problem_list;
 use super::job_host::run_job;
 use super::problem_pages::problem_pages;
@@ -53,6 +53,8 @@ pub(super) struct LessonTurn {
 	/// A successful probe_done is in the transcript: the teacher, not the prober.
 	pub teaching: bool,
 	pub side_turn: bool,
+	/// The folder a folder chat works in.
+	pub folder: Option<PathBuf>,
 }
 
 /// The lesson's space name and rules, for the learner's-rules section.
@@ -146,13 +148,13 @@ fn agent_space_actions(app: &Arc<App>, mark: Mark) -> SpaceActions {
 
 /// This turn's instructions and tools, from the record.
 pub(super) fn lesson_setup(app: &Arc<App>, record: &Json, effective: &Json, turn: LessonTurn) -> LessonSetup {
-	let LessonTurn { chat_id, teaching, side_turn } = turn;
+	let LessonTurn { chat_id, teaching, side_turn, folder } = turn;
 	let lesson_scope = record["spaceId"].as_str();
 	let toggles = Some(&effective["agent"]["tools"]).filter(|t| !t.is_null()).cloned();
 	let pdf_on = !switched_off(toggles.as_ref(), "pdf");
 	let opts = AgentBuildOptions {
 		tool_toggles: toggles,
-		folder_chat_note: chat_folder(record).map(|folder| folder_chat_note(&folder.to_string_lossy(), &agent_folder(app))),
+		folder_chat_note: folder.map(|folder| folder_chat_note(&folder.to_string_lossy(), &agent_folder(app))),
 		learner_rules: Some(with_lesson_rules(app, effective, lesson_scope, learner_rules_section)),
 		side_turn,
 		..AgentBuildOptions::new(&app.stores.prompt_overrides)
@@ -223,7 +225,7 @@ mod tests {
 	}
 
 	fn setup_of(app: &Arc<App>, record: &Json, effective: &Json, teaching: bool) -> LessonSetup {
-		let turn = LessonTurn { chat_id: "chat_a".to_owned(), teaching, side_turn: false };
+		let turn = LessonTurn { chat_id: "chat_a".to_owned(), teaching, side_turn: false, folder: None };
 		lesson_setup(app, record, effective, turn)
 	}
 
@@ -325,7 +327,7 @@ mod tests {
 		let effective = app.stores.settings.effective_settings().unwrap();
 		let named = |kind: &str, teaching: bool, effective: &Json| {
 			let record = json!({ "id": "chat_a", "kind": kind, "messages": [] });
-			let turn = LessonTurn { chat_id: "chat_a".to_owned(), teaching, side_turn: false };
+			let turn = LessonTurn { chat_id: "chat_a".to_owned(), teaching, side_turn: false, folder: None };
 			let figures = draws_figures(&lesson_setup(&app, &record, effective, turn));
 			every_turn_rules_for(&app, &record, effective, figures).contains("`visual`")
 		};
@@ -369,7 +371,7 @@ mod tests {
 		let chat = app.stores.chats.create_chat("Quick question", Some("study"), None, None, &[]).unwrap();
 		let chat_id = chat["id"].str_or_empty().to_owned();
 		let effective = app.stores.settings.effective_settings().unwrap();
-		let setup = lesson_setup(&app, &chat, &effective, LessonTurn { chat_id: chat_id.clone(), teaching: false, side_turn: false });
+		let setup = lesson_setup(&app, &chat, &effective, LessonTurn { chat_id: chat_id.clone(), teaching: false, side_turn: false, folder: None });
 
 		// Before moving into the space, the chat has no spaceId so read returns the generic pdf-job hint.
 		let before = setup.host.call(&json!({ "id": "c1", "name": "read", "arguments": { "path": pdf_path } }), &Abort::new()).await;

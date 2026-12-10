@@ -1,6 +1,6 @@
 //! A chat the learner started from a terminal in a folder of their own. It remembers that folder,
 //! its agent works there, and the same folder goes on with the same chat. The agent changes files
-//! inside the folder without asking, unless the learner's whole home lies in it.
+//! inside the folder without asking, unless the learner's home or the godspeed folder lies in it.
 
 use std::path::{Path, PathBuf};
 
@@ -10,6 +10,7 @@ use gs_runtime::Ask;
 
 use super::lessons::create_chat_in;
 use crate::App;
+use crate::app::inside_folder::is_path_inside_folder;
 
 const NOT_A_FOLDER: &str = "That folder is not there.";
 
@@ -32,15 +33,17 @@ pub(super) fn chat_folder(record: &Json) -> Option<PathBuf> {
 	record["folder"].as_str().map(PathBuf::from).filter(|folder| folder.is_dir())
 }
 
-/// Where the chat's agent changes files without asking: `folder`, unless the learner's home is
-/// that folder or lies inside it, where every change still asks.
-pub(super) fn free_writes_in(app: &App, folder: &Path) -> Option<PathBuf> {
+/// Where the chat's agent changes files without asking: `folder`, unless one of `kept` (the
+/// learner's home and the godspeed folder) is that folder or lies inside it, where every change
+/// still asks.
+pub(super) fn free_writes_in(folder: &Path, kept: [&Path; 2]) -> Option<PathBuf> {
 	let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-	(!real(&app.paths.home).starts_with(real(folder))).then(|| folder.to_path_buf())
+	let folder_real = real(folder);
+	(!kept.iter().any(|kept| real(kept).starts_with(&folder_real))).then(|| folder.to_path_buf())
 }
 
 /// True when `ask`, a turn's permission question, is one of Claude Code's file changes on a file
-/// inside `folder`, with links followed.
+/// inside `folder`, the folder the agent works in, with links followed.
 pub(super) fn changes_file_inside(ask: &Ask, folder: &Path) -> bool {
 	let Ask::Tool { name, input } = ask else { return false };
 	if !CHANGE_TOOLS.contains(&name.as_str()) {
@@ -48,32 +51,7 @@ pub(super) fn changes_file_inside(ask: &Ask, folder: &Path) -> bool {
 	}
 	// The one path the tool writes to, so no second path in the question is judged in its place.
 	let path_key = if name == "NotebookEdit" { "notebook_path" } else { "file_path" };
-	let Some(file) = input[path_key].as_str() else { return false };
-	let (Ok(folder), Some(file)) = (folder.canonicalize(), real_path(Path::new(file))) else { return false };
-	file != folder && file.starts_with(&folder)
-}
-
-/// `path` with its links followed as far as it exists on disk. The name of a file still to be
-/// made, and of folders still to be made for it, stays as written. None for a path that is not
-/// absolute, that climbs with `..` through a folder that is not there, or that passes through a
-/// link to a place that is not there: a write through such a link lands where the link points.
-fn real_path(path: &Path) -> Option<PathBuf> {
-	if !path.is_absolute() {
-		return None;
-	}
-	let mut to_make = Vec::new();
-	let mut at = path;
-	loop {
-		if let Ok(real) = at.canonicalize() {
-			return Some(to_make.iter().rev().fold(real, |path, name| path.join(name)));
-		}
-		// Only a name with nothing behind it is still to be made.
-		if !matches!(at.symlink_metadata(), Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
-			return None;
-		}
-		to_make.push(at.file_name()?.to_owned());
-		at = at.parent()?;
-	}
+	input[path_key].as_str().is_some_and(|file| is_path_inside_folder(file, folder, false))
 }
 
 #[cfg(test)]
@@ -133,7 +111,8 @@ mod tests {
 		assert!(!changes_file_inside(&change("Write", &code), &code), "the folder itself is no file in it");
 		assert!(!changes_file_inside(&change("Write", &code.join("../other/x.c")), &code));
 		assert!(!changes_file_inside(&change("Write", &code.join("new/../../other/x.c")), &code));
-		assert!(!changes_file_inside(&change("Write", Path::new("swap.c")), &code), "a path that is not absolute");
+		assert!(changes_file_inside(&change("Write", Path::new("swap.c")), &code), "a bare name is a file of the folder the agent works in");
+		assert!(!changes_file_inside(&change("Write", Path::new("../other/x.c")), &code));
 		assert!(!changes_file_inside(&change("Read", &code.join("swap.c")), &code));
 		assert!(!changes_file_inside(&Ask::Tool { name: "Bash".to_owned(), input: json!({ "command": "rm -rf ." }) }, &code));
 		assert!(!changes_file_inside(&Ask::FileChange { reason: None }, &code), "Codex names no path");
@@ -156,15 +135,17 @@ mod tests {
 	}
 
 	#[test]
-	fn a_folder_that_holds_the_learners_home_keeps_asking() {
+	fn a_folder_that_holds_the_learners_home_or_the_godspeed_folder_keeps_asking() {
 		let root = scratch_dir("folder-home");
-		let app = test_app(&root);
-		let home = app.paths.home.clone();
-		assert_eq!(free_writes_in(&app, &home), None);
-		if let Some(above) = home.parent() {
-			assert_eq!(free_writes_in(&app, above), None);
+		let (home, godspeed) = (root.join("home"), root.join("home/Documents/godspeed"));
+		std::fs::create_dir_all(&godspeed).unwrap();
+		let kept = [home.as_path(), godspeed.as_path()];
+		assert_eq!(free_writes_in(&home, kept), None);
+		assert_eq!(free_writes_in(&root, kept), None, "a folder above the home");
+		assert_eq!(free_writes_in(&godspeed, kept), None);
+		assert_eq!(free_writes_in(&home.join("Documents"), kept), None, "a folder that holds the godspeed folder");
+		for free in [home.join("code/cse29"), godspeed.join("made/hw3")] {
+			assert_eq!(free_writes_in(&free, kept), Some(free.clone()));
 		}
-		let code = home.join("code/cse29");
-		assert_eq!(free_writes_in(&app, &code), Some(code));
 	}
 }

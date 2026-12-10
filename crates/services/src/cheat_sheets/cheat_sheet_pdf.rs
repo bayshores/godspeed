@@ -5,11 +5,12 @@
 use std::path::{Path, PathBuf};
 
 use gs_agent::subagents::cheat_sheet_writer::TakenPdf;
-use gs_base::fsx::{self, node_error_message};
+use gs_base::fsx::node_error_message;
 use gs_core::study::cheat_sheet::pdf_problem;
 use gs_json::{Json, json};
 
 use crate::App;
+use crate::app::inside_folder::real_path;
 
 /// The real path of `pdf_path` (relative to `folder`), when it is inside the folder.
 fn inside(folder: &Path, pdf_path: &str) -> Result<PathBuf, String> {
@@ -20,11 +21,6 @@ fn inside(folder: &Path, pdf_path: &str) -> Result<PathBuf, String> {
 		return Err(format!("Put the PDF inside the working folder, {}.", folder.to_string_lossy()));
 	}
 	Ok(file)
-}
-
-/// `fs.realpathSync`: links resolved, without Windows' long-path prefix.
-pub(super) fn real_path(path: &Path) -> Option<PathBuf> {
-	std::fs::canonicalize(path).ok().map(fsx::without_long_prefix)
 }
 
 pub(crate) async fn take_sheet_pdf(app: &App, folder: &Path, pdf_path: &str) -> Result<TakenPdf, String> {
