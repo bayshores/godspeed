@@ -352,7 +352,9 @@ jobs:
               unzip -oq "$tools/minisign.zip" minisign -d "$tools/bin" ;;
             Windows)
               fetch "$minisign/minisign-0.12-win64.zip" minisign.zip 37b600344e20c19314b2e82813db2bfdcc408b77b876f7727889dbd46d539479
-              unzip -oq -j "$tools/minisign.zip" minisign-win64/x86_64/minisign.exe -d "$tools/bin"
+              # Windows' own tar reads a zip. Git Bash's tar does not, and not every runner
+              # image's Git Bash has unzip.
+              (cd "$tools" && /c/Windows/System32/tar.exe -xf minisign.zip -C bin --strip-components=2 minisign-win64/x86_64/minisign.exe)
               # NSIS ships on the runner image; install it only when it does not.
               nsis="/c/Program Files (x86)/NSIS"
               if [[ ! -x "$nsis/makensis.exe" ]]; then choco install nsis -y --no-progress; fi
