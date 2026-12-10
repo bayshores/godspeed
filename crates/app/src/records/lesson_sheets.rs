@@ -8,7 +8,6 @@ use std::sync::Arc;
 use gpui_kit::SharedString;
 use gs_core::messages::native_messages::{active_problem_of, user_facing_text_of};
 use gs_core::messages::role::Role;
-use gs_core::session::problem_test::{ProblemTest, open_test};
 use gs_json::Json;
 use gs_services::app::reading_pages::PieceQuery;
 use gs_services::spaces::citations::cited_page;
@@ -112,8 +111,6 @@ pub(crate) struct EndNotesData {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LessonExtras {
 	pub(crate) open_problem: Option<OpenProblem>,
-	/// The open problem's test, in a folder chat. Only the terminal shows it.
-	pub(crate) open_test: Option<ProblemTest>,
 	pub(crate) problem_list: Vec<ProblemListItem>,
 	pub(crate) end_notes: Option<EndNotesData>,
 }
@@ -137,10 +134,10 @@ pub(crate) fn read_lesson_extras(app: &Arc<gs_services::App>, chat_id: &str) -> 
 	let Some(raw) = app.stores.chats.get_chat(chat_id) else {
 		return LessonExtras::default();
 	};
-	let (open_problem, open_test) = (extract_open_problem(&raw), open_test(&raw).map(|(_, test)| test));
+	let open_problem = extract_open_problem(&raw);
 	let problem_list = problems_view(app, &raw).map(|v| parse_problem_list(&v)).unwrap_or_default();
 	let end_notes = read_end_notes(app, chat_id);
-	LessonExtras { open_problem, open_test, problem_list, end_notes }
+	LessonExtras { open_problem, problem_list, end_notes }
 }
 
 /// Extracts the active open problem (statement, active part, printed PDF piece, choices, and

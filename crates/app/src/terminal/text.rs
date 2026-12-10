@@ -21,8 +21,6 @@ const ANSWER_KEY: &str = "/answer";
 const ALLOW: &str = "Allow it? Type y or n.";
 /// The line that runs the open problem's test.
 const TEST_KEY: &str = "/test";
-/// How many lines of a test's output the terminal prints: its last ones.
-const TEST_LINES: usize = 30;
 
 /// What the terminal prints for `item`. None for what it leaves out: the learner's own words,
 /// answered questions (their verdict prints when the answer is sent) and thinking.
@@ -62,7 +60,7 @@ pub(super) fn problem_text(problem: &OpenProblem, test: Option<&ProblemTest>) ->
 		lines.push(FIGURE.to_owned());
 	}
 	if let Some(test) = test {
-		lines.push(format!("\nTest: {}\nType {TEST_KEY} to run it.", test.command));
+		lines.push(format!("\nTest: {}\nType {TEST_KEY} to run it. After that, each save of {} runs it.", test.command, test.file));
 	}
 	lines.join("\n")
 }
@@ -81,12 +79,11 @@ pub(super) fn test_run_text(run: Option<&TestRun>) -> String {
 		TestEnd::Failed => format!("  Test failed ({seconds})."),
 		TestEnd::TimedOut => format!("  Test stopped after {} s.", run.ms / 1000),
 	}];
-	let printed: Vec<&str> = run.output.trim_end().lines().collect();
-	let left_out = printed.len().saturating_sub(TEST_LINES);
-	if left_out > 0 {
+	let (left_out, printed) = run.last_lines();
+	if left_out {
 		lines.push("    ...".to_owned());
 	}
-	lines.extend(printed[left_out..].iter().map(|line| format!("    {line}")));
+	lines.extend(printed.iter().map(|line| format!("    {line}")));
 	lines.join("\n")
 }
 
@@ -277,7 +274,7 @@ mod tests {
 		let problem = OpenProblem { tool_call_id: "p1".into(), number: None, statement: "Write two_sum in two_sum.py.".into(), part: None, piece: None, choices: None, figure: None, sent_after_open: false };
 		assert_eq!(problem_text(&problem, None), "Problem\nWrite two_sum in two_sum.py.");
 		let test = ProblemTest { file: "two_sum.py".to_owned(), command: "python3 test_two_sum.py".to_owned() };
-		assert_eq!(problem_text(&problem, Some(&test)), "Problem\nWrite two_sum in two_sum.py.\n\nTest: python3 test_two_sum.py\nType /test to run it.");
+		assert_eq!(problem_text(&problem, Some(&test)), "Problem\nWrite two_sum in two_sum.py.\n\nTest: python3 test_two_sum.py\nType /test to run it. After that, each save of two_sum.py runs it.");
 		assert!(asks_for_test("/test") && !asks_for_test("/test now") && !asks_for_test("test"));
 	}
 

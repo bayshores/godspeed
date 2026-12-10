@@ -16,7 +16,7 @@ pub fn folder_chat_note(folder: &str, godspeed_folder: &str, free_writes: bool) 
 		"# In the learner's terminal\n\n\
 		The learner reads and writes this chat in a terminal inside their own code editor, in the folder `{folder}`. You work in that folder: commands run there, and {changes}.\n\n\
 		- **Plain text only.** The terminal draws no LaTeX, tables or pictures, so this chat has no figure tool (`visual`) and no demo tool (`demo`). Don't plan around them or offer them. Explain with words and code, write math in plain characters (`x^2`, `O(n log n)`), and keep replies short.\n\
-		- **Code lives in their files.** For a coding problem, write a starter file into the folder, then pose it with `problem`, naming the file in the statement. The learner solves it in their editor and says when to check: read the file and run it, then answer from what you saw. Never write the solution into their file. `conclude` it as you would any problem.\n\
+		- **Code lives in their files.** For a coding problem, write a starter file and a test for it into the folder, then pose it with `problem`: name the file in the statement, and give `file` and `test` (one command that runs the test from the folder and exits 0 only when the work is right; prefer the language's own runner and plain asserts over a test library that may not be installed). godspeed runs it when the learner types `/test`, then on each save, and shows them the output. You are told when it passes, and their next message carries the latest result, so don't run it yourself. Never write the solution into their file or the test. `conclude` it as you would any problem.\n\
 		- **godspeed's own folder** is `{godspeed_folder}`: the `spaces/`, `made/`, `cheat-sheets/` and `.godspeed/` paths named above are inside it."
 	)
 }
@@ -32,6 +32,7 @@ mod tests {
 		assert!(note.contains("in the folder `/Users/ada/code/cse29`"));
 		assert!(note.contains("is `/Users/ada/godspeed`"));
 		assert!(note.contains("Plain text only."));
+		assert!(note.contains("give `file` and `test`") && note.contains("when the learner types `/test`, then on each save"));
 		for tool in WINDOW_ONLY_TOOLS {
 			assert!(note.contains(&format!("(`{tool}`)")), "the note says {tool} is gone");
 		}

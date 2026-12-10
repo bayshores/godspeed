@@ -5,10 +5,11 @@ use gs_json::Json;
 
 use crate::messages::input_events::{ChatInput, TurnInput};
 use crate::messages::native_messages::active_problem_of;
-use crate::messages::role::Role;
+use crate::messages::role::{Role, is_custom};
+use crate::session::problem_test::TEST_PASSED;
 
 /// The causes by name, in `TurnCause` order (the window's `TURN_CAUSES`).
-const TURN_CAUSES: [&str; 9] = ["first", "answer", "message", "hint", "simpler", "next", "retry", "open_problem", "job"];
+const TURN_CAUSES: [&str; 10] = ["first", "answer", "message", "hint", "simpler", "next", "retry", "open_problem", "job", "test"];
 
 /// The line the hint key sends.
 pub const HINT_LINE: &str = "Give me a hint";
@@ -41,6 +42,8 @@ pub enum TurnCause {
 	OpenProblem,
 	/// A finished job woke the lesson.
 	Job,
+	/// The learner's work passed its problem's test, which woke the chat.
+	Test,
 }
 
 impl TurnCause {
@@ -60,6 +63,7 @@ impl TurnCause {
 			TurnCause::Retry,
 			TurnCause::OpenProblem,
 			TurnCause::Job,
+			TurnCause::Test,
 		];
 		TURN_CAUSES.iter().position(|&name| name == raw).map(|index| all[index])
 	}
@@ -72,6 +76,8 @@ pub fn turn_cause(input: &TurnInput, messages: &[Json]) -> TurnCause {
 		TurnInput::Chat(ChatInput::Continue) => TurnCause::Retry,
 		_ if !taught => TurnCause::First,
 		TurnInput::Steers(steers) if steers.iter().any(|s| Role::User.is(s)) => TurnCause::Message,
+		// His own save made it pass, so the turn is his: unlike a job's, its permission questions wait for him.
+		TurnInput::Steers(steers) if steers.iter().any(|s| is_custom(s, TEST_PASSED)) => TurnCause::Test,
 		TurnInput::Steers(_) => TurnCause::Job,
 		TurnInput::Chat(ChatInput::Text { text, about: None, .. }) if active_problem_of(messages).is_some() => match text.as_str() {
 			DONT_KNOW => TurnCause::Next,
@@ -112,7 +118,7 @@ mod tests {
 
 	#[test]
 	fn each_name_is_its_cause_s() {
-		let all = [TurnCause::First, TurnCause::Answer, TurnCause::Message, TurnCause::Hint, TurnCause::Simpler, TurnCause::Next, TurnCause::Retry, TurnCause::OpenProblem, TurnCause::Job];
+		let all = [TurnCause::First, TurnCause::Answer, TurnCause::Message, TurnCause::Hint, TurnCause::Simpler, TurnCause::Next, TurnCause::Retry, TurnCause::OpenProblem, TurnCause::Job, TurnCause::Test];
 		assert_eq!(all.map(TurnCause::name), TURN_CAUSES);
 		for cause in all {
 			assert_eq!(TurnCause::parse(cause.name()), Some(cause));
@@ -137,6 +143,8 @@ mod tests {
 		assert_eq!(turn_cause(&TurnInput::Chat(ChatInput::Continue), &[]), TurnCause::Retry, "Try again after a first reply that failed");
 		assert_eq!(turn_cause(&TurnInput::Steers(vec![json!({ "id": "s1", "role": "user", "content": "Focus on malloc" })]), &taught), TurnCause::Message);
 		assert_eq!(turn_cause(&TurnInput::Steers(vec![json!({ "id": "steer_job_1", "role": "custom", "customType": "subagent-steer" })]), &taught), TurnCause::Job);
+		let passed = json!({ "id": "steer_test_p1", "role": "custom", "customType": "test-passed" });
+		assert_eq!(turn_cause(&TurnInput::Steers(vec![json!({ "id": "steer_job_1", "role": "custom", "customType": "subagent-steer" }), passed]), &taught), TurnCause::Test);
 	}
 
 	#[test]
