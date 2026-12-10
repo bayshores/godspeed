@@ -17,6 +17,9 @@
  *
  * `npm run check` and `rust:check` run through this script. A job started inside the
  * holder's job (`check` runs `rust:check`) runs at once, told by `GODSPEED_HEAVY_HELD`.
+ *
+ * A job that uses next to no CPU for `HEAVY_IDLE_MINUTES` (10 unless set; 0 turns this off), with
+ * no process of it started or ended, is stuck: it is sampled, stopped, and the lock is freed.
  */
 import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -32,6 +35,13 @@ const SIGNALS = /** @type {const} */ (["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"]
 const PRUNE_BELOW_BYTES = 20e9;
 /** A symlink's text holds at most 1023 bytes on a Mac. */
 const OWNER_BYTES = 900;
+/** A stuck job (a deadlocked test sits at 0% CPU) would hold the lock for every pane until someone noticed. */
+const IDLE_ENV = "HEAVY_IDLE_MINUTES";
+const IDLE_MINUTES = 10;
+/** Less CPU than this over the idle limit, with no process started or ended, means stuck. */
+const IDLE_CPU_SECONDS = 1;
+/** The exit code of a stopped stuck job, as `timeout` gives. */
+const STUCK_EXIT = 124;
 
 /** @typedef {{ pid: number, group?: number, folder: string, command: string, since: number }} Owner */
 
@@ -179,12 +189,101 @@ export function release(lock, me) {
 /** The exit code of a job: its own, or 128 and its signal's number as a shell gives. @param {number | null} code @param {NodeJS.Signals | null} signal */
 const exitCode = (code, signal) => code ?? 128 + (signal ? os.constants.signals[signal] : 0);
 
+/** The idle limit in milliseconds, 0 when off. A value that is not a number of minutes ends the script. */
+function idleLimitMs() {
+	const text = process.env[IDLE_ENV] ?? "";
+	const minutes = text === "" ? IDLE_MINUTES : Number(text);
+	if (!Number.isFinite(minutes) || minutes < 0) {
+		console.error(`heavy: ${IDLE_ENV} must be a number of minutes, or 0 to turn the idle limit off, not "${text}"`);
+		process.exit(2);
+	}
+	return minutes * 60000;
+}
+
+/** CPU seconds from the `time` column of ps: `[days-][hours:]minutes:seconds`. @param {string} text */
+function cpuSeconds(text) {
+	const [days, clock] = text.includes("-") ? text.split("-") : ["0", text];
+	return Number(days) * 86400 + clock.split(":").reduce((total, part) => total * 60 + Number(part), 0);
+}
+
+/** Each running process of `group` and the CPU seconds it has used. @param {number} group */
+function groupCpu(group) {
+	/** @type {Map<number, number>} */
+	const used = new Map();
+	for (const line of spawnSync("ps", ["-A", "-o", "pgid=,pid=,time="], { encoding: "utf8" }).stdout.split("\n")) {
+		const [pgid, pid, time] = line.trim().split(/\s+/);
+		if (Number(pgid) === group) used.set(Number(pid), cpuSeconds(time));
+	}
+	return used;
+}
+
+/**
+ * Calls `stuck` once `group` has used less than IDLE_CPU_SECONDS of CPU for `limit` milliseconds
+ * with no process started or ended. Returns what stops the watch.
+ * @param {number} group @param {number} limit @param {() => void} stuck
+ */
+function watchIdle(group, limit, stuck) {
+	let since = Date.now();
+	// Empty, so the first look starts the count without a blocking ps call here.
+	/** @type {Map<number, number>} */
+	let start = new Map();
+	const timer = setInterval(() => {
+		const now = groupCpu(group);
+		const same = now.size === start.size && [...now.keys()].every((pid) => start.has(pid));
+		const used = same ? [...now].reduce((sum, [pid, cpu]) => sum + cpu - (start.get(pid) ?? 0), 0) : Infinity;
+		if (used >= IDLE_CPU_SECONDS) {
+			since = Date.now();
+			start = now;
+		} else if (Date.now() - since >= limit) {
+			clearInterval(timer);
+			stuck();
+		}
+	}, Math.min(30000, limit / 10));
+	return () => clearInterval(timer);
+}
+
+/**
+ * Samples each process of a stuck job, stops the job and says so. `leftover`: the job's shell had
+ * already ended by itself, and only what it left running was stuck. Returns false when the job
+ * ended on its own while it was sampled.
+ * @param {number} group @param {number} limit @param {boolean} leftover
+ */
+function stopStuck(group, limit, leftover) {
+	// The samples only help to find the cause, so no failure here may keep the job from being stopped.
+	let samples = `No samples could be taken ("sample" is a Mac tool).`;
+	try {
+		const folder = path.join(os.tmpdir(), "heavy-stuck", new Date().toISOString().replace(/[:.]/g, "-"));
+		fs.mkdirSync(folder, { recursive: true });
+		for (const pid of groupCpu(group).keys()) {
+			spawnSync("sample", [String(pid), "1", "-file", path.join(folder, `${pid}.txt`)], { stdio: "ignore", timeout: 120000 });
+		}
+		if (fs.readdirSync(folder).length) samples = `Samples of its processes are in ${folder}.`;
+	} catch (error) {
+		samples = `No samples could be taken: ${error}.`;
+	}
+	try {
+		process.kill(-group, "SIGKILL");
+	} catch (error) {
+		// It ended on its own while it was sampled. EPERM: only exits its parent has not yet collected are left.
+		const code = /** @type {NodeJS.ErrnoException} */ (error).code;
+		if (code === "ESRCH" || code === "EPERM") return false;
+		throw error;
+	}
+	const idle = `less than ${IDLE_CPU_SECONDS} second of CPU in ${limit / 60000} minutes and no process of it started or ended`;
+	const what = leftover
+		? `heavy: the job ended by itself, but a process it left running used ${idle}, so that process was stopped to free the lock. The job's own exit code stands.`
+		: `heavy: the job used ${idle}, so it was stuck and is stopped. It counts as not run: what it built or tested did not finish, so run it again.`;
+	console.error(`${what} ${samples} ${IDLE_ENV}=<minutes> raises the limit for one job, and 0 turns it off.`);
+	return true;
+}
+
 /**
  * Runs `command` in a shell, in a group of its own when `own` is set, and calls `done` once every
- * process of the job has ended.
- * @param {string} command @param {boolean} own @param {(group: number) => void} started @param {() => void} done
+ * process of the job has ended. A job in its own group is stopped when it is stuck for `idle`
+ * milliseconds (0: never).
+ * @param {string} command @param {boolean} own @param {number} idle @param {(group: number) => void} started @param {() => void} done
  */
-function run(command, own, started, done) {
+function run(command, own, idle, started, done) {
 	const held = own ? String(process.pid) : process.env[HELD];
 	const child = spawn("/bin/sh", ["-c", command], { stdio: "inherit", detached: own, env: { ...process.env, [HELD]: held } });
 	const group = own && child.pid ? child.pid : 0;
@@ -210,7 +309,18 @@ function run(command, own, started, done) {
 			}
 		});
 	}
+	// shellEnded: set once the shell has exited. stuck: the job was stopped while its shell still ran.
+	let shellEnded = false;
+	let stuck = false;
+	// Only after the signal listeners: one that arrives while they are swapped is lost.
+	const stopWatching =
+		group && idle
+			? watchIdle(group, idle, () => {
+					stuck = stopStuck(group, idle, shellEnded) && !shellEnded;
+				})
+			: () => {};
 	child.on("exit", async (code, signal) => {
+		shellEnded = true;
 		const ended = Date.now();
 		let told = false;
 		while (group && reaches(-group)) {
@@ -222,8 +332,10 @@ function run(command, own, started, done) {
 			}
 			await new Promise((resolve) => setTimeout(resolve, 200));
 		}
+		// Only now: a stuck process the shell left behind holds the lock too.
+		stopWatching();
 		done();
-		process.exit(exitCode(code, signal));
+		process.exit(stuck ? STUCK_EXIT : exitCode(code, signal));
 	});
 }
 
@@ -232,7 +344,8 @@ export async function holdAndRun(lock, command) {
 	const heldBy = Number(process.env[HELD]);
 	const owner = readOwner(lock);
 	// Inside the job, the lock is held for as long as its group runs, even if its holder was killed.
-	if (heldBy && owner?.pid === heldBy && holds(owner)) return run(command, false, () => {}, () => {});
+	if (heldBy && owner?.pid === heldBy && holds(owner)) return run(command, false, 0, () => {}, () => {});
+	const idle = idleLimitMs();
 	/** @type {Owner} */
 	const me = { pid: process.pid, folder: process.cwd(), command, since: Date.now() };
 	while (Buffer.byteLength(JSON.stringify({ ...me, group: process.pid })) > OWNER_BYTES) me.command = `${me.command.slice(0, -20)}…`;
@@ -246,7 +359,7 @@ export async function holdAndRun(lock, command) {
 		await new Promise((resolve) => setTimeout(resolve, POLL_MS));
 	}
 	pruneIfDiskLow();
-	run(command, true, (group) => recordGroup(lock, group), () => release(lock, me));
+	run(command, true, idle, (group) => recordGroup(lock, group), () => release(lock, me));
 }
 
 /** Runs prune-builds.mjs when the shared Mac is low on disk. CI machines start clean each run. */

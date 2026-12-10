@@ -20,7 +20,7 @@
 		"check:light": "npm run typecheck && npm test && npm run deadcode",
 		"check:fast": "npm run typecheck && npm run deadcode && NODE_ENV=test tsx --test tests/repo/*.test.ts",
 		"prepare": "node scripts/install-hooks.mjs",
-		"rust:check": "node scripts/heavy.mjs \"cargo test --workspace && cargo test -p gpui-pre --lib paint_transform && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --lib --bins -- -D warnings -D clippy::unwrap_used -D clippy::expect_used && cargo machete\""
+		"rust:check": "node scripts/heavy.mjs \"cargo test --workspace && cargo test -p gpui-pre --lib paint_transform && cargo test -p gpui-pre-scheduler --lib -- --exact tests::test_block_with_timeout_does_not_deadlock_with_off_thread_scheduling 2>&1 | tee -a /dev/stderr | grep 'test result: ok. 1 passed' >/dev/null && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --lib --bins -- -D warnings -D clippy::unwrap_used -D clippy::expect_used && cargo machete\""
 	},
 	"dependencies": {
 		"@anthropic-ai/claude-agent-sdk": "0.3.331",

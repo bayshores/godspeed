@@ -21,7 +21,7 @@ members = [
 	"crates/web",
 ]
 # A patched copy of a crate is built as a dependency, not linted or tested as the workspace's own code.
-exclude = ["vendor/gpui-pre"]
+exclude = ["vendor/gpui-pre", "vendor/gpui-pre-scheduler"]
 
 [workspace.package]
 edition = "2024"
@@ -107,11 +107,13 @@ windows = "=0.62.2"
 # version Tauri already brings.
 wry = "=0.57.2"
 
-# gpui with the paint transform the page magnifier needs (vendor/gpui-pre/NOTICE-MODIFICATIONS.md).
-# Every GPUI Kit crate builds against it; a Kit bump that moves gpui-pre off 0.3.14 fails to resolve
-# until the copy is redone (docs/gpui-vendored.md).
+# gpui with the paint transform the page magnifier needs, and its test scheduler without the lock
+# order deadlock that hung test runs (each copy's NOTICE-MODIFICATIONS.md). Every GPUI Kit crate
+# builds against them. A Kit bump that moves gpui-pre off 0.3.14 makes Cargo build the crates.io
+# crates instead, with only a warning; the vendor audit fails then (docs/gpui-vendored.md).
 [patch.crates-io]
 gpui-pre = { path = "vendor/gpui-pre" }
+gpui-pre-scheduler = { path = "vendor/gpui-pre-scheduler" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

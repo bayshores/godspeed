@@ -39,13 +39,16 @@ function holdBy(lock: string, held: ReturnType<typeof owner>) {
 	fs.symlinkSync(JSON.stringify(held), lock);
 }
 
-/** Whether a process of the group still runs. */
+/**
+ * Whether a process of the group still runs, as heavy.mjs reads it: EPERM counts as running, which
+ * is also the answer for a moment while launchd clears a killed group's processes.
+ */
 function groupRuns(group: number) {
 	try {
 		process.kill(-group, 0);
 		return true;
-	} catch {
-		return false;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "EPERM";
 	}
 }
 
@@ -73,6 +76,41 @@ function taken(lock: string) {
 }
 
 const groupOf = (lock: string) => JSON.parse(fs.readlinkSync(lock)).group as number | undefined;
+
+/**
+ * Runs a real job holding `lock` around `command` with the idle limit `minutes` and `tmp` as its
+ * temporary folder (a fresh one beside the lock unless given), and resolves with its exit code and
+ * what it printed.
+ */
+function idleRun(lock: string, command: string, minutes: string, tmp = path.join(path.dirname(lock), "tmp")) {
+	if (!fs.existsSync(tmp)) fs.mkdirSync(tmp, { recursive: true });
+	const code = `import { holdAndRun } from ${JSON.stringify(SCRIPT)}; await holdAndRun(${JSON.stringify(lock)}, ${JSON.stringify(command)});`;
+	const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, HEAVY_IDLE_MINUTES: minutes, TMPDIR: tmp } });
+	started.push(child);
+	let printed = "";
+	child.stderr?.on("data", (chunk) => (printed += chunk));
+	// "close", not "exit": the job's last words may still be on their way after it exits.
+	return new Promise<{ code: number | null; printed: string; tmp: string }>((resolve) => child.on("close", (code) => resolve({ code, printed, tmp })));
+}
+
+/**
+ * Waits for `ran`, the run of the job whose group is `group`, and says whether that group outlived
+ * heavy.mjs. One that did (a failing test) is killed at once: it still runs, so its id is still its
+ * own, and no id that has ended is ever signalled.
+ */
+async function finish(ran: ReturnType<typeof idleRun>, group: number) {
+	const result = await ran;
+	const outlived = groupRuns(group);
+	try {
+		if (outlived) process.kill(-group, "SIGKILL");
+	} catch {
+		// It ended between the look and the kill, which is all the kill was for.
+	}
+	return { ...result, outlived };
+}
+
+/** A command that keeps one CPU busy for four seconds without starting any other process. */
+const BUSY = `${JSON.stringify(process.execPath)} -e 'const end = Date.now() + 4000; while (Date.now() < end);'`;
 
 describe("heavy lock", () => {
 	it("takes a free lock as a link naming its holder, and frees it on release", () => {
@@ -183,5 +221,90 @@ describe("heavy lock", () => {
 		await until(() => taken(lock) && groupOf(lock) !== undefined);
 		job.kill("SIGKILL");
 		await until(() => fs.existsSync(done));
+	});
+});
+
+describe("heavy idle limit", () => {
+	it("stops a job that uses no CPU for the limit, samples it, frees the lock and exits with 124", async () => {
+		const lock = freshLock();
+		const ran = idleRun(lock, "sleep 30; :", "0.05");
+		await until(() => taken(lock) && groupOf(lock) !== undefined);
+		const group = groupOf(lock) as number;
+		const { code, printed, tmp, outlived } = await finish(ran, group);
+		assert.equal(code, 124);
+		assert.match(printed, /so it was stuck and is stopped\. It counts as not run/);
+		assert.equal(taken(lock), false);
+		assert.equal(outlived, false);
+		if (process.platform === "darwin") {
+			const [folder] = fs.readdirSync(path.join(tmp, "heavy-stuck"));
+			assert.ok(fs.readdirSync(path.join(tmp, "heavy-stuck", folder as string)).length > 0, "no samples were saved");
+			assert.match(printed, /Samples of its processes are in /);
+		}
+	});
+
+	it("does not stop a job that keeps a CPU busy past the limit", async () => {
+		const lock = freshLock();
+		const { code } = await idleRun(lock, BUSY, "0.05");
+		assert.equal(code, 0);
+		assert.equal(taken(lock), false);
+	});
+
+	it("does not stop a job that uses no CPU but keeps starting processes past the limit", async () => {
+		const lock = freshLock();
+		// About 5 seconds of `while :; do sleep 0.2; done`: a new sleep at every look, and no CPU.
+		const { code, printed } = await idleRun(lock, "i=0; while [ $i -lt 25 ]; do sleep 0.2; i=$((i + 1)); done", "0.05");
+		assert.equal(code, 0, printed);
+		assert.equal(taken(lock), false);
+	});
+
+	it("never stops a job when the limit is 0", async () => {
+		const lock = freshLock();
+		assert.equal((await idleRun(lock, "sleep 1; :", "0")).code, 0);
+	});
+
+	it("refuses a limit that is not a number of minutes, before it takes the lock", async () => {
+		const lock = freshLock();
+		const { code, printed } = await idleRun(lock, ":", "soon");
+		assert.equal(code, 2);
+		assert.match(printed, /HEAVY_IDLE_MINUTES must be a number of minutes/);
+		assert.equal(taken(lock), false);
+	});
+
+	it("ends cleanly when the job ends on its own while it is sampled", { skip: process.platform !== "darwin" && "without sample, a Mac tool, sampling takes no time" }, async () => {
+		const lock = freshLock();
+		// Idle past the 3-second limit, then ends while its two processes are sampled, a second each.
+		const ran = idleRun(lock, "sleep 4; :", "0.05");
+		await until(() => taken(lock) && groupOf(lock) !== undefined);
+		const { code, printed, outlived } = await finish(ran, groupOf(lock) as number);
+		assert.equal(code, 0, printed);
+		assert.equal(outlived, false);
+		assert.equal(taken(lock), false);
+	});
+
+	it("still stops the job and frees the lock when the samples folder cannot be made", async () => {
+		const lock = freshLock();
+		const notAFolder = path.join(path.dirname(lock), "tmp-file");
+		fs.writeFileSync(notAFolder, "");
+		const ran = idleRun(lock, "sleep 12; :", "0.05", notAFolder);
+		await until(() => taken(lock) && groupOf(lock) !== undefined);
+		const group = groupOf(lock) as number;
+		const { code, printed, outlived } = await finish(ran, group);
+		assert.equal(code, 124, printed);
+		assert.match(printed, /No samples could be taken/);
+		assert.equal(taken(lock), false);
+		assert.equal(outlived, false);
+	});
+
+	it("stops a stuck process the job left running after its shell ended, and keeps the shell's exit code", async () => {
+		const lock = freshLock();
+		const ran = idleRun(lock, "sleep 12 & exit 3", "0.05");
+		await until(() => taken(lock) && groupOf(lock) !== undefined);
+		const group = groupOf(lock) as number;
+		const { code, printed, outlived } = await finish(ran, group);
+		assert.equal(code, 3, printed);
+		assert.match(printed, /the job ended by itself, but a process it left running .* so that process was stopped to free the lock\. The job's own exit code stands\./);
+		assert.doesNotMatch(printed, /counts as not run/);
+		assert.equal(taken(lock), false);
+		assert.equal(outlived, false);
 	});
 });

@@ -1,8 +1,10 @@
 /**
- * Keeps the vendored `vendor/gpui-pre` patch surface honest and auditable:
- * every file under `vendor/gpui-pre/src/` listed in `NOTICE-MODIFICATIONS.md` must exist and carry
- * at least one `Modified for godspeed` marker (or be a godspeed-added file), and every file with a
- * `Modified for godspeed` marker must be documented in `NOTICE-MODIFICATIONS.md`.
+ * Keeps the patch surface of each vendored crate (`vendor/gpui-pre`, `vendor/gpui-pre-scheduler`)
+ * honest and auditable: every file under its `src/` listed in its `NOTICE-MODIFICATIONS.md` must
+ * exist and carry at least one `Modified for godspeed` marker (or be a godspeed-added file), and
+ * every file with a `Modified for godspeed` marker must be documented in `NOTICE-MODIFICATIONS.md`.
+ * `Cargo.lock` must build each vendored crate from its folder: when a GPUI Kit update moves a
+ * crate's version, Cargo only warns that the patch was not used and builds the stock crate.
  */
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -10,8 +12,8 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
-const VENDOR = path.join(ROOT, "vendor", "gpui-pre");
-const NOTICE = path.join(VENDOR, "NOTICE-MODIFICATIONS.md");
+/** Each vendored crate and the fewest changed files its notice names, so a broken path match fails. */
+const CRATES = { "gpui-pre": 10, "gpui-pre-scheduler": 2 };
 const MARKER = "Modified for godspeed";
 
 /** Extracts Rust source paths under `src` mentioned in `NOTICE-MODIFICATIONS.md`. */
@@ -34,7 +36,22 @@ function walkRs(dir: string, base: string): string[] {
 	return out.sort();
 }
 
-/** Checks that documented files match marked files in `vendor/gpui-pre/src`. */
+/** What in `lockText` keeps each of `names` from being built from `vendor/<name>`. */
+function lockProblems(lockText: string, names: string[]): string[] {
+	const packages = lockText.split(/^(?=\[\[)/m).filter((section) => section.startsWith("[[package]]"));
+	const problems: string[] = [];
+	for (const name of names) {
+		const entries = packages.filter((block) => block.includes(`\nname = "${name}"\n`));
+		if (entries.length === 0) problems.push(`Cargo.lock has no ${name}, so vendor/${name} is not built`);
+		for (const block of entries) {
+			const source = /^source = "([^"]+)"/m.exec(block)?.[1];
+			if (source) problems.push(`Cargo.lock takes ${name} from ${source}, not from vendor/${name}`);
+		}
+	}
+	return problems;
+}
+
+/** Checks that documented files match marked files in a vendored crate's `src`. */
 function patchSurfaceProblems(noticeText: string, files: Map<string, string>): string[] {
 	const documented = new Set(documentedPaths(noticeText));
 	const marked = new Set<string>();
@@ -52,15 +69,53 @@ function patchSurfaceProblems(noticeText: string, files: Map<string, string>): s
 	return problems;
 }
 
-describe("vendor/gpui-pre patch audit", () => {
-	it("matches NOTICE-MODIFICATIONS.md against every Modified for godspeed file", () => {
-		const noticeText = readFileSync(NOTICE, "utf-8");
-		const files = new Map<string, string>();
-		for (const rel of walkRs(path.join(VENDOR, "src"), VENDOR)) {
-			files.set(rel, readFileSync(path.join(VENDOR, rel), "utf-8"));
-		}
-		assert.deepEqual(patchSurfaceProblems(noticeText, files), []);
-		assert.ok(documentedPaths(noticeText).length >= 10, "expected vendor/gpui-pre documented patch files");
+describe("vendored gpui patch audit", () => {
+	for (const [name, fewest] of Object.entries(CRATES)) {
+		it(`matches vendor/${name}/NOTICE-MODIFICATIONS.md against every Modified for godspeed file`, () => {
+			const vendor = path.join(ROOT, "vendor", name);
+			const noticeText = readFileSync(path.join(vendor, "NOTICE-MODIFICATIONS.md"), "utf-8");
+			const files = new Map<string, string>();
+			for (const rel of walkRs(path.join(vendor, "src"), vendor)) {
+				files.set(rel, readFileSync(path.join(vendor, rel), "utf-8"));
+			}
+			assert.deepEqual(patchSurfaceProblems(noticeText, files), []);
+			assert.ok(documentedPaths(noticeText).length >= fewest, `expected vendor/${name} documented patch files`);
+		});
+	}
+
+	it("builds every vendored crate from its folder, and lists every one of them here", () => {
+		const folders = readdirSync(path.join(ROOT, "vendor"), { withFileTypes: true })
+			.filter((entry) => entry.isDirectory())
+			.map((entry) => entry.name)
+			.sort();
+		assert.deepEqual(folders, Object.keys(CRATES).sort(), "the folders in vendor/ and CRATES differ");
+		assert.deepEqual(lockProblems(readFileSync(path.join(ROOT, "Cargo.lock"), "utf-8"), folders), []);
+	});
+
+	it("catches a vendored crate that Cargo.lock takes from crates.io, or not at all", () => {
+		const registry = "registry+https://github.com/rust-lang/crates.io-index";
+		const lock = [
+			"version = 4",
+			"",
+			"[[package]]",
+			'name = "a"',
+			'version = "1.0.0"',
+			"",
+			"[[package]]",
+			'name = "b"',
+			'version = "1.0.1"',
+			`source = "${registry}"`,
+			'checksum = "00"',
+			"",
+			"[[patch.unused]]",
+			'name = "b"',
+			'version = "1.0.0"',
+			"",
+		].join("\n");
+		assert.deepEqual(lockProblems(lock, ["a", "b", "c"]), [
+			`Cargo.lock takes b from ${registry}, not from vendor/b`,
+			"Cargo.lock has no c, so vendor/c is not built",
+		]);
 	});
 
 	it("catches undocumented markers, missing markers, and missing files", () => {
