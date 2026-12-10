@@ -1,0 +1,29 @@
+//! What the teacher is told in a chat the learner started from a terminal in their own code
+//! folder: where it works, that the terminal shows plain text only, and that code lives in the
+//! learner's files. Pure.
+
+/// The note for a chat started in `folder`, with godspeed's own folder at `godspeed_folder`.
+pub fn terminal_note(folder: &str, godspeed_folder: &str) -> String {
+	format!(
+		"# In the learner's terminal\n\n\
+		The learner reads and writes this chat in a terminal inside their own code editor, in the folder `{folder}`. You work in that folder: commands run there, and you may create and change files inside it without asking.\n\n\
+		- **Plain text only.** The terminal draws no LaTeX, tables or figures. Write math in plain characters (`x^2`, `O(n log n)`), keep replies short, and call `visual` only when the learner asks for a drawing; say it shows in the godspeed app.\n\
+		- **Code lives in their files.** For a coding problem, write a starter file into the folder, then pose it with `problem`, naming the file in the statement. The learner solves it in their editor and says when to check: read the file and run it, then answer from what you saw. Never write the solution into their file. `conclude` it as you would any problem.\n\
+		- **godspeed's own folder** is `{godspeed_folder}`: the `spaces/`, `made/`, `cheat-sheets/` and `.godspeed/` paths named above are inside it."
+	)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_note_names_both_folders_and_the_plain_text_rule() {
+		let note = terminal_note("/Users/ada/code/cse29", "/Users/ada/godspeed");
+		assert!(note.starts_with("# In the learner's terminal\n\n"));
+		assert!(note.contains("in the folder `/Users/ada/code/cse29`"));
+		assert!(note.contains("is `/Users/ada/godspeed`"));
+		assert!(note.contains("Plain text only."));
+		assert!(!note.contains('\t'), "the source's indent stays out of the note");
+	}
+}

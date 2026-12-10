@@ -8,6 +8,10 @@
 //! `data_lock::lock`, and call `bind` only once they own the data lock. `bind` starts accepting
 //! immediately on a background thread and latches any wakeup arriving before GPUI attaches its
 //! window-activation callback via `InstanceHandle::attach`.
+//!
+//! On Unix the same socket takes a chat from the learner's terminal (`connect_chat`): the line
+//! `chat` instead of `show`, after which the connection stays open and is handed to
+//! `InstanceHandle::attach_chat`. Only the learner's own account can open the socket.
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::{Path, PathBuf};
@@ -21,14 +25,28 @@ pub(crate) const MARKER_FILE: &str = "app.instance";
 
 #[cfg(unix)]
 const WAKE_MESSAGE: &str = "show\n";
+#[cfg(unix)]
+const CHAT_MESSAGE: &str = "chat\n";
+#[cfg(unix)]
+const ACK: &[u8] = b"ok\n";
 const IO_TIMEOUT: Duration = Duration::from_millis(500);
 
 type ShowCallback = Arc<dyn Fn() + Send + Sync>;
+/// A terminal's open connection, after its `chat` line was answered.
+#[cfg(unix)]
+pub(crate) type ChatStream = std::os::unix::net::UnixStream;
+#[cfg(unix)]
+type ChatCallback = Arc<dyn Fn(ChatStream) + Send + Sync>;
 
 #[derive(Default)]
 struct WakeState {
 	pending: bool,
 	on_show: Option<ShowCallback>,
+	/// Terminals that connected before the services were up.
+	#[cfg(unix)]
+	waiting_chats: Vec<ChatStream>,
+	#[cfg(unix)]
+	on_chat: Option<ChatCallback>,
 }
 
 /// Handle keeping the single-instance background listener and cleanup active until app exit.
@@ -54,6 +72,20 @@ impl InstanceHandle {
 		};
 		if had_pending {
 			cb();
+		}
+	}
+
+	/// Attaches what serves a terminal's chat, and hands it every terminal that connected before.
+	#[cfg(unix)]
+	pub(crate) fn attach_chat(&self, on_chat: impl Fn(ChatStream) + Send + Sync + 'static) {
+		let cb: ChatCallback = Arc::new(on_chat);
+		let waiting = {
+			let mut state = gs_base::locks::lock(&self.wake);
+			state.on_chat = Some(cb.clone());
+			std::mem::take(&mut state.waiting_chats)
+		};
+		for stream in waiting {
+			cb(stream);
 		}
 	}
 }
@@ -118,6 +150,50 @@ fn dispatch_wake(wake: &Mutex<WakeState>) {
 	}
 }
 
+/// Hands a terminal's connection to the chat server, or keeps it until one attaches.
+#[cfg(unix)]
+fn dispatch_chat(wake: &Mutex<WakeState>, stream: ChatStream) {
+	// A chat stays open for as long as the terminal does.
+	let _ = stream.set_read_timeout(None);
+	let _ = stream.set_write_timeout(None);
+	let cb = {
+		let mut state = gs_base::locks::lock(wake);
+		match state.on_chat.clone() {
+			Some(cb) => cb,
+			None => {
+				state.waiting_chats.push(stream);
+				return;
+			}
+		}
+	};
+	cb(stream);
+}
+
+/// Opens a terminal's chat with the app running on `data_dir`. None when no app answers there, or
+/// when the socket belongs to another account than the data folder does.
+#[cfg(unix)]
+pub(crate) fn connect_chat(data_dir: &Path) -> Option<ChatStream> {
+	use std::io::Read as _;
+	use std::os::unix::fs::MetadataExt as _;
+
+	let sock = socket_path_for(data_dir);
+	// The fallback path sits in a shared temp folder, where another account could leave a socket.
+	if std::fs::metadata(&sock).ok()?.uid() != std::fs::metadata(data_dir).ok()?.uid() {
+		eprintln!("[chat] {} belongs to another account, so it is not used", sock.display());
+		return None;
+	}
+	let mut stream = ChatStream::connect(&sock).ok()?;
+	let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+	let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+	stream.write_all(CHAT_MESSAGE.as_bytes()).ok()?;
+	// Exactly the answer's bytes, so nothing the app sends after it is read here and lost.
+	let mut ack = [0u8; ACK.len()];
+	stream.read_exact(&mut ack).ok().filter(|()| ack == ACK)?;
+	let _ = stream.set_read_timeout(None);
+	let _ = stream.set_write_timeout(None);
+	Some(stream)
+}
+
 #[cfg(unix)]
 fn socket_path_for(data_dir: &Path) -> PathBuf {
 	let direct = data_dir.join(SOCKET_FILE);
@@ -152,6 +228,11 @@ fn bind_unix(data_dir: &Path) -> Result<InstanceHandle, String> {
 		gs_base::fsx::remove_leftover(&sock);
 	}
 	let listener = std::os::unix::net::UnixListener::bind(&sock).map_err(|err| format!("cannot bind instance socket {}: {err}", sock.display()))?;
+	// A chat reads and writes the learner's lessons, so no other account may connect.
+	{
+		use std::os::unix::fs::PermissionsExt as _;
+		std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600)).map_err(|err| format!("cannot make instance socket {} private: {err}", sock.display()))?;
+	}
 	let stop = Arc::new(AtomicBool::new(false));
 	let wake = Arc::new(Mutex::new(WakeState::default()));
 	let stop_flag = stop.clone();
@@ -165,9 +246,16 @@ fn bind_unix(data_dir: &Path) -> Result<InstanceHandle, String> {
 			let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
 			let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
 			let mut line = String::new();
-			if BufReader::new(&stream).read_line(&mut line).is_ok() && line.trim() == "show" {
-				let _ = stream.write_all(b"ok\n");
-				dispatch_wake(&wake_ref);
+			if BufReader::new(&stream).read_line(&mut line).is_err() {
+				continue;
+			}
+			match line.trim() {
+				"show" => {
+					let _ = stream.write_all(ACK);
+					dispatch_wake(&wake_ref);
+				}
+				"chat" if stream.write_all(ACK).is_ok() => dispatch_chat(&wake_ref, stream),
+				_ => {}
 			}
 		}
 	});
@@ -273,6 +361,53 @@ mod tests {
 		// Subsequent handoffs continue firing the attached callback.
 		assert!(try_handoff(&dir));
 		rx.recv_timeout(Duration::from_secs(2)).expect("subsequent wakeup must fire");
+
+		drop(handle);
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn the_socket_is_private_to_its_owner() {
+		use std::os::unix::fs::PermissionsExt as _;
+
+		let dir = std::env::temp_dir().join(format!("gs-inst-private-{}", gs_base::ids::uuid()));
+		let handle = bind(&dir).unwrap();
+		let mode = std::fs::metadata(socket_path_for(&dir)).unwrap().permissions().mode();
+		assert_eq!(mode & 0o777, 0o600);
+		drop(handle);
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_terminals_chat_stays_open_and_waits_for_its_server() {
+		use std::io::Read as _;
+
+		let dir = std::env::temp_dir().join(format!("gs-inst-chat-{}", gs_base::ids::uuid()));
+		assert!(connect_chat(&dir).is_none(), "no app runs there yet");
+		let handle = bind(&dir).unwrap();
+
+		// Before the services are up the terminal is answered at once and kept.
+		let mut early = connect_chat(&dir).expect("the bound listener answers a chat");
+		let (tx, rx) = mpsc::channel();
+		handle.attach_chat(move |stream| {
+			let _ = tx.send(stream);
+		});
+		let mut served = rx.recv_timeout(Duration::from_secs(2)).expect("the kept terminal reaches the server");
+		early.write_all(b"hello\n").unwrap();
+		let mut heard = String::new();
+		BufReader::new(&served).read_line(&mut heard).unwrap();
+		assert_eq!(heard, "hello\n");
+		served.write_all(b"hi").unwrap();
+		let mut back = [0u8; 2];
+		early.read_exact(&mut back).unwrap();
+		assert_eq!(&back, b"hi", "nothing sent after the answer is lost");
+
+		// A later terminal goes straight to the server, and a show still wakes the window.
+		let _late = connect_chat(&dir).expect("a second terminal");
+		rx.recv_timeout(Duration::from_secs(2)).expect("the second terminal is served");
+		assert!(try_handoff(&dir));
 
 		drop(handle);
 		let _ = std::fs::remove_dir_all(&dir);

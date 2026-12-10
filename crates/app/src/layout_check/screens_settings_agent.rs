@@ -29,6 +29,7 @@ use crate::kit::{ctl, reg, reg_fills};
 use crate::look::ActiveLook as _;
 use crate::look::compose::{Room, Width};
 use crate::look::derive_theme::{AppearanceSpec, PAPER_HEX};
+use crate::os::terminal_command::CommandState;
 use crate::pages::settings_plugins::SettingsPluginsPage;
 use crate::pages::settings_teacher::SettingsTeacherPage;
 use crate::pages::settings_teaching::SettingsTeachingPage;
@@ -366,6 +367,7 @@ fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 			let setup = h.teacher.read(cx).agent_setup.clone();
 			setup.update(cx, |s, cx| s.set_fixture(Some(ready_health()), Some(sample_folder()), None, cx));
 			h.teacher.update(cx, |t, cx| t.set_command_editor_open(false, "", window, cx));
+			h.teacher.update(cx, |t, cx| t.set_terminal_command(CommandState::Missing, cx));
 			cx.notify();
 		});
 	})
@@ -390,11 +392,14 @@ fn check_teacher_and_compact(cx: &mut HeadlessAppContext, window: AnyWindowHandl
 			login_h.login = Some(AgentLoginState::Running { url: "https://claude.ai/login".to_owned(), code: true });
 			setup.update(cx, |s, cx| s.set_fixture(Some(login_h), Some(sample_folder()), None, cx));
 			h.teacher.update(cx, |t, cx| t.set_command_editor_open(true, "claude --model sonnet", window, cx));
+			h.teacher.update(cx, |t, cx| t.set_terminal_command(CommandState::In(gs_base::config::home_dir().join(".local/bin")), cx));
 			cx.notify();
 		});
 	})
 	.unwrap();
 	check_harness_rules(cx, window, "settings-teacher-login-and-cmd", width);
+	let shows_install = cx.update_window(window, |_, window, _| window.try_find(ctl("settings-teacher", "install-terminal")).is_some()).unwrap();
+	assert!(!shows_install, "an installed terminal command shows what to type, not its Install key, at {width}");
 
 	cx.update_window(window, |_, _, cx| {
 		harness.update(cx, |h, cx| {
@@ -420,6 +425,7 @@ fn check_teacher_has_no_model_or_effort_rows(cx: &mut HeadlessAppContext, window
 	assert!(shows(cx, ctl("settings-teacher", "name")), "Teacher name shows at {width}");
 	assert!(shows(cx, ctl("settings-teacher", "change-folder")), "godspeed folder shows at {width}");
 	assert!(shows(cx, ctl("settings-teacher", "own-tools")), "Own skills and tools switch shows at {width}");
+	assert!(shows(cx, ctl("settings-teacher", "install-terminal")), "Terminal command's Install shows at {width}");
 	assert!(!shows(cx, ctl("agent", "model")), "Settings › Teacher must not show Model at {width}");
 	assert!(!shows(cx, ctl("agent", "effort")), "Settings › Teacher must not show Effort at {width}");
 }

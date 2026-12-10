@@ -1,0 +1,191 @@
+//! A terminal's chat end to end: the wire's lines in, printed text out, against the services on a
+//! scratch folder with a stand-in agent.
+
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::os::unix::net::UnixStream as StdStream;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use gs_json::json;
+use gs_runtime::fake::{FakeAgent, FakeStep};
+use gs_services::app::agents::use_runtime;
+
+use super::*;
+use crate::derive::lesson::Verdict;
+use crate::records::feed::tests::{Scratch, scratch_app};
+use crate::records::lesson_items::RecordItem;
+use crate::terminal::wire::printed;
+
+/// A scratch app whose chats run on a stand-in agent, with a folder of the learner's code.
+struct Desk {
+	app: Arc<gs_services::App>,
+	agent: FakeAgent,
+	code: PathBuf,
+	// Last, so the folder goes after everything that writes to it.
+	_scratch: Scratch,
+}
+
+impl Desk {
+	fn new(label: &str) -> Desk {
+		let (scratch, app) = scratch_app();
+		let agent = FakeAgent::default();
+		use_runtime(&app, agent.runtime());
+		let code = app.paths.home.join(label);
+		std::fs::create_dir_all(&code).unwrap();
+		Desk { app, agent, code: code.canonicalize().unwrap(), _scratch: scratch }
+	}
+
+	/// A terminal opened in the code folder.
+	fn terminal(&self) -> Screen {
+		let (mine, apps) = StdStream::pair().unwrap();
+		serve(self.app.clone(), apps);
+		mine.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+		let mut screen = Screen { to_app: mine.try_clone().unwrap(), from_app: BufReader::new(mine) };
+		screen.send(&FromTerminal::Hello { folder: self.code.to_string_lossy().into_owned() });
+		screen
+	}
+}
+
+/// The terminal's side of the wire.
+struct Screen {
+	to_app: StdStream,
+	from_app: BufReader<StdStream>,
+}
+
+impl Screen {
+	fn send(&mut self, message: &FromTerminal) {
+		self.to_app.write_all(message.to_line().as_bytes()).unwrap();
+	}
+
+	fn type_line(&mut self, text: &str) {
+		self.send(&FromTerminal::Line(text.to_owned()));
+	}
+
+	/// Everything printed from now until the printed text ends with `end`.
+	fn read_to(&mut self, end: &str) -> String {
+		let mut shown = String::new();
+		while !shown.ends_with(end) {
+			let mut line = String::new();
+			match self.from_app.read_line(&mut line) {
+				Ok(read) if read > 0 => shown.push_str(&printed(line.trim_end()).unwrap_or_default()),
+				other => panic!("the terminal stopped hearing ({other:?}) after {shown:?}, waiting for {end:?}"),
+			}
+		}
+		shown
+	}
+
+	/// True once the app closed the terminal's connection.
+	fn closed(&mut self) -> bool {
+		let mut line = String::new();
+		matches!(self.from_app.read_line(&mut line), Ok(0))
+	}
+}
+
+fn says(words: &str) -> FakeStep {
+	FakeStep::Text(words.to_owned())
+}
+
+#[test]
+fn a_new_folder_begins_a_chat_in_a_space_and_the_same_folder_goes_on_with_it() {
+	let desk = Desk::new("cse29");
+	let space_id = desk.app.stores.spaces.create_space(&json!({ "name": "CSE 29" })).unwrap()["id"].str_or_empty().to_owned();
+	let teacher = teacher_name(&desk.app);
+
+	let mut screen = desk.terminal();
+	assert_eq!(screen.read_to(PROMPT), format!("godspeed\nA new chat with {teacher} in this folder.\nWhich space is it for?\n  1. CSE 29\n  0. No space\n> "));
+	screen.type_line("7");
+	assert_eq!(screen.read_to(PROMPT), "Type a number from 0 to 1.\n> ");
+	screen.type_line("1");
+	assert_eq!(screen.read_to(PROMPT), "What do you want to work on?\n> ");
+
+	desk.agent.push(vec![says("A pointer holds an address.")]);
+	screen.type_line("Pointers in C");
+	assert_eq!(screen.read_to(PROMPT), "A pointer holds an address.\n\n> ", "the turn's words print once");
+	let folder = desk.code.to_string_lossy().into_owned();
+	let chat = folder_chat(&desk.app, &folder).expect("the folder has its chat");
+	assert_eq!([&chat["title"], &chat["spaceId"], &chat["folder"]], [&json!("Pointers in C"), &json!(space_id), &json!(folder)]);
+
+	// A second terminal in the folder shows where the chat stands, and hears a turn begun elsewhere.
+	let mut second = desk.terminal();
+	assert_eq!(second.read_to(PROMPT), format!("godspeed\nBack in \"Pointers in C\" with {teacher}.\n\nA pointer holds an address.\n\n> "));
+	desk.agent.push(vec![says("It can also be null.")]);
+	screen.type_line("And?");
+	assert_eq!(screen.read_to(PROMPT), "It can also be null.\n\n> ");
+	assert_eq!(second.read_to(PROMPT), "\nIt can also be null.\n\n> ", "apart from the prompt it stood at");
+}
+
+#[test]
+fn a_permission_card_takes_y_or_n_and_a_file_change_in_the_folder_is_not_asked() {
+	let desk = Desk::new("cards");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+
+	desk.agent.push(vec![FakeStep::Approval { tool: "Bash".to_owned(), input: json!({ "command": "gcc swap.c" }) }, says("It compiles.")]);
+	screen.type_line("Check my swap");
+	let card = screen.read_to(PROMPT);
+	assert!(card.ends_with(&format!("{} wants to run this command.\n  gcc swap.c\nAllow it? Type y or n.\n> ", teacher_name(&desk.app))), "{card:?}");
+	screen.type_line("maybe");
+	assert_eq!(screen.read_to(PROMPT), "Type y or n.\n> ");
+	screen.type_line("y");
+	let after = screen.read_to(PROMPT);
+	assert!(after.ends_with("It compiles.\n\n> "), "{after:?}");
+
+	let file = desk.code.join("swap.c").to_string_lossy().into_owned();
+	desk.agent.push(vec![FakeStep::Approval { tool: "Write".to_owned(), input: json!({ "file_path": file, "content": "void swap();" }) }, says("Your starter file is swap.c.")]);
+	screen.type_line("Give me a problem");
+	let wrote = screen.read_to(PROMPT);
+	assert!(!wrote.contains("Allow it?"), "{wrote:?}");
+	assert!(wrote.ends_with("Your starter file is swap.c.\n\n> "), "{wrote:?}");
+}
+
+#[test]
+fn a_question_is_answered_by_its_number_and_ctrl_c_stops_the_teacher_then_leaves() {
+	let desk = Desk::new("quiz");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+
+	let ask = json!({ "question": "Which first?", "options": [{ "label": "Pointers" }, { "label": "Structs" }] });
+	desk.agent.push(vec![says("Two ways in."), FakeStep::Tool { name: "ask_user_question".to_owned(), args: ask }]);
+	screen.type_line("Teach me C");
+	let asked = screen.read_to(PROMPT);
+	assert!(asked.ends_with("Two ways in.\n\nQuestion\nWhich first?\n  1. Pointers\n  2. Structs\nType a number, or /answer and your own words.\n> "), "{asked:?}");
+	screen.type_line("1, 2");
+	assert_eq!(screen.read_to(PROMPT), "Pick one number.\n> ");
+
+	desk.agent.push(vec![says("Structs it is."), FakeStep::Silence]);
+	screen.type_line("2");
+	assert_eq!(screen.read_to("Structs it is."), "Structs it is.");
+	let sent = desk.agent.sent();
+	let answer = sent.iter().rfind(|message| message["type"].as_str() == Some("send")).expect("the answer reached the agent");
+	assert!(gs_json::stringify(answer).contains("Structs"), "{answer:?}");
+
+	// The teacher is still working: the first Ctrl-C stops it, the second leaves.
+	screen.send(&FromTerminal::Interrupt);
+	assert_eq!(screen.read_to(PROMPT), "\n\nStopped\n\n> ");
+	screen.send(&FromTerminal::Interrupt);
+	assert!(screen.closed());
+}
+
+#[test]
+fn a_line_under_a_question_that_does_not_say_it_answers_is_a_message() {
+	let desk = Desk::new("aside");
+	let mut screen = desk.terminal();
+	screen.read_to(PROMPT);
+
+	let ask = json!({ "question": "Which first?", "options": [{ "label": "Pointers" }, { "label": "Structs" }] });
+	desk.agent.push(vec![says("Two ways in."), FakeStep::Tool { name: "ask_user_question".to_owned(), args: ask }]);
+	screen.type_line("Teach me C");
+	screen.read_to(PROMPT);
+
+	desk.agent.push(vec![says("A struct groups values.")]);
+	screen.type_line("What is a struct?");
+	assert_eq!(screen.read_to(PROMPT), "A struct groups values.\n\n> ", "the check the learner passed over is put away");
+	let chat_id = folder_chat(&desk.app, &desk.code.to_string_lossy()).expect("the folder has its chat")["id"].str_or_empty().to_owned();
+	let items = read_lesson(&desk.app, &chat_id).record.expect("the chat has its record").items;
+	assert!(items.iter().any(|item| matches!(item, RecordItem::Learner(words, _) if words.as_ref() == "What is a struct?")), "the line is the learner's message");
+	let question = items.iter().find_map(|item| match item {
+		RecordItem::Answered(card) => Some((card.given_text.clone(), card.verdict)),
+		_ => None,
+	});
+	assert_eq!(question, Some((None, Some(Verdict::Skipped))), "and the question is put away with no answer");
+}

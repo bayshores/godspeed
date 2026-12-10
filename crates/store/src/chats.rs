@@ -247,6 +247,12 @@ impl ChatStore {
 		self.update(id, |record| set_field(record, "agentSession", session.clone())).map(drop)
 	}
 
+	/// Saves the folder a chat was started in from the learner's terminal: its agent works there.
+	/// Quiet like a plan save.
+	pub fn set_chat_folder(&self, id: &str, folder: &str) -> Result<Json, String> {
+		self.update(id, |record| set_field(record, "folder", folder))
+	}
+
 	/// Stamps whether a vault was picked when the lesson began, so its tool list never changes.
 	/// Quiet like a plan save.
 	pub fn set_vault_picked(&self, id: &str, picked: bool) -> Result<(), String> {

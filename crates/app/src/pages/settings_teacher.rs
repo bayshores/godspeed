@@ -1,5 +1,5 @@
 //! Settings → Teacher page state: wraps the shared `AgentSetupState` with teacher name,
-//! godspeed folder picker, and per-agent custom start command editor.
+//! godspeed folder picker, per-agent custom start command editor, and the terminal command.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -13,6 +13,7 @@ use gs_services::app::{agent_use_own_tools, teacher_name};
 use crate::bridge;
 use crate::kit::agent_card::AgentSetupState;
 use crate::kit::files_in::{PickOptions, pick_paths};
+use crate::os::terminal_command::{self, CommandState};
 use crate::records::settings_agent::{change_agent_folder, save_agent_patch, save_start_command, save_teacher_name};
 
 /// Live state for Settings → Teacher.
@@ -25,6 +26,8 @@ pub(crate) struct SettingsTeacherPage {
 	pub(crate) name_input: Entity<InputState>,
 	pub(crate) command_input: Entity<InputState>,
 	pub(crate) changing_command: bool,
+	/// Where the command that opens a chat in a terminal is.
+	pub(crate) terminal_command: CommandState,
 	pub(crate) busy: bool,
 	pub(crate) error: Option<SharedString>,
 	_read: Option<Task<()>>,
@@ -61,6 +64,7 @@ impl SettingsTeacherPage {
 			name_input,
 			command_input,
 			changing_command: false,
+			terminal_command: CommandState::Unavailable,
 			busy: false,
 			error: None,
 			_read: None,
@@ -90,12 +94,13 @@ impl SettingsTeacherPage {
 		self._read = Some(bridge::read(
 			cx,
 			"read teacher settings",
-			move || (teacher_name(&app), agent_use_own_tools(&app)),
+			move || (teacher_name(&app), agent_use_own_tools(&app), terminal_command::state(&app.paths.home)),
 			move |this, res, cx| {
-				if let Ok((name, use_own_tools)) = res {
+				if let Ok((name, use_own_tools, command)) = res {
 					let prev = this.teacher_name.clone();
 					this.teacher_name = name.clone().into();
 					this.use_own_tools = use_own_tools;
+					this.terminal_command = command;
 					if this.name_input.read(cx).value().trim() == prev.as_ref() {
 						let _ = window_handle.update(cx, |_, window, cx| {
 							this.name_input.update(cx, |input, cx| input.set_value(name, window, cx));
@@ -124,6 +129,30 @@ impl SettingsTeacherPage {
 					this.error = Some(err.into());
 					cx.notify();
 				}
+			},
+		));
+	}
+
+	/// Puts the terminal command on the learner's command path.
+	pub(crate) fn install_terminal_command(&mut self, cx: &mut Context<Self>) {
+		if self.busy {
+			return;
+		}
+		let Some(app) = self.app.clone() else { return };
+		self.busy = true;
+		self.error = None;
+		cx.notify();
+		self._action = Some(bridge::read(
+			cx,
+			"install terminal command",
+			move || terminal_command::install(&app.paths.home),
+			|this, res, cx| {
+				this.busy = false;
+				match res {
+					Ok(Ok(command)) => this.terminal_command = command,
+					Ok(Err(err)) | Err(err) => this.error = Some(err.into()),
+				}
+				cx.notify();
 			},
 		));
 	}
@@ -248,6 +277,12 @@ impl SettingsTeacherPage {
 				cx.notify();
 			},
 		));
+	}
+
+	#[cfg(all(test, target_os = "macos"))]
+	pub(crate) fn set_terminal_command(&mut self, command: CommandState, cx: &mut Context<Self>) {
+		self.terminal_command = command;
+		cx.notify();
 	}
 
 	#[cfg(all(test, target_os = "macos"))]

@@ -18,6 +18,9 @@ use crate::older_apps;
 use crate::os::{log_file, shell_bridge};
 use crate::os::single_instance::{self, InstanceHandle};
 
+#[cfg(unix)]
+pub(crate) const USAGE: &str = "usage: godspeed-app [chat | --self-test | --measure]";
+#[cfg(not(unix))]
 pub(crate) const USAGE: &str = "usage: godspeed-app [--self-test | --measure]";
 
 /// How the app runs: in a window the learner sees, or hidden for the self-test or the measure run.
@@ -28,8 +31,22 @@ pub(crate) enum Mode {
 	Measure,
 }
 
-/// How the command line asks the app to run.
-pub(crate) fn args(args: impl Iterator<Item = String>) -> Result<Mode, String> {
+/// What the command line asks for: the app, or a chat with the running app in the terminal the
+/// command was typed in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Run {
+	App(Mode),
+	#[cfg(unix)]
+	Chat,
+}
+
+/// What the command line asks for.
+pub(crate) fn args(args: impl Iterator<Item = String>) -> Result<Run, String> {
+	let args: Vec<String> = args.collect();
+	#[cfg(unix)]
+	if args == ["chat"] {
+		return Ok(Run::Chat);
+	}
 	let mut mode = Mode::Shown;
 	for arg in args {
 		mode = match (arg.as_str(), mode) {
@@ -38,7 +55,7 @@ pub(crate) fn args(args: impl Iterator<Item = String>) -> Result<Mode, String> {
 			_ => return Err(USAGE.to_owned()),
 		};
 	}
-	Ok(mode)
+	Ok(Run::App(mode))
 }
 
 /// Data folder ownership acquired before services start.
@@ -66,6 +83,10 @@ pub(crate) struct Started {
 /// dev checkout.
 pub(crate) fn packaged_resources() -> Option<PathBuf> {
 	let exe = std::env::current_exe().ok()?;
+	// Links followed: the terminal command is a link to this executable. Windows has no such
+	// command, and its canonical paths take a form other programs do not read.
+	#[cfg(unix)]
+	let exe = exe.canonicalize().ok()?;
 	resolve_packaged_resources(&exe, std::env::consts::OS, env_path("APPDIR").as_deref())
 }
 
@@ -319,10 +340,20 @@ mod tests {
 	#[test]
 	fn the_command_line_may_ask_for_the_self_test_or_the_measure_run() {
 		let parse = |line: &[&str]| args(line.iter().map(|arg| (*arg).to_owned()));
-		assert_eq!(parse(&[]), Ok(Mode::Shown));
-		assert_eq!(parse(&["--self-test"]), Ok(Mode::SelfTest));
-		assert_eq!(parse(&["--measure"]), Ok(Mode::Measure));
+		assert_eq!(parse(&[]), Ok(Run::App(Mode::Shown)));
+		assert_eq!(parse(&["--self-test"]), Ok(Run::App(Mode::SelfTest)));
+		assert_eq!(parse(&["--measure"]), Ok(Run::App(Mode::Measure)));
 		for refused in [&["--self-test", "--measure"][..], &["--trial", "/t"], &["--other"]] {
+			assert_eq!(parse(refused), Err(USAGE.to_owned()), "{refused:?}");
+		}
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn the_command_line_may_ask_for_a_chat_in_the_terminal_and_nothing_with_it() {
+		let parse = |line: &[&str]| args(line.iter().map(|arg| (*arg).to_owned()));
+		assert_eq!(parse(&["chat"]), Ok(Run::Chat));
+		for refused in [&["chat", "--self-test"][..], &["--measure", "chat"], &["chat", "new"]] {
 			assert_eq!(parse(refused), Err(USAGE.to_owned()), "{refused:?}");
 		}
 	}

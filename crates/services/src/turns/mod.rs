@@ -11,6 +11,7 @@ pub mod deadline_lesson;
 mod desk_files;
 pub mod dismissal_park;
 pub mod files_lesson;
+pub mod folder_chats;
 pub mod homework;
 mod job_host;
 pub(crate) mod lesson_session;

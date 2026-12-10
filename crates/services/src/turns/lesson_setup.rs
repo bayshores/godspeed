@@ -25,14 +25,16 @@ use gs_core::spaces::space_tools::ToolOutcome;
 use gs_core::graph::ports::GraphStore;
 use gs_core::records::settings_resolution::graph_tools_enabled;
 use gs_core::records::teaching_areas::{every_turn_rules, learner_rules_section};
+use gs_core::session::terminal_note::terminal_note;
 use gs_core::session::tool_switches::{VISUAL_TOOL, switched_off};
 use gs_json::{Json, json};
 
+use super::folder_chats::chat_folder;
 use super::lesson_problems::lesson_problem_list;
 use super::job_host::run_job;
 use super::problem_pages::problem_pages;
 use crate::App;
-use crate::app::agent_folder::folder_agent;
+use crate::app::agent_folder::{agent_folder, folder_agent};
 use crate::graph::graph::search_graph;
 use crate::app::agent_rules::save_rule_by_agent;
 use crate::app::open_page::agent_open_page;
@@ -150,6 +152,7 @@ pub(super) fn lesson_setup(app: &Arc<App>, record: &Json, effective: &Json, turn
 	let pdf_on = !switched_off(toggles.as_ref(), "pdf");
 	let opts = AgentBuildOptions {
 		tool_toggles: toggles,
+		terminal_note: chat_folder(record).map(|folder| terminal_note(&folder.to_string_lossy(), &agent_folder(app))),
 		learner_rules: Some(with_lesson_rules(app, effective, lesson_scope, learner_rules_section)),
 		side_turn,
 		..AgentBuildOptions::new(&app.stores.prompt_overrides)

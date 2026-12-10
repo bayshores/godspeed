@@ -88,7 +88,7 @@ To import notes while testing, use the app: a space's linked folder or Files pag
 
 | Path | Holds |
 |---|---|
-| `src/main.rs`, `src/start.rs` | The entry, and how the app starts: shown, or hidden for `--self-test` and `--measure`. |
+| `src/main.rs`, `src/start.rs` | The entry, and how the app starts: shown, hidden for `--self-test` and `--measure`, or as the terminal command (`chat`). |
 | `src/route.rs` | The app's addresses and the places they lead to. |
 | `src/frame/` | The window's root: the frame around the page of the place you are at. |
 | `src/pages/` | Page state, with no look in it. |
@@ -98,6 +98,7 @@ To import notes while testing, use the app: a space's linked folder or Files pag
 | `src/bridge.rs` | The one way between the services and the screens. |
 | `src/reading/`, `src/writing/`, `src/math/` | The teacher's text, the lesson's writing box with its calculator, and LaTeX drawing. |
 | `src/browser/` | Plugin and demo pages, which run in the system's web view. |
+| `src/terminal/` | The terminal command: a chat shown in the learner's terminal ([8.3](architecture/08.3-the-terminal-command.md)). |
 | `src/os/`, `src/updater/`, `src/sound/` | Menus and other OS integrations, the updater, sounds. |
 | `src/layout_check/`, `src/self_test/` | The layout check the tests run, and the self-test a built app runs. |
 | `assets/`, `fonts/` | The sounds and icon pictures, and the font files, built into the app. |

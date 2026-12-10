@@ -2,7 +2,9 @@
 //! tokio runtime of their own. No HTTP server starts and no port opens. It starts on the data
 //! folder the server would use (`start`). With `--self-test` the window opens hidden, and a line on
 //! stderr gives the result of each check. With `--measure` it opens hidden and walks through the
-//! app by itself, a line on stdout at each step, for a reader of its memory.
+//! app by itself, a line on stdout at each step, for a reader of its memory. With `chat` (Mac and
+//! Linux) it opens no window: it is the learner's terminal talking to the app already running
+//! (`terminal`).
 
 // A Windows release opens no console window. A caller that pipes its output, as the smoke test does
 // for `--self-test`, still reads it. Opened from the Start menu or a terminal, the shown app has no
@@ -34,6 +36,8 @@ mod route;
 mod self_test;
 mod sound;
 mod start;
+#[cfg(unix)]
+mod terminal;
 mod updater;
 mod view_state;
 mod writing;
@@ -49,7 +53,7 @@ use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, QuitMode, Windowin
 use crate::frame::{Frame, window as frame_window};
 use crate::kit::icons::AppAssets;
 use crate::older_apps::BackupProgress;
-use crate::start::{AcquireOutcome, Mode};
+use crate::start::{AcquireOutcome, Mode, Run};
 use crate::updater::UpdaterHandle;
 use crate::view_state::ViewStateStore;
 
@@ -126,6 +130,11 @@ fn watch_single_instance(
 		handle.attach(move || {
 			let _ = tx.send(());
 		});
+		#[cfg(unix)]
+		{
+			let chat_app = app.clone();
+			handle.attach_chat(move |stream| terminal::server::serve(chat_app.clone(), stream));
+		}
 		true
 	} else {
 		false
@@ -281,7 +290,9 @@ fn main() -> ExitCode {
 	// The measure run counts its first frame from here.
 	let started = Instant::now();
 	let mode = match start::args(std::env::args().skip(1)) {
-		Ok(mode) => mode,
+		Ok(Run::App(mode)) => mode,
+		#[cfg(unix)]
+		Ok(Run::Chat) => return terminal::client::run(),
 		Err(usage) => {
 			os::log_file::attach_parent_console_if_available();
 			eprintln!("{usage}");

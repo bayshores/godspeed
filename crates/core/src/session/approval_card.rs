@@ -10,7 +10,7 @@ use crate::contracts::space::base_name;
 use crate::spaces::work_weight::WeightTier;
 
 /// Claude Code's tools that change files.
-pub(super) const CHANGE_TOOLS: [&str; 4] = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
+pub const CHANGE_TOOLS: [&str; 4] = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
 
 /// The kinds of desk approval cards, in order (mirrored as `APPROVAL_KINDS` in TypeScript).
 const APPROVAL_KINDS: [&str; 2] = ["permission", "plan"];

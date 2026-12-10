@@ -35,6 +35,7 @@ use super::attachments::{AttachmentError, store_attachments};
 use super::chat_reply::{ChatReply, ReplyBody};
 use super::compaction::{CompactionDeps, ensure_compacted, kick_compaction, summarize_at_tokens};
 use super::dismissal_park::{apply_parked_dismissal, log_parked_dismissal};
+use super::folder_chats::{chat_folder, free_writes_in};
 use super::homework::due_today_line_for;
 use super::lesson_problems::problems_view;
 use super::job_host::run_job;
@@ -253,11 +254,19 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 	let teaching = has_probe_done(&merged);
 	let setup = lesson_setup(app, &record, effective, LessonTurn { chat_id: chat_id.to_owned(), teaching, side_turn });
 	let figures = draws_figures(&setup);
+	// A chat started from the learner's terminal works in its own folder and reads godspeed's.
+	let folder = chat_folder(&record);
+	let godspeed_folder = working_folder(app)?;
+	let attachments = app.stores.chats.attachments_dir(chat_id)?;
+	let (cwd, read_dirs) = match &folder {
+		Some(folder) => (folder.clone(), vec![attachments, godspeed_folder]),
+		None => (godspeed_folder, vec![attachments]),
+	};
 	let plan = SessionPlan {
 		chat_id: chat_id.to_owned(),
 		runtime,
-		cwd: working_folder(app)?,
-		attachments: app.stores.chats.attachments_dir(chat_id)?,
+		cwd,
+		read_dirs,
 		model: chat_model(&record, agent, start_model(app, agent)),
 		effort: chat_effort(app, &record, agent),
 		tools: setup.host.specs(),
@@ -281,7 +290,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 	});
 
 	turn.subscribe(turn_work::listener(app, chat_id, record["spaceId"].as_str()));
-	turn.on_desk(turn_work::desk_listener(app, chat_id));
+	turn.on_desk(turn_work::desk_listener(app, chat_id, folder.and_then(|folder| free_writes_in(app, &folder))));
 	let steps = collect_usage_and_notes(app, chat_id, kind == ChatKind::Chat, &turn);
 
 	// Registered before the turn starts, so markers pending for the chat ride its first call. A

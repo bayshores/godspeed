@@ -3,7 +3,8 @@
  * `explorer`, `rundll32`, gpui's `open_url`). Its `start` keeps the command under tests instead of
  * running it, so a check that presses Report a Bug or Show in Finder opens no browser tab or window
  * on the machine running the checks. Any other place must be listed in
- * tests/repo/exceptions/system-launch.json, with a test that never reaches it.
+ * tests/repo/exceptions/system-launch.json, with a test that never reaches it. A launcher named by
+ * its full path (`/usr/bin/open`) counts the same.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -13,7 +14,7 @@ import { rustFiles, rustTokens } from "./rust-source.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const OWNER = "crates/app/src/os/open.rs";
-const LAUNCHERS = new Set(['"open"', '"xdg-open"', '"explorer"', '"rundll32"']);
+const LAUNCHERS = new Set(['"open"', '"/usr/bin/open"', '"xdg-open"', '"explorer"', '"rundll32"']);
 
 /** Each launch in `text`: `Command::new("open")` and the like, and `.open_url(`. */
 function launches(text: string): string[] {
@@ -30,6 +31,7 @@ function launches(text: string): string[] {
 describe("system launches", () => {
 	it("reads a launcher call and leaves other commands alone", () => {
 		assert.deepEqual(launches('let a = Command::new("open").arg(x); cx.open_url(&u); Command::new("git"); // Command::new("open")'), ['Command::new("open")', ".open_url("]);
+		assert.deepEqual(launches('Command::new("/usr/bin/open").arg(bundle)'), ['Command::new("/usr/bin/open")'], "a launcher by its full path is one too");
 	});
 
 	it("go only through os/open.rs, apart from the listed places", () => {

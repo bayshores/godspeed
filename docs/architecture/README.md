@@ -26,7 +26,7 @@ Read only the files your task touches. A "§N" in any doc is the file that start
 | [07-study-sessions.md](07-study-sessions.md) | You change how a lesson starts, runs or ends, kept sentences or the chain table. |
 | [07.1-while-the-teacher-works.md](07.1-while-the-teacher-works.md) | You change what the lesson shows while the teacher works or how its reply lands. |
 | [07.2-lessons-on-files-and-homework.md](07.2-lessons-on-files-and-homework.md) | You change a lesson on files, the Document panel or homework sessions. |
-| [08-process-boundaries.md](08-process-boundaries.md) | You need the app's process, its single-instance and data lock, and its web views before reading 8.1 to 8.2. |
+| [08-process-boundaries.md](08-process-boundaries.md) | You need the app's process, its single-instance and data lock, and its web views before reading 8.1 to 8.3. |
 | [08.1-the-outside-agent-boundary.md](08.1-the-outside-agent-boundary.md) | You change how godspeed runs the agent, the agent's status, or its setup card. |
 | [08.1.1-the-godspeed-folder.md](08.1.1-the-godspeed-folder.md) | You change the godspeed folder, the spaces folder or the agent start script. |
 | [08.1.2-the-teachers-round-and-the-strip.md](08.1.2-the-teachers-round-and-the-strip.md) | You change what opens when the teacher starts or opens something, the teacher's round of work, or the strip down the window's right edge. |
@@ -36,6 +36,7 @@ Read only the files your task touches. A "§N" in any doc is the file that start
 | [08.1.7-follows-slip.md](08.1.7-follows-slip.md) | You change Follow's slip at the page's foot, the teacher's timeline, or the marks on what it changed. |
 | [08.1.8-the-ask-pages-chat.md](08.1.8-the-ask-pages-chat.md) | You change unified chats, workspace tools, the overview composer, the model key, a page key that asks the teacher, Activity's "You asked", or older terminal chats carried over. |
 | [08.2-plugins.md](08.2-plugins.md) | You change how the app hosts a plugin. Writing one is in [plugins/README.md](../plugins/README.md). |
+| [08.3-the-terminal-command.md](08.3-the-terminal-command.md) | You change `godspeed chat`, what a chat shows in a terminal, a chat that works in the learner's own folder, or the single-instance socket's chat line. |
 | [09-invariants.md](09-invariants.md) | You want the rules that always hold and what the build enforces. |
 | [10-events-and-observability.md](10-events-and-observability.md) | You change logging, the events bus or what still polls. Also holds §10.1 to §10.5. |
 | [11-testing.md](11-testing.md) | You add a test. |

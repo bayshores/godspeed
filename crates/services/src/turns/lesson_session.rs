@@ -42,8 +42,9 @@ pub(super) struct SessionPlan {
 	pub runtime: Arc<Runtime>,
 	/// The folder the agent works in.
 	pub cwd: PathBuf,
-	/// The chat's folder of files the learner sent, which the agent reads without asking.
-	pub attachments: PathBuf,
+	/// The folders the agent reads without asking: the chat's folder of files the learner sent,
+	/// and godspeed's own folder for a chat that works in the learner's.
+	pub read_dirs: Vec<PathBuf>,
 	/// The chat's own model, else the one the learner picked for new chats and lessons; None is the
 	/// agent's own default.
 	pub model: Option<String>,
@@ -122,7 +123,7 @@ impl SessionPlan {
 	fn spec(&self, effort: Option<&str>, resume: Option<&str>) -> SessionSpec {
 		SessionSpec {
 			cwd: self.cwd.clone(),
-			read_dirs: vec![self.attachments.clone()],
+			read_dirs: self.read_dirs.clone(),
 			model: self.wanted_model().map(str::to_owned),
 			effort: effort.map(str::to_owned),
 			instructions: self.prompt.clone(),

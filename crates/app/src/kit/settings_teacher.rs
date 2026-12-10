@@ -1,11 +1,14 @@
 //! Quiet UI for Settings → Teacher: `"Your teacher"` card (`draw_agent_card`) paired with a
-//! `"Workspace"` card for Teacher name, godspeed folder, and per-agent custom start command.
+//! `"Workspace"` card for Teacher name, godspeed folder, per-agent custom start command, and the
+//! terminal command.
 
 use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, Window, div, px};
+use gs_base::config::home_dir;
+use gs_core::spaces::agent_folder::short_folder;
 
 use crate::kit::agent_card::draw_agent_card;
 use crate::kit::choice::switch;
@@ -18,6 +21,7 @@ use crate::kit::words::{Role, Words};
 use crate::look::ActiveLook as _;
 #[cfg(all(test, target_os = "macos"))]
 use crate::look::compose::Room;
+use crate::os::terminal_command::{CHAT_COMMAND, CommandState};
 use crate::pages::settings_teacher::SettingsTeacherPage;
 
 const PAGE: &str = "settings-teacher";
@@ -145,6 +149,7 @@ fn draw_foot(
 		.child(settings_row("name", "Name", None, div().w(px(200.)).child(name_field).into_any_element(), cx))
 		.child(settings_row("folder", "Folder", None, folder_value.into_any_element(), cx))
 		.child(cmd_block)
+		.children(draw_terminal_row(page, busy, cx))
 		.child(settings_row(
 			"own-tools",
 			"Own skills and tools",
@@ -154,6 +159,29 @@ fn draw_foot(
 		))
 		.children(err_el)
 		.into_any_element()
+}
+
+/// The command that opens a chat in a terminal: its Install key, then what to type. None where
+/// there is no such command.
+fn draw_terminal_row(page: &Entity<SettingsTeacherPage>, busy: bool, cx: &App) -> Option<AnyElement> {
+	let state = page.read(cx);
+	let teacher = &state.teacher_name;
+	let (hint, control) = match &state.terminal_command {
+		CommandState::Unavailable => return None,
+		CommandState::Missing => {
+			let install_page = page.clone();
+			let install = keys::quiet(PAGE, "install-terminal", "Install", cx)
+				.disabled(busy)
+				.on_click(move |_, _, cx| install_page.update(cx, SettingsTeacherPage::install_terminal_command));
+			(format!("Talk to {teacher} in your code editor's terminal."), install.into_any_element())
+		}
+		CommandState::In(dir) => {
+			let dir = short_folder(&dir.to_string_lossy(), &home_dir().to_string_lossy());
+			let typed = Words::new(CHAT_COMMAND, Role::Code, cx.look().tokens.text.two).named(PAGE, "terminal-value");
+			(format!("Type this in your code editor's terminal, in your code's folder. The command is in {dir}."), typed.into_any_element())
+		}
+	};
+	Some(settings_row("terminal", "Terminal command", Some(hint.into()), control, cx))
 }
 
 fn draw_start_command_row(

@@ -1,0 +1,143 @@
+//! The `chat` command: the learner's terminal as a keyboard and a screen for the app already
+//! running. It starts the app when none runs, says which folder it is in, sends each typed line and
+//! each Ctrl-C, and prints what the app sends. It opens no data file and runs no service.
+
+use std::io::Write as _;
+use std::os::unix::process::CommandExt as _;
+use std::path::Path;
+use std::process::{Command, ExitCode, Stdio};
+use std::time::Duration;
+
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::net::UnixStream;
+use tokio::net::unix::OwnedWriteHalf;
+use tokio::signal::unix::{SignalKind, signal};
+
+use super::wire::{FromTerminal, printed};
+use crate::os::single_instance::{ChatStream, connect_chat};
+use crate::start;
+
+/// How long a started app gets to answer.
+const START_WAIT: Duration = Duration::from_secs(30);
+const START_POLL: Duration = Duration::from_millis(250);
+/// The shell's exit code for a command ended by Ctrl-C.
+const INTERRUPTED: u8 = 130;
+
+/// Runs the chat in this terminal until the learner leaves or the app closes it.
+pub(crate) fn run() -> ExitCode {
+	let folder = match std::env::current_dir().and_then(|folder| folder.canonicalize()) {
+		Ok(folder) => folder.to_string_lossy().into_owned(),
+		Err(err) => {
+			eprintln!("godspeed cannot read this folder: {err}");
+			return ExitCode::FAILURE;
+		}
+	};
+	let packaged = start::packaged_resources();
+	let installed = packaged.is_some();
+	let Some(stream) = connect(&start::paths(packaged).data, installed) else {
+		eprintln!("godspeed is not open. Open godspeed, then run this again.");
+		return ExitCode::FAILURE;
+	};
+	let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+		Ok(runtime) => runtime,
+		Err(err) => {
+			eprintln!("godspeed cannot start its chat: {err}");
+			return ExitCode::FAILURE;
+		}
+	};
+	let ended = runtime.block_on(talk(stream, folder));
+	// The read of the keyboard never returns, so its thread is not waited for.
+	runtime.shutdown_background();
+	ended.unwrap_or_else(|err| {
+		eprintln!("godspeed's chat ended: {err}");
+		ExitCode::FAILURE
+	})
+}
+
+/// The running app's chat line. An installed app that is closed is started first; a build run
+/// from the repo never starts one, since its data folder depends on where it runs.
+fn connect(data: &Path, installed: bool) -> Option<ChatStream> {
+	if let Some(stream) = connect_chat(data) {
+		return Some(stream);
+	}
+	if !installed || !start_app() {
+		return None;
+	}
+	let tries = START_WAIT.as_millis() / START_POLL.as_millis();
+	(0..tries).find_map(|_| {
+		std::thread::sleep(START_POLL);
+		connect_chat(data)
+	})
+}
+
+/// Starts the app without bringing it forward. On the Mac its bundle is opened hidden and in the
+/// background. Elsewhere the program starts in a process group of its own, so the terminal's
+/// Ctrl-C never reaches it.
+fn start_app() -> bool {
+	let Ok(exe) = std::env::current_exe().and_then(|exe| exe.canonicalize()) else { return false };
+	let quiet = |command: &mut Command| {
+		command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+	};
+	let bundle = exe.ancestors().find(|at| at.extension().is_some_and(|ext| ext == "app"));
+	if cfg!(target_os = "macos")
+		&& let Some(bundle) = bundle
+	{
+		let mut open = Command::new("/usr/bin/open");
+		open.args(["-g", "-j"]).arg(bundle);
+		quiet(&mut open);
+		return open.status().is_ok_and(|status| status.success());
+	}
+	let mut app = Command::new(&exe);
+	app.current_dir("/").process_group(0);
+	quiet(&mut app);
+	app.spawn().is_ok()
+}
+
+async fn talk(stream: ChatStream, folder: String) -> Result<ExitCode, String> {
+	stream.set_nonblocking(true).map_err(broken)?;
+	let (from_app, mut to_app) = UnixStream::from_std(stream).map_err(broken)?.into_split();
+	let mut from_app = BufReader::new(from_app).lines();
+	let mut keyboard = BufReader::new(tokio::io::stdin()).lines();
+	let mut interrupts = signal(SignalKind::interrupt()).map_err(broken)?;
+	send(&mut to_app, &FromTerminal::Hello { folder }).await?;
+	// A Ctrl-C the app has not answered yet: a second one leaves at once.
+	let mut unanswered = false;
+	loop {
+		tokio::select! {
+			line = from_app.next_line() => {
+				let Some(line) = line.map_err(broken)? else { return Ok(ExitCode::SUCCESS) };
+				unanswered = false;
+				if let Some(text) = printed(&line) {
+					print(&text);
+				}
+			}
+			line = keyboard.next_line() => match line.map_err(broken)? {
+				Some(text) => send(&mut to_app, &FromTerminal::Line(text)).await?,
+				// Ctrl-D leaves. The chat stays in the app.
+				None => return Ok(ExitCode::SUCCESS),
+			},
+			_ = interrupts.recv() => {
+				if unanswered {
+					return Ok(ExitCode::from(INTERRUPTED));
+				}
+				unanswered = true;
+				send(&mut to_app, &FromTerminal::Interrupt).await?;
+			}
+		}
+	}
+}
+
+async fn send(to_app: &mut OwnedWriteHalf, message: &FromTerminal) -> Result<(), String> {
+	to_app.write_all(message.to_line().as_bytes()).await.map_err(broken)
+}
+
+#[expect(clippy::disallowed_methods, reason = "the chat is what the command was run to print")]
+fn print(text: &str) {
+	let mut out = std::io::stdout().lock();
+	// A closed terminal has nowhere to print; the next read of the keyboard ends the run.
+	let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+}
+
+fn broken(err: std::io::Error) -> String {
+	format!("the connection to godspeed broke: {err}")
+}
