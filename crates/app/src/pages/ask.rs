@@ -54,7 +54,7 @@ impl AskPage {
 	pub(crate) fn new(frame: WeakEntity<Frame>, feed: Entity<Feed>, app: Option<Arc<gs_services::App>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
 		let writing = cx.new(|cx| {
 			let mut box_ = WritingBox::new(window, cx);
-			box_.set_state("Ask anything".into(), false, true, cx);
+			box_.set_state("Ask anything".into(), true, cx);
 			box_
 		});
 		let _writing_sub = cx.subscribe(&writing, |page, _, event: &BoxEvent, cx| match event {
@@ -259,7 +259,7 @@ impl AskPage {
 
 	fn sync_writing_box(&self, cx: &mut Context<Self>) {
 		let placeholder = if self.inline_file.is_some() { "A question about this file" } else { "Ask anything" };
-		self.writing.update(cx, |box_, cx| box_.set_state(placeholder.into(), false, true, cx));
+		self.writing.update(cx, |box_, cx| box_.set_state(placeholder.into(), true, cx));
 	}
 
 	pub(super) fn persist_draft(&self, cx: &mut Context<Self>) {

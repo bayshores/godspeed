@@ -7,7 +7,7 @@ use gs_json::{Json, Obj};
 use super::space_id_of;
 
 pub const NOTE_MAX_CHARS: usize = 200;
-/// Kept small so the briefing stays cheap for every agent that connects.
+/// Kept small so the [Today] note every chat gets stays cheap.
 pub const NOTES_MAX: usize = 30;
 
 /// The note as one trimmed line; None when empty or too long.

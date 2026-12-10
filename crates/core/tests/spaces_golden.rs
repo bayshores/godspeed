@@ -14,7 +14,7 @@ use gs_core::spaces::lecture_transcript::{recordings_to_recheck, transcript_for}
 use gs_core::spaces::linked_folder::{folder_name, folder_source, is_google_drive_folder};
 use gs_core::spaces::new_files::{is_recent, is_recent_change, kinds_for_new_files};
 use gs_core::spaces::old_setup::{without_json_entry, without_old_codex_server};
-use gs_core::spaces::today_note::{clock_label, day_label, deadline_part_of, local_day, time_zone_label, today_note_text, today_note_to_append, wall_clock, when_label};
+use gs_core::spaces::today_note::{clock_label, day_label, after_date_line, local_day, time_zone_label, today_note_text, today_note_to_append, wall_clock, when_label};
 use gs_json::{Json, json, parse, stringify};
 
 const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/spaces.json");
@@ -292,7 +292,7 @@ fn time_labels_match_node() {
 fn today_notes_match_node() {
 	for c in case("today note") {
 		let space = (!c["cls"].is_null()).then(|| &c["cls"]);
-		assert_eq!(today_note_text(ms(s(&c["iso"])), space), s(&c["output"]), "{} space {:?}", s(&c["iso"]), c["space"]);
+		assert_eq!(today_note_text(ms(s(&c["iso"])), space, &[]), s(&c["output"]), "{} space {:?}", s(&c["iso"]), c["space"]);
 	}
 }
 
@@ -307,7 +307,7 @@ fn today_note_append_matches_node() {
 		});
 		let want = (!c["output"].is_null()).then(|| stringify(&c["output"]));
 		assert_eq!(got.as_ref().map(stringify), want, "{:?}", c["messages"]);
-		assert_eq!(deadline_part_of(s(&c["text"])), s(&c["deadlinePart"]));
+		assert_eq!(after_date_line(s(&c["text"])), s(&c["deadlinePart"]));
 	}
 }
 

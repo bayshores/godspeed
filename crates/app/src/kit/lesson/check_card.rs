@@ -132,6 +132,8 @@ pub(crate) fn check_card(
 }
 
 /// Multi-line borderless `surface.well` input owned by the check card (`ctl:lesson:check-input`).
+/// A written question's answer (not `compact`, the box under a choice question) is drawn as math
+/// above it while it is typed.
 fn written_answer_box(
 	page: &Entity<LessonPage>,
 	written_input: &Entity<TextareaState>,
@@ -158,7 +160,7 @@ fn written_answer_box(
 		.text_color(ink);
 	let min_h = if compact { px(64.) } else { px(88.) };
 	let submit_page = page.clone();
-	div()
+	let well = div()
 		.id(id)
 		.role(A11yRole::TextInput)
 		.aria_label("Your answer")
@@ -178,7 +180,13 @@ fn written_answer_box(
 		})
 		.child(textarea)
 		.test_support()
-		.into_any_element()
+		.into_any_element();
+	if compact {
+		return well;
+	}
+	let math = page.read(cx).written_math.read(cx);
+	let (band, cannot) = (math.band(cx), math.cannot(cx));
+	v_flex().w_full().gap(px(10.)).children(band).child(well).children(cannot).into_any_element()
 }
 
 /// Bottom row of the check card: `How sure?` replaces `Stuck?` once a choice is picked on a

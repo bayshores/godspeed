@@ -4,15 +4,17 @@
 pub(crate) mod attachments;
 pub(crate) mod calc_engine;
 pub(crate) mod calc_parse;
+mod math_band;
 pub(crate) mod row;
 mod writing_box;
 
 use gpui_kit::SharedString;
 
+pub(crate) use math_band::MathBand;
 pub(crate) use writing_box::{BoxEvent, WritingBox};
 use crate::math::{Laid, Placement, lay_out};
 
-/// Math as the learner types it, laid out as the box's band draws it: the dollar signs left out and
+/// Math as the learner types it, laid out as the math band draws it: the dollar signs left out and
 /// the ends trimmed. An empty source lays out nothing.
 fn lay_out_typed(typed: &str) -> Option<Result<Laid, String>> {
 	let source: String = typed.chars().filter(|c| *c != '$').collect();

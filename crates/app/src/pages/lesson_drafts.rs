@@ -8,6 +8,7 @@ use crate::frame::Frame;
 use crate::records::feed::Snapshot;
 use crate::records::lesson::KeptItem;
 use crate::view_state::{LessonDraft, QuestionDraft};
+use crate::writing::MathBand;
 
 /// Whether `asking` uses the check card's own written input (`explain`, `recall`, free-text
 /// `ask_user_question`, or choice `ask_user_question` with `allow_other`).
@@ -75,8 +76,7 @@ impl LessonPage {
 		}
 	}
 
-	/// Schedules a programmatic update to the card-owned written input, applied on next render with
-	/// `hydrating_written = true` so `InputEvent::Change` never fires spuriously.
+	/// Schedules words for the card-owned written input, put in on the next render.
 	pub(crate) fn set_written_text(&mut self, text: String) {
 		self.written_pending = Some(text);
 	}
@@ -86,13 +86,12 @@ impl LessonPage {
 		self.written_pending.is_some()
 	}
 
-	/// Applies any pending programmatic text into `self.written_input` inside render where a
-	/// `Window` is available, guarded by `hydrating_written`.
+	/// Puts any scheduled words into `self.written_input` inside render, where a `Window` is
+	/// available. `set_value` reports no change, so the math band is told here.
 	pub(crate) fn flush_pending_written(&mut self, window: &mut Window, cx: &mut Context<Self>) {
 		if let Some(text) = self.written_pending.take() {
-			self.hydrating_written = true;
 			self.written_input.update(cx, |input, cx| input.set_value(text, window, cx));
-			self.hydrating_written = false;
+			self.written_math.update(cx, MathBand::redraw_now);
 		}
 	}
 

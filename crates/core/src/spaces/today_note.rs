@@ -1,7 +1,7 @@
 //! The [Today] note: a hidden lesson message that tells the agent today's date, time and time
 //! zone, then the space's open deadlines, the files added in the last few days (space info
-//! apart, so the teacher knows it can read it), and the practice problems the learner needed
-//! hints on lately. It is appended (never rewritten) right before the learner's message when the
+//! apart, so the teacher knows it can read it), the practice problems the learner needed hints on
+//! lately, and the notes the teacher saved with `remember`, so every chat sees them. It is appended (never rewritten) right before the learner's message when the
 //! lesson has none yet, the day changed, the part after the date changed, or a compaction cut
 //! the last one out of the model's view.
 //!
@@ -167,8 +167,8 @@ fn covers_line(deadline: &Json, names: &HashMap<&str, &str>) -> Option<String> {
 /// The note's full text. `space` is the lesson's space as `{ deadlines, files, hinted?,
 /// nearUnfinished? }` (None = no space): files have `id`, `name`, `addedAt?` and `kind?`; hinted
 /// problems `statement` and `at`; near unfinished entries `deadlineName`, `when` and
-/// `lessonTitle`.
-pub fn today_note_text(now_ms: i64, space: Option<&Json>) -> String {
+/// `lessonTitle`. `notes` are the saved notes as `{ id, text, spaceName?, createdAt }`.
+pub fn today_note_text(now_ms: i64, space: Option<&Json>, notes: &[Json]) -> String {
 	let clock = wall_clock(now_ms);
 	let year = clock.day.split('-').next().unwrap_or("");
 	let head = format!("[Today] {} {year}, {} ({})", day_label(&clock.day), clock_label(&clock.time), time_zone_label());
@@ -179,8 +179,9 @@ pub fn today_note_text(now_ms: i64, space: Option<&Json>) -> String {
 	let fresh = new_files_part(list("files"), now_ms);
 	let hinted = hinted_part(list("hinted"), now_ms);
 	let near = near_unfinished_part(list("nearUnfinished"));
+	let saved = notes_part(notes);
 	if open.is_empty() {
-		return [Some(head), fresh, hinted, near].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+		return [Some(head), fresh, hinted, near, saved].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
 	}
 
 	let now_stamp = format!("{}T{}", clock.day, clock.time);
@@ -216,11 +217,30 @@ pub fn today_note_text(now_ms: i64, space: Option<&Json>) -> String {
 		lines.push(String::new());
 		lines.push(hinted);
 	}
-	if let Some(near) = near {
+	for part in [near, saved].into_iter().flatten() {
 		lines.push(String::new());
-		lines.push(near);
+		lines.push(part);
 	}
 	lines.join("\n")
+}
+
+/// "Fri Oct 30" for a time stamp, in the computer's time zone; None when it is not one.
+fn stamp_day(stamp: &Json) -> Option<String> {
+	stamp.as_str().and_then(time::parse_date).map(|at| day_label(&wall_clock(at).day))
+}
+
+/// The saved notes, oldest first, with the id `forget` takes; None when none.
+fn notes_part(notes: &[Json]) -> Option<String> {
+	if notes.is_empty() {
+		return None;
+	}
+	let mut lines = vec!["Notes saved with remember (oldest first):".to_owned()];
+	lines.extend(notes.iter().map(|n| {
+		let space = n["spaceName"].as_str().filter(|name| !name.is_empty()).map_or_else(String::new, |name| format!("{name}, "));
+		let saved = stamp_day(&n["createdAt"]).map_or_else(String::new, |day| format!("saved {day}, "));
+		format!("- {} ({space}{saved}note_id \"{}\")", n["text"].str_or_empty(), n["id"].str_or_empty())
+	}));
+	Some(lines.join("\n"))
 }
 
 /// Near deadlines that already have an unfinished study or homework session; None when none.
@@ -256,8 +276,7 @@ fn hinted_part(hinted: &[Json], now_ms: i64) -> Option<String> {
 	};
 	let mut lines = vec![format!("Practice problems the learner solved only with hints (last {HINTED_DAYS} days), worth coming back to:")];
 	lines.extend(recent.iter().map(|h| {
-		let day = h["at"].as_str().and_then(time::parse_date).map_or_else(String::new, |at| day_label(&wall_clock(at).day));
-		format!("- \"{}\" ({day})", short(h["statement"].str_or_empty()))
+		format!("- \"{}\" ({})", short(h["statement"].str_or_empty()), stamp_day(&h["at"]).unwrap_or_default())
 	}));
 	Some(lines.join("\n"))
 }
@@ -283,20 +302,22 @@ fn new_files_part(files: &[Json], now_ms: i64) -> Option<String> {
 	(!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-/// Everything after the [Today] line: deadlines, new files and hinted problems ("" when none).
-pub fn deadline_part_of(text: &str) -> &str {
+/// Everything after the [Today] line: deadlines, new files, hinted problems and saved notes ("" when
+/// none).
+pub fn after_date_line(text: &str) -> &str {
 	text.find('\n').map_or("", |at| &text[at + 1..])
 }
 
 /// The note to append before the learner's next message, or None when the last one still holds:
-/// same local day, same deadline part, and still in the model's view (not cut by a compaction).
+/// same local day, same part after the date line, and still in the model's view (not cut by a
+/// compaction).
 pub fn today_note_to_append(messages: &[Json], text: &str, day: &str) -> Option<Json> {
 	let at = messages.iter().rposition(|m| is_custom(m, "today-context"));
 	if let Some(at) = at {
 		let last = &messages[at];
 		let kept = active_compaction_of(messages).and_then(|active| kept_index_for(messages, active));
 		let in_view = kept.is_none_or(|k| k == 0 || at >= k);
-		if in_view && last["details"]["day"].as_str() == Some(day) && deadline_part_of(last["content"].str_or_empty()) == deadline_part_of(text) {
+		if in_view && last["details"]["day"].as_str() == Some(day) && after_date_line(last["content"].str_or_empty()) == after_date_line(text) {
 			return None;
 		}
 	}
@@ -344,12 +365,12 @@ mod tests {
 				{ "id": "f3", "name": "Syllabus.pdf", "addedAt": time::iso(now - 3_600_000), "kind": "info" },
 			],
 		});
-		let note = today_note_text(now, Some(&space));
+		let note = today_note_text(now, Some(&space), &[]);
 		assert_eq!(
 			note,
 			"[Today] Fri Oct 30 2026, 12:00 PM (Pacific Time)\n\nComing up in this space (not marked done):\n- Overdue: HW 1 (homework), was due Thu Oct 29 10:00 AM\n- Midterm (exam), Mon Nov 2, in 3 days.\n  Covers: L1.pdf, L2.pdf\n- Larkspur onsite (interview), Tue Nov 3 2:00 PM, in 4 days.\n\nNew files (last 3 days): L1.pdf\nNew space info (last 3 days): Syllabus.pdf. Read it when it might matter, like an exam change or an announcement."
 		);
-		assert_eq!(today_note_text(now, None), "[Today] Fri Oct 30 2026, 12:00 PM (Pacific Time)");
+		assert_eq!(today_note_text(now, None, &[]), "[Today] Fri Oct 30 2026, 12:00 PM (Pacific Time)");
 	}
 
 	#[test]
@@ -360,7 +381,24 @@ mod tests {
 		assert!(today_note_to_append(&held, text, "2026-10-30").is_none());
 		assert!(today_note_to_append(&held, text, "2026-10-31").is_some());
 		assert!(today_note_to_append(&held, "[Today] a\n\nother", "2026-10-30").is_some());
-		assert_eq!(deadline_part_of("head"), "");
+		assert_eq!(after_date_line("head"), "");
+	}
+
+	#[test]
+	fn saved_notes_close_the_note_with_their_space_day_and_id() {
+		let now = time::parse_date("2026-10-30T12:00:00-07:00").unwrap();
+		let notes = [
+			json!({ "id": "note_a1", "text": "Prefers short answers", "spaceName": null, "createdAt": "2026-10-27T20:00:00.000Z" }),
+			json!({ "id": "note_b2", "text": "Midterm 1 is over", "spaceName": "Linear Algebra", "createdAt": "2026-10-29T18:00:00.000Z" }),
+		];
+		let head = today_note_text(now, None, &[]);
+		let listed = "Notes saved with remember (oldest first):\n- Prefers short answers (saved Tue Oct 27, note_id \"note_a1\")\n- Midterm 1 is over (Linear Algebra, saved Thu Oct 29, note_id \"note_b2\")";
+		assert_eq!(today_note_text(now, None, &notes), format!("{head}\n\n{listed}"));
+		let space = json!({ "deadlines": [{ "id": "d1", "name": "Quiz 3", "kind": "quiz", "date": "2026-11-02", "fileIds": [] }], "files": [] });
+		assert!(today_note_text(now, Some(&space), &notes).ends_with(&format!("in 3 days.\n\n{listed}")));
+		// A note saved or forgotten changes the part a held note is compared by, so a new one is added.
+		let held = vec![new_today_context_message(&today_note_text(now, None, &notes[..1]), "2026-10-30")];
+		assert!(today_note_to_append(&held, &today_note_text(now, None, &notes), "2026-10-30").is_some());
 	}
 
 	#[test]
@@ -380,7 +418,7 @@ mod tests {
 				{ "deadlineName": "HW 4", "when": "Sat Oct 31 11:59 PM", "lessonTitle": "HW 4" },
 			],
 		});
-		let note = today_note_text(now, Some(&space));
+		let note = today_note_text(now, Some(&space), &[]);
 		assert!(note.ends_with(
 			"\n\nNear deadline with an unfinished session: Midterm 1 (due Sun Nov 1) has unfinished session \"Study: Eigenvalues\".\nNear deadline with an unfinished session: HW 4 (due Sat Oct 31 11:59 PM) has unfinished session \"HW 4\"."
 		), "{note}");
@@ -390,9 +428,9 @@ mod tests {
 			"files": [],
 			"nearUnfinished": [{ "deadlineName": "Quiz 2", "when": "Sat Oct 31", "lessonTitle": "Quiz 2 prep" }],
 		});
-		let head = today_note_text(now, None);
+		let head = today_note_text(now, None, &[]);
 		assert_eq!(
-			today_note_text(now, Some(&no_open)),
+			today_note_text(now, Some(&no_open), &[]),
 			format!("{head}\n\nNear deadline with an unfinished session: Quiz 2 (due Sat Oct 31) has unfinished session \"Quiz 2 prep\".")
 		);
 	}

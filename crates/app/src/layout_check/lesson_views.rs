@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use gpui_kit::component::input::TextareaState;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, Entity, HeadlessAppContext, SharedString};
 use gs_core::session::turn_cause::TurnCause;
@@ -157,8 +158,12 @@ pub(super) fn load_arrival(cx: &mut HeadlessAppContext, frame: &Entity<Frame>) -
 
 /// Types `words` into the lesson's box, as the learner would.
 pub(super) fn type_in(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<LessonPage>, words: &str) {
+	let input = cx.update(|cx| page.read(cx).writing.read(cx).input().clone());
+	type_into(cx, window, &input, words);
+}
+
+fn type_into(cx: &mut HeadlessAppContext, window: AnyWindowHandle, input: &Entity<TextareaState>, words: &str) {
 	cx.update_window(window, |_, window, cx| {
-		let input = page.read(cx).writing.read(cx).input().clone();
 		input.update(cx, |input, cx| input.focus(window, cx));
 		window.input(words, cx);
 	})
@@ -274,9 +279,12 @@ fn prepare_wait(cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Ent
 
 fn prepare_typed(shows: LessonShows, cx: &mut HeadlessAppContext, window: AnyWindowHandle, page: &Entity<LessonPage>) {
 	cx.update(|cx| page.update(cx, |page, cx| page.apply_record(lesson_fixture::after_choice_record(), false, cx)));
-	type_in(cx, window, page, "\\frac{1}{3}");
+	let answer_box = cx.update(|cx| page.read(cx).written_input.clone());
+	type_into(cx, window, &answer_box, "\\frac{1}{3}");
 	if matches!(shows, LessonShows::TypedBand) {
 		play_for(cx, window, QUIET);
+		let band = cx.update_window(window, |_, window, _| window.try_find("math-band").is_some()).unwrap();
+		assert!(band, "the typed answer is not drawn as math above its box");
 		return;
 	}
 	cx.update(|cx| page.update(cx, |page, cx| page.submit_answer(cx)));

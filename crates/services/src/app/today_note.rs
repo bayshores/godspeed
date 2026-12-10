@@ -1,11 +1,12 @@
-//! The [Today] note for a lesson, built from this computer's clock and the lesson's space as it
-//! stands now (gs_core's today_note has the text and the append rule).
+//! The [Today] note for a lesson, built from this computer's clock, the lesson's space and the
+//! saved notes as they stand now (gs_core's today_note has the text and the append rule).
 
 use gs_base::clock;
 use gs_core::contracts::space::due_at;
 use gs_core::spaces::today_note::{today_note_text, today_note_to_append, wall_clock, when_label};
 use gs_json::{Json, json};
 
+use super::agent_memory::agent_notes_view;
 use crate::App;
 use crate::graph::progress::{hinted_problems, progress_for};
 
@@ -45,16 +46,17 @@ fn note_space(app: &App, space_id: Option<&str>, now: i64) -> Option<Json> {
 	Some(json!({ "deadlines": space["deadlines"].as_arr().cloned().unwrap_or_default(), "files": space["files"], "hinted": hinted, "nearUnfinished": near }))
 }
 
-/// The note as it stands now, for read_space.
+/// The note as it stands now, for read_space. The saved notes are left out: the lesson's own
+/// [Today] note already holds them.
 pub(crate) fn current_today_note(app: &App, space_id: Option<&str>) -> String {
 	let now = clock::now_ms();
-	today_note_text(now, note_space(app, space_id, now).as_ref())
+	today_note_text(now, note_space(app, space_id, now).as_ref(), &[])
 }
 
 /// The note to append before the learner's next message, or None.
 pub(crate) fn today_note_for(app: &App, record: &Json) -> Option<Json> {
 	let now = clock::now_ms();
-	let text = today_note_text(now, note_space(app, record["spaceId"].as_str(), now).as_ref());
+	let text = today_note_text(now, note_space(app, record["spaceId"].as_str(), now).as_ref(), agent_notes_view(app).items());
 	today_note_to_append(record["messages"].items(), &text, &wall_clock(now).day)
 }
 
@@ -73,6 +75,27 @@ mod tests {
 		assert!(note["content"].as_str().unwrap().starts_with("[Today] "));
 		let with_note = json!({ "id": "chat_a", "messages": [note] });
 		assert_eq!(today_note_for(&app, &with_note), None);
+	}
+
+	#[test]
+	fn a_saved_note_reaches_every_chat_and_a_new_one_adds_a_note() {
+		let root = scratch_dir("today-note-saved");
+		let app = test_app(&root);
+		let space_id = app.stores.spaces.create_space(&json!({ "name": "Systems" })).unwrap()["id"].str_or_empty().to_owned();
+		app.stores.agent_notes.add_agent_note("Prefers short answers", None).unwrap();
+		app.stores.agent_notes.add_agent_note("Test 1 is over", Some(&space_id)).unwrap();
+		let loose = today_note_for(&app, &json!({ "id": "chat_a", "messages": [] })).unwrap();
+		let in_space = today_note_for(&app, &json!({ "id": "chat_b", "spaceId": space_id, "messages": [] })).unwrap();
+		for note in [&loose, &in_space] {
+			let text = note["content"].str_or_empty();
+			assert!(text.contains("- Prefers short answers (saved "), "{text}");
+			assert!(text.contains("- Test 1 is over (Systems, saved "), "{text}");
+		}
+		let held = json!({ "id": "chat_a", "messages": [loose] });
+		assert_eq!(today_note_for(&app, &held), None, "nothing changed");
+		app.stores.agent_notes.add_agent_note("Plans to study graphs next", None).unwrap();
+		let next = today_note_for(&app, &held).expect("a saved note adds a new [Today] note");
+		assert!(next["content"].str_or_empty().contains("Plans to study graphs next"));
 	}
 
 	#[test]

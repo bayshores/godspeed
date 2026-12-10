@@ -36,7 +36,7 @@ use crate::records::lesson_items::{ConcludedRecord, FigureData};
 use crate::records::lesson_sheets::VisualFigure;
 use crate::records::plugins_runtime::DemoArtifact;
 use crate::view_state::{LessonDraft, ViewState, dock_key};
-use crate::writing::{BoxEvent, TypedMath, WritingBox};
+use crate::writing::{BoxEvent, MathBand, TypedMath, WritingBox};
 
 /// What sits in the reading column, in order.
 #[derive(Clone)]
@@ -158,8 +158,9 @@ pub(crate) struct LessonPage {
 	pub(crate) show_thinking: bool,
 	pub(crate) writing: Entity<WritingBox>,
 	pub(crate) written_input: Entity<TextareaState>,
+	/// A written answer drawn as math while it is typed.
+	pub(crate) written_math: Entity<MathBand>,
 	pub(super) written_pending: Option<String>,
-	pub(super) hydrating_written: bool,
 	pub(crate) code_editor: Entity<CodeEditorBox>,
 	pub(crate) column: ScrollHandle,
 	pub(crate) following: bool,
@@ -194,6 +195,7 @@ pub(crate) struct LessonPage {
 	pub(super) _send: Task<()>,
 	pub(super) _writing: Subscription,
 	pub(super) _written_input: Subscription,
+	pub(super) _written_math: Subscription,
 	pub(super) _code_editor: Subscription,
 	pub(super) _opened: HashMap<EntityId, [Subscription; 4]>,
 }
@@ -211,11 +213,13 @@ impl LessonPage {
 		});
 		let written_input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Your answer").auto_grow(3, 8).submit_on_enter(false));
 		let _written_input = cx.subscribe(&written_input, |page, _, event: &InputEvent, cx| {
-			if matches!(event, InputEvent::Change) && !page.hydrating_written {
+			if matches!(event, InputEvent::Change) {
 				page.persist_draft(cx);
 				cx.notify();
 			}
 		});
+		let written_math = cx.new(|cx| MathBand::new(&written_input, cx));
+		let _written_math = cx.observe(&written_math, |_, _, cx| cx.notify());
 		let code_editor = cx.new(|cx| CodeEditorBox::new(window, cx));
 		let _code_editor = cx.subscribe(&code_editor, |page, _, event: &CodeEvent, cx| match event {
 			CodeEvent::Changed => {
@@ -261,8 +265,8 @@ impl LessonPage {
 			show_thinking: false,
 			writing,
 			written_input,
+			written_math,
 			written_pending: None,
-			hydrating_written: false,
 			code_editor,
 			column: ScrollHandle::new(),
 			following: true,
@@ -291,6 +295,7 @@ impl LessonPage {
 			_send: Task::ready(()),
 			_writing,
 			_written_input,
+			_written_math,
 			_code_editor,
 			_opened: HashMap::new(),
 		}
@@ -567,7 +572,7 @@ impl LessonPage {
 
 	pub(super) fn sync_writing_box(&self, cx: &mut Context<Self>) {
 		let attach = !self.busy() && !self.sending;
-		self.writing.update(cx, |box_, cx| box_.set_state(super::lesson_state::COMPOSER_PLACEHOLDER.into(), false, attach, cx));
+		self.writing.update(cx, |box_, cx| box_.set_state(super::lesson_state::COMPOSER_PLACEHOLDER.into(), attach, cx));
 	}
 
 	pub(crate) fn toggle_printed(&mut self, cx: &mut Context<Self>) {

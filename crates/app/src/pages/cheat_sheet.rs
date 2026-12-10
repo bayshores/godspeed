@@ -311,7 +311,7 @@ impl CheatSheetPage {
 	pub(super) fn sync_writing_box(&self, cx: &mut Context<Self>) {
 		let made = self.view.ready().is_some_and(|v| !v.versions.is_empty());
 		let placeholder = SharedString::from(sheet_box_placeholder(made));
-		self.writing.update(cx, |box_, cx| box_.set_state(placeholder, false, true, cx));
+		self.writing.update(cx, |box_, cx| box_.set_state(placeholder, true, cx));
 	}
 
 	fn sync_teacher_texts(&mut self, view: &SheetStudioView, cx: &mut Context<Self>) {

@@ -1,4 +1,5 @@
-//! Saved notes about the learner, as Settings lists them.
+//! Saved notes about the learner, as Settings lists them and the [Today] note gives them to the
+//! teacher.
 
 use gs_json::{Json, json};
 

@@ -1,6 +1,4 @@
-//! The lesson's one writing box. For a question answered with math, what is typed is drawn in a
-//! band above the typed source once typing pauses; the band is not there until the first key.
-//! Files picked with the Attach button, dropped on the box, or pasted (files or images) land in
+//! The writing box of a chat, the Ask page and the cheat sheet. Files picked with the Attach button, dropped on the box, or pasted (files or images) land in
 //! the attachment tray above the input. Enter tells the lesson to press its bright key, and Shift
 //! and Enter makes a new line.
 
@@ -19,15 +17,9 @@ use gpui_kit::{App, ClipboardEntry, Context, ElementId, Entity, EntityInputHandl
 use super::attachments::{AttachmentTray, DraftAttachment, draw_tray, read_attachment_paths};
 use super::calc_engine::calculate_versioned;
 use super::calc_parse::{answer_edit, find_calculation};
-use super::lay_out_typed;
-use super::row::{CalcPreview, draw_calc_preview, draw_input_row, draw_math_band};
+use super::row::{CalcPreview, draw_calc_preview, draw_input_row};
 use crate::kit::files_in::{DropSpec, PickOptions, drop_zone, pick_paths};
-use crate::kit::words::{Role, Words};
-use crate::look::ActiveLook as _;
-use crate::math::Laid;
 
-/// How long typing must pause before the drawing is redone, so it is not redone for every key.
-const REDRAW_AFTER: Duration = Duration::from_millis(60);
 /// How long typing must pause before working out an inline `=` calculation.
 const CALC_AFTER: Duration = Duration::from_millis(120);
 
@@ -41,12 +33,6 @@ pub(crate) enum BoxEvent {
 
 pub(crate) struct WritingBox {
 	input: Entity<TextareaState>,
-	/// The math band's drawing of the source, and whether the source as it now stands cannot be
-	/// drawn; none until something drawable is typed.
-	drawn: Option<Laid>,
-	undrawable: bool,
-	/// The box's words are math, drawn in the band.
-	math: bool,
 	/// Whether what this box sends accepts attached pictures or PDFs.
 	attach_allowed: bool,
 	placeholder: SharedString,
@@ -57,7 +43,6 @@ pub(crate) struct WritingBox {
 	calc_preview: Option<CalcPreview>,
 	calc_version: Arc<AtomicU64>,
 	calc_task: Task<()>,
-	redraw: Task<()>,
 	picker: Task<()>,
 	attach_seq: u64,
 	attach_tasks: HashMap<u64, Task<()>>,
@@ -73,7 +58,6 @@ impl WritingBox {
 		let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 6).submit_on_enter(true));
 		let _typing = cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
 			InputEvent::Change if !this.loading => {
-				this.redraw_soon(cx);
 				this.calculate_soon(cx);
 				cx.emit(BoxEvent::Changed);
 			}
@@ -94,9 +78,6 @@ impl WritingBox {
 		});
 		Self {
 			input,
-			drawn: None,
-			undrawable: false,
-			math: false,
 			attach_allowed: false,
 			placeholder: SharedString::default(),
 			pending_text: None,
@@ -105,7 +86,6 @@ impl WritingBox {
 			calc_preview: None,
 			calc_version: Arc::new(AtomicU64::new(0)),
 			calc_task: Task::ready(()),
-			redraw: Task::ready(()),
 			picker: Task::ready(()),
 			attach_seq: 0,
 			attach_tasks: HashMap::new(),
@@ -158,8 +138,6 @@ impl WritingBox {
 	/// Restores saved composer text without firing a synthetic change event.
 	pub(crate) fn set_text(&mut self, text: String, cx: &mut Context<Self>) {
 		self.pending_text = Some(text);
-		self.drawn = None;
-		self.undrawable = false;
 		self.clear_calc_state();
 		cx.notify();
 	}
@@ -167,8 +145,6 @@ impl WritingBox {
 	/// Empties the box once its words are sent, and its attachments go with them.
 	pub(crate) fn clear(&mut self, cx: &mut Context<Self>) {
 		self.pending_text = Some(String::new());
-		self.drawn = None;
-		self.undrawable = false;
 		self.clear_calc_state();
 		self.attach_tasks.clear();
 		self.tray.clear();
@@ -194,30 +170,14 @@ impl WritingBox {
 		cx.notify();
 	}
 
-	/// Updates the box's placeholder, math preview mode, and whether the Attach button shows.
-	pub(crate) fn set_state(&mut self, placeholder: SharedString, math: bool, attach_allowed: bool, cx: &mut Context<Self>) {
-		if self.placeholder != placeholder || self.math != math || self.attach_allowed != attach_allowed {
+	/// Updates the box's placeholder and whether the Attach button shows.
+	pub(crate) fn set_state(&mut self, placeholder: SharedString, attach_allowed: bool, cx: &mut Context<Self>) {
+		if self.placeholder != placeholder || self.attach_allowed != attach_allowed {
 			self.placeholder_due |= self.placeholder != placeholder;
 			self.placeholder = placeholder;
-			self.math = math;
 			self.attach_allowed = attach_allowed;
 			cx.notify();
 		}
-	}
-
-	fn redraw_soon(&mut self, cx: &mut Context<Self>) {
-		self.redraw = cx.spawn(async move |this, cx| {
-			cx.background_executor().timer(REDRAW_AFTER).await;
-			let _ = this.update(cx, |this, cx| {
-				let typed = this.input.read(cx).value();
-				match lay_out_typed(&typed) {
-					None => (this.drawn, this.undrawable) = (None, false),
-					Some(Ok(laid)) => (this.drawn, this.undrawable) = (Some(laid), false),
-					Some(Err(_)) => this.undrawable = true,
-				}
-				cx.notify();
-			});
-		});
 	}
 
 	fn clear_calc_state(&mut self) {
@@ -313,7 +273,6 @@ impl WritingBox {
 			input.focus(window, cx);
 		});
 		self.loading = false;
-		self.redraw_soon(cx);
 		cx.emit(BoxEvent::Changed);
 		cx.notify();
 	}
@@ -430,14 +389,12 @@ impl Render for WritingBox {
 		let this_attach = cx.weak_entity();
 		let input_row = draw_input_row(
 			&self.input,
-			self.math,
 			self.attach_allowed,
 			move |cx| {
 				let _ = this_attach.update(cx, WritingBox::open_picker);
 			},
 			cx,
 		);
-		let band = draw_math_band(self.drawn.clone(), self.math, self.undrawable, cx);
 		let this_keep = cx.weak_entity();
 		let calc_chip = draw_calc_preview(
 			self.calc_preview.as_ref(),
@@ -446,8 +403,6 @@ impl Render for WritingBox {
 			},
 			cx,
 		);
-		let tokens = &cx.look().tokens;
-		let cannot = (self.math && self.undrawable).then(|| Words::new("Can't draw this yet.", Role::Ui, tokens.text.three).named("lesson", "cannot-draw"));
 
 		let content = v_flex()
 			.w_full()
@@ -456,10 +411,8 @@ impl Render for WritingBox {
 			.capture_action(cx.listener(Self::keep_on_tab))
 			.capture_action(cx.listener(Self::dismiss_on_escape))
 			.children(tray)
-			.children(band)
 			.child(input_row)
-			.children(calc_chip)
-			.children(cannot);
+			.children(calc_chip);
 
 		let this_drop = cx.weak_entity();
 		drop_zone(
@@ -499,7 +452,7 @@ mod tests {
 		let (window, writing) = headless::open(cx, size(px(600.), px(400.)), |window, cx| {
 			cx.new(|cx| {
 				let mut writing = WritingBox::new(window, cx);
-				writing.set_state("An answer or a question".into(), true, true, cx);
+				writing.set_state("An answer or a question".into(), true, cx);
 				writing
 			})
 		});
@@ -509,29 +462,6 @@ mod tests {
 		})
 		.unwrap();
 		(window, writing)
-	}
-
-	fn band(cx: &mut HeadlessAppContext, writing: &Entity<WritingBox>) -> (bool, bool) {
-		cx.run_until_parked();
-		cx.update(|cx| {
-			let writing = writing.read(cx);
-			(writing.drawn.is_some(), writing.undrawable)
-		})
-	}
-
-	#[test]
-	fn what_is_typed_is_drawn_once_typing_has_paused_for_60_ms_and_kept_faint_while_it_cannot_be() {
-		let mut cx = headless::context();
-		let (window, writing) = open(&mut cx);
-		assert_eq!(band(&mut cx, &writing), (false, false), "no band before the first key");
-		cx.update_window(window, |_, window, cx| window.input("\\frac{1}{2}", cx)).unwrap();
-		cx.advance_clock(Duration::from_millis(50));
-		assert_eq!(band(&mut cx, &writing), (false, false));
-		cx.advance_clock(Duration::from_millis(10));
-		assert_eq!(band(&mut cx, &writing), (true, false));
-		cx.update_window(window, |_, window, cx| window.input("\\frac{", cx)).unwrap();
-		cx.advance_clock(REDRAW_AFTER);
-		assert_eq!(band(&mut cx, &writing), (true, true), "the last drawing stays while the source cannot be drawn");
 	}
 
 	#[test]
