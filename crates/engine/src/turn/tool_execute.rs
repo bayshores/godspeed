@@ -36,90 +36,82 @@ fn slice_to_char_budget(text: &str, max_chars: usize) -> &str {
 	&text[..cut]
 }
 
+/// Tracks the remaining character budget while capping a tool reply to `TOOL_RESULT_MAX_CHARS`.
+struct TextBudget {
+	notice: String,
+	remaining: usize,
+	truncated: bool,
+}
+
+impl TextBudget {
+	/// Starts a budget only when the combined texts exceed `TOOL_RESULT_MAX_CHARS`. Checks byte
+	/// length first so replies already within the ASCII ceiling skip UTF-8 character counting.
+	fn for_texts<'a>(texts: impl Iterator<Item = &'a str> + Clone) -> Option<TextBudget> {
+		if texts.clone().map(str::len).sum::<usize>() <= TOOL_RESULT_MAX_CHARS {
+			return None;
+		}
+		let total_chars: usize = texts.map(|text| text.chars().count()).sum();
+		if total_chars <= TOOL_RESULT_MAX_CHARS {
+			return None;
+		}
+		let notice = truncation_notice(total_chars);
+		let remaining = TOOL_RESULT_MAX_CHARS.saturating_sub(notice.chars().count());
+		Some(TextBudget { notice, remaining, truncated: false })
+	}
+
+	/// Keeps `text` if it fits inside the remaining budget, slices and appends the notice once the
+	/// ceiling is reached, and drops trailing pieces after truncation.
+	fn take(&mut self, text: &str) -> Option<String> {
+		if self.truncated {
+			return None;
+		}
+		let len = text.chars().count();
+		if len < self.remaining {
+			self.remaining -= len;
+			Some(text.to_owned())
+		} else {
+			self.truncated = true;
+			Some(format!("{}{}", slice_to_char_budget(text, self.remaining), self.notice))
+		}
+	}
+}
+
 /// Keeps a tool answer within `TOOL_RESULT_MAX_CHARS` Unicode characters, slicing on a UTF-8
 /// character boundary (preferring a nearby newline) and ending with a clear line saying how to
 /// narrow or page the call.
 pub fn cap_tool_text(text: &str) -> String {
-	let total_chars = text.chars().count();
-	if total_chars <= TOOL_RESULT_MAX_CHARS {
-		return text.to_owned();
-	}
-	let notice = truncation_notice(total_chars);
-	let budget = TOOL_RESULT_MAX_CHARS.saturating_sub(notice.chars().count());
-	format!("{}{notice}", slice_to_char_budget(text, budget))
+	let Some(mut budget) = TextBudget::for_texts(std::iter::once(text)) else { return text.to_owned() };
+	budget.take(text).unwrap_or_default()
 }
 
 /// Applies `TOOL_RESULT_MAX_CHARS` across all text parts of one MCP tool reply while preserving
 /// any image attachments.
 pub(crate) fn cap_tool_parts(parts: Vec<Part>) -> Vec<Part> {
-	let total_text: usize = parts
-		.iter()
-		.map(|part| match part {
-			Part::Text(text) => text.chars().count(),
-			Part::Image { .. } => 0,
-		})
-		.sum();
-	if total_text <= TOOL_RESULT_MAX_CHARS {
+	let Some(mut budget) = TextBudget::for_texts(parts.iter().filter_map(|part| match part {
+		Part::Text(text) => Some(text.as_str()),
+		Part::Image { .. } => None,
+	})) else {
 		return parts;
-	}
-	let notice = truncation_notice(total_text);
-	let mut budget = TOOL_RESULT_MAX_CHARS.saturating_sub(notice.chars().count());
-	let mut truncated = false;
-	let mut out = Vec::with_capacity(parts.len());
-	for part in parts {
-		match part {
-			Part::Image { .. } => out.push(part),
-			Part::Text(text) => {
-				if truncated {
-					continue;
-				}
-				let len = text.chars().count();
-				if len < budget {
-					budget -= len;
-					out.push(Part::Text(text));
-				} else {
-					out.push(Part::Text(format!("{}{notice}", slice_to_char_budget(&text, budget))));
-					truncated = true;
-				}
-			}
-		}
-	}
-	out
+	};
+	parts
+		.into_iter()
+		.filter_map(|part| match part {
+			Part::Image { .. } => Some(part),
+			Part::Text(text) => budget.take(&text).map(Part::Text),
+		})
+		.collect()
 }
 
 /// Applies `TOOL_RESULT_MAX_CHARS` across all text blocks in a JSON MCP `content` array while
 /// preserving any non-text blocks.
 pub fn cap_content_blocks(blocks: Vec<Json>) -> Vec<Json> {
-	let total_text: usize = blocks
-		.iter()
-		.map(|block| if block["type"].as_str() == Some("text") { block["text"].str_or_empty().chars().count() } else { 0 })
-		.sum();
-	if total_text <= TOOL_RESULT_MAX_CHARS {
+	let Some(mut budget) = TextBudget::for_texts(blocks.iter().filter(|block| block["type"].as_str() == Some("text")).map(|block| block["text"].str_or_empty())) else {
 		return blocks;
-	}
-	let notice = truncation_notice(total_text);
-	let mut budget = TOOL_RESULT_MAX_CHARS.saturating_sub(notice.chars().count());
-	let mut truncated = false;
-	let mut out = Vec::with_capacity(blocks.len());
-	for block in blocks {
-		if block["type"].as_str() != Some("text") {
-			out.push(block);
-			continue;
-		}
-		if truncated {
-			continue;
-		}
-		let text = block["text"].str_or_empty();
-		let len = text.chars().count();
-		if len < budget {
-			budget -= len;
-			out.push(block);
-		} else {
-			out.push(text_block(&format!("{}{notice}", slice_to_char_budget(text, budget))));
-			truncated = true;
-		}
-	}
-	out
+	};
+	blocks
+		.into_iter()
+		.filter_map(|block| if block["type"].as_str() != Some("text") { Some(block) } else { budget.take(block["text"].str_or_empty()).map(|text| text_block(&text)) })
+		.collect()
 }
 
 /// A call that runs longer is aborted: the run's abort only lands between steps, so a stuck

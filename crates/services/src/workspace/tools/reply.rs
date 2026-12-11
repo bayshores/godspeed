@@ -6,12 +6,13 @@ use gs_engine::turn::tool_execute::{cap_content_blocks, cap_tool_text};
 use gs_json::{Json, json, stringify};
 
 /// Compact JSON (indentation costs the agent tokens and tells it nothing); a string as is.
+/// `run_tool` caps the whole reply once via `cap_reply`.
 pub(crate) fn result(value: &Json) -> Json {
 	let text = match value {
-		Json::Str(s) => cap_tool_text(s),
-		other => cap_tool_text(&stringify(other)),
+		Json::Str(s) => s.as_str(),
+		other => return json!({ "content": [text_block(&stringify(other))] }),
 	};
-	json!({ "content": [text_block(&text)] })
+	json!({ "content": [text_block(text)] })
 }
 
 pub fn failure(message: &str) -> Json {

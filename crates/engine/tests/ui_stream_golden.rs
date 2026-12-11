@@ -105,7 +105,7 @@ async fn play(case: &Case) -> Json {
 		host: ToolHost::new(vec![Arc::new(Echo(schema))], HashSet::new()),
 		check_text: Box::new(str::to_owned),
 		model: agent_model(),
-		folds_steers: false,
+		used_tool_call_ids: case.used_ids.iter().map(|id| (*id).to_owned()).collect(),
 		refuse_asks: None,
 		allow_asks: None,
 	});
@@ -121,7 +121,6 @@ async fn play(case: &Case) -> Json {
 			*fin.lock() = Json::Arr(messages);
 			if finish_fails { Err(SettleError::Other("disk full".to_owned())) } else { Ok(()) }
 		}),
-		used_tool_call_ids: case.used_ids.iter().map(|id| (*id).to_owned()).collect(),
 		update_flush_ms: 100,
 	});
 	let view = handle.subscribe();

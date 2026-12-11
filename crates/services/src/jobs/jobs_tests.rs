@@ -52,7 +52,7 @@ fn agent(_app: &App) -> Arc<SessionTurn> {
 		host: ToolHost::new(Vec::new(), Default::default()),
 		check_text: Box::new(str::to_owned),
 		model: Json::Null,
-		folds_steers: false,
+		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
 	})

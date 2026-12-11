@@ -429,6 +429,12 @@ impl Session {
 		}
 	}
 
+	/// Whether this session folds steers into a running turn (Codex) rather than taking new input
+	/// only as the next turn (Claude Code).
+	pub fn folds_steers(&self) -> bool {
+		matches!(self.link, Link::Codex(_))
+	}
+
 	/// Adds input to the running turn: Codex folds it into that turn (`turn/steer`). Claude Code
 	/// takes new input only as its next turn, so godspeed sends it then.
 	pub async fn steer(&self, input: &[Part]) -> Result<(), String> {

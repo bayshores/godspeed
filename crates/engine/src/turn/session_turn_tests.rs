@@ -50,7 +50,7 @@ async fn a_call_of_a_tool_that_runs_alone_never_runs_beside_another_call() {
 		host: ToolHost::new(vec![tool("look"), tool("quiz")], HashSet::new()),
 		check_text: Box::new(str::to_owned),
 		model: agent_model(),
-		folds_steers: false,
+		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
 	});
@@ -114,7 +114,7 @@ async fn stop_while_codex_turn_is_starting_still_interrupts_it() {
 		host: ToolHost::new(Vec::new(), HashSet::new()),
 		check_text: Box::new(str::to_owned),
 		model: agent_model(),
-		folds_steers: true,
+		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
 	});
@@ -133,7 +133,7 @@ async fn an_ask_the_turns_rule_allows_is_answered_at_once_and_any_other_waits_fo
 		host: ToolHost::new(Vec::new(), HashSet::new()),
 		check_text: Box::new(str::to_owned),
 		model: agent_model(),
-		folds_steers: false,
+		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: Some(Arc::new(|ask| matches!(ask, Ask::Tool { name, .. } if name == "Write"))),
 	});
@@ -161,7 +161,7 @@ async fn a_job_turn_refuses_every_ask_kind_immediately_and_steers_codex() {
 		host: ToolHost::new(Vec::new(), HashSet::new()),
 		check_text: Box::new(str::to_owned),
 		model: agent_model(),
-		folds_steers: false,
+		used_tool_call_ids: Vec::new(),
 		refuse_asks: Some(reason.to_owned()),
 		allow_asks: None,
 	});
@@ -185,7 +185,7 @@ async fn a_job_turn_refuses_every_ask_kind_immediately_and_steers_codex() {
 	}
 	assert!(desk_events.lock().is_empty(), "a job turn never posts an approval card on the desk");
 
-	// On Codex (`folds_steers: true`), refusing a job-turn ask also steers the reason into the turn.
+	// On Codex, refusing a job-turn ask also steers the reason into the turn.
 	let agent = gs_runtime::fake::FakeAgent::new(vec![vec![
 		gs_runtime::fake::FakeStep::Approval { tool: "Bash".into(), input: json!({ "command": "ls" }) },
 		gs_runtime::fake::FakeStep::Text("Would you like me to run ls?".into()),
@@ -201,7 +201,7 @@ async fn a_job_turn_refuses_every_ask_kind_immediately_and_steers_codex() {
 		host: ToolHost::new(Vec::new(), HashSet::new()),
 		check_text: Box::new(str::to_owned),
 		model: agent_model(),
-		folds_steers: true,
+		used_tool_call_ids: Vec::new(),
 		refuse_asks: Some(reason.to_owned()),
 		allow_asks: None,
 	});
@@ -219,7 +219,7 @@ async fn a_learner_turn_waits_for_approval_instead_of_refusing() {
 		host: ToolHost::new(Vec::new(), HashSet::new()),
 		check_text: Box::new(str::to_owned),
 		model: agent_model(),
-		folds_steers: false,
+		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
 	});
@@ -257,7 +257,7 @@ async fn a_failed_fresh_retry_clears_the_dead_resumed_session_and_received_flag(
 		host: ToolHost::new(Vec::new(), HashSet::new()),
 		check_text: Box::new(str::to_owned),
 		model: agent_model(),
-		folds_steers: false,
+		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
 	});
@@ -332,7 +332,7 @@ async fn transient_failure_does_not_retry_on_new_session_while_lost_session_does
 		host: ToolHost::new(Vec::new(), HashSet::new()),
 		check_text: Box::new(str::to_owned),
 		model: agent_model(),
-		folds_steers: false,
+		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
 	});
@@ -361,7 +361,7 @@ async fn transient_failure_does_not_retry_on_new_session_while_lost_session_does
 		host: ToolHost::new(Vec::new(), HashSet::new()),
 		check_text: Box::new(str::to_owned),
 		model: agent_model(),
-		folds_steers: false,
+		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
 	});
@@ -409,7 +409,7 @@ async fn abnormal_exit_aborts_running_tool_calls_so_drain_does_not_hang() {
 		host: ToolHost::new(vec![tool], HashSet::new()),
 		check_text: Box::new(str::to_owned),
 		model: agent_model(),
-		folds_steers: false,
+		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
 	});
@@ -439,7 +439,7 @@ async fn startup_timeout_ends_hung_turn_before_first_event_and_does_not_fire_aft
 			host: ToolHost::new(Vec::new(), HashSet::new()),
 			check_text: Box::new(str::to_owned),
 			model: agent_model(),
-			folds_steers: false,
+			used_tool_call_ids: Vec::new(),
 			refuse_asks: None,
 			allow_asks: None,
 		},
@@ -458,7 +458,7 @@ async fn startup_timeout_ends_hung_turn_before_first_event_and_does_not_fire_aft
 			host: ToolHost::new(Vec::new(), HashSet::new()),
 			check_text: Box::new(str::to_owned),
 			model: agent_model(),
-			folds_steers: false,
+			used_tool_call_ids: Vec::new(),
 			refuse_asks: None,
 			allow_asks: None,
 		},
@@ -485,7 +485,7 @@ async fn codex_steer_holds_before_send_and_falls_back_to_held_when_rpc_fails() {
 		host: ToolHost::new(Vec::new(), HashSet::new()),
 		check_text: Box::new(str::to_owned),
 		model: agent_model(),
-		folds_steers: true,
+		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
 	});
@@ -539,7 +539,7 @@ async fn closed_session_channel_retries_on_new_session() {
 		host: ToolHost::new(Vec::new(), HashSet::new()),
 		check_text: Box::new(str::to_owned),
 		model: agent_model(),
-		folds_steers: false,
+		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
 	});
@@ -559,7 +559,7 @@ async fn stop_during_hung_startup_unwinds_promptly_instead_of_waiting_for_startu
 		host: ToolHost::new(Vec::new(), HashSet::new()),
 		check_text: Box::new(str::to_owned),
 		model: agent_model(),
-		folds_steers: false,
+		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
 	});
@@ -594,7 +594,7 @@ async fn stop_unblocks_hung_codex_steer_promptly() {
 		host: ToolHost::new(Vec::new(), HashSet::new()),
 		check_text: Box::new(str::to_owned),
 		model: agent_model(),
-		folds_steers: true,
+		used_tool_call_ids: Vec::new(),
 		refuse_asks: None,
 		allow_asks: None,
 	});
@@ -623,4 +623,117 @@ async fn stop_unblocks_hung_codex_steer_promptly() {
 		"an aborted hung steer must not be recorded as delivered in the transcript"
 	);
 	assert_eq!(turn.messages().last().and_then(|m| m["stopReason"].as_str()), Some("aborted"));
+}
+
+#[tokio::test]
+async fn duplicate_tool_call_ids_in_one_turn_share_the_same_uniquified_id_across_host_events_and_transcript() {
+	let (log, go) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Semaphore::new(4)));
+	let tool: Arc<dyn Tool> = Arc::new(Logged { name: "look", schema: json!({ "type": "object", "properties": {} }), log: log.clone(), go });
+	let turn = SessionTurn::new(SessionTurnSpec {
+		open: Box::new(|_| Box::pin(async { Err("unused".to_owned()) })),
+		host: ToolHost::new(vec![tool], HashSet::new()),
+		check_text: Box::new(str::to_owned),
+		model: agent_model(),
+		used_tool_call_ids: vec!["call_0".to_owned()],
+		refuse_asks: None,
+		allow_asks: None,
+	});
+	let events = Arc::new(Mutex::new(Vec::new()));
+	let seen_events = events.clone();
+	turn.subscribe(Arc::new(move |event| seen_events.lock().push(event.clone())));
+
+	let (ran_tx, mut ran_rx) = mpsc::unbounded_channel::<Ran>();
+	let mut calls = CallQueue::new();
+	let mut answers = Vec::new();
+	turn.build(|b, emit| b.start(emit));
+
+	// Step 1: Claude-style pre-announced Calls containing two calls with the same raw id "call_0"
+	// (which also collides with history's "call_0").
+	let call_a = ToolCall { id: "call_0".to_owned(), name: "look".to_owned(), args: json!({ "n": 1 }) };
+	let call_b = ToolCall { id: "call_0".to_owned(), name: "look".to_owned(), args: json!({ "n": 2 }) };
+	turn.take(SessionEvent::Calls(vec![call_a.clone(), call_b.clone()]), &mut calls);
+	for call in [call_a, call_b] {
+		let (reply, answer) = oneshot::channel();
+		answers.push(answer);
+		turn.take(SessionEvent::ToolCall { call, reply }, &mut calls);
+	}
+	turn.start_calls_with(&mut calls, &ran_tx, &turn.abort);
+	for _ in 0..2 {
+		let ran = ran_rx.recv().await.unwrap();
+		calls.done();
+		turn.ran(ran);
+	}
+
+	// Step 2: Direct ToolCall (Codex-style) reusing the same raw id "call_0" again.
+	let (reply, answer) = oneshot::channel();
+	answers.push(answer);
+	turn.take(SessionEvent::ToolCall { call: ToolCall { id: "call_0".to_owned(), name: "look".to_owned(), args: json!({ "n": 3 }) }, reply }, &mut calls);
+	turn.start_calls_with(&mut calls, &ran_tx, &turn.abort);
+	let ran = ran_rx.recv().await.unwrap();
+	calls.done();
+	turn.ran(ran);
+
+	turn.build(|b, emit| b.finish(&End::Completed, emit));
+
+	let expected = ["call_0~2", "call_0~3", "call_0~4"];
+
+	// ToolHost (`ToolContext.tool_call_id`) received the exact uniquified IDs.
+	let host_starts: Vec<String> = log.lock().iter().filter_map(|line| line.strip_prefix("start ").map(str::to_owned)).collect();
+	let mut host_sorted = host_starts.clone();
+	host_sorted.sort();
+	assert_eq!(host_sorted, expected, "ToolHost ToolContext.tool_call_id must match uniquified IDs: {host_starts:?}");
+
+	// Stream events (`ToolExecutionStart`, `ToolExecutionEnd`, and `toolResult` messages) match.
+	let captured = events.lock().clone();
+	let exec_starts: Vec<String> = captured
+		.iter()
+		.filter_map(|e| match e {
+			AgentEvent::ToolExecutionStart { tool_call_id, .. } => Some(tool_call_id.clone()),
+			_ => None,
+		})
+		.collect();
+	assert_eq!(exec_starts, expected);
+	let mut exec_ends: Vec<String> = captured
+		.iter()
+		.filter_map(|e| match e {
+			AgentEvent::ToolExecutionEnd { tool_call_id, .. } => Some(tool_call_id.clone()),
+			_ => None,
+		})
+		.collect();
+	exec_ends.sort();
+	assert_eq!(exec_ends, expected);
+	let mut result_starts: Vec<String> = captured
+		.iter()
+		.filter_map(|e| match e {
+			AgentEvent::MessageStart(m) if m["role"].as_str() == Some("toolResult") => m["toolCallId"].as_str().map(str::to_owned),
+			_ => None,
+		})
+		.collect();
+	result_starts.sort();
+	assert_eq!(result_starts, expected);
+	let mut result_ends: Vec<String> = captured
+		.iter()
+		.filter_map(|e| match e {
+			AgentEvent::MessageEnd(m) if m["role"].as_str() == Some("toolResult") => m["toolCallId"].as_str().map(str::to_owned),
+			_ => None,
+		})
+		.collect();
+	result_ends.sort();
+	assert_eq!(result_ends, expected);
+
+	// Saved transcript assistant `toolCall` blocks and `toolResult` messages match.
+	let messages = turn.messages();
+	let call_ids: Vec<&str> = messages
+		.iter()
+		.filter(|m| m["role"].as_str() == Some("assistant"))
+		.flat_map(|m| m["content"].items().iter().filter(|b| b["type"].as_str() == Some("toolCall")).filter_map(|b| b["id"].as_str()))
+		.collect();
+	assert_eq!(call_ids, expected);
+	let mut result_ids: Vec<&str> = messages
+		.iter()
+		.filter(|m| m["role"].as_str() == Some("toolResult"))
+		.filter_map(|m| m["toolCallId"].as_str())
+		.collect();
+	result_ids.sort();
+	assert_eq!(result_ids, expected);
 }

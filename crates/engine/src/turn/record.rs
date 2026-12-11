@@ -3,6 +3,8 @@
 //! and the markers steered in. It sends the same events the turn stream always sent, so the
 //! lesson page and the settled record read as before. The agent's own tools are not part of it.
 
+use std::collections::HashSet;
+
 use gs_base::clock;
 use gs_json::{Json, json};
 use gs_runtime::{End, Usage};
@@ -12,6 +14,19 @@ use gs_core::messages::native_messages::{HOMEWORK_PART_TOOL, PRACTICE_CONCLUDE_T
 use gs_core::messages::role::Role;
 use super::events::AgentEvent;
 use super::messages::tool_calls;
+
+/// Every call id and result id in a message list (the chat record, duplicates included).
+pub fn collect_tool_call_ids(messages: &[Json]) -> Vec<String> {
+	let mut ids = Vec::new();
+	for m in messages {
+		match Role::of(m) {
+			Some(Role::Assistant) => ids.extend(m["content"].items().iter().filter(|b| b["type"] == Json::from("toolCall")).filter_map(|b| b["id"].as_str()).map(str::to_owned)),
+			Some(Role::ToolResult) => ids.extend(m["toolCallId"].as_str().map(str::to_owned)),
+			_ => {}
+		}
+	}
+	ids
+}
 
 /// The assistant message being written, and the results of its calls so far.
 struct Step {
@@ -25,11 +40,16 @@ struct Step {
 	results: Vec<Json>,
 	/// The last text block still grows with deltas; its whole, checked text comes at its end.
 	open_text: bool,
+	/// Calls pre-announced for this step (`SessionEvent::Calls`), keyed by the provider's raw id
+	/// and holding the block with its assigned unique id until `tool_call` claims it.
+	announced: Vec<(String, Json)>,
 }
 
 pub(crate) struct TranscriptBuilder {
 	/// The model record whose ids the assistant messages carry.
 	model: Json,
+	/// Every tool-call id already used in the chat record or assigned during this turn.
+	seen: HashSet<String>,
 	messages: Vec<Json>,
 	step: Option<Step>,
 	/// Model calls' usage not yet on a message.
@@ -53,8 +73,20 @@ pub fn usage_json(usage: Usage) -> Json {
 }
 
 impl TranscriptBuilder {
-	pub fn new(model: Json) -> TranscriptBuilder {
-		TranscriptBuilder { model, messages: Vec::new(), step: None, usage: None, steered: Vec::new() }
+	pub fn new(model: Json, used_ids: impl IntoIterator<Item = String>) -> TranscriptBuilder {
+		TranscriptBuilder { model, seen: used_ids.into_iter().collect(), messages: Vec::new(), step: None, usage: None, steered: Vec::new() }
+	}
+
+	/// Keeps `orig` if never used in the chat or turn, else the first unused `<orig>~2`, `~3`, …
+	fn claim(&mut self, orig: &str) -> String {
+		let mut candidate = orig.to_owned();
+		let mut n = 2;
+		while self.seen.contains(&candidate) {
+			candidate = format!("{orig}~{n}");
+			n += 1;
+		}
+		self.seen.insert(candidate.clone());
+		candidate
 	}
 
 	/// The turn's messages so far.
@@ -89,7 +121,7 @@ impl TranscriptBuilder {
 			Some(step) => step,
 			None => {
 				self.flush_steered(emit);
-				Step { message: self.new_message(), shown: false, closed: false, ended: false, results: Vec::new(), open_text: false }
+				Step { message: self.new_message(), shown: false, closed: false, ended: false, results: Vec::new(), open_text: false, announced: Vec::new() }
 			}
 		};
 		self.step.insert(step)
@@ -146,17 +178,12 @@ impl TranscriptBuilder {
 		self.show(emit);
 	}
 
-	/// A godspeed call in the reply being written, as a `toolCall` block. A call the step already
-	/// holds (its calls come first, then each runs) is not added twice. A problem or a part it opens
-	/// stands before the lesson text in reading order, so the step's text right before that call,
-	/// past any `conclude` of the problem before it, ends in a period, not a colon (`end_lead_in`).
-	pub fn tool_call(&mut self, id: &str, name: &str, args: &Json, emit: &mut dyn FnMut(AgentEvent)) -> Json {
-		// The step may be closed already by an earlier call's result; its calls are still its own.
-		let held = self.step.as_mut().and_then(|step| Self::blocks(step).iter().find(|b| b["type"].as_str() == Some("toolCall") && b["id"].as_str() == Some(id)).cloned());
-		if let Some(block) = held {
-			return block;
-		}
-		let block = json!({ "type": "toolCall", "id": id, "name": name, "arguments": args.clone() });
+	/// Appends one `toolCall` block with a fresh unique id to the current step. A problem or part it
+	/// opens stands before the lesson text in reading order, so the step's text right before that
+	/// call, past any `conclude` of the problem before it, ends in a period, not a colon (`end_lead_in`).
+	fn add_tool_call(&mut self, id: &str, name: &str, args: &Json, record_announced: bool, emit: &mut dyn FnMut(AgentEvent)) -> Json {
+		let unique_id = self.claim(id);
+		let block = json!({ "type": "toolCall", "id": unique_id, "name": name, "arguments": args.clone() });
 		let step = self.writing(emit);
 		step.open_text = false;
 		let blocks = Self::blocks(step);
@@ -168,8 +195,34 @@ impl TranscriptBuilder {
 			obj.insert("text", ended);
 		}
 		blocks.push(block.clone());
+		if record_announced {
+			step.announced.push((id.to_owned(), block.clone()));
+		}
 		self.show(emit);
 		block
+	}
+
+	/// Announces one godspeed call of the step before it runs, assigning its unique id once.
+	pub fn announce_call(&mut self, id: &str, name: &str, args: &Json, emit: &mut dyn FnMut(AgentEvent)) -> Json {
+		self.add_tool_call(id, name, args, true, emit)
+	}
+
+	/// A godspeed call in the reply being written, as a `toolCall` block with its unique id. A call
+	/// already announced for this step is reused (even if a sibling's result closed the step) so it
+	/// is not added twice and keeps the same unique id.
+	pub fn tool_call(&mut self, id: &str, name: &str, args: &Json, emit: &mut dyn FnMut(AgentEvent)) -> Json {
+		// The step may be closed already by an earlier call's result; its calls are still its own.
+		if let Some(step) = self.step.as_mut() {
+			let at = step
+				.announced
+				.iter()
+				.position(|(raw, block)| raw == id && block["name"].as_str() == Some(name) && &block["arguments"] == args)
+				.or_else(|| step.announced.iter().position(|(raw, block)| raw == id && block["name"].as_str() == Some(name)));
+			if let Some(at) = at {
+				return step.announced.remove(at).1;
+			}
+		}
+		self.add_tool_call(id, name, args, false, emit)
 	}
 
 	pub fn usage(&mut self, usage: Usage) {
@@ -228,6 +281,9 @@ impl TranscriptBuilder {
 	/// One of the agent's own turns ended and another follows (a steer sent after it): the reply
 	/// being written ends here, so the next one starts a new message after the steered markers.
 	pub fn end_reply(&mut self, emit: &mut dyn FnMut(AgentEvent)) {
+		if let Some(step) = self.step.as_mut() {
+			step.announced.clear();
+		}
 		self.close("stop", None, emit);
 	}
 
@@ -275,7 +331,7 @@ mod tests {
 	use super::*;
 
 	fn played(play: impl FnOnce(&mut TranscriptBuilder, &mut dyn FnMut(AgentEvent))) -> (Vec<String>, Vec<Json>) {
-		let mut builder = TranscriptBuilder::new(json!({ "api": "godspeed-agent", "provider": "agent", "id": "outside-agent" }));
+		let mut builder = TranscriptBuilder::new(json!({ "api": "godspeed-agent", "provider": "agent", "id": "outside-agent" }), []);
 		let mut events = Vec::new();
 		play(&mut builder, &mut |event: AgentEvent| events.push(event.to_json()["type"].str_or_empty().to_owned()));
 		(events, builder.messages().to_vec())
@@ -307,7 +363,7 @@ mod tests {
 
 	/// The line of each assistant message as the page is sent it, then the saved line.
 	fn lines_shown(calls: &[(&str, &str)]) -> (Vec<String>, String) {
-		let mut builder = TranscriptBuilder::new(json!({}));
+		let mut builder = TranscriptBuilder::new(json!({}), []);
 		let mut shown = Vec::new();
 		let mut emit = |event: AgentEvent| {
 			if let AgentEvent::MessageStart(m) | AgentEvent::MessageUpdate(m) = event
@@ -347,7 +403,7 @@ mod tests {
 		let events = std::cell::RefCell::new(Vec::<Json>::new());
 		let mut emit = |event: AgentEvent| events.borrow_mut().push(event.to_json());
 		let turn_ends = || events.borrow().iter().filter(|e| e["type"].as_str() == Some("turn_end")).cloned().collect::<Vec<_>>();
-		let mut b = TranscriptBuilder::new(json!({}));
+		let mut b = TranscriptBuilder::new(json!({}), []);
 		b.start(&mut emit);
 		b.tool_call("c1", "conclude", &json!({}), &mut emit);
 		b.tool_call("c2", "set_space_note", &json!({}), &mut emit);
@@ -404,16 +460,55 @@ mod tests {
 		let (_, messages) = played(|b, emit| {
 			b.start(emit);
 			b.text_done("Two looks.".to_owned(), emit);
-			b.tool_call("c1", "read_space", &json!({}), emit);
-			b.tool_call("c2", "read_space", &json!({}), emit);
+			b.announce_call("c1", "read_space", &json!({}), emit);
+			b.announce_call("c2", "read_space", &json!({}), emit);
+			let first = b.tool_call("c1", "read_space", &json!({}), emit);
+			assert_eq!(first["id"].as_str(), Some("c1"));
 			b.tool_result(json!({ "role": "toolResult", "toolCallId": "c1" }), emit);
-			b.tool_call("c2", "read_space", &json!({}), emit);
+			let second = b.tool_call("c2", "read_space", &json!({}), emit);
+			assert_eq!(second["id"].as_str(), Some("c2"));
 			b.tool_result(json!({ "role": "toolResult", "toolCallId": "c2" }), emit);
 			b.finish(&End::Completed, emit)
 		});
 		let roles: Vec<&str> = messages.iter().map(|m| m["role"].str_or_empty()).collect();
 		assert_eq!(roles, ["assistant", "toolResult", "toolResult"]);
 		assert_eq!(messages[0]["content"].items().len(), 3);
+	}
+
+	#[test]
+	fn reused_tool_call_ids_are_uniquified_once_across_history_and_steps() {
+		let history = vec![
+			json!({ "role": "assistant", "content": [{ "type": "toolCall", "id": "call_0" }] }),
+			json!({ "role": "toolResult", "toolCallId": "call_0~2" }),
+		];
+		let mut b = TranscriptBuilder::new(json!({}), collect_tool_call_ids(&history));
+		let mut emit = |_: AgentEvent| {};
+		b.start(&mut emit);
+		let announced = b.announce_call("call_0", "echo", &json!({ "n": 1 }), &mut emit);
+		assert_eq!(announced["id"].as_str(), Some("call_0~3"));
+		let started = b.tool_call("call_0", "echo", &json!({ "n": 1 }), &mut emit);
+		assert_eq!(started["id"].as_str(), Some("call_0~3"), "starting an announced call reuses its unique id");
+		b.tool_result(json!({ "role": "toolResult", "toolCallId": "call_0~3" }), &mut emit);
+		let next_step = b.tool_call("call_0", "echo", &json!({ "n": 2 }), &mut emit);
+		assert_eq!(next_step["id"].as_str(), Some("call_0~4"), "reusing the same raw id in the next step gets the next suffix");
+	}
+
+	#[test]
+	fn announced_calls_match_by_tool_name_and_clear_across_end_reply() {
+		let mut b = TranscriptBuilder::new(json!({}), []);
+		let mut emit = |_: AgentEvent| {};
+		b.start(&mut emit);
+
+		// Two calls with the same raw id but different tool names must never cross-match.
+		let announced_echo = b.announce_call("dup", "echo", &json!({ "a": 1 }), &mut emit);
+		assert_eq!(announced_echo["id"].as_str(), Some("dup"));
+		let direct_look = b.tool_call("dup", "look", &json!({ "a": 1 }), &mut emit);
+		assert_eq!((direct_look["name"].as_str(), direct_look["id"].as_str()), (Some("look"), Some("dup~2")));
+
+		// Ending the reply drops unclaimed announcements so a later native turn starts fresh.
+		b.end_reply(&mut emit);
+		let next_echo = b.tool_call("dup", "echo", &json!({ "a": 1 }), &mut emit);
+		assert_eq!((next_echo["name"].as_str(), next_echo["id"].as_str()), (Some("echo"), Some("dup~3")));
 	}
 
 	#[test]

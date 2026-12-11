@@ -64,8 +64,8 @@ pub struct SessionTurnSpec {
 	pub check_text: TextCheck,
 	/// The model record the assistant messages carry.
 	pub model: Json,
-	/// Codex folds a steer into the running turn; Claude Code gets it as the next turn.
-	pub folds_steers: bool,
+	/// Every tool-call id the chat record already holds, so reused provider ids get fresh suffixes.
+	pub used_tool_call_ids: Vec<String>,
 	/// When set, every permission ask from the agent is refused at once with this message instead
 	/// of waiting for the learner (used for turns woken by a background job).
 	pub refuse_asks: Option<String>,
@@ -117,7 +117,7 @@ struct State {
 	received: bool,
 	/// Why the turn ended in `End::Failed`, if it did.
 	end_error: Option<String>,
-	/// Live `session.steer` requests currently in flight on a `folds_steers` session.
+	/// Live `session.steer` requests currently in flight on a session that folds steers.
 	steers_in_flight: usize,
 	/// Steers for the session's next native turn.
 	held: Vec<Json>,
@@ -132,7 +132,6 @@ pub struct SessionTurn {
 	open: OpenFn,
 	host: Arc<ToolHost>,
 	check_text: TextCheck,
-	folds_steers: bool,
 	refuse_asks: Option<String>,
 	allow_asks: Option<AskRule>,
 	first_event_timeout_ms: i64,
@@ -198,11 +197,10 @@ impl SessionTurn {
 			open: spec.open,
 			host: Arc::new(spec.host),
 			check_text: spec.check_text,
-			folds_steers: spec.folds_steers,
 			refuse_asks: spec.refuse_asks,
 			allow_asks: spec.allow_asks,
 			first_event_timeout_ms,
-			builder: Mutex::new(TranscriptBuilder::new(spec.model)),
+			builder: Mutex::new(TranscriptBuilder::new(spec.model, spec.used_tool_call_ids)),
 			state: Mutex::default(),
 			listeners: Mutex::default(),
 			desk: Mutex::default(),
@@ -286,7 +284,7 @@ impl SessionTurn {
 	/// turn it runs; otherwise it goes as the session's next native turn, once this one ends.
 	pub fn steer(self: &Arc<Self>, message: Json) {
 		let mut state = self.state.lock();
-		let session = state.session.clone().filter(|_| self.folds_steers && state.native && !self.abort.is_aborted());
+		let session = state.session.clone().filter(|session| session.folds_steers() && state.native && !self.abort.is_aborted());
 		let Some(session) = session else {
 			state.held.push(message);
 			return;
@@ -340,28 +338,10 @@ impl SessionTurn {
 	}
 
 	/// The learner's answer to a permission question; false when none waits by that id.
-	/// On Codex, a denial with a custom message steers the live session directly so the agent
-	/// follows the learner's alternative approach without injecting a synthetic transcript message.
 	pub fn answer_approval(&self, id: &str, verdict: Verdict) -> bool {
-		let (reply, session) = {
-			let mut state = self.state.lock();
-			let Some(reply) = state.approvals.remove(id) else { return false };
-			(reply, state.session.clone())
-		};
-		let steer_note = (!verdict.allow && self.folds_steers)
-			.then(|| verdict.message.as_deref().map(str::trim).filter(|m| !m.is_empty()).map(str::to_owned))
-			.flatten();
+		let Some(reply) = self.state.lock().approvals.remove(id) else { return false };
 		let _ = reply.send(verdict);
 		self.tell_desk(DeskEvent::ApprovalDone { id: id.to_owned() });
-		if let Some(note) = steer_note
-			&& let Some(session) = session
-		{
-			tasks::detach("lesson turn", async move {
-				if let Err(err) = session.steer(&[Part::Text(format!("Do not run that. Instead: {note}"))]).await {
-					eprintln!("[lesson turn] approval steer did not reach the agent: {err}");
-				}
-			});
-		}
 		true
 	}
 
@@ -571,13 +551,13 @@ impl SessionTurn {
 			// The step's calls go in first, so they share one message.
 			SessionEvent::Calls(calls) => self.build(|b, emit| {
 				for call in &calls {
-					b.tool_call(&call.id, &call.name, &call.args, emit);
+					b.announce_call(&call.id, &call.name, &call.args, emit);
 				}
 			}),
 			SessionEvent::ToolCall { call, reply } => {
 				let block = self.build(|b, emit| {
 					let block = b.tool_call(&call.id, &call.name, &call.args, emit);
-					emit(AgentEvent::ToolExecutionStart { tool_call_id: call.id.clone(), tool_name: call.name.clone(), args: call.args.clone() });
+					emit(AgentEvent::ToolExecutionStart { tool_call_id: block["id"].str_or_empty().to_owned(), tool_name: call.name.clone(), args: call.args.clone() });
 					block
 				});
 				let alone = self.host.runs_alone(&call.name);
@@ -589,7 +569,7 @@ impl SessionTurn {
 					return;
 				}
 				if let Some(reason) = &self.refuse_asks {
-					self.refuse_ask(reply, reason);
+					let _ = reply.send(Verdict { allow: false, message: Some(reason.clone()) });
 					return;
 				}
 				if self.allow_asks.as_ref().is_some_and(|allows| allows(&ask)) {
@@ -604,22 +584,6 @@ impl SessionTurn {
 			SessionEvent::Compacted => self.state.lock().compacted = true,
 			SessionEvent::Ended(_) => {}
 		}
-	}
-
-	/// Immediately refuses an ask on a turn that cannot wait for the learner, and steers the
-	/// refusal reason into a runtime that drops denial text on approval responses (Codex).
-	fn refuse_ask(&self, reply: oneshot::Sender<Verdict>, reason: &str) {
-		let _ = reply.send(Verdict { allow: false, message: Some(reason.to_owned()) });
-		if !self.folds_steers {
-			return;
-		}
-		let Some(session) = self.state.lock().session.clone() else { return };
-		let note = reason.to_owned();
-		tasks::detach("lesson turn", async move {
-			if let Err(err) = session.steer(&[Part::Text(note)]).await {
-				eprintln!("[lesson turn] approval refusal steer did not reach the agent: {err}");
-			}
-		});
 	}
 
 	/// A call's result: recorded, shown, and answered to the agent.

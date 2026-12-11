@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use gs_json::{Json, stringify};
+use gs_json::Json;
 use parking_lot::Mutex;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
@@ -35,48 +35,11 @@ pub enum EventKind {
 	TestRun,
 }
 
-impl EventKind {
-	pub fn name(self) -> &'static str {
-		match self {
-			EventKind::TurnStarted => "turn-started",
-			EventKind::TurnSettled => "turn-settled",
-			EventKind::JobsChanged => "jobs-changed",
-			EventKind::ActivityChanged => "activity-changed",
-			EventKind::ChatsChanged => "chats-changed",
-			EventKind::SpacesChanged => "spaces-changed",
-			EventKind::RecordChanged => "record-changed",
-			EventKind::AgentAction => "agent-action",
-			EventKind::RulesChanged => "rules-changed",
-			EventKind::CheatSheetChanged => "cheat-sheet-changed",
-			EventKind::MocksChanged => "mocks-changed",
-			EventKind::DeadlineRequestChanged => "deadline-request-changed",
-			EventKind::SpaceChecked => "space-checked",
-			EventKind::FilesAdded => "files-added",
-			EventKind::FilesRemoved => "files-removed",
-			EventKind::VaultNotesChanged => "vault-notes-changed",
-			EventKind::TeacherWork => "teacher-work",
-			EventKind::LessonWork => "lesson-work",
-			EventKind::AgentHealth => "agent-health",
-			EventKind::AgentUpdate => "agent-update",
-			EventKind::FolderTreeChanged => "folder-tree-changed",
-			EventKind::ProposalsChanged => "proposals-changed",
-			EventKind::TestRun => "test-run",
-		}
-	}
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
 	pub kind: EventKind,
 	/// The event's fields without `type`, keys in the order the TypeScript emitter wrote them.
 	pub payload: Json,
-}
-
-impl Event {
-	/// The SSE frame: `event: <name>\ndata: <payload JSON>\n\n`.
-	pub fn sse_frame(&self) -> String {
-		format!("event: {}\ndata: {}\n\n", self.kind.name(), stringify(&self.payload))
-	}
 }
 
 #[derive(Clone, Default)]
@@ -108,15 +71,15 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn subscribers_get_frames_in_order_and_leave_cleanly() {
+	fn subscribers_get_events_in_order_and_leave_cleanly() {
 		let events = Events::new();
 		let mut a = events.subscribe();
 		let b = events.subscribe();
 		drop(b);
 		events.emit(EventKind::JobsChanged, gs_json::json!({ "chatId": "chat_x" }));
 		events.emit(EventKind::ChatsChanged, gs_json::json!({}));
-		assert_eq!(a.try_recv().unwrap().sse_frame(), "event: jobs-changed\ndata: {\"chatId\":\"chat_x\"}\n\n");
-		assert_eq!(a.try_recv().unwrap().sse_frame(), "event: chats-changed\ndata: {}\n\n");
+		assert_eq!(a.try_recv().unwrap(), Event { kind: EventKind::JobsChanged, payload: gs_json::json!({ "chatId": "chat_x" }) });
+		assert_eq!(a.try_recv().unwrap(), Event { kind: EventKind::ChatsChanged, payload: gs_json::json!({}) });
 		assert_eq!(events.subscribers.lock().len(), 1);
 	}
 }

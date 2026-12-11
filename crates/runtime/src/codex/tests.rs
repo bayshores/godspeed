@@ -508,3 +508,37 @@ async fn pending_model_and_effort_survive_a_failed_turn_start() {
 	let after = send(&session, &mut peer, "turn_next").await;
 	assert!(after["model"].is_null() && after["effort"].is_null());
 }
+
+#[tokio::test]
+async fn declining_an_approval_with_a_note_steers_codex_and_a_bare_denial_does_not() {
+	let (runtime, mut peers) = runtime(FolderAgent::Codex);
+	let (session, mut peer, _) = open(&runtime, &mut peers, None).await;
+	assert!(session.folds_steers());
+	send(&session, &mut peer, "turn_a").await;
+	peer.send(&note("turn/started", json!({ "threadId": "thr_1", "turn": { "id": "turn_a", "items": [], "status": "inProgress", "error": null } }))).await;
+	assert!(matches!(next(&session).await, crate::event::SessionEvent::TurnStarted));
+
+	let ask = |id: &str| json!({ "id": id, "method": "item/commandExecution/requestApproval", "params": { "threadId": "thr_1", "turnId": "turn_a", "command": "rm -rf /", "cwd": "/work" } });
+
+	// Denial with a note responds with decline, then steers the note into the live turn.
+	peer.send(&ask("a1")).await;
+	let crate::event::SessionEvent::Approval { reply, .. } = next(&session).await else { panic!("no approval") };
+	reply.send(crate::event::Verdict { allow: false, message: Some("Use ls instead.".into()) }).unwrap();
+	assert_eq!(peer.recv().await, json!({ "id": "a1", "result": { "decision": "decline" } }));
+	let steer = peer.answer("turn/steer", json!({ "turnId": "turn_a" })).await;
+	assert_eq!(steer, json!({ "threadId": "thr_1", "input": [{ "type": "text", "text": "Approval declined: Use ls instead.", "text_elements": [] }], "expectedTurnId": "turn_a" }));
+
+	// Denial without a note responds with decline and sends no steer.
+	peer.send(&ask("a2")).await;
+	let crate::event::SessionEvent::Approval { reply, .. } = next(&session).await else { panic!("no approval") };
+	reply.send(crate::event::Verdict { allow: false, message: Some("   ".into()) }).unwrap();
+	assert_eq!(peer.recv().await, json!({ "id": "a2", "result": { "decision": "decline" } }));
+	assert!(peer.quiet(100).await, "blank denial note sends no turn/steer");
+
+	// Dropped approval channel responds with decline and sends no steer.
+	peer.send(&ask("a3")).await;
+	let crate::event::SessionEvent::Approval { reply, .. } = next(&session).await else { panic!("no approval") };
+	drop(reply);
+	assert_eq!(peer.recv().await, json!({ "id": "a3", "result": { "decision": "decline" } }));
+	assert!(peer.quiet(100).await, "dropped approval channel sends no turn/steer");
+}

@@ -24,9 +24,8 @@ use gs_core::messages::role::Role;
 use gs_core::session::jobs::steer_delivered;
 use gs_core::session::prices::CallUsage;
 use gs_core::session::turn_cause::{TurnCause, turn_cause};
-use gs_core::spaces::agent_folder::FolderAgent;
 use gs_engine::turn::messages::{agent_model, agent_model_id};
-use gs_engine::turn::call_ids::collect_tool_call_ids;
+use gs_engine::turn::record::collect_tool_call_ids;
 use gs_engine::turn::events::AgentEvent;
 use gs_engine::turn::session_turn::{AskRule, SessionTurn, SessionTurnSpec, TextCheck};
 use gs_engine::turn::ui_stream::{SettleError, TurnSpec, run_pi_turn};
@@ -313,7 +312,7 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 		host: setup.host,
 		check_text: cites_check(app, chat_id),
 		model,
-		folds_steers: agent == FolderAgent::Codex,
+		used_tool_call_ids: collect_tool_call_ids(&merged),
 		refuse_asks: (cause == TurnCause::Job).then(|| JOB_ASK_REFUSAL.to_owned()),
 		allow_asks: free_writes.map(|folder| free_changes(app, chat_id, folder, works_in.clone())),
 	});
@@ -362,7 +361,6 @@ fn start_turn(app: &Arc<App>, chat_id: &str, input: &TurnInput, effective: &Json
 			let usage = Usage { id: &turn_usage_id, model: &model_id, steps: &steps };
 			finish.finished(&app, &turn_messages, usage, graph_enabled.then_some((scope.as_deref(), chunk_tokens)))
 		}),
-		used_tool_call_ids: collect_tool_call_ids(&merged),
 		update_flush_ms: UPDATE_FLUSH_MS,
 	});
 	register_turn(app, chat_id, handle.clone());
@@ -844,7 +842,7 @@ mod tests {
 				host: ToolHost::new(Vec::new(), Default::default()),
 				check_text: Box::new(str::to_owned),
 				model: agent_model(),
-				folds_steers: false,
+				used_tool_call_ids: Vec::new(),
 				refuse_asks: None,
 				allow_asks: None,
 			});
@@ -944,7 +942,7 @@ mod tests {
 			host: ToolHost::new(Vec::new(), Default::default()),
 			check_text: Box::new(str::to_owned),
 			model: agent_model(),
-			folds_steers: false,
+			used_tool_call_ids: Vec::new(),
 			refuse_asks: None,
 			allow_asks: None,
 		});

@@ -3,7 +3,6 @@
 
 pub mod abort;
 mod call_queue;
-pub mod call_ids;
 pub mod events;
 pub mod job_session;
 pub mod messages;

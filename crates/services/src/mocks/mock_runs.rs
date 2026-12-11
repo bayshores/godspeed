@@ -143,7 +143,8 @@ mod tests {
 		assert!(is_running(&app, &key));
 		tx.send(Err("the agent never sent the questions".to_owned())).unwrap();
 		for _ in 0..2 {
-			assert_eq!(events.recv().await.unwrap().sse_frame(), "event: mocks-changed\ndata: {\"spaceId\":\"spc_a\"}\n\n");
+			let event = events.recv().await.unwrap();
+			assert_eq!((event.kind, event.payload), (EventKind::MocksChanged, json!({ "spaceId": "spc_a" })));
 		}
 		assert!(!is_running(&app, &key));
 		assert_eq!(run_error(&app, &key).as_deref(), Some("the agent never sent the questions"));

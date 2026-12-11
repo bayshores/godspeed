@@ -5,10 +5,10 @@
 //! data: {"type":"agent_start"}\n\n … data: {"type":"agent_end","messages":[…]}\n\n data: [DONE]\n\n
 //! ```
 //!
-//! plus `{"type":"error","errorText"}` when the turn could not start. Call ids are made unique
-//! first (call_ids.rs). The turn keeps a compact log for views that attach later: settled events
-//! as they are and only the latest `message_update`; live updates go out at most once per flush
-//! window, and anything pending goes out before the next settled event.
+//! plus `{"type":"error","errorText"}` when the turn could not start. The turn keeps a compact
+//! log for views that attach later: settled events as they are and only the latest
+//! `message_update`; live updates go out at most once per flush window, and anything pending goes
+//! out before the next settled event.
 
 use std::sync::Arc;
 
@@ -18,7 +18,6 @@ use gs_json::{Json, json, stringify};
 use parking_lot::Mutex;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
-use super::call_ids::ToolCallIdUniquifier;
 use super::events::AgentEvent;
 use super::session_turn::SessionTurn;
 
@@ -61,8 +60,6 @@ pub struct TurnSpec {
 	pub on_settle_failure: SettleFailureFn,
 	/// Persist and finish: gets the turn's new messages (ids as the wire showed them).
 	pub on_finish: Box<dyn Fn(Vec<Json>) -> Result<(), SettleError> + Send + Sync>,
-	/// Every tool-call id the chat record already holds.
-	pub used_tool_call_ids: Vec<String>,
 	/// The live update window (100 ms in the app).
 	pub update_flush_ms: i64,
 }
@@ -74,7 +71,6 @@ pub struct TurnHandle(Arc<Turn>);
 
 struct Turn {
 	spec: TurnSpec,
-	uniquifier: Mutex<ToolCallIdUniquifier>,
 	wire: Mutex<Wire>,
 }
 
@@ -114,8 +110,7 @@ impl Wire {
 /// Builds the turn without starting it: register the handle, then `start` it, so a turn that
 /// settles at once cannot settle before it is registered.
 pub fn run_pi_turn(spec: TurnSpec) -> TurnHandle {
-	let uniquifier = Mutex::new(ToolCallIdUniquifier::new(spec.used_tool_call_ids.clone()));
-	let turn = Arc::new(Turn { spec, uniquifier, wire: Mutex::new(Wire::default()) });
+	let turn = Arc::new(Turn { spec, wire: Mutex::new(Wire::default()) });
 	let listener = Arc::downgrade(&turn);
 	turn.spec.turn.subscribe(Arc::new(move |event: &AgentEvent| {
 		if let Some(turn) = listener.upgrade() {
@@ -139,7 +134,7 @@ impl TurnHandle {
 			let text = (turn.spec.on_error)(&err);
 			turn.wire.lock().reported_error = Some(text.clone());
 			turn.send(json!({ "type": "error", "errorText": text }));
-			let messages = turn.uniquifier.lock().remap_settled(&turn.spec.turn.messages());
+			let messages = turn.spec.turn.messages();
 			turn.settle(messages);
 			turn.close_all();
 		});
@@ -178,7 +173,6 @@ impl Turn {
 		if self.wire.lock().settled {
 			return;
 		}
-		let event = self.uniquifier.lock().event(event);
 		self.send(event.to_json());
 		if let AgentEvent::AgentEnd { messages } = event {
 			self.settle(messages);

@@ -413,8 +413,29 @@ impl State {
 				let (reply, answer) = oneshot::channel();
 				let _ = thread.events.send(SessionEvent::Approval { ask, reply });
 				tasks::detach(LABEL, async move {
-					let verdict = answer.await.unwrap_or_else(|_| Verdict::refused());
+					let (verdict, steer_note) = match answer.await {
+						Ok(verdict) => {
+							let note = (!verdict.allow)
+								.then(|| verdict.message.as_deref().map(str::trim).filter(|m| !m.is_empty()).map(str::to_owned))
+								.flatten();
+							(verdict, note)
+						}
+						Err(_) => (Verdict::refused(), None),
+					};
+					// Capture the live turn id before sending the decline so a concurrent
+					// `turn/completed` cannot clear it before the refusal steer goes out.
+					let turn_id = steer_note.as_ref().and_then(|_| thread.turn.lock().id.clone());
 					state.rpc.respond(id, wire::approval_answer(&form, &verdict));
+					// Codex's decline response carries no message slot, so steer a refusal note
+					// into the live turn so `Verdict.message` reaches Codex just as it reaches Claude.
+					let Some(note) = steer_note else { return };
+					let Some(turn_id) = turn_id else {
+						eprintln!("[{LABEL}] approval steer did not reach Codex: no turn is running");
+						return;
+					};
+					if let Err(err) = state.rpc.request(wire::TURN_STEER, wire::turn_steer(&thread_id, &turn_id, &[Part::Text(format!("Approval declined: {note}"))])).await {
+						eprintln!("[{LABEL}] approval steer did not reach Codex: {err}");
+					}
 				});
 			}
 			ServerRequest::Unknown => {}

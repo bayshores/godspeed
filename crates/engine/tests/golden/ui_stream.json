@@ -81,7 +81,7 @@
 					"type": "message_start",
 					"message": {
 						"role": "toolResult",
-						"toolCallId": "toolu_1",
+						"toolCallId": "toolu_1~3",
 						"toolName": "echo",
 						"content": [
 							{
@@ -101,7 +101,7 @@
 					"type": "message_end",
 					"message": {
 						"role": "toolResult",
-						"toolCallId": "toolu_1",
+						"toolCallId": "toolu_1~3",
 						"toolName": "echo",
 						"content": [
 							{
