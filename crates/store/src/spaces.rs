@@ -392,10 +392,13 @@ impl SpaceStore {
 	pub fn save_problems(&self, id: &str, owner: ListOwner, problems: &Json) -> Result<(), SpaceError> {
 		self.mutate_space(id, true, |record| {
 			if !apply_save_problems(record, owner, problems, &time::iso_now())? {
-				return match owner {
-					ListOwner::File(file_id) => Err(SpaceError::Other(format!("No file \"{file_id}\" in this space"))),
-					ListOwner::Deadline(_) => Ok((false, ())),
-				};
+				return Err(match owner {
+					ListOwner::Deadline(deadline_id) => SpaceError::Deadline(SpaceDeadlineError {
+						code: "deadline_not_found",
+						message: format!("No deadline \"{deadline_id}\" in this space"),
+					}),
+					ListOwner::File(file_id) => SpaceError::Other(format!("No file \"{file_id}\" in this space")),
+				});
 			}
 			Ok((true, ()))
 		})

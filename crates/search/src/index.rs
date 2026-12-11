@@ -267,17 +267,31 @@ impl TableStore {
 		}
 	}
 
-	/// Persists `table` on disk on a blocking thread (serialized per path by `saving`). On
-	/// failure, drops `table` from cache so the next read reloads the untouched files on disk.
-	/// This is the sole production caller of `table::save` in `crates/search/src/`.
-	fn save_table(&self, base: &Path, table: &Arc<Table>) -> Result<(), String> {
+	/// Persists `table` on disk on a blocking thread (serialized per path by `saving`). When
+	/// `publish` is true, inserts `table` into `self.tables` on `Ok(())` while still holding the
+	/// per-path I/O lock so a cancelled writer can never overwrite a newer writer's cached table.
+	/// On failure, drops `table` (and any superseded `flushed_dirty` entry) from cache so the next
+	/// read reloads the untouched files on disk. This is the sole production caller of
+	/// `table::save` in `crates/search/src/`.
+	fn save_table(&self, base: &Path, table: &Arc<Table>, publish: bool, flushed_dirty: Option<&Arc<Table>>) -> Result<(), String> {
 		let slot = self.saving.lock().entry(base.to_owned()).or_default().clone();
 		let saved = {
 			let _io = slot.lock();
-			table::save(base, table).map_err(|err| {
-				self.drop_cached_if_same(base, table);
-				err.to_string()
-			})
+			match table::save(base, table) {
+				Ok(()) => {
+					if publish {
+						self.tables.lock().insert(base.to_owned(), table.clone());
+					}
+					Ok(())
+				}
+				Err(err) => {
+					self.drop_cached_if_same(base, table);
+					if let Some(stale) = flushed_dirty {
+						self.drop_cached_if_same(base, stale);
+					}
+					Err(err.to_string())
+				}
+			}
 		};
 		drop(slot);
 		let mut map = self.saving.lock();
@@ -317,7 +331,7 @@ impl TableStore {
 		let caller = Arc::downgrade(&live);
 		let result = gs_base::tasks::spawn_blocking("search", move || {
 			let _turn = turn;
-			let saved = store.save_table(&base_owned, &saving);
+			let saved = store.save_table(&base_owned, &saving, false, None);
 			if let Err(err) = &saved
 				&& caller.strong_count() == 0
 			{
@@ -461,17 +475,11 @@ impl Search {
 				}
 				BatchWrite::WriteNow { flushed_dirty } => flushed_dirty,
 			};
-			let saved = store.save_table(&base, &table);
-			match &saved {
-				Ok(()) => store.tables.lock().insert(base, table),
-				Err(err) => {
-					if let Some(stale) = &flushed_dirty {
-						store.drop_cached_if_same(&base, stale);
-					}
-					if caller.strong_count() == 0 {
-						eprintln!("[search] could not save search table after write was cancelled: {err}");
-					}
-				}
+			let saved = store.save_table(&base, &table, true, flushed_dirty.as_ref());
+			if let Err(err) = &saved
+				&& caller.strong_count() == 0
+			{
+				eprintln!("[search] could not save search table after write was cancelled: {err}");
 			}
 			saved
 		})
@@ -497,17 +505,11 @@ impl Search {
 		let live = Arc::new(());
 		let caller = Arc::downgrade(&live);
 		let result = gs_base::tasks::spawn_blocking("search", move || {
-			let saved = store.save_table(&base_owned, &saving);
-			match &saved {
-				Ok(()) => store.tables.lock().insert(base_owned, saving),
-				Err(err) => {
-					if let Some(stale) = &flushed_dirty {
-						store.drop_cached_if_same(&base_owned, stale);
-					}
-					if caller.strong_count() == 0 {
-						eprintln!("[search] could not save search table after write was cancelled: {err}");
-					}
-				}
+			let saved = store.save_table(&base_owned, &saving, true, flushed_dirty.as_ref());
+			if let Err(err) = &saved
+				&& caller.strong_count() == 0
+			{
+				eprintln!("[search] could not save search table after write was cancelled: {err}");
 			}
 			saved
 		})

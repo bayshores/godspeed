@@ -23,7 +23,7 @@ impl Phase3 {
 }
 
 /// A quiz call's arguments carry `nodeId` iff it is tagged (teach-only).
-pub(super) fn tagged_node_id(input: &Json) -> bool {
+fn tagged_node_id(input: &Json) -> bool {
 	input["nodeId"].as_str().is_some_and(|id| !id.is_empty())
 }
 

@@ -112,8 +112,6 @@ impl JobStore {
 		next.insert("updatedAt", set_by_patch.cloned().unwrap_or_else(|| Json::from(time::iso_now())));
 		let next = Json::Obj(next);
 		self.write_job(id, &next)?;
-		// A same-size write within the clock's tick keeps the file's version.
-		self.cache.remove(id);
 		// Every write, not just status changes: progress lines must reach the dispatch cards.
 		self.events.emit(EventKind::JobsChanged, json!({ "chatId": next["chatId"].clone() }));
 		Ok(Some(next))
@@ -146,15 +144,16 @@ impl JobStore {
 			let id = job["id"].str_or_empty();
 			// An update running at the same time must not write the file back.
 			let _guard = self.lock_job(id);
-			let deleted = self.job_file(id).is_some_and(|file| {
-				let gone = std::fs::remove_file(&file).is_ok();
-				if gone {
-					fsx::remove_leftover_temps(&file);
-				}
-				gone
+			let deleted = self.cache.invalidate_after(id, || {
+				self.job_file(id).is_some_and(|file| {
+					let gone = std::fs::remove_file(&file).is_ok();
+					if gone {
+						fsx::remove_leftover_temps(&file);
+					}
+					gone
+				})
 			});
 			if deleted {
-				self.cache.remove(id);
 				removed += 1;
 			}
 		}
@@ -171,6 +170,6 @@ impl JobStore {
 
 	fn write_job(&self, id: &str, record: &Json) -> Result<(), String> {
 		let file = self.job_file(id).ok_or_else(|| format!("Invalid job id: {id}"))?;
-		fsx::write_json_atomic(&file, record)
+		self.cache.invalidate_after(id, || fsx::write_json_atomic(&file, record))
 	}
 }

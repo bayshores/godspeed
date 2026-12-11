@@ -193,15 +193,12 @@ pub fn apply_update_deadline(record: &mut Json, deadline_id: &str, patch: &Json,
 	Ok(next)
 }
 
-/// Validates and stores a problem list on `owner`. Returns `Ok(false)` only when `owner` is a
-/// missing file; a missing deadline or invalid problem list returns `Err(SpaceDeadlineError)`.
+/// Validates and stores a problem list on `owner`. Returns `Ok(false)` when `owner` is not in
+/// `record`, and `Err(SpaceDeadlineError)` when `problems` fails validation.
 pub fn apply_save_problems(record: &mut Json, owner: ListOwner<'_>, problems: &Json, now: &str) -> Result<bool, SpaceDeadlineError> {
 	let list = checked_problems(Some(problems))?;
 	let Some(mut updated) = with_problem_list(record, owner, list) else {
-		return match owner {
-			ListOwner::Deadline(deadline_id) => Err(SpaceDeadlineError { code: "deadline_not_found", message: format!("No deadline \"{deadline_id}\" in this space") }),
-			ListOwner::File(_) => Ok(false),
-		};
+		return Ok(false);
 	};
 	let deadlines = updated["deadlines"].as_arr().cloned().unwrap_or_default();
 	set_deadlines(&mut updated, deadlines, now);

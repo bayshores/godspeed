@@ -42,7 +42,7 @@ pub(super) fn is_passed_over_pick(messages: &[Json], at: usize) -> bool {
 	is_custom(&messages[at], IDEA) && messages[at + 1..].iter().take_while(|m| !Role::Assistant.is(m) || is_cut_reply(m)).any(learner_input)
 }
 
-pub(super) fn is_plain_learner_message(m: &Json) -> bool {
+fn is_plain_learner_message(m: &Json) -> bool {
 	Role::User.is(m) && m["side"] != Json::Bool(true)
 }
 
@@ -61,17 +61,17 @@ pub(super) fn rides_ahead(m: &Json) -> bool {
 }
 
 /// The ids of every tool result in `messages`.
-pub(super) fn result_ids_from(messages: &[Json]) -> HashSet<&str> {
+fn result_ids_from(messages: &[Json]) -> HashSet<&str> {
 	messages.iter().filter(|m| Role::ToolResult.is(m)).filter_map(|m| m["toolCallId"].as_str()).collect()
 }
 
 /// The ids of tool calls whose results are clean: the only calls that ever happened. A pose or a
 /// conclude counts through its result, so errored and unanswered calls are skipped.
-pub(super) fn clean_tool_call_ids(messages: &[Json]) -> HashSet<&str> {
+fn clean_tool_call_ids(messages: &[Json]) -> HashSet<&str> {
 	messages.iter().filter(|m| is_ok_tool_result(m)).filter_map(|m| m["toolCallId"].as_str()).collect()
 }
 
-pub(super) fn is_clean(clean: &HashSet<&str>, call: &Json) -> bool {
+fn is_clean(clean: &HashSet<&str>, call: &Json) -> bool {
 	call["id"].as_str().is_some_and(|id| clean.contains(id))
 }
 
@@ -151,7 +151,7 @@ pub fn pending_problem_dismissal_of(messages: &[Json]) -> Option<String> {
 
 /// Is the assistant message at `i` part of a reply to a side question (only reply steps,
 /// sub-agent result/abort steers and bookkeeping lie between it and that question)?
-pub(super) fn replies_to_side_question(messages: &[Json], i: usize) -> bool {
+fn replies_to_side_question(messages: &[Json], i: usize) -> bool {
 	messages[..i]
 		.iter()
 		.rev()
